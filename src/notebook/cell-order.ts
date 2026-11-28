@@ -6,7 +6,7 @@ import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { type DataflowGraphVertexInfo, DfgVertex, VertexType  } from '../dataflow/graph/vertex';
 import { Dataflow } from '../dataflow/graph/df-helper';
 import { type Origin, OriginType } from '../dataflow/origin/dfg-get-origin';
-import { type BrandedIdentifier, Identifier } from '../dataflow/environments/identifier';
+import { type BrandedIdentifier, type BrandedNamespace, Identifier } from '../dataflow/environments/identifier';
 import { AmbientAccessKind } from '../dataflow/graph/ambient-access';
 import { type AmbientAccessSummary, AmbientPart, AmbientVerb } from '../dataflow/environments/ambient-effect';
 import { holds } from '../dataflow/internal/process/functions/call/built-in/built-in-ambient-state';
@@ -740,7 +740,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 				needs.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [ChunkOptions.eval[0]], providers: skippers });
 				continue;
 			}
-			const libs = !use.call || base !== undefined && !attachedAnywhere.has(String(base)) ? [] : [...attachedAnywhere].filter(l => packageOf(use.name, l) !== undefined).map(l => resource(CellResource.Package, l));
+			/* a package flowR knows nothing of may export the call as well (`make.lp` once `library(lpSolveAPI)` ran) */
+			const unknown = (pkg: BrandedNamespace) => base === undefined && ctx.deps.getDependency(pkg)?.namespaceInfo === undefined && ctx.env.statedFor(pkg) === undefined;
+			const libs = !use.call || base !== undefined && !attachedAnywhere.has(String(base)) ? [] : [...attachedAnywhere].filter(l => packageOf(use.name, l) !== undefined || unknown(l)).map(l => resource(CellResource.Package, l));
 			if(libs.some(l => provides(f, l))) {
 				continue;
 			}

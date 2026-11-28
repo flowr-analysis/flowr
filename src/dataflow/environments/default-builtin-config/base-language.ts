@@ -78,7 +78,7 @@ export const LanguageDefinitions = [
 		{ libFn: true, props: CallProp.Invisible, ambient: DbReadsWrites(DbConnSig), tags: [SemanticCallTag.Database], sig: sig({ conn: Forced.Handle, '...': Forced.Value }) }),
 	fn(pkg('RODBC', 'sqlQuery', 'odbcQuery'), BuiltInProcName.Default,
 		{ libFn: true, props: CallProp.NonDet, tags: [SemanticCallTag.Database], sig: sig({ channel: Forced.Handle, query: Forced.Value | ArgProp.Injectable, '...': ArgProp.Value }) }),
-	/* R dispatches `$<-` (and `@<-` since R 4.3) on the class of the target, to the methods the code writes */
-	replacement([...NamedAccessOperators], ['<-', '<<-'], { readIndices: false, props: CallProp.Scope | CallProp.Generic }),
+	/* R dispatches `$<-` (and `@<-` since R 4.3) on the class of the target, to the methods the code writes, a package exporting one (lubridate) registers a method, the primitive still runs the call */
+	{ ...replacement([...NamedAccessOperators], ['<-', '<<-'], { readIndices: false, props: CallProp.Scope | CallProp.Generic }), ...Primitive },
 	fn(['`%@%`'], BuiltInProcName.DefaultReadAllArgs, Deprecated),
 ] as const satisfies AnyBuiltInDefinition[];

@@ -139,6 +139,9 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		});
 		orders('an argument reads what it binds before', ['g({\n  d2 <- 1\n})', 'g({\n  d2 <- 1\n  count(d2)\n})'], [[0, 1], [1, 0]]);
 		orders('a field, a namespaced name, and an anonymous call read no variable', ['load("x.RData")', 'P <- list()\nP$folder.R <- paste0(getwd(), "/")\nP$folder <- gsub("Rmd/", "", P$folder.R)', 'knitr::opts_chunk$set(echo = TRUE)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]);
+		for(const op of ['$', '$<-']) {
+			orders(`a package exporting ${op} keeps the field no read`, ['library(lubridate)\nP <- list()\nP$f <- 1\nP$g <- paste(P$f)', 'load("a.RData")'], [[0, 1], [1, 0]], fakeSigDb({ lubridate: [expFn(op)] }));
+		}
 		orders('a loop reads what the cell binds before it', ['i = 1987\nwhile (i < 2003) {\n  print(i)\n  i = i + 5\n}', 'i <- 1'], [[0, 1], [1, 0]]);
 	});
 	describe('removals', () => {

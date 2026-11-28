@@ -9,7 +9,7 @@ import { yaml } from '@codemirror/legacy-modes/mode/yaml';
 import { stex } from '@codemirror/legacy-modes/mode/stex';
 import type { INotebookContent } from '@jupyterlab/nbformat';
 import { cellOptionLines, globalChunkOptions, isExecutableCell, parseRMarkdownFile, RTagRegex } from '../../src/project/plugins/file-plugins/files/flowr-rmarkdown-file';
-import { button, el } from '../page-lib/dom';
+import { button, checkbox, counted, el, wrap } from '../page-lib/dom';
 import { codeOfInput, isRSession, parseRSession, PromptWidth } from './r-session';
 import { jupyterRecordedRuns } from '../../src/project/plugins/file-plugins/files/flowr-jupyter-file';
 import { parseSweave } from '../../src/project/plugins/file-plugins/files/flowr-sweave-file';
@@ -425,22 +425,21 @@ function toggleCell(view: EditorView, markdown: boolean, head: number | undefine
 const GripIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3h2v2H5zm4 0h2v2H9zM5 7h2v2H5zm4 0h2v2H9zm-4 4h2v2H5zm4 0h2v2H9z"/></svg>';
 const FoldIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10v1.5H3zm0 6.5h10V12H3zM8 6.2l2.4 2.4H5.6z"/></svg>';
 
+/** keeps the focus in the editor when `node` is pressed */
+function keepFocus<T extends HTMLElement>(node: T): T {
+	node.addEventListener('mousedown', event => event.preventDefault());
+	return node;
+}
+
 /** a button of the tools a cell shows under the pointer */
 function cellTool(svg: string, title: string, act: () => void): HTMLElement {
-	const tool = button('cm-cell-remove', '', title, act);
-	tool.setAttribute('aria-label', title);
-	tool.innerHTML = svg;
-	tool.addEventListener('mousedown', event => event.preventDefault());
-	return tool;
+	return keepFocus(iconIn(button('cm-cell-remove', '', title, act), svg, title));
 }
 
 /** the grip a cell is dragged by to another place in the file */
 function cellGrip(head: number | undefined): HTMLElement {
 	/* no cell tool but this one may keep its mousedown, which starts the drag */
-	const grip = el('span', 'cm-cell-remove cm-cell-grip');
-	grip.title = 'drag this cell to another place in the file (ctrl+z moves it back)';
-	grip.setAttribute('aria-label', grip.title);
-	grip.innerHTML = GripIcon;
+	const grip = iconOf('cm-cell-remove cm-cell-grip', GripIcon, 'drag this cell to another place in the file (ctrl+z moves it back)');
 	grip.draggable = head !== undefined;
 	grip.addEventListener('dragstart', event => {
 		event.dataTransfer?.setData(DragType, String(head));
@@ -453,13 +452,11 @@ function cellGrip(head: number | undefined): HTMLElement {
 
 /** what a cell shows under the pointer: a grip to drag it, buttons to fold it and remove it */
 function cellEdits(view: EditorView, markdown: boolean, head: number | undefined): HTMLElement {
-	const edits = el('span', 'cm-cell-edit');
-	edits.append(
+	return wrap('span', 'cm-cell-edit',
 		cellGrip(head),
 		cellTool(FoldIcon, 'fold the code of this cell away, or show it again', () => toggleCell(view, markdown, head)),
 		cellTool(TrashIcon, 'remove this cell (ctrl+z brings it back)', () => removeCell(view, markdown, head))
 	);
-	return edits;
 }
 
 /** a thin row between cells and at the end, which offers to add a cell there under the pointer */
@@ -471,15 +468,8 @@ class Inserter extends WidgetType {
 		return other.at === this.at;
 	}
 	toDOM(view: EditorView): HTMLElement {
-		const row = el('div', 'cm-cell-insert');
-		const hit = el('div', 'cm-cell-insert-hit');
-		for(const kind of ['code', 'text'] as const) {
-			const add = button('cm-cell-add', `+ ${kind}`, `add a ${kind} cell here`, () => insertCell(view, this.markdown, this.at, kind));
-			add.addEventListener('mousedown', event => event.preventDefault());
-			hit.append(add);
-		}
-		row.append(hit);
-		return row;
+		return wrap('div', 'cm-cell-insert', wrap('div', 'cm-cell-insert-hit', ...(['code', 'text'] as const).map(kind =>
+			keepFocus(button('cm-cell-add', `+ ${kind}`, `add a ${kind} cell here`, () => insertCell(view, this.markdown, this.at, kind))))));
 	}
 	ignoreEvent(): boolean {
 		return true;
@@ -508,9 +498,7 @@ class EditTools extends WidgetType {
 		return other.head === this.head;
 	}
 	toDOM(view: EditorView): HTMLElement {
-		const tools = el('span', 'cm-cell-tools');
-		tools.append(cellEdits(view, this.markdown, this.head));
-		return tools;
+		return wrap('span', 'cm-cell-tools', cellEdits(view, this.markdown, this.head));
 	}
 	ignoreEvent(): boolean {
 		return true;
@@ -645,15 +633,13 @@ function compareWithRecorded(body: HTMLElement, recorded: Recorded): void {
 	printed.forEach(c => c.remove());
 	if(matches) {
 		if(recorded.output.trim() !== '' || plots > 0) {
-			body.prepend(el('div', 'cm-output-verified', `\u2713 matches the recorded output${recorded.plots ? ` and ${recorded.plots} plot${recorded.plots === 1 ? '' : 's'}` : ''}`));
+			body.prepend(el('div', 'cm-output-verified', `\u2713 matches the recorded output${recorded.plots ? ` and ${counted(recorded.plots, 'plot')}` : ''}`));
 		}
 		return;
 	}
 	function side(label: string, text: string, count: number | undefined, images: readonly string[] = []) {
-		const box = el('div', 'cm-output-side');
-		const shown = [text.trim() === '' ? '(nothing)' : text.trimEnd(), ...count === undefined ? [] : [`${count} plot${count === 1 ? '' : 's'}`]];
-		box.append(el('div', 'cm-output-label', label), el('div', undefined, shown.join('\n')), ...images.map(src => Object.assign(el('img', 'cm-output-recorded'), { src, alt: 'recorded plot' })));
-		return box;
+		const shown = [text.trim() === '' ? '(nothing)' : text.trimEnd(), ...count === undefined ? [] : [counted(count, 'plot')]];
+		return wrap('div', 'cm-output-side', el('div', 'cm-output-label', label), el('div', undefined, shown.join('\n')), ...images.map(src => Object.assign(el('img', 'cm-output-recorded'), { src, alt: 'recorded plot' })));
 	}
 	body.classList.add('differs');
 	body.prepend(el('div', 'cm-output-differs', 'Differs from the recorded output'), side('recorded', recorded.output, recorded.plots, recorded.images), side('now', got, recorded.plots === undefined ? undefined : plots));
@@ -733,14 +719,16 @@ const CheckIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 11.
 const RerunIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a5.5 5.5 0 1 0 5.4 6.5h-1.6A4 4 0 1 1 8 4c1.1 0 2.1.5 2.8 1.2L9 7h4.5V2.5l-1.6 1.6A5.5 5.5 0 0 0 8 2.5z"/></svg>';
 const WarnIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 15 14H1zM7.3 6v4h1.4V6zm0 5v1.5h1.4V11z"/></svg>';
 
-/** an icon with the text it stands for as its title */
-function iconOf(cls: string, svg: string, title: string): HTMLElement {
-	const shown = el('span', cls);
-	shown.innerHTML = svg;
-	shown.title = title;
-	shown.setAttribute('aria-label', title);
-	return shown;
+/** `node` showing the icon `svg`, with the text it stands for as its title */
+function iconIn<T extends HTMLElement>(node: T, svg: string, title: string): T {
+	node.innerHTML = svg;
+	node.title = title;
+	node.setAttribute('aria-label', title);
+	return node;
 }
+const iconOf = (cls: string, svg: string, title: string) => iconIn(el('span', cls), svg, title);
+/** a check for what runs, else a warning */
+const okIcon = (ok: boolean, title = '') => ok ? iconOf('cm-cell-ok', CheckIcon, title) : iconOf('cm-cell-warn', WarnIcon, title);
 
 /** the cell whose check is under the pointer, whose relatives the cells show */
 const hoverCell = StateEffect.define<number | undefined>();
@@ -1017,14 +1005,13 @@ class RunButton extends WidgetType {
 			tools.append(iconOf('cm-cell-rerun', RerunIcon, this.rerun.join('\n')));
 		}
 		if(this.check !== undefined) {
-			const shown = this.check === '' ? iconOf('cm-cell-ok', CheckIcon, 'runs top to bottom; the cells it reads from light up blue, those it affects orange')
-				: iconOf('cm-cell-warn', WarnIcon, `does not run top to bottom: ${this.check}`);
+			const shown = okIcon(this.check === '', this.check === '' ? 'runs top to bottom; the cells it reads from light up blue, those it affects orange' : `does not run top to bottom: ${this.check}`);
 			const at = factOf(this.cell);
 			shown.classList.toggle('cm-cell-pinned', this.pinned);
 			shown.title += this.pinned ? ' (click to let go)' : ' (click to keep them lit)';
 			shown.addEventListener('mouseenter', () => view.dispatch({ effects: hoverCell.of(at) }));
 			shown.addEventListener('mouseleave', () => view.dispatch({ effects: hoverCell.of(undefined) }));
-			shown.addEventListener('mousedown', event => event.preventDefault());
+			keepFocus(shown);
 			/* the icon is drawn anew under the pointer, so letting go of a cell lets go of its hover as well */
 			shown.addEventListener('click', () => view.dispatch({ effects: this.pinned ? [pinCell.of(at), hoverCell.of(undefined)] : pinCell.of(at) }));
 			tools.append(shown);
@@ -1061,12 +1048,7 @@ class RunButton extends WidgetType {
 		more.setAttribute('aria-haspopup', 'menu');
 		more.setAttribute('aria-expanded', 'false');
 		more.setAttribute('aria-label', more.title);
-		for(const keep of [run, more]) {
-			keep.addEventListener('mousedown', event => event.preventDefault());
-		}
-		const split = el('span', 'cm-cell-split');
-		split.append(run, more);
-		tools.append(split);
+		tools.append(wrap('span', 'cm-cell-split', keepFocus(run), keepFocus(more)));
 		return tools;
 	}
 	ignoreEvent(): boolean {
@@ -1158,25 +1140,34 @@ function linksOf(facts: readonly CellFacts[], chip: (i: number) => CellChip): Ce
 	});
 }
 
-/** the links as rows under `head`, the first few right away and the rest under a fold, so many cells or files stay readable */
+/** the first few of `items` right away and the rest under a fold, so many cells or files stay readable */
+function folded<T>(items: readonly T[], build: (shown: readonly T[], first: boolean) => HTMLElement): HTMLElement[] {
+	const rest = items.slice(ShownLinks);
+	return [build(items.slice(0, ShownLinks), true), ...rest.length === 0 ? [] : [wrap('details', 'nbpanel-more', el('summary', 'nbpanel-muted', `${rest.length} more`), build(rest, false))]];
+}
+
+const muted = (text: string) => el('span', 'nbpanel-muted', text);
+/** `chips` as steps one after the other, behind `lead`; `continues` an earlier line of steps */
+function stepsLine(chips: readonly HTMLElement[], lead?: string, continues = false): HTMLElement {
+	return wrap('div', 'nbpanel-line nbpanel-trace', ...lead === undefined ? [] : [muted(lead)], ...chips.flatMap((c, at) => at > 0 || continues ? [muted('\u2192'), c] : [c]));
+}
+
+/** a head of the panel, `repro` for what keeps it from running, and the lines under it */
+const headed = (head: string, repro: boolean, ...lines: readonly (string | readonly (Node | string)[])[]) =>
+	[el('div', `nbpanel-head${repro ? ' nbpanel-repro' : ''}`, head), ...lines.map(l => typeof l === 'string' ? el('div', 'nbpanel-line', l) : wrap('div', 'nbpanel-line', ...l))];
+
+/** the chip that sums up the status and opens its panel */
+function statusChip(issue: boolean, ok: boolean, title: string, label: string, onClick: () => void): HTMLButtonElement {
+	const chip = button(`nbchip${issue ? ' nbchip-issue' : ''}`, '', title, onClick);
+	chip.append(okIcon(ok), el('span', 'label', label));
+	return chip;
+}
+
+/** the links as rows under `head` */
 function detailRows(head: string, links: readonly CellLink[], chipOf: (c: CellChip) => HTMLElement): HTMLElement[] {
-	if(links.length === 0) {
-		return [];
-	}
-	const rowsOf = (shown: readonly CellLink[]) => {
-		const rows = el('div', 'nbpanel-links');
-		for(const link of shown) {
-			const names = el('span', 'nbpanel-names');
-			names.append(...link.names.map(n => el('code', '', n)));
-			const from = el('span', 'nbpanel-from');
-			from.append(...link.from.map(c => chipOf(c)));
-			rows.append(chipOf(link.cell), el('span', 'nbpanel-muted', 'reads'), names, el('span', 'nbpanel-muted', 'from'), from);
-		}
-		return rows;
-	};
-	const more = el('details', 'nbpanel-more');
-	more.append(el('summary', 'nbpanel-muted', `${links.length - ShownLinks} more`), rowsOf(links.slice(ShownLinks)));
-	return [el('div', 'nbpanel-head', head), rowsOf(links.slice(0, ShownLinks)), ...links.length > ShownLinks ? [more] : []];
+	return links.length === 0 ? [] : [el('div', 'nbpanel-head', head), ...folded(links, shown => wrap('div', 'nbpanel-links', ...shown.flatMap(link => [
+		chipOf(link.cell), muted('reads'), wrap('span', 'nbpanel-names', ...link.names.map(n => el('code', '', n))), muted('from'), wrap('span', 'nbpanel-from', ...link.from.map(c => chipOf(c)))
+	])))];
 }
 
 /** a cell as the panel names it, with the line its code starts at */
@@ -1279,48 +1270,37 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 			statusOpen = true;
 		}
 		statusSeen = key;
-		const chip = button(`nbchip${wrong ? ' nbchip-issue' : ''}`, '', wrong ? 'what keeps the notebook from running top to bottom, the runs so far, and what to run' : 'the runs so far, and what to run', () => {
-			statusOpen = !statusOpen;
-			draw(view, shown);
-		});
+		const chip = statusChip(wrong, failing.length === 0, wrong ? 'what keeps the notebook from running top to bottom, the runs so far, and what to run' : 'the runs so far, and what to run',
+			[failing.length === 0 ? 'runs top to bottom' : shown.cycle.length > 0 ? 'no order runs' : 'cells in the wrong order', ...issues.length > 0 ? [`${counted(issues.length, 'run')} not reproducible`] : hazards.length > 0 ? [counted(hazards.length, 'note')] : []].join(', '), () => {
+				statusOpen = !statusOpen;
+				draw(view, shown);
+			});
 		chip.setAttribute('aria-expanded', String(statusOpen));
-		chip.append(failing.length === 0 ? iconOf('cm-cell-ok', CheckIcon, '') : iconOf('cm-cell-warn', WarnIcon, ''),
-			el('span', 'label', [failing.length === 0 ? 'runs top to bottom' : shown.cycle.length > 0 ? 'no order runs' : 'cells in the wrong order', ...issues.length > 0 ? [`${issues.length} run${issues.length === 1 ? '' : 's'} not reproducible`] : hazards.length > 0 ? [`${hazards.length} note${hazards.length === 1 ? '' : 's'}`] : []].join(', ')));
 		const panel = el('div', 'nbpanel');
 		panel.hidden = !statusOpen;
 		if(failing.length > 0) {
-			panel.append(el('div', 'nbpanel-head nbpanel-repro', 'Wrong order'), ...failing.map(f => el('div', 'nbpanel-line', f)));
+			panel.append(...headed('Wrong order', true, ...failing));
 		}
 		if(shown.cycle.length > 0) {
-			panel.append(el('div', 'nbpanel-head nbpanel-repro', 'No order runs all cells'), el('div', 'nbpanel-line', `cells ${shown.cycle.join(', ')} need each other${cellSplit === undefined ? '' : `: moving ${linesOf(cellSplit)} into a cell of their own mends it`}`));
+			panel.append(...headed('No order runs all cells', true, `cells ${shown.cycle.join(', ')} need each other${cellSplit === undefined ? '' : `: moving ${linesOf(cellSplit)} into a cell of their own mends it`}`));
 		} else {
 			/* how many orders run, and a few of them to go by */
-			panel.append(el('div', 'nbpanel-head', orders >= CountedOrders ? `${CountedOrders} or more orders run all cells` : orders === 1 ? 'One order runs all cells' : `${orders} orders run all cells`));
-			for(const sample of shown.samples) {
-				const steps = el('div', 'nbpanel-line nbpanel-trace');
-				steps.append(...sample.flatMap((c, at) => [...at === 0 ? [] : [el('span', 'nbpanel-muted', '\u2192')], chipOf(c)]));
-				panel.append(steps);
-			}
+			panel.append(el('div', 'nbpanel-head', orders >= CountedOrders ? `${CountedOrders} or more orders run all cells` : orders === 1 ? 'One order runs all cells' : `${orders} orders run all cells`),
+				...shown.samples.map(sample => stepsLine(sample.map(c => chipOf(c)))));
 			if(orders > shown.samples.length) {
 				panel.append(el('div', 'nbpanel-line nbpanel-muted', `and ${orders >= CountedOrders ? 'many' : orders - shown.samples.length} more`));
 			}
 		}
 		panel.append(...detailRows('Cell details', links, chipOf));
 		if(hazards.length > 0) {
-			panel.append(el('div', 'nbpanel-head', 'Reruns change results'), ...hazards.map(h => el('div', 'nbpanel-line', h)));
+			panel.append(...headed('Reruns change results', false, ...hazards));
 		}
 		if(issues.length > 0) {
-			panel.append(el('div', 'nbpanel-head nbpanel-repro', 'Runs that are not reproducible'), ...issues.map(i => {
-				const line = el('div', 'nbpanel-line');
-				line.append(chipOf(i.cell), ` ${i.why}`);
-				return line;
-			}));
+			panel.append(...headed('Runs that are not reproducible', true, ...issues.map(i => [chipOf(i.cell), ` ${i.why}`])));
 		}
 		if(trace.length > 0) {
-			const steps = el('div', 'nbpanel-line nbpanel-trace');
-			steps.append(...trace.flatMap((step, at) => [...at === 0 ? [] : [el('span', 'nbpanel-muted', '\u2192')],
-				button(`nbstep${step.wrong ? ' nbstep-wrong' : ''}`, step.name, `run ${at + 1}${step.ms === undefined ? '' : `, took ${Math.round(step.ms)} ms`}${step.wrong ? ', went wrong' : ''}: go to the cell`, () => jump(step.line))]));
-			panel.append(el('div', 'nbpanel-head', shown.recorded ? 'Recorded runs' : 'Runs'), steps);
+			panel.append(el('div', 'nbpanel-head', shown.recorded ? 'Recorded runs' : 'Runs'), stepsLine(trace.map((step, at) =>
+				button(`nbstep${step.wrong ? ' nbstep-wrong' : ''}`, step.name, `run ${at + 1}${step.ms === undefined ? '' : `, took ${Math.round(step.ms)} ms`}${step.wrong ? ', went wrong' : ''}: go to the cell`, () => jump(step.line)))));
 		}
 		const cells = () => cellsOf(view.state, markdown);
 		const acts = el('div', 'nbpanel-acts');
@@ -1349,16 +1329,10 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 				}
 			}));
 			if(markdown) {
-				const along = el('label', 'nbpanel-check');
-				const box = el<'input'>('input');
-				box.type = 'checkbox';
-				box.checked = moveText;
-				box.addEventListener('change', () => {
-					moveText = box.checked;
+				acts.append(checkbox('nbpanel-check', moveText, checked => {
+					moveText = checked;
 					stuck.hidden = true;
-				});
-				along.append(box, ' with the text above each');
-				acts.append(along);
+				}, ' with the text above each'));
 			}
 			acts.append(button('nbact', 'Run in working order', `run every cell in a fresh session as ${order.join(', ')}`, () => {
 				const working = workingOrder();
@@ -1421,33 +1395,18 @@ export function showProjectStatus(host: HTMLElement, facts: readonly CellFacts[]
 	}
 	const order = workingOrders(facts).take(256).find(o => o.length === facts.length);
 	const wrong = entry === undefined;
-	const toggle = button(`nbchip${wrong ? ' nbchip-issue' : ''}`, '', 'how the files of the project run together', () => panel.toggleAttribute('hidden'));
 	/* the label stays short however many files there are, the panel names them */
-	toggle.append(wrong ? iconOf('cm-cell-warn', WarnIcon, '') : iconOf('cm-cell-ok', CheckIcon, ''),
-		el('span', 'label', !wrong ? `runs via ${entry}` : order === undefined ? 'files in a cycle' : `${facts.length} files, no main.R`));
+	const toggle = statusChip(wrong, !wrong, 'how the files of the project run together', !wrong ? `runs via ${entry}` : order === undefined ? 'files in a cycle' : `${facts.length} files, no main.R`, () => panel.toggleAttribute('hidden'));
 	const goTo = (c: CellChip) => button('nbstep', c.name, `open ${c.name}`, () => open(facts[c.line ?? 0]?.cell.file ?? c.name));
 	const panel = el('div', 'nbpanel');
 	panel.hidden = true;
 	panel.append(el('div', `nbpanel-head${wrong ? ' nbpanel-repro' : ' nbpanel-ok'}`, wrong ? 'Unclear file order' : `Runs via ${entry}`));
 	if(wrong && order !== undefined) {
-		/* the first files of the order right away, the rest under a fold */
-		const stepsOf = (shown: readonly number[], first: boolean) => {
-			const steps = el('div', 'nbpanel-line nbpanel-trace');
-			steps.append(...first ? [el('span', 'nbpanel-muted', 'works as')] : [], ...shown.flatMap((i, at) => [...at === 0 && first ? [] : [el('span', 'nbpanel-muted', '\u2192')], goTo(chip(i))]));
-			return steps;
-		};
-		panel.append(stepsOf(order.slice(0, ShownLinks), true));
-		if(order.length > ShownLinks) {
-			const more = el('details', 'nbpanel-more');
-			more.append(el('summary', 'nbpanel-muted', `${order.length - ShownLinks} more`), stepsOf(order.slice(ShownLinks), false));
-			panel.append(more);
-		}
+		panel.append(...folded(order, (shown, first) => stepsLine(shown.map(i => goTo(chip(i))), first ? 'works as' : undefined, !first)));
 	}
 	panel.append(...detailRows('File details', links, goTo));
 	if(wrong && order !== undefined) {
-		const acts = el('div', 'nbpanel-acts');
-		acts.append(button('nbact', 'Add a main.R', 'add a main.R that sources the files in this order (ctrl+z takes it back)', fix));
-		panel.append(acts);
+		panel.append(wrap('div', 'nbpanel-acts', button('nbact', 'Add a main.R', 'add a main.R that sources the files in this order (ctrl+z takes it back)', fix)));
 	}
 	host.replaceChildren(toggle, panel);
 	host.hidden = false;

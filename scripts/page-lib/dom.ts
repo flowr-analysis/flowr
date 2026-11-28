@@ -26,3 +26,22 @@ export function button(className: string | undefined, text: string, title: strin
 	node.addEventListener('click', onClick);
 	return node;
 }
+
+/** a new element of its class holding `children`, for the many that are no more than a box around others */
+export function wrap<K extends keyof HTMLElementTagNameMap>(tag: K, className: string | undefined, ...children: readonly (Node | string)[]): HTMLElementTagNameMap[K] {
+	const node = el(tag, className);
+	node.append(...children);
+	return node;
+}
+
+/** `3 items`, or `1 item` */
+export const counted = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
+
+/** a checkbox inside its label, which tells `onChange` whether it is ticked now */
+export function checkbox(className: string, checked: boolean, onChange: (checked: boolean) => void, ...label: readonly (Node | string)[]): HTMLLabelElement {
+	const box = el('input');
+	box.type = 'checkbox';
+	box.checked = checked;
+	box.addEventListener('change', () => onChange(box.checked));
+	return wrap('label', className, box, ...label);
+}

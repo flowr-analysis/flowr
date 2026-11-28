@@ -459,7 +459,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			continue;
 		}
 		/* what a partial definition reads: the definitions of its name before it, not the replacement call it reads as well */
-		const user = partial ? Dataflow.targetsOf(graph, id, EdgeType.Reads).filter(t => DfgVertex.isVariableDefinition(graph.getVertex(t))).map(target => ({ id: target })) : definedBy(graph, id);
+		const user = partial ? Dataflow.targetsOf(graph, id, EdgeType.Reads).filter(t => DfgVertex.isVariableDefinition(graph.getVertex(t))).map((target): Origin => ({ type: OriginType.ReadVariableOrigin, id: target })) : definedBy(graph, id);
 		const kind = call ? SymbolKind.Function : values.has(id) ? SymbolKind.Value : SymbolKind.Any;
 		/* `get("x")` and `exists("x")` read the name they are given (flowR resolves it on a vertex of its own), unless the cell binds it itself */
 		if(call && DfgVertex.hasOrigin(vertex, BuiltInProcName.Get)) {

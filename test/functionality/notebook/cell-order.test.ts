@@ -124,6 +124,19 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 	});
 	/* found in real notebooks, against how they knitted */
 	describe('real notebooks', () => {
+		/* checked with knitr: no chunk after `opts_chunk$set(eval = FALSE)` runs, but one whose header says `eval = TRUE` */
+		orders('opts_chunk$set(eval = FALSE) keeps the later cells from running', ['knitr::opts_chunk$set(echo = TRUE, eval = F)', 'print(x)', 'x <- 1'], [[0, 1, 2], [0, 2, 1], [2, 0, 1], [2, 1, 0]]);
+		test('the header of a cell overrides opts_chunk$set', async() => {
+			const text = rmd(['knitr::opts_chunk$set(eval = FALSE)', 'x <- 1']) + '\n```{r eval = TRUE}\nprint(x)\n```\n';
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
+			assert.deepStrictEqual(key(workingOrders(await analyzeNotebook(analyzer)).toArray()), key([[0, 1], [1, 0, 2], [1, 2, 0]]));
+		});
+		/* knitting goes on after a chunk fails once `opts_chunk$set(error = TRUE)` ran */
+		test('opts_chunk$set(error = TRUE) lets later cells fail', async() => {
+			const facts = await factsOf(parser, ['opts_chunk$set(error = TRUE)', 'print(x)', 'x <- 1']);
+			assert.isTrue(checkOrder(facts, [0, 1, 2]).every(f => f.missing.every(m => m.soft)));
+			assert.isFalse(checkOrder(facts, [1, 0, 2]).every(f => f.missing.every(m => m.soft)));
+		});
 		orders('a loop reads what the cell binds before it', ['i = 1987\nwhile (i < 2003) {\n  print(i)\n  i = i + 5\n}', 'i <- 1'], [[0, 1], [1, 0]]);
 	});
 	describe('removals', () => {

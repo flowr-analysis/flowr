@@ -16,6 +16,8 @@ import type { DependencyInfo } from '../queries/catalog/dependencies-query/depen
 import { attachesPackage } from '../queries/catalog/dependencies-query/function-info/library-functions';
 import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RSymbol } from '../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
+import { RLogical } from '../r-bridge/lang-4.x/ast/model/nodes/r-logical';
+import { RAccess } from '../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RFunctionCall, EmptyArgument  } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RIfThenElse } from '../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
@@ -27,7 +29,7 @@ import { relativeTo } from '../util/files';
 import { Ternary } from '../util/logic';
 import { baseRExportOwner } from '../util/r-base-packages';
 import { datasetShape } from '../util/r-datasets';
-import { FlowrRMarkdownFile, globalChunkOptions, isExecutableCell } from '../project/plugins/file-plugins/files/flowr-rmarkdown-file';
+import { ErrorTolerantValues, FlowrRMarkdownFile, globalChunkOptions, isExecutableCell, NonExecutableEvalValues } from '../project/plugins/file-plugins/files/flowr-rmarkdown-file';
 import { FlowrSweaveFile } from '../project/plugins/file-plugins/files/flowr-sweave-file';
 import { FlowrRSessionFile } from '../project/plugins/file-plugins/files/flowr-rsession-file';
 import { parseRSession } from '../project/plugins/file-plugins/files/r-session';
@@ -49,6 +51,8 @@ export interface NotebookCell {
 	readonly file?:   string
 	/** what runs the cell, a session if omitted */
 	readonly runner?: CellRunner
+	/** the chunk options the header of the cell sets, which override what `opts_chunk$set` set before */
+	readonly sets?:   readonly string[]
 }
 
 /** What runs the cells of a notebook, which decides the state each cell starts afresh with, see {@link startsAfresh}. */
@@ -145,6 +149,9 @@ const variable = (name: string, kind: SymbolKind): CellSymbol => ({ resource: Ce
 const resource = (resource: CellResource, name: string): CellSymbol => ({ resource, name, kind: SymbolKind.Any });
 const PlotState = resource(CellResource.State, 'plot');
 const DeviceState = resource(CellResource.State, AmbientStateName.deviceOpener.slice(1));
+/** what `opts_chunk$set` of a knitted cell sets for the cells after it: to run no chunk, or to keep knitting after an error */
+const ChunkOptions = { eval: [resource(CellResource.State, 'opts_chunk:eval=FALSE'), NonExecutableEvalValues], error: [resource(CellResource.State, 'opts_chunk:error=TRUE'), ErrorTolerantValues] } as const;
+type ChunkOption = keyof typeof ChunkOptions;
 const SearchPathEntry = /^search-path:(.+)$/;
 const StatedSignatures = statedSignatures();
 /** a Sweave document knitr weaves rather than `Sweave`, as its vignette engine, the magic comment of RStudio, or its own code says */
@@ -177,7 +184,7 @@ function trackedState(name: string): string | undefined {
 
 const lineCount = (code: string) => code.replace(/\n$/, '').split('\n').length;
 /** a cell whose code starts in the line after the fence `head` and is closed by a fence after it */
-const fenced = (head: number, code: string, runner = CellRunner.Knitr): NotebookCell => ({ head, from: head + 1, to: head + lineCount(code), tail: head + lineCount(code) + 1, runner });
+const fenced = (head: number, code: string, runner = CellRunner.Knitr, sets?: readonly string[]): NotebookCell => ({ head, from: head + 1, to: head + lineCount(code), tail: head + lineCount(code) + 1, runner, ...sets?.length ? { sets } : {} });
 
 /**
  * The code cells of a notebook: the chunks of R Markdown, Quarto, and Sweave, the code cells of a Jupyter notebook,
@@ -188,7 +195,7 @@ export function notebookCells(file: FlowrFileProvider | undefined): NotebookCell
 		const defaults = globalChunkOptions(file.rmd.options);
 		/* inline code runs where it stands in the text, as a cell of its own line */
 		const inline = uniqueArray(file.rmd.inline.map(i => i.line)).map(line => ({ from: line, to: line }));
-		return [...file.rmd.blocks.filter(b => b.code !== '' && isExecutableCell(b, defaults)).map(b => fenced(b.startpos.line - 1, b.code)), ...inline].sort((a, b) => a.from - b.from);
+		return [...file.rmd.blocks.filter(b => b.code !== '' && isExecutableCell(b, defaults)).map(b => fenced(b.startpos.line - 1, b.code, CellRunner.Knitr, Object.keys(ChunkOptions).filter(o => b.options.has(o)))), ...inline].sort((a, b) => a.from - b.from);
 	}
 	if(file instanceof FlowrSweaveFile) {
 		const runner = KnitrSweave.test(file.rawText()) ? CellRunner.Knitr : CellRunner.Session;
@@ -474,6 +481,22 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 				strings(value).forEach(name => remove({ removes: resource(CellResource.Variable, name) }));
 			} else {
 				remove({ clears: true });
+			}
+		}
+	}
+	/* `knitr::opts_chunk$set(eval = FALSE)` keeps the chunks after it from running, `error = TRUE` lets knitting go on after an error */
+	for(const [id] of graph.verticesOfType(VertexType.FunctionCall).filter(([id]) => !bodies.has(id) && cells[cellOf(id)]?.runner === CellRunner.Knitr)) {
+		const node = ast.idMap.get(id);
+		const fn = RFunctionCall.isUnnamed(node) ? node.calledFunction : undefined;
+		if(!RFunctionCall.isUnnamed(node) || !RAccess.isNamed(fn) || !RSymbol.is(fn.accessed) || Identifier.getName(fn.accessed.content) !== Identifier.make('opts_chunk') || fn.access[0].value?.lexeme !== 'set') {
+			continue;
+		}
+		for(const arg of node.arguments) {
+			const option = arg === EmptyArgument ? undefined : ChunkOptions[arg.name?.content as ChunkOption];
+			const value = valueOf(arg === EmptyArgument ? undefined : arg);
+			/* a value other than a logical constant (`eval = answers`) flowR does not know */
+			if(option !== undefined && (RLogical.is(value) || RSymbol.is(value) && (value.lexeme === 'T' || value.lexeme === 'F'))) {
+				effect(id, option[1].has(value.lexeme) ? { binds: option[0] } : { removes: option[0] });
 			}
 		}
 	}
@@ -873,10 +896,21 @@ const bindingOf = (session: Session, need: CellNeed) => need.anyOf.flatMap(want 
 	sessionKey({ resource: r, name: want.name }), ...want.resource === CellResource.Variable ? [sessionKey({ resource: r, name: AnyName })] : []
 ]).filter(key => session.has(key) && matches(want.kind, session.get(key) ?? SymbolKind.Any)))[0];
 const satisfied = (session: Session, need: CellNeed) => bindingOf(session, need) !== undefined;
+/** whether a cell before set the chunk option for the knitted cell, unless its own header sets it */
+const chunkOption = (session: Session, cell: NotebookCell, option: ChunkOption) => cell.runner === CellRunner.Knitr && cell.sets?.includes(option) !== true && session.has(sessionKey(ChunkOptions[option][0]));
+/** what the cell misses when it runs in the session: nothing if knitr does not run it, and only softly if knitting goes on after it fails */
+function missingIn(session: Session, facts: CellFacts): CellNeed[] {
+	const missing = chunkOption(session, facts.cell, 'eval') ? [] : facts.needs.filter(n => !satisfied(session, n));
+	return chunkOption(session, facts.cell, 'error') ? missing.map(n => ({ ...n, soft: true })) : missing;
+}
 
 /** Runs the cell in the session as run `at`, noting in `by` which run bound what. A cell lacking what it `needs` stops at the line of the first read it lacks, binding nothing from there on. */
 function run(session: Session, facts: CellFacts, at = -1, by = new Map<string, number>(), needs = facts.needs): void {
-	const stop = Math.min(...needs.filter(n => !n.soft && !satisfied(session, n)).map(n => SourceRange.getStartLine(n.range) ?? Infinity));
+	if(chunkOption(session, facts.cell, 'eval')) {
+		return;
+	}
+	/* knitr with `error = TRUE` runs each expression after one that failed */
+	const stop = chunkOption(session, facts.cell, 'error') ? Infinity : Math.min(...needs.filter(n => !n.soft && !satisfied(session, n)).map(n => SourceRange.getStartLine(n.range) ?? Infinity));
 	for(const e of facts.effects) {
 		if('binds' in e) {
 			if((SourceRange.getStartLine(e.range) ?? 0) >= stop) {
@@ -912,7 +946,7 @@ export interface OrderFailure {
 export function checkOrder(facts: readonly CellFacts[], order: readonly CellIndex[]): OrderFailure[] {
 	const session: Session = new Map();
 	return order.flatMap((cell, at) => {
-		const missing = facts[cell].needs.filter(n => !satisfied(session, n));
+		const missing = missingIn(session, facts[cell]);
 		run(session, facts[cell]);
 		return missing.length > 0 ? [{ cell, at, missing }] : [];
 	});
@@ -927,7 +961,7 @@ export function* workingOrders(facts: readonly CellFacts[]): Generator<CellIndex
 	function* extend(session: Session): Generator<CellIndex[]> {
 		let extended = false;
 		for(const [i, f] of facts.entries()) {
-			if(!order.includes(i) && f.needs.every(n => n.soft || satisfied(session, n))) {
+			if(!order.includes(i) && missingIn(session, f).every(n => n.soft)) {
 				extended = true;
 				const next = new Map(session);
 				run(next, f);

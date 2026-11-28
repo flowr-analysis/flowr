@@ -132,7 +132,8 @@ export interface InlineCode {
 }
 
 /* knitr accepts R literals (`FALSE`, `F`), quarto yaml options accept `false` */
-const NonExecutableEvalValues = new Set(['F', 'FALSE', 'false', 'False']);
+/** the values of the chunk option `eval` that keep a chunk from running */
+export const NonExecutableEvalValues: ReadonlySet<string> = new Set(['F', 'FALSE', 'false', 'False']);
 
 /**
  * Checks whether a code block is evaluated when the document is knitted (i.e. not `eval=FALSE`),
@@ -143,7 +144,8 @@ export function isExecutableCell(block: CodeBlock, defaults: CodeBlockOptions): 
 	return opt === undefined || !NonExecutableEvalValues.has(opt);
 }
 
-const ErrorTolerantValues = new Set(['T', 'TRUE', 'true', 'True']);
+/** the values of the chunk option `error` that keep knitting after an error */
+export const ErrorTolerantValues: ReadonlySet<string> = new Set(['T', 'TRUE', 'true', 'True']);
 
 /** Checks whether knitr keeps going when the chunk raises an error (i.e. `error=TRUE`) */
 export function continuesAfterError(block: CodeBlock, defaults: CodeBlockOptions): boolean {

@@ -139,7 +139,7 @@ export const CellOrderQueryDefinition = {
 		session: Joi.array().items(Joi.number().integer().min(0)).optional().description('The cells in the order a session ran them, to find which cells are stale, out of order, or lacked something.'),
 		edited:  Joi.array().items(Joi.number().integer().min(0)).optional().description('Cells whose code changed since they last ran in the session.'),
 		changed: Joi.array().items(Joi.number().integer().min(0)).optional().description('Cells that ran again or changed, to find which cells this affects.'),
-		cells:   Joi.array().items(Joi.object({ from: Joi.number().required(), to: Joi.number().required(), head: Joi.number().optional(), tail: Joi.number().optional(), file: Joi.string().optional(), runner: Joi.string().optional() })).optional().description('The cells as line ranges, if not those of the analyzed notebook.'),
+		cells:   Joi.array().items(Joi.object({ from: Joi.number().required(), to: Joi.number().required(), head: Joi.number().optional(), tail: Joi.number().optional(), file: Joi.string().optional(), runner: Joi.string().optional(), sets: Joi.array().items(Joi.string()).optional() })).optional().description('The cells as line ranges, if not those of the analyzed notebook.'),
 		graph:   Joi.boolean().optional().description('Whether to return the cell graph: the dataflow graph of what the cells read of each other.'),
 		files:   Joi.alternatives(Joi.boolean(), Joi.valid('every')).optional().description('Whether the units are the files of the project (each notebook as one) rather than the cells of a notebook; every makes each file a unit, also those another file sources.'),
 		names:   Joi.array().items(Joi.string()).optional().description('What to call the cells, to have the answer in words as well.')

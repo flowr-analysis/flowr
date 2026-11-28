@@ -83,6 +83,10 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('a call of unknown result may give a function', ['g <- unknown()', 'g()'], [[0, 1]], undefined, 'script');
 		orders('attach binds the names of a list', ['attach(list(bb = 2))', 'print(bb)'], [[0, 1]], undefined, 'script');
 		orders('a pipe operator needs its package', ['library(magrittr)', 'x <- 1:3 %>% sum'], [[0, 1]], undefined, 'script');
+		orders('assign into another environment binds no global', ['e <- new.env()', 'assign("av", 1, envir = e)', 'print(av)', 'av <- 0'], [[0, 1, 3, 2], [0, 3, 1, 2], [0, 3, 2, 1], [3, 0, 1, 2], [3, 0, 2, 1], [3, 2, 0, 1]], undefined, 'script');
+		orders('rm in another environment keeps the global', ['x <- 1', 'e <- new.env(); rm("x", envir = e)', 'print(x)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2]], undefined, 'script');
+		orders('rm within local keeps the global', ['x <- 1', 'local(rm(x))', 'print(x)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2]], undefined, 'script');
+		orders('a super assignment within local binds the global', ['local({ lv <<- 1 })', 'print(lv)'], [[0, 1]], undefined, 'script');
 		orders('a pipe operator that dplyr exports as well', ['library(dplyr)', 'x <- 1:3 %>% sum'], [[0, 1]], undefined, 'script');
 	});
 	describe('removals', () => {

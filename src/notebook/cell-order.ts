@@ -3,7 +3,7 @@ import type { DataflowInformation, ControlDependency  } from '../dataflow/info';
 import type { NormalizedAst, ParentInformation } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { RNode } from '../r-bridge/lang-4.x/ast/model/model';
 import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { DfgVertex, VertexType  } from '../dataflow/graph/vertex';
+import { type DataflowGraphVertexInfo, DfgVertex, VertexType  } from '../dataflow/graph/vertex';
 import { Dataflow } from '../dataflow/graph/df-helper';
 import { type Origin, OriginType } from '../dataflow/origin/dfg-get-origin';
 import { type BrandedIdentifier, Identifier } from '../dataflow/environments/identifier';
@@ -14,6 +14,7 @@ import { statedSignatureOf, statedSignatures } from '../dataflow/environments/de
 import type { DependencyInfo } from '../queries/catalog/dependencies-query/dependencies-query-format';
 import { attachesPackage } from '../queries/catalog/dependencies-query/function-info/library-functions';
 import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
+import { RSymbol } from '../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RFunctionCall, EmptyArgument  } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RIfThenElse } from '../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
@@ -381,11 +382,13 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	for(const [id, vertex] of graph.vertices(true)) {
 		/* what `rm` removes, read off the call itself: flowR applies a removal within the file it is in, and knows none of a name not bound yet */
 		if(DfgVertex.isFunctionCall(vertex) && DfgVertex.hasOrigin(vertex, BuiltInProcName.Rm) && !bodies.has(id)) {
+			/* what it names it never reads, but within `local` or another environment it removes no global */
+			const remove = scoped.has(id) || inOtherEnvironment(vertex, ast) ? () => undefined : (e: CellEffect) => effect(id, e);
 			for(const arg of vertex.args.filter(FunctionArgument.isPositional)) {
 				const name = RString.unquote(NodeId.recoverName(arg.nodeId, ast.idMap) ?? '');
 				if(name !== '') {
 					removed.add(arg.nodeId);
-					effect(id, { removes: resource(CellResource.Variable, name) });
+					remove({ removes: resource(CellResource.Variable, name) });
 				}
 			}
 			const list = vertex.args.find(a => a !== EmptyArgument && a.name === 'list');
@@ -396,11 +399,11 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			}
 			/* `rm(list = setdiff(ls(), "x"))` clears all but the names it keeps, `rm(list = "x")` removes those it names, anything else all */
 			if(RFunctionCall.isNamed(value, Identifier.make('setdiff')) && value.arguments[0] !== EmptyArgument && RFunctionCall.isNamed(valueOf(value.arguments[0]), Identifier.make('ls'))) {
-				effect(id, { clears: true, except: value.arguments.slice(1).flatMap(a => a === EmptyArgument ? [] : strings(a)) });
+				remove({ clears: true, except: value.arguments.slice(1).flatMap(a => a === EmptyArgument ? [] : strings(a)) });
 			} else if(RString.is(value) || RFunctionCall.isNamed(value, Identifier.make('c')) && value.arguments.every(a => a !== EmptyArgument && RString.is(valueOf(a)))) {
-				strings(value).forEach(name => effect(id, { removes: resource(CellResource.Variable, name) }));
+				strings(value).forEach(name => remove({ removes: resource(CellResource.Variable, name) }));
 			} else {
-				effect(id, { clears: true });
+				remove({ clears: true });
 			}
 		}
 	}
@@ -417,7 +420,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		/* a partial definition (`x[1] <- 5`, `x$a <- 1`) changes what is bound already, so it reads it rather than binds it */
 		const partial = DfgVertex.isVariableDefinition(vertex) && vertex.par === true;
 		if(DfgVertex.isVariableDefinition(vertex) && !partial) {
-			if(!scoped.has(id)) {
+			/* `x <<- 1` within `local` binds the global `x`, `assign("x", 1, envir = e)` does not */
+			const global = scoped.has(id) ? Dataflow.definedBySuperAssignment(graph, id) : !Dataflow.targetsOf(graph, id, EdgeType.DefinedBy).some(t => inOtherEnvironment(graph.getVertex(t), ast));
+			if(global) {
 				effect(id, { binds: variable(RString.unquote(name), boundKind(graph, id)) });
 			}
 			continue;
@@ -623,6 +628,13 @@ function valueReads(graph: DataflowGraph, ast: NormalizedAst, qualified: Readonl
  * the data sets R ships. A value named like a base function (`data`, `df`) still needs the cell that binds it.
  */
 const providedByR = (name: string, kind: SymbolKind) => kind === SymbolKind.Function ? baseRExportOwner(name) !== undefined : datasetShape(name) !== undefined;
+
+/** Whether the call works in the environment its `envir` names (`rm(x, envir = e)`), other than the global one. */
+function inOtherEnvironment(vertex: DataflowGraphVertexInfo | undefined, ast: NormalizedAst): boolean {
+	const envir = DfgVertex.isFunctionCall(vertex) ? vertex.args.find(a => a !== EmptyArgument && a.name === 'envir') : undefined;
+	const value = envir === undefined || envir === EmptyArgument ? undefined : valueOf(ast.idMap.get(envir.nodeId));
+	return value !== undefined && !(RFunctionCall.isNamed(value, Identifier.make('globalenv')) || RFunctionCall.isNamed(value, Identifier.make('environment')) || RSymbol.is(value) && value.content === Identifier.make('.GlobalEnv'));
+}
 
 /** the value of an argument, or the node itself if it is none */
 const valueOf = (node: RNode<ParentInformation> | undefined) => RArgument.isWithValue(node) ? node.value : node;

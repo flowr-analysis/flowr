@@ -76,7 +76,7 @@ code, pre { font-family: var(--mono); }
 .cm-cell-ok { color: #009e73; }
 .cm-cell-warn { color: #d55e00; }
 .nbpanel {
-	position: absolute; right: 0; top: calc(100% + .35rem); z-index: 30; width: min(30rem, 100cqi - 2rem); box-sizing: border-box;
+	position: absolute; right: 0; top: calc(100% + .35rem); z-index: 30; width: min(30rem, 100cqi - 2rem); max-height: 70vh; overflow-y: auto; box-sizing: border-box;
 	display: flex; flex-direction: column; gap: .3rem; padding: .6rem .75rem; font-size: .8rem; line-height: 1.4; text-align: left; white-space: normal;
 	background: color-mix(in srgb, var(--panel) 86%, transparent); backdrop-filter: blur(12px) saturate(1.4); -webkit-backdrop-filter: blur(12px) saturate(1.4);
 	color: var(--fg); border: 1px solid var(--border); border-radius: .5rem; box-shadow: 0 6px 24px rgb(0 0 0 / .18);

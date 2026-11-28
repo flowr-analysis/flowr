@@ -76,6 +76,10 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('a package a helper function uses', ['f <- function(df) mutate(df)', 'library(dplyr)', 'f(x)'], [[0, 1, 2], [1, 0, 2]]);
 		orders('reads in a function body are no reads of the cell', ['f <- function() y', 'y <- 1'], [[0, 1], [1, 0]]);
 	});
+	/* found by running the orders in R */
+	describe('checked against R', () => {
+		orders('a for loop binds its variable', ['for (i in 1:3) NULL', 'print(i)'], [[0, 1]], undefined, 'script');
+	});
 	describe('removals', () => {
 		orders('use after rm', ['x <- 5', 'rm(x)', 'print(x)'], [[0, 1], [0, 2, 1], [1, 0, 2]]);
 		orders('rm before definition', ['rm(x)', 'print(x)', 'x <- 5'], [[0, 2, 1], [2, 0], [2, 1, 0]]);

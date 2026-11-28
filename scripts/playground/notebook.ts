@@ -11,7 +11,7 @@ import { button, el } from '../page-lib/dom';
 import { codeOfInput, isRSession, parseRSession, PromptWidth } from './r-session';
 import { jupyterRecordedRuns } from '../../src/project/plugins/file-plugins/files/flowr-jupyter-file';
 import type { SourceRange } from '../../src/util/range';
-import { affectedCells, type CellFacts, checkOrder, describeFailure, describeHazard, describeNeed, describeRunStates, orderHazards, reorderCells, runStates, RunState, workingOrders } from '../../src/notebook/cell-order';
+import { affectedCells, type CellFacts, checkOrder, describeFailure, describeHazard, describeLinks, describeNeed, describeRunStates, orderHazards, reorderCells, runStates, RunState, workingOrders } from '../../src/notebook/cell-order';
 
 /** Whether the file is an R Markdown or Quarto document. */
 export const isMarkdownDocument = (name: string): boolean => /\.(rmd|rmarkdown|qmd)$/i.test(name);
@@ -1310,6 +1310,25 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 			}
 		}
 	});
+}
+
+/**
+ * The status of a project of several scripts that read of each other, shown as the notebook status is: whether an entry
+ * file says in which order they run, else the order that works. Nothing shows for a project whose files do not read of each other.
+ */
+export function showProjectStatus(host: HTMLElement, facts: readonly CellFacts[], entry: string | undefined, name: (i: number) => string, fix: () => void): void {
+	const links = describeLinks(facts, name);
+	if(links.length === 0) {
+		host.hidden = true;
+		return;
+	}
+	const order = workingOrders(facts).take(256).find(o => o.length === facts.length);
+	const wrong = entry === undefined;
+	const chip = button(`nbchip${wrong ? ' nbchip-issue' : ''}`, '', [...links, entry === undefined ? 'no file says in which order the files run' : `${entry} says in which order they run`].join('\n'), fix);
+	chip.append(wrong ? iconOf('cm-cell-warn', WarnIcon, '') : iconOf('cm-cell-ok', CheckIcon, ''),
+		el('span', 'label', !wrong ? `runs via ${entry}` : order === undefined ? 'files read of each other in a cycle' : `no main.R, works as ${order.map(name).join(' \u2192 ')}`));
+	host.replaceChildren(chip);
+	host.hidden = false;
 }
 
 /** the cell decorations of a notebook, each code cell runnable with `run` */

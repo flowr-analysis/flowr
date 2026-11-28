@@ -54,8 +54,8 @@ import { explain } from '../page-lib/lint-text';
 import { evalInR, type RunInput, setupRunR } from './run-r';
 import { FileRole, FlowrInlineTextFile } from '../../src/project/context/flowr-file';
 import { isRSession, parseRSession, sessionAsScript } from './r-session';
-import { cellNamer, cellTitles, languageOf, loadNotebook, NotebookRun, notebookCells, rewriteCells, showCellFacts, writesR } from './notebook';
-import { analyzeNotebook, analyzeProject, type CellFacts } from '../../src/notebook/cell-order';
+import { cellNamer, cellTitles, languageOf, loadNotebook, NotebookRun, notebookCells, rewriteCells, showCellFacts, showProjectStatus, writesR } from './notebook';
+import { analyzeNotebook, analyzeProject, type CellFacts, projectEntry } from '../../src/notebook/cell-order';
 import { Mermaid } from '../../src/util/mermaid/mermaid';
 import { CellGraph } from '../../src/notebook/cell-graph';
 import { CellOrderMermaid } from '../../src/notebook/cell-order-mermaid';
@@ -3067,6 +3067,17 @@ function showSignatures(into: HTMLElement): void {
 	focusSignatures();
 }
 
+/** how the files of a project run together, for a project of scripts rather than a notebook; a click shows the lints with the fix */
+async function showFileOrder(built: FlowrAnalyzer): Promise<void> {
+	const host = document.getElementById('projstatus');
+	const [cells, facts] = await Promise.all([analyzeNotebook(built), analyzeProject(built)]);
+	if(host === null || cells.length > 0) {
+		host?.toggleAttribute('hidden', true);
+		return;
+	}
+	showProjectStatus(host, facts, projectEntry(built), i => fileName(facts[i].cell.file), () => tabs.select(PlaygroundBox.Lints));
+}
+
 /** the tabs the page fills itself, only the open one being built */
 function showExtraTabs(): void {
 	const graphs = section(GraphsTab), signatures = section(SignaturesTab);
@@ -3611,6 +3622,7 @@ async function analyze(): Promise<number> {
 	shownContracts = guards === undefined ? [] : programContracts(guards, info.graph, idMap, placeIn(idMap, elsewhere));
 	showContracts(guards === undefined ? undefined : shownContracts);
 	showExtraTabs();
+	void showFileOrder(built);
 	showMarks();
 	return took;
 }

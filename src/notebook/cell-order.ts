@@ -18,6 +18,8 @@ import { RSymbol } from '../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RFunctionCall, EmptyArgument  } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RIfThenElse } from '../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
+import { RBinaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
+import { RFunctionDefinition } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { type Line, SourceRange } from '../util/range';
 import { uniqueArray } from '../util/collections/arrays';
 import { baseRExportOwner } from '../util/r-base-packages';
@@ -427,9 +429,13 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			attachedNames(graph, ast, id).forEach(name => effect(id, { binds: resource(CellResource.Attached, name) }));
 		}
 		/* what `rm` removes, read off the call itself: flowR applies a removal within the file it is in, and knows none of a name not bound yet */
-		if(DfgVertex.isFunctionCall(vertex) && DfgVertex.hasOrigin(vertex, BuiltInProcName.Rm) && !bodies.has(id)) {
+		/* in a function body only a removal from the global environment counts, where the function is called */
+		const inBody = bodies.has(id);
+		if(DfgVertex.isFunctionCall(vertex) && DfgVertex.hasOrigin(vertex, BuiltInProcName.Rm) && (!inBody || inGlobalEnvironment(vertex, ast) === true)) {
+			const fn = inBody ? RNode.findEnclosing(id, ast.idMap, RFunctionDefinition.is) : undefined;
+			const at = fn === undefined ? [id] : graph.ingoingEdges(fn)?.entries().filter(([, e]) => DfEdge.includesType(e, EdgeType.Calls)).map(([from]) => from).toArray() ?? [];
 			/* what it names it never reads, but within `local` or another environment it removes no global */
-			const remove = scoped.has(id) || inOtherEnvironment(vertex, ast) ? () => undefined : (e: CellEffect) => effect(id, e);
+			const remove = scoped.has(id) || inOtherEnvironment(vertex, ast) ? () => undefined : (e: CellEffect) => at.forEach(a => effect(a, e));
 			for(const arg of vertex.args.filter(FunctionArgument.isPositional)) {
 				const name = RString.unquote(NodeId.recoverName(arg.nodeId, ast.idMap) ?? '');
 				if(name !== '') {
@@ -475,26 +481,35 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		}
 		/* a partial definition (`x[1] <- 5`, `x$a <- 1`) changes what is bound already, so it reads it rather than binds it */
 		const partial = DfgVertex.isVariableDefinition(vertex) && vertex.par === true;
+		/* the left side of an assigning pipe (`x %<>% rev`) is what the call it is piped into reads, before it is bound anew */
+		const piped = DfgVertex.isVariableDefinition(vertex) && graph.ingoingEdges(id)?.values().some(e => DfEdge.includesType(e, EdgeType.Reads) && DfEdge.includesType(e, EdgeType.Argument)) === true;
 		if(DfgVertex.isVariableDefinition(vertex) && !partial) {
 			/* `x <<- 1` within `local` binds the global `x`, `assign("x", 1, envir = e)` does not */
 			const global = scoped.has(id) ? Dataflow.definedBySuperAssignment(graph, id) : !Dataflow.targetsOf(graph, id, EdgeType.DefinedBy).some(t => inOtherEnvironment(graph.getVertex(t), ast));
 			if(global) {
 				effect(at, { binds: variable(RString.unquote(name), boundKind(graph, id)) });
 			}
-			continue;
+			if(!piped) {
+				continue;
+			}
 		}
 		const call = DfgVertex.isFunctionCall(vertex);
 		/* an assignment reads what it assigns, not a function (flowR may link one within `local` to the function it returns) */
 		const assignment = DfgVertex.hasOrigin(vertex, BuiltInProcName.Assignment) || DfgVertex.hasOrigin(vertex, BuiltInProcName.SuperAssignment);
-		if(!call && !partial && !DfgVertex.isUse(vertex) || call && (assignment || Identifier.getNamespace(vertex.name) !== undefined)) {
+		/* an operator that assigns (`x %<>% rev`, which flowR runs as `x <- rev(x)`) is a call of the package it comes from */
+		const node = ast.idMap.get(id);
+		const written = RBinaryOp.is(node) ? Identifier.make(node.operator) : RFunctionCall.isNamed(node) ? Identifier.getName(node.functionName.content) : undefined;
+		if(assignment && DfgVertex.isFunctionCall(vertex) && written !== undefined && written !== Identifier.getName(vertex.name)) {
+			read({ ...variable(String(written), SymbolKind.Function), id: at, call: true });
+		}
+		if(!call && !partial && !piped && !DfgVertex.isUse(vertex) || call && (assignment || Identifier.getNamespace(vertex.name) !== undefined)) {
 			continue;
 		}
 		/* what a partial definition reads: the definitions of its name before it, not the replacement call it reads as well */
-		const user = (partial ? Dataflow.targetsOf(graph, id, EdgeType.Reads).filter(t => DfgVertex.isVariableDefinition(graph.getVertex(t))).map((target): Origin => ({ type: OriginType.ReadVariableOrigin, id: target })) : definedBy(graph, id)).map(attachedBy);
+		const user = (partial || piped ? Dataflow.targetsOf(graph, id, EdgeType.Reads).filter(t => DfgVertex.isVariableDefinition(graph.getVertex(t))).map((target): Origin => ({ type: OriginType.ReadVariableOrigin, id: target })) : definedBy(graph, id)).map(attachedBy);
 		const kind = call ? SymbolKind.Function : values.has(id) ? SymbolKind.Value : SymbolKind.Any;
 		/* `get("x")` and `exists("x")` read the name they are given (flowR resolves it on a vertex of its own), unless the cell binds it itself */
 		if(call && DfgVertex.hasOrigin(vertex, BuiltInProcName.Get)) {
-			const node = ast.idMap.get(id);
 			const first = RFunctionCall.is(node) ? node.arguments.find(a => a !== EmptyArgument) : undefined;
 			const named = valueOf(first);
 			const target = vertex.args.find(a => a !== EmptyArgument);
@@ -749,12 +764,15 @@ function valueReads(graph: DataflowGraph, ast: NormalizedAst, qualified: Readonl
  */
 const providedByR = (name: string, kind: SymbolKind) => kind === SymbolKind.Function ? baseRExportOwner(name) !== undefined : datasetShape(name) !== undefined;
 
-/** Whether the call works in the environment its `envir` names (`rm(x, envir = e)`), other than the global one. */
-function inOtherEnvironment(vertex: DataflowGraphVertexInfo | undefined, ast: NormalizedAst): boolean {
+/** Whether the call works in the global environment, as its `envir` names it (`rm(x, envir = globalenv())`), `undefined` if it names none. */
+function inGlobalEnvironment(vertex: DataflowGraphVertexInfo | undefined, ast: NormalizedAst): boolean | undefined {
 	const envir = DfgVertex.isFunctionCall(vertex) ? vertex.args.find(a => a !== EmptyArgument && a.name === 'envir') : undefined;
 	const value = envir === undefined || envir === EmptyArgument ? undefined : valueOf(ast.idMap.get(envir.nodeId));
-	return value !== undefined && !(RFunctionCall.isNamed(value, Identifier.make('globalenv')) || RFunctionCall.isNamed(value, Identifier.make('environment')) || RSymbol.is(value) && value.content === Identifier.make('.GlobalEnv'));
+	return value === undefined ? undefined : RFunctionCall.isNamed(value, Identifier.make('globalenv')) || RFunctionCall.isNamed(value, Identifier.make('environment')) || RSymbol.is(value) && value.content === Identifier.make('.GlobalEnv');
 }
+
+/** Whether the call works in the environment its `envir` names (`rm(x, envir = e)`), other than the global one. */
+const inOtherEnvironment = (vertex: DataflowGraphVertexInfo | undefined, ast: NormalizedAst) => inGlobalEnvironment(vertex, ast) === false;
 
 /** the value of an argument, or the node itself if it is none */
 const valueOf = (node: RNode<ParentInformation> | undefined) => RArgument.isWithValue(node) ? node.value : node;
@@ -779,14 +797,17 @@ function openReadsOfCalled(call: NodeId, graph: DataflowGraph, scoped: ReadonlyS
 		const given = new Set(DfgVertex.isFunctionCall(caller) ? caller.args.flatMap(a => a === EmptyArgument ? [] : [a.nodeId]) : []);
 		/* the default of a parameter the call gives an argument for is never evaluated */
 		const defaulted = (id: NodeId) => graph.getVertex(id)?.cds?.some(cd => cd.byPromise === true && Dataflow.targetsOf(graph, cd.id, EdgeType.DefinedByOnCall).some(t => given.has(t))) === true;
-		for(const target of Dataflow.callTargetsOf(at, graph)) {
+		/* the hook a call registers (`on.exit(print(x))`) runs when the function registering it ends, within it */
+		const hooks = DfgVertex.hasOrigin(caller, BuiltInProcName.RegisterHook) ? [...given].filter(a => DfgVertex.isFunctionDefinition(graph.getVertex(a))) : [];
+		for(const target of [...Dataflow.callTargetsOf(at, graph), ...hooks]) {
 			const fn = graph.getVertex(target);
 			if(seen.has(target) || !DfgVertex.isFunctionDefinition(fn)) {
 				continue;
 			}
 			seen.add(target);
+			const scope = graph.idMap === undefined || graph.idMap.has(target) ? target : RNode.findEnclosing(at, graph.idMap, RFunctionDefinition.is) ?? target;
 			/* what the function defines, in the functions it defines as well (`inner <- function() v <<- 1`) */
-			const inside = (id: NodeId) => graph.idMap !== undefined && RNode.findEnclosing(id, graph.idMap, n => n.info.id === target) !== undefined;
+			const inside = (id: NodeId) => graph.idMap !== undefined && RNode.findEnclosing(id, graph.idMap, n => n.info.id === scope) !== undefined;
 			for(const id of fn.subflow.graph) {
 				const vertex = graph.getVertex(id);
 				const resolved = definedBy(graph, id);

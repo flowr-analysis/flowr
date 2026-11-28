@@ -115,6 +115,9 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('attach of an environment binds its names', ['e <- new.env(); e$ev <- 1; attach(e)', 'print(ev)'], [[0, 1]], undefined, 'script');
 		orders('detach takes away what attach brought in', ['attach(list(bb = 2), name = "L")', 'detach("L")', 'print(bb)'], [[0, 1], [0, 2, 1]], undefined, 'script');
 		orders('detach without a name takes away the last attach', ['attach(list(bb = 2))', 'detach()', 'print(bb)'], [[0, 1], [0, 2, 1], [1, 0, 2]], undefined, 'script');
+		orders('an assigning pipe needs its package and reads its left side', ['library(magrittr)', 'x <- 1:3', 'x %<>% rev'], [[0, 1, 2], [1, 0, 2]], undefined, 'script');
+		orders('on.exit reads what its hook reads', ['f <- function() { on.exit(print(oe)); 1 }', 'f()', 'oe <- 1'], [[0, 2, 1], [2, 0, 1]], undefined, 'script');
+		orders('rm of a global in a function removes it where called', ['x <- 1', 'f <- function() rm(x, envir = globalenv()); f()', 'print(x)'], [[0, 1], [0, 2, 1], [1, 0, 2]], undefined, 'script');
 		orders('detach needs what it detaches', ['attach(mtcars)', 'print(mean(hp))', 'detach(mtcars)'], [[0, 1, 2], [0, 2]], undefined, 'script');
 	});
 	describe('removals', () => {

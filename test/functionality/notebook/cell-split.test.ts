@@ -36,6 +36,13 @@ describe('Breaking a cycle of cells', withTreeSitter(parser => {
 		const facts = await analyzeNotebook(await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', doc)] }));
 		assert.deepStrictEqual(cellsInCycle(facts), [0, 1]);
 	});
+	test('a statement moves to the end of the notebook', async() => {
+		assert.deepStrictEqual(await split(['x <- y\nz <- 1', 'y <- z']), { cell: 0, from: 2, to: 2, before: undefined });
+	});
+	test('a notebook that no order runs for want of what no cell provides needs no split', async() => {
+		/* `e` is gone before it is read, wherever the cells run */
+		assert.isUndefined(await split(['a <- 1\nb <- a + 1', 'rm(e)\ne <- e + 1', 'd[1] <- 2']));
+	});
 	test('a notebook some order runs needs no split', async() => {
 		assert.isUndefined(await split(['print(y)', 'y <- 1']));
 	});

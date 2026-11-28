@@ -1,5 +1,4 @@
 import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
-import { RoleInParent } from '../r-bridge/lang-4.x/ast/model/processing/role';
 import { type Line, SourceRange } from '../util/range';
 import { analyzeNotebook, type CellFacts, type CellIndex, checkOrder, firstWorkingOrder, type NotebookCell } from './cell-order';
 
@@ -20,13 +19,13 @@ const runs = (facts: readonly CellFacts[], order: readonly number[]) => checkOrd
  */
 export async function splitForCycle(analyzer: ReadonlyFlowrAnalysisProvider): Promise<CellSplit | undefined> {
 	const facts = await analyzeNotebook(analyzer);
-	if(facts.length < 2 || firstWorkingOrder(facts) !== undefined) {
+	/* a notebook that fails for want of what no cell provides fails wherever its statements go */
+	if(facts.length < 2 || firstWorkingOrder(facts) !== undefined || cellsInCycle(facts).length === 0) {
 		return undefined;
 	}
 	/* each top-level statement as a cell of its own, in the order of the notebook; those of one cell share its session */
-	const { idMap } = await analyzer.normalize();
-	const statements = [...idMap.values()]
-		.filter(n => n.info.role === RoleInParent.ExpressionListChild && idMap.get(n.info.parent ?? '')?.info.parent === undefined)
+	const { ast } = await analyzer.normalize();
+	const statements = ast.files.flatMap(f => f.root.children)
 		.flatMap(n => {
 			const range = SourceRange.fromNode(n);
 			const cell = range === undefined ? -1 : facts.findIndex(f => range[0] >= f.cell.from && range[0] <= f.cell.to);

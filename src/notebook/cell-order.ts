@@ -653,11 +653,13 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			}
 			/* a cell that removes a variable before it reads it (`rm(list = ls()); a + 1`) lacks it whatever ran before */
 			/* only what a cell binds is in the global environment that `rm` clears, R's own functions are not */
-			const removedBefore = use.resource === CellResource.Variable && use.soft !== true && facts.some(o => provides(o, symbol)) && raw[i].effects.some(e => endsBefore(e.at, use.id)
+			const removedBefore = use.resource === CellResource.Variable && facts.some(o => provides(o, symbol)) && raw[i].effects.some(e => endsBefore(e.at, use.id)
 				&& ('removes' in e.effect && e.effect.removes.name === use.name || 'clears' in e.effect && !e.effect.except?.includes(use.name)));
 			if(removedBefore) {
-				/* no symbol of any session satisfies it */
-				needs.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [], providers: [] });
+				/* no symbol of any session satisfies it, and what only asks for it (`exists("x")`) gets the same whatever ran before */
+				if(use.soft !== true) {
+					needs.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [], providers: [] });
+				}
 				continue;
 			}
 			/* state the cell starts afresh with comes from no other cell, a draw without a plot of its own fails */

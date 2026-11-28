@@ -296,6 +296,12 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 	test('cells that bind a name anew before they read it are no hazard', async() => {
 		assert.deepStrictEqual(orderHazards(await factsOf(parser, ['x <- 1; print(x)', 'x <- 2; print(x)'])), []);
 	});
+	/* checked against R: after its own `rm(b)`, the cell gets 2 whatever ran before */
+	test('asking for a name the cell removed before needs nothing', async() => {
+		const facts = await scriptFacts(parser, ['rm(b)\na <- if (exists("b")) b else 2', 'b <- 1']);
+		assert.deepStrictEqual(facts[0].needs, []);
+		assert.deepStrictEqual(runStates(facts, [1, 0]).map(s => `${s.cell}:${s.state}`), ['0:up to date', '1:up to date']);
+	});
 	/* checked against R: the first cell fails on `d` and never binds it, a self-only name still constrains no order */
 	test('a run lacking what only its own cell binds later is missing', async() => {
 		const facts = await scriptFacts(parser, ['print(d); d <- 1', 'print(d)', 'b[1] <- 5']);

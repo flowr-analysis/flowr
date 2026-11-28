@@ -110,6 +110,22 @@ describe('Linter output', () => {
 			assert.strictEqual(change.replacements[0].insertedContent.text, '');
 		});
 
+		test('the edits of one fix make one sarif fix, an alternative another', () => {
+			const at = (line: number) => [line, 1, line, 3, '/p/a.R'];
+			const results = {
+				'unused-import': {
+					results: [{
+						certainty:    LintingResultCertainty.Uncertain, involvedId:   0, loc:          at(2), package:      'ggplot2', version:      '3.5.1',
+						quickFix:     [{ type: 'remove', description: 'drop both', loc: at(2) }, { type: 'remove', description: 'drop both', loc: at(4) }],
+						alternatives: [[{ type: 'replace', description: 'comment it', loc: at(2), replacement: '# ' }]]
+					}],
+					'.meta': {}
+				}
+			} as unknown as LinterQueryResult['results'];
+			const fixes = sarifOf(results).runs[0].results[0].fixes ?? [];
+			assert.deepStrictEqual(fixes.map(f => [f.description.text, f.artifactChanges.length]), [['drop both', 2], ['comment it', 1]]);
+		});
+
 		test('a finding without a quick fix carries no fixes at all', () => {
 			assert.isUndefined(sarifOf(unusedImport('/p/a.R', false)).runs[0].results[0].fixes);
 		});

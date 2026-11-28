@@ -31,7 +31,7 @@ const replaceLines = (rows: readonly string[], change: { readonly from: number, 
 });
 
 /**
- * Moves the cells so that the notebook runs top to bottom, the text between them staying or moving along with the cell below it.
+ * The fixes to choose from: moving the cells so that the notebook runs top to bottom, the text between them staying or moving along with the cell below it.
  * Cells that need each other in a cycle no order mends, so then one statement moves out of its cell into one of its own.
  */
 async function reorder(rows: readonly string[], facts: readonly CellFacts[], file: string | undefined, analyzer: Parameters<typeof splitForCycle>[0]): Promise<LintQuickFix[]> {
@@ -68,16 +68,18 @@ export const NOTEBOOK_CELL_ORDER = {
 		const results: NotebookCellOrderResult[] = checkOrder(facts, facts.map((_, i) => i)).flatMap(({ cell, missing }) => missing.map(need => {
 			const loc = SourceLocation.fromNode(ast.idMap.get(need.id));
 			return {
-				certainty:  need.soft ? LintingResultCertainty.Uncertain : LintingResultCertainty.Certain,
-				involvedId: need.id,
+				certainty:    need.soft ? LintingResultCertainty.Uncertain : LintingResultCertainty.Certain,
+				involvedId:   need.id,
 				loc,
-				name:       need.name,
-				resource:   need.resource,
+				name:         need.name,
+				resource:     need.resource,
 				cell,
-				providers:  need.providers,
-				providedAt: need.providers.map(p => facts[p].cell.from),
+				providers:    need.providers,
+				providedAt:   need.providers.map(p => facts[p].cell.from),
 				/* only cells with fences or markers can be moved as text, a transcript or the json of a notebook cannot */
-				quickFix:   fix.length > 0 ? fix : undefined,
+				/* each fix is a single edit, the reorders are alternatives to one another */
+				quickFix:     fix.length > 0 ? fix.slice(0, 1) : undefined,
+				alternatives: fix.length > 1 ? fix.slice(1).map(f => [f]) : undefined
 			};
 		}));
 		return { results, '.meta': {} };

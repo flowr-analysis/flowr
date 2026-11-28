@@ -2,7 +2,7 @@ import { assert, describe, test } from 'vitest';
 import { withTreeSitter } from '../_helper/shell';
 import { analyze } from '../_helper/analyzer';
 import { FlowrInlineTextFile } from '../../../src/project/context/flowr-file';
-import { LintingResultCertainty, LintingResults } from '../../../src/linter/linter-format';
+import { LintingResultCertainty, LintingResults, LintQuickFix } from '../../../src/linter/linter-format';
 import { LintQuickFixes } from '../../../src/linter/linter-fix';
 import { SourceLocation } from '../../../src/util/range';
 import type { NotebookCellOrderResult } from '../../../src/linter/rules/notebook-cell-order';
@@ -44,6 +44,10 @@ describe('notebook cell order', withTreeSitter(parser => {
 			const fixes = (await lint(cycle)).flatMap(f => f.quickFix ?? []);
 			assert.isTrue(fixes.length > 0 && fixes.every(f => f.description.startsWith('The cells need each other')));
 			assert.deepStrictEqual(await lint(LintQuickFixes.apply(cycle, fixes.slice(0, 1))), []);
+		});
+		test('the reorders with and without the text are alternatives, each a fix of its own', async() => {
+			const [found] = await lint(text);
+			assert.deepStrictEqual(LintQuickFix.choices(found).map(fix => fix.map(f => f.description)), [['Reorder the cells to run top to bottom'], ['Reorder the cells with the text above each']]);
 		});
 		test('a name read several times in a cell is one finding', async() => {
 			assert.lengthOf(await lint(rmd(['print(y); print(y + y)', 'y <- 1'])), 1);

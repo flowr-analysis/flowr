@@ -517,9 +517,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		}
 		/* the name a call resolved to, as an operator's lexeme is all of `x %>% f` */
 		const name = DfgVertex.isFunctionCall(vertex) ? Identifier.getName(vertex.name) : NodeId.recoverName(id, ast.idMap);
-		/* a call of what an expression gives (`opts_chunk$set(...)`) names nothing it reads, nor does `knitr::opts_chunk` read a global */
+		/* `knitr::opts_chunk` reads no global */
 		const node = ast.idMap.get(id);
-		if(name === undefined || RFunctionCall.isUnnamed(node) || RSymbol.is(node) && Identifier.getNamespace(node.content) !== undefined) {
+		if(name === undefined || RSymbol.is(node) && Identifier.getNamespace(node.content) !== undefined) {
 			continue;
 		}
 		/* a partial definition (`x[1] <- 5`, `x$a <- 1`) changes what is bound already, so it reads it and binds it anew */
@@ -571,7 +571,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		const local = (o: { id: NodeId }) => cellOf(o.id) === c && before(o.id, at) < 0 && (vertex.cds !== undefined || unconditional(graph, o.id));
 		/* one that always happens before satisfies it whatever else may reach it (`i <- 1; while (i < 9) i <- i + 1`), as does one under the same conditions as the read (`g({ x <- 1; x })`) */
 		const dominates = (o: { id: NodeId }) => local(o) && !bodies.has(o.id) && unconditional(graph, o.id, vertex.cds);
-		if(!user.every(local) && !user.some(dominates) || user.length === 0) {
+		/* a call of what an expression gives (`opts_chunk$set(...)`) names nothing it reads, but runs what the function it gives reads */
+		if((!user.every(local) && !user.some(dominates) || user.length === 0) && !RFunctionCall.isUnnamed(node)) {
 			read({ ...variable(name, kind), id: at, call, ...existsGuarded(vertex.cds, name) || caught(id) ? { soft: true } : {}, ...partial ? { changes: true } : {} });
 			/* what flowR resolves the read to binds the name, even where no assignment does (`attach`, `assign`, ...) */
 			/* unless it reads a variable, as calling `g` after `g <- make()` reaches the function `make` returns as well */

@@ -296,6 +296,13 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 	test('cells that bind a name anew before they read it are no hazard', async() => {
 		assert.deepStrictEqual(orderHazards(await factsOf(parser, ['x <- 1; print(x)', 'x <- 2; print(x)'])), []);
 	});
+	/* checked against R: a rerun of `d[1] <- d[1] + 1` changes d, one of `b[1] <- 5` does not */
+	test('a partial definition building on the old value accumulates and provides', async() => {
+		const facts = await scriptFacts(parser, ['d <- c(1, 2); b <- 1', 'd[1] <- d[1] + 1', 'b[1] <- 5', 'print(d)']);
+		assert.deepStrictEqual(orderHazards(facts).map(h => `${h.kind} ${h.cell} ${h.need.name} ${h.providers.join(',')}`), [`${HazardKind.Accumulates} 1 d 0`]);
+		assert.deepStrictEqual(facts[3].needs.map(n => n.providers), [[0, 1]]);
+		assert.deepStrictEqual(runStates(facts, [0, 1, 3, 1]).map(s => `${s.cell}:${s.state}`), ['0:up to date', '1:repeated', '3:stale']);
+	});
 	describe('reordering the cells as text', () => {
 		async function reordered(doc: string, withText: boolean) {
 			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', doc)] });

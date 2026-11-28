@@ -99,6 +99,8 @@ export interface CellNeed {
 	readonly providers: readonly CellIndex[]
 	/** the cell reads global state (an option, the seed, ...) another cell sets: it runs either way, but what it does depends on the order */
 	readonly soft?:     true
+	/** the cell reads the name only to change a part of it (`x[1] <- 5`), so running it again does not build on its own result */
+	readonly changes?:  true
 }
 
 /** What running a cell does to the session, in the order the cell does it. */
@@ -123,6 +125,7 @@ interface CellRead extends CellSymbol {
 	readonly soft?:     true
 	/** a read of a function body the cell calls, which a binding of the cell itself may satisfy as well */
 	readonly deferred?: true
+	readonly changes?:  true
 }
 
 /** The session between cells: what is bound, by {@link sessionKey}, and to what. */
@@ -484,17 +487,17 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		if(name === undefined) {
 			continue;
 		}
-		/* a partial definition (`x[1] <- 5`, `x$a <- 1`) changes what is bound already, so it reads it rather than binds it */
+		/* a partial definition (`x[1] <- 5`, `x$a <- 1`) changes what is bound already, so it reads it and binds it anew */
 		const partial = DfgVertex.isVariableDefinition(vertex) && vertex.par === true;
 		/* the left side of an assigning pipe (`x %<>% rev`) is what the call it is piped into reads, before it is bound anew */
 		const piped = DfgVertex.isVariableDefinition(vertex) && graph.ingoingEdges(id)?.values().some(e => DfEdge.includesType(e, EdgeType.Reads) && DfEdge.includesType(e, EdgeType.Argument)) === true;
-		if(DfgVertex.isVariableDefinition(vertex) && !partial) {
+		if(DfgVertex.isVariableDefinition(vertex)) {
 			/* `x <<- 1` within `local` binds the global `x`, `assign("x", 1, envir = e)` does not */
 			const global = scoped.has(id) ? Dataflow.definedBySuperAssignment(graph, id) : !Dataflow.targetsOf(graph, id, EdgeType.DefinedBy).some(t => inOtherEnvironment(graph.getVertex(t), ast));
 			if(global) {
-				effect(at, { binds: variable(RString.unquote(name), boundKind(graph, id)) });
+				effect(at, { binds: variable(RString.unquote(name), partial ? SymbolKind.Any : boundKind(graph, id)) });
 			}
-			if(!piped) {
+			if(!piped && !partial) {
 				continue;
 			}
 		}
@@ -533,7 +536,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		/* a definition of the cell itself only satisfies the read if it always happens before */
 		const local = (o: { id: NodeId }) => cellOf(o.id) === c && before(o.id, at) < 0 && (vertex.cds !== undefined || unconditional(graph, o.id));
 		if(!user.every(local) || user.length === 0) {
-			read({ ...variable(name, kind), id: at, call, ...existsGuarded(vertex.cds, name) || caught(id) ? { soft: true } : {} });
+			read({ ...variable(name, kind), id: at, call, ...existsGuarded(vertex.cds, name) || caught(id) ? { soft: true } : {}, ...partial ? { changes: true } : {} });
 			/* what flowR resolves the read to binds the name, even where no assignment does (`attach`, `assign`, ...) */
 			/* unless it reads a variable, as calling `g` after `g <- make()` reaches the function `make` returns as well */
 			const assigned = user.some(o => o.type === OriginType.ReadVariableOrigin);
@@ -664,7 +667,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			/* what R provides itself (base functions, data sets) runs without any cell, a cell redefining it only changes what it reads */
 			const byR = use.resource === CellResource.Variable && providedByR(use.name, use.kind);
 			if(providers.length > 0) {
-				needs.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [symbol], providers, soft: use.soft ?? (byR ? true : undefined) });
+				needs.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [symbol], providers, soft: use.soft ?? (byR ? true : undefined), changes: use.changes });
 				continue;
 			}
 			if(use.resource !== CellResource.Variable) {
@@ -938,7 +941,7 @@ export interface OrderHazard {
 
 const drawsOn = (need: CellNeed) => need.resource === CellResource.State && need.name === PlotState.name;
 /** whether the cell binds the variable or state (as `runif` advances the seed) it needs from another cell, after reading it, but not a plot it opens anew after drawing on the old one */
-const rebinds = (facts: CellFacts, need: CellNeed) => (need.resource === CellResource.Variable || need.resource === CellResource.State && !drawsOn(need)) && need.anyOf.some(s => provides(facts, s));
+const rebinds = (facts: CellFacts, need: CellNeed) => !need.changes && (need.resource === CellResource.Variable || need.resource === CellResource.State && !drawsOn(need)) && need.anyOf.some(s => provides(facts, s));
 /** whether running the cell again changes what it did before: it builds on its own result or draws once more */
 const buildsOnItself = (facts: CellFacts, need: CellNeed) => rebinds(facts, need) || drawsOn(need);
 const reads = (facts: CellFacts, need: CellNeed) => facts.needs.some(n => n.resource === need.resource && n.name === need.name);

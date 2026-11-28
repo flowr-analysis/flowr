@@ -1083,7 +1083,8 @@ export function runStates(facts: readonly CellFacts[], runs: readonly CellIndex[
 	}
 	return [...last].sort(([a], [b]) => a - b).map(([i, k]): CellRunState => {
 		const missing = replayed[k].missing;
-		const below = facts[i].needs.find(n => !n.soft && (usedCell(k, n) ?? -1) > i);
+		/* a soft read as well: what `exists("x")` or an option gives decides what the cell computes */
+		const below = facts[i].needs.find(n => (usedCell(k, n) ?? -1) > i);
 		/* a cell building on its own result that ran more than once since the run that bound what it builds on, its own first run counting */
 		const again = facts[i].needs.filter(n => buildsOnItself(facts[i], n)).find(n => runs.slice(Math.max(0, replayed[k].used.get(n) ?? 0), k + 1).filter(c => c === i).length > 1);
 		/* the facts are those of the code as it is now, so they say nothing about the run of a cell edited since */

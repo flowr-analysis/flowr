@@ -240,18 +240,36 @@ async function main(): Promise<void> {
 	}
 }
 
-/** serves the playground, rebuilding and reloading open pages on every change */
+/**
+ * Serves the playground, rebuilding on every change and reloading open pages once a build works: a build that fails
+ * keeps the last page that worked, says what is wrong, and the next change that mends it brings the page back.
+ */
 async function watch(writeIndex: () => void): Promise<void> {
 	const reload = serveWiki('playground/', 8000, true);
-	const rebuilt = { name: 'reload', setup: (b: { onEnd(f: () => void): void }) => b.onEnd(reload) };
+	const rebuilt = { name:  'reload', setup: (b: { onEnd(f: (result: { readonly errors: readonly unknown[] }) => void): void }) => b.onEnd(result => {
+		if(result.errors.length === 0) {
+			reload();
+		} else {
+			console.error(`the playground does not build (${result.errors.length} error${result.errors.length === 1 ? '' : 's'}), it reloads once it does`);
+		}
+	}) };
 	const options = bundleOptions(path.join(Target, 'bundle.js'));
 	await (await context({ ...options, plugins: [...options.plugins, rebuilt] })).watch();
 	let pending: NodeJS.Timeout | undefined;
+	/* the page and its examples may be half written when they are saved, so a failure waits for the next save */
+	const rewrite = () => {
+		try {
+			writeIndex();
+			reload();
+		} catch(error) {
+			console.error(`the playground page does not build, it reloads once it does: ${String(error)}`);
+		}
+	};
 	for(const dir of [path.join('scripts', 'playground'), path.join('scripts', 'partials')]) {
 		fs.watch(dir, { recursive: true }, (_event, file) => {
 			if(file !== null && !file.endsWith('.ts')) {
 				clearTimeout(pending);
-				pending = setTimeout(() => (writeIndex(), reload()), 100);
+				pending = setTimeout(rewrite, 100);
 			}
 		});
 	}

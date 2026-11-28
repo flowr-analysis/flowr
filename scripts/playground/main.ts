@@ -2754,10 +2754,10 @@ const cellLabel = () => {
 	return (i: number) => `cell ${name(i)}`;
 };
 /** the simplifications of the control flow graph by the names a graph's options give them, as in `cfg:bb,dead` */
-const CfgPasses: Readonly<Record<string, readonly CfgSimplificationPassName[]>> = {
-	bb:     ['to-basic-blocks'],
-	dead:   ['analyze-dead-code', 'remove-dead-code'],
-	unique: ['unique-cf-sets']
+const CfgPasses: Readonly<Record<string, { readonly passes: readonly CfgSimplificationPassName[], readonly what: string }>> = {
+	bb:     { passes: ['to-basic-blocks'], what: 'basic blocks: runs of code without branches as one vertex' },
+	dead:   { passes: ['analyze-dead-code', 'remove-dead-code'], what: 'without the code that never runs' },
+	unique: { passes: ['unique-cf-sets'], what: 'each edge once' }
 };
 /** The graphs flowR builds on the way to its answers as mermaid code, `mark` the vertices to highlight, `options` how to draw them. */
 const Views: Record<string, (mark?: ReadonlySet<NodeId>, options?: readonly string[]) => Promise<string>> = {
@@ -2769,7 +2769,7 @@ const Views: Record<string, (mark?: ReadonlySet<NodeId>, options?: readonly stri
 	},
 	cfg: async(mark, options = []) => {
 		const built = await analyzer();
-		const passes = uniqueArrayMerge(DefaultCfgSimplificationOrder, options.flatMap(o => CfgPasses[o] ?? []));
+		const passes = uniqueArrayMerge(DefaultCfgSimplificationOrder, options.flatMap(o => CfgPasses[o]?.passes ?? []));
 		return cfgToMermaid(await built.controlflow(passes), await built.normalize(), { simplify: true, mark });
 	},
 	call: async mark => {
@@ -2877,49 +2877,120 @@ async function updateMissingGraphs(): Promise<void> {
 	const cells = await analyzeNotebook(await analyzer());
 	missingGraphs = new Map(cells.length === 0 ? [['cells', 'notebooks only'], ['order', 'notebooks only']] : []);
 }
+/** the options a graph takes after its name, as in `cfg:bb,dead`, each with what it does */
+const GraphOptionsOf: Partial<Record<keyof typeof Views, readonly (readonly [string, string])[]>> = {
+	cfg: Object.entries(CfgPasses).map(([name, { what }]) => [name, what] as const)
+};
+/** the graph `name:a,b` in the field names, the options it has, and the one being typed */
+function typedOptions(): { kind: keyof typeof Views, chosen: readonly string[], partial: string } | undefined {
+	const [name, options] = graphInput.value.split(':', 2) as [string, string | undefined];
+	const kind = options === undefined ? undefined : GraphKinds.find(([k, label]) => [k, label.toLowerCase()].includes(name.trim().toLowerCase()))?.[0];
+	if(kind === undefined || options === undefined) {
+		return undefined;
+	}
+	const parts = options.split(',').map(o => o.trim());
+	return { kind, chosen: parts.slice(0, -1), partial: parts.at(-1) ?? '' };
+}
+/** the options not chosen yet that start with what is typed */
+function optionMatches(): readonly (readonly [string, string])[] {
+	const typed = typedOptions();
+	return typed === undefined ? [] : (GraphOptionsOf[typed.kind] ?? []).filter(([o]) => !typed.chosen.includes(o) && o.startsWith(typed.partial));
+}
+/** completes the option being typed to `option`, ready for the next */
+function completeOption(option: string): void {
+	const typed = typedOptions();
+	if(typed !== undefined) {
+		/* ready for the next option, so that several combine (`cfg:bb,dead,`) */
+		graphInput.value = `${graphInput.value.split(':', 1)[0]}:${[...typed.chosen, option].join(',')},`;
+		activePick = 0;
+		showGraphSuggestions();
+	}
+}
 const graphMatches = () => GraphKinds.filter(([kind, label, what]) => !shownGraphs.has(kind) && !missingGraphs.has(kind) && `${kind} ${label} ${what}`.toLowerCase().includes(graphInput.value.split(':')[0].trim().toLowerCase()));
+/** the suggestions that can be chosen, the one the arrow keys are on, and whether they moved it */
+let picks: { readonly item: HTMLElement, readonly pick: () => void, readonly tab: () => void }[] = [];
+let activePick = 0;
+let navigated = false;
+function suggestion(name: string, what: string, pick: () => void, tab = pick): HTMLElement {
+	const item = el('li', 'gsugg');
+	item.setAttribute('role', 'option');
+	item.append(el('b', undefined, name), el('span', undefined, what));
+	/* chosen on press, before the field loses its focus and the list goes */
+	item.addEventListener('mousedown', event => (event.preventDefault(), pick()));
+	picks.push({ item, pick, tab });
+	return item;
+}
+function markActive(): void {
+	picks.forEach(({ item }, i) => item.classList.toggle('on', i === activePick));
+	picks[activePick]?.item.scrollIntoView({ block: 'nearest' });
+}
+/** the field set to the options of `kind`, to add more or remove some */
+function editGraph(kind: keyof typeof Views): void {
+	graphInput.value = `${kind}:${optionsOf(kind).map(o => `${o},`).join('')}`;
+	activePick = 0;
+	graphInput.focus();
+	showGraphSuggestions();
+}
+function addGraph(kind: keyof typeof Views): void {
+	graphInput.value = '';
+	setGraphs(() => shownGraphs.add(kind));
+	showGraphSuggestions();
+}
 function showGraphSuggestions(): void {
+	picks = [];
+	const items = typedOptions() === undefined
+		? graphMatches().map(([kind, label, what]) => suggestion(label, what, () => addGraph(kind), GraphOptionsOf[kind] === undefined ? undefined : () => editGraph(kind)))
+		: optionMatches().map(([option, what]) => suggestion(option, what, () => completeOption(option)));
 	/* what the open file cannot show stays in the list, grayed out with why */
-	const unavailable = GraphKinds.filter(([kind]) => !shownGraphs.has(kind) && missingGraphs.has(kind)).map(([kind, label]) => {
-		const what = GraphKinds.find(([k]) => k === kind)?.[2] ?? '';
-		return wrap('li', 'gsugg off', el('b', undefined, label), wrap('span', undefined, what, el('small', 'gtag', missingGraphs.get(kind) ?? '')));
-	});
-	graphSuggest.replaceChildren(...graphMatches().map(([kind, label, what]) => {
-		const item = el('li', 'gsugg');
-		item.setAttribute('role', 'option');
-		item.append(el('b', undefined, label), el('span', undefined, what));
-		/* chosen on press, before the field loses its focus and the list goes */
-		item.addEventListener('mousedown', event => (event.preventDefault(), graphInput.value = '', setGraphs(() => shownGraphs.add(kind)), showGraphSuggestions()));
-		return item;
-	}), ...unavailable);
+	const unavailable = typedOptions() !== undefined ? [] : GraphKinds.filter(([kind]) => !shownGraphs.has(kind) && missingGraphs.has(kind)).map(([kind, label, what]) =>
+		wrap('li', 'gsugg off', el('b', undefined, label), wrap('span', undefined, what, el('small', 'gtag', missingGraphs.get(kind) ?? ''))));
+	graphSuggest.replaceChildren(...items, ...unavailable);
+	activePick = Math.min(activePick, Math.max(0, picks.length - 1));
+	markActive();
 	graphSuggest.hidden = graphSuggest.childElementCount === 0 || document.activeElement !== graphInput;
 }
 function showGraphPills(): void {
 	const pills = GraphKinds.filter(([kind]) => shownGraphs.has(kind)).map(([kind, label, what]) => {
 		const pill = el('span', 'gpill', optionsOf(kind).length === 0 ? label : `${label}: ${optionsOf(kind).join(',')}`);
-		pill.title = what;
+		pill.title = GraphOptionsOf[kind] === undefined ? what : `${what}\nclick to change its options`;
+		if(GraphOptionsOf[kind] !== undefined) {
+			pill.classList.add('gpillopt');
+			pill.addEventListener('click', event => event.target === pill && editGraph(kind));
+		}
 		pill.append(button('gpillx', '\u00d7', `hide the ${label} graph`, () => setGraphs(() => shownGraphs.delete(kind))));
 		return pill;
 	});
 	graphPick.replaceChildren(...pills, graphInput, graphSuggest);
 }
 graphInput.addEventListener('focus', showGraphSuggestions);
-graphInput.addEventListener('input', showGraphSuggestions);
+graphInput.addEventListener('input', () => (activePick = 0, navigated = false, showGraphSuggestions()));
 graphInput.addEventListener('blur', () => graphSuggest.hidden = true);
 graphInput.addEventListener('keydown', event => {
-	const first = graphMatches()[0]?.[0];
 	/* `name:a,b` shows a graph with options, e.g. `cfg:bb,dead`, `cfg:` without any */
-	const [name, options] = graphInput.value.split(':', 2) as [string, string | undefined];
-	const named = options === undefined ? first : GraphKinds.find(([kind, label]) => [kind, label].includes(name.trim().toLowerCase()))?.[0];
-	if(event.key === 'Enter' && named !== undefined) {
-		graphInput.value = '';
-		setGraphs(() => {
-			shownGraphs.add(named);
-			if(options !== undefined) {
+	const options = graphInput.value.split(':', 2)[1] as string | undefined;
+	const chosen = picks[activePick];
+	if((event.key === 'ArrowDown' || event.key === 'ArrowUp') && picks.length > 0) {
+		event.preventDefault();
+		activePick = (activePick + (event.key === 'ArrowDown' ? 1 : -1) + picks.length) % picks.length;
+		navigated = true;
+		markActive();
+	} else if(event.key === 'Tab' && chosen !== undefined) {
+		event.preventDefault();
+		navigated = false;
+		chosen.tab();
+	} else if(event.key === 'Enter' && options === undefined && chosen !== undefined || event.key === 'Enter' && navigated && chosen !== undefined) {
+		navigated = false;
+		chosen.pick();
+	} else if(event.key === 'Enter' && options !== undefined) {
+		const named = typedOptions()?.kind;
+		if(named !== undefined) {
+			graphInput.value = '';
+			setGraphs(() => {
+				shownGraphs.add(named);
 				graphOptions.set(named, options.split(',').map(o => o.trim()).filter(o => o.length > 0));
-			}
-		});
-		showGraphSuggestions();
+			});
+			showGraphSuggestions();
+		}
 	} else if(event.key === 'Backspace' && graphInput.value === '') {
 		const last = GraphKinds.filter(([kind]) => shownGraphs.has(kind)).at(-1)?.[0];
 		if(last !== undefined) {

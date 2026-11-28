@@ -1,0 +1,834 @@
+import type { ReadOnlyFlowrAnalyzerContext } from '../project/context/flowr-analyzer-context';
+import type { DataflowInformation } from '../dataflow/info';
+import type { NormalizedAst, ParentInformation } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
+import { RNode } from '../r-bridge/lang-4.x/ast/model/model';
+import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { DfgVertex, VertexType  } from '../dataflow/graph/vertex';
+import { Dataflow } from '../dataflow/graph/df-helper';
+import { OriginType } from '../dataflow/origin/dfg-get-origin';
+import { type BrandedIdentifier, Identifier } from '../dataflow/environments/identifier';
+import { AmbientAccessKind } from '../dataflow/graph/ambient-access';
+import { AmbientPart, AmbientVerb } from '../dataflow/environments/ambient-effect';
+import { statedSignatureOf, statedSignatures } from '../dataflow/environments/default-builtin-config';
+import type { DependencyInfo } from '../queries/catalog/dependencies-query/dependencies-query-format';
+import { attachesPackage } from '../queries/catalog/dependencies-query/function-info/library-functions';
+import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
+import { RFunctionCall, EmptyArgument  } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
+import { SourceRange } from '../util/range';
+import { uniqueArray } from '../util/collections/arrays';
+import { baseRExportOwner } from '../util/r-base-packages';
+import { datasetShape } from '../util/r-datasets';
+import { FlowrRMarkdownFile, globalChunkOptions, isExecutableCell } from '../project/plugins/file-plugins/files/flowr-rmarkdown-file';
+import { FlowrSweaveFile } from '../project/plugins/file-plugins/files/flowr-sweave-file';
+import { FlowrRSessionFile } from '../project/plugins/file-plugins/files/flowr-rsession-file';
+import { parseRSession } from '../project/plugins/file-plugins/files/r-session';
+import { FlowrJupyterFile, jupyterCells } from '../project/plugins/file-plugins/files/flowr-jupyter-file';
+import type { FlowrFileProvider } from '../project/context/flowr-file';
+import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
+import { type DataflowGraph, FunctionArgument } from '../dataflow/graph/graph';
+import { DfEdge, EdgeType } from '../dataflow/graph/edge';
+import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
+import { executeDependenciesQuery } from '../queries/catalog/dependencies-query/dependencies-query-executor';
+
+/** A code cell of a notebook as the lines of its code, `head` and `tail` being the lines of its fences or marker if it has them. */
+export interface NotebookCell {
+	readonly from:  number
+	readonly to:    number
+	readonly head?: number
+	readonly tail?: number
+	/** the file the lines are in, any file of the analysis if omitted */
+	readonly file?: string
+}
+
+/** Whether a name is bound to a function, to something else, or either. */
+export enum SymbolKind {
+	Function = 'function',
+	Value = 'value',
+	Any = 'any'
+}
+
+/** What a cell reads from the session or puts into it. */
+export enum CellResource {
+	/** a name of the global environment */
+	Variable = 'variable',
+	/** a name bound beside the global environment, as `attach` binds it: assigning the name does not replace it, nor does `rm(list = ls())` remove it */
+	Attached = 'attached',
+	/** a package on the search path */
+	Package = 'package',
+	/** a part of R's global state flowR tracks (an option, the random seed, the working directory, the plot, ...), without its `#` */
+	State = 'state',
+	/** a file a cell writes, which another reads */
+	File = 'file'
+}
+
+export interface CellSymbol {
+	readonly resource: CellResource
+	readonly name:     string
+	readonly kind:     SymbolKind
+}
+
+/** The index of a code cell, counting from 0 the cells that run (so not those with `eval = FALSE`). */
+export type CellIndex = number;
+
+/** What a cell needs another cell to have run first: any one of `anyOf`, which the cells `providers` supply. */
+export interface CellNeed {
+	/** the name the cell reads, which for a package names the function it calls */
+	readonly name:      string
+	readonly resource:  CellResource
+	readonly id:        NodeId
+	/** where the cell reads it, if the read has a place in the code */
+	readonly range?:    SourceRange
+	readonly anyOf:     readonly CellSymbol[]
+	readonly providers: readonly CellIndex[]
+	/** the cell reads global state (an option, the seed, ...) another cell sets: it runs either way, but what it does depends on the order */
+	readonly soft?:     true
+}
+
+/** What running a cell does to the session, in the order the cell does it. */
+export type CellEffect =
+	| { readonly binds: CellSymbol, /** where the cell binds it */ readonly range?: SourceRange, /** the vertex that binds it */ readonly id?: NodeId }
+	| { readonly removes: CellSymbol }
+	/** `rm(list = ls())` removes the names of the global environment, all but those it keeps */
+	| { readonly clears: true, readonly except?: readonly BrandedIdentifier[] };
+
+export interface CellFacts {
+	readonly cell:    NotebookCell
+	readonly needs:   readonly CellNeed[]
+	readonly effects: readonly CellEffect[]
+}
+
+/** A read of a cell before the reads are resolved to the cells that provide them. */
+interface CellRead extends CellSymbol {
+	readonly id:        NodeId
+	readonly call:      boolean
+	readonly soft?:     true
+	/** a read of a function body the cell calls, which a binding of the cell itself may satisfy as well */
+	readonly deferred?: true
+}
+
+/** The session between cells: what is bound, by {@link sessionKey}, and to what. */
+type Session = Map<string, SymbolKind>;
+const sessionKey = (s: Pick<CellSymbol, 'resource' | 'name'>) => `${s.resource} ${s.name}`;
+
+const variable = (name: string, kind: SymbolKind): CellSymbol => ({ resource: CellResource.Variable, name, kind });
+const resource = (resource: CellResource, name: string): CellSymbol => ({ resource, name, kind: SymbolKind.Any });
+const PlotState = resource(CellResource.State, 'plot');
+const SearchPathEntry = /^search-path:(.+)$/;
+const StatedSignatures = statedSignatures();
+
+/**
+ * The global state a notebook depends on across cells, without its `#`: a keyed entry (`option:digits`), the random seed,
+ * or the working directory. The coarse rest (all options, every file, the output stream) would tie every cell to every other.
+ */
+function trackedState(name: string): string | undefined {
+	const bare = name.slice(1);
+	return /^(rng|wd)$/.test(bare) || (/^[\w-]+:./.test(bare) && !bare.endsWith(':*') && !bare.startsWith('sink:')) ? bare : undefined;
+}
+
+const lineCount = (code: string) => code.replace(/\n$/, '').split('\n').length;
+/** a cell whose code starts in the line after the fence `head` and is closed by a fence after it */
+const fenced = (head: number, code: string): NotebookCell => ({ head, from: head + 1, to: head + lineCount(code), tail: head + lineCount(code) + 1 });
+
+/**
+ * The code cells of a notebook: the chunks of R Markdown, Quarto, and Sweave, the code cells of a Jupyter notebook,
+ * the commands of an R console transcript, or the `# %%` cells of a script. A file that has none is no notebook.
+ */
+export function notebookCells(file: FlowrFileProvider | undefined): NotebookCell[] {
+	if(file instanceof FlowrRMarkdownFile) {
+		const defaults = globalChunkOptions(file.rmd.options);
+		/* inline code runs where it stands in the text, as a cell of its own line */
+		const inline = uniqueArray(file.rmd.inline.map(i => i.line)).map(line => ({ from: line, to: line }));
+		return [...file.rmd.blocks.filter(b => b.code !== '' && isExecutableCell(b, defaults)).map(b => fenced(b.startpos.line - 1, b.code)), ...inline].sort((a, b) => a.from - b.from);
+	}
+	if(file instanceof FlowrSweaveFile) {
+		return file.rnw.blocks.flatMap(b => b.type === 'content' && b.options.eval !== false && b.content !== '' ? [fenced(b.startLine, b.content)] : []);
+	}
+	if(file instanceof FlowrRSessionFile) {
+		return parseRSession(file.rawText()).flatMap(s => s.kind === 'input' ? [{ from: s.firstLine, to: s.firstLine + s.lines.length - 1 }] : []);
+	}
+	if(file instanceof FlowrJupyterFile) {
+		/* the cells follow each other line by line, as flowR reads the notebook (text cells as comments) */
+		let line = 1;
+		return jupyterCells(file.rawText()).flatMap(([code, source]) => {
+			const from = line;
+			line += source.split('\n').length;
+			return code && source.trim() !== '' ? [{ from, to: line - 1 }] : [];
+		});
+	}
+	return scriptCells(file?.content().toString() ?? '');
+}
+
+/** The `# %%` cells of a script, a `# %% [markdown]` cell holding text. */
+export function scriptCells(text: string): NotebookCell[] {
+	const rows = text.split(/\r?\n/);
+	const heads = rows.flatMap((row, at) => /^#\s?%%/.test(row) ? [at + 1] : []);
+	return heads.flatMap((head, i) => {
+		let to = (heads[i + 1] ?? rows.length + 1) - 1;
+		while(to > head && rows[to - 1].trim() === '') {
+			to--;
+		}
+		return /\[markdown\]/i.test(rows[head - 1]) ? [] : [{ head, from: head + 1, to }];
+	});
+}
+
+/** The facts of the cells of the analyzed notebook (or of `cells` if given), derived once per analysis from its dataflow graph. */
+export function analyzeNotebook(analyzer: ReadonlyFlowrAnalysisProvider, cells?: readonly NotebookCell[]): Promise<CellFacts[]> {
+	const compute = async() => {
+		const files = analyzer.inspectContext().files;
+		/* code given as text rather than as a file may have cells as well */
+		const found = cells ?? [...files.getAllFiles().map(f => notebookCells(f).map(c => ({ ...c, file: f.path() }))), ...files.loadingOrder.getUnorderedRequests().map(r => r.request === 'text' ? scriptCells(r.content) : [])].find(c => c.length > 0) ?? [];
+		return found.length === 0 ? [] : cellFacts(found, await analyzer.normalize(), await analyzer.dataflow(), await cellDependencies(analyzer), analyzer.inspectContext());
+	};
+	return cells === undefined ? analyzer.derive(analyzeNotebook, compute) : compute();
+}
+
+async function cellDependencies(analyzer: ReadonlyFlowrAnalysisProvider): Promise<CellDependencies> {
+	const deps = await executeDependenciesQuery({ analyzer }, [{ type: 'dependencies', enabledCategories: ['library', 'read', 'source'] }]);
+	return { libraries: deps.library ?? [], reads: deps.read ?? [], sources: deps.source ?? [] };
+}
+
+/** Whether a file another file of the project sources names `path`, so it runs as part of that file. */
+const sourcedFile = (path: string, sources: readonly DependencyInfo[]) => sources.some(s => typeof s.value === 'string' && s.value !== '' && path.endsWith(s.value) && !path.endsWith(`${s.value}/`));
+
+/**
+ * The files of a project as the units that run one after another, in flowR's loading order: each script or notebook as
+ * one cell of all its lines, but not a file another file sources, as it runs as part of that file. A notebook is one unit
+ * as a whole, as running a cell, then a whole file, and then another cell is no order anyone means.
+ */
+export async function projectFiles(analyzer: ReadonlyFlowrAnalysisProvider): Promise<NotebookCell[]> {
+	const files = analyzer.inspectContext().files;
+	const sources = (await cellDependencies(analyzer)).sources ?? [];
+	return files.loadingOrder.getLoadingOrder().flatMap(r => {
+		const file = r.request === 'file' ? files.getFileByPath(r.content) : undefined;
+		const text = file === undefined ? '' : 'rawText' in file && typeof file.rawText === 'function' ? String(file.rawText()) : file.content().toString();
+		return r.request !== 'file' || sourcedFile(r.content, sources) ? [] : [{ from: 1, to: Math.max(1, lineCount(text)), file: r.content }];
+	});
+}
+
+/** The facts of the files of the analyzed project as {@link projectFiles}, derived once per analysis. */
+export function analyzeProject(analyzer: ReadonlyFlowrAnalysisProvider): Promise<CellFacts[]> {
+	return analyzer.derive(analyzeProject, async() => {
+		const units = await projectFiles(analyzer);
+		return units.length < 2 ? [] : cellFacts(units, await analyzer.normalize(), await analyzer.dataflow(), await cellDependencies(analyzer), analyzer.inspectContext());
+	});
+}
+
+/** The names of files that run a project as a whole, as `main.R` or a makefile, which say in which order the other files run. */
+const EntryFile = /(^|[\\/])(main|run|run_all|runall|make|_targets)\.R$|(^|[\\/])(Makefile|DESCRIPTION)$/i;
+
+/**
+ * The file that says in which order the files of a project run, if the project has one: a file named like an entry
+ * (`main.R`, `_targets.R`, a makefile, a package's `DESCRIPTION`), or an order flowR knows for sure, else `undefined`.
+ */
+export function projectEntry(analyzer: ReadonlyFlowrAnalysisProvider): string | undefined {
+	const files = analyzer.inspectContext().files;
+	return files.getAllFiles().map(f => f.path()).find(p => EntryFile.test(p)) ?? (files.loadingOrder.currentKnownOrder() === undefined ? undefined : 'the known loading order');
+}
+
+/** What a symbol stands for, said in words: `dplyr` as `package dplyr`, the state `option:digits` as `option digits`, or the name itself. */
+export function describeSymbol(symbol: Pick<CellSymbol, 'resource' | 'name'>): string {
+	switch(symbol.resource) {
+		case CellResource.Package: return `package ${symbol.name}`;
+		case CellResource.File:    return `file ${symbol.name}`;
+		case CellResource.State:   return symbol.name.replace(/:/g, ' ');
+		default:                   return symbol.name;
+	}
+}
+
+/** What a cell needs, said in words: `mutate (package dplyr)`, `file out`, `option digits`, or the name it reads. */
+export function describeNeed(need: Pick<CellNeed, 'name' | 'resource' | 'anyOf'>): string {
+	switch(need.resource) {
+		case CellResource.Package: return `${need.name} (${need.anyOf.map(describeSymbol).join(' or ')})`;
+		case CellResource.File:
+		case CellResource.State:   return describeSymbol(need);
+		default:                   return need.name;
+	}
+}
+
+const matches = (want: SymbolKind, have: SymbolKind) => want === SymbolKind.Any || have === SymbolKind.Any || want === have;
+/** a variable is found in the global environment and beside it, where `attach` puts it */
+const lookups = (want: CellSymbol): readonly CellResource[] => want.resource === CellResource.Variable ? [CellResource.Variable, CellResource.Attached] : [want.resource];
+export const binds = (have: CellSymbol, want: CellSymbol) => lookups(want).includes(have.resource) && have.name === want.name && matches(want.kind, have.kind);
+const provides = (facts: CellFacts, want: CellSymbol) => facts.effects.some(e => 'binds' in e && binds(e.binds, want));
+
+/** What the dependencies query found that the cells depend on: the packages they attach, the files they read, and the scripts they source. */
+export interface CellDependencies {
+	readonly libraries: readonly DependencyInfo[]
+	readonly reads:     readonly DependencyInfo[]
+	readonly sources?:  readonly DependencyInfo[]
+}
+
+/**
+ * What each of the `cells` needs and does, read off the one dataflow graph of the whole notebook: a cell needs what it
+ * reads before it binds it itself, the packages its calls come from, the files other cells write, and the global state
+ * (options, the seed, the plot, ...) it reads.
+ */
+export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df: DataflowInformation, deps: CellDependencies, ctx: ReadOnlyFlowrAnalyzerContext): CellFacts[] {
+	const graph = df.graph;
+	const lineCell = (id: NodeId) => {
+		const info = ast.idMap.get(id)?.info;
+		const line = SourceRange.getStartLine(info?.fullRange);
+		return line === undefined ? -1 : cells.findIndex(c => (c.file === undefined || c.file === info?.file) && line >= c.from && line <= c.to);
+	};
+	/* the code of a sourced script runs in the cell that sources it */
+	const sourcedBy = (deps.sources ?? []).flatMap(s => s.nodeId === undefined || typeof s.value !== 'string' || s.value === '' ? [] : [{ file: s.value, cell: lineCell(s.nodeId) }]);
+	const cellOf = (id: NodeId) => {
+		const file = ast.idMap.get(id)?.info.file;
+		return sourcedBy.find(s => file?.endsWith(s.file) === true)?.cell ?? lineCell(id);
+	};
+	const posOf = (id: NodeId) => ast.idMap.get(id)?.info.fullRange ?? [0, 0];
+	const raw = cells.map(() => ({ reads: [] as CellRead[], effects: [] as { at: NodeId, effect: CellEffect }[] }));
+	const rangeOf = (id: NodeId) => SourceRange.ownFromNode(ast.idMap.get(id));
+	const effect = (at: NodeId | undefined, e: CellEffect) => at === undefined ? undefined : raw[cellOf(at)]?.effects.push({ at, effect: 'binds' in e ? { ...e, range: rangeOf(at), id: at } : e });
+	const read = (r: CellRead) => raw[cellOf(r.id)]?.reads.push(r);
+
+	const removed = new Set<NodeId>();
+	for(const k of df.kill ?? []) {
+		if(k.kind === 'named') {
+			removed.add(k.reference.nodeId);
+			const name = Identifier.toString(k.reference.name);
+			if(name !== undefined) {
+				effect(k.killedBy ?? k.reference.nodeId, { removes: resource(CellResource.Variable, name) });
+			}
+		} else {
+			/* a removal of names flowR cannot tell may remove any, so it removes all but those it keeps */
+			effect(k.kind === 'all' ? k.killedBy : undefined, { clears: true, except: k.except === undefined ? undefined : [...k.except] });
+		}
+	}
+	const attachedAnywhere = new Set<string>();
+	for(const lib of deps.libraries) {
+		if(lib.nodeId !== undefined && lib.value !== undefined && attachesPackage(lib)) {
+			for(const pkg of [lib.value, ...Dataflow.library.attaches(ctx, lib.value)]) {
+				attachedAnywhere.add(pkg);
+				effect(lib.nodeId, { binds: resource(CellResource.Package, pkg) });
+			}
+		}
+	}
+	const qualified = Dataflow.qualifyAll(graph);
+	/* the bodies of the functions, which run only once called */
+	const bodies = new Set(graph.verticesOfType(VertexType.FunctionDefinition).flatMap(([, f]) => f.subflow.graph));
+	const calls: NodeId[] = [];
+	/* the code each cell runs itself, not the bodies of the functions it defines */
+	const scopes = cells.map(() => new Set<NodeId>());
+	for(const [id] of graph.vertices(true)) {
+		if(!bodies.has(id)) {
+			scopes[cellOf(id)]?.add(id);
+		}
+	}
+	const values = valueReads(graph, ast, qualified);
+	for(const [id, vertex] of graph.vertices(true)) {
+		/* flowR knows no removal of a name that is not bound yet, which in another order may well be */
+		if(DfgVertex.isFunctionCall(vertex) && DfgVertex.hasOrigin(vertex, BuiltInProcName.Rm)) {
+			for(const arg of vertex.args.filter(FunctionArgument.isPositional)) {
+				const name = NodeId.recoverName(arg.nodeId, ast.idMap);
+				if(name !== undefined) {
+					removed.add(arg.nodeId);
+					effect(id, { removes: resource(CellResource.Variable, name) });
+				}
+			}
+			/* `rm(list = setdiff(ls(), "x"))` clears all but the names it keeps */
+			const list = vertex.args.find(a => a !== EmptyArgument && a.name === 'list');
+			const value = list === undefined || list === EmptyArgument ? undefined : valueOf(ast.idMap.get(list.nodeId));
+			if(RFunctionCall.isNamed(value, Identifier.make('setdiff')) && value.arguments[0] !== EmptyArgument && RFunctionCall.isNamed(valueOf(value.arguments[0]), Identifier.make('ls'))) {
+				const kept = value.arguments.slice(1).flatMap(a => a === EmptyArgument ? [] : [...RNode.collectAllIds(a)].map(i => ast.idMap.get(i)).filter(RString.is).map(n => n.content.str as BrandedIdentifier));
+				effect(id, { clears: true, except: kept });
+			}
+		}
+	}
+	for(const [id, vertex] of graph.vertices(true)) {
+		const c = cellOf(id);
+		if(c < 0 || removed.has(id) || bodies.has(id) || RArgument.is(ast.idMap.get(id))) {
+			continue;
+		}
+		const name = NodeId.recoverName(id, ast.idMap);
+		if(name === undefined) {
+			continue;
+		}
+		if(DfgVertex.isVariableDefinition(vertex)) {
+			if(!vertex.par) {
+				effect(id, { binds: variable(RString.unquote(name), graph.outgoingEdges(id)?.keys().some(t => DfgVertex.isFunctionDefinition(graph.getVertex(t))) ? SymbolKind.Function : SymbolKind.Value) });
+			}
+			continue;
+		}
+		const call = DfgVertex.isFunctionCall(vertex);
+		if(!call && !DfgVertex.isUse(vertex) || call && Identifier.getNamespace(vertex.name) !== undefined) {
+			continue;
+		}
+		const user = definedBy(graph, id);
+		const kind = call ? SymbolKind.Function : values.has(id) ? SymbolKind.Value : SymbolKind.Any;
+		/* `get("x")` and `exists("x")` read the name they are given (flowR resolves it on a vertex of its own), unless the cell binds it itself */
+		if(call && DfgVertex.hasOrigin(vertex, BuiltInProcName.Get)) {
+			const node = ast.idMap.get(id);
+			const first = RFunctionCall.is(node) ? node.arguments.find(a => a !== EmptyArgument) : undefined;
+			const named = valueOf(first);
+			const target = vertex.args.find(a => a !== EmptyArgument);
+			const resolved = target === undefined ? [] : definedBy(graph, target.nodeId);
+			if(RString.is(named) && (resolved.length === 0 || resolved.some(o => cellOf(o.id) !== c))) {
+				read({ ...variable(named.content.str, SymbolKind.Any), id, call: false });
+			}
+		}
+		if(call) {
+			calls.push(id);
+		}
+		/* a definition of the cell itself only satisfies the read if it always happens before */
+		const local = (o: { id: NodeId }) => cellOf(o.id) === c && (vertex.cds !== undefined || graph.getVertex(o.id)?.cds === undefined);
+		if(!user.every(local) || user.length === 0) {
+			read({ ...variable(name, kind), id, call });
+			/* what flowR resolves the read to binds the name, even where no assignment does (`attach`, `assign`, ...) */
+			for(const o of user.filter(o => !local(o) && !isAssigned(graph, o.id))) {
+				effect(o.id, { binds: { resource: CellResource.Attached, name, kind } });
+			}
+		}
+	}
+	/* calling a function reads what its body leaves open (and that of whatever it calls), wherever the function was defined */
+	for(const id of calls) {
+		for(const open of openReadsOfCalled(id, graph)) {
+			const name = NodeId.recoverName(open, ast.idMap);
+			const call = DfgVertex.isFunctionCall(graph.getVertex(open));
+			if(name !== undefined) {
+				read({ ...variable(name, call ? SymbolKind.Function : values.has(open) ? SymbolKind.Value : SymbolKind.Any), id, call, deferred: true });
+			}
+		}
+	}
+	/* a file read is a hard need where the project does not have the file, so only the cell writing it can make it */
+	const fileReads = new Map(deps.reads.flatMap(r => r.nodeId === undefined || typeof r.value !== 'string' ? [] : [[r.nodeId, ctx.files.getFileByPath(r.value) === undefined] as const]));
+	/* what each cell does to the global state, through the functions it calls as well, where flowR knows it */
+	for(const [c, scope] of scopes.entries()) {
+		const ambient = Dataflow.sideEffects.ambientAccess(df, scope);
+		const into = (e: CellEffect, at: NodeId) => raw[c].effects.push({ at, effect: 'binds' in e ? { ...e, range: rangeOf(at), id: at } : e });
+		const stateOf = (name: string) => name.startsWith('file:') ? resource(CellResource.File, name.slice(5)) : resource(CellResource.State, name);
+		for(const [state, ids] of ambient[AmbientAccessKind.Write]) {
+			const name = trackedState(String(state));
+			ids.forEach(id => name === undefined ? undefined : into({ binds: stateOf(name) }, id));
+		}
+		for(const [state, ids] of ambient[AmbientAccessKind.Read]) {
+			const name = trackedState(String(state));
+			ids.forEach(id => name === undefined ? undefined : raw[c].reads.push({ ...stateOf(name), id, call: false, soft: fileReads.get(id) === true ? undefined : true }));
+		}
+		for(const [state, ids] of ambient[AmbientAccessKind.Kill]) {
+			const name = trackedState(String(state));
+			/* `detach(package:dplyr)` takes the package off the search path */
+			const pkg = SearchPathEntry.exec(name ?? '')?.[1];
+			ids.forEach(id => name === undefined ? undefined : into({ removes: pkg === undefined ? resource(CellResource.State, name) : resource(CellResource.Package, pkg) }, id));
+		}
+		/* the global variables the functions it calls bind, as `x <<- 1` in a function body does */
+		for(const [name, ids] of ambient.variables) {
+			ids.forEach(id => into({ binds: variable(String(name), SymbolKind.Any) }, id));
+		}
+		for(const draw of ambient.draws) {
+			const fn = qualified.get(draw);
+			const accesses = fn === undefined ? [] : statedSignatureOf(StatedSignatures, Identifier.getName(fn), Identifier.getNamespace(fn))?.ambient
+				?.filter(a => a.family === AmbientPart.Device).flatMap(a => a.accesses).filter(a => a.part === AmbientPart.Plot || a.part === AmbientPart.Device) ?? [];
+			const does = (verb: AmbientVerb) => accesses.some(a => a.access === verb);
+			if(does(AmbientVerb.Adds) || does(AmbientVerb.Closes)) {
+				raw[c].reads.push({ ...PlotState, id: draw, call: false });
+			}
+			if(does(AmbientVerb.Resets)) {
+				into({ binds: PlotState }, draw);
+			}
+			if(does(AmbientVerb.Closes)) {
+				into({ removes: PlotState }, draw);
+			}
+		}
+	}
+
+	const before = (a: NodeId, b: NodeId) => {
+		const [pa, pb] = [posOf(a), posOf(b)];
+		return pa[0] - pb[0] || pa[1] - pb[1];
+	};
+	const facts: CellFacts[] = cells.map((cell, i) => ({ cell, effects: raw[i].effects.sort((a, b) => before(a.at, b.at)).map(e => e.effect), needs: [] }));
+	const packageOf = (name: string, pkg?: string) => ctx.functionInfo(pkg === undefined ? name : Identifier.from([name, pkg]))?.package;
+	for(const [i, f] of facts.entries()) {
+		const needs = f.needs as CellNeed[];
+		/* the first read of a name stands for all later ones of the cell, a read that needs a function or a value for those that take either */
+		const same = (a: CellRead, b: CellRead) => a.resource === b.resource && a.name === b.name && a.soft === b.soft;
+		for(const use of raw[i].reads.filter((u, at, all) => all.findIndex(o => same(o, u) && o.kind === u.kind) === at && (u.kind !== SymbolKind.Any || !all.some(o => same(o, u) && o.kind !== SymbolKind.Any)))) {
+			const symbol = { resource: use.resource, name: use.name, kind: use.kind };
+			if(use.deferred && provides(f, symbol)) {
+				continue;
+			}
+			const providers = facts.flatMap((o, j) => j !== i && provides(o, symbol) ? [j] : []);
+			/* what R provides itself (base functions, data sets) runs without any cell, a cell redefining it only changes what it reads */
+			const byR = use.resource === CellResource.Variable && providedByR(use.name, use.kind);
+			if(providers.length > 0) {
+				needs.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [symbol], providers, soft: use.soft ?? (byR ? true : undefined) });
+				continue;
+			}
+			if(use.resource !== CellResource.Variable) {
+				continue;
+			}
+			const base = byR ? 'base' : packageOf(use.name);
+			const libs = !use.call || base !== undefined && !attachedAnywhere.has(String(base)) ? [] : [...attachedAnywhere].filter(l => packageOf(use.name, l) !== undefined).map(l => resource(CellResource.Package, l));
+			if(libs.some(l => provides(f, l))) {
+				continue;
+			}
+			const libProviders = facts.flatMap((o, j) => j !== i && libs.some(l => provides(o, l)) ? [j] : []);
+			if(libProviders.length > 0) {
+				needs.push({ name: use.name, resource: CellResource.Package, id: use.id, range: rangeOf(use.id), anyOf: libs, providers: libProviders });
+			}
+		}
+	}
+	return facts;
+}
+
+/** Whether the definition is an assignment or what one assigns, which flowR knows as a definition of its own. */
+function isAssigned(graph: DataflowGraph, id: NodeId): boolean {
+	return DfgVertex.isVariableDefinition(graph.getVertex(id)) || graph.ingoingEdges(id)?.entries().some(([from, e]) => DfEdge.includesType(e, EdgeType.DefinedBy) && DfgVertex.isVariableDefinition(graph.getVertex(from))) === true;
+}
+
+/** The reads that are arguments a call takes as plain data (like both sides of `==`), which a function cannot be. */
+function valueReads(graph: DataflowGraph, ast: NormalizedAst, qualified: ReadonlyMap<NodeId, Identifier | undefined>): Set<NodeId> {
+	const reads = new Set<NodeId>();
+	for(const [id, vertex] of graph.vertices(true)) {
+		const fn = DfgVertex.isFunctionCall(vertex) ? qualified.get(id) : undefined;
+		const formals = fn === undefined ? undefined : statedSignatureOf(StatedSignatures, Identifier.getName(fn), Identifier.getNamespace(fn))?.args;
+		if(formals === undefined || !DfgVertex.isFunctionCall(vertex)) {
+			continue;
+		}
+		const dots = formals.findIndex(([name]) => name === '...');
+		for(const [i, arg] of vertex.args.entries()) {
+			if(arg === EmptyArgument) {
+				continue;
+			}
+			const formal = arg.name === undefined ? dots < 0 || i < dots ? formals[i] : undefined : formals.find(([name]) => name === arg.name);
+			const node = ast.idMap.get(arg.nodeId);
+			if(formal?.[1].includes('atomic') && node !== undefined) {
+				reads.add(RArgument.isWithValue(node) ? node.value.info.id : node.info.id);
+			}
+		}
+	}
+	return reads;
+}
+
+/**
+ * Whether R provides the name itself in the way it is read: a call finds the functions of the base packages, any other read
+ * the data sets R ships. A value named like a base function (`data`, `df`) still needs the cell that binds it.
+ */
+const providedByR = (name: string, kind: SymbolKind) => kind === SymbolKind.Function ? baseRExportOwner(name) !== undefined : datasetShape(name) !== undefined;
+
+/** the value of an argument, or the node itself if it is none */
+const valueOf = (node: RNode<ParentInformation> | undefined) => RArgument.isWithValue(node) ? node.value : node;
+
+/** where the code defines what `id` reads or calls, leaving out R's own functions and constants */
+const definedBy = (graph: DataflowGraph, id: NodeId) => (Dataflow.origin(graph, id) ?? []).filter(o => o.type !== OriginType.BuiltInFunctionOrigin && o.type !== OriginType.ConstantOrigin);
+
+/**
+ * The reads the functions a call runs leave open, through the functions these call in turn: the reads of their bodies
+ * that resolve to nothing of the body itself (which is all a parameter or a local is).
+ */
+function openReadsOfCalled(call: NodeId, graph: DataflowGraph): NodeId[] {
+	const seen = new Set<NodeId>();
+	const found: NodeId[] = [];
+	for(const todo = [call]; todo.length > 0;) {
+		for(const target of Dataflow.callTargetsOf(todo.pop() as NodeId, graph)) {
+			const fn = graph.getVertex(target);
+			if(seen.has(target) || !DfgVertex.isFunctionDefinition(fn)) {
+				continue;
+			}
+			seen.add(target);
+			const body = fn.subflow.graph;
+			for(const id of body) {
+				const vertex = graph.getVertex(id);
+				const resolved = definedBy(graph, id);
+				if((DfgVertex.isUse(vertex) || DfgVertex.isFunctionCall(vertex) && Identifier.getNamespace(vertex.name) === undefined) && (resolved.length === 0 || resolved.some(o => !body.has(o.id)))) {
+					found.push(id);
+				}
+			}
+			todo.push(...Dataflow.callsIn(fn, graph).map(([id]) => id));
+		}
+	}
+	return found;
+}
+
+const satisfied = (session: Session, need: CellNeed) => need.anyOf.some(want => lookups(want).some(r => {
+	const have = session.get(sessionKey({ resource: r, name: want.name }));
+	return have !== undefined && matches(want.kind, have);
+}));
+
+function run(session: Session, facts: CellFacts): void {
+	for(const e of facts.effects) {
+		if('binds' in e) {
+			session.set(sessionKey(e.binds), e.binds.kind);
+		} else if('removes' in e) {
+			session.delete(sessionKey(e.removes));
+		} else {
+			/* `rm(list = ls())` clears the global environment, but leaves attached names, packages, state, and files alone */
+			for(const key of session.keys().filter(k => k.startsWith(`${CellResource.Variable} `) && !e.except?.includes(k.slice(CellResource.Variable.length + 1) as BrandedIdentifier)).toArray()) {
+				session.delete(key);
+			}
+		}
+	}
+}
+
+/** A cell that lacked something when it ran, `at` being its place in the order. */
+export interface OrderFailure {
+	readonly cell:    CellIndex
+	readonly at:      number
+	readonly missing: readonly CellNeed[]
+}
+
+/** Runs the cells in `order` in one fresh session and reports each cell that needs something the session lacks when it runs. */
+export function checkOrder(facts: readonly CellFacts[], order: readonly CellIndex[]): OrderFailure[] {
+	const session: Session = new Map();
+	return order.flatMap((cell, at) => {
+		const missing = facts[cell].needs.filter(n => !satisfied(session, n));
+		run(session, facts[cell]);
+		return missing.length > 0 ? [{ cell, at, missing }] : [];
+	});
+}
+
+/**
+ * Every order in which the cells run without missing anything, each running as many cells as it can, cells earlier in the
+ * notebook first. An order that ends before all cells ran left the others unable to run (e.g., after an `rm`).
+ */
+export function* workingOrders(facts: readonly CellFacts[]): Generator<CellIndex[]> {
+	const order: CellIndex[] = [];
+	function* extend(session: Session): Generator<CellIndex[]> {
+		let extended = false;
+		for(const [i, f] of facts.entries()) {
+			if(!order.includes(i) && f.needs.every(n => n.soft || satisfied(session, n))) {
+				extended = true;
+				const next = new Map(session);
+				run(next, f);
+				order.push(i);
+				yield* extend(next);
+				order.pop();
+			}
+		}
+		if(!extended) {
+			yield [...order];
+		}
+	}
+	yield* extend(new Map());
+}
+
+/** The cells that may have to run again once the `changed` cells ran again or changed, as they (transitively) read what these provide. */
+export function affectedCells(facts: readonly CellFacts[], changed: readonly CellIndex[]): CellIndex[] {
+	const affected = new Set(changed);
+	for(let grew = true; grew;) {
+		grew = false;
+		for(const [i, f] of facts.entries()) {
+			if(!affected.has(i) && f.needs.some(n => n.providers.some(p => affected.has(p)))) {
+				affected.add(i);
+				grew = true;
+			}
+		}
+	}
+	return [...affected].filter(c => !changed.includes(c)).sort((a, b) => a - b);
+}
+
+/** What makes the result of a notebook depend on how often and in which order its cells ran, beyond whether they run. */
+export enum HazardKind {
+	/** the cell reads what it binds itself (`x <- x + 1`), so each time it runs again it builds on its own last result */
+	Accumulates = 'accumulates',
+	/** several cells bind what the cell reads, each without reading it, so the cell gets the value of whichever ran last */
+	Competes = 'competes'
+}
+
+export interface OrderHazard {
+	readonly kind:      HazardKind
+	readonly cell:      CellIndex
+	readonly need:      CellNeed
+	/** for {@link HazardKind.Accumulates} the cells that bind the name first, for {@link HazardKind.Competes} those binding it anew */
+	readonly providers: readonly CellIndex[]
+}
+
+/** whether the cell binds the variable it needs from another cell, after reading it */
+const rebinds = (facts: CellFacts, need: CellNeed) => need.resource === CellResource.Variable && need.anyOf.some(s => provides(facts, s));
+const reads = (facts: CellFacts, need: CellNeed) => facts.needs.some(n => n.resource === need.resource && n.name === need.name);
+
+/**
+ * The reads of the cells whose result depends on more than whether the cells run: a cell building on its own last result,
+ * which gives another result each time it runs again, and a read of a name several cells bind anew, which gets the value of
+ * whichever of them ran last.
+ */
+export function orderHazards(facts: readonly CellFacts[]): OrderHazard[] {
+	return facts.flatMap((f, cell) => f.needs.flatMap((need): OrderHazard[] => {
+		if(rebinds(f, need)) {
+			return [{ kind: HazardKind.Accumulates, cell, need, providers: need.providers }];
+		}
+		const anew = need.resource === CellResource.Variable ? need.providers.filter(p => !reads(facts[p], need)) : [];
+		return anew.length > 1 ? [{ kind: HazardKind.Competes, cell, need, providers: anew }] : [];
+	}));
+}
+
+/** The first order in which every cell runs, preferring the order of the notebook, if one of the first `tries` orders is one. */
+export function firstWorkingOrder(facts: readonly CellFacts[], tries = 256): CellIndex[] | undefined {
+	return workingOrders(facts).take(tries).find(o => o.length === facts.length);
+}
+
+/**
+ * The text that puts the cells of `rows` into `order`: each place of a cell with fences (or a marker) takes the cell
+ * the order puts there, and the text between the cells stays where it is. `undefined` if nothing moves.
+ */
+export function reorderCells(rows: readonly string[], facts: readonly CellFacts[], order: readonly CellIndex[]): { readonly from: number, readonly to: number, readonly text: string } | undefined {
+	const movable = (i: CellIndex) => facts[i].cell.head !== undefined;
+	const places = facts.flatMap((f, i) => movable(i) ? [i] : []);
+	const wanted = order.filter(movable);
+	const changed = places.flatMap((p, k) => wanted[k] !== p ? [k] : []);
+	if(changed.length === 0 || wanted.length !== places.length) {
+		return undefined;
+	}
+	const first = changed[0], last = changed[changed.length - 1];
+	const start = (i: CellIndex) => facts[i].cell.head ?? facts[i].cell.from;
+	const end = (i: CellIndex) => facts[i].cell.tail ?? facts[i].cell.to;
+	const text: string[] = [];
+	for(let k = first; k <= last; k++) {
+		text.push(...rows.slice(start(wanted[k]) - 1, end(wanted[k])));
+		if(k < last) {
+			text.push(...rows.slice(end(places[k]), start(places[k + 1]) - 1));
+		}
+	}
+	return { from: start(places[first]), to: end(places[last]), text: text.join('\n') };
+}
+
+/** What the runs of a session mean for a cell that ran, worst first. */
+export enum RunState {
+	/** when it last ran, something it needs was missing, see {@link CellRunState#missing} */
+	Missing = 'missing',
+	/** it used what only a cell below provides, which running the notebook top to bottom does not reproduce */
+	OutOfOrder = 'out of order',
+	/** it builds on its own last result and ran again since a cell it reads first bound it, see {@link CellRunState#because} */
+	Repeated = 'repeated',
+	/** its code changed since it ran */
+	Edited = 'edited',
+	/** a cell it reads changed, ran again, or is stale itself since it ran, see {@link CellRunState#because} */
+	Stale = 'stale',
+	UpToDate = 'up to date'
+}
+
+export interface CellRunState {
+	readonly cell:     CellIndex
+	readonly state:    RunState
+	/** for {@link RunState.Missing}: what the cell lacked when it last ran */
+	readonly missing?: readonly CellNeed[]
+	/** for {@link RunState.OutOfOrder}: what it used of a cell below */
+	readonly below?:   CellNeed
+	/** for {@link RunState.Stale}: the cell it reads that changed, ran again, or is stale, for {@link RunState.Repeated}: the cell to run before it */
+	readonly because?: CellIndex
+}
+
+/**
+ * What the `runs` of a session (the cells in the order they ran, a cell as often as it ran) mean for each cell that ran.
+ * `edited` are the cells whose code changed since they last ran.
+ */
+export function runStates(facts: readonly CellFacts[], runs: readonly CellIndex[], edited: ReadonlySet<CellIndex> = new Set()): CellRunState[] {
+	const last = new Map(runs.map((c, k) => [c, k]));
+	/* of the cells that provide a need, the one that ran last before run `k`, whose value the run used */
+	const usedProvider = (need: CellNeed, k: number) => runs.slice(0, k).findLast(c => need.providers.includes(c));
+	const stale = new Map<CellIndex, CellIndex>();
+	for(let grew = true; grew;) {
+		grew = false;
+		for(const [i, k] of last) {
+			const cause = stale.has(i) ? undefined : facts[i]?.needs.flatMap(n => n.providers).find(p => edited.has(p) || stale.has(p) || (last.get(p) ?? -1) > k);
+			if(cause !== undefined) {
+				stale.set(i, cause);
+				grew = true;
+			}
+		}
+	}
+	const failed = checkOrder(facts, runs).filter(f => last.get(f.cell) === f.at);
+	return [...last].sort(([a], [b]) => a - b).map(([i, k]): CellRunState => {
+		const missing = failed.find(f => f.cell === i)?.missing.filter(m => !m.soft) ?? [];
+		const below = facts[i].needs.find(n => !n.soft && (usedProvider(n, k) ?? -1) > i);
+		/* a cell building on its own result that ran more than once since what it builds on was bound anew */
+		const again = facts[i].needs.filter(n => rebinds(facts[i], n)).find(n => runs.slice((runs.slice(0, k).findLastIndex(c => n.providers.includes(c) && !reads(facts[c], n)) + 1), k + 1).filter(c => c === i).length > 1);
+		return missing.length > 0 ? { cell: i, state: RunState.Missing, missing }
+			: below !== undefined ? { cell: i, state: RunState.OutOfOrder, below }
+				: again !== undefined ? { cell: i, state: RunState.Repeated, because: again.providers.find(p => !reads(facts[p], again)) ?? again.providers[0] }
+					: edited.has(i) ? { cell: i, state: RunState.Edited }
+						: stale.has(i) ? { cell: i, state: RunState.Stale, because: stale.get(i) }
+							: { cell: i, state: RunState.UpToDate };
+	});
+}
+
+/** What to call a cell in a message, by its index, `3 / plot` in the playground, `3` by default. */
+export type CellNamer = (cell: CellIndex) => string;
+const byNumber: CellNamer = i => `${i + 1}`;
+const listed = (cells: readonly CellIndex[], name: CellNamer, join = ' or ') => uniqueArray(cells).map(c => `cell ${name(c)}`).join(join);
+
+/** A run state in words: a short label, the reason behind it, and whether the run went wrong rather than only being out of date. */
+export interface RunStateText {
+	readonly label:  string
+	readonly reason: string
+	readonly issue:  boolean
+}
+
+/** The `states` of {@link runStates} in words, for each cell that is not up to date. */
+export function describeRunStates(facts: readonly CellFacts[], states: readonly CellRunState[], name: CellNamer = byNumber): Map<CellIndex, RunStateText> {
+	const of = new Map(states.map(s => [s.cell, s]));
+	const texts = new Map<CellIndex, RunStateText>();
+	for(const s of states) {
+		const cause = s.because ?? s.cell;
+		switch(s.state) {
+			case RunState.Missing:
+				texts.set(s.cell, { label: `missing ${s.missing?.map(describeNeed).join(', ')}`, reason: `when this cell last ran, nothing had provided ${s.missing?.map(m => `${describeNeed(m)} (${listed(m.providers, name)})`).join(', ')}`, issue: true });
+				break;
+			case RunState.OutOfOrder:
+				texts.set(s.cell, { label: 'out of order', reason: `this cell used ${s.below === undefined ? 'what' : describeNeed(s.below)} from ${listed(s.below?.providers.filter(p => p > s.cell) ?? [], name)} below it, running the notebook top to bottom does not reproduce this`, issue: true });
+				break;
+			case RunState.Repeated:
+				texts.set(s.cell, { label: 'repeated', reason: `this cell builds on its own last result and ran again since ${listed([cause], name)} bound what it reads, a run top to bottom computes something else: run ${listed([cause], name)} and then this cell`, issue: true });
+				break;
+			case RunState.Edited: {
+				const affected = affectedCells(facts, [s.cell]).filter(a => of.has(a));
+				texts.set(s.cell, { label: 'edited', reason: `changed since it ran${affected.length > 0 ? `, so what ${listed(affected, name, ', ')} computed may be out of date` : ''}`, issue: false });
+				break;
+			}
+			case RunState.Stale: {
+				const why = of.get(cause)?.state === RunState.Edited ? 'changed since this cell ran' : of.get(cause)?.state === RunState.Stale ? 'is out of date itself, run it first' : 'ran again after this cell';
+				texts.set(s.cell, { label: 'stale', reason: `${listed([cause], name)}, which this cell reads, ${why}: run this cell again`, issue: false });
+				break;
+			}
+			default:
+				break;
+		}
+	}
+	return texts;
+}
+
+/** What a cell failing in an order lacks and which cells provide it, `undefined` if it only reads global state another cell sets. */
+export function describeFailure(failure: OrderFailure, name: CellNamer = byNumber): string | undefined {
+	const hard = failure.missing.filter(m => !m.soft);
+	return hard.length === 0 ? undefined : `cell ${name(failure.cell)} reads ${uniqueArray(hard.map(describeNeed)).join(', ')} from ${listed(hard.flatMap(m => m.providers), name)}`;
+}
+
+/** A hazard of {@link orderHazards} in words: what the cell reads, and what to run before it. */
+export function describeHazard(hazard: OrderHazard, name: CellNamer = byNumber): string {
+	return hazard.kind === HazardKind.Accumulates
+		? `cell ${name(hazard.cell)} reads and rebinds ${describeNeed(hazard.need)}, so each rerun builds on its last result: rerun ${listed(hazard.providers, name)} first`
+		: `cell ${name(hazard.cell)} reads ${describeNeed(hazard.need)}, which ${listed(hazard.providers, name, ' and ')} each bind, so it gets the value of whichever ran last`;
+}
+
+/** For each cell that reads what others provide: what and from which, without the global state it reads. */
+export function describeLinks(facts: readonly CellFacts[], name: CellNamer = byNumber): string[] {
+	return facts.flatMap((f, i) => {
+		const hard = f.needs.filter(n => !n.soft);
+		return hard.length === 0 ? [] : [`cell ${name(i)} reads ${uniqueArray(hard.map(describeNeed)).join(', ')} from ${listed(hard.flatMap(n => n.providers), name, ', ')}`];
+	});
+}
+
+/**
+ * Helper object for the cells of a notebook: which cells there are, what each needs of the others, the orders they run in,
+ * what reruns and edits mean for them, and all of this in words. See {@link CellGraph} for the cells as a dataflow graph.
+ * @helper project
+ */
+export const CellOrder = {
+	name:       'CellOrder',
+	cells:      notebookCells,
+	analyze:    analyzeNotebook,
+	check:      checkOrder,
+	orders:     workingOrders,
+	firstOrder: firstWorkingOrder,
+	affected:   affectedCells,
+	hazards:    orderHazards,
+	runStates,
+	reorder:    reorderCells,
+	describeSymbol,
+	describeNeed,
+	describeFailure,
+	describeHazard,
+	describeLinks,
+	describeRunStates
+} as const;

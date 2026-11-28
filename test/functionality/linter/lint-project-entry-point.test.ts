@@ -2,6 +2,8 @@ import { assert, describe, test } from 'vitest';
 import { withTreeSitter } from '../_helper/shell';
 import { projectEntry } from '../../../src/notebook/cell-order';
 import { LintingResults } from '../../../src/linter/linter-format';
+import { LintQuickFixes } from '../../../src/linter/linter-fix';
+import { SourceLocation } from '../../../src/util/range';
 import type { ProjectEntryPointResult } from '../../../src/linter/rules/project-entry-point';
 import { project } from '../_helper/analyzer';
 
@@ -15,6 +17,8 @@ describe('project entry point', withTreeSitter(parser => {
 		const found = await lint({ 'plot.R': 'print(total)', 'setup.R': 'total <- 1 + 2' });
 		assert.deepStrictEqual(found.map(f => [f.files, f.runs, f.entry]), [[['setup.R', 'plot.R'], true, 'source("setup.R")\nsource("plot.R")\n']]);
 		assert.deepStrictEqual(found[0].reads, ['plot.R reads total from setup.R']);
+		assert.strictEqual(LintQuickFixes.apply('', found[0].quickFix ?? []), 'source("setup.R")\nsource("plot.R")\n');
+		assert.deepStrictEqual(found[0].quickFix?.map(f => SourceLocation.getFile(f.loc)), ['main.R']);
 	});
 	test('files that do not depend on each other, or a project with an entry, need none', async() => {
 		assert.deepStrictEqual(await lint({ 'a.R': 'print(1)', 'b.R': 'print(2)' }), []);

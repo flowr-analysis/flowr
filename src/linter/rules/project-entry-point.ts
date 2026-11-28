@@ -2,7 +2,7 @@ import { type LintingResult, LintingResultCertainty, type LintingRule, LintingRu
 import { LintingRuleTag } from '../linter-tags';
 import { Q } from '../../search/flowr-search-builder';
 import type { MergeableRecord } from '../../util/objects';
-import { SourceLocation } from '../../util/range';
+import { SourceLocation, SourceRange } from '../../util/range';
 import { analyzeProject, checkOrder, describeNeed, firstWorkingOrder, projectEntry } from '../../notebook/cell-order';
 import { uniqueArray } from '../../util/collections/arrays';
 
@@ -40,6 +40,7 @@ export const PROJECT_ENTRY_POINT = {
 		const order = firstWorkingOrder(facts);
 		const path = (i: number) => facts[i].cell.file ?? `${i + 1}`;
 		const files = (order ?? facts.map((_, i) => i)).map(path);
+		const entry = files.map(f => `source("${baseName(f)}")`).join('\n') + '\n';
 		const reads = facts.flatMap((f, i) => {
 			const needs = f.needs.filter(n => !n.soft);
 			return needs.length === 0 ? [] : [`${baseName(path(i))} reads ${uniqueArray(needs.map(describeNeed)).join(', ')} from ${uniqueArray(needs.flatMap(n => n.providers)).map(p => baseName(path(p))).join(', ')}`];
@@ -53,7 +54,14 @@ export const PROJECT_ENTRY_POINT = {
 			files,
 			runs:       order !== undefined,
 			reads,
-			entry:      files.map(f => `source("${baseName(f)}")`).join('\n') + '\n'
+			entry,
+			/* the fix writes the main.R next to the first of the files */
+			quickFix:   order === undefined ? undefined : [{
+				type:        'replace',
+				description: `Add a main.R that sources ${files.map(baseName).join(', ')}`,
+				loc:         SourceLocation.from(SourceRange.from(1, 1, 1, 0), files[0].replace(/[^\\/]*$/, 'main.R')),
+				replacement: entry
+			}]
 		}], '.meta': {} };
 	},
 	prettyPrint: prettyPrintAt(r => `${r.files.length} files`, r => r.runs
@@ -61,7 +69,7 @@ export const PROJECT_ENTRY_POINT = {
 		: `depend on each other (${r.reads.join('; ')}) in a cycle, so no order of the files runs them all.`),
 	info: {
 		name:          'Project Entry Point',
-		tags:          [LintingRuleTag.Reproducibility, LintingRuleTag.Smell],
+		tags:          [LintingRuleTag.Reproducibility, LintingRuleTag.Smell, LintingRuleTag.QuickFix],
 		certainty:     LintingRuleCertainty.BestEffort,
 		description:   'Finds projects whose scripts read what other scripts define but that have no entry file (such as a main.R, a makefile, or _targets.R) that runs them in an order that works, and suggests a main.R that sources them in one.',
 		defaultConfig: () => ({})

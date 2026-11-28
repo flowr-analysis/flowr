@@ -54,7 +54,11 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('clearing the global environment leaves the functions of R', ['rm(list = ls()); barplot(1:3)', 'x <- 1'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('a read exists guards runs either way', ['if (exists("c")) print(c)', 'c <- 1'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('a guarded read after a removal of the cell runs as well', ['rm(a); if (exists("a")) print(a)', 'a <- 1'], [[0, 1], [1, 0]], undefined, 'script');
-		orders('a plain read finds no function of R it could use', ['lm(y ~ x, data = data)', 'data <- data.frame(x = 1, y = 1)'], [[1, 0]], undefined, 'script');
+		/* many calls take a function as any value (checked in R: `glimpse(df)`, `c(q, 1)`), so a name R binds to a function keeps no order from running */
+		orders('a value named like a function of R keeps no order from running', ['lm(y ~ x, data = data)', 'data <- data.frame(x = 1, y = 1)'], [[0, 1], [1, 0]], undefined, 'script');
+		/* checked in R: a data mask asks the data first */
+		orders('a name the data has is its column', ['library(ggplot2)\nd <- data.frame(x = 1:3)\nggplot(d, aes(x = x))\nlm(y ~ z, data = data.frame(y = 1, z = 2))', 'x <- 2; z <- 1'], [[0, 1], [1, 0]], fakeSigDb({ ggplot2: [expFn('ggplot'), expFn('aes')] }), 'script');
+		orders('a name the data lacks is a variable', ['library(ggplot2)\nd <- data.frame(y = 1:3)\nggplot(d, aes(x = x, y = y))', 'x <- 2'], [[1, 0]], fakeSigDb({ ggplot2: [expFn('ggplot'), expFn('aes')] }), 'script');
 		orders('get finds the functions of R', ['rm(list = ls())', 'x <- get("c")'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('a definition of the cell after its read does not satisfy it', ['invisible(b)\nh <- function() b <<- 7; h()', 'b <- 1'], [[1, 0]], undefined, 'script');
 		orders('get of a name the cell defines only later needs it', ['x <- get("b")\nh <- function() b <<- 7; h()', 'b <- 1'], [[1, 0]], undefined, 'script');
@@ -104,7 +108,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('Map runs an anonymous function', ['Map(function(a) a + off, 1:2)', 'off <- 1'], [[1, 0]], undefined, 'script');
 		orders('vapply runs an anonymous function calling another', ['g <- function() u2', 'vapply(1:2, function(i) g(), 1)', 'u2 <- 1'], [[0, 2, 1], [2, 0, 1]], undefined, 'script');
 		orders('a default is read only where no argument is given', ['f <- function(n = nn) n', 'nn <- 1', 'f(2)', 'f()'], [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [1, 0, 2, 3], [1, 0, 3, 2]], undefined, 'script');
-		orders('data masking still reads the globals', ['df <- data.frame(a = 1)', 'with(df, a + k)', 'k <- 1'], [[0, 2, 1], [2, 0, 1]], undefined, 'script');
+		orders('data masking still reads the globals', ['dd <- data.frame(a = 1)', 'with(dd, a + k)', 'k <- 1'], [[0, 2, 1], [2, 0, 1]], undefined, 'script');
 		orders('graphics.off needs no device', ['plot(1:3)', 'graphics.off()'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('a pipe operator that dplyr exports as well', ['library(dplyr)', 'x <- 1:3 %>% sum'], [[0, 1]], undefined, 'script');
 		orders('eval of a parsed string binds what the string binds', ['eval(parse(text = "pv <- 1"))', 'print(pv)'], [[0, 1]], undefined, 'script');
@@ -112,7 +116,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('load binds the names save stored', ['x <- 1; save(x, file = "o.RData")', 'rm(x)', 'load("o.RData"); print(x)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2]], undefined, 'script');
 		orders('source of a file flowR cannot see may define the functions no cell defines', ['source("helpers.R")', 'x <- helper(1); print(y)', 'y <- 2'], [[0, 2, 1], [2, 0, 1]]);
 		orders('load of a file of unknown names may bind any', ['x <- 1; save.image("all.RData")', 'rm(x)', 'load("all.RData"); print(x)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2]], undefined, 'script');
-		orders('attach of a data frame binds names', ['df <- data.frame(aa = 1)', 'attach(df)', 'print(aa)'], [[0, 1, 2]], undefined, 'script');
+		orders('attach of a data frame binds names', ['dd <- data.frame(aa = 1)', 'attach(dd)', 'print(aa)'], [[0, 1, 2]], undefined, 'script');
 		orders('attach of an environment binds its names', ['e <- new.env(); e$ev <- 1; attach(e)', 'print(ev)'], [[0, 1]], undefined, 'script');
 		orders('detach takes away what attach brought in', ['attach(list(bb = 2), name = "L")', 'detach("L")', 'print(bb)'], [[0, 1], [0, 2, 1]], undefined, 'script');
 		orders('detach without a name takes away the last attach', ['attach(list(bb = 2))', 'detach()', 'print(bb)'], [[0, 1], [0, 2, 1], [1, 0, 2]], undefined, 'script');

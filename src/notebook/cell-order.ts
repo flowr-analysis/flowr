@@ -1024,7 +1024,7 @@ function valueReads(graph: DataflowGraph, ast: NormalizedAst, qualified: Readonl
  * Whether R provides the name itself in the way it is read: a call finds the functions of the base packages, any other read
  * the data sets R ships. A value named like a base function (`data`, `df`) still needs the cell that binds it.
  */
-const providedByR = (name: string, kind: SymbolKind) => kind === SymbolKind.Function ? baseRExportOwner(name) !== undefined : datasetShape(name) !== undefined;
+const providedByR = (name: string, kind: SymbolKind) => baseRExportOwner(name) !== undefined || kind !== SymbolKind.Function && datasetShape(name) !== undefined;
 
 /** Whether the call works in the global environment, as its `envir` names it (`rm(x, envir = globalenv())`), `undefined` if it names none. */
 function inGlobalEnvironment(vertex: DataflowGraphVertexInfo | undefined, ast: NormalizedAst): boolean | undefined {

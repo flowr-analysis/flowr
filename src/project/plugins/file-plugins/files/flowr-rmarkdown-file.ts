@@ -53,10 +53,10 @@ export class FlowrRMarkdownFile extends FlowrFile {
 		this.data = parseRMarkdownFile(raw);
 		this.postProcessCodeBlocks();
 		const defaults = globalChunkOptions(this.data.options);
-		this.mergedCode = restoreBlocksWithoutMd(
+		this.mergedCode = spliceInlineCode(restoreBlocksWithoutMd(
 			this.executableCells.map(b => continuesAfterError(b, defaults) ? { ...b, code: wrapErrorTolerant(b.code) } : b),
 			countNewlines(raw)
-		);
+		), this.data.inline);
 		guard(this.mergedCode !== undefined);
 		return this.mergedCode;
 	}
@@ -119,7 +119,16 @@ export interface CodeBlock {
 
 export interface RmdInfo {
 	blocks:  CodeBlock[]
+	/** the inline R code of the text (an `r` and an expression in backticks), which knitr runs where it stands */
+	inline:  InlineCode[]
 	options: object
+}
+
+/** Inline R code of a sentence (an `r` and an expression in backticks), at the 1-based line and column its expression starts at. */
+export interface InlineCode {
+	readonly code: string
+	readonly line: number
+	readonly col:  number
 }
 
 /* knitr accepts R literals (`FALSE`, `F`), quarto yaml options accept `false` */
@@ -213,9 +222,15 @@ export function parseRMarkdownFile(raw: string): RmdInfo {
 	}
 	const walker = new Parser().parse(raw).walker();
 	const blocks: CodeBlock[] = [];
+	const codeLines = new Set<number>();
 	let e;
 	while((e = walker.next())) {
 		const node = e.node;
+		if(node.type === 'code_block' && node.sourcepos) {
+			for(let line = node.sourcepos[0][0]; line <= node.sourcepos[1][0]; line++) {
+				codeLines.add(line);
+			}
+		}
 		if(!isRCodeBlock(node)) {
 			continue;
 		}
@@ -227,7 +242,34 @@ export function parseRMarkdownFile(raw: string): RmdInfo {
 	}
 	blocks.push(...parseIncludeShortcodes(raw));
 	blocks.sort((a, b) => a.startpos.line - b.startpos.line);
-	return { blocks, options: typeof frontmatter === 'object' && frontmatter !== null ? frontmatter : {} };
+	return { blocks, inline: parseInlineCode(raw, codeLines), options: typeof frontmatter === 'object' && frontmatter !== null ? frontmatter : {} };
+}
+
+/** knitr's inline code (`r` and an expression in backticks) and quarto's (`{r}` and an expression), the expression after the engine and the blanks */
+const InlineCodeRegex = /`(?:r|\{r\})[ \t]+([^`]+)`/g;
+
+/** The inline R code of the lines that are no code block, the front matter included, as knitr evaluates it there as well. */
+function parseInlineCode(raw: string, codeLines: ReadonlySet<number>): InlineCode[] {
+	return raw.split(LineRegex).flatMap((text, at) => codeLines.has(at + 1) ? [] : [...text.matchAll(InlineCodeRegex)].map(m => ({
+		code: m[1].trimEnd(),
+		line: at + 1,
+		col:  (m.index ?? 0) + m[0].indexOf(m[1]) + 1
+	})));
+}
+
+/** Puts the inline code into the lines of `code` it stands in (which hold no code but that), each at its column. */
+export function spliceInlineCode(code: string, inline: readonly InlineCode[]): string {
+	if(inline.length === 0) {
+		return code;
+	}
+	const lines = code.split('\n');
+	for(const { code: expr, line, col } of inline) {
+		const current = lines[line - 1] ?? '';
+		/* several on one line are separate statements, so all but the first follow a `;` */
+		const sep = current.trim() === '' ? '' : ';';
+		lines[line - 1] = current + sep + ' '.repeat(Math.max(0, col - 1 - current.length - sep.length)) + expr;
+	}
+	return lines.join('\n');
 }
 
 const IncludeShortcodeRegex = /{{<\s*include\s+["']?(.+?)["']?\s*>}}/;

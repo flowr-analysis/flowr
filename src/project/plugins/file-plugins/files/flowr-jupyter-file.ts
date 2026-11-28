@@ -55,8 +55,11 @@ export function jupyterRecordedRuns(json: string): RecordedRun[] {
 		return [];
 	}
 	return !Array.isArray(cells) ? [] : (cells as INotebookContent['cells']).flatMap(cell => cell.cell_type === 'code'
-		? [{ code: joined(cell.source ?? ''), output: outputText((cell as ICodeCell).outputs ?? []).trim(), plots: plotCount((cell as ICodeCell).outputs ?? []), images: imagesOf((cell as ICodeCell).outputs ?? []) }] : []);
+		? [{ code: joined(cell.source ?? ''), ...countOf(cell as ICodeCell), output: outputText((cell as ICodeCell).outputs ?? []).trim(), plots: plotCount((cell as ICodeCell).outputs ?? []), images: imagesOf((cell as ICodeCell).outputs ?? []) }] : []);
 }
+
+/** the execution count of a cell that ran, which says when it ran last */
+const countOf = (cell: ICodeCell): { count?: number } => typeof cell.execution_count === 'number' ? { count: cell.execution_count } : {};
 
 const joined = (text: string | readonly string[]) => typeof text === 'string' ? text : text.join('');
 
@@ -80,10 +83,21 @@ function outputText(outputs: readonly IOutput[]): string {
 	}).join('\n');
 }
 
-function loadJupyter(content: string): string {
-	return (JSON.parse(content) as INotebookContent).cells.map(cell => {
-		const source = typeof cell.source === 'object' ? cell.source.join('') : cell.source;
+/** the cells of a notebook as flowR reads them, in order: whether each is code, and its text (a text cell as comments) */
+export function jupyterCells(content: string): [code: boolean, text: string][] {
+	let cells: INotebookContent['cells'];
+	try {
+		cells = (JSON.parse(content) as INotebookContent).cells;
+	} catch{
+		return [];
+	}
+	return cells.map(cell => {
+		const source = joined(cell.source);
 		/* every line of a text cell becomes a comment, whether the notebook stores the cell as lines or as one string */
-		return cell.cell_type === 'code' ? source : source.replace(/^/gm, '# ');
-	}).join('\n');
+		return cell.cell_type === 'code' ? [true, source] : [false, source.replace(/^/gm, '# ')];
+	});
+}
+
+function loadJupyter(content: string): string {
+	return jupyterCells(content).map(([, text]) => text).join('\n');
 }

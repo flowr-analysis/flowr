@@ -8,7 +8,10 @@ import { FlowrAnalyzerQmdFilePlugin } from '../../../../src/project/plugins/file
 const testFileSourceWithoutMd = '\n\n\n\n\n\n\n\n\n\n' +
       'test <- 42\n' +
       'cat(test)\n' +
-      '\n\n\n\n' +
+      '\n\n' +
+      /* the inline `r test` of the text, where it stands */
+      '              test\n' +
+      '\n' +
       'x <- "Hello World"\n' +
       '\n\n\n\n' +
       '  cat("Hi")\n' +

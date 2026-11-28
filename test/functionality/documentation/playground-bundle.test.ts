@@ -165,16 +165,18 @@ describe('playground', { concurrent: false }, () => {
 		expect(page.errors).toEqual([]);
 	}, 5 * 60 * 1000);
 
-	test('reordering says so when no order runs with the text moving along', async() => {
-		const code = '```{r}\ny <- x + 1\n```\n\nText with `r x` inline.\n\n```{r}\nx <- 1\n```';
-		const page = await open({ name: 'nb.Rmd', code });
-		await page.until(() => expect(page.document.querySelector('#nbstatus .nbchip')?.textContent).toBe('cells in the wrong order'));
-		page.document.querySelector<HTMLInputElement>('#nbstatus .nbpanel-check input')?.click();
-		[...page.document.querySelectorAll<HTMLElement>('#nbstatus .nbact')].find(b => b.textContent === 'Reorder the cells')?.click();
-		const said = [...page.document.querySelectorAll<HTMLElement>('#nbstatus .nbpanel-line')].find(l => !l.hidden && l.textContent?.startsWith('no order runs'));
-		expect(said?.textContent).toContain('with the text above each cell');
-		page.close();
-		expect(page.errors).toEqual([]);
+	test('reordering offers to move the text along only where an order runs with it', async() => {
+		const reorders = async(code: string) => {
+			const page = await open({ name: 'nb.Rmd', code });
+			await page.until(() => expect(page.document.querySelector('#nbstatus .nbchip')?.textContent).toBe('cells in the wrong order'));
+			const shown = [...page.document.querySelectorAll<HTMLElement>('#nbstatus .nbact')].map(b => b.textContent).filter(t => t?.startsWith('Reorder'));
+			page.close();
+			expect(page.errors).toEqual([]);
+			return shown;
+		};
+		/* the inline code in the text reads x, so moving the text along with the cell below it fails */
+		expect(await reorders('```{r}\ny <- x + 1\n```\n\nText with `r x` inline.\n\n```{r}\nx <- 1\n```')).toEqual(['Reorder the cells']);
+		expect(await reorders('```{r}\ny <- x + 1\n```\n\nAbout x.\n\n```{r}\nx <- 1\n```')).toEqual(['Reorder the cells', 'Reorder with their text']);
 	}, 5 * 60 * 1000);
 
 	test('graphs that cannot load mermaid say so in their card', async() => {

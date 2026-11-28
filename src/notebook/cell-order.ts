@@ -115,6 +115,8 @@ export type CellEffect =
 export interface CellFacts {
 	readonly cell:    NotebookCell
 	readonly needs:   readonly CellNeed[]
+	/** what the cell reads before it binds it, and no other cell binds (`print(d); d <- 1`): no order of the cells helps, but a run of the cell without it fails */
+	readonly lacks:   readonly CellNeed[]
 	readonly effects: readonly CellEffect[]
 }
 
@@ -631,10 +633,11 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			}
 		}
 	}
-	const facts: CellFacts[] = cells.map((cell, i) => ({ cell, effects: raw[i].effects.sort((a, b) => before(a.at, b.at)).map(e => e.effect), needs: [] }));
+	const facts: CellFacts[] = cells.map((cell, i) => ({ cell, effects: raw[i].effects.sort((a, b) => before(a.at, b.at)).map(e => e.effect), needs: [], lacks: [] }));
 	const packageOf = (name: string, pkg?: string) => ctx.functionInfo(pkg === undefined ? name : Identifier.from([name, pkg]))?.package;
 	for(const [i, f] of facts.entries()) {
 		const needs = f.needs as CellNeed[];
+		const lacks = f.lacks as CellNeed[];
 		/* the first read of a name stands for all later ones of the cell, a read that needs a function or a value for those that take either */
 		const same = (a: CellRead, b: CellRead) => a.resource === b.resource && a.name === b.name && a.soft === b.soft;
 		for(const use of raw[i].reads.filter((u, at, all) => all.findIndex(o => same(o, u) && o.kind === u.kind) === at && (u.kind !== SymbolKind.Any || !all.some(o => same(o, u) && o.kind !== SymbolKind.Any)))) {
@@ -679,6 +682,10 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			const anyProviders = base === undefined ? facts.flatMap((o, j) => j !== i && o.effects.some(e => bindsAnyOf(e, symbol)) ? [j] : []) : [];
 			if(anyProviders.length > 0) {
 				needs.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [symbol], providers: anyProviders });
+				continue;
+			}
+			if(use.soft !== true && raw[i].effects.some(e => 'binds' in e.effect && binds(e.effect.binds, symbol) && graph.getVertex(e.at)?.cds === undefined)) {
+				lacks.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [symbol], providers: [] });
 				continue;
 			}
 			const libs = !use.call || base !== undefined && !attachedAnywhere.has(String(base)) ? [] : [...attachedAnywhere].filter(l => packageOf(use.name, l) !== undefined).map(l => resource(CellResource.Package, l));
@@ -846,9 +853,9 @@ const bindingOf = (session: Session, need: CellNeed) => need.anyOf.flatMap(want 
 ]).filter(key => session.has(key) && matches(want.kind, session.get(key) ?? SymbolKind.Any)))[0];
 const satisfied = (session: Session, need: CellNeed) => bindingOf(session, need) !== undefined;
 
-/** Runs the cell in the session as run `at`, noting in `by` which run bound what. A cell lacking what it needs stops at the line of the first read it lacks, binding nothing from there on. */
-function run(session: Session, facts: CellFacts, at = -1, by = new Map<string, number>()): void {
-	const stop = Math.min(...facts.needs.filter(n => !n.soft && !satisfied(session, n)).map(n => SourceRange.getStartLine(n.range) ?? Infinity));
+/** Runs the cell in the session as run `at`, noting in `by` which run bound what. A cell lacking what it `needs` stops at the line of the first read it lacks, binding nothing from there on. */
+function run(session: Session, facts: CellFacts, at = -1, by = new Map<string, number>(), needs = facts.needs): void {
+	const stop = Math.min(...needs.filter(n => !n.soft && !satisfied(session, n)).map(n => SourceRange.getStartLine(n.range) ?? Infinity));
 	for(const e of facts.effects) {
 		if('binds' in e) {
 			if((SourceRange.getStartLine(e.range) ?? 0) >= stop) {
@@ -1075,9 +1082,11 @@ export function runStates(facts: readonly CellFacts[], runs: readonly CellIndex[
 	const session: Session = new Map();
 	const by = new Map<string, number>();
 	const replayed = runs.map((c, at) => {
-		const missing = facts[c].needs.filter(n => !n.soft && !satisfied(session, n));
+		/* the session also lacks what only the cell itself binds, after it reads it */
+		const needs = [...facts[c].needs, ...facts[c].lacks];
+		const missing = needs.filter(n => !n.soft && !satisfied(session, n));
 		const used = new Map(facts[c].needs.map(n => [n, by.get(bindingOf(session, n) ?? '') ?? -1]));
-		run(session, facts[c], at, by);
+		run(session, facts[c], at, by, needs);
 		return { missing, used };
 	});
 	const usedCell = (k: number, need: CellNeed): CellIndex | undefined => runs[replayed[k].used.get(need) ?? -1];

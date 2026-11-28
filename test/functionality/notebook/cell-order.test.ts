@@ -296,6 +296,12 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 	test('cells that bind a name anew before they read it are no hazard', async() => {
 		assert.deepStrictEqual(orderHazards(await factsOf(parser, ['x <- 1; print(x)', 'x <- 2; print(x)'])), []);
 	});
+	/* checked against R: the first cell fails on `d` and never binds it, a self-only name still constrains no order */
+	test('a run lacking what only its own cell binds later is missing', async() => {
+		const facts = await scriptFacts(parser, ['print(d); d <- 1', 'print(d)', 'b[1] <- 5']);
+		assert.deepStrictEqual(key(workingOrders(facts).toArray()), key([[0, 1, 2], [0, 2, 1], [2, 0, 1]]));
+		assert.deepStrictEqual(runStates(facts, [0, 1, 2]).map(s => `${s.cell}:${s.state}`), ['0:missing', '1:missing', '2:missing']);
+	});
 	/* checked against R: each rerun lowers the digits once more, and adds to b */
 	test('a call setting an option reads it in its arguments first', async() => {
 		const facts = await scriptFacts(parser, ['options(digits = getOption("digits") - 1)', 'options(digits = 5)']);

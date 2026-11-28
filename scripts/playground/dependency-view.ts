@@ -12,7 +12,7 @@ import { RBinaryOp } from '../../src/r-bridge/lang-4.x/ast/model/nodes/r-binary-
 import { RPipe } from '../../src/r-bridge/lang-4.x/ast/model/nodes/r-pipe';
 import { RExpressionList } from '../../src/r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import type { SourceRange } from '../../src/util/range';
-import { el } from '../page-lib/dom';
+import { counted, el } from '../page-lib/dom';
 import { RString } from '../../src/r-bridge/lang-4.x/ast/model/nodes/r-string';
 
 /** how the calls building a path join their parts, `undefined` for a separator of their own */
@@ -45,7 +45,6 @@ export function pathPattern(node: RNode<ParentInformation> | undefined): string 
 	return (args as string[]).join(join);
 }
 
-const items = (n: number, what = 'item'): string => `${n} ${what}${n === 1 ? '' : 's'}`;
 
 export type IconName = 'library' | 'cloud-download' | 'file-code' | 'file-text' | 'filter' | 'search' | 'beaker' | 'graph'
 	| 'new-file' | 'folder' | 'link' | 'circle-small-filled' | 'circle-slash' | 'chevron' | 'arrow-up' | 'arrow-down' | 'terminal' | 'trash';
@@ -238,7 +237,7 @@ export function dependencyTree(answer: Readonly<Record<string, readonly Dependen
 		const la = locOf(a), lb = locOf(b);
 		return la && lb ? la[0] - lb[0] || la[1] - lb[1] : la ? -1 : lb ? 1 : 0;
 	}
-	const groupNode = (key: string, kind: string, label: string, tooltip: string, icon: IconName, children: DepNode[]): DepNode => ({ key, kind, label, description: items(allNodes(children).length), tooltip, icon, colored: true, root: false, children });
+	const groupNode = (key: string, kind: string, label: string, tooltip: string, icon: IconName, children: DepNode[]): DepNode => ({ key, kind, label, description: counted(allNodes(children).length, 'item'), tooltip, icon, colored: true, root: false, children });
 	function guardedName(e: DependencyInfo): string {
 		const plot = plots.get(e);
 		if(plot) {
@@ -282,7 +281,7 @@ export function dependencyTree(answer: Readonly<Record<string, readonly Dependen
 		const known = info.value !== undefined && info.value !== Unknown;
 		const folder = known && typeof info.value === 'string' ? shortenPath(info.value).folder : undefined;
 		const pkg = known ? undefined : packageOf(info);
-		const linked = info.linkedIds?.length ? `, linked to ${items(info.linkedIds.length, 'id')}` : '';
+		const linked = info.linkedIds?.length ? `, linked to ${counted(info.linkedIds.length, 'id')}` : '';
 		const span = RNode.span(node) ?? loc;
 		let children: DepNode[] = [];
 		if(!link && cat.useReverseLinks) {
@@ -382,7 +381,7 @@ export function dependencyTree(answer: Readonly<Record<string, readonly Dependen
 			key:         `cat:${kind}`,
 			kind,
 			label:       cat.name,
-			description: items(children.length),
+			description: counted(children.length, 'item'),
 			tooltip:     cat.name,
 			icon:        cat.icon,
 			colored:     children.length > 0,

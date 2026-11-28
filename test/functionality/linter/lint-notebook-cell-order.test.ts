@@ -48,11 +48,6 @@ describe('notebook cell order', withTreeSitter(parser => {
 		test('a script without cells has no findings', async() => {
 			assert.deepStrictEqual(await lint('print(y)\ny <- 1'), []);
 		});
-		test('a cell that builds on its own result is noted, uncertain, without a fix', async() => {
-			const found = await lint(rmd(['x <- 0', 'x <- x + 1']));
-			assert.deepStrictEqual(found.map(f => `${f.hazard} ${f.name} in cell ${f.cell} from ${f.providers.join()}`), ['accumulates x in cell 1 from 0']);
-			assert.isTrue(found.every(f => f.certainty === LintingResultCertainty.Uncertain && f.quickFix === undefined));
-		});
 		test('reading an option a later cell sets is only uncertain', async() => {
 			const found = await lint(rmd(['getOption("digits")', 'options(digits = 3)']));
 			assert.isTrue(found.length > 0 && found.every(f => f.certainty === LintingResultCertainty.Uncertain));

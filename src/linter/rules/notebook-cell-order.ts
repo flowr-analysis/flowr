@@ -3,7 +3,7 @@ import { LintingRuleTag } from '../linter-tags';
 import { Q } from '../../search/flowr-search-builder';
 import type { MergeableRecord } from '../../util/objects';
 import { SourceLocation, SourceRange } from '../../util/range';
-import { analyzeNotebook, type CellFacts, type CellIndex, CellResource, checkOrder, describeSymbol, HazardKind, notebookCells, orderHazards, reorderCells } from '../../notebook/cell-order';
+import { analyzeNotebook, type CellFacts, type CellIndex, CellResource, checkOrder, describeSymbol, notebookCells, reorderCells } from '../../notebook/cell-order';
 
 /** the rule has nothing to configure */
 export type NotebookCellOrderConfig = MergeableRecord;
@@ -19,8 +19,6 @@ export interface NotebookCellOrderResult extends LintingResult {
 	readonly providers:  readonly CellIndex[]
 	/** the lines the code of {@link NotebookCellOrderResult#providers} starts at, which say the cells whatever counts them */
 	readonly providedAt: readonly number[]
-	/** set if the cell runs top to bottom, but what it computes depends on how often and in which order cells ran */
-	readonly hazard?:    HazardKind
 }
 
 /** Moves the cells so that the notebook runs top to bottom, the text between them staying or moving along with the cell below it. */
@@ -49,17 +47,6 @@ export const NOTEBOOK_CELL_ORDER = {
 		const rows = (file !== undefined && 'rawText' in file && typeof file.rawText === 'function' ? file.rawText() : file?.content().toString() ?? '').split(/\r?\n/);
 		const ast = await data.normalize();
 		const fix = reorder(rows, facts, file?.path());
-		const hazards = orderHazards(facts).map(({ kind, cell, need, providers }) => ({
-			certainty:  LintingResultCertainty.Uncertain,
-			involvedId: need.id,
-			loc:        SourceLocation.fromNode(ast.idMap.get(need.id)),
-			name:       need.name,
-			resource:   need.resource,
-			cell,
-			providers,
-			providedAt: providers.map(p => facts[p].cell.from),
-			hazard:     kind
-		}));
 		const results: NotebookCellOrderResult[] = checkOrder(facts, facts.map((_, i) => i)).flatMap(({ cell, missing }) => missing.map(need => {
 			const loc = SourceLocation.fromNode(ast.idMap.get(need.id));
 			return {
@@ -75,17 +62,10 @@ export const NOTEBOOK_CELL_ORDER = {
 				quickFix:   fix.length > 0 ? fix : undefined,
 			};
 		}));
-		return { results: [...results, ...hazards], '.meta': {} };
+		return { results, '.meta': {} };
 	},
 	prettyPrint: prettyPrintAt(r => r.resource === CellResource.File || r.resource === CellResource.State ? describeSymbol(r) : `\`${r.name}\``, r => {
 		const at = `the cell at line ${r.providedAt.join(' or ')}`;
-		if(r.hazard === HazardKind.Accumulates) {
-			return `is changed based on its old value. Running the cell twice gives a different result (run ${at} first).`;
-		} else if(r.hazard === HazardKind.Draws) {
-			return `gets drawn on twice if the cell runs twice, as it adds to what ${at} plots.`;
-		} else if(r.hazard === HazardKind.Competes) {
-			return `is set by the cells at lines ${r.providedAt.join(' and ')}. The cell gets whichever ran last.`;
-		}
 		switch(r.resource) {
 			case CellResource.Package: return `comes from a package that only ${at} loads, so the notebook fails when run top to bottom.`;
 			case CellResource.File:    return `is read before ${at} writes it, so the notebook fails on a fresh checkout.`;
@@ -97,7 +77,7 @@ export const NOTEBOOK_CELL_ORDER = {
 		name:          'Notebook Cell Order',
 		tags:          [LintingRuleTag.Reproducibility, LintingRuleTag.Bug, LintingRuleTag.QuickFix],
 		certainty:     LintingRuleCertainty.BestEffort,
-		description:   'Finds notebook cells that read what only a cell further down provides, so the notebook fails or behaves differently when run top to bottom, and offers to move the providing cell up. It also notes cells whose result depends on reruns: one that reads and rebinds a name (`x <- x + 1`) and one reading a name several cells bind anew.',
+		description:   'Finds notebook cells that read what only a cell further down provides, so the notebook fails or behaves differently when run top to bottom, and offers to move the providing cell up.',
 		defaultConfig: () => ({})
 	}
 } as const satisfies LintingRule<NotebookCellOrderResult, MergeableRecord, NotebookCellOrderConfig>;

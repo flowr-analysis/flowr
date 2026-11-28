@@ -421,7 +421,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	}
 	for(const [id, vertex] of graph.vertices(true)) {
 		const c = cellOf(id);
-		if(c < 0 || removed.has(id) || bodies.has(id) || RArgument.is(ast.idMap.get(id))) {
+		/* what `quote` holds is never evaluated */
+		if(c < 0 || removed.has(id) || bodies.has(id) || graph.isQuoted(id) || RArgument.is(ast.idMap.get(id))) {
 			continue;
 		}
 		/* the name a call resolved to, as an operator's lexeme is all of `x %>% f` */
@@ -516,8 +517,10 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			const accesses = fn === undefined ? [] : statedSignatureOf(StatedSignatures, Identifier.getName(fn), Identifier.getNamespace(fn))?.ambient
 				?.filter(a => a.family === AmbientPart.Device).flatMap(a => a.accesses).filter(a => a.part === AmbientPart.Plot || a.part === AmbientPart.Device) ?? [];
 			const does = (verb: AmbientVerb) => accesses.some(a => a.access === verb);
+			/* closing the active device fails without one, closing every one (`graphics.off()`) does not */
+			const closesActive = accesses.some(a => a.access === AmbientVerb.Closes && !a.names.includes('every'));
 			/* a high-level plot (`barplot`) opens the plot it adds to, and closing a fresh plot closes the device of the cell itself */
-			if(does(AmbientVerb.Adds) && !does(AmbientVerb.Resets) || does(AmbientVerb.Closes) && !startsAfresh(cells[c].runner, PlotState.name)) {
+			if(does(AmbientVerb.Adds) && !does(AmbientVerb.Resets) || closesActive && !startsAfresh(cells[c].runner, PlotState.name)) {
 				raw[c].reads.push({ ...PlotState, id: draw, call: false });
 			}
 			if(does(AmbientVerb.Resets)) {

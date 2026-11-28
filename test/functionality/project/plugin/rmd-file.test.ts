@@ -54,7 +54,8 @@ describe('the variables chunk options read', () => {
 		['{r setup, include = FALSE}', []],
 		['{r eval = cran}', [['eval', ['cran']]]],
 		['{r, fig.cap = "a, b = c", eval=!cran && params$on, fig.width = 7}', [['eval', ['cran', 'params']]]],
-		['{r echo = isTRUE(show), dev = "png"}', [['echo', ['show']]]]
+		['{r echo = isTRUE(show), dev = "png"}', [['echo', ['show']]]],
+		['{r comment=NA, figures-side, fig.show="hold", fig.dim = c(a, 2)}', [['fig.dim', ['a']]]]
 	] as const) {
 		test(header, () => assert.deepStrictEqual([...optionReads(header)], reads.map(([o, n]) => [o, [...n]])));
 	}

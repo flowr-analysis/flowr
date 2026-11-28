@@ -157,7 +157,8 @@ const OptionConstants: ReadonlySet<string> = new Set(['T', 'F', 'TRUE', 'FALSE',
 export function optionReads(header: string): Map<string, string[]> {
 	const options = header.slice(3, -1).replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
 	const reads = new Map<string, string[]>();
-	for(const part of options.split(/,(?=\s*[\w.]+\s*=(?!=))/)) {
+	/* knitr splits the options at the commas outside of parentheses, a part without `=` (a label) reads nothing */
+	for(const part of options.split(/,(?![^(]*\))/)) {
 		const [, option, value] = /^\s*([\w.]+)\s*=(?!=)(.*)$/s.exec(part) ?? [];
 		const names = value === undefined ? [] : [...value.matchAll(/(?<![\w.$@])[A-Za-z.][\w.]*(?![\w.])(?!\s*\()/g)].map(m => m[0]).filter(n => !OptionConstants.has(n) && !/^\.\d/.test(n));
 		if(option !== undefined && names.length > 0) {

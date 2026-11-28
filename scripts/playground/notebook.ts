@@ -299,6 +299,8 @@ function dropCell(view: EditorView, markdown: boolean, head: number, line: numbe
 	view.focus();
 }
 
+/** whether reordering moves the text above each cell along with it */
+let moveText = false;
 const DragType = 'application/x-flowr-cell';
 const dropAt = StateEffect.define<{ readonly line: number, readonly above: boolean } | null>();
 /** the line a dragged cell would land at, marked while it is dragged */
@@ -672,6 +674,7 @@ function cellOfRun(state: EditorState, code: readonly Cell[], run: CellRun): Cel
 const factOf = (cell: Cell) => cellFacts.findIndex(f => f.cell.from <= cell.to && f.cell.to >= cell.from);
 
 const CheckIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 11.6 2.8 8.2l1.1-1.1 2.3 2.3 5.9-5.9 1.1 1.1z"/></svg>';
+const RerunIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a5.5 5.5 0 1 0 5.4 6.5h-1.6A4 4 0 1 1 8 4c1.1 0 2.1.5 2.8 1.2L9 7h4.5V2.5l-1.6 1.6A5.5 5.5 0 0 0 8 2.5z"/></svg>';
 const WarnIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 15 14H1zM7.3 6v4h1.4V6zm0 5v1.5h1.4V11z"/></svg>';
 
 /** an icon with the text it stands for as its title */
@@ -685,11 +688,12 @@ function iconOf(cls: string, svg: string, title: string): HTMLElement {
 
 /** the cell whose check is under the pointer, whose relatives the cells show */
 const hoverCell = StateEffect.define<number | undefined>();
-/** a click on the check of a cell keeps its relatives lit until the next click */
+/** a click on the check of a cell keeps its relatives lit until the next click on it, for as many cells as clicked; `undefined` lets go of all */
 const pinCell = StateEffect.define<number | undefined>();
-const focusedCell = StateField.define<{ readonly hover?: number, readonly pin?: number }>({
-	create: () => ({}),
-	update: (at, tr) => tr.effects.reduce((now, e) => e.is(hoverCell) ? { ...now, hover: e.value } : e.is(pinCell) ? { ...now, pin: e.value } : now, at)
+const focusedCell = StateField.define<{ readonly hover?: number, readonly pins: readonly number[] }>({
+	create: () => ({ pins: [] }),
+	update: (at, tr) => tr.effects.reduce((now, e) => e.is(hoverCell) ? { ...now, hover: e.value }
+		: e.is(pinCell) ? { ...now, pins: e.value === undefined ? [] : now.pins.includes(e.value) ? now.pins.filter(p => p !== e.value) : [...now.pins, e.value] } : now, at)
 });
 
 /** a range of the code as positions of the document, if it lies in it */
@@ -751,7 +755,7 @@ function readsFrom(cell: number): Set<number> {
 /** the name the notebook shows for the cell flowR sees as `i` */
 function nameOfFact(cells: readonly Cell[], i: number): string {
 	const cell = cells.find(c => c.kind === 'code' && factOf(c) === i);
-	return cell === undefined ? `at line ${cellFacts[i]?.cell.from ?? i + 1}` : titleOf(cell, cells);
+	return cell === undefined ? `inline code in line ${cellFacts[i]?.cell.from ?? i + 1}` : titleOf(cell, cells);
 }
 
 /** what the notebook in `state` calls the cells flowR sees, by their index */
@@ -928,11 +932,11 @@ class CellLabel extends WidgetType {
 }
 
 class RunButton extends WidgetType {
-	constructor(readonly cell: Cell, readonly note: string, readonly markdown: boolean, readonly editable: boolean, readonly runs: CellRuns, readonly menu: CellMenu, readonly took?: number, readonly status?: readonly [label: string, title: string, issue: boolean], readonly check?: string, readonly pinned = false) {
+	constructor(readonly cell: Cell, readonly note: string, readonly markdown: boolean, readonly editable: boolean, readonly runs: CellRuns, readonly menu: CellMenu, readonly took?: number, readonly status?: readonly [label: string, title: string, issue: boolean], readonly check?: string, readonly pinned = false, readonly rerun: readonly string[] = []) {
 		super();
 	}
 	eq(other: RunButton): boolean {
-		return other.cell.from === this.cell.from && other.cell.to === this.cell.to && other.note === this.note && other.cell.runs === this.cell.runs && other.took === this.took && other.status?.join() === this.status?.join() && other.check === this.check && other.pinned === this.pinned;
+		return other.cell.from === this.cell.from && other.cell.to === this.cell.to && other.note === this.note && other.cell.runs === this.cell.runs && other.took === this.took && other.status?.join() === this.status?.join() && other.check === this.check && other.pinned === this.pinned && other.rerun.join() === this.rerun.join();
 	}
 	toDOM(view: EditorView): HTMLElement {
 		const tools = el('span', 'cm-cell-tools');
@@ -947,6 +951,9 @@ class RunButton extends WidgetType {
 			skipped.title = 'the document says not to run this cell (eval: false)';
 			tools.append(skipped);
 		}
+		if(this.rerun.length > 0) {
+			tools.append(iconOf('cm-cell-rerun', RerunIcon, this.rerun.join('\n')));
+		}
 		if(this.check !== undefined) {
 			const shown = this.check === '' ? iconOf('cm-cell-ok', CheckIcon, 'runs top to bottom; the cells it reads from light up blue, those it affects orange')
 				: iconOf('cm-cell-warn', WarnIcon, `does not run top to bottom: ${this.check}`);
@@ -957,7 +964,7 @@ class RunButton extends WidgetType {
 			shown.addEventListener('mouseleave', () => view.dispatch({ effects: hoverCell.of(undefined) }));
 			shown.addEventListener('mousedown', event => event.preventDefault());
 			/* the icon is drawn anew under the pointer, so letting go of a cell lets go of its hover as well */
-			shown.addEventListener('click', () => view.dispatch({ effects: this.pinned ? [pinCell.of(undefined), hoverCell.of(undefined)] : pinCell.of(at) }));
+			shown.addEventListener('click', () => view.dispatch({ effects: this.pinned ? [pinCell.of(at), hoverCell.of(undefined)] : pinCell.of(at) }));
 			tools.append(shown);
 		}
 		if(this.status !== undefined) {
@@ -1011,12 +1018,15 @@ function decorate(view: EditorView, markdown: boolean, editable: boolean, runs: 
 	const status = runStatus(view.state, cells, ran(view.state));
 	const failures = topToBottomFailures(cells);
 	const checkOf = (cell: Cell) => factOf(cell) < 0 ? undefined : failures.get(factOf(cell)) ?? '';
+	const hazards = orderHazards(cellFacts);
+	const rerunOf = (cell: Cell) => hazards.filter(h => h.cell === factOf(cell)).map(h => describeHazard(h, i => nameOfFact(cells, i)));
 	const focus = view.state.field(focusedCell, false);
-	const hovered = focus?.pin ?? focus?.hover;
-	const reads = hovered === undefined ? new Set<number>() : readsFrom(hovered);
-	const affects = new Set(hovered === undefined ? [] : affectedCells(cellFacts, [hovered]));
-	const related = (cell: Cell) => cell.kind !== 'code' ? '' : factOf(cell) === hovered ? ' cm-cell-hovered' : reads.has(factOf(cell)) ? ' cm-cell-reads' : affects.has(factOf(cell)) ? ' cm-cell-affects' : '';
-	const found: Range<Decoration>[] = hovered === undefined ? [] : usedNames(doc, hovered);
+	/* the pinned cells and the one under the pointer light up their relatives together */
+	const lit = new Set([...focus?.pins ?? [], ...focus?.hover === undefined ? [] : [focus.hover]]);
+	const reads = new Set([...lit].flatMap(c => [...readsFrom(c)]));
+	const affects = new Set(affectedCells(cellFacts, [...lit]));
+	const related = (cell: Cell) => cell.kind !== 'code' ? '' : lit.has(factOf(cell)) ? ' cm-cell-hovered' : reads.has(factOf(cell)) ? ' cm-cell-reads' : affects.has(factOf(cell)) ? ' cm-cell-affects' : '';
+	const found: Range<Decoration>[] = [...lit].flatMap(c => usedNames(doc, c));
 	/* inline code of the text has no cell of the notebook, so its lines light up on their own */
 	for(const [i, f] of cellFacts.entries()) {
 		const cls = reads.has(i) ? 'cm-cell-reads' : affects.has(i) ? 'cm-cell-affects' : undefined;
@@ -1044,13 +1054,13 @@ function decorate(view: EditorView, markdown: boolean, editable: boolean, runs: 
 			inCell.add(cell.head);
 			if(cell.kind === 'code' && cell.head <= doc.lines) {
 				const note = markdown ? titleOf(cell, cells) : cell.label;
-				found.push(Decoration.widget({ widget: new RunButton(cell, note, markdown, editable, runs, menu, took.get(codeIndex(cell, cells)), status.get(cell.from), checkOf(cell), focus?.pin !== undefined && focus.pin === factOf(cell)), side: 1 }).range(doc.line(cell.head).to));
+				found.push(Decoration.widget({ widget: new RunButton(cell, note, markdown, editable, runs, menu, took.get(codeIndex(cell, cells)), status.get(cell.from), checkOf(cell), focus?.pins.includes(factOf(cell)) === true, rerunOf(cell)), side: 1 }).range(doc.line(cell.head).to));
 			} else if(editable && cell.kind === 'text' && cell.head <= doc.lines) {
 				found.push(Decoration.widget({ widget: new EditTools(cell.head, markdown), side: 1 }).range(doc.line(cell.head).to));
 			}
 		}
 		if(cell.prompt && cell.from <= doc.lines) {
-			found.push(Decoration.widget({ widget: new RunButton(cell, '', markdown, editable, runs, menu, took.get(codeIndex(cell, cells)), status.get(cell.from), checkOf(cell), focus?.pin !== undefined && focus.pin === factOf(cell)), side: 1 }).range(doc.line(cell.from).to));
+			found.push(Decoration.widget({ widget: new RunButton(cell, '', markdown, editable, runs, menu, took.get(codeIndex(cell, cells)), status.get(cell.from), checkOf(cell), focus?.pins.includes(factOf(cell)) === true, rerunOf(cell)), side: 1 }).range(doc.line(cell.from).to));
 		}
 		for(let line = cell.from; line <= cell.to; line++) {
 			at(line, lineDeco(`${kind}${outdated}${line === cell.to && cell.tail === undefined ? ' cm-cell-end' : ''}`));
@@ -1087,7 +1097,8 @@ interface NotebookStatus {
 	readonly failing:  readonly string[]
 	/** an order in which all cells run, by their names, if the notebook does not run top to bottom */
 	readonly order?:   readonly string[]
-	readonly issues:   number
+	/** the cells whose last run computed what a run top to bottom does not, each with why */
+	readonly issues:   readonly { readonly cell: CellChip, readonly why: string }[]
 	/** the cells a rerun brings up to date */
 	readonly stale:    number
 	/** what makes results depend on reruns and on which of several cells ran last */
@@ -1135,7 +1146,7 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 		return {
 			failing: [...failures.values()],
 			order:   failures.size === 0 ? undefined : workingOrder()?.map(i => nameOfFact(cells, i)),
-			issues:  [...status.values()].filter(s => s[2]).length,
+			issues:  code.flatMap(c => status.get(c.from)?.[2] === true ? [{ cell: { name: titleOf(c, cells), line: c.from }, why: status.get(c.from)?.[1] ?? '' }] : []),
 			stale:   [...status.values()].filter(s => /^(stale|edited|missing|repeated)/.test(s[0])).length,
 			hazards: orderHazards(cellFacts).map(h => describeHazard(h, i => nameOfFact(cells, i))),
 			links:   cellFacts.flatMap((f, i) => {
@@ -1166,7 +1177,7 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 			}
 		};
 		const chipOf = (c: CellChip, cls = '') => button(`nbstep${cls}`, c.name, 'go to the cell', () => jump(c.line));
-		const wrong = failing.length > 0 || issues > 0;
+		const wrong = failing.length > 0 || issues.length > 0;
 		const key = JSON.stringify([failing, issues]);
 		if(wrong && key !== statusSeen) {
 			statusOpen = true;
@@ -1178,11 +1189,11 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 		});
 		chip.setAttribute('aria-expanded', String(statusOpen));
 		chip.append(failing.length === 0 ? iconOf('cm-cell-ok', CheckIcon, '') : iconOf('cm-cell-warn', WarnIcon, ''),
-			el('span', 'label', failing.length === 0 ? (issues > 0 ? `runs top to bottom, ${issues} run issue${issues === 1 ? '' : 's'}` : hazards.length > 0 ? `runs top to bottom, ${hazards.length} note${hazards.length === 1 ? '' : 's'}` : 'runs top to bottom') : `out of order${issues > 0 ? `, ${issues} run issue${issues === 1 ? '' : 's'}` : ''}`));
+			el('span', 'label', [failing.length === 0 ? 'runs top to bottom' : 'cells in the wrong order', ...issues.length > 0 ? [`${issues.length} run${issues.length === 1 ? '' : 's'} not reproducible`] : hazards.length > 0 ? [`${hazards.length} note${hazards.length === 1 ? '' : 's'}`] : []].join(', ')));
 		const panel = el('div', 'nbpanel');
 		panel.hidden = !statusOpen;
 		if(failing.length > 0) {
-			panel.append(el('div', 'nbpanel-head', 'Why not top to bottom'), ...failing.map(f => el('div', 'nbpanel-line', f)));
+			panel.append(el('div', 'nbpanel-head nbpanel-repro', 'Wrong order for a run top to bottom'), ...failing.map(f => el('div', 'nbpanel-line', f)));
 		}
 		if(order !== undefined) {
 			panel.append(el('div', 'nbpanel-line', `works as ${order.join(' \u2192 ')}`));
@@ -1202,8 +1213,12 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 		if(hazards.length > 0) {
 			panel.append(el('div', 'nbpanel-head', 'Results depend on reruns'), ...hazards.map(h => el('div', 'nbpanel-line', h)));
 		}
-		if(issues > 0) {
-			panel.append(el('div', 'nbpanel-head nbpanel-repro', 'Reproducibility issues found'), el('div', 'nbpanel-line', `${issues} cell${issues === 1 ? '' : 's'} ran out of order or without what ${issues === 1 ? 'it reads' : 'they read'}, see the marked cells`));
+		if(issues.length > 0) {
+			panel.append(el('div', 'nbpanel-head nbpanel-repro', 'Runs a run top to bottom would not reproduce'), ...issues.map(i => {
+				const line = el('div', 'nbpanel-line');
+				line.append(chipOf(i.cell), ` ${i.why}`);
+				return line;
+			}));
 		}
 		if(trace.length > 0) {
 			const steps = el('div', 'nbpanel-line nbpanel-trace');
@@ -1218,14 +1233,22 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 			void runs(view, all, all, true);
 		}));
 		if(order !== undefined) {
-			acts.append(button('nbact', 'Reorder the cells', `move the cells into the order ${order.join(', ')}, so the notebook runs top to bottom (ctrl+z takes it back)`, () => {
-				const working = workingOrder();
-				const change = working === undefined ? undefined : reorderCells(view.state.doc.toString().split('\n'), cellFacts, working);
+			acts.append(button('nbact', 'Reorder the cells', 'move the cells so that the notebook runs top to bottom (ctrl+z takes it back)', () => {
+				const change = reorderCells(view.state.doc.toString().split('\n'), cellFacts, moveText);
 				if(change !== undefined) {
 					const doc = view.state.doc;
 					view.dispatch({ changes: { from: doc.line(change.from).from, to: doc.line(change.to).to, insert: change.text }, userEvent: 'input.reorder' });
 				}
 			}));
+			if(markdown) {
+				const along = el('label', 'nbpanel-check');
+				const box = el<'input'>('input');
+				box.type = 'checkbox';
+				box.checked = moveText;
+				box.addEventListener('change', () => moveText = box.checked);
+				along.append(box, ' with the text above each');
+				acts.append(along);
+			}
 			acts.append(button('nbact', 'Run in working order', `run every cell in a fresh session as ${order.join(', ')}`, () => {
 				const working = workingOrder();
 				const all = cells();
@@ -1364,6 +1387,12 @@ const cellLook = EditorView.theme({
 	'.cm-cell-end':                                                  { borderBottom: '1px solid var(--border)' },
 	'.cm-cell-tools':                                                { float: 'right', display: 'inline-flex', alignItems: 'center', gap: '.5rem', margin: '0 .5rem 0 .75rem', position: 'relative', top: '.1rem' },
 	/* the edit tools only show under the pointer, or while one of them has the focus */
+	/* the fold arrows: a small chevron, shown under the pointer, and always on a folded cell */
+	'.cm-foldGutter .cm-gutterElement':                              { display: 'flex', alignItems: 'center', justifyContent: 'center' },
+	'.cm-foldGutter .cm-gutterElement span':                         { fontSize: 0, display: 'inline-block', width: '.38rem', height: '.38rem', borderRight: '1.5px solid var(--muted)', borderBottom: '1.5px solid var(--muted)', transform: 'translateY(-2px) rotate(45deg)', opacity: 0, transition: 'opacity .12s', cursor: 'pointer' },
+	'.cm-foldGutter .cm-gutterElement span[title^="Unfold"]':        { transform: 'rotate(-45deg)', opacity: 1 },
+	'.cm-gutters:hover .cm-foldGutter .cm-gutterElement span':       { opacity: .8 },
+	'.cm-foldPlaceholder':                                           { border: '1px solid var(--border)', background: 'var(--sunk)', color: 'var(--muted)', borderRadius: '3px', padding: '0 .35rem', margin: '0 .3rem' },
 	'.cm-cell-grip':                                                 { cursor: 'grab' },
 	'.cm-cell-drop-above':                                           { boxShadow: 'inset 0 3px 0 #0072b2' },
 	'.cm-cell-drop-below':                                           { boxShadow: 'inset 0 -3px 0 #0072b2' },
@@ -1402,6 +1431,7 @@ const cellLook = EditorView.theme({
 	'.cm-cell-ok svg, .cm-cell-warn svg': { width: '.95rem', height: '.95rem', fill: 'currentColor' },
 	'.cm-cell-ok':                        { color: '#009e73' },
 	'.cm-cell-warn':                      { color: '#d55e00' },
+	'.cm-cell-rerun':                     { color: '#cc79a7', cursor: 'help' },
 	'.cm-cell-status':                    { fontFamily: 'system-ui, sans-serif', fontSize: '.68rem', color: 'var(--muted)', border: '1px solid var(--border)', borderRadius: '3px', padding: '0 4px', cursor: 'help' },
 	'.cm-cell-issue':                     { color: '#d55e00', borderColor: '#d55e00' },
 	'.cm-cell-took':                      { fontFamily: 'system-ui, sans-serif', fontSize: '.68rem', color: 'var(--muted)', fontVariantNumeric: 'tabular-nums' },

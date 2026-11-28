@@ -24,3 +24,10 @@ plot(cars)
 abline(fit)
 cat("each mph adds", round(slope, 2), "ft\n")
 ```
+
+Each mph adds `r round(slope, 1)` ft of stopping distance.
+
+```{r}
+#| label: trend
+lines(lowess(cars), col = "gray")
+```

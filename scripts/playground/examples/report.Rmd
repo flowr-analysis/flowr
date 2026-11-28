@@ -9,11 +9,17 @@ A small report on R's built-in `PlantGrowth` data.
 groups <- split(PlantGrowth$weight, PlantGrowth$group)
 ```
 
-The mean weight per group:
+The `r length(groups)` groups have their mean weight:
 
 ```{r means}
 means <- sapply(groups, mean)
 means
+```
+
+Relative to the heaviest group:
+
+```{r relative}
+means <- means / max(means)
 ```
 
 This chunk is shown but never evaluated:

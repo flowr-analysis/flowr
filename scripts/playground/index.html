@@ -77,7 +77,7 @@ code, pre { font-family: var(--mono); }
 .cm-cell-warn { color: #d55e00; }
 .nbpanel {
 	position: absolute; right: 0; top: calc(100% + .35rem); z-index: 30; width: min(30rem, 80vw); box-sizing: border-box;
-	display: flex; flex-direction: column; gap: .3rem; padding: .6rem .75rem; font-size: .8rem; line-height: 1.4; text-align: left;
+	display: flex; flex-direction: column; gap: .3rem; padding: .6rem .75rem; font-size: .8rem; line-height: 1.4; text-align: left; white-space: normal;
 	background: color-mix(in srgb, var(--panel) 86%, transparent); backdrop-filter: blur(12px) saturate(1.4); -webkit-backdrop-filter: blur(12px) saturate(1.4);
 	color: var(--fg); border: 1px solid var(--border); border-radius: .5rem; box-shadow: 0 6px 24px rgb(0 0 0 / .18);
 }
@@ -89,7 +89,7 @@ code, pre { font-family: var(--mono); }
 .nbpanel-repro, .nbchip-issue .label { color: #d55e00; }
 .nbpanel-muted { color: var(--muted); }
 .nbpanel-line { overflow-wrap: anywhere; }
-.nbpanel-links { display: grid; grid-template-columns: auto auto 1fr auto auto; align-items: center; gap: .3rem .4rem; }
+.nbpanel-links { display: grid; grid-template-columns: auto auto auto auto 1fr; align-items: center; gap: .3rem .4rem; }
 .nbpanel-links > .nbstep { justify-self: start; }
 .nbpanel-names, .nbpanel-from { display: flex; flex-wrap: wrap; gap: .25rem; }
 .nbpanel-names code { font-size: .75rem; padding: 0 .25rem; border-radius: 3px; background: var(--sunk); }
@@ -98,7 +98,8 @@ code, pre { font-family: var(--mono); }
 .nbstep { font: inherit; color: inherit; border: 1px solid var(--border); border-radius: 3px; padding: 0 .35rem; background: var(--sunk); cursor: pointer; }
 .nbstep:hover { border-color: var(--accent); color: var(--accent); }
 .nbstep-wrong { color: #d55e00; border-color: #d55e00; }
-.nbpanel-acts { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .35rem; }
+.nbpanel-acts { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; margin-top: .35rem; }
+.nbpanel-check { display: inline-flex; align-items: center; gap: .25rem; color: var(--muted); cursor: pointer; }
 .nbact { font: inherit; font-size: .76rem; cursor: pointer; color: var(--accent); background: none; border: 1px solid var(--accent); border-radius: 1rem; padding: .05rem .6rem; }
 .nbact:hover { background: var(--accent); color: var(--accent-fg); }
 .split { flex: 1; display: grid; grid-template-columns: minmax(0, var(--split, 1.15fr)) .35rem minmax(14rem, 1fr); min-height: 0; }

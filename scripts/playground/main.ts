@@ -2813,6 +2813,10 @@ const loadMermaid = () => mermaidLib ??= (import(/* the url is no module to bund
 	/* a graph mermaid cannot draw says so in its card, never in a bomb mermaid puts at the end of the page */
 	lib.default.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: document.documentElement.dataset.theme === 'dark' || matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default' });
 	return lib;
+}, (error: unknown) => {
+	/* a failed download is tried again the next time the tab draws */
+	mermaidLib = undefined;
+	throw error;
 });
 
 /** the vertices at the cursor, which the graphs highlight */
@@ -2903,7 +2907,6 @@ showGraphPills();
 async function showGraphs(into: HTMLElement): Promise<void> {
 	into.append(graphPick, graphsBox);
 	await updateMissingGraphs();
-	const lib = await loadMermaid();
 	for(const [kind, label] of GraphKinds) {
 		let shown = graphCards.get(kind);
 		if(!shownGraphs.has(kind)) {
@@ -2937,7 +2940,7 @@ async function showGraphs(into: HTMLElement): Promise<void> {
 			const code = await Views[kind]();
 			if(code !== shown.code) {
 				shown.code = code;
-				const { svg } = await lib.default.render(`g-${kind}`, code);
+				const { svg } = await (await loadMermaid()).default.render(`g-${kind}`, code);
 				const old = shown.view.querySelector('svg');
 				shown.view.insertAdjacentHTML('beforeend', svg);
 				const fresh = shown.view.lastElementChild as SVGElement;

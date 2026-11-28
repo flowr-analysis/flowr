@@ -176,6 +176,14 @@ describe('playground', { concurrent: false }, () => {
 		expect(page.errors).toEqual([]);
 	}, 5 * 60 * 1000);
 
+	test('graphs that cannot load mermaid say so in their card', async() => {
+		const page = await open({ code: 'x <- 1\nprint(x)' });
+		[...page.document.querySelectorAll<HTMLElement>('.ptab')].find(t => t.textContent === 'Graphs')?.click();
+		await page.until(() => expect(page.document.querySelector('.gcard .gview')?.textContent).toMatch(/^no dataflow graph here/));
+		page.close();
+		expect(page.errors).toEqual([]);
+	}, 5 * 60 * 1000);
+
 	test('a document becomes its slice with its front matter, prose, and cell options kept', async() => {
 		const document = fs.readFileSync('scripts/playground/examples/analysis.qmd', 'utf8');
 		const page = await open({ name: 'analysis.qmd', code: document, at: '24@abline', tab: PlaygroundBox.Slice });

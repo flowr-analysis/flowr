@@ -154,6 +154,16 @@ describe('playground', { concurrent: false }, () => {
 		expect(page.errors).toEqual([]);
 	}, 5 * 60 * 1000);
 
+	test('a Sweave document is analyzed, its chunks shown as cells that run', async() => {
+		const code = '\\documentclass{article}\n\\begin{document}\n<<show>>=\nprint(x)\n@\n\n<<>>=\nx <- 1\n@\n\\end{document}';
+		const page = await open({ name: 'nb.Rnw', code });
+		await page.until(() => expect(page.document.querySelector('#nbstatus .nbchip')?.textContent).toBe('cells in the wrong order'));
+		expect(page.document.querySelectorAll('#editor .cm-cell-run')).toHaveLength(2);
+		expect(page.document.querySelector('#nbstatus .nbpanel')?.textContent).toContain('cell 1 / show uses x from cell 2');
+		page.close();
+		expect(page.errors).toEqual([]);
+	}, 5 * 60 * 1000);
+
 	test('a document becomes its slice with its front matter, prose, and cell options kept', async() => {
 		const document = fs.readFileSync('scripts/playground/examples/analysis.qmd', 'utf8');
 		const page = await open({ name: 'analysis.qmd', code: document, at: '24@abline', tab: PlaygroundBox.Slice });

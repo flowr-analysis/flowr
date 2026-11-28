@@ -1538,7 +1538,7 @@ function elsewhere(node: { info: { file?: string } } | undefined): string | unde
 	return file === files[active].name ? undefined : file;
 }
 
-const Analyzed = /\.(r|rmd|rmarkdown|qmd|ipynb|rout|rsession|rconsole)$/i;
+const Analyzed = /\.(r|rmd|rmarkdown|qmd|rnw|ipynb|rout|rsession|rconsole)$/i;
 const Wanted = (name: string) => (Analyzed.test(name) || /\.zip$|(^|\/)(DESCRIPTION|LICEN[CS]E(\.md|\.txt)?)$/i.test(name)) && !/(^|\/)(__MACOSX|\.)/.test(name);
 
 async function entryFiles(entry: FileSystemEntry): Promise<[string, Blob][]> {
@@ -1641,7 +1641,7 @@ function nameAccepted(name: string, except?: number): boolean {
 }
 
 function picker(folder: boolean): HTMLInputElement {
-	const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, webkitdirectory: folder, accept: '.R,.r,.Rmd,.Rmarkdown,.qmd,.ipynb,.zip' });
+	const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, webkitdirectory: folder, accept: '.R,.r,.Rmd,.Rmarkdown,.qmd,.Rnw,.ipynb,.zip' });
 	input.addEventListener('change', () => {
 		load([...input.files ?? []].map(f => [f.webkitRelativePath || f.name, f]));
 		input.value = '';

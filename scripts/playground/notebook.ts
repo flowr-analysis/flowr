@@ -5,16 +5,20 @@ import { Facet, Prec, StateEffect, StateField, type EditorState, type Extension,
 import { foldedRanges, foldEffect, foldService, StreamLanguage, type StreamParser, type StringStream, unfoldEffect } from '@codemirror/language';
 import { r } from '@codemirror/legacy-modes/mode/r';
 import { yaml } from '@codemirror/legacy-modes/mode/yaml';
+import { stex } from '@codemirror/legacy-modes/mode/stex';
 import type { INotebookContent } from '@jupyterlab/nbformat';
 import { cellOptionLines, globalChunkOptions, isExecutableCell, parseRMarkdownFile, RTagRegex } from '../../src/project/plugins/file-plugins/files/flowr-rmarkdown-file';
 import { button, el } from '../page-lib/dom';
 import { codeOfInput, isRSession, parseRSession, PromptWidth } from './r-session';
 import { jupyterRecordedRuns } from '../../src/project/plugins/file-plugins/files/flowr-jupyter-file';
+import { parseSweave } from '../../src/project/plugins/file-plugins/files/flowr-sweave-file';
 import type { SourceRange } from '../../src/util/range';
 import { affectedCells, type CellFacts, checkOrder, describeFailure, describeHazard, describeNeed, describeRunStates, orderHazards, reorderCells, runStates, RunState, workingOrders } from '../../src/notebook/cell-order';
 
 /** Whether the file is an R Markdown or Quarto document. */
 export const isMarkdownDocument = (name: string): boolean => /\.(rmd|rmarkdown|qmd)$/i.test(name);
+/** Whether the file is a Sweave document, R chunks in LaTeX. */
+const isSweave = (name: string): boolean => /\.rnw$/i.test(name);
 
 const CellMarker = /^#\s?%%/;
 const MarkdownCellMarker = /^#\s?%%.*\[markdown\]/i;
@@ -162,13 +166,34 @@ const sessionTranscript: StreamParser<SessionState> = {
 	languageData: { commentTokens: { line: '#' } }
 };
 
+const SweaveOpen = /^\s*<<[^>]*>>=/;
+const SweaveClose = /^\s*@/;
+const texParser: StreamParser<unknown> = stex;
+
+const sweaveDocument: StreamParser<{ chunk: boolean, inner: unknown }> = {
+	name:       'sweave',
+	startState: () => ({ chunk: false, inner: startOf(texParser) }),
+	copyState:  state => ({ ...state, inner: copyOf(state.chunk ? rParser : texParser, state.inner) }),
+	token(stream, state) {
+		if(stream.sol() && (state.chunk ? SweaveClose : SweaveOpen).test(stream.string)) {
+			state.chunk = !state.chunk;
+			state.inner = startOf(state.chunk ? rParser : texParser);
+			stream.skipToEnd();
+			return 'meta';
+		}
+		return (state.chunk ? rParser : texParser).token(stream, state.inner);
+	},
+	languageData: { commentTokens: { line: '%' } }
+};
+
 const markdownLanguage = StreamLanguage.define(markdownDocument);
+const sweaveLanguage = StreamLanguage.define(sweaveDocument);
 const sessionLanguage = StreamLanguage.define(sessionTranscript);
 const scriptLanguage = StreamLanguage.define(percentScript);
 
 /** how a file of this name reads in the editor */
 export function languageOf(name: string): Extension {
-	return isMarkdownDocument(name) ? markdownLanguage : isRSession(name, '') ? sessionLanguage : scriptLanguage;
+	return isMarkdownDocument(name) ? markdownLanguage : isSweave(name) ? sweaveLanguage : isRSession(name, '') ? sessionLanguage : scriptLanguage;
 }
 
 /** a run of lines, 1-based and inclusive */
@@ -237,15 +262,28 @@ function sessionCells(text: string): Cell[] {
 	}));
 }
 
+/** a Sweave document as its chunks, each from its `<<>>=` to its `@` */
+function sweaveCells(text: string, rows: readonly string[]): Cell[] {
+	return parseSweave(text).blocks.flatMap(block => {
+		if(block.type !== 'content') {
+			return [];
+		}
+		const head = block.startLine, to = head + (block.content === '' ? 0 : block.content.split('\n').length);
+		return [{ kind: 'code', head, from: head + 1, to, tail: SweaveClose.test(rows[to] ?? '') ? to + 1 : undefined, runs: block.options.eval !== false, label: block.options.name ?? '' }];
+	});
+}
+
 /** whether the file is a console transcript */
 const SessionFile = Facet.define<boolean, boolean>({ combine: values => values.some(Boolean) });
+/** whether the file is a Sweave document */
+const SweaveFile = Facet.define<boolean, boolean>({ combine: values => values.some(Boolean) });
 
 const lineDeco = (classes: string, note?: string) => Decoration.line({ class: classes, attributes: note === undefined ? undefined : { 'data-note': note } });
 
 function cellsOf(state: EditorState, markdown: boolean): Cell[] {
 	const text = state.doc.toString();
 	const rows = text.split(LineBreak);
-	return state.facet(SessionFile) ? sessionCells(text) : markdown ? documentCells(text, rows) : scriptCells(rows);
+	return state.facet(SessionFile) ? sessionCells(text) : state.facet(SweaveFile) ? sweaveCells(text, rows) : markdown ? documentCells(text, rows) : scriptCells(rows);
 }
 
 /** runs a cell in the shared R session, its output going `into` the given element */
@@ -537,7 +575,7 @@ export function rewriteCells(state: EditorState, name: string, codeOf: (from: nu
 export function writesR(state: EditorState, name: string, line: number): boolean {
 	const markdown = isMarkdownDocument(name);
 	const kind = cellAt(cellsOf(state, markdown), line)?.kind;
-	return markdown || state.facet(SessionFile) ? kind === 'code' : kind !== 'text';
+	return markdown || state.facet(SessionFile) || state.facet(SweaveFile) ? kind === 'code' : kind !== 'text';
 }
 
 function codeOf(state: EditorState, cell: Cell) {
@@ -1385,6 +1423,7 @@ export function notebookCells(name: string, run: CellRunner, menu: CellMenu): Ex
 		editable ? cellDragging(markdown) : [],
 		notebookStatus(markdown, runs, ran, fixpoint, () => recordedNotebooks.has(name) && !took.size),
 		SessionFile.of(isRSession(name, '')),
+		SweaveFile.of(isSweave(name)),
 		editable ? inserters(markdown) : [],
 		NotebookRun.of((view, fresh) => {
 			const cells = cellsOf(view.state, markdown);

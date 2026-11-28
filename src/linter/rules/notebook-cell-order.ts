@@ -79,15 +79,17 @@ export const NOTEBOOK_CELL_ORDER = {
 	prettyPrint: prettyPrintAt(r => r.resource === CellResource.File || r.resource === CellResource.State ? describeSymbol(r) : `\`${r.name}\``, r => {
 		const at = `the cell at line ${r.providedAt.join(' or ')}`;
 		if(r.hazard === HazardKind.Accumulates) {
-			return `is read and bound again by its cell, so each rerun builds on the last result, unlike a run top to bottom (rerun ${at} first).`;
+			return `is changed based on its old value. Running the cell twice gives a different result (run ${at} first).`;
+		} else if(r.hazard === HazardKind.Draws) {
+			return `gets drawn on twice if the cell runs twice, as it adds to what ${at} plots.`;
 		} else if(r.hazard === HazardKind.Competes) {
-			return `is bound anew by the cells at lines ${r.providedAt.join(' and ')}, so the cell gets the value of whichever ran last.`;
+			return `is set by the cells at lines ${r.providedAt.join(' and ')}. The cell gets whichever ran last.`;
 		}
 		switch(r.resource) {
-			case CellResource.Package: return `comes from a package only ${at} attaches, so the notebook does not run top to bottom.`;
-			case CellResource.File:    return `is read before ${at} writes it, so the notebook does not run top to bottom on a fresh checkout.`;
-			case CellResource.State:   return `is read before ${at} sets it, so what the cell does depends on the order.`;
-			default:                   return `is read before ${at} binds it, so the notebook does not run top to bottom.`;
+			case CellResource.Package: return `comes from a package that only ${at} loads, so the notebook fails when run top to bottom.`;
+			case CellResource.File:    return `is read before ${at} writes it, so the notebook fails on a fresh checkout.`;
+			case CellResource.State:   return `is used before ${at} sets it, so the result depends on the order.`;
+			default:                   return `is used before ${at} defines it, so the notebook fails when run top to bottom.`;
 		}
 	}),
 	info: {

@@ -159,6 +159,12 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		assert.deepStrictEqual(states([0, 1, 2, 1]), ['0:up to date', '1:repeated<0', '2:stale<1']);
 		assert.deepStrictEqual(states([0, 1, 1, 0, 1]), ['0:up to date', '1:up to date']);
 	});
+	test('a cell that adds to the plot of another draws again with each rerun, one that opens its own plot does not', async() => {
+		const facts = await factsOf(parser, ['plot(1:3)', 'abline(h = 2)', 'plot(4:6); abline(h = 5)']);
+		assert.deepStrictEqual(orderHazards(facts).map(h => `${h.kind} ${h.cell} ${h.providers.join(',')}`), [`${HazardKind.Draws} 1 0,2`]);
+		assert.deepStrictEqual(facts[2].needs, []);
+		assert.deepStrictEqual(runStates(facts, [0, 1, 1]).map(s => s.state), ['up to date', 'repeated']);
+	});
 	test('cells that bind a name anew before they read it are no hazard', async() => {
 		assert.deepStrictEqual(orderHazards(await factsOf(parser, ['x <- 1; print(x)', 'x <- 2; print(x)'])), []);
 	});
@@ -242,8 +248,8 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', rmd(['x <- 0', 'x <- x + 1', 'print(y)', 'y <- 1']))] });
 		const [r] = (await analyzer.query([{ type: 'cell-order', graph: true, names: ['init', 'inc', 'show', 'def'], session: [0, 1, 1] }]))['cell-order'].results;
 		assert.lengthOf([...r.graph?.vertices(true) ?? []], 4);
-		assert.deepStrictEqual(r.texts?.failures, ['cell show reads y from cell def']);
+		assert.deepStrictEqual(r.texts?.failures, ['cell show uses y from cell def, which comes after it']);
 		assert.deepStrictEqual(r.texts?.states.map(s => `${s.cell} ${s.label}`), ['1 repeated']);
-		assert.match(r.texts?.hazards[0] ?? '', /^cell inc reads and rebinds x/);
+		assert.match(r.texts?.hazards[0] ?? '', /^cell inc changes x based on its old value/);
 	});
 }));

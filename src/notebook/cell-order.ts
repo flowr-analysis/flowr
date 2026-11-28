@@ -445,7 +445,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		const same = (a: CellRead, b: CellRead) => a.resource === b.resource && a.name === b.name && a.soft === b.soft;
 		for(const use of raw[i].reads.filter((u, at, all) => all.findIndex(o => same(o, u) && o.kind === u.kind) === at && (u.kind !== SymbolKind.Any || !all.some(o => same(o, u) && o.kind !== SymbolKind.Any)))) {
 			const symbol = { resource: use.resource, name: use.name, kind: use.kind };
-			if(use.deferred && provides(f, symbol)) {
+			/* a cell that sets the state it reads (draws on the plot it opens) or binds what a function it calls reads needs no other cell for it */
+			const setBefore = use.resource !== CellResource.Variable && raw[i].effects.some(e => 'binds' in e.effect && binds(e.effect.binds, symbol) && before(e.at, use.id) < 0);
+			if(use.deferred && provides(f, symbol) || setBefore) {
 				continue;
 			}
 			const providers = facts.flatMap((o, j) => j !== i && provides(o, symbol) ? [j] : []);
@@ -623,7 +625,9 @@ export enum HazardKind {
 	/** the cell reads what it binds itself (`x <- x + 1`), so each time it runs again it builds on its own last result */
 	Accumulates = 'accumulates',
 	/** several cells bind what the cell reads, each without reading it, so the cell gets the value of whichever ran last */
-	Competes = 'competes'
+	Competes = 'competes',
+	/** the cell draws on a plot another cell opens, so each time it runs again it draws once more */
+	Draws = 'draws'
 }
 
 export interface OrderHazard {
@@ -636,6 +640,8 @@ export interface OrderHazard {
 
 /** whether the cell binds the variable it needs from another cell, after reading it */
 const rebinds = (facts: CellFacts, need: CellNeed) => need.resource === CellResource.Variable && need.anyOf.some(s => provides(facts, s));
+/** whether running the cell again changes what it did before: it builds on its own result or draws once more */
+const buildsOnItself = (facts: CellFacts, need: CellNeed) => rebinds(facts, need) || need.resource === CellResource.State && need.name === PlotState.name;
 const reads = (facts: CellFacts, need: CellNeed) => facts.needs.some(n => n.resource === need.resource && n.name === need.name);
 
 /**
@@ -647,6 +653,9 @@ export function orderHazards(facts: readonly CellFacts[]): OrderHazard[] {
 	return facts.flatMap((f, cell) => f.needs.flatMap((need): OrderHazard[] => {
 		if(rebinds(f, need)) {
 			return [{ kind: HazardKind.Accumulates, cell, need, providers: need.providers }];
+		}
+		if(need.resource === CellResource.State && need.name === PlotState.name) {
+			return [{ kind: HazardKind.Draws, cell, need, providers: need.providers }];
 		}
 		const anew = need.resource === CellResource.Variable ? need.providers.filter(p => !reads(facts[p], need)) : [];
 		return anew.length > 1 ? [{ kind: HazardKind.Competes, cell, need, providers: anew }] : [];
@@ -733,7 +742,7 @@ export function runStates(facts: readonly CellFacts[], runs: readonly CellIndex[
 		const missing = failed.find(f => f.cell === i)?.missing.filter(m => !m.soft) ?? [];
 		const below = facts[i].needs.find(n => !n.soft && (usedProvider(n, k) ?? -1) > i);
 		/* a cell building on its own result that ran more than once since what it builds on was bound anew */
-		const again = facts[i].needs.filter(n => rebinds(facts[i], n)).find(n => runs.slice((runs.slice(0, k).findLastIndex(c => n.providers.includes(c) && !reads(facts[c], n)) + 1), k + 1).filter(c => c === i).length > 1);
+		const again = facts[i].needs.filter(n => buildsOnItself(facts[i], n)).find(n => runs.slice((runs.slice(0, k).findLastIndex(c => n.providers.includes(c) && !reads(facts[c], n)) + 1), k + 1).filter(c => c === i).length > 1);
 		return missing.length > 0 ? { cell: i, state: RunState.Missing, missing }
 			: below !== undefined ? { cell: i, state: RunState.OutOfOrder, below }
 				: again !== undefined ? { cell: i, state: RunState.Repeated, because: again.providers.find(p => !reads(facts[p], again)) ?? again.providers[0] }
@@ -763,22 +772,22 @@ export function describeRunStates(facts: readonly CellFacts[], states: readonly 
 		const cause = s.because ?? s.cell;
 		switch(s.state) {
 			case RunState.Missing:
-				texts.set(s.cell, { label: `missing ${s.missing?.map(describeNeed).join(', ')}`, reason: `when this cell last ran, nothing had provided ${s.missing?.map(m => `${describeNeed(m)} (${listed(m.providers, name)})`).join(', ')}`, issue: true });
+				texts.set(s.cell, { label: `missing ${s.missing?.map(describeNeed).join(', ')}`, reason: `when this cell last ran, ${s.missing?.map(m => `${describeNeed(m)} (from ${listed(m.providers, name)})`).join(', ')} did not exist yet`, issue: true });
 				break;
 			case RunState.OutOfOrder:
-				texts.set(s.cell, { label: 'out of order', reason: `this cell used ${s.below === undefined ? 'what' : describeNeed(s.below)} from ${listed(s.below?.providers.filter(p => p > s.cell) ?? [], name)} below it, running the notebook top to bottom does not reproduce this`, issue: true });
+				texts.set(s.cell, { label: 'out of order', reason: `this cell used ${s.below === undefined ? 'a value' : describeNeed(s.below)} from ${listed(s.below?.providers.filter(p => p > s.cell) ?? [], name)}, which comes after it. Run top to bottom, it gets something else.`, issue: true });
 				break;
 			case RunState.Repeated:
-				texts.set(s.cell, { label: 'repeated', reason: `this cell builds on its own last result and ran again since ${listed([cause], name)} bound what it reads, a run top to bottom computes something else: run ${listed([cause], name)} and then this cell`, issue: true });
+				texts.set(s.cell, { label: 'repeated', reason: `this cell ran again without ${listed([cause], name)} before it, so it built on its own last result. Run ${listed([cause], name)}, then this cell.`, issue: true });
 				break;
 			case RunState.Edited: {
 				const affected = affectedCells(facts, [s.cell]).filter(a => of.has(a));
-				texts.set(s.cell, { label: 'edited', reason: `changed since it ran${affected.length > 0 ? `, so what ${listed(affected, name, ', ')} computed may be out of date` : ''}`, issue: false });
+				texts.set(s.cell, { label: 'edited', reason: `changed since it ran${affected.length > 0 ? `. The results of ${listed(affected, name, ', ')} may be out of date` : ''}`, issue: false });
 				break;
 			}
 			case RunState.Stale: {
-				const why = of.get(cause)?.state === RunState.Edited ? 'changed since this cell ran' : of.get(cause)?.state === RunState.Stale ? 'is out of date itself, run it first' : 'ran again after this cell';
-				texts.set(s.cell, { label: 'stale', reason: `${listed([cause], name)}, which this cell reads, ${why}: run this cell again`, issue: false });
+				const why = of.get(cause)?.state === RunState.Edited ? 'changed since this cell ran' : of.get(cause)?.state === RunState.Stale ? 'is out of date itself. Run it first' : 'ran again after this cell';
+				texts.set(s.cell, { label: 'stale', reason: `${listed([cause], name)} ${why}. Run this cell again.`, issue: false });
 				break;
 			}
 			default:
@@ -791,14 +800,17 @@ export function describeRunStates(facts: readonly CellFacts[], states: readonly 
 /** What a cell failing in an order lacks and which cells provide it, `undefined` if it only reads global state another cell sets. */
 export function describeFailure(failure: OrderFailure, name: CellNamer = byNumber): string | undefined {
 	const hard = failure.missing.filter(m => !m.soft);
-	return hard.length === 0 ? undefined : `cell ${name(failure.cell)} reads ${uniqueArray(hard.map(describeNeed)).join(', ')} from ${listed(hard.flatMap(m => m.providers), name)}`;
+	const needs = uniqueArray(hard.map(describeNeed));
+	return hard.length === 0 ? undefined : `cell ${name(failure.cell)} uses ${needs.join(', ')} from ${listed(hard.flatMap(m => m.providers), name)}, which comes after it`;
 }
 
 /** A hazard of {@link orderHazards} in words: what the cell reads, and what to run before it. */
 export function describeHazard(hazard: OrderHazard, name: CellNamer = byNumber): string {
-	return hazard.kind === HazardKind.Accumulates
-		? `cell ${name(hazard.cell)} reads and rebinds ${describeNeed(hazard.need)}, so each rerun builds on its last result: rerun ${listed(hazard.providers, name)} first`
-		: `cell ${name(hazard.cell)} reads ${describeNeed(hazard.need)}, which ${listed(hazard.providers, name, ' and ')} each bind, so it gets the value of whichever ran last`;
+	switch(hazard.kind) {
+		case HazardKind.Accumulates: return `cell ${name(hazard.cell)} changes ${describeNeed(hazard.need)} based on its old value. Run it twice and you get a different result. Run ${listed(hazard.providers, name)} first.`;
+		case HazardKind.Draws:       return `cell ${name(hazard.cell)} adds to the plot of ${listed(hazard.providers, name)}. Run it twice and it draws twice. Run ${listed(hazard.providers, name)} first.`;
+		default:                     return `cell ${name(hazard.cell)} uses ${describeNeed(hazard.need)}, which ${listed(hazard.providers, name, ' and ')} both set. It gets whichever ran last.`;
+	}
 }
 
 /** For each cell that reads what others provide: what and from which, without the global state it reads. */

@@ -1240,11 +1240,14 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 		}
 		const cells = () => cellsOf(view.state, markdown);
 		const acts = el('div', 'nbpanel-acts');
-		acts.append(button('nbact', 'Run top to bottom', 'run every cell in a fresh session, in the order of the notebook', () => {
+		const topToBottom = button('nbact', 'Run top to bottom', 'run every cell in a fresh session, in the order of the notebook', () => {
 			const all = cells();
 			void runs(view, all, all, true);
-		}));
-		if(order !== undefined) {
+		});
+		/* the first action is the one to take: reordering when the order is wrong, else running it */
+		if(order === undefined) {
+			acts.append(topToBottom);
+		} else {
 			acts.append(button('nbact', 'Reorder the cells', 'move the cells so that the notebook runs top to bottom (ctrl+z takes it back)', () => {
 				const change = reorderCells(view.state.doc.toString().split('\n'), cellFacts, moveText);
 				if(change !== undefined) {
@@ -1267,13 +1270,10 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 				if(working !== undefined) {
 					void runs(view, codeCellsOf(all, working), all, true);
 				}
-			}));
+			}), topToBottom);
 		}
 		if(stale > 0) {
 			acts.append(button('nbact', 'Rerun until up to date', 'run what is stale, edited, or lacked something, and what it needs, until nothing is left', () => void fixpoint(view)));
-		}
-		if(trace.length > 0) {
-			acts.append(button('nbact', 'Copy runs as R script', 'copy the runs as one R script, each cell where it ran', () => void navigator.clipboard.writeText(runScript(view.state, markdown, ran))));
 		}
 		panel.append(acts);
 		into.replaceChildren(chip, panel);
@@ -1310,15 +1310,6 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 			}
 		}
 	});
-}
-
-/** the runs so far as one script, each run under a comment naming its cell */
-function runScript(state: EditorState, markdown: boolean, ran: (state: EditorState) => readonly CellRun[]): string {
-	const cells = cellsOf(state, markdown);
-	return ran(state).map((r, at) => {
-		const cell = cellOfRun(state, cells.filter(c => c.kind === 'code'), r);
-		return `# run ${at + 1}: cell ${cell === undefined ? r.cell + 1 : titleOf(cell, cells)}\n${r.code.trimEnd()}\n`;
-	}).join('\n');
 }
 
 /** the cell decorations of a notebook, each code cell runnable with `run` */

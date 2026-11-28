@@ -531,6 +531,10 @@ code, pre { font-family: var(--mono); }
 .gsuggest { position: absolute; top: calc(100% + .25rem); left: 0; right: 0; z-index: 20; margin: 0; padding: .25rem; list-style: none; border: 1px solid var(--border); border-radius: .5rem; background: color-mix(in srgb, var(--panel) 92%, transparent); backdrop-filter: blur(10px); box-shadow: 0 6px 20px rgb(0 0 0 / .18); }
 .gsugg { display: grid; grid-template-columns: 7rem 1fr; gap: .6rem; padding: .35rem .5rem; border-radius: .35rem; font-size: .8rem; cursor: pointer; }
 .gsugg:hover { background: var(--sunk); }
+.gsugg.off { opacity: .45; cursor: default; }
+.gsugg.off:hover { background: none; }
+.gicon { display: inline-grid; place-items: center; padding: .15rem .3rem; }
+.gicon svg { width: .8rem; height: .8rem; }
 .gsugg span { color: var(--muted); }
 .gpillx:hover { background: color-mix(in srgb, var(--accent) 25%, transparent); }
 .ppane[data-tab=graphs]:not([hidden]), .ppane[data-tab=graphs] > .sbody { height: 100%; display: flex; flex-direction: column; min-height: 0; }

@@ -4,7 +4,7 @@
  */
 import { type BakedRoutine, nameArgumentAt, placeOf, routineNamed, routineNames, sourceUrl, unbakeRoutine } from './native-links';
 import type { SigNativeRoutineInfo } from '../../src/project/sigdb/schema';
-import { type SourceLocation, SourceRange } from '../../src/util/range';
+import { SourceLocation, SourceRange } from '../../src/util/range';
 import { queryWikiPage, SupportedQueries } from '../../src/queries/query';
 import { FlowrWikiBaseRef } from '../../src/documentation/doc-util/doc-files';
 import { EditorView, basicSetup } from 'codemirror';
@@ -84,9 +84,10 @@ const Sample = (document.getElementById('sample')?.textContent ?? '').trim();
 
 const panel = document.getElementById('panel') as HTMLElement;
 
+/* a page closed while an analysis still ran (a tab closed, a test done) has no document left to say anything in */
 const textInto = (id: string) => (text: string): void => {
-	const at = document.getElementById(id);
-	if(at !== null) {
+	const at = globalThis.document?.getElementById(id);
+	if(at) {
 		at.textContent = text;
 	}
 };
@@ -2537,6 +2538,14 @@ function category(rule: string): string {
  * consumer of flowR gets them done. The edit is a document change like any other, so the analysis reruns on its own.
  */
 function applyFixes(fixes: readonly LintQuickFix[]): void {
+	/* a fix of another file (a main.R to add, say) opens that file, made if the project has none, and is done there */
+	const other = uniqueArray(fixes.map(f => SourceLocation.getFile(f.loc)).filter((f): f is string => f !== undefined && f !== files[active].name));
+	if(other.length > 0) {
+		const name = other[0];
+		const known = files.find(f => f.name === name);
+		openFile(name, () => putFile(name, LintQuickFixes.apply(known?.state.doc.toString() ?? '', fixes.filter(f => SourceLocation.getFile(f.loc) === name))));
+		return;
+	}
 	const code = editor.state.doc.toString();
 	const fixed = LintQuickFixes.apply(code, fixes);
 	if(fixed !== code) {
@@ -2735,13 +2744,18 @@ async function jumpTarget(pos: number): Promise<{ readonly from: number, readonl
 }
 
 
+/** what a box of a graph calls a cell of the open notebook */
+const cellLabel = () => {
+	const name = cellNamer(editor.state, files[active].name);
+	return (i: number) => `cell ${name(i)}`;
+};
 /** The graphs flowR builds on the way to its answers as mermaid code, `mark` the vertices to highlight. */
 const Views: Record<string, (mark?: ReadonlySet<NodeId>) => Promise<string>> = {
 	dataflow: async mark => {
 		const built = await analyzer();
 		const [{ graph }, facts] = await Promise.all([built.dataflow(), analyzeNotebook(built)]);
 		/* the vertices of a notebook boxed by the cell they stand in */
-		return DataflowMermaid.convert({ graph, includeEnvironments: false, simplified: true, mark, groups: CellGraph.groups(graph, facts, cellNamer(editor.state, files[active].name)) }).string;
+		return DataflowMermaid.convert({ graph, includeEnvironments: false, simplified: true, mark, groups: CellGraph.groups(graph, facts, cellLabel()) }).string;
 	},
 	cfg: async mark => {
 		const built = await analyzer();
@@ -2755,7 +2769,7 @@ const Views: Record<string, (mark?: ReadonlySet<NodeId>) => Promise<string>> = {
 	ast:   async mark => normalizedAstToMermaid((await (await analyzer()).normalize()).ast, { mark }),
 	cells: async() => {
 		const built = await analyzer();
-		return CellOrderMermaid.graph(await analyzeNotebook(built), (await built.dataflow()).graph, cellNamer(editor.state, files[active].name));
+		return CellOrderMermaid.graph(await analyzeNotebook(built), (await built.dataflow()).graph, cellLabel());
 	},
 	order: async() => CellOrderMermaid.orders(await analyzeNotebook(await analyzer()), cellNamer(editor.state, files[active].name)),
 	files: async() => {
@@ -2781,6 +2795,7 @@ const GraphKinds: readonly (readonly [keyof typeof Views, string, string])[] = [
 	['files', 'files', 'what the files of a project read of each other'],
 	['file-orders', 'file orders', 'the orders the files of a project can run in']
 ];
+const FitIcon = '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M1.5 5V1.5H5M9 1.5h3.5V5M12.5 9v3.5H9M5 12.5H1.5V9"/></svg>';
 /** the graphs the tab shows, side by side, kept for the session */
 const GraphsKey = 'flowr-playground-graphs';
 const shownGraphs = new Set<keyof typeof Views>((() => {
@@ -2825,10 +2840,26 @@ function setGraphs(change: () => void): void {
 	change();
 	sessionStorage.setItem(GraphsKey, JSON.stringify([...shownGraphs]));
 	showGraphPills();
-	void showGraphs(tabs.pane(GraphsTab));
+	/* into the body the last analysis gave the tab, where the pills are */
+	void showGraphs(graphPick.parentElement ?? tabs.pane(GraphsTab));
 }
-const graphMatches = () => GraphKinds.filter(([kind, label, what]) => !shownGraphs.has(kind) && `${label} ${what}`.toLowerCase().includes(graphInput.value.trim().toLowerCase()));
+/** the graphs the open file has nothing to show in: no cells for a script, no files that read of each other in a single one */
+let missingGraphs = new Map<keyof typeof Views, string>();
+async function updateMissingGraphs(): Promise<void> {
+	const built = await analyzer();
+	const [cells, project] = await Promise.all([analyzeNotebook(built), analyzeProject(built)]);
+	const noCells = cells.length === 0 ? 'the open file has no cells' : undefined;
+	const noFiles = !project.some(f => f.needs.some(n => !n.soft)) ? 'no file reads of another' : undefined;
+	missingGraphs = new Map([['cells', noCells], ['order', noCells], ['files', noFiles], ['file-orders', noFiles]].filter((e): e is [keyof typeof Views, string] => e[1] !== undefined));
+}
+const graphMatches = () => GraphKinds.filter(([kind, label, what]) => !shownGraphs.has(kind) && !missingGraphs.has(kind) && `${label} ${what}`.toLowerCase().includes(graphInput.value.trim().toLowerCase()));
 function showGraphSuggestions(): void {
+	/* what the open file cannot show stays in the list, grayed out with why */
+	const unavailable = GraphKinds.filter(([kind]) => !shownGraphs.has(kind) && missingGraphs.has(kind)).map(([kind, label]) => {
+		const item = el('li', 'gsugg off');
+		item.append(el('b', undefined, label), el('span', undefined, missingGraphs.get(kind) ?? ''));
+		return item;
+	});
 	graphSuggest.replaceChildren(...graphMatches().map(([kind, label, what]) => {
 		const item = el('li', 'gsugg');
 		item.setAttribute('role', 'option');
@@ -2836,7 +2867,7 @@ function showGraphSuggestions(): void {
 		/* chosen on press, before the field loses its focus and the list goes */
 		item.addEventListener('mousedown', event => (event.preventDefault(), graphInput.value = '', setGraphs(() => shownGraphs.add(kind)), showGraphSuggestions()));
 		return item;
-	}));
+	}), ...unavailable);
 	graphSuggest.hidden = graphSuggest.childElementCount === 0 || document.activeElement !== graphInput;
 }
 function showGraphPills(): void {
@@ -2871,6 +2902,7 @@ showGraphPills();
 /** draws the chosen graphs into `into`, those whose code did not change left as they are */
 async function showGraphs(into: HTMLElement): Promise<void> {
 	into.append(graphPick, graphsBox);
+	await updateMissingGraphs();
 	const lib = await loadMermaid();
 	for(const [kind, label] of GraphKinds) {
 		let shown = graphCards.get(kind);
@@ -2881,7 +2913,10 @@ async function showGraphs(into: HTMLElement): Promise<void> {
 		if(shown === undefined) {
 			const card = el('figure', 'card gcard'), view = el('div', 'gview');
 			const head = el('figcaption', undefined, label);
-			head.append(button('glive', 'fit', 'show the whole graph again', () => view.dispatchEvent(new Event('dblclick'))), button('glive', 'open in mermaid.live', 'the graph in mermaid.live, to edit or export it', () => {
+			const fit = button('glive gicon', '', 'show the whole graph again (or double click it)', () => view.dispatchEvent(new Event('dblclick')));
+			fit.innerHTML = FitIcon;
+			fit.setAttribute('aria-label', 'fit the graph');
+			head.append(fit, button('glive', 'open in mermaid.live', 'the graph in mermaid.live, to edit or export it', () => {
 				const code = graphCards.get(kind)?.code;
 				if(code !== undefined) {
 					window.open(Mermaid.codeToUrl(code, true), '_blank', 'noopener');
@@ -2892,6 +2927,12 @@ async function showGraphs(into: HTMLElement): Promise<void> {
 			graphCards.set(kind, shown = { card, view });
 		}
 		graphsBox.append(shown.card);
+		shown.card.classList.toggle('off', missingGraphs.has(kind));
+		if(missingGraphs.has(kind)) {
+			shown.code = undefined;
+			shown.view.replaceChildren(el('p', 'empty', `nothing to show: ${missingGraphs.get(kind)}`));
+			continue;
+		}
 		try {
 			const code = await Views[kind]();
 			if(code !== shown.code) {
@@ -2919,7 +2960,8 @@ async function showGraphs(into: HTMLElement): Promise<void> {
 async function markCursor(): Promise<void> {
 	const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
 	const [at, related, facts] = await Promise.all([cursorIds(), relatedIds(), analyzer().then(analyzeNotebook)]);
-	markGraphs(new Set([...at, ...related]), facts.findIndex(f => line >= f.cell.from && line <= f.cell.to));
+	/* the fences of a cell belong to it as much as its code */
+	markGraphs(new Set([...at, ...related]), facts.findIndex(f => line >= (f.cell.head ?? f.cell.from) && line <= (f.cell.tail ?? f.cell.to)));
 }
 
 /** lets the graph in `view` zoom by wheel around the pointer and move by dragging; a double click puts it back */

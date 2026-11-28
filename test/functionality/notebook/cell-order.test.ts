@@ -135,6 +135,17 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
 			assert.deepStrictEqual(key(workingOrders(await analyzeNotebook(analyzer)).toArray()), key([[0, 1], [1, 0, 2], [1, 2, 0]]));
 		});
+		/* checked with knitr: it evaluates the options before the chunk, so knitting fails without `cran`, and a chunk it does not run removes nothing */
+		test('a chunk option reads what its expression names', async() => {
+			const text = '```{r eval = cran, fig.cap = "a map"}\ny <- 1\n```\n\n```{r}\ncran <- FALSE\n```\n';
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
+			assert.deepStrictEqual(key(workingOrders(await analyzeNotebook(analyzer)).toArray()), key([[1, 0]]));
+		});
+		test('a chunk knitr may not run may leave what it removes', async() => {
+			const text = '```{r}\ncran <- FALSE; x <- 1\n```\n\n```{r eval = cran}\nrm(x)\n```\n\n```{r}\nprint(x)\n```\n';
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
+			assert.deepStrictEqual(key(workingOrders(await analyzeNotebook(analyzer)).toArray()), key([[0, 1, 2], [0, 2, 1]]));
+		});
 		orders('a call nothing defines may come from a package flowR does not know', ['library(lpSolveAPI)', 'lp <- make.lp(0, 4)'], [[0, 1]]);
 		orders('or from any other package attached', ['library(dplyr)', 'lp <- make.lp(0, 4)', 'library(lpSolveAPI)'], [[0, 1, 2], [0, 2, 1], [2, 0, 1], [2, 1, 0]]);
 		orders('a value no cell binds runs only once knitr runs no cell', ['print(nobody)', 'knitr::opts_chunk$set(eval = FALSE)'], [[1, 0]]);

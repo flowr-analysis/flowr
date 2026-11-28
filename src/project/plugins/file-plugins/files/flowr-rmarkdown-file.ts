@@ -144,6 +144,26 @@ export function isExecutableCell(block: CodeBlock, defaults: CodeBlockOptions): 
 	return opt === undefined || !NonExecutableEvalValues.has(opt);
 }
 
+/** the names of R that an option value (`eval = TRUE`) gives without reading a variable */
+const OptionConstants: ReadonlySet<string> = new Set(['T', 'F', 'TRUE', 'FALSE', 'NULL', 'NA', 'Inf', 'NaN']);
+
+/**
+ * The variables the chunk options of the header read by option (`{r eval = cran}` reads `cran`), as knitr evaluates each
+ * value as R code before the chunk runs: the names in it, but not those in strings, the functions it calls, or the fields it accesses.
+ */
+export function optionReads(header: string): Map<string, string[]> {
+	const options = header.slice(3, -1).replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
+	const reads = new Map<string, string[]>();
+	for(const part of options.split(/,(?=\s*[\w.]+\s*=(?!=))/)) {
+		const [, option, value] = /^\s*([\w.]+)\s*=(?!=)(.*)$/s.exec(part) ?? [];
+		const names = value === undefined ? [] : [...value.matchAll(/(?<![\w.$@])[A-Za-z.][\w.]*(?![\w.])(?!\s*\()/g)].map(m => m[0]).filter(n => !OptionConstants.has(n) && !/^\.\d/.test(n));
+		if(option !== undefined && names.length > 0) {
+			reads.set(option, names);
+		}
+	}
+	return reads;
+}
+
 /** the values of the chunk option `error` that keep knitting after an error */
 export const ErrorTolerantValues: ReadonlySet<string> = new Set(['T', 'TRUE', 'true', 'True']);
 

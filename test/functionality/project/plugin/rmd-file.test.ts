@@ -1,6 +1,6 @@
 import { assert, describe, test } from 'vitest';
 import { discoverRSourcesRegex } from '../../../../src/project/plugins/project-discovery/flowr-analyzer-project-discovery-plugin';
-import { FlowrRMarkdownFile } from '../../../../src/project/plugins/file-plugins/files/flowr-rmarkdown-file';
+import { FlowrRMarkdownFile, optionReads } from '../../../../src/project/plugins/file-plugins/files/flowr-rmarkdown-file';
 import { testFileLoadPlugin } from './plugin-test-helper';
 import { FlowrAnalyzerRmdFilePlugin } from '../../../../src/project/plugins/file-plugins/notebooks/flowr-analyzer-rmd-file-plugin';
 import { FlowrAnalyzerQmdFilePlugin } from '../../../../src/project/plugins/file-plugins/notebooks/flowr-analyzer-qmd-file-plugin';
@@ -46,4 +46,16 @@ describe('RMarkdown file extensions', () => {
 			assert.isTrue(discoverRSourcesRegex.test(name), 'must also be discovered as an R source');
 		}
 	});
+});
+
+describe('the variables chunk options read', () => {
+	for(const [header, reads] of [
+		['{r}', []],
+		['{r setup, include = FALSE}', []],
+		['{r eval = cran}', [['eval', ['cran']]]],
+		['{r, fig.cap = "a, b = c", eval=!cran && params$on, fig.width = 7}', [['eval', ['cran', 'params']]]],
+		['{r echo = isTRUE(show), dev = "png"}', [['echo', ['show']]]]
+	] as const) {
+		test(header, () => assert.deepStrictEqual([...optionReads(header)], reads.map(([o, n]) => [o, [...n]])));
+	}
 });

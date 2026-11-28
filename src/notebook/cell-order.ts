@@ -30,7 +30,7 @@ import { Ternary } from '../util/logic';
 import { Monoid } from '../util/monoid';
 import { baseRExportOwner } from '../util/r-base-packages';
 import { datasetShape } from '../util/r-datasets';
-import { ErrorTolerantValues, FlowrRMarkdownFile, globalChunkOptions, isExecutableCell, NonExecutableEvalValues } from '../project/plugins/file-plugins/files/flowr-rmarkdown-file';
+import { type CodeBlock, ErrorTolerantValues, FlowrRMarkdownFile, globalChunkOptions, isExecutableCell, NonExecutableEvalValues, optionReads } from '../project/plugins/file-plugins/files/flowr-rmarkdown-file';
 import { FlowrSweaveFile } from '../project/plugins/file-plugins/files/flowr-sweave-file';
 import { FlowrRSessionFile } from '../project/plugins/file-plugins/files/flowr-rsession-file';
 import { parseRSession } from '../project/plugins/file-plugins/files/r-session';
@@ -54,6 +54,10 @@ export interface NotebookCell {
 	readonly runner?: CellRunner
 	/** the chunk options the header of the cell sets, which override what `opts_chunk$set` set before */
 	readonly sets?:   readonly string[]
+	/** the variables its chunk options read, as knitr evaluates them before the cell runs (`eval = cran`) */
+	readonly reads?:  readonly string[]
+	/** knitr may not run the cell, as its `eval` is an expression (`eval = cran`), so what it removes may stay */
+	readonly maybe?:  true
 }
 
 /** What runs the cells of a notebook, which decides the state each cell starts afresh with, see {@link startsAfresh}. */
@@ -138,6 +142,8 @@ interface CellRead extends CellSymbol {
 	readonly changes?:  true
 	/** what satisfies the read as well */
 	readonly or?:       readonly CellSymbol[]
+	/** where the read is, if not at its node (a chunk option of the header) */
+	readonly range?:    SourceRange
 }
 
 /** The session between cells: what is bound, by {@link sessionKey}, and to what. */
@@ -186,6 +192,12 @@ function trackedState(name: string): string | undefined {
 const lineCount = (code: string) => code.replace(/\n$/, '').split('\n').length;
 /** a cell whose code starts in the line after the fence `head` and is closed by a fence after it */
 const fenced = (head: number, code: string, runner = CellRunner.Knitr, sets?: readonly string[]): NotebookCell => ({ head, from: head + 1, to: head + lineCount(code), tail: head + lineCount(code) + 1, runner, ...sets?.length ? { sets } : {} });
+/** a knitted chunk, with what its options read */
+function chunk(block: CodeBlock): NotebookCell {
+	const reads = optionReads(block.header);
+	const cell = fenced(block.startpos.line - 1, block.code, CellRunner.Knitr, Object.keys(ChunkOptions).filter(o => block.options.has(o)));
+	return reads.size === 0 ? cell : { ...cell, reads: uniqueArray([...reads.values()].flat()), ...reads.has('eval') ? { maybe: true } : {} };
+}
 
 /**
  * The code cells of a notebook: the chunks of R Markdown, Quarto, and Sweave, the code cells of a Jupyter notebook,
@@ -196,7 +208,7 @@ export function notebookCells(file: FlowrFileProvider | undefined): NotebookCell
 		const defaults = globalChunkOptions(file.rmd.options);
 		/* inline code runs where it stands in the text, as a cell of its own line */
 		const inline = uniqueArray(file.rmd.inline.map(i => i.line)).map(line => ({ from: line, to: line }));
-		return [...file.rmd.blocks.filter(b => b.code !== '' && isExecutableCell(b, defaults)).map(b => fenced(b.startpos.line - 1, b.code, CellRunner.Knitr, Object.keys(ChunkOptions).filter(o => b.options.has(o)))), ...inline].sort((a, b) => a.from - b.from);
+		return [...file.rmd.blocks.filter(b => b.code !== '' && isExecutableCell(b, defaults)).map(chunk), ...inline].sort((a, b) => a.from - b.from);
 	}
 	if(file instanceof FlowrSweaveFile) {
 		const runner = KnitrSweave.test(file.rawText()) ? CellRunner.Knitr : CellRunner.Session;
@@ -698,6 +710,10 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			}
 		}
 	}
+	/* knitr evaluates the chunk options in the session before the chunk runs, as `eval = cran` reads `cran` */
+	for(const [i, cell] of cells.entries()) {
+		cell.reads?.forEach(name => raw[i].reads.push({ ...variable(name, SymbolKind.Any), id: `${i}-option-${name}`, call: false, range: SourceRange.from(cell.head ?? cell.from, 1) }));
+	}
 	const facts: CellFacts[] = cells.map((cell, i) => ({ cell, effects: raw[i].effects.sort((a, b) => before(a.at, b.at)).map(e => e.effect), needs: [], lacks: [] }));
 	const inFormula = (id: NodeId) => RNode.findEnclosing(id, ast.idMap, n => RBinaryOp.is(n) && n.operator === '~') !== undefined;
 	const packageOf = (name: string, pkg?: string) => ctx.functionInfo(pkg === undefined ? name : Identifier.from([name, pkg]))?.package;
@@ -709,6 +725,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		for(const use of raw[i].reads.filter((u, at, all) => all.findIndex(o => same(o, u) && o.kind === u.kind) === at && (u.kind !== SymbolKind.Any || !all.some(o => same(o, u) && o.kind !== SymbolKind.Any)))) {
 			const symbol = { resource: use.resource, name: use.name, kind: use.kind };
 			const anyOf = [symbol, ...use.or ?? []];
+			const where = { name: use.name, resource: use.resource, id: use.id, range: use.range ?? rangeOf(use.id) };
 			/* a cell that sets the state it reads (draws on the plot it opens) or binds what a function it calls reads before the call needs no other cell for it */
 			/* a call that sets state reads its arguments first (`options(digits = getOption("digits") - 1)`) */
 			const setBefore = (use.resource !== CellResource.Variable || use.deferred) && raw[i].effects.some(e => 'binds' in e.effect && anyOf.some(s => binds((e.effect as { binds: CellSymbol }).binds, s)) && (use.deferred ? before(e.at, use.id) < 0 : endsBefore(e.at, use.id))
@@ -725,14 +742,14 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			if(removedBefore) {
 				/* no symbol of any session satisfies it, and what only asks for it (`exists("x")`) gets the same whatever ran before */
 				if(use.soft !== true) {
-					needs.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [], providers: [] });
+					needs.push({ ...where, anyOf: [], providers: [] });
 				}
 				continue;
 			}
 			/* state the cell starts afresh with comes from no other cell, a draw without a plot of its own fails */
 			if(use.resource === CellResource.State && startsAfresh(f.cell.runner, use.name)) {
 				if(use.name === PlotState.name) {
-					needs.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [symbol], providers: [] });
+					needs.push({ ...where, anyOf: [symbol], providers: [] });
 				}
 				continue;
 			}
@@ -740,7 +757,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			/* what R provides itself (base functions, data sets) runs without any cell, a cell redefining it only changes what it reads */
 			const byR = use.resource === CellResource.Variable && providedByR(use.name, use.kind);
 			if(providers.length > 0) {
-				needs.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf, providers, soft: use.soft ?? (byR ? true : undefined), changes: use.changes });
+				needs.push({ ...where, anyOf, providers, soft: use.soft ?? (byR ? true : undefined), changes: use.changes });
 				continue;
 			}
 			if(use.resource !== CellResource.Variable) {
@@ -750,17 +767,17 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			/* what no cell binds by name, a cell binding any name may bind */
 			const anyProviders = base === undefined ? facts.flatMap((o, j) => j !== i && o.effects.some(e => bindsAnyOf(e, symbol)) ? [j] : []) : [];
 			if(anyProviders.length > 0) {
-				needs.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [symbol], providers: anyProviders });
+				needs.push({ ...where, anyOf: [symbol], providers: anyProviders });
 				continue;
 			}
 			if(use.soft !== true && raw[i].effects.some(e => 'binds' in e.effect && binds(e.effect.binds, symbol) && graph.getVertex(e.at)?.cds === undefined)) {
-				lacks.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [symbol], providers: [] });
+				lacks.push({ ...where, anyOf: [symbol], providers: [] });
 				continue;
 			}
 			/* a value no cell binds fails to read, unless a cell before keeps knitr from running the cell at all, but a function body or a formula (`lm(y ~ x, data = d)`) may read it from elsewhere */
 			const skippers = use.call || use.soft === true || use.deferred === true || base !== undefined || baseRExportOwner(use.name) !== undefined || inFormula(use.id) ? [] : facts.flatMap((o, j) => j !== i && provides(o, ChunkOptions.eval[0]) ? [j] : []);
 			if(skippers.length > 0) {
-				needs.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [ChunkOptions.eval[0]], providers: skippers });
+				needs.push({ ...where, anyOf: [ChunkOptions.eval[0]], providers: skippers });
 				continue;
 			}
 			/* a call no package flowR knows exports may come from any attached package once one is a package flowR knows nothing of (`make.lp` once `library(lpSolveAPI)` ran) */
@@ -773,7 +790,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			}
 			const libProviders = facts.flatMap((o, j) => j !== i && libs.some(l => provides(o, l)) ? [j] : []);
 			if(libProviders.length > 0) {
-				needs.push({ name: use.name, resource: CellResource.Package, id: use.id, range: rangeOf(use.id), anyOf: libs, providers: libProviders });
+				needs.push({ ...where, resource: CellResource.Package, anyOf: libs, providers: libProviders });
 			}
 		}
 	}
@@ -956,6 +973,9 @@ function run(session: Session, facts: CellFacts, at = -1, by = new Map<string, n
 		} else if('bindsAny' in e) {
 			session.set(sessionKey({ resource: e.bindsAny, name: AnyName }), SymbolKind.Any);
 			by.set(sessionKey({ resource: e.bindsAny, name: AnyName }), at);
+		} else if(facts.cell.maybe) {
+			/* what a cell knitr may not run removes may stay */
+			continue;
 		} else if('removes' in e) {
 			session.delete(sessionKey(e.removes));
 		} else {

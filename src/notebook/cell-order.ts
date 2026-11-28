@@ -409,7 +409,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		if(c < 0 || removed.has(id) || bodies.has(id) || RArgument.is(ast.idMap.get(id))) {
 			continue;
 		}
-		const name = NodeId.recoverName(id, ast.idMap);
+		/* the name a call resolved to, as an operator's lexeme is all of `x %>% f` */
+		const name = DfgVertex.isFunctionCall(vertex) ? Identifier.getName(vertex.name) : NodeId.recoverName(id, ast.idMap);
 		if(name === undefined) {
 			continue;
 		}

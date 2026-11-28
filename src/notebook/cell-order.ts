@@ -568,8 +568,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		}
 		/* a definition of the cell itself only satisfies the read if it always happens before */
 		const local = (o: { id: NodeId }) => cellOf(o.id) === c && before(o.id, at) < 0 && (vertex.cds !== undefined || unconditional(graph, o.id));
-		/* one that always happens before satisfies it whatever else may reach it (`i <- 1; while (i < 9) i <- i + 1`) */
-		const dominates = (o: { id: NodeId }) => local(o) && unconditional(graph, o.id) && !bodies.has(o.id);
+		/* one that always happens before satisfies it whatever else may reach it (`i <- 1; while (i < 9) i <- i + 1`), as does one under the same conditions as the read (`g({ x <- 1; x })`) */
+		const dominates = (o: { id: NodeId }) => local(o) && !bodies.has(o.id) && unconditional(graph, o.id, vertex.cds);
 		if(!user.every(local) && !user.some(dominates) || user.length === 0) {
 			read({ ...variable(name, kind), id: at, call, ...existsGuarded(vertex.cds, name) || caught(id) ? { soft: true } : {}, ...partial ? { changes: true } : {} });
 			/* what flowR resolves the read to binds the name, even where no assignment does (`attach`, `assign`, ...) */
@@ -784,8 +784,8 @@ function attachedNames(graph: DataflowGraph, ast: NormalizedAst, call: NodeId): 
 	}).filter(n => n !== '').toArray() ?? [];
 }
 
-/** Whether the definition happens whenever the code around it runs: what `load` binds depends only on the load itself. */
-const unconditional = (graph: DataflowGraph, id: NodeId) => graph.getVertex(id)?.cds?.every(cd => DfgVertex.hasOrigin(graph.getVertex(cd.id), BuiltInProcName.Load)) ?? true;
+/** Whether the definition happens whenever the code around it runs (that is under the conditions `within`): what `load` binds depends only on the load itself. */
+const unconditional = (graph: DataflowGraph, id: NodeId, within: readonly ControlDependency[] = []) => graph.getVertex(id)?.cds?.every(cd => DfgVertex.hasOrigin(graph.getVertex(cd.id), BuiltInProcName.Load) || within.some(w => w.id === cd.id && w.when === cd.when)) ?? true;
 
 /** Whether `id` is a name `rm` is given, which it does not read. */
 const removesNamed = (graph: DataflowGraph, id: NodeId) => graph.edgesTo(id).entries().some(([from, e]) => DfEdge.includesType(e, EdgeType.NonStandardEvaluation) && DfgVertex.hasOrigin(graph.getVertex(from), BuiltInProcName.Rm));

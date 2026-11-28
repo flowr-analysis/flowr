@@ -79,6 +79,9 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 	/* found by running the orders in R */
 	describe('checked against R', () => {
 		orders('a for loop binds its variable', ['for (i in 1:3) NULL', 'print(i)'], [[0, 1]], undefined, 'script');
+		orders('a call may return a function', ['mk <- function() function() 1', 'g <- mk()', 'g()'], [[0, 1, 2]], undefined, 'script');
+		orders('a call of unknown result may give a function', ['g <- unknown()', 'g()'], [[0, 1]], undefined, 'script');
+		orders('attach binds the names of a list', ['attach(list(bb = 2))', 'print(bb)'], [[0, 1]], undefined, 'script');
 	});
 	describe('removals', () => {
 		orders('use after rm', ['x <- 5', 'rm(x)', 'print(x)'], [[0, 1], [0, 2, 1], [1, 0, 2]]);

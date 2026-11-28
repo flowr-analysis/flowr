@@ -5,7 +5,7 @@ import { RNode } from '../r-bridge/lang-4.x/ast/model/model';
 import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { DfgVertex, VertexType  } from '../dataflow/graph/vertex';
 import { Dataflow } from '../dataflow/graph/df-helper';
-import { OriginType } from '../dataflow/origin/dfg-get-origin';
+import { type Origin, OriginType } from '../dataflow/origin/dfg-get-origin';
 import { type BrandedIdentifier, Identifier } from '../dataflow/environments/identifier';
 import { AmbientAccessKind } from '../dataflow/graph/ambient-access';
 import { AmbientPart, AmbientVerb } from '../dataflow/environments/ambient-effect';
@@ -417,7 +417,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		const partial = DfgVertex.isVariableDefinition(vertex) && vertex.par === true;
 		if(DfgVertex.isVariableDefinition(vertex) && !partial) {
 			if(!scoped.has(id)) {
-				effect(id, { binds: variable(RString.unquote(name), graph.outgoingEdges(id)?.keys().some(t => DfgVertex.isFunctionDefinition(graph.getVertex(t))) ? SymbolKind.Function : SymbolKind.Value) });
+				effect(id, { binds: variable(RString.unquote(name), boundKind(graph, id)) });
 			}
 			continue;
 		}
@@ -451,7 +451,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		if(!user.every(local) || user.length === 0) {
 			read({ ...variable(name, kind), id, call, ...existsGuarded(vertex.cds, name) ? { soft: true } : {} });
 			/* what flowR resolves the read to binds the name, even where no assignment does (`attach`, `assign`, ...) */
-			for(const o of user.filter(o => !local(o) && !isAssigned(graph, o.id))) {
+			/* unless it reads a variable, as calling `g` after `g <- make()` reaches the function `make` returns as well */
+			const assigned = user.some(o => o.type === OriginType.ReadVariableOrigin);
+			for(const o of assigned ? [] : user.filter(o => !local(o) && !isAssigned(graph, o.id))) {
 				effect(o.id, { binds: { resource: CellResource.Attached, name, kind } });
 			}
 		}
@@ -562,6 +564,30 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	return facts;
 }
 
+/**
+ * What the definition binds: a function if its value may be one (`f <- function() 1`, or `g <- make()` where `make`
+ * returns one), else a value, or either if it comes from a call flowR does not know.
+ */
+function boundKind(graph: DataflowGraph, id: NodeId): SymbolKind {
+	let kind = SymbolKind.Value;
+	const seen = new Set<NodeId>();
+	for(const todo = [id]; todo.length > 0;) {
+		for(const source of Dataflow.valueSources(todo.pop() as NodeId, graph) ?? []) {
+			const vertex = graph.getVertex(source);
+			if(DfgVertex.isFunctionDefinition(vertex)) {
+				return SymbolKind.Function;
+			}
+			const returned = Dataflow.targetsOf(graph, source, EdgeType.Returns).filter(t => !seen.has(t));
+			returned.forEach(t => seen.add(t));
+			todo.push(...returned);
+			if(DfgVertex.isFunctionCall(vertex) && Dataflow.origin(graph, source) === undefined) {
+				kind = SymbolKind.Any;
+			}
+		}
+	}
+	return kind;
+}
+
 /** Whether the definition is an assignment or what one assigns, which flowR knows as a definition of its own. */
 function isAssigned(graph: DataflowGraph, id: NodeId): boolean {
 	return DfgVertex.isVariableDefinition(graph.getVertex(id)) || graph.ingoingEdges(id)?.entries().some(([from, e]) => DfEdge.includesType(e, EdgeType.DefinedBy) && DfgVertex.isVariableDefinition(graph.getVertex(from))) === true;
@@ -600,8 +626,12 @@ const providedByR = (name: string, kind: SymbolKind) => kind === SymbolKind.Func
 /** the value of an argument, or the node itself if it is none */
 const valueOf = (node: RNode<ParentInformation> | undefined) => RArgument.isWithValue(node) ? node.value : node;
 
-/** where the code defines what `id` reads or calls, leaving out R's own functions and constants */
-const definedBy = (graph: DataflowGraph, id: NodeId) => (Dataflow.origin(graph, id) ?? []).filter(o => o.type !== OriginType.BuiltInFunctionOrigin && o.type !== OriginType.ConstantOrigin);
+/**
+ * Where the code defines what `id` reads or calls, leaving out R's own functions and constants. A read of a value bound
+ * without an assignment (`x` once `attach(list(x = 1))` ran) has no origin, but reads the value itself.
+ */
+const definedBy = (graph: DataflowGraph, id: NodeId): Origin[] => Dataflow.origin(graph, id)?.filter(o => o.type !== OriginType.BuiltInFunctionOrigin && o.type !== OriginType.ConstantOrigin)
+	?? (DfgVertex.isUse(graph.getVertex(id)) ? Dataflow.targetsOf(graph, id, EdgeType.Reads).filter(t => !NodeId.isBuiltIn(t)).map(t => ({ type: OriginType.ConstantOrigin, id: t })) : []);
 
 /**
  * The reads the functions a call runs leave open, through the functions these call in turn: the reads of their bodies

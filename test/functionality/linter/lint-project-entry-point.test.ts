@@ -1,0 +1,29 @@
+import { assert, describe, test } from 'vitest';
+import { withTreeSitter } from '../_helper/shell';
+import { projectEntry } from '../../../src/notebook/cell-order';
+import { LintingResults } from '../../../src/linter/linter-format';
+import type { ProjectEntryPointResult } from '../../../src/linter/rules/project-entry-point';
+import { project } from '../_helper/analyzer';
+
+describe('project entry point', withTreeSitter(parser => {
+	async function lint(files: Record<string, string>) {
+		const result = (await (await project(parser, files)).query([{ type: 'linter', rules: ['project-entry-point'] }])).linter.results['project-entry-point'];
+		assert.isTrue(result !== undefined && !LintingResults.isError(result));
+		return (result as { results: readonly ProjectEntryPointResult[] }).results;
+	}
+	test('a project whose files depend on each other gets a main.R suggested', async() => {
+		const found = await lint({ 'plot.R': 'print(total)', 'setup.R': 'total <- 1 + 2' });
+		assert.deepStrictEqual(found.map(f => [f.files, f.runs, f.entry]), [[['setup.R', 'plot.R'], true, 'source("setup.R")\nsource("plot.R")\n']]);
+		assert.deepStrictEqual(found[0].reads, ['plot.R reads total from setup.R']);
+	});
+	test('files that do not depend on each other, or a project with an entry, need none', async() => {
+		assert.deepStrictEqual(await lint({ 'a.R': 'print(1)', 'b.R': 'print(2)' }), []);
+		const withMain = { 'plot.R': 'print(total)', 'setup.R': 'total <- 1 + 2', 'main.R': 'source("setup.R")\nsource("plot.R")' };
+		assert.strictEqual(projectEntry(await project(parser, withMain)), 'main.R');
+		assert.deepStrictEqual(await lint(withMain), []);
+	});
+	test('files in a cycle run in no order', async() => {
+		const found = await lint({ 'a.R': 'x <- y', 'b.R': 'y <- x' });
+		assert.isFalse(found[0]?.runs);
+	});
+}));

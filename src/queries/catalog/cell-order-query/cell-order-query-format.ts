@@ -26,8 +26,8 @@ export interface CellOrderQuery extends BaseQueryFormat {
 	readonly cells?:   readonly NotebookCell[];
 	/** whether to return the {@link CellGraph} of the cells */
 	readonly graph?:   boolean;
-	/** whether the units are the files of the project rather than the cells of a notebook, see {@link projectFiles} */
-	readonly files?:   boolean;
+	/** whether the units are the files of the project rather than the cells of a notebook, see {@link projectFiles}; `every` makes each file a unit, also those another file sources */
+	readonly files?:   boolean | 'every';
 	/** what to call the cells, to have the answer in words as well */
 	readonly names?:   readonly string[];
 }
@@ -80,7 +80,7 @@ export interface CellOrderQueryResult extends BaseQueryResult {
 async function executeCellOrderQuery({ analyzer }: BasicQueryData, queries: readonly CellOrderQuery[]): Promise<CellOrderQueryResult> {
 	const start = Date.now();
 	const results = await Promise.all(queries.map(async(q): Promise<CellOrderAnswer> => {
-		const facts = q.files ? await analyzeProject(analyzer) : await analyzeNotebook(analyzer, q.cells);
+		const facts = q.files ? await analyzeProject(analyzer, q.files === 'every') : await analyzeNotebook(analyzer, q.cells);
 		const order = q.order ?? facts.map((_, i) => i);
 		const orders = q.orders ? workingOrders(facts).take(q.orders + 1).toArray() : undefined;
 		const failures = checkOrder(facts, order);
@@ -138,9 +138,9 @@ export const CellOrderQueryDefinition = {
 		session: Joi.array().items(Joi.number().integer().min(0)).optional().description('The cells in the order a session ran them, to find which cells are stale, out of order, or lacked something.'),
 		edited:  Joi.array().items(Joi.number().integer().min(0)).optional().description('Cells whose code changed since they last ran in the session.'),
 		changed: Joi.array().items(Joi.number().integer().min(0)).optional().description('Cells that ran again or changed, to find which cells this affects.'),
-		cells:   Joi.array().items(Joi.object({ from: Joi.number().required(), to: Joi.number().required(), head: Joi.number().optional(), tail: Joi.number().optional() })).optional().description('The cells as line ranges, if not those of the analyzed notebook.'),
+		cells:   Joi.array().items(Joi.object({ from: Joi.number().required(), to: Joi.number().required(), head: Joi.number().optional(), tail: Joi.number().optional(), file: Joi.string().optional(), runner: Joi.string().optional() })).optional().description('The cells as line ranges, if not those of the analyzed notebook.'),
 		graph:   Joi.boolean().optional().description('Whether to return the cell graph: the dataflow graph of what the cells read of each other.'),
-		files:   Joi.boolean().optional().description('Whether the units are the files of the project (each notebook as one) rather than the cells of a notebook.'),
+		files:   Joi.alternatives(Joi.boolean(), Joi.valid('every')).optional().description('Whether the units are the files of the project (each notebook as one) rather than the cells of a notebook; every makes each file a unit, also those another file sources.'),
 		names:   Joi.array().items(Joi.string()).optional().description('What to call the cells, to have the answer in words as well.')
 	}).description('Checks whether the cells of a notebook run in a given order, lists the orders they run in, and which cells a change affects.')
 } as const satisfies SupportedQuery<'cell-order'>;

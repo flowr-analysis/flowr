@@ -423,7 +423,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			const accesses = fn === undefined ? [] : statedSignatureOf(StatedSignatures, Identifier.getName(fn), Identifier.getNamespace(fn))?.ambient
 				?.filter(a => a.family === AmbientPart.Device).flatMap(a => a.accesses).filter(a => a.part === AmbientPart.Plot || a.part === AmbientPart.Device) ?? [];
 			const does = (verb: AmbientVerb) => accesses.some(a => a.access === verb);
-			if(does(AmbientVerb.Adds) || does(AmbientVerb.Closes)) {
+			/* a high-level plot (`barplot`) opens the plot it adds to, so it needs none */
+			if(does(AmbientVerb.Adds) && !does(AmbientVerb.Resets) || does(AmbientVerb.Closes)) {
 				raw[c].reads.push({ ...PlotState, id: draw, call: false });
 			}
 			if(does(AmbientVerb.Resets)) {

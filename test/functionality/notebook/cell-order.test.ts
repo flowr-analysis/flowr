@@ -77,6 +77,9 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 	describe('plots in a knitted notebook', () => {
 		orders('lines without a plot of its cell never run', ['x <- c(1,2,3)', 'plot(x)', 'lines(x)'], [[0, 1]]);
 		orders('a cell that plots and draws on it runs', ['x <- c(1,2,3)', 'plot(x); lines(x)'], [[0, 1]]);
+		for(const call of ['plot(x)', 'barplot(x, ylab = "weight")', 'hist(x)', 'boxplot(x)', 'plot(x ~ x)']) {
+			orders(`${call} opens its own plot`, ['x <- c(1,2,3)', `${call}; abline(h = 1)`], [[0, 1]]);
+		}
 	});
 	describe('libraries', () => {
 		orders('unresolved call goes to its library', ['library(dplyr)', 'mutate()'], [[0, 1]]);

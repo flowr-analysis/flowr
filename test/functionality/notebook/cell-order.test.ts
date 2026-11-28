@@ -229,6 +229,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('a file one cell writes and another reads', ['write.csv(data.frame(a = 1), "out.csv")', 'x <- read.csv("out.csv")'], [[0, 1]]);
 		orders('a saved object', ['m <- 1; saveRDS(m, file = "m.rds")', 'm2 <- readRDS("m.rds")'], [[0, 1]]);
 		orders('a file nobody writes is no need', ['x <- read.csv("data.csv")', 'print(1)'], [[0, 1], [1, 0]]);
+		orders('a file the project has is there before a cell writes it', ['write.csv(iris, "package.json")', 'x <- read.csv("package.json")'], [[0, 1], [1, 0]]);
 		/* checked against R: read.csv fails once unlink or file.remove took the file away */
 		for(const remove of ['unlink', 'file.remove']) {
 			orders(`a file ${remove} removes is gone for a later read`, ['write.csv(iris, "o.csv")', `${remove}("o.csv")`, 'x <- read.csv("o.csv")'], [[0, 1], [0, 2, 1], [1, 0, 2]], undefined, 'script');

@@ -653,7 +653,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		}
 	}
 	/* a file read is a hard need where the project does not have the file, so only the cell writing it can make it */
-	const fileReads = new Map(deps.reads.flatMap(r => r.nodeId === undefined || typeof r.value !== 'string' ? [] : [[r.nodeId, ctx.files.getFileByPath(r.value) === undefined] as const]));
+	const fileReads = new Map(deps.reads.flatMap(r => r.nodeId === undefined || typeof r.value !== 'string' ? [] : [[r.nodeId, !ctx.files.hasFile(r.value)] as const]));
 	/* the search path entry each attach makes and each detach takes away, by its name */
 	const entries = new Map<NodeId, string>();
 	const detached = new Map<NodeId, string>();

@@ -8,9 +8,8 @@
 import path from 'path';
 import { execFileSync } from 'child_process';
 import { writePacked } from './pack-generated';
+import { MaxDatasetColumns as MaxColumns } from '../src/util/r-datasets';
 
-/** a data set with more columns than this keeps only the first ones, a completion list longer than that helps no one */
-const MaxColumns = 200;
 
 const Reader = `
 items <- data(package = rownames(installed.packages()))$results

@@ -93,6 +93,8 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('tryCatch with an error handler catches a read that fails', ['tryCatch(print(tc), error = function(e) NULL)', 'tc <- 1'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('tryCatch with only finally does not', ['tryCatch(print(tf), finally = 1)', 'tf <- 1'], [[1, 0]], undefined, 'script');
 		orders('quote reads nothing', ['e <- quote(y + 1)', 'y <- 1'], [[0, 1], [1, 0]], undefined, 'script');
+		orders('quote reads nothing, even when evaluated later', ['e <- quote(y + 1)', 'y <- 1', 'eval(e)'], [[0, 1, 2], [1, 0, 2]], undefined, 'script');
+		orders('list2env binds the names of a list', ['list2env(list(l1 = 1), envir = globalenv())', 'print(l1)'], [[0, 1]], undefined, 'script');
 		orders('data masking still reads the globals', ['df <- data.frame(a = 1)', 'with(df, a + k)', 'k <- 1'], [[0, 2, 1], [2, 0, 1]], undefined, 'script');
 		orders('graphics.off needs no device', ['plot(1:3)', 'graphics.off()'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('a pipe operator that dplyr exports as well', ['library(dplyr)', 'x <- 1:3 %>% sum'], [[0, 1]], undefined, 'script');

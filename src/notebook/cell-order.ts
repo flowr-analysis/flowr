@@ -877,14 +877,16 @@ function boundKind(graph: DataflowGraph, id: NodeId): SymbolKind {
  * (`d$c <- d$c * 2`), which was there before, and whether the value it binds builds on the frame (so it `keeps` its columns).
  */
 function addedColumns(def: NodeId, graph: DataflowGraph, ast: NormalizedAst, qualified: ReadonlyMap<NodeId, Identifier | undefined>, keeps: boolean): { columns: readonly string[], keeps: boolean } {
-	/* `d$c <- v` is a replacement of the access, `d <- v` an assignment */
+	/* `d$c <- v` is a replacement of the access, `d <- v` an assignment, and `d %<>% f()` an assigning call binding what its right side gives */
 	const origin = (n: RNode<ParentInformation>) => DfgVertex.hasOrigin(graph.getVertex(n.info.id), BuiltInProcName.Assignment) || DfgVertex.hasOrigin(graph.getVertex(n.info.id), BuiltInProcName.Replacement);
-	const target = ast.idMap.get(RNode.findEnclosing(def, ast.idMap, origin) ?? '');
+	const found = ast.idMap.get(RNode.findEnclosing(def, ast.idMap, origin) ?? '');
+	const target = RFunctionCall.is(found) ? undefined : found;
 	const assignment = RAccess.is(target) ? RNode.directParent(target, ast.idMap) : target;
-	if(!RBinaryOp.is(assignment) || !RAccess.is(target) && !RNode.collectAllIds(assignment.lhs).has(def)) {
+	if(target !== undefined && (!RBinaryOp.is(assignment) || !RAccess.is(target) && !RNode.collectAllIds(assignment.lhs).has(def))) {
 		return { columns: [], keeps };
 	}
-	const value = assignment.rhs === target ? assignment.lhs : assignment.rhs;
+	const piped = RFunctionCall.is(found) ? found.arguments[1] : undefined;
+	const value = !RBinaryOp.is(assignment) ? valueOf(piped === EmptyArgument ? undefined : piped) : assignment.rhs === target ? assignment.lhs : assignment.rhs;
 	const within = (node: RNode<ParentInformation> | undefined) => [...RNode.collectAllIds(node)].map(id => ast.idMap.get(id));
 	const frame = NodeId.recoverName(def, ast.idMap);
 	/* the column `d$c` or `d[["c"]]` names */

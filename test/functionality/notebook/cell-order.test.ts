@@ -170,6 +170,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 	describe('columns', () => {
 		orders('a formula reads the column a cell adds', ['d <- data.frame(x = 1:3)', 'd$y <- d$x * 2', 'lm(y ~ x, data = d)'], [[0, 1, 2]]);
 		orders('as mutate adds it', ['library(dplyr)\nd <- data.frame(x = 1:3)', 'd <- d %>% mutate(y = x * 2)', 'lm(y ~ x, data = d)'], [[0, 1, 2]]);
+		orders('as an assigning pipe adds it', ['library(magrittr)\nlibrary(dplyr)\nd <- data.frame(x = 1:3)', 'd %<>% mutate(y = x * 2)', 'lm(y ~ x, data = d)'], [[0, 1, 2]]);
 		orders('a column the frame had before does not count', ['d <- data.frame(x = 1:3)', 'd$x <- d$x * 2', 'lm(x ~ 1, data = d)'], [[0, 1, 2], [0, 2, 1]]);
 		orders('nor one of another frame', ['d <- data.frame(x = 1:3)', 'd$y <- d$x * 2', 'e <- read.csv("e.csv")\nlm(y ~ x, data = e)'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]]);
 		orders('nor one read before the cell adding it', ['d <- read.csv("a.csv")', 'lm(y ~ x, data = d)', 'd$y <- 1'], [[0, 1, 2], [0, 2, 1]]);

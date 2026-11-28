@@ -365,9 +365,13 @@ export class FlowrAnalyzer<Parser extends KnownParser = KnownParser> implements 
 			/* the file stands in for the one known, starting out as what it held, so the change is one from that */
 			const before = known === undefined ? undefined : String(known.content());
 			const file = new FlowrInlineTextFile(known?.path() ?? path, before ?? content);
-			this.ctx.addFiles([file]);
+			const added = this.ctx.files.addFile(file);
 			file.content();
 			file.updateInlineContent(content);
+			/* a notebook wraps the text, and only the wrapper tells the analyzer it changed */
+			if(added !== file) {
+				added?.invalidate();
+			}
 		}
 		return this;
 	}

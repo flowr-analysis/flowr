@@ -187,6 +187,21 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('a function binding a global with <<- binds it for the cell that calls it', ['g <- function() x <<- 1', 'g()', 'y <- x + 1'], [[0, 1, 2]]);
 		orders('rm(list = setdiff(ls(), ...)) keeps what it names', ['x <- 1', 'y <- 2', 'rm(list = setdiff(ls(), "x"))', 'z <- y + x'], [[0, 1, 2], [0, 1, 3, 2], [0, 2, 1, 3], [1, 0, 2], [1, 0, 3, 2], [1, 2, 0], [2, 0, 1, 3], [2, 1, 0, 3]]);
 	});
+	describe('an edit of the notebook reaches its cells', () => {
+		const updates = ['x <- 1', 'y <- x + 1', 'z <- y'];
+		const ipynb = (cells: readonly string[]) => JSON.stringify({ cells: cells.map(c => ({ cell_type: 'code', source: c, metadata: {}, outputs: [], execution_count: null })), metadata: { kernelspec: { language: 'R', name: 'ir' } }, nbformat: 4, nbformat_minor: 5 });
+		for(const [format, [file, text]] of [...Object.entries(Formats), ['ipynb', ['nb.ipynb', ipynb]] as const]) {
+			test(format, async() => {
+				const analyzer = await analyze(parser, { request: 'file', content: file }, { files: [new FlowrInlineTextFile(file, text(updates.slice(0, 2).reverse()))] });
+				const failing = async() => checkOrder(await analyzeNotebook(analyzer), [0, 1, 2].slice(0, (await analyzeNotebook(analyzer)).length)).filter(f => f.missing.length > 0).map(f => f.cell);
+				assert.deepStrictEqual(await failing(), [0]);
+				analyzer.updateFile(file, text(updates.slice(0, 2)));
+				assert.deepStrictEqual(await failing(), []);
+				analyzer.updateFile(file, text([updates[2], ...updates.slice(0, 2)]));
+				assert.deepStrictEqual(await failing(), [0]);
+			});
+		}
+	});
 	test('what a sourced script defines, the cell sourcing it provides', async() => {
 		const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', rmd(['source("helpers.R")', 'y <- helper(1)'])), new FlowrInlineTextFile('helpers.R', 'helper <- function(v) v + 1\n')] });
 		assert.deepStrictEqual((await analyzeNotebook(analyzer)).map(f => f.needs.map(n => [n.name, n.providers])), [[], [['helper', [0]]]]);

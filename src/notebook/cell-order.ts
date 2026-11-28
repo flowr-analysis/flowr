@@ -517,9 +517,10 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		}
 		for(const [state, ids] of ambient[AmbientAccessKind.Kill]) {
 			const name = trackedState(String(state));
-			/* `detach(package:dplyr)` takes the package off the search path */
+			/* `detach(package:dplyr)` takes the package off the search path, and fails if it is not on it */
 			const pkg = SearchPathEntry.exec(name ?? '')?.[1];
 			ids.forEach(id => name === undefined ? undefined : into({ removes: pkg === undefined ? resource(CellResource.State, name) : resource(CellResource.Package, pkg) }, id));
+			ids.forEach(id => pkg === undefined ? undefined : raw[c].reads.push({ ...resource(CellResource.Package, pkg), id, call: false }));
 		}
 		/* the global variables the functions it calls bind, as `x <<- 1` in a function body does */
 		for(const [name, ids] of ambient.variables) {

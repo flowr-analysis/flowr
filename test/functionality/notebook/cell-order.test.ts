@@ -166,7 +166,8 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		assert.deepStrictEqual((await analyzeNotebook(analyzer)).map(f => f.needs.map(n => [n.name, n.providers])), [[], [['helper', [0]]]]);
 	});
 	describe('packages beyond library', () => {
-		orders('detach takes the package away', ['library(dplyr)', 'detach("package:dplyr")', 'mutate(df)'], [[0, 1], [0, 2, 1], [1, 0, 2]]);
+		/* detaching a package not attached fails, checked in R */
+		orders('detach takes the package away', ['library(dplyr)', 'detach("package:dplyr")', 'mutate(df)'], [[0, 1], [0, 2, 1]]);
 	});
 	describe('order-sensitive state', () => {
 		for(const [name, cells] of [['the random seed', ['set.seed(1)', 'x <- rnorm(1)']], ['an environment variable', ['Sys.setenv(A = "1")', 'a <- Sys.getenv("A")']], ['an installed package', ['install.packages("cli")', 'library(cli)']]] as const) {

@@ -288,6 +288,16 @@ function cellsOf(state: EditorState, markdown: boolean): Cell[] {
 	return state.facet(SessionFile) ? sessionCells(text) : state.facet(SweaveFile) ? sweaveCells(text, rows) : markdown ? documentCells(text, rows) : scriptCells(rows);
 }
 
+const headedAt = (state: EditorState, markdown: boolean, head: number | undefined) => cellsOf(state, markdown).find(c => c.head === head);
+const codeCells = (cells: readonly Cell[]) => cells.filter(c => c.kind === 'code');
+/** the last line of a cell, its closing fence if it has one */
+const lastLine = (doc: EditorState['doc'], cell: Cell) => doc.line(Math.min(doc.lines, cell.tail ?? cell.to));
+/** replaces the lines `from` to `to` with `text`, as one step ctrl+z takes back */
+function replaceLines(view: EditorView, { from, to, text }: { readonly from: number, readonly to: number, readonly text: string }, userEvent: string): void {
+	const doc = view.state.doc;
+	view.dispatch({ changes: { from: doc.line(from).from, to: doc.line(to).to, insert: text }, userEvent });
+}
+
 /** runs a cell in the shared R session, its output going `into` the given element */
 export type CellRunner = (code: string, title: string, into?: HTMLElement, fresh?: boolean) => Promise<number | undefined>;
 type CellRuns = (view: EditorView, picked: readonly Cell[], cells: readonly Cell[], fresh?: boolean) => Promise<void>;
@@ -303,12 +313,12 @@ function insertCell(view: EditorView, markdown: boolean, at: number, kind: 'code
 
 /** removes the cell whose head is the line `head`, with its marker or fences */
 function removeCell(view: EditorView, markdown: boolean, head: number | undefined): void {
-	const cell = cellsOf(view.state, markdown).find(c => c.head === head);
+	const cell = headedAt(view.state, markdown, head);
 	if(cell === undefined) {
 		return;
 	}
 	const doc = view.state.doc;
-	const first = doc.line(cell.head ?? cell.from), last = doc.line(Math.min(doc.lines, cell.tail ?? cell.to));
+	const first = doc.line(cell.head ?? cell.from), last = lastLine(doc, cell);
 	/* the line break before the cell goes with it, or the one after it for the first cell */
 	view.dispatch({ changes: first.number > 1 ? { from: first.from - 1, to: last.to } : { from: first.from, to: Math.min(doc.length, last.to + 1) } });
 	view.focus();
@@ -324,13 +334,13 @@ function dropTargetAt(state: EditorState, markdown: boolean, line: number): { re
 
 /** moves the cell whose head is the line `head` above or below the cell at the line `line`, the text between the cells staying where it is */
 function dropCell(view: EditorView, markdown: boolean, head: number, line: number): void {
-	const cell = cellsOf(view.state, markdown).find(c => c.head === head);
+	const cell = headedAt(view.state, markdown, head);
 	const target = dropTargetAt(view.state, markdown, line);
 	if(cell === undefined || target === undefined || target.cell.head === head) {
 		return;
 	}
 	const doc = view.state.doc;
-	const start = (c: Cell) => doc.line(c.head ?? c.from).from, end = (c: Cell) => doc.line(Math.min(doc.lines, c.tail ?? c.to)).to;
+	const start = (c: Cell) => doc.line(c.head ?? c.from).from, end = (c: Cell) => lastLine(doc, c).to;
 	const text = view.state.sliceDoc(start(cell), end(cell));
 	/* the cell takes the line break before it along, or the one after it if it is the first line */
 	const from = start(cell) > 0 ? start(cell) - 1 : start(cell), to = start(cell) > 0 ? end(cell) : Math.min(doc.length, end(cell) + 1);
@@ -361,7 +371,7 @@ const cellDragging = (markdown: boolean) => [dropMark, EditorView.domEventHandle
 		event.preventDefault();
 		const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
 		const target = pos === null ? undefined : dropTargetAt(view.state, markdown, view.state.doc.lineAt(pos).number);
-		const mark = target === undefined ? null : { line: target.above ? target.cell.head as number : Math.min(view.state.doc.lines, target.cell.tail ?? target.cell.to), above: target.above };
+		const mark = target === undefined ? null : { line: target.above ? target.cell.head as number : lastLine(view.state.doc, target.cell).number, above: target.above };
 		view.dispatch({ effects: dropAt.of(mark) });
 		return true;
 	},
@@ -387,7 +397,7 @@ function cellFold(state: EditorState, cell: Cell): { from: number, to: number } 
 	if(cell.head === undefined || cell.head > state.doc.lines) {
 		return undefined;
 	}
-	const from = state.doc.line(cell.head).to, to = state.doc.line(Math.min(state.doc.lines, cell.tail ?? cell.to)).to;
+	const from = state.doc.line(cell.head).to, to = lastLine(state.doc, cell).to;
 	return from < to ? { from, to } : undefined;
 }
 
@@ -400,7 +410,7 @@ const cellFolding = (markdown: boolean) => foldService.of((state, from) => {
 
 /** folds the cell whose head is the line `head` to that line, or brings it back */
 function toggleCell(view: EditorView, markdown: boolean, head: number | undefined): void {
-	const cell = cellsOf(view.state, markdown).find(c => c.head === head);
+	const cell = headedAt(view.state, markdown, head);
 	const range = cell === undefined ? undefined : cellFold(view.state, cell);
 	if(range === undefined) {
 		return;
@@ -479,8 +489,7 @@ class Inserter extends WidgetType {
 /** the inserters after every cell and at the end of the document */
 function inserters(markdown: boolean): Extension {
 	function build(state: EditorState) {
-		const doc = state.doc;
-		const ends = new Set([...cellsOf(state, markdown).map(c => doc.line(Math.min(doc.lines, c.tail ?? c.to)).to), doc.length]);
+		const ends = new Set([...cellsOf(state, markdown).map(c => lastLine(state.doc, c).to), state.doc.length]);
 		return Decoration.set([...ends].map(at => Decoration.widget({ widget: new Inserter(at, markdown), block: true, side: 1 }).range(at)), true);
 	}
 	return StateField.define<DecorationSet>({
@@ -517,7 +526,7 @@ function newCell(markdown: boolean, kind: 'code' | 'text'): [text: string, curso
 /** runs the whole notebook cell by cell, `undefined` for a file without code cells */
 export const NotebookRun = Facet.define<(view: EditorView, fresh: boolean) => Promise<void> | undefined>();
 
-const codeIndex = (cell: Cell, cells: readonly Cell[]) => cells.filter(c => c.kind === 'code').indexOf(cell);
+const codeIndex = (cell: Cell, cells: readonly Cell[]) => codeCells(cells).indexOf(cell);
 /** the number of a code cell among those that run, with its label, as `3 / plot`; a cell that does not run goes by its label */
 const titleOf = (cell: Cell, cells: readonly Cell[]) => {
 	const at = cells.filter(c => c.kind === 'code' && c.runs).indexOf(cell);
@@ -715,6 +724,10 @@ function cellOfRun(state: EditorState, code: readonly Cell[], run: CellRun): Cel
 }
 
 const factOf = (cell: Cell) => cellFacts.findIndex(f => f.cell.from <= cell.to && f.cell.to >= cell.from);
+/** the code cell of the notebook that flowR sees as `i` */
+const cellOfFact = (cells: readonly Cell[], i: number) => cells.find(c => c.kind === 'code' && factOf(c) === i);
+/** what a run status starts with when the cell has to run again, and when what it shows of its last run is out of date */
+const NeedsRun = /^(stale|edited|missing|repeated)/, Outdated = /^(stale|edited)/;
 
 const CheckIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 11.6 2.8 8.2l1.1-1.1 2.3 2.3 5.9-5.9 1.1 1.1z"/></svg>';
 const RerunIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a5.5 5.5 0 1 0 5.4 6.5h-1.6A4 4 0 1 1 8 4c1.1 0 2.1.5 2.8 1.2L9 7h4.5V2.5l-1.6 1.6A5.5 5.5 0 0 0 8 2.5z"/></svg>';
@@ -797,7 +810,7 @@ function readsFrom(cell: number): Set<number> {
 
 /** the name the notebook shows for the cell flowR sees as `i` */
 function nameOfFact(cells: readonly Cell[], i: number): string {
-	const cell = cells.find(c => c.kind === 'code' && factOf(c) === i);
+	const cell = cellOfFact(cells, i);
 	return cell === undefined ? `inline L${cellFacts[i]?.cell.from ?? i + 1}` : titleOf(cell, cells);
 }
 
@@ -849,7 +862,7 @@ function inRunnableOrder(cells: readonly Cell[], picked: readonly Cell[]): Cell[
  * provides, which running the notebook top to bottom does not reproduce.
  */
 function runStatus(state: EditorState, cells: readonly Cell[], runs: readonly CellRun[]): Map<number, readonly [label: string, title: string, issue: boolean]> {
-	const code = cells.filter(c => c.kind === 'code');
+	const code = codeCells(cells);
 	const texts = code.map(c => codeOf(state, c).trimEnd());
 	const history = runs.flatMap(r => {
 		const cell = cellOfRun(state, code, r);
@@ -876,10 +889,10 @@ function cellRunning(file: string, markdown: boolean, run: CellRunner): { readon
 	/* a transcript ran its commands top to bottom, as they read when it was opened */
 	let transcript: readonly CellRun[] | undefined;
 	const ran = (state: EditorState) => history.length > 0 ? history : state.facet(SessionFile)
-		? transcript ??= cellsOf(state, markdown).filter(c => c.kind === 'code').map((c, cell) => ({ cell, code: codeOf(state, c) }))
+		? transcript ??= codeCells(cellsOf(state, markdown)).map((c, cell) => ({ cell, code: codeOf(state, c) }))
 		: (recordedNotebooks.get(file) ?? [])
 			.flatMap((r, cell) => r.count === undefined ? [] : [{ cell, count: r.count, code: r.code ?? '' }])
-			.sort((a, b) => a.count - b.count).map(({ cell, code }) => ({ cell, code: code.replace(/\n$/, '') || codeOf(state, cellsOf(state, markdown).filter(c => c.kind === 'code')[cell]) }));
+			.sort((a, b) => a.count - b.count).map(({ cell, code }) => ({ cell, code: code.replace(/\n$/, '') || codeOf(state, codeCells(cellsOf(state, markdown))[cell]) }));
 	const outputs = new Map<number, HTMLElement>();
 	function outputOf(view: EditorView, index: number): HTMLElement {
 		let box = outputs.get(index);
@@ -911,10 +924,9 @@ function cellRunning(file: string, markdown: boolean, run: CellRunner): { readon
 		}), Promise.resolve());
 	};
 	function blocks(state: EditorState): DecorationSet {
-		const code = cellsOf(state, markdown).filter(c => c.kind === 'code');
+		const code = codeCells(cellsOf(state, markdown));
 		return Decoration.set([...outputs].filter(([index]) => code[index] !== undefined).map(([index, box]) => {
-			const cell = code[index];
-			return Decoration.widget({ widget: new CellOutput(box), block: true, side: 1 }).range(state.doc.line(Math.min(cell.tail ?? cell.to, state.doc.lines)).to);
+			return Decoration.widget({ widget: new CellOutput(box), block: true, side: 1 }).range(lastLine(state.doc, code[index]).to);
 		}), true);
 	}
 	const shown = StateField.define<DecorationSet>({
@@ -929,15 +941,16 @@ function cellRunning(file: string, markdown: boolean, run: CellRunner): { readon
 	async function fixpoint(view: EditorView): Promise<void> {
 		for(let round = 0, before = ''; round <= cellFacts.length; round++) {
 			const cells = cellsOf(view.state, markdown);
+			const code = codeCells(cells);
 			const status = runStatus(view.state, cells, history);
-			const todo = new Set(cells.filter(c => c.kind === 'code' && c.runs && (status.get(c.from)?.[0] ?? 'ok').match(/^(stale|edited|missing|repeated)/) !== null).map(factOf));
+			const todo = new Set(code.filter(c => c.runs && NeedsRun.test(status.get(c.from)?.[0] ?? 'ok')).map(factOf));
 			/* a cell that built on its own result again needs what it builds on bound anew first */
 			const states = runStates(cellFacts, history.flatMap(h => {
-				const i = factOf(cells.filter(c => c.kind === 'code')[h.cell]);
+				const i = factOf(code[h.cell]);
 				return i < 0 ? [] : [i];
 			}));
 			states.filter(r => r.state === RunState.Repeated && r.because !== undefined).forEach(r => todo.add(r.because as number));
-			const inSession = new Set(history.map(h => factOf(cells.filter(c => c.kind === 'code')[h.cell])));
+			const inSession = new Set(history.map(h => factOf(code[h.cell])));
 			for(const i of todo) {
 				cellFacts[i]?.needs.flatMap(n => n.providers).filter(p => !inSession.has(p)).forEach(p => todo.add(p));
 			}
@@ -961,7 +974,7 @@ const RunChoices: readonly (readonly [string, string, (cells: readonly Cell[], a
 	['Run this cell and all below', 'Run below', (cells, at) => cells.slice(at)],
 	['Run this cell and the cells it affects', 'Run affected', (cells, at) => {
 		const affected = new Set(affectedCells(cellFacts, [factOf(cells[at])]));
-		return [cells[at], ...inRunnableOrder(cells, cells.filter(c => c.kind === 'code' && affected.has(factOf(c))))];
+		return [cells[at], ...inRunnableOrder(cells, codeCells(cells).filter(c => affected.has(factOf(c))))];
 	}],
 	['Run all cells', 'Run all', cells => cells]
 ];
@@ -1017,7 +1030,7 @@ class RunButton extends WidgetType {
 			tools.append(shown);
 		}
 		if(this.status !== undefined) {
-			const badge = el('span', `cm-cell-status${this.status[2] ? ' cm-cell-issue' : /^(stale|edited)/.test(this.status[0]) ? ' cm-cell-stale' : ''}`, this.status[0]);
+			const badge = el('span', `cm-cell-status${this.status[2] ? ' cm-cell-issue' : Outdated.test(this.status[0]) ? ' cm-cell-stale' : ''}`, this.status[0]);
 			badge.title = this.status[1];
 			tools.append(badge);
 		}
@@ -1079,7 +1092,7 @@ function decorate(view: EditorView, markdown: boolean, editable: boolean, runs: 
 	/* inline code of the text has no cell of the notebook, so its lines light up on their own */
 	for(const [i, f] of cellFacts.entries()) {
 		const cls = reads.has(i) ? 'cm-cell-reads' : affects.has(i) ? 'cm-cell-affects' : undefined;
-		if(cls !== undefined && f.cell.head === undefined && !cells.some(c => c.kind === 'code' && factOf(c) === i) && f.cell.from <= doc.lines) {
+		if(cls !== undefined && f.cell.head === undefined && cellOfFact(cells, i) === undefined && f.cell.from <= doc.lines) {
 			found.push(Decoration.line({ class: cls }).range(doc.line(f.cell.from).from));
 		}
 	}
@@ -1094,7 +1107,7 @@ function decorate(view: EditorView, markdown: boolean, editable: boolean, runs: 
 	for(const cell of cells) {
 		const kind = `cm-cell cm-cell-${cell.kind}${cell.runs ? '' : ' cm-cell-off'}${cell.output ? ' cm-session-out' : ''}${related(cell)}`;
 		/* what a cell shows of its last run may be out of date: its code fades until it runs again */
-		const outdated = /^(stale|edited)/.test(status.get(cell.from)?.[0] ?? '') ? ' cm-cell-outdated' : '';
+		const outdated = Outdated.test(status.get(cell.from)?.[0] ?? '') ? ' cm-cell-outdated' : '';
 		const note = cell.kind === 'meta' ? cell.label : cell.kind === 'text' && markdown ? 'markdown' : undefined;
 		if(cell.head !== undefined) {
 			at(cell.head, lineDeco(`${kind} cm-cell-head`, note));
@@ -1222,17 +1235,17 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 	const host = () => document.getElementById('nbstatus');
 	const statusOf = (state: EditorState): NotebookStatus | undefined => {
 		const cells = cellsOf(state, markdown);
-		if(cellFacts.length === 0 || !cells.some(c => c.kind === 'code')) {
+		const code = codeCells(cells);
+		if(cellFacts.length === 0 || code.length === 0) {
 			return undefined;
 		}
-		const code = cells.filter(c => c.kind === 'code');
 		const status = runStatus(state, cells, ran(state));
 		const failures = topToBottomFailures(cells);
 		return {
 			failing: [...failures.values()],
 			order:   failures.size === 0 ? undefined : workingOrder()?.map(i => nameOfFact(cells, i)),
 			issues:  code.flatMap(c => status.get(c.from)?.[2] === true ? [{ cell: { name: titleOf(c, cells), line: c.from }, why: status.get(c.from)?.[1] ?? '' }] : []),
-			stale:   [...status.values()].filter(s => /^(stale|edited|missing|repeated)/.test(s[0])).length,
+			stale:   [...status.values()].filter(s => NeedsRun.test(s[0])).length,
 			hazards: orderHazards(cellFacts).map(h => describeHazard(h, i => nameOfFact(cells, i))),
 			links:   linksOf(cellFacts, c => ({ name: nameOfFact(cells, c), line: cellFacts[c]?.cell.from })),
 			cells:   cellFacts.length,
@@ -1322,10 +1335,7 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 		/* a cycle no order mends comes first, with the move that does */
 		const split = cellSplit === undefined ? undefined : applySplit(view.state.doc.toString().split('\n'), cellFacts, cellSplit);
 		if(shown.cycle.length > 0 && split !== undefined) {
-			acts.append(button('nbact', `Move ${cellSplit === undefined ? '' : linesOf(cellSplit)} into a cell`, 'move these lines out of their cell into a cell of their own, so the notebook runs (ctrl+z takes it back)', () => {
-				const doc = view.state.doc;
-				view.dispatch({ changes: { from: doc.line(split.from).from, to: doc.line(split.to).to, insert: split.text }, userEvent: 'input.split' });
-			}));
+			acts.append(button('nbact', `Move ${cellSplit === undefined ? '' : linesOf(cellSplit)} into a cell`, 'move these lines out of their cell into a cell of their own, so the notebook runs (ctrl+z takes it back)', () => replaceLines(view, split, 'input.split')));
 		}
 		if(order === undefined) {
 			acts.append(topToBottom);
@@ -1335,8 +1345,7 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 				stuck.textContent = `no order runs top to bottom ${moveText ? 'with' : 'without'} the text above each cell moving along`;
 				stuck.hidden = change !== undefined;
 				if(change !== undefined) {
-					const doc = view.state.doc;
-					view.dispatch({ changes: { from: doc.line(change.from).from, to: doc.line(change.to).to, insert: change.text }, userEvent: 'input.reorder' });
+					replaceLines(view, change, 'input.reorder');
 				}
 			}));
 			if(markdown) {

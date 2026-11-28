@@ -299,6 +299,8 @@ function dropCell(view: EditorView, markdown: boolean, head: number, line: numbe
 	view.focus();
 }
 
+/** how many cells the panel details before it folds the rest */
+const ShownLinks = 5;
 /** whether reordering moves the text above each cell along with it */
 let moveText = false;
 const DragType = 'application/x-flowr-cell';
@@ -755,7 +757,7 @@ function readsFrom(cell: number): Set<number> {
 /** the name the notebook shows for the cell flowR sees as `i` */
 function nameOfFact(cells: readonly Cell[], i: number): string {
 	const cell = cells.find(c => c.kind === 'code' && factOf(c) === i);
-	return cell === undefined ? `inline code in line ${cellFacts[i]?.cell.from ?? i + 1}` : titleOf(cell, cells);
+	return cell === undefined ? `inline L${cellFacts[i]?.cell.from ?? i + 1}` : titleOf(cell, cells);
 }
 
 /** what the notebook in `state` calls the cells flowR sees, by their index */
@@ -1193,7 +1195,7 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 		const panel = el('div', 'nbpanel');
 		panel.hidden = !statusOpen;
 		if(failing.length > 0) {
-			panel.append(el('div', 'nbpanel-head nbpanel-repro', 'Wrong order for a run top to bottom'), ...failing.map(f => el('div', 'nbpanel-line', f)));
+			panel.append(el('div', 'nbpanel-head nbpanel-repro', 'Wrong order'), ...failing.map(f => el('div', 'nbpanel-line', f)));
 		}
 		if(order !== undefined) {
 			panel.append(el('div', 'nbpanel-line', `works as ${order.join(' \u2192 ')}`));
@@ -1201,20 +1203,30 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 			panel.append(el('div', 'nbpanel-line nbpanel-muted', `${shown.cells} cell${shown.cells === 1 ? '' : 's'}, ${orders >= 256 ? 'many orders run' : orders === 1 ? 'one order runs' : `${orders} orders run`} ${shown.cells === 1 ? 'it' : 'them all'}`));
 		}
 		if(links.length > 0) {
-			const rows = el('div', 'nbpanel-links');
-			for(const link of links.slice(0, 8)) {
-				const names = el('span', 'nbpanel-names');
-				names.append(...link.names.map(n => el('code', '', n)));
-				rows.append(chipOf(link.cell), el('span', 'nbpanel-muted', 'reads'), names, el('span', 'nbpanel-muted', 'from'), el('span', 'nbpanel-from'));
-				(rows.lastElementChild as HTMLElement).append(...link.from.map(c => chipOf(c)));
+			/* the first few cells right away, the rest under a fold */
+			const rowsOf = (shown: typeof links) => {
+				const rows = el('div', 'nbpanel-links');
+				for(const link of shown) {
+					const names = el('span', 'nbpanel-names');
+					names.append(...link.names.map(n => el('code', '', n)));
+					const from = el('span', 'nbpanel-from');
+					from.append(...link.from.map(c => chipOf(c)));
+					rows.append(chipOf(link.cell), el('span', 'nbpanel-muted', 'reads'), names, el('span', 'nbpanel-muted', 'from'), from);
+				}
+				return rows;
+			};
+			panel.append(el('div', 'nbpanel-head', 'Cell details'), rowsOf(links.slice(0, ShownLinks)));
+			if(links.length > ShownLinks) {
+				const more = el('details', 'nbpanel-more');
+				more.append(el('summary', 'nbpanel-muted', `${links.length - ShownLinks} more cells`), rowsOf(links.slice(ShownLinks)));
+				panel.append(more);
 			}
-			panel.append(el('div', 'nbpanel-head', 'What the cells read of each other'), rows, ...links.length > 8 ? [el('div', 'nbpanel-line nbpanel-muted', `and ${links.length - 8} more cells`)] : []);
 		}
 		if(hazards.length > 0) {
-			panel.append(el('div', 'nbpanel-head', 'Results depend on reruns'), ...hazards.map(h => el('div', 'nbpanel-line', h)));
+			panel.append(el('div', 'nbpanel-head', 'Reruns change results'), ...hazards.map(h => el('div', 'nbpanel-line', h)));
 		}
 		if(issues.length > 0) {
-			panel.append(el('div', 'nbpanel-head nbpanel-repro', 'Runs a run top to bottom would not reproduce'), ...issues.map(i => {
+			panel.append(el('div', 'nbpanel-head nbpanel-repro', 'Runs that are not reproducible'), ...issues.map(i => {
 				const line = el('div', 'nbpanel-line');
 				line.append(chipOf(i.cell), ` ${i.why}`);
 				return line;

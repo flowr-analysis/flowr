@@ -259,7 +259,8 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 	describe('what R provides itself', () => {
 		orders('a data set a later cell redefines is there before', ['head(mtcars)', 'mtcars <- mtcars[1:3, ]'], [[0, 1], [1, 0]]);
 		/* checked in R: `lung` is lazy data of survival, kept in its file `cancer` */
-		orders('the lazy data of an attached package is there before', ['library(survival)\nhead(lung)', 'lung$x <- 1'], [[0, 1], [1, 0]], fakeSigDb({ survival: [expFn('Surv')] }));
+		orders('the lazy data of an attached package is there once attached', ['library(survival)\nhead(lung)', 'lung$x <- 1'], [[0, 1]], fakeSigDb({ survival: [expFn('Surv')] }));
+		orders('a formula finds the columns of its data before lazy data', ['library(ggplot2)\nggplot(mtcars, aes(wt, mpg))', 'lm(mpg ~ wt, data = mtcars)'], [[0, 1], [1, 0]], fakeSigDb({ ggplot2: [expFn('ggplot'), expFn('aes')] }));
 		orders('the lazy data of a package needs it attached', ['library(survival)', 'head(lung)', 'lung$x <- 1'], [[0, 1, 2], [0, 2, 1]], fakeSigDb({ survival: [expFn('Surv')] }));
 		orders('a base function a loaded package also exports needs no package', ['x <- union(1, 2)', 'library(dplyr)'], [[0, 1], [1, 0]]);
 	});

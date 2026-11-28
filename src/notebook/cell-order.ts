@@ -409,6 +409,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			return call === undefined ? [] : [...RNode.collectAllIds(call)].filter(inner => inner !== id);
 		}));
 	const calls: NodeId[] = [];
+	const inFormula = (id: NodeId) => RNode.findEnclosing(id, ast.idMap, n => RBinaryOp.is(n) && n.operator === '~') !== undefined;
 	const resolveInfo = { ...Resolve.info(graph, ctx), idMap: ast.idMap, graph };
 	const runsOnce = (loop: NodeId) => {
 		const node = ast.idMap.get(loop);
@@ -572,8 +573,10 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		if(!call && !partial && !piped && !DfgVertex.isUse(vertex) || call && (assignment || Identifier.getNamespace(vertex.name) !== undefined)) {
 			continue;
 		}
-		/* what a partial definition reads: the definitions of its name before it, not the replacement call it reads as well */
-		const user = (partial || piped ? Dataflow.targetsOf(graph, id, EdgeType.Reads).filter(t => DfgVertex.isVariableDefinition(graph.getVertex(t))).map((target): Origin => ({ type: OriginType.ReadVariableOrigin, id: target })) : definedBy(graph, id)).map(attachedBy);
+		/* what a partial definition reads: the definitions of its name before it (or the lazy data it changes), not the replacement call it reads as well */
+		const user = (partial || piped ? Dataflow.targetsOf(graph, id, EdgeType.Reads).filter(t => DfgVertex.isVariableDefinition(graph.getVertex(t)) || DfgVertex.hasOrigin(graph.getVertex(t), BuiltInProcName.Library)).map((target): Origin => ({ type: OriginType.ReadVariableOrigin, id: target })) : definedBy(graph, id)).map(attachedBy)
+			/* a formula (`lm(mpg ~ wt, data = d)`) finds the columns of its data before the lazy data of a package */
+			.filter(o => !inFormula(id) || !DfgVertex.hasOrigin(graph.getVertex(o.id), BuiltInProcName.Library));
 		const kind = call ? SymbolKind.Function : values.has(id) ? SymbolKind.Value : SymbolKind.Any;
 		/* `get("x")` and `exists("x")` read the name they are given (flowR resolves it on a vertex of its own), unless the cell binds it itself */
 		if(call && DfgVertex.hasOrigin(vertex, BuiltInProcName.Get)) {
@@ -598,11 +601,14 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		const dominates = (o: { id: NodeId }) => local(o) && !bodies.has(o.id) && unconditional(graph, o.id, runsOnce, vertex.cds);
 		/* a call of what an expression gives (`opts_chunk$set(...)`) names nothing it reads, but runs what the function it gives reads */
 		if((!user.every(local) && !user.some(dominates) || user.length === 0) && !RFunctionCall.isUnnamed(node)) {
-			read({ ...variable(name, kind), id: at, call, ...existsGuarded(vertex.cds, name) || caught(id) ? { soft: true } : {}, ...partial ? { changes: true } : {} });
+			/* lazy data (`lung` once `library(survival)` ran) needs the package that ships it attached, as a cell binding the name would do */
+			const lazy = user.filter(o => DfgVertex.hasOrigin(graph.getVertex(o.id), BuiltInProcName.Library)).flatMap(o => raw[cellOf(o.id)]?.effects
+				.flatMap(e => e.at === o.id && 'binds' in e.effect && e.effect.binds.resource === CellResource.Package ? [e.effect.binds] : []) ?? []);
+			read({ ...variable(name, kind), id: at, call, ...existsGuarded(vertex.cds, name) || caught(id) ? { soft: true } : {}, ...partial ? { changes: true } : {}, ...lazy.length > 0 ? { or: lazy } : {} });
 			/* what flowR resolves the read to binds the name, even where no assignment does (`attach`, `assign`, ...) */
 			/* unless it reads a variable, as calling `g` after `g <- make()` reaches the function `make` returns as well */
 			const assigned = user.some(o => o.type === OriginType.ReadVariableOrigin);
-			for(const o of assigned ? [] : user.filter(o => !local(o) && !isAssigned(graph, o.id))) {
+			for(const o of assigned ? [] : user.filter(o => !local(o) && !isAssigned(graph, o.id) && !DfgVertex.hasOrigin(graph.getVertex(o.id), BuiltInProcName.Library))) {
 				effect(o.id, { binds: { resource: CellResource.Attached, name, kind } });
 			}
 		}
@@ -751,7 +757,6 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	const facts: CellFacts[] = cells.map((cell, i) => ({ cell, effects: raw[i].effects.sort((a, b) => before(a.at, b.at)).map(e => e.effect), needs: [], lacks: [] }));
 	/* the options of knitr some cell sets */
 	const settable: Session = new Map(Object.values(KnitOptions).filter(([option]) => facts.some(o => provides(o, option))).map(([option]) => [sessionKey(option), SymbolKind.Any]));
-	const inFormula = (id: NodeId) => RNode.findEnclosing(id, ast.idMap, n => RBinaryOp.is(n) && n.operator === '~') !== undefined;
 	const packageOf = (name: string, pkg?: string) => ctx.functionInfo(pkg === undefined ? name : Identifier.from([name, pkg]))?.package;
 	for(const [i, f] of facts.entries()) {
 		const needs = f.needs as CellNeed[];
@@ -1011,7 +1016,7 @@ const valueOf = (node: RNode<ParentInformation> | undefined) => RArgument.isWith
  * without an assignment (`x` once `attach(list(x = 1))` or `list2env(list(x = 1))` ran) has no origin, but reads the value or the argument naming it, and lazy data (`lung` once `library(survival)` ran) the load attaching it.
  */
 const definedBy = (graph: DataflowGraph, id: NodeId): Origin[] => Dataflow.origin(graph, id)?.filter(o => o.type !== OriginType.BuiltInFunctionOrigin && o.type !== OriginType.ConstantOrigin)
-	?? (DfgVertex.isUse(graph.getVertex(id)) ? Dataflow.targetsOf(graph, id, EdgeType.Reads).filter(t => !NodeId.isBuiltIn(t) && (DfgVertex.isValue(graph.getVertex(t)) || DfgVertex.isFunctionCall(graph.getVertex(t)) || RArgument.is(graph.idMap?.get(t)))).map(t => ({ type: OriginType.ConstantOrigin, id: t })) : []);
+	?? (DfgVertex.isUse(graph.getVertex(id)) ? Dataflow.targetsOf(graph, id, EdgeType.Reads).filter(t => !NodeId.isBuiltIn(t) && (DfgVertex.isValue(graph.getVertex(t)) || DfgVertex.hasOrigin(graph.getVertex(t), BuiltInProcName.Library) || RArgument.is(graph.idMap?.get(t)))).map(t => ({ type: OriginType.ConstantOrigin, id: t })) : []);
 
 /**
  * The reads the functions a call runs leave open, through the functions these call in turn: the reads of their bodies

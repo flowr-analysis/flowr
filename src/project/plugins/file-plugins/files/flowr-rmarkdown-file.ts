@@ -5,12 +5,15 @@ import { load as loadYaml } from 'js-yaml';
 import { log } from '../../../../util/log';
 import type { FlowrAnalyzerContext } from '../../../context/flowr-analyzer-context';
 import { findSource } from '../../../../dataflow/internal/process/functions/call/built-in/built-in-source';
+import { CellRunner } from './cell-runner';
 
 /**
  * This decorates a text file and parses its contents as an R Markdown file.
  * Finally, it provides access to the single cells, and all cells fused together as one R file.
  */
 export class FlowrRMarkdownFile extends FlowrFile {
+	/** knitr knits the chunks of R Markdown and Quarto */
+	readonly runner = CellRunner.Knitr;
 	private data?:       RmdInfo;
 	private mergedCode?: string;
 

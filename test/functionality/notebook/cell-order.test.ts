@@ -223,6 +223,17 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		for(const call of ['plot(x)', 'barplot(x, ylab = "weight")', 'hist(x)', 'boxplot(x)', 'plot(x ~ x)', 'pie(x)', 'qqnorm(x)', 'symbols(x, x, circles = x)']) {
 			orders(`${call} opens its own plot`, ['x <- c(1,2,3)', `${call}; abline(h = 1)`], [[0, 1]]);
 		}
+		/* checked with knitr 1.51: knitr reads the option as a chunk starts and ends, so the chunk that sets it keeps nothing yet */
+		for(const set of ['knitr::opts_knit$set(global.device = TRUE)', 'opts_knit$set(list(global.device = TRUE))']) {
+			orders(`${set} keeps the plot for the next chunks`, [set, 'plot(1:3)', 'abline(h = 1)'], [[0, 1, 2], [1, 0]]);
+		}
+		orders('the chunk setting global.device keeps no plot yet', ['knitr::opts_knit$set(global.device = TRUE); plot(1:3)', 'abline(h = 1)'], [[0]]);
+		test('global.device = FALSE gives each chunk its own device again', async() => {
+			const facts = await factsOf(parser, ['knitr::opts_knit$set(global.device = TRUE)', 'plot(1:3)', 'knitr::opts_knit$set(global.device = FALSE)', 'abline(h = 1)']);
+			assert.deepStrictEqual(checkOrder(facts, [0, 1, 3, 2]), []);
+			assert.deepStrictEqual(checkOrder(facts, [0, 1, 2, 3]).map(f => f.cell), [3]);
+		});
+		orders('a session ignores the options of knitr', ['knitr::opts_knit$set(global.device = TRUE)', 'plot(1:3)', 'abline(h = 1)'], [[0, 1, 2], [1, 0, 2], [1, 2, 0]], undefined, 'script');
 	});
 	describe('libraries', () => {
 		orders('unresolved call goes to its library', ['library(dplyr)', 'mutate()'], [[0, 1]]);
@@ -302,6 +313,13 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			test(`a graphics parameter another cell sets (${format})`, async() => {
 				const facts = await factsOf(parser, ['par(mfrow = c(1, 2))', 'par("mfrow")'], undefined, format);
 				assert.deepStrictEqual(facts[1].needs.find(n => n.resource === CellResource.State)?.providers, providers);
+			});
+		}
+		/* checked with knitr 1.51, as is that one device for all chunks keeps the graphics parameters as well */
+		for(const option of ['global.par', 'global.device']) {
+			test(`${option} keeps the graphics parameters`, async() => {
+				const facts = await factsOf(parser, [`knitr::opts_knit$set(${option} = TRUE)`, 'par(mfrow = c(1, 2))', 'par("mfrow")']);
+				assert.deepStrictEqual(facts[2].needs.find(n => n.resource === CellResource.State)?.providers, [1]);
 			});
 		}
 	});

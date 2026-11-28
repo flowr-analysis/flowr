@@ -1,12 +1,14 @@
 import type { ICodeCell, INotebookContent, IOutput } from '@jupyterlab/nbformat';
 import { type FlowrFileProvider, FileRole, FlowrFile } from '../../../context/flowr-file';
 import type { RecordedRun, RecordsRuns } from './recorded-runs';
+import { CellRunner } from './cell-runner';
 
 /**
  * This decorates a text file and parses its contents as a Jupyter file.
  * Finnaly, it provides access to the single cells, and all cells fused together as one R file.
  */
 export class FlowrJupyterFile extends FlowrFile implements RecordsRuns {
+	readonly runner = CellRunner.Jupyter;
 	/**
 	 * Prefer the static {@link FlowrJupyterFile.from} method
 	 * @param wrapped - the file to load as Jupyter

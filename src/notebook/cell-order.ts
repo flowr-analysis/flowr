@@ -10,7 +10,7 @@ import { type BrandedIdentifier, Identifier, PkgName } from '../dataflow/environ
 import { AmbientAccess, AmbientAccessKind } from '../dataflow/graph/ambient-access';
 import { type AmbientAccessSummary, AmbientPart, AmbientVerb } from '../dataflow/environments/ambient-effect';
 import { holds } from '../dataflow/internal/process/functions/call/built-in/built-in-ambient-state';
-import { AmbientStateName, KeyedState } from '../dataflow/environments/ambient-state-name';
+import { AmbientStateName } from '../dataflow/environments/ambient-state-name';
 import { statedSignatureOf, statedSignatures } from '../dataflow/environments/default-builtin-config';
 import type { DependencyInfo } from '../queries/catalog/dependencies-query/dependencies-query-format';
 import { attachesPackage } from '../queries/catalog/dependencies-query/function-info/library-functions';
@@ -22,6 +22,7 @@ import { RFunctionCall, EmptyArgument  } from '../r-bridge/lang-4.x/ast/model/no
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RIfThenElse } from '../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
 import { RForLoop } from '../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
+import { CellRunner, freshStateOf, RunnerFreshState } from '../project/plugins/file-plugins/files/cell-runner';
 import { Resolve } from '../dataflow/environments/resolve-helper';
 import { runsBodyOnce } from '../dataflow/internal/process/functions/call/built-in/built-in-for-loop';
 import { RBinaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
@@ -65,14 +66,6 @@ export interface NotebookCell {
 	readonly maybe?:  true
 }
 
-/** What runs the cells of a notebook, which decides the state each cell starts afresh with, see {@link startsAfresh}. */
-export enum CellRunner {
-	/** one R session running cell after cell: a console, the `# %%` cells of a script, or `Sweave` */
-	Session = 'session',
-	/** knitr, which knits R Markdown, Quarto, and knitr Sweave documents */
-	Knitr = 'knitr',
-	Jupyter = 'jupyter'
-}
 
 /** Whether a name is bound to a function, to something else, or either. */
 export enum SymbolKind {
@@ -169,25 +162,18 @@ const DeviceState = resource(CellResource.State, AmbientStateName.deviceOpener.s
 /** what `opts_chunk$set` of a knitted cell sets for the cells after it: to run no chunk, or to keep knitting after an error */
 const ChunkOptions = { eval: [resource(CellResource.State, 'opts_chunk:eval=FALSE'), NonExecutableEvalValues], error: [resource(CellResource.State, 'opts_chunk:error=TRUE'), ErrorTolerantValues] } as const;
 type ChunkOption = keyof typeof ChunkOptions;
+/** the package options of knitr (`opts_knit`) that keep state of a chunk for the next, see {@link RunnerFreshState} */
+const KnitOptions: Readonly<Record<string, KnitrOption>> = Object.fromEntries(Object.values(RunnerFreshState).flat().flatMap(f => f.keptBy ?? [])
+	.map(o => [o, [resource(CellResource.State, `opts_knit:${o}=TRUE`), ErrorTolerantValues]]));
+type KnitrOption = readonly [CellSymbol, ReadonlySet<string>];
+const KnitrOptions = new Map<string, Readonly<Record<string, KnitrOption>>>([['opts_chunk', ChunkOptions], ['opts_knit', KnitOptions]]);
 const SearchPathEntry = /^search-path:(.+)$/;
 const StatedSignatures = statedSignatures();
-/** a Sweave document knitr weaves rather than `Sweave`, as its vignette engine, the magic comment of RStudio, or its own code says */
-const KnitrSweave = /\\VignetteEngine\{knitr::|!Rnw\s+weave\s*=\s*knitr|\bknitr::|\bopts_(chunk|knit)\$/;
 
-/**
- * Whether each cell the runner runs starts with the state `name` afresh, whatever the cells before it did. knitr gives
- * each chunk a new plot on a new device with default graphics parameters (unless `opts_knit$set(global.par = TRUE)`),
- * and runs it in the directory of the document (checked with knitr 1.51, R Markdown, and Quarto). Jupyter gives each cell a new plot.
- */
-function startsAfresh(runner: CellRunner | undefined, name: string): boolean {
-	switch(runner) {
-		case CellRunner.Knitr:
-			return name === PlotState.name || name === AmbientStateName.workingDirectory.slice(1) || name.startsWith(`${KeyedState.Par}:`);
-		case CellRunner.Jupyter:
-			return name === PlotState.name;
-		default:
-			return false;
-	}
+/** Whether the cell starts with the state `name` afresh, as its runner gives each cell (see {@link RunnerFreshState}), unless the options set in `session` keep it. */
+function startsAfresh(runner: CellRunner | undefined, name: string, session: Session = new Map()): boolean {
+	const fresh = freshStateOf(runner, name);
+	return fresh !== undefined && !(fresh.keptBy ?? []).some(o => session.has(sessionKey(KnitOptions[o][0])));
 }
 
 /**
@@ -201,11 +187,11 @@ function trackedState(name: string): string | undefined {
 
 const lineCount = (code: string) => code.replace(/\n$/, '').split('\n').length;
 /** a cell whose code starts in the line after the fence `head` and is closed by a fence after it */
-const fenced = (head: number, code: string, runner = CellRunner.Knitr, sets?: readonly string[]): NotebookCell => ({ head, from: head + 1, to: head + lineCount(code), tail: head + lineCount(code) + 1, runner, ...sets?.length ? { sets } : {} });
+const fenced = (head: number, code: string, runner: CellRunner, sets?: readonly string[]): NotebookCell => ({ head, from: head + 1, to: head + lineCount(code), tail: head + lineCount(code) + 1, runner, ...sets?.length ? { sets } : {} });
 /** a knitted chunk, with what its options read */
-function chunk(block: CodeBlock): NotebookCell {
+function chunk(block: CodeBlock, runner: CellRunner): NotebookCell {
 	const reads = optionReads(block.header);
-	const cell = fenced(block.startpos.line - 1, block.code, CellRunner.Knitr, Object.keys(ChunkOptions).filter(o => block.options.has(o)));
+	const cell = fenced(block.startpos.line - 1, block.code, runner, Object.keys(ChunkOptions).filter(o => block.options.has(o)));
 	return reads.size === 0 ? cell : { ...cell, reads: uniqueArray([...reads.values()].flat()), ...reads.has('eval') ? { maybe: true } : {} };
 }
 
@@ -218,11 +204,10 @@ export function notebookCells(file: FlowrFileProvider | undefined): NotebookCell
 		const defaults = globalChunkOptions(file.rmd.options);
 		/* inline code runs where it stands in the text, as a cell of its own line */
 		const inline = uniqueArray(file.rmd.inline.map(i => i.line)).map(line => ({ from: line, to: line }));
-		return [...file.rmd.blocks.filter(b => b.code !== '' && isExecutableCell(b, defaults)).map(chunk), ...inline].sort((a, b) => a.from - b.from);
+		return [...file.rmd.blocks.filter(b => b.code !== '' && isExecutableCell(b, defaults)).map(b => chunk(b, file.runner)), ...inline].sort((a, b) => a.from - b.from);
 	}
 	if(file instanceof FlowrSweaveFile) {
-		const runner = KnitrSweave.test(file.rawText()) ? CellRunner.Knitr : CellRunner.Session;
-		return file.rnw.blocks.flatMap(b => b.type === 'content' && b.options.eval !== false && b.content !== '' ? [fenced(b.startLine, b.content, runner)] : []);
+		return file.rnw.blocks.flatMap(b => b.type === 'content' && b.options.eval !== false && b.content !== '' ? [fenced(b.startLine, b.content, file.runner)] : []);
 	}
 	if(file instanceof FlowrRSessionFile) {
 		/* an empty prompt, as a transcript ends with, runs nothing */
@@ -234,7 +219,7 @@ export function notebookCells(file: FlowrFileProvider | undefined): NotebookCell
 		return jupyterCells(file.rawText()).flatMap(([code, source]) => {
 			const from = line;
 			line += source.split('\n').length;
-			return code && source.trim() !== '' ? [{ from, to: line - 1, runner: CellRunner.Jupyter }] : [];
+			return code && source.trim() !== '' ? [{ from, to: line - 1, runner: file.runner }] : [];
 		});
 	}
 	return scriptCells(file?.content().toString() ?? '');
@@ -426,7 +411,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	const calls: NodeId[] = [];
 	const resolveInfo = { ...Resolve.info(graph, ctx), idMap: ast.idMap, graph };
 	const runsOnce = (loop: NodeId) => {
+		const node = ast.idMap.get(loop);
 		return RForLoop.is(node) && runsBodyOnce(node, resolveInfo);
+	};
 	/* the code each cell runs itself, not the bodies of the functions it defines */
 	const scopes = cells.map(() => new Set<NodeId>());
 	for(const [id] of graph.vertices(true)) {
@@ -515,15 +502,20 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			}
 		}
 	}
-	/* `knitr::opts_chunk$set(eval = FALSE)` keeps the chunks after it from running, `error = TRUE` lets knitting go on after an error */
+	/* `knitr::opts_chunk$set(eval = FALSE)` keeps the chunks after it from running, `error = TRUE` lets knitting go on after an error, `opts_knit$set(global.device = TRUE)` keeps the plot */
 	for(const [id] of graph.verticesOfType(VertexType.FunctionCall).filter(([id]) => !bodies.has(id) && cells[cellOf(id)]?.runner === CellRunner.Knitr)) {
 		const node = ast.idMap.get(id);
 		const fn = RFunctionCall.isUnnamed(node) ? node.calledFunction : undefined;
-		if(!RFunctionCall.isUnnamed(node) || !RAccess.isNamed(fn) || !RSymbol.is(fn.accessed) || Identifier.getName(fn.accessed.content) !== Identifier.make('opts_chunk') || fn.access[0].value?.lexeme !== 'set') {
+		const options = RAccess.isNamed(fn) && RSymbol.is(fn.accessed) && fn.access[0].value?.lexeme === 'set' ? KnitrOptions.get(String(Identifier.getName(fn.accessed.content))) : undefined;
+		if(!RFunctionCall.isUnnamed(node) || options === undefined) {
 			continue;
 		}
-		for(const arg of node.arguments) {
-			const option = arg === EmptyArgument ? undefined : ChunkOptions[arg.name?.content as ChunkOption];
+		/* the options are given one by one or as a list (`opts_knit$set(list(global.par = TRUE))`) */
+		for(const arg of node.arguments.flatMap(a => {
+			const value = valueOf(a === EmptyArgument ? undefined : a);
+			return a !== EmptyArgument && a.name === undefined && RFunctionCall.isNamed(value, Identifier.make('list')) ? value.arguments : [a];
+		})) {
+			const option = arg === EmptyArgument ? undefined : Object.hasOwn(options, String(arg.name?.content)) ? options[String(arg.name?.content)] : undefined;
 			const value = valueOf(arg === EmptyArgument ? undefined : arg);
 			/* a value other than a logical constant (`eval = answers`) flowR does not know */
 			if(option !== undefined && (RLogical.is(value) || RSymbol.is(value) && (value.lexeme === 'T' || value.lexeme === 'F'))) {
@@ -757,6 +749,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		});
 	}
 	const facts: CellFacts[] = cells.map((cell, i) => ({ cell, effects: raw[i].effects.sort((a, b) => before(a.at, b.at)).map(e => e.effect), needs: [], lacks: [] }));
+	/* the options of knitr some cell sets */
+	const settable: Session = new Map(Object.values(KnitOptions).filter(([option]) => facts.some(o => provides(o, option))).map(([option]) => [sessionKey(option), SymbolKind.Any]));
 	const inFormula = (id: NodeId) => RNode.findEnclosing(id, ast.idMap, n => RBinaryOp.is(n) && n.operator === '~') !== undefined;
 	const packageOf = (name: string, pkg?: string) => ctx.functionInfo(pkg === undefined ? name : Identifier.from([name, pkg]))?.package;
 	for(const [i, f] of facts.entries()) {
@@ -788,8 +782,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 				}
 				continue;
 			}
-			/* state the cell starts afresh with comes from no other cell, a draw without a plot of its own fails */
-			if(use.resource === CellResource.State && startsAfresh(f.cell.runner, use.name)) {
+			/* state the cell starts afresh with comes from no other cell, a draw without a plot of its own fails, unless a cell has knitr keep it */
+			if(use.resource === CellResource.State && startsAfresh(f.cell.runner, use.name, settable)) {
 				if(use.name === PlotState.name) {
 					needs.push({ ...where, anyOf: [symbol], providers: [] });
 				}
@@ -1083,6 +1077,7 @@ function run(session: Session, facts: CellFacts, at = -1, by = new Map<string, n
 	if(chunkOption(session, facts.cell, 'eval')) {
 		return;
 	}
+	const started: Session = new Map(Object.values(KnitOptions).map(([option]) => sessionKey(option)).filter(k => session.has(k)).map(k => [k, SymbolKind.Any]));
 	/* knitr with `error = TRUE` runs each expression after one that failed */
 	const stop = chunkOption(session, facts.cell, 'error') ? Infinity : Math.min(...needs.filter(n => !n.soft && !satisfied(session, n)).map(n => SourceRange.getStartLine(n.range) ?? Infinity));
 	for(const e of facts.effects) {
@@ -1107,7 +1102,9 @@ function run(session: Session, facts: CellFacts, at = -1, by = new Map<string, n
 			}
 		}
 	}
-	for(const key of session.keys().filter(k => k.startsWith(`${CellResource.State} `) && startsAfresh(facts.cell.runner, k.slice(CellResource.State.length + 1))).toArray()) {
+	/* knitr reads its options as a chunk starts and ends, so the chunk setting one keeps nothing yet */
+	const afresh = (name: string) => startsAfresh(facts.cell.runner, name, started) || startsAfresh(facts.cell.runner, name, session);
+	for(const key of session.keys().filter(k => k.startsWith(`${CellResource.State} `) && afresh(k.slice(CellResource.State.length + 1))).toArray()) {
 		session.delete(key);
 	}
 }

@@ -255,6 +255,11 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		/* cell 1 is stale, but cell 3 used the b of cell 2 */
 		assert.deepStrictEqual(runStates(facts, [0, 1, 2, 3, 0]).map(s => `${s.cell}:${s.state}`), ['0:up to date', '1:stale', '2:up to date', '3:up to date']);
 	});
+	test('a cell building on its own result after a failed run bound nothing anew is repeated', async() => {
+		const facts = await scriptFacts(parser, ['x <- 0', 'x <- x + 1', 'x <- y', 'y <- 1']);
+		/* cell 2 failed before it bound x, so the second run of cell 1 built on the first */
+		assert.deepStrictEqual(runStates(facts, [0, 1, 2, 1]).map(s => `${s.cell}:${s.state}`), ['0:up to date', '1:repeated', '2:missing']);
+	});
 	test('a cell building on its own result, and a name several cells bind anew', async() => {
 		const facts = await factsOf(parser, ['x <- 0', 'x <- x + 1', 'print(x)', 'y <- 1', 'y <- 2', 'print(y)']);
 		const hazards = orderHazards(facts).map(h => `${h.kind} ${h.cell} ${h.need.name} ${h.providers.join(',')}`);

@@ -834,8 +834,8 @@ const bindingOf = (session: Session, need: CellNeed) => need.anyOf.flatMap(want 
 ]).filter(key => session.has(key) && matches(want.kind, session.get(key) ?? SymbolKind.Any)))[0];
 const satisfied = (session: Session, need: CellNeed) => bindingOf(session, need) !== undefined;
 
-/** Runs the cell `cell` in the session, noting in `by` which cell bound what. A cell lacking what it needs stops at the line of the first read it lacks, binding nothing from there on. */
-function run(session: Session, facts: CellFacts, cell: CellIndex = -1, by = new Map<string, CellIndex>()): void {
+/** Runs the cell in the session as run `at`, noting in `by` which run bound what. A cell lacking what it needs stops at the line of the first read it lacks, binding nothing from there on. */
+function run(session: Session, facts: CellFacts, at = -1, by = new Map<string, number>()): void {
 	const stop = Math.min(...facts.needs.filter(n => !n.soft && !satisfied(session, n)).map(n => SourceRange.getStartLine(n.range) ?? Infinity));
 	for(const e of facts.effects) {
 		if('binds' in e) {
@@ -843,10 +843,10 @@ function run(session: Session, facts: CellFacts, cell: CellIndex = -1, by = new 
 				continue;
 			}
 			session.set(sessionKey(e.binds), e.binds.kind);
-			by.set(sessionKey(e.binds), cell);
+			by.set(sessionKey(e.binds), at);
 		} else if('bindsAny' in e) {
 			session.set(sessionKey({ resource: e.bindsAny, name: AnyName }), SymbolKind.Any);
-			by.set(sessionKey({ resource: e.bindsAny, name: AnyName }), cell);
+			by.set(sessionKey({ resource: e.bindsAny, name: AnyName }), at);
 		} else if('removes' in e) {
 			session.delete(sessionKey(e.removes));
 		} else {
@@ -1058,21 +1058,22 @@ export interface CellRunState {
  */
 export function runStates(facts: readonly CellFacts[], runs: readonly CellIndex[], edited: ReadonlySet<CellIndex> = new Set()): CellRunState[] {
 	const last = new Map(runs.map((c, k) => [c, k]));
-	/* for each run, what the cell lacked, and the cell whose binding each of its needs used */
+	/* for each run, what the cell lacked, and the run whose binding each of its needs used */
 	const session: Session = new Map();
-	const by = new Map<string, CellIndex>();
-	const replayed = runs.map(c => {
+	const by = new Map<string, number>();
+	const replayed = runs.map((c, at) => {
 		const missing = facts[c].needs.filter(n => !n.soft && !satisfied(session, n));
-		const used = new Map(facts[c].needs.map(n => [n, by.get(bindingOf(session, n) ?? '')]));
-		run(session, facts[c], c, by);
+		const used = new Map(facts[c].needs.map(n => [n, by.get(bindingOf(session, n) ?? '') ?? -1]));
+		run(session, facts[c], at, by);
 		return { missing, used };
 	});
+	const usedCell = (k: number, need: CellNeed): CellIndex | undefined => runs[replayed[k].used.get(need) ?? -1];
 	const stale = new Map<CellIndex, CellIndex>();
 	for(let grew = true; grew;) {
 		grew = false;
 		for(const [i, k] of last) {
 			/* a provider ran again since, or the one it used changed or is stale itself */
-			const cause = stale.has(i) ? undefined : facts[i]?.needs.flatMap(n => [...n.providers.filter(p => (last.get(p) ?? -1) > k), replayed[k].used.get(n)])
+			const cause = stale.has(i) ? undefined : facts[i]?.needs.flatMap(n => [...n.providers.filter(p => (last.get(p) ?? -1) > k), usedCell(k, n)])
 				.find(p => p !== undefined && (edited.has(p) || stale.has(p) || (last.get(p) ?? -1) > k));
 			if(cause !== undefined) {
 				stale.set(i, cause);
@@ -1082,9 +1083,9 @@ export function runStates(facts: readonly CellFacts[], runs: readonly CellIndex[
 	}
 	return [...last].sort(([a], [b]) => a - b).map(([i, k]): CellRunState => {
 		const missing = replayed[k].missing;
-		const below = facts[i].needs.find(n => !n.soft && (replayed[k].used.get(n) ?? -1) > i);
-		/* a cell building on its own result that ran more than once since what it builds on was bound anew */
-		const again = facts[i].needs.filter(n => buildsOnItself(facts[i], n)).find(n => runs.slice((runs.slice(0, k).findLastIndex(c => n.providers.includes(c) && !reads(facts[c], n)) + 1), k + 1).filter(c => c === i).length > 1);
+		const below = facts[i].needs.find(n => !n.soft && (usedCell(k, n) ?? -1) > i);
+		/* a cell building on its own result that ran more than once since the run that bound what it builds on, its own first run counting */
+		const again = facts[i].needs.filter(n => buildsOnItself(facts[i], n)).find(n => runs.slice(Math.max(0, replayed[k].used.get(n) ?? 0), k + 1).filter(c => c === i).length > 1);
 		/* the facts are those of the code as it is now, so they say nothing about the run of a cell edited since */
 		return edited.has(i) ? { cell: i, state: RunState.Edited }
 			: missing.length > 0 ? { cell: i, state: RunState.Missing, missing }

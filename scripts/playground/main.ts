@@ -46,6 +46,7 @@ import { baseRPackages, isBaseRPackage } from '../../src/util/r-base-packages';
 import { RBasePackageStore } from '../../src/data/r-base-packages.generated';
 import { DataflowMermaid } from '../../src/util/mermaid/dfg';
 import { cfgToMermaid } from '../../src/util/mermaid/cfg';
+import { type CfgSimplificationPassName, DefaultCfgSimplificationOrder } from '../../src/control-flow/cfg-simplification';
 import { normalizedAstToMermaid } from '../../src/util/mermaid/ast';
 import treeSitterWasm from '../../node_modules/web-tree-sitter/tree-sitter.wasm';
 import rWasm from '../../node_modules/@davisvaughan/tree-sitter-r/tree-sitter-r.wasm';
@@ -62,7 +63,7 @@ import { splitForCycle } from '../../src/notebook/cell-split';
 import { CellOrderMermaid } from '../../src/notebook/cell-order-mermaid';
 import { fileBanner, reconstructToCode } from '../../src/reconstruct/reconstruct';
 import { keptAfterRemoval } from '../../src/slicing/static/removal-slice';
-import { arraySum, uniqueArray } from '../../src/util/collections/arrays';
+import { arraySum, uniqueArray, uniqueArrayMerge } from '../../src/util/collections/arrays';
 import { cranPageUrl } from '../../src/util/r-package-urls';
 import type { DataflowGraph } from '../../src/dataflow/graph/graph';
 import { RString } from '../../src/r-bridge/lang-4.x/ast/model/nodes/r-string';
@@ -1125,7 +1126,7 @@ const GraphsTab = 'graphs', SignaturesTab = 'signatures', OutputTab = 'output';
 const tabs = new PanelTabs(panel, [
 	{ id: PlaygroundBox.Deps, label: 'Overview' }, { id: OutputTab, label: 'Output' }, { id: PlaygroundBox.Lints, label: 'Lints' }, { id: PlaygroundBox.Contracts, label: 'Contracts' },
 	{ id: PlaygroundBox.Slice, label: 'Slice' }, { id: GraphsTab, label: 'Graphs' }, { id: SignaturesTab, label: 'Signatures' }, { id: PlaygroundBox.Project, label: 'Project' }
-], shared.tab ?? marks.find(m => (Object.values(PlaygroundBox) as string[]).includes(m)) ?? PlaygroundBox.Deps, () => (remember(), void run()), new Set([OutputTab]));
+], shared.tab ?? marks.find(m => (Object.values(PlaygroundBox) as string[]).includes(m)) ?? PlaygroundBox.Deps, () => (remember(), void run()), new Set([OutputTab, SignaturesTab]));
 /* what a run prints and plots has a tab of its own, which a run opens */
 /* what a run prints and plots gets a tab of its own once something runs, and the run opens it */
 const runCard = document.getElementById('runr');
@@ -1484,7 +1485,9 @@ const fileKind = new Compartment();
 const kindOf = (name: string) => [languageOf(name), notebookCells(name, runCell, openMenu)];
 const fileState = (name: string, text: string) => EditorState.create({ doc: text, extensions: [editorExtensions, fileKind.of(kindOf(name))] });
 /** one editor state per file, the editor holds the live one at {@link active} */
-const files = [...shared.others.slice(0, shared.position), [shared.name, shared.code ?? Sample], ...shared.others.slice(shared.position)].map(([name, text]) => ({ name, state: fileState(name, text) }));
+/* what the reset brings back: the project the page opened with or the example opened last, with the file shown first */
+let example: { project: readonly [string, string][], open: string } = { project: [...shared.others.slice(0, shared.position), [shared.name, shared.code ?? Sample] as [string, string], ...shared.others.slice(shared.position)], open: shared.name };
+const files = example.project.map(([name, text]) => ({ name, state: fileState(name, text) }));
 let active = shared.position;
 for(const { file, from, to } of shared.pins) {
 	const state = files[file]?.state;
@@ -2750,17 +2753,24 @@ const cellLabel = () => {
 	const name = cellNamer(editor.state, files[active].name);
 	return (i: number) => `cell ${name(i)}`;
 };
-/** The graphs flowR builds on the way to its answers as mermaid code, `mark` the vertices to highlight. */
-const Views: Record<string, (mark?: ReadonlySet<NodeId>) => Promise<string>> = {
+/** the simplifications of the control flow graph by the names a graph's options give them, as in `cfg:bb,dead` */
+const CfgPasses: Readonly<Record<string, readonly CfgSimplificationPassName[]>> = {
+	bb:     ['to-basic-blocks'],
+	dead:   ['analyze-dead-code', 'remove-dead-code'],
+	unique: ['unique-cf-sets']
+};
+/** The graphs flowR builds on the way to its answers as mermaid code, `mark` the vertices to highlight, `options` how to draw them. */
+const Views: Record<string, (mark?: ReadonlySet<NodeId>, options?: readonly string[]) => Promise<string>> = {
 	dataflow: async mark => {
 		const built = await analyzer();
 		const [{ graph }, facts] = await Promise.all([built.dataflow(), analyzeNotebook(built)]);
 		/* the vertices of a notebook boxed by the cell they stand in */
 		return DataflowMermaid.convert({ graph, includeEnvironments: false, simplified: true, mark, groups: CellGraph.groups(graph, facts, cellLabel()) }).string;
 	},
-	cfg: async mark => {
+	cfg: async(mark, options = []) => {
 		const built = await analyzer();
-		return cfgToMermaid(await built.controlflow(), await built.normalize(), { simplify: true, mark });
+		const passes = uniqueArrayMerge(DefaultCfgSimplificationOrder, options.flatMap(o => CfgPasses[o] ?? []));
+		return cfgToMermaid(await built.controlflow(passes), await built.normalize(), { simplify: true, mark });
 	},
 	call: async mark => {
 		const built = await analyzer();
@@ -2788,7 +2798,7 @@ const Views: Record<string, (mark?: ReadonlySet<NodeId>) => Promise<string>> = {
 /** the graphs the graphs tab can show, by what the menu calls them */
 const GraphKinds: readonly (readonly [keyof typeof Views, string, string])[] = [
 	['dataflow', 'dataflow', 'how values flow: definitions, their uses, and calls'],
-	['cfg', 'control flow', 'the order the code runs in, with branches and loops'],
+	['cfg', 'control flow', 'the order the code runs in, with branches and loops (cfg:bb,dead,unique simplifies)'],
 	['call', 'calls', 'which function calls which'],
 	['ast', 'AST', 'the normalized syntax tree flowR works on'],
 	['cells', 'cells', 'what the cells of a notebook read of each other'],
@@ -2799,13 +2809,17 @@ const GraphKinds: readonly (readonly [keyof typeof Views, string, string])[] = [
 const FitIcon = '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M1.5 5V1.5H5M9 1.5h3.5V5M12.5 9v3.5H9M5 12.5H1.5V9"/></svg>';
 /** the graphs the tab shows, side by side, kept for the session */
 const GraphsKey = 'flowr-playground-graphs';
-const shownGraphs = new Set<keyof typeof Views>((() => {
+const stored = <T>(key: string, fallback: T): T => {
 	try {
-		return JSON.parse(sessionStorage.getItem(GraphsKey) ?? '["dataflow"]') as (keyof typeof Views)[];
+		return JSON.parse(sessionStorage.getItem(key) ?? 'null') as T ?? fallback;
 	} catch{
-		return ['dataflow'];
+		return fallback;
 	}
-})());
+};
+const shownGraphs = new Set<keyof typeof Views>(stored(GraphsKey, ['dataflow']));
+/** the options of each graph, the control flow graph in basic blocks unless told otherwise */
+const graphOptions = new Map<keyof typeof Views, readonly string[]>(stored(`${GraphsKey}-options`, [['cfg', ['bb']]]));
+const optionsOf = (kind: keyof typeof Views) => graphOptions.get(kind) ?? [];
 /* mermaid is large and only the graphs tab needs it, so it comes from the network the first time that opens */
 const MermaidUrl = 'https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs';
 type MermaidLib = { readonly default: { initialize(config: object): void, render(id: string, code: string): Promise<{ readonly svg: string }> } };
@@ -2850,28 +2864,25 @@ graphSuggest.hidden = true;
 function setGraphs(change: () => void): void {
 	change();
 	sessionStorage.setItem(GraphsKey, JSON.stringify([...shownGraphs]));
+	sessionStorage.setItem(`${GraphsKey}-options`, JSON.stringify([...graphOptions]));
 	showGraphPills();
 	/* into the body the last analysis gave the tab, where the pills are */
 	void showGraphs(graphPick.parentElement ?? tabs.pane(GraphsTab));
 }
 /** the cells of the open notebook and the files of the project, as flowR sees them */
 const unitsOf = (built: FlowrAnalyzer) => Promise.all([analyzeNotebook(built), analyzeProject(built, true)]);
-/** whether any of the files reads of another */
-const readsOthers = (files: readonly CellFacts[]) => files.some(f => f.needs.some(n => !n.soft));
-/** the graphs the open file has nothing to show in: no cells for a script, no files that read of each other in a single one */
+/** the graphs the open file has nothing to show in: the cells of a script */
 let missingGraphs = new Map<keyof typeof Views, string>();
 async function updateMissingGraphs(): Promise<void> {
-	const [cells, project] = await unitsOf(await analyzer());
-	const noCells = cells.length === 0 ? 'the open file has no cells' : undefined;
-	const noFiles = !readsOthers(project) ? 'no file reads of another' : undefined;
-	missingGraphs = new Map([['cells', noCells], ['order', noCells], ['files', noFiles], ['file-orders', noFiles]].filter((e): e is [keyof typeof Views, string] => e[1] !== undefined));
+	const cells = await analyzeNotebook(await analyzer());
+	missingGraphs = new Map(cells.length === 0 ? [['cells', 'notebooks only'], ['order', 'notebooks only']] : []);
 }
-const graphMatches = () => GraphKinds.filter(([kind, label, what]) => !shownGraphs.has(kind) && !missingGraphs.has(kind) && `${label} ${what}`.toLowerCase().includes(graphInput.value.trim().toLowerCase()));
+const graphMatches = () => GraphKinds.filter(([kind, label, what]) => !shownGraphs.has(kind) && !missingGraphs.has(kind) && `${kind} ${label} ${what}`.toLowerCase().includes(graphInput.value.split(':')[0].trim().toLowerCase()));
 function showGraphSuggestions(): void {
 	/* what the open file cannot show stays in the list, grayed out with why */
 	const unavailable = GraphKinds.filter(([kind]) => !shownGraphs.has(kind) && missingGraphs.has(kind)).map(([kind, label]) => {
-		const item = wrap('li', 'gsugg off', el('b', undefined, label), el('span', undefined, missingGraphs.get(kind) ?? ''));
-		return item;
+		const what = GraphKinds.find(([k]) => k === kind)?.[2] ?? '';
+		return wrap('li', 'gsugg off', el('b', undefined, label), wrap('span', undefined, what, el('small', 'gtag', missingGraphs.get(kind) ?? '')));
 	});
 	graphSuggest.replaceChildren(...graphMatches().map(([kind, label, what]) => {
 		const item = el('li', 'gsugg');
@@ -2885,7 +2896,7 @@ function showGraphSuggestions(): void {
 }
 function showGraphPills(): void {
 	const pills = GraphKinds.filter(([kind]) => shownGraphs.has(kind)).map(([kind, label, what]) => {
-		const pill = el('span', 'gpill', label);
+		const pill = el('span', 'gpill', optionsOf(kind).length === 0 ? label : `${label}: ${optionsOf(kind).join(',')}`);
 		pill.title = what;
 		pill.append(button('gpillx', '\u00d7', `hide the ${label} graph`, () => setGraphs(() => shownGraphs.delete(kind))));
 		return pill;
@@ -2897,9 +2908,17 @@ graphInput.addEventListener('input', showGraphSuggestions);
 graphInput.addEventListener('blur', () => graphSuggest.hidden = true);
 graphInput.addEventListener('keydown', event => {
 	const first = graphMatches()[0]?.[0];
-	if(event.key === 'Enter' && first !== undefined) {
+	/* `name:a,b` shows a graph with options, e.g. `cfg:bb,dead`, `cfg:` without any */
+	const [name, options] = graphInput.value.split(':', 2) as [string, string | undefined];
+	const named = options === undefined ? first : GraphKinds.find(([kind, label]) => [kind, label].includes(name.trim().toLowerCase()))?.[0];
+	if(event.key === 'Enter' && named !== undefined) {
 		graphInput.value = '';
-		setGraphs(() => shownGraphs.add(first));
+		setGraphs(() => {
+			shownGraphs.add(named);
+			if(options !== undefined) {
+				graphOptions.set(named, options.split(',').map(o => o.trim()).filter(o => o.length > 0));
+			}
+		});
 		showGraphSuggestions();
 	} else if(event.key === 'Backspace' && graphInput.value === '') {
 		const last = GraphKinds.filter(([kind]) => shownGraphs.has(kind)).at(-1)?.[0];
@@ -2951,7 +2970,7 @@ async function showGraphs(into: HTMLElement): Promise<void> {
 			continue;
 		}
 		try {
-			const code = await Views[kind]();
+			const code = await Views[kind](undefined, optionsOf(kind));
 			if(code !== shown.code) {
 				shown.code = code;
 				const { svg } = await (await loadMermaid()).default.render(`g-${kind}`, code);
@@ -3036,7 +3055,7 @@ function showCursor(): void {
 	} else if(tabs.selected === GraphsTab) {
 		void markCursor();
 	} else if(tabs.selected === SignaturesTab) {
-		showSignatures(tabs.pane(SignaturesTab));
+		showSignatures();
 	}
 }
 
@@ -3074,18 +3093,29 @@ sigdbFrame.className = 'sigdb';
 sigdbFrame.title = 'the signature database';
 /** puts the cursor into the search of the signature database, which is a page of the same site */
 function focusSignatures(): void {
-	sigdbFrame.contentDocument?.getElementById('q')?.focus();
+	sigdbFrame.contentDocument?.getElementById('q')?.focus({ preventScroll: true });
 }
 sigdbFrame.addEventListener('load', () => tabs.selected === SignaturesTab && focusSignatures());
-function showSignatures(into: HTMLElement): void {
+/** the signature database in its tab, which an analysis leaves alone so it neither reloads nor unpacks again */
+function showSignatures(focus = true): void {
 	const name = cursorName()?.replace(/^\d+@/, '') ?? '';
-	const src = `../sigdb/?embed${name === '' ? '' : `&q=${encodeURIComponent(name)}`}`;
-	if(sigdbFrame.getAttribute('src') !== src) {
-		sigdbFrame.src = src;
+	const field = sigdbFrame.contentDocument?.getElementById('q') as HTMLInputElement | null | undefined;
+	/* a loaded database takes the new name in its field, a reload would unpack it again */
+	if(!sigdbFrame.hasAttribute('src')) {
+		sigdbFrame.src = `../sigdb/?embed${name === '' ? '' : `&q=${encodeURIComponent(name)}`}`;
+	} else if(field && name !== '' && field.value !== name) {
+		field.value = name;
+		field.dispatchEvent(new Event('input'));
 	}
-	into.append(sigdbFrame);
-	focusSignatures();
+	if(!sigdbFrame.isConnected) {
+		tabs.pane(SignaturesTab).append(sigdbFrame);
+	}
+	if(focus) {
+		focusSignatures();
+	}
 }
+/* the database unpacks in the background once the page is idle, so the tab opens at once */
+(window.requestIdleCallback ?? ((f: () => void) => setTimeout(f, 3000)))(() => showSignatures(false));
 
 /** how the files of a project run together, for a project of scripts rather than a notebook; a click shows the lints with the fix */
 async function showFileOrder(built: FlowrAnalyzer): Promise<void> {
@@ -3106,11 +3136,12 @@ async function showFileOrder(built: FlowrAnalyzer): Promise<void> {
 
 /** the tabs the page fills itself, only the open one being built */
 function showExtraTabs(): void {
-	const graphs = section(GraphsTab), signatures = section(SignaturesTab);
+	const graphs = section(GraphsTab);
+	tabs.pane(SignaturesTab);
 	if(tabs.selected === GraphsTab) {
 		void showGraphs(graphs);
 	} else if(tabs.selected === SignaturesTab) {
-		showSignatures(signatures);
+		showSignatures();
 	}
 }
 
@@ -3118,7 +3149,7 @@ function showExtraTabs(): void {
 function openView(which: keyof typeof Views, label: string): void {
 	const tab = window.open('', '_blank');
 	showTook(`building the ${label}…`);
-	void Views[which]().then(code => {
+	void Views[which](undefined, optionsOf(which)).then(code => {
 		if(tab === null) {
 			location.href = Mermaid.codeToUrl(code, true);
 		} else {
@@ -3135,10 +3166,10 @@ const viewEntries = (views: readonly (readonly [keyof typeof Views, string])[]):
 const graphEntries = (): MenuEntry[] => ['Open in mermaid.live', ...viewEntries([['dataflow', 'dataflow graph'], ['cfg', 'control flow graph'], ['call', 'call graph'], ['ast', 'normalized AST']])];
 /** the last part of a path, what the playground calls a file */
 const fileName = (path: string | undefined) => path?.split(/[\\/]/).pop() ?? '?';
-/** the graphs of the cells of a notebook, and of the files of a project only when they read of each other */
-const notebookEntries = ([cells, files]: readonly [readonly unknown[], readonly CellFacts[]]): MenuEntry[] => [
+/** the graphs of the cells of a notebook, and of the files of the project */
+const notebookEntries = ([cells]: readonly [readonly unknown[], readonly CellFacts[]]): MenuEntry[] => [
 	...cells.length === 0 ? [] : ['', 'Notebook cells in mermaid.live', ...viewEntries([['cells', 'cell dependency graph'], ['order', 'orders the cells run in']])],
-	...!readsOthers(files) ? [] : ['', 'Project files in mermaid.live', ...viewEntries([['files', 'file dependency graph'], ['file-orders', 'orders the files run in']])]
+	'', 'Project files in mermaid.live', ...viewEntries([['files', 'file dependency graph'], ['file-orders', 'orders the files run in']])
 ];
 const graphsButton = document.getElementById('graphs') as HTMLElement;
 graphsButton.addEventListener('click', () => void analyzer().then(unitsOf).then(units => openMenu(graphsButton, [...graphEntries(), ...notebookEntries(units)])));
@@ -3685,9 +3716,10 @@ function schedule(delay = 700): void {
 
 document.getElementById('clearmarks')?.addEventListener('click', () => (clearMarks(), showShared('the highlights are cleared')));
 
-function showExample(project: readonly [string, string][], note: string): void {
+function showExample(project: readonly [string, string][], note: string, open = project.some(([name]) => name === Playground.MainFile) ? Playground.MainFile : project[0][0]): void {
+	example = { project, open };
 	openTabs = project.map(([name]) => name).filter(name => Analyzed.test(name));
-	openFile(Playground.MainFile, () => (scrolledTo.clear(), files.splice(0, files.length, ...project.map(([name, text]) => ({ name, state: fileState(name, text) })))));
+	openFile(open, () => (scrolledTo.clear(), files.splice(0, files.length, ...project.map(([name, text]) => ({ name, state: fileState(name, text) })))));
 	showTab(false);
 	config.dispatch({ changes: { from: 0, to: config.state.doc.length, insert: Defaults } });
 	/* an example is the script together with everything a link says about it, so what was folded away,
@@ -3736,7 +3768,7 @@ void Promise.all([fetch(`${siteRoot}v/index.json`).then(r => r.ok ? r.json() as 
 	versionTag?.after(pick);
 });
 
-document.querySelector('[data-sample]')?.addEventListener('click', () => showExample([[Playground.MainFile, Sample]], 'the example is back'));
+document.querySelector('[data-sample]')?.addEventListener('click', () => showExample(example.project, 'the example is back', example.open));
 /* a reset turns its arrow once around; the class goes again so the next click turns it again */
 for(const button of document.querySelectorAll<HTMLElement>('.spins')) {
 	button.addEventListener('click', () => {

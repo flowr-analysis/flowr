@@ -288,6 +288,11 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		assert.deepStrictEqual(facts[2].needs, []);
 		assert.deepStrictEqual(runStates(facts, [0, 1, 1]).map(s => s.state), ['up to date', 'repeated']);
 	});
+	test('a cell drawing random numbers builds on the seed it left', async() => {
+		const facts = await scriptFacts(parser, ['set.seed(1)', 'x <- runif(1)', 'set.seed(2); y <- runif(1)']);
+		assert.deepStrictEqual(orderHazards(facts).map(h => `${h.kind} ${h.cell} ${h.need.name} ${h.providers.join(',')}`), [`${HazardKind.Accumulates} 1 rng 0,2`]);
+		assert.deepStrictEqual(runStates(facts, [0, 1, 1]).map(s => `${s.cell}:${s.state}`), ['0:up to date', '1:repeated']);
+	});
 	test('cells that bind a name anew before they read it are no hazard', async() => {
 		assert.deepStrictEqual(orderHazards(await factsOf(parser, ['x <- 1; print(x)', 'x <- 2; print(x)'])), []);
 	});

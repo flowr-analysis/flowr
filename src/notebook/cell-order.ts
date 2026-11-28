@@ -936,10 +936,11 @@ export interface OrderHazard {
 	readonly providers: readonly CellIndex[]
 }
 
-/** whether the cell binds the variable it needs from another cell, after reading it */
-const rebinds = (facts: CellFacts, need: CellNeed) => need.resource === CellResource.Variable && need.anyOf.some(s => provides(facts, s));
+const drawsOn = (need: CellNeed) => need.resource === CellResource.State && need.name === PlotState.name;
+/** whether the cell binds the variable or state (as `runif` advances the seed) it needs from another cell, after reading it, but not a plot it opens anew after drawing on the old one */
+const rebinds = (facts: CellFacts, need: CellNeed) => (need.resource === CellResource.Variable || need.resource === CellResource.State && !drawsOn(need)) && need.anyOf.some(s => provides(facts, s));
 /** whether running the cell again changes what it did before: it builds on its own result or draws once more */
-const buildsOnItself = (facts: CellFacts, need: CellNeed) => rebinds(facts, need) || need.resource === CellResource.State && need.name === PlotState.name;
+const buildsOnItself = (facts: CellFacts, need: CellNeed) => rebinds(facts, need) || drawsOn(need);
 const reads = (facts: CellFacts, need: CellNeed) => facts.needs.some(n => n.resource === need.resource && n.name === need.name);
 
 /**
@@ -952,7 +953,7 @@ export function orderHazards(facts: readonly CellFacts[]): OrderHazard[] {
 		if(rebinds(f, need)) {
 			return [{ kind: HazardKind.Accumulates, cell, need, providers: need.providers }];
 		}
-		if(need.resource === CellResource.State && need.name === PlotState.name && need.providers.length > 0) {
+		if(drawsOn(need) && need.providers.length > 0) {
 			return [{ kind: HazardKind.Draws, cell, need, providers: need.providers }];
 		}
 		const anew = need.resource === CellResource.Variable ? need.providers.filter(p => !reads(facts[p], need)) : [];

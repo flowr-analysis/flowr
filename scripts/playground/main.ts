@@ -37,7 +37,7 @@ import { computeCompletions, replProcessAnswer } from '../../src/cli/repl/core';
 import { getCommand } from '../../src/cli/repl/commands/repl-commands';
 import { splitAtEscapeSensitive } from '../../src/util/text/args';
 import type { ReplOutput } from '../../src/cli/repl/commands/repl-main';
-import { packForUrl, toBase64, unpackFromUrl } from '../../src/util/text/url-encoding';
+import { packForUrl, unpackFromUrl } from '../../src/util/text/url-encoding';
 import { type PlaygroundMark as Mark, Playground, PlaygroundBox } from '../../src/util/text/playground-link';
 import type { ProjectQueryResult } from '../../src/queries/catalog/project-query/project-query-format';
 import { rAuthorInfoToReadable } from '../../src/util/r-author';
@@ -53,8 +53,12 @@ import { blank, button, el } from '../page-lib/dom';
 import { explain } from '../page-lib/lint-text';
 import { evalInR, type RunInput, setupRunR } from './run-r';
 import { FileRole, FlowrInlineTextFile } from '../../src/project/context/flowr-file';
-import { isRSession, sessionAsScript } from './r-session';
-import { cellTitles, languageOf, loadNotebook, NotebookRun, notebookCells, rewriteCells, writesR } from './notebook';
+import { isRSession, parseRSession, sessionAsScript } from './r-session';
+import { cellNamer, cellTitles, languageOf, loadNotebook, NotebookRun, notebookCells, rewriteCells, showCellFacts, writesR } from './notebook';
+import { analyzeNotebook, analyzeProject, type CellFacts } from '../../src/notebook/cell-order';
+import { Mermaid } from '../../src/util/mermaid/mermaid';
+import { CellGraph } from '../../src/notebook/cell-graph';
+import { CellOrderMermaid } from '../../src/notebook/cell-order-mermaid';
 import { fileBanner, reconstructToCode } from '../../src/reconstruct/reconstruct';
 import { keptAfterRemoval } from '../../src/slicing/static/removal-slice';
 import { arraySum, uniqueArray } from '../../src/util/collections/arrays';
@@ -262,7 +266,7 @@ const look = EditorView.theme({
 	'.cm-activeLineGutter':                 { backgroundColor: 'color-mix(in srgb, var(--accent) 14%, transparent)', color: 'var(--fg)' },
 	'.cm-selectionBackground, ::selection': { backgroundColor: 'color-mix(in srgb, var(--accent) 25%, transparent)' },
 	'&.cm-focused .cm-selectionBackground': { backgroundColor: 'color-mix(in srgb, var(--accent) 30%, transparent)' },
-	'.cm-tooltip':                          { border: '1px solid var(--border)', backgroundColor: 'var(--panel)', color: 'var(--fg)' }
+	'.cm-tooltip':                          { border: '1px solid var(--border)', backgroundColor: 'color-mix(in srgb, var(--panel) 88%, transparent)', backdropFilter: 'blur(10px) saturate(1.4)', color: 'var(--fg)', borderRadius: '6px', boxShadow: '0 6px 20px rgb(0 0 0 / .16)' }
 });
 
 const highlight = HighlightStyle.define([
@@ -2759,8 +2763,13 @@ async function jumpTarget(pos: number): Promise<{ readonly from: number, readonl
  * the playground stays small, and the live editor can do more with them than a canvas ever would.
  */
 const Views: Record<string, () => Promise<string>> = {
-	dataflow: async() => DataflowMermaid.raw((await (await analyzer()).dataflow()).graph, false, undefined, true),
-	cfg:      async() => {
+	dataflow: async() => {
+		const built = await analyzer();
+		const [{ graph }, facts] = await Promise.all([built.dataflow(), analyzeNotebook(built)]);
+		/* the vertices of a notebook boxed by the cell they stand in */
+		return DataflowMermaid.convert({ graph, includeEnvironments: false, simplified: true, groups: CellGraph.groups(graph, facts, cellNamer(editor.state, files[active].name)) }).string;
+	},
+	cfg: async() => {
 		const built = await analyzer();
 		return cfgToMermaid(await built.controlflow(), await built.normalize(), { simplify: true });
 	},
@@ -2769,14 +2778,23 @@ const Views: Record<string, () => Promise<string>> = {
 		const answer = await built.query([{ type: 'call-graph' }] as never) as unknown as { 'call-graph'?: { graph?: unknown } };
 		return DataflowMermaid.raw(answer['call-graph']?.graph as never, false, undefined, true);
 	},
-	ast: async() => normalizedAstToMermaid((await (await analyzer()).normalize()).ast)
+	ast:   async() => normalizedAstToMermaid((await (await analyzer()).normalize()).ast),
+	cells: async() => {
+		const built = await analyzer();
+		return CellOrderMermaid.graph(await analyzeNotebook(built), (await built.dataflow()).graph, cellNamer(editor.state, files[active].name));
+	},
+	order: async() => CellOrderMermaid.orders(await analyzeNotebook(await analyzer()), cellNamer(editor.state, files[active].name)),
+	files: async() => {
+		const built = await analyzer();
+		const facts = await analyzeProject(built);
+		return CellOrderMermaid.graph(facts, (await built.dataflow()).graph, i => fileName(facts[i].cell.file));
+	},
+	'file-orders': async() => {
+		const facts = await analyzeProject(await analyzer());
+		return CellOrderMermaid.orders(facts, i => fileName(facts[i].cell.file));
+	}
 };
 
-/** mermaid.live reads its state from the fragment, and `btoa` wants bytes rather than characters */
-function liveUrl(code: string): string {
-	const state = JSON.stringify({ code, mermaid: { autoSync: true } });
-	return `https://mermaid.live/edit#base64:${toBase64(new TextEncoder().encode(state))}`;
-}
 
 /** opens a graph flowR builds in mermaid.live; the tab opens on the click, else the browser takes it for a popup */
 function openView(which: keyof typeof Views, label: string): void {
@@ -2784,9 +2802,9 @@ function openView(which: keyof typeof Views, label: string): void {
 	showTook(`building the ${label}…`);
 	void Views[which]().then(code => {
 		if(tab === null) {
-			location.href = liveUrl(code);
+			location.href = Mermaid.codeToUrl(code, true);
 		} else {
-			tab.location.href = liveUrl(code);
+			tab.location.href = Mermaid.codeToUrl(code, true);
 		}
 		showTook(`opened the ${label} in mermaid.live`);
 	}, error => {
@@ -2797,13 +2815,24 @@ function openView(which: keyof typeof Views, label: string): void {
 const graphEntries = (): MenuEntry[] => ['Open in mermaid.live', ...([
 	['dataflow', 'dataflow graph'], ['cfg', 'control flow graph'], ['call', 'call graph'], ['ast', 'normalized AST']
 ] as const).map(([which, label]) => ({ label, run: () => openView(which, label) }))];
+/** the last part of a path, what the playground calls a file */
+const fileName = (path: string | undefined) => path?.split(/[\\/]/).pop() ?? '?';
+/** the graphs of the cells of a notebook, and of the files of a project only when they read of each other */
+const notebookEntries = ([cells, files]: readonly [readonly unknown[], readonly CellFacts[]]): MenuEntry[] => [
+	...cells.length === 0 ? [] : ['', 'Notebook cells in mermaid.live',
+		...([['cells', 'cell dependency graph'], ['order', 'orders the cells run in']] as const).map(([which, label]) => ({ label, run: () => openView(which, label) }))],
+	...!files.some(f => f.needs.some(n => !n.soft)) ? [] : ['', 'Project files in mermaid.live',
+		...([['files', 'file dependency graph'], ['file-orders', 'orders the files run in']] as const).map(([which, label]) => ({ label, run: () => openView(which, label) }))]
+];
+const unitsOf = (built: FlowrAnalyzer) => Promise.all([analyzeNotebook(built), analyzeProject(built)]);
 const graphsButton = document.getElementById('graphs') as HTMLElement;
-graphsButton.addEventListener('click', () => openMenu(graphsButton, graphEntries()));
+graphsButton.addEventListener('click', () => void analyzer().then(unitsOf).then(units => openMenu(graphsButton, [...graphEntries(), ...notebookEntries(units)])));
 const moreButton = document.getElementById('more') as HTMLElement;
-moreButton.addEventListener('click', () => openMenu(moreButton, [
+moreButton.addEventListener('click', () => void analyzer().then(unitsOf).then(units => openMenu(moreButton, [
 	{ label: 'Reset example', run: () => document.querySelector<HTMLElement>('[data-sample]')?.click() },
-	{ label: 'Copy link', run: () => copyLink() }, '', ...graphEntries()
-]));
+	{ label: 'Copy link', run: () => copyLink() }, '', ...graphEntries(),
+	...notebookEntries(units)
+])));
 
 /** what flowR rebuilds of a slice: one text, or one per file of the project */
 type Rebuilt = string | readonly { readonly path: string, readonly code: string }[];
@@ -3201,6 +3230,9 @@ async function analyze(): Promise<number> {
 		}];
 	});
 	editor.dispatch({ effects: setLints.of(marked) });
+	/* the lint rule on the cell order derived these already, so this costs no analysis; a transcript reaches flowR as a script, so its commands are named here */
+	const transcript = isRSession(files[active].name, textOf(active)) ? parseRSession(textOf(active)).flatMap(c => c.kind === 'input' ? [{ from: c.firstLine, to: c.firstLine + c.lines.length - 1 }] : []) : undefined;
+	showCellFacts(editor, await analyzeNotebook(built, transcript), files[active].name);
 	shownLints = marked;
 	const fixable = found.flatMap(f => f.quickFix);
 	const acts = el('span', 'acts');

@@ -155,7 +155,7 @@ describe('playground', { concurrent: false }, () => {
 	test('a document becomes its slice with its front matter, prose, and cell options kept', async() => {
 		const document = fs.readFileSync('scripts/playground/examples/analysis.qmd', 'utf8');
 		const page = await open({ name: 'analysis.qmd', code: document, at: '24@abline' });
-		await page.until(() => expect(page.document.querySelector('#panel .scell')?.textContent).toBe('cell 1 · fit'));
+		await page.until(() => expect(page.document.querySelector('#panel .scell')?.textContent).toBe('1 / fit'));
 		page.document.querySelector<HTMLElement>('#panel .sadopt')?.click();
 		await page.until(() => expect(page.code()).not.toContain('summary(fit)'));
 		const left = page.code();

@@ -63,6 +63,44 @@ code, pre { font-family: var(--mono); }
 }
 .tools button:hover { border-color: var(--accent); color: var(--accent); }
 .tools .sharenote { color: var(--muted); font-size: .74rem; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; }
+/* whether the notebook runs top to bottom, at a glance, with the details below it on a click */
+.nbstatus { position: relative; margin: 0 .5rem .3rem 0; }
+.nbchip {
+	display: inline-flex; align-items: center; gap: .3rem; font: inherit; font-size: .74rem; padding: .1rem .55rem; cursor: pointer;
+	border-radius: 1rem; border: 1px solid transparent; background: none; color: var(--muted);
+}
+.nbchip:hover, .nbchip[aria-expanded="true"] { border-color: var(--border); background: var(--panel); color: var(--fg); }
+.nbchip-issue { color: #d55e00; border-color: color-mix(in srgb, #d55e00 45%, transparent); }
+.cm-cell-ok, .cm-cell-warn { display: inline-flex; }
+.cm-cell-ok svg, .cm-cell-warn svg { width: .95rem; height: .95rem; fill: currentColor; }
+.cm-cell-ok { color: #009e73; }
+.cm-cell-warn { color: #d55e00; }
+.nbpanel {
+	position: absolute; right: 0; top: calc(100% + .35rem); z-index: 30; width: min(30rem, 80vw); box-sizing: border-box;
+	display: flex; flex-direction: column; gap: .3rem; padding: .6rem .75rem; font-size: .8rem; line-height: 1.4; text-align: left;
+	background: color-mix(in srgb, var(--panel) 86%, transparent); backdrop-filter: blur(12px) saturate(1.4); -webkit-backdrop-filter: blur(12px) saturate(1.4);
+	color: var(--fg); border: 1px solid var(--border); border-radius: .5rem; box-shadow: 0 6px 24px rgb(0 0 0 / .18);
+}
+/* on a narrow screen the panel spans the screen below the bar, wherever the chip sits */
+@media (max-width: 40rem) { .nbpanel { position: fixed; top: auto; left: .5rem; right: .5rem; width: auto; margin-top: .35rem; } }
+.nbpanel-head { font-weight: 600; margin-top: .2rem; }
+.nbpanel-head:first-child { margin-top: 0; }
+.nbpanel-ok { color: #009e73; }
+.nbpanel-repro, .nbchip-issue .label { color: #d55e00; }
+.nbpanel-muted { color: var(--muted); }
+.nbpanel-line { overflow-wrap: anywhere; }
+.nbpanel-links { display: grid; grid-template-columns: auto auto 1fr auto auto; align-items: center; gap: .3rem .4rem; }
+.nbpanel-links > .nbstep { justify-self: start; }
+.nbpanel-names, .nbpanel-from { display: flex; flex-wrap: wrap; gap: .25rem; }
+.nbpanel-names code { font-size: .75rem; padding: 0 .25rem; border-radius: 3px; background: var(--sunk); }
+.nbpanel-head { font-size: .7rem; letter-spacing: .04em; text-transform: uppercase; }
+.nbpanel-trace { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
+.nbstep { font: inherit; color: inherit; border: 1px solid var(--border); border-radius: 3px; padding: 0 .35rem; background: var(--sunk); cursor: pointer; }
+.nbstep:hover { border-color: var(--accent); color: var(--accent); }
+.nbstep-wrong { color: #d55e00; border-color: #d55e00; }
+.nbpanel-acts { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .35rem; }
+.nbact { font: inherit; font-size: .76rem; cursor: pointer; color: var(--accent); background: none; border: 1px solid var(--accent); border-radius: 1rem; padding: .05rem .6rem; }
+.nbact:hover { background: var(--accent); color: var(--accent-fg); }
 .split { flex: 1; display: grid; grid-template-columns: minmax(0, var(--split, 1.15fr)) .35rem minmax(14rem, 1fr); min-height: 0; }
 /* the bar between the panes, dragged to give one of them more room */
 .divider { cursor: ew-resize; background: var(--border); touch-action: none; transition: background .15s; }
@@ -838,6 +876,7 @@ code, pre { font-family: var(--mono); }
 				<button type="button" class="tab" id="configtab" role="tab" aria-selected="false" hidden>Configuration</button>
 			</div>
 			<span class="actions">
+			<span class="nbstatus" id="nbstatus" hidden></span>
 			<span class="tools">
 				<span class="sharenote" id="sharenote"></span>
 				<button type="button" id="clearmarks" hidden title="alt-click highlights what a link points at; this clears every highlight">Clear highlights</button>

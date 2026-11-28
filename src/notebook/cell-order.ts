@@ -178,7 +178,8 @@ export function notebookCells(file: FlowrFileProvider | undefined): NotebookCell
 		return file.rnw.blocks.flatMap(b => b.type === 'content' && b.options.eval !== false && b.content !== '' ? [fenced(b.startLine, b.content, runner)] : []);
 	}
 	if(file instanceof FlowrRSessionFile) {
-		return parseRSession(file.rawText()).flatMap(s => s.kind === 'input' ? [{ from: s.firstLine, to: s.firstLine + s.lines.length - 1 }] : []);
+		/* an empty prompt, as a transcript ends with, runs nothing */
+		return parseRSession(file.rawText()).flatMap(s => s.kind === 'input' && s.lines.some(l => l.trim() !== '') ? [{ from: s.firstLine, to: s.firstLine + s.lines.length - 1 }] : []);
 	}
 	if(file instanceof FlowrJupyterFile) {
 		/* the cells follow each other line by line, as flowR reads the notebook (text cells as comments) */

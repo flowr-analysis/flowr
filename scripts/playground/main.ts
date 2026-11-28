@@ -1642,7 +1642,7 @@ function nameAccepted(name: string, except?: number): boolean {
 }
 
 function picker(folder: boolean): HTMLInputElement {
-	const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, webkitdirectory: folder, accept: '.R,.r,.Rmd,.Rmarkdown,.qmd,.Rnw,.ipynb,.zip' });
+	const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, webkitdirectory: folder, accept: '.R,.r,.Rmd,.Rmarkdown,.qmd,.Rnw,.ipynb,.Rout,.zip' });
 	input.addEventListener('change', () => {
 		load([...input.files ?? []].map(f => [f.webkitRelativePath || f.name, f]));
 		input.value = '';
@@ -2810,9 +2810,14 @@ const shownGraphs = new Set<keyof typeof Views>((() => {
 const MermaidUrl = 'https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs';
 type MermaidLib = { readonly default: { initialize(config: object): void, render(id: string, code: string): Promise<{ readonly svg: string }> } };
 let mermaidLib: Promise<MermaidLib> | undefined;
+/** the mermaid theme of the page as it is now, dark or light */
+const mermaidTheme = () => document.documentElement.dataset.theme === 'dark' || document.documentElement.dataset.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default';
+let drawnTheme = '';
+const MermaidConfig = { startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, maxEdges: 20_000, maxTextSize: 2_000_000 };
 const loadMermaid = () => mermaidLib ??= (import(/* the url is no module to bundle */ String(MermaidUrl)) as Promise<MermaidLib>).then(lib => {
 	/* a graph mermaid cannot draw says so in its card, never in a bomb mermaid puts at the end of the page; a notebook of many cells has more edges than mermaid allows by default */
-	lib.default.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, maxEdges: 20_000, maxTextSize: 2_000_000, theme: document.documentElement.dataset.theme === 'dark' || matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default' });
+	drawnTheme = mermaidTheme();
+	lib.default.initialize({ ...MermaidConfig, theme: drawnTheme });
 	return lib;
 }, (error: unknown) => {
 	/* a failed download is tried again the next time the tab draws */
@@ -2908,6 +2913,12 @@ showGraphPills();
 async function showGraphs(into: HTMLElement): Promise<void> {
 	into.append(graphPick, graphsBox);
 	await updateMissingGraphs();
+	/* a switch of the theme draws every graph again in the new one */
+	if(drawnTheme !== '' && drawnTheme !== mermaidTheme()) {
+		drawnTheme = mermaidTheme();
+		(await loadMermaid()).default.initialize({ ...MermaidConfig, theme: drawnTheme });
+		graphCards.forEach(card => card.code = undefined);
+	}
 	for(const [kind, label] of GraphKinds) {
 		let shown = graphCards.get(kind);
 		if(!shownGraphs.has(kind)) {
@@ -2967,6 +2978,9 @@ async function markCursor(): Promise<void> {
 	/* the fences of a cell belong to it as much as its code */
 	markGraphs(new Set([...at, ...related]), facts.findIndex(f => line >= (f.cell.head ?? f.cell.from) && line <= (f.cell.tail ?? f.cell.to)));
 }
+
+new MutationObserver(() => tabs.selected === GraphsTab && void showGraphs(graphPick.parentElement ?? tabs.pane(GraphsTab)))
+	.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
 /** lets the graph in `view` zoom by wheel around the pointer and move by dragging; a double click puts it back */
 function panZoom(view: HTMLElement): void {

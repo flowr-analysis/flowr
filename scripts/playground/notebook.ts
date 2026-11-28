@@ -253,7 +253,8 @@ function scriptCells(rows: readonly string[]): Cell[] {
 /** a console transcript as one code cell per command with its continuations, and the output between them */
 function sessionCells(text: string): Cell[] {
 	return parseRSession(text).map(({ kind, lines, firstLine }) => ({
-		kind:   kind === 'input' ? 'code' : 'meta',
+		/* an empty prompt, as a transcript ends with, is no cell to run */
+		kind:   kind === 'input' && lines.some(l => l.trim() !== '') ? 'code' : 'meta',
 		from:   firstLine,
 		to:     firstLine + lines.length - 1,
 		runs:   true,

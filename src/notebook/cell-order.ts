@@ -408,8 +408,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	}
 	const qualified = Dataflow.qualifyAll(graph);
 	/* the bodies of the functions, which run only once called */
-	/* the code of a file a function sources (`source("a.R", local = TRUE)`) is part of the body only where the file runs as part of the one sourcing it */
-	const fileOf = (id: NodeId) => ast.idMap.get(id)?.info.file;
+	/* the code of a file a function sources (`source("a.R", local = TRUE)`) is part of the body only where the file runs as part of the one sourcing it, with the call flowR makes up for an anonymous function where the function is */
+	const fileOf = (id: NodeId) => NodeId.nodeOf(id, ast.idMap)?.info.file;
 	const bodies = new Set(graph.verticesOfType(VertexType.FunctionDefinition).flatMap(([fn, f]) => [...f.subflow.graph].filter(id => {
 		const file = fileOf(id);
 		return file === fileOf(fn) || sourcedBy.some(s => file?.endsWith(s.file) === true);

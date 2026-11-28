@@ -21,6 +21,9 @@ import { RAccess } from '../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RFunctionCall, EmptyArgument  } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RIfThenElse } from '../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
+import { RForLoop } from '../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
+import { Resolve } from '../dataflow/environments/resolve-helper';
+import { runsBodyOnce } from '../dataflow/internal/process/functions/call/built-in/built-in-for-loop';
 import { RBinaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RPipe } from '../r-bridge/lang-4.x/ast/model/nodes/r-pipe';
 import { isRNull } from '../abstract-interpretation/data-frame/arguments';
@@ -421,6 +424,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			return call === undefined ? [] : [...RNode.collectAllIds(call)].filter(inner => inner !== id);
 		}));
 	const calls: NodeId[] = [];
+	const resolveInfo = { ...Resolve.info(graph, ctx), idMap: ast.idMap, graph };
+	const runsOnce = (loop: NodeId) => {
+		return RForLoop.is(node) && runsBodyOnce(node, resolveInfo);
 	/* the code each cell runs itself, not the bodies of the functions it defines */
 	const scopes = cells.map(() => new Set<NodeId>());
 	for(const [id] of graph.vertices(true)) {
@@ -595,9 +601,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			calls.push(id);
 		}
 		/* a definition of the cell itself only satisfies the read if it always happens before */
-		const local = (o: { id: NodeId }) => cellOf(o.id) === c && before(o.id, at) < 0 && (vertex.cds !== undefined || unconditional(graph, o.id));
+		const local = (o: { id: NodeId }) => cellOf(o.id) === c && before(o.id, at) < 0 && (vertex.cds !== undefined || unconditional(graph, o.id, runsOnce));
 		/* one that always happens before satisfies it whatever else may reach it (`i <- 1; while (i < 9) i <- i + 1`), as does one under the same conditions as the read (`g({ x <- 1; x })`) */
-		const dominates = (o: { id: NodeId }) => local(o) && !bodies.has(o.id) && unconditional(graph, o.id, vertex.cds);
+		const dominates = (o: { id: NodeId }) => local(o) && !bodies.has(o.id) && unconditional(graph, o.id, runsOnce, vertex.cds);
 		/* a call of what an expression gives (`opts_chunk$set(...)`) names nothing it reads, but runs what the function it gives reads */
 		if((!user.every(local) && !user.some(dominates) || user.length === 0) && !RFunctionCall.isUnnamed(node)) {
 			read({ ...variable(name, kind), id: at, call, ...existsGuarded(vertex.cds, name) || caught(id) ? { soft: true } : {}, ...partial ? { changes: true } : {} });
@@ -944,8 +950,8 @@ function attachedNames(graph: DataflowGraph, ast: NormalizedAst, call: NodeId): 
 	}).filter(n => n !== '').toArray() ?? [];
 }
 
-/** Whether the definition happens whenever the code around it runs (that is under the conditions `within`): what `load` binds depends only on the load itself. */
-const unconditional = (graph: DataflowGraph, id: NodeId, within: readonly ControlDependency[] = []) => graph.getVertex(id)?.cds?.every(cd => DfgVertex.hasOrigin(graph.getVertex(cd.id), BuiltInProcName.Load) || within.some(w => w.id === cd.id && w.when === cd.when)) ?? true;
+/** Whether the definition happens whenever the code around it runs (that is under the conditions `within`): what `load` binds depends only on the load itself, and the body of a loop that `runsOnce` runs as well. */
+const unconditional = (graph: DataflowGraph, id: NodeId, runsOnce: (loop: NodeId) => boolean, within: readonly ControlDependency[] = []) => graph.getVertex(id)?.cds?.every(cd => DfgVertex.hasOrigin(graph.getVertex(cd.id), BuiltInProcName.Load) || within.some(w => w.id === cd.id && w.when === cd.when) || cd.when === true && runsOnce(cd.id)) ?? true;
 
 /** Whether `id` is a name `rm` is given, which it does not read. */
 const removesNamed = (graph: DataflowGraph, id: NodeId) => graph.edgesTo(id).entries().some(([from, e]) => DfEdge.includesType(e, EdgeType.NonStandardEvaluation) && DfgVertex.hasOrigin(graph.getVertex(from), BuiltInProcName.Rm));

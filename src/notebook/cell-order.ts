@@ -306,7 +306,8 @@ export interface CellDependencies {
 export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df: DataflowInformation, deps: CellDependencies, ctx: ReadOnlyFlowrAnalyzerContext): CellFacts[] {
 	const graph = df.graph;
 	const lineCell = (id: NodeId) => {
-		const node = ast.idMap.get(id);
+		/* a call flowR makes up for an anonymous function a call runs (`Map(function(a) a + off, x)`) is where the function is */
+		const node = NodeId.nodeOf(id, ast.idMap);
 		const line = SourceRange.getStartLine(SourceRange.fromNode(node));
 		return line === undefined ? -1 : cells.findIndex(c => (c.file === undefined || c.file === node?.info.file) && line >= c.from && line <= c.to);
 	};
@@ -318,7 +319,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		const source = sourcedBy.find(s => file?.endsWith(s.file) === true && !seen.has(s.by));
 		return source === undefined ? lineCell(id) : cellOf(source.by, seen.add(source.by));
 	};
-	const posOf = (id: NodeId): readonly [number, number, number, number] => SourceRange.fromNode(ast.idMap.get(id)) ?? [0, 0, 0, 0];
+	const posOf = (id: NodeId): readonly [number, number, number, number] => SourceRange.fromNode(NodeId.nodeOf(id, ast.idMap)) ?? [0, 0, 0, 0];
 	/* whether the code of `a` ends before that of `b` starts, so a removal is done before a read, not around it */
 	const endsBefore = (a: NodeId, b: NodeId) => {
 		const [ea, sb] = [posOf(a), posOf(b)];

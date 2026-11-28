@@ -6,7 +6,7 @@ import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { type DataflowGraphVertexInfo, DfgVertex, VertexType  } from '../dataflow/graph/vertex';
 import { Dataflow } from '../dataflow/graph/df-helper';
 import { type Origin, OriginType } from '../dataflow/origin/dfg-get-origin';
-import { type BrandedIdentifier, type BrandedNamespace, Identifier, PkgName } from '../dataflow/environments/identifier';
+import { type BrandedIdentifier, Identifier, PkgName } from '../dataflow/environments/identifier';
 import { AmbientAccess, AmbientAccessKind } from '../dataflow/graph/ambient-access';
 import { type AmbientAccessSummary, AmbientPart, AmbientVerb } from '../dataflow/environments/ambient-effect';
 import { holds } from '../dataflow/internal/process/functions/call/built-in/built-in-ambient-state';

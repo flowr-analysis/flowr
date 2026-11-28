@@ -3,6 +3,7 @@ import { LintingRuleTag } from '../linter-tags';
 import { Q } from '../../search/flowr-search-builder';
 import type { MergeableRecord } from '../../util/objects';
 import { SourceLocation, SourceRange } from '../../util/range';
+import { join as joinPath } from 'path';
 import { analyzeProject, checkOrder, describeLinks, firstWorkingOrder, projectEntry } from '../../notebook/cell-order';
 
 /** the rule has nothing to configure */
@@ -19,7 +20,6 @@ export interface ProjectEntryPointResult extends LintingResult {
 	readonly entry: string
 }
 
-const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
 /**
  * Flags a project whose scripts read what other scripts define, but which has no file that runs them in an order that
@@ -37,10 +37,13 @@ export const PROJECT_ENTRY_POINT = {
 		}
 		const ast = await data.normalize();
 		const order = firstWorkingOrder(facts);
-		const path = (i: number) => facts[i].cell.file ?? `${i + 1}`;
+		/* the main.R goes into the root of the project, so it counts as its entry, and sources each file from there */
+		const context = data.inspectContext().files;
+		const root = context.root();
+		const path = (i: number) => context.relativePath(facts[i].cell.file ?? `${i + 1}`);
 		const files = (order ?? facts.map((_, i) => i)).map(path);
-		const entry = files.map(f => `source("${baseName(f)}")`).join('\n') + '\n';
-		const reads = describeLinks(facts, i => baseName(path(i)));
+		const entry = files.map(f => `source("${f}")`).join('\n') + '\n';
+		const reads = describeLinks(facts, path);
 		/* the finding stands at the first read that fails in the loading order, else at the first read of another file */
 		const at = checkOrder(facts, facts.map((_, i) => i)).flatMap(f => f.missing.filter(m => !m.soft))[0] ?? hard[0];
 		return { results: [{
@@ -51,17 +54,16 @@ export const PROJECT_ENTRY_POINT = {
 			runs:       order !== undefined,
 			reads,
 			entry,
-			/* the fix writes the main.R next to the first of the files */
 			quickFix:   order === undefined ? undefined : [{
 				type:        'replace',
-				description: `Add a main.R that sources ${files.map(baseName).join(', ')}`,
-				loc:         SourceLocation.from(SourceRange.from(1, 1, 1, 0), files[0].replace(/[^\\/]*$/, 'main.R')),
+				description: `Add a main.R that sources ${files.join(', ')}`,
+				loc:         SourceLocation.from(SourceRange.from(1, 1, 1, 0), root === undefined ? 'main.R' : joinPath(root, 'main.R')),
 				replacement: entry
 			}]
 		}], '.meta': {} };
 	},
 	prettyPrint: prettyPrintAt(r => `${r.files.length} files`, r => r.runs
-		? `depend on each other (${r.reads.join('; ')}) in an unclear order: add a main.R that sources ${r.files.map(baseName).join(', ')}.`
+		? `depend on each other (${r.reads.join('; ')}) in an unclear order: add a main.R that sources ${r.files.join(', ')}.`
 		: `depend on each other (${r.reads.join('; ')}) in a cycle, so no order of the files runs them all.`),
 	info: {
 		name:          'Project Entry Point',

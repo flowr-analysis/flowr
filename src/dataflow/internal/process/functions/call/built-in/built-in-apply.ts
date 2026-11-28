@@ -1,9 +1,12 @@
-import type { DataflowProcessorInformation } from '../../../../../processor';
+import { type DataflowProcessorInformation, processDataflowFor } from '../../../../../processor';
+import { ControlFlow } from '../../../../control-flow';
 import { noteUnknownMethods } from './built-in-expression-list';
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import type { DataflowInformation } from '../../../../../info';
 import { processKnownFunctionCall } from '../known-call-handling';
-import { EmptyArgument, type PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { EmptyArgument, type PotentiallyEmptyRArgument, RFunctionCall } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RType } from '../../../../../../r-bridge/lang-4.x/ast/model/type';
+import { processNamedCall } from '../named-call-handling';
 import { linkComputedLookup } from './built-in-get';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
@@ -94,6 +97,14 @@ export function processApply<OtherInfo>(
 	config: BuiltInApplyConfiguration
 ): DataflowInformation {
 	const { indexOfFunction = 1, nameOfFunctionArgument, unquoteFunction, resolveInEnvironment, resolveValue, hasUnknownSideEffects, isTheCall, folds, sig } = config;
+	const direct = isTheCall ? directCallOf(args, data) : undefined;
+	if(direct !== undefined) {
+		/* the name is still evaluated first */
+		const named = processDataflowFor(args[0] as RArgument<OtherInfo & ParentInformation>, data);
+		const call = processNamedCall(direct.name, direct.args, rootId, { ...data, environment: named.environment });
+		call.graph.mergeWith(named.graph);
+		return { ...call, in: [...named.in, ...call.in], unknownReferences: [...named.unknownReferences, ...call.unknownReferences], cfgEntry: ControlFlow.inSequence(call.graph, [named, call]) };
+	}
 	/* the length is one-based and the argument mapping zero-based, so the function sits at `indexOfFunction` */
 	const resFn = processKnownFunctionCall({
 		name, args, rootId, data, sig: FunctionSemantics.call.signature.only(indexOfFunction, nameOfFunctionArgument ?? 'FUN'), origin: BuiltInProcName.Apply
@@ -222,6 +233,24 @@ export function processApply<OtherInfo>(
 		in:                information.in.filter(ref => ref.nodeId !== functionId),
 		unknownReferences: information.unknownReferences.filter(ref => ref.nodeId !== functionId)
 	};
+}
+
+/**
+ * The call `do.call(what, args)` makes, when `what` is a literal naming built-ins only that bind or remove names (`"assign"`) and `args` a literal `list(...)`:
+ * processed as that call (`assign("x", 1)`), its processor sees the arguments it needs to know which names it binds.
+ */
+function directCallOf<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], data: DataflowProcessorInformation<OtherInfo & ParentInformation>): { name: RSymbol<OtherInfo & ParentInformation>, args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[] } | undefined {
+	const [what, list] = args.map(RArgument.valueOf);
+	if(args.length !== 2 || args.some(a => a === EmptyArgument || (a.name !== undefined && a.name.content !== (a === args[0] ? 'what' : 'args')))
+		|| !(RString.is(what) || RSymbol.is(what)) || !RFunctionCall.isNamed(list, Identifier.make('list'))) {
+		return undefined;
+	}
+	const content = RString.is(what) ? Identifier.make(what.content.str) : what.content;
+	const builtIn = (name: Identifier, binds: boolean) => {
+		const targets = Resolve.byNameAndType(name, data.environment, ReferenceType.Function) ?? [];
+		return targets.length > 0 && targets.every(t => t.type === ReferenceType.BuiltInFunction && (!binds || CallProps.hasAny(t.config, CallProp.Scope) && !CallProps.hasAny(t.config, SemanticCallTag.LoadsPackage)));
+	};
+	return builtIn(content, true) && builtIn(list.functionName.content, false) ? { name: { ...what, type: RType.Symbol, content, lexeme: Identifier.toString(content) }, args: list.arguments } : undefined;
 }
 
 /** Makes the node naming a function (`resolved`) the call of that function with `args`, as `do.call` does or evaluating a constructed call (`eval(call("f", x))`); a computed name gets a call of its own (`functionId`) that reads it. */

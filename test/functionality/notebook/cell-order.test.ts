@@ -120,6 +120,8 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('rm of a global in a function removes it where called', ['x <- 1', 'f <- function() rm(x, envir = globalenv()); f()', 'print(x)'], [[0, 1], [0, 2, 1], [1, 0, 2]], undefined, 'script');
 		orders('file.exists asks without failing', ['file.create("e.txt")', 'if (file.exists("e.txt")) print(1)'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('unless the cell stops without the file', ['file.create("e.txt")', 'stopifnot(file.exists("e.txt"))'], [[0, 1]], undefined, 'script');
+		orders('do.call of assign binds the name', ['do.call("assign", list("x", 1))', 'print(x)'], [[0, 1]], undefined, 'script');
+		orders('do.call of rm removes it', ['x <- 1', 'do.call("rm", list("x"))', 'print(x)'], [[0, 1], [0, 2, 1], [1, 0, 2]], undefined, 'script');
 		orders('a call above its function reads what the body reads', ['g_a()', 'g_a <- function() a + 1', 'a <- 1'], [[1, 2, 0], [2, 1, 0]], undefined, 'script');
 		orders('and binds what the body binds', ['g_a()', 'g_a <- function() a <<- 1', 'print(a)'], [[1, 0, 2]], undefined, 'script');
 		orders('detach needs what it detaches', ['attach(mtcars)', 'print(mean(hp))', 'detach(mtcars)'], [[0, 1, 2], [0, 2]], undefined, 'script');

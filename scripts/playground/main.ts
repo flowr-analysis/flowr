@@ -3335,6 +3335,8 @@ async function analyze(): Promise<number> {
 	return took;
 }
 
+/** how many contracts the panel shows open, more start folded */
+const OpenContracts = 3;
 /** what each function of the script asks of its calls, one card per definition */
 function showContracts(contracts: readonly ProgramContract[]): void {
 	const body = section(`Contracts: ${contracts.length}`, PlaygroundBox.Contracts, contracts.length === 0 ? undefined : 'inferred, what a call has to fulfill');
@@ -3345,8 +3347,10 @@ function showContracts(contracts: readonly ProgramContract[]): void {
 	const list = el('div', 'contracts');
 	list.dataset.mark = PlaygroundBox.Contracts;
 	for(const c of contracts) {
-		const row = el('div', 'card fncontract');
-		row.append(el('div', 'tcall', `${c.name}(${c.formals.join(', ')})`), contractCard(c.name, c.formals, c.guards, { program: c }, place => reveal(place.file, place.line)));
+		/* each contract folds on its own, open while there are few */
+		const row = el('details', 'card fncontract');
+		row.open = contracts.length <= OpenContracts;
+		row.append(el('summary', 'tcall', `${c.name}(${c.formals.join(', ')})`), contractCard(c.name, c.formals, c.guards, { program: c }, place => reveal(place.file, place.line)));
 		list.append(linkRow(row, [c.file === undefined ? c.line : undefined]));
 	}
 	body.append(list);

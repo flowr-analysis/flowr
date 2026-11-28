@@ -492,6 +492,8 @@ code, pre { font-family: var(--mono); }
 .contract .lit { background: color-mix(in srgb, var(--hue, var(--accent)) 20%, transparent); border-radius: .25rem; }
 #panel .contracts { display: grid; gap: .5rem; }
 #panel .fncontract .tcall { font-family: var(--mono); font-size: .8rem; font-weight: 600; }
+#panel .fncontract > summary { cursor: pointer; list-style-position: inside; }
+#panel .fncontract:not([open]) > summary { margin-bottom: 0; }
 .cm-editor { height: 100%; }
 .cm-editor.cm-focused { outline: none; }
 .right { min-height: 0; min-width: 0; display: flex; flex-direction: column; background: var(--sunk); overflow: hidden; }

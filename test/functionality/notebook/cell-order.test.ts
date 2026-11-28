@@ -5,7 +5,7 @@ import { FlowrInlineTextFile } from '../../../src/project/context/flowr-file';
 import { CellOrderMermaid } from '../../../src/notebook/cell-order-mermaid';
 import { CellGraph } from '../../../src/notebook/cell-graph';
 import { DfEdge, EdgeType } from '../../../src/dataflow/graph/edge';
-import { affectedCells, analyzeNotebook, CellResource, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders } from '../../../src/notebook/cell-order';
+import { affectedCells, analyzeNotebook, CellResource, describeFailure, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders } from '../../../src/notebook/cell-order';
 import type { KnownParser } from '../../../src/r-bridge/parser';
 import { expFn, fakeSigDb } from '../_helper/sigdb';
 import type { SigDbSource } from '../../../src/project/plugins/package-version-plugins/flowr-analyzer-package-versions-sigdb-plugin';
@@ -455,5 +455,10 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		assert.deepStrictEqual(r.texts?.failures, ['cell show uses y from cell def, which comes after it']);
 		assert.deepStrictEqual(r.texts?.states.map(s => `${s.cell} ${s.label}`), ['1 repeated']);
 		assert.match(r.texts?.hazards[0] ?? '', /^cell inc changes x based on its old value, so rerun cell init first/);
+	});
+	test('a failure blames the cell after it, or one above that failed or was undone', async() => {
+		const failures = async(cells: readonly string[]) => checkOrder(await factsOf(parser, cells), cells.map((_, i) => i)).map(f => describeFailure(f)).filter(Boolean);
+		assert.deepStrictEqual(await failures(['x <- 1', 'rm(x)', 'print(x)']), ['cell 3 uses x from cell 1, which failed or was removed again before']);
+		assert.deepStrictEqual(await failures(['print(y)', 'y <- 1']), ['cell 1 uses y from cell 2, which comes after it']);
 	});
 }));

@@ -1188,9 +1188,11 @@ export function describeRunStates(facts: readonly CellFacts[], states: readonly 
 export function describeFailure(failure: OrderFailure, name: CellNamer = byNumber): string | undefined {
 	const hard = failure.missing.filter(m => !m.soft);
 	const needs = uniqueArray(hard.map(describeNeed));
-	const from = hard.flatMap(m => m.providers);
+	const from = uniqueArray(hard.flatMap(m => m.providers));
+	const after = from.filter(p => p > failure.cell);
 	return hard.length === 0 ? undefined : from.length === 0 ? `${name(failure.cell)} uses ${needs.join(', ')}, which no cell before it provides`
-		: `${name(failure.cell)} uses ${needs.join(', ')} from ${listed(from, name)}, which comes after it`;
+		: after.length === 0 ? `${name(failure.cell)} uses ${needs.join(', ')} from ${listed(from, name)}, which failed or was removed again before`
+			: `${name(failure.cell)} uses ${needs.join(', ')} from ${listed(after, name)}, which comes after it`;
 }
 
 /** A hazard of {@link orderHazards} in words: what the cell reads, and what to run before it. */

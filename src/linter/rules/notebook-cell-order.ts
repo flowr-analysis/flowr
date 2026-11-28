@@ -11,15 +11,17 @@ export type NotebookCellOrderConfig = MergeableRecord;
 
 export interface NotebookCellOrderResult extends LintingResult {
 	/** the name the cell reads before any cell above binds it */
-	readonly name:       string
+	readonly name:           string
 	/** what the name stands for: a variable, a package the called function comes from, a file, or global state */
-	readonly resource:   CellResource
+	readonly resource:       CellResource
 	/** the reading cell */
-	readonly cell:       CellIndex
+	readonly cell:           CellIndex
 	/** the cells that bind it */
-	readonly providers:  readonly CellIndex[]
+	readonly providers:      readonly CellIndex[]
 	/** the lines the code of {@link NotebookCellOrderResult#providers} starts at, which say the cells whatever counts them */
-	readonly providedAt: readonly number[]
+	readonly providedAt:     readonly number[]
+	/** whether a cell above that binds it fails itself when the notebook runs top to bottom, so it never binds it */
+	readonly providerFails?: boolean
 }
 
 /** A change of the lines `from` to `to` to `text` as a quick fix. */
@@ -65,21 +67,24 @@ export const NOTEBOOK_CELL_ORDER = {
 		const rows = (text ?? '').split(/\r?\n/);
 		const ast = await data.normalize();
 		const fix = await reorder(rows, facts, file?.path(), data);
-		const results: NotebookCellOrderResult[] = checkOrder(facts, facts.map((_, i) => i)).flatMap(({ cell, missing }) => missing.map(need => {
+		const failures = checkOrder(facts, facts.map((_, i) => i));
+		const fails = new Set(failures.filter(f => f.missing.some(m => !m.soft)).map(f => f.cell));
+		const results: NotebookCellOrderResult[] = failures.flatMap(({ cell, missing }) => missing.map(need => {
 			const loc = SourceLocation.fromNode(ast.idMap.get(need.id));
 			return {
-				certainty:    need.soft ? LintingResultCertainty.Uncertain : LintingResultCertainty.Certain,
-				involvedId:   need.id,
+				certainty:     need.soft ? LintingResultCertainty.Uncertain : LintingResultCertainty.Certain,
+				involvedId:    need.id,
 				loc,
-				name:         need.name,
-				resource:     need.resource,
+				name:          need.name,
+				resource:      need.resource,
 				cell,
-				providers:    need.providers,
-				providedAt:   need.providers.map(p => facts[p].cell.from),
+				providers:     need.providers,
+				providedAt:    need.providers.map(p => facts[p].cell.from),
+				providerFails: need.providers.some(p => p < cell && fails.has(p)),
 				/* only cells with fences or markers can be moved as text, a transcript or the json of a notebook cannot */
 				/* each fix is a single edit, the reorders are alternatives to one another */
-				quickFix:     fix.length > 0 ? fix.slice(0, 1) : undefined,
-				alternatives: fix.length > 1 ? fix.slice(1).map(f => [f]) : undefined
+				quickFix:      fix.length > 0 ? fix.slice(0, 1) : undefined,
+				alternatives:  fix.length > 1 ? fix.slice(1).map(f => [f]) : undefined
 			};
 		}));
 		return { results, '.meta': {} };
@@ -88,6 +93,11 @@ export const NOTEBOOK_CELL_ORDER = {
 		const at = `the cell at line ${r.providedAt.join(' or ')}`;
 		if(r.providers.length === 0) {
 			return 'is drawn on, but each cell starts with a new plot when the notebook is knitted, so this fails.';
+		}
+		/* every cell binding it is above, so it is not the order of these two that fails, but what happens in between */
+		if(r.providers.every(p => p < r.cell)) {
+			return r.providerFails ? `comes from ${at}, but that cell fails itself, so the notebook fails when run top to bottom.`
+				: `comes from ${at}, but is removed again before this cell, so the notebook fails when run top to bottom.`;
 		}
 		switch(r.resource) {
 			case CellResource.Package: return `comes from a package that only ${at} loads, so the notebook fails when run top to bottom.`;

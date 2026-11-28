@@ -2,10 +2,10 @@ import { assert, describe, test } from 'vitest';
 import { withTreeSitter } from '../_helper/shell';
 import { analyze } from '../_helper/analyzer';
 import { FlowrInlineTextFile } from '../../../src/project/context/flowr-file';
-import { LintingResultCertainty, LintingResults, LintQuickFix } from '../../../src/linter/linter-format';
+import { LintingPrettyPrintContext, LintingResultCertainty, LintingResults, LintQuickFix } from '../../../src/linter/linter-format';
 import { LintQuickFixes } from '../../../src/linter/linter-fix';
 import { SourceLocation } from '../../../src/util/range';
-import type { NotebookCellOrderResult } from '../../../src/linter/rules/notebook-cell-order';
+import { NOTEBOOK_CELL_ORDER, type NotebookCellOrderResult } from '../../../src/linter/rules/notebook-cell-order';
 
 const rmd = (cells: readonly string[]) => cells.map(c => `\`\`\`{r}\n${c}\n\`\`\`\n`).join('\nSome text\n\n');
 
@@ -22,6 +22,11 @@ describe('notebook cell order', withTreeSitter(parser => {
 			const found = await lint(text);
 			assert.deepStrictEqual(found.map(f => `${f.name} in cell ${f.cell} from ${f.providers.join()} at ${SourceLocation.format(f.loc)}`), ['model in cell 0 from 1 at nb.Rmd:2.9-13', 'd in cell 1 from 2 at nb.Rmd:8.27']);
 			assert.isTrue(found.every(f => f.certainty === LintingResultCertainty.Certain));
+		});
+		test('a read from a cell above that fails itself or is removed blames that, not the order of the two', async() => {
+			const message = async(cells: readonly string[]) => (await lint(rmd(cells))).filter(f => f.cell === 2).map(f => NOTEBOOK_CELL_ORDER.prettyPrint[LintingPrettyPrintContext.Full](f, {}));
+			assert.match((await message(['means <- tapply(petal, species, mean)', 'petal <- 1; species <- 1', 'print(means)'])).join(), /that cell fails itself/);
+			assert.match((await message(['x <- 1', 'rm(x)', 'print(x)'])).join(), /removed again before this cell/);
 		});
 		test('moving the cells up as the fixes say makes the notebook run top to bottom', async() => {
 			let fixed = text;

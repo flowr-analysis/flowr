@@ -220,7 +220,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('dev.off closes the device of its own cell', ['x <- c(1,2,3)', 'plot(x)', 'dev.off()'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]]);
 		orders('lines without a plot of its cell never run', ['x <- c(1,2,3)', 'plot(x)', 'lines(x)'], [[0, 1]]);
 		orders('a cell that plots and draws on it runs', ['x <- c(1,2,3)', 'plot(x); lines(x)'], [[0, 1]]);
-		for(const call of ['plot(x)', 'barplot(x, ylab = "weight")', 'hist(x)', 'boxplot(x)', 'plot(x ~ x)']) {
+		for(const call of ['plot(x)', 'barplot(x, ylab = "weight")', 'hist(x)', 'boxplot(x)', 'plot(x ~ x)', 'pie(x)', 'qqnorm(x)', 'symbols(x, x, circles = x)']) {
 			orders(`${call} opens its own plot`, ['x <- c(1,2,3)', `${call}; abline(h = 1)`], [[0, 1]]);
 		}
 	});

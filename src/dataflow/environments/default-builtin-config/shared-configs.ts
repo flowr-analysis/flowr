@@ -187,7 +187,7 @@ export const GraphicsPlotCreate = ['plot', 'plot.new', 'filled.contour', 'cdplot
 	'plot_ly', 'plotSimulatedResiduals', 'plotmeans', 'overplot', 'residplot', 'heatmap.2', 'lmplot2', 'sinkplot', 'textplot', 'boxplot2',
 	'ggarrange', 'ggboxplot', 'ggscatter', 'corrplot', 'plot_grid', 'wrap_plots', 'levelplot', 'image.plot', 'biplot', 'screeplot',
 	'interaction.plot', 'termplot', 'plot_model', 'emmip', 'qgraph', 'semPaths', 'pairs.panels', 'fa.diagram', 'corPlot', 'cor.plot', 'error.bars',
-	'scatter.hist', 'itemplot'];
+	'scatter.hist', 'itemplot', 'pie', 'qqnorm', 'symbols'];
 export const PlotCreate = GraphicsPlotCreate.concat(TinyPlotCrate, GgPlotCreate);
 /** the creators above that, other than base graphics, return their plot visibly instead of drawing it at once */
 export const VisiblePlotCreate: ReadonlySet<string> = new Set(['xyplot', 'stripplot', 'bwplot', 'dotplot', 'histogram', 'splom', 'leaflet', 'plot_ly', 'tm_shape', 'itemplot']);
@@ -250,9 +250,9 @@ export const GgPlotImplicitAddons = ['geom_count', 'geom_bin_2d', 'geom_spoke', 
 	'scale_fill_economist', 'scale_fill_fivethirtyeight', 'scale_colour_gradient_tableau', 'scale_colour_few', 'scale_color_calc', 'scale_fill_few',
 	'scale_fill_gdocs', 'scale_color_hc', 'scale_color_gdocs', 'scale_color_canva', 'scale_color_gradient_tableau', 'scale_fill_solarized',
 	'scale_fill_continuous_tableau', 'scale_colour_wsj', 'gradient_color', 'ggsurvplot_add_all'] as const;
-export const PlotFunctionsWithAddParam: Set<BrandedIdentifier> = new Set(['map', 'matplot', 'barplot', 'boxplot', 'image', 'contour', 'stripchart', 'sunflowerplot', 'plotCI', 'bandplot', 'barplot2', 'bubbleplot']);
-export const GraphicsPlotAddons: BrandedIdentifier[] = ['plot.window', 'points', 'abline', 'mtext', 'lines', 'text', 'legend', 'title', 'axis', 'polygon', 'polypath', 'pie', 'rect', 'segments', 'arrows', 'symbols',
-	'qqline', 'qqnorm', 'rasterImage', 'tiplabels', 'rug', 'grid', 'box', 'clip', 'matpoints', 'matlines'];
+export const PlotFunctionsWithAddParam: Set<BrandedIdentifier> = new Set(['map', 'matplot', 'barplot', 'boxplot', 'image', 'contour', 'stripchart', 'sunflowerplot', 'plotCI', 'bandplot', 'barplot2', 'bubbleplot', 'symbols']);
+export const GraphicsPlotAddons: BrandedIdentifier[] = ['plot.window', 'points', 'abline', 'mtext', 'lines', 'text', 'legend', 'title', 'axis', 'polygon', 'polypath', 'rect', 'segments', 'arrows',
+	'qqline', 'rasterImage', 'tiplabels', 'rug', 'grid', 'box', 'clip', 'matpoints', 'matlines'];
 export const GgPlotAddons = ['ggdraw', 'last_plot'];
 
 /** The packages exporting magrittr's `%>%`: the tidyverse and friends re-export the very same function. */

@@ -107,6 +107,15 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('data masking still reads the globals', ['df <- data.frame(a = 1)', 'with(df, a + k)', 'k <- 1'], [[0, 2, 1], [2, 0, 1]], undefined, 'script');
 		orders('graphics.off needs no device', ['plot(1:3)', 'graphics.off()'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('a pipe operator that dplyr exports as well', ['library(dplyr)', 'x <- 1:3 %>% sum'], [[0, 1]], undefined, 'script');
+		orders('eval of a parsed string binds what the string binds', ['eval(parse(text = "pv <- 1"))', 'print(pv)'], [[0, 1]], undefined, 'script');
+		orders('eval of a parsed string reads what the string reads', ['eval(parse(text = "print(pv)"))', 'pv <- 1'], [[1, 0]], undefined, 'script');
+		orders('load binds the names save stored', ['x <- 1; save(x, file = "o.RData")', 'rm(x)', 'load("o.RData"); print(x)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2]], undefined, 'script');
+		orders('load of a file of unknown names may bind any', ['x <- 1; save.image("all.RData")', 'rm(x)', 'load("all.RData"); print(x)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2]], undefined, 'script');
+		orders('attach of a data frame binds names', ['df <- data.frame(aa = 1)', 'attach(df)', 'print(aa)'], [[0, 1, 2]], undefined, 'script');
+		orders('attach of an environment binds its names', ['e <- new.env(); e$ev <- 1; attach(e)', 'print(ev)'], [[0, 1]], undefined, 'script');
+		orders('detach takes away what attach brought in', ['attach(list(bb = 2), name = "L")', 'detach("L")', 'print(bb)'], [[0, 1], [0, 2, 1]], undefined, 'script');
+		orders('detach without a name takes away the last attach', ['attach(list(bb = 2))', 'detach()', 'print(bb)'], [[0, 1], [0, 2, 1], [1, 0, 2]], undefined, 'script');
+		orders('detach needs what it detaches', ['attach(mtcars)', 'print(mean(hp))', 'detach(mtcars)'], [[0, 1, 2], [0, 2]], undefined, 'script');
 	});
 	describe('removals', () => {
 		orders('use after rm', ['x <- 5', 'rm(x)', 'print(x)'], [[0, 1], [0, 2, 1], [1, 0, 2]]);

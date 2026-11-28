@@ -551,9 +551,11 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		const same = (a: CellRead, b: CellRead) => a.resource === b.resource && a.name === b.name && a.soft === b.soft;
 		for(const use of raw[i].reads.filter((u, at, all) => all.findIndex(o => same(o, u) && o.kind === u.kind) === at && (u.kind !== SymbolKind.Any || !all.some(o => same(o, u) && o.kind !== SymbolKind.Any)))) {
 			const symbol = { resource: use.resource, name: use.name, kind: use.kind };
-			/* a cell that sets the state it reads (draws on the plot it opens) or binds what a function it calls reads needs no other cell for it */
-			const setBefore = use.resource !== CellResource.Variable && raw[i].effects.some(e => 'binds' in e.effect && binds(e.effect.binds, symbol) && before(e.at, use.id) < 0);
-			if(use.deferred && provides(f, symbol) || setBefore) {
+			/* a cell that sets the state it reads (draws on the plot it opens) or binds what a function it calls reads before the call needs no other cell for it */
+			const setBefore = (use.resource !== CellResource.Variable || use.deferred) && raw[i].effects.some(e => 'binds' in e.effect && binds(e.effect.binds, symbol) && before(e.at, use.id) < 0
+				/* what a function binds as it runs (`y <<- y + 1`) does not count for what it reads before */
+				&& (use.resource !== CellResource.Variable || cellOf(e.at) === i));
+			if(setBefore) {
 				continue;
 			}
 			/* a cell that removes a variable before it reads it (`rm(list = ls()); a + 1`) lacks it whatever ran before */

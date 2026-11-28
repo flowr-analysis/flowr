@@ -106,9 +106,9 @@ export const AmbientStateName = {
 	textConnection(this: void, name: BrandedIdentifier): AmbientStateName {
 		return `#text-connection:${name}` as const;
 	},
-	/** the file named `stem` (`data` for `out/data.csv`), so a read of a named file only sees writes that may hit it */
-	file(this: void, stem: string): AmbientStateName {
-		return `#file:${stem}` as const;
+	/** the file named `name` (`data.csv` for `out/data.csv`), so a read of a named file only sees writes that may hit it */
+	file(this: void, name: string): AmbientStateName {
+		return `#file:${name}` as const;
 	},
 	/** the pseudo variable holding the option `key`; setting the option replaces it */
 	option(this: void, key: BrandedIdentifier): AmbientStateName {

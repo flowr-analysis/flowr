@@ -135,8 +135,8 @@ function savedInto<OtherInfo>(paths: readonly string[], data: DataflowProcessorI
 	const names = new Set<BrandedIdentifier>();
 	let complete = true;
 	for(const path of paths) {
-		const stem = RString.unquote(path).split(/[/\\]/).at(-1)?.split('.')[0];
-		const writers = stem ? Resolve.byName(AmbientStateName.file(stem), data.environment) : undefined;
+		const name = RString.unquote(path).split(/[/\\]/).at(-1);
+		const writers = name ? Resolve.byName(AmbientStateName.file(name), data.environment) : undefined;
 		if(writers === undefined || writers.length === 0) {
 			return undefined;
 		}

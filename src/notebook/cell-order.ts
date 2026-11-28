@@ -432,7 +432,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			if(RString.is(named) && (resolved.length === 0 || resolved.some(o => cellOf(o.id) !== c || before(o.id, id) > 0))) {
 				/* `exists` asks without failing, so what it reads changes only what the cell does, unless the cell stops without it */
 				const asks = RFunctionCall.isNamed(node, Identifier.make('exists')) && !stopsOn(id);
-				read({ ...variable(named.content.str, SymbolKind.Any), id, call: false, ...asks ? { soft: true } : {} });
+				/* `get("c")` finds a function of R as well, which a plain read like `lm(data = data)` cannot use */
+				const ofR = baseRExportOwner(named.content.str) !== undefined;
+				read({ ...variable(named.content.str, SymbolKind.Any), id, call: false, ...asks || ofR ? { soft: true } : {} });
 			}
 		}
 		if(call) {
@@ -587,8 +589,7 @@ function valueReads(graph: DataflowGraph, ast: NormalizedAst, qualified: Readonl
  * Whether R provides the name itself in the way it is read: a call finds the functions of the base packages, any other read
  * the data sets R ships. A value named like a base function (`data`, `df`) still needs the cell that binds it.
  */
-/* a function of R serves a call and a read of either kind (`get("c")`), a data set any read */
-const providedByR = (name: string, kind: SymbolKind) => kind !== SymbolKind.Value && baseRExportOwner(name) !== undefined || kind !== SymbolKind.Function && datasetShape(name) !== undefined;
+const providedByR = (name: string, kind: SymbolKind) => kind === SymbolKind.Function ? baseRExportOwner(name) !== undefined : datasetShape(name) !== undefined;
 
 /** the value of an argument, or the node itself if it is none */
 const valueOf = (node: RNode<ParentInformation> | undefined) => RArgument.isWithValue(node) ? node.value : node;

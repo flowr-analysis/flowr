@@ -43,8 +43,12 @@ export const NOTEBOOK_CELL_ORDER = {
 	createSearch:        () => Q.from([]),
 	processSearchResult: async(_elements, _config, data) => {
 		const facts = await analyzeNotebook(data);
-		const file = data.inspectContext().files.getAllFiles().find(f => notebookCells(f).length > 0);
-		const rows = (file !== undefined && 'rawText' in file && typeof file.rawText === 'function' ? file.rawText() : file?.content().toString() ?? '').split(/\r?\n/);
+		const files = data.inspectContext().files;
+		const file = files.getAllFiles().find(f => notebookCells(f).length > 0);
+		/* the text of the notebook, from its file, or the code itself when it is given as text */
+		const text = file === undefined ? files.loadingOrder.getUnorderedRequests().find(r => r.request === 'text')?.content
+			: 'rawText' in file && typeof file.rawText === 'function' ? String(file.rawText()) : file.content().toString();
+		const rows = (text ?? '').split(/\r?\n/);
 		const ast = await data.normalize();
 		const fix = reorder(rows, facts, file?.path());
 		const results: NotebookCellOrderResult[] = checkOrder(facts, facts.map((_, i) => i)).flatMap(({ cell, missing }) => missing.map(need => {

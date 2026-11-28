@@ -226,6 +226,10 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		test('text that moves along may not take inline code above what it reads', async() => {
 			assert.isUndefined(await reordered(inline, true));
 		});
+		test('without the text of the cells nothing moves', async() => {
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', inline)] });
+			assert.isUndefined(reorderCells([''], await analyzeNotebook(analyzer), true));
+		});
 		test('the text above a cell moves along with it', async() => {
 			const doc = '```{r}\nprint(y)\n```\n\nWe set y:\n\n```{r}\ny <- 1\n```\n\nThe value is `r y`.\n';
 			assert.strictEqual(await reordered(doc, true), 'We set y:\n\n```{r}\ny <- 1\n```\n\n```{r}\nprint(y)\n```\n\nThe value is `r y`.\n');

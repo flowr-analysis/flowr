@@ -733,6 +733,10 @@ export function reorderCells(rows: readonly string[], facts: readonly CellFacts[
 	const end = (i: CellIndex) => facts[i].cell.tail ?? facts[i].cell.to;
 	/* the lines that move as one: a cell, and with `withText` the text above it, but never the text above the first cell */
 	const blocks = movable.map((c, k) => ({ from: withText && k > 0 ? end(movable[k - 1]) + 1 : facts[c].cell.head as number, to: end(c) }));
+	/* without the text of the cells (code given as text has none) there is nothing to move */
+	if(rows.length < blocks[blocks.length - 1].to) {
+		return undefined;
+	}
 	const blockOf = (line: number) => blocks.findIndex(b => line >= b.from && line <= b.to);
 	for(const order of workingOrders(facts).take(tries).filter(o => o.length === facts.length)) {
 		const wanted = order.flatMap(i => movable.includes(i) ? [movable.indexOf(i)] : []);

@@ -6,7 +6,7 @@ import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { type DataflowGraphVertexInfo, DfgVertex, VertexType  } from '../dataflow/graph/vertex';
 import { Dataflow } from '../dataflow/graph/df-helper';
 import { type Origin, OriginType } from '../dataflow/origin/dfg-get-origin';
-import { type BrandedIdentifier, Identifier, PkgName } from '../dataflow/environments/identifier';
+import { type BrandedIdentifier, type BrandedNamespace, Identifier, PkgName } from '../dataflow/environments/identifier';
 import { AmbientAccess, AmbientAccessKind } from '../dataflow/graph/ambient-access';
 import { type AmbientAccessSummary, AmbientPart, AmbientVerb } from '../dataflow/environments/ambient-effect';
 import { holds } from '../dataflow/internal/process/functions/call/built-in/built-in-ambient-state';
@@ -16,6 +16,7 @@ import type { DependencyInfo } from '../queries/catalog/dependencies-query/depen
 import { attachesPackage } from '../queries/catalog/dependencies-query/function-info/library-functions';
 import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RSymbol } from '../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
+import { builtInLookup } from '../dataflow/environments/query-fn-props';
 import { RLogical } from '../r-bridge/lang-4.x/ast/model/nodes/r-logical';
 import { RAccess } from '../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RFunctionCall, EmptyArgument  } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
@@ -87,7 +88,9 @@ export enum CellResource {
 	/** a file a cell writes, which another reads */
 	File = 'file',
 	/** a column a cell adds to a data frame (`d$c <- 1`, `d <- mutate(d, c = 1)`), named `d$c`, which a cell reading the bare name (`lm(c ~ x, data = d)`) needs and binding `d` anew takes away */
-	Column = 'column'
+	Column = 'column',
+	/** a state a call puts the object a name holds in (`solve(lp)`), named `lp#solved`, which a call needing it (`get.variables(lp)`) needs and binding `lp` anew takes away */
+	ObjectState = 'object-state'
 }
 
 export interface CellSymbol {
@@ -619,6 +622,31 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		columns.values().flatMap(s => s).filter(s => !keeps && s.name.startsWith(`${frame}$`)).forEach(s => effect(at, { removes: s }));
 		own.forEach(c => effect(at, { binds: column(frame, c) }));
 	}
+	/* the state a call puts the object its first argument names in, or needs it in, as flowR's built-ins state */
+	const builtIns = builtInLookup(ctx);
+	const objectStates = new Set<string>();
+	for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
+		/* a function of a package flowR does not resolve the call to is that of an attached package stating it */
+		const stated = bodies.has(id) ? undefined : builtIns(qualified.get(id) ?? vertex.name)?.objectState
+			?? attachedAnywhere.values().map(p => builtIns(Identifier.make(Identifier.getName(vertex.name), p as BrandedNamespace))?.objectState).find(s => s !== undefined);
+		const first = vertex.args.find(a => a !== EmptyArgument);
+		const object = stated === undefined || first === undefined ? undefined : valueOf(ast.idMap.get(first.nodeId));
+		if(stated === undefined || !RSymbol.is(object)) {
+			continue;
+		}
+		const state = (name: string) => resource(CellResource.ObjectState, `${Identifier.getName(object.content)}#${name}`);
+		if(stated.needs !== undefined) {
+			read({ ...state(stated.needs), id, call: false });
+			objectStates.add(state(stated.needs).name);
+		}
+		if(stated.sets !== undefined) {
+			effect(id, { binds: state(stated.sets) });
+			objectStates.add(state(stated.sets).name);
+		}
+	}
+	for(const { at, frame } of bindings.filter(b => !b.keeps)) {
+		objectStates.values().filter(s => s.startsWith(`${frame}#`)).forEach(s => effect(at, { removes: resource(CellResource.ObjectState, s) }));
+	}
 	/* the column a bare name reads is of the data the closest call around it is given (`data = d`, its first argument, or what is piped into it), if a cell adds the column to it */
 	const columnRead = (id: NodeId, name: string): readonly CellSymbol[] => {
 		for(let from = ast.idMap.get(id), at = from === undefined ? undefined : RNode.directParent(from, ast.idMap); at !== undefined; from = at, at = RNode.directParent(at, ast.idMap)) {
@@ -851,8 +879,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			needs.forEach((n, k) => needs[k] = optionReads.has(n.id) ? n : { ...n, soft: true });
 		}
 	}
-	/* a column counts as added only if the data had none of that name before, which the order of the notebook shows: there, it is there whenever read */
-	const isColumn = (n: CellNeed) => n.anyOf.length > 0 && n.anyOf.every(s => s.resource === CellResource.Column);
+	/* a column counts as added only if the data had none of that name before, and an object state as needed only if no other call put the object in it, which the order of the notebook shows: there, it is there whenever read */
+	const isColumn = (n: CellNeed) => n.anyOf.length > 0 && n.anyOf.every(s => s.resource === CellResource.Column || s.resource === CellResource.ObjectState);
 	for(let missing = checkOrder(facts, facts.keys().toArray()).flatMap(f => f.missing.filter(isColumn)); missing.length > 0; missing = checkOrder(facts, facts.keys().toArray()).flatMap(f => f.missing.filter(isColumn))) {
 		for(const f of facts) {
 			(f as { needs: readonly CellNeed[] }).needs = f.needs.filter(n => !isColumn(n) || !missing.some(m => m.id === n.id));

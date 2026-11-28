@@ -87,6 +87,11 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('rm in another environment keeps the global', ['x <- 1', 'e <- new.env(); rm("x", envir = e)', 'print(x)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2]], undefined, 'script');
 		orders('rm within local keeps the global', ['x <- 1', 'local(rm(x))', 'print(x)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2]], undefined, 'script');
 		orders('a super assignment within local binds the global', ['local({ lv <<- 1 })', 'print(lv)'], [[0, 1]], undefined, 'script');
+		orders('stopifnot fails without what exists asks for', ['stopifnot(exists("x"))', 'x <- 1'], [[1, 0]], undefined, 'script');
+		orders('get0 asks without failing', ['x <- get0("g0")', 'g0 <- 1'], [[0, 1], [1, 0]], undefined, 'script');
+		orders('try catches a read that fails', ['try(print(tt), silent = TRUE)', 'tt <- 1'], [[0, 1], [1, 0]], undefined, 'script');
+		orders('tryCatch with an error handler catches a read that fails', ['tryCatch(print(tc), error = function(e) NULL)', 'tc <- 1'], [[0, 1], [1, 0]], undefined, 'script');
+		orders('tryCatch with only finally does not', ['tryCatch(print(tf), finally = 1)', 'tf <- 1'], [[1, 0]], undefined, 'script');
 		orders('a pipe operator that dplyr exports as well', ['library(dplyr)', 'x <- 1:3 %>% sum'], [[0, 1]], undefined, 'script');
 	});
 	describe('removals', () => {

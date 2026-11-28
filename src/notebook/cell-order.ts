@@ -361,14 +361,26 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		}
 	}
 	const values = valueReads(graph, ast, qualified);
-	/* whether the condition `id` decides an `if` whose branches stop the cell (`if (!exists("x")) stop()`) */
+	/* whether the condition `id` decides an `if` whose branches stop the cell (`if (!exists("x")) stop()`), or `stopifnot` asserts it */
 	const stopsOn = (id: NodeId): boolean => {
-		let at = ast.idMap.get(id);
-		while(at !== undefined && !RIfThenElse.is(at)) {
-			at = at.info.parent === undefined ? undefined : ast.idMap.get(at.info.parent);
+		const enclosing = RNode.findEnclosing(id, ast.idMap, n => RIfThenElse.is(n) || RFunctionCall.isNamed(n, Identifier.make('stopifnot')));
+		const at = enclosing === undefined ? undefined : ast.idMap.get(enclosing);
+		if(!RIfThenElse.is(at)) {
+			return at !== undefined;
 		}
-		const branches = at === undefined ? [] : [at.then, ...at.otherwise === undefined ? [] : [at.otherwise]];
-		return branches.some(b => [...RNode.collectAllIds(b)].some(n => RFunctionCall.isNamed(ast.idMap.get(n), Identifier.make('stop'))));
+		return [at.then, ...at.otherwise === undefined ? [] : [at.otherwise]].some(b => [...RNode.collectAllIds(b)].some(n => RFunctionCall.isNamed(ast.idMap.get(n), Identifier.make('stop'))));
+	};
+	/* whether `id` runs in the expression of `try(...)` or of `tryCatch(..., error = )`, which catches its failure */
+	const caught = (id: NodeId): boolean => {
+		for(let at = ast.idMap.get(id); at !== undefined;) {
+			const parent = RNode.directParent(at, ast.idMap);
+			if(RFunctionCall.is(parent) && DfgVertex.hasOrigin(graph.getVertex(parent.info.id), BuiltInProcName.Try) && parent.arguments.find(a => a !== EmptyArgument) === at
+				&& (RFunctionCall.isNamed(parent, Identifier.make('try')) || parent.arguments.some(a => a !== EmptyArgument && a.name?.content === Identifier.make('error')))) {
+				return true;
+			}
+			at = parent;
+		}
+		return false;
 	};
 	/* a read that only runs once `exists("x")` said so (`if (exists("x")) x`) runs either way, without it it is just skipped */
 	const existsGuarded = (cds: readonly ControlDependency[] | undefined, name: string) => (cds ?? []).some(cd => {
@@ -442,8 +454,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			const target = vertex.args.find(a => a !== EmptyArgument);
 			const resolved = target === undefined ? [] : definedBy(graph, target.nodeId);
 			if(RString.is(named) && (resolved.length === 0 || resolved.some(o => cellOf(o.id) !== c || before(o.id, id) > 0))) {
-				/* `exists` asks without failing, so what it reads changes only what the cell does, unless the cell stops without it */
-				const asks = RFunctionCall.isNamed(node, Identifier.make('exists')) && !stopsOn(id);
+				/* `exists` and `get0` ask without failing, so what it reads changes only what the cell does, unless the cell stops without it */
+				const asks = (RFunctionCall.isNamed(node, Identifier.make('exists')) || RFunctionCall.isNamed(node, Identifier.make('get0'))) && !stopsOn(id);
 				/* `get("c")` finds a function of R as well, which a plain read like `lm(data = data)` cannot use */
 				const ofR = baseRExportOwner(named.content.str) !== undefined;
 				read({ ...variable(named.content.str, SymbolKind.Any), id, call: false, ...asks || ofR ? { soft: true } : {} });
@@ -455,7 +467,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		/* a definition of the cell itself only satisfies the read if it always happens before */
 		const local = (o: { id: NodeId }) => cellOf(o.id) === c && before(o.id, id) < 0 && (vertex.cds !== undefined || graph.getVertex(o.id)?.cds === undefined);
 		if(!user.every(local) || user.length === 0) {
-			read({ ...variable(name, kind), id, call, ...existsGuarded(vertex.cds, name) ? { soft: true } : {} });
+			read({ ...variable(name, kind), id, call, ...existsGuarded(vertex.cds, name) || caught(id) ? { soft: true } : {} });
 			/* what flowR resolves the read to binds the name, even where no assignment does (`attach`, `assign`, ...) */
 			/* unless it reads a variable, as calling `g` after `g <- make()` reaches the function `make` returns as well */
 			const assigned = user.some(o => o.type === OriginType.ReadVariableOrigin);

@@ -49,7 +49,7 @@ import { cfgToMermaid } from '../../src/util/mermaid/cfg';
 import { normalizedAstToMermaid } from '../../src/util/mermaid/ast';
 import treeSitterWasm from '../../node_modules/web-tree-sitter/tree-sitter.wasm';
 import rWasm from '../../node_modules/@davisvaughan/tree-sitter-r/tree-sitter-r.wasm';
-import { blank, button, checkbox, counted, el, wrap } from '../page-lib/dom';
+import { blank, button, checkbox, counted, el, showDialog, wrap } from '../page-lib/dom';
 import { explain } from '../page-lib/lint-text';
 import { evalInR, type RunInput, setupRunR } from './run-r';
 import { FileRole, FlowrInlineTextFile } from '../../src/project/context/flowr-file';
@@ -2435,16 +2435,15 @@ async function analyzer(code?: string, open?: string): Promise<FlowrAnalyzer> {
 	const project = projectFiles().map(([name, text]) => [name, isRSession(name, text) ? sessionAsScript(text) : text, isRSession(name, text)] as const);
 	/* what the analyzer was built with besides the contents, which an edit only changes in place */
 	const key = JSON.stringify([settings, project.map(([name, , session]) => [name, session]), files.filter(f => Analyzed.test(f.name)).map(f => f.name)]);
+	const restart = () => (live = { key, analyzer: freshAnalyzer(undefined, undefined, true) }).analyzer;
 	if(live?.key !== key) {
-		live = { key, analyzer: freshAnalyzer(undefined, undefined, true) };
-		return live.analyzer;
+		return restart();
 	}
 	const built = await live.analyzer;
 	const known = project.map(([name, content]) => [built.inspectContext().files.getFileByPath(name), content] as const);
 	/* a file the analyzer does not hold as it was handed over cannot be changed in place, so it starts over */
 	if(known.some(([file]) => !(file instanceof FlowrInlineTextFile))) {
-		live = { key, analyzer: freshAnalyzer(undefined, undefined, true) };
-		return live.analyzer;
+		return restart();
 	}
 	for(const [file, content] of known) {
 		if(file instanceof FlowrInlineTextFile && file.content() !== content) {
@@ -3237,20 +3236,7 @@ function ways(label: string, options: readonly (readonly [string, string, () => 
 const FoldedSliceLines = 3;
 
 function showWideSlice(kept: readonly number[], asked: string | undefined, code?: Rebuilt): void {
-	let dialog = document.getElementById('slicewide') as HTMLDialogElement | null;
-	if(dialog === null) {
-		dialog = Object.assign(document.createElement('dialog'), { id: 'slicewide' });
-		dialog.addEventListener('click', event => {
-			if(event.target === dialog) {
-				dialog?.close();
-			}
-		});
-		document.body.append(dialog);
-	}
-	const card = el('div', 'card slice-view slice-wide');
-	card.append(...sliceParts(kept, asked, true, code));
-	dialog.replaceChildren(el('h3', undefined, sliceTitle(asked)), card);
-	dialog.showModal();
+	showDialog('slicewide', el('h3', undefined, sliceTitle(asked)), wrap('div', 'card slice-view slice-wide', ...sliceParts(kept, asked, true, code)));
 }
 
 const CellStart = /^# %%/;

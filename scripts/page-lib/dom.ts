@@ -34,6 +34,19 @@ export function wrap<K extends keyof HTMLElementTagNameMap>(tag: K, className: s
 	return node;
 }
 
+/** the dialog `id`, made on first use, showing `content` over the page; a click beside it closes it */
+export function showDialog(id: string, ...content: readonly (Node | string)[]): HTMLDialogElement {
+	let dialog = document.getElementById(id) as HTMLDialogElement | null;
+	if(dialog === null) {
+		const made = dialog = Object.assign(el('dialog'), { id });
+		made.addEventListener('click', event => event.target === made && made.close());
+		document.body.append(made);
+	}
+	dialog.replaceChildren(...content);
+	dialog.showModal();
+	return dialog;
+}
+
 /** `3 items`, or `1 item` */
 export const counted = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
 

@@ -1,4 +1,4 @@
-import { button, checkbox, counted, el, wrap } from '../page-lib/dom';
+import { button, checkbox, counted, el, showDialog, wrap } from '../page-lib/dom';
 import { arraySum } from '../../src/util/collections/arrays';
 
 /** a table as the playground's `View()` hands it over */
@@ -288,19 +288,7 @@ function viewer(view: Viewed, state: ViewState, popped: boolean): HTMLElement {
 
 /** the table as a dialog filling most of the page, sharing what the inline one searches, sorts, and filters */
 function popOut(view: Viewed, state: ViewState): void {
-	let dialog = document.getElementById('dataview') as HTMLDialogElement | null;
-	if(dialog === null) {
-		dialog = Object.assign(document.createElement('dialog'), { id: 'dataview' });
-		dialog.addEventListener('click', event => {
-			if(event.target === dialog) {
-				dialog?.close();
-			}
-		});
-		document.body.append(dialog);
-	}
-	dialog.replaceChildren(viewer(view, state, true));
-	dialog.showModal();
-	dialog.querySelector<HTMLInputElement>('.dv-search')?.focus();
+	showDialog('dataview', viewer(view, state, true)).querySelector<HTMLInputElement>('.dv-search')?.focus();
 }
 
 /**

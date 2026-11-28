@@ -132,6 +132,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			assert.deepStrictEqual(key(workingOrders(await analyzeNotebook(analyzer)).toArray()), key([[0, 1], [1, 0, 2], [1, 2, 0]]));
 		});
 		orders('a call nothing defines may come from a package flowR does not know', ['library(lpSolveAPI)', 'lp <- make.lp(0, 4)'], [[0, 1]]);
+		orders('or from any other package attached', ['library(dplyr)', 'lp <- make.lp(0, 4)', 'library(lpSolveAPI)'], [[0, 1, 2], [0, 2, 1], [2, 0, 1], [2, 1, 0]]);
 		orders('a value no cell binds runs only once knitr runs no cell', ['print(nobody)', 'knitr::opts_chunk$set(eval = FALSE)'], [[1, 0]]);
 		orders('but not a value of a formula or a function body', ['f <- function() sample(x = 1:3, replace = F)', 'f(); lm(mpg ~ z, data = mtcars)', 'knitr::opts_chunk$set(eval = FALSE)'], [[0, 1, 2], [0, 2, 1], [2, 0, 1], [2, 1, 0]]);
 		/* knitting goes on after a chunk fails once `opts_chunk$set(error = TRUE)` ran */

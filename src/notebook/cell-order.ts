@@ -740,9 +740,11 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 				needs.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [ChunkOptions.eval[0]], providers: skippers });
 				continue;
 			}
-			/* a package flowR knows nothing of may export the call as well (`make.lp` once `library(lpSolveAPI)` ran) */
-			const unknown = (pkg: BrandedNamespace) => base === undefined && ctx.deps.getDependency(pkg)?.namespaceInfo === undefined && ctx.env.statedFor(pkg) === undefined;
-			const libs = !use.call || base !== undefined && !attachedAnywhere.has(String(base)) ? [] : [...attachedAnywhere].filter(l => packageOf(use.name, l) !== undefined || unknown(l)).map(l => resource(CellResource.Package, l));
+			/* a call no package flowR knows exports may come from any attached package once one is a package flowR knows nothing of (`make.lp` once `library(lpSolveAPI)` ran) */
+			const unknown = (pkg: BrandedNamespace) => ctx.deps.getDependency(pkg)?.namespaceInfo === undefined && ctx.env.statedFor(pkg) === undefined;
+			const exporting = [...attachedAnywhere].filter(l => packageOf(use.name, l) !== undefined);
+			const candidates = exporting.length > 0 || base !== undefined || ![...attachedAnywhere].some(unknown) ? exporting : [...attachedAnywhere];
+			const libs = !use.call || base !== undefined && !attachedAnywhere.has(String(base)) ? [] : candidates.map(l => resource(CellResource.Package, l));
 			if(libs.some(l => provides(f, l))) {
 				continue;
 			}

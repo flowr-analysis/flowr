@@ -2810,8 +2810,8 @@ const MermaidUrl = 'https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm
 type MermaidLib = { readonly default: { initialize(config: object): void, render(id: string, code: string): Promise<{ readonly svg: string }> } };
 let mermaidLib: Promise<MermaidLib> | undefined;
 const loadMermaid = () => mermaidLib ??= (import(/* the url is no module to bundle */ String(MermaidUrl)) as Promise<MermaidLib>).then(lib => {
-	/* a graph mermaid cannot draw says so in its card, never in a bomb mermaid puts at the end of the page */
-	lib.default.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: document.documentElement.dataset.theme === 'dark' || matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default' });
+	/* a graph mermaid cannot draw says so in its card, never in a bomb mermaid puts at the end of the page; a notebook of many cells has more edges than mermaid allows by default */
+	lib.default.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, maxEdges: 20_000, maxTextSize: 2_000_000, theme: document.documentElement.dataset.theme === 'dark' || matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default' });
 	return lib;
 }, (error: unknown) => {
 	/* a failed download is tried again the next time the tab draws */

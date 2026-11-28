@@ -14,7 +14,7 @@ import { getCallables, importOrigin } from '../../project/plugins/file-plugins/f
 import { DefaultMap } from '../../util/collections/defaultmap';
 import { getAllFunctionCallTargets, type LinkedFunctionResolver } from '../internal/linker';
 import { getAllRefsToSymbol } from '../origin/dfg-get-symbol-refs';
-import type { FlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
+import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 import { attachLibrary, type AttachSpec } from '../internal/process/functions/call/built-in/built-in-library';
 import { type Environment, EnvType, REnvironment, type REnvironmentInformation } from '../environments/environment';
 import { DepType } from '../../project/sigdb/schema';
@@ -392,21 +392,21 @@ function aliasedBaseR(graph: DataflowGraph, id: NodeId, origins: readonly Origin
 }
 
 /** The layers `library(pkg)` puts on an empty search path, innermost first, built by the {@link attachLibrary} the analysis uses: per attached package its namespace (exports) and imports layer, or for an unresolved one what flowR states about it or a bare {@link EnvType.LoadedNamespace}. */
-function libraryLayersOf(this: void, ctx: FlowrAnalyzerContext, pkg: BrandedNamespace, spec?: AttachSpec): readonly Environment[] {
+function libraryLayersOf(this: void, ctx: ReadOnlyFlowrAnalyzerContext, pkg: BrandedNamespace, spec?: AttachSpec): readonly Environment[] {
 	return [...REnvironment.searchPath(attachLibrary(pkg, ctx.deps.getDependency(pkg), ctx.env.makeCleanEnv(), ctx, spec).current)];
 }
 
 /** The `search()` entries `library(pkg)` adds, in `search()` order: `pkg`, its `Depends` and a meta-package's core set, recursively. */
-function libraryAttachesOf(this: void, ctx: FlowrAnalyzerContext, pkg: BrandedNamespace, spec?: AttachSpec): readonly BrandedNamespace[] {
+function libraryAttachesOf(this: void, ctx: ReadOnlyFlowrAnalyzerContext, pkg: BrandedNamespace, spec?: AttachSpec): readonly BrandedNamespace[] {
 	if(spec?.namespaceOnly) {
 		return []; // loading a namespace puts nothing on the search path
 	}
 	/* a package R attaches on startup is on the search path already, so a `Depends: methods` adds no entry */
-	return libraryLayersOf(ctx, pkg, spec).filter(l => l.t !== EnvType.Imports && l.n !== undefined && !AttachedBasePackageSet.has(l.n)).map(l => l.n as string);
+	return libraryLayersOf(ctx, pkg, spec).filter(l => l.t !== EnvType.Imports && l.n !== undefined && l.n !== '' && !AttachedBasePackageSet.has(l.n)).map(l => l.n as string);
 }
 
 /** The exports of `pkg` it re-exports from another package, mapped to that package (`%>%` of dplyr to `magrittr`). */
-function libraryReexportsOf(this: void, ctx: FlowrAnalyzerContext, pkg: BrandedNamespace): ReadonlyMap<BrandedIdentifier, BrandedNamespace> {
+function libraryReexportsOf(this: void, ctx: ReadOnlyFlowrAnalyzerContext, pkg: BrandedNamespace): ReadonlyMap<BrandedIdentifier, BrandedNamespace> {
 	const ns = ctx.deps.getDependency(pkg)?.namespaceInfo;
 	const reexports = new Map<BrandedIdentifier, BrandedNamespace>();
 	if(ns === undefined) {
@@ -422,7 +422,7 @@ function libraryReexportsOf(this: void, ctx: FlowrAnalyzerContext, pkg: BrandedN
 }
 
 /** The packages loading `pkg` loads directly: its `Depends` and `Imports`, its `NAMESPACE` imports, and a meta-package's core set. */
-function directLoadsOf(ctx: FlowrAnalyzerContext, pkg: BrandedNamespace): BrandedNamespace[] {
+function directLoadsOf(ctx: ReadOnlyFlowrAnalyzerContext, pkg: BrandedNamespace): BrandedNamespace[] {
 	const db = ctx.deps.signatures();
 	const dependency = ctx.deps.getDependency(pkg);
 	return [
@@ -435,7 +435,7 @@ function directLoadsOf(ctx: FlowrAnalyzerContext, pkg: BrandedNamespace): Brande
 }
 
 /** The namespaces `library(pkg)` loads, `pkg` first: the closure over {@link directLoadsOf} at the versions the analysis assumes. */
-function libraryLoadsOf(this: void, ctx: FlowrAnalyzerContext, pkg: BrandedNamespace): readonly BrandedNamespace[] {
+function libraryLoadsOf(this: void, ctx: ReadOnlyFlowrAnalyzerContext, pkg: BrandedNamespace): readonly BrandedNamespace[] {
 	const loaded = new Set([pkg]);
 	for(const p of loaded) {
 		for(const d of directLoadsOf(ctx, p)) {

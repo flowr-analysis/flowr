@@ -520,6 +520,15 @@ describe('Custom Environment Tracking', withTreeSitter(shell => {
 			}
 		);
 
+		assertDataflow(label('a function attached by a list literal is what a call finds behind a global value', ['dynamic-environment-resolution', 'function-calls']),
+			shell,
+			'attach(list(f = function() 1))\nf <- 42\nf()',
+			emptyGraph()
+				.call('3@f', 'f', [], { onlyBuiltIn: false })
+				.reads('3@f', '1@function').calls('3@f', '1@function'),
+			{ expectIsSubgraph: true, resolveIdsAsCriterion: true }
+		);
+
 		assertDataflow(label('attach with untracked object is a conservative side effect', ['dynamic-environment-resolution']),
 			shell,
 			'attach(some_obj)\nx',

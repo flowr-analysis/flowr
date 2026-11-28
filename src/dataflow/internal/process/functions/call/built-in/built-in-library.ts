@@ -40,7 +40,7 @@ import {
 	REnvironment,
 	type REnvironmentInformation
 } from '../../../../../environments/environment';
-import type { FlowrAnalyzerContext } from '../../../../../../project/context/flowr-analyzer-context';
+import type { ReadOnlyFlowrAnalyzerContext } from '../../../../../../project/context/flowr-analyzer-context';
 import { EdgeType } from '../../../../../graph/edge';
 import { isNotUndefined, isUndefined } from '../../../../../../util/assert';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
@@ -311,7 +311,7 @@ function parseUseSpec<OtherInfo>(
 }
 
 /** Materialize the empty built-in function-definition vertex for a package export (idempotent). */
-export function attachExportVertex(graph: DataflowGraph, builtInId: NodeId, environment: REnvironmentInformation, ctx: FlowrAnalyzerContext, cds?: readonly ControlDependency[]): void {
+export function attachExportVertex(graph: DataflowGraph, builtInId: NodeId, environment: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext, cds?: readonly ControlDependency[]): void {
 	if(graph.hasVertex(builtInId)) {
 		return;
 	}
@@ -346,12 +346,12 @@ function recordUnresolvedLibraryLoad(envInfo: REnvironmentInformation, pack: Bra
  * Attaches `pack` as `library(pack)` does: its resolved exports, else what flowR states about it, else a bare
  * {@link EnvType.LoadedNamespace} recording the load. The `library()` processor and `Dataflow.library` both use this.
  */
-export function attachLibrary(pack: BrandedNamespace, dependency: Package | undefined, envInfo: REnvironmentInformation, ctx: FlowrAnalyzerContext, spec: AttachSpec = {}, loadedAt?: NodeId, cds?: readonly ControlDependency[]): REnvironmentInformation {
+export function attachLibrary(pack: BrandedNamespace, dependency: Readonly<Package> | undefined, envInfo: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext, spec: AttachSpec = {}, loadedAt?: NodeId, cds?: readonly ControlDependency[]): REnvironmentInformation {
 	return attachPackage(pack, dependency, envInfo, ctx, spec, loadedAt, cds, new Set());
 }
 
 /** {@link attachLibrary}; `attaching` holds the packages already being attached, which closes a `Depends` cycle */
-function attachPackage(pack: BrandedNamespace, dependency: Package | undefined, envInfo: REnvironmentInformation, ctx: FlowrAnalyzerContext, spec: AttachSpec, loadedAt: NodeId | undefined, cds: readonly ControlDependency[] | undefined, attaching: ReadonlySet<BrandedNamespace>): REnvironmentInformation {
+function attachPackage(pack: BrandedNamespace, dependency: Readonly<Package> | undefined, envInfo: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext, spec: AttachSpec, loadedAt: NodeId | undefined, cds: readonly ControlDependency[] | undefined, attaching: ReadonlySet<BrandedNamespace>): REnvironmentInformation {
 	if(dependency?.namespaceInfo !== undefined) {
 		return attachResolved(dependency, envInfo, ctx, spec, loadedAt, attaching, cds);
 	}
@@ -475,7 +475,7 @@ function selectExports(callables: readonly BrandedIdentifier[], spec: AttachSpec
  * What a package's attached layer binds, built per name on the first lookup. An attach names thousands of exports
  * and a script mentions a few dozen, so the definitions are only made for the ones something asks about.
  */
-function lazyExports(pack: BrandedNamespace, exports: readonly AttachedExport[], ctx: FlowrAnalyzerContext, definedAt: NodeId | undefined, cds?: readonly ControlDependency[], ns?: NamespaceInfo): LazyBindings {
+function lazyExports(pack: BrandedNamespace, exports: readonly AttachedExport[], ctx: ReadOnlyFlowrAnalyzerContext, definedAt: NodeId | undefined, cds?: readonly ControlDependency[], ns?: NamespaceInfo): LazyBindings {
 	const byName = new Map(exports.map(exp => [Identifier.getName(Identifier.make(exp.as, pack)), exp] as const));
 	const aliases = exports.filter(exp => exp.as !== exp.exported).map(exp => `${exp.as}=${exp.exported}`);
 	return new LazyBindings(new Set(byName.keys()), name => [exportDefinition(pack, byName.get(name) as AttachedExport, ctx, definedAt, cds, ns)], `${pack}|${String(definedAt)}|${aliases.join(',')}|${ControlDependency.key(cds)}`);
@@ -485,7 +485,7 @@ function lazyExports(pack: BrandedNamespace, exports: readonly AttachedExport[],
  * The identifier definition binding a package export (or its alias) to its built-in function-definition.
  * The identity stays the plain export (so a call still materializes its `built-in:pkg:fn` vertex); whatever the configuration states about that name (processor, config, eval handler) rides along on top.
  */
-function exportDefinition(pack: BrandedNamespace, exp: AttachedExport, ctx: FlowrAnalyzerContext, definedAt: NodeId = NodeId.toBuiltIn(pack), cds?: readonly ControlDependency[], ns?: NamespaceInfo): IdentifierDefinition & { name: Identifier } {
+function exportDefinition(pack: BrandedNamespace, exp: AttachedExport, ctx: ReadOnlyFlowrAnalyzerContext, definedAt: NodeId = NodeId.toBuiltIn(pack), cds?: readonly ControlDependency[], ns?: NamespaceInfo): IdentifierDefinition & { name: Identifier } {
 	const identity = {
 		name:   Identifier.make(exp.as, pack),
 		type:   ReferenceType.Function,
@@ -511,12 +511,12 @@ function exportDefinition(pack: BrandedNamespace, exp: AttachedExport, ctx: Flow
  * Attaches `dependency`'s exports at `spec`'s {@link AttachSpec#pos|search position} (below global by default) and
  * returns the enriched environment (graph untouched). Used by `library()`, `import::from`, `box::use`, `requireNamespace`, and transitive side-effect propagation.
  */
-export function attachDependencyToEnvironment(dependency: Package, envInfo: REnvironmentInformation, ctx: FlowrAnalyzerContext, spec: AttachSpec = {}, definedAt?: NodeId): REnvironmentInformation {
+export function attachDependencyToEnvironment(dependency: Readonly<Package>, envInfo: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext, spec: AttachSpec = {}, definedAt?: NodeId): REnvironmentInformation {
 	return attachResolved(dependency, envInfo, ctx, spec, definedAt, new Set(), undefined);
 }
 
 /** {@link attachDependencyToEnvironment}, see {@link attachPackage} for `attaching` */
-function attachResolved(dependency: Package, envInfo: REnvironmentInformation, ctx: FlowrAnalyzerContext, spec: AttachSpec, definedAt: NodeId | undefined, attaching: ReadonlySet<BrandedNamespace>, cds: readonly ControlDependency[] | undefined): REnvironmentInformation {
+function attachResolved(dependency: Readonly<Package>, envInfo: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext, spec: AttachSpec, definedAt: NodeId | undefined, attaching: ReadonlySet<BrandedNamespace>, cds: readonly ControlDependency[] | undefined): REnvironmentInformation {
 	const pack = dependency.name;
 	if(isAttached(envInfo.current, pack, spec.namespaceOnly, cds)) {
 		return envInfo;
@@ -630,7 +630,7 @@ function attachedInEveryBranch(layer: Environment): boolean {
 /** Immutable base-layer chains, shared across analyses (layers clone before mutating); building one is O(N^2) in exports, so cache and reparent. */
 const baseNamespaceLayerCache = GlobalCaches.map<string, REnvironmentInformation['current']>('base-namespace-layers', CacheScope.Process, 8);
 
-function baseNamespaceCacheKey(ctx: FlowrAnalyzerContext, basePackages: readonly BrandedNamespace[]): string {
+function baseNamespaceCacheKey(ctx: ReadOnlyFlowrAnalyzerContext, basePackages: readonly BrandedNamespace[]): string {
 	return `${String(ctx.env.getCleanEnvFingerprint())}|${ctx.resolvedRVersion}|${basePackages.join(',')}|${ctx.deps.baseRSourceFingerprint()}`;
 }
 
@@ -638,7 +638,7 @@ function baseNamespaceCacheKey(ctx: FlowrAnalyzerContext, basePackages: readonly
  * Attach the {@link baseRPackages|base-R} exports below the global so bare base calls resolve without `library()`.
  * No-op when no database resolves a base package; the built layer is cached per {@link baseNamespaceCacheKey}.
  */
-export function attachBaseRNamespaces(env: REnvironmentInformation, ctx: FlowrAnalyzerContext): REnvironmentInformation {
+export function attachBaseRNamespaces(env: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext): REnvironmentInformation {
 	if(!ctx.config.solver.sigdb.linkBaseR || !ctx.deps.hasBaseRSource()) {
 		return env;
 	}
@@ -668,7 +668,7 @@ export function attachBaseRNamespaces(env: REnvironmentInformation, ctx: FlowrAn
  * Attach the project's declared `DESCRIPTION` dependencies below the global, mirroring base-R auto-attach, so their bare
  * calls resolve without an explicit `library()`; skips a dependency no database resolves, no-ops via {@link isAttached}.
  */
-export function attachDeclaredDependencies(env: REnvironmentInformation, ctx: FlowrAnalyzerContext): REnvironmentInformation {
+export function attachDeclaredDependencies(env: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext): REnvironmentInformation {
 	if(!ctx.config.solver.sigdb.linkDescriptionDependencies) {
 		return env;
 	}
@@ -684,7 +684,7 @@ export function attachDeclaredDependencies(env: REnvironmentInformation, ctx: Fl
 }
 
 /** attach the analyzed package's own `NAMESPACE importFrom(...)` symbols (by their bare name) below the global, so a bare imported call resolves to its source package */
-export function attachProjectImports(env: REnvironmentInformation, ctx: FlowrAnalyzerContext): REnvironmentInformation {
+export function attachProjectImports(env: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext): REnvironmentInformation {
 	const own = ctx.deps.getDependency('current')?.namespaceInfo;
 	if(own === undefined || own.importedPackages.size === 0) {
 		return env;
@@ -718,7 +718,7 @@ export function attachProjectImports(env: REnvironmentInformation, ctx: FlowrAna
 }
 
 /** Attaches the definitions flowR states for `pack`, for a package whose own exports nothing could resolve. */
-function attachStatedDefinitions(pack: BrandedNamespace, envInfo: REnvironmentInformation, ctx: FlowrAnalyzerContext, spec: AttachSpec, as?: EnvType, loadedAt?: NodeId, cds?: readonly ControlDependency[]): REnvironmentInformation {
+function attachStatedDefinitions(pack: BrandedNamespace, envInfo: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext, spec: AttachSpec, as?: EnvType, loadedAt?: NodeId, cds?: readonly ControlDependency[]): REnvironmentInformation {
 	const stated = ctx.env.statedFor(pack);
 	if(stated === undefined) {
 		return envInfo;
@@ -752,7 +752,7 @@ const AssumedAttachPosition = Number.MAX_SAFE_INTEGER;
  * Attaches the packages `solver.assumeAttachedPackages` names as if the code had called `library()` on them.
  * Covers the case where such a call is simply not part of what is being analyzed (a snippet, a chunk, a cell).
  */
-export function attachAssumedPackages(env: REnvironmentInformation, ctx: FlowrAnalyzerContext): REnvironmentInformation {
+export function attachAssumedPackages(env: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext): REnvironmentInformation {
 	const assumed = ctx.config.solver.assumeAttachedPackages;
 	if(assumed === undefined || assumed.length === 0) {
 		return env;
@@ -774,7 +774,7 @@ export function attachAssumedPackages(env: REnvironmentInformation, ctx: FlowrAn
  * to the package's own code without a call bringing them in. Modelled on the global env for R's resolution order.
  * @see https://cran.r-project.org/doc/manuals/r-release/R-exts.html#Data-in-packages
  */
-export function defineProjectSysdata(env: REnvironmentInformation, ctx: FlowrAnalyzerContext): REnvironmentInformation {
+export function defineProjectSysdata(env: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext): REnvironmentInformation {
 	const namespace = ctx.meta.getNamespace();
 	/* only a package has a namespace to lazy-load into */
 	if(namespace === undefined) {
@@ -794,11 +794,11 @@ export function defineProjectSysdata(env: REnvironmentInformation, ctx: FlowrAna
 }
 
 /** attach every project-level environment layer in order: base R namespaces, the project's own `importFrom` symbols, its declared dependencies, whatever the configuration assumes attached, then the package's own system data */
-export function attachProject(env: REnvironmentInformation, ctx: FlowrAnalyzerContext): REnvironmentInformation {
+export function attachProject(env: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext): REnvironmentInformation {
 	return defineProjectSysdata(attachAssumedPackages(attachDeclaredDependencies(attachProjectImports(attachBaseRNamespaces(env, ctx), ctx), ctx), ctx), ctx);
 }
 
-function imports(importsEnv: Environment, namespaceInfo: NamespaceInfo, ctx: FlowrAnalyzerContext) {
+function imports(importsEnv: Environment, namespaceInfo: NamespaceInfo, ctx: ReadOnlyFlowrAnalyzerContext) {
 	/* only what the NAMESPACE imports, not what those packages import in turn */
 	for(const [pkg, imported] of namespaceInfo.importedPackages) {
 		const importedDependency = ctx.deps.getDependency(pkg);

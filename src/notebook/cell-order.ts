@@ -452,7 +452,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			continue;
 		}
 		const call = DfgVertex.isFunctionCall(vertex);
-		if(!call && !partial && !DfgVertex.isUse(vertex) || call && Identifier.getNamespace(vertex.name) !== undefined) {
+		/* an assignment reads what it assigns, not a function (flowR may link one within `local` to the function it returns) */
+		const assignment = DfgVertex.hasOrigin(vertex, BuiltInProcName.Assignment) || DfgVertex.hasOrigin(vertex, BuiltInProcName.SuperAssignment);
+		if(!call && !partial && !DfgVertex.isUse(vertex) || call && (assignment || Identifier.getNamespace(vertex.name) !== undefined)) {
 			continue;
 		}
 		/* what a partial definition reads: the definitions of its name before it, not the replacement call it reads as well */
@@ -490,7 +492,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	}
 	/* calling a function reads what its body leaves open (and that of whatever it calls), wherever the function was defined */
 	for(const id of calls) {
-		for(const open of openReadsOfCalled(id, graph)) {
+		for(const open of openReadsOfCalled(id, graph, scoped)) {
 			const name = NodeId.recoverName(open, ast.idMap);
 			const call = DfgVertex.isFunctionCall(graph.getVertex(open));
 			if(name !== undefined) {
@@ -622,6 +624,9 @@ function boundKind(graph: DataflowGraph, id: NodeId): SymbolKind {
 	return kind;
 }
 
+/** Whether `id` is a name `rm` is given, which it does not read. */
+const removesNamed = (graph: DataflowGraph, id: NodeId) => graph.edgesTo(id).entries().some(([from, e]) => DfEdge.includesType(e, EdgeType.NonStandardEvaluation) && DfgVertex.hasOrigin(graph.getVertex(from), BuiltInProcName.Rm));
+
 /** Whether the definition is an assignment or what one assigns, which flowR knows as a definition of its own. */
 function isAssigned(graph: DataflowGraph, id: NodeId): boolean {
 	return DfgVertex.isVariableDefinition(graph.getVertex(id)) || graph.ingoingEdges(id)?.entries().some(([from, e]) => DfEdge.includesType(e, EdgeType.DefinedBy) && DfgVertex.isVariableDefinition(graph.getVertex(from))) === true;
@@ -676,9 +681,9 @@ const definedBy = (graph: DataflowGraph, id: NodeId): Origin[] => Dataflow.origi
 
 /**
  * The reads the functions a call runs leave open, through the functions these call in turn: the reads of their bodies
- * that resolve to nothing of the body itself (which is all a parameter or a local is).
+ * that resolve to nothing of the body itself (which is all a parameter or a local is) nor to what `local` defines (in `scoped`) the function is made in.
  */
-function openReadsOfCalled(call: NodeId, graph: DataflowGraph): NodeId[] {
+function openReadsOfCalled(call: NodeId, graph: DataflowGraph, scoped: ReadonlySet<NodeId>): NodeId[] {
 	const seen = new Set<NodeId>();
 	const found: NodeId[] = [];
 	for(const todo = [call]; todo.length > 0;) {
@@ -688,11 +693,12 @@ function openReadsOfCalled(call: NodeId, graph: DataflowGraph): NodeId[] {
 				continue;
 			}
 			seen.add(target);
-			const body = fn.subflow.graph;
-			for(const id of body) {
+			/* what the function defines, in the functions it defines as well (`inner <- function() v <<- 1`) */
+			const inside = (id: NodeId) => graph.idMap !== undefined && RNode.findEnclosing(id, graph.idMap, n => n.info.id === target) !== undefined;
+			for(const id of fn.subflow.graph) {
 				const vertex = graph.getVertex(id);
 				const resolved = definedBy(graph, id);
-				if((DfgVertex.isUse(vertex) || DfgVertex.isFunctionCall(vertex) && Identifier.getNamespace(vertex.name) === undefined) && (resolved.length === 0 || resolved.some(o => !body.has(o.id)))) {
+				if((DfgVertex.isUse(vertex) && !removesNamed(graph, id) || DfgVertex.isFunctionCall(vertex) && Identifier.getNamespace(vertex.name) === undefined) && (resolved.length === 0 || resolved.some(o => !inside(o.id) && !scoped.has(o.id)))) {
 					found.push(id);
 				}
 			}

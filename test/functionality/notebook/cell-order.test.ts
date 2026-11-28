@@ -98,6 +98,9 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('a function reads a global before it binds it', ['f <- function() { y <<- y + 1 }', 'y <- 0', 'f()'], [[0, 1, 2], [1, 0, 2]], undefined, 'script');
 		orders('what a function reads the cell may bind before the call', ['g <- function() y', 'y <- 1; g()', 'y <- 2'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]], undefined, 'script');
 		orders('but not after it', ['g <- function() y', 'g(); y <- 1', 'y <- 2'], [[0, 2, 1], [2, 0, 1]], undefined, 'script');
+		orders('rm in a function body reads nothing', ['x <- 1', 'f <- function() { x <- 2; rm(x) }; f()'], [[0, 1], [1, 0]], undefined, 'script');
+		orders('a nested function super-assigns a local of its parent', ['f <- function() { v <- 0; inner <- function() v <<- 1; inner(); v }', 'f()', 'v <- 3'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]], undefined, 'script');
+		orders('a closure made in local reads its own state', ['counter <- local({ n <- 0; function() { n <<- n + 1; n } })', 'counter()', 'n <- 5'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]], undefined, 'script');
 		orders('data masking still reads the globals', ['df <- data.frame(a = 1)', 'with(df, a + k)', 'k <- 1'], [[0, 2, 1], [2, 0, 1]], undefined, 'script');
 		orders('graphics.off needs no device', ['plot(1:3)', 'graphics.off()'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('a pipe operator that dplyr exports as well', ['library(dplyr)', 'x <- 1:3 %>% sum'], [[0, 1]], undefined, 'script');

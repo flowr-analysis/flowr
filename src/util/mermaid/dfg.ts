@@ -337,6 +337,12 @@ function graphToMermaidGraph(
 		draw(id => ids.has(id));
 		mermaid.nodeLines.push('end');
 	}
+	/* the groups stand one below the other in their order, as the cells of a notebook do, rather than side by side */
+	const shown = groups.flatMap((g, at) => g.ids.size > 0 ? [`${idPrefix}group-${at}`] : []);
+	const upwards = /flowchart\s+BT/.test(prefix ?? '');
+	for(let at = 1; at < shown.length; at++) {
+		mermaid.edgeLines.push(upwards ? `${shown[at]} ~~~ ${shown[at - 1]}` : `${shown[at - 1]} ~~~ ${shown[at]}`);
+	}
 	draw(id => !grouped.has(id));
 
 	return mermaid;

@@ -1000,10 +1000,10 @@ const valueOf = (node: RNode<ParentInformation> | undefined) => RArgument.isWith
 
 /**
  * Where the code defines what `id` reads or calls, leaving out R's own functions and constants. A read of a value bound
- * without an assignment (`x` once `attach(list(x = 1))` or `list2env(list(x = 1))` ran) has no origin, but reads the value or the argument naming it.
+ * without an assignment (`x` once `attach(list(x = 1))` or `list2env(list(x = 1))` ran) has no origin, but reads the value or the argument naming it, and lazy data (`lung` once `library(survival)` ran) the load attaching it.
  */
 const definedBy = (graph: DataflowGraph, id: NodeId): Origin[] => Dataflow.origin(graph, id)?.filter(o => o.type !== OriginType.BuiltInFunctionOrigin && o.type !== OriginType.ConstantOrigin)
-	?? (DfgVertex.isUse(graph.getVertex(id)) ? Dataflow.targetsOf(graph, id, EdgeType.Reads).filter(t => !NodeId.isBuiltIn(t) && (DfgVertex.isValue(graph.getVertex(t)) || RArgument.is(graph.idMap?.get(t)))).map(t => ({ type: OriginType.ConstantOrigin, id: t })) : []);
+	?? (DfgVertex.isUse(graph.getVertex(id)) ? Dataflow.targetsOf(graph, id, EdgeType.Reads).filter(t => !NodeId.isBuiltIn(t) && (DfgVertex.isValue(graph.getVertex(t)) || DfgVertex.isFunctionCall(graph.getVertex(t)) || RArgument.is(graph.idMap?.get(t)))).map(t => ({ type: OriginType.ConstantOrigin, id: t })) : []);
 
 /**
  * The reads the functions a call runs leave open, through the functions these call in turn: the reads of their bodies

@@ -8,7 +8,7 @@ import { yaml } from '@codemirror/legacy-modes/mode/yaml';
 import { stex } from '@codemirror/legacy-modes/mode/stex';
 import type { INotebookContent } from '@jupyterlab/nbformat';
 import { cellOptionLines, globalChunkOptions, isExecutableCell, parseRMarkdownFile, RTagRegex } from '../../src/project/plugins/file-plugins/files/flowr-rmarkdown-file';
-import { button, checkbox, counted, el, withIcon, wrap } from '../page-lib/dom';
+import { button, counted, el, withIcon, wrap } from '../page-lib/dom';
 import { codeOfInput, isRSession, parseRSession, PromptWidth } from './r-session';
 import { jupyterRecordedRuns } from '../../src/project/plugins/file-plugins/files/flowr-jupyter-file';
 import { parseSweave } from '../../src/project/plugins/file-plugins/files/flowr-sweave-file';
@@ -350,8 +350,6 @@ function dropCell(view: EditorView, markdown: boolean, head: number, line: numbe
 
 /** how many cells the panel details before it folds the rest */
 const ShownLinks = 5;
-/** whether reordering moves the text above each cell along with it */
-let moveText = false;
 const DragType = 'application/x-flowr-cell';
 const dropAt = StateEffect.define<{ readonly line: number, readonly above: boolean } | null>();
 /** the line a dragged cell would land at, marked while it is dragged */
@@ -446,7 +444,7 @@ function toggleCell(view: EditorView, markdown: boolean, head: number | undefine
 }
 
 const GripIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3h2v2H5zm4 0h2v2H9zM5 7h2v2H5zm4 0h2v2H9zm-4 4h2v2H5zm4 0h2v2H9z"/></svg>';
-const FoldIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10v1.5H3zm0 6.5h10V12H3zM8 6.2l2.4 2.4H5.6z"/></svg>';
+const FoldIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 1.5 8 4.5l3-3M5 14.5l3-3 3 3M2.5 8h11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 /** keeps the focus in the editor when `node` is pressed */
 function keepFocus<T extends HTMLElement>(node: T): T {
@@ -1347,20 +1345,17 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 		if(order === undefined) {
 			acts.append(topToBottom);
 		} else {
-			acts.append(button('nbact', 'Reorder the cells', 'move the cells so that the notebook runs top to bottom (ctrl+z takes it back)', () => {
-				const change = reorderCells(view.state.doc.toString().split('\n'), cellFacts, moveText);
-				stuck.textContent = `no order runs top to bottom ${moveText ? 'with' : 'without'} the text above each cell moving along`;
-				stuck.hidden = change !== undefined;
-				if(change !== undefined) {
-					replaceLines(view, change, 'input.reorder');
-				}
-			}));
-			if(markdown) {
-				acts.append(checkbox('nbpanel-check', moveText, checked => {
-					moveText = checked;
-					stuck.hidden = true;
-				}, ' with the text above each'));
+			/* the text between cells may belong to the cell below it, so both ways are offered when they differ */
+			const rows = view.state.doc.toString().split('\n');
+			const [alone, withText] = [false, true].map(text => reorderCells(rows, cellFacts, text));
+			if(alone !== undefined) {
+				acts.append(button('nbact', 'Reorder the cells', 'move only the cells so that the notebook runs top to bottom, the text stays where it is (ctrl+z takes it back)', () => replaceLines(view, alone, 'input.reorder')));
 			}
+			if(withText !== undefined && withText.text !== alone?.text) {
+				acts.append(button('nbact', 'Reorder with their text', 'move each cell together with the text above it, so that the notebook runs top to bottom (ctrl+z takes it back)', () => replaceLines(view, withText, 'input.reorder')));
+			}
+			stuck.textContent = 'no order of the cells runs top to bottom as the text stands';
+			stuck.hidden = alone !== undefined || withText !== undefined;
 			acts.append(button('nbact', 'Run in working order', `run every cell in a fresh session as ${order.join(', ')}`, () => {
 				const working = workingOrder();
 				const all = cells();

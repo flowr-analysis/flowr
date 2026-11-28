@@ -517,7 +517,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		}
 		/* the name a call resolved to, as an operator's lexeme is all of `x %>% f` */
 		const name = DfgVertex.isFunctionCall(vertex) ? Identifier.getName(vertex.name) : NodeId.recoverName(id, ast.idMap);
-		if(name === undefined) {
+		/* a call of what an expression gives (`opts_chunk$set(...)`) names nothing it reads, nor does `knitr::opts_chunk` read a global */
+		const node = ast.idMap.get(id);
+		if(name === undefined || RFunctionCall.isUnnamed(node) || RSymbol.is(node) && Identifier.getNamespace(node.content) !== undefined) {
 			continue;
 		}
 		/* a partial definition (`x[1] <- 5`, `x$a <- 1`) changes what is bound already, so it reads it and binds it anew */
@@ -538,7 +540,6 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		/* an assignment reads what it assigns, not a function (flowR may link one within `local` to the function it returns) */
 		const assignment = DfgVertex.hasOrigin(vertex, BuiltInProcName.Assignment) || DfgVertex.hasOrigin(vertex, BuiltInProcName.SuperAssignment);
 		/* an operator that assigns (`x %<>% rev`, which flowR runs as `x <- rev(x)`) is a call of the package it comes from */
-		const node = ast.idMap.get(id);
 		const written = RBinaryOp.is(node) ? Identifier.make(node.operator) : RFunctionCall.isNamed(node) ? Identifier.getName(node.functionName.content) : undefined;
 		if(assignment && DfgVertex.isFunctionCall(vertex) && written !== undefined && written !== Identifier.getName(vertex.name)) {
 			read({ ...variable(String(written), SymbolKind.Function), id: at, call: true });

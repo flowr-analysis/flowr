@@ -129,6 +129,8 @@ interface CellRead extends CellSymbol {
 	/** a read of a function body the cell calls, which a binding of the cell itself may satisfy as well */
 	readonly deferred?: true
 	readonly changes?:  true
+	/** what satisfies the read as well */
+	readonly or?:       readonly CellSymbol[]
 }
 
 /** The session between cells: what is bound, by {@link sessionKey}, and to what. */
@@ -140,6 +142,7 @@ const AnyName = '';
 const variable = (name: string, kind: SymbolKind): CellSymbol => ({ resource: CellResource.Variable, name, kind });
 const resource = (resource: CellResource, name: string): CellSymbol => ({ resource, name, kind: SymbolKind.Any });
 const PlotState = resource(CellResource.State, 'plot');
+const DeviceState = resource(CellResource.State, AmbientStateName.deviceOpener.slice(1));
 const SearchPathEntry = /^search-path:(.+)$/;
 const StatedSignatures = statedSignatures();
 /** a Sweave document knitr weaves rather than `Sweave`, as its vignette engine, the magic comment of RStudio, or its own code says */
@@ -607,8 +610,10 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			/* closing the active device fails without one, closing every one (`graphics.off()`) does not */
 			const closesActive = accesses.some(a => a.access === AmbientVerb.Closes && !a.names.includes('every'));
 			/* a high-level plot (`barplot`) opens the plot it adds to, and closing a fresh plot closes the device of the cell itself */
-			if(does(AmbientVerb.Adds) && !does(AmbientVerb.Resets) || closesActive && !startsAfresh(cells[c].runner, PlotState.name)) {
-				raw[c].reads.push({ ...PlotState, id: draw, call: false });
+			const adds = does(AmbientVerb.Adds) && !does(AmbientVerb.Resets);
+			if(adds || closesActive && !startsAfresh(cells[c].runner, PlotState.name)) {
+				/* closing needs a device open, which a device (`pdf(NULL)`) opens without a plot */
+				raw[c].reads.push({ ...PlotState, id: draw, call: false, ...adds ? {} : { or: [DeviceState] } });
 			}
 			if(does(AmbientVerb.Resets)) {
 				into({ binds: PlotState }, draw);
@@ -645,9 +650,10 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		const same = (a: CellRead, b: CellRead) => a.resource === b.resource && a.name === b.name && a.soft === b.soft;
 		for(const use of raw[i].reads.filter((u, at, all) => all.findIndex(o => same(o, u) && o.kind === u.kind) === at && (u.kind !== SymbolKind.Any || !all.some(o => same(o, u) && o.kind !== SymbolKind.Any)))) {
 			const symbol = { resource: use.resource, name: use.name, kind: use.kind };
+			const anyOf = [symbol, ...use.or ?? []];
 			/* a cell that sets the state it reads (draws on the plot it opens) or binds what a function it calls reads before the call needs no other cell for it */
 			/* a call that sets state reads its arguments first (`options(digits = getOption("digits") - 1)`) */
-			const setBefore = (use.resource !== CellResource.Variable || use.deferred) && raw[i].effects.some(e => 'binds' in e.effect && binds(e.effect.binds, symbol) && (use.deferred ? before(e.at, use.id) < 0 : endsBefore(e.at, use.id))
+			const setBefore = (use.resource !== CellResource.Variable || use.deferred) && raw[i].effects.some(e => 'binds' in e.effect && anyOf.some(s => binds((e.effect as { binds: CellSymbol }).binds, s)) && (use.deferred ? before(e.at, use.id) < 0 : endsBefore(e.at, use.id))
 				/* what a function binds as it runs (`y <<- y + 1`) does not count for what it reads before */
 				&& (use.resource !== CellResource.Variable || cellOf(e.at) === i))
 				|| raw[i].effects.some(e => bindsAnyOf(e.effect, symbol) && endsBefore(e.at, use.id));
@@ -672,11 +678,11 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 				}
 				continue;
 			}
-			const providers = facts.flatMap((o, j) => j !== i && provides(o, symbol) ? [j] : []);
+			const providers = facts.flatMap((o, j) => j !== i && anyOf.some(s => provides(o, s)) ? [j] : []);
 			/* what R provides itself (base functions, data sets) runs without any cell, a cell redefining it only changes what it reads */
 			const byR = use.resource === CellResource.Variable && providedByR(use.name, use.kind);
 			if(providers.length > 0) {
-				needs.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [symbol], providers, soft: use.soft ?? (byR ? true : undefined), changes: use.changes });
+				needs.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf, providers, soft: use.soft ?? (byR ? true : undefined), changes: use.changes });
 				continue;
 			}
 			if(use.resource !== CellResource.Variable) {
@@ -960,7 +966,8 @@ export interface OrderHazard {
 	readonly providers: readonly CellIndex[]
 }
 
-const drawsOn = (need: CellNeed) => need.resource === CellResource.State && need.name === PlotState.name;
+/* closing the device (`dev.off()`), which any open device satisfies, draws nothing */
+const drawsOn = (need: CellNeed) => need.resource === CellResource.State && need.name === PlotState.name && !need.anyOf.some(s => s.name === DeviceState.name);
 /** whether the cell binds the variable or state (as `runif` advances the seed) it needs from another cell, after reading it, but not a plot it opens anew after drawing on the old one */
 const rebinds = (facts: CellFacts, need: CellNeed) => !need.changes && (need.resource === CellResource.Variable || need.resource === CellResource.State && !drawsOn(need)) && need.anyOf.some(s => provides(facts, s));
 /** whether running the cell again changes what it did before: it builds on its own result or draws once more */

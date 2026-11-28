@@ -137,6 +137,9 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('Sweave keeps the plot', ['x <- c(1,2,3)', 'plot(x)', 'lines(x)'], [[0, 1, 2]], undefined, 'sweave');
 		orders('plot and lines', ['x <- c(1,2,3)', 'plot(x)', 'lines(x)'], [[0, 1, 2]], undefined, 'script');
 		orders('dev.off', ['x <- c(1,2,3)', 'plot(x)', 'dev.off()', 'lines(x)'], [[0, 1, 2], [0, 1, 3, 2]], undefined, 'script');
+		/* checked against R: dev.off() fails on the null device, but closes one a device call opened without a plot */
+		orders('dev.off closes a device opened without a plot', ['pdf(NULL)', 'dev.off()'], [[0, 1]], undefined, 'script');
+		orders('a png device', ['png("p.png")', 'dev.off()'], [[0, 1]], undefined, 'script');
 		orders('multiple plots', ['x <- c(1,2,3)', 'plot(x)', 'plot(x)', 'lines(x)'], [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 2, 3, 1]], undefined, 'script');
 		orders('a plot drawn from a formula opens the plot', ['d <- data.frame(x = 1:3, y = 1:3)', 'plot(y ~ x, data = d)', 'abline(1, 1)'], [[0, 1, 2]], undefined, 'script');
 	});

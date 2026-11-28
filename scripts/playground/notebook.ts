@@ -1,5 +1,6 @@
 /** R Markdown and Quarto as prose around R chunks, Jupyter as R scripts in the percent format (`# %%`), R console transcripts as commands among their output, every line kept where flowR sees it */
 import { uniqueArray } from '../../src/util/collections/arrays';
+import { applySplit, cellsInCycle, type CellSplit } from '../../src/notebook/cell-split';
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { Facet, Prec, StateEffect, StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { foldedRanges, foldEffect, foldService, StreamLanguage, type StreamParser, type StringStream, unfoldEffect } from '@codemirror/language';
@@ -671,8 +672,9 @@ let cellFacts: readonly CellFacts[] = [];
 let cellFactsOf: string | undefined;
 
 /** shows what the last analysis of the file `name` found the cells to need and provide, so runs and edits mark the cells they affect */
-export function showCellFacts(view: EditorView, facts: readonly CellFacts[], name: string): void {
+export function showCellFacts(view: EditorView, facts: readonly CellFacts[], name: string, split?: CellSplit): void {
 	cellFacts = facts;
+	cellSplit = split;
 	cellFactsOf = name;
 	view.dispatch({ effects: outputsChanged.of(null) });
 }
@@ -812,13 +814,19 @@ function topToBottomFailures(cells: readonly Cell[]): Map<number, string> {
 	}));
 }
 
-/** the first order in which every cell runs, `undefined` if none of the first few runs them all */
-let ordersOf: { readonly facts: readonly CellFacts[], readonly first: readonly number[] | undefined, readonly count: number } | undefined;
+/** `line 3` or `lines 3 to 5`, what a split moves */
+const linesOf = (split: CellSplit) => split.from === split.to ? `line ${split.from}` : `lines ${split.from} to ${split.to}`;
+/** the move of one statement that breaks a cycle of cells, if the notebook has one and a move mends it */
+let cellSplit: CellSplit | undefined;
+/** how many orders the panel counts, and how many of them it shows */
+const CountedOrders = 256, SampledOrders = 5;
+/** the orders that run every cell: the first, how many, and a few of them */
+let ordersOf: { readonly facts: readonly CellFacts[], readonly first: readonly number[] | undefined, readonly count: number, readonly samples: readonly (readonly number[])[] } | undefined;
 /* the orders depend on the facts alone, which change with an analysis, not with every key */
 function ordersOfFacts(): NonNullable<typeof ordersOf> {
 	if(ordersOf?.facts !== cellFacts) {
-		const orders = workingOrders(cellFacts).take(256).filter(o => o.length === cellFacts.length).toArray();
-		ordersOf = { facts: cellFacts, first: orders[0], count: orders.length };
+		const orders = workingOrders(cellFacts).take(CountedOrders).filter(o => o.length === cellFacts.length).toArray();
+		ordersOf = { facts: cellFacts, first: orders[0], count: orders.length, samples: orders.slice(0, SampledOrders) };
 	}
 	return ordersOf;
 }
@@ -1181,6 +1189,10 @@ interface NotebookStatus {
 	readonly cells:    number
 	/** how many of the first 256 orders run all cells */
 	readonly orders:   number
+	/** a few of the orders that run all cells, by the names of the cells */
+	readonly samples:  readonly (readonly CellChip[])[]
+	/** the cells that need each other so that no order runs them */
+	readonly cycle:    readonly string[]
 	/** the runs so far, by cell name, whether they went wrong, how long they took, and the line of the cell */
 	readonly trace:    readonly { readonly name: string, readonly wrong: boolean, readonly ms?: number, readonly line?: number }[]
 	/** whether the trace is what the file recorded rather than runs of the playground */
@@ -1224,6 +1236,8 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 			links:   linksOf(cellFacts, c => ({ name: nameOfFact(cells, c), line: cellFacts[c]?.cell.from })),
 			cells:   cellFacts.length,
 			orders:  ordersOfFacts().count,
+			samples: ordersOfFacts().samples.map(o => o.map(i => ({ name: nameOfFact(cells, i), line: cellFacts[i]?.cell.from }))),
+			cycle:   ordersOfFacts().first === undefined ? cellsInCycle(cellFacts).map(i => nameOfFact(cells, i)) : [],
 			trace:   ran(state).map(r => {
 				const cell = cellOfRun(state, code, r);
 				return { name: cell === undefined ? `${r.cell + 1}` : titleOf(cell, cells), wrong: cell !== undefined && status.get(cell.from)?.[2] === true, ms: r.ms, line: cell?.from };
@@ -1257,16 +1271,25 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 		});
 		chip.setAttribute('aria-expanded', String(statusOpen));
 		chip.append(failing.length === 0 ? iconOf('cm-cell-ok', CheckIcon, '') : iconOf('cm-cell-warn', WarnIcon, ''),
-			el('span', 'label', [failing.length === 0 ? 'runs top to bottom' : 'cells in the wrong order', ...issues.length > 0 ? [`${issues.length} run${issues.length === 1 ? '' : 's'} not reproducible`] : hazards.length > 0 ? [`${hazards.length} note${hazards.length === 1 ? '' : 's'}`] : []].join(', ')));
+			el('span', 'label', [failing.length === 0 ? 'runs top to bottom' : shown.cycle.length > 0 ? 'no order runs' : 'cells in the wrong order', ...issues.length > 0 ? [`${issues.length} run${issues.length === 1 ? '' : 's'} not reproducible`] : hazards.length > 0 ? [`${hazards.length} note${hazards.length === 1 ? '' : 's'}`] : []].join(', ')));
 		const panel = el('div', 'nbpanel');
 		panel.hidden = !statusOpen;
 		if(failing.length > 0) {
 			panel.append(el('div', 'nbpanel-head nbpanel-repro', 'Wrong order'), ...failing.map(f => el('div', 'nbpanel-line', f)));
 		}
-		if(order !== undefined) {
-			panel.append(el('div', 'nbpanel-line', `works as ${order.join(' \u2192 ')}`));
-		} else if(failing.length === 0) {
-			panel.append(el('div', 'nbpanel-line nbpanel-muted', `${shown.cells} cell${shown.cells === 1 ? '' : 's'}, ${orders >= 256 ? 'many orders run' : orders === 1 ? 'one order runs' : `${orders} orders run`} ${shown.cells === 1 ? 'it' : 'them all'}`));
+		if(shown.cycle.length > 0) {
+			panel.append(el('div', 'nbpanel-head nbpanel-repro', 'No order runs all cells'), el('div', 'nbpanel-line', `cells ${shown.cycle.join(', ')} need each other${cellSplit === undefined ? '' : `: moving ${linesOf(cellSplit)} into a cell of their own mends it`}`));
+		} else {
+			/* how many orders run, and a few of them to go by */
+			panel.append(el('div', 'nbpanel-head', orders >= CountedOrders ? `${CountedOrders} or more orders run all cells` : orders === 1 ? 'One order runs all cells' : `${orders} orders run all cells`));
+			for(const sample of shown.samples) {
+				const steps = el('div', 'nbpanel-line nbpanel-trace');
+				steps.append(...sample.flatMap((c, at) => [...at === 0 ? [] : [el('span', 'nbpanel-muted', '\u2192')], chipOf(c)]));
+				panel.append(steps);
+			}
+			if(orders > shown.samples.length) {
+				panel.append(el('div', 'nbpanel-line nbpanel-muted', `and ${orders >= CountedOrders ? 'many' : orders - shown.samples.length} more`));
+			}
 		}
 		panel.append(...detailRows('Cell details', links, chipOf));
 		if(hazards.length > 0) {
@@ -1295,6 +1318,14 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 		/* a reordering that finds no order says so, rather than doing nothing */
 		const stuck = el('div', 'nbpanel-line nbpanel-repro');
 		stuck.hidden = true;
+		/* a cycle no order mends comes first, with the move that does */
+		const split = cellSplit === undefined ? undefined : applySplit(view.state.doc.toString().split('\n'), cellFacts, cellSplit);
+		if(shown.cycle.length > 0 && split !== undefined) {
+			acts.append(button('nbact', `Move ${cellSplit === undefined ? '' : linesOf(cellSplit)} into a cell`, 'move these lines out of their cell into a cell of their own, so the notebook runs (ctrl+z takes it back)', () => {
+				const doc = view.state.doc;
+				view.dispatch({ changes: { from: doc.line(split.from).from, to: doc.line(split.to).to, insert: split.text }, userEvent: 'input.split' });
+			}));
+		}
 		if(order === undefined) {
 			acts.append(topToBottom);
 		} else {

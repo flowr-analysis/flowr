@@ -58,6 +58,7 @@ import { cellNamer, cellTitles, languageOf, loadNotebook, NotebookRun, notebookC
 import { analyzeNotebook, analyzeProject, type CellFacts, projectEntry } from '../../src/notebook/cell-order';
 import { Mermaid } from '../../src/util/mermaid/mermaid';
 import { CellGraph } from '../../src/notebook/cell-graph';
+import { splitForCycle } from '../../src/notebook/cell-split';
 import { CellOrderMermaid } from '../../src/notebook/cell-order-mermaid';
 import { fileBanner, reconstructToCode } from '../../src/reconstruct/reconstruct';
 import { keptAfterRemoval } from '../../src/slicing/static/removal-slice';
@@ -3532,7 +3533,7 @@ async function analyze(): Promise<number> {
 	editor.dispatch({ effects: setLints.of(marked) });
 	/* the lint rule on the cell order derived these already, so this costs no analysis; a transcript reaches flowR as a script, so its commands are named here */
 	const transcript = isRSession(files[active].name, textOf(active)) ? parseRSession(textOf(active)).flatMap(c => c.kind === 'input' ? [{ from: c.firstLine, to: c.firstLine + c.lines.length - 1 }] : []) : undefined;
-	showCellFacts(editor, await analyzeNotebook(built, transcript), files[active].name);
+	showCellFacts(editor, await analyzeNotebook(built, transcript), files[active].name, transcript === undefined ? await splitForCycle(built) : undefined);
 	shownLints = marked;
 	const fixable = found.flatMap(f => f.quickFix);
 	const acts = el('span', 'acts');

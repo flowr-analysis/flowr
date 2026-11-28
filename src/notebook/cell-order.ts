@@ -28,6 +28,7 @@ import { Resolve } from '../dataflow/environments/resolve-helper';
 import { runsBodyOnce } from '../dataflow/internal/process/functions/call/built-in/built-in-for-loop';
 import { RBinaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RPipe } from '../r-bridge/lang-4.x/ast/model/nodes/r-pipe';
+import { RUnaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-unary-op';
 import { isRNull } from '../abstract-interpretation/data-frame/arguments';
 import { RFunctionDefinition } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { type Line, SourceRange } from '../util/range';
@@ -162,6 +163,8 @@ const column = (frame: string, name: string) => resource(CellResource.Column, `$
 const ColumnAdders: readonly Identifier[] = [...Identifier.fromAll(PkgName.Dplyr, ['mutate', 'transmute', 'summarise', 'summarize', 'reframe']), Identifier.make('transform', PkgName.Base)];
 /** the calls making a data frame of their named arguments (`data.frame(x = 1)`) */
 const FrameMakers: readonly Identifier[] = [Identifier.make('data.frame', PkgName.Base), ...Identifier.fromAll(PkgName.Tibble, ['tibble', 'data_frame'])];
+/** what a binding does to the columns of the frame it binds, in the order it does it: add one, drop one, or keep only some (`select(d, a, b)`) */
+type ColumnOp = { readonly add: string } | { readonly drop: string } | { readonly keep: readonly string[] };
 const PlotState = resource(CellResource.State, 'plot');
 const DeviceState = resource(CellResource.State, AmbientStateName.deviceOpener.slice(1));
 /** what `opts_chunk$set` of a knitted cell sets for the cells after it: to run no chunk, or to keep knitting after an error */
@@ -542,7 +545,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		const evaluated = RNode.findEnclosing(id, ast.idMap, n => evaluatedBy.has(n.info.id));
 		return evaluated === undefined ? undefined : evaluatedBy.get(evaluated);
 	};
-	const bindings: { at: NodeId, frame: string, columns: readonly string[], keeps: boolean }[] = [];
+	const bindings: { at: NodeId, frame: string, ops: readonly ColumnOp[], keeps: boolean }[] = [];
 	for(const [id, vertex] of graph.vertices(true)) {
 		/* where the code runs, which for quoted code is where it is evaluated */
 		const at = runsAt(id);
@@ -623,12 +626,38 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			}
 		}
 	}
-	/* the columns a binding adds, and a binding not building on the frame it binds takes away those that others add */
-	const columns = new Map(bindings.flatMap(b => b.columns).map(c => [c, uniqueArray(bindings.filter(b => b.columns.includes(c)).map(b => b.frame)).map(f => column(f, c))]));
-	for(const { at, frame, columns: own, keeps } of bindings) {
-		columns.values().flatMap(s => s).filter(s => !keeps && s.name.startsWith(`${frame}$`)).forEach(s => effect(at, { removes: s }));
-		own.forEach(c => effect(at, { binds: column(frame, c) }));
-	}
+	/* the data the closest call around a read is given (`data = d`, its first argument, or what is piped into it) */
+	const dataOf = (id: NodeId): RNode<ParentInformation> | undefined => {
+		for(let from = ast.idMap.get(id), at = from === undefined ? undefined : RNode.directParent(from, ast.idMap); at !== undefined; from = at, at = RNode.directParent(at, ast.idMap)) {
+			const args = RFunctionCall.is(at) ? at.arguments.flatMap(a => a === EmptyArgument || a === from ? [] : [a]) : [];
+			const data = args.find(a => a.name !== undefined && ['data', '.data'].includes(String(Identifier.getName(a.name.content)))) ?? (RFunctionCall.is(at) && at.arguments[0] === from ? undefined : args.find(a => a.name === undefined));
+			/* a call masking its first argument too (`aes(x, y)`) has no data of its own */
+			if(data !== undefined && !(RFunctionCall.is(at) && data.value !== undefined && maskedBy(at.info.id, data.value.info.id))) {
+				return data.value;
+			}
+		}
+		return undefined;
+	};
+	/* the columns the data certainly has, as the call making it names them (`data.frame(x = 1)`), also through every assignment a name reads */
+	const madeColumns = (node: RNode<ParentInformation> | undefined): readonly string[] => {
+		if(RSymbol.is(node)) {
+			const made = (Dataflow.origin(graph, node.info.id) ?? []).map(o => {
+				const def = o.type === OriginType.ReadVariableOrigin ? ast.idMap.get(o.id) : undefined;
+				const assignment = def === undefined ? undefined : RNode.directParent(def, ast.idMap);
+				return RBinaryOp.is(assignment) && assignment.lhs.info.id === o.id && DfgVertex.hasOrigin(graph.getVertex(assignment.info.id), BuiltInProcName.Assignment) ? madeColumns(assignment.rhs) : [];
+			});
+			return made.length === 0 ? [] : made.reduce((a, b) => a.filter(c => b.includes(c)));
+		}
+		const fn = RFunctionCall.is(node) ? calledFunction(node.info.id) : undefined;
+		return fn !== undefined && RFunctionCall.is(node) && FrameMakers.some(m => Identifier.matches(fn, m))
+			? node.arguments.flatMap(a => a === EmptyArgument || a.name === undefined ? [] : [String(Identifier.getName(a.name.content))]) : [];
+	};
+	/* a name a data mask reads (`aes(x = x)` within `ggplot(d, ...)`, `lm(y ~ x, data = d)`) is the column of the data where the data has it, as R asks the data first */
+	const masked = (id: NodeId) => graph.edgesTo(id).entries().some(([from, e]) => DfEdge.includesType(e, EdgeType.NonStandardEvaluation) && DfgVertex.isFunctionCall(graph.getVertex(from)));
+	const maskedBy = (call: NodeId, id: NodeId) => {
+		const edge = graph.edgesTo(id).get(call);
+		return edge !== undefined && DfEdge.includesType(edge, EdgeType.NonStandardEvaluation);
+	};
 	/* the state a call puts the object its first argument names in, or needs it in, as flowR's built-ins state */
 	const builtIns = builtInLookup(ctx);
 	const objectStates = new Set<string>();
@@ -654,43 +683,32 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	for(const { at, frame } of bindings.filter(b => !b.keeps)) {
 		objectStates.values().filter(s => s.startsWith(`${frame}#`)).forEach(s => effect(at, { removes: resource(CellResource.ObjectState, s) }));
 	}
-	/* the column a bare name reads is of the data the closest call around it is given (`data = d`, its first argument, or what is piped into it), if a cell adds the column to it */
-	const dataOf = (id: NodeId): RNode<ParentInformation> | undefined => {
-		for(let from = ast.idMap.get(id), at = from === undefined ? undefined : RNode.directParent(from, ast.idMap); at !== undefined; from = at, at = RNode.directParent(at, ast.idMap)) {
-			const args = RFunctionCall.is(at) ? at.arguments.flatMap(a => a === EmptyArgument || a === from ? [] : [a]) : [];
-			const data = args.find(a => a.name !== undefined && ['data', '.data'].includes(String(Identifier.getName(a.name.content)))) ?? (RFunctionCall.is(at) && at.arguments[0] === from ? undefined : args.find(a => a.name === undefined));
-			/* a call masking its first argument too (`aes(x, y)`) has no data of its own */
-			if(data !== undefined && !(RFunctionCall.is(at) && data.value !== undefined && maskedBy(at.info.id, data.value.info.id))) {
-				return data.value;
-			}
+	/* the columns of the frames whose columns a cell changes, as named or read; a binding not building on the frame may bind any of them */
+	const known = new Map<string, Set<string>>();
+	bindings.forEach(({ frame, ops }) => ops.forEach(o => ('add' in o ? [o.add] : 'drop' in o ? [o.drop] : o.keep).forEach(c => (known.get(frame) ?? known.set(frame, new Set()).get(frame))?.add(c))));
+	raw.flatMap(r => r.reads).filter(r => !r.call).forEach(r => known.get(rootFrame(dataOf(r.id)) ?? '')?.add(r.name));
+	const added = (frame: string, name: string) => bindings.some(b => b.frame === frame && b.ops.some(o => 'add' in o && o.add === name));
+	const maybe = (frame: string, name: string) => column(frame, `${name}?`);
+	for(const { at, frame, ops, keeps } of bindings.filter(b => known.has(b.frame))) {
+		const all = [...known.get(frame) ?? []];
+		const removes = (names: readonly string[]) => names.forEach(c => [column(frame, c), maybe(frame, c)].forEach(s => effect(at, { removes: s })));
+		if(!keeps) {
+			removes(all);
+			all.forEach(c => effect(at, { binds: maybe(frame, c) }));
 		}
-		return undefined;
-	};
+		for(const o of ops) {
+			removes('add' in o ? [] : 'drop' in o ? [o.drop] : all.filter(c => !o.keep.includes(c)));
+			('add' in o ? [o.add] : 'drop' in o ? [] : o.keep).forEach(c => effect(at, { binds: column(frame, c) }));
+		}
+	}
+	/* a column a cell adds was not there before, any other may come with the frame unless a cell drops it */
 	const columnRead = (id: NodeId, name: string): readonly CellSymbol[] => {
 		const frame = rootFrame(dataOf(id));
-		return columns.get(name)?.filter(s => frame !== undefined && s.name === `${frame}$${name}`) ?? [];
+		const drops = bindings.some(b => b.frame === frame && b.ops.some(o => !('add' in o)));
+		return frame === undefined || !known.has(frame) ? [] : added(frame, name) ? [column(frame, name)] : drops ? [column(frame, name), maybe(frame, name)] : [];
 	};
-	/* the columns the data certainly has, as the call making it names them (`data.frame(x = 1)`), also through every assignment a name reads */
-	const madeColumns = (node: RNode<ParentInformation> | undefined): readonly string[] => {
-		if(RSymbol.is(node)) {
-			const made = (Dataflow.origin(graph, node.info.id) ?? []).map(o => {
-				const def = o.type === OriginType.ReadVariableOrigin ? ast.idMap.get(o.id) : undefined;
-				const assignment = def === undefined ? undefined : RNode.directParent(def, ast.idMap);
-				return RBinaryOp.is(assignment) && assignment.lhs.info.id === o.id && DfgVertex.hasOrigin(graph.getVertex(assignment.info.id), BuiltInProcName.Assignment) ? madeColumns(assignment.rhs) : [];
-			});
-			return made.length === 0 ? [] : made.reduce((a, b) => a.filter(c => b.includes(c)));
-		}
-		const fn = RFunctionCall.is(node) ? calledFunction(node.info.id) : undefined;
-		return fn !== undefined && RFunctionCall.is(node) && FrameMakers.some(m => Identifier.matches(fn, m))
-			? node.arguments.flatMap(a => a === EmptyArgument || a.name === undefined ? [] : [String(Identifier.getName(a.name.content))]) : [];
-	};
-	/* a name a data mask reads (`aes(x = x)` within `ggplot(d, ...)`, `lm(y ~ x, data = d)`) is the column of the data where the data has it, as R asks the data first */
-	const masked = (id: NodeId) => graph.edgesTo(id).entries().some(([from, e]) => DfEdge.includesType(e, EdgeType.NonStandardEvaluation) && DfgVertex.isFunctionCall(graph.getVertex(from)));
-	const maskedBy = (call: NodeId, id: NodeId) => {
-		const edge = graph.edgesTo(id).get(call);
-		return edge !== undefined && DfEdge.includesType(edge, EdgeType.NonStandardEvaluation);
-	};
-	const inData = (id: NodeId, name: string) => masked(id) && madeColumns(dataOf(id)).includes(name);
+	/* unless a cell may drop the column again */
+	const inData = (id: NodeId, name: string) => masked(id) && madeColumns(dataOf(id)).includes(name) && columnRead(id, name).length === 0;
 	/* a call above the definition of its function (`g()` before a cell binds `g <- function() ...`) runs the functions the other cells bind under its name */
 	const definitions = Dataflow.definitionsByName(graph);
 	const byName = new Map<NodeId, NodeId[]>();
@@ -950,14 +968,14 @@ function boundKind(graph: DataflowGraph, id: NodeId): SymbolKind {
  * The columns the definition `def` of a frame adds (`d$c <- 1`, `d <- d |> mutate(c = 1)`), leaving out one it reads as well
  * (`d$c <- d$c * 2`), which was there before, and whether the value it binds builds on the frame (so it `keeps` its columns).
  */
-function addedColumns(def: NodeId, graph: DataflowGraph, ast: NormalizedAst, qualified: ReadonlyMap<NodeId, Identifier | undefined>, keeps: boolean): { columns: readonly string[], keeps: boolean } {
+function addedColumns(def: NodeId, graph: DataflowGraph, ast: NormalizedAst, qualified: ReadonlyMap<NodeId, Identifier | undefined>, keeps: boolean): { ops: readonly ColumnOp[], keeps: boolean } {
 	/* `d$c <- v` is a replacement of the access, `d <- v` an assignment, and `d %<>% f()` an assigning call binding what its right side gives */
 	const origin = (n: RNode<ParentInformation>) => DfgVertex.hasOrigin(graph.getVertex(n.info.id), BuiltInProcName.Assignment) || DfgVertex.hasOrigin(graph.getVertex(n.info.id), BuiltInProcName.Replacement);
 	const found = ast.idMap.get(RNode.findEnclosing(def, ast.idMap, origin) ?? '');
 	const target = RFunctionCall.is(found) ? undefined : found;
 	const assignment = RAccess.is(target) ? RNode.directParent(target, ast.idMap) : target;
 	if(target !== undefined && (!RBinaryOp.is(assignment) || !RAccess.is(target) && !RNode.collectAllIds(assignment.lhs).has(def))) {
-		return { columns: [], keeps };
+		return { ops: [], keeps };
 	}
 	const piped = RFunctionCall.is(found) ? found.arguments[1] : undefined;
 	const value = !RBinaryOp.is(assignment) ? valueOf(piped === EmptyArgument ? undefined : piped) : assignment.rhs === target ? assignment.lhs : assignment.rhs;
@@ -972,26 +990,42 @@ function addedColumns(def: NodeId, graph: DataflowGraph, ast: NormalizedAst, qua
 	const reads = (node: RNode<ParentInformation> | undefined, name: string | undefined) => within(node).some(n => RSymbol.is(n) && n.lexeme === name || columnOf(n) === name);
 	if(RAccess.is(target)) {
 		const name = columnOf(target);
-		return { columns: name === undefined || isRNull(value) || reads(value, name) ? [] : [name], keeps: true };
+		/* `d$c <- NULL` drops the column */
+		return { ops: name === undefined || reads(value, name) ? [] : [isRNull(value) ? { drop: name } : { add: name }], keeps: true };
 	}
 	/* the named arguments of the calls adding columns along the pipe that gives the value, but not one reading the column it sets (`mutate(d, c = c + 1)`) */
-	const adds = (node: RNode<ParentInformation> | undefined): string[] => {
+	const adds = (node: RNode<ParentInformation> | undefined, piped = false): ColumnOp[] => {
 		if(node !== undefined && DfgVertex.hasOrigin(graph.getVertex(node.info.id), BuiltInProcName.Pipe)) {
-			return (RBinaryOp.is(node) || RPipe.is(node) ? [node.lhs, node.rhs] : RFunctionCall.is(node) ? node.arguments.map(a => valueOf(a === EmptyArgument ? undefined : a)) : []).flatMap(adds);
+			return (RBinaryOp.is(node) || RPipe.is(node) ? [node.lhs, node.rhs] : RFunctionCall.is(node) ? node.arguments.map(a => valueOf(a === EmptyArgument ? undefined : a)) : []).flatMap((n, i) => adds(n, i > 0));
 		}
-		/* a built-in flowR cannot tie to a package (as no package database says where `mutate` comes from) by its name */
-		const call = RFunctionCall.is(node) ? graph.getVertex(node.info.id) : undefined;
-		const fn = call === undefined ? undefined : qualified.get(call.id) ?? (DfgVertex.isFunctionCall(call) && Dataflow.origin(graph, call.id)?.some(o => o.type === OriginType.BuiltInFunctionOrigin) ? call.name : undefined);
-		if(!RFunctionCall.is(node) || fn === undefined || !ColumnAdders.some(a => Identifier.matches(fn, a))) {
+		if(!RFunctionCall.is(node)) {
 			return [];
 		}
-		const data = node.arguments.find(a => a !== EmptyArgument && a.name === undefined);
-		return [...adds(valueOf(data === EmptyArgument ? undefined : data)), ...node.arguments.flatMap(a => {
-			const name = a === EmptyArgument || a.name === undefined ? undefined : String(Identifier.getName(a.name.content));
-			return name === undefined || a === EmptyArgument || isRNull(a.value) || reads(a.value, name) ? [] : [name];
+		/* a built-in flowR cannot tie to a package (as no package database says where `mutate` comes from) by its name */
+		const call = graph.getVertex(node.info.id);
+		const fn = qualified.get(node.info.id) ?? (DfgVertex.isFunctionCall(call) && Dataflow.origin(graph, node.info.id)?.some(o => o.type === OriginType.BuiltInFunctionOrigin) ? call.name : undefined);
+		const data = piped ? undefined : node.arguments.find(a => a !== EmptyArgument && a.name === undefined);
+		const args = node.arguments.flatMap(a => a === EmptyArgument || a === data ? [] : [a]);
+		const before = adds(valueOf(data === EmptyArgument ? undefined : data));
+		const named = (a: RArgument<ParentInformation>) => a.name === undefined ? undefined : String(Identifier.getName(a.name.content));
+		/* `select(d, a, b)` keeps only the columns it names, `select(d, -a)` drops them, and `rename(d, b = a)` drops `a` for `b` */
+		const symbols = args.map(a => a.name === undefined && RSymbol.is(a.value) ? a.value.lexeme : undefined);
+		const negated = args.map(a => a.name === undefined && RUnaryOp.is(a.value) && a.value.operator === '-' && RSymbol.is(a.value.operand) ? a.value.operand.lexeme : undefined);
+		if(fn !== undefined && Identifier.matches(fn, Identifier.make('select', PkgName.Dplyr))) {
+			return [...before, ...symbols.every(c => c !== undefined) ? [{ keep: symbols }] : negated.every(c => c !== undefined) ? negated.map(c => ({ drop: c })) : []];
+		}
+		if(fn !== undefined && Identifier.matches(fn, Identifier.make('rename', PkgName.Dplyr))) {
+			return [...before, ...args.flatMap(a => RSymbol.is(a.value) && named(a) !== undefined ? [{ drop: a.value.lexeme }, { add: named(a) as string }] : [])];
+		}
+		if(fn === undefined || !ColumnAdders.some(a => Identifier.matches(fn, a))) {
+			return before;
+		}
+		return [...before, ...args.flatMap(a => {
+			const name = named(a);
+			return name === undefined || isRNull(a.value) || reads(a.value, name) ? [] : [{ add: name }];
 		})];
 	};
-	return { columns: adds(value), keeps: keeps || within(value).some(n => RSymbol.is(n) && n.lexeme === frame) };
+	return { ops: adds(value), keeps: keeps || within(value).some(n => RSymbol.is(n) && n.lexeme === frame) };
 }
 
 /** the variable the data comes from, along its first arguments (`d |> filter(a > 1)`, `subset(d, a > 1)`) */

@@ -23,7 +23,7 @@ const Formats = {
 } as const;
 type Format = keyof typeof Formats;
 
-async function factsOf(parser: KnownParser, cells: readonly string[], sigDb?: SigDbSource, format: Format = 'rmd') {
+async function factsOf(parser: KnownParser, cells: readonly string[], sigDb?: SigDbSource | false, format: Format = 'rmd') {
 	const [file, text] = Formats[format];
 	const analyzer = await analyze(parser, { request: 'file', content: file }, { files: [new FlowrInlineTextFile(file, text(cells))], sigDb });
 	return analyzeNotebook(analyzer);
@@ -33,7 +33,7 @@ const scriptFacts = (parser: KnownParser, cells: readonly string[]) => factsOf(p
 const key = (orders: readonly (readonly number[])[]) => orders.map(o => o.join(',')).sort();
 
 describe('Notebook cell orders', withTreeSitter(parser => {
-	function orders(name: string, cells: readonly string[], expected: readonly (readonly number[])[], sigDb?: SigDbSource, format: Format = 'rmd') {
+	function orders(name: string, cells: readonly string[], expected: readonly (readonly number[])[], sigDb?: SigDbSource | false, format: Format = 'rmd') {
 		test(`${name} (${format})`, async() => {
 			const facts = await factsOf(parser, cells, sigDb, format);
 			assert.lengthOf(facts, cells.length, 'every cell is found');
@@ -182,15 +182,26 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		});
 	});
 	/* checked with R: `lm(y ~ x, data = d)` fails with `object 'y' not found` until a cell adds the column `y` to `d` */
+	/* without a package database, so they need no download */
 	describe('columns', () => {
-		orders('a formula reads the column a cell adds', ['d <- data.frame(x = 1:3)', 'd$y <- d$x * 2', 'lm(y ~ x, data = d)'], [[0, 1, 2]]);
-		orders('as mutate adds it', ['library(dplyr)\nd <- data.frame(x = 1:3)', 'd <- d %>% mutate(y = x * 2)', 'lm(y ~ x, data = d)'], [[0, 1, 2]]);
-		orders('as an assigning pipe adds it', ['library(magrittr)\nlibrary(dplyr)\nd <- data.frame(x = 1:3)', 'd %<>% mutate(y = x * 2)', 'lm(y ~ x, data = d)'], [[0, 1, 2]]);
-		orders('a column the frame had before does not count', ['d <- data.frame(x = 1:3)', 'd$x <- d$x * 2', 'lm(x ~ 1, data = d)'], [[0, 1, 2], [0, 2, 1]]);
-		orders('nor one of another frame', ['d <- data.frame(x = 1:3)', 'd$y <- d$x * 2', 'e <- read.csv("e.csv")\nlm(y ~ x, data = e)'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]]);
-		orders('nor one read before the cell adding it', ['d <- read.csv("a.csv")', 'lm(y ~ x, data = d)', 'd$y <- 1'], [[0, 1, 2], [0, 2, 1]]);
+		orders('a formula reads the column a cell adds', ['d <- data.frame(x = 1:3)', 'd$y <- d$x * 2', 'lm(y ~ x, data = d)'], [[0, 1, 2]], false);
+		orders('as mutate adds it', ['library(dplyr)\nd <- data.frame(x = 1:3)', 'd <- d %>% mutate(y = x * 2)', 'lm(y ~ x, data = d)'], [[0, 1, 2]], false);
+		orders('as an assigning pipe adds it', ['library(magrittr)\nlibrary(dplyr)\nd <- data.frame(x = 1:3)', 'd %<>% mutate(y = x * 2)', 'lm(y ~ x, data = d)'], [[0, 1, 2]], false);
+		orders('a column the frame had before does not count', ['d <- data.frame(x = 1:3)', 'd$x <- d$x * 2', 'lm(x ~ 1, data = d)'], [[0, 1, 2], [0, 2, 1]], false);
+		orders('nor one of another frame', ['d <- data.frame(x = 1:3)', 'd$y <- d$x * 2', 'e <- read.csv("e.csv")\nlm(y ~ x, data = e)'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]], false);
+		orders('nor one read before the cell adding it', ['d <- read.csv("a.csv")', 'lm(y ~ x, data = d)', 'd$y <- 1'], [[0, 1, 2], [0, 2, 1]], false);
+		/* checked with R: a formula or filter reading a column fails with `object 'b' not found` once select, rename, or `<- NULL` dropped it */
+		orders('select keeps only the columns it names', ['library(dplyr)\nd <- data.frame(a = 1, b = 2)', 'd <- d %>% filter(b > 0)', 'd <- select(d, a)'], [[0, 1, 2], [0, 2]], false);
+		orders('a negated select drops the column', ['library(dplyr)\nd <- data.frame(a = 1, b = 2)', 'lm(b ~ a, data = d)', 'd <- d %>% select(-b)'], [[0, 1, 2], [0, 2]], false);
+		orders('as does rename', ['library(dplyr)\nd <- data.frame(a = 1, b = 2)', 'lm(b ~ a, data = d)', 'd <- rename(d, e = b)'], [[0, 1, 2], [0, 2]], false);
+		orders('and assigning NULL', ['d <- data.frame(a = 1, b = 2)', 'lm(b ~ a, data = d)', 'd$b <- NULL'], [[0, 1, 2], [0, 2]], false);
+		test('binding the frame anew brings it back', async() => {
+			const facts = await factsOf(parser, ['library(dplyr)\nd <- data.frame(a = 1, b = 2)', 'lm(b ~ a, data = d)', 'd <- select(d, a)', 'd <- read.csv("d.csv")'], false);
+			assert.isEmpty(checkOrder(facts, [0, 2, 3, 1]));
+			assert.deepStrictEqual(checkOrder(facts, [0, 3, 2, 1]).map(f => f.cell), [1]);
+		});
 		test('binding the frame anew takes the column away', async() => {
-			const facts = await factsOf(parser, ['d <- data.frame(x = 1:3)', 'd$y <- d$x', 'lm(y ~ x, data = d)', 'd <- data.frame(x = 4:6)']);
+			const facts = await factsOf(parser, ['d <- data.frame(x = 1:3)', 'd$y <- d$x', 'lm(y ~ x, data = d)', 'd <- data.frame(x = 4:6)'], false);
 			assert.isEmpty(checkOrder(facts, [0, 3, 1, 2]));
 			assert.deepStrictEqual(checkOrder(facts, [0, 1, 3, 2]).map(f => f.cell), [2]);
 		});

@@ -333,6 +333,10 @@ function graphToMermaidGraph(
 		}
 	};
 	for(const [at, { label, ids }] of groups.entries()) {
+		/* an empty subgraph would show as a box of its own */
+		if(ids.size === 0) {
+			continue;
+		}
 		mermaid.nodeLines.push(`\nsubgraph "${idPrefix}group-${at}" ["${Mermaid.escape(label)}"]`);
 		draw(id => ids.has(id));
 		mermaid.nodeLines.push('end');

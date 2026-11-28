@@ -38,14 +38,16 @@ export const CellGraph = {
 		}
 		return result;
 	},
-	/** The vertices of `graph` boxed by the cell whose lines they stand in, `name` saying what to call a cell. */
-	groups(this: void, graph: DataflowGraph, facts: readonly CellFacts[], name: (cell: number) => string = i => `${i + 1}`): { readonly label: string, readonly ids: ReadonlySet<NodeId> }[] {
-		const lines = facts.map(() => new Set<NodeId>());
+	/** The vertices of `graph` boxed by the cell (or file) whose lines they stand in, `label` saying what to call each box. */
+	groups(this: void, graph: DataflowGraph, facts: readonly CellFacts[], label: (cell: number) => string = i => `cell ${i + 1}`): { readonly label: string, readonly ids: ReadonlySet<NodeId> }[] {
+		const ids = facts.map(() => new Set<NodeId>());
 		for(const id of graph.rootIds()) {
-			const line = SourceRange.getStartLine(graph.idMap?.get(id)?.location);
-			const cell = line === undefined ? -1 : facts.findIndex(f => line >= f.cell.from && line <= f.cell.to);
-			lines[cell]?.add(id);
+			const node = graph.idMap?.get(id);
+			const line = SourceRange.getStartLine(node?.location);
+			/* the cells of a project are whole files, which all start at line 1 */
+			const cell = line === undefined ? -1 : facts.findIndex(f => (f.cell.file === undefined || f.cell.file === node?.info.file) && line >= f.cell.from && line <= f.cell.to);
+			ids[cell]?.add(id);
 		}
-		return facts.map((_, i) => ({ label: `cell ${name(i)}`, ids: lines[i] }));
+		return facts.map((_, i) => ({ label: label(i), ids: ids[i] }));
 	}
 } as const;

@@ -308,7 +308,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		const file = ast.idMap.get(id)?.info.file;
 		return sourcedBy.find(s => file?.endsWith(s.file) === true)?.cell ?? lineCell(id);
 	};
-	const posOf = (id: NodeId) => ast.idMap.get(id)?.info.fullRange ?? [0, 0];
+	const posOf = (id: NodeId): readonly [number, number, number, number] => ast.idMap.get(id)?.info.fullRange ?? [0, 0, 0, 0];
 	const raw = cells.map(() => ({ reads: [] as CellRead[], effects: [] as { at: NodeId, effect: CellEffect }[] }));
 	const rangeOf = (id: NodeId) => SourceRange.ownFromNode(ast.idMap.get(id));
 	const effect = (at: NodeId | undefined, e: CellEffect) => at === undefined ? undefined : raw[cellOf(at)]?.effects.push({ at, effect: 'binds' in e ? { ...e, range: rangeOf(at), id: at } : e });
@@ -323,8 +323,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 				effect(k.killedBy ?? k.reference.nodeId, { removes: resource(CellResource.Variable, name) });
 			}
 		} else {
-			/* a removal of names flowR cannot tell may remove any, so it removes all but those it keeps */
-			effect(k.kind === 'all' ? k.killedBy : undefined, { clears: true, except: k.except === undefined ? undefined : [...k.except] });
+			/* a removal of names flowR cannot tell may remove any; the names its `except` lists are those bound again after it,
+			   which the effects of the cell bind again in their order anyway */
+			effect(k.kind === 'all' ? k.killedBy : undefined, { clears: true });
 		}
 	}
 	const attachedAnywhere = new Set<string>();
@@ -339,6 +340,12 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	const qualified = Dataflow.qualifyAll(graph);
 	/* the bodies of the functions, which run only once called */
 	const bodies = new Set(graph.verticesOfType(VertexType.FunctionDefinition).flatMap(([, f]) => f.subflow.graph));
+	/* what `local(...)` and `with(...)` define stays in an environment of their own */
+	const scoped = new Set(graph.verticesOfType(VertexType.FunctionCall).filter(([, v]) => DfgVertex.hasOrigin(v, BuiltInProcName.Local) || DfgVertex.hasOrigin(v, BuiltInProcName.With))
+		.flatMap(([id]) => {
+			const call = ast.idMap.get(id);
+			return call === undefined ? [] : [...RNode.collectAllIds(call)].filter(inner => inner !== id);
+		}));
 	const calls: NodeId[] = [];
 	/* the code each cell runs itself, not the bodies of the functions it defines */
 	const scopes = cells.map(() => new Set<NodeId>());
@@ -376,17 +383,20 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		if(name === undefined) {
 			continue;
 		}
-		if(DfgVertex.isVariableDefinition(vertex)) {
-			if(!vertex.par) {
+		/* a partial definition (`x[1] <- 5`, `x$a <- 1`) changes what is bound already, so it reads it rather than binds it */
+		const partial = DfgVertex.isVariableDefinition(vertex) && vertex.par === true;
+		if(DfgVertex.isVariableDefinition(vertex) && !partial) {
+			if(!scoped.has(id)) {
 				effect(id, { binds: variable(RString.unquote(name), graph.outgoingEdges(id)?.keys().some(t => DfgVertex.isFunctionDefinition(graph.getVertex(t))) ? SymbolKind.Function : SymbolKind.Value) });
 			}
 			continue;
 		}
 		const call = DfgVertex.isFunctionCall(vertex);
-		if(!call && !DfgVertex.isUse(vertex) || call && Identifier.getNamespace(vertex.name) !== undefined) {
+		if(!call && !partial && !DfgVertex.isUse(vertex) || call && Identifier.getNamespace(vertex.name) !== undefined) {
 			continue;
 		}
-		const user = definedBy(graph, id);
+		/* what a partial definition reads: the definitions of its name before it, not the replacement call it reads as well */
+		const user = partial ? Dataflow.targetsOf(graph, id, EdgeType.Reads).filter(t => DfgVertex.isVariableDefinition(graph.getVertex(t))).map(target => ({ id: target })) : definedBy(graph, id);
 		const kind = call ? SymbolKind.Function : values.has(id) ? SymbolKind.Value : SymbolKind.Any;
 		/* `get("x")` and `exists("x")` read the name they are given (flowR resolves it on a vertex of its own), unless the cell binds it itself */
 		if(call && DfgVertex.hasOrigin(vertex, BuiltInProcName.Get)) {
@@ -465,6 +475,11 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		}
 	}
 
+	/* whether the code of `a` ends before that of `b` starts, so a removal is done before a read, not around it */
+	const endsBefore = (a: NodeId, b: NodeId) => {
+		const [ea, sb] = [posOf(a), posOf(b)];
+		return ea[2] < sb[0] || ea[2] === sb[0] && ea[3] < sb[1];
+	};
 	const before = (a: NodeId, b: NodeId) => {
 		const [pa, pb] = [posOf(a), posOf(b)];
 		return pa[0] - pb[0] || pa[1] - pb[1];
@@ -480,6 +495,15 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			/* a cell that sets the state it reads (draws on the plot it opens) or binds what a function it calls reads needs no other cell for it */
 			const setBefore = use.resource !== CellResource.Variable && raw[i].effects.some(e => 'binds' in e.effect && binds(e.effect.binds, symbol) && before(e.at, use.id) < 0);
 			if(use.deferred && provides(f, symbol) || setBefore) {
+				continue;
+			}
+			/* a cell that removes a variable before it reads it (`rm(list = ls()); a + 1`) lacks it whatever ran before */
+			/* only what a cell binds is in the global environment that `rm` clears, R's own functions are not */
+			const removedBefore = use.resource === CellResource.Variable && facts.some(o => provides(o, symbol)) && raw[i].effects.some(e => endsBefore(e.at, use.id)
+				&& ('removes' in e.effect && e.effect.removes.name === use.name || 'clears' in e.effect && !e.effect.except?.includes(use.name)));
+			if(removedBefore) {
+				/* no symbol of any session satisfies it */
+				needs.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [], providers: [] });
 				continue;
 			}
 			/* state the cell starts afresh with comes from no other cell, a draw without a plot of its own fails */

@@ -49,6 +49,12 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('cycle', ['x <- y', 'y <- z', 'z <- x'], [[]]);
 		orders('self loop', ['x <- x + 1', 'x <- 2', 'print(x)'], [[1, 0, 2], [1, 2, 0]]);
 		orders('multiple definitions in one cell', ['x <- 2\nx <- x + 1', 'print(x)'], [[0, 1]]);
+		/* found by the counterexample rounds: changing part of a name needs the name, here bound only by a later cell */
+		orders('a cell that removes what it reads lacks it in every order', ['rm(list = ls()); a <- a + 1', 'a <- 3'], [[1]], undefined, 'script');
+		orders('clearing the global environment leaves the functions of R', ['rm(list = ls()); barplot(1:3)', 'x <- 1'], [[0, 1], [1, 0]], undefined, 'script');
+		orders('what local defines stays in its own environment', ['local({ b <- 9 })', 'b <- b + 1', 'print(b)'], [[0, 1, 2], [1, 0, 2], [1, 2, 0]], undefined, 'script');
+		orders('a partial definition needs what it changes', ['b[1] <- 5', 'b <<- 4'], [[1, 0]], undefined, 'script');
+		orders('a partial definition after its definition in the cell needs nothing', ['b <- 1; b[1] <- 5', 'print(b)'], [[0, 1]], undefined, 'script');
 		orders('partial definitions do not define', ['x<-data.frame()\nx$a <- x$a + 1\nx$b <- x$b + 1', 'x<-data.frame()'], [[0, 1], [1, 0]]);
 		orders('unknown links to both', ['x <- 1', 'x <- function() { print("hi")  }', 'print(x)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0]]);
 		orders('a local definition satisfies a later read', ['x <- 1; print(x)', 'x <- 2'], [[0, 1], [1, 0]]);

@@ -159,6 +159,7 @@ describe('playground', { concurrent: false }, () => {
 		const page = await open({ name: 'nb.Rnw', code });
 		await page.until(() => expect(page.document.querySelector('#nbstatus .nbchip')?.textContent).toBe('cells in the wrong order'));
 		expect(page.document.querySelectorAll('#editor .cm-cell-run')).toHaveLength(2);
+		expect(page.code()).toContain('<<show>>=');
 		expect(page.document.querySelector('#nbstatus .nbpanel')?.textContent).toContain('cell 1 / show uses x from cell 2');
 		page.close();
 		expect(page.errors).toEqual([]);

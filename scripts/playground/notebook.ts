@@ -1080,6 +1080,8 @@ function decorate(view: EditorView, markdown: boolean, editable: boolean, runs: 
 		}
 	}
 	const inCell = new Set<number>();
+	/* a chunk header stays as written, a `# %%` marker gives way to the name of its cell */
+	const fenced = markdown || view.state.facet(SweaveFile);
 	for(const cell of cells) {
 		const kind = `cm-cell cm-cell-${cell.kind}${cell.runs ? '' : ' cm-cell-off'}${cell.output ? ' cm-session-out' : ''}${related(cell)}`;
 		/* what a cell shows of its last run may be out of date: its code fades until it runs again */
@@ -1087,13 +1089,13 @@ function decorate(view: EditorView, markdown: boolean, editable: boolean, runs: 
 		const note = cell.kind === 'meta' ? cell.label : cell.kind === 'text' && markdown ? 'markdown' : undefined;
 		if(cell.head !== undefined) {
 			at(cell.head, lineDeco(`${kind} cm-cell-head`, note));
-			if(!markdown && cell.head <= doc.lines) {
+			if(!fenced && cell.head <= doc.lines) {
 				const head = doc.line(cell.head);
 				found.push(Decoration.replace({ widget: new CellLabel(cell.kind === 'text' ? 'markdown' : titleOf(cell, cells)) }).range(head.from, head.to));
 			}
 			inCell.add(cell.head);
 			if(cell.kind === 'code' && cell.head <= doc.lines) {
-				const note = markdown ? titleOf(cell, cells) : cell.label;
+				const note = fenced ? titleOf(cell, cells) : cell.label;
 				found.push(Decoration.widget({ widget: new RunButton(cell, note, markdown, editable, runs, menu, took.get(codeIndex(cell, cells)), status.get(cell.from), checkOf(cell), focus?.pins.includes(factOf(cell)) === true, rerunOf(cell)), side: 1 }).range(doc.line(cell.head).to));
 			} else if(editable && cell.kind === 'text' && cell.head <= doc.lines) {
 				found.push(Decoration.widget({ widget: new EditTools(cell.head, markdown), side: 1 }).range(doc.line(cell.head).to));

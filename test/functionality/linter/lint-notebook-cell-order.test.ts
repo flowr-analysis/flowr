@@ -39,6 +39,12 @@ describe('notebook cell order', withTreeSitter(parser => {
 			assert.deepStrictEqual(await lint(fixed), []);
 			assert.match(fixed, /a <- 1[\s\S]*b <- a \+ 1[\s\S]*print\(b\)/);
 		});
+		test('cells that need each other get a statement moved out, so the notebook runs', async() => {
+			const cycle = rmd(['means <- tapply(petal, species, mean)\nx <- 0', 'petal <- iris$Petal.Length\nspecies <- iris$Species\nx <- x + 1']);
+			const fixes = (await lint(cycle)).flatMap(f => f.quickFix ?? []);
+			assert.isTrue(fixes.length > 0 && fixes.every(f => f.description.startsWith('The cells need each other')));
+			assert.deepStrictEqual(await lint(LintQuickFixes.apply(cycle, fixes.slice(0, 1))), []);
+		});
 		test('a name read several times in a cell is one finding', async() => {
 			assert.lengthOf(await lint(rmd(['print(y); print(y + y)', 'y <- 1'])), 1);
 		});

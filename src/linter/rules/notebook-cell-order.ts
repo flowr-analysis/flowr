@@ -3,6 +3,7 @@ import { LintingRuleTag } from '../linter-tags';
 import { Q } from '../../search/flowr-search-builder';
 import type { MergeableRecord } from '../../util/objects';
 import { SourceLocation, SourceRange } from '../../util/range';
+import { applySplit, splitForCycle } from '../../notebook/cell-split';
 import { analyzeNotebook, type CellFacts, type CellIndex, CellResource, checkOrder, describeSymbol, notebookCells, reorderCells } from '../../notebook/cell-order';
 
 /** the rule has nothing to configure */
@@ -21,17 +22,30 @@ export interface NotebookCellOrderResult extends LintingResult {
 	readonly providedAt: readonly number[]
 }
 
-/** Moves the cells so that the notebook runs top to bottom, the text between them staying or moving along with the cell below it. */
-function reorder(rows: readonly string[], facts: readonly CellFacts[], file: string | undefined): LintQuickFix[] {
-	return ([[false, 'Reorder the cells to run top to bottom'], [true, 'Reorder the cells with the text above each']] as const).flatMap(([withText, description]) => {
+/** A change of the lines `from` to `to` to `text` as a quick fix. */
+const replaceLines = (rows: readonly string[], change: { readonly from: number, readonly to: number, readonly text: string }, description: string, file: string | undefined): LintQuickFix => ({
+	type:        'replace',
+	description,
+	loc:         SourceLocation.from(SourceRange.from(change.from, 1, change.to, Math.max(1, (rows[change.to - 1] ?? '').length)), file),
+	replacement: change.text
+});
+
+/**
+ * Moves the cells so that the notebook runs top to bottom, the text between them staying or moving along with the cell below it.
+ * Cells that need each other in a cycle no order mends, so then one statement moves out of its cell into one of its own.
+ */
+async function reorder(rows: readonly string[], facts: readonly CellFacts[], file: string | undefined, analyzer: Parameters<typeof splitForCycle>[0]): Promise<LintQuickFix[]> {
+	const moves = ([[false, 'Reorder the cells to run top to bottom'], [true, 'Reorder the cells with the text above each']] as const).flatMap(([withText, description]) => {
 		const change = reorderCells(rows, facts, withText);
-		return change === undefined ? [] : [{
-			type:        'replace',
-			description,
-			loc:         SourceLocation.from(SourceRange.from(change.from, 1, change.to, Math.max(1, (rows[change.to - 1] ?? '').length)), file),
-			replacement: change.text
-		} as const];
+		return change === undefined ? [] : [replaceLines(rows, change, description, file)];
 	});
+	if(moves.length > 0) {
+		return moves;
+	}
+	const split = await splitForCycle(analyzer);
+	const change = split === undefined ? undefined : applySplit(rows, facts, split);
+	return change === undefined || split === undefined ? [] : [replaceLines(rows, change,
+		`The cells need each other: move lines ${split.from} to ${split.to} into a cell of their own ${split.before === undefined ? 'at the end' : `above the cell at line ${facts[split.before].cell.from}`}`, file)];
 }
 
 /**
@@ -50,7 +64,7 @@ export const NOTEBOOK_CELL_ORDER = {
 			: 'rawText' in file && typeof file.rawText === 'function' ? String(file.rawText()) : file.content().toString();
 		const rows = (text ?? '').split(/\r?\n/);
 		const ast = await data.normalize();
-		const fix = reorder(rows, facts, file?.path());
+		const fix = await reorder(rows, facts, file?.path(), data);
 		const results: NotebookCellOrderResult[] = checkOrder(facts, facts.map((_, i) => i)).flatMap(({ cell, missing }) => missing.map(need => {
 			const loc = SourceLocation.fromNode(ast.idMap.get(need.id));
 			return {

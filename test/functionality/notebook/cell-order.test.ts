@@ -155,6 +155,14 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('or from any other package attached', ['library(dplyr)', 'lp <- make.lp(0, 4)', 'library(lpSolveAPI)'], [[0, 1, 2], [0, 2, 1], [2, 0, 1], [2, 1, 0]]);
 		orders('or from a package flowR knows in part', ['library(tibble)', 'glimpse(mtcars)'], [[0, 1]], fakeSigDb({ tibble: [expFn('tibble')] }));
 		orders('a solution needs the model solved, which binding it anew undoes', ['library(lpSolveAPI)\nlp <- make.lp(0, 2)\nsolve(lp)', 'get.objective(lp); get.variables(lp)', 'lp <- make.lp(0, 3)'], [[0, 1, 2], [0, 2]]);
+		orders('a prediction needs the model fitted of the variables of its new data', ['d <- data.frame(y = 1:4, a = 1:4, b = 4:1)', 'm <- lm(y ~ a, data = d)', 'predict(m, data.frame(a = 1))', 'm <- glm(y ~ a + b, data = d)'], [[0, 1, 2, 3], [0, 1, 3], [0, 3, 1, 2]]);
+		orders('unless the formula finds the variable bound', ['d <- data.frame(y = 1:4, a = 1:4)\nb <- 1', 'm <- lm(y ~ a, data = d)', 'predict(m, newdata = data.frame(a = 1))', 'm <- lm(y ~ a + b, data = d)'], [[0, 1, 2, 3], [0, 1, 3, 2], [0, 3, 1, 2], [0, 3, 2, 1]]);
+		orders('a formula needs the data set that has its columns', ['d <- as.data.frame(iris)', 'd <- mtcars', 'lm(mpg ~ wt, data = d)'], [[0, 1, 2], [1, 0], [1, 2, 0]]);
+		test('or the lazy data of a package', async() => {
+			const facts = await factsOf(parser, ['library(wooldridge)', 'd <- audit', 'd <- countymurders', 'lm(murders ~ execs, data = d)']);
+			assert.isTrue(checkOrder(facts, [0, 1, 2, 3]).every(f => f.missing.length === 0));
+			assert.isFalse(checkOrder(facts, [0, 2, 1, 3]).every(f => f.missing.length === 0));
+		});
 		orders('a value no cell binds runs only once knitr runs no cell', ['print(nobody)', 'knitr::opts_chunk$set(eval = FALSE)'], [[1, 0]]);
 		orders('but not a value of a formula or a function body', ['f <- function() sample(x = 1:3, replace = F)', 'f(); lm(mpg ~ z, data = mtcars)', 'knitr::opts_chunk$set(eval = FALSE)'], [[0, 1, 2], [0, 2, 1], [2, 0, 1], [2, 1, 0]]);
 		/* knitting goes on after a chunk fails once `opts_chunk$set(error = TRUE)` ran */
@@ -261,6 +269,10 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('meta packages attach their members', ['library(tidyverse)', 'mutate(df)'], [[0, 1]], fakeSigDb({ tidyverse: [expFn('tidyverse_update')], dplyr: [expFn('mutate')] }));
 		orders('several cells attach', ['data <- data.frame(wt = c(1,2,3), mpg = c(4,5,6)); ggplot(data, aes(x=wt))', 'x<-1; library(ggplot2)', 'group_by()', 'print(x); library(dplyr)'], [[1, 0, 3, 2], [1, 3, 0, 2], [1, 3, 2, 0]]);
 		orders('base functions need no library', ['library(dplyr)', 'print(1)'], [[0, 1], [1, 0]]);
+		test('an apply of require attaches the packages it names even before a source', async() => {
+			const facts = await factsOf(parser, ['library(knitr)', 'p <- "dplyr"; sapply(p, require, character.only = TRUE)', 'mutate()', 'source("a.R")']);
+			assert.deepStrictEqual(facts[2].needs.map(n => [n.name, n.providers]), [['mutate', [1]]]);
+		});
 	});
 	describe('files', () => {
 		orders('a file one cell writes and another reads', ['write.csv(data.frame(a = 1), "out.csv")', 'x <- read.csv("out.csv")'], [[0, 1]]);
@@ -281,6 +293,11 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('the lazy data of an attached package is there once attached', ['library(survival)\nhead(lung)', 'lung$x <- 1'], [[0, 1]], fakeSigDb({ survival: [expFn('Surv')] }));
 		orders('a formula finds the columns of its data before lazy data', ['library(ggplot2)\nggplot(mtcars, aes(wt, mpg))', 'lm(mpg ~ wt, data = mtcars)'], [[0, 1], [1, 0]], fakeSigDb({ ggplot2: [expFn('ggplot'), expFn('aes')] }));
 		orders('the lazy data of a package needs it attached', ['library(survival)', 'head(lung)', 'lung$x <- 1'], [[0, 1, 2], [0, 2, 1]], fakeSigDb({ survival: [expFn('Surv')] }));
+		/* checked in R: `un_roll_calls` is lazy data of unvotes, which flowR knows no data sets of */
+		orders('a value no cell binds may be lazy data of an attached package', ['library(unvotes)\nun_votes', 'un_roll_calls'], [[0, 1]], fakeSigDb({ unvotes: [expFn('fake')] }));
+		orders('the data sets of R need no package', ['library(unvotes)', 'mosaicplot(HairEyeColor)'], [[0, 1], [1, 0]], fakeSigDb({ unvotes: [expFn('fake')] }));
+		orders('a value no cell binds needs no package if none is attached', ['un_roll_calls', 'x <- 1'], [[0, 1], [1, 0]]);
+		orders('the columns base calls read need no package', ['d <- read.csv("d.csv")', 'subset(d, x > 0); with(d, c(x, y)); transform(d, z = x)', 'library(unvotes)'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]], fakeSigDb({ unvotes: [expFn('fake')] }));
 		orders('a base function a loaded package also exports needs no package', ['x <- union(1, 2)', 'library(dplyr)'], [[0, 1], [1, 0]]);
 	});
 	describe('bindings beyond assignments', () => {

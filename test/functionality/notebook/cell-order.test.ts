@@ -5,7 +5,7 @@ import { FlowrInlineTextFile } from '../../../src/project/context/flowr-file';
 import { CellOrderMermaid } from '../../../src/notebook/cell-order-mermaid';
 import { CellGraph } from '../../../src/notebook/cell-graph';
 import { DfEdge, EdgeType } from '../../../src/dataflow/graph/edge';
-import { affectedCells, analyzeNotebook, CellResource, HazardKind, orderHazards, runStates, checkOrder, workingOrders } from '../../../src/notebook/cell-order';
+import { affectedCells, analyzeNotebook, CellResource, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders } from '../../../src/notebook/cell-order';
 import type { KnownParser } from '../../../src/r-bridge/parser';
 import { expFn, fakeSigDb } from '../_helper/sigdb';
 import type { SigDbSource } from '../../../src/project/plugins/package-version-plugins/flowr-analyzer-package-versions-sigdb-plugin';
@@ -167,6 +167,25 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 	});
 	test('cells that bind a name anew before they read it are no hazard', async() => {
 		assert.deepStrictEqual(orderHazards(await factsOf(parser, ['x <- 1; print(x)', 'x <- 2; print(x)'])), []);
+	});
+	describe('reordering the cells as text', () => {
+		async function reordered(doc: string, withText: boolean) {
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', doc)] });
+			const rows = doc.split('\n');
+			const change = reorderCells(rows, await analyzeNotebook(analyzer), withText);
+			return change === undefined ? undefined : [...rows.slice(0, change.from - 1), change.text, ...rows.slice(change.to)].join('\n');
+		}
+		const inline = '```{r}\nprint(y)\n```\n\nThe value is `r y`.\n\n```{r}\ny <- 1\n```\n';
+		test('the cells swap and the text with its inline code stays in between', async() => {
+			assert.strictEqual(await reordered(inline, false), '```{r}\ny <- 1\n```\n\nThe value is `r y`.\n\n```{r}\nprint(y)\n```\n');
+		});
+		test('text that moves along may not take inline code above what it reads', async() => {
+			assert.isUndefined(await reordered(inline, true));
+		});
+		test('the text above a cell moves along with it', async() => {
+			const doc = '```{r}\nprint(y)\n```\n\nWe set y:\n\n```{r}\ny <- 1\n```\n\nThe value is `r y`.\n';
+			assert.strictEqual(await reordered(doc, true), 'We set y:\n\n```{r}\ny <- 1\n```\n\n```{r}\nprint(y)\n```\n\nThe value is `r y`.\n');
+		});
 	});
 	test('changing a cell affects what reads it, transitively', async() => {
 		const facts = await factsOf(parser, ['x <- 1', 'y <- x', 'z <- y', 'print(1)']);

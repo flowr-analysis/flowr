@@ -3,7 +3,7 @@ import { LintingRuleTag } from '../linter-tags';
 import { Q } from '../../search/flowr-search-builder';
 import type { MergeableRecord } from '../../util/objects';
 import { SourceLocation, SourceRange } from '../../util/range';
-import { analyzeNotebook, type CellFacts, type CellIndex, CellResource, checkOrder, describeSymbol, firstWorkingOrder, HazardKind, notebookCells, orderHazards, reorderCells } from '../../notebook/cell-order';
+import { analyzeNotebook, type CellFacts, type CellIndex, CellResource, checkOrder, describeSymbol, HazardKind, notebookCells, orderHazards, reorderCells } from '../../notebook/cell-order';
 
 /** the rule has nothing to configure */
 export type NotebookCellOrderConfig = MergeableRecord;
@@ -23,16 +23,17 @@ export interface NotebookCellOrderResult extends LintingResult {
 	readonly hazard?:    HazardKind
 }
 
-/** Puts the cells into the first order in which all of them run, as one change of the text between the first and the last cell that moves. */
-function reorder(rows: readonly string[], facts: readonly CellFacts[], file: string | undefined): LintQuickFix[] | undefined {
-	const order = firstWorkingOrder(facts);
-	const change = order === undefined ? undefined : reorderCells(rows, facts, order);
-	return change === undefined || order === undefined ? undefined : [{
-		type:        'replace',
-		description: `Reorder the cells to run top to bottom (as ${order.map(i => `the cell at line ${facts[i].cell.from}`).join(', ')})`,
-		loc:         SourceLocation.from(SourceRange.from(change.from, 1, change.to, Math.max(1, (rows[change.to - 1] ?? '').length)), file),
-		replacement: change.text
-	}];
+/** Moves the cells so that the notebook runs top to bottom, the text between them staying or moving along with the cell below it. */
+function reorder(rows: readonly string[], facts: readonly CellFacts[], file: string | undefined): LintQuickFix[] {
+	return ([[false, 'Reorder the cells to run top to bottom'], [true, 'Reorder the cells with the text above each']] as const).flatMap(([withText, description]) => {
+		const change = reorderCells(rows, facts, withText);
+		return change === undefined ? [] : [{
+			type:        'replace',
+			description,
+			loc:         SourceLocation.from(SourceRange.from(change.from, 1, change.to, Math.max(1, (rows[change.to - 1] ?? '').length)), file),
+			replacement: change.text
+		} as const];
+	});
 }
 
 /**
@@ -71,7 +72,7 @@ export const NOTEBOOK_CELL_ORDER = {
 				providers:  need.providers,
 				providedAt: need.providers.map(p => facts[p].cell.from),
 				/* only cells with fences or markers can be moved as text, a transcript or the json of a notebook cannot */
-				quickFix:   fix,
+				quickFix:   fix.length > 0 ? fix : undefined,
 			};
 		}));
 		return { results: [...results, ...hazards], '.meta': {} };

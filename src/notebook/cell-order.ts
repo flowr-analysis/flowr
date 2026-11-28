@@ -667,29 +667,61 @@ export function firstWorkingOrder(facts: readonly CellFacts[], tries = 256): Cel
 	return workingOrders(facts).take(tries).find(o => o.length === facts.length);
 }
 
+/** How to move the cells of a notebook so that it runs top to bottom: the lines `from` to `to` become `text`. */
+export interface Reordering {
+	readonly from:  number
+	readonly to:    number
+	readonly text:  string
+	/** the order the cells run in afterwards, top to bottom */
+	readonly order: readonly CellIndex[]
+}
+
 /**
- * The text that puts the cells of `rows` into `order`: each place of a cell with fences (or a marker) takes the cell
- * the order puts there, and the text between the cells stays where it is. `undefined` if nothing moves.
+ * Moves the cells of `rows` so that the notebook runs top to bottom, or `undefined` if it does already or no order of
+ * the first `tries` does. Only cells with fences or markers move, as text. With `withText`, the text above a cell (up
+ * to the cell before it) moves along with it, inline code in it included, else the text stays where it is. Either
+ * way, the inline code of the text must still find what it reads in the cells above it.
  */
-export function reorderCells(rows: readonly string[], facts: readonly CellFacts[], order: readonly CellIndex[]): { readonly from: number, readonly to: number, readonly text: string } | undefined {
-	const movable = (i: CellIndex) => facts[i].cell.head !== undefined;
-	const places = facts.flatMap((f, i) => movable(i) ? [i] : []);
-	const wanted = order.filter(movable);
-	const changed = places.flatMap((p, k) => wanted[k] !== p ? [k] : []);
-	if(changed.length === 0 || wanted.length !== places.length) {
+export function reorderCells(rows: readonly string[], facts: readonly CellFacts[], withText = false, tries = 256): Reordering | undefined {
+	const runs = (order: readonly CellIndex[]) => checkOrder(facts, order).every(f => f.missing.every(m => m.soft));
+	const movable = facts.flatMap((f, i) => f.cell.head === undefined ? [] : [i]);
+	if(movable.length < 2 || runs(facts.map((_, i) => i))) {
 		return undefined;
 	}
-	const first = changed[0], last = changed[changed.length - 1];
-	const start = (i: CellIndex) => facts[i].cell.head ?? facts[i].cell.from;
 	const end = (i: CellIndex) => facts[i].cell.tail ?? facts[i].cell.to;
-	const text: string[] = [];
-	for(let k = first; k <= last; k++) {
-		text.push(...rows.slice(start(wanted[k]) - 1, end(wanted[k])));
-		if(k < last) {
-			text.push(...rows.slice(end(places[k]), start(places[k + 1]) - 1));
+	/* the lines that move as one: a cell, and with `withText` the text above it, but never the text above the first cell */
+	const blocks = movable.map((c, k) => ({ from: withText && k > 0 ? end(movable[k - 1]) + 1 : facts[c].cell.head as number, to: end(c) }));
+	const blockOf = (line: number) => blocks.findIndex(b => line >= b.from && line <= b.to);
+	for(const order of workingOrders(facts).take(tries).filter(o => o.length === facts.length)) {
+		const wanted = order.flatMap(i => movable.includes(i) ? [movable.indexOf(i)] : []);
+		/* lays the blocks out in the wanted order, the lines between them staying, and keeps where each cell lands */
+		const out: string[] = [];
+		const landed = new Map<CellIndex, number>();
+		const place = (from: number, to: number, keep: (line: number) => boolean) => {
+			facts.forEach((f, i) => keep(f.cell.from) && f.cell.from >= from && f.cell.from <= to ? landed.set(i, out.length + f.cell.from - from) : undefined);
+			out.push(...rows.slice(from - 1, to));
+		};
+		for(const [k, w] of wanted.entries()) {
+			if(k > 0) {
+				place(blocks[k - 1].to + 1, blocks[k].from - 1, line => blockOf(line) < 0);
+				if(withText && w === 0) {
+					out.push('');
+				}
+			}
+			/* the blank lines that part a moved text from the cell before it are not needed in the first place */
+			let from = blocks[w].from;
+			while(k === 0 && withText && from < blocks[w].to && rows[from - 1].trim() === '') {
+				from++;
+			}
+			place(from, blocks[w].to, line => blockOf(line) === w);
+		}
+		const key = (i: CellIndex) => landed.get(i) ?? (facts[i].cell.from < blocks[0].from ? facts[i].cell.from - blocks[0].from : out.length + facts[i].cell.from);
+		const after = facts.map((_, i) => i).sort((x, y) => key(x) - key(y));
+		if(runs(after)) {
+			return { from: blocks[0].from, to: blocks[blocks.length - 1].to, text: out.join('\n'), order: after };
 		}
 	}
-	return { from: start(places[first]), to: end(places[last]), text: text.join('\n') };
+	return undefined;
 }
 
 /** What the runs of a session mean for a cell that ran, worst first. */

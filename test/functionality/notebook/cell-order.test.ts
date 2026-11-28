@@ -12,23 +12,30 @@ import type { SigDbSource } from '../../../src/project/plugins/package-version-p
 
 const rmd = (cells: readonly string[]) => cells.map(c => `\`\`\`{r}\n${c}\n\`\`\`\n`).join('\nSome text\n\n');
 
-async function factsOf(parser: KnownParser, cells: readonly string[], sigDb?: SigDbSource) {
-	const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', rmd(cells))], sigDb });
-	return analyzeNotebook(analyzer);
-}
+const rnw = (cells: readonly string[]) => `\\begin{document}\n${cells.map(c => `<<>>=\n${c}\n@\n`).join('\nSome text\n\n')}\\end{document}\n`;
+/** the notebook formats with the file and text each holds the cells in, `script` being `# %%` cells run in one session */
+const Formats = {
+	rmd:         ['nb.Rmd', rmd],
+	qmd:         ['nb.qmd', rmd],
+	script:      ['nb.R', (cells: readonly string[]) => cells.map(c => `# %%\n${c}`).join('\n')],
+	sweave:      ['nb.Rnw', rnw],
+	knitrSweave: ['nb.Rnw', (cells: readonly string[]) => `%\\VignetteEngine{knitr::knitr}\n${rnw(cells)}`]
+} as const;
+type Format = keyof typeof Formats;
 
-/** the cells as `# %%` cells of a script, run in one session that keeps its plot from cell to cell */
-async function scriptFacts(parser: KnownParser, cells: readonly string[]) {
-	const analyzer = await analyze(parser, { request: 'file', content: 'nb.R' }, { files: [new FlowrInlineTextFile('nb.R', cells.map(c => `# %%\n${c}`).join('\n'))] });
+async function factsOf(parser: KnownParser, cells: readonly string[], sigDb?: SigDbSource, format: Format = 'rmd') {
+	const [file, text] = Formats[format];
+	const analyzer = await analyze(parser, { request: 'file', content: file }, { files: [new FlowrInlineTextFile(file, text(cells))], sigDb });
 	return analyzeNotebook(analyzer);
 }
+const scriptFacts = (parser: KnownParser, cells: readonly string[]) => factsOf(parser, cells, undefined, 'script');
 
 const key = (orders: readonly (readonly number[])[]) => orders.map(o => o.join(',')).sort();
 
 describe('Notebook cell orders', withTreeSitter(parser => {
-	function orders(name: string, cells: readonly string[], expected: readonly (readonly number[])[], sigDb?: SigDbSource, session = false) {
-		test(name, async() => {
-			const facts = session ? await scriptFacts(parser, cells) : await factsOf(parser, cells, sigDb);
+	function orders(name: string, cells: readonly string[], expected: readonly (readonly number[])[], sigDb?: SigDbSource, format: Format = 'rmd') {
+		test(`${name} (${format})`, async() => {
+			const facts = await factsOf(parser, cells, sigDb, format);
 			assert.lengthOf(facts, cells.length, 'every cell is found');
 			assert.deepStrictEqual(key(workingOrders(facts).toArray()), key(expected));
 		});
@@ -69,12 +76,16 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 	});
 	/* a session keeps its plot from cell to cell, a knitted notebook (as knitr does, checked in R) starts each cell with a new one */
 	describe('plots in a session', () => {
-		orders('plot and lines', ['x <- c(1,2,3)', 'plot(x)', 'lines(x)'], [[0, 1, 2]], undefined, true);
-		orders('dev.off', ['x <- c(1,2,3)', 'plot(x)', 'dev.off()', 'lines(x)'], [[0, 1, 2], [0, 1, 3, 2]], undefined, true);
-		orders('multiple plots', ['x <- c(1,2,3)', 'plot(x)', 'plot(x)', 'lines(x)'], [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 2, 3, 1]], undefined, true);
-		orders('a plot drawn from a formula opens the plot', ['d <- data.frame(x = 1:3, y = 1:3)', 'plot(y ~ x, data = d)', 'abline(1, 1)'], [[0, 1, 2]], undefined, true);
+		orders('plot and lines', ['x <- c(1,2,3)', 'plot(x)', 'lines(x)'], [[0, 1, 2]], undefined, 'script');
+		orders('dev.off', ['x <- c(1,2,3)', 'plot(x)', 'dev.off()', 'lines(x)'], [[0, 1, 2], [0, 1, 3, 2]], undefined, 'script');
+		orders('multiple plots', ['x <- c(1,2,3)', 'plot(x)', 'plot(x)', 'lines(x)'], [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 2, 3, 1]], undefined, 'script');
+		orders('a plot drawn from a formula opens the plot', ['d <- data.frame(x = 1:3, y = 1:3)', 'plot(y ~ x, data = d)', 'abline(1, 1)'], [[0, 1, 2]], undefined, 'script');
 	});
 	describe('plots in a knitted notebook', () => {
+		for(const format of ['qmd', 'knitrSweave'] as const) {
+			orders('lines without a plot of its cell never run', ['x <- c(1,2,3)', 'plot(x)', 'lines(x)'], [[0, 1]], undefined, format);
+		}
+		orders('dev.off closes the device of its own cell', ['x <- c(1,2,3)', 'plot(x)', 'dev.off()'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]]);
 		orders('lines without a plot of its cell never run', ['x <- c(1,2,3)', 'plot(x)', 'lines(x)'], [[0, 1]]);
 		orders('a cell that plots and draws on it runs', ['x <- c(1,2,3)', 'plot(x); lines(x)'], [[0, 1]]);
 		for(const call of ['plot(x)', 'barplot(x, ylab = "weight")', 'hist(x)', 'boxplot(x)', 'plot(x ~ x)']) {
@@ -122,6 +133,18 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 				assert.deepStrictEqual(key(workingOrders(facts).toArray()), key([[0, 1], [1, 0]]));
 				const missing = checkOrder(facts, [1, 0])[0]?.missing ?? [];
 				assert.isTrue(missing.length > 0 && missing.every(m => m.soft && m.resource === CellResource.State), JSON.stringify(missing));
+			});
+		}
+	});
+	/* knitr runs each chunk in the directory of the document with default graphics parameters, checked in R */
+	describe('state a knitted cell starts afresh with', () => {
+		const wd = ['setwd(tempdir())', 'x <- read.csv("a.csv")'];
+		orders('a file read after setwd in a session', wd, [[0, 1]], undefined, 'script');
+		orders('a file read after setwd in a knitted notebook', wd, [[0, 1], [1, 0]]);
+		for(const [format, providers] of [['script', [0]], ['rmd', undefined], ['knitrSweave', undefined]] as const) {
+			test(`a graphics parameter another cell sets (${format})`, async() => {
+				const facts = await factsOf(parser, ['par(mfrow = c(1, 2))', 'par("mfrow")'], undefined, format);
+				assert.deepStrictEqual(facts[1].needs.find(n => n.resource === CellResource.State)?.providers, providers);
 			});
 		}
 	});

@@ -9,6 +9,7 @@ import { OriginType } from '../dataflow/origin/dfg-get-origin';
 import { type BrandedIdentifier, Identifier } from '../dataflow/environments/identifier';
 import { AmbientAccessKind } from '../dataflow/graph/ambient-access';
 import { AmbientPart, AmbientVerb } from '../dataflow/environments/ambient-effect';
+import { AmbientStateName, KeyedState } from '../dataflow/environments/ambient-state-name';
 import { statedSignatureOf, statedSignatures } from '../dataflow/environments/default-builtin-config';
 import type { DependencyInfo } from '../queries/catalog/dependencies-query/dependencies-query-format';
 import { attachesPackage } from '../queries/catalog/dependencies-query/function-info/library-functions';
@@ -33,14 +34,23 @@ import { executeDependenciesQuery } from '../queries/catalog/dependencies-query/
 
 /** A code cell of a notebook as the lines of its code, `head` and `tail` being the lines of its fences or marker if it has them. */
 export interface NotebookCell {
-	readonly from:     number
-	readonly to:       number
-	readonly head?:    number
-	readonly tail?:    number
+	readonly from:    number
+	readonly to:      number
+	readonly head?:   number
+	readonly tail?:   number
 	/** the file the lines are in, any file of the analysis if omitted */
-	readonly file?:    string
-	/** the cell starts with a new plot, as knitr and Jupyter give each cell one, so it cannot draw on the plot of another */
-	readonly newPlot?: true
+	readonly file?:   string
+	/** what runs the cell, a session if omitted */
+	readonly runner?: CellRunner
+}
+
+/** What runs the cells of a notebook, which decides the state each cell starts afresh with, see {@link startsAfresh}. */
+export enum CellRunner {
+	/** one R session running cell after cell: a console or the `# %%` cells of a script */
+	Session = 'session',
+	/** knitr, which knits R Markdown, Quarto, and knitr Sweave documents */
+	Knitr = 'knitr',
+	Jupyter = 'jupyter'
 }
 
 /** Whether a name is bound to a function, to something else, or either. */
@@ -120,6 +130,22 @@ const SearchPathEntry = /^search-path:(.+)$/;
 const StatedSignatures = statedSignatures();
 
 /**
+ * Whether each cell the runner runs starts with the state `name` afresh, whatever the cells before it did. knitr gives
+ * each chunk a new plot on a new device with default graphics parameters (unless `opts_knit$set(global.par = TRUE)`),
+ * and runs it in the directory of the document (checked with knitr 1.51, R Markdown, and Quarto). Jupyter gives each cell a new plot.
+ */
+function startsAfresh(runner: CellRunner | undefined, name: string): boolean {
+	switch(runner) {
+		case CellRunner.Knitr:
+			return name === PlotState.name || name === AmbientStateName.workingDirectory.slice(1) || name.startsWith(`${KeyedState.Par}:`);
+		case CellRunner.Jupyter:
+			return name === PlotState.name;
+		default:
+			return false;
+	}
+}
+
+/**
  * The global state a notebook depends on across cells, without its `#`: a keyed entry (`option:digits`), the random seed,
  * or the working directory. The coarse rest (all options, every file, the output stream) would tie every cell to every other.
  */
@@ -130,7 +156,7 @@ function trackedState(name: string): string | undefined {
 
 const lineCount = (code: string) => code.replace(/\n$/, '').split('\n').length;
 /** a cell whose code starts in the line after the fence `head` and is closed by a fence after it */
-const fenced = (head: number, code: string): NotebookCell => ({ head, from: head + 1, to: head + lineCount(code), tail: head + lineCount(code) + 1, newPlot: true });
+const fenced = (head: number, code: string, runner = CellRunner.Knitr): NotebookCell => ({ head, from: head + 1, to: head + lineCount(code), tail: head + lineCount(code) + 1, runner });
 
 /**
  * The code cells of a notebook: the chunks of R Markdown, Quarto, and Sweave, the code cells of a Jupyter notebook,
@@ -155,7 +181,7 @@ export function notebookCells(file: FlowrFileProvider | undefined): NotebookCell
 		return jupyterCells(file.rawText()).flatMap(([code, source]) => {
 			const from = line;
 			line += source.split('\n').length;
-			return code && source.trim() !== '' ? [{ from, to: line - 1, newPlot: true }] : [];
+			return code && source.trim() !== '' ? [{ from, to: line - 1, runner: CellRunner.Jupyter }] : [];
 		});
 	}
 	return scriptCells(file?.content().toString() ?? '');
@@ -423,8 +449,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			const accesses = fn === undefined ? [] : statedSignatureOf(StatedSignatures, Identifier.getName(fn), Identifier.getNamespace(fn))?.ambient
 				?.filter(a => a.family === AmbientPart.Device).flatMap(a => a.accesses).filter(a => a.part === AmbientPart.Plot || a.part === AmbientPart.Device) ?? [];
 			const does = (verb: AmbientVerb) => accesses.some(a => a.access === verb);
-			/* a high-level plot (`barplot`) opens the plot it adds to, so it needs none */
-			if(does(AmbientVerb.Adds) && !does(AmbientVerb.Resets) || does(AmbientVerb.Closes)) {
+			/* a high-level plot (`barplot`) opens the plot it adds to, and closing a fresh plot closes the device of the cell itself */
+			if(does(AmbientVerb.Adds) && !does(AmbientVerb.Resets) || does(AmbientVerb.Closes) && !startsAfresh(cells[c].runner, PlotState.name)) {
 				raw[c].reads.push({ ...PlotState, id: draw, call: false });
 			}
 			if(does(AmbientVerb.Resets)) {
@@ -453,10 +479,11 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			if(use.deferred && provides(f, symbol) || setBefore) {
 				continue;
 			}
-			/* a cell that starts with a new plot draws on no plot of another cell, it fails without one of its own */
-			const ownPlot = f.cell.newPlot === true && use.resource === CellResource.State && use.name === PlotState.name;
-			if(ownPlot) {
-				needs.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [symbol], providers: [] });
+			/* state the cell starts afresh with comes from no other cell, a draw without a plot of its own fails */
+			if(use.resource === CellResource.State && startsAfresh(f.cell.runner, use.name)) {
+				if(use.name === PlotState.name) {
+					needs.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [symbol], providers: [] });
+				}
 				continue;
 			}
 			const providers = facts.flatMap((o, j) => j !== i && provides(o, symbol) ? [j] : []);
@@ -558,8 +585,6 @@ const satisfied = (session: Session, need: CellNeed) => need.anyOf.some(want => 
 }));
 
 function run(session: Session, facts: CellFacts): void {
-	/* knitr and Jupyter give each cell a new plot, so what a cell plots ends with it */
-	const plotted = facts.cell.newPlot === true;
 	for(const e of facts.effects) {
 		if('binds' in e) {
 			session.set(sessionKey(e.binds), e.binds.kind);
@@ -572,8 +597,8 @@ function run(session: Session, facts: CellFacts): void {
 			}
 		}
 	}
-	if(plotted) {
-		session.delete(sessionKey(PlotState));
+	for(const key of session.keys().filter(k => k.startsWith(`${CellResource.State} `) && startsAfresh(facts.cell.runner, k.slice(CellResource.State.length + 1))).toArray()) {
+		session.delete(key);
 	}
 }
 

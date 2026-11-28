@@ -1290,11 +1290,16 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 			void runs(view, all, all, true);
 		});
 		/* the first action is the one to take: reordering when the order is wrong, else running it */
+		/* a reordering that finds no order says so, rather than doing nothing */
+		const stuck = el('div', 'nbpanel-line nbpanel-repro');
+		stuck.hidden = true;
 		if(order === undefined) {
 			acts.append(topToBottom);
 		} else {
 			acts.append(button('nbact', 'Reorder the cells', 'move the cells so that the notebook runs top to bottom (ctrl+z takes it back)', () => {
 				const change = reorderCells(view.state.doc.toString().split('\n'), cellFacts, moveText);
+				stuck.textContent = `no order runs top to bottom ${moveText ? 'with' : 'without'} the text above each cell moving along`;
+				stuck.hidden = change !== undefined;
 				if(change !== undefined) {
 					const doc = view.state.doc;
 					view.dispatch({ changes: { from: doc.line(change.from).from, to: doc.line(change.to).to, insert: change.text }, userEvent: 'input.reorder' });
@@ -1305,7 +1310,10 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 				const box = el<'input'>('input');
 				box.type = 'checkbox';
 				box.checked = moveText;
-				box.addEventListener('change', () => moveText = box.checked);
+				box.addEventListener('change', () => {
+					moveText = box.checked;
+					stuck.hidden = true;
+				});
 				along.append(box, ' with the text above each');
 				acts.append(along);
 			}
@@ -1320,7 +1328,7 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 		if(stale > 0) {
 			acts.append(button('nbact', 'Rerun until up to date', 'run what is stale, edited, or lacked something, and what it needs, until nothing is left', () => void fixpoint(view)));
 		}
-		panel.append(acts);
+		panel.append(acts, stuck);
 		into.replaceChildren(chip, panel);
 		into.hidden = false;
 	}

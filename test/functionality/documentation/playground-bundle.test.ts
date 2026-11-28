@@ -164,6 +164,18 @@ describe('playground', { concurrent: false }, () => {
 		expect(page.errors).toEqual([]);
 	}, 5 * 60 * 1000);
 
+	test('reordering says so when no order runs with the text moving along', async() => {
+		const code = '```{r}\ny <- x + 1\n```\n\nText with `r x` inline.\n\n```{r}\nx <- 1\n```';
+		const page = await open({ name: 'nb.Rmd', code });
+		await page.until(() => expect(page.document.querySelector('#nbstatus .nbchip')?.textContent).toBe('cells in the wrong order'));
+		page.document.querySelector<HTMLInputElement>('#nbstatus .nbpanel-check input')?.click();
+		[...page.document.querySelectorAll<HTMLElement>('#nbstatus .nbact')].find(b => b.textContent === 'Reorder the cells')?.click();
+		const said = [...page.document.querySelectorAll<HTMLElement>('#nbstatus .nbpanel-line')].find(l => !l.hidden && l.textContent?.startsWith('no order runs'));
+		expect(said?.textContent).toContain('with the text above each cell');
+		page.close();
+		expect(page.errors).toEqual([]);
+	}, 5 * 60 * 1000);
+
 	test('a document becomes its slice with its front matter, prose, and cell options kept', async() => {
 		const document = fs.readFileSync('scripts/playground/examples/analysis.qmd', 'utf8');
 		const page = await open({ name: 'analysis.qmd', code: document, at: '24@abline', tab: PlaygroundBox.Slice });

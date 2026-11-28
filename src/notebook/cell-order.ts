@@ -6,7 +6,7 @@ import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { type DataflowGraphVertexInfo, DfgVertex, VertexType  } from '../dataflow/graph/vertex';
 import { Dataflow } from '../dataflow/graph/df-helper';
 import { type Origin, OriginType } from '../dataflow/origin/dfg-get-origin';
-import { type BrandedIdentifier, type BrandedNamespace, Identifier } from '../dataflow/environments/identifier';
+import { type BrandedIdentifier, Identifier } from '../dataflow/environments/identifier';
 import { AmbientAccess, AmbientAccessKind } from '../dataflow/graph/ambient-access';
 import { type AmbientAccessSummary, AmbientPart, AmbientVerb } from '../dataflow/environments/ambient-effect';
 import { holds } from '../dataflow/internal/process/functions/call/built-in/built-in-ambient-state';
@@ -764,6 +764,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 				continue;
 			}
 			const base = byR ? 'base' : packageOf(use.name);
+			const node = ast.idMap.get(use.id);
+			const named = RFunctionCall.isNamed(node) && Identifier.getName(node.functionName.content) === use.name;
+			const exporting = [...attachedAnywhere].filter(l => packageOf(use.name, l) !== undefined);
 			/* what no cell binds by name, a cell binding any name may bind */
 			const anyProviders = base === undefined ? facts.flatMap((o, j) => j !== i && o.effects.some(e => bindsAnyOf(e, symbol)) ? [j] : []) : [];
 			if(anyProviders.length > 0) {
@@ -780,10 +783,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 				needs.push({ ...where, anyOf: [ChunkOptions.eval[0]], providers: skippers });
 				continue;
 			}
-			/* a call no package flowR knows exports may come from any attached package once one is a package flowR knows nothing of (`make.lp` once `library(lpSolveAPI)` ran) */
-			const unknown = (pkg: BrandedNamespace) => ctx.deps.getDependency(pkg)?.namespaceInfo === undefined && ctx.env.statedFor(pkg) === undefined;
-			const exporting = [...attachedAnywhere].filter(l => packageOf(use.name, l) !== undefined);
-			const candidates = exporting.length > 0 || base !== undefined || ![...attachedAnywhere].some(unknown) ? exporting : [...attachedAnywhere];
+			/* a named call no package flowR knows exports may come from any attached package, as flowR may know a package only in part (`make.lp` of `lpSolveAPI`, `glimpse` that `tibble` re-exports) */
+			const candidates = exporting.length > 0 || base !== undefined || !named ? exporting : [...attachedAnywhere];
 			const libs = !use.call || base !== undefined && !attachedAnywhere.has(String(base)) ? [] : candidates.map(l => resource(CellResource.Package, l));
 			if(libs.some(l => provides(f, l))) {
 				continue;

@@ -166,6 +166,19 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		}
 		orders('a loop reads what the cell binds before it', ['i = 1987\nwhile (i < 2003) {\n  print(i)\n  i = i + 5\n}', 'i <- 1'], [[0, 1], [1, 0]]);
 	});
+	/* checked with R: `lm(y ~ x, data = d)` fails with `object 'y' not found` until a cell adds the column `y` to `d` */
+	describe('columns', () => {
+		orders('a formula reads the column a cell adds', ['d <- data.frame(x = 1:3)', 'd$y <- d$x * 2', 'lm(y ~ x, data = d)'], [[0, 1, 2]]);
+		orders('as mutate adds it', ['library(dplyr)\nd <- data.frame(x = 1:3)', 'd <- d %>% mutate(y = x * 2)', 'lm(y ~ x, data = d)'], [[0, 1, 2]]);
+		orders('a column the frame had before does not count', ['d <- data.frame(x = 1:3)', 'd$x <- d$x * 2', 'lm(x ~ 1, data = d)'], [[0, 1, 2], [0, 2, 1]]);
+		orders('nor one of another frame', ['d <- data.frame(x = 1:3)', 'd$y <- d$x * 2', 'e <- read.csv("e.csv")\nlm(y ~ x, data = e)'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]]);
+		orders('nor one read before the cell adding it', ['d <- read.csv("a.csv")', 'lm(y ~ x, data = d)', 'd$y <- 1'], [[0, 1, 2], [0, 2, 1]]);
+		test('binding the frame anew takes the column away', async() => {
+			const facts = await factsOf(parser, ['d <- data.frame(x = 1:3)', 'd$y <- d$x', 'lm(y ~ x, data = d)', 'd <- data.frame(x = 4:6)']);
+			assert.isEmpty(checkOrder(facts, [0, 3, 1, 2]));
+			assert.deepStrictEqual(checkOrder(facts, [0, 1, 3, 2]).map(f => f.cell), [2]);
+		});
+	});
 	describe('removals', () => {
 		orders('use after rm', ['x <- 5', 'rm(x)', 'print(x)'], [[0, 1], [0, 2, 1], [1, 0, 2]]);
 		orders('rm before definition', ['rm(x)', 'print(x)', 'x <- 5'], [[0, 2, 1], [2, 0], [2, 1, 0]]);

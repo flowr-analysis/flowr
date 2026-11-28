@@ -6,7 +6,7 @@ import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { type DataflowGraphVertexInfo, DfgVertex, VertexType  } from '../dataflow/graph/vertex';
 import { Dataflow } from '../dataflow/graph/df-helper';
 import { type Origin, OriginType } from '../dataflow/origin/dfg-get-origin';
-import { type BrandedIdentifier, Identifier } from '../dataflow/environments/identifier';
+import { type BrandedIdentifier, type BrandedNamespace, Identifier, PkgName } from '../dataflow/environments/identifier';
 import { AmbientAccess, AmbientAccessKind } from '../dataflow/graph/ambient-access';
 import { type AmbientAccessSummary, AmbientPart, AmbientVerb } from '../dataflow/environments/ambient-effect';
 import { holds } from '../dataflow/internal/process/functions/call/built-in/built-in-ambient-state';
@@ -22,6 +22,8 @@ import { RFunctionCall, EmptyArgument  } from '../r-bridge/lang-4.x/ast/model/no
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RIfThenElse } from '../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
 import { RBinaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
+import { RPipe } from '../r-bridge/lang-4.x/ast/model/nodes/r-pipe';
+import { isRNull } from '../abstract-interpretation/data-frame/arguments';
 import { RFunctionDefinition } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { type Line, SourceRange } from '../util/range';
 import { uniqueArray } from '../util/collections/arrays';
@@ -87,7 +89,9 @@ export enum CellResource {
 	/** a part of R's global state flowR tracks (an option, the random seed, the working directory, the plot, ...), without its `#` */
 	State = 'state',
 	/** a file a cell writes, which another reads */
-	File = 'file'
+	File = 'file',
+	/** a column a cell adds to a data frame (`d$c <- 1`, `d <- mutate(d, c = 1)`), named `d$c`, which a cell reading the bare name (`lm(c ~ x, data = d)`) needs and binding `d` anew takes away */
+	Column = 'column'
 }
 
 export interface CellSymbol {
@@ -154,6 +158,9 @@ const AnyName = '';
 
 const variable = (name: string, kind: SymbolKind): CellSymbol => ({ resource: CellResource.Variable, name, kind });
 const resource = (resource: CellResource, name: string): CellSymbol => ({ resource, name, kind: SymbolKind.Any });
+const column = (frame: string, name: string) => resource(CellResource.Column, `${frame}$${name}`);
+/** the calls whose named arguments add columns to the data they are given (`mutate(d, c = 1)`) */
+const ColumnAdders: readonly Identifier[] = [...Identifier.fromAll(PkgName.Dplyr, ['mutate', 'transmute', 'summarise', 'summarize', 'reframe']), Identifier.make('transform', PkgName.Base)];
 const PlotState = resource(CellResource.State, 'plot');
 const DeviceState = resource(CellResource.State, AmbientStateName.deviceOpener.slice(1));
 /** what `opts_chunk$set` of a knitted cell sets for the cells after it: to run no chunk, or to keep knitting after an error */
@@ -526,6 +533,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		const evaluated = RNode.findEnclosing(id, ast.idMap, n => evaluatedBy.has(n.info.id));
 		return evaluated === undefined ? undefined : evaluatedBy.get(evaluated);
 	};
+	const bindings: { at: NodeId, frame: string, columns: readonly string[], keeps: boolean }[] = [];
 	for(const [id, vertex] of graph.vertices(true)) {
 		/* where the code runs, which for quoted code is where it is evaluated */
 		const at = runsAt(id);
@@ -549,6 +557,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			const global = scoped.has(id) ? Dataflow.definedBySuperAssignment(graph, id) : !Dataflow.targetsOf(graph, id, EdgeType.DefinedBy).some(t => inOtherEnvironment(graph.getVertex(t), ast));
 			if(global) {
 				effect(at, { binds: variable(RString.unquote(name), partial ? SymbolKind.Any : boundKind(graph, id)) });
+				bindings.push({ at, frame: RString.unquote(name), ...addedColumns(id, graph, ast, qualified, partial || piped) });
 			}
 			if(!piped && !partial) {
 				continue;
@@ -600,6 +609,24 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			}
 		}
 	}
+	/* the columns a binding adds, and a binding not building on the frame it binds takes away those that others add */
+	const columns = new Map(bindings.flatMap(b => b.columns).map(c => [c, uniqueArray(bindings.filter(b => b.columns.includes(c)).map(b => b.frame)).map(f => column(f, c))]));
+	for(const { at, frame, columns: own, keeps } of bindings) {
+		columns.values().flatMap(s => s).filter(s => !keeps && s.name.startsWith(`${frame}$`)).forEach(s => effect(at, { removes: s }));
+		own.forEach(c => effect(at, { binds: column(frame, c) }));
+	}
+	/* the column a bare name reads is of the data the closest call around it is given (`data = d`, its first argument, or what is piped into it), if a cell adds the column to it */
+	const columnRead = (id: NodeId, name: string): readonly CellSymbol[] => {
+		for(let from = ast.idMap.get(id), at = from === undefined ? undefined : RNode.directParent(from, ast.idMap); at !== undefined; from = at, at = RNode.directParent(at, ast.idMap)) {
+			const args = RFunctionCall.is(at) ? at.arguments.flatMap(a => a === EmptyArgument || a === from ? [] : [a]) : [];
+			const data = args.find(a => a.name !== undefined && ['data', '.data'].includes(String(Identifier.getName(a.name.content)))) ?? (RFunctionCall.is(at) && at.arguments[0] === from ? undefined : args.find(a => a.name === undefined));
+			if(data !== undefined) {
+				const frame = rootFrame(data.value);
+				return columns.get(name)?.filter(s => frame !== undefined && s.name === `${frame}$${name}`) ?? [];
+			}
+		}
+		return [];
+	};
 	/* a call above the definition of its function (`g()` before a cell binds `g <- function() ...`) runs the functions the other cells bind under its name */
 	const definitions = Dataflow.definitionsByName(graph);
 	const byName = new Map<NodeId, NodeId[]>();
@@ -768,6 +795,13 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			if(use.resource !== CellResource.Variable) {
 				continue;
 			}
+			/* a value no cell binds may be a column a cell adds (`lm(c ~ x, data = d)` after `d$c <- 1`), unless the cell adds it itself */
+			const asColumn = use.call || use.soft || use.deferred ? [] : columnRead(use.id, use.name);
+			const columnProviders = facts.flatMap((o, j) => j !== i && asColumn.some(s => provides(o, s)) ? [j] : []);
+			if(columnProviders.length > 0 && !raw[i].effects.some(e => 'binds' in e.effect && asColumn.some(s => binds((e.effect as { binds: CellSymbol }).binds, s)) && endsBefore(e.at, use.id))) {
+				needs.push({ ...where, anyOf: asColumn, providers: columnProviders });
+				continue;
+			}
 			const base = byR ? 'base' : packageOf(use.name);
 			const node = ast.idMap.get(use.id);
 			const named = RFunctionCall.isNamed(node) && Identifier.getName(node.functionName.content) === use.name;
@@ -804,6 +838,13 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			}
 		}
 	}
+	/* a column counts as added only if the data had none of that name before, which the order of the notebook shows: there, it is there whenever read */
+	const isColumn = (n: CellNeed) => n.anyOf.length > 0 && n.anyOf.every(s => s.resource === CellResource.Column);
+	for(let missing = checkOrder(facts, facts.keys().toArray()).flatMap(f => f.missing.filter(isColumn)); missing.length > 0; missing = checkOrder(facts, facts.keys().toArray()).flatMap(f => f.missing.filter(isColumn))) {
+		for(const f of facts) {
+			(f as { needs: readonly CellNeed[] }).needs = f.needs.filter(n => !isColumn(n) || !missing.some(m => m.id === n.id));
+		}
+	}
 	return facts;
 }
 
@@ -829,6 +870,61 @@ function boundKind(graph: DataflowGraph, id: NodeId): SymbolKind {
 		}
 	}
 	return kind;
+}
+
+/**
+ * The columns the definition `def` of a frame adds (`d$c <- 1`, `d <- d |> mutate(c = 1)`), leaving out one it reads as well
+ * (`d$c <- d$c * 2`), which was there before, and whether the value it binds builds on the frame (so it `keeps` its columns).
+ */
+function addedColumns(def: NodeId, graph: DataflowGraph, ast: NormalizedAst, qualified: ReadonlyMap<NodeId, Identifier | undefined>, keeps: boolean): { columns: readonly string[], keeps: boolean } {
+	/* `d$c <- v` is a replacement of the access, `d <- v` an assignment */
+	const origin = (n: RNode<ParentInformation>) => DfgVertex.hasOrigin(graph.getVertex(n.info.id), BuiltInProcName.Assignment) || DfgVertex.hasOrigin(graph.getVertex(n.info.id), BuiltInProcName.Replacement);
+	const target = ast.idMap.get(RNode.findEnclosing(def, ast.idMap, origin) ?? '');
+	const assignment = RAccess.is(target) ? RNode.directParent(target, ast.idMap) : target;
+	if(!RBinaryOp.is(assignment) || !RAccess.is(target) && !RNode.collectAllIds(assignment.lhs).has(def)) {
+		return { columns: [], keeps };
+	}
+	const value = assignment.rhs === target ? assignment.lhs : assignment.rhs;
+	const within = (node: RNode<ParentInformation> | undefined) => [...RNode.collectAllIds(node)].map(id => ast.idMap.get(id));
+	const frame = NodeId.recoverName(def, ast.idMap);
+	/* the column `d$c` or `d[["c"]]` names */
+	const columnOf = (node: RNode<ParentInformation> | undefined) => {
+		const last = RAccess.is(node) && RSymbol.is(node.accessed) && node.accessed.lexeme === frame ? node.access[node.access.length - 1] : undefined;
+		const at = valueOf(last === EmptyArgument ? undefined : last);
+		return RSymbol.is(at) && RAccess.isNamed(node) ? at.lexeme : RString.is(at) ? at.content.str : undefined;
+	};
+	const reads = (node: RNode<ParentInformation> | undefined, name: string | undefined) => within(node).some(n => RSymbol.is(n) && n.lexeme === name || columnOf(n) === name);
+	if(RAccess.is(target)) {
+		const name = columnOf(target);
+		return { columns: name === undefined || isRNull(value) || reads(value, name) ? [] : [name], keeps: true };
+	}
+	/* the named arguments of the calls adding columns along the pipe that gives the value, but not one reading the column it sets (`mutate(d, c = c + 1)`) */
+	const adds = (node: RNode<ParentInformation> | undefined): string[] => {
+		if(node !== undefined && DfgVertex.hasOrigin(graph.getVertex(node.info.id), BuiltInProcName.Pipe)) {
+			return (RBinaryOp.is(node) || RPipe.is(node) ? [node.lhs, node.rhs] : RFunctionCall.is(node) ? node.arguments.map(a => valueOf(a === EmptyArgument ? undefined : a)) : []).flatMap(adds);
+		}
+		/* a built-in flowR cannot tie to a package (as no package database says where `mutate` comes from) by its name */
+		const call = RFunctionCall.is(node) ? graph.getVertex(node.info.id) : undefined;
+		const fn = call === undefined ? undefined : qualified.get(call.id) ?? (DfgVertex.isFunctionCall(call) && Dataflow.origin(graph, call.id)?.some(o => o.type === OriginType.BuiltInFunctionOrigin) ? call.name : undefined);
+		if(!RFunctionCall.is(node) || fn === undefined || !ColumnAdders.some(a => Identifier.matches(fn, a))) {
+			return [];
+		}
+		const data = node.arguments.find(a => a !== EmptyArgument && a.name === undefined);
+		return [...adds(valueOf(data === EmptyArgument ? undefined : data)), ...node.arguments.flatMap(a => {
+			const name = a === EmptyArgument || a.name === undefined ? undefined : String(Identifier.getName(a.name.content));
+			return name === undefined || a === EmptyArgument || isRNull(a.value) || reads(a.value, name) ? [] : [name];
+		})];
+	};
+	return { columns: adds(value), keeps: keeps || within(value).some(n => RSymbol.is(n) && n.lexeme === frame) };
+}
+
+/** the variable the data comes from, along its first arguments (`d |> filter(a > 1)`, `subset(d, a > 1)`) */
+function rootFrame(node: RNode<ParentInformation> | undefined): string | undefined {
+	if(RSymbol.is(node)) {
+		return node.lexeme;
+	}
+	const first = RFunctionCall.is(node) ? node.arguments[0] : RBinaryOp.is(node) || RPipe.is(node) ? node.lhs : undefined;
+	return first === undefined || first === EmptyArgument ? undefined : rootFrame(valueOf(first));
 }
 
 /**

@@ -76,6 +76,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 	});
 	/* a session keeps its plot from cell to cell, a knitted notebook (as knitr does, checked in R) starts each cell with a new one */
 	describe('plots in a session', () => {
+		orders('Sweave keeps the plot', ['x <- c(1,2,3)', 'plot(x)', 'lines(x)'], [[0, 1, 2]], undefined, 'sweave');
 		orders('plot and lines', ['x <- c(1,2,3)', 'plot(x)', 'lines(x)'], [[0, 1, 2]], undefined, 'script');
 		orders('dev.off', ['x <- c(1,2,3)', 'plot(x)', 'dev.off()', 'lines(x)'], [[0, 1, 2], [0, 1, 3, 2]], undefined, 'script');
 		orders('multiple plots', ['x <- c(1,2,3)', 'plot(x)', 'plot(x)', 'lines(x)'], [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 2, 3, 1]], undefined, 'script');
@@ -141,7 +142,8 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		const wd = ['setwd(tempdir())', 'x <- read.csv("a.csv")'];
 		orders('a file read after setwd in a session', wd, [[0, 1]], undefined, 'script');
 		orders('a file read after setwd in a knitted notebook', wd, [[0, 1], [1, 0]]);
-		for(const [format, providers] of [['script', [0]], ['rmd', undefined], ['knitrSweave', undefined]] as const) {
+		orders('a file read after setwd in Sweave', wd, [[0, 1]], undefined, 'sweave');
+		for(const [format, providers] of [['script', [0]], ['sweave', [0]], ['rmd', undefined], ['knitrSweave', undefined]] as const) {
 			test(`a graphics parameter another cell sets (${format})`, async() => {
 				const facts = await factsOf(parser, ['par(mfrow = c(1, 2))', 'par("mfrow")'], undefined, format);
 				assert.deepStrictEqual(facts[1].needs.find(n => n.resource === CellResource.State)?.providers, providers);

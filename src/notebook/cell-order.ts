@@ -46,7 +46,7 @@ export interface NotebookCell {
 
 /** What runs the cells of a notebook, which decides the state each cell starts afresh with, see {@link startsAfresh}. */
 export enum CellRunner {
-	/** one R session running cell after cell: a console or the `# %%` cells of a script */
+	/** one R session running cell after cell: a console, the `# %%` cells of a script, or `Sweave` */
 	Session = 'session',
 	/** knitr, which knits R Markdown, Quarto, and knitr Sweave documents */
 	Knitr = 'knitr',
@@ -128,6 +128,8 @@ const resource = (resource: CellResource, name: string): CellSymbol => ({ resour
 const PlotState = resource(CellResource.State, 'plot');
 const SearchPathEntry = /^search-path:(.+)$/;
 const StatedSignatures = statedSignatures();
+/** a Sweave document knitr weaves rather than `Sweave`, as its vignette engine, the magic comment of RStudio, or its own code says */
+const KnitrSweave = /\\VignetteEngine\{knitr::|!Rnw\s+weave\s*=\s*knitr|\bknitr::|\bopts_(chunk|knit)\$/;
 
 /**
  * Whether each cell the runner runs starts with the state `name` afresh, whatever the cells before it did. knitr gives
@@ -170,7 +172,8 @@ export function notebookCells(file: FlowrFileProvider | undefined): NotebookCell
 		return [...file.rmd.blocks.filter(b => b.code !== '' && isExecutableCell(b, defaults)).map(b => fenced(b.startpos.line - 1, b.code)), ...inline].sort((a, b) => a.from - b.from);
 	}
 	if(file instanceof FlowrSweaveFile) {
-		return file.rnw.blocks.flatMap(b => b.type === 'content' && b.options.eval !== false && b.content !== '' ? [fenced(b.startLine, b.content)] : []);
+		const runner = KnitrSweave.test(file.rawText()) ? CellRunner.Knitr : CellRunner.Session;
+		return file.rnw.blocks.flatMap(b => b.type === 'content' && b.options.eval !== false && b.content !== '' ? [fenced(b.startLine, b.content, runner)] : []);
 	}
 	if(file instanceof FlowrRSessionFile) {
 		return parseRSession(file.rawText()).flatMap(s => s.kind === 'input' ? [{ from: s.firstLine, to: s.firstLine + s.lines.length - 1 }] : []);

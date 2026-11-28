@@ -1145,6 +1145,21 @@ package/version in the database directly, reach for the ${linkToQueryOfName('sig
 }
 		`);
 
+registerQueryDocumentation('cell-order', {
+	type:             'active',
+	shortDescription: 'Checks in which orders the cells of a notebook run.',
+	buildExplanation: async(shell: RShell, _: GeneralDocContext) => {
+		const exampleCode = '# %%\nprint(total)\n# %%\ntotal <- 1 + 2';
+		return `
+The cells are the chunks of an R Markdown or Quarto document, the code cells of a Jupyter notebook, or the \`# %%\` cells of a script, numbered from 0.
+The query checks the given \`order\` (top to bottom by default), lists up to \`orders\` working orders, and with \`changed\` names the cells that may have to run again after these cells ran again or were edited.
+${
+	await showQuery(shell, exampleCode, [{ type: 'cell-order', orders: 3, changed: [1] }])
+}
+	`;
+	}
+});
+
 registerQueryDocumentation('aliases', {
 	type:             'active',
 	shortDescription: 'Returns all aliases of a given identifier.',

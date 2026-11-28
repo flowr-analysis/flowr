@@ -103,6 +103,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('a closure made in local reads its own state', ['counter <- local({ n <- 0; function() { n <<- n + 1; n } })', 'counter()', 'n <- 5'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]], undefined, 'script');
 		orders('Map runs an anonymous function', ['Map(function(a) a + off, 1:2)', 'off <- 1'], [[1, 0]], undefined, 'script');
 		orders('vapply runs an anonymous function calling another', ['g <- function() u2', 'vapply(1:2, function(i) g(), 1)', 'u2 <- 1'], [[0, 2, 1], [2, 0, 1]], undefined, 'script');
+		orders('a default is read only where no argument is given', ['f <- function(n = nn) n', 'nn <- 1', 'f(2)', 'f()'], [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [1, 0, 2, 3], [1, 0, 3, 2]], undefined, 'script');
 		orders('data masking still reads the globals', ['df <- data.frame(a = 1)', 'with(df, a + k)', 'k <- 1'], [[0, 2, 1], [2, 0, 1]], undefined, 'script');
 		orders('graphics.off needs no device', ['plot(1:3)', 'graphics.off()'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('a pipe operator that dplyr exports as well', ['library(dplyr)', 'x <- 1:3 %>% sum'], [[0, 1]], undefined, 'script');

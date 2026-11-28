@@ -689,7 +689,12 @@ function openReadsOfCalled(call: NodeId, graph: DataflowGraph, scoped: ReadonlyS
 	const seen = new Set<NodeId>();
 	const found: NodeId[] = [];
 	for(const todo = [call]; todo.length > 0;) {
-		for(const target of Dataflow.callTargetsOf(todo.pop() as NodeId, graph)) {
+		const at = todo.pop() as NodeId;
+		const caller = graph.getVertex(at);
+		const given = new Set(DfgVertex.isFunctionCall(caller) ? caller.args.flatMap(a => a === EmptyArgument ? [] : [a.nodeId]) : []);
+		/* the default of a parameter the call gives an argument for is never evaluated */
+		const defaulted = (id: NodeId) => graph.getVertex(id)?.cds?.some(cd => cd.byPromise === true && Dataflow.targetsOf(graph, cd.id, EdgeType.DefinedByOnCall).some(t => given.has(t))) === true;
+		for(const target of Dataflow.callTargetsOf(at, graph)) {
 			const fn = graph.getVertex(target);
 			if(seen.has(target) || !DfgVertex.isFunctionDefinition(fn)) {
 				continue;
@@ -700,7 +705,7 @@ function openReadsOfCalled(call: NodeId, graph: DataflowGraph, scoped: ReadonlyS
 			for(const id of fn.subflow.graph) {
 				const vertex = graph.getVertex(id);
 				const resolved = definedBy(graph, id);
-				if((DfgVertex.isUse(vertex) && !removesNamed(graph, id) || DfgVertex.isFunctionCall(vertex) && Identifier.getNamespace(vertex.name) === undefined) && (resolved.length === 0 || resolved.some(o => !inside(o.id) && !scoped.has(o.id)))) {
+				if(!defaulted(id) && (DfgVertex.isUse(vertex) && !removesNamed(graph, id) || DfgVertex.isFunctionCall(vertex) && Identifier.getNamespace(vertex.name) === undefined) && (resolved.length === 0 || resolved.some(o => !inside(o.id) && !scoped.has(o.id)))) {
 					found.push(id);
 				}
 			}

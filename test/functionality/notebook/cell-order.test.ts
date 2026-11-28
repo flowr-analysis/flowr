@@ -483,6 +483,11 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		assert.deepStrictEqual(r.texts?.states.map(s => `${s.cell} ${s.label}`), ['1 repeated']);
 		assert.match(r.texts?.hazards[0] ?? '', /^cell inc changes x based on its old value, so rerun cell init first/);
 	});
+	test('curve(add = TRUE) needs the plot when knitted, but may start its own in a session without a device', async() => {
+		const hard = async(format: Format) => (await factsOf(parser, ['curve(sin, 0, 1, add = TRUE)'], undefined, format))[0].needs.filter(n => !n.soft).map(n => n.name);
+		assert.deepStrictEqual(await hard('rmd'), ['plot']);
+		assert.deepStrictEqual(await hard('script'), []);
+	});
 	test('a file is told apart by its extension, and said with it', async() => {
 		const failures = async(cells: readonly string[]) => checkOrder(await factsOf(parser, cells), cells.map((_, i) => i)).map(f => describeFailure(f)).filter(Boolean);
 		assert.deepStrictEqual(await failures(['d <- read.csv("out.csv")', 'write.csv(data.frame(a = 1), "out.csv")']), ['cell 1 uses file out.csv from cell 2, which comes after it']);

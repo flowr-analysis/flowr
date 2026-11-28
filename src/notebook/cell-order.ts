@@ -647,8 +647,10 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			/* a high-level plot (`barplot`) opens the plot it adds to, and closing a fresh plot closes the device of the cell itself */
 			const adds = does(AmbientVerb.Adds) && !does(AmbientVerb.Resets);
 			if(adds || closesActive && !startsAfresh(cells[c].runner, PlotState.name)) {
-				/* closing needs a device open, which a device (`pdf(NULL)`) opens without a plot */
-				raw[c].reads.push({ ...PlotState, id: draw, call: false, ...adds ? {} : { or: [DeviceState] } });
+				/* closing needs a device open, which a device (`pdf(NULL)`) opens without a plot; a call that starts a plot of its own without
+				 * any device (`curve(add = TRUE)`) fails only if a session opened one, but knitr and Jupyter open one for every cell */
+				const orStarts = adds && accesses.some(a => a.orStarts) && (cells[c].runner ?? CellRunner.Session) === CellRunner.Session;
+				raw[c].reads.push({ ...PlotState, id: draw, call: false, ...adds ? {} : { or: [DeviceState] }, ...orStarts ? { soft: true } : {} });
 			}
 			if(does(AmbientVerb.Resets)) {
 				into({ binds: PlotState }, draw);

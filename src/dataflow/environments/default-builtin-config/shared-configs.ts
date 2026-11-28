@@ -250,7 +250,7 @@ export const GgPlotImplicitAddons = ['geom_count', 'geom_bin_2d', 'geom_spoke', 
 	'scale_fill_economist', 'scale_fill_fivethirtyeight', 'scale_colour_gradient_tableau', 'scale_colour_few', 'scale_color_calc', 'scale_fill_few',
 	'scale_fill_gdocs', 'scale_color_hc', 'scale_color_gdocs', 'scale_color_canva', 'scale_color_gradient_tableau', 'scale_fill_solarized',
 	'scale_fill_continuous_tableau', 'scale_colour_wsj', 'gradient_color', 'ggsurvplot_add_all'] as const;
-export const PlotFunctionsWithAddParam: Set<BrandedIdentifier> = new Set(['map', 'matplot', 'barplot', 'boxplot', 'curve', 'image', 'contour', 'stripchart', 'sunflowerplot', 'plotCI', 'bandplot', 'barplot2', 'bubbleplot']);
+export const PlotFunctionsWithAddParam: Set<BrandedIdentifier> = new Set(['map', 'matplot', 'barplot', 'boxplot', 'image', 'contour', 'stripchart', 'sunflowerplot', 'plotCI', 'bandplot', 'barplot2', 'bubbleplot']);
 export const GraphicsPlotAddons: BrandedIdentifier[] = ['plot.window', 'points', 'abline', 'mtext', 'lines', 'text', 'legend', 'title', 'axis', 'polygon', 'polypath', 'pie', 'rect', 'segments', 'arrows', 'symbols',
 	'qqline', 'qqnorm', 'rasterImage', 'tiplabels', 'rug', 'grid', 'box', 'clip', 'matpoints', 'matlines'];
 export const GgPlotAddons = ['ggdraw', 'last_plot'];
@@ -429,6 +429,8 @@ export const NewPlot = [Ambient.plot.resets, ...BasePlot] as const;
 export const AddsToPlot = [Ambient.plot.adds, ...BasePlot] as const;
 /** `curve(f, add = TRUE)` adds to the plot, `curve(f)` starts a new one */
 export const MayAddToPlot = [{ ...Ambient.plot.adds, when: { flag: 'add' } }, { ...Ambient.plot.resets, unless: { flag: 'add' } }, ...BasePlot] as const;
+/** `curve(f, add = TRUE)` with no device open warns and starts a new plot instead */
+export const CurvePlot = [{ ...Ambient.plot.adds, when: { flag: 'add' }, orStarts: true }, ...MayAddToPlot.slice(1)] as const;
 /** a plot object (`ggplot`, `xyplot`), which draws once printed */
 export const BuildsPlot = Ambient.plot.builds;
 /** what building or adding to a ggplot does: the plot (the `+` the call is part of) becomes what `last_plot()` returns */

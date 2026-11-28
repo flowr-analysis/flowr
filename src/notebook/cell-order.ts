@@ -419,9 +419,21 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			}
 		}
 	}
+	/* the code `quote` holds runs where an `eval` runs it, which flowR links to that code by a returns edge, else nowhere */
+	const evaluatedBy = new Map(graph.verticesOfType(VertexType.FunctionCall).filter(([, v]) => DfgVertex.hasOrigin(v, BuiltInProcName.Eval))
+		.flatMap(([id]) => Dataflow.targetsOf(graph, id, EdgeType.Returns).map(t => [t, id] as const)));
+	const runsAt = (id: NodeId): NodeId | undefined => {
+		if(RNode.findEnclosing(id, ast.idMap, n => DfgVertex.hasOrigin(graph.getVertex(n.info.id), BuiltInProcName.Quote)) === undefined) {
+			return id;
+		}
+		const evaluated = RNode.findEnclosing(id, ast.idMap, n => evaluatedBy.has(n.info.id));
+		return evaluated === undefined ? undefined : evaluatedBy.get(evaluated);
+	};
 	for(const [id, vertex] of graph.vertices(true)) {
-		const c = cellOf(id);
-		if(c < 0 || removed.has(id) || bodies.has(id) || quoted(graph, ast, id) || RArgument.is(ast.idMap.get(id))) {
+		/* where the code runs, which for quoted code is where it is evaluated */
+		const at = runsAt(id);
+		const c = at === undefined ? -1 : cellOf(at);
+		if(at === undefined || c < 0 || removed.has(id) || bodies.has(id) || RArgument.is(ast.idMap.get(id))) {
 			continue;
 		}
 		/* the name a call resolved to, as an operator's lexeme is all of `x %>% f` */
@@ -435,7 +447,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			/* `x <<- 1` within `local` binds the global `x`, `assign("x", 1, envir = e)` does not */
 			const global = scoped.has(id) ? Dataflow.definedBySuperAssignment(graph, id) : !Dataflow.targetsOf(graph, id, EdgeType.DefinedBy).some(t => inOtherEnvironment(graph.getVertex(t), ast));
 			if(global) {
-				effect(id, { binds: variable(RString.unquote(name), boundKind(graph, id)) });
+				effect(at, { binds: variable(RString.unquote(name), boundKind(graph, id)) });
 			}
 			continue;
 		}
@@ -465,9 +477,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			calls.push(id);
 		}
 		/* a definition of the cell itself only satisfies the read if it always happens before */
-		const local = (o: { id: NodeId }) => cellOf(o.id) === c && before(o.id, id) < 0 && (vertex.cds !== undefined || graph.getVertex(o.id)?.cds === undefined);
+		const local = (o: { id: NodeId }) => cellOf(o.id) === c && before(o.id, at) < 0 && (vertex.cds !== undefined || graph.getVertex(o.id)?.cds === undefined);
 		if(!user.every(local) || user.length === 0) {
-			read({ ...variable(name, kind), id, call, ...existsGuarded(vertex.cds, name) || caught(id) ? { soft: true } : {} });
+			read({ ...variable(name, kind), id: at, call, ...existsGuarded(vertex.cds, name) || caught(id) ? { soft: true } : {} });
 			/* what flowR resolves the read to binds the name, even where no assignment does (`attach`, `assign`, ...) */
 			/* unless it reads a variable, as calling `g` after `g <- make()` reaches the function `make` returns as well */
 			const assigned = user.some(o => o.type === OriginType.ReadVariableOrigin);
@@ -607,12 +619,6 @@ function boundKind(graph: DataflowGraph, id: NodeId): SymbolKind {
 	}
 	return kind;
 }
-
-/**
- * Whether `quote` (or another call substituting its arguments) holds `id`, which it does not evaluate, unlike what data masking
- * (`with(d, a + k)`) quotes. What an `eval` of it reads, flowR places where it is quoted.
- */
-const quoted = (graph: DataflowGraph, ast: NormalizedAst, id: NodeId) => RNode.findEnclosing(id, ast.idMap, n => DfgVertex.hasOrigin(graph.getVertex(n.info.id), BuiltInProcName.Quote)) !== undefined;
 
 /** Whether the definition is an assignment or what one assigns, which flowR knows as a definition of its own. */
 function isAssigned(graph: DataflowGraph, id: NodeId): boolean {

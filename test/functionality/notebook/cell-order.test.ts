@@ -122,6 +122,10 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('unless the cell stops without the file', ['file.create("e.txt")', 'stopifnot(file.exists("e.txt"))'], [[0, 1]], undefined, 'script');
 		orders('detach needs what it detaches', ['attach(mtcars)', 'print(mean(hp))', 'detach(mtcars)'], [[0, 1, 2], [0, 2]], undefined, 'script');
 	});
+	/* found in real notebooks, against how they knitted */
+	describe('real notebooks', () => {
+		orders('a loop reads what the cell binds before it', ['i = 1987\nwhile (i < 2003) {\n  print(i)\n  i = i + 5\n}', 'i <- 1'], [[0, 1], [1, 0]]);
+	});
 	describe('removals', () => {
 		orders('use after rm', ['x <- 5', 'rm(x)', 'print(x)'], [[0, 1], [0, 2, 1], [1, 0, 2]]);
 		orders('rm before definition', ['rm(x)', 'print(x)', 'x <- 5'], [[0, 2, 1], [2, 0], [2, 1, 0]]);

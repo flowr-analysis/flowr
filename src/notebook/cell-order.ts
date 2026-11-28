@@ -545,7 +545,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		}
 		/* a definition of the cell itself only satisfies the read if it always happens before */
 		const local = (o: { id: NodeId }) => cellOf(o.id) === c && before(o.id, at) < 0 && (vertex.cds !== undefined || unconditional(graph, o.id));
-		if(!user.every(local) || user.length === 0) {
+		/* one that always happens before satisfies it whatever else may reach it (`i <- 1; while (i < 9) i <- i + 1`) */
+		const dominates = (o: { id: NodeId }) => local(o) && unconditional(graph, o.id) && !bodies.has(o.id);
+		if(!user.every(local) && !user.some(dominates) || user.length === 0) {
 			read({ ...variable(name, kind), id: at, call, ...existsGuarded(vertex.cds, name) || caught(id) ? { soft: true } : {}, ...partial ? { changes: true } : {} });
 			/* what flowR resolves the read to binds the name, even where no assignment does (`attach`, `assign`, ...) */
 			/* unless it reads a variable, as calling `g` after `g <- make()` reaches the function `make` returns as well */

@@ -421,8 +421,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	}
 	for(const [id, vertex] of graph.vertices(true)) {
 		const c = cellOf(id);
-		/* what `quote` holds is never evaluated */
-		if(c < 0 || removed.has(id) || bodies.has(id) || graph.isQuoted(id) || RArgument.is(ast.idMap.get(id))) {
+		if(c < 0 || removed.has(id) || bodies.has(id) || quoted(graph, id) || RArgument.is(ast.idMap.get(id))) {
 			continue;
 		}
 		/* the name a call resolved to, as an operator's lexeme is all of `x %>% f` */
@@ -609,6 +608,9 @@ function boundKind(graph: DataflowGraph, id: NodeId): SymbolKind {
 	return kind;
 }
 
+/** Whether `quote` (or another call substituting its arguments) holds `id`, which is never evaluated, unlike what data masking (`with(d, a + k)`) quotes. */
+const quoted = (graph: DataflowGraph, id: NodeId) => graph.edgesTo(id).entries().some(([from, e]) => DfEdge.includesType(e, EdgeType.NonStandardEvaluation) && DfgVertex.hasOrigin(graph.getVertex(from), BuiltInProcName.Quote));
+
 /** Whether the definition is an assignment or what one assigns, which flowR knows as a definition of its own. */
 function isAssigned(graph: DataflowGraph, id: NodeId): boolean {
 	return DfgVertex.isVariableDefinition(graph.getVertex(id)) || graph.ingoingEdges(id)?.entries().some(([from, e]) => DfEdge.includesType(e, EdgeType.DefinedBy) && DfgVertex.isVariableDefinition(graph.getVertex(from))) === true;
@@ -659,7 +661,7 @@ const valueOf = (node: RNode<ParentInformation> | undefined) => RArgument.isWith
  * without an assignment (`x` once `attach(list(x = 1))` ran) has no origin, but reads the value itself.
  */
 const definedBy = (graph: DataflowGraph, id: NodeId): Origin[] => Dataflow.origin(graph, id)?.filter(o => o.type !== OriginType.BuiltInFunctionOrigin && o.type !== OriginType.ConstantOrigin)
-	?? (DfgVertex.isUse(graph.getVertex(id)) ? Dataflow.targetsOf(graph, id, EdgeType.Reads).filter(t => !NodeId.isBuiltIn(t)).map(t => ({ type: OriginType.ConstantOrigin, id: t })) : []);
+	?? (DfgVertex.isUse(graph.getVertex(id)) ? Dataflow.targetsOf(graph, id, EdgeType.Reads).filter(t => !NodeId.isBuiltIn(t) && DfgVertex.isValue(graph.getVertex(t))).map(t => ({ type: OriginType.ConstantOrigin, id: t })) : []);
 
 /**
  * The reads the functions a call runs leave open, through the functions these call in turn: the reads of their bodies

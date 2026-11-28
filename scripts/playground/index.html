@@ -100,8 +100,11 @@ code, pre { font-family: var(--mono); }
 .nbstep-wrong { color: #d55e00; border-color: #d55e00; }
 .nbpanel-acts { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; margin-top: .35rem; }
 .nbpanel-check { display: inline-flex; align-items: center; gap: .25rem; color: var(--muted); cursor: pointer; }
-.nbact { font: inherit; font-size: .76rem; cursor: pointer; color: var(--accent); background: none; border: 1px solid var(--accent); border-radius: 1rem; padding: .05rem .6rem; }
-.nbact:hover { background: var(--accent); color: var(--accent-fg); }
+.nbact { font: inherit; font-size: .78rem; font-weight: 500; cursor: pointer; color: var(--fg); background: var(--sunk); border: 1px solid var(--border); border-radius: .4rem; padding: .25rem .65rem; transition: background .12s, border-color .12s, color .12s; }
+.nbact:hover { border-color: var(--accent); color: var(--accent); }
+/* the first action is the one most will want, the rest are there when needed */
+.nbact:first-child { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.nbact:first-child:hover { filter: brightness(1.08); color: var(--accent-fg); }
 .split { flex: 1; display: grid; grid-template-columns: minmax(0, var(--split, 1.15fr)) .35rem minmax(14rem, 1fr); min-height: 0; }
 /* the bar between the panes, dragged to give one of them more room */
 .divider { cursor: ew-resize; background: var(--border); touch-action: none; transition: background .15s; }
@@ -508,19 +511,49 @@ code, pre { font-family: var(--mono); }
 #took { margin-left: auto; flex: none; }
 #panel { min-height: 0; flex: 1; overflow: auto; padding: 1rem 1.2rem; container: panel / inline-size; }
 /* what the signature database says about the name under the pointer, under everything else */
-#panel h3[data-fold] { cursor: pointer; }
-#panel h3[data-fold]::before {
-	content: "\25BE"; color: var(--muted); font-weight: 400; font-size: .9em;
-	display: inline-block; transition: transform .12s;
-}
-/* a folded heading says what it stands for and nothing more */
-#panel h3[data-fold].folded .aside { display: none; }
-#panel h3 .aside.focusing { color: var(--accent); opacity: 1; text-transform: none; letter-spacing: 0; }
-#panel h3[data-fold]:focus-visible { outline: 2px solid var(--accent); outline-offset: .15rem; border-radius: .2rem; }
-#panel h3[data-fold].folded::before { transform: rotate(-90deg); }
-#panel h3[data-fold].folded { margin-bottom: 0; }
-#panel h3[data-fold].folded + .sbody + h3 { margin-top: .55rem; }
-#panel h3[data-fold]:hover { color: var(--accent); }
+/* the tabs of the panel, as in satex's playground: a line under the selected one, scrolling sideways when they do not fit */
+.ptabs { display: flex; gap: .15rem; overflow-x: auto; overflow-y: hidden; padding: .35rem .8rem 0; border-bottom: 1px solid var(--border); background: var(--sunk); scrollbar-width: none; flex: none; }
+.ptabs::-webkit-scrollbar { display: none; }
+.ptab { position: relative; display: inline-flex; align-items: center; gap: .35rem; padding: .4rem .7rem; border: 0; border-radius: .35rem .35rem 0 0; background: none; color: var(--muted); font: inherit; font-size: .85rem; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.ptab::after { content: ""; position: absolute; inset: auto .5rem -1px; height: 2px; background: var(--accent); transform: scaleX(0); transition: transform .2s; }
+.ptab:hover { color: var(--fg); background: var(--panel); }
+.ptab[aria-selected=true] { color: var(--accent); }
+.ptab[aria-selected=true]::after { transform: none; }
+.pcount { padding: 0 .4rem; border-radius: 999px; font-size: .68rem; font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.pbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: .6rem; }
+.pbar .aside { color: var(--muted); font-size: .8rem; }
+.pbar .aside.focusing { color: var(--accent); }
+.gsearch { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-bottom: .6rem; padding: .3rem .4rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--panel); }
+.gsearch:focus-within { border-color: var(--accent); }
+.gsearch input { flex: 1; min-width: 8rem; border: 0; outline: 0; background: none; color: var(--fg); font: inherit; font-size: .85rem; }
+.gpill { display: inline-flex; align-items: center; gap: .2rem; padding: .05rem .2rem .05rem .55rem; border-radius: 999px; font-size: .78rem; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.gpillx { border: 0; background: none; color: inherit; font: inherit; line-height: 1; cursor: pointer; padding: 0 .25rem; border-radius: 50%; }
+.gsuggest { position: absolute; top: calc(100% + .25rem); left: 0; right: 0; z-index: 20; margin: 0; padding: .25rem; list-style: none; border: 1px solid var(--border); border-radius: .5rem; background: color-mix(in srgb, var(--panel) 92%, transparent); backdrop-filter: blur(10px); box-shadow: 0 6px 20px rgb(0 0 0 / .18); }
+.gsugg { display: grid; grid-template-columns: 7rem 1fr; gap: .6rem; padding: .35rem .5rem; border-radius: .35rem; font-size: .8rem; cursor: pointer; }
+.gsugg:hover { background: var(--sunk); }
+.gsugg span { color: var(--muted); }
+.gpillx:hover { background: color-mix(in srgb, var(--accent) 25%, transparent); }
+.ppane[data-tab=graphs]:not([hidden]), .ppane[data-tab=graphs] > .sbody { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.graphs { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); grid-auto-rows: minmax(18rem, 1fr); gap: .6rem; }
+.gcard { margin: 0; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.gcard figcaption { display: flex; align-items: center; font-size: .75rem; color: var(--muted); margin-bottom: .3rem; }
+.glive + .glive { margin-left: .3rem; }
+.glive { margin-left: auto; font: inherit; font-size: .72rem; color: var(--muted); background: none; border: 1px solid var(--border); border-radius: .3rem; padding: 0 .4rem; cursor: pointer; }
+.glive:hover { color: var(--accent); border-color: var(--accent); }
+.gview { flex: 1; min-height: 0; overflow: hidden; cursor: grab; touch-action: none; border-radius: .3rem; background: var(--bg); }
+.gview:active { cursor: grabbing; }
+/* the graph fills its view, whatever size it was laid out in, so the view sizes with the card and not with the graph */
+.gview { position: relative; }
+.gview svg { position: absolute; inset: 0; width: 100%; height: 100%; transform-origin: 0 0; }
+/* the signature database fills the whole pane, its own page scrolls */
+#panel:has(> .ppane[data-tab=signatures]:not([hidden])) { padding: 0; overflow: hidden; }
+.ppane[data-tab=signatures], .ppane[data-tab=signatures] > .sbody { height: 100%; }
+iframe.sigdb { display: block; width: 100%; height: 100%; border: 0; background: var(--bg); }
+/* the names dataflow ties to the one at the cursor, rather than every word that looks the same */
+.cm-editor .cm-selectionMatch { background: none; }
+.cm-related { background: color-mix(in srgb, var(--accent) 22%, transparent); border-radius: 2px; }
+#panel .at-cursor { box-shadow: inset 3px 0 0 var(--accent); }
+.gcard g.node.at-cursor > *, .gcard g.cluster.at-cursor > rect { stroke: var(--accent) !important; stroke-width: 3px !important; }
 #panel h3 {
 	display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .45rem;
 	margin: 1.2rem 0 .4rem; font-size: .72rem; font-weight: 700; letter-spacing: .08em;
@@ -536,14 +569,14 @@ code, pre { font-family: var(--mono); }
 :is(#panel, #slicewide) .way:hover { color: var(--fg); }
 :is(#panel, #slicewide) .way[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); }
 /* the way to ask for a new linting rule, at the end of the lint heading */
-#panel h3 .suggest {
-	font-weight: 400; text-transform: none; letter-spacing: 0;
-	padding: .1rem .6rem; border: 1px solid var(--border); border-radius: 1rem;
-	color: var(--muted); text-decoration: none;
+#panel .pbar .suggest {
+	font-size: .78rem; font-weight: 500; padding: .2rem .7rem; border: 1px dashed var(--border); border-radius: .4rem;
+	color: var(--muted); text-decoration: none; transition: color .12s, border-color .12s, background .12s;
 }
-#panel h3 .suggest:hover { color: var(--fg); }
+#panel .pbar .suggest::before { content: "+"; font-weight: 700; margin-right: .15rem; }
+#panel .pbar .suggest:hover { color: var(--accent); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
 /* the actions at the end of the lint heading, which the suggest link used to hold on its own */
-#panel h3 .acts { margin-left: auto; display: inline-flex; align-items: center; gap: .35rem; }
+#panel .pbar .acts { margin-left: auto; display: inline-flex; align-items: center; gap: .35rem; }
 /* carrying out every quick fix at once, at the end of the lint heading */
 #panel .fix {
 	font: inherit; font-size: .72rem; font-weight: 600; text-transform: none; letter-spacing: 0;
@@ -571,7 +604,7 @@ code, pre { font-family: var(--mono); }
 	#panel .rule .rulename, #panel .rule .offer, #panel .rule.fixable { transition: none; }
 }
 /* the aside on a heading, which says what one can do with what is under it */
-#panel h3 .aside { font-weight: 400; letter-spacing: .04em; opacity: .65; }
+#panel .pbar .aside { font-weight: 400; letter-spacing: .04em; opacity: .65; }
 #panel .toggle { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; text-transform: none; letter-spacing: 0; font-weight: 400; cursor: pointer; }
 #panel .toggle input { accent-color: var(--accent); margin: 0; }
 #panel h3:first-child { margin-top: 0; }
@@ -819,8 +852,8 @@ code, pre { font-family: var(--mono); }
 	#panel .says { grid-column: 1 / -1; grid-row: 2; }
 	#panel .ddesc { display: none; }
 	/* the headings keep their controls, but only the words they need for them */
-	#panel .wide, #panel h3 .aside { display: none; }
-	#panel .way, #panel h3 .suggest { padding: .1rem .4rem; }
+	#panel .wide, #panel .pbar .aside { display: none; }
+	#panel .way, #panel .pbar .suggest { padding: .1rem .4rem; }
 }
 
 /* small motions that answer the pointer, and none of them for someone who asked for less */

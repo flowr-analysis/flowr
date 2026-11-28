@@ -65,9 +65,12 @@ import { arraySum, uniqueArray } from '../../src/util/collections/arrays';
 import { cranPageUrl } from '../../src/util/r-package-urls';
 import type { DataflowGraph } from '../../src/dataflow/graph/graph';
 import { RString } from '../../src/r-bridge/lang-4.x/ast/model/nodes/r-string';
-import { VertexType } from '../../src/dataflow/graph/vertex';
+import { VertexType, DfgVertex  } from '../../src/dataflow/graph/vertex';
 import { RNode } from '../../src/r-bridge/lang-4.x/ast/model/model';
 import { NodeId } from '../../src/r-bridge/lang-4.x/ast/model/processing/node-id';
+import { Dataflow } from '../../src/dataflow/graph/df-helper';
+import { EdgeType } from '../../src/dataflow/graph/edge';
+import { PanelTabs } from './panel-tabs';
 import { contractCard, placeIn, programContracts, statedContract, type ProgramContract } from './contracts';
 import { FunctionSemantics } from '../../src/dataflow/fn/function-semantics';
 import { contextFromInput, type ReadOnlyFlowrAnalyzerContext } from '../../src/project/context/flowr-analyzer-context';
@@ -169,6 +172,10 @@ function marksFrom<T>(effect: StateEffectType<T>, draw: (value: T, tr: Transacti
 	});
 }
 
+/** the names dataflow ties to the one at the cursor, which replace the plain matches of the same word */
+const setRelated = StateEffect.define<readonly { readonly from: number, readonly to: number }[]>();
+const relatedMarks = marksFrom(setRelated, value => Decoration.set(value.map(r => Decoration.mark({ class: 'cm-related' }).range(r.from, r.to)), true));
+
 const linkMarks = marksFrom(setLinked, (value, tr) => {
 	const lines = (value ?? []).filter(l => l >= 1 && l <= tr.state.doc.lines).sort((a, b) => a - b);
 	return lines.length === 0 ? Decoration.none : Decoration.set(lines.map(l => {
@@ -182,6 +189,7 @@ function linkRow(row: HTMLElement, lines: readonly (number | undefined)[]): HTML
 	const at = lines.filter((l): l is number => l !== undefined);
 	if(at.length > 0) {
 		row.classList.add('linked');
+		row.dataset.lines = at.join(',');
 		row.addEventListener('mouseenter', () => (row.classList.add('hot'), editor.dispatch({ effects: setLinked.of(at) })));
 		row.addEventListener('mouseleave', () => (row.classList.remove('hot'), editor.dispatch({ effects: setLinked.of(undefined) })));
 	}
@@ -1091,9 +1099,8 @@ const shared = (() => {
 			.map(([, file, from, to]) => ({ file: Number(file), from: Number(from), to: Number(to) })),
 		/* what was asked of the repl, so a link opens on the answer it was sent for */
 		said:   (read('q') ?? '').split('\n').filter(line => line.trim().startsWith(':')).slice(0, 8),
-		/* an example opens on what it is about, with the boxes it is not about folded away */
-		folded: (params.get('f') ?? '').split(',')
-			.filter((box): box is PlaygroundBox => (Object.values(PlaygroundBox) as string[]).includes(box)),
+		/* the tab of the panel a link opens on */
+		tab:    params.get('t') ?? undefined,
 		/* the line the cursor sat on rides along, so a link opens on the criterion it was shared for */
 		cursor: (() => {
 			const [line, column] = (params.get('p') ?? '').split(':').map(Number);
@@ -1111,6 +1118,25 @@ const shared = (() => {
  * edit above a mark moves what it stands for.
  */
 const marks: Mark[] = shared.marks;
+
+const GraphsTab = 'graphs', SignaturesTab = 'signatures', OutputTab = 'output';
+/** the tabs of the panel, in this order; a link that marks a box opens on its tab */
+const tabs = new PanelTabs(panel, [
+	{ id: PlaygroundBox.Deps, label: 'Overview' }, { id: OutputTab, label: 'Output' }, { id: PlaygroundBox.Lints, label: 'Lints' }, { id: PlaygroundBox.Contracts, label: 'Contracts' },
+	{ id: PlaygroundBox.Slice, label: 'Slice' }, { id: GraphsTab, label: 'Graphs' }, { id: SignaturesTab, label: 'Signatures' }, { id: PlaygroundBox.Project, label: 'Project' }
+], shared.tab ?? marks.find(m => (Object.values(PlaygroundBox) as string[]).includes(m)) ?? PlaygroundBox.Deps, () => (remember(), void run()), new Set([OutputTab]));
+/* what a run prints and plots has a tab of its own, which a run opens */
+const runCard = document.getElementById('runr');
+if(runCard !== null) {
+	const output = tabs.pane(OutputTab);
+	output.append(el('p', 'empty', 'run the script (ctrl+enter) to see what R prints and plots'), runCard);
+	new MutationObserver(() => {
+		output.querySelector(':scope > .empty')?.toggleAttribute('hidden', !runCard.hidden);
+		if(!runCard.hidden) {
+			tabs.select(OutputTab);
+		}
+	}).observe(runCard, { attributes: true, attributeFilter: ['hidden'] });
+}
 
 /** what the last analysis found, kept so a `lint:` or `dep:` mark can say which code it stands for */
 let shownLints: readonly { rule: string, message: string, line?: number, from: number, to: number }[] = [];
@@ -1184,8 +1210,8 @@ function shareFields(): [string, string][] {
 	if(shortened.length > 0) {
 		fields.push(['h', shortened.join(',')]);
 	}
-	if(folded.length > 0) {
-		fields.push(['f', folded.join(',')]);
+	if(tabs.selected !== PlaygroundBox.Deps) {
+		fields.push(['t', tabs.selected]);
 	}
 	if(replSaid.length > 0) {
 		fields.push(['q', packForUrl(replSaid.join('\n'))]);
@@ -1440,7 +1466,7 @@ function sliceMenu(): MenuEntry[] {
 
 const editorExtensions = [
 	basicSetup, look, syntaxHighlighting(highlight), callMarks,
-	lintMarks, sliceMarks, linkMarks, shownMarks, flashMarks, categoryGutter, valueTips, sliceKeys, autocompletion({ override: [complete] }),
+	lintMarks, sliceMarks, linkMarks, relatedMarks, shownMarks, flashMarks, categoryGutter, valueTips, sliceKeys, autocompletion({ override: [complete] }),
 	keymap.of([indentWithTab]), holdCursor, pins,
 	/* ctrl+click jumps to a definition, as in vscode-flowR, rather than adding another cursor */
 	EditorView.clickAddsSelectionRange.of(() => false), jumpableMark, jumpHover,
@@ -1449,7 +1475,7 @@ const editorExtensions = [
 			schedule();
 			remember();
 		} else if(update.selectionSet) {
-			schedule(400);
+			showCursor();
 		}
 	})
 ];
@@ -2042,6 +2068,7 @@ function showMarks(): void {
 		/* a highlight one cannot see is no highlight, so what it points at is unfolded first */
 		if(wanted) {
 			revealRow(row);
+			tabs.select(row.closest<HTMLElement>('.ppane')?.dataset.tab ?? tabs.selected);
 		}
 		row.classList.toggle('shown', wanted);
 		row.classList.toggle('fresh', wanted && fresh);
@@ -2130,66 +2157,17 @@ function cursorTarget(): { readonly criterion?: string, readonly name?: string }
 const cursorCriterion = () => cursorTarget().criterion;
 const cursorName = () => cursorTarget().name;
 
-function section(title: string, box: PlaygroundBox, aside?: string, ...end: Node[]): HTMLElement {
-	const head = el('h3', undefined, title);
-	foldable(head, box);
-	if(aside !== undefined) {
-		head.append(el('span', 'aside', aside));
+/** the pane of a tab, with a bar for what it says aside and its controls, and the body below them */
+function section(box: string, count?: number, aside?: string, ...end: Node[]): HTMLElement {
+	const pane = tabs.pane(box, count);
+	if(aside !== undefined || end.length > 0) {
+		const bar = el('div', 'pbar');
+		bar.append(...aside === undefined ? [] : [el('span', 'aside', aside)], ...end);
+		pane.append(bar);
 	}
-	head.append(...end);
 	const body = el('div', 'sbody');
-	body.dataset.foldBody = box;
-	panel.append(head, body);
+	pane.append(body);
 	return body;
-}
-
-/** makes a heading fold the block under it, by pointer and by keyboard alike */
-function foldable(head: HTMLElement, box: PlaygroundBox): void {
-	head.dataset.fold = box;
-	head.tabIndex = 0;
-	head.setAttribute('role', 'button');
-	/* the controls in a heading do their own thing, and folding the block is not it */
-	const own = (event: Event) => (event.target as HTMLElement | null)?.closest('button, a, label, input') === null;
-	head.addEventListener('click', event => {
-		if(own(event)) {
-			toggleFold(box);
-		}
-	});
-	head.addEventListener('keydown', event => {
-		if((event.key === 'Enter' || event.key === ' ') && own(event)) {
-			event.preventDefault();
-			toggleFold(box);
-		}
-	});
-}
-
-/** the boxes that are folded away, which a link carries so an example opens on what it is about */
-let folded: PlaygroundBox[] = shared.folded;
-
-/** folds a box away, or brings it back, and writes it into the link either way */
-function toggleFold(box: PlaygroundBox): void {
-	folded = folded.includes(box) ? folded.filter(other => other !== box) : [...folded, box];
-	showFolds();
-	remember();
-}
-
-/** what is folded and what is not, over whatever the panel holds right now */
-function showFolds(): void {
-	for(const head of document.querySelectorAll<HTMLElement>('#panel [data-fold]')) {
-		const away = folded.includes(head.dataset.fold as PlaygroundBox);
-		head.classList.toggle('folded', away);
-		head.setAttribute('aria-expanded', String(!away));
-		/* a folded box that holds something says so, or one folds a box and stops hearing from it */
-		const body = document.querySelector<HTMLElement>(`#panel [data-fold-body="${head.dataset.fold}"]`);
-		const holds = (body?.querySelectorAll('[data-mark], .card').length ?? 0) > 0;
-		head.classList.toggle('holds', away && holds);
-		head.title = away
-			? `click to show this again${holds ? ', there is something under it' : ''}`
-			: 'click to fold this away';
-	}
-	for(const body of document.querySelectorAll<HTMLElement>('#panel [data-fold-body]')) {
-		body.hidden = folded.includes(body.dataset.foldBody as PlaygroundBox);
-	}
 }
 
 /** the issue form, carrying the script as a link when it is short enough to travel in one */
@@ -2207,7 +2185,7 @@ function suggestRule(): HTMLElement {
 	link.href = IssueTemplate;
 	/* the script travels with the report, so it is read again where the link is followed, not before */
 	link.addEventListener('mousedown', () => link.href = issueUrl());
-	link.append(document.createTextNode('suggest'), tag(' a new rule', 'wide'));
+	link.append(document.createTextNode('Suggest a rule'));
 	link.title = 'suggest a new linting rule, with this script attached to the report';
 	return link;
 }
@@ -2299,7 +2277,7 @@ function paintRelated(): void {
 	const keep = new Set(family?.map(n => n.key));
 	const ids = related?.key === focusedKey ? related?.ids : undefined;
 	const byKey = new Map(allNodes(shownTree).map(n => [n.key, n]));
-	const aside = panel.querySelector<HTMLElement>(`[data-fold="${PlaygroundBox.Deps}"] .aside`);
+	const aside = tabs.pane(PlaygroundBox.Deps).querySelector<HTMLElement>('.aside');
 	const focused = ids === undefined || focusedKey === undefined ? undefined : byKey.get(focusedKey)?.label;
 	if(aside !== null) {
 		aside.textContent = focused === undefined ? DepsAside : `(filtered for ${focused})`;
@@ -2758,27 +2736,24 @@ async function jumpTarget(pos: number): Promise<{ readonly from: number, readonl
 }
 
 
-/**
- * The graphs flowR builds on the way to its answers, handed to mermaid.live rather than drawn here:
- * the playground stays small, and the live editor can do more with them than a canvas ever would.
- */
-const Views: Record<string, () => Promise<string>> = {
-	dataflow: async() => {
+/** The graphs flowR builds on the way to its answers as mermaid code, `mark` the vertices to highlight. */
+const Views: Record<string, (mark?: ReadonlySet<NodeId>) => Promise<string>> = {
+	dataflow: async mark => {
 		const built = await analyzer();
 		const [{ graph }, facts] = await Promise.all([built.dataflow(), analyzeNotebook(built)]);
 		/* the vertices of a notebook boxed by the cell they stand in */
-		return DataflowMermaid.convert({ graph, includeEnvironments: false, simplified: true, groups: CellGraph.groups(graph, facts, cellNamer(editor.state, files[active].name)) }).string;
+		return DataflowMermaid.convert({ graph, includeEnvironments: false, simplified: true, mark, groups: CellGraph.groups(graph, facts, cellNamer(editor.state, files[active].name)) }).string;
 	},
-	cfg: async() => {
+	cfg: async mark => {
 		const built = await analyzer();
-		return cfgToMermaid(await built.controlflow(), await built.normalize(), { simplify: true });
+		return cfgToMermaid(await built.controlflow(), await built.normalize(), { simplify: true, mark });
 	},
-	call: async() => {
+	call: async mark => {
 		const built = await analyzer();
 		const answer = await built.query([{ type: 'call-graph' }] as never) as unknown as { 'call-graph'?: { graph?: unknown } };
-		return DataflowMermaid.raw(answer['call-graph']?.graph as never, false, undefined, true);
+		return DataflowMermaid.raw(answer['call-graph']?.graph as never, false, mark, true);
 	},
-	ast:   async() => normalizedAstToMermaid((await (await analyzer()).normalize()).ast),
+	ast:   async mark => normalizedAstToMermaid((await (await analyzer()).normalize()).ast, { mark }),
 	cells: async() => {
 		const built = await analyzer();
 		return CellOrderMermaid.graph(await analyzeNotebook(built), (await built.dataflow()).graph, cellNamer(editor.state, files[active].name));
@@ -2795,6 +2770,265 @@ const Views: Record<string, () => Promise<string>> = {
 	}
 };
 
+
+/** the graphs the graphs tab can show, by what the menu calls them */
+const GraphKinds: readonly (readonly [keyof typeof Views, string, string])[] = [
+	['dataflow', 'dataflow', 'how values flow: definitions, their uses, and calls'],
+	['cfg', 'control flow', 'the order the code runs in, with branches and loops'],
+	['call', 'calls', 'which function calls which'],
+	['ast', 'AST', 'the normalized syntax tree flowR works on'],
+	['cells', 'cells', 'what the cells of a notebook read of each other'],
+	['order', 'cell orders', 'the orders the cells of a notebook can run in'],
+	['files', 'files', 'what the files of a project read of each other'],
+	['file-orders', 'file orders', 'the orders the files of a project can run in']
+];
+/** the graphs the tab shows, side by side, kept for the session */
+const GraphsKey = 'flowr-playground-graphs';
+const shownGraphs = new Set<keyof typeof Views>((() => {
+	try {
+		return JSON.parse(sessionStorage.getItem(GraphsKey) ?? '["dataflow"]') as (keyof typeof Views)[];
+	} catch{
+		return ['dataflow'];
+	}
+})());
+/* mermaid is large and only the graphs tab needs it, so it comes from the network the first time that opens */
+const MermaidUrl = 'https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs';
+type MermaidLib = { readonly default: { initialize(config: object): void, render(id: string, code: string): Promise<{ readonly svg: string }> } };
+let mermaidLib: Promise<MermaidLib> | undefined;
+const loadMermaid = () => mermaidLib ??= (import(/* the url is no module to bundle */ String(MermaidUrl)) as Promise<MermaidLib>).then(lib => {
+	/* a graph mermaid cannot draw says so in its card, never in a bomb mermaid puts at the end of the page */
+	lib.default.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: document.documentElement.dataset.theme === 'dark' || matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default' });
+	return lib;
+});
+
+/** the vertices at the cursor, which the graphs highlight */
+async function cursorIds(): Promise<Set<NodeId>> {
+	const { idMap } = await (await analyzer()).normalize();
+	const head = editor.state.selection.main.head, line = editor.state.doc.lineAt(head);
+	const here = [...idMap.values()].filter(n => elsewhere(n) === undefined);
+	const inside = SourceRange.nodesContaining(here, line.number, head - line.from + 1);
+	return new Set(inside.length === 0 ? [] : SourceRange.innermostNodes(inside).map(n => n.info.id));
+}
+
+/** one card per graph, kept across analyses: a new graph replaces the old one only once drawn, and keeps where it was moved to */
+const graphCards = new Map<keyof typeof Views, { readonly card: HTMLElement, readonly view: HTMLElement, code?: string }>();
+const graphsBox = el('div', 'graphs');
+/** the graphs shown, as pills in a search field that adds the others by name */
+const graphPick = el('div', 'gsearch');
+const graphInput = el<'input'>('input');
+graphInput.placeholder = 'add a graph';
+graphInput.setAttribute('aria-label', 'add a graph by its name');
+/** the graphs not shown yet that match what is typed, each with what it shows */
+const graphSuggest = el('ul', 'gsuggest');
+graphSuggest.setAttribute('role', 'listbox');
+graphSuggest.hidden = true;
+function setGraphs(change: () => void): void {
+	change();
+	sessionStorage.setItem(GraphsKey, JSON.stringify([...shownGraphs]));
+	showGraphPills();
+	void showGraphs(tabs.pane(GraphsTab));
+}
+const graphMatches = () => GraphKinds.filter(([kind, label, what]) => !shownGraphs.has(kind) && `${label} ${what}`.toLowerCase().includes(graphInput.value.trim().toLowerCase()));
+function showGraphSuggestions(): void {
+	graphSuggest.replaceChildren(...graphMatches().map(([kind, label, what]) => {
+		const item = el('li', 'gsugg');
+		item.setAttribute('role', 'option');
+		item.append(el('b', undefined, label), el('span', undefined, what));
+		/* chosen on press, before the field loses its focus and the list goes */
+		item.addEventListener('mousedown', event => (event.preventDefault(), graphInput.value = '', setGraphs(() => shownGraphs.add(kind)), showGraphSuggestions()));
+		return item;
+	}));
+	graphSuggest.hidden = graphSuggest.childElementCount === 0 || document.activeElement !== graphInput;
+}
+function showGraphPills(): void {
+	const pills = GraphKinds.filter(([kind]) => shownGraphs.has(kind)).map(([kind, label, what]) => {
+		const pill = el('span', 'gpill', label);
+		pill.title = what;
+		pill.append(button('gpillx', '\u00d7', `hide the ${label} graph`, () => setGraphs(() => shownGraphs.delete(kind))));
+		return pill;
+	});
+	graphPick.replaceChildren(...pills, graphInput, graphSuggest);
+}
+graphInput.addEventListener('focus', showGraphSuggestions);
+graphInput.addEventListener('input', showGraphSuggestions);
+graphInput.addEventListener('blur', () => graphSuggest.hidden = true);
+graphInput.addEventListener('keydown', event => {
+	const first = graphMatches()[0]?.[0];
+	if(event.key === 'Enter' && first !== undefined) {
+		graphInput.value = '';
+		setGraphs(() => shownGraphs.add(first));
+		showGraphSuggestions();
+	} else if(event.key === 'Backspace' && graphInput.value === '') {
+		const last = GraphKinds.filter(([kind]) => shownGraphs.has(kind)).at(-1)?.[0];
+		if(last !== undefined) {
+			setGraphs(() => shownGraphs.delete(last));
+		}
+	} else if(event.key === 'Escape') {
+		graphInput.blur();
+	}
+});
+showGraphPills();
+
+/** draws the chosen graphs into `into`, those whose code did not change left as they are */
+async function showGraphs(into: HTMLElement): Promise<void> {
+	into.append(graphPick, graphsBox);
+	const lib = await loadMermaid();
+	for(const [kind, label] of GraphKinds) {
+		let shown = graphCards.get(kind);
+		if(!shownGraphs.has(kind)) {
+			shown?.card.remove();
+			continue;
+		}
+		if(shown === undefined) {
+			const card = el('figure', 'card gcard'), view = el('div', 'gview');
+			const head = el('figcaption', undefined, label);
+			head.append(button('glive', 'fit', 'show the whole graph again', () => view.dispatchEvent(new Event('dblclick'))), button('glive', 'open in mermaid.live', 'the graph in mermaid.live, to edit or export it', () => {
+				const code = graphCards.get(kind)?.code;
+				if(code !== undefined) {
+					window.open(Mermaid.codeToUrl(code, true), '_blank', 'noopener');
+				}
+			}));
+			card.append(head, view);
+			panZoom(view);
+			graphCards.set(kind, shown = { card, view });
+		}
+		graphsBox.append(shown.card);
+		try {
+			const code = await Views[kind]();
+			if(code !== shown.code) {
+				shown.code = code;
+				const { svg } = await lib.default.render(`g-${kind}`, code);
+				const old = shown.view.querySelector('svg');
+				shown.view.insertAdjacentHTML('beforeend', svg);
+				const fresh = shown.view.lastElementChild as SVGElement;
+				/* mermaid caps the width at the size it laid the graph out in, the view box fits it into the card instead */
+				fresh.style.maxWidth = 'none';
+				fresh.style.transform = old?.style.transform ?? '';
+				old?.remove();
+				shown.view.querySelector(':scope > p')?.remove();
+			}
+		} catch(error) {
+			document.getElementById(`dg-${kind}`)?.remove();
+			shown.code = undefined;
+			shown.view.replaceChildren(el('p', 'empty', `no ${label} graph here: ${String(error).slice(0, 120)}`));
+		}
+	}
+	void markCursor();
+}
+
+/** highlights in the graphs what is at the cursor: its vertices, and the box of the cell it is in */
+async function markCursor(): Promise<void> {
+	const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
+	const [at, related, facts] = await Promise.all([cursorIds(), relatedIds(), analyzer().then(analyzeNotebook)]);
+	markGraphs(new Set([...at, ...related]), facts.findIndex(f => line >= f.cell.from && line <= f.cell.to));
+}
+
+/** lets the graph in `view` zoom by wheel around the pointer and move by dragging; a double click puts it back */
+function panZoom(view: HTMLElement): void {
+	let scale = 1, x = 0, y = 0;
+	const apply = () => {
+		const graph = view.querySelector('svg');
+		if(graph !== null) {
+			graph.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+		}
+	};
+	view.addEventListener('wheel', event => {
+		event.preventDefault();
+		const box = view.getBoundingClientRect();
+		const by = Math.exp(-event.deltaY * 0.0015);
+		const [px, py] = [event.clientX - box.left, event.clientY - box.top];
+		x = px - (px - x) * by;
+		y = py - (py - y) * by;
+		scale *= by;
+		apply();
+	}, { passive: false });
+	view.addEventListener('pointerdown', down => {
+		const [sx, sy, ox, oy] = [down.clientX, down.clientY, x, y];
+		view.setPointerCapture(down.pointerId);
+		const move = (event: PointerEvent) => {
+			x = ox + event.clientX - sx;
+			y = oy + event.clientY - sy;
+			apply();
+		};
+		view.addEventListener('pointermove', move);
+		view.addEventListener('pointerup', () => view.removeEventListener('pointermove', move), { once: true });
+	});
+	view.addEventListener('dblclick', () => {
+		scale = 1;
+		x = y = 0;
+		apply();
+	});
+}
+
+/**
+ * What a move of the cursor changes on the right: the rows of its line light up, the graphs highlight its vertices,
+ * the signatures follow the name under it, and only a slice is computed again.
+ */
+function showCursor(): void {
+	const line = String(editor.state.doc.lineAt(editor.state.selection.main.head).number);
+	for(const row of panel.querySelectorAll<HTMLElement>('[data-lines]')) {
+		row.classList.toggle('at-cursor', row.dataset.lines?.split(',').includes(line) === true);
+	}
+	void relatedRanges().then(ranges => editor.dispatch({ effects: setRelated.of(ranges) }));
+	if(tabs.selected === PlaygroundBox.Slice) {
+		schedule(400);
+	} else if(tabs.selected === GraphsTab) {
+		void markCursor();
+	} else if(tabs.selected === SignaturesTab) {
+		showSignatures(tabs.pane(SignaturesTab));
+	}
+}
+
+/** the vertex at the cursor, the definitions it reads (or is), and every other read of them, by dataflow; empty if none is a name */
+async function relatedIds(): Promise<Set<NodeId>> {
+	const [{ graph }, at] = await Promise.all([analyzer().then(a => a.dataflow()), cursorIds()]);
+	const definitions = new Set([...at].flatMap(id => DfgVertex.isVariableDefinition(graph.getVertex(id)) ? [id] : (Dataflow.origin(graph, id) ?? []).map(o => o.id)));
+	const readers = [...definitions].flatMap(def => Dataflow.sourcesOf(graph, def, EdgeType.Reads));
+	return definitions.size === 0 ? new Set() : new Set([...definitions, ...readers, ...at]);
+}
+
+/** where the names related to the one at the cursor stand in the open file */
+async function relatedRanges(): Promise<{ readonly from: number, readonly to: number }[]> {
+	const [{ idMap }, ids] = await Promise.all([analyzer().then(a => a.normalize()), relatedIds()]);
+	return [...ids].flatMap(id => {
+		const node = idMap.get(id);
+		const range = elsewhere(node) === undefined && node?.location !== undefined ? spanRange(node.location) : undefined;
+		return range === undefined ? [] : [range];
+	});
+}
+
+/** highlights the vertices `ids` in the drawn graphs, whose nodes mermaid names `flowchart-<id>-<n>`, and the box of the cell `cell` */
+function markGraphs(ids: ReadonlySet<NodeId>, cell: number): void {
+	for(const node of panel.querySelectorAll<SVGElement>('.gcard g.node')) {
+		node.classList.toggle('at-cursor', ids.has(/^flowchart-(.+)-\d+$/.exec(node.id)?.[1] as NodeId));
+	}
+	for(const box of panel.querySelectorAll<SVGElement>('.gcard g.cluster')) {
+		box.classList.toggle('at-cursor', cell >= 0 && box.id.endsWith(`group-${cell}`));
+	}
+}
+
+/** the signature database for the name at the cursor, one page kept across analyses so it does not load again */
+const sigdbFrame = el<'iframe'>('iframe');
+sigdbFrame.className = 'sigdb';
+sigdbFrame.title = 'the signature database';
+function showSignatures(into: HTMLElement): void {
+	const name = cursorName()?.replace(/^\d+@/, '') ?? '';
+	const src = `../sigdb/?embed${name === '' ? '' : `&q=${encodeURIComponent(name)}`}`;
+	if(sigdbFrame.getAttribute('src') !== src) {
+		sigdbFrame.src = src;
+	}
+	into.append(sigdbFrame);
+}
+
+/** the tabs the page fills itself, only the open one being built */
+function showExtraTabs(): void {
+	const graphs = section(GraphsTab), signatures = section(SignaturesTab);
+	if(tabs.selected === GraphsTab) {
+		void showGraphs(graphs);
+	} else if(tabs.selected === SignaturesTab) {
+		showSignatures(signatures);
+	}
+}
 
 /** opens a graph flowR builds in mermaid.live; the tab opens on the click, else the browser takes it for a popup */
 function openView(which: keyof typeof Views, label: string): void {
@@ -2991,7 +3225,7 @@ function showProject(project: ProjectQueryResult): void {
 			list.append(el('span', 'fname', name), el('span', 'fvalue', value));
 		}
 	}
-	section('Project', PlaygroundBox.Project, 'from the DESCRIPTION').append(list);
+	section(PlaygroundBox.Project, undefined, 'from the DESCRIPTION').append(list);
 }
 
 /** what the last slice was taken for, which is what replacing the program with it slices again */
@@ -3070,9 +3304,10 @@ async function analyze(): Promise<number> {
 		{ type: 'dependencies' },
 		/* off by default as a rule, but a script that does not parse is the first thing to say */
 		{ type: 'linter' }, { type: 'linter', rules: ['syntactically-valid'] },
-		{ type: 'inspect-fn-guards' },
+		/* what only a tab shows is computed only while it is open */
+		...tabs.selected === PlaygroundBox.Contracts ? [{ type: 'inspect-fn-guards' }] : [],
 		...files.some(f => /(^|\/)DESCRIPTION$/.test(f.name)) ? [{ type: 'project' }] : [],
-		...slicesFor(lastCriteria = pinnedCriteria().length > 0 ? pinnedCriteria() : criterion === undefined ? [] : [criterion])
+		...tabs.selected === PlaygroundBox.Slice ? slicesFor(lastCriteria = pinnedCriteria().length > 0 ? pinnedCriteria() : criterion === undefined ? [] : [criterion]) : []
 	] as never) as unknown as {
 		dependencies?:        Record<string, readonly Dependency[]>,
 		project?:             ProjectQueryResult,
@@ -3086,7 +3321,7 @@ async function analyze(): Promise<number> {
 		.map(([id]) => RString.unquote(NodeId.recoverName(id, idMap) ?? ''))
 		.filter((name): name is string => name !== undefined && /^[A-Za-z.][\w.]*$/.test(name)));
 
-	panel.replaceChildren();
+	tabs.clear();
 	panel.classList.add('fresh');
 	requestAnimationFrame(() => requestAnimationFrame(() => panel.classList.remove('fresh')));
 	if(answers.project !== undefined) {
@@ -3121,13 +3356,11 @@ async function analyze(): Promise<number> {
 	});
 	dimmer.append(box, document.createTextNode('dim'), tag(' the rest', 'wide'));
 	/* the same pair the landing page offers: what this value is built from, or what depends on it */
-	const sliceBody = section(sliceTitle(asked), PlaygroundBox.Slice, undefined, ways('which way to slice', ([
+	const sliceBody = section(PlaygroundBox.Slice, undefined, sliceTitle(asked), ways('which way to slice', ([
 		[SliceDirection.Backward, 'origin', 'what this value is built from'],
 		[SliceDirection.Forward, 'impact', 'what depends on this value'],
 		['removal', 'removal', 'what can go together with this value, the rest keeps working']
 	] as const).map(([value, label, hint]) => [label, hint, () => direction === value || (direction = value, remember(), void run()), value === direction] as const)), dimmer);
-	/* the slice is built here, where the answer is, and moved below what the panel says about the script */
-	const sliceBlock = [sliceBody.previousElementSibling as HTMLElement, sliceBody];
 	const slice = el('div', 'card slice-view');
 	slice.dataset.mark = PlaygroundBox.Slice;
 	if(code === undefined || (direction === 'removal' && sliceLinesOf.length === 0)) {
@@ -3191,7 +3424,7 @@ async function analyze(): Promise<number> {
 		}
 	});
 	shownTree = [...tree.roots, ...tree.empty.length > 0 ? [noFindingsGroup(tree.empty)] : []];
-	const depBody = section('Overview', PlaygroundBox.Deps, DepsAside);
+	const depBody = section(PlaygroundBox.Deps, undefined, DepsAside);
 	const rows = el('div', 'deps');
 	rows.setAttribute('role', 'tree');
 	rows.dataset.mark = PlaygroundBox.Deps;
@@ -3238,7 +3471,7 @@ async function analyze(): Promise<number> {
 	const acts = el('span', 'acts');
 	acts.append(...fixable.length > 0 ? [fixButton(fixable, `fix ${fixable.length}`, uniqueArray(fixable.map(fix => fix.description)).join('\n'))] : [], suggestRule());
 	const errors = found.filter(f => isError(f.rule)).length;
-	const lintBody = section(`Lints: ${found.length}`, PlaygroundBox.Lints,
+	const lintBody = section(PlaygroundBox.Lints, found.length,
 		found.length === 0 ? undefined : [errors > 0 ? `${errors} error${errors === 1 ? '' : 's'}` : '', found.length > errors ? `${found.length - errors} warning${found.length - errors === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · '), acts);
 	const lints = el('div', 'lints');
 	lints.dataset.mark = PlaygroundBox.Lints;
@@ -3327,10 +3560,10 @@ async function analyze(): Promise<number> {
 	}
 	lintBody.append(found.length === 0 ? el('p', 'empty', 'no findings') : lints);
 	contractContext = built.inspectContext();
-	shownContracts = programContracts(answers['inspect-fn-guards']?.guards ?? {}, info.graph, idMap, placeIn(idMap, elsewhere));
-	showContracts(shownContracts);
-	panel.append(...sliceBlock);
-	showFolds();
+	const guards = answers['inspect-fn-guards']?.guards;
+	shownContracts = guards === undefined ? [] : programContracts(guards, info.graph, idMap, placeIn(idMap, elsewhere));
+	showContracts(guards === undefined ? undefined : shownContracts);
+	showExtraTabs();
 	showMarks();
 	return took;
 }
@@ -3338,8 +3571,11 @@ async function analyze(): Promise<number> {
 /** how many contracts the panel shows open, more start folded */
 const OpenContracts = 3;
 /** what each function of the script asks of its calls, one card per definition */
-function showContracts(contracts: readonly ProgramContract[]): void {
-	const body = section(`Contracts: ${contracts.length}`, PlaygroundBox.Contracts, contracts.length === 0 ? undefined : 'inferred, what a call has to fulfill');
+function showContracts(contracts: readonly ProgramContract[] | undefined): void {
+	const body = section(PlaygroundBox.Contracts, contracts?.length, contracts === undefined || contracts.length === 0 ? undefined : 'inferred, what a call has to fulfill');
+	if(contracts === undefined) {
+		return;
+	}
 	if(contracts.length === 0) {
 		body.append(el('p', 'empty', 'no function of the script checks its arguments'));
 		return;
@@ -3403,7 +3639,6 @@ function showExample(project: readonly [string, string][], note: string): void {
 	   highlighted, or sliced the other way comes back as well. The pane sizes and the repl stay as they
 	   are: those are how one works, not what one is looking at */
 	marks.length = 0;
-	folded = [];
 	/* what earlier runs left in R and printed belongs to the code they ran, not to this one */
 	for(const id of ['runrclear', 'runrclose']) {
 		document.getElementById(id)?.click();
@@ -3414,7 +3649,6 @@ function showExample(project: readonly [string, string][], note: string): void {
 	wholeSlice = false;
 	editor.dispatch({ effects: setSlice.of(undefined) });
 	showMarks();
-	showFolds();
 	remember();
 	showShared(note);
 }

@@ -4,7 +4,7 @@ import { JSDOM, VirtualConsole } from 'jsdom';
 import { bundlePlayground, playgroundPage } from '../../../scripts/gen-playground';
 import { DefaultBuiltinConfig } from '../../../src/dataflow/environments/default-builtin-config';
 import { Identifier } from '../../../src/dataflow/environments/identifier';
-import { Playground, type PlaygroundLinkParts } from '../../../src/util/text/playground-link';
+import { Playground, PlaygroundBox, type PlaygroundLinkParts } from '../../../src/util/text/playground-link';
 
 function builtinExports(): string {
 	const out: Record<string, string[]> = {};
@@ -85,8 +85,9 @@ describe('playground', { concurrent: false }, () => {
 			expect(page.code()).toBe('x <- 1\ny <- x + 1\nprint(y)');
 			expect(page.document.querySelector('#editor .cm-activeLine')?.textContent).toBe('print(y)');
 			expect(page.document.querySelector('#editor .cm-shown')?.textContent).toBe('x');
-			expect(page.document.querySelector('#panel h3[data-fold="lints"]')?.classList.contains('folded')).toBe(true);
-			expect(page.document.querySelector('#panel .ways .way[aria-pressed="true"]')?.textContent).toBe('impact');
+			/* the panel has tabs now, a slice is computed once its tab is open, with the way and dimming the link asked for */
+			[...page.document.querySelectorAll<HTMLElement>('.ptab')].find(t => t.textContent === 'Slice')?.click();
+			await page.until(() => expect(page.document.querySelector('#panel .ways .way[aria-pressed="true"]')?.textContent).toBe('impact'));
 			expect(page.document.querySelector<HTMLInputElement>('#panel .switch input')?.checked).toBe(true);
 			/* the configuration differs from the defaults, which is when the page offers to go back to them */
 			expect(page.document.getElementById('configreset')?.hidden).toBe(false);
@@ -135,7 +136,8 @@ describe('playground', { concurrent: false }, () => {
 		const page = await open({
 			files: [{ name: 'helpers.R', code: 'twice <- function(x) x * 2' }],
 			code:  'source("helpers.R")\nprint(twice(2))',
-			at:    '2@print'
+			at:    '2@print',
+			tab:   PlaygroundBox.Slice
 		});
 		await page.until(() => expect([...page.document.querySelectorAll('#panel .slines .scell')].map(h => h.textContent)).toEqual(['helpers.R', 'main.R']));
 		expect(sliced(page)).toContain('source(');
@@ -154,7 +156,7 @@ describe('playground', { concurrent: false }, () => {
 
 	test('a document becomes its slice with its front matter, prose, and cell options kept', async() => {
 		const document = fs.readFileSync('scripts/playground/examples/analysis.qmd', 'utf8');
-		const page = await open({ name: 'analysis.qmd', code: document, at: '24@abline' });
+		const page = await open({ name: 'analysis.qmd', code: document, at: '24@abline', tab: PlaygroundBox.Slice });
 		await page.until(() => expect(page.document.querySelector('#panel .scell')?.textContent).toBe('1 / fit'));
 		page.document.querySelector<HTMLElement>('#panel .sadopt')?.click();
 		await page.until(() => expect(page.code()).not.toContain('summary(fit)'));

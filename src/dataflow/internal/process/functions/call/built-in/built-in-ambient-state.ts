@@ -620,18 +620,22 @@ function readOptions<OtherInfo>(res: DataflowInformation, args: readonly Potenti
 /** what every access of a file reads to find it: the working directory a relative path starts from and the directories the path leads through */
 const FileSystemReads: readonly AmbientStateName[] = [AmbientStateName.workingDirectory, AmbientStateName.directories];
 
-/** What reading or writing the files the call names does, see {@link fileStems}. */
+/** What reading or writing the files the call names does, see {@link fileNames}. */
 function fileAccess<OtherInfo>(res: DataflowInformation, rootId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, effect: AmbientEffect): DataflowInformation {
-	const stems = fileStems(res, rootId, data, effect);
-	if(stems?.length === 0) {
+	const names = fileNames(res, rootId, data, effect);
+	if(names?.length === 0) {
 		return res;
 	}
 	if(effect.access === AmbientVerb.Reads) {
 		/* a read through a connection the program holds moves its position, so the next read depends on this one */
-		const moves = readsThroughHandle(res, rootId, data, effect.sig) ? stems === undefined ? [AmbientStateName.anyFile, AmbientStateName.files] : stems.map(AmbientStateName.file) : [];
-		return withAccess(res, rootId, data, [...FileSystemReads, ...stems === undefined ? [AmbientStateName.files] : [...stems.map(AmbientStateName.file), AmbientStateName.anyFile]], moves);
+		const moves = readsThroughHandle(res, rootId, data, effect.sig) ? names === undefined ? [AmbientStateName.anyFile, AmbientStateName.files] : names.map(AmbientStateName.file) : [];
+		return withAccess(res, rootId, data, [...FileSystemReads, ...names === undefined ? [AmbientStateName.files] : [...names.map(AmbientStateName.file), AmbientStateName.anyFile]], moves);
 	}
-	return withAccess(res, rootId, data, FileSystemReads, [...stems === undefined ? [AmbientStateName.anyFile] : stems.map(AmbientStateName.file), AmbientStateName.files]);
+	/* removing a file (`unlink`) leaves nothing of what was written to it */
+	if(effect.access === AmbientVerb.Kills) {
+		return withAccess(res, rootId, data, FileSystemReads, [AmbientStateName.files], names?.map(AmbientStateName.file) ?? []);
+	}
+	return withAccess(res, rootId, data, FileSystemReads, [...names === undefined ? [AmbientStateName.anyFile] : names.map(AmbientStateName.file), AmbientStateName.files]);
 }
 
 /** `gc()` may run every registered finalizer whose object is released. */
@@ -755,8 +759,8 @@ function namesNoFile<OtherInfo>(id: NodeId, data: DataflowProcessorInformation<O
 	return values.length > 0 && values.every(v => (RString.is(v) && v.content.str === '') || (RSymbol.is(v) && v.content === RNull) || callsTagged(v, data, SemanticCallTag.Console));
 }
 
-/** The stems of the files the call names, `undefined` unless every file argument is a known path to a file with an extension (a device's `plot%03d.png` or a directory may stand for others). */
-function fileStems<OtherInfo>(res: DataflowInformation, rootId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, { sig, numbered }: { readonly sig?: FnSig, readonly numbered?: boolean }): string[] | undefined {
+/** The names of the files the call names (`data.csv` for `out/data.csv`), `undefined` unless every file argument is a known path to a file with an extension (a device's `plot%03d.png` or a directory may stand for others). */
+function fileNames<OtherInfo>(res: DataflowInformation, rootId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, { sig, numbered }: { readonly sig?: FnSig, readonly numbered?: boolean }): string[] | undefined {
 	const call = res.graph.getVertex(rootId);
 	if(sig === undefined || !DfgVertex.isFunctionCall(call)) {
 		return undefined;
@@ -767,7 +771,7 @@ function fileStems<OtherInfo>(res: DataflowInformation, rootId: NodeId, data: Da
 		: named.length < resources.filter(([n, p]) => n !== '...' && (p & (ArgProp.Forced | ArgProp.Optional)) === ArgProp.Forced).length) {
 		return undefined;
 	}
-	const stems: string[] = [];
+	const names: string[] = [];
 	for(const id of named) {
 		if(namesNoFile(id, data)) {
 			continue;
@@ -775,19 +779,19 @@ function fileStems<OtherInfo>(res: DataflowInformation, rootId: NodeId, data: Da
 		/* every `tempfile()` names a file no other call names */
 		const fresh = boundValues(id, data);
 		if(fresh.length > 0 && fresh.every(v => callsTagged(v, data, SemanticCallTag.TempFile))) {
-			stems.push(...fresh.map(v => `tmp-${v.info.id}`));
+			names.push(...fresh.map(v => `tmp-${v.info.id}`));
 			continue;
 		}
 		const paths = NodeValue.stringsOf(id, data);
 		for(const path of paths?.length ? paths : ['']) {
-			const [stem, ...extension] = path.split(/[/\\]/).at(-1)?.split('.') ?? [];
-			if(!stem || extension.length === 0 || /[*?[]/.test(path) || (numbered && path.includes('%'))) {
+			const name = path.split(/[/\\]/).at(-1) ?? '';
+			if(!/^[^.]+\../.test(name) || /[*?[]/.test(path) || (numbered && path.includes('%'))) {
 				return undefined;
 			}
-			stems.push(stem);
+			names.push(name);
 		}
 	}
-	return stems;
+	return names;
 }
 
 /** What printing `value` reads: the printing `keys` for a plain value, all options for an unknown one (a tibble reads the pillar options). */

@@ -92,6 +92,7 @@ export const enum PkgName {
 	Lim          = 'LIM',
 	Lme4         = 'lme4',
 	LmTest       = 'lmtest',
+	LpSolveApi   = 'lpSolveAPI',
 	Magick       = 'magick',
 	Magrittr     = 'magrittr',
 	Maptools     = 'maptools',

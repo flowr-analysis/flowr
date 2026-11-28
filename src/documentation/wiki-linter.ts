@@ -55,8 +55,10 @@ function getPageNameForLintingRule(name: LintingRuleNames): string {
 
 /** an example that needs files besides its code shows them as a project, its code in `R/code.R` */
 export interface PackageExample {
-	readonly code:  string
-	readonly files: Readonly<Record<string, string>>
+	readonly code:      string
+	readonly files:     Readonly<Record<string, string>>
+	/** files of {@link PackageExample#files} analyzed after the code, as a project analyzes all of its scripts */
+	readonly requests?: readonly string[]
 }
 
 const ExampleDescription = 'Package: pkg\nVersion: 1.0\nTitle: A Package\nLicense: MIT\n';
@@ -273,6 +275,12 @@ server <- function(input, output, session) {
 	},
 	'autoload-files': {
 		example: { code: 'f <- function() 1', files: { '.RProfile': 'system("rm -rf /")' } }
+	},
+	'notebook-cell-order': {
+		example: '# %%\nprint(total)\n# %%\ntotal <- 1 + 2'
+	},
+	'project-entry-point': {
+		example: { code: 'print(total)', files: { 'R/setup.R': 'total <- 1 + 2' }, requests: ['R/setup.R'] }
 	}
 };
 
@@ -369,7 +377,7 @@ More examples are the test cases in ${linkFlowRSourceFile(`test/functionality/li
 async function exampleQuery(parser: KnownParser, name: LintingRuleNames, example: string | PackageExample, config: object = {}): Promise<string> {
 	const queries = [{ type: 'linter', rules: [{ name, config: config as never }] }] as const;
 	const shown = typeof example === 'string' ? await showQuery(parser, example, queries, { withJson: false })
-		: await showQuery(parser, `${fileProtocol}${ExampleRoot}/R/code.R`, queries, {
+		: await showQuery(parser, [`${fileProtocol}${ExampleRoot}/R/code.R`, ...(example.requests ?? []).map(f => `${fileProtocol}${ExampleRoot}/${f}`)], queries, {
 			withJson: false,
 			files:    [['R/code.R', example.code] as const, ...Object.entries(example.files)].map(([file, content]) => ({ name: `${ExampleRoot}/${file}`, content }))
 		});

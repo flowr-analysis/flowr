@@ -8,17 +8,18 @@
 import path from 'path';
 import { execFileSync } from 'child_process';
 import { writePacked } from './pack-generated';
+import { MaxDatasetColumns as MaxColumns } from '../src/util/r-datasets';
 
-/** a data set with more columns than this keeps only the first ones, a completion list longer than that helps no one */
-const MaxColumns = 200;
 
 const Reader = `
 items <- data(package = rownames(installed.packages()))$results
 for (i in seq_len(nrow(items))) {
   pkg <- items[i, "Package"]
   name <- sub(" .*$", "", items[i, "Item"])
+  # "lung (cancer)" is the data set lung the file cancer holds, which R binds as lazy data all the same
+  file <- sub("^.* \\\\((.*)\\\\)$", "\\\\1", items[i, "Item"])
   e <- new.env()
-  ok <- tryCatch({ suppressMessages(suppressWarnings(utils::data(list = name, package = pkg, envir = e))); TRUE }, error = function(err) FALSE)
+  ok <- tryCatch({ suppressMessages(suppressWarnings(utils::data(list = file, package = pkg, envir = e))); TRUE }, error = function(err) FALSE)
   if (!ok || !exists(name, envir = e, inherits = FALSE)) next
   d <- get(name, envir = e)
   if (!is.data.frame(d) || ncol(d) == 0L) next

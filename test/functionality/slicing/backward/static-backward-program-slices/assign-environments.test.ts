@@ -72,6 +72,8 @@ const Programs: readonly (readonly [name: string, code: string])[] = [
 	['a free name into the caller', 'nm <- "y6"\nf <- function() assign(nm, 3, envir = parent.frame())\nf()\nprint(y6)'],
 	['a closure assigning globally', 'mk <- function(n) function() assign(n, TRUE, envir = globalenv())\nmk("flag")()\nprint(flag)'],
 	['do.call of assign', 'nm <- "y8"\ndo.call(assign, list(nm, 4))\nprint(y8)'],
+	['do.call of assign by name', 'do.call("assign", list("y7", 4))\nprint(y7)'],
+	['do.call of rm by name', 'y7 <- 1\ndo.call("rm", list("y7"))\nprint(exists("y7"))'],
 	['eval of an assign', 'nm <- "y9"\neval(quote(assign(nm, 5)))\nprint(y9)'],
 	['an alias of the list', 'v <- list(n = "dyn")\nx <- v\nassign(x$n, 11)\nprint(dyn)'],
 	['the name and the value from one list', 'spec <- list(name = "total", value = 1:3)\nassign(spec$name, sum(spec$value))\nprint(total)'],

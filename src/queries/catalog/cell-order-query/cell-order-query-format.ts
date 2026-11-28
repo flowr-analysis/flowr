@@ -1,0 +1,147 @@
+import Joi from 'joi';
+import type { BaseQueryFormat, BaseQueryResult, BasicQueryData } from '../../base-query-format';
+import type { QueryResults, SupportedQuery } from '../../query';
+import { queryHeader } from '../../query-print';
+import { metaSince } from '../../query-meta';
+import { CellGraph } from '../../../notebook/cell-graph';
+import { type CellSplit, cellsInCycle, splitForCycle } from '../../../notebook/cell-split';
+import { affectedCells, analyzeNotebook, analyzeProject, type projectFiles, type CellRunState, describeFailure, describeHazard, describeLinks, describeRunStates, firstWorkingOrder, type OrderHazard, projectEntry, orderHazards, type RunStateText, runStates, type CellFacts, type CellIndex, checkOrder, describeNeed, type NotebookCell, type OrderFailure, workingOrders } from '../../../notebook/cell-order';
+
+/**
+ * Asks in which orders the code cells of a notebook can run. Cells are numbered from 0 in the order of the document.
+ */
+export interface CellOrderQuery extends BaseQueryFormat {
+	readonly type:     'cell-order';
+	/** the order to check, top to bottom if omitted */
+	readonly order?:   readonly CellIndex[];
+	/** how many working orders to list, none if omitted */
+	readonly orders?:  number;
+	/** the cells in the order a session ran them (a cell as often as it ran), to ask what this means for each cell */
+	readonly session?: readonly CellIndex[];
+	/** cells whose code changed since they last ran in the session */
+	readonly edited?:  readonly CellIndex[];
+	/** cells that ran again or changed, to ask which other cells this affects */
+	readonly changed?: readonly CellIndex[];
+	/** the cells as line ranges, if not those of the analyzed notebook */
+	readonly cells?:   readonly NotebookCell[];
+	/** whether to return the {@link CellGraph} of the cells */
+	readonly graph?:   boolean;
+	/** whether the units are the files of the project rather than the cells of a notebook, see {@link projectFiles}; `every` makes each file a unit, also those another file sources */
+	readonly files?:   boolean | 'every';
+	/** what to call the cells, to have the answer in words as well */
+	readonly names?:   readonly string[];
+}
+
+/** The answer in words, the cells called by the names of the query. */
+export interface CellOrderTexts {
+	/** for each cell of the order that lacks something */
+	readonly failures: readonly string[]
+	readonly hazards:  readonly string[]
+	/** for each cell that reads what others provide */
+	readonly links:    readonly string[]
+	/** for each cell of the session that is not up to date */
+	readonly states:   readonly (RunStateText & { readonly cell: CellIndex })[]
+}
+
+export interface CellOrderAnswer {
+	/** each cell with what it needs from the others and what it does */
+	readonly cells:       readonly CellFacts[]
+	readonly order:       readonly CellIndex[]
+	/** the cells of {@link CellOrderAnswer#order} that need something no cell before them provides */
+	readonly failures:    readonly OrderFailure[]
+	/** reads whose value depends on how often and in which order cells ran: a cell building on its own result, or a name several cells bind */
+	readonly hazards:     readonly OrderHazard[]
+	/** the working orders, each running as many cells as it can */
+	readonly orders?:     readonly (readonly CellIndex[])[]
+	/** the first order that runs all cells, preferring the order of the notebook, if one of the first few does */
+	readonly firstOrder?: readonly CellIndex[]
+	/** whether there are more working orders than listed */
+	readonly more?:       boolean
+	readonly affected?:   readonly CellIndex[]
+	/** for a session: what its runs mean for each cell that ran */
+	readonly states?:     readonly CellRunState[]
+	readonly graph?:      CellGraph
+	readonly texts?:      CellOrderTexts
+	/** how many orders run all cells, counting the first {@link CountedOrders} */
+	readonly count:       number
+	/** the cells that need each other so that no order runs them, and the move of one statement that mends it, if one does */
+	readonly cycle?:      { readonly cells: readonly CellIndex[], readonly split?: CellSplit }
+	/** for the files of a project: the file that says in which order they run, if there is one */
+	readonly entry?:      string
+}
+
+/** how many orders the answer counts at most */
+const CountedOrders = 256;
+
+export interface CellOrderQueryResult extends BaseQueryResult {
+	readonly results: readonly CellOrderAnswer[];
+}
+
+async function executeCellOrderQuery({ analyzer }: BasicQueryData, queries: readonly CellOrderQuery[]): Promise<CellOrderQueryResult> {
+	const start = Date.now();
+	const results = await Promise.all(queries.map(async(q): Promise<CellOrderAnswer> => {
+		const facts = q.files ? await analyzeProject(analyzer, q.files === 'every') : await analyzeNotebook(analyzer, q.cells);
+		const order = q.order ?? facts.map((_, i) => i);
+		const orders = q.orders ? workingOrders(facts).take(q.orders + 1).toArray() : undefined;
+		const failures = checkOrder(facts, order);
+		const hazards = orderHazards(facts);
+		const states = q.session === undefined ? undefined : runStates(facts, q.session, new Set(q.edited));
+		/* a file goes by its name, a cell is a cell */
+		const name = (i: CellIndex) => q.files ? q.names?.[i] ?? facts[i].cell.file ?? `file ${i + 1}` : `cell ${q.names?.[i] ?? i + 1}`;
+		const first = firstWorkingOrder(facts);
+		const cycle = first === undefined ? cellsInCycle(facts) : [];
+		return {
+			cells:      facts,
+			order,
+			failures,
+			hazards,
+			orders:     orders?.slice(0, q.orders),
+			firstOrder: first,
+			count:      workingOrders(facts).take(CountedOrders).filter(o => o.length === facts.length).toArray().length,
+			cycle:      cycle.length === 0 ? undefined : { cells: cycle, split: q.files ? undefined : await splitForCycle(analyzer) },
+			entry:      q.files ? projectEntry(analyzer) : undefined,
+			more:       orders === undefined ? undefined : orders.length > (q.orders ?? 0),
+			affected:   q.changed === undefined ? undefined : affectedCells(facts, q.changed),
+			states,
+			graph:      q.graph ? CellGraph.compute((await analyzer.dataflow()).graph, facts) : undefined,
+			texts:      q.names === undefined ? undefined : {
+				failures: failures.flatMap(f => describeFailure(f, name) ?? []),
+				hazards:  hazards.map(h => describeHazard(h, name)),
+				links:    describeLinks(facts, name),
+				states:   [...describeRunStates(facts, states ?? [], name)].map(([cell, text]) => ({ cell, ...text }))
+			}
+		};
+	}));
+	return { ...metaSince(start), results };
+}
+
+export const CellOrderQueryDefinition = {
+	title:           'Cell Order Query',
+	executor:        executeCellOrderQuery,
+	asciiSummarizer: (formatter, _analyzer, queryResults, result) => {
+		const out = queryResults as QueryResults<'cell-order'>['cell-order'];
+		result.push(queryHeader('cell-order', formatter, out['.meta'].timing));
+		for(const r of out.results) {
+			result.push(`   ╰ ${r.order.join(' -> ')} ${r.failures.length === 0 ? 'works' : `fails at ${r.failures.map(f => `cell ${f.cell} (needs ${f.missing.map(describeNeed).join(', ')})`).join(', ')}`}`);
+			r.hazards.forEach(h => result.push(`     ╰ cell ${h.cell} ${h.kind} on \`${h.need.name}\` (cells ${h.providers.join(', ')})`));
+			r.orders?.forEach(o => result.push(`     ╰ works: ${o.join(' -> ')}`));
+			r.states?.forEach(s => result.push(`     ╰ cell ${s.cell}: ${s.state}`));
+			if(r.affected) {
+				result.push(`     ╰ affected: ${r.affected.join(', ')}`);
+			}
+		}
+		return true;
+	},
+	schema: Joi.object({
+		type:    Joi.string().valid('cell-order').required().description('The type of the query.'),
+		order:   Joi.array().items(Joi.number().integer().min(0)).optional().description('The order of the cells to check, top to bottom if omitted.'),
+		orders:  Joi.number().integer().min(0).optional().description('How many working orders to list.'),
+		session: Joi.array().items(Joi.number().integer().min(0)).optional().description('The cells in the order a session ran them, to find which cells are stale, out of order, or lacked something.'),
+		edited:  Joi.array().items(Joi.number().integer().min(0)).optional().description('Cells whose code changed since they last ran in the session.'),
+		changed: Joi.array().items(Joi.number().integer().min(0)).optional().description('Cells that ran again or changed, to find which cells this affects.'),
+		cells:   Joi.array().items(Joi.object({ from: Joi.number().required(), to: Joi.number().required(), head: Joi.number().optional(), tail: Joi.number().optional(), file: Joi.string().optional(), runner: Joi.string().optional(), sets: Joi.array().items(Joi.string()).optional() })).optional().description('The cells as line ranges, if not those of the analyzed notebook.'),
+		graph:   Joi.boolean().optional().description('Whether to return the cell graph: the dataflow graph of what the cells read of each other.'),
+		files:   Joi.alternatives(Joi.boolean(), Joi.valid('every')).optional().description('Whether the units are the files of the project (each notebook as one) rather than the cells of a notebook; every makes each file a unit, also those another file sources.'),
+		names:   Joi.array().items(Joi.string()).optional().description('What to call the cells, to have the answer in words as well.')
+	}).description('Checks whether the cells of a notebook run in a given order, lists the orders they run in, and which cells a change affects.')
+} as const satisfies SupportedQuery<'cell-order'>;

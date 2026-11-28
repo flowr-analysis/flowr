@@ -8,7 +8,7 @@ import { processKnownFunctionCall } from '../known-call-handling';
 import { guard } from '../../../../../../util/assert';
 import { patchFunctionCall } from '../common';
 import { dataflowLogger } from '../../../../../logger';
-import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
+import type { AstIdMap, ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { EdgeType } from '../../../../../graph/edge';
@@ -21,7 +21,13 @@ import { BuiltInProcName } from '../../../../../environments/built-in-proc-name'
 import { linkAmbientStateWithinLoop } from './built-in-ambient-state';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
 import type { Value } from '../../../../../eval/values/r-value';
-import type { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
+import { RLoopConstructs, RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
+import type { ResolveInfo } from '../../../../../eval/resolve/alias-tracking';
+import type { DataflowGraph } from '../../../../../graph/graph';
+import type { RForLoop } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
+import { RBreak } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-break';
+import { RNext } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-next';
+import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { DfgVertex } from '../../../../../graph/vertex';
 import { REnvironment } from '../../../../../environments/environment';
@@ -33,21 +39,38 @@ function hasElement(value: Value): boolean {
 	return value.type === 'vector' ? Array.isArray(value.elements) && value.elements.length > 0 : ScalarTypes.has(value.type);
 }
 
+type Against<OtherInfo> = DataflowProcessorInformation<OtherInfo & ParentInformation> | ResolveInfo;
+
 /** whether the node certainly holds a value and every value it may hold satisfies `holds` */
-function alwaysHolds<OtherInfo>(node: RNode<OtherInfo & ParentInformation>, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, holds: (value: Value) => boolean): boolean {
-	const values = NodeValue.setOf(node.info.id, data)?.elements;
+function alwaysHolds<OtherInfo>(node: RNode<OtherInfo & ParentInformation>, against: Against<OtherInfo>, holds: (value: Value) => boolean): boolean {
+	const values = NodeValue.setOf(node.info.id, against)?.elements;
 	return values !== undefined && values.length > 0 && values.every(holds);
 }
 
 /** `a:b` always has an element or fails, unless both sides are factors, which a plain value is not */
-function isNonEmptyRange<OtherInfo>(vector: RNode<OtherInfo & ParentInformation>, entry: DataflowInformation, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): boolean {
+function isNonEmptyRange<OtherInfo>(vector: RNode<OtherInfo & ParentInformation>, graph: DataflowGraph, against: Against<OtherInfo>): boolean {
 	if(!RBinaryOp.is(vector) || vector.operator !== ':') {
 		return false;
 	}
-	if(!DfgVertex.hasOrigin(entry.graph.getVertex(vector.info.id), BuiltInProcName.Default)) {
+	if(!DfgVertex.hasOrigin(graph.getVertex(vector.info.id), BuiltInProcName.Default)) {
 		return false;
 	}
-	return [vector.lhs, vector.rhs].some(side => alwaysHolds(side, data, v => v.type !== 'vector' && hasElement(v)));
+	return [vector.lhs, vector.rhs].some(side => alwaysHolds(side, against, v => v.type !== 'vector' && hasElement(v)));
+}
+
+/** whether the loop iterates over a vector with an element, so it runs its body at least once */
+const iterates = <OtherInfo>(vector: RNode<OtherInfo & ParentInformation>, graph: DataflowGraph, against: Against<OtherInfo>) => isNonEmptyRange(vector, graph, against) || alwaysHolds(vector, against, hasElement);
+
+/**
+ * Whether the for loop certainly runs its body to the end once, as {@link processForLoop} defines what the body defines as definitely
+ * as the code around the loop: it iterates over a vector with an element, and no `break` or `next` of its own cuts the first iteration short.
+ */
+export function runsBodyOnce(loop: RForLoop<ParentInformation>, info: ResolveInfo & { readonly idMap: AstIdMap, readonly graph: DataflowGraph }): boolean {
+	const cuts = [...RNode.collectAllIds(loop.body)].some(id => {
+		const node = info.idMap.get(id);
+		return (RBreak.is(node) || RNext.is(node)) && RNode.findEnclosing(id, info.idMap, n => RFunctionDefinition.is(n) || RLoopConstructs.is(n)) === loop.info.id;
+	});
+	return !cuts && iterates(loop.vector, info.graph, info);
 }
 
 /** Processes a for-loop call: `for(<variable> in <vector>) <body>` desugared as a call of `for` with the three as arguments. */
@@ -73,7 +96,7 @@ export function processForLoop<OtherInfo>(
 	}
 
 	/* resolved before the loop variable is bound, as it may share the name of what the vector reads */
-	const nonEmpty = isNonEmptyRange(vectorArg, vector, data) || alwaysHolds(vectorArg, data, hasElement);
+	const nonEmpty = iterates(vectorArg, vector.graph, data);
 	const variable = processDataflowFor(variableArg, data);
 	let headEnvironments = REnvironment.overwrite(vector.environment, variable.environment);
 	/* only the vector's references and entry point are read past this, its graph is not */

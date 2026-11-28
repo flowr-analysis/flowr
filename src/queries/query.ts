@@ -52,13 +52,14 @@ import { type FunctionInfoQuery, FunctionInfoQueryDefinition } from './catalog/f
 import { type AliasesQuery, AliasesQueryDefinition } from './catalog/aliases-query/aliases-query-format';
 import { type CodeClonesQuery, CodeClonesQueryDefinition } from './catalog/code-clones-query/code-clones-query-format';
 import { type DataColumnsQuery, DataColumnsQueryDefinition } from './catalog/data-columns-query/data-columns-query-format';
+import { type CellOrderQuery, CellOrderQueryDefinition } from './catalog/cell-order-query/cell-order-query-format';
 
 /** These are all queries that can be executed from within flowR */
 export type Query = CallContextQuery | ConfigQuery | SearchQuery | DataflowQuery | DoesCallQuery | CallGraphQuery | ControlFlowQuery | DataflowLensQuery | FilesQuery
 	| AbsintQuery | NormalizedAstQuery | IdMapQuery | DataflowClusterQuery | StaticSliceQuery | DependenciesQuery | LocationMapQuery | HappensBeforeQuery
 	| InspectExceptionQuery | InspectHigherOrderQuery | InspectRecursionQuery | InspectFnPropsQuery | InspectFnGuardsQuery | AmbientAccessQuery
 	| ResolveValueQuery | ProjectQuery | SignatureQuery | OriginQuery | LinterQuery | ProvenanceQuery | InputSourcesQuery | TaintQuery | DiceQuery
-	| GuessDepVersionsQuery | FunctionInfoQuery | CodeClonesQuery | DataColumnsQuery | AliasesQuery;
+	| GuessDepVersionsQuery | FunctionInfoQuery | CodeClonesQuery | DataColumnsQuery | AliasesQuery | CellOrderQuery;
 
 export type QueryArgumentsWithType<QueryType extends BaseQueryFormat['type']> = Query & { type: QueryType };
 
@@ -140,7 +141,8 @@ export const SupportedQueries = {
 	'function-info':        FunctionInfoQueryDefinition,
 	'code-clones':          CodeClonesQueryDefinition,
 	'data-columns':         DataColumnsQueryDefinition,
-	'aliases':              AliasesQueryDefinition
+	'aliases':              AliasesQueryDefinition,
+	'cell-order':           CellOrderQueryDefinition
 } as const satisfies SupportedQueriesType;
 
 export type SupportedQueryTypes = keyof typeof SupportedQueries;

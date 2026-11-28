@@ -139,7 +139,8 @@ function tryReplacement<OtherInfo>(
 	beforeDefine?: AssignmentConfiguration['beforeDefine']
 ): DataflowInformation {
 	const resolved = Resolve.byNameAndType(functionName.content, data.environment, ReferenceType.Function) ?? [];
-	const builtIn = resolved.length === 1 && resolved[0].type === ReferenceType.BuiltInFunction ? resolved[0] : undefined;
+	/* an export named like a primitive (lubridate's `$<-`) is a method for it, which carries what flowR states about the primitive along, as the primitive still runs the call */
+	const builtIn = resolved.length === 1 && (resolved[0].type === ReferenceType.BuiltInFunction || 'processor' in resolved[0]) ? resolved[0] : undefined;
 
 	/* every replacement function rebinds its target, no matter whether we ship a built-in for it or the user wrote it; a user-defined one is only ever bound under its `<-` name, the `<<-` form stays in the configuration */
 	const name = builtIn ? functionName.content : Identifier.mapName(functionName.content, n => superAssignment ? n.slice(0, -'<<-'.length) + '<-' : n);

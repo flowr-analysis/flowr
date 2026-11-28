@@ -7,7 +7,7 @@ import { BuiltInEvalName } from '../built-in-eval-name';
 import { NseArguments } from '../../internal/process/functions/call/nse-kind';
 import { DataMaskingFunctionIdentifiers } from '../data-masking-functions';
 import { ArgProp, CallProp, SemanticCallTag } from '../built-in-props';
-import { namespacePlotFunctions, GgPlotCreate, TinyPlotCrate, GraphicsPlotCreate, VisiblePlotCreate, TinyPlotAddons, InvisibleGgPlotAddons, GgPlotImplicitAddons, PlotFunctionsWithAddParam, GraphicsPlotAddons, GgPlotAddons, MagrittrPipePackages, DbConnectSig, DbConnSig, DbReads, DbReadsWrites, DbPackages, OtherTransforms, ModelFits, toRegex, PlotAddonConfig, PlotCreateConfig, NewPlot, AddsToPlot, MayAddToPlot, BuildsPlot } from './shared-configs';
+import { namespacePlotFunctions, GgPlotCreate, TinyPlotCrate, GraphicsPlotCreate, VisiblePlotCreate, TinyPlotAddons, InvisibleGgPlotAddons, GgPlotImplicitAddons, PlotFunctionsWithAddParam, GraphicsPlotAddons, GgPlotAddons, MagrittrPipePackages, DbConnectSig, DbConnSig, DbReads, DbReadsWrites, DbPackages, OtherTransforms, ModelFits, toRegex, PlotAddonConfig, PlotCreateConfig, NewPlot, AddsToPlot, MayAddToPlot, CurvePlot, BuildsPlot } from './shared-configs';
 import type { AnyBuiltInDefinition } from '../built-in-config';
 import { Ambient } from '../ambient-effect';
 
@@ -32,6 +32,7 @@ export const LanguageDefinitions = [
 	// graphics addons
 	fn(namespacePlotFunctions(GraphicsPlotAddons), BuiltInProcName.Default, { ...PlotAddonConfig, props: CallProp.Invisible, ambient: AddsToPlot }, Primitive),
 	fn(namespacePlotFunctions([...PlotFunctionsWithAddParam]), BuiltInProcName.Default, { ...PlotAddonConfig, props: CallProp.Invisible, ambient: MayAddToPlot }, { overrides: true, assumePrimitive: true }),
+	fn(namespacePlotFunctions(['curve']), BuiltInProcName.Default, { ...PlotAddonConfig, props: CallProp.Invisible, ambient: CurvePlot }, { overrides: true, assumePrimitive: true }),
 	fn(namespacePlotFunctions(GgPlotImplicitAddons.filter(f => !InvisibleGgPlotAddons.includes(f))), BuiltInProcName.Default, PlotAddonConfig, Primitive),
 	/* they change the theme every later ggplot is drawn with, like `theme_set` */
 	fn(namespacePlotFunctions(InvisibleGgPlotAddons), BuiltInProcName.Default, { ...PlotAddonConfig, props: CallProp.Invisible, ambient: [], hasUnknownSideEffects: true }, Primitive),
@@ -78,7 +79,7 @@ export const LanguageDefinitions = [
 		{ libFn: true, props: CallProp.Invisible, ambient: DbReadsWrites(DbConnSig), tags: [SemanticCallTag.Database], sig: sig({ conn: Forced.Handle, '...': Forced.Value }) }),
 	fn(pkg('RODBC', 'sqlQuery', 'odbcQuery'), BuiltInProcName.Default,
 		{ libFn: true, props: CallProp.NonDet, tags: [SemanticCallTag.Database], sig: sig({ channel: Forced.Handle, query: Forced.Value | ArgProp.Injectable, '...': ArgProp.Value }) }),
-	/* R dispatches `$<-` (and `@<-` since R 4.3) on the class of the target, to the methods the code writes */
-	replacement([...NamedAccessOperators], ['<-', '<<-'], { readIndices: false, props: CallProp.Scope | CallProp.Generic }),
+	/* R dispatches `$<-` (and `@<-` since R 4.3) on the class of the target, to the methods the code writes, a package exporting one (lubridate) registers a method, the primitive still runs the call */
+	{ ...replacement([...NamedAccessOperators], ['<-', '<<-'], { readIndices: false, props: CallProp.Scope | CallProp.Generic }), ...Primitive },
 	fn(['`%@%`'], BuiltInProcName.DefaultReadAllArgs, Deprecated),
 ] as const satisfies AnyBuiltInDefinition[];

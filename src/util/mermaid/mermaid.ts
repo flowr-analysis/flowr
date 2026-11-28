@@ -10,7 +10,15 @@ function charCode(c: string): string {
  * @helper output
  */
 export const Mermaid = {
-	name:         'Mermaid',
+	name: 'Mermaid',
+	/**
+	 * The direction a subgraph of a flowchart with the header `prefix` lays out in, `fallback` without one.
+	 * A subgraph knows `TB` but not its alias `TD`, which a header may use.
+	 */
+	subgraphDirection(this: void, prefix: string, fallback = 'TB'): string {
+		const header = /flowchart\s+([A-Za-z]+)/.exec(prefix)?.[1] ?? fallback;
+		return header === 'TD' ? 'TB' : header;
+	},
 	/** Replacements applied by escape functions! */
 	replacements: {
 		// keep newlines

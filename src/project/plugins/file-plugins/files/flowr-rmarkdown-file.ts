@@ -5,12 +5,15 @@ import { load as loadYaml } from 'js-yaml';
 import { log } from '../../../../util/log';
 import type { FlowrAnalyzerContext } from '../../../context/flowr-analyzer-context';
 import { findSource } from '../../../../dataflow/internal/process/functions/call/built-in/built-in-source';
+import { CellRunner } from './cell-runner';
 
 /**
  * This decorates a text file and parses its contents as an R Markdown file.
  * Finally, it provides access to the single cells, and all cells fused together as one R file.
  */
 export class FlowrRMarkdownFile extends FlowrFile {
+	/** knitr knits the chunks of R Markdown and Quarto */
+	readonly runner = CellRunner.Knitr;
 	private data?:       RmdInfo;
 	private mergedCode?: string;
 
@@ -53,10 +56,10 @@ export class FlowrRMarkdownFile extends FlowrFile {
 		this.data = parseRMarkdownFile(raw);
 		this.postProcessCodeBlocks();
 		const defaults = globalChunkOptions(this.data.options);
-		this.mergedCode = restoreBlocksWithoutMd(
+		this.mergedCode = spliceInlineCode(restoreBlocksWithoutMd(
 			this.executableCells.map(b => continuesAfterError(b, defaults) ? { ...b, code: wrapErrorTolerant(b.code) } : b),
 			countNewlines(raw)
-		);
+		), this.data.inline);
 		guard(this.mergedCode !== undefined);
 		return this.mergedCode;
 	}
@@ -119,11 +122,21 @@ export interface CodeBlock {
 
 export interface RmdInfo {
 	blocks:  CodeBlock[]
+	/** the inline R code of the text (an `r` and an expression in backticks), which knitr runs where it stands */
+	inline:  InlineCode[]
 	options: object
 }
 
+/** Inline R code of a sentence (an `r` and an expression in backticks), at the 1-based line and column its expression starts at. */
+export interface InlineCode {
+	readonly code: string
+	readonly line: number
+	readonly col:  number
+}
+
 /* knitr accepts R literals (`FALSE`, `F`), quarto yaml options accept `false` */
-const NonExecutableEvalValues = new Set(['F', 'FALSE', 'false', 'False']);
+/** the values of the chunk option `eval` that keep a chunk from running */
+export const NonExecutableEvalValues: ReadonlySet<string> = new Set(['F', 'FALSE', 'false', 'False']);
 
 /**
  * Checks whether a code block is evaluated when the document is knitted (i.e. not `eval=FALSE`),
@@ -134,7 +147,29 @@ export function isExecutableCell(block: CodeBlock, defaults: CodeBlockOptions): 
 	return opt === undefined || !NonExecutableEvalValues.has(opt);
 }
 
-const ErrorTolerantValues = new Set(['T', 'TRUE', 'true', 'True']);
+/** the names of R that an option value (`eval = TRUE`) gives without reading a variable */
+const OptionConstants: ReadonlySet<string> = new Set(['T', 'F', 'TRUE', 'FALSE', 'NULL', 'NA', 'Inf', 'NaN']);
+
+/**
+ * The variables the chunk options of the header read by option (`{r eval = cran}` reads `cran`), as knitr evaluates each
+ * value as R code before the chunk runs: the names in it, but not those in strings, the functions it calls, or the fields it accesses.
+ */
+export function optionReads(header: string): Map<string, string[]> {
+	const options = header.slice(3, -1).replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
+	const reads = new Map<string, string[]>();
+	/* knitr splits the options at the commas outside of parentheses, a part without `=` (a label) reads nothing */
+	for(const part of options.split(/,(?![^(]*\))/)) {
+		const [, option, value] = /^\s*([\w.]+)\s*=(?!=)(.*)$/s.exec(part) ?? [];
+		const names = value === undefined ? [] : [...value.matchAll(/(?<![\w.$@])[A-Za-z.][\w.]*(?![\w.])(?!\s*\()/g)].map(m => m[0]).filter(n => !OptionConstants.has(n) && !/^\.\d/.test(n));
+		if(option !== undefined && names.length > 0) {
+			reads.set(option, names);
+		}
+	}
+	return reads;
+}
+
+/** the values of the chunk option `error` that keep knitting after an error */
+export const ErrorTolerantValues: ReadonlySet<string> = new Set(['T', 'TRUE', 'true', 'True']);
 
 /** Checks whether knitr keeps going when the chunk raises an error (i.e. `error=TRUE`) */
 export function continuesAfterError(block: CodeBlock, defaults: CodeBlockOptions): boolean {
@@ -213,9 +248,15 @@ export function parseRMarkdownFile(raw: string): RmdInfo {
 	}
 	const walker = new Parser().parse(raw).walker();
 	const blocks: CodeBlock[] = [];
+	const codeLines = new Set<number>();
 	let e;
 	while((e = walker.next())) {
 		const node = e.node;
+		if(node.type === 'code_block' && node.sourcepos) {
+			for(let line = node.sourcepos[0][0]; line <= node.sourcepos[1][0]; line++) {
+				codeLines.add(line);
+			}
+		}
 		if(!isRCodeBlock(node)) {
 			continue;
 		}
@@ -227,7 +268,34 @@ export function parseRMarkdownFile(raw: string): RmdInfo {
 	}
 	blocks.push(...parseIncludeShortcodes(raw));
 	blocks.sort((a, b) => a.startpos.line - b.startpos.line);
-	return { blocks, options: typeof frontmatter === 'object' && frontmatter !== null ? frontmatter : {} };
+	return { blocks, inline: parseInlineCode(raw, codeLines), options: typeof frontmatter === 'object' && frontmatter !== null ? frontmatter : {} };
+}
+
+/** knitr's inline code (`r` and an expression in backticks) and quarto's (`{r}` and an expression), the expression after the engine and the blanks */
+const InlineCodeRegex = /`(?:r|\{r\})[ \t]+([^`]+)`/g;
+
+/** The inline R code of the lines that are no code block, the front matter included, as knitr evaluates it there as well. */
+function parseInlineCode(raw: string, codeLines: ReadonlySet<number>): InlineCode[] {
+	return raw.split(LineRegex).flatMap((text, at) => codeLines.has(at + 1) ? [] : [...text.matchAll(InlineCodeRegex)].map(m => ({
+		code: m[1].trimEnd(),
+		line: at + 1,
+		col:  (m.index ?? 0) + m[0].indexOf(m[1]) + 1
+	})));
+}
+
+/** Puts the inline code into the lines of `code` it stands in (which hold no code but that), each at its column. */
+export function spliceInlineCode(code: string, inline: readonly InlineCode[]): string {
+	if(inline.length === 0) {
+		return code;
+	}
+	const lines = code.split('\n');
+	for(const { code: expr, line, col } of inline) {
+		const current = lines[line - 1] ?? '';
+		/* several on one line are separate statements, so all but the first follow a `;` */
+		const sep = current.trim() === '' ? '' : ';';
+		lines[line - 1] = current + sep + ' '.repeat(Math.max(0, col - 1 - current.length - sep.length)) + expr;
+	}
+	return lines.join('\n');
 }
 
 const IncludeShortcodeRegex = /{{<\s*include\s+["']?(.+?)["']?\s*>}}/;

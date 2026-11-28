@@ -46,7 +46,7 @@ export async function showQuery<
 	Base extends SupportedQueryTypes,
 	VirtualArguments extends VirtualCompoundConstraint<Base> = VirtualCompoundConstraint<Base>
 >(
-	parser: KnownParser, code: string,
+	parser: KnownParser, code: string | readonly string[],
 	queries: Queries<Base, VirtualArguments>,
 	{ showCode, collapseResult, withJson = true, shorthand, ctx, files, prepare }: ShowQueryOptions = {}
 ): Promise<string> {
@@ -58,7 +58,9 @@ export async function showQuery<
 		analyzer.addFile(new FlowrInlineTextFile(file.name, file.content));
 	}
 	/* code naming one of the files above analyzes that file, as a package's code is analyzed */
-	analyzer.addRequest(files?.some(f => `${fileProtocol}${f.name}` === code) ? requestFromInput(code) : code);
+	for(const c of typeof code === 'string' ? [code] : code) {
+		analyzer.addRequest(files?.some(f => `${fileProtocol}${f.name}` === c) ? requestFromInput(c) : c);
+	}
 	const results = await analyzer.query(queries);
 	const duration = performance.now() - now;
 
@@ -102,7 +104,7 @@ ${
 	showCode ? `
 <details> <summary style="color:gray">Original Code</summary>
 
-${codeBlock('r', code)}
+${codeBlock('r', typeof code === 'string' ? code : code.join('\n'))}
 
 </details>
 	` : ''

@@ -23,7 +23,7 @@ const SetsRngKind = (formals: readonly string[]) => [{ ...Ambient.rng.adds, when
 /* closing a connection flushes what was written through it, so the file it leaves holds those writes */
 const ClosesConnection = [Ambient.files.reads, Ambient.files.writes] as const;
 /* removing a file tells whether it was there, and the path may name a directory */
-const RemovesFiles = (removed: FnSig) => ({ ambient: [Ambient.directories.adds, { ...Ambient.files.reads, sig: removed }], tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: removed });
+const RemovesFiles = (removed: FnSig) => ({ ambient: [Ambient.directories.adds, { ...Ambient.files.reads, sig: removed }, { ...Ambient.files.kills, sig: removed }], tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: removed });
 
 /** what signaling or reporting a condition asks of it, any method of them may run */
 const ConditionAccessors = ['conditionMessage', 'conditionCall', 'as.character', 'as.vector'];
@@ -136,10 +136,12 @@ export const BaseDefinitions = [
 		Primitive),
 	fn(base('endsWith'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], sig: sig({ x: Forced.Value, suffix: Forced.Value }) }, Primitive),
 	/* the rest of the pure computations, where no single shape fits */
-	fn([...Identifier.fromAll(PkgName.Base, ['rep', 'rep.int', 'seq.int', 'append', 'complex', 'matrix', 'array', 'prop.table', 'colSums', 'rowSums', 'colMeans', 'rowMeans', 'solve',
+	fn([...Identifier.fromAll(PkgName.Base, ['rep', 'rep.int', 'seq.int', 'append', 'complex', 'matrix', 'array', 'prop.table', 'colSums', 'rowSums', 'colMeans', 'rowMeans',
 		'det', 'eigen', 'aperm', /* string */ 'grep', 'sub', 'gsub', 'substr', 'substring', 'strsplit', 'strrep', 'chartr', 'strtoi', 'shQuote', 'regexpr', 'gregexpr', 'regexec', 'format',
 		/* regmatches yields a substring of its subject, so what flows in flows out */ 'regmatches']), ...stats('cor', 'cov', 'xtabs')], BuiltInProcName.DefaultReadAllArgs,
 	{ props: CallProp.Pure }, Primitive),
+	/* the method of `lpSolveAPI` solves the model it is given in place */
+	fn(base('solve'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, objectState: { sets: 'solved' } }, Primitive),
 
 	/* indices and index sequences: bounded by the shape of what they are handed, never by its contents */
 	/* `seq_along(x)` asks `length(x)` and `which.max(x)` asks `xtfrm(x)` */

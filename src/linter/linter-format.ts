@@ -117,19 +117,25 @@ export const LintQuickFix = {
 			default:
 				assertUnreachable(fix);
 		}
+	},
+	/** The fixes a finding offers to choose from: its {@link LintingResult#quickFix} first, then its {@link LintingResult#alternatives}, each a list of edits carried out together. */
+	choices(this: void, result: Pick<LintingResult, 'quickFix' | 'alternatives'>): readonly (readonly LintQuickFix[])[] {
+		return [result.quickFix ?? [], ...result.alternatives ?? []].filter(fix => fix.length > 0);
 	}
 } as const;
 
 /** A linting result for a single linting rule match. */
 export interface LintingResult {
 	/** The certainty of the linting result. */
-	readonly certainty:  LintingResultCertainty
-	/** If available, what to do to fix the linting result. */
-	readonly quickFix?:  LintQuickFix[]
+	readonly certainty:     LintingResultCertainty
+	/** If available, what to do to fix the linting result: the edits of one fix, which are carried out together. */
+	readonly quickFix?:     LintQuickFix[]
+	/** Other fixes to choose from instead of the {@link LintingResult#quickFix}, each again the edits carried out together, see {@link LintQuickFix.choices}. */
+	readonly alternatives?: readonly (readonly LintQuickFix[])[]
 	/** The node ID or IDs involved in this linting result, if applicable. */
-	readonly involvedId: NodeId | NodeId[] | undefined
+	readonly involvedId:    NodeId | NodeId[] | undefined
 	/** The source location where this linting result occurs */
-	readonly loc:        SourceLocation | undefined;
+	readonly loc:           SourceLocation | undefined;
 }
 
 export interface ConfiguredLintingRule<Name extends LintingRuleNames = LintingRuleNames> {

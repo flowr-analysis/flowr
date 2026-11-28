@@ -99,6 +99,8 @@ export interface AmbientEffect {
 	readonly handsBack?:  true
 	/** for the options, the argument `print(x)` dispatches on: a package method may read any option unless the value is plain */
 	readonly dispatchOn?: number
+	/** for adding to the plot, with no device open the call starts a plot of its own instead (`curve(add = TRUE)`) */
+	readonly orStarts?:   true
 }
 
 /** The {@link AmbientEffect}s a configuration states, one or many. */
@@ -155,7 +157,8 @@ function withFileAccess(config: BuiltInFnInfo): BuiltInFnInfo {
 	const verbs = [...split || !writes && tags.includes(SemanticCallTag.Reads) ? [AmbientVerb.Reads] : [], ...writes ? [AmbientVerb.Writes] : []];
 	const stated = Ambient.list(ambient);
 	const isDevice = (verb: AmbientVerb) => stated.some(a => a.family === AmbientPart.Device && a.access === verb);
-	if(verbs.length === 0 || stated.some(a => a.family === AmbientPart.Files && verbs.includes(a.access)) || isDevice(AmbientVerb.Closes)) {
+	/* removing a file (`unlink`) writes no content to it */
+	if(verbs.length === 0 || stated.some(a => a.family === AmbientPart.Files && (verbs.includes(a.access) || a.access === AmbientVerb.Kills)) || isDevice(AmbientVerb.Closes)) {
 		return config;
 	}
 	const glob = tags.includes(SemanticCallTag.Glob);
@@ -259,14 +262,16 @@ export type AmbientMembers = AmbientKeys | 'every' | { readonly from: 'resources
 
 /** One access of a built-in to a part, as {@link ambientSummaryOf} lists it; {@link AmbientWording} words it. */
 export interface AmbientAccessSummary {
-	readonly part:    AmbientFamilyName
-	readonly access:  AmbientVerb
+	readonly part:      AmbientFamilyName
+	readonly access:    AmbientVerb
 	/** the access happens only if this holds, see {@link AmbientEffect#when} */
-	readonly when?:   AmbientCondition
+	readonly when?:     AmbientCondition
 	/** the access happens only unless this holds, see {@link AmbientEffect#unless} */
-	readonly unless?: AmbientCondition
+	readonly unless?:   AmbientCondition
 	/** how the call names the entries it is about, empty for all of the part or the active instance */
-	readonly names:   readonly AmbientMembers[]
+	readonly names:     readonly AmbientMembers[]
+	/** see {@link AmbientEffect#orStarts} */
+	readonly orStarts?: true
 }
 
 /** The accesses of a built-in to one part of the global state and the parts belonging to it, see {@link ambientSummaryOf}. */
@@ -328,9 +333,9 @@ export function summaryOfEffects(effects: AmbientEffects | undefined): readonly 
 		const family = AmbientFamilyInfo[effect.family].of ?? effect.family;
 		const accesses = families.get(family) ?? new Map<string, Access>();
 		families.set(family, accesses);
-		const { when, unless } = effect;
-		const key = JSON.stringify([effect.family, effect.access, when, unless]);
-		const known = accesses.get(key) ?? { part: effect.family, access: effect.access, ...when === undefined ? {} : { when }, ...unless === undefined ? {} : { unless }, names: [] };
+		const { when, unless, orStarts } = effect;
+		const key = JSON.stringify([effect.family, effect.access, when, unless, orStarts]);
+		const known = accesses.get(key) ?? { part: effect.family, access: effect.access, ...when === undefined ? {} : { when }, ...unless === undefined ? {} : { unless }, ...orStarts ? { orStarts } : {}, names: [] };
 		accesses.set(key, known);
 		known.names = [...known.names, ...membersOf(effect)];
 	}

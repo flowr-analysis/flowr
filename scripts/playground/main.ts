@@ -4,7 +4,7 @@
  */
 import { type BakedRoutine, nameArgumentAt, placeOf, routineNamed, routineNames, sourceUrl, unbakeRoutine } from './native-links';
 import type { SigNativeRoutineInfo } from '../../src/project/sigdb/schema';
-import { type SourceLocation, SourceRange } from '../../src/util/range';
+import { SourceLocation, SourceRange } from '../../src/util/range';
 import { queryWikiPage, SupportedQueries } from '../../src/queries/query';
 import { FlowrWikiBaseRef } from '../../src/documentation/doc-util/doc-files';
 import { EditorView, basicSetup } from 'codemirror';
@@ -37,7 +37,7 @@ import { computeCompletions, replProcessAnswer } from '../../src/cli/repl/core';
 import { getCommand } from '../../src/cli/repl/commands/repl-commands';
 import { splitAtEscapeSensitive } from '../../src/util/text/args';
 import type { ReplOutput } from '../../src/cli/repl/commands/repl-main';
-import { packForUrl, toBase64, unpackFromUrl } from '../../src/util/text/url-encoding';
+import { packForUrl, unpackFromUrl } from '../../src/util/text/url-encoding';
 import { type PlaygroundMark as Mark, Playground, PlaygroundBox } from '../../src/util/text/playground-link';
 import type { ProjectQueryResult } from '../../src/queries/catalog/project-query/project-query-format';
 import { rAuthorInfoToReadable } from '../../src/util/r-author';
@@ -46,24 +46,33 @@ import { baseRPackages, isBaseRPackage } from '../../src/util/r-base-packages';
 import { RBasePackageStore } from '../../src/data/r-base-packages.generated';
 import { DataflowMermaid } from '../../src/util/mermaid/dfg';
 import { cfgToMermaid } from '../../src/util/mermaid/cfg';
+import { type CfgSimplificationPassName, DefaultCfgSimplificationOrder } from '../../src/control-flow/cfg-simplification';
 import { normalizedAstToMermaid } from '../../src/util/mermaid/ast';
 import treeSitterWasm from '../../node_modules/web-tree-sitter/tree-sitter.wasm';
 import rWasm from '../../node_modules/@davisvaughan/tree-sitter-r/tree-sitter-r.wasm';
-import { blank, button, el } from '../page-lib/dom';
+import { blank, button, checkbox, counted, el, showDialog, withIcon, wrap } from '../page-lib/dom';
 import { explain } from '../page-lib/lint-text';
 import { evalInR, type RunInput, setupRunR } from './run-r';
 import { FileRole, FlowrInlineTextFile } from '../../src/project/context/flowr-file';
-import { isRSession, sessionAsScript } from './r-session';
-import { cellTitles, languageOf, loadNotebook, NotebookRun, notebookCells, rewriteCells, writesR } from './notebook';
+import { isRSession, parseRSession, sessionAsScript } from './r-session';
+import { cellNamer, cellTitles, languageOf, loadNotebook, NotebookRun, notebookCells, rewriteCells, showCellFacts, showProjectStatus, writesR } from './notebook';
+import { analyzeNotebook, analyzeProject, type CellFacts, projectEntry } from '../../src/notebook/cell-order';
+import { Mermaid } from '../../src/util/mermaid/mermaid';
+import { CellGraph } from '../../src/notebook/cell-graph';
+import { splitForCycle } from '../../src/notebook/cell-split';
+import { CellOrderMermaid } from '../../src/notebook/cell-order-mermaid';
 import { fileBanner, reconstructToCode } from '../../src/reconstruct/reconstruct';
 import { keptAfterRemoval } from '../../src/slicing/static/removal-slice';
-import { arraySum, uniqueArray } from '../../src/util/collections/arrays';
+import { arraySum, uniqueArray, uniqueArrayMerge } from '../../src/util/collections/arrays';
 import { cranPageUrl } from '../../src/util/r-package-urls';
 import type { DataflowGraph } from '../../src/dataflow/graph/graph';
 import { RString } from '../../src/r-bridge/lang-4.x/ast/model/nodes/r-string';
-import { VertexType } from '../../src/dataflow/graph/vertex';
+import { VertexType, DfgVertex  } from '../../src/dataflow/graph/vertex';
 import { RNode } from '../../src/r-bridge/lang-4.x/ast/model/model';
 import { NodeId } from '../../src/r-bridge/lang-4.x/ast/model/processing/node-id';
+import { Dataflow } from '../../src/dataflow/graph/df-helper';
+import { EdgeType } from '../../src/dataflow/graph/edge';
+import { PanelTabs } from './panel-tabs';
 import { contractCard, placeIn, programContracts, statedContract, type ProgramContract } from './contracts';
 import { FunctionSemantics } from '../../src/dataflow/fn/function-semantics';
 import { contextFromInput, type ReadOnlyFlowrAnalyzerContext } from '../../src/project/context/flowr-analyzer-context';
@@ -77,9 +86,10 @@ const Sample = (document.getElementById('sample')?.textContent ?? '').trim();
 
 const panel = document.getElementById('panel') as HTMLElement;
 
+/* a page closed while an analysis still ran (a tab closed, a test done) has no document left to say anything in */
 const textInto = (id: string) => (text: string): void => {
-	const at = document.getElementById(id);
-	if(at !== null) {
+	const at = globalThis.document?.getElementById(id);
+	if(at) {
 		at.textContent = text;
 	}
 };
@@ -165,6 +175,10 @@ function marksFrom<T>(effect: StateEffectType<T>, draw: (value: T, tr: Transacti
 	});
 }
 
+/** the names dataflow ties to the one at the cursor, which replace the plain matches of the same word */
+const setRelated = StateEffect.define<readonly { readonly from: number, readonly to: number }[]>();
+const relatedMarks = marksFrom(setRelated, value => Decoration.set(value.map(r => Decoration.mark({ class: 'cm-related' }).range(r.from, r.to)), true));
+
 const linkMarks = marksFrom(setLinked, (value, tr) => {
 	const lines = (value ?? []).filter(l => l >= 1 && l <= tr.state.doc.lines).sort((a, b) => a - b);
 	return lines.length === 0 ? Decoration.none : Decoration.set(lines.map(l => {
@@ -178,6 +192,7 @@ function linkRow(row: HTMLElement, lines: readonly (number | undefined)[]): HTML
 	const at = lines.filter((l): l is number => l !== undefined);
 	if(at.length > 0) {
 		row.classList.add('linked');
+		row.dataset.lines = at.join(',');
 		row.addEventListener('mouseenter', () => (row.classList.add('hot'), editor.dispatch({ effects: setLinked.of(at) })));
 		row.addEventListener('mouseleave', () => (row.classList.remove('hot'), editor.dispatch({ effects: setLinked.of(undefined) })));
 	}
@@ -262,7 +277,7 @@ const look = EditorView.theme({
 	'.cm-activeLineGutter':                 { backgroundColor: 'color-mix(in srgb, var(--accent) 14%, transparent)', color: 'var(--fg)' },
 	'.cm-selectionBackground, ::selection': { backgroundColor: 'color-mix(in srgb, var(--accent) 25%, transparent)' },
 	'&.cm-focused .cm-selectionBackground': { backgroundColor: 'color-mix(in srgb, var(--accent) 30%, transparent)' },
-	'.cm-tooltip':                          { border: '1px solid var(--border)', backgroundColor: 'var(--panel)', color: 'var(--fg)' }
+	'.cm-tooltip':                          { border: '1px solid var(--border)', backgroundColor: 'color-mix(in srgb, var(--panel) 88%, transparent)', backdropFilter: 'blur(10px) saturate(1.4)', color: 'var(--fg)', borderRadius: '6px', boxShadow: '0 6px 20px rgb(0 0 0 / .16)' }
 });
 
 const highlight = HighlightStyle.define([
@@ -398,7 +413,7 @@ function lintsOver(from: number, to: number): readonly { rule: string, message: 
 /** a finding as the page writes it: the rule as its own chip, and what it said next to it */
 function complaint(found: { rule: string, message: string }, cls: string): HTMLElement {
 	const at = el('div', cls);
-	const chip = tag(found.rule, 'rule');
+	const chip = el('span', 'rule', found.rule);
 	chip.dataset.category = category(found.rule);
 	at.append(chip, document.createTextNode(found.message.replace(`${found.rule}: `, '')));
 	return at;
@@ -600,7 +615,7 @@ function packageFacts(info: PackageInfo): string[] {
 	return [
 		info.known ? info.baseR ? 'ships with R' : 'from CRAN' : 'no version info for it in this build',
 		info.released === undefined ? undefined : `released ${info.released}`,
-		info.exports > 0 ? `${info.exports} export${info.exports === 1 ? '' : 's'}` : undefined,
+		info.exports > 0 ? counted(info.exports, 'export') : undefined,
 		info.constraint === undefined ? undefined : `this project asks for ${info.constraint}`,
 		onLines('attached on line', info.attachedAt),
 		onLines('reached into with :: on line', info.qualifiedAt)
@@ -1018,8 +1033,7 @@ const configTips = hoverTooltip((view, pos) => {
 		end:    key.to,
 		above:  true,
 		create: () => {
-			const dom = el('div', 'cm-valuetip');
-			dom.append(el('div', 'tcall', `${key.path.join('.')}${info.t === undefined ? '' : `: ${info.t}`}`), ...said.length > 0 ? [el('div', 'tabout', said)] : []);
+			const dom = wrap('div', 'cm-valuetip', el('div', 'tcall', `${key.path.join('.')}${info.t === undefined ? '' : `: ${info.t}`}`), ...said.length > 0 ? [el('div', 'tabout', said)] : []);
 			return { dom };
 		}
 	};
@@ -1087,9 +1101,8 @@ const shared = (() => {
 			.map(([, file, from, to]) => ({ file: Number(file), from: Number(from), to: Number(to) })),
 		/* what was asked of the repl, so a link opens on the answer it was sent for */
 		said:   (read('q') ?? '').split('\n').filter(line => line.trim().startsWith(':')).slice(0, 8),
-		/* an example opens on what it is about, with the boxes it is not about folded away */
-		folded: (params.get('f') ?? '').split(',')
-			.filter((box): box is PlaygroundBox => (Object.values(PlaygroundBox) as string[]).includes(box)),
+		/* the tab of the panel a link opens on */
+		tab:    params.get('t') ?? undefined,
 		/* the line the cursor sat on rides along, so a link opens on the criterion it was shared for */
 		cursor: (() => {
 			const [line, column] = (params.get('p') ?? '').split(':').map(Number);
@@ -1107,6 +1120,24 @@ const shared = (() => {
  * edit above a mark moves what it stands for.
  */
 const marks: Mark[] = shared.marks;
+
+const GraphsTab = 'graphs', SignaturesTab = 'signatures', OutputTab = 'output';
+/** the tabs of the panel, in this order; a link that marks a box opens on its tab */
+const tabs = new PanelTabs(panel, [
+	{ id: PlaygroundBox.Deps, label: 'Overview' }, { id: OutputTab, label: 'Output' }, { id: PlaygroundBox.Lints, label: 'Lints' }, { id: PlaygroundBox.Contracts, label: 'Contracts' },
+	{ id: PlaygroundBox.Slice, label: 'Slice' }, { id: GraphsTab, label: 'Graphs' }, { id: SignaturesTab, label: 'Signatures' }, { id: PlaygroundBox.Project, label: 'Project' }
+], shared.tab ?? marks.find(m => (Object.values(PlaygroundBox) as string[]).includes(m)) ?? PlaygroundBox.Deps, () => (remember(), void run()), new Set([OutputTab, SignaturesTab]));
+/* what a run prints and plots has a tab of its own, which a run opens */
+/* what a run prints and plots gets a tab of its own once something runs, and the run opens it */
+const runCard = document.getElementById('runr');
+if(runCard !== null) {
+	new MutationObserver(() => {
+		if(!runCard.hidden) {
+			tabs.pane(OutputTab).append(runCard);
+			tabs.select(OutputTab);
+		}
+	}).observe(runCard, { attributes: true, attributeFilter: ['hidden'] });
+}
 
 /** what the last analysis found, kept so a `lint:` or `dep:` mark can say which code it stands for */
 let shownLints: readonly { rule: string, message: string, line?: number, from: number, to: number }[] = [];
@@ -1180,8 +1211,8 @@ function shareFields(): [string, string][] {
 	if(shortened.length > 0) {
 		fields.push(['h', shortened.join(',')]);
 	}
-	if(folded.length > 0) {
-		fields.push(['f', folded.join(',')]);
+	if(tabs.selected !== PlaygroundBox.Deps) {
+		fields.push(['t', tabs.selected]);
 	}
 	if(replSaid.length > 0) {
 		fields.push(['q', packForUrl(replSaid.join('\n'))]);
@@ -1436,7 +1467,7 @@ function sliceMenu(): MenuEntry[] {
 
 const editorExtensions = [
 	basicSetup, look, syntaxHighlighting(highlight), callMarks,
-	lintMarks, sliceMarks, linkMarks, shownMarks, flashMarks, categoryGutter, valueTips, sliceKeys, autocompletion({ override: [complete] }),
+	lintMarks, sliceMarks, linkMarks, relatedMarks, shownMarks, flashMarks, categoryGutter, valueTips, sliceKeys, autocompletion({ override: [complete] }),
 	keymap.of([indentWithTab]), holdCursor, pins,
 	/* ctrl+click jumps to a definition, as in vscode-flowR, rather than adding another cursor */
 	EditorView.clickAddsSelectionRange.of(() => false), jumpableMark, jumpHover,
@@ -1445,7 +1476,7 @@ const editorExtensions = [
 			schedule();
 			remember();
 		} else if(update.selectionSet) {
-			schedule(400);
+			showCursor();
 		}
 	})
 ];
@@ -1454,7 +1485,9 @@ const fileKind = new Compartment();
 const kindOf = (name: string) => [languageOf(name), notebookCells(name, runCell, openMenu)];
 const fileState = (name: string, text: string) => EditorState.create({ doc: text, extensions: [editorExtensions, fileKind.of(kindOf(name))] });
 /** one editor state per file, the editor holds the live one at {@link active} */
-const files = [...shared.others.slice(0, shared.position), [shared.name, shared.code ?? Sample], ...shared.others.slice(shared.position)].map(([name, text]) => ({ name, state: fileState(name, text) }));
+/* what the reset brings back: the project the page opened with or the example opened last, with the file shown first */
+let example: { project: readonly [string, string][], open: string } = { project: [...shared.others.slice(0, shared.position), [shared.name, shared.code ?? Sample] as [string, string], ...shared.others.slice(shared.position)], open: shared.name };
+const files = example.project.map(([name, text]) => ({ name, state: fileState(name, text) }));
 let active = shared.position;
 for(const { file, from, to } of shared.pins) {
 	const state = files[file]?.state;
@@ -1508,7 +1541,7 @@ function elsewhere(node: { info: { file?: string } } | undefined): string | unde
 	return file === files[active].name ? undefined : file;
 }
 
-const Analyzed = /\.(r|rmd|rmarkdown|qmd|ipynb|rout|rsession|rconsole)$/i;
+const Analyzed = /\.(r|rmd|rmarkdown|qmd|rnw|ipynb|rout|rsession|rconsole)$/i;
 const Wanted = (name: string) => (Analyzed.test(name) || /\.zip$|(^|\/)(DESCRIPTION|LICEN[CS]E(\.md|\.txt)?)$/i.test(name)) && !/(^|\/)(__MACOSX|\.)/.test(name);
 
 async function entryFiles(entry: FileSystemEntry): Promise<[string, Blob][]> {
@@ -1611,7 +1644,7 @@ function nameAccepted(name: string, except?: number): boolean {
 }
 
 function picker(folder: boolean): HTMLInputElement {
-	const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, webkitdirectory: folder, accept: '.R,.r,.Rmd,.Rmarkdown,.qmd,.ipynb,.zip' });
+	const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, webkitdirectory: folder, accept: '.R,.r,.Rmd,.Rmarkdown,.qmd,.Rnw,.ipynb,.Rout,.zip' });
 	input.addEventListener('change', () => {
 		load([...input.files ?? []].map(f => [f.webkitRelativePath || f.name, f]));
 		input.value = '';
@@ -1627,6 +1660,13 @@ const treeToggle = document.getElementById('treetoggle') as HTMLElement;
 treeToggle.addEventListener('click', () => (treeToggle.setAttribute('aria-expanded', String(tree.toggleAttribute('hidden') === false)), showFiles()));
 /** the files open as tabs, which the tree opens and a tab's x closes again, without removing the file */
 let openTabs: string[] = [];
+/** a part of a tab with a click of its own, which the tab does not get */
+function tabAction(cls: string, text: string, title: string, act: () => void): HTMLElement {
+	const part = el('span', cls, text);
+	part.title = title;
+	part.addEventListener('click', event => (event.stopPropagation(), act()));
+	return part;
+}
 function showFiles(): void {
 	openTabs = uniqueArray([...openTabs.filter(name => files.some(f => f.name === name)), files[active].name]);
 	fileBar.replaceChildren(...openTabs.map(name => {
@@ -1637,15 +1677,9 @@ function showFiles(): void {
 		tab.setAttribute('aria-selected', String(open));
 		tab.addEventListener('contextmenu', event => (event.preventDefault(), openMenu(tab, fileMenu(at))));
 		/* renaming is what one does to an open file, so it waits on the tab under the pointer */
-		const pen = el('span', 'pen', '\u270E');
-		pen.title = `rename ${name}`;
-		pen.addEventListener('click', event => (event.stopPropagation(), renameFile(at)));
-		tab.append(pen);
+		tab.append(tabAction('pen', '\u270E', `rename ${name}`, () => renameFile(at)));
 		if(openTabs.length > 1) {
-			const x = el('span', 'x', 'x');
-			x.title = `close ${name}, the file stays in the project`;
-			x.addEventListener('click', event => {
-				event.stopPropagation();
+			tab.append(tabAction('x', 'x', `close ${name}, the file stays in the project`, () => {
 				const was = openTabs.indexOf(name);
 				openTabs = openTabs.filter(n => n !== name);
 				if(at === active) {
@@ -1653,8 +1687,7 @@ function showFiles(): void {
 				} else {
 					showFiles();
 				}
-			});
-			tab.append(x);
+			}));
 		}
 		return tab;
 	}));
@@ -2038,6 +2071,7 @@ function showMarks(): void {
 		/* a highlight one cannot see is no highlight, so what it points at is unfolded first */
 		if(wanted) {
 			revealRow(row);
+			tabs.select(row.closest<HTMLElement>('.ppane')?.dataset.tab ?? tabs.selected);
 		}
 		row.classList.toggle('shown', wanted);
 		row.classList.toggle('fresh', wanted && fresh);
@@ -2126,66 +2160,16 @@ function cursorTarget(): { readonly criterion?: string, readonly name?: string }
 const cursorCriterion = () => cursorTarget().criterion;
 const cursorName = () => cursorTarget().name;
 
-function section(title: string, box: PlaygroundBox, aside?: string, ...end: Node[]): HTMLElement {
-	const head = el('h3', undefined, title);
-	foldable(head, box);
-	if(aside !== undefined) {
-		head.append(el('span', 'aside', aside));
+/** the pane of a tab, with a bar for what it says aside and its controls, and the body below them */
+function section(box: string, count?: number, aside?: string, ...end: Node[]): HTMLElement {
+	const pane = tabs.pane(box, count);
+	if(aside !== undefined || end.length > 0) {
+		const bar = wrap('div', 'pbar', ...aside === undefined ? [] : [el('span', 'aside', aside)], ...end);
+		pane.append(bar);
 	}
-	head.append(...end);
 	const body = el('div', 'sbody');
-	body.dataset.foldBody = box;
-	panel.append(head, body);
+	pane.append(body);
 	return body;
-}
-
-/** makes a heading fold the block under it, by pointer and by keyboard alike */
-function foldable(head: HTMLElement, box: PlaygroundBox): void {
-	head.dataset.fold = box;
-	head.tabIndex = 0;
-	head.setAttribute('role', 'button');
-	/* the controls in a heading do their own thing, and folding the block is not it */
-	const own = (event: Event) => (event.target as HTMLElement | null)?.closest('button, a, label, input') === null;
-	head.addEventListener('click', event => {
-		if(own(event)) {
-			toggleFold(box);
-		}
-	});
-	head.addEventListener('keydown', event => {
-		if((event.key === 'Enter' || event.key === ' ') && own(event)) {
-			event.preventDefault();
-			toggleFold(box);
-		}
-	});
-}
-
-/** the boxes that are folded away, which a link carries so an example opens on what it is about */
-let folded: PlaygroundBox[] = shared.folded;
-
-/** folds a box away, or brings it back, and writes it into the link either way */
-function toggleFold(box: PlaygroundBox): void {
-	folded = folded.includes(box) ? folded.filter(other => other !== box) : [...folded, box];
-	showFolds();
-	remember();
-}
-
-/** what is folded and what is not, over whatever the panel holds right now */
-function showFolds(): void {
-	for(const head of document.querySelectorAll<HTMLElement>('#panel [data-fold]')) {
-		const away = folded.includes(head.dataset.fold as PlaygroundBox);
-		head.classList.toggle('folded', away);
-		head.setAttribute('aria-expanded', String(!away));
-		/* a folded box that holds something says so, or one folds a box and stops hearing from it */
-		const body = document.querySelector<HTMLElement>(`#panel [data-fold-body="${head.dataset.fold}"]`);
-		const holds = (body?.querySelectorAll('[data-mark], .card').length ?? 0) > 0;
-		head.classList.toggle('holds', away && holds);
-		head.title = away
-			? `click to show this again${holds ? ', there is something under it' : ''}`
-			: 'click to fold this away';
-	}
-	for(const body of document.querySelectorAll<HTMLElement>('#panel [data-fold-body]')) {
-		body.hidden = folded.includes(body.dataset.foldBody as PlaygroundBox);
-	}
 }
 
 /** the issue form, carrying the script as a link when it is short enough to travel in one */
@@ -2203,13 +2187,9 @@ function suggestRule(): HTMLElement {
 	link.href = IssueTemplate;
 	/* the script travels with the report, so it is read again where the link is followed, not before */
 	link.addEventListener('mousedown', () => link.href = issueUrl());
-	link.append(document.createTextNode('suggest'), tag(' a new rule', 'wide'));
+	link.append(document.createTextNode('Suggest a rule'));
 	link.title = 'suggest a new linting rule, with this script attached to the report';
 	return link;
-}
-
-function tag(text: string, cls = 'kind'): HTMLElement {
-	return el('span', cls, text);
 }
 
 /** how many entries a category may hold for the view to unfold it on its own, as vscode-flowR's auto reveal does */
@@ -2295,7 +2275,7 @@ function paintRelated(): void {
 	const keep = new Set(family?.map(n => n.key));
 	const ids = related?.key === focusedKey ? related?.ids : undefined;
 	const byKey = new Map(allNodes(shownTree).map(n => [n.key, n]));
-	const aside = panel.querySelector<HTMLElement>(`[data-fold="${PlaygroundBox.Deps}"] .aside`);
+	const aside = tabs.pane(PlaygroundBox.Deps).querySelector<HTMLElement>('.aside');
 	const focused = ids === undefined || focusedKey === undefined ? undefined : byKey.get(focusedKey)?.label;
 	if(aside !== null) {
 		aside.textContent = focused === undefined ? DepsAside : `(filtered for ${focused})`;
@@ -2456,16 +2436,15 @@ async function analyzer(code?: string, open?: string): Promise<FlowrAnalyzer> {
 	const project = projectFiles().map(([name, text]) => [name, isRSession(name, text) ? sessionAsScript(text) : text, isRSession(name, text)] as const);
 	/* what the analyzer was built with besides the contents, which an edit only changes in place */
 	const key = JSON.stringify([settings, project.map(([name, , session]) => [name, session]), files.filter(f => Analyzed.test(f.name)).map(f => f.name)]);
+	const restart = () => (live = { key, analyzer: freshAnalyzer(undefined, undefined, true) }).analyzer;
 	if(live?.key !== key) {
-		live = { key, analyzer: freshAnalyzer(undefined, undefined, true) };
-		return live.analyzer;
+		return restart();
 	}
 	const built = await live.analyzer;
 	const known = project.map(([name, content]) => [built.inspectContext().files.getFileByPath(name), content] as const);
 	/* a file the analyzer does not hold as it was handed over cannot be changed in place, so it starts over */
 	if(known.some(([file]) => !(file instanceof FlowrInlineTextFile))) {
-		live = { key, analyzer: freshAnalyzer(undefined, undefined, true) };
-		return live.analyzer;
+		return restart();
 	}
 	for(const [file, content] of known) {
 		if(file instanceof FlowrInlineTextFile && file.content() !== content) {
@@ -2541,6 +2520,13 @@ const SyntaxRule = 'syntactically-valid';
 const ErrorCategories: ReadonlySet<string> = new Set(['bug', 'security']);
 const isError = (rule: string): boolean => ErrorCategories.has(category(rule));
 
+/** a rule as the lints tab names it, colored by what kind of problem it finds */
+function ruleChip(rule: string): HTMLElement {
+	const chip = wrap('span', 'rule', el('span', 'rulename', rule));
+	chip.dataset.category = category(rule);
+	return chip;
+}
+
 /** the first tag of a rule that says what kind of problem it is, which is what colours the chip */
 function category(rule: string): string {
 	const tags = (LintingRules as unknown as Record<string, { info?: { tags?: string[] } }>)[rule]?.info?.tags ?? [];
@@ -2556,6 +2542,14 @@ function category(rule: string): string {
  * consumer of flowR gets them done. The edit is a document change like any other, so the analysis reruns on its own.
  */
 function applyFixes(fixes: readonly LintQuickFix[]): void {
+	/* a fix of another file (a main.R to add, say) opens that file, made if the project has none, and is done there */
+	const other = uniqueArray(fixes.map(f => SourceLocation.getFile(f.loc)).filter((f): f is string => f !== undefined && f !== files[active].name));
+	if(other.length > 0) {
+		const name = other[0];
+		const known = files.find(f => f.name === name);
+		openFile(name, () => putFile(name, LintQuickFixes.apply(known?.state.doc.toString() ?? '', fixes.filter(f => SourceLocation.getFile(f.loc) === name))));
+		return;
+	}
 	const code = editor.state.doc.toString();
 	const fixed = LintQuickFixes.apply(code, fixes);
 	if(fixed !== code) {
@@ -2700,7 +2694,7 @@ function reveal(file: string | undefined, line: number | undefined): void {
 function fileAt(pos: number): { readonly name: string, readonly from: number, readonly to: number } | undefined {
 	const line = editor.state.doc.lineAt(pos);
 	const literal = [...line.text.matchAll(/(["'])([^"'\n]+)\1/g)].find(m => (m.index ?? 0) <= pos - line.from && pos - line.from <= (m.index ?? 0) + m[0].length);
-	const name = literal === undefined ? undefined : files.find(f => f.name === literal[2] || f.name.endsWith(`/${literal[2]}`))?.name;
+	const name = literal === undefined ? undefined : files.find(f => sameFile(f.name, literal[2]))?.name;
 	return name === undefined || literal === undefined ? undefined : { name, from: line.from + (literal.index ?? 0), to: line.from + (literal.index ?? 0) + literal[0].length };
 }
 
@@ -2754,39 +2748,483 @@ async function jumpTarget(pos: number): Promise<{ readonly from: number, readonl
 }
 
 
-/**
- * The graphs flowR builds on the way to its answers, handed to mermaid.live rather than drawn here:
- * the playground stays small, and the live editor can do more with them than a canvas ever would.
- */
-const Views: Record<string, () => Promise<string>> = {
-	dataflow: async() => DataflowMermaid.raw((await (await analyzer()).dataflow()).graph, false, undefined, true),
-	cfg:      async() => {
+/** what a box of a graph calls a cell of the open notebook */
+const cellLabel = () => {
+	const name = cellNamer(editor.state, files[active].name);
+	return (i: number) => `cell ${name(i)}`;
+};
+/** the simplifications of the control flow graph by the names a graph's options give them, as in `cfg:bb,dead` */
+const CfgPasses: Readonly<Record<string, { readonly passes: readonly CfgSimplificationPassName[], readonly what: string }>> = {
+	bb:     { passes: ['to-basic-blocks'], what: 'basic blocks: runs of code without branches as one vertex' },
+	dead:   { passes: ['analyze-dead-code', 'remove-dead-code'], what: 'without the code that never runs' },
+	unique: { passes: ['unique-cf-sets'], what: 'each edge once' }
+};
+/** The graphs flowR builds on the way to its answers as mermaid code, `mark` the vertices to highlight, `options` how to draw them. */
+const Views: Record<string, (mark?: ReadonlySet<NodeId>, options?: readonly string[]) => Promise<string>> = {
+	dataflow: async mark => {
 		const built = await analyzer();
-		return cfgToMermaid(await built.controlflow(), await built.normalize(), { simplify: true });
+		const [{ graph }, facts] = await Promise.all([built.dataflow(), analyzeNotebook(built)]);
+		/* the vertices of a notebook boxed by the cell they stand in */
+		return DataflowMermaid.convert({ graph, includeEnvironments: false, simplified: true, mark, groups: CellGraph.groups(graph, facts, cellLabel()) }).string;
 	},
-	call: async() => {
+	cfg: async(mark, options = []) => {
+		const built = await analyzer();
+		const passes = uniqueArrayMerge(DefaultCfgSimplificationOrder, options.flatMap(o => CfgPasses[o]?.passes ?? []));
+		return cfgToMermaid(await built.controlflow(passes), await built.normalize(), { simplify: true, mark });
+	},
+	call: async mark => {
 		const built = await analyzer();
 		const answer = await built.query([{ type: 'call-graph' }] as never) as unknown as { 'call-graph'?: { graph?: unknown } };
-		return DataflowMermaid.raw(answer['call-graph']?.graph as never, false, undefined, true);
+		return DataflowMermaid.raw(answer['call-graph']?.graph as never, false, mark, true);
 	},
-	ast: async() => normalizedAstToMermaid((await (await analyzer()).normalize()).ast)
+	ast:   async mark => normalizedAstToMermaid((await (await analyzer()).normalize()).ast, { mark }),
+	cells: async() => {
+		const built = await analyzer();
+		return CellOrderMermaid.graph(await analyzeNotebook(built), (await built.dataflow()).graph, cellLabel());
+	},
+	order: async() => CellOrderMermaid.orders(await analyzeNotebook(await analyzer()), cellNamer(editor.state, files[active].name)),
+	files: async() => {
+		const built = await analyzer();
+		const facts = await analyzeProject(built, true);
+		return CellOrderMermaid.graph(facts, (await built.dataflow()).graph, i => fileName(facts[i].cell.file));
+	},
+	'file-orders': async() => {
+		const facts = await analyzeProject(await analyzer(), true);
+		return CellOrderMermaid.orders(facts, i => fileName(facts[i].cell.file));
+	}
 };
 
-/** mermaid.live reads its state from the fragment, and `btoa` wants bytes rather than characters */
-function liveUrl(code: string): string {
-	const state = JSON.stringify({ code, mermaid: { autoSync: true } });
-	return `https://mermaid.live/edit#base64:${toBase64(new TextEncoder().encode(state))}`;
+
+/** the graphs the graphs tab can show, by what the menu calls them */
+const GraphKinds: readonly (readonly [keyof typeof Views, string, string])[] = [
+	['dataflow', 'dataflow', 'how values flow: definitions, their uses, and calls'],
+	['cfg', 'control flow', 'the order the code runs in, with branches and loops (cfg:bb,dead,unique simplifies)'],
+	['call', 'calls', 'which function calls which'],
+	['ast', 'AST', 'the normalized syntax tree flowR works on'],
+	['cells', 'cells', 'what the cells of a notebook read of each other'],
+	['order', 'cell orders', 'the orders the cells of a notebook can run in'],
+	['files', 'files', 'what the files of a project read of each other'],
+	['file-orders', 'file orders', 'the orders the files of a project can run in']
+];
+const FitIcon = '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M1.5 5V1.5H5M9 1.5h3.5V5M12.5 9v3.5H9M5 12.5H1.5V9"/></svg>';
+/** the graphs the tab shows, side by side, kept for the session */
+const GraphsKey = 'flowr-playground-graphs';
+const stored = <T>(key: string, fallback: T): T => {
+	try {
+		return JSON.parse(sessionStorage.getItem(key) ?? 'null') as T ?? fallback;
+	} catch{
+		return fallback;
+	}
+};
+const shownGraphs = new Set<keyof typeof Views>(stored(GraphsKey, ['dataflow']));
+/** the options of each graph, the control flow graph in basic blocks unless told otherwise */
+const graphOptions = new Map<keyof typeof Views, readonly string[]>(stored(`${GraphsKey}-options`, [['cfg', ['bb']]]));
+const optionsOf = (kind: keyof typeof Views) => graphOptions.get(kind) ?? [];
+/* mermaid is large and only the graphs tab needs it, so it comes from the network the first time that opens */
+const MermaidUrl = 'https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs';
+type MermaidLib = { readonly default: { initialize(config: object): void, render(id: string, code: string): Promise<{ readonly svg: string }> } };
+let mermaidLib: Promise<MermaidLib> | undefined;
+/** the mermaid theme of the page as it is now, dark or light */
+const mermaidTheme = () => document.documentElement.dataset.theme === 'dark' || document.documentElement.dataset.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default';
+let drawnTheme = '';
+const MermaidConfig = { startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, maxEdges: 20_000, maxTextSize: 2_000_000 };
+/* a graph mermaid cannot draw says so in its card, never in a bomb mermaid puts at the end of the page; a notebook of many cells has more edges than mermaid allows by default */
+function initMermaid(lib: MermaidLib): MermaidLib {
+	drawnTheme = mermaidTheme();
+	lib.default.initialize({ ...MermaidConfig, theme: drawnTheme });
+	return lib;
+}
+const loadMermaid = () => mermaidLib ??= (import(/* the url is no module to bundle */ String(MermaidUrl)) as Promise<MermaidLib>).then(initMermaid, (error: unknown) => {
+	/* a failed download is tried again the next time the tab draws */
+	mermaidLib = undefined;
+	throw error;
+});
+
+/** the vertices at the cursor, which the graphs highlight */
+async function cursorIds(): Promise<Set<NodeId>> {
+	const { idMap } = await (await analyzer()).normalize();
+	const head = editor.state.selection.main.head, line = editor.state.doc.lineAt(head);
+	const here = [...idMap.values()].filter(n => elsewhere(n) === undefined);
+	const inside = SourceRange.nodesContaining(here, line.number, head - line.from + 1);
+	return new Set(inside.length === 0 ? [] : SourceRange.innermostNodes(inside).map(n => n.info.id));
+}
+
+/** one card per graph, kept across analyses: a new graph replaces the old one only once drawn, and keeps where it was moved to */
+const graphCards = new Map<keyof typeof Views, { readonly card: HTMLElement, readonly view: HTMLElement, code?: string }>();
+const graphsBox = el('div', 'graphs');
+/** the graphs shown, as pills in a search field that adds the others by name */
+const graphPick = el('div', 'gsearch');
+const graphInput = el<'input'>('input');
+graphInput.placeholder = 'add a graph';
+graphInput.setAttribute('aria-label', 'add a graph by its name');
+/** the graphs not shown yet that match what is typed, each with what it shows */
+const graphSuggest = el('ul', 'gsuggest');
+graphSuggest.setAttribute('role', 'listbox');
+graphSuggest.hidden = true;
+function setGraphs(change: () => void): void {
+	change();
+	sessionStorage.setItem(GraphsKey, JSON.stringify([...shownGraphs]));
+	sessionStorage.setItem(`${GraphsKey}-options`, JSON.stringify([...graphOptions]));
+	showGraphPills();
+	/* into the body the last analysis gave the tab, where the pills are */
+	void showGraphs(graphPick.parentElement ?? tabs.pane(GraphsTab));
+}
+/** the cells of the open notebook and the files of the project, as flowR sees them */
+const unitsOf = (built: FlowrAnalyzer) => Promise.all([analyzeNotebook(built), analyzeProject(built, true)]);
+/** the graphs the open file has nothing to show in: the cells of a script */
+let missingGraphs = new Map<keyof typeof Views, string>();
+async function updateMissingGraphs(): Promise<void> {
+	const cells = await analyzeNotebook(await analyzer());
+	missingGraphs = new Map(cells.length === 0 ? [['cells', 'notebooks only'], ['order', 'notebooks only']] : []);
+}
+/** the options a graph takes after its name, as in `cfg:bb,dead`, each with what it does */
+const GraphOptionsOf: Partial<Record<keyof typeof Views, readonly (readonly [string, string])[]>> = {
+	cfg: Object.entries(CfgPasses).map(([name, { what }]) => [name, what] as const)
+};
+/** the graph `name:a,b` in the field names, the options it has, and the one being typed */
+function typedOptions(): { kind: keyof typeof Views, chosen: readonly string[], partial: string } | undefined {
+	const [name, options] = graphInput.value.split(':', 2) as [string, string | undefined];
+	const kind = options === undefined ? undefined : GraphKinds.find(([k, label]) => [k, label.toLowerCase()].includes(name.trim().toLowerCase()))?.[0];
+	if(kind === undefined || options === undefined) {
+		return undefined;
+	}
+	const parts = options.split(',').map(o => o.trim());
+	return { kind, chosen: parts.slice(0, -1), partial: parts.at(-1) ?? '' };
+}
+/** the options not chosen yet that start with what is typed */
+function optionMatches(): readonly (readonly [string, string])[] {
+	const typed = typedOptions();
+	return typed === undefined ? [] : (GraphOptionsOf[typed.kind] ?? []).filter(([o]) => !typed.chosen.includes(o) && o.startsWith(typed.partial));
+}
+/** completes the option being typed to `option`, ready for the next */
+function completeOption(option: string): void {
+	const typed = typedOptions();
+	if(typed !== undefined) {
+		/* ready for the next option, so that several combine (`cfg:bb,dead,`) */
+		graphInput.value = `${graphInput.value.split(':', 1)[0]}:${[...typed.chosen, option].join(',')},`;
+		activePick = 0;
+		showGraphSuggestions();
+	}
+}
+const graphMatches = () => GraphKinds.filter(([kind, label, what]) => !shownGraphs.has(kind) && !missingGraphs.has(kind) && `${kind} ${label} ${what}`.toLowerCase().includes(graphInput.value.split(':')[0].trim().toLowerCase()));
+/** the suggestions that can be chosen, the one the arrow keys are on, and whether they moved it */
+let picks: { readonly item: HTMLElement, readonly pick: () => void, readonly tab: () => void }[] = [];
+let activePick = 0;
+let navigated = false;
+function suggestion(name: string, what: string, pick: () => void, tab = pick): HTMLElement {
+	const item = el('li', 'gsugg');
+	item.setAttribute('role', 'option');
+	item.append(el('b', undefined, name), el('span', undefined, what));
+	/* chosen on press, before the field loses its focus and the list goes */
+	item.addEventListener('mousedown', event => (event.preventDefault(), pick()));
+	picks.push({ item, pick, tab });
+	return item;
+}
+function markActive(): void {
+	picks.forEach(({ item }, i) => item.classList.toggle('on', i === activePick));
+	picks[activePick]?.item.scrollIntoView({ block: 'nearest' });
+}
+/** the field set to the options of `kind`, to add more or remove some */
+function editGraph(kind: keyof typeof Views): void {
+	graphInput.value = `${kind}:${optionsOf(kind).map(o => `${o},`).join('')}`;
+	activePick = 0;
+	graphInput.focus();
+	showGraphSuggestions();
+}
+function addGraph(kind: keyof typeof Views): void {
+	graphInput.value = '';
+	setGraphs(() => shownGraphs.add(kind));
+	showGraphSuggestions();
+}
+function showGraphSuggestions(): void {
+	picks = [];
+	const items = typedOptions() === undefined
+		? graphMatches().map(([kind, label, what]) => suggestion(label, what, () => addGraph(kind), GraphOptionsOf[kind] === undefined ? undefined : () => editGraph(kind)))
+		: optionMatches().map(([option, what]) => suggestion(option, what, () => completeOption(option)));
+	/* what the open file cannot show stays in the list, grayed out with why */
+	const unavailable = typedOptions() !== undefined ? [] : GraphKinds.filter(([kind]) => !shownGraphs.has(kind) && missingGraphs.has(kind)).map(([kind, label, what]) =>
+		wrap('li', 'gsugg off', el('b', undefined, label), wrap('span', undefined, what, el('small', 'gtag', missingGraphs.get(kind) ?? ''))));
+	graphSuggest.replaceChildren(...items, ...unavailable);
+	activePick = Math.min(activePick, Math.max(0, picks.length - 1));
+	markActive();
+	graphSuggest.hidden = graphSuggest.childElementCount === 0 || document.activeElement !== graphInput;
+}
+function showGraphPills(): void {
+	const pills = GraphKinds.filter(([kind]) => shownGraphs.has(kind)).map(([kind, label, what]) => {
+		const pill = el('span', 'gpill', optionsOf(kind).length === 0 ? label : `${label}: ${optionsOf(kind).join(',')}`);
+		pill.title = GraphOptionsOf[kind] === undefined ? what : `${what}\nclick to change its options`;
+		if(GraphOptionsOf[kind] !== undefined) {
+			pill.classList.add('gpillopt');
+			pill.addEventListener('click', event => event.target === pill && editGraph(kind));
+		}
+		pill.append(button('gpillx', '\u00d7', `hide the ${label} graph`, () => setGraphs(() => shownGraphs.delete(kind))));
+		return pill;
+	});
+	graphPick.replaceChildren(...pills, graphInput, graphSuggest);
+}
+graphInput.addEventListener('focus', showGraphSuggestions);
+graphInput.addEventListener('input', () => (activePick = 0, navigated = false, showGraphSuggestions()));
+graphInput.addEventListener('blur', () => graphSuggest.hidden = true);
+graphInput.addEventListener('keydown', event => {
+	/* `name:a,b` shows a graph with options, e.g. `cfg:bb,dead`, `cfg:` without any */
+	const options = graphInput.value.split(':', 2)[1] as string | undefined;
+	const chosen = picks[activePick];
+	if((event.key === 'ArrowDown' || event.key === 'ArrowUp') && picks.length > 0) {
+		event.preventDefault();
+		activePick = (activePick + (event.key === 'ArrowDown' ? 1 : -1) + picks.length) % picks.length;
+		navigated = true;
+		markActive();
+	} else if(event.key === 'Tab' && chosen !== undefined) {
+		event.preventDefault();
+		navigated = false;
+		chosen.tab();
+	} else if(event.key === 'Enter' && options === undefined && chosen !== undefined || event.key === 'Enter' && navigated && chosen !== undefined) {
+		navigated = false;
+		chosen.pick();
+	} else if(event.key === 'Enter' && options !== undefined) {
+		const named = typedOptions()?.kind;
+		if(named !== undefined) {
+			graphInput.value = '';
+			setGraphs(() => {
+				shownGraphs.add(named);
+				graphOptions.set(named, options.split(',').map(o => o.trim()).filter(o => o.length > 0));
+			});
+			showGraphSuggestions();
+		}
+	} else if(event.key === 'Backspace' && graphInput.value === '') {
+		const last = GraphKinds.filter(([kind]) => shownGraphs.has(kind)).at(-1)?.[0];
+		if(last !== undefined) {
+			setGraphs(() => shownGraphs.delete(last));
+		}
+	} else if(event.key === 'Escape') {
+		graphInput.blur();
+	}
+});
+showGraphPills();
+
+/** draws the chosen graphs into `into`, those whose code did not change left as they are */
+async function showGraphs(into: HTMLElement): Promise<void> {
+	into.append(graphPick, graphsBox);
+	await updateMissingGraphs();
+	/* a switch of the theme draws every graph again in the new one */
+	if(drawnTheme !== '' && drawnTheme !== mermaidTheme()) {
+		initMermaid(await loadMermaid());
+		graphCards.forEach(card => card.code = undefined);
+	}
+	for(const [kind, label] of GraphKinds) {
+		let shown = graphCards.get(kind);
+		if(!shownGraphs.has(kind)) {
+			shown?.card.remove();
+			continue;
+		}
+		if(shown === undefined) {
+			const card = el('figure', 'card gcard'), view = el('div', 'gview');
+			const head = el('figcaption', undefined, label);
+			const fit = button('glive gicon', '', 'show the whole graph again (or double click it)', () => view.dispatchEvent(new Event('dblclick')));
+			fit.innerHTML = FitIcon;
+			fit.setAttribute('aria-label', 'fit the graph');
+			head.append(fit, button('glive', 'open in mermaid.live', 'the graph in mermaid.live, to edit or export it', () => {
+				const code = graphCards.get(kind)?.code;
+				if(code !== undefined) {
+					window.open(Mermaid.codeToUrl(code, true), '_blank', 'noopener');
+				}
+			}));
+			card.append(head, view);
+			panZoom(view);
+			graphCards.set(kind, shown = { card, view });
+		}
+		graphsBox.append(shown.card);
+		shown.card.classList.toggle('off', missingGraphs.has(kind));
+		if(missingGraphs.has(kind)) {
+			shown.code = undefined;
+			shown.view.replaceChildren(el('p', 'empty', `nothing to show: ${missingGraphs.get(kind)}`));
+			continue;
+		}
+		try {
+			const code = await Views[kind](undefined, optionsOf(kind));
+			if(code !== shown.code) {
+				shown.code = code;
+				const { svg } = await (await loadMermaid()).default.render(`g-${kind}`, code);
+				const old = shown.view.querySelector('svg');
+				shown.view.insertAdjacentHTML('beforeend', svg);
+				const fresh = shown.view.lastElementChild as SVGElement;
+				/* mermaid caps the width at the size it laid the graph out in, the view box fits it into the card instead */
+				fresh.style.maxWidth = 'none';
+				fresh.style.transform = old?.style.transform ?? '';
+				old?.remove();
+				shown.view.querySelector(':scope > p')?.remove();
+			}
+		} catch(error) {
+			document.getElementById(`dg-${kind}`)?.remove();
+			shown.code = undefined;
+			shown.view.replaceChildren(el('p', 'empty', `no ${label} graph here: ${String(error).slice(0, 120)}`));
+		}
+	}
+	void markCursor();
+}
+
+/** highlights in the graphs what is at the cursor: its vertices, and the box of the cell it is in */
+async function markCursor(): Promise<void> {
+	const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
+	const [at, related, facts] = await Promise.all([cursorIds(), relatedIds(), analyzer().then(analyzeNotebook)]);
+	/* the fences of a cell belong to it as much as its code */
+	markGraphs(new Set([...at, ...related]), facts.findIndex(f => line >= (f.cell.head ?? f.cell.from) && line <= (f.cell.tail ?? f.cell.to)));
+}
+
+new MutationObserver(() => tabs.selected === GraphsTab && void showGraphs(graphPick.parentElement ?? tabs.pane(GraphsTab)))
+	.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+/** lets the graph in `view` zoom by wheel around the pointer and move by dragging; a double click puts it back */
+function panZoom(view: HTMLElement): void {
+	let scale = 1, x = 0, y = 0;
+	const apply = () => {
+		const graph = view.querySelector('svg');
+		if(graph !== null) {
+			graph.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+		}
+	};
+	view.addEventListener('wheel', event => {
+		event.preventDefault();
+		const box = view.getBoundingClientRect();
+		const by = Math.exp(-event.deltaY * 0.0015);
+		const [px, py] = [event.clientX - box.left, event.clientY - box.top];
+		x = px - (px - x) * by;
+		y = py - (py - y) * by;
+		scale *= by;
+		apply();
+	}, { passive: false });
+	view.addEventListener('pointerdown', down => {
+		const [sx, sy, ox, oy] = [down.clientX, down.clientY, x, y];
+		view.setPointerCapture(down.pointerId);
+		const move = (event: PointerEvent) => {
+			x = ox + event.clientX - sx;
+			y = oy + event.clientY - sy;
+			apply();
+		};
+		view.addEventListener('pointermove', move);
+		view.addEventListener('pointerup', () => view.removeEventListener('pointermove', move), { once: true });
+	});
+	view.addEventListener('dblclick', () => {
+		scale = 1;
+		x = y = 0;
+		apply();
+	});
+}
+
+/**
+ * What a move of the cursor changes on the right: the rows of its line light up, the graphs highlight its vertices,
+ * the signatures follow the name under it, and only a slice is computed again.
+ */
+function showCursor(): void {
+	const line = String(editor.state.doc.lineAt(editor.state.selection.main.head).number);
+	for(const row of panel.querySelectorAll<HTMLElement>('[data-lines]')) {
+		row.classList.toggle('at-cursor', row.dataset.lines?.split(',').includes(line) === true);
+	}
+	void relatedRanges().then(ranges => editor.dispatch({ effects: setRelated.of(ranges) }));
+	if(tabs.selected === PlaygroundBox.Slice) {
+		schedule(400);
+	} else if(tabs.selected === GraphsTab) {
+		void markCursor();
+	} else if(tabs.selected === SignaturesTab) {
+		showSignatures();
+	}
+}
+
+/** the vertex at the cursor, the definitions it reads (or is), and every other read of them, by dataflow; empty if none is a name */
+async function relatedIds(): Promise<Set<NodeId>> {
+	const [{ graph }, at] = await Promise.all([analyzer().then(a => a.dataflow()), cursorIds()]);
+	const definitions = new Set([...at].flatMap(id => DfgVertex.isVariableDefinition(graph.getVertex(id)) ? [id] : (Dataflow.origin(graph, id) ?? []).map(o => o.id)));
+	const readers = [...definitions].flatMap(def => Dataflow.sourcesOf(graph, def, EdgeType.Reads));
+	return definitions.size === 0 ? new Set() : new Set([...definitions, ...readers, ...at]);
+}
+
+/** where the names related to the one at the cursor stand in the open file */
+async function relatedRanges(): Promise<{ readonly from: number, readonly to: number }[]> {
+	const [{ idMap }, ids] = await Promise.all([analyzer().then(a => a.normalize()), relatedIds()]);
+	return [...ids].flatMap(id => {
+		const node = idMap.get(id);
+		const range = elsewhere(node) === undefined && node?.location !== undefined ? spanRange(node.location) : undefined;
+		return range === undefined ? [] : [range];
+	});
+}
+
+/** highlights the vertices `ids` in the drawn graphs, whose nodes mermaid names `flowchart-<id>-<n>`, and the box of the cell `cell` */
+function markGraphs(ids: ReadonlySet<NodeId>, cell: number): void {
+	for(const node of panel.querySelectorAll<SVGElement>('.gcard g.node')) {
+		node.classList.toggle('at-cursor', ids.has(/^flowchart-(.+)-\d+$/.exec(node.id)?.[1] as NodeId));
+	}
+	for(const box of panel.querySelectorAll<SVGElement>('.gcard g.cluster')) {
+		box.classList.toggle('at-cursor', cell >= 0 && box.id.endsWith(`group-${cell}`));
+	}
+}
+
+/** the signature database for the name at the cursor, one page kept across analyses so it does not load again */
+const sigdbFrame = el<'iframe'>('iframe');
+sigdbFrame.className = 'sigdb';
+sigdbFrame.title = 'the signature database';
+/** puts the cursor into the search of the signature database, which is a page of the same site */
+function focusSignatures(): void {
+	sigdbFrame.contentDocument?.getElementById('q')?.focus({ preventScroll: true });
+}
+sigdbFrame.addEventListener('load', () => tabs.selected === SignaturesTab && focusSignatures());
+/** the signature database in its tab, which an analysis leaves alone so it neither reloads nor unpacks again */
+function showSignatures(focus = true): void {
+	const name = cursorName()?.replace(/^\d+@/, '') ?? '';
+	const field = sigdbFrame.contentDocument?.getElementById('q') as HTMLInputElement | null | undefined;
+	/* a loaded database takes the new name in its field, a reload would unpack it again */
+	if(!sigdbFrame.hasAttribute('src')) {
+		sigdbFrame.src = `../sigdb/?embed${name === '' ? '' : `&q=${encodeURIComponent(name)}`}`;
+	} else if(field && name !== '' && field.value !== name) {
+		field.value = name;
+		field.dispatchEvent(new Event('input'));
+	}
+	if(!sigdbFrame.isConnected) {
+		tabs.pane(SignaturesTab).append(sigdbFrame);
+	}
+	if(focus) {
+		focusSignatures();
+	}
+}
+/* the database unpacks in the background once the page is idle, so the tab opens at once */
+(window.requestIdleCallback ?? ((f: () => void) => setTimeout(f, 3000)))(() => showSignatures(false));
+
+/** how the files of a project run together, for a project of scripts rather than a notebook; a click shows the lints with the fix */
+async function showFileOrder(built: FlowrAnalyzer): Promise<void> {
+	const host = document.getElementById('projstatus');
+	/* every file with what it reads of the others, also when a main.R sources them all */
+	const [cells, facts] = await unitsOf(built);
+	if(host === null || cells.length > 0) {
+		host?.toggleAttribute('hidden', true);
+		return;
+	}
+	/* the fix of the lint rule adds the main.R, the same one the lints tab offers */
+	const fix = () => void built.query([{ type: 'linter', rules: ['project-entry-point'] }]).then(answer => {
+		const found = (answer.linter.results['project-entry-point'] as { results?: readonly { quickFix?: readonly LintQuickFix[] }[] } | undefined)?.results ?? [];
+		applyFixes(found.flatMap(f => f.quickFix ?? []));
+	});
+	showProjectStatus(host, facts, projectEntry(built), i => fileName(facts[i].cell.file), file => openFile(files.find(f => file.endsWith(f.name))?.name ?? file), fix);
+}
+
+/** the tabs the page fills itself, only the open one being built */
+function showExtraTabs(): void {
+	const graphs = section(GraphsTab);
+	tabs.pane(SignaturesTab);
+	if(tabs.selected === GraphsTab) {
+		void showGraphs(graphs);
+	} else if(tabs.selected === SignaturesTab) {
+		showSignatures();
+	}
 }
 
 /** opens a graph flowR builds in mermaid.live; the tab opens on the click, else the browser takes it for a popup */
 function openView(which: keyof typeof Views, label: string): void {
 	const tab = window.open('', '_blank');
 	showTook(`building the ${label}…`);
-	void Views[which]().then(code => {
+	void Views[which](undefined, optionsOf(which)).then(code => {
 		if(tab === null) {
-			location.href = liveUrl(code);
+			location.href = Mermaid.codeToUrl(code, true);
 		} else {
-			tab.location.href = liveUrl(code);
+			tab.location.href = Mermaid.codeToUrl(code, true);
 		}
 		showTook(`opened the ${label} in mermaid.live`);
 	}, error => {
@@ -2794,16 +3232,24 @@ function openView(which: keyof typeof Views, label: string): void {
 		showTook(`that did not work: ${String(error)}`);
 	});
 }
-const graphEntries = (): MenuEntry[] => ['Open in mermaid.live', ...([
-	['dataflow', 'dataflow graph'], ['cfg', 'control flow graph'], ['call', 'call graph'], ['ast', 'normalized AST']
-] as const).map(([which, label]) => ({ label, run: () => openView(which, label) }))];
+/** the menu entries that open these graphs in mermaid.live */
+const viewEntries = (views: readonly (readonly [keyof typeof Views, string])[]): MenuEntry[] => views.map(([which, label]) => ({ label, run: () => openView(which, label) }));
+const graphEntries = (): MenuEntry[] => ['Open in mermaid.live', ...viewEntries([['dataflow', 'dataflow graph'], ['cfg', 'control flow graph'], ['call', 'call graph'], ['ast', 'normalized AST']])];
+/** the last part of a path, what the playground calls a file */
+const fileName = (path: string | undefined) => path?.split(/[\\/]/).pop() ?? '?';
+/** the graphs of the cells of a notebook, and of the files of the project */
+const notebookEntries = ([cells]: readonly [readonly unknown[], readonly CellFacts[]]): MenuEntry[] => [
+	...cells.length === 0 ? [] : ['', 'Notebook cells in mermaid.live', ...viewEntries([['cells', 'cell dependency graph'], ['order', 'orders the cells run in']])],
+	'', 'Project files in mermaid.live', ...viewEntries([['files', 'file dependency graph'], ['file-orders', 'orders the files run in']])
+];
 const graphsButton = document.getElementById('graphs') as HTMLElement;
-graphsButton.addEventListener('click', () => openMenu(graphsButton, graphEntries()));
+graphsButton.addEventListener('click', () => void analyzer().then(unitsOf).then(units => openMenu(graphsButton, [...graphEntries(), ...notebookEntries(units)])));
 const moreButton = document.getElementById('more') as HTMLElement;
-moreButton.addEventListener('click', () => openMenu(moreButton, [
+moreButton.addEventListener('click', () => void analyzer().then(unitsOf).then(units => openMenu(moreButton, [
 	{ label: 'Reset example', run: () => document.querySelector<HTMLElement>('[data-sample]')?.click() },
-	{ label: 'Copy link', run: () => copyLink() }, '', ...graphEntries()
-]));
+	{ label: 'Copy link', run: () => copyLink() }, '', ...graphEntries(),
+	...notebookEntries(units)
+])));
 
 /** what flowR rebuilds of a slice: one text, or one per file of the project */
 type Rebuilt = string | readonly { readonly path: string, readonly code: string }[];
@@ -2838,7 +3284,7 @@ function sliceParts(kept: readonly number[], asked: string | undefined, wide: bo
 		: iconButton('swiden', 'read the slice in a wide window', 'M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9', () => showWideSlice(kept, asked, code));
 	const adopt = button('sadopt', 'use as program', 'rewrite the program to what the slice keeps of it (ctrl+z takes it back)',
 		() => (widen.closest('dialog')?.close(), void adoptSlice(typeof code === 'string' ? code : undefined)));
-	bar.append(tag(code === undefined ? `${kept.length} of ${codeLines.length} lines of code` : `across ${files.filter(f => Analyzed.test(f.name)).length} files`, 'kept'), view, adopt, copy, widen);
+	bar.append(el('span', 'kept', code === undefined ? `${kept.length} of ${codeLines.length} lines of code` : `across ${files.filter(f => Analyzed.test(f.name)).length} files`), view, adopt, copy, widen);
 	/* the panel folds a long slice to the lines the room holds, at least a few, the wide window shows all */
 	const length = code === undefined ? kept.length : rebuiltText(code).split('\n').length;
 	if(!wide && length > FoldedSliceLines) {
@@ -2865,12 +3311,8 @@ function sliceTitle(asked: string | undefined): string {
 	return `${direction === 'removal' ? 'Removal slice' : 'Program slice'}${pinned > 0 ? ` · ${pinned} pinned` : asked === undefined ? '' : ` · ${asked}`}`;
 }
 
-function iconButton(cls: string, title: string, path: string, onClick: () => void): HTMLButtonElement {
-	const icon = button(cls, '', title, onClick);
-	icon.setAttribute('aria-label', title);
-	icon.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${path}"/></svg>`;
-	return icon;
-}
+const iconButton = (cls: string, title: string, path: string, onClick: () => void) =>
+	withIcon(button(cls, '', title, onClick), `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${path}"/></svg>`, title);
 
 /** a row of buttons of which the pressed one is the current choice */
 function ways(label: string, options: readonly (readonly [string, string, () => void, boolean])[]): HTMLElement {
@@ -2889,20 +3331,7 @@ function ways(label: string, options: readonly (readonly [string, string, () => 
 const FoldedSliceLines = 3;
 
 function showWideSlice(kept: readonly number[], asked: string | undefined, code?: Rebuilt): void {
-	let dialog = document.getElementById('slicewide') as HTMLDialogElement | null;
-	if(dialog === null) {
-		dialog = Object.assign(document.createElement('dialog'), { id: 'slicewide' });
-		dialog.addEventListener('click', event => {
-			if(event.target === dialog) {
-				dialog?.close();
-			}
-		});
-		document.body.append(dialog);
-	}
-	const card = el('div', 'card slice-view slice-wide');
-	card.append(...sliceParts(kept, asked, true, code));
-	dialog.replaceChildren(el('h3', undefined, sliceTitle(asked)), card);
-	dialog.showModal();
+	showDialog('slicewide', el('h3', undefined, sliceTitle(asked)), wrap('div', 'card slice-view slice-wide', ...sliceParts(kept, asked, true, code)));
 }
 
 const CellStart = /^# %%/;
@@ -2917,7 +3346,7 @@ function sliceLines(kept: readonly number[], inContext: boolean): HTMLElement {
 	let skipped = 0;
 	function gap() {
 		if(skipped > 0 && list.childElementCount > 0) {
-			list.append(el('div', 'sgap', `${skipped} line${skipped === 1 ? '' : 's'} not in the slice`));
+			list.append(el('div', 'sgap', `${counted(skipped, 'line')} not in the slice`));
 		}
 		skipped = 0;
 	}
@@ -2962,7 +3391,7 @@ function showProject(project: ProjectQueryResult): void {
 			list.append(el('span', 'fname', name), el('span', 'fvalue', value));
 		}
 	}
-	section('Project', PlaygroundBox.Project, 'from the DESCRIPTION').append(list);
+	section(PlaygroundBox.Project, undefined, 'from the DESCRIPTION').append(list);
 }
 
 /** what the last slice was taken for, which is what replacing the program with it slices again */
@@ -3041,9 +3470,10 @@ async function analyze(): Promise<number> {
 		{ type: 'dependencies' },
 		/* off by default as a rule, but a script that does not parse is the first thing to say */
 		{ type: 'linter' }, { type: 'linter', rules: ['syntactically-valid'] },
-		{ type: 'inspect-fn-guards' },
+		/* what only a tab shows is computed only while it is open */
+		...tabs.selected === PlaygroundBox.Contracts ? [{ type: 'inspect-fn-guards' }] : [],
 		...files.some(f => /(^|\/)DESCRIPTION$/.test(f.name)) ? [{ type: 'project' }] : [],
-		...slicesFor(lastCriteria = pinnedCriteria().length > 0 ? pinnedCriteria() : criterion === undefined ? [] : [criterion])
+		...tabs.selected === PlaygroundBox.Slice ? slicesFor(lastCriteria = pinnedCriteria().length > 0 ? pinnedCriteria() : criterion === undefined ? [] : [criterion]) : []
 	] as never) as unknown as {
 		dependencies?:        Record<string, readonly Dependency[]>,
 		project?:             ProjectQueryResult,
@@ -3057,7 +3487,7 @@ async function analyze(): Promise<number> {
 		.map(([id]) => RString.unquote(NodeId.recoverName(id, idMap) ?? ''))
 		.filter((name): name is string => name !== undefined && /^[A-Za-z.][\w.]*$/.test(name)));
 
-	panel.replaceChildren();
+	tabs.clear();
 	panel.classList.add('fresh');
 	requestAnimationFrame(() => requestAnimationFrame(() => panel.classList.remove('fresh')));
 	if(answers.project !== undefined) {
@@ -3081,24 +3511,17 @@ async function analyze(): Promise<number> {
 	lastKept = keptLines;
 	dim();
 
-	const dimmer = el('label', 'toggle switch');
-	const box = document.createElement('input');
-	box.type = 'checkbox';
-	box.checked = dimOutside;
-	box.addEventListener('change', () => {
-		dimOutside = box.checked;
+	const dimmer = checkbox('toggle switch', dimOutside, checked => {
+		dimOutside = checked;
 		dim();
 		remember();
-	});
-	dimmer.append(box, document.createTextNode('dim'), tag(' the rest', 'wide'));
+	}, 'dim', el('span', 'wide', ' the rest'));
 	/* the same pair the landing page offers: what this value is built from, or what depends on it */
-	const sliceBody = section(sliceTitle(asked), PlaygroundBox.Slice, undefined, ways('which way to slice', ([
+	const sliceBody = section(PlaygroundBox.Slice, undefined, sliceTitle(asked), ways('which way to slice', ([
 		[SliceDirection.Backward, 'origin', 'what this value is built from'],
 		[SliceDirection.Forward, 'impact', 'what depends on this value'],
 		['removal', 'removal', 'what can go together with this value, the rest keeps working']
 	] as const).map(([value, label, hint]) => [label, hint, () => direction === value || (direction = value, remember(), void run()), value === direction] as const)), dimmer);
-	/* the slice is built here, where the answer is, and moved below what the panel says about the script */
-	const sliceBlock = [sliceBody.previousElementSibling as HTMLElement, sliceBody];
 	const slice = el('div', 'card slice-view');
 	slice.dataset.mark = PlaygroundBox.Slice;
 	if(code === undefined || (direction === 'removal' && sliceLinesOf.length === 0)) {
@@ -3162,7 +3585,7 @@ async function analyze(): Promise<number> {
 		}
 	});
 	shownTree = [...tree.roots, ...tree.empty.length > 0 ? [noFindingsGroup(tree.empty)] : []];
-	const depBody = section('Overview', PlaygroundBox.Deps, DepsAside);
+	const depBody = section(PlaygroundBox.Deps, undefined, DepsAside);
 	const rows = el('div', 'deps');
 	rows.setAttribute('role', 'tree');
 	rows.dataset.mark = PlaygroundBox.Deps;
@@ -3201,13 +3624,15 @@ async function analyze(): Promise<number> {
 		}];
 	});
 	editor.dispatch({ effects: setLints.of(marked) });
+	/* the lint rule on the cell order derived these already, so this costs no analysis; a transcript reaches flowR as a script, so its commands are named here */
+	const transcript = isRSession(files[active].name, textOf(active)) ? parseRSession(textOf(active)).flatMap(c => c.kind === 'input' ? [{ from: c.firstLine, to: c.firstLine + c.lines.length - 1 }] : []) : undefined;
+	showCellFacts(editor, await analyzeNotebook(built, transcript), files[active].name, transcript === undefined ? await splitForCycle(built) : undefined);
 	shownLints = marked;
 	const fixable = found.flatMap(f => f.quickFix);
-	const acts = el('span', 'acts');
-	acts.append(...fixable.length > 0 ? [fixButton(fixable, `fix ${fixable.length}`, uniqueArray(fixable.map(fix => fix.description)).join('\n'))] : [], suggestRule());
+	const acts = wrap('span', 'acts', ...fixable.length > 0 ? [fixButton(fixable, `fix ${fixable.length}`, uniqueArray(fixable.map(fix => fix.description)).join('\n'))] : [], suggestRule());
 	const errors = found.filter(f => isError(f.rule)).length;
-	const lintBody = section(`Lints: ${found.length}`, PlaygroundBox.Lints,
-		found.length === 0 ? undefined : [errors > 0 ? `${errors} error${errors === 1 ? '' : 's'}` : '', found.length > errors ? `${found.length - errors} warning${found.length - errors === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · '), acts);
+	const lintBody = section(PlaygroundBox.Lints, found.length,
+		found.length === 0 ? undefined : [errors > 0 ? counted(errors, 'error') : '', found.length > errors ? counted(found.length - errors, 'warning') : ''].filter(Boolean).join(' · '), acts);
 	const lints = el('div', 'lints');
 	lints.dataset.mark = PlaygroundBox.Lints;
 	/* one rule may report several findings on a line (two undefined names in one call), so the column and message tell them apart */
@@ -3215,15 +3640,13 @@ async function analyze(): Promise<number> {
 	const rowsOf = new Map<string, HTMLElement[]>();
 	for(const f of found) {
 		const said = el('span', 'says', f.message);
-		const chip = el('span', 'rule');
-		chip.dataset.category = category(f.rule);
-		chip.append(tag(f.rule, 'rulename'));
+		const chip = ruleChip(f.rule);
 		if(followUp(f) !== undefined) {
-			chip.append(tag('follow-up?', 'followup'));
+			chip.append(el('span', 'followup', 'follow-up?'));
 		}
 		if(f.quickFix.length > 0) {
 			chip.classList.add('fixable');
-			chip.append(tag('fix', 'offer'));
+			chip.append(el('span', 'offer', 'fix'));
 		}
 		/* a narrow panel cuts the name short, so the whole of it waits under the pointer */
 		chip.title = f.quickFix.length > 0 ? `${f.rule}: ${uniqueArray(f.quickFix.map(fix => fix.description)).join('; ')}` : f.rule;
@@ -3237,7 +3660,7 @@ async function analyze(): Promise<number> {
 		/* alt-click makes a link out of this one finding, which is how a new rule gets shown off */
 		line.dataset.mark = f.line === undefined ? `lint:${f.rule}` : `lint:${f.rule}@${f.line}`;
 		line.title = 'a click goes there, alt-click highlights this finding in the link';
-		line.append(chip, said, tag(f.file === undefined ? f.line ? `L${f.line}` : 'project' : `${f.file}${f.at ? `:${f.at}` : ''}`, 'at'));
+		line.append(chip, said, el('span', 'at', f.file === undefined ? f.line ? `L${f.line}` : 'project' : `${f.file}${f.at ? `:${f.at}` : ''}`));
 		const lintKey = lintKeyOf(f);
 		line.addEventListener('click', event => {
 			if(event.altKey || (event.target as HTMLElement).closest('.lintmore') !== null) {
@@ -3264,9 +3687,7 @@ async function analyze(): Promise<number> {
 		/* most messages name what they are about in backticks, which makes for a better summary than a count alone */
 		const names = of.map(f => /`([^`]+)`/.exec(f.message)?.[1]);
 		const summary = names.every(n => n !== undefined) ? `${of.length} findings: ${uniqueArray(names).join(', ')}` : `${of.length} findings`;
-		const chip = el('span', 'rule');
-		chip.dataset.category = category(rule);
-		chip.append(tag(rule, 'rulename'));
+		const chip = ruleChip(rule);
 		const head = el('div', 'lint lintgroup');
 		head.dataset.category = chip.dataset.category;
 		head.title = 'a click shows or hides the findings of this rule';
@@ -3295,17 +3716,23 @@ async function analyze(): Promise<number> {
 	}
 	lintBody.append(found.length === 0 ? el('p', 'empty', 'no findings') : lints);
 	contractContext = built.inspectContext();
-	shownContracts = programContracts(answers['inspect-fn-guards']?.guards ?? {}, info.graph, idMap, placeIn(idMap, elsewhere));
-	showContracts(shownContracts);
-	panel.append(...sliceBlock);
-	showFolds();
+	const guards = answers['inspect-fn-guards']?.guards;
+	shownContracts = guards === undefined ? [] : programContracts(guards, info.graph, idMap, placeIn(idMap, elsewhere));
+	showContracts(guards === undefined ? undefined : shownContracts);
+	showExtraTabs();
+	void showFileOrder(built);
 	showMarks();
 	return took;
 }
 
+/** how many contracts the panel shows open, more start folded */
+const OpenContracts = 3;
 /** what each function of the script asks of its calls, one card per definition */
-function showContracts(contracts: readonly ProgramContract[]): void {
-	const body = section(`Contracts: ${contracts.length}`, PlaygroundBox.Contracts, contracts.length === 0 ? undefined : 'inferred, what a call has to fulfill');
+function showContracts(contracts: readonly ProgramContract[] | undefined): void {
+	const body = section(PlaygroundBox.Contracts, contracts?.length, contracts === undefined || contracts.length === 0 ? undefined : 'inferred, what a call has to fulfill');
+	if(contracts === undefined) {
+		return;
+	}
 	if(contracts.length === 0) {
 		body.append(el('p', 'empty', 'no function of the script checks its arguments'));
 		return;
@@ -3313,8 +3740,10 @@ function showContracts(contracts: readonly ProgramContract[]): void {
 	const list = el('div', 'contracts');
 	list.dataset.mark = PlaygroundBox.Contracts;
 	for(const c of contracts) {
-		const row = el('div', 'card fncontract');
-		row.append(el('div', 'tcall', `${c.name}(${c.formals.join(', ')})`), contractCard(c.name, c.formals, c.guards, { program: c }, place => reveal(place.file, place.line)));
+		/* each contract folds on its own, open while there are few */
+		const row = el('details', 'card fncontract');
+		row.open = contracts.length <= OpenContracts;
+		row.append(el('summary', 'tcall', `${c.name}(${c.formals.join(', ')})`), contractCard(c.name, c.formals, c.guards, { program: c }, place => reveal(place.file, place.line)));
 		list.append(linkRow(row, [c.file === undefined ? c.line : undefined]));
 	}
 	body.append(list);
@@ -3358,16 +3787,16 @@ function schedule(delay = 700): void {
 
 document.getElementById('clearmarks')?.addEventListener('click', () => (clearMarks(), showShared('the highlights are cleared')));
 
-function showExample(project: readonly [string, string][], note: string): void {
+function showExample(project: readonly [string, string][], note: string, open = project.some(([name]) => name === Playground.MainFile) ? Playground.MainFile : project[0][0]): void {
+	example = { project, open };
 	openTabs = project.map(([name]) => name).filter(name => Analyzed.test(name));
-	openFile(Playground.MainFile, () => (scrolledTo.clear(), files.splice(0, files.length, ...project.map(([name, text]) => ({ name, state: fileState(name, text) })))));
+	openFile(open, () => (scrolledTo.clear(), files.splice(0, files.length, ...project.map(([name, text]) => ({ name, state: fileState(name, text) })))));
 	showTab(false);
 	config.dispatch({ changes: { from: 0, to: config.state.doc.length, insert: Defaults } });
 	/* an example is the script together with everything a link says about it, so what was folded away,
 	   highlighted, or sliced the other way comes back as well. The pane sizes and the repl stay as they
 	   are: those are how one works, not what one is looking at */
 	marks.length = 0;
-	folded = [];
 	/* what earlier runs left in R and printed belongs to the code they ran, not to this one */
 	for(const id of ['runrclear', 'runrclose']) {
 		document.getElementById(id)?.click();
@@ -3378,7 +3807,6 @@ function showExample(project: readonly [string, string][], note: string): void {
 	wholeSlice = false;
 	editor.dispatch({ effects: setSlice.of(undefined) });
 	showMarks();
-	showFolds();
 	remember();
 	showShared(note);
 }
@@ -3411,7 +3839,7 @@ void Promise.all([fetch(`${siteRoot}v/index.json`).then(r => r.ok ? r.json() as 
 	versionTag?.after(pick);
 });
 
-document.querySelector('[data-sample]')?.addEventListener('click', () => showExample([[Playground.MainFile, Sample]], 'the example is back'));
+document.querySelector('[data-sample]')?.addEventListener('click', () => showExample(example.project, 'the example is back', example.open));
 /* a reset turns its arrow once around; the class goes again so the next click turns it again */
 for(const button of document.querySelectorAll<HTMLElement>('.spins')) {
 	button.addEventListener('click', () => {

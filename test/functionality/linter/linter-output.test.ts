@@ -110,6 +110,22 @@ describe('Linter output', () => {
 			assert.strictEqual(change.replacements[0].insertedContent.text, '');
 		});
 
+		test('the edits of one fix make one sarif fix, an alternative another', () => {
+			const at = (line: number) => [line, 1, line, 3, '/p/a.R'];
+			const results = {
+				'unused-import': {
+					results: [{
+						certainty:    LintingResultCertainty.Uncertain, involvedId:   0, loc:          at(2), package:      'ggplot2', version:      '3.5.1',
+						quickFix:     [{ type: 'remove', description: 'drop both', loc: at(2) }, { type: 'remove', description: 'drop both', loc: at(4) }],
+						alternatives: [[{ type: 'replace', description: 'comment it', loc: at(2), replacement: '# ' }]]
+					}],
+					'.meta': {}
+				}
+			} as unknown as LinterQueryResult['results'];
+			const fixes = sarifOf(results).runs[0].results[0].fixes ?? [];
+			assert.deepStrictEqual(fixes.map(f => [f.description.text, f.artifactChanges.length]), [['drop both', 2], ['comment it', 1]]);
+		});
+
 		test('a finding without a quick fix carries no fixes at all', () => {
 			assert.isUndefined(sarifOf(unusedImport('/p/a.R', false)).runs[0].results[0].fixes);
 		});
@@ -211,6 +227,11 @@ describe('Linter output', () => {
 			assert.strictEqual(lines[0], '   ╰ Undefined Symbol (undefined-symbol):');
 			assert.strictEqual(lines.at(-1), '   ╰ +4 rules with no findings (:query* to see all)');
 			assert.isFalse(lines.some(l => l.includes('dead-code')));
+		});
+		test('a finding counts the fixes to choose from, not their edits', () => {
+			const edit = { type: 'remove', loc: [3, 7, 3, 9], description: 'x' };
+			const withFixes = { 'undefined-symbol': { results: [{ certainty: LintingResultCertainty.Certain, involvedId: 0, loc: [3, 7, 3, 9], name: 'zzz', quickFix: [edit, edit, edit], alternatives: [[edit]] }], '.meta': { searchTimeMs: 0, processTimeMs: 0, totalRelevant: 1 } } };
+			assert.isTrue(summary(withFixes as never).some(l => l.endsWith('(2 quick fix(es) available)')));
 		});
 		test('all rules without findings', () => {
 			const lines = summary({ 'dead-code': empty, 'absolute-file-paths': empty, 'network-functions': empty, 'seeded-randomness': empty } as never);

@@ -477,6 +477,8 @@ export interface BuiltInFnInfo extends StatedProps {
 	readonly guards?:                Readonly<Record<BrandedIdentifier, GuardFacts>>
 	/** the generics the call may dispatch to on (parts of) its arguments, like `as.character` for `paste` or `format` for the columns `print` shows of a data frame; any method of them may run */
 	readonly dispatches?:            string[]
+	/** a state of the object its first argument holds the call puts it in (`solve` solves an `lpSolveAPI` model in place) or needs it in (`get.variables` of a solved model) */
+	readonly objectState?:           { readonly sets?: string, readonly needs?: string }
 }
 
 /** A {@link FnSig} in the form the call processors use it, see {@link sigLayout}. */

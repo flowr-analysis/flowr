@@ -314,20 +314,40 @@ export interface MermaidGraphConfiguration {
 	includeOnlyIds?:      ReadonlySet<NodeId>, // If provided, only the given ids will be included in the mermaid graph
 	/** show the edge-free base-R package qualification (`acf` as `stats::acf`); pass `false` when the signature database is disabled. Default `true`. */
 	qualifyBaseR?:        boolean
+	/** vertices to draw boxed together under a label, as the cells of a notebook; a vertex of no group is drawn outside of all */
+	groups?:              readonly { readonly label: string, readonly ids: ReadonlySet<NodeId> }[]
 }
 
 // make the passing of root ids more performant again
 function graphToMermaidGraph(
 	rootIds: ReadonlySet<NodeId>,
-	{ simplified, graph, prefix = 'flowchart TD', idPrefix = '', includeEnvironments = !simplified, mark, rootGraph, presentEdges = new Set<string>(), markStyle = MermaidDefaultMarkStyle, includeOnlyIds, qualifyBaseR = true }: MermaidGraphConfiguration
+	{ simplified, graph, prefix = 'flowchart TD', idPrefix = '', includeEnvironments = !simplified, mark, rootGraph, presentEdges = new Set<string>(), markStyle = MermaidDefaultMarkStyle, includeOnlyIds, qualifyBaseR = true, groups = [] }: MermaidGraphConfiguration
 ): MermaidGraph {
 	const mermaid: MermaidGraph = { nodeLines: prefix === null ? [] : [prefix], edgeLines: [], presentEdges, presentVertices: new Set(), mark, rootGraph: rootGraph ?? graph, includeEnvironments, markStyle, simplified, qualifyBaseR };
-
-	for(const [id, info] of graph.vertices(true)) {
-		if(rootIds.has(id)) {
-			vertexToMermaid(info, mermaid, id, idPrefix, mark, includeOnlyIds);
+	const grouped = new Set(groups.flatMap(g => [...g.ids]));
+	const draw = (keep: (id: NodeId) => boolean) => {
+		for(const [id, info] of graph.vertices(true)) {
+			if(rootIds.has(id) && keep(id)) {
+				vertexToMermaid(info, mermaid, id, idPrefix, mark, includeOnlyIds);
+			}
 		}
+	};
+	for(const [at, { label, ids }] of groups.entries()) {
+		/* an empty subgraph would show as a box of its own */
+		if(ids.size === 0) {
+			continue;
+		}
+		mermaid.nodeLines.push(`\nsubgraph "${idPrefix}group-${at}" ["${Mermaid.escape(label)}"]`);
+		draw(id => ids.has(id));
+		mermaid.nodeLines.push('end');
 	}
+	/* the groups stand one below the other in their order, as the cells of a notebook do, rather than side by side */
+	const shown = groups.flatMap((g, at) => g.ids.size > 0 ? [`${idPrefix}group-${at}`] : []);
+	const upwards = /flowchart\s+BT/.test(prefix ?? '');
+	for(let at = 1; at < shown.length; at++) {
+		mermaid.edgeLines.push(upwards ? `${shown[at]} ~~~ ${shown[at - 1]}` : `${shown[at - 1]} ~~~ ${shown[at]}`);
+	}
+	draw(id => !grouped.has(id));
 
 	return mermaid;
 }

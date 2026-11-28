@@ -180,10 +180,9 @@ The following showcases the dependency view of the ${ctx.linkPage('flowr:vscode'
 * 🐞 **code linting**\\
    Analyze your R scripts for common issues and potential bugs (see the ${ctx.linkPage('wiki/Linter', 'wiki page')} for more information on the currently supported linters).
    ${tryInPlayground({
-		code:      playgroundSample,
-		marks:     ['lint:unused-definitions'],
-		collapsed: [PlaygroundBox.Deps],
-		at:        '10@unused_total'
+		code:  playgroundSample,
+		marks: ['lint:unused-definitions'],
+		at:    '10@unused_total'
 	}, 'the linter example')}
 
 
@@ -209,7 +208,7 @@ ${res}
 * 🍕 **program slicing**\\
    Given a point of interest like the visualization of a plot, _flowR_ reduces the program to just the parts which are relevant
    for the computation of the point of interest.
-   ${tryInPlayground({ code: example, marks: [PlaygroundBox.Slice], collapsed: [PlaygroundBox.Deps], at: '11@sum' }, 'the slicing example')}
+   ${tryInPlayground({ code: example, marks: [PlaygroundBox.Slice], at: '11@sum' }, 'the slicing example')}
 
 
 ${prefixLines(details('Example: Slicing with flowR', `

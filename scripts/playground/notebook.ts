@@ -1339,7 +1339,7 @@ export function showProjectStatus(host: HTMLElement, facts: readonly CellFacts[]
 	const goTo = (c: CellChip) => button('nbstep', c.name, `open ${c.name}`, () => open(facts[c.line ?? 0]?.cell.file ?? c.name));
 	const panel = el('div', 'nbpanel');
 	panel.hidden = true;
-	panel.append(el('div', `nbpanel-head${wrong ? ' nbpanel-repro' : ' nbpanel-ok'}`, wrong ? 'No file says in which order the files run' : `${entry} says in which order the files run`));
+	panel.append(el('div', `nbpanel-head${wrong ? ' nbpanel-repro' : ' nbpanel-ok'}`, wrong ? 'Unclear file order' : `Runs via ${entry}`));
 	if(wrong && order !== undefined) {
 		/* the first files of the order right away, the rest under a fold */
 		const stepsOf = (shown: readonly number[], first: boolean) => {

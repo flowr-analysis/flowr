@@ -65,7 +65,7 @@ export const PROJECT_ENTRY_POINT = {
 		}], '.meta': {} };
 	},
 	prettyPrint: prettyPrintAt(r => `${r.files.length} files`, r => r.runs
-		? `depend on each other (${r.reads.join('; ')}), but no entry file says in which order they run: add a main.R that sources ${r.files.map(baseName).join(', ')}.`
+		? `depend on each other (${r.reads.join('; ')}) in an unclear order: add a main.R that sources ${r.files.map(baseName).join(', ')}.`
 		: `depend on each other (${r.reads.join('; ')}) in a cycle, so no order of the files runs them all.`),
 	info: {
 		name:          'Project Entry Point',

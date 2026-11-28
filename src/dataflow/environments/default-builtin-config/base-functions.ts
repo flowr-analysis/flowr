@@ -23,7 +23,7 @@ const SetsRngKind = (formals: readonly string[]) => [{ ...Ambient.rng.adds, when
 /* closing a connection flushes what was written through it, so the file it leaves holds those writes */
 const ClosesConnection = [Ambient.files.reads, Ambient.files.writes] as const;
 /* removing a file tells whether it was there, and the path may name a directory */
-const RemovesFiles = (removed: FnSig) => ({ ambient: [Ambient.directories.adds, { ...Ambient.files.reads, sig: removed }], tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: removed });
+const RemovesFiles = (removed: FnSig) => ({ ambient: [Ambient.directories.adds, { ...Ambient.files.reads, sig: removed }, { ...Ambient.files.kills, sig: removed }], tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: removed });
 
 /** what signaling or reporting a condition asks of it, any method of them may run */
 const ConditionAccessors = ['conditionMessage', 'conditionCall', 'as.character', 'as.vector'];

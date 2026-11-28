@@ -631,6 +631,10 @@ function fileAccess<OtherInfo>(res: DataflowInformation, rootId: NodeId, data: D
 		const moves = readsThroughHandle(res, rootId, data, effect.sig) ? stems === undefined ? [AmbientStateName.anyFile, AmbientStateName.files] : stems.map(AmbientStateName.file) : [];
 		return withAccess(res, rootId, data, [...FileSystemReads, ...stems === undefined ? [AmbientStateName.files] : [...stems.map(AmbientStateName.file), AmbientStateName.anyFile]], moves);
 	}
+	/* removing a file (`unlink`) leaves nothing of what was written to it */
+	if(effect.access === AmbientVerb.Kills) {
+		return withAccess(res, rootId, data, FileSystemReads, [AmbientStateName.files], stems?.map(AmbientStateName.file) ?? []);
+	}
 	return withAccess(res, rootId, data, FileSystemReads, [...stems === undefined ? [AmbientStateName.anyFile] : stems.map(AmbientStateName.file), AmbientStateName.files]);
 }
 

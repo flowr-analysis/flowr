@@ -592,7 +592,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			const name = trackedState(String(state));
 			/* `detach(package:dplyr)` takes the package off the search path, and fails if it is not on it */
 			const pkg = SearchPathEntry.exec(name ?? '')?.[1];
-			ids.forEach(id => name === undefined ? undefined : into({ removes: pkg === undefined ? resource(CellResource.State, name) : resource(CellResource.Package, pkg) }, id));
+			ids.forEach(id => name === undefined ? undefined : into({ removes: pkg === undefined ? stateOf(name) : resource(CellResource.Package, pkg) }, id));
 			ids.forEach(id => pkg === undefined ? undefined : detached.set(id, name as string));
 		}
 		/* the global variables the functions it calls bind, as `x <<- 1` in a function body does */

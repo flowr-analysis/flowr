@@ -155,7 +155,8 @@ function withFileAccess(config: BuiltInFnInfo): BuiltInFnInfo {
 	const verbs = [...split || !writes && tags.includes(SemanticCallTag.Reads) ? [AmbientVerb.Reads] : [], ...writes ? [AmbientVerb.Writes] : []];
 	const stated = Ambient.list(ambient);
 	const isDevice = (verb: AmbientVerb) => stated.some(a => a.family === AmbientPart.Device && a.access === verb);
-	if(verbs.length === 0 || stated.some(a => a.family === AmbientPart.Files && verbs.includes(a.access)) || isDevice(AmbientVerb.Closes)) {
+	/* removing a file (`unlink`) writes no content to it */
+	if(verbs.length === 0 || stated.some(a => a.family === AmbientPart.Files && (verbs.includes(a.access) || a.access === AmbientVerb.Kills)) || isDevice(AmbientVerb.Closes)) {
 		return config;
 	}
 	const glob = tags.includes(SemanticCallTag.Glob);

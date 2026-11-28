@@ -166,6 +166,10 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('a file one cell writes and another reads', ['write.csv(data.frame(a = 1), "out.csv")', 'x <- read.csv("out.csv")'], [[0, 1]]);
 		orders('a saved object', ['m <- 1; saveRDS(m, file = "m.rds")', 'm2 <- readRDS("m.rds")'], [[0, 1]]);
 		orders('a file nobody writes is no need', ['x <- read.csv("data.csv")', 'print(1)'], [[0, 1], [1, 0]]);
+		/* checked against R: read.csv fails once unlink or file.remove took the file away */
+		for(const remove of ['unlink', 'file.remove']) {
+			orders(`a file ${remove} removes is gone for a later read`, ['write.csv(iris, "o.csv")', `${remove}("o.csv")`, 'x <- read.csv("o.csv")'], [[0, 1], [0, 2, 1], [1, 0, 2]], undefined, 'script');
+		}
 	});
 	describe('what R provides itself', () => {
 		orders('a data set a later cell redefines is there before', ['head(mtcars)', 'mtcars <- mtcars[1:3, ]'], [[0, 1], [1, 0]]);

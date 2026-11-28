@@ -1,0 +1,81 @@
+import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
+import { RoleInParent } from '../r-bridge/lang-4.x/ast/model/processing/role';
+import { type Line, SourceRange } from '../util/range';
+import { analyzeNotebook, type CellFacts, type CellIndex, checkOrder, firstWorkingOrder, type NotebookCell } from './cell-order';
+
+/** Moving the statement on lines `from` to `to` out of the cell `cell` into a cell of its own just above the cell `before`, or at the end if it is `undefined`. */
+export interface CellSplit {
+	readonly cell:    CellIndex
+	readonly from:    Line
+	readonly to:      Line
+	readonly before?: CellIndex
+}
+
+const runs = (facts: readonly CellFacts[], order: readonly number[]) => checkOrder(facts, order).every(f => f.missing.every(m => m.soft));
+
+/**
+ * For a notebook whose cells need each other in a cycle, so that no order of them runs: the simplest change that breaks the
+ * cycle, moving one top-level statement out of its cell into a cell of its own between two others, the first place checked
+ * to make the notebook run top to bottom. `undefined` if some order of the cells runs already, or no such move does.
+ */
+export async function splitForCycle(analyzer: ReadonlyFlowrAnalysisProvider): Promise<CellSplit | undefined> {
+	const facts = await analyzeNotebook(analyzer);
+	if(facts.length < 2 || firstWorkingOrder(facts) !== undefined) {
+		return undefined;
+	}
+	/* each top-level statement as a cell of its own, in the order of the notebook; those of one cell share its session */
+	const { idMap } = await analyzer.normalize();
+	const statements = [...idMap.values()]
+		.filter(n => n.info.role === RoleInParent.ExpressionListChild && idMap.get(n.info.parent ?? '')?.info.parent === undefined)
+		.flatMap(n => {
+			const range = SourceRange.fromNode(n);
+			const cell = range === undefined ? -1 : facts.findIndex(f => range[0] >= f.cell.from && range[0] <= f.cell.to);
+			return range === undefined || cell < 0 ? [] : [{ cell, unit: { from: range[0], to: range[2], file: facts[cell].cell.file } satisfies NotebookCell }];
+		})
+		.sort((a, b) => a.unit.from - b.unit.from);
+	const units = await analyzeNotebook(analyzer, statements.map(s => s.unit));
+	const inDocument = statements.map((_, i) => i);
+	for(const [s, { cell }] of statements.entries()) {
+		/* the statement runs just above the first statement of the cell `before` (or at the end), the rest as they are */
+		for(const before of [...facts.keys(), undefined]) {
+			const at = before === undefined ? statements.length : statements.findIndex(t => t.cell === before);
+			const order = [...inDocument.slice(0, at).filter(i => i !== s), s, ...inDocument.slice(at).filter(i => i !== s)];
+			if(before !== cell && before !== cell + 1 && runs(units, order)) {
+				return { cell, from: statements[s].unit.from, to: statements[s].unit.to, before };
+			}
+		}
+	}
+	return undefined;
+}
+
+/** The lines of `rows` that `next` changes, as one replacement of the lines `from` to `to` by `text`. */
+function changeOf(rows: readonly string[], next: readonly string[]): { readonly from: number, readonly to: number, readonly text: string } {
+	let head = 0;
+	while(head < rows.length && head < next.length && rows[head] === next[head]) {
+		head++;
+	}
+	let tail = 0;
+	while(tail < rows.length - head && tail < next.length - head && rows[rows.length - 1 - tail] === next[next.length - 1 - tail]) {
+		tail++;
+	}
+	return { from: head + 1, to: rows.length - tail, text: next.slice(head, next.length - tail).join('\n') };
+}
+
+/**
+ * The text change that carries out `split` on the notebook `rows`: the statement leaves its cell and becomes a cell of its own,
+ * fenced as its cell is (without the label and options of that cell). `undefined` for cells without fences or markers.
+ */
+export function applySplit(rows: readonly string[], facts: readonly CellFacts[], split: CellSplit): { readonly from: number, readonly to: number, readonly text: string } | undefined {
+	const cell = facts[split.cell].cell;
+	if(cell.head === undefined) {
+		return undefined;
+	}
+	const fence = [rows[cell.head - 1].replace(/\{\s*r\b[^}]*\}/, '{r}'), ...rows.slice(split.from - 1, split.to), ...cell.tail === undefined ? [] : [rows[cell.tail - 1]]];
+	const target = split.before === undefined ? undefined : facts[split.before].cell;
+	const at = target === undefined ? rows.length : (target.head ?? target.from) - 1;
+	/* the new cell first, as it comes before or after the lines it leaves, then the statement out of its cell */
+	const next = [...rows.slice(0, at), ...fence, '', ...rows.slice(at)];
+	const shift = at < split.from ? fence.length + 1 : 0;
+	next.splice(split.from - 1 + shift, split.to - split.from + 1);
+	return changeOf(rows, next);
+}

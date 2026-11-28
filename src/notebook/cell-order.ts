@@ -17,7 +17,7 @@ import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RFunctionCall, EmptyArgument  } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RIfThenElse } from '../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
-import { SourceRange } from '../util/range';
+import { type Line, SourceRange } from '../util/range';
 import { uniqueArray } from '../util/collections/arrays';
 import { baseRExportOwner } from '../util/r-base-packages';
 import { datasetShape } from '../util/r-datasets';
@@ -35,10 +35,10 @@ import { executeDependenciesQuery } from '../queries/catalog/dependencies-query/
 
 /** A code cell of a notebook as the lines of its code, `head` and `tail` being the lines of its fences or marker if it has them. */
 export interface NotebookCell {
-	readonly from:    number
-	readonly to:      number
-	readonly head?:   number
-	readonly tail?:   number
+	readonly from:    Line
+	readonly to:      Line
+	readonly head?:   Line
+	readonly tail?:   Line
 	/** the file the lines are in, any file of the analysis if omitted */
 	readonly file?:   string
 	/** what runs the cell, a session if omitted */
@@ -754,8 +754,8 @@ export function firstWorkingOrder(facts: readonly CellFacts[], tries = 256): Cel
 
 /** How to move the cells of a notebook so that it runs top to bottom: the lines `from` to `to` become `text`. */
 export interface Reordering {
-	readonly from:  number
-	readonly to:    number
+	readonly from:  Line
+	readonly to:    Line
 	readonly text:  string
 	/** the order the cells run in afterwards, top to bottom */
 	readonly order: readonly CellIndex[]
@@ -780,13 +780,13 @@ export function reorderCells(rows: readonly string[], facts: readonly CellFacts[
 	if(rows.length < blocks[blocks.length - 1].to) {
 		return undefined;
 	}
-	const blockOf = (line: number) => blocks.findIndex(b => line >= b.from && line <= b.to);
+	const blockOf = (line: Line) => blocks.findIndex(b => line >= b.from && line <= b.to);
 	for(const order of workingOrders(facts).take(tries).filter(o => o.length === facts.length)) {
 		const wanted = order.flatMap(i => movable.includes(i) ? [movable.indexOf(i)] : []);
 		/* lays the blocks out in the wanted order, the lines between them staying, and keeps where each cell lands */
 		const out: string[] = [];
 		const landed = new Map<CellIndex, number>();
-		const place = (from: number, to: number, keep: (line: number) => boolean) => {
+		const place = (from: Line, to: Line, keep: (line: Line) => boolean) => {
 			facts.forEach((f, i) => keep(f.cell.from) && f.cell.from >= from && f.cell.from <= to ? landed.set(i, out.length + f.cell.from - from) : undefined);
 			out.push(...rows.slice(from - 1, to));
 		};
@@ -798,7 +798,7 @@ export function reorderCells(rows: readonly string[], facts: readonly CellFacts[
 				}
 			}
 			/* the blank lines that part a moved text from the cell before it are not needed in the first place */
-			let from = blocks[w].from;
+			let from: Line = blocks[w].from;
 			while(k === 0 && withText && from < blocks[w].to && rows[from - 1].trim() === '') {
 				from++;
 			}

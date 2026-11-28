@@ -1,0 +1,37 @@
+import { assert, describe, test } from 'vitest';
+import { withTreeSitter } from '../_helper/shell';
+import { analyze } from '../_helper/analyzer';
+import { FlowrInlineTextFile } from '../../../src/project/context/flowr-file';
+import { applySplit, splitForCycle } from '../../../src/notebook/cell-split';
+import { analyzeNotebook, checkOrder } from '../../../src/notebook/cell-order';
+
+const rmd = (cells: readonly string[]) => cells.map(c => `\`\`\`{r}\n${c}\n\`\`\`\n`).join('\n');
+
+describe('Breaking a cycle of cells', withTreeSitter(parser => {
+	async function split(cells: readonly string[]) {
+		return splitForCycle(await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', rmd(cells))] }));
+	}
+	test('cells that need each other get one statement moved between them', async() => {
+		/* cell 1 reads what cell 2 binds, cell 2 what cell 1 binds: moving `x <- 0` above cell 2 breaks the cycle */
+		const found = await split(['means <- tapply(petal, species, mean)\nx <- 0', 'petal <- iris$Petal.Length\nspecies <- iris$Species\nx <- x + 1']);
+		assert.isDefined(found);
+		assert.strictEqual(found?.cell, 0);
+	});
+	test('the split as text runs top to bottom', async() => {
+		const doc = rmd(['means <- tapply(petal, species, mean)\nx <- 0', 'petal <- iris$Petal.Length\nspecies <- iris$Species\nx <- x + 1']);
+		const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', doc)] });
+		const found = await splitForCycle(analyzer);
+		const rows = doc.split('\n');
+		const change = found === undefined ? undefined : applySplit(rows, await analyzeNotebook(analyzer), found);
+		assert.isDefined(change);
+		const after = [...rows.slice(0, (change?.from ?? 1) - 1), ...change?.text.split('\n') ?? [], ...rows.slice(change?.to ?? 0)].join('\n');
+		/* every line stays, and the notebook now runs top to bottom */
+		const lines = (t: string) => t.split('\n').filter(l => l.trim() !== '' && !l.startsWith('```')).sort();
+		assert.deepStrictEqual(lines(after), lines(doc));
+		const facts = await analyzeNotebook(await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', after)] }));
+		assert.isTrue(checkOrder(facts, facts.map((_, i) => i)).every(f => f.missing.every(m => m.soft)), after);
+	});
+	test('a notebook some order runs needs no split', async() => {
+		assert.isUndefined(await split(['print(y)', 'y <- 1']));
+	});
+}));

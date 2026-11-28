@@ -52,6 +52,13 @@ describe('playground', { concurrent: false }, () => {
 					disconnect() { /* empty */ }
 				} });
 				window.Element.prototype.scrollIntoView = () => undefined;
+				/* jsdom has no modal dialogs */
+				window.HTMLDialogElement.prototype.showModal = function(this: HTMLDialogElement) {
+					this.open = true;
+				};
+				window.HTMLDialogElement.prototype.close = function(this: HTMLDialogElement) {
+					this.open = false;
+				};
 				window.Range.prototype.getClientRects = () => ({ length: 0, item: () => null, [Symbol.iterator]: [][Symbol.iterator] });
 				window.Range.prototype.getBoundingClientRect = () => window.document.body.getBoundingClientRect();
 				/* what a click asks of the page beyond it is answered, and so is every question it asks before going on */
@@ -165,18 +172,21 @@ describe('playground', { concurrent: false }, () => {
 		expect(page.errors).toEqual([]);
 	}, 5 * 60 * 1000);
 
-	test('reordering offers to move the text along only where an order runs with it', async() => {
-		const reorders = async(code: string) => {
+	test('reordering asks whether the text moves along only where both ways run', async() => {
+		const reorder = async(code: string) => {
 			const page = await open({ name: 'nb.Rmd', code });
 			await page.until(() => expect(page.document.querySelector('#nbstatus .nbchip')?.textContent).toBe('cells in the wrong order'));
-			const shown = [...page.document.querySelectorAll<HTMLElement>('#nbstatus .nbact')].map(b => b.textContent).filter(t => t?.startsWith('Reorder'));
+			[...page.document.querySelectorAll<HTMLElement>('#nbstatus .nbact')].find(b => b.textContent === 'Reorder the cells')?.click();
+			const result = { asked: page.document.querySelector<HTMLDialogElement>('#reorder')?.open === true, code: page.code() };
 			page.close();
 			expect(page.errors).toEqual([]);
-			return shown;
+			return result;
 		};
-		/* the inline code in the text reads x, so moving the text along with the cell below it fails */
-		expect(await reorders('```{r}\ny <- x + 1\n```\n\nText with `r x` inline.\n\n```{r}\nx <- 1\n```')).toEqual(['Reorder the cells']);
-		expect(await reorders('```{r}\ny <- x + 1\n```\n\nAbout x.\n\n```{r}\nx <- 1\n```')).toEqual(['Reorder the cells', 'Reorder with their text']);
+		/* the inline code in the text reads x, so moving the text along with the cell below it fails, and only the cells move */
+		const inline = await reorder('```{r}\ny <- x + 1\n```\n\nText with `r x` inline.\n\n```{r}\nx <- 1\n```');
+		expect(inline.asked).toBe(false);
+		expect(inline.code).toMatch(/x <- 1[\s\S]*y <- x \+ 1/);
+		expect((await reorder('```{r}\ny <- x + 1\n```\n\nAbout x.\n\n```{r}\nx <- 1\n```')).asked).toBe(true);
 	}, 5 * 60 * 1000);
 
 	test('graphs that cannot load mermaid say so in their card', async() => {

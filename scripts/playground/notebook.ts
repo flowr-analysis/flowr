@@ -8,7 +8,7 @@ import { yaml } from '@codemirror/legacy-modes/mode/yaml';
 import { stex } from '@codemirror/legacy-modes/mode/stex';
 import type { INotebookContent } from '@jupyterlab/nbformat';
 import { cellOptionLines, globalChunkOptions, isExecutableCell, parseRMarkdownFile, RTagRegex } from '../../src/project/plugins/file-plugins/files/flowr-rmarkdown-file';
-import { button, counted, el, withIcon, wrap } from '../page-lib/dom';
+import { button, counted, el, showDialog, withIcon, wrap } from '../page-lib/dom';
 import { codeOfInput, isRSession, parseRSession, PromptWidth } from './r-session';
 import { jupyterRecordedRuns } from '../../src/project/plugins/file-plugins/files/flowr-jupyter-file';
 import { parseSweave } from '../../src/project/plugins/file-plugins/files/flowr-sweave-file';
@@ -370,6 +370,32 @@ const draggedMark = StateField.define<DecorationSet>({
 const lineRange = (from: number, to: number) => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i);
 /** how many code lines the small copy of a dragged cell shows */
 const GhostLines = 4;
+/**
+ * Reorders the cells so that the notebook runs top to bottom. The text between cells may belong to the cell below it,
+ * so where moving it along gives another order, a dialog asks which of the two to take.
+ */
+function reorderDialog(view: EditorView, facts: readonly CellFacts[], stuck: HTMLElement): void {
+	const rows = view.state.doc.toString().split('\n');
+	const [alone, withText] = [false, true].map(text => reorderCells(rows, facts, text));
+	stuck.textContent = 'no order of the cells runs top to bottom as the text stands';
+	stuck.hidden = alone !== undefined || withText !== undefined;
+	if(alone === undefined || withText === undefined || alone.text === withText.text) {
+		const change = alone ?? withText;
+		if(change !== undefined) {
+			replaceLines(view, change, 'input.reorder');
+		}
+		return;
+	}
+	const take = (change: typeof alone) => () => {
+		dialog.close();
+		replaceLines(view, change, 'input.reorder');
+	};
+	const dialog = showDialog('reorder', el('h3', undefined, 'Reorder the cells'),
+		el('p', undefined, 'The text above a cell often describes it. Should it move along with its cell?'),
+		wrap('div', 'reorder-ways',
+			button('nbact', 'Only the cells', 'move the cells, the text stays where it is (ctrl+z takes it back)', take(alone)),
+			button('nbact', 'Cells with their text', 'move each cell together with the text above it (ctrl+z takes it back)', take(withText))));
+}
 /** the small copy of a cell that follows the pointer while it is dragged: its title and first lines */
 function cellGhost(state: EditorState, cell: Cell, cells: readonly Cell[]): HTMLElement {
 	const first = cell.from + (cell.options ?? 0);
@@ -1345,17 +1371,7 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 		if(order === undefined) {
 			acts.append(topToBottom);
 		} else {
-			/* the text between cells may belong to the cell below it, so both ways are offered when they differ */
-			const rows = view.state.doc.toString().split('\n');
-			const [alone, withText] = [false, true].map(text => reorderCells(rows, cellFacts, text));
-			if(alone !== undefined) {
-				acts.append(button('nbact', 'Reorder the cells', 'move only the cells so that the notebook runs top to bottom, the text stays where it is (ctrl+z takes it back)', () => replaceLines(view, alone, 'input.reorder')));
-			}
-			if(withText !== undefined && withText.text !== alone?.text) {
-				acts.append(button('nbact', 'Reorder with their text', 'move each cell together with the text above it, so that the notebook runs top to bottom (ctrl+z takes it back)', () => replaceLines(view, withText, 'input.reorder')));
-			}
-			stuck.textContent = 'no order of the cells runs top to bottom as the text stands';
-			stuck.hidden = alone !== undefined || withText !== undefined;
+			acts.append(button('nbact', 'Reorder the cells', 'move the cells so that the notebook runs top to bottom (ctrl+z takes it back)', () => reorderDialog(view, cellFacts, stuck)));
 			acts.append(button('nbact', 'Run in working order', `run every cell in a fresh session as ${order.join(', ')}`, () => {
 				const working = workingOrder();
 				const all = cells();

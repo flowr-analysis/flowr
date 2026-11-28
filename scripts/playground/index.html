@@ -641,12 +641,15 @@ iframe.sigdb { display: block; width: 100%; height: 100%; border: 0; background:
 :is(#panel, #slicewide) :is(.ways, .sadopt, .swiden, .fix, .suggest) { box-sizing: border-box; height: 1.5rem; }
 :is(#panel, #slicewide) :is(.sadopt, .fix, .suggest) { display: inline-flex; align-items: center; gap: .25em; padding-block: 0; }
 :is(#panel, #slicewide) .slines.rebuilt .scode { margin: 0; padding: 0 .8rem; white-space: pre; font: inherit; }
-#slicewide {
+#slicewide, #reorder {
 	width: min(72rem, 92vw); max-height: 90vh; padding: 1rem 1.2rem 1.2rem; border: 1px solid var(--border); border-radius: .7rem;
 	background: var(--bg); color: var(--fg); box-shadow: 0 20px 60px rgb(0 0 0 / .4);
 }
-#slicewide::backdrop { background: rgb(0 0 0 / .45); backdrop-filter: blur(2px); }
-#slicewide h3 { margin: 0 0 .7rem; font-size: .78rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+#slicewide::backdrop, #reorder::backdrop { background: rgb(0 0 0 / .45); backdrop-filter: blur(2px); }
+#slicewide h3, #reorder h3 { margin: 0 0 .7rem; font-size: .78rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+#reorder { width: min(28rem, 92vw); }
+#reorder p { margin: 0 0 .8rem; }
+.reorder-ways { display: flex; gap: .5rem; justify-content: flex-end; flex-wrap: wrap; }
 #slicewide .slines { font-size: .95rem; max-height: calc(90vh - 7rem); }
 #slicewide .slines .sline { grid-template-columns: 4rem 1fr; }
 /* a switch rather than a checkbox: dimming is a mode the editor is in, not an item to tick off */

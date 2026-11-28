@@ -296,6 +296,16 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 	test('cells that bind a name anew before they read it are no hazard', async() => {
 		assert.deepStrictEqual(orderHazards(await factsOf(parser, ['x <- 1; print(x)', 'x <- 2; print(x)'])), []);
 	});
+	/* checked against R: each rerun lowers the digits once more, and adds to b */
+	test('a call setting an option reads it in its arguments first', async() => {
+		const facts = await scriptFacts(parser, ['options(digits = getOption("digits") - 1)', 'options(digits = 5)']);
+		assert.deepStrictEqual(orderHazards(facts).map(h => `${h.kind} ${h.cell} ${h.need.name} ${h.providers.join(',')}`), [`${HazardKind.Accumulates} 0 option:digits 1`]);
+	});
+	test('a function reads the global it binds before the binding', async() => {
+		const facts = await scriptFacts(parser, ['g_b <- function() b <<- b + 1', 'g_b()', 'b <- 4']);
+		assert.deepStrictEqual(facts[1].needs.map(n => `${n.name} ${n.providers.join(',')}`), ['g_b 0', 'b 2']);
+		assert.deepStrictEqual(orderHazards(facts).map(h => `${h.kind} ${h.cell} ${h.need.name}`), [`${HazardKind.Accumulates} 1 b`]);
+	});
 	/* checked against R: a rerun of `d[1] <- d[1] + 1` changes d, one of `b[1] <- 5` does not */
 	test('a partial definition building on the old value accumulates and provides', async() => {
 		const facts = await scriptFacts(parser, ['d <- c(1, 2); b <- 1', 'd[1] <- d[1] + 1', 'b[1] <- 5', 'print(d)']);

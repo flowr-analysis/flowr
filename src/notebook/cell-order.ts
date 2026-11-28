@@ -640,7 +640,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		for(const use of raw[i].reads.filter((u, at, all) => all.findIndex(o => same(o, u) && o.kind === u.kind) === at && (u.kind !== SymbolKind.Any || !all.some(o => same(o, u) && o.kind !== SymbolKind.Any)))) {
 			const symbol = { resource: use.resource, name: use.name, kind: use.kind };
 			/* a cell that sets the state it reads (draws on the plot it opens) or binds what a function it calls reads before the call needs no other cell for it */
-			const setBefore = (use.resource !== CellResource.Variable || use.deferred) && raw[i].effects.some(e => 'binds' in e.effect && binds(e.effect.binds, symbol) && before(e.at, use.id) < 0
+			/* a call that sets state reads its arguments first (`options(digits = getOption("digits") - 1)`) */
+			const setBefore = (use.resource !== CellResource.Variable || use.deferred) && raw[i].effects.some(e => 'binds' in e.effect && binds(e.effect.binds, symbol) && (use.deferred ? before(e.at, use.id) < 0 : endsBefore(e.at, use.id))
 				/* what a function binds as it runs (`y <<- y + 1`) does not count for what it reads before */
 				&& (use.resource !== CellResource.Variable || cellOf(e.at) === i))
 				|| raw[i].effects.some(e => bindsAnyOf(e.effect, symbol) && endsBefore(e.at, use.id));
@@ -821,7 +822,7 @@ function openReadsOfCalled(call: NodeId, graph: DataflowGraph, scoped: ReadonlyS
 			for(const id of fn.subflow.graph) {
 				const vertex = graph.getVertex(id);
 				const resolved = definedBy(graph, id);
-				if(!defaulted(id) && (DfgVertex.isUse(vertex) && !removesNamed(graph, id) || DfgVertex.isFunctionCall(vertex) && Identifier.getNamespace(vertex.name) === undefined) && (resolved.length === 0 || resolved.some(o => !inside(o.id) && !scoped.has(o.id)))) {
+				if(!defaulted(id) && (DfgVertex.isUse(vertex) && !removesNamed(graph, id) || DfgVertex.isFunctionCall(vertex) && Identifier.getNamespace(vertex.name) === undefined) && (resolved.length === 0 || resolved.some(o => (!inside(o.id) || !boundBefore(graph, o.id, id)) && !scoped.has(o.id)))) {
 					found.push(id);
 				}
 			}
@@ -829,6 +830,14 @@ function openReadsOfCalled(call: NodeId, graph: DataflowGraph, scoped: ReadonlyS
 		}
 	}
 	return found;
+}
+
+/** Whether the body binds what it reads before the read: a global it binds (`b <<- b + 1`) only once the assignment is done. */
+function boundBefore(graph: DataflowGraph, def: NodeId, read: NodeId): boolean {
+	const node = graph.idMap?.get(def);
+	const assignment = SourceRange.fromNode(node === undefined || graph.idMap === undefined ? undefined : RNode.directParent(node, graph.idMap));
+	const at = SourceRange.fromNode(graph.idMap?.get(read));
+	return !Dataflow.definedBySuperAssignment(graph, def) || assignment !== undefined && at !== undefined && (assignment[2] < at[0] || assignment[2] === at[0] && assignment[3] < at[1]);
 }
 
 /** The key of what the session binds that satisfies `need`, if it binds any: the name itself, or for a variable whatever binds any name (`load`). */

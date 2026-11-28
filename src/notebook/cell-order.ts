@@ -577,7 +577,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		}
 		for(const [state, ids] of ambient[AmbientAccessKind.Read]) {
 			const name = trackedState(String(state));
-			ids.forEach(id => name === undefined ? undefined : raw[c].reads.push({ ...stateOf(name), id, call: false, soft: fileReads.get(id) === true ? undefined : true }));
+			/* asking for a file (`file.exists`) changes only what the cell does, unless the cell stops without it */
+			ids.forEach(id => name === undefined ? undefined : raw[c].reads.push({ ...stateOf(name), id, call: false, soft: fileReads.get(id) === true || stateOf(name).resource === CellResource.File && stopsOn(id) ? undefined : true }));
 		}
 		for(const [state, ids] of ambient[AmbientAccessKind.Kill]) {
 			const name = trackedState(String(state));

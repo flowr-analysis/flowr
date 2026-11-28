@@ -34,6 +34,14 @@ export function wrap<K extends keyof HTMLElementTagNameMap>(tag: K, className: s
 	return node;
 }
 
+/** `node` showing the icon `svg`, with the text it stands for as its title */
+export function withIcon<T extends HTMLElement>(node: T, svg: string, title: string): T {
+	node.innerHTML = svg;
+	node.title = title;
+	node.setAttribute('aria-label', title);
+	return node;
+}
+
 /** the dialog `id`, made on first use, showing `content` over the page; a click beside it closes it */
 export function showDialog(id: string, ...content: readonly (Node | string)[]): HTMLDialogElement {
 	let dialog = document.getElementById(id) as HTMLDialogElement | null;

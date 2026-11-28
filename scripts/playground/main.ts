@@ -49,7 +49,7 @@ import { cfgToMermaid } from '../../src/util/mermaid/cfg';
 import { normalizedAstToMermaid } from '../../src/util/mermaid/ast';
 import treeSitterWasm from '../../node_modules/web-tree-sitter/tree-sitter.wasm';
 import rWasm from '../../node_modules/@davisvaughan/tree-sitter-r/tree-sitter-r.wasm';
-import { blank, button, checkbox, counted, el, showDialog, wrap } from '../page-lib/dom';
+import { blank, button, checkbox, counted, el, showDialog, withIcon, wrap } from '../page-lib/dom';
 import { explain } from '../page-lib/lint-text';
 import { evalInR, type RunInput, setupRunR } from './run-r';
 import { FileRole, FlowrInlineTextFile } from '../../src/project/context/flowr-file';
@@ -1657,6 +1657,13 @@ const treeToggle = document.getElementById('treetoggle') as HTMLElement;
 treeToggle.addEventListener('click', () => (treeToggle.setAttribute('aria-expanded', String(tree.toggleAttribute('hidden') === false)), showFiles()));
 /** the files open as tabs, which the tree opens and a tab's x closes again, without removing the file */
 let openTabs: string[] = [];
+/** a part of a tab with a click of its own, which the tab does not get */
+function tabAction(cls: string, text: string, title: string, act: () => void): HTMLElement {
+	const part = el('span', cls, text);
+	part.title = title;
+	part.addEventListener('click', event => (event.stopPropagation(), act()));
+	return part;
+}
 function showFiles(): void {
 	openTabs = uniqueArray([...openTabs.filter(name => files.some(f => f.name === name)), files[active].name]);
 	fileBar.replaceChildren(...openTabs.map(name => {
@@ -1667,15 +1674,9 @@ function showFiles(): void {
 		tab.setAttribute('aria-selected', String(open));
 		tab.addEventListener('contextmenu', event => (event.preventDefault(), openMenu(tab, fileMenu(at))));
 		/* renaming is what one does to an open file, so it waits on the tab under the pointer */
-		const pen = el('span', 'pen', '\u270E');
-		pen.title = `rename ${name}`;
-		pen.addEventListener('click', event => (event.stopPropagation(), renameFile(at)));
-		tab.append(pen);
+		tab.append(tabAction('pen', '\u270E', `rename ${name}`, () => renameFile(at)));
 		if(openTabs.length > 1) {
-			const x = el('span', 'x', 'x');
-			x.title = `close ${name}, the file stays in the project`;
-			x.addEventListener('click', event => {
-				event.stopPropagation();
+			tab.append(tabAction('x', 'x', `close ${name}, the file stays in the project`, () => {
 				const was = openTabs.indexOf(name);
 				openTabs = openTabs.filter(n => n !== name);
 				if(at === active) {
@@ -1683,8 +1684,7 @@ function showFiles(): void {
 				} else {
 					showFiles();
 				}
-			});
-			tab.append(x);
+			}));
 		}
 		return tab;
 	}));
@@ -3209,12 +3209,8 @@ function sliceTitle(asked: string | undefined): string {
 	return `${direction === 'removal' ? 'Removal slice' : 'Program slice'}${pinned > 0 ? ` · ${pinned} pinned` : asked === undefined ? '' : ` · ${asked}`}`;
 }
 
-function iconButton(cls: string, title: string, path: string, onClick: () => void): HTMLButtonElement {
-	const icon = button(cls, '', title, onClick);
-	icon.setAttribute('aria-label', title);
-	icon.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${path}"/></svg>`;
-	return icon;
-}
+const iconButton = (cls: string, title: string, path: string, onClick: () => void) =>
+	withIcon(button(cls, '', title, onClick), `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${path}"/></svg>`, title);
 
 /** a row of buttons of which the pressed one is the current choice */
 function ways(label: string, options: readonly (readonly [string, string, () => void, boolean])[]): HTMLElement {

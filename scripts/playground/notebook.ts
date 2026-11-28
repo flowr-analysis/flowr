@@ -9,7 +9,7 @@ import { yaml } from '@codemirror/legacy-modes/mode/yaml';
 import { stex } from '@codemirror/legacy-modes/mode/stex';
 import type { INotebookContent } from '@jupyterlab/nbformat';
 import { cellOptionLines, globalChunkOptions, isExecutableCell, parseRMarkdownFile, RTagRegex } from '../../src/project/plugins/file-plugins/files/flowr-rmarkdown-file';
-import { button, checkbox, counted, el, wrap } from '../page-lib/dom';
+import { button, checkbox, counted, el, withIcon, wrap } from '../page-lib/dom';
 import { codeOfInput, isRSession, parseRSession, PromptWidth } from './r-session';
 import { jupyterRecordedRuns } from '../../src/project/plugins/file-plugins/files/flowr-jupyter-file';
 import { parseSweave } from '../../src/project/plugins/file-plugins/files/flowr-sweave-file';
@@ -433,7 +433,7 @@ function keepFocus<T extends HTMLElement>(node: T): T {
 
 /** a button of the tools a cell shows under the pointer */
 function cellTool(svg: string, title: string, act: () => void): HTMLElement {
-	return keepFocus(iconIn(button('cm-cell-remove', '', title, act), svg, title));
+	return keepFocus(withIcon(button('cm-cell-remove', '', title, act), svg, title));
 }
 
 /** the grip a cell is dragged by to another place in the file */
@@ -719,14 +719,7 @@ const CheckIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 11.
 const RerunIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a5.5 5.5 0 1 0 5.4 6.5h-1.6A4 4 0 1 1 8 4c1.1 0 2.1.5 2.8 1.2L9 7h4.5V2.5l-1.6 1.6A5.5 5.5 0 0 0 8 2.5z"/></svg>';
 const WarnIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 15 14H1zM7.3 6v4h1.4V6zm0 5v1.5h1.4V11z"/></svg>';
 
-/** `node` showing the icon `svg`, with the text it stands for as its title */
-function iconIn<T extends HTMLElement>(node: T, svg: string, title: string): T {
-	node.innerHTML = svg;
-	node.title = title;
-	node.setAttribute('aria-label', title);
-	return node;
-}
-const iconOf = (cls: string, svg: string, title: string) => iconIn(el('span', cls), svg, title);
+const iconOf = (cls: string, svg: string, title: string) => withIcon(el('span', cls), svg, title);
 /** a check for what runs, else a warning */
 const okIcon = (ok: boolean, title = '') => ok ? iconOf('cm-cell-ok', CheckIcon, title) : iconOf('cm-cell-warn', WarnIcon, title);
 
@@ -1488,7 +1481,6 @@ const cellLook = EditorView.theme({
 	'.cm-cell-tail':                                                 { fontSize: '.85em' },
 	'.cm-cell-end':                                                  { borderBottom: '1px solid var(--border)' },
 	'.cm-cell-tools':                                                { float: 'right', display: 'inline-flex', alignItems: 'center', gap: '.5rem', margin: '0 .5rem 0 .75rem', position: 'relative', top: '.1rem' },
-	/* the edit tools only show under the pointer, or while one of them has the focus */
 	/* the fold arrows: a small chevron, shown under the pointer, and always on a folded cell */
 	'.cm-foldGutter .cm-gutterElement':                              { display: 'flex', alignItems: 'center', justifyContent: 'center' },
 	'.cm-foldGutter .cm-gutterElement span':                         { fontSize: 0, display: 'inline-block', width: '.38rem', height: '.38rem', borderRight: '1.5px solid var(--muted)', borderBottom: '1.5px solid var(--muted)', transform: 'translateY(-2px) rotate(45deg)', opacity: 0, transition: 'opacity .12s', cursor: 'pointer' },
@@ -1498,6 +1490,7 @@ const cellLook = EditorView.theme({
 	'.cm-cell-grip':                                                 { cursor: 'grab' },
 	'.cm-cell-drop-above':                                           { boxShadow: 'inset 0 3px 0 #0072b2' },
 	'.cm-cell-drop-below':                                           { boxShadow: 'inset 0 -3px 0 #0072b2' },
+	/* the edit tools only show under the pointer, or while one of them has the focus */
 	'.cm-cell-edit':                                                 { display: 'inline-flex', gap: '.25rem', visibility: 'hidden', padding: '0 .3rem', borderRadius: '4px', backgroundColor: 'color-mix(in srgb, var(--panel) 80%, transparent)', backdropFilter: 'blur(6px)' },
 	'.cm-cell-head:hover .cm-cell-edit, .cm-cell-edit:focus-within': { visibility: 'visible' },
 	/* the row takes no room, so the text never moves: a thin band across the boundary offers to add a cell, fading in as in VS Code */

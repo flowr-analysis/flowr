@@ -676,6 +676,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		}
 	}
 	const facts: CellFacts[] = cells.map((cell, i) => ({ cell, effects: raw[i].effects.sort((a, b) => before(a.at, b.at)).map(e => e.effect), needs: [], lacks: [] }));
+	const inFormula = (id: NodeId) => RNode.findEnclosing(id, ast.idMap, n => RBinaryOp.is(n) && n.operator === '~') !== undefined;
 	const packageOf = (name: string, pkg?: string) => ctx.functionInfo(pkg === undefined ? name : Identifier.from([name, pkg]))?.package;
 	for(const [i, f] of facts.entries()) {
 		const needs = f.needs as CellNeed[];
@@ -731,6 +732,12 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			}
 			if(use.soft !== true && raw[i].effects.some(e => 'binds' in e.effect && binds(e.effect.binds, symbol) && graph.getVertex(e.at)?.cds === undefined)) {
 				lacks.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [symbol], providers: [] });
+				continue;
+			}
+			/* a value no cell binds fails to read, unless a cell before keeps knitr from running the cell at all, but a function body or a formula (`lm(y ~ x, data = d)`) may read it from elsewhere */
+			const skippers = use.call || use.soft === true || use.deferred === true || base !== undefined || baseRExportOwner(use.name) !== undefined || inFormula(use.id) ? [] : facts.flatMap((o, j) => j !== i && provides(o, ChunkOptions.eval[0]) ? [j] : []);
+			if(skippers.length > 0) {
+				needs.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [ChunkOptions.eval[0]], providers: skippers });
 				continue;
 			}
 			const libs = !use.call || base !== undefined && !attachedAnywhere.has(String(base)) ? [] : [...attachedAnywhere].filter(l => packageOf(use.name, l) !== undefined).map(l => resource(CellResource.Package, l));

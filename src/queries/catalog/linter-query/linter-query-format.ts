@@ -4,7 +4,7 @@ import { missingRootsWithoutRequests, queryHeader } from '../../query-print';
 import Joi from 'joi';
 import { LintingRuleTag } from '../../../linter/linter-tags';
 import { type LintingRuleNames, type LintingRuleResult, LintingRules, getLintingRule } from '../../../linter/linter-rules';
-import { type LintingResultsError, type ConfiguredLintingRule, LintingPrettyPrintContext, LintingResultCertainty, LintingResults } from '../../../linter/linter-format';
+import { type LintingResultsError, type ConfiguredLintingRule, LintingPrettyPrintContext, LintingResultCertainty, LintingResults, LintQuickFix } from '../../../linter/linter-format';
 import { bold, italic, ColorEffect, Colors, FontStyles, type OutputFormatter } from '../../../util/text/ansi';
 import type { FlowrConfig } from '../../../config';
 import type { ReplOutput } from '../../../cli/repl/commands/repl-main';
@@ -273,7 +273,8 @@ function addLintingRuleResult<Name extends LintingRuleNames>(ruleName: Name, res
 			result.push(`       ╰ ${certainty}:`);
 			for(const res of certaintyResults.slice(0, MaxFindingsShown)) {
 				const pretty = rule.prettyPrint[LintingPrettyPrintContext.Query](res, results['.meta']);
-				result.push(`           ╰ ${hyperlinkLocations(pretty, formatter)}${res.quickFix ? ` (${res.quickFix.length} quick fix(es) available)` : ''}`);
+				const fixes = LintQuickFix.choices(res).length;
+				result.push(`           ╰ ${hyperlinkLocations(pretty, formatter)}${fixes > 0 ? ` (${fixes} quick fix(es) available)` : ''}`);
 			}
 			if(certaintyResults.length > MaxFindingsShown) {
 				result.push(`           ╰ ${italic(`… +${certaintyResults.length - MaxFindingsShown} more (:query* for the full JSON)`, formatter)}`);

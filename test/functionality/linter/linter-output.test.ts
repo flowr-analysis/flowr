@@ -228,6 +228,11 @@ describe('Linter output', () => {
 			assert.strictEqual(lines.at(-1), '   ╰ +4 rules with no findings (:query* to see all)');
 			assert.isFalse(lines.some(l => l.includes('dead-code')));
 		});
+		test('a finding counts the fixes to choose from, not their edits', () => {
+			const edit = { type: 'remove', loc: [3, 7, 3, 9], description: 'x' };
+			const withFixes = { 'undefined-symbol': { results: [{ certainty: LintingResultCertainty.Certain, involvedId: 0, loc: [3, 7, 3, 9], name: 'zzz', quickFix: [edit, edit, edit], alternatives: [[edit]] }], '.meta': { searchTimeMs: 0, processTimeMs: 0, totalRelevant: 1 } } };
+			assert.isTrue(summary(withFixes as never).some(l => l.endsWith('(2 quick fix(es) available)')));
+		});
 		test('all rules without findings', () => {
 			const lines = summary({ 'dead-code': empty, 'absolute-file-paths': empty, 'network-functions': empty, 'seeded-randomness': empty } as never);
 			assert.deepStrictEqual(lines, ['   ╰ all 4 rules with no findings (:query* to see all)']);

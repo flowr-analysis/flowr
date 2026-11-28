@@ -1341,9 +1341,18 @@ export function showProjectStatus(host: HTMLElement, facts: readonly CellFacts[]
 	panel.hidden = true;
 	panel.append(el('div', `nbpanel-head${wrong ? ' nbpanel-repro' : ' nbpanel-ok'}`, wrong ? 'No file says in which order the files run' : `${entry} says in which order the files run`));
 	if(wrong && order !== undefined) {
-		const steps = el('div', 'nbpanel-line nbpanel-trace');
-		steps.append(el('span', 'nbpanel-muted', 'works as'), ...order.flatMap((i, at) => [...at === 0 ? [] : [el('span', 'nbpanel-muted', '\u2192')], goTo(chip(i))]));
-		panel.append(steps);
+		/* the first files of the order right away, the rest under a fold */
+		const stepsOf = (shown: readonly number[], first: boolean) => {
+			const steps = el('div', 'nbpanel-line nbpanel-trace');
+			steps.append(...first ? [el('span', 'nbpanel-muted', 'works as')] : [], ...shown.flatMap((i, at) => [...at === 0 && first ? [] : [el('span', 'nbpanel-muted', '\u2192')], goTo(chip(i))]));
+			return steps;
+		};
+		panel.append(stepsOf(order.slice(0, ShownLinks), true));
+		if(order.length > ShownLinks) {
+			const more = el('details', 'nbpanel-more');
+			more.append(el('summary', 'nbpanel-muted', `${order.length - ShownLinks} more`), stepsOf(order.slice(ShownLinks), false));
+			panel.append(more);
+		}
 	}
 	panel.append(...detailRows('File details', links, goTo));
 	if(wrong && order !== undefined) {

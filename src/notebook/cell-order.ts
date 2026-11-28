@@ -7,7 +7,7 @@ import { type DataflowGraphVertexInfo, DfgVertex, VertexType  } from '../dataflo
 import { Dataflow } from '../dataflow/graph/df-helper';
 import { type Origin, OriginType } from '../dataflow/origin/dfg-get-origin';
 import { type BrandedIdentifier, type BrandedNamespace, Identifier } from '../dataflow/environments/identifier';
-import { AmbientAccessKind } from '../dataflow/graph/ambient-access';
+import { AmbientAccess, AmbientAccessKind } from '../dataflow/graph/ambient-access';
 import { type AmbientAccessSummary, AmbientPart, AmbientVerb } from '../dataflow/environments/ambient-effect';
 import { holds } from '../dataflow/internal/process/functions/call/built-in/built-in-ambient-state';
 import { AmbientStateName, KeyedState } from '../dataflow/environments/ambient-state-name';
@@ -27,6 +27,7 @@ import { type Line, SourceRange } from '../util/range';
 import { uniqueArray } from '../util/collections/arrays';
 import { relativeTo } from '../util/files';
 import { Ternary } from '../util/logic';
+import { Monoid } from '../util/monoid';
 import { baseRExportOwner } from '../util/r-base-packages';
 import { datasetShape } from '../util/r-datasets';
 import { ErrorTolerantValues, FlowrRMarkdownFile, globalChunkOptions, isExecutableCell, NonExecutableEvalValues } from '../project/plugins/file-plugins/files/flowr-rmarkdown-file';
@@ -582,9 +583,24 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			}
 		}
 	}
+	/* a call above the definition of its function (`g()` before a cell binds `g <- function() ...`) runs the functions the other cells bind under its name */
+	const definitions = Dataflow.definitionsByName(graph);
+	const byName = new Map<NodeId, NodeId[]>();
+	const targetsOf = (call: NodeId): NodeId[] => {
+		const found = Dataflow.callTargetsOf(call, graph);
+		const vertex = graph.getVertex(call);
+		if(found.length > 0 || !DfgVertex.isFunctionCall(vertex) || Identifier.getNamespace(vertex.name) !== undefined) {
+			return found;
+		}
+		if(!byName.has(call)) {
+			byName.set(call, definitions.get(Identifier.getName(vertex.name)).filter(d => !bodies.has(d) && cellOf(d) !== cellOf(call))
+				.flatMap(d => Dataflow.valueSources(d, graph) ?? []).filter(t => DfgVertex.isFunctionDefinition(graph.getVertex(t))));
+		}
+		return byName.get(call) as NodeId[];
+	};
 	/* calling a function reads what its body leaves open (and that of whatever it calls), wherever the function was defined */
 	for(const id of calls) {
-		for(const open of openReadsOfCalled(id, graph, scoped)) {
+		for(const open of openReadsOfCalled(id, graph, scoped, targetsOf)) {
 			const name = NodeId.recoverName(open, ast.idMap);
 			const call = DfgVertex.isFunctionCall(graph.getVertex(open));
 			if(name !== undefined) {
@@ -598,8 +614,12 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	const entries = new Map<NodeId, string>();
 	const detached = new Map<NodeId, string>();
 	/* what each cell does to the global state, through the functions it calls as well, where flowR knows it */
+	let functions: ReadonlyMap<NodeId, AmbientAccess> | undefined;
 	for(const [c, scope] of scopes.entries()) {
-		const ambient = Dataflow.sideEffects.ambientAccess(df, scope);
+		/* and what the functions it runs only by name access */
+		const named = calls.filter(id => scope.has(id)).flatMap(id => byName.get(id) ?? []);
+		functions ??= named.length === 0 ? undefined : Dataflow.sideEffects.ambientAccessOfFunctions(df);
+		const ambient = Monoid.fold(AmbientAccess.monoid, [Dataflow.sideEffects.ambientAccess(df, scope), ...named.flatMap(fn => functions?.get(fn) ?? [])]);
 		const into = (e: CellEffect, at: NodeId) => raw[c].effects.push({ at, effect: 'binds' in e ? { ...e, range: rangeOf(at), id: at } : e });
 		const stateOf = (name: string) => name.startsWith('file:') ? resource(CellResource.File, name.slice(5)) : resource(CellResource.State, name);
 		for(const [state, ids] of ambient[AmbientAccessKind.Write]) {
@@ -864,7 +884,7 @@ const definedBy = (graph: DataflowGraph, id: NodeId): Origin[] => Dataflow.origi
  * The reads the functions a call runs leave open, through the functions these call in turn: the reads of their bodies
  * that resolve to nothing of the body itself (which is all a parameter or a local is) nor to what `local` defines (in `scoped`) the function is made in.
  */
-function openReadsOfCalled(call: NodeId, graph: DataflowGraph, scoped: ReadonlySet<NodeId>): NodeId[] {
+function openReadsOfCalled(call: NodeId, graph: DataflowGraph, scoped: ReadonlySet<NodeId>, targetsOf: (call: NodeId) => readonly NodeId[]): NodeId[] {
 	const seen = new Set<NodeId>();
 	const found: NodeId[] = [];
 	for(const todo = [call]; todo.length > 0;) {
@@ -875,7 +895,7 @@ function openReadsOfCalled(call: NodeId, graph: DataflowGraph, scoped: ReadonlyS
 		const defaulted = (id: NodeId) => graph.getVertex(id)?.cds?.some(cd => cd.byPromise === true && Dataflow.targetsOf(graph, cd.id, EdgeType.DefinedByOnCall).some(t => given.has(t))) === true;
 		/* the hook a call registers (`on.exit(print(x))`) runs when the function registering it ends, within it */
 		const hooks = DfgVertex.hasOrigin(caller, BuiltInProcName.RegisterHook) ? [...given].filter(a => DfgVertex.isFunctionDefinition(graph.getVertex(a))) : [];
-		for(const target of [...Dataflow.callTargetsOf(at, graph), ...hooks]) {
+		for(const target of [...targetsOf(at), ...hooks]) {
 			const fn = graph.getVertex(target);
 			if(seen.has(target) || !DfgVertex.isFunctionDefinition(fn)) {
 				continue;

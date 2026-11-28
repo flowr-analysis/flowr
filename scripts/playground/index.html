@@ -885,6 +885,10 @@ iframe.sigdb { display: block; width: 100%; height: 100%; border: 0; background:
 	.pane { border-right: 0; border-bottom: 1px solid var(--border); }
 	#editor, #config { min-height: 18rem; }
 }
+/* the small copy of a cell that follows the pointer while it is dragged */
+.cell-ghost { position: fixed; top: -1000px; left: 0; max-width: 22rem; background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-left: 3px solid #0072b2; border-radius: 6px; box-shadow: 0 6px 18px rgb(0 0 0 / .18); font-size: .72rem; overflow: hidden; }
+.cell-ghost-head { padding: .2rem .5rem; background: var(--sunk); color: var(--muted); font-weight: 600; }
+.cell-ghost pre { margin: 0; padding: .3rem .5rem; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 </style>
 </head>
 <body>

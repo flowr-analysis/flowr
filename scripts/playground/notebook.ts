@@ -361,8 +361,28 @@ const dropMark = StateField.define<DecorationSet>({
 		: Decoration.set(Decoration.line({ class: e.value.above ? 'cm-cell-drop-above' : 'cm-cell-drop-below' }).range(tr.state.doc.line(e.value.line).from)), deco.map(tr.changes)),
 	provide: field => EditorView.decorations.from(field)
 });
+const dragged = StateEffect.define<{ readonly from: number, readonly to: number } | null>();
+/** the lines of the cell being dragged, faded until it lands */
+const draggedMark = StateField.define<DecorationSet>({
+	create: () => Decoration.none,
+	update: (deco, tr) => tr.effects.reduce((d, e) => !e.is(dragged) ? d : e.value === null ? Decoration.none
+		: Decoration.set(lineRange(e.value.from, Math.min(e.value.to, tr.state.doc.lines)).map(l => Decoration.line({ class: 'cm-cell-dragged' }).range(tr.state.doc.line(l).from))), deco.map(tr.changes)),
+	provide: field => EditorView.decorations.from(field)
+});
+const lineRange = (from: number, to: number) => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i);
+/** how many code lines the small copy of a dragged cell shows */
+const GhostLines = 4;
+/** the small copy of a cell that follows the pointer while it is dragged: its title and first lines */
+function cellGhost(state: EditorState, cell: Cell, cells: readonly Cell[]): HTMLElement {
+	const first = cell.from + (cell.options ?? 0);
+	const lines = lineRange(first, Math.min(cell.to, first + GhostLines - 1)).map(l => state.doc.line(l).text);
+	const more = cell.to - first + 1 - lines.length;
+	return wrap('div', 'cell-ghost',
+		el('div', 'cell-ghost-head', cell.kind === 'code' ? titleOf(cell, cells) || 'cell' : 'text'),
+		el('pre', undefined, lines.join('\n') + (more > 0 ? `\n\u2026 ${more} more line${more === 1 ? '' : 's'}` : '')));
+}
 /** cells move by dragging their grip anywhere in the file */
-const cellDragging = (markdown: boolean) => [dropMark, EditorView.domEventHandlers({
+const cellDragging = (markdown: boolean) => [dropMark, draggedMark, EditorView.domEventHandlers({
 	dragover(event, view) {
 		if(!event.dataTransfer?.types.includes(DragType)) {
 			return false;
@@ -378,10 +398,14 @@ const cellDragging = (markdown: boolean) => [dropMark, EditorView.domEventHandle
 		view.dispatch({ effects: dropAt.of(null) });
 		return false;
 	},
+	dragend(_event, view) {
+		view.dispatch({ effects: [dropAt.of(null), dragged.of(null)] });
+		return false;
+	},
 	drop(event, view) {
 		const head = Number(event.dataTransfer?.getData(DragType));
 		const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
-		view.dispatch({ effects: dropAt.of(null) });
+		view.dispatch({ effects: [dropAt.of(null), dragged.of(null)] });
 		if(!Number.isInteger(head) || head <= 0 || pos === null) {
 			return false;
 		}
@@ -436,17 +460,30 @@ function cellTool(svg: string, title: string, act: () => void): HTMLElement {
 }
 
 /** the grip a cell is dragged by to another place in the file */
-function cellGrip(head: number | undefined): HTMLElement {
+function cellGrip(markdown: boolean, head: number | undefined): HTMLElement {
 	/* no cell tool but this one may keep its mousedown, which starts the drag */
 	const grip = iconOf('cm-cell-remove cm-cell-grip', GripIcon, 'drag this cell to another place in the file (ctrl+z moves it back)');
 	grip.draggable = head !== undefined;
 	/* Firefox drags nothing out of an editable text, and the cells live in one */
 	grip.contentEditable = 'false';
 	grip.addEventListener('dragstart', event => {
-		event.dataTransfer?.setData(DragType, String(head));
-		if(event.dataTransfer !== null) {
-			event.dataTransfer.effectAllowed = 'move';
+		const editor = grip.closest<HTMLElement>('.cm-editor');
+		const view = editor === null ? null : EditorView.findFromDOM(editor);
+		const cells = view === null ? [] : cellsOf(view.state, markdown);
+		const cell = cells.find(c => c.head === head);
+		if(event.dataTransfer === null || view === null || cell === undefined) {
+			return;
 		}
+		event.dataTransfer.setData(DragType, String(head));
+		event.dataTransfer.effectAllowed = 'move';
+		const ghost = cellGhost(view.state, cell, cells);
+		document.body.append(ghost);
+		event.dataTransfer.setDragImage(ghost, 14, 14);
+		/* the browser takes its picture of the copy at once, and redrawing the grip before the drag runs would cancel it */
+		setTimeout(() => {
+			ghost.remove();
+			view.dispatch({ effects: dragged.of({ from: cell.head ?? cell.from, to: cell.tail ?? cell.to }) });
+		});
 	});
 	return grip;
 }
@@ -454,7 +491,7 @@ function cellGrip(head: number | undefined): HTMLElement {
 /** what a cell shows under the pointer: a grip to drag it, buttons to fold it and remove it */
 function cellEdits(view: EditorView, markdown: boolean, head: number | undefined): HTMLElement {
 	return wrap('span', 'cm-cell-edit',
-		cellGrip(head),
+		cellGrip(markdown, head),
 		cellTool(FoldIcon, 'fold the code of this cell away, or show it again', () => toggleCell(view, markdown, head)),
 		cellTool(TrashIcon, 'remove this cell (ctrl+z brings it back)', () => removeCell(view, markdown, head))
 	);
@@ -1488,6 +1525,7 @@ const cellLook = EditorView.theme({
 	'.cm-cell-grip':                                                 { cursor: 'grab', padding: '0 .2rem', userSelect: 'none' },
 	'.cm-cell-drop-above':                                           { boxShadow: 'inset 0 3px 0 #0072b2' },
 	'.cm-cell-drop-below':                                           { boxShadow: 'inset 0 -3px 0 #0072b2' },
+	'.cm-cell-dragged':                                              { opacity: .35 },
 	/* the edit tools only show under the pointer, or while one of them has the focus */
 	'.cm-cell-edit':                                                 { display: 'inline-flex', gap: '.25rem', visibility: 'hidden', padding: '0 .3rem', borderRadius: '4px', backgroundColor: 'color-mix(in srgb, var(--panel) 80%, transparent)', backdropFilter: 'blur(6px)' },
 	'.cm-cell-head:hover .cm-cell-edit, .cm-cell-edit:focus-within': { visibility: 'visible' },

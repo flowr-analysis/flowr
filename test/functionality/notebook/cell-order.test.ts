@@ -56,6 +56,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('a guarded read after a removal of the cell runs as well', ['rm(a); if (exists("a")) print(a)', 'a <- 1'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('get finds the functions of R', ['rm(list = ls())', 'x <- get("c")'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('a definition of the cell after its read does not satisfy it', ['invisible(b)\nh <- function() b <<- 7; h()', 'b <- 1'], [[1, 0]], undefined, 'script');
+		orders('get of a name the cell defines only later needs it', ['x <- get("b")\nh <- function() b <<- 7; h()', 'b <- 1'], [[1, 0]], undefined, 'script');
 		orders('what local defines stays in its own environment', ['local({ b <- 9 })', 'b <- b + 1', 'print(b)'], [[0, 1, 2], [1, 0, 2], [1, 2, 0]], undefined, 'script');
 		orders('a partial definition needs what it changes', ['b[1] <- 5', 'b <<- 4'], [[1, 0]], undefined, 'script');
 		orders('a partial definition after its definition in the cell needs nothing', ['b <- 1; b[1] <- 5', 'print(b)'], [[0, 1]], undefined, 'script');

@@ -304,10 +304,12 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		return line === undefined ? -1 : cells.findIndex(c => (c.file === undefined || c.file === info?.file) && line >= c.from && line <= c.to);
 	};
 	/* the code of a sourced script runs in the cell that sources it */
-	const sourcedBy = (deps.sources ?? []).flatMap(s => s.nodeId === undefined || typeof s.value !== 'string' || s.value === '' ? [] : [{ file: s.value, cell: lineCell(s.nodeId) }]);
-	const cellOf = (id: NodeId) => {
+	const sourcedBy = (deps.sources ?? []).flatMap(s => s.nodeId === undefined || typeof s.value !== 'string' || s.value === '' ? [] : [{ file: s.value, by: s.nodeId }]);
+	/* the cell of a node, through as many files sourcing one another as it takes (a file sourced in a cycle stays where it is) */
+	const cellOf = (id: NodeId, seen = new Set<NodeId>()): number => {
 		const file = ast.idMap.get(id)?.info.file;
-		return sourcedBy.find(s => file?.endsWith(s.file) === true)?.cell ?? lineCell(id);
+		const source = sourcedBy.find(s => file?.endsWith(s.file) === true && !seen.has(s.by));
+		return source === undefined ? lineCell(id) : cellOf(source.by, seen.add(source.by));
 	};
 	const posOf = (id: NodeId): readonly [number, number, number, number] => ast.idMap.get(id)?.info.fullRange ?? [0, 0, 0, 0];
 	/* whether the code of `a` ends before that of `b` starts, so a removal is done before a read, not around it */
@@ -325,19 +327,6 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	const read = (r: CellRead) => raw[cellOf(r.id)]?.reads.push(r);
 
 	const removed = new Set<NodeId>();
-	for(const k of df.kill ?? []) {
-		if(k.kind === 'named') {
-			removed.add(k.reference.nodeId);
-			const name = Identifier.toString(k.reference.name);
-			if(name !== undefined) {
-				effect(k.killedBy ?? k.reference.nodeId, { removes: resource(CellResource.Variable, name) });
-			}
-		} else {
-			/* a removal of names flowR cannot tell may remove any; the names its `except` lists are those bound again after it,
-			   which the effects of the cell bind again in their order anyway */
-			effect(k.kind === 'all' ? k.killedBy : undefined, { clears: true });
-		}
-	}
 	const attachedAnywhere = new Set<string>();
 	for(const lib of deps.libraries) {
 		if(lib.nodeId !== undefined && lib.value !== undefined && attachesPackage(lib)) {
@@ -384,21 +373,28 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		});
 	});
 	for(const [id, vertex] of graph.vertices(true)) {
-		/* flowR knows no removal of a name that is not bound yet, which in another order may well be */
-		if(DfgVertex.isFunctionCall(vertex) && DfgVertex.hasOrigin(vertex, BuiltInProcName.Rm)) {
+		/* what `rm` removes, read off the call itself: flowR applies a removal within the file it is in, and knows none of a name not bound yet */
+		if(DfgVertex.isFunctionCall(vertex) && DfgVertex.hasOrigin(vertex, BuiltInProcName.Rm) && !bodies.has(id)) {
 			for(const arg of vertex.args.filter(FunctionArgument.isPositional)) {
-				const name = NodeId.recoverName(arg.nodeId, ast.idMap);
-				if(name !== undefined) {
+				const name = RString.unquote(NodeId.recoverName(arg.nodeId, ast.idMap) ?? '');
+				if(name !== '') {
 					removed.add(arg.nodeId);
 					effect(id, { removes: resource(CellResource.Variable, name) });
 				}
 			}
-			/* `rm(list = setdiff(ls(), "x"))` clears all but the names it keeps */
 			const list = vertex.args.find(a => a !== EmptyArgument && a.name === 'list');
 			const value = list === undefined || list === EmptyArgument ? undefined : valueOf(ast.idMap.get(list.nodeId));
+			const strings = (node: RNode<ParentInformation> | undefined) => [...node === undefined ? [] : RNode.collectAllIds(node)].map(i => ast.idMap.get(i)).filter(RString.is).map(n => n.content.str);
+			if(value === undefined) {
+				continue;
+			}
+			/* `rm(list = setdiff(ls(), "x"))` clears all but the names it keeps, `rm(list = "x")` removes those it names, anything else all */
 			if(RFunctionCall.isNamed(value, Identifier.make('setdiff')) && value.arguments[0] !== EmptyArgument && RFunctionCall.isNamed(valueOf(value.arguments[0]), Identifier.make('ls'))) {
-				const kept = value.arguments.slice(1).flatMap(a => a === EmptyArgument ? [] : [...RNode.collectAllIds(a)].map(i => ast.idMap.get(i)).filter(RString.is).map(n => n.content.str as BrandedIdentifier));
-				effect(id, { clears: true, except: kept });
+				effect(id, { clears: true, except: value.arguments.slice(1).flatMap(a => a === EmptyArgument ? [] : strings(a)) });
+			} else if(RString.is(value) || RFunctionCall.isNamed(value, Identifier.make('c')) && value.arguments.every(a => a !== EmptyArgument && RString.is(valueOf(a)))) {
+				strings(value).forEach(name => effect(id, { removes: resource(CellResource.Variable, name) }));
+			} else {
+				effect(id, { clears: true });
 			}
 		}
 	}
@@ -433,7 +429,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			const named = valueOf(first);
 			const target = vertex.args.find(a => a !== EmptyArgument);
 			const resolved = target === undefined ? [] : definedBy(graph, target.nodeId);
-			if(RString.is(named) && (resolved.length === 0 || resolved.some(o => cellOf(o.id) !== c))) {
+			if(RString.is(named) && (resolved.length === 0 || resolved.some(o => cellOf(o.id) !== c || before(o.id, id) > 0))) {
 				/* `exists` asks without failing, so what it reads changes only what the cell does, unless the cell stops without it */
 				const asks = RFunctionCall.isNamed(node, Identifier.make('exists')) && !stopsOn(id);
 				read({ ...variable(named.content.str, SymbolKind.Any), id, call: false, ...asks ? { soft: true } : {} });

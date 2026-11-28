@@ -26,6 +26,11 @@ describe('project entry point', withTreeSitter(parser => {
 		assert.strictEqual(projectEntry(await project(parser, withMain)), 'main.R');
 		assert.deepStrictEqual(await lint(withMain), []);
 	});
+	test('an entry in a subfolder runs only its part of the project', async() => {
+		const nested = { 'plot.R': 'print(total)', 'setup.R': 'total <- 1 + 2', 'sub/main.R': 'print(1)' };
+		assert.isUndefined(projectEntry(await project(parser, nested)));
+		assert.lengthOf(await lint(nested), 1);
+	});
 	test('files in a cycle run in no order', async() => {
 		const found = await lint({ 'a.R': 'x <- y', 'b.R': 'y <- x' });
 		assert.isFalse(found[0]?.runs);

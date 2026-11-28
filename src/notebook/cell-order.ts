@@ -22,6 +22,7 @@ import { RBinaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RFunctionDefinition } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { type Line, SourceRange } from '../util/range';
 import { uniqueArray } from '../util/collections/arrays';
+import { relativeTo } from '../util/files';
 import { baseRExportOwner } from '../util/r-base-packages';
 import { datasetShape } from '../util/r-datasets';
 import { FlowrRMarkdownFile, globalChunkOptions, isExecutableCell } from '../project/plugins/file-plugins/files/flowr-rmarkdown-file';
@@ -270,11 +271,13 @@ const EntryFile = /(^|[\\/])(main|run|run_all|runall|make|_targets)\.R$|(^|[\\/]
 
 /**
  * The file that says in which order the files of a project run, if the project has one: a file named like an entry
- * (`main.R`, `_targets.R`, a makefile, a package's `DESCRIPTION`), or an order flowR knows for sure, else `undefined`.
+ * (`main.R`, `_targets.R`, a makefile, a package's `DESCRIPTION`) in the root of the project, or an order flowR knows for sure, else `undefined`.
+ * An entry deeper down (a package in a subfolder) runs only its own part of the project.
  */
 export function projectEntry(analyzer: ReadonlyFlowrAnalysisProvider): string | undefined {
 	const files = analyzer.inspectContext().files;
-	return files.getAllFiles().map(f => f.path()).find(p => EntryFile.test(p)) ?? (files.loadingOrder.currentKnownOrder() === undefined ? undefined : 'the known loading order');
+	const root = files.root();
+	return files.getAllFiles().map(f => f.path()).find(p => EntryFile.test(p) && !/[\\/]/.test(root === undefined ? p : relativeTo(root, p))) ?? (files.loadingOrder.currentKnownOrder() === undefined ? undefined : 'the known loading order');
 }
 
 /** What a symbol stands for, said in words: `dplyr` as `package dplyr`, the state `option:digits` as `option digits`, or the name itself. */

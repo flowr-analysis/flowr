@@ -315,40 +315,23 @@ async function executeStatement(output: ReplOutput, statement: string, analyzer:
 		await tryExecuteRShellCommand({ output, analyzer, remainingLine: statement, allowRSessionAccess });
 	}
 
+	/* the stats go where the answers go, a terminal or a page alike */
+	const stat = (text: string) => output.stdout(`${output.formatter.format(text, { style: FontStyles.Italic, effect: ColorEffect.Foreground, color: Colors.White })}\n`);
 	if(analyzer.inspectContext().config.repl.quickStats) {
-		try {
-			const duration = Date.now() - time;
-			console.log(output.formatter.format(`[REPL Stats] Processed in ${duration}ms`, {
-				style:  FontStyles.Italic,
-				effect: ColorEffect.Foreground,
-				color:  Colors.White
-			}));
-			const memoryUsage = process.memoryUsage();
-			const memoryUsageStr = Object.entries(memoryUsage).map(([key, value]) => `${key}: ${(value / 1024 / 1024).toFixed(2)} MB`).join(', ');
-			console.log(output.formatter.format(`[REPL Stats] Memory Usage: ${memoryUsageStr}`, {
-				style:  FontStyles.Italic,
-				effect: ColorEffect.Foreground,
-				color:  Colors.White
-			}));
-		} catch{
-			// do nothing, this is just a nice-to-have
+		stat(`[REPL Stats] Processed in ${Date.now() - time}ms`);
+		/* a browser has no memory usage of the process to tell */
+		const memoryUsage = typeof process === 'undefined' || typeof process.memoryUsage !== 'function' ? undefined : process.memoryUsage();
+		if(memoryUsage !== undefined) {
+			stat(`[REPL Stats] Memory Usage: ${Object.entries(memoryUsage).map(([key, value]) => `${key}: ${(value / 1024 / 1024).toFixed(2)} MB`).join(', ')}`);
 		}
 	}
 	if(heatMap.size > 0 && analyzer.inspectContext().config.repl.dfProcessorHeat) {
 		const sorted = Array.from(heatMap.entries()).sort((a, b) => b[1] - a[1]);
-		console.log(output.formatter.format('[REPL Stats] Dataflow Processor Heatmap:', {
-			style:  FontStyles.Italic,
-			effect: ColorEffect.Foreground,
-			color:  Colors.White
-		}));
+		stat('[REPL Stats] Dataflow Processor Heatmap:');
 		const longestKey = Math.max(...Array.from(heatMap.keys(), k => k.length));
 		const longestValue = Math.max(...Array.from(heatMap.values(), v => v.toString().length));
 		for(const [rType, count] of sorted) {
-			console.log(output.formatter.format(` - ${(rType + ':').padEnd(longestKey + 1, ' ')} ${count.toString().padStart(longestValue, ' ')}`, {
-				style:  FontStyles.Italic,
-				effect: ColorEffect.Foreground,
-				color:  Colors.White
-			}));
+			stat(` - ${(rType + ':').padEnd(longestKey + 1, ' ')} ${count.toString().padStart(longestValue, ' ')}`);
 		}
 	}
 }

@@ -458,9 +458,14 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			return RString.is(value) && value.content.str === name;
 		});
 	});
+	/* the cells that source code flowR cannot see, which may define the functions no cell defines */
+	const unseenSources = new Set<CellIndex>();
 	for(const [id, vertex] of graph.vertices(true)) {
 		/* a load or attach that binds names flowR does not know may bind any name */
 		const into = DfgVertex.hasOrigin(vertex, BuiltInProcName.Load) ? CellResource.Variable : DfgVertex.hasOrigin(vertex, BuiltInProcName.Attach) ? CellResource.Attached : undefined;
+		if(DfgVertex.hasOrigin(vertex, BuiltInProcName.Source) && unknownEffects.has(id) && !bodies.has(id) && !inOtherEnvironment(vertex, ast)) {
+			unseenSources.add(cellOf(id));
+		}
 		if(into !== undefined && unknownEffects.has(id) && !bodies.has(id) && !inOtherEnvironment(vertex, ast)) {
 			effect(id, { bindsAny: into });
 		} else if(into === CellResource.Attached && !bodies.has(id)) {
@@ -767,6 +772,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			const node = ast.idMap.get(use.id);
 			const named = RFunctionCall.isNamed(node) && Identifier.getName(node.functionName.content) === use.name;
 			const exporting = [...attachedAnywhere].filter(l => packageOf(use.name, l) !== undefined);
+			/* a named call no cell defines and no package attached exports may call what code a cell sources defines, which binds just that */
+			const unseen = base === undefined && named && exporting.length === 0;
 			/* what no cell binds by name, a cell binding any name may bind */
 			const anyProviders = base === undefined ? facts.flatMap((o, j) => j !== i && o.effects.some(e => bindsAnyOf(e, symbol)) ? [j] : []) : [];
 			if(anyProviders.length > 0) {
@@ -786,12 +793,14 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			/* a named call no package flowR knows exports may come from any attached package, as flowR may know a package only in part (`make.lp` of `lpSolveAPI`, `glimpse` that `tibble` re-exports) */
 			const candidates = exporting.length > 0 || base !== undefined || !named ? exporting : [...attachedAnywhere];
 			const libs = !use.call || base !== undefined && !attachedAnywhere.has(String(base)) ? [] : candidates.map(l => resource(CellResource.Package, l));
-			if(libs.some(l => provides(f, l))) {
+			if(libs.some(l => provides(f, l)) || unseen && unseenSources.has(i)) {
 				continue;
 			}
-			const libProviders = facts.flatMap((o, j) => j !== i && libs.some(l => provides(o, l)) ? [j] : []);
+			const sourcing = unseen ? [...unseenSources].filter(j => j !== i) : [];
+			sourcing.forEach(j => (facts[j].effects as CellEffect[]).push({ binds: symbol }));
+			const libProviders = facts.flatMap((o, j) => j !== i && (libs.some(l => provides(o, l)) || sourcing.includes(j)) ? [j] : []);
 			if(libProviders.length > 0) {
-				needs.push({ ...where, resource: CellResource.Package, anyOf: libs, providers: libProviders });
+				needs.push({ ...where, resource: CellResource.Package, anyOf: sourcing.length > 0 ? [...libs, symbol] : libs, providers: libProviders });
 			}
 		}
 	}

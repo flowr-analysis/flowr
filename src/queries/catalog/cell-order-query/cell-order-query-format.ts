@@ -86,7 +86,8 @@ async function executeCellOrderQuery({ analyzer }: BasicQueryData, queries: read
 		const failures = checkOrder(facts, order);
 		const hazards = orderHazards(facts);
 		const states = q.session === undefined ? undefined : runStates(facts, q.session, new Set(q.edited));
-		const name = (i: CellIndex) => q.names?.[i] ?? `${i + 1}`;
+		/* a file goes by its name, a cell is a cell */
+		const name = (i: CellIndex) => q.files ? q.names?.[i] ?? facts[i].cell.file ?? `file ${i + 1}` : `cell ${q.names?.[i] ?? i + 1}`;
 		const first = firstWorkingOrder(facts);
 		const cycle = first === undefined ? cellsInCycle(facts) : [];
 		return {

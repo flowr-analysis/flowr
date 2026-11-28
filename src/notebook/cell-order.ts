@@ -1121,10 +1121,10 @@ export function runStates(facts: readonly CellFacts[], runs: readonly CellIndex[
 	});
 }
 
-/** What to call a cell in a message, by its index, `3 / plot` in the playground, `3` by default. */
+/** What to call a cell (or a file of a project) in a message, by its index: `cell 3` by default, `cell 3 / plot` in the playground, `a.R` for a file. */
 export type CellNamer = (cell: CellIndex) => string;
-const byNumber: CellNamer = i => `${i + 1}`;
-const listed = (cells: readonly CellIndex[], name: CellNamer, join = ' or ') => uniqueArray(cells).map(c => `cell ${name(c)}`).join(join);
+const byNumber: CellNamer = i => `cell ${i + 1}`;
+const listed = (cells: readonly CellIndex[], name: CellNamer, join = ' or ') => uniqueArray(cells).map(name).join(join);
 
 /** A run state in words: a short label, the reason behind it, and whether the run went wrong rather than only being out of date. */
 export interface RunStateText {
@@ -1141,7 +1141,7 @@ export function describeRunStates(facts: readonly CellFacts[], states: readonly 
 		const cause = s.because ?? s.cell;
 		switch(s.state) {
 			case RunState.Missing:
-				texts.set(s.cell, { label: `missing ${s.missing?.map(describeNeed).join(', ')}`, reason: `when this cell last ran, ${s.missing?.map(m => `${describeNeed(m)} (from ${listed(m.providers, name)})`).join(', ')} did not exist yet`, issue: true });
+				texts.set(s.cell, { label: `missing ${s.missing?.map(describeNeed).join(', ')}`, reason: `when this cell last ran, ${s.missing?.map(m => `${describeNeed(m)}${m.providers.length === 0 ? '' : ` (from ${listed(m.providers, name)})`}`).join(', ')} did not exist yet`, issue: true });
 				break;
 			case RunState.OutOfOrder:
 				texts.set(s.cell, { label: 'out of order', reason: `this cell used ${s.below === undefined ? 'a value' : describeNeed(s.below)} from ${listed(s.below?.providers.filter(p => p > s.cell) ?? [], name)}, which comes after it. Run top to bottom, it gets something else.`, issue: true });
@@ -1171,25 +1171,37 @@ export function describeFailure(failure: OrderFailure, name: CellNamer = byNumbe
 	const hard = failure.missing.filter(m => !m.soft);
 	const needs = uniqueArray(hard.map(describeNeed));
 	const from = hard.flatMap(m => m.providers);
-	return hard.length === 0 ? undefined : from.length === 0 ? `cell ${name(failure.cell)} uses ${needs.join(', ')}, which no cell before it provides`
-		: `cell ${name(failure.cell)} uses ${needs.join(', ')} from ${listed(from, name)}, which comes after it`;
+	return hard.length === 0 ? undefined : from.length === 0 ? `${name(failure.cell)} uses ${needs.join(', ')}, which no cell before it provides`
+		: `${name(failure.cell)} uses ${needs.join(', ')} from ${listed(from, name)}, which comes after it`;
 }
 
 /** A hazard of {@link orderHazards} in words: what the cell reads, and what to run before it. */
 export function describeHazard(hazard: OrderHazard, name: CellNamer = byNumber): string {
 	switch(hazard.kind) {
-		case HazardKind.Accumulates: return `cell ${name(hazard.cell)} changes ${describeNeed(hazard.need)} based on its old value, so rerun ${listed(hazard.providers, name)} first`;
-		case HazardKind.Draws:       return `cell ${name(hazard.cell)} adds to the plot of ${listed(hazard.providers, name)}, so rerun ${listed(hazard.providers, name)} first`;
-		default:                     return `cell ${name(hazard.cell)} uses ${describeNeed(hazard.need)}, which ${listed(hazard.providers, name, ' and ')} both set, so it gets whichever ran last`;
+		case HazardKind.Accumulates: return `${name(hazard.cell)} changes ${describeNeed(hazard.need)} based on its old value, so rerun ${listed(hazard.providers, name)} first`;
+		case HazardKind.Draws:       return `${name(hazard.cell)} adds to the plot of ${listed(hazard.providers, name)}, so rerun ${listed(hazard.providers, name)} first`;
+		default:                     return `${name(hazard.cell)} uses ${describeNeed(hazard.need)}, which ${listed(hazard.providers, name, ' and ')} both set, so it gets whichever ran last`;
 	}
 }
 
+/** A cell that reads what others provide: what it reads, in words, and the cells it reads it from. */
+export interface CellLink {
+	readonly cell:  CellIndex
+	readonly reads: readonly string[]
+	readonly from:  readonly CellIndex[]
+}
+
 /** For each cell that reads what others provide: what and from which, without the global state it reads. */
-export function describeLinks(facts: readonly CellFacts[], name: CellNamer = byNumber): string[] {
-	return facts.flatMap((f, i) => {
+export function cellLinks(facts: readonly CellFacts[]): CellLink[] {
+	return facts.flatMap((f, cell) => {
 		const hard = f.needs.filter(n => !n.soft);
-		return hard.length === 0 ? [] : [`cell ${name(i)} reads ${uniqueArray(hard.map(describeNeed)).join(', ')} from ${listed(hard.flatMap(n => n.providers), name, ', ')}`];
+		return hard.length === 0 ? [] : [{ cell, reads: uniqueArray(hard.map(describeNeed)), from: uniqueArray(hard.flatMap(n => n.providers)) }];
 	});
+}
+
+/** The {@link cellLinks} in words, as `cell 2 reads x from cell 1`, or `b.R reads x from a.R` with a namer for files. */
+export function describeLinks(facts: readonly CellFacts[], name: CellNamer = byNumber): string[] {
+	return cellLinks(facts).map(l => `${name(l.cell)} reads ${l.reads.join(', ')} from ${listed(l.from, name, ', ')}`);
 }
 
 /**
@@ -1205,6 +1217,7 @@ export const CellOrder = {
 	orders:     workingOrders,
 	firstOrder: firstWorkingOrder,
 	affected:   affectedCells,
+	links:      cellLinks,
 	hazards:    orderHazards,
 	runStates,
 	reorder:    reorderCells,

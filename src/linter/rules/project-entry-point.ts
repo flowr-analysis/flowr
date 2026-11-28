@@ -3,8 +3,7 @@ import { LintingRuleTag } from '../linter-tags';
 import { Q } from '../../search/flowr-search-builder';
 import type { MergeableRecord } from '../../util/objects';
 import { SourceLocation, SourceRange } from '../../util/range';
-import { analyzeProject, checkOrder, describeNeed, firstWorkingOrder, projectEntry } from '../../notebook/cell-order';
-import { uniqueArray } from '../../util/collections/arrays';
+import { analyzeProject, checkOrder, describeLinks, firstWorkingOrder, projectEntry } from '../../notebook/cell-order';
 
 /** the rule has nothing to configure */
 export type ProjectEntryPointConfig = MergeableRecord;
@@ -41,10 +40,7 @@ export const PROJECT_ENTRY_POINT = {
 		const path = (i: number) => facts[i].cell.file ?? `${i + 1}`;
 		const files = (order ?? facts.map((_, i) => i)).map(path);
 		const entry = files.map(f => `source("${baseName(f)}")`).join('\n') + '\n';
-		const reads = facts.flatMap((f, i) => {
-			const needs = f.needs.filter(n => !n.soft);
-			return needs.length === 0 ? [] : [`${baseName(path(i))} reads ${uniqueArray(needs.map(describeNeed)).join(', ')} from ${uniqueArray(needs.flatMap(n => n.providers)).map(p => baseName(path(p))).join(', ')}`];
-		});
+		const reads = describeLinks(facts, i => baseName(path(i)));
 		/* the finding stands at the first read that fails in the loading order, else at the first read of another file */
 		const at = checkOrder(facts, facts.map((_, i) => i)).flatMap(f => f.missing.filter(m => !m.soft))[0] ?? hard[0];
 		return { results: [{

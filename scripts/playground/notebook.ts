@@ -1,5 +1,4 @@
 /** R Markdown and Quarto as prose around R chunks, Jupyter as R scripts in the percent format (`# %%`), R console transcripts as commands among their output, every line kept where flowR sees it */
-import { uniqueArray } from '../../src/util/collections/arrays';
 import { applySplit, cellsInCycle, type CellSplit } from '../../src/notebook/cell-split';
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { Facet, Prec, StateEffect, StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
@@ -14,7 +13,7 @@ import { codeOfInput, isRSession, parseRSession, PromptWidth } from './r-session
 import { jupyterRecordedRuns } from '../../src/project/plugins/file-plugins/files/flowr-jupyter-file';
 import { parseSweave } from '../../src/project/plugins/file-plugins/files/flowr-sweave-file';
 import type { SourceRange } from '../../src/util/range';
-import { affectedCells, type CellFacts, checkOrder, describeFailure, describeHazard, describeNeed, describeRunStates, orderHazards, reorderCells, runStates, RunState, workingOrders } from '../../src/notebook/cell-order';
+import { affectedCells, type CellFacts, cellLinks, checkOrder, describeFailure, describeHazard, describeRunStates, orderHazards, reorderCells, runStates, RunState, workingOrders } from '../../src/notebook/cell-order';
 
 /** Whether the file is an R Markdown or Quarto document. */
 const isMarkdownDocument = (name: string): boolean => /\.(rmd|rmarkdown|qmd)$/i.test(name);
@@ -804,7 +803,7 @@ export function cellNamer(state: EditorState, name: string): (i: number) => stri
 /** the cells running top to bottom misses something in, with what they miss and from which cells */
 function topToBottomFailures(cells: readonly Cell[]): Map<number, string> {
 	return new Map(checkOrder(cellFacts, cellFacts.map((_, i) => i)).flatMap(f => {
-		const text = describeFailure(f, i => nameOfFact(cells, i));
+		const text = describeFailure(f, i => `cell ${nameOfFact(cells, i)}`);
 		return text === undefined ? [] : [[f.cell, text] as const];
 	}));
 }
@@ -852,7 +851,7 @@ function runStatus(state: EditorState, cells: readonly Cell[], runs: readonly Ce
 	const now = new Map(code.map((c, i) => [factOf(c), texts[i]]));
 	const lastCode = new Map(history.map(h => [h.at, h.code]));
 	const edited = new Set([...lastCode].filter(([i, c]) => codeKey(c) !== codeKey(now.get(i) ?? '')).map(([i]) => i));
-	const said = describeRunStates(cellFacts, runStates(cellFacts, history.map(h => h.at), edited), i => nameOfFact(cells, i));
+	const said = describeRunStates(cellFacts, runStates(cellFacts, history.map(h => h.at), edited), i => `cell ${nameOfFact(cells, i)}`);
 	const status = new Map<number, readonly [string, string, boolean]>();
 	for(const cell of code) {
 		const text = said.get(factOf(cell));
@@ -1055,7 +1054,7 @@ function decorate(view: EditorView, markdown: boolean, editable: boolean, runs: 
 	const failures = topToBottomFailures(cells);
 	const checkOf = (cell: Cell) => factOf(cell) < 0 ? undefined : failures.get(factOf(cell)) ?? '';
 	const hazards = orderHazards(cellFacts);
-	const rerunOf = (cell: Cell) => hazards.filter(h => h.cell === factOf(cell)).map(h => describeHazard(h, i => nameOfFact(cells, i)));
+	const rerunOf = (cell: Cell) => hazards.filter(h => h.cell === factOf(cell)).map(h => describeHazard(h, i => `cell ${nameOfFact(cells, i)}`));
 	const focus = view.state.field(focusedCell, false);
 	/* the pinned cells and the one under the pointer light up their relatives together */
 	const lit = new Set([...focus?.pins ?? [], ...focus?.hover === undefined ? [] : [focus.hover]]);
@@ -1126,10 +1125,7 @@ function decorate(view: EditorView, markdown: boolean, editable: boolean, runs: 
 /** what each cell (or file) reads of the others, as chips to go to */
 type CellLink = { readonly cell: CellChip, readonly names: readonly string[], readonly from: readonly CellChip[] };
 function linksOf(facts: readonly CellFacts[], chip: (i: number) => CellChip): CellLink[] {
-	return facts.flatMap((f, i) => {
-		const hard = f.needs.filter(n => !n.soft);
-		return hard.length === 0 ? [] : [{ cell: chip(i), names: uniqueArray(hard.map(describeNeed)), from: uniqueArray(hard.flatMap(n => n.providers)).map(chip) }];
-	});
+	return cellLinks(facts).map(l => ({ cell: chip(l.cell), names: l.reads, from: l.from.map(chip) }));
 }
 
 /** the first few of `items` right away and the rest under a fold, so many cells or files stay readable */
@@ -1229,7 +1225,7 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 			order:   failures.size === 0 ? undefined : workingOrder()?.map(i => nameOfFact(cells, i)),
 			issues:  code.flatMap(c => status.get(c.from)?.[2] === true ? [{ cell: { name: titleOf(c, cells), line: c.from }, why: status.get(c.from)?.[1] ?? '' }] : []),
 			stale:   [...status.values()].filter(s => NeedsRun.test(s[0])).length,
-			hazards: orderHazards(cellFacts).map(h => describeHazard(h, i => nameOfFact(cells, i))),
+			hazards: orderHazards(cellFacts).map(h => describeHazard(h, i => `cell ${nameOfFact(cells, i)}`)),
 			links:   linksOf(cellFacts, c => ({ name: nameOfFact(cells, c), line: cellFacts[c]?.cell.from })),
 			cells:   cellFacts.length,
 			orders:  ordersOfFacts().count,

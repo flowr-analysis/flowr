@@ -1,7 +1,7 @@
 import { assert, describe, test } from 'vitest';
 import { withTreeSitter } from '../_helper/shell';
 import { project } from '../_helper/analyzer';
-import { analyzeProject, checkOrder, firstWorkingOrder } from '../../../src/notebook/cell-order';
+import { analyzeProject, checkOrder, describeLinks, firstWorkingOrder } from '../../../src/notebook/cell-order';
 
 describe('The order of the files of a project', withTreeSitter(parser => {
 	test('the files are the units, in the loading order', async() => {
@@ -33,6 +33,12 @@ describe('The order of the files of a project', withTreeSitter(parser => {
 		const analyzer = await project(parser, { 'fa.R': 'v1 <- v0', 'fb.R': 'v0 <- 1', 'load.R': 'load_all <- function() {\n  source("fb.R", local = TRUE)\n  source("fa.R", local = TRUE)\n  v1\n}\nres <- load_all()' });
 		const every = await analyzeProject(analyzer, true);
 		assert.deepStrictEqual(every.map(f => [f.cell.file, f.needs.filter(n => !n.soft).map(n => [n.name, n.providers])]), [['fa.R', [['v0', [1]]]], ['fb.R', []], ['load.R', []]]);
+	});
+	test('the query names the files by their names', async() => {
+		const analyzer = await project(parser, { 'plot.R': 'print(total)', 'setup.R': 'total <- 1 + 2' });
+		const [r] = (await analyzer.query([{ type: 'cell-order', files: true, names: ['plot.R', 'setup.R'] }]))['cell-order'].results;
+		assert.deepStrictEqual(r.texts?.links, ['plot.R reads total from setup.R']);
+		assert.deepStrictEqual(describeLinks(await analyzeProject(analyzer)), ['cell 1 reads total from cell 2']);
 	});
 	test('a file another file sources runs as part of it', async() => {
 		const facts = await analyzeProject(await project(parser, { 'a.R': 'x <- 1', 'b.R': 'source("a.R")\nprint(x)', 'c.R': 'print(x)' }));

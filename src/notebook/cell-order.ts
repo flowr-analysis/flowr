@@ -368,7 +368,12 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	}
 	const qualified = Dataflow.qualifyAll(graph);
 	/* the bodies of the functions, which run only once called */
-	const bodies = new Set(graph.verticesOfType(VertexType.FunctionDefinition).flatMap(([, f]) => f.subflow.graph));
+	/* the code of a file a function sources (`source("a.R", local = TRUE)`) is part of the body only where the file runs as part of the one sourcing it */
+	const fileOf = (id: NodeId) => ast.idMap.get(id)?.info.file;
+	const bodies = new Set(graph.verticesOfType(VertexType.FunctionDefinition).flatMap(([fn, f]) => [...f.subflow.graph].filter(id => {
+		const file = fileOf(id);
+		return file === fileOf(fn) || sourcedBy.some(s => file?.endsWith(s.file) === true);
+	})));
 	/* what `local(...)` and `with(...)` define stays in an environment of their own */
 	const scoped = new Set(graph.verticesOfType(VertexType.FunctionCall).filter(([, v]) => DfgVertex.hasOrigin(v, BuiltInProcName.Local) || DfgVertex.hasOrigin(v, BuiltInProcName.With))
 		.flatMap(([id]) => {
@@ -807,7 +812,8 @@ function openReadsOfCalled(call: NodeId, graph: DataflowGraph, scoped: ReadonlyS
 			seen.add(target);
 			const scope = graph.idMap === undefined || graph.idMap.has(target) ? target : RNode.findEnclosing(at, graph.idMap, RFunctionDefinition.is) ?? target;
 			/* what the function defines, in the functions it defines as well (`inner <- function() v <<- 1`) */
-			const inside = (id: NodeId) => graph.idMap !== undefined && RNode.findEnclosing(id, graph.idMap, n => n.info.id === scope) !== undefined;
+			/* and what the files it sources define (`source("a.R", local = TRUE)`) */
+			const inside = (id: NodeId) => fn.subflow.graph.has(id) || graph.idMap !== undefined && RNode.findEnclosing(id, graph.idMap, n => n.info.id === scope) !== undefined;
 			for(const id of fn.subflow.graph) {
 				const vertex = graph.getVertex(id);
 				const resolved = definedBy(graph, id);

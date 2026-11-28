@@ -28,6 +28,12 @@ describe('The order of the files of a project', withTreeSitter(parser => {
 		assert.deepStrictEqual(every.map(f => f.cell.file), ['main.R', 'a.R', 'b.R']);
 		assert.deepStrictEqual(every[2].needs.map(n => [n.name, n.providers]), [['x', [1]]]);
 	});
+	/* found by running the files in R */
+	test('a file a function sources locally reads of the others as a file of its own', async() => {
+		const analyzer = await project(parser, { 'fa.R': 'v1 <- v0', 'fb.R': 'v0 <- 1', 'load.R': 'load_all <- function() {\n  source("fb.R", local = TRUE)\n  source("fa.R", local = TRUE)\n  v1\n}\nres <- load_all()' });
+		const every = await analyzeProject(analyzer, true);
+		assert.deepStrictEqual(every.map(f => [f.cell.file, f.needs.filter(n => !n.soft).map(n => [n.name, n.providers])]), [['fa.R', [['v0', [1]]]], ['fb.R', []], ['load.R', []]]);
+	});
 	test('a file another file sources runs as part of it', async() => {
 		const facts = await analyzeProject(await project(parser, { 'a.R': 'x <- 1', 'b.R': 'source("a.R")\nprint(x)', 'c.R': 'print(x)' }));
 		assert.deepStrictEqual(facts.map(f => f.cell.file), ['b.R', 'c.R']);

@@ -1126,13 +1126,12 @@ const tabs = new PanelTabs(panel, [
 	{ id: PlaygroundBox.Slice, label: 'Slice' }, { id: GraphsTab, label: 'Graphs' }, { id: SignaturesTab, label: 'Signatures' }, { id: PlaygroundBox.Project, label: 'Project' }
 ], shared.tab ?? marks.find(m => (Object.values(PlaygroundBox) as string[]).includes(m)) ?? PlaygroundBox.Deps, () => (remember(), void run()), new Set([OutputTab]));
 /* what a run prints and plots has a tab of its own, which a run opens */
+/* what a run prints and plots gets a tab of its own once something runs, and the run opens it */
 const runCard = document.getElementById('runr');
 if(runCard !== null) {
-	const output = tabs.pane(OutputTab);
-	output.append(el('p', 'empty', 'run the script (ctrl+enter) to see what R prints and plots'), runCard);
 	new MutationObserver(() => {
-		output.querySelector(':scope > .empty')?.toggleAttribute('hidden', !runCard.hidden);
 		if(!runCard.hidden) {
+			tabs.pane(OutputTab).append(runCard);
 			tabs.select(OutputTab);
 		}
 	}).observe(runCard, { attributes: true, attributeFilter: ['hidden'] });
@@ -3011,6 +3010,11 @@ function markGraphs(ids: ReadonlySet<NodeId>, cell: number): void {
 const sigdbFrame = el<'iframe'>('iframe');
 sigdbFrame.className = 'sigdb';
 sigdbFrame.title = 'the signature database';
+/** puts the cursor into the search of the signature database, which is a page of the same site */
+function focusSignatures(): void {
+	sigdbFrame.contentDocument?.getElementById('q')?.focus();
+}
+sigdbFrame.addEventListener('load', () => tabs.selected === SignaturesTab && focusSignatures());
 function showSignatures(into: HTMLElement): void {
 	const name = cursorName()?.replace(/^\d+@/, '') ?? '';
 	const src = `../sigdb/?embed${name === '' ? '' : `&q=${encodeURIComponent(name)}`}`;
@@ -3018,6 +3022,7 @@ function showSignatures(into: HTMLElement): void {
 		sigdbFrame.src = src;
 	}
 	into.append(sigdbFrame);
+	focusSignatures();
 }
 
 /** the tabs the page fills itself, only the open one being built */

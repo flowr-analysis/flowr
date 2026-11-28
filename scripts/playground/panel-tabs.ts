@@ -1,5 +1,8 @@
 import { button, el } from '../page-lib/dom';
 
+/** the count on a tab, none for nothing found, which needs no saying */
+const countOf = (count: number | undefined) => count === undefined || count === 0 ? [] : [el('b', 'pcount', String(count))];
+
 /** A tab of the panel: its id, as links name it, and the label on it. */
 export interface PanelTab {
 	readonly id:    string
@@ -46,13 +49,13 @@ export class PanelTabs {
 		const known = this.panes.get(id);
 		if(known !== undefined) {
 			known.tab.querySelector('.pcount')?.remove();
-			known.tab.append(...count === undefined ? [] : [el('b', 'pcount', String(count))]);
+			known.tab.append(...countOf(count));
 			return known.pane;
 		}
 		const label = this.order.find(t => t.id === id)?.label ?? id;
 		const tab = button('ptab', '', label, () => this.select(id));
 		tab.setAttribute('role', 'tab');
-		tab.append(label, ...count === undefined ? [] : [el('b', 'pcount', String(count))]);
+		tab.append(label, ...countOf(count));
 		const pane = el('div', 'ppane');
 		pane.setAttribute('role', 'tabpanel');
 		pane.dataset.tab = id;

@@ -168,6 +168,13 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('a for loop over a range binds what its body binds', ['tt <- numeric(0)\nfor(i in 1:9) tt <- c(tt, i)\nmean(tt)', 'p <- rep(NA, 3)\nfor(i in 1:3) p[i] <- i\nsum(p)', 'tt <- 1; p <- 2'], [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]);
 		orders('a for loop may skip its body', ['for(i in v) tt <- i\ntt', 'for(i in 1:3) { if(i > u) next; w <- i }\nw', 'tt <- 1; w <- 1'], [[2, 0, 1], [2, 1, 0]]);
 		orders('a function a function body hands on reads its parameters', ['f <- function(d) lapply(1:2, function(e) d[e])', 'd <- 2'], [[0, 1], [1, 0]]);
+		/* checked with knitr: a chunk whose `eval` is false at knit time reads nothing but what its options read */
+		test('a cell knitr may not run needs what it reads only softly', async() => {
+			const text = rmd(['cran <- Sys.getenv("NOT_CRAN") == "true"']) + '\n```{r eval = cran}\nhead(d)\n```\n\n' + rmd(['d <- 1']);
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
+			const needs = (await analyzeNotebook(analyzer))[1].needs;
+			assert.deepStrictEqual(needs.map(n => [n.name, n.soft]), [['d', true], ['cran', undefined]]);
+		});
 	});
 	/* checked with R: `lm(y ~ x, data = d)` fails with `object 'y' not found` until a cell adds the column `y` to `d` */
 	describe('columns', () => {

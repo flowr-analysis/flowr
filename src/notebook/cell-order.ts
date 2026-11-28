@@ -749,8 +749,12 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		}
 	}
 	/* knitr evaluates the chunk options in the session before the chunk runs, as `eval = cran` reads `cran` */
+	const optionReads = new Set<NodeId>();
 	for(const [i, cell] of cells.entries()) {
-		cell.reads?.forEach(name => raw[i].reads.push({ ...variable(name, SymbolKind.Any), id: `${i}-option-${name}`, call: false, range: SourceRange.from(cell.head ?? cell.from, 1) }));
+		cell.reads?.forEach(name => {
+			optionReads.add(`${i}-option-${name}`);
+			raw[i].reads.push({ ...variable(name, SymbolKind.Any), id: `${i}-option-${name}`, call: false, range: SourceRange.from(cell.head ?? cell.from, 1) });
+		});
 	}
 	const facts: CellFacts[] = cells.map((cell, i) => ({ cell, effects: raw[i].effects.sort((a, b) => before(a.at, b.at)).map(e => e.effect), needs: [], lacks: [] }));
 	const inFormula = (id: NodeId) => RNode.findEnclosing(id, ast.idMap, n => RBinaryOp.is(n) && n.operator === '~') !== undefined;
@@ -842,6 +846,10 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			if(libProviders.length > 0) {
 				needs.push({ ...where, resource: CellResource.Package, anyOf: sourcing.length > 0 ? [...libs, symbol] : libs, providers: libProviders });
 			}
+		}
+		/* what a cell knitr may not run reads it may not need, only what its options read knitr always evaluates */
+		if(f.cell.maybe) {
+			needs.forEach((n, k) => needs[k] = optionReads.has(n.id) ? n : { ...n, soft: true });
 		}
 	}
 	/* a column counts as added only if the data had none of that name before, which the order of the notebook shows: there, it is there whenever read */

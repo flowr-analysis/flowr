@@ -43,8 +43,12 @@ describe('access on stack environments', withTreeSitter(ts => {
 		'x <- 5\ne <- environment()\ne$x', '3@$', ['1@x']);
 	assertReads('e <- globalenv()', ['dollar-access', 'environment-alias'],
 		'x <- 5\ne <- globalenv()\ne$x', '3@$', ['1@x']);
-	assertReads('environment(f) is not the current env', ['dollar-access', 'environment-alias'],
-		'x <- 5\nf <- function() 1\ne <- environment(f)\ne$x', '4@$', []);
+	assertReads('environment(f) of a function defined at the top level is the global env', ['dollar-access', 'environment-alias'],
+		'x <- 5\nf <- function() 1\ne <- environment(f)\ne$x', '4@$', ['1@x']);
+	assertReads('environment(f) of a closure made in a call is not the current env', ['dollar-access', 'environment-alias'],
+		'x <- 5\ng <- function() function() 1\nf <- g()\ne <- environment(f)\ne$x', '5@$', []);
+	assertReads('environment(f) of an unknown f is not the current env', ['dollar-access', 'environment-alias'],
+		'x <- 5\ne <- environment(f)\ne$x', '3@$', []);
 	assertReads('assignment through the stack env keeps the old definition readable', ['dollar-access', 'search-path'],
 		'x <- 5\n.GlobalEnv$x <- 1\nprint(x)', '3@x', ['1@x']);
 }));

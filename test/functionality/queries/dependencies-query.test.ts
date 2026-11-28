@@ -314,6 +314,11 @@ describe('Dependencies Query', withTreeSitter(parser => {
 			{ nodeId: '2@library', functionName: 'library', value: 'dplyr' }
 		] });
 
+		/* a later unknown side effect forgets values only from there on */
+		testQuery('Apply of require before a source', 'p <- "dplyr"\nsapply(p, require, character.only=TRUE)\nsource("a.R")', { library: [
+			{ nodeId: '2@require', functionName: 'require', value: 'dplyr' }
+		] }, { enabledCategories: ['library'] });
+
 		/* with character.only the symbol is read as a variable, and there is none of that name */
 		testQuery('Library of a package name with character only', 'library(dplyr, character.only=TRUE)', { library: [
 			{ nodeId: '1@library', functionName: 'library', value: 'unknown', lexemeOfArgument: 'dplyr', argumentId: '1:9' }

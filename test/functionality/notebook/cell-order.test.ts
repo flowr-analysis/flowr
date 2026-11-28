@@ -246,6 +246,15 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		/* running the stale cell again brings it and only it up to date */
 		assert.deepStrictEqual(states([0, 2, 3, 0, 2]), ['0:up to date', '2:up to date', '3:stale<2']);
 	});
+	test('a cell that failed bound nothing after the read it failed on', async() => {
+		const facts = await scriptFacts(parser, ['print(z)\nb <- 1', 'z <- 1', 'print(b)']);
+		assert.deepStrictEqual(runStates(facts, [0, 1, 2]).map(s => `${s.cell}:${s.state}`), ['0:missing', '1:up to date', '2:missing']);
+	});
+	test('a cell is stale only for the cell it used', async() => {
+		const facts = await factsOf(parser, ['a <- 1', 'b <- a', 'b <- 2', 'print(b)']);
+		/* cell 1 is stale, but cell 3 used the b of cell 2 */
+		assert.deepStrictEqual(runStates(facts, [0, 1, 2, 3, 0]).map(s => `${s.cell}:${s.state}`), ['0:up to date', '1:stale', '2:up to date', '3:up to date']);
+	});
 	test('a cell building on its own result, and a name several cells bind anew', async() => {
 		const facts = await factsOf(parser, ['x <- 0', 'x <- x + 1', 'print(x)', 'y <- 1', 'y <- 2', 'print(y)']);
 		const hazards = orderHazards(facts).map(h => `${h.kind} ${h.cell} ${h.need.name} ${h.providers.join(',')}`);

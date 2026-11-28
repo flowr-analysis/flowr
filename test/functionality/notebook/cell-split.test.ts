@@ -39,6 +39,10 @@ describe('Breaking a cycle of cells', withTreeSitter(parser => {
 	test('a statement moves to the end of the notebook', async() => {
 		assert.deepStrictEqual(await split(['x <- y\nz <- 1', 'y <- z']), { cell: 0, from: 2, to: 2, before: undefined });
 	});
+	test('a statement moves just below its own cell', async() => {
+		/* `b <- e + 1` reads the `e` its cell binds after it, so it goes into a cell of its own between the two */
+		assert.deepStrictEqual(await split(['b <- e + 1\na <- 1\ne <- 1', 'print(e)\ne <- b + 1\nb <- 1']), { cell: 0, from: 2, to: 2, before: 1 });
+	});
 	test('a notebook that no order runs for want of what no cell provides needs no split', async() => {
 		/* `e` is gone before it is read, wherever the cells run */
 		assert.isUndefined(await split(['a <- 1\nb <- a + 1', 'rm(e)\ne <- e + 1', 'd[1] <- 2']));

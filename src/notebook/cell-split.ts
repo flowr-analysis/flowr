@@ -35,11 +35,11 @@ export async function splitForCycle(analyzer: ReadonlyFlowrAnalysisProvider): Pr
 	const units = await analyzeNotebook(analyzer, statements.map(s => s.unit));
 	const inDocument = statements.map((_, i) => i);
 	for(const [s, { cell }] of statements.entries()) {
-		/* the statement runs just above the first statement of the cell `before` (or at the end), the rest as they are */
+		/* the statement runs just above the first statement of the cell `before` (or at the end), the rest as they are, those of its own cell too */
 		for(const before of [...facts.keys(), undefined]) {
 			const at = before === undefined ? statements.length : statements.findIndex(t => t.cell === before);
 			const order = [...inDocument.slice(0, at).filter(i => i !== s), s, ...inDocument.slice(at).filter(i => i !== s)];
-			if(before !== cell && before !== cell + 1 && runs(units, order)) {
+			if(runs(units, order)) {
 				return { cell, from: statements[s].unit.from, to: statements[s].unit.to, before };
 			}
 		}

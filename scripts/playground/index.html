@@ -44,7 +44,7 @@ code, pre { font-family: var(--mono); }
 @media (max-width: 80rem) { .bar .note { display: none; } }
 
 /* the tools and the run button move as one, so a narrow pane never splits them over two rows */
-.actions { display: inline-flex; align-items: center; margin-left: auto; position: relative; }
+.actions { display: inline-flex; align-items: center; margin-left: auto; position: relative; min-width: 0; }
 .tools { display: inline-flex; align-items: center; gap: .3rem; margin: 0 0 .3rem; }
 .tools button {
 	display: inline-flex; align-items: center; gap: .3rem; font: inherit; font-size: .74rem; padding: .1rem .55rem; cursor: pointer;
@@ -64,7 +64,10 @@ code, pre { font-family: var(--mono); }
 .tools button:hover { border-color: var(--accent); color: var(--accent); }
 .tools .sharenote { color: var(--muted); font-size: .74rem; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; }
 /* whether the notebook runs top to bottom, at a glance, with the details below it on a click: they hang from the right edge of the pane, never wider than it, wherever the chip sits */
-.nbstatus { margin: 0 .5rem .3rem 0; }
+.nbstatus { margin: 0 .5rem .3rem 0; min-width: 0; }
+/* a long status gives way to the run button on a narrow pane, its full text is in the panel */
+.nbchip { max-width: 100%; }
+.nbchip .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nbchip {
 	display: inline-flex; align-items: center; gap: .3rem; font: inherit; font-size: .74rem; padding: .1rem .55rem; cursor: pointer;
 	border-radius: 1rem; border: 1px solid transparent; background: none; color: var(--muted);
@@ -167,6 +170,8 @@ code, pre { font-family: var(--mono); }
 .tabs .tab .x { margin-left: .45rem; padding: 0 .15rem; border-radius: .2rem; color: var(--muted); }
 .tabs .tab .x:hover { color: #d55e00; background: var(--sunk); }
 .tabs > :not(.tablist) { flex: none; }
+/* on its own row above the tabs, the actions shrink to the pane rather than push the run button out of it */
+@container pane (max-width: 36rem) { .tabs > .actions { flex-shrink: 1; } }
 /* below what opened it, kept on screen: the script sets where that is */
 .menu {
 	position: fixed; z-index: 20; display: flex; flex-direction: column; padding: .25rem; min-width: 11rem;

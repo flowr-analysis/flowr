@@ -66,6 +66,9 @@ export const NOTEBOOK_CELL_ORDER = {
 	},
 	prettyPrint: prettyPrintAt(r => r.resource === CellResource.File || r.resource === CellResource.State ? describeSymbol(r) : `\`${r.name}\``, r => {
 		const at = `the cell at line ${r.providedAt.join(' or ')}`;
+		if(r.providers.length === 0) {
+			return 'is drawn on, but each cell starts with a new plot when the notebook is knitted, so this fails.';
+		}
 		switch(r.resource) {
 			case CellResource.Package: return `comes from a package that only ${at} loads, so the notebook fails when run top to bottom.`;
 			case CellResource.File:    return `is read before ${at} writes it, so the notebook fails on a fresh checkout.`;

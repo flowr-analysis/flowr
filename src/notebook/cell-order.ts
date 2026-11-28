@@ -33,12 +33,14 @@ import { executeDependenciesQuery } from '../queries/catalog/dependencies-query/
 
 /** A code cell of a notebook as the lines of its code, `head` and `tail` being the lines of its fences or marker if it has them. */
 export interface NotebookCell {
-	readonly from:  number
-	readonly to:    number
-	readonly head?: number
-	readonly tail?: number
+	readonly from:     number
+	readonly to:       number
+	readonly head?:    number
+	readonly tail?:    number
 	/** the file the lines are in, any file of the analysis if omitted */
-	readonly file?: string
+	readonly file?:    string
+	/** the cell starts with a new plot, as knitr and Jupyter give each cell one, so it cannot draw on the plot of another */
+	readonly newPlot?: true
 }
 
 /** Whether a name is bound to a function, to something else, or either. */
@@ -128,7 +130,7 @@ function trackedState(name: string): string | undefined {
 
 const lineCount = (code: string) => code.replace(/\n$/, '').split('\n').length;
 /** a cell whose code starts in the line after the fence `head` and is closed by a fence after it */
-const fenced = (head: number, code: string): NotebookCell => ({ head, from: head + 1, to: head + lineCount(code), tail: head + lineCount(code) + 1 });
+const fenced = (head: number, code: string): NotebookCell => ({ head, from: head + 1, to: head + lineCount(code), tail: head + lineCount(code) + 1, newPlot: true });
 
 /**
  * The code cells of a notebook: the chunks of R Markdown, Quarto, and Sweave, the code cells of a Jupyter notebook,
@@ -153,7 +155,7 @@ export function notebookCells(file: FlowrFileProvider | undefined): NotebookCell
 		return jupyterCells(file.rawText()).flatMap(([code, source]) => {
 			const from = line;
 			line += source.split('\n').length;
-			return code && source.trim() !== '' ? [{ from, to: line - 1 }] : [];
+			return code && source.trim() !== '' ? [{ from, to: line - 1, newPlot: true }] : [];
 		});
 	}
 	return scriptCells(file?.content().toString() ?? '');
@@ -450,6 +452,12 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			if(use.deferred && provides(f, symbol) || setBefore) {
 				continue;
 			}
+			/* a cell that starts with a new plot draws on no plot of another cell, it fails without one of its own */
+			const ownPlot = f.cell.newPlot === true && use.resource === CellResource.State && use.name === PlotState.name;
+			if(ownPlot) {
+				needs.push({ name: use.name, resource: use.resource, id: use.id, range: rangeOf(use.id), anyOf: [symbol], providers: [] });
+				continue;
+			}
 			const providers = facts.flatMap((o, j) => j !== i && provides(o, symbol) ? [j] : []);
 			/* what R provides itself (base functions, data sets) runs without any cell, a cell redefining it only changes what it reads */
 			const byR = use.resource === CellResource.Variable && providedByR(use.name, use.kind);
@@ -549,6 +557,8 @@ const satisfied = (session: Session, need: CellNeed) => need.anyOf.some(want => 
 }));
 
 function run(session: Session, facts: CellFacts): void {
+	/* knitr and Jupyter give each cell a new plot, so what a cell plots ends with it */
+	const plotted = facts.cell.newPlot === true;
 	for(const e of facts.effects) {
 		if('binds' in e) {
 			session.set(sessionKey(e.binds), e.binds.kind);
@@ -560,6 +570,9 @@ function run(session: Session, facts: CellFacts): void {
 				session.delete(key);
 			}
 		}
+	}
+	if(plotted) {
+		session.delete(sessionKey(PlotState));
 	}
 }
 
@@ -654,7 +667,7 @@ export function orderHazards(facts: readonly CellFacts[]): OrderHazard[] {
 		if(rebinds(f, need)) {
 			return [{ kind: HazardKind.Accumulates, cell, need, providers: need.providers }];
 		}
-		if(need.resource === CellResource.State && need.name === PlotState.name) {
+		if(need.resource === CellResource.State && need.name === PlotState.name && need.providers.length > 0) {
 			return [{ kind: HazardKind.Draws, cell, need, providers: need.providers }];
 		}
 		const anew = need.resource === CellResource.Variable ? need.providers.filter(p => !reads(facts[p], need)) : [];
@@ -724,16 +737,16 @@ export function reorderCells(rows: readonly string[], facts: readonly CellFacts[
 	return undefined;
 }
 
-/** What the runs of a session mean for a cell that ran, worst first. */
+/** What the runs of a session mean for a cell that ran, in the order they are checked. */
 export enum RunState {
+	/** its code changed since it ran, so its run says nothing about the code as it is now */
+	Edited = 'edited',
 	/** when it last ran, something it needs was missing, see {@link CellRunState#missing} */
 	Missing = 'missing',
 	/** it used what only a cell below provides, which running the notebook top to bottom does not reproduce */
 	OutOfOrder = 'out of order',
 	/** it builds on its own last result and ran again since a cell it reads first bound it, see {@link CellRunState#because} */
 	Repeated = 'repeated',
-	/** its code changed since it ran */
-	Edited = 'edited',
 	/** a cell it reads changed, ran again, or is stale itself since it ran, see {@link CellRunState#because} */
 	Stale = 'stale',
 	UpToDate = 'up to date'
@@ -775,10 +788,11 @@ export function runStates(facts: readonly CellFacts[], runs: readonly CellIndex[
 		const below = facts[i].needs.find(n => !n.soft && (usedProvider(n, k) ?? -1) > i);
 		/* a cell building on its own result that ran more than once since what it builds on was bound anew */
 		const again = facts[i].needs.filter(n => buildsOnItself(facts[i], n)).find(n => runs.slice((runs.slice(0, k).findLastIndex(c => n.providers.includes(c) && !reads(facts[c], n)) + 1), k + 1).filter(c => c === i).length > 1);
-		return missing.length > 0 ? { cell: i, state: RunState.Missing, missing }
-			: below !== undefined ? { cell: i, state: RunState.OutOfOrder, below }
-				: again !== undefined ? { cell: i, state: RunState.Repeated, because: again.providers.find(p => !reads(facts[p], again)) ?? again.providers[0] }
-					: edited.has(i) ? { cell: i, state: RunState.Edited }
+		/* the facts are those of the code as it is now, so they say nothing about the run of a cell edited since */
+		return edited.has(i) ? { cell: i, state: RunState.Edited }
+			: missing.length > 0 ? { cell: i, state: RunState.Missing, missing }
+				: below !== undefined ? { cell: i, state: RunState.OutOfOrder, below }
+					: again !== undefined ? { cell: i, state: RunState.Repeated, because: again.providers.find(p => !reads(facts[p], again)) ?? again.providers[0] }
 						: stale.has(i) ? { cell: i, state: RunState.Stale, because: stale.get(i) }
 							: { cell: i, state: RunState.UpToDate };
 	});
@@ -833,15 +847,17 @@ export function describeRunStates(facts: readonly CellFacts[], states: readonly 
 export function describeFailure(failure: OrderFailure, name: CellNamer = byNumber): string | undefined {
 	const hard = failure.missing.filter(m => !m.soft);
 	const needs = uniqueArray(hard.map(describeNeed));
-	return hard.length === 0 ? undefined : `cell ${name(failure.cell)} uses ${needs.join(', ')} from ${listed(hard.flatMap(m => m.providers), name)}, which comes after it`;
+	const from = hard.flatMap(m => m.providers);
+	return hard.length === 0 ? undefined : from.length === 0 ? `cell ${name(failure.cell)} uses ${needs.join(', ')}, which no cell before it provides`
+		: `cell ${name(failure.cell)} uses ${needs.join(', ')} from ${listed(from, name)}, which comes after it`;
 }
 
 /** A hazard of {@link orderHazards} in words: what the cell reads, and what to run before it. */
 export function describeHazard(hazard: OrderHazard, name: CellNamer = byNumber): string {
 	switch(hazard.kind) {
-		case HazardKind.Accumulates: return `cell ${name(hazard.cell)} changes ${describeNeed(hazard.need)} based on its old value. Run it twice and you get a different result. Run ${listed(hazard.providers, name)} first.`;
-		case HazardKind.Draws:       return `cell ${name(hazard.cell)} adds to the plot of ${listed(hazard.providers, name)}. Run it twice and it draws twice. Run ${listed(hazard.providers, name)} first.`;
-		default:                     return `cell ${name(hazard.cell)} uses ${describeNeed(hazard.need)}, which ${listed(hazard.providers, name, ' and ')} both set. It gets whichever ran last.`;
+		case HazardKind.Accumulates: return `cell ${name(hazard.cell)} changes ${describeNeed(hazard.need)} based on its old value, so rerun ${listed(hazard.providers, name)} first`;
+		case HazardKind.Draws:       return `cell ${name(hazard.cell)} adds to the plot of ${listed(hazard.providers, name)}, so rerun ${listed(hazard.providers, name)} first`;
+		default:                     return `cell ${name(hazard.cell)} uses ${describeNeed(hazard.need)}, which ${listed(hazard.providers, name, ' and ')} both set, so it gets whichever ran last`;
 	}
 }
 

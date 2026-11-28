@@ -21,7 +21,8 @@ export const CellOrderMermaid = {
 	graph(this: void, facts: readonly CellFacts[], dataflow: DataflowGraph, name: (cell: number) => string = i => `${i + 1}`): string {
 		const graph = CellGraph.compute(dataflow, facts);
 		const mark = new Set(checkOrder(facts, facts.map((_, i) => i)).flatMap(f => f.missing.filter(m => !m.soft).map(m => m.id)));
-		return DataflowMermaid.convert({ graph, includeEnvironments: false, simplified: true, mark, groups: CellGraph.groups(graph, facts, name) }).string;
+		/* the reads point up to what they read, so the first cell to run stands on top */
+		return DataflowMermaid.convert({ graph, prefix: 'flowchart BT', includeEnvironments: false, simplified: true, mark, groups: CellGraph.groups(graph, facts, name) }).string;
 	},
 	/** the working orders as a tree of the cells they run first, an order that cannot run all cells ends in a stuck leaf */
 	orders(this: void, facts: readonly CellFacts[], name: (cell: number) => string = i => `cell ${i + 1}`, limit = MaxShownOrders): string {

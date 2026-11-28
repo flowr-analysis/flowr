@@ -17,12 +17,18 @@ async function factsOf(parser: KnownParser, cells: readonly string[], sigDb?: Si
 	return analyzeNotebook(analyzer);
 }
 
+/** the cells as `# %%` cells of a script, run in one session that keeps its plot from cell to cell */
+async function scriptFacts(parser: KnownParser, cells: readonly string[]) {
+	const analyzer = await analyze(parser, { request: 'file', content: 'nb.R' }, { files: [new FlowrInlineTextFile('nb.R', cells.map(c => `# %%\n${c}`).join('\n'))] });
+	return analyzeNotebook(analyzer);
+}
+
 const key = (orders: readonly (readonly number[])[]) => orders.map(o => o.join(',')).sort();
 
 describe('Notebook cell orders', withTreeSitter(parser => {
-	function orders(name: string, cells: readonly string[], expected: readonly (readonly number[])[], sigDb?: SigDbSource) {
+	function orders(name: string, cells: readonly string[], expected: readonly (readonly number[])[], sigDb?: SigDbSource, session = false) {
 		test(name, async() => {
-			const facts = await factsOf(parser, cells, sigDb);
+			const facts = session ? await scriptFacts(parser, cells) : await factsOf(parser, cells, sigDb);
 			assert.lengthOf(facts, cells.length, 'every cell is found');
 			assert.deepStrictEqual(key(workingOrders(facts).toArray()), key(expected));
 		});
@@ -61,10 +67,16 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('rm of a function', ['f <- function() 1', 'rm(f)', 'f()'], [[0, 1], [0, 2, 1], [1, 0, 2]]);
 		orders('rm all keeps libraries attached', ['library(dplyr)', 'rm(list = ls())', 'mutate(df)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2]]);
 	});
-	describe('plots', () => {
-		orders('plot and lines', ['x <- c(1,2,3)', 'plot(x)', 'lines(x)'], [[0, 1, 2]]);
-		orders('dev.off', ['x <- c(1,2,3)', 'plot(x)', 'dev.off()', 'lines(x)'], [[0, 1, 2], [0, 1, 3, 2]]);
-		orders('multiple plots', ['x <- c(1,2,3)', 'plot(x)', 'plot(x)', 'lines(x)'], [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 2, 3, 1]]);
+	/* a session keeps its plot from cell to cell, a knitted notebook (as knitr does, checked in R) starts each cell with a new one */
+	describe('plots in a session', () => {
+		orders('plot and lines', ['x <- c(1,2,3)', 'plot(x)', 'lines(x)'], [[0, 1, 2]], undefined, true);
+		orders('dev.off', ['x <- c(1,2,3)', 'plot(x)', 'dev.off()', 'lines(x)'], [[0, 1, 2], [0, 1, 3, 2]], undefined, true);
+		orders('multiple plots', ['x <- c(1,2,3)', 'plot(x)', 'plot(x)', 'lines(x)'], [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 2, 3, 1]], undefined, true);
+		orders('a plot drawn from a formula opens the plot', ['d <- data.frame(x = 1:3, y = 1:3)', 'plot(y ~ x, data = d)', 'abline(1, 1)'], [[0, 1, 2]], undefined, true);
+	});
+	describe('plots in a knitted notebook', () => {
+		orders('lines without a plot of its cell never run', ['x <- c(1,2,3)', 'plot(x)', 'lines(x)'], [[0, 1]]);
+		orders('a cell that plots and draws on it runs', ['x <- c(1,2,3)', 'plot(x); lines(x)'], [[0, 1]]);
 	});
 	describe('libraries', () => {
 		orders('unresolved call goes to its library', ['library(dplyr)', 'mutate()'], [[0, 1]]);
@@ -85,7 +97,6 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 	describe('what R provides itself', () => {
 		orders('a data set a later cell redefines is there before', ['head(mtcars)', 'mtcars <- mtcars[1:3, ]'], [[0, 1], [1, 0]]);
 		orders('a base function a loaded package also exports needs no package', ['x <- union(1, 2)', 'library(dplyr)'], [[0, 1], [1, 0]]);
-		orders('a plot drawn from a formula opens the plot', ['d <- data.frame(x = 1:3, y = 1:3)', 'plot(y ~ x, data = d)', 'abline(1, 1)'], [[0, 1, 2]]);
 	});
 	describe('bindings beyond assignments', () => {
 		orders('assign binds the name it is given', ['assign("x", 1)', 'y <- x + 1'], [[0, 1]]);
@@ -159,8 +170,13 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		assert.deepStrictEqual(states([0, 1, 2, 1]), ['0:up to date', '1:repeated<0', '2:stale<1']);
 		assert.deepStrictEqual(states([0, 1, 1, 0, 1]), ['0:up to date', '1:up to date']);
 	});
+	test('in a knitted notebook each cell starts with a new plot, so drawing on that of another fails', async() => {
+		const facts = await factsOf(parser, ['plot(1:3)', 'abline(h = 2)']);
+		assert.deepStrictEqual(checkOrder(facts, [0, 1]).map(f => [f.cell, f.missing.map(m => [m.name, m.providers])]), [[1, [['plot', []]]]]);
+		assert.deepStrictEqual(orderHazards(facts), []);
+	});
 	test('a cell that adds to the plot of another draws again with each rerun, one that opens its own plot does not', async() => {
-		const facts = await factsOf(parser, ['plot(1:3)', 'abline(h = 2)', 'plot(4:6); abline(h = 5)']);
+		const facts = await scriptFacts(parser, ['plot(1:3)', 'abline(h = 2)', 'plot(4:6); abline(h = 5)']);
 		assert.deepStrictEqual(orderHazards(facts).map(h => `${h.kind} ${h.cell} ${h.providers.join(',')}`), [`${HazardKind.Draws} 1 0,2`]);
 		assert.deepStrictEqual(facts[2].needs, []);
 		assert.deepStrictEqual(runStates(facts, [0, 1, 1]).map(s => s.state), ['up to date', 'repeated']);
@@ -269,6 +285,6 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		assert.lengthOf([...r.graph?.vertices(true) ?? []], 4);
 		assert.deepStrictEqual(r.texts?.failures, ['cell show uses y from cell def, which comes after it']);
 		assert.deepStrictEqual(r.texts?.states.map(s => `${s.cell} ${s.label}`), ['1 repeated']);
-		assert.match(r.texts?.hazards[0] ?? '', /^cell inc changes x based on its old value/);
+		assert.match(r.texts?.hazards[0] ?? '', /^cell inc changes x based on its old value, so rerun cell init first/);
 	});
 }));

@@ -3075,7 +3075,12 @@ async function showFileOrder(built: FlowrAnalyzer): Promise<void> {
 		host?.toggleAttribute('hidden', true);
 		return;
 	}
-	showProjectStatus(host, facts, projectEntry(built), i => fileName(facts[i].cell.file), () => tabs.select(PlaygroundBox.Lints));
+	/* the fix of the lint rule adds the main.R, the same one the lints tab offers */
+	const fix = () => void built.query([{ type: 'linter', rules: ['project-entry-point'] }]).then(answer => {
+		const found = (answer.linter.results['project-entry-point'] as { results?: readonly { quickFix?: readonly LintQuickFix[] }[] } | undefined)?.results ?? [];
+		applyFixes(found.flatMap(f => f.quickFix ?? []));
+	});
+	showProjectStatus(host, facts, projectEntry(built), i => fileName(facts[i].cell.file), file => openFile(files.find(f => file.endsWith(f.name))?.name ?? file), fix);
 }
 
 /** the tabs the page fills itself, only the open one being built */

@@ -11,7 +11,7 @@ import { button, el } from '../page-lib/dom';
 import { codeOfInput, isRSession, parseRSession, PromptWidth } from './r-session';
 import { jupyterRecordedRuns } from '../../src/project/plugins/file-plugins/files/flowr-jupyter-file';
 import type { SourceRange } from '../../src/util/range';
-import { affectedCells, type CellFacts, checkOrder, describeFailure, describeHazard, describeLinks, describeNeed, describeRunStates, orderHazards, reorderCells, runStates, RunState, workingOrders } from '../../src/notebook/cell-order';
+import { affectedCells, type CellFacts, checkOrder, describeFailure, describeHazard, describeNeed, describeRunStates, orderHazards, reorderCells, runStates, RunState, workingOrders } from '../../src/notebook/cell-order';
 
 /** Whether the file is an R Markdown or Quarto document. */
 export const isMarkdownDocument = (name: string): boolean => /\.(rmd|rmarkdown|qmd)$/i.test(name);
@@ -1087,6 +1087,36 @@ function decorate(view: EditorView, markdown: boolean, editable: boolean, runs: 
 	return Decoration.set(found, true);
 }
 
+/** what each cell (or file) reads of the others, as chips to go to */
+type CellLink = { readonly cell: CellChip, readonly names: readonly string[], readonly from: readonly CellChip[] };
+function linksOf(facts: readonly CellFacts[], chip: (i: number) => CellChip): CellLink[] {
+	return facts.flatMap((f, i) => {
+		const hard = f.needs.filter(n => !n.soft);
+		return hard.length === 0 ? [] : [{ cell: chip(i), names: uniqueArray(hard.map(describeNeed)), from: uniqueArray(hard.flatMap(n => n.providers)).map(chip) }];
+	});
+}
+
+/** the links as rows under `head`, the first few right away and the rest under a fold, so many cells or files stay readable */
+function detailRows(head: string, links: readonly CellLink[], chipOf: (c: CellChip) => HTMLElement): HTMLElement[] {
+	if(links.length === 0) {
+		return [];
+	}
+	const rowsOf = (shown: readonly CellLink[]) => {
+		const rows = el('div', 'nbpanel-links');
+		for(const link of shown) {
+			const names = el('span', 'nbpanel-names');
+			names.append(...link.names.map(n => el('code', '', n)));
+			const from = el('span', 'nbpanel-from');
+			from.append(...link.from.map(c => chipOf(c)));
+			rows.append(chipOf(link.cell), el('span', 'nbpanel-muted', 'reads'), names, el('span', 'nbpanel-muted', 'from'), from);
+		}
+		return rows;
+	};
+	const more = el('details', 'nbpanel-more');
+	more.append(el('summary', 'nbpanel-muted', `${links.length - ShownLinks} more`), rowsOf(links.slice(ShownLinks)));
+	return [el('div', 'nbpanel-head', head), rowsOf(links.slice(0, ShownLinks)), ...links.length > ShownLinks ? [more] : []];
+}
+
 /** a cell as the panel names it, with the line its code starts at */
 interface CellChip {
 	readonly name:  string
@@ -1106,7 +1136,7 @@ interface NotebookStatus {
 	/** what makes results depend on reruns and on which of several cells ran last */
 	readonly hazards:  readonly string[]
 	/** what each cell reads from which others */
-	readonly links:    readonly { readonly cell: CellChip, readonly names: readonly string[], readonly from: readonly CellChip[] }[]
+	readonly links:    readonly CellLink[]
 	/** how many cells run */
 	readonly cells:    number
 	/** how many of the first 256 orders run all cells */
@@ -1151,14 +1181,10 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 			issues:  code.flatMap(c => status.get(c.from)?.[2] === true ? [{ cell: { name: titleOf(c, cells), line: c.from }, why: status.get(c.from)?.[1] ?? '' }] : []),
 			stale:   [...status.values()].filter(s => /^(stale|edited|missing|repeated)/.test(s[0])).length,
 			hazards: orderHazards(cellFacts).map(h => describeHazard(h, i => nameOfFact(cells, i))),
-			links:   cellFacts.flatMap((f, i) => {
-				const hard = f.needs.filter(n => !n.soft);
-				const chip = (c: number): CellChip => ({ name: nameOfFact(cells, c), line: cellFacts[c]?.cell.from });
-				return hard.length === 0 ? [] : [{ cell: chip(i), names: uniqueArray(hard.map(describeNeed)), from: uniqueArray(hard.flatMap(n => n.providers)).map(chip) }];
-			}),
-			cells:  cellFacts.length,
-			orders: ordersOfFacts().count,
-			trace:  ran(state).map(r => {
+			links:   linksOf(cellFacts, c => ({ name: nameOfFact(cells, c), line: cellFacts[c]?.cell.from })),
+			cells:   cellFacts.length,
+			orders:  ordersOfFacts().count,
+			trace:   ran(state).map(r => {
 				const cell = cellOfRun(state, code, r);
 				return { name: cell === undefined ? `${r.cell + 1}` : titleOf(cell, cells), wrong: cell !== undefined && status.get(cell.from)?.[2] === true, ms: r.ms, line: cell?.from };
 			}),
@@ -1202,26 +1228,7 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 		} else if(failing.length === 0) {
 			panel.append(el('div', 'nbpanel-line nbpanel-muted', `${shown.cells} cell${shown.cells === 1 ? '' : 's'}, ${orders >= 256 ? 'many orders run' : orders === 1 ? 'one order runs' : `${orders} orders run`} ${shown.cells === 1 ? 'it' : 'them all'}`));
 		}
-		if(links.length > 0) {
-			/* the first few cells right away, the rest under a fold */
-			const rowsOf = (shown: typeof links) => {
-				const rows = el('div', 'nbpanel-links');
-				for(const link of shown) {
-					const names = el('span', 'nbpanel-names');
-					names.append(...link.names.map(n => el('code', '', n)));
-					const from = el('span', 'nbpanel-from');
-					from.append(...link.from.map(c => chipOf(c)));
-					rows.append(chipOf(link.cell), el('span', 'nbpanel-muted', 'reads'), names, el('span', 'nbpanel-muted', 'from'), from);
-				}
-				return rows;
-			};
-			panel.append(el('div', 'nbpanel-head', 'Cell details'), rowsOf(links.slice(0, ShownLinks)));
-			if(links.length > ShownLinks) {
-				const more = el('details', 'nbpanel-more');
-				more.append(el('summary', 'nbpanel-muted', `${links.length - ShownLinks} more cells`), rowsOf(links.slice(ShownLinks)));
-				panel.append(more);
-			}
-		}
+		panel.append(...detailRows('Cell details', links, chipOf));
 		if(hazards.length > 0) {
 			panel.append(el('div', 'nbpanel-head', 'Reruns change results'), ...hazards.map(h => el('div', 'nbpanel-line', h)));
 		}
@@ -1316,18 +1323,35 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
  * The status of a project of several scripts that read of each other, shown as the notebook status is: whether an entry
  * file says in which order they run, else the order that works. Nothing shows for a project whose files do not read of each other.
  */
-export function showProjectStatus(host: HTMLElement, facts: readonly CellFacts[], entry: string | undefined, name: (i: number) => string, fix: () => void): void {
-	const links = describeLinks(facts, name);
+export function showProjectStatus(host: HTMLElement, facts: readonly CellFacts[], entry: string | undefined, name: (i: number) => string, open: (file: string) => void, fix: () => void): void {
+	const chip = (i: number): CellChip => ({ name: name(i), line: i });
+	const links = linksOf(facts, chip);
 	if(links.length === 0) {
 		host.hidden = true;
 		return;
 	}
 	const order = workingOrders(facts).take(256).find(o => o.length === facts.length);
 	const wrong = entry === undefined;
-	const chip = button(`nbchip${wrong ? ' nbchip-issue' : ''}`, '', [...links, entry === undefined ? 'no file says in which order the files run' : `${entry} says in which order they run`].join('\n'), fix);
-	chip.append(wrong ? iconOf('cm-cell-warn', WarnIcon, '') : iconOf('cm-cell-ok', CheckIcon, ''),
-		el('span', 'label', !wrong ? `runs via ${entry}` : order === undefined ? 'files read of each other in a cycle' : `no main.R, works as ${order.map(name).join(' \u2192 ')}`));
-	host.replaceChildren(chip);
+	const toggle = button(`nbchip${wrong ? ' nbchip-issue' : ''}`, '', 'how the files of the project run together', () => panel.toggleAttribute('hidden'));
+	/* the label stays short however many files there are, the panel names them */
+	toggle.append(wrong ? iconOf('cm-cell-warn', WarnIcon, '') : iconOf('cm-cell-ok', CheckIcon, ''),
+		el('span', 'label', !wrong ? `runs via ${entry}` : order === undefined ? 'files in a cycle' : `${facts.length} files, no main.R`));
+	const goTo = (c: CellChip) => button('nbstep', c.name, `open ${c.name}`, () => open(facts[c.line ?? 0]?.cell.file ?? c.name));
+	const panel = el('div', 'nbpanel');
+	panel.hidden = true;
+	panel.append(el('div', `nbpanel-head${wrong ? ' nbpanel-repro' : ' nbpanel-ok'}`, wrong ? 'No file says in which order the files run' : `${entry} says in which order the files run`));
+	if(wrong && order !== undefined) {
+		const steps = el('div', 'nbpanel-line nbpanel-trace');
+		steps.append(el('span', 'nbpanel-muted', 'works as'), ...order.flatMap((i, at) => [...at === 0 ? [] : [el('span', 'nbpanel-muted', '\u2192')], goTo(chip(i))]));
+		panel.append(steps);
+	}
+	panel.append(...detailRows('File details', links, goTo));
+	if(wrong && order !== undefined) {
+		const acts = el('div', 'nbpanel-acts');
+		acts.append(button('nbact', 'Add a main.R', 'add a main.R that sources the files in this order (ctrl+z takes it back)', fix));
+		panel.append(acts);
+	}
+	host.replaceChildren(toggle, panel);
 	host.hidden = false;
 }
 

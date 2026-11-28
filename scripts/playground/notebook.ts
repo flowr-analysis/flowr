@@ -17,7 +17,7 @@ import type { SourceRange } from '../../src/util/range';
 import { affectedCells, type CellFacts, checkOrder, describeFailure, describeHazard, describeNeed, describeRunStates, orderHazards, reorderCells, runStates, RunState, workingOrders } from '../../src/notebook/cell-order';
 
 /** Whether the file is an R Markdown or Quarto document. */
-export const isMarkdownDocument = (name: string): boolean => /\.(rmd|rmarkdown|qmd)$/i.test(name);
+const isMarkdownDocument = (name: string): boolean => /\.(rmd|rmarkdown|qmd)$/i.test(name);
 /** Whether the file is a Sweave document, R chunks in LaTeX. */
 const isSweave = (name: string): boolean => /\.rnw$/i.test(name);
 
@@ -885,8 +885,7 @@ function cellRunning(file: string, markdown: boolean, run: CellRunner): { readon
 	function outputOf(view: EditorView, index: number): HTMLElement {
 		let box = outputs.get(index);
 		if(box === undefined) {
-			const shown = el('div', 'cm-cell-output');
-			shown.append(button('cm-cell-output-x', 'x', 'close the output', () => (outputs.delete(index), view.dispatch({ effects: outputsChanged.of(null) }))), el('div', 'cm-cell-output-body'));
+			const shown = wrap('div', 'cm-cell-output', button('cm-cell-output-x', 'x', 'close the output', () => (outputs.delete(index), view.dispatch({ effects: outputsChanged.of(null) }))), el('div', 'cm-cell-output-body'));
 			outputs.set(index, box = shown);
 			view.dispatch({ effects: outputsChanged.of(null) });
 		}
@@ -1599,7 +1598,7 @@ const cellLook = EditorView.theme({
 });
 
 /** a Jupyter notebook as an R script in the percent format, text cells as comments */
-export function notebookAsScript(json: string): string {
+function notebookAsScript(json: string): string {
 	const { cells } = JSON.parse(json) as Partial<INotebookContent>;
 	if(!Array.isArray(cells)) {
 		throw new Error('not a Jupyter notebook, it has no cells');

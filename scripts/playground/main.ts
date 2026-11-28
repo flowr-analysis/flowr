@@ -1032,8 +1032,7 @@ const configTips = hoverTooltip((view, pos) => {
 		end:    key.to,
 		above:  true,
 		create: () => {
-			const dom = el('div', 'cm-valuetip');
-			dom.append(el('div', 'tcall', `${key.path.join('.')}${info.t === undefined ? '' : `: ${info.t}`}`), ...said.length > 0 ? [el('div', 'tabout', said)] : []);
+			const dom = wrap('div', 'cm-valuetip', el('div', 'tcall', `${key.path.join('.')}${info.t === undefined ? '' : `: ${info.t}`}`), ...said.length > 0 ? [el('div', 'tabout', said)] : []);
 			return { dom };
 		}
 	};
@@ -2162,8 +2161,7 @@ const cursorName = () => cursorTarget().name;
 function section(box: string, count?: number, aside?: string, ...end: Node[]): HTMLElement {
 	const pane = tabs.pane(box, count);
 	if(aside !== undefined || end.length > 0) {
-		const bar = el('div', 'pbar');
-		bar.append(...aside === undefined ? [] : [el('span', 'aside', aside)], ...end);
+		const bar = wrap('div', 'pbar', ...aside === undefined ? [] : [el('span', 'aside', aside)], ...end);
 		pane.append(bar);
 	}
 	const body = el('div', 'sbody');
@@ -2872,8 +2870,7 @@ const graphMatches = () => GraphKinds.filter(([kind, label, what]) => !shownGrap
 function showGraphSuggestions(): void {
 	/* what the open file cannot show stays in the list, grayed out with why */
 	const unavailable = GraphKinds.filter(([kind]) => !shownGraphs.has(kind) && missingGraphs.has(kind)).map(([kind, label]) => {
-		const item = el('li', 'gsugg off');
-		item.append(el('b', undefined, label), el('span', undefined, missingGraphs.get(kind) ?? ''));
+		const item = wrap('li', 'gsugg off', el('b', undefined, label), el('span', undefined, missingGraphs.get(kind) ?? ''));
 		return item;
 	});
 	graphSuggest.replaceChildren(...graphMatches().map(([kind, label, what]) => {
@@ -3534,8 +3531,7 @@ async function analyze(): Promise<number> {
 	showCellFacts(editor, await analyzeNotebook(built, transcript), files[active].name, transcript === undefined ? await splitForCycle(built) : undefined);
 	shownLints = marked;
 	const fixable = found.flatMap(f => f.quickFix);
-	const acts = el('span', 'acts');
-	acts.append(...fixable.length > 0 ? [fixButton(fixable, `fix ${fixable.length}`, uniqueArray(fixable.map(fix => fix.description)).join('\n'))] : [], suggestRule());
+	const acts = wrap('span', 'acts', ...fixable.length > 0 ? [fixButton(fixable, `fix ${fixable.length}`, uniqueArray(fixable.map(fix => fix.description)).join('\n'))] : [], suggestRule());
 	const errors = found.filter(f => isError(f.rule)).length;
 	const lintBody = section(PlaygroundBox.Lints, found.length,
 		found.length === 0 ? undefined : [errors > 0 ? counted(errors, 'error') : '', found.length > errors ? counted(found.length - errors, 'warning') : ''].filter(Boolean).join(' · '), acts);

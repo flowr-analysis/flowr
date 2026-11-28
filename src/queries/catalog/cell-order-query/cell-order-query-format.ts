@@ -4,7 +4,8 @@ import type { QueryResults, SupportedQuery } from '../../query';
 import { queryHeader } from '../../query-print';
 import { metaSince } from '../../query-meta';
 import { CellGraph } from '../../../notebook/cell-graph';
-import { affectedCells, analyzeNotebook, analyzeProject, type projectFiles, type CellRunState, describeFailure, describeHazard, describeLinks, describeRunStates, firstWorkingOrder, type OrderHazard, orderHazards, type RunStateText, runStates, type CellFacts, type CellIndex, checkOrder, describeNeed, type NotebookCell, type OrderFailure, workingOrders } from '../../../notebook/cell-order';
+import { type CellSplit, cellsInCycle, splitForCycle } from '../../../notebook/cell-split';
+import { affectedCells, analyzeNotebook, analyzeProject, type projectFiles, type CellRunState, describeFailure, describeHazard, describeLinks, describeRunStates, firstWorkingOrder, type OrderHazard, projectEntry, orderHazards, type RunStateText, runStates, type CellFacts, type CellIndex, checkOrder, describeNeed, type NotebookCell, type OrderFailure, workingOrders } from '../../../notebook/cell-order';
 
 /**
  * Asks in which orders the code cells of a notebook can run. Cells are numbered from 0 in the order of the document.
@@ -61,7 +62,16 @@ export interface CellOrderAnswer {
 	readonly states?:     readonly CellRunState[]
 	readonly graph?:      CellGraph
 	readonly texts?:      CellOrderTexts
+	/** how many orders run all cells, counting the first {@link CountedOrders} */
+	readonly count:       number
+	/** the cells that need each other so that no order runs them, and the move of one statement that mends it, if one does */
+	readonly cycle?:      { readonly cells: readonly CellIndex[], readonly split?: CellSplit }
+	/** for the files of a project: the file that says in which order they run, if there is one */
+	readonly entry?:      string
 }
+
+/** how many orders the answer counts at most */
+const CountedOrders = 256;
 
 export interface CellOrderQueryResult extends BaseQueryResult {
 	readonly results: readonly CellOrderAnswer[];
@@ -77,13 +87,18 @@ async function executeCellOrderQuery({ analyzer }: BasicQueryData, queries: read
 		const hazards = orderHazards(facts);
 		const states = q.session === undefined ? undefined : runStates(facts, q.session, new Set(q.edited));
 		const name = (i: CellIndex) => q.names?.[i] ?? `${i + 1}`;
+		const first = firstWorkingOrder(facts);
+		const cycle = first === undefined ? cellsInCycle(facts) : [];
 		return {
 			cells:      facts,
 			order,
 			failures,
 			hazards,
 			orders:     orders?.slice(0, q.orders),
-			firstOrder: firstWorkingOrder(facts),
+			firstOrder: first,
+			count:      workingOrders(facts).take(CountedOrders).filter(o => o.length === facts.length).toArray().length,
+			cycle:      cycle.length === 0 ? undefined : { cells: cycle, split: q.files ? undefined : await splitForCycle(analyzer) },
+			entry:      q.files ? projectEntry(analyzer) : undefined,
 			more:       orders === undefined ? undefined : orders.length > (q.orders ?? 0),
 			affected:   q.changed === undefined ? undefined : affectedCells(facts, q.changed),
 			states,

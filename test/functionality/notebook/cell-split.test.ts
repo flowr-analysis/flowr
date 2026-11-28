@@ -47,6 +47,10 @@ describe('Breaking a cycle of cells', withTreeSitter(parser => {
 		/* `e` is gone before it is read, wherever the cells run */
 		assert.isUndefined(await split(['a <- 1\nb <- a + 1', 'rm(e)\ne <- e + 1', 'd[1] <- 2']));
 	});
+	test('a cycle next to a cell that removes what it reads needs more than one move', async() => {
+		/* checked against R: whatever single statement moves, `e <- e + 1` still fails after its `rm(e)` */
+		assert.isUndefined(await split(['x <- y\nz <- 1', 'y <- z', 'rm(e)\ne <- e + 1']));
+	});
 	test('a notebook some order runs needs no split', async() => {
 		assert.isUndefined(await split(['print(y)', 'y <- 1']));
 	});

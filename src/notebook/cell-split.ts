@@ -19,8 +19,9 @@ const runs = (facts: readonly CellFacts[], order: readonly number[]) => checkOrd
  */
 export async function splitForCycle(analyzer: ReadonlyFlowrAnalysisProvider): Promise<CellSplit | undefined> {
 	const facts = await analyzeNotebook(analyzer);
-	/* a notebook that fails for want of what no cell provides fails wherever its statements go */
-	if(facts.length < 2 || firstWorkingOrder(facts) !== undefined || cellsInCycle(facts).length === 0) {
+	/* a notebook that fails for want of what no cell provides fails wherever its statements go, and only moving a statement of a cell in the cycle breaks it */
+	const cycle = new Set(cellsInCycle(facts));
+	if(facts.length < 2 || cycle.size === 0 || firstWorkingOrder(facts) !== undefined) {
 		return undefined;
 	}
 	/* each top-level statement as a cell of its own, in the order of the notebook; those of one cell share its session */
@@ -34,13 +35,23 @@ export async function splitForCycle(analyzer: ReadonlyFlowrAnalysisProvider): Pr
 		.sort((a, b) => a.unit.from - b.unit.from);
 	const units = await analyzeNotebook(analyzer, statements.map(s => s.unit));
 	const inDocument = statements.map((_, i) => i);
-	for(const [s, { cell }] of statements.entries()) {
+	/* the statements before both the one moved and its new place run as before, so the first of them that fails, fails after any move behind it */
+	const firstFailure = checkOrder(units, inDocument).find(f => f.missing.some(m => !m.soft))?.at ?? statements.length;
+	/* a cell lacking what it removes before (`rm(e); e <- e + 1`) fails as long as the statement reading it stays in it */
+	const impossible = facts.flatMap(f => f.needs.filter(n => n.anyOf.length === 0 && !n.soft).map(n => SourceRange.getStartLine(n.range) ?? -1));
+	for(const [s, { cell, unit }] of statements.entries()) {
+		if(!cycle.has(cell) || impossible.some(line => line < unit.from || line > unit.to)) {
+			continue;
+		}
 		/* the statement runs just above the first statement of the cell `before` (or at the end), the rest as they are, those of its own cell too */
 		for(const before of [...facts.keys(), undefined]) {
 			const at = before === undefined ? statements.length : statements.findIndex(t => t.cell === before);
+			if(Math.min(s, at) > firstFailure) {
+				continue;
+			}
 			const order = [...inDocument.slice(0, at).filter(i => i !== s), s, ...inDocument.slice(at).filter(i => i !== s)];
 			if(runs(units, order)) {
-				return { cell, from: statements[s].unit.from, to: statements[s].unit.to, before };
+				return { cell, from: unit.from, to: unit.to, before };
 			}
 		}
 	}

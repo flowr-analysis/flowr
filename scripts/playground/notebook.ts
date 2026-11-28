@@ -440,6 +440,8 @@ function cellGrip(head: number | undefined): HTMLElement {
 	/* no cell tool but this one may keep its mousedown, which starts the drag */
 	const grip = iconOf('cm-cell-remove cm-cell-grip', GripIcon, 'drag this cell to another place in the file (ctrl+z moves it back)');
 	grip.draggable = head !== undefined;
+	/* Firefox drags nothing out of an editable text, and the cells live in one */
+	grip.contentEditable = 'false';
 	grip.addEventListener('dragstart', event => {
 		event.dataTransfer?.setData(DragType, String(head));
 		if(event.dataTransfer !== null) {
@@ -1483,7 +1485,7 @@ const cellLook = EditorView.theme({
 	'.cm-foldGutter .cm-gutterElement span[title^="Unfold"]':        { transform: 'rotate(-45deg)', opacity: 1 },
 	'.cm-gutters:hover .cm-foldGutter .cm-gutterElement span':       { opacity: .8 },
 	'.cm-foldPlaceholder':                                           { border: '1px solid var(--border)', background: 'var(--sunk)', color: 'var(--muted)', borderRadius: '3px', padding: '0 .35rem', margin: '0 .3rem' },
-	'.cm-cell-grip':                                                 { cursor: 'grab' },
+	'.cm-cell-grip':                                                 { cursor: 'grab', padding: '0 .2rem', userSelect: 'none' },
 	'.cm-cell-drop-above':                                           { boxShadow: 'inset 0 3px 0 #0072b2' },
 	'.cm-cell-drop-below':                                           { boxShadow: 'inset 0 -3px 0 #0072b2' },
 	/* the edit tools only show under the pointer, or while one of them has the focus */

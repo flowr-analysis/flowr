@@ -21,6 +21,13 @@ describe('The order of the files of a project', withTreeSitter(parser => {
 		assert.lengthOf(checkOrder(facts, [0, 1]), 1);
 		assert.isUndefined(firstWorkingOrder(facts));
 	});
+	test('every file of a project, also those a main.R sources, with what each reads of the others', async() => {
+		const analyzer = await project(parser, { 'main.R': 'source("a.R")\nsource("b.R")', 'a.R': 'x <- 1', 'b.R': 'print(x)' });
+		assert.deepStrictEqual((await analyzeProject(analyzer)).map(f => f.cell.file), []);
+		const every = await analyzeProject(analyzer, true);
+		assert.deepStrictEqual(every.map(f => f.cell.file), ['main.R', 'a.R', 'b.R']);
+		assert.deepStrictEqual(every[2].needs.map(n => [n.name, n.providers]), [['x', [1]]]);
+	});
 	test('a file another file sources runs as part of it', async() => {
 		const facts = await analyzeProject(await project(parser, { 'a.R': 'x <- 1', 'b.R': 'source("a.R")\nprint(x)', 'c.R': 'print(x)' }));
 		assert.deepStrictEqual(facts.map(f => f.cell.file), ['b.R', 'c.R']);

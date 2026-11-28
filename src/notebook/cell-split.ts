@@ -79,3 +79,19 @@ export function applySplit(rows: readonly string[], facts: readonly CellFacts[],
 	next.splice(split.from - 1 + shift, split.to - split.from + 1);
 	return changeOf(rows, next);
 }
+
+/** The cells that need themselves through others, so that no order of the cells runs them: each in the order of the notebook. */
+export function cellsInCycle(facts: readonly CellFacts[]): CellIndex[] {
+	const next = facts.map(f => f.needs.filter(n => !n.soft).flatMap(n => n.providers));
+	return facts.flatMap((_, start) => {
+		const seen = new Set<CellIndex>();
+		for(const todo = [...next[start]]; todo.length > 0;) {
+			const at = todo.pop() as CellIndex;
+			if(!seen.has(at)) {
+				seen.add(at);
+				todo.push(...next[at]);
+			}
+		}
+		return seen.has(start) ? [start] : [];
+	});
+}

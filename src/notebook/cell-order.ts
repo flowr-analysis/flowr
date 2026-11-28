@@ -228,9 +228,9 @@ const sourcedFile = (path: string, sources: readonly DependencyInfo[]) => source
  * one cell of all its lines, but not a file another file sources, as it runs as part of that file. A notebook is one unit
  * as a whole, as running a cell, then a whole file, and then another cell is no order anyone means.
  */
-export async function projectFiles(analyzer: ReadonlyFlowrAnalysisProvider): Promise<NotebookCell[]> {
+export async function projectFiles(analyzer: ReadonlyFlowrAnalysisProvider, everyFile = false): Promise<NotebookCell[]> {
 	const files = analyzer.inspectContext().files;
-	const sources = (await cellDependencies(analyzer)).sources ?? [];
+	const sources = everyFile ? [] : (await cellDependencies(analyzer)).sources ?? [];
 	return files.loadingOrder.getLoadingOrder().flatMap(r => {
 		const file = r.request === 'file' ? files.getFileByPath(r.content) : undefined;
 		const text = file === undefined ? '' : 'rawText' in file && typeof file.rawText === 'function' ? String(file.rawText()) : file.content().toString();
@@ -238,13 +238,19 @@ export async function projectFiles(analyzer: ReadonlyFlowrAnalysisProvider): Pro
 	});
 }
 
-/** The facts of the files of the analyzed project as {@link projectFiles}, derived once per analysis. */
-export function analyzeProject(analyzer: ReadonlyFlowrAnalysisProvider): Promise<CellFacts[]> {
-	return analyzer.derive(analyzeProject, async() => {
-		const units = await projectFiles(analyzer);
-		return units.length < 2 ? [] : cellFacts(units, await analyzer.normalize(), await analyzer.dataflow(), await cellDependencies(analyzer), analyzer.inspectContext());
+/**
+ * The facts of the files of the analyzed project as {@link projectFiles}, derived once per analysis. With `everyFile`, each file
+ * is a unit of its own, also one another file sources, to show what each file reads of the others rather than how they run.
+ */
+export function analyzeProject(analyzer: ReadonlyFlowrAnalysisProvider, everyFile = false): Promise<CellFacts[]> {
+	return analyzer.derive(everyFile ? analyzeEveryFile : analyzeProject, async() => {
+		const units = await projectFiles(analyzer, everyFile);
+		const deps = await cellDependencies(analyzer);
+		return units.length < 2 ? [] : cellFacts(units, await analyzer.normalize(), await analyzer.dataflow(), everyFile ? { ...deps, sources: [] } : deps, analyzer.inspectContext());
 	});
 }
+/* the key {@link analyzeProject} derives the facts of every file under */
+const analyzeEveryFile = (analyzer: ReadonlyFlowrAnalysisProvider) => analyzeProject(analyzer, true);
 
 /** The names of files that run a project as a whole, as `main.R` or a makefile, which say in which order the other files run. */
 const EntryFile = /(^|[\\/])(main|run|run_all|runall|make|_targets)\.R$|(^|[\\/])(Makefile|DESCRIPTION)$/i;

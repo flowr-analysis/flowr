@@ -2,7 +2,7 @@ import { assert, describe, test } from 'vitest';
 import { withTreeSitter } from '../_helper/shell';
 import { analyze } from '../_helper/analyzer';
 import { FlowrInlineTextFile } from '../../../src/project/context/flowr-file';
-import { applySplit, splitForCycle } from '../../../src/notebook/cell-split';
+import { applySplit, cellsInCycle, splitForCycle } from '../../../src/notebook/cell-split';
 import { analyzeNotebook, checkOrder } from '../../../src/notebook/cell-order';
 
 const rmd = (cells: readonly string[]) => cells.map(c => `\`\`\`{r}\n${c}\n\`\`\`\n`).join('\n');
@@ -30,6 +30,11 @@ describe('Breaking a cycle of cells', withTreeSitter(parser => {
 		assert.deepStrictEqual(lines(after), lines(doc));
 		const facts = await analyzeNotebook(await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', after)] }));
 		assert.isTrue(checkOrder(facts, facts.map((_, i) => i)).every(f => f.missing.every(m => m.soft)), after);
+	});
+	test('the cells in a cycle', async() => {
+		const doc = rmd(['means <- tapply(petal, species, mean)\nx <- 0', 'petal <- iris$Petal.Length\nspecies <- iris$Species\nx <- x + 1', 'print(means)']);
+		const facts = await analyzeNotebook(await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', doc)] }));
+		assert.deepStrictEqual(cellsInCycle(facts), [0, 1]);
 	});
 	test('a notebook some order runs needs no split', async() => {
 		assert.isUndefined(await split(['print(y)', 'y <- 1']));

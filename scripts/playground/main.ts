@@ -2774,11 +2774,11 @@ const Views: Record<string, (mark?: ReadonlySet<NodeId>) => Promise<string>> = {
 	order: async() => CellOrderMermaid.orders(await analyzeNotebook(await analyzer()), cellNamer(editor.state, files[active].name)),
 	files: async() => {
 		const built = await analyzer();
-		const facts = await analyzeProject(built);
+		const facts = await analyzeProject(built, true);
 		return CellOrderMermaid.graph(facts, (await built.dataflow()).graph, i => fileName(facts[i].cell.file));
 	},
 	'file-orders': async() => {
-		const facts = await analyzeProject(await analyzer());
+		const facts = await analyzeProject(await analyzer(), true);
 		return CellOrderMermaid.orders(facts, i => fileName(facts[i].cell.file));
 	}
 };
@@ -2847,7 +2847,7 @@ function setGraphs(change: () => void): void {
 let missingGraphs = new Map<keyof typeof Views, string>();
 async function updateMissingGraphs(): Promise<void> {
 	const built = await analyzer();
-	const [cells, project] = await Promise.all([analyzeNotebook(built), analyzeProject(built)]);
+	const [cells, project] = await Promise.all([analyzeNotebook(built), analyzeProject(built, true)]);
 	const noCells = cells.length === 0 ? 'the open file has no cells' : undefined;
 	const noFiles = !project.some(f => f.needs.some(n => !n.soft)) ? 'no file reads of another' : undefined;
 	missingGraphs = new Map([['cells', noCells], ['order', noCells], ['files', noFiles], ['file-orders', noFiles]].filter((e): e is [keyof typeof Views, string] => e[1] !== undefined));
@@ -3070,7 +3070,8 @@ function showSignatures(into: HTMLElement): void {
 /** how the files of a project run together, for a project of scripts rather than a notebook; a click shows the lints with the fix */
 async function showFileOrder(built: FlowrAnalyzer): Promise<void> {
 	const host = document.getElementById('projstatus');
-	const [cells, facts] = await Promise.all([analyzeNotebook(built), analyzeProject(built)]);
+	/* every file with what it reads of the others, also when a main.R sources them all */
+	const [cells, facts] = await Promise.all([analyzeNotebook(built), analyzeProject(built, true)]);
 	if(host === null || cells.length > 0) {
 		host?.toggleAttribute('hidden', true);
 		return;
@@ -3121,7 +3122,7 @@ const notebookEntries = ([cells, files]: readonly [readonly unknown[], readonly 
 	...!files.some(f => f.needs.some(n => !n.soft)) ? [] : ['', 'Project files in mermaid.live',
 		...([['files', 'file dependency graph'], ['file-orders', 'orders the files run in']] as const).map(([which, label]) => ({ label, run: () => openView(which, label) }))]
 ];
-const unitsOf = (built: FlowrAnalyzer) => Promise.all([analyzeNotebook(built), analyzeProject(built)]);
+const unitsOf = (built: FlowrAnalyzer) => Promise.all([analyzeNotebook(built), analyzeProject(built, true)]);
 const graphsButton = document.getElementById('graphs') as HTMLElement;
 graphsButton.addEventListener('click', () => void analyzer().then(unitsOf).then(units => openMenu(graphsButton, [...graphEntries(), ...notebookEntries(units)])));
 const moreButton = document.getElementById('more') as HTMLElement;

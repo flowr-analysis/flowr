@@ -27,7 +27,7 @@ export const CellOrderMermaid = {
 	/** the working orders as a tree of the cells they run first, an order that cannot run all cells ends in a stuck leaf */
 	orders(this: void, facts: readonly CellFacts[], name: (cell: number) => string = i => `cell ${i + 1}`, limit = MaxShownOrders): string {
 		const orders = workingOrders(facts).take(limit + 1).toArray();
-		const lines = ['flowchart LR', `    root((${label('run')}))`];
+		const lines = ['flowchart LR', '    root@{ shape: f-circ }'];
 		const known = new Set<string>();
 		for(const order of orders.slice(0, limit)) {
 			let parent = 'root';

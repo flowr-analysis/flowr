@@ -8,7 +8,8 @@ import { Dataflow } from '../dataflow/graph/df-helper';
 import { type Origin, OriginType } from '../dataflow/origin/dfg-get-origin';
 import { type BrandedIdentifier, Identifier } from '../dataflow/environments/identifier';
 import { AmbientAccessKind } from '../dataflow/graph/ambient-access';
-import { AmbientPart, AmbientVerb } from '../dataflow/environments/ambient-effect';
+import { type AmbientAccessSummary, AmbientPart, AmbientVerb } from '../dataflow/environments/ambient-effect';
+import { holds } from '../dataflow/internal/process/functions/call/built-in/built-in-ambient-state';
 import { AmbientStateName, KeyedState } from '../dataflow/environments/ambient-state-name';
 import { statedSignatureOf, statedSignatures } from '../dataflow/environments/default-builtin-config';
 import type { DependencyInfo } from '../queries/catalog/dependencies-query/dependencies-query-format';
@@ -23,6 +24,7 @@ import { RFunctionDefinition } from '../r-bridge/lang-4.x/ast/model/nodes/r-func
 import { type Line, SourceRange } from '../util/range';
 import { uniqueArray } from '../util/collections/arrays';
 import { relativeTo } from '../util/files';
+import { Ternary } from '../util/logic';
 import { baseRExportOwner } from '../util/r-base-packages';
 import { datasetShape } from '../util/r-datasets';
 import { FlowrRMarkdownFile, globalChunkOptions, isExecutableCell } from '../project/plugins/file-plugins/files/flowr-rmarkdown-file';
@@ -602,10 +604,16 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		for(const [name, ids] of ambient.variables) {
 			ids.forEach(id => into({ binds: variable(String(name), SymbolKind.Any) }, id));
 		}
+		/* an access the arguments of the call rule out (`contour(z, add = TRUE)` opens no plot) does not happen */
+		const mayHappen = (a: AmbientAccessSummary, draw: NodeId) => {
+			const node = ast.idMap.get(draw);
+			const args = RFunctionCall.is(node) ? node.arguments : [];
+			return (a.when === undefined || holds(a.when, args) !== Ternary.Never) && (a.unless === undefined || holds(a.unless, args) !== Ternary.Always);
+		};
 		for(const draw of ambient.draws) {
 			const fn = qualified.get(draw);
 			const accesses = fn === undefined ? [] : statedSignatureOf(StatedSignatures, Identifier.getName(fn), Identifier.getNamespace(fn))?.ambient
-				?.filter(a => a.family === AmbientPart.Device).flatMap(a => a.accesses).filter(a => a.part === AmbientPart.Plot || a.part === AmbientPart.Device) ?? [];
+				?.filter(a => a.family === AmbientPart.Device).flatMap(a => a.accesses).filter(a => (a.part === AmbientPart.Plot || a.part === AmbientPart.Device) && mayHappen(a, draw)) ?? [];
 			const does = (verb: AmbientVerb) => accesses.some(a => a.access === verb);
 			/* closing the active device fails without one, closing every one (`graphics.off()`) does not */
 			const closesActive = accesses.some(a => a.access === AmbientVerb.Closes && !a.names.includes('every'));

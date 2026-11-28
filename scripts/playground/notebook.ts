@@ -1518,7 +1518,7 @@ const cellLook = EditorView.theme({
 	'.cm-cell-tools':                                                { float: 'right', display: 'inline-flex', alignItems: 'center', gap: '.5rem', margin: '0 .5rem 0 .75rem', position: 'relative', top: '.1rem' },
 	/* the fold arrows: a small chevron, shown under the pointer, and always on a folded cell */
 	'.cm-foldGutter .cm-gutterElement':                              { display: 'flex', alignItems: 'center', justifyContent: 'center' },
-	'.cm-foldGutter .cm-gutterElement span':                         { fontSize: 0, display: 'inline-block', width: '.38rem', height: '.38rem', borderRight: '1.5px solid var(--muted)', borderBottom: '1.5px solid var(--muted)', transform: 'translateY(-2px) rotate(45deg)', opacity: 0, transition: 'opacity .12s', cursor: 'pointer' },
+	'.cm-foldGutter .cm-gutterElement span':                         { fontSize: 0, display: 'inline-block', width: '.26rem', height: '.26rem', borderRight: '1.2px solid var(--muted)', borderBottom: '1.2px solid var(--muted)', transform: 'translateY(-1px) rotate(45deg)', opacity: 0, transition: 'opacity .12s', cursor: 'pointer' },
 	'.cm-foldGutter .cm-gutterElement span[title^="Unfold"]':        { transform: 'rotate(-45deg)', opacity: 1 },
 	'.cm-gutters:hover .cm-foldGutter .cm-gutterElement span':       { opacity: .8 },
 	'.cm-foldPlaceholder':                                           { border: '1px solid var(--border)', background: 'var(--sunk)', color: 'var(--muted)', borderRadius: '3px', padding: '0 .35rem', margin: '0 .3rem' },
@@ -1541,7 +1541,7 @@ const cellLook = EditorView.theme({
 	'.cm-cell-insert-hit:hover .cm-cell-add, .cm-cell-insert-hit:focus-within .cm-cell-add': { opacity: '1', transform: 'scale(1)' },
 	'@media (prefers-reduced-motion: reduce)':                                               { '.cm-cell-insert-hit .cm-cell-add, .cm-cell-insert-hit::before': { transition: 'none' } },
 	'.cm-cell-remove':                                                                       { display: 'inline-flex', alignItems: 'center', cursor: 'pointer', color: 'var(--muted)', background: 'none', border: 'none', padding: '0 .15rem' },
-	'.cm-cell-remove svg':                                                                   { width: '.85rem', height: '.85rem', fill: 'currentColor' },
+	'.cm-cell-remove svg':                                                                   { width: '.7rem', height: '.7rem', fill: 'currentColor' },
 	'.cm-cell-add':                                                                          {
 		lineHeight:   '1.5', cursor:       'pointer', color:        'var(--muted)',
 		background:   'var(--panel)', border:       '1px solid var(--border)', borderRadius: '1rem', padding:      '0 .45rem'

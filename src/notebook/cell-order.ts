@@ -1,5 +1,5 @@
 import type { ReadOnlyFlowrAnalyzerContext } from '../project/context/flowr-analyzer-context';
-import type { DataflowInformation } from '../dataflow/info';
+import type { DataflowInformation, ControlDependency  } from '../dataflow/info';
 import type { NormalizedAst, ParentInformation } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { RNode } from '../r-bridge/lang-4.x/ast/model/model';
 import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
@@ -16,6 +16,7 @@ import { attachesPackage } from '../queries/catalog/dependencies-query/function-
 import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RFunctionCall, EmptyArgument  } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
+import { RIfThenElse } from '../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
 import { SourceRange } from '../util/range';
 import { uniqueArray } from '../util/collections/arrays';
 import { baseRExportOwner } from '../util/r-base-packages';
@@ -309,6 +310,15 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		return sourcedBy.find(s => file?.endsWith(s.file) === true)?.cell ?? lineCell(id);
 	};
 	const posOf = (id: NodeId): readonly [number, number, number, number] => ast.idMap.get(id)?.info.fullRange ?? [0, 0, 0, 0];
+	/* whether the code of `a` ends before that of `b` starts, so a removal is done before a read, not around it */
+	const endsBefore = (a: NodeId, b: NodeId) => {
+		const [ea, sb] = [posOf(a), posOf(b)];
+		return ea[2] < sb[0] || ea[2] === sb[0] && ea[3] < sb[1];
+	};
+	const before = (a: NodeId, b: NodeId) => {
+		const [pa, pb] = [posOf(a), posOf(b)];
+		return pa[0] - pb[0] || pa[1] - pb[1];
+	};
 	const raw = cells.map(() => ({ reads: [] as CellRead[], effects: [] as { at: NodeId, effect: CellEffect }[] }));
 	const rangeOf = (id: NodeId) => SourceRange.ownFromNode(ast.idMap.get(id));
 	const effect = (at: NodeId | undefined, e: CellEffect) => at === undefined ? undefined : raw[cellOf(at)]?.effects.push({ at, effect: 'binds' in e ? { ...e, range: rangeOf(at), id: at } : e });
@@ -355,6 +365,24 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		}
 	}
 	const values = valueReads(graph, ast, qualified);
+	/* whether the condition `id` decides an `if` whose branches stop the cell (`if (!exists("x")) stop()`) */
+	const stopsOn = (id: NodeId): boolean => {
+		let at = ast.idMap.get(id);
+		while(at !== undefined && !RIfThenElse.is(at)) {
+			at = at.info.parent === undefined ? undefined : ast.idMap.get(at.info.parent);
+		}
+		const branches = at === undefined ? [] : [at.then, ...at.otherwise === undefined ? [] : [at.otherwise]];
+		return branches.some(b => [...RNode.collectAllIds(b)].some(n => RFunctionCall.isNamed(ast.idMap.get(n), Identifier.make('stop'))));
+	};
+	/* a read that only runs once `exists("x")` said so (`if (exists("x")) x`) runs either way, without it it is just skipped */
+	const existsGuarded = (cds: readonly ControlDependency[] | undefined, name: string) => (cds ?? []).some(cd => {
+		const node = ast.idMap.get(cd.id);
+		const condition = RIfThenElse.is(node) ? node.condition : node;
+		return RFunctionCall.isNamed(condition, Identifier.make('exists')) && condition.arguments.some(a => {
+			const value = valueOf(a === EmptyArgument ? undefined : a);
+			return RString.is(value) && value.content.str === name;
+		});
+	});
 	for(const [id, vertex] of graph.vertices(true)) {
 		/* flowR knows no removal of a name that is not bound yet, which in another order may well be */
 		if(DfgVertex.isFunctionCall(vertex) && DfgVertex.hasOrigin(vertex, BuiltInProcName.Rm)) {
@@ -406,16 +434,18 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			const target = vertex.args.find(a => a !== EmptyArgument);
 			const resolved = target === undefined ? [] : definedBy(graph, target.nodeId);
 			if(RString.is(named) && (resolved.length === 0 || resolved.some(o => cellOf(o.id) !== c))) {
-				read({ ...variable(named.content.str, SymbolKind.Any), id, call: false });
+				/* `exists` asks without failing, so what it reads changes only what the cell does, unless the cell stops without it */
+				const asks = RFunctionCall.isNamed(node, Identifier.make('exists')) && !stopsOn(id);
+				read({ ...variable(named.content.str, SymbolKind.Any), id, call: false, ...asks ? { soft: true } : {} });
 			}
 		}
 		if(call) {
 			calls.push(id);
 		}
 		/* a definition of the cell itself only satisfies the read if it always happens before */
-		const local = (o: { id: NodeId }) => cellOf(o.id) === c && (vertex.cds !== undefined || graph.getVertex(o.id)?.cds === undefined);
+		const local = (o: { id: NodeId }) => cellOf(o.id) === c && before(o.id, id) < 0 && (vertex.cds !== undefined || graph.getVertex(o.id)?.cds === undefined);
 		if(!user.every(local) || user.length === 0) {
-			read({ ...variable(name, kind), id, call });
+			read({ ...variable(name, kind), id, call, ...existsGuarded(vertex.cds, name) ? { soft: true } : {} });
 			/* what flowR resolves the read to binds the name, even where no assignment does (`attach`, `assign`, ...) */
 			for(const o of user.filter(o => !local(o) && !isAssigned(graph, o.id))) {
 				effect(o.id, { binds: { resource: CellResource.Attached, name, kind } });
@@ -475,15 +505,6 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		}
 	}
 
-	/* whether the code of `a` ends before that of `b` starts, so a removal is done before a read, not around it */
-	const endsBefore = (a: NodeId, b: NodeId) => {
-		const [ea, sb] = [posOf(a), posOf(b)];
-		return ea[2] < sb[0] || ea[2] === sb[0] && ea[3] < sb[1];
-	};
-	const before = (a: NodeId, b: NodeId) => {
-		const [pa, pb] = [posOf(a), posOf(b)];
-		return pa[0] - pb[0] || pa[1] - pb[1];
-	};
 	const facts: CellFacts[] = cells.map((cell, i) => ({ cell, effects: raw[i].effects.sort((a, b) => before(a.at, b.at)).map(e => e.effect), needs: [] }));
 	const packageOf = (name: string, pkg?: string) => ctx.functionInfo(pkg === undefined ? name : Identifier.from([name, pkg]))?.package;
 	for(const [i, f] of facts.entries()) {
@@ -499,7 +520,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			}
 			/* a cell that removes a variable before it reads it (`rm(list = ls()); a + 1`) lacks it whatever ran before */
 			/* only what a cell binds is in the global environment that `rm` clears, R's own functions are not */
-			const removedBefore = use.resource === CellResource.Variable && facts.some(o => provides(o, symbol)) && raw[i].effects.some(e => endsBefore(e.at, use.id)
+			const removedBefore = use.resource === CellResource.Variable && use.soft !== true && facts.some(o => provides(o, symbol)) && raw[i].effects.some(e => endsBefore(e.at, use.id)
 				&& ('removes' in e.effect && e.effect.removes.name === use.name || 'clears' in e.effect && !e.effect.except?.includes(use.name)));
 			if(removedBefore) {
 				/* no symbol of any session satisfies it */
@@ -570,7 +591,8 @@ function valueReads(graph: DataflowGraph, ast: NormalizedAst, qualified: Readonl
  * Whether R provides the name itself in the way it is read: a call finds the functions of the base packages, any other read
  * the data sets R ships. A value named like a base function (`data`, `df`) still needs the cell that binds it.
  */
-const providedByR = (name: string, kind: SymbolKind) => kind === SymbolKind.Function ? baseRExportOwner(name) !== undefined : datasetShape(name) !== undefined;
+/* a function of R serves a call and a read of either kind (`get("c")`), a data set any read */
+const providedByR = (name: string, kind: SymbolKind) => kind !== SymbolKind.Value && baseRExportOwner(name) !== undefined || kind !== SymbolKind.Function && datasetShape(name) !== undefined;
 
 /** the value of an argument, or the node itself if it is none */
 const valueOf = (node: RNode<ParentInformation> | undefined) => RArgument.isWithValue(node) ? node.value : node;

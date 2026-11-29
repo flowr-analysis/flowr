@@ -103,7 +103,12 @@ export function processListToEnv<OtherInfo>(
 		if(RArgument.isEmpty(arg) || arg.name === undefined || arg.value === undefined) {
 			continue;
 		}
-		written.push({ type: ReferenceType.Variable, name: arg.name.content, nodeId: arg.info.id, definedAt: rootId, cds: data.cds });
+		const definition: NamedInGraphIdentifierDefinition = { type: ReferenceType.Variable, name: arg.name.content, nodeId: arg.info.id, definedAt: rootId, cds: data.cds };
+		written.push(definition);
+		/* the element is a definition of its name, as the target of `assign` is, unless it is piped in from a graph of its own */
+		if(result.graph.hasVertex(arg.info.id)) {
+			result.graph.setDefinitionOfVertex(definition, [arg.value.info.id]);
+		}
 		result.graph.addEdge(arg.info.id, arg.value.info.id, EdgeType.DefinedBy);
 		result.graph.addEdge(arg.info.id, rootId, EdgeType.DefinedBy);
 		result.graph.addEdge(rootId, arg.value.info.id, EdgeType.Reads);

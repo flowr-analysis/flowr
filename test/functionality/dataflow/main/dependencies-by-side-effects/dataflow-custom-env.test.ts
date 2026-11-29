@@ -886,6 +886,55 @@ describe('Custom Environment Tracking', withTreeSitter(shell => {
 	});
 
 	describe('with() / within()', () => {
+		/* checked in R: the element hides the variable of the caller, also where `expr` binds something */
+		assertDataflow(label('with(list(x = 2), y <- x): the element alone is read', ['dynamic-environment-resolution', 'environment-with']),
+			shell,
+			'x <- 1\nwith(list(x = 2),\n y <- x)',
+			emptyGraph().use('3@x'),
+			{ expectIsSubgraph: true, resolveIdsAsCriterion: true, mustNotHaveEdges: [['3@x', '1@x']] }
+		);
+		assertDataflow(label('with(e, y <- x): what e binds is read from e alone', ['dynamic-environment-resolution', 'environment-with']),
+			shell,
+			'x <- 1\ne <- new.env()\ne$x <- 2\nwith(e,\n y <- x)',
+			emptyGraph().use('5@x'),
+			{ expectIsSubgraph: true, resolveIdsAsCriterion: true, mustNotHaveEdges: [['5@x', '1@x']] }
+		);
+		assertDataflow(label('with(e, y <- x): what e binds only in a branch leaves the variable of the caller', ['dynamic-environment-resolution', 'environment-with']),
+			shell,
+			'x <- 1\ne <- new.env()\nif(u) e$x <- 2\nwith(e,\n y <- x)',
+			emptyGraph().use('5@x').reads('5@x', '1@x'),
+			{ expectIsSubgraph: true, resolveIdsAsCriterion: true }
+		);
+		assertDataflow(label('local(z <- x, envir = e): a binding only some environments e may hold have stays maybe', ['dynamic-environment-resolution', 'environment-with']),
+			shell,
+			'x <- 1\ne <- new.env()\nif(u) assign("x", 2, envir = e)\nwith(e, y <- 3)\nlocal(\n z <- x, envir = e)',
+			emptyGraph().use('6@x').reads('6@x', '1@x'),
+			{ expectIsSubgraph: true, resolveIdsAsCriterion: true }
+		);
+		assertDataflow(label('local(y <- x, envir = e): what e binds is read from e alone', ['dynamic-environment-resolution']),
+			shell,
+			'x <- 1\ne <- new.env()\nassign("x", 2, envir = e)\nlocal(\n y <- x, envir = e)',
+			emptyGraph().use('5@x'),
+			{ expectIsSubgraph: true, resolveIdsAsCriterion: true, mustNotHaveEdges: [['5@x', '1@x']] }
+		);
+		assertDataflow(label('eval(quote(y <- x), list(x = 2)): the list is a frame, y stays in it', ['dynamic-environment-resolution']),
+			shell,
+			'x <- 1\neval(quote(\n y <- x), list(x = 2))\nprint(y)',
+			emptyGraph().use('3@x').use('4@y'),
+			{ expectIsSubgraph: true, resolveIdsAsCriterion: true, mustNotHaveEdges: [['3@x', '1@x'], ['4@y', '3@y']] }
+		);
+		assertDataflow(label('eval(quote(y <<- x), list(x = 2)): a super assignment leaves the frame', ['dynamic-environment-resolution']),
+			shell,
+			'x <- 1\neval(quote(\n y <<- x), list(x = 2))\nprint(y)',
+			emptyGraph().use('4@y').reads('4@y', '3@y'),
+			{ expectIsSubgraph: true, resolveIdsAsCriterion: true, mustNotHaveEdges: [['3@x', '1@x']] }
+		);
+		assertDataflow(label('evalq(y <- x, list(x = 2)): the list is a frame like that of with, y stays in it', ['dynamic-environment-resolution']),
+			shell,
+			'x <- 1\nevalq(\n y <- x, list(x = 2))\nprint(y)',
+			emptyGraph().use('3@x').use('4@y'),
+			{ expectIsSubgraph: true, resolveIdsAsCriterion: true, mustNotHaveEdges: [['3@x', '1@x'], ['4@y', '3@y']] }
+		);
 		assertDataflow(label('with(list(x = v), x): x reads the element of the list, not the variable of the caller', ['dynamic-environment-resolution', 'environment-with']),
 			shell,
 			'x <- 3\nwith(list(x = readline()), system(x))\nx',

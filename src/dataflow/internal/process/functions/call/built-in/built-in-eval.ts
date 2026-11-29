@@ -32,7 +32,7 @@ import { DfgVertex } from '../../../../../graph/vertex';
 import { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { envirOf, pipedCall, resolveArgToEnvirOrAmbiguous, resolveConstantString, routeWrittenToStackEnv, unknownIfAmbiguous } from './built-in-envir-utils';
-import { evaluateInEnvir, exitsPassingReturn } from './built-in-local';
+import { evaluateInEnvir, exitsPassingReturn, literalFrameOf } from './built-in-local';
 import { REnvironment } from '../../../../../environments/environment';
 import { CapturingCalls } from '../quoted';
 import { ControlFlow } from '../../../../control-flow';
@@ -216,7 +216,7 @@ function evaluateQuoted<OtherInfo>(
 	const at = { ...data, environment: information.environment, cds: code.length > 1 ? [...(data.cds ?? []), { id: rootId, when: true }] : data.cds };
 	const results = code.map(c => {
 		const inner = { ...at, referenceChain: [...at.referenceChain, evaluationOf(c.info.id)] };
-		return envir === undefined ? processDataflowFor(c, inner) : evaluateInEnvir(c, envirOf(routing), rootId, inner);
+		return envir === undefined ? processDataflowFor(c, inner) : evaluateInEnvir(c, envirOf(routing), rootId, inner, literalFrameOf(RArgument.valueOf(envir), envirOf(routing), information, at));
 	});
 	const result: DataflowInformation = {
 		...information,

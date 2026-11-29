@@ -7,7 +7,7 @@ import { BuiltInEvalName } from '../built-in-eval-name';
 import { NseArguments } from '../../internal/process/functions/call/nse-kind';
 import { ArgProp, CallProp, type FnSig, SemanticCallTag } from '../built-in-props';
 import { KeyedState } from '../ambient-state-name';
-import { SigXY, SigX, SigXDots, SigShape, SigXTable, SigDots, SigUnique, SigDotsDeparsed, sig, Forced } from './shared-signatures';
+import { SigXY, SigX, SigXDots, SigReplacesData, SigShape, SigXTable, SigDots, SigUnique, SigDotsDeparsed, sig, Forced } from './shared-signatures';
 import { StackEnvKind, StackEnvBuiltins, SetsAnyEnvVar, CopiesFiles, WithSig, ReadPrintingOptions, PrintDispatched, ReadsNumberFormat, SetsEntryNamedBy, SetsEntry, LibrarySearchPath, DetachSearchPath, AttachSearchPath, ReadsInstalled } from './shared-configs';
 import type { AnyBuiltInDefinition } from '../built-in-config';
 import type { DefaultBuiltInProcessorConfiguration } from '../built-in';
@@ -510,8 +510,10 @@ export const BaseDefinitions = [
 	fn(base('tempfile', 'tempdir'), BuiltInProcName.Default, { tags: [SemanticCallTag.TempFile], sig: sig({ '...': ArgProp.Forced }) }),
 	/* they are all mapped to `<-` but we separate super assignments */
 	/* R dispatches these on the class of the target, to the `names<-.<class>` methods the code writes */
-	replacement(['[', '[[', ...base('names', 'dimnames', 'levels', 'length', 'dim')], ['<-', '<<-'], { readIndices: true, props: CallProp.Scope | CallProp.Generic }),
-	replacement(base('attributes', 'attr', 'class', 'rownames', 'colnames', 'environment'), ['<-', '<<-'], { readIndices: true, props: CallProp.Scope }),
+	replacement(['[', '[[', ...base('levels')], ['<-', '<<-'], { readIndices: true, props: CallProp.Scope | CallProp.Generic }),
+	replacement(base('names', 'dimnames', 'length', 'dim'), ['<-', '<<-'], { readIndices: true, props: CallProp.Scope | CallProp.Generic, sig: SigReplacesData }),
+	replacement(base('attributes', 'attr', 'class', 'environment'), ['<-', '<<-'], { readIndices: true, props: CallProp.Scope }),
+	replacement(base('rownames', 'colnames'), ['<-', '<<-'], { readIndices: true, props: CallProp.Scope, sig: SigReplacesData }),
 	replacement(base('body', 'formals'), ['<-', '<<-'],
 		{ readIndices: true, props: CallProp.Scope | CallProp.Lang, sig: sig({ fun: ArgProp.Value, value: ArgProp.Value | ArgProp.Injectable }) }),
 	/* the string and shape functions R declares formals for, restated one by one: the group above gives them what they do, this gives them the arguments they do it with (the names are R's own) */

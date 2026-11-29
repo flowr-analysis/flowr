@@ -666,6 +666,32 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		}
 		orders('a global variable is as good as the one of the environment', ['e <- new.env()', 'x <- 1', 'print(get("x", envir = e))', 'e$x <- 2'], [[0, 1, 2, 3], [0, 1, 3, 2], [0, 3, 1, 2], [0, 3, 2, 1], [1, 0, 2, 3], [1, 0, 3, 2]], undefined, 'script');
 		orders('rm takes the name out of the environment', ['e <- new.env()', 'e$x <- 1', 'rm("x", envir = e)', 'print(get("x", envir = e))'], [[0, 1, 2], [0, 1, 3, 2], [0, 2, 1, 3]], undefined, 'script');
+		/* checked in R: `df[, "b"]`, `df["b"]`, `df[c("a", "b")]`, and `df[1, c("a", "b")]` stop with `undefined columns selected`, `df[["b"]]`, `df$b`, and `df[1, "b"]` give `NULL` */
+		for(const use of ['print(df[, "b"])', 'print(df["b"])', 'print(df[c("a", "b")])', 'print(df[1, c("a", "b")])']) {
+			orders(`${use} needs the column`, ['df <- data.frame(a = 1)', use, 'df$b <- 2'], [[0, 2, 1]], undefined, 'script');
+		}
+		for(const use of ['print(df[["b"]])', 'print(df$b)', 'print(df[1, "b"])']) {
+			orders(`${use} needs no column`, ['df <- data.frame(a = 1)', use, 'df$b <- 2'], [[0, 1, 2], [0, 2, 1]], undefined, 'script');
+		}
+		/* checked in R: each of these gives `df` the column `b` */
+		for(const add of ['df[["b"]] <- 2', 'df[, "b"] <- 2', 'df["b"] <- 2', 'names(df)[1] <- "b"', 'colnames(df) <- "b"', 'df <- setNames(df, "b")', 'df <- merge(df, data.frame(a = 1, b = 2))']) {
+			orders(`${add} adds the column`, ['df <- data.frame(a = 1)', 'print(df["b"])', add], [[0, 2, 1]], undefined, 'script');
+		}
+		/* checked in R: `cbind` of the function `df` makes a matrix */
+		orders('cbind adds the column it names', ['df <- data.frame(a = 1)', 'print(df["b"])', 'df <- cbind(df, b = 2)'], [[0, 2, 1], [2, 0], [2, 1, 0]], undefined, 'script');
+		/* checked in R: each of these takes the column `b` from `df` */
+		for(const drop of ['df$b <- NULL', 'df[["b"]] <- NULL', 'df <- subset(df, select = -b)', 'df <- subset(df, select = a)', 'df <- df[, "a", drop = FALSE]', 'colnames(df) <- c("a", "c")']) {
+			orders(`${drop} drops the column`, ['df <- data.frame(a = 1, b = 2)', 'print(df["b"])', drop], [[0, 1, 2], [0, 2]], undefined, 'script');
+		}
+		orders('a frame made anew has only the columns it names', ['df <- data.frame(a = 1)', 'df$b <- 2', 'print(df[, "b"])', 'df <- data.frame(a = 3)'], [[0, 1, 2, 3], [0, 1, 3], [0, 3, 1, 2], [3, 0, 1, 2], [3, 1, 0], [3, 1, 2, 0]], undefined, 'script');
+		orders('a column a select dropped is gone', ['library(dplyr)\ndf <- data.frame(a = 1, b = 2)', 'df <- select(df, -b)', 'print(arrange(df, b))'], [[0, 1], [0, 2, 1]], undefined, 'script');
+		/* checked in R: `colnames<-`, `names<-`, `rownames<-`, and `dim<-` stop on a function, `levels<-`, `attr<-`, `class<-`, `body<-`, and `environment<-` do not */
+		for(const replace of ['colnames(df) <- "q"', 'names(df) <- "q"', 'rownames(df) <- "q"', 'dim(df) <- 1']) {
+			orders(`${replace} needs the data`, [replace, 'df <- data.frame(a = 1)'], [[1, 0]], undefined, 'script');
+		}
+		for(const replace of ['levels(df) <- "q"', 'attr(df, "a") <- 1', 'class(df) <- "q"', 'environment(df) <- new.env()']) {
+			orders(`${replace} works on the function`, [replace, 'df <- data.frame(a = 1)'], [[0, 1], [1, 0]], undefined, 'script');
+		}
 	});
 	describe('a call runs the function its name is bound to as it runs', () => {
 		/* the cells that fail in each order, checked in R */

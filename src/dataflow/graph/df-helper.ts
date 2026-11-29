@@ -249,7 +249,7 @@ export const Dataflow = {
 		foldCallGraph:            foldCallGraph,
 		/** What running the given code reads and writes of the global state (pseudo variables like `#option:digits`, see {@link AmbientStateName}), the global variables the functions it calls bind, and its drawing calls (`SemanticCallTag.Graphics`), including what the functions it calls access. */
 		ambientAccess:            ambientAccessOf,
-		/** {@link Dataflow.sideEffects.ambientAccess} for every function definition when it is called, including what the functions it calls access. */
+		/** {@link Dataflow.sideEffects.ambientAccess} for every function definition when it is called, including what the functions it calls access unless not `transitive`. */
 		ambientAccessOfFunctions: ambientAccessOfFunctions,
 	},
 	/** Only returns the sub-part of the graph that is determined by the given selection. */

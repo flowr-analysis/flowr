@@ -949,21 +949,22 @@ function accessOfCall(graph: DataflowGraph, id: NodeId, environment: REnvironmen
 }
 
 /**
- * What each function accesses when it is called: the pseudo variables it reads and changes (see {@link AmbientStateName}), the global variables it binds and the drawing calls it makes, together with what the functions it calls access.
+ * What each function accesses when it is called: the pseudo variables it reads and changes (see {@link AmbientStateName}), the global variables it binds and the drawing calls it makes, together with what the functions it calls access, unless not `transitive`.
  * @useInstead {@link Dataflow.sideEffects.ambientAccessOfFunctions}
  */
-export function ambientAccessOfFunctions(this: void, from: AmbientSource): Map<NodeId, AmbientAccess> {
+export function ambientAccessOfFunctions(this: void, from: AmbientSource, transitive = true): Map<NodeId, AmbientAccess> {
 	const [graph, environment] = graphOf(from);
 	const names = escapedDefinitionMap(graph, new Map());
 	const escaped = escapedDefinitions(graph, new Map());
-	return foldCallGraph(graph, AmbientAccess.monoid, (id, fdef) => Monoid.fold(AmbientAccess.monoid, [
+	const own = (id: NodeId, fdef: DataflowGraphVertexFunctionDefinition) => Monoid.fold(AmbientAccess.monoid, [
 		...Dataflow.callsIn(fdef, graph).map(([call]) => accessOfCall(graph, call, environment)),
 		{
 			...AmbientAccess.empty,
 			/* removing a global is a write of it, as far as what a function binds goes */
 			variables: Relation.fromPairs(escaped(id, fdef).flatMap(def => names.get(def) ?? []).filter(({ name }) => !AmbientStateName.is(name)).map(({ name, nodeId }) => [removedNameOf(name), nodeId]))
 		}
-	]));
+	]);
+	return transitive ? foldCallGraph(graph, AmbientAccess.monoid, own) : new Map(graph.verticesOfType(VertexType.FunctionDefinition).map(([id, fdef]) => [id, own(id, fdef)]));
 }
 
 /** Adds the ids of every file a `source` call among `ids` runs, transitively, found by where the call continues with another file. */

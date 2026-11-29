@@ -714,5 +714,29 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		fails('a body calls the function bound as it runs', ['f <- function() g()', 'g <- function() a', 'f()', 'g <- function() 1', 'a <- 1'], [[[0, 3, 2], []], [[0, 1, 2], [2]], [[0, 1, 4, 2], []]]);
 		fails('also one the calling cell binds before', ['f <- function() g()', 'g <- function() a; f()', 'a <- 1'], [[[0, 1], [1]], [[0, 2, 1], []]]);
 		fails('ls runs no function it lists', ['f <- function() a', 'rm(list = ls())', 'a <- 1'], [[[0, 1], []]]);
+		/* what the body does happens at the call, as the definition bound then does it */
+		fails('a global the definition binds', ['g <- function() x <<- 5', 'g <- function() y <<- 1', 'g()', 'print(x)'], [[[0, 2, 3], []], [[1, 2, 3], [3]], [[0, 1, 2, 3], [3]], [[1, 0, 2, 3], []]]);
+		fails('a global a cell failing before the call does not bind', ['print(w)\ng()', 'g <- function() x <<- 5', 'w <- 1', 'print(x)'], [[[1, 0, 3], [0, 3]], [[1, 2, 0, 3], []]]);
+		fails('a global the function a body calls binds', ['f <- function() x <<- 1', 'g <- function() f()', 'f <- function() y <<- 1', 'g()', 'print(x)'], [[[0, 1, 3, 4], []], [[0, 1, 2, 3, 4], [4]]]);
+		fails('a global the definition assigns', ['g <- function() assign("x", 1, envir = globalenv())', 'g <- function() 1', 'g()', 'print(x)'], [[[0, 2, 3], []], [[1, 2, 3], [3]], [[0, 1, 2, 3], [3]]]);
+		fails('a global the definition removes', ['x <- 1', 'f <- function() rm(x, envir = globalenv())', 'f()', 'print(x)'], [[[0, 1, 2, 3], [3]], [[0, 1, 3], []]]);
+		fails('a package the definition attaches', ['f <- function() library(dplyr)', 'f()', 'x <- tibble(a = 1)'], [[[0, 2], [2]], [[0, 1, 2], []]]);
+		fails('a device the definition opens', ['f <- function() pdf(NULL)', 'f()', 'dev.off()'], [[[0, 1, 2], []], [[0, 2], [2]]]);
+		/* a replacement binds a function as an element of the value, keeping its other elements */
+		fails('a function bound as an element', ['ff <- list()\nff$run <- function() a', 'ff$run <- function() b', 'a <- 1', 'ff$run()'], [[[0, 2, 3], []], [[0, 1, 2, 3], [3]]]);
+		fails('a function bound as an element by name', ['l <- list()\nl[["f"]] <- function() a', 'l[["f"]] <- function() b', 'a <- 1', 'l$f()'], [[[0, 2, 3], []], [[0, 1, 2, 3], [3]]]);
+		fails('a function bound in an environment', ['e <- new.env()\ne$f <- function() a', 'e$f <- function() b', 'a <- 1', 'e$f()'], [[[0, 2, 3], []], [[0, 1, 2, 3], [3]]]);
+		fails('another element keeps the function', ['ff <- list(run = function() a)', 'ff$x <- 1', 'a <- 1', 'ff$run()'], [[[0, 1, 3], [3]], [[0, 1, 2, 3], []]]);
+		fails('a call of an element runs no other element', ['ff <- list(run = function() a, other = function() b)', 'a <- 1', 'ff$run()'], [[[0, 1, 2], []]]);
+		/* a read no cell binds fails as the definition reading it runs, which binding the name to another one avoids */
+		fails('a read no cell binds', ['f <- function() a', 'f <- function() b', 'a <- 1', 'f()'], [[[0, 1, 2, 3], [3]], [[1, 0, 2, 3], []]]);
+		fails('but not a column of data', ['d <- data.frame(b = 1)\nf <- function() with(d, b)', 'f <- function() a', 'a <- 1', 'f()'], [[[1, 0, 3], []], [[0, 1, 3], [3]]]);
+		fails('but the data itself', ['f <- function() with(dd, b)', 'f <- function() 1', 'f()'], [[[0, 2], [2]], [[1, 0, 2], [2]], [[0, 1, 2], []]]);
+		fails('nor the name exists asks for', ['f <- function() if (exists("a")) a else 0', 'f <- function() 1', 'f()'], [[[0, 2], []], [[1, 0, 2], []]]);
+		fails('nor one under a condition', ['f <- function(x) if (x) b else 1', 'f <- function(x) a', 'a <- 1', 'f(FALSE)'], [[[1, 0, 3], []]]);
+		fails('a function a call returns', ['make <- function() function() a', 'make <- function() function() b', 'h <- make()', 'a <- 1', 'h()'], [[[1, 0, 2, 3, 4], []], [[0, 1, 2, 3, 4], [4]], [[0, 2, 1, 3, 4], []]]);
+		fails('a function do.call names', ['f <- function() a', 'f <- function() b', 'a <- 1', 'do.call("f", list())'], [[[0, 1, 2, 3], [3]], [[1, 0, 2, 3], []]]);
+		fails('a function Reduce is given', ['f <- function(x, y) x + y + a', 'f <- function(x, y) x + y + b', 'a <- 1', 'Reduce(f, 1:3)'], [[[0, 1, 2, 3], [3]], [[1, 0, 2, 3], []]]);
+		fails('functions calling one another', ['f <- function(n) if (n > 0) g(n - 1) else 0', 'g <- function(n) f(n) + a', 'a <- 1', 'f(2)'], [[[0, 1, 3], [3]], [[0, 1, 2, 3], []]]);
 	});
 }));

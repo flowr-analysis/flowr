@@ -26,6 +26,11 @@ export const BaseDatasets: ReadonlySet<BrandedIdentifier> = new Set([
 	'Theoph', 'Titanic', 'ToothGrowth', 'treering', 'trees', 'UCBAdmissions', 'UKDriverDeaths', 'UKgas', 'USAccDeaths', 'USArrests',
 	'UScitiesD', 'USJudgeRatings', 'USPersonalExpenditure', 'uspop', 'VADeaths', 'volcano', 'warpbreaks', 'women', 'WorldPhones', 'WWWusage'
 ]);
+/** The exports of the attached base packages that are no functions, as R holds them as values (`pi`, `.Machine`). */
+export const BaseValues: ReadonlySet<BrandedIdentifier> = new Set([
+	'T', 'F', 'pi', 'letters', 'LETTERS', 'month.abb', 'month.name', 'R.version', 'R.version.string', 'version', '.Machine', '.Platform', '.Library', '.Library.site',
+	'.leap.seconds', '.Last.value', '.GlobalEnv', '.BaseNamespaceEnv', '.Options', '.Device', '.Devices', 'p.adjust.methods', 'osVersion', 'blues9', 'colorspaces', 'Hershey'
+]);
 /** {@link AttachedBasePackages} for membership tests, which happen far more often than iteration. */
 export const AttachedBasePackageSet: ReadonlySet<BrandedNamespace> = new Set(AttachedBasePackages);
 

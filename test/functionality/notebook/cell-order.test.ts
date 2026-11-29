@@ -5,7 +5,7 @@ import { FlowrInlineTextFile } from '../../../src/project/context/flowr-file';
 import { CellOrderMermaid } from '../../../src/notebook/cell-order-mermaid';
 import { CellGraph } from '../../../src/notebook/cell-graph';
 import { DfEdge, EdgeType } from '../../../src/dataflow/graph/edge';
-import { affectedCells, analyzeNotebook, CellResource, describeFailure, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders } from '../../../src/notebook/cell-order';
+import { affectedCells, analyzeNotebook, CellResource, describeFailure, describeLinks, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders } from '../../../src/notebook/cell-order';
 import type { KnownParser } from '../../../src/r-bridge/parser';
 import { expFn, fakeSigDb } from '../_helper/sigdb';
 import type { SigDbSource } from '../../../src/project/plugins/package-version-plugins/flowr-analyzer-package-versions-sigdb-plugin';
@@ -55,7 +55,9 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('a read exists guards runs either way', ['if (exists("c")) print(c)', 'c <- 1'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('a guarded read after a removal of the cell runs as well', ['rm(a); if (exists("a")) print(a)', 'a <- 1'], [[0, 1], [1, 0]], undefined, 'script');
 		/* many calls take a function as any value (checked in R: `glimpse(df)`, `c(q, 1)`), so a name R binds to a function keeps no order from running */
-		orders('a value named like a function of R keeps no order from running', ['lm(y ~ x, data = data)', 'data <- data.frame(x = 1, y = 1)'], [[0, 1], [1, 0]], undefined, 'script');
+		orders('a name R binds to a function keeps no order from running', ['print(c)', 'c <- 1'], [[0, 1], [1, 0]], undefined, 'script');
+		/* checked in R: `lm(y ~ x, data = data)`, `with(df, 1)` and `subset(df, y > 0)` stop with the function in place of the data */
+		orders('data named like a function of R is no data', ['lm(y ~ x, data = data)', 'data <- data.frame(x = 1, y = 1)'], [[1, 0]], undefined, 'script');
 		/* checked in R: a data mask asks the data first */
 		orders('a name the data has is its column', ['library(ggplot2)\nd <- data.frame(x = 1:3)\nggplot(d, aes(x = x))\nlm(y ~ z, data = data.frame(y = 1, z = 2))', 'x <- 2; z <- 1'], [[0, 1], [1, 0]], fakeSigDb({ ggplot2: [expFn('ggplot'), expFn('aes')] }), 'script');
 		orders('a name the data lacks is a variable', ['library(ggplot2)\nd <- data.frame(y = 1:3)\nggplot(d, aes(x = x, y = y))', 'x <- 2'], [[1, 0]], fakeSigDb({ ggplot2: [expFn('ggplot'), expFn('aes')] }), 'script');
@@ -597,5 +599,94 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		const failures = async(cells: readonly string[]) => checkOrder(await factsOf(parser, cells), cells.map((_, i) => i)).map(f => describeFailure(f)).filter(Boolean);
 		assert.deepStrictEqual(await failures(['x <- 1', 'rm(x)', 'print(x)']), ['cell 3 uses x from cell 1, which failed or was removed again before']);
 		assert.deepStrictEqual(await failures(['print(y)', 'y <- 1']), ['cell 1 uses y from cell 2, which comes after it']);
+	});
+	describe('links name only the cells that provide', () => {
+		/* checked with knitr: each chunk starts with a new plot, so no cell provides the one `abline` draws on */
+		test('a need no cell provides links no cell', async() => {
+			const facts = await factsOf(parser, ['plot(mtcars$wt, mtcars$mpg)', 'abline(lm(mpg ~ wt, data = mtcars))']);
+			assert.deepStrictEqual(describeLinks(facts), []);
+			assert.deepStrictEqual(checkOrder(facts, [0, 1]).map(f => describeFailure(f)), ['cell 2 uses plot, which no cell before it provides']);
+		});
+		test('beside a need another cell provides', async() => {
+			const facts = await factsOf(parser, ['x <- 1; plot(1:3)', 'abline(h = x)']);
+			assert.deepStrictEqual(describeLinks(facts), ['cell 2 reads x from cell 1']);
+		});
+		test('a cell reads several needs from several cells', async() => {
+			assert.deepStrictEqual(describeLinks(await scriptFacts(parser, ['x <- 1', 'y <- 2', 'z <- x + y'])), ['cell 3 reads x, y from cell 1, cell 2']);
+		});
+	});
+	describe('evaluations in a frame of their own', () => {
+		/* checked in R: the frame binds x, so no cell has to, and y stays in the frame */
+		for(const call of ['with(list(x = 2), y <- x)', 'evalq(y <- x, list(x = 2))', 'local(y <- x, list(x = 2))', 'eval(quote(y <- x), list(x = 2))', 'y <- eval(quote(x), list(x = 2))']) {
+			orders(`${call} reads no x of another cell`, ['x <- 1', call], [[0, 1], [1, 0]], undefined, 'script');
+		}
+		/* checked in R: a data frame is a list of its columns */
+		orders('with(data.frame(a = 1), a) reads the column', ['a <- 3', 'y <- with(data.frame(a = 1), a + 1)'], [[0, 1], [1, 0]], undefined, 'script');
+		orders('with(e, y <- x) reads the x of e', ['x <- 1', 'e <- new.env(); e$x <- 2; with(e, y <- x)'], [[0, 1], [1, 0]], undefined, 'script');
+	});
+	describe('bindings the session simulation must not misread', () => {
+		/* checked in R: at top level `environment()` is the global environment, so the cell binds x and reads nothing */
+		orders('a replacement in the global environment binds the name', ['ee <- environment(); ee$x <- 4', 'y <- x'], [[0, 1]], undefined, 'script');
+		/* checked in R: `get0` only asks, and the package loaded after it changes nothing */
+		orders('get0 only asks for the name it is given', ['y <- get0("x", ifnotfound = 0)', 'library(dplyr)'], [[0, 1], [1, 0]], undefined, 'script');
+		/* checked in R: the first iteration reads x before the loop binds it */
+		for(const loop of ['for(i in 1:3) x <- x + i', 'repeat { x <- x + 1; if(x > 5) break }', 'while(x < 5) x <- x + 1']) {
+			orders(`${loop} reads x before it binds it`, ['x <- 1', loop], [[0, 1]], undefined, 'script');
+		}
+		/* checked in R: list2env into the global environment binds every element */
+		orders('list2env binds its elements globally', ['y <- x', 'list2env(list(x = 11), envir = globalenv())'], [[1, 0]], undefined, 'script');
+		/* checked in R: the cell asks for x before it reads it, also where an earlier cell binds it */
+		orders('a read under if(exists("x")) only asks', ['4 -> x', 'if(exists("x")) print(x)'], [[0, 1], [1, 0]], undefined, 'script');
+		orders('if(!exists("x")) x <- 1 leaves x bound either way', ['x <- 4', 'if(!exists("x")) x <- 1; print(x)'], [[0, 1], [1, 0]], undefined, 'script');
+		orders('if(exists("x")) x <- 1 does not', ['x <- 4', 'if(exists("x")) x <- 1; print(x)'], [[0, 1]], undefined, 'script');
+		orders('list2env into another environment binds nothing globally', ['y <- x', 'e <- new.env(); list2env(list(x = 11), envir = e)'], [[0, 1], [1, 0]], undefined, 'script');
+	});
+	describe('promises read where they are forced', () => {
+		/* checked in R: the promise reads `x` where `lazy` is first forced */
+		orders('delayedAssign reads x when forced', ['delayedAssign("lazy", x + 1)', 'x <- 1', 'print(lazy)'], [[0, 1, 2], [1, 0, 2]], undefined, 'script');
+		orders('a promise nobody forces reads nothing', ['delayedAssign("lazy", x + 1)', 'x <- 1', 'print(2)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], undefined, 'script');
+		orders('a read above the delayedAssign forces it', ['print(lazy)', 'delayedAssign("lazy", x + 1)', 'x <- 1'], [[1, 2, 0], [2, 1, 0]], undefined, 'script');
+		orders('x bound in the forcing cell before the force', ['delayedAssign("lazy", x + 1)', 'x <- 1; print(lazy)'], [[0, 1]], undefined, 'script');
+	});
+	describe('data objects and what they hold', () => {
+		/* checked in R: `df` is the density function of stats until a cell binds it, which `$`, `with`, `subset`, `within`, and `transform` take apart */
+		for(const use of ['print(df$q)', 'df$b <- 2', 'print(with(df, a))', 'print(subset(df, a > 0))', 'df <- within(df, a2 <- a)', 'df <- transform(df, c = a + 1)']) {
+			orders(`${use} needs the data it takes apart`, [use, 'df <- data.frame(a = 1)'], [[1, 0]], undefined, 'script');
+		}
+		orders('a name no cell binds but R holds as a value is no need', ['print(.Machine$integer.max)', 'print(letters[1])'], [[0, 1], [1, 0]], undefined, 'script');
+		/* checked in R: a column the data made by `data.frame` lacks is not found by `with` or `subset` until a cell adds it */
+		orders('a column a cell adds later', ['df <- data.frame(a = 1)', 'print(with(df, b))', 'df$b <- 2'], [[0, 2, 1]], undefined, 'script');
+		orders('as transform adds it', ['df <- data.frame(a = 1)', 'print(subset(df, b > 0))', 'df <- transform(df, b = 2)'], [[0, 2, 1]], undefined, 'script');
+		orders('as within adds it', ['df <- data.frame(a = 1)', 'print(with(df, b))', 'df <- within(df, { z <- a; b <- 2 })'], [[0, 2, 1]], undefined, 'script');
+		orders('a variable of that name is as good', ['df <- data.frame(a = 1)', 'b <- 5', 'print(with(df, b))', 'df$b <- 2'], [[0, 1, 2, 3], [0, 1, 3, 2], [0, 3, 1, 2], [0, 3, 2, 1], [1, 0, 2, 3], [1, 0, 3, 2]], undefined, 'script');
+		/* checked in R: a name of an environment is found in it or else in its parent, the global environment for `new.env()` */
+		for(const [write, read] of [['e$x <- 1', 'print(get("x", envir = e))'], ['e[["x"]] <- 1', 'print(get("x", envir = e))'], ['assign("x", 1, envir = e)', 'print(get("x", envir = e))'],
+			['assign("x", 1, e)', 'print(eval(quote(x), e))'], ['local(x <- 1, envir = e)', 'print(with(e, x))'], ['e$x <- 1', 'local(print(x), envir = e)'], ['e$x <- 1', 'print(mget("x", envir = e))']]) {
+			orders(`${write} before ${read}`, ['e <- new.env()', read, write], [[0, 2, 1]], undefined, 'script');
+		}
+		orders('a global variable is as good as the one of the environment', ['e <- new.env()', 'x <- 1', 'print(get("x", envir = e))', 'e$x <- 2'], [[0, 1, 2, 3], [0, 1, 3, 2], [0, 3, 1, 2], [0, 3, 2, 1], [1, 0, 2, 3], [1, 0, 3, 2]], undefined, 'script');
+		orders('rm takes the name out of the environment', ['e <- new.env()', 'e$x <- 1', 'rm("x", envir = e)', 'print(get("x", envir = e))'], [[0, 1, 2], [0, 1, 3, 2], [0, 2, 1, 3]], undefined, 'script');
+	});
+	describe('a call runs the function its name is bound to as it runs', () => {
+		/* the cells that fail in each order, checked in R */
+		function fails(name: string, cells: readonly string[], runs: readonly (readonly [readonly number[], readonly number[]])[]) {
+			test(name, async() => {
+				const facts = await scriptFacts(parser, cells);
+				for(const [order, failing] of runs) {
+					assert.deepStrictEqual(checkOrder(facts, order).map(f => f.cell), failing, `order ${order.join(',')}`);
+				}
+			});
+		}
+		fails('a function bound anew', ['f <- function() a', 'f()', 'f <- function() b', 'a <- 1', 'b <- 1'], [[[2, 4, 1], []], [[2, 1], [1]], [[0, 3, 1], []], [[0, 4, 1], [1]]]);
+		test('links the reads of every function bound to the name', async() => {
+			const facts = await scriptFacts(parser, ['f <- function() a', 'f()', 'f <- function() b', 'a <- 1', 'b <- 1']);
+			assert.deepStrictEqual(describeLinks(facts), ['cell 2 reads f, a, b from cell 1, cell 3, cell 4, cell 5']);
+		});
+		fails('a name bound to another takes its function as the binding runs', ['f <- function() a', 'g <- f', 'f <- function() b', 'a <- 1', 'g()', 'b <- 1'], [[[0, 1, 2, 3, 4], []], [[2, 1, 0, 3, 4], [4]], [[2, 1, 0, 3, 5, 4], []]]);
+		fails('a function of a list', ['ff <- list(run = function() a)', 'ff$run()', 'ff <- list(run = function() 1)', 'a <- 1'], [[[2, 1], []], [[0, 1], [1]]]);
+		fails('a function bound by assign', ['assign("h1", function() a)', 'h1()', 'h1 <- function() 1', 'a <- 1'], [[[2, 1], []], [[0, 1], [1]]]);
+		fails('a body calls the function bound as it runs', ['f <- function() g()', 'g <- function() a', 'f()', 'g <- function() 1', 'a <- 1'], [[[0, 3, 2], []], [[0, 1, 2], [2]], [[0, 1, 4, 2], []]]);
+		fails('also one the calling cell binds before', ['f <- function() g()', 'g <- function() a; f()', 'a <- 1'], [[[0, 1], [1]], [[0, 2, 1], []]]);
+		fails('ls runs no function it lists', ['f <- function() a', 'rm(list = ls())', 'a <- 1'], [[[0, 1], []]]);
 	});
 }));

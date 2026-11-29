@@ -517,7 +517,7 @@ function isolateCds<D extends IdentifierDefinition>(definition: D): D {
 /** Walks up to the global environment (see {@link Environment#globalEnv}), falling back to the last non-builtin env. */
 function findGlobalEnvironment(this: void, env: Environment): Environment {
 	let current = env;
-	while(!current.globalEnv && !current.parent.builtInEnv) {
+	while(!current.globalEnv && !current.builtInEnv && !current.parent.builtInEnv) {
 		current = current.parent;
 	}
 	return current;

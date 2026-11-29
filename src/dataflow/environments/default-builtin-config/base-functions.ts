@@ -390,7 +390,7 @@ export const BaseDefinitions = [
 		kind]) => !n.startsWith('.') && (kind === StackEnvKind.Global || kind === StackEnvKind.Base || kind === StackEnvKind.Empty)).map(([n]) => Identifier.from([n, PkgName.Base])),
 	BuiltInProcName.StackEnv, {}, Primitive),
 	fn(base('parent.env', 'environmentName', 'as.environment', 'pos.to.env'), BuiltInProcName.Default, {}, Primitive),
-	fn(base('parent.frame', 'topenv'), BuiltInProcName.Default, { tags: [SemanticCallTag.Frames] }, Primitive),
+	fn(base('parent.frame'), BuiltInProcName.Default, { tags: [SemanticCallTag.Frames] }, Primitive),
 	/* `sys.frame(sys.nframe())` is the own frame written the long way round, and its values are there to be read */
 	fn(base('sys.frame', 'sys.frames'), BuiltInProcName.Default, { frame: ArgProp.Value, tags: [SemanticCallTag.Frames] }, Primitive),
 	fn(base('load'), BuiltInProcName.Load, { props: CallProp.Invisible | CallProp.Scope, tags: [SemanticCallTag.File, SemanticCallTag.Reads], sig: sig({ file: ArgProp.Resource }) }),

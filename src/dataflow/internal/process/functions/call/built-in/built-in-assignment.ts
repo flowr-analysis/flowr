@@ -743,7 +743,14 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 		const valueEntry = valueEntryPointOf(sourceArg);
 		const stackEnv = stackEnvStateFromSource(sourceArg, data, valueEntry) ?? frameNamedBy(source, data);
 		frame = closureFrameResolution(source, data as DataflowProcessorInformation<OtherInfo & ParentInformation>)?.envDef;
-		if(frame !== undefined) {
+		/* a replacement (`parent.env(e) <- emptyenv()`) changes the environment its target holds, which keeps its bindings */
+		const target = config.replacement ? data.completeAst.idMap.get(targetId) : undefined;
+		const name = targetName ?? (RSymbol.is(target) ? target.content : undefined);
+		const replaced = config.replacement && name !== undefined ? Resolve.byNameAndType(name, data.environment, ReferenceType.Variable)?.find(hasEnvState) : undefined;
+		if(replaced !== undefined) {
+			envState = replaced.envState;
+			envId = replaced.envId ?? replaced.nodeId;
+		} else if(frame !== undefined) {
 			/* the frame of a closure, shared with the variable holding the closure */
 			envState = frame.envState;
 			envId = frame.envId;
@@ -766,6 +773,11 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 			const entryVertex = sourceArg.graph.getVertex(entry);
 			if(DfgVertex.hasOrigin(entryVertex, BuiltInProcName.List)) {
 				envState = resolveListToEnvState(value, data);
+			} else if(RFunctionCall.is(value) && (DfgVertex.hasOrigin(entryVertex, BuiltInProcName.ListToEnv) && !value.arguments.slice(1).some(a => !RArgument.isEmpty(a) && (a.name === undefined || Identifier.getName(a.name.content) === 'envir'))
+				|| RFunctionCall.isNamed(value, 'as.environment') && Resolve.isBuiltIn(value.functionName.content, data.environment, ReferenceType.Function) && value.arguments.length === 1 && RFunctionCall.isNamed(RArgument.valueOf(value.arguments[0]), 'list'))) {
+				/* `list2env(list(y = 1))` and `as.environment(list(y = 1))` make a new environment of the elements */
+				const list = RArgument.valueOf(value.arguments[0]);
+				envState = (list === undefined ? undefined : resolveListToEnvState(list, data, true)) ?? REnvironment.pushLocal(data.environment);
 			} else if(DfgVertex.hasOrigin(entryVertex, BuiltInProcName.ClassGenerator)) {
 				returnsEnvState = resolveClassMethodsToEnvState(value, data);
 			} else if(DfgVertex.isFunctionDefinition(entryVertex) && entryVertex.returnEnvState !== undefined) {

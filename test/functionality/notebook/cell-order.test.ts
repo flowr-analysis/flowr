@@ -729,6 +729,28 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			orders(`${replace} works on the function`, [replace, 'df <- data.frame(a = 1)'], [[0, 1], [1, 0]], undefined, 'script');
 		}
 	});
+	describe('environments', () => {
+		/* checked in R: an environment with the empty or the base environment as parent finds no global variable, only its own (or a function of R) */
+		const own = [[0, 1, 3, 2], [1, 0, 3, 2], [1, 3, 0, 2], [1, 3, 2, 0]];
+		orders('the empty parent hides the global variable', ['x <- 1', 'e <- new.env(parent = emptyenv())', 'print(get("x", envir = e))', 'e$x <- 2'], own, undefined, 'script');
+		orders('the base parent hides the global variable, not sum', ['x <- 1', 'e <- new.env(parent = baseenv())', 'print(with(e, sum(x)))', 'assign("x", 3, envir = e)'], own, undefined, 'script');
+		orders('as.environment of a list has the empty parent', ['x <- 1', 'e <- as.environment(list(y = 2))', 'print(get("y", envir = e) + get("x", envir = e))', 'list2env(list(x = 4), e)'], own, undefined, 'script');
+		orders('a function of R is not found in the empty environment', ['e <- new.env(parent = emptyenv())', 'with(e, print(1))'], [[0]], undefined, 'script');
+		/* checked in R: list2env binds into the environment it is given, also as the right side of a pipe, and without one into a new environment */
+		orders('a list piped into list2env binds in the environment', ['e <- new.env()', 'print(get("x", envir = e))', 'list(x = 4) |> list2env(e)'], [[0, 2, 1]], undefined, 'script');
+		orders('list2env without an environment binds nothing globally', ['z <- list2env(list(b = 1))', 'print(b)', 'b <- 2'], [[0, 2, 1], [2, 0, 1], [2, 1, 0]], undefined, 'script');
+		/* checked in R: a column of an environment a cell binds anew is gone, though the text order of the notebook has it */
+		orders('the environment holds only what a cell put into it', ['print(eval(quote(x), e))', 'e <- new.env()', 'e$x <- 2'], [[1, 2, 0]], undefined, 'script');
+		/* checked in R: a function body reading an environment reads it where the function is called */
+		for(const read of ['get("x", envir = e)', 'mget("x", envir = e)', 'with(e, x)']) {
+			orders(`${read} in a function body`, ['e <- new.env()', `f <- function() ${read}`, 'print(f())', 'e$x <- 1'], [[0, 1, 3, 2], [0, 3, 1, 2], [1, 0, 3, 2]], undefined, 'script');
+		}
+		orders('exists in a function body only asks', ['e <- new.env()', 'f <- function() exists("x", envir = e)', 'print(f())', 'e$x <- 1'], [[0, 1, 2, 3], [0, 1, 3, 2], [0, 3, 1, 2], [1, 0, 2, 3], [1, 0, 3, 2]], undefined, 'script');
+		/* checked in R: `topenv()` of a function of the notebook is the global environment */
+		orders('assign to the top environment in a function body', ['f <- function() assign("w", 1, envir = topenv())', 'f()', 'print(w)'], [[0, 1, 2]], undefined, 'script');
+		/* checked in R: attach copies what the environment holds as it runs */
+		orders('attach copies the environment', ['e <- new.env()', 'e$v <- 1', 'attach(e)', 'print(v)'], [[0, 1, 2, 3], [0, 2, 1]], undefined, 'script');
+	});
 	describe('a call runs the function its name is bound to as it runs', () => {
 		/* the cells that fail in each order, checked in R */
 		function fails(name: string, cells: readonly string[], runs: readonly (readonly [readonly number[], readonly number[]])[]) {

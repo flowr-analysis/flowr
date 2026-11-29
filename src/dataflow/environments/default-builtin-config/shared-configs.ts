@@ -27,6 +27,8 @@ export enum StackEnvKind {
 /** Maps the env-returning/-transforming base builtins and constants to the stack environment each denotes. */
 export const StackEnvBuiltins = {
 	globalenv:           StackEnvKind.Global,
+	/* the global environment for code outside the namespace of a package */
+	topenv:              StackEnvKind.Global,
 	baseenv:             StackEnvKind.Base,
 	emptyenv:            StackEnvKind.Empty,
 	environment:         StackEnvKind.Current,

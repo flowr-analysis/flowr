@@ -232,7 +232,7 @@ ${await documentReplSession(treeSitter, [{
    `), '    ')}
 
 * 🚀 **fast call-graph, data-, and control-flow graphs**\\
-  Within just ${ctx.linkPage('flowr:benchmarks', `${'<i>' + textWithTooltip(roundToDecimals(await getLatestDfAnalysisTime('"real-world" Benchmark Suite (tree-sitter)'), 1) + ' ms', 'This measurement is automatically fetched from the latest benchmark!') + '</i>'} (as of ${new Date(await getLastBenchmarkUpdate()).toLocaleDateString('en-US', dateOptions)})`)},
+  Within just ${ctx.linkPage('flowr:benchmarks', `${'<i>' + textWithTooltip(roundToDecimals(await getLatestDfAnalysisTime('"real-world" Benchmark Suite (tree-sitter)'), 1) + ' ms', 'Median of the latest benchmark runs, each scaled to the faster CI runner by its machine calibration. Automatically fetched from the benchmark data!') + '</i>'} (as of ${new Date(await getLastBenchmarkUpdate()).toLocaleDateString('en-US', dateOptions)})`)},
   _flowR_ can analyze the data- and control-flow of the average real-world R&nbsp;script. See the ${ctx.linkPage('flowr:benchmarks', 'benchmarks')} for more information,
   and consult the ${ctx.linkPage('wiki/Dataflow Graph', 'wiki pages')} for more details on the ${ctx.linkPage('wiki/Dataflow Graph', 'dataflow graphs')} as well as ${ctx.linkPage('wiki/Dataflow Graph', 'call graphs', 'perspectives-cg')}.
   ${tryInPlayground({ code: playgroundSample, at: '13@plot' }, 'this script')}
@@ -264,6 +264,7 @@ If you want to use flowR and the features it provides, feel free to check out th
 - ${ctx.linkPage('flowr:radapter', 'R package')}: use flowR in your R scripts
 - ${ctx.linkPage('flowr:docker', 'Docker image')}: run flowR in a container, this also includes ${ctx.linkPage('wiki/Interface', "flowR's server", 'communicating-with-the-server')}
 - ${ctx.linkPage('flowr:npm', 'NPM package')}: include flowR in your TypeScript and JavaScript projects
+- ${ctx.linkPage('flowr:magic-r', 'magic-r')}: highlight and link R code in LaTeX documents and slides, with flowR-powered slices, dataflow graphs, and linter findings
  
 
 If you are already using flowR and want to give feedback, please consider filling out our [feedback form](https://docs.google.com/forms/d/e/1FAIpQLScKFhgnh9LGVU7QzqLvFwZe1oiv_5jNhkIO-G-zND0ppqsMxQ/viewform).

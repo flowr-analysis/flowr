@@ -2822,7 +2822,7 @@ const graphOptions = new Map<keyof typeof Views, readonly string[]>(stored(`${Gr
 const optionsOf = (kind: keyof typeof Views) => graphOptions.get(kind) ?? [];
 /* mermaid is large and only the graphs tab needs it, so it comes from the network the first time that opens */
 const MermaidUrl = 'https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs';
-type MermaidLib = { readonly default: { initialize(config: object): void, render(id: string, code: string): Promise<{ readonly svg: string }> } };
+type MermaidLib = { readonly default: { initialize(config: object): void, render(id: string, code: string, container?: Element): Promise<{ readonly svg: string }> } };
 let mermaidLib: Promise<MermaidLib> | undefined;
 /** the mermaid theme of the page as it is now, dark or light */
 const mermaidTheme = () => document.documentElement.dataset.theme === 'dark' || document.documentElement.dataset.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default';
@@ -2852,6 +2852,8 @@ async function cursorIds(): Promise<Set<NodeId>> {
 /** one card per graph, kept across analyses: a new graph replaces the old one only once drawn, and keeps where it was moved to */
 const graphCards = new Map<keyof typeof Views, { readonly card: HTMLElement, readonly view: HTMLElement, code?: string }>();
 const graphsBox = el('div', 'graphs');
+/* mermaid lays a graph out in a box it adds to the page and removes again, off screen it neither shows nor moves the page */
+const layoutBox = el('div', 'glayout');
 /** the graphs shown, as pills in a search field that adds the others by name */
 const graphPick = el('div', 'gsearch');
 const graphInput = el<'input'>('input');
@@ -3044,7 +3046,10 @@ async function showGraphs(into: HTMLElement): Promise<void> {
 			const code = await Views[kind](undefined, optionsOf(kind));
 			if(code !== shown.code) {
 				shown.code = code;
-				const { svg } = await (await loadMermaid()).default.render(`g-${kind}`, code);
+				if(!layoutBox.isConnected) {
+					document.body.append(layoutBox);
+				}
+				const { svg } = await (await loadMermaid()).default.render(`g-${kind}`, code, layoutBox);
 				const old = shown.view.querySelector('svg');
 				shown.view.insertAdjacentHTML('beforeend', svg);
 				const fresh = shown.view.lastElementChild as SVGElement;

@@ -547,6 +547,7 @@ code, pre { font-family: var(--mono); }
 .glive { margin-left: auto; font: inherit; font-size: .72rem; color: var(--muted); background: none; border: 1px solid var(--border); border-radius: .3rem; padding: 0 .4rem; cursor: pointer; }
 /* the graph fills its view, whatever size it was laid out in, so the view sizes with the card and not with the graph */
 .gview { position: relative; flex: 1; min-height: 0; overflow: hidden; cursor: grab; touch-action: none; border-radius: .3rem; background: var(--bg); }
+.glayout { position: fixed; left: -200vw; top: 0; width: 100vw; visibility: hidden; pointer-events: none; }
 .gview:active { cursor: grabbing; }
 .gview svg { position: absolute; inset: 0; width: 100%; height: 100%; transform-origin: 0 0; }
 /* the signature database fills the whole pane, its own page scrolls */

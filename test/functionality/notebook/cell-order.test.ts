@@ -64,7 +64,8 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('get finds the functions of R', ['rm(list = ls())', 'x <- get("c")'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('a definition of the cell after its read does not satisfy it', ['invisible(b)\nh <- function() b <<- 7; h()', 'b <- 1'], [[1, 0]], undefined, 'script');
 		orders('get of a name the cell defines only later needs it', ['x <- get("b")\nh <- function() b <<- 7; h()', 'b <- 1'], [[1, 0]], undefined, 'script');
-		orders('what local defines stays in its own environment', ['local({ b <- 9 })', 'b <- b + 1', 'print(b)'], [[0, 1, 2], [1, 0, 2], [1, 2, 0]], undefined, 'script');
+		/* checked in R: `b <- b + 1` fails without a global b and binds none, so `print(b)` never runs */
+		orders('what local defines stays in its own environment', ['local({ b <- 9 })', 'b <- b + 1', 'print(b)'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('a partial definition needs what it changes', ['b[1] <- 5', 'b <<- 4'], [[1, 0]], undefined, 'script');
 		orders('a partial definition after its definition in the cell needs nothing', ['b <- 1; b[1] <- 5', 'print(b)'], [[0, 1]], undefined, 'script');
 		orders('partial definitions do not define', ['x<-data.frame()\nx$a <- x$a + 1\nx$b <- x$b + 1', 'x<-data.frame()'], [[0, 1], [1, 0]]);
@@ -134,6 +135,40 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('detach needs what it detaches', ['attach(mtcars)', 'print(mean(hp))', 'detach(mtcars)'], [[0, 1, 2], [0, 2]], undefined, 'script');
 	});
 	/* found in real notebooks, against how they knitted */
+	/* a cell runs its top-level expressions one by one and stops at the first that fails, keeping what the code before bound */
+	describe('a failing cell', () => {
+		function fails(name: string, cells: readonly string[], expected: readonly number[], format: Format = 'script') {
+			test(`${name} (${format})`, async() => {
+				const facts = await factsOf(parser, cells, undefined, format);
+				assert.deepStrictEqual(checkOrder(facts, cells.map((_, i) => i)).filter(f => f.missing.some(m => !m.soft)).map(f => f.cell), expected);
+			});
+		}
+		/* checked in R: 100, 100, 110, 100, 110, 0100, 1010, 0100 */
+		fails('keeps what an expression before the failing one on its line bound', ['a <- 3; g()', 'print(a)', 'g <- function() 1'], [0]);
+		fails('keeps the function whose call fails', ['f <- function() b; f()', 'print(f)', 'b <- 1'], [0]);
+		fails('binds nothing of an assignment whose value fails', ['x <- g()', 'print(x)', 'g <- function() 1'], [0, 1]);
+		fails('keeps what a block bound before it failed', ['{ y <- 1; g() }', 'print(y)', 'g <- function() 1'], [0]);
+		fails('binds nothing after the failing expression', ['g(); z <- 1', 'print(z)', 'g <- function() 1'], [0, 1]);
+		fails('removes nothing after the failing expression', ['x <- 1', 'g(); rm(x)', 'print(x)', 'g <- function() 1'], [1]);
+		fails('keeps an assignment done within the failing expression', ['x <- (y <- 1) + g()', 'print(y)', 'print(x)', 'g <- function() 1'], [0, 2]);
+		fails('keeps the old value of what it fails to bind anew', ['x <- 1', 'x <- x + g()', 'print(x)', 'g <- function() 1'], [1]);
+		/* checked in R: 110, 0100, a function body does what it does only once its call is reached and done */
+		fails('binds nothing of a body that fails', ['h <- function() { a; g <<- 1 }; h()', 'print(g)', 'a <- 1'], [0, 1]);
+		fails('removes nothing of a body whose call is not reached', ['x <- 1', 'h <- function() rm(x, envir = globalenv()); g(); h()', 'print(x)', 'g <- function() 1'], [1]);
+		/* checked in R: 11, and 00 as the read does not run */
+		fails('binds nothing after a value no cell, package, or R binds', ['y <- mean(mpgg)', 'print(y)'], [1]);
+		fails('unless the value is read only under a condition', ['z <- if(runif(1) > 2) mpgg else 1', 'print(z)'], []);
+		/* checked with knitr: with `error = TRUE` the expressions on one line stop together, the next line runs */
+		test('knitr goes on with the next line after an error', async() => {
+			const facts = await factsOf(parser, ['opts_chunk$set(error = TRUE)', 'x <- nope; y <- 1\nz <- 2', 'print(x)', 'print(y)', 'print(z)', 'nope <- 1']);
+			assert.deepStrictEqual(checkOrder(facts, [0, 1, 2, 3, 4, 5]).map(f => `${f.cell}:${f.missing.map(m => m.name).join()}`), ['1:nope', '2:x', '3:y']);
+		});
+		test('as with a chunk whose options say error = TRUE', async() => {
+			const text = ['```{r, error = TRUE}\nx <- nope; y <- 1\nz <- 2\n```', ...['print(x)', 'print(y)', 'print(z)', 'nope <- 1'].map(c => `\`\`\`{r}\n${c}\n\`\`\``)].join('\n\n');
+			const facts = await analyzeNotebook(await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] }));
+			assert.deepStrictEqual(checkOrder(facts, [0, 1, 2, 3, 4]).map(f => `${f.cell}:${f.missing.map(m => m.name).join()}`), ['0:nope', '1:x', '2:y']);
+		});
+	});
 	describe('real notebooks', () => {
 		/* checked with knitr: no chunk after `opts_chunk$set(eval = FALSE)` runs, but one whose header says `eval = TRUE` */
 		orders('opts_chunk$set(eval = FALSE) keeps the later cells from running', ['knitr::opts_chunk$set(echo = TRUE, eval = F)', 'print(x)', 'x <- 1'], [[0, 1, 2], [0, 2, 1], [2, 0, 1], [2, 1, 0]]);
@@ -456,9 +491,10 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		assert.deepStrictEqual(runStates(facts, [1, 0]).map(s => `${s.cell}:${s.state}`), ['0:up to date', '1:up to date']);
 	});
 	/* checked against R: the first cell fails on `d` and never binds it, a self-only name still constrains no order */
+	/* checked in R: `print(d); d <- 1` fails before it binds d, every time it runs */
 	test('a run lacking what only its own cell binds later is missing', async() => {
 		const facts = await scriptFacts(parser, ['print(d); d <- 1', 'print(d)', 'b[1] <- 5']);
-		assert.deepStrictEqual(key(workingOrders(facts).toArray()), key([[0, 1, 2], [0, 2, 1], [2, 0, 1]]));
+		assert.deepStrictEqual(key(workingOrders(facts).toArray()), key([[0, 2], [2, 0]]));
 		assert.deepStrictEqual(runStates(facts, [0, 1, 2]).map(s => `${s.cell}:${s.state}`), ['0:missing', '1:missing', '2:missing']);
 	});
 	/* checked against R: each rerun lowers the digits once more, and adds to b */

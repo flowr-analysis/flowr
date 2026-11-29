@@ -29,6 +29,7 @@ import { Resolve } from '../dataflow/environments/resolve-helper';
 import { runsBodyOnce } from '../dataflow/internal/process/functions/call/built-in/built-in-for-loop';
 import { RBinaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RPipe } from '../r-bridge/lang-4.x/ast/model/nodes/r-pipe';
+import { RExpressionList } from '../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { RUnaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-unary-op';
 import { isRNull } from '../abstract-interpretation/data-frame/arguments';
 import { RFunctionDefinition } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
@@ -39,7 +40,7 @@ import { relativeTo } from '../util/files';
 import { Ternary } from '../util/logic';
 import { BaseDatasets, BaseValues, baseRExportOwner } from '../util/r-base-packages';
 import { datasetShape, MaxDatasetColumns } from '../util/r-datasets';
-import { type CodeBlock, ErrorTolerantValues, FlowrRMarkdownFile, globalChunkOptions, isExecutableCell, NonExecutableEvalValues, optionReads } from '../project/plugins/file-plugins/files/flowr-rmarkdown-file';
+import { type CodeBlock, type CodeBlockOptions, continuesAfterError, ErrorTolerantValues, FlowrRMarkdownFile, globalChunkOptions, isExecutableCell, NonExecutableEvalValues, optionReads } from '../project/plugins/file-plugins/files/flowr-rmarkdown-file';
 import { FlowrSweaveFile } from '../project/plugins/file-plugins/files/flowr-sweave-file';
 import { FlowrRSessionFile } from '../project/plugins/file-plugins/files/flowr-rsession-file';
 import { parseRSession } from '../project/plugins/file-plugins/files/r-session';
@@ -53,20 +54,22 @@ import { executeDependenciesQuery } from '../queries/catalog/dependencies-query/
 
 /** A code cell of a notebook as the lines of its code, `head` and `tail` being the lines of its fences or marker if it has them. */
 export interface NotebookCell {
-	readonly from:    Line
-	readonly to:      Line
-	readonly head?:   Line
-	readonly tail?:   Line
+	readonly from:      Line
+	readonly to:        Line
+	readonly head?:     Line
+	readonly tail?:     Line
 	/** the file the lines are in, any file of the analysis if omitted */
-	readonly file?:   string
+	readonly file?:     string
 	/** what runs the cell, a session if omitted */
-	readonly runner?: CellRunner
+	readonly runner?:   CellRunner
 	/** the chunk options the header of the cell sets, which override what `opts_chunk$set` set before */
-	readonly sets?:   readonly string[]
+	readonly sets?:     readonly string[]
 	/** the variables its chunk options read, as knitr evaluates them before the cell runs (`eval = cran`) */
-	readonly reads?:  readonly string[]
+	readonly reads?:    readonly string[]
 	/** knitr may not run the cell, as its `eval` is an expression (`eval = cran`), so what it removes may stay */
-	readonly maybe?:  true
+	readonly maybe?:    true
+	/** knitr goes on after an error in the cell, as its options say `error = TRUE` */
+	readonly tolerant?: true
 }
 
 
@@ -110,8 +113,10 @@ export interface CellNeed {
 	readonly name:      string
 	readonly resource:  CellResource
 	readonly id:        NodeId
-	/** where the cell reads it, if the read has a place in the code */
+	/** where the cell reads it, if the read has a place in the code: the read, or the `source` or `eval` running the code it is in */
 	readonly range?:    SourceRange
+	/** the top-level expressions the read runs in, which fail without it (see {@link EffectPlace}) */
+	readonly unit?:     NodeId
 	readonly anyOf:     readonly CellSymbol[]
 	readonly providers: readonly CellIndex[]
 	/** the cell reads global state (an option, the seed, ...) another cell sets: it runs either way, but what it does depends on the order */
@@ -130,12 +135,19 @@ export interface HeldFunction {
 	readonly of?: NodeId
 }
 
+/**
+ * Where a cell does an effect: done once the code `range` is (an assignment, not just the name it binds), in the `unit` of
+ * the top-level expressions sharing a line, named by its first, which knitr's `error = TRUE` runs as one.
+ */
+interface EffectPlace {
+	readonly range?: SourceRange
+	readonly unit?:  NodeId
+}
+
 /** What running a cell does to the session, in the order the cell does it, as the body of the function definition `of` does it only if the cell calls that definition (see {@link CellNeed.of}). */
-export type CellEffect = { readonly of?: NodeId } & (
+export type CellEffect = EffectPlace & { readonly of?: NodeId } & (
 	| {
 		readonly binds:  CellSymbol
-		/** where the cell binds it */
-		readonly range?: SourceRange
 		/** the vertex that binds it */
 		readonly id?:    NodeId
 		/** the function definitions the value may be or hold (`f <- function() a`, `l <- list(run = function() a)`) */
@@ -154,7 +166,7 @@ export type CellEffect = { readonly of?: NodeId } & (
 export interface CellFacts {
 	readonly cell:    NotebookCell
 	readonly needs:   readonly CellNeed[]
-	/** what the cell reads before it binds it, and no other cell binds (`print(d); d <- 1`): no order of the cells helps, but a run of the cell without it fails */
+	/** what the cell reads and no other cell binds, before it binds it itself (`print(d); d <- 1`) or not at all: no order of the cells helps, but a run of the cell without it fails */
 	readonly lacks:   readonly CellNeed[]
 	readonly effects: readonly CellEffect[]
 }
@@ -243,9 +255,9 @@ const lineCount = (code: string) => code.replace(/\n$/, '').split('\n').length;
 /** a cell whose code starts in the line after the fence `head` and is closed by a fence after it */
 const fenced = (head: number, code: string, runner: CellRunner, sets?: readonly string[]): NotebookCell => ({ head, from: head + 1, to: head + lineCount(code), tail: head + lineCount(code) + 1, runner, ...sets?.length ? { sets } : {} });
 /** a knitted chunk, with what its options read */
-function chunk(block: CodeBlock, runner: CellRunner): NotebookCell {
+function chunk(block: CodeBlock, runner: CellRunner, defaults: CodeBlockOptions): NotebookCell {
 	const reads = optionReads(block.header);
-	const cell = fenced(block.startpos.line - 1, block.code, runner, Object.keys(ChunkOptions).filter(o => block.options.has(o)));
+	const cell = { ...fenced(block.startpos.line - 1, block.code, runner, Object.keys(ChunkOptions).filter(o => block.options.has(o))), ...continuesAfterError(block, defaults) ? { tolerant: true } as const : {} };
 	return reads.size === 0 ? cell : { ...cell, reads: uniqueArray([...reads.values()].flat()), ...reads.has('eval') ? { maybe: true } : {} };
 }
 
@@ -258,7 +270,7 @@ export function notebookCells(file: FlowrFileProvider | undefined): NotebookCell
 		const defaults = globalChunkOptions(file.rmd.options);
 		/* inline code runs where it stands in the text, as a cell of its own line */
 		const inline = uniqueArray(file.rmd.inline.map(i => i.line)).map(line => ({ from: line, to: line }));
-		return [...file.rmd.blocks.filter(b => b.code !== '' && isExecutableCell(b, defaults)).map(b => chunk(b, file.runner)), ...inline].sort((a, b) => a.from - b.from);
+		return [...file.rmd.blocks.filter(b => b.code !== '' && isExecutableCell(b, defaults)).map(b => chunk(b, file.runner, defaults)), ...inline].sort((a, b) => a.from - b.from);
 	}
 	if(file instanceof FlowrSweaveFile) {
 		return file.rnw.blocks.flatMap(b => b.type === 'content' && b.options.eval !== false && b.content !== '' ? [fenced(b.startLine, b.content, file.runner)] : []);
@@ -416,27 +428,64 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		const by = parsedBy.size === 0 ? undefined : parsedBy.get(rootOf(id) as NodeId);
 		return by === undefined ? id : hostOf(by);
 	};
-	/* the cell of a node, through as many files sourcing one another as it takes (a file sourced in a cycle stays where it is) */
-	const cellOf = (at: NodeId, seen = new Set<NodeId>()): number => {
+	/* the code of the notebook running a node: itself, or the `eval` or `source` running the code it is in, through as many files sourcing one another as it takes (a file sourced in a cycle stays where it is) */
+	const runnerOf = (at: NodeId, seen = new Set<NodeId>()): NodeId => {
 		const id = hostOf(at);
 		const file = ast.idMap.get(id)?.info.file;
 		const source = sourcedBy.find(s => file?.endsWith(s.file) === true && !seen.has(s.by));
-		return source === undefined ? lineCell(id) : cellOf(source.by, seen.add(source.by));
+		return source === undefined ? id : runnerOf(source.by, seen.add(source.by));
+	};
+	const cellOf = (at: NodeId) => lineCell(runnerOf(at));
+	/* a cell runs its top-level expressions one by one, an assignment binding once its value is there (`x <- g()` binds nothing if `g` fails), a replacement (`names(x) <- v`) with the assignment around it */
+	const assigning = (n: RNode<ParentInformation>) => [BuiltInProcName.Assignment, BuiltInProcName.SuperAssignment, BuiltInProcName.Replacement].some(p => DfgVertex.hasOrigin(graph.getVertex(n.info.id), p));
+	const doneBy = (id: NodeId): NodeId => {
+		for(let n = DfgVertex.isVariableDefinition(graph.getVertex(id)) ? ast.idMap.get(id) : undefined; n !== undefined && (n.info.id === id || RAccess.is(n) || RArgument.is(n) || RFunctionCall.is(n) || RBinaryOp.is(n) || RUnaryOp.is(n) || RPipe.is(n)); n = RNode.directParent(n, ast.idMap)) {
+			if(assigning(n)) {
+				const around = RNode.directParent(n, ast.idMap);
+				return RBinaryOp.is(around) && around.lhs === n ? around.info.id : n.info.id;
+			}
+		}
+		return id;
+	};
+	/* flowR reads the code of a chunk knitr goes on after an error in as wrapped in `tryCatch({...})`, knitr runs the expressions within */
+	const wrappers = new Set<NodeId>();
+	const topLevel = (e: RNode<ParentInformation>): readonly RNode<ParentInformation>[] => {
+		const block = RFunctionCall.is(e) && cells[lineCell(e.info.id)]?.tolerant ? e.arguments[0] : undefined;
+		const inner = block === undefined || block === EmptyArgument ? undefined : block.value;
+		if(!RExpressionList.is(inner)) {
+			return [e];
+		}
+		wrappers.add(e.info.id);
+		return inner.children;
+	};
+	const unitOf = new Map<NodeId, NodeId>();
+	for(const { root } of ast.ast.files) {
+		let unit: NodeId | undefined;
+		let end = -Infinity;
+		for(const e of root.children.flatMap(topLevel)) {
+			const [start, , last] = SourceRange.fromNode(e) ?? [Infinity, 0, -Infinity];
+			unit = unit === undefined || start > end ? e.info.id : unit;
+			end = Math.max(end, last);
+			unitOf.set(e.info.id, unit);
+		}
+	}
+	const placeOf = (id: NodeId, done = false): EffectPlace => {
+		const runner = runnerOf(id);
+		const node = NodeId.nodeOf(runner === id && done ? doneBy(id) : runner, ast.idMap);
+		const top = RNode.findEnclosing(runner, ast.idMap, n => unitOf.has(n.info.id));
+		return { range: SourceRange.fromNode(node), ...top === undefined ? {} : { unit: unitOf.get(top) } };
 	};
 	const posOf = (id: NodeId): readonly [number, number, number, number] => SourceRange.fromNode(NodeId.nodeOf(hostOf(id), ast.idMap)) ?? [0, 0, 0, 0];
 	/* whether the code of `a` ends before that of `b` starts, so a removal is done before a read, not around it */
-	const endsBefore = (a: NodeId, b: NodeId) => {
-		const [ea, sb] = [posOf(a), posOf(b)];
-		return ea[2] < sb[0] || ea[2] === sb[0] && ea[3] < sb[1];
-	};
+	const endsBefore = (a: NodeId, b: NodeId) => doneBefore(posOf(a), posOf(b));
 	const before = (a: NodeId, b: NodeId) => {
 		const [pa, pb] = [posOf(a), posOf(b)];
 		return pa[0] - pb[0] || pa[1] - pb[1];
 	};
 	/* an effect a call has as it runs a function is `at` the call, `inner` where in the body */
 	const raw = cells.map(() => ({ reads: [] as CellRead[], effects: [] as { at: NodeId, inner?: NodeId, effect: CellEffect }[] }));
-	const rangeOf = (id: NodeId) => SourceRange.ownFromNode(ast.idMap.get(id));
-	const effect = (at: NodeId | undefined, e: CellEffect) => at === undefined ? undefined : raw[cellOf(at)]?.effects.push({ at, effect: 'binds' in e ? { ...e, range: rangeOf(at), id: at } : e });
+	const placed = (at: NodeId, e: CellEffect) => ({ at, effect: { ...e, ...placeOf(at, true), ...'binds' in e ? { id: at } : {} } });
+	const effect = (at: NodeId | undefined, e: CellEffect) => at === undefined ? undefined : raw[cellOf(at)]?.effects.push(placed(at, e));
 	const read = (r: CellRead) => raw[cellOf(r.id)]?.reads.push(r);
 
 	const removed = new Set<NodeId>();
@@ -520,7 +569,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	const caught = (id: NodeId): boolean => {
 		for(let at = ast.idMap.get(id); at !== undefined;) {
 			const parent = RNode.directParent(at, ast.idMap);
-			if(RFunctionCall.is(parent) && DfgVertex.hasOrigin(graph.getVertex(parent.info.id), BuiltInProcName.Try) && parent.arguments.find(a => a !== EmptyArgument) === at
+			if(RFunctionCall.is(parent) && !wrappers.has(parent.info.id) && DfgVertex.hasOrigin(graph.getVertex(parent.info.id), BuiltInProcName.Try) && parent.arguments.find(a => a !== EmptyArgument) === at
 				&& (RFunctionCall.isNamed(parent, Identifier.make('try')) || parent.arguments.some(a => a !== EmptyArgument && a.name?.content === Identifier.make('error')))) {
 				return true;
 			}
@@ -757,7 +806,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		/* one that always happens before satisfies it whatever else may reach it (`i <- 1; while (i < 9) i <- i + 1`), as does one under the same conditions as the read (`g({ x <- 1; x })`) */
 		const dominates = (o: { id: NodeId }) => local(o) && !bodies.has(o.id) && (unconditional(graph, o.id, runsOnce, vertex.cds) || bindsIfMissing(o.id, name));
 		/* a call of what an expression gives (`opts_chunk$set(...)`) names nothing it reads, but runs what the function it gives reads */
-		if((!user.every(local) && !user.some(dominates) || user.length === 0) && !RFunctionCall.isUnnamed(node)) {
+		if((!user.every(local) && !user.some(dominates) || user.length === 0) && node !== undefined && !RFunctionCall.isUnnamed(node)) {
 			/* lazy data (`lung` once `library(survival)` ran) needs the package that ships it attached, as a cell binding the name would do */
 			const lazy = user.filter(o => DfgVertex.hasOrigin(graph.getVertex(o.id), BuiltInProcName.Library)).flatMap(o => raw[cellOf(o.id)]?.effects
 				.flatMap(e => e.at === o.id && 'binds' in e.effect && e.effect.binds.resource === CellResource.Package ? [e.effect.binds] : []) ?? []);
@@ -979,7 +1028,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	/* what each cell does to the global state, through the functions it calls as well, where flowR knows it: a body does it where a call runs the function, as it is bound then */
 	let functions: ReadonlyMap<NodeId, AmbientAccess> | undefined;
 	for(const [c, scope] of scopes.entries()) {
-		const into = (e: CellEffect, at: NodeId, inner?: NodeId) => raw[c].effects.push({ at, inner, effect: 'binds' in e ? { ...e, range: rangeOf(at), id: at } : e });
+		const into = (e: CellEffect, at: NodeId, inner?: NodeId) => raw[c].effects.push({ inner, ...placed(at, e) });
 		const stateOf = (name: string) => name.startsWith('file:') ? resource(CellResource.File, name.slice(5)) : resource(CellResource.State, name);
 		/* what `ambient` accesses, at the `call` running it as part of the definition `of` if it is that of a function body */
 		const apply = (ambient: AmbientAccess, call?: NodeId, of?: NodeId) => {
@@ -1065,7 +1114,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		for(const { effect: e } of raw.flatMap(r => r.effects).filter(e => by.some(a => RNode.findEnclosing(e.at, ast.idMap, n => n.info.id === a) !== undefined))) {
 			const name = 'binds' in e && e.binds.resource === CellResource.Attached ? e.binds.name : 'bindsAny' in e && e.bindsAny === CellResource.Attached ? AnyName : undefined;
 			if(name !== undefined) {
-				at?.effects.push({ at: id, effect: { removes: resource(CellResource.Attached, name) } });
+				at?.effects.push(placed(id, { removes: resource(CellResource.Attached, name) }));
 			}
 		}
 	}
@@ -1085,6 +1134,13 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	const facts: CellFacts[] = cells.map((cell, i) => ({ cell, effects: raw[i].effects.sort((a, b) => before(a.at, b.at) || (a.inner === undefined || b.inner === undefined ? 0 : before(a.inner, b.inner))).map(e => e.effect), needs: [], lacks: [] }));
 	/* the options of knitr some cell sets */
 	const settable: Session = new Map(Object.values(KnitOptions).filter(([option]) => facts.some(o => provides(o, option))).map(([option]) => [sessionKey(option), AnyValue]));
+	/* the names the notebook spells other than as a read (a string, a field, an argument name), which code flowR does not follow may bind (`.GlobalEnv$v <- 1`) */
+	let spelled: ReadonlySet<string> | undefined;
+	const spells = (name: string) => (spelled ??= new Set(ast.idMap.values().flatMap(n => RString.is(n) ? [n.content.str] : RAccess.isNamed(n) ? [n.access[0].value?.lexeme ?? '']
+		: RArgument.isNamed(n) ? [String(Identifier.getName(n.name.content))] : []))).has(name);
+	/* a value no cell, package, or R binds, which flowR resolves to nothing, fails to read where the cell reads it in its own environment, always */
+	const failsToRead = (id: NodeId, name: string) => deps.libraries.length === 0 && unseenSources.size === 0 && !scoped.has(id) && graph.getVertex(id)?.cds === undefined
+		&& Dataflow.targetsOf(graph, id, EdgeType.Reads).length === 0 && !spells(name);
 	const packageOf = (name: string, pkg?: string) => ctx.functionInfo(pkg === undefined ? name : Identifier.from([name, pkg]))?.package;
 	for(const [i, f] of facts.entries()) {
 		const needs = f.needs as CellNeed[];
@@ -1095,7 +1151,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		for(const use of reads.filter((u, at, all) => all.findIndex(o => same(o, u) && o.kind === u.kind) === at && (u.kind !== SymbolKind.Any || !all.some(o => same(o, u) && o.kind !== SymbolKind.Any)))) {
 			const symbol = { resource: use.resource, name: use.name, kind: use.kind };
 			const anyOf = [symbol, ...use.or ?? []];
-			const where = { name: use.name, resource: use.resource, id: use.id, range: use.range ?? rangeOf(use.id), ...use.of === undefined ? {} : { of: use.of } };
+			const where = { name: use.name, resource: use.resource, id: use.id, ...placeOf(use.id), ...use.range === undefined ? {} : { range: use.range }, ...use.of === undefined ? {} : { of: use.of } };
 			/* a cell that sets the state it reads (draws on the plot it opens) or binds what a function it calls reads before the call needs no other cell for it */
 			/* a call that sets state reads its arguments first (`options(digits = getOption("digits") - 1)`) */
 			const setBefore = (use.resource !== CellResource.Variable || use.deferred) && raw[i].effects.some(e => 'binds' in e.effect && anyOf.some(s => binds((e.effect as { binds: CellSymbol }).binds, s)) && (use.deferred ? before(e.at, use.id) < 0 : endsBefore(e.at, use.id)
@@ -1160,7 +1216,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 				needs.push({ ...where, anyOf: [symbol], providers: anyProviders });
 				continue;
 			}
-			if(use.soft !== true && raw[i].effects.some(e => 'binds' in e.effect && binds(e.effect.binds, symbol) && graph.getVertex(e.at)?.cds === undefined)) {
+			/* what only the cell binds, after it reads it, and R does not provide, the cell lacks whenever it runs */
+			const own = raw[i].effects.filter(e => 'binds' in e.effect && binds(e.effect.binds, symbol));
+			if(use.soft !== true && !byR && own.some(e => graph.getVertex(e.at)?.cds === undefined) && !own.some(e => where.range !== undefined && doneBefore(e.effect.range, where.range))) {
 				lacks.push({ ...where, anyOf: [symbol], providers: [] });
 				continue;
 			}
@@ -1183,6 +1241,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			const libProviders = facts.flatMap((o, j) => j !== i && (libs.some(l => provides(o, l)) || sourcing.includes(j)) ? [j] : []);
 			if(libProviders.length > 0) {
 				needs.push({ ...where, resource: CellResource.Package, anyOf: sourcing.length > 0 ? [...libs, symbol] : libs, providers: libProviders, ...use.soft ? { soft: true } : {} });
+			} else if(lazy && !provides(f, symbol) && failsToRead(use.id, use.name)) {
+				lacks.push({ ...where, anyOf: [symbol], providers: [] });
 			} else if(base === undefined && avoidable(use)) {
 				needs.push({ ...where, anyOf: [symbol], providers: [] });
 			}
@@ -1554,26 +1614,33 @@ const counts = (live: ReadonlySet<NodeId>) => (n: { readonly of?: NodeId }) => n
 const liveNeeds = (session: Session, needs: readonly CellNeed[]) => needs.filter(counts(liveDefinitions(session, needs)));
 /** whether a cell before set the chunk option for the knitted cell, unless its own header sets it */
 const chunkOption = (session: Session, cell: NotebookCell, option: ChunkOption) => cell.runner === CellRunner.Knitr && cell.sets?.includes(option) !== true && session.has(sessionKey(ChunkOptions[option][0]));
+/** whether knitting goes on after the knitted cell fails, as its options or a cell before say `error = TRUE` */
+const continues = (session: Session, cell: NotebookCell) => cell.tolerant === true || chunkOption(session, cell, 'error');
 /** what the cell misses when it runs in the session: nothing if knitr does not run it, and only softly if knitting goes on after it fails */
 function missingIn(session: Session, facts: CellFacts): CellNeed[] {
 	const missing = chunkOption(session, facts.cell, 'eval') ? [] : liveNeeds(session, facts.needs).filter(n => !satisfied(session, n));
-	return chunkOption(session, facts.cell, 'error') ? missing.map(n => ({ ...n, soft: true })) : missing;
+	return continues(session, facts.cell) ? missing.map(n => ({ ...n, soft: true })) : missing;
 }
 
-/** Runs the cell in the session as run `at`, noting in `by` which run bound what. A cell lacking what it `needs` stops at the line of the first read it lacks, binding nothing from there on. */
-function run(session: Session, facts: CellFacts, at = -1, by = new Map<string, number>(), needs = facts.needs): void {
+/** Whether the code `a` is done before `b` starts, `a` being anywhere if not known. */
+const doneBefore = (a: SourceRange | undefined, b: SourceRange) => a === undefined || a[2] < b[0] || a[2] === b[0] && a[3] < b[1];
+
+/**
+ * Runs the cell in the session as run `at`, noting in `by` which run bound what. A cell lacking what it needs stops at the
+ * first read it lacks, doing nothing it is not done with before, and with knitr's `error = TRUE` goes on with the next unit of expressions.
+ */
+function run(session: Session, facts: CellFacts, at = -1, by = new Map<string, number>()): void {
 	if(chunkOption(session, facts.cell, 'eval')) {
 		return;
 	}
 	const started: Session = new Map(Object.values(KnitOptions).map(([option]) => sessionKey(option)).filter(k => session.has(k)).map(k => [k, AnyValue]));
-	/* knitr with `error = TRUE` runs each expression after one that failed */
+	const needs = [...facts.needs, ...facts.lacks];
 	const live = counts(liveDefinitions(session, needs));
-	const stop = chunkOption(session, facts.cell, 'error') ? Infinity : Math.min(...needs.filter(live).filter(n => !n.soft && !satisfied(session, n)).map(n => SourceRange.getStartLine(n.range) ?? Infinity));
-	for(const e of facts.effects.filter(live)) {
+	const failing = needs.filter(live).filter(n => !n.soft && n.range !== undefined && !satisfied(session, n));
+	const tolerant = continues(session, facts.cell);
+	const done = (e: CellEffect) => failing.every(n => tolerant && n.unit !== undefined && n.unit !== e.unit || doneBefore(e.range, n.range as SourceRange));
+	for(const e of facts.effects.filter(live).filter(done)) {
 		if('binds' in e) {
-			if((SourceRange.getStartLine(e.range) ?? 0) >= stop) {
-				continue;
-			}
 			const alias = e.alias === undefined ? undefined : session.get(sessionKey(variable(e.alias, SymbolKind.Any)));
 			const kept = e.part === undefined ? [] : session.get(sessionKey(e.binds))?.fns?.filter(h => e.part === true || h.at !== e.part) ?? [];
 			session.set(sessionKey(e.binds), { kind: e.binds.kind, fns: [...kept, ...(alias === undefined ? e.fns?.filter(live) : alias.fns) ?? []] });
@@ -1807,7 +1874,7 @@ export function runStates(facts: readonly CellFacts[], runs: readonly CellIndex[
 		const needs = [...facts[c].needs, ...facts[c].lacks];
 		const missing = liveNeeds(session, needs).filter(n => !n.soft && !satisfied(session, n));
 		const used = new Map(facts[c].needs.map(n => [n, by.get(bindingOf(session, n) ?? '') ?? -1]));
-		run(session, facts[c], at, by, needs);
+		run(session, facts[c], at, by);
 		return { missing, used };
 	});
 	const usedCell = (k: number, need: CellNeed): CellIndex | undefined => runs[replayed[k].used.get(need) ?? -1];

@@ -9,7 +9,7 @@ const MaxShownOrders = 64;
 const label = (title: string, detail?: string) => `"\`${Mermaid.escape(title)}${detail === undefined ? '' : `\n*${Mermaid.escape(detail)}*`}\`"`;
 
 /**
- * The cells of a notebook as mermaid diagrams, see {@link https://mermaid.js.org}; `name` says what to call a cell.
+ * The cells of a notebook as mermaid diagrams, see {@link https://mermaid.js.org}, and `name` says what to call a cell.
  * @helper output
  */
 export const CellOrderMermaid = {
@@ -21,7 +21,6 @@ export const CellOrderMermaid = {
 	graph(this: void, facts: readonly CellFacts[], dataflow: DataflowGraph, label: (cell: number) => string = i => `cell ${i + 1}`): string {
 		const graph = CellGraph.compute(dataflow, facts);
 		const mark = new Set(checkOrder(facts, facts.map((_, i) => i)).flatMap(f => f.missing.filter(m => !m.soft).map(m => m.id)));
-		/* the reads point up to what they read, so the first cell to run stands on top */
 		return DataflowMermaid.convert({ graph, prefix: 'flowchart BT', includeEnvironments: false, simplified: true, mark, groups: CellGraph.groups(graph, facts, label) }).string;
 	},
 	/** the working orders as a tree of the cells they run first, an order that cannot run all cells ends in a stuck leaf */

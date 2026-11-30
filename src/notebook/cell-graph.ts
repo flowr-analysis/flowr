@@ -23,7 +23,6 @@ export const CellGraph = {
 		const result: CellGraph = new DataflowGraph(graph.idMap);
 		const add = (id: NodeId) => {
 			const vertex = graph.getVertex(id);
-			/* without the environments, which only the analysis needs and which can take gigabytes to serialize */
 			if(vertex !== undefined && !result.hasVertex(id)) {
 				result.addVertex({ ...vertex, environment: undefined, ...DfgVertex.isFunctionDefinition(vertex) ? { subflow: { ...vertex.subflow, environment: undefined } } : {} } as DataflowGraphVertexInfo, undefined, true);
 			}
@@ -46,7 +45,6 @@ export const CellGraph = {
 		for(const id of graph.rootIds()) {
 			const node = graph.idMap?.get(id);
 			const line = SourceRange.getStartLine(node?.location);
-			/* the cells of a project are whole files, which all start at line 1 */
 			const cell = line === undefined ? -1 : facts.findIndex(f => (f.cell.file === undefined || f.cell.file === node?.info.file) && line >= f.cell.from && line <= f.cell.to);
 			ids[cell]?.add(id);
 		}

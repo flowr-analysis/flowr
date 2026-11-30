@@ -1,5 +1,6 @@
 import { DataflowGraph } from '../dataflow/graph/graph';
 import { EdgeType } from '../dataflow/graph/edge';
+import { type DataflowGraphVertexInfo, DfgVertex } from '../dataflow/graph/vertex';
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { SourceRange } from '../util/range';
 import { binds, type CellFacts } from './cell-order';
@@ -22,8 +23,9 @@ export const CellGraph = {
 		const result: CellGraph = new DataflowGraph(graph.idMap);
 		const add = (id: NodeId) => {
 			const vertex = graph.getVertex(id);
+			/* without the environments, which only the analysis needs and which can take gigabytes to serialize */
 			if(vertex !== undefined && !result.hasVertex(id)) {
-				result.addVertex(vertex, undefined, true);
+				result.addVertex({ ...vertex, environment: undefined, ...DfgVertex.isFunctionDefinition(vertex) ? { subflow: { ...vertex.subflow, environment: undefined } } : {} } as DataflowGraphVertexInfo, undefined, true);
 			}
 			return vertex !== undefined;
 		};

@@ -40,7 +40,7 @@ export const CertainWarnings = {
 		}
 		const builtin = builtInOf(id, info);
 		if(builtin !== undefined) {
-			return (RWarnings[builtin] ?? []).some(w => holds(w, node, info));
+			return (RWarnings.get(builtin) ?? []).some(w => holds(w, node, info));
 		}
 		const callees = Dataflow.calleeIdsOf(info.graph, id).map(c => info.idMap.get(c));
 		return callees.length > 0 && callees.every(c => RFunctionDefinition.is(c) && bodyWarns(c, info, new Set(seen).add(id)));
@@ -53,7 +53,7 @@ export const CertainWarnings = {
 	removals(this: void, root: NodeId, info: CertainWarningsInfo): { readonly id: NodeId, readonly names: readonly string[] }[] {
 		return eagerCalls(root, info).flatMap(n => {
 			/* a named argument may point the call elsewhere (`envir = e`) or list further names */
-			if(!RWarnings[builtInOf(n.info.id, info) ?? '']?.some(w => 'removesUnbound' in w) || n.arguments.some(a => a !== EmptyArgument && a.name !== undefined)) {
+			if(!RWarnings.get(builtInOf(n.info.id, info) ?? '')?.some(w => 'removesUnbound' in w) || n.arguments.some(a => a !== EmptyArgument && a.name !== undefined)) {
 				return [];
 			}
 			const names = n.arguments.flatMap(a => a !== EmptyArgument && (RSymbol.is(a.value) || RString.is(a.value)) ? [RString.unquote(a.value.lexeme)] : []);

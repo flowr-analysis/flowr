@@ -61,7 +61,7 @@ print(2)
 			]);
 			assertLinter('a stop in an argument forced within tryCatch stops nothing', parser, 'f <- function(x) tryCatch(x, error = function(e) 1)\nf(stop("a"))\nprint(2)', 'dead-code', []);
 			assertLinter('a stop in an argument forced within try stops nothing', parser, 'f <- function(x) { r <- try(x, silent = TRUE); class(r) }\nf(stop("a"))\nprint(2)', 'dead-code', []);
-			assertLinter('a while condition on an outer variable the body redefines locally is not constant', parser, 'k <- 0\ng <- function() {\n  while(k < 2) {\n    k <- k + 1\n    if(runif(1) > 2) return(1)\n  }\n  cat("live")\n}\ng()', 'dead-code', []);
+			assertLinter('a while condition on an outer variable the body redefines locally is not constant', parser, 'k <- 0\ng <- function() {\n  while(k < 2) {\n    k <- k + 1\n    if(runif(1) > 0.5) return(1)\n  }\n  cat("live")\n}\ng()', 'dead-code', []);
 			assertLinter('try complex', parser, 'f <- function() { try(stop(1)); 2 }; f(); stop(1); 2', 'dead-code', [
 				{ certainty: LintingResultCertainty.Certain, loc: [1, 52, 1, 52], quickFix: [{ type: 'remove', loc: [1, 52, 1, 52], description: 'Remove the unreachable code' }] }
 			]);
@@ -219,7 +219,7 @@ print(2)
 			assertLinter('a read forces the write', parser, 'x <- FALSE\ndelayedAssign("y", x <- TRUE)\ny\nif (x) cat("live") else cat("dead")', 'dead-code', [
 				{ certainty: LintingResultCertainty.Certain, loc: [4, 25, 4, 35], quickFix: [emptied([4, 25, 4, 35])] }
 			]);
-			assertLinter('a read that may not happen', parser, 'x <- FALSE\ndelayedAssign("y", x <- TRUE)\nif(runif(1) > 2) y\nif (x) cat("a") else cat("b")', 'dead-code', []);
+			assertLinter('a read that may not happen', parser, 'x <- FALSE\ndelayedAssign("y", x <- TRUE)\nif(runif(1) > 0.5) y\nif (x) cat("a") else cat("b")', 'dead-code', []);
 			assertLinter('without a read nothing is written', parser, 'x <- FALSE\ndelayedAssign("y", x <- TRUE)\nif (x) cat("dead") else cat("live")', 'dead-code', [
 				{ certainty: LintingResultCertainty.Certain, loc: [3, 8, 3, 18], quickFix: [emptied([3, 8, 3, 18])] }
 			]);
@@ -229,7 +229,7 @@ print(2)
 			assertLinter('a forced return', parser, 'f <- function() {\n  delayedAssign("p", return(1))\n  p\n  cat("dead")\n}\nf()', 'dead-code', [
 				{ certainty: LintingResultCertainty.Certain, loc: [4, 3, 4, 13], quickFix: [{ type: 'remove', loc: [4, 3, 4, 13], description: 'Remove the unreachable code' }] }
 			]);
-			assertLinter('a raise that is never forced', parser, 'f <- function() {\n  delayedAssign("p", stop("boom"))\n  if(runif(1) > 2) p\n  cat("live")\n}\nf()', 'dead-code', []);
+			assertLinter('a raise that is never forced', parser, 'f <- function() {\n  delayedAssign("p", stop("boom"))\n  if(runif(1) > 0.5) p\n  cat("live")\n}\nf()', 'dead-code', []);
 		});
 
 		describe('reflective name arguments', () => {

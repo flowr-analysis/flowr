@@ -4,6 +4,8 @@ export enum BuiltInEvalName {
 	Vector = 'eval:vector',
 	/** the sequence operator `:`, see {@link resolveAsSeq} */
 	Seq = 'eval:seq',
+	/** a single random draw (`runif(1)`), folding to the interval of the values it can take, see {@link resolveAsRandomDraw} */
+	RandomDraw = 'eval:random-draw',
 	/** every numeric operator and function, from `+` to `sqrt`, see {@link resolveAsNumeric} */
 	Numeric = 'eval:numeric',
 	/** the comparison operators, see {@link resolveAsComparison} */

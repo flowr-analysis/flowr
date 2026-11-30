@@ -14,6 +14,7 @@ export enum ExportFlag {
 	Deprecated = 'x',
 	NoDoc = 'u',
 	NoLocation = 'v',
+	Warns = 'w',
 	/** the database does not list the name for the package, flowR states a signature for it there */
 	Stated = '?'
 }
@@ -32,5 +33,6 @@ export const PropFlags: Readonly<Record<string, ExportFlag>> = {
 	'value':             ExportFlag.Value,
 	'higher-order':      ExportFlag.HigherOrder,
 	'deprecated':        ExportFlag.Deprecated,
-	'no-doc':            ExportFlag.NoDoc
+	'no-doc':            ExportFlag.NoDoc,
+	'warns':             ExportFlag.Warns
 };

@@ -2,6 +2,7 @@ import { assertQuery } from '../_helper/query';
 import type { FlowrCapabilityId } from '../../../src/r-bridge/data/get';
 import { label } from '../_helper/label';
 import { assert, describe } from 'vitest';
+import { ValueLogicalFalse, ValueLogicalTrue } from '../../../src/dataflow/eval/values/logical/logical-constants';
 import {
 	type ResolveValueQuery,
 	type ResolveValueQueryResult,
@@ -144,6 +145,20 @@ describe('Resolve Value Query', withTreeSitter(parser => {
 	});
 
 	/* R answers `NA` for everything its 32-bit integers cannot hold, so those fold to nothing */
+	describe('Random draws', () => {
+		/* checked in R: a single draw lies within the support of its distribution, which decides comparisons beyond it */
+		testQuery('a uniform draw lies within its bounds', 'x <- runif(1)', ['1@x'], [[setFrom(intervalFrom(0, 1))]]);
+		testQuery('a uniform draw with bounds', 'x <- runif(1, 5, 10)', ['1@x'], [[setFrom(intervalFrom(5, 10))]]);
+		testQuery('several draws are not one range', 'x <- runif(2)', ['1@x'], [[Top]]);
+		testQuery('a draw never beyond its bound', 'x <- runif(1) > 2', ['1@x'], [[setFrom(ValueLogicalFalse)]]);
+		testQuery('a draw always within its bound', 'x <- runif(1) < 2', ['1@x'], [[setFrom(ValueLogicalTrue)]]);
+		testQuery('a draw that may be either side', 'x <- runif(1) > 0.5', ['1@x'], [[Top]]);
+		testQuery('a binomial draw is at most its size', 'x <- rbinom(1, 3, 0.5) <= 3', ['1@x'], [[setFrom(ValueLogicalTrue)]]);
+		testQuery('an exponential draw is not negative', 'x <- rexp(1) < 0', ['1@x'], [[setFrom(ValueLogicalFalse)]]);
+		testQuery('a draw equal to a value beyond it', 'x <- rbinom(1, 1, 0.5) == 2', ['1@x'], [[setFrom(ValueLogicalFalse)]]);
+		testQuery('a branch no draw takes defines nothing', 'x <- 0\nif (runif(1) > 2) x <- 1\ny <- x', ['3@y'], [[setFrom(intervalFrom(0, 0))]]);
+		testQuery('a branch a draw may take may define', 'x <- 0\nif (runif(1) > 0.5) x <- 1\ny <- x', ['3@y'], [[setFrom(intervalFrom(0, 0), intervalFrom(1, 1))]]);
+	});
 	describe('Bit twiddling', () => {
 		testQuery('within the integers', 'x <- bitwShiftL(1, 3)\nprint(x)', ['2@x'], [[setFrom(intervalFrom(8, 8))]]);
 		testQuery('a result that is none', 'x <- bitwShiftL(1, 31)\nprint(x)', ['2@x'], [[Top]]);

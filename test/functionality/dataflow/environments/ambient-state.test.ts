@@ -148,6 +148,13 @@ describe('Ambient state summaries', withTreeSitter(ts => {
 		check('reading the console reads no file', 'a01 <- function() readLines()\na22 <- function() scan(file = "")', { a01: [], a22: [] });
 	});
 
+	describe('warnings as errors', () => {
+		/* `warn` of 2 or more surely turns warnings into errors, a value flowR does not know only may */
+		check('the level of warn', 'a01 <- function() options(warn = 2)\na22 <- function() options(warn = 1)\na03 <- function(w) options(warn = w)', {
+			a01: ['#option:warn', '#options', '#warn-error', '#warn-error:sure'], a22: ['#option:warn', '#options'], a03: ['#option:warn', '#options', '#warn-error']
+		});
+	});
+
 	describe('aliases', () => {
 		check('an alias keeps the names of its arguments', 'a01 <- function() { set <- Sys.setenv; set(TZ = "UTC") }\na22 <- function() { o <- options; o(digits = 4) }\na03 <- function() { o <- options; o("digits") }', {
 			a01: ['#env', '#env:TZ'], a22: ['#option:digits', '#options'], a03: []

@@ -27,6 +27,7 @@ interface FlagInfo {
 /** how a flag reads on the page and what it means, from the database property it stands for unless it is the page's own */
 export const Flags: Readonly<Record<ExportFlag, FlagInfo>> = Object.fromEntries(Object.entries({
 	[ExportFlag.CanThrow]:         { name: 'can throw' },
+	[ExportFlag.Warns]:            { name: 'may warn', short: 'warns' },
 	[ExportFlag.S3Method]:         { name: 'S3 method', short: 's3' },
 	[ExportFlag.NonDeterministic]: { name: 'non-deterministic', short: 'nondet' },
 	[ExportFlag.CallsDeprecated]:  { name: 'calls something deprecated', short: 'calls depr' },

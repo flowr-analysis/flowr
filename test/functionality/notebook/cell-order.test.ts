@@ -7,6 +7,7 @@ import { CellGraph } from '../../../src/notebook/cell-graph';
 import { DfEdge, EdgeType } from '../../../src/dataflow/graph/edge';
 import { affectedCells, analyzeNotebook, CellResource, describeFailure, describeLinks, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders } from '../../../src/notebook/cell-order';
 import type { KnownParser } from '../../../src/r-bridge/parser';
+import { CellRunner } from '../../../src/project/plugins/file-plugins/files/cell-runner';
 import { expFn, fakeSigDb } from '../_helper/sigdb';
 import type { SigDbSource } from '../../../src/project/plugins/package-version-plugins/flowr-analyzer-package-versions-sigdb-plugin';
 
@@ -87,7 +88,8 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 	describe('checked against R', () => {
 		orders('a for loop binds its variable', ['for (i in 1:3) NULL', 'print(i)'], [[0, 1]], undefined, 'script');
 		orders('a call may return a function', ['mk <- function() function() 1', 'g <- mk()', 'g()'], [[0, 1, 2]], undefined, 'script');
-		orders('a call of unknown result may give a function', ['g <- unknown()', 'g()'], [[0, 1]], undefined, 'script');
+		/* `unknown` may come from the package flowR does not know; without any package, the call fails in every order (see below) */
+		orders('a call of unknown result may give a function', ['library(unknownpkg)\ng <- unknown()', 'g()'], [[0, 1]], undefined, 'script');
 		orders('attach binds the names of a list', ['attach(list(bb = 2))', 'print(bb)'], [[0, 1]], undefined, 'script');
 		orders('a pipe operator needs its package', ['library(magrittr)', 'x <- 1:3 %>% sum'], [[0, 1]], undefined, 'script');
 		orders('assign into another environment binds no global', ['e <- new.env()', 'assign("av", 1, envir = e)', 'print(av)', 'av <- 0'], [[0, 1, 3, 2], [0, 3, 1, 2], [0, 3, 2, 1], [3, 0, 1, 2], [3, 0, 2, 1], [3, 2, 0, 1]], undefined, 'script');
@@ -796,5 +798,148 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		fails('a function do.call names', ['f <- function() a', 'f <- function() b', 'a <- 1', 'do.call("f", list())'], [[[0, 1, 2, 3], [3]], [[1, 0, 2, 3], []]]);
 		fails('a function Reduce is given', ['f <- function(x, y) x + y + a', 'f <- function(x, y) x + y + b', 'a <- 1', 'Reduce(f, 1:3)'], [[[0, 1, 2, 3], [3]], [[1, 0, 2, 3], []]]);
 		fails('functions calling one another', ['f <- function(n) if (n > 0) g(n - 1) else 0', 'g <- function(n) f(n) + a', 'a <- 1', 'f(2)'], [[[0, 1, 3], [3]], [[0, 1, 2, 3], []]]);
+	});
+	describe('the runner of the cells', () => {
+		/* checked in R (cases 07-plot, 11-setwd, and 26-dev-off of the notebooks in cell-order-audit.test.ts): knitr gives each chunk a new plot and the directory of the document, a console keeps both */
+		const runs = async(cells: readonly string[], runner?: CellRunner) => {
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', rmd(cells))] });
+			return key(workingOrders(await analyzeNotebook(analyzer, undefined, runner), true).toArray());
+		};
+		const plot = ['plot(1:10)', 'abline(h = 1)', 'x <- 1'];
+		test('knitting a document draws on no plot of a chunk before', async() => {
+			assert.deepStrictEqual(await runs(plot), key([[0, 2], [2, 0]]));
+			assert.deepStrictEqual(await runs(plot, CellRunner.Knitr), key([[0, 2], [2, 0]]));
+		});
+		test('a session keeps the plot for the cells after', async() => {
+			assert.deepStrictEqual(await runs(plot, CellRunner.Session), key([[0, 1, 2], [0, 2, 1], [2, 0, 1]]));
+		});
+		test('a session keeps the plot across a removal of all variables', async() => {
+			assert.deepStrictEqual(await runs(['plot(1:10)', 'rm(list = ls())', 'abline(h = 1)'], CellRunner.Session), key([[0, 1, 2], [0, 2, 1], [1, 0, 2]]));
+		});
+		test('a session closes the plot it keeps with dev.off', async() => {
+			assert.deepStrictEqual(await runs(['plot(1:10)', 'dev.off()', 'abline(h = 1)'], CellRunner.Session), key([[0, 1], [0, 2, 1]]));
+		});
+		test('a session keeps the working directory', async() => {
+			assert.deepStrictEqual(await runs(['setwd("sub")', 'd <- read.csv("in.csv")'], CellRunner.Session), key([[0, 1]]));
+		});
+		test('a session runs a chunk knitr would not run', async() => {
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', rmd(['knitr::opts_chunk$set(eval = FALSE)', 'print(y)', 'y <- 1']))] });
+			const knit = key(workingOrders(await analyzeNotebook(analyzer, undefined, CellRunner.Knitr), true).toArray());
+			const session = key(workingOrders(await analyzeNotebook(analyzer, undefined, CellRunner.Session), true).toArray());
+			assert.include(knit, '0,1,2');
+			assert.notInclude(session, '0,1,2');
+			assert.include(session, '0,2,1');
+		});
+	});
+	describe('a cell lacking what no cell binds runs in no order', () => {
+		/* checked in R (case 22-conddef of cell-order-audit.test.ts): `if (FALSE)` binds nothing, so `y <- x + 1` fails in every order */
+		test('the orders that run skip it', async() => {
+			const facts = await factsOf(parser, ['if (FALSE) x <- 1', 'y <- x + 1', 'z <- 1']);
+			assert.deepStrictEqual(key(workingOrders(facts, true).toArray()), key([[0, 2], [2, 0]]));
+			/* as far as the order is concerned, every order does */
+			assert.lengthOf(workingOrders(facts).toArray(), 6);
+		});
+		/* checked in R: `g()` fails with could not find function "g" */
+		test('a call of a function nothing defines', async() => {
+			assert.deepStrictEqual(key(workingOrders(await factsOf(parser, ['g()', 'x <- 1']), true).toArray()), key([[1]]));
+		});
+		test('but not one in a function body no cell calls', async() => {
+			assert.deepStrictEqual(key(workingOrders(await factsOf(parser, ['f <- function() g()', 'x <- 1']), true).toArray()), key([[0, 1], [1, 0]]));
+		});
+		test('nor one a cell defines later', async() => {
+			assert.deepStrictEqual(key(workingOrders(await factsOf(parser, ['g()', 'g <- function() 1']), true).toArray()), key([[1, 0]]));
+		});
+	});
+	describe('checked against R: sourced scripts, pipes, files, devices, and data masks', () => {
+		const runs = async(files: Readonly<Record<string, string>>, runner: CellRunner) => {
+			const [main] = Object.keys(files);
+			const analyzer = await analyze(parser, { request: 'file', content: main }, { files: Object.entries(files).map(([f, t]) => new FlowrInlineTextFile(f, t)), sigDb: fakeSigDb({ dplyr: [expFn('filter'), expFn('%>%')], magrittr: [expFn('%>%')] }) });
+			return key(workingOrders(await analyzeNotebook(analyzer, undefined, runner), true).toArray());
+		};
+		for(const runner of [CellRunner.Session, CellRunner.Knitr]) {
+			/* checked in R: each `source` reads the script anew, so either cell gives `helper` */
+			test(`two cells sourcing the same script each define what it defines (${runner})`, async() => {
+				assert.deepStrictEqual(await runs({ 'nb.Rmd': rmd(['source("helpers.R")', 'source("helpers.R")', 'y <- helper(1)']), 'helpers.R': 'helper <- function(v) v + 1\n' }, runner),
+					key([[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0]]));
+			});
+			test(`sys.source and source of the same script each define what it defines (${runner})`, async() => {
+				assert.includeMembers(await runs({ 'nb.Rmd': rmd(['sys.source("helpers.R", envir = globalenv())', 'z <- helper(1)', 'source("helpers.R")']), 'helpers.R': 'helper <- function(v) v + 1\n' }, runner),
+					['0,1,2', '2,1,0', '0,2,1', '2,0,1']);
+			});
+			/* checked in R: the parser turns `x |> f()` into `f(x)`, which needs no package */
+			for(const lib of ['dplyr', 'magrittr']) {
+				test(`the native pipe needs no package, not even ${lib} (${runner})`, async() => {
+					assert.deepStrictEqual(await runs({ 'nb.Rmd': rmd(['d <- mtcars |> head()', `library(${lib})`]) }, runner), key([[0, 1], [1, 0]]));
+				});
+			}
+			/* checked in R: a relative path is read from the directory of the notebook, wherever flowR runs */
+			test(`a file next to the notebook is read without the setwd of another cell (${runner})`, async() => {
+				assert.includeMembers(await runs({ 'dir/nb.Rmd': rmd(['d <- read.csv("in.csv")', 'setwd("sub")']), 'dir/in.csv': 'a\n1\n', 'dir/sub/in.csv': 'a\n1\n' }, runner), ['0,1']);
+			});
+		}
+		/* checked in R: `dev.off()` closes the device `pdf(NULL)` opened, which makes the device with the histogram active again */
+		test('closing a device another cell opened leaves the plot of the device before', async() => {
+			assert.includeMembers(await runs({ 'nb.Rmd': rmd(['hist(c(1, 2, 2, 3))', 'points(1, 1)', 'dev.off()', 'pdf(NULL)']) }, CellRunner.Session), ['0,3,2,1']);
+		});
+		test('closing the only device closes its plot', async() => {
+			assert.deepStrictEqual(await runs({ 'nb.Rmd': rmd(['plot(1:10)', 'dev.off()', 'abline(h = 1)']) }, CellRunner.Session), key([[0, 1], [0, 2, 1]]));
+		});
+		/* checked in R: a data mask reads the columns of the data set R ships first, so `attach` of another cell gives nothing it needs */
+		test('a data mask reads the columns of a data set of R', async() => {
+			assert.includeMembers(await runs({ 'nb.Rmd': rmd(['d <- data.frame(a = 1:3)', 'b <- with(mtcars, mean(mpg))', 'attach(d)', 'v <- a + 1']) }, CellRunner.Session), ['0,1,2,3', '1,0,2,3']);
+		});
+		test('a call the native pipe gives the data has it as its data', async() => {
+			assert.deepStrictEqual(await runs({ 'nb.Rmd': rmd(['d2 <- mtcars |> subset(mpg > 20)', 'attach(mtcars)']) }, CellRunner.Session), key([[0, 1], [1, 0]]));
+		});
+		test('a call the magrittr pipe gives the data has it as its data', async() => {
+			assert.includeMembers(await runs({ 'nb.Rmd': rmd(['library(dplyr)', 'd <- mtcars %>% filter(mpg > 20)', 'attach(mtcars)']) }, CellRunner.Session), ['0,1,2', '0,2,1', '2,0,1']);
+		});
+		/* checked in R (case 28-pipe-lib of cell-order-audit.test.ts): without dplyr, `filter` is `stats::filter`, which evaluates `mpg > 20` and fails */
+		test('a column a function of a package masks needs the package where R has a function of its name', async() => {
+			assert.deepStrictEqual(await runs({ 'nb.Rmd': rmd(['library(dplyr)', 'd <- mtcars |> filter(mpg > 20)', 'x <- 1']) }, CellRunner.Session), key([[0, 1, 2], [0, 2, 1], [2, 0, 1]]));
+		});
+		test('a file only in another directory needs the setwd of a session', async() => {
+			assert.deepStrictEqual(await runs({ 'dir/nb.Rmd': rmd(['setwd("sub")', 'd <- read.csv("in.csv")']), 'dir/sub/in.csv': 'a\n1\n' }, CellRunner.Session), key([[0, 1]]));
+		});
+	});
+	describe('what may not run', () => {
+		const strict = async(cells: readonly string[]) => key(workingOrders(await scriptFacts(parser, cells), true).toArray());
+		/* checked in R: with the condition false, the read, the removal, and the setting of `warn` do not happen */
+		test('a read in a branch need not be satisfied', async() => {
+			assert.deepStrictEqual(await strict(['if (Sys.getenv("NOPE") == "1") print(x)', 'x <- 1']), key([[0, 1], [1, 0]]));
+		});
+		test('a read in a loop that surely runs must be', async() => {
+			assert.deepStrictEqual(await strict(['for (i in 1:3) print(x)', 'x <- 1']), key([[1, 0]]));
+		});
+		test('a removal in a branch removes nothing for sure', async() => {
+			assert.deepStrictEqual(await strict(['x <- 1', 'if (Sys.getenv("NOPE") == "1") rm(x)', 'print(x)']), key([[0, 1, 2], [0, 2, 1], [1, 0, 2]]));
+		});
+		test('a branch no draw takes does not run', async() => {
+			assert.deepStrictEqual(await strict(['if (runif(1) > 2) x <- 1', 'print(x)']), key([[0]]));
+		});
+		test('warnings as errors set in a branch are not sure', async() => {
+			assert.deepStrictEqual(await strict(['if (Sys.getenv("NOPE") == "1") options(warn = 2)', 'x <- as.numeric("a")']), key([[0, 1], [1, 0]]));
+		});
+	});
+	describe('warnings as errors', () => {
+		const strict = async(cells: readonly string[]) => key(workingOrders(await scriptFacts(parser, cells), true).toArray());
+		/* checked in R: under `options(warn = 2)` a warning is an error */
+		test('a cell that surely warns runs before warnings become errors', async() => {
+			assert.deepStrictEqual(await strict(['options(warn = 2)', 'x <- as.numeric("a")']), key([[0], [1, 0]]));
+		});
+		test('and after they are no longer', async() => {
+			assert.deepStrictEqual(await strict(['options(warn = 2)', 'options(warn = 0)', 'warning("w")']).then(o => o.includes('0,1,2')), true);
+		});
+		test('a muffled warning does not fail', async() => {
+			assert.deepStrictEqual(await strict(['options(warn = 2)', 'x <- suppressWarnings(as.numeric("a"))']), key([[0, 1], [1, 0]]));
+		});
+		/* checked in R: the handler `withCallingHandlers` runs is no definition of its name, so removing all variables before it leaves it */
+		test('a handler is no definition of the call it is handed to', async() => {
+			assert.deepStrictEqual(await strict(['rm(list = ls()); withCallingHandlers(log(-1), warning = function(e) invokeRestart("muffleWarning"))', 'x <- 1']), key([[0, 1], [1, 0]]));
+		});
+		test('the failure says why', async() => {
+			const facts = await scriptFacts(parser, ['options(warn = 2)', 'x <- log(-1)']);
+			assert.deepStrictEqual(checkOrder(facts, [0, 1]).map(f => describeFailure(f)), ['cell 2 warns, which cell 1 turned into an error with options(warn = 2)']);
+		});
 	});
 }));

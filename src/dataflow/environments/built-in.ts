@@ -45,7 +45,7 @@ import { resolveAsElement, resolveAsList, resolveAsSeq, resolveAsVector } from '
 import { resolveAsStringFn } from '../eval/resolve/resolve-strings';
 import { resolveAsComparison, resolveAsGroup, resolveAsLogical } from '../eval/resolve/resolve-operators';
 import { resolveAsGet } from '../eval/resolve/resolve-get';
-import { resolveAsNumeric } from '../eval/resolve/resolve-numbers';
+import { resolveAsNumeric, resolveAsRandomDraw } from '../eval/resolve/resolve-numbers';
 import { BuiltInEvalName } from './built-in-eval-name';
 import type { VariableResolve } from '../../config';
 import type {
@@ -426,6 +426,7 @@ export const BuiltInEvalHandlerMapper = {
 	[BuiltInEvalName.Vector]:     resolveAsVector,
 	[BuiltInEvalName.Seq]:        resolveAsSeq,
 	[BuiltInEvalName.Numeric]:    resolveAsNumeric,
+	[BuiltInEvalName.RandomDraw]: resolveAsRandomDraw,
 	[BuiltInEvalName.Comparison]: resolveAsComparison,
 	[BuiltInEvalName.Logical]:    resolveAsLogical,
 	[BuiltInEvalName.StringFn]:   resolveAsStringFn,

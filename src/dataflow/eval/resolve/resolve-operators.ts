@@ -4,7 +4,7 @@ import { type BrandedIdentifier, Identifier } from '../../environments/identifie
 import { isRNumberValue, unliftRValue } from '../../../util/r-value';
 import type { BuiltInEvalHandlerArgs } from '../../environments/built-in';
 import { ValueLogicalFalse, ValueLogicalTrue } from '../values/logical/logical-constants';
-import { Top, type Value } from '../values/r-value';
+import { isValue, Top, type Value } from '../values/r-value';
 import { valueSetGuard } from '../values/general';
 import { Resolve } from '../../environments/resolve-helper';
 import { NodeValue } from './node-value';
@@ -12,6 +12,7 @@ import { RArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-argument
 import { RBinaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RExpressionList } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { RUnaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-unary-op';
+import { RNumber } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-number';
 
 /** the scalar an operand folds to, with a logical counting as its `0`/`1` just like R would coerce it */
 function operand(node: RNodeWithParent, args: BuiltInEvalHandlerArgs): number | string | undefined {
@@ -70,12 +71,55 @@ export function resolveAsComparison(args: BuiltInEvalHandlerArgs): Value {
 	if(bin === undefined) {
 		return Top;
 	}
+	const ranged = compareRanges(bin.op, rangeOf(bin.lhs, args), rangeOf(bin.rhs, args));
+	if(ranged !== undefined) {
+		return logicalValue(ranged);
+	}
 	const lhs = operand(bin.lhs, args);
 	const rhs = operand(bin.rhs, args);
 	if(lhs === undefined || rhs === undefined || typeof lhs !== typeof rhs || (typeof lhs === 'string' && !bin.op.strings)) {
 		return Top;
 	}
 	return logicalValue(bin.op.apply(lhs, rhs));
+}
+
+/** the closed range of numbers an operand may hold, a number or a call of a random draw (see `resolveAsRandomDraw`), `undefined` for anything else */
+function rangeOf(node: RNodeWithParent, args: BuiltInEvalHandlerArgs): readonly [number, number] | undefined {
+	/* only a call draws: a name may hold a range for the rounds of a loop, which differ from one another */
+	if(!RFunctionCall.is(node) && !RNumber.is(node)) {
+		return undefined;
+	}
+	if(RNumber.is(node)) {
+		return node.content.complexNumber || Number.isNaN(node.content.num) ? undefined : [node.content.num, node.content.num];
+	}
+	/* resolving a node blocks it for the rest of the fold, which still has to resolve it as an operand */
+	const set = valueSetGuard(Resolve.toValue(node, { ...args, blocked: new Set(args.blocked) }));
+	const value = set?.elements.length === 1 ? set.elements[0] : undefined;
+	if(value === undefined || !isValue(value) || value.type !== 'interval') {
+		return undefined;
+	}
+	const [start, end] = [value.start, value.end];
+	if(!isValue(start) || !isValue(end) || !isValue(start.value) || !isValue(end.value) || start.value.complexNumber || end.value.complexNumber) {
+		return undefined;
+	}
+	const [lo, hi] = [start.value.num, end.value.num];
+	return Number.isNaN(lo) || Number.isNaN(hi) ? undefined : [lo, hi];
+}
+
+/**
+ * A comparison of two ranges that holds for every pair of values in them, or for none, as `runif(1) > 2` holds for none.
+ * The ranges count as closed, which may only leave a comparison undecided; one of two single numbers is left to the plain fold.
+ */
+function compareRanges(op: typeof ComparisonOps[keyof typeof ComparisonOps], lhs: readonly [number, number] | undefined, rhs: readonly [number, number] | undefined): boolean | undefined {
+	if(lhs === undefined || rhs === undefined || (lhs[0] === lhs[1] && rhs[0] === rhs[1])) {
+		return undefined;
+	}
+	const [always, never] = [op.apply(lhs[1], rhs[0]) && op.apply(lhs[0], rhs[1]), !op.apply(lhs[0], rhs[1]) && !op.apply(lhs[1], rhs[0])];
+	if(op === ComparisonOps['=='] || op === ComparisonOps['!=']) {
+		const apart = lhs[1] < rhs[0] || rhs[1] < lhs[0];
+		return apart ? op === ComparisonOps['!='] : undefined;
+	}
+	return always ? true : never ? false : undefined;
 }
 
 /** `decidedBy` is the lhs that fixes the result of the short-circuiting `&&`/`||` on its own; `&`/`|` vectorize, so they need both sides */

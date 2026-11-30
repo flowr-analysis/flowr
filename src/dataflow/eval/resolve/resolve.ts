@@ -66,6 +66,13 @@ export function onlyLiterals(node: RNode<ParentInformation>): boolean {
 				: RNumber.is(node) || RString.is(node) || RLogical.is(node);
 }
 
+/** Whether the node folds while the analysis runs: literals, and operators and calls on nothing else (`runif(1) > 2`), as no name in them may change its value; the called names are checked where they fold. */
+function foldsWhileAnalyzing(node: RNode<ParentInformation>): boolean {
+	return onlyLiterals(node) || (RBinaryOp.is(node) ? foldsWhileAnalyzing(node.lhs) && foldsWhileAnalyzing(node.rhs)
+		: RUnaryOp.is(node) ? foldsWhileAnalyzing(node.operand)
+			: RFunctionCall.isNamed(node) && node.arguments.every(a => a !== EmptyArgument && a.value !== undefined && foldsWhileAnalyzing(a.value)));
+}
+
 /** The name of the built-in the given node folds through, `undefined` if it is no call to one or if it may just as well resolve to something else (a user redefinition, a conditional one, ...), which must not be folded. */
 function evalNameOf({ node, graph, environment, ctx }: BuiltInEvalHandlerArgs): Identifier | undefined {
 	if(!EvalNodeTypes.includes(node.type)) {
@@ -73,7 +80,7 @@ function evalNameOf({ node, graph, environment, ctx }: BuiltInEvalHandlerArgs): 
 	} else if(graph === undefined) {
 		const named = RExpressionList.is(node) ? RExpressionList.groupStart(node)?.content
 			: RAccess.is(node) ? Identifier.make(node.operator)
-				: RFunctionCall.calledName(node) ?? ((RBinaryOp.is(node) || RUnaryOp.is(node)) && onlyLiterals(node) ? Identifier.make(node.operator) : undefined);
+				: RFunctionCall.calledName(node) ?? ((RBinaryOp.is(node) || RUnaryOp.is(node)) && foldsWhileAnalyzing(node) ? Identifier.make(node.operator) : undefined);
 		return named !== undefined && environment !== undefined && foldsThroughBuiltIn(named, ctx)
 			&& Resolve.isBuiltIn(named, environment, ReferenceType.Function) ? named : undefined;
 	}

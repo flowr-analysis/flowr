@@ -214,3 +214,58 @@ export function resolveAsNumeric(this: void, args: BuiltInEvalHandlerArgs): Valu
 	return folded === undefined ? Top : vectorFrom(folded.map(n => intervalFrom(n, n)));
 }
 
+
+/** A bound of the values a draw takes: a number, or the parameter giving it with the default R uses without it. */
+type DrawBound = number | { readonly param: string, readonly default?: number };
+
+/**
+ * The values one random draw of a distribution can take, by the parameters R declares for it (see `?Distributions`).
+ * Teaching flowR one more is a line here plus the `evalHandler` `eval:random-draw` in the built-in configuration.
+ */
+export interface RandomDraw {
+	/** the parameter names, in the order R declares them, the first being the number of draws */
+	readonly params: readonly string[]
+	readonly lower:  DrawBound
+	readonly upper:  DrawBound
+}
+
+/** the distributions whose draws flowR bounds, all of them within closed bounds (a draw of `runif` never is one of its bounds) */
+export const RandomDraws = {
+	runif:     { params: ['n', 'min', 'max'], lower: { param: 'min', default: 0 }, upper: { param: 'max', default: 1 } },
+	rbeta:     { params: ['n', 'shape1', 'shape2', 'ncp'], lower: 0, upper: 1 },
+	rbinom:    { params: ['n', 'size', 'prob'], lower: 0, upper: { param: 'size' } },
+	rpois:     { params: ['n', 'lambda'], lower: 0, upper: Infinity },
+	rexp:      { params: ['n', 'rate'], lower: 0, upper: Infinity },
+	rgamma:    { params: ['n', 'shape', 'rate', 'scale'], lower: 0, upper: Infinity },
+	rchisq:    { params: ['n', 'df', 'ncp'], lower: 0, upper: Infinity },
+	rgeom:     { params: ['n', 'prob'], lower: 0, upper: Infinity },
+	rnbinom:   { params: ['n', 'size', 'prob', 'mu'], lower: 0, upper: Infinity },
+	rweibull:  { params: ['n', 'shape', 'scale'], lower: 0, upper: Infinity },
+	rlnorm:    { params: ['n', 'meanlog', 'sdlog'], lower: 0, upper: Infinity },
+	rf:        { params: ['n', 'df1', 'df2', 'ncp'], lower: 0, upper: Infinity },
+	rsignrank: { params: ['nn', 'n'], lower: 0, upper: Infinity },
+	rwilcox:   { params: ['nn', 'm', 'n'], lower: 0, upper: Infinity }
+} as const satisfies Record<string, RandomDraw>;
+
+/**
+ * Resolves a single random draw (`runif(1)`, `rbinom(1, 5, 0.5)`) to the interval of the values it can take, so that a
+ * comparison no draw passes (`runif(1) > 2`) folds. More than one draw, or a bound that does not resolve, stays `Top`.
+ */
+export function resolveAsRandomDraw(this: void, args: BuiltInEvalHandlerArgs): Value {
+	const name = calledName(args.node);
+	const draw = name === undefined ? undefined : RandomDraws[name as keyof typeof RandomDraws] as RandomDraw | undefined;
+	const nodes = draw === undefined ? undefined : matchCallArguments(args.node, draw.params as BrandedIdentifier[]) as (RNodeWithParent | undefined)[] | undefined;
+	if(draw === undefined || nodes === undefined || nodes[0] === undefined || numeric(nodes[0], args) !== 1) {
+		return Top;
+	}
+	const bound = (b: DrawBound): number | undefined => {
+		if(typeof b === 'number') {
+			return b;
+		}
+		const node = nodes[draw.params.indexOf(b.param)];
+		const value = node === undefined ? b.default : numeric(node, args);
+		return typeof value === 'number' ? value : undefined;
+	};
+	const [lower, upper] = [bound(draw.lower), bound(draw.upper)];
+	return lower === undefined || upper === undefined || Number.isNaN(lower) || Number.isNaN(upper) || lower > upper ? Top : intervalFrom(lower, upper);
+}

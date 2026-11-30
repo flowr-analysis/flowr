@@ -100,6 +100,8 @@ export const AmbientStateName = {
 	unknownOption:        '#option:*',
 	/** written along with the option `warn` when it may turn warnings into errors (`warn >= 2`) */
 	warnsAsErrors:        '#warn-error',
+	/** written along with the option `warn` when it surely turns warnings into errors, every value it may get being 2 or more */
+	warnsAsErrorsSurely:  '#warn-error:sure',
 	/** the finalizers registered (`reg.finalizer`) and the removals that may release their objects, which `gc()` may run */
 	finalizers:           '#finalizers',
 	/** marks `name` as bound to a text connection opened for writing, whose writes change it */

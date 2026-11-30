@@ -1,3 +1,4 @@
+import type { WarnsWhen } from '../../../dataflow/environments/default-builtin-config/warnings';
 import type { BaseQueryFormat, BaseQueryResult } from '../../base-query-format';
 import type { ArgProps } from '../../../dataflow/environments/built-in-props';
 import { queryHeader } from '../../query-print';
@@ -136,6 +137,8 @@ export interface SignatureFlowrView {
 	readonly ambient?:    readonly string[];
 	/** the condition classes the call muffles while its code runs, like `message` for `suppressMessages` */
 	readonly muffles?:    readonly string[];
+	/** when a call surely warns, by the values of its arguments, see `RWarnings` */
+	readonly warns?:      readonly WarnsWhen[];
 }
 
 /** one declared dependency of a package */

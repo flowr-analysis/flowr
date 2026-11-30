@@ -4,7 +4,7 @@ import { type BrandedIdentifier, Identifier } from '../../environments/identifie
 import { isRNumberValue, unliftRValue } from '../../../util/r-value';
 import type { BuiltInEvalHandlerArgs } from '../../environments/built-in';
 import { ValueLogicalFalse, ValueLogicalTrue } from '../values/logical/logical-constants';
-import { Top, type Value } from '../values/r-value';
+import { isValue, RValue, Top, type Value } from '../values/r-value';
 import { valueSetGuard } from '../values/general';
 import { Resolve } from '../../environments/resolve-helper';
 import { NodeValue } from './node-value';
@@ -12,6 +12,9 @@ import { RArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-argument
 import { RBinaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RExpressionList } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { RUnaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-unary-op';
+import { RNumber } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-number';
+import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
+import { CodeBindings } from './code-bindings';
 
 /** the scalar an operand folds to, with a logical counting as its `0`/`1` just like R would coerce it */
 function operand(node: RNodeWithParent, args: BuiltInEvalHandlerArgs): number | string | undefined {
@@ -70,12 +73,41 @@ export function resolveAsComparison(args: BuiltInEvalHandlerArgs): Value {
 	if(bin === undefined) {
 		return Top;
 	}
+	const ranged = compareRanges(bin.op, rangeOf(bin.lhs, args), rangeOf(bin.rhs, args));
+	if(ranged !== undefined) {
+		return logicalValue(ranged);
+	}
 	const lhs = operand(bin.lhs, args);
 	const rhs = operand(bin.rhs, args);
 	if(lhs === undefined || rhs === undefined || typeof lhs !== typeof rhs || (typeof lhs === 'string' && !bin.op.strings)) {
 		return Top;
 	}
 	return logicalValue(bin.op.apply(lhs, rhs));
+}
+
+/** the closed range of numbers an operand may hold: a number, a call (a random draw, see `resolveAsRandomDraw`), or a name with its value in any order of the code (else the rounds of a loop may hold different values of it) */
+function rangeOf(node: RNodeWithParent, args: BuiltInEvalHandlerArgs): readonly [number, number] | undefined {
+	if(!RFunctionCall.is(node) && !RNumber.is(node) && !(RSymbol.is(node) && args.idMap !== undefined && CodeBindings.inAnyOrder(node, args.idMap, args.ctx))) {
+		return undefined;
+	}
+	/* resolving a node blocks it for the rest of the fold, which still has to resolve it as an operand */
+	const set = valueSetGuard(Resolve.toValue(node, { ...args, blocked: new Set(args.blocked) }));
+	const value = set?.elements.length === 1 && isValue(set.elements[0]) ? set.elements[0] : undefined;
+	const [lo, hi] = value?.type === 'interval' ? [value.start, value.end].map(RValue.numberOf) : [value, value].map(v => v && RValue.numberOf(v));
+	return lo === undefined || hi === undefined || Number.isNaN(lo) || Number.isNaN(hi) ? undefined : [lo, hi];
+}
+
+/** A comparison of two ranges that holds for every pair of values in them, or for none, as `runif(1) > 2` holds for none. The ranges count as closed, which may only leave a comparison undecided; one of two single numbers is left to the plain fold. */
+function compareRanges(op: typeof ComparisonOps[keyof typeof ComparisonOps], lhs: readonly [number, number] | undefined, rhs: readonly [number, number] | undefined): boolean | undefined {
+	if(lhs === undefined || rhs === undefined || (lhs[0] === lhs[1] && rhs[0] === rhs[1])) {
+		return undefined;
+	}
+	const [always, never] = [op.apply(lhs[1], rhs[0]) && op.apply(lhs[0], rhs[1]), !op.apply(lhs[0], rhs[1]) && !op.apply(lhs[1], rhs[0])];
+	if(op === ComparisonOps['=='] || op === ComparisonOps['!=']) {
+		const apart = lhs[1] < rhs[0] || rhs[1] < lhs[0];
+		return apart ? op === ComparisonOps['!='] : undefined;
+	}
+	return always ? true : never ? false : undefined;
 }
 
 /** `decidedBy` is the lhs that fixes the result of the short-circuiting `&&`/`||` on its own; `&`/`|` vectorize, so they need both sides */

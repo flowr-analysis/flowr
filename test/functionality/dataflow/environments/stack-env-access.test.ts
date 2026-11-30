@@ -49,6 +49,7 @@ describe('access on stack environments', withTreeSitter(ts => {
 		'x <- 5\ng <- function() function() 1\nf <- g()\ne <- environment(f)\ne$x', '5@$', []);
 	assertReads('environment(f) of an unknown f is not the current env', ['dollar-access', 'environment-alias'],
 		'x <- 5\ne <- environment(f)\ne$x', '3@$', []);
-	assertReads('assignment through the stack env keeps the old definition readable', ['dollar-access', 'search-path'],
-		'x <- 5\n.GlobalEnv$x <- 1\nprint(x)', '3@x', ['1@x']);
+	/* checked in R: `print(x)` prints 1, `.GlobalEnv$x <- 1` binds `x` anew as `x <- 1` does */
+	assertReads('assignment through the stack env rebinds the variable', ['dollar-access', 'search-path'],
+		'x <- 5\n.GlobalEnv$x <- 1\nprint(x)', '3@x', ['2@x']);
 }));

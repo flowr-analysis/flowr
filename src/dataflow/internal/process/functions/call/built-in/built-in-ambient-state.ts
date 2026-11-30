@@ -977,6 +977,7 @@ function setOptions<OtherInfo>(res: DataflowInformation, args: readonly Potentia
 	const queried: string[] = [];
 	const written: AmbientStateName[] = [];
 	let warnsAsErrors = false;
+	let surely = false;
 	let global = false;
 	let unknownKeys = false;
 	for(const arg of args) {
@@ -987,7 +988,9 @@ function setOptions<OtherInfo>(res: DataflowInformation, args: readonly Potentia
 			const key = Identifier.getName(arg.name.content);
 			written.push(AmbientStateName.option(key));
 			global ||= GlobalEffectOptions.has(key);
-			warnsAsErrors ||= key === 'warn' && !NodeValue.setOf(arg.value?.info.id, data)?.elements.every(value => value.type === 'logical' || (RValue.numberOf(value) ?? 2) < 2);
+			const levels = key === 'warn' ? NodeValue.setOf(arg.value?.info.id, data)?.elements : undefined;
+			warnsAsErrors ||= key === 'warn' && !levels?.every(value => value.type === 'logical' || (RValue.numberOf(value) ?? 2) < 2);
+			surely ||= levels !== undefined && levels.length > 0 && levels.every(value => (RValue.numberOf(value) ?? 0) >= 2);
 		} else if(RString.is(arg.value)) {
 			queried.push(arg.value.content.str);
 		} else {
@@ -1002,7 +1005,7 @@ function setOptions<OtherInfo>(res: DataflowInformation, args: readonly Potentia
 	/* the call returns the previous values of what it sets, which only matters if that value is used */
 	const previous = resultIsUsed(rootId, data) ? written : [];
 	const reads = [...queried.map(AmbientStateName.option), ...previous, ...args.length === 0 || unknownKeys ? [AmbientStateName.allOptions] : []];
-	const writes = [...written, ...unknownKeys ? [AmbientStateName.unknownOption] : [], ...warnsAsErrors ? [AmbientStateName.warnsAsErrors] : []];
+	const writes = [...written, ...unknownKeys ? [AmbientStateName.unknownOption] : [], ...warnsAsErrors ? [AmbientStateName.warnsAsErrors] : [], ...surely ? [AmbientStateName.warnsAsErrorsSurely] : []];
 	return withAccess(res, rootId, data, reads.length > 0 ? [...reads, AmbientStateName.unknownOption] : [], writes.length > 0 ? [...writes, AmbientStateName.allOptions] : []);
 }
 

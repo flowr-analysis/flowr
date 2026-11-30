@@ -37,6 +37,7 @@ import type { REnvironmentInformation } from '../../environments/environment';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flowr-analyzer-context';
 import { Dataflow } from '../../graph/df-helper';
 import { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { CodeBindings } from './code-bindings';
 import { Resolve } from '../../environments/resolve-helper';
 import { RBinaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RUnaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-unary-op';
@@ -66,14 +67,16 @@ export function onlyLiterals(node: RNode<ParentInformation>): boolean {
 				: RNumber.is(node) || RString.is(node) || RLogical.is(node);
 }
 
+
 /** The name of the built-in the given node folds through, `undefined` if it is no call to one or if it may just as well resolve to something else (a user redefinition, a conditional one, ...), which must not be folded. */
-function evalNameOf({ node, graph, environment, ctx }: BuiltInEvalHandlerArgs): Identifier | undefined {
+function evalNameOf({ node, graph, environment, ctx, idMap }: BuiltInEvalHandlerArgs): Identifier | undefined {
 	if(!EvalNodeTypes.includes(node.type)) {
 		return undefined;
 	} else if(graph === undefined) {
+		/* while the analysis runs, an operator folds on what has its value in any order of the code, a name in it only if it holds a single draw (`u < 4` after `u <- runif(1, 5, 10)`) */
 		const named = RExpressionList.is(node) ? RExpressionList.groupStart(node)?.content
 			: RAccess.is(node) ? Identifier.make(node.operator)
-				: RFunctionCall.calledName(node) ?? ((RBinaryOp.is(node) || RUnaryOp.is(node)) && onlyLiterals(node) ? Identifier.make(node.operator) : undefined);
+				: RFunctionCall.calledName(node) ?? ((RBinaryOp.is(node) || RUnaryOp.is(node)) && idMap !== undefined && CodeBindings.inAnyOrder(node, idMap, ctx, 'draws') ? Identifier.make(node.operator) : undefined);
 		return named !== undefined && environment !== undefined && foldsThroughBuiltIn(named, ctx)
 			&& Resolve.isBuiltIn(named, environment, ReferenceType.Function) ? named : undefined;
 	}
@@ -207,18 +210,18 @@ export function resolveAsElement(args: BuiltInEvalHandlerArgs): Value {
 
 /** Resolves the sequence operator `:` to a {@link ValueVector} of {@link ValueNumber}s; helper of {@link resolveNode}. */
 export function resolveAsSeq(args: BuiltInEvalHandlerArgs): ValueVector<Lift<ValueNumber[]>> | typeof Top {
-	const operator = args.node;
-	if(!RBinaryOp.is(operator)) {
-		return Top;
-	}
-	const leftValue = unliftRValue(Resolve.toValue(operator.lhs, args));
-	const rightValue = unliftRValue(Resolve.toValue(operator.rhs, args));
-	const sequence = isRNumberValue(leftValue) && isRNumberValue(rightValue) ? createNumberSequence(leftValue, rightValue) : undefined;
+	const node = args.node;
+	/* `seq_len(n)` is `1:n`, but no number at all for `n = 0` */
+	const [lhs, rhs] = RBinaryOp.is(node) ? [node.lhs, node.rhs] : RFunctionCall.is(node) && node.arguments.length === 1 && node.arguments[0] !== EmptyArgument ? [undefined, node.arguments[0].value] : [];
+	const right = rhs === undefined ? undefined : unliftRValue(Resolve.toValue(rhs, args));
+	const left = lhs === undefined ? isRNumberValue(right) && Number.isInteger(right.num) && right.num >= 0 ? { ...right, num: 1 } : undefined : unliftRValue(Resolve.toValue(lhs, args));
+	const sequence = isRNumberValue(left) && isRNumberValue(right) && !right.complexNumber ? lhs === undefined && right.num === 0 ? [] : createNumberSequence(left, right) : undefined;
 	return sequence === undefined ? Top : vectorFrom(sequence.map(liftScalar));
 }
 
 /** How many elements of a sequence are worth naming one by one. */
 const MaxSequenceLength = 4096;
+
 
 /** The elements `from:to` runs over, counting down whenever `to` is the smaller one, and stopping before it would pass `to` (`1:3.5` ends at `3`). */
 function createNumberSequence(start: RNumberValue, end: RNumberValue): RNumberValue[] | undefined {

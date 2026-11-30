@@ -1153,6 +1153,13 @@ registerQueryDocumentation('cell-order', {
 		return `
 The cells are the chunks of an R Markdown or Quarto document, the code cells of a Jupyter notebook, or the \`# %%\` cells of a script, numbered from 0.
 The query checks the given \`order\` (top to bottom by default), lists up to \`orders\` working orders, and with \`changed\` names the cells that may have to run again after these cells ran again or were edited.
+The orders listed run without an error: a cell that lacks what no cell provides (\`y <- x + 1\` where nothing binds \`x\`) runs in none of them, so they end before it.
+A cell that surely warns (\`as.numeric("a")\`, \`log(-1)\`, \`rm(x)\` without \`x\`, or a function whose body surely does, unless a handler such as \`suppressWarnings\` catches it) fails after a cell that set \`options(warn = 2)\`.
+With knitr, no chunk after one calling \`knitr::knit_exit()\` runs.
+What may not run, as code in a branch or in a loop that may run no round, is not needed for a cell to run, and a removal there (\`if (cond) rm(x)\`) removes nothing for sure; a branch no value can take (\`if (runif(1) > 2)\`) and a loop over no element (\`for (i in seq_len(0))\`) do not run at all, as far as the values are the same in every order of the cells (no cell binds \`runif\` or a name the condition reads twice).
+
+What runs the cells decides what each cell starts with, which \`runner\` sets: \`knitr\` (the default for R Markdown, Quarto, and knitr Sweave, as RStudio runs inline chunks) starts each chunk with a new plot and in the directory of the document, so \`abline(h = 1)\` in a chunk after \`plot(1:10)\` fails (unless \`opts_knit$set(global.device = TRUE)\`) and a \`setwd\` holds only for its own chunk;
+\`session\` (the default for \`# %%\` scripts, R console transcripts, and Sweave) runs the cells in one R session as a console does, keeping the plot, the graphics device, and the working directory, and evaluates no chunk options; \`jupyter\` starts each cell with a new plot.
 ${
 	await showQuery(shell, exampleCode, [{ type: 'cell-order', orders: 3, changed: [1] }])
 }

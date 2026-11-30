@@ -745,6 +745,12 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		}
 		return undefined;
 	};
+	const partly = (id: NodeId) => {
+		const v = graph.getVertex(id);
+		return DfgVertex.isVariableDefinition(v) && v.par === true;
+	};
+	const loadsOf = (ids: readonly NodeId[], seen = new Set<NodeId>()): NodeId[] => ids.filter(id => !seen.has(id) && seen.add(id))
+		.flatMap(id => isCall(id, BuiltInProcName.Library) ? [id] : partly(id) ? loadsOf(Dataflow.targetsOf(graph, id, EdgeType.Reads), seen) : []);
 	const masked = (id: NodeId) => graph.edgesTo(id).entries().some(([from, e]) => DfEdge.includesType(e, EdgeType.NonStandardEvaluation) && DfgVertex.isFunctionCall(graph.getVertex(from)))
 		|| Dataflow.targetsOf(graph, id, EdgeType.Reads).some(t => {
 			const data = dataOf(id);
@@ -793,7 +799,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		if(name === undefined || RSymbol.is(node) && Identifier.getNamespace(node.content) !== undefined || formulaPronoun(name, id)) {
 			continue;
 		}
-		const partial = DfgVertex.isVariableDefinition(vertex) && vertex.par === true;
+		const partial = partly(id);
 		const piped = DfgVertex.isVariableDefinition(vertex) && graph.ingoingEdges(id)?.entries().some(([from, e]) => DfEdge.includesType(e, EdgeType.Reads) && DfEdge.includesType(e, EdgeType.Argument)
 			&& !isCall(from, BuiltInProcName.Replacement)) === true;
 		if(DfgVertex.isVariableDefinition(vertex)) {
@@ -843,8 +849,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		const dominates = (o: { id: NodeId }) => local(o) && !bodies.has(o.id) && (unconditional(graph, o.id, runsOnce, vertex.cds) || bindsIfMissing(o.id, name));
 		const own = user.filter(o => ownBefore(o) && !bodies.has(o.id) && (!existsGuarded(o.id, name) || bindsIfMissing(o.id, name)));
 		if((!user.every(local) && !user.some(dominates) || user.length === 0 || isolated(envReadBy(id))) && node !== undefined && !RFunctionCall.isUnnamed(node)) {
-			const lazy = user.filter(o => isCall(o.id, BuiltInProcName.Library)).flatMap(o => raw[cellOf(o.id)]?.effects
-				.flatMap(e => e.at === o.id && 'binds' in e.effect && e.effect.binds.resource === CellResource.Package ? [e.effect.binds] : []) ?? []);
+			const lazy = loadsOf(user.map(o => o.id)).flatMap(l => raw[cellOf(l)]?.effects
+				.flatMap(e => e.at === l && 'binds' in e.effect && e.effect.binds.resource === CellResource.Package ? [e.effect.binds] : []) ?? []);
 			read({ ...variable(name, kind), id: at, call, data: envReadBy(id)?.info.id, ...existsGuarded(id, name) || caught(id) || own.length > 0 ? { soft: true } : {}, ...partial ? { changes: true } : {}, ...lazy.length > 0 ? { or: lazy } : {} });
 			const assigned = user.some(o => o.type === OriginType.ReadVariableOrigin);
 			for(const o of assigned ? [] : user.filter(o => !local(o) && !isAssigned(graph, o.id) && !isCall(o.id, BuiltInProcName.Library))) {
@@ -1657,7 +1663,7 @@ function openReadsOfCalled(call: NodeId, graph: DataflowGraph, scoped: ReadonlyS
 			}
 			seen.add(`${target} ${of}`);
 			runs.push([target, of]);
-			const scope = graph.idMap === undefined || graph.idMap.has(target) ? target : RNode.findEnclosing(at, graph.idMap, RFunctionDefinition.is) ?? target;
+			const scope = graph.idMap === undefined || graph.idMap.has(target) && !hooks.includes(target) ? target : RNode.findEnclosing(at, graph.idMap, RFunctionDefinition.is) ?? target;
 			const inside = (id: NodeId) => fn.subflow.graph.has(id) || graph.idMap !== undefined && RNode.findEnclosing(id, graph.idMap, n => n.info.id === scope) !== undefined;
 			for(const id of fn.subflow.graph) {
 				const vertex = graph.getVertex(id);

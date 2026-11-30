@@ -270,6 +270,11 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			const facts = await factsOf(parser, ['d <- data.table::setDT(b::y)', 'f <- function(m) 1\nMap(f, 1)']);
 			assert.lengthOf(facts, 2);
 		});
+		orders('a hook a function registers reads its locals', ['op <- options()', 'f <- function(d) {\n  op <- options(digits = d)\n  on.exit(options(op), add = TRUE)\n}\nf(2)'], [[0, 1], [1, 0]]);
+		test('lazy data a cell changes in part still comes with its package', async() => {
+			const facts = await factsOf(parser, ['library(dplyr)', 'head(starwars)', 'starwars$s <- 1', 'head(starwars)'], fakeSigDb({ dplyr: [expFn('filter')] }));
+			assert.isEmpty(hard(facts, [0, 3, 2, 1]));
+		});
 		test('an error option knitr evaluates may keep knitting', async() => {
 			for(const set of ['knitr::opts_chunk$set(error = !identical(Sys.getenv("IN_PKGDOWN"), "true"))\n```\n\n```{r}', '1\n```\n\n```{r error = !interactive()}']) {
 				const text = `\`\`\`{r}\n${set}\nprint(y)\n\`\`\`\n\n\`\`\`{r}\ny <- 1\n\`\`\`\n`;

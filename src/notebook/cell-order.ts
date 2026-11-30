@@ -37,7 +37,7 @@ import { RUnaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-unary-op';
 import { isRNull } from '../abstract-interpretation/data-frame/arguments';
 import { RFunctionDefinition } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { type Line, SourceRange } from '../util/range';
-import { uniqueArray, uniqueArrayMerge } from '../util/collections/arrays';
+import { uniqueArray } from '../util/collections/arrays';
 import { DefaultMap, getOrSet } from '../util/collections/defaultmap';
 import { relativeTo, RPath } from '../util/files';
 import { Ternary } from '../util/logic';
@@ -217,6 +217,8 @@ const column = (frame: string, name: string) => resource(CellResource.Column, `$
 const FrameTakers: readonly Identifier[] = [...Identifier.fromAll(PkgName.Base, ['within', 'with', 'subset']), ...Identifier.fromAll(PkgName.Dplyr, ['select', 'rename']), Identifier.make('setNames', PkgName.Stats)];
 /** the calls whose named arguments add columns to the data they are given (`mutate(d, c = 1)`) */
 const ColumnAdders: readonly Identifier[] = [...Identifier.fromAll(PkgName.Dplyr, ['mutate', 'transmute', 'summarise', 'summarize', 'reframe']), Identifier.make('transform', PkgName.Base)];
+/** the calls giving the rows of the frame they are given with its columns (`filter(d, a > 1)`), where any other call (`pivot_wider(d)`) may give any columns */
+const ColumnKeepers: readonly Identifier[] = [...Identifier.fromAll(PkgName.Dplyr, ['filter', 'arrange', 'group_by', 'ungroup', 'rowwise', 'slice', 'slice_head', 'slice_tail', 'slice_min', 'slice_max', 'slice_sample']), ...Identifier.fromAll(PkgName.Utils, ['head', 'tail']), Identifier.make('na.omit', PkgName.Stats)];
 /** the calls making a data frame of their named arguments (`data.frame(x = 1)`) */
 const FrameMakers: readonly Identifier[] = [Identifier.make('data.frame', PkgName.Base), ...Identifier.fromAll(PkgName.Tibble, ['tibble', 'data_frame'])];
 /** the named arguments of {@link FrameMakers} that are options, not columns */
@@ -783,12 +785,13 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		for(let from = ast.idMap.get(id), at = from === undefined ? undefined : RNode.directParent(from, ast.idMap); at !== undefined; from = at, at = RNode.directParent(at, ast.idMap)) {
 			const args = RFunctionCall.is(at) ? at.arguments.flatMap(a => a === EmptyArgument || a === from ? [] : [a]) : [];
 			const data = args.find(a => a.name !== undefined && ['data', '.data', 'envir', 'env'].includes(String(Identifier.getName(a.name.content)))) ?? (RFunctionCall.is(at) && at.arguments[0] === from ? undefined : args.find(a => a.name === undefined));
-			/* a call masking its first argument too (`aes(x, y)`) has no data of its own */
-			if(data !== undefined && !(RFunctionCall.is(at) && data.value !== undefined && maskedBy(at.info.id, data.value.info.id))) {
+			/* a call masking its first argument too (`aes(x, y)`) has no data of its own, and the placeholder of a pipe (`d %>% lm(y ~ x, data = .)`) is what the pipe is given */
+			const placeholder = RSymbol.is(data?.value) && data.value.lexeme === '.';
+			if(data !== undefined && !placeholder && !(RFunctionCall.is(at) && data.value !== undefined && maskedBy(at.info.id, data.value.info.id))) {
 				return data.value;
 			}
 			/* a call a pipe gives its first argument (`mtcars |> subset(mpg > 20)`, `mtcars %>% filter(mpg > 20)`) has the left side as its data */
-			const pipe = RFunctionCall.is(at) && data === undefined ? RNode.directParent(at, ast.idMap) : undefined;
+			const pipe = RFunctionCall.is(at) && (data === undefined || placeholder) ? RNode.directParent(at, ast.idMap) : undefined;
 			if((RPipe.is(pipe) || RBinaryOp.is(pipe) && pipe.operator === '%>%') && pipe.rhs === at) {
 				return RArgument.is(pipe.lhs) ? pipe.lhs.value : pipe.lhs;
 			}
@@ -796,7 +799,12 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		return undefined;
 	};
 	/* a name a data mask reads (`aes(x = x)` within `ggplot(d, ...)`, `lm(y ~ x, data = d)`) is the column of the data where the data has it, as R asks the data first */
-	const masked = (id: NodeId) => graph.edgesTo(id).entries().some(([from, e]) => DfEdge.includesType(e, EdgeType.NonStandardEvaluation) && DfgVertex.isFunctionCall(graph.getVertex(from)));
+	/* flowR keeps the mark only on a name the code does not bind (`cyl <- 3` in another cell), but links any it reads to the data as well */
+	const masked = (id: NodeId) => graph.edgesTo(id).entries().some(([from, e]) => DfEdge.includesType(e, EdgeType.NonStandardEvaluation) && DfgVertex.isFunctionCall(graph.getVertex(from)))
+		|| Dataflow.targetsOf(graph, id, EdgeType.Reads).some(t => {
+			const data = dataOf(id);
+			return data !== undefined && (t === data.info.id || t === data.info.parent);
+		});
 	const maskedBy = (call: NodeId, id: NodeId) => {
 		const edge = graph.edgesTo(id).get(call);
 		return edge !== undefined && DfEdge.includesType(edge, EdgeType.NonStandardEvaluation);
@@ -848,7 +856,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		const name = DfgVertex.isFunctionCall(vertex) ? Identifier.getName(vertex.name) : NodeId.recoverName(id, ast.idMap);
 		/* `knitr::opts_chunk` reads no global */
 		const node = ast.idMap.get(id);
-		if(name === undefined || RSymbol.is(node) && Identifier.getNamespace(node.content) !== undefined) {
+		/* nor does `.` of a formula (`y ~ .`), which stands for the other columns of the data */
+		if(name === undefined || RSymbol.is(node) && Identifier.getNamespace(node.content) !== undefined || name === '.' && inFormula(id)) {
 			continue;
 		}
 		/* a partial definition (`x[1] <- 5`, `x$a <- 1`) changes what is bound already, so it reads it and binds it anew */
@@ -1024,7 +1033,11 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	const known = new Map<string, Set<string>>();
 	bindings.forEach(({ frame, ops }) => ops.forEach(o => opColumns(o).forEach(c => (known.get(frame) ?? known.set(frame, new Set()).get(frame))?.add(c))));
 	const dataRead = (r: Pick<CellRead, 'id' | 'data'>) => r.data === undefined ? dataOf(r.id) : ast.idMap.get(r.data);
-	raw.flatMap(r => r.reads).filter(r => !r.call).forEach(r => known.get(rootFrame(dataRead(r)) ?? '')?.add(r.name));
+	/* a name a data mask reads may be a column of a frame of columns no cell names (`d <- read.csv(f)`) as well */
+	raw.flatMap(r => r.reads).filter(r => !r.call).forEach(r => {
+		const frame = rootFrame(dataRead(r)) ?? '';
+		(known.get(frame) ?? (masked(r.id) && bindings.some(b => b.frame === frame) ? known.set(frame, new Set()).get(frame) : undefined))?.add(r.name);
+	});
 	const added = (frame: string, name: string) => bindings.some(b => b.frame === frame && b.ops.some(o => 'add' in o && o.add === name));
 	const maybe = (frame: string, name: string) => column(frame, `${name}?`);
 	for(const { at, frame, ops, keeps } of bindings.filter(b => known.has(b.frame))) {
@@ -1058,6 +1071,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	}).toArray()[0];
 	/* unless a cell may drop the column again */
 	const inData = (id: NodeId, name: string) => masked(id) && madeColumns(dataOf(id))?.includes(name) === true && columnRead({ id, name }).length === 0;
+	/* a name a data mask reads may be a column where flowR does not know the columns of the data (`r <- read.csv(f) |> mutate(s = r)`) */
+	const mayBeColumn = (r: Pick<CellRead, 'id' | 'data' | 'name'>) => masked(r.id) && madeColumns(dataRead(r))?.includes(r.name) !== false;
 	/* the functions the cells bind under each name, also through the names they bind anew (`g <- f`) */
 	const bound = raw.map(r => r.effects.flatMap(({ at, effect: e }) => 'binds' in e && e.binds.resource === CellResource.Variable ? [{ at, e }] : []).sort((a, b) => before(a.at, b.at)));
 	const functionsNamed = new DefaultMap<string, Set<NodeId>>(() => new Set());
@@ -1305,6 +1320,16 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	const failsToRead = (id: NodeId, name: string) => deps.libraries.length === 0 && unseenSources.size === 0 && !scoped.has(id) && graph.getVertex(id)?.cds === undefined
 		&& Dataflow.targetsOf(graph, id, EdgeType.Reads).length === 0 && !spells(name);
 	const packageOf = (name: string, pkg?: string) => ctx.functionInfo(pkg === undefined ? name : Identifier.from([name, pkg]))?.package;
+	/* whether the effects done before `id` leave any of the symbols bound (`d <- data.frame(a = 1)` binds `d$a`, but drops `d$b`) */
+	const holdsBefore = (effects: readonly { at: NodeId, effect: CellEffect }[], symbols: readonly CellSymbol[], id: NodeId) => effects.filter(e => endsBefore(e.at, id))
+		.reduce((held, { effect: e }) => {
+			if('binds' in e && symbols.some(s => binds(e.binds, s))) {
+				held.add(sessionKey(e.binds));
+			} else if('removes' in e) {
+				held.delete(sessionKey(e.removes));
+			}
+			return held;
+		}, new Set<string>()).size > 0;
 	for(const [i, f] of facts.entries()) {
 		const needs = f.needs as CellNeed[];
 		const lacks = f.lacks as CellNeed[];
@@ -1368,15 +1393,28 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			const columnProviders = facts.flatMap((o, j) => j !== i && asColumn.some(s => provides(o, s)) ? [j] : []);
 			/* what R provides itself (base functions, data sets) runs without any cell, a cell redefining it only changes what it reads */
 			const byR = use.resource === CellResource.Variable && !use.column && providedByR(use.name, use.kind);
+			/* a column the cell adds itself before it reads it (`d <- data.frame(n = 1); ggplot(d, aes(fill = n))`) needs no other cell, whatever cell binds a variable of the name */
+			if(holdsBefore(raw[i].effects, asColumn, use.id)) {
+				continue;
+			}
+			const exporting = use.resource === CellResource.Variable ? [...attachedAnywhere].filter(l => packageOf(use.name, l) !== undefined) : [];
 			if(providers.length > 0) {
-				needs.push({ ...where, anyOf: [...anyOf, ...asColumn], providers: uniqueArrayMerge(providers, columnProviders).sort((a, b) => a - b), soft: use.soft ?? (byR ? true : undefined), changes: use.changes });
+				/* a package a cell attaches may export the value as well (`n` of `dplyr`, read before `n <- 10`) */
+				const libs = use.call ? [] : exporting.map(l => resource(CellResource.Package, l));
+				if(libs.some(l => provides(f, l))) {
+					continue;
+				}
+				const libProviders = facts.flatMap((o, j) => j !== i && libs.some(l => provides(o, l)) ? [j] : []);
+				/* a column of data no cell binds (`ggplot(mpg, aes(displ, hwy))`) is there whatever ran before */
+				const unknownColumn = asColumn.length === 0 && mayBeColumn(use);
+				needs.push({ ...where, anyOf: [...anyOf, ...asColumn, ...libs], providers: uniqueArray([...providers, ...columnProviders, ...libProviders]).sort((a, b) => a - b), soft: use.soft ?? (byR || unknownColumn ? true : undefined), changes: use.changes });
 				continue;
 			}
 			if(use.resource !== CellResource.Variable) {
 				continue;
 			}
-			/* a value no cell binds may be a column a cell adds (`lm(c ~ x, data = d)` after `d$c <- 1`), unless the cell adds it itself */
-			if(columnProviders.length > 0 && !raw[i].effects.some(e => 'binds' in e.effect && asColumn.some(s => binds((e.effect as { binds: CellSymbol }).binds, s)) && endsBefore(e.at, use.id))) {
+			/* a value no cell binds may be a column a cell adds (`lm(c ~ x, data = d)` after `d$c <- 1`) */
+			if(columnProviders.length > 0) {
 				needs.push({ ...where, anyOf: asColumn, providers: columnProviders });
 				/* data made by a call naming its columns (`data.frame(a = 1)`) has no other, nor has an environment but what a cell puts into it */
 				const data = dataRead(use);
@@ -1391,7 +1429,6 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			const base = byR ? 'base' : packageOf(use.name);
 			const node = ast.idMap.get(use.id);
 			const named = RFunctionCall.isNamed(node) && Identifier.getName(node.functionName.content) === use.name;
-			const exporting = [...attachedAnywhere].filter(l => packageOf(use.name, l) !== undefined);
 			/* a named call no cell defines and no package attached exports may call what code a cell sources defines, which binds just that */
 			const unseen = base === undefined && named && exporting.length === 0;
 			/* what no cell binds by name, a cell binding any name may bind */
@@ -1400,9 +1437,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 				needs.push({ ...where, anyOf: [symbol], providers: anyProviders });
 				continue;
 			}
-			/* what only the cell binds, after it reads it, and R does not provide, the cell lacks whenever it runs */
+			/* what only the cell binds, after it reads it, and R does not provide, the cell lacks whenever it runs, unless it may be a column */
 			const own = raw[i].effects.filter(e => 'binds' in e.effect && binds(e.effect.binds, symbol));
-			if(use.soft !== true && !byR && own.some(e => graph.getVertex(e.at)?.cds === undefined) && !own.some(e => where.range !== undefined && doneBefore(e.effect.range, where.range))) {
+			if(use.soft !== true && !byR && !mayBeColumn(use) && own.some(e => graph.getVertex(e.at)?.cds === undefined) && !own.some(e => where.range !== undefined && doneBefore(e.effect.range, where.range))) {
 				lacks.push({ ...where, anyOf: [symbol], providers: [] });
 				continue;
 			}
@@ -1559,8 +1596,11 @@ function addedColumns(def: NodeId, graph: DataflowGraph, ast: NormalizedAst, cal
 		if(is(Identifier.make('within', PkgName.Base))) {
 			return [...before, ...args.flatMap(a => within(a.value).flatMap(n => RBinaryOp.is(n) && DfgVertex.hasOrigin(graph.getVertex(n.info.id), BuiltInProcName.Assignment) && RSymbol.is(n.lhs) && !reads(n.rhs, n.lhs.lexeme) ? [{ add: n.lhs.lexeme }] : []))];
 		}
-		if(!is(...ColumnAdders)) {
+		/* by name, as a frame is rarely given to another function of the name (`stats::filter`) */
+		if(fn !== undefined && [...ColumnKeepers, ...FrameKeepers].some(k => Identifier.getName(k) === Identifier.getName(fn))) {
 			return before;
+		} else if(!is(...ColumnAdders)) {
+			return [...before, { any: true }];
 		}
 		return [...before, ...args.flatMap(a => {
 			const name = named(a);
@@ -1590,7 +1630,8 @@ function addedColumns(def: NodeId, graph: DataflowGraph, ast: NormalizedAst, cal
 		return shapes.length === 1 && shapes[0].columns.length < MaxDatasetColumns ? shapes[0].columns : undefined;
 	};
 	const columns = dataset(value);
-	return columns === undefined ? { ops: adds(value), keeps: keeps || within(value).some(n => RSymbol.is(n) && n.lexeme === frame) } : { ops: [{ keep: columns }], keeps: false };
+	/* `d %<>% select(a)` gives the frame to the call as its first argument */
+	return columns === undefined ? { ops: adds(value, piped !== undefined), keeps: keeps || within(value).some(n => RSymbol.is(n) && n.lexeme === frame) } : { ops: [{ keep: columns }], keeps: false };
 }
 
 /** the name of the element an access takes (`run` of `ff$run` and `ff[["run"]]`), if it names one */

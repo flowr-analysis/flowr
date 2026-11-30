@@ -109,6 +109,16 @@ const AuditCases: readonly AuditCase[] = [
 	{ name: 'w28-rm-envir', cells: ['e <- new.env(); assign("x", 1, envir = e)', 'options(warn = 2)', 'rm(x, envir = e)'], console: '012 021 102' },
 	{ name: 'e03-globalenv-member-cond', cells: ['u <- runif(1, 5, 10)', '.GlobalEnv$u <- 1', 'if (u < 4) x <- 1', 'print(x)'], console: '0123 1203 1230 / 021 102', imprecise: { why: 'two cells bind u, so flowR does not fold the condition', console: '0123 0213 0231 1023 1203 1230', knit: '0123 0213 0231 1023 1203 1230' } },
 	{ name: 'e04-globalenv-member', cells: ['.GlobalEnv$u <- 1', 'print(u)', 'y <- 1'], console: '012 021 201' },
+	{ name: 'col01-assign-pipe-select', cells: ['library(dplyr)\nlibrary(magrittr)\nd <- as_tibble(mtcars)', 'd %<>% select(mpg, wt)', 'm <- lm(mpg ~ wt, data = d)'], console: '012 021' },
+	{ name: 'col02-own-column-shadowed', cells: ['d <- data.frame(n = 1:3)\ns <- subset(d, n > 1)', 'n <- 10', 'd <- data.frame(x = 1)'], console: '012 021 102 120 201 210' },
+	{ name: 'col03-mask-reads-own-name', cells: ['library(dplyr)', 'cyl <- head(mtcars) %>% mutate(k = cyl * 2)', 's <- cyl$k'], console: '012' },
+	{ name: 'col04-reshape-after-select', cells: ['library(dplyr)\nlibrary(tidyr)\nd <- data.frame(id = c(1, 1), year = c(2020, 2021), rank = 1:2, junk = 0)', 'w <- d %>% select(id, year, rank) %>% pivot_wider(names_from = year, values_from = rank)', 'm <- w %>% filter(`2021` > 1)'], console: '012' },
+	{ name: 'col05-dataset-column-shadowed', cells: ['cyl <- 3', 'd <- subset(mtcars, cyl > 4)', 'rm(cyl)'], console: '012 021 102 120 201 210' },
+	{ name: 'col06-unknown-columns-shadowed', cells: ['d <- subset(head(mtcars), cyl > 4)', 'cyl <- 3', 'rm(cyl)'], console: '012 021 102 120 201 210' },
+	{ name: 'col07-package-value', cells: ['library(dplyr)', 'n <- 10', 'print(n)'], console: '012 021 102 120' },
+	{ name: 'col08-formula-dot', cells: ['library(dplyr)\nlibrary(magrittr)\nd <- data.frame(y = 1:5, x = c(2, 1, 4, 3, 5))', 'd %<>% mutate(z = x^2)', 'm <- lm(y ~ ., data = d)'], console: '012 021' },
+	{ name: 'col09-pipe-placeholder', cells: ['library(dplyr)\nd <- as_tibble(mtcars)', 'm <- d %>% lm(mpg ~ wt, data = .)', 'wt <- 2'], console: '012 021 201' },
+	{ name: 'col10-count-column', cells: ['library(dplyr)\nd <- tibble(a = c(1, 1, 2))', 'd <- d %>% count(a)', 'v <- d %>% filter(n > 1)', 'n <- 3'], console: '0123 0132 0312 0321 3012 3021', imprecise: { why: 'dplyr exports a function n, so flowR takes it for what filter reads where the data may lack the column', console: '0123 0132 0213 0231 0312 0321 3012 3021', knit: '0123 0132 0213 0231 0312 0321 3012 3021' } },
 ];
 
 const rmd = (cells: readonly string[]) => cells.map(c => {
@@ -121,9 +131,11 @@ const parse = (orders: string) => {
 };
 /* the functions the notebooks call from packages, as the signature database of flowR knows them */
 const SigDb = fakeSigDb({
-	MASS:    [expFn('fractions')],
-	dplyr:   [expFn('filter')],
-	ggplot2: ['ggplot', 'aes', 'geom_point', 'geom_smooth', 'theme_set', 'theme_minimal'].map(f => expFn(f))
+	MASS:     [expFn('fractions')],
+	dplyr:    ['filter', 'select', 'mutate', 'count', 'n', 'as_tibble', 'tibble', '%>%'].map(f => expFn(f)),
+	magrittr: ['%>%', '%<>%'].map(f => expFn(f)),
+	tidyr:    [expFn('pivot_wider')],
+	ggplot2:  ['ggplot', 'aes', 'geom_point', 'geom_smooth', 'theme_set', 'theme_minimal'].map(f => expFn(f))
 });
 const Modes = { console: CellRunner.Session, knit: CellRunner.Knitr } as const;
 

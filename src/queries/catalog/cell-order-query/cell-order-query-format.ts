@@ -31,11 +31,7 @@ export interface CellOrderQuery extends BaseQueryFormat {
 	readonly files?:   boolean | 'every';
 	/** what to call the cells, to have the answer in words as well */
 	readonly names?:   readonly string[];
-	/**
-	 * what runs the cells, which decides the state each cell starts afresh with (see `RunnerFreshState`): `knitr` (as knitting the document),
-	 * `session` (one R session or console running cell after cell, keeping the plot and the working directory), or `jupyter`.
-	 * By default the runner of the format: knitr for R Markdown, Quarto, and knitr Sweave, a session for `# %%` scripts, console transcripts, and Sweave.
-	 */
+	/** what runs the cells, which decides the state each cell starts afresh with (see `RunnerFreshState`): `knitr` (as knitting the document), `session` (one R session or console running cell after cell, keeping the plot and the working directory), or `jupyter`. By default the runner of the format: knitr for R Markdown, Quarto, and knitr Sweave, a session for `# %%` scripts, console transcripts, and Sweave. */
 	readonly runner?:  `${CellRunner}`;
 }
 

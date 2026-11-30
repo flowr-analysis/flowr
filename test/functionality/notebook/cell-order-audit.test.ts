@@ -7,297 +7,118 @@ import { expFn, fakeSigDb } from '../_helper/sigdb';
 import { CellRunner } from '../../../src/project/plugins/file-plugins/files/cell-runner';
 
 /*
- * Small R Markdown notebooks of 2 to 4 cells and a larger example, each with the orders of its cells that run in R
- * (as the cell indices of flowR, which skip `eval = FALSE` chunks) and the dead ends, the orders that run as far as
- * they can but not to the last cell. The orders were found by running every permutation in a fresh `Rscript --vanilla`
- * (R 4.6, knitr 1.51), once per setting:
- * - console: all cells in one global environment, with one graphics device and working directory, stopping at the first error;
- * - knit:    `knitr::knit` of the document with the chunks in that order and `error = FALSE`, stopping at the first error.
- * flowR must never miss an order or a dead end that runs in R; where it promises more, the case says why and pins what flowR
- * promises instead (`imprecise`), as where R's orders depend on what lies outside of the notebook.
- * The names say what a case is about: `w` cases turn warnings into errors, `c` cases define or remove under conditions,
- * `k` cases use what knitr does, `e` cases remove names of the global environment.
+ * Notebooks with the orders of their cells that run in R (every permutation in a fresh `Rscript --vanilla`, R 4.6, knitr 1.51): `console` runs all cells in one session,
+ * `knit` runs `knitr::knit` (`error = FALSE`, left out where equal), both stopping at the first error. `'012 021 / 02'` lists the orders 0,1,2 and 0,2,1 and the dead end 0,2
+ * (a prefix no cell extends), by cell indices skipping `eval = FALSE` chunks; a cell starting with `#|` has the rest of its chunk header on that line. flowR must miss none;
+ * `imprecise` pins what it promises beyond, and why. `w`: warnings as errors, `c`: binding or removing under conditions, `k`: knitr, `e`: the global environment.
  */
-interface Orders {
-	readonly orders:   readonly (readonly number[])[]
-	readonly deadEnds: readonly (readonly number[])[]
-}
-interface Truth extends Orders {
-	/** what flowR promises where it promises orders that fail in R, and why */
-	readonly imprecise?: Orders & { readonly why: string }
-}
 interface AuditCase {
-	readonly name:    string
-	readonly files:   Readonly<Record<string, string>>
-	readonly console: Truth
-	readonly knit:    Truth
+	readonly name:       string
+	readonly cells:      readonly string[]
+	readonly files?:     Readonly<Record<string, string>>
+	readonly console:    string
+	readonly knit?:      string
+	readonly imprecise?: { readonly why: string, readonly console?: string, readonly knit?: string }
 }
 
 const AuditCases: readonly AuditCase[] = [
-	{ name:    '01-defuse', files:   { 'nb.Rmd': '```{r}\nx <- 1\n```\n\ntext\n\n```{r}\ny <- x + 1\n```\n\ntext\n\n```{r}\nz <- y * 2\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2]], deadEnds: [] } },
-	{ name:    '02-redef', files:   { 'nb.Rmd': '```{r}\nd <- 1:10\n```\n\ntext\n\n```{r}\nd <- d[d > 3]\n```\n\ntext\n\n```{r}\nm <- mean(d)\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1]], deadEnds: [] } },
-	{ name:    '03-library', files:   { 'nb.Rmd': '```{r}\nlibrary(MASS)\n```\n\ntext\n\n```{r}\nf <- fractions(0.5)\n```\n\ntext\n\n```{r}\nx <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] } },
-	{ name:    '04-library-ggplot', files:   { 'nb.Rmd': '```{r}\nlibrary(ggplot2)\n```\n\ntext\n\n```{r}\np <- ggplot(mtcars, aes(mpg, wt)) + geom_point()\n```\n\ntext\n\n```{r}\nx <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] } },
-	{ name:    '05-rm', files:   { 'nb.Rmd': '```{r}\nx <- 1\n```\n\ntext\n\n```{r}\ny <- x\n```\n\ntext\n\n```{r}\nrm(x)\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [2, 0, 1]], deadEnds: [[0, 2]] },
-		knit:    { orders: [[0, 1, 2], [2, 0, 1]], deadEnds: [[0, 2]] } },
-	{ name:    '06-rmall', files:   { 'nb.Rmd': '```{r}\nlibrary(MASS)\n```\n\ntext\n\n```{r}\nx <- 1\n```\n\ntext\n\n```{r}\nrm(list = ls())\n```\n\ntext\n\n```{r}\nf <- fractions(0.5)\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 2, 3, 1], [0, 3, 1, 2], [0, 3, 2, 1], [1, 0, 2, 3], [1, 0, 3, 2], [1, 2, 0, 3], [2, 0, 1, 3], [2, 0, 3, 1], [2, 1, 0, 3]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 2, 3, 1], [0, 3, 1, 2], [0, 3, 2, 1], [1, 0, 2, 3], [1, 0, 3, 2], [1, 2, 0, 3], [2, 0, 1, 3], [2, 0, 3, 1], [2, 1, 0, 3]], deadEnds: [] } },
-	{ name:    '07-plot', files:   { 'nb.Rmd': '```{r}\nplot(1:10)\n```\n\ntext\n\n```{r}\nabline(h = 1)\n```\n\ntext\n\n```{r}\nx <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] },
-		knit:    { orders: [], deadEnds: [[0, 2], [2, 0]] } },
-	{ name:    '08-evalfalse', files:   { 'nb.Rmd': '```{r}\nx <- 1\n```\n\n```{r, eval = FALSE}\nrm(x)\n```\n\n```{r}\ny <- x\n```\n' },
-		console: { orders: [[0, 1]], deadEnds: [] },
-		knit:    { orders: [[0, 1]], deadEnds: [] } },
-	{ name:    '09-options', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\nx <- as.integer("a")\n```\n\ntext\n\n```{r}\ny <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[1, 0, 2], [1, 2, 0], [2, 1, 0]], deadEnds: [[0, 2], [2, 0]] },
-		knit:    { orders: [[1, 0, 2], [1, 2, 0], [2, 1, 0]], deadEnds: [[0, 2], [2, 0]] } },
-	{ name:    '10-setenv', files:   { 'nb.Rmd': '```{r}\nSys.setenv(INPUT = "in.csv")\n```\n\ntext\n\n```{r}\nd <- read.csv(Sys.getenv("INPUT"))\n```\n\ntext\n\n```{r}\ny <- 1\n```\n\ntext\n\n', 'in.csv': 'a,b\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [], imprecise: { why: 'without Sys.setenv, Sys.getenv("INPUT") gives "" and read.csv fails, but the variable may come from outside of the notebook, so flowR does not take it as absent', orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [], imprecise: { why: 'without Sys.setenv, Sys.getenv("INPUT") gives "" and read.csv fails, but the variable may come from outside of the notebook, so flowR does not take it as absent', orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } } },
-	{ name:    '11-setwd', files:   { 'nb.Rmd': '```{r}\nsetwd("sub")\n```\n\ntext\n\n```{r}\nd <- read.csv("in.csv")\n```\n\ntext\n\n```{r}\ny <- 1\n```\n\ntext\n\n', 'sub/in.csv': 'a,b\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] },
-		knit:    { orders: [], deadEnds: [[0, 2], [2, 0]], imprecise: { why: 'knitr resets the directory, so in.csv is read from the directory of the document, which lacks it; flowR does not take a file the project lacks as absent', orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } } },
-	{ name:    '12-files', files:   { 'nb.Rmd': '```{r}\nwrite.csv(data.frame(a = 1), "out.csv")\n```\n\ntext\n\n```{r}\nd <- read.csv("out.csv")\n```\n\ntext\n\n```{r}\ny <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] } },
-	{ name:    '13-random', files:   { 'nb.Rmd': '```{r}\nset.seed(1)\n```\n\ntext\n\n```{r}\nx <- sample(10, 1)\n```\n\ntext\n\n```{r}\ny <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } },
-	{ name:    '14-columns', files:   { 'nb.Rmd': '```{r}\nd <- data.frame(a = 1:3)\n```\n\ntext\n\n```{r}\nd$b <- d$a * 2\n```\n\ntext\n\n```{r}\nv <- d[, "b"]\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2]], deadEnds: [] } },
-	{ name:    '15-closure', files:   { 'nb.Rmd': '```{r}\nf <- function() x + 1\n```\n\ntext\n\n```{r}\nx <- 1\n```\n\ntext\n\n```{r}\ny <- f()\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [1, 0, 2]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [1, 0, 2]], deadEnds: [] } },
-	{ name:    '16-superassign', files:   { 'nb.Rmd': '```{r}\ng <- function() x <<- 1\n```\n\ntext\n\n```{r}\ng()\n```\n\ntext\n\n```{r}\ny <- x + 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2]], deadEnds: [] } },
-	{ name:    '17-superassign-top', files:   { 'nb.Rmd': '```{r}\nx <<- 1\n```\n\ntext\n\n```{r}\ny <- x + 1\n```\n\ntext\n\n```{r}\nz <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] } },
-	{ name:    '18-assign', files:   { 'nb.Rmd': '```{r}\nassign("x", 1)\n```\n\ntext\n\n```{r}\ny <- x + 1\n```\n\ntext\n\n```{r}\nz <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] } },
-	{ name:    '19-source', files:   { 'nb.Rmd': '```{r}\nsource("helpers.R")\n```\n\ntext\n\n```{r}\ny <- helper(1)\n```\n\ntext\n\n```{r}\nz <- 1\n```\n\ntext\n\n', 'helpers.R': 'helper <- function(v) v + 1\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] } },
-	{ name:    '20-attach', files:   { 'nb.Rmd': '```{r}\nd <- data.frame(a = 1:3)\n```\n\ntext\n\n```{r}\nattach(d)\n```\n\ntext\n\n```{r}\nv <- a + 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2]], deadEnds: [] } },
-	{ name:    '21-rmsetdiff', files:   { 'nb.Rmd': '```{r}\nx <- 1\n```\n\ntext\n\n```{r}\ny <- 2\n```\n\ntext\n\n```{r}\nrm(list = setdiff(ls(), "x"))\n```\n\ntext\n\n```{r}\nz <- y\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 3, 2], [0, 2, 1, 3], [1, 0, 3, 2], [1, 3, 0, 2], [1, 3, 2, 0], [2, 0, 1, 3], [2, 1, 0, 3], [2, 1, 3, 0]], deadEnds: [[0, 1, 2], [1, 0, 2], [1, 2, 0]] },
-		knit:    { orders: [[0, 1, 3, 2], [0, 2, 1, 3], [1, 0, 3, 2], [1, 3, 0, 2], [1, 3, 2, 0], [2, 0, 1, 3], [2, 1, 0, 3], [2, 1, 3, 0]], deadEnds: [[0, 1, 2], [1, 0, 2], [1, 2, 0]] } },
-	{ name:    '22-conddef', files:   { 'nb.Rmd': '```{r}\nif (FALSE) x <- 1\n```\n\ntext\n\n```{r}\ny <- x + 1\n```\n\ntext\n\n```{r}\nz <- 1\n```\n\ntext\n\n' },
-		console: { orders: [], deadEnds: [[0, 2], [2, 0]] },
-		knit:    { orders: [], deadEnds: [[0, 2], [2, 0]] } },
-	{ name:    '23-exists', files:   { 'nb.Rmd': '```{r}\nx <- 1\n```\n\ntext\n\n```{r}\nif (!exists("x")) stop("no x")\n```\n\ntext\n\n```{r}\nz <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] } },
-	{ name:    '24-rm-plot', files:   { 'nb.Rmd': '```{r}\nlibrary(MASS)\n```\n\ntext\n\n```{r}\nplot(1:10)\n```\n\ntext\n\n```{r}\nrm(list = ls())\n```\n\ntext\n\n```{r}\nabline(h = fractions(0.5))\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [1, 0, 2, 3], [1, 0, 3, 2], [1, 2, 0, 3], [2, 0, 1, 3], [2, 1, 0, 3]], deadEnds: [] },
-		knit:    { orders: [], deadEnds: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] } },
-	{ name:    '25-funcdef-uses-lib', files:   { 'nb.Rmd': '```{r}\nlibrary(MASS)\n```\n\ntext\n\n```{r}\nh <- function(v) fractions(v)\n```\n\ntext\n\n```{r}\ny <- h(0.5)\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [1, 0, 2]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [1, 0, 2]], deadEnds: [] } },
-	{ name:    '26-dev-off', files:   { 'nb.Rmd': '```{r}\nplot(1:10)\n```\n\ntext\n\n```{r}\ndev.off()\n```\n\ntext\n\n```{r}\nabline(h = 1)\n```\n\ntext\n\n' },
-		console: { orders: [[0, 2, 1]], deadEnds: [[0, 1]] },
-		knit:    { orders: [], deadEnds: [[0, 1], [1, 0]] } },
-	{ name:    '27-require', files:   { 'nb.Rmd': '```{r}\nrequire(MASS)\n```\n\ntext\n\n```{r}\nf <- fractions(0.5)\n```\n\ntext\n\n```{r}\nx <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] } },
-	{ name:    '28-pipe-lib', files:   { 'nb.Rmd': '```{r}\nlibrary(dplyr)\n```\n\ntext\n\n```{r}\nd <- mtcars |> filter(mpg > 20)\n```\n\ntext\n\n```{r}\nx <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] } },
-	{ name:    '29-local-shadow', files:   { 'nb.Rmd': '```{r}\nx <- 1\n```\n\ntext\n\n```{r}\nf <- function(x) x + 1\n```\n\ntext\n\n```{r}\ny <- f(2)\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [1, 0, 2], [1, 2, 0]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [1, 0, 2], [1, 2, 0]], deadEnds: [] } },
-	{ name:    '30-loop-def', files:   { 'nb.Rmd': '```{r}\nfor (i in 1:3) x <- i\n```\n\ntext\n\n```{r}\ny <- x + 1\n```\n\ntext\n\n```{r}\nz <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] } },
-	{ name:    '31-conddef-rt', files:   { 'nb.Rmd': '```{r}\nset.seed(1)\nif (runif(1) > 2) x <- 1\n```\n\n```{r}\ny <- x + 1\n```\n\n```{r}\nz <- 1\n```\n' },
-		console: { orders: [], deadEnds: [[0, 2], [2, 0]] },
-		knit:    { orders: [], deadEnds: [[0, 2], [2, 0]] } },
-	{ name:    'c01-cond-runif-never', files:   { 'nb.Rmd': '```{r}\nif (runif(1) > 2) x <- 1\n```\n\ntext\n\n```{r}\ny <- x + 1\n```\n\ntext\n\n```{r}\nz <- 1\n```\n\ntext\n\n' },
-		console: { orders: [], deadEnds: [[0, 2], [2, 0]] },
-		knit:    { orders: [], deadEnds: [[0, 2], [2, 0]] } },
-	{ name:    'c02-cond-runif-always', files:   { 'nb.Rmd': '```{r}\nif (runif(1) < 2) x <- 1\n```\n\ntext\n\n```{r}\ny <- x + 1\n```\n\ntext\n\n```{r}\nz <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] } },
-	{ name:    'c03-cond-rm-never', files:   { 'nb.Rmd': '```{r}\nx <- 1\n```\n\ntext\n\n```{r}\nif (runif(1) > 2) rm(x)\n```\n\ntext\n\n```{r}\nprint(x)\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] } },
-	{ name:    'c04-cond-rm-unknown', files:   { 'nb.Rmd': '```{r}\nx <- 1\n```\n\ntext\n\n```{r}\nif (Sys.getenv("NOPE") == "yes") rm(x)\n```\n\ntext\n\n```{r}\nprint(x)\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] } },
-	{ name:    'c05-cond-empty-loop', files:   { 'nb.Rmd': '```{r}\nfor (i in seq_len(0)) x <- 1\n```\n\ntext\n\n```{r}\nprint(x)\n```\n\ntext\n\n```{r}\nz <- 1\n```\n\ntext\n\n' },
-		console: { orders: [], deadEnds: [[0, 2], [2, 0]] },
-		knit:    { orders: [], deadEnds: [[0, 2], [2, 0]] } },
-	{ name:    'c06-cond-while-false-rm', files:   { 'nb.Rmd': '```{r}\nx <- 1\n```\n\ntext\n\n```{r}\nwhile (FALSE) rm(x)\n```\n\ntext\n\n```{r}\nprint(x)\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] } },
-	{ name:    'c07-cond-rbinom-never', files:   { 'nb.Rmd': '```{r}\nif (rbinom(1, 1, 0.5) == 2) x <- 1\n```\n\ntext\n\n```{r}\nprint(x)\n```\n\ntext\n\n```{r}\nz <- 1\n```\n\ntext\n\n' },
-		console: { orders: [], deadEnds: [[0, 2], [2, 0]] },
-		knit:    { orders: [], deadEnds: [[0, 2], [2, 0]] } },
-	{ name:    'c08-cond-both-branches', files:   { 'nb.Rmd': '```{r}\nif (exists("y")) x <- 1 else x <- 2\n```\n\ntext\n\n```{r}\nprint(x)\n```\n\ntext\n\n```{r}\ny <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] } },
-	{ name:    'c09-cond-detach-never', files:   { 'nb.Rmd': '```{r}\nlibrary(MASS)\n```\n\ntext\n\n```{r}\nif (runif(1) > 5) detach("package:MASS")\n```\n\ntext\n\n```{r}\nf <- fractions(0.5)\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] } },
-	{ name:    'c10-cond-dev-off-never', files:   { 'nb.Rmd': '```{r}\nplot(1:10)\n```\n\ntext\n\n```{r}\nif (runif(1) > 2) dev.off()\n```\n\ntext\n\n```{r}\nabline(h = 1)\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] },
-		knit:    { orders: [], deadEnds: [[0, 1], [1, 0]] } },
-	{ name:    'c11-cond-rm-true', files:   { 'nb.Rmd': '```{r}\nx <- 1\n```\n\ntext\n\n```{r}\nif (TRUE) rm(x)\n```\n\ntext\n\n```{r}\nprint(x)\n```\n\ntext\n\n' },
-		console: { orders: [[0, 2, 1], [1, 0, 2]], deadEnds: [[0, 1]] },
-		knit:    { orders: [[0, 2, 1], [1, 0, 2]], deadEnds: [[0, 1]] } },
-	{ name:    'c12-cond-superassign', files:   { 'nb.Rmd': '```{r}\nf <- function() if (runif(1) > 2) x <<- 1\n```\n\ntext\n\n```{r}\nf()\n```\n\ntext\n\n```{r}\nprint(x)\n```\n\ntext\n\n' },
-		console: { orders: [], deadEnds: [[0, 1]] },
-		knit:    { orders: [], deadEnds: [[0, 1]] } },
-	{ name:    'c13-cond-rmall-unknown', files:   { 'nb.Rmd': '```{r}\nx <- 1\n```\n\ntext\n\n```{r}\nif (nchar(Sys.getenv("NOPE")) > 0) rm(list = ls())\n```\n\ntext\n\n```{r}\nprint(x)\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] } },
-	{ name:    'c14-cond-runif-scaled', files:   { 'nb.Rmd': '```{r}\nu <- runif(1, 5, 10)\n```\n\ntext\n\n```{r}\nif (u < 4) x <- 1\n```\n\ntext\n\n```{r}\nprint(x)\n```\n\ntext\n\n' },
-		console: { orders: [], deadEnds: [[0, 1]] },
-		knit:    { orders: [], deadEnds: [[0, 1]] } },
-	{ name:    'running-example', files:   { 'nb.Rmd': '```{r setup}\nlibrary(ggplot2)\ntheme_set(theme_minimal())\n```\n\nLoad the survey.\n\n```{r load}\ndata <- read.csv("survey.csv")\ndata <- na.omit(data)\n```\n\n```{r analysis}\nmodel <- lm(score ~ age, data = data)\nsummary(model)\nggplot(data, aes(age, score)) +\n  geom_point() + geom_smooth(method = "lm")\n```\n\n```{r filter}\n# drop participants under 18 (written last)\ndata <- subset(data, age >= 18)\nnrow(data)\n```\n\n```{r cleanup}\nrm(data)\ngc()\n```\n', 'survey.csv': '"age","score"\n18,54\n25,44\n52,62\n49,59\n53,NA\n56,75\n44,63\n21,47\n33,67\n23,64\n68,76\n53,72\n61,65\n53,72\n21,67\n50,65\n15,NA\n42,69\n57,73\n58,65\n18,69\n53,60\n50,68\n22,38\n22,55\n69,80\n67,66\n31,52\n29,65\n38,55\n25,60\n53,52\n35,49\n64,66\n19,47\n53,77\n28,66\n23,51\n24,62\n42,70\n' },
-		console: { orders: [[0, 1, 2, 3, 4], [0, 1, 3, 2, 4], [0, 4, 1, 2, 3], [0, 4, 1, 3, 2], [1, 0, 2, 3, 4], [1, 0, 3, 2, 4], [1, 3, 0, 2, 4], [4, 0, 1, 2, 3], [4, 0, 1, 3, 2], [4, 1, 0, 2, 3], [4, 1, 0, 3, 2], [4, 1, 3, 0, 2]], deadEnds: [[0, 1, 2, 4], [0, 1, 3, 4], [0, 1, 4], [1, 0, 2, 4], [1, 0, 3, 4], [1, 0, 4], [1, 3, 0, 4], [1, 3, 4, 0], [1, 4, 0]] },
-		knit:    { orders: [[0, 1, 2, 3, 4], [0, 1, 3, 2, 4], [0, 4, 1, 2, 3], [0, 4, 1, 3, 2], [1, 0, 2, 3, 4], [1, 0, 3, 2, 4], [1, 3, 0, 2, 4], [4, 0, 1, 2, 3], [4, 0, 1, 3, 2], [4, 1, 0, 2, 3], [4, 1, 0, 3, 2], [4, 1, 3, 0, 2]], deadEnds: [[0, 1, 2, 4], [0, 1, 3, 4], [0, 1, 4], [1, 0, 2, 4], [1, 0, 3, 4], [1, 0, 4], [1, 3, 0, 4], [1, 3, 4, 0], [1, 4, 0]] } },
-	{ name:    'w01-warn-coerce', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\nx <- as.numeric("a")\n```\n\ntext\n\n```{r}\ny <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[1, 0, 2], [1, 2, 0], [2, 1, 0]], deadEnds: [[0, 2], [2, 0]] },
-		knit:    { orders: [[1, 0, 2], [1, 2, 0], [2, 1, 0]], deadEnds: [[0, 2], [2, 0]] } },
-	{ name:    'w02-warn-suppressed', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\nx <- suppressWarnings(as.numeric("a"))\n```\n\ntext\n\n```{r}\ny <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } },
-	{ name:    'w03-warn-restore', files:   { 'nb.Rmd': '```{r}\nop <- options(warn = 2)\n```\n\ntext\n\n```{r}\nz <- log(-1)\n```\n\ntext\n\n```{r}\noptions(op)\n```\n\ntext\n\n' },
-		console: { orders: [[0, 2, 1], [1, 0, 2]], deadEnds: [] },
-		knit:    { orders: [[0, 2, 1], [1, 0, 2]], deadEnds: [] } },
-	{ name:    'w04-warn-in-function', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\nf <- function() as.numeric("a")\n```\n\ntext\n\n```{r}\nf()\n```\n\ntext\n\n' },
-		console: { orders: [[1, 2, 0]], deadEnds: [[0, 1], [1, 0]] },
-		knit:    { orders: [[1, 2, 0]], deadEnds: [[0, 1], [1, 0]] } },
-	{ name:    'w05-warn-trycatch', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\nr <- tryCatch(warning("w"), warning = function(w) 1)\n```\n\ntext\n\n```{r}\ny <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } },
-	{ name:    'w06-warn-calling-handler', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\nwithCallingHandlers(sqrt(-1), warning = function(w) invokeRestart("muffleWarning"))\n```\n\ntext\n\n```{r}\ny <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } },
-	{ name:    'w07-warn-reset', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\noptions(warn = 0)\n```\n\ntext\n\n```{r}\nwarning("x")\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [[1, 0]] },
-		knit:    { orders: [[0, 1, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [[1, 0]] } },
-	{ name:    'w08-warn-try', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\nr <- try(log(-1), silent = TRUE)\n```\n\ntext\n\n```{r}\ny <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } },
-	{ name:    'w09-warn-level-one', files:   { 'nb.Rmd': '```{r}\noptions(warn = 1)\n```\n\ntext\n\n```{r}\ni <- as.integer("a")\n```\n\ntext\n\n```{r}\ny <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } },
-	{ name:    'w10-warn-conditional-set', files:   { 'nb.Rmd': '```{r}\nif (Sys.getenv("NOPE") == "yes") options(warn = 2)\n```\n\ntext\n\n```{r}\nx <- as.numeric("a")\n```\n\ntext\n\n```{r}\ny <- 1\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } },
-	{ name:    'w11-warn-variable', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\nv <- "a"\n```\n\ntext\n\n```{r}\nn <- as.numeric(v)\n```\n\ntext\n\n' },
-		console: { orders: [[1, 2, 0]], deadEnds: [[0, 1], [1, 0]] },
-		knit:    { orders: [[1, 2, 0]], deadEnds: [[0, 1], [1, 0]] } },
-	{ name:    'w12-warn-mean-max', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\nm <- mean("a")\n```\n\ntext\n\n```{r}\nk <- max()\n```\n\ntext\n\n' },
-		console: { orders: [[1, 2, 0], [2, 1, 0]], deadEnds: [[0], [1, 0], [2, 0]] },
-		knit:    { orders: [[1, 2, 0], [2, 1, 0]], deadEnds: [[0], [1, 0], [2, 0]] } },
-	{ name:    'w13-warn-nested-functions', files:   { 'nb.Rmd': '```{r}\ng <- function() warning("w")\n```\n\ntext\n\n```{r}\nh <- function() g()\n```\n\ntext\n\n```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\nh()\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 3, 2], [1, 0, 3, 2]], deadEnds: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] },
-		knit:    { orders: [[0, 1, 3, 2], [1, 0, 3, 2]], deadEnds: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] } },
-	{ name:    'w14-warn-none', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\na <- as.numeric("1")\n```\n\ntext\n\n```{r}\nb <- sqrt(4)\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } },
-	{ name:    'w15-warn-unforced-promise', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\nf <- function(x) 1\n```\n\ntext\n\n```{r}\nf(as.numeric("a"))\n```\n\ntext\n\n' },
-		console: { orders: [[0, 1, 2], [1, 0, 2], [1, 2, 0]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [1, 0, 2], [1, 2, 0]], deadEnds: [] } },
-	{ name:    'w16-warn-same-cell', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2); x <- 1\n```\n\ntext\n\n```{r}\ny <- log(-1)\n```\n\ntext\n\n```{r}\nz <- 2\n```\n\ntext\n\n' },
-		console: { orders: [[1, 0, 2], [1, 2, 0], [2, 1, 0]], deadEnds: [[0, 2], [2, 0]] },
-		knit:    { orders: [[1, 0, 2], [1, 2, 0], [2, 1, 0]], deadEnds: [[0, 2], [2, 0]] } },
-	{ name:    'w17-warn-in-function-set', files:   { 'nb.Rmd': '```{r}\nstrict <- function() options(warn = 2)\n```\n\ntext\n\n```{r}\nstrict()\n```\n\ntext\n\n```{r}\nx <- as.numeric("b")\n```\n\ntext\n\n' },
-		console: { orders: [[0, 2, 1], [2, 0, 1]], deadEnds: [[0, 1]] },
-		knit:    { orders: [[0, 2, 1], [2, 0, 1]], deadEnds: [[0, 1]] } },
-	{ name:    'w18-warn-gamma', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\ng <- gamma(0)\n```\n\ntext\n\n```{r}\nf <- factorial(0)\n```\n\ntext\n\n' },
-		console: { orders: [[1, 0, 2], [1, 2, 0], [2, 1, 0]], deadEnds: [[0, 2], [2, 0]] },
-		knit:    { orders: [[1, 0, 2], [1, 2, 0], [2, 1, 0]], deadEnds: [[0, 2], [2, 0]] } },
-	{ name:    'w26-redef-later', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\nl <- log(-1)\n```\n\ntext\n\n```{r}\nlog <- function(x) 1\n```\n' },
-		console: { orders: [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [], imprecise: { why: 'a cell binds log, so flowR takes no call of log for the one of R', orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } },
-		knit:    { orders: [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [], imprecise: { why: 'a cell binds log, so flowR takes no call of log for the one of R', orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } } },
-	{ name:    'w19-s3-method', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\nm <- mean("a")\n```\n\ntext\n\n```{r}\nmean.character <- function(x, ...) 1\n```\n' },
-		console: { orders: [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [], imprecise: { why: 'a cell defines a method of mean, so flowR takes no call of mean for the one of R', orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } },
-		knit:    { orders: [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [], imprecise: { why: 'a cell defines a method of mean, so flowR takes no call of mean for the one of R', orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } } },
-	{ name:    'w20-warn-reset-in-fn', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\nf <- function() { options(warn = 0); log(-1) }\n```\n\ntext\n\n```{r}\nf()\n```\n' },
-		console: { orders: [[0, 1, 2], [1, 0, 2], [1, 2, 0]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [1, 0, 2], [1, 2, 0]], deadEnds: [] } },
-	{ name:    'w21-string-name', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\noptions("warn" = 0)\n```\n\ntext\n\n```{r}\nw <- as.numeric("a")\n```\n' },
-		console: { orders: [[0, 1, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [[1, 0]] },
-		knit:    { orders: [[0, 1, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [[1, 0]] } },
-	{ name:    'w22-rm-missing', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\nrm(x)\n```\n\ntext\n\n```{r}\nx <- 1\n```\n' },
-		console: { orders: [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] },
-		knit:    { orders: [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } },
-	{ name:    'w23-otel', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\nlibrary(otel)\n```\n\ntext\n\n```{r}\nl <- log(-1)\n```\n' },
-		console: { orders: [[0, 1, 2], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [], imprecise: { why: 'a package the notebook attaches exports log, so flowR takes no call of log for the one of R', orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } },
-		knit:    { orders: [[0, 1, 2], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [], imprecise: { why: 'a package the notebook attaches exports log, so flowR takes no call of log for the one of R', orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } } },
-	{ name:    'w24-complex', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\nz <- as.complex("1+2i")\n```\n\ntext\n\n```{r}\ny <- 1\n```\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } },
-	{ name:    'w25-same-cell-redef', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\nl <- log(-1)\n```\n\ntext\n\n```{r}\nlog <- function(x) 1; l2 <- log(-1)\n```\n' },
-		console: { orders: [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [], imprecise: { why: 'a cell binds log, so flowR takes no call of log for the one of R', orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } },
-		knit:    { orders: [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [], imprecise: { why: 'a cell binds log, so flowR takes no call of log for the one of R', orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } } },
-	{ name:    'c15-runif-redef', files:   { 'nb.Rmd': '```{r}\nif (runif(1) > 2) x <- 1\n```\n\ntext\n\n```{r}\nrunif <- function(n, ...) 5\n```\n\ntext\n\n```{r}\nprint(x)\n```\n' },
-		console: { orders: [[1, 0, 2]], deadEnds: [[0, 1]], imprecise: { why: 'a cell binds runif, so flowR does not fold the draw', orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] } },
-		knit:    { orders: [[1, 0, 2]], deadEnds: [[0, 1]], imprecise: { why: 'a cell binds runif, so flowR does not fold the draw', orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] } } },
-	{ name:    'c16-warn-arg-other-cell', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\ns <- "a"\n```\n\ntext\n\n```{r}\nw <- as.numeric(s)\n```\n\ntext\n\n```{r}\ns <- "1"\n```\n' },
-		console: { orders: [[0, 1, 3, 2], [0, 3, 2, 1], [1, 0, 3, 2], [1, 2, 0, 3], [1, 2, 3, 0], [1, 3, 0, 2], [1, 3, 2, 0], [3, 0, 2, 1], [3, 1, 2, 0], [3, 2, 0, 1], [3, 2, 1, 0]], deadEnds: [[0, 3, 1], [3, 0, 1], [3, 1, 0]], imprecise: { why: 'two cells bind s, so flowR does not know which value as.numeric gets', orders: [[0, 1, 2, 3], [0, 1, 3, 2], [0, 3, 1, 2], [0, 3, 2, 1], [1, 0, 2, 3], [1, 0, 3, 2], [1, 2, 0, 3], [1, 2, 3, 0], [1, 3, 0, 2], [1, 3, 2, 0], [3, 0, 1, 2], [3, 0, 2, 1], [3, 1, 0, 2], [3, 1, 2, 0], [3, 2, 0, 1], [3, 2, 1, 0]], deadEnds: [] } },
-		knit:    { orders: [[0, 1, 3, 2], [0, 3, 2, 1], [1, 0, 3, 2], [1, 2, 0, 3], [1, 2, 3, 0], [1, 3, 0, 2], [1, 3, 2, 0], [3, 0, 2, 1], [3, 1, 2, 0], [3, 2, 0, 1], [3, 2, 1, 0]], deadEnds: [[0, 3, 1], [3, 0, 1], [3, 1, 0]], imprecise: { why: 'two cells bind s, so flowR does not know which value as.numeric gets', orders: [[0, 1, 2, 3], [0, 1, 3, 2], [0, 3, 1, 2], [0, 3, 2, 1], [1, 0, 2, 3], [1, 0, 3, 2], [1, 2, 0, 3], [1, 2, 3, 0], [1, 3, 0, 2], [1, 3, 2, 0], [3, 0, 1, 2], [3, 0, 2, 1], [3, 1, 0, 2], [3, 1, 2, 0], [3, 2, 0, 1], [3, 2, 1, 0]], deadEnds: [] } } },
-	{ name:    'c17-ifelse-draw', files:   { 'nb.Rmd': '```{r}\ny <- ifelse(runif(1) > 2, stop("no"), 1)\n```\n\ntext\n\n```{r}\nz <- 1\n```\n' },
-		console: { orders: [[0, 1], [1, 0]], deadEnds: [] },
-		knit:    { orders: [[0, 1], [1, 0]], deadEnds: [] } },
-	{ name:    'c18-switch-draw', files:   { 'nb.Rmd': '```{r}\nswitch(as.character(rbinom(1, 1, 0.5)), "0" = { x <- 1 }, "1" = { x <- 2 })\n```\n\ntext\n\n```{r}\nprint(x)\n```\n' },
-		console: { orders: [[0, 1]], deadEnds: [] },
-		knit:    { orders: [[0, 1]], deadEnds: [] } },
-	{ name:    'c19-runif-redef-fn-arg', files:   { 'nb.Rmd': '```{r}\nif (runif(1) > 2) x <- 1\n```\n\ntext\n\n```{r}\nrunif <- function(n, min = 0, max = 1) 5\n```\n\ntext\n\n```{r}\nprint(x)\n```\n\ntext\n\n```{r}\nrm(runif)\n```\n' },
-		console: { orders: [[1, 0, 2, 3], [1, 0, 3, 2], [3, 1, 0, 2]], deadEnds: [[0, 1, 3], [0, 3, 1], [1, 3, 0], [3, 0, 1]], imprecise: { why: 'a cell binds runif, so flowR does not fold the draw', orders: [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 2, 3, 1], [0, 3, 1, 2], [0, 3, 2, 1], [1, 0, 2, 3], [1, 0, 3, 2], [1, 3, 0, 2], [3, 0, 1, 2], [3, 0, 2, 1], [3, 1, 0, 2]], deadEnds: [] } },
-		knit:    { orders: [[1, 0, 2, 3], [1, 0, 3, 2], [3, 1, 0, 2]], deadEnds: [[0, 1, 3], [0, 3, 1], [1, 3, 0], [3, 0, 1]], imprecise: { why: 'a cell binds runif, so flowR does not fold the draw', orders: [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 2, 3, 1], [0, 3, 1, 2], [0, 3, 2, 1], [1, 0, 2, 3], [1, 0, 3, 2], [1, 3, 0, 2], [3, 0, 1, 2], [3, 0, 2, 1], [3, 1, 0, 2]], deadEnds: [] } } },
-	{ name:    'c20-cond-literal-redef-T', files:   { 'nb.Rmd': '```{r}\nif (T) x <- 1\n```\n\ntext\n\n```{r}\nT <- FALSE\n```\n\ntext\n\n```{r}\nprint(x)\n```\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1]], deadEnds: [[1, 0]], imprecise: { why: 'T read before a cell binds it is TRUE, which flowR does not follow', orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] } },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1]], deadEnds: [[1, 0]], imprecise: { why: 'T read before a cell binds it is TRUE, which flowR does not follow', orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] } } },
-	{ name:    'k01-knit-exit', files:   { 'nb.Rmd': '```{r}\nknitr::knit_exit()\n```\n\ntext\n\n```{r}\nx <- 1\n```\n\ntext\n\n```{r}\nprint(x)\n```\n' },
-		console: { orders: [[0, 1, 2], [1, 0, 2], [1, 2, 0]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0]], deadEnds: [] } },
-	{ name:    'c21-cond-name-two-cells', files:   { 'nb.Rmd': '```{r}\nk <- FALSE\n```\n\ntext\n\n```{r}\nif (k) x <- 1\n```\n\ntext\n\n```{r}\nk <- TRUE\n```\n\ntext\n\n```{r}\nprint(x)\n```\n' },
-		console: { orders: [[0, 2, 1, 3], [2, 1, 0, 3], [2, 1, 3, 0]], deadEnds: [[0, 1, 2], [2, 0, 1]], imprecise: { why: 'two cells bind k, so flowR does not fold the condition', orders: [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [2, 0, 1, 3], [2, 1, 0, 3], [2, 1, 3, 0]], deadEnds: [] } },
-		knit:    { orders: [[0, 2, 1, 3], [2, 1, 0, 3], [2, 1, 3, 0]], deadEnds: [[0, 1, 2], [2, 0, 1]], imprecise: { why: 'two cells bind k, so flowR does not fold the condition', orders: [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [2, 0, 1, 3], [2, 1, 0, 3], [2, 1, 3, 0]], deadEnds: [] } } },
-	{ name:    'e01-dot-name-rmall', files:   { 'nb.Rmd': '```{r}\n.x <- 1\n```\n\ntext\n\n```{r}\nrm(list = ls())\n```\n\ntext\n\n```{r}\nprint(.x)\n```\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] } },
-	{ name:    'e02-rm-pattern', files:   { 'nb.Rmd': '```{r}\nax <- 1; b <- 2\n```\n\ntext\n\n```{r}\nrm(list = ls(pattern = "^a"))\n```\n\ntext\n\n```{r}\nprint(b)\n```\n\ntext\n\n```{r}\nprint(ax)\n```\n' },
-		console: { orders: [[0, 2, 3, 1], [0, 3, 1, 2], [0, 3, 2, 1], [1, 0, 2, 3], [1, 0, 3, 2]], deadEnds: [[0, 1, 2], [0, 2, 1]], imprecise: { why: 'ls(pattern = ...) may list only some names, so flowR takes rm to remove none for sure', orders: [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 2, 3, 1], [0, 3, 1, 2], [0, 3, 2, 1], [1, 0, 2, 3], [1, 0, 3, 2]], deadEnds: [] } },
-		knit:    { orders: [[0, 2, 3, 1], [0, 3, 1, 2], [0, 3, 2, 1], [1, 0, 2, 3], [1, 0, 3, 2]], deadEnds: [[0, 1, 2], [0, 2, 1]], imprecise: { why: 'ls(pattern = ...) may list only some names, so flowR takes rm to remove none for sure', orders: [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 2, 3, 1], [0, 3, 1, 2], [0, 3, 2, 1], [1, 0, 2, 3], [1, 0, 3, 2]], deadEnds: [] } } },
-	{ name:    'c22-cond-dataset-name', files:   { 'nb.Rmd': '```{r}\nif (is.data.frame(iris)) x <- 1\n```\n\ntext\n\n```{r}\niris <- 5\n```\n\ntext\n\n```{r}\nprint(x)\n```\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1]], deadEnds: [[1, 0]], imprecise: { why: 'iris read before a cell binds it is the data set of R, so flowR does not fold the condition', orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] } },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1]], deadEnds: [[1, 0]], imprecise: { why: 'iris read before a cell binds it is the data set of R, so flowR does not fold the condition', orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] } } },
-	{ name:    'w27-library-through-lapply', files:   { 'nb.Rmd': '```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\ninvisible(lapply("otel", library, character.only = TRUE))\n```\n\ntext\n\n```{r}\nl <- log(-1)\n```\n' },
-		console: { orders: [[0, 1, 2], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [], imprecise: { why: 'a package attached through lapply may export log, so flowR takes no call of log for the one of R', orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } },
-		knit:    { orders: [[0, 1, 2], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [], imprecise: { why: 'a package attached through lapply may export log, so flowR takes no call of log for the one of R', orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]], deadEnds: [] } } },
-	{ name:    'w28-rm-envir', files:   { 'nb.Rmd': '```{r}\ne <- new.env(); assign("x", 1, envir = e)\n```\n\ntext\n\n```{r}\noptions(warn = 2)\n```\n\ntext\n\n```{r}\nrm(x, envir = e)\n```\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [1, 0, 2]], deadEnds: [] } },
-	{ name:    'e03-globalenv-member-cond', files:   { 'nb.Rmd': '```{r}\nu <- runif(1, 5, 10)\n```\n\ntext\n\n```{r}\n.GlobalEnv$u <- 1\n```\n\ntext\n\n```{r}\nif (u < 4) x <- 1\n```\n\ntext\n\n```{r}\nprint(x)\n```\n' },
-		console: { orders: [[0, 1, 2, 3], [1, 2, 0, 3], [1, 2, 3, 0]], deadEnds: [[0, 2, 1], [1, 0, 2]], imprecise: { why: 'two cells bind u, so flowR does not fold the condition', orders: [[0, 1, 2, 3], [0, 2, 1, 3], [0, 2, 3, 1], [1, 0, 2, 3], [1, 2, 0, 3], [1, 2, 3, 0]], deadEnds: [] } },
-		knit:    { orders: [[0, 1, 2, 3], [1, 2, 0, 3], [1, 2, 3, 0]], deadEnds: [[0, 2, 1], [1, 0, 2]], imprecise: { why: 'two cells bind u, so flowR does not fold the condition', orders: [[0, 1, 2, 3], [0, 2, 1, 3], [0, 2, 3, 1], [1, 0, 2, 3], [1, 2, 0, 3], [1, 2, 3, 0]], deadEnds: [] } } },
-	{ name:    'e04-globalenv-member', files:   { 'nb.Rmd': '```{r}\n.GlobalEnv$u <- 1\n```\n\ntext\n\n```{r}\nprint(u)\n```\n\ntext\n\n```{r}\ny <- 1\n```\n' },
-		console: { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] },
-		knit:    { orders: [[0, 1, 2], [0, 2, 1], [2, 0, 1]], deadEnds: [] } },
+	{ name: '01-defuse', cells: ['x <- 1', 'y <- x + 1', 'z <- y * 2'], console: '012' },
+	{ name: '02-redef', cells: ['d <- 1:10', 'd <- d[d > 3]', 'm <- mean(d)'], console: '012 021' },
+	{ name: '03-library', cells: ['library(MASS)', 'f <- fractions(0.5)', 'x <- 1'], console: '012 021 201' },
+	{ name: '04-library-ggplot', cells: ['library(ggplot2)', 'p <- ggplot(mtcars, aes(mpg, wt)) + geom_point()', 'x <- 1'], console: '012 021 201' },
+	{ name: '05-rm', cells: ['x <- 1', 'y <- x', 'rm(x)'], console: '012 201 / 02' },
+	{ name: '06-rmall', cells: ['library(MASS)', 'x <- 1', 'rm(list = ls())', 'f <- fractions(0.5)'], console: '0123 0132 0213 0231 0312 0321 1023 1032 1203 2013 2031 2103' },
+	{ name: '07-plot', cells: ['plot(1:10)', 'abline(h = 1)', 'x <- 1'], console: '012 021 201', knit: ' / 02 20' },
+	{ name: '08-evalfalse', cells: ['x <- 1', '#|, eval = FALSE\nrm(x)', 'y <- x'], console: '01' },
+	{ name: '09-options', cells: ['options(warn = 2)', 'x <- as.integer("a")', 'y <- 1'], console: '102 120 210 / 02 20' },
+	{ name: '10-setenv', cells: ['Sys.setenv(INPUT = "in.csv")', 'd <- read.csv(Sys.getenv("INPUT"))', 'y <- 1'], files: { 'in.csv': 'a,b\n' }, console: '012 021 201', imprecise: { why: 'without Sys.setenv, Sys.getenv("INPUT") gives "" and read.csv fails, but the variable may come from outside of the notebook, so flowR does not take it as absent', console: '012 021 102 120 201 210', knit: '012 021 102 120 201 210' } },
+	{ name: '11-setwd', cells: ['setwd("sub")', 'd <- read.csv("in.csv")', 'y <- 1'], files: { 'sub/in.csv': 'a,b\n' }, console: '012 021 201', knit: ' / 02 20', imprecise: { why: 'knitr resets the directory, so in.csv is read from the directory of the document, which lacks it; flowR does not take a file the project lacks as absent', knit: '012 021 102 120 201 210' } },
+	{ name: '12-files', cells: ['write.csv(data.frame(a = 1), "out.csv")', 'd <- read.csv("out.csv")', 'y <- 1'], console: '012 021 201' },
+	{ name: '13-random', cells: ['set.seed(1)', 'x <- sample(10, 1)', 'y <- 1'], console: '012 021 102 120 201 210' },
+	{ name: '14-columns', cells: ['d <- data.frame(a = 1:3)', 'd$b <- d$a * 2', 'v <- d[, "b"]'], console: '012' },
+	{ name: '15-closure', cells: ['f <- function() x + 1', 'x <- 1', 'y <- f()'], console: '012 102' },
+	{ name: '16-superassign', cells: ['g <- function() x <<- 1', 'g()', 'y <- x + 1'], console: '012' },
+	{ name: '17-superassign-top', cells: ['x <<- 1', 'y <- x + 1', 'z <- 1'], console: '012 021 201' },
+	{ name: '18-assign', cells: ['assign("x", 1)', 'y <- x + 1', 'z <- 1'], console: '012 021 201' },
+	{ name: '19-source', cells: ['source("helpers.R")', 'y <- helper(1)', 'z <- 1'], files: { 'helpers.R': 'helper <- function(v) v + 1\n' }, console: '012 021 201' },
+	{ name: '20-attach', cells: ['d <- data.frame(a = 1:3)', 'attach(d)', 'v <- a + 1'], console: '012' },
+	{ name: '21-rmsetdiff', cells: ['x <- 1', 'y <- 2', 'rm(list = setdiff(ls(), "x"))', 'z <- y'], console: '0132 0213 1032 1302 1320 2013 2103 2130 / 012 102 120' },
+	{ name: '22-conddef', cells: ['if (FALSE) x <- 1', 'y <- x + 1', 'z <- 1'], console: ' / 02 20' },
+	{ name: '23-exists', cells: ['x <- 1', 'if (!exists("x")) stop("no x")', 'z <- 1'], console: '012 021 201' },
+	{ name: '24-rm-plot', cells: ['library(MASS)', 'plot(1:10)', 'rm(list = ls())', 'abline(h = fractions(0.5))'], console: '0123 0132 0213 1023 1032 1203 2013 2103', knit: ' / 012 021 102 120 201 210' },
+	{ name: '25-funcdef-uses-lib', cells: ['library(MASS)', 'h <- function(v) fractions(v)', 'y <- h(0.5)'], console: '012 102' },
+	{ name: '26-dev-off', cells: ['plot(1:10)', 'dev.off()', 'abline(h = 1)'], console: '021 / 01', knit: ' / 01 10' },
+	{ name: '27-require', cells: ['require(MASS)', 'f <- fractions(0.5)', 'x <- 1'], console: '012 021 201' },
+	{ name: '28-pipe-lib', cells: ['library(dplyr)', 'd <- mtcars |> filter(mpg > 20)', 'x <- 1'], console: '012 021 201' },
+	{ name: '29-local-shadow', cells: ['x <- 1', 'f <- function(x) x + 1', 'y <- f(2)'], console: '012 102 120' },
+	{ name: '30-loop-def', cells: ['for (i in 1:3) x <- i', 'y <- x + 1', 'z <- 1'], console: '012 021 201' },
+	{ name: '31-conddef-rt', cells: ['set.seed(1)\nif (runif(1) > 2) x <- 1', 'y <- x + 1', 'z <- 1'], console: ' / 02 20' },
+	{ name: 'c01-cond-runif-never', cells: ['if (runif(1) > 2) x <- 1', 'y <- x + 1', 'z <- 1'], console: ' / 02 20' },
+	{ name: 'c02-cond-runif-always', cells: ['if (runif(1) < 2) x <- 1', 'y <- x + 1', 'z <- 1'], console: '012 021 201' },
+	{ name: 'c03-cond-rm-never', cells: ['x <- 1', 'if (runif(1) > 2) rm(x)', 'print(x)'], console: '012 021 102' },
+	{ name: 'c04-cond-rm-unknown', cells: ['x <- 1', 'if (Sys.getenv("NOPE") == "yes") rm(x)', 'print(x)'], console: '012 021 102' },
+	{ name: 'c05-cond-empty-loop', cells: ['for (i in seq_len(0)) x <- 1', 'print(x)', 'z <- 1'], console: ' / 02 20' },
+	{ name: 'c06-cond-while-false-rm', cells: ['x <- 1', 'while (FALSE) rm(x)', 'print(x)'], console: '012 021 102' },
+	{ name: 'c07-cond-rbinom-never', cells: ['if (rbinom(1, 1, 0.5) == 2) x <- 1', 'print(x)', 'z <- 1'], console: ' / 02 20' },
+	{ name: 'c08-cond-both-branches', cells: ['if (exists("y")) x <- 1 else x <- 2', 'print(x)', 'y <- 1'], console: '012 021 201' },
+	{ name: 'c09-cond-detach-never', cells: ['library(MASS)', 'if (runif(1) > 5) detach("package:MASS")', 'f <- fractions(0.5)'], console: '012 021 102' },
+	{ name: 'c10-cond-dev-off-never', cells: ['plot(1:10)', 'if (runif(1) > 2) dev.off()', 'abline(h = 1)'], console: '012 021 102', knit: ' / 01 10' },
+	{ name: 'c11-cond-rm-true', cells: ['x <- 1', 'if (TRUE) rm(x)', 'print(x)'], console: '021 102 / 01' },
+	{ name: 'c12-cond-superassign', cells: ['f <- function() if (runif(1) > 2) x <<- 1', 'f()', 'print(x)'], console: ' / 01' },
+	{ name: 'c13-cond-rmall-unknown', cells: ['x <- 1', 'if (nchar(Sys.getenv("NOPE")) > 0) rm(list = ls())', 'print(x)'], console: '012 021 102' },
+	{ name: 'c14-cond-runif-scaled', cells: ['u <- runif(1, 5, 10)', 'if (u < 4) x <- 1', 'print(x)'], console: ' / 01' },
+	{ name: 'running-example', cells: ['#| setup\nlibrary(ggplot2)\ntheme_set(theme_minimal())', '#| load\ndata <- read.csv("survey.csv")\ndata <- na.omit(data)', '#| analysis\nmodel <- lm(score ~ age, data = data)\nsummary(model)\nggplot(data, aes(age, score)) +\n  geom_point() + geom_smooth(method = "lm")', '#| filter\n# drop participants under 18 (written last)\ndata <- subset(data, age >= 18)\nnrow(data)', '#| cleanup\nrm(data)\ngc()'], files: { 'survey.csv': '"age","score"\n18,54\n25,44\n52,62\n49,59\n53,NA\n56,75\n44,63\n21,47\n33,67\n23,64\n68,76\n53,72\n61,65\n53,72\n21,67\n50,65\n15,NA\n42,69\n57,73\n58,65\n18,69\n53,60\n50,68\n22,38\n22,55\n69,80\n67,66\n31,52\n29,65\n38,55\n25,60\n53,52\n35,49\n64,66\n19,47\n53,77\n28,66\n23,51\n24,62\n42,70\n' }, console: '01234 01324 04123 04132 10234 10324 13024 40123 40132 41023 41032 41302 / 0124 0134 014 1024 1034 104 1304 1340 140' },
+	{ name: 'w01-warn-coerce', cells: ['options(warn = 2)', 'x <- as.numeric("a")', 'y <- 1'], console: '102 120 210 / 02 20' },
+	{ name: 'w02-warn-suppressed', cells: ['options(warn = 2)', 'x <- suppressWarnings(as.numeric("a"))', 'y <- 1'], console: '012 021 102 120 201 210' },
+	{ name: 'w03-warn-restore', cells: ['op <- options(warn = 2)', 'z <- log(-1)', 'options(op)'], console: '021 102' },
+	{ name: 'w04-warn-in-function', cells: ['options(warn = 2)', 'f <- function() as.numeric("a")', 'f()'], console: '120 / 01 10' },
+	{ name: 'w05-warn-trycatch', cells: ['options(warn = 2)', 'r <- tryCatch(warning("w"), warning = function(w) 1)', 'y <- 1'], console: '012 021 102 120 201 210' },
+	{ name: 'w06-warn-calling-handler', cells: ['options(warn = 2)', 'withCallingHandlers(sqrt(-1), warning = function(w) invokeRestart("muffleWarning"))', 'y <- 1'], console: '012 021 102 120 201 210' },
+	{ name: 'w07-warn-reset', cells: ['options(warn = 2)', 'options(warn = 0)', 'warning("x")'], console: '012 120 201 210 / 10' },
+	{ name: 'w08-warn-try', cells: ['options(warn = 2)', 'r <- try(log(-1), silent = TRUE)', 'y <- 1'], console: '012 021 102 120 201 210' },
+	{ name: 'w09-warn-level-one', cells: ['options(warn = 1)', 'i <- as.integer("a")', 'y <- 1'], console: '012 021 102 120 201 210' },
+	{ name: 'w10-warn-conditional-set', cells: ['if (Sys.getenv("NOPE") == "yes") options(warn = 2)', 'x <- as.numeric("a")', 'y <- 1'], console: '012 021 102 120 201 210' },
+	{ name: 'w11-warn-variable', cells: ['options(warn = 2)', 'v <- "a"', 'n <- as.numeric(v)'], console: '120 / 01 10' },
+	{ name: 'w12-warn-mean-max', cells: ['options(warn = 2)', 'm <- mean("a")', 'k <- max()'], console: '120 210 / 0 10 20' },
+	{ name: 'w13-warn-nested-functions', cells: ['g <- function() warning("w")', 'h <- function() g()', 'options(warn = 2)', 'h()'], console: '0132 1032 / 012 021 102 120 201 210' },
+	{ name: 'w14-warn-none', cells: ['options(warn = 2)', 'a <- as.numeric("1")', 'b <- sqrt(4)'], console: '012 021 102 120 201 210' },
+	{ name: 'w15-warn-unforced-promise', cells: ['options(warn = 2)', 'f <- function(x) 1', 'f(as.numeric("a"))'], console: '012 102 120' },
+	{ name: 'w16-warn-same-cell', cells: ['options(warn = 2); x <- 1', 'y <- log(-1)', 'z <- 2'], console: '102 120 210 / 02 20' },
+	{ name: 'w17-warn-in-function-set', cells: ['strict <- function() options(warn = 2)', 'strict()', 'x <- as.numeric("b")'], console: '021 201 / 01' },
+	{ name: 'w18-warn-gamma', cells: ['options(warn = 2)', 'g <- gamma(0)', 'f <- factorial(0)'], console: '102 120 210 / 02 20' },
+	{ name: 'w26-redef-later', cells: ['options(warn = 2)', 'l <- log(-1)', 'log <- function(x) 1'], console: '021 102 120 201 210', imprecise: { why: 'a cell binds log, so flowR takes no call of log for the one of R', console: '012 021 102 120 201 210', knit: '012 021 102 120 201 210' } },
+	{ name: 'w19-s3-method', cells: ['options(warn = 2)', 'm <- mean("a")', 'mean.character <- function(x, ...) 1'], console: '021 102 120 201 210', imprecise: { why: 'a cell defines a method of mean, so flowR takes no call of mean for the one of R', console: '012 021 102 120 201 210', knit: '012 021 102 120 201 210' } },
+	{ name: 'w20-warn-reset-in-fn', cells: ['options(warn = 2)', 'f <- function() { options(warn = 0); log(-1) }', 'f()'], console: '012 102 120' },
+	{ name: 'w21-string-name', cells: ['options(warn = 2)', 'options("warn" = 0)', 'w <- as.numeric("a")'], console: '012 120 201 210 / 10' },
+	{ name: 'w22-rm-missing', cells: ['options(warn = 2)', 'rm(x)', 'x <- 1'], console: '021 102 120 201 210' },
+	{ name: 'w23-otel', cells: ['options(warn = 2)', 'library(otel)', 'l <- log(-1)'], console: '012 102 120 201 210', imprecise: { why: 'a package the notebook attaches exports log, so flowR takes no call of log for the one of R', console: '012 021 102 120 201 210', knit: '012 021 102 120 201 210' } },
+	{ name: 'w24-complex', cells: ['options(warn = 2)', 'z <- as.complex("1+2i")', 'y <- 1'], console: '012 021 102 120 201 210' },
+	{ name: 'w25-same-cell-redef', cells: ['options(warn = 2)', 'l <- log(-1)', 'log <- function(x) 1; l2 <- log(-1)'], console: '021 102 120 201 210', imprecise: { why: 'a cell binds log, so flowR takes no call of log for the one of R', console: '012 021 102 120 201 210', knit: '012 021 102 120 201 210' } },
+	{ name: 'c15-runif-redef', cells: ['if (runif(1) > 2) x <- 1', 'runif <- function(n, ...) 5', 'print(x)'], console: '102 / 01', imprecise: { why: 'a cell binds runif, so flowR does not fold the draw', console: '012 021 102', knit: '012 021 102' } },
+	{ name: 'c16-warn-arg-other-cell', cells: ['options(warn = 2)', 's <- "a"', 'w <- as.numeric(s)', 's <- "1"'], console: '0132 0321 1032 1203 1230 1302 1320 3021 3120 3201 3210 / 031 301 310', imprecise: { why: 'two cells bind s, so flowR does not know which value as.numeric gets', console: '0123 0132 0312 0321 1023 1032 1203 1230 1302 1320 3012 3021 3102 3120 3201 3210', knit: '0123 0132 0312 0321 1023 1032 1203 1230 1302 1320 3012 3021 3102 3120 3201 3210' } },
+	{ name: 'c17-ifelse-draw', cells: ['y <- ifelse(runif(1) > 2, stop("no"), 1)', 'z <- 1'], console: '01 10' },
+	{ name: 'c18-switch-draw', cells: ['switch(as.character(rbinom(1, 1, 0.5)), "0" = { x <- 1 }, "1" = { x <- 2 })', 'print(x)'], console: '01' },
+	{ name: 'c19-runif-redef-fn-arg', cells: ['if (runif(1) > 2) x <- 1', 'runif <- function(n, min = 0, max = 1) 5', 'print(x)', 'rm(runif)'], console: '1023 1032 3102 / 013 031 130 301', imprecise: { why: 'a cell binds runif, so flowR does not fold the draw', console: '0123 0132 0213 0231 0312 0321 1023 1032 1302 3012 3021 3102', knit: '0123 0132 0213 0231 0312 0321 1023 1032 1302 3012 3021 3102' } },
+	{ name: 'c20-cond-literal-redef-T', cells: ['if (T) x <- 1', 'T <- FALSE', 'print(x)'], console: '012 021 / 10', imprecise: { why: 'T read before a cell binds it is TRUE, which flowR does not follow', console: '012 021 102', knit: '012 021 102' } },
+	{ name: 'k01-knit-exit', cells: ['knitr::knit_exit()', 'x <- 1', 'print(x)'], console: '012 102 120', knit: '012 021 102 120' },
+	{ name: 'c21-cond-name-two-cells', cells: ['k <- FALSE', 'if (k) x <- 1', 'k <- TRUE', 'print(x)'], console: '0213 2103 2130 / 012 201', imprecise: { why: 'two cells bind k, so flowR does not fold the condition', console: '0123 0132 0213 2013 2103 2130', knit: '0123 0132 0213 2013 2103 2130' } },
+	{ name: 'e01-dot-name-rmall', cells: ['.x <- 1', 'rm(list = ls())', 'print(.x)'], console: '012 021 102' },
+	{ name: 'e02-rm-pattern', cells: ['ax <- 1; b <- 2', 'rm(list = ls(pattern = "^a"))', 'print(b)', 'print(ax)'], console: '0231 0312 0321 1023 1032 / 012 021', imprecise: { why: 'ls(pattern = ...) may list only some names, so flowR takes rm to remove none for sure', console: '0123 0132 0213 0231 0312 0321 1023 1032', knit: '0123 0132 0213 0231 0312 0321 1023 1032' } },
+	{ name: 'c22-cond-dataset-name', cells: ['if (is.data.frame(iris)) x <- 1', 'iris <- 5', 'print(x)'], console: '012 021 / 10', imprecise: { why: 'iris read before a cell binds it is the data set of R, so flowR does not fold the condition', console: '012 021 102', knit: '012 021 102' } },
+	{ name: 'w27-library-through-lapply', cells: ['options(warn = 2)', 'invisible(lapply("otel", library, character.only = TRUE))', 'l <- log(-1)'], console: '012 102 120 201 210', imprecise: { why: 'a package attached through lapply may export log, so flowR takes no call of log for the one of R', console: '012 021 102 120 201 210', knit: '012 021 102 120 201 210' } },
+	{ name: 'w28-rm-envir', cells: ['e <- new.env(); assign("x", 1, envir = e)', 'options(warn = 2)', 'rm(x, envir = e)'], console: '012 021 102' },
+	{ name: 'e03-globalenv-member-cond', cells: ['u <- runif(1, 5, 10)', '.GlobalEnv$u <- 1', 'if (u < 4) x <- 1', 'print(x)'], console: '0123 1203 1230 / 021 102', imprecise: { why: 'two cells bind u, so flowR does not fold the condition', console: '0123 0213 0231 1023 1203 1230', knit: '0123 0213 0231 1023 1203 1230' } },
+	{ name: 'e04-globalenv-member', cells: ['.GlobalEnv$u <- 1', 'print(u)', 'y <- 1'], console: '012 021 201' },
 ];
 
-const key = (orders: readonly (readonly number[])[]) => orders.map(o => o.join(',')).sort();
+const rmd = (cells: readonly string[]) => cells.map(c => {
+	const [head, ...code] = c.startsWith('#|') ? c.slice(2).split('\n') : ['', c];
+	return `\`\`\`{r${head}}\n${code.join('\n')}\n\`\`\`\n`;
+}).join('\ntext\n\n');
+const parse = (orders: string) => {
+	const [full = '', ends = ''] = orders.split('/').map(s => s.trim());
+	return { orders: full.split(' ').filter(o => o !== '').sort(), deadEnds: ends.split(' ').filter(o => o !== '').sort() };
+};
 /* the functions the notebooks call from packages, as the signature database of flowR knows them */
 const SigDb = fakeSigDb({
 	MASS:    [expFn('fractions')],
@@ -310,28 +131,16 @@ describe('Notebook cell orders of the audit notebooks against R', withTreeSitter
 	for(const c of AuditCases) {
 		describe(c.name, () => {
 			for(const [mode, runner] of Object.entries(Modes) as [keyof typeof Modes, CellRunner][]) {
-				const truth = c[mode];
-				const flowr = async(r: CellRunner = runner) => {
-					const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: Object.entries(c.files).map(([f, t]) => new FlowrInlineTextFile(f, t)), sigDb: SigDb });
-					const facts = await analyzeNotebook(analyzer, undefined, r);
-					const all = workingOrders(facts, true).toArray();
-					return { orders: all.filter(o => o.length === facts.length), deadEnds: all.filter(o => o.length < facts.length) };
-				};
-				test(`${mode}: no order or dead end that runs in R is missing`, async() => {
-					const { orders, deadEnds } = await flowr();
-					const runs = [...orders, ...deadEnds];
-					for(const o of truth.orders) {
-						assert.includeDeepMembers(key(orders), key([o]), `R runs ${o.join(',')}`);
-					}
-					for(const d of truth.deadEnds) {
-						assert.isTrue(runs.some(o => d.every((x, k) => o[k] === x)), `R runs ${d.join(',')} before it gets stuck`);
-					}
-				});
-				const expected = truth.imprecise ?? truth;
-				test(`${mode}: the orders and dead ends are ${truth.imprecise === undefined ? 'those of R' : `more than those of R, as ${truth.imprecise.why}`}`, async() => {
-					const { orders, deadEnds } = await flowr();
-					assert.deepStrictEqual(key(orders), key(expected.orders));
-					assert.deepStrictEqual(key(deadEnds), key(expected.deadEnds));
+				const truth = parse(c[mode] ?? c.console);
+				const pinned = c.imprecise?.[mode];
+				test(`${mode}: the orders and dead ends are ${pinned === undefined ? 'those of R' : `more than those of R, as ${c.imprecise?.why}`}`, async() => {
+					const files = [new FlowrInlineTextFile('nb.Rmd', rmd(c.cells)), ...Object.entries(c.files ?? {}).map(([f, t]) => new FlowrInlineTextFile(f, t))];
+					const facts = await analyzeNotebook(await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files, sigDb: SigDb }), undefined, runner);
+					const all = workingOrders(facts, true).toArray().map(o => o.join(''));
+					const [orders, deadEnds] = [all.filter(o => o.length === facts.length).sort(), all.filter(o => o.length < facts.length).sort()];
+					assert.includeMembers(orders, truth.orders, 'an order that runs in R is missing');
+					assert.isTrue(truth.deadEnds.every(d => all.some(o => o.startsWith(d))), 'a dead end that runs in R is missing');
+					assert.deepStrictEqual({ orders, deadEnds }, pinned === undefined ? truth : parse(pinned));
 				});
 			}
 		});

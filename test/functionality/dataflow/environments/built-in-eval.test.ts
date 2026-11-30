@@ -23,8 +23,7 @@ const FoldedBy: Record<BuiltInEvalName, readonly string[]> = {
 	/* `!` is the unary case the handler covers besides the binary operators */
 	[BuiltInEvalName.Logical]:    [...Object.keys(LogicalOps), '!'],
 	[BuiltInEvalName.StringFn]:   Object.keys(StringFns),
-	[BuiltInEvalName.Seq]:        [':'],
-	[BuiltInEvalName.SeqLen]:     ['seq_len'],
+	[BuiltInEvalName.Seq]:        [':', 'seq_len'],
 	[BuiltInEvalName.Vector]:     ['c'],
 	[BuiltInEvalName.Group]:      ['(', '{'],
 	[BuiltInEvalName.Get]:        Object.keys(GetFns),

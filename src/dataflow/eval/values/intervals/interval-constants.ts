@@ -1,5 +1,5 @@
 import type { RNumberValue } from '../../../../r-bridge/lang-4.x/convert-values';
-import { type Lift, type Value, type ValueInterval, type ValueNumber, isBottom, isTop, isValue } from '../r-value';
+import { type Lift, type ValueInterval, type ValueNumber, isBottom, isTop } from '../r-value';
 import { getScalarFromInteger, liftScalar } from '../scalar/scalar-constants';
 
 /**
@@ -29,17 +29,4 @@ function shiftNum(v: Lift<ValueNumber>): ValueNumber {
  */
 export function intervalFromValues(start: Lift<ValueNumber>, end = start, startInclusive = true, endInclusive = true): ValueInterval {
 	return { type: 'interval', start: shiftNum(start), end: shiftNum(end), startInclusive, endInclusive };
-}
-
-/** The real bounds of an interval value (counting it as closed), `undefined` for any other value and for an unknown, complex, or `NaN` bound. */
-export function intervalBounds(value: Value | undefined): readonly [number, number] | undefined {
-	if(value === undefined || !isValue(value) || value.type !== 'interval') {
-		return undefined;
-	}
-	const [start, end] = [value.start, value.end];
-	if(!isValue(start) || !isValue(end) || !isValue(start.value) || !isValue(end.value) || start.value.complexNumber || end.value.complexNumber) {
-		return undefined;
-	}
-	const [lo, hi] = [start.value.num, end.value.num];
-	return Number.isNaN(lo) || Number.isNaN(hi) ? undefined : [lo, hi];
 }

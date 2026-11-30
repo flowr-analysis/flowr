@@ -4,7 +4,7 @@ import { type BrandedIdentifier, Identifier } from '../../environments/identifie
 import { isRNumberValue, unliftRValue } from '../../../util/r-value';
 import type { BuiltInEvalHandlerArgs } from '../../environments/built-in';
 import { ValueLogicalFalse, ValueLogicalTrue } from '../values/logical/logical-constants';
-import { Top, type Value } from '../values/r-value';
+import { isValue, RValue, Top, type Value } from '../values/r-value';
 import { valueSetGuard } from '../values/general';
 import { Resolve } from '../../environments/resolve-helper';
 import { NodeValue } from './node-value';
@@ -13,7 +13,6 @@ import { RBinaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-o
 import { RExpressionList } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { RUnaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-unary-op';
 import { RNumber } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-number';
-import { intervalBounds } from '../values/intervals/interval-constants';
 import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { CodeBindings } from './code-bindings';
 
@@ -86,24 +85,19 @@ export function resolveAsComparison(args: BuiltInEvalHandlerArgs): Value {
 	return logicalValue(bin.op.apply(lhs, rhs));
 }
 
-/** the closed range of numbers an operand may hold, a number or a call of a random draw (see `resolveAsRandomDraw`), `undefined` for anything else */
+/** the closed range of numbers an operand may hold: a number, a call (a random draw, see `resolveAsRandomDraw`), or a name with its value in any order of the code (else the rounds of a loop may hold different values of it) */
 function rangeOf(node: RNodeWithParent, args: BuiltInEvalHandlerArgs): readonly [number, number] | undefined {
-	/* a name only where it has its value in any order of the code, else the rounds of a loop may hold different values of it */
 	if(!RFunctionCall.is(node) && !RNumber.is(node) && !(RSymbol.is(node) && args.idMap !== undefined && CodeBindings.inAnyOrder(node, args.idMap, args.ctx))) {
 		return undefined;
 	}
-	if(RNumber.is(node)) {
-		return node.content.complexNumber || Number.isNaN(node.content.num) ? undefined : [node.content.num, node.content.num];
-	}
 	/* resolving a node blocks it for the rest of the fold, which still has to resolve it as an operand */
 	const set = valueSetGuard(Resolve.toValue(node, { ...args, blocked: new Set(args.blocked) }));
-	return intervalBounds(set?.elements.length === 1 ? set.elements[0] : undefined);
+	const value = set?.elements.length === 1 && isValue(set.elements[0]) ? set.elements[0] : undefined;
+	const [lo, hi] = value?.type === 'interval' ? [value.start, value.end].map(RValue.numberOf) : [value, value].map(v => v && RValue.numberOf(v));
+	return lo === undefined || hi === undefined || Number.isNaN(lo) || Number.isNaN(hi) ? undefined : [lo, hi];
 }
 
-/**
- * A comparison of two ranges that holds for every pair of values in them, or for none, as `runif(1) > 2` holds for none.
- * The ranges count as closed, which may only leave a comparison undecided; one of two single numbers is left to the plain fold.
- */
+/** A comparison of two ranges that holds for every pair of values in them, or for none, as `runif(1) > 2` holds for none. The ranges count as closed, which may only leave a comparison undecided; one of two single numbers is left to the plain fold. */
 function compareRanges(op: typeof ComparisonOps[keyof typeof ComparisonOps], lhs: readonly [number, number] | undefined, rhs: readonly [number, number] | undefined): boolean | undefined {
 	if(lhs === undefined || rhs === undefined || (lhs[0] === lhs[1] && rhs[0] === rhs[1])) {
 		return undefined;

@@ -2,10 +2,8 @@
 export enum BuiltInEvalName {
 	/** `c(...)`, see {@link resolveAsVector} */
 	Vector = 'eval:vector',
-	/** the sequence operator `:`, see {@link resolveAsSeq} */
+	/** the sequence operator `:` and `seq_len`, see {@link resolveAsSeq} */
 	Seq = 'eval:seq',
-	/** `seq_len(n)`, see {@link resolveAsSeqLen} */
-	SeqLen = 'eval:seq-len',
 	/** a single random draw (`runif(1)`), folding to the interval of the values it can take, see {@link resolveAsRandomDraw} */
 	RandomDraw = 'eval:random-draw',
 	/** every numeric operator and function, from `+` to `sqrt`, see {@link resolveAsNumeric} */

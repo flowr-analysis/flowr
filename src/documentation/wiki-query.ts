@@ -1158,14 +1158,8 @@ A cell that surely warns (\`as.numeric("a")\`, \`log(-1)\`, \`rm(x)\` without \`
 With knitr, no chunk after one calling \`knitr::knit_exit()\` runs.
 What may not run, as code in a branch or in a loop that may run no round, is not needed for a cell to run, and a removal there (\`if (cond) rm(x)\`) removes nothing for sure; a branch no value can take (\`if (runif(1) > 2)\`) and a loop over no element (\`for (i in seq_len(0))\`) do not run at all, as far as the values are the same in every order of the cells (no cell binds \`runif\` or a name the condition reads twice).
 
-What runs the cells decides what each cell starts with, which \`runner\` sets:
-- \`knitr\` (the default for R Markdown, Quarto, and knitr Sweave) knits the document: each chunk starts with a new plot and in the directory of the document,
-  so \`abline(h = 1)\` in a chunk after \`plot(1:10)\` fails (unless \`opts_knit$set(global.device = TRUE)\`), and a \`setwd\` holds only for its own chunk.
-  RStudio runs the chunks of a notebook shown inline the same way.
-- \`session\` (the default for \`# %%\` scripts, R console transcripts, and Sweave) runs the cells one after another in one R session, as a console does:
-  the plot, the graphics device, and the working directory stay from one cell to the next, and knitr evaluates no chunk options.
-  Ask for it to check the cells of a document someone runs in a console.
-- \`jupyter\` runs the cells of a Jupyter notebook, each with a new plot.
+What runs the cells decides what each cell starts with, which \`runner\` sets: \`knitr\` (the default for R Markdown, Quarto, and knitr Sweave, as RStudio runs inline chunks) starts each chunk with a new plot and in the directory of the document, so \`abline(h = 1)\` in a chunk after \`plot(1:10)\` fails (unless \`opts_knit$set(global.device = TRUE)\`) and a \`setwd\` holds only for its own chunk;
+\`session\` (the default for \`# %%\` scripts, R console transcripts, and Sweave) runs the cells in one R session as a console does, keeping the plot, the graphics device, and the working directory, and evaluates no chunk options; \`jupyter\` starts each cell with a new plot.
 ${
 	await showQuery(shell, exampleCode, [{ type: 'cell-order', orders: 3, changed: [1] }])
 }

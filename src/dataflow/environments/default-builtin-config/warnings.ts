@@ -1,23 +1,6 @@
-/**
- * When a call of a function R ships surely signals a warning, by the values of its arguments. Each entry was checked
- * with R 4.6: a condition here only ever holds for values that warn, a value it does not hold for may warn or not.
- * Under `options(warn = 2)` R turns each of these warnings into an error.
- */
-export type WarnsWhen =
-	/** every call warns, as `warning("x")` does */
-	| { readonly always: true }
-	/** a call without any argument warns, as `max()` answers `-Inf` with a warning */
-	| { readonly noArguments: true }
-	/** a value of the formal (one element of it suffices) is a string R cannot read as a number, as in `as.numeric("a")` */
-	| { readonly formal: string, readonly notANumber: true }
-	/** a value of the formal is a string at all, as `mean("a")` answers `NA` with a warning */
-	| { readonly formal: string, readonly aString: true }
-	/** a finite number of the formal lies outside of the closed range `[from, to]`, as `sqrt(-1)` produces `NaN` with a warning */
-	| { readonly formal: string, readonly outside: readonly [from: number, to: number] }
-	/** a number of the formal is a whole number of at most `wholeAtMost`, where the function has a pole (`gamma(0)`, `factorial(-1)`) */
-	| { readonly formal: string, readonly wholeAtMost: number }
-	/** a name the call removes (`rm(x)`, `rm("x")`) is not bound where it runs, which only the code running before can tell (see `CertainWarnings.removals`) */
-	| { readonly removesUnbound: true };
+/** When a call of a function R ships surely signals a warning, by the values of its arguments: always (`warning("x")`), without any argument (`max()`), where a name it removes is not bound (`rm(x)`, which only the code running before can tell), or where a value of the formal (one element suffices) is a string R cannot read as a number (`as.numeric("a")`), a string at all (`mean("a")`), a finite number outside of the closed range `[from, to]` (`sqrt(-1)`), or a whole number of at most `wholeAtMost`, a pole (`gamma(0)`). Each entry was checked with R 4.6: a condition only ever holds for values that warn. Under `options(warn = 2)` R turns each of these warnings into an error. */
+export type WarnsWhen = { readonly always: true } | { readonly noArguments: true } | { readonly removesUnbound: true }
+	| { readonly formal: string } & ({ readonly notANumber: true } | { readonly aString: true } | { readonly outside: readonly [from: number, to: number] } | { readonly wholeAtMost: number });
 
 /** what R does not read as a number: everything but decimal and hexadecimal numbers, `Inf`, `Infinity`, `NaN`, and `NA` (which warns, but is left out to keep this list exact), around them only white space */
 const RNumberSyntax = /^\s*(?:[+-]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|0[xX](?:[0-9a-fA-F]+\.?[0-9a-fA-F]*|\.[0-9a-fA-F]+)(?:[pP][+-]?\d+)?|inf(?:inity)?|nan|na))?\s*$/i;
@@ -32,36 +15,24 @@ const Coerces: readonly WarnsWhen[] = [{ formal: 'x', notANumber: true }];
 /** beyond it, `as.integer` gives `NA` (a value between it and the largest integer truncates into the range) */
 const IntegerBound = 2147483648;
 
-/**
- * The functions of R that surely warn for some values of their arguments, by name. Functions not listed may warn as
- * well (any closure may call `warning`), they are just never sure to.
- */
+/** The functions of R that surely warn for some values of their arguments, by name. Functions not listed may warn as well (any closure may call `warning`), they are just never sure to. */
 export const RWarnings: Readonly<Record<string, readonly WarnsWhen[]>> = {
 	'warning':    [{ always: true }],
 	'as.numeric': Coerces,
 	'as.double':  Coerces,
-	/* `as.complex` is left out: it reads complex numbers (`"1+2i"`), which the syntax above does not cover */
-	/* `as.integer(3e9)`: NAs introduced by coercion to integer range */
+	/* `as.complex` is left out: it reads complex numbers (`"1+2i"`), which the syntax above does not cover */ /* `as.integer(3e9)`: NAs introduced by coercion to integer range */
 	'as.integer': [...Coerces, { formal: 'x', outside: [-IntegerBound, IntegerBound] }],
 	/* NaNs produced */
-	'log':        [{ formal: 'x', outside: [0, Infinity] }],
-	'log2':       [{ formal: 'x', outside: [0, Infinity] }],
-	'log10':      [{ formal: 'x', outside: [0, Infinity] }],
-	'log1p':      [{ formal: 'x', outside: [-1, Infinity] }],
-	'sqrt':       [{ formal: 'x', outside: [0, Infinity] }],
-	'asin':       [{ formal: 'x', outside: [-1, 1] }],
-	'acos':       [{ formal: 'x', outside: [-1, 1] }],
-	'acosh':      [{ formal: 'x', outside: [1, Infinity] }],
-	'atanh':      [{ formal: 'x', outside: [-1, 1] }],
-	'gamma':      [{ formal: 'x', wholeAtMost: 0 }],
-	'factorial':  [{ formal: 'x', wholeAtMost: -1 }],
+	...Object.fromEntries([['log', 0, Infinity], ['log2', 0, Infinity], ['log10', 0, Infinity], ['sqrt', 0, Infinity], ['log1p', -1, Infinity],
+		['asin', -1, 1], ['acos', -1, 1], ['atanh', -1, 1], ['acosh', 1, Infinity]].map(([f, from, to]) => [f, [{ formal: 'x', outside: [from, to] }]])),
+	'gamma':     [{ formal: 'x', wholeAtMost: 0 }],
+	'factorial': [{ formal: 'x', wholeAtMost: -1 }],
 	/* argument is not numeric or logical: returning NA */
-	'mean':       [{ formal: 'x', aString: true }],
+	'mean':      [{ formal: 'x', aString: true }],
 	/* no non-missing arguments to max; returning -Inf */
-	'max':        [{ noArguments: true }],
-	'min':        [{ noArguments: true }],
+	'max':       [{ noArguments: true }], 'min':       [{ noArguments: true }],
 	/* object 'x' not found */
-	'rm':         [{ removesUnbound: true }]
+	'rm':        [{ removesUnbound: true }]
 };
 
 /** Whether the scalar `value` of an argument makes `when` hold, `undefined` for a condition on no argument. */

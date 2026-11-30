@@ -10,6 +10,7 @@ import { RLogical } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-logical';
 import { RAccess } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RExpressionList } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
+import { RIfThenElse } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
 import { RForLoop } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
 import { RFunctionDefinition } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { EmptyArgument, RFunctionCall } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
@@ -19,17 +20,11 @@ import { RandomDraws } from './resolve-numbers';
 import { BaseDatasets, BaseValues, baseRExportOwner, isBaseRPackage } from '../../../util/r-base-packages';
 
 /**
- * What the code binds, read off its syntax as a whole: a notebook may run its cells in any order, so the value a name
- * has where it is read may come from any binding of it, not just from those before in the file.
+ * What the code binds, read off its syntax as a whole (a notebook runs its cells in any order): for each name the values
+ * of its bindings (`undefined` but for a plain assignment that runs once), the packages it attaches, and whether it binds
+ * names flowR cannot tell from its syntax (`load`, `eval(parse(...))`, `attach`, `assign` to a computed name, methods).
  */
-interface Bindings {
-	/** for each name the code binds, the value of each binding: the assigned expression for a plain assignment at the top level, `undefined` for any other binding */
-	readonly bound:    ReadonlyMap<string, readonly (RNodeWithParent | undefined)[]>
-	/** the packages the code attaches (or what it hands a call attaching packages, which may name none flowR knows) */
-	readonly packages: readonly string[]
-	/** the code binds names flowR cannot tell from its syntax (`load`, `eval(parse(...))`, `attach`, an `assign` to a computed name, methods it declares) */
-	readonly dynamic:  boolean
-}
+type Bindings = { readonly bound: ReadonlyMap<string, readonly (RNodeWithParent | undefined)[]>, readonly packages: readonly string[], readonly dynamic: boolean };
 
 /** the calls binding names their code does not show, by the processor of their built-in */
 const DynamicBinders: ReadonlySet<string> = new Set([BuiltInProcName.Attach, BuiltInProcName.Load, BuiltInProcName.Source, BuiltInProcName.Eval, BuiltInProcName.ListToEnv]);
@@ -37,8 +32,8 @@ const DynamicBinders: ReadonlySet<string> = new Set([BuiltInProcName.Attach, Bui
 const NamedBinders: ReadonlySet<string> = new Set(['assign', 'delayedAssign', 'makeActiveBinding']);
 /** the calls declaring methods a function may dispatch to, as `setMethod("mean", "character", ...)` does */
 const Dispatchers: ReadonlySet<string> = new Set(['setGeneric', 'setMethod', 'setGroupGeneric', 'setReplaceMethod', 'registerS3method', '.S3method']);
-const Assignments: ReadonlySet<string> = new Set(['<-', '=', '<<-', ':=']);
-const RightAssignments: ReadonlySet<string> = new Set(['->', '->>']);
+/** the assignment operators, whether they assign to the right */
+const Assignments: Readonly<Record<string, boolean>> = { '<-': false, '=': false, '<<-': false, ':=': false, '->': true, '->>': true };
 
 /** how a call of the function binds names: by attaching packages, by the name its first argument gives, or in a way flowR cannot tell from the code */
 function binderKind(name: string, ctx: ReadOnlyFlowrAnalyzerContext): 'library' | 'named' | 'dynamic' | undefined {
@@ -50,10 +45,10 @@ function binderKind(name: string, ctx: ReadOnlyFlowrAnalyzerContext): 'library' 
 /** the bindings per id map, along with its size, as the map grows when more code joins the analysis */
 const Cache = new WeakMap<AstIdMap, Bindings & { readonly size: number }>();
 
-/** a top-level expression runs once, as no loop, branch, or function encloses it */
-function atTopLevel(node: RNodeWithParent, idMap: AstIdMap): boolean {
-	for(let at = RNode.directParent(node, idMap); at !== undefined; at = RNode.directParent(at, idMap)) {
-		if(!RExpressionList.is(at) || at.grouping !== undefined) {
+/** whether the node runs exactly once whenever the code runs: only blocks enclose it, or the branch of `if (TRUE)` */
+function runsOnce(node: RNodeWithParent, idMap: AstIdMap): boolean {
+	for(let child = node, at = RNode.directParent(node, idMap); at !== undefined; child = at, at = RNode.directParent(at, idMap)) {
+		if(!RExpressionList.is(at) && !(RIfThenElse.is(at) && at.then === child && RLogical.is(at.condition) && at.condition.content)) {
 			return false;
 		}
 	}
@@ -76,29 +71,23 @@ function codeBindings(idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext): Bindi
 		return cached;
 	}
 	const bound = new Map<string, (RNodeWithParent | undefined)[]>();
-	const bind = (name: string | undefined, value?: RNodeWithParent) => {
-		if(name !== undefined) {
-			bound.set(name, [...bound.get(name) ?? [], value]);
-		}
-	};
+	const bind = (name: string | undefined, value?: RNodeWithParent) => name === undefined || bound.set(name, [...bound.get(name) ?? [], value]);
 	const packages: string[] = [];
 	let dynamic = false;
 	/* the map may hold a node under more than one id */
 	for(const node of new Set(idMap.values())) {
-		if(RBinaryOp.is(node) && (Assignments.has(node.operator) || RightAssignments.has(node.operator))) {
-			const [target, value] = Assignments.has(node.operator) ? [node.lhs, node.rhs] : [node.rhs, node.lhs];
+		if(RBinaryOp.is(node) && Object.hasOwn(Assignments, node.operator)) {
+			const [target, value] = Assignments[node.operator] ? [node.rhs, node.lhs] : [node.lhs, node.rhs];
 			const name = nameOf(target);
 			if(name !== undefined) {
-				bind(name, node.operator !== '<<-' && node.operator !== '->>' && atTopLevel(node, idMap) ? value : undefined);
+				bind(name, runsOnce(node, idMap) ? value : undefined);
 			} else {
 				/* a replacement changes its target, and an access may bind the member of an environment (`.GlobalEnv$x <- 1`) */
 				bind(nameOf(rootSymbol(target)));
 				bind(RAccess.is(target) ? nameOf(target.access[0] === EmptyArgument ? undefined : target.access[0]?.value) : undefined);
 			}
-		} else if(RFunctionDefinition.is(node)) {
-			node.parameters.forEach(p => bind(String(Identifier.getName(p.name.content))));
-		} else if(RForLoop.is(node)) {
-			bind(String(Identifier.getName(node.variable.content)));
+		} else if(RFunctionDefinition.is(node) || RForLoop.is(node)) {
+			(RForLoop.is(node) ? [node.variable] : node.parameters.map(p => p.name)).forEach(v => bind(nameOf(v)));
 		} else if(RFunctionCall.isNamed(node)) {
 			const called = String(Identifier.getName(node.functionName.content));
 			const kind = binderKind(called, ctx);
@@ -111,7 +100,9 @@ function codeBindings(idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext): Bindi
 			} else if(kind === 'named') {
 				const name = RString.is(args[0]?.value) ? args[0].value.content.str : undefined;
 				dynamic ||= name === undefined;
-				bind(name);
+				/* `assign("x", v)` with no environment named is `x <- v` */
+				const plain = called === 'assign' && args.length === 2 && args[1].name === undefined && runsOnce(node, idMap);
+				bind(name, plain ? args[1].value : undefined);
 			}
 			dynamic ||= kind === 'dynamic';
 		} else if(RSymbol.is(node) || RString.is(node)) {
@@ -127,45 +118,25 @@ function codeBindings(idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext): Bindi
 
 /** whether the node is a single random draw, which the value solver folds to the range of values it can take */
 const drawn = (node: RNodeWithParent) => RFunctionCall.isNamed(node) && Object.hasOwn(RandomDraws, Identifier.getName(node.functionName.content));
-
 /** what R provides under a name the code does not bind (`pi`, `iris`, `c`) */
 const providedByR = (name: BrandedIdentifier) => baseRExportOwner(name) !== undefined || BaseDatasets.has(name) || BaseValues.has(name);
-
 /** Whether a package the code attaches may provide the name: one flowR does not know, or one that exports it or a method of it. */
 function attachedMayProvide(name: string, { packages }: Bindings, ctx: ReadOnlyFlowrAnalyzerContext): boolean {
-	return packages.some(p => {
-		if(isBaseRPackage(p)) {
-			return false;
-		}
-		const pkg = ctx.deps.getDependency(p);
-		return pkg?.namespaceInfo === undefined || pkg.has(name) || pkg.s3For(name).length > 0;
-	});
+	return packages.filter(p => !isBaseRPackage(p)).map(p => ctx.deps.getDependency(p)).some(pkg => pkg?.namespaceInfo === undefined || pkg.has(name) || pkg.s3For(name).length > 0);
 }
 
 export const CodeBindings = {
-	/**
-	 * Whether a call of the function R ships under the name runs it in any order of the code: the code binds neither the
-	 * name nor a method of it (`mean.character`), declares no methods, binds nothing flowR cannot see, and attaches no
-	 * package that may provide it.
-	 */
+	/** Whether a call of the function R ships under the name runs it in any order of the code: the code binds neither the name nor a method of it (`mean.character`), declares no methods, binds nothing flowR cannot see, and attaches no package that may provide it. */
 	callsBuiltIn(this: void, name: string, idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext): boolean {
 		const code = codeBindings(idMap, ctx);
 		return !code.dynamic && !code.bound.has(name) && !code.bound.keys().some(b => b.startsWith(`${name}.`)) && !attachedMayProvide(name, code, ctx);
 	},
-	/**
-	 * Whether the value of the node is the same in any order the top-level expressions of the code may run in (as the
-	 * cells of a notebook do): it is a literal, an operator or call of a function R ships (see {@link CodeBindings.callsBuiltIn})
-	 * on such values (`runif(1) > 2`), or a name the code binds once, at the top level, to such a value, which R does not
-	 * provide otherwise. With `names` set to `draws`, a name counts only if it holds a single random draw (`u <- runif(1)`).
-	 * Value resolution may fold such a node while the analysis runs or for code running in another order.
-	 */
+	/** Whether the value of the node is the same in any order the top-level expressions of the code may run in (as the cells of a notebook do): it is a literal, an operator or call of a function R ships (see {@link CodeBindings.callsBuiltIn}) on such values (`runif(1) > 2`), or a name the code binds once, at the top level, to such a value, which R does not provide otherwise. With `names` set to `draws`, a name counts only if it holds a single random draw (`u <- runif(1)`). Value resolution may fold such a node while the analysis runs or for code running in another order. */
 	inAnyOrder(this: void, node: RNodeWithParent | undefined, idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext, names: 'any' | 'draws' = 'any', seen: ReadonlySet<string> = new Set()): boolean {
 		const inAnyOrder = (n: RNodeWithParent | undefined) => CodeBindings.inAnyOrder(n, idMap, ctx, names, seen);
 		const calls = (name: string) => CodeBindings.callsBuiltIn(name, idMap, ctx);
-		if(node === undefined) {
-			return false;
-		} else if(RNumber.is(node) || RString.is(node) || RLogical.is(node)) {
-			return true;
+		if(node === undefined || RNumber.is(node) || RString.is(node) || RLogical.is(node)) {
+			return node !== undefined;
 		} else if(RExpressionList.is(node)) {
 			return node.grouping !== undefined && node.children.length === 1 && inAnyOrder(node.children[0]);
 		} else if(RBinaryOp.is(node)) {

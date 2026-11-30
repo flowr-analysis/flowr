@@ -210,33 +210,18 @@ export function resolveAsElement(args: BuiltInEvalHandlerArgs): Value {
 
 /** Resolves the sequence operator `:` to a {@link ValueVector} of {@link ValueNumber}s; helper of {@link resolveNode}. */
 export function resolveAsSeq(args: BuiltInEvalHandlerArgs): ValueVector<Lift<ValueNumber[]>> | typeof Top {
-	const operator = args.node;
-	if(!RBinaryOp.is(operator)) {
-		return Top;
-	}
-	const leftValue = unliftRValue(Resolve.toValue(operator.lhs, args));
-	const rightValue = unliftRValue(Resolve.toValue(operator.rhs, args));
-	const sequence = isRNumberValue(leftValue) && isRNumberValue(rightValue) ? createNumberSequence(leftValue, rightValue) : undefined;
+	const node = args.node;
+	/* `seq_len(n)` is `1:n`, but no number at all for `n = 0` */
+	const [lhs, rhs] = RBinaryOp.is(node) ? [node.lhs, node.rhs] : RFunctionCall.is(node) && node.arguments.length === 1 && node.arguments[0] !== EmptyArgument ? [undefined, node.arguments[0].value] : [];
+	const right = rhs === undefined ? undefined : unliftRValue(Resolve.toValue(rhs, args));
+	const left = lhs === undefined ? isRNumberValue(right) && Number.isInteger(right.num) && right.num >= 0 ? { ...right, num: 1 } : undefined : unliftRValue(Resolve.toValue(lhs, args));
+	const sequence = isRNumberValue(left) && isRNumberValue(right) && !right.complexNumber ? lhs === undefined && right.num === 0 ? [] : createNumberSequence(left, right) : undefined;
 	return sequence === undefined ? Top : vectorFrom(sequence.map(liftScalar));
 }
 
 /** How many elements of a sequence are worth naming one by one. */
 const MaxSequenceLength = 4096;
 
-/** Resolves `seq_len(n)` to the numbers from 1 to `n`, an empty vector for `n = 0`. */
-export function resolveAsSeqLen(args: BuiltInEvalHandlerArgs): ValueVector<Lift<ValueNumber[]>> | typeof Top {
-	const call = args.node;
-	const [arg, ...rest] = RFunctionCall.is(call) ? call.arguments : [];
-	if(arg === undefined || arg === EmptyArgument || arg.value === undefined || rest.length > 0) {
-		return Top;
-	}
-	const n = unliftRValue(Resolve.toValue(arg.value, args));
-	if(!isRNumberValue(n) || n.complexNumber || !Number.isInteger(n.num) || n.num < 0) {
-		return Top;
-	}
-	const sequence = n.num === 0 ? [] : createNumberSequence({ ...n, num: 1 }, n);
-	return sequence === undefined ? Top : vectorFrom(sequence.map(liftScalar));
-}
 
 /** The elements `from:to` runs over, counting down whenever `to` is the smaller one, and stopping before it would pass `to` (`1:3.5` ends at `3`). */
 function createNumberSequence(start: RNumberValue, end: RNumberValue): RNumberValue[] | undefined {

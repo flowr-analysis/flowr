@@ -173,17 +173,17 @@ export type CellEffect = EffectPlace & { readonly of?: NodeId } & (
 	| { readonly bindsAny: CellResource.Variable | CellResource.Attached });
 
 export interface CellFacts {
-	readonly cell:     NotebookCell
-	readonly needs:    readonly CellNeed[]
+	readonly cell:    NotebookCell
+	readonly needs:   readonly CellNeed[]
 	/** what the cell reads and no other cell binds, before it binds it itself (`print(d); d <- 1`) or not at all: no order of the cells helps, but a run of the cell without it fails */
-	readonly lacks:    readonly CellNeed[]
+	readonly lacks:   readonly CellNeed[]
 	/** what the cell fails with if the session holds it (see {@link CellNeed.absent}), as a warning once a cell before set `options(warn = 2)` */
-	readonly forbids?: readonly CellNeed[]
-	readonly effects:  readonly CellEffect[]
+	readonly bans?:   readonly CellNeed[]
+	readonly effects: readonly CellEffect[]
 }
 
 /** A read of a cell before the reads are resolved to the cells that provide them. */
-interface CellRead extends CellSymbol {
+interface CellRead extends CellSymbol, Pick<CellNeed, 'absent' | 'unless'> {
 	readonly id:        NodeId
 	readonly call:      boolean
 	readonly soft?:     true
@@ -201,10 +201,6 @@ interface CellRead extends CellSymbol {
 	readonly range?:    SourceRange
 	/** where in the body of a function the call `id` runs the read is */
 	readonly inner?:    NodeId
-	/** the cell needs the symbol not to be there, see {@link CellNeed.absent} */
-	readonly absent?:   true
-	/** see {@link CellNeed.unless} */
-	readonly unless?:   readonly CellSymbol[]
 }
 
 /** The session between cells: what is bound, by {@link sessionKey}, and to what kind of value, with the function definitions it holds. */
@@ -241,7 +237,6 @@ const opColumns = (o: ColumnOp): readonly string[] => 'add' in o ? [o.add] : 'dr
 const PlotState = resource(CellResource.State, 'plot');
 /** the state of warnings being errors, which `options(warn = 2)` surely puts the session in */
 const WarnsAsErrorsState = resource(CellResource.State, AmbientStateName.warnsAsErrorsSurely.slice(1));
-/** whether the effect sets the option `warn` */
 const setsWarnLevel = (e: CellEffect) => 'binds' in e && e.binds.resource === CellResource.State && e.binds.name === 'option:warn';
 const DeviceState = resource(CellResource.State, AmbientStateName.deviceOpener.slice(1));
 /** what `opts_chunk$set` of a knitted cell sets for the cells after it: to run no chunk, or to keep knitting after an error */
@@ -272,20 +267,13 @@ function trackedState(name: string): string | undefined {
 	return /^(rng|wd)$/.test(bare) || (/^[\w-]+:./.test(bare) && !bare.endsWith(':*') && !bare.startsWith('sink:')) ? bare : undefined;
 }
 
-/** whether `ls()` lists every name of the global environment, those starting with a dot only with `all.names = TRUE`; `undefined` for any other call listing only some (`ls(pattern = "^a")`) */
+/** whether `ls()` lists every name of the global environment, those starting with a dot only with `all.names = TRUE`; `undefined` for a call listing only some (`ls(pattern = "^a")`) */
 function listsAll(node: RNode<ParentInformation> | undefined): { readonly hidden: boolean } | undefined {
-	if(!RFunctionCall.isNamed(node, Identifier.make('ls'))) {
-		return undefined;
-	}
-	const args = node.arguments.map(a => a === EmptyArgument ? undefined : { name: a.name === undefined ? undefined : String(Identifier.getName(a.name.content)), value: valueOf(a) });
-	if(!args.every(a => a !== undefined && (a.name === 'sorted' || a.name === 'all.names'))) {
-		return undefined;
-	}
-	const all = args.find(a => a?.name === 'all.names')?.value;
-	return { hidden: RLogical.is(all) && all.content || RSymbol.is(all) && all.lexeme === 'T' };
+	const args = RFunctionCall.isNamed(node, Identifier.make('ls')) ? node.arguments.map(a => a === EmptyArgument ? undefined : a) : [undefined];
+	const all = valueOf(args.find(a => a?.name?.content === 'all.names'));
+	return args.every(a => a?.name !== undefined && ['sorted', 'all.names'].includes(a.name.content)) ? { hidden: RLogical.is(all) ? all.content : all?.lexeme === 'T' } : undefined;
 }
 
-/** whether `rm(list = ls())` removes the name */
 const clearsName = (e: { readonly except?: readonly BrandedIdentifier[], readonly hidden?: true }, name: string) => !e.except?.includes(name) && (e.hidden === true || !name.startsWith('.'));
 
 const lineCount = (code: string) => code.replace(/\n$/, '').split('\n').length;
@@ -356,11 +344,7 @@ export function analyzeNotebook(analyzer: ReadonlyFlowrAnalysisProvider, cells?:
 /** a key for each runner to keep the facts of a notebook run by a runner other than its own apart, see {@link analyzeNotebook} */
 const RunnerKeys: Readonly<Record<CellRunner, object>> = { [CellRunner.Session]: {}, [CellRunner.Knitr]: {}, [CellRunner.Jupyter]: {} };
 
-/**
- * The cell as `runner` runs it, whatever runs it by its format: a session or Jupyter does not evaluate the chunk options of
- * knitr (`eval = cran`) and runs each cell one asks it to. A cell that goes on after an error (`error = TRUE`) still does, as
- * flowR reads its code as wrapped in `tryCatch`, which only promises more orders.
- */
+/** The cell as `runner` runs it, whatever runs it by its format: a session or Jupyter does not evaluate the chunk options of knitr (`eval = cran`) and runs each cell one asks it to. A cell that goes on after an error (`error = TRUE`) still does, as flowR reads its code as wrapped in `tryCatch`, which only promises more orders. */
 export function runAs(cell: NotebookCell, runner: CellRunner): NotebookCell {
 	if(runner === CellRunner.Knitr) {
 		return { ...cell, runner };
@@ -1154,8 +1138,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			}
 		}
 	}
-	/* a file read is a hard need where the project does not have the file, so only the cell writing it can make it; a relative path is
-	 * where the notebook is, as knitr, RStudio, and a session started there read it (not where flowR runs) */
+	/* a file read is a hard need where the project does not have the file, so only the cell writing it can make it; a relative path is where the notebook is, as knitr, RStudio, and a session started there read it (not where flowR runs) */
 	const present = (read: string, at: NodeId) => {
 		const file = ast.idMap.get(at)?.info.file;
 		return ctx.files.hasFile(read) || file !== undefined && ctx.files.hasFile(RPath.join(RPath.dirname(file), read));
@@ -1166,7 +1149,6 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	const detached = new Map<NodeId, string>();
 	/* what each cell does to the global state, through the functions it calls as well, where flowR knows it: a body does it where a call runs the function, as it is bound then */
 	let functions: ReadonlyMap<NodeId, AmbientAccess> | undefined;
-	/* the removals of the plot by closing the active device, by cell */
 	const activeCloses: [number, (typeof raw)[number]['effects'][number]][] = [];
 	for(const [c, scope] of scopes.entries()) {
 		const into = (e: CellEffect, at: NodeId, inner?: NodeId) => raw[c].effects.push({ inner, ...placed(at, e) });
@@ -1249,57 +1231,38 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		}
 	}
 
-	/* a removal that may not happen (`if (cond) rm(x)`, in a loop or a branch) may leave what it removes, so it removes nothing for sure */
+	/* a removal that may not happen (`if (cond) rm(x)`, in a loop or a branch) may leave what it removes, so it removes nothing for sure; `options(warn = 2)` turns warnings into errors, any other setting of `warn` (or a restore, `options(op)`) may undo that */
 	const conditional = (id: NodeId | undefined) => id !== undefined && (graph.getVertex(id)?.cds?.length ?? 0) > 0;
 	for(const r of raw) {
 		r.effects = r.effects.filter(({ at, inner, effect: e }) => !('removes' in e || 'clears' in e || 'binds' in e && binds(e.binds, WarnsAsErrorsState)) || !conditional(at) && !conditional(inner));
-	}
-	/* `options(warn = 2)` turns warnings into errors, any other setting of `warn` (or a restore, `options(op)`) may undo that */
-	for(const r of raw) {
 		const sure = new Set(r.effects.filter(({ effect: e }) => 'binds' in e && binds(e.binds, WarnsAsErrorsState)).map(e => e.at));
 		r.effects = r.effects.flatMap(e => setsWarnLevel(e.effect) && !sure.has(e.at)
 			? [e, { ...e, effect: { removes: WarnsAsErrorsState, ...e.effect.of === undefined ? {} : { of: e.effect.of }, range: e.effect.range, unit: e.effect.unit } }] : [e]);
 	}
-	/* a cell that surely warns fails once warnings are errors, unless it sets `warn` itself before */
-	const warnInfo = { graph, idMap: ast.idMap, ctx, resolve: resolveInfo };
-	for(const top of unitOf.keys()) {
-		const c = cellOf(top);
-		if(c < 0) {
-			continue;
-		}
-		/* a function the call runs may set `warn` before it warns */
-		const setsWarn = (site: NodeId) => raw[c].effects.some(({ at, effect }) => setsWarnLevel(effect) && before(at, site) <= 0);
-		for(const site of CertainWarnings.sites(top, warnInfo).filter(s => !setsWarn(s))) {
-			raw[c].reads.push({ ...WarnsAsErrorsState, id: site, call: false, absent: true });
-		}
-		/* `rm(x)` warns unless the session or the cell before binds `x` */
-		for(const { id, names } of CertainWarnings.removals(top, warnInfo).filter(r => !setsWarn(r.id))) {
-			for(const name of names.filter(n => !raw[c].effects.some(({ at, effect: e }) => 'binds' in e && binds(e.binds, variable(n, SymbolKind.Any)) && before(at, id) < 0))) {
-				raw[c].reads.push({ ...WarnsAsErrorsState, id, call: false, absent: true, unless: [variable(name, SymbolKind.Any)] });
+	/* a cell that surely warns (or removes a name it lacks, `rm(x)`) fails once warnings are errors, unless it (or a function it calls) sets `warn` itself before */
+	for(const top of unitOf.keys().filter(t => cellOf(t) >= 0)) {
+		const { effects, reads } = raw[cellOf(top)];
+		const forbid = (id: NodeId, unless?: string) => {
+			if(!effects.some(({ at, effect }) => setsWarnLevel(effect) && before(at, id) <= 0)) {
+				reads.push({ ...WarnsAsErrorsState, id, call: false, absent: true, ...unless === undefined ? {} : { unless: [variable(unless, SymbolKind.Any)] } });
 			}
-		}
+		};
+		CertainWarnings.sites(top, resolveInfo).forEach(site => forbid(site));
+		CertainWarnings.removals(top, resolveInfo).forEach(({ id, names }) => names
+			.filter(n => !effects.some(({ at, effect: e }) => 'binds' in e && binds(e.binds, variable(n, SymbolKind.Any)) && before(at, id) < 0)).forEach(n => forbid(id, n)));
 	}
 	/* whether R may skip the node: it is in a branch, the body of a loop that may not run once, or the right side of `&&` or `||` (a promise or a default aside, which the call decides) */
 	const mayBeSkipped = (id: NodeId | undefined) => id !== undefined && (graph.getVertex(id)?.cds ?? []).some(cd => {
-		if(cd.byPromise) {
-			return false;
-		}
 		const node = ast.idMap.get(cd.id);
 		const around = [node, node === undefined ? undefined : RNode.directParent(node, ast.idMap)];
-		if(around.some(n => RRepeatLoop.is(n))) {
-			return false;
-		}
 		const loop = around.find(RForLoop.is);
-		return loop === undefined || !runsOnce(loop.info.id);
+		return !cd.byPromise && !around.some(n => RRepeatLoop.is(n)) && (loop === undefined || !runsOnce(loop.info.id));
 	});
+
 	/* closing the active device (`dev.off()`) makes the device opened before it active again, with its plot, so where another cell opens a device (`pdf(NULL)`) the plot may stay */
-	for(const [c, effect] of activeCloses) {
-		if(raw.some((r, j) => j !== c && r.effects.some(e => 'binds' in e.effect && e.effect.binds.resource === CellResource.State && e.effect.binds.name === DeviceState.name))) {
-			const at = raw[c].effects.indexOf(effect);
-			if(at >= 0) {
-				raw[c].effects.splice(at, 1);
-			}
-		}
+	const opensDevice = (j: number) => raw[j].effects.some(e => 'binds' in e.effect && e.effect.binds.resource === CellResource.State && e.effect.binds.name === DeviceState.name);
+	for(const [c, effect] of activeCloses.filter(([c]) => raw.some((_, j) => j !== c && opensDevice(j)))) {
+		raw[c].effects = raw[c].effects.filter(e => e !== effect);
 	}
 	/* `detach` takes away what the attach of the entry it names brought in (`detach()` what the last attach before it did), and fails without the entry */
 	const attaches = graph.verticesOfType(VertexType.FunctionCall).filter(([id, v]) => DfgVertex.hasOrigin(v, BuiltInProcName.Attach) && !bodies.has(id)).map(([id]) => id).toArray().sort(before);
@@ -1347,8 +1310,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		const lacks = f.lacks as CellNeed[];
 		/* the first read of a name stands for all later ones of the cell, a read that needs a function or a value for those that take either */
 		const same = (a: CellRead, b: CellRead) => a.resource === b.resource && a.name === b.name && a.soft === b.soft && a.of === b.of && a.column === b.column && a.data === b.data;
-		/* a column the data mask of a package's function reads (`filter(mtcars, mpg > 20)` of dplyr) needs that package where R has a function of that name too (`stats::filter`), which evaluates it as is */
-		/* a read that may not run (`if (cond) print(x)`, in a loop) need not be satisfied for the cell to run: R may skip it */
+		/* a column the data mask of a package's function reads (`filter(mtcars, mpg > 20)` of dplyr) needs that package where R has a function of that name too (`stats::filter`), which evaluates it as is */ /* a read that may not run (`if (cond) print(x)`, in a loop) need not be satisfied for the cell to run: R may skip it */
 		const reads = raw[i].reads.map(u => u.soft !== true && (mayBeSkipped(u.id) || mayBeSkipped(u.inner)) ? { ...u, soft: true } as const : u).flatMap(u => {
 			if(u.resource !== CellResource.Variable || u.call || !inData(u.id, u.name)) {
 				return [u];
@@ -1474,8 +1436,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		if(f.cell.maybe) {
 			needs.forEach((n, k) => needs[k] = optionReads.has(n.id) ? n : { ...n, soft: true });
 		}
-		/* what the cell fails with is no need of what other cells provide */
-		(f as { forbids?: readonly CellNeed[] }).forbids = needs.filter(n => n.absent);
+		(f as { bans?: readonly CellNeed[] }).bans = needs.filter(n => n.absent);
 		(f as { needs: readonly CellNeed[] }).needs = needs.filter(n => !n.absent);
 	}
 	/* a column counts as added only if the data had none of that name before, and an object state as needed only if no other call put the object in it, which the order of the notebook shows: there, it is there whenever read */
@@ -1877,7 +1838,7 @@ const chunkOption = (session: Session, cell: NotebookCell, option: ChunkOption) 
 const continues = (session: Session, cell: NotebookCell) => cell.tolerant === true || chunkOption(session, cell, 'error');
 /** what the cell misses when it runs in the session: nothing if knitr does not run it, and only softly if knitting goes on after it fails */
 function missingIn(session: Session, facts: CellFacts, withLacks = false): CellNeed[] {
-	const missing = chunkOption(session, facts.cell, 'eval') ? [] : liveNeeds(session, [...facts.needs, ...facts.forbids ?? [], ...withLacks ? facts.lacks : []]).filter(n => !satisfied(session, n));
+	const missing = chunkOption(session, facts.cell, 'eval') ? [] : liveNeeds(session, [...facts.needs, ...facts.bans ?? [], ...withLacks ? facts.lacks : []]).filter(n => !satisfied(session, n));
 	return continues(session, facts.cell) ? missing.map(n => ({ ...n, soft: true })) : missing;
 }
 
@@ -1893,7 +1854,7 @@ function run(session: Session, facts: CellFacts, at = -1, by = new Map<string, n
 		return;
 	}
 	const started: Session = new Map(Object.values(KnitOptions).map(([option]) => sessionKey(option)).filter(k => session.has(k)).map(k => [k, AnyValue]));
-	const needs = [...facts.needs, ...facts.lacks, ...facts.forbids ?? []];
+	const needs = [...facts.needs, ...facts.lacks, ...facts.bans ?? []];
 	const live = counts(liveDefinitions(session, needs));
 	const failing = needs.filter(live).filter(n => !n.soft && n.range !== undefined && !satisfied(session, n));
 	const tolerant = continues(session, facts.cell);
@@ -1946,12 +1907,7 @@ export function checkOrder(facts: readonly CellFacts[], order: readonly CellInde
 	});
 }
 
-/**
- * Every order in which the cells run without missing anything, each running as many cells as it can, cells earlier in the
- * notebook first. An order that ends before all cells ran left the others unable to run (e.g., after an `rm`).
- * With `withLacks`, a cell that lacks what no order provides (see {@link CellFacts#lacks}) does not run either, so that every order
- * listed runs without an error; without, the orders are those that run as far as the order of the cells is concerned, as a reordering asks.
- */
+/** Every order in which the cells run without missing anything, each running as many cells as it can, cells earlier in the notebook first. An order that ends before all cells ran left the others unable to run (e.g., after an `rm`). With `withLacks`, a cell that lacks what no order provides (see {@link CellFacts#lacks}) does not run either, so that every order listed runs without an error; without, the orders are those that run as far as the order of the cells is concerned, as a reordering asks. */
 export function* workingOrders(facts: readonly CellFacts[], withLacks = false): Generator<CellIndex[]> {
 	const order: CellIndex[] = [];
 	function* extend(session: Session): Generator<CellIndex[]> {
@@ -2135,7 +2091,7 @@ export function runStates(facts: readonly CellFacts[], runs: readonly CellIndex[
 	const by = new Map<string, number>();
 	const replayed = runs.map((c, at) => {
 		/* the session also lacks what only the cell itself binds, after it reads it */
-		const needs = [...facts[c].needs, ...facts[c].lacks, ...facts[c].forbids ?? []];
+		const needs = [...facts[c].needs, ...facts[c].lacks, ...facts[c].bans ?? []];
 		const missing = liveNeeds(session, needs).filter(n => !n.soft && !satisfied(session, n));
 		const used = new Map(facts[c].needs.map(n => [n, by.get(bindingOf(session, n) ?? '') ?? -1]));
 		run(session, facts[c], at, by);
@@ -2218,7 +2174,6 @@ export function describeRunStates(facts: readonly CellFacts[], states: readonly 
 
 /** What a cell failing in an order lacks and which cells provide it, `undefined` if it only reads global state another cell sets. */
 export function describeFailure(failure: OrderFailure, name: CellNamer = byNumber): string | undefined {
-	/* a warning that a cell before turned into an error */
 	const errs = uniqueArray(failure.missing.filter(m => !m.soft && m.absent).flatMap(m => m.providers));
 	if(errs.length > 0) {
 		return `${name(failure.cell)} warns, which ${listed(errs, name)} turned into an error with options(warn = 2)`;

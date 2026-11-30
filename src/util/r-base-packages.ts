@@ -79,10 +79,7 @@ export function attachedBasePackages(rVersion?: string): readonly BrandedNamespa
 /** the base export to owning-package map, materialised once from the grouped store (never per lookup) */
 let exportOwners: Map<BrandedIdentifier, BrandedNamespace> | undefined;
 
-/**
- * Syntax of R that flowR reads as a call of its own name although R exports no function of that name: the native pipe
- * `x |> f()`, which the R parser turns into `f(x)`. R itself provides it, whatever is attached.
- */
+/** Syntax of R that flowR reads as a call of its own name although R exports no function of that name: the native pipe `x |> f()`, which the R parser turns into `f(x)`. R itself provides it, whatever is attached. */
 const RSyntaxCalls: ReadonlySet<BrandedIdentifier> = new Set(['|>'] as BrandedIdentifier[]);
 
 /** whether `name` is a base primitive or internal that the sigdb export lists do not carry, or syntax R reads as a call (`|>`) */

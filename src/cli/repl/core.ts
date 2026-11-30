@@ -229,7 +229,13 @@ export function extractWatchPath(statement: string): string | undefined {
 	return /watch:\/\/(\S+)/.exec(statement)?.[1];
 }
 
-let activeWatcher: fs.FSWatcher | undefined;
+/** What the REPL needs of a watcher, met by `fs.watch` and by the polling fallback alike. */
+export interface ReplWatcher {
+	close(): void
+	unref(): void
+	on(event: 'error', listener: (err: Error) => void): unknown
+}
+let activeWatcher: ReplWatcher | undefined;
 
 /** Stop the active watcher. Pass `notify = false` when silently switching to a new watch target. */
 export function stopWatching(output: ReplOutput, notify = true): void {
@@ -244,23 +250,65 @@ export function stopWatching(output: ReplOutput, notify = true): void {
 	}
 }
 
-/** `watchImpl` is injectable so tests can pass a fake `fs.watch`. */
+/** Newest modification time and entry count below `watchPath`, changing whenever a file in it is written, added, or removed. */
+function watchSignature(watchPath: string): string {
+	try {
+		const stat = fs.statSync(watchPath);
+		if(!stat.isDirectory()) {
+			return `${stat.mtimeMs}`;
+		}
+		const entries = fs.readdirSync(watchPath, { recursive: true, withFileTypes: true });
+		let newest = stat.mtimeMs;
+		for(const entry of entries) {
+			newest = Math.max(newest, fs.statSync(path.join(entry.parentPath, entry.name)).mtimeMs);
+		}
+		return `${newest}/${entries.length}`;
+	} catch{
+		return 'missing';
+	}
+}
+
+/** Polls `watchPath`, used when the system has no file watchers to spare (e.g., the inotify limit is reached). */
+function pollWatch(watchPath: string, onChange: () => void, intervalMs = 250): ReplWatcher {
+	let last = watchSignature(watchPath);
+	const timer = setInterval(() => {
+		const now = watchSignature(watchPath);
+		if(now !== last) {
+			last = now;
+			onChange();
+		}
+	}, intervalMs);
+	const watcher: ReplWatcher = {
+		close: () => clearInterval(timer),
+		unref: () => timer.unref(),
+		on:    () => watcher
+	};
+	return watcher;
+}
+
+/** `watchImpl` is injectable so tests can pass a fake `fs.watch`, failing over to polling if it cannot watch. */
 export function startWatching(
 	watchPath: string,
 	output: ReplOutput,
 	onFire: () => void,
 	watchImpl: typeof fs.watch = fs.watch
-): fs.FSWatcher {
+): ReplWatcher {
 	const faint = (s: string) => output.formatter.format(s, { style: FontStyles.Faint });
 	const isDir = fs.existsSync(watchPath) && fs.statSync(watchPath).isDirectory();
 	let debounce: ReturnType<typeof setTimeout> | undefined;
-	const watcher = watchImpl(watchPath, { recursive: isDir }, () => {
+	const onChange = () => {
 		clearTimeout(debounce);
 		debounce = setTimeout(() => {
 			output.stdout(faint(`\nChange detected in '${watchPath}', re-running...`));
 			onFire();
 		}, 50);
-	});
+	};
+	let watcher: ReplWatcher;
+	try {
+		watcher = watchImpl(watchPath, { recursive: isDir }, onChange);
+	} catch{
+		watcher = pollWatch(watchPath, onChange);
+	}
 	output.stdout(faint(`Watching ${isDir ? 'folder' : 'file'} '${watchPath}'. Press Ctrl+C or enter another command to stop.`));
 	return watcher;
 }

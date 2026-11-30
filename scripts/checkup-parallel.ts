@@ -1,7 +1,7 @@
 // Runs checkup jobs (lint, tests, wiki, docker) concurrently to log files; exits non-zero if any fails.
 //   npm run checkup [-- --no-docker | lint tests system mutations wiki labels pages docker]
 
-import { spawn } from 'child_process';
+import { execSync, spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -15,6 +15,8 @@ interface Job {
 	needs?:   string[]
 	/** the share of the vitest workers a vitest job gets, by how much work it has */
 	weight?:  number
+	/** environment variables the job runs with on top of the inherited ones */
+	env?:     Record<string, string>
 }
 interface JobResult {
 	job:      Job
@@ -33,13 +35,31 @@ interface JobState {
 
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
+/** the commit checked out, so each commit checks another sample of the mutants, and a rerun the same one */
+function headCommit(): string {
+	try {
+		return execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim();
+	} catch{
+		return '';
+	}
+}
+
+/*
+ * Checking every mutant takes long (main does so in CI), a checkup checks a sample of them like the CI on a pull request.
+ * `FLOWR_MUTATION_SAMPLE=1` checks all of them.
+ */
+const mutationEnv = {
+	FLOWR_MUTATION_SAMPLE: process.env.FLOWR_MUTATION_SAMPLE ?? '0.1',
+	FLOWR_MUTATION_SEED:   process.env.FLOWR_MUTATION_SEED ?? headCommit()
+};
+
 /** every job: a stable id, a label, and the argv to run (all forced into no-watch / one-shot mode) */
 const allJobs: Job[] = [
 	{ id: 'lint',      label: 'lint',                 argv: [npm, 'run', 'lint'] },
-	{ id: 'tests',     label: 'functionality tests',  argv: [npm, 'run', 'test:all', '--', '--run', '--allowOnly=false'], summary: true, weight: 2 },
+	{ id: 'tests',     label: 'functionality tests',  argv: [npm, 'run', 'test:all', '--', '--run', '--allowOnly=false'], summary: true, weight: 3 },
 	{ id: 'system',    label: 'system tests',         argv: [npm, 'run', 'test:system', '--', '--run'], weight: 1 },
 	{ id: 'yields',    label: 'yield snippets',       argv: [npm, 'run', 'test:yields', '--', '--run'] },
-	{ id: 'mutations', label: 'mutation tests',       argv: [npm, 'run', 'test:mutations', '--', '--run'], summary: true, weight: 4 },
+	{ id: 'mutations', label: 'mutation tests',       argv: [npm, 'run', 'test:mutations', '--', '--run'], summary: true, weight: 2, env: mutationEnv },
 	{ id: 'wiki',      label: 'wiki generation',      argv: [npm, 'run', 'wiki'] },
 	{ id: 'labels',    label: 'generic labels',       argv: [npm, 'run', 'check:generic-labels'] },
 	/* the check loads the compiled modules, so it builds them first rather than trusting whatever dist holds */
@@ -250,7 +270,7 @@ function run(job: Job): Promise<JobResult> {
 		}
 	}
 	return new Promise<JobResult>(resolve => {
-		const child = spawn(job.argv[0], job.argv.slice(1), { shell: false });
+		const child = spawn(job.argv[0], job.argv.slice(1), { shell: false, env: { ...process.env, ...job.env } });
 		lowerPriority(child.pid);
 		child.stdout.on('data', note);
 		child.stderr.on('data', note);

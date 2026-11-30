@@ -12,6 +12,10 @@ export type TailTypesOrUndefined<T extends AnyArray, U = undefined> = T extends 
 export type Tail2TypesOrUndefined<T extends AnyArray, U = undefined> = T extends [] ?
 	U : T extends [unknown] ? U : T extends [unknown, unknown] ? U : Tail<Tail<T>>[number];
 
+export type Tail3TypesOrUndefined<T extends AnyArray, U = undefined> = T extends [] ?
+	U : T extends [unknown] ? U : T extends [unknown, unknown] ? U : T extends [unknown, unknown, unknown] ? U : Tail<Tail<Tail<T>>>[number];
+
+
 /** Returns the last element of an array */
 export type LastOfArray<T extends AnyArray> = T extends [...infer _, infer L] ? L : never;
 

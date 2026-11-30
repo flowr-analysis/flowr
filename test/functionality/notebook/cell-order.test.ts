@@ -275,6 +275,10 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			const facts = await factsOf(parser, ['library(dplyr)', 'head(starwars)', 'starwars$s <- 1', 'head(starwars)'], fakeSigDb({ dplyr: [expFn('filter')] }));
 			assert.isEmpty(hard(facts, [0, 3, 2, 1]));
 		});
+		test('knitr options a function sets keep knitting as well', async() => {
+			const facts = await factsOf(parser, ['(function() knitr::opts_chunk$set(error = TRUE))()', 'print(y)', 'y <- 1']);
+			assert.isEmpty(hard(facts, [0, 1, 2]));
+		});
 		test('an error option knitr evaluates may keep knitting', async() => {
 			for(const set of ['knitr::opts_chunk$set(error = !identical(Sys.getenv("IN_PKGDOWN"), "true"))\n```\n\n```{r}', '1\n```\n\n```{r error = !interactive()}']) {
 				const text = `\`\`\`{r}\n${set}\nprint(y)\n\`\`\`\n\n\`\`\`{r}\ny <- 1\n\`\`\`\n`;

@@ -682,9 +682,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			}
 		}
 	}
-	for(const [id, vertex] of topCalls().filter(([id]) => cells[cellOf(id)]?.runner === CellRunner.Knitr)) {
+	for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall).filter(([id]) => cells[cellOf(id)]?.runner === CellRunner.Knitr)) {
 		const node = ast.idMap.get(id);
-		if(Identifier.getName(vertex.name) === 'knit_exit' && (vertex.cds?.length ?? 0) === 0) {
+		if(Identifier.getName(vertex.name) === 'knit_exit' && (vertex.cds?.length ?? 0) === 0 && !bodies.has(id)) {
 			effect(id, { binds: KnitExitState });
 		}
 		const fn = RFunctionCall.isUnnamed(node) ? node.calledFunction : undefined;
@@ -700,7 +700,11 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			const value = valueOf(arg);
 			const constant = RLogical.is(value) || RSymbol.is(value) && (value.lexeme === 'T' || value.lexeme === 'F');
 			if(option !== undefined) {
-				effect(id, !constant || option[1].has(value.lexeme) ? { binds: option[0] } : { removes: option[0] });
+				if(!constant || option[1].has(value.lexeme)) {
+					effect(id, { binds: option[0] });
+				} else if(!bodies.has(id)) {
+					effect(id, { removes: option[0] });
+				}
 			}
 		}
 	}

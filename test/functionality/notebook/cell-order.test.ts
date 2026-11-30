@@ -72,7 +72,8 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('partial definitions do not define', ['x<-data.frame()\nx$a <- x$a + 1\nx$b <- x$b + 1', 'x<-data.frame()'], [[0, 1], [1, 0]]);
 		orders('unknown links to both', ['x <- 1', 'x <- function() { print("hi")  }', 'print(x)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0]]);
 		orders('a local definition satisfies a later read', ['x <- 1; print(x)', 'x <- 2'], [[0, 1], [1, 0]]);
-		orders('a conditional local definition does not', ['if(u) x <- 1; print(x)', 'x <- 2'], [[1, 0]]);
+		orders('a conditional local definition may satisfy a later read', ['if(u) x <- 1; print(x)', 'x <- 2'], [[0, 1], [1, 0]]);
+		orders('all branches of an if bind for a later read', ['if(runif(1) > 0.5) x <- 1 else x <- 3\nprint(x)', 'library(dplyr)'], [[0, 1], [1, 0]]);
 		orders('a call needs a function', ['a <- a()', 'a <- function() { return(1) }', 'x <- a == 1'], [[1, 0, 2]]);
 		orders('a value read needs a value', ['x <- function() { return(1) }', 'x <- 5', 'print(x == 1)', 'print(x())'], [[0, 1, 2], [0, 3, 1, 2], [1, 0, 3], [1, 2, 0, 3]]);
 		orders('a read of unknown use takes either', ['a <- a()', 'a <- function() { return(1) }', 'x <- identical(a, 1)'], [[1, 0, 2], [1, 2, 0]]);
@@ -218,7 +219,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		}
 		orders('a loop reads what the cell binds before it', ['i = 1987\nwhile (i < 2003) {\n  print(i)\n  i = i + 5\n}', 'i <- 1'], [[0, 1], [1, 0]]);
 		orders('a for loop over a range binds what its body binds', ['tt <- numeric(0)\nfor(i in 1:9) tt <- c(tt, i)\nmean(tt)', 'p <- rep(NA, 3)\nfor(i in 1:3) p[i] <- i\nsum(p)', 'tt <- 1; p <- 2'], [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]);
-		orders('a for loop may skip its body', ['for(i in v) tt <- i\ntt', 'for(i in 1:3) { if(i > u) next; w <- i }\nw', 'tt <- 1; w <- 1'], [[2, 0, 1], [2, 1, 0]]);
+		orders('a for loop may run its body or skip it', ['for(i in v) tt <- i\ntt', 'for(i in 1:3) { if(i > u) next; w <- i }\nw', 'tt <- 1; w <- 1'], [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]);
 		orders('a function a function body hands on reads its parameters', ['f <- function(d) lapply(1:2, function(e) d[e])', 'd <- 2'], [[0, 1], [1, 0]]);
 		/* checked with knitr: a chunk whose `eval` is false at knit time reads nothing but what its options read */
 		test('a cell knitr may not run needs what it reads only softly', async() => {
@@ -229,6 +230,60 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		});
 	});
 	/* checked with R: `lm(y ~ x, data = d)` fails with `object 'y' not found` until a cell adds the column `y` to `d` */
+	/* found by knitting orders of CRAN vignettes (S7, dplyr, testthat, here, tidyselect): each order listed knits */
+	describe('orders knitting the vignettes of packages', () => {
+		const hard = (facts: Awaited<ReturnType<typeof factsOf>>, order: readonly number[]) => checkOrder(facts, order).filter(f => f.missing.some(m => !m.soft));
+		test('a class factory reads state of the one before, not its class', async() => {
+			const facts = await factsOf(parser, ['library(S7)', 'Pet <- new_class("Pet")', 'Cat <- new_class("Cat", parent = Pet)', 'Cocktail <- new_class("Cocktail")']);
+			assert.isEmpty(hard(facts, [0, 1, 3, 2]));
+		});
+		orders('a function body reads a parameter a data mask finds as well', ['library(dplyr)\nf <- function(x) tibble("{{x}}_2" := x * 2)\nf(10)', 'x <- 1'], [[0, 1], [1, 0]], false);
+		orders('an argument a function never evaluates needs nothing', ['f <- function(d, ...) NULL\nf(a, b)', 'a <- 1; b <- 2'], [[0, 1], [1, 0]]);
+		orders('one it evaluates does', ['f <- function(d) d\nf(a)', 'a <- 1'], [[1, 0]]);
+		orders('as does quoting it', ['f <- function(...) quote(c(...))\nf(a)', 'a <- 1'], [[0, 1], [1, 0]]);
+		orders('an earlier argument of summarise makes the column a later one reads', ['library(dplyr)\nd <- data.frame(x = 1)', 'd |> summarise(n = n(), across(!n, sd))', 'n <- 3'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]], false);
+		test('a data mask finds the function R has where the data lacks the column', async() => {
+			const facts = await factsOf(parser, ['library(dplyr)\nf <- function(x) x\nd <- tibble(x = 1:4, y = rnorm(4))\nd |> mutate(across(where(is.numeric), f))', 'd |> mutate_if(is.numeric, ~ mean(.x))\nd |> mutate_at(vars(c(x, starts_with("y"))), mean)', 'd <- tibble(x = c("a", "b"), y = 1)\nd |> filter(if_all(where(is.numeric), ~ .x > 0))']);
+			assert.isEmpty(hard(facts, [0, 1, 2]).flatMap(f => f.missing.filter(m => !m.soft).map(m => m.name)));
+		});
+		test('a piped call takes the left side as its data, also where a cell binds a name it selects', async() => {
+			const facts = await factsOf(parser, ['library(dplyr)', 'height <- 5\nname <- 2', 'df <- starwars |> select(name, height, mass)']);
+			assert.isEmpty(hard(facts, [0, 2, 1]));
+		});
+		test('a cell attaching the package before reading its data needs no other cell', async() => {
+			const facts = await factsOf(parser, ['library(dplyr)', 'invisible(require(dplyr))\nd <- starwars'], fakeSigDb({ dplyr: [expFn('filter')] }));
+			assert.isEmpty(hard(facts, [1, 0]));
+		});
+		orders('a default the function never forces needs nothing', ['g <- function(a = x) 1\ng()\nh <- function(a, b = a * y) a\nh(1)', 'x <- 1; y <- 2'], [[0, 1], [1, 0]]);
+		orders('one it forces does', ['k <- function(a = x) a\nk()', 'x <- 1'], [[1, 0]]);
+		orders('a column a call before the data mask adds is no variable', ['library(dplyr)\nd <- data.frame(a = 1:3)\nd %>% mutate(b = 1) %>% filter(b > 0)\nsubset(cbind(d, e = 1), e > 0)', 'b <- 1; e <- 2'], [[0, 1], [1, 0]], false);
+		orders('nor one flowR cannot name', ['d <- data.frame(a = 1:3)\nnm <- "b"\nd[[nm]] <- 1\nnames(d) <- toupper(names(d))\nsubset(d, B > 0)', 'B <- 1'], [[0, 1], [1, 0]], false);
+		test('an eval option knitr evaluates may skip the chunks after it', async() => {
+			const facts = await factsOf(parser, ['knitr::opts_chunk$set(eval = nchar("a") > 5)', 'print(zz)', 'zz <- 1']);
+			assert.isEmpty(hard(facts, [0, 1, 2]));
+		});
+		test('a column of a data set R ships needs no cell keeping knitr from running', async() => {
+			const facts = await factsOf(parser, ['library(dplyr)', 'Orange |> group_by(Tree) |> summarize(r = cor(age, circumference))', 'knitr::opts_chunk$set(eval = FALSE)']);
+			assert.isEmpty(hard(facts, [0, 1, 2]));
+		});
+		test('a function Map runs after a namespaced setter does not crash the analysis', async() => {
+			const facts = await factsOf(parser, ['d <- data.table::setDT(b::y)', 'f <- function(m) 1\nMap(f, 1)']);
+			assert.lengthOf(facts, 2);
+		});
+		test('an error option knitr evaluates may keep knitting', async() => {
+			for(const set of ['knitr::opts_chunk$set(error = !identical(Sys.getenv("IN_PKGDOWN"), "true"))\n```\n\n```{r}', '1\n```\n\n```{r error = !interactive()}']) {
+				const text = `\`\`\`{r}\n${set}\nprint(y)\n\`\`\`\n\n\`\`\`{r}\ny <- 1\n\`\`\`\n`;
+				const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
+				const facts = await analyzeNotebook(analyzer);
+				assert.isEmpty(hard(facts, facts.map((_, i) => i)), set);
+			}
+		});
+		test('a chunk knitr may skip by an eval it evaluates needs nothing for sure', async() => {
+			const text = '```{r eval = requireNamespace("a")}\nprint(y)\n```\n\n```{r}\ny <- 1\n```\n';
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
+			assert.isEmpty(hard(await analyzeNotebook(analyzer), [0, 1]));
+		});
+	});
 	/* without a package database, so they need no download */
 	describe('columns', () => {
 		orders('a formula reads the column a cell adds', ['d <- data.frame(x = 1:3)', 'd$y <- d$x * 2', 'lm(y ~ x, data = d)'], [[0, 1, 2]], false);
@@ -304,7 +359,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('unresolved call goes to its library', ['library(dplyr)', 'mutate()'], [[0, 1]]);
 		orders('namespaced use needs no library', ['library(dplyr)', 'df <- data.frame(); dplyr::mutate(df, x = 1)'], [[0, 1], [1, 0]]);
 		orders('the same library twice', ['library(dplyr); mutate()', 'library(dplyr); mutate()'], [[0, 1], [1, 0]]);
-		orders('a local definition has precedence', ['library(dplyr)', 'mutate <- function() { print("no mutate for you")  }', 'mutate()'], [[0, 1, 2], [1, 0, 2], [1, 2, 0]]);
+		orders('the attached package or a cell defining it provides a call', ['library(dplyr)', 'mutate <- function() { print("no mutate for you")  }', 'mutate()'], [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0]]);
 		orders('a variable is no function', ['c <- 42', 'x <- c(1,2,3)'], [[0, 1], [1, 0]]);
 		orders('require attaches', ['require(dplyr)', 'mutate()'], [[0, 1]]);
 		orders('meta packages attach their members', ['library(tidyverse)', 'mutate(df)'], [[0, 1]], fakeSigDb({ tidyverse: [expFn('tidyverse_update')], dplyr: [expFn('mutate')] }));

@@ -99,8 +99,8 @@ export interface AmbientEffect {
 	readonly handsBack?:  true
 	/** for the options, the argument `print(x)` dispatches on: a package method may read any option unless the value is plain */
 	readonly dispatchOn?: number
-	/** for adding to the plot, with no device open the call starts a plot of its own instead (`curve(add = TRUE)`) */
-	readonly orStarts?:   true
+	/** for adding to the plot, the call starts a plot of its own instead with no device open (`curve(add = TRUE)`) or with no plot open (`grid.draw`, on a page of its own) */
+	readonly orStarts?:   'device' | 'plot'
 }
 
 /** The {@link AmbientEffect}s a configuration states, one or many. */
@@ -271,7 +271,7 @@ export interface AmbientAccessSummary {
 	/** how the call names the entries it is about, empty for all of the part or the active instance */
 	readonly names:     readonly AmbientMembers[]
 	/** see {@link AmbientEffect#orStarts} */
-	readonly orStarts?: true
+	readonly orStarts?: 'device' | 'plot'
 }
 
 /** The accesses of a built-in to one part of the global state and the parts belonging to it, see {@link ambientSummaryOf}. */

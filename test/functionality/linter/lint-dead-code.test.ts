@@ -220,9 +220,8 @@ print(2)
 				{ certainty: LintingResultCertainty.Certain, loc: [4, 25, 4, 35], quickFix: [emptied([4, 25, 4, 35])] }
 			]);
 			assertLinter('a read that may not happen', parser, 'x <- FALSE\ndelayedAssign("y", x <- TRUE)\nif(runif(1) > 0.5) y\nif (x) cat("a") else cat("b")', 'dead-code', []);
-			assertLinter('without a read nothing is written', parser, 'x <- FALSE\ndelayedAssign("y", x <- TRUE)\nif (x) cat("dead") else cat("live")', 'dead-code', [
-				{ certainty: LintingResultCertainty.Certain, loc: [3, 8, 3, 18], quickFix: [emptied([3, 8, 3, 18])] }
-			]);
+			/* the promise binds `x` as well, so its value depends on whether and when something reads `y`, which flowR does not fold */
+			assertLinter('without a read nothing is written', parser, 'x <- FALSE\ndelayedAssign("y", x <- TRUE)\nif (x) cat("dead") else cat("live")', 'dead-code', []);
 		});
 
 		describe('promises leaving the function', () => {
@@ -248,7 +247,10 @@ print(2)
 			assertLinter('after infinite while', parser, 'while(TRUE){ foo }; 2', 'dead-code', [
 				{ certainty: LintingResultCertainty.Certain, loc: [1, 21, 1, 21], quickFix: [{ type: 'remove', loc: [1, 21, 1, 21], description: 'Remove the unreachable code' }] }
 			]);
-			assertLinter('a stop in a for body that may not run', parser, 'for(i in seq_len(0)) stop("never")\nprint("alive")', 'dead-code', []);
+			assertLinter('a stop in a for body that never runs', parser, 'for(i in seq_len(0)) stop("never")\nprint("alive")', 'dead-code', [
+				{ certainty: LintingResultCertainty.Certain, loc: [1, 22, 1, 34], quickFix: [emptied([1, 22, 1, 34])] }
+			]);
+			assertLinter('a stop in a for body that may not run', parser, 'for(i in seq_len(n)) stop("never")\nprint("alive")', 'dead-code', []);
 			assertLinter('a stop in a while body that may not run', parser, 'while(x) stop("never")\nprint("alive")', 'dead-code', []);
 			assertLinter('a return in a for body that may not run', parser, 'f <- function(x) { for(i in x) return(1); 2 }\nprint(f(integer(0)))', 'dead-code', []);
 		});

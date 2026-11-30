@@ -4,7 +4,7 @@ import { type BrandedIdentifier, Identifier } from '../../environments/identifie
 import { isRNumberValue, unliftRValue } from '../../../util/r-value';
 import type { BuiltInEvalHandlerArgs } from '../../environments/built-in';
 import { ValueLogicalFalse, ValueLogicalTrue } from '../values/logical/logical-constants';
-import { isValue, Top, type Value } from '../values/r-value';
+import { Top, type Value } from '../values/r-value';
 import { valueSetGuard } from '../values/general';
 import { Resolve } from '../../environments/resolve-helper';
 import { NodeValue } from './node-value';
@@ -13,6 +13,9 @@ import { RBinaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-o
 import { RExpressionList } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { RUnaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-unary-op';
 import { RNumber } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-number';
+import { intervalBounds } from '../values/intervals/interval-constants';
+import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
+import { CodeBindings } from './code-bindings';
 
 /** the scalar an operand folds to, with a logical counting as its `0`/`1` just like R would coerce it */
 function operand(node: RNodeWithParent, args: BuiltInEvalHandlerArgs): number | string | undefined {
@@ -85,8 +88,8 @@ export function resolveAsComparison(args: BuiltInEvalHandlerArgs): Value {
 
 /** the closed range of numbers an operand may hold, a number or a call of a random draw (see `resolveAsRandomDraw`), `undefined` for anything else */
 function rangeOf(node: RNodeWithParent, args: BuiltInEvalHandlerArgs): readonly [number, number] | undefined {
-	/* only a call draws: a name may hold a range for the rounds of a loop, which differ from one another */
-	if(!RFunctionCall.is(node) && !RNumber.is(node)) {
+	/* a name only where it has its value in any order of the code, else the rounds of a loop may hold different values of it */
+	if(!RFunctionCall.is(node) && !RNumber.is(node) && !(RSymbol.is(node) && args.idMap !== undefined && CodeBindings.inAnyOrder(node, args.idMap, args.ctx))) {
 		return undefined;
 	}
 	if(RNumber.is(node)) {
@@ -94,16 +97,7 @@ function rangeOf(node: RNodeWithParent, args: BuiltInEvalHandlerArgs): readonly 
 	}
 	/* resolving a node blocks it for the rest of the fold, which still has to resolve it as an operand */
 	const set = valueSetGuard(Resolve.toValue(node, { ...args, blocked: new Set(args.blocked) }));
-	const value = set?.elements.length === 1 ? set.elements[0] : undefined;
-	if(value === undefined || !isValue(value) || value.type !== 'interval') {
-		return undefined;
-	}
-	const [start, end] = [value.start, value.end];
-	if(!isValue(start) || !isValue(end) || !isValue(start.value) || !isValue(end.value) || start.value.complexNumber || end.value.complexNumber) {
-		return undefined;
-	}
-	const [lo, hi] = [start.value.num, end.value.num];
-	return Number.isNaN(lo) || Number.isNaN(hi) ? undefined : [lo, hi];
+	return intervalBounds(set?.elements.length === 1 ? set.elements[0] : undefined);
 }
 
 /**

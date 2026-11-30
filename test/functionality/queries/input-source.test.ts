@@ -490,8 +490,8 @@ describe('Input Source Test', { concurrent: false }, withTreeSitter(parser => {
 		testQuery('a load may rebind a variable', "x <- 'a'\nload('a.rda')\nfoo(x)", q('3@foo'), {
 			'3@foo': [{ id: '3@x', types: [InputType.Constant, InputType.Unknown], trace: InputTraceType.Alias }]
 		});
-		testQuery('a field written on an environment may rebind a variable', "x <- 'a'\n.GlobalEnv$x <- readLines('f')\nfoo(x)", q('3@foo'), {
-			'3@foo': [{ id: '3@x', types: [InputType.Constant, InputType.Unknown], trace: InputTraceType.Alias }]
+		testQuery('a field written on the global environment rebinds the variable', "x <- 'a'\n.GlobalEnv$x <- readLines('f')\nfoo(x)", q('3@foo'), {
+			'3@foo': [{ id: '3@x', types: [InputType.File, InputType.Unknown], trace: InputTraceType.Alias }]
 		});
 		testQuery('the session state is no constant', 'x <- ls()\nfoo(x)', q('2@foo'), {
 			'2@foo': [{ id: '2@x', types: [InputType.Unknown], trace: InputTraceType.Alias }]

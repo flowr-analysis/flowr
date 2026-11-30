@@ -158,6 +158,11 @@ describe('Resolve Value Query', withTreeSitter(parser => {
 		testQuery('a draw equal to a value beyond it', 'x <- rbinom(1, 1, 0.5) == 2', ['1@x'], [[setFrom(ValueLogicalFalse)]]);
 		testQuery('a branch no draw takes defines nothing', 'x <- 0\nif (runif(1) > 2) x <- 1\ny <- x', ['3@y'], [[setFrom(intervalFrom(0, 0))]]);
 		testQuery('a branch a draw may take may define', 'x <- 0\nif (runif(1) > 0.5) x <- 1\ny <- x', ['3@y'], [[setFrom(intervalFrom(0, 0), intervalFrom(1, 1))]]);
+		/* the cells of a notebook may run in any order: a condition folds only on what has the same value in every order */
+		testQuery('a draw a name is bound to once', 'u <- runif(1, 5, 10)\nx <- 0\nif (u < 4) x <- 1\ny <- x', ['4@y'], [[setFrom(intervalFrom(0, 0))]]);
+		testQuery('a draw of a function the code binds as well', 'x <- 0\nif (runif(1) > 2) x <- 1\nrunif <- function(n) 5\ny <- x', ['4@y'], [[setFrom(intervalFrom(0, 0), intervalFrom(1, 1))]]);
+		testQuery('a name the code binds twice', 'k <- FALSE\nx <- 0\nif (k) x <- 1\nk <- TRUE\ny <- x', ['5@y'], [[setFrom(intervalFrom(0, 0), intervalFrom(1, 1))]]);
+		testQuery('a loop over no element defines nothing', 'x <- 0\nfor (i in seq_len(0)) x <- 1\ny <- x', ['3@y'], [[setFrom(intervalFrom(0, 0))]]);
 	});
 	describe('Bit twiddling', () => {
 		testQuery('within the integers', 'x <- bitwShiftL(1, 3)\nprint(x)', ['2@x'], [[setFrom(intervalFrom(8, 8))]]);

@@ -56,13 +56,31 @@ describe('Calls that surely warn', withTreeSitter(parser => {
 		['g <- function() warning("x"); h <- function() g(); h()', '--W'],
 		['f <- function() { return(1); warning("x") }; f()', '--'],
 		['f <- function(v) if (v) warning("x"); f(TRUE)', '--'],
-		['log <- function(x) 1; log(-1)', '--']
+		['log <- function(x) 1; log(-1)', '--'],
+		/* the cells of a notebook run in any order, so what the code binds anywhere may come first */
+		['log(-1); log <- function(x) 1', '--'],
+		['mean("a"); mean.character <- function(x, ...) 1', '--'],
+		['as.numeric(s); s <- "a"; s <- "1"', '---'],
+		['setGeneric("mean"); mean("a")', '--'],
+		['library(otel); log(-1)', '--'],
+		['lapply("otel", library, character.only = TRUE); log(-1)', '--'],
+		['do.call("assign", list("log", function(x) 1)); log(-1)', '--'],
+		['as.complex("1+2i")', '-'],
+		/* `rm(x)` warns only where `x` is not bound, which the code before tells */
+		['rm(x)', '-']
 	];
 	for(const [code, expected] of cases) {
 		test(`${code}: ${expected}`, async() => {
 			assert.strictEqual(await marks(code), expected);
 		});
 	}
+	test('the names rm removes, which warn where they are not bound', async() => {
+		const analyzer = await analyze(parser, 'rm(x, "y"); suppressWarnings(rm(z)); rm(w, envir = e)');
+		const ast = await analyzer.normalize();
+		const { graph } = await analyzer.dataflow();
+		const info = { graph, idMap: ast.idMap, ctx: analyzer.inspectContext(), resolve: Resolve.info(graph, analyzer.inspectContext()) };
+		assert.deepStrictEqual(ast.ast.files[0].root.children.map(e => CertainWarnings.removals(e.info.id, info).map(r => r.names)), [[['x', 'y']], [], []]);
+	});
 }));
 
 describe('The warnings R gives for the values of arguments', () => {
@@ -70,7 +88,7 @@ describe('The warnings R gives for the values of arguments', () => {
 	const coercions: readonly (readonly [string, boolean])[] = [
 		['a', true], ['', false], [' 3 ', false], ['1e5', false], ['0x1A', false], ['Inf', false], ['inf', false], ['Infinity', false],
 		['-inf', false], ['nan', false], ['NaN', false], ['1.5e-3', false], ['0x1p3', false], ['1L', true], ['1,5', true], ['TRUE', true],
-		['1d5', true], ['.', true], ['+', true], ['1e', true], ['1p3', true], ['1_000', true], ['  ', false]
+		['1d5', true], ['.', true], ['+', true], ['1e', true], ['1p3', true], ['1_000', true], ['  ', false], ['1+2i', true], ['NA', false]
 	];
 	for(const [str, warns] of coercions) {
 		test(`as.numeric(${JSON.stringify(str)}) ${warns ? 'warns' : 'is not sure to warn'}`, () => {
@@ -88,5 +106,6 @@ describe('The warnings R gives for the values of arguments', () => {
 		assert.isFalse(warnsFor(RWarnings['factorial'][0], 0));
 		assert.isFalse(warnsFor(RWarnings['sqrt'][0], Number.NaN));
 		assert.isFalse(warnsFor(RWarnings['mean'][0], 1));
+		assert.isUndefined(RWarnings['as.complex']);
 	});
 });

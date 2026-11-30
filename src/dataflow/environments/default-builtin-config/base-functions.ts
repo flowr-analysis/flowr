@@ -145,7 +145,8 @@ export const BaseDefinitions = [
 
 	/* indices and index sequences: bounded by the shape of what they are handed, never by its contents */
 	/* `seq_along(x)` asks `length(x)` and `which.max(x)` asks `xtfrm(x)` */
-	fn(base('which', 'which.max', 'which.min', 'seq_len', 'seq_along'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], dispatches: ['length', 'xtfrm'] }, Primitive),
+	fn(base('which', 'which.max', 'which.min', 'seq_along'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], dispatches: ['length', 'xtfrm'] }, Primitive),
+	fn(base('seq_len'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], dispatches: ['length', 'xtfrm'] }, { ...Primitive, evalHandler: BuiltInEvalName.SeqLen }),
 	/* `seq` dispatches, so `...` really is all it declares; the named formals belong to `seq.default`/`seq.int` */
 	fn(base('seq'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ '...': Forced.Value }) }, Primitive),
 	fn(base('scan'), BuiltInProcName.DefaultReadAllArgs,

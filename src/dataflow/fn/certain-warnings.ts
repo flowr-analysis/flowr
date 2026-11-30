@@ -9,15 +9,19 @@ import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-f
 import { RExpressionList } from '../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RBinaryOp } from '../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
-import { Identifier, ReferenceType  } from '../environments/identifier';
+import { Identifier, ReferenceType } from '../environments/identifier';
+import { RSymbol } from '../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
+import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { Dataflow } from '../graph/df-helper';
 import { OriginType } from '../origin/dfg-get-origin';
 import { BuiltInProcName } from '../environments/built-in-proc-name';
 import { ArgProp, type FnSig } from '../environments/built-in-props';
 import { NodeValue } from '../eval/resolve/node-value';
 import { isValue, type Value } from '../eval/values/r-value';
+import { intervalBounds } from '../eval/values/intervals/interval-constants';
 import { RWarnings, warnsFor, type WarnsWhen } from '../environments/default-builtin-config/warnings';
 import { isBaseRPackage } from '../../util/r-base-packages';
+import { CodeBindings } from '../eval/resolve/code-bindings';
 
 /** What {@link CertainWarnings} looks at: the finished graph, and where to resolve the values of arguments. */
 export interface CertainWarningsInfo {
@@ -61,30 +65,47 @@ export const CertainWarnings = {
 	 * within a construct handling or muffling warnings (`suppressWarnings`, `tryCatch`, `try`, `withCallingHandlers`).
 	 */
 	sites(this: void, root: NodeId, info: CertainWarningsInfo, seen: ReadonlySet<NodeId> = new Set()): NodeId[] {
-		const top = info.idMap.get(root);
-		if(top === undefined) {
-			return [];
-		}
-		const found: NodeId[] = [];
-		RNode.visitAst(top, n => {
-			if(RFunctionDefinition.is(n)) {
-				return true;
+		return eagerCalls(root, info).filter(n => CertainWarnings.warns(n.info.id, info, seen)).map(n => n.info.id);
+	},
+	/**
+	 * The calls within `root` that run whenever it runs (as for {@link CertainWarnings.sites}) and warn if a name they remove
+	 * is not bound where they run, as `rm(x)` does without `x`, with the names they remove.
+	 */
+	removals(this: void, root: NodeId, info: CertainWarningsInfo): { readonly id: NodeId, readonly names: readonly string[] }[] {
+		return eagerCalls(root, info).flatMap(n => {
+			const builtin = builtInOf(n.info.id, info);
+			/* a named argument may point the call elsewhere (`envir = e`) or list further names */
+			if(builtin === undefined || !RWarnings[builtin]?.some(w => 'removesUnbound' in w) || n.arguments.some(a => a !== EmptyArgument && a.name !== undefined)) {
+				return [];
 			}
-			if(RFunctionCall.is(n) && runsWith(n, top, info) && CertainWarnings.warns(n.info.id, info, seen)) {
-				found.push(n.info.id);
-			}
-			return false;
+			const names = n.arguments.flatMap(a => a !== EmptyArgument && (RSymbol.is(a.value) || RString.is(a.value)) ? [RString.unquote(a.value.lexeme)] : []);
+			return names.length === 0 ? [] : [{ id: n.info.id, names }];
 		});
-		return found;
 	}
 } as const;
+
+/** the calls within `root` that surely run whenever it does, outside of function definitions (see {@link runsWith}) */
+function eagerCalls(root: NodeId, info: CertainWarningsInfo): RFunctionCall<ParentInformation>[] {
+	const top = info.idMap.get(root);
+	const found: RFunctionCall<ParentInformation>[] = [];
+	if(top !== undefined) {
+		RNode.visitAst(top, n => {
+			if(RFunctionCall.is(n) && runsWith(n, top, info)) {
+				found.push(n);
+			}
+			return RFunctionDefinition.is(n);
+		});
+	}
+	return found;
+}
 
 /** the name of the one built-in the call goes to, `undefined` if it may go to a closure or to several built-ins */
 function builtInOf(id: NodeId, info: CertainWarningsInfo): string | undefined {
 	const origins = Dataflow.origin(info.graph, id) ?? [];
 	/* what a package other than those of R defines under the name is not what the table states */
 	const names = new Set(origins.map(o => o.type === OriginType.BuiltInFunctionOrigin && isBaseRPackage(String(Identifier.getNamespace(o.fn.name) ?? 'base')) ? String(Identifier.getName(o.fn.name)) : undefined));
-	return names.size === 1 && !names.has(undefined) && origins.every(o => o.type === OriginType.BuiltInFunctionOrigin) ? [...names][0] : undefined;
+	const [name] = names;
+	return names.size === 1 && name !== undefined && origins.every(o => o.type === OriginType.BuiltInFunctionOrigin) && CodeBindings.callsBuiltIn(name, info.idMap, info.ctx) ? name : undefined;
 }
 
 /** the signature and processor of the built-in of that name */
@@ -173,12 +194,18 @@ function formalOf(call: RFunctionCall<ParentInformation>, arg: RNodeWithParent, 
 function holds(when: WarnsWhen, call: RFunctionCall<ParentInformation>, info: CertainWarningsInfo): boolean {
 	if('always' in when) {
 		return true;
+	} else if('removesUnbound' in when) {
+		return false;
 	}
 	const args = call.arguments.filter(a => a !== EmptyArgument);
 	if('noArguments' in when) {
 		return call.arguments.every(a => a === EmptyArgument) && args.length === 0;
 	}
 	const arg = args.find(a => a.name !== undefined && Identifier.getName(a.name.content) === when.formal) ?? args.find(a => a.name === undefined);
+	/* a value another order of the code may change does not surely warn */
+	if(!CodeBindings.inAnyOrder(arg?.value, info.idMap, info.ctx)) {
+		return false;
+	}
 	const values = NodeValue.setOf(arg?.value?.info.id, info.resolve)?.elements;
 	return values !== undefined && values.length > 0 && values.every(v => scalarsOf(v)?.some(s => warnsFor(when, s)) === true);
 }
@@ -194,8 +221,8 @@ function scalarsOf(value: Value): (string | number)[] | undefined {
 		case 'number':
 			return isValue(value.value) && !value.value.complexNumber ? [value.value.num] : undefined;
 		case 'interval': {
-			const [start, end] = [value.start, value.end];
-			return isValue(start) && isValue(end) && isValue(start.value) && isValue(end.value) && start.value.num === end.value.num && !start.value.complexNumber ? [start.value.num] : undefined;
+			const bounds = intervalBounds(value);
+			return bounds !== undefined && bounds[0] === bounds[1] ? [bounds[0]] : undefined;
 		}
 		case 'vector': {
 			if(!isValue(value.elements)) {

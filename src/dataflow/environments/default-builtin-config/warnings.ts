@@ -15,7 +15,9 @@ export type WarnsWhen =
 	/** a finite number of the formal lies outside of the closed range `[from, to]`, as `sqrt(-1)` produces `NaN` with a warning */
 	| { readonly formal: string, readonly outside: readonly [from: number, to: number] }
 	/** a number of the formal is a whole number of at most `wholeAtMost`, where the function has a pole (`gamma(0)`, `factorial(-1)`) */
-	| { readonly formal: string, readonly wholeAtMost: number };
+	| { readonly formal: string, readonly wholeAtMost: number }
+	/** a name the call removes (`rm(x)`, `rm("x")`) is not bound where it runs, which only the code running before can tell (see `CertainWarnings.removals`) */
+	| { readonly removesUnbound: true };
 
 /** what R does not read as a number: everything but decimal and hexadecimal numbers, `Inf`, `Infinity`, `NaN`, and `NA` (which warns, but is left out to keep this list exact), around them only white space */
 const RNumberSyntax = /^\s*(?:[+-]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|0[xX](?:[0-9a-fA-F]+\.?[0-9a-fA-F]*|\.[0-9a-fA-F]+)(?:[pP][+-]?\d+)?|inf(?:inity)?|nan|na))?\s*$/i;
@@ -38,7 +40,7 @@ export const RWarnings: Readonly<Record<string, readonly WarnsWhen[]>> = {
 	'warning':    [{ always: true }],
 	'as.numeric': Coerces,
 	'as.double':  Coerces,
-	'as.complex': Coerces,
+	/* `as.complex` is left out: it reads complex numbers (`"1+2i"`), which the syntax above does not cover */
 	/* `as.integer(3e9)`: NAs introduced by coercion to integer range */
 	'as.integer': [...Coerces, { formal: 'x', outside: [-IntegerBound, IntegerBound] }],
 	/* NaNs produced */
@@ -57,12 +59,14 @@ export const RWarnings: Readonly<Record<string, readonly WarnsWhen[]>> = {
 	'mean':       [{ formal: 'x', aString: true }],
 	/* no non-missing arguments to max; returning -Inf */
 	'max':        [{ noArguments: true }],
-	'min':        [{ noArguments: true }]
+	'min':        [{ noArguments: true }],
+	/* object 'x' not found */
+	'rm':         [{ removesUnbound: true }]
 };
 
 /** Whether the scalar `value` of an argument makes `when` hold, `undefined` for a condition on no argument. */
 export function warnsFor(when: WarnsWhen, value: string | number): boolean | undefined {
-	if('always' in when || 'noArguments' in when) {
+	if('always' in when || 'noArguments' in when || 'removesUnbound' in when) {
 		return undefined;
 	} else if('notANumber' in when) {
 		return typeof value === 'string' && notANumber(value);

@@ -27,7 +27,8 @@ import {
 	REnvironment
 } from '../../../../../environments/environment';
 import { findByPrefixIfUnique } from '../../../../../../util/prefix';
-import { isEnclosingFrame, resolveNodeToStackEnv } from './built-in-stack-env';
+import { isEnclosingFrame, resolveNodeToStackEnv, stackEnvKindOf } from './built-in-stack-env';
+import { StackEnvKind } from '../../../../../environments/default-builtin-config/shared-configs';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
 import type { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import { dataflowLogger } from '../../../../../logger';
@@ -221,6 +222,12 @@ function freeEnvirResolution<OtherInfo>(name: Identifier, nodeId: NodeId, data: 
 	const envState = REnvironment.pushLocal(data.environment);
 	const envDef = { name, nodeId, type: ReferenceType.Variable, definedAt: nodeId, cds: data.cds, envState, envWrites: true } as const;
 	return { envirData: { ...data, environment: envState }, envDef, envirNodeId: nodeId };
+}
+
+/** The global frame `.GlobalEnv` and `globalenv()` name directly, as in `.GlobalEnv$f <- v`, `undefined` for any other node. */
+export function globalFrameResolution<OtherInfo>(node: RNode<OtherInfo & ParentInformation>, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): EnvirResolution<OtherInfo> | undefined {
+	const envState = stackEnvKindOf(node, data) === StackEnvKind.Global ? resolveNodeToStackEnv(node, data) : undefined;
+	return envState === undefined ? undefined : stackEnvirResolution(envState, node.info.id, node.lexeme ?? '', data);
 }
 
 /** Builds an {@link EnvirResolution} for an environment obtained directly (not via a holder variable), e.g. `globalenv()` / `.GlobalEnv`. */

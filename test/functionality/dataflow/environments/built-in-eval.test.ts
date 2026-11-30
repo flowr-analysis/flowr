@@ -24,6 +24,7 @@ const FoldedBy: Record<BuiltInEvalName, readonly string[]> = {
 	[BuiltInEvalName.Logical]:    [...Object.keys(LogicalOps), '!'],
 	[BuiltInEvalName.StringFn]:   Object.keys(StringFns),
 	[BuiltInEvalName.Seq]:        [':'],
+	[BuiltInEvalName.SeqLen]:     ['seq_len'],
 	[BuiltInEvalName.Vector]:     ['c'],
 	[BuiltInEvalName.Group]:      ['(', '{'],
 	[BuiltInEvalName.Get]:        Object.keys(GetFns),

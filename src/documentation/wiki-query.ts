@@ -1154,8 +1154,9 @@ registerQueryDocumentation('cell-order', {
 The cells are the chunks of an R Markdown or Quarto document, the code cells of a Jupyter notebook, or the \`# %%\` cells of a script, numbered from 0.
 The query checks the given \`order\` (top to bottom by default), lists up to \`orders\` working orders, and with \`changed\` names the cells that may have to run again after these cells ran again or were edited.
 The orders listed run without an error: a cell that lacks what no cell provides (\`y <- x + 1\` where nothing binds \`x\`) runs in none of them, so they end before it.
-A cell that surely warns (\`as.numeric("a")\`, \`log(-1)\`, or a function whose body surely does, unless a handler such as \`suppressWarnings\` catches it) fails after a cell that set \`options(warn = 2)\`.
-What may not run, as code in a branch or in a loop that may run no round, is not needed for a cell to run, and a removal there (\`if (cond) rm(x)\`) removes nothing for sure; a branch no value can take (\`if (runif(1) > 2)\`) does not run at all.
+A cell that surely warns (\`as.numeric("a")\`, \`log(-1)\`, \`rm(x)\` without \`x\`, or a function whose body surely does, unless a handler such as \`suppressWarnings\` catches it) fails after a cell that set \`options(warn = 2)\`.
+With knitr, no chunk after one calling \`knitr::knit_exit()\` runs.
+What may not run, as code in a branch or in a loop that may run no round, is not needed for a cell to run, and a removal there (\`if (cond) rm(x)\`) removes nothing for sure; a branch no value can take (\`if (runif(1) > 2)\`) and a loop over no element (\`for (i in seq_len(0))\`) do not run at all, as far as the values are the same in every order of the cells (no cell binds \`runif\` or a name the condition reads twice).
 
 What runs the cells decides what each cell starts with, which \`runner\` sets:
 - \`knitr\` (the default for R Markdown, Quarto, and knitr Sweave) knits the document: each chunk starts with a new plot and in the directory of the document,

@@ -130,6 +130,8 @@ export interface CellNeed {
 	readonly of?:       NodeId
 	/** the cell fails if the session has it, as a cell that surely warns fails once a cell before turned warnings into errors; the providers are the cells that put it there */
 	readonly absent?:   true
+	/** the need does not count if the session binds any of these, as `rm(x)` warns only without `x` */
+	readonly unless?:   readonly CellSymbol[]
 }
 
 /** A function definition a value is, or holds as its element `at` (`list(run = function() 1)`). */
@@ -165,8 +167,8 @@ export type CellEffect = EffectPlace & { readonly of?: NodeId } & (
 		readonly when?:  CellSymbol
 	}
 	| { readonly removes: CellSymbol }
-	/** `rm(list = ls())` removes the names of the global environment, all but those it keeps */
-	| { readonly clears: true, readonly except?: readonly BrandedIdentifier[] }
+	/** `rm(list = ls())` removes the names of the global environment, all but those it keeps and, unless `ls(all.names = TRUE)` lists them, those starting with a dot */
+	| { readonly clears: true, readonly except?: readonly BrandedIdentifier[], readonly hidden?: true }
 	/** `load` of a file whose names flowR does not know, or `attach` of what it cannot see into, may bind any name */
 	| { readonly bindsAny: CellResource.Variable | CellResource.Attached });
 
@@ -201,6 +203,8 @@ interface CellRead extends CellSymbol {
 	readonly inner?:    NodeId
 	/** the cell needs the symbol not to be there, see {@link CellNeed.absent} */
 	readonly absent?:   true
+	/** see {@link CellNeed.unless} */
+	readonly unless?:   readonly CellSymbol[]
 }
 
 /** The session between cells: what is bound, by {@link sessionKey}, and to what kind of value, with the function definitions it holds. */
@@ -237,12 +241,14 @@ const opColumns = (o: ColumnOp): readonly string[] => 'add' in o ? [o.add] : 'dr
 const PlotState = resource(CellResource.State, 'plot');
 /** the state of warnings being errors, which `options(warn = 2)` surely puts the session in */
 const WarnsAsErrorsState = resource(CellResource.State, AmbientStateName.warnsAsErrorsSurely.slice(1));
-/** the tracked states a setting of the option `warn` writes */
-const WarnLevelWrites = /^option:warn$/;
+/** whether the effect sets the option `warn` */
+const setsWarnLevel = (e: CellEffect) => 'binds' in e && e.binds.resource === CellResource.State && e.binds.name === 'option:warn';
 const DeviceState = resource(CellResource.State, AmbientStateName.deviceOpener.slice(1));
 /** what `opts_chunk$set` of a knitted cell sets for the cells after it: to run no chunk, or to keep knitting after an error */
 const ChunkOptions = { eval: [resource(CellResource.State, 'opts_chunk:eval=FALSE'), NonExecutableEvalValues], error: [resource(CellResource.State, 'opts_chunk:error=TRUE'), ErrorTolerantValues] } as const;
 type ChunkOption = keyof typeof ChunkOptions;
+/** `knitr::knit_exit()` ends knitting after its chunk, so no chunk after it runs, whatever its options say */
+const KnitExitState = resource(CellResource.State, 'knit_exit');
 /** the package options of knitr (`opts_knit`) that keep state of a chunk for the next, see {@link RunnerFreshState} */
 const KnitOptions: Readonly<Record<string, KnitrOption>> = Object.fromEntries(Object.values(RunnerFreshState).flat().flatMap(f => f.keptBy ?? [])
 	.map(o => [o, [resource(CellResource.State, `opts_knit:${o}=TRUE`), ErrorTolerantValues]]));
@@ -265,6 +271,22 @@ function trackedState(name: string): string | undefined {
 	const bare = name.slice(1);
 	return /^(rng|wd)$/.test(bare) || (/^[\w-]+:./.test(bare) && !bare.endsWith(':*') && !bare.startsWith('sink:')) ? bare : undefined;
 }
+
+/** whether `ls()` lists every name of the global environment, those starting with a dot only with `all.names = TRUE`; `undefined` for any other call listing only some (`ls(pattern = "^a")`) */
+function listsAll(node: RNode<ParentInformation> | undefined): { readonly hidden: boolean } | undefined {
+	if(!RFunctionCall.isNamed(node, Identifier.make('ls'))) {
+		return undefined;
+	}
+	const args = node.arguments.map(a => a === EmptyArgument ? undefined : { name: a.name === undefined ? undefined : String(Identifier.getName(a.name.content)), value: valueOf(a) });
+	if(!args.every(a => a !== undefined && (a.name === 'sorted' || a.name === 'all.names'))) {
+		return undefined;
+	}
+	const all = args.find(a => a?.name === 'all.names')?.value;
+	return { hidden: RLogical.is(all) && all.content || RSymbol.is(all) && all.lexeme === 'T' };
+}
+
+/** whether `rm(list = ls())` removes the name */
+const clearsName = (e: { readonly except?: readonly BrandedIdentifier[], readonly hidden?: true }, name: string) => !e.except?.includes(name) && (e.hidden === true || !name.startsWith('.'));
 
 const lineCount = (code: string) => code.replace(/\n$/, '').split('\n').length;
 /** a cell whose code starts in the line after the fence `head` and is closed by a fence after it */
@@ -715,19 +737,22 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			if(value === undefined) {
 				continue;
 			}
-			/* `rm(list = setdiff(ls(), "x"))` clears all but the names it keeps, `rm(list = "x")` removes those it names, anything else all */
-			if(RFunctionCall.isNamed(value, Identifier.make('setdiff')) && value.arguments[0] !== EmptyArgument && RFunctionCall.isNamed(valueOf(value.arguments[0]), Identifier.make('ls'))) {
-				remove({ clears: true, except: value.arguments.slice(1).flatMap(a => a === EmptyArgument ? [] : strings(a)) });
+			/* `rm(list = setdiff(ls(), "x"))` clears all but the names it keeps, `rm(list = "x")` removes those it names; anything else (`ls(pattern = "^a")`, a variable) may remove only some, so it removes nothing for sure */
+			const setdiff = RFunctionCall.isNamed(value, Identifier.make('setdiff')) && value.arguments[0] !== EmptyArgument ? value : undefined;
+			const listed = listsAll(setdiff === undefined ? value : valueOf(setdiff.arguments[0] as RArgument<ParentInformation>));
+			if(listed !== undefined) {
+				remove({ clears: true, ...setdiff === undefined ? {} : { except: setdiff.arguments.slice(1).flatMap(a => a === EmptyArgument ? [] : strings(a)) }, ...listed.hidden ? { hidden: true } : {} });
 			} else if(RString.is(value) || RFunctionCall.isNamed(value, Identifier.make('c')) && value.arguments.every(a => a !== EmptyArgument && RString.is(valueOf(a)))) {
 				strings(value).forEach(name => remove({ removes: resource(CellResource.Variable, name) }));
-			} else {
-				remove({ clears: true });
 			}
 		}
 	}
 	/* `knitr::opts_chunk$set(eval = FALSE)` keeps the chunks after it from running, `error = TRUE` lets knitting go on after an error, `opts_knit$set(global.device = TRUE)` keeps the plot */
-	for(const [id] of graph.verticesOfType(VertexType.FunctionCall).filter(([id]) => !bodies.has(id) && cells[cellOf(id)]?.runner === CellRunner.Knitr)) {
+	for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall).filter(([id]) => !bodies.has(id) && cells[cellOf(id)]?.runner === CellRunner.Knitr)) {
 		const node = ast.idMap.get(id);
+		if(Identifier.getName(vertex.name) === 'knit_exit' && (vertex.cds?.length ?? 0) === 0) {
+			effect(id, { binds: KnitExitState });
+		}
 		const fn = RFunctionCall.isUnnamed(node) ? node.calledFunction : undefined;
 		const options = RAccess.isNamed(fn) && RSymbol.is(fn.accessed) && fn.access[0].value?.lexeme === 'set' ? KnitrOptions.get(String(Identifier.getName(fn.accessed.content))) : undefined;
 		if(!RFunctionCall.isUnnamed(node) || options === undefined) {
@@ -1232,16 +1257,25 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	/* `options(warn = 2)` turns warnings into errors, any other setting of `warn` (or a restore, `options(op)`) may undo that */
 	for(const r of raw) {
 		const sure = new Set(r.effects.filter(({ effect: e }) => 'binds' in e && binds(e.binds, WarnsAsErrorsState)).map(e => e.at));
-		r.effects = r.effects.flatMap(e => 'binds' in e.effect && e.effect.binds.resource === CellResource.State && WarnLevelWrites.test(e.effect.binds.name) && !sure.has(e.at)
+		r.effects = r.effects.flatMap(e => setsWarnLevel(e.effect) && !sure.has(e.at)
 			? [e, { ...e, effect: { removes: WarnsAsErrorsState, ...e.effect.of === undefined ? {} : { of: e.effect.of }, range: e.effect.range, unit: e.effect.unit } }] : [e]);
 	}
 	/* a cell that surely warns fails once warnings are errors, unless it sets `warn` itself before */
 	const warnInfo = { graph, idMap: ast.idMap, ctx, resolve: resolveInfo };
 	for(const top of unitOf.keys()) {
 		const c = cellOf(top);
-		for(const site of c < 0 ? [] : CertainWarnings.sites(top, warnInfo)) {
-			if(!raw[c].effects.some(({ at, effect: e }) => 'binds' in e && e.binds.resource === CellResource.State && WarnLevelWrites.test(e.binds.name) && before(at, site) < 0)) {
-				raw[c].reads.push({ ...WarnsAsErrorsState, id: site, call: false, absent: true });
+		if(c < 0) {
+			continue;
+		}
+		/* a function the call runs may set `warn` before it warns */
+		const setsWarn = (site: NodeId) => raw[c].effects.some(({ at, effect }) => setsWarnLevel(effect) && before(at, site) <= 0);
+		for(const site of CertainWarnings.sites(top, warnInfo).filter(s => !setsWarn(s))) {
+			raw[c].reads.push({ ...WarnsAsErrorsState, id: site, call: false, absent: true });
+		}
+		/* `rm(x)` warns unless the session or the cell before binds `x` */
+		for(const { id, names } of CertainWarnings.removals(top, warnInfo).filter(r => !setsWarn(r.id))) {
+			for(const name of names.filter(n => !raw[c].effects.some(({ at, effect: e }) => 'binds' in e && binds(e.binds, variable(n, SymbolKind.Any)) && before(at, id) < 0))) {
+				raw[c].reads.push({ ...WarnsAsErrorsState, id, call: false, absent: true, unless: [variable(name, SymbolKind.Any)] });
 			}
 		}
 	}
@@ -1325,7 +1359,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		for(const use of reads.filter((u, at, all) => all.findIndex(o => same(o, u) && o.kind === u.kind) === at && (u.kind !== SymbolKind.Any || !all.some(o => same(o, u) && o.kind !== SymbolKind.Any)))) {
 			const symbol = { resource: use.resource, name: use.name, kind: use.kind };
 			const anyOf = [symbol, ...use.or ?? []];
-			const where = { name: use.name, resource: use.resource, id: use.id, ...placeOf(use.id), ...use.range === undefined ? {} : { range: use.range }, ...use.of === undefined ? {} : { of: use.of }, ...use.absent ? { absent: true } as const : {} };
+			const where = { name: use.name, resource: use.resource, id: use.id, ...placeOf(use.id), ...use.range === undefined ? {} : { range: use.range }, ...use.of === undefined ? {} : { of: use.of }, ...use.absent ? { absent: true } as const : {}, ...use.unless === undefined ? {} : { unless: use.unless } };
 			/* a cell that sets the state it reads (draws on the plot it opens) or binds what a function it calls reads before the call needs no other cell for it */
 			/* a call that sets state reads its arguments first (`options(digits = getOption("digits") - 1)`) */
 			const setBefore = (use.resource !== CellResource.Variable || use.deferred) && raw[i].effects.some(e => 'binds' in e.effect && anyOf.some(s => binds((e.effect as { binds: CellSymbol }).binds, s)) && (use.deferred ? before(e.at, use.id) < 0 : endsBefore(e.at, use.id)
@@ -1351,7 +1385,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			/* a cell that removes a variable before it reads it (`rm(list = ls()); a + 1`) lacks it whatever ran before */
 			/* only what a cell binds is in the global environment that `rm` clears, R's own functions are not */
 			const removedBefore = use.resource === CellResource.Variable && facts.some(o => provides(o, symbol)) && raw[i].effects.some(e => endsBefore(e.at, use.id)
-				&& ('removes' in e.effect && e.effect.removes.name === use.name || 'clears' in e.effect && !e.effect.except?.includes(use.name)));
+				&& ('removes' in e.effect && e.effect.removes.name === use.name || 'clears' in e.effect && clearsName(e.effect, use.name)));
 			if(removedBefore) {
 				/* no symbol of any session satisfies it, and what only asks for it (`exists("x")`) gets the same whatever ran before */
 				if(use.soft !== true) {
@@ -1412,9 +1446,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			}
 			/* a value no cell binds fails to read, unless a cell before keeps knitr from running the cell at all, but a function body or a formula (`lm(y ~ x, data = d)`) may read it from elsewhere */
 			const unbound = !use.call && use.soft !== true && use.deferred !== true && base === undefined && !inFormula(use.id);
-			const skippers = unbound ? facts.flatMap((o, j) => j !== i && provides(o, ChunkOptions.eval[0]) ? [j] : []) : [];
+			const skippers = unbound ? facts.flatMap((o, j) => j !== i && (provides(o, ChunkOptions.eval[0]) || provides(o, KnitExitState)) ? [j] : []) : [];
 			if(skippers.length > 0) {
-				needs.push({ ...where, anyOf: [ChunkOptions.eval[0]], providers: skippers });
+				needs.push({ ...where, anyOf: [ChunkOptions.eval[0], KnitExitState], providers: skippers });
 				continue;
 			}
 			/* a named call no package flowR knows exports may come from any attached package, as flowR may know a package only in part (`make.lp` of `lpSolveAPI`, `glimpse` that `tibble` re-exports), and so may such a value as lazy data (`un_votes` of `unvotes`) */
@@ -1817,10 +1851,11 @@ function boundBefore(graph: DataflowGraph, def: NodeId, read: NodeId): boolean {
 }
 
 /** The key of what the session binds that satisfies `need`, if it binds any: the name itself, or for a variable whatever binds any name (`load`). */
-const bindingOf = (session: Session, need: CellNeed) => need.anyOf.flatMap(want => lookups(want).flatMap(r => [
+const bindingOf = (session: Session, need: Pick<CellNeed, 'anyOf'>) => need.anyOf.flatMap(want => lookups(want).flatMap(r => [
 	sessionKey({ resource: r, name: want.name }), ...want.resource === CellResource.Variable ? [sessionKey({ resource: r, name: AnyName })] : []
 ]).filter(key => session.has(key) && matches(want.kind, session.get(key)?.kind ?? SymbolKind.Any)))[0];
-const satisfied = (session: Session, need: CellNeed) => (bindingOf(session, need) !== undefined) !== (need.absent === true);
+const satisfied = (session: Session, need: CellNeed) => (bindingOf(session, need) !== undefined) !== (need.absent === true)
+	|| need.unless !== undefined && bindingOf(session, { anyOf: need.unless }) !== undefined;
 /** the function definitions a cell running in the session calls: those a need that counts is bound to, as the call of the name resolves to whatever it is bound to then */
 function liveDefinitions(session: Session, needs: readonly CellNeed[]): ReadonlySet<NodeId> {
 	const live = new Set<NodeId>();
@@ -1836,7 +1871,8 @@ const counts = (live: ReadonlySet<NodeId>) => (n: { readonly of?: NodeId }) => n
 /** the needs of a cell running in the session: a read of a function body counts only if the cell calls that function */
 const liveNeeds = (session: Session, needs: readonly CellNeed[]) => needs.filter(counts(liveDefinitions(session, needs)));
 /** whether a cell before set the chunk option for the knitted cell, unless its own header sets it */
-const chunkOption = (session: Session, cell: NotebookCell, option: ChunkOption) => cell.runner === CellRunner.Knitr && cell.sets?.includes(option) !== true && session.has(sessionKey(ChunkOptions[option][0]));
+const chunkOption = (session: Session, cell: NotebookCell, option: ChunkOption) => cell.runner === CellRunner.Knitr
+	&& (option === 'eval' && session.has(sessionKey(KnitExitState)) || cell.sets?.includes(option) !== true && session.has(sessionKey(ChunkOptions[option][0])));
 /** whether knitting goes on after the knitted cell fails, as its options or a cell before say `error = TRUE` */
 const continues = (session: Session, cell: NotebookCell) => cell.tolerant === true || chunkOption(session, cell, 'error');
 /** what the cell misses when it runs in the session: nothing if knitr does not run it, and only softly if knitting goes on after it fails */
@@ -1881,7 +1917,7 @@ function run(session: Session, facts: CellFacts, at = -1, by = new Map<string, n
 			session.delete(sessionKey(e.removes));
 		} else {
 			/* `rm(list = ls())` clears the global environment, but leaves attached names, packages, state, and files alone */
-			for(const key of session.keys().filter(k => k.startsWith(`${CellResource.Variable} `) && !e.except?.includes(k.slice(CellResource.Variable.length + 1) as BrandedIdentifier)).toArray()) {
+			for(const key of session.keys().filter(k => k.startsWith(`${CellResource.Variable} `) && clearsName(e, k.slice(CellResource.Variable.length + 1))).toArray()) {
 				session.delete(key);
 			}
 		}

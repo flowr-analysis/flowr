@@ -2,7 +2,7 @@ import type { Writable } from 'ts-essentials';
 import { hooksUnder } from '../../../../../hooks';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { type DataflowProcessorInformation, processDataflowFor } from '../../../../../processor';
-import { type DataflowInformation, ExitPointType, filterOutLoopExitPoints } from '../../../../../info';
+import { DataflowInformation, ExitPointType, filterOutLoopExitPoints } from '../../../../../info';
 import { findNonLocalReads, linkCircularRedefinitionsWithinALoop, produceNameSharedIdMap, reapplyLoopExitPoints } from '../../../../linker';
 import { processKnownFunctionCall } from '../known-call-handling';
 import { guard } from '../../../../../../util/assert';
@@ -20,6 +20,7 @@ import { applyKills, makeKillsMaybe } from '../../../../../environments/apply-ki
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { linkAmbientStateWithinLoop } from './built-in-ambient-state';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
+import { CodeBindings } from '../../../../../eval/resolve/code-bindings';
 import type { Value } from '../../../../../eval/values/r-value';
 import { RLoopConstructs, RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import type { ResolveInfo } from '../../../../../eval/resolve/alias-tracking';
@@ -38,6 +39,9 @@ const ScalarTypes: ReadonlySet<Value['type']> = new Set(['interval', 'number', '
 function hasElement(value: Value): boolean {
 	return value.type === 'vector' ? Array.isArray(value.elements) && value.elements.length > 0 : ScalarTypes.has(value.type);
 }
+
+/** a value R iterates over no round: `NULL` and an empty vector */
+const hasNoElement = (value: Value) => value.type === 'null' || value.type === 'vector' && Array.isArray(value.elements) && value.elements.length === 0;
 
 type Against<OtherInfo> = DataflowProcessorInformation<OtherInfo & ParentInformation> | ResolveInfo;
 
@@ -97,6 +101,8 @@ export function processForLoop<OtherInfo>(
 
 	/* resolved before the loop variable is bound, as it may share the name of what the vector reads */
 	const nonEmpty = iterates(vectorArg, vector.graph, data);
+	/* a vector with no element in any order of the code (`seq_len(0)`) never runs the body, so nothing in it happens */
+	const empty = CodeBindings.inAnyOrder(vectorArg, data.completeAst.idMap, data.ctx) && alwaysHolds(vectorArg, data, hasNoElement);
 	const variable = processDataflowFor(variableArg, data);
 	let headEnvironments = REnvironment.overwrite(vector.environment, variable.environment);
 	/* only the vector's references and entry point are read past this, its graph is not */
@@ -115,7 +121,7 @@ export function processForLoop<OtherInfo>(
 	}
 	(data as Writable<typeof data>).environment = headEnvironments;
 
-	const body = processDataflowFor(bodyArg, data);
+	const body = empty ? DataflowInformation.initialize(bodyArg.info.id, data) : processDataflowFor(bodyArg, data);
 	const cd = [{ id: name.info.id, when: true }];
 	const bodyRefs = body.in.concat(body.unknownReferences);
 	applyCdsToAllInGraphButConstants(body.graph, bodyRefs, cd);
@@ -148,7 +154,9 @@ export function processForLoop<OtherInfo>(
 	reapplyLoopExitPoints(body.exitPoints, body.in.concat(body.out, body.unknownReferences), nextGraph);
 
 	patchFunctionCall({ nextGraph, rootId, name, data, argumentProcessResult: [variable, vector, body], origin: BuiltInProcName.ForLoop });
-	nextGraph.addEdge(rootId, body.entryPoint, EdgeType.NonStandardEvaluation);
+	if(!empty) {
+		nextGraph.addEdge(rootId, body.entryPoint, EdgeType.NonStandardEvaluation);
+	}
 	nextGraph.addEdge(name.info.id, vector.entryPoint, EdgeType.Reads);
 
 	const variableEntry = ControlFlow.entryOf(variable);

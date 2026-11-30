@@ -41,7 +41,7 @@ import { Ternary } from '../../util/logic';
 import { type REnvironmentInformation, REnvironment } from './environment';
 import type { Value } from '../eval/values/r-value';
 import type { ResolveInfo } from '../eval/resolve/alias-tracking';
-import { resolveAsElement, resolveAsList, resolveAsSeq, resolveAsVector } from '../eval/resolve/resolve';
+import { resolveAsElement, resolveAsList, resolveAsSeq, resolveAsSeqLen, resolveAsVector } from '../eval/resolve/resolve';
 import { resolveAsStringFn } from '../eval/resolve/resolve-strings';
 import { resolveAsComparison, resolveAsGroup, resolveAsLogical } from '../eval/resolve/resolve-operators';
 import { resolveAsGet } from '../eval/resolve/resolve-get';
@@ -425,6 +425,7 @@ export const BuiltInProcessorMapper = {
 export const BuiltInEvalHandlerMapper = {
 	[BuiltInEvalName.Vector]:     resolveAsVector,
 	[BuiltInEvalName.Seq]:        resolveAsSeq,
+	[BuiltInEvalName.SeqLen]:     resolveAsSeqLen,
 	[BuiltInEvalName.Numeric]:    resolveAsNumeric,
 	[BuiltInEvalName.RandomDraw]: resolveAsRandomDraw,
 	[BuiltInEvalName.Comparison]: resolveAsComparison,

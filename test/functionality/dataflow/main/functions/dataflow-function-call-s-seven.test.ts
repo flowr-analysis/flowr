@@ -70,4 +70,14 @@ sample(42)
 			expect(resolvesToFdef, `${callName}() resolves to a (synthetic) function definition`).toBe(true);
 		}
 	});
+	/* each class factory call reads the RNG state the one before it leaves, which is no function it calls (found in the S7 vignette) */
+	test(label('a class factory calls no constructor an earlier call made', ['function-definitions', 'oop-r7-s7'], ['dataflow']), async() => {
+		const analyzer = await analyze(ts, 'library(S7)\nPet <- new_class("Pet")\nCat <- new_class("Cat", parent = Pet)\nCocktail <- new_class("Cocktail")', { assumeLoaded: assumedPackagesOf(undefined) });
+		const g = (await analyzer.dataflow()).graph;
+		const calls = g.vertices(true).filter(([, v]) => DfgVertex.isFunctionCall(v) && Identifier.getName(v.name) === 'new_class').map(([id]) => id).toArray();
+		expect(calls).toHaveLength(3);
+		for(const call of calls) {
+			expect(Dataflow.callTargetsOf(call, g).filter(t => DfgVertex.isFunctionDefinition(g.getVertex(t)) && !String(t).startsWith(`${call}-`))).toEqual([]);
+		}
+	});
 }));

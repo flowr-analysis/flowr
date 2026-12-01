@@ -940,10 +940,19 @@ function ordersRun(orders: number, endless: boolean): string {
 	return `${orders}${more}/${all < 1e9 ? all.toLocaleString('en') : all.toExponential(1)} orders run (${more ? '\u2265' : ''}${share < 1 ? '<1' : Math.round(share)}%)`;
 }
 
-/** saves the orders that run every cell, one per line by the names of the cells */
+/** saves the orders that run every cell, one per line by the names of the cells, as many as the search finds in the configured time */
 function downloadOrders(cells: readonly Cell[]): void {
-	const { runsPerCell: runs, moves, downloadedOrders } = notebookConfig;
-	const lines = workingOrders(cellFacts, false, runs, moves).filter(o => completes(cellFacts, o, runs)).take(downloadedOrders).map(o => o.map(i => nameOfFact(cells, i)).join(', ')).toArray();
+	const { runsPerCell: runs, moves, downloadedOrders, downloadSeconds } = notebookConfig;
+	const until = performance.now() + downloadSeconds * 1000;
+	const found: number[][] = [];
+	for(const o of workingOrders(cellFacts, false, runs, moves).filter(o => completes(cellFacts, o, runs)).take(downloadedOrders)) {
+		found.push(o);
+		if(performance.now() >= until) {
+			break;
+		}
+	}
+	const cut = found.length < downloadedOrders && performance.now() >= until ? [`# the first ${found.length} orders, the search stopped after ${downloadSeconds} s`] : [];
+	const lines = [...cut, ...found.map(o => o.map(i => nameOfFact(cells, i)).join(', '))];
 	const link = el('a', undefined, '');
 	link.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/plain' }));
 	link.download = 'orders.txt';

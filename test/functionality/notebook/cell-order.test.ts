@@ -760,6 +760,13 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			assert.isUndefined(firstWorkingOrder(facts));
 			assert.deepStrictEqual(firstWorkingOrder(facts, 256, RunsPerCell.AtLeastOnce), [0, 1, 0, 2]);
 		});
+		/* found on real notebooks: running a cell again into a new state came before the cells not run yet, which made orders hundreds of cells long */
+		test('an order runs the cells not run yet first', async() => {
+			const facts = await factsOf(parser, ['x <- 1', 'x[1] <- 2', 'print(x)']);
+			for(const mode of Object.values(RunsPerCell)) {
+				assert.deepStrictEqual(firstWorkingOrder(facts, 256, mode), [0, 1, 2], mode);
+			}
+		});
 	});
 	describe('a notebook without cells', () => {
 		for(const [name, text] of [['empty', ''], ['text only', '# Title\n\nNo code.\n'], ['only skipped chunks', '```{r eval=FALSE}\nx\n```\n']]) {

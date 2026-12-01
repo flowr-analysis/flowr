@@ -1797,11 +1797,11 @@ export function runsOf(facts: readonly CellFacts[], runs: RunsPerCell | CellRuns
 }
 
 /**
- * Every order in which the cells run without missing anything, cells earlier in the notebook first, each cell running as
- * often as `runs` allows and moving from cell to cell as `moves` allows. An order that cannot go on, as no cell can run (e.g., after an `rm`), ends a path, and so does one
- * that ran every cell when each has to run. An order may run a cell again only if that leads to a state of the session the
- * path has not been in, so every path ends. Every order along a path that runs the cells that have to run (see
- * {@link completes}) is listed, the longest first.
+ * Every order in which the cells run without missing anything, cells not run yet and earlier in the notebook first, each
+ * cell running as often as `runs` allows and moving from cell to cell as `moves` allows. An order that cannot go on, as
+ * no cell can run (e.g., after an `rm`), ends a path, and so does one that ran every cell. An order may run a cell again
+ * only if that leads to a state of the session the path has not been in, so every path ends. Every order along a path
+ * that runs the cells that have to run (see {@link completes}) is listed, the longest first.
  * With `withLacks`, a cell that lacks what no order provides (see {@link CellFacts#lacks}) does not run either, so that
  * every order listed runs without an error. Without, the orders are those that run as far as the order of the cells is
  * concerned, as a reordering asks.
@@ -1809,15 +1809,16 @@ export function runsOf(facts: readonly CellFacts[], runs: RunsPerCell | CellRuns
 export function* workingOrders(facts: readonly CellFacts[], withLacks = false, runs: RunsPerCell | CellRuns = RunsPerCell.Once, moves = CellMoves.Any): Generator<CellIndex[]> {
 	const each = runsOf(facts, runs);
 	const order: CellIndex[] = [];
-	const again = each.some(repeats), allMust = each.every(runsEvery);
+	const again = each.some(repeats);
 	const seen = new Set<string | undefined>([stateKey([], new Map(), moves)]);
 	function* extend(session: Session): Generator<CellIndex[]> {
 		let extended = false;
-		const complete = ranMust(each, order);
-		for(const [i, f] of again && allMust && complete ? [] : facts.entries()) {
-			if((repeats(each[i]) || !order.includes(i)) && mayMove(moves, order, i) && missingIn(session, f, withLacks).every(n => n.soft)) {
+		const ran = new Set(order), complete = ranMust(each, order);
+		const cells = again ? facts.keys().toArray().sort((a, b) => Number(ran.has(a)) - Number(ran.has(b))) : facts.keys();
+		for(const i of again && ran.size === facts.length ? [] : cells) {
+			if((repeats(each[i]) || !ran.has(i)) && mayMove(moves, order, i) && missingIn(session, facts[i], withLacks).every(n => n.soft)) {
 				const next = new Map(session);
-				run(next, f);
+				run(next, facts[i]);
 				order.push(i);
 				const key = again ? stateKey(order, next, moves) : undefined;
 				if(key === undefined || !seen.has(key)) {

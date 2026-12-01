@@ -1,6 +1,6 @@
 import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
 import { type Line, SourceRange } from '../util/range';
-import { analyzeNotebook, type CellFacts, type CellIndex, checkOrder, firstWorkingOrder, type NotebookCell } from './cell-order';
+import { analyzeNotebook, type CellFacts, type CellIndex, checkOrder, firstWorkingOrder, type NotebookCell, runsFrom, sessionsAlong } from './cell-order';
 
 /** Moving the statement on lines `from` to `to` out of the cell `cell` into a cell of its own just above the cell `before`, or at the end if it is `undefined`. */
 export interface CellSplit {
@@ -10,14 +10,14 @@ export interface CellSplit {
 	readonly before?: CellIndex
 }
 
-const runs = (facts: readonly CellFacts[], order: readonly number[]) => checkOrder(facts, order).every(f => f.missing.every(m => m.soft));
-
 /**
  * For a notebook whose cells need each other in a cycle, so that no order of them runs: the simplest change that breaks the
  * cycle, moving one top-level statement out of its cell into a cell of its own between two others, the first place checked
- * to make the notebook run top to bottom. `undefined` if some order of the cells runs already, or no such move does.
+ * to make the notebook run top to bottom. `undefined` if some order of the cells runs already, or no such move does, or the
+ * search took longer than `seconds` (it analyzes each statement on its own and tries each place for each of them).
  */
-export async function splitForCycle(analyzer: ReadonlyFlowrAnalysisProvider): Promise<CellSplit | undefined> {
+export async function splitForCycle(analyzer: ReadonlyFlowrAnalysisProvider, seconds = Infinity): Promise<CellSplit | undefined> {
+	const end = Date.now() + seconds * 1000;
 	const facts = await analyzeNotebook(analyzer);
 	const cycle = new Set(cellsInCycle(facts));
 	if(facts.length < 2 || cycle.size === 0 || firstWorkingOrder(facts) !== undefined) {
@@ -32,20 +32,31 @@ export async function splitForCycle(analyzer: ReadonlyFlowrAnalysisProvider): Pr
 		})
 		.sort((a, b) => a.unit.from - b.unit.from);
 	const units = await analyzeNotebook(analyzer, statements.map(s => s.unit));
+	if(Date.now() > end) {
+		return undefined;
+	}
 	const inDocument = statements.map((_, i) => i);
 	const firstFailure = checkOrder(units, inDocument).find(f => f.missing.some(m => !m.soft))?.at ?? statements.length;
+	// each order tried runs the statements of the document up to the moved one or its new place, whichever comes first,
+	// and no statement before the first failure of the document fails: so it goes on from the session there
+	const along = sessionsAlong(units, inDocument.slice(0, firstFailure));
 	const impossible = facts.flatMap(f => f.needs.filter(n => n.anyOf.length === 0 && !n.soft).map(n => SourceRange.getStartLine(n.range) ?? -1));
 	for(const [s, { cell, unit }] of statements.entries()) {
 		if(!cycle.has(cell) || impossible.some(line => line < unit.from || line > unit.to)) {
 			continue;
 		}
 		for(const before of [...facts.keys(), undefined]) {
+			if(Date.now() > end) {
+				return undefined;
+			}
 			const at = before === undefined ? statements.length : statements.findIndex(t => t.cell === before);
 			if(Math.min(s, at) > firstFailure) {
 				continue;
 			}
 			const order = [...inDocument.slice(0, at).filter(i => i !== s), s, ...inDocument.slice(at).filter(i => i !== s)];
-			if(runs(units, order)) {
+			// a cell without statements has no place (-1); the order is then tried from the start, as before
+			const from = Math.max(0, Math.min(s, at));
+			if(runsFrom(units, order, from, along[from])) {
 				return { cell, from: unit.from, to: unit.to, before };
 			}
 		}

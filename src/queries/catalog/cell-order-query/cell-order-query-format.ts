@@ -6,7 +6,7 @@ import { metaSince } from '../../query-meta';
 import { CellGraph } from '../../../notebook/cell-graph';
 import { CellRunner } from '../../../project/plugins/file-plugins/files/cell-runner';
 import { type CellSplit, cellsInCycle, splitForCycle } from '../../../notebook/cell-split';
-import { affectedCells, analyzeNotebook, analyzeProject, type projectFiles, type CellRunState, describeFailure, describeHazard, describeLinks, describeRunStates, firstWorkingOrder, type OrderHazard, projectEntry, orderHazards, type RunStateText, runStates, type CellFacts, type CellIndex, checkOrder, describeNeed, type NotebookCell, type OrderFailure, workingOrders, completes, runsOf } from '../../../notebook/cell-order';
+import { affectedCells, analyzeNotebook, analyzeProject, type projectFiles, type CellRunState, describeFailure, describeHazard, describeLinks, describeRunStates, firstWorkingOrder, countOrders, type OrderHazard, projectEntry, orderHazards, type RunStateText, runStates, type CellFacts, type CellIndex, checkOrder, describeNeed, type NotebookCell, type OrderFailure, workingOrders, runsOf } from '../../../notebook/cell-order';
 import { CellMoves, type CellRuns, possibleOrders, RunsPerCell } from '../../../notebook/runs-per-cell';
 
 /**
@@ -70,8 +70,12 @@ export interface CellOrderAnswer {
 	readonly states?:     readonly CellRunState[]
 	readonly graph?:      CellGraph
 	readonly texts?:      CellOrderTexts
-	/** how many orders run all cells, counting at most the configured `notebook.countedOrders` */
+	/** how many orders run all cells, counting at most the configured `notebook.countedOrders` and searching at most `notebook.orderSearchSeconds` */
 	readonly count:       number
+	/** what ended the count early: `limit` (there are at least `count` orders) or `time` (there may be more), omitted if it counted all */
+	readonly countCut?:   'limit' | 'time'
+	/** the cells that lack what no cell binds (see {@link CellFacts#lacks}): they fail in every order, which the orders do not show */
+	readonly lacking:     readonly CellIndex[]
 	/** how many orders there are at all as the cells run as often as assumed, omitted if they are endless (cells may run again) */
 	readonly possible?:   number
 	/** the cells that need each other so that no order runs them, and the move of one statement that mends it, if one does */
@@ -89,17 +93,20 @@ async function executeCellOrderQuery({ analyzer }: BasicQueryData, queries: read
 	const results = await Promise.all(queries.map(async(q): Promise<CellOrderAnswer> => {
 		const facts = q.files ? await analyzeProject(analyzer, q.files === 'every') : await analyzeNotebook(analyzer, q.cells, q.runner as CellRunner | undefined);
 		const order = q.order ?? facts.map((_, i) => i);
-		const { runsPerCell, moves: configured, countedOrders } = analyzer.flowrConfig.notebook;
+		const { runsPerCell, moves: configured, countedOrders, orderSearchSeconds } = analyzer.flowrConfig.notebook;
 		const moves = (q.moves ?? configured) as CellMoves;
 		const runs = (q.runs ?? runsPerCell) as RunsPerCell | CellRuns;
 		const possible = possibleOrders(runsOf(facts, runs), moves);
-		const orders = q.orders ? workingOrders(facts, true, runs, moves).take(q.orders + 1).toArray() : undefined;
+		// the orders as far as the order of the cells is concerned, as checkOrder (failures) and firstOrder see them: what a
+		// cell lacks fails it in every order alike, so it is told apart (lacking) instead of ending each order there
+		const orders = q.orders ? workingOrders(facts, false, runs, moves).take(q.orders + 1).toArray() : undefined;
 		const failures = checkOrder(facts, order);
 		const hazards = orderHazards(facts);
 		const states = q.session === undefined ? undefined : runStates(facts, q.session, new Set(q.edited));
 		/* a file goes by its name, a cell is a cell */
 		const name = (i: CellIndex) => q.files ? q.names?.[i] ?? facts[i].cell.file ?? `file ${i + 1}` : `cell ${q.names?.[i] ?? i + 1}`;
-		const first = firstWorkingOrder(facts, countedOrders, runs, moves);
+		const first = firstWorkingOrder(facts, countedOrders, runs, moves, orderSearchSeconds);
+		const counted = countOrders(facts, countedOrders, orderSearchSeconds, runs, moves);
 		const cycle = first === undefined ? cellsInCycle(facts) : [];
 		return {
 			cells:      facts,
@@ -108,9 +115,11 @@ async function executeCellOrderQuery({ analyzer }: BasicQueryData, queries: read
 			hazards,
 			orders:     orders?.slice(0, q.orders),
 			firstOrder: first,
-			count:      workingOrders(facts, true, runs, moves).take(countedOrders).filter(o => completes(facts, o, runs)).toArray().length,
+			count:      counted.count,
+			countCut:   counted.cut,
+			lacking:    facts.flatMap((f, i) => f.lacks.some(n => !n.soft) ? [i] : []),
 			possible:   Number.isFinite(possible) ? possible : undefined,
-			cycle:      cycle.length === 0 ? undefined : { cells: cycle, split: q.files ? undefined : await splitForCycle(analyzer) },
+			cycle:      cycle.length === 0 ? undefined : { cells: cycle, split: q.files ? undefined : await splitForCycle(analyzer, orderSearchSeconds) },
 			entry:      q.files ? projectEntry(analyzer) : undefined,
 			more:       orders === undefined ? undefined : orders.length > (q.orders ?? 0),
 			affected:   q.changed === undefined ? undefined : affectedCells(facts, q.changed),

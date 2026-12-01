@@ -1840,6 +1840,35 @@ export function checkOrder(facts: readonly CellFacts[], order: readonly CellInde
 	});
 }
 
+/** The session as a fresh one holds it after some cells ran, as {@link sessionsAlong} hands it out. */
+export type OrderSession = ReadonlyMap<string, unknown>;
+
+/** The sessions along `order` in a fresh session: the one before the first cell, after the first, and so on, as {@link checkOrder} runs them. */
+export function sessionsAlong(facts: readonly CellFacts[], order: readonly CellIndex[]): OrderSession[] {
+	const session: Session = new Map();
+	const along: OrderSession[] = [new Map(session)];
+	for(const cell of order) {
+		run(session, facts[cell]);
+		along.push(new Map(session));
+	}
+	return along;
+}
+
+/**
+ * Whether `order` runs without a cell missing what is not soft, as {@link checkOrder} tells, given that its first `start`
+ * cells ran into `session` (see {@link sessionsAlong}) without; it stops at the first cell that misses something.
+ */
+export function runsFrom(facts: readonly CellFacts[], order: readonly CellIndex[], start = 0, session: OrderSession = new Map()): boolean {
+	const now: Session = new Map(session as Session);
+	for(let at = start; at < order.length; at++) {
+		if(missingIn(now, facts[order[at]]).some(n => !n.soft)) {
+			return false;
+		}
+		run(now, facts[order[at]]);
+	}
+	return true;
+}
+
 /** the cells that ran and the session after them, the same for two paths that lead to the same state */
 const stateKey = (order: readonly CellIndex[], session: Session, moves: CellMoves) => JSON.stringify([uniqueArray(order).sort((x, y) => x - y), [...session].sort(([x], [y]) => x.localeCompare(y)), moves === CellMoves.Any ? -1 : order.at(-1)]);
 
@@ -1957,9 +1986,49 @@ export function orderHazards(facts: readonly CellFacts[]): OrderHazard[] {
 	}));
 }
 
-/** The first order that runs every cell `runs` asks for, moving as `moves` allows, preferring the order of the notebook, if one of the first `tries` orders is one. */
-export function firstWorkingOrder(facts: readonly CellFacts[], tries = 256, runs: RunsPerCell | CellRuns = RunsPerCell.Once, moves = CellMoves.Any): CellIndex[] | undefined {
-	return workingOrders(facts, false, runs, moves).take(tries).find(o => completes(facts, o, runs));
+/**
+ * The first order that runs every cell `runs` asks for, moving as `moves` allows, preferring the order of the notebook, if
+ * one of the first `tries` orders is one and the search takes no longer than `seconds`.
+ */
+export function firstWorkingOrder(facts: readonly CellFacts[], tries = 256, runs: RunsPerCell | CellRuns = RunsPerCell.Once, moves = CellMoves.Any, seconds = Infinity): CellIndex[] | undefined {
+	const end = Date.now() + seconds * 1000;
+	let tried = 0;
+	for(const order of workingOrders(facts, false, runs, moves)) {
+		if(completes(facts, order, runs)) {
+			return order;
+		}
+		if(++tried >= tries || Date.now() > end) {
+			return undefined;
+		}
+	}
+	return undefined;
+}
+
+/** How many orders a search counted (see {@link countOrders}), and what ended it early, if anything did. */
+export interface OrderCount {
+	readonly count: number
+	/** `limit`: there are at least `count` orders, `time`: the search ran out of time, so there may be more */
+	readonly cut?:  'limit' | 'time'
+}
+
+/**
+ * Counts the orders that run every cell `runs` asks for, moving as `moves` allows, up to `limit` of them and for at most
+ * `seconds`. As {@link checkOrder} does, it treats what a cell lacks (see {@link CellFacts#lacks}) as provided, since no
+ * order helps with it: so a notebook whose order of the cells is fine counts its orders even if a cell lacks something.
+ */
+export function countOrders(facts: readonly CellFacts[], limit: number, seconds = Infinity, runs: RunsPerCell | CellRuns = RunsPerCell.Once, moves = CellMoves.Any): OrderCount {
+	const end = Date.now() + seconds * 1000;
+	let count = 0, seen = 0;
+	for(const order of workingOrders(facts, false, runs, moves)) {
+		if(completes(facts, order, runs) && ++count >= limit) {
+			return { count, cut: 'limit' };
+		}
+		/* the clock is read now and then only, it costs more than an order */
+		if(++seen % 64 === 0 && Date.now() > end) {
+			return { count, cut: 'time' };
+		}
+	}
+	return { count };
 }
 
 /** How to move the cells of a notebook so that it runs top to bottom: the lines `from` to `to` become `text`. */

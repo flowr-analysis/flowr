@@ -8,7 +8,7 @@ import { CellGraph } from '../../../src/notebook/cell-graph';
 import { describeOrder } from '../../../src/notebook/order-text';
 import { CellMoves, mayMove, possibleOrders, RunsPerCell } from '../../../src/notebook/runs-per-cell';
 import { DfEdge, EdgeType } from '../../../src/dataflow/graph/edge';
-import { affectedCells, analyzeNotebook, CellResource, describeFailure, describeLinks, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders, completes, firstWorkingOrder, runsOf, type CellFacts } from '../../../src/notebook/cell-order';
+import { countOrders, runsFrom, sessionsAlong, affectedCells, analyzeNotebook, CellResource, describeFailure, describeLinks, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders, completes, firstWorkingOrder, runsOf, type CellFacts } from '../../../src/notebook/cell-order';
 import type { KnownParser } from '../../../src/r-bridge/parser';
 import { CellRunner } from '../../../src/project/plugins/file-plugins/files/cell-runner';
 import { expFn, fakeSigDb } from '../_helper/sigdb';
@@ -1074,6 +1074,36 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		}
 		test('as far as the order is concerned, a cell lacking what no cell binds runs in every order', async() => {
 			assert.lengthOf(workingOrders(await factsOf(parser, ['if (FALSE) x <- 1', 'y <- x + 1', 'z <- 1'])).toArray(), 6);
+		});
+		/* found on real notebooks: the count stopped at orders that lack what no cell binds, while the failures of the document order did not, so a notebook ran top to bottom but had no order */
+		test('the count treats what a cell lacks as checkOrder does', async() => {
+			const facts = await factsOf(parser, ['if (FALSE) x <- 1', 'y <- x + 1', 'z <- 1']);
+			assert.isEmpty(checkOrder(facts, [0, 1, 2]).filter(f => f.missing.some(m => !m.soft)));
+			assert.deepStrictEqual(countOrders(facts, 256), { count: 6 });
+		});
+		/* found on real notebooks: orders that get stuck came first and used up the count, which then said no order runs; here 0 1 gets stuck, 0 2 1 and 1 0 2 run (rm of a name not there only warns) */
+		test('orders that get stuck do not use up the count', async() => {
+			const facts = await factsOf(parser, ['x <- 1', 'rm(x)', 'print(x)']);
+			assert.deepStrictEqual(workingOrders(facts).next().value, [0, 1]);
+			assert.deepStrictEqual(countOrders(facts, 1), { count: 1, cut: 'limit' });
+			assert.deepStrictEqual(countOrders(facts, 256), { count: 2 });
+		});
+		test('going on from a session along the document tells what checking the whole order tells', async() => {
+			const facts = await factsOf(parser, ['x <- 1', 'y <- x + 1', 'rm(x)', 'z <- y + 1', 'print(x)']);
+			const along = sessionsAlong(facts, [0, 1, 2, 3, 4]);
+			// the cells before `start` are those of the document, and none of them fails there (print(x) after rm(x) does)
+			const fails = checkOrder(facts, [0, 1, 2, 3, 4]).find(f => f.missing.some(m => !m.soft))?.at ?? 5;
+			for(const order of [[0, 1, 2, 3, 4], [0, 1, 3, 4, 2], [0, 4, 1, 2, 3], [1, 0, 2, 3, 4]]) {
+				const whole = checkOrder(facts, order).every(f => f.missing.every(m => m.soft));
+				const shared = order.findIndex((c, i) => c !== i);
+				for(let start = 0; start <= Math.min(shared < 0 ? order.length : shared, fails); start++) {
+					assert.strictEqual(runsFrom(facts, order, start, along[start]), whole, `${order.join(' ')} from ${start}`);
+				}
+			}
+		});
+		test('a count out of time says so', async() => {
+			const facts = await factsOf(parser, Array.from({ length: 9 }, (_, i) => `x${i} <- ${i}`));
+			assert.deepStrictEqual(countOrders(facts, Infinity, 0).cut, 'time');
 		});
 		test('a failure under warnings as errors says why', async() => {
 			const facts = await scriptFacts(parser, ['options(warn = 2)', 'x <- log(-1)']);

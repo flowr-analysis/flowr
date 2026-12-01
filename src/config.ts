@@ -147,7 +147,7 @@ export interface NotebookConfig {
 	readonly shownOrders:        number
 	/** how many orders that run all cells the playground saves at most when downloading them (default 100,000) */
 	readonly downloadedOrders:   number
-	/** how many seconds the playground at most searches for the orders that run all cells before it saves those it found as a file (default 5), as cells that may run again can make the search take minutes */
+	/** how many seconds the cell-order query at most counts the orders that run all cells, searches for the first of them, and for a statement to move out of a cycle, and the playground searches for them before it saves those it found as a file (default 5), as large notebooks and cells that may run again can make the search take minutes */
 	readonly orderSearchSeconds: number
 }
 
@@ -807,7 +807,7 @@ export const FlowrConfig = {
 			countedOrders:      Joi.number().integer().min(1).optional().description('How many orders of the cells the cell-order query and the playground count at most.'),
 			shownOrders:        Joi.number().integer().min(0).optional().description('How many of the orders that run all cells the playground shows.'),
 			downloadedOrders:   Joi.number().integer().min(1).optional().description('How many orders that run all cells the playground saves at most when downloading them.'),
-			orderSearchSeconds: Joi.number().min(0).optional().description('How many seconds the playground at most searches for the orders that run all cells before it saves those it found as a file.')
+			orderSearchSeconds: Joi.number().min(0).optional().description('How many seconds the cell-order query at most counts the orders that run all cells, searches for the first of them, and for a statement to move out of a cycle, and the playground searches for them before it saves those it found as a file.')
 		}).optional().description('How flowR splits notebooks into cells and how many orders of their cells it works through.'),
 		linter: Joi.object({
 			disabledRules: Joi.array().items(Joi.string()).description('Linting rule names excluded from the default rule set (a rule requested explicitly via a linter query still runs). Usually set per project kind via specializeConfig.'),

@@ -127,6 +127,8 @@ export interface BuiltInIdentifierConstant<T = unknown> extends IdentifierRefere
 }
 
 export interface DefaultBuiltInProcessorConfiguration extends BuiltInFnInfo {
+	/** the call holds the arguments its {@link BuiltInFnInfo#sig} does not state forced as promises, as a function of a package written in R does */
+	readonly promises?:            boolean,
 	readonly cfg?:                 ExitPointType,
 	/** the call jumps as {@link DefaultBuiltInProcessorConfiguration#cfg} says unless this holds for its arguments */
 	readonly cfgUnless?:           AmbientCondition,
@@ -194,7 +196,7 @@ function defaultBuiltInProcessor<OtherInfo>(
 	args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[],
 	rootId: NodeId,
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
-	{ useAsProcessor = BuiltInProcName.Default, readAllArguments, cfg, cfgUnless, alternativeArgsFrom, hasUnknownSideEffects, locks, ambient, scope, treatAsFnCall, markArgsAsNSE: nse, markArgsAsMasked: masked, keepArgumentOut, sig, readsFrame, readsDots }: DefaultBuiltInProcessorConfiguration
+	{ useAsProcessor = BuiltInProcName.Default, readAllArguments, cfg, cfgUnless, alternativeArgsFrom, hasUnknownSideEffects, locks, ambient, scope, treatAsFnCall, markArgsAsNSE: nse, markArgsAsMasked: masked, keepArgumentOut, sig, promises, readsFrame, readsDots }: DefaultBuiltInProcessorConfiguration
 ): DataflowInformation {
 	if(scope !== undefined) {
 		/* what the scope does to the state around its code, then what the call itself does (`capture.output(..., file = "a.txt")` writes the file) */
@@ -210,7 +212,7 @@ function defaultBuiltInProcessor<OtherInfo>(
 	const nsePositions = nse === undefined ? undefined : new Set(nseArgumentPositions(nse, args.length, first));
 	let lastEnv = data.environment;
 	const { information: processed, processedArguments } = processKnownFunctionCall({
-		name, args, rootId, data, sig, alternativeArgsFrom,
+		name, args, rootId, data, sig, promises, alternativeArgsFrom,
 		keepArgumentGraphs: nse !== undefined || masked !== undefined,
 		origin:             useAsProcessor,
 		nonFunction:        dataArgumentSymbols(args, sig),

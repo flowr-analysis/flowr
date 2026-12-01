@@ -2,6 +2,7 @@ import { type CellFacts, checkOrder, workingOrders } from './cell-order';
 import { CellGraph } from './cell-graph';
 import type { DataflowGraph } from '../dataflow/graph/graph';
 import { DataflowMermaid } from '../util/mermaid/dfg';
+import type { MermaidMarkdownMark } from '../util/mermaid/info';
 import { Mermaid } from '../util/mermaid/mermaid';
 
 const MaxShownOrders = 64;
@@ -16,11 +17,13 @@ export const CellOrderMermaid = {
 	name: 'CellOrderMermaid',
 	/**
 	 * The {@link CellGraph} of the notebook, its vertices boxed by cell: each read of what another cell provides with a reads edge
-	 * to where that cell binds it, the reads failing top to bottom and those of a cell building on its own result marked.
+	 * to where that cell binds it, the reads failing top to bottom and the self-loops of a cell building on its own result marked.
 	 */
 	graph(this: void, facts: readonly CellFacts[], dataflow: DataflowGraph, label: (cell: number) => string = i => `cell ${i + 1}`): string {
 		const graph = CellGraph.compute(dataflow, facts);
-		const mark = new Set([...checkOrder(facts, facts.map((_, i) => i)).flatMap(f => f.missing.filter(m => !m.soft).map(m => m.id)), ...CellGraph.selfLoops(facts).map(h => h.need.id)]);
+		const loops = CellGraph.selfLoops(facts).flatMap(h => [...graph.edgesFrom(h.need.id)].map(([to]) => to)
+			.filter(to => facts[h.cell].effects.some(e => 'binds' in e && e.id === to)).flatMap(to => [h.need.id, `${h.need.id}->${to}`]));
+		const mark = new Set<MermaidMarkdownMark>([...checkOrder(facts, facts.map((_, i) => i)).flatMap(f => f.missing.filter(m => !m.soft).map(m => m.id)), ...loops]);
 		return DataflowMermaid.convert({ graph, prefix: 'flowchart BT', includeEnvironments: false, simplified: true, mark, groups: CellGraph.groups(graph, facts, label) }).string;
 	},
 	/** the working orders as a tree of the cells they run first, an order that cannot run all cells ends in a stuck leaf */

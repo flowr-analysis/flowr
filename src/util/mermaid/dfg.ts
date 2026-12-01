@@ -233,7 +233,7 @@ function vertexToMermaid(info: DataflowGraphVertexInfo, mermaid: MermaidGraph, i
 			fCall ? displayFunctionArgMapping(info.args) : '' + (DfgVertex.isFunctionDefinition(info) && info.mode && info.mode.length > 0 ? Mermaid.escape(JSON.stringify(info.mode)) : '')
 		}\`"${close}`);
 	}
-	if(mark?.has(id)) {
+	if(mark?.has(origId) || mark?.has(id)) {
 		mermaid.nodeLines.push(`    style ${idPrefix}${id} ${mermaid.markStyle.vertex} `);
 	}
 	if(mermaid.rootGraph.unknownSideEffects.values().some(l => NodeId.normalize(UnknownSideEffect.id(l)) === NodeId.normalize(origId))) {

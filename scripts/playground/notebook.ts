@@ -13,6 +13,7 @@ import { codeOfInput, isRSession, parseRSession, PromptWidth } from './r-session
 import { jupyterRecordedRuns } from '../../src/project/plugins/file-plugins/files/flowr-jupyter-file';
 import { parseSweave } from '../../src/project/plugins/file-plugins/files/flowr-sweave-file';
 import type { SourceRange } from '../../src/util/range';
+import { FlowrConfig, type NotebookConfig } from '../../src/config';
 import { affectedCells, type CellFacts, cellLinks, checkOrder, describeFailure, describeHazard, describeRunStates, orderHazards, reorderCells, runStates, RunState, workingOrders } from '../../src/notebook/cell-order';
 
 /** Whether the file is an R Markdown or Quarto document. */
@@ -728,10 +729,13 @@ const outputsChanged = StateEffect.define<null>();
 let cellFacts: readonly CellFacts[] = [];
 /** the file the facts are of, as another file opened before its analysis is done must not show them */
 let cellFactsOf: string | undefined;
+/** how the analysis that found the facts was configured to treat notebooks */
+let notebookConfig: NotebookConfig = FlowrConfig.default().notebook;
 
 /** shows what the last analysis of the file `name` found the cells to need and provide, so runs and edits mark the cells they affect */
-export function showCellFacts(view: EditorView, facts: readonly CellFacts[], name: string, split?: CellSplit): void {
+export function showCellFacts(view: EditorView, facts: readonly CellFacts[], name: string, config: NotebookConfig, split?: CellSplit): void {
 	cellFacts = facts;
+	notebookConfig = config;
 	cellSplit = split;
 	cellFactsOf = name;
 	view.dispatch({ effects: outputsChanged.of(null) });
@@ -857,6 +861,25 @@ function nameOfFact(cells: readonly Cell[], i: number): string {
 	return cell === undefined ? `inline L${cellFacts[i]?.cell.from ?? i + 1}` : titleOf(cell, cells);
 }
 
+/** the number of the cell flowR sees as `i`, or the line of inline code */
+function numberOfFact(cells: readonly Cell[], i: number): string {
+	const cell = cellOfFact(cells, i);
+	return cell === undefined ? `L${cellFacts[i]?.cell.from ?? i + 1}` : String(cells.filter(c => c.kind === 'code' && c.runs).indexOf(cell) + 1);
+}
+
+/** `n!`, the number of orders of `n` cells */
+const orderCount = (n: number) => Array.from({ length: n }, (_, i) => i + 1).reduce((a, b) => a * b, 1);
+
+/** saves the orders that run every cell, one per line by the names of the cells */
+function downloadOrders(cells: readonly Cell[]): void {
+	const lines = workingOrders(cellFacts).filter(o => o.length === cellFacts.length).take(notebookConfig.downloadedOrders).map(o => o.map(i => nameOfFact(cells, i)).join(', ')).toArray();
+	const link = el('a', undefined, '');
+	link.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/plain' }));
+	link.download = 'orders.txt';
+	link.click();
+	URL.revokeObjectURL(link.href);
+}
+
 /** what the notebook in `state` calls the cells flowR sees, by their index */
 export function cellNamer(state: EditorState, name: string): (i: number) => string {
 	const cells = cellsOf(state, isMarkdownDocument(name));
@@ -875,15 +898,20 @@ function topToBottomFailures(cells: readonly Cell[]): Map<number, string> {
 const linesOf = (split: CellSplit) => split.from === split.to ? `line ${split.from}` : `lines ${split.from} to ${split.to}`;
 /** the move of one statement that breaks a cycle of cells, if the notebook has one and a move mends it */
 let cellSplit: CellSplit | undefined;
-/** how many orders the panel counts, and how many of them it shows */
-const CountedOrders = 256, SampledOrders = 5;
-/** the orders that run every cell: the first, how many, and a few of them */
-let ordersOf: { readonly facts: readonly CellFacts[], readonly first: readonly number[] | undefined, readonly count: number, readonly samples: readonly (readonly number[])[] } | undefined;
+/** the orders that run every cell, for the facts they are of */
+interface WorkingOrders {
+	readonly facts: readonly CellFacts[]
+	/** the first order that runs every cell, if one does */
+	readonly first: readonly number[] | undefined
+	/** how many orders run every cell, counting at most the configured `countedOrders` */
+	readonly count: number
+}
+let ordersOf: WorkingOrders | undefined;
 /* the orders depend on the facts alone, which change with an analysis, not with every key */
-function ordersOfFacts(): NonNullable<typeof ordersOf> {
+function ordersOfFacts(): WorkingOrders {
 	if(ordersOf?.facts !== cellFacts) {
-		const orders = workingOrders(cellFacts).take(CountedOrders).filter(o => o.length === cellFacts.length).toArray();
-		ordersOf = { facts: cellFacts, first: orders[0], count: orders.length, samples: orders.slice(0, SampledOrders) };
+		const orders = workingOrders(cellFacts).take(notebookConfig.countedOrders).filter(o => o.length === cellFacts.length).toArray();
+		ordersOf = { facts: cellFacts, first: orders[0], count: orders.length };
 	}
 	return ordersOf;
 }
@@ -1223,8 +1251,9 @@ function detailRows(head: string, links: readonly CellLink[], chipOf: (c: CellCh
 
 /** a cell as the panel names it, with the line its code starts at */
 interface CellChip {
-	readonly name:  string
-	readonly line?: number
+	readonly name:   string
+	readonly title?: string
+	readonly line?:  number
 }
 
 /** what the status of a notebook says, compared to tell whether it has to be drawn again */
@@ -1245,8 +1274,8 @@ interface NotebookStatus {
 	readonly cells:    number
 	/** how many of the first 256 orders run all cells */
 	readonly orders:   number
-	/** a few of the orders that run all cells, by the names of the cells */
-	readonly samples:  readonly (readonly CellChip[])[]
+	/** the first order that runs all cells, by the numbers of the cells, if it is not top to bottom */
+	readonly sample:   readonly CellChip[]
 	/** the cells that need each other so that no order runs them */
 	readonly cycle:    readonly string[]
 	/** the runs so far, by cell name, whether they went wrong, how long they took, and the line of the cell */
@@ -1292,7 +1321,7 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 			links:   linksOf(cellFacts, c => ({ name: nameOfFact(cells, c), line: cellFacts[c]?.cell.from })),
 			cells:   cellFacts.length,
 			orders:  ordersOfFacts().count,
-			samples: ordersOfFacts().samples.map(o => o.map(i => ({ name: nameOfFact(cells, i), line: cellFacts[i]?.cell.from }))),
+			sample:  ordersOfFacts().first?.every((c, at) => c === at) === false ? ordersOfFacts().first?.map(i => ({ name: numberOfFact(cells, i), title: nameOfFact(cells, i), line: cellFacts[i]?.cell.from })) ?? [] : [],
 			cycle:   ordersOfFacts().first === undefined ? cellsInCycle(cellFacts).map(i => nameOfFact(cells, i)) : [],
 			trace:   ran(state).map(r => {
 				const cell = cellOfRun(state, code, r);
@@ -1314,7 +1343,7 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 				view.focus();
 			}
 		};
-		const chipOf = (c: CellChip, cls = '') => button(`nbstep${cls}`, c.name, 'go to the cell', () => jump(c.line));
+		const chipOf = (c: CellChip, cls = '') => button(`nbstep${cls}`, c.name, c.title === undefined ? 'go to the cell' : `go to cell ${c.title}`, () => jump(c.line));
 		const wrong = failing.length > 0 || issues.length > 0;
 		const key = JSON.stringify([failing, issues]);
 		if(wrong && key !== statusSeen) {
@@ -1335,11 +1364,11 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 		if(shown.cycle.length > 0) {
 			panel.append(...headed('No order runs all cells', true, `cells ${shown.cycle.join(', ')} need each other${cellSplit === undefined ? '' : `: moving ${linesOf(cellSplit)} into a cell of their own mends it`}`));
 		} else {
-			/* how many orders run, and a few of them to go by */
-			panel.append(el('div', 'nbpanel-head', orders >= CountedOrders ? `${CountedOrders} or more orders run all cells` : orders === 1 ? 'One order runs all cells' : `${orders} orders run all cells`),
-				...shown.samples.map(sample => stepsLine(sample.map(c => chipOf(c)))));
-			if(orders > shown.samples.length) {
-				panel.append(el('div', 'nbpanel-line nbpanel-muted', `and ${orders >= CountedOrders ? 'many' : orders - shown.samples.length} more`));
+			const all = orderCount(shown.cells), share = orders / all * 100, more = orders >= notebookConfig.countedOrders ? '+' : '';
+			panel.append(el('div', 'nbpanel-head', `${orders}${more}/${shown.cells > 12 ? `${shown.cells}!` : all.toLocaleString('en')} orders run (${more ? '\u2265' : ''}${share < 1 ? '<1' : Math.round(share)}%)`),
+				shown.sample.length === 0 ? el('div', 'nbpanel-line', 'top to bottom') : stepsLine(shown.sample.map(c => chipOf(c))));
+			if(orders > 1) {
+				panel.append(wrap('div', 'nbpanel-line', button('nbpanel-link', 'download all orders', 'save every order that runs all cells as a text file', () => downloadOrders(cellsOf(view.state, markdown)))));
 			}
 		}
 		panel.append(...detailRows('Cell details', links, chipOf));
@@ -1424,14 +1453,14 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
  * The status of a project of several scripts that read of each other, shown as the notebook status is: whether an entry
  * file says in which order they run, else the order that works. Nothing shows for a project whose files do not read of each other.
  */
-export function showProjectStatus(host: HTMLElement, facts: readonly CellFacts[], entry: string | undefined, name: (i: number) => string, open: (file: string) => void, fix: () => void): void {
+export function showProjectStatus(host: HTMLElement, facts: readonly CellFacts[], config: NotebookConfig, entry: string | undefined, name: (i: number) => string, open: (file: string) => void, fix: () => void): void {
 	const chip = (i: number): CellChip => ({ name: name(i), line: i });
 	const links = linksOf(facts, chip);
 	if(links.length === 0) {
 		host.hidden = true;
 		return;
 	}
-	const order = workingOrders(facts).take(256).find(o => o.length === facts.length);
+	const order = workingOrders(facts).take(config.countedOrders).find(o => o.length === facts.length);
 	const wrong = entry === undefined;
 	/* the label stays short however many files there are, the panel names them */
 	const toggle = statusChip(wrong, !wrong, 'how the files of the project run together', !wrong ? `runs via ${entry}` : order === undefined ? 'files in a cycle' : `${facts.length} files, no main.R`, () => panel.toggleAttribute('hidden'));

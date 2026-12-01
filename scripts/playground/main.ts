@@ -3207,7 +3207,7 @@ async function showFileOrder(built: FlowrAnalyzer): Promise<void> {
 		const found = (answer.linter.results['project-entry-point'] as { results?: readonly { quickFix?: readonly LintQuickFix[] }[] } | undefined)?.results ?? [];
 		applyFixes(found.flatMap(f => f.quickFix ?? []));
 	});
-	showProjectStatus(host, facts, projectEntry(built), i => fileName(facts[i].cell.file), file => openFile(files.find(f => file.endsWith(f.name))?.name ?? file), fix);
+	showProjectStatus(host, facts, built.flowrConfig.notebook, projectEntry(built), i => fileName(facts[i].cell.file), file => openFile(files.find(f => file.endsWith(f.name))?.name ?? file), fix);
 }
 
 /** the tabs the page fills itself, only the open one being built */
@@ -3631,7 +3631,7 @@ async function analyze(): Promise<number> {
 	editor.dispatch({ effects: setLints.of(marked) });
 	/* the lint rule on the cell order derived these already, so this costs no analysis; a transcript reaches flowR as a script, so its commands are named here */
 	const transcript = isRSession(files[active].name, textOf(active)) ? parseRSession(textOf(active)).flatMap(c => c.kind === 'input' ? [{ from: c.firstLine, to: c.firstLine + c.lines.length - 1 }] : []) : undefined;
-	showCellFacts(editor, await analyzeNotebook(built, transcript), files[active].name, transcript === undefined ? await splitForCycle(built) : undefined);
+	showCellFacts(editor, await analyzeNotebook(built, transcript), files[active].name, built.flowrConfig.notebook, transcript === undefined ? await splitForCycle(built) : undefined);
 	shownLints = marked;
 	const fixable = found.flatMap(f => f.quickFix);
 	const acts = wrap('span', 'acts', ...fixable.length > 0 ? [fixButton(fixable, `fix ${fixable.length}`, uniqueArray(fixable.map(fix => fix.description)).join('\n'))] : [], suggestRule());

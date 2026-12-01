@@ -107,6 +107,7 @@ export const enum PkgName {
 	NorTest      = 'nortest',
 	OpenImageR   = 'OpenImageR',
 	OpenXlsx     = 'openxlsx',
+	Openssl      = 'openssl',
 	Osfr         = 'osfr',
 	Pak          = 'pak',
 	Pacman       = 'pacman',

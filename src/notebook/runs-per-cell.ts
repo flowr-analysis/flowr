@@ -33,14 +33,42 @@ const factorial = (n: number) => Array.from({ length: n }, (_, i) => i + 1).redu
 const choose = (n: number, k: number) => factorial(n) / (factorial(k) * factorial(n - k));
 
 /**
- * How many orders there are of cells that run as often as `runs` says for each, `Infinity` if one may run again.
- * Every order runs each cell that has to run and any of the others, the empty order not counted.
+ * Which cell an order may run next, after the cell it ran last: any (a live session), never one above the last
+ * (`never-back`), never one more than a single step below it (`never-forward`), or only the last again or one that did
+ * not run yet, so the runs of each cell form one block (`blocks`).
  */
-export function possibleOrders(runs: readonly RunsPerCell[]): number {
+export enum CellMoves {
+	Any = 'any',
+	NeverBack = 'never-back',
+	NeverForward = 'never-forward',
+	Blocks = 'blocks'
+}
+
+/** whether an order that ran the cells of `order` may run `cell` next */
+export function mayMove(moves: CellMoves, order: readonly number[], cell: number): boolean {
+	const last = order.at(-1) ?? -1;
+	switch(moves) {
+		case CellMoves.NeverBack:    return cell >= last;
+		case CellMoves.NeverForward: return cell <= last + 1;
+		case CellMoves.Blocks:       return cell === last || !order.includes(cell);
+		default:                     return true;
+	}
+}
+
+/**
+ * How many orders there are of cells that run as often as `runs` says for each, in document order, and move as `moves`
+ * allows, `Infinity` if one may run again. Every order runs each cell that has to run and any of the others, the empty
+ * order not counted. Without runs again, an order never going back runs the cells top to bottom, and one never going
+ * forward runs the first cells of the notebook.
+ */
+export function possibleOrders(runs: readonly RunsPerCell[], moves = CellMoves.Any): number {
 	if(runs.some(repeats)) {
 		return Infinity;
 	}
-	const must = runs.filter(runsEvery).length, may = runs.length - must;
-	const all = arraySum(Array.from({ length: may + 1 }, (_, k) => choose(may, k) * factorial(must + k)));
-	return must === 0 ? all - 1 : all;
+	const must = runs.filter(runsEvery).length, may = runs.length - must, empty = must === 0 ? 1 : 0;
+	switch(moves) {
+		case CellMoves.NeverBack:    return 2 ** may - empty;
+		case CellMoves.NeverForward: return runs.length - Math.max(runs.findLastIndex(runsEvery), 0);
+		default:                     return arraySum(Array.from({ length: may + 1 }, (_, k) => choose(may, k) * factorial(must + k))) - empty;
+	}
 }

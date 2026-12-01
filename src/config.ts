@@ -25,7 +25,7 @@ import type { BuiltInFlowrPluginArgs, BuiltInFlowrPluginName } from './project/p
 import { type FlowrGasConfig, GasWikiRef } from './gas';
 import type { InputClassifierConfig } from './queries/catalog/input-sources-query/simple-input-classifier';
 import { InputType } from './queries/catalog/input-sources-query/input-types';
-import { type CellRuns, RunsPerCell } from './notebook/runs-per-cell';
+import { CellMoves, type CellRuns, RunsPerCell } from './notebook/runs-per-cell';
 import { uniqueArray } from './util/collections/arrays';
 import { SecureMode } from './util/secure-mode';
 import type { BrandedNamespace } from './dataflow/environments/identifier';
@@ -139,6 +139,8 @@ export interface NotebookConfig {
 	readonly inlineCells:      InlineCellGrouping
 	/** how often an order runs each code cell and each inline code of the text (default {@link RunsPerCell.Once} for both, as knitting does) */
 	readonly runsPerCell:      CellRuns
+	/** which cell an order may run next after the last one (default {@link CellMoves.Any}) */
+	readonly moves:            CellMoves
 	/** how many orders of the cells the cell-order query and the playground count at most (default 256) */
 	readonly countedOrders:    number
 	/** how many of the orders that run all cells the playground shows (default 4) */
@@ -683,7 +685,7 @@ export const FlowrConfig = {
 				showPlugins:         false,
 			},
 			project:  { resolveUnknownPathsOnDisk: true, failOnInaccessiblePath: false, assumeImplicitEcho: true },
-			notebook: { inlineCells: 'block', runsPerCell: { code: RunsPerCell.Once, inline: RunsPerCell.Once }, countedOrders: 256, shownOrders: 4, downloadedOrders: 100_000 },
+			notebook: { inlineCells: 'block', runsPerCell: { code: RunsPerCell.Once, inline: RunsPerCell.Once }, moves: CellMoves.Any, countedOrders: 256, shownOrders: 4, downloadedOrders: 100_000 },
 			linter:   {
 				/* tests and the R CMD check rules only make sense for a package, which re-enables them below */
 				disabledRules: ['software-has-tests'],
@@ -799,6 +801,7 @@ export const FlowrConfig = {
 				code:   Joi.string().valid(...Object.values(RunsPerCell)).optional().description('How often an order runs each code cell: exactly once (`once`, as knitting does), `at-most-once`, `at-least-once`, or any number of times (`any`), as a live session may.'),
 				inline: Joi.string().valid(...Object.values(RunsPerCell)).optional().description('How often an order runs each inline code of the text, with the same choices as for code cells.')
 			}).optional().description('How often an order runs each cell.'),
+			moves:            Joi.string().valid(...Object.values(CellMoves)).optional().description('Which cell an order may run next after the last one: any, never one above it (`never-back`), never more than the next one (`never-forward`), or only the last again or one that did not run yet (`blocks`).'),
 			countedOrders:    Joi.number().integer().min(1).optional().description('How many orders of the cells the cell-order query and the playground count at most.'),
 			shownOrders:      Joi.number().integer().min(0).optional().description('How many of the orders that run all cells the playground shows.'),
 			downloadedOrders: Joi.number().integer().min(1).optional().description('How many orders that run all cells the playground saves at most when downloading them.')

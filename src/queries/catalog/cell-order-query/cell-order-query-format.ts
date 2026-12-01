@@ -6,7 +6,8 @@ import { metaSince } from '../../query-meta';
 import { CellGraph } from '../../../notebook/cell-graph';
 import { CellRunner } from '../../../project/plugins/file-plugins/files/cell-runner';
 import { type CellSplit, cellsInCycle, splitForCycle } from '../../../notebook/cell-split';
-import { affectedCells, analyzeNotebook, analyzeProject, type projectFiles, type CellRunState, describeFailure, describeHazard, describeLinks, describeRunStates, firstWorkingOrder, type OrderHazard, projectEntry, orderHazards, type RunStateText, runStates, type CellFacts, type CellIndex, checkOrder, describeNeed, type NotebookCell, type OrderFailure, workingOrders, completes } from '../../../notebook/cell-order';
+import { affectedCells, analyzeNotebook, analyzeProject, type projectFiles, type CellRunState, describeFailure, describeHazard, describeLinks, describeRunStates, firstWorkingOrder, type OrderHazard, projectEntry, orderHazards, type RunStateText, runStates, type CellFacts, type CellIndex, checkOrder, describeNeed, type NotebookCell, type OrderFailure, workingOrders, completes, runsOf } from '../../../notebook/cell-order';
+import { CellMoves, type CellRuns, possibleOrders, RunsPerCell } from '../../../notebook/runs-per-cell';
 
 /**
  * Asks in which orders the code cells of a notebook can run. Cells are numbered from 0 in the order of the document.
@@ -33,6 +34,10 @@ export interface CellOrderQuery extends BaseQueryFormat {
 	readonly names?:   readonly string[];
 	/** what runs the cells, which decides the state each cell starts afresh with (see `RunnerFreshState`): `knitr` (as knitting the document), `session` (one R session or console running cell after cell, keeping the plot and the working directory), or `jupyter`. By default the runner of the format: knitr for R Markdown, Quarto, and knitr Sweave, a session for `# %%` scripts, console transcripts, and Sweave. */
 	readonly runner?:  `${CellRunner}`;
+	/** how often an order runs each cell, for all cells or for code cells and inline code apart, `notebook.runsPerCell` of the configuration if omitted */
+	readonly runs?:    `${RunsPerCell}` | CellRuns;
+	/** which cell an order may run next after the last one, `notebook.moves` of the configuration if omitted */
+	readonly moves?:   `${CellMoves}`;
 }
 
 /** The answer in words, the cells called by the names of the query. */
@@ -67,6 +72,8 @@ export interface CellOrderAnswer {
 	readonly texts?:      CellOrderTexts
 	/** how many orders run all cells, counting at most the configured `notebook.countedOrders` */
 	readonly count:       number
+	/** how many orders there are at all as the cells run as often as assumed, omitted if they are endless (cells may run again) */
+	readonly possible?:   number
 	/** the cells that need each other so that no order runs them, and the move of one statement that mends it, if one does */
 	readonly cycle?:      { readonly cells: readonly CellIndex[], readonly split?: CellSplit }
 	/** for the files of a project: the file that says in which order they run, if there is one */
@@ -82,14 +89,17 @@ async function executeCellOrderQuery({ analyzer }: BasicQueryData, queries: read
 	const results = await Promise.all(queries.map(async(q): Promise<CellOrderAnswer> => {
 		const facts = q.files ? await analyzeProject(analyzer, q.files === 'every') : await analyzeNotebook(analyzer, q.cells, q.runner as CellRunner | undefined);
 		const order = q.order ?? facts.map((_, i) => i);
-		const { runsPerCell: runs, countedOrders } = analyzer.flowrConfig.notebook;
-		const orders = q.orders ? workingOrders(facts, true, runs).take(q.orders + 1).toArray() : undefined;
+		const { runsPerCell, moves: configured, countedOrders } = analyzer.flowrConfig.notebook;
+		const moves = (q.moves ?? configured) as CellMoves;
+		const runs = (q.runs ?? runsPerCell) as RunsPerCell | CellRuns;
+		const possible = possibleOrders(runsOf(facts, runs), moves);
+		const orders = q.orders ? workingOrders(facts, true, runs, moves).take(q.orders + 1).toArray() : undefined;
 		const failures = checkOrder(facts, order);
 		const hazards = orderHazards(facts);
 		const states = q.session === undefined ? undefined : runStates(facts, q.session, new Set(q.edited));
 		/* a file goes by its name, a cell is a cell */
 		const name = (i: CellIndex) => q.files ? q.names?.[i] ?? facts[i].cell.file ?? `file ${i + 1}` : `cell ${q.names?.[i] ?? i + 1}`;
-		const first = firstWorkingOrder(facts, countedOrders, runs);
+		const first = firstWorkingOrder(facts, countedOrders, runs, moves);
 		const cycle = first === undefined ? cellsInCycle(facts) : [];
 		return {
 			cells:      facts,
@@ -98,7 +108,8 @@ async function executeCellOrderQuery({ analyzer }: BasicQueryData, queries: read
 			hazards,
 			orders:     orders?.slice(0, q.orders),
 			firstOrder: first,
-			count:      workingOrders(facts, true, runs).take(countedOrders).filter(o => completes(facts, o, runs)).toArray().length,
+			count:      workingOrders(facts, true, runs, moves).take(countedOrders).filter(o => completes(facts, o, runs)).toArray().length,
+			possible:   Number.isFinite(possible) ? possible : undefined,
 			cycle:      cycle.length === 0 ? undefined : { cells: cycle, split: q.files ? undefined : await splitForCycle(analyzer) },
 			entry:      q.files ? projectEntry(analyzer) : undefined,
 			more:       orders === undefined ? undefined : orders.length > (q.orders ?? 0),
@@ -140,10 +151,12 @@ export const CellOrderQueryDefinition = {
 		session: Joi.array().items(Joi.number().integer().min(0)).optional().description('The cells in the order a session ran them, to find which cells are stale, out of order, or lacked something.'),
 		edited:  Joi.array().items(Joi.number().integer().min(0)).optional().description('Cells whose code changed since they last ran in the session.'),
 		changed: Joi.array().items(Joi.number().integer().min(0)).optional().description('Cells that ran again or changed, to find which cells this affects.'),
-		cells:   Joi.array().items(Joi.object({ from: Joi.number().required(), to: Joi.number().required(), head: Joi.number().optional(), tail: Joi.number().optional(), file: Joi.string().optional(), runner: Joi.string().optional(), sets: Joi.array().items(Joi.string()).optional() })).optional().description('The cells as line ranges, if not those of the analyzed notebook.'),
+		cells:   Joi.array().items(Joi.object({ from: Joi.number().required(), to: Joi.number().required(), head: Joi.number().optional(), tail: Joi.number().optional(), file: Joi.string().optional(), runner: Joi.string().optional(), sets: Joi.array().items(Joi.string()).optional(), inline: Joi.boolean().valid(true).optional() })).optional().description('The cells as line ranges, if not those of the analyzed notebook.'),
 		graph:   Joi.boolean().optional().description('Whether to return the cell graph: the dataflow graph of what the cells read of each other.'),
 		files:   Joi.alternatives(Joi.boolean(), Joi.valid('every')).optional().description('Whether the units are the files of the project (each notebook as one) rather than the cells of a notebook; every makes each file a unit, also those another file sources.'),
 		names:   Joi.array().items(Joi.string()).optional().description('What to call the cells, to have the answer in words as well.'),
+		runs:    Joi.alternatives(Joi.string().valid(...Object.values(RunsPerCell)), Joi.object({ code: Joi.string().valid(...Object.values(RunsPerCell)).required(), inline: Joi.string().valid(...Object.values(RunsPerCell)).required() })).optional().description('How often an order runs each cell (once, at-most-once, at-least-once, any), for all cells or for code cells and inline code apart; notebook.runsPerCell of the configuration if omitted.'),
+		moves:   Joi.string().valid(...Object.values(CellMoves)).optional().description('Which cell an order may run next after the last one (any, never-back, never-forward, blocks); notebook.moves of the configuration if omitted.'),
 		runner:  Joi.string().valid(...Object.values(CellRunner)).optional().description('What runs the cells: knitr (each chunk starts with a fresh plot and the directory of the document), a session (an R console keeping both across cells), or jupyter; the runner of the format by default.')
 	}).description('Checks whether the cells of a notebook run in a given order, lists the orders they run in, and which cells a change affects.')
 } as const satisfies SupportedQuery<'cell-order'>;

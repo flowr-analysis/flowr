@@ -6,7 +6,7 @@ import { FlowrInlineTextFile } from '../../../src/project/context/flowr-file';
 import { CellOrderMermaid } from '../../../src/notebook/cell-order-mermaid';
 import { CellGraph } from '../../../src/notebook/cell-graph';
 import { describeOrder } from '../../../src/notebook/order-text';
-import { possibleOrders, RunsPerCell } from '../../../src/notebook/runs-per-cell';
+import { CellMoves, mayMove, possibleOrders, RunsPerCell } from '../../../src/notebook/runs-per-cell';
 import { DfEdge, EdgeType } from '../../../src/dataflow/graph/edge';
 import { affectedCells, analyzeNotebook, CellResource, describeFailure, describeLinks, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders, completes, firstWorkingOrder, runsOf, type CellFacts } from '../../../src/notebook/cell-order';
 import type { KnownParser } from '../../../src/r-bridge/parser';
@@ -692,6 +692,9 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		assert.lengthOf(loop, 1);
 		const groups = CellGraph.groups(CellGraph.compute(dataflow, facts), facts);
 		assert.isTrue([...CellGraph.compute(dataflow, facts).edgesFrom(loop[0])].some(([to]) => groups[1].ids.has(to)));
+		const graph = CellOrderMermaid.graph(facts, dataflow);
+		assert.match(graph, new RegExp(`style ${loop[0]} stroke`));
+		assert.match(graph, /linkStyle \d+ /);
 	});
 	describe('how often each cell runs', () => {
 		const notebooks = [['print(y)', 'y <- 1', 'print(2)'], ['p <- 1', 'q <- p; rm(p)', 'print(p + q)'], ['x <- 1', 'rm(x)', 'print(x)'], ['x <- 1', 'x <- x + 1', 'library(stats)']];
@@ -707,27 +710,36 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			}
 		}
 		const runs = (facts: readonly CellFacts[], order: readonly number[]) => checkOrder(facts, order).every(f => f.missing.every(m => m.soft));
+		const moving = (moves: CellMoves) => (order: readonly number[]) => order.every((c, at) => mayMove(moves, order.slice(0, at), c));
 		const key = (o: readonly number[]) => o.join(' ');
 		for(const cells of notebooks) {
-			test(cells.join(' | '), async() => {
-				const facts = await factsOf(parser, cells);
-				const listed = (mode: RunsPerCell) => workingOrders(facts, false, mode).take(10_000).toArray();
-				for(const mode of Object.values(RunsPerCell)) {
-					assert.isTrue(listed(mode).every(o => runs(facts, o)), `${mode}: every listed order runs`);
-				}
-				const valid = (most: number, length: number) => sequences(facts.length, length, most).filter(o => runs(facts, o)).toArray();
-				const once = valid(1, facts.length).filter(o => o.length === facts.length).map(key).sort();
-				assert.deepStrictEqual(listed(RunsPerCell.Once).filter(o => completes(facts, o)).map(key).sort(), once);
-				assert.deepStrictEqual(listed(RunsPerCell.AtMostOnce).map(key).sort(), valid(1, facts.length).map(key).sort());
-				const reached = (orders: readonly (readonly number[])[]) => uniqueArray(orders.map(o => key(uniqueArray(o).sort()))).sort();
-				assert.deepStrictEqual(reached(listed(RunsPerCell.Any)), reached(valid(3, facts.length * 2)));
-				const everyCell = (orders: readonly (readonly number[])[]) => orders.some(o => new Set(o).size === facts.length);
-				assert.strictEqual(everyCell(listed(RunsPerCell.AtLeastOnce).filter(o => completes(facts, o, RunsPerCell.AtLeastOnce))), everyCell(valid(3, facts.length * 2)));
-			});
+			for(const moves of Object.values(CellMoves)) {
+				test(`${cells.join(' | ')}, moving ${moves}`, async() => {
+					const facts = await factsOf(parser, cells);
+					const listed = (mode: RunsPerCell) => workingOrders(facts, false, mode, moves).take(10_000).toArray();
+					for(const mode of Object.values(RunsPerCell)) {
+						assert.isTrue(listed(mode).every(o => runs(facts, o) && moving(moves)(o)), `${mode}: every listed order runs and moves as allowed`);
+					}
+					const valid = (most: number, length: number) => sequences(facts.length, length, most).filter(o => moving(moves)(o) && runs(facts, o)).toArray();
+					const once = valid(1, facts.length).filter(o => o.length === facts.length).map(key).sort();
+					assert.deepStrictEqual(listed(RunsPerCell.Once).filter(o => completes(facts, o)).map(key).sort(), once);
+					assert.deepStrictEqual(listed(RunsPerCell.AtMostOnce).map(key).sort(), valid(1, facts.length).map(key).sort());
+					const reached = (orders: readonly (readonly number[])[]) => uniqueArray(orders.map(o => key(uniqueArray(o).sort()))).sort();
+					assert.deepStrictEqual(reached(listed(RunsPerCell.Any)), reached(valid(3, facts.length * 2)));
+					const everyCell = (orders: readonly (readonly number[])[]) => orders.some(o => new Set(o).size === facts.length);
+					assert.strictEqual(everyCell(listed(RunsPerCell.AtLeastOnce).filter(o => completes(facts, o, RunsPerCell.AtLeastOnce))), everyCell(valid(3, facts.length * 2)));
+				});
+			}
 		}
 		test('the number of possible orders', () => {
 			const { Once, AtMostOnce, AtLeastOnce } = RunsPerCell;
 			assert.deepStrictEqual([possibleOrders([Once, Once, Once]), possibleOrders([AtMostOnce, AtMostOnce, AtMostOnce]), possibleOrders([Once, AtMostOnce]), possibleOrders([Once, AtLeastOnce])], [6, 15, 3, Infinity]);
+			for(const each of [[Once, Once, Once], [AtMostOnce, AtMostOnce, AtMostOnce], [Once, AtMostOnce, Once], [AtMostOnce, Once, AtMostOnce], [AtMostOnce, AtMostOnce, Once]]) {
+				for(const moves of Object.values(CellMoves)) {
+					const brute = sequences(3, 3, 1).filter(o => moving(moves)(o) && each.every((r, i) => r !== Once || o.includes(i))).toArray().length;
+					assert.strictEqual(possibleOrders(each, moves), brute, `${each.join(',')} moving ${moves}`);
+				}
+			}
 		});
 		test('inline code may run apart from the code cells', async() => {
 			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', 'It is `r best`.\n\n```{r}\nbest <- 3\n```\n')] });
@@ -737,6 +749,11 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			assert.isTrue(completes(facts, [1], runs));
 			assert.isFalse(completes(facts, [1]));
 			assert.deepStrictEqual(workingOrders(facts, false, runs).toArray(), [[1, 0], [1]]);
+		});
+		test('the query counts the orders under the assumption it is asked for', async() => {
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', rmd(notebooks[0]))] });
+			const results = (await analyzer.query(Object.values(RunsPerCell).map(runs => ({ type: 'cell-order', runs }) as const)))['cell-order'].results;
+			assert.deepStrictEqual(results.map(r => [r.count, r.possible]), [[3, 6], [8, 15], [3, undefined], [8, undefined]]);
 		});
 		test('running a cell again mends a notebook no order of single runs does', async() => {
 			const facts = await factsOf(parser, notebooks[1]);
@@ -751,7 +768,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 				const facts = await analyzeNotebook(analyzer);
 				assert.lengthOf(facts, 0);
 				const answer = (await analyzer.query([{ type: 'cell-order', orders: 3, graph: true }]))['cell-order'].results[0];
-				assert.deepStrictEqual([answer.count, answer.failures], [1, []]);
+				assert.deepStrictEqual([answer.count, answer.possible, answer.failures], [0, 0, []]);
 				assert.isString(CellOrderMermaid.graph(facts, (await analyzer.dataflow()).graph));
 				assert.isString(CellOrderMermaid.orders(facts));
 				assert.strictEqual(describeOrder([], 0), 'top to bottom');

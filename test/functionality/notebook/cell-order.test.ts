@@ -750,6 +750,15 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 				});
 			}
 		}
+		test('toggled names do not wind the search through every state of the session', async() => {
+			const facts = await factsOf(parser, Array.from({ length: 10 }, (_, i) => [`v${i} <- 1`, `rm(v${i})`]).flat());
+			for(const mode of [RunsPerCell.AtLeastOnce, RunsPerCell.Any]) {
+				const listed = workingOrders(facts, false, mode).take(256).toArray();
+				assert.lengthOf(listed, 256);
+				assert.isTrue(listed.every(o => o.length <= facts.length * 2 && runs(facts, o)), `${mode}: every order is short and runs`);
+			}
+			assert.lengthOf(firstWorkingOrder(facts, 256, RunsPerCell.AtLeastOnce) ?? [], facts.length);
+		});
 		test('the number of possible orders', () => {
 			const { Once, AtMostOnce, AtLeastOnce } = RunsPerCell;
 			assert.deepStrictEqual([possibleOrders([Once, Once, Once]), possibleOrders([AtMostOnce, AtMostOnce, AtMostOnce]), possibleOrders([Once, AtMostOnce]), possibleOrders([Once, AtLeastOnce])], [6, 15, 3, Infinity]);

@@ -207,9 +207,10 @@ interface CellRead extends CellSymbol, Pick<CellNeed, 'absent' | 'unless'> {
 	readonly inner?:    NodeId
 }
 
-/** The session between cells: what is bound, by {@link sessionKey}, and to what kind of value, with the function definitions it holds. */
-type Session = Map<string, { readonly kind: SymbolKind, readonly fns?: readonly HeldFunction[] }>;
+/** The session between cells: what is bound, by {@link sessionKey}, and to what kind of value, with the function definitions it holds, `stacked` if `attach` put it on the search path more than once, so one `detach` leaves it. */
+type Session = Map<string, { readonly kind: SymbolKind, readonly fns?: readonly HeldFunction[], readonly stacked?: true }>;
 const sessionKey = (s: Pick<CellSymbol, 'resource' | 'name'>) => `${s.resource} ${s.name}`;
+const stacks = (session: Session, key: string) => key.startsWith(`${CellResource.Attached} `) && session.has(key) ? { stacked: true } as const : {};
 /** the name a {@link CellEffect} binding any name stands for in the session, which no name of R is */
 const AnyName = '';
 const AnyValue = { kind: SymbolKind.Any } as const;
@@ -1750,15 +1751,19 @@ function run(session: Session, facts: CellFacts, at = -1, by = new Map<string, n
 			}
 			const alias = e.alias === undefined ? undefined : session.get(sessionKey(variable(e.alias, SymbolKind.Any)));
 			const kept = e.part === undefined ? [] : session.get(sessionKey(e.binds))?.fns?.filter(h => e.part === true || h.at !== e.part) ?? [];
-			session.set(sessionKey(e.binds), { kind: e.binds.kind, fns: [...kept, ...(alias === undefined ? e.fns?.filter(live) : alias.fns) ?? []] });
-			by.set(sessionKey(e.binds), at);
+			const key = sessionKey(e.binds);
+			session.set(key, { kind: e.binds.kind, fns: [...kept, ...(alias === undefined ? e.fns?.filter(live) : alias.fns) ?? []], ...stacks(session, key) });
+			by.set(key, at);
 		} else if('bindsAny' in e) {
-			session.set(sessionKey({ resource: e.bindsAny, name: AnyName }), AnyValue);
-			by.set(sessionKey({ resource: e.bindsAny, name: AnyName }), at);
+			const key = sessionKey({ resource: e.bindsAny, name: AnyName });
+			session.set(key, { ...AnyValue, ...stacks(session, key) });
+			by.set(key, at);
 		} else if(facts.cell.maybe) {
 			continue;
 		} else if('removes' in e) {
-			session.delete(sessionKey(e.removes));
+			if(!session.get(sessionKey(e.removes))?.stacked) {
+				session.delete(sessionKey(e.removes));
+			}
 		} else {
 			for(const key of session.keys().filter(k => k.startsWith(`${CellResource.Variable} `) && clearsName(e, k.slice(CellResource.Variable.length + 1))).toArray()) {
 				session.delete(key);

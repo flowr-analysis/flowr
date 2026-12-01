@@ -760,6 +760,12 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			assert.isUndefined(firstWorkingOrder(facts));
 			assert.deepStrictEqual(firstWorkingOrder(facts, 256, RunsPerCell.AtLeastOnce), [0, 1, 0, 2]);
 		});
+		/* checked in R: each attach puts the data on the search path once more, and detach takes only one of them off */
+		test('a detach after attaching twice keeps what it attached', async() => {
+			const facts = await factsOf(parser, ['e <- list(z = 1)', 'attach(e)', 'detach(e)', 'print(z)']);
+			assert.isTrue(runs(facts, [0, 1, 1, 2, 3]));
+			assert.isFalse(runs(facts, [0, 1, 2, 3]));
+		});
 		/* found on real notebooks: running a cell again into a new state came before the cells not run yet, which made orders hundreds of cells long */
 		test('an order runs the cells not run yet first', async() => {
 			const facts = await factsOf(parser, ['x <- 1', 'x[1] <- 2', 'print(x)']);

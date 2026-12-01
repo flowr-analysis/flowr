@@ -6,9 +6,9 @@ import { FlowrInlineTextFile } from '../../../src/project/context/flowr-file';
 import { CellOrderMermaid } from '../../../src/notebook/cell-order-mermaid';
 import { CellGraph } from '../../../src/notebook/cell-graph';
 import { describeOrder } from '../../../src/notebook/order-text';
-import { RunsPerCell } from '../../../src/notebook/runs-per-cell';
+import { possibleOrders, RunsPerCell } from '../../../src/notebook/runs-per-cell';
 import { DfEdge, EdgeType } from '../../../src/dataflow/graph/edge';
-import { affectedCells, analyzeNotebook, CellResource, describeFailure, describeLinks, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders, completes, firstWorkingOrder, type CellFacts } from '../../../src/notebook/cell-order';
+import { affectedCells, analyzeNotebook, CellResource, describeFailure, describeLinks, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders, completes, firstWorkingOrder, runsOf, type CellFacts } from '../../../src/notebook/cell-order';
 import type { KnownParser } from '../../../src/r-bridge/parser';
 import { CellRunner } from '../../../src/project/plugins/file-plugins/files/cell-runner';
 import { expFn, fakeSigDb } from '../_helper/sigdb';
@@ -725,6 +725,19 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 				assert.strictEqual(everyCell(listed(RunsPerCell.AtLeastOnce).filter(o => completes(facts, o, RunsPerCell.AtLeastOnce))), everyCell(valid(3, facts.length * 2)));
 			});
 		}
+		test('the number of possible orders', () => {
+			const { Once, AtMostOnce, AtLeastOnce } = RunsPerCell;
+			assert.deepStrictEqual([possibleOrders([Once, Once, Once]), possibleOrders([AtMostOnce, AtMostOnce, AtMostOnce]), possibleOrders([Once, AtMostOnce]), possibleOrders([Once, AtLeastOnce])], [6, 15, 3, Infinity]);
+		});
+		test('inline code may run apart from the code cells', async() => {
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', 'It is `r best`.\n\n```{r}\nbest <- 3\n```\n')] });
+			const facts = await analyzeNotebook(analyzer);
+			const runs = { code: RunsPerCell.Once, inline: RunsPerCell.AtMostOnce };
+			assert.deepStrictEqual(runsOf(facts, runs), [RunsPerCell.AtMostOnce, RunsPerCell.Once]);
+			assert.isTrue(completes(facts, [1], runs));
+			assert.isFalse(completes(facts, [1]));
+			assert.deepStrictEqual(workingOrders(facts, false, runs).toArray(), [[1, 0], [1]]);
+		});
 		test('running a cell again mends a notebook no order of single runs does', async() => {
 			const facts = await factsOf(parser, notebooks[1]);
 			assert.isUndefined(firstWorkingOrder(facts));

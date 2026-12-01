@@ -13,7 +13,7 @@ import { type AmbientAccessSummary, AmbientPart, AmbientVerb } from '../dataflow
 import { holds } from '../dataflow/internal/process/functions/call/built-in/built-in-ambient-state';
 import { AmbientStateName } from '../dataflow/environments/ambient-state-name';
 import { statedSignatureOf, statedSignatures } from '../dataflow/environments/default-builtin-config';
-import { repeats, RunsPerCell, runsEvery } from './runs-per-cell';
+import { type CellRuns, repeats, RunsPerCell, runsEvery } from './runs-per-cell';
 import type { InlineCellGrouping } from '../config';
 import type { DependencyInfo } from '../queries/catalog/dependencies-query/dependencies-query-format';
 import { attachesPackage } from '../queries/catalog/dependencies-query/function-info/library-functions';
@@ -75,6 +75,8 @@ export interface NotebookCell {
 	readonly maybe?:    true
 	/** knitr goes on after an error in the cell, as its options say `error = TRUE` */
 	readonly tolerant?: true
+	/** the cell is inline code of the text, which knitr runs where it stands */
+	readonly inline?:   true
 }
 
 
@@ -300,7 +302,7 @@ export function notebookCells(file: FlowrFileProvider | undefined, inlineCells: 
 	if(file instanceof FlowrRMarkdownFile) {
 		const defaults = globalChunkOptions(file.rmd.options);
 		const text = Map.groupBy(file.rmd.inline.map(i => i.line), line => inlineCells === 'line' ? line : file.rmd.blocks.filter(b => b.startpos.line < line).length);
-		const inline = [...text.values()].map(lines => ({ from: lines[0], to: lines[lines.length - 1] }));
+		const inline = [...text.values()].map(lines => ({ from: lines[0], to: lines[lines.length - 1], inline: true } as const));
 		return [...file.rmd.blocks.filter(b => b.code !== '' && isExecutableCell(b, defaults)).map(b => chunk(b, file.runner, defaults)), ...inline].sort((a, b) => a.from - b.from);
 	}
 	if(file instanceof FlowrSweaveFile) {
@@ -1789,24 +1791,31 @@ export function checkOrder(facts: readonly CellFacts[], order: readonly CellInde
 /** the cells that ran and the session after them, the same for two paths that lead to the same state */
 const stateKey = (order: readonly CellIndex[], session: Session) => JSON.stringify([uniqueArray(order).sort((x, y) => x - y), [...session].sort(([x], [y]) => x.localeCompare(y))]);
 
+/** how often an order runs each of the cells, as `runs` says for all of them or for code cells and inline code apart */
+export function runsOf(facts: readonly CellFacts[], runs: RunsPerCell | CellRuns): RunsPerCell[] {
+	return facts.map(f => typeof runs === 'string' ? runs : f.cell.inline ? runs.inline : runs.code);
+}
+
 /**
  * Every order in which the cells run without missing anything, cells earlier in the notebook first, each cell running as
- * often as `runs` allows. An order that runs every cell (see {@link completes}) or ends before all cells ran, as no other
- * can run (e.g., after an `rm`), ends a path. An order may run a cell again only if that leads to a state of the session
- * the path has not been in, so every path ends. If cells may be left out, every order along a path runs, the longest first.
+ * often as `runs` allows. An order that cannot go on, as no cell can run (e.g., after an `rm`), ends a path, and so does one
+ * that ran every cell when each has to run. An order may run a cell again only if that leads to a state of the session the
+ * path has not been in, so every path ends. Every order along a path that runs the cells that have to run (see
+ * {@link completes}) is listed, the longest first.
  * With `withLacks`, a cell that lacks what no order provides (see {@link CellFacts#lacks}) does not run either, so that
  * every order listed runs without an error. Without, the orders are those that run as far as the order of the cells is
  * concerned, as a reordering asks.
  */
-export function* workingOrders(facts: readonly CellFacts[], withLacks = false, runs = RunsPerCell.Once): Generator<CellIndex[]> {
+export function* workingOrders(facts: readonly CellFacts[], withLacks = false, runs: RunsPerCell | CellRuns = RunsPerCell.Once): Generator<CellIndex[]> {
+	const each = runsOf(facts, runs);
 	const order: CellIndex[] = [];
-	const again = repeats(runs);
+	const again = each.some(repeats), allMust = each.every(runsEvery);
 	const seen = new Set<string | undefined>([stateKey([], new Map())]);
 	function* extend(session: Session): Generator<CellIndex[]> {
 		let extended = false;
-		const done = again && runsEvery(runs) && completes(facts, order, runs);
-		for(const [i, f] of done ? [] : facts.entries()) {
-			if((again || !order.includes(i)) && missingIn(session, f, withLacks).every(n => n.soft)) {
+		const complete = ranMust(each, order);
+		for(const [i, f] of again && allMust && complete ? [] : facts.entries()) {
+			if((repeats(each[i]) || !order.includes(i)) && missingIn(session, f, withLacks).every(n => n.soft)) {
 				const next = new Map(session);
 				run(next, f);
 				order.push(i);
@@ -1820,16 +1829,19 @@ export function* workingOrders(facts: readonly CellFacts[], withLacks = false, r
 				order.pop();
 			}
 		}
-		if(runsEvery(runs) ? !extended : order.length > 0) {
+		if(!extended || order.length > 0 && complete) {
 			yield [...order];
 		}
 	}
 	yield* extend(new Map());
 }
 
+/** whether the `order` ran every cell that has to run, as `each` says per cell */
+const ranMust = (each: readonly RunsPerCell[], order: readonly CellIndex[]) => each.every((r, i) => !runsEvery(r) || order.includes(i));
+
 /** Whether the `order` runs every cell that `runs` asks it to run. */
-export function completes(facts: readonly CellFacts[], order: readonly CellIndex[], runs = RunsPerCell.Once): boolean {
-	return !runsEvery(runs) || new Set(order).size === facts.length;
+export function completes(facts: readonly CellFacts[], order: readonly CellIndex[], runs: RunsPerCell | CellRuns = RunsPerCell.Once): boolean {
+	return ranMust(runsOf(facts, runs), order);
 }
 
 /** The cells that may have to run again once the `changed` cells ran again or changed, as they (transitively) read what these provide. */
@@ -1892,7 +1904,7 @@ export function orderHazards(facts: readonly CellFacts[]): OrderHazard[] {
 }
 
 /** The first order that runs every cell `runs` asks for, preferring the order of the notebook, if one of the first `tries` orders is one. */
-export function firstWorkingOrder(facts: readonly CellFacts[], tries = 256, runs = RunsPerCell.Once): CellIndex[] | undefined {
+export function firstWorkingOrder(facts: readonly CellFacts[], tries = 256, runs: RunsPerCell | CellRuns = RunsPerCell.Once): CellIndex[] | undefined {
 	return workingOrders(facts, false, runs).take(tries).find(o => completes(facts, o, runs));
 }
 

@@ -31,7 +31,6 @@ body:
       options:
 # START::Versions
         - <Older> (please consider updating)
-        - v2.17.9 (Nov 21, 2026)
         - v2.17.10 (Nov 22, 2026)
         - v2.17.11 (Nov 22, 2026)
         - v2.17.12 (Nov 24, 2026)
@@ -39,6 +38,7 @@ body:
         - v2.17.14 (Nov 28, 2026)
         - v2.17.15 (Nov 29, 2026)
         - v2.17.16 (Nov 30, 2026)
+        - v2.17.17 (Dec 1, 2026)
         - Unknown
         - Unreleased/Dev 
 # END::Versions

@@ -1,7 +1,7 @@
 import type { ReadOnlyFlowrAnalyzerContext } from '../project/context/flowr-analyzer-context';
 import { type DataflowInformation, ControlDependency } from '../dataflow/info';
 import type { NormalizedAst, ParentInformation } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
-import { RNode } from '../r-bridge/lang-4.x/ast/model/model';
+import { RLoopConstructs, RNode } from '../r-bridge/lang-4.x/ast/model/model';
 import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { type DataflowGraphVertexInfo, DfgVertex, VertexType  } from '../dataflow/graph/vertex';
 import { Dataflow } from '../dataflow/graph/df-helper';
@@ -25,6 +25,7 @@ import { RLogical } from '../r-bridge/lang-4.x/ast/model/nodes/r-logical';
 import { RAccess } from '../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RFunctionCall, EmptyArgument  } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
+import { MatchArgs } from '../dataflow/graph/match-args';
 import { RIfThenElse } from '../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
 import { RForLoop } from '../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
 import { RRepeatLoop } from '../r-bridge/lang-4.x/ast/model/nodes/r-repeat-loop';
@@ -770,6 +771,17 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		const edge = graph.edgesTo(id).get(call);
 		return edge !== undefined && DfEdge.includesType(edge, EdgeType.NonStandardEvaluation);
 	};
+	const takesNoFunction = (id: NodeId) => {
+		const node = ast.idMap.get(id);
+		const arg = node === undefined ? undefined : RNode.directParent(node, ast.idMap);
+		const call = RArgument.is(arg) && arg.info.parent !== undefined ? graph.getVertex(arg.info.parent) : undefined;
+		const info = DfgVertex.isFunctionCall(call) ? ctx.functionInfo(call.name) : undefined;
+		const formal = info === undefined || !DfgVertex.isFunctionCall(call) ? undefined
+			: MatchArgs.toSpec(call.args, Object.fromEntries(info.parameters.map(p => [p, p]))).entries().find(([, ids]) => ids.some(a => a === id || a === arg?.info.id))?.[0];
+		const claim = formal === undefined || info?.contract?.dispatches === formal ? undefined : info?.contract?.formals?.[formal];
+		const types = claim?.unclassedTypes ?? claim?.types;
+		return types !== undefined && !types.includes('function');
+	};
 	const data = new Set(graph.vertices(true).flatMap(([id, vertex]) => {
 		const fn = DfgVertex.isFunctionCall(vertex) ? calledFunction(id) : undefined;
 		const first = fn !== undefined && DfgVertex.isFunctionCall(vertex) && [...FrameTakers, ...ColumnAdders, ...FrameJoiners].some(f => Identifier.matches(fn, f)) ? vertex.args.find(FunctionArgument.isPositional) : undefined;
@@ -1168,12 +1180,17 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			.filter(n => !effects.some(({ at, effect: e }) => bindsSymbol(e, variable(n, SymbolKind.Any)) && before(at, id) < 0)).forEach(n => forbid(id, n)));
 	}
 	const forcing = FunctionSemantics.promiseForcing(graph, { ctx });
+	const scope = (id: NodeId) => RNode.findEnclosing(id, ast.idMap, RFunctionDefinition.is);
+	const encloses = (outer: NodeId | undefined, id: NodeId) => outer !== undefined && RNode.findEnclosing(id, ast.idMap, n => n.info.id === outer) !== undefined;
 	const mayBeSkipped = (id: NodeId | undefined) => id !== undefined && (graph.getVertex(id)?.cds ?? []).some(cd => {
 		if(cd.byPromise) {
 			const targets = DfgVertex.isFunctionCall(graph.getVertex(cd.id)) ? Dataflow.calleeIdsOf(graph, cd.id) : [cd.id];
 			return targets.length > 0 && targets.every(t => t === cd.id || DfgVertex.isFunctionDefinition(graph.getVertex(t))) && forcing(cd.id, id) !== Ternary.Always;
 		}
 		const node = ast.idMap.get(cd.id);
+		if(!encloses(cd.id, id) && (RFunctionCall.is(node) || scope(cd.id) !== scope(id) || scope(id) === undefined && !encloses(RNode.findEnclosing(cd.id, ast.idMap, RLoopConstructs.is), id))) {
+			return false;
+		}
 		const around = [node, node === undefined ? undefined : RNode.directParent(node, ast.idMap)];
 		const loop = around.find(RForLoop.is);
 		return !around.some(n => RRepeatLoop.is(n)) && (loop === undefined || !runsOnce(loop.info.id));
@@ -1202,9 +1219,10 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		raw[i].reads.push({ ...variable(name, SymbolKind.Any), id: `${i}-option-${name}`, call: false, range: SourceRange.from(cell.head ?? cell.from, 1) });
 	}));
 	const made = new Set<NodeId>();
-	const avoidable = ({ of, inner, call, soft }: CellRead) => of !== undefined && inner !== undefined && !call && soft !== true && unseenSources.size === 0 && functionsNamed.values().some(fns => fns.has(of) && fns.size > 1)
+	const readsAlways = ({ of, inner, call, soft }: CellRead) => of !== undefined && inner !== undefined && !call && soft !== true
 		&& RSymbol.is(ast.idMap.get(inner)) && !lookedUp.has(inner) && RNode.findEnclosing(inner, ast.idMap, RFunctionDefinition.is) === of && ControlDependency.minus(graph.getVertex(inner)?.cds ?? [], graph.getVertex(of)?.cds ?? []).length === 0
 		&& !masked(inner) && (!scoped.has(inner) || data.has(inner)) && !inFormula(inner);
+	const avoidable = (use: CellRead) => readsAlways(use) && unseenSources.size === 0 && functionsNamed.values().some(fns => fns.has(use.of as NodeId) && fns.size > 1);
 	const facts: CellFacts[] = cells.map((cell, i) => ({ cell, effects: raw[i].effects.sort((a, b) => before(a.at, b.at) || (a.inner === undefined || b.inner === undefined ? 0 : before(a.inner, b.inner))).map(e => e.effect), needs: [], lacks: [] }));
 	const settable: Session = new Map(Object.values(KnitOptions).filter(([option]) => facts.some(o => provides(o, option))).map(([option]) => [sessionKey(option), AnyValue]));
 	let spelled: ReadonlySet<string> | undefined;
@@ -1281,14 +1299,14 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			if(holdsBefore(raw[i].effects, asColumn, use.id)) {
 				continue;
 			}
-			const exporting = use.resource === CellResource.Variable ? [...attachedAnywhere].filter(l => packageOf(use.name, l) !== undefined) : [];
+			const exporting = use.resource === CellResource.Variable ? [...attachedAnywhere].filter(l => packageOf(use.name, l) !== undefined || ctx.deps.getDependency(l)?.has(use.name) === true) : [];
 			if(providers.length > 0) {
 				const libs = exporting.map(l => resource(CellResource.Package, l));
 				if(libs.some(l => provides(f, l))) {
 					continue;
 				}
 				const libProviders = providing(libs);
-				needs.push({ ...where, anyOf: [...anyOf, ...asColumn, ...libs], providers: uniqueArray([...providers, ...columnProviders, ...libProviders]).sort((a, b) => a - b), soft: use.soft ?? (byR || asColumn.length === 0 && mayBeColumn(use) ? true : undefined), changes: use.changes });
+				needs.push({ ...where, anyOf: [...anyOf, ...asColumn, ...libs], providers: uniqueArray([...providers, ...columnProviders, ...libProviders]).sort((a, b) => a - b), soft: use.soft ?? (byR && (providedByR(use.name, SymbolKind.Value) || !takesNoFunction(use.id)) || asColumn.length === 0 && mayBeColumn(use) ? true : undefined), changes: use.changes });
 				continue;
 			}
 			if(columnProviders.length > 0) {
@@ -1316,7 +1334,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 				lacks.push({ ...where, anyOf: [symbol], providers: [] });
 				continue;
 			}
-			const unbound = !use.call && use.soft !== true && use.deferred !== true && base === undefined && !inFormula(use.id) && !mayBeColumn(use);
+			const unbound = !use.call && use.soft !== true && (use.deferred !== true || readsAlways(use) && Dataflow.targetsOf(graph, use.inner as NodeId, EdgeType.Reads).length === 0) && base === undefined && !inFormula(use.id) && !mayBeColumn(use);
 			const skippers = unbound ? providing([ChunkOptions.eval[0], KnitExitState]) : [];
 			if(skippers.length > 0) {
 				needs.push({ ...where, anyOf: [ChunkOptions.eval[0], KnitExitState], providers: skippers });

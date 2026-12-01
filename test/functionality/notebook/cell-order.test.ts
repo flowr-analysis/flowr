@@ -60,6 +60,8 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('a guarded read after a removal of the cell runs as well', ['rm(a); if (exists("a")) print(a)', 'a <- 1'], [[0, 1], [1, 0]], undefined, 'script');
 		/* many calls take a function as any value (checked in R: `glimpse(df)`, `c(q, 1)`), so a name R binds to a function keeps no order from running */
 		orders('a name R binds to a function keeps no order from running', ['print(c)', 'c <- 1'], [[0, 1], [1, 0]], undefined, 'script');
+		/* checked in R: `grepl("a", c)` cannot coerce the function to a character vector */
+		orders('unless the call it is handed to takes no function', ['grepl("a", c)', 'c <- "a"'], [[1, 0]], undefined, 'script');
 		/* checked in R: `lm(y ~ x, data = data)`, `with(df, 1)` and `subset(df, y > 0)` stop with the function in place of the data */
 		orders('data named like a function of R is no data', ['lm(y ~ x, data = data)', 'data <- data.frame(x = 1, y = 1)'], [[1, 0]], undefined, 'script');
 		/* checked in R: a data mask asks the data first */
@@ -197,6 +199,8 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('a call nothing defines may come from a package flowR does not know', ['library(lpSolveAPI)', 'lp <- make.lp(0, 4)'], [[0, 1]]);
 		orders('or from any other package attached', ['library(dplyr)', 'lp <- make.lp(0, 4)', 'library(lpSolveAPI)'], [[0, 1, 2], [0, 2, 1], [2, 0, 1], [2, 1, 0]]);
 		orders('or from a package flowR knows in part', ['library(tibble)', 'glimpse(mtcars)'], [[0, 1]], fakeSigDb({ tibble: [expFn('tibble')] }));
+		/* checked in R: broom re-exports `tidy` of generics, dplyr does not */
+		orders('but not from another package where one re-exports it', ['library(dplyr)', 'library(broom)', 'tidy(lm(mpg ~ wt, data = mtcars))'], [[0, 1, 2], [1, 0, 2], [1, 2, 0]], fakeSigDb({ dplyr: [expFn('filter')], broom: [expFn('tidy_irlba')] }));
 		orders('a solution needs the model solved, which binding it anew undoes', ['library(lpSolveAPI)\nlp <- make.lp(0, 2)\nsolve(lp)', 'get.objective(lp); get.variables(lp)', 'lp <- make.lp(0, 3)'], [[0, 1, 2], [0, 2]]);
 		orders('a prediction needs the model fitted of the variables of its new data', ['d <- data.frame(y = 1:4, a = 1:4, b = 4:1)', 'm <- lm(y ~ a, data = d)', 'predict(m, data.frame(a = 1))', 'm <- glm(y ~ a + b, data = d)'], [[0, 1, 2, 3], [0, 1, 3], [0, 3, 1, 2]]);
 		orders('unless the formula finds the variable bound', ['d <- data.frame(y = 1:4, a = 1:4)\nb <- 1', 'm <- lm(y ~ a, data = d)', 'predict(m, newdata = data.frame(a = 1))', 'm <- lm(y ~ a + b, data = d)'], [[0, 1, 2, 3], [0, 1, 3, 2], [0, 3, 1, 2], [0, 3, 2, 1]]);
@@ -208,6 +212,14 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		});
 		orders('a value no cell binds runs only once knitr runs no cell', ['print(nobody)', 'knitr::opts_chunk$set(eval = FALSE)'], [[1, 0]]);
 		orders('but not a value of a formula or a function body', ['f <- function() sample(x = 1:3, replace = F)', 'f(); lm(mpg ~ z, data = mtcars)', 'knitr::opts_chunk$set(eval = FALSE)'], [[0, 1, 2], [0, 2, 1], [2, 0, 1], [2, 1, 0]]);
+		/* checked in R: `a <- return(a)` reads the global `a` before it binds the local one */
+		orders('unless the body reads it whenever it runs', ['f <- function() {\n  a <- return(a)\n}', 'f()', 'knitr::opts_chunk$set(eval = FALSE)'], [[0, 2, 1], [2, 0, 1], [2, 1, 0]]);
+		/* checked in R: a call that raises stops the cell, so what comes after it is read whenever the cell runs through */
+		orders('a read after a call that may raise is read', ['f <- function(v) {\n  if (v) stop("no")\n  1\n}', 'f(FALSE); y <- x', 'x <- 1'], [[0, 2, 1], [2, 0, 1]]);
+		/* checked in R: str_detect evaluates the string it is given, an unknown function of a package may not */
+		orders('a value handed to a function that forces it is read', ['library(stringr)\nstr_detect(x, "a")', 'x <- "a"'], [[1, 0]], fakeSigDb({ stringr: [expFn('str_detect')] }));
+		orders('as is one after a check that may stop', ['v <- 2', 'stopifnot(v > 1)\ny <- x', 'x <- 1'], [[0, 2, 1], [2, 0, 1]]);
+		orders('but not one a loop may skip', ['for (i in 1:2) {\n  if (i > 1) next\n  print(x)\n}', 'x <- 1'], [[0, 1], [1, 0]]);
 		/* knitting goes on after a chunk fails once `opts_chunk$set(error = TRUE)` ran */
 		test('opts_chunk$set(error = TRUE) lets later cells fail', async() => {
 			const facts = await factsOf(parser, ['opts_chunk$set(error = TRUE)', 'print(x)', 'x <- 1']);

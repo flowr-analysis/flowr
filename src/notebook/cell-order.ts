@@ -749,7 +749,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			} else if(piped !== undefined) {
 				return piped;
 			}
-			const first = at.arguments[0] === from ? undefined : args.find(a => a.name === undefined);
+			const first = at.arguments[0] === from && !inFormula(id) ? undefined : args.find(a => a.name === undefined);
 			if(first?.value !== undefined && !maskedBy(at.info.id, first.value.info.id)) {
 				return first.value;
 			}
@@ -1003,7 +1003,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		return fn !== undefined && ns !== undefined && !isBaseRPackage(String(ns)) && baseRExportOwner(Identifier.getName(fn)) !== undefined ? [String(ns)] : [];
 	}).toArray()[0];
 	const inData = (id: NodeId, name: string) => masked(id) && madeColumns(dataOf(id))?.includes(name) === true && columnRead({ id, name }).length === 0;
-	const mayBeColumn = (r: Pick<CellRead, 'id' | 'data' | 'name'>) => masked(r.id) && madeColumns(dataRead(r))?.includes(r.name) !== false;
+	const mayBeColumn = (r: Pick<CellRead, 'id' | 'data' | 'name'>) => (masked(r.id) || inFormula(r.id) && dataRead(r) !== undefined) && madeColumns(dataRead(r))?.includes(r.name) !== false;
 	const madeBefore = (id: NodeId, name: string) => {
 		for(let node = ast.idMap.get(id), parent = node && RNode.directParent(node, ast.idMap); node !== undefined && parent !== undefined; node = parent, parent = RNode.directParent(parent, ast.idMap)) {
 			const fn = RFunctionCall.is(parent) ? calledFunction(parent.info.id) : undefined;

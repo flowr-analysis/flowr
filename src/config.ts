@@ -801,7 +801,7 @@ export const FlowrConfig = {
 				code:   Joi.string().valid(...Object.values(RunsPerCell)).optional().description('How often an order runs each code cell: exactly once (`once`, as knitting does), `at-most-once`, `at-least-once`, or any number of times (`any`), as a live session may.'),
 				inline: Joi.string().valid(...Object.values(RunsPerCell)).optional().description('How often an order runs each inline code of the text, with the same choices as for code cells.')
 			}).optional().description('How often an order runs each cell.'),
-			moves:            Joi.string().valid(...Object.values(CellMoves)).optional().description('Which cell an order may run next after the last one: any, never one above it (`never-back`), never more than the next one (`never-forward`), or only the last again or one that did not run yet (`blocks`).'),
+			moves:            Joi.string().valid(...Object.values(CellMoves)).optional().description('Which cell an order may run next after the last one: any, never one above it (`never-jump-back`), never more than the next one (`never-jump-ahead`), or only the last again or one that did not run yet (`blocks`).'),
 			countedOrders:    Joi.number().integer().min(1).optional().description('How many orders of the cells the cell-order query and the playground count at most.'),
 			shownOrders:      Joi.number().integer().min(0).optional().description('How many of the orders that run all cells the playground shows.'),
 			downloadedOrders: Joi.number().integer().min(1).optional().description('How many orders that run all cells the playground saves at most when downloading them.')

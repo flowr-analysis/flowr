@@ -34,13 +34,13 @@ const choose = (n: number, k: number) => factorial(n) / (factorial(k) * factoria
 
 /**
  * Which cell an order may run next, after the cell it ran last: any (a live session), never one above the last
- * (`never-back`), never one more than a single step below it (`never-forward`), or only the last again or one that did
+ * (`never-jump-back`), never one more than a single step below it (`never-jump-ahead`), or only the last again or one that did
  * not run yet, so the runs of each cell form one block (`blocks`).
  */
 export enum CellMoves {
 	Any = 'any',
-	NeverBack = 'never-back',
-	NeverForward = 'never-forward',
+	NeverJumpBack = 'never-jump-back',
+	NeverJumpAhead = 'never-jump-ahead',
 	Blocks = 'blocks'
 }
 
@@ -48,8 +48,8 @@ export enum CellMoves {
 export function mayMove(moves: CellMoves, order: readonly number[], cell: number): boolean {
 	const last = order.at(-1) ?? -1;
 	switch(moves) {
-		case CellMoves.NeverBack:    return cell >= last;
-		case CellMoves.NeverForward: return cell <= last + 1;
+		case CellMoves.NeverJumpBack:    return cell >= last;
+		case CellMoves.NeverJumpAhead: return cell <= last + 1;
 		case CellMoves.Blocks:       return cell === last || !order.includes(cell);
 		default:                     return true;
 	}
@@ -67,8 +67,8 @@ export function possibleOrders(runs: readonly RunsPerCell[], moves = CellMoves.A
 	}
 	const must = runs.filter(runsEvery).length, may = runs.length - must, empty = must === 0 ? 1 : 0;
 	switch(moves) {
-		case CellMoves.NeverBack:    return 2 ** may - empty;
-		case CellMoves.NeverForward: return runs.length - Math.max(runs.findLastIndex(runsEvery), 0);
+		case CellMoves.NeverJumpBack:    return 2 ** may - empty;
+		case CellMoves.NeverJumpAhead: return runs.length - Math.max(runs.findLastIndex(runsEvery), 0);
 		default:                     return arraySum(Array.from({ length: may + 1 }, (_, k) => choose(may, k) * factorial(must + k))) - empty;
 	}
 }

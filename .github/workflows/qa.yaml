@@ -286,7 +286,6 @@ jobs:
     secrets: inherit
     permissions:
       contents: read
-      actions: read
     with:
       test-command: "test:all -- --run --allowOnly=false"
 

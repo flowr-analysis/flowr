@@ -72,6 +72,9 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('a formula reads the columns of data another cell makes', ['x <- 1', 'd <- data.frame(y = 1:3, x = 3:1)', 'm <- lm(y ~ x, data = d)'], [[0, 1, 2], [1, 0, 2], [1, 2, 0]], undefined, 'script');
 		orders('a name the data lacks is a variable', ['library(ggplot2)\nd <- data.frame(y = 1:3)\nggplot(d, aes(x = x, y = y))', 'x <- 2'], [[1, 0]], fakeSigDb({ ggplot2: [expFn('ggplot'), expFn('aes')] }), 'script');
 		orders('get finds the functions of R', ['rm(list = ls())', 'x <- get("c")'], [[0, 1], [1, 0]], undefined, 'script');
+		/* checked in R: a generic of a package evaluates what it dispatches on, toJSON its data, but not what it is not stated to evaluate */
+		orders('a package function evaluates the arguments it is stated to force', ['library(broom)\nlibrary(jsonlite)\ntidy(fit)\ntoJSON(m)', 'fit <- lm(mpg ~ wt, mtcars); m <- 1'], [[1, 0]], fakeSigDb({ broom: [expFn('tidy')], jsonlite: [expFn('toJSON')] }), 'script');
+		orders('the other arguments of such a function stay promises', ['library(jsonlite)\nm <- 1\ntoJSON(m, digits = d)', 'd <- 2'], [[0, 1], [1, 0]], fakeSigDb({ jsonlite: [expFn('toJSON')] }), 'script');
 		orders('a definition of the cell after its read does not satisfy it', ['invisible(b)\nh <- function() b <<- 7; h()', 'b <- 1'], [[1, 0]], undefined, 'script');
 		orders('get of a name the cell defines only later needs it', ['x <- get("b")\nh <- function() b <<- 7; h()', 'b <- 1'], [[1, 0]], undefined, 'script');
 		/* checked in R: `b <- b + 1` fails without a global b and binds none, so `print(b)` never runs */

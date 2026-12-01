@@ -74,6 +74,8 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('get finds the functions of R', ['rm(list = ls())', 'x <- get("c")'], [[0, 1], [1, 0]], undefined, 'script');
 		/* checked in R: a generic of a package evaluates what it dispatches on, toJSON its data, but not what it is not stated to evaluate */
 		orders('a package function evaluates the arguments it is stated to force', ['library(broom)\nlibrary(jsonlite)\ntidy(fit)\ntoJSON(m)', 'fit <- lm(mpg ~ wt, mtcars); m <- 1'], [[1, 0]], fakeSigDb({ broom: [expFn('tidy')], jsonlite: [expFn('toJSON')] }), 'script');
+		/* checked in R: hist fails on a string, so the cell binding a number has to be the last one before it */
+		orders('a call takes only the types it is stated to take', ['x <- "a"', 'x <- 2', 'hist(x)'], [[0, 1, 2], [1, 0], [1, 2, 0]], undefined, 'script');
 		orders('the other arguments of such a function stay promises', ['library(jsonlite)\nm <- 1\ntoJSON(m, digits = d)', 'd <- 2'], [[0, 1], [1, 0]], fakeSigDb({ jsonlite: [expFn('toJSON')] }), 'script');
 		orders('a definition of the cell after its read does not satisfy it', ['invisible(b)\nh <- function() b <<- 7; h()', 'b <- 1'], [[1, 0]], undefined, 'script');
 		orders('get of a name the cell defines only later needs it', ['x <- get("b")\nh <- function() b <<- 7; h()', 'b <- 1'], [[1, 0]], undefined, 'script');

@@ -45,6 +45,8 @@ import { DefaultMap, getOrSet } from '../util/collections/defaultmap';
 import { relativeTo, RPath } from '../util/files';
 import { Ternary } from '../util/logic';
 import { BaseDatasets, BaseValues, baseRExportOwner, isBaseRPackage } from '../util/r-base-packages';
+import { RValueType, type RValueTypes } from '../dataflow/environments/guard-facts';
+import { guardFactsOf, typeBitsOf } from '../dataflow/fn/guards/guard-knowledge';
 import { datasetShape, MaxDatasetColumns } from '../util/r-datasets';
 import { type CodeBlock, type CodeBlockOptions, continuesAfterError, ErrorTolerantValues, FlowrRMarkdownFile, globalChunkOptions, isExecutableCell, NonExecutableEvalValues, optionReads } from '../project/plugins/file-plugins/files/flowr-rmarkdown-file';
 import { FlowrSweaveFile } from '../project/plugins/file-plugins/files/flowr-sweave-file';
@@ -110,6 +112,10 @@ export interface CellSymbol {
 	readonly resource: CellResource
 	readonly name:     string
 	readonly kind:     SymbolKind
+	/** for a binding the types its value has, for a read those the call it is handed to takes, any if omitted */
+	readonly types?:   RValueTypes
+	/** for a binding that its value has no class attribute, for a read the types the call takes of such a value */
+	readonly plain?:   true | RValueTypes
 }
 
 /** The index of a code cell, counting from 0 the cells that run (so not those with `eval = FALSE`). */
@@ -209,7 +215,7 @@ interface CellRead extends CellSymbol, Pick<CellNeed, 'absent' | 'unless'> {
 }
 
 /** The session between cells: what is bound, by {@link sessionKey}, and to what kind of value, with the function definitions it holds, `stacked` if `attach` put it on the search path more than once, so one `detach` leaves it. */
-type Session = Map<string, { readonly kind: SymbolKind, readonly fns?: readonly HeldFunction[], readonly stacked?: true }>;
+type Session = Map<string, { readonly kind: SymbolKind, readonly types?: RValueTypes, readonly plain?: true | RValueTypes, readonly fns?: readonly HeldFunction[], readonly stacked?: true }>;
 const sessionKey = (s: Pick<CellSymbol, 'resource' | 'name'>) => `${s.resource} ${s.name}`;
 const stacks = (session: Session, key: string) => key.startsWith(`${CellResource.Attached} `) && session.has(key) ? { stacked: true } as const : {};
 /** the name a {@link CellEffect} binding any name stands for in the session, which no name of R is */
@@ -432,9 +438,14 @@ export function describeNeed(need: Pick<CellNeed, 'name' | 'resource' | 'anyOf'>
 }
 
 const matches = (want: SymbolKind, have: SymbolKind) => want === SymbolKind.Any || have === SymbolKind.Any || want === have;
+/** whether a value of the types `have` is one `want` takes, either of them any if not known */
+const fits = (want: RValueTypes | undefined, have: RValueTypes | undefined) => want === undefined || have === undefined || (want & have) !== 0;
+/** whether the value a binding holds is one the read takes, as what a call takes of a value without a class may be less */
+const takes = (want: Pick<CellSymbol, 'types' | 'plain'>, have: Pick<CellSymbol, 'types' | 'plain'> | undefined) => fits(want.types, have?.types)
+	&& (have?.plain !== true || typeof want.plain !== 'number' || fits(want.plain, have.types));
 /** a variable is found in the global environment and beside it, where `attach` puts it */
 const lookups = (want: CellSymbol): readonly CellResource[] => want.resource === CellResource.Variable ? [CellResource.Variable, CellResource.Attached] : [want.resource];
-export const binds = (have: CellSymbol, want: CellSymbol) => lookups(want).includes(have.resource) && have.name === want.name && matches(want.kind, have.kind);
+export const binds = (have: CellSymbol, want: CellSymbol) => lookups(want).includes(have.resource) && have.name === want.name && matches(want.kind, have.kind) && takes(want, have);
 const bindsSymbol = (e: CellEffect, want: CellSymbol) => 'binds' in e && binds(e.binds, want);
 const provides = (facts: CellFacts, want: CellSymbol) => facts.effects.some(e => bindsSymbol(e, want));
 const bindsAnyOf = (e: CellEffect, want: CellSymbol) => 'bindsAny' in e && lookups(want).includes(e.bindsAny);
@@ -771,16 +782,33 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		const edge = graph.edgesTo(id).get(call);
 		return edge !== undefined && DfEdge.includesType(edge, EdgeType.NonStandardEvaluation);
 	};
-	const takesNoFunction = (id: NodeId) => {
+	const accepted = (id: NodeId): Pick<CellSymbol, 'types' | 'plain'> => {
 		const node = ast.idMap.get(id);
 		const arg = node === undefined ? undefined : RNode.directParent(node, ast.idMap);
 		const call = RArgument.is(arg) && arg.info.parent !== undefined ? graph.getVertex(arg.info.parent) : undefined;
 		const info = DfgVertex.isFunctionCall(call) ? ctx.functionInfo(call.name) : undefined;
 		const formal = info === undefined || !DfgVertex.isFunctionCall(call) ? undefined
 			: MatchArgs.toSpec(call.args, Object.fromEntries(info.parameters.map(p => [p, p]))).entries().find(([, ids]) => ids.some(a => a === id || a === arg?.info.id))?.[0];
-		const claim = formal === undefined || info?.contract?.dispatches === formal ? undefined : info?.contract?.formals?.[formal];
-		const types = claim?.unclassedTypes ?? claim?.types;
-		return types !== undefined && !types.includes('function');
+		const claim = formal === undefined ? undefined : info?.contract?.formals?.[formal];
+		const plain = claim?.unclassedTypes ?? claim?.types;
+		return { ...claim?.types === undefined || info?.contract?.dispatches === formal ? {} : { types: typeBitsOf(claim.types) }, ...plain === undefined ? {} : { plain: typeBitsOf(plain) } };
+	};
+	const takesNoFunction = (id: NodeId) => !takes(accepted(id), { types: RValueType.Function, plain: true });
+	const guardFacts = guardFactsOf(ctx);
+	/** the types of what a definition assigns, read off its own value only: a constant or a function, which have no class, or what a function of R is stated to return */
+	const valueTypes = (id: NodeId): Pick<CellSymbol, 'types' | 'plain'> | undefined => {
+		const value = Dataflow.assignedValueOf(id, graph);
+		const vertex = value === undefined ? undefined : graph.getVertex(value);
+		const node = value === undefined ? undefined : ast.idMap.get(value);
+		const plain = DfgVertex.isFunctionDefinition(vertex) ? RValueType.Function : RNumber.is(node) ? node.content.complexNumber ? RValueType.Complex : node.content.markedAsInt ? RValueType.Integer : RValueType.Double
+			: RString.is(node) ? RValueType.Character : RLogical.is(node) ? RValueType.Logical : undefined;
+		if(plain !== undefined) {
+			return { types: plain, plain: true };
+		}
+		const fn = value === undefined ? undefined : calledFunction(value);
+		const facts = fn === undefined || Identifier.getNamespace(fn) !== undefined && !isBaseRPackage(String(Identifier.getNamespace(fn))) ? undefined : guardFacts(Identifier.getName(fn));
+		const returned = facts?.pkg === undefined ? facts?.returns : undefined;
+		return typeof returned === 'object' && returned.dispatchesOn === undefined ? { types: returned.types } : undefined;
 	};
 	const data = new Set(graph.vertices(true).flatMap(([id, vertex]) => {
 		const fn = DfgVertex.isFunctionCall(vertex) ? calledFunction(id) : undefined;
@@ -830,7 +858,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 				const { kind, fns } = partial ? { kind: SymbolKind.Any, fns: element === undefined ? [] : boundValue(graph, element.value).fns.map(h => ({ fn: h.fn, at: element.at })) } : boundValue(graph, id);
 				const value = fns.length === 0 || partial ? undefined : Dataflow.assignedValueOf(id, graph);
 				const alias = value === undefined || !DfgVertex.isUse(graph.getVertex(value)) ? undefined : ast.idMap.get(value);
-				effect(at, { binds: variable(RString.unquote(name), kind), ...fns.length > 0 ? { fns } : {}, ...partial ? { part: element?.at ?? true } : {}, ...RSymbol.is(alias) && Identifier.getNamespace(alias.content) === undefined ? { alias: alias.lexeme } : {} });
+				const types = partial ? undefined : valueTypes(id);
+				effect(at, { binds: { ...variable(RString.unquote(name), kind), ...types }, ...fns.length > 0 ? { fns } : {}, ...partial ? { part: element?.at ?? true } : {}, ...RSymbol.is(alias) && Identifier.getNamespace(alias.content) === undefined ? { alias: alias.lexeme } : {} });
 				bindings.push({ at, frame: RString.unquote(name), ...addedColumns(id, graph, ast, calledFunction, partial || piped, attachedAnywhere) });
 			} else {
 				const env = binderOf(id)?.env;
@@ -1258,7 +1287,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			return pkg === undefined ? [] : [{ ...u, ...resource(CellResource.Package, pkg), or: [variable(u.name, SymbolKind.Any)] }];
 		});
 		for(const use of reads.filter((u, at, all) => all.findIndex(o => same(o, u) && o.kind === u.kind) === at && (u.kind !== SymbolKind.Any || !all.some(o => same(o, u) && o.kind !== SymbolKind.Any)))) {
-			const symbol = { resource: use.resource, name: use.name, kind: use.kind };
+			const symbol = { resource: use.resource, name: use.name, kind: use.kind, ...use.resource === CellResource.Variable && !use.call ? accepted(use.id) : {} };
 			const anyOf = [symbol, ...use.or ?? []];
 			const where = { name: use.name, resource: use.resource, id: use.id, ...placeOf(use.id), ...use.range === undefined ? {} : { range: use.range }, ...use.of === undefined ? {} : { of: use.of }, ...use.absent ? { absent: true } as const : {}, ...use.unless === undefined ? {} : { unless: use.unless } };
 			const setBefore = raw[i].effects.some(e => anyOf.some(s => (s.resource !== CellResource.Variable || use.deferred) && bindsSymbol(e.effect, s)) && (use.deferred ? before(e.at, use.id) < 0 : endsBefore(e.at, use.id)
@@ -1717,7 +1746,7 @@ function boundBefore(graph: DataflowGraph, def: NodeId, read: NodeId): boolean {
 /** The key of what the session binds that satisfies `need`, if it binds any: the name itself, or for a variable whatever binds any name (`load`). */
 const bindingOf = (session: Session, need: Pick<CellNeed, 'anyOf'>) => need.anyOf.flatMap(want => lookups(want).flatMap(r => [
 	sessionKey({ resource: r, name: want.name }), ...want.resource === CellResource.Variable ? [sessionKey({ resource: r, name: AnyName })] : []
-]).filter(key => session.has(key) && matches(want.kind, session.get(key)?.kind ?? SymbolKind.Any)))[0];
+]).filter(key => session.has(key) && matches(want.kind, session.get(key)?.kind ?? SymbolKind.Any) && takes(want, session.get(key))))[0];
 const satisfied = (session: Session, need: CellNeed) => (bindingOf(session, need) !== undefined) !== (need.absent === true)
 	|| need.unless !== undefined && bindingOf(session, { anyOf: need.unless }) !== undefined;
 /** the function definitions a cell running in the session calls: those a need that counts is bound to, as the call of the name resolves to whatever it is bound to then */
@@ -1770,7 +1799,7 @@ function run(session: Session, facts: CellFacts, at = -1, by = new Map<string, n
 			const alias = e.alias === undefined ? undefined : session.get(sessionKey(variable(e.alias, SymbolKind.Any)));
 			const kept = e.part === undefined ? [] : session.get(sessionKey(e.binds))?.fns?.filter(h => e.part === true || h.at !== e.part) ?? [];
 			const key = sessionKey(e.binds);
-			session.set(key, { kind: e.binds.kind, fns: [...kept, ...(alias === undefined ? e.fns?.filter(live) : alias.fns) ?? []], ...stacks(session, key) });
+			session.set(key, { kind: e.binds.kind, ...e.binds.types === undefined ? {} : { types: e.binds.types, plain: e.binds.plain }, fns: [...kept, ...(alias === undefined ? e.fns?.filter(live) : alias.fns) ?? []], ...stacks(session, key) });
 			by.set(key, at);
 		} else if('bindsAny' in e) {
 			const key = sessionKey({ resource: e.bindsAny, name: AnyName });

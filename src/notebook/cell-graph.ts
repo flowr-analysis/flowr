@@ -3,11 +3,12 @@ import { EdgeType } from '../dataflow/graph/edge';
 import { type DataflowGraphVertexInfo, DfgVertex } from '../dataflow/graph/vertex';
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { SourceRange } from '../util/range';
-import { binds, type CellFacts } from './cell-order';
+import { binds, type CellFacts, type CellIndex, type CellNeed, HazardKind, orderHazards } from './cell-order';
 
 /**
  * A cell graph is the dataflow graph of what the cells of a notebook read of each other: the vertices that read
  * what another cell provides, the vertices of the other cells that provide it, and a reads edge from each read to them.
+ * A cell that reads what it binds itself (`x <- x + 1`) gets a virtual self-loop: a reads edge from its read to its own binding.
  * Like a {@link CallGraph} it is a view of the dataflow graph, so whatever draws one draws the other.
  */
 export type CellGraph = DataflowGraph;
@@ -28,16 +29,24 @@ export const CellGraph = {
 			}
 			return vertex !== undefined;
 		};
-		for(const f of facts) {
-			for(const need of f.needs.filter(n => add(n.id))) {
-				for(const e of need.providers.flatMap(p => facts[p].effects)) {
-					if('binds' in e && e.id !== undefined && need.anyOf.some(s => binds(e.binds, s)) && add(e.id)) {
-						result.addEdge(need.id, e.id, EdgeType.Reads);
-					}
+		const link = (need: CellNeed, cells: readonly CellIndex[]) => {
+			for(const e of cells.flatMap(p => facts[p].effects)) {
+				if('binds' in e && e.id !== undefined && need.anyOf.some(s => binds(e.binds, s)) && add(e.id)) {
+					result.addEdge(need.id, e.id, EdgeType.Reads);
 				}
 			}
+		};
+		for(const need of facts.flatMap(f => f.needs).filter(n => add(n.id))) {
+			link(need, need.providers);
+		}
+		for(const h of CellGraph.selfLoops(facts).filter(h => add(h.need.id))) {
+			link(h.need, [h.cell]);
 		}
 		return result;
+	},
+	/** The reads of cells that bind what they read themselves, so each run again builds on the last (see {@link HazardKind.Accumulates}). */
+	selfLoops(this: void, facts: readonly CellFacts[]) {
+		return orderHazards(facts).filter(h => h.kind === HazardKind.Accumulates);
 	},
 	/** The vertices of `graph` boxed by the cell (or file) whose lines they stand in, `label` saying what to call each box. */
 	groups(this: void, graph: DataflowGraph, facts: readonly CellFacts[], label: (cell: number) => string = i => `cell ${i + 1}`): { readonly label: string, readonly ids: ReadonlySet<NodeId> }[] {

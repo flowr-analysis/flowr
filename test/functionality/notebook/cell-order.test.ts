@@ -4,6 +4,7 @@ import { analyze, testAnalyzerBuilder } from '../_helper/analyzer';
 import { FlowrInlineTextFile } from '../../../src/project/context/flowr-file';
 import { CellOrderMermaid } from '../../../src/notebook/cell-order-mermaid';
 import { CellGraph } from '../../../src/notebook/cell-graph';
+import { describeOrder } from '../../../src/notebook/order-text';
 import { DfEdge, EdgeType } from '../../../src/dataflow/graph/edge';
 import { affectedCells, analyzeNotebook, CellResource, describeFailure, describeLinks, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders } from '../../../src/notebook/cell-order';
 import type { KnownParser } from '../../../src/r-bridge/parser';
@@ -681,6 +682,42 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		assert.include(orders, 'root --> o1');
 		assert.include(orders, 'and more orders');
 	});
+	test('a cell building on its own result is a self-loop of the cell graph', async() => {
+		const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', rmd(['x <- 1', 'x <- x + 1']))] });
+		const facts = await analyzeNotebook(analyzer);
+		const dataflow = (await analyzer.dataflow()).graph;
+		const loop = CellGraph.selfLoops(facts).map(h => h.need.id);
+		assert.lengthOf(loop, 1);
+		const groups = CellGraph.groups(CellGraph.compute(dataflow, facts), facts);
+		assert.isTrue([...CellGraph.compute(dataflow, facts).edgesFrom(loop[0])].some(([to]) => groups[1].ids.has(to)));
+	});
+	describe('a notebook without cells', () => {
+		for(const [name, text] of [['empty', ''], ['text only', '# Title\n\nNo code.\n'], ['only skipped chunks', '```{r eval=FALSE}\nx\n```\n']]) {
+			test(name, async() => {
+				const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
+				const facts = await analyzeNotebook(analyzer);
+				assert.lengthOf(facts, 0);
+				const answer = (await analyzer.query([{ type: 'cell-order', orders: 3, graph: true }]))['cell-order'].results[0];
+				assert.deepStrictEqual([answer.count, answer.failures], [1, []]);
+				assert.isString(CellOrderMermaid.graph(facts, (await analyzer.dataflow()).graph));
+				assert.isString(CellOrderMermaid.orders(facts));
+				assert.strictEqual(describeOrder([], 0), 'top to bottom');
+			});
+		}
+	});
+	describe('orders in words', () => {
+		for(const [order, count, text] of [
+			[[0, 1, 2], 3, 'top to bottom'],
+			[[0, 2, 1, 3], 4, 'swapping 2 & 3'],
+			[[3, 0, 1, 2], 4, '4 before 1'],
+			[[1, 2, 3, 0], 4, '1 after 4'],
+			[[0, 1, 2, 2], 3, '3 twice'],
+			[[0, 2], 3, 'without 2'],
+			[[3, 2, 1, 0], 4, '4 3 2 1']
+		] as const) {
+			test(text, () => assert.strictEqual(describeOrder(order, count), text));
+		}
+	});
 	test('the query checks top to bottom and lists orders', async() => {
 		const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', rmd(['print(y)', 'y <- 1']))] });
 		const { results } = (await analyzer.query([{ type: 'cell-order', orders: 5, changed: [1] }]))['cell-order'];
@@ -693,7 +730,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 	test('the query gives the cell graph and the answer in words', async() => {
 		const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', rmd(['x <- 0', 'x <- x + 1', 'print(y)', 'y <- 1']))] });
 		const [r] = (await analyzer.query([{ type: 'cell-order', graph: true, names: ['init', 'inc', 'show', 'def'], session: [0, 1, 1] }]))['cell-order'].results;
-		assert.lengthOf([...r.graph?.vertices(true) ?? []], 4);
+		assert.lengthOf([...r.graph?.vertices(true) ?? []], 5);
 		assert.deepStrictEqual(r.texts?.failures, ['cell show uses y from cell def, which comes after it']);
 		assert.deepStrictEqual(r.texts?.states.map(s => `${s.cell} ${s.label}`), ['1 repeated']);
 		assert.match(r.texts?.hazards[0] ?? '', /^cell inc changes x based on its old value, so rerun cell init first/);

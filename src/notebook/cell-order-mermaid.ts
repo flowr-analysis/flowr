@@ -16,11 +16,11 @@ export const CellOrderMermaid = {
 	name: 'CellOrderMermaid',
 	/**
 	 * The {@link CellGraph} of the notebook, its vertices boxed by cell: each read of what another cell provides with a reads edge
-	 * to where that cell binds it, the reads failing top to bottom marked.
+	 * to where that cell binds it, the reads failing top to bottom and those of a cell building on its own result marked.
 	 */
 	graph(this: void, facts: readonly CellFacts[], dataflow: DataflowGraph, label: (cell: number) => string = i => `cell ${i + 1}`): string {
 		const graph = CellGraph.compute(dataflow, facts);
-		const mark = new Set(checkOrder(facts, facts.map((_, i) => i)).flatMap(f => f.missing.filter(m => !m.soft).map(m => m.id)));
+		const mark = new Set([...checkOrder(facts, facts.map((_, i) => i)).flatMap(f => f.missing.filter(m => !m.soft).map(m => m.id)), ...CellGraph.selfLoops(facts).map(h => h.need.id)]);
 		return DataflowMermaid.convert({ graph, prefix: 'flowchart BT', includeEnvironments: false, simplified: true, mark, groups: CellGraph.groups(graph, facts, label) }).string;
 	},
 	/** the working orders as a tree of the cells they run first, an order that cannot run all cells ends in a stuck leaf */

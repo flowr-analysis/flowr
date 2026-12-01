@@ -134,7 +134,6 @@ jobs:
     secrets: inherit
     permissions:
       contents: read
-      actions: read
     with:
       r-version: '4.5.0'
       test-command: "test:full -- --allowOnly=false"

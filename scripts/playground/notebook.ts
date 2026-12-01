@@ -752,9 +752,9 @@ const RunsPerCellText: ChoiceTexts<RunsPerCell> = {
 };
 const CellMovesText: ChoiceTexts<CellMoves> = {
 	[CellMoves.Any]:          ['any order', 'in any order'],
-	[CellMoves.NeverBack]:    ['never back', 'never back to a cell above'],
-	[CellMoves.NeverForward]: ['never ahead', 'never ahead past the next cell'],
-	[CellMoves.Blocks]:       ['in blocks', 'in blocks, never back to a cell left']
+	[CellMoves.NeverBack]:    ['never jump back', 'never jump back to a cell above'],
+	[CellMoves.NeverForward]: ['never jump ahead', 'never jump ahead over a cell'],
+	[CellMoves.Blocks]:       ['in blocks', 'in blocks, never back to a cell once left']
 };
 
 /** a choice of an assumption, in short until it opens */

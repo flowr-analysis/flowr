@@ -742,30 +742,39 @@ export function onRunsPerCell(change: (runs: AssumedRuns) => void): void {
 	assumeRuns = change;
 }
 
-const RunsPerCellText: Readonly<Record<RunsPerCell, string>> = {
-	[RunsPerCell.Once]:        'once',
-	[RunsPerCell.AtMostOnce]:  '\u2264 once',
-	[RunsPerCell.AtLeastOnce]: '\u2265 once',
-	[RunsPerCell.Any]:         'any times'
+/** what the closed choice shows of how often a cell runs, and what its list says */
+const RunsPerCellText: Readonly<Record<RunsPerCell, readonly [short: string, long: string]>> = {
+	[RunsPerCell.Once]:        ['once', 'exactly once'],
+	[RunsPerCell.AtMostOnce]:  ['\u2264 once', 'at most once'],
+	[RunsPerCell.AtLeastOnce]: ['\u2265 once', 'at least once'],
+	[RunsPerCell.Any]:         ['any times', 'any number of times']
 };
 
-/** a choice of how often an order runs each code cell or each inline code, the configuration's `notebook.runsPerCell` */
+/** a choice of how often an order runs each code cell or each inline code, the configuration's `notebook.runsPerCell`, in short until it opens */
 function runsChoice(kind: keyof AssumedRuns): HTMLSelectElement {
 	const select = el('select', 'nbpanel-select');
-	select.title = `how often an order runs each ${kind === 'code' ? 'cell' : 'inline code'}: exactly once, at most once, at least once, or any number of times (notebook.runsPerCell.${kind} of the configuration)`;
-	for(const [runs, text] of Object.entries(RunsPerCellText)) {
-		const option = el('option', undefined, text);
+	select.title = `how often an order runs each ${kind === 'code' ? 'cell' : 'inline code'} (notebook.runsPerCell.${kind} of the configuration)`;
+	const options = Object.entries(RunsPerCellText).map(([runs, [short]]) => {
+		const option = el('option', undefined, short);
 		option.value = runs;
 		option.selected = runs === notebookConfig.runsPerCell[kind];
-		select.append(option);
-	}
-	select.addEventListener('change', () => assumeRuns({ ...notebookConfig.runsPerCell, [kind]: select.value as RunsPerCell }));
+		return option;
+	});
+	const say = (long: boolean) => options.forEach(o => o.textContent = RunsPerCellText[o.value as RunsPerCell][long ? 1 : 0]);
+	select.append(...options);
+	select.addEventListener('mousedown', () => say(true));
+	select.addEventListener('focus', () => say(true));
+	select.addEventListener('blur', () => say(false));
+	select.addEventListener('change', () => {
+		say(false);
+		assumeRuns({ ...notebookConfig.runsPerCell, [kind]: select.value as RunsPerCell });
+	});
 	return select;
 }
 
-/** `cells run [once] \u00b7 inline [once]`, the latter only if there is inline code */
+/** `assuming cells run [once] \u00b7 inline [once]`, the latter only if there is inline code */
 function assumption(unit: string, inline: boolean): HTMLElement {
-	return wrap('div', 'nbpanel-line nbpanel-muted', `${unit} run `, runsChoice('code'), ...inline ? [' \u00b7 inline ', runsChoice('inline')] : []);
+	return wrap('div', 'nbpanel-line nbpanel-muted', `assuming ${unit} run `, runsChoice('code'), ...inline ? [' \u00b7 inline ', runsChoice('inline')] : []);
 }
 
 /** shows what the last analysis of the file `name` found the cells to need and provide, so runs and edits mark the cells they affect */

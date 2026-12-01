@@ -13,6 +13,7 @@ import { type AmbientAccessSummary, AmbientPart, AmbientVerb } from '../dataflow
 import { holds } from '../dataflow/internal/process/functions/call/built-in/built-in-ambient-state';
 import { AmbientStateName } from '../dataflow/environments/ambient-state-name';
 import { statedSignatureOf, statedSignatures } from '../dataflow/environments/default-builtin-config';
+import { repeats, RunsPerCell, runsEvery } from './runs-per-cell';
 import type { InlineCellGrouping } from '../config';
 import type { DependencyInfo } from '../queries/catalog/dependencies-query/dependencies-query-format';
 import { attachesPackage } from '../queries/catalog/dependencies-query/function-info/library-functions';
@@ -1785,26 +1786,50 @@ export function checkOrder(facts: readonly CellFacts[], order: readonly CellInde
 	});
 }
 
-/** Every order in which the cells run without missing anything, each running as many cells as it can, cells earlier in the notebook first. An order that ends before all cells ran left the others unable to run (e.g., after an `rm`). With `withLacks`, a cell that lacks what no order provides (see {@link CellFacts#lacks}) does not run either, so that every order listed runs without an error. Without, the orders are those that run as far as the order of the cells is concerned, as a reordering asks. */
-export function* workingOrders(facts: readonly CellFacts[], withLacks = false): Generator<CellIndex[]> {
+/** the cells that ran and the session after them, the same for two paths that lead to the same state */
+const stateKey = (order: readonly CellIndex[], session: Session) => JSON.stringify([uniqueArray(order).sort((x, y) => x - y), [...session].sort(([x], [y]) => x.localeCompare(y))]);
+
+/**
+ * Every order in which the cells run without missing anything, cells earlier in the notebook first, each cell running as
+ * often as `runs` allows. An order that runs every cell (see {@link completes}) or ends before all cells ran, as no other
+ * can run (e.g., after an `rm`), ends a path. An order may run a cell again only if that leads to a state of the session
+ * the path has not been in, so every path ends. If cells may be left out, every order along a path runs, the longest first.
+ * With `withLacks`, a cell that lacks what no order provides (see {@link CellFacts#lacks}) does not run either, so that
+ * every order listed runs without an error. Without, the orders are those that run as far as the order of the cells is
+ * concerned, as a reordering asks.
+ */
+export function* workingOrders(facts: readonly CellFacts[], withLacks = false, runs = RunsPerCell.Once): Generator<CellIndex[]> {
 	const order: CellIndex[] = [];
+	const again = repeats(runs);
+	const seen = new Set<string | undefined>([stateKey([], new Map())]);
 	function* extend(session: Session): Generator<CellIndex[]> {
 		let extended = false;
-		for(const [i, f] of facts.entries()) {
-			if(!order.includes(i) && missingIn(session, f, withLacks).every(n => n.soft)) {
-				extended = true;
+		const done = again && runsEvery(runs) && completes(facts, order, runs);
+		for(const [i, f] of done ? [] : facts.entries()) {
+			if((again || !order.includes(i)) && missingIn(session, f, withLacks).every(n => n.soft)) {
 				const next = new Map(session);
 				run(next, f);
 				order.push(i);
-				yield* extend(next);
+				const key = again ? stateKey(order, next) : undefined;
+				if(key === undefined || !seen.has(key)) {
+					extended = true;
+					seen.add(key);
+					yield* extend(next);
+					seen.delete(key);
+				}
 				order.pop();
 			}
 		}
-		if(!extended) {
+		if(runsEvery(runs) ? !extended : order.length > 0) {
 			yield [...order];
 		}
 	}
 	yield* extend(new Map());
+}
+
+/** Whether the `order` runs every cell that `runs` asks it to run. */
+export function completes(facts: readonly CellFacts[], order: readonly CellIndex[], runs = RunsPerCell.Once): boolean {
+	return !runsEvery(runs) || new Set(order).size === facts.length;
 }
 
 /** The cells that may have to run again once the `changed` cells ran again or changed, as they (transitively) read what these provide. */
@@ -1866,9 +1891,9 @@ export function orderHazards(facts: readonly CellFacts[]): OrderHazard[] {
 	}));
 }
 
-/** The first order in which every cell runs, preferring the order of the notebook, if one of the first `tries` orders is one. */
-export function firstWorkingOrder(facts: readonly CellFacts[], tries = 256): CellIndex[] | undefined {
-	return workingOrders(facts).take(tries).find(o => o.length === facts.length);
+/** The first order that runs every cell `runs` asks for, preferring the order of the notebook, if one of the first `tries` orders is one. */
+export function firstWorkingOrder(facts: readonly CellFacts[], tries = 256, runs = RunsPerCell.Once): CellIndex[] | undefined {
+	return workingOrders(facts, false, runs).take(tries).find(o => completes(facts, o, runs));
 }
 
 /** How to move the cells of a notebook so that it runs top to bottom: the lines `from` to `to` become `text`. */

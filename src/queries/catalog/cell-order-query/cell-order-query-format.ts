@@ -6,7 +6,7 @@ import { metaSince } from '../../query-meta';
 import { CellGraph } from '../../../notebook/cell-graph';
 import { CellRunner } from '../../../project/plugins/file-plugins/files/cell-runner';
 import { type CellSplit, cellsInCycle, splitForCycle } from '../../../notebook/cell-split';
-import { affectedCells, analyzeNotebook, analyzeProject, type projectFiles, type CellRunState, describeFailure, describeHazard, describeLinks, describeRunStates, firstWorkingOrder, type OrderHazard, projectEntry, orderHazards, type RunStateText, runStates, type CellFacts, type CellIndex, checkOrder, describeNeed, type NotebookCell, type OrderFailure, workingOrders } from '../../../notebook/cell-order';
+import { affectedCells, analyzeNotebook, analyzeProject, type projectFiles, type CellRunState, describeFailure, describeHazard, describeLinks, describeRunStates, firstWorkingOrder, type OrderHazard, projectEntry, orderHazards, type RunStateText, runStates, type CellFacts, type CellIndex, checkOrder, describeNeed, type NotebookCell, type OrderFailure, workingOrders, completes } from '../../../notebook/cell-order';
 
 /**
  * Asks in which orders the code cells of a notebook can run. Cells are numbered from 0 in the order of the document.
@@ -82,13 +82,14 @@ async function executeCellOrderQuery({ analyzer }: BasicQueryData, queries: read
 	const results = await Promise.all(queries.map(async(q): Promise<CellOrderAnswer> => {
 		const facts = q.files ? await analyzeProject(analyzer, q.files === 'every') : await analyzeNotebook(analyzer, q.cells, q.runner as CellRunner | undefined);
 		const order = q.order ?? facts.map((_, i) => i);
-		const orders = q.orders ? workingOrders(facts, true).take(q.orders + 1).toArray() : undefined;
+		const { runsPerCell: runs, countedOrders } = analyzer.flowrConfig.notebook;
+		const orders = q.orders ? workingOrders(facts, true, runs).take(q.orders + 1).toArray() : undefined;
 		const failures = checkOrder(facts, order);
 		const hazards = orderHazards(facts);
 		const states = q.session === undefined ? undefined : runStates(facts, q.session, new Set(q.edited));
 		/* a file goes by its name, a cell is a cell */
 		const name = (i: CellIndex) => q.files ? q.names?.[i] ?? facts[i].cell.file ?? `file ${i + 1}` : `cell ${q.names?.[i] ?? i + 1}`;
-		const first = firstWorkingOrder(facts);
+		const first = firstWorkingOrder(facts, countedOrders, runs);
 		const cycle = first === undefined ? cellsInCycle(facts) : [];
 		return {
 			cells:      facts,
@@ -97,7 +98,7 @@ async function executeCellOrderQuery({ analyzer }: BasicQueryData, queries: read
 			hazards,
 			orders:     orders?.slice(0, q.orders),
 			firstOrder: first,
-			count:      workingOrders(facts, true).take(analyzer.flowrConfig.notebook.countedOrders).filter(o => o.length === facts.length).toArray().length,
+			count:      workingOrders(facts, true, runs).take(countedOrders).filter(o => completes(facts, o, runs)).toArray().length,
 			cycle:      cycle.length === 0 ? undefined : { cells: cycle, split: q.files ? undefined : await splitForCycle(analyzer) },
 			entry:      q.files ? projectEntry(analyzer) : undefined,
 			more:       orders === undefined ? undefined : orders.length > (q.orders ?? 0),

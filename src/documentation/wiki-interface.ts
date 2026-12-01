@@ -25,6 +25,7 @@ import type { GeneralDocContext } from './wiki-mk/doc-context';
 import { explainWritingCode } from './data/interface/doc-writing-code';
 import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
 import { FlowrAnalyzer } from '../project/flowr-analyzer';
+import { RunsPerCell } from '../notebook/runs-per-cell';
 
 async function explainServer(parser: KnownParser, ctx: GeneralDocContext): Promise<string> {
 	documentAllServerMessages(ctx);
@@ -268,7 +269,7 @@ ${codeBlock('json', JSON.stringify(
 			defaultPlugins:   ['file:description', 'versions:description'],
 			repl:             { quickStats: false, dfProcessorHeat: false, hints: true, plugins: ['flowr:default'] },
 			project:          { resolveUnknownPathsOnDisk: true, implicitSources: ['global.R', 'app.R'] },
-			notebook:         { inlineCells: 'block', countedOrders: 256, shownOrders: 4, downloadedOrders: 100_000 },
+			notebook:         { inlineCells: 'block', runsPerCell: RunsPerCell.Once, countedOrders: 256, shownOrders: 4, downloadedOrders: 100_000 },
 			linter:           { disabledRules: [] },
 			specializeConfig: { [ProjectKind.ShinyApp]: { project: { implicitSources: ['global.R', 'ui.R', 'server.R', 'app.R'] } } },
 			engines:          [{ type: 'r-shell' }],

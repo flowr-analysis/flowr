@@ -1,12 +1,14 @@
 import { assert, describe, test } from 'vitest';
+import { uniqueArray } from '../../../src/util/collections/arrays';
 import { withTreeSitter } from '../_helper/shell';
 import { analyze, testAnalyzerBuilder } from '../_helper/analyzer';
 import { FlowrInlineTextFile } from '../../../src/project/context/flowr-file';
 import { CellOrderMermaid } from '../../../src/notebook/cell-order-mermaid';
 import { CellGraph } from '../../../src/notebook/cell-graph';
 import { describeOrder } from '../../../src/notebook/order-text';
+import { RunsPerCell } from '../../../src/notebook/runs-per-cell';
 import { DfEdge, EdgeType } from '../../../src/dataflow/graph/edge';
-import { affectedCells, analyzeNotebook, CellResource, describeFailure, describeLinks, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders } from '../../../src/notebook/cell-order';
+import { affectedCells, analyzeNotebook, CellResource, describeFailure, describeLinks, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders, completes, firstWorkingOrder, type CellFacts } from '../../../src/notebook/cell-order';
 import type { KnownParser } from '../../../src/r-bridge/parser';
 import { CellRunner } from '../../../src/project/plugins/file-plugins/files/cell-runner';
 import { expFn, fakeSigDb } from '../_helper/sigdb';
@@ -690,6 +692,44 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		assert.lengthOf(loop, 1);
 		const groups = CellGraph.groups(CellGraph.compute(dataflow, facts), facts);
 		assert.isTrue([...CellGraph.compute(dataflow, facts).edgesFrom(loop[0])].some(([to]) => groups[1].ids.has(to)));
+	});
+	describe('how often each cell runs', () => {
+		const notebooks = [['print(y)', 'y <- 1', 'print(2)'], ['p <- 1', 'q <- p; rm(p)', 'print(p + q)'], ['x <- 1', 'rm(x)', 'print(x)'], ['x <- 1', 'x <- x + 1', 'library(stats)']];
+		/** every sequence of the cells up to `length` runs, each cell at most `most` times */
+		function* sequences(cells: number, length: number, most: number, prefix: number[] = []): Generator<number[]> {
+			if(prefix.length > 0) {
+				yield prefix;
+			}
+			for(let c = 0; c < cells && prefix.length < length; c++) {
+				if(prefix.filter(p => p === c).length < most) {
+					yield* sequences(cells, length, most, [...prefix, c]);
+				}
+			}
+		}
+		const runs = (facts: readonly CellFacts[], order: readonly number[]) => checkOrder(facts, order).every(f => f.missing.every(m => m.soft));
+		const key = (o: readonly number[]) => o.join(' ');
+		for(const cells of notebooks) {
+			test(cells.join(' | '), async() => {
+				const facts = await factsOf(parser, cells);
+				const listed = (mode: RunsPerCell) => workingOrders(facts, false, mode).take(10_000).toArray();
+				for(const mode of Object.values(RunsPerCell)) {
+					assert.isTrue(listed(mode).every(o => runs(facts, o)), `${mode}: every listed order runs`);
+				}
+				const valid = (most: number, length: number) => sequences(facts.length, length, most).filter(o => runs(facts, o)).toArray();
+				const once = valid(1, facts.length).filter(o => o.length === facts.length).map(key).sort();
+				assert.deepStrictEqual(listed(RunsPerCell.Once).filter(o => completes(facts, o)).map(key).sort(), once);
+				assert.deepStrictEqual(listed(RunsPerCell.AtMostOnce).map(key).sort(), valid(1, facts.length).map(key).sort());
+				const reached = (orders: readonly (readonly number[])[]) => uniqueArray(orders.map(o => key(uniqueArray(o).sort()))).sort();
+				assert.deepStrictEqual(reached(listed(RunsPerCell.Any)), reached(valid(3, facts.length * 2)));
+				const everyCell = (orders: readonly (readonly number[])[]) => orders.some(o => new Set(o).size === facts.length);
+				assert.strictEqual(everyCell(listed(RunsPerCell.AtLeastOnce).filter(o => completes(facts, o, RunsPerCell.AtLeastOnce))), everyCell(valid(3, facts.length * 2)));
+			});
+		}
+		test('running a cell again mends a notebook no order of single runs does', async() => {
+			const facts = await factsOf(parser, notebooks[1]);
+			assert.isUndefined(firstWorkingOrder(facts));
+			assert.deepStrictEqual(firstWorkingOrder(facts, 256, RunsPerCell.AtLeastOnce), [0, 1, 0, 2]);
+		});
 	});
 	describe('a notebook without cells', () => {
 		for(const [name, text] of [['empty', ''], ['text only', '# Title\n\nNo code.\n'], ['only skipped chunks', '```{r eval=FALSE}\nx\n```\n']]) {

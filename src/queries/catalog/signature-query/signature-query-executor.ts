@@ -189,7 +189,7 @@ function flowrViewOf(info: BuiltInFnInfo, sigParams: readonly BrandedIdentifier[
 		parameters: params.length > 0 && !same ? params : undefined,
 		ambient:    ambient.length > 0 ? ambient : undefined,
 		muffles:    info.muffles?.length ? info.muffles : undefined,
-		warns:      name === undefined ? undefined : RWarnings[String(name)]
+		warns:      name === undefined ? undefined : RWarnings.get(String(name))
 	});
 }
 
@@ -199,7 +199,7 @@ function flowrViewOf(info: BuiltInFnInfo, sigParams: readonly BrandedIdentifier[
  */
 function flowrView(env: REnvironmentInformation | undefined, pkg: BrandedNamespace, name: BrandedIdentifier, sigParams: readonly BrandedIdentifier[]): SignatureFlowrView | undefined {
 	const info = env === undefined ? undefined : queryFnProps(Identifier.make(name, pkg), { environment: env });
-	if(info === undefined || (info.props === undefined && info.sig === undefined && info.ambient === undefined && info.muffles === undefined && RWarnings[String(name)] === undefined)) {
+	if(info === undefined || (info.props === undefined && info.sig === undefined && info.ambient === undefined && info.muffles === undefined && RWarnings.get(String(name)) === undefined)) {
 		return undefined;
 	}
 	return flowrViewOf(info, sigParams, isBaseRPackage(pkg) ? name : undefined);

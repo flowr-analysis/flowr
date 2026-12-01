@@ -171,10 +171,13 @@ export function optionReads(header: string): Map<string, string[]> {
 /** the values of the chunk option `error` that keep knitting after an error */
 export const ErrorTolerantValues: ReadonlySet<string> = new Set(['T', 'TRUE', 'true', 'True']);
 
-/** Checks whether knitr keeps going when the chunk raises an error (i.e. `error=TRUE`) */
+/** the values of the chunk option `error` that stop knitting at an error, `2` stopping R as well */
+const ErrorStoppingValues: ReadonlySet<string> = new Set([...NonExecutableEvalValues, '2']);
+
+/** Checks whether knitr may keep going when the chunk raises an error: `error=TRUE`, `0`, or an expression knitr evaluates (`error = !interactive()`) */
 export function continuesAfterError(block: CodeBlock, defaults: CodeBlockOptions): boolean {
 	const opt = block.options.get('error') ?? defaults.get('error');
-	return opt !== undefined && ErrorTolerantValues.has(opt);
+	return opt !== undefined && !ErrorStoppingValues.has(opt);
 }
 
 /** As `error=TRUE` keeps knitting, the chunk must not cut the document short. Adds no lines, so all following positions hold. */

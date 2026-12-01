@@ -59,11 +59,11 @@ export const GraphicsDefinitions = [
 		{ props: CallProp.Invisible, ambient: [Ambient.device.reads, Ambient.files.writes], tags: [SemanticCallTag.Graphics] }, Primitive),
 	/* they measure in the coordinates of the plot */
 	fn(pkg(PkgName.Graphics, 'strwidth', 'strheight', 'grconvertX', 'grconvertY', 'xinch', 'yinch', 'xyinch'), BuiltInProcName.DefaultReadAllArgs, { ambient: ReadsPlot, tags: [SemanticCallTag.Graphics] }, Primitive),
-	/* grid draws on the device, a new page starts a new plot */
+	/* grid draws on the device, on a page of its own where no plot is open (a new chunk of knitr), and a new page starts a new plot */
 	fn(pkg(PkgName.Grid, 'grid.newpage'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Invisible, ambient: Ambient.plot.resets, tags: [SemanticCallTag.Graphics] }, Primitive),
 	fn(pkg(PkgName.Grid, 'grid.rect', 'grid.lines', 'grid.points', 'grid.text', 'grid.polygon', 'grid.circle', 'grid.segments', 'grid.draw', 'grid.raster',
 		'grid.polyline', 'grid.path', 'grid.xaxis', 'grid.yaxis', 'grid.grill', 'grid.abline', 'grid.curve', 'grid.arrows', 'grid.roundrect', 'pushViewport', 'popViewport',
-		'upViewport', 'downViewport'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Invisible, ambient: Ambient.plot.adds, tags: [SemanticCallTag.Graphics] }, Primitive),
+		'upViewport', 'downViewport'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Invisible, ambient: { ...Ambient.plot.adds, orStarts: 'plot' }, tags: [SemanticCallTag.Graphics] }, Primitive),
 	/* `dev.next` and `dev.prev` only name another device, they switch to none */
 	fn(pkg(PkgName.GrDevices, 'dev.cur', 'dev.list', 'dev.size', 'dev.capabilities', 'dev.next', 'dev.prev'), BuiltInProcName.Default,
 		{ props: CallProp.Ambient, libFn: true, ambient: { ...Ambient.device.reads, member: 'every' }, tags: [SemanticCallTag.Graphics], sig: sig({ '...': ArgProp.Forced }) }),

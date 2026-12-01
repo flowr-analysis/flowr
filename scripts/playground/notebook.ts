@@ -13,7 +13,11 @@ import { codeOfInput, isRSession, parseRSession, PromptWidth } from './r-session
 import { jupyterRecordedRuns } from '../../src/project/plugins/file-plugins/files/flowr-jupyter-file';
 import { parseSweave } from '../../src/project/plugins/file-plugins/files/flowr-sweave-file';
 import type { SourceRange } from '../../src/util/range';
-import { affectedCells, type CellFacts, cellLinks, checkOrder, describeFailure, describeHazard, describeRunStates, orderHazards, reorderCells, runStates, RunState, workingOrders } from '../../src/notebook/cell-order';
+import { FlowrConfig, type NotebookConfig } from '../../src/config';
+import { describeOrder } from '../../src/notebook/order-text';
+import { affectedCells, type CellFacts, cellLinks, checkOrder, describeFailure, describeHazard, describeRunStates, orderHazards, reorderCells, runStates, RunState, workingOrders, completes, firstWorkingOrder, runsOf } from '../../src/notebook/cell-order';
+import { type CellRuns as AssumedRuns, CellMoves, mayMove, possibleOrders, repeats, RunsPerCell } from '../../src/notebook/runs-per-cell';
+import { uniqueArray } from '../../src/util/collections/arrays';
 
 /** Whether the file is an R Markdown or Quarto document. */
 const isMarkdownDocument = (name: string): boolean => /\.(rmd|rmarkdown|qmd)$/i.test(name);
@@ -728,10 +732,72 @@ const outputsChanged = StateEffect.define<null>();
 let cellFacts: readonly CellFacts[] = [];
 /** the file the facts are of, as another file opened before its analysis is done must not show them */
 let cellFactsOf: string | undefined;
+/** how the analysis that found the facts was configured to treat notebooks */
+let notebookConfig: NotebookConfig = FlowrConfig.default().notebook;
+/** what changes the assumptions of the analysis on how cells run, which the configuration of the page holds */
+let assume: (change: Partial<NotebookConfig>) => void = () => undefined;
+
+/** lets the status panels change the assumptions on how cells run, `notebook` of the configuration, through `change` */
+export function onAssumption(change: (notebook: Partial<NotebookConfig>) => void): void {
+	assume = change;
+}
+
+/** what the closed choice shows of an assumption, and what its list says */
+type ChoiceTexts<T extends string> = Readonly<Record<T, readonly [short: string, long: string]>>;
+const RunsPerCellText: ChoiceTexts<RunsPerCell> = {
+	[RunsPerCell.Once]:        ['once', 'exactly once'],
+	[RunsPerCell.AtMostOnce]:  ['\u2264 once', 'at most once'],
+	[RunsPerCell.AtLeastOnce]: ['\u2265 once', 'at least once'],
+	[RunsPerCell.Any]:         ['any times', 'any number of times']
+};
+const CellMovesText: ChoiceTexts<CellMoves> = {
+	[CellMoves.Any]:            ['in any order', 'in any order'],
+	[CellMoves.NeverJumpBack]:  ['never jumping back', 'never jumping back to a cell above'],
+	[CellMoves.NeverJumpAhead]: ['never jumping ahead', 'never jumping ahead over a cell'],
+	[CellMoves.Blocks]:         ['in blocks', 'in blocks, never back to a cell once left']
+};
+
+/** a choice of an assumption, in short until it opens */
+function choice<T extends string>(texts: ChoiceTexts<T>, current: T, title: string, pick: (value: T) => void): HTMLSelectElement {
+	const select = el('select', 'nbpanel-select');
+	select.title = title;
+	const options = Object.entries<readonly [string, string]>(texts).map(([value, [short]]) => {
+		const option = el('option', undefined, short);
+		option.value = value;
+		option.selected = value === current;
+		return option;
+	});
+	const say = (long: boolean) => {
+		select.style.width = long ? `${select.offsetWidth}px` : '';
+		options.forEach(o => o.textContent = texts[o.value as T][long ? 1 : 0]);
+	};
+	select.append(...options);
+	select.addEventListener('mousedown', () => say(true));
+	select.addEventListener('focus', () => say(true));
+	select.addEventListener('blur', () => say(false));
+	select.addEventListener('change', () => {
+		say(false);
+		pick(select.value as T);
+	});
+	return select;
+}
+
+/** how often an order runs each code cell or each inline code, the configuration's `notebook.runsPerCell` */
+const runsChoice = (kind: keyof AssumedRuns) => choice(RunsPerCellText, notebookConfig.runsPerCell[kind], `how often an order runs each ${kind === 'code' ? 'cell' : 'inline code'} (notebook.runsPerCell.${kind} of the configuration)`,
+	runs => assume({ runsPerCell: { ...notebookConfig.runsPerCell, [kind]: runs } }));
+/** which cell an order may run next, the configuration's `notebook.moves` */
+const movesChoice = () => choice(CellMovesText, notebookConfig.moves, 'which cell an order may run next after the last one (notebook.moves of the configuration)', moves => assume({ moves }));
+
+/** `assuming cells run [once] \u00b7 inline [once]` over `running them [in any order]`, the inline choice only if there is inline code */
+function assumption(unit: string, inline: boolean): HTMLElement[] {
+	return [wrap('div', 'nbpanel-line nbpanel-muted nbpanel-choices', `assuming ${unit} run `, runsChoice('code'), ...inline ? [' \u00b7 inline ', runsChoice('inline')] : []),
+		wrap('div', 'nbpanel-line nbpanel-muted nbpanel-choices', 'running them ', movesChoice())];
+}
 
 /** shows what the last analysis of the file `name` found the cells to need and provide, so runs and edits mark the cells they affect */
-export function showCellFacts(view: EditorView, facts: readonly CellFacts[], name: string, split?: CellSplit): void {
+export function showCellFacts(view: EditorView, facts: readonly CellFacts[], name: string, config: NotebookConfig, split?: CellSplit): void {
 	cellFacts = facts;
+	notebookConfig = config;
 	cellSplit = split;
 	cellFactsOf = name;
 	view.dispatch({ effects: outputsChanged.of(null) });
@@ -857,6 +923,43 @@ function nameOfFact(cells: readonly Cell[], i: number): string {
 	return cell === undefined ? `inline L${cellFacts[i]?.cell.from ?? i + 1}` : titleOf(cell, cells);
 }
 
+/** the number of the cell flowR sees as `i`, or the line of inline code */
+function numberOfFact(cells: readonly Cell[], i: number): string {
+	const cell = cellOfFact(cells, i);
+	return cell === undefined ? `L${cellFacts[i]?.cell.from ?? i + 1}` : String(cells.filter(c => c.kind === 'code' && c.runs).indexOf(cell) + 1);
+}
+
+/** how many orders run, `15/720 orders run (2%)` while the orders are finitely many, else `\u221e orders run \u00b7 46 distinct` if cells can run again and again */
+function ordersRun(orders: number, endless: boolean): string {
+	const more = orders >= notebookConfig.countedOrders ? '+' : '';
+	const all = possibleOrders(runsOf(cellFacts, notebookConfig.runsPerCell), notebookConfig.moves);
+	if(!Number.isFinite(all)) {
+		return endless ? `\u221e orders run \u00b7 ${orders}${more} distinct` : `${orders}${more} orders run`;
+	}
+	const share = orders / Math.max(all, 1) * 100;
+	return `${orders}${more}/${all < 1e9 ? all.toLocaleString('en') : all.toExponential(1)} orders run (${more ? '\u2265' : ''}${share < 1 ? '<1' : Math.round(share)}%)`;
+}
+
+/** saves the orders that run every cell, one per line by the names of the cells, as many as the search finds in the configured time */
+function downloadOrders(cells: readonly Cell[]): void {
+	const { runsPerCell: runs, moves, downloadedOrders, orderSearchSeconds } = notebookConfig;
+	const until = performance.now() + orderSearchSeconds * 1000;
+	const found: number[][] = [];
+	for(const o of workingOrders(cellFacts, false, runs, moves).filter(o => completes(cellFacts, o, runs)).take(downloadedOrders)) {
+		found.push(o);
+		if(performance.now() >= until) {
+			break;
+		}
+	}
+	const cut = found.length < downloadedOrders && performance.now() >= until ? [`# the first ${found.length} orders, the search stopped after ${orderSearchSeconds} s`] : [];
+	const lines = [...cut, ...found.map(o => o.map(i => nameOfFact(cells, i)).join(', '))];
+	const link = el('a', undefined, '');
+	link.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/plain' }));
+	link.download = 'orders.txt';
+	link.click();
+	URL.revokeObjectURL(link.href);
+}
+
 /** what the notebook in `state` calls the cells flowR sees, by their index */
 export function cellNamer(state: EditorState, name: string): (i: number) => string {
 	const cells = cellsOf(state, isMarkdownDocument(name));
@@ -875,15 +978,27 @@ function topToBottomFailures(cells: readonly Cell[]): Map<number, string> {
 const linesOf = (split: CellSplit) => split.from === split.to ? `line ${split.from}` : `lines ${split.from} to ${split.to}`;
 /** the move of one statement that breaks a cycle of cells, if the notebook has one and a move mends it */
 let cellSplit: CellSplit | undefined;
-/** how many orders the panel counts, and how many of them it shows */
-const CountedOrders = 256, SampledOrders = 5;
-/** the orders that run every cell: the first, how many, and a few of them */
-let ordersOf: { readonly facts: readonly CellFacts[], readonly first: readonly number[] | undefined, readonly count: number, readonly samples: readonly (readonly number[])[] } | undefined;
+/** the orders that run every cell, for the facts they are of */
+interface WorkingOrders {
+	readonly facts:   readonly CellFacts[]
+	/** the first order that runs every cell, if one does */
+	readonly first:   readonly number[] | undefined
+	/** the first few orders that run every cell, as many as the configured `shownOrders` */
+	readonly shown:   readonly (readonly number[])[]
+	/** how many orders run every cell, counting at most the configured `countedOrders`, repeats only where they change what flowR tracks */
+	readonly count:   number
+	/** whether reruns make the orders endless, as a cell of the first order can run again after it */
+	readonly endless: boolean
+}
+let ordersOf: WorkingOrders | undefined;
 /* the orders depend on the facts alone, which change with an analysis, not with every key */
-function ordersOfFacts(): NonNullable<typeof ordersOf> {
+function ordersOfFacts(): WorkingOrders {
 	if(ordersOf?.facts !== cellFacts) {
-		const orders = workingOrders(cellFacts).take(CountedOrders).filter(o => o.length === cellFacts.length).toArray();
-		ordersOf = { facts: cellFacts, first: orders[0], count: orders.length, samples: orders.slice(0, SampledOrders) };
+		const { runsPerCell: runs, moves, countedOrders } = notebookConfig;
+		const orders = workingOrders(cellFacts, false, runs, moves).take(countedOrders).filter(o => completes(cellFacts, o, runs)).toArray();
+		const reruns = (o: readonly number[]) => o.some(c => repeats(runsOf(cellFacts, runs)[c]) && mayMove(moves, o, c) && checkOrder(cellFacts, [...o, c]).every(f => f.missing.every(m => m.soft)));
+		const longest = orders.map((o, at) => ({ o, at, cells: uniqueArray(o).length })).sort((a, b) => b.cells - a.cells || a.at - b.at).map(({ o }) => o);
+		ordersOf = { facts: cellFacts, first: orders[0], shown: longest.slice(0, notebookConfig.shownOrders), count: orders.length, endless: runsOf(cellFacts, runs).some(repeats) && orders[0] !== undefined && reruns(orders[0]) };
 	}
 	return ordersOf;
 }
@@ -956,6 +1071,12 @@ function cellRunning(file: string, markdown: boolean, run: CellRunner): { readon
 			}
 			if(ran !== undefined) {
 				history.push({ cell: codeIndex(cell, cells), code, ms: ran });
+				const times = history.filter(h => h.cell === codeIndex(cell, cells)).length;
+				if(times > 1) {
+					body.parentElement?.setAttribute('data-runs', String(times));
+				} else {
+					body.parentElement?.removeAttribute('data-runs');
+				}
 				const recorded = recordedOutput(view.state, file, cells, cell);
 				if(recorded !== undefined) {
 					compareWithRecorded(body, recorded);
@@ -1227,6 +1348,13 @@ interface CellChip {
 	readonly line?: number
 }
 
+/** a run of a cell so far: the name of the cell, whether it went wrong, how long it took, and the line of the cell */
+interface TraceStep {
+	readonly name:  string
+	readonly wrong: boolean
+	readonly ms?:   number
+	readonly line?: number
+}
 /** what the status of a notebook says, compared to tell whether it has to be drawn again */
 interface NotebookStatus {
 	/** the cells that do not run top to bottom, with what they lack */
@@ -1245,12 +1373,14 @@ interface NotebookStatus {
 	readonly cells:    number
 	/** how many of the first 256 orders run all cells */
 	readonly orders:   number
-	/** a few of the orders that run all cells, by the names of the cells */
-	readonly samples:  readonly (readonly CellChip[])[]
+	/** the first few orders that run all cells, each as it differs from top to bottom */
+	readonly shown:    readonly string[]
 	/** the cells that need each other so that no order runs them */
 	readonly cycle:    readonly string[]
-	/** the runs so far, by cell name, whether they went wrong, how long they took, and the line of the cell */
-	readonly trace:    readonly { readonly name: string, readonly wrong: boolean, readonly ms?: number, readonly line?: number }[]
+	/** the runs so far */
+	readonly trace:    readonly TraceStep[]
+	/** the runs so far as they differ from running the cells top to bottom, repeated runs included */
+	readonly ranAs:    string
 	/** whether the trace is what the file recorded rather than runs of the playground */
 	readonly recorded: boolean
 }
@@ -1292,12 +1422,16 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 			links:   linksOf(cellFacts, c => ({ name: nameOfFact(cells, c), line: cellFacts[c]?.cell.from })),
 			cells:   cellFacts.length,
 			orders:  ordersOfFacts().count,
-			samples: ordersOfFacts().samples.map(o => o.map(i => ({ name: nameOfFact(cells, i), line: cellFacts[i]?.cell.from }))),
+			shown:   ordersOfFacts().shown.map(o => describeOrder(o, cellFacts.length, i => numberOfFact(cells, i))),
 			cycle:   ordersOfFacts().first === undefined ? cellsInCycle(cellFacts).map(i => nameOfFact(cells, i)) : [],
 			trace:   ran(state).map(r => {
 				const cell = cellOfRun(state, code, r);
 				return { name: cell === undefined ? `${r.cell + 1}` : titleOf(cell, cells), wrong: cell !== undefined && status.get(cell.from)?.[2] === true, ms: r.ms, line: cell?.from };
 			}),
+			ranAs: describeOrder(ran(state).flatMap(r => {
+				const cell = cellOfRun(state, code, r);
+				return cell === undefined || factOf(cell) < 0 ? [] : [factOf(cell)];
+			}), cellFacts.length, i => numberOfFact(cells, i)),
 			recorded: recorded()
 		};
 	};
@@ -1335,12 +1469,11 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 		if(shown.cycle.length > 0) {
 			panel.append(...headed('No order runs all cells', true, `cells ${shown.cycle.join(', ')} need each other${cellSplit === undefined ? '' : `: moving ${linesOf(cellSplit)} into a cell of their own mends it`}`));
 		} else {
-			/* how many orders run, and a few of them to go by */
-			panel.append(el('div', 'nbpanel-head', orders >= CountedOrders ? `${CountedOrders} or more orders run all cells` : orders === 1 ? 'One order runs all cells' : `${orders} orders run all cells`),
-				...shown.samples.map(sample => stepsLine(sample.map(c => chipOf(c)))));
-			if(orders > shown.samples.length) {
-				panel.append(el('div', 'nbpanel-line nbpanel-muted', `and ${orders >= CountedOrders ? 'many' : orders - shown.samples.length} more`));
-			}
+			const download = orders > shown.shown.length ? [muted(' \u00b7 '), button('nbpanel-link', 'all orders', 'save every order that runs all cells as a text file', () => downloadOrders(cellsOf(view.state, markdown)))] : [];
+			const head = el('div', 'nbpanel-head', ordersRun(orders, ordersOfFacts().endless));
+			head.title = ordersOfFacts().endless ? 'cells can run again and again, the distinct orders count a rerun only if it changes what flowR tracks' : '';
+			panel.append(head, ...assumption('cells', cellFacts.some(f => f.cell.inline)),
+				wrap('div', 'nbpanel-line', shown.shown.join(' \u00b7 '), ...download));
 		}
 		panel.append(...detailRows('Cell details', links, chipOf));
 		if(hazards.length > 0) {
@@ -1350,7 +1483,7 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 			panel.append(...headed('Runs that are not reproducible', true, ...issues.map(i => [chipOf(i.cell), ` ${i.why}`])));
 		}
 		if(trace.length > 0) {
-			panel.append(el('div', 'nbpanel-head', shown.recorded ? 'Recorded runs' : 'Runs'), stepsLine(trace.map((step, at) =>
+			panel.append(el('div', 'nbpanel-head', shown.recorded ? 'Recorded runs' : 'Runs'), el('div', 'nbpanel-line', shown.ranAs), stepsLine(trace.map((step, at) =>
 				button(`nbstep${step.wrong ? ' nbstep-wrong' : ''}`, step.name, `run ${at + 1}${step.ms === undefined ? '' : `, took ${Math.round(step.ms)} ms`}${step.wrong ? ', went wrong' : ''}: go to the cell`, () => jump(step.line)))));
 		}
 		const cells = () => cellsOf(view.state, markdown);
@@ -1424,21 +1557,22 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
  * The status of a project of several scripts that read of each other, shown as the notebook status is: whether an entry
  * file says in which order they run, else the order that works. Nothing shows for a project whose files do not read of each other.
  */
-export function showProjectStatus(host: HTMLElement, facts: readonly CellFacts[], entry: string | undefined, name: (i: number) => string, open: (file: string) => void, fix: () => void): void {
+export function showProjectStatus(host: HTMLElement, facts: readonly CellFacts[], config: NotebookConfig, entry: string | undefined, name: (i: number) => string, open: (file: string) => void, fix: () => void): void {
 	const chip = (i: number): CellChip => ({ name: name(i), line: i });
 	const links = linksOf(facts, chip);
 	if(links.length === 0) {
 		host.hidden = true;
 		return;
 	}
-	const order = workingOrders(facts).take(256).find(o => o.length === facts.length);
+	const order = firstWorkingOrder(facts, config.countedOrders, config.runsPerCell, config.moves);
 	const wrong = entry === undefined;
 	/* the label stays short however many files there are, the panel names them */
 	const toggle = statusChip(wrong, !wrong, 'how the files of the project run together', !wrong ? `runs via ${entry}` : order === undefined ? 'files in a cycle' : `${facts.length} files, no main.R`, () => panel.toggleAttribute('hidden'));
 	const goTo = (c: CellChip) => button('nbstep', c.name, `open ${c.name}`, () => open(facts[c.line ?? 0]?.cell.file ?? c.name));
 	const panel = el('div', 'nbpanel');
 	panel.hidden = true;
-	panel.append(el('div', `nbpanel-head${wrong ? ' nbpanel-repro' : ' nbpanel-ok'}`, wrong ? 'Unclear file order' : `Runs via ${entry}`));
+	notebookConfig = config;
+	panel.append(el('div', `nbpanel-head${wrong ? ' nbpanel-repro' : ' nbpanel-ok'}`, wrong ? 'Unclear file order' : `Runs via ${entry}`), ...assumption('files', false));
 	if(wrong && order !== undefined) {
 		panel.append(...folded(order, (shown, first) => stepsLine(shown.map(i => goTo(chip(i))), first ? 'works as' : undefined, !first)));
 	}
@@ -1618,6 +1752,7 @@ const cellLook = EditorView.theme({
 	/* a cell that printed nothing has no box */
 	'.cm-cell-output:has(.cm-cell-output-body:empty)': { display: 'none' },
 	'.cm-cell-output:has(.differs)':                   { borderLeftColor: '#d55e00' },
+	'.cm-cell-output[data-runs]::before':              { content: '"run " attr(data-runs) " times"', float: 'right', marginRight: '.6rem', color: 'var(--muted)', fontSize: '.75rem' },
 	'.cm-cell-output:has(.cm-output-verified)':        { padding: '.15rem 1.8rem .15rem .8rem', borderBottomWidth: '.25rem' },
 	'.cm-output-verified':                             { color: 'var(--muted)', fontFamily: 'system-ui, sans-serif', fontSize: '.75rem' },
 	'.cm-output-recorded':                             { display: 'block', maxWidth: '100%', margin: '.3rem 0', borderRadius: '.3rem', filter: 'var(--plot-filter, none)' },

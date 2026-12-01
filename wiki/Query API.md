@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-11-30, 12:25:47 UTC (v2.17.15, R v4.6.2), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-01, 08:56:21 UTC (v2.17.16, R v4.6.2), do not edit directly._
 
 This page briefly summarizes flowR's query API, represented by the executeQueries function in [`./src/queries/query.ts`](https://github.com/flowr-analysis/flowr/tree/main/src/queries/query.ts).
 Please see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page for more information on how to access this API.
@@ -701,6 +701,8 @@ Valid item types:
                         - **sets** [optional] (array)
                         Valid item types:
                             - (string)
+                        - **inline** [optional] (boolean)
+                            Only allows: 'true'
                 - **graph** [optional] _Whether to return the cell graph: the dataflow graph of what the cells read of each other._ (boolean)
                 - **files** [optional] _Whether the units are the files of the project (each notebook as one) rather than the cells of a notebook; every makes each file a unit, also those another file sources._ (alternatives)
                     - (boolean)
@@ -709,6 +711,16 @@ Valid item types:
                 - **names** [optional] _What to call the cells, to have the answer in words as well._ (array)
                 Valid item types:
                     - (string)
+                - **runs** [optional] _How often an order runs each cell (once, at-most-once, at-least-once, any), for all cells or for code cells and inline code apart; notebook.runsPerCell of the configuration if omitted._ (alternatives)
+                    - (string)
+                        Only allows: 'once', 'at-most-once', 'at-least-once', 'any'
+                    - (object)
+                        - **code** [required] (string)
+                            Only allows: 'once', 'at-most-once', 'at-least-once', 'any'
+                        - **inline** [required] (string)
+                            Only allows: 'once', 'at-most-once', 'at-least-once', 'any'
+                - **moves** [optional] _Which cell an order may run next after the last one (any, never-jump-back, never-jump-ahead, blocks); notebook.moves of the configuration if omitted._ (string)
+                    Only allows: 'any', 'never-jump-back', 'never-jump-ahead', 'blocks'
                 - **runner** [optional] _What runs the cells: knitr (each chunk starts with a fresh plot and the directory of the document), a session (an R console keeping both across cells), or jupyter; the runner of the format by default._ (string)
                     Only allows: 'session', 'knitr', 'jupyter'
         - _Virtual queries (used for structure)_ (alternatives)

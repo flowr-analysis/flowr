@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-11-30, 12:25:47 UTC (v2.17.15), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-01, 08:56:21 UTC (v2.17.16), do not edit directly._
 <h2 id="Cell Order Query">Cell Order Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Checks in which orders the cells of a notebook run.\
@@ -20,7 +20,7 @@ What runs the cells decides what each cell starts with, which `runner` sets: `kn
 
 _Results (prettified and summarized):_
 
-Query: **cell-order** (43 ms)\
+Query: **cell-order** (49 ms)\
 &nbsp;&nbsp;&nbsp;╰ 0 -> 1 fails at cell 0 (needs total)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ works: 1 -> 0\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ affected: 0
@@ -32,7 +32,7 @@ The analysis ran (including parsing and normalization and the query) within the 
 The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
-{"cell-order":{".meta":{},"results":[{"cells":[{"cell":{"head":1,"from":2,"to":2},"effects":[],"needs":[{"name":"total","resource":"variable","id":1,"range":[2,7,2,11],"unit":3,"anyOf":[{"resource":"variable","name":"total","kind":"any"}],"providers":[1]}],"lacks":[],"bans":[]},{"cell":{"head":3,"from":4,"to":4},"effects":[{"binds":{"resource":"variable","name":"total","kind":"value"},"range":[4,1,4,14],"unit":8,"id":4}],"needs":[],"lacks":[],"bans":[]}],"order":[0,1],"failures":[{"cell":0,"at":0,"missing":[{"name":"total","resource":"variable","id":1,"range":[2,7,2,11],"unit":3,"anyOf":[{"resource":"variable","name":"total","kind":"any"}],"providers":[1]}]}],"hazards":[],"orders":[[1,0]],"firstOrder":[1,0],"count":1,"more":false,"affected":[0]}]},".meta":{}}
+{"cell-order":{".meta":{},"results":[{"cells":[{"cell":{"head":1,"from":2,"to":2},"effects":[],"needs":[{"name":"total","resource":"variable","id":1,"range":[2,7,2,11],"unit":3,"anyOf":[{"resource":"variable","name":"total","kind":"any"}],"providers":[1]}],"lacks":[],"bans":[]},{"cell":{"head":3,"from":4,"to":4},"effects":[{"binds":{"resource":"variable","name":"total","kind":"value"},"range":[4,1,4,14],"unit":8,"id":4}],"needs":[],"lacks":[],"bans":[]}],"order":[0,1],"failures":[{"cell":0,"at":0,"missing":[{"name":"total","resource":"variable","id":1,"range":[2,7,2,11],"unit":3,"anyOf":[{"resource":"variable","name":"total","kind":"any"}],"providers":[1]}]}],"hazards":[],"orders":[[1,0]],"firstOrder":[1,0],"count":1,"possible":2,"more":false,"affected":[0]}]},".meta":{}}
 ```
 
 </details>
@@ -41,6 +41,6 @@ The JSON contains the ids of the nodes in question (see the [Interface](https://
 
 <summary style="color:gray">Implementation Details</summary>
 
-The Cell Order Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/cell-order-query/cell-order-query-format.ts#L83"><code>executeCellOrderQuery</code></a>.
+The Cell Order Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/cell-order-query/cell-order-query-format.ts#L87"><code>executeCellOrderQuery</code></a>.
 
 </details>

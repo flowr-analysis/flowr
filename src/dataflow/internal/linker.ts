@@ -406,8 +406,13 @@ function mayBeFunctionSource(graph: DataflowGraph, info: DataflowGraphVertexFunc
 		return false;
 	}
 	const vertex = graph.getVertex(target);
-	if(DfgVertex.hasOrigin(info, BuiltInProcName.Unnamed)) {
+	/* an earlier call of the same function binds no name for the later one, which reads it for state only (`#rng` of two `new_class`) */
+	if(DfgVertex.isFunctionCall(vertex) && info.name !== undefined && Identifier.getName(vertex.name) === Identifier.getName(info.name)) {
+		return false;
+	} else if(DfgVertex.hasOrigin(info, BuiltInProcName.Unnamed)) {
 		return true;
+	} else if(DfgVertex.isFunctionCall(vertex) && Dataflow.targetsOf(graph, target, EdgeType.Returns).some(t => DfgVertex.isFunctionDefinition(graph.getVertex(t)))) {
+		return false;
 	} else if(info.environment === undefined) {
 		/*
 		 * a call that only reached built-ins when it was processed keeps no environment, so its name is bound by a definition or a built-in call of its scope binding names (`library(dplyr)`);

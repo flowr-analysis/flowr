@@ -3,6 +3,7 @@ import type { DataflowProcessorInformation } from '../../../../../processor';
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { type DataflowInformation, ExitPointType } from '../../../../../info';
 import { markArgumentsAsNonStandardEvaluation, processKnownFunctionCall } from '../known-call-handling';
+import { isPipedArgument } from '../common';
 import { NseArguments, NseKind } from '../nse-kind';
 import { Unquote } from '../nse';
 import { DataMaskingFunctionNames } from '../../../../../environments/data-masking-functions';
@@ -311,9 +312,9 @@ function processAssignmentTarget<OtherInfo>(
 	const target = RArgument.valueOf(effectiveArgs[0]);
 	const source = RArgument.valueOf(effectiveArgs[1]);
 
-	/* an in-place setter of one argument, as `setDT(d)`, works on its target alone */
+	/* an in-place setter of one argument, as `setDT(d)`, works on its target alone, also the one a pipe gives (`d |> setDT()`) */
 	if(source === undefined && args.length === 1 && config.readTarget && RSymbol.is(target)) {
-		return processAssignmentTarget(name, [args[0], args[0]], rootId, data, config);
+		return processAssignmentTarget(name, [args[0], args[0]], rootId, isPipedArgument(args[0], rootId, data) ? { ...data, pipedArgument: undefined } : data, config);
 	}
 	if(target === undefined || source === undefined) {
 		dataflowLogger.warn(`Assignment ${Identifier.toString(name.content)} has an undefined target or source, skipping`);

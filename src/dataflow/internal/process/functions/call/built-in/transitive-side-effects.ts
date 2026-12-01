@@ -961,7 +961,7 @@ export function ambientAccessOfFunctions(this: void, from: AmbientSource, transi
 		{
 			...AmbientAccess.empty,
 			/* removing a global is a write of it, as far as what a function binds goes */
-			variables: Relation.fromPairs(escaped(id, fdef).flatMap(def => names.get(def) ?? []).filter(({ name }) => !AmbientStateName.is(name)).map(({ name, nodeId }) => [removedNameOf(name), nodeId]))
+			variables: Relation.fromPairs(escaped(id, fdef).flatMap(def => names.get(def) ?? []).filter(({ name }) => !AmbientStateName.is(name)).map(({ name, nodeId }) => [removedNameOf(Identifier.getName(name)), nodeId]))
 		}
 	]);
 	return transitive ? foldCallGraph(graph, AmbientAccess.monoid, own) : new Map(graph.verticesOfType(VertexType.FunctionDefinition).map(([id, fdef]) => [id, own(id, fdef)]));

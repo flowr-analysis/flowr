@@ -1101,6 +1101,18 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 				}
 			}
 		});
+		/* found on real notebooks (checked in R): a loop over seq(n) runs its body, so what the body reads is needed, also
+		   when the body is a single call without braces, which the loop quotes but which is no data mask */
+		test('a loop that surely runs needs what its body reads', async() => {
+			for(const vector of ['seq(n)', 'seq(3)', 'seq_along(v)', '1:n']) {
+				for(const body of ['{ f(i); print(y) }', 'f(i)', 'print(y)']) {
+					const facts = await factsOf(parser, ['n <- 3; v <- c(1, 2)', 'f <- function(x) x; y <- 1', `for (i in ${vector}) ${body}`]);
+					const runsIn = (order: number[]) => checkOrder(facts, order).every(f => f.missing.every(m => m.soft));
+					assert.isFalse(runsIn([0, 2, 1]), `${vector} ${body}`);
+					assert.isTrue(runsIn([0, 1, 2]), `${vector} ${body}`);
+				}
+			}
+		});
 		test('a count out of time says so', async() => {
 			const facts = await factsOf(parser, Array.from({ length: 9 }, (_, i) => `x${i} <- ${i}`));
 			assert.deepStrictEqual(countOrders(facts, Infinity, 0).cut, 'time');

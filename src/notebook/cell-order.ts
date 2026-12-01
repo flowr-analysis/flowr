@@ -773,7 +773,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	};
 	const loadsOf = (ids: readonly NodeId[], seen = new Set<NodeId>()): NodeId[] => ids.filter(id => !seen.has(id) && seen.add(id))
 		.flatMap(id => isCall(id, BuiltInProcName.Library) ? [id] : partly(id) ? loadsOf(Dataflow.targetsOf(graph, id, EdgeType.Reads), seen) : []);
-	const masked = (id: NodeId) => graph.edgesTo(id).entries().some(([from, e]) => DfEdge.includesType(e, EdgeType.NonStandardEvaluation) && DfgVertex.isFunctionCall(graph.getVertex(from)))
+	// a loop quotes its body as well (`for (i in x) f(i)`), but runs it in the environment it is in, which is no data mask
+	const masked = (id: NodeId) => graph.edgesTo(id).entries().some(([from, e]) => DfEdge.includesType(e, EdgeType.NonStandardEvaluation) && DfgVertex.isFunctionCall(graph.getVertex(from)) && !RLoopConstructs.is(ast.idMap.get(from)))
 		|| Dataflow.targetsOf(graph, id, EdgeType.Reads).some(t => {
 			const data = dataOf(id);
 			return data !== undefined && (t === data.info.id || t === data.info.parent);

@@ -9,7 +9,7 @@ import { guard } from '../../../../../../util/assert';
 import { patchFunctionCall } from '../common';
 import { dataflowLogger } from '../../../../../logger';
 import type { AstIdMap, ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
-import type { PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { EmptyArgument, type PotentiallyEmptyRArgument, RFunctionCall } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { EdgeType } from '../../../../../graph/edge';
 import { ControlFlow } from '../../../../control-flow';
@@ -62,8 +62,28 @@ function isNonEmptyRange<OtherInfo>(vector: RNode<OtherInfo & ParentInformation>
 	return [vector.lhs, vector.rhs].some(side => alwaysHolds(side, against, v => v.type !== 'vector' && hasElement(v)));
 }
 
+/**
+ * R's `seq(n)` of a number `n` (`1:n`, so never empty: `seq(0)` is `c(1, 0)`) and `seq_along(x)` of an `x` with an
+ * element, as the built-in functions of R, not functions the code defines under their names
+ */
+function isNonEmptySeq<OtherInfo>(vector: RNode<OtherInfo & ParentInformation>, graph: DataflowGraph, against: Against<OtherInfo>): boolean {
+	const vertex = graph.getVertex(vector.info.id);
+	if(!RFunctionCall.isNamed(vector) || vector.arguments.length !== 1 || !(DfgVertex.hasOrigin(vertex, BuiltInProcName.Default) || DfgVertex.hasOrigin(vertex, BuiltInProcName.DefaultReadAllArgs))) {
+		return false;
+	}
+	const arg = vector.arguments[0];
+	if(arg === EmptyArgument || arg.name !== undefined || arg.value === undefined) {
+		return false;
+	}
+	const name = Identifier.getName(vector.functionName.content);
+	if(name === 'seq') {
+		return alwaysHolds(arg.value, against, v => v.type === 'number' || v.type === 'interval');
+	}
+	return name === 'seq_along' && alwaysHolds(arg.value, against, hasElement);
+}
+
 /** whether the loop iterates over a vector with an element, so it runs its body at least once */
-const iterates = <OtherInfo>(vector: RNode<OtherInfo & ParentInformation>, graph: DataflowGraph, against: Against<OtherInfo>) => isNonEmptyRange(vector, graph, against) || alwaysHolds(vector, against, hasElement);
+const iterates = <OtherInfo>(vector: RNode<OtherInfo & ParentInformation>, graph: DataflowGraph, against: Against<OtherInfo>) => isNonEmptyRange(vector, graph, against) || isNonEmptySeq(vector, graph, against) || alwaysHolds(vector, against, hasElement);
 
 /**
  * Whether the for loop certainly runs its body to the end once, as {@link processForLoop} defines what the body defines as definitely

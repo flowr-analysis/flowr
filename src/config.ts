@@ -138,6 +138,8 @@ export interface NotebookConfig {
 	readonly inlineCells:      InlineCellGrouping
 	/** how many orders of the cells the cell-order query and the playground count at most (default 256) */
 	readonly countedOrders:    number
+	/** how many of the orders that run all cells the playground shows (default 4) */
+	readonly shownOrders:      number
 	/** how many orders that run all cells the playground saves at most when downloading them (default 100,000) */
 	readonly downloadedOrders: number
 }
@@ -678,7 +680,7 @@ export const FlowrConfig = {
 				showPlugins:         false,
 			},
 			project:  { resolveUnknownPathsOnDisk: true, failOnInaccessiblePath: false, assumeImplicitEcho: true },
-			notebook: { inlineCells: 'block', countedOrders: 256, downloadedOrders: 100_000 },
+			notebook: { inlineCells: 'block', countedOrders: 256, shownOrders: 4, downloadedOrders: 100_000 },
 			linter:   {
 				/* tests and the R CMD check rules only make sense for a package, which re-enables them below */
 				disabledRules: ['software-has-tests'],
@@ -791,6 +793,7 @@ export const FlowrConfig = {
 		notebook: Joi.object({
 			inlineCells:      Joi.string().valid('block', 'line').optional().description('Whether the inline code of a notebook\'s text forms one cell per text block between two code chunks (`block`) or one per line (`line`).'),
 			countedOrders:    Joi.number().integer().min(1).optional().description('How many orders of the cells the cell-order query and the playground count at most.'),
+			shownOrders:      Joi.number().integer().min(0).optional().description('How many of the orders that run all cells the playground shows.'),
 			downloadedOrders: Joi.number().integer().min(1).optional().description('How many orders that run all cells the playground saves at most when downloading them.')
 		}).optional().description('How flowR splits notebooks into cells and how many orders of their cells it works through.'),
 		linter: Joi.object({

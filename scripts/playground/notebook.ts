@@ -14,6 +14,7 @@ import { jupyterRecordedRuns } from '../../src/project/plugins/file-plugins/file
 import { parseSweave } from '../../src/project/plugins/file-plugins/files/flowr-sweave-file';
 import type { SourceRange } from '../../src/util/range';
 import { FlowrConfig, type NotebookConfig } from '../../src/config';
+import { describeOrder } from '../../src/notebook/order-text';
 import { affectedCells, type CellFacts, cellLinks, checkOrder, describeFailure, describeHazard, describeRunStates, orderHazards, reorderCells, runStates, RunState, workingOrders } from '../../src/notebook/cell-order';
 
 /** Whether the file is an R Markdown or Quarto document. */
@@ -903,6 +904,8 @@ interface WorkingOrders {
 	readonly facts: readonly CellFacts[]
 	/** the first order that runs every cell, if one does */
 	readonly first: readonly number[] | undefined
+	/** the first few orders that run every cell, as many as the configured `shownOrders` */
+	readonly shown: readonly (readonly number[])[]
 	/** how many orders run every cell, counting at most the configured `countedOrders` */
 	readonly count: number
 }
@@ -911,7 +914,7 @@ let ordersOf: WorkingOrders | undefined;
 function ordersOfFacts(): WorkingOrders {
 	if(ordersOf?.facts !== cellFacts) {
 		const orders = workingOrders(cellFacts).take(notebookConfig.countedOrders).filter(o => o.length === cellFacts.length).toArray();
-		ordersOf = { facts: cellFacts, first: orders[0], count: orders.length };
+		ordersOf = { facts: cellFacts, first: orders[0], shown: orders.slice(0, notebookConfig.shownOrders), count: orders.length };
 	}
 	return ordersOf;
 }
@@ -984,6 +987,12 @@ function cellRunning(file: string, markdown: boolean, run: CellRunner): { readon
 			}
 			if(ran !== undefined) {
 				history.push({ cell: codeIndex(cell, cells), code, ms: ran });
+				const times = history.filter(h => h.cell === codeIndex(cell, cells)).length;
+				if(times > 1) {
+					body.parentElement?.setAttribute('data-runs', String(times));
+				} else {
+					body.parentElement?.removeAttribute('data-runs');
+				}
 				const recorded = recordedOutput(view.state, file, cells, cell);
 				if(recorded !== undefined) {
 					compareWithRecorded(body, recorded);
@@ -1251,11 +1260,17 @@ function detailRows(head: string, links: readonly CellLink[], chipOf: (c: CellCh
 
 /** a cell as the panel names it, with the line its code starts at */
 interface CellChip {
-	readonly name:   string
-	readonly title?: string
-	readonly line?:  number
+	readonly name:  string
+	readonly line?: number
 }
 
+/** a run of a cell so far: the name of the cell, whether it went wrong, how long it took, and the line of the cell */
+interface TraceStep {
+	readonly name:  string
+	readonly wrong: boolean
+	readonly ms?:   number
+	readonly line?: number
+}
 /** what the status of a notebook says, compared to tell whether it has to be drawn again */
 interface NotebookStatus {
 	/** the cells that do not run top to bottom, with what they lack */
@@ -1274,12 +1289,14 @@ interface NotebookStatus {
 	readonly cells:    number
 	/** how many of the first 256 orders run all cells */
 	readonly orders:   number
-	/** the first order that runs all cells, by the numbers of the cells, if it is not top to bottom */
-	readonly sample:   readonly CellChip[]
+	/** the first few orders that run all cells, each as it differs from top to bottom */
+	readonly shown:    readonly string[]
 	/** the cells that need each other so that no order runs them */
 	readonly cycle:    readonly string[]
-	/** the runs so far, by cell name, whether they went wrong, how long they took, and the line of the cell */
-	readonly trace:    readonly { readonly name: string, readonly wrong: boolean, readonly ms?: number, readonly line?: number }[]
+	/** the runs so far */
+	readonly trace:    readonly TraceStep[]
+	/** the runs so far as they differ from running the cells top to bottom, repeated runs included */
+	readonly ranAs:    string
 	/** whether the trace is what the file recorded rather than runs of the playground */
 	readonly recorded: boolean
 }
@@ -1321,12 +1338,16 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 			links:   linksOf(cellFacts, c => ({ name: nameOfFact(cells, c), line: cellFacts[c]?.cell.from })),
 			cells:   cellFacts.length,
 			orders:  ordersOfFacts().count,
-			sample:  ordersOfFacts().first?.every((c, at) => c === at) === false ? ordersOfFacts().first?.map(i => ({ name: numberOfFact(cells, i), title: nameOfFact(cells, i), line: cellFacts[i]?.cell.from })) ?? [] : [],
+			shown:   ordersOfFacts().shown.map(o => describeOrder(o, cellFacts.length, i => numberOfFact(cells, i))),
 			cycle:   ordersOfFacts().first === undefined ? cellsInCycle(cellFacts).map(i => nameOfFact(cells, i)) : [],
 			trace:   ran(state).map(r => {
 				const cell = cellOfRun(state, code, r);
 				return { name: cell === undefined ? `${r.cell + 1}` : titleOf(cell, cells), wrong: cell !== undefined && status.get(cell.from)?.[2] === true, ms: r.ms, line: cell?.from };
 			}),
+			ranAs: describeOrder(ran(state).flatMap(r => {
+				const cell = cellOfRun(state, code, r);
+				return cell === undefined || factOf(cell) < 0 ? [] : [factOf(cell)];
+			}), cellFacts.length, i => numberOfFact(cells, i)),
 			recorded: recorded()
 		};
 	};
@@ -1343,7 +1364,7 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 				view.focus();
 			}
 		};
-		const chipOf = (c: CellChip, cls = '') => button(`nbstep${cls}`, c.name, c.title === undefined ? 'go to the cell' : `go to cell ${c.title}`, () => jump(c.line));
+		const chipOf = (c: CellChip, cls = '') => button(`nbstep${cls}`, c.name, 'go to the cell', () => jump(c.line));
 		const wrong = failing.length > 0 || issues.length > 0;
 		const key = JSON.stringify([failing, issues]);
 		if(wrong && key !== statusSeen) {
@@ -1365,11 +1386,9 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 			panel.append(...headed('No order runs all cells', true, `cells ${shown.cycle.join(', ')} need each other${cellSplit === undefined ? '' : `: moving ${linesOf(cellSplit)} into a cell of their own mends it`}`));
 		} else {
 			const all = orderCount(shown.cells), share = orders / all * 100, more = orders >= notebookConfig.countedOrders ? '+' : '';
+			const download = orders > shown.shown.length ? [muted(' \u00b7 '), button('nbpanel-link', 'all orders', 'save every order that runs all cells as a text file', () => downloadOrders(cellsOf(view.state, markdown)))] : [];
 			panel.append(el('div', 'nbpanel-head', `${orders}${more}/${shown.cells > 12 ? `${shown.cells}!` : all.toLocaleString('en')} orders run (${more ? '\u2265' : ''}${share < 1 ? '<1' : Math.round(share)}%)`),
-				shown.sample.length === 0 ? el('div', 'nbpanel-line', 'top to bottom') : stepsLine(shown.sample.map(c => chipOf(c))));
-			if(orders > 1) {
-				panel.append(wrap('div', 'nbpanel-line', button('nbpanel-link', 'download all orders', 'save every order that runs all cells as a text file', () => downloadOrders(cellsOf(view.state, markdown)))));
-			}
+				wrap('div', 'nbpanel-line', shown.shown.join(' \u00b7 '), ...download));
 		}
 		panel.append(...detailRows('Cell details', links, chipOf));
 		if(hazards.length > 0) {
@@ -1379,7 +1398,7 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 			panel.append(...headed('Runs that are not reproducible', true, ...issues.map(i => [chipOf(i.cell), ` ${i.why}`])));
 		}
 		if(trace.length > 0) {
-			panel.append(el('div', 'nbpanel-head', shown.recorded ? 'Recorded runs' : 'Runs'), stepsLine(trace.map((step, at) =>
+			panel.append(el('div', 'nbpanel-head', shown.recorded ? 'Recorded runs' : 'Runs'), el('div', 'nbpanel-line', shown.ranAs), stepsLine(trace.map((step, at) =>
 				button(`nbstep${step.wrong ? ' nbstep-wrong' : ''}`, step.name, `run ${at + 1}${step.ms === undefined ? '' : `, took ${Math.round(step.ms)} ms`}${step.wrong ? ', went wrong' : ''}: go to the cell`, () => jump(step.line)))));
 		}
 		const cells = () => cellsOf(view.state, markdown);
@@ -1647,6 +1666,7 @@ const cellLook = EditorView.theme({
 	/* a cell that printed nothing has no box */
 	'.cm-cell-output:has(.cm-cell-output-body:empty)': { display: 'none' },
 	'.cm-cell-output:has(.differs)':                   { borderLeftColor: '#d55e00' },
+	'.cm-cell-output[data-runs]::before':              { content: '"run " attr(data-runs) " times"', float: 'right', marginRight: '.6rem', color: 'var(--muted)', fontSize: '.75rem' },
 	'.cm-cell-output:has(.cm-output-verified)':        { padding: '.15rem 1.8rem .15rem .8rem', borderBottomWidth: '.25rem' },
 	'.cm-output-verified':                             { color: 'var(--muted)', fontFamily: 'system-ui, sans-serif', fontSize: '.75rem' },
 	'.cm-output-recorded':                             { display: 'block', maxWidth: '100%', margin: '.3rem 0', borderRadius: '.3rem', filter: 'var(--plot-filter, none)' },

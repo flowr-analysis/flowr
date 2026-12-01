@@ -15,7 +15,8 @@ import { parseSweave } from '../../src/project/plugins/file-plugins/files/flowr-
 import type { SourceRange } from '../../src/util/range';
 import { FlowrConfig, type NotebookConfig } from '../../src/config';
 import { describeOrder } from '../../src/notebook/order-text';
-import { affectedCells, type CellFacts, cellLinks, checkOrder, describeFailure, describeHazard, describeRunStates, orderHazards, reorderCells, runStates, RunState, workingOrders } from '../../src/notebook/cell-order';
+import { affectedCells, type CellFacts, cellLinks, checkOrder, describeFailure, describeHazard, describeRunStates, orderHazards, reorderCells, runStates, RunState, workingOrders, completes, firstWorkingOrder } from '../../src/notebook/cell-order';
+import { RunsPerCell } from '../../src/notebook/runs-per-cell';
 
 /** Whether the file is an R Markdown or Quarto document. */
 const isMarkdownDocument = (name: string): boolean => /\.(rmd|rmarkdown|qmd)$/i.test(name);
@@ -732,6 +733,34 @@ let cellFacts: readonly CellFacts[] = [];
 let cellFactsOf: string | undefined;
 /** how the analysis that found the facts was configured to treat notebooks */
 let notebookConfig: NotebookConfig = FlowrConfig.default().notebook;
+/** what changes how often the analysis assumes each cell to run, which the configuration of the page holds */
+let assumeRuns: (runs: RunsPerCell) => void = () => undefined;
+
+/** lets the status panels change how often each cell is assumed to run, through `change` */
+export function onRunsPerCell(change: (runs: RunsPerCell) => void): void {
+	assumeRuns = change;
+}
+
+const RunsPerCellText: Readonly<Record<RunsPerCell, string>> = {
+	[RunsPerCell.Once]:        'exactly once',
+	[RunsPerCell.AtMostOnce]:  'at most once',
+	[RunsPerCell.AtLeastOnce]: 'at least once',
+	[RunsPerCell.Any]:         'any number of times'
+};
+
+/** `assuming every cell runs [exactly once]`, to choose how often each cell (or file) runs */
+function assumption(unit: string): HTMLElement {
+	const select = el('select', 'nbpanel-select');
+	select.title = 'how often an order runs each one, the configuration\'s notebook.runsPerCell';
+	for(const [runs, text] of Object.entries(RunsPerCellText)) {
+		const option = el('option', undefined, text);
+		option.value = runs;
+		option.selected = runs === notebookConfig.runsPerCell;
+		select.append(option);
+	}
+	select.addEventListener('change', () => assumeRuns(select.value as RunsPerCell));
+	return wrap('div', 'nbpanel-line nbpanel-muted', `assuming every ${unit} runs `, select);
+}
 
 /** shows what the last analysis of the file `name` found the cells to need and provide, so runs and edits mark the cells they affect */
 export function showCellFacts(view: EditorView, facts: readonly CellFacts[], name: string, config: NotebookConfig, split?: CellSplit): void {
@@ -871,9 +900,20 @@ function numberOfFact(cells: readonly Cell[], i: number): string {
 /** `n!`, the number of orders of `n` cells */
 const orderCount = (n: number) => Array.from({ length: n }, (_, i) => i + 1).reduce((a, b) => a * b, 1);
 
+/** how many orders of the `cells` run, `15/720 orders run (2%)` if each cell runs once, as only then the orders are finitely many */
+function ordersRun(orders: number, cells: number): string {
+	const more = orders >= notebookConfig.countedOrders ? '+' : '';
+	if(notebookConfig.runsPerCell !== RunsPerCell.Once) {
+		return `${orders}${more} orders run`;
+	}
+	const all = orderCount(cells), share = orders / all * 100;
+	return `${orders}${more}/${cells > 12 ? `${cells}!` : all.toLocaleString('en')} orders run (${more ? '\u2265' : ''}${share < 1 ? '<1' : Math.round(share)}%)`;
+}
+
 /** saves the orders that run every cell, one per line by the names of the cells */
 function downloadOrders(cells: readonly Cell[]): void {
-	const lines = workingOrders(cellFacts).filter(o => o.length === cellFacts.length).take(notebookConfig.downloadedOrders).map(o => o.map(i => nameOfFact(cells, i)).join(', ')).toArray();
+	const { runsPerCell: runs, downloadedOrders } = notebookConfig;
+	const lines = workingOrders(cellFacts, false, runs).filter(o => completes(cellFacts, o, runs)).take(downloadedOrders).map(o => o.map(i => nameOfFact(cells, i)).join(', ')).toArray();
 	const link = el('a', undefined, '');
 	link.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/plain' }));
 	link.download = 'orders.txt';
@@ -913,7 +953,8 @@ let ordersOf: WorkingOrders | undefined;
 /* the orders depend on the facts alone, which change with an analysis, not with every key */
 function ordersOfFacts(): WorkingOrders {
 	if(ordersOf?.facts !== cellFacts) {
-		const orders = workingOrders(cellFacts).take(notebookConfig.countedOrders).filter(o => o.length === cellFacts.length).toArray();
+		const { runsPerCell: runs, countedOrders } = notebookConfig;
+		const orders = workingOrders(cellFacts, false, runs).take(countedOrders).filter(o => completes(cellFacts, o, runs)).toArray();
 		ordersOf = { facts: cellFacts, first: orders[0], shown: orders.slice(0, notebookConfig.shownOrders), count: orders.length };
 	}
 	return ordersOf;
@@ -1385,9 +1426,8 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 		if(shown.cycle.length > 0) {
 			panel.append(...headed('No order runs all cells', true, `cells ${shown.cycle.join(', ')} need each other${cellSplit === undefined ? '' : `: moving ${linesOf(cellSplit)} into a cell of their own mends it`}`));
 		} else {
-			const all = orderCount(shown.cells), share = orders / all * 100, more = orders >= notebookConfig.countedOrders ? '+' : '';
 			const download = orders > shown.shown.length ? [muted(' \u00b7 '), button('nbpanel-link', 'all orders', 'save every order that runs all cells as a text file', () => downloadOrders(cellsOf(view.state, markdown)))] : [];
-			panel.append(el('div', 'nbpanel-head', `${orders}${more}/${shown.cells > 12 ? `${shown.cells}!` : all.toLocaleString('en')} orders run (${more ? '\u2265' : ''}${share < 1 ? '<1' : Math.round(share)}%)`),
+			panel.append(el('div', 'nbpanel-head', ordersRun(orders, shown.cells)), assumption('cell'),
 				wrap('div', 'nbpanel-line', shown.shown.join(' \u00b7 '), ...download));
 		}
 		panel.append(...detailRows('Cell details', links, chipOf));
@@ -1479,14 +1519,15 @@ export function showProjectStatus(host: HTMLElement, facts: readonly CellFacts[]
 		host.hidden = true;
 		return;
 	}
-	const order = workingOrders(facts).take(config.countedOrders).find(o => o.length === facts.length);
+	const order = firstWorkingOrder(facts, config.countedOrders, config.runsPerCell);
 	const wrong = entry === undefined;
 	/* the label stays short however many files there are, the panel names them */
 	const toggle = statusChip(wrong, !wrong, 'how the files of the project run together', !wrong ? `runs via ${entry}` : order === undefined ? 'files in a cycle' : `${facts.length} files, no main.R`, () => panel.toggleAttribute('hidden'));
 	const goTo = (c: CellChip) => button('nbstep', c.name, `open ${c.name}`, () => open(facts[c.line ?? 0]?.cell.file ?? c.name));
 	const panel = el('div', 'nbpanel');
 	panel.hidden = true;
-	panel.append(el('div', `nbpanel-head${wrong ? ' nbpanel-repro' : ' nbpanel-ok'}`, wrong ? 'Unclear file order' : `Runs via ${entry}`));
+	notebookConfig = config;
+	panel.append(el('div', `nbpanel-head${wrong ? ' nbpanel-repro' : ' nbpanel-ok'}`, wrong ? 'Unclear file order' : `Runs via ${entry}`), assumption('file'));
 	if(wrong && order !== undefined) {
 		panel.append(...folded(order, (shown, first) => stepsLine(shown.map(i => goTo(chip(i))), first ? 'works as' : undefined, !first)));
 	}

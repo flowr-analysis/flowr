@@ -55,7 +55,7 @@ import { explain } from '../page-lib/lint-text';
 import { evalInR, type RunInput, setupRunR } from './run-r';
 import { FileRole, FlowrInlineTextFile } from '../../src/project/context/flowr-file';
 import { isRSession, parseRSession, sessionAsScript } from './r-session';
-import { cellNamer, cellTitles, languageOf, loadNotebook, NotebookRun, notebookCells, rewriteCells, showCellFacts, showProjectStatus, writesR } from './notebook';
+import { cellNamer, cellTitles, languageOf, loadNotebook, NotebookRun, notebookCells, onRunsPerCell, rewriteCells, showCellFacts, showProjectStatus, writesR } from './notebook';
 import { analyzeNotebook, analyzeProject, type CellFacts, projectEntry } from '../../src/notebook/cell-order';
 import { Mermaid } from '../../src/util/mermaid/mermaid';
 import { CellGraph } from '../../src/notebook/cell-graph';
@@ -1343,6 +1343,15 @@ const config = new EditorView({
 	parent: document.getElementById('config') as HTMLElement
 });
 let configTimer = 0;
+onRunsPerCell(runs => {
+	try {
+		const parsed = JSON.parse(config.state.doc.toString()) as { notebook?: object };
+		const text = JSON.stringify({ ...parsed, notebook: { ...parsed.notebook, runsPerCell: runs } }, null, 2);
+		config.dispatch({ changes: { from: 0, to: config.state.doc.length, insert: text } });
+	} catch{
+		return;
+	}
+});
 showConfigState(config.state.doc.toString(), configProblems(config.state.doc.toString()));
 
 configReset.addEventListener('click', () => {

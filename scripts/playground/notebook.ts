@@ -16,7 +16,7 @@ import type { SourceRange } from '../../src/util/range';
 import { FlowrConfig, type NotebookConfig } from '../../src/config';
 import { describeOrder } from '../../src/notebook/order-text';
 import { affectedCells, type CellFacts, cellLinks, checkOrder, describeFailure, describeHazard, describeRunStates, orderHazards, reorderCells, runStates, RunState, workingOrders, completes, firstWorkingOrder, runsOf } from '../../src/notebook/cell-order';
-import { type CellRuns as AssumedRuns, possibleOrders, repeats, RunsPerCell } from '../../src/notebook/runs-per-cell';
+import { type CellRuns as AssumedRuns, CellMoves, mayMove, possibleOrders, repeats, RunsPerCell } from '../../src/notebook/runs-per-cell';
 import { uniqueArray } from '../../src/util/collections/arrays';
 
 /** Whether the file is an R Markdown or Quarto document. */
@@ -734,47 +734,64 @@ let cellFacts: readonly CellFacts[] = [];
 let cellFactsOf: string | undefined;
 /** how the analysis that found the facts was configured to treat notebooks */
 let notebookConfig: NotebookConfig = FlowrConfig.default().notebook;
-/** what changes how often the analysis assumes each cell to run, which the configuration of the page holds */
-let assumeRuns: (runs: AssumedRuns) => void = () => undefined;
+/** what changes the assumptions of the analysis on how cells run, which the configuration of the page holds */
+let assume: (change: Partial<NotebookConfig>) => void = () => undefined;
 
-/** lets the status panels change how often each cell is assumed to run, through `change` */
-export function onRunsPerCell(change: (runs: AssumedRuns) => void): void {
-	assumeRuns = change;
+/** lets the status panels change the assumptions on how cells run, `notebook` of the configuration, through `change` */
+export function onAssumption(change: (notebook: Partial<NotebookConfig>) => void): void {
+	assume = change;
 }
 
-/** what the closed choice shows of how often a cell runs, and what its list says */
-const RunsPerCellText: Readonly<Record<RunsPerCell, readonly [short: string, long: string]>> = {
+/** what the closed choice shows of an assumption, and what its list says */
+type ChoiceTexts<T extends string> = Readonly<Record<T, readonly [short: string, long: string]>>;
+const RunsPerCellText: ChoiceTexts<RunsPerCell> = {
 	[RunsPerCell.Once]:        ['once', 'exactly once'],
 	[RunsPerCell.AtMostOnce]:  ['\u2264 once', 'at most once'],
 	[RunsPerCell.AtLeastOnce]: ['\u2265 once', 'at least once'],
 	[RunsPerCell.Any]:         ['any times', 'any number of times']
 };
+const CellMovesText: ChoiceTexts<CellMoves> = {
+	[CellMoves.Any]:          ['any order', 'in any order'],
+	[CellMoves.NeverBack]:    ['never back', 'never back to a cell above'],
+	[CellMoves.NeverForward]: ['never ahead', 'never ahead past the next cell'],
+	[CellMoves.Blocks]:       ['in blocks', 'in blocks, never back to a cell left']
+};
 
-/** a choice of how often an order runs each code cell or each inline code, the configuration's `notebook.runsPerCell`, in short until it opens */
-function runsChoice(kind: keyof AssumedRuns): HTMLSelectElement {
+/** a choice of an assumption, in short until it opens */
+function choice<T extends string>(texts: ChoiceTexts<T>, current: T, title: string, pick: (value: T) => void): HTMLSelectElement {
 	const select = el('select', 'nbpanel-select');
-	select.title = `how often an order runs each ${kind === 'code' ? 'cell' : 'inline code'} (notebook.runsPerCell.${kind} of the configuration)`;
-	const options = Object.entries(RunsPerCellText).map(([runs, [short]]) => {
+	select.title = title;
+	const options = Object.entries<readonly [string, string]>(texts).map(([value, [short]]) => {
 		const option = el('option', undefined, short);
-		option.value = runs;
-		option.selected = runs === notebookConfig.runsPerCell[kind];
+		option.value = value;
+		option.selected = value === current;
 		return option;
 	});
-	const say = (long: boolean) => options.forEach(o => o.textContent = RunsPerCellText[o.value as RunsPerCell][long ? 1 : 0]);
+	const say = (long: boolean) => {
+		select.style.width = long ? `${select.offsetWidth}px` : '';
+		options.forEach(o => o.textContent = texts[o.value as T][long ? 1 : 0]);
+	};
 	select.append(...options);
 	select.addEventListener('mousedown', () => say(true));
 	select.addEventListener('focus', () => say(true));
 	select.addEventListener('blur', () => say(false));
 	select.addEventListener('change', () => {
 		say(false);
-		assumeRuns({ ...notebookConfig.runsPerCell, [kind]: select.value as RunsPerCell });
+		pick(select.value as T);
 	});
 	return select;
 }
 
-/** `assuming cells run [once] \u00b7 inline [once]`, the latter only if there is inline code */
-function assumption(unit: string, inline: boolean): HTMLElement {
-	return wrap('div', 'nbpanel-line nbpanel-muted', `assuming ${unit} run `, runsChoice('code'), ...inline ? [' \u00b7 inline ', runsChoice('inline')] : []);
+/** how often an order runs each code cell or each inline code, the configuration's `notebook.runsPerCell` */
+const runsChoice = (kind: keyof AssumedRuns) => choice(RunsPerCellText, notebookConfig.runsPerCell[kind], `how often an order runs each ${kind === 'code' ? 'cell' : 'inline code'} (notebook.runsPerCell.${kind} of the configuration)`,
+	runs => assume({ runsPerCell: { ...notebookConfig.runsPerCell, [kind]: runs } }));
+/** which cell an order may run next, the configuration's `notebook.moves` */
+const movesChoice = () => choice(CellMovesText, notebookConfig.moves, 'which cell an order may run next after the last one (notebook.moves of the configuration)', moves => assume({ moves }));
+
+/** `assuming` over `cells run [once] \u00b7 inline [once] \u00b7 [any order]`, the inline choice only if there is inline code */
+function assumption(unit: string, inline: boolean): HTMLElement[] {
+	return [el('div', 'nbpanel-line nbpanel-muted', 'assuming'),
+		wrap('div', 'nbpanel-line nbpanel-muted nbpanel-choices', `${unit} run `, runsChoice('code'), ...inline ? [' \u00b7 inline ', runsChoice('inline')] : [], ' \u00b7 ', movesChoice())];
 }
 
 /** shows what the last analysis of the file `name` found the cells to need and provide, so runs and edits mark the cells they affect */
@@ -915,7 +932,7 @@ function numberOfFact(cells: readonly Cell[], i: number): string {
 /** how many orders run, `15/720 orders run (2%)` while the orders are finitely many, else `\u221e orders run \u00b7 46 distinct` if cells can run again and again */
 function ordersRun(orders: number, endless: boolean): string {
 	const more = orders >= notebookConfig.countedOrders ? '+' : '';
-	const all = possibleOrders(runsOf(cellFacts, notebookConfig.runsPerCell));
+	const all = possibleOrders(runsOf(cellFacts, notebookConfig.runsPerCell), notebookConfig.moves);
 	if(!Number.isFinite(all)) {
 		return endless ? `\u221e orders run \u00b7 ${orders}${more} distinct` : `${orders}${more} orders run`;
 	}
@@ -925,8 +942,8 @@ function ordersRun(orders: number, endless: boolean): string {
 
 /** saves the orders that run every cell, one per line by the names of the cells */
 function downloadOrders(cells: readonly Cell[]): void {
-	const { runsPerCell: runs, downloadedOrders } = notebookConfig;
-	const lines = workingOrders(cellFacts, false, runs).filter(o => completes(cellFacts, o, runs)).take(downloadedOrders).map(o => o.map(i => nameOfFact(cells, i)).join(', ')).toArray();
+	const { runsPerCell: runs, moves, downloadedOrders } = notebookConfig;
+	const lines = workingOrders(cellFacts, false, runs, moves).filter(o => completes(cellFacts, o, runs)).take(downloadedOrders).map(o => o.map(i => nameOfFact(cells, i)).join(', ')).toArray();
 	const link = el('a', undefined, '');
 	link.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/plain' }));
 	link.download = 'orders.txt';
@@ -968,9 +985,9 @@ let ordersOf: WorkingOrders | undefined;
 /* the orders depend on the facts alone, which change with an analysis, not with every key */
 function ordersOfFacts(): WorkingOrders {
 	if(ordersOf?.facts !== cellFacts) {
-		const { runsPerCell: runs, countedOrders } = notebookConfig;
-		const orders = workingOrders(cellFacts, false, runs).take(countedOrders).filter(o => completes(cellFacts, o, runs)).toArray();
-		const reruns = (o: readonly number[]) => o.some(c => checkOrder(cellFacts, [...o, c]).every(f => f.missing.every(m => m.soft)));
+		const { runsPerCell: runs, moves, countedOrders } = notebookConfig;
+		const orders = workingOrders(cellFacts, false, runs, moves).take(countedOrders).filter(o => completes(cellFacts, o, runs)).toArray();
+		const reruns = (o: readonly number[]) => o.some(c => repeats(runsOf(cellFacts, runs)[c]) && mayMove(moves, o, c) && checkOrder(cellFacts, [...o, c]).every(f => f.missing.every(m => m.soft)));
 		const longest = orders.map((o, at) => ({ o, at, cells: uniqueArray(o).length })).sort((a, b) => b.cells - a.cells || a.at - b.at).map(({ o }) => o);
 		ordersOf = { facts: cellFacts, first: orders[0], shown: longest.slice(0, notebookConfig.shownOrders), count: orders.length, endless: runsOf(cellFacts, runs).some(repeats) && orders[0] !== undefined && reruns(orders[0]) };
 	}
@@ -1446,7 +1463,7 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 			const download = orders > shown.shown.length ? [muted(' \u00b7 '), button('nbpanel-link', 'all orders', 'save every order that runs all cells as a text file', () => downloadOrders(cellsOf(view.state, markdown)))] : [];
 			const head = el('div', 'nbpanel-head', ordersRun(orders, ordersOfFacts().endless));
 			head.title = ordersOfFacts().endless ? 'cells can run again and again, the distinct orders count a rerun only if it changes what flowR tracks' : '';
-			panel.append(head, assumption('cells', cellFacts.some(f => f.cell.inline)),
+			panel.append(head, ...assumption('cells', cellFacts.some(f => f.cell.inline)),
 				wrap('div', 'nbpanel-line', shown.shown.join(' \u00b7 '), ...download));
 		}
 		panel.append(...detailRows('Cell details', links, chipOf));
@@ -1538,7 +1555,7 @@ export function showProjectStatus(host: HTMLElement, facts: readonly CellFacts[]
 		host.hidden = true;
 		return;
 	}
-	const order = firstWorkingOrder(facts, config.countedOrders, config.runsPerCell);
+	const order = firstWorkingOrder(facts, config.countedOrders, config.runsPerCell, config.moves);
 	const wrong = entry === undefined;
 	/* the label stays short however many files there are, the panel names them */
 	const toggle = statusChip(wrong, !wrong, 'how the files of the project run together', !wrong ? `runs via ${entry}` : order === undefined ? 'files in a cycle' : `${facts.length} files, no main.R`, () => panel.toggleAttribute('hidden'));
@@ -1546,7 +1563,7 @@ export function showProjectStatus(host: HTMLElement, facts: readonly CellFacts[]
 	const panel = el('div', 'nbpanel');
 	panel.hidden = true;
 	notebookConfig = config;
-	panel.append(el('div', `nbpanel-head${wrong ? ' nbpanel-repro' : ' nbpanel-ok'}`, wrong ? 'Unclear file order' : `Runs via ${entry}`), assumption('files', false));
+	panel.append(el('div', `nbpanel-head${wrong ? ' nbpanel-repro' : ' nbpanel-ok'}`, wrong ? 'Unclear file order' : `Runs via ${entry}`), ...assumption('files', false));
 	if(wrong && order !== undefined) {
 		panel.append(...folded(order, (shown, first) => stepsLine(shown.map(i => goTo(chip(i))), first ? 'works as' : undefined, !first)));
 	}

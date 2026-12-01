@@ -626,6 +626,15 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			assert.deepStrictEqual(facts.map(f => [f.cell.from, f.cell.to]), [[1, 1], [4, 4], [7, 7]]);
 			assert.deepStrictEqual(checkOrder(facts, facts.map((_, i) => i)).map(f => f.cell), [0]);
 		});
+		const twoLines = 'It is `r best`.\nTwice `r best * 2`.\n\n```{r}\nbest <- 3\n```\n';
+		test('of one text block is one cell', async() => {
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', twoLines)] });
+			assert.deepStrictEqual((await analyzeNotebook(analyzer)).map(f => [f.cell.from, f.cell.to]), [[1, 2], [5, 5]]);
+		});
+		test('is one cell per line if so configured', async() => {
+			const analyzer = (await testAnalyzerBuilder(parser).configure('notebook.inlineCells', 'line').build()).addFile(new FlowrInlineTextFile('nb.Rmd', twoLines)).addRequest({ request: 'file', content: 'nb.Rmd' });
+			assert.deepStrictEqual((await analyzeNotebook(analyzer)).map(f => [f.cell.from, f.cell.to]), [[1, 1], [2, 2], [5, 5]]);
+		});
 		test('is no unused definition', async() => {
 			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', '```{r}\nbest <- 3\n```\n\nIt is `r best`.\n')] });
 			const found = (await analyzer.query([{ type: 'linter', rules: ['unused-definitions'] }])).linter.results['unused-definitions'];

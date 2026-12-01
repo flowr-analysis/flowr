@@ -65,16 +65,13 @@ export interface CellOrderAnswer {
 	readonly states?:     readonly CellRunState[]
 	readonly graph?:      CellGraph
 	readonly texts?:      CellOrderTexts
-	/** how many orders run all cells, counting the first {@link CountedOrders} */
+	/** how many orders run all cells, counting at most the configured `notebook.countedOrders` */
 	readonly count:       number
 	/** the cells that need each other so that no order runs them, and the move of one statement that mends it, if one does */
 	readonly cycle?:      { readonly cells: readonly CellIndex[], readonly split?: CellSplit }
 	/** for the files of a project: the file that says in which order they run, if there is one */
 	readonly entry?:      string
 }
-
-/** how many orders the answer counts at most */
-const CountedOrders = 256;
 
 export interface CellOrderQueryResult extends BaseQueryResult {
 	readonly results: readonly CellOrderAnswer[];
@@ -100,7 +97,7 @@ async function executeCellOrderQuery({ analyzer }: BasicQueryData, queries: read
 			hazards,
 			orders:     orders?.slice(0, q.orders),
 			firstOrder: first,
-			count:      workingOrders(facts, true).take(CountedOrders).filter(o => o.length === facts.length).toArray().length,
+			count:      workingOrders(facts, true).take(analyzer.flowrConfig.notebook.countedOrders).filter(o => o.length === facts.length).toArray().length,
 			cycle:      cycle.length === 0 ? undefined : { cells: cycle, split: q.files ? undefined : await splitForCycle(analyzer) },
 			entry:      q.files ? projectEntry(analyzer) : undefined,
 			more:       orders === undefined ? undefined : orders.length > (q.orders ?? 0),

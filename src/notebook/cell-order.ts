@@ -13,6 +13,7 @@ import { type AmbientAccessSummary, AmbientPart, AmbientVerb } from '../dataflow
 import { holds } from '../dataflow/internal/process/functions/call/built-in/built-in-ambient-state';
 import { AmbientStateName } from '../dataflow/environments/ambient-state-name';
 import { statedSignatureOf, statedSignatures } from '../dataflow/environments/default-builtin-config';
+import type { InlineCellGrouping } from '../config';
 import type { DependencyInfo } from '../queries/catalog/dependencies-query/dependencies-query-format';
 import { attachesPackage } from '../queries/catalog/dependencies-query/function-info/library-functions';
 import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
@@ -294,10 +295,11 @@ function chunk(block: CodeBlock, runner: CellRunner, defaults: CodeBlockOptions)
  * The code cells of a notebook: the chunks of R Markdown, Quarto, and Sweave, the code cells of a Jupyter notebook,
  * the commands of an R console transcript, or the `# %%` cells of a script. A file that has none is no notebook.
  */
-export function notebookCells(file: FlowrFileProvider | undefined): NotebookCell[] {
+export function notebookCells(file: FlowrFileProvider | undefined, inlineCells: InlineCellGrouping = 'block'): NotebookCell[] {
 	if(file instanceof FlowrRMarkdownFile) {
 		const defaults = globalChunkOptions(file.rmd.options);
-		const inline = uniqueArray(file.rmd.inline.map(i => i.line)).map(line => ({ from: line, to: line }));
+		const text = Map.groupBy(file.rmd.inline.map(i => i.line), line => inlineCells === 'line' ? line : file.rmd.blocks.filter(b => b.startpos.line < line).length);
+		const inline = [...text.values()].map(lines => ({ from: lines[0], to: lines[lines.length - 1] }));
 		return [...file.rmd.blocks.filter(b => b.code !== '' && isExecutableCell(b, defaults)).map(b => chunk(b, file.runner, defaults)), ...inline].sort((a, b) => a.from - b.from);
 	}
 	if(file instanceof FlowrSweaveFile) {
@@ -334,7 +336,7 @@ export function scriptCells(text: string): NotebookCell[] {
 export function analyzeNotebook(analyzer: ReadonlyFlowrAnalysisProvider, cells?: readonly NotebookCell[], runner?: CellRunner): Promise<CellFacts[]> {
 	const compute = async() => {
 		const files = analyzer.inspectContext().files;
-		const found = (cells ?? [...files.getAllFiles().map(f => notebookCells(f).map(c => ({ ...c, file: f.path() }))), ...files.loadingOrder.getUnorderedRequests().map(r => r.request === 'text' ? scriptCells(r.content) : [])].find(c => c.length > 0) ?? [])
+		const found = (cells ?? [...files.getAllFiles().map(f => notebookCells(f, analyzer.flowrConfig.notebook.inlineCells).map(c => ({ ...c, file: f.path() }))), ...files.loadingOrder.getUnorderedRequests().map(r => r.request === 'text' ? scriptCells(r.content) : [])].find(c => c.length > 0) ?? [])
 			.map(c => runner === undefined ? c : runAs(c, runner));
 		return found.length === 0 ? [] : cellFacts(found, await analyzer.normalize(), await analyzer.dataflow(), await cellDependencies(analyzer), analyzer.inspectContext());
 	};

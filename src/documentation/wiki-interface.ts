@@ -268,6 +268,7 @@ ${codeBlock('json', JSON.stringify(
 			defaultPlugins:   ['file:description', 'versions:description'],
 			repl:             { quickStats: false, dfProcessorHeat: false, hints: true, plugins: ['flowr:default'] },
 			project:          { resolveUnknownPathsOnDisk: true, implicitSources: ['global.R', 'app.R'] },
+			notebook:         { inlineCells: 'block', countedOrders: 256, downloadedOrders: 100_000 },
 			linter:           { disabledRules: [] },
 			specializeConfig: { [ProjectKind.ShinyApp]: { project: { implicitSources: ['global.R', 'ui.R', 'server.R', 'app.R'] } } },
 			engines:          [{ type: 'r-shell' }],

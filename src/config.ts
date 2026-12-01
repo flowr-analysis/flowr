@@ -129,6 +129,19 @@ export type WritableFlowrConfig = Writable<FlowrConfig>;
  * Deliberately not a `MergeableRecord`: an index signature turns `keyof` into `string`, which swallows the
  * literal keys `AutocompletablePaths` needs for `FlowrConfig::configure` and `linkConfig` to complete.
  */
+/** Whether the inline code of a notebook's text forms one cell per text block between two code chunks or one per line. */
+export type InlineCellGrouping = 'block' | 'line';
+
+/** How flowR splits notebooks into cells and how many orders of their cells it works through. */
+export interface NotebookConfig {
+	/** how the inline code of the text forms cells (default `block`) */
+	readonly inlineCells:      InlineCellGrouping
+	/** how many orders of the cells the cell-order query and the playground count at most (default 256) */
+	readonly countedOrders:    number
+	/** how many orders that run all cells the playground saves at most when downloading them (default 100,000) */
+	readonly downloadedOrders: number
+}
+
 export interface FlowrConfig {
 	readonly logLevel?:         LogLevelName
 	readonly ignoreSourceCalls: boolean
@@ -192,6 +205,7 @@ export interface FlowrConfig {
 			notebookExtensions?:    string[]
 		}
 	}
+	readonly notebook: NotebookConfig
 	readonly linter: {
 		readonly disabledRules: string[]
 		/**
@@ -663,8 +677,9 @@ export const FlowrConfig = {
 				queryStats:          true,
 				showPlugins:         false,
 			},
-			project: { resolveUnknownPathsOnDisk: true, failOnInaccessiblePath: false, assumeImplicitEcho: true },
-			linter:  {
+			project:  { resolveUnknownPathsOnDisk: true, failOnInaccessiblePath: false, assumeImplicitEcho: true },
+			notebook: { inlineCells: 'block', countedOrders: 256, downloadedOrders: 100_000 },
+			linter:   {
 				/* tests and the R CMD check rules only make sense for a package, which re-enables them below */
 				disabledRules: ['software-has-tests'],
 				disabledTags:  ['cmd-check']
@@ -773,6 +788,11 @@ export const FlowrConfig = {
 				notebookExtensions:    Joi.array().items(Joi.string()).optional().description('File extensions marking a notebook.')
 			}).optional().description('Overrides for the signals flowR uses to classify the project kind.')
 		}).description('Project specific configuration options.'),
+		notebook: Joi.object({
+			inlineCells:      Joi.string().valid('block', 'line').optional().description('Whether the inline code of a notebook\'s text forms one cell per text block between two code chunks (`block`) or one per line (`line`).'),
+			countedOrders:    Joi.number().integer().min(1).optional().description('How many orders of the cells the cell-order query and the playground count at most.'),
+			downloadedOrders: Joi.number().integer().min(1).optional().description('How many orders that run all cells the playground saves at most when downloading them.')
+		}).optional().description('How flowR splits notebooks into cells and how many orders of their cells it works through.'),
 		linter: Joi.object({
 			disabledRules: Joi.array().items(Joi.string()).description('Linting rule names excluded from the default rule set (a rule requested explicitly via a linter query still runs). Usually set per project kind via specializeConfig.'),
 			disabledTags:  Joi.array().items(Joi.string()).optional().description('Linting rule tags whose rules are excluded from the default rule set (a rule requested explicitly via a linter query still runs). By default the cmd-check rules are disabled for everything but a package; a configured list replaces that default.')

@@ -751,10 +751,10 @@ const RunsPerCellText: ChoiceTexts<RunsPerCell> = {
 	[RunsPerCell.Any]:         ['any times', 'any number of times']
 };
 const CellMovesText: ChoiceTexts<CellMoves> = {
-	[CellMoves.Any]:          ['any order', 'in any order'],
-	[CellMoves.NeverBack]:    ['never jump back', 'never jump back to a cell above'],
-	[CellMoves.NeverForward]: ['never jump ahead', 'never jump ahead over a cell'],
-	[CellMoves.Blocks]:       ['in blocks', 'in blocks, never back to a cell once left']
+	[CellMoves.Any]:            ['in any order', 'in any order'],
+	[CellMoves.NeverJumpBack]:  ['never jumping back', 'never jumping back to a cell above'],
+	[CellMoves.NeverJumpAhead]: ['never jumping ahead', 'never jumping ahead over a cell'],
+	[CellMoves.Blocks]:         ['in blocks', 'in blocks, never back to a cell once left']
 };
 
 /** a choice of an assumption, in short until it opens */
@@ -788,10 +788,10 @@ const runsChoice = (kind: keyof AssumedRuns) => choice(RunsPerCellText, notebook
 /** which cell an order may run next, the configuration's `notebook.moves` */
 const movesChoice = () => choice(CellMovesText, notebookConfig.moves, 'which cell an order may run next after the last one (notebook.moves of the configuration)', moves => assume({ moves }));
 
-/** `assuming` over `cells run [once] \u00b7 inline [once] \u00b7 [any order]`, the inline choice only if there is inline code */
+/** `assuming cells run [once] \u00b7 inline [once]` over `running them [in any order]`, the inline choice only if there is inline code */
 function assumption(unit: string, inline: boolean): HTMLElement[] {
-	return [el('div', 'nbpanel-line nbpanel-muted', 'assuming'),
-		wrap('div', 'nbpanel-line nbpanel-muted nbpanel-choices', `${unit} run `, runsChoice('code'), ...inline ? [' \u00b7 inline ', runsChoice('inline')] : [], ' \u00b7 ', movesChoice())];
+	return [wrap('div', 'nbpanel-line nbpanel-muted nbpanel-choices', `assuming ${unit} run `, runsChoice('code'), ...inline ? [' \u00b7 inline ', runsChoice('inline')] : []),
+		wrap('div', 'nbpanel-line nbpanel-muted nbpanel-choices', 'running them ', movesChoice())];
 }
 
 /** shows what the last analysis of the file `name` found the cells to need and provide, so runs and edits mark the cells they affect */

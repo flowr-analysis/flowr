@@ -411,6 +411,8 @@ function mayBeFunctionSource(graph: DataflowGraph, info: DataflowGraphVertexFunc
 		return false;
 	} else if(DfgVertex.hasOrigin(info, BuiltInProcName.Unnamed)) {
 		return true;
+	} else if(DfgVertex.isFunctionCall(vertex) && Dataflow.targetsOf(graph, target, EdgeType.Returns).some(t => DfgVertex.isFunctionDefinition(graph.getVertex(t)))) {
+		return false;
 	} else if(info.environment === undefined) {
 		/*
 		 * a call that only reached built-ins when it was processed keeps no environment, so its name is bound by a definition or a built-in call of its scope binding names (`library(dplyr)`);

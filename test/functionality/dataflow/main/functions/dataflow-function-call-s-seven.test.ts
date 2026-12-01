@@ -49,6 +49,13 @@ sample(42)
 		{ expectIsSubgraph: true, resolveIdsAsCriterion: true }
 	);
 
+	test(label('a generic factory calls no constructor an earlier class factory made', ['function-definitions', 'oop-r7-s7'], ['dataflow']), async() => {
+		const analyzer = await analyze(ts, 'A <- new_class("A", constructor = function(x) 1)\nB <- new_generic("b", "x")', { assumeLoaded: assumedPackagesOf(undefined) });
+		const g = (await analyzer.dataflow()).graph;
+		const [generic] = g.vertices(true).filter(([, v]) => DfgVertex.isFunctionCall(v) && Identifier.getName(v.name) === 'new_generic').map(([id]) => id).toArray();
+		expect(Dataflow.callTargetsOf(generic, g).filter(t => DfgVertex.isFunctionDefinition(g.getVertex(t)) && !String(t).startsWith(`${generic}-`))).toEqual([]);
+	});
+
 	// the constructor-returning S7 factories model their result as a synthetic function definition, so the
 	// assigned symbol is recognised as callable (ggplot2 4.0 defines its geoms this way)
 	test(label('constructor + function factories recognised as callable definitions', ['function-definitions', 'oop-r7-s7'], ['dataflow']), async() => {

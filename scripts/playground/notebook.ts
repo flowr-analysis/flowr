@@ -15,8 +15,9 @@ import { parseSweave } from '../../src/project/plugins/file-plugins/files/flowr-
 import type { SourceRange } from '../../src/util/range';
 import { FlowrConfig, type NotebookConfig } from '../../src/config';
 import { describeOrder } from '../../src/notebook/order-text';
-import { affectedCells, type CellFacts, cellLinks, checkOrder, describeFailure, describeHazard, describeRunStates, orderHazards, reorderCells, runStates, RunState, workingOrders, completes, firstWorkingOrder } from '../../src/notebook/cell-order';
-import { RunsPerCell } from '../../src/notebook/runs-per-cell';
+import { affectedCells, type CellFacts, cellLinks, checkOrder, describeFailure, describeHazard, describeRunStates, orderHazards, reorderCells, runStates, RunState, workingOrders, completes, firstWorkingOrder, runsOf } from '../../src/notebook/cell-order';
+import { type CellRuns as AssumedRuns, possibleOrders, repeats, RunsPerCell } from '../../src/notebook/runs-per-cell';
+import { uniqueArray } from '../../src/util/collections/arrays';
 
 /** Whether the file is an R Markdown or Quarto document. */
 const isMarkdownDocument = (name: string): boolean => /\.(rmd|rmarkdown|qmd)$/i.test(name);
@@ -734,32 +735,37 @@ let cellFactsOf: string | undefined;
 /** how the analysis that found the facts was configured to treat notebooks */
 let notebookConfig: NotebookConfig = FlowrConfig.default().notebook;
 /** what changes how often the analysis assumes each cell to run, which the configuration of the page holds */
-let assumeRuns: (runs: RunsPerCell) => void = () => undefined;
+let assumeRuns: (runs: AssumedRuns) => void = () => undefined;
 
 /** lets the status panels change how often each cell is assumed to run, through `change` */
-export function onRunsPerCell(change: (runs: RunsPerCell) => void): void {
+export function onRunsPerCell(change: (runs: AssumedRuns) => void): void {
 	assumeRuns = change;
 }
 
 const RunsPerCellText: Readonly<Record<RunsPerCell, string>> = {
-	[RunsPerCell.Once]:        'exactly once',
-	[RunsPerCell.AtMostOnce]:  'at most once',
-	[RunsPerCell.AtLeastOnce]: 'at least once',
-	[RunsPerCell.Any]:         'any number of times'
+	[RunsPerCell.Once]:        'once',
+	[RunsPerCell.AtMostOnce]:  '\u2264 once',
+	[RunsPerCell.AtLeastOnce]: '\u2265 once',
+	[RunsPerCell.Any]:         'any times'
 };
 
-/** `assuming every cell runs [exactly once]`, to choose how often each cell (or file) runs */
-function assumption(unit: string): HTMLElement {
+/** a choice of how often an order runs each code cell or each inline code, the configuration's `notebook.runsPerCell` */
+function runsChoice(kind: keyof AssumedRuns): HTMLSelectElement {
 	const select = el('select', 'nbpanel-select');
-	select.title = 'how often an order runs each one, the configuration\'s notebook.runsPerCell';
+	select.title = `how often an order runs each ${kind === 'code' ? 'cell' : 'inline code'}: exactly once, at most once, at least once, or any number of times (notebook.runsPerCell.${kind} of the configuration)`;
 	for(const [runs, text] of Object.entries(RunsPerCellText)) {
 		const option = el('option', undefined, text);
 		option.value = runs;
-		option.selected = runs === notebookConfig.runsPerCell;
+		option.selected = runs === notebookConfig.runsPerCell[kind];
 		select.append(option);
 	}
-	select.addEventListener('change', () => assumeRuns(select.value as RunsPerCell));
-	return wrap('div', 'nbpanel-line nbpanel-muted', `assuming every ${unit} runs `, select);
+	select.addEventListener('change', () => assumeRuns({ ...notebookConfig.runsPerCell, [kind]: select.value as RunsPerCell }));
+	return select;
+}
+
+/** `cells run [once] \u00b7 inline [once]`, the latter only if there is inline code */
+function assumption(unit: string, inline: boolean): HTMLElement {
+	return wrap('div', 'nbpanel-line nbpanel-muted', `${unit} run `, runsChoice('code'), ...inline ? [' \u00b7 inline ', runsChoice('inline')] : []);
 }
 
 /** shows what the last analysis of the file `name` found the cells to need and provide, so runs and edits mark the cells they affect */
@@ -897,17 +903,15 @@ function numberOfFact(cells: readonly Cell[], i: number): string {
 	return cell === undefined ? `L${cellFacts[i]?.cell.from ?? i + 1}` : String(cells.filter(c => c.kind === 'code' && c.runs).indexOf(cell) + 1);
 }
 
-/** `n!`, the number of orders of `n` cells */
-const orderCount = (n: number) => Array.from({ length: n }, (_, i) => i + 1).reduce((a, b) => a * b, 1);
-
-/** how many orders of the `cells` run, `15/720 orders run (2%)` if each cell runs once, as only then the orders are finitely many */
-function ordersRun(orders: number, cells: number): string {
+/** how many orders run, `15/720 orders run (2%)` while the orders are finitely many, else `\u221e orders run \u00b7 46 distinct` if cells can run again and again */
+function ordersRun(orders: number, endless: boolean): string {
 	const more = orders >= notebookConfig.countedOrders ? '+' : '';
-	if(notebookConfig.runsPerCell !== RunsPerCell.Once) {
-		return `${orders}${more} orders run`;
+	const all = possibleOrders(runsOf(cellFacts, notebookConfig.runsPerCell));
+	if(!Number.isFinite(all)) {
+		return endless ? `\u221e orders run \u00b7 ${orders}${more} distinct` : `${orders}${more} orders run`;
 	}
-	const all = orderCount(cells), share = orders / all * 100;
-	return `${orders}${more}/${cells > 12 ? `${cells}!` : all.toLocaleString('en')} orders run (${more ? '\u2265' : ''}${share < 1 ? '<1' : Math.round(share)}%)`;
+	const share = orders / Math.max(all, 1) * 100;
+	return `${orders}${more}/${all < 1e9 ? all.toLocaleString('en') : all.toExponential(1)} orders run (${more ? '\u2265' : ''}${share < 1 ? '<1' : Math.round(share)}%)`;
 }
 
 /** saves the orders that run every cell, one per line by the names of the cells */
@@ -941,13 +945,15 @@ const linesOf = (split: CellSplit) => split.from === split.to ? `line ${split.fr
 let cellSplit: CellSplit | undefined;
 /** the orders that run every cell, for the facts they are of */
 interface WorkingOrders {
-	readonly facts: readonly CellFacts[]
+	readonly facts:   readonly CellFacts[]
 	/** the first order that runs every cell, if one does */
-	readonly first: readonly number[] | undefined
+	readonly first:   readonly number[] | undefined
 	/** the first few orders that run every cell, as many as the configured `shownOrders` */
-	readonly shown: readonly (readonly number[])[]
-	/** how many orders run every cell, counting at most the configured `countedOrders` */
-	readonly count: number
+	readonly shown:   readonly (readonly number[])[]
+	/** how many orders run every cell, counting at most the configured `countedOrders`, repeats only where they change what flowR tracks */
+	readonly count:   number
+	/** whether reruns make the orders endless, as a cell of the first order can run again after it */
+	readonly endless: boolean
 }
 let ordersOf: WorkingOrders | undefined;
 /* the orders depend on the facts alone, which change with an analysis, not with every key */
@@ -955,7 +961,9 @@ function ordersOfFacts(): WorkingOrders {
 	if(ordersOf?.facts !== cellFacts) {
 		const { runsPerCell: runs, countedOrders } = notebookConfig;
 		const orders = workingOrders(cellFacts, false, runs).take(countedOrders).filter(o => completes(cellFacts, o, runs)).toArray();
-		ordersOf = { facts: cellFacts, first: orders[0], shown: orders.slice(0, notebookConfig.shownOrders), count: orders.length };
+		const reruns = (o: readonly number[]) => o.some(c => checkOrder(cellFacts, [...o, c]).every(f => f.missing.every(m => m.soft)));
+		const longest = orders.map((o, at) => ({ o, at, cells: uniqueArray(o).length })).sort((a, b) => b.cells - a.cells || a.at - b.at).map(({ o }) => o);
+		ordersOf = { facts: cellFacts, first: orders[0], shown: longest.slice(0, notebookConfig.shownOrders), count: orders.length, endless: runsOf(cellFacts, runs).some(repeats) && orders[0] !== undefined && reruns(orders[0]) };
 	}
 	return ordersOf;
 }
@@ -1427,7 +1435,9 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 			panel.append(...headed('No order runs all cells', true, `cells ${shown.cycle.join(', ')} need each other${cellSplit === undefined ? '' : `: moving ${linesOf(cellSplit)} into a cell of their own mends it`}`));
 		} else {
 			const download = orders > shown.shown.length ? [muted(' \u00b7 '), button('nbpanel-link', 'all orders', 'save every order that runs all cells as a text file', () => downloadOrders(cellsOf(view.state, markdown)))] : [];
-			panel.append(el('div', 'nbpanel-head', ordersRun(orders, shown.cells)), assumption('cell'),
+			const head = el('div', 'nbpanel-head', ordersRun(orders, ordersOfFacts().endless));
+			head.title = ordersOfFacts().endless ? 'cells can run again and again, the distinct orders count a rerun only if it changes what flowR tracks' : '';
+			panel.append(head, assumption('cells', cellFacts.some(f => f.cell.inline)),
 				wrap('div', 'nbpanel-line', shown.shown.join(' \u00b7 '), ...download));
 		}
 		panel.append(...detailRows('Cell details', links, chipOf));
@@ -1527,7 +1537,7 @@ export function showProjectStatus(host: HTMLElement, facts: readonly CellFacts[]
 	const panel = el('div', 'nbpanel');
 	panel.hidden = true;
 	notebookConfig = config;
-	panel.append(el('div', `nbpanel-head${wrong ? ' nbpanel-repro' : ' nbpanel-ok'}`, wrong ? 'Unclear file order' : `Runs via ${entry}`), assumption('file'));
+	panel.append(el('div', `nbpanel-head${wrong ? ' nbpanel-repro' : ' nbpanel-ok'}`, wrong ? 'Unclear file order' : `Runs via ${entry}`), assumption('files', false));
 	if(wrong && order !== undefined) {
 		panel.append(...folded(order, (shown, first) => stepsLine(shown.map(i => goTo(chip(i))), first ? 'works as' : undefined, !first)));
 	}

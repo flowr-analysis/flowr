@@ -136,19 +136,19 @@ export type InlineCellGrouping = 'block' | 'line';
 /** How flowR splits notebooks into cells and how many orders of their cells it works through. */
 export interface NotebookConfig {
 	/** how the inline code of the text forms cells (default `block`) */
-	readonly inlineCells:      InlineCellGrouping
+	readonly inlineCells:        InlineCellGrouping
 	/** how often an order runs each code cell and each inline code of the text (default {@link RunsPerCell.Once} for both, as knitting does) */
-	readonly runsPerCell:      CellRuns
+	readonly runsPerCell:        CellRuns
 	/** which cell an order may run next after the last one (default {@link CellMoves.Any}) */
-	readonly moves:            CellMoves
+	readonly moves:              CellMoves
 	/** how many orders of the cells the cell-order query and the playground count at most (default 256) */
-	readonly countedOrders:    number
+	readonly countedOrders:      number
 	/** how many of the orders that run all cells the playground shows (default 4) */
-	readonly shownOrders:      number
+	readonly shownOrders:        number
 	/** how many orders that run all cells the playground saves at most when downloading them (default 100,000) */
-	readonly downloadedOrders: number
-	/** how many seconds the playground searches for the orders it downloads at most, as cells that may run again make the search long (default 5) */
-	readonly downloadSeconds:  number
+	readonly downloadedOrders:   number
+	/** how many seconds the playground at most searches for the orders that run all cells before it saves those it found as a file (default 5), as cells that may run again can make the search take minutes */
+	readonly orderSearchSeconds: number
 }
 
 export interface FlowrConfig {
@@ -687,7 +687,7 @@ export const FlowrConfig = {
 				showPlugins:         false,
 			},
 			project:  { resolveUnknownPathsOnDisk: true, failOnInaccessiblePath: false, assumeImplicitEcho: true },
-			notebook: { inlineCells: 'block', runsPerCell: { code: RunsPerCell.Once, inline: RunsPerCell.Once }, moves: CellMoves.Any, countedOrders: 256, shownOrders: 4, downloadedOrders: 100_000, downloadSeconds: 5 },
+			notebook: { inlineCells: 'block', runsPerCell: { code: RunsPerCell.Once, inline: RunsPerCell.Once }, moves: CellMoves.Any, countedOrders: 256, shownOrders: 4, downloadedOrders: 100_000, orderSearchSeconds: 5 },
 			linter:   {
 				/* tests and the R CMD check rules only make sense for a package, which re-enables them below */
 				disabledRules: ['software-has-tests'],
@@ -803,11 +803,11 @@ export const FlowrConfig = {
 				code:   Joi.string().valid(...Object.values(RunsPerCell)).optional().description('How often an order runs each code cell: exactly once (`once`, as knitting does), `at-most-once`, `at-least-once`, or any number of times (`any`), as a live session may.'),
 				inline: Joi.string().valid(...Object.values(RunsPerCell)).optional().description('How often an order runs each inline code of the text, with the same choices as for code cells.')
 			}).optional().description('How often an order runs each cell.'),
-			moves:            Joi.string().valid(...Object.values(CellMoves)).optional().description('Which cell an order may run next after the last one: any, never one above it (`never-jump-back`), never more than the next one (`never-jump-ahead`), or only the last again or one that did not run yet (`blocks`).'),
-			countedOrders:    Joi.number().integer().min(1).optional().description('How many orders of the cells the cell-order query and the playground count at most.'),
-			shownOrders:      Joi.number().integer().min(0).optional().description('How many of the orders that run all cells the playground shows.'),
-			downloadedOrders: Joi.number().integer().min(1).optional().description('How many orders that run all cells the playground saves at most when downloading them.'),
-			downloadSeconds:  Joi.number().min(0).optional().description('How many seconds the playground searches for the orders it downloads at most.')
+			moves:              Joi.string().valid(...Object.values(CellMoves)).optional().description('Which cell an order may run next after the last one: any, never one above it (`never-jump-back`), never more than the next one (`never-jump-ahead`), or only the last again or one that did not run yet (`blocks`).'),
+			countedOrders:      Joi.number().integer().min(1).optional().description('How many orders of the cells the cell-order query and the playground count at most.'),
+			shownOrders:        Joi.number().integer().min(0).optional().description('How many of the orders that run all cells the playground shows.'),
+			downloadedOrders:   Joi.number().integer().min(1).optional().description('How many orders that run all cells the playground saves at most when downloading them.'),
+			orderSearchSeconds: Joi.number().min(0).optional().description('How many seconds the playground at most searches for the orders that run all cells before it saves those it found as a file.')
 		}).optional().description('How flowR splits notebooks into cells and how many orders of their cells it works through.'),
 		linter: Joi.object({
 			disabledRules: Joi.array().items(Joi.string()).description('Linting rule names excluded from the default rule set (a rule requested explicitly via a linter query still runs). Usually set per project kind via specializeConfig.'),

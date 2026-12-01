@@ -942,8 +942,8 @@ function ordersRun(orders: number, endless: boolean): string {
 
 /** saves the orders that run every cell, one per line by the names of the cells, as many as the search finds in the configured time */
 function downloadOrders(cells: readonly Cell[]): void {
-	const { runsPerCell: runs, moves, downloadedOrders, downloadSeconds } = notebookConfig;
-	const until = performance.now() + downloadSeconds * 1000;
+	const { runsPerCell: runs, moves, downloadedOrders, orderSearchSeconds } = notebookConfig;
+	const until = performance.now() + orderSearchSeconds * 1000;
 	const found: number[][] = [];
 	for(const o of workingOrders(cellFacts, false, runs, moves).filter(o => completes(cellFacts, o, runs)).take(downloadedOrders)) {
 		found.push(o);
@@ -951,7 +951,7 @@ function downloadOrders(cells: readonly Cell[]): void {
 			break;
 		}
 	}
-	const cut = found.length < downloadedOrders && performance.now() >= until ? [`# the first ${found.length} orders, the search stopped after ${downloadSeconds} s`] : [];
+	const cut = found.length < downloadedOrders && performance.now() >= until ? [`# the first ${found.length} orders, the search stopped after ${orderSearchSeconds} s`] : [];
 	const lines = [...cut, ...found.map(o => o.map(i => nameOfFact(cells, i)).join(', '))];
 	const link = el('a', undefined, '');
 	link.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/plain' }));

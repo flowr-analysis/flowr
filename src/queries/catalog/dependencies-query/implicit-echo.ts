@@ -43,10 +43,11 @@ function echoedValue(node: RNode<ParentInformation> | undefined, dataflow: Dataf
 		case RType.LineDirective:
 			return undefined;
 		case RType.FunctionCall: {
-			if(callName(node, dataflow, invisible, seen) === undefined) {
+			const name = callName(node, dataflow, invisible, seen);
+			if(name === undefined) {
 				return undefined;
 			}
-			const handedOn = aliased(node, dataflow, invisible);
+			const handedOn = aliased(node, name, dataflow);
 			return handedOn === undefined ? node : echoedValue(handedOn, dataflow, invisible, seen);
 		}
 		/* a block hands on the value of its last statement, a `( )` group that of what it holds, visibly:
@@ -85,9 +86,8 @@ function grouped(node: RExpressionList<ParentInformation>): boolean {
  * The call whose result this one hands back unchanged, as its {@link ArgProp.Alias} argument states: a pipe
  * is visible exactly when the call it feeds is. `undefined` when the call answers for itself.
  */
-function aliased(node: RFunctionCall<ParentInformation>, dataflow: DataflowInformation, invisible: readonly FunctionInfo[]): RNode<ParentInformation> | undefined {
-	const name = callName(node, dataflow, invisible);
-	const at = name === undefined ? -1 : queryFnProps(name, { environment: dataflow.environment })?.sig
+function aliased(node: RFunctionCall<ParentInformation>, name: Identifier, dataflow: DataflowInformation): RNode<ParentInformation> | undefined {
+	const at = queryFnProps(name, { environment: dataflow.environment })?.sig
 		?.findIndex(([, p]) => (p & ArgProp.Alias) !== 0) ?? -1;
 	const arg = at < 0 ? undefined : node.arguments[at];
 	const value = typeof arg === 'object' && RArgument.is(arg) ? arg.value : undefined;

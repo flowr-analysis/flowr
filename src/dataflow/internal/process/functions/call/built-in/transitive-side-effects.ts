@@ -934,6 +934,13 @@ function graphOf(from: AmbientSource): [DataflowGraph, REnvironmentInformation |
 /** Whether the call `id` is tagged as a graphics call, or reaches one through a parameter (`g <- function(f) f(1); g(plot)`). */
 function drawsOn(graph: DataflowGraph, id: NodeId, environment: REnvironmentInformation | undefined): boolean {
 	const draws = (info: BuiltInFnInfo | undefined) => FunctionSemantics.call.props.hasAny(info, SemanticCallTag.Graphics);
+	/* a call in a body linked to a function of the code bound under its own name (`title <- function(d) 1`) finds that one, not R's */
+	const call = graph.getVertex(id);
+	const name = DfgVertex.isFunctionCall(call) ? call.name : undefined;
+	if(name !== undefined && Identifier.getNamespace(name) === undefined && Dataflow.targetsOf(graph, id, EdgeType.Calls).some(t => !NodeId.isBuiltIn(t)
+		&& Dataflow.sourcesOf(graph, t, EdgeType.DefinedBy).some(s => graph.idMap !== undefined && NodeId.recoverName(s, graph.idMap) === Identifier.getName(name)))) {
+		return false;
+	}
 	const info = callFnProps(id, graph, environment);
 	if(draws(info)) {
 		return true;

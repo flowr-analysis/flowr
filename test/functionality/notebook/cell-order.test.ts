@@ -480,6 +480,8 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		for(const replay of ['p', 'print(p)', 'replayPlot(p)']) {
 			orders(`a recorded plot drawn anew opens the plot: ${replay}`, ['plot(1:3)\np <- recordPlot()', `${replay}\nlegend("topright", legend = "a")`], [[0, 1]]);
 		}
+		/* found by the full evaluation: R finds the notebook's `title` from the body as well, which shadows graphics' `title` */
+		orders('a function of the notebook named as a draw draws nothing from a body', ['title <- function(d) "Mr"\nf <- function(data) {\n  title(data)\n}', 'f(1)'], [[0, 1]]);
 		orders('a call flowR knows not to draw opens no plot', ['x <- c(1,2,3)', 'y <- nchar("a"); par(mfrow = c(1, 2))\nabline(h = 1)'], [[0]]);
 		orders('a call flowR cannot see after the draw opens no plot for it', ['library(quantro)\nx <- c(1,2,3)', 'abline(h = 1)\nmatdensity(x)'], [[0]]);
 		for(const format of ['qmd', 'knitrSweave'] as const) {

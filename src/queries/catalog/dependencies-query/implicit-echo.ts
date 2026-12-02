@@ -20,7 +20,7 @@ import { queryFnProps } from '../../../dataflow/environments/query-fn-props';
 import { ArgProp, CallProp } from '../../../dataflow/environments/built-in-props';
 import { callOnlyQueries } from '../../../dataflow/internal/process/functions/call/built-in/built-in-ambient-state';
 import { callIdentifierOf, isPlot } from './plot-objects';
-import { inputVariablesAt } from './data-flow';
+import { inputVariablesAt, makeFlowMemo } from './data-flow';
 import { ExpectFunctionNames } from './function-info/test-functions';
 import type { FunctionInfo } from './function-info/function-info';
 import { OperatorUsedAs } from '../../../dataflow/environments/default-builtin-config/base-operators';
@@ -168,13 +168,15 @@ function echoName(node: RNode<ParentInformation>, dataflow: DataflowInformation)
  * (a lone ggplot component is no plot and is printed).
  */
 export function collectImplicitEchoes(ast: NormalizedAst, dataflow: DataflowInformation, accountedFor: ReadonlySet<NodeId>, invisible: readonly FunctionInfo[], result: DependencyInfo[]): void {
+	/* the values of a long pipe share what they are computed from, which without a memo is asked again for each step */
+	const memo = makeFlowMemo();
 	for(const file of ast.ast.files) {
 		for(const statement of file.root.children) {
 			const echoed = echoedValue(statement, dataflow, invisible);
 			if(echoed === undefined || accountedFor.has(echoed.info.id) || isPlot(echoed, dataflow)) {
 				continue;
 			}
-			const inputs = inputVariablesAt(dataflow, ast, echoed.info.id);
+			const inputs = inputVariablesAt(dataflow, ast, echoed.info.id, memo);
 			result.push({ nodeId: echoed.info.id, functionName: echoName(echoed, dataflow), value: StdOut, implicit: true, inputVariables: inputs.length > 0 ? inputs : undefined });
 		}
 	}

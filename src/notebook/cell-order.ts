@@ -305,7 +305,9 @@ const fenced = (head: number, code: string, runner: CellRunner, sets?: readonly 
 /** the label of a chunk, the first option of its header without a value (`{r setup, echo = FALSE}`) or the option `label` */
 function chunkLabel(block: CodeBlock): string | undefined {
 	const named = block.options.get('label');
-	const first = /^\{[rR][\s,]+([^,=}]+?)\s*(?:,|\})/.exec(block.header)?.[1];
+	/* as xfun's `quote_label`: the options after the engine, an unquoted label runs to the last comma before the first `=` (`{{id}}-a`, `sim_(0,1,1)`) */
+	const params = /^\{[a-zA-Z0-9_]+(.*)\}\s*$/s.exec(block.header.trim())?.[1].replace(/^[\s,]+|[\s,]+$/g, '') ?? '';
+	const first = /^(["'])(.*?)\1\s*(?:,|$)/s.exec(params)?.[2] ?? /^([^'"][^=]*)(?:,|\s*$)/s.exec(params)?.[1];
 	const label = (named ?? first)?.trim().replace(/^(["'])(.*)\1$/, '$2');
 	return label === undefined || label === '' ? undefined : label;
 }

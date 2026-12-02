@@ -757,6 +757,17 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		/* checked with knitr: an empty chunk may reuse a label to show the code of the chunk of that label */
 		assert.deepStrictEqual(countOrders(await facts('```{r a, echo=FALSE}\nx <- 1\n```\n\n```{r a, eval=FALSE}\n```\n\n```{r}\ny <- x + 1\n```\n'), 256), { count: 1 });
 	});
+	/* found by the full evaluation, checked with xfun::csv_options of knitr 1.52: the label runs to the comma before the first `=`, braces and parentheses included */
+	test.each([
+		['{{id}}-set', '{{id}}-basis, eval = TRUE'],
+		['sim_(0,1,1)', 'sim_(0,1,1)_plot'],
+		['"{{.x}} Setup", echo = F', '"{{.x}} Load"'],
+		['TAD score', 'TAD score plot']
+	])('labels %s and %s differ', async(a, b) => {
+		const text = `\`\`\`{r ${a}}\nx <- 1\n\`\`\`\n\n\`\`\`{r ${b}}\ny <- x + 1\n\`\`\`\n`;
+		const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
+		assert.deepStrictEqual(countOrders(await analyzeNotebook(analyzer), 256), { count: 1 });
+	});
 	/* knitr and quarto only show these blocks: pandoc's class, an escaped chunk, other engines and a fence without braces */
 	test('blocks knitr does not run are no cells', async() => {
 		const shown = ['```{.r}\n1+1\n```', '```{{r}}\n1+1\n```', '```{.python}\na = []; a.append(2); print(a)\n```', '```{python}\na = 1\n```', '```{bash}\necho 1\n```', '```{sql}\nSELECT 1\n```', '```r\nprint(y)\n```'];

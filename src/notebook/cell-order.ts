@@ -1569,7 +1569,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			}
 			/* a name a data mask may find as a column of its data (`gather(d, k, v, reg1)`) is not the variable removed */
 			const removedBefore = use.resource === CellResource.Variable && facts.some(o => provides(o, symbol)) && raw[i].effects.some(e => endsBefore(e.at, use.id)
-				&& ('removes' in e.effect && e.effect.removes.name === use.name || 'clears' in e.effect && clearsName(e.effect, use.name))) && !mayBeColumn(use);
+				&& ('removes' in e.effect && e.effect.removes.name === use.name || 'clears' in e.effect && clearsName(e.effect, use.name))) && !mayBeColumn(use)
+				/* removing the own binding of a name R binds (`mean`) leaves R's */
+				&& !(use.call && providedByR(use.name, use.kind));
 			if(removedBefore) {
 				if(use.soft !== true) {
 					needs.push({ ...where, anyOf: [], providers: [] });

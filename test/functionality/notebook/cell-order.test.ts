@@ -54,6 +54,8 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('self loop', ['x <- x + 1', 'x <- 2', 'print(x)'], [[1, 0, 2], [1, 2, 0]]);
 		orders('multiple definitions in one cell', ['x <- 2\nx <- x + 1', 'print(x)'], [[0, 1]]);
 		/* found by the counterexample rounds: changing part of a name needs the name, here bound only by a later cell */
+		/* found by the full evaluation: once the own `mean` is removed, R finds its own again */
+		orders('removing a function shadowing one of R leaves that of R', ['x <- 1:10', 'mean <- function(x) x + 2\nrm(mean)\nmean(x)'], [[0, 1]], undefined, 'script');
 		orders('a cell that removes what it reads lacks it in every order', ['rm(list = ls()); a <- a + 1', 'a <- 3'], [[1]], undefined, 'script');
 		/* checked in R (knitr 1.52): R seeds the generator itself, so reading it never fails, however deep the draw */
 		orders('drawing random numbers runs in any order', ['a <- lapply(1:2, function(s) lapply(1:3, function(x) { sample(1:3, 1); matrix(0, 1) }))', 'b <- lapply(1:2, function(s) lapply(1:3, function(x) { sample(1:3, 1); matrix(0, 1) }))'], [[0, 1], [1, 0]]);

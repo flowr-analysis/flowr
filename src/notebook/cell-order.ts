@@ -12,7 +12,7 @@ import { AmbientAccess, AmbientAccessKind } from '../dataflow/graph/ambient-acce
 import { type AmbientAccessSummary, AmbientPart, AmbientVerb } from '../dataflow/environments/ambient-effect';
 import { holds } from '../dataflow/internal/process/functions/call/built-in/built-in-ambient-state';
 import { AmbientStateName } from '../dataflow/environments/ambient-state-name';
-import { statedSignatureOf, statedSignatures } from '../dataflow/environments/default-builtin-config';
+import { plotFunctionOwners, RGenerics, statedSignatureOf, statedSignatures } from '../dataflow/environments/default-builtin-config';
 import { CellMoves, type CellRuns, mayMove, repeats, RunsPerCell, runsEvery } from './runs-per-cell';
 import type { InlineCellGrouping } from '../config';
 import type { DependencyInfo } from '../queries/catalog/dependencies-query/dependencies-query-format';
@@ -771,7 +771,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		const frame = isCall(attach, BuiltInProcName.Attach) ? rootFrame(argOf(attach, ['what'], 0)) : undefined;
 		return frame !== undefined && environments.has(frame) ? { when: column(frame, name) } : {};
 	};
-	const unseenSources = new Set<CellIndex>();
+	/* the cells with sources flowR cannot see into, with the calls that run them */
+	const unseenSources = new Map<CellIndex, NodeId[]>();
+	const addSource = (id: NodeId) => unseenSources.set(cellOf(id), [...unseenSources.get(cellOf(id)) ?? [], id]);
 	/* `source` handed to the apply family (`lapply(files, source)`) is called as the value it reads, not by its name */
 	const readsBuiltIn = (id: NodeId, vertex: DataflowGraphVertexInfo, name: string) => DfgVertex.isFunctionCall(vertex) && Dataflow.targetsOf(graph, id, EdgeType.Reads).some(t => NodeId.isBuiltIn(t) && NodeId.fromBuiltIn(t) === name);
 	const sources = (id: NodeId, vertex: DataflowGraphVertexInfo) => DfgVertex.hasOrigin(vertex, BuiltInProcName.Source) || readsBuiltIn(id, vertex, 'source');
@@ -799,7 +801,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		}
 		const unknown = unknownEffects.has(id) && !bodies.has(id) && !inOtherEnvironment(vertex, ast);
 		if(unknown && sources(id, vertex)) {
-			unseenSources.add(cellOf(id));
+			addSource(id);
 		} else if(unknownEffects.has(id) && bodies.has(id) && !inOtherEnvironment(vertex, ast) && sources(id, vertex)) {
 			sourcesInBodies.push(id);
 		}
@@ -1280,7 +1282,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		ran.set(id, called.runs);
 		const runsAny = (inner: readonly NodeId[]) => !bodies.has(id) && inner.some(s => called.runs.some(([fn]) => RNode.findEnclosing(s, ast.idMap, n => n.info.id === fn) !== undefined));
 		if(runsAny(sourcesInBodies)) {
-			unseenSources.add(cellOf(id));
+			addSource(id);
 		}
 		if(!bodies.has(id)) {
 			opaqueInBodies.filter(o => called.runs.some(([fn]) => RNode.findEnclosing(o, ast.idMap, n => n.info.id === fn) !== undefined)).forEach(inner => opaque[cellOf(id)]?.push({ at: id, inner }));
@@ -1374,15 +1376,18 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 				/* a draw flowR resolves to no function of R (a generic a method of the notebook extends, `plot` within `plot.smry`) does what R's function of that name states */
 				const vertex = graph.getVertex(draw);
 				const fn = qualified.get(draw) ?? (DfgVertex.isFunctionCall(vertex) && Identifier.getNamespace(vertex.name) === undefined ? vertex.name : undefined);
-				const accesses = fn === undefined ? [] : statedSignatureOf(StatedSignatures, Identifier.getName(fn), Identifier.getNamespace(fn))?.ambient
+				const signature = fn === undefined ? undefined : statedSignatureOf(StatedSignatures, Identifier.getName(fn), Identifier.getNamespace(fn));
+				const accesses = signature?.ambient
 					?.filter(a => a.family === AmbientPart.Device).flatMap(a => a.accesses).filter(a => (a.part === AmbientPart.Plot || a.part === AmbientPart.Device) && mayHappen(a, draw)) ?? [];
 				const does = (verb: AmbientVerb) => accesses.some(a => a.access === verb);
 				const closesActive = accesses.some(a => a.access === AmbientVerb.Closes && !a.names.includes('every'));
 				const adds = does(AmbientVerb.Adds) && !does(AmbientVerb.Resets);
 				if(adds || closesActive && !startsAfresh(cells[c].runner, PlotState.name)) {
 					const orStarts = adds && accesses.some(a => a.orStarts === 'plot' || a.orStarts === 'device' && (cells[c].runner ?? CellRunner.Session) === CellRunner.Session);
-					/* a function of a package of the same name (`geojson::polygon`) may draw nothing, unless it is a method of R's generic (`plot`) */
-					const masked = fn !== undefined && !isBaseRPackage(String(Identifier.getNamespace(fn) ?? 'base'));
+					/* a function of a package of the same name (`geojson::polygon`), stated only for another package, may draw nothing, unless it is a method of R's generic (`lines`) */
+					const ns = fn === undefined ? undefined : Identifier.getNamespace(fn);
+					const masked = fn !== undefined && ns !== undefined && !isBaseRPackage(String(ns)) && signature?.pkg !== ns
+						&& !plotFunctionOwners(Identifier.getName(fn)).includes(ns) && !RGenerics.has(Identifier.getName(fn));
 					raw[c].reads.push({ ...PlotState, id: call ?? draw, inner: draw, call: false, ...tag, ...adds ? {} : { or: [DeviceState] }, ...orStarts || masked ? { soft: true } : {} });
 				}
 				if(does(AmbientVerb.Resets)) {
@@ -1493,7 +1498,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 	let spelled: ReadonlySet<string> | undefined;
 	const spells = (name: string) => (spelled ??= new Set(ast.idMap.values().flatMap(n => RString.is(n) ? [n.content.str] : RAccess.isNamed(n) ? [n.access[0].value?.lexeme ?? '']
 		: RArgument.isNamed(n) ? [String(Identifier.getName(n.name.content))] : []))).has(name);
-	const failsToRead = (id: NodeId, name: string) => deps.libraries.length === 0 && unseenSources.size === 0 && !scoped.has(id) && graph.getVertex(id)?.cds === undefined
+	/* an unseen source may define the name: one of another cell, or one of the cell's own that runs before the read */
+	const mayBeSourced = (id: NodeId) => unseenSources.entries().some(([j, ids]) => j !== cellOf(id) || ids.some(s => endsBefore(s, id)));
+	const failsToRead = (id: NodeId, name: string) => deps.libraries.length === 0 && !mayBeSourced(id) && !scoped.has(id) && graph.getVertex(id)?.cds === undefined
 		&& Dataflow.targetsOf(graph, id, EdgeType.Reads).length === 0 && !spells(name);
 	/* asked for every read and every package attached, and each answer decodes the signature of the function, so asked once */
 	const packages = new Map<string, BrandedNamespace | undefined>();
@@ -1527,7 +1534,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			return held;
 		}, new Set<string>()).size > 0;
 	/* what an unseen source may define, added once every cell knows its needs, so a later call does not take the source for the only provider */
-	const mayDefine: [CellIndex, CellSymbol][] = [];
+	/* what the unseen sources of a cell may define, once per cell and symbol */
+	const mayDefine = new Map<string, [CellIndex, CellSymbol]>();
 	for(const [i, f] of facts.entries()) {
 		const needs = f.needs as CellNeed[];
 		const lacks = f.lacks as CellNeed[];
@@ -1620,8 +1628,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			const node = ast.idMap.get(use.id);
 			const named = RFunctionCall.isNamed(node) && Identifier.getName(node.functionName.content) === use.name;
 			const unseen = base === undefined && named && exporting.length === 0;
-			/* a function or value the cell's own unseen source may define, before another cell's `load` that may bind anything */
-			if(base === undefined && exporting.length === 0 && unseenSources.has(i)) {
+			/* a function or value the cell's own unseen source, run before the read, may define, before another cell's `load` that may bind anything */
+			if(base === undefined && exporting.length === 0 && unseenSources.get(i)?.some(s => endsBefore(s, use.id))) {
 				continue;
 			}
 			const anyProviders = base === undefined ? others(o => o.effects.some(e => bindsAnyOf(e, symbol))) : [];
@@ -1653,8 +1661,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			if(libs.some(l => provides(f, l)) || use.call && attachesUnseenExports(f)) {
 				continue;
 			}
-			const sourcing = unseen ? [...unseenSources].filter(j => j !== i) : [];
-			sourcing.forEach(j => mayDefine.push([j, symbol]));
+			const sourcing = unseen ? [...unseenSources.keys()].filter(j => j !== i) : [];
+			sourcing.forEach(j => mayDefine.set(`${j} ${JSON.stringify(symbol)}`, [j, symbol]));
 			const libProviders = others((o, j) => libs.some(l => provides(o, l)) || sourcing.includes(j));
 			if(libProviders.length > 0) {
 				needs.push({ ...where, resource: CellResource.Package, anyOf: sourcing.length > 0 ? [...libs, symbol] : libs, providers: libProviders, ...use.soft ? { soft: true } : {} });
@@ -1673,7 +1681,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		(f as { bans?: readonly CellNeed[] }).bans = needs.filter(n => n.absent);
 		(f as { needs: readonly CellNeed[] }).needs = needs.filter(n => !n.absent);
 	}
-	mayDefine.forEach(([j, symbol]) => (facts[j].effects as CellEffect[]).push({ binds: symbol }));
+	mayDefine.values().forEach(([j, symbol]) => (facts[j].effects as CellEffect[]).push({ binds: symbol }));
 	const isColumn = (n: CellNeed) => !made.has(n.id) && n.anyOf.length > 0 && n.anyOf.every(s => s.resource === CellResource.Column || s.resource === CellResource.ObjectState);
 	const missingColumns = () => checkOrder(facts, facts.keys().toArray()).flatMap(f => f.missing.filter(isColumn));
 	for(let missing = missingColumns(); missing.length > 0; missing = missingColumns()) {
@@ -2457,6 +2465,348 @@ export function countOrders(facts: readonly CellFacts[], limit: number, seconds 
 		}
 	}
 	return { count };
+}
+
+/** The exact number of orders that run every cell once (see {@link countOrdersOverStates}), `log10` of it (`null` if there is none), and how many states the count went through. */
+export interface ExactOrderCount {
+	readonly count:  bigint
+	readonly log10:  number | null
+	/** the count as a number, if it is below 2^53 */
+	readonly exact?: number
+	readonly states: number
+}
+
+/** Who reads and who writes each key of the session (see {@link sessionAccess}). */
+interface SessionAccess {
+	readonly readers: ReadonlyMap<string, ReadonlySet<CellIndex>>
+	readonly writers: ReadonlyMap<string, ReadonlySet<CellIndex>>
+	/** for each key, the cells that read it through their needs alone, with those needs */
+	readonly byNeeds: ReadonlyMap<string, ReadonlyMap<CellIndex, readonly CellNeed[]>>
+}
+
+/**
+ * The cells that may read and that may write each key of the session, `undefined` for an effect it does not know. A cell
+ * reads all {@link missingIn} and {@link run} look up: its needs, lacks, bans and what they do not count `unless`, as
+ * {@link keysOf} looks them up with the names any binding binds, knitr's chunk options and `knit_exit`, the package
+ * options keeping state, and what its effects read (the name `when` binds, the `alias`, and what a binding of a `part`,
+ * of the search path, or a removal finds). A soft need is no read unless some need or effect of the cell belongs to a
+ * function body or binds a function a call returned (`of`): it never stops the cell nor what the cell does, and only
+ * decides through the functions it binds (see {@link liveDefinitions}) which of those count. A cell writes what it binds
+ * or removes, `rm(list = ls())` any name of the global environment, and the state its runner gives it afresh.
+ */
+function sessionAccess(facts: readonly CellFacts[]): SessionAccess | undefined {
+	const readers = new Map<string, Set<CellIndex>>();
+	const writers = new Map<string, Set<CellIndex>>();
+	const note = (to: Map<string, Set<CellIndex>>, key: string, i: CellIndex) => {
+		const has = to.get(key);
+		if(has === undefined) {
+			to.set(key, new Set([i]));
+		} else {
+			has.add(i);
+		}
+	};
+	const knitKeys = [KnitExitState, ChunkOptions.eval[0], ChunkOptions.error[0]].map(sessionKey);
+	const keptKeys = Object.values(KnitOptions).map(([option]) => sessionKey(option));
+	const clearing: CellIndex[] = [];
+	const byNeeds = new Map<string, Map<CellIndex, CellNeed[]>>();
+	const otherwise = new Map<string, Set<CellIndex>>();
+	for(const [i, f] of facts.entries()) {
+		const read = (key: string) => {
+			note(readers, key, i);
+			note(otherwise, key, i);
+		};
+		const readFor = (need: CellNeed) => (key: string) => {
+			note(readers, key, i);
+			let cells = byNeeds.get(key);
+			if(cells === undefined) {
+				byNeeds.set(key, cells = new Map<CellIndex, CellNeed[]>());
+			}
+			cells.set(i, [...cells.get(i) ?? [], need]);
+		};
+		const write = (key: string) => note(writers, key, i);
+		if(f.cell.runner === CellRunner.Knitr) {
+			knitKeys.forEach(read);
+		}
+		if(RunnerFreshState[f.cell.runner ?? CellRunner.Session].length > 0) {
+			keptKeys.forEach(read);
+		}
+		const needs = [...f.needs, ...f.lacks, ...f.bans ?? []];
+		const partly = needs.some(n => n.of !== undefined) || f.effects.some(e => e.of !== undefined || 'fns' in e && e.fns?.some(h => h.of !== undefined));
+		for(const need of needs.filter(n => partly || n.soft !== true)) {
+			[...need.anyOf, ...need.unless ?? []].forEach(want => keysOf(want).forEach(readFor(need)));
+		}
+		for(const e of f.effects) {
+			if('binds' in e) {
+				const key = sessionKey(e.binds);
+				write(key);
+				if(e.part !== undefined || e.binds.resource === CellResource.Attached) {
+					read(key);
+				}
+				if(e.when !== undefined) {
+					read(sessionKey(e.when));
+				}
+				if(e.alias !== undefined) {
+					read(sessionKey(variable(e.alias, SymbolKind.Any)));
+				}
+			} else if('bindsAny' in e) {
+				const key = sessionKey({ resource: e.bindsAny, name: AnyName });
+				write(key);
+				read(key);
+			} else if('removes' in e) {
+				const key = sessionKey(e.removes);
+				write(key);
+				read(key);
+			} else if('clears' in e) {
+				clearing.push(i);
+			} else {
+				return undefined;
+			}
+		}
+	}
+	/* what a cell may remove of all the session has: any name of the global environment, and state its runner gives it afresh */
+	for(const key of readers.keys()) {
+		clearing.forEach(i => key.startsWith(`${CellResource.Variable} `) && note(writers, key, i));
+		const state = key.startsWith(`${CellResource.State} `) ? key.slice(CellResource.State.length + 1) : undefined;
+		if(state !== undefined) {
+			facts.forEach((f, i) => freshStateOf(f.cell.runner, state) !== undefined && note(writers, key, i));
+		}
+	}
+	otherwise.forEach((cells, key) => cells.forEach(i => byNeeds.get(key)?.delete(i)));
+	return { readers, writers, byNeeds };
+}
+
+/**
+ * The cells that may interact through the session, in groups (each in the order of the notebook), `undefined` for an
+ * effect it does not know: a key (see {@link sessionAccess}) ties the cells that read it to those that write it, and a
+ * key no cell reads ties no cell, as nothing a cell runs or misses depends on it. So a cell runs and acts on the keys of
+ * its group alone, and the orders of the notebook are the interleavings of those of its groups (as
+ * {@link countOrdersOverStates} splits the cells left in each state). With the groups come the keys each cell reads.
+ */
+export function interactionGroups(facts: readonly CellFacts[]): { readonly groups: CellIndex[][], readonly reads: ReadonlySet<string>[] } | undefined {
+	const access = sessionAccess(facts);
+	if(access === undefined) {
+		return undefined;
+	}
+	const parent = facts.map((_, i) => i);
+	const root = (i: CellIndex): CellIndex => parent[i] === i ? i : (parent[i] = root(parent[i]));
+	const reads = facts.map(() => new Set<string>());
+	for(const [key, read] of access.readers) {
+		read.forEach(i => reads[i].add(key));
+		const written = access.writers.get(key);
+		if(written !== undefined) {
+			const [first, ...rest] = [...read, ...written];
+			rest.forEach(i => parent[root(i)] = root(first));
+		}
+	}
+	const groups = new Map<CellIndex, CellIndex[]>();
+	facts.forEach((_, i) => groups.set(root(i), [...groups.get(root(i)) ?? [], i]));
+	return { groups: [...groups.values()], reads };
+}
+
+/** the cells of a set of cells, bit `i` standing for cell `i` */
+function* cellsIn(set: bigint): Generator<CellIndex> {
+	for(let i = 0; set !== 0n; i++, set >>= 1n) {
+		if((set & 1n) === 1n) {
+			yield i;
+		}
+	}
+}
+const cellBit = (i: CellIndex) => 1n << BigInt(i);
+/** what a reader sees of a value of the session: its kind and types, if it holds no function (`undefined` if it does, as then what counts may change) */
+const plainValue = (v: Pick<CellSymbol, 'kind' | 'types' | 'plain'> & { readonly fns?: readonly unknown[] }) => (v.fns ?? []).length > 0 ? undefined
+	: `${v.kind ?? SymbolKind.Any} ${v.types ?? ''} ${v.types === undefined ? '' : v.plain === true ? 'plain' : v.plain ?? ''}`;
+/** the plain value (see {@link plainValue}) the cell writes under the key whenever it writes there, `undefined` if it may write another, a function, or remove the key */
+function writesPlainly(f: CellFacts, key: string): string | undefined {
+	if(key.startsWith(`${CellResource.State} `) && freshStateOf(f.cell.runner, key.slice(CellResource.State.length + 1)) !== undefined) {
+		return undefined;
+	}
+	let value: string | undefined;
+	for(const e of f.effects) {
+		const [at, now] = 'binds' in e ? [sessionKey(e.binds), e.alias === undefined ? plainValue({ ...e.binds, fns: e.fns }) : undefined]
+			: 'bindsAny' in e ? [sessionKey({ resource: e.bindsAny, name: AnyName }), plainValue(AnyValue)]
+				: 'removes' in e ? [sessionKey(e.removes), undefined]
+					: [key.startsWith(`${CellResource.Variable} `) ? key : '', undefined];
+		if(at === key) {
+			if(now === undefined || value !== undefined && value !== now) {
+				return undefined;
+			}
+			value = now;
+		}
+	}
+	return value;
+}
+
+/** whether the cell, wherever it touches the key, only takes it away (a removal, `rm(list = ls())`, or state its runner gives it afresh), so that it never puts it there */
+function onlyRemoves(f: CellFacts, key: string): boolean {
+	return f.effects.every(e => 'binds' in e ? sessionKey(e.binds) !== key : 'bindsAny' in e ? sessionKey({ resource: e.bindsAny, name: AnyName }) !== key : true);
+}
+
+/**
+ * Counts exactly the orders that run every cell once, as {@link countOrders} does without a limit, by a search over the
+ * states of the session that remembers the count from each state, as model counters do with their components:
+ * - The orders from a state are the sum, over each cell that may run next, of those from the state it leads to, as
+ *   {@link missingIn} and {@link run} look at the session and nothing else, and {@link mayMove} at the last cell (with
+ *   `moves`). A state from which some cell never may run (see {@link mayComplete}) has none.
+ * - A state is the cells left and of the session only the keys they read (see {@link sessionAccess}), as no other key
+ *   decides what they do; so on a fixed order of needs the states are the downsets of the needs.
+ * - With `apart` (and `moves` allowing any), the cells left split into parts that do not interact: a key ties those left
+ *   that read it to those left that write it, unless it is settled (the session holds it, and every write left puts back
+ *   what a reader sees there, see {@link writesPlainly}, as a second `library(dplyr)` does, or the session does not hold it
+ *   and every write left only takes it away, see {@link onlyRemoves}). Nor does it tie a cell that reads it only for needs
+ *   met for good (the session binds what they want to a plain value no write left changes, and none of their keys holds a
+ *   function now or later): they stay met whatever runs, as the needs of a call to a function any of several loaded packages
+ *   may provide do once one of them is loaded. No cell of one part then sees
+ *   what a cell of another does, so an order is valid iff its restriction to each part is (Mazurkiewicz traces), and the
+ *   orders are the ways to interleave the parts, `n! / (n_1! ··· n_k!)`, times the product of their orders. As this holds
+ *   in each state, cells that only read what a cell before set up count over the sum of their states, not their product.
+ *
+ * `undefined` unless every cell runs exactly once, or once the count went through more than `states` states or took
+ * longer than `seconds`, so that the caller falls back to a bound (see {@link boundOrders}).
+ */
+export function countOrdersOverStates(facts: readonly CellFacts[], states: number, seconds = Infinity, runs: RunsPerCell | CellRuns = RunsPerCell.Once, moves = CellMoves.Any, apart = true): ExactOrderCount | undefined {
+	const each = runsOf(facts, runs);
+	if(each.some(r => r !== RunsPerCell.Once)) {
+		return undefined;
+	}
+	const done = (count: bigint, states: number): ExactOrderCount => ({ count, log10: count === 0n ? null : log10Big(count), ...count < 2n ** 53n ? { exact: Number(count) } : {}, states });
+	if(!mayComplete(facts, each)) {
+		return done(0n, 0);
+	} else if(facts.length === 0) {
+		/* an order runs some cell, as {@link countOrders} counts them */
+		return done(0n, 1);
+	}
+	const end = Date.now() + seconds * 1000;
+	const all = (1n << BigInt(facts.length)) - 1n;
+	const access = sessionAccess(facts);
+	const setOf = (cells: ReadonlySet<CellIndex>) => cells.values().reduce((s, i) => s | cellBit(i), 0n);
+	/* who reads each key (everyone, without the keys), and the keys that tie cells, with who writes which plain value there */
+	const readersOf = new Map(access?.readers.entries().map(([key, cells]) => [key, setOf(cells)]));
+	const ties = access?.writers.entries().filter(([key]) => readersOf.has(key)).map(([key, cells]) => {
+		const plainly = new Map<string, bigint>();
+		cells.forEach(i => {
+			const value = writesPlainly(facts[i], key);
+			if(value !== undefined) {
+				plainly.set(value, (plainly.get(value) ?? 0n) | cellBit(i));
+			}
+		});
+		return { key, readers: readersOf.get(key) as bigint, writers: setOf(cells), plainly, byNeeds: access?.byNeeds.get(key), removing: setOf(new Set(cells.values().filter(i => onlyRemoves(facts[i], key)))) };
+	}).toArray() ?? [];
+	const tieOf = new Map(ties.map(t => [t.key, t]));
+	/* whether every write left of the key puts back the plain value (see writesPlainly), or any plain value if none is given */
+	const keeps = (key: string, left: bigint, value?: string) => {
+		const tie = tieOf.get(key);
+		const plain = tie === undefined ? 0n : value === undefined ? tie.plainly.values().reduce((a, b) => a | b, 0n) : tie.plainly.get(value) ?? 0n;
+		return tie === undefined || (tie.writers & left & ~plain) === 0n;
+	};
+	/*
+	 * A need is met for good once the session binds what it wants to a plain value every write left puts back, and every
+	 * key it may bind holds no function, now or after a write left. Then it stays met whatever runs, and as no function
+	 * hangs on it, it decides nothing else (see liveDefinitions): the cells left that write its keys no longer matter to
+	 * the cell that needs it, as a clause the assignment satisfies no longer ties its variables in a model counter.
+	 * A need of the cell being absent (see CellNeed.absent) is never met for good, as a write may break it.
+	 */
+	const metForGood = (need: CellNeed, left: bigint, session: Session) => {
+		const key = need.absent === true ? undefined : bindingOf(session, need);
+		const value = key === undefined ? undefined : plainValue(session.get(key) as Pick<CellSymbol, 'kind'>);
+		return key !== undefined && value !== undefined && keeps(key, left, value) && need.anyOf.every(want => keysOf(want).every(k => {
+			const held = session.get(k);
+			return (held === undefined || plainValue(held) !== undefined) && keeps(k, left);
+		}));
+	};
+	const parts = (left: bigint, session: Session): bigint[] => {
+		let groups: bigint[] = [];
+		const met = new Map<CellNeed, boolean>();
+		const metNow = (need: CellNeed) => met.get(need) ?? met.set(need, metForGood(need, left, session)).get(need);
+		for(const { key, readers, writers, plainly, byNeeds, removing } of ties) {
+			let read = readers & left;
+			const written = writers & left;
+			const held = session.get(key), value = held === undefined ? undefined : plainValue(held);
+			/* settled: the session holds a plain value every write left puts back, or nothing and every write left only takes it away */
+			const settled = held === undefined ? (written & ~removing) === 0n : value !== undefined && (written & ~(plainly.get(value) ?? 0n)) === 0n;
+			if(read === 0n || written === 0n || settled) {
+				continue;
+			}
+			/* a cell reading the key only for needs met for good is no longer tied by it */
+			byNeeds?.forEach((needs, i) => {
+				if((read & cellBit(i)) !== 0n && needs.every(metNow)) {
+					read &= ~cellBit(i);
+				}
+			});
+			if(read !== 0n) {
+				let part = read | written;
+				groups = groups.filter(g => (g & part) === 0n || (part |= g, false));
+				groups.push(part);
+			}
+		}
+		const tied = groups.reduce((a, b) => a | b, 0n);
+		return [...groups, ...cellsIn(left & ~tied).map(cellBit)];
+	};
+	/* a value of the session by number, the same for the same text, each value turned into text once */
+	const numbers = new WeakMap<object, number>(), texts = new Map<string, number>();
+	const numberOf = (value: object) => {
+		let n = numbers.get(value);
+		if(n === undefined) {
+			const text = JSON.stringify(value);
+			n = texts.get(text) ?? texts.size;
+			texts.set(text, n);
+			numbers.set(value, n);
+		}
+		return n;
+	};
+	const stateKey = (left: bigint, session: Session, last: CellIndex | undefined) =>
+		`${left.toString(36)} ${last ?? ''} ${session.entries().filter(([key]) => ((readersOf.get(key) ?? (access === undefined ? all : 0n)) & left) !== 0n).map(([key, value]) => `${key}\u0000${numberOf(value)}`).toArray().sort().join('\u0001')}`;
+	const split = apart && moves === CellMoves.Any && access !== undefined;
+	const order: CellIndex[] = [];
+	const known = new Map<string, bigint>();
+	let steps = 0, over = false;
+	const count = (left: bigint, session: Session): bigint => {
+		if(left === 0n) {
+			return 1n;
+		}
+		const key = stateKey(left, session, moves === CellMoves.Any ? undefined : order.at(-1));
+		const have = known.get(key);
+		if(have !== undefined || over) {
+			return have ?? 0n;
+		}
+		let found = 0n;
+		const apartFrom = split ? parts(left, session) : [left];
+		if(apartFrom.length > 1) {
+			/* the small parts first, as one with no order makes the count 0 at once; each part chooses its places among those before */
+			found = 1n;
+			let ran = 0n;
+			for(const part of apartFrom.map(p => [p, BigInt(cellsIn(p).reduce(n => n + 1, 0))] as const).sort(([, a], [, b]) => Number(a - b))) {
+				const [cells, size] = part;
+				for(let k = 1n; k <= size; k++) {
+					found = found * (ran + k) / k;
+				}
+				ran += size;
+				found *= count(cells, session);
+				if(found === 0n) {
+					break;
+				}
+			}
+		} else if(mayComplete(facts, each, session, new Set(cellsIn(all & ~left)))) {
+			for(const i of cellsIn(left)) {
+				/* the clock is read now and then only, it costs more than a step */
+				over ||= ++steps % 64 === 0 && Date.now() > end;
+				if(over) {
+					return 0n;
+				}
+				if(mayMove(moves, order, i) && missingIn(session, facts[i]).every(n => n.soft)) {
+					const next = new Map(session);
+					run(next, facts[i]);
+					order.push(i);
+					found += count(left & ~cellBit(i), next);
+					order.pop();
+				}
+			}
+		}
+		over ||= known.size >= states;
+		known.set(key, found);
+		return found;
+	};
+	const total = count(all, new Map());
+	return over ? undefined : done(total, known.size);
 }
 
 /**

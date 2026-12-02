@@ -8,7 +8,7 @@ import { CellGraph } from '../../../src/notebook/cell-graph';
 import { describeOrder } from '../../../src/notebook/order-text';
 import { CellMoves, mayMove, possibleOrders, RunsPerCell } from '../../../src/notebook/runs-per-cell';
 import { DfEdge, EdgeType } from '../../../src/dataflow/graph/edge';
-import { countOrders, estimateOrders, boundOrders, runsFrom, sessionsAlong, affectedCells, analyzeNotebook, CellResource, describeFailure, describeLinks, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders, completes, firstWorkingOrder, runsOf, type CellFacts } from '../../../src/notebook/cell-order';
+import { countOrders, countOrdersOverStates, interactionGroups, estimateOrders, boundOrders, runsFrom, sessionsAlong, affectedCells, analyzeNotebook, CellResource, describeFailure, describeLinks, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders, completes, firstWorkingOrder, runsOf, type CellFacts } from '../../../src/notebook/cell-order';
 import type { KnownParser } from '../../../src/r-bridge/parser';
 import { CellRunner } from '../../../src/project/plugins/file-plugins/files/cell-runner';
 import { expFn, fakeSigDb } from '../_helper/sigdb';
@@ -219,9 +219,15 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		test('a later unseen source treats every call of a function alike', async() => {
 			const facts = await factsOf(parser, ['library(ggvega)', 'x <- foo("a")', 'y <- foo("b")', 'f <- function(p) source(p)$value\nf("z.R")']);
 			assert.deepStrictEqual(checkOrder(facts, [0, 1, 2, 3]).map(f => f.cell), checkOrder(facts, [0, 1, 3]).map(f => f.cell));
+			assert.isTrue(checkOrder(facts, [0, 1, 2, 3]).filter(f => f.cell === 2).every(f => f.missing.every(m => m.soft)));
+			assert.strictEqual(facts[3].effects.length, uniqueArray(facts[3].effects.map(e => JSON.stringify(e))).length, 'no effect twice');
 		});
 		/* found by the full evaluation: `source("../SETUP.R")` may attach knitr or bind any value, as `opts_chunk` read right after */
 		orders('the own source of a cell may define the values it reads', ['library(vcd)', 'source("../SETUP.R")\nopts_chunk$set(results = "asis")\nR.frmt <- function(x) format(x)', 'print(R.frmt(1))'], [[0, 1, 2], [1, 0, 2], [1, 2, 0]]);
+		test('the own source of a cell defines nothing it reads before', async() => {
+			const facts = await factsOf(parser, ['print(threshold)\nsource("cfg.R")']);
+			assert.deepStrictEqual(facts[0].lacks.map(n => n.name), ['threshold']);
+		});
 		orders('the own source of a cell may define its functions before a load of another cell', ['source(list.files("R")[1])\nx <- helper(1)', 'load("o.RData")', 'print(x)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0]]);
 		orders('load of a file of unknown names may bind any', ['x <- 1; save.image("all.RData")', 'rm(x)', 'load("all.RData"); print(x)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2]], undefined, 'script');
 		orders('attach of a data frame binds names', ['dd <- data.frame(aa = 1)', 'attach(dd)', 'print(aa)'], [[0, 1, 2]], undefined, 'script');
@@ -494,6 +500,11 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			orders(`a recorded plot drawn anew opens the plot: ${replay}`, ['plot(1:3)\np <- recordPlot()', `${replay}\nlegend("topright", legend = "a")`], [[0, 1]]);
 		}
 		/* found by the full evaluation: R finds the notebook's `title` from the body as well, which shadows graphics' `title` */
+		/* R semantics: unless the cell surely binds `title`, the body may call graphics' `title`, which needs a plot */
+		test('a function of the notebook named as a draw only maybe bound may still draw', async() => {
+			const facts = await factsOf(parser, ['if(Sys.getenv("FANCY") == "1") title <- function(d) "Mr"\nf <- function(data) {\n  title(data)\n}', 'f(1)']);
+			assert.isTrue(checkOrder(facts, [0, 1]).some(f => f.cell === 1 && f.missing.some(m => !m.soft)), JSON.stringify(facts[1].needs));
+		});
 		orders('a function of the notebook named as a draw draws nothing from a body', ['title <- function(d) "Mr"\nf <- function(data) {\n  title(data)\n}', 'f(1)'], [[0, 1]]);
 		orders('a call flowR knows not to draw opens no plot', ['x <- c(1,2,3)', 'y <- nchar("a"); par(mfrow = c(1, 2))\nabline(h = 1)'], [[0]]);
 		orders('a call flowR cannot see after the draw opens no plot for it', ['library(quantro)\nx <- c(1,2,3)', 'abline(h = 1)\nmatdensity(x)'], [[0]]);
@@ -523,6 +534,13 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			const facts = await factsOf(parser, ['library(geojson)', 'polygon("{}")'], fakeSigDb({ geojson: [expFn('polygon'), expFn('linestring')] }));
 			assert.isTrue(checkOrder(facts, [0, 1]).every(f => f.missing.every(m => m.soft)));
 		});
+		/* R semantics: draws flowR states for their own package (ape, maps) and methods of graphics' generics (terra's lines) still need a plot */
+		for(const [pkg, draw, exports] of [['ape', 'tiplabels()', ['tiplabels']], ['maps', 'map("state", add = TRUE)', ['map']], ['terra', 'lines(1:3, 1:3)', ['lines', 'rast']]] as const) {
+			test(`a draw of ${pkg} still needs a plot: ${draw}`, async() => {
+				const facts = await factsOf(parser, [`library(${pkg})`, draw], fakeSigDb({ [pkg]: exports.map(e => expFn(e)) }));
+				assert.isTrue(checkOrder(facts, [0, 1]).some(f => f.cell === 1 && f.missing.some(m => !m.soft)), JSON.stringify(facts[1].needs));
+			});
+		}
 		/* checked with knitr 1.51: knitr reads the option as a chunk starts and ends, so the chunk that sets it keeps nothing yet */
 		for(const set of ['knitr::opts_knit$set(global.device = TRUE)', 'opts_knit$set(list(global.device = TRUE))']) {
 			orders(`${set} keeps the plot for the next chunks`, [set, 'plot(1:3)', 'abline(h = 1)'], [[0, 1, 2], [1, 0]]);
@@ -1395,6 +1413,139 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			assert.deepStrictEqual([few.count, few.countCut, few.estimate], [1, undefined, undefined]);
 			const many = await answer(Array.from({ length: 7 }, (_, i) => `a${i} <- ${i}`));
 			assert.deepStrictEqual([many.count, many.countCut, many.estimate], [256, 'limit', 5040]);
+		});
+		describe('the exact count over states', () => {
+			const permutations = (n: number): number[][] => n === 0 ? [[]] : permutations(n - 1).flatMap(p => Array.from({ length: n }, (_, k) => [...p.slice(0, k), n - 1, ...p.slice(k)]));
+			const counts = (name: string, cells: readonly string[], orders: number, format: Format = 'script') => test(`${name} (${format})`, async() => {
+				const facts = await factsOf(parser, cells, undefined, format);
+				const exact = countOrdersOverStates(facts, 10_000);
+				const running = permutations(facts.length).filter(o => checkOrder(facts, o).every(f => f.missing.every(n => n.soft))).length;
+				assert.deepStrictEqual([exact?.count, running], [BigInt(orders), orders], JSON.stringify(facts.map(f => f.needs.map(n => n.name))));
+				assert.strictEqual(exact?.exact, orders);
+				if(orders === 0) {
+					assert.isNull(exact?.log10);
+				} else {
+					assert.closeTo(exact?.log10 ?? NaN, Math.log10(orders), 1e-9);
+				}
+				assert.strictEqual(countOrders(facts, Infinity).count, orders);
+			});
+			counts('independent cells run in any order', ['a <- 1', 'b <- 2', 'c <- 3', 'd <- 4', 'e <- 5'], 120);
+			counts('a chain runs in one order', ['x <- 1', 'y <- x', 'z <- y'], 1);
+			counts('a diamond runs in two orders', ['a <- 1', 'b <- a', 'c <- a', 'd <- b + c'], 2);
+			counts('a cycle runs in no order', ['z <- w + 1', 'w <- z + 1'], 0);
+			counts('a removal changes what runs after', ['x <- 1', 'rm(x)', 'print(x)', 'y <- x'], 4);
+			counts('a value and a function of the same name', ['x <- 1', 'x <- function() 1', 'x()', 'y <- x + 1'], 2);
+			counts('a chunk option eval = FALSE skips the cells after', ['knitr::opts_chunk$set(eval = FALSE)', 'print(zz)', 'zz <- 1'], 4, 'rmd');
+			counts('a chunk option error = TRUE goes on after a failure', ['knitr::opts_chunk$set(error = TRUE)', 'print(x)', 'x <- 1'], 4, 'rmd');
+			counts('a draw needs the plot', ['x <- c(1,2,3)', 'plot(x)', 'dev.off()', 'lines(x)'], 1);
+			counts('draws on several plots', ['x <- c(1,2,3)', 'plot(x)', 'plot(x)', 'lines(x)'], 4);
+			test('far more orders than states', async() => {
+				const facts = await scriptFacts(parser, ['a <- 1', ...Array.from({ length: 15 }, (_, i) => `b${i} <- a`)]);
+				const exact = countOrdersOverStates(facts, 100_000);
+				/* 15! orders after the first cell, which once it ran leaves 15 cells apart: one state for each and one before */
+				assert.strictEqual(exact?.count, 1307674368000n);
+				assert.strictEqual(exact?.exact, 1307674368000);
+				assert.strictEqual(exact?.states, 15 + 2);
+				/* without counting apart, one state for each set of the cells that ran */
+				assert.strictEqual(countOrdersOverStates(facts, 100_000, Infinity, RunsPerCell.Once, CellMoves.Any, false)?.states, 2 ** 15);
+				assert.closeTo(exact?.log10 ?? NaN, Math.log10(1307674368000), 1e-9);
+			});
+			counts('a rebinding of the same kind of value lets the readers go apart', ['x <- 1', 'x <- 2', 'print(x)', 'y <- x', 'z <- x'], 48);
+			test('a key every write left puts back ties no cell', async() => {
+				/* once a library is attached, attaching it again changes nothing the cells reading it see */
+				const facts = await scriptFacts(parser, ['library(dplyr)', 'library(dplyr)', ...Array.from({ length: 12 }, (_, i) => `a${i} <- filter(d${i})`)]);
+				const exact = countOrdersOverStates(facts, 100_000);
+				assert.strictEqual(exact?.count, 2n * Array.from({ length: 13 }, (_, i) => BigInt(i + 1)).reduce((a, b) => a * b));
+				assert.isBelow(exact?.states ?? Infinity, 100);
+			});
+			test('a soft read ties no cell', async() => {
+				const facts = await scriptFacts(parser, ['set.seed(1)', 'a <- runif(1)', 'b <- runif(1)', 'c <- runif(1)']);
+				assert.isTrue(facts[1].needs.some(n => n.soft), JSON.stringify(facts[1].needs));
+				assert.deepStrictEqual(interactionGroups(facts)?.groups, [[0], [1], [2], [3]]);
+				assert.strictEqual(countOrdersOverStates(facts, 100)?.count, 24n);
+			});
+			describe('needs met for good and keys nothing puts back tie no cell', () => {
+				/* a call to a function no package names needs any of the loaded packages: once one is attached, the others no longer matter */
+				counts('a need of any of several packages', ['library(aaa)', 'library(bbb)', 'f1()', 'f2()', 'f3()', 'f4()'], 240);
+				test('a need of any of several packages is met for good once one is attached', async() => {
+					const facts = await scriptFacts(parser, ['library(aaa)', 'library(bbb)', ...Array.from({ length: 12 }, (_, i) => `f${i}()`)]);
+					assert.isTrue(facts[2].needs.some(n => n.providers.length === 2), JSON.stringify(facts[2].needs));
+					const exact = countOrdersOverStates(facts, 100_000);
+					/* the first package before all calls, then the second anywhere among them */
+					assert.strictEqual(exact?.count, 2n * 13n * Array.from({ length: 12 }, (_, i) => BigInt(i + 1)).reduce((a, b) => a * b));
+					assert.isBelow(exact?.states ?? Infinity, 50);
+				});
+				/* a write left that takes the binding away, binds a function, or a need of absence keeps the cells together */
+				counts('a package detached again', ['library(aaa)', 'library(bbb)', 'detach("package:aaa")', 'f1()', 'f2()'], 30);
+				counts('a need any of two functions meet', ['g <- function() y', 'g <- function() z', 'y <- 1', 'z <- 1', 'g()', 'h <- 1'], 300);
+				counts('a package and a function', ['library(aaa)', 'f <- function() 1', 'f()', 'f1()', 'f2()'], 20);
+				counts('a value of another kind', ['x <- 1', 'x <- "a"', 'print(x)', 'nchar(x)', 'y <- x'], 48);
+				counts('warnings turned into errors and back', ['options(warn = 2)', 'x <- log(-1)', 'options(warn = 0)', 'y <- 1'], 16);
+				/* a chunk option only ever unset leaves the knitted cells apart */
+				counts('a chunk option nothing sets', ['knitr::opts_chunk$set(eval = TRUE)', 'a <- 1', 'b <- 2', 'c <- 3', 'd <- 4'], 120, 'rmd');
+				counts('a chunk option set and unset', ['knitr::opts_chunk$set(eval = FALSE)', 'knitr::opts_chunk$set(eval = TRUE)', 'print(zz)', 'zz <- 1'], 16, 'rmd');
+				test('a key the session lacks and every write left only takes away ties no cell', async() => {
+					const facts = await factsOf(parser, ['knitr::opts_chunk$set(eval = TRUE)', ...Array.from({ length: 12 }, (_, i) => `a${i} <- ${i}`)]);
+					const exact = countOrdersOverStates(facts, 100_000);
+					assert.strictEqual(exact?.count, Array.from({ length: 13 }, (_, i) => BigInt(i + 1)).reduce((a, b) => a * b));
+					assert.isBelow(exact?.states ?? Infinity, 50);
+				});
+			});
+			test('gives up past its budget or unless each cell runs once', async() => {
+				/* the removal ties every read to it, so the states are the sets of the reads that ran before it */
+				const facts = await scriptFacts(parser, ['x <- 1', ...Array.from({ length: 12 }, () => 'print(x)'), 'rm(x)']);
+				assert.isUndefined(countOrdersOverStates(facts, 100));
+				assert.isUndefined(countOrdersOverStates(facts, 100_000, 0));
+				assert.isUndefined(countOrdersOverStates(facts, 100_000, Infinity, RunsPerCell.AtMostOnce));
+				assert.isUndefined(countOrdersOverStates(facts, 100_000, Infinity, RunsPerCell.Any));
+				assert.deepStrictEqual(countOrdersOverStates([], 100), { count: 0n, log10: null, exact: 0, states: 1 });
+			});
+			test('agrees with the count when moves are restricted', async() => {
+				const facts = await scriptFacts(parser, ['a <- 1', 'b <- a', 'c <- 1', 'd <- c', 'e <- 2']);
+				for(const moves of Object.values(CellMoves)) {
+					assert.strictEqual(countOrdersOverStates(facts, 10_000, Infinity, RunsPerCell.Once, moves)?.exact, countOrders(facts, Infinity, Infinity, RunsPerCell.Once, moves).count, moves);
+				}
+			});
+			test('counts independent cells apart', async() => {
+				const facts = await scriptFacts(parser, Array.from({ length: 30 }, (_, i) => `a${i} <- ${i}`));
+				const exact = countOrdersOverStates(facts, 1_000, 5);
+				assert.strictEqual(exact?.count, Array.from({ length: 30 }, (_, i) => BigInt(i + 1)).reduce((a, b) => a * b));
+				/* one state for all and one for each cell apart */
+				assert.strictEqual(exact?.states, 31);
+				assert.isUndefined(countOrdersOverStates(facts, 1_000, 5, RunsPerCell.Once, CellMoves.Any, false));
+			});
+			describe('groups of cells that may interact', () => {
+				const permutations = (n: number): number[][] => n === 0 ? [[]] : permutations(n - 1).flatMap(p => Array.from({ length: n }, (_, k) => [...p.slice(0, k), n - 1, ...p.slice(k)]));
+				const apart = (name: string, cells: readonly string[], orders: number, groups: readonly (readonly number[])[], format: Format = 'script') => test(`${name} (${format})`, async() => {
+					const facts = await factsOf(parser, cells, undefined, format);
+					const split = countOrdersOverStates(facts, 100_000);
+					const whole = countOrdersOverStates(facts, 100_000, Infinity, RunsPerCell.Once, CellMoves.Any, false);
+					const running = permutations(facts.length).filter(o => checkOrder(facts, o).every(f => f.missing.every(n => n.soft))).length;
+					assert.deepStrictEqual([split?.count, whole?.count, running], [BigInt(orders), BigInt(orders), orders]);
+					assert.deepStrictEqual(interactionGroups(facts)?.groups, groups);
+				});
+				apart('two independent chains interleave', ['x <- 1', 'y <- x', 'z <- y', 'p <- 1', 'q <- p'], 10, [[0, 1, 2], [3, 4]]);
+				apart('a chain beside independent cells', ['x <- 1', 'a <- 2', 'y <- x', 'b <- 3'], 12, [[0, 2], [1], [3]]);
+				apart('a load ties every read of a variable', ['load("f.RData")', 'print(x)', 'y <- 1', 'print(y)'], 9, [[0, 1, 2, 3]]);
+				apart('an attach ties every read of a variable', ['attach(readRDS("f.rds"))', 'y <- 1', 'print(y)', 'print(z)'], 9, [[0, 1, 2, 3]]);
+				apart('cells on a device stay apart from the rest', ['png("a.png")', 'plot(1:3)', 'dev.off()', 'x <- 1'], 16, [[0, 1, 2], [3]]);
+				apart('knitr giving the plot afresh ties every chunk to it', ['plot(1:3)', 'x <- 1', 'lines(1:3)'], 0, [[0, 1, 2]], 'rmd');
+				apart('a shared plot keeps cells together', ['plot(1:3)', 'lines(1:3)'], 1, [[0, 1]]);
+				apart('a chunk option keeps knitted cells together', ['knitr::opts_chunk$set(eval = FALSE)', 'print(zz)', 'zz <- 1'], 4, [[0, 1, 2]], 'rmd');
+				apart('a removal keeps the cells reading the name together', ['rm(x)', 'x <- 1', 'print(x)', 'y <- 2'], 8, [[0, 1, 2], [3]]);
+				apart('a removal of all names ties every variable', ['rm(list = ls())', 'x <- 1', 'print(x)', 'y <- 2', 'print(y)'], 14, [[0, 1, 2, 3, 4]]);
+			});
+			test('the query tells the exact count', async() => {
+				const answer = async(cells: readonly string[]) => {
+					const analyzer = await analyze(parser, { request: 'file', content: 'nb.R' }, { files: [new FlowrInlineTextFile('nb.R', cells.map(c => `# %%\n${c}`).join('\n'))] });
+					return (await analyzer.query([{ type: 'cell-order' }]))['cell-order'].results[0];
+				};
+				const many = await answer(Array.from({ length: 7 }, (_, i) => `a${i} <- ${i}`));
+				assert.deepStrictEqual([many.count, many.countCut, many.countExact], [256, 'limit', '5040']);
+				assert.closeTo(many.countExactLog10 ?? NaN, Math.log10(5040), 1e-9);
+				const cycle = await answer(['z <- w + 1', 'w <- z + 1']);
+				assert.deepStrictEqual([cycle.countExact, cycle.countExactLog10], ['0', null]);
+			});
 		});
 		describe('the bound on the orders', () => {
 			const log10Factorial = (n: number) => arraySum(Array.from({ length: n }, (_, i) => Math.log10(i + 1)));

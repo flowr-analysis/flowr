@@ -143,6 +143,8 @@ export interface NotebookConfig {
 	readonly moves:              CellMoves
 	/** how many orders of the cells the cell-order query and the playground count at most (default 256) */
 	readonly countedOrders:      number
+	/** how many states of the session the cell-order query at most goes through to count exactly the orders that run all cells once (default 200,000), within `orderSearchSeconds` */
+	readonly countedStates:      number
 	/** how many of the orders that run all cells the playground shows (default 4) */
 	readonly shownOrders:        number
 	/** how many orders that run all cells the playground saves at most when downloading them (default 100,000) */
@@ -691,7 +693,7 @@ export const FlowrConfig = {
 				showPlugins:         false,
 			},
 			project:  { resolveUnknownPathsOnDisk: true, failOnInaccessiblePath: false, assumeImplicitEcho: true },
-			notebook: { inlineCells: 'block', runsPerCell: { code: RunsPerCell.Once, inline: RunsPerCell.Once }, moves: CellMoves.Any, countedOrders: 256, shownOrders: 4, downloadedOrders: 100_000, orderSearchSeconds: 5, estimateProbes: 1000 },
+			notebook: { inlineCells: 'block', runsPerCell: { code: RunsPerCell.Once, inline: RunsPerCell.Once }, moves: CellMoves.Any, countedOrders: 256, countedStates: 200_000, shownOrders: 4, downloadedOrders: 100_000, orderSearchSeconds: 5, estimateProbes: 1000 },
 			linter:   {
 				/* tests and the R CMD check rules only make sense for a package, which re-enables them below */
 				disabledRules: ['software-has-tests'],
@@ -809,6 +811,7 @@ export const FlowrConfig = {
 			}).optional().description('How often an order runs each cell.'),
 			moves:              Joi.string().valid(...Object.values(CellMoves)).optional().description('Which cell an order may run next after the last one: any, never one above it (`never-jump-back`), never more than the next one (`never-jump-ahead`), or only the last again or one that did not run yet (`blocks`).'),
 			countedOrders:      Joi.number().integer().min(1).optional().description('How many orders of the cells the cell-order query and the playground count at most.'),
+			countedStates:      Joi.number().integer().min(1).optional().description('How many states of the session the cell-order query at most goes through to count exactly the orders that run all cells once.'),
 			estimateProbes:     Joi.number().integer().min(0).optional().description('How many random walks through the orders the cell-order query makes to estimate their number when it could not count them all.'),
 			shownOrders:        Joi.number().integer().min(0).optional().description('How many of the orders that run all cells the playground shows.'),
 			downloadedOrders:   Joi.number().integer().min(1).optional().description('How many orders that run all cells the playground saves at most when downloading them.'),

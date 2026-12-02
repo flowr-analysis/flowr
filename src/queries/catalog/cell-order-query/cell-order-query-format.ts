@@ -6,7 +6,7 @@ import { metaSince } from '../../query-meta';
 import { CellGraph } from '../../../notebook/cell-graph';
 import { CellRunner } from '../../../project/plugins/file-plugins/files/cell-runner';
 import { type CellSplit, cellsInCycle, splitForCycle } from '../../../notebook/cell-split';
-import { affectedCells, analyzeNotebook, analyzeProject, type projectFiles, type CellRunState, describeFailure, describeHazard, describeLinks, describeRunStates, firstWorkingOrder, countOrders, estimateOrders, boundOrders, type OrderHazard, projectEntry, orderHazards, type RunStateText, runStates, type CellFacts, type CellIndex, checkOrder, describeNeed, type NotebookCell, type OrderFailure, workingOrders, runsOf } from '../../../notebook/cell-order';
+import { affectedCells, analyzeNotebook, analyzeProject, type projectFiles, type CellRunState, describeFailure, describeHazard, describeLinks, describeRunStates, firstWorkingOrder, countOrders, countOrdersOverStates, estimateOrders, boundOrders, type OrderCount, type OrderHazard, projectEntry, orderHazards, type RunStateText, runStates, type CellFacts, type CellIndex, checkOrder, describeNeed, type NotebookCell, type OrderFailure, workingOrders, runsOf } from '../../../notebook/cell-order';
 import { CellMoves, type CellRuns, possibleOrders, RunsPerCell } from '../../../notebook/runs-per-cell';
 
 /**
@@ -55,44 +55,52 @@ export interface CellOrderTexts {
 
 export interface CellOrderAnswer {
 	/** each cell with what it needs from the others and what it does */
-	readonly cells:       readonly CellFacts[]
-	readonly order:       readonly CellIndex[]
+	readonly cells:            readonly CellFacts[]
+	readonly order:            readonly CellIndex[]
 	/** the cells of {@link CellOrderAnswer#order} that need something no cell before them provides */
-	readonly failures:    readonly OrderFailure[]
+	readonly failures:         readonly OrderFailure[]
 	/** reads whose value depends on how often and in which order cells ran: a cell building on its own result, or a name several cells bind */
-	readonly hazards:     readonly OrderHazard[]
+	readonly hazards:          readonly OrderHazard[]
 	/** the working orders, each running as many cells as it can */
-	readonly orders?:     readonly (readonly CellIndex[])[]
+	readonly orders?:          readonly (readonly CellIndex[])[]
 	/** the first order that runs all cells, preferring the order of the notebook, if one of the first few does */
-	readonly firstOrder?: readonly CellIndex[]
+	readonly firstOrder?:      readonly CellIndex[]
 	/** whether there are more working orders than listed */
-	readonly more?:       boolean
-	readonly affected?:   readonly CellIndex[]
+	readonly more?:            boolean
+	readonly affected?:        readonly CellIndex[]
 	/** for a session: what its runs mean for each cell that ran */
-	readonly states?:     readonly CellRunState[]
-	readonly graph?:      CellGraph
-	readonly texts?:      CellOrderTexts
+	readonly states?:          readonly CellRunState[]
+	readonly graph?:           CellGraph
+	readonly texts?:           CellOrderTexts
 	/** how many orders run all cells, counting at most the configured `notebook.countedOrders` and searching at most `notebook.orderSearchSeconds` */
-	readonly count:       number
+	readonly count:            number
 	/** what ended the count early: `limit` (there are at least `count` orders) or `time` (there may be more), omitted if it counted all */
-	readonly countCut?:   'limit' | 'time'
-	/** if the count was cut: an estimate of how many orders run all cells, from `notebook.estimateProbes` random walks (see {@link estimateOrders}) */
-	readonly estimate?:   number
+	readonly countCut?:        'limit' | 'time'
+	/** if the count was cut: how many orders run all cells, their exact number if {@link CellOrderAnswer#countExact} is given, else an estimate from `notebook.estimateProbes` random walks (see {@link estimateOrders}) */
+	readonly estimate?:        number
+	/**
+	 * `log10` of the exact number of orders that run all cells (see {@link countOrdersOverStates}), `null` if none does,
+	 * omitted unless every cell runs exactly once and the count over at most `notebook.countedStates` states of the session
+	 * finished within `notebook.orderSearchSeconds`
+	 */
+	readonly countExactLog10?: number | null
+	/** the exact number of orders that run all cells, in decimal, whenever {@link CellOrderAnswer#countExactLog10} is given */
+	readonly countExact?:      string
 	/**
 	 * `log10` of an upper bound on how many orders run all cells (see {@link boundOrders}): `null` if none does (the cells
 	 * need each other in a cycle, or a cell needs what no other cell binds), omitted unless every cell runs exactly once
 	 */
-	readonly boundLog10?: number | null
+	readonly boundLog10?:      number | null
 	/** whether {@link CellOrderAnswer#boundLog10} counts the orders that keep the precedences exactly rather than bounding them */
-	readonly boundExact?: boolean
+	readonly boundExact?:      boolean
 	/** the cells that lack what no cell binds (see {@link CellFacts#lacks}): they fail in every order, which the orders do not show */
-	readonly lacking:     readonly CellIndex[]
+	readonly lacking:          readonly CellIndex[]
 	/** how many orders there are at all as the cells run as often as assumed, omitted if they are endless (cells may run again) */
-	readonly possible?:   number
+	readonly possible?:        number
 	/** the cells that need each other so that no order runs them, and the move of one statement that mends it, if one does */
-	readonly cycle?:      { readonly cells: readonly CellIndex[], readonly split?: CellSplit }
+	readonly cycle?:           { readonly cells: readonly CellIndex[], readonly split?: CellSplit }
 	/** for the files of a project: the file that says in which order they run, if there is one */
-	readonly entry?:      string
+	readonly entry?:           string
 }
 
 export interface CellOrderQueryResult extends BaseQueryResult {
@@ -106,7 +114,7 @@ async function executeCellOrderQuery({ analyzer }: BasicQueryData, queries: read
 		const options = { evalBindsAny: q.evalBindsAny ?? analyzer.flowrConfig.notebook.evalBindsAny ?? true };
 		const facts = q.files ? await analyzeProject(analyzer, q.files === 'every', options) : await analyzeNotebook(analyzer, q.cells, q.runner as CellRunner | undefined, options);
 		const order = q.order ?? facts.map((_, i) => i);
-		const { runsPerCell, moves: configured, countedOrders, orderSearchSeconds, estimateProbes } = analyzer.flowrConfig.notebook;
+		const { runsPerCell, moves: configured, countedOrders, countedStates, orderSearchSeconds, estimateProbes } = analyzer.flowrConfig.notebook;
 		const moves = (q.moves ?? configured) as CellMoves;
 		const runs = (q.runs ?? runsPerCell) as RunsPerCell | CellRuns;
 		const possible = possibleOrders(runsOf(facts, runs), moves);
@@ -119,30 +127,35 @@ async function executeCellOrderQuery({ analyzer }: BasicQueryData, queries: read
 		/* a file goes by its name, a cell is a cell */
 		const name = (i: CellIndex) => q.files ? q.names?.[i] ?? facts[i].cell.file ?? `file ${i + 1}` : `cell ${q.names?.[i] ?? i + 1}`;
 		const first = firstWorkingOrder(facts, countedOrders, runs, moves, orderSearchSeconds);
-		const counted = countOrders(facts, countedOrders, orderSearchSeconds, runs, moves);
+		/* the exact count gives the count up to the limit as well, so only without it does the search count the orders one by one */
+		const exact = countOrdersOverStates(facts, countedStates, orderSearchSeconds, runs, moves);
+		const counted: OrderCount = exact === undefined ? countOrders(facts, countedOrders, orderSearchSeconds, runs, moves)
+			: exact.count >= BigInt(countedOrders) ? { count: countedOrders, cut: 'limit' } : { count: Number(exact.count) };
 		const bound = boundOrders(facts, runs);
 		const cycle = first === undefined ? cellsInCycle(facts) : [];
 		return {
-			cells:      facts,
+			cells:           facts,
 			order,
 			failures,
 			hazards,
-			orders:     orders?.slice(0, q.orders),
-			firstOrder: first,
-			count:      counted.count,
-			countCut:   counted.cut,
-			estimate:   counted.cut === undefined ? undefined : estimateOrders(facts, estimateProbes, orderSearchSeconds, runs, moves),
-			boundLog10: bound === undefined ? undefined : Number.isFinite(bound.log10) ? bound.log10 : null,
-			boundExact: bound?.exact,
-			lacking:    facts.flatMap((f, i) => f.lacks.some(n => !n.soft) ? [i] : []),
-			possible:   Number.isFinite(possible) ? possible : undefined,
-			cycle:      cycle.length === 0 ? undefined : { cells: cycle, split: q.files ? undefined : await splitForCycle(analyzer, orderSearchSeconds, options) },
-			entry:      q.files ? projectEntry(analyzer) : undefined,
-			more:       orders === undefined ? undefined : orders.length > (q.orders ?? 0),
-			affected:   q.changed === undefined ? undefined : affectedCells(facts, q.changed),
+			orders:          orders?.slice(0, q.orders),
+			firstOrder:      first,
+			count:           counted.count,
+			countCut:        counted.cut,
+			estimate:        counted.cut === undefined ? undefined : exact === undefined ? estimateOrders(facts, estimateProbes, orderSearchSeconds, runs, moves) : Number(exact.count),
+			countExactLog10: exact?.log10,
+			countExact:      exact?.count.toString(),
+			boundLog10:      bound === undefined ? undefined : Number.isFinite(bound.log10) ? bound.log10 : null,
+			boundExact:      bound?.exact,
+			lacking:         facts.flatMap((f, i) => f.lacks.some(n => !n.soft) ? [i] : []),
+			possible:        Number.isFinite(possible) ? possible : undefined,
+			cycle:           cycle.length === 0 ? undefined : { cells: cycle, split: q.files ? undefined : await splitForCycle(analyzer, orderSearchSeconds, options) },
+			entry:           q.files ? projectEntry(analyzer) : undefined,
+			more:            orders === undefined ? undefined : orders.length > (q.orders ?? 0),
+			affected:        q.changed === undefined ? undefined : affectedCells(facts, q.changed),
 			states,
-			graph:      q.graph ? CellGraph.compute((await analyzer.dataflow()).graph, facts) : undefined,
-			texts:      q.names === undefined ? undefined : {
+			graph:           q.graph ? CellGraph.compute((await analyzer.dataflow()).graph, facts) : undefined,
+			texts:           q.names === undefined ? undefined : {
 				failures: failures.flatMap(f => describeFailure(f, name) ?? []),
 				hazards:  hazards.map(h => describeHazard(h, name)),
 				links:    describeLinks(facts, name),

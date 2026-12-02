@@ -269,7 +269,7 @@ ${codeBlock('json', JSON.stringify(
 			defaultPlugins:   ['file:description', 'versions:description'],
 			repl:             { quickStats: false, dfProcessorHeat: false, hints: true, plugins: ['flowr:default'] },
 			project:          { resolveUnknownPathsOnDisk: true, implicitSources: ['global.R', 'app.R'] },
-			notebook:         { inlineCells: 'block', runsPerCell: { code: RunsPerCell.Once, inline: RunsPerCell.Once }, moves: CellMoves.Any, countedOrders: 256, shownOrders: 4, downloadedOrders: 100_000, orderSearchSeconds: 5, estimateProbes: 1000 },
+			notebook:         { inlineCells: 'block', runsPerCell: { code: RunsPerCell.Once, inline: RunsPerCell.Once }, moves: CellMoves.Any, countedOrders: 256, countedStates: 200_000, shownOrders: 4, downloadedOrders: 100_000, orderSearchSeconds: 5, estimateProbes: 1000 },
 			linter:           { disabledRules: [] },
 			specializeConfig: { [ProjectKind.ShinyApp]: { project: { implicitSources: ['global.R', 'ui.R', 'server.R', 'app.R'] } } },
 			engines:          [{ type: 'r-shell' }],

@@ -2049,9 +2049,29 @@ function boundBefore(graph: DataflowGraph, def: NodeId, read: NodeId): boolean {
 }
 
 /** The key of what the session binds that satisfies `need`, if it binds any: the name itself, or for a variable whatever binds any name (`load`). */
-const bindingOf = (session: Session, need: Pick<CellNeed, 'anyOf'>) => need.anyOf.flatMap(want => lookups(want).flatMap(r => [
-	sessionKey({ resource: r, name: want.name }), ...want.resource === CellResource.Variable ? [sessionKey({ resource: r, name: AnyName })] : []
-]).filter(key => session.has(key) && matches(want.kind, session.get(key)?.kind ?? SymbolKind.Any) && takes(want, session.get(key))))[0];
+const bindingOf = (session: Session, need: Pick<CellNeed, 'anyOf'>) => {
+	for(const want of need.anyOf) {
+		for(const key of keysOf(want)) {
+			const have = session.get(key);
+			if(have !== undefined && matches(want.kind, have.kind ?? SymbolKind.Any) && takes(want, have)) {
+				return key;
+			}
+		}
+	}
+	return undefined;
+};
+/** the session keys that may bind what is wanted, in the order {@link bindingOf} tries them, built once per want */
+const wantedKeys = new WeakMap<CellSymbol, readonly string[]>();
+function keysOf(want: CellSymbol): readonly string[] {
+	let keys = wantedKeys.get(want);
+	if(keys === undefined) {
+		keys = lookups(want).flatMap(r => [
+			sessionKey({ resource: r, name: want.name }), ...want.resource === CellResource.Variable ? [sessionKey({ resource: r, name: AnyName })] : []
+		]);
+		wantedKeys.set(want, keys);
+	}
+	return keys;
+}
 const satisfied = (session: Session, need: CellNeed) => (bindingOf(session, need) !== undefined) !== (need.absent === true)
 	|| need.unless !== undefined && bindingOf(session, { anyOf: need.unless }) !== undefined;
 /** the function definitions a cell running in the session calls: those a need that counts is bound to, as the call of the name resolves to whatever it is bound to then */
@@ -2461,12 +2481,17 @@ export function estimateOrders(facts: readonly CellFacts[], probes: number, seco
 		return ((t ^ t >>> 14) >>> 0) / 4294967296;
 	};
 	let total = 0, walks = 0;
-	for(; walks < probes && (walks % 16 !== 0 || Date.now() <= end); walks++) {
+	/* a walk cut short by the time would bias the estimate, so it does not count */
+	walking: for(; walks < probes && Date.now() <= end; walks++) {
 		const order: CellIndex[] = [];
 		const session: Session = new Map();
+		let sum = 0;
 		for(let weight = 1; ;) {
+			if(Date.now() > end) {
+				break walking;
+			}
 			if(order.length > 0 && ranMust(each, order)) {
-				total += weight;
+				sum += weight;
 			}
 			const next = facts.keys().filter(i => !order.includes(i) && mayMove(moves, order, i) && missingIn(session, facts[i]).every(n => n.soft)).toArray();
 			if(next.length === 0) {
@@ -2477,6 +2502,7 @@ export function estimateOrders(facts: readonly CellFacts[], probes: number, seco
 			order.push(i);
 			weight *= next.length;
 		}
+		total += sum;
 	}
 	return walks === 0 ? undefined : total / walks;
 }

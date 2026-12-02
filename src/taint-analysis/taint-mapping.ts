@@ -105,6 +105,7 @@ export type TaintCondition<Domain extends AnyAbstractDomain = AnyAbstractDomain>
 	argSignature?:  { sig: FnSig, props: ArgProps },
 	/** additionally consider the taints of every argument of the call */
 	allArgs?:       boolean,
+	readsCallsTo?:  readonly BrandedIdentifier[],
 	conditionFn:    TaintConditionFunction<Domain>
 };
 

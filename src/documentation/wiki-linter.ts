@@ -273,6 +273,13 @@ server <- function(input, output, session) {
 	},
 	'autoload-files': {
 		example: { code: 'f <- function() 1', files: { '.RProfile': 'system("rm -rf /")' } }
+	},
+	'figure-type-mismatch': {
+		example: `
+fruit  <- c("Apple", "Banana", "Orange", "Grape", "Strawberry")
+amount <- c(10, 15, 20, 12, 18)
+plot(as.numeric(factor(fruit)), amount, type = "l")
+`
 	}
 };
 

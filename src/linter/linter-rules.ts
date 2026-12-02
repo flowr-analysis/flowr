@@ -48,6 +48,7 @@ import { INTERACTIVE_FUNCTIONS } from './rules/interactive-functions';
 import { CODE_CLONES } from './rules/code-clones';
 import { AUTOLOAD_FILES } from './rules/autoload-files';
 import { CALL_CONTRACTS } from './rules/call-contracts';
+import { FIGURE_TYPE_MISMATCH } from './rules/figure-type-mismatch';
 
 /**
  * The registry of currently supported linting rules.
@@ -101,7 +102,8 @@ export const LintingRules = {
 	'code-clones':                     CODE_CLONES,
 	'call-contracts':                  CALL_CONTRACTS,
 	'interactive-functions':           INTERACTIVE_FUNCTIONS,
-	'autoload-files':                  AUTOLOAD_FILES
+	'autoload-files':                  AUTOLOAD_FILES,
+	'figure-type-mismatch':            FIGURE_TYPE_MISMATCH
 } as const;
 
 export type LintingRuleNames = keyof typeof LintingRules;

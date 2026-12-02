@@ -1,5 +1,5 @@
 import type { ParentInformation } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
-import { Identifier } from '../dataflow/environments/identifier';
+import { type BrandedIdentifier, Identifier } from '../dataflow/environments/identifier';
 import { type AnyAbstractDomain, AbstractDomain } from '../abstract-interpretation/domains/abstract-domain';
 import { VariableResolve } from '../config';
 import { getArgumentValue, getFunctionArgument, getVertexArguments } from '../abstract-interpretation/data-frame/arguments';
@@ -9,6 +9,7 @@ import type { ReadOnlyFlowrAnalyzerContext } from '../project/context/flowr-anal
 import type { DataflowGraph } from '../dataflow/graph/graph';
 import { MatchArgs } from '../dataflow/graph/match-args';
 import { DfgVertex, type DataflowGraphVertexFunctionCall } from '../dataflow/graph/vertex';
+import { DfEdge, EdgeType } from '../dataflow/graph/edge';
 import { isNotUndefined, isUndefined } from '../util/assert';
 import { taintLogger } from './logger';
 import {
@@ -101,12 +102,33 @@ function resolveTaintCondition<Domain extends AnyAbstractDomain>(
 	if(everyArg) {
 		taintIds.push(...allArgs.map(arg => arg === EmptyArgument ? undefined : arg.value?.info.id));
 	}
+	if(mapping.condition.readsCallsTo !== undefined) {
+		taintIds.push(...readCallTargets(dfg, call.id, mapping.condition.readsCallsTo));
+	}
 
 	const incomingTaints = taintIds
 		.map(id => isUndefined(id) ? domain.top() : projectArg(id))
 		.map((value) => isUndefined(value) ? domain.top() : value);
 
 	return mapping.condition.conditionFn(valArgs, incomingTaints as unknown as TaintConditionDomain<Domain>[]);
+}
+
+/**
+ * Returns the earlier calls that a call reads that aren't its arguments.
+ * Example: `points(x, y)` reads the `plot(...)` it draws into.
+ * @param dfg   - The dataflow graph holding the reads edges of the call
+ * @param id    - The id of the call whose reads edges are inspected
+ * @param names - The names of the functions whose calls should be returned
+ * @returns The ids of all read calls to one of the given functions
+ */
+function readCallTargets(dfg: DataflowGraph, id: NodeId, names: readonly BrandedIdentifier[]): NodeId[] {
+	return [...dfg.edgesFrom(id)]
+		.filter(([target, edge]) => {
+			const vertex = dfg.getVertex(target);
+			return DfEdge.includesType(edge, EdgeType.Reads) && DfEdge.doesNotIncludeType(edge, EdgeType.Argument)
+				&& DfgVertex.isFunctionCall(vertex) && names.includes(Identifier.getName(vertex.name));
+		})
+		.map(([target]) => target);
 }
 
 function taintIdsFromSignature(dfg: DataflowGraph, id: NodeId, argTaintSig: NonNullable<TaintCondition['argSignature']>): NodeId[] {

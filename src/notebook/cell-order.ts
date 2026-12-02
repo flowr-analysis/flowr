@@ -1743,7 +1743,7 @@ function addedColumns(def: NodeId, graph: DataflowGraph, ast: NormalizedAst, cal
 	}
 	const adds = (node: RNode<ParentInformation> | undefined, piped = false): ColumnOp[] => {
 		if(node !== undefined && DfgVertex.hasOrigin(graph.getVertex(node.info.id), BuiltInProcName.Pipe)) {
-			return (RBinaryOp.is(node) || RPipe.is(node) ? [node.lhs, node.rhs] : RFunctionCall.is(node) ? node.arguments.map(a => valueOf(a)) : []).flatMap((n, i) => adds(n, i > 0));
+			return (RBinaryOp.is(node) || RPipe.is(node) ? [node.lhs, node.rhs].map(valueOf) : RFunctionCall.is(node) ? node.arguments.map(a => valueOf(a)) : []).flatMap((n, i) => adds(n, i > 0));
 		}
 		if(RAccess.is(node) && node.operator === '[') {
 			const names = indexedColumns(node).names;

@@ -64,7 +64,9 @@ function coveredByListDefinitions(targets: readonly IdentifierDefinition[], list
 	if(own.some(t => t.cds === undefined)) {
 		return true;
 	}
-	return own.length > 0 && happensInEveryBranch(own.flatMap(t => t.cds ?? []));
+	/* a definition under all the conditions of another one adds no path */
+	const kept = own.filter(t => !own.some(o => o !== t && (o.cds?.length ?? 0) < (t.cds?.length ?? 0) && (o.cds ?? []).every(c => t.cds?.some(d => d.id === c.id && d.when === c.when))));
+	return own.length > 0 && happensInEveryBranch(kept.flatMap(t => t.cds ?? []));
 }
 
 /** The functions an active binding (`makeActiveBinding`) bound by `target` runs, the binding itself or the call making it. */

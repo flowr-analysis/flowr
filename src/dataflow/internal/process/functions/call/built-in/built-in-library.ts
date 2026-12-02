@@ -177,7 +177,10 @@ export function processLibrary<OtherInfo>(
 			location: n.location,
 			content:  { quotes: 'none', str: String(Identifier.getName(n.content)) }
 		});
-		args = config.packagesInDots ? args : wrapArgumentsUnnamed([...newArgs, ...args.slice(1)], data.completeAst.idMap);
+		/* the names of the packages are no variables the call reads, wherever they stand (`pacman::p_load(a, b)`) */
+		const asName = new Map<unknown, RString<OtherInfo & ParentInformation>>(namesToLoad.map((n, i) => [n, newArgs[i]]));
+		args = config.packagesInDots ? args.map(a => a === EmptyArgument || a.name !== undefined || a.value === undefined || !asName.has(a.value) ? a : { ...a, value: asName.get(a.value) })
+			: wrapArgumentsUnnamed([...newArgs, ...args.slice(1)], data.completeAst.idMap);
 	}
 	const info = processKnownFunctionCall({ name, args, rootId, data, hasUnknownSideEffect: false, origin: BuiltInProcName.Library }).information;
 
@@ -338,6 +341,8 @@ function loadMarkerOf(pack: BrandedNamespace, loadedAt: NodeId, cds?: readonly C
  */
 function recordUnresolvedLibraryLoad(envInfo: REnvironmentInformation, pack: BrandedNamespace, loadedAt?: NodeId, pos?: number, cds?: readonly ControlDependency[]): REnvironmentInformation {
 	const layer = new Environment(envInfo.current).asLibrary(pack, EnvType.LoadedNamespace);
+	/* the data sets flowR knows the package ships are lazy data all the same (`Prestige` of `carData`) */
+	layer.d = shipsData(pack) ? loadedAt : undefined;
 	const marked = loadedAt === undefined ? layer : layer.define(loadMarkerOf(pack, loadedAt, cds));
 	return { level: envInfo.level, current: REnvironment.attachAt(envInfo.current, marked, marked, pos) };
 }
@@ -739,6 +744,7 @@ function attachStatedDefinitions(pack: BrandedNamespace, envInfo: REnvironmentIn
 	const layer = new Environment(envInfo.current)
 		.asLibrary(pack, as ?? (spec.namespaceOnly ? EnvType.LoadedNamespace : EnvType.Namespace));
 	layer.adoptMap(memory);
+	layer.d = shipsData(pack) ? loadedAt : undefined;
 	return { level: envInfo.level, current: REnvironment.attachAt(envInfo.current, layer, layer, spec.pos) };
 }
 

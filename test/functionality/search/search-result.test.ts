@@ -14,8 +14,8 @@ describe('flowR search, eager and lazy', withTreeSitter(parser => {
 		const lazyResult = await runSearch(search, analyzer, { lazyThreshold: 0 });
 		const eagerResult = await runSearch(search, analyzer, { lazyThreshold: graphSize + 10 });
 
-		assert(lazyResult.hasLazy());
-		assert(!eagerResult.hasLazy());
+		assert(lazyResult.isLazy());
+		assert(!eagerResult.isLazy());
 
 		const lazyIds = lazyResult.getElements().map(e => e.node.info.id);
 		const eagerIds = eagerResult.getElements().map(e => e.node.info.id);

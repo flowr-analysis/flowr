@@ -15,7 +15,8 @@ import { searchLogger } from '../search-logger';
 import type TreeSitter from 'web-tree-sitter';
 import { RProject } from '../../r-bridge/lang-4.x/ast/model/nodes/r-project';
 import { ParserName } from '../../r-bridge/parser';
-import { Tail2TypesOrUndefined } from '../../util/collections/arrays';
+import type { Tail2TypesOrUndefined } from '../../util/collections/arrays';
+import type { Sequence } from '../../util/collections/iterables';
 
 const DefaultThreshold = 50;
 
@@ -52,7 +53,7 @@ async function generateAll(data: ReadonlyFlowrAnalysisProvider, options: FlowrSe
 	return new FlowrSearchElements((await getAllNodes(data, options)).map(node => ({ node })));
 }
 
-async function getAllNodes(data: ReadonlyFlowrAnalysisProvider, options: FlowrSearchOptions = DefaultFlowrSearchOptions): Promise<IteratorObject<RNodeWithParent> | RNodeWithParent[]> {
+async function getAllNodes(data: ReadonlyFlowrAnalysisProvider, options: FlowrSearchOptions = DefaultFlowrSearchOptions): Promise<Sequence<RNodeWithParent>> {
 	const normalize = await data.normalize();
 	const threshold = options?.lazyThreshold ?? DefaultThreshold;
 	// the id map holds some nodes under more than one id, so dedup
@@ -82,10 +83,9 @@ async function getAllNodes(data: ReadonlyFlowrAnalysisProvider, options: FlowrSe
 
 async function generateGet(input: ReadonlyFlowrAnalysisProvider, options: FlowrSearchOptions = DefaultFlowrSearchOptions, { filter: { line, column, id, name, nameIsRegex, filePathRegex, fuzzy, innermostOnly } }: { filter: FlowrSearchGetFilter }): Promise<FlowrSearchElements<ParentInformation>> {
 	const normalize = await input.normalize();
-	const rawPotentials = id ?
+	let potentials: Sequence<RNodeWithParent> = id ?
 		[normalize.idMap.get(id)].filter(isNotUndefined) :
 		await getAllNodes(input, options);
-	let potentials: IteratorObject<RNodeWithParent> = Iterator.from(rawPotentials);
 
 	if(filePathRegex) {
 		const filePathFilter = new RegExp(filePathRegex);
@@ -94,27 +94,21 @@ async function generateGet(input: ReadonlyFlowrAnalysisProvider, options: FlowrS
 
 	if(line && line < 0) {
 		guard(normalize.ast.files.length === 1, 'Currently, negative line numbers are only supported for single-file inputs');
-		let maxLines = SourceRange.getEndLine(normalize.ast.files[0].root.info.fullRange);
-		if(maxLines === undefined) {
-			const fallback = id || !Array.isArray(potentials) ? await getAllNodes(input, options) : potentials;
-			maxLines = 0;
-			for(const { location } of fallback) {
-				if(location && location[2] > maxLines) {
-					maxLines = location[2];
-				}
-			}
-		}
+		const maxLines = SourceRange.getEndLine(normalize.ast.files[0].root.info.fullRange) ??
+			normalize.idMap.values().reduce(
+				(maxLine, { location }) => location && location[2] > maxLine ? location[2] : maxLine,
+				0
+			);
 		line = maxLines + line + 1;
-		
+
 	}
 
 	if(fuzzy) {
 		guard(line, 'Fuzzy location matching requires line to be provided');
-		let fuzzyPotentials = SourceRange.nodesContaining(potentials.toArray(), line, column);
+		potentials = SourceRange.nodesContaining(potentials, line, column);
 		if(innermostOnly) {
-			fuzzyPotentials = SourceRange.innermostNodes(fuzzyPotentials);
+			potentials = SourceRange.innermostNodes(Array.from(potentials));
 		}
-		potentials = Iterator.from(fuzzyPotentials);
 	} else if(line && column) {
 		potentials = potentials.filter(({ location }: RNodeWithParent) => location?.[0] === line && location?.[1] === column);
 	} else if(line) {
@@ -128,9 +122,7 @@ async function generateGet(input: ReadonlyFlowrAnalysisProvider, options: FlowrS
 	} else if(name) {
 		potentials = potentials.filter(({ lexeme }: RNodeWithParent) => lexeme === name);
 	}
-
-	const mapped = potentials.map(node => ({ node }));
-	return new FlowrSearchElements(Array.isArray(rawPotentials) ? mapped.toArray() : mapped);
+	return new FlowrSearchElements(potentials.map(node => ({ node })));
 }
 
 function generateFrom(_input: ReadonlyFlowrAnalysisProvider, options: FlowrSearchOptions = DefaultFlowrSearchOptions, args: { from: FlowrSearchElement<ParentInformation> | FlowrSearchElement<ParentInformation>[] }): FlowrSearchElements<ParentInformation> {

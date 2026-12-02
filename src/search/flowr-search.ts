@@ -8,6 +8,7 @@ import {
 	type EnrichmentSearchContent,
 	getEnrichment } from './search-executor/search-enrichers';
 import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
+import { type Sequence, concat } from '../util/collections/iterables';
 
 /**
  * Yes, for now we do technically not need a wrapper around the RNode, but this allows us to attach caches etc.
@@ -68,51 +69,39 @@ export interface FlowrSearchGetFilter extends Record<string, unknown> {
 
 /** Intentionally, we abstract away from an array (or iterator) to avoid the use of conventional typescript operations */
 export class FlowrSearchElements<Info = NoInfo, Elements extends FlowrSearchElement<Info>[] = FlowrSearchElement<Info>[]> {
-	private elements:    Elements = [] as unknown as Elements;
-	private iterator?:   IteratorObject<FlowrSearchElement<Info>>;
+	private elements:    Sequence<FlowrSearchElement<Info>> = [];
 	private enrichments: { [E in Enrichment]?: EnrichmentSearchContent<E> } = {};
-	private isLazy:      boolean = false;
 
 	public constructor(
-		elements?: Elements & FlowrSearchElement<Info>[] | IteratorObject<FlowrSearchElement<Info>>
+		elements?: Elements & FlowrSearchElement<Info>[] | Sequence<FlowrSearchElement<Info>>
 	) {
 		if(elements) {
-			if(Array.isArray(elements)) {
-				this.elements = elements;
-			} else {
-				this.iterator = elements;
-				this.isLazy = true;
-			}
+			this.elements = elements;
 		}
 	}
 
-	public hasLazy(): boolean {
-		return this.isLazy;
+	public isLazy(): boolean {
+		return !Array.isArray(this.elements);
 	}
 
 	public asIterable(): Iterable<FlowrSearchElement<Info>> {
-		return this.isLazy ? (this.iterator ?? this.elements) : this.elements;
+		return this.elements;
 	}
 
 	public add(element: FlowrSearchElement<Info>): this {
-		if(this.isLazy) {
-			this.addAll([element]);
-		} else {
+		if(Array.isArray(this.elements)) {
 			this.elements.push(element);
+		} else {
+			this.elements = concat(this.elements, [element]);
 		}
 		return this;
 	}
 
 	public addAll(elements: readonly FlowrSearchElement<Info>[] | Iterable<FlowrSearchElement<Info>>): this {
-		const iterator = this.iterator;
-		if(this.isLazy && iterator !== undefined) {
-			this.iterator = Iterator.from([iterator, elements]).flatMap(it => it);
-		} else if(Array.isArray(elements)) {
-			this.elements = this.elements.concat(elements) as Elements;
+		if(Array.isArray(this.elements) && Array.isArray(elements)) {
+			this.elements = this.elements.concat(elements);
 		} else {
-			this.iterator = Iterator.from([this.elements, elements]).flatMap(it => it);
-			this.elements = [] as unknown as Elements;
-			this.isLazy = true;
+			this.elements = concat(this.elements, elements);
 		}
 		return this;
 	}
@@ -122,34 +111,21 @@ export class FlowrSearchElements<Info = NoInfo, Elements extends FlowrSearchElem
 	}
 
 	private asElements(): Elements {
-		const iterator = this.iterator;
-		if(this.isLazy && iterator !== undefined) {
-			this.elements = iterator.toArray() as unknown as Elements;
-			this.isLazy = false;
+		if(!Array.isArray(this.elements)) {
+			this.elements = Array.from(this.elements);
 		}
-		return this.elements;
+		return this.elements as Elements;
 	}
 
-	public transform(
-		eager: (elements: Elements) => Elements,
-		lazy: (iterator: IteratorObject<FlowrSearchElement<Info>>) => IteratorObject<FlowrSearchElement<Info>>
-	): this {
-		const iterator = this.iterator;
-		if(this.isLazy && iterator !== undefined) {
-			this.iterator = lazy(iterator);
-		} else {
-			this.elements = eager(this.elements);
-		}
+	public transform(transformer: (elements: Sequence<FlowrSearchElement<Info>>) => Sequence<FlowrSearchElement<Info>>): this {
+		this.elements = transformer(this.elements);
 		return this;
 	}
 
 	/** Compresses the current elements/iterator into one element*/
-	public reduceToElement(
-		reducer: (elements: Iterable<FlowrSearchElement<Info>>) => FlowrSearchElement<Info> | undefined
-	): this {
-		const picked = reducer(this.asIterable());
-		this.elements = (picked === undefined ? [] : [picked]) as unknown as Elements;
-		this.isLazy = false;
+	public reduceToElement(reducer: (elements: Sequence<FlowrSearchElement<Info>>) => FlowrSearchElement<Info> | undefined): this {
+		const picked = reducer(this.elements);
+		this.elements = picked === undefined ? [] : [picked];
 		return this;
 	}
 

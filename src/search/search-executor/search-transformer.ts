@@ -140,10 +140,7 @@ async function getFilter<Elements extends FlowrSearchElement<ParentInformation>[
 	// neither depends on the element, so build them once rather than n times
 	const test = prepareFilter(filter);
 	const shared = { dataflow };
-	return elements.transform(
-		arr => arr.filter(e => test(e, shared)) as Elements,
-		it  => it.filter(e => test(e, shared))
-	) as unknown as CascadeEmpty<Elements, Elements | []>;
+	return elements.transform(s => s.filter(e => test(e, shared))) as unknown as CascadeEmpty<Elements, Elements | []>;
 }
 
 async function getWith<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
@@ -159,10 +156,7 @@ async function getWith<Elements extends FlowrSearchElement<ParentInformation>[],
 
 function getMap<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
 	data: ReadonlyFlowrAnalysisProvider, elements: FSE, _options: FlowrSearchOptions = DefaultFlowrSearchOptions, { mapper, args }: { mapper: Mapper, args: MapperArguments<Mapper> }): FlowrSearchElements<ParentInformation, Elements> {
-	return elements.transform(
-		arr => arr.flatMap(e => map(e, data, mapper, args)) as Elements,
-		it  => it.flatMap(e => map(e, data, mapper, args))
-	);
+	return elements.transform(s => s.flatMap(e => map(e, data, mapper, args)));
 }
 
 async function getMerge<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
@@ -178,20 +172,14 @@ async function getMerge<Elements extends FlowrSearchElement<ParentInformation>[]
 	return elements.addAll(resultOther.asIterable());
 }
 
-function getUnique<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
-	data: ReadonlyFlowrAnalysisProvider, elements: FSE): CascadeEmpty<Elements, Elements> {
-	const createUniquePredicate = () => {
-		const seen = new Set<NodeId>();
-		return (cur: FlowrSearchElement<ParentInformation>) => {
-			if(seen.has(cur.node.info.id)) {
-				return false;
-			}
-			seen.add(cur.node.info.id);
-			return true;
-		};
-	};
-	return elements.transform(
-		arr => arr.filter(createUniquePredicate()) as Elements,
-		it  => it.filter(createUniquePredicate())
-	) as unknown as CascadeEmpty<Elements, Elements>;
+function getUnique<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(data: ReadonlyFlowrAnalysisProvider, elements: FSE): CascadeEmpty<Elements, Elements> {
+	const seen = new Set<NodeId>();
+	return elements.transform(s => s.filter(e => {
+		const id = e.node.info.id;
+		if(seen.has(id)) {
+			return false;
+		}
+		seen.add(id);
+		return true;
+	})) as unknown as CascadeEmpty<Elements, Elements>;
 }

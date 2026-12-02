@@ -2,6 +2,7 @@ import { guard, isNotUndefined } from './assert';
 import type { Accessor } from './accessor';
 import type { RNode } from '../r-bridge/lang-4.x/ast/model/model';
 import type { RNodeWithParent } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
+import type { Filterable } from './collections/iterables';
 
 /** A 1-based line in a source file. */
 export type Line = number & { __brand?: 'line' };
@@ -223,7 +224,7 @@ export const SourceRange = {
 	 * "Fuzzy" position match, as opposed to requiring a node to *start* exactly at the position.
 	 * @see {@link SourceRange.innermostNodes} to narrow the result down to the deepest matches
 	 */
-	nodesContaining<OtherInfo>(this: void, nodes: readonly RNodeWithParent<OtherInfo>[], line: Line, column?: Column): RNodeWithParent<OtherInfo>[] {
+	nodesContaining<OtherInfo, Out = RNodeWithParent<OtherInfo>[]>(this: void, nodes: Filterable<RNodeWithParent<OtherInfo>, Out>, line: Line, column?: Column): Out {
 		return nodes.filter(node => {
 			const range = SourceRange.fromNode(node);
 			if(range === undefined) {

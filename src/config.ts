@@ -149,6 +149,8 @@ export interface NotebookConfig {
 	readonly downloadedOrders:   number
 	/** how many seconds the cell-order query at most counts the orders that run all cells, searches for the first of them, and for a statement to move out of a cycle, and the playground searches for them before it saves those it found as a file (default 5), as large notebooks and cells that may run again can make the search take minutes */
 	readonly orderSearchSeconds: number
+	/** how many random walks through the orders the cell-order query makes to estimate their number when it could not count them all (default 1,000), within `orderSearchSeconds` */
+	readonly estimateProbes:     number
 	/** whether a cell evaluating code flowR cannot see (`eval(parse(text = paste0(name, " <- 1")))`) may bind any name, as a `load` of unknown names does; unset, the cell-order query assumes it and every other analysis (the linter rules) does not */
 	readonly evalBindsAny?:      boolean
 }
@@ -689,7 +691,7 @@ export const FlowrConfig = {
 				showPlugins:         false,
 			},
 			project:  { resolveUnknownPathsOnDisk: true, failOnInaccessiblePath: false, assumeImplicitEcho: true },
-			notebook: { inlineCells: 'block', runsPerCell: { code: RunsPerCell.Once, inline: RunsPerCell.Once }, moves: CellMoves.Any, countedOrders: 256, shownOrders: 4, downloadedOrders: 100_000, orderSearchSeconds: 5 },
+			notebook: { inlineCells: 'block', runsPerCell: { code: RunsPerCell.Once, inline: RunsPerCell.Once }, moves: CellMoves.Any, countedOrders: 256, shownOrders: 4, downloadedOrders: 100_000, orderSearchSeconds: 5, estimateProbes: 1000 },
 			linter:   {
 				/* tests and the R CMD check rules only make sense for a package, which re-enables them below */
 				disabledRules: ['software-has-tests'],
@@ -807,6 +809,7 @@ export const FlowrConfig = {
 			}).optional().description('How often an order runs each cell.'),
 			moves:              Joi.string().valid(...Object.values(CellMoves)).optional().description('Which cell an order may run next after the last one: any, never one above it (`never-jump-back`), never more than the next one (`never-jump-ahead`), or only the last again or one that did not run yet (`blocks`).'),
 			countedOrders:      Joi.number().integer().min(1).optional().description('How many orders of the cells the cell-order query and the playground count at most.'),
+			estimateProbes:     Joi.number().integer().min(0).optional().description('How many random walks through the orders the cell-order query makes to estimate their number when it could not count them all.'),
 			shownOrders:        Joi.number().integer().min(0).optional().description('How many of the orders that run all cells the playground shows.'),
 			downloadedOrders:   Joi.number().integer().min(1).optional().description('How many orders that run all cells the playground saves at most when downloading them.'),
 			orderSearchSeconds: Joi.number().min(0).optional().description('How many seconds the cell-order query at most counts the orders that run all cells, searches for the first of them, and for a statement to move out of a cycle, and the playground searches for them before it saves those it found as a file.'),

@@ -2426,6 +2426,48 @@ export function countOrders(facts: readonly CellFacts[], limit: number, seconds 
 	return { count };
 }
 
+/**
+ * Estimates how many orders run every cell `runs` asks for, moving as `moves` allows, as Knuth's estimator of the size of
+ * a backtrack tree does: each of up to `probes` walks (for at most `seconds`) follows a random path of the orders and
+ * counts each complete order on it as many times as there are paths like it (the product of the choices along the way).
+ * The mean is unbiased, and the walks are the same for the same `seed`. `undefined` if a cell may run again, as there
+ * are infinitely many orders then, or if no walk ran.
+ */
+export function estimateOrders(facts: readonly CellFacts[], probes: number, seconds = Infinity, runs: RunsPerCell | CellRuns = RunsPerCell.Once, moves = CellMoves.Any, seed = 1): number | undefined {
+	const each = runsOf(facts, runs);
+	if(each.some(repeats)) {
+		return undefined;
+	}
+	const end = Date.now() + seconds * 1000;
+	/* mulberry32, a small generator good enough to pick a child */
+	let state = seed >>> 0;
+	const random = () => {
+		state = (state + 0x6D2B79F5) >>> 0;
+		let t = Math.imul(state ^ state >>> 15, 1 | state);
+		t ^= t + Math.imul(t ^ t >>> 7, 61 | t);
+		return ((t ^ t >>> 14) >>> 0) / 4294967296;
+	};
+	let total = 0, walks = 0;
+	for(; walks < probes && (walks % 16 !== 0 || Date.now() <= end); walks++) {
+		const order: CellIndex[] = [];
+		const session: Session = new Map();
+		for(let weight = 1; ;) {
+			if(order.length > 0 && ranMust(each, order)) {
+				total += weight;
+			}
+			const next = facts.keys().filter(i => !order.includes(i) && mayMove(moves, order, i) && missingIn(session, facts[i]).every(n => n.soft)).toArray();
+			if(next.length === 0) {
+				break;
+			}
+			const i = next[Math.floor(random() * next.length)];
+			run(session, facts[i]);
+			order.push(i);
+			weight *= next.length;
+		}
+	}
+	return walks === 0 ? undefined : total / walks;
+}
+
 /** How to move the cells of a notebook so that it runs top to bottom: the lines `from` to `to` become `text`. */
 export interface Reordering {
 	readonly from:  Line

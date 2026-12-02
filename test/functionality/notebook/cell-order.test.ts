@@ -8,7 +8,7 @@ import { CellGraph } from '../../../src/notebook/cell-graph';
 import { describeOrder } from '../../../src/notebook/order-text';
 import { CellMoves, mayMove, possibleOrders, RunsPerCell } from '../../../src/notebook/runs-per-cell';
 import { DfEdge, EdgeType } from '../../../src/dataflow/graph/edge';
-import { countOrders, runsFrom, sessionsAlong, affectedCells, analyzeNotebook, CellResource, describeFailure, describeLinks, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders, completes, firstWorkingOrder, runsOf, type CellFacts } from '../../../src/notebook/cell-order';
+import { countOrders, estimateOrders, runsFrom, sessionsAlong, affectedCells, analyzeNotebook, CellResource, describeFailure, describeLinks, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders, completes, firstWorkingOrder, runsOf, type CellFacts } from '../../../src/notebook/cell-order';
 import type { KnownParser } from '../../../src/r-bridge/parser';
 import { CellRunner } from '../../../src/project/plugins/file-plugins/files/cell-runner';
 import { expFn, fakeSigDb } from '../_helper/sigdb';
@@ -1339,6 +1339,24 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 				const facts = await factsOf(parser, ['x <- 1', 'rm(x)', 'print(x)', ...independent.slice(0, 8)]);
 				assert.deepStrictEqual(firstWorkingOrder(facts), [0, 2, 1, 3, 4, 5, 6, 7, 8, 9, 10]);
 			});
+		});
+		test('the estimate of the orders is near their count', async() => {
+			const facts = await factsOf(parser, ['x <- 1', 'rm(x)', 'print(x)', 'y <- 1', 'z <- y', ...Array.from({ length: 4 }, (_, i) => `a${i} <- ${i}`)]);
+			const exact = countOrders(facts, Infinity).count;
+			const estimate = estimateOrders(facts, 2000) as number;
+			assert.isTrue(exact > 256 && estimate > exact / 2 && estimate < exact * 2, `${estimate} for ${exact}`);
+			assert.strictEqual(estimateOrders(facts, 2000), estimate, 'the same walks for the same seed');
+			assert.isUndefined(estimateOrders(facts, 10, Infinity, RunsPerCell.Any));
+		});
+		test('the query estimates the orders only if it could not count them all', async() => {
+			const answer = async(cells: readonly string[]) => {
+				const analyzer = await analyze(parser, { request: 'file', content: 'nb.R' }, { files: [new FlowrInlineTextFile('nb.R', cells.map(c => `# %%\n${c}`).join('\n'))] });
+				return (await analyzer.query([{ type: 'cell-order' }]))['cell-order'].results[0];
+			};
+			const few = await answer(['x <- 1', 'print(x)']);
+			assert.deepStrictEqual([few.count, few.countCut, few.estimate], [1, undefined, undefined]);
+			const many = await answer(Array.from({ length: 7 }, (_, i) => `a${i} <- ${i}`));
+			assert.deepStrictEqual([many.count, many.countCut, many.estimate], [256, 'limit', 5040]);
 		});
 		test('a count out of time says so', async() => {
 			const facts = await factsOf(parser, Array.from({ length: 9 }, (_, i) => `x${i} <- ${i}`));

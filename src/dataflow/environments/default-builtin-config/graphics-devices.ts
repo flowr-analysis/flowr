@@ -7,7 +7,7 @@ import { ArgProp, CallProp, SemanticCallTag, type SemanticCallTags } from '../bu
 import { ClassSystem } from '../built-in-kinds';
 import { Ambient } from '../ambient-effect';
 import { DeprecationState } from '../deprecation-info';
-import { ReadsPlot, PlotAddonConfig, PlotCreateConfig } from './shared-configs';
+import { BuildsPlot, NewPlot, ReadsPlot, PlotAddonConfig, PlotCreateConfig } from './shared-configs';
 import type { AnyBuiltInDefinition } from '../built-in-config';
 import { FunctionDispatch } from '../../graph/vertex';
 
@@ -47,6 +47,11 @@ export const GraphicsDefinitions = [
 	/* `qplot` creates a plot like the ones above and is deprecated on top of it; registered after them so this definition is the one that sticks */
 	fn(pkg(PkgName.GgPlot2, 'qplot'), BuiltInProcName.Default, { ...PlotCreateConfig, tags: [SemanticCallTag.Graphics, SemanticCallTag.Deprecated] as SemanticCallTags },
 		{ overrides: true, assumePrimitive: true }),
+	/* `recordPlot()` makes an object of the plot open now, which printing (`p`) or `replayPlot(p)` draws as a new plot */
+	fn(pkg(PkgName.GrDevices, 'recordPlot'), BuiltInProcName.Default,
+		{ libFn: true, ambient: [BuildsPlot, ...ReadsPlot], tags: [SemanticCallTag.Graphics], sig: sig({ '...': ArgProp.Forced }) }, Primitive),
+	fn(pkg(PkgName.GrDevices, 'replayPlot'), BuiltInProcName.Default,
+		{ libFn: true, props: CallProp.Invisible, ambient: NewPlot, tags: [SemanticCallTag.Graphics], sig: sig({ x: ArgProp.Forced, reloadPkgs: ArgProp.Forced }) }, Primitive),
 	fn(pkg(PkgName.GrDevices, 'dev.off'), BuiltInProcName.Default,
 		{ props: CallProp.Configures, libFn: true, ambient: Ambient.device.closes, tags: [SemanticCallTag.Graphics, SemanticCallTag.Closes, SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ '...': ArgProp.Forced }) },
 		Primitive),

@@ -213,7 +213,8 @@ export const BaseDefinitions = [
 	/* a single draw of these folds to the values it can take, see `RandomDraws` of the value solver */
 	fn(stats('runif', 'rbeta', 'rbinom', 'rpois', 'rexp', 'rgamma', 'rchisq', 'rgeom', 'rnbinom', 'rweibull', 'rlnorm', 'rf', 'rsignrank', 'rwilcox'), BuiltInProcName.DefaultReadAllArgs,
 		{ ambient: Ambient.rng.adds, tags: [SemanticCallTag.Random] }, { evalHandler: BuiltInEvalName.RandomDraw }),
-	fn(base('expression'), BuiltInProcName.Default, { props: CallProp.Lang, sig: sig({ '...': ArgProp.Nse }) }, Primitive),
+	/* quotes all its arguments, as `quote` does its one */
+	fn(base('expression'), BuiltInProcName.Quote, { quoteArgumentsWithIndex: 0, quoteAll: true, keepEnvironment: true, props: CallProp.Lang, sig: sig({ '...': ArgProp.Nse }) }, Primitive),
 	fn(base('reg.finalizer'), BuiltInProcName.Default,
 		{ ambient: Ambient.finalizers.adds, sig: sig({ e: ArgProp.Forced, f: ArgProp.Forced, onexit: Forced.Flag }) }),
 	fn(base('gc'), BuiltInProcName.Default, { ambient: Ambient.finalizers.reads, sig: sig({ verbose: Forced.Flag, reset: Forced.Flag, full: Forced.Flag }) }),
@@ -385,8 +386,8 @@ export const BaseDefinitions = [
 		{ quoteArgumentsWithIndex: 0, envArgIndex: 1, keepEnvironment: true, props: CallProp.Lang, sig: sig({ expr: ArgProp.Nse, env: ArgProp.Value }) }, Primitive),
 	/* `local(expr)` evaluates `expr` in a frame of its own and hands its value back */
 	fn(base('local'), BuiltInProcName.Local, { args: { env: 'envir', expr: 'expr' }, sig: sig({ expr: ArgProp.Alias | ArgProp.Forced, envir: ArgProp.Written }) }),
-	fn(base('with'), BuiltInProcName.With, { sig: WithSig }),
-	fn(base('within'), BuiltInProcName.With, { tags: [SemanticCallTag.Transforms], sig: WithSig }),
+	fn(base('with', 'with.default'), BuiltInProcName.With, { sig: WithSig }),
+	fn(base('within', 'within.data.frame', 'within.list'), BuiltInProcName.With, { tags: [SemanticCallTag.Transforms], sig: WithSig }),
 	fn([...base('new.env'), ...pkg(PkgName.Rlang, 'new_environment', 'env')], BuiltInProcName.NewEnv, { sig: sig({ hash: ArgProp.Forced, parent: ArgProp.Forced, size: ArgProp.Forced }) }, Primitive),
 	/* env-returning builtins pointing into the current search-path stack (`e <- globalenv(); e$x`) */
 	fn(Object.entries(StackEnvBuiltins).filter(([n,
@@ -544,7 +545,8 @@ export const BaseDefinitions = [
 	fn(base('matrix'), BuiltInProcName.DefaultReadAllArgs,
 		{ props: CallProp.Pure, sig: sig({ data: Forced.Value, nrow: Forced.Value, ncol: Forced.Value, byrow: Forced.Flag, dimnames: Forced.Value }) },
 		{ overrides: true, assumePrimitive: true }),
-	fn(base('subset', 'transform'), BuiltInProcName.Default,
+	/* the methods R exports for them (`subset.data.frame(df, a > 1)`) mask their data as well */
+	fn(base('subset', 'transform', 'subset.data.frame', 'subset.default', 'subset.matrix', 'transform.data.frame', 'transform.default'), BuiltInProcName.Default,
 		{ markArgsAsMasked: NseArguments.AllButFirst, props: CallProp.Pure, tags: [SemanticCallTag.Transforms], sig: sig({ x: ArgProp.Value, '...': ArgProp.Value }) }, Overrides),
 
 	/* these share the `f(x, ...)` shape above, but R puts one more formal before the `...`: leaving it out would shift every position after it, so each names its own */

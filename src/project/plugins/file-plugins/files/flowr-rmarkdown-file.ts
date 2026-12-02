@@ -1,7 +1,7 @@
 import { type FlowrFileProvider, FileRole, FlowrFile } from '../../../context/flowr-file';
 import { guard } from '../../../../util/assert';
 import { type Node, Parser } from 'commonmark';
-import { load as loadYaml } from 'js-yaml';
+import { DEFAULT_SCHEMA, load as loadYaml, Type } from 'js-yaml';
 import { log } from '../../../../util/log';
 import type { FlowrAnalyzerContext } from '../../../context/flowr-analyzer-context';
 import { findSource } from '../../../../dataflow/internal/process/functions/call/built-in/built-in-source';
@@ -152,7 +152,7 @@ const OptionConstants: ReadonlySet<string> = new Set(['T', 'F', 'TRUE', 'FALSE',
 
 /**
  * The variables the chunk options of the header read by option (`{r eval = cran}` reads `cran`), as knitr evaluates each
- * value as R code before the chunk runs: the names in it, but not those in strings, the functions it calls, or the fields it accesses.
+ * value as R code before the chunk runs: the names in it, but not those in strings, the functions it calls, the fields it accesses, or the names of the arguments it passes (`list(width.cutoff = 60)`).
  */
 export function optionReads(header: string): Map<string, string[]> {
 	const options = header.slice(3, -1).replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
@@ -160,8 +160,9 @@ export function optionReads(header: string): Map<string, string[]> {
 	/* knitr splits the options at the commas outside of parentheses, a part without `=` (a label) reads nothing */
 	for(const part of options.split(/,(?![^(]*\))/)) {
 		const [, option, value] = /^\s*([\w.]+)\s*=(?!=)(.*)$/s.exec(part) ?? [];
-		const names = value === undefined ? [] : [...value.matchAll(/(?<![\w.$@])[A-Za-z.][\w.]*(?![\w.])(?!\s*\()/g)].map(m => m[0]).filter(n => !OptionConstants.has(n) && !/^\.\d/.test(n));
-		if(option !== undefined && names.length > 0) {
+		const names = value === undefined ? [] : [...value.matchAll(/(?<![\w.$@])[A-Za-z.][\w.]*(?![\w.])(?!\s*\()(?!\s*=(?!=))/g)].map(m => m[0]).filter(n => !OptionConstants.has(n) && !/^\.\d/.test(n));
+		/* knitr quotes the label (`label = my.chunk` names the chunk `my.chunk`), it reads nothing */
+		if(option !== undefined && option !== 'label' && names.length > 0) {
 			reads.set(option, names);
 		}
 	}
@@ -211,6 +212,12 @@ function scalarOptions(sources: readonly unknown[]): CodeBlockOptions {
 }
 
 const FrontmatterDelimiter = '---';
+/** An R expression of the frontmatter (`!r Sys.Date()`, or `!expr` as rmarkdown calls it as well), which flowR does not evaluate. */
+export interface YamlRExpression {
+	readonly expression: string
+}
+/** the yaml schema rmarkdown reads the frontmatter with, which knows R expressions as well, so a header using one still parses */
+const FrontmatterSchema = DEFAULT_SCHEMA.extend(['!r', '!expr'].map(tag => new Type(tag, { kind: 'scalar', construct: (expression: string | null): YamlRExpression => ({ expression: expression ?? '' }) })));
 /** yaml comments do not make a block non-empty, so they are dropped before the emptiness check */
 const YamlCommentLine = /^\s*#[^\n]+/gm;
 
@@ -235,7 +242,7 @@ function parseFrontmatter(raw: string): unknown {
 	const body = afterOpen.slice(firstBreak);
 	const closeIndex = body.indexOf(`\n${FrontmatterDelimiter}`);
 	const block = closeIndex === -1 ? body : body.slice(0, closeIndex);
-	return block.replace(YamlCommentLine, '').trim() === '' ? {} : loadYaml(block);
+	return block.replace(YamlCommentLine, '').trim() === '' ? {} : loadYaml(block, { schema: FrontmatterSchema });
 }
 
 /**
@@ -269,6 +276,7 @@ export function parseRMarkdownFile(raw: string): RmdInfo {
 			blocks.push({ code: node.literal, options, header: node.info, startpos: { line: node.sourcepos[0][0] + 1, col: 0 } });
 		}
 	}
+	blocks.push(...parseHiddenChunks(raw, blocks));
 	blocks.push(...parseIncludeShortcodes(raw));
 	blocks.sort((a, b) => a.startpos.line - b.startpos.line);
 	return { blocks, inline: parseInlineCode(raw, codeLines), options: typeof frontmatter === 'object' && frontmatter !== null ? frontmatter : {} };
@@ -301,6 +309,38 @@ export function spliceInlineCode(code: string, inline: readonly InlineCode[]): s
 	return lines.join('\n');
 }
 
+/** knitr's lines opening and closing a chunk of R Markdown (`all_patterns$md`), which it finds wherever they stand */
+const KnitrChunkBegin = /^[\t >]*```+\s*(\{[rR](?:[\s,].*)?\})\s*$/;
+const KnitrChunkEnd = /^[\t >]*```+\s*$/;
+
+/**
+ * The chunks knitr (and quarto) run that are no code block of their own to CommonMark: within an HTML comment or block,
+ * or within an outer fence of more backticks, as knitr finds chunks by their lines alone. `found` are the chunks known already.
+ */
+function parseHiddenChunks(raw: string, found: readonly CodeBlock[]): CodeBlock[] {
+	const rows = raw.split(LineRegex);
+	const known = new Set(found.map(b => b.startpos.line - 1));
+	const hidden: CodeBlock[] = [];
+	for(let at = 0; at < rows.length; at++) {
+		const header = KnitrChunkBegin.exec(rows[at])?.[1];
+		if(header === undefined) {
+			continue;
+		}
+		const end = rows.findIndex((row, i) => i > at && KnitrChunkEnd.test(row));
+		const to = end < 0 ? rows.length : end;
+		if(!known.has(at + 1)) {
+			const code = rows.slice(at + 1, to).join('\n') + '\n';
+			const options = parseCodeBlockOptions(header, code);
+			const engine = options.get('engine');
+			if(engine === undefined || engine.trim().toLowerCase() === 'r') {
+				hidden.push({ code, options, header, startpos: { line: at + 2, col: 0 } });
+			}
+		}
+		at = to;
+	}
+	return hidden;
+}
+
 const IncludeShortcodeRegex = /{{<\s*include\s+["']?(.+?)["']?\s*>}}/;
 
 /** Collects quarto's `{{< include other.qmd >}}` as blocks carrying a `child`, resolved like knitr's option */
@@ -311,8 +351,11 @@ function parseIncludeShortcodes(raw: string): CodeBlock[] {
 	});
 }
 
-/** The info string of an R chunk, `{r}` or `{r label, eval = FALSE}`; the `[\s,]` keeps `{rust}` out */
-export const RTagRegex = /{[rR](?:[\s,][^}]*)?}/;
+/**
+ * The info string of an R chunk, `{r}` or `{r label, eval = FALSE}`, which has to be all of it as knitr's chunk pattern wants:
+ * the `[\s,]` keeps `{rust}` out, the anchors the blocks knitr and quarto only show (`{{r}}`, `{.r}`, `{.python label="{r}"}`)
+ */
+export const RTagRegex = /^{[rR](?:[\s,].*)?}$/;
 
 /** Checks whether a CommonMark node is an R code block */
 export function isRCodeBlock(node: Node): node is Node & { literal: string, info: string } {

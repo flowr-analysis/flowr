@@ -44,6 +44,17 @@ print(x)
 			['{rust}',              false],
 			['{c}',                 false],
 			['r',                   false],
+			/* blocks knitr and quarto only show: pandoc's class, an escaped chunk, other engines */
+			['{.r}',                false],
+			['{{r}}',               false],
+			['{{r, echo=FALSE}}',   false],
+			['{.python}',           false],
+			['{python}',            false],
+			['{bash}',              false],
+			['{sql}',               false],
+			['{.python label="{r}"}', false],
+			['{r, fig.cap="{a}"}',  true],
+			['{r label, eval=TRUE}', true],
 		])('isRCodeBlock(\'%s\') -> %s', (str, expected) => {
 			const node = new Node('code_block');
 			node.literal = 'Test';

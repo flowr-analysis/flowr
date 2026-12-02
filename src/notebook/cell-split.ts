@@ -1,6 +1,6 @@
 import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
 import { type Line, SourceRange } from '../util/range';
-import { analyzeNotebook, type CellFacts, type CellIndex, checkOrder, firstWorkingOrder, type NotebookCell, runsFrom, sessionsAlong } from './cell-order';
+import { analyzeNotebook, type CellFacts, type CellFactsOptions, type CellIndex, checkOrder, firstWorkingOrder, type NotebookCell, runsFrom, sessionsAlong } from './cell-order';
 
 /** Moving the statement on lines `from` to `to` out of the cell `cell` into a cell of its own just above the cell `before`, or at the end if it is `undefined`. */
 export interface CellSplit {
@@ -16,11 +16,12 @@ export interface CellSplit {
  * to make the notebook run top to bottom. `undefined` if some order of the cells runs already, or no such move does, or the
  * search took longer than `seconds` (it analyzes each statement on its own and tries each place for each of them).
  */
-export async function splitForCycle(analyzer: ReadonlyFlowrAnalysisProvider, seconds = Infinity): Promise<CellSplit | undefined> {
+export async function splitForCycle(analyzer: ReadonlyFlowrAnalysisProvider, seconds = Infinity, options: CellFactsOptions = {}): Promise<CellSplit | undefined> {
 	const end = Date.now() + seconds * 1000;
-	const facts = await analyzeNotebook(analyzer);
+	const facts = await analyzeNotebook(analyzer, undefined, undefined, options);
 	const cycle = new Set(cellsInCycle(facts));
-	if(facts.length < 2 || cycle.size === 0 || firstWorkingOrder(facts) !== undefined) {
+	/* the search and the analysis of each statement stay within the time given, as the query that asks keeps to it */
+	if(facts.length < 2 || cycle.size === 0 || firstWorkingOrder(facts, undefined, undefined, undefined, seconds) !== undefined || Date.now() > end) {
 		return undefined;
 	}
 	const { ast } = await analyzer.normalize();
@@ -31,7 +32,7 @@ export async function splitForCycle(analyzer: ReadonlyFlowrAnalysisProvider, sec
 			return range === undefined || cell < 0 ? [] : [{ cell, unit: { from: range[0], to: range[2], file: facts[cell].cell.file } satisfies NotebookCell }];
 		})
 		.sort((a, b) => a.unit.from - b.unit.from);
-	const units = await analyzeNotebook(analyzer, statements.map(s => s.unit));
+	const units = await analyzeNotebook(analyzer, statements.map(s => s.unit), undefined, options);
 	if(Date.now() > end) {
 		return undefined;
 	}

@@ -50,7 +50,7 @@ import { NodeValue } from '../../../../../eval/resolve/node-value';
 import { RValue } from '../../../../../eval/values/r-value';
 import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { removedNameOf } from '../../../../../environments/removal-marker';
-import { isBaseRPackage } from '../../../../../../util/r-base-packages';
+import { baseRExportOwner, isBaseRPackage } from '../../../../../../util/r-base-packages';
 
 /**
  * Computes, for every function-definition vertex `F`, `summary(F) = own(F)` unioned with `summary(G)` over every transitive callee `G`.
@@ -934,7 +934,23 @@ function graphOf(from: AmbientSource): [DataflowGraph, REnvironmentInformation |
 /** Whether the call `id` is tagged as a graphics call, or reaches one through a parameter (`g <- function(f) f(1); g(plot)`). */
 function drawsOn(graph: DataflowGraph, id: NodeId, environment: REnvironmentInformation | undefined): boolean {
 	const draws = (info: BuiltInFnInfo | undefined) => FunctionSemantics.call.props.hasAny(info, SemanticCallTag.Graphics);
-	if(draws(callFnProps(id, graph, environment))) {
+	/* a call in a body linked to functions of the code surely bound under its own name (`title <- function(d) 1`) finds those, not R's; the built-in it links as well is no draw then */
+	const call = graph.getVertex(id);
+	const name = DfgVertex.isFunctionCall(call) ? call.name : undefined;
+	const own = name === undefined || Identifier.getNamespace(name) !== undefined || graph.idMap === undefined ? [] : Dataflow.targetsOf(graph, id, EdgeType.Calls).filter(t => !NodeId.isBuiltIn(t));
+	const surely = (t: NodeId) => graph.idMap !== undefined && Dataflow.sourcesOf(graph, t, EdgeType.DefinedBy).some(s => NodeId.recoverName(s, graph.idMap) === Identifier.getName(name as Identifier) && graph.getVertex(s)?.cds === undefined);
+	if(own.length > 0 && own.every(surely)) {
+		return false;
+	}
+	const info = callFnProps(id, graph, environment);
+	if(draws(info)) {
+		return true;
+	}
+	/* a package exporting a graphics function of R under its name (`plot` of colorspace or raster) adds a method to it, which still draws */
+	const ns = info === undefined ? undefined : Identifier.getNamespace(info.name);
+	const named = info === undefined ? undefined : Identifier.getName(info.name);
+	const owner = ns === undefined || named === undefined ? undefined : baseRExportOwner(named);
+	if(named !== undefined && owner !== undefined && owner !== ns && draws(BuiltInIndex.default().get(Identifier.make(named, owner)))) {
 		return true;
 	}
 	const builtIns = environment === undefined ? undefined : { level: 0, current: REnvironment.findBuiltIn(environment.current) };

@@ -186,8 +186,8 @@ export type CellEffect = EffectPlace & { readonly of?: NodeId } & (
 	| { readonly removes: CellSymbol }
 	/** `rm(list = ls())` removes the names of the global environment, all but those it keeps and, unless `ls(all.names = TRUE)` lists them, those starting with a dot */
 	| { readonly clears: true, readonly except?: readonly BrandedIdentifier[], readonly hidden?: true }
-	/** `load` of a file whose names flowR does not know, or `attach` of what it cannot see into, may bind any name */
-	| { readonly bindsAny: CellResource.Variable | CellResource.Attached });
+	/** `load` of a file whose names flowR does not know, or `attach` of what it cannot see into, may bind any name; `maybe` for an `eval` of unseen code, which a reader need not wait for */
+	| { readonly bindsAny: CellResource.Variable | CellResource.Attached, readonly maybe?: true });
 
 export interface CellFacts {
 	readonly cell:    NotebookCell
@@ -802,7 +802,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			sourcesInBodies.push(id);
 		}
 		if(unknown && into !== undefined) {
-			effect(id, { bindsAny: into });
+			effect(id, { bindsAny: into, ...evaluatesUnseen ? { maybe: true } as const : {} });
 		} else if(into === CellResource.Attached) {
 			attachedNames(graph, ast, id).forEach(name => effectOf(id, { binds: resource(CellResource.Attached, name), ...attachedWhen(id, name) }));
 		}
@@ -1542,7 +1542,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			const symbol = { resource: use.resource, name: use.name, kind: use.kind, ...use.resource === CellResource.Variable && !use.call ? accepted(use.id) : {} };
 			const anyOf = [symbol, ...use.or ?? []];
 			const where = { name: use.name, resource: use.resource, id: use.id, ...placeOf(use.id), ...use.range === undefined ? {} : { range: use.range }, ...use.of === undefined ? {} : { of: use.of }, ...use.absent ? { absent: true } as const : {}, ...use.unless === undefined ? {} : { unless: use.unless } };
-			const setBefore = raw[i].effects.some(e => anyOf.some(s => (s.resource !== CellResource.Variable || use.deferred) && bindsSymbol(e.effect, s)) && (use.deferred ? before(e.at, use.id) < 0 : endsBefore(e.at, use.id)
+			/* the dataflow links no read to what the body of a called function binds globally (`assign("x", 1, envir = .GlobalEnv)`), the effects of the call do */
+			const setBefore = raw[i].effects.some(e => anyOf.some(s => (s.resource !== CellResource.Variable || use.deferred || e.inner !== undefined && bodies.has(e.inner)) && bindsSymbol(e.effect, s)) && (use.deferred ? before(e.at, use.id) < 0 : endsBefore(e.at, use.id)
 				|| e.at === use.id && e.inner !== undefined && use.inner !== undefined && endsBefore(e.inner, use.inner)))
 				|| raw[i].effects.some(e => bindsAnyOf(e.effect, symbol) && endsBefore(e.at, use.id));
 			if(setBefore) {
@@ -1621,7 +1622,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 				if(attachers.some(l => provides(f, l))) {
 					continue;
 				}
-				needs.push({ ...where, anyOf: [symbol, ...attachers], providers: uniqueArray([...anyProviders, ...providing(attachers)]).sort((a, b) => a - b) });
+				/* only what an eval may bind is no reason the reader fails */
+				const maybe = anyProviders.every(j => facts[j].effects.every(e => !bindsAnyOf(e, symbol) || 'maybe' in e && e.maybe === true));
+				needs.push({ ...where, anyOf: [symbol, ...attachers], providers: uniqueArray([...anyProviders, ...providing(attachers)]).sort((a, b) => a - b), ...maybe ? { soft: true } as const : {} });
 				continue;
 			}
 			const own = raw[i].effects.filter(e => bindsSymbol(e.effect, symbol));

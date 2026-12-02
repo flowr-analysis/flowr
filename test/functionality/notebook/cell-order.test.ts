@@ -90,6 +90,11 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		/* checked in R (knitr): every branch binds r, one of them twice, so the function never reads a global r */
 		orders('a name every branch binds is local, also bound again within a branch', ['f <- function(a) {\n if (a > 0) {\n  r <- 2\n  if (r > 1) {\n   r <- 1\n  }\n } else if (a < 0) {\n  r <- 4\n } else {\n  r <- 3\n }\n r\n}', 'for (i in 1:3) {\n s <- f(10)\n}', 'r <- sum(s)'], [[0, 1, 2]]);
 		orders('a name only some branches bind is read from outside', ['f <- function(a) {\n if (a > 0) {\n  r <- 2\n  if (r > 1) {\n   r <- 1\n  }\n }\n r\n}', 'for (i in 1:3) {\n s <- f(10)\n}', 'r <- 1'], [[0, 2, 1], [2, 0, 1]]);
+		/* the methods R exports for subset and with mask their data as these do */
+		orders('subset.data.frame reads the columns of its data', ['d <- data.frame(a = 1:3)', 'x <- subset.data.frame(d, a > 1)\ny <- with.default(d, a)', 'a <- 5'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]]);
+		/* checked in R: the call binds r globally before the read */
+		orders('a function the cell calls binds a global for a later read', ['f <- function(n) {\n  r <- n * 2\n  assign("r", r, envir = .GlobalEnv)\n}', 'for (i in 1:2) {\n  f(i)\n  s <- r + 1\n}', 'g <- function() assign("r", 0, envir = .GlobalEnv)\ng()'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]]);
+		orders('a function bound globally only after the read binds nothing for it', ['f <- function(n) assign("r", n, envir = .GlobalEnv)', 's <- r + 1\nf(1)', 'r <- 5'], [[0, 2, 1], [2, 0, 1]]);
 		orders('a definition of the cell after its read does not satisfy it', ['invisible(b)\nh <- function() b <<- 7; h()', 'b <- 1'], [[1, 0]], undefined, 'script');
 		orders('get of a name the cell defines only later needs it', ['x <- get("b")\nh <- function() b <<- 7; h()', 'b <- 1'], [[1, 0]], undefined, 'script');
 		/* checked in R: `b <- b + 1` fails without a global b and binds none, so `print(b)` never runs */
@@ -195,7 +200,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			/* off, as for the linter rules: the read of a_n surely lacks it, as in 2.17.18 */
 			assert.deepStrictEqual((await analyzeNotebook(analyzer))[2].lacks.map(n => n.name), ['a_n']);
 			const answer = (await analyzer.query([{ type: 'cell-order' }]))['cell-order'].results[0];
-			assert.deepStrictEqual([answer.count, answer.lacking], [1, []]);
+			assert.deepStrictEqual([answer.count, answer.lacking], [3, []]);
 			const off = (await analyzer.query([{ type: 'cell-order', evalBindsAny: false }]))['cell-order'].results[0];
 			assert.deepStrictEqual(off.lacking, [2]);
 		});

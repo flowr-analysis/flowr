@@ -48,7 +48,7 @@ import { BaseDatasets, BaseValues, baseRExportOwner, isBaseRPackage } from '../u
 import { RValueType, type RValueTypes } from '../dataflow/environments/guard-facts';
 import { guardFactsOf, typeBitsOf } from '../dataflow/fn/guards/guard-knowledge';
 import { datasetShape, datasetsOf, MaxDatasetColumns } from '../util/r-datasets';
-import { type CodeBlock, type CodeBlockOptions, continuesAfterError, ErrorTolerantValues, FlowrRMarkdownFile, globalChunkOptions, isExecutableCell, NonExecutableEvalValues, optionReads } from '../project/plugins/file-plugins/files/flowr-rmarkdown-file';
+import { type CodeBlock, type CodeBlockOptions, cellOptionLines, continuesAfterError, ErrorTolerantValues, FlowrRMarkdownFile, globalChunkOptions, isExecutableCell, NonExecutableEvalValues, optionReads } from '../project/plugins/file-plugins/files/flowr-rmarkdown-file';
 import { FlowrSweaveFile } from '../project/plugins/file-plugins/files/flowr-sweave-file';
 import { FlowrRSessionFile } from '../project/plugins/file-plugins/files/flowr-rsession-file';
 import { parseRSession } from '../project/plugins/file-plugins/files/r-session';
@@ -337,7 +337,7 @@ export function notebookCells(file: FlowrFileProvider | undefined, inlineCells: 
 		const text = Map.groupBy(file.rmd.inline.map(i => i.line), line => inlineCells === 'line' ? line : file.rmd.blocks.filter(b => b.startpos.line < line).length);
 		const inline = [...text.values()].map(lines => ({ from: lines[0], to: lines[lines.length - 1], inline: true, ...given.length > 0 ? { given } : {} } as const));
 		/* knitr stops at a label two chunks with code share, before it runs any chunk (also chunks it does not evaluate count); an empty chunk reuses the code of its label */
-		const labels = file.rmd.blocks.map(b => b.code.trim() === '' ? undefined : chunkLabel(b));
+		const labels = file.rmd.blocks.map(b => b.code.split('\n').slice(cellOptionLines(b.code).length).join('\n').trim() === '' ? undefined : chunkLabel(b));
 		const twice = new Set(labels.filter((l, i) => l !== undefined && labels.indexOf(l) !== i));
 		return [...file.rmd.blocks.filter(b => b.code !== '' && isExecutableCell(b, defaults)).map(b => {
 			const label = chunkLabel(b);

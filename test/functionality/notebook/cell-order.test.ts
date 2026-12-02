@@ -756,6 +756,8 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		assert.deepStrictEqual(countOrders(await facts(text, CellRunner.Session), 256), { count: 3 });
 		/* checked with knitr: an empty chunk may reuse a label to show the code of the chunk of that label */
 		assert.deepStrictEqual(countOrders(await facts('```{r a, echo=FALSE}\nx <- 1\n```\n\n```{r a, eval=FALSE}\n```\n\n```{r}\ny <- x + 1\n```\n'), 256), { count: 1 });
+		/* found by the full evaluation: knitr takes the `#|` lines as options, so a chunk of only those is empty as well (it runs no code, in any place) */
+		assert.deepStrictEqual(countOrders(await facts('```{r}\n#| label = "a",\n#| echo = FALSE\nx <- 1\n```\n\n```{r}\n#| label = "a",\n#| echo = TRUE\n```\n\n```{r}\ny <- x + 1\n```\n'), 256), { count: 3 });
 	});
 	/* found by the full evaluation, checked with xfun::csv_options of knitr 1.52: the label runs to the comma before the first `=`, braces and parentheses included */
 	test.each([

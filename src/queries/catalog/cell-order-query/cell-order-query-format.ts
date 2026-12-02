@@ -13,31 +13,33 @@ import { CellMoves, type CellRuns, possibleOrders, RunsPerCell } from '../../../
  * Asks in which orders the code cells of a notebook can run. Cells are numbered from 0 in the order of the document.
  */
 export interface CellOrderQuery extends BaseQueryFormat {
-	readonly type:     'cell-order';
+	readonly type:          'cell-order';
 	/** the order to check, top to bottom if omitted */
-	readonly order?:   readonly CellIndex[];
+	readonly order?:        readonly CellIndex[];
 	/** how many working orders to list, none if omitted */
-	readonly orders?:  number;
+	readonly orders?:       number;
 	/** the cells in the order a session ran them (a cell as often as it ran), to ask what this means for each cell */
-	readonly session?: readonly CellIndex[];
+	readonly session?:      readonly CellIndex[];
 	/** cells whose code changed since they last ran in the session */
-	readonly edited?:  readonly CellIndex[];
+	readonly edited?:       readonly CellIndex[];
 	/** cells that ran again or changed, to ask which other cells this affects */
-	readonly changed?: readonly CellIndex[];
+	readonly changed?:      readonly CellIndex[];
 	/** the cells as line ranges, if not those of the analyzed notebook */
-	readonly cells?:   readonly NotebookCell[];
+	readonly cells?:        readonly NotebookCell[];
 	/** whether to return the {@link CellGraph} of the cells */
-	readonly graph?:   boolean;
+	readonly graph?:        boolean;
 	/** whether the units are the files of the project rather than the cells of a notebook, see {@link projectFiles}; `every` makes each file a unit, also those another file sources */
-	readonly files?:   boolean | 'every';
+	readonly files?:        boolean | 'every';
 	/** what to call the cells, to have the answer in words as well */
-	readonly names?:   readonly string[];
+	readonly names?:        readonly string[];
 	/** what runs the cells, which decides the state each cell starts afresh with (see `RunnerFreshState`): `knitr` (as knitting the document), `session` (one R session or console running cell after cell, keeping the plot and the working directory), or `jupyter`. By default the runner of the format: knitr for R Markdown, Quarto, and knitr Sweave, a session for `# %%` scripts, console transcripts, and Sweave. */
-	readonly runner?:  `${CellRunner}`;
+	readonly runner?:       `${CellRunner}`;
 	/** how often an order runs each cell, for all cells or for code cells and inline code apart, `notebook.runsPerCell` of the configuration if omitted */
-	readonly runs?:    `${RunsPerCell}` | CellRuns;
+	readonly runs?:         `${RunsPerCell}` | CellRuns;
 	/** which cell an order may run next after the last one, `notebook.moves` of the configuration if omitted */
-	readonly moves?:   `${CellMoves}`;
+	readonly moves?:        `${CellMoves}`;
+	/** whether an `eval` of code flowR cannot see may bind any name (see `notebook.evalBindsAny` of the configuration, which it overrides), on if both are omitted */
+	readonly evalBindsAny?: boolean;
 }
 
 /** The answer in words, the cells called by the names of the query. */
@@ -91,7 +93,9 @@ export interface CellOrderQueryResult extends BaseQueryResult {
 async function executeCellOrderQuery({ analyzer }: BasicQueryData, queries: readonly CellOrderQuery[]): Promise<CellOrderQueryResult> {
 	const start = Date.now();
 	const results = await Promise.all(queries.map(async(q): Promise<CellOrderAnswer> => {
-		const facts = q.files ? await analyzeProject(analyzer, q.files === 'every') : await analyzeNotebook(analyzer, q.cells, q.runner as CellRunner | undefined);
+		/* the orders assume that an eval of code flowR cannot see may bind any name, unless told otherwise */
+		const options = { evalBindsAny: q.evalBindsAny ?? analyzer.flowrConfig.notebook.evalBindsAny ?? true };
+		const facts = q.files ? await analyzeProject(analyzer, q.files === 'every', options) : await analyzeNotebook(analyzer, q.cells, q.runner as CellRunner | undefined, options);
 		const order = q.order ?? facts.map((_, i) => i);
 		const { runsPerCell, moves: configured, countedOrders, orderSearchSeconds } = analyzer.flowrConfig.notebook;
 		const moves = (q.moves ?? configured) as CellMoves;
@@ -119,7 +123,7 @@ async function executeCellOrderQuery({ analyzer }: BasicQueryData, queries: read
 			countCut:   counted.cut,
 			lacking:    facts.flatMap((f, i) => f.lacks.some(n => !n.soft) ? [i] : []),
 			possible:   Number.isFinite(possible) ? possible : undefined,
-			cycle:      cycle.length === 0 ? undefined : { cells: cycle, split: q.files ? undefined : await splitForCycle(analyzer, orderSearchSeconds) },
+			cycle:      cycle.length === 0 ? undefined : { cells: cycle, split: q.files ? undefined : await splitForCycle(analyzer, orderSearchSeconds, options) },
 			entry:      q.files ? projectEntry(analyzer) : undefined,
 			more:       orders === undefined ? undefined : orders.length > (q.orders ?? 0),
 			affected:   q.changed === undefined ? undefined : affectedCells(facts, q.changed),
@@ -154,18 +158,19 @@ export const CellOrderQueryDefinition = {
 		return true;
 	},
 	schema: Joi.object({
-		type:    Joi.string().valid('cell-order').required().description('The type of the query.'),
-		order:   Joi.array().items(Joi.number().integer().min(0)).optional().description('The order of the cells to check, top to bottom if omitted.'),
-		orders:  Joi.number().integer().min(0).optional().description('How many working orders to list.'),
-		session: Joi.array().items(Joi.number().integer().min(0)).optional().description('The cells in the order a session ran them, to find which cells are stale, out of order, or lacked something.'),
-		edited:  Joi.array().items(Joi.number().integer().min(0)).optional().description('Cells whose code changed since they last ran in the session.'),
-		changed: Joi.array().items(Joi.number().integer().min(0)).optional().description('Cells that ran again or changed, to find which cells this affects.'),
-		cells:   Joi.array().items(Joi.object({ from: Joi.number().required(), to: Joi.number().required(), head: Joi.number().optional(), tail: Joi.number().optional(), file: Joi.string().optional(), runner: Joi.string().optional(), sets: Joi.array().items(Joi.string()).optional(), inline: Joi.boolean().valid(true).optional() })).optional().description('The cells as line ranges, if not those of the analyzed notebook.'),
-		graph:   Joi.boolean().optional().description('Whether to return the cell graph: the dataflow graph of what the cells read of each other.'),
-		files:   Joi.alternatives(Joi.boolean(), Joi.valid('every')).optional().description('Whether the units are the files of the project (each notebook as one) rather than the cells of a notebook; every makes each file a unit, also those another file sources.'),
-		names:   Joi.array().items(Joi.string()).optional().description('What to call the cells, to have the answer in words as well.'),
-		runs:    Joi.alternatives(Joi.string().valid(...Object.values(RunsPerCell)), Joi.object({ code: Joi.string().valid(...Object.values(RunsPerCell)).required(), inline: Joi.string().valid(...Object.values(RunsPerCell)).required() })).optional().description('How often an order runs each cell (once, at-most-once, at-least-once, any), for all cells or for code cells and inline code apart; notebook.runsPerCell of the configuration if omitted.'),
-		moves:   Joi.string().valid(...Object.values(CellMoves)).optional().description('Which cell an order may run next after the last one (any, never-jump-back, never-jump-ahead, blocks); notebook.moves of the configuration if omitted.'),
-		runner:  Joi.string().valid(...Object.values(CellRunner)).optional().description('What runs the cells: knitr (each chunk starts with a fresh plot and the directory of the document), a session (an R console keeping both across cells), or jupyter; the runner of the format by default.')
+		type:         Joi.string().valid('cell-order').required().description('The type of the query.'),
+		order:        Joi.array().items(Joi.number().integer().min(0)).optional().description('The order of the cells to check, top to bottom if omitted.'),
+		orders:       Joi.number().integer().min(0).optional().description('How many working orders to list.'),
+		session:      Joi.array().items(Joi.number().integer().min(0)).optional().description('The cells in the order a session ran them, to find which cells are stale, out of order, or lacked something.'),
+		edited:       Joi.array().items(Joi.number().integer().min(0)).optional().description('Cells whose code changed since they last ran in the session.'),
+		changed:      Joi.array().items(Joi.number().integer().min(0)).optional().description('Cells that ran again or changed, to find which cells this affects.'),
+		cells:        Joi.array().items(Joi.object({ from: Joi.number().required(), to: Joi.number().required(), head: Joi.number().optional(), tail: Joi.number().optional(), file: Joi.string().optional(), runner: Joi.string().optional(), sets: Joi.array().items(Joi.string()).optional(), inline: Joi.boolean().valid(true).optional() })).optional().description('The cells as line ranges, if not those of the analyzed notebook.'),
+		graph:        Joi.boolean().optional().description('Whether to return the cell graph: the dataflow graph of what the cells read of each other.'),
+		files:        Joi.alternatives(Joi.boolean(), Joi.valid('every')).optional().description('Whether the units are the files of the project (each notebook as one) rather than the cells of a notebook; every makes each file a unit, also those another file sources.'),
+		names:        Joi.array().items(Joi.string()).optional().description('What to call the cells, to have the answer in words as well.'),
+		runs:         Joi.alternatives(Joi.string().valid(...Object.values(RunsPerCell)), Joi.object({ code: Joi.string().valid(...Object.values(RunsPerCell)).required(), inline: Joi.string().valid(...Object.values(RunsPerCell)).required() })).optional().description('How often an order runs each cell (once, at-most-once, at-least-once, any), for all cells or for code cells and inline code apart; notebook.runsPerCell of the configuration if omitted.'),
+		moves:        Joi.string().valid(...Object.values(CellMoves)).optional().description('Which cell an order may run next after the last one (any, never-jump-back, never-jump-ahead, blocks); notebook.moves of the configuration if omitted.'),
+		evalBindsAny: Joi.boolean().optional().description('Whether an eval of code flowR cannot see may bind any name; overrides notebook.evalBindsAny of the configuration, true if both are omitted.'),
+		runner:       Joi.string().valid(...Object.values(CellRunner)).optional().description('What runs the cells: knitr (each chunk starts with a fresh plot and the directory of the document), a session (an R console keeping both across cells), or jupyter; the runner of the format by default.')
 	}).description('Checks whether the cells of a notebook run in a given order, lists the orders they run in, and which cells a change affects.')
 } as const satisfies SupportedQuery<'cell-order'>;

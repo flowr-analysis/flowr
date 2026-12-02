@@ -13,6 +13,7 @@ WORKDIR /app
 COPY ./src /app/src
 COPY ./test /app/test
 COPY ./scripts /app/scripts
+COPY ./patches /app/patches
 COPY ./package.json ./package-lock.json ./tsconfig.json /app/
 
 # install python and build tools for node-gyp

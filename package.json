@@ -26,7 +26,6 @@
     "benchmark-helper": "ts-node src/cli/benchmark-helper-app.ts",
     "summarizer": "ts-node src/cli/summarizer-app.ts",
     "prepare": "node scripts/prepare.js",
-    "postinstall": "patch-package",
     "build": "npm run gen:base-packages && node --max-old-space-size=4096 node_modules/typescript/bin/tsc --project . && npm run build:copy-data",
     "build:dev": "npm run build && npm run build:copy-wasm",
     "build:bundle-flowr": "npm run build && esbuild --bundle dist/src/cli/flowr.js --platform=node --tree-shaking=true --minify --external:clipboardy --target=node22 --outfile=dist/src/cli/flowr.min.js && npm run build:copy-wasm",
@@ -44,7 +43,7 @@
     "typecheck": "tsc --noEmit --project .",
     "lint": "npm run license-compat -- --summary && npx eslint --version && npx eslint src/ test/ scripts/ --concurrency=2 --cache --cache-strategy content --cache-location node_modules/.cache/eslint",
     "lint-local": "npx eslint --version && npx eslint src/ test/ scripts/ --concurrency=2 --cache --cache-strategy content --cache-location node_modules/.cache/eslint-local --rule \"no-warning-comments: off\"",
-    "license-compat": "license-checker-rseidelsohn --onlyAllow 'MIT;MPL-2.0;MIT OR X11;GPLv2;LGPL;GNUGPL;ISC;Apache-2.0;FreeBSD;BSD-2-Clause;clearbsd;ModifiedBSD;BSD-3-Clause;Python-2.0;Unlicense;WTFPL;BlueOak-1.0.0;CC-BY-4.0;CC-BY-3.0;CC0-1.0;0BSD;Public Domain'  --clarificationsFile license-clarifications.json",
+    "license-compat": "license-checker-rseidelsohn --onlyAllow 'MIT;MPL-2.0;MIT OR X11;GPLv2;LGPL;GNUGPL;ISC;Apache-2.0;FreeBSD;BSD-2-Clause;clearbsd;ModifiedBSD;BSD-3-Clause;Python-2.0;Unlicense;WTFPL;BlueOak-1.0.0;CC-BY-4.0;CC-BY-3.0;CC0-1.0;0BSD'  --clarificationsFile license-clarifications.json",
     "check:generic-labels": "ts-node --transpile-only scripts/check-generic-labels.ts",
     "check:standalone-load": "ts-node --transpile-only scripts/check-standalone-load.ts",
     "check:standalone-load:fresh": "npm run build && npm run check:standalone-load",
@@ -182,6 +181,9 @@
     },
     "glob": "^14.0.2",
     "minimatch": "^11.0.8",
+    "typedoc": {
+      "minimatch": "^10.2.5"
+    },
     "tar": "^8.0.5"
   },
   "devDependencies": {
@@ -213,7 +215,6 @@
     "eslint": "^10.8.0",
     "jsdom": "^29.1.1",
     "license-checker-rseidelsohn": "^5.0.1",
-    "patch-package": "^8.0.1",
     "release-it": "^21.1.1",
     "seedrandom": "^3.0.5",
     "ts-node": "^10.9.2",

@@ -1525,6 +1525,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			}
 			return held;
 		}, new Set<string>()).size > 0;
+	/* what an unseen source may define, added once every cell knows its needs, so a later call does not take the source for the only provider */
+	const mayDefine: [CellIndex, CellSymbol][] = [];
 	for(const [i, f] of facts.entries()) {
 		const needs = f.needs as CellNeed[];
 		const lacks = f.lacks as CellNeed[];
@@ -1649,7 +1651,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 				continue;
 			}
 			const sourcing = unseen ? [...unseenSources].filter(j => j !== i) : [];
-			sourcing.forEach(j => (facts[j].effects as CellEffect[]).push({ binds: symbol }));
+			sourcing.forEach(j => mayDefine.push([j, symbol]));
 			const libProviders = others((o, j) => libs.some(l => provides(o, l)) || sourcing.includes(j));
 			if(libProviders.length > 0) {
 				needs.push({ ...where, resource: CellResource.Package, anyOf: sourcing.length > 0 ? [...libs, symbol] : libs, providers: libProviders, ...use.soft ? { soft: true } : {} });
@@ -1668,6 +1670,7 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		(f as { bans?: readonly CellNeed[] }).bans = needs.filter(n => n.absent);
 		(f as { needs: readonly CellNeed[] }).needs = needs.filter(n => !n.absent);
 	}
+	mayDefine.forEach(([j, symbol]) => (facts[j].effects as CellEffect[]).push({ binds: symbol }));
 	const isColumn = (n: CellNeed) => !made.has(n.id) && n.anyOf.length > 0 && n.anyOf.every(s => s.resource === CellResource.Column || s.resource === CellResource.ObjectState);
 	const missingColumns = () => checkOrder(facts, facts.keys().toArray()).flatMap(f => f.missing.filter(isColumn));
 	for(let missing = missingColumns(); missing.length > 0; missing = missingColumns()) {

@@ -213,6 +213,11 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			assert.deepStrictEqual(facts[1].lacks.map(n => n.name), ['student']);
 		});
 		orders('a function sourcing when called sources in the cell calling it', ['f <- function(p) source(p)', 'f(list.files("functions")[1])\ny <- data_clean(1)', 'print(y)'], [[0, 1, 2]]);
+		/* found by the full evaluation: what a later source may define is no reason the second call of a function needs that cell, the first does not */
+		test('a later unseen source treats every call of a function alike', async() => {
+			const facts = await factsOf(parser, ['library(ggvega)', 'x <- foo("a")', 'y <- foo("b")', 'f <- function(p) source(p)$value\nf("z.R")']);
+			assert.deepStrictEqual(checkOrder(facts, [0, 1, 2, 3]).map(f => f.cell), checkOrder(facts, [0, 1, 3]).map(f => f.cell));
+		});
 		orders('the own source of a cell may define its functions before a load of another cell', ['source(list.files("R")[1])\nx <- helper(1)', 'load("o.RData")', 'print(x)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0]]);
 		orders('load of a file of unknown names may bind any', ['x <- 1; save.image("all.RData")', 'rm(x)', 'load("all.RData"); print(x)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2]], undefined, 'script');
 		orders('attach of a data frame binds names', ['dd <- data.frame(aa = 1)', 'attach(dd)', 'print(aa)'], [[0, 1, 2]], undefined, 'script');

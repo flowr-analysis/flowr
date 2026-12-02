@@ -1,5 +1,5 @@
 import { assert, describe, test } from 'vitest';
-import { uniqueArray } from '../../../src/util/collections/arrays';
+import { arraySum, uniqueArray } from '../../../src/util/collections/arrays';
 import { withTreeSitter } from '../_helper/shell';
 import { analyze, testAnalyzerBuilder } from '../_helper/analyzer';
 import { FlowrInlineTextFile } from '../../../src/project/context/flowr-file';
@@ -8,7 +8,7 @@ import { CellGraph } from '../../../src/notebook/cell-graph';
 import { describeOrder } from '../../../src/notebook/order-text';
 import { CellMoves, mayMove, possibleOrders, RunsPerCell } from '../../../src/notebook/runs-per-cell';
 import { DfEdge, EdgeType } from '../../../src/dataflow/graph/edge';
-import { countOrders, estimateOrders, runsFrom, sessionsAlong, affectedCells, analyzeNotebook, CellResource, describeFailure, describeLinks, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders, completes, firstWorkingOrder, runsOf, type CellFacts } from '../../../src/notebook/cell-order';
+import { countOrders, estimateOrders, boundOrders, runsFrom, sessionsAlong, affectedCells, analyzeNotebook, CellResource, describeFailure, describeLinks, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders, completes, firstWorkingOrder, runsOf, type CellFacts } from '../../../src/notebook/cell-order';
 import type { KnownParser } from '../../../src/r-bridge/parser';
 import { CellRunner } from '../../../src/project/plugins/file-plugins/files/cell-runner';
 import { expFn, fakeSigDb } from '../_helper/sigdb';
@@ -1395,6 +1395,50 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			assert.deepStrictEqual([few.count, few.countCut, few.estimate], [1, undefined, undefined]);
 			const many = await answer(Array.from({ length: 7 }, (_, i) => `a${i} <- ${i}`));
 			assert.deepStrictEqual([many.count, many.countCut, many.estimate], [256, 'limit', 5040]);
+		});
+		describe('the bound on the orders', () => {
+			const log10Factorial = (n: number) => arraySum(Array.from({ length: n }, (_, i) => Math.log10(i + 1)));
+			const permutations = (n: number): number[][] => n === 0 ? [[]] : permutations(n - 1).flatMap(p => Array.from({ length: n }, (_, k) => [...p.slice(0, k), n - 1, ...p.slice(k)]));
+			const bounds = (name: string, cells: readonly string[], orders: number | undefined, exact = true) => test(name, async() => {
+				const facts = await scriptFacts(parser, cells);
+				const bound = boundOrders(facts);
+				assert.isDefined(bound);
+				if(orders === undefined) {
+					assert.deepStrictEqual(bound, { log10: -Infinity, exact: true });
+				} else {
+					assert.closeTo(bound?.log10 ?? NaN, Math.log10(orders), 1e-9, JSON.stringify(facts.map(f => f.needs)));
+					assert.strictEqual(bound?.exact, exact);
+				}
+				/* never fewer than the orders that run */
+				const running = permutations(facts.length).filter(o => checkOrder(facts, o).every(f => f.missing.every(n => n.soft))).length;
+				assert.isAtMost(running, orders ?? 0);
+				assert.strictEqual(countOrders(facts, Infinity).count, running);
+			});
+			bounds('independent cells run in any order', ['a <- 1', 'b <- 2', 'c <- 3', 'd <- 4'], 24);
+			bounds('a chain runs in one order', ['x <- 1', 'y <- x', 'z <- y'], 1);
+			bounds('a diamond runs in two orders', ['a <- 1', 'b <- a', 'c <- a', 'd <- b + c'], 2);
+			bounds('two chains interleave', ['a <- 1', 'b <- a', 'u1 <- 1', 'u2 <- u1', 'u3 <- u2'], 10);
+			bounds('a need two cells provide orders nothing', ['x <- 1', 'x <- 2', 'y <- x'], 6);
+			bounds('a cycle runs in no order', ['z <- w + 1', 'w <- z + 1'], undefined);
+			bounds('a removal still bounds', ['x <- 1', 'rm(x)', 'print(x)', 'y <- x'], 8);
+			test('many cells are bounded by chains', async() => {
+				const facts = await scriptFacts(parser, ['a <- 1', ...Array.from({ length: 39 }, (_, i) => `b${i} <- a`)]);
+				const bound = boundOrders(facts);
+				assert.isFalse(bound?.exact);
+				assert.closeTo(bound?.log10 ?? NaN, log10Factorial(40) - Math.log10(2), 1e-9);
+				assert.isUndefined(boundOrders(facts, RunsPerCell.AtMostOnce));
+				assert.deepStrictEqual(boundOrders([]), { log10: 0, exact: true });
+			});
+			test('the query tells the bound', async() => {
+				const answer = async(cells: readonly string[]) => {
+					const analyzer = await analyze(parser, { request: 'file', content: 'nb.R' }, { files: [new FlowrInlineTextFile('nb.R', cells.map(c => `# %%\n${c}`).join('\n'))] });
+					return (await analyzer.query([{ type: 'cell-order' }]))['cell-order'].results[0];
+				};
+				const chain = await answer(['x <- 1', 'y <- x']);
+				assert.deepStrictEqual([chain.boundLog10, chain.boundExact], [0, true]);
+				const cycle = await answer(['z <- w + 1', 'w <- z + 1']);
+				assert.deepStrictEqual([cycle.boundLog10, cycle.boundExact], [null, true]);
+			});
 		});
 		test('a count out of time says so', async() => {
 			const facts = await factsOf(parser, Array.from({ length: 9 }, (_, i) => `x${i} <- ${i}`));

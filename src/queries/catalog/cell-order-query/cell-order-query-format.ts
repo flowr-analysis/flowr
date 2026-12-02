@@ -6,7 +6,7 @@ import { metaSince } from '../../query-meta';
 import { CellGraph } from '../../../notebook/cell-graph';
 import { CellRunner } from '../../../project/plugins/file-plugins/files/cell-runner';
 import { type CellSplit, cellsInCycle, splitForCycle } from '../../../notebook/cell-split';
-import { affectedCells, analyzeNotebook, analyzeProject, type projectFiles, type CellRunState, describeFailure, describeHazard, describeLinks, describeRunStates, firstWorkingOrder, countOrders, estimateOrders, type OrderHazard, projectEntry, orderHazards, type RunStateText, runStates, type CellFacts, type CellIndex, checkOrder, describeNeed, type NotebookCell, type OrderFailure, workingOrders, runsOf } from '../../../notebook/cell-order';
+import { affectedCells, analyzeNotebook, analyzeProject, type projectFiles, type CellRunState, describeFailure, describeHazard, describeLinks, describeRunStates, firstWorkingOrder, countOrders, estimateOrders, boundOrders, type OrderHazard, projectEntry, orderHazards, type RunStateText, runStates, type CellFacts, type CellIndex, checkOrder, describeNeed, type NotebookCell, type OrderFailure, workingOrders, runsOf } from '../../../notebook/cell-order';
 import { CellMoves, type CellRuns, possibleOrders, RunsPerCell } from '../../../notebook/runs-per-cell';
 
 /**
@@ -78,6 +78,13 @@ export interface CellOrderAnswer {
 	readonly countCut?:   'limit' | 'time'
 	/** if the count was cut: an estimate of how many orders run all cells, from `notebook.estimateProbes` random walks (see {@link estimateOrders}) */
 	readonly estimate?:   number
+	/**
+	 * `log10` of an upper bound on how many orders run all cells (see {@link boundOrders}): `null` if none does (the cells
+	 * need each other in a cycle, or a cell needs what no other cell binds), omitted unless every cell runs exactly once
+	 */
+	readonly boundLog10?: number | null
+	/** whether {@link CellOrderAnswer#boundLog10} counts the orders that keep the precedences exactly rather than bounding them */
+	readonly boundExact?: boolean
 	/** the cells that lack what no cell binds (see {@link CellFacts#lacks}): they fail in every order, which the orders do not show */
 	readonly lacking:     readonly CellIndex[]
 	/** how many orders there are at all as the cells run as often as assumed, omitted if they are endless (cells may run again) */
@@ -113,6 +120,7 @@ async function executeCellOrderQuery({ analyzer }: BasicQueryData, queries: read
 		const name = (i: CellIndex) => q.files ? q.names?.[i] ?? facts[i].cell.file ?? `file ${i + 1}` : `cell ${q.names?.[i] ?? i + 1}`;
 		const first = firstWorkingOrder(facts, countedOrders, runs, moves, orderSearchSeconds);
 		const counted = countOrders(facts, countedOrders, orderSearchSeconds, runs, moves);
+		const bound = boundOrders(facts, runs);
 		const cycle = first === undefined ? cellsInCycle(facts) : [];
 		return {
 			cells:      facts,
@@ -124,6 +132,8 @@ async function executeCellOrderQuery({ analyzer }: BasicQueryData, queries: read
 			count:      counted.count,
 			countCut:   counted.cut,
 			estimate:   counted.cut === undefined ? undefined : estimateOrders(facts, estimateProbes, orderSearchSeconds, runs, moves),
+			boundLog10: bound === undefined ? undefined : Number.isFinite(bound.log10) ? bound.log10 : null,
+			boundExact: bound?.exact,
 			lacking:    facts.flatMap((f, i) => f.lacks.some(n => !n.soft) ? [i] : []),
 			possible:   Number.isFinite(possible) ? possible : undefined,
 			cycle:      cycle.length === 0 ? undefined : { cells: cycle, split: q.files ? undefined : await splitForCycle(analyzer, orderSearchSeconds, options) },

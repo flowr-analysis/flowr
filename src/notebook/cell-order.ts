@@ -2507,6 +2507,193 @@ export function estimateOrders(facts: readonly CellFacts[], probes: number, seco
 	return walks === 0 ? undefined : total / walks;
 }
 
+/** An upper bound on the orders that run every cell once (see {@link boundOrders}): `log10` of it, and whether it is their exact number as far as the precedences go. */
+export interface OrderBound {
+	readonly log10: number
+	readonly exact: boolean
+}
+
+/** the most steps (downsets times cells) the exact count of the orders of a part of the precedences takes, past which it bounds them instead */
+const MaxDownsetSteps = 250_000;
+
+/**
+ * The cells each cell has to run after in every order that runs all cells once without a cell missing what is not soft,
+ * or `undefined` if no such order exists, as a cell needs what no other cell binds. A need tells so only if it counts
+ * whenever the cell runs (not soft, no part of a function body, not one the cell needs absent or that something else
+ * excuses) and the cell cannot be skipped or go on after failing (knitr's `eval`, `error`, or `knit_exit` set by a cell):
+ * the session starts empty and only the effects of cells put a key there, so if just one other cell has an effect that
+ * may put a key the need looks up, that cell ran before. A need several cells may satisfy adds nothing.
+ */
+function precedences(facts: readonly CellFacts[]): CellIndex[][] | undefined {
+	const skips = new Set([ChunkOptions.eval[0], ChunkOptions.error[0], KnitExitState].map(sessionKey));
+	const putters = new Map<string, Set<CellIndex>>();
+	for(const [i, f] of facts.entries()) {
+		for(const e of f.effects) {
+			const key = 'binds' in e ? sessionKey(e.binds) : 'bindsAny' in e ? sessionKey({ resource: e.bindsAny, name: AnyName }) : undefined;
+			if(key !== undefined) {
+				putters.set(key, (putters.get(key) ?? new Set()).add(i));
+			}
+		}
+	}
+	const knitSkips = [...skips].some(k => putters.has(k));
+	const after: CellIndex[][] = facts.map(() => []);
+	for(const [j, f] of facts.entries()) {
+		if(f.cell.tolerant === true || f.cell.runner === CellRunner.Knitr && knitSkips) {
+			continue;
+		}
+		for(const need of f.needs) {
+			if(need.soft === true || need.of !== undefined || need.absent === true || need.unless !== undefined) {
+				continue;
+			}
+			const by = new Set(need.anyOf.flatMap(keysOf).flatMap(k => [...putters.get(k) ?? []]).filter(i => i !== j));
+			if(by.size === 0) {
+				return undefined;
+			} else if(by.size === 1) {
+				after[j].push(by.values().next().value as CellIndex);
+			}
+		}
+	}
+	return after.map(a => uniqueArray(a));
+}
+
+const log10Factorial = (n: number) => {
+	let s = 0; for(let k = 2; k <= n; k++) {
+		s += Math.log10(k);
+	} return s;
+};
+const log10Big = (x: bigint) => {
+	const s = x.toString(); return Math.log10(Number(`0.${s.slice(0, 17)}`)) + s.length;
+};
+
+/** the linear extensions of the precedences among the `cells` (which `before` relates only among themselves): exactly by their downsets, if there are few enough */
+function countExtensions(cells: readonly CellIndex[], before: readonly (readonly CellIndex[])[]): bigint | undefined {
+	const at = new Map(cells.map((c, k) => [c, k]));
+	const pre = cells.map(c => before[c].map(p => 1n << BigInt(at.get(p) as number)).reduce((a, b) => a | b, 0n));
+	let layer = new Map<bigint, bigint>([[0n, 1n]]), steps = 0;
+	for(let size = 0; size < cells.length; size++) {
+		steps += layer.size * cells.length;
+		if(steps > MaxDownsetSteps) {
+			return undefined;
+		}
+		const next = new Map<bigint, bigint>();
+		for(const [down, ways] of layer) {
+			for(let k = 0; k < cells.length; k++) {
+				const bit = 1n << BigInt(k);
+				if((down & bit) === 0n && (pre[k] & down) === pre[k]) {
+					const to = down | bit;
+					next.set(to, (next.get(to) ?? 0n) + ways);
+				}
+			}
+		}
+		layer = next;
+	}
+	return layer.values().next().value ?? 0n;
+}
+
+/** `log10` of a bound on the linear extensions of the precedences among the `cells`: those of the chains of a greedy partition into chains, the longest path left first */
+function chainBound(cells: readonly CellIndex[], before: readonly (readonly CellIndex[])[]): number {
+	const left = new Set(cells);
+	const chains: number[] = [];
+	while(left.size > 0) {
+		/* cells in topological order, then the longest path among those left */
+		const best = new Map<CellIndex, number>(), prev = new Map<CellIndex, CellIndex>();
+		const done = new Set<CellIndex>(), topo: CellIndex[] = [];
+		const visit = (c: CellIndex) => {
+			const stack: [CellIndex, number][] = [[c, 0]];
+			while(stack.length > 0) {
+				const top = stack[stack.length - 1];
+				const ps = before[top[0]];
+				if(top[1] < ps.length) {
+					const p = ps[top[1]++];
+					if(left.has(p) && !done.has(p)) {
+						done.add(p);
+						stack.push([p, 0]);
+					}
+				} else {
+					stack.pop();
+					topo.push(top[0]);
+				}
+			}
+		};
+		for(const c of left) {
+			if(!done.has(c)) {
+				done.add(c);
+				visit(c);
+			}
+		}
+		let end = topo[0];
+		for(const c of topo) {
+			let length = 1;
+			for(const p of before[c]) {
+				if(left.has(p) && (best.get(p) as number) + 1 > length) {
+					length = (best.get(p) as number) + 1;
+					prev.set(c, p);
+				}
+			}
+			best.set(c, length);
+			if(length > (best.get(end) as number)) {
+				end = c;
+			}
+		}
+		chains.push(best.get(end) as number);
+		for(let c: CellIndex | undefined = end; c !== undefined; c = prev.get(c)) {
+			left.delete(c);
+		}
+	}
+	return log10Factorial(cells.length) - chains.reduce((s, c) => s + log10Factorial(c), 0);
+}
+
+/**
+ * An upper bound on how many orders run every cell once without a cell missing what is not soft, as {@link countOrders}
+ * counts them with {@link RunsPerCell.Once} (moving as it likes; restricted moves only allow fewer): the orders of the
+ * cells that keep the precedences every such order keeps (a cell needs what only one other cell may bind), counted
+ * exactly over the downsets of each connected part of the precedences while they are few, else bounded by a partition
+ * of the part into chains (`n!` over the product of the factorials of the chain lengths). Returns `log10` of the bound,
+ * `-Infinity` if no order runs (the precedences form a cycle, or a cell needs what no other cell binds), and `exact` if
+ * it is the number of orders that keep the precedences, which is still at least the number of orders that run.
+ * `undefined` unless every cell runs exactly once.
+ */
+export function boundOrders(facts: readonly CellFacts[], runs: RunsPerCell | CellRuns = RunsPerCell.Once): OrderBound | undefined {
+	if(runsOf(facts, runs).some(r => r !== RunsPerCell.Once)) {
+		return undefined;
+	}
+	const before = precedences(facts);
+	if(before === undefined) {
+		return { log10: -Infinity, exact: true };
+	}
+	/* the connected parts of the precedences run interleaved in any way: the multinomial of their sizes times the orders of each */
+	const part = facts.map((_, i) => i);
+	const find = (i: number): number => part[i] === i ? i : part[i] = find(part[i]);
+	before.forEach((ps, j) => ps.forEach(p => part[find(p)] = find(j)));
+	const parts = new Map<number, CellIndex[]>();
+	facts.forEach((_, i) => parts.set(find(i), [...parts.get(find(i)) ?? [], i]));
+	/* a cycle: some cell never has all cells it runs after run before it */
+	const indegree = before.map(ps => ps.length), queue = indegree.flatMap((d, i) => d === 0 ? [i] : []);
+	const follows: CellIndex[][] = facts.map(() => []);
+	before.forEach((ps, j) => ps.forEach(p => follows[p].push(j)));
+	for(let k = 0; k < queue.length; k++) {
+		follows[queue[k]].forEach(j => --indegree[j] === 0 ? queue.push(j) : undefined);
+	}
+	if(queue.length < facts.length) {
+		return { log10: -Infinity, exact: true };
+	}
+	let log10 = log10Factorial(facts.length), exact = true;
+	for(const cells of parts.values()) {
+		log10 -= log10Factorial(cells.length);
+		if(cells.length < 3) {
+			continue;
+		}
+		const counted = countExtensions(cells, before);
+		if(counted === undefined) {
+			exact = false;
+			log10 += chainBound(cells, before);
+		} else {
+			log10 += log10Big(counted);
+		}
+	}
+	return { log10: Math.min(log10, log10Factorial(facts.length)), exact };
+}
+
 /** How to move the cells of a notebook so that it runs top to bottom: the lines `from` to `to` become `text`. */
 export interface Reordering {
 	readonly from:  Line

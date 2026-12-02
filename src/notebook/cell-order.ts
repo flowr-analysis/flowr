@@ -1203,7 +1203,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 		const frame = RSymbol.is(data) ? data.lexeme : undefined;
 		const changes = (does: (o: ColumnOp) => boolean) => bindings.some(b => b.frame === frame && b.ops.some(does));
 		const drops = changes(o => 'any' in o || 'drop' in o && o.drop === name || 'keep' in o && !o.keep.includes(name));
-		return frame === undefined || !known.has(frame) ? [] : added(frame, name) && !changes(o => 'any' in o) ? [column(frame, name)] : drops ? [column(frame, name), maybe(frame, name)] : [];
+		/* the dot within a masked call is the value a function is applied to (`funs(sum(is.na(.)))`, `~ mean(.)`), not a column */
+		return frame === undefined || !known.has(frame) || name === '.' ? [] : added(frame, name) && !changes(o => 'any' in o) ? [column(frame, name)] : drops ? [column(frame, name), maybe(frame, name)] : [];
 	};
 	const maskingPackage = (id: NodeId) => graph.edgesTo(id).entries().flatMap(([from, e]) => {
 		const fn = DfEdge.includesType(e, EdgeType.NonStandardEvaluation) ? qualified.get(from) : undefined;

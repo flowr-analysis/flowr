@@ -437,6 +437,8 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('and assigning NULL', ['d <- data.frame(a = 1, b = 2)', 'lm(b ~ a, data = d)', 'd$b <- NULL'], [[0, 1, 2], [0, 2]], false);
 		/* found by the full evaluation: R's native pipe nests the earlier steps as an argument of the later one */
 		orders('a column added earlier in a chain of native pipes stays', ['library(dplyr)', 'd <- read.csv("d.csv")\nd <- d[c("a", "b")]\nd <- d |> mutate(w = 3) |> select(-b)', 'd |> count(w)'], [[0, 1, 2]]);
+		/* found by the full evaluation: the dot of `funs(sum(is.na(.)))` is the column the function is applied to, not one of that name */
+		orders('the dot of a function a verb applies is no column', ['library(dplyr)\nppDay <- read.csv("p.csv")', 'est <- ppDay %>% select(date, q) %>% rename(Fecha = date, pp = q)', 'sum(summarise_all(est, funs(sum(is.na(.)))))'], [[0, 1, 2]]);
 		orders('an assigning pipe gives select the frame', ['library(magrittr)\nlibrary(dplyr)\nd <- data.frame(a = 1, b = 2, c = 3)', 'd %<>% select(a, b)', 'lm(b ~ a, data = d)'], [[0, 1, 2], [0, 2, 1]], false);
 		orders('a call after select may bring any column', ['library(dplyr)\nlibrary(tidyr)\nd <- data.frame(k = "w", v = 2, j = 0)', 'd <- d %>% select(k, v) %>% pivot_wider(names_from = k, values_from = v)', 'lm(w ~ 1, data = d)'], [[0, 1, 2]], false);
 		test('binding the frame anew brings it back', async() => {

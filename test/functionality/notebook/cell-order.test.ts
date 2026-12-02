@@ -503,6 +503,11 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('curve reads the other names of its expression', ['plot(1:10)\ncurve(a * x, add = TRUE)', 'a <- 2'], [[1, 0]]);
 		/* R semantics: these packages export `plot` as a generic or method, which still draws with graphics' plot */
 		orders('a package exporting plot still opens the plot', ['library(colorspace)', 'plot(0, 0)\nlines(1:2, 1:2)'], [[0, 1], [1, 0]], fakeSigDb({ colorspace: [expFn('plot'), expFn('hcl_palettes')] }));
+		/* found by the full evaluation: `geojson::polygon` builds a GeoJSON object, so a draw of a name an attached package exports may need no plot */
+		test('a package exporting the name of a draw may mask it', async() => {
+			const facts = await factsOf(parser, ['library(geojson)', 'polygon("{}")'], fakeSigDb({ geojson: [expFn('polygon'), expFn('linestring')] }));
+			assert.isTrue(checkOrder(facts, [0, 1]).every(f => f.missing.every(m => m.soft)));
+		});
 		/* checked with knitr 1.51: knitr reads the option as a chunk starts and ends, so the chunk that sets it keeps nothing yet */
 		for(const set of ['knitr::opts_knit$set(global.device = TRUE)', 'opts_knit$set(list(global.device = TRUE))']) {
 			orders(`${set} keeps the plot for the next chunks`, [set, 'plot(1:3)', 'abline(h = 1)'], [[0, 1, 2], [1, 0]]);

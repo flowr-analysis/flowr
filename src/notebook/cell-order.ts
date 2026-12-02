@@ -1380,7 +1380,9 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 				const adds = does(AmbientVerb.Adds) && !does(AmbientVerb.Resets);
 				if(adds || closesActive && !startsAfresh(cells[c].runner, PlotState.name)) {
 					const orStarts = adds && accesses.some(a => a.orStarts === 'plot' || a.orStarts === 'device' && (cells[c].runner ?? CellRunner.Session) === CellRunner.Session);
-					raw[c].reads.push({ ...PlotState, id: call ?? draw, inner: draw, call: false, ...tag, ...adds ? {} : { or: [DeviceState] }, ...orStarts ? { soft: true } : {} });
+					/* a function of a package of the same name (`geojson::polygon`) may draw nothing, unless it is a method of R's generic (`plot`) */
+					const masked = fn !== undefined && !isBaseRPackage(String(Identifier.getNamespace(fn) ?? 'base'));
+					raw[c].reads.push({ ...PlotState, id: call ?? draw, inner: draw, call: false, ...tag, ...adds ? {} : { or: [DeviceState] }, ...orStarts || masked ? { soft: true } : {} });
 				}
 				if(does(AmbientVerb.Resets)) {
 					into({ binds: PlotState, ...tag }, call ?? draw, draw);

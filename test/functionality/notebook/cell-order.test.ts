@@ -218,6 +218,8 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			const facts = await factsOf(parser, ['library(ggvega)', 'x <- foo("a")', 'y <- foo("b")', 'f <- function(p) source(p)$value\nf("z.R")']);
 			assert.deepStrictEqual(checkOrder(facts, [0, 1, 2, 3]).map(f => f.cell), checkOrder(facts, [0, 1, 3]).map(f => f.cell));
 		});
+		/* found by the full evaluation: `source("../SETUP.R")` may attach knitr or bind any value, as `opts_chunk` read right after */
+		orders('the own source of a cell may define the values it reads', ['library(vcd)', 'source("../SETUP.R")\nopts_chunk$set(results = "asis")\nR.frmt <- function(x) format(x)', 'print(R.frmt(1))'], [[0, 1, 2], [1, 0, 2], [1, 2, 0]]);
 		orders('the own source of a cell may define its functions before a load of another cell', ['source(list.files("R")[1])\nx <- helper(1)', 'load("o.RData")', 'print(x)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0]]);
 		orders('load of a file of unknown names may bind any', ['x <- 1; save.image("all.RData")', 'rm(x)', 'load("all.RData"); print(x)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2]], undefined, 'script');
 		orders('attach of a data frame binds names', ['dd <- data.frame(aa = 1)', 'attach(dd)', 'print(aa)'], [[0, 1, 2]], undefined, 'script');

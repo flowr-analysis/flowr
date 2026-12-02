@@ -1618,8 +1618,8 @@ export function cellFacts(cells: readonly NotebookCell[], ast: NormalizedAst, df
 			const node = ast.idMap.get(use.id);
 			const named = RFunctionCall.isNamed(node) && Identifier.getName(node.functionName.content) === use.name;
 			const unseen = base === undefined && named && exporting.length === 0;
-			/* a function the cell's own unseen source may define, before another cell's `load` that may bind anything */
-			if(unseen && unseenSources.has(i)) {
+			/* a function or value the cell's own unseen source may define, before another cell's `load` that may bind anything */
+			if(base === undefined && exporting.length === 0 && unseenSources.has(i)) {
 				continue;
 			}
 			const anyProviders = base === undefined ? others(o => o.effects.some(e => bindsAnyOf(e, symbol))) : [];

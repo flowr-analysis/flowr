@@ -153,6 +153,49 @@ export interface DefaultBuiltInProcessorConfiguration extends BuiltInFnInfo {
 	readonly useAsProcessor?:      BuiltInProcName
 	/** may lock a binding or an environment, see {@link markLocking} */
 	readonly locks?:               boolean
+	/** the call evaluates an argument with a variable it binds itself, like `curve(sin(x))` */
+	readonly binds?:               BoundVariable
+}
+
+/**
+ * A variable a call binds itself for one of its arguments, as `curve(expr, xname = "x")` evaluates `expr` for the
+ * values of `x` it makes. The variable is no read of the caller's frame, its definition is the call.
+ */
+export interface BoundVariable {
+	/** the formals of the call, in order, to match the arguments against */
+	readonly formals:  readonly BrandedIdentifier[]
+	/** the formal of the argument evaluated with the variable */
+	readonly in:       BrandedIdentifier
+	/** the formal whose string names the variable */
+	readonly nameFrom: BrandedIdentifier
+	/** the name of the variable if no argument names it */
+	readonly name:     BrandedIdentifier
+}
+
+/** the environment without the frame a {@link BoundVariable} pushed onto the one of the call */
+function withoutFrameOf(env: REnvironmentInformation, call: REnvironmentInformation): REnvironmentInformation {
+	return env.level > call.level ? REnvironment.popLocal(env) : env;
+}
+
+/** the position of the argument evaluated with the {@link BoundVariable} and the frame to evaluate it in, `undefined` if the name is no string written down */
+function boundVariableFrame<OtherInfo>(
+	args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[],
+	rootId: NodeId,
+	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
+	bound: BoundVariable
+): { index: number, frame: (env: REnvironmentInformation) => REnvironmentInformation } | undefined {
+	const matched = FunctionSemantics.call.match.toNames(args, bound.formals);
+	const target = matched.get(bound.in);
+	const nameArg = matched.get(bound.nameFrom)?.value;
+	if(target === undefined || (nameArg !== undefined && !RString.is(nameArg))) {
+		return undefined;
+	}
+	const name = nameArg === undefined ? bound.name : Identifier.make(nameArg.content.str);
+	const definition = { nodeId: rootId, name, type: ReferenceType.Variable, definedAt: rootId, cds: data.cds } as const;
+	return {
+		index: args.indexOf(target),
+		frame: env => REnvironment.define(definition, false, REnvironment.pushLocal(env))
+	};
 }
 /** the {@link ResolveInfo} a handler continues to resolve with, plus the node it is asked to fold */
 export interface BuiltInEvalHandlerArgs extends ResolveInfo {
@@ -196,7 +239,7 @@ function defaultBuiltInProcessor<OtherInfo>(
 	args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[],
 	rootId: NodeId,
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
-	{ useAsProcessor = BuiltInProcName.Default, readAllArguments, cfg, cfgUnless, alternativeArgsFrom, hasUnknownSideEffects, locks, ambient, scope, treatAsFnCall, markArgsAsNSE: nse, markArgsAsMasked: masked, keepArgumentOut, sig, promises, readsFrame, readsDots }: DefaultBuiltInProcessorConfiguration
+	{ useAsProcessor = BuiltInProcName.Default, readAllArguments, cfg, cfgUnless, alternativeArgsFrom, hasUnknownSideEffects, locks, ambient, scope, treatAsFnCall, markArgsAsNSE: nse, markArgsAsMasked: masked, keepArgumentOut, sig, promises, readsFrame, readsDots, binds }: DefaultBuiltInProcessorConfiguration
 ): DataflowInformation {
 	if(scope !== undefined) {
 		/* what the scope does to the state around its code, then what the call itself does (`capture.output(..., file = "a.txt")` writes the file) */
@@ -210,6 +253,7 @@ function defaultBuiltInProcessor<OtherInfo>(
 	}
 	const first = firstParameterArgument(args, layout);
 	const nsePositions = nse === undefined ? undefined : new Set(nseArgumentPositions(nse, args.length, first));
+	const bound = binds === undefined ? undefined : boundVariableFrame(args, rootId, data, binds);
 	let lastEnv = data.environment;
 	const { information: processed, processedArguments } = processKnownFunctionCall({
 		name, args, rootId, data, sig, promises, alternativeArgsFrom,
@@ -217,15 +261,19 @@ function defaultBuiltInProcessor<OtherInfo>(
 		origin:             useAsProcessor,
 		nonFunction:        dataArgumentSymbols(args, sig),
 		/* an unevaluated argument must not read the current frame, so it is analyzed in a clean env like `quote` */
-		patchData:          nsePositions === undefined ? undefined : (d, index) => {
-			if(nsePositions.has(index)) {
-				lastEnv = d.environment;
-				return { ...d, environment: REnvironment.cleanOf(d.environment) };
+		patchData:          nsePositions === undefined && bound === undefined ? undefined : (d, index) => {
+			/* the frame of the bound variable ends with its argument */
+			const environment = withoutFrameOf(d.environment, data.environment);
+			if(nsePositions?.has(index)) {
+				lastEnv = environment;
+				return { ...d, environment: REnvironment.cleanOf(environment) };
+			} else if(bound?.index === index) {
+				return { ...d, environment: bound.frame(environment) };
 			}
-			return { ...d, environment: lastEnv };
+			return { ...d, environment: nsePositions === undefined ? environment : lastEnv };
 		}
 	});
-	let res = processed;
+	let res = bound === undefined ? processed : { ...processed, environment: withoutFrameOf(processed.environment, data.environment) };
 	if(nsePositions !== undefined) {
 		dropQuotedReferences(res, processedArguments, nsePositions, lastEnv);
 	}

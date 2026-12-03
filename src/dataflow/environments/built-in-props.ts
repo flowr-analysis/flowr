@@ -151,7 +151,23 @@ export enum SemanticCallTag {
 	/** registers a class, generic, method, or global name without computing anything else, like `setClass` or `utils::globalVariables` */
 	Declares        = 'declares',
 	/** reads which environment it runs in, like `environment()` or `parent.frame()`, so moving the call into another frame changes its result */
-	Frames          = 'reflects-frame'
+	Frames          = 'reflects-frame',
+	/** looks a name up by a string and answers whether it is bound, like `exists("x")` */
+	AsksExistence   = 'asks-existence',
+	/** looks a name up by a string and gives a default instead of failing if it is not bound, like `get0("x")` */
+	GetsIfPresent   = 'gets-if-present',
+	/** lists the names bound in an environment, like `ls()` */
+	ListsNames      = 'lists-names',
+	/** shows a value by its print method, which replays a recorded plot, like `print(p)` */
+	ShowsValue      = 'shows-value',
+	/** keeps the elements of the first vector that are not in the second, like `setdiff(ls(), "keep")` */
+	SetDifference   = 'set-difference',
+	/** ends rendering the document, so no later chunk runs, like `knitr::knit_exit()` */
+	EndsDocument    = 'ends-document',
+	/** records the plot drawn on the current device as a value, like `p <- recordPlot()` */
+	RecordsPlot     = 'records-plot',
+	/** sets the parent of an environment, like `parent.env(e) <- emptyenv()` */
+	SetsParentEnv   = 'sets-parent-env'
 }
 
 /** a bitfield of {@link ArgProp} */

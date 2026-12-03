@@ -106,12 +106,16 @@ function runsWith(call: RNodeWithParent, top: RNodeWithParent, info: CertainWarn
 	if((info.graph.getVertex(call.info.id)?.cds?.length ?? 0) > 0) {
 		return false;
 	}
-	for(let child = call, at = RNode.directParent(call, info.idMap); child !== top; child = at, at = RNode.directParent(at, info.idMap)) {
-		if(at === undefined || !evaluates(at, child, info)) {
+	let child = call;
+	for(const at of RNode.iterateParents(call, info.idMap)) {
+		if(child === top) {
+			return true;
+		} else if(!evaluates(at, child, info)) {
 			return false;
 		}
+		child = at;
 	}
-	return true;
+	return child === top;
 }
 
 /** Whether `parent` evaluates its child `child` as it runs, and lets a warning of it through. */

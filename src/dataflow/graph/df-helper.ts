@@ -20,7 +20,11 @@ import { type Environment, EnvType, REnvironment, type REnvironmentInformation }
 import { DepType } from '../../project/sigdb/schema';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RoleInParent } from '../../r-bridge/lang-4.x/ast/model/processing/role';
-import { EmptyArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { EmptyArgument, RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RPipe } from '../../r-bridge/lang-4.x/ast/model/nodes/r-pipe';
+import { RExpressionList } from '../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
+import { uniqueArray } from '../../util/collections/arrays';
+import { PipePlaceholder } from '../environments/pipe-placeholder';
 import { metaPackageCore } from '../../project/attached-packages';
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { RBinaryOp } from '../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
@@ -225,6 +229,51 @@ export const Dataflow = {
 	/** Whether the definition `def` is made by a super assignment (`v <<- 5`, `v$a <<- 5`), see {@link Dataflow.superAssigns}. */
 	definedBySuperAssignment(this: void, graph: DataflowGraph, def: NodeId): boolean {
 		return Dataflow.targetsOf(graph, def, EdgeType.DefinedBy).some(t => Dataflow.superAssigns(graph, t));
+	},
+	/**
+	 * Whether the use is the placeholder of a pipe around it, which stands for the value piped in rather than for a variable:
+	 * the `.` of magrittr's `ab %>% setdiff(b, .)` or the `_` of `x |> f(y = _)`. The pipe links the placeholder to its left-hand side.
+	 */
+	isPipePlaceholder(this: void, graph: DataflowGraph, id: NodeId): boolean {
+		const idMap = graph.idMap;
+		const reads = Dataflow.targetsOf(graph, id, EdgeType.Reads);
+		const name = NodeId.recoverName(id, idMap);
+		if(idMap === undefined || reads.length === 0 || !DfgVertex.isUse(graph.getVertex(id))) {
+			return false;
+		}
+		for(const parent of RNode.iterateParents(idMap.get(id), idMap)) {
+			if(RFunctionDefinition.is(parent)) {
+				return false;
+			} else if(!DfgVertex.hasOrigin(graph.getVertex(parent.info.id), BuiltInProcName.Pipe)) {
+				continue;
+			}
+			/* the placeholder belongs to the first pipe around it */
+			const lhs = RFunctionCall.is(parent) ? parent.arguments[0] : RBinaryOp.is(parent) || RPipe.is(parent) ? parent.lhs : undefined;
+			const value = RArgument.valueOf(lhs);
+			const placeholder = RPipe.is(parent) ? PipePlaceholder.Native : PipePlaceholder.Magrittr;
+			return value !== undefined && name === placeholder && reads.includes(value.info.id);
+		}
+		return false;
+	},
+	/**
+	 * The `source` calls that run the code of the file whose AST root is `root`: flowR links the entry point of sourced code to
+	 * the call that sources it, by a reads edge or, if the call may not run, by a control dependency. A file sourced by several
+	 * calls has one root per call (its ids carry the place of the call), unless it is a file of the project, which all share.
+	 * @example
+	 * ```ts
+	 * // `source("a.R")` in `main.R`: the root of `a.R` gives the id of that call
+	 * Dataflow.sourcingCalls(graph, rootOfA);
+	 * ```
+	 */
+	sourcingCalls(this: void, graph: DataflowGraph, root: RNode<ParentInformation>): NodeId[] {
+		const entry = RExpressionList.is(root) ? root.children.find(c => graph.hasVertex(c.info.id)) : undefined;
+		const vertex = entry === undefined ? undefined : graph.getVertex(entry.info.id);
+		if(entry === undefined || vertex === undefined) {
+			return [];
+		}
+		const candidates = [...Dataflow.targetsOf(graph, entry.info.id, EdgeType.Reads), ...(vertex.cds ?? []).map(cd => cd.id)];
+		const outside = (call: NodeId) => graph.idMap === undefined || RNode.findEnclosing(call, graph.idMap, n => n === root) === undefined;
+		return uniqueArray(candidates.filter(c => DfgVertex.hasOrigin(graph.getVertex(c), BuiltInProcName.Source) && outside(c)));
 	},
 
 	/** Every variable definition of the graph by its unquoted name, in a single pass. */

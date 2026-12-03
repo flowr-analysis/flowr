@@ -1,3 +1,6 @@
+/**
+ * @lintIgnore no-node-id-parsing the printer spells ids back as builder code
+ */
 /* v8 ignore start */
 /* this is a test-only utility */
 /**

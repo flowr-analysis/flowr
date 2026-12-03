@@ -4,7 +4,11 @@ import { Q } from '../../search/flowr-search-builder';
 import type { MergeableRecord } from '../../util/objects';
 import { SourceLocation, SourceRange } from '../../util/range';
 import { join as joinPath } from 'path';
-import { analyzeProject, checkOrder, describeLinks, firstWorkingOrder, projectEntry } from '../../notebook/cell-order';
+import { analyzeProject } from '../../notebook/cell-order';
+import { checkOrder } from '../../notebook/cell-session';
+import { describeLinks } from '../../notebook/cell-texts';
+import { firstWorkingOrder } from '../../notebook/order-search';
+import { projectEntry } from '../../notebook/notebook-cells';
 
 /** the rule has nothing to configure */
 export type ProjectEntryPointConfig = MergeableRecord;

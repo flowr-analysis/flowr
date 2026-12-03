@@ -3,7 +3,8 @@ import { EdgeType } from '../dataflow/graph/edge';
 import { type DataflowGraphVertexInfo, DfgVertex } from '../dataflow/graph/vertex';
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { SourceRange } from '../util/range';
-import { binds, type CellFacts, type CellIndex, type CellNeed, HazardKind, orderHazards } from './cell-order';
+import { binds, type CellFacts, type CellIndex, type CellNeed } from './cell-facts-model';
+import { HazardKind, orderHazards } from './order-hazards';
 
 /**
  * A cell graph is the dataflow graph of what the cells of a notebook read of each other: the vertices that read
@@ -25,7 +26,11 @@ export const CellGraph = {
 		const add = (id: NodeId) => {
 			const vertex = graph.getVertex(id);
 			if(vertex !== undefined && !result.hasVertex(id)) {
-				result.addVertex({ ...vertex, environment: undefined, ...DfgVertex.isFunctionDefinition(vertex) ? { subflow: { ...vertex.subflow, environment: undefined } } : {} } as DataflowGraphVertexInfo, undefined, true);
+				result.addVertex({
+					...vertex,
+					environment: undefined,
+					...DfgVertex.isFunctionDefinition(vertex) ? { subflow: { ...vertex.subflow, environment: undefined } } : {}
+				} as DataflowGraphVertexInfo, undefined, true);
 			}
 			return vertex !== undefined;
 		};
@@ -54,7 +59,9 @@ export const CellGraph = {
 		for(const id of graph.rootIds()) {
 			const node = graph.idMap?.get(id);
 			const line = SourceRange.getStartLine(node?.location);
-			const cell = line === undefined ? -1 : facts.findIndex(f => (f.cell.file === undefined || f.cell.file === node?.info.file) && line >= f.cell.from && line <= f.cell.to);
+			const cell = line === undefined ? -1 : facts.findIndex(f => {
+				return (f.cell.file === undefined || f.cell.file === node?.info.file) && line >= f.cell.from && line <= f.cell.to;
+			});
 			ids[cell]?.add(id);
 		}
 		return facts.map((_, i) => ({ label: label(i), ids: ids[i] }));

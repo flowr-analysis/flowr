@@ -1,4 +1,5 @@
-import type { CellIndex, CellNamer } from './cell-order';
+import type { CellIndex } from './cell-facts-model';
+import type { CellNamer } from './cell-texts';
 
 const Times = ['', 'once', 'twice', 'three times'];
 

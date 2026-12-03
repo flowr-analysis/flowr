@@ -1,4 +1,5 @@
 import { pkg, base } from './define-helpers';
+import type { BoundVariable } from '../built-in';
 import { sig, Forced } from './shared-signatures';
 import type { BuiltInDefinitions } from '../built-in-config';
 import { BuiltInOperators, OperatorCategory } from './base-operators';
@@ -43,6 +44,14 @@ export const StackEnvBuiltins = {
 	'.BaseEnv':          StackEnvKind.Base,
 	'.BaseNamespaceEnv': StackEnvKind.Base
 } as const satisfies Record<string, StackEnvKind>;
+
+/** The member of the objects knitr keeps its options in (`opts_chunk`, `opts_knit`) that sets options, `set` of `opts_chunk$set(echo = FALSE)`. */
+export const KnitrOptionSetter: BrandedIdentifier = 'set';
+
+/** The stack env kind the builtin or constant `name` denotes, or `undefined`. */
+export function stackEnvKindByName(name: BrandedIdentifier): StackEnvKind | undefined {
+	return (StackEnvBuiltins as Readonly<Record<BrandedIdentifier, StackEnvKind>>)[name];
+}
 
 /** The package exporting each plotting function flowR models, so {@link namespacePlotFunctions} can namespace it instead of leaving it bare (bare stays always-on, which is the conservative default for an unknown owner). */
 export const PlotFunctionPackages: Readonly<Record<string, readonly BrandedIdentifier[]>> = {
@@ -259,7 +268,7 @@ export const GgPlotAddons = ['ggdraw', 'last_plot'];
 
 /** The packages exporting magrittr's `%>%`: the tidyverse and friends re-export the very same function. */
 export const MagrittrPipePackages = [PkgName.Magrittr, PkgName.Dplyr, PkgName.Purrr, PkgName.Stringr, PkgName.Tibble,
-	PkgName.TidyR, PkgName.Testthat, PkgName.Magick, PkgName.Promises] as const;
+	PkgName.TidyR, PkgName.Testthat, PkgName.Magick, PkgName.Promises, PkgName.Janitor] as const;
 
 /** The packages re-exporting rlang's tidy-evaluation helpers unchanged. */
 export const TidyEvalPackages = [PkgName.Rlang, PkgName.Dplyr, PkgName.GgPlot2] as const;
@@ -433,6 +442,13 @@ export const AddsToPlot = [Ambient.plot.adds, ...BasePlot] as const;
 export const MayAddToPlot = [{ ...Ambient.plot.adds, when: { flag: 'add' } }, { ...Ambient.plot.resets, unless: { flag: 'add' } }, ...BasePlot] as const;
 /** `curve(f, add = TRUE)` with no device open warns and starts a new plot instead */
 export const CurvePlot = [{ ...Ambient.plot.adds, when: { flag: 'add' }, orStarts: 'device' }, ...MayAddToPlot.slice(1)] as const;
+/** `curve(sin(x))` evaluates `sin(x)` for the values of `x` it makes, or of the variable `xname` names */
+export const CurveVariable: BoundVariable = {
+	formals:  ['expr', 'from', 'to', 'n', 'add', 'type', 'xname'],
+	in:       'expr',
+	nameFrom: 'xname',
+	name:     'x'
+};
 /** a plot object (`ggplot`, `xyplot`), which draws once printed */
 export const BuildsPlot = Ambient.plot.builds;
 /** what building or adding to a ggplot does: the plot (the `+` the call is part of) becomes what `last_plot()` returns */

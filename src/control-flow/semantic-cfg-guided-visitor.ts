@@ -273,6 +273,7 @@ export class SemanticCfgGuidedVisitor<
 			case BuiltInProcName.ListToEnv:
 			case BuiltInProcName.Default:
 			case BuiltInProcName.DefaultReadAllArgs:
+			case BuiltInProcName.BindsVariable:
 			case BuiltInProcName.Function:
 			case BuiltInProcName.FunctionDefinition:
 			case BuiltInProcName.StringTemplate:

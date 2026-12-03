@@ -1,7 +1,7 @@
 import { relative } from 'path';
 import { assert, describe, test } from 'vitest';
 import { withTreeSitter } from '../_helper/shell';
-import { projectEntry } from '../../../src/notebook/cell-order';
+import { projectEntry } from '../../../src/notebook/notebook-cells';
 import { LintingResults } from '../../../src/linter/linter-format';
 import { LintQuickFixes } from '../../../src/linter/linter-fix';
 import { SourceLocation } from '../../../src/util/range';

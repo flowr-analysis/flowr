@@ -1,4 +1,5 @@
 import { arraySum } from '../util/collections/arrays';
+import { binomial, factorial } from '../util/numbers';
 
 /**
  * How often an order of a notebook runs each cell. Knitting runs every cell exactly once, while a live session may skip a
@@ -6,13 +7,25 @@ import { arraySum } from '../util/collections/arrays';
  * `print(p + q)` runs only as the first cell, the second, the first again, and the third).
  */
 export enum RunsPerCell {
-	/** every cell runs exactly once, as knitting does */
+	/**
+	 * Every cell runs exactly once, as knitting does.
+	 * @example cells `1, 2, 3` run as `1 2 3` or `2 1 3`, never as `1 2` or `1 2 1 3`
+	 */
 	Once = 'once',
-	/** a cell runs once or not at all */
+	/**
+	 * A cell runs once or not at all.
+	 * @example cells `1, 2, 3` run as `1 3` or `2 1`, never as `1 1`
+	 */
 	AtMostOnce = 'at-most-once',
-	/** every cell runs, and may run again */
+	/**
+	 * Every cell runs, and may run again.
+	 * @example cells `1, 2, 3` run as `1 2 1 3`, never as `1 3`
+	 */
 	AtLeastOnce = 'at-least-once',
-	/** a cell may run any number of times, none included */
+	/**
+	 * A cell may run any number of times, none included.
+	 * @example cells `1, 2, 3` run as `2 2` or `3 1 3`
+	 */
 	Any = 'any'
 }
 
@@ -27,20 +40,27 @@ export interface CellRuns {
 	readonly inline: RunsPerCell
 }
 
-/** `n!` */
-const factorial = (n: number) => Array.from({ length: n }, (_, i) => i + 1).reduce((a, b) => a * b, 1);
-/** `n` choose `k` */
-const choose = (n: number, k: number) => factorial(n) / (factorial(k) * factorial(n - k));
-
-/**
- * Which cell an order may run next, after the cell it ran last: any (a live session), never one above the last
- * (`never-jump-back`), never one more than a single step below it (`never-jump-ahead`), or only the last again or one that did
- * not run yet, so the runs of each cell form one block (`blocks`).
- */
+/** Which cell an order may run next, after the cell it ran last, see {@link mayMove}. */
 export enum CellMoves {
+	/**
+	 * Any cell, as in a live session.
+	 * @example after cell `3`, cell `1`, `3`, or `5` may run
+	 */
 	Any = 'any',
+	/**
+	 * Never a cell above the last.
+	 * @example after cell `3`, cell `3` or `5` may run, but not `1`
+	 */
 	NeverJumpBack = 'never-jump-back',
+	/**
+	 * Never a cell more than a single step below the last.
+	 * @example after cell `3`, cell `1`, `3`, or `4` may run, but not `5`
+	 */
 	NeverJumpAhead = 'never-jump-ahead',
+	/**
+	 * Only the last cell again or one that did not run yet, so the runs of each cell form one block.
+	 * @example after `1 2 2`, cell `2` or `3` may run, but not `1`
+	 */
 	Blocks = 'blocks'
 }
 
@@ -48,10 +68,10 @@ export enum CellMoves {
 export function mayMove(moves: CellMoves, order: readonly number[], cell: number): boolean {
 	const last = order.at(-1) ?? -1;
 	switch(moves) {
-		case CellMoves.NeverJumpBack:    return cell >= last;
+		case CellMoves.NeverJumpBack:  return cell >= last;
 		case CellMoves.NeverJumpAhead: return cell <= last + 1;
-		case CellMoves.Blocks:       return cell === last || !order.includes(cell);
-		default:                     return true;
+		case CellMoves.Blocks:         return cell === last || !order.includes(cell);
+		default:                       return true;
 	}
 }
 
@@ -67,8 +87,8 @@ export function possibleOrders(runs: readonly RunsPerCell[], moves = CellMoves.A
 	}
 	const must = runs.filter(runsEvery).length, may = runs.length - must, empty = must === 0 ? 1 : 0;
 	switch(moves) {
-		case CellMoves.NeverJumpBack:    return 2 ** may - empty;
+		case CellMoves.NeverJumpBack:  return 2 ** may - empty;
 		case CellMoves.NeverJumpAhead: return runs.length - Math.max(runs.findLastIndex(runsEvery), 0);
-		default:                     return arraySum(Array.from({ length: may + 1 }, (_, k) => choose(may, k) * factorial(must + k))) - empty;
+		default:                       return arraySum(Array.from({ length: may + 1 }, (_, k) => binomial(may, k) * factorial(must + k))) - empty;
 	}
 }

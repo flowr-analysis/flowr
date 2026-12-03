@@ -4,7 +4,12 @@ import { Q } from '../../search/flowr-search-builder';
 import type { MergeableRecord } from '../../util/objects';
 import { SourceLocation, SourceRange } from '../../util/range';
 import { applySplit, splitForCycle } from '../../notebook/cell-split';
-import { analyzeNotebook, type CellFacts, type CellIndex, CellResource, checkOrder, describeSymbol, notebookCells, reorderCells } from '../../notebook/cell-order';
+import { analyzeNotebook } from '../../notebook/cell-order';
+import { type CellFacts, type CellIndex, CellResource } from '../../notebook/cell-facts-model';
+import { describeSymbol } from '../../notebook/cell-texts';
+import { checkOrder } from '../../notebook/cell-session';
+import { notebookCells } from '../../notebook/notebook-cells';
+import { reorderCells } from '../../notebook/reorder-cells';
 
 /** the rule has nothing to configure */
 export type NotebookCellOrderConfig = MergeableRecord;

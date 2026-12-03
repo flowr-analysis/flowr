@@ -16,7 +16,7 @@ import { isRNull } from '../abstract-interpretation/data-frame/arguments';
 import { MaxDatasetColumns, datasetShape } from '../util/r-datasets';
 import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
 import type { DataflowGraph } from '../dataflow/graph/graph';
-import { CallRole, CallRoleTable, FrameColumnRole, FrameColumns, FrameMakerOptions } from '../dataflow/environments/default-builtin-config';
+import { FrameColumnRole, FrameColumns, FrameMakerOptions } from '../dataflow/environments/default-builtin-config';
 import { NodeValue } from '../dataflow/eval/resolve/node-value';
 import type { ResolveInfo } from '../dataflow/eval/resolve/alias-tracking';
 import { EnvironmentParent } from '../dataflow/environments/environment-parent';
@@ -275,7 +275,7 @@ export function stringsOf(node: RNode<ParentInformation> | typeof EmptyArgument 
 
 /** the values a call of `c` combines (`c(a, b)`), or the node itself */
 export function combined(node: RNode<ParentInformation> | undefined, c: FrameResolution): readonly (RNode<ParentInformation> | undefined)[] {
-	if(RFunctionCall.is(node) && CallRoleTable.plays(c.calledFunction(node.info.id), CallRole.Combines)) {
+	if(RFunctionCall.is(node) && c.calledFunction(node.info.id) !== undefined && DfgVertex.hasOrigin(c.graph.getVertex(node.info.id), BuiltInProcName.Vector)) {
 		return node.arguments.map(a => RArgument.valueOf(a));
 	}
 	return [node];

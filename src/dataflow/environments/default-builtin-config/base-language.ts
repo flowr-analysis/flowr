@@ -8,7 +8,7 @@ import { BuiltInEvalName } from '../built-in-eval-name';
 import { NseArguments } from '../../internal/process/functions/call/nse-kind';
 import { DataMaskingFunctionIdentifiers } from '../data-masking-functions';
 import { ArgProp, CallProp, SemanticCallTag } from '../built-in-props';
-import { namespacePlotFunctions, GgPlotCreate, TinyPlotCrate, GraphicsPlotCreate, VisiblePlotCreate, TinyPlotAddons, InvisibleGgPlotAddons, GgPlotImplicitAddons, PlotFunctionsWithAddParam, GraphicsPlotAddons, GgPlotAddons, MagrittrPipePackages, DbConnectSig, DbConnSig, DbReads, DbReadsWrites, DbPackages, OtherTransforms, ModelFits, toRegex, PlotAddonConfig, PlotCreateConfig, NewPlot, AddsToPlot, MayAddToPlot, CurvePlot, BuildsPlot } from './shared-configs';
+import { namespacePlotFunctions, GgPlotCreate, TinyPlotCrate, GraphicsPlotCreate, VisiblePlotCreate, TinyPlotAddons, InvisibleGgPlotAddons, GgPlotImplicitAddons, PlotFunctionsWithAddParam, GraphicsPlotAddons, GgPlotAddons, MagrittrPipePackages, DbConnectSig, DbConnSig, DbReads, DbReadsWrites, DbPackages, OtherTransforms, ModelFits, toRegex, PlotAddonConfig, PlotCreateConfig, NewPlot, AddsToPlot, MayAddToPlot, CurvePlot, CurveVariable, BuildsPlot } from './shared-configs';
 import type { AnyBuiltInDefinition } from '../built-in-config';
 import { Ambient } from '../ambient-effect';
 
@@ -33,7 +33,7 @@ export const LanguageDefinitions = [
 	// graphics addons
 	fn(namespacePlotFunctions(GraphicsPlotAddons), BuiltInProcName.Default, { ...PlotAddonConfig, props: CallProp.Invisible, ambient: AddsToPlot }, Primitive),
 	fn(namespacePlotFunctions([...PlotFunctionsWithAddParam]), BuiltInProcName.Default, { ...PlotAddonConfig, props: CallProp.Invisible, ambient: MayAddToPlot }, { overrides: true, assumePrimitive: true }),
-	fn(namespacePlotFunctions(['curve']), BuiltInProcName.Default, { ...PlotAddonConfig, props: CallProp.Invisible, ambient: CurvePlot }, { overrides: true, assumePrimitive: true }),
+	fn(namespacePlotFunctions(['curve']), BuiltInProcName.Default, { ...PlotAddonConfig, props: CallProp.Invisible, ambient: CurvePlot, binds: CurveVariable, useAsProcessor: BuiltInProcName.BindsVariable }, { overrides: true, assumePrimitive: true }),
 	fn(namespacePlotFunctions(GgPlotImplicitAddons.filter(f => !InvisibleGgPlotAddons.includes(f))), BuiltInProcName.Default, PlotAddonConfig, Primitive),
 	/* they change the theme every later ggplot is drawn with, like `theme_set` */
 	fn(namespacePlotFunctions(InvisibleGgPlotAddons), BuiltInProcName.Default, { ...PlotAddonConfig, props: CallProp.Invisible, ambient: [], hasUnknownSideEffects: true }, Primitive),

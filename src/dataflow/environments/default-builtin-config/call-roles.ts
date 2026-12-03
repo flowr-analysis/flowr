@@ -49,16 +49,6 @@ export enum CallRole {
 	 */
 	RecordsPlot = 'records-plot',
 	/**
-	 * Evaluates its expression for a variable it binds itself, `x` unless `xname` says otherwise.
-	 * @example `curve(sin(x), 0, 1)`
-	 */
-	BindsCurveVariable = 'binds-curve-variable',
-	/**
-	 * Combines its arguments into one vector or list.
-	 * @example `c("a", "b")`
-	 */
-	Combines = 'combines',
-	/**
 	 * Sets the parent of an environment, as a replacement function.
 	 * @example `parent.env(e) <- emptyenv()`
 	 */
@@ -74,8 +64,6 @@ const CallRoles: ReadonlyMap<CallRole, readonly Identifier[]> = new Map([
 	[CallRole.SetDifference, [Identifier.make('setdiff', PkgName.Base)]],
 	[CallRole.ExitsKnit, [Identifier.make('knit_exit', PkgName.Knitr)]],
 	[CallRole.RecordsPlot, [Identifier.make('recordPlot', PkgName.GrDevices)]],
-	[CallRole.BindsCurveVariable, [Identifier.make('curve', PkgName.Graphics)]],
-	[CallRole.Combines, [Identifier.make('c', PkgName.Base)]],
 	[CallRole.SetsParentEnvironment, [Identifier.make('parent.env<-', PkgName.Base)]]
 ]);
 

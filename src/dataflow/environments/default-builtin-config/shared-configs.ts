@@ -1,4 +1,5 @@
 import { pkg, base } from './define-helpers';
+import type { BoundVariable } from '../built-in';
 import { sig, Forced } from './shared-signatures';
 import type { BuiltInDefinitions } from '../built-in-config';
 import { BuiltInOperators, OperatorCategory } from './base-operators';
@@ -441,6 +442,13 @@ export const AddsToPlot = [Ambient.plot.adds, ...BasePlot] as const;
 export const MayAddToPlot = [{ ...Ambient.plot.adds, when: { flag: 'add' } }, { ...Ambient.plot.resets, unless: { flag: 'add' } }, ...BasePlot] as const;
 /** `curve(f, add = TRUE)` with no device open warns and starts a new plot instead */
 export const CurvePlot = [{ ...Ambient.plot.adds, when: { flag: 'add' }, orStarts: 'device' }, ...MayAddToPlot.slice(1)] as const;
+/** `curve(sin(x))` evaluates `sin(x)` for the values of `x` it makes, or of the variable `xname` names */
+export const CurveVariable: BoundVariable = {
+	formals:  ['expr', 'from', 'to', 'n', 'add', 'type', 'xname'],
+	in:       'expr',
+	nameFrom: 'xname',
+	name:     'x'
+};
 /** a plot object (`ggplot`, `xyplot`), which draws once printed */
 export const BuildsPlot = Ambient.plot.builds;
 /** what building or adding to a ggplot does: the plot (the `+` the call is part of) becomes what `last_plot()` returns */

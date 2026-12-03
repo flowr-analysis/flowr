@@ -34,6 +34,12 @@ export function definedBy(graph: DataflowGraph, id: NodeId): Origin[] {
 			: { type: OriginType.ConstantOrigin, id: target });
 }
 
+/** whether the use reads only a variable the call around it binds for its argument, as `curve(sin(x))` binds `x` */
+export function boundByCall(graph: DataflowGraph, id: NodeId): boolean {
+	const targets = Dataflow.targetsOf(graph, id, EdgeType.Reads);
+	return targets.length > 0 && targets.every(t => DfgVertex.hasOrigin(graph.getVertex(t), BuiltInProcName.BindsVariable));
+}
+
 /** whether a read target is a value, a definition, an argument, or the load of a library, which something an unassigned read may name */
 function isDefinitionLike(graph: DataflowGraph, target: NodeId): boolean {
 	const vertex = graph.getVertex(target);

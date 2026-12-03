@@ -15,7 +15,7 @@ import type { ControlDependency } from '../dataflow/info';
 import { DfEdge, EdgeType } from '../dataflow/graph/edge';
 import { CellResource, SymbolKind, variable } from './cell-facts-model';
 import { addedColumns } from './frame-columns';
-import { boundValue, definedBy, replacedElement } from './dataflow-reads';
+import { boundByCall, boundValue, definedBy, replacedElement } from './dataflow-reads';
 import { compactRecord } from '../util/objects';
 import type { CellFactsCollector } from './cell-facts-collector';
 import type { ColumnTracker } from './column-tracker';
@@ -73,7 +73,8 @@ export class ReadCollector {
 	/** whether the node reads or defines no name of the code, or one that is not a variable or function the cells could lack */
 	private isNoRead(id: NodeId, name: string, node: RNode<ParentInformation> | undefined): boolean {
 		return RSymbol.is(node) && Identifier.getNamespace(node.content) !== undefined || this.columns.formulaPronoun(name, id)
-			|| Dataflow.isPipePlaceholder(this.c.graph, id) || this.columns.newColumnName(node) || this.columns.curveVariable(name, id);
+			|| Dataflow.isPipePlaceholder(this.c.graph, id) || this.columns.newColumnName(node)
+			|| DfgVertex.isUse(this.c.graph.getVertex(id)) && boundByCall(this.c.graph, id);
 	}
 
 	/** whether the definition binds a value that is given by a pipe or as an argument (and no replacement) */

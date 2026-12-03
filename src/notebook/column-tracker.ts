@@ -20,7 +20,7 @@ import { uniqueArray } from '../util/collections/arrays';
 import { getOrSet } from '../util/collections/defaultmap';
 import { baseRExportOwner, isBaseRPackage } from '../util/r-base-packages';
 import { datasetShape } from '../util/r-datasets';
-import { CallRole, FrameColumnRole, FrameColumns } from '../dataflow/environments/default-builtin-config';
+import { FrameColumnRole, FrameColumns } from '../dataflow/environments/default-builtin-config';
 import { type CellEffect, CellResource, type CellSymbol, SymbolKind, column, providedByR, resource, variable } from './cell-facts-model';
 import { type ColumnOp, frameColumns, indexedColumns, meetColumns, opColumns, rootData, rootFrame } from './frame-columns';
 import type { CellFactsCollector, CellRead } from './cell-facts-collector';
@@ -201,20 +201,6 @@ export class ColumnTracker {
 	/** whether the name is a pronoun of a formula (`.`, `.x`, `..1`) */
 	public formulaPronoun(name: string, id: NodeId): boolean {
 		return /^\.([xy]|\.\d+)?$/.test(name) && this.c.inFormula(id);
-	}
-
-	/** whether the name is the variable `curve(sin(x))` evaluates its expression for, which it binds to `x` (or to what `xname` names) itself */
-	public curveVariable(name: string, id: NodeId): boolean {
-		let node = this.c.ast.idMap.get(id);
-		for(const parent of RNode.iterateParents(node, this.c.ast.idMap)) {
-			if(RFunctionCall.is(parent) && this.c.plays(parent.info.id, CallRole.BindsCurveVariable)) {
-				const expr = this.c.argOf(parent.info.id, ['expr'], 0);
-				const xname = this.c.argOf(parent.info.id, ['xname']);
-				return expr === RArgument.valueOf(node) && name === (RString.is(xname) ? xname.content.str : 'x');
-			}
-			node = parent;
-		}
-		return false;
 	}
 
 	/** whether the node is the name of a column a call makes (`gather(d, key = variable)`), which is no read */

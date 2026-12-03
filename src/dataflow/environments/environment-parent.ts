@@ -13,7 +13,9 @@ import { MatchArgs } from '../graph/match-args';
 import { BuiltInProcName } from './built-in-proc-name';
 import { type BrandedIdentifier, Identifier, PkgName } from './identifier';
 import { isRNull } from '../../abstract-interpretation/data-frame/arguments';
-import { CallRole, CallRoleTable, StackEnvKind, stackEnvKindByName } from './default-builtin-config';
+import { StackEnvKind, stackEnvKindByName } from './default-builtin-config';
+import { callFnProps } from './query-fn-props';
+import { SemanticCallTag } from './built-in-props';
 import { OriginType } from '../origin/dfg-get-origin';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 
@@ -75,7 +77,7 @@ function stackEnvKindOf(node: RNode<ParentInformation> | undefined, graph: Dataf
 /** Whether the node `id` is a call of the replacement function that sets the parent of an environment (`parent.env<-`). */
 function setsParentOf(id: NodeId, graph: DataflowGraph, shadowed: ShadowedNames): boolean {
 	const vertex = graph.getVertex(id);
-	return DfgVertex.isFunctionCall(vertex) && CallRoleTable.plays(resolvedFunction(id, graph, shadowed), CallRole.SetsParentEnvironment);
+	return DfgVertex.isFunctionCall(vertex) && resolvedFunction(id, graph, shadowed) !== undefined && callFnProps(id, graph)?.tags?.includes(SemanticCallTag.SetsParentEnv) === true;
 }
 
 /** Whether the argument is not given or is `NULL`, which R takes for the default (`list2env(x, envir = NULL)`). */

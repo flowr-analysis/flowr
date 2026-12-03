@@ -1,8 +1,9 @@
+import { SemanticCallTag } from '../dataflow/environments/built-in-props';
 import { RNode } from '../r-bridge/lang-4.x/ast/model/model';
 import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { type DataflowGraphVertexFunctionCall, type DataflowGraphVertexInfo, DfgVertex, VertexType } from '../dataflow/graph/vertex';
 import { Identifier } from '../dataflow/environments/identifier';
-import { CallRole, KnitrOptionSetter } from '../dataflow/environments/default-builtin-config';
+import { KnitrOptionSetter } from '../dataflow/environments/default-builtin-config';
 import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
 import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RSymbol } from '../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
@@ -31,7 +32,7 @@ type CallVertex = Extract<DataflowGraphVertexInfo, DataflowGraphVertexFunctionCa
  * and `undefined` for a call listing only some (`ls(pattern = "^a")`).
  */
 function listsAll(c: CellFactsCollector, node: RNode<ParentInformation> | undefined): { readonly hidden: boolean } | undefined {
-	if(!RFunctionCall.is(node) || !c.plays(node.info.id, CallRole.ListsNames)) {
+	if(!RFunctionCall.is(node) || !c.tagged(node.info.id, SemanticCallTag.ListsNames)) {
 		return undefined;
 	}
 	const all = c.argOf(node.info.id, ['all.names']);
@@ -138,7 +139,7 @@ export class SessionEffects {
 			}
 		}
 		const value = this.c.argOf(id, ['list']);
-		const setdiff = RFunctionCall.is(value) && this.c.plays(value.info.id, CallRole.SetDifference) ? value : undefined;
+		const setdiff = RFunctionCall.is(value) && this.c.tagged(value.info.id, SemanticCallTag.SetDifference) ? value : undefined;
 		const listed = listsAll(this.c, setdiff === undefined ? value : RArgument.valueOf(setdiff.arguments[0]));
 		if(listed === undefined) {
 			stringsOf(value, this.c).forEach(name => remove({ removes: resource(CellResource.Variable, name) }));
@@ -167,7 +168,7 @@ export class SessionEffects {
 	/** the effects of `knit_exit()` and of `opts_chunk$set(...)`-like calls of the knitr cells */
 	private knitr(id: NodeId, vertex: CallVertex): void {
 		const node = this.c.ast.idMap.get(id);
-		if(this.c.plays(id, CallRole.ExitsKnit) && (vertex.cds?.length ?? 0) === 0 && !this.c.bodies.has(id)) {
+		if(this.c.tagged(id, SemanticCallTag.EndsDocument) && (vertex.cds?.length ?? 0) === 0 && !this.c.bodies.has(id)) {
 			this.c.effect(id, { binds: KnitExitState });
 		}
 		const knitrOptions = this.optionsSetBy(node);

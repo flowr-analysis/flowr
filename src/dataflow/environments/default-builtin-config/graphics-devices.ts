@@ -49,7 +49,7 @@ export const GraphicsDefinitions = [
 		{ overrides: true, assumePrimitive: true }),
 	/* `recordPlot()` makes an object of the plot open now, which printing (`p`) or `replayPlot(p)` draws as a new plot */
 	fn(pkg(PkgName.GrDevices, 'recordPlot'), BuiltInProcName.Default,
-		{ libFn: true, ambient: [BuildsPlot, ...ReadsPlot], tags: [SemanticCallTag.Graphics], sig: sig({ '...': ArgProp.Forced }) }, Primitive),
+		{ libFn: true, ambient: [BuildsPlot, ...ReadsPlot], tags: [SemanticCallTag.Graphics, SemanticCallTag.RecordsPlot], sig: sig({ '...': ArgProp.Forced }) }, Primitive),
 	fn(pkg(PkgName.GrDevices, 'replayPlot'), BuiltInProcName.Default,
 		{ libFn: true, props: CallProp.Invisible, ambient: NewPlot, tags: [SemanticCallTag.Graphics], sig: sig({ x: ArgProp.Forced, reloadPkgs: ArgProp.Forced }) }, Primitive),
 	fn(pkg(PkgName.GrDevices, 'dev.off'), BuiltInProcName.Default,

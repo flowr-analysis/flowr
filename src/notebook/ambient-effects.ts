@@ -1,3 +1,4 @@
+import { SemanticCallTag } from '../dataflow/environments/built-in-props';
 import { RNode } from '../r-bridge/lang-4.x/ast/model/model';
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { DfgVertex } from '../dataflow/graph/vertex';
@@ -8,7 +9,7 @@ import { AmbientAccess, AmbientAccessKind } from '../dataflow/graph/ambient-acce
 import { type AmbientAccessSummary, AmbientPart, AmbientVerb } from '../dataflow/environments/ambient-effect';
 import { holds } from '../dataflow/internal/process/functions/call/built-in/built-in-ambient-state';
 import { AmbientStateName } from '../dataflow/environments/ambient-state-name';
-import { CallRole, RGenerics, plotFunctionOwners, statedSignatureOf } from '../dataflow/environments/default-builtin-config';
+import { RGenerics, plotFunctionOwners, statedSignatureOf } from '../dataflow/environments/default-builtin-config';
 import { RSymbol } from '../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RFunctionCall } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
@@ -127,13 +128,13 @@ export class AmbientEffects {
 	private replaysRecorded(id: NodeId): boolean {
 		const { ast, graph } = this.c;
 		const node = ast.idMap.get(id);
-		const prints = RFunctionCall.is(node) && this.c.plays(node.info.id, CallRole.Prints);
+		const prints = RFunctionCall.is(node) && this.c.tagged(node.info.id, SemanticCallTag.ShowsValue);
 		const shown = prints ? RArgument.valueOf(node.arguments[0]) : node;
 		return RSymbol.is(shown) && (Dataflow.origin(graph, shown.info.id) ?? []).some(o => {
 			const def = o.type === OriginType.ReadVariableOrigin ? ast.idMap.get(o.id) : undefined;
 			const assignment = def === undefined ? undefined : RNode.directParent(def, ast.idMap);
 			const value = RBinaryOp.is(assignment) && assignment.lhs === def ? assignment.rhs : undefined;
-			return RFunctionCall.is(value) && this.c.plays(value.info.id, CallRole.RecordsPlot);
+			return RFunctionCall.is(value) && this.c.tagged(value.info.id, SemanticCallTag.RecordsPlot);
 		});
 	}
 

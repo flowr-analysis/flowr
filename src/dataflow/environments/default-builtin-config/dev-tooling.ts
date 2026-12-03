@@ -78,7 +78,7 @@ export const ToolingDefinitions = [
 	/* the objects knitr keeps its options in, `opts_chunk$set(eval = FALSE)` */
 	constant(pkg(PkgName.Knitr, 'opts_chunk', 'opts_knit'), Top),
 	/* ends knitting after the chunk it is in */
-	fn(pkg(PkgName.Knitr, 'knit_exit'), BuiltInProcName.Default, { libFn: true, props: CallProp.Invisible }),
+	fn(pkg(PkgName.Knitr, 'knit_exit'), BuiltInProcName.Default, { libFn: true, props: CallProp.Invisible, tags: [SemanticCallTag.EndsDocument] }),
 	fn(pkg(PkgName.Knitr, 'purl'), BuiltInProcName.DefaultReadAllArgs,
 		{ libFn: true, tags: CopiesFiles, sig: sig({ input: Forced.Resource, output: Forced.Resource | ArgProp.Written, '...': ArgProp.Flag }) }),
 	fn(pkg(PkgName.Knitr, 'read_chunk'), BuiltInProcName.DefaultReadAllArgs,

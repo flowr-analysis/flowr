@@ -1,3 +1,5 @@
+import { callFnProps, builtInLookup  } from '../dataflow/environments/query-fn-props';
+import { SemanticCallTag } from '../dataflow/environments/built-in-props';
 import type { ReadOnlyFlowrAnalyzerContext } from '../project/context/flowr-analyzer-context';
 import type { DataflowInformation } from '../dataflow/info';
 import type { NormalizedAst, ParentInformation } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
@@ -11,7 +13,7 @@ import { RValue } from '../dataflow/eval/values/r-value';
 import { type BrandedIdentifier, Identifier } from '../dataflow/environments/identifier';
 import { DotsParameterName, matchArgumentsToParameters } from '../util/arg-matching';
 import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
-import { CallRole, CallRoleTable, statedSignatureOf, statedSignatures } from '../dataflow/environments/default-builtin-config';
+import { statedSignatureOf, statedSignatures } from '../dataflow/environments/default-builtin-config';
 import { attachesPackage } from '../queries/catalog/dependencies-query/function-info/library-functions';
 import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RNumber } from '../r-bridge/lang-4.x/ast/model/nodes/r-number';
@@ -20,7 +22,6 @@ import { EmptyArgument, RFunctionCall } from '../r-bridge/lang-4.x/ast/model/nod
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { catches } from '../dataflow/fn/exceptions-of-function';
 import type { BuiltInLookup } from '../dataflow/fn/frame-reflection';
-import { builtInLookup } from '../dataflow/environments/query-fn-props';
 import { MatchArgs } from '../dataflow/graph/match-args';
 import { RIfThenElse } from '../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
 import { RForLoop } from '../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
@@ -262,9 +263,9 @@ export class CellFactsCollector {
 		return DfgVertex.hasOrigin(this.graph.getVertex(id ?? ''), proc);
 	}
 
-	/** whether the function the call calls, as flowR resolved it, plays the role */
-	public plays(id: NodeId, role: CallRole): boolean {
-		return CallRoleTable.plays(this.calledFunction(id), role);
+	/** whether the function the call calls, as flowR resolved it, carries the tag in its built-in config */
+	public tagged(id: NodeId, tag: SemanticCallTag): boolean {
+		return this.calledFunction(id) !== undefined && callFnProps(id, this.graph)?.tags?.includes(tag) === true;
 	}
 
 	/**
@@ -384,7 +385,7 @@ export class CellFactsCollector {
 
 	/** whether the condition is a call of `exists` asking for the name */
 	private asksFor(condition: RNode<ParentInformation>, name: string): boolean {
-		return RFunctionCall.is(condition) && this.plays(condition.info.id, CallRole.AsksExistence) && condition.arguments.some(a => {
+		return RFunctionCall.is(condition) && this.tagged(condition.info.id, SemanticCallTag.AsksExistence) && condition.arguments.some(a => {
 			const value = RArgument.valueOf(a);
 			return RString.is(value) && value.content.str === name;
 		});
@@ -529,7 +530,7 @@ export class CellFactsCollector {
 		}
 		const callee = this.graph.getVertex(id);
 		const redefined = DfgVertex.isFunctionCall(callee) && this.shadowed.has(Identifier.getName(callee.name));
-		const asks = (this.plays(id, CallRole.AsksExistence) || this.plays(id, CallRole.GetsIfPresent)) && !this.stopsOn(id);
+		const asks = (this.tagged(id, SemanticCallTag.AsksExistence) || this.tagged(id, SemanticCallTag.GetsIfPresent)) && !this.stopsOn(id);
 		const ofR = baseRExportOwner(named.content.str) !== undefined;
 		return compactRecord({
 			...variable(named.content.str, SymbolKind.Any),

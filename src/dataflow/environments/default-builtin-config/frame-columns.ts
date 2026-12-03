@@ -94,7 +94,7 @@ const FrameColumnRoles: readonly (readonly [FrameColumnRole, readonly Identifier
 	[FrameColumnRole.MakesFrame, [Identifier.make('data.frame', PkgName.Base), ...Identifier.fromAll(PkgName.Tibble, ['tibble', 'data_frame'])]],
 	[FrameColumnRole.Joins, [Identifier.make('merge', PkgName.Base), ...Identifier.fromAll(PkgName.Dplyr, ['left_join', 'right_join', 'inner_join', 'full_join', 'bind_cols'])]],
 	[FrameColumnRole.BindsNamed, [Identifier.make('cbind', PkgName.Base)]],
-	[FrameColumnRole.NamesColumns, [Identifier.make('names'), Identifier.make('colnames')]],
+	[FrameColumnRole.NamesColumns, [Identifier.make('names<-', PkgName.Base), Identifier.make('colnames<-', PkgName.Base)]],
 	[FrameColumnRole.ConvertsFrame, [...Identifier.fromAllIn([PkgName.Tibble, PkgName.Dplyr], ['as_tibble']), Identifier.make('as.data.frame', PkgName.Base)]],
 	[FrameColumnRole.Selects, [Identifier.make('select', PkgName.Dplyr)]],
 	[FrameColumnRole.SelectsByArgument, [Identifier.make('subset', PkgName.Base)]],

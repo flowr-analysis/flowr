@@ -241,13 +241,17 @@ export const Dataflow = {
 		if(idMap === undefined || reads.length === 0 || !DfgVertex.isUse(graph.getVertex(id))) {
 			return false;
 		}
-		for(const pipe of RNode.iterateParents(idMap.get(id), idMap)) {
-			const lhs = RFunctionCall.is(pipe) ? pipe.arguments[0] : RBinaryOp.is(pipe) || RPipe.is(pipe) ? pipe.lhs : undefined;
-			const value = RArgument.valueOf(lhs);
-			const placeholder = RPipe.is(pipe) ? PipePlaceholder.Native : PipePlaceholder.Magrittr;
-			if(value !== undefined && name === placeholder && reads.includes(value.info.id) && DfgVertex.hasOrigin(graph.getVertex(pipe.info.id), BuiltInProcName.Pipe)) {
-				return true;
+		for(const parent of RNode.iterateParents(idMap.get(id), idMap)) {
+			if(RFunctionDefinition.is(parent)) {
+				return false;
+			} else if(!DfgVertex.hasOrigin(graph.getVertex(parent.info.id), BuiltInProcName.Pipe)) {
+				continue;
 			}
+			/* the placeholder belongs to the first pipe around it */
+			const lhs = RFunctionCall.is(parent) ? parent.arguments[0] : RBinaryOp.is(parent) || RPipe.is(parent) ? parent.lhs : undefined;
+			const value = RArgument.valueOf(lhs);
+			const placeholder = RPipe.is(parent) ? PipePlaceholder.Native : PipePlaceholder.Magrittr;
+			return value !== undefined && name === placeholder && reads.includes(value.info.id);
 		}
 		return false;
 	},

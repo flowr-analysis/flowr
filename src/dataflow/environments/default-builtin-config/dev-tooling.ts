@@ -74,6 +74,8 @@ export const ToolingDefinitions = [
 	/* rendering a document reads it, writes what it renders to (named after the input unless given), and, but for purl, runs its code */
 	fn(pkg(PkgName.Knitr, 'knit', 'knit_child'), BuiltInProcName.Default,
 		{ libFn: true, readAllArguments: true, hasUnknownSideEffects: true, tags: CopiesFiles, sig: sig({ input: Forced.Resource, output: Forced.Resource | ArgProp.Written, '...': ArgProp.Flag }) }),
+	/* ends knitting after the chunk it is in */
+	fn(pkg(PkgName.Knitr, 'knit_exit'), BuiltInProcName.Default, { libFn: true, props: CallProp.Invisible }),
 	fn(pkg(PkgName.Knitr, 'purl'), BuiltInProcName.DefaultReadAllArgs,
 		{ libFn: true, tags: CopiesFiles, sig: sig({ input: Forced.Resource, output: Forced.Resource | ArgProp.Written, '...': ArgProp.Flag }) }),
 	fn(pkg(PkgName.Knitr, 'read_chunk'), BuiltInProcName.DefaultReadAllArgs,

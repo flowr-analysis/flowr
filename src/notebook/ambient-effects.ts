@@ -3,12 +3,12 @@ import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { DfgVertex } from '../dataflow/graph/vertex';
 import { Dataflow } from '../dataflow/graph/df-helper';
 import { OriginType } from '../dataflow/origin/dfg-get-origin';
-import { type BrandedNamespace, Identifier, PkgName } from '../dataflow/environments/identifier';
+import { type BrandedNamespace, Identifier } from '../dataflow/environments/identifier';
 import { AmbientAccess, AmbientAccessKind } from '../dataflow/graph/ambient-access';
 import { type AmbientAccessSummary, AmbientPart, AmbientVerb } from '../dataflow/environments/ambient-effect';
 import { holds } from '../dataflow/internal/process/functions/call/built-in/built-in-ambient-state';
 import { AmbientStateName } from '../dataflow/environments/ambient-state-name';
-import { RGenerics, plotFunctionOwners, statedSignatureOf } from '../dataflow/environments/default-builtin-config';
+import { CallRole, RGenerics, plotFunctionOwners, statedSignatureOf } from '../dataflow/environments/default-builtin-config';
 import { RSymbol } from '../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RFunctionCall } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
@@ -127,13 +127,13 @@ export class AmbientEffects {
 	private replaysRecorded(id: NodeId): boolean {
 		const { ast, graph } = this.c;
 		const node = ast.idMap.get(id);
-		const shown = RFunctionCall.isNamed(node, Identifier.make('print')) ? RArgument.valueOf(node.arguments[0]) : node;
+		const prints = RFunctionCall.is(node) && this.c.plays(node.info.id, CallRole.Prints);
+		const shown = prints ? RArgument.valueOf(node.arguments[0]) : node;
 		return RSymbol.is(shown) && (Dataflow.origin(graph, shown.info.id) ?? []).some(o => {
 			const def = o.type === OriginType.ReadVariableOrigin ? ast.idMap.get(o.id) : undefined;
 			const assignment = def === undefined ? undefined : RNode.directParent(def, ast.idMap);
 			const value = RBinaryOp.is(assignment) && assignment.lhs === def ? assignment.rhs : undefined;
-			const fn = RFunctionCall.is(value) ? this.c.calledFunction(value.info.id) : undefined;
-			return fn !== undefined && Identifier.matches(fn, Identifier.make('recordPlot', PkgName.GrDevices));
+			return RFunctionCall.is(value) && this.c.plays(value.info.id, CallRole.RecordsPlot);
 		});
 	}
 

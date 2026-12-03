@@ -154,12 +154,17 @@ export class NeedResolver {
 	}
 
 	/**
-	 * Drops the needs for columns the notebook as written misses although every cell providing them ran before, until it
-	 * misses no more: flowR then misjudged the data. A column only a later cell provides is one a different order provides.
+	 * Drops the needs for columns the notebook as written misses although every cell providing them ran before without
+	 * failing, until it misses no more: flowR then misjudged the data. A column only a later cell or one that failed
+	 * provides is one a different order provides.
 	 */
 	private dropMissingColumns(): void {
-		const missingColumns = () => checkOrder(this.facts, this.facts.keys().toArray())
-			.flatMap(f => f.missing.filter(n => this.isColumn(n) && n.providers.every(p => p < f.cell)));
+		const missingColumns = () => {
+			const failures = checkOrder(this.facts, this.facts.keys().toArray());
+			const failed = new Set(failures.map(f => f.cell));
+			const ranBefore = (provider: CellIndex, cell: CellIndex) => provider < cell && !failed.has(provider);
+			return failures.flatMap(f => f.missing.filter(n => this.isColumn(n) && n.providers.every(p => ranBefore(p, f.cell))));
+		};
 		for(let missing = missingColumns(); missing.length > 0; missing = missingColumns()) {
 			for(const f of this.facts) {
 				f.needs = f.needs.filter(n => !this.isColumn(n) || !missing.some(m => m.id === n.id));
@@ -629,7 +634,8 @@ class CellResolution {
 				providers: libProviders,
 				...read.soft ? { soft: true } : {}
 			});
-		} else if(unreadable && !provides(this.f, symbol) && this.r.failsToRead(read.id, read.name)) {
+		} else if(unreadable && read.of === undefined && !provides(this.f, symbol) && this.r.failsToRead(read.id, read.name)) {
+			/* a read in the body of a function fails only as the function is called, so it stays a need of the call (see `of`) */
 			this.lack(u);
 		} else if(base === undefined && this.r.avoidable(read)) {
 			this.need(u, { anyOf: [symbol], providers: [] });

@@ -113,4 +113,7 @@ export const AuditCases: readonly AuditCase[] = [
 	{ name: 'col10-count-column', cells: ['library(dplyr)\nd <- tibble(a = c(1, 1, 2))', 'd <- d %>% count(a)', 'v <- d %>% filter(n > 1)', 'n <- 3'], console: '0123 0132 0312 0321 3012 3021', imprecise: { why: 'dplyr exports a function n, so flowR takes it for what filter reads where the data may lack the column', console: '0123 0132 0213 0231 0312 0321 3012 3021', knit: '0123 0132 0213 0231 0312 0321 3012 3021' } },
 	{ name: 'e01-rm-own-frame', cells: ['x <- 1', 'f <- function() { x <- 2; rm(x, envir = environment()) }; f()', 'print(x)'], console: '012 021 102' },
 	{ name: 'col11-formula-names-r-function', cells: ['d <- data.frame(a = 1:3)', 'lm(c ~ a, data = d)', 'd$c <- 1:3'], console: '021' },
+	{ name: 'f01-body-reads-unbound', cells: ['print(f())', 'f <- function() undefinedq', 'f <- function() 1'], console: '120 201 / 21' },
+	{ name: 'col12-column-from-failed-cell', cells: ['d$b <- d$a * 2', 'lm(b ~ a, data = d)', 'd <- data.frame(a = 1:3)'], console: '201' },
+	{ name: 'col13-column-value-calls-namesake', cells: ['d <- data.frame(a = 1:3)', 'lm(c ~ a, data = d)', 'd$c <- c(2, 4, 7)'], console: '021' },
 ];

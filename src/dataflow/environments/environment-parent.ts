@@ -4,7 +4,7 @@ import { EmptyArgument, RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RSymbol } from '../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RNumber } from '../../r-bridge/lang-4.x/ast/model/nodes/r-number';
-import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { DataflowGraph } from '../graph/graph';
 import { type DataflowGraphVertexInfo, DfgVertex } from '../graph/vertex';
 import { EdgeType } from '../graph/edge';
@@ -12,6 +12,9 @@ import { Dataflow } from '../graph/df-helper';
 import { MatchArgs } from '../graph/match-args';
 import { BuiltInProcName } from './built-in-proc-name';
 import { type BrandedIdentifier, Identifier } from './identifier';
+import { CallRole, CallRoleTable, StackEnvKind, stackEnvKindByName } from './default-builtin-config';
+import { OriginType } from '../origin/dfg-get-origin';
+import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 
 /** The parent an environment is made with, which decides what a lookup in it finds beyond its own bindings. */
 export enum EnvParent {
@@ -43,10 +46,18 @@ export type EnvParents = readonly EnvParent[];
 /** the names of the argument naming the environment a call works in */
 export const EnvironmentNames: readonly BrandedIdentifier[] = ['envir', 'env', 'pos'];
 
-/** calls that give the global environment wherever they run in a notebook, as its functions are defined there */
-const GlobalCalls: ReadonlySet<BrandedIdentifier> = new Set<BrandedIdentifier>(['globalenv', 'topenv']);
-/** calls that give the frame of the code running them, the global environment only at the top level */
-const FrameCalls: ReadonlySet<BrandedIdentifier> = new Set<BrandedIdentifier>(['environment', 'parent.frame']);
+/** The kind of stack environment the node denotes as flowR resolved it, so a user definition of the same name denotes none. */
+function stackEnvKindOf(node: RNode<ParentInformation> | undefined, graph: DataflowGraph): StackEnvKind | undefined {
+	let name: BrandedIdentifier | undefined;
+	if(RSymbol.is(node)) {
+		const constant = Dataflow.origin(graph, node.info.id)?.find(o => o.type === OriginType.ConstantOrigin && NodeId.isBuiltIn(o.id));
+		name = constant !== undefined && NodeId.isBuiltIn(constant.id) ? NodeId.fromBuiltIn(constant.id) : undefined;
+	} else if(RFunctionCall.is(node)) {
+		const fn = Dataflow.qualify(node.info.id, graph);
+		name = fn === undefined ? undefined : Identifier.getName(fn);
+	}
+	return name === undefined ? undefined : stackEnvKindByName(name);
+}
 
 /**
  * Helper object for the parents environments are made with and for code naming the global environment, see {@link EnvParent}.
@@ -55,17 +66,18 @@ const FrameCalls: ReadonlySet<BrandedIdentifier> = new Set<BrandedIdentifier>(['
 export const EnvironmentParent = {
 	name: 'EnvironmentParent',
 	/**
-	 * The parent the call `node` gives as an environment: none for `emptyenv()`, the base environment for `baseenv()`, else the global one.
+	 * The parent the call `node` gives as an environment: none for `emptyenv()`, the base environment for `baseenv()` or `.BaseEnv`, else the global one.
 	 * @example
 	 * ```ts
-	 * EnvironmentParent.named(emptyenvCall); // EnvParent.Empty
+	 * EnvironmentParent.named(emptyenvCall, graph); // EnvParent.Empty
 	 * ```
 	 */
-	named(this: void, node: RNode<ParentInformation> | undefined): EnvParent {
-		if(RFunctionCall.isNamed(node, Identifier.make('emptyenv'))) {
+	named(this: void, node: RNode<ParentInformation> | undefined, graph: DataflowGraph): EnvParent {
+		const kind = stackEnvKindOf(node, graph);
+		if(kind === StackEnvKind.Empty) {
 			return EnvParent.Empty;
 		}
-		return RFunctionCall.isNamed(node, Identifier.make('baseenv')) ? EnvParent.Base : EnvParent.Global;
+		return kind === StackEnvKind.Base ? EnvParent.Base : EnvParent.Global;
 	},
 	/**
 	 * The list a call makes a new environment of, whose names it binds.
@@ -77,7 +89,7 @@ export const EnvironmentParent = {
 	 */
 	listOf(this: void, node: RNode<ParentInformation> | undefined, graph: DataflowGraph): RFunctionCall<ParentInformation> | undefined {
 		const toEnv = DfgVertex.hasOrigin(graph.getVertex(node?.info.id ?? ''), BuiltInProcName.ListToEnv);
-		if(!RFunctionCall.is(node) || !toEnv && !RFunctionCall.isNamed(node, Identifier.make('as.environment')) || node.arguments.length !== 1 && !toEnv) {
+		if(!RFunctionCall.is(node) || !toEnv && stackEnvKindOf(node, graph) !== StackEnvKind.Named || node.arguments.length !== 1 && !toEnv) {
 			return undefined;
 		}
 		const list = RArgument.valueOf(node.arguments[0]);
@@ -89,25 +101,26 @@ export const EnvironmentParent = {
 	 * with, or what `parent.env(e) <- emptyenv()` sets, {@link EnvParent.Other} for any other value, `undefined` if the definition
 	 * changes only a part of the value (`e$a <- 1`), which keeps the parent.
 	 */
-	ofDefinition(this: void, def: NodeId, graph: DataflowGraph, ast: NormalizedAst): EnvParent | undefined {
+	ofDefinition(this: void, def: NodeId, graph: DataflowGraph, ast: NormalizedAst, ctx: ReadOnlyFlowrAnalyzerContext): EnvParent | undefined {
 		const vertex = graph.getVertex(def);
 		if(!DfgVertex.isVariableDefinition(vertex)) {
 			return undefined;
 		}
 		const value = vertex.source?.length === 1 ? ast.idMap.get(vertex.source[0]) : undefined;
-		const replaces = Dataflow.targetsOf(graph, def, EdgeType.DefinedBy).map(t => graph.getVertex(t)).some(t => DfgVertex.isFunctionCall(t) && Identifier.getName(t.name) === 'parent.env<-');
+		const replaces = Dataflow.targetsOf(graph, def, EdgeType.DefinedBy).map(t => graph.getVertex(t)).some(t => DfgVertex.isFunctionCall(t) && CallRoleTable.plays(Dataflow.qualify(t.id, graph), CallRole.SetsParentEnvironment));
 		if(!replaces && vertex.par === true) {
 			return undefined;
 		}
 		const made = value === undefined ? undefined : graph.getVertex(value.info.id);
 		const args = DfgVertex.isFunctionCall(made) ? made.args : [];
-		const argument = (names: readonly BrandedIdentifier[], position?: number) => MatchArgs.valueOf(args, ast.idMap, names, position);
+		const formals = RFunctionCall.is(value) ? MatchArgs.formalsOf(value, graph, ctx) : undefined;
+		const argument = (names: readonly BrandedIdentifier[], position?: number) => MatchArgs.valueOf(args, ast.idMap, names, position, formals);
 		if(replaces) {
-			return EnvironmentParent.named(value);
+			return EnvironmentParent.named(value, graph);
 		} else if(DfgVertex.hasOrigin(made, BuiltInProcName.NewEnv)) {
-			return EnvironmentParent.named(argument(['parent'], 1));
+			return EnvironmentParent.named(argument(['parent'], 1), graph);
 		} else if(DfgVertex.hasOrigin(made, BuiltInProcName.ListToEnv) && argument(EnvironmentNames, 1) === undefined) {
-			return EnvironmentParent.named(argument(['parent']));
+			return EnvironmentParent.named(argument(['parent']), graph);
 		}
 		return EnvironmentParent.listOf(value, graph) === undefined ? EnvParent.Other : EnvParent.Empty;
 	},
@@ -127,28 +140,27 @@ export const EnvironmentParent = {
 	 * give its own frame or that of its caller.
 	 * @example
 	 * ```ts
-	 * EnvironmentParent.namesGlobal(node, ast.idMap); // true for `.GlobalEnv`, false for `environment()` in a function
+	 * EnvironmentParent.namesGlobal(node, ast.idMap, graph); // true for `.GlobalEnv`, false for `environment()` in a function
 	 * ```
 	 */
-	namesGlobal(this: void, node: RNode<ParentInformation>, idMap: AstIdMap<ParentInformation>): boolean {
-		if(RSymbol.is(node)) {
-			return node.content === Identifier.make('.GlobalEnv');
-		} else if(RNumber.is(node)) {
+	namesGlobal(this: void, node: RNode<ParentInformation>, idMap: AstIdMap<ParentInformation>, graph: DataflowGraph): boolean {
+		if(RNumber.is(node)) {
 			return node.content.num === 1;
-		} else if(!RFunctionCall.is(node) || node.arguments.length > 0) {
-			return false;
 		}
-		return RFunctionCall.isNamed(node, GlobalCalls)
-			|| RFunctionCall.isNamed(node, FrameCalls) && RNode.strictlyEnclosingFunction(node.info.id, idMap) === undefined;
+		const kind = stackEnvKindOf(node, graph);
+		if(kind === StackEnvKind.Global) {
+			return !RFunctionCall.is(node) || node.arguments.length === 0;
+		}
+		const frame = kind === StackEnvKind.Current || kind === StackEnvKind.CallerFrame;
+		return frame && RFunctionCall.is(node) && node.arguments.length === 0 && RNode.strictlyEnclosingFunction(node.info.id, idMap) === undefined;
 	},
-	/** Whether the call works in the global environment, as its `envir` names it (`rm(x, envir = globalenv())`), `undefined` if it names none. */
-	inGlobal(this: void, vertex: DataflowGraphVertexInfo | undefined, ast: NormalizedAst): boolean | undefined {
-		const envir = DfgVertex.isFunctionCall(vertex) ? vertex.args.find(a => a !== EmptyArgument && a.name === 'envir') : undefined;
-		const value = envir === undefined || envir === EmptyArgument ? undefined : RArgument.valueOf(ast.idMap.get(envir.nodeId));
-		return value === undefined ? undefined : EnvironmentParent.namesGlobal(value, ast.idMap);
+	/** Whether the call works in the global environment, as its environment argument names it (`rm(x, envir = globalenv())`), `undefined` if it names none. */
+	inGlobal(this: void, vertex: DataflowGraphVertexInfo | undefined, ast: NormalizedAst, graph: DataflowGraph): boolean | undefined {
+		const value = DfgVertex.isFunctionCall(vertex) ? MatchArgs.valueOf(vertex.args, ast.idMap, EnvironmentNames) : undefined;
+		return value === undefined ? undefined : EnvironmentParent.namesGlobal(value, ast.idMap, graph);
 	},
-	/** Whether the call works in an environment its `envir` names other than the global one (`rm(x, envir = e)`). */
-	inOther(this: void, vertex: DataflowGraphVertexInfo | undefined, ast: NormalizedAst): boolean {
-		return EnvironmentParent.inGlobal(vertex, ast) === false;
+	/** Whether the call works in an environment its environment argument names other than the global one (`rm(x, envir = e)`). */
+	inOther(this: void, vertex: DataflowGraphVertexInfo | undefined, ast: NormalizedAst, graph: DataflowGraph): boolean {
+		return EnvironmentParent.inGlobal(vertex, ast, graph) === false;
 	}
 } as const;

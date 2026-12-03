@@ -1,17 +1,14 @@
 import { CellMoves, type CellRuns, RunsPerCell, mayMove, repeats, runsEvery } from './runs-per-cell';
 import { CellRunner } from '../project/plugins/file-plugins/files/cell-runner';
-import { uniqueArray } from '../util/collections/arrays';
-import { AnyName, AnyValue, type Session, SessionKey } from './cell-states';
+import { AnyName, AnyValue, type CellSet, EntryNumbers, type Session, SessionKey, holdsCell, setOfCells, stateKeyOf } from './cell-states';
 import { type CellFacts, type CellIndex, type CellNeed, type CellSymbol, matches, takes } from './cell-facts-model';
 import { checkOrder, missingIn, run, wantedSymbols } from './cell-session';
 
 /** the cells that ran and the session after them, the same for two paths that lead to the same state */
-export function stateKey(order: readonly CellIndex[], session: Session, moves: CellMoves): string {
-	const ran = uniqueArray(order).sort((x, y) => x - y);
-	const held = [...session].sort(([x], [y]) => x.localeCompare(y));
+function stateKey(numbers: EntryNumbers, order: readonly CellIndex[], session: Session, moves: CellMoves): string {
 	/* where the next cell may move to depends on the last one, unless any move is allowed */
-	const last = moves === CellMoves.Any ? -1 : order.at(-1);
-	return JSON.stringify([ran, held, last]);
+	const last = moves === CellMoves.Any ? undefined : order.at(-1);
+	return stateKeyOf(numbers, { cells: setOfCells(order), last, session });
 }
 
 /** how often an order runs each of the cells, as `runs` says for all of them or for code cells and inline code apart */
@@ -34,17 +31,23 @@ export function* workingOrders(facts: readonly CellFacts[], withLacks = false, r
 	const each = runsOf(facts, runs);
 	const order: CellIndex[] = [];
 	const again = each.some(repeats);
-	const seen = new Set<string | undefined>([stateKey([], new Map(), moves)]);
+	const numbers = new EntryNumbers();
+	const seen = new Set<string | undefined>([stateKey(numbers, [], new Map(), moves)]);
 	function* extend(session: Session): Generator<CellIndex[]> {
 		let extended = false;
-		const ran = new Set(order), complete = ranMust(each, order);
-		const cells = again ? facts.keys().toArray().sort((a, b) => Number(ran.has(a)) - Number(ran.has(b))) : facts.keys();
-		for(const i of again && (ran.size === facts.length || order.length >= facts.length * 2) ? [] : cells) {
+		const ran = new Set(order);
+		const complete = ranMust(each, order);
+		let cells: Iterable<CellIndex> = facts.keys();
+		if(again) {
+			const exhausted = ran.size === facts.length || order.length >= facts.length * 2;
+			cells = exhausted ? [] : facts.keys().toArray().sort((a, b) => Number(ran.has(a)) - Number(ran.has(b)));
+		}
+		for(const i of cells) {
 			if((repeats(each[i]) || !ran.has(i)) && mayMove(moves, order, i) && missingIn(session, facts[i], withLacks).every(n => n.soft)) {
 				const next = new Map(session);
 				run(next, facts[i]);
 				order.push(i);
-				const key = again ? stateKey(order, next, moves) : undefined;
+				const key = again ? stateKey(numbers, order, next, moves) : undefined;
 				if(key === undefined || !seen.has(key)) {
 					extended = true;
 					seen.add(key);
@@ -70,11 +73,22 @@ export const ranMust = (each: readonly RunsPerCell[], order: readonly CellIndex[
  * it fails. If a cell that has to run never may (`z <- w + 1` and `w <- z + 1`), no order runs all, which this tells at once,
  * where the search would try every order of the other cells first.
  */
-export function mayComplete(facts: readonly CellFacts[], each: readonly RunsPerCell[], session: Session = new Map(), ran: ReadonlySet<CellIndex> = new Set()): boolean {
+export function mayComplete(facts: readonly CellFacts[], each: readonly RunsPerCell[], session: Session = new Map(), ran: CellSet = 0n): boolean {
 	/* what the session may hold under each key: what it holds now and whatever a cell that may run binds */
-	const now = new Map<string, Pick<CellSymbol, 'kind' | 'types' | 'plain'>[]>([...session].map(([k, v]) => [k, [v]]));
-	const held = new Map(now);
-	const hold = (key: string, value: Pick<CellSymbol, 'kind' | 'types' | 'plain'>) => held.set(key, [...held.get(key) ?? [], value]);
+	const now = new Map<string, Pick<CellSymbol, 'kind' | 'types' | 'plain'>[]>();
+	const held = new Map<string, Pick<CellSymbol, 'kind' | 'types' | 'plain'>[]>();
+	for(const [key, entry] of session) {
+		now.set(key, [entry]);
+		held.set(key, [entry]);
+	}
+	const hold = (key: string, value: Pick<CellSymbol, 'kind' | 'types' | 'plain'>) => {
+		const values = held.get(key);
+		if(values === undefined) {
+			held.set(key, [value]);
+		} else {
+			values.push(value);
+		}
+	};
 	const skipped = (f: CellFacts) => f.cell.tolerant === true || f.cell.runner === CellRunner.Knitr && SessionKey.knitSkips.some(k => held.has(k));
 	const bound = (need: CellNeed) => {
 		if(need.soft === true || need.of !== undefined || need.absent === true || need.unless !== undefined) {
@@ -91,7 +105,7 @@ export function mayComplete(facts: readonly CellFacts[], each: readonly RunsPerC
 	for(let grew = true; grew;) {
 		grew = false;
 		for(const [i, f] of facts.entries()) {
-			if(!ran.has(i) && !may.has(i) && (skipped(f) || f.needs.every(bound))) {
+			if(!holdsCell(ran, i) && !may.has(i) && (skipped(f) || f.needs.every(bound))) {
 				may.add(i);
 				grew = true;
 				for(const e of f.effects) {
@@ -103,7 +117,7 @@ export function mayComplete(facts: readonly CellFacts[], each: readonly RunsPerC
 			}
 		}
 	}
-	return each.every((r, i) => !runsEvery(r) || ran.has(i) || may.has(i));
+	return each.every((r, i) => !runsEvery(r) || holdsCell(ran, i) || may.has(i));
 }
 
 /** Whether the `order` runs every cell that `runs` asks it to run. */
@@ -164,11 +178,12 @@ export const MaxRememberedStates = 100_000;
 export function searchOnce(facts: readonly CellFacts[], each: readonly RunsPerCell[], end: number, moves: CellMoves, limit: number, tries = Infinity): OrderCount & { readonly first?: CellIndex[] } {
 	const order: CellIndex[] = [];
 	const known = new Map<string, number>();
+	const numbers = new EntryNumbers();
 	let steps = 0, tried = 0, late = false;
 	let first: CellIndex[] | undefined;
 	const count = (session: Session): number => {
-		const key = stateKey(order, session, moves);
-		const done = known.get(key) ?? (mayComplete(facts, each, session, new Set(order)) ? undefined : 0);
+		const key = stateKey(numbers, order, session, moves);
+		const done = known.get(key) ?? (mayComplete(facts, each, session, setOfCells(order)) ? undefined : 0);
 		if(done !== undefined) {
 			tried += done === 0 ? 1 : 0;
 			if(known.size < MaxRememberedStates) {

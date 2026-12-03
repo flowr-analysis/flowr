@@ -4,7 +4,7 @@ import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { DfgVertex } from '../dataflow/graph/vertex';
 import { Dataflow } from '../dataflow/graph/df-helper';
 import { OriginType } from '../dataflow/origin/dfg-get-origin';
-import { type BrandedNamespace, Identifier, PkgName } from '../dataflow/environments/identifier';
+import { type BrandedIdentifier, type BrandedNamespace, Identifier } from '../dataflow/environments/identifier';
 import { builtInLookup } from '../dataflow/environments/query-fn-props';
 import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
 import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
@@ -20,7 +20,7 @@ import { uniqueArray } from '../util/collections/arrays';
 import { getOrSet } from '../util/collections/defaultmap';
 import { baseRExportOwner, isBaseRPackage } from '../util/r-base-packages';
 import { datasetShape } from '../util/r-datasets';
-import { FrameColumnRole, FrameColumns } from '../dataflow/environments/default-builtin-config';
+import { CallRole, FrameColumnRole, FrameColumns } from '../dataflow/environments/default-builtin-config';
 import { type CellEffect, CellResource, type CellSymbol, SymbolKind, column, providedByR, resource, variable } from './cell-facts-model';
 import { type ColumnOp, frameColumns, indexedColumns, meetColumns, opColumns, rootData, rootFrame } from './frame-columns';
 import type { CellFactsCollector, CellRead } from './cell-facts-collector';
@@ -41,7 +41,7 @@ interface KnownColumns {
 }
 
 /** the names of the arguments that give a call its data (or the environment it works in) */
-const DataArguments: readonly string[] = ['data', '.data', 'envir', 'env'];
+const DataArguments: readonly BrandedIdentifier[] = ['data', '.data', 'envir', 'env'];
 
 /**
  * The data frames, data masks, and data tables of a notebook: which names a call evaluates within its data, what columns a
@@ -177,9 +177,9 @@ export class ColumnTracker {
 	/** the data the call gives the node `id` below its argument `from` */
 	private dataOfCall(at: RFunctionCall<ParentInformation>, from: RNode<ParentInformation>, id: NodeId): RNode<ParentInformation> | undefined {
 		const args = at.arguments.flatMap(a => a === EmptyArgument || a === from ? [] : [a]);
-		const named = args.find(a => a.name !== undefined && DataArguments.includes(String(Identifier.getName(a.name.content))));
-		if(named !== undefined && !(RSymbol.is(named.value) && named.value.lexeme === '.')) {
-			return named.value;
+		const named = this.c.namedArgOf(at.info.id, DataArguments);
+		if(named !== undefined && named !== RArgument.valueOf(from) && !(RSymbol.is(named) && named.lexeme === '.')) {
+			return named;
 		}
 		const piped = this.pipedInto(at);
 		if(piped !== undefined) {
@@ -207,13 +207,10 @@ export class ColumnTracker {
 	public curveVariable(name: string, id: NodeId): boolean {
 		let node = this.c.ast.idMap.get(id);
 		for(const parent of RNode.iterateParents(node, this.c.ast.idMap)) {
-			const fn = RFunctionCall.is(parent) ? this.c.calledFunction(parent.info.id) : undefined;
-			if(RFunctionCall.is(parent) && fn !== undefined && Identifier.matches(fn, Identifier.make('curve', PkgName.Graphics))) {
-				const args = parent.arguments.flatMap(a => a === EmptyArgument ? [] : [a]);
-				const named = (formal: string) => args.find(a => a.name !== undefined && Identifier.getName(a.name.content) === formal);
-				const expr = named('expr') ?? args.find(a => a.name === undefined);
-				const xname = RArgument.valueOf(named('xname'));
-				return expr === node && name === (RString.is(xname) ? xname.content.str : 'x');
+			if(RFunctionCall.is(parent) && this.c.plays(parent.info.id, CallRole.BindsCurveVariable)) {
+				const expr = this.c.argOf(parent.info.id, ['expr'], 0);
+				const xname = this.c.argOf(parent.info.id, ['xname']);
+				return expr === RArgument.valueOf(node) && name === (RString.is(xname) ? xname.content.str : 'x');
 			}
 			node = parent;
 		}
@@ -311,7 +308,7 @@ export class ColumnTracker {
 			if(!RAccess.is(node) || node.operator !== '[' || !RSymbol.is(node.accessed)) {
 				continue;
 			}
-			const { names, rows } = indexedColumns(node);
+			const { names, rows } = indexedColumns(node, this.c);
 			for(const name of rows && names.length < 2 ? [] : names) {
 				this.c.read({ ...variable(name, SymbolKind.Value), id, call: false, data: node.accessed.info.id, column: true });
 			}
@@ -357,11 +354,7 @@ export class ColumnTracker {
 		const assignment = target === undefined ? undefined : RNode.directParent(target, ast.idMap);
 		const fit = RBinaryOp.is(assignment) && assignment.lhs.info.id === def ? assignment.rhs : undefined;
 		const fn = RFunctionCall.is(fit) ? this.c.calledFunction(fit.info.id) : undefined;
-		const formula = FrameColumns.plays(fn, FrameColumnRole.FitsFormula) && RFunctionCall.is(fit)
-			? RArgument.valueOf(fit.arguments
-				.flatMap(a => a === EmptyArgument ? [] : [a])
-				.find(a => a.name === undefined || Identifier.getName(a.name.content) === 'formula'))
-			: undefined;
+		const formula = FrameColumns.plays(fn, FrameColumnRole.FitsFormula) && RFunctionCall.is(fit) ? this.c.argOf(fit.info.id, ['formula'], 0) : undefined;
 		if(!RBinaryOp.is(formula) || formula.operator !== '~') {
 			return undefined;
 		}
@@ -389,11 +382,8 @@ export class ColumnTracker {
 			if(!FrameColumns.plays(fn, FrameColumnRole.Predicts) || !RFunctionCall.is(node)) {
 				continue;
 			}
-			const args = node.arguments.flatMap(a => a === EmptyArgument ? [] : [a]);
-			const positional = args.filter(a => a.name === undefined);
-			const model = RArgument.valueOf(positional[0]);
-			const newdata = args.find(a => a.name !== undefined && Identifier.getName(a.name.content) === 'newdata') ?? positional[1];
-			const columns = this.madeColumns(RArgument.valueOf(newdata)) ?? [];
+			const model = this.c.argOf(id, ['object'], 0);
+			const columns = this.madeColumns(this.c.argOf(id, ['newdata'], 1)) ?? [];
 			const fitted = RSymbol.is(model) ? this.bindings.filter(b => b.frame === Identifier.getName(model.content) && !b.keeps) : [];
 			if(!RSymbol.is(model) || columns.length === 0 || fitted.every(b => this.fits(b.at, columns))) {
 				continue;

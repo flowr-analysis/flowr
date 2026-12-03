@@ -44,6 +44,11 @@ export const StackEnvBuiltins = {
 	'.BaseNamespaceEnv': StackEnvKind.Base
 } as const satisfies Record<string, StackEnvKind>;
 
+/** The stack env kind the builtin or constant `name` denotes, or `undefined`. */
+export function stackEnvKindByName(name: BrandedIdentifier): StackEnvKind | undefined {
+	return (StackEnvBuiltins as Readonly<Record<BrandedIdentifier, StackEnvKind>>)[name];
+}
+
 /** The package exporting each plotting function flowR models, so {@link namespacePlotFunctions} can namespace it instead of leaving it bare (bare stays always-on, which is the conservative default for an unknown owner). */
 export const PlotFunctionPackages: Readonly<Record<string, readonly BrandedIdentifier[]>> = {
 	DHARMa:     ['plotSimulatedResiduals'],

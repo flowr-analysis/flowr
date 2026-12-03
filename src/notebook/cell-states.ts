@@ -1,8 +1,8 @@
-import { AmbientStateName, KeyedState, UnknownKey } from '../dataflow/environments/ambient-state-name';
+import { AmbientStateName, EntryState, KeyedState } from '../dataflow/environments/ambient-state-name';
 import { type CellRunner, RunnerFreshState, freshStateOf } from '../project/plugins/file-plugins/files/cell-runner';
 import type { RValueTypes } from '../dataflow/environments/guard-facts';
 import { ErrorTolerantValues, NonExecutableEvalValues } from '../project/plugins/file-plugins/files/flowr-rmarkdown-file';
-import { type CellEffect, CellResource, type CellSymbol, type HeldFunction, SymbolKind, resource } from './cell-facts-model';
+import { type CellEffect, CellResource, type CellSymbol, type CellIndex, type HeldFunction, SymbolKind, resource } from './cell-facts-model';
 
 /** What of a {@link CellSymbol} tells where the session holds it. */
 export type KeySymbol = Pick<CellSymbol, 'resource' | 'name' | 'maybe'>;
@@ -17,6 +17,9 @@ export interface SessionEntry {
 	readonly fns?:     readonly HeldFunction[]
 	readonly stacked?: true
 }
+
+/** What a {@link SessionEntry} holds beyond what it stands for. */
+export type SessionValue = Omit<SessionEntry, 'resource' | 'name' | 'stacked'>;
 
 /** The session between cells: what is bound, by {@link SessionKey}, and to what. */
 export type Session = Map<string, SessionEntry>;
@@ -42,16 +45,14 @@ function symbolOf(e: CellEffect): KeySymbol | undefined {
 	return undefined;
 }
 
-export const stacks = (session: Session, symbol: KeySymbol) => symbol.resource === CellResource.Attached && session.has(keyOf(symbol)) ? { stacked: true } as const : {};
-
 export const PlotState = resource(CellResource.State, 'plot');
 
 /** the state of warnings being errors, which `options(warn = 2)` surely puts the session in */
-export const WarnsAsErrorsState = resource(CellResource.State, AmbientStateName.warnsAsErrorsSurely.slice(1));
+export const WarnsAsErrorsState = resource(CellResource.State, AmbientStateName.bareName(AmbientStateName.warnsAsErrorsSurely));
 
 export const WarnLevelState = resource(CellResource.State, 'option:warn');
 
-export const DeviceState = resource(CellResource.State, AmbientStateName.deviceOpener.slice(1));
+export const DeviceState = resource(CellResource.State, AmbientStateName.bareName(AmbientStateName.deviceOpener));
 
 /** a package option of knitr, and the values that set it */
 export interface KnitrOption {
@@ -104,8 +105,18 @@ export const SessionKey = {
 	/** what the effect puts into the session or removes from it */
 	symbolOf,
 	/** the entry that holds the symbol, to which `value` adds what the entry holds */
-	entry(this: void, s: KeySymbol, value: Pick<SessionEntry, 'kind'> = AnyValue): readonly [string, SessionEntry] {
+	entry(this: void, s: KeySymbol, value: SessionValue = AnyValue): readonly [string, SessionEntry] {
 		return [keyOf(s), { ...value, resource: s.resource, name: s.name }];
+	},
+	/**
+	 * Puts the symbol into the session holding `value`, and returns its key. Attaching what the session holds already stacks it,
+	 * so that one `detach` leaves it.
+	 */
+	put(this: void, session: Session, s: KeySymbol, value: SessionValue = AnyValue): string {
+		const key = keyOf(s);
+		const stacked = s.resource === CellResource.Attached && session.has(key);
+		session.set(key, { ...value, resource: s.resource, name: s.name, ...stacked ? { stacked: true } as const : {} });
+		return key;
 	},
 	/** the keys of {@link KnitSkips} */
 	knitSkips: KnitSkips.map(keyOf)
@@ -133,17 +144,89 @@ export interface TrackedState {
  * or the working directory. The coarse rest (all options, every file, the output stream) would tie every cell to every other.
  */
 export function trackedState(state: AmbientStateName): TrackedState | undefined {
+	const bare = AmbientStateName.bareName(state);
 	if(state === AmbientStateName.rng || state === AmbientStateName.workingDirectory) {
-		return { symbol: resource(CellResource.State, state.slice(1)) };
+		return { symbol: resource(CellResource.State, bare) };
 	}
 	const entry = AmbientStateName.entryOf(state);
-	if(entry === undefined || entry.key.split(':').at(-1) === UnknownKey || entry.state === 'sink') {
+	if(entry === undefined || entry.unnamed || entry.state === EntryState.Sink) {
 		return undefined;
-	} else if(entry.state === 'file') {
+	} else if(entry.state === EntryState.File) {
 		return { symbol: resource(CellResource.File, entry.key) };
 	}
 	return {
-		symbol: resource(CellResource.State, state.slice(1)),
+		symbol: resource(CellResource.State, bare),
 		...entry.state === KeyedState.SearchPath ? { entry: entry.key } : {}
 	};
+}
+
+/** A set of cells, bit `i` standing for cell `i`, which stays small and hashes fast as a key of the states a search goes through. */
+export type CellSet = bigint;
+
+/** the cells of a set of cells */
+export function* cellsIn(set: CellSet): Generator<CellIndex> {
+	for(let i = 0; set !== 0n; i++, set >>= 1n) {
+		if((set & 1n) === 1n) {
+			yield i;
+		}
+	}
+}
+
+/** the set of the one cell `i` */
+export const cellBit = (i: CellIndex): CellSet => 1n << BigInt(i);
+
+/** the set of the cells in `order` */
+export function setOfCells(order: Iterable<CellIndex>): CellSet {
+	let set = 0n;
+	for(const cell of order) {
+		set |= cellBit(cell);
+	}
+	return set;
+}
+
+/** whether the set holds the cell */
+export function holdsCell(set: CellSet, i: CellIndex): boolean {
+	return ((set >> BigInt(i)) & 1n) === 1n;
+}
+
+/** A value of the session by number, the same for the same text, each value turned into text once. */
+export class EntryNumbers {
+	private readonly numbers = new WeakMap<SessionEntry, number>();
+	private readonly texts = new Map<string, number>();
+
+	/** the number of the entry */
+	public numberOf(entry: SessionEntry): number {
+		let n = this.numbers.get(entry);
+		if(n === undefined) {
+			const text = JSON.stringify(entry);
+			n = this.texts.get(text) ?? this.texts.size;
+			this.texts.set(text, n);
+			this.numbers.set(entry, n);
+		}
+		return n;
+	}
+}
+
+/** What a state of a search over the orders of cells is made of. */
+export interface SearchState {
+	/** the cells that ran, or those left */
+	readonly cells:      CellSet
+	/** the cell that ran last, where the next cell may move to depends on it */
+	readonly last?:      CellIndex
+	readonly session:    Session
+	/** the keys of the session that decide what the rest of an order does, all if omitted */
+	readonly readLater?: (key: string) => boolean
+}
+
+/** The key of a state: two paths that lead to the same key have the same orders to go on with. */
+export function stateKeyOf(numbers: EntryNumbers, state: SearchState): string {
+	const held: string[] = [];
+	for(const [key, entry] of state.session) {
+		if(state.readLater === undefined || state.readLater(key)) {
+			held.push(`${key}\u0000${numbers.numberOf(entry)}`);
+		}
+	}
+	held.sort();
+	const last = state.last === undefined ? '' : String(state.last);
+	return `${state.cells.toString(36)} ${last} ${held.join('\u0001')}`;
 }

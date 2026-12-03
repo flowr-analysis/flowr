@@ -130,7 +130,7 @@ export class ReadCollector {
 			...partial ? { part: element?.at ?? true } : {},
 			...aliased ? { alias: alias.lexeme } : {}
 		});
-		const added = addedColumns(id, graph, ast, fn => this.c.calledFunction(fn), partial || piped, this.c.attachedAnywhere);
+		const added = addedColumns(id, this.c, partial || piped, this.c.attachedAnywhere);
 		this.columns.bindings.push({ at, frame: RString.unquote(name), ...added });
 	}
 

@@ -4,7 +4,7 @@ import { uniqueArray } from '../util/collections/arrays';
 import { UnionFind } from '../util/collections/union-find';
 import { log10BigInt, log10Factorial } from '../util/numbers';
 import seedrandom from 'seedrandom';
-import { AnyValue, KeptStates, type KeySymbol, KnitSkips, type Session, SessionKey } from './cell-states';
+import { AnyValue, type CellSet, EntryNumbers, KeptStates, type KeySymbol, KnitSkips, type Session, SessionKey, cellBit, cellsIn, stateKeyOf } from './cell-states';
 import { type CellEffect, type CellFacts, type CellIndex, type CellNeed, CellResource, type CellSymbol, SymbolKind, variable } from './cell-facts-model';
 import { bindingOf, keysOf, missingIn, run, wantedSymbols } from './cell-session';
 import { getOrSet } from '../util/collections/defaultmap';
@@ -174,24 +174,17 @@ export function interactionGroups(facts: readonly CellFacts[]): InteractionGroup
 	return { groups: tied.groups(), reads };
 }
 
-/** A set of cells, bit `i` standing for cell `i`, which stays small and hashes fast as a key of the states a count goes through. */
-export type CellSet = bigint;
-
-/** the cells of a set of cells */
-export function* cellsIn(set: CellSet): Generator<CellIndex> {
-	for(let i = 0; set !== 0n; i++, set >>= 1n) {
-		if((set & 1n) === 1n) {
-			yield i;
-		}
-	}
-}
-
-/** the set of the one cell `i` */
-export const cellBit = (i: CellIndex): CellSet => 1n << BigInt(i);
-
 /** what a reader sees of a value of the session: its kind and types, if it holds no function (`undefined` if it does, as then what counts may change) */
-export const plainValue = (v: Pick<CellSymbol, 'kind' | 'types' | 'plain'> & { readonly fns?: readonly unknown[] }) => (v.fns ?? []).length > 0 ? undefined
-	: `${v.kind ?? SymbolKind.Any} ${v.types ?? ''} ${v.types === undefined ? '' : v.plain === true ? 'plain' : v.plain ?? ''}`;
+export function plainValue(v: Pick<CellSymbol, 'kind' | 'types' | 'plain'> & { readonly fns?: readonly unknown[] }): string | undefined {
+	if((v.fns ?? []).length > 0) {
+		return undefined;
+	}
+	let plain = '';
+	if(v.types !== undefined) {
+		plain = v.plain === true ? 'plain' : String(v.plain ?? '');
+	}
+	return `${v.kind ?? SymbolKind.Any} ${v.types ?? ''} ${plain}`;
+}
 
 /** the plain value (see {@link plainValue}) an effect binds, `undefined` if it binds none, a function, or an alias */
 function plainValueOf(e: CellEffect): string | undefined {
@@ -314,9 +307,7 @@ class StateCounter {
 	private readonly order:     CellIndex[] = [];
 	/** the count from each state */
 	private readonly known = new Map<string, bigint>();
-	/** a value of the session by number, the same for the same text, each value turned into text once */
-	private readonly numbers = new WeakMap<object, number>();
-	private readonly texts = new Map<string, number>();
+	private readonly numbers = new EntryNumbers();
 	private steps = 0;
 	private over = false;
 
@@ -413,29 +404,13 @@ class StateCounter {
 		return [...groups, ...cellsIn(left & ~tied).map(cellBit)];
 	}
 
-	private numberOf(value: object): number {
-		let n = this.numbers.get(value);
-		if(n === undefined) {
-			const text = JSON.stringify(value);
-			n = this.texts.get(text) ?? this.texts.size;
-			this.texts.set(text, n);
-			this.numbers.set(value, n);
-		}
-		return n;
-	}
-
 	/** a key no cell left reads cannot change what the rest of an order does, so the state forgets it */
 	private readLater(key: string, left: CellSet): boolean {
 		return ((this.readersOf.get(key) ?? (this.access === undefined ? this.all : 0n)) & left) !== 0n;
 	}
 
 	private stateKey(left: CellSet, session: Session, last: CellIndex | undefined): string {
-		const held = session.entries()
-			.filter(([key]) => this.readLater(key, left))
-			.map(([key, value]) => `${key}\u0000${this.numberOf(value)}`)
-			.toArray()
-			.sort();
-		return `${left.toString(36)} ${last ?? ''} ${held.join('\u0001')}`;
+		return stateKeyOf(this.numbers, { cells: left, last, session, readLater: key => this.readLater(key, left) });
 	}
 
 	/** the orders of the cells left, as the cells of each part choose their places among those before */
@@ -459,7 +434,7 @@ class StateCounter {
 
 	/** the orders of the cells left by the cell they run next, `undefined` once the count is over */
 	private countNext(left: CellSet, session: Session): bigint | undefined {
-		if(!mayComplete(this.facts, this.each, session, new Set(cellsIn(this.all & ~left)))) {
+		if(!mayComplete(this.facts, this.each, session, this.all & ~left)) {
 			return 0n;
 		}
 		let found = 0n;

@@ -1,5 +1,4 @@
-import type { RAstNodeBase, Location, NoInfo } from '../model';
-import { RNode } from '../model';
+import { type RAstNodeBase, type Location, type NoInfo, RNode } from '../model';
 import { RType } from '../type';
 import type { RParameter } from './r-parameter';
 import type { AstIdMap, ParentInformation } from '../processing/decorate';
@@ -22,12 +21,14 @@ export interface RFunctionDefinition<Info = NoInfo> extends RAstNodeBase<Info>, 
 
 /**
  * Helper for working with {@link RFunctionDefinition} AST nodes.
+ * @helper ast
  */
 export const RFunctionDefinition = {
 	...RNode,
 	name: 'RFunctionDefinition',
 	/**
 	 * Type guard for {@link RFunctionDefinition} nodes.
+	 * @lintIgnore node-is node-is-optional
 	 */
 	is<Info = NoInfo>(this: void, node: RNode<Info> | undefined): node is RFunctionDefinition<Info> {
 		return node?.type === RType.FunctionDefinition;

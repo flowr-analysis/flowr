@@ -23,6 +23,8 @@ export interface SingleBenchmarkCliOptions {
 	'max-slices':                number
 	cfg:                         boolean
 	cg:                          boolean
+	'no-extra-phases':           boolean
+	calibrate:                   boolean
 	threshold?:                  number
 	'sampling-strategy':         string
 	seed?:                       string
@@ -30,10 +32,7 @@ export interface SingleBenchmarkCliOptions {
 
 const options = processCommandLineArgs<SingleBenchmarkCliOptions>('benchmark-helper', [], {
 	subtitle: 'Will slice for all possible variables, signal by exit code if slicing was successful, and can be run standalone',
-	examples: [
-		'{italic example-file.R} --output {italic output.json}',
-		'{bold --help}'
-	]
+	examples: ['{italic example-file.R} --output {italic output.json}', '{bold --help}']
 });
 
 if(options.verbose) {
@@ -52,7 +51,7 @@ async function benchmark() {
 	guard((options['file-id'] === undefined) === (options['run-num'] === undefined), 'When giving a file-id or run-num, both have to be given');
 
 	// prefix for printing to console, includes file id and run number if present
-	const prefix = `[${options.input }${options['file-id'] === undefined ? '' : ` (file ${options['file-id']}, run ${options['run-num']})`}]`;
+	const prefix = `[${options.input}${options['file-id'] === undefined ? '' : ` (file ${options['file-id']}, run ${options['run-num']})`}]`;
 	console.log(`${prefix} Appending output to ${options.output}`);
 	const directory = path.parse(options.output).dir;
 	// ensure the directory exists if the path contains one
@@ -108,17 +107,22 @@ async function benchmark() {
 
 		if(options['dataframe-shape-inference']) {
 			console.log(`${prefix} Performing shape inference for data frames`);
-			slicer.inferDataFrameShapes();
-			console.log(`${prefix} Completed data frame shape inference`);
+			// the inference is not what the benchmark is about, so a failure costs its numbers and nothing else
+			try {
+				slicer.inferDataFrameShapes();
+				console.log(`${prefix} Completed data frame shape inference`);
+			} catch(e: unknown) {
+				console.log(`${prefix} Skipping data frame shape inference: ${e instanceof Error ? e.message : String(e)}`);
+			}
+		}
+
+		console.log(`${prefix} Measuring the additional phases (dependencies query, linter${options.calibrate ? ', calibration' : ''})`);
+		if(!options['no-extra-phases']) {
+			await slicer.measureAdditionalPhases(options.calibrate);
 		}
 
 		const { stats } = slicer.finish();
-		const output = {
-			filename:  options.input,
-			'file-id': options['file-id'],
-			'run-num': options['run-num'],
-			stats
-		};
+		const output = { filename: options.input, 'file-id': options['file-id'], 'run-num': options['run-num'], stats };
 
 		// append line by line
 		console.log(`Appending benchmark of ${options.input} to ${options.output}`);

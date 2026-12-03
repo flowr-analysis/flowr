@@ -1,22 +1,25 @@
+import { hooksUnder } from '../../../../../hooks';
 import { type DataflowProcessorInformation, processDataflowFor } from '../../../../../processor';
-import { alwaysExits, type DataflowInformation } from '../../../../../info';
+import { FunctionSemantics } from '../../../../../fn/function-semantics';
+import { type ControlDependency, type DataflowInformation, type KillReference, withCds } from '../../../../../info';
+import { onlyLiterals } from '../../../../../eval/resolve/resolve';
+import { CodeBindings } from '../../../../../eval/resolve/code-bindings';
 import { processKnownFunctionCall } from '../known-call-handling';
 import { convertFnArguments, patchFunctionCall } from '../common';
-import { unpackArg } from '../argument/unpack-argument';
 import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
 import { EdgeType } from '../../../../../graph/edge';
-import { appendEnvironment } from '../../../../../environments/append';
+import { ControlFlow } from '../../../../control-flow';
+import { makeAmbientWritesMaybe } from './built-in-ambient-state';
 import { Identifier, type IdentifierReference, ReferenceType } from '../../../../../environments/identifier';
-import { type REnvironmentInformation } from '../../../../../environments/environment';
-import { valueSetGuard } from '../../../../../eval/values/general';
-import { resolveIdToValue } from '../../../../../eval/resolve/alias-tracking';
+import { type REnvironmentInformation, REnvironment } from '../../../../../environments/environment';
+import { NodeValue } from '../../../../../eval/resolve/node-value';
 import { makeAllMaybe } from '../../../../../environments/reference-to-maybe';
-import type { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
-import { pMatch } from '../../../../linker';
+import { applyKills, makeKillsMaybe } from '../../../../../environments/apply-kill';
+import { type RNode, RLoopConstructs } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 
@@ -32,33 +35,19 @@ export interface IfThenElseConfig {
 	}
 }
 
-function getArguments<OtherInfo>(config: IfThenElseConfig | undefined, args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[]) {
-	let condArg: RNode<OtherInfo & ParentInformation> | undefined;
-	let thenArg: RNode<OtherInfo & ParentInformation> | undefined;
-	let otherwiseArg: RNode<OtherInfo & ParentInformation> | undefined;
-
-	if(config?.args) {
-		const params = {
-			[config.args.cond]: 'cond',
-			[config.args.yes]:  'yes',
-			[config.args.no]:   'no',
-			'...':              '...'
-		};
-		const argMaps = pMatch(convertFnArguments(args), params);
-		condArg = unpackArg(RArgument.getWithId(args, argMaps.get('cond')?.[0]));
-		thenArg = unpackArg(RArgument.getWithId(args, argMaps.get('yes')?.[0]));
-		otherwiseArg = unpackArg(RArgument.getWithId(args, argMaps.get('no')?.[0]));
-	} else {
-		[condArg, thenArg, otherwiseArg] = args.map(e => unpackArg(e));
+function conditionalArgsOf<OtherInfo>(
+	config: IfThenElseConfig | undefined,
+	args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[]
+): (RNode<OtherInfo & ParentInformation> | undefined)[] {
+	if(!config?.args) {
+		return args.map(e => RArgument.valueOf(e));
 	}
-	return { condArg, thenArg, otherwiseArg };
+	const params = { [config.args.cond]: 'cond', [config.args.yes]: 'yes', [config.args.no]: 'no', '...': '...' };
+	const argMaps = FunctionSemantics.call.match.toSpec(convertFnArguments(args), params);
+	return (['cond', 'yes', 'no'] as const).map(k => RArgument.valueOf(RArgument.getWithId(args, argMaps.get(k)?.[0])));
 }
 
-/**
- * Processes an if-then-else built-in function call.
- * For example, `if(cond) thenExpr else elseExpr` and `if(cond) thenExpr`.
- * The arguments will be either `[cond, thenExpr]` or `[cond, thenExpr, elseExpr]`.
- */
+/** Processes an if-then-else built-in function call. */
 export function processIfThenElse<OtherInfo>(
 	name:   RSymbol<OtherInfo & ParentInformation>,
 	args:   readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[],
@@ -71,87 +60,87 @@ export function processIfThenElse<OtherInfo>(
 		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
 	}
 
-	const { condArg, thenArg, otherwiseArg } = getArguments(config, args);
-
+	const [condArg, thenArg, otherwiseArg] = conditionalArgsOf(config, args);
 	if(condArg === undefined || thenArg === undefined) {
 		dataflowLogger.warn(`If-then-else ${Identifier.toString(name.content)} has empty condition or then case in ${JSON.stringify(args)}, skipping`);
 		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
 	}
 
 	const cond = processDataflowFor(condArg, data);
-
-	if(alwaysExits(cond)) {
+	if(ControlFlow.alwaysExits(cond, data.cds)) {
 		dataflowLogger.warn(`If-then-else ${rootId} forces exit in condition, skipping rest`);
 		return cond;
 	}
 
 	const originalDependency = data.cds?.slice();
-	// currently we update the cd afterward :sweat:
 	data = { ...data, environment: cond.environment };
 
-	let then: DataflowInformation | undefined;
-	let makeThenMaybe = false;
+	/* within a loop, what the condition reads may change after it, for the next iteration */
+	const mayChange = !onlyLiterals(condArg) && RLoopConstructs.encloses(rootId, data.completeAst.idMap);
+	/* as is a condition whose value another order of the top-level expressions (the cells of a notebook) may change */
+	const settled = !mayChange && CodeBindings.inAnyOrder(condArg, data.completeAst.idMap, data.ctx);
+	const values = settled ? NodeValue.setOf(condArg.info.id, data) : undefined;
+	/* `ifelse` and its relatives are ordinary functions, so R evaluates every argument whatever the condition says; only the `if` keyword leaves a branch unevaluated and may therefore be resolved away here. */
+	const branchesAreLazy = config?.args === undefined;
+	const conditionIsAlways = (value: boolean) => branchesAreLazy && (values?.elements.every(d => d.type === 'logical' && d.value === value) ?? false);
+	const alwaysFalse = conditionIsAlways(false);
+	const alwaysTrue = conditionIsAlways(true);
+	const uncertain = !alwaysFalse && !alwaysTrue;
 
-	// we should defer this to the abstract interpretation
-	const values = resolveIdToValue(condArg?.info.id, { environment: data.environment, idMap: data.completeAst.idMap, resolve: data.ctx.config.solver.variables, ctx: data.ctx });
-	const conditionIsAlwaysFalse = valueSetGuard(values)?.elements.every(d => d.type === 'logical' && d.value === false) ?? false;
-	const conditionIsAlwaysTrue = valueSetGuard(values)?.elements.every(d => d.type === 'logical' && d.value === true) ?? false;
-
-	if(!conditionIsAlwaysFalse) {
-		then = processDataflowFor(thenArg, data);
-		if(then.entryPoint) {
-			then.graph.addEdge(rootId, then.entryPoint, EdgeType.Returns);
-		}
-		if(!conditionIsAlwaysTrue) {
-			makeThenMaybe = true;
-		}
+	const then = alwaysFalse ? undefined : processDataflowFor(thenArg, data);
+	if(then?.entryPoint) {
+		then.graph.addEdge(rootId, then.entryPoint, EdgeType.Returns);
 	}
-
 	let otherwise: DataflowInformation | undefined;
-	let makeOtherwiseMaybe = false;
-	if(otherwiseArg !== undefined && !conditionIsAlwaysTrue) {
+	if(otherwiseArg !== undefined && !alwaysTrue) {
 		data = { ...data, cds: originalDependency?.slice() };
 		otherwise = processDataflowFor(otherwiseArg, data);
 		if(otherwise.entryPoint) {
 			otherwise.graph.addEdge(rootId, otherwise.entryPoint, EdgeType.Returns);
 		}
-		if(!conditionIsAlwaysFalse) {
-			makeOtherwiseMaybe = true;
-		}
 	}
 
-	const nextGraph = cond.graph.mergeWith(then?.graph).mergeWith(otherwise?.graph);
-	const thenEnvironment = then?.environment ?? cond.environment;
-
+	const nextGraph = cond.graph.mergeWith(then?.graph, true, true).mergeWith(otherwise?.graph, true, true);
+	const thenEnvironment = (then ?? cond).environment;
+	const otherwiseEnvironment = (otherwise ?? cond).environment;
 	// if there is no "else" case, we have to recover whatever we had before as it may be not executed
 	let finalEnvironment: REnvironmentInformation;
-
-	if(conditionIsAlwaysFalse) {
-		finalEnvironment = otherwise ? otherwise.environment : cond.environment;
-	} else if(conditionIsAlwaysTrue) {
+	if(alwaysFalse) {
+		finalEnvironment = otherwiseEnvironment;
+	} else if(alwaysTrue) {
 		finalEnvironment = thenEnvironment;
 	} else {
-		finalEnvironment = appendEnvironment(thenEnvironment, otherwise ? otherwise.environment : cond.environment);
+		finalEnvironment = REnvironment.append(thenEnvironment, otherwiseEnvironment);
 	}
 
-	const cdTrue = [{ id: rootId, when: true }];
-	const cdFalse = [{ id: rootId, when: false }];
-	// again within an if-then-else we consider all actives to be read
+	const whenTrue: ControlDependency = { id: rootId, when: true };
+	const whenFalse: ControlDependency = { id: rootId, when: false };
+	const cdTrue = [whenTrue];
+	const cdFalse = [whenFalse];
+	if(uncertain && then !== undefined) {
+		makeAmbientWritesMaybe(then.environment, cond.environment, finalEnvironment, cdTrue);
+	}
+	if(uncertain && otherwise !== undefined) {
+		makeAmbientWritesMaybe(otherwise.environment, cond.environment, finalEnvironment, cdFalse);
+	}
+	/* we assign all branch references with a maybe marker; we do not merge even if they appear in both branches because the maybe links will refer to different ids */
+	const maybe = (refs: readonly IdentifierReference[] | undefined, cds: ControlDependency[], includeDefs = false) => uncertain ? makeAllMaybe(refs, nextGraph, finalEnvironment, includeDefs, cds) : refs ?? [];
 	const ingoing: IdentifierReference[] = cond.in.concat(
-		makeThenMaybe ? makeAllMaybe(then?.in, nextGraph, finalEnvironment, false, cdTrue) : then?.in ?? [],
-		makeOtherwiseMaybe ? makeAllMaybe(otherwise?.in, nextGraph, finalEnvironment, false, cdFalse) : otherwise?.in ?? [],
+		maybe(then?.in, cdTrue),
+		maybe(otherwise?.in, cdFalse),
 		cond.unknownReferences,
-		makeThenMaybe ? makeAllMaybe(then?.unknownReferences, nextGraph, finalEnvironment, false, cdTrue) : then?.unknownReferences ?? [],
-		makeOtherwiseMaybe ? makeAllMaybe(otherwise?.unknownReferences, nextGraph, finalEnvironment, false, cdFalse) : otherwise?.unknownReferences ?? [],
+		maybe(then?.unknownReferences, cdTrue),
+		maybe(otherwise?.unknownReferences, cdFalse),
 	);
+	const outgoing = cond.out.concat(maybe(then?.out, cdTrue, true), maybe(otherwise?.out, cdFalse, true));
 
-	// we assign all with a maybe marker
-	// we do not merge even if they appear in both branches because the maybe links will refer to different ids
-	const outgoing =
-		cond.out.concat(
-			(makeThenMaybe ? makeAllMaybe(then?.out, nextGraph, finalEnvironment, true, cdTrue) : then?.out ?? []),
-			(makeOtherwiseMaybe ? makeAllMaybe(otherwise?.out, nextGraph, finalEnvironment, true, cdFalse) : otherwise?.out ?? []),
-		);
+	// a branch-local removal only happens maybe; apply it here since the branch-environment merge cannot represent it
+	let killed: KillReference[] | undefined;
+	if(then?.kill?.length || otherwise?.kill?.length) {
+		killed = (uncertain ? makeKillsMaybe(then?.kill, cdTrue) : then?.kill ?? [])
+			.concat(uncertain ? makeKillsMaybe(otherwise?.kill, cdFalse) : otherwise?.kill ?? []);
+		finalEnvironment = applyKills(finalEnvironment, killed);
+	}
 
 	patchFunctionCall({
 		nextGraph,
@@ -165,8 +154,27 @@ export function processIfThenElse<OtherInfo>(
 	// as an if always evaluates its condition, we add a 'reads'-edge
 	nextGraph.addEdge(rootId, cond.entryPoint, EdgeType.Reads);
 
-	const exitPoints = (then?.exitPoints ?? []).map(e => ({ ...e, cds: makeThenMaybe ? [...data.cds ?? [], { id: rootId, when: true }] : e.cds }))
-		.concat((otherwise?.exitPoints ?? []).map(e => ({ ...e, cds: makeOtherwiseMaybe ? [...data.cds ?? [], { id: rootId, when: false }] : e.cds })));
+	/* a branch's exit keeps the conditions it has within the branch, as the `return` of an `else if` without an `else` (#2810) */
+	const underBranch = (exits: DataflowInformation['exitPoints'] | undefined, when: boolean) => (exits ?? []).map(e => ({ ...e, cds: uncertain ? withCds(e.cds ?? data.cds, [{ id: rootId, when }]) : e.cds }));
+	const exitPoints = underBranch(then?.exitPoints, true).concat(underBranch(otherwise?.exitPoints, false));
+
+	const entryOrJoin = (branch: DataflowInformation | undefined) => branch ? ControlFlow.entryOf(branch) : rootId;
+	const reachesJoin = then === undefined || otherwise === undefined
+		|| ControlFlow.canComplete(then) || ControlFlow.canComplete(otherwise);
+	if(alwaysTrue) {
+		/* the condition is known, so there is no decision left to make and only one way to go */
+		ControlFlow.continuesWith(nextGraph, cond, entryOrJoin(then));
+	} else if(alwaysFalse) {
+		ControlFlow.continuesWith(nextGraph, cond, entryOrJoin(otherwise));
+	} else {
+		ControlFlow.branchesTo(nextGraph, cond, entryOrJoin(then), whenTrue);
+		ControlFlow.branchesTo(nextGraph, cond, entryOrJoin(otherwise), whenFalse);
+	}
+	for(const branch of [then, otherwise]) {
+		if(branch !== undefined) {
+			ControlFlow.continuesWith(nextGraph, branch, rootId);
+		}
+	}
 
 	return {
 		unknownReferences: [],
@@ -174,8 +182,11 @@ export function processIfThenElse<OtherInfo>(
 		out:               outgoing,
 		exitPoints,
 		entryPoint:        rootId,
+		cfgEntry:          ControlFlow.entryOf(cond),
+		cfgExit:           reachesJoin ? rootId : undefined,
 		environment:       finalEnvironment,
 		graph:             nextGraph,
-		hooks:             cond.hooks.concat(then?.hooks ?? [], otherwise?.hooks ?? []),
+		hooks:             uncertain ? cond.hooks.concat(hooksUnder(then?.hooks ?? [], cdTrue), hooksUnder(otherwise?.hooks ?? [], cdFalse)) : cond.hooks.concat(then?.hooks ?? [], otherwise?.hooks ?? []),
+		kill:              killed,
 	};
 }

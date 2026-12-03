@@ -3,7 +3,7 @@ import { tryToNormalizeArgument } from './functions/normalize-argument';
 import { parseLog } from '../../json/parser';
 import { splitArrayOn } from '../../../../../../util/collections/arrays';
 import { guard } from '../../../../../../util/assert';
-import { retrieveMetaStructure } from '../normalize-meta';
+import { retrieveMetaStructure, currentSourceInfo } from '../normalize-meta';
 import { RawRType, RType } from '../../../model/type';
 import { normalizeSingleNode } from './structure/normalize-single-node';
 import type { RNode } from '../../../model/model';
@@ -12,6 +12,7 @@ import type { RAccess } from '../../../model/nodes/r-access';
 import { normalizeExpressions } from './structure/normalize-expressions';
 import type { RArgument } from '../../../model/nodes/r-argument';
 import type { NamedJsonEntry } from '../../json/format';
+import { RExpressionList } from '../../../model/nodes/r-expression-list';
 
 function normalizeAbstractArgument(x: readonly NamedJsonEntry[], data: NormalizerData, operator: '$' | '@' | '[' | '[['): RArgument | typeof EmptyArgument {
 	if(x.length === 0) {
@@ -21,19 +22,16 @@ function normalizeAbstractArgument(x: readonly NamedJsonEntry[], data: Normalize
 		guard(gotAccess !== undefined, () => `expected one access result in access as argument, yet received ${JSON.stringify(gotAccess)} for ${JSON.stringify([operator, x])}`);
 		return gotAccess;
 	} else {
-		const node = normalizeSingleNode(data, x[0]) as RNode;
-		guard(node.type !== RType.ExpressionList, () => `expected expression list to be parsed as argument, yet received ${JSON.stringify(node)} for ${JSON.stringify(x)}`);
+		const { content, location } = retrieveMetaStructure(x[0].content);
+		const node = normalizeSingleNode({ ...data, currentRange: location, currentLexeme: content }, x[0]) as RNode;
+		guard(!RExpressionList.is(node), () => `expected expression list to be parsed as argument, yet received ${JSON.stringify(node)} for ${JSON.stringify(x)}`);
 		return {
 			type:     RType.Argument,
 			location: node.location,
 			lexeme:   node.lexeme,
 			name:     undefined,
 			value:    node,
-			info:     {
-				fullRange:  node.location,
-				fullLexeme: node.lexeme,
-				adToks:     []
-			}
+			info:     { fullRange: node.location, fullLexeme: node.lexeme, adToks: [] }
 		};
 	}
 }
@@ -42,7 +40,7 @@ function normalizeAbstractArgument(x: readonly NamedJsonEntry[], data: Normalize
  * Tries to normalize the given data as access (e.g., indexing).
  * @param data           - The data used by the parser (see {@link NormalizerData})
  * @param mappedWithName - The JSON object to extract the meta-information from
- * @returns The parsed {@link RAccess} or `undefined` if the given construct is not accessing a value
+ * @returns              The parsed {@link RAccess} or `undefined` if the given construct is not accessing a value
  */
 export function tryNormalizeAccess(data: NormalizerData, mappedWithName: NamedJsonEntry[]): RAccess | undefined {
 	if(mappedWithName.length < 3) {
@@ -106,10 +104,6 @@ export function tryNormalizeAccess(data: NormalizerData, mappedWithName: NamedJs
 		accessed: parsedAccessed[0],
 		operator,
 		access:   parsedAccess,
-		info:     {
-			fullRange:  data.currentRange,
-			adToks:     [],
-			fullLexeme: data.currentLexeme
-		}
+		info:     currentSourceInfo(data)
 	} as RAccess;
 }

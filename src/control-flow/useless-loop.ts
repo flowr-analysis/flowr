@@ -1,30 +1,25 @@
-import { resolveIdToValue } from '../dataflow/eval/resolve/alias-tracking';
-import { valueSetGuard } from '../dataflow/eval/values/general';
-import { isValue } from '../dataflow/eval/values/r-value';
+import { NodeValue } from '../dataflow/eval/resolve/node-value';
+import { Resolve } from '../dataflow/environments/resolve-helper';
+import { isValue, RValue, type Lift, type Value } from '../dataflow/eval/values/r-value';
 import type { DataflowGraph } from '../dataflow/graph/graph';
-import { type DataflowGraphVertexFunctionCall, VertexType } from '../dataflow/graph/vertex';
+import { DfgVertex } from '../dataflow/graph/vertex';
 import { type ControlDependency, happensInEveryBranch } from '../dataflow/info';
 import { EmptyArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
-import type { NormalizedAst } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
+import type { NormalizedAst, ParentInformation } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { guard } from '../util/assert';
+import { NodeVisitor } from '../r-bridge/lang-4.x/ast/model/processing/visitor';
+import { RFunctionDefinition } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import type { ControlFlowInformation } from './control-flow-graph';
-import { CfgVertex } from './control-flow-graph';
-import { SemanticCfgGuidedVisitor, type SemanticCfgGuidedVisitorConfiguration } from './semantic-cfg-guided-visitor';
+import { SemanticCfgGuidedVisitor, type SemanticCfgGuidedVisitorConfiguration, type OnCall } from './semantic-cfg-guided-visitor';
 import type { ReadOnlyFlowrAnalyzerContext } from '../project/context/flowr-analyzer-context';
 import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
-
 
 export const loopyFunctions = new Set<BuiltInProcName>([BuiltInProcName.ForLoop, BuiltInProcName.WhileLoop, BuiltInProcName.RepeatLoop]);
 
 /**
- * Checks whether a loop only loops once
  * @param loop        - nodeid of the loop to analyse
- * @param dataflow    - dataflow graph
- * @param controlflow - control flow graph
- * @param ast         - normalized ast
- * @param ctx      - current flowr analyzer context
- * @returns true if the given loop only iterates once
+ * @returns           true if the given loop only iterates once, `undefined` if we cannot tell
  */
 export function onlyLoopsOnce(loop: NodeId, dataflow: DataflowGraph, controlflow: ControlFlowInformation, ast: NormalizedAst, ctx: ReadOnlyFlowrAnalyzerContext): boolean | undefined {
 	const vertex = dataflow.getVertex(loop);
@@ -32,143 +27,103 @@ export function onlyLoopsOnce(loop: NodeId, dataflow: DataflowGraph, controlflow
 		return undefined;
 	}
 
-	guard(vertex.tag === VertexType.FunctionCall, 'invalid vertex type for onlyLoopsOnce');
+	guard(DfgVertex.isFunctionCall(vertex), 'invalid vertex type for onlyLoopsOnce');
 	guard(vertex.origin !== 'unnamed' && loopyFunctions.has(vertex.origin[0]), 'onlyLoopsOnce can only be called with loops');
 
-	// 1. In case of for loop, check if vector has only one element
+	/* a for loop over a vector of one element */
 	if(vertex.origin[0] === BuiltInProcName.ForLoop) {
-		if(vertex.args.length < 2) {
-			return undefined;
-		}
-
 		const vectorOfLoop = vertex.args[1];
-		if(vectorOfLoop === EmptyArgument) {
+		if(vectorOfLoop === undefined || vectorOfLoop === EmptyArgument) {
 			return undefined;
 		}
-
-		const values = valueSetGuard(resolveIdToValue(vectorOfLoop.nodeId, {
-			graph:   dataflow,
-			idMap:   dataflow.idMap,
-			resolve: ctx.config.solver.variables,
-			ctx:     ctx
-		}));
-		if(values?.elements.length !== 1 || values.elements[0].type !== 'vector' || !isValue(values.elements[0].elements)) {
-			return undefined;
-		}
-
-		if(values.elements[0].elements.length === 1) {
+		const vector = NodeValue.soleOf(vectorOfLoop.nodeId, Resolve.info(dataflow, ctx));
+		if(vector !== undefined && holdsOneElement(vector)) {
 			return true;
 		}
 	}
 
-	// 2. Use CFG Visitor to determine if loop always exits after the first iteration
-	const visitor = new CfgSingleIterationLoopDetector(loop, {
+	/* or a loop always left after the first iteration */
+	return new CfgSingleIterationLoopDetector(loop, {
 		controlFlow:          controlflow,
 		normalizedAst:        ast,
 		dfg:                  dataflow,
-		ctx:                  ctx,
+		ctx,
 		defaultVisitingOrder: 'forward'
-	});
+	}).loopsOnlyOnce();
+}
 
-	return visitor.loopsOnlyOnce();
+function holdsOneElement(value: Lift<Value>, element = false): boolean {
+	if(!isValue(value)) {
+		return false;
+	}
+	return value.type === 'vector' ? isValue(value.elements) && value.elements.length === 1 && holdsOneElement(value.elements[0], true)
+		: value.type === 'interval' ? RValue.numberOf(value) !== undefined
+			: (value.type === 'string' || value.type === 'logical' || (element && value.type === 'number')) && isValue(value.value);
 }
 
 class CfgSingleIterationLoopDetector extends SemanticCfgGuidedVisitor {
-
 	private loopCds: ControlDependency[] | undefined = undefined;
 	private encounteredLoopBreaker = false;
 	private onlyLoopyOnce = false;
+	private withinLoop = new Set<NodeId>();
 
-	private loopToCheck: NodeId;
+	private what: string | undefined;
 
-	constructor(loop: NodeId, config: SemanticCfgGuidedVisitorConfiguration) {
+	constructor(private readonly loopToCheck: NodeId, config: SemanticCfgGuidedVisitorConfiguration) {
 		super(config);
-		this.loopToCheck = loop;
-	}
-
-	private getBoolArgValue(data: { call: DataflowGraphVertexFunctionCall }): boolean | undefined {
-		if(data.call.args.length !== 1 || data.call.args[0] === EmptyArgument) {
-			return undefined;
-		}
-
-		const values = valueSetGuard(resolveIdToValue(data.call.args[0].nodeId, {
-			graph:   this.config.dfg,
-			full:    true,
-			idMap:   this.config.normalizedAst.idMap,
-			resolve: this.config.ctx.config.solver.variables,
-			ctx:     this.config.ctx
-		}));
-		if(values?.elements.length !== 1 || values.elements[0].type != 'logical'  || !isValue(values.elements[0].value)) {
-			return undefined;
-		}
-
-		return Boolean(values.elements[0].value);
 	}
 
 	protected startVisitor(_: readonly NodeId[]): void {
 		const g = this.config.controlFlow.graph;
-		const ingoing = (i: NodeId) => g.ingoingEdges(i);
-
-		const exits = new Set<NodeId>(CfgVertex.getEnd(g.getVertex(this.loopToCheck)) as NodeId[] ?? []);
-		guard(exits.size !== 0, "Can't find end of loop");
-
-		const stack: NodeId[] = [this.loopToCheck];
-		while(stack.length > 0) {
-			const current = stack.shift() as NodeId;
-
-			if(!this.visitNode(current)) {
-				continue;
+		const loopNode = this.getNormalizedAst(this.loopToCheck);
+		guard(loopNode !== undefined, "Can't find the loop to check");
+		new NodeVisitor<ParentInformation>(node => {
+			if(RFunctionDefinition.is(node)) {
+				/* a jump within a nested closure leaves that closure, not the loop around it */
+				return true;
 			}
+			this.withinLoop.add(node.info.id);
+		}).visit(loopNode);
 
+		// We use withinLoop to filter the cds to only cds that are inside the loop
+		this.withinLoop.delete(this.loopToCheck);
 
-			if(!exits.has(current)) {
-				const next = ingoing(current) ?? [];
-				for(const [to] of next) {
-					stack.unshift(to);
-				}
+		/*
+		 * Everything the loop is made of is inspected rather than followed through the graph: a loop that always
+		 * jumps out never reaches its own vertex, so a walk from there would not find what breaks it.
+		 */
+		for(const current of this.withinLoop.values()) {
+			if(g.hasVertex(current)) {
+				this.visitNode(current);
 			}
-
-			this.onlyLoopyOnce ||= this.encounteredLoopBreaker && happensInEveryBranch(this.loopCds?.filter(c => !c.byIteration));
 		}
 
-		this.onlyLoopyOnce ||= this.encounteredLoopBreaker && happensInEveryBranch(this.loopCds?.filter(c => !c.byIteration));
+		this.onlyLoopyOnce = this.encounteredLoopBreaker && happensInEveryBranch(this.loopCds?.filter(c => !c.byIteration));
 	}
 
-	private app(cds: ControlDependency[] | undefined): void {
-		if(cds === undefined) {
-			return;
-		}
-		const filtered = cds.filter(c => c.id !== this.loopToCheck);
+	private breaks({ call }: OnCall): void {
+		this.encounteredLoopBreaker = true;
+		const filtered = call.cds?.filter(c => this.withinLoop.has(c.id)) ?? [];
 		if(filtered.length > 0) {
-			if(this.loopCds === undefined) {
-				this.loopCds = filtered;
-			} else {
-				this.loopCds = this.loopCds.concat(filtered);
-			}
+			this.loopCds = (this.loopCds ?? []).concat(filtered);
 		}
 	}
 
-	protected onBreakCall(data: { call: DataflowGraphVertexFunctionCall; }): void {
-		this.encounteredLoopBreaker = true;
-		this.app(data.call.cds);
+	protected onBreakCall(data: OnCall): void {
+		this.breaks(data);
 	}
 
-	protected onReturnCall(data: { call: DataflowGraphVertexFunctionCall; }): void {
-		this.encounteredLoopBreaker = true;
-		this.app(data.call.cds);
+	protected onReturnCall(data: OnCall): void {
+		this.breaks(data);
 	}
 
-	protected onStopCall(data: { call: DataflowGraphVertexFunctionCall; }): void {
-		this.encounteredLoopBreaker = true;
-		this.app(data.call.cds);
+	protected onStopCall(data: OnCall): void {
+		this.breaks(data);
 	}
 
-	protected onStopIfNotCall(data: { call: DataflowGraphVertexFunctionCall }): void {
-		const arg = this.getBoolArgValue(data);
-		if(arg === false) {
-			this.encounteredLoopBreaker = true;
-			this.app(data.call.cds);
-			return;
+	protected onStopIfNotCall(data: OnCall): void {
+		if(this.getBoolArgValue(data) === false) {
+			this.breaks(data);
 		}
 	}
 

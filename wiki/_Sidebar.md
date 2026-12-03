@@ -1,4 +1,4 @@
-**[💮 _flowR_ Home](https://github.com/flowr-analysis/flowr/wiki)**
+**[💮 _flowR_ Home](https://github.com/flowr-analysis/flowr/wiki)** ([Landing Page](https://flowr-analysis.github.io/flowr/))
 * [🧑‍💻 Developer Onboarding](https://github.com/flowr-analysis/flowr/wiki/Onboarding)
 * [💻 Setup](https://github.com/flowr-analysis/flowr/wiki/Setup)
 * [👓 Overview](https://github.com/flowr-analysis/flowr/wiki/Overview)
@@ -6,6 +6,7 @@
   * [Analyzer (FlowrAnalyzer, Projects, ...)](https://github.com/flowr-analysis/flowr/wiki/Analyzer)
   * [Engines](https://github.com/flowr-analysis/flowr/wiki/Engines)
   * [Linting R](https://github.com/flowr-analysis/flowr/wiki/Linter)
+    * [R CMD check Conformance](https://github.com/flowr-analysis/flowr/wiki/R-CMD-check-Conformance)
   * [Query API](https://github.com/flowr-analysis/flowr/wiki/Query-API)
   * [Search API](https://github.com/flowr-analysis/flowr/wiki/Search-API)
   * [Abstract Interpretation](https://github.com/flowr-analysis/flowr/wiki/Abstract-Interpretation)
@@ -13,7 +14,9 @@
   * [Normalized AST](https://github.com/flowr-analysis/flowr/wiki/Normalized-AST)
   * [Control Flow Graph (CFG)](https://github.com/flowr-analysis/flowr/wiki/Control-Flow-Graph)
   * [Dataflow Graph (DFG)](https://github.com/flowr-analysis/flowr/wiki/Dataflow-Graph)
-  * [Supported Features/Capabilities](https://github.com/flowr-analysis/flowr/wiki/Capabilities)
+  * [Signature Database](https://github.com/flowr-analysis/flowr/wiki/Signature-Database) ([Search](https://flowr-analysis.github.io/flowr/wiki/sigdb/))
+  * [Supported Features/Capabilities](https://flowr-analysis.github.io/flowr/wiki/capabilities/)
+  * [Helper Objects](https://github.com/flowr-analysis/flowr/wiki/Helper-Objects)
 * [🧹 Testing & Linting](https://github.com/flowr-analysis/flowr/wiki/Linting-and-Testing) ([Benchmark Page](https://flowr-analysis.github.io/flowr/wiki/stats/benchmark))
 * [⁉️ FAQ](https://github.com/flowr-analysis/flowr/wiki/FAQ)
 * ℹ️ Extra Information

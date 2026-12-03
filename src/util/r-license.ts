@@ -1,7 +1,7 @@
 import type { Range } from 'semver';
 import { assertUnreachable, guard } from './assert';
 import { compactRecord } from './objects';
-import { parseRRange } from './r-version';
+import { RRange } from './r-version';
 
 export interface RLicenseInfo {
 	type:               'license',
@@ -31,16 +31,12 @@ export interface NoLicenseInfo {
  */
 export type RLicenseElementInfo = RLicenseInfo | RLicenseExceptionInfo | RLicenseCombinationInfo | NoLicenseInfo;
 
-/**
- * Parses an R license string into its structured representation.
- */
+/** Parses an R license string into its structured representation. */
 export function parseRLicense(licenseString: string): RLicenseElementInfo {
 	return parseLicenseInfo(skipWhitespace({ position: 0, remInput: licenseString })).element;
 }
 
-/**
- * Stringifies an R license element back into its string representation.
- */
+/** Stringifies an R license element back into its string representation. */
 export function stringifyRLicense(license: RLicenseElementInfo): string {
 	const t = license.type;
 	switch(t) {
@@ -102,14 +98,12 @@ function skipWhitespace({ remInput, position }: ParserInfo): ParserInfo {
 function consumeLicenseName(info: ParserInfo): ParserResult<string>  {
 	info = skipWhitespace(info);
 	let licenseName = '';
-	let isAtWhitespace = false;
 	for(let i = 0; i < info.remInput.length; i++) {
 		const char = info.remInput[i];
 		if(/[()<>~!=,&|+]/.test(char)) {
 			break;
-		} else {
-			isAtWhitespace = /\s/.test(char);
 		}
+		const isAtWhitespace = /\s/.test(char);
 		if(isAtWhitespace) {
 			if(/^\s*(with|and|or)\s+/i.test(info.remInput.slice(i))) {
 				break;
@@ -117,23 +111,12 @@ function consumeLicenseName(info: ParserInfo): ParserResult<string>  {
 		}
 		licenseName += char;
 	}
-	const newInfo = {
-		position: info.position + licenseName.length,
-		remInput: info.remInput.slice(licenseName.length)
-	};
+	const newInfo = { position: info.position + licenseName.length, remInput: info.remInput.slice(licenseName.length) };
 	// file licenses are a special case!
 	if(licenseName && /^file[\s-]+license$/i.test(licenseName.trim())) {
 		return { ...newInfo, element: 'file LICENSE' };
 	}
 	return { ...newInfo, element: licenseName?.trim() ?? '' };
-}
-
-function makeRange(rangeStr: string): Range | undefined {
-	try {
-		return parseRRange(rangeStr);
-	} catch{
-		return undefined;
-	}
 }
 
 function parseLicenseElement(info: ParserInfo): ParserResult {
@@ -149,30 +132,22 @@ function parseLicenseElement(info: ParserInfo): ParserResult {
 			info = skipWhitespace(openParen);
 			// consume until closing parenthesis
 			const versionStr = consumeUntilString(info, ')');
-			versionConstraint = makeRange(versionStr.element);
+			versionConstraint = RRange.parse(versionStr.element);
 			const closeParen = consumeString(versionStr, ')');
 			guard(closeParen.element, `Expected ), but found ${versionStr.remInput[0]} at position ${versionStr.position}`);
 			info = skipWhitespace(closeParen);
 		} else {
 			// consume until whitespace or special character
 			const versionStr = consumeRegexp(info, /^[\d<>=!~.\s]+/);
-			versionConstraint = versionStr.element ? makeRange(versionStr.element) : undefined;
+			versionConstraint = versionStr.element ? RRange.parse(versionStr.element) : undefined;
 			info = skipWhitespace(versionStr);
 		}
 	}
-	const licenseInfo: RLicenseInfo = compactRecord({
-		type:    'license',
-		license: licenseName.element,
-		versionConstraint
-	} as const);
+	const licenseInfo: RLicenseInfo = compactRecord({ type: 'license', license: licenseName.element, versionConstraint } as const);
 	return { ...info, element: licenseInfo };
 }
 
-const operators = {
-	'and':  ['and', '+', '&'],
-	'or':   ['or', '|'],
-	'with': ['with']
-} as const;
+const operators = { 'and': ['and', '+', '&'], 'or': ['or', '|'], 'with': ['with'] } as const;
 
 function parseBinaryOperator(info: ParserInfo): ParserResult {
 	const license = parseLicenseElement(info);
@@ -182,13 +157,7 @@ function parseBinaryOperator(info: ParserInfo): ParserResult {
 		info = skipWhitespace(operator);
 		let rightLicense = parseLicenseInfo(info);
 		if(operator.element === 'with' && rightLicense.element.type === 'license') {
-			rightLicense = {
-				...rightLicense,
-				element: {
-					type:      'exception',
-					exception: rightLicense.element.license
-				}
-			};
+			rightLicense = { ...rightLicense, element: { type: 'exception', exception: rightLicense.element.license } };
 		}
 		const combination: RLicenseCombinationInfo = {
 			type:        'combination',
@@ -205,10 +174,7 @@ function tryConsumeOperator(info: ParserInfo): ParserResult<'and' | 'or' | 'with
 	for(const [opName, opSymbols] of Object.entries(operators)) {
 		for(const symbol of opSymbols) {
 			if(info.remInput.toLowerCase().startsWith(symbol)) {
-				const newInfo = {
-					position: info.position + symbol.length,
-					remInput: info.remInput.slice(symbol.length)
-				};
+				const newInfo = { position: info.position + symbol.length, remInput: info.remInput.slice(symbol.length) };
 				return { ...newInfo, element: opName as 'and' | 'or' | 'with' };
 			}
 		}
@@ -219,10 +185,7 @@ function tryConsumeOperator(info: ParserInfo): ParserResult<'and' | 'or' | 'with
 function consumeString(info: ParserInfo, str: string): ParserResult<boolean> {
 	info = skipWhitespace(info);
 	if(info.remInput.startsWith(str)) {
-		const newInfo = {
-			position: info.position + str.length,
-			remInput: info.remInput.slice(str.length)
-		};
+		const newInfo = { position: info.position + str.length, remInput: info.remInput.slice(str.length) };
 		return { ...newInfo, element: true };
 	} else {
 		return { ...info, element: false };
@@ -235,10 +198,7 @@ function consumeUntilString(info: ParserInfo, str: string): ParserResult<string>
 		idx = info.remInput.length;
 	}
 	const consumed = info.remInput.slice(0, idx);
-	const newInfo = {
-		position: info.position + idx,
-		remInput: info.remInput.slice(idx)
-	};
+	const newInfo = { position: info.position + idx, remInput: info.remInput.slice(idx) };
 	return { ...newInfo, element: consumed };
 }
 
@@ -247,10 +207,7 @@ function consumeRegexp(info: ParserInfo, regex: RegExp): ParserResult<string | n
 	const match = info.remInput.match(regex);
 	if(match && match.index === 0) {
 		const matchedStr = match[0];
-		const newInfo = {
-			position: info.position + matchedStr.length,
-			remInput: info.remInput.slice(matchedStr.length)
-		};
+		const newInfo = { position: info.position + matchedStr.length, remInput: info.remInput.slice(matchedStr.length) };
 		return { ...newInfo, element: matchedStr };
 	}
 	return { ...info, element: null };

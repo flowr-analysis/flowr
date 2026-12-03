@@ -7,22 +7,22 @@ import { type AbstractProduct, PartialProductDomain } from './partial-product-do
  * The Bottom element is defined as mapping every sub abstract domain to Bottom and the Top element is defined as mapping every sub abstract domain to Top.
  * @template Product - Type of the abstract product of the product domain mapping property names to abstract domains
  */
-export abstract class ProductDomain<Product extends Required<AbstractProduct>>
+export abstract class ProductDomain<Product extends AbstractProduct>
 	extends PartialProductDomain<Product> {
 
 	constructor(value: Product) {
 		super(value, value as Required<Product>);
 	}
 
-	public abstract create(value: Product): this;
+	public abstract create(value: Product, reduce?: boolean): this;
 
 	public top(): this {
-		const result = this.create(this.domain);
+		const result = {} as Product;
 
-		for(const key in result.value) {
-			result.value[key] =  result.value[key]?.top() as typeof result.value[typeof key];
+		for(const key in this.domain) {
+			result[key] = this.domain[key]?.top();
 		}
-		return result;
+		return this.create(result);
 	}
 
 	public isTop(): boolean;

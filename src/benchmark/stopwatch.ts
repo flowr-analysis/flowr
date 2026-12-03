@@ -3,12 +3,18 @@ import { guard } from '../util/assert';
 export interface IStoppableStopwatch {
 	/** Stop the given stopwatch. */
 	stop(): void
+	/** Exclude everything that happens until the next {@link resume} from the elapsed time. */
+	pause(): void
+	/** Continue after a {@link pause}, does nothing if the stopwatch is not paused. */
+	resume(): void
 }
 
 /** unguarded start-stop wrapper */
 class Stopwatch implements IStoppableStopwatch {
-	private timeStart: bigint | undefined;
-	private timeEnd:   bigint | undefined;
+	private timeStart:  bigint | undefined;
+	private timeEnd:    bigint | undefined;
+	private pauseStart: bigint | undefined;
+	private pausedTotal  = 0n;
 	private stopped = false;
 
 	start() {
@@ -22,12 +28,22 @@ class Stopwatch implements IStoppableStopwatch {
 		this.stopped = true;
 	}
 
+	pause() {
+		this.pauseStart ??= process.hrtime.bigint();
+	}
+
+	resume() {
+		if(this.pauseStart !== undefined) {
+			this.pausedTotal += process.hrtime.bigint() - this.pauseStart;
+			this.pauseStart = undefined;
+		}
+	}
+
 	get(): bigint {
 		guard(this.timeStart !== undefined && this.timeEnd !== undefined, 'cannot get elapsed time as the stopwatch has not been started/stopped');
-		return this.timeEnd - this.timeStart;
+		return this.timeEnd - this.timeStart - this.pausedTotal;
 	}
 }
-
 
 /**
  * Allows to measure keys of type `T` with a `Stopwatch`.
@@ -61,7 +77,6 @@ export class Measurements<T> {
 		return result;
 	}
 
-
 	/**
 	 * Similar to {@link measure}, but await the promise as part of the measurement
 	 * @param key - The key to write the resulting measurement to
@@ -74,9 +89,7 @@ export class Measurements<T> {
 		stopwatch.stop();
 		return result;
 	}
-	/**
-	 * Retrieve all measure-results, requires that all stop-watches that have been started have also been stopped.
-	 */
+	/** Retrieve all measure-results, requires that all stop-watches that have been started have also been stopped. */
 	public get(): Map<T, bigint> {
 		const result = new Map<T, bigint>();
 		for(const [key, stopwatch] of this.measurements) {

@@ -1,0 +1,29 @@
+---
+title: "Cars"
+execute:
+  echo: false
+---
+
+## Stopping distance
+
+```{r}
+#| label: fit
+fit <- lm(dist ~ speed, data = cars)
+slope <- coef(fit)[["speed"]]
+```
+
+```{r}
+#| label: show
+#| eval: false
+summary(fit)
+```
+
+```{r}
+#| label: plot
+plot(cars)
+abline(fit)
+lines(lowess(cars), col = "gray")
+cat("each mph adds", round(slope, 2), "ft\n")
+```
+
+Each mph adds `r round(slope, 1)` ft of stopping distance.

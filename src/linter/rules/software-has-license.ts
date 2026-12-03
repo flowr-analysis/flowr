@@ -1,0 +1,51 @@
+import { LintingResultCertainty, type LintingResult, type LintingRule, prettyPrint, LintingRuleCertainty } from '../linter-format';
+import type { MergeableRecord } from '../../util/objects';
+import { SourceLocation } from '../../util/range';
+import { LintingRuleTag } from '../linter-tags';
+import { FileRole } from '../../project/context/flowr-file';
+import { FlowrDescriptionFile } from '../../project/plugins/file-plugins/files/flowr-description-file';
+
+export interface SoftwareHasLicenseResult extends LintingResult {
+	readonly message: string
+}
+
+export interface SoftwareHasLicenseConfig extends MergeableRecord {
+	/** Whether to also inspect the DESCRIPTION file for a License field */
+	readonly checkDescriptionFile: boolean
+}
+
+export type SoftwareHasLicenseMetadata = MergeableRecord;
+
+export const SOFTWARE_HAS_LICENSE = {
+	createSearch:        () => undefined as never,
+	processSearchResult: (_elements, config, data) => {
+		const ctx = data.inspectContext();
+		const licenseFiles = ctx.files.getFilesByRole(FileRole.License);
+		let hasLicense = licenseFiles.length > 0;
+		if(!hasLicense && config.checkDescriptionFile) {
+			for(const f of ctx.files.getFilesByRole(FileRole.Description)) {
+				if(FlowrDescriptionFile.from(f).license()) {
+					hasLicense = true;
+					break;
+				}
+			}
+		}
+		const results: SoftwareHasLicenseResult[] = hasLicense ? [] : [{
+			certainty:  LintingResultCertainty.Certain,
+			involvedId: undefined,
+			loc:        SourceLocation.invalid(),
+			message:    'No license found in the project'
+		}];
+		return { results, '.meta': {} };
+	},
+	prettyPrint: prettyPrint(
+		(result: SoftwareHasLicenseResult) => result.message
+	),
+	info: {
+		name:          'Software Has License',
+		description:   'Finds software projects without a license (a LICENSE file or the License field of the DESCRIPTION).',
+		tags:          [LintingRuleTag.Smell, LintingRuleTag.Documentation, LintingRuleTag.Usability],
+		certainty:     LintingRuleCertainty.BestEffort,
+		defaultConfig: () => ({ checkDescriptionFile: true })
+	}
+} as const satisfies LintingRule<SoftwareHasLicenseResult, SoftwareHasLicenseMetadata, SoftwareHasLicenseConfig, never, never>;

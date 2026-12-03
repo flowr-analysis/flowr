@@ -1,15 +1,13 @@
 import { type NormalizerData, ParseError } from '../../normalizer-data';
 import { parseLog } from '../../../json/parser';
-import { ensureExpressionList, retrieveMetaStructure } from '../../normalize-meta';
+import { ensureExpressionList, retrieveMetaStructure, currentSourceInfo } from '../../normalize-meta';
 import { RawRType, RType } from '../../../../model/type';
 import type { RIfThenElse } from '../../../../model/nodes/r-if-then-else';
 import { normalizeSingleNode } from '../structure/normalize-single-node';
 import type { NamedJsonEntry } from '../../../json/format';
+import { RDelimiter } from '../../../../model/nodes/info/r-delimiter';
 
-
-/**
- * Try to parse the construct as a {@link RIfThenElse}.
- */
+/** Try to parse the construct as a {@link RIfThenElse}. */
 export function tryNormalizeIfThen(
 	data: NormalizerData,
 	[ifT, lpT, cT, rpT, tT]: [
@@ -31,7 +29,7 @@ export function tryNormalizeIfThen(
 	const parsedCondition = normalizeSingleNode(data, cT);
 	const parsedThen = normalizeSingleNode(data, tT);
 
-	if(parsedCondition.type === RType.Delimiter || parsedThen.type === RType.Delimiter) {
+	if(RDelimiter.is(parsedCondition) || RDelimiter.is(parsedThen)) {
 		throw new ParseError(`unexpected missing parts of if, received ${JSON.stringify([parsedCondition, parsedThen])} for ${JSON.stringify([ifT, lpT, cT, rpT, tT])}`);
 	}
 
@@ -43,10 +41,6 @@ export function tryNormalizeIfThen(
 		then:      ensureExpressionList(parsedThen),
 		location,
 		lexeme:    content,
-		info:      {
-			fullRange:  data.currentRange,
-			adToks:     [],
-			fullLexeme: data.currentLexeme
-		}
+		info:      currentSourceInfo(data)
 	};
 }

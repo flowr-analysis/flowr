@@ -6,6 +6,7 @@ import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { visitCfgInOrder } from './simple-visitor';
 import { cfgAnalyzeDeadCode } from './cfg-dead-code';
 import type { ReadOnlyFlowrAnalyzerContext } from '../project/context/flowr-analyzer-context';
+import { uniqueArray } from '../util/collections/arrays';
 
 export interface CfgPassInfo {
 	ast?: NormalizedAst,
@@ -14,9 +15,7 @@ export interface CfgPassInfo {
 }
 export type CfgSimplificationPass = (cfg: ControlFlowInformation, info: CfgPassInfo) => ControlFlowInformation;
 
-/**
- * All available control flow graph simplification passes.
- */
+/** All available control flow graph simplification passes. */
 export const CfgSimplificationPasses = {
 	'unique-cf-sets':    uniqueControlFlowSets,
 	'analyze-dead-code': cfgAnalyzeDeadCode,
@@ -48,9 +47,7 @@ export function simplifyControlFlowInformation(
 	return cfg;
 }
 
-/**
- * removes dead vertices and edges from the control flow graph.
- */
+/** removes dead vertices and edges from the control flow graph. */
 function cfgRemoveDeadCode(cfg: ControlFlowInformation, _info?: CfgPassInfo): ControlFlowInformation {
 	// remove every root level node and accompanying vertices that can not be reached from the entry points
 	const reachable = cfgFindAllReachable(cfg);
@@ -64,11 +61,11 @@ function cfgRemoveDeadCode(cfg: ControlFlowInformation, _info?: CfgPassInfo): Co
 
 function uniqueControlFlowSets(cfg: ControlFlowInformation, _info?: CfgPassInfo): ControlFlowInformation {
 	return {
-		returns:     Array.from(new Set(cfg.returns)),
-		entryPoints: Array.from(new Set(cfg.entryPoints)),
-		exitPoints:  Array.from(new Set(cfg.exitPoints)),
-		breaks:      Array.from(new Set(cfg.breaks)),
-		nexts:       Array.from(new Set(cfg.nexts)),
+		returns:     uniqueArray(cfg.returns),
+		entryPoints: uniqueArray(cfg.entryPoints),
+		exitPoints:  uniqueArray(cfg.exitPoints),
+		breaks:      uniqueArray(cfg.breaks),
+		nexts:       uniqueArray(cfg.nexts),
 		graph:       cfg.graph
 	};
 }

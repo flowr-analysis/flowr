@@ -3,7 +3,6 @@ import type { AsyncOrSync } from 'ts-essentials';
 import { expensiveTrace, log } from '../../util/log';
 import type { FlowrAnalyzerContext } from '../context/flowr-analyzer-context';
 
-
 /**
  * Based on *when* and *what-for* the plugin is applied during the analysis,
  * plugins are categorized into different types.
@@ -15,14 +14,15 @@ import type { FlowrAnalyzerContext } from '../context/flowr-analyzer-context';
  * │           │   │                   │   │             │   │               │   │       │
  * │ *Builder* ├──▶│ Project Discovery ├──▶│ File Loader ├──▶│ Dependencies  ├──▶│ *DFA* │
  * │           │   │  (if necessary)   │   │             │   │   (static)    │   │       │
- * └───────────┘   └───────────────────┘   └──────┬──────┘   └───────────────┘   └───────┘
- *                                                │                                  ▲
- *                                                │          ┌───────────────┐       │
- *                                                │          │               │       │
- *                                                └─────────▶│ Loading Order ├───────┘
- *                                                           │               │
- *                                                           └───────────────┘
- *```
+ * └───────────┘   └───────────────────┘   └──────┬──────┘   └───────────────┘   └────┬──┘
+ *                                                │                                  ▲│
+ *                                                │          ┌───────────────┐       ││
+ *                                                │          │               │       ││ on-demand
+ *                                                └─────────▶│ Loading Order ├───────┘│
+ *                                                           │               │        │  ┌───────────┐
+ *                                                           └───────────────┘        └─▶│    Gas    │
+ *                                                                                       └───────────┘
+ * ```
  *
  */
 export enum PluginType {
@@ -45,7 +45,26 @@ export enum PluginType {
 	 * Plugins that are applied to load and parse files.
 	 * @see {@link FlowrAnalyzerFilePlugin} - for the base class to implement such a plugin.
 	 */
-	FileLoad                 = 'file-load'
+	FileLoad                 = 'file-load',
+	/**
+	 * Plugins that are queried on-demand during analysis to report the current resource-usage pressure level.
+	 * Multiple Gas plugins are combined by taking the maximum level returned.
+	 * @see {@link FlowrAnalyzerGasPlugin} - for the base class to implement such a plugin.
+	 */
+	Gas                      = 'gas',
+	/**
+	 * Plugins that classifies the {@link IncrementalUpdateType}, so the dataflow analysis can be
+	 * patched incrementally instead of fully recomputed. At most one may be registered; the default
+	 * plugin runs otherwise.
+	 * @see {@link FlowrAnalyzerIncrementalDataflowUpdateTypePlugin} - for the base class to implement such a plugin.
+	 */
+	IncrementalDataflowUpdateType = 'incremental-dataflow-update-type',
+	/**
+	 * Plugins that plan how a dataflow analysis builds on the one before (reuse it, resume from checkpoints, or start over).
+	 * At most one may be registered; the plugin following the configuration runs otherwise.
+	 * @see {@link FlowrAnalyzerIncrementalDataflowHeuristicPlugin} - for the base class to implement such a plugin.
+	 */
+	IncrementalDataflowHeuristic = 'incremental-dataflow-heuristic'
 }
 
 /**
@@ -73,7 +92,6 @@ export interface FlowrAnalyzerPluginInterface<In = unknown, Out = In> {
 	processor(analyzer: FlowrAnalyzerContext, args: In): Out;
 }
 
-
 const generalPluginLog = log.getSubLogger({ name: 'plugins' });
 
 /**
@@ -90,12 +108,16 @@ export abstract class FlowrAnalyzerPlugin<In = unknown, Out extends AsyncOrSync<
 	public abstract readonly version:     SemVer;
 	public abstract readonly type:        PluginType;
 
-	/**
-	 * Returns a default/dummy implementation to be used when no plugin of this type is registered or triggered.
-	 */
+	/** Returns a default/dummy implementation to be used when no plugin of this type is registered or triggered. */
 	public static defaultPlugin(): FlowrAnalyzerPlugin<unknown, unknown> {
 		throw new Error('This is to be implemented by every Plugin Layer');
 	}
+
+	/**
+	 * Optional Hook to create deep copies of a Plugin for analyzer forks
+	 * If not implemented forking an analyzer will copy by reference
+	 */
+	fork?(): FlowrAnalyzerPlugin<In, Out>;
 
 	/**
 	 * Run the plugin with the given context and arguments.
@@ -103,6 +125,11 @@ export abstract class FlowrAnalyzerPlugin<In = unknown, Out extends AsyncOrSync<
 	public processor(context: FlowrAnalyzerContext, args: In): Out {
 		const now = Date.now();
 		try {
+			// record activation before running: many plugins contribute by mutating the context and return `void`, so
+			// a return value is not a reliable signal -- a plugin activated if its processor ran for this analysis
+			if(context.config.repl.showPlugins) {
+				context.activatedPlugins.add(this.constructor.name);
+			}
 			const result = this.process(context, args);
 			const duration = Date.now() - now;
 			expensiveTrace(generalPluginLog, () => `Plugin ${this.name} (v${this.version.format()}, ${this.type}) executed in ${duration}ms.`);

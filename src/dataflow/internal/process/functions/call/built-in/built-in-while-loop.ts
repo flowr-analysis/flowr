@@ -1,5 +1,6 @@
+import { hooksUnder } from '../../../../../hooks';
 import type { DataflowProcessorInformation } from '../../../../../processor';
-import { alwaysExits, type DataflowInformation, filterOutLoopExitPoints } from '../../../../../info';
+import { type ControlDependency, type DataflowInformation, ExitPointType, filterOutLoopExitPoints } from '../../../../../info';
 import {
 	findNonLocalReads,
 	linkCircularRedefinitionsWithinALoop,
@@ -9,44 +10,35 @@ import {
 } from '../../../../linker';
 import { processKnownFunctionCall } from '../known-call-handling';
 import { guard, isUndefined } from '../../../../../../util/assert';
-import { unpackNonameArg } from '../argument/unpack-argument';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
-import {
-	EmptyArgument,
-	type PotentiallyEmptyRArgument
-} from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import type { PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
 import type { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import { EdgeType } from '../../../../../graph/edge';
+import { ControlFlow } from '../../../../control-flow';
 import { Identifier, ReferenceType } from '../../../../../environments/identifier';
-import { valueSetGuard } from '../../../../../eval/values/general';
-import { resolveIdToValue } from '../../../../../eval/resolve/alias-tracking';
-import {
-	applyCdsToAllInGraphButConstants,
-	applyCdToReferences
-} from '../../../../../environments/reference-to-maybe';
-import { appendEnvironment } from '../../../../../environments/append';
+import { NodeValue } from '../../../../../eval/resolve/node-value';
+import { applyCdsToAllInGraphButConstants, applyCdToReferences } from '../../../../../environments/reference-to-maybe';
+import { applyKills, makeKillsMaybe } from '../../../../../environments/apply-kill';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
+import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
+import { linkAmbientStateWithinLoop } from './built-in-ambient-state';
+import { REnvironment } from '../../../../../environments/environment';
 
-
-/**
- * Process a while loop like `while(cond) { ... }`.
- */
+/** Process a while loop like `while(cond) { ... }`. */
 export function processWhileLoop<OtherInfo>(
 	name: RSymbol<OtherInfo & ParentInformation>,
 	args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[],
 	rootId: NodeId,
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>
 ): DataflowInformation {
-	if(args.length !== 2 || args[1] === EmptyArgument) {
+	if(args.length !== 2 || RArgument.isEmpty(args[1])) {
 		dataflowLogger.warn(`While-Loop ${Identifier.toString(name.content)} does not have 2 arguments, skipping`);
 		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
 	}
-
-	const unpackedArgs = args.map(e => unpackNonameArg(e));
-
+	const unpackedArgs = args.map(e => RArgument.unnamedValueOf(e));
 	if(unpackedArgs.some(isUndefined)) {
 		dataflowLogger.warn(`While-Loop ${Identifier.toString(name.content)} has empty arguments in ${JSON.stringify(args)}, skipping`);
 		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
@@ -54,73 +46,90 @@ export function processWhileLoop<OtherInfo>(
 
 	const nameId = name.info.id;
 	const origEnv = data.environment;
-
-	// we should defer this to the abstract interpretation
-	const values = resolveIdToValue(unpackedArgs[0]?.info.id, { environment: data.environment, idMap: data.completeAst.idMap, resolve: data.ctx.config.solver.variables, ctx: data.ctx });
-	const conditionIsAlwaysFalse = valueSetGuard(values)?.elements.every(d => d.type === 'logical' && d.value === false) ?? false;
-
-	//We don't care about the body if it never executes
+	const values = NodeValue.setOf(unpackedArgs[0]?.info.id, data);
+	const conditionIsAlways = (value: boolean) => values?.elements.every(d => d.type === 'logical' && d.value === value) ?? false;
+	const conditionIsAlwaysFalse = conditionIsAlways(false);
+	/* the body is left out if it never runs */
 	if(conditionIsAlwaysFalse) {
 		unpackedArgs.pop();
 	}
 
-	/* we inject the cf-dependency of the while-loop after the condition */
 	const { information, processedArguments } = processKnownFunctionCall({
 		name,
-		args:      unpackedArgs as RNode<ParentInformation & OtherInfo>[],
+		args:              unpackedArgs as RNode<ParentInformation & OtherInfo>[],
 		rootId,
 		data,
-		markAsNSE: [1],
-		origin:    BuiltInProcName.WhileLoop
+		markAsNSE:         [1],
+		customControlFlow: true,
+		origin:            BuiltInProcName.WhileLoop
 	});
 	const [condition, body] = processedArguments;
+	const graph = information.graph;
 
-	// If the condition is always false, we don't include the body
 	if(condition !== undefined && conditionIsAlwaysFalse) {
-		information.graph.addEdge(nameId, condition.entryPoint, EdgeType.Reads);
+		graph.addEdge(nameId, condition.entryPoint, EdgeType.Reads);
+		/* the body never runs, but the condition is still evaluated before the loop is left */
+		ControlFlow.branchesTo(graph, condition, rootId, { id: nameId, when: false });
 		return {
 			unknownReferences: [],
 			in:                [{ nodeId: nameId, name: name.lexeme, cds: data.cds, type: ReferenceType.Function }],
 			out:               condition.out,
 			entryPoint:        nameId,
+			cfgEntry:          ControlFlow.entryOf(condition),
+			cfgExit:           rootId,
 			exitPoints:        [],
-			graph:             information.graph,
+			graph,
 			environment:       information.environment,
 			hooks:             condition.hooks
 		};
 	}
-	const conditionIsAlwaysTrue = valueSetGuard(values)?.elements.every(d => d.type === 'logical' && d.value === true) ?? false;
 
 	guard(condition !== undefined && body !== undefined, () => `While-Loop ${Identifier.toString(name.content)} has no condition or body, impossible!`);
-	const originalDependency = data.cds;
-
-	if(alwaysExits(condition)) {
+	if(ControlFlow.alwaysExits(condition, data.cds)) {
 		dataflowLogger.warn(`While-Loop ${rootId} forces exit in condition, skipping rest`);
-		information.graph.addEdge(nameId, condition.entryPoint, EdgeType.Reads);
-		return condition;
+		graph.addEdge(nameId, condition.entryPoint, EdgeType.Reads);
+		/* the condition's graph went into `graph` already, which a second merge refuses */
+		return { ...condition, graph };
 	}
 
-	const cdTrue = [{ id: nameId, when: true }];
+	const whenTrue: ControlDependency = { id: nameId, when: true };
+	const cdTrue = [whenTrue];
 	const bodyRead = body.in.concat(body.unknownReferences);
 	applyCdsToAllInGraphButConstants(body.graph, bodyRead, cdTrue);
-	const remainingInputs = linkInputs(bodyRead,
-		information.environment, condition.in.concat(condition.unknownReferences), information.graph, true);
+	const remainingInputs = linkInputs(bodyRead, information.environment, condition.in.concat(condition.unknownReferences), graph, true);
 	applyCdToReferences(body.out, cdTrue);
 
-	linkCircularRedefinitionsWithinALoop(information.graph, produceNameSharedIdMap(findNonLocalReads(information.graph, new Set(condition.in.map(i => i.nodeId)))), body.out);
-	reapplyLoopExitPoints(body.exitPoints, body.in.concat(body.out, body.unknownReferences), information.graph);
+	const nonLocalReads = findNonLocalReads(graph);
+	linkCircularRedefinitionsWithinALoop(graph, produceNameSharedIdMap(nonLocalReads), body.out, body.environment);
+	linkAmbientStateWithinLoop(graph, bodyRead.concat(condition.in, condition.unknownReferences), body);
+	reapplyLoopExitPoints(body.exitPoints, body.in.concat(body.out, body.unknownReferences), graph);
+	/* as the while-loop always evaluates its condition */
+	graph.addEdge(nameId, condition.entryPoint, EdgeType.Reads);
 
-	// as the while-loop always evaluates its condition
-	information.graph.addEdge(nameId, condition.entryPoint, EdgeType.Reads);
+	const conditionEntry = ControlFlow.entryOf(condition);
+	ControlFlow.branchesTo(graph, condition, ControlFlow.entryOf(body), whenTrue);
+	ControlFlow.branchesTo(graph, condition, rootId, { id: nameId, when: false });
+	ControlFlow.continuesWith(graph, body, conditionEntry);
+	ControlFlow.jumpsTo(graph, body, ExitPointType.Next, conditionEntry);
+	ControlFlow.jumpsTo(graph, body, ExitPointType.Break, rootId);
+	/* the body's environment carries its side effects (e.g. a `library()` call), the original one stays unless the body surely runs */
+	const conditionIsAlwaysTrue = conditionIsAlways(true);
+	const bodyEnvironment = REnvironment.append(information.environment, body.environment);
+	const loopEnvironment = conditionIsAlwaysTrue ? bodyEnvironment : REnvironment.append(origEnv, bodyEnvironment);
+	/* unless the loop always runs, a body removal only happens maybe; apply it as the merge cannot represent it */
+	const loopKill = body.kill?.length ? (conditionIsAlwaysTrue ? body.kill : makeKillsMaybe(body.kill, cdTrue)) : undefined;
 	return {
 		unknownReferences: [],
-		in:                [{ nodeId: nameId, name: name.lexeme, cds: originalDependency, type: ReferenceType.Function }, ...remainingInputs],
+		in:                [{ nodeId: nameId, name: name.lexeme, cds: data.cds, type: ReferenceType.Function }, ...remainingInputs],
 		out:               condition.out.concat(body.out),
 		entryPoint:        nameId,
-		exitPoints:        filterOutLoopExitPoints(body.exitPoints),
-		graph:             information.graph,
-		// as we do not know whether the loop executes at all, we have to merge the environments of the condition and the body, as both may be relevant
-		environment:       conditionIsAlwaysTrue ? information.environment : appendEnvironment(origEnv, information.environment),
-		hooks:             condition.hooks.concat(body.hooks)
+		cfgEntry:          conditionEntry,
+		cfgExit:           rootId,
+		/* unless the body certainly runs, it only jumps away when it runs */
+		exitPoints:        filterOutLoopExitPoints(conditionIsAlwaysTrue ? body.exitPoints : body.exitPoints.map(e => ({ ...e, cds: [...e.cds ?? data.cds ?? [], whenTrue] }))),
+		graph,
+		environment:       loopKill ? applyKills(loopEnvironment, loopKill) : loopEnvironment,
+		hooks:             condition.hooks.concat(conditionIsAlwaysTrue ? body.hooks : hooksUnder(body.hooks, cdTrue)),
+		kill:              loopKill,
 	};
 }

@@ -1,19 +1,25 @@
 import { DependencyInfoLinkConstraint, type DependencyInfoLink, type FunctionInfo } from './function-info';
+import { StdErr } from '../dependency-values';
+import { SemanticCallTag } from '../../../../dataflow/environments/built-in-props';
+import { functionInfosFromProps, readingAndWritingApart } from './derived-functions';
+import { OtherPathFunctions } from './other-path-functions';
+import { LinkToLastGgPlot } from '../../../../dataflow/environments/default-builtin-config';
+import { computeReadFunctions } from './read-functions';
+import type { BuiltInDefinitions } from '../../../../dataflow/environments/built-in-config';
+import type { ReadOnlyFlowrAnalyzerContext } from '../../../../project/context/flowr-analyzer-context';
+import type { ReadOnlyFlowrAnalyzerEnvironmentContext } from '../../../../project/context/flowr-analyzer-environment-context';
 
 const OutputRedirects = [
 	{ type: 'link-to-last-call', callName: 'sink', attachLinkInfo: { argIdx: 0, argName: 'file', when: DependencyInfoLinkConstraint.IfUnknown, resolveValue: true } }
 ] as const satisfies DependencyInfoLink[];
 
-
-export const WriteFunctions: FunctionInfo[] = [
-	{ package: 'base', name: 'save',        argName: 'file',               resolveValue: true },
-	{ package: 'base', name: 'save.image',  argIdx: 1, argName: 'file',    resolveValue: true, defaultValue: '.RData' },
-	{ package: 'base', name: 'write',       argIdx: 1, argName: 'file',    resolveValue: true },
-	{ package: 'base', name: 'dput',        argIdx: 1, argName: 'file',    resolveValue: true },
-	{ package: 'base', name: 'dump',        argIdx: 1, argName: 'file',    resolveValue: true },
-	{ package: 'utils', name: 'write.table', argIdx: 1, argName: 'file',    resolveValue: true },
+const WriteFunctionsWithMore: FunctionInfo[] = [
+	{ package: 'base', name: 'save.image',  argIdx: 0, argName: 'file',    resolveValue: true, defaultValue: '.RData' },
 	{ package: 'utils', name: 'write.csv',   argIdx: 1, argName: 'file',    resolveValue: true },
-	{ package: 'base', name: 'saveRDS',     argIdx: 1, argName: 'file',    resolveValue: true },
+	/* the write happens in the `GET` it configures, which the dataflow cannot tell, so only this category knows it */
+	{ package: 'httr', name: 'write_disk',  argIdx: 0, argName: 'path',    resolveValue: true },
+	/* without a `plot`, it saves `last_plot()` */
+	{ package: 'ggplot2', name: 'ggsave',  argIdx: 0, argName: 'filename', resolveValue: true, linkTo: [LinkToLastGgPlot] },
 	{
 		package:        'base',
 		name:           'try',
@@ -21,91 +27,65 @@ export const WriteFunctions: FunctionInfo[] = [
 		argIdx:         2,
 		argName:        'outFile',
 		resolveValue:   true,
-		defaultValue:   'stderr',
+		defaultValue:   StdErr,
 		ignoreIf:       'arg-true',
-		additionalArgs: {
-			val: { argIdx: 1, argName: 'silent' }
-		}
+		additionalArgs: { val: { argIdx: 1, argName: 'silent' } }
 	},
 	// write functions that don't have argIndex are assumed to write to stdout
-	{ package: 'base',  name: 'print',      linkTo: OutputRedirects,                  resolveValue: false },
+	/* a print method may write to a file instead, like `print(xtable(d), file = "t.tex")` */
+	{ package: 'base',  name: 'print',      linkTo: OutputRedirects, argName: 'file', resolveValue: true },
+	{ package: 'graphics', name: 'stem',   linkTo: OutputRedirects,                  resolveValue: false },
 	{ package: 'base',  name: 'cat',        linkTo: OutputRedirects, argName: 'file', resolveValue: true },
-	{ package: 'base',  name: 'message',    linkTo: OutputRedirects,                  resolveValue: false },
-	{ package: 'base',  name: 'warning',    linkTo: OutputRedirects,                  resolveValue: false },
-	{ package: 'rlang', name: 'warn',       linkTo: OutputRedirects,                  resolveValue: false },
-	{ package: 'rlang', name: 'info',       linkTo: OutputRedirects,                  resolveValue: false },
-	{ package: 'cli',  name: 'cli_warn',   linkTo: OutputRedirects,                  resolveValue: false },
-	{ package: 'cli',  name: 'cli_abort',  linkTo: OutputRedirects,                  resolveValue: false },
-	{ package: 'base', name: 'writeLines', argIdx: 1, argName: 'con', resolveValue: true },
-	{ package: 'base', name: 'writeChar',  argIdx: 1, argName: 'con', resolveValue: true },
-	{ package: 'base', name: 'writeBin',   argIdx: 1, argName: 'con', resolveValue: true },
+	/* conditions and messages go to the message stream, which is stderr */
+	{ package: 'base',  name: 'message',    linkTo: OutputRedirects, resolveValue: false, defaultValue: StdErr },
+	{ package: 'base',  name: 'warning',    linkTo: OutputRedirects, resolveValue: false, defaultValue: StdErr },
+	{ package: 'rlang', name: 'warn',       linkTo: OutputRedirects, resolveValue: false, defaultValue: StdErr },
+	{ package: 'rlang', name: 'inform',     linkTo: OutputRedirects, resolveValue: false, defaultValue: StdErr },
+	{ package: 'cli',  name: 'cli_warn',   linkTo: OutputRedirects, resolveValue: false, defaultValue: StdErr },
+	{ package: 'cli',  name: 'cli_abort',  linkTo: OutputRedirects, resolveValue: false, defaultValue: StdErr },
+	/* `output = "default"` shows the table where R prints */
+	{ package: 'modelsummary', name: 'modelsummary', argIdx: 1, argName: 'output', resolveValue: true, stringReplacements: { default: 'stdout' } },
+	{ package: 'modelsummary', name: 'msummary',     argIdx: 1, argName: 'output', resolveValue: true, stringReplacements: { default: 'stdout' } },
+	{ package: 'modelsummary', name: 'datasummary',  argIdx: 2, argName: 'output', resolveValue: true, stringReplacements: { default: 'stdout' } },
+	{ package: 'base',  name: 'file.create',   argIdx: 'unnamed',             resolveValue: true },
+	{ package: 'base',  name: 'file.copy',     argIdx: 1, argName: 'to',      resolveValue: true },
+	{ package: 'base',  name: 'file.rename',   argIdx: 1, argName: 'to',      resolveValue: true },
+	{ package: 'base',  name: 'file.append',   argIdx: 0, argName: 'file1',   resolveValue: true },
+	{ package: 'base',  name: 'file.symlink',  argIdx: 1, argName: 'to',      resolveValue: true },
+	{ package: 'base',  name: 'file.link',     argIdx: 1, argName: 'to',      resolveValue: true },
+	{ package: 'utils', name: 'download.file', argIdx: 1, argName: 'destfile', resolveValue: true },
+	/* an archive unpacks into the working directory unless told otherwise */
+	{ package: 'utils',   name: 'unzip',           argIdx: 5, argName: 'exdir', resolveValue: true, defaultValue: '.', invisible: true },
+	{ package: 'utils',   name: 'untar',           argIdx: 3, argName: 'exdir', resolveValue: true, defaultValue: '.', invisible: true },
+	{ package: 'zip',     name: 'unzip',           argIdx: 4, argName: 'exdir', resolveValue: true, defaultValue: '.', invisible: true },
+	{ package: 'archive', name: 'archive_extract', argIdx: 1, argName: 'dir',   resolveValue: true, defaultValue: '.', invisible: true },
+	/* the name the file has with the extension added or dropped, `Unknown` of the query format, which imports this module */
+	...['gzip', 'gunzip', 'bzip2', 'bunzip2', 'compressFile', 'decompressFile'].map(name => ({ package: 'R.utils', name, argIdx: 1, argName: 'destname', resolveValue: true, defaultValue: 'unknown', invisible: true } as const)),
 	{ package: 'base', name: 'file', argIdx: 0, argName: 'description', resolveValue: true, ignoreIf: 'mode-only-read', additionalArgs: { mode: { argIdx: 1, argName: 'open', resolveValue: true } } },
 	{ package: 'base', name: 'url', argIdx: 0, argName: 'description', resolveValue: true, ignoreIf: 'mode-only-read', additionalArgs: { mode: { argIdx: 1, argName: 'open', resolveValue: true } } },
-	{ package: 'readr', name: 'write_csv',   argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'readr', name: 'write_csv2',  argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'readr', name: 'write_delim', argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'readr', name: 'write_dsv',   argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'readr', name: 'write_fwf',   argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'readr', name: 'write_tsv',   argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'readr', name: 'write_table', argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'readr', name: 'write_log',   argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'readr', name: 'write_lines', argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'readr', name: 'write_rds',   argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'heaven', name: 'write_sas', argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'heaven', name: 'write_sav', argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'heaven', name: 'write_por', argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'heaven', name: 'write_dta', argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'heaven', name: 'write_xpt', argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'feather', name: 'write_feather', argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'foreign', name: 'write.arff',    argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'foreign', name: 'write.dbf',     argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'foreign', name: 'write.dta',     argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'foreign', name: 'write.foreign', argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'xlsx', name: 'write.xlsx',  argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'xlsx', name: 'write.xlsx2', argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'graphics', name: 'pdf',        argIdx: 0, argName: 'file', resolveValue: true },
-	{ package: 'graphics', name: 'jpeg',       argIdx: 0, argName: 'file', resolveValue: true },
-	{ package: 'graphics', name: 'png',        argIdx: 0, argName: 'file', resolveValue: true },
-	{ package: 'graphics', name: 'windows',    argIdx: 0, argName: 'file', resolveValue: true },
-	{ package: 'graphics', name: 'postscript', argIdx: 0, argName: 'file', resolveValue: true },
-	{ package: 'graphics', name: 'xfix',       argIdx: 0, argName: 'file', resolveValue: true },
-	{ package: 'graphics', name: 'bitmap',     argIdx: 0, argName: 'file', resolveValue: true },
-	{ package: 'graphics', name: 'pictex',     argIdx: 0, argName: 'file', resolveValue: true },
-	{ package: 'graphics', name: 'cairo_pdf',  argIdx: 0, argName: 'file', resolveValue: true },
-	{ package: 'graphics', name: 'svg',        argIdx: 0, argName: 'file', resolveValue: true },
-	{ package: 'graphics', name: 'bmp',        argIdx: 0, argName: 'file', resolveValue: true },
-	{ package: 'graphics', name: 'tiff',       argIdx: 0, argName: 'file', resolveValue: true },
-	{ package: 'graphics', name: 'X11',        argIdx: 0, argName: 'file', resolveValue: true },
-	{ package: 'graphics', name: 'quartz',     argIdx: 0, argName: 'file', resolveValue: true },
-	{ package: 'car', name: 'Export', argIdx: 0, argName: 'file', resolveValue: true },
+	{ package: 'grDevices', name: 'jpeg',       argIdx: 0, argName: 'filename', resolveValue: true },
+	{ package: 'grDevices', name: 'png',        argIdx: 0, argName: 'filename', resolveValue: true },
+	{ package: 'grDevices', name: 'windows',    argIdx: 0, argName: 'file', resolveValue: true },
+	{ package: 'grDevices', name: 'cairo_pdf',  argIdx: 0, argName: 'filename', resolveValue: true },
+	{ package: 'grDevices', name: 'svg',        argIdx: 0, argName: 'filename', resolveValue: true },
+	{ package: 'grDevices', name: 'bmp',        argIdx: 0, argName: 'filename', resolveValue: true },
+	{ package: 'grDevices', name: 'tiff',       argIdx: 0, argName: 'filename', resolveValue: true },
+	{ package: 'grDevices', name: 'X11',        argIdx: 0, argName: 'file', resolveValue: true },
+	{ package: 'grDevices', name: 'quartz',     argIdx: 0, argName: 'file', resolveValue: true },
+	{ package: 'ragg', name: 'agg_png',     argIdx: 0, argName: 'filename', resolveValue: true },
+	{ package: 'ragg', name: 'agg_jpeg',    argIdx: 0, argName: 'filename', resolveValue: true },
+	{ package: 'ragg', name: 'agg_tiff',    argIdx: 0, argName: 'filename', resolveValue: true },
+	{ package: 'ragg', name: 'agg_ppm',     argIdx: 0, argName: 'filename', resolveValue: true },
+	{ package: 'ragg', name: 'agg_webp',    argIdx: 0, argName: 'filename', resolveValue: true },
 	{ package: 'LIM', name: 'PrintMat', linkTo: OutputRedirects, resolveValue: true },
-	{ package: 'sjmisc', name: 'write_spss',  argIdx: 1, argName: 'path', resolveValue: true },
-	{ package: 'sjmisc', name: 'write_stata', argIdx: 1, argName: 'path', resolveValue: true },
-	{ package: 'sjmisc', name: 'write_sas',   argIdx: 1, argName: 'path', resolveValue: true },
-	{ package: 'ape', name: 'write.tree',     argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'ape', name: 'write.nexus',    argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'ape', name: 'write.phyloXML', argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'Claddis', name: 'write_nexus_matrix', argIdx: 1, argName: 'file_name', resolveValue: true },
-	{ package: 'Claddis', name: 'write_tnt_matrix',   argIdx: 1, argName: 'file_name', resolveValue: true },
-	{ package: 'rgdal', name: 'writeOGR',  argIdx: 1, argName: 'dsn',   resolveValue: true },
-	{ package: 'rgdal', name: 'writeGDAL', argIdx: 1, argName: 'fname', resolveValue: true },
-	{ package: 'arrow', name: 'write_parquet', argIdx: 1, argName: 'sink', resolveValue: true },
-	{ package: 'sf', name: 'st_write', argIdx: 1, argName: 'dsn', resolveValue: true },
+	// write_spss/write_stata moved sjmisc -> sjlabelled, so do not pin a namespace (match either); write_sas also lives in haven
+	{ name: 'write_spss',  argIdx: 1, argName: 'path', resolveValue: true },
+	{ name: 'write_stata', argIdx: 1, argName: 'path', resolveValue: true },
 	{ package: 'sf', name: 'write_sf', argIdx: 1, argName: 'dsn', resolveValue: true, ignoreIf: 'arg-missing' },
-	{ package: 'maptools', name: 'writePolyShape', argIdx: 1, argName: 'fn', resolveValue: true },
-	{ package: 'XLConnect', name: 'writeNamedRegionToFile', argIdx: 0, argName: 'file', resolveValue: true },
-	{ package: 'XLConnect', name: 'writeWorksheetToFile',   argIdx: 0, argName: 'file', resolveValue: true },
-	{ package: 'visNetwork', name: 'visSave', argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'DiagrammeR', name: 'save_graph',   argIdx: 1, argName: 'file',      resolveValue: true },
 	{ package: 'DiagrammeR', name: 'export_graph',            argName: 'file_name', resolveValue: true },
-	{ package: 'ggplot', name: 'ggsave', argIdx: 0, argName: 'filename', resolveValue: true },
-	{ package: 'cowplot', name: 'ggsave2', argIdx: 0, argName: 'filename', resolveValue: true },
 	{ package: 'tinyplot', name: 'tinyplot',  argName: 'file', resolveValue: true, ignoreIf: 'arg-missing' },
 	{ package: 'tinyplot', name: 'plt',  argName: 'file', resolveValue: true, ignoreIf: 'arg-missing' },
-	{ package: 'rasterpdf', name: 'raster_pdf', argIdx: 0, argName: 'filename', resolveValue: true },
-	{ package: 'rasterpdf', name: 'agg_pdf',    argIdx: 0, argName: 'filename', resolveValue: true },
 	{ package: 'highcharter', name: 'hc_exporting', argName: 'filename', resolveValue: true },
-	{ package: 'jsonlite', name: 'write_json', argIdx: 1, argName: 'path', resolveValue: true },
 	{ package: 'rpolars', name: 'sink_ipc', argIdx: 0, argName: 'path', resolveValue: true, ignoreIf: 'arg-missing' },
 	{ package: 'rpolars', name: 'sink_csv', argIdx: 0, argName: 'path', resolveValue: true, ignoreIf: 'arg-missing' },
 	{ package: 'rpolars', name: 'sink_ndjson', argIdx: 0, argName: 'path', resolveValue: true, ignoreIf: 'arg-missing' },
@@ -115,12 +95,28 @@ export const WriteFunctions: FunctionInfo[] = [
 	{ package: 'rpolars', name: 'write_csv', argIdx: 0, argName: 'file', resolveValue: true, ignoreIf: 'arg-missing' },
 	{ package: 'rpolars', name: 'write_ndjson', argIdx: 0, argName: 'file', resolveValue: true, ignoreIf: 'arg-missing' },
 	{ package: 'rpolars', name: 'write_parquet', argIdx: 0, argName: 'file', resolveValue: true, ignoreIf: 'arg-missing' },
-	{ package: 'data.table', name: 'fwrite', argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'writexl', name: 'write_xlsx', argIdx: 1, argName: 'path', resolveValue: true },
-	{ package: 'openxlsx', name: 'write.xlsx', argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'vroom', name: 'vroom_write', argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'vroom', name: 'vroom_write_lines', argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'rio', name: 'export', argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'rio', name: 'export_list', argIdx: 1, argName: 'file', resolveValue: true },
-	{ package: 'magick',  name: 'image_write', argIdx: 1, argName: 'path', resolveValue: true, ignoreIf: 'arg-missing' },
+	{ package: 'magick', name: 'image_write', argIdx: 1, argName: 'path', resolveValue: true, ignoreIf: 'arg-missing' },
+	{ package: 'compiler', name: 'cmpfile', argIdx: 1, argName: 'outfile', resolveValue: true },
+	/* image / raster */
+	{ package: 'jpeg',       name: 'writeJPEG',  argIdx: 1, argName: 'target',    resolveValue: true, ignoreIf: 'arg-missing' },
+	{ package: 'png',        name: 'writePNG',   argIdx: 1, argName: 'target',    resolveValue: true, ignoreIf: 'arg-missing' },
+	/* audio / video */
+	{ package: 'seewave', name: 'savewav',               argName: 'filename', resolveValue: true, defaultValue: '<wave-name>' },
 ] as const;
+
+/** The write entries the given built-in definitions imply, together with the ones written down here. */
+export function computeWriteFunctions(definitions: BuiltInDefinitions, read: FunctionInfo[] = computeReadFunctions(definitions)): FunctionInfo[] {
+	const apart = readingAndWritingApart(read, definitions);
+	return [
+		...functionInfosFromProps([SemanticCallTag.File, SemanticCallTag.Writes], [...WriteFunctionsWithMore, ...OtherPathFunctions, ...read.filter(f => !apart.has(f))], definitions),
+		...WriteFunctionsWithMore
+	];
+}
+
+/** {@link computeWriteFunctions} for the built-ins `env` registered, reusing the read entries it already derived. */
+export function writeFunctionsOf(env: ReadOnlyFlowrAnalyzerEnvironmentContext): FunctionInfo[] {
+	return computeWriteFunctions(env.builtInDefinitions, env.deriveFromDefinitions(computeReadFunctions));
+}
+
+/** {@link computeWriteFunctions} for the built-ins an analyzer registered, shared per built-in index. */
+export const writeFunctions = (ctx: ReadOnlyFlowrAnalyzerContext): FunctionInfo[] => ctx.env.derive(writeFunctionsOf);

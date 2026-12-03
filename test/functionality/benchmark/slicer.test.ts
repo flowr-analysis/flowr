@@ -8,6 +8,7 @@ import { requestFromInput } from '../../../src/r-bridge/retriever';
 import { guard, isNotUndefined } from '../../../src/util/assert';
 import { DataFrameOperationNames, type DataFrameOperationName } from '../../../src/abstract-interpretation/data-frame/semantics';
 import { FlowrConfig } from '../../../src/config';
+import { ParserName } from '../../../src/r-bridge/parser';
 
 async function retrieveStatsSafe(slicer: BenchmarkSlicer, request: { request: string; content: string }) {
 	const { stats: rawStats } = slicer.finish();
@@ -29,9 +30,9 @@ describe('Benchmark Slicer', () => {
 		assert.equal(formatNanoseconds(234892342839398).trim(), '234892.342:839398 s');
 	});
 
-	describe.sequential('Stats by parsing text-based inputs', function() {
+	describe('Stats by parsing text-based inputs', { concurrent: false }, function() {
 		test('Simple slice for simple line', { timeout: 15 * 60 * 1000 }, async() => {
-			const slicer = new BenchmarkSlicer('r-shell');
+			const slicer = new BenchmarkSlicer(ParserName.Shell);
 			const request = { request: 'text' as const, content: 'a <- b' };
 			await slicer.init(request, FlowrConfig.default());
 			await slicer.slice('1@a');
@@ -53,9 +54,10 @@ describe('Benchmark Slicer', () => {
 			assert.deepStrictEqual(stats.dataflow, {
 				numberOfNodes:               3,  // the defined variable, the reading ref, and the call
 				numberOfEdges:               5,  // the defined-by edge and the arguments, the built-in edge
+				numberOfControlFlowEdges:    2,  // the value is evaluated, then the variable is bound
 				numberOfCalls:               1,  // `<-`
 				numberOfFunctionDefinitions: 0,   // no definitions
-				sizeOfObject:                209,
+				sizeOfObject:                212,
 			}, statInfo);
 
 			assert.strictEqual(stats.perSliceMeasurements.numberOfSlices, 1, `sliced only once ${statInfo}`);
@@ -87,7 +89,7 @@ describe('Benchmark Slicer', () => {
 
 		});
 		test('Slicing the same code three times', async() => {
-			const slicer = new BenchmarkSlicer('r-shell');
+			const slicer = new BenchmarkSlicer(ParserName.Shell);
 			const request = {
 				request: 'text' as const,
 				content: `library(x)
@@ -120,26 +122,27 @@ cat(d)`
 			assert.deepStrictEqual(stats.dataflow, {
 				numberOfNodes:               23,
 				numberOfEdges:               38,
+				numberOfControlFlowEdges:    22,
 				numberOfCalls:               9,
 				numberOfFunctionDefinitions: 0,
-				sizeOfObject:                1721,
+				sizeOfObject:                1714,
 			}, statInfo);
 
 			assert.strictEqual(stats.perSliceMeasurements.numberOfSlices, 3, `sliced three times ${statInfo}`);
 
 			assert.deepStrictEqual(stats.perSliceMeasurements.sliceSize, {
 				// only one entry
-				lines:                             { min: 2,  max: 5,  median: 3,  mean: (2+3+5)/3,          std: 1.247219128924647,  total: 10 },
-				nonEmptyLines:                     { min: 2,  max: 5,  median: 3,  mean: (2+3+5)/3,          std: 1.247219128924647,  total: 10 },
+				lines:                             { min: 2,  max: 5,  median: 3,  mean: (2 + 3 + 5) / 3,          std: 1.247219128924647,  total: 10 },
+				nonEmptyLines:                     { min: 2,  max: 5,  median: 3,  mean: (2 + 3 + 5) / 3,          std: 1.247219128924647,  total: 10 },
 				characters:                        { min: 17, max: 41, median: 24, mean: 27.333333333333332, std: 10.077477638553981, total: 82 },
 				charactersNoComments:              { min: 17, max: 41, median: 24, mean: 27.333333333333332, std: 10.077477638553981, total: 82 },
 				nonWhitespaceCharacters:           { min: 14, max: 27, median: 18, mean: 19.666666666666668, std: 5.436502143433363,  total: 59 },
 				nonWhitespaceCharactersNoComments: { min: 14, max: 27, median: 18, mean: 19.666666666666668, std: 5.436502143433363,  total: 59 },
 				tokens:                            { min: 13, max: 35, median: 19, mean: 22.333333333333332, std: 9.285592184789413,  total: 67 },
 				tokensNoComments:                  { min: 13, max: 35, median: 19, mean: 22.333333333333332, std: 9.285592184789413,  total: 67 },
-				normalizedTokens:                  { min: 8,  max: 19, median: 11, mean: (8+11+19)/3,        std: 4.642796092394707,  total: 38 },
-				normalizedTokensNoComments:        { min: 8,  max: 19, median: 11, mean: (8+11+19)/3,        std: 4.642796092394707,  total: 38 },
-				dataflowNodes:                     { min: 5,  max: 16, median: 8,  mean: (5+8+16)/3,         std: 4.642796092394707,  total: 29 },
+				normalizedTokens:                  { min: 8,  max: 19, median: 11, mean: (8 + 11 + 19) / 3,        std: 4.642796092394707,  total: 38 },
+				normalizedTokensNoComments:        { min: 8,  max: 19, median: 11, mean: (8 + 11 + 19) / 3,        std: 4.642796092394707,  total: 38 },
+				dataflowNodes:                     { min: 5,  max: 16, median: 8,  mean: (5 + 8 + 16) / 3,         std: 4.642796092394707,  total: 29 },
 				linesWithAutoSelected:             { min: 0,  max: 0,  median: 0,  mean: 0,                  std: 0,                  total: 0  }
 			}, statInfo);
 
@@ -147,7 +150,7 @@ cat(d)`
 				min:    1,
 				max:    2,
 				median: 1,
-				mean:   (1+2+1)/3,
+				mean:   (1 + 2 + 1) / 3,
 				std:    0.4714045207910317,
 				total:  4
 			}, statInfo);
@@ -156,7 +159,7 @@ cat(d)`
 
 		describe('Slicing with sampling enabled', () => {
 			test('When equidistant sampling is enabled, then correct values are counted', async() => {
-				const slicer = new BenchmarkSlicer('r-shell');
+				const slicer = new BenchmarkSlicer(ParserName.Shell);
 				const request = {
 					request: 'text' as const,
 					content: `
@@ -191,7 +194,7 @@ e <- 5`,
 			});
 
 			test('When random sampling is enabled, then correct values are counted', async() => {
-				const slicer = new BenchmarkSlicer('r-shell');
+				const slicer = new BenchmarkSlicer(ParserName.Shell);
 				const request = {
 					request: 'text' as const,
 					content: `
@@ -227,7 +230,7 @@ e <- 5`,
 		});
 		describe('Control flow graph and data frame shape inference', () => {
 			test('Data frame shape inference', async() => {
-				const slicer = new BenchmarkSlicer('tree-sitter');
+				const slicer = new BenchmarkSlicer(ParserName.TreeSitter);
 				const request = requestFromInput('df <- data.frame(id = 1:3, age = c(25, 30, 40))');
 				await slicer.init(request, FlowrConfig.default());
 				slicer.extractCFG();
@@ -252,8 +255,8 @@ e <- 5`,
 					numberOfResultingBottom:   0,
 					numberOfResultingTop:      0,
 					numberOfOperationNodes:    1,
-					numberOfValueNodes:        2,
-					numberOfEntriesPerNode:    { min: 1, max: 2, median: 2, mean: 1.5, std: 0.5, total: 3 },
+					numberOfValueNodes:        3,
+					numberOfEntriesPerNode:    { min: 0, max: 2, median: 1, mean: 1, std: Math.sqrt(2 / 3), total: 3 },
 					numberOfOperations:        1,
 					numberOfTotalConstraints:  1,
 					numberOfTotalExact:        1,

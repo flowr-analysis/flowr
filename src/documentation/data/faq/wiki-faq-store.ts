@@ -1,6 +1,7 @@
 import { collapsibleToc, details, section } from '../../doc-util/doc-structure';
 import { DefaultMap } from '../../../util/collections/defaultmap';
 import { guard } from '../../../util/assert';
+import { compareByCodeUnit } from '../../../util/text/strings';
 
 const FlowrFaqTopics = {
 	'flowr.use':         '✨ Using <i>flowR</i>',
@@ -9,10 +10,10 @@ const FlowrFaqTopics = {
 	'editor.configs':    '⚙️ Recommended Editor Configs'
 } as const;
 
+const FlowrFaqMainTitle = '💮 <i>flowR</i> FAQ';
+
 type Topic = keyof typeof FlowrFaqTopics;
-/**
- * Manage all questions and answers by topic.
- */
+/** Manage all questions and answers by topic. */
 export class FaqStore {
 	private faqs:      DefaultMap<Topic, [question: string, answer: string][]> = new DefaultMap(() => []);
 	private currTopic: Topic | undefined = undefined;
@@ -26,7 +27,7 @@ export class FaqStore {
 		guard(this.currTopic !== undefined, 'Current topic is not set use withTopic first');
 		question = question.replace(/\*([^*]+)\*/g, '<b>$1</b>');
 		const store = this.faqs.get(this.currTopic);
-		if(store.find(([q]) => q === question)) {
+		if(store.some(([q]) => q === question)) {
 			throw new Error(`FAQ for question "${question}" in topic "${this.currTopic}" already exists`);
 		}
 		store.push([question, answer]);
@@ -35,8 +36,7 @@ export class FaqStore {
 
 	private printAllTopics(topicsRegex: RegExp): string {
 		const topics = Array.from(this.faqs.keys())
-			.filter(topic => topicsRegex.test(topic))
-			.sort((a, b) => a.localeCompare(b));
+			.filter(topic => topicsRegex.test(topic)).sort(compareByCodeUnit);
 		let output = '';
 		for(const topic of topics) {
 			const faqs = this.faqs.get(topic).sort(
@@ -57,19 +57,12 @@ export class FaqStore {
 	toMarkdown(): string {
 		return `
 ${collapsibleToc({
-	['💮 *flowR* FAQ']: {
-		[FlowrFaqTopics['flowr.development']]: {},
-		[FlowrFaqTopics['flowr.use']]:         {}
-	},
-	['🇷 R FAQ']: {
-		[FlowrFaqTopics['r.packages']]: {}
-	},
-	['💻 Editor FAQ']: {
-		[FlowrFaqTopics['editor.configs']]: {}
-	}
+	[FlowrFaqMainTitle]: { [FlowrFaqTopics['flowr.development']]: {}, [FlowrFaqTopics['flowr.use']]: {} },
+	['🇷 R FAQ']:         { [FlowrFaqTopics['r.packages']]: {} },
+	['💻 Editor FAQ']:    { [FlowrFaqTopics['editor.configs']]: {} }
 })}
 
-${section('💮 <i>flowR</i> FAQ', 2)}
+${section(FlowrFaqMainTitle, 2)}
 
 ${this.printAllTopics(/^flowr.*$/)}
 

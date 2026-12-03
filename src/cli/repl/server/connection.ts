@@ -3,28 +3,32 @@ import { answerForValidationError, validateBaseMessageFormat, validateMessage } 
 import {
 	type FileAnalysisRequestMessage,
 	type FileAnalysisResponseMessageCompact,
-	type FileAnalysisResponseMessageNQuads
-	, requestAnalysisMessage } from './messages/message-analysis';
-import { type SliceRequestMessage, type SliceResponseMessage, requestSliceMessage } from './messages/message-slice';
+	type FileAnalysisResponseMessageJson,
+	type FileAnalysisResponseMessageNQuads,
+	requestAnalysisMessage
+} from './messages/message-analysis';
+import { requestSliceMessage, type SliceRequestMessage, type SliceResponseMessage } from './messages/message-slice';
 import type { FlowrErrorMessage } from './messages/message-error';
+import type { IdMessageBase } from './messages/all-messages';
 import type { Socket } from './net';
 import { serverLog } from './server';
 import type { ILogObj, Logger } from 'tslog';
 import {
 	type ExecuteEndMessage,
 	type ExecuteIntermediateResponseMessage,
-	type ExecuteRequestMessage
-	, requestExecuteReplExpressionMessage } from './messages/message-repl';
+	type ExecuteRequestMessage,
+	requestExecuteReplExpressionMessage
+} from './messages/message-repl';
 import { replProcessAnswer } from '../core';
 import { LogLevel } from '../../../util/log';
-import { cfg2quads } from '../../../control-flow/extract-cfg';
-import { type QuadSerializationConfiguration, defaultQuadIdGenerator } from '../../../util/quads';
+import { cfg2quads, type ControlFlowInformation } from '../../../control-flow/control-flow-graph';
+import { defaultQuadIdGenerator, type QuadSerializationConfiguration } from '../../../util/quads';
 import { printStepResult, StepOutputFormat } from '../../../core/print/print';
 import { PARSE_WITH_R_SHELL_STEP } from '../../../core/steps/all/core/00-parse';
 import { NORMALIZE } from '../../../core/steps/all/core/10-normalize';
 import { STATIC_DATAFLOW } from '../../../core/steps/all/core/20-dataflow';
 import { ansiFormatter, voidFormatter } from '../../../util/text/ansi';
-import { type TREE_SITTER_DATAFLOW_PIPELINE, DEFAULT_SLICING_PIPELINE } from '../../../core/steps/pipeline/default-pipelines';
+import type { DEFAULT_SLICING_PIPELINE, TREE_SITTER_DATAFLOW_PIPELINE } from '../../../core/steps/pipeline/default-pipelines';
 import type { PipelineOutput, PipelinePerStepMetaInformation } from '../../../core/steps/pipeline/pipeline';
 import type { DeepPartial } from 'ts-essentials';
 import { DataflowGraph } from '../../../dataflow/graph/graph';
@@ -34,13 +38,11 @@ import type { RParseRequests } from '../../../r-bridge/retriever';
 import { type QueryRequestMessage, type QueryResponseMessage, requestQueryMessage } from './messages/message-query';
 import type { KnownParser, ParseStepOutput } from '../../../r-bridge/parser';
 import { compact } from './compact';
-import type { ControlFlowInformation } from '../../../control-flow/control-flow-graph';
 import type { FlowrConfig } from '../../../config';
 import { FlowrAnalyzerBuilder } from '../../../project/flowr-analyzer-builder';
 import type { FlowrAnalyzer } from '../../../project/flowr-analyzer';
 import type { NormalizedAst } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { DataflowInformation } from '../../../dataflow/info';
-import { PipelineStepStage } from '../../../core/steps/pipeline-step';
 import type { Tree } from 'web-tree-sitter';
 import { SliceDirection } from '../../../util/slice-direction';
 
@@ -78,6 +80,8 @@ export class FlowRServerConnection {
 	}
 
 	private currentMessageBuffer = '';
+	/* requests of a single client share one analyzer, so we handle them one after another to avoid racing on it */
+	private requestQueue: Promise<void> = Promise.resolve();
 	private handleData(message: string) {
 		if(!message.endsWith('\n')) {
 			this.currentMessageBuffer += message;
@@ -95,27 +99,27 @@ export class FlowRServerConnection {
 			answerForValidationError(this.socket, request);
 			return;
 		}
-		switch(request.message.type) {
+		this.requestQueue = this.requestQueue
+			.then(() => this.dispatch(request.message))
+			.catch(e => {
+				this.logger.error(`[${this.name}] Error while handling request: ${String(e)}`);
+			});
+	}
+
+	private dispatch(message: IdMessageBase): Promise<void> {
+		switch(message.type) {
 			case 'request-file-analysis':
-				void this.handleFileAnalysisRequest(request.message as FileAnalysisRequestMessage);
-				break;
+				return this.handleFileAnalysisRequest(message as FileAnalysisRequestMessage);
 			case 'request-slice':
-				this.handleSliceRequest(request.message as SliceRequestMessage);
-				break;
+				return this.handleSliceRequest(message as SliceRequestMessage);
 			case 'request-repl-execution':
-				this.handleRepl(request.message as ExecuteRequestMessage);
-				break;
+				return this.handleRepl(message as ExecuteRequestMessage);
 			case 'request-query':
-				this.handleQueryRequest(request.message as QueryRequestMessage);
-				break;
+				return this.handleQueryRequest(message as QueryRequestMessage);
 			default:
-				sendMessage<FlowrErrorMessage>(this.socket, {
-					id:     request.message.id,
-					type:   'error',
-					fatal:  true,
-					reason: `The message type ${JSON.stringify(request.message.type as string | undefined ?? 'undefined')} is not supported.`
-				});
+				this.sendError(message.id, `The message type ${JSON.stringify(message.type as string | undefined ?? 'undefined')} is not supported.`, true);
 				this.socket.end();
+				return Promise.resolve();
 		}
 	}
 
@@ -127,6 +131,17 @@ export class FlowRServerConnection {
 		}
 		const message = requestResult.message;
 		this.logger.info(`[${this.name}] Received file analysis request for ${message.filename ?? 'unknown file'}${message.filetoken ? ' with token: ' + message.filetoken : ''}`);
+
+		if(message.content === undefined && message.filepath === undefined) {
+			sendMessage<FileAnalysisResponseMessageJson>(this.socket, {
+				type:    'response-file-analysis',
+				format:  'json',
+				id:      message.id,
+				results: {} as FileAnalysisResponseMessageJson['results']
+			});
+			this.invalidateTokens(message.invalidateToken);
+			return;
+		}
 
 		if(message.filetoken && this.fileMap.has(message.filetoken)) {
 			this.logger.warn(`File token ${message.filetoken} already exists. Overwriting.`);
@@ -141,16 +156,26 @@ export class FlowRServerConnection {
 			await this.sendFileAnalysisResponse(analyzer, message);
 		} catch(e) {
 			this.logger.error(`[${this.name}] Error while analyzing file ${message.filename ?? 'unknown file'}: ${String(e)}`);
-			sendMessage<FlowrErrorMessage>(this.socket, {
-				id:     message.id,
-				type:   'error',
-				fatal:  false,
-				reason: `Error while analyzing file ${message.filename ?? 'unknown file'}: ${String(e)}`
-			});
+			this.sendError(message.id, `Error while analyzing file ${message.filename ?? 'unknown file'}: ${String(e)}`);
 		}
 
 		// this is an interestingly named function that means "I am a callback that removes a file" - so this deletes the file
 		tempFile.removeCallback();
+		this.invalidateTokens(message.invalidateToken);
+	}
+
+	private invalidateTokens(invalidateToken: string | readonly string[] | undefined) {
+		if(!invalidateToken) {
+			return;
+		}
+		const tokens = typeof invalidateToken === 'string' ? [invalidateToken] : invalidateToken;
+		for(const token of tokens) {
+			if(this.fileMap.delete(token)) {
+				this.logger.info(`[${this.name}] Invalidated file token ${token}`);
+			} else {
+				this.logger.warn(`[${this.name}] Cannot invalidate unknown file token ${token}`);
+			}
+		}
 	}
 
 	private async sendFileAnalysisResponse(analyzer: FlowrAnalyzer, message: FileAnalysisRequestMessage): Promise<void> {
@@ -160,7 +185,6 @@ export class FlowRServerConnection {
 		}
 
 		const config = (): QuadSerializationConfiguration => ({ context: message.filename ?? 'unknown', getId: defaultQuadIdGenerator() });
-		const sanitizedResults = sanitizeAnalysisResults(await analyzer.parse(), await analyzer.normalize(), await analyzer.dataflow());
 		if(message.format === 'n-quads') {
 			sendMessage<FileAnalysisResponseMessageNQuads>(this.socket, {
 				type:    'response-file-analysis',
@@ -173,28 +197,25 @@ export class FlowRServerConnection {
 					dataflow:  await printStepResult(STATIC_DATAFLOW, await analyzer.dataflow(), StepOutputFormat.RdfQuads, config())
 				}
 			});
-		} else if(message.format === 'compact') {
-			sendMessage<FileAnalysisResponseMessageCompact>(this.socket, {
-				type:    'response-file-analysis',
-				format:  'compact',
-				id:      message.id,
-				cfg:     cfg ? compact(cfg) : undefined,
-				results: compact(sanitizedResults)
-			});
 		} else {
-			sendMessage(this.socket, {
-				type:    'response-file-analysis',
-				format:  'json',
-				id:      message.id,
-				cfg,
-				results: sanitizedResults
-			});
+			const sanitizedResults = sanitizeAnalysisResults(await analyzer.parse(), await analyzer.normalize(), await analyzer.dataflow());
+			if(message.format === 'compact') {
+				sendMessage<FileAnalysisResponseMessageCompact>(this.socket, {
+					type:    'response-file-analysis',
+					format:  'compact',
+					id:      message.id,
+					cfg:     cfg ? compact(cfg) : undefined,
+					results: compact(sanitizedResults)
+				});
+			} else {
+				sendMessage(this.socket, { type: 'response-file-analysis', format: 'json', id: message.id, cfg, results: sanitizedResults });
+			}
 		}
 	}
 
 	private async createAnalyzerForRequest(message: FileAnalysisRequestMessage, tempFile: string) {
 		let request: RParseRequests;
-		if(message.content !== undefined){
+		if(message.content !== undefined) {
 			// we store the code in a temporary file in case it's too big for the shell to handle
 			fs.writeFileSync(tempFile, message.content ?? '');
 			request = { request: 'file', content: tempFile };
@@ -216,15 +237,25 @@ export class FlowRServerConnection {
 
 		if(message.filetoken) {
 			this.logger.info(`Storing file token ${message.filetoken}`);
-			this.fileMap.set(message.filetoken, {
-				filename: message.filename,
-				analyzer: analyzer
-			});
+			this.fileMap.set(message.filetoken, { filename: message.filename, analyzer: analyzer });
 		}
 		return analyzer;
 	}
 
-	private handleSliceRequest(base: SliceRequestMessage) {
+	private sendError(id: string | undefined, reason: string, fatal = false): void {
+		sendMessage<FlowrErrorMessage>(this.socket, { id, type: 'error', fatal, reason });
+	}
+
+	/** Looks up the analysis stored for the given file token, answering with an error message if there is none. */
+	private getAnalyzedFile(request: { id?: string, filetoken: string }) {
+		const fileInformation = this.fileMap.get(request.filetoken);
+		if(!fileInformation) {
+			this.sendError(request.id, `The file token ${request.filetoken} has never been analyzed.`);
+		}
+		return fileInformation;
+	}
+
+	private async handleSliceRequest(base: SliceRequestMessage): Promise<void> {
 		const requestResult = validateMessage(base, requestSliceMessage);
 		if(requestResult.type === 'error') {
 			answerForValidationError(this.socket, requestResult, base.id);
@@ -234,44 +265,26 @@ export class FlowRServerConnection {
 		const request = requestResult.message;
 		this.logger.info(`[${request.filetoken}] Received ${request.direction ?? SliceDirection.Backward} slice request with criteria ${JSON.stringify(request.criterion)}`);
 
-		const fileInformation = this.fileMap.get(request.filetoken);
+		const fileInformation = this.getAnalyzedFile(request);
 		if(!fileInformation) {
-			sendMessage<FlowrErrorMessage>(this.socket, {
-				id:     request.id,
-				type:   'error',
-				fatal:  false,
-				reason: `The file token ${request.filetoken} has never been analyzed.`
-			});
 			return;
 		}
 
-		void fileInformation.analyzer.query([{
-			type:            'static-slice',
-			criteria:        request.criterion,
-			noMagicComments: request.noMagicComments,
-			direction:       request.direction
-		}]).then(result => {
-			sendMessage<SliceResponseMessage>(this.socket, {
-				type:    'response-slice',
-				id:      request.id,
-				results: Object.fromEntries(
-					Object.entries(result)
-						.filter(([k]) => DEFAULT_SLICING_PIPELINE.steps.get(k)?.executed === PipelineStepStage.OncePerRequest)
-				) as SliceResponseMessage['results']
+		try {
+			const result = await fileInformation.analyzer.query({
+				type:            'static-slice',
+				criteria:        request.criterion,
+				noMagicComments: request.noMagicComments,
+				direction:       request.direction
 			});
-		}).catch(e => {
+			sendMessage<SliceResponseMessage>(this.socket, { type: 'response-slice', id: request.id, results: result });
+		} catch(e) {
 			this.logger.error(`[${this.name}] Error while analyzing file for token ${request.filetoken}: ${String(e)}`);
-			sendMessage<FlowrErrorMessage>(this.socket, {
-				id:     request.id,
-				type:   'error',
-				fatal:  false,
-				reason: `Error while analyzing file for token ${request.filetoken}: ${String(e)}`
-			});
-		});
+			this.sendError(request.id, `Error while analyzing file for token ${request.filetoken}: ${String(e)}`);
+		}
 	}
 
-
-	private handleRepl(base: ExecuteRequestMessage) {
+	private async handleRepl(base: ExecuteRequestMessage): Promise<void> {
 		const requestResult = validateMessage(base, requestExecuteReplExpressionMessage);
 
 		if(requestResult.type === 'error') {
@@ -295,21 +308,18 @@ export class FlowRServerConnection {
 			.setParser(this.parser)
 			.buildSync();
 
-		void replProcessAnswer(analyzer, {
+		await replProcessAnswer(analyzer, {
 			formatter: request.ansi ? ansiFormatter : voidFormatter,
 			stdout:    msg => out('stdout', msg),
 			stderr:    msg => out('stderr', msg)
 		}, request.expression,
-		this.allowRSessionAccess
-		).then(() => {
-			sendMessage<ExecuteEndMessage>(this.socket, {
-				type: 'end-repl-execution',
-				id:   request.id
-			});
-		});
+		this.allowRSessionAccess,
+		/* remote */ true
+		);
+		sendMessage<ExecuteEndMessage>(this.socket, { type: 'end-repl-execution', id: request.id });
 	}
 
-	private handleQueryRequest(base: QueryRequestMessage) {
+	private async handleQueryRequest(base: QueryRequestMessage): Promise<void> {
 		const requestResult = validateMessage(base, requestQueryMessage);
 
 		if(requestResult.type === 'error') {
@@ -320,47 +330,27 @@ export class FlowRServerConnection {
 		const request = requestResult.message;
 		this.logger.info(`[${this.name}] Received query request`);
 
-		const fileInformation = this.fileMap.get(request.filetoken);
+		const fileInformation = this.getAnalyzedFile(request);
 		if(!fileInformation) {
-			sendMessage<FlowrErrorMessage>(this.socket, {
-				id:     request.id,
-				type:   'error',
-				fatal:  false,
-				reason: `The file token ${request.filetoken} has never been analyzed.`
-			});
 			return;
 		}
 
-		void Promise.resolve(fileInformation.analyzer.query(request.query)).then(results => {
-			sendMessage<QueryResponseMessage>(this.socket, {
-				type: 'response-query',
-				id:   request.id,
-				results
-			});
-		}).catch(e => {
+		try {
+			const results = await fileInformation.analyzer.query(request.query);
+			sendMessage<QueryResponseMessage>(this.socket, { type: 'response-query', id: request.id, results });
+		} catch(e) {
 			this.logger.error(`[${this.name}] Error while executing query: ${String(e)}`);
-			sendMessage<FlowrErrorMessage>(this.socket, {
-				id:     request.id,
-				type:   'error',
-				fatal:  false,
-				reason: `Error while executing query: ${String(e)}`
-			});
-		});
+			this.sendError(request.id, `Error while executing query: ${String(e)}`);
+		}
 	}
 }
 
-
-/**
- * Sanitizes analysis results by removing any potentially sensitive information like id maps.
- */
+/** Sanitizes analysis results by removing any potentially sensitive information like id maps. */
 export function sanitizeAnalysisResults(parse: ParseStepOutput<string | Tree>, normalize: NormalizedAst, dataflow: DataflowInformation): DeepPartial<PipelineOutput<typeof DEFAULT_SLICING_PIPELINE | typeof TREE_SITTER_DATAFLOW_PIPELINE>> {
 	return {
 		parse:     parse as ParseStepOutput<string> & PipelinePerStepMetaInformation,
-		normalize: {
-			...normalize,
-			idMap: undefined
-		},
-		dataflow: {
+		normalize: { ...normalize, idMap: undefined },
+		dataflow:  {
 			...dataflow,
 			// we want to keep the DataflowGraph type information, but not the idMap
 			graph: new DataflowGraph(undefined).mergeWith(dataflow?.graph)

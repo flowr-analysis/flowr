@@ -1,66 +1,113 @@
-import type { FileRole, FlowrFileProvider } from '../../../context/flowr-file';
-import { FlowrTextFile, FlowrFile } from '../../../context/flowr-file';
+import { RString } from '../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
+import { unescapeRString } from '../../../../dataflow/eval/values/string/string-constants';
+import { type FileRole, type FlowrFileProvider, FlowrTextFile, FlowrFile } from '../../../context/flowr-file';
 import { unquoteArgument } from '../../../../abstract-interpretation/data-frame/resolve-args';
-import { removeRQuotes } from '../../../../r-bridge/retriever';
 import type { RNode } from '../../../../r-bridge/lang-4.x/ast/model/model';
 import type { FlowrAnalyzerContext } from '../../../context/flowr-analyzer-context';
-import type {
-	AstIdMap,
-	NormalizedAst,
-	ParentInformation
-} from '../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
+import type { AstIdMap, NormalizedAst, ParentInformation } from '../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { foldAst } from '../../../../r-bridge/lang-4.x/ast/model/processing/fold';
-import { Identifier } from '../../../../dataflow/environments/identifier';
-import { isNotUndefined } from '../../../../util/assert';
-import type { PotentiallyEmptyRArgument, RFunctionCall } from '../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
-import { EmptyArgument } from '../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../../../../dataflow/environments/identifier';
+import type { RFunctionCall } from '../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RType } from '../../../../r-bridge/lang-4.x/ast/model/type';
-import {
-	toUnnamedArgument
-} from '../../../../dataflow/internal/process/functions/call/argument/make-argument';
+import { RPrimitives } from '../../../../data/r-primitives.generated';
+import { toUnnamedArgument } from '../../../../dataflow/internal/process/functions/call/argument/make-argument';
 import { SourceRange } from '../../../../util/range';
 import { parseRRegexPattern } from '../../../../util/r-regex';
+import { RArgument } from '../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
+import { uniqueArray } from '../../../../util/collections/arrays';
+import { splitRCodeArgs } from '../../../../util/text/args';
 
 export interface NamespaceInfo {
-	exportedSymbols:      string[];
-	exportedFunctions:    string[];
-	exportS3Generics:     Map<string, string[]>;
-	exportedPatterns:     string[];
-	importedPackages:     Map<string, string[] | 'all'>;
-	loadsWithSideEffects: boolean;
+	exportedSymbols:      BrandedIdentifier[];
 	/**
-	 * This will only be present in complex parsed NAMESPACE files and tell you
-	 * about which parts are only active with given conditions!
+	 * Names listed by `exportMethods()`: S4 methods the package registered for one of its classes, which is a
+	 * different claim than an ordinary export (the package answers a generic, it does not define the function).
+	 * As R's `loadNamespace`, this keeps only the non-primitive generics: a method on a primitive such as `+` or `[`
+	 * binds nothing in the namespace, so `pkg::"+"` does not exist and the call stays with base.
 	 */
+	exportedS4Methods:    BrandedIdentifier[];
+	/** Classes listed by `exportClasses()`: the S4 classes the package owns. Separated like {@link exportedS4Methods}. */
+	exportedS4Classes:    BrandedIdentifier[];
+	exportS3Generics:     Map<BrandedIdentifier, string[]>;
+	/** For `S3method(generic, class, fun)`, the function registered as the method `generic.class` when it is not named so. */
+	s3MethodFunctions?:   Map<string, string>;
+	exportedPatterns:     string[];
+	importedPackages:     Map<BrandedNamespace, BrandedIdentifier[] | 'all'>;
+	loadsWithSideEffects: boolean;
+	/** the `useDynLib()` directives, with the R names they bind to native routines (absent when there are none) */
+	dynLibs?:             DynLibDirective[];
+	callable:             BrandedIdentifier[];
+	/** Present only in complex parsed NAMESPACE files. Maps conditions to the parts they gate. */
 	conditional?:         Map<RNode<ParentInformation>, NamespaceInfo>;
 }
 
+/**
+ * One `useDynLib(lib, ...)` directive, as R's `parseNamespaceFile` reads it: `useDynLib(pkg, foo, bar = baz)` binds
+ * the R names `foo` and `bar` to the native routines `foo` and `baz`; with `.registration = TRUE`, every registered
+ * routine is bound, prefixed by `.fixes` (`useDynLib(pkg, .registration = TRUE, .fixes = "C_")` binds `C_foo`).
+ */
+export interface DynLibDirective {
+	/** the shared library, usually the package's own name */
+	readonly library:      string;
+	/** whether `.registration` is `TRUE` */
+	readonly registration: boolean;
+	/** the prefix of `.fixes` (its first element), `''` when not given */
+	readonly prefix:       string;
+	/** the suffix of `.fixes` (its second element), `''` when not given */
+	readonly suffix:       string;
+	/** the routines named explicitly: `{ rName: 'bar', routine: 'baz' }` for `bar = baz`, prefix and suffix applied to `rName` */
+	readonly symbols:      readonly { readonly rName: string, readonly routine: string }[];
+}
+
+/** the strings of a `.fixes` value as written: `"C_"` or `c("C_", "_x")` */
+function fixesOf(value: string): [string, string] {
+	const parts = [...value.matchAll(/(["'])((?:\\.|(?!\1).)*)\1/g)].map(m => m[2]);
+	return [parts[0] ?? '', parts[1] ?? ''];
+}
+
+/** read a `useDynLib` directive's arguments the way R's `parseNamespaceFile` does */
+function dynLibDirective(args: readonly DirectiveArgument[]): DynLibDirective | undefined {
+	const [lib, ...rest] = args.filter(a => a.name === undefined || !a.name.startsWith('.'));
+	if(lib === undefined || lib.name !== undefined) {
+		return undefined;
+	}
+	const option = (name: string) => args.find(a => a.name === name)?.value;
+	const registration = /^(TRUE|T)$/.test(option('.registration')?.trim() ?? '');
+	const fixes = option('.fixes');
+	const [prefix, suffix] = fixes === undefined ? ['', ''] : fixesOf(fixes);
+	return {
+		library: RString.unquote(lib.value),
+		registration,
+		prefix,
+		suffix,
+		symbols: rest.map(a => {
+			const routine = RString.unquote(a.value);
+			return { rName: prefix + (a.name === undefined ? routine : RString.unquote(a.name)) + suffix, routine };
+		})
+	};
+}
+
 export interface NamespaceFormat {
-	current:               NamespaceInfo;
-	[packageName: string]: NamespaceInfo;
+	current:                         NamespaceInfo;
+	[packageName: BrandedNamespace]: NamespaceInfo;
 }
 
 /**
- * This decorates a text file and provides access to its content in the {@link NamespaceFormat}.
- * Namespace files can be parsed in a simple mode which is much quicker, but does not support `if`/other R-constructs!
+ * Decorates a text file to expose its content as a {@link NamespaceFormat}.
+ * Simple parsing is quicker but does not support `if`/other R constructs.
  */
 export class FlowrNamespaceFile extends FlowrFile<NamespaceFormat> {
 	private readonly wrapped: FlowrFileProvider;
 	private readonly ctx:     FlowrAnalyzerContext | undefined;
 
-	/**
-	 * Prefer the static {@link FlowrNamespaceFile.from} method to create instances of this class as it will not re-create if already a namespace file
-	 * and handle role assignments.
-	 */
+	/** Prefer {@link FlowrNamespaceFile.from}, which avoids re-wrapping and handles roles. */
 	constructor(file: FlowrFileProvider, ctx?: FlowrAnalyzerContext) {
 		super(file.path(), file.roles);
 		this.wrapped = file;
 		this.ctx = ctx;
 	}
 
-	/**
-	 * Creates a {@link FlowrNamespaceFile} from a given {@link NamespaceFormat}, path and optional roles. This is useful if you already have the namespace content parsed and want to create a namespace file instance without re-parsing.
-	 */
+	/** Creates a {@link FlowrNamespaceFile} from an already-parsed {@link NamespaceFormat}. */
 	public static fromNamespaceFormat(fmt: NamespaceFormat, path: string, roles?: FileRole[]): FlowrNamespaceFile {
 		const file = new FlowrNamespaceFile(new FlowrTextFile(path, roles));
 		file.setContent(fmt);
@@ -76,22 +123,20 @@ export class FlowrNamespaceFile extends FlowrFile<NamespaceFormat> {
 		return this.ctx ? parseNamespaceComplex(this.wrapped, this.ctx) : parseNamespaceSimple(this.wrapped);
 	}
 
-	/**
-	 * Either returns whether the given symbol/function is exported from the given package
-	 * or the list of (`and`) conditions under which it is exported.
-	 * @param name - The name of the symbol/function to check
-	 * @param pkg - The package to check in
-	 */
-	public isExported(name: string, pkg: string = 'current'): boolean | RNode<ParentInformation>[] {
+	public rawText(): string {
+		return this.wrapped.rawText?.() ?? this.wrapped.content().toString();
+	}
+
+	/** See {@link isExportedInNamespaceFormat}, which this answers for the file's own content. */
+	public isExported(name: BrandedIdentifier, pkg: BrandedNamespace = 'current'): boolean | RNode<ParentInformation>[] {
 		const fmt = this.content();
 		return isExportedInNamespaceFormat(fmt, name, pkg);
 	}
 
 	/**
-	 * Namespace file lifter, this does not re-create if already a namespace file
-	 * and handles role assignments.
+	 * Lifts a file to a {@link FlowrNamespaceFile}, reusing it if already one and assigning roles.
 	 * @param file - The file to lift or return if already a namespace file
-	 * @param ctx - An optional analyzer context to use for complex parsing
+	 * @param ctx  - An optional analyzer context to use for complex parsing
 	 * @param role - An optional role to assign to the file
 	 */
 	public static from(file: FlowrFileProvider | FlowrNamespaceFile, ctx?: FlowrAnalyzerContext, role?: FileRole): FlowrNamespaceFile {
@@ -102,7 +147,6 @@ export class FlowrNamespaceFile extends FlowrFile<NamespaceFormat> {
 	}
 }
 
-
 /**
  * Either returns whether the given symbol/function is exported from the given package
  * or the list of (`and`) conditions under which it is exported.
@@ -110,37 +154,43 @@ export class FlowrNamespaceFile extends FlowrFile<NamespaceFormat> {
  * @param name - The name of the symbol/function to check
  * @param pkg  - The package to check in
  */
-export function isExportedInNamespaceFormat(this: void, fmt: NamespaceFormat, name: string, pkg: string = 'current'): boolean | RNode<ParentInformation>[] {
+export function isExportedInNamespaceFormat(this: void, fmt: NamespaceFormat, name: BrandedIdentifier, pkg: BrandedNamespace = 'current'): boolean | RNode<ParentInformation>[] {
 	const nsInfo: NamespaceInfo | undefined = pkg === 'current' ? fmt.current : fmt[pkg];
 	return nsInfo ? isExportedInInfo(name, nsInfo) : false;
 }
 
 /**
- * Either returns whether the given symbol/function is exported from the given namespace info,
- * or the list of (`and`) conditions under which it is exported.
- * @param name   - The name of the symbol/function to check
- * @param nsInfo - The namespace info to check in
+ * The package an explicit `importFrom(pkg, name)` takes `name` from. A package exporting such a name defines nothing
+ * of it but re-exports that package's function (`dplyr::%>%` is `magrittr::%>%`), which stays its own export all the same.
  */
-export function isExportedInInfo(this: void, name: string, nsInfo: NamespaceInfo): boolean | RNode<ParentInformation>[] {
-	if(nsInfo.exportedSymbols.includes(name) || nsInfo.exportedFunctions.includes(name)) {
+export function importOrigin(this: void, name: BrandedIdentifier, nsInfo: NamespaceInfo): BrandedNamespace | undefined {
+	for(const [pkg, names] of nsInfo.importedPackages) {
+		if(names !== 'all' && names.includes(name)) {
+			return pkg;
+		}
+	}
+	return undefined;
+}
+
+/** As {@link isExportedInNamespaceFormat}, but for one already picked {@link NamespaceInfo}. */
+export function isExportedInInfo(this: void, name: BrandedIdentifier, nsInfo: NamespaceInfo): boolean | RNode<ParentInformation>[] {
+	if(nsInfo.exportedSymbols.includes(name) || nsInfo.exportedS4Methods.includes(name) || nsInfo.exportedS4Classes.includes(name)) {
 		return true;
 	}
 	if(name.includes('.')) {
 		for(const [k, m] of nsInfo.exportS3Generics.entries()) {
-			if(m.map(m => `${k}.${m}`).includes(name)) {
+			if(m.some(method => `${k}.${method}` === name)) {
 				return true;
 			}
 		}
 	}
-	// pattern
 	for(const pattern of nsInfo.exportedPatterns) {
-		const regex = parseRRegexPattern(pattern);
+		const regex = parseRRegexPattern(unescapeRString(pattern) ?? pattern);
 		if(regex.test(name)) {
 			return true;
 		}
 	}
 	if(nsInfo.conditional) {
-		// nested with recursion
 		for(const [cond, info] of nsInfo.conditional) {
 			const res = isExportedInInfo(name, info);
 			if(res === true) {
@@ -152,7 +202,6 @@ export function isExportedInInfo(this: void, name: string, nsInfo: NamespaceInfo
 	}
 	return false;
 }
-
 
 function parseNamespaceComplex(file: FlowrFileProvider, ctx: FlowrAnalyzerContext): NamespaceFormat {
 	const analyzer = ctx.analyzer;
@@ -195,11 +244,8 @@ function parseNamespaceComplex(file: FlowrFileProvider, ctx: FlowrAnalyzerContex
 		foldIfThenElse: (ifNode, _cond, thenBranch, elseBranch) =>
 			handleConditionCall(nast.idMap, ifNode.condition, thenBranch, elseBranch),
 		foldSymbol: nothing,
-		other:      {
-			foldComment:       nothing,
-			foldLineDirective: nothing
-		},
-		functions: {
+		other:      { foldComment: nothing, foldLineDirective: nothing },
+		functions:  {
 			foldFunctionDefinition: nothing,
 			foldArgument:           (_arg, _name, value) => value ?? getEmptyNamespaceFormat(),
 			foldParameter:          (_param, _name, defaultValue, _down) => defaultValue ?? getEmptyNamespaceFormat(),
@@ -209,27 +255,40 @@ function parseNamespaceComplex(file: FlowrFileProvider, ctx: FlowrAnalyzerContex
 				}
 				const name = Identifier.getName(call.functionName.content);
 				const g = expr ?? getEmptyNamespaceFormat();
-				switch(name) {
-					case 'export':
-						return handleExportCall(g, call.arguments);
-					case 'exportPattern':
-						return handleExportPatternCall(g, call.arguments);
-					case 'S3method':
-						return handleS3MethodCall(g, call.arguments);
-					case 'import':
-						return handleImportCall(g, call.arguments);
-					case 'importFrom':
-						return handleImportFromCall(g, call.arguments);
-					case 'useDynLib':
-						return handleUseDynLibCall(g, call.arguments);
-					case 'exportClasses':
-					case 'exportMethods':
-						return handleExportClassesCall(g, call.arguments);
-				}
-				return g;
+				return applyDirective(g, name, call.arguments.flatMap(a => {
+					const value = RArgument.isEmpty(a) ? undefined : a.name === undefined ? a.lexeme : a.value?.lexeme;
+					return value === undefined || RArgument.isEmpty(a) ? [] : [{ name: a.name === undefined ? undefined : Identifier.getName(a.name.content), value }];
+				}));
 			}
 		}
 	});
+}
+
+/** All exported names of a namespace that can be referenced (functions, symbols, patterns, and S3 methods as `generic.class`). */
+export function getExportedNames(info: NamespaceInfo): BrandedIdentifier[] {
+	const s3: BrandedIdentifier[] = [];
+	for(const [g, methods] of info.exportS3Generics) {
+		for(const m of methods) {
+			s3.push(`${g}.${m}`);
+		}
+	}
+	return uniqueArray([...info.exportedSymbols, ...info.exportedS4Methods, ...info.exportedS4Classes, ...info.exportedPatterns, ...s3]);
+}
+
+/** The names a package makes callable: the explicitly configured {@link NamespaceInfo#callable} subset, or all exports (see {@link getExportedNames}) by default. */
+export function getCallables(info: NamespaceInfo): BrandedIdentifier[] {
+	return info.callable.length > 0 ? info.callable : getExportedNames(info);
+}
+
+/** Sets the given list of strings as callable functions */
+export function setCallable(info: NamespaceInfo, func: BrandedIdentifier[]): NamespaceInfo {
+	const all = new Set(getExportedNames(info));
+	for(const f of func) {
+		if(all.has(f)) {
+			info.callable.push(f);
+		}
+	}
+	return info;
 }
 
 function handleConditionCall(idMap: AstIdMap, cond: RNode<ParentInformation>, thenBranch: NamespaceFormat, elseBranch: NamespaceFormat | undefined): NamespaceFormat {
@@ -260,113 +319,114 @@ function wrapRNodeInNotCall(node: RNode<ParentInformation>, idMap: AstIdMap): RF
 		arguments: [toUnnamedArgument(node, idMap)]
 	};
 }
-function handleExportCall(g: NamespaceFormat, args: readonly PotentiallyEmptyRArgument<ParentInformation>[]): NamespaceFormat {
-	g.current.exportedSymbols.push(...args.filter(a => a !== EmptyArgument).map(a => a.lexeme ? removeRQuotes(a.lexeme) : undefined).filter(isNotUndefined));
-	return g;
+/** The array stored for `key` in a `string[]`-valued map, creating and registering an empty one if there is none yet. */
+function arrayAt<K, V = string>(map: Map<K, V[]>, key: NoInfer<K>): V[] {
+	const arr = map.get(key) ?? [];
+	map.set(key, arr);
+	return arr;
 }
-function handleExportPatternCall(g: NamespaceFormat, args: readonly PotentiallyEmptyRArgument<ParentInformation>[]): NamespaceFormat {
-	g.current.exportedPatterns.push(...args.filter(a => a !== EmptyArgument).map(a => a.lexeme ? unquoteArgument(a.lexeme) : undefined).filter(isNotUndefined));
-	return g;
+
+/** As {@link arrayAt}, but for an import map: a package imported wholesale (`'all'`) also gets a fresh array to add to. */
+function importArrayAt(map: Map<BrandedNamespace, BrandedIdentifier[] | 'all'>, key: BrandedNamespace): BrandedIdentifier[] {
+	const arr = map.get(key);
+	if(arr && arr !== 'all') {
+		return arr;
+	}
+	const fresh: BrandedIdentifier[] = [];
+	map.set(key, fresh);
+	return fresh;
 }
-function handleS3MethodCall(g: NamespaceFormat, args: readonly PotentiallyEmptyRArgument<ParentInformation>[]): NamespaceFormat {
-	if(args.length !== 2) {
-		return g;
-	}
-	const pkgArg = args[0];
-	const funcArg = args[1];
-	if(pkgArg === EmptyArgument || funcArg === EmptyArgument || !pkgArg.lexeme || !funcArg.lexeme) {
-		return g;
-	}
-	const pkg = removeRQuotes(pkgArg.lexeme);
-	const func = removeRQuotes(funcArg.lexeme);
-	let arr = g.current.exportS3Generics.get(pkg);
-	if(!arr) {
-		arr = [];
-		g.current.exportS3Generics.set(pkg, arr);
-	}
-	arr.push(func);
-	return g;
+
+/** Registers `pkg` (creating it if new) as loading with side effects, as `useDynLib()` directives do. */
+function markSideEffectLoader(fmt: NamespaceFormat, pkg: BrandedNamespace): void {
+	(fmt[pkg] ??= emptyNamespaceInfo()).loadsWithSideEffects = true;
 }
-function handleImportCall(g: NamespaceFormat, args: readonly PotentiallyEmptyRArgument<ParentInformation>[]): NamespaceFormat {
-	if(args.length !== 1) {
-		return g;
+
+/** The positional arguments of a NAMESPACE directive as written, quotes included. */
+type DirectiveArguments = readonly string[];
+
+/** an argument of a NAMESPACE directive as written, quotes included, and its name if it is given by one */
+interface DirectiveArgument {
+	readonly name?: BrandedIdentifier
+	readonly value: string
+}
+
+function importFrom(g: NamespaceFormat, [pkg, ...symbols]: DirectiveArguments): void {
+	if(pkg !== undefined && symbols.length > 0) {
+		importArrayAt(g.current.importedPackages, RString.unquote(pkg)).push(...symbols.map(RString.unquote));
 	}
-	const pkgArg = args[0];
-	if(pkgArg === EmptyArgument || !pkgArg.lexeme) {
-		return g;
+}
+
+/** What each NAMESPACE directive adds, shared by the AST-based and the plain-text parser so that both read a NAMESPACE alike. */
+const NamespaceDirectives = new Map<BrandedIdentifier, (g: NamespaceFormat, args: DirectiveArguments) => void>(Object.entries({
+	export:        (g, args) => g.current.exportedSymbols.push(...args.map(RString.unquote)),
+	exportPattern: (g, args) => g.current.exportedPatterns.push(...args.map(a => unquoteArgument(a))),
+	exportClasses: (g, args) => g.current.exportedS4Classes.push(...args.map(RString.unquote)),
+	/* as for R, a method on a primitive generic binds nothing in the namespace */
+	exportMethods: (g, args) => g.current.exportedS4Methods.push(...args.map(RString.unquote).filter(n => !RPrimitives.has(n))),
+	/* `S3method(generic, class)` and `S3method(generic, class, method)` both register the class */
+	S3method:      (g, args) => {
+		if(args.length !== 2 && args.length !== 3) {
+			return;
+		}
+		const [generic, cls, fun] = args.map(RString.unquote);
+		arrayAt(g.current.exportS3Generics, generic).push(cls);
+		if(fun !== undefined) {
+			(g.current.s3MethodFunctions ??= new Map()).set(`${generic}.${cls}`, fun);
+		}
+	},
+	import: (g, args) => {
+		for(const pkg of args) {
+			g.current.importedPackages.set(RString.unquote(pkg), 'all');
+		}
+	},
+	importFrom,
+	importClassesFrom: importFrom,
+	importMethodsFrom: importFrom,
+	useDynLib:         (g, [pkg]) => {
+		if(pkg !== undefined) {
+			markSideEffectLoader(g, RString.unquote(pkg));
+		}
 	}
-	const pkg = removeRQuotes(pkgArg.lexeme);
-	g.current.importedPackages?.set(pkg, 'all');
+}));
+
+/** As R's `parseNamespaceFile`, these options are read by name, every other argument by its position. */
+const DirectiveOptions: ReadonlyMap<BrandedIdentifier, ReadonlySet<BrandedIdentifier>> = new Map([
+	['import', new Set(['except'])],
+	['useDynLib', new Set(['.registration', '.fixes'])]
+]);
+
+/** Applies the directive `name` (if it is one) with its `args` to `g`. */
+function applyDirective(g: NamespaceFormat, name: BrandedIdentifier, args: readonly DirectiveArgument[]): NamespaceFormat {
+	if(name === 'useDynLib') {
+		const dyn = dynLibDirective(args);
+		if(dyn !== undefined) {
+			(g.current.dynLibs ??= []).push(dyn);
+		}
+	}
+	const options = DirectiveOptions.get(name);
+	NamespaceDirectives.get(name)?.(g, args.filter(a => a.name === undefined || !options?.has(a.name)).map(a => a.value));
 	return g;
 }
 
-function handleImportFromCall(g: NamespaceFormat, args: readonly PotentiallyEmptyRArgument<ParentInformation>[]): NamespaceFormat {
-	if(args.length < 2) {
-		return g;
-	}
-	const pkgArg = args[0];
-	if(pkgArg === EmptyArgument || !pkgArg.lexeme) {
-		return g;
-	}
-	const pkg = removeRQuotes(pkgArg.lexeme);
-	let arr = g.current.importedPackages?.get(pkg);
-	if(!arr || arr === 'all') {
-		arr = [];
-		g.current.importedPackages?.set(pkg, arr);
-	}
-	for(let i = 1; i < args.length; i++) {
-		const symArg = args[i];
-		if(symArg === EmptyArgument || !symArg.lexeme) {
-			continue;
-		}
-		const sym = removeRQuotes(symArg.lexeme);
-		arr.push(sym);
-	}
-	return g;
-}
-function handleUseDynLibCall(g: NamespaceFormat, args: readonly PotentiallyEmptyRArgument<ParentInformation>[]): NamespaceFormat {
-	if(args.length < 1) {
-		return g;
-	}
-	const pkgArg = args[0];
-	if(pkgArg === EmptyArgument || !pkgArg.lexeme) {
-		return g;
-	}
-	const pkg = removeRQuotes(pkgArg.lexeme);
-	if(!g[pkg]) {
-		g[pkg] = {
-			exportedSymbols:      [],
-			exportedFunctions:    [],
-			exportS3Generics:     new Map<string, string[]>(),
-			exportedPatterns:     [],
-			importedPackages:     new Map<string, string[] | 'all'>(),
-			loadsWithSideEffects: false,
-		};
-	}
-	g[pkg].loadsWithSideEffects = true;
-	return g;
-}
-function handleExportClassesCall(g: NamespaceFormat, args: readonly PotentiallyEmptyRArgument<ParentInformation>[]): NamespaceFormat {
-	if(args.length !== 1) {
-		return g;
-	}
-	const classArgs = args.filter(a => a !== EmptyArgument).map(a => a.lexeme ? removeRQuotes(a.lexeme) : undefined).filter(isNotUndefined);
-	g.current.exportedFunctions.push(...classArgs);
-	return g;
-}
 const cleanLineCommentRegex = /^#.*$/gm;
 
-function getEmptyNamespaceFormat(): NamespaceFormat {
+/** A namespace that neither exports nor imports anything yet. */
+function emptyNamespaceInfo(): NamespaceInfo {
 	return {
-		current: {
-			exportedSymbols:      [] as string[],
-			exportedFunctions:    [] as string[],
-			exportS3Generics:     new Map<string, string[]>(),
-			exportedPatterns:     [] as string[],
-			importedPackages:     new Map<string, string[] | 'all'>(),
-			loadsWithSideEffects: false,
-		},
+		exportedSymbols:      [] as BrandedIdentifier[],
+		exportedS4Methods:    [] as BrandedIdentifier[],
+		exportedS4Classes:    [] as BrandedIdentifier[],
+		exportS3Generics:     new Map<BrandedIdentifier, string[]>(),
+		exportedPatterns:     [] as string[],
+		importedPackages:     new Map<BrandedNamespace, BrandedIdentifier[] | 'all'>(),
+		callable:             [] as BrandedIdentifier[],
+		loadsWithSideEffects: false,
 	};
+}
+
+function getEmptyNamespaceFormat(): NamespaceFormat {
+	return { current: emptyNamespaceInfo() };
 }
 function mergeNamespaceFormat(target: NamespaceFormat, source: NamespaceFormat): NamespaceFormat {
 	return {
@@ -399,7 +459,7 @@ function mergeNamespaceInfo(target: NamespaceInfo, source: NamespaceInfo): Names
 		}
 	}
 
-	const mergedS3Generics = new Map<string, string[]>();
+	const mergedS3Generics = new Map<BrandedIdentifier, string[]>();
 	for(const [key, value] of target.exportS3Generics) {
 		mergedS3Generics.set(key, [...value]);
 	}
@@ -411,7 +471,7 @@ function mergeNamespaceInfo(target: NamespaceInfo, source: NamespaceInfo): Names
 			mergedS3Generics.set(key, [...value]);
 		}
 	}
-	const mergedImportedPackages = new Map<string, string[] | 'all'>();
+	const mergedImportedPackages = new Map<BrandedNamespace, BrandedIdentifier[] | 'all'>();
 	for(const [key, value] of target.importedPackages) {
 		mergedImportedPackages.set(key, value);
 	}
@@ -426,99 +486,51 @@ function mergeNamespaceInfo(target: NamespaceInfo, source: NamespaceInfo): Names
 		}
 	}
 
+	const s3MethodFunctions = target.s3MethodFunctions || source.s3MethodFunctions
+		? new Map([...target.s3MethodFunctions ?? [], ...source.s3MethodFunctions ?? []]) : undefined;
+	const dynLibs = target.dynLibs || source.dynLibs ? [...target.dynLibs ?? [], ...source.dynLibs ?? []] : undefined;
 	return {
+		...(dynLibs ? { dynLibs } : {}),
+		...(s3MethodFunctions ? { s3MethodFunctions } : {}),
+		...(mergedConditional.size > 0 ? { conditional: mergedConditional } : {}),
+		callable:             [...target.callable, ...source.callable],
 		exportedSymbols:      [...target.exportedSymbols, ...source.exportedSymbols],
-		exportedFunctions:    [...target.exportedFunctions, ...source.exportedFunctions],
+		exportedS4Methods:    [...target.exportedS4Methods, ...source.exportedS4Methods],
+		exportedS4Classes:    [...target.exportedS4Classes, ...source.exportedS4Classes],
 		exportS3Generics:     mergedS3Generics,
 		exportedPatterns:     [...target.exportedPatterns, ...source.exportedPatterns],
 		importedPackages:     mergedImportedPackages,
-		loadsWithSideEffects: target.loadsWithSideEffects || source.loadsWithSideEffects,
-		conditional:          mergedConditional.size > 0 ? mergedConditional : undefined,
+		loadsWithSideEffects: target.loadsWithSideEffects || source.loadsWithSideEffects
 	};
 }
 
+/** an argument given by name (`except = c(x)`) */
+const namedArgument = /^([\w.]+)\s*=(?!=)\s*(.*)$/s;
+
 /**
- * Parses the given NAMESPACE file
+ * Split a NAMESPACE directive's argument list (`a, "b", except = c(x)`) into its
+ * arguments as written. Only top-level commas separate, so an argument that is itself a call stays in one piece.
  */
+function splitNamespaceArgs(args: string): DirectiveArgument[] {
+	return splitRCodeArgs(args, '([', ')]').filter(part => part.length > 0).map(part => {
+		const named = namedArgument.exec(part);
+		return named === null ? { value: part } : { name: named[1], value: named[2] };
+	});
+}
+
+/** Parses the given NAMESPACE file */
 function parseNamespaceSimple(file: FlowrFileProvider): NamespaceFormat {
 	const result = getEmptyNamespaceFormat();
 	const fileContent = file.content().toString().replaceAll(cleanLineCommentRegex, '').trim()
 		.split(/\r?\n/).filter(Boolean);
 
 	for(const line of fileContent) {
-		const match = line.trim().match(/^(\w+)\(([^)]*)\)$/);
+		const match = line.trim().match(/^(\w+)\((.*)\)$/);
 		if(!match) {
 			continue;
 		}
 		const [, type, args] = match;
-
-		switch(type) {
-			case 'exportClasses':
-			case 'exportMethods':
-				result.current.exportedFunctions.push(removeRQuotes(args));
-				break;
-			case 'S3method':
-			{
-				const parts = args.split(',').map(s => removeRQuotes(s.trim()));
-				if(parts.length !== 2) {
-					continue;
-				}
-				const [pkg, func] = parts;
-				let arr = result.current.exportS3Generics.get(pkg);
-				if(!arr) {
-					arr = [];
-					result.current.exportS3Generics.set(pkg, arr);
-				}
-				arr.push(func);
-				break;
-			}
-			case 'export':
-				result.current.exportedSymbols.push(removeRQuotes(args));
-				break;
-			case 'useDynLib':
-			{
-				const parts = args.split(',').map(s => s.trim());
-				if(parts.length !== 2) {
-					continue;
-				}
-				const [pkg] = parts;
-				if(!result[pkg]) {
-					result[pkg] = {
-						exportedSymbols:      [],
-						exportedFunctions:    [],
-						exportS3Generics:     new Map<string, string[]>(),
-						exportedPatterns:     [],
-						importedPackages:     new Map<string, string[] | 'all'>(),
-						loadsWithSideEffects: false,
-					};
-				}
-				result[pkg].loadsWithSideEffects = true;
-				break;
-			}
-			case 'import': {
-				const pkg = args.trim();
-				result.current.importedPackages?.set(pkg, 'all');
-				break;
-			}
-			case 'importFrom': {
-				const parts = args.split(',').map(s => s.trim());
-				if(parts.length < 2) {
-					continue;
-				}
-				const [pkg, ...symbols] = parts;
-				let arr = result.current.importedPackages?.get(pkg);
-				if(!arr || arr === 'all') {
-					arr = [];
-					result.current.importedPackages?.set(pkg, arr);
-				}
-				arr.push(...symbols);
-				break;
-			}
-			case 'exportPattern': {
-				result.current.exportedPatterns?.push(unquoteArgument(args.trim()));
-				break;
-			}
-		}
+		applyDirective(result, type, splitNamespaceArgs(args));
 	}
 
 	return result;

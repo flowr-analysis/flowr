@@ -1,5 +1,5 @@
 import type { NormalizerData } from '../../normalizer-data';
-import { retrieveMetaStructure } from '../../normalize-meta';
+import { retrieveMetaStructure, currentSourceInfo } from '../../normalize-meta';
 import { guard } from '../../../../../../../util/assert';
 import type { RString } from '../../../../model/nodes/r-string';
 import { RType } from '../../../../model/type';
@@ -7,7 +7,7 @@ import type { JsonEntry } from '../../../json/format';
 import { RStringValue } from '../../../../../convert-values';
 
 /**
- * Normalize the given object as a R string (see {@link string2ts}).
+ * Normalize the given object as a R string (see {@link RStringValue.fromRLexeme}).
  * This requires you to check the corresponding name beforehand.
  * @param data - The data used by the parser (see {@link NormalizerData})
  * @param obj  - The JSON object to extract the meta-information from
@@ -28,10 +28,6 @@ export function normalizeString(data: NormalizerData, obj: JsonEntry): RString {
 		location,
 		content: RStringValue.fromRLexeme(stringContent),
 		lexeme:  stringContent,
-		info:    {
-			fullRange:  data.currentRange,
-			adToks:     [],
-			fullLexeme: data.currentLexeme
-		}
+		info:    currentSourceInfo(data)
 	};
 }

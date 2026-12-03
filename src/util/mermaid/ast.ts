@@ -1,25 +1,14 @@
 import { RoleInParent } from '../../r-bridge/lang-4.x/ast/model/processing/role';
 import type { ParentInformation, RNodeWithParent } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
-import { RType } from '../../r-bridge/lang-4.x/ast/model/type';
-import { EmptyArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
-import type { RProject } from '../../r-bridge/lang-4.x/ast/model/nodes/r-project';
+import { RProject } from '../../r-bridge/lang-4.x/ast/model/nodes/r-project';
 import { FlowrFile } from '../../project/context/flowr-file';
-import type { MermaidGraphPrinterInfo } from './info';
-import { MermaidDefaultMarkStyle } from './info';
+import { type MermaidGraphPrinterInfo, MermaidDefaultMarkStyle } from './info';
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { Mermaid } from './mermaid';
+import { RExpressionList } from '../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
+import { EmptyArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 
-function identifyMermaidDirection(prefix: string): string {
-	const directionMatch = prefix.match(/flowchart (TD|LR|RL|BT)/);
-	if(directionMatch) {
-		return directionMatch[1];
-	}
-	return 'TD';
-}
-
-/**
- * Serialize the normalized AST to mermaid format
- */
+/** Serialize the normalized AST to mermaid format */
 export function normalizedAstToMermaid(ast: RProject<ParentInformation> | RNodeWithParent, { prefix = 'flowchart TD\n', markStyle = MermaidDefaultMarkStyle, includeOnlyIds, mark }: MermaidGraphPrinterInfo = {}): string {
 	let output = prefix;
 	function showNode(n: RNodeWithParent): void {
@@ -37,7 +26,7 @@ export function normalizedAstToMermaid(ast: RProject<ParentInformation> | RNodeW
 			const roleSuffix = context.role === RoleInParent.ExpressionListChild || context.role === RoleInParent.FunctionCallArgument || context.role === RoleInParent.FunctionDefinitionParameter ? `-${context.index}` : '';
 			output += `    n${n.info.parent} -->|"${context.role}${roleSuffix}"| n${n.info.id}\n`;
 		}
-		if(n.type === RType.ExpressionList && n.grouping !== undefined) {
+		if(RExpressionList.is(n) && n.grouping !== undefined) {
 			output += `    n${n.info.id} -.-|"group-open"| n${n.grouping[0].info.id}\n`;
 			output += `    n${n.info.id} -.-|"group-close"| n${n.grouping[1].info.id}\n`;
 		}
@@ -56,12 +45,12 @@ export function normalizedAstToMermaid(ast: RProject<ParentInformation> | RNodeW
 		});
 	}
 
-	if(ast.type === RType.Project) {
-		for(const f of ast.files) {
-			// add a subgraph for each file
+	if(RProject.is(ast)) {
+		for(const [at, f] of ast.files.entries()) {
+			// add a subgraph for each file, with an id of its own and the path as its label
 			if(ast.files.length !== 1 || (f.filePath && f.filePath !== FlowrFile.INLINE_PATH)) {
-				const direction = identifyMermaidDirection(prefix);
-				output += `    subgraph "File: ${Mermaid.escape(f.filePath ?? FlowrFile.INLINE_PATH)}"\n`;
+				const direction = Mermaid.subgraphDirection(prefix);
+				output += `    subgraph file${at} ["File: ${Mermaid.escape(f.filePath ?? FlowrFile.INLINE_PATH)}"]\n`;
 				output += `    direction ${direction}\n`;
 				showAst(f.root);
 				output += '    end\n';
@@ -76,9 +65,7 @@ export function normalizedAstToMermaid(ast: RProject<ParentInformation> | RNodeW
 	return output;
 }
 
-/**
- * Use mermaid to visualize the normalized AST.
- */
+/** Use mermaid to visualize the normalized AST. */
 export function normalizedAstToMermaidUrl(ast: RProject<ParentInformation> | RNodeWithParent, info?: MermaidGraphPrinterInfo): string {
 	return Mermaid.codeToUrl(normalizedAstToMermaid(ast, info ?? {}));
 }

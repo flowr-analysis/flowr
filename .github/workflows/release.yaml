@@ -5,6 +5,9 @@ name: "Release Action"
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   lint:
     name: "👩‍🏫 Linting (Full)"
@@ -12,6 +15,7 @@ jobs:
         startsWith(github.event.head_commit.message, '[release:major]') ||
         startsWith(github.event.head_commit.message, '[release:patch]')
     runs-on: ubuntu-22.04
+    timeout-minutes: 20
     steps:
       - name: "🛒 Checkout Repository"
         uses: actions/checkout@v6
@@ -19,7 +23,6 @@ jobs:
             submodules: true
 
       - name: "🌍 Load Versions to Use"
-        id: doc-global-versions
         run: bash .github/workflows/scripts/global-configuration.sh
 
       - name: "⬇️ Use Node.js"
@@ -27,6 +30,10 @@ jobs:
         with:
           node-version: ${{ env.ACTION_NODE_VERSION }}
           registry-url: "https://registry.npmjs.org/"
+          cache: npm
+
+      - name: "🔍 Typecheck"
+        run: bash .github/workflows/scripts/run-flowr-command.sh typecheck
 
       - name: "👩‍🏫 Run linter"
         run: bash .github/workflows/scripts/run-flowr-command.sh lint-local
@@ -34,24 +41,16 @@ jobs:
   test-full:
     name: "🧪 Test Suite (full)"
     needs: ['lint']
-    if: ${{
-          startsWith(github.event.head_commit.message, '[release:minor]') ||
-          startsWith(github.event.head_commit.message, '[release:major]') ||
-          startsWith(github.event.head_commit.message, '[release:patch]') || (
-            always()
-            && !failure()
-            && (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main')
-          )
-        }}
-    timeout-minutes: 25
+    if: startsWith(github.event.head_commit.message, '[release:minor]') ||
+        startsWith(github.event.head_commit.message, '[release:major]') ||
+        startsWith(github.event.head_commit.message, '[release:patch]')
+    timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:
         r-version: [ '4.5.0', '4.3.2', '4.2.3', '4.0.0', '3.6.0' ]
         os: [ ubuntu-latest ]
         include:
-           - r-version: '4.5.0'
-             os: macos-latest
            - r-version: '4.5.0'
              os: windows-latest
     runs-on: ${{ matrix.os }}
@@ -65,7 +64,6 @@ jobs:
             submodules: true
 
       - name: "🌍 Load Versions to Use"
-        id: doc-global-versions
         run: bash .github/workflows/scripts/global-configuration.sh
 
       - name: "⬇️ Use Node.js"
@@ -73,33 +71,100 @@ jobs:
         with:
           node-version: ${{ env.ACTION_NODE_VERSION }}
           registry-url: "https://registry.npmjs.org/"
+          cache: npm
 
       - name: "⬇️ Setup R"
-        uses: r-lib/actions/setup-r@v2
+        uses: ./.github/actions/setup-r
+        timeout-minutes: 45
         with:
           r-version: ${{ matrix.r-version }}
 
       - name: "📦 Install R Packages"
         shell: Rscript {0}
-        run:   lapply(c("xmlparsedata","dplyr","readr"), install.packages, repos="https://cloud.r-project.org/")
+        run: |
+          wanted <- readLines(".github/actions/setup-r/packages.txt")
+          install.packages(wanted, repos="https://cloud.r-project.org/")
+          missing <- setdiff(wanted, rownames(installed.packages()))
+          if(length(missing) > 0) cat("::warning::R", format(getRversion()), "lacks", missing, "so the tests that load them skip\n")
+
+      - name: "⬇️ Setup the Signature Database"
+        uses: ./.github/actions/setup-sigdb
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: "🧪 Run the Tests"
-        run: bash .github/workflows/scripts/run-flowr-command.sh "test-full -- --allowOnly=false"
+        run: bash .github/workflows/scripts/run-flowr-command.sh "test:full -- --allowOnly=false"
+
+      # `test:full` excludes them, so the release is the only place they meet macOS and windows. They shell out to
+      # the cli, and the windows leg has never run them, so it reports without holding up a release until it is green.
+      - name: "⚙️ Run System Tests"
+        continue-on-error: ${{ matrix.os == 'windows-latest' }}
+        run: bash .github/workflows/scripts/run-flowr-command.sh "test:system -- --no-watch"
+
+      # `test:full` excludes them as well; only the leg that uploads needs their label details
+      - name: "🧬 Run Mutation Tests"
+        if: matrix.os == 'ubuntu-latest' && matrix.r-version == '4.5.0'
+        run: bash .github/workflows/scripts/run-flowr-command.sh "test:mutations -- --run -- --make-summary"
+
+      - name: "⬆️ Upload Test Label Details"
+        # the test job is a matrix, so only one leg may claim the artifact name
+        if: matrix.os == 'ubuntu-latest' && matrix.r-version == '4.5.0'
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-label-details
+          path: |
+            coverage/flowr-test-details*.json
+            coverage/flowr-test-results.json
+            coverage/flowr-mutation-details.json
+          if-no-files-found: warn
 
       - name: "⬆️ Upload Coverage Reports to Codecov"
-        uses: codecov/codecov-action@v4
+        uses: codecov/codecov-action@v5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: true
 
-  release:
-    name: "📦 Release"
-    runs-on: ubuntu-latest
-    needs: ['test-full']
+  test-macos:
+    name: "🧪 Test Suite (full, macOS)"
+    needs: ['lint']
     if: startsWith(github.event.head_commit.message, '[release:minor]') ||
         startsWith(github.event.head_commit.message, '[release:major]') ||
         startsWith(github.event.head_commit.message, '[release:patch]')
+    uses: ./.github/workflows/test-macos.yaml
+    secrets: inherit
+    permissions:
+      contents: read
+    with:
+      r-version: '4.5.0'
+      test-command: "test:full -- --allowOnly=false"
+      system-tests: true
+      codecov: true
+
+  release:
+    name: "📦 Release"
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    # a missing macOS runner must not block the release, failing macOS tests must
+    needs: ['test-full', 'test-macos']
+    permissions:
+      contents: read
+      id-token: write
+      actions: read
+    concurrency:
+      group: release-main
+      cancel-in-progress: false
+    # an arm64 leg that GitHub abandons for lack of a runner is cancelled, which skips every job that needs test-macos
+    # unless it runs always; so the release runs always and checks the macOS verdict job itself in its first step
+    if: ${{ always() && needs.test-full.result == 'success' }}
     steps:
+      - name: "🍏 Check the macOS Verdict"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verdict=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs" \
+            --paginate -q '.jobs[] | select(.name | endswith("macOS Verdict")) | .conclusion')
+          [ "$verdict" = success ] || { echo "::error::The macOS verdict is '${verdict:-missing}', so we do not release"; exit 1; }
+
       - name: "🛒 Checkout Repository"
         uses: actions/checkout@v6
         with:
@@ -109,7 +174,6 @@ jobs:
           fetch-depth: 0
 
       - name: "🌍 Load Versions to Use"
-        id: doc-global-versions
         run: bash .github/workflows/scripts/global-configuration.sh
 
       - name: "⬇️ Use Node.js"
@@ -117,28 +181,31 @@ jobs:
         with:
           node-version: ${{ env.ACTION_NODE_VERSION }}
           registry-url: "https://registry.npmjs.org/"
+          cache: npm
 
       - name: "⬇️ Setup R"
-        uses: r-lib/actions/setup-r@v2
+        uses: ./.github/actions/setup-r
+        timeout-minutes: 45
         with:
           r-version: ${{ env.ACTION_R_VERSION }}
+          packages: 'true'
 
-      - name: "📦 Install R Packages"
-        uses: r-lib/actions/setup-r-dependencies@v2
-        with:
-          extra-packages: |
-            any::xmlparsedata
-            any::dplyr
-            any::readr
-
-      - name: "⚙️ Name and Email for Git (config) and update"
+      - name: "⚙️ Name and Email for Git (config)"
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
-          git pull
 
       - name: "📦 Install Dependencies"
         run: npm ci
+
+      - name: "🔁 Fetch latest main before release"
+        run: git fetch origin main && git reset --hard origin/main
+
+      # release-it runs `test:full` again, which needs the database just like the test jobs
+      - name: "⬇️ Setup the Signature Database"
+        uses: ./.github/actions/setup-sigdb
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: "🌟 Release"
         id: release
@@ -166,6 +233,7 @@ jobs:
           echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
         env:
           RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # apparently, putting the message into an env variable first sanitizes it
           # (see https://github.com/flowr-analysis/flowr/security/code-scanning/29)
           MESSAGE: ${{ github.event.head_commit.message }}
@@ -177,12 +245,12 @@ jobs:
         # we use publish-library because flowr itself is a runnable, and we do not want to publish something with extra
         # dist paths etc.
         # besides, we make dead-sure we have a clean directory to work on!
+        # uses npm trusted publishing (OIDC): no token, package.json's Trusted Publisher config on npmjs.com must
+        # match this repo/workflow/environment. node's bundled npm (11.9.0+ on node 25) already speaks OIDC.
         run: |
           rm -rf dist
           npm run build
           npm run publish-library
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_PUBLISH_TOKEN }}
     outputs:
       version: ${{ steps.release.outputs.version }}
 
@@ -190,6 +258,7 @@ jobs:
     needs: ['release']
     name: "🚀 Deploy Docker (only on main)"
     runs-on: ubuntu-22.04
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -217,211 +286,118 @@ jobs:
 
       - name: "🚀 Deploy the Image"
         run: |
-          # add -slim suffix if no R  
-          TAG="eagleoutice/${{ matrix.dockerfile == 'scripts/Dockerfile-NoR' && 'flowr-slim' || 'flowr' }}"
+          # add -slim suffix if no R
+          if [[ "${{ matrix.dockerfile }}" == "scripts/Dockerfile-NoR" ]]; then
+            TAG="eagleoutice/flowr-slim"
+            ARTIFACT_SUFFIX="-slim"
+            ARTIFACT_NAME="slim"
+          else
+            TAG="eagleoutice/flowr"
+            ARTIFACT_SUFFIX=""
+            ARTIFACT_NAME="full"
+          fi
           VERSION="$(date '+%Y%m%d')"
-          FLOWR_VERSION="$(docker run --rm flowr --version | grep -oP 'flowR:\s*\K[^ ]+' | head -n1)"
-          docker tag flowr "${TAG}":"date-$VERSION"
-          docker tag flowr "${TAG}":"$FLOWR_VERSION"
-          docker tag flowr "${TAG}":latest
+          FLOWR_VERSION="$(docker run --rm flowr --version | sed 's/\x1b]8;;[^\x07]*\x07//g; s/\x1b\[[0-9;]*m//g' | grep -oP 'flowR\s*:\s*\K[^ ]+' | head -n1)"
+          if [[ -z "$FLOWR_VERSION" ]]; then
+            echo "ERROR: failed to extract flowR version from docker image"
+            exit 1
+          fi
+          docker tag flowr "${TAG}:date-$VERSION"
+          docker tag flowr "${TAG}:$FLOWR_VERSION"
+          docker tag flowr "${TAG}:latest"
           docker images "$TAG"
           echo ${{ secrets.DH_PASSWD }} | docker login -u ${{ secrets.DH_NAME }} --password-stdin
           docker push "$TAG" --all-tags
           echo "THE_FLOWR_VERSION=$FLOWR_VERSION" >> "$GITHUB_ENV"
+          echo "ARTIFACT_SUFFIX=$ARTIFACT_SUFFIX" >> "$GITHUB_ENV"
+          echo "ARTIFACT_NAME=$ARTIFACT_NAME" >> "$GITHUB_ENV"
 
       - name: "🗃️ Compress the image"
         run: |
-          docker save flowr | gzip > "./flowr-$THE_FLOWR_VERSION-${{ matrix.dockerfile == 'scripts/Dockerfile-NoR' && '-slim' || '' }}.tar.gz"
-        env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          if [[ "${{ matrix.dockerfile }}" == "scripts/Dockerfile-NoR" ]]; then
+            SUFFIX="-slim"
+          else
+            SUFFIX=""
+          fi
+          docker save flowr | gzip > "./flowr-${{ env.THE_FLOWR_VERSION }}$SUFFIX.tar.gz"
 
       - name: "⬆️ Upload the compressed image to the workflow"
         uses: actions/upload-artifact@v6
         with:
-          name: flowr-image-${{ matrix.dockerfile == 'scripts/Dockerfile-NoR' && 'slim' || 'full' }}
-          path: flowr-${{ env.THE_FLOWR_VERSION }}-${{ matrix.dockerfile == 'scripts/Dockerfile-NoR' && '-slim' || '' }}.tar.gz
+          name: "flowr-image-${{ env.ARTIFACT_NAME }}"
+          path: "flowr-${{ env.THE_FLOWR_VERSION }}${{ env.ARTIFACT_SUFFIX }}.tar.gz"
 
   performance-test:
-    name: "⏱️ Performance Test"
     needs: ['release']
     # we do not run if the release workflow runs it with pushing
     if: startsWith(github.event.head_commit.message, '[release:minor]') ||
       startsWith(github.event.head_commit.message, '[release:major]') ||
       startsWith(github.event.head_commit.message, '[release:patch]')
-    runs-on: ubuntu-22.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: true
-      matrix:
-        # currently we have a duplication, add your benchmark names here and in `performance-test-upload`
-        name: ['artificial', 'social-science']
-        parser: ["tree-sitter", "r-shell"]
-    steps:
-      - name: "🛒 Checkout Repository"
-        uses: actions/checkout@v6
-        with:
-            submodules: true
-
-      - name: "🌍 Load Versions to Use"
-        id: doc-global-versions
-        run: bash .github/workflows/scripts/global-configuration.sh
-
-      - name: "⬇️ Use Node.js"
-        uses: actions/setup-node@v6
-        with:
-          node-version: ${{ env.ACTION_NODE_VERSION }}
-          registry-url: "https://registry.npmjs.org/"
-
-      - name: "⬇️ Setup R"
-        uses: r-lib/actions/setup-r@v2
-        with:
-          r-version: ${{ env.ACTION_R_VERSION }}
-
-      - name: "📦 Install R Packages"
-        uses: r-lib/actions/setup-r-dependencies@v2
-        with:
-          extra-packages: |
-            any::xmlparsedata
-            any::dplyr
-            any::readr
-
-      - name: "⏱️ Run the performance benchmarks"
-        run: bash .github/workflows/scripts/run-flowr-command.sh performance-test -- 1 2 "${{ matrix.name }}" "${{ matrix.parser }}"
-
-      - name: "⬆️ Upload Benchmark Results"
-        uses: actions/upload-artifact@v4
-        with:
-          name: benchmark-results-${{ matrix.name }}-${{ matrix.parser }}
-          path: test/performance/results/
-    outputs:
-      version: ${{ needs.release.outputs.version }}
+    uses: ./.github/workflows/performance-test.yaml
+    with:
+      runs: 2
+      r-packages: true
 
   performance-test-upload:
     name: "⬆️ Upload Performance Test Results"
     runs-on: ubuntu-22.04
+    timeout-minutes: 45
     needs: [ performance-test ]
+    concurrency:
+      group: release-main
+      cancel-in-progress: false
     steps:
       - name: "Checkout Repository"
         uses: actions/checkout@v6
         with:
           submodules: true
           token:      ${{ secrets.RELEASE_TOKEN }}
-          # check out the release ref so that the upload action finds the commit
-          ref: "refs/tags/v${{ needs.performance-test.outputs.version }}"
+          ref: main
 
       - name: "⚙️ Name and Email for Git (config) and update"
-        # we fetch just to be totally sure
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
-          git fetch --tags
+          git fetch --tags origin main
+          git pull origin main
 
-      - name: "⬇️ Get benchmark Artifacts (artificial, r-shell)"
-        uses: actions/download-artifact@v4
+      - name: "🌍 Load Versions to Use"
+        run: bash .github/workflows/scripts/global-configuration.sh
+
+      - name: "⬇️ Use Node.js"
+        uses: actions/setup-node@v6
         with:
-          name: benchmark-results-artificial-r-shell
-          path: benchmark-ai-r-shell/
+          node-version: ${{ env.ACTION_NODE_VERSION }}
+          cache: npm
 
-      # currently we have a duplication, add your benchmark names here and in `performance-test` and check the qa.yaml
-      # Furthermore, you have to update the git reset command when pushing!
-      - name: "🥄 Merge and Produce Performance Results (artificial, r-shell)"
-        uses: benchmark-action/github-action-benchmark@v1
+      # the counters need node and the labels, so both have to be there before the first suite is touched
+      - name: "⬇️ Get the Test Label Details"
+        uses: actions/download-artifact@v6
+        continue-on-error: true
         with:
-          name: '"artificial" Benchmark Suite'
-          tool: 'customSmallerIsBetter'
-          output-file-path: benchmark-ai-r-shell/artificial/artificial-summarized-graph.json
-          github-token: ${{ secrets.RELEASE_TOKEN }}
-          fail-on-alert: false
-          summary-always: false
-          comment-on-alert: true
-          comment-always: true
-          skip-fetch-gh-pages: true
-          max-items-in-chart: 100
-          gh-repository: ${{ github.repository }}
-          benchmark-data-dir-path: wiki/stats/benchmark/
-          auto-push: false
+          name: test-label-details
+          path: test-labels/
 
-      - name: "⬇️ Get benchmark Artifacts (social-science, r-shell)"
-        uses: actions/download-artifact@v4
+      - name: "⬆️ Benchmarks"
+        uses: ./.github/actions/upload-benchmarks
         with:
-          name: benchmark-results-social-science-r-shell
-          path: benchmark-ss-r-shell/
+          token:  ${{ secrets.RELEASE_TOKEN }}
+          mutation-results: false
+          # the pull requests fail on a regression already, a release only reports it
+          guard: warn
 
-      - name: "🥄 Merge and Produce Performance Results (social-science, r-shell)"
-        uses: benchmark-action/github-action-benchmark@v1
+      - name: "⬆️ Pull latest to avoid conflicts"
+        run: git pull origin main --no-edit
+
+      - name: "🗜️ Compact the benchmark data"
+        # the action pretty prints the history, one line per run keeps the file and its diffs small
+        run: bash .github/workflows/scripts/run-flowr-command.sh benchmark:compact
+
+      # the data is not committed here: the wiki workflow picks the artifact up and folds it into its own
+      # documentation commit, so a release produces one doc commit instead of two
+      - name: "⬆️ Upload the benchmark data for the wiki workflow"
+        uses: actions/upload-artifact@v6
         with:
-          name: '"social-science" Benchmark Suite'
-          tool: 'customSmallerIsBetter'
-          output-file-path: benchmark-ss-r-shell/social-science/social-science-summarized-graph.json
-          github-token: ${{ secrets.RELEASE_TOKEN }}
-          fail-on-alert: false
-          summary-always: false
-          comment-on-alert: true
-          comment-always: true
-          skip-fetch-gh-pages: true
-          max-items-in-chart: 100
-          gh-repository: ${{ github.repository }}
-          benchmark-data-dir-path: wiki/stats/benchmark/
-          auto-push: false
-
-      - name: "⬇️ Get benchmark Artifacts (artificial, tree-sitter)"
-        uses: actions/download-artifact@v4
-        with:
-          name: benchmark-results-artificial-tree-sitter
-          path: benchmark-ai-tree-sitter/
-
-      # currently we have a duplication, add your benchmark names here and in `performance-test` and check the qa.yaml
-      # Furthermore, you have to update the git reset command when pushing!
-      - name: "🥄 Merge and Produce Performance Results (artificial, tree-sitter)"
-        uses: benchmark-action/github-action-benchmark@v1
-        with:
-          name: '"artificial" Benchmark Suite (tree-sitter)'
-          tool: 'customSmallerIsBetter'
-          output-file-path: benchmark-ai-tree-sitter/artificial/artificial-summarized-graph.json
-          github-token: ${{ secrets.RELEASE_TOKEN }}
-          fail-on-alert: false
-          summary-always: false
-          comment-on-alert: true
-          comment-always: true
-          skip-fetch-gh-pages: true
-          max-items-in-chart: 100
-          gh-repository: ${{ github.repository }}
-          benchmark-data-dir-path: wiki/stats/benchmark/
-          auto-push: false
-
-      - name: "⬇️ Get benchmark Artifacts (social-science, tree-sitter)"
-        uses: actions/download-artifact@v4
-        with:
-          name: benchmark-results-social-science-tree-sitter
-          path: benchmark-ss-tree-sitter/
-
-      - name: "🥄 Merge and Produce Performance Results (social-science, tree-sitter)"
-        uses: benchmark-action/github-action-benchmark@v1
-        with:
-          name: '"social-science" Benchmark Suite (tree-sitter)'
-          tool: 'customSmallerIsBetter'
-          output-file-path: benchmark-ss-tree-sitter/social-science/social-science-summarized-graph.json
-          github-token: ${{ secrets.RELEASE_TOKEN }}
-          fail-on-alert: false
-          summary-always: false
-          comment-on-alert: true
-          comment-always: true
-          skip-fetch-gh-pages: true
-          max-items-in-chart: 100
-          gh-repository: ${{ github.repository }}
-          benchmark-data-dir-path: wiki/stats/benchmark/
-          auto-push: false
-
-      - name: "⬆️ Push benchmark results"
-        # we manipulate the name of the last commit message
-        run: |
-          git reset --soft HEAD~2
-          git add -f wiki/stats/benchmark/
-          git commit -m "[skip ci] doc: new benchmark data"
-
-      - name: "⬆️ Push changes"
-        uses: ad-m/github-push-action@master
-        with:
-          branch: main
-          github_token: ${{ secrets.RELEASE_TOKEN }}
-          force: true
+          name: benchmark-data
+          path: wiki/stats/benchmark/
+          if-no-files-found: error

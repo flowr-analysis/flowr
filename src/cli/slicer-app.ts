@@ -1,4 +1,5 @@
 import fs from 'fs';
+import path from 'path';
 import { guard } from '../util/assert';
 import type { SliceResult } from '../slicing/static/slicer-types';
 import { log } from '../util/log';
@@ -14,6 +15,7 @@ import { stats2string } from '../benchmark/stats/print';
 import { makeMagicCommentHandler } from '../reconstruct/auto-select/magic-comments';
 import { doNotAutoSelect } from '../reconstruct/auto-select/auto-select-defaults';
 import { FlowrConfig } from '../config';
+import { ParserName } from '../r-bridge/parser';
 
 export interface SlicerCliOptions {
 	verbose:             boolean
@@ -26,8 +28,13 @@ export interface SlicerCliOptions {
 	stats:               boolean
 	api:                 boolean
 	'no-magic-comments': boolean
+	inline:              boolean
+	'inline-full':       boolean
+	'inline-banner':     boolean
+	'include-callees':   boolean
+	'config-file':       string | undefined
+	'config-json':       string | undefined
 }
-
 
 const options = processCommandLineArgs<SlicerCliOptions>('slicer', ['input', 'criterion'], {
 	subtitle: 'Slice R code based on a given slicing criterion',
@@ -36,23 +43,30 @@ const options = processCommandLineArgs<SlicerCliOptions>('slicer', ['input', 'cr
 		// why double escaped :C
 		'{bold -c} {italic "3@a"} {bold -r} {italic "a <- 3\\\\nb <- 4\\\\nprint(a)"} {bold --diff}',
 		'{bold -i} {italic example.R} {bold --stats} {bold --criterion} {italic "8:3;3:1;12@product"}',
+		'{bold -c} {italic "5@result"} {bold --inline} {italic main.R}',
+		'{bold -c} {italic ""} {bold --inline-full} {bold --inline-banner} {italic app.R}',
 		'{bold --help}'
 	]
 });
 
 async function getSlice() {
-	const slicer = new BenchmarkSlicer('r-shell');
+	const slicer = new BenchmarkSlicer(ParserName.Shell);
 	guard(options.input !== undefined, 'input must be given');
 	guard(options.criterion !== undefined, 'a slicing criterion must be given');
 
-	const config = FlowrConfig.fromFile();
+	const config = (options['config-json'] ? FlowrConfig.parse(options['config-json']) : undefined)
+		?? FlowrConfig.fromFile(options['config-file'] && path.resolve(options['config-file']));
 
 	await slicer.init(
 		options['input-is-text']
 			? { request: 'text', content: options.input.replaceAll('\\n', '\n') }
 			: { request: 'file', content: options.input },
 		config,
-		options['no-magic-comments'] ? doNotAutoSelect : makeMagicCommentHandler(doNotAutoSelect)
+		options['no-magic-comments'] ? doNotAutoSelect : makeMagicCommentHandler(doNotAutoSelect),
+		undefined,
+		options.inline,
+		options['include-callees'],
+		options['inline-full'] ? (options['inline-banner'] ? 'banner' : true) : undefined
 	);
 
 	let mappedSlices: { criterion: SlicingCriterion, id: NodeId }[] = [];
@@ -101,8 +115,7 @@ async function getSlice() {
 		if(doSlicing && options.diff) {
 			let originalCode = options.input;
 			if(!options['input-is-text']) {
-				const request = { request: 'file', content: options.input };
-				originalCode = request.request === 'text' ? request.content : fs.readFileSync(request.content).toString();
+				originalCode = fs.readFileSync(options.input).toString();
 			}
 			console.log(sliceDiffAnsi((slice as SliceResult).result, normalize, new Set(mappedSlices.map(({ id }) => id)), originalCode));
 		}

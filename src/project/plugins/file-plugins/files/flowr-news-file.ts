@@ -1,4 +1,4 @@
-import { type FlowrFileProvider, type FileRole, FlowrFile, FlowrTextFile } from '../../../context/flowr-file';
+import { type FlowrFileProvider, type FileRole, FlowrWrappedFile, FlowrTextFile } from '../../../context/flowr-file';
 import { RPunctuationChars, RStandardRegexp } from '../../../../util/r-regex';
 import { compactRecord } from '../../../../util/objects';
 
@@ -11,19 +11,9 @@ export interface NewsChunk {
 
 /**
  * This decorates a text file and provides access to its content following R's NEWS file structure.
+ * Prefer the static {@link FlowrNewsFile.from} method, which avoids re-wrapping and handles roles.
  */
-export class FlowrNewsFile extends FlowrFile<NewsChunk[]> {
-	private readonly wrapped: FlowrFileProvider;
-
-	/**
-	 * Prefer the static {@link FlowrNewsFile.from} method to create instances of this class as it will not re-create if already a news file
-	 * and handle role assignments.
-	 */
-	constructor(file: FlowrFileProvider) {
-		super(file.path(), file.roles);
-		this.wrapped = file;
-	}
-
+export class FlowrNewsFile extends FlowrWrappedFile<NewsChunk[]> {
 	/**
 	 * Loads and parses the content of the wrapped file as news chunks.
 	 * @see {@link parseNews} for details on the parsing logic.
@@ -32,19 +22,8 @@ export class FlowrNewsFile extends FlowrFile<NewsChunk[]> {
 		return parseNews(this.wrapped);
 	}
 
-
 	/**
-	 * News file lifter, this does not re-create if already a news file
-	 */
-	public static from(file: FlowrFileProvider | FlowrNewsFile, role?: FileRole): FlowrNewsFile {
-		if(role) {
-			file.assignRole(role);
-		}
-		return file instanceof FlowrNewsFile ? file : new FlowrNewsFile(file);
-	}
-
-	/**
-	 * Creates a FlowrNewsFile from given news chunks, path and optional roles. This is useful if you already have the news content parsed and want to create a news file instance without re-parsing.
+	 * Creates a FlowrNewsFile from given news chunks, path, and optional roles. This is useful if you already have the news content parsed and want to create a news file instance without re-parsing.
 	 */
 	public static fromNewsChunks(chunks: NewsChunk[], path: string, roles?: FileRole[]): FlowrNewsFile {
 		const file = new FlowrNewsFile(new FlowrTextFile(path, roles));
@@ -111,10 +90,8 @@ function splitLinesRegex(relevantLines: string[], regex: RegExp) {
 	return lineChunks;
 }
 
-
 /**
  * Parses the given file into news chunks.
- * @param file - The file to parse
  * @see https://github.com/r-devel/r-svn/blob/44474af03ae77fd3b9a340279fa10cb698d106c3/src/library/tools/R/news.R#L91-L92
  */
 function parseNews(file: FlowrFileProvider): NewsChunk[] {
@@ -127,13 +104,8 @@ function parseNews(file: FlowrFileProvider): NewsChunk[] {
 	// this is a port of the incredible complex R NEWS regex, but luckily it is  not too liberal :D
 	const regexVersion = makeRversionRegex();
 
-	// filter lines that match the version regex
-	const versionLines = lines.map(line =>
-		regexVersion.test(line)
-	);
-
 	// drop the header by removing everything before the first match
-	const firstVersionIndex = versionLines.findIndex(v => v);
+	const firstVersionIndex = lines.findIndex(line => regexVersion.test(line));
 	const relevantLines = lines.slice(firstVersionIndex);
 
 	// split at every version line
@@ -161,12 +133,7 @@ function parseNews(file: FlowrFileProvider): NewsChunk[] {
 					return l.replace(new RegExp(`^\\s*[${separator}]\\s+`), '').replace(/^\t?/gm, '').trim();
 				}).join('\n')
 			);
-			return compactRecord({
-				header,
-				version: head,
-				date,
-				entries: lineChunks
-			});
+			return compactRecord({ header, version: head, date, entries: lineChunks });
 		} else {
 			// from the spec: "Categories should be non-empty starting in column 1."
 			const categoryChunks = splitLinesRegex(

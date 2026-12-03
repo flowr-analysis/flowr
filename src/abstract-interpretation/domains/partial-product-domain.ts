@@ -1,17 +1,19 @@
 import type { Writable } from 'ts-essentials';
-import { type AnyAbstractDomain, AbstractDomain } from './abstract-domain';
-import { Top } from './lattice';
+import { isNotUndefined } from '../../util/assert';
 import { Record } from '../../util/record';
+import { type AnyAbstractDomain, AbstractDomain } from './abstract-domain';
+
+/** A pointwise binary operation (join, meet, widen, or narrow) on two abstract domain elements of the same kind. */
+type PointwiseOp = (a: AnyAbstractDomain, b: AnyAbstractDomain) => AnyAbstractDomain;
 
 /** The type of an abstract product of a product domain mapping named properties of the product to abstract domains */
-export type AbstractProduct<Domain extends AnyAbstractDomain = AnyAbstractDomain> = {
-	[key in string]?: Domain
-};
+export type AbstractProduct<Domain extends AnyAbstractDomain = AnyAbstractDomain> = Record<string, Domain>;
 
-/** The type of the concrete product of an abstract product mapping each property to a concrete value in the respective concrete domain */
-export type ConcreteProductOf<Product extends AbstractProduct> = {
-	[Key in keyof Product]: Product[Key] extends AbstractDomain<infer Concrete, unknown, unknown, unknown> ? Concrete : never;
-};
+/** A partial product of a product domain mapping (optional) property names to abstract domains */
+export type PartialProduct<Domain extends AnyAbstractDomain = AnyAbstractDomain> = Partial<AbstractProduct<Domain>>;
+
+/** A reduction function of a reduced product domain refining the abstract value based on the values of its sub abstract domains. */
+export type ProductReduction<Product extends PartialProduct> = (value: Product) => Product;
 
 /**
  * A partial product abstract domain as named Cartesian product of (optional) sub abstract domains.
@@ -19,72 +21,83 @@ export type ConcreteProductOf<Product extends AbstractProduct> = {
  * The Bottom element is defined as mapping every sub abstract domain to Bottom and the Top element is defined as having no sub abstract domain value.
  * @template Product - Type of the abstract product of the product domain mapping (optional) property names to abstract domains
  */
-export abstract class PartialProductDomain<Product extends AbstractProduct>
-	extends AbstractDomain<ConcreteProductOf<Product>, Product, Product, Product> {
+export abstract class PartialProductDomain<Product extends PartialProduct>
+	extends AbstractDomain<Product, Product, Product> {
 
-	public readonly domain: Required<Product>;
+	public readonly domain:     Required<Product>;
+	public readonly reductions: readonly ProductReduction<Product>[];
 
-	constructor(value: Product, domain: Required<Product>) {
-		super(Record.mapProperties(value, entry => entry?.create(entry.value)) as Product);
-		(this._value as Writable<Product>) = this.reduce(this.value);
+	constructor(value: Product, domain: Required<Product>, reductions: readonly ProductReduction<Product>[] = [], reduce = true) {
+		super(Record.mapPartialProps(value, entry => entry.create(entry.value)) as Product);
+
+		this.reductions = reductions;
 		this.domain = domain;
+
+		if(reduce) {
+			(this._value as Writable<Product>) = this.reduce(this.value);
+		}
 	}
 
-	public abstract create(value: Product): this;
+	public abstract create(value: Product, reduce?: boolean): this;
 
 	public bottom(): this {
-		const result = this.create(this.domain);
+		const result = {} as Product;
 
-		for(const key in result.value) {
-			result.value[key] = this.domain[key]?.bottom() as typeof result.value[typeof key];
+		for(const key in this.domain) {
+			result[key] = this.domain[key]?.bottom() as typeof result[typeof key];
 		}
-		return result;
+		return this.create(result);
 	}
 
 	public top(): this {
 		return this.create({} as Product);
 	}
 
-	public equals(other: this): boolean {
+	/** Compares each sub abstract domain value pointwise with `cmp`; `skipWhenOtherUndefined` treats a missing (Top) property on `other` as trivially satisfying `cmp` instead of a mismatch. */
+	private compareValues(other: this, cmp: (a: AnyAbstractDomain, b: AnyAbstractDomain) => boolean, skipWhenOtherUndefined: boolean): boolean {
 		if(this.value === other.value) {
 			return true;
 		}
 		for(const key in this.value) {
-			if(this.value[key] == other.value[key]) {
+			if(this.value[key] === other.value[key] || (skipWhenOtherUndefined && other.value[key] === undefined)) {
 				continue;
-			} else if(this.value[key] === undefined || other.value[key] === undefined || !this.value[key].equals(other.value[key])) {
+			} else if(this.value[key] === undefined || other.value[key] === undefined || !cmp(this.value[key], other.value[key])) {
 				return false;
 			}
 		}
 		return true;
 	}
 
-	public leq(other: this): boolean {
-		if(this.value === other.value) {
-			return true;
-		}
-		for(const key in this.value) {
-			if(this.value[key] === other.value[key] || other.value[key] === undefined) {
-				continue;
-			} else if(this.value[key] === undefined || !this.value[key].leq(other.value[key])) {
-				return false;
-			}
-		}
-		return true;
+	protected equalsValue(other: this): boolean {
+		return this.compareValues(other, (a, b) => a.equals(b), false);
 	}
 
-	public join(other: this): this {
+	protected leqValue(other: this): boolean {
+		return this.compareValues(other, (a, b) => a.leq(b), true);
+	}
+
+	/** Combines each sub abstract domain value pointwise with `op`, keeping a property only if it is defined on both sides (used by join and widen). */
+	private combineDefined(other: this, op: PointwiseOp): this {
 		const result = {} as Product;
 
 		for(const key in this.domain) {
 			if(this.value[key] !== undefined && other.value[key] !== undefined) {
-				result[key] = this.value[key].join(other.value[key]) as typeof result[typeof key];
+				result[key] = op(this.value[key], other.value[key]) as typeof result[typeof key];
 			}
 		}
 		return this.create(result);
 	}
 
-	public meet(other: this): this {
+	protected joinValue(other: this): this {
+		return this.combineDefined(other, (a, b) => a.join(b));
+	}
+
+	protected widenValue(other: this): this {
+		return this.combineDefined(other, (a, b) => a.widen(b));
+	}
+
+	/** Combines each sub abstract domain value pointwise with `op`, falling back to whichever side has a value if the other property is missing (used by meet and narrow). */
+	private combineOrFallback(other: this, op: PointwiseOp): this {
 		const result = {} as Product;
 
 		for(const key in this.domain) {
@@ -93,96 +106,39 @@ export abstract class PartialProductDomain<Product extends AbstractProduct>
 			} else if(other.value[key] === undefined) {
 				result[key] = this.value[key];
 			} else {
-				result[key] = this.value[key].meet(other.value[key]) as typeof result[typeof key];
+				result[key] = op(this.value[key], other.value[key]) as typeof result[typeof key];
 			}
 		}
 		return this.create(result);
 	}
 
-	public widen(other: this): this {
-		const result = {} as Product;
-
-		for(const key in this.domain) {
-			if(this.value[key] !== undefined && other.value[key] !== undefined) {
-				result[key] = this.value[key].widen(other.value[key]) as typeof result[typeof key];
-			}
-		}
-		return this.create(result);
+	protected meetValue(other: this): this {
+		return this.combineOrFallback(other, (a, b) => a.meet(b));
 	}
 
-	public narrow(other: this): this {
-		const result = {} as Product;
-
-		for(const key in this.domain) {
-			if(this.value[key] === undefined) {
-				result[key] = other.value[key];
-			} else if(other.value[key] === undefined) {
-				result[key] = this.value[key];
-			} else {
-				result[key] = this.value[key].narrow(other.value[key]) as typeof result[typeof key];
-			}
-		}
-		return this.create(result);
+	protected narrowValue(other: this): this {
+		return this.combineOrFallback(other, (a, b) => a.narrow(b));
 	}
 
-	public concretize(limit: number): ReadonlySet<ConcreteProductOf<Product>> | typeof Top {
-		let result = new Set([{} as ConcreteProductOf<Product>]);
-
-		for(const key in this.value) {
-			if(this.value[key] === undefined) {
-				continue;
-			}
-			const concrete = this.value[key].concretize(limit);
-
-			if(concrete === Top) {
-				return Top;
-			}
-			const newResult = new Set<ConcreteProductOf<Product>>();
-
-			for(const value of concrete) {
-				for(const entry of result) {
-					if(newResult.size >= limit) {
-						return Top;
-					}
-					newResult.add({ ...entry, [key]: value });
-				}
-			}
-			result = newResult;
-		}
-		return result;
+	protected jsonify(): unknown {
+		return Record.mapPartialProps(this.value, entry => entry.toJSON());
 	}
 
-	public abstract(concrete: ReadonlySet<ConcreteProductOf<Product>> | typeof Top): this {
-		if(concrete === Top) {
-			return this.top();
-		}
-		const result = {} as Product;
-
-		for(const key in this.domain) {
-			const concreteValues = new Set(concrete.values().map(value => value[key]));
-			result[key] = this.domain[key]?.abstract(concreteValues) as typeof result[typeof key];
-		}
-		return this.create(result);
-	}
-
-	public toJson(): unknown {
-		return Record.mapProperties(this.value, entry => entry?.toJson());
-	}
-
-	public toString(): string {
-		return '(' + Record.entries(this.value).map(([key, value]) => `${key}: ${value.toString()}`).join(', ') + ')';
+	protected stringify(): string {
+		return '(' + Record.entries(this.value).filter(([, value]) => isNotUndefined(value)).map(([key, value]) => `${key}: ${value.toString()}`).join(', ') + ')';
 	}
 
 	public isTop(): boolean;
 	public isTop(): this is this;
 	public isTop(): this is this {
-		return Record.values(this.value).length === 0;
+		return !Record.values(this.value).some(isNotUndefined);
 	}
 
 	public isBottom(): boolean;
 	public isBottom(): this is this;
 	public isBottom(): this is this {
-		return Record.values(this.value).every(value => value.isBottom());
+		const values = Record.values(this.value);
+		return values.length > 0 && values.every(value => value.isBottom());
 	}
 
 	public isValue(): boolean;
@@ -192,9 +148,10 @@ export abstract class PartialProductDomain<Product extends AbstractProduct>
 	}
 
 	/**
-	 * Optional reduction function for a reduced product domain.
+	 * Applies the {@link reductions} of the (reduced) product domain to refine the abstract value based on its components.
+	 * Subclasses may override this to implement a fixed reduction instead of (or in addition to) the configurable reductions.
 	 */
 	protected reduce(value: Product): Product {
-		return value;
+		return this.reductions.reduce((current, reduction) => reduction(current), value);
 	}
 }

@@ -1,11 +1,10 @@
 import { withTreeSitter } from '../_helper/shell';
 import { assert, describe, test } from 'vitest';
 import { SlicingCriterion } from '../../../src/slicing/criterion/parse';
-import { FlowrAnalyzerBuilder } from '../../../src/project/flowr-analyzer-builder';
-import { requestFromInput } from '../../../src/r-bridge/retriever';
 import type { CfgSimplificationPassName } from '../../../src/control-flow/cfg-simplification';
 import { cfgToMermaid, cfgToMermaidUrl } from '../../../src/util/mermaid/cfg';
 import { isNotUndefined } from '../../../src/util/assert';
+import { analyze } from '../_helper/analyzer';
 
 describe('CFG Mermaid Visualization', withTreeSitter(parser => {
 	function assertMermaidVisualization(
@@ -18,8 +17,7 @@ describe('CFG Mermaid Visualization', withTreeSitter(parser => {
 		} = {}
 	): void {
 		test(`Mermaid visualization for:\n${code}`, async() => {
-			const analyzer = await new FlowrAnalyzerBuilder().setParser(parser).build();
-			analyzer.addRequest(requestFromInput(code));
+			const analyzer = await analyze(parser, code);
 			const cfg = await analyzer.controlflow(simplifications);
 			const norm = await analyzer.normalize();
 			const translateIds = selectedVertices?.map(v =>
@@ -47,47 +45,38 @@ describe('CFG Mermaid Visualization', withTreeSitter(parser => {
 	}
 
 	assertMermaidVisualization('x', [
-		/RExpressionList/,
-		/RSymbol/,
+		/RSymbol \(0\)/,
 		/.*/,
-		/n1-e/,
-		/n0.*n1/,
-		/n1-e.*n0/,
-		/style n1.*/
+		/style n0.*/
 	]);
 	assertMermaidVisualization(`x <- true
 if(x) {
     print(x)
 }`, [
-		/RExpressionList/,
-		/RSymbol/,
+		/RSymbol \(1\)/,
 		/.*/,
-		/RSymbol/,
+		/RSymbol \(0\)/,
 		/.*/,
-		/RBinaryOp/,
+		/RBinaryOp \(2\)/,
 		/.*/,
-		/n2-e/,
-		/RIfThenElse/
+		/RSymbol \(3\)/,
+		/.*/,
+		/RSymbol \(7\)/,
+		/.*/,
+		/RFunctionCall \(9\)/,
+		/.*/,
+		/RExpressionList \(10\)/,
+		/RIfThenElse \(11\)/
 	]);
 	assertMermaidVisualization(`x <- true
 if(x) {
     print(x)
 }`, [
-		/RSymbol/,
+		/RSymbol \(7\)/,
 		/.*/,
-		/RFunctionCall/,
+		/RFunctionCall \(9\)/,
 		/.*/,
-		/n9-e/,
-		/RArgument/,
-		/.*/,
-		/RSymbol/,
-		/.*/,
-		/n8-e/,
-		/n6.*n9/,
-		/n7.*n8/,
-		/n8-e.*n7/,
-		/n8.*n6/,
-		/n9-e.*n8-e/
+		/n7.*n9/
 	], {
 		selectedVertices: ['3@print', '3@x']
 	});

@@ -2,13 +2,13 @@ import type { NormalizerData } from '../../normalizer-data';
 import { assureTokenType } from '../../normalize-meta';
 import { normalizeExpressions } from './normalize-expressions';
 import { log } from '../../../../../../../util/log';
-import { partition } from '../../../../../../../util/collections/arrays';
+import { partitionArray } from '../../../../../../../util/collections/arrays';
 import { RawRType, RType } from '../../../../model/type';
 import type { RNode } from '../../../../model/model';
-import type { RDelimiter } from '../../../../model/nodes/info/r-delimiter';
+import { RDelimiter } from '../../../../model/nodes/info/r-delimiter';
 import type { JsonEntry } from '../../../json/format';
 import type { RProject } from '../../../../model/nodes/r-project';
-
+import { RComment } from '../../../../model/nodes/r-comment';
 
 /**
  * Takes the parse data as object and produces an undecorated, normalized AST.
@@ -31,7 +31,7 @@ export function normalizeRootObjToAst(
 		log.debug('no children found, assume empty input');
 	}
 
-	const [delimiters, nodes] = partition(parsedChildren, x => x.type === RType.Delimiter || x.type === RType.Comment);
+	const [delimiters, nodes] = partitionArray(parsedChildren, x => RDelimiter.is(x) || RComment.is(x));
 
 	return {
 		type:  RType.Project,
@@ -43,11 +43,7 @@ export function normalizeRootObjToAst(
 					children: nodes as RNode[],
 					grouping: undefined,
 					lexeme:   undefined,
-					info:     {
-						fullRange:  data.currentRange,
-						adToks:     delimiters,
-						fullLexeme: data.currentLexeme
-					}
+					info:     { fullRange: data.currentRange, adToks: delimiters, fullLexeme: data.currentLexeme }
 				}
 			}
 		]

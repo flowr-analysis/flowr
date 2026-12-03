@@ -1,15 +1,14 @@
 import type { DataflowGraph } from '../../../../src/dataflow/graph/graph';
+import { isArray } from '../../../../src/util/collections/arrays';
 import { type DataflowGraphCluster, type DataflowGraphClusters, findAllClusters } from '../../../../src/dataflow/cluster';
 import { SlicingCriterion, type SlicingCriteria } from '../../../../src/slicing/criterion/parse';
-import { PipelineExecutor } from '../../../../src/core/pipeline-executor';
-import { DEFAULT_DATAFLOW_PIPELINE } from '../../../../src/core/steps/pipeline/default-pipelines';
 import { deterministicCountingIdGenerator } from '../../../../src/r-bridge/lang-4.x/ast/model/processing/decorate';
 import { withShell } from '../../_helper/shell';
 import type { NodeId } from '../../../../src/r-bridge/lang-4.x/ast/model/processing/node-id';
 import { emptyGraph } from '../../../../src/dataflow/graph/dataflowgraph-builder';
 import { assert, describe, test } from 'vitest';
-import { contextFromInput } from '../../../../src/project/context/flowr-analyzer-context';
 import { Dataflow } from '../../../../src/dataflow/graph/df-helper';
+import { analyze } from '../../_helper/analyzer';
 
 describe('Graph Clustering', () => {
 	describe('Simple Graph Tests', () => {
@@ -31,26 +30,23 @@ describe('Graph Clustering', () => {
 			]);
 	});
 
-	describe.sequential('Code Snippets', withShell(shell => {
+	describe('Code Snippets', { concurrent: false }, withShell(shell => {
 		function check(name: string, code: string, clusters: readonly (SlicingCriteria | { members: SlicingCriteria, hasUnknownSideEffects: boolean })[]): void {
 			test(`${name} [${code.split('\n').join('\\n')}]`, async() => {
-				const info = await new PipelineExecutor(DEFAULT_DATAFLOW_PIPELINE, {
-					parser:  shell,
-					context: contextFromInput(code),
-					getId:   deterministicCountingIdGenerator(0)
-				}).allRemainingSteps();
-
-				const graph = info.dataflow.graph;
+				const analyzer = await analyze(shell, code, { getId: deterministicCountingIdGenerator(0) });
+				const dataflow = await analyzer.dataflow();
+				const normalize = await analyzer.normalize();
+				const graph = dataflow.graph;
 
 				// resolve all criteria
 				const resolved = clusters.map<DataflowGraphCluster>(c => {
-					const { members, hasUnknownSideEffects } = c instanceof Array ? {
+					const { members, hasUnknownSideEffects } = isArray<SlicingCriterion>(c) ? {
 						members:               c,
 						hasUnknownSideEffects: false
 					} : c;
 					return {
 						startNode: '',
-						members:   members.map(s => SlicingCriterion.parse(s, graph.idMap ?? info.normalize.idMap)),
+						members:   members.map(s => SlicingCriterion.parse(s, graph.idMap ?? normalize.idMap)),
 						hasUnknownSideEffects
 					};
 				});
@@ -58,7 +54,7 @@ describe('Graph Clustering', () => {
 				try {
 					compareClusters(actual, resolved);
 				} catch(e) {
-					console.log(Dataflow.visualize.mermaid.url(info.dataflow));
+					console.log(Dataflow.visualize.mermaid.url(dataflow));
 					throw e;
 				}
 			});
@@ -90,7 +86,7 @@ describe('Graph Clustering', () => {
 					['1@if', '1@x', '1@y', '1@<-', '1@k', '2@print', '2@y']
 				]);
 				check('unrelated nested conditional', 'if(x) {\nif(y) y <- k }\nprint(y)', [
-					['1@if', '1@x', '$9', '2@if', '2@y', '2:7', '2@<-', '2@k', '3@print', '3@y']
+					['1@if', '1@x', '$9', '2@if', '2@y', '2@[2]y', '2@<-', '2@k', '3@print', '3@y']
 				]);
 			});
 			describe('loops', () => {
@@ -101,10 +97,10 @@ describe('Graph Clustering', () => {
 		});
 		describe('inter-procedural', () => {
 			check('contain call target', 'y <- 42\nf <- function(x) { x * y }\nf(2)\nf(3)', [
-				['1:1', '1:3', '1:6', '2:1', '2:3', '2:6', '2:15', '$11', '2:20', '2:22', '2:24', '3:1', '3:3', '4:1', '4:3']
+				['1:1', '1:3', '1:6', '2:1', '2:3', '2:6', '2@[1]x', '$11', '2@[2]x', '2:22', '2:24', '3:1', '3:3', '4:1', '4:3']
 			]);
 			check('some odd ducklings', 'y <- 42\nz <- 5\nf <- function(x) { x * y }\nf(2)\nprint(z)\nf(3)\nu', [
-				['1:1', '1:3', '1:6', '3:1', '3:3', '3:6', '3:15', '$14', '3:20', '3:22', '3:24', '4:1', '4:3', '6:1', '6:3'], /* call as before */
+				['1:1', '1:3', '1:6', '3:1', '3:3', '3:6', '3@[1]x', '$14', '3@[2]x', '3:22', '3:24', '4:1', '4:3', '6:1', '6:3'], /* call as before */
 				['2:1', '2:3', '2:6', '5:1', '5:7'], /* print & z */
 				['7:1'] /* u */
 			]);
@@ -123,7 +119,7 @@ describe('Graph Clustering', () => {
 				['3@x']
 			]);
 			check('sub-function cluster', 'f <- function() { x <- 3\n4 }\nx', [
-				['1@f', '1:3', '1:6', '2:1', '$7' ],
+				['1@f', '1:3', '1:6', '2:1', '$7'],
 				['1@x', '1:21', '1:24'],
 				['3@x']
 			]);
@@ -151,8 +147,8 @@ cat(product)
 						'4@w', '4@<-', '4@vw',
 						'5@N', '5@<-', '5@vN',
 						'7@for', '7@i', '7@N', '$28',
-						'8@sum', '8:10', '8@<-', '8@+', '8@*', '8@i', '8@w',
-						'9@product', '9:14', '9@<-', '9@*', '9@i',
+						'8@sum', '8@[2]sum', '8@<-', '8@+', '8@*', '8@i', '8@w',
+						'9@product', '9@[2]product', '9@<-', '9@*', '9@i',
 						'12@cat', '12@sum',
 						'13@cat', '13@product'
 					]
@@ -167,13 +163,14 @@ cat(product)
 					['1@f', '1@<-', '1@function', '1@vf', '2@f', '3@f', '4@f']
 				]);
 				check('maintain clusters on dependent function calls', 'f <- function(x) x\nk <- f(vi)\nf(k)', [
-					['1@f', '1@<-', '1@function', '1@x', '1:18', '2@k', '2@<-', '2@f', '2@vi', '3@f', '3@k']
+					['1@f', '1@<-', '1@function', '1@x', '1@[2]x', '2@k', '2@<-', '2@f', '2@vi', '3@f', '3@k']
 				]);
 			});
 		});
 		describe('unknown side effects', () => {
-			check('unknown side effects should get their own cluster', 'library(dplyr)\nx', [
-				{ members: ['1@library', '1@dplyr'], hasUnknownSideEffects: true },
+			/* a package neither a database nor flowR itself knows: attaching it really is a step into the dark */
+			check('unknown side effects should get their own cluster', 'library(zzznotapackage)\nx', [
+				{ members: ['1@library', '1@zzznotapackage'], hasUnknownSideEffects: true },
 				['2@x']
 			]);
 			check('unknown side effects should be marked as such', 'x <- vx\nrequire(vx)\nx', [

@@ -2,8 +2,10 @@
  * Basically a helper file to allow the main 'flowr' script (located in the source root) to provide its repl
  * @module
  */
-import { prompt } from './prompt';
+import { prompt, rawPrompt } from './prompt';
+import { handlePathLikeInput, watchProtocol } from './path-input';
 import * as readline from 'readline';
+import { installGhostHint } from './ghost-hint';
 import { tryExecuteRShellCommand } from './commands/repl-execute';
 import os from 'os';
 import path from 'path';
@@ -17,11 +19,17 @@ import { type ReplOutput, standardReplOutput } from './commands/repl-main';
 import type { MergeableRecord } from '../../util/objects';
 import { log, LogLevel } from '../../util/log';
 import type { FlowrConfig } from '../../config';
+import type { CommandCompletions } from './completion';
 import { genericWrapReplFailIfNoRequest, SupportedQueries, type SupportedQuery } from '../../queries/query';
+import { signatureCommand, replSignatureCompleter } from './commands/repl-signature';
 import type { FlowrAnalyzer } from '../../project/flowr-analyzer';
-import { startAndEndsWith } from '../../util/text/strings';
+import { startAndEndsWith, matchByPrefixOrSubsequence } from '../../util/text/strings';
 import type { RType } from '../../r-bridge/lang-4.x/ast/model/type';
 import { instrumentDataflowCount } from '../../dataflow/instrument/instrument-dataflow-count';
+import { exitSafe } from '../../util/proc';
+import { DefaultBuiltinConfig } from '../../dataflow/environments/default-builtin-config';
+import { Identifier } from '../../dataflow/environments/identifier';
+import { datasetsOf } from '../../util/r-datasets';
 
 let _replCompleterKeywords: string[] | undefined = undefined;
 function replCompleterKeywords() {
@@ -32,63 +40,155 @@ function replCompleterKeywords() {
 }
 const defaultHistoryFile = path.join(os.tmpdir(), '.flowrhistory');
 
-/**
- * Completion suggestions for a specific REPL command
- */
-export interface CommandCompletions {
-	/** The possible completions for the current argument */
-	readonly completions:   string[];
-	/**
-	 * The current argument fragment being completed, if any.
-	 * This is relevant if an argument is composed of multiple parts (e.g. comma-separated lists).
-	 */
-	readonly argumentPart?: string;
+/** Lines like `[REPL Stats] ...` are printed by the repl itself, so they only reach the prompt when output is pasted back in, maybe with the prompt. */
+function isReplStatsLine(line: string): boolean {
+	const text = line.trimStart();
+	return (text.startsWith(rawPrompt) ? text.slice(rawPrompt.length).trimStart() : text).startsWith('[REPL Stats]');
 }
 
 /**
- * Used by the repl to provide automatic completions for a given (partial) input line
+ * Every completion for `line`, the fragment of it they replace, the labels saying what each does, and the
+ * display-only hints; {@link replCompleter} and {@link completionSuggestion} are the two views the terminal needs.
  */
-export function replCompleter(line: string, config: FlowrConfig): [string[], string] {
+export function computeCompletions(line: string, config: FlowrConfig): [string[], string, ReadonlyMap<string, string>?, (readonly string[])?] {
 	const splitLine = splitAtEscapeSensitive(line);
 	// did we just type a space (and are starting a new arg right now)?
 	const startingNewArg = line.endsWith(' ');
 
 	// if we typed a command fully already, autocomplete the arguments
-	if(splitLine.length > 1 || startingNewArg){
+	if(splitLine.length > 1 || startingNewArg) {
 		const commandNameColon = replCompleterKeywords().find(k => splitLine[0] === k);
 		if(commandNameColon) {
 			let completions: string[] = [];
 			let currentArg = startingNewArg ? '' : splitLine[splitLine.length - 1];
+			let labels: ReadonlyMap<string, string> | undefined;
+			let hints: readonly string[] | undefined;
+			let preFiltered = false;
 
 			const commandName = commandNameColon.slice(1);
 			const cmd = getCommand(commandName);
-			if(cmd?.script === true){
+			if(cmd?.script === true) {
 				// autocomplete script arguments
 				const options = scripts[commandName as keyof typeof scripts].options;
 				completions = completions.concat(getValidOptionsForCompletion(options, splitLine).map(o => `${o} `));
 			} else if(commandName.startsWith('query')) {
-				const { completions: queryCompletions, argumentPart: splitArg } = replQueryCompleter(splitLine, startingNewArg, config);
+				const { completions: queryCompletions, argumentPart: splitArg, labels: queryLabels, hints: queryHints, preFiltered: queryPreFiltered } = replQueryCompleter(splitLine, startingNewArg, config);
 				if(splitArg !== undefined) {
 					currentArg = splitArg;
 				}
 				completions = completions.concat(queryCompletions);
-			} else {
-				// autocomplete command arguments (specifically, autocomplete the file:// protocol)
+				labels = queryLabels;
+				hints = queryHints;
+				preFiltered = queryPreFiltered ?? false;
+			} else if(cmd === signatureCommand) {
+				const { completions: sigCompletions, argumentPart: splitArg } = replSignatureCompleter(splitLine, startingNewArg);
+				if(splitArg !== undefined) {
+					currentArg = splitArg;
+				}
+				completions = completions.concat(sigCompletions);
+			} else if(cmd?.isCodeCommand) {
 				completions.push(fileProtocol);
+				completions.push(watchProtocol);
 			}
 
-			return [completions.filter(a => a.startsWith(currentArg)), currentArg];
+			// prefix matches when any exist, else fuzzy (subsequence) matches, so e.g. `+sg` still completes to `+specializeConfig`
+			return [preFiltered ? completions : matchByPrefixOrSubsequence(completions, currentArg), currentArg, labels, hints?.filter(h => h.startsWith(currentArg))];
 		}
 	}
 
+	/* a plain R line, which runs in R: the name typed last completes to what R finds without the script binding it */
+	if(line.trim().length > 0 && !line.trimStart().startsWith(':')) {
+		return completeRName(line);
+	}
 	// if no command is already typed, just return all commands that match
 	return [replCompleterKeywords().filter(k => k.startsWith(line)).map(k => `${k} `), line];
 }
 
+/** the most names a plain R line is offered, the first ones in order */
+const MaxRNames = 40;
+
+/** the functions flowR knows and the data sets R always finds (`penguins`), by name, with the packages they come from */
+let rNames: ReadonlyMap<string, readonly string[]> | undefined;
+
+/** whether the end of `line` is within a string or a comment, where nothing names an R object */
+function endsInText(line: string): boolean {
+	let quote: string | undefined;
+	for(let at = 0; at < line.length; at++) {
+		const c = line[at];
+		if(quote !== undefined) {
+			quote = c === '\\' ? (at++, quote) : c === quote ? undefined : quote;
+		} else if(c === '"' || c === "'" || c === '`') {
+			quote = c;
+		} else if(c === '#') {
+			return true;
+		}
+	}
+	return quote !== undefined;
+}
+
+/**
+ * Completes the name `line` ends in, as `Vi` to `View`, from {@link rNames}, only from the package named in
+ * `base::pri`. Nothing after `$` or `@`, which name a column or slot, within a number, a string, or a comment.
+ */
+function completeRName(line: string): [string[], string, ReadonlyMap<string, string>] {
+	rNames ??= (() => {
+		const found = new Map<string, string[]>();
+		const add = (name: string, pkg: string) => found.set(name, [...found.get(name) ?? [], pkg]);
+		datasetsOf('datasets').forEach(name => add(String(name), 'datasets'));
+		DefaultBuiltinConfig.forEach(d => d.names.forEach(id => add(String(Identifier.getName(id)), String(Identifier.getNamespace(id) ?? ''))));
+		return found;
+	})();
+	const typed = /(?:([A-Za-z][\w.]*):::?)?((?<![\w.$@])[A-Za-z.][\w.]*)$/.exec(line);
+	if(typed === null || endsInText(line) || /^\.\d/.test(typed[2])) {
+		return [[], '', new Map()];
+	}
+	const [, pkg, fragment] = typed;
+	const known = rNames;
+	const found = [...known.keys()].filter(name => name.startsWith(fragment) && name !== fragment && (pkg === undefined || known.get(name)?.includes(pkg)))
+		.sort((a, b) => a.length - b.length || a.localeCompare(b)).slice(0, MaxRNames);
+	const what = (name: string) => known.get(name)?.includes('datasets') ? 'data set of datasets' : 'flowR built-in';
+	return [found, fragment, new Map(found.map(name => [name, `${name}  ${what(name)}`]))];
+}
+
+/**
+ * Used by the repl to provide automatic completions for a given (partial) input line. Returns every matching
+ * option, so Tab shows the full menu and only completes when a single option remains (standard readline behavior).
+ */
+export function replCompleter(line: string, config: FlowrConfig): [string[], string] {
+	const [completions, fragment, labels] = computeCompletions(line, config);
+	if(labels === undefined || completions.length <= 1) {
+		return [completions, fragment];
+	}
+	return [completions.map(c => labels.get(c) ?? c), fragment];
+}
+
+/**
+ * The remaining text of the best (first) completion, i.e. what the inline ghost previews as you type; empty when
+ * there is nothing to suggest. Independent of {@link replCompleter}: the ghost hints the best match even when Tab
+ * would still offer several.
+ */
+export function completionSuggestion(line: string, config: FlowrConfig): string {
+	if(line.length === 0) {
+		return '';
+	}
+	const [completions, fragment, , hints] = computeCompletions(line, config);
+	// prefer an insertable completion; otherwise preview a display-only hint (e.g. a `<string>` type placeholder)
+	const best = completions[0] ?? hints?.[0];
+	if(best === undefined || !best.startsWith(fragment) || best.length <= fragment.length) {
+		return '';
+	} else if(best === fileProtocol || best === watchProtocol) {
+		return '';
+	}
+	return best.slice(fragment.length);
+}
+
 function replQueryCompleter(splitLine: readonly string[], startingNewArg: boolean, config: FlowrConfig): CommandCompletions {
 	const nonEmpty = splitLine.slice(1).map(s => s.trim()).filter(s => s.length > 0);
-	const queryShorts = Object.keys(SupportedQueries).map(q => `@${q}`).concat(['help']);
-	if(nonEmpty.length === 0 || (nonEmpty.length === 1 && queryShorts.some(q => q.startsWith(nonEmpty[0]) && nonEmpty[0] !== q && !startingNewArg))) {
+	/* `?<type>` documents a query instead of running it, and completes to the same names */
+	const asking = !startingNewArg && nonEmpty.length === 1 && nonEmpty[0].startsWith('?');
+	const queryShorts = asking ? Object.keys(SupportedQueries).map(q => `?${q}`)
+		: ['help'].concat(Object.keys(SupportedQueries).map(q => `@${q}`));
+	if(asking || nonEmpty.length === 0 || (nonEmpty.length === 1 && queryShorts.some(q => q.startsWith(nonEmpty[0]) && nonEmpty[0] !== q && !startingNewArg))) {
 		return { completions: queryShorts.map(q => `${q} `) };
 	} else {
 		const q = nonEmpty[0].slice(1);
@@ -101,34 +201,119 @@ function replQueryCompleter(splitLine: readonly string[], startingNewArg: boolea
 	return { completions: [] };
 }
 
-
-/**
- * Produces default readline options for the flowR REPL
- */
-export function makeDefaultReplReadline(config: FlowrConfig): readline.ReadLineOptions {
+/** Produces default readline options for the flowR REPL */
+export function makeDefaultReplReadline(config: FlowrConfig, historyFile: string | undefined = defaultHistoryFile): readline.ReadLineOptions {
 	return {
 		input:                   process.stdin,
 		output:                  process.stdout,
 		tabSize:                 4,
 		terminal:                true,
-		history:                 loadReplHistory(defaultHistoryFile),
+		history:                 historyFile ? loadReplHistory(historyFile) : [],
 		removeHistoryDuplicates: true,
 		completer:               (c: string) => replCompleter(c, config)
 	};
 }
 
-
-/**
- * Handles a string input for the REPL, returning the parsed string and any remaining input.
- */
+/** Handles a string input for the REPL, returning the parsed string and any remaining input. */
 export function handleString(code: string) {
-	return {
-		rCode:     code.length === 0 ? undefined : startAndEndsWith(code, '"') ? JSON.parse(code) as string : code,
-		remaining: []
-	};
+	return { rCode: code.length === 0 ? undefined : startAndEndsWith(code, '"') ? JSON.parse(code) as string : code, remaining: [] };
 }
 
-async function replProcessStatement(output: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean): Promise<void> {
+/** Convert a statement containing {@link watchProtocol} into one using {@link fileProtocol} so it can be executed. */
+export function toFileStatement(statement: string): string {
+	return statement.replaceAll(watchProtocol, fileProtocol);
+}
+
+/** Return the watch path from the first `watch://<path>` token in `statement`, or `undefined` if none is present. */
+export function extractWatchPath(statement: string): string | undefined {
+	return /watch:\/\/(\S+)/.exec(statement)?.[1];
+}
+
+/** What the REPL needs of a watcher, met by `fs.watch` and by the polling fallback alike. */
+export interface ReplWatcher {
+	close(): void
+	unref(): void
+	on(event: 'error', listener: (err: Error) => void): unknown
+}
+let activeWatcher: ReplWatcher | undefined;
+
+/** Stop the active watcher. Pass `notify = false` when silently switching to a new watch target. */
+export function stopWatching(output: ReplOutput, notify = true): void {
+	if(activeWatcher !== undefined) {
+		try {
+			activeWatcher.close();
+		} catch{ /* already closed */ }
+		activeWatcher = undefined;
+		if(notify) {
+			output.stdout('Watch mode stopped.');
+		}
+	}
+}
+
+/** Newest modification time and entry count below `watchPath`, changing whenever a file in it is written, added, or removed. */
+function watchSignature(watchPath: string): string {
+	try {
+		const stat = fs.statSync(watchPath);
+		if(!stat.isDirectory()) {
+			return `${stat.mtimeMs}`;
+		}
+		const entries = fs.readdirSync(watchPath, { recursive: true, withFileTypes: true });
+		let newest = stat.mtimeMs;
+		for(const entry of entries) {
+			newest = Math.max(newest, fs.statSync(path.join(entry.parentPath, entry.name)).mtimeMs);
+		}
+		return `${newest}/${entries.length}`;
+	} catch{
+		return 'missing';
+	}
+}
+
+/** Polls `watchPath`, used when the system has no file watchers to spare (e.g., the inotify limit is reached). */
+function pollWatch(watchPath: string, onChange: () => void, intervalMs = 250): ReplWatcher {
+	let last = watchSignature(watchPath);
+	const timer = setInterval(() => {
+		const now = watchSignature(watchPath);
+		if(now !== last) {
+			last = now;
+			onChange();
+		}
+	}, intervalMs);
+	const watcher: ReplWatcher = {
+		close: () => clearInterval(timer),
+		unref: () => timer.unref(),
+		on:    () => watcher
+	};
+	return watcher;
+}
+
+/** `watchImpl` is injectable so tests can pass a fake `fs.watch`, failing over to polling if it cannot watch. */
+export function startWatching(
+	watchPath: string,
+	output: ReplOutput,
+	onFire: () => void,
+	watchImpl: typeof fs.watch = fs.watch
+): ReplWatcher {
+	const faint = (s: string) => output.formatter.format(s, { style: FontStyles.Faint });
+	const isDir = fs.existsSync(watchPath) && fs.statSync(watchPath).isDirectory();
+	let debounce: ReturnType<typeof setTimeout> | undefined;
+	const onChange = () => {
+		clearTimeout(debounce);
+		debounce = setTimeout(() => {
+			output.stdout(faint(`\nChange detected in '${watchPath}', re-running...`));
+			onFire();
+		}, 50);
+	};
+	let watcher: ReplWatcher;
+	try {
+		watcher = watchImpl(watchPath, { recursive: isDir }, onChange);
+	} catch{
+		watcher = pollWatch(watchPath, onChange);
+	}
+	output.stdout(faint(`Watching ${isDir ? 'folder' : 'file'} '${watchPath}'. Press Ctrl+C or enter another command to stop.`));
+	return watcher;
+}
+
+async function executeStatement(output: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean): Promise<void> {
 	const time = Date.now();
 	const heatMap = new Map<RType, number>();
 	if(analyzer.inspectContext().config.repl.dfProcessorHeat) {
@@ -136,97 +321,119 @@ async function replProcessStatement(output: ReplOutput, statement: string, analy
 	}
 	if(statement.startsWith(':')) {
 		const command = statement.slice(1).split(' ')[0].toLowerCase();
-		const processor = getCommand(command);
 		const bold = (s: string) => output.formatter.format(s, { style: FontStyles.Bold });
-		if(processor) {
-			try {
+		function reportFailure(e: unknown) {
+			output.stderr(`${bold(`Failed to execute command ${command}`)}: ${(e as Error)?.message}. Using the ${bold('--verbose')} flag on startup may provide additional information.\n`);
+			if(log.settings.minLevel < LogLevel.Fatal) {
+				console.error(e);
+			}
+		}
+		try {
+			const processor = getCommand(command);
+			if(processor?.localOnly && remote) {
+				output.stderr(`the command '${command}' is only available in a local session, not to clients of the server\n`);
+			} else if(processor) {
 				await genericWrapReplFailIfNoRequest(async() => {
 					const remainingLine = statement.slice(command.length + 2).trim();
 					if(processor.isCodeCommand) {
 						const args = processor.argsParser(remainingLine);
 						if(args.rCode) {
-							analyzer.reset();
-							analyzer.addRequest(args.rCode);
+							const rawPath = args.rCode.startsWith(fileProtocol)
+								? args.rCode.slice(fileProtocol.length)
+								: undefined;
+							const alreadyKnown = rawPath !== undefined
+								&& analyzer.context().files.getFileByPath(rawPath) !== undefined;
+							if(!alreadyKnown) {
+								analyzer.reset();
+								analyzer.addRequest(handlePathLikeInput(output, args.rCode, analyzer.flowrConfig));
+							}
 						}
 						await processor.fn({ output, analyzer, remainingArgs: args.remaining });
 					} else {
 						await processor.fn({ output, analyzer, remainingLine, allowRSessionAccess });
 					}
 				}, output, analyzer);
-			} catch(e){
-				output.stderr(`${bold(`Failed to execute command ${command}`)}: ${(e as Error)?.message}. Using the ${bold('--verbose')} flag on startup may provide additional information.\n`);
-				if(log.settings.minLevel < LogLevel.Fatal) {
-					console.error(e);
-				}
+			} else {
+				output.stderr(`the command '${command}' is unknown, try ${bold(':help')} for more information\n`);
 			}
-		} else {
-			output.stderr(`the command '${command}' is unknown, try ${bold(':help')} for more information\n`);
+		} catch(e) {
+			reportFailure(e);
 		}
 	} else {
 		await tryExecuteRShellCommand({ output, analyzer, remainingLine: statement, allowRSessionAccess });
 	}
 
+	/* the stats go where the answers go, a terminal or a page alike */
+	const stat = (text: string) => output.stdout(`${output.formatter.format(text, { style: FontStyles.Italic, effect: ColorEffect.Foreground, color: Colors.White })}\n`);
 	if(analyzer.inspectContext().config.repl.quickStats) {
-		try {
-			const duration = Date.now() - time;
-			console.log(output.formatter.format(`[REPL Stats] Processed in ${duration}ms`, {
-				style:  FontStyles.Italic,
-				effect: ColorEffect.Foreground,
-				color:  Colors.White
-			}));
-			const memoryUsage = process.memoryUsage();
-			const memoryUsageStr = Object.entries(memoryUsage).map(([key, value]) => `${key}: ${(value / 1024 / 1024).toFixed(2)} MB`).join(', ');
-			console.log(output.formatter.format(`[REPL Stats] Memory Usage: ${memoryUsageStr}`, {
-				style:  FontStyles.Italic,
-				effect: ColorEffect.Foreground,
-				color:  Colors.White
-			}));
-		} catch{
-			// do nothing, this is just a nice-to-have
+		stat(`[REPL Stats] Processed in ${Date.now() - time}ms`);
+		/* a browser has no memory usage of the process to tell */
+		const memoryUsage = typeof process === 'undefined' || typeof process.memoryUsage !== 'function' ? undefined : process.memoryUsage();
+		if(memoryUsage !== undefined) {
+			stat(`[REPL Stats] Memory Usage: ${Object.entries(memoryUsage).map(([key, value]) => `${key}: ${(value / 1024 / 1024).toFixed(2)} MB`).join(', ')}`);
 		}
 	}
 	if(heatMap.size > 0 && analyzer.inspectContext().config.repl.dfProcessorHeat) {
 		const sorted = Array.from(heatMap.entries()).sort((a, b) => b[1] - a[1]);
-		console.log(output.formatter.format('[REPL Stats] Dataflow Processor Heatmap:', {
-			style:  FontStyles.Italic,
-			effect: ColorEffect.Foreground,
-			color:  Colors.White
-		}));
+		stat('[REPL Stats] Dataflow Processor Heatmap:');
 		const longestKey = Math.max(...Array.from(heatMap.keys(), k => k.length));
 		const longestValue = Math.max(...Array.from(heatMap.values(), v => v.toString().length));
 		for(const [rType, count] of sorted) {
-			console.log(output.formatter.format(` - ${(rType + ':').padEnd(longestKey + 1, ' ')} ${count.toString().padStart(longestValue, ' ')}`, {
-				style:  FontStyles.Italic,
-				effect: ColorEffect.Foreground,
-				color:  Colors.White
-			}));
+			stat(` - ${(rType + ':').padEnd(longestKey + 1, ' ')} ${count.toString().padStart(longestValue, ' ')}`);
 		}
 	}
+}
 
+async function replProcessStatement(output: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean): Promise<void> {
+	stopWatching(output, !statement.includes(watchProtocol));
+
+	if(statement.includes(watchProtocol)) {
+		const watchPath = extractWatchPath(statement);
+		const effective = toFileStatement(statement);
+		/* a watched file is analyzed again on every change, which the incremental dataflow analysis continues from the analysis before */
+		if(watchPath !== undefined && !analyzer.inspectContext().config.incremental.dataflow.activated) {
+			analyzer.updateConfig({ incremental: { dataflow: { activated: true } } });
+		}
+		await executeStatement(output, effective, analyzer, allowRSessionAccess, remote);
+		if(watchPath) {
+			try {
+				activeWatcher = startWatching(watchPath, output, () => {
+					analyzer.context().files.getFileByPath(watchPath)?.invalidate();
+					void executeStatement(output, effective, analyzer, allowRSessionAccess, remote);
+				});
+				activeWatcher.unref();
+				activeWatcher.on('error', (err: Error) => {
+					output.stderr(`Watch error for '${watchPath}': ${err.message}`);
+					stopWatching(output, false);
+				});
+			} catch(e) {
+				output.stderr(`Cannot watch '${watchPath}': ${(e as Error).message}`);
+			}
+		}
+		return;
+	}
+
+	await executeStatement(output, statement, analyzer, allowRSessionAccess, remote);
 }
 
 /**
  * This function interprets the given `expr` as a REPL command (see {@link repl} for more on the semantics).
  * @param analyzer            - The flowR analyzer to use.
  * @param output              - Defines two methods that every function in the repl uses to output its data.
- * @param expr                - The expression to process.
  * @param allowRSessionAccess - If true, allows the execution of arbitrary R code.
+ * @param remote              - If true, the expression comes from a (untrusted) client of the server, which may not use {@link ReplBaseCommand#localOnly} commands.
  */
-export async function replProcessAnswer(analyzer: FlowrAnalyzer, output: ReplOutput, expr: string, allowRSessionAccess: boolean): Promise<void> {
+export async function replProcessAnswer(analyzer: FlowrAnalyzer, output: ReplOutput, expr: string, allowRSessionAccess: boolean, remote = false): Promise<void> {
 	const statements = splitAtEscapeSensitive(expr, false, /^;\s*:/);
 
 	for(const statement of statements) {
-		await replProcessStatement(output, statement.trim(), analyzer, allowRSessionAccess);
+		await replProcessStatement(output, statement.trim(), analyzer, allowRSessionAccess, remote);
 	}
 }
 
-/**
- * Options for the {@link repl} function.
- */
+/** Options for the {@link repl} function. */
 export interface FlowrReplOptions extends MergeableRecord {
-	/**
-	 * The flowR analyzer to use.
-	 */
+	/** The flowR analyzer to use. */
 	readonly analyzer:             FlowrAnalyzer
 	/**
 	 * A potentially customized readline interface to be used for the repl to *read* from the user, we write the output with the {@link ReplOutput | `output` } interface.
@@ -235,7 +442,7 @@ export interface FlowrReplOptions extends MergeableRecord {
 	readonly rl?:                  readline.Interface
 	/** Defines two methods that every function in the repl uses to output its data. */
 	readonly output?:              ReplOutput
-	/** The file to use for persisting the repl's history. Passing undefined causes history not to be saved. */
+	/** The file to use for loading and persisting the repl's history. Passing an empty string neither reads nor writes it. */
 	readonly historyFile?:         string
 	/** If true, allows the execution of arbitrary R code. This is a security risk, as it allows the execution of arbitrary R code. */
 	readonly allowRSessionAccess?: boolean
@@ -247,48 +454,85 @@ export interface FlowrReplOptions extends MergeableRecord {
  * The repl allows for two kinds of inputs:
  * - Starting with a colon `:`, indicating a command (probe `:help`, and refer to {@link commands}) </li>
  * - Starting with anything else, indicating default R code to be directly executed. If you kill the underlying shell, that is on you! </li>
- * @param options - The options for the repl. See {@link FlowrReplOptions} for more information.
  *
+ * It takes a single {@link FlowrReplOptions} object, which it destructures; see there for what each option does.
  * For the execution, this function makes use of {@link replProcessAnswer}.
  */
 export async function repl(
 	{
 		analyzer,
-		rl = readline.createInterface(makeDefaultReplReadline(analyzer.flowrConfig)),
-		output = standardReplOutput,
 		historyFile = defaultHistoryFile,
+		rl = readline.createInterface(makeDefaultReplReadline(analyzer.flowrConfig, historyFile)),
+		output = standardReplOutput,
 		allowRSessionAccess = false
 	}: FlowrReplOptions) {
 	if(historyFile) {
-		rl.on('history', h => fs.writeFileSync(historyFile, h.join('\n'), { encoding: 'utf-8' }));
+		rl.on('history', h => fs.writeFileSync(historyFile, h.filter(l => !isReplStatsLine(l)).join('\n'), { encoding: 'utf-8' }));
 	}
+
+	const ghostHint = installGhostHint(rl, analyzer.flowrConfig, { suggest: line => completionSuggestion(line, analyzer.flowrConfig) });
+
+	let sigintCount = 0;
+	rl.on('SIGINT', () => {
+		process.stdout.write('\n');
+		if(activeWatcher !== undefined) {
+			stopWatching(output);
+			rl.setPrompt(prompt());
+			sigintCount = 0;
+		} else {
+			sigintCount++;
+			if(sigintCount >= 2) {
+				stopWatching(output, false);
+				exitSafe(0);
+			} else {
+				output.stdout('(Press Ctrl+C again or type :quit to exit)');
+				setTimeout(() => {
+					sigintCount = 0;
+				}, 2000).unref();
+			}
+		}
+		rl.prompt();
+	});
+
+	rl.on('close', () => {
+		stopWatching(output, false);
+		exitSafe(0);
+	});
 
 	// the incredible repl :D, we kill it with ':quit'
 
 	// noinspection InfiniteLoopJS
 	while(true) {
 		await new Promise<void>((resolve, reject) => {
-			rl.question(prompt(), answer => {
+			rl.question(activeWatcher !== undefined ? '' : prompt(), answer => {
+				ghostHint.clear();
+				sigintCount = 0;
+				if(isReplStatsLine(answer)) {
+					// copied REPL output, not input: keep it out of the history and do not run it
+					(rl as unknown as { history?: string[] }).history?.shift();
+					resolve();
+					return;
+				}
 				rl.pause();
 				replProcessAnswer(analyzer, output, answer, allowRSessionAccess).then(() => {
 					rl.resume();
 					resolve();
 				}).catch(reject);
 			});
+			if(activeWatcher === undefined) {
+				ghostHint.show();
+			}
 		});
 	}
 }
 
-
-/**
- * Loads the REPL history from the given file.
- */
+/** Loads the REPL history from the given file. */
 export function loadReplHistory(historyFile: string): string[] | undefined {
 	try {
 		if(!fs.existsSync(historyFile)) {
 			return undefined;
 		}
-		return fs.readFileSync(historyFile, { encoding: 'utf-8' }).split('\n');
+		return fs.readFileSync(historyFile, { encoding: 'utf-8' }).split('\n').filter(l => !isReplStatsLine(l));
 	} catch(e) {
 		log.error(`Failed to load repl history from ${historyFile}: ${(e as Error)?.message}`);
 		log.error((e as Error)?.stack);

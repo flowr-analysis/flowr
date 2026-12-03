@@ -4,49 +4,42 @@
  * If started with arguments, it may be used to run a single of the flowR scripts.
  * Otherwise, it will start a REPL that can call these scripts and return their results repeatedly.
  */
+/* must stay first: it caches the compilation of everything loaded after it */
+import './compile-cache';
 import type { DeepReadonly } from 'ts-essentials';
-import { FlowRServer } from './repl/server/server';
-import { NetServer, type Server, WebSocketServerWrapper } from './repl/server/net';
+import type { Server } from './repl/server/net';
 import { flowrVersion, printVersionInformation } from '../util/version';
 import commandLineUsage from 'command-line-usage';
 import { log, LogLevel } from '../util/log';
-import {
-	ansiFormatter,
-	ColorEffect,
-	Colors,
-	FontStyles,
-	formatter,
-	italic,
-	setFormatter,
-	voidFormatter
-} from '../util/text/ansi';
+import { ansiFormatter, ColorEffect, Colors, FontStyles, formatter, italic, setFormatter, voidFormatter } from '../util/text/ansi';
 import commandLineArgs from 'command-line-args';
-import {
-	type EngineConfig,
-	FlowrConfig,
-	type KnownEngines,
-} from '../config';
+import { type EngineConfig, FlowrConfig, type KnownEngines } from '../config';
 import { guard } from '../util/assert';
 import { type ScriptInformation, scripts } from './common/scripts-info';
 import { waitOnScript } from './repl/execute';
 import { standardReplOutput } from './repl/commands/repl-main';
 import { repl, replProcessAnswer } from './repl/core';
+import { exitSafe } from '../util/proc';
 import { printVersionRepl } from './repl/print-version';
-import { defaultConfigFile, flowrMainOptionDefinitions, getScriptsText } from './flowr-main-options';
+import { defaultConfigFile, flowrMainOptionDefinitions, getScriptArguments, getScriptsText } from './flowr-main-options';
 import type { KnownParser } from '../r-bridge/parser';
 import fs from 'fs';
 import path from 'path';
 import { retrieveEngineInstances } from '../engines';
 import { FlowrAnalyzerBuilder } from '../project/flowr-analyzer-builder';
+import { SecureMode } from '../util/secure-mode';
 
 export const toolName = 'flowr';
 
 export interface FlowrCliOptions {
 	'config-file':      string
 	'config-json':      string
+	'trust-config':     boolean
 	'no-ansi':          boolean
+	'no-fs':            boolean
 	'r-path':           string | undefined
 	'r-session-access': boolean
+	secure:             boolean
 	execute:            string | undefined
 	help:               boolean
 	port:               number
@@ -55,10 +48,12 @@ export interface FlowrCliOptions {
 	verbose:            boolean
 	version:            boolean
 	ws:                 boolean
+	'ws-allow-origin':  string[] | undefined
 	'default-engine':   string
 
-	'engine.r-shell.disabled': boolean
-	'engine.r-shell.r-path':   string | undefined
+	'engine.r-shell.disabled':  boolean
+	'engine.r-shell.r-path':    string | undefined
+	'engine.r-shell.pipe-bind': boolean
 
 	'engine.tree-sitter.disabled':              boolean
 	'engine.tree-sitter.wasm-path':             string | undefined
@@ -81,18 +76,24 @@ export const optionHelp = [
 			`$ ${toolName} {bold slicer} {bold --help}`,
 		]
 	},
-	{
-		header:     'Options',
-		optionList: flowrMainOptionDefinitions
-	}
+	{ header: 'Options', optionList: flowrMainOptionDefinitions }
 ];
 
 const options = commandLineArgs(flowrMainOptionDefinitions) as FlowrCliOptions;
 
 log.updateSettings(l => l.settings.minLevel = options.verbose ? LogLevel.Trace : LogLevel.Error);
+log.debug(`flowR ${flowrVersion().toString()}, node ${process.version}, ${process.platform}/${process.arch}`);
 log.info('running with options', options);
 
-if(options['no-ansi']) {
+if(options.secure) {
+	SecureMode.enable();
+}
+if(SecureMode.isEnabled() && options['r-session-access']) {
+	console.error('The secure mode forbids --r-session-access, as it would run R code');
+	process.exit(1);
+}
+
+if(options['no-ansi'] || (process.env.NO_COLOR !== undefined && process.env.NO_COLOR !== '')) {
 	log.info('disabling ansi colors');
 	setFormatter(voidFormatter);
 }
@@ -108,27 +109,48 @@ function createConfig(): FlowrConfig {
 		}
 	}
 	if(config == undefined) {
-		if(options['config-file']) {
-			// validate it exists
-			if(!fs.existsSync(path.resolve(options['config-file']))) {
-				log.error(`Config file '${options['config-file']}' does not exist`);
-				process.exit(1);
+		if(options['no-fs']) {
+			config = FlowrConfig.default();
+		} else {
+			if(options['config-file']) {
+				// validate it exists
+				if(!fs.existsSync(path.resolve(options['config-file']))) {
+					log.error(`Config file '${options['config-file']}' does not exist`);
+					process.exit(1);
+				}
 			}
+			// a file named by the user is trusted, a flowr.json found in the analyzed project is not
+			config = options['config-file']
+				? FlowrConfig.fromFile(path.resolve(options['config-file']))
+				: FlowrConfig.fromFile(defaultConfigFile, process.cwd(), options['trust-config']);
 		}
-		config = FlowrConfig.fromFile(options['config-file'] ?? defaultConfigFile);
 	}
-
 
 	// for all options that we manually supply that have a config equivalent, set them in the config
 	config = FlowrConfig.amend(config, c => {
 		(c.engines as EngineConfig[]) ??= [];
 
+		function engine<E extends EngineConfig>(values: E): void {
+			const engines = c.engines as EngineConfig[];
+			const at = engines.findIndex(e => e.type === values.type);
+			const given = Object.fromEntries(Object.entries(values).filter(([, v]) => v !== undefined));
+			if(at < 0) {
+				engines.push(given as E);
+			} else {
+				engines[at] = { ...engines[at], ...given };
+			}
+		}
+
 		if(!options['engine.r-shell.disabled']) {
-			c.engines.push({ type: 'r-shell', rPath: options['r-path'] || options['engine.r-shell.r-path'] });
+			engine({
+				type:     'r-shell',
+				rPath:    options['r-path'] || options['engine.r-shell.r-path'],
+				pipeBind: options['engine.r-shell.pipe-bind']
+			});
 		}
 
 		if(!options['engine.tree-sitter.disabled']) {
-			c.engines.push({
+			engine({
 				type:               'tree-sitter',
 				wasmPath:           options['engine.tree-sitter.wasm-path'],
 				treeSitterWasmPath: options['engine.tree-sitter.tree-sitter-wasm-path'],
@@ -137,7 +159,11 @@ function createConfig(): FlowrConfig {
 		}
 
 		if(options['default-engine']) {
-			(c.defaultEngine as string) = options['default-engine'] as EngineConfig['type'];
+			(c.defaultEngine as string) = options['default-engine'];
+		}
+
+		if(options['no-fs']) {
+			(c.solver.sigdb as { enabled: boolean }).enabled = false;
 		}
 
 		return c;
@@ -147,13 +173,13 @@ function createConfig(): FlowrConfig {
 }
 
 function hookSignalHandlers(engines: { engines: KnownEngines; default: keyof KnownEngines }) {
-	const end = () => {
+	function end() {
 		if(options.execute === undefined) {
 			console.log(`\n${italic('Exiting...')}`);
 		}
 		Object.values(engines.engines).forEach(e => e?.close());
-		process.exit(0);
-	};
+		exitSafe(0);
+	}
 
 	process.on('SIGINT', end);
 	process.on('SIGTERM', end);
@@ -178,24 +204,31 @@ async function mainRepl() {
 		guard(target !== undefined, `Unknown script target "${options.script}", pick one of ${getScriptsText()}.`);
 		console.log(`Running script '${formatter.format(options.script, { style: FontStyles.Bold })}'`);
 		log.debug(`Script maps to "${target}"`);
-		await waitOnScript(`${__dirname}/${target}`, process.argv.slice(3), undefined, true);
-		process.exit(0);
+		await waitOnScript(`${__dirname}/${target}`, getScriptArguments(options.script, process.argv), undefined, true);
+		return exitSafe(0);
 	}
 
 	if(options.help) {
 		console.log(commandLineUsage(optionHelp));
-		process.exit(0);
+		return exitSafe(0);
 	}
 
 	const engines = await retrieveEngineInstances(config);
 	const defaultEngine = engines.engines[engines.default] as KnownParser;
 
 	if(options.version) {
-		for(const engine of Object.values(engines.engines)) {
-			await printVersionInformation(standardReplOutput, engine);
+		const enginesList = Object.values(engines.engines);
+		if(enginesList.length > 0) {
+			await printVersionInformation(standardReplOutput, enginesList[0]);
+			for(const engine of enginesList.slice(1)) {
+				console.log('');
+				await printVersionInformation(standardReplOutput, engine, true);
+			}
+		}
+		for(const engine of enginesList) {
 			engine?.close();
 		}
-		process.exit(0);
+		return exitSafe(0);
 	}
 	hookSignalHandlers(engines);
 
@@ -212,21 +245,42 @@ async function mainRepl() {
 		await printVersionRepl(defaultEngine);
 		const w = (x: string) => ansiFormatter.format(x, { color: Colors.White, effect: ColorEffect.Foreground, style: FontStyles.Italic });
 		console.log(w('use ') + ansiFormatter.format(':help', { color: Colors.White, effect: ColorEffect.Foreground, style: FontStyles.Bold })  + w(' to get a list of available commands.'));
-		await repl({ analyzer, allowRSessionAccess });
+		await repl({ analyzer, allowRSessionAccess, ...(options['no-fs'] ? { historyFile: '' } : {}) });
 	}
-	process.exit(0);
+	exitSafe(0);
 }
 
-async function mainServer(backend: Server = new NetServer()) {
+async function mainServer(useWebSocket: boolean) {
 	const config = createConfig();
 	const engines = await retrieveEngineInstances(config);
 	hookSignalHandlers(engines);
+	// the server stack (incl. the `ws` websocket library) is only loaded when actually running a server,
+	// so the common one-shot analysis path does not pay for evaluating it
+	const { FlowRServer } = await import('./repl/server/server');
+	const { NetServer, WebSocketServerWrapper } = await import('./repl/server/net');
+	const backend: Server = useWebSocket ? new WebSocketServerWrapper(options['ws-allow-origin']) : new NetServer();
 	await new FlowRServer(engines.engines, engines.default, options['r-session-access'], config, backend).start(options.port);
 }
 
-
-if(options.server) {
-	void mainServer(options.ws ? new WebSocketServerWrapper() : new NetServer());
-} else {
-	void mainRepl();
+async function main() {
+	try {
+		guard(typeof (new Map()).entries().filter === 'function',
+			`flowR requires a JavaScript runtime with Iterator Helper support (e.g. node >= 22), but this is node ${process.version}.`);
+		if(options.server) {
+			await mainServer(options.ws);
+		} else {
+			await mainRepl();
+		}
+	} catch(e) {
+		const err = e as Error;
+		console.error(formatter.format(`flowR failed to start: ${err.message}`, { color: Colors.Red, effect: ColorEffect.Foreground, style: FontStyles.Bold }));
+		if(options.verbose) {
+			console.error(err.stack);
+		} else {
+			console.error(italic('Run again with --verbose for the full stack trace.'));
+		}
+		exitSafe(1);
+	}
 }
+
+void main();

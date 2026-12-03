@@ -1,24 +1,25 @@
 import { Q } from '../../search/flowr-search-builder';
-import { FlowrFilter, testFunctionsIgnoringPackage } from '../../search/flowr-search-filters';
+import { EmptyArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { FlowrFilter } from '../../search/flowr-search-filters';
 import { Enrichment, enrichmentContent } from '../../search/search-executor/search-enrichers';
 import { SourceLocation } from '../../util/range';
-import { LintingPrettyPrintContext, type LintingResult, LintingResultCertainty } from '../linter-format';
+import { prettyPrint, type LintingResult, LintingResultCertainty } from '../linter-format';
 import type { FlowrSearchElement, FlowrSearchElements } from '../../search/flowr-search';
-import type { NormalizedAst, ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
+import type { ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { MergeableRecord } from '../../util/objects';
 import { isNotUndefined } from '../../util/assert';
-import { getArgumentStringValue } from '../../dataflow/eval/resolve/resolve-argument';
-import type { DataflowInformation } from '../../dataflow/info';
-import { isFunctionCallVertex, VertexType } from '../../dataflow/graph/vertex';
+import { getArgumentStringValue, type ResolveMode } from '../../dataflow/eval/resolve/resolve-argument';
+import { type DataflowGraphVertexFunctionCall, DfgVertex, VertexType } from '../../dataflow/graph/vertex';
 import type { FunctionInfo } from '../../queries/catalog/dependencies-query/function-info/function-info';
-import { Unknown } from '../../queries/catalog/dependencies-query/dependencies-query-format';
-import type { ReadonlyFlowrAnalysisProvider } from '../../project/flowr-analyzer';
-import type { BrandedIdentifier } from '../../dataflow/environments/identifier';
+import { Unknown } from '../../queries/catalog/dependencies-query/dependency-values';
+import { type BrandedIdentifier, Identifier } from '../../dataflow/environments/identifier';
 import { Ternary } from '../../util/logic';
+import type { ReadonlyFlowrAnalysisProvider } from '../../project/flowr-analyzer';
+import type { AsyncOrSync } from 'ts-essentials';
+import type { DataflowGraph } from '../../dataflow/graph/graph';
 
 export interface FunctionsResult extends LintingResult {
 	function: string
-	loc:      SourceLocation
 }
 
 export interface FunctionsMetadata extends MergeableRecord {
@@ -26,43 +27,26 @@ export interface FunctionsMetadata extends MergeableRecord {
 	totalFunctionDefinitions: number;
 }
 
-export interface FunctionsToDetectConfig extends MergeableRecord {
-	/**
-	 * The list of function names that should be marked in the given context.
-	 */
-	fns: readonly string[]
-}
-
-
-/**
- * This helper object collects utility functions used to create linting rules that search for specific functions.
- */
+/** This helper object collects utility functions used to create linting rules that search for specific functions. */
 export const functionFinderUtil = {
-	createSearch: (functions: readonly string[]) => {
-		return (
-			Q.all().filter(VertexType.FunctionCall)
-				.with(Enrichment.CallTargets, { onlyBuiltin: true })
-				.filter({
-					name: FlowrFilter.MatchesEnrichment,
-					args: {
-						enrichment: Enrichment.CallTargets,
-						test:       testFunctionsIgnoringPackage(functions)
-					}
-				})
-		);
+	createSearch: (functions?: readonly Identifier[], qualifyNames = true) => {
+		const search = Q.all().filter(VertexType.FunctionCall)
+			.with(Enrichment.CallTargets, { onlyBuiltin: true, qualifyNames });
+		return functions === undefined ? search : search.filter({
+			name: FlowrFilter.MatchesEnrichment,
+			args: { enrichment: Enrichment.CallTargets, test: { targets: Identifier.regex(...functions) } }
+		});
 	},
-	processSearchResult: <T extends FlowrSearchElement<ParentInformation>[]>(
+	async processSearchResult<T extends FlowrSearchElement<ParentInformation>[]>(
+		this: void,
 		elements: FlowrSearchElements<ParentInformation, T>,
 		_config: unknown,
 		_data: unknown,
-		refineSearch: (elements: T) => (T[number] & { certainty?: LintingResultCertainty })[] = e => e,
-	) => {
-		const metadata: FunctionsMetadata = {
-			totalCalls:               0,
-			totalFunctionDefinitions: 0
-		};
+		refineSearch: (elements: T) => AsyncOrSync<(T[number] & { certainty?: LintingResultCertainty })[]> = e => e,
+	) {
+		const metadata: FunctionsMetadata = { totalCalls: 0, totalFunctionDefinitions: 0 };
 
-		const results = refineSearch(elements.getElements())
+		const results = (await refineSearch(elements.getElements()))
 			.flatMap(element => {
 				metadata.totalCalls++;
 				return enrichmentContent(element, Enrichment.CallTargets).targets.map(target => {
@@ -87,45 +71,68 @@ export const functionFinderUtil = {
 			'.meta': metadata
 		};
 	},
-	prettyPrint: (functionType: string) => {
-		return {
-			[LintingPrettyPrintContext.Query]: (result: FunctionsResult) => `Function \`${result.function}\` at ${SourceLocation.format(result.loc)}`,
-			[LintingPrettyPrintContext.Full]:  (result: FunctionsResult) => `Function \`${result.function}\` called at ${SourceLocation.format(result.loc)} is related to ${functionType}`
-		};
-	},
-	requireArgumentValue(
+	prettyPrint: (functionType: string) => prettyPrint(
+		(result: FunctionsResult) => `Function \`${result.function}\` at ${SourceLocation.format(result.loc)}`,
+		result => `Function \`${result.function}\` called at ${SourceLocation.format(result.loc)} is related to ${functionType}`
+	),
+	async requireArgumentValue(
 		element: FlowrSearchElement<ParentInformation>,
-		pool: readonly FunctionInfo[],
-		data: { normalize: NormalizedAst, dataflow: DataflowInformation, analyzer: ReadonlyFlowrAnalysisProvider },
-		requireValue: RegExp | string | undefined
-	): Ternary {
-		const info = pool.find(f => f.name === element.node.lexeme);
+		pool: ReadonlyMap<BrandedIdentifier, FunctionInfo>,
+		analyzer: ReadonlyFlowrAnalysisProvider,
+		requireValue: RegExp | string | undefined,
+		identifier: Identifier | undefined
+	): Promise<Ternary> {
+		const dataflow = await analyzer.dataflow();
 		/* if we have no additional info, we assume they always access the network */
+		if(identifier === undefined || requireValue === undefined) {
+			return Ternary.Always;
+		}
+
+		// we allow our function pool to contain non-namespaced functions
+		const info = pool.get(Identifier.toString(identifier)) ?? pool.get(Identifier.getName(identifier));
 		if(info === undefined) {
 			return Ternary.Always;
 		}
-		const vert = data.dataflow.graph.getVertex(element.node.info.id);
-		if(isFunctionCallVertex(vert)){
-			const args = getArgumentStringValue(
-				data.analyzer.flowrConfig.solver.variables,
-				data.dataflow.graph,
-				vert,
-				info.argIdx,
-				info.argName,
-				info.resolveValue,
-				data.analyzer.inspectContext());
-			// we obtain all values, at least one of them has to trigger for the request
-			const argValues: string[] = args ? args.values().flatMap(v => [...v]).filter(isNotUndefined).toArray() : [];
-			if(argValues.length === 0){
-				return Ternary.Maybe;
-			} else if(argValues.some(v => requireValue instanceof RegExp ? requireValue.test(v) : v === requireValue)){
-				return Ternary.Always;
-			} else if(argValues.some(v => v === Unknown)) {
-				return Ternary.Maybe;
-			}
+
+		const vert = dataflow.graph.getVertex(element.node.info.id);
+		if(DfgVertex.isFunctionCall(vert)) {
+			return hasArgumentValue(requireValue, vert, analyzer, dataflow.graph, info.resolveValue, info.argName, info.argIdx);
 		}
+
 		return Ternary.Never;
 	}
 };
 
+function suppliesArgument(call: DataflowGraphVertexFunctionCall, argIdx: number | 'unnamed' | undefined, argName: BrandedIdentifier | undefined): boolean {
+	return call.args.some((arg, index) => arg !== EmptyArgument && (argName !== undefined ? arg.name === argName : index === argIdx));
+}
 
+/** Test if a function call has an argument with a specific value */
+export function hasArgumentValue(
+	test: RegExp | string,
+	fnVertex: DataflowGraphVertexFunctionCall,
+	analyzer: ReadonlyFlowrAnalysisProvider,
+	dataflow: DataflowGraph,
+	resolveValue: ResolveMode | undefined,
+	argName?: BrandedIdentifier,
+	argIdx?: number | 'unnamed'): Ternary {
+	const args = getArgumentStringValue(
+		analyzer.flowrConfig.solver.variables,
+		dataflow,
+		fnVertex,
+		argIdx,
+		argName,
+		resolveValue,
+		analyzer.inspectContext());
+	// we obtain all values, at least one of them has to trigger for the request
+	const argValues: string[] = args ? args.values().flatMap(s => Array.from(s)).filter(isNotUndefined).toArray() : [];
+	if(argValues.length === 0) {
+		return suppliesArgument(fnVertex, argIdx, argName) ? Ternary.Maybe : Ternary.Never;
+	} else if(argValues.some(v => test instanceof RegExp ? test.test(v) : v === test)) {
+		return Ternary.Always;
+	} else if(argValues.includes(Unknown)) {
+		return Ternary.Maybe;
+	}
+
+	return Ternary.Never;
+}

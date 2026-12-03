@@ -1,96 +1,89 @@
-import { FunctionArgument, type OutgoingEdges } from './graph';
+/**
+ * `Dataflow` spreads {@link GraphHelper} in, and it is built on this file, so the diff pieces are reached through the helper itself here; going through `Dataflow` would be a cycle.
+ * @lintIgnore use-instead
+ */
+import { FunctionArgument, type OutgoingEdges, UnknownSideEffect } from './graph';
+import { GraphHelper } from './graph-helper';
 import { type GenericDifferenceInformation, setDifference } from '../../util/diff';
 import { jsonReplacer } from '../../util/json';
 import { arrayEqual } from '../../util/collections/arrays';
-import { VertexType } from './vertex';
-import { DfEdge } from './edge';
-import { type NodeId, recoverName } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import type { IdentifierDefinition, IdentifierReference } from '../environments/identifier';
-import { Identifier } from '../environments/identifier';
+import { ControlFlowEdgeTypes, DfEdge } from './edge';
+import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { type IdentifierDefinition, type IdentifierReference, Identifier } from '../environments/identifier';
 import { diffEnvironmentInformation, diffIdentifierReferences } from '../environments/diff';
 import { EmptyArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { diffControlDependencies } from '../info';
 import type { GraphDifferenceReport, GraphDiffContext } from '../../util/diff-graph';
 import type { HookInformation } from '../hooks';
+import { DfgVertex } from './vertex';
+import { AmbientAccess } from './ambient-access';
 
-
-/**
- * This is the underlying function to calculate the difference based on a given context.
- * Use {@link Dataflow.diff} to calculate the diff of two graphs.
- */
+/** This is the underlying function to calculate the difference based on a given context. Use {@link Dataflow.diffGraphs} to calculate the diff of two graphs. */
 export function diffDataflowGraph(ctx: GraphDiffContext): void {
 	diffRootVertices(ctx);
+	diffAmbientAccess(ctx);
 	diffVertices(ctx);
-	diffOutgoingEdges(ctx);
+	GraphHelper.diff.outgoingEdges(ctx, diffEdges, ctx.config.compareControlFlow ? undefined : withoutControlFlow);
 }
 
-function diffOutgoingEdges(ctx: GraphDiffContext): void {
-	const lEdges = new Map(ctx.left.edges());
-	const rEdges = new Map(ctx.right.edges());
-
-	if(lEdges.size < rEdges.size && !ctx.config.leftIsSubgraph || lEdges.size > rEdges.size && !ctx.config.rightIsSubgraph) {
-		ctx.report.addComment(`Detected different number of edges! ${ctx.leftname} has ${lEdges.size} (${JSON.stringify(lEdges, jsonReplacer)}). ${ctx.rightname} has ${rEdges.size} ${JSON.stringify(rEdges, jsonReplacer)}`);
-	}
-
-	for(const [id, edge] of lEdges) {
-		/* This has nothing to do with the subset relation as we verify this in the same graph.
-		 * Yet we still do the check as a subgraph may not have to have all source vertices for edges.
-		 */
-		if(!ctx.left.hasVertex(id)) {
-			if(!ctx.config.leftIsSubgraph) {
-				ctx.report.addComment(`The source ${id} of edges ${JSON.stringify(edge, jsonReplacer)} is not present in ${ctx.leftname}. This means that the graph contains an edge but not the corresponding vertex.`);
-				continue;
-			}
+/** Narrow a vertex' outgoing edges to their dataflow part, dropping the control flow the {@link ControlFlowGraph} projects out of the very same graph. */
+function withoutControlFlow(edges: OutgoingEdges): OutgoingEdges | undefined {
+	let result: OutgoingEdges | undefined = undefined;
+	for(const [target, edge] of edges) {
+		if(DfEdge.isOnlyControlFlow(edge)) {
+			continue;
 		}
-		diffEdges(ctx, id, edge, rEdges.get(id));
+		result ??= new Map();
+		result.set(target, DfEdge.includesType(edge, ControlFlowEdgeTypes) ? DfEdge.without(edge, ControlFlowEdgeTypes) : edge);
 	}
-	// just to make it both ways in case the length differs
-	for(const [id, edge] of rEdges) {
-		if(!ctx.right.hasVertex(id)) {
-			if(!ctx.config.rightIsSubgraph) {
-				ctx.report.addComment(`The source ${id} of edges ${JSON.stringify(edge, jsonReplacer)} is not present in ${ctx.rightname}. This means that the graph contains an edge but not the corresponding vertex.`);
-				continue;
-			}
-		}
-		if(!ctx.config.leftIsSubgraph && !lEdges.has(id)) {
-			diffEdges(ctx, id, undefined, edge);
-		}
-		/* otherwise, we already cover the edge above */
-	}
+	return result;
 }
 
 function diffRootVertices(ctx: GraphDiffContext): void {
 	setDifference(ctx.left.rootIds(), ctx.right.rootIds(), { ...ctx, position: `${ctx.position}Root vertices differ in graphs. ` });
 	setDifference(
-		new Set([...ctx.left.unknownSideEffects].map(n => typeof n === 'object' ? n.id : n)),
-		new Set([...ctx.right.unknownSideEffects].map(n => typeof n === 'object' ? n.id : n)),
+		new Set(ctx.left.unknownSideEffects.values().map(UnknownSideEffect.id)),
+		new Set(ctx.right.unknownSideEffects.values().map(UnknownSideEffect.id)),
 		{ ...ctx, position: `${ctx.position}Unknown side effects differ in graphs. ` });
+}
+
+/** Compares what the calls are recorded to access of the global state, so an expected graph states every record (see `DataflowGraphBuilder.autoPrints`). */
+function diffAmbientAccess(ctx: GraphDiffContext): void {
+	const left = new Set(ctx.left.ambientAccessIds());
+	const right = new Set(ctx.right.ambientAccessIds());
+	setDifference(left, right, { ...ctx, position: `${ctx.position}Calls accessing the ambient state differ in graphs. ` });
+	for(const id of left.intersection(right)) {
+		const a = ctx.left.ambientAccessOf(id) as AmbientAccess;
+		const b = ctx.right.ambientAccessOf(id) as AmbientAccess;
+		if(!AmbientAccess.equals(a, b)) {
+			reportDiffering(ctx, id, `${ctx.position}Ambient access of ${id} differs. `, AmbientAccess.names(a), AmbientAccess.names(b));
+		}
+	}
+}
+
+function reportDiffering(ctx: GenericDifferenceInformation<GraphDifferenceReport>, id: NodeId, prefix: string, a: unknown, b: unknown): void {
+	ctx.report.addComment(`${prefix}${ctx.leftname}: ${JSON.stringify(a, jsonReplacer)} vs ${ctx.rightname}: ${JSON.stringify(b, jsonReplacer)}`, { tag: 'vertex', id });
 }
 
 function diffFunctionArgumentsReferences(fn: NodeId, a: IdentifierReference | '<value>', b: IdentifierReference | '<value>', ctx: GenericDifferenceInformation<GraphDifferenceReport>): void {
 	if(a === '<value>' || b === '<value>') {
 		if(a !== b) {
-			ctx.report.addComment(
-				`${ctx.position}${ctx.leftname}: ${JSON.stringify(a, jsonReplacer)} vs ${ctx.rightname}: ${JSON.stringify(b, jsonReplacer)}`,
-				{ tag: 'vertex', id: fn }
-			);
+			reportDiffering(ctx, fn, ctx.position, a, b);
 		}
 		return;
 	}
 	diffIdentifierReferences(a, b, ctx);
 }
 
-/**
- * Compares two function argument lists and reports differences.
- */
+/** Compares two function argument lists and reports differences. */
 export function diffFunctionArguments(fn: NodeId, a: false | readonly FunctionArgument[], b: false | readonly FunctionArgument[], ctx: GenericDifferenceInformation<GraphDifferenceReport>): void {
 	if(a === false || b === false) {
 		if(a !== b) {
-			ctx.report.addComment(`${ctx.position}${ctx.leftname}: ${JSON.stringify(a, jsonReplacer)} vs ${ctx.rightname}: ${JSON.stringify(b, jsonReplacer)}`, { tag: 'vertex', id: fn });
+			reportDiffering(ctx, fn, ctx.position, a, b);
 		}
 		return;
 	} else if(a.length !== b.length) {
-		ctx.report.addComment(`${ctx.position}Differs in number of arguments. ${ctx.leftname}: ${JSON.stringify(a, jsonReplacer)} vs ${ctx.rightname}: ${JSON.stringify(b, jsonReplacer)}`, { tag: 'vertex', id: fn });
+		reportDiffering(ctx, fn, `${ctx.position}Differs in number of arguments. `, a, b);
 		return;
 	}
 	for(let i = 0; i < a.length; ++i) {
@@ -119,24 +112,16 @@ export function diffFunctionArguments(fn: NodeId, a: false | readonly FunctionAr
 	}
 }
 
-/**
- * Compares the vertices of two dataflow graphs and reports differences.
- */
+/** Compares the vertices of two dataflow graphs and reports differences. */
 export function diffVertices(ctx: GraphDiffContext): void {
 	// collect vertices from both sides
-	const lVert = ctx.left.vertices(true).map(([id, info]) => ([id, info] as const)).toArray();
-	const rVert = ctx.right.vertices(true).map(([id, info]) => ([id, info] as const)).toArray();
-	if(lVert.length < rVert.length && !ctx.config.leftIsSubgraph
-		|| lVert.length > rVert.length && !ctx.config.rightIsSubgraph
-	) {
-		ctx.report.addComment(`Detected different number of vertices! ${ctx.leftname} has ${lVert.length}, ${ctx.rightname} has ${rVert.length}`);
-	}
+	const lVert = ctx.left.vertices(true).toArray();
+	const rVert = ctx.right.vertices(true).toArray();
+	GraphHelper.diff.vertexCount(ctx, lVert.length, rVert.length);
 	for(const [id, lInfo] of lVert) {
 		const rInfoMay = ctx.right.get(id);
 		if(rInfoMay === undefined) {
-			if(!ctx.config.rightIsSubgraph) {
-				ctx.report.addComment(`Vertex ${id} is not present in ${ctx.rightname}`, { tag: 'vertex', id });
-			}
+			GraphHelper.diff.missingVertex(ctx, id);
 			continue;
 		}
 		const [rInfo] = rInfoMay;
@@ -146,10 +131,10 @@ export function diffVertices(ctx: GraphDiffContext): void {
 
 		/* as names are optional, we have to recover the other name if at least one of them is no longer available */
 		if(lInfo.name !== undefined || rInfo.name !== undefined) {
-			const lname = (lInfo.name as string | undefined) ?? recoverName(id, ctx.left.idMap) ?? '??';
-			const rname = (rInfo.name as string | undefined) ?? recoverName(id, ctx.right.idMap) ?? '??';
+			const lname = lInfo.name === undefined ? NodeId.recoverName(id, ctx.left.idMap) ?? '??' : Identifier.toString(lInfo.name as Identifier);
+			const rname = rInfo.name === undefined ? NodeId.recoverName(id, ctx.right.idMap) ?? '??' : Identifier.toString(rInfo.name as Identifier);
 			if(lname !== rname) {
-				ctx.report.addComment(`Vertex ${id} differs in names. ${ctx.leftname}: ${String(lname)} vs ${ctx.rightname}: ${String(rname)}`, {
+				ctx.report.addComment(`Vertex ${id} differs in names. ${ctx.leftname}: ${lname} vs ${ctx.rightname}: ${rname}`, {
 					tag: 'vertex',
 					id
 				});
@@ -158,16 +143,16 @@ export function diffVertices(ctx: GraphDiffContext): void {
 		diffControlDependencies(lInfo.cds, rInfo.cds, { ...ctx, position: `Vertex ${id} differs in cds. ` });
 		if(lInfo.origin !== undefined || rInfo.origin !== undefined) {
 			// compare arrays
-			const equalArrays = lInfo.origin && rInfo.origin && arrayEqual(lInfo.origin as unknown as unknown[], rInfo.origin as unknown as unknown[]);
+			const equalArrays = lInfo.origin === rInfo.origin || (Array.isArray(lInfo.origin) && Array.isArray(rInfo.origin) && arrayEqual(lInfo.origin, rInfo.origin));
 			if(!equalArrays) {
-				ctx.report.addComment(`Vertex ${id} differs in origin. ${ctx.leftname}: ${JSON.stringify(lInfo.origin, jsonReplacer)} vs ${ctx.rightname}: ${JSON.stringify(rInfo.origin, jsonReplacer)}`, { tag: 'vertex', id });
+				reportDiffering(ctx, id, `Vertex ${id} differs in origin. `, lInfo.origin, rInfo.origin);
 			}
 		}
 
 		if(lInfo.link !== undefined || rInfo.link !== undefined) {
 			const equal = lInfo.link && rInfo.link && arrayEqual(lInfo.link.origin, rInfo.link.origin);
 			if(!equal) {
-				ctx.report.addComment(`Vertex ${id} differs in link. ${ctx.leftname}: ${JSON.stringify(lInfo.link, jsonReplacer)} vs ${ctx.rightname}: ${JSON.stringify(rInfo.link, jsonReplacer)}`, { tag: 'vertex', id });
+				reportDiffering(ctx, id, `Vertex ${id} differs in link. `, lInfo.link, rInfo.link);
 			}
 		}
 
@@ -181,8 +166,8 @@ export function diffVertices(ctx: GraphDiffContext): void {
 				position: `${ctx.position}Vertex ${id} differs in environment. `
 			});
 		}
-		if(lInfo.tag === VertexType.FunctionCall) {
-			if(rInfo.tag !== VertexType.FunctionCall) {
+		if(DfgVertex.isFunctionCall(lInfo)) {
+			if(!DfgVertex.isFunctionCall(rInfo)) {
 				ctx.report.addComment(`Vertex ${id} differs in tags. ${ctx.leftname}: ${lInfo.tag} vs. ${ctx.rightname}: ${rInfo.tag}`);
 			} else {
 				if(lInfo.onlyBuiltin !== rInfo.onlyBuiltin) {
@@ -200,8 +185,8 @@ export function diffVertices(ctx: GraphDiffContext): void {
 			}
 		}
 
-		if(lInfo.tag === VertexType.FunctionDefinition) {
-			if(rInfo.tag !== VertexType.FunctionDefinition) {
+		if(DfgVertex.isFunctionDefinition(lInfo)) {
+			if(!DfgVertex.isFunctionDefinition(rInfo)) {
 				ctx.report.addComment(`Vertex ${id} differs in tags. ${ctx.leftname}: ${lInfo.tag} vs. ${ctx.rightname}: ${rInfo.tag}`, { tag: 'vertex', id });
 			} else {
 				if(!arrayEqual(lInfo.exitPoints, rInfo.exitPoints, (a, b) => {
@@ -211,10 +196,7 @@ export function diffVertices(ctx: GraphDiffContext): void {
 					diffControlDependencies(a.cds, b.cds, { ...ctx, position: '' });
 					return true;
 				})) {
-					ctx.report.addComment(
-						`Vertex ${id} differs in exit points. ${ctx.leftname}: ${JSON.stringify(lInfo.exitPoints, jsonReplacer)} vs ${ctx.rightname}: ${JSON.stringify(rInfo.exitPoints, jsonReplacer)}`,
-						{ tag: 'vertex', id }
-					);
+					reportDiffering(ctx, id, `Vertex ${id} differs in exit points. `, lInfo.exitPoints, rInfo.exitPoints);
 				}
 				if(
 					(lInfo.subflow.environment === undefined && rInfo.subflow.environment !== undefined && !ctx.config.leftIsSubgraph)
@@ -285,10 +267,7 @@ function diffReferenceLists(fn: NodeId, a: readonly IdentifierReference[] | read
 	// sort by id
 	if(a === undefined || b === undefined) {
 		if(a !== b) {
-			ctx.report.addComment(
-				`${ctx.position}${ctx.leftname}: ${JSON.stringify(a, jsonReplacer)} vs ${ctx.rightname}: ${JSON.stringify(b, jsonReplacer)}`,
-				{ tag: 'vertex', id: fn }
-			);
+			reportDiffering(ctx, fn, ctx.position, a, b);
 		}
 		return;
 	}
@@ -313,7 +292,7 @@ function diffReferenceLists(fn: NodeId, a: readonly IdentifierReference[] | read
 function diffHooks(left: HookInformation[], right: HookInformation[], ctx: GraphDiffContext, id: NodeId): void {
 	// compare length
 	if(left.length !== right.length) {
-		ctx.report.addComment(`Differs in number of hooks. ${ctx.leftname}: ${JSON.stringify(left, jsonReplacer)} vs ${ctx.rightname}: ${JSON.stringify(right, jsonReplacer)}`, { tag: 'vertex', id });
+		reportDiffering(ctx, id, 'Differs in number of hooks. ', left, right);
 		return;
 	}
 	// compare each hook
@@ -345,7 +324,7 @@ function diffEdge(edge: DfEdge, otherEdge: DfEdge, ctx: GraphDiffContext, id: No
 			{ tag: 'edge', from: id, to: target }
 		);
 	}
-	if(edge.types !== otherEdge.types) {
+	if(!DfEdge.isOnlyType(edge, otherEdge.types)) {
 		ctx.report.addComment(
 			`Target of ${id}->${target} in ${ctx.leftname} differs in edge types: ${JSON.stringify([...DfEdge.typesToNames(edge)])} vs ${JSON.stringify([...DfEdge.typesToNames(otherEdge)])}`,
 			{ tag: 'edge', from: id, to: target }
@@ -353,44 +332,7 @@ function diffEdge(edge: DfEdge, otherEdge: DfEdge, ctx: GraphDiffContext, id: No
 	}
 }
 
-/**
- * Compares two sets of outgoing edges and reports differences.
- */
+/** Compares two sets of outgoing edges and reports differences. */
 export function diffEdges(ctx: GraphDiffContext, id: NodeId, lEdges: OutgoingEdges | undefined, rEdges: OutgoingEdges | undefined): void {
-	if(lEdges === undefined || rEdges === undefined) {
-		if(
-			(lEdges === undefined && !ctx.config.leftIsSubgraph)
-			|| (rEdges === undefined && !ctx.config.rightIsSubgraph)
-		) {
-			ctx.report.addComment(
-				`Vertex ${id} has undefined outgoing edges. ${ctx.leftname}: ${JSON.stringify(lEdges, jsonReplacer)} vs ${ctx.rightname}: ${JSON.stringify(rEdges, jsonReplacer)}`,
-				{ tag: 'vertex', id }
-			);
-		}
-		return;
-	}
-
-	if(
-		lEdges.size < rEdges.size && !ctx.config.leftIsSubgraph
-		|| lEdges.size > rEdges.size && !ctx.config.rightIsSubgraph
-	) {
-		ctx.report.addComment(
-			`Vertex ${id} differs in number of outgoing edges. ${ctx.leftname}: [${[...lEdges.keys()].join(',')}] vs ${ctx.rightname}: [${[...rEdges.keys()].join(',')}] `,
-			{ tag: 'vertex', id }
-		);
-	}
-	// order independent compare
-	for(const [target, edge] of lEdges) {
-		const otherEdge = rEdges.get(target);
-		if(otherEdge === undefined) {
-			if(!ctx.config.rightIsSubgraph) {
-				ctx.report.addComment(
-					`Target of ${id}->${target} in ${ctx.leftname} is not present in ${ctx.rightname}`,
-					{ tag: 'edge', from: id, to: target }
-				);
-			}
-			continue;
-		}
-		diffEdge(edge, otherEdge, ctx, id, target);
-	}
+	GraphHelper.diff.edges(ctx, id, lEdges, rEdges, diffEdge);
 }

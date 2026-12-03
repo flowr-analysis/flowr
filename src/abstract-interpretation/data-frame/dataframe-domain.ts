@@ -4,37 +4,28 @@ import { SetRangeDomain } from '../domains/set-range-domain';
 
 /** The type of the abstract product representing the shape of data frames */
 export type AbstractDataFrameShape = {
-	colnames: SetRangeDomain<string>;
-	cols:     PosIntervalDomain;
-	rows:     PosIntervalDomain;
+	readonly colnames: SetRangeDomain<string>;
+	readonly cols:     PosIntervalDomain;
+	readonly rows:     PosIntervalDomain;
 };
 
-/**
- * The data frame abstract domain as product domain of a column names domain, column count domain, and row count domain.
- */
+/** The data frame abstract domain as product domain of a column names domain, column count domain, and row count domain. */
 export class DataFrameDomain extends ProductDomain<AbstractDataFrameShape> {
-	public create(value: AbstractDataFrameShape): this;
-	public create(value: AbstractDataFrameShape): DataFrameDomain {
-		return new DataFrameDomain(value);
+	public create(value: AbstractDataFrameShape): this {
+		return new DataFrameDomain(value) as this;
 	}
 
-	/**
-	 * The current abstract value of the column names domain.
-	 */
+	/** The current abstract value of the column names domain. */
 	public get colnames(): AbstractDataFrameShape['colnames'] {
 		return this.value.colnames;
 	}
 
-	/**
-	 * The current abstract value of the column count domain.
-	 */
+	/** The current abstract value of the column count domain. */
 	public get cols(): AbstractDataFrameShape['cols'] {
 		return this.value.cols;
 	}
 
-	/**
-	 * The current abstract value of the row count domain.
-	 */
+	/** The current abstract value of the row count domain. */
 	public get rows(): AbstractDataFrameShape['rows'] {
 		return this.value.rows;
 	}
@@ -57,21 +48,23 @@ export class DataFrameDomain extends ProductDomain<AbstractDataFrameShape> {
 
 	protected reduce(value: AbstractDataFrameShape): AbstractDataFrameShape {
 		if(value.colnames.isValue() && value.cols.isValue()) {
-			if(value.colnames.value.min.size >= value.cols.value[1]) {
-				value = {
-					...value,
-					colnames: value.colnames.meet({ min: new Set(), range: value.colnames.value.min })
-				};
+			const minColNames = value.colnames.must.size;
+			const maxColNames = value.colnames.isFinite() ? value.colnames.must.size + value.colnames.may.size : Infinity;
+
+			if(minColNames >= value.cols.upper) {
+				value = { ...value, colnames: value.colnames.create({ must: value.colnames.must, may: new Set() }) };
+			} else if(value.colnames.isFinite() && value.colnames.may.size > 0 && maxColNames <= value.cols.lower) {
+				value = { ...value, colnames: value.colnames.create({ must: value.colnames.upper(), may: new Set() }) };
 			}
 		}
 		if(value.colnames.isValue() && value.cols.isValue()) {
-			const minColNames = value.colnames.value.min.size;
-			const maxColNames = value.colnames.isFinite() ? value.colnames.value.min.size + value.colnames.value.range.size : Infinity;
+			const minColNames = value.colnames.must.size;
+			const maxColNames = value.colnames.isFinite() ? value.colnames.must.size + value.colnames.may.size : Infinity;
 
-			if(minColNames > value.cols.value[0] || maxColNames < value.cols.value[1]) {
+			if((minColNames > value.cols.lower || maxColNames < value.cols.upper) && Math.max(minColNames, value.cols.lower) <= Math.min(maxColNames, value.cols.upper)) {
 				value = {
 					...value,
-					cols: value.cols.meet([minColNames, maxColNames])
+					cols: value.cols.create([Math.max(minColNames, value.cols.lower), Math.min(maxColNames, value.cols.upper)])
 				};
 			}
 		}

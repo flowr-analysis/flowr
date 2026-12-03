@@ -1,46 +1,46 @@
+import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RShell } from '../r-bridge/shell';
-import { FlowrGithubBaseRef, FlowrWikiBaseRef, getFileContentFromRoot } from './doc-util/doc-files';
+import { linkToQueryOfName } from './doc-util/doc-query';
+import { FlowrGithubBaseRef, getFileContentFromRoot } from './doc-util/doc-files';
 import { getCliLongOptionOf, getReplCommand, multipleCliOptions } from './doc-util/doc-cli-option';
 import { printServerMessages } from './doc-util/doc-server-message';
 import { documentAllServerMessages } from './data/server/doc-data-server-messages';
 import { codeBlock } from './doc-util/doc-code';
 import type { FileAnalysisRequestMessage } from '../cli/repl/server/messages/message-analysis';
-import { fileProtocol, removeRQuotes } from '../r-bridge/retriever';
+import { fileProtocol } from '../r-bridge/retriever';
+import { watchProtocol } from '../cli/repl/path-input';
 import { DockerName } from './doc-util/doc-docker';
 import { documentReplSession, printReplHelpAsMarkdownTable } from './doc-util/doc-repl';
 import { printDfGraphForCode } from './doc-util/doc-dfg';
 import { FlowrConfig, DropPathsOption, InferWorkingDirectory, VariableResolve } from '../config';
+import { ProjectKind } from '../project/context/project-kind';
 import { describeSchema } from '../util/schema';
 import { markdownFormatter } from '../util/text/ansi';
 import { defaultConfigFile } from '../cli/flowr-main-options';
 import { NewIssueUrl } from './doc-util/doc-issue';
 import { block } from './doc-util/doc-structure';
-import type { DocMakerArgs } from './wiki-mk/doc-maker';
-import { DocMaker } from './wiki-mk/doc-maker';
+import { type DocMakerArgs, DocMaker } from './wiki-mk/doc-maker';
 import type { KnownParser } from '../r-bridge/parser';
 import type { GeneralDocContext } from './wiki-mk/doc-context';
 import { explainWritingCode } from './data/interface/doc-writing-code';
 import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
 import { FlowrAnalyzer } from '../project/flowr-analyzer';
+import { CellMoves, RunsPerCell } from '../notebook/runs-per-cell';
 
-async function explainServer(parser: KnownParser): Promise<string> {
-	documentAllServerMessages();
+async function explainServer(parser: KnownParser, ctx: GeneralDocContext): Promise<string> {
+	documentAllServerMessages(ctx);
 
 	return `
-As explained in the [Overview](${FlowrWikiBaseRef}/Overview), you can simply run the [TCP](https://de.wikipedia.org/wiki/Transmission_Control_Protocol)&nbsp;server by adding the ${getCliLongOptionOf('flowr', 'server', true)} flag (and, due to the interactive mode, exit with the conventional <kbd>CTRL</kbd>+<kbd>C</kbd>).
+As explained in the ${ctx.linkPage('wiki/Overview', 'Overview')}, you can run the [TCP](https://de.wikipedia.org/wiki/Transmission_Control_Protocol)&nbsp;server by adding the ${getCliLongOptionOf('flowr', 'server', true)} flag (and, due to the interactive mode, exit with the conventional <kbd>CTRL</kbd>+<kbd>C</kbd>).
 Currently, every connection is handled by the same underlying \`${RShell.name}\` - so the server is not designed to handle many clients at a time.
 Additionally, the server is not well guarded against attacks (e.g., you can theoretically spawn an arbitrary number of&nbsp;${RShell.name} sessions on the target machine).
 
 Every message has to be given in a single line (i.e., without a newline in-between) and end with a newline character. Nevertheless, we will pretty-print example given in the following segments for the ease of reading.
 
 ${
-	block({
-		type:    'NOTE',
-		content: `
+	block('NOTE', `
 The default ${getCliLongOptionOf('flowr', 'server', false)} uses a simple [TCP](https://de.wikipedia.org/wiki/Transmission_Control_Protocol)
-connection. If you want _flowR_ to expose a [WebSocket](https://de.wikipedia.org/wiki/WebSocket) server instead, add the ${getCliLongOptionOf('flowr', 'ws', false)} flag (i.e., ${multipleCliOptions('flowr', 'server', 'ws')}) when starting _flowR_ from the command line.
-			`
-	})
+connection. If you want _flowR_ to expose a [WebSocket](https://de.wikipedia.org/wiki/WebSocket) server instead, add the ${getCliLongOptionOf('flowr', 'ws', false)} flag (i.e., ${multipleCliOptions('flowr', 'server', 'ws')}) when starting _flowR_ from the command line.`)
 }
 
 ${await printServerMessages(parser)}
@@ -69,7 +69,7 @@ ${codeBlock('shell', 'nc 127.0.0.1 1042')}
 
 Within the started session, type the following message (as a single line) and press enter to see the response:
 
-${codeBlock('json', removeRQuotes(JSON.stringify({ type: 'request-file-analysis', content: 'x <- 1', id: '1' } satisfies FileAnalysisRequestMessage)))}
+${codeBlock('json', RString.unquote(JSON.stringify({ type: 'request-file-analysis', content: 'x <- 1', id: '1' } satisfies FileAnalysisRequestMessage)))}
 
 </details>
 </li>
@@ -87,7 +87,7 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
     s.connect(('127.0.0.1', 1042))
     print(s.recv(4096))  # for the hello message
 
-    s.send(b'${removeRQuotes(JSON.stringify({ type: 'request-file-analysis', content: 'x <- 1', id: '1' } satisfies FileAnalysisRequestMessage))}\\n')
+    s.send(b'${RString.unquote(JSON.stringify({ type: 'request-file-analysis', content: 'x <- 1', id: '1' } satisfies FileAnalysisRequestMessage))}\\n')
 
     print(s.recv(65536))  # for the response (please use a more sophisticated mechanism)
 `)}
@@ -100,7 +100,6 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
 `;
 }
 
-
 async function explainRepl(parser: KnownParser, ctx: GeneralDocContext): Promise<string> {
 	return `
 > [!NOTE]
@@ -108,7 +107,7 @@ async function explainRepl(parser: KnownParser, ctx: GeneralDocContext): Promise
 > Please be aware that this introduces a security risk and note that this relies on the ${ctx.linkPage('wiki/Engines', '`r-shell` engine')} .
 
 Although primarily meant for users to explore,
-there is nothing which forbids simply calling _flowR_ as a subprocess to use standard-in, -output, and -error
+there is nothing which forbids calling _flowR_ as a subprocess to use standard-in, -output, and -error
 for communication (although you can access the REPL using the server as well,
 with the [REPL Request](#message-request-repl-execution) message).
 
@@ -135,22 +134,19 @@ ${printReplHelpAsMarkdownTable()}
 </details>
 
 ${
-	block({
-		type:    'TIP',
-		content: `
+	block('TIP', `
 As indicated by the examples before, all REPL commands that operate on code keep track of the state.
 Hence, if you run a command like ${getReplCommand('dataflow*')} without providing R code,
 the REPL will re-use the R code provided in a previous command.
 Likewise, doing this will benefit from incrementality!
 If you request the dataflow graph with \`:df* x <- 2 * y\` and then want to see the parsed AST with \`:parse\`,
 the REPL will re-use previously obtained information and not re-parse the code again.
-		`
-	})
+		`)
 }
 
 Generally, many commands offer shortcut versions in the REPL. Many queries, for example, offer a shortened format (see the example below).
-Of special note, the ${ctx.linkPage('wiki/Query API', 'Config Query', 'Config-Query')}
-can be used to also modify the currently active configuration of _flowR_ within the REPL (see the ${ctx.linkPage('wiki/Query API', 'wiki page', 'Config-Query')} for more information).
+Of special note, the ${linkToQueryOfName('config', 'Config Query')}
+can be used to also modify the currently active configuration of _flowR_ within the REPL (see the ${linkToQueryOfName('config', 'wiki page')} for more information).
 
 ### Example: Retrieving the Dataflow Graph
 
@@ -170,12 +166,19 @@ ${await documentReplSession(parser, [{
 }], { openOutput: true })}
 
 For the slicing with ${ctx.replCmd('slicer')}, you have access to the same [magic comments](#slice-magic-comments) as with the [slice request](#message-request-slice).
+Pass \`--inline\` to splice resolvable \`source()\` calls into the reconstruction so the slice is a single self-contained R text (the same as the static slice query's \`inlineSources\` flag).
+See \`--help\` for more flags!
 
 ### Example: Interfacing with the File System
 
 Many commands that allow for an R-expression (like ${ctx.replCmd('dataflow*')}) allow for a file as well
 if the argument starts with \`${fileProtocol}\`.
 If you are working from the root directory of the _flowR_ repository, the following gives you the parsed AST of the example file using the ${ctx.replCmd('parse')} command:
+
+> **Watch mode**: Replace \`${fileProtocol}\` with \`${watchProtocol}\` to enter watch mode.
+> flowR runs the command immediately and then re-runs it every time the file (or any file inside the folder) changes.
+> Enter any other command to leave watch mode.
+> For example: \`:df ${watchProtocol}analysis.R\`
 
 ${await documentReplSession(parser, [{
 	command:     `:parse ${fileProtocol}test/testfiles/example.R`,
@@ -198,7 +201,7 @@ As _flowR_ directly transforms this AST the output focuses on being human-readab
 You can run any query supported by _flowR_ using the ${ctx.replCmd('query')} command.
 For example, to obtain the shapes of all data frames in a given piece of code, you can run:
 ${await documentReplSession(parser, [{
-	command:     ':query @df-shape "x <- data.frame(a = 1:10, b = 1:10)\\ny <- x$a"',
+	command:     ':query @absint df-shape "x <- data.frame(a = 1:10, b = 1:10)\\ny <- x$a"',
 	description: 'Retrieve the shapes of all data frames in the given code.'
 }], { openOutput: true })}
 To run the linter on a file, you can use (in this example, we just issue the \`dead-code\` linter on a small piece of code):
@@ -217,25 +220,34 @@ function explainConfigFile(ctx: GeneralDocContext): string {
 When running _flowR_, you may want to specify some behaviors with a dedicated configuration file.
 By default, flowR looks for a file named \`${defaultConfigFile}\` in the current working directory (or any higher directory).
 You can also specify a different file with ${getCliLongOptionOf('flowr', 'config-file')} or pass the configuration inline using ${getCliLongOptionOf('flowr', 'config-json')}.
-To inspect the current configuration, you can run flowr with the ${getCliLongOptionOf('flowr', 'verbose')} flag, or use the \`config\` [Query](${FlowrWikiBaseRef}/Query%20API).
+A \`${defaultConfigFile}\` found this way belongs to the analyzed project, so flowR ignores its options that decide what flowR executes or loads
+(${FlowrConfig.securitySensitivePaths().filter(p => p[0] !== 'specializeConfig').map(p => `\`${p.join('.')}\``).join(', ')}),
+unless you pass ${getCliLongOptionOf('flowr', 'trust-config')}.
+To analyze code you do not trust, use the secure mode (${getCliLongOptionOf('flowr', 'secure')}, see the [security policy](https://github.com/flowr-analysis/flowr/blob/main/.github/SECURITY.md)).
+To inspect the current configuration, you can run flowr with the ${getCliLongOptionOf('flowr', 'verbose')} flag, or use the \`config\` ${ctx.linkPage('wiki/Query API', 'Query')}.
 Within the REPL this works by running the following:
 
 ${codeBlock('shell', ':query @config')}
 
 To work with the ${ctx.link(FlowrConfig)} you can use the provided helper objects alongside its methods like
 ${ctx.linkO(FlowrConfig, 'amend')}.
-The following summarizes the configuration options:
+The schema below documents every option; the ones you most likely want are:
 
-- \`ignoreSourceCalls\`: If set to \`true\`, _flowR_ will ignore source calls when analyzing the code, i.e., ignoring the inclusion of other files.
-- \`semantics\`: allows to configure the way _flowR_ handles R, although we currently only support \`semantics/environment/overwriteBuiltIns\`.
-  You may use this to overwrite _flowR_'s handling of built-in function and even completely clear the preset definitions shipped with flowR.
+- ${ctx.linkConfig('ignoreSourceCalls')}: ignore source calls when analyzing the code, i.e., ignore the inclusion of other files.
+- ${ctx.linkConfig('ignoreLoadCalls')}: ignore load calls when analyzing the code, i.e., ignore the loading of r-data files.
+- ${ctx.linkConfig('semantics.environment.overwriteBuiltIns')}: overwrite _flowR_'s handling of built-in functions, or clear the preset definitions entirely.
   See [Configure BuiltIn Semantics](#configure-builtin-semantics) for more information.
-- \`solver\`: allows to configure how _flowR_ resolves variables and their values (currently we support: ${Object.values(VariableResolve).map(v => `\`${v}\``).join(', ')}), as well as if pointer analysis should be active.
-- \`engines\`: allows to configure the engines used by _flowR_ to interact with R code. See the [Engines wiki page](${FlowrWikiBaseRef}/Engines) for more information.
-- \`defaultEngine\`: allows to specify the default engine to use for interacting with R code. If not set, an arbitrary engine from the specified list will be used.
-- \`abstractInterpretation\`: allows to configure how _flowR_ performs abstract interpretation, although we currently only support data frame shape inference through abstract interpretation.
-- \`defaultPlugins\`: allows to configure which plugins to load by default when creating a new ${ctx.link(FlowrAnalyzer)} instance.
-- \`repl.plugins\`: allows to configure which plugins to load in the _flowR_ REPL. Use \`flowr:default\` to reference the plugins specified by \`defaultPlugins\`.
+- ${ctx.linkConfig('semantics.ambient.drawingWritesDevice')}: whether calls drawing on a graphics device (e.g., \`plot\`) count as writing the device in the ambient state queries.
+- ${ctx.linkConfig('solver.resolveSource.unseenMethods')}: whether a sourced file _flowR_ cannot read may bind S3/S4 methods that later calls dispatch to (sound, but chains every such call, off by default).
+- ${ctx.linkConfig('solver.variables')}: how to resolve variables and their values (${Object.values(VariableResolve).map(v => `\`${v}\``).join(', ')}).
+- ${ctx.linkConfig('engines')} and ${ctx.linkConfig('defaultEngine')}: the engines used to interact with R code, see the ${ctx.linkPage('wiki/Engines', 'Engines wiki page')}.
+- ${ctx.linkConfig('project.implicitSources')}: the files a framework loads without any \`source()\` call, in the order in which they are
+  loaded. Entries are globs (e.g. \`R/*.R\`) matched against the file path ignoring capitalization; one matching no file is reported.
+- ${ctx.linkConfig('specializeConfig')}: overwrite (parts of) the configuration depending on the kind of project _flowR_ detects
+  (e.g. \`shiny-app\`), which is how a shiny app gets its implicit sources by default. What you configure directly wins.
+- ${ctx.linkConfig('project.useProjectType')}: skip that detection and force a project kind yourself, when auto-detection guesses wrong.
+- ${ctx.linkConfig('defaultPlugins')} and ${ctx.linkConfig('repl.plugins')}: the plugins to load for a new ${ctx.link(FlowrAnalyzer)} and in the REPL
+  (use \`flowr:default\` to reference the former).
 
 So you can configure _flowR_ by adding a file like the following:
 
@@ -246,48 +258,51 @@ So you can configure _flowR_ by adding a file like the following:
 ${codeBlock('json', JSON.stringify(
 		{
 			ignoreSourceCalls: true,
+			ignoreLoadCalls:   true,
 			semantics:         {
 				environment: {
 					overwriteBuiltIns: {
-						definitions: [
-							{ type: 'function', names: ['foo'], processor: BuiltInProcName.Assignment, config: {} }
-						]
+						definitions: [{ type: 'function', names: ['foo'], processor: BuiltInProcName.Assignment, config: {} }]
 					}
 				}
 			},
-			defaultPlugins: ['file:description', 'versions:description'],
-			repl:           {
-				quickStats:      false,
-				dfProcessorHeat: false,
-				plugins:         ['flowr:default']
-			},
-			project: {
-				resolveUnknownPathsOnDisk: true
-			},
-			engines: [{ type: 'r-shell' }],
-			solver:  {
-				variables:     VariableResolve.Alias,
-				evalStrings:   true,
-				resolveSource: {
+			defaultPlugins:   ['file:description', 'versions:description'],
+			repl:             { quickStats: false, dfProcessorHeat: false, hints: true, plugins: ['flowr:default'] },
+			project:          { resolveUnknownPathsOnDisk: true, implicitSources: ['global.R', 'app.R'] },
+			notebook:         { inlineCells: 'block', runsPerCell: { code: RunsPerCell.Once, inline: RunsPerCell.Once }, moves: CellMoves.Any, countedOrders: 256, countedStates: 200_000, shownOrders: 4, downloadedOrders: 100_000, orderSearchSeconds: 5, estimateProbes: 1000 },
+			linter:           { disabledRules: [] },
+			specializeConfig: { [ProjectKind.ShinyApp]: { project: { implicitSources: ['global.R', 'ui.R', 'server.R', 'app.R'] } } },
+			engines:          [{ type: 'r-shell' }],
+			solver:           {
+				variables:         VariableResolve.Alias,
+				evalStrings:       true,
+				trackEnvironments: true,
+				sigdb:             { enabled: true, loadProjectDependencies: true, eagerlyLoad: false, eagerlyLoadExports: false, linkBaseR: false, linkDescriptionDependencies: false },
+				resolveSource:     {
 					dropPaths:             DropPathsOption.No,
 					ignoreCapitalization:  true,
 					inferWorkingDirectory: InferWorkingDirectory.ActiveScript,
 					searchPath:            []
 				},
 				instrument: {},
-				slicer:     {
-					threshold: 50
-				}
+				slicer:     { threshold: 50 }
 			},
 			abstractInterpretation: {
 				wideningThreshold: 4,
-				dataFrame:         {
-					maxColNames:    20,
-					readLoadedData: {
-						readExternalFiles: true,
-						maxReadLines:      1_000_000
-					}
-				}
+				followCalls:       true,
+				dataFrame:         { maxColNames: 20, readLoadedData: { readExternalFiles: true, maxReadLines: 1_000_000 } }
+			},
+			incremental: {
+				alwaysIncremental: false,
+				parsing:           {
+					activated:  false,
+					heuristics: { activated: true, mtime: true, linesFrom: 500, bytesFrom: 50_000, alwaysWithEdits: false, minFiles: 1 },
+				},
+				dataflow: FlowrConfig.default().incremental.dataflow,
+			},
+			gas: {
+				thresholds: { memory: { problematic: 0.7,     critical: 0.9 }, timeMs: { problematic: 100_000, critical: 120_000 } },
+				features:   {}
 			}
 		} satisfies FlowrConfig,
 		null, 2))
@@ -308,7 +323,7 @@ ${codeBlock('json', JSON.stringify(
   | Type            | Description                                                                                                                                                                                                                                                                                              | Example                                                                                                    |
   | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
   | \`constant\`    | Additionally allows for a \`value\` this should resolve to.                                                                                                                                                                                                                                                | \`{ type: 'constant', names: ['NULL', 'NA'],  value: null }\`                                                |
-  | \`function\`    | Is a rather flexible way to define and bind built-in functions. For the time, we do not have extensive documentation to cover all the cases, so please either consult the sources with the \`default-builtin-config.ts\` or open a [new issue](${NewIssueUrl}). | \`{ type: 'function', names: ['next'], processor: '${BuiltInProcName.Default}', config: { cfg: ExitPointType.Next } }\` |
+  | \`function\`    | Is a rather flexible way to define and bind built-in functions. For the time, we do not have extensive documentation to cover all the cases, so please either consult the sources with the \`default-builtin-config/\` folder or open a [new issue](${NewIssueUrl}). | \`{ type: 'function', names: ['next'], processor: '${BuiltInProcName.Default}', config: { cfg: ExitPointType.Next } }\` |
   | \`replacement\` | A comfortable way to specify replacement functions like \`$<-\` or \`names<-\`. \`suffixes\` describes the... suffixes to attach automatically. | \`{ type: 'replacement', suffixes: ['<-', '<<-'], names: ['[', '[['] }\` |
 
 
@@ -325,9 +340,7 @@ ${describeSchema(FlowrConfig.Schema, markdownFormatter)}
 	`;
 }
 
-/**
- * https://github.com/flowr-analysis/flowr/wiki/Interface
- */
+/** https://github.com/flowr-analysis/flowr/wiki/Interface */
 export class WikiInterface extends DocMaker<'wiki/Interface.md'> {
 	constructor() {
 		super('wiki/Interface.md', module.filename, 'interface');
@@ -363,7 +376,7 @@ ${explainWritingCode(shell, ctx)}
 <a id='communicating-with-the-server'></a>
 ## 💬 Communicating with the Server
 
-${await explainServer(shell)}
+${await explainServer(shell, ctx)}
 `;
 	}
 }

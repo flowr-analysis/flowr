@@ -1,9 +1,7 @@
 import { LintingRuleTag } from '../linter/linter-tags';
 import { prefixLines } from './doc-util/doc-general';
-import { FlowrWikiBaseRef } from './doc-util/doc-files';
 import { type LintingRuleNames, LintingRules } from '../linter/linter-rules';
-import type { DocMakerArgs } from './wiki-mk/doc-maker';
-import { DocMaker } from './wiki-mk/doc-maker';
+import { type DocMakerArgs, DocMaker } from './wiki-mk/doc-maker';
 
 /* this prints the yaml configuration for the GitHub issue template to request a new linter rule / an update */
 
@@ -14,9 +12,7 @@ function summarizeIfTooLong(text: string, maxLength = 52): string {
 	return text.slice(0, maxLength - 1) + '…';
 }
 
-/**
- * https://github.com/flowr-analysis/flowr/blob/main/.github/ISSUE_TEMPLATE/linting-rule.yaml
- */
+/** https://github.com/flowr-analysis/flowr/blob/main/.github/ISSUE_TEMPLATE/linting-rule.yaml */
 export class IssueLintingRule extends DocMaker<'.github/ISSUE_TEMPLATE/linting-rule.yaml'> {
 	constructor() {
 		super('.github/ISSUE_TEMPLATE/linting-rule.yaml', module.filename, '', false);
@@ -32,7 +28,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you for suggesting a new linting rule or an improvement to an existing one. Please provide as much detail as possible to help us understand your request. See the [Linter Wiki Page](${FlowrWikiBaseRef}/Linter) for more information.
+        Thank you for suggesting a new linting rule or an improvement to an existing one. Please provide as much detail as possible to help us understand your request. See the ${ctx.linkPage('wiki/Linter', 'Linter Wiki Page')} for more information.
   - type: textarea
     id: description
     attributes:

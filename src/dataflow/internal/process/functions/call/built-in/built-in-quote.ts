@@ -1,29 +1,35 @@
-import { type DataflowProcessorInformation } from '../../../../../processor';
+import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
+import type { DataflowProcessorInformation } from '../../../../../processor';
+import type { FnSig } from '../../../../../environments/built-in-props';
+import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import type { DataflowInformation } from '../../../../../info';
-import { processKnownFunctionCall } from '../known-call-handling';
+import { markArgumentsAsNonStandardEvaluation, processKnownFunctionCall } from '../known-call-handling';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
-import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { recoverName } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { VertexType } from '../../../../../graph/vertex';
+import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { VertexType, DfgVertex } from '../../../../../graph/vertex';
 import { dataflowLogger } from '../../../../../logger';
 import { Dataflow } from '../../../../../graph/df-helper';
-import type { IdentifierReference } from '../../../../../environments/identifier';
+import type { NodesByName, BrandedIdentifier, IdentifierReference } from '../../../../../environments/identifier';
 import { EdgeType } from '../../../../../graph/edge';
-import type { ForceArguments } from '../common';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { FunctionArgument } from '../../../../../graph/graph';
+import { Unquote } from '../nse';
+import { linkInputs } from '../../../../linker';
+import { REnvironment } from '../../../../../environments/environment';
 
-interface QuoteConfig extends ForceArguments {
+interface QuoteConfig {
 	quoteArgumentsWithIndex: number
+	/** quote every argument, not only the one at {@link quoteArgumentsWithIndex}, as `expression(a, b)` does */
+	quoteAll?:               boolean
 	envArgIndex?:            number
+	/** which unquote escape the function supports, {@link Unquote.None} if unset */
+	unquote?:                Unquote
+	readonly sig?:           FnSig
 }
 
-
-/**
- * Process a call to `quote` or similar nse/substitution functions.
- */
+/** Process a call to `quote` or similar nse/substitution functions. */
 export function processQuote<OtherInfo>(
 	name: RSymbol<OtherInfo & ParentInformation>,
 	args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[],
@@ -33,88 +39,91 @@ export function processQuote<OtherInfo>(
 ): DataflowInformation {
 	const startEnv = data.environment;
 	let lastEnv = startEnv;
+	const quoted = (index: number) => index === config.quoteArgumentsWithIndex || config.quoteAll === true;
 	const { information, processedArguments, fnRef } = processKnownFunctionCall({
-		name, args, rootId, data, forceArgs: config.forceArgs, origin: BuiltInProcName.Quote,
+		keepArgumentGraphs: true,
+		name, args, rootId, data, origin:             BuiltInProcName.Quote, sig:                config.sig,
 		patchData(data: DataflowProcessorInformation<OtherInfo & ParentInformation>, index: number): DataflowProcessorInformation<OtherInfo & ParentInformation> {
-			if(index === config.quoteArgumentsWithIndex) {
-				lastEnv = data.environment;
-				return { ...data, environment: data.ctx.env.makeCleanEnv() };
+			if(quoted(index)) {
+				lastEnv = index === config.quoteArgumentsWithIndex ? data.environment : lastEnv;
+				return { ...data, environment: REnvironment.cleanOf(data.environment) };
 			} else {
 				return { ...data, environment: lastEnv };
 			}
 		}
 	});
 
-	let inRefs: IdentifierReference[] = [fnRef];
-	let outRefs: IdentifierReference[] = [];
-	let unknownRefs: IdentifierReference[] = [];
-
-	for(let i = 0; i < args.length; i++) {
-		const processedArg = processedArguments[i];
-		if(processedArg && i !== config?.quoteArgumentsWithIndex) {
-			inRefs = inRefs.concat(processedArg.in);
-			outRefs = outRefs.concat(processedArg.out);
-			unknownRefs = unknownRefs.concat(processedArg.unknownReferences);
-		} else if(processedArg) {
-			information.graph.addEdge(rootId, processedArg.entryPoint, EdgeType.NonStandardEvaluation);
-			/* nse actually affects _everything_ within that argument! */
-			for(const [vtx] of processedArg.graph.vertices(true)) {
-				information.graph.addEdge(rootId, vtx, EdgeType.NonStandardEvaluation);
-			}
+	const others = processedArguments.filter((p, i) => p !== undefined && !quoted(i)) as DataflowInformation[];
+	const inRefs: IdentifierReference[] = [fnRef, ...others.flatMap(p => p.in)];
+	const quotedArg = args[config.quoteArgumentsWithIndex];
+	const evaluated = FunctionSemantics.call.nse.unquoted(RArgument.valueOf(quotedArg), config.unquote ?? Unquote.None);
+	const quotedProcessed = processedArguments[config.quoteArgumentsWithIndex];
+	if(config.quoteAll === true) {
+		markArgumentsAsNonStandardEvaluation(information.graph, rootId, processedArguments, processedArguments.flatMap((p, i) => p !== undefined && i !== config.quoteArgumentsWithIndex ? [i] : []));
+	}
+	if(quotedProcessed) {
+		markArgumentsAsNonStandardEvaluation(information.graph, rootId, processedArguments, [config.quoteArgumentsWithIndex], { evaluated });
+		if(evaluated) {
+			/* the argument was processed in a clean env, so the escaped reads need linking by hand */
+			const escaped = [...quotedProcessed.in, ...quotedProcessed.unknownReferences].filter(r => evaluated.has(r.nodeId));
+			linkInputs(escaped, lastEnv, inRefs, information.graph, false);
 		}
 	}
 
-	if(config?.envArgIndex !== undefined) {
-		const envProcessed = processedArguments[config.envArgIndex];
-		const exprProcessed = processedArguments[config.quoteArgumentsWithIndex];
-		if(envProcessed && exprProcessed) {
-			try {
-				// traverse the env processed DFG to find list calls (prefix-aware handling)
-				Dataflow.visitDfg(envProcessed.graph, envProcessed.entryPoint, (vtx) => {
-					if(vtx.tag !== VertexType.FunctionCall) {
-						return;
-					}
-					if(!vtx.origin.includes(BuiltInProcName.List)) {
-						return true;
-					}
-
-					const useMap = new Map<string, NodeId[]>();
-					for(const vType of [VertexType.Use, VertexType.FunctionCall]) {
-						for(const [useId] of exprProcessed.graph.verticesOfType(vType)) {
-							const rn = recoverName(useId, exprProcessed.graph.idMap);
-							if(rn) {
-								const arr = useMap.get(rn) ?? [];
-								arr.push(useId);
-								useMap.set(rn, arr);
-							}
-						}
-					}
-					if(useMap.size === 0) {
-						return true;
-					}
-
-					const listFields = vtx.args.filter(FunctionArgument.isNamed);
-					for(const field of listFields) {
-						const uses = useMap.get(field.name);
-						if(uses) {
-							for(const useId of uses) {
-								information.graph.addEdge(useId, field.nodeId, EdgeType.Reads);
-							}
-						}
-					}
-					return true;
-				});
-			} catch(e) {
-				dataflowLogger.warn('Failed to apply substitute-style env list replacement in quote-like call', { error: e });
-			}
-		}
+	const envProcessed = config.envArgIndex === undefined ? undefined : processedArguments[config.envArgIndex];
+	if(envProcessed && quotedProcessed) {
+		applyEnvListReplacement(information, envProcessed, quotedProcessed);
 	}
 
 	return {
 		...information,
 		environment:       startEnv,
 		in:                inRefs,
-		out:               outRefs,
-		unknownReferences: unknownRefs
+		out:               others.flatMap(p => p.out),
+		unknownReferences: others.flatMap(p => p.unknownReferences)
 	};
+}
+
+/** The uses within `expr`, by name, to match a `substitute` env list against. */
+function usesByName(expr: DataflowInformation): NodesByName {
+	const useMap = new Map<BrandedIdentifier, NodeId[]>();
+	for(const vType of [VertexType.Use, VertexType.FunctionCall]) {
+		for(const [useId] of expr.graph.verticesOfType(vType)) {
+			const rn = NodeId.recoverName(useId, expr.graph.idMap);
+			if(rn) {
+				const arr = useMap.get(rn);
+				if(arr) {
+					arr.push(useId);
+				} else {
+					useMap.set(rn, [useId]);
+				}
+			}
+		}
+	}
+	return useMap;
+}
+
+/** `substitute(expr, list(a = 1))` replaces the listed names within `expr`. */
+function applyEnvListReplacement(information: DataflowInformation, env: DataflowInformation, expr: DataflowInformation): void {
+	let useMap: NodesByName | undefined = undefined;
+	try {
+		/* traverse the env processed DFG to find list calls (prefix-aware handling) */
+		Dataflow.visitDfg(env.graph, env.entryPoint, (vtx) => {
+			if(!DfgVertex.isFunctionCall(vtx)) {
+				return;
+			}
+			if(!DfgVertex.hasOrigin(vtx, BuiltInProcName.List)) {
+				return true;
+			}
+			useMap ??= usesByName(expr);
+			for(const field of vtx.args.filter(FunctionArgument.isNamed)) {
+				for(const useId of useMap.get(field.name) ?? []) {
+					information.graph.addEdge(useId, field.nodeId, EdgeType.Reads);
+				}
+			}
+			return true;
+		});
+	} catch(e) {
+		dataflowLogger.warn('Failed to apply substitute-style env list replacement in quote-like call', { error: e });
+	}
 }

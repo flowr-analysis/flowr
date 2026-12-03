@@ -9,7 +9,7 @@
  */
 
 import type { NoInfo, RNode } from '../model';
-import { guard } from '../../../../../util/assert';
+import { guardNesting } from '../../../../../util/assert';
 import type { SourceRange } from '../../../../../util/range';
 import { BiMap } from '../../../../../util/collections/bimap';
 import type { MergeableRecord } from '../../../../../util/objects';
@@ -17,15 +17,9 @@ import { RoleInParent } from './role';
 import { RType } from '../type';
 import { foldAstStateful } from './stateful-fold';
 import type { NodeId } from './node-id';
-import type { RDelimiter } from '../nodes/info/r-delimiter';
 import type { RBinaryOp } from '../nodes/r-binary-op';
-import type { RPipe } from '../nodes/r-pipe';
-import {
-	EmptyArgument,
-	type RFunctionCall,
-	type RNamedFunctionCall,
-	type RUnnamedFunctionCall
-} from '../nodes/r-function-call';
+import { RPipe } from '../nodes/r-pipe';
+import { EmptyArgument, type RFunctionCall, type RNamedFunctionCall, type RUnnamedFunctionCall } from '../nodes/r-function-call';
 import type { RExpressionList } from '../nodes/r-expression-list';
 import type { RParameter } from '../nodes/r-parameter';
 import type { RArgument } from '../nodes/r-argument';
@@ -34,78 +28,41 @@ import type { RProject } from '../nodes/r-project';
 /**
  * A function that given an RNode returns a (guaranteed) unique id for it
  * @param data - the node to generate an id for
- * @returns a unique id for the given node
+ * @returns    a unique id for the given node
  */
 export type IdGenerator<OtherInfo> = (data: RProject<OtherInfo> | RNode<OtherInfo>) => NodeId;
 
-/**
- * The simplest id generator which just increments a number on each call.
- */
+/** The simplest id generator which just increments a number on each call. */
 export function deterministicCountingIdGenerator(id = 0): () => NodeId {
 	return () => id++;
 }
 
-/**
- * Generates ids with a fixed prefix and an incrementing counter.
- */
-export function deterministicPrefixIdGenerator(prefix: string, id = 0): () => NodeId {
+/** Generates ids with a fixed source path, and the location if given, as prefix and an incrementing counter. */
+export function sourcedDeterministicCountingIdGenerator(path: string, location?: SourceRange, start = 0): () => NodeId {
+	let id = start;
+	/* without a location the ids carry only `path`, as in `eval::13-0`, where the path already names the `eval` call */
+	const prefix = location === undefined ? path : `${path}:${location[0]}:${location[1]}`;
 	return () => `${prefix}-${id++}`;
 }
 
-/**
- *  Generates ids with a fixed source path and location information as prefix and an incrementing counter.
- */
-export function sourcedDeterministicCountingIdGenerator(path: string, location: SourceRange, start = 0): () => NodeId {
-	let id = start;
-	return () => `${path}-${loc2Id(location)}-${id++}`;
-}
-
-function loc2Id([sl, sc, el, ec]: SourceRange): string {
-	return `${sl}:${sc}-${el}:${ec}`;
-}
-
-/**
- * Generates the location id, used by {@link deterministicLocationIdGenerator}.
- * @param data - the node to generate an id for, must have location information
- */
-export function nodeToLocationId<OtherInfo>(data: RNode<OtherInfo> | RDelimiter): NodeId {
-	const loc = data.location;
-	guard(loc !== undefined, 'location must be defined to generate a location id');
-	return loc2Id(loc);
-}
-
-/**
- * Generates unique ids based on the locations of the node (see {@link nodeToLocationId}).
- * If a node has no location information, it will be assigned a unique counter-value.
- * @param start - the start value for the counter, in case nodes do not have location information
- */
-export function deterministicLocationIdGenerator<OtherInfo>(start = 0): IdGenerator<OtherInfo> {
-	let id = start;
-	return (data:  RProject<OtherInfo> | RNode<OtherInfo>) =>
-		'location' in data && data.location !== undefined ? nodeToLocationId(data) : `${id++}`;
-}
-
 export interface ParentContextInfo extends MergeableRecord {
-	role:    RoleInParent
+	role:  RoleInParent
 	/**
 	 * The nesting of the node in the AST
 	 *
 	 * The root node has a nesting of 0, contexts listed in ${@link nestForElement} will increase the nesting
 	 */
-	nesting: number
+	nest:  number
 	/**
 	 * 0-based index of the child in the parent (code semantics, e.g., for an if-then-else, the condition will be 0, the then-case will be 1, ...)
 	 *
 	 * The index is adaptive, that means that if the name of an argument exists, it will have index 0, and the value will have index 1.
 	 * But if the argument is unnamed, its value will get the index 0 instead.
 	 */
-	index:   number
+	index: number
 }
 
-const defaultParentContext: Omit<ParentContextInfo, 'nesting'> = {
-	role:  RoleInParent.Root,
-	index: 0
-};
+const defaultParentContext: Omit<ParentContextInfo, 'nest'> = { role: RoleInParent.Root, index: 0 };
 
 export interface ParentInformation extends ParentContextInfo {
 	/** uniquely identifies an AST-Node */
@@ -116,14 +73,10 @@ export interface ParentInformation extends ParentContextInfo {
 
 export type RNodeWithParent<OtherInfo = NoInfo> = RNode<OtherInfo & ParentInformation>;
 
-
 export type AstIdMap<OtherInfo = NoInfo> = BiMap<NodeId, RNodeWithParent<OtherInfo>>;
 interface FoldInfo<OtherInfo> { idMap: AstIdMap<OtherInfo>, getId: IdGenerator<OtherInfo>, file?: string }
 
-/**
- * Contains the normalized AST as a doubly linked tree
- * and a map from ids to nodes so that parent links can be chased easily.
- */
+/** Contains the normalized AST as a doubly linked tree and a map from ids to nodes so that parent links can be chased easily. */
 export interface NormalizedAst<OtherInfo = ParentInformation, Node = RProject<OtherInfo & ParentInformation>> {
 	/** Bidirectional mapping of ids to the corresponding nodes and the other way */
 	idMap:     AstIdMap<OtherInfo>
@@ -133,9 +86,7 @@ export interface NormalizedAst<OtherInfo = ParentInformation, Node = RProject<Ot
 	hasError?: boolean
 }
 
-/**
- * Node types for which the nesting score will be increased
- */
+/** Node types for which the nesting score will be increased */
 export const nestForElement: ReadonlySet<RType> = new Set([
 	RType.FunctionDefinition, RType.ForLoop, RType.WhileLoop, RType.RepeatLoop, RType.IfThenElse,
 ]);
@@ -147,10 +98,9 @@ export interface NormalizedAstDecorationConfiguration<OtherInfo> {
 
 /**
  * Covert the given AST into a doubly linked tree while assigning ids (so it stays serializable).
- * @param project - The AST to decorate
- * @param getId - The id generator: must generate a unique id für each passed node
+ * @param     getId   - The id generator: must generate a unique id für each passed node
+ * @returns           A decorated AST based on the input and the id provider.
  * @typeParam OtherInfo - The original decoration of the ast nodes (probably is nothing as the id decoration is most likely the first step to be performed after extraction)
- * @returns A decorated AST based on the input and the id provider.
  */
 export function decorateAst<OtherInfo = NoInfo>(
 	project: RProject<OtherInfo>,
@@ -166,11 +116,7 @@ export function decorateAst<OtherInfo = NoInfo>(
 
 	const folds = {
 		down: (n: RProject<OtherInfo> | RNode<OtherInfo>, nesting: number): number => {
-			if(nestForElement.has(n.type)) {
-				return nesting + 1;
-			} else {
-				return nesting;
-			}
+			return nestForElement.has(n.type) ? nesting + 1 : nesting;
 		},
 		foldNumber:   foldLeaf,
 		foldString:   foldLeaf,
@@ -180,11 +126,8 @@ export function decorateAst<OtherInfo = NoInfo>(
 		foldBinaryOp: foldBinaryOp,
 		foldPipe:     foldBinaryOp,
 		foldUnaryOp:  unaryOp,
-		other:        {
-			foldComment:       foldLeaf,
-			foldLineDirective: foldLeaf
-		},
-		loop: {
+		other:        { foldComment: foldLeaf, foldLineDirective: foldLeaf },
+		loop:         {
 			foldFor:    createFoldForForLoop(info),
 			foldRepeat: createFoldForRepeatLoop(info),
 			foldWhile:  createFoldForWhileLoop(info),
@@ -206,23 +149,24 @@ export function decorateAst<OtherInfo = NoInfo>(
 		...project,
 		files: project.files.map(file => {
 			info.file = file.filePath;
-			const decoratedAst = foldAstStateful(file.root, 0, folds);
+			const decoratedAst = guardNesting('AST decoration', file.filePath, () => foldAstStateful(file.root, 0, folds));
 			decoratedAst.info.role = RoleInParent.Root;
 			decoratedAst.info.index = 0;
-			return {
-				root:     decoratedAst as RExpressionList<OtherInfo & ParentInformation>,
-				filePath: file.filePath
-			};
+			return { root: decoratedAst as RExpressionList<OtherInfo & ParentInformation>, filePath: file.filePath };
 		}),
-		info: {
-			id: getId(project)
-		}
+		info: { id: getId(project) }
 	};
 
-	return {
-		ast: decoratedProject,
-		idMap
-	};
+	return { ast: decoratedProject, idMap };
+}
+
+function adopt<OtherInfo>(child: RNodeWithParent<OtherInfo>, parent: NodeId, role: RoleInParent, index?: number): void {
+	const childInfo = child.info;
+	childInfo.parent = parent;
+	if(index !== undefined) {
+		childInfo.index = index;
+	}
+	childInfo.role = role;
 }
 
 function createFoldForLeaf<OtherInfo>(info: FoldInfo<OtherInfo>) {
@@ -230,13 +174,7 @@ function createFoldForLeaf<OtherInfo>(info: FoldInfo<OtherInfo>) {
 		const id = info.getId(data);
 		const decorated = {
 			...data,
-			info: {
-				...data.info,
-				id,
-				parent: undefined,
-				...defaultParentContext,
-				nesting
-			}
+			info: { ...data.info, id, parent: undefined, ...defaultParentContext, nest: nesting }
 		} as RNodeWithParent<OtherInfo>;
 		decorated.info.file = info.file;
 		info.idMap.set(id, decorated);
@@ -245,35 +183,24 @@ function createFoldForLeaf<OtherInfo>(info: FoldInfo<OtherInfo>) {
 }
 
 function createFoldForBinaryOp<OtherInfo>(info: FoldInfo<OtherInfo>) {
-	return (data: RBinaryOp<OtherInfo> | RPipe<OtherInfo>, lhs: RNodeWithParent<OtherInfo>, rhs: RNodeWithParent<OtherInfo>, nesting: number): RNodeWithParent<OtherInfo> => {
+	return (data: RBinaryOp<OtherInfo> | RPipe<OtherInfo>, lhs: RNodeWithParent<OtherInfo>, rhs: RNodeWithParent<OtherInfo>, nest: number): RNodeWithParent<OtherInfo> => {
 		const id = info.getId(data);
-		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nesting }, lhs, rhs } as RNodeWithParent<OtherInfo>;
+		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nest }, lhs, rhs } as RNodeWithParent<OtherInfo>;
 		info.idMap.set(id, decorated);
-		const lhsInfo = lhs.info;
-		lhsInfo.parent = id;
-		const rhsInfo = rhs.info;
-		rhsInfo.parent = id;
-		rhsInfo.index = 1;
-		if(data.type === RType.Pipe) {
-			lhsInfo.role = RoleInParent.PipeLhs;
-			rhsInfo.role = RoleInParent.PipeRhs;
-		} else {
-			lhsInfo.role = RoleInParent.BinaryOperationLhs;
-			rhsInfo.role = RoleInParent.BinaryOperationRhs;
-		}
+		const pipe = RPipe.is(data);
+		adopt(lhs, id, pipe ? RoleInParent.PipeLhs : RoleInParent.BinaryOperationLhs);
+		adopt(rhs, id, pipe ? RoleInParent.PipeRhs : RoleInParent.BinaryOperationRhs, 1);
 		decorated.info.file = info.file;
 		return decorated;
 	};
 }
 
 function createFoldForUnaryOp<OtherInfo>(info: FoldInfo<OtherInfo>) {
-	return (data: RNode<OtherInfo>, operand: RNodeWithParent<OtherInfo>, nesting: number): RNodeWithParent<OtherInfo> => {
+	return (data: RNode<OtherInfo>, operand: RNodeWithParent<OtherInfo>, nest: number): RNodeWithParent<OtherInfo> => {
 		const id = info.getId(data);
-		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nesting }, operand } as RNodeWithParent<OtherInfo>;
+		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nest }, operand } as RNodeWithParent<OtherInfo>;
 		info.idMap.set(id, decorated);
-		const opInfo = operand.info;
-		opInfo.parent = id;
-		opInfo.role = RoleInParent.UnaryOperand;
+		adopt(operand, id, RoleInParent.UnaryOperand);
 		decorated.info.file = info.file;
 		return decorated;
 	};
@@ -282,20 +209,15 @@ function createFoldForUnaryOp<OtherInfo>(info: FoldInfo<OtherInfo>) {
 function createFoldForAccess<OtherInfo>(info: FoldInfo<OtherInfo>) {
 	return (data: RNode<OtherInfo>, accessed: RNodeWithParent<OtherInfo>, access: readonly (RNodeWithParent<OtherInfo> | typeof EmptyArgument)[], nesting: number): RNodeWithParent<OtherInfo> => {
 		const id = info.getId(data);
-		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nesting }, accessed, access } as RNodeWithParent<OtherInfo>;
+		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nest: nesting }, accessed, access } as RNodeWithParent<OtherInfo>;
 		info.idMap.set(id, decorated);
-		const accessedInfo = accessed.info;
-		accessedInfo.parent = id;
-		accessedInfo.role = RoleInParent.Accessed;
+		adopt(accessed, id, RoleInParent.Accessed);
 		if(typeof access !== 'string') {
 			let idx = 0; // the first oe will be skipped in the first iter
 			for(const acc of access) {
 				idx++;
 				if(acc !== EmptyArgument) {
-					const curInfo = acc.info;
-					curInfo.parent = id;
-					curInfo.index = idx;
-					curInfo.role = RoleInParent.IndexAccess;
+					adopt(acc, id, RoleInParent.IndexAccess, idx);
 				}
 			}
 		}
@@ -307,19 +229,11 @@ function createFoldForAccess<OtherInfo>(info: FoldInfo<OtherInfo>) {
 function createFoldForForLoop<OtherInfo>(info: FoldInfo<OtherInfo>) {
 	return (data: RNode<OtherInfo>, variable: RNodeWithParent<OtherInfo>, vector: RNodeWithParent<OtherInfo>, body: RNodeWithParent<OtherInfo>, nesting: number): RNodeWithParent<OtherInfo> => {
 		const id = info.getId(data);
-		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nesting }, variable, vector, body } as RNodeWithParent<OtherInfo>;
+		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nest: nesting }, variable, vector, body } as RNodeWithParent<OtherInfo>;
 		info.idMap.set(id, decorated);
-		const varInfo = variable.info;
-		varInfo.parent = id;
-		varInfo.role = RoleInParent.ForVariable;
-		const vecInfo = vector.info;
-		vecInfo.parent = id;
-		vecInfo.index = 1;
-		vecInfo.role = RoleInParent.ForVector;
-		const bodyInfo = body.info;
-		bodyInfo.parent = id;
-		bodyInfo.index = 2;
-		bodyInfo.role = RoleInParent.ForBody;
+		adopt(variable, id, RoleInParent.ForVariable);
+		adopt(vector, id, RoleInParent.ForVector, 1);
+		adopt(body, id, RoleInParent.ForBody, 2);
 		decorated.info.file = info.file;
 		return decorated;
 	};
@@ -328,11 +242,9 @@ function createFoldForForLoop<OtherInfo>(info: FoldInfo<OtherInfo>) {
 function createFoldForRepeatLoop<OtherInfo>(info: FoldInfo<OtherInfo>) {
 	return (data: RNode<OtherInfo>, body: RNodeWithParent<OtherInfo>, nesting: number): RNodeWithParent<OtherInfo> => {
 		const id = info.getId(data);
-		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nesting },  body } as RNodeWithParent<OtherInfo>;
+		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nest: nesting },  body } as RNodeWithParent<OtherInfo>;
 		info.idMap.set(id, decorated);
-		const bodyInfo = body.info;
-		bodyInfo.parent = id;
-		bodyInfo.role = RoleInParent.RepeatBody;
+		adopt(body, id, RoleInParent.RepeatBody);
 		decorated.info.file = info.file;
 		return decorated;
 	};
@@ -341,15 +253,10 @@ function createFoldForRepeatLoop<OtherInfo>(info: FoldInfo<OtherInfo>) {
 function createFoldForWhileLoop<OtherInfo>(info: FoldInfo<OtherInfo>) {
 	return (data: RNode<OtherInfo>, condition: RNodeWithParent<OtherInfo>, body: RNodeWithParent<OtherInfo>, nesting: number): RNodeWithParent<OtherInfo> => {
 		const id = info.getId(data);
-		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nesting },  condition, body } as RNodeWithParent<OtherInfo>;
+		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nest: nesting },  condition, body } as RNodeWithParent<OtherInfo>;
 		info.idMap.set(id, decorated);
-		const condInfo = condition.info;
-		condInfo.parent = id;
-		condInfo.role = RoleInParent.WhileCondition;
-		const bodyInfo = body.info;
-		bodyInfo.parent = id;
-		bodyInfo.index = 1;
-		bodyInfo.role = RoleInParent.WhileBody;
+		adopt(condition, id, RoleInParent.WhileCondition);
+		adopt(body, id, RoleInParent.WhileBody, 1);
 		decorated.info.file = info.file;
 		return decorated;
 	};
@@ -358,20 +265,12 @@ function createFoldForWhileLoop<OtherInfo>(info: FoldInfo<OtherInfo>) {
 function createFoldForIfThenElse<OtherInfo>(info: FoldInfo<OtherInfo>) {
 	return (data: RNode<OtherInfo>, condition: RNodeWithParent<OtherInfo>, then: RNodeWithParent<OtherInfo>, otherwise: RNodeWithParent<OtherInfo> | undefined, nesting: number): RNodeWithParent<OtherInfo> => {
 		const id = info.getId(data);
-		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nesting }, condition, then, otherwise } as RNodeWithParent<OtherInfo>;
+		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nest: nesting }, condition, then, otherwise } as RNodeWithParent<OtherInfo>;
 		info.idMap.set(id, decorated);
-		const condInfo = condition.info;
-		condInfo.parent = id;
-		condInfo.role = RoleInParent.IfCondition;
-		const thenInfo = then.info;
-		thenInfo.parent = id;
-		thenInfo.index = 1;
-		thenInfo.role = RoleInParent.IfThen;
+		adopt(condition, id, RoleInParent.IfCondition);
+		adopt(then, id, RoleInParent.IfThen, 1);
 		if(otherwise) {
-			const otherwiseInfo = otherwise.info;
-			otherwiseInfo.parent = id;
-			otherwiseInfo.index = 2;
-			otherwiseInfo.role = RoleInParent.IfOtherwise;
+			adopt(otherwise, id, RoleInParent.IfOtherwise, 2);
 		}
 		decorated.info.file = info.file;
 		return decorated;
@@ -381,20 +280,15 @@ function createFoldForIfThenElse<OtherInfo>(info: FoldInfo<OtherInfo>) {
 function createFoldForExprList<OtherInfo>(info: FoldInfo<OtherInfo>) {
 	return (data: RExpressionList<OtherInfo>, grouping: [RNodeWithParent<OtherInfo>, RNodeWithParent<OtherInfo>] | undefined, children: readonly RNodeWithParent<OtherInfo>[], nesting: number): RNodeWithParent<OtherInfo> => {
 		const id = info.getId(data);
-		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nesting }, grouping, children } as RNodeWithParent<OtherInfo>;
+		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nest: nesting }, grouping, children } as RNodeWithParent<OtherInfo>;
 		info.idMap.set(id, decorated);
 		let i = 0;
 		for(const child of children) {
-			const childInfo = child.info;
-			childInfo.parent = id;
-			childInfo.index = i++;
-			childInfo.role = RoleInParent.ExpressionListChild;
+			adopt(child, id, RoleInParent.ExpressionListChild, i++);
 		}
-		// assign role for grouping
-		if(grouping) {
-			const [open, close] = grouping;
-			open.info.role = RoleInParent.ExpressionListGrouping;
-			close.info.role = RoleInParent.ExpressionListGrouping;
+		/* the braces belong to their block, so walking up from one reaches the block and its statement */
+		for(const brace of grouping ?? []) {
+			adopt(brace, id, RoleInParent.ExpressionListGrouping);
 		}
 		decorated.info.file = info.file;
 		return decorated;
@@ -406,22 +300,17 @@ function createFoldForFunctionCall<OtherInfo>(info: FoldInfo<OtherInfo>) {
 		const id = info.getId(data);
 		let decorated: RFunctionCall<OtherInfo & ParentInformation>;
 		if(data.named) {
-			decorated = { ...data, info: { ...data.info, id, parent: undefined, nesting }, functionName, arguments: args } as RNamedFunctionCall<OtherInfo & ParentInformation>;
+			decorated = { ...data, info: { ...data.info, id, parent: undefined, nest: nesting }, functionName, arguments: args } as RNamedFunctionCall<OtherInfo & ParentInformation>;
 		} else {
-			decorated = { ...data, info: { ...data.info, id, parent: undefined, nesting }, calledFunction: functionName, arguments: args } as RUnnamedFunctionCall<OtherInfo & ParentInformation>;
+			decorated = { ...data, info: { ...data.info, id, parent: undefined, nest: nesting }, calledFunction: functionName, arguments: args } as RUnnamedFunctionCall<OtherInfo & ParentInformation>;
 		}
 		info.idMap.set(id, decorated);
-		const funcInfo = functionName.info;
-		funcInfo.parent = id;
-		funcInfo.role = RoleInParent.FunctionCallName;
+		adopt(functionName, id, RoleInParent.FunctionCallName);
 		let idx = 0;
 		for(const arg of args) {
 			idx++;
 			if(arg !== EmptyArgument) {
-				const argInfo = arg.info;
-				argInfo.parent = id;
-				argInfo.index = idx;
-				argInfo.role = RoleInParent.FunctionCallArgument;
+				adopt(arg, id, RoleInParent.FunctionCallArgument, idx);
 			}
 		}
 		decorated.info.file = info.file;
@@ -432,19 +321,13 @@ function createFoldForFunctionCall<OtherInfo>(info: FoldInfo<OtherInfo>) {
 function createFoldForFunctionDefinition<OtherInfo>(info: FoldInfo<OtherInfo>) {
 	return (data: RNode<OtherInfo>, params: RNodeWithParent<OtherInfo>[], body: RNodeWithParent<OtherInfo>, nesting: number): RNodeWithParent<OtherInfo> => {
 		const id = info.getId(data);
-		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nesting }, parameters: params, body } as RNodeWithParent<OtherInfo>;
+		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nest: nesting }, parameters: params, body } as RNodeWithParent<OtherInfo>;
 		info.idMap.set(id, decorated);
 		let idx = 0;
 		for(const param of params) {
-			const paramInfo = param.info;
-			paramInfo.parent = id;
-			paramInfo.index = idx++;
-			paramInfo.role = RoleInParent.FunctionDefinitionParameter;
+			adopt(param, id, RoleInParent.FunctionDefinitionParameter, idx++);
 		}
-		const bodyInfo = body.info;
-		bodyInfo.parent = id;
-		bodyInfo.index = idx;
-		bodyInfo.role = RoleInParent.FunctionDefinitionBody;
+		adopt(body, id, RoleInParent.FunctionDefinitionBody, idx);
 		decorated.info.file = info.file;
 		return decorated;
 	};
@@ -453,16 +336,11 @@ function createFoldForFunctionDefinition<OtherInfo>(info: FoldInfo<OtherInfo>) {
 function createFoldForFunctionParameter<OtherInfo>(info: FoldInfo<OtherInfo>) {
 	return (data: RParameter<OtherInfo>, name: RNodeWithParent<OtherInfo>, defaultValue: RNodeWithParent<OtherInfo> | undefined, nesting: number): RNodeWithParent<OtherInfo> => {
 		const id = info.getId(data);
-		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nesting }, name, defaultValue } as RParameter<OtherInfo & ParentInformation>;
+		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nest: nesting }, name, defaultValue } as RParameter<OtherInfo & ParentInformation>;
 		info.idMap.set(id, decorated);
-		const nameInfo = name.info;
-		nameInfo.parent = id;
-		nameInfo.role = RoleInParent.ParameterName;
+		adopt(name, id, RoleInParent.ParameterName);
 		if(defaultValue) {
-			const defaultInfo = defaultValue.info;
-			defaultInfo.parent = id;
-			defaultInfo.index = 1;
-			defaultInfo.role = RoleInParent.ParameterDefaultValue;
+			adopt(defaultValue, id, RoleInParent.ParameterDefaultValue, 1);
 		}
 		decorated.info.file = info.file;
 		return decorated;
@@ -472,20 +350,15 @@ function createFoldForFunctionParameter<OtherInfo>(info: FoldInfo<OtherInfo>) {
 function createFoldForFunctionArgument<OtherInfo>(info: FoldInfo<OtherInfo>) {
 	return (data: RArgument<OtherInfo>, name: RNodeWithParent<OtherInfo> | undefined, value: RNodeWithParent<OtherInfo> | undefined, nesting: number): RNodeWithParent<OtherInfo> => {
 		const id = info.getId(data);
-		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nesting }, name, value } as RNodeWithParent<OtherInfo>;
+		const decorated = { ...data, info: { ...data.info, id, parent: undefined, nest: nesting }, name, value } as RNodeWithParent<OtherInfo>;
 		info.idMap.set(id, decorated);
 		let idx = 0;
 		if(name) {
-			const nameInfo = name.info;
-			nameInfo.parent = id;
-			nameInfo.role = RoleInParent.ArgumentName;
+			adopt(name, id, RoleInParent.ArgumentName);
 			idx++; // adaptive, 0 for the value if there is no name!
 		}
 		if(value) {
-			const valueInfo = value.info;
-			valueInfo.parent = id;
-			valueInfo.index = idx;
-			valueInfo.role = RoleInParent.ArgumentValue;
+			adopt(value, id, RoleInParent.ArgumentValue, idx);
 		}
 		decorated.info.file = info.file;
 		return decorated;

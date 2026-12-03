@@ -4,6 +4,7 @@ import fs from 'fs';
 import { DefaultMap } from '../../../util/collections/defaultmap';
 import { log } from '../../../util/log';
 import { withoutWhitespace } from '../../../util/text/strings';
+import { countAstComments } from '../../stats/count-comments';
 import { type SummarizedMeasurement, summarizeMeasurement } from '../../../util/summarizer';
 import { isNotUndefined } from '../../../util/assert';
 import type { PerNodeStatsDfShape, PerSliceMeasurements, PerSliceStats, SlicerStats, SlicerStatsDfShape, SlicerStatsDataflow, SlicerStatsInput } from '../../stats/stats';
@@ -13,8 +14,6 @@ import { retrieveNormalizedAstFromRCode, retrieveNumberOfRTokensOfLastParse } fr
 import { arraySum } from '../../../util/collections/arrays';
 import type { RShellEngineConfig } from '../../../config';
 import { DataFrameOperationNames } from '../../../abstract-interpretation/data-frame/semantics';
-import { RProject } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-project';
-import { RComment } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-comment';
 
 const tempfile = (() => {
 	let _tempfile: tmp.FileResult | undefined = undefined;
@@ -70,7 +69,9 @@ function calculateReductionForSlice(input: SlicerStatsInput, dataflow: SlicerSta
 
 /**
  * Summarizes the given stats by calculating the min, max, median, mean, and the standard deviation for each measurement.
+ * @lintIgnore use-instead
  * @see Slicer
+ * The re-parse below measures the raw parser on the sliced output, the analyzer's pipeline would measure something else.
  */
 export async function summarizeSlicerStats(
 	stats: SlicerStats,
@@ -85,6 +86,10 @@ export async function summarizeSlicerStats(
 	const sliceTimes: TimePerToken<number>[] = [];
 	const reconstructTimes: TimePerToken<number>[] = [];
 	const totalTimes: TimePerToken<number>[] = [];
+	const sliceTimesPer100Lines: number[] = [];
+	const reconstructTimesPer100Lines: number[] = [];
+	const totalTimesPer100Lines: number[] = [];
+	const per100Lines = 100 / stats.input.numberOfLines;
 	const reductions: Reduction<number | undefined>[] = [];
 	const reductionsNoFluff: Reduction<number | undefined>[] = [];
 
@@ -113,6 +118,11 @@ export async function summarizeSlicerStats(
 		}
 		sizeOfSliceCriteria.push(perSliceStat.slicingCriteria.length);
 		timesHitThreshold += perSliceStat.timesHitThreshold > 0 ? 1 : 0;
+		const sliceTime = Number(perSliceStat.measurements.get('static slicing'));
+		const reconstructTime = Number(perSliceStat.measurements.get('reconstruct code'));
+		sliceTimesPer100Lines.push(sliceTime * per100Lines);
+		reconstructTimesPer100Lines.push(reconstructTime * per100Lines);
+		totalTimesPer100Lines.push((sliceTime + reconstructTime) * per100Lines);
 		const { code: output, linesWithAutoSelected } = perSliceStat.reconstructedCode;
 		sliceSize.linesWithAutoSelected.push(linesWithAutoSelected);
 		const split = (output as string).split('\n');
@@ -131,22 +141,12 @@ export async function summarizeSlicerStats(
 				{ request: 'file', content: tempfile().name },
 				reParseShellSession
 			);
-			let numberOfNormalizedTokens = 0;
-			let numberOfNormalizedTokensNoComments = 0;
-			let commentChars = 0;
-			let commentCharsNoWhitespace = 0;
-			RProject.visitAst(reParsed.ast, t => {
-				numberOfNormalizedTokens++;
-				const comments = t.info.adToks?.filter(RComment.is);
-				if(comments && comments.length > 0) {
-					const content = comments.map(c => c.lexeme ?? '').join('');
-					commentChars += content.length;
-					commentCharsNoWhitespace += withoutWhitespace(content).length;
-				} else {
-					numberOfNormalizedTokensNoComments++;
-				}
-				return false;
-			});
+			const {
+				nodes:            numberOfNormalizedTokens,
+				nodesNoComments:  numberOfNormalizedTokensNoComments,
+				commentChars,
+				commentCharsNoWhitespace
+			} = countAstComments(reParsed.ast);
 			sliceSize.normalizedTokens.push(numberOfNormalizedTokens);
 			sliceSize.normalizedTokensNoComments.push(numberOfNormalizedTokensNoComments);
 			sliceSize.charactersNoComments.push(output.length - commentChars);
@@ -174,8 +174,6 @@ export async function summarizeSlicerStats(
 			reductions.push(calculateReductionForSlice(stats.input, stats.dataflow, perSlice, false));
 			reductionsNoFluff.push(calculateReductionForSlice(stats.input, stats.dataflow, perSlice, true));
 
-			const sliceTime = Number(perSliceStat.measurements.get('static slicing'));
-			const reconstructTime = Number(perSliceStat.measurements.get('reconstruct code'));
 			sliceTimes.push({
 				raw:        sliceTime / numberOfRTokens,
 				normalized: sliceTime / numberOfNormalizedTokens
@@ -185,7 +183,7 @@ export async function summarizeSlicerStats(
 				normalized: reconstructTime / numberOfNormalizedTokens
 			});
 			totalTimes.push({
-				raw:        (sliceTime + reconstructTime ) / numberOfRTokens,
+				raw:        (sliceTime + reconstructTime) / numberOfRTokens,
 				normalized: (sliceTime + reconstructTime) / numberOfNormalizedTokens
 			});
 		} catch{
@@ -208,17 +206,20 @@ export async function summarizeSlicerStats(
 	return {
 		...stats,
 		perSliceMeasurements: {
-			numberOfSlices:            stats.perSliceMeasurements.size,
-			sliceCriteriaSizes:        summarizeMeasurement(sizeOfSliceCriteria),
-			measurements:              summarized,
-			failedToRepParse:          failedOutputs,
+			numberOfSlices:               stats.perSliceMeasurements.size,
+			sliceCriteriaSizes:           summarizeMeasurement(sizeOfSliceCriteria),
+			measurements:                 summarized,
+			failedToRepParse:             failedOutputs,
 			timesHitThreshold,
-			reduction:                 summarizeReductions(reductions),
-			reductionNoFluff:          summarizeReductions(reductionsNoFluff),
-			sliceTimePerToken:         summarizeTimePerToken(sliceTimes),
-			reconstructTimePerToken:   summarizeTimePerToken(reconstructTimes),
-			totalPerSliceTimePerToken: summarizeTimePerToken(totalTimes),
-			sliceSize:                 {
+			reduction:                    summarizeReductions(reductions),
+			reductionNoFluff:             summarizeReductions(reductionsNoFluff),
+			sliceTimePerToken:            summarizeTimePerToken(sliceTimes),
+			reconstructTimePerToken:      summarizeTimePerToken(reconstructTimes),
+			totalPerSliceTimePerToken:    summarizeTimePerToken(totalTimes),
+			sliceTimePer100Lines:         summarizeMeasurement(sliceTimesPer100Lines),
+			reconstructTimePer100Lines:   summarizeMeasurement(reconstructTimesPer100Lines),
+			totalPerSliceTimePer100Lines: summarizeMeasurement(totalTimesPer100Lines),
+			sliceSize:                    {
 				lines:                             summarizeMeasurement(sliceSize.lines),
 				nonEmptyLines:                     summarizeMeasurement(sliceSize.nonEmptyLines),
 				characters:                        summarizeMeasurement(sliceSize.characters),
@@ -237,13 +238,28 @@ export async function summarizeSlicerStats(
 	};
 }
 
+type ShapeValue = number | 'top' | 'infinite' | 'bottom' | undefined;
+const isValue = (value: ShapeValue): value is number => value !== undefined && value !== 'top' && value !== 'infinite' && value !== 'bottom';
+
+/** What the shape inference infers of one dimension (`ColNames`) over all nodes, from the inferred values and the ranges approximating them. */
+function dimension<D extends 'ColNames' | 'ColCount' | 'RowCount'>(dim: D, inferred: readonly ShapeValue[], ranges: readonly (number | undefined)[]) {
+	const counted = (is: (value: ShapeValue) => boolean) => inferred.filter(is).length;
+	return {
+		[`inferred${dim}`]:         summarizeMeasurement(inferred.filter(isValue)),
+		[`approxRange${dim}`]:      summarizeMeasurement(ranges.filter(isNotUndefined).filter(isFinite)),
+		[`numberOf${dim}Exact`]:    ranges.filter(range => range === 0).length,
+		[`numberOf${dim}Values`]:   counted(isValue),
+		[`numberOf${dim}Bottom`]:   counted(v => v === 'bottom'),
+		[`numberOf${dim}Infinite`]: counted(v => v === 'infinite'),
+		[`numberOf${dim}Top`]:      counted(v => v === 'top')
+	} as Record<`inferred${D}` | `approxRange${D}`, SummarizedMeasurement> & Record<`numberOf${D}${'Exact' | 'Values' | 'Bottom' | 'Infinite' | 'Top'}`, number>;
+}
+
 function summarizeDfShapeStats({ perNodeStats, ...stats }: SlicerStatsDfShape): SummarizedDfShapeStats {
 	const nodeStats = perNodeStats.values().toArray();
 
-	const isTop = (value?: number | 'top' | 'infinite' | 'bottom') => value === 'top';
-	const isInfinite = (value?: number | 'top' | 'infinite' | 'bottom') => value === 'infinite';
-	const isBottom = (value?: number | 'top' | 'infinite' | 'bottom') => value === 'bottom';
-	const isValue = (value?: number | 'top' | 'infinite' | 'bottom') => value !== undefined && !isTop(value) && !isInfinite(value) && !isBottom(value);
+	const isTop = (value: ShapeValue) => value === 'top';
+	const isBottom = (value: ShapeValue) => value === 'bottom';
 
 	return {
 		...stats,
@@ -254,27 +270,9 @@ function summarizeDfShapeStats({ perNodeStats, ...stats }: SlicerStatsDfShape): 
 		numberOfTotalValues:      nodeStats.filter(s => isValue(s.inferredColNames) && isValue(s.inferredColCount) && isValue(s.inferredRowCount)).length,
 		numberOfTotalBottom:      nodeStats.filter(s => isBottom(s.inferredColCount) && isBottom(s.inferredColCount) && isBottom(s.inferredRowCount)).length,
 		numberOfTotalTop:         nodeStats.filter(s => isTop(s.inferredColNames) && isTop(s.inferredColCount) && isTop(s.inferredRowCount)).length,
-		inferredColNames:         summarizeMeasurement(nodeStats.map(s => s.inferredColNames).filter(isValue)),
-		approxRangeColNames:      summarizeMeasurement(nodeStats.map(s => s.approxRangeColNames).filter(isNotUndefined).filter(isFinite)),
-		numberOfColNamesExact:    nodeStats.map(s => s.approxRangeColNames).filter(range => range === 0).length,
-		numberOfColNamesValues:   nodeStats.map(s => s.inferredColNames).filter(isValue).length,
-		numberOfColNamesBottom:   nodeStats.map(s => s.inferredColNames).filter(isBottom).length,
-		numberOfColNamesInfinite: nodeStats.map(s => s.inferredColNames).filter(isInfinite).length,
-		numberOfColNamesTop:      nodeStats.map(s => s.inferredColNames).filter(isTop).length,
-		inferredColCount:         summarizeMeasurement(nodeStats.map(s => s.inferredColCount).filter(isValue)),
-		approxRangeColCount:      summarizeMeasurement(nodeStats.map(s => s.approxRangeColCount).filter(isNotUndefined).filter(isFinite)),
-		numberOfColCountExact:    nodeStats.map(s => s.approxRangeColCount).filter(range => range === 0).length,
-		numberOfColCountValues:   nodeStats.map(s => s.inferredColCount).filter(isValue).length,
-		numberOfColCountBottom:   nodeStats.map(s => s.inferredColCount).filter(isBottom).length,
-		numberOfColCountInfinite: nodeStats.map(s => s.inferredColCount).filter(isInfinite).length,
-		numberOfColCountTop:      nodeStats.map(s => s.inferredColCount).filter(isTop).length,
-		inferredRowCount:         summarizeMeasurement(nodeStats.map(s => s.inferredRowCount).filter(isValue)),
-		approxRangeRowCount:      summarizeMeasurement(nodeStats.map(s => s.approxRangeRowCount).filter(isNotUndefined).filter(isFinite)),
-		numberOfRowCountExact:    nodeStats.map(s => s.approxRangeRowCount).filter(range => range === 0).length,
-		numberOfRowCountValues:   nodeStats.map(s => s.inferredRowCount).filter(isValue).length,
-		numberOfRowCountBottom:   nodeStats.map(s => s.inferredRowCount).filter(isBottom).length,
-		numberOfRowCountInfinite: nodeStats.map(s => s.inferredRowCount).filter(isInfinite).length,
-		numberOfRowCountTop:      nodeStats.map(s => s.inferredRowCount).filter(isTop).length,
+		...dimension('ColNames', nodeStats.map(s => s.inferredColNames), nodeStats.map(s => s.approxRangeColNames)),
+		...dimension('ColCount', nodeStats.map(s => s.inferredColCount), nodeStats.map(s => s.approxRangeColCount)),
+		...dimension('RowCount', nodeStats.map(s => s.inferredRowCount), nodeStats.map(s => s.approxRangeRowCount)),
 		perOperationNumber:       summarizePerOperationStats(nodeStats),
 	};
 }
@@ -291,9 +289,7 @@ function summarizePerOperationStats(nodeStats: PerNodeStatsDfShape[]): Summarize
 	return perOperationNumber;
 }
 
-/**
- * Summarizes the given measurements by calculating the min, max, median, mean, standard deviation, and total.
- */
+/** Summarizes the given measurements by calculating the min, max, median, mean, standard deviation, and total. */
 export function summarizeSummarizedMeasurement(data: SummarizedMeasurement[]): SummarizedMeasurement {
 	data = data.filter(isNotUndefined);
 	const min = Math.min(...data.map(d => d.min).filter(isNotUndefined));
@@ -308,9 +304,7 @@ export function summarizeSummarizedMeasurement(data: SummarizedMeasurement[]): S
 	return { min, max, median, mean, std, total };
 }
 
-/**
- * Summarizes the given reductions of summarized measurements.
- */
+/** Summarizes the given reductions of summarized measurements. */
 export function summarizeSummarizedReductions(reductions: Reduction<SummarizedMeasurement>[]): Reduction<SummarizedMeasurement> {
 	return {
 		numberOfDataflowNodes:           summarizeSummarizedMeasurement(reductions.map(r => r.numberOfDataflowNodes)),
@@ -335,9 +329,7 @@ function summarizeReductions(reductions: Reduction<number | undefined>[]): Reduc
 	};
 }
 
-/**
- * Summarizes the given times per token by calculating the min, max, median, mean, and standard deviation for each measurement.
- */
+/** Summarizes the given times per token by calculating the min, max, median, mean, and standard deviation for each measurement. */
 export function summarizeSummarizedTimePerToken(times: TimePerToken[]): TimePerToken {
 	return {
 		raw:        summarizeSummarizedMeasurement(times.map(t => t.raw)),
@@ -345,12 +337,7 @@ export function summarizeSummarizedTimePerToken(times: TimePerToken[]): TimePerT
 	};
 }
 
-/**
- * Summarizes the given times per token by calculating the min, max, median, mean, and standard deviation for each measurement.
- */
+/** Summarizes the given times per token by calculating the min, max, median, mean, and standard deviation for each measurement. */
 export function summarizeTimePerToken(times: TimePerToken<number>[]): TimePerToken {
-	return {
-		raw:        summarizeMeasurement(times.map(t => t.raw)),
-		normalized: summarizeMeasurement(times.map(t => t.normalized)),
-	};
+	return { raw: summarizeMeasurement(times.map(t => t.raw)), normalized: summarizeMeasurement(times.map(t => t.normalized)) };
 }

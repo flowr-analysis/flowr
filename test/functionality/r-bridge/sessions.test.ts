@@ -2,9 +2,33 @@ import { testWithShell, withShell } from '../_helper/shell';
 import semver from 'semver/preload';
 import { guard } from '../../../src/util/assert';
 import { describe, assert, test, expect } from 'vitest';
+import { RShell } from '../../../src/r-bridge/shell';
+
+describe('RShell spawns R lazily', { concurrent: false }, () => {
+	test('constructing an RShell does not spawn R', () => {
+		const shell = new RShell();
+		try {
+			expect(shell.hasSession(), 'no R process before first use').toBe(false);
+		} finally {
+			// closing an unused shell must succeed without ever spawning R
+			expect(shell.close(), 'closing an unused shell succeeds').toBe(true);
+		}
+		expect(shell.hasSession(), 'closing must not spawn R').toBe(false);
+	});
+	test('the first interaction spawns the R process', async() => {
+		const shell = new RShell();
+		try {
+			expect(shell.hasSession()).toBe(false);
+			await shell.usedRVersion();
+			expect(shell.hasSession(), 'R is spawned on first use').toBe(true);
+		} finally {
+			shell.close();
+		}
+	});
+});
 
 /** here we use testWithShell to get a fresh shell within each call */
-describe.sequential('RShell sessions', withShell(shell => {
+describe('RShell sessions', { concurrent: false }, withShell(shell => {
 	test('test that we can create a connection to R', () => {
 		assert.doesNotThrow(() => {
 			shell.clearEnvironment();
@@ -43,6 +67,25 @@ describe.sequential('RShell sessions', withShell(shell => {
 				}
 			})
 		).rejects.toThrow();
+	});
+	testWithShell('a request that outlives its own timeout must not leak into the next request', async shell => {
+		await shell.sendCommandWithOutput('Sys.sleep(0.3); cat("stale-output\\n")', {
+			timeout: {
+				ms:             10,
+				resetOnNewData: false
+			}
+		}).catch(() => { /* expected to reject, we only care about what happens next */ });
+
+		const lines = await shell.sendCommandWithOutput('cat("fresh-output\\n")');
+		assert.deepStrictEqual(lines, ['fresh-output']);
+	});
+	testWithShell('two overlapping requests on the same shell must not cross-attribute their responses', async shell => {
+		const slow = shell.sendCommandWithOutput('Sys.sleep(0.2); cat("slow-output\\n")');
+		const fast = shell.sendCommandWithOutput('cat("fast-output\\n")');
+
+		const [slowLines, fastLines] = await Promise.all([slow, fast]);
+		assert.deepStrictEqual(slowLines, ['slow-output']);
+		assert.deepStrictEqual(fastLines, ['fast-output']);
 	});
 	test('send multiple commands', async() => {
 		shell.sendCommands('a <- 1', 'b <- 2', 'c <- a + b');

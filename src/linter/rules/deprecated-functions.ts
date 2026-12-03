@@ -1,19 +1,370 @@
-import { LintingRuleCertainty, type LintingRule } from '../linter-format';
+import type { Range } from 'semver';
+import { functionFinderUtil, hasArgumentValue } from './function-finder-util';
+import { FunctionSemantics } from '../../dataflow/fn/function-semantics';
+import type { BuiltInDefinitions } from '../../dataflow/environments/built-in-config';
+import { type BrandedIdentifier, type BrandedNamespace, Identifier } from '../../dataflow/environments/identifier';
+import { type DataflowGraph, FunctionArgument } from '../../dataflow/graph/graph';
+import { type DataflowGraphVertexFunctionCall, DfgVertex } from '../../dataflow/graph/vertex';
+import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { uniqueArray } from '../../util/collections/arrays';
+import { Enrichment, enrichmentContent } from '../../search/search-executor/search-enrichers';
+import { isNotUndefined } from '../../util/assert';
+import type { MergeableRecord } from '../../util/objects';
+import { SourceLocation } from '../../util/range';
+import {
+	type LintingResult,
+	type LintingRule,
+	type LintQuickFix,
+	prettyPrint,
+	LintingResultCertainty,
+	LintingRuleCertainty
+} from '../linter-format';
 import { LintingRuleTag } from '../linter-tags';
-import { type FunctionsMetadata, type FunctionsResult, type FunctionsToDetectConfig, functionFinderUtil } from './function-finder-util';
+import { RRange } from '../../util/r-version';
+import type { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
+import type { AstIdMap, ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
+import { Dataflow } from '../../dataflow/graph/df-helper';
+import type { ReadonlyFlowrAnalysisProvider } from '../../project/flowr-analyzer';
+import { Ternary } from '../../util/logic';
+import type  { KnownParser } from '../../r-bridge/parser';
+import { SemanticCallTag } from '../../dataflow/environments/built-in-props';
+import { Unknown } from '../../queries/catalog/dependencies-query/dependency-values';
+import type { DeprecatedArgumentInformation, DeprecatedFunctionInformation, DeprecationState } from '../../dataflow/environments/deprecation-info';
+
+/**
+ * Result of the {@link DEPRECATED_FUNCTIONS} linting rule
+ * See also the specializations {@link DeprecatedFunctionResult} and {@link DeprecatedArgumentResult}
+ */
+export interface DeprecatedFunctionResultBase extends LintingResult {
+	/** The function affected by the deprecation */
+	readonly function:      Identifier
+	/** The suggested replacement for the deprecated argument or function */
+	readonly replacedBy?:   string
+	/** Since which package version this argument or function is deprecated */
+	readonly sinceVersion?: Range
+	/** Lifecycle State {@link DeprecationState} */
+	readonly state?:        DeprecationState
+}
+
+/**
+ * Returned by the {@link DEPRECATED_FUNCTIONS} linting rule, when a deprecated function is detected.
+ * Provided for convenience to differentiate between {@link DeprecatedArgumentResult} and {@link DeprecatedFunctionResult}
+ */
+export interface DeprecatedFunctionResult extends DeprecatedFunctionResultBase {
+	readonly type: 'deprecated-function'
+}
+
+/**
+ * Returned by the {@link DEPRECATED_FUNCTIONS} linting rule, when a deprecated argument is detected.
+ * Provided for convenience to differentiate between {@link DeprecatedArgumentResult} and {@link DeprecatedFunctionResult}
+ */
+export interface DeprecatedArgumentResult extends DeprecatedFunctionResultBase {
+	readonly type: 'deprecated-argument'
+	/** The name of the deprecated argument. Index in case of unnamed argument */
+	readonly arg:  string | number
+}
+
+export type DeprecatedFunctionRuleResult = DeprecatedFunctionResult | DeprecatedArgumentResult;
+
+export interface DeprecatedFunctionsConfig extends MergeableRecord {
+	/** Functions to always mark as deprecated */
+	always:        readonly Identifier[]
+	/**
+	 * Functions to mark as deprecated for specific argument, argument value or version. Keyed like
+	 * {@link DeprecatedFunctionsConfig.always}: `pkg::fn` names the package the versions are checked against and
+	 * matches only that one, a bare name matches any package.
+	 */
+	conditionally: Record<BrandedIdentifier, DeprecatedFunctionInformation>
+}
+
+interface PotentialFunction {
+	node:           RNode<ParentInformation>;
+	target:         Identifier;
+	sourceLocation: SourceLocation
+}
+
+interface Metadata extends MergeableRecord {
+	/** Number of deprecated functions flagged by the sigdb */
+	sigdb:   number,
+	/** Number of deprecated functions flagged by the builtin config */
+	builtin: number
+}
+
+/** One entry with the package its key named, `undefined` for a bare key. */
+interface ConditionalEntry {
+	readonly info: DeprecatedFunctionInformation
+	readonly pkg:  BrandedNamespace | undefined
+}
+
+/** The entries by bare name, as a call names its package only when written `pkg::fn`. */
+function indexConditionals(conditionally: DeprecatedFunctionsConfig['conditionally']): Map<BrandedIdentifier, ConditionalEntry[]> {
+	const entries = Object.entries(conditionally).map(([key, info]) => [Identifier.parse(key), info] as const);
+	return new Map([...Map.groupBy(entries, ([id]) => Identifier.getName(id))].map(([name, group]) => [name, group.map(([id, info]) => ({ info, pkg: Identifier.getNamespace(id) }))]));
+}
+
+/** The entry for `target`: its own package's, else a bare one; a call naming no package takes the first. */
+function conditionalFor(index: ReadonlyMap<BrandedIdentifier, ConditionalEntry[]>, target: Identifier): ConditionalEntry | undefined {
+	const found = index.get(Identifier.getName(target));
+	if(found === undefined) {
+		return undefined;
+	}
+	const namespace = Identifier.getNamespace(target);
+	return namespace === undefined ? found[0] : found.find(e => e.pkg === namespace) ?? found.find(e => e.pkg === undefined);
+}
+
+/** The packages each `always` name belongs to; `undefined` for an entry claiming none. */
+function indexAlways(always: readonly Identifier[]): Map<BrandedIdentifier, (BrandedNamespace | undefined)[]> {
+	return new Map([...Map.groupBy(always, entry => Identifier.getName(entry))].map(([name, group]) => [name, uniqueArray(group.map(entry => Identifier.getNamespace(entry)))]));
+}
+
+/** The packages the code attaches; `undefined` when one of them cannot be named, so nothing is ruled out. */
+async function librariesAttachedBy(analyzer: ReadonlyFlowrAnalysisProvider<KnownParser>): Promise<ReadonlySet<BrandedNamespace> | undefined> {
+	const attached = new Set<BrandedNamespace>();
+	for(const lib of (await analyzer.query({ type: 'dependencies', enabledCategories: ['library'] })).library) {
+		if(lib.value === undefined || lib.value === Unknown) {
+			return undefined;
+		}
+		attached.add(lib.value);
+	}
+	return attached;
+}
+
+/** A call naming its package, or whose package is attached, is that function; any other is a guess. */
+function certaintyOf(target: Identifier, owners: readonly (BrandedNamespace | undefined)[], attached: ReadonlySet<BrandedNamespace> | undefined): LintingResultCertainty {
+	const namespace = Identifier.getNamespace(target);
+	const sure = owners.some(owner => owner === undefined || owner === namespace || attached === undefined || attached.has(owner));
+	return sure ? LintingResultCertainty.Certain : LintingResultCertainty.Uncertain;
+}
+
+function alwayDeprecatedFromBuiltinConfig(definitions: BuiltInDefinitions): Identifier[] {
+	return definitions.filter(def => def.type === 'function' && FunctionSemantics.call.props.hasAny(def.config, SemanticCallTag.Deprecated)).flatMap(def => def.names);
+}
+
+function conditionalyDeprecatedFromBuiltinConfig(definitions: BuiltInDefinitions): DeprecatedFunctionsConfig['conditionally'] {
+	return Object.fromEntries(definitions.flatMap(def => {
+		const info = def.type === 'function' ? def.config?.deprInfo : undefined;
+		return info === undefined ? [] : def.names.map(name => [Identifier.toString(name), info] as const);
+	}));
+}
 
 export const DEPRECATED_FUNCTIONS = {
-	createSearch:        (config) => functionFinderUtil.createSearch(config.fns),
-	processSearchResult: functionFinderUtil.processSearchResult,
-	prettyPrint:         functionFinderUtil.prettyPrint('deprecated'),
-	info:                {
+	// unlike functionFinderUtil.createSearch(config.fns), this does not pre-filter to the hardcoded list: the
+	// sigdb-driven pass below needs every resolved call, so the `fns` filtering happens in processSearchResult instead
+	createSearch:        () => functionFinderUtil.createSearch(undefined),
+	processSearchResult: async(elements, config, data) => {
+		const always = indexAlways(config.always);
+		const conditionals = indexConditionals(config.conditionally);
+		const graph = (await data.dataflow()).graph;
+		const idMap = (await data.normalize()).idMap;
+
+		// 1. Collect all function call targets from detected function calls
+		const detectedFunctions = elements.getElements().flatMap(e => {
+			const sourceLocation = SourceLocation.fromNode(e.node);
+			return sourceLocation === undefined ? [] : enrichmentContent(e, Enrichment.CallTargets).targets.map(target => ({ node: e.node, target: Identifier.parse(target as string), sourceLocation }));
+		});
+
+		// 2. Uses hardcoded information about deprecated arguments and deprecated functions
+		const matched = detectedFunctions.map(candidate => ({
+			candidate,
+			conditional: conditionalFor(conditionals, candidate.target),
+			owners:      always.get(Identifier.getName(candidate.target))
+		})).filter(m => m.conditional !== undefined || m.owners !== undefined);
+		/* only asked once something matched, so a clean file queries nothing */
+		const attached = matched.length === 0 ? undefined : await librariesAttachedBy(data);
+		const packageVersions = await inferPackageVersions(data, matched.map(m => m.conditional));
+		const results: DeprecatedFunctionRuleResult[] = matched.flatMap(({ candidate, conditional, owners }) => conditional !== undefined
+			? deprecateFunctionConditionally(candidate, graph, idMap, data, conditional, packageVersions, attached)
+			: deprecateFunctionAlways(candidate, owners as (BrandedNamespace | undefined)[], attached));
+
+		// 3. If available, use sigdb to flag deprecated functions
+		const deps = data.inspectContext().deps;
+		if(deps.signatureSources().length === 0) {
+			return { results, '.meta': { builtin: results.length, sigdb: 0 } };
+		}
+
+		// sigdb-driven detection: flag any resolved call whose signature-database entry marks it deprecated,
+		// even when it is not part of the hardcoded `fns` list above
+		const alreadyFlagged = new Set(results.map(r => r.involvedId));
+		const deprecatedByName = new Map<BrandedIdentifier, boolean>();
+		const sigdbFlagged: DeprecatedFunctionRuleResult[] = [];
+		for(const element of elements.getElements()) {
+			const id = element.node.info.id;
+			const qualified = alreadyFlagged.has(id) ? undefined : Dataflow.qualify(id, graph);
+			if(qualified === undefined) {
+				continue;
+			}
+			const name = Identifier.toString(qualified);
+			const deprecated = deprecatedByName.get(name) ?? deps.signatures().functionOf(qualified)?.props.includes('deprecated') === true;
+			deprecatedByName.set(name, deprecated);
+			const loc = deprecated ? SourceLocation.fromNode(element.node) : undefined;
+			if(loc === undefined) {
+				continue;
+			}
+			alreadyFlagged.add(id);
+			sigdbFlagged.push({ type: 'deprecated-function', certainty: LintingResultCertainty.Certain, involvedId: id, function: qualified, loc });
+		}
+		return { results: results.concat(sigdbFlagged), '.meta': { builtin: results.length, sigdb: sigdbFlagged.length } };
+	},
+	prettyPrint: prettyPrint(
+		(result: DeprecatedFunctionRuleResult) => `${result.type === 'deprecated-argument' ? `Argument \`${result.arg}\` of ` : ''}function \`${Identifier.toString(result.function)}\` at ${SourceLocation.format(result.loc)}`,
+		(result: DeprecatedFunctionRuleResult) => {
+			const str: string[] = [];
+			if(result.type === 'deprecated-argument') {
+				const argStr = typeof result.arg === 'number' ? `at position \`${result.arg}\`` : result.arg;
+				str.push(`Argument \`${argStr}\` of`);
+			}
+			str.push(`Function \`${Identifier.toString(result.function)}\` is ${result.state ?? 'deprecated'}`);
+			if(result.sinceVersion) {
+				str.push(`since version ${result.sinceVersion.format()}`);
+			}
+			if(result.replacedBy) {
+				str.push(`and is replaced by \`${result.replacedBy}\``);
+			}
+			return str.join(' ');
+		}
+	),
+	info: {
 		name:          'Deprecated Functions',
-		tags:          [LintingRuleTag.Deprecated, LintingRuleTag.Smell, LintingRuleTag.Usability, LintingRuleTag.Reproducibility],
-		// ensures all deprecated functions found are actually deprecated through its limited config, but doesn't find all deprecated functions since the config is pre-crawled
+		tags:          [LintingRuleTag.Deprecated, LintingRuleTag.Smell, LintingRuleTag.Usability, LintingRuleTag.Reproducibility, LintingRuleTag.QuickFix],
+		// the hardcoded `always` and `conditionally` list ensures every reported hit is real, but the list is pre-crawled and hence
+		// incomplete; the signature-database pass above adds recall for whichever packages are resolved
 		certainty:     LintingRuleCertainty.BestEffort,
-		description:   'Marks deprecated functions that should not be used anymore.',
-		defaultConfig: {
-			fns: ['all_equal', 'arrange_all', 'distinct_all', 'filter_all', 'group_by_all', 'summarise_all', 'mutate_all', 'select_all', 'vars', 'all_vars', 'id', 'failwith', 'select_vars', 'rename_vars', 'select_var', 'current_vars', 'bench_tbls', 'compare_tbls', 'compare_tbls2', 'eval_tbls', 'eval_tbls2', 'location', 'changes', 'combine', 'do', 'funs', 'add_count_', 'add_tally_', 'arrange_', 'count_', 'distinct_', 'do_', 'filter_', 'funs_', 'group_by_', 'group_indices_', 'mutate_', 'tally_', 'transmute_', 'rename_', 'rename_vars_', 'select_', 'select_vars_', 'slice_', 'summarise_', 'summarize_', 'summarise_each', 'src_local', 'tbl_df', 'add_rownames', 'group_nest', 'group_split', 'with_groups', 'nest_by', 'progress_estimated', 'recode', 'sample_n', 'top_n', 'transmute', 'fct_explicit_na', 'aes_', 'aes_auto', 'annotation_logticks', 'is.Coord', 'coord_flip', 'coord_map', 'is.facet', 'fortify', 'is.ggproto', 'guide_train', 'is.ggplot', 'qplot', 'is.theme', 'gg_dep', 'liply', 'isplit2', 'list_along', 'cross', 'invoke', 'at_depth', 'prepend', 'rerun', 'splice', '`%@%`', 'rbernoulli', 'rdunif', 'when', 'update_list', 'map_raw', 'accumulate', 'reduce_right', 'flatten', 'map_dfr', 'as_vector', 'transpose', 'melt_delim', 'melt_fwf', 'melt_table', 'read_table2', 'str_interp', 'as_tibble', 'data_frame', 'tibble_', 'data_frame_', 'lst_', 'as_data_frame', 'as.tibble', 'frame_data', 'trunc_mat', 'is.tibble', 'tidy_names', 'set_tidy_names', 'repair_names', 'extract_numeric', 'complete_', 'drop_na_', 'expand_', 'crossing_', 'nesting_', 'extract_', 'fill_', 'gather_', 'nest_', 'separate_rows_', 'separate_', 'spread_', 'unite_', 'unnest_', 'extract', 'gather', 'nest_legacy', 'separate_rows', 'separate', 'spread']
+		description:   'Finds deprecated functions and deprecated arguments of still-current functions, offering the replacement as a quick fix where one is known. A call to a bare name whose package the code never attaches is reported as uncertain, as any function of that name would answer to it.',
+		defaultConfig: ctx => ({
+			always:        ctx.env.deriveFromDefinitions(alwayDeprecatedFromBuiltinConfig),
+			conditionally: ctx.env.deriveFromDefinitions(conditionalyDeprecatedFromBuiltinConfig)
+		})
+	}
+} as const satisfies LintingRule<DeprecatedFunctionRuleResult, Metadata, DeprecatedFunctionsConfig>;
+
+type PackageVersionMap = Map<BrandedNamespace, Range>;
+/** The version of each package a matched entry constrains, asked for only when one does. */
+async function inferPackageVersions(analyzer: ReadonlyFlowrAnalysisProvider<KnownParser>, matched: readonly (ConditionalEntry | undefined)[]): Promise<PackageVersionMap> {
+	const packages = matched.filter(isNotUndefined).filter(({ info }) => info.sinceVersion !== undefined || info.whenArgs?.some(arg => arg.sinceVersion) === true)
+		.map(({ pkg }) => pkg).filter(isNotUndefined);
+	if(packages.length === 0) {
+		return new Map<BrandedNamespace, Range>();
+	}
+	const { dependencies } = await analyzer.query({ type: 'guess-dep-versions', packages: uniqueArray(packages) });
+	return new Map<BrandedNamespace, Range>(dependencies.map(d => [d.package, RRange.parse(d.range)]).filter(([_, version]) => isNotUndefined(version)) as [BrandedNamespace, Range][]);
+}
+
+/**
+ * The node of the deprecated argument, `undefined` when the call does not supply it. Matches as R does: a name
+ * binds wherever it stands, then the unnamed arguments fill the rest, so `f(other = 1, x)` supplies `x` at 0.
+ */
+function isDeprecatedArgumentPresent(vertex: DataflowGraphVertexFunctionCall, info: DeprecatedArgumentInformation, idMap: AstIdMap): RNode<ParentInformation> | undefined {
+	const named = info.argName === undefined ? undefined : vertex.args.find(arg => FunctionArgument.hasName(arg, info.argName as string));
+	const arg = named ?? (info.argIdx === undefined ? undefined : vertex.args.filter(FunctionArgument.isPositional)[info.argIdx]);
+	return arg === undefined ? undefined : idMap.get(arg.nodeId);
+}
+
+type SetUncertainFn = () => void;
+function doesPackageVersionMatch(derivedVersion: Range | undefined, info: DeprecatedArgumentInformation, setUncertain: SetUncertainFn): boolean  {
+	if(info.sinceVersion === undefined) {
+		return true;
+	} else if(derivedVersion === undefined) {
+		setUncertain();
+		return true;
+	}
+	return RRange.parse(info.sinceVersion)?.intersects(derivedVersion) ?? false;
+}
+
+function doesArgumentValueMatch(info: DeprecatedArgumentInformation, vertex: DataflowGraphVertexFunctionCall, analyzer: ReadonlyFlowrAnalysisProvider<KnownParser>, dataflow: DataflowGraph, setUncertain: SetUncertainFn): boolean {
+	if(info.ifValue === undefined) {
+		return true;
+	}
+	const hasArg = hasArgumentValue(info.ifValue, vertex, analyzer, dataflow, true, info.argName, info.argIdx);
+	if(hasArg === Ternary.Maybe) {
+		setUncertain();
+	}
+	return hasArg !== Ternary.Never;
+}
+
+/**
+ * Whether the replacement is a plain name, which is what makes swapping the old one for it a rename at all.
+ * A replacement that names where the thing went instead (`stat_ydensity(quantiles)`) says the right thing to a
+ * reader and the wrong thing to an editor, so it carries no fix.
+ */
+function isRename(replacedBy: string): boolean {
+	return /^(?:[A-Za-z.][A-Za-z0-9._]*|`[^`]+`)$/.test(replacedBy);
+}
+
+/** The rename that carries a finding out, when a replacement name is known and swapping it in is one. */
+function renameFix(node: RNode<ParentInformation> | undefined, replacedBy: string | undefined, what: string): LintQuickFix[] | undefined {
+	const loc = node === undefined ? undefined : SourceLocation.fromNode(node);
+	if(replacedBy === undefined || loc === undefined || !isRename(replacedBy)) {
+		return undefined;
+	}
+	return [{ type: 'replace', description: `Replace ${what} with \`${replacedBy}\``, replacement: replacedBy, loc }];
+}
+
+/** The name to rename, `undefined` for `pkg::fn` as the replacement states no package to put back. */
+function renamableCallee(node: RNode<ParentInformation>): RNode<ParentInformation> | undefined {
+	return RFunctionCall.isNamed(node) && Identifier.getNamespace(node.functionName.content) === undefined ? node.functionName : undefined;
+}
+
+/** This function is applied to function candidates that have an entry in the {@link DeprecatedFunctionsConfig.conditionally} map. */
+function deprecateFunctionConditionally(candidate: PotentialFunction, dataflow: DataflowGraph, idMap: AstIdMap, analyzer: ReadonlyFlowrAnalysisProvider<KnownParser>, entry: ConditionalEntry, packageVersions: PackageVersionMap, attached: ReadonlySet<BrandedNamespace> | undefined): DeprecatedFunctionRuleResult[] {
+	const { info, pkg } = entry;
+	const results: DeprecatedFunctionRuleResult[] = [];
+	const derivedRange = pkg === undefined ? undefined : packageVersions.get(pkg);
+	const known = certaintyOf(candidate.target, [pkg], attached);
+
+	if(info.whenArgs) {
+		const vertex = dataflow.getVertex(candidate.node.info.id);
+		if(!DfgVertex.isFunctionCall(vertex)) {
+			return results;
+		}
+		for(const deprecatedArgInfo of info.whenArgs) {
+			const argNode = isDeprecatedArgumentPresent(vertex, deprecatedArgInfo, idMap);
+			let certainty = known;
+			function setUncertain() {
+				certainty = LintingResultCertainty.Uncertain;
+			}
+			if(argNode === undefined || !doesPackageVersionMatch(derivedRange, deprecatedArgInfo, setUncertain) || !doesArgumentValueMatch(deprecatedArgInfo, vertex, analyzer, dataflow, setUncertain)) {
+				continue;
+			}
+			results.push({
+				type:         'deprecated-argument',
+				certainty:    certainty,
+				involvedId:   vertex.id,
+				function:     candidate.target,
+				arg:          (deprecatedArgInfo.argName ?? deprecatedArgInfo.argIdx) as string | number,
+				state:        deprecatedArgInfo.state,
+				replacedBy:   deprecatedArgInfo.replacedBy,
+				sinceVersion: deprecatedArgInfo.sinceVersion ? RRange.parse(deprecatedArgInfo.sinceVersion) : undefined,
+				loc:          SourceLocation.fromNode(argNode) ?? candidate.sourceLocation,
+				quickFix:     deprecatedArgInfo.argName === undefined ? undefined : renameFix(argNode, deprecatedArgInfo.replacedBy, `argument \`${deprecatedArgInfo.argName}\``)
+			} satisfies DeprecatedArgumentResult);
 		}
 	}
-} as const satisfies LintingRule<FunctionsResult, FunctionsMetadata, FunctionsToDetectConfig>;
+
+	const fnSinceVersion = info.sinceVersion ? RRange.parse(info.sinceVersion) : undefined;
+	if(fnSinceVersion && (derivedRange === undefined || fnSinceVersion.intersects(derivedRange))) {
+		results.push({
+			type:         'deprecated-function',
+			certainty:    derivedRange === undefined ? LintingResultCertainty.Uncertain : known,
+			involvedId:   candidate.node.info.id,
+			loc:          candidate.sourceLocation,
+			function:     candidate.target,
+			state:        info.state,
+			replacedBy:   info.replacedBy,
+			sinceVersion: fnSinceVersion,
+			quickFix:     renameFix(renamableCallee(candidate.node), info.replacedBy, 'the call')
+		} satisfies DeprecatedFunctionResult);
+	}
+	return results;
+}
+
+/**
+ * This function is applied to function candidates that have an entry in the {@link DeprecatedFunctionsConfig.always} map.
+ * A call naming a package the list does not have under that name is another function and is left alone.
+ */
+function deprecateFunctionAlways(candidate: PotentialFunction, owners: readonly (BrandedNamespace | undefined)[], attached: ReadonlySet<BrandedNamespace> | undefined): DeprecatedFunctionResult[] {
+	const namespace = Identifier.getNamespace(candidate.target);
+	if(namespace !== undefined && !owners.some(owner => owner === undefined || owner === namespace)) {
+		return [];
+	}
+	return [{ type: 'deprecated-function', certainty: certaintyOf(candidate.target, owners, attached), involvedId: candidate.node.info.id, loc: candidate.sourceLocation, function: candidate.target }];
+}

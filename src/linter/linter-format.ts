@@ -38,6 +38,11 @@ export interface LinterRuleInformation<Config extends MergeableRecord = never> {
 	 * @see {@link executeLinterQuery} - reads this flag to pick the default rule set
 	 */
 	readonly activeByDefault?: boolean;
+	/**
+	 * The version of the rule. A version lower than 1.0.0 is considered to denote an in-development or unstable rule.
+	 * Version numbers should generally be increased according to the SemVer standard, with fixes to its behavior increasing the patch version, small behavior changes or default configuration changes increasing the minor version, and major behavior changes or non-backwards-compatible changes to its configuration object increasing the major version.
+	 */
+	readonly version:          string;
 }
 
 /**

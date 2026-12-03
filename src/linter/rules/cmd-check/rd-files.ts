@@ -686,6 +686,7 @@ export const RD_FILES = {
 		tags:          [LintingRuleTag.CmdCheck, LintingRuleTag.Robustness],
 		certainty:     LintingRuleCertainty.BestEffort,
 		description:   'Finds problems in the Rd files: syntax, unknown macros, required and duplicated sections, metadata, cross-references, line widths, contents, and the example code.',
-		defaultConfig: () => ({ parse: true, minLevel: -1, metadata: true, crossReferences: true, uncertainLinks: true, lineWidths: true, usageWidth: 90, examplesWidth: 100, contents: true, requireValue: false, standardKeywords: false, keywords: StandardKeywords, docStyle: true, bibentries: true, examples: true, extraMacros: [] })
+		defaultConfig: () => ({ parse: true, minLevel: -1, metadata: true, crossReferences: true, uncertainLinks: true, lineWidths: true, usageWidth: 90, examplesWidth: 100, contents: true, requireValue: false, standardKeywords: false, keywords: StandardKeywords, docStyle: true, bibentries: true, examples: true, extraMacros: [] }),
+		version:       '1.0.0'
 	}
 } as const satisfies LintingRule<RdFilesResult, RdFilesMetadata, RdFilesConfig>;

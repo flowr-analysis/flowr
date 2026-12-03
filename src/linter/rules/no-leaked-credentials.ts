@@ -194,6 +194,7 @@ export const NO_LEAKED_CREDENTIALS = {
 			credentialNamePattern:  defaultCredentialNamePattern,
 			credentialValuePattern: defaultCredentialValuePattern,
 			credentialCallPattern:  defaultCredentialCallPattern
-		})
+		}),
+		version: '1.0.0'
 	}
 } as const satisfies LintingRule<NoLeakedCredentialsResult, NoLeakedCredentialsMetadata, NoLeakedCredentialsConfig>;

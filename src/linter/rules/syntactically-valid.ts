@@ -310,6 +310,7 @@ export const SYNTACTICALLY_VALID = {
 		certainty:       LintingRuleCertainty.BestEffort,
 		// only meaningful under tree-sitter, so opt-in rather than part of the default set
 		activeByDefault: false,
-		defaultConfig:   () => ({ disabledFixes: [], preferFix: 'remove' })
+		defaultConfig:   () => ({ disabledFixes: [], preferFix: 'remove' }),
+		version:         '1.0.0'
 	}
 } as const satisfies LintingRule<SyntacticallyValidResult, SyntacticallyValidMetadata, SyntacticallyValidConfig>;

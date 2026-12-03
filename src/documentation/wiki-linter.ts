@@ -47,6 +47,11 @@ function makeTagBadge(name: LintingRuleTag, info: TypeElementInSource[], message
 	return textWithTooltip(`<a href='${href}'>![${name}${message === undefined ? '' : ` ${message}`}](https://img.shields.io/badge/${badge}) </a>`, doc);
 }
 
+function makeRuleVersion(version: string, info: TypeElementInSource[]) {
+	const doc = getDocumentationForType('LinterRuleInformation::version', info, '', { fuzzy: true }).replaceAll('\n', ' ');
+	return textWithTooltip(`<code>${version}</code>`, doc);
+}
+
 function getPageNameForLintingRule(name: LintingRuleNames): string {
 	// convert file-path-validity to 'Linting Rule: File Path Validity'
 	const words = name.split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1));
@@ -304,7 +309,11 @@ function rulesOverview(info: TypeElementInSource[]): string {
 		/* the steps are text, a badge naming them grows with them and squeezes the others */
 		const step = (n: number) => `[${n}](${ConformancePage}#cmd-check-${n})`;
 		const steps = cmdCheckRuns(name).map(r => r.from === r.to ? step(r.from) : `${step(r.from)}–${step(r.to)}`).join(', ');
-		return `| [${rule.name}](${FlowrWikiBaseRef}/${encodeURIComponent(getPageNameForLintingRule(name))}) | ${finds.replaceAll('|', '\\|')}${steps === '' ? '' : `<br><sub>R CMD check ${steps}</sub>`} | ${badges.join(' ')} |`;
+		return `| [${rule.name}](${FlowrWikiBaseRef}/${encodeURIComponent(getPageNameForLintingRule(name))}) ` +
+			   `| ${makeRuleVersion(rule.version, info)} ` +
+			   `| ${finds.replaceAll('|', '\\|')}${steps === '' ? '' : `<br><sub>R CMD check ${steps}</sub>`} ` +
+			   `| ${badges.join(' ')} ` +
+			   '|';
 	}
 	const groups = [...RuleKinds.map(([kind, title]) => [title, names.filter(n => kindOf(n) === kind)] as const), ['Package Files', names.filter(n => kindOf(n) === undefined)] as const];
 	const anchor = (title: string) => `rules-${title.toLowerCase().replaceAll(' ', '-')}`;
@@ -312,8 +321,8 @@ function rulesOverview(info: TypeElementInSource[]): string {
 	return `${toc}\n\n` + groups
 		.map(([title, rules]) => `${section(title, 3, anchor(title))}
 
-| Rule | Finds | Tags |
-| :-- | :-- | :-- |
+| Rule | Version | Finds | Tags |
+| :--  | :--     | :--   | :--  |
 ${rules.map(row).join('\n')}`).join('\n\n');
 }
 
@@ -341,7 +350,7 @@ ${tags}
 
 ${cmdCheckStepsOf(name)}
 
-This rule is a ${certaintyText} rule.
+This rule is a ${certaintyText} rule with version ${makeRuleVersion(rule.info.version, types)}.
  
 ${rule.info.description}\\
 _This linting rule is implemented in ${shortLinkFile(ruleType, types)}._

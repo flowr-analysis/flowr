@@ -58,10 +58,12 @@ const Cache = new WeakMap<AstIdMap, Bindings>();
 
 /** whether the node runs exactly once whenever the code runs: only blocks enclose it, or the branch of `if (TRUE)` */
 function runsOnce(node: RNodeWithParent, idMap: AstIdMap): boolean {
-	for(let child = node, at = RNode.directParent(node, idMap); at !== undefined; child = at, at = RNode.directParent(at, idMap)) {
+	let child = node;
+	for(const at of RNode.iterateParents(node, idMap)) {
 		if(!RExpressionList.is(at) && !(RIfThenElse.is(at) && at.then === child && RLogical.is(at.condition) && at.condition.content)) {
 			return false;
 		}
+		child = at;
 	}
 	return true;
 }

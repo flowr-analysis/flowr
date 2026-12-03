@@ -14,20 +14,14 @@ import type { AstIdMap, RNodeWithParent } from '../../../r-bridge/lang-4.x/ast/m
 import { isNotUndefined } from '../../../util/assert';
 import { SlicingCriterion } from '../../../slicing/criterion/parse';
 
-const fileIdRegex = /^(?<file>.*(\.[rR]))-/;
-
+/** the file of the node, the one of the nearest node around it that names one, `@inline` for code of no file */
 function fuzzyFindFile(node: RNodeWithParent | undefined, idMap: AstIdMap): string {
 	if(node?.info.file) {
 		return node.info.file;
-	} else if(node?.info.id) {
-		const file = fileIdRegex.exec(String(node.info.id));
-		if(file && file.groups?.file.trim()) {
-			return file.groups?.file.trim();
-		}
-	} else if(node?.info.parent) {
-		const parent = idMap.get(node.info.parent);
-		if(parent) {
-			return fuzzyFindFile(parent, idMap);
+	}
+	for(const parent of RNode.iterateParents(node, idMap)) {
+		if(parent.info.file) {
+			return parent.info.file;
 		}
 	}
 	return '@inline';

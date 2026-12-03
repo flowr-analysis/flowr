@@ -177,7 +177,10 @@ function printEnvironmentToLines(env: IEnvironment | undefined): string[] {
 /** label a built-in node: a package export shows as `pkg::fn` (`built-in:stats:acf` becomes `stats::acf`), everything else as its bare name */
 function builtInDisplayName(builtInId: NodeId): string {
 	const pkgFn = NodeId.toPkgFn(builtInId);
-	return pkgFn ? `${pkgFn[0]}::${pkgFn[1]}` : String(builtInId).replace('built-in:', '');
+	if(pkgFn !== undefined) {
+		return `${pkgFn[0]}::${pkgFn[1]}`;
+	}
+	return NodeId.isBuiltIn(builtInId) ? NodeId.fromBuiltIn(builtInId) : String(builtInId);
 }
 
 function vertexToMermaid(info: DataflowGraphVertexInfo, mermaid: MermaidGraph, id: NodeId, idPrefix: string, mark: ReadonlySet<NodeId> | undefined, includeOnlyIds: ReadonlySet<NodeId> | undefined): void {

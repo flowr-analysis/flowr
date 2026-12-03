@@ -111,6 +111,7 @@ export const NOTEBOOK_CELL_ORDER = {
 		tags:          [LintingRuleTag.Reproducibility, LintingRuleTag.Bug, LintingRuleTag.QuickFix],
 		certainty:     LintingRuleCertainty.BestEffort,
 		description:   'Finds notebook cells that read what only a cell further down provides, so the notebook fails or behaves differently when run top to bottom, and offers to move the providing cell up.',
-		defaultConfig: () => ({})
+		defaultConfig: () => ({}),
+		version:       '1.0.0'
 	}
 } as const satisfies LintingRule<NotebookCellOrderResult, MergeableRecord, NotebookCellOrderConfig>;

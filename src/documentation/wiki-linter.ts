@@ -304,7 +304,11 @@ function rulesOverview(info: TypeElementInSource[]): string {
 		/* the steps are text, a badge naming them grows with them and squeezes the others */
 		const step = (n: number) => `[${n}](${ConformancePage}#cmd-check-${n})`;
 		const steps = cmdCheckRuns(name).map(r => r.from === r.to ? step(r.from) : `${step(r.from)}–${step(r.to)}`).join(', ');
-		return `| [${rule.name}](${FlowrWikiBaseRef}/${encodeURIComponent(getPageNameForLintingRule(name))}) | ${finds.replaceAll('|', '\\|')}${steps === '' ? '' : `<br><sub>R CMD check ${steps}</sub>`} | ${badges.join(' ')} |`;
+		return `| [${rule.name}](${FlowrWikiBaseRef}/${encodeURIComponent(getPageNameForLintingRule(name))}) ` +
+			   `| \`${rule.version}\` ` +
+			   `| ${finds.replaceAll('|', '\\|')}${steps === '' ? '' : `<br><sub>R CMD check ${steps}</sub>`} ` +
+			   `| ${badges.join(' ')} ` +
+			   '|';
 	}
 	const groups = [...RuleKinds.map(([kind, title]) => [title, names.filter(n => kindOf(n) === kind)] as const), ['Package Files', names.filter(n => kindOf(n) === undefined)] as const];
 	const anchor = (title: string) => `rules-${title.toLowerCase().replaceAll(' ', '-')}`;
@@ -312,8 +316,8 @@ function rulesOverview(info: TypeElementInSource[]): string {
 	return `${toc}\n\n` + groups
 		.map(([title, rules]) => `${section(title, 3, anchor(title))}
 
-| Rule | Finds | Tags |
-| :-- | :-- | :-- |
+| Rule | Version | Finds | Tags |
+| :--  | :--     | :--   | :--  |
 ${rules.map(row).join('\n')}`).join('\n\n');
 }
 
@@ -341,7 +345,7 @@ ${tags}
 
 ${cmdCheckStepsOf(name)}
 
-This rule is a ${certaintyText} rule.
+This rule is a ${certaintyText} rule with version \`${rule.info.version}\`.
  
 ${rule.info.description}\\
 _This linting rule is implemented in ${shortLinkFile(ruleType, types)}._

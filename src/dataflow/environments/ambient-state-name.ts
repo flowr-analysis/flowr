@@ -125,6 +125,11 @@ export const AmbientStateName = {
 	allOf(this: void, state: KeyedState): AmbientStateName {
 		return AllOfKeyedState[state];
 	},
+	/** the state and the key of a pseudo variable of a keyed state (`#env:PATH` is the entry `PATH` of `env`, `#file:a.csv` the file `a.csv`), if it is one */
+	entryOf(this: void, name: AmbientStateName): { readonly state: string, readonly key: string } | undefined {
+		const colon = name.indexOf(':');
+		return colon > 1 && colon < name.length - 1 ? { state: name.slice(1, colon), key: name.slice(colon + 1) } : undefined;
+	},
 	/** whether `name` is one of these pseudo variables */
 	is(this: void, name: Identifier | undefined): name is AmbientStateName {
 		return typeof name === 'string' && name.startsWith('#');

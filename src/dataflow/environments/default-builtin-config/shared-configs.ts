@@ -259,7 +259,7 @@ export const GgPlotAddons = ['ggdraw', 'last_plot'];
 
 /** The packages exporting magrittr's `%>%`: the tidyverse and friends re-export the very same function. */
 export const MagrittrPipePackages = [PkgName.Magrittr, PkgName.Dplyr, PkgName.Purrr, PkgName.Stringr, PkgName.Tibble,
-	PkgName.TidyR, PkgName.Testthat, PkgName.Magick, PkgName.Promises] as const;
+	PkgName.TidyR, PkgName.Testthat, PkgName.Magick, PkgName.Promises, PkgName.Janitor] as const;
 
 /** The packages re-exporting rlang's tidy-evaluation helpers unchanged. */
 export const TidyEvalPackages = [PkgName.Rlang, PkgName.Dplyr, PkgName.GgPlot2] as const;

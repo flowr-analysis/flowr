@@ -1,4 +1,6 @@
-import { type CellFacts, checkOrder, workingOrders } from './cell-order';
+import type { CellFacts } from './cell-facts-model';
+import { checkOrder } from './cell-session';
+import { workingOrders } from './order-search';
 import { CellGraph } from './cell-graph';
 import type { DataflowGraph } from '../dataflow/graph/graph';
 import { DataflowMermaid } from '../util/mermaid/dfg';
@@ -23,8 +25,16 @@ export const CellOrderMermaid = {
 		const graph = CellGraph.compute(dataflow, facts);
 		const loops = CellGraph.selfLoops(facts).flatMap(h => [...graph.edgesFrom(h.need.id)].map(([to]) => to)
 			.filter(to => facts[h.cell].effects.some(e => 'binds' in e && e.id === to)).flatMap(to => [h.need.id, `${h.need.id}->${to}`]));
-		const mark = new Set<MermaidMarkdownMark>([...checkOrder(facts, facts.map((_, i) => i)).flatMap(f => f.missing.filter(m => !m.soft).map(m => m.id)), ...loops]);
-		return DataflowMermaid.convert({ graph, prefix: 'flowchart BT', includeEnvironments: false, simplified: true, mark, groups: CellGraph.groups(graph, facts, label) }).string;
+		const missing = checkOrder(facts, facts.map((_, i) => i)).flatMap(f => f.missing.filter(m => !m.soft).map(m => m.id));
+		const mark = new Set<MermaidMarkdownMark>([...missing, ...loops]);
+		return DataflowMermaid.convert({
+			graph,
+			prefix:              'flowchart BT',
+			includeEnvironments: false,
+			simplified:          true,
+			mark,
+			groups:              CellGraph.groups(graph, facts, label)
+		}).string;
 	},
 	/** the working orders as a tree of the cells they run first, an order that cannot run all cells ends in a stuck leaf */
 	orders(this: void, facts: readonly CellFacts[], name: (cell: number) => string = i => `cell ${i + 1}`, limit = MaxShownOrders): string {
@@ -42,7 +52,12 @@ export const CellOrderMermaid = {
 				parent = id;
 			}
 			const left = facts.length - order.length;
-			lines.push(left === 0 ? `    style ${parent} stroke:#009e73,stroke-width:3px` : `    ${parent} --> ${parent}_stuck([${label(`stuck, ${left} cell${left === 1 ? '' : 's'} cannot run`)}])`);
+			if(left === 0) {
+				lines.push(`    style ${parent} stroke:#009e73,stroke-width:3px`);
+			} else {
+				const stuck = label(`stuck, ${left} cell${left === 1 ? '' : 's'} cannot run`);
+				lines.push(`    ${parent} --> ${parent}_stuck([${stuck}])`);
+			}
 		}
 		if(orders.length > limit) {
 			lines.push(`    more([${label('and more orders')}])`, '    root -.-> more');

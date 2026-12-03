@@ -6,7 +6,15 @@ import { metaSince } from '../../query-meta';
 import { CellGraph } from '../../../notebook/cell-graph';
 import { CellRunner } from '../../../project/plugins/file-plugins/files/cell-runner';
 import { type CellSplit, cellsInCycle, splitForCycle } from '../../../notebook/cell-split';
-import { affectedCells, analyzeNotebook, analyzeProject, type projectFiles, type CellRunState, describeFailure, describeHazard, describeLinks, describeRunStates, firstWorkingOrder, countOrders, countOrdersOverStates, estimateOrders, boundOrders, type OrderCount, type OrderHazard, projectEntry, orderHazards, type RunStateText, runStates, type CellFacts, type CellIndex, checkOrder, describeNeed, type NotebookCell, type OrderFailure, workingOrders, runsOf } from '../../../notebook/cell-order';
+import { affectedCells, firstWorkingOrder, countOrders, type OrderCount, workingOrders, runsOf } from '../../../notebook/order-search';
+import { analyzeNotebook, analyzeProject } from '../../../notebook/cell-order';
+import { type projectFiles, projectEntry } from '../../../notebook/notebook-cells';
+import { type CellRunState, runStates } from '../../../notebook/run-states';
+import { describeFailure, describeHazard, describeLinks, describeRunStates, type RunStateText, describeNeed } from '../../../notebook/cell-texts';
+import { countOrdersOverStates, estimateOrders, boundOrders } from '../../../notebook/order-count';
+import { type OrderHazard, orderHazards } from '../../../notebook/order-hazards';
+import { type CellFacts, type CellIndex, type NotebookCell } from '../../../notebook/cell-facts-model';
+import { checkOrder, type OrderFailure } from '../../../notebook/cell-session';
 import { CellMoves, type CellRuns, possibleOrders, RunsPerCell } from '../../../notebook/runs-per-cell';
 
 /**

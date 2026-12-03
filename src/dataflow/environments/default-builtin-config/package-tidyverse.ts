@@ -1,3 +1,4 @@
+import { PipePlaceholder } from '../pipe-placeholder';
 import { fn, pkg, Primitive, Overrides, Deprecated } from './define-helpers';
 import { Identifier, PkgName } from '../identifier';
 import { BuiltInProcName } from '../built-in-proc-name';
@@ -24,9 +25,9 @@ export const TidyverseDefinitions = [
 		{ indexOfFunction: 1, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure }),
 	fn(pkg(PkgName.Dplyr, 'if_else'), BuiltInProcName.IfThenElse, { args: { cond: 'condition', yes: 'true', no: 'false' }, props: CallProp.Pure }, Primitive),
 	fn(pkg(PkgName.Magrittr, '%<>%'), BuiltInProcName.Pipe,
-		{ pipePlaceholderName: '.', assignLhs: true, returnLhs: false, rhsMightBeSymbol: true, props: CallProp.Invisible | CallProp.Scope }, Primitive),
+		{ pipePlaceholderName: PipePlaceholder.Magrittr, assignLhs: true, returnLhs: false, rhsMightBeSymbol: true, props: CallProp.Invisible | CallProp.Scope }, Primitive),
 	fn(pkg(PkgName.Magrittr, '%T>%'), BuiltInProcName.Pipe,
-		{ pipePlaceholderName: '.', assignLhs: false, returnLhs: true, rhsMightBeSymbol: true, sig: sig({ lhs: ArgProp.Alias, rhs: ArgProp.Value }) }, Primitive),
+		{ pipePlaceholderName: PipePlaceholder.Magrittr, assignLhs: false, returnLhs: true, rhsMightBeSymbol: true, sig: sig({ lhs: ArgProp.Alias, rhs: ArgProp.Value }) }, Primitive),
 	fn(pkg(PkgName.Purrr, 'map', 'map_lgl', 'map_int', 'map_dbl', 'map_chr'), BuiltInProcName.PurrrFormula,
 		{ props: CallProp.MayPure, args: { '.x': { index: 0, name: '.x' } }, '.f': { index: 1, name: '.f' }, ignore: ['.progress'] }),
 	fn(pkg(PkgName.Purrr, 'pmap', 'pmap_lgl', 'pmap_int', 'pmap_dbl', 'pmap_chr'), BuiltInProcName.PurrrFormula,

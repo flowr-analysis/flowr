@@ -1,5 +1,6 @@
+import { log10Factorial } from '../../../src/util/numbers';
 import { assert, describe, test } from 'vitest';
-import { arraySum, uniqueArray } from '../../../src/util/collections/arrays';
+import { uniqueArray } from '../../../src/util/collections/arrays';
 import { withTreeSitter } from '../_helper/shell';
 import { analyze, testAnalyzerBuilder } from '../_helper/analyzer';
 import { FlowrInlineTextFile } from '../../../src/project/context/flowr-file';
@@ -8,24 +9,24 @@ import { CellGraph } from '../../../src/notebook/cell-graph';
 import { describeOrder } from '../../../src/notebook/order-text';
 import { CellMoves, mayMove, possibleOrders, RunsPerCell } from '../../../src/notebook/runs-per-cell';
 import { DfEdge, EdgeType } from '../../../src/dataflow/graph/edge';
-import { countOrders, countOrdersOverStates, interactionGroups, estimateOrders, boundOrders, runsFrom, sessionsAlong, affectedCells, analyzeNotebook, CellResource, describeFailure, describeLinks, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders, completes, firstWorkingOrder, runsOf, type CellFacts } from '../../../src/notebook/cell-order';
+import { countOrders, affectedCells, workingOrders, completes, firstWorkingOrder, runsOf } from '../../../src/notebook/order-search';
+import { countOrdersOverStates, interactionGroups, estimateOrders, boundOrders } from '../../../src/notebook/order-count';
+import { runsFrom, sessionsAlong, checkOrder } from '../../../src/notebook/cell-session';
+import { analyzeNotebook } from '../../../src/notebook/cell-order';
+import { CellResource, type CellFacts } from '../../../src/notebook/cell-facts-model';
+import { describeFailure, describeLinks } from '../../../src/notebook/cell-texts';
+import { HazardKind, orderHazards } from '../../../src/notebook/order-hazards';
+import { reorderCells } from '../../../src/notebook/reorder-cells';
+import { runStates } from '../../../src/notebook/run-states';
 import type { KnownParser } from '../../../src/r-bridge/parser';
 import { CellRunner } from '../../../src/project/plugins/file-plugins/files/cell-runner';
 import { expFn, fakeSigDb } from '../_helper/sigdb';
+import { type NotebookFormat, NotebookFormats, NotebookText } from '../_helper/notebook';
 import type { SigDbSource } from '../../../src/project/plugins/package-version-plugins/flowr-analyzer-package-versions-sigdb-plugin';
 
-const rmd = (cells: readonly string[]) => cells.map(c => `\`\`\`{r}\n${c}\n\`\`\`\n`).join('\nSome text\n\n');
-
-const rnw = (cells: readonly string[]) => `\\begin{document}\n${cells.map(c => `<<>>=\n${c}\n@\n`).join('\nSome text\n\n')}\\end{document}\n`;
-/** the notebook formats with the file and text each holds the cells in, `script` being `# %%` cells run in one session */
-const Formats = {
-	rmd:         ['nb.Rmd', rmd],
-	qmd:         ['nb.qmd', rmd],
-	script:      ['nb.R', (cells: readonly string[]) => cells.map(c => `# %%\n${c}`).join('\n')],
-	sweave:      ['nb.Rnw', rnw],
-	knitrSweave: ['nb.Rnw', (cells: readonly string[]) => `%\\VignetteEngine{knitr::knitr}\n${rnw(cells)}`]
-} as const;
-type Format = keyof typeof Formats;
+const rmd = (cells: readonly string[]) => NotebookText.rmd(cells);
+const Formats = NotebookFormats;
+type Format = NotebookFormat;
 
 async function factsOf(parser: KnownParser, cells: readonly string[], sigDb?: SigDbSource | false, format: Format = 'rmd') {
 	const [file, text] = Formats[format];
@@ -1548,7 +1549,6 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			});
 		});
 		describe('the bound on the orders', () => {
-			const log10Factorial = (n: number) => arraySum(Array.from({ length: n }, (_, i) => Math.log10(i + 1)));
 			const permutations = (n: number): number[][] => n === 0 ? [[]] : permutations(n - 1).flatMap(p => Array.from({ length: n }, (_, k) => [...p.slice(0, k), n - 1, ...p.slice(k)]));
 			const bounds = (name: string, cells: readonly string[], orders: number | undefined, exact = true) => test(name, async() => {
 				const facts = await scriptFacts(parser, cells);

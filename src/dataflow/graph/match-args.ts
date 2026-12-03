@@ -4,7 +4,7 @@
  */
 import { EmptyArgument, type PotentiallyEmptyRArgument, RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { RParameter } from '../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
-import type { ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
+import type { AstIdMap, ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { NoInfo, RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { type DataflowGraph, FunctionArgument } from './graph';
 import { type DataflowGraphVertexFunctionCall, DfgVertex, VertexType } from './vertex';
@@ -124,6 +124,27 @@ export const MatchArgs = {
 				}
 			}
 		}
+	},
+	/**
+	 * The value of the argument a call binds to the formal one of the `names` is, or else, if it has a `position`, to the formal at that position
+	 * (the formals before it being anonymous), as R matches arguments: named ones first, the rest by position, so a named argument takes
+	 * no place. The first of the `names` that is bound wins. Without a `position` only an argument given by name binds.
+	 * @example
+	 * ```ts
+	 * MatchArgs.valueOf(call.args, ast.idMap, ['parent'], 1); // `parent` of `new.env(TRUE, e)`, or of `new.env(parent = e)`
+	 * ```
+	 */
+	valueOf(this: void, args: readonly FunctionArgument[], idMap: AstIdMap<ParentInformation>, names: readonly BrandedIdentifier[], position?: number): RNode<ParentInformation> | undefined {
+		const given = position === undefined ? args.filter(a => a !== EmptyArgument && FunctionArgument.isNamed(a)) : args;
+		for(const name of names) {
+			const formals = [...Array.from({ length: position ?? 0 }, () => undefined), name];
+			const at = matchArgumentsToParameters(given.map(FunctionArgument.getName), formals).indexOf(formals.length - 1);
+			const arg = at < 0 ? undefined : given[at];
+			if(arg !== undefined && arg !== EmptyArgument) {
+				return RArgument.valueOf(idMap.get(arg.nodeId));
+			}
+		}
+		return undefined;
 	},
 	/** Whether the call hands on the dots of the function it is in (`g(...)`), so that what it binds depends on the calls of that function, see {@link MatchArgs.onCallAndLink}. */
 	handsOnDots(this: void, args: readonly FunctionArgument[], graph: DataflowGraph): boolean {

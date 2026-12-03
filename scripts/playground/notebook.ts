@@ -15,7 +15,13 @@ import { parseSweave } from '../../src/project/plugins/file-plugins/files/flowr-
 import type { SourceRange } from '../../src/util/range';
 import { FlowrConfig, type NotebookConfig } from '../../src/config';
 import { describeOrder } from '../../src/notebook/order-text';
-import { affectedCells, type CellFacts, cellLinks, checkOrder, describeFailure, describeHazard, describeRunStates, orderHazards, reorderCells, runStates, RunState, workingOrders, completes, firstWorkingOrder, runsOf } from '../../src/notebook/cell-order';
+import { affectedCells, workingOrders, completes, firstWorkingOrder, runsOf } from '../../src/notebook/order-search';
+import type { CellFacts } from '../../src/notebook/cell-facts-model';
+import { cellLinks, describeFailure, describeHazard, describeRunStates } from '../../src/notebook/cell-texts';
+import { checkOrder } from '../../src/notebook/cell-session';
+import { orderHazards } from '../../src/notebook/order-hazards';
+import { reorderCells } from '../../src/notebook/reorder-cells';
+import { runStates, RunState } from '../../src/notebook/run-states';
 import { type CellRuns as AssumedRuns, CellMoves, mayMove, possibleOrders, repeats, RunsPerCell } from '../../src/notebook/runs-per-cell';
 import { uniqueArray } from '../../src/util/collections/arrays';
 

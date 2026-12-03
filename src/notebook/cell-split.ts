@@ -1,6 +1,9 @@
 import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
 import { type Line, SourceRange } from '../util/range';
-import { analyzeNotebook, type CellFacts, type CellFactsOptions, type CellIndex, checkOrder, firstWorkingOrder, type NotebookCell, runsFrom, sessionsAlong } from './cell-order';
+import { analyzeNotebook } from './cell-order';
+import type { CellFacts, CellFactsOptions, CellIndex, NotebookCell } from './cell-facts-model';
+import { checkOrder, runsFrom, sessionsAlong } from './cell-session';
+import { firstWorkingOrder } from './order-search';
 
 /** Moving the statement on lines `from` to `to` out of the cell `cell` into a cell of its own just above the cell `before`, or at the end if it is `undefined`. */
 export interface CellSplit {
@@ -87,7 +90,11 @@ export function applySplit(rows: readonly string[], facts: readonly CellFacts[],
 	if(cell.head === undefined) {
 		return undefined;
 	}
-	const fence = [rows[cell.head - 1].replace(/\{\s*r\b[^}]*\}/, '{r}'), ...rows.slice(split.from - 1, split.to), ...cell.tail === undefined ? [] : [rows[cell.tail - 1]]];
+	const fence = [
+		rows[cell.head - 1].replace(/\{\s*r\b[^}]*\}/, '{r}'),
+		...rows.slice(split.from - 1, split.to),
+		...cell.tail === undefined ? [] : [rows[cell.tail - 1]]
+	];
 	const target = split.before === undefined ? undefined : facts[split.before].cell;
 	const at = target === undefined ? rows.length : (target.head ?? target.from) - 1;
 	const next = [...rows.slice(0, at), ...fence, '', ...rows.slice(at)];

@@ -1,3 +1,4 @@
+import { PipePlaceholder } from '../pipe-placeholder';
 import { sig, Forced } from './shared-signatures';
 import { fn, replacement, pkg, Primitive, Deprecated } from './define-helpers';
 import { ExitPointType, NamedAccessOperators } from '../built-in-kinds';
@@ -60,9 +61,9 @@ export const LanguageDefinitions = [
 	fn([':::'], BuiltInProcName.NamespaceAccess, { internal: true, sig: sig({ pkg: ArgProp.NoDefault, name: ArgProp.NoDefault }) }, Primitive),
 	fn(['if'], BuiltInProcName.IfThenElse, { sig: sig({ cond: ArgProp.NoDefault | ArgProp.Forced | ArgProp.Atomic, 'cons.expr': ArgProp.NoDefault, 'alt.expr': 0 }) }, Primitive),
 	/* a pipe hands back what the side it feeds hands back, which `Alias` is what states */
-	fn(['|>'], BuiltInProcName.Pipe, { pipePlaceholderName: '_', assignLhs: false, returnLhs: false, sig: sig({ lhs: ArgProp.Value, rhs: ArgProp.Alias }) }, Primitive),
+	fn(['|>'], BuiltInProcName.Pipe, { pipePlaceholderName: PipePlaceholder.Native, assignLhs: false, returnLhs: false, sig: sig({ lhs: ArgProp.Value, rhs: ArgProp.Alias }) }, Primitive),
 	fn([...Identifier.fromAllIn(MagrittrPipePackages, ['%>%']), ...pkg(PkgName.Magrittr, '%!>%')], BuiltInProcName.Pipe,
-		{ pipePlaceholderName: '.', assignLhs: false, returnLhs: false, rhsMightBeSymbol: true, sig: sig({ lhs: ArgProp.Value, rhs: ArgProp.Alias }) }, Primitive),
+		{ pipePlaceholderName: PipePlaceholder.Magrittr, assignLhs: false, returnLhs: false, rhsMightBeSymbol: true, sig: sig({ lhs: ArgProp.Value, rhs: ArgProp.Alias }) }, Primitive),
 	fn(['function', '\\'], BuiltInProcName.FunctionDefinition, { sig: sig({ arglist: ArgProp.Nse, expr: ArgProp.NoDefault | ArgProp.Nse }) }, Primitive),
 	fn(['for'], BuiltInProcName.ForLoop,
 		{ props: CallProp.Invisible, sig: sig({ var: ArgProp.NoDefault | ArgProp.Nse, seq: ArgProp.NoDefault | ArgProp.Forced, expr: ArgProp.NoDefault }) }, Primitive),

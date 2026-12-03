@@ -20,3 +20,4 @@ export function randomString(length: number, symbols = ALPHABET): string {
 	}
 	return result;
 }
+

@@ -47,6 +47,11 @@ function makeTagBadge(name: LintingRuleTag, info: TypeElementInSource[], message
 	return textWithTooltip(`<a href='${href}'>![${name}${message === undefined ? '' : ` ${message}`}](https://img.shields.io/badge/${badge}) </a>`, doc);
 }
 
+function makeRuleVersion(version: string, info: TypeElementInSource[]) {
+	const doc = getDocumentationForType('LinterRuleInformation::version', info, '', { fuzzy: true }).replaceAll('\n', ' ');
+	return textWithTooltip(`<code>${version}</code>`, doc);
+}
+
 function getPageNameForLintingRule(name: LintingRuleNames): string {
 	// convert file-path-validity to 'Linting Rule: File Path Validity'
 	const words = name.split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1));
@@ -305,7 +310,7 @@ function rulesOverview(info: TypeElementInSource[]): string {
 		const step = (n: number) => `[${n}](${ConformancePage}#cmd-check-${n})`;
 		const steps = cmdCheckRuns(name).map(r => r.from === r.to ? step(r.from) : `${step(r.from)}–${step(r.to)}`).join(', ');
 		return `| [${rule.name}](${FlowrWikiBaseRef}/${encodeURIComponent(getPageNameForLintingRule(name))}) ` +
-			   `| \`${rule.version}\` ` +
+			   `| ${makeRuleVersion(rule.version, info)} ` +
 			   `| ${finds.replaceAll('|', '\\|')}${steps === '' ? '' : `<br><sub>R CMD check ${steps}</sub>`} ` +
 			   `| ${badges.join(' ')} ` +
 			   '|';
@@ -345,7 +350,7 @@ ${tags}
 
 ${cmdCheckStepsOf(name)}
 
-This rule is a ${certaintyText} rule with version \`${rule.info.version}\`.
+This rule is a ${certaintyText} rule with version ${makeRuleVersion(rule.info.version, types)}.
  
 ${rule.info.description}\\
 _This linting rule is implemented in ${shortLinkFile(ruleType, types)}._

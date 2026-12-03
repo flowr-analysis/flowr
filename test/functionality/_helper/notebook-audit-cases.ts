@@ -116,4 +116,7 @@ export const AuditCases: readonly AuditCase[] = [
 	{ name: 'f01-body-reads-unbound', cells: ['print(f())', 'f <- function() undefinedq', 'f <- function() 1'], console: '120 201 / 21' },
 	{ name: 'col12-column-from-failed-cell', cells: ['d$b <- d$a * 2', 'lm(b ~ a, data = d)', 'd <- data.frame(a = 1:3)'], console: '201' },
 	{ name: 'col13-column-value-calls-namesake', cells: ['d <- data.frame(a = 1:3)', 'lm(c ~ a, data = d)', 'd$c <- c(2, 4, 7)'], console: '021' },
+	{ name: 'e05-list2env-null-envir', cells: ['x <- 1', 'e <- list2env(list(y = 1), envir = NULL, parent = emptyenv())', 'print(with(e, x))'], console: ' / 01 10' },
+	{ name: 'r01-role-redefined', cells: ['c <- function(...) "zz"', 'x <- 1; zz <- 2', 'rm(list = c("x"))', 'print(x)'], console: '0123 0132 0213 1023 1032 1302 1320 2013 2103 2130 / 120', imprecise: { why: 'a cell binds c, so which function rm(list = c("x")) calls depends on the order, and flowR takes it to remove nothing, accepting 1203 and 1230, where rm runs before the definition and removes x', console: '0123 0132 0213 1023 1032 1203 1230 1302 1320 2013 2103 2130', knit: '0123 0132 0213 1023 1032 1203 1230 1302 1320 2013 2103 2130' } },
+	{ name: '32-rmall-after-function', cells: ['f <- function() 1', 'rm(list = ls())', 'print(f())'], console: '021 102 / 01' },
 ];

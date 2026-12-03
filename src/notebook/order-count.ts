@@ -372,7 +372,7 @@ class StateCounter {
 
 	/** the parts of the cells left that do not interact, each cell that ties no other one by itself */
 	private parts(left: CellSet, session: Session): CellSet[] {
-		let groups: CellSet[] = [];
+		const groups: CellSet[] = [];
 		const met = new Map<CellNeed, boolean>();
 		const metNow = (need: CellNeed) => met.get(need) ?? met.set(need, this.metForGood(need, left, session)).get(need);
 		for(const tie of this.ties) {
@@ -389,15 +389,16 @@ class StateCounter {
 			});
 			if(read !== 0n) {
 				let part = read | written;
-				const apart: CellSet[] = [];
+				let apart = 0;
 				for(const group of groups) {
 					if((group & part) === 0n) {
-						apart.push(group);
+						groups[apart++] = group;
 					} else {
 						part |= group;
 					}
 				}
-				groups = [...apart, part];
+				groups.length = apart;
+				groups.push(part);
 			}
 		}
 		const tied = groups.reduce((a, b) => a | b, 0n);
@@ -405,12 +406,12 @@ class StateCounter {
 	}
 
 	/** a key no cell left reads cannot change what the rest of an order does, so the state forgets it */
-	private readLater(key: string, left: CellSet): boolean {
+	private readonly readLater = (key: string, left: CellSet): boolean => {
 		return ((this.readersOf.get(key) ?? (this.access === undefined ? this.all : 0n)) & left) !== 0n;
-	}
+	};
 
 	private stateKey(left: CellSet, session: Session, last: CellIndex | undefined): string {
-		return stateKeyOf(this.numbers, { cells: left, last, session, readLater: key => this.readLater(key, left) });
+		return stateKeyOf(this.numbers, { cells: left, last, session, readLater: this.readLater });
 	}
 
 	/** the orders of the cells left, as the cells of each part choose their places among those before */

@@ -44,6 +44,9 @@ export const StackEnvBuiltins = {
 	'.BaseNamespaceEnv': StackEnvKind.Base
 } as const satisfies Record<string, StackEnvKind>;
 
+/** The member of the objects knitr keeps its options in (`opts_chunk`, `opts_knit`) that sets options, `set` of `opts_chunk$set(echo = FALSE)`. */
+export const KnitrOptionSetter: BrandedIdentifier = 'set';
+
 /** The stack env kind the builtin or constant `name` denotes, or `undefined`. */
 export function stackEnvKindByName(name: BrandedIdentifier): StackEnvKind | undefined {
 	return (StackEnvBuiltins as Readonly<Record<BrandedIdentifier, StackEnvKind>>)[name];

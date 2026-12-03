@@ -564,7 +564,9 @@ export function getAllFunctionCallTargets(call: NodeId, graph: DataflowGraph, en
 	if(known !== undefined && info.name !== undefined && !Identifier.getName(info.name).startsWith(UnnamedFunctionCallPrefix)) {
 		functionCallDefs = Resolve.byNameAndType(info.name, known, refType)?.map(d => d.nodeId) ?? [];
 	}
-	const followBits = DfgVertex.hasOrigin(info, BuiltInProcName.Unnamed) || functionCallDefs.length === 0 ? FCallLinkReadBits : EdgeType.Calls;
+	/* `ls()` reads every binding it lists, which it does not call */
+	const listsBindings = DfgVertex.hasOrigin(info, BuiltInProcName.EnvContents);
+	const followBits = !listsBindings && (DfgVertex.hasOrigin(info, BuiltInProcName.Unnamed) || functionCallDefs.length === 0) ? FCallLinkReadBits : EdgeType.Calls;
 	const unbound = known !== undefined && functionCallDefs.length === 0;
 	for(const [target, edge] of graph.edgesFrom(call)) {
 		if(DfEdge.includesType(edge, followBits) && DfEdge.doesNotIncludeType(edge, EdgeType.Argument) && (known !== undefined || !NodeId.isBuiltIn(target))

@@ -21,7 +21,7 @@ import { Ternary } from '../util/logic';
 import { datasetsOf } from '../util/r-datasets';
 import { EdgeType } from '../dataflow/graph/edge';
 import { EnvParent } from '../dataflow/environments/environment-parent';
-import { ChunkOptions, KnitExitState, KnitOptions, PlotState, type Session, SessionKey, startsAfresh } from './cell-states';
+import { ChunkOptions, KnitExitState, KnitOptions, PlotState, type Session, SessionKey, WorkingDirectoryState, startsAfresh } from './cell-states';
 import { type CellEffect, type CellFacts, type CellIndex, type CellNeed, CellResource, type CellSymbol, type NotebookCell, SymbolKind, binds, bindsAnyOf, bindsSymbol, clearsName, column, providedByR, provides, resource, variable } from './cell-facts-model';
 import { rootFrame } from './frame-columns';
 import { checkOrder, doneBefore } from './cell-session';
@@ -134,7 +134,7 @@ export class NeedResolver {
 			const isRelative = d.nodeId !== undefined && typeof d.value === 'string' && d.value !== '' && !RPath.normalize(d.value).startsWith('/');
 			return isRelative ? [[d.nodeId as NodeId, RPath.dirname(RPath.normalize(d.value as string))] as const] : [];
 		}));
-		const bindsWd = (e: CellEffect) => 'binds' in e && e.binds.resource === CellResource.State && e.binds.name === 'wd';
+		const bindsWd = (e: CellEffect) => 'binds' in e && e.binds.resource === CellResource.State && e.binds.name === WorkingDirectoryState.name;
 		this.setsWd = collector.raw.some(r => r.effects.some(e => bindsWd(e.effect)));
 	}
 

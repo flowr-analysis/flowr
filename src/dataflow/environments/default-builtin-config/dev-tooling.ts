@@ -1,5 +1,5 @@
 import { sig, Forced } from './shared-signatures';
-import { fn, pkg, base, readsFile } from './define-helpers';
+import { fn, pkg, base, readsFile, constant } from './define-helpers';
 import { PkgName } from '../identifier';
 import { BuiltInProcName } from '../built-in-proc-name';
 import { ArgProp, CallProp, SemanticCallTag } from '../built-in-props';
@@ -7,6 +7,7 @@ import { KeyedState, UnknownKey } from '../ambient-state-name';
 import { Ambient, AmbientVerb } from '../ambient-effect';
 import { CopiesFiles, Downloads, LoaderSearchPath, LoaderInstalls, ReadsInstalled, ImportSearchPath, SetsEntry, SetsEntryNamedBy } from './shared-configs';
 import type { AnyBuiltInDefinition } from '../built-in-config';
+import { Top } from '../built-in-kinds';
 
 /** The built-in definitions of package management, project tooling, documents, and foreign languages. */
 export const ToolingDefinitions = [
@@ -74,6 +75,8 @@ export const ToolingDefinitions = [
 	/* rendering a document reads it, writes what it renders to (named after the input unless given), and, but for purl, runs its code */
 	fn(pkg(PkgName.Knitr, 'knit', 'knit_child'), BuiltInProcName.Default,
 		{ libFn: true, readAllArguments: true, hasUnknownSideEffects: true, tags: CopiesFiles, sig: sig({ input: Forced.Resource, output: Forced.Resource | ArgProp.Written, '...': ArgProp.Flag }) }),
+	/* the objects knitr keeps its options in, `opts_chunk$set(eval = FALSE)` */
+	constant(pkg(PkgName.Knitr, 'opts_chunk', 'opts_knit'), Top),
 	/* ends knitting after the chunk it is in */
 	fn(pkg(PkgName.Knitr, 'knit_exit'), BuiltInProcName.Default, { libFn: true, props: CallProp.Invisible }),
 	fn(pkg(PkgName.Knitr, 'purl'), BuiltInProcName.DefaultReadAllArgs,

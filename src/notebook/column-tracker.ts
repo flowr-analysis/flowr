@@ -4,7 +4,7 @@ import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { DfgVertex } from '../dataflow/graph/vertex';
 import { Dataflow } from '../dataflow/graph/df-helper';
 import { OriginType } from '../dataflow/origin/dfg-get-origin';
-import { type BrandedIdentifier, type BrandedNamespace, Identifier } from '../dataflow/environments/identifier';
+import { type BrandedIdentifier, type BrandedNamespace, Identifier, PkgName } from '../dataflow/environments/identifier';
 import { builtInLookup } from '../dataflow/environments/query-fn-props';
 import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
 import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
@@ -112,7 +112,7 @@ export class ColumnTracker {
 		const assignment = node === undefined ? undefined : RNode.directParent(node, ast.idMap);
 		const value = RBinaryOp.is(assignment) && assignment.lhs === node ? assignment.rhs : undefined;
 		const fn = RFunctionCall.is(value) ? this.c.calledFunction(value.info.id) : undefined;
-		const madeByDataTable = fn !== undefined && Identifier.getNamespace(fn) === 'data.table';
+		const madeByDataTable = fn !== undefined && Identifier.getNamespace(fn) === PkgName.DataTable;
 		const result = madeByDataTable || RSymbol.is(value) && this.holdsDataTable(value)
 			|| Dataflow.targetsOf(graph, def, EdgeType.Reads).some(t => DfgVertex.isVariableDefinition(graph.getVertex(t)) && this.bindsDataTable(t));
 		this.dataTableDefs.set(def, result);

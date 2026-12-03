@@ -52,6 +52,9 @@ export const WarnsAsErrorsState = resource(CellResource.State, AmbientStateName.
 
 export const WarnLevelState = resource(CellResource.State, 'option:warn');
 
+/** the state of the working directory, which `setwd` changes */
+export const WorkingDirectoryState = resource(CellResource.State, AmbientStateName.bareName(AmbientStateName.workingDirectory));
+
 export const DeviceState = resource(CellResource.State, AmbientStateName.bareName(AmbientStateName.deviceOpener));
 
 /** a package option of knitr, and the values that set it */
@@ -189,21 +192,54 @@ export function holdsCell(set: CellSet, i: CellIndex): boolean {
 	return ((set >> BigInt(i)) & 1n) === 1n;
 }
 
-/** A value of the session by number, the same for the same text, each value turned into text once. */
+/** the text of the entry, the same for entries of the same content whatever order their properties were built in */
+function canonicalText(entry: SessionEntry): string {
+	return JSON.stringify(entry, (_, value: unknown) => {
+		if(typeof value !== 'object' || value === null || Array.isArray(value)) {
+			return value;
+		}
+		return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
+	});
+}
+
+/** the numbers of an entry fit this many below the number of its key, so that the pair is one number of at most 53 bits */
+const EntriesPerKey = 2 ** 32;
+
+/**
+ * A value of the session and the key it is held under by number, the same for the same content, each turned into text once.
+ * @example
+ * ```ts
+ * const numbers = new EntryNumbers();
+ * numbers.numberOf(entry) === numbers.numberOf({ ...entry }); // true
+ * ```
+ */
 export class EntryNumbers {
 	private readonly numbers = new WeakMap<SessionEntry, number>();
 	private readonly texts = new Map<string, number>();
+	private readonly keys = new Map<string, number>();
+	/** the numbers of the entries a state holds, kept to be reused by {@link stateKeyOf} */
+	public readonly held: number[] = [];
 
 	/** the number of the entry */
 	public numberOf(entry: SessionEntry): number {
 		let n = this.numbers.get(entry);
 		if(n === undefined) {
-			const text = JSON.stringify(entry);
+			const text = canonicalText(entry);
 			n = this.texts.get(text) ?? this.texts.size;
 			this.texts.set(text, n);
 			this.numbers.set(entry, n);
 		}
 		return n;
+	}
+
+	/** the number of the entry held under the key, which tells it from the same entry held under another key */
+	public numberOfHeld(key: string, entry: SessionEntry): number {
+		let k = this.keys.get(key);
+		if(k === undefined) {
+			k = this.keys.size;
+			this.keys.set(key, k);
+		}
+		return k * EntriesPerKey + this.numberOf(entry);
 	}
 }
 
@@ -214,19 +250,20 @@ export interface SearchState {
 	/** the cell that ran last, where the next cell may move to depends on it */
 	readonly last?:      CellIndex
 	readonly session:    Session
-	/** the keys of the session that decide what the rest of an order does, all if omitted */
-	readonly readLater?: (key: string) => boolean
+	/** whether the key of the session decides what the rest of an order does, given the cells left, all keys do if omitted */
+	readonly readLater?: (key: string, left: CellSet) => boolean
 }
 
 /** The key of a state: two paths that lead to the same key have the same orders to go on with. */
 export function stateKeyOf(numbers: EntryNumbers, state: SearchState): string {
-	const held: string[] = [];
+	const held = numbers.held;
+	held.length = 0;
 	for(const [key, entry] of state.session) {
-		if(state.readLater === undefined || state.readLater(key)) {
-			held.push(`${key}\u0000${numbers.numberOf(entry)}`);
+		if(state.readLater === undefined || state.readLater(key, state.cells)) {
+			held.push(numbers.numberOfHeld(key, entry));
 		}
 	}
-	held.sort();
+	held.sort((a, b) => a - b);
 	const last = state.last === undefined ? '' : String(state.last);
-	return `${state.cells.toString(36)} ${last} ${held.join('\u0001')}`;
+	return `${state.cells.toString(36)} ${last} ${held.join(',')}`;
 }

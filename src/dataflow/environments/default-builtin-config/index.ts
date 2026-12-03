@@ -32,7 +32,7 @@ import { PrimitiveOpsGuardDefinitions } from './guards-primitive-ops';
 import { formalsOfR, functionsOfR, markFormals } from './r-formals';
 
 export { CallRole, CallRoleTable } from './call-roles';
-export { stackEnvKindByName } from './shared-configs';
+export { stackEnvKindByName, KnitrOptionSetter } from './shared-configs';
 export type { StatedSignature } from './shared-configs';
 export { StackEnvKind, StackEnvBuiltins, PlotFunctionPackages, plotFunctionOwners, namespacePlotFunctions, GgPlotCreate, TinyPlotCrate, GraphicsPlotCreate, PlotCreate, PlotObjectCreate, TinyPlotAddons, GgPlotImplicitAddons, PlotFunctionsWithAddParam, GraphicsPlotAddons, GgPlotAddons, BasePrimitiveTopics, statedSignatureOf, LinkToLastGgPlot, InternalGenerics, RGenerics } from './shared-configs';
 export { FrameColumnRole, FrameColumns, FrameMakerOptions } from './frame-columns';

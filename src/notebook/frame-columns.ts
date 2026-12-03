@@ -3,7 +3,7 @@ import { RNode } from '../r-bridge/lang-4.x/ast/model/model';
 import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { DfgVertex } from '../dataflow/graph/vertex';
 import { Dataflow } from '../dataflow/graph/df-helper';
-import { type BrandedNamespace, Identifier } from '../dataflow/environments/identifier';
+import { type BrandedIdentifier, type BrandedNamespace, Identifier } from '../dataflow/environments/identifier';
 import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RSymbol } from '../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RAccess } from '../r-bridge/lang-4.x/ast/model/nodes/r-access';
@@ -21,10 +21,27 @@ import { NodeValue } from '../dataflow/eval/resolve/node-value';
 import type { ResolveInfo } from '../dataflow/eval/resolve/alias-tracking';
 import { EnvironmentParent } from '../dataflow/environments/environment-parent';
 
-/** what a binding does to the columns of the frame it binds, in the order it does it: add one, drop one, or keep only some (`select(d, a, b)`) */
+/**
+ * What a binding does to the columns of the frame it binds, in the order it does it: add one, drop one, or keep only some (`select(d, a, b)`).
+ * @example `{ add: 'b' }` for `d$b <- 1`, `{ keep: ['a', 'b'] }` for `select(d, a, b)`
+ */
 export type ColumnOp = { readonly add: string } | { readonly drop: string } | { readonly keep: readonly string[] } | { readonly any: true };
 
-export const opColumns = (o: ColumnOp): readonly string[] => 'add' in o ? [o.add] : 'drop' in o ? [o.drop] : 'keep' in o ? o.keep : [];
+/**
+ * The columns the operation names.
+ * @example
+ * ```ts
+ * opColumns({ keep: ['a', 'b'] }); // ['a', 'b']
+ * ```
+ */
+export function opColumns(o: ColumnOp): readonly string[] {
+	if('add' in o) {
+		return [o.add];
+	} else if('drop' in o) {
+		return [o.drop];
+	}
+	return 'keep' in o ? o.keep : [];
+}
 
 /** whether the symbol is the name a call is made by (`c` in `c(1, 2)`), which reads no column */
 function isCalledName(symbol: RNode<ParentInformation>, ast: NormalizedAst): boolean {
@@ -37,6 +54,8 @@ export interface FrameResolution {
 	readonly graph:       DataflowGraph
 	readonly ast:         NormalizedAst
 	readonly resolveInfo: ResolveInfo
+	/** the names some cell binds, which a call of that name may or may not reach, depending on the order of the cells */
+	readonly shadowed:    ReadonlySet<BrandedIdentifier>
 	calledFunction(id: NodeId): Identifier | undefined
 }
 
@@ -123,7 +142,11 @@ export function addedColumns(def: NodeId, c: FrameResolution, keeps: boolean, at
 			return [...before, ...select === undefined ? [] : selection([select.value], c)];
 		}
 		if(plays(FrameColumnRole.Joins) || plays(FrameColumnRole.BindsNamed)) {
-			return [...before, ...args.map((a): ColumnOp => named(a) === undefined || !plays(FrameColumnRole.BindsNamed) ? { any: true } : { add: named(a) as string })];
+			const binds = plays(FrameColumnRole.BindsNamed);
+			return [...before, ...args.map((a): ColumnOp => {
+				const name = named(a);
+				return name === undefined || !binds ? { any: true } : { add: name };
+			})];
 		}
 		if(plays(FrameColumnRole.SetsNames)) {
 			const names = stringsOf(args.find(a => a.name === undefined || named(a) === 'nm'), c);
@@ -152,7 +175,7 @@ export function addedColumns(def: NodeId, c: FrameResolution, keeps: boolean, at
 		if(RFunctionCall.is(node) && DfgVertex.hasOrigin(graph.getVertex(node.info.id), BuiltInProcName.NewEnv)) {
 			return [];
 		}
-		const list = EnvironmentParent.listOf(node, graph);
+		const list = EnvironmentParent.listOf(node, graph, c.shadowed);
 		if(list !== undefined) {
 			const names = list.arguments.map(a => a === EmptyArgument || a.name === undefined ? undefined : String(Identifier.getName(a.name.content)));
 			return names.every(n => n !== undefined) ? names : undefined;
@@ -227,10 +250,27 @@ export function indexedColumns(node: RAccess<ParentInformation>, c: FrameResolut
 	};
 }
 
-/** the strings the argument holds as flowR resolves its value, as `"b"`, `c("a", "b")`, or a variable bound to them, none if not known */
+/** whether the node calls a function by a name some cell binds, so that what the call gives depends on the order of the cells */
+function callsShadowed(node: RNode<ParentInformation>, c: FrameResolution): boolean {
+	return RNode.collectAllIds(node).values().some(id => {
+		return RFunctionCall.isNamed(c.ast.idMap.get(id), c.shadowed);
+	});
+}
+
+/**
+ * The strings the argument holds as flowR resolves its value, as `"b"`, `c("a", "b")`, or a variable bound to them, none if not known
+ * or if the value is made by a call of a function some cell redefines.
+ * @example
+ * ```ts
+ * stringsOf(callOfC, collector); // ['a', 'b'] for `c("a", "b")`, unless a cell defines `c`
+ * ```
+ */
 export function stringsOf(node: RNode<ParentInformation> | typeof EmptyArgument | undefined, c: FrameResolution): readonly string[] {
 	const value = RArgument.valueOf(node);
-	return value === undefined ? [] : NodeValue.stringsOf(value.info.id, c.resolveInfo) ?? [];
+	if(value === undefined || callsShadowed(value, c)) {
+		return [];
+	}
+	return NodeValue.stringsOf(value.info.id, c.resolveInfo) ?? [];
 }
 
 /** the values a call of `c` combines (`c(a, b)`), or the node itself */

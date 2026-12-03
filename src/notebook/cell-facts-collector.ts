@@ -6,9 +6,10 @@ import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { type DataflowGraphVertexInfo, DfgVertex, VertexType } from '../dataflow/graph/vertex';
 import { Dataflow } from '../dataflow/graph/df-helper';
 import { FunctionSemantics } from '../dataflow/fn/function-semantics';
-import { OriginType } from '../dataflow/origin/dfg-get-origin';
+import { NodeValue } from '../dataflow/eval/resolve/node-value';
+import { RValue } from '../dataflow/eval/values/r-value';
 import { type BrandedIdentifier, Identifier } from '../dataflow/environments/identifier';
-import { matchArgumentsToParameters } from '../util/arg-matching';
+import { DotsParameterName, matchArgumentsToParameters } from '../util/arg-matching';
 import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
 import { CallRole, CallRoleTable, statedSignatureOf, statedSignatures } from '../dataflow/environments/default-builtin-config';
 import { attachesPackage } from '../queries/catalog/dependencies-query/function-info/library-functions';
@@ -35,6 +36,7 @@ import { guardFactsOf, typeBitsOf } from '../dataflow/fn/guards/guard-knowledge'
 import { type DataflowGraph, FunctionArgument } from '../dataflow/graph/graph';
 import { EdgeType } from '../dataflow/graph/edge';
 import { type CellDependencies, type CellEffect, type CellFactsOptions, type CellIndex, type CellNeed, CellResource, type CellSymbol, type NotebookCell, SymbolKind, column, resource, takes, variable } from './cell-facts-model';
+import { isRNull } from '../abstract-interpretation/data-frame/arguments';
 import { rootFrame } from './frame-columns';
 import { EnvParent, EnvironmentNames, EnvironmentParent } from '../dataflow/environments/environment-parent';
 import { CellLocator } from './cell-locator';
@@ -126,6 +128,8 @@ export class CellFactsCollector {
 	public readonly removed = new Set<NodeId>();
 	/** the nodes within the body of a function (of the same file, or sourced), which run once the function is called */
 	public readonly bodies:          ReadonlySet<NodeId>;
+	/** the names some cell binds as a variable, so that a call of such a name may call the function of R or the one the cell defines, depending on the order of the cells */
+	public readonly shadowed:        ReadonlySet<BrandedIdentifier>;
 	/** the effects of function bodies by the function definition they are in, which the cells calling the function do */
 	public readonly bodyEffects = new DefaultMap<NodeId, { at: NodeId, effect: CellEffect }[]>(() => []);
 	/** the packages some cell attaches (with those they attach in turn) */
@@ -170,6 +174,7 @@ export class CellFactsCollector {
 		this.raw = cells.map(() => ({ reads: [], effects: [] }));
 		this.qualified = Dataflow.qualifyAll(this.graph);
 		this.bodies = this.bodiesOfFunctions();
+		this.shadowed = this.boundNames();
 		this.opaque = cells.map(() => []);
 		this.opaqueInBodies = this.callsOfUnknownFunctions();
 		this.bindLibraries();
@@ -197,6 +202,12 @@ export class CellFactsCollector {
 		}));
 	}
 
+	/** the names the definitions outside of function bodies bind */
+	private boundNames(): ReadonlySet<BrandedIdentifier> {
+		const defined = this.graph.verticesOfType(VertexType.VariableDefinition).filter(([id]) => !this.bodies.has(id));
+		return new Set(defined.map(([id]) => RString.unquote(NodeId.recoverName(id, this.ast.idMap) ?? '')));
+	}
+
 	/** the calls within function bodies of names nothing defines */
 	private callsOfUnknownFunctions(): readonly NodeId[] {
 		const { graph } = this;
@@ -220,7 +231,7 @@ export class CellFactsCollector {
 	private bindLibraries(): void {
 		for(const lib of this.deps.libraries) {
 			if(lib.nodeId !== undefined && lib.value !== undefined && attachesPackage(lib)) {
-				for(const pkg of [lib.value, ...Dataflow.library.attaches(this.ctx, lib.value)]) {
+				for(const pkg of new Set([lib.value, ...Dataflow.library.attaches(this.ctx, lib.value)])) {
 					this.attachedAnywhere.add(pkg);
 					this.effectOf(lib.nodeId, { binds: resource(CellResource.Package, pkg) });
 				}
@@ -238,7 +249,7 @@ export class CellFactsCollector {
 	/** the names of the data frames and environments the global environment binds, by what holds them */
 	private collectEnvironments(): ReadonlySet<string> {
 		for(const [id] of this.graph.verticesOfType(VertexType.VariableDefinition).filter(([id]) => !this.bodies.has(id) && this.bindsGlobally(id))) {
-			const parent = EnvironmentParent.ofDefinition(id, this.graph, this.ast, this.ctx);
+			const parent = EnvironmentParent.ofDefinition(id, this.graph, this.ast, this.ctx, this.shadowed);
 			if(parent !== undefined) {
 				this.parents.get(RString.unquote(NodeId.recoverName(id, this.ast.idMap) ?? '')).push(parent);
 			}
@@ -256,15 +267,19 @@ export class CellFactsCollector {
 		return CallRoleTable.plays(this.calledFunction(id), role);
 	}
 
-	/** the function a call calls, qualified with its package where known, or the name of a call to a function of R */
+	/**
+	 * The function a call calls, qualified with its package, `undefined` if flowR does not resolve it to one or if some cell binds its name,
+	 * as then the call reaches that binding or the function of R depending on the order the cells run in.
+	 */
 	public calledFunction(id: NodeId): Identifier | undefined {
-		const call = this.graph.getVertex(id);
 		const qualified = this.qualified.get(id);
-		if(qualified !== undefined) {
-			return qualified;
-		}
-		const builtIn = DfgVertex.isFunctionCall(call) && Dataflow.origin(this.graph, id)?.some(o => o.type === OriginType.BuiltInFunctionOrigin);
-		return builtIn ? call.name : undefined;
+		return qualified === undefined || this.shadowed.has(Identifier.getName(qualified)) ? undefined : qualified;
+	}
+
+	/** the truth value of a flag the node resolves to (`TRUE`, `T` unless a cell binds it), `undefined` if it is not known */
+	public flagOf(node: RNode<ParentInformation> | undefined): boolean | undefined {
+		const value = node === undefined ? undefined : NodeValue.soleOf(node.info.id, this.resolveInfo);
+		return value === undefined ? undefined : RValue.truthOf(value);
 	}
 
 	/** the function calls outside of function bodies, with the given origin if any */
@@ -395,19 +410,25 @@ export class CellFactsCollector {
 		return DfgVertex.isFunctionCall(vertex) ? MatchArgs.valueOf(vertex.args, this.ast.idMap, names, position, formals) : undefined;
 	}
 
-	/** the value of the argument of the call written with exactly one of the names, as R does not take it for a formal the name only starts */
+	/**
+	 * The value of the argument of the call written with exactly one of the names, as R does not take it for a formal the name only starts.
+	 * If the formals of the function are known, none if it has none of the names and takes no dots.
+	 */
 	public namedArgOf(call: NodeId, names: readonly BrandedIdentifier[]): RNode<ParentInformation> | undefined {
 		const vertex = this.graph.getVertex(call);
-		if(!DfgVertex.isFunctionCall(vertex)) {
+		const node = this.ast.idMap.get(call);
+		const formals = RFunctionCall.is(node) ? MatchArgs.formalsOf(node, this.graph, this.ctx) : undefined;
+		if(!DfgVertex.isFunctionCall(vertex) || formals !== undefined && !formals.some(f => names.includes(f) || f === DotsParameterName)) {
 			return undefined;
 		}
 		const arg = vertex.args.find(a => a !== EmptyArgument && FunctionArgument.isNamed(a) && names.includes(a.name));
 		return arg === undefined || arg === EmptyArgument ? undefined : RArgument.valueOf(this.ast.idMap.get(arg.nodeId));
 	}
 
-	/** the environment a call is given (`envir`, `env`, `pos`) */
+	/** the environment a call is given (`envir`, `env`, `pos`), none if it is `NULL` */
 	public envArgOf(call: NodeId, position?: number): RNode<ParentInformation> | undefined {
-		return this.argOf(call, EnvironmentNames, position);
+		const env = this.argOf(call, EnvironmentNames, position);
+		return isRNull(env) ? undefined : env;
 	}
 
 	/** the call binding the node (an assignment, a `list2env`, or an evaluation) and the environment it binds in */
@@ -436,14 +457,14 @@ export class CellFactsCollector {
 		}
 		const binder = this.binderOf(id);
 		if(binder?.env !== undefined) {
-			return EnvironmentParent.namesGlobal(binder.env, this.ast.idMap, this.graph);
+			return EnvironmentParent.namesGlobal(binder.env, this.ast.idMap, this.graph, this.shadowed);
 		}
 		return !this.scoped.has(id) && !this.isCall(binder?.call.info.id, BuiltInProcName.ListToEnv) && !this.definedInOtherEnvironment(id);
 	}
 
 	/** whether what the definition is defined by is bound in an environment other than the global one */
 	private definedInOtherEnvironment(id: NodeId): boolean {
-		return Dataflow.targetsOf(this.graph, id, EdgeType.DefinedBy).some(t => EnvironmentParent.inOther(this.graph.getVertex(t), this.ast, this.graph));
+		return Dataflow.targetsOf(this.graph, id, EdgeType.DefinedBy).some(t => EnvironmentParent.inOther(this.graph.getVertex(t), this.ast, this.graph, this.shadowed));
 	}
 
 	/** how the data frame the name holds is kept apart from the rest of the session, if it is */
@@ -477,7 +498,7 @@ export class CellFactsCollector {
 	public loadsGlobally(vertex: DataflowGraphVertexInfo): boolean {
 		const second = DfgVertex.isFunctionCall(vertex) ? vertex.args.filter(FunctionArgument.isPositional)[1] : undefined;
 		const value = second === undefined ? undefined : RArgument.valueOf(this.ast.idMap.get(second.nodeId));
-		return EnvironmentParent.inGlobal(vertex, this.ast, this.graph) ?? (value !== undefined && EnvironmentParent.namesGlobal(value, this.ast.idMap, this.graph));
+		return EnvironmentParent.inGlobal(vertex, this.ast, this.graph, this.shadowed) ?? (value !== undefined && EnvironmentParent.namesGlobal(value, this.ast.idMap, this.graph, this.shadowed));
 	}
 
 	/** the nodes the code of `id` runs at: where a promise is forced, or the evaluation running quoted code, or itself */
@@ -506,6 +527,8 @@ export class CellFactsCollector {
 		if(!RString.is(named)) {
 			return undefined;
 		}
+		const callee = this.graph.getVertex(id);
+		const redefined = DfgVertex.isFunctionCall(callee) && this.shadowed.has(Identifier.getName(callee.name));
 		const asks = (this.plays(id, CallRole.AsksExistence) || this.plays(id, CallRole.GetsIfPresent)) && !this.stopsOn(id);
 		const ofR = baseRExportOwner(named.content.str) !== undefined;
 		return compactRecord({
@@ -513,7 +536,7 @@ export class CellFactsCollector {
 			id,
 			call: false,
 			data: this.envArgOf(id, 1)?.info.id,
-			soft: asks || ofR ? true as const : undefined
+			soft: asks || ofR || redefined ? true as const : undefined
 		});
 	}
 

@@ -20,7 +20,7 @@ import { RPath } from '../util/files';
 import { Ternary } from '../util/logic';
 import { isBaseRPackage } from '../util/r-base-packages';
 import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
-import { AnyName, DeviceState, PlotState, type TrackedState, WarnLevelState, WarnsAsErrorsState, startsAfresh, trackedState } from './cell-states';
+import { AnyName, DeviceState, PlotState, type TrackedState, WarnLevelState, WarnsAsErrorsState, WorkingDirectoryState, startsAfresh, trackedState } from './cell-states';
 import { type CellEffect, type CellIndex, CellResource, SymbolKind, bindsSymbol, resource, variable } from './cell-facts-model';
 import { type CellRead, type CellFactsCollector, type PlacedEffect, StatedSignatures } from './cell-facts-collector';
 import type { Target } from './called-functions';
@@ -195,7 +195,7 @@ export class AmbientEffects {
 	/** whether the read of the state is certain: a read of a file not there needs the file or the directory it is in, other state (the seed, an option) is read either way */
 	private readsOptionally(id: NodeId, { symbol }: TrackedState): boolean {
 		const isFile = symbol.resource === CellResource.File;
-		return this.fileReads.get(id) === true && (symbol.name === 'wd' || isFile) || isFile && this.c.stopsOn(id);
+		return this.fileReads.get(id) === true && (symbol.name === WorkingDirectoryState.name || isFile) || isFile && this.c.stopsOn(id);
 	}
 
 	/** the reads of the state the ambient accesses read */

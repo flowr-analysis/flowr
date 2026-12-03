@@ -2,7 +2,7 @@ import { RNode } from '../r-bridge/lang-4.x/ast/model/model';
 import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { type DataflowGraphVertexFunctionCall, type DataflowGraphVertexInfo, DfgVertex, VertexType } from '../dataflow/graph/vertex';
 import { Identifier } from '../dataflow/environments/identifier';
-import { CallRole, CallRoleTable } from '../dataflow/environments/default-builtin-config';
+import { CallRole, KnitrOptionSetter } from '../dataflow/environments/default-builtin-config';
 import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
 import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RSymbol } from '../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
@@ -40,7 +40,7 @@ function listsAll(c: CellFactsCollector, node: RNode<ParentInformation> | undefi
 	if(known !== node.arguments.length) {
 		return undefined;
 	}
-	return { hidden: RLogical.is(all) ? all.content : all?.lexeme === 'T' };
+	return { hidden: c.flagOf(all) === true };
 }
 
 /**
@@ -74,7 +74,7 @@ export class SessionEffects {
 	public collect(): void {
 		for(const [id, vertex] of this.c.graph.vertices(true)) {
 			this.loadsAndAttaches(id, vertex);
-			const removesGlobally = !this.c.bodies.has(id) || EnvironmentParent.inGlobal(vertex, this.c.ast, this.c.graph) === true;
+			const removesGlobally = !this.c.bodies.has(id) || EnvironmentParent.inGlobal(vertex, this.c.ast, this.c.graph, this.c.shadowed) === true;
 			if(DfgVertex.isFunctionCall(vertex) && DfgVertex.hasOrigin(vertex, BuiltInProcName.Rm) && removesGlobally) {
 				this.removals(id, vertex);
 			}
@@ -102,10 +102,10 @@ export class SessionEffects {
 		if(unseen && bodies.has(id) && this.callsLoad(id, vertex) && this.c.loadsGlobally(vertex)) {
 			this.c.loadsInBodies.push(id);
 		}
-		const unknown = unseen && !bodies.has(id) && !EnvironmentParent.inOther(vertex, ast, this.c.graph);
+		const unknown = unseen && !bodies.has(id) && !EnvironmentParent.inOther(vertex, ast, this.c.graph, this.c.shadowed);
 		if(unknown && this.c.sources(id, vertex)) {
 			this.c.addSource(id);
-		} else if(unseen && bodies.has(id) && !EnvironmentParent.inOther(vertex, ast, this.c.graph) && this.c.sources(id, vertex)) {
+		} else if(unseen && bodies.has(id) && !EnvironmentParent.inOther(vertex, ast, this.c.graph, this.c.shadowed) && this.c.sources(id, vertex)) {
 			this.c.sourcesInBodies.push(id);
 		}
 		if(unknown && into !== undefined) {
@@ -128,7 +128,7 @@ export class SessionEffects {
 	/** the removals of a call of `rm`, by the names it is given or by `list` */
 	private removals(id: NodeId, vertex: CallVertex): void {
 		const ast = this.c.ast;
-		const ignored = this.c.scoped.has(id) || EnvironmentParent.inOther(vertex, ast, this.c.graph);
+		const ignored = this.c.scoped.has(id) || EnvironmentParent.inOther(vertex, ast, this.c.graph, this.c.shadowed);
 		const remove = (e: CellEffect) => ignored ? undefined : this.c.effectOf(id, e);
 		for(const arg of vertex.args.filter(FunctionArgument.isPositional)) {
 			const name = RString.unquote(NodeId.recoverName(arg.nodeId, ast.idMap) ?? '');
@@ -177,12 +177,12 @@ export class SessionEffects {
 		for(const arg of node.arguments.flatMap(a => this.optionArguments(a))) {
 			const name = arg === EmptyArgument ? undefined : String(arg.name?.content);
 			const option = name !== undefined && Object.hasOwn(knitrOptions, name) ? knitrOptions[name] : undefined;
-			const value = RArgument.valueOf(arg);
-			const constant = RLogical.is(value) || RSymbol.is(value) && (value.lexeme === 'T' || value.lexeme === 'F');
 			if(option === undefined) {
 				continue;
 			}
-			if(!constant || option.values.has(value.lexeme)) {
+			const value = RArgument.valueOf(arg);
+			const flag = RLogical.is(value) || RSymbol.is(value) ? this.c.flagOf(value) : undefined;
+			if(flag === undefined || option.values.has(flag ? 'TRUE' : 'FALSE')) {
 				this.c.effect(id, { binds: option.state });
 			} else if(!this.c.bodies.has(id)) {
 				this.c.effect(id, { removes: option.state });
@@ -190,18 +190,15 @@ export class SessionEffects {
 		}
 	}
 
-	/** the options of knitr a call of `opts_chunk$set` or `opts_knit$set` sets, unless the object it is called on is a definition of the code */
+	/** the options of knitr a call of `opts_chunk$set` or `opts_knit$set` sets, as the object it is called on is the one of knitr and no definition of the code */
 	private optionsSetBy(node: RNode<ParentInformation> | undefined): Readonly<Record<string, KnitrOption>> | undefined {
 		const fn = RFunctionCall.isUnnamed(node) ? node.calledFunction : undefined;
-		if(!RAccess.isNamed(fn) || !RSymbol.is(fn.accessed)) {
+		if(!RAccess.isNamed(fn) || !RSymbol.is(fn.accessed) || fn.access[0].value?.lexeme !== KnitrOptionSetter) {
 			return undefined;
 		}
-		const member = fn.access[0].value?.lexeme;
-		const shadowed = Dataflow.origin(this.c.graph, fn.accessed.info.id)?.some(o => o.type === OriginType.ReadVariableOrigin) === true;
-		if(member === undefined || shadowed || !CallRoleTable.isKnitrOptionSetter(Identifier.getName(Identifier.make(member)))) {
-			return undefined;
-		}
-		return KnitrOptions.get(String(Identifier.getName(fn.accessed.content)));
+		const constant = Dataflow.origin(this.c.graph, fn.accessed.info.id)?.find(o => o.type === OriginType.ConstantOrigin && NodeId.isBuiltIn(o.id));
+		const object = constant !== undefined && NodeId.isBuiltIn(constant.id) ? NodeId.fromBuiltIn(constant.id) : undefined;
+		return object === undefined || this.c.shadowed.has(object) ? undefined : KnitrOptions.get(object);
 	}
 
 	/** the arguments setting options, those of a `list(...)` given without a name as well */

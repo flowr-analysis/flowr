@@ -13,7 +13,7 @@ import { type CellRunState, runStates } from '../../../notebook/run-states';
 import { describeFailure, describeHazard, describeLinks, describeRunStates, type RunStateText, describeNeed } from '../../../notebook/cell-texts';
 import { countOrdersOverStates, estimateOrders, boundOrders } from '../../../notebook/order-count';
 import { type OrderHazard, orderHazards } from '../../../notebook/order-hazards';
-import { type CellFacts, type CellIndex, type NotebookCell } from '../../../notebook/cell-facts-model';
+import type { CellFacts, CellIndex, NotebookCell } from '../../../notebook/cell-facts-model';
 import { checkOrder, type OrderFailure } from '../../../notebook/cell-session';
 import { CellMoves, type CellRuns, possibleOrders, RunsPerCell } from '../../../notebook/runs-per-cell';
 

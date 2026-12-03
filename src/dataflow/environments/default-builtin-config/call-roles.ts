@@ -1,8 +1,16 @@
-import { type BrandedIdentifier, Identifier, PkgName } from '../identifier';
+import { Identifier, PkgName } from '../identifier';
 
 /**
  * What a call does that code following the flow of a notebook relies on, beyond what its processor and tags state.
- * A role is given to the call as flowR resolved it, so a user definition of the same name never plays one.
+ * A role is given to the call as flowR resolved it, so a user definition of the same name never plays one. As flowR resolves a call
+ * by what the code defines before it, a notebook whose cells run in another order may reach the function of R or the definition instead,
+ * so a notebook gives a role to no call of a name some cell binds as a variable (see `CellFactsCollector.calledFunction`).
+ * To add a role, add a member and the functions that play it to the table below.
+ * @example
+ * ```ts
+ * // a role of `nchar`, played by `base::nchar`
+ * CallRoles.set(CallRole.CountsCharacters, [Identifier.make('nchar', PkgName.Base)]);
+ * ```
  */
 export enum CallRole {
 	/**
@@ -71,11 +79,8 @@ const CallRoles: ReadonlyMap<CallRole, readonly Identifier[]> = new Map([
 	[CallRole.SetsParentEnvironment, [Identifier.make('parent.env<-', PkgName.Base)]]
 ]);
 
-/** The member of the objects knitr keeps its options in (`opts_chunk`, `opts_knit`) that sets options. */
-const KnitrOptionSetter: BrandedIdentifier = 'set';
-
 /**
- * Helper object for the {@link CallRole}s of functions and the knitr option objects.
+ * Helper object for the {@link CallRole}s of functions.
  * @helper dataflow
  */
 export const CallRoleTable = {
@@ -89,9 +94,5 @@ export const CallRoleTable = {
 	 */
 	plays(this: void, fn: Identifier | undefined, role: CallRole): boolean {
 		return fn !== undefined && CallRoles.get(role)?.some(f => Identifier.matches(fn, f)) === true;
-	},
-	/** Whether `member` is the member of a knitr option object that sets options (`set` of `opts_chunk$set(echo = FALSE)`). */
-	isKnitrOptionSetter(this: void, member: BrandedIdentifier): boolean {
-		return member === KnitrOptionSetter;
 	}
 } as const;

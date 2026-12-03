@@ -7,7 +7,7 @@ import { r } from '@codemirror/legacy-modes/mode/r';
 import { yaml } from '@codemirror/legacy-modes/mode/yaml';
 import { stex } from '@codemirror/legacy-modes/mode/stex';
 import type { INotebookContent } from '@jupyterlab/nbformat';
-import { cellOptionLines, globalChunkOptions, isExecutableCell, parseRMarkdownFile, RTagRegex } from '../../src/project/plugins/file-plugins/files/flowr-rmarkdown-file';
+import { cellOptionLines, globalChunkOptions, type InlineCode, isExecutableCell, parseRMarkdownFile, RTagRegex } from '../../src/project/plugins/file-plugins/files/flowr-rmarkdown-file';
 import { button, counted, el, showDialog, withIcon, wrap } from '../page-lib/dom';
 import { codeOfInput, isRSession, parseRSession, PromptWidth } from './r-session';
 import { jupyterRecordedRuns } from '../../src/project/plugins/file-plugins/files/flowr-jupyter-file';
@@ -35,6 +35,9 @@ const MarkdownCellMarker = /^#\s?%%.*\[markdown\]/i;
 const Fence = /^\s*(`{3,}|~{3,})/;
 const LineBreak = /\r\n|\r|\n/;
 
+/** the opening of inline R code, an `r` or `{r}` after the backtick, see `InlineCodeRegex` */
+const InlineOpen = /^`(?:r|\{r\})[ \t]+(?=[^`]*`)/;
+
 function prose(stream: StringStream, opens: boolean): string | null {
 	if(opens && stream.match(/^#{1,6}\s.*/)) {
 		return 'heading';
@@ -57,20 +60,23 @@ function prose(stream: StringStream, opens: boolean): string | null {
 }
 
 interface MarkdownState {
-	zone:  'start' | 'frontmatter' | 'prose' | 'chunk' | 'foreign'
-	fence: string
-	inner: unknown
+	zone:    'start' | 'frontmatter' | 'prose' | 'chunk' | 'foreign'
+	fence:   string
+	inner:   unknown
+	/** the state of the R in inline code of the text, while in it */
+	inline?: unknown
 }
 
 const rParser: StreamParser<unknown> = r;
 const yamlParser: StreamParser<unknown> = yaml;
 const startOf = (parser: StreamParser<unknown>) => parser.startState?.(2) ?? {};
-const copyOf = (parser: StreamParser<unknown>, state: unknown) => parser.copyState?.(state) ?? state;
+/* a parser without a copy of its own gets the shallow one StreamLanguage gives its top parser, sharing the state corrupts cached lines */
+const copyOf = (parser: StreamParser<unknown>, state: unknown) => parser.copyState?.(state) ?? (typeof state === 'object' && state !== null ? { ...state } : state);
 
 const markdownDocument: StreamParser<MarkdownState> = {
 	name:       'rmarkdown',
 	startState: () => ({ zone: 'start', fence: '', inner: undefined }),
-	copyState:  state => ({ ...state, inner: state.zone === 'chunk' ? copyOf(rParser, state.inner) : state.zone === 'frontmatter' ? copyOf(yamlParser, state.inner) : state.inner }),
+	copyState:  state => ({ ...state, inner: state.zone === 'chunk' ? copyOf(rParser, state.inner) : state.zone === 'frontmatter' ? copyOf(yamlParser, state.inner) : state.inner, inline: state.inline === undefined ? undefined : copyOf(rParser, state.inline) }),
 	token(stream, state) {
 		if(stream.sol()) {
 			const line = stream.string;
@@ -90,7 +96,8 @@ const markdownDocument: StreamParser<MarkdownState> = {
 			}
 			const fence = Fence.exec(line)?.[1];
 			if(fence !== undefined && state.zone === 'prose') {
-				state.zone = RTagRegex.test(line) ? 'chunk' : 'foreign';
+				/* the pattern is that of the info string after the fence, not of the whole line */
+				state.zone = RTagRegex.test(line.slice(line.indexOf(fence) + fence.length).trim()) ? 'chunk' : 'foreign';
 				state.fence = fence;
 				state.inner = startOf(rParser);
 				stream.skipToEnd();
@@ -111,11 +118,30 @@ const markdownDocument: StreamParser<MarkdownState> = {
 				stream.skipToEnd();
 				return 'monospace';
 			default:
-				return prose(stream, stream.sol());
+				return inlineR(stream, state);
 		}
 	},
 	languageData: { commentTokens: { line: '#' } }
 };
+
+/** the text of a document, with the R of its inline code highlighted as R, up to the closing backtick on the same line */
+function inlineR(stream: StringStream, state: MarkdownState): string | null {
+	if(state.inline !== undefined && stream.sol()) {
+		state.inline = undefined;
+	}
+	if(state.inline === undefined) {
+		if(stream.match(InlineOpen)) {
+			state.inline = startOf(rParser);
+			return 'meta';
+		}
+		return prose(stream, stream.sol());
+	}
+	if(stream.eat('`')) {
+		state.inline = undefined;
+		return 'meta';
+	}
+	return rParser.token(stream, state.inline);
+}
 
 interface ScriptState {
 	text:  boolean
@@ -1046,8 +1072,106 @@ function runStatus(state: EditorState, cells: readonly Cell[], runs: readonly Ce
 	return status;
 }
 
+/** inline code of the text, keyed by its expression and how often the same expression stands before it, so edits elsewhere keep its value */
+interface Inline extends InlineCode {
+	readonly key: string
+}
+
+function inlineOf(state: EditorState, markdown: boolean): Inline[] {
+	if(!markdown) {
+		return [];
+	}
+	const seen = new Map<string, number>();
+	return parseRMarkdownFile(state.doc.toString()).inline.map(i => {
+		const n = seen.get(i.code) ?? 0;
+		seen.set(i.code, n + 1);
+		return { ...i, key: `${i.code}\u0000${n}` };
+	});
+}
+
+/** the inline code knitr runs after `cell`, up to the next code cell that runs, or before the first without a cell */
+function inlineAfter(state: EditorState, markdown: boolean, cells: readonly Cell[], cell: Cell | undefined): Inline[] {
+	const code = codeCells(cells).filter(c => c.runs);
+	const from = cell === undefined ? 0 : cell.tail ?? cell.to;
+	const next = code.find(c => c.from > from);
+	const to = next === undefined ? Infinity : next.head ?? next.from;
+	return inlineOf(state, markdown).filter(i => i.line > from && i.line < to);
+}
+
+/** evaluates inline code where knitr would, printing the class of its value and the value as knitr writes it into the text */
+const inlineValueCode = (expr: string) => `invisible(local({
+	v <- eval(quote({
+${expr}
+	}), globalenv())
+	shown <- if(is.numeric(v)) format(v, digits = getOption("digits")) else tryCatch(as.character(v), error = function(e) format(v))
+	cat(class(v)[1L], "\\x1f", paste(shown, collapse = ", "), sep = "")
+}))`;
+
+/** what inline code gave when it last ran: its value with its class, or the error it raised, and the warnings on the way */
+interface InlineValue {
+	readonly value:    string
+	readonly type:     string
+	readonly error:    boolean
+	readonly warnings: readonly string[]
+}
+
+/** reads the value of an inline run from the lines the runner wrote */
+function inlineValueOf(out: HTMLElement): InlineValue {
+	const lines = [...out.children].filter(c => c.nodeName === 'DIV' && !c.classList.contains('runr-meter'));
+	const text = (c: Element) => c.textContent ?? '';
+	const failed = lines.find(c => c.classList.contains('bad'));
+	const warnings = lines.filter(c => c.classList.contains('note')).map(text);
+	if(failed !== undefined) {
+		return { value: text(failed).replace(/^Error:\s*/, ''), type: 'error', error: true, warnings };
+	}
+	const printed = lines.filter(c => c.classList.length === 0).map(text).join('');
+	const split = printed.lastIndexOf('\u001f');
+	return split < 0
+		? { value: printed, type: '', error: false, warnings }
+		: { value: printed.slice(split + 1), type: printed.slice(0, split).trim(), error: false, warnings };
+}
+
+/** how a value of an R class reads in the text */
+const InlineLooks: Readonly<Record<string, string>> = { numeric: 'num', integer: 'num', complex: 'num', difftime: 'num', character: 'str', factor: 'str', Date: 'str', POSIXct: 'str', logical: 'lgl', NULL: 'null' };
+/** values longer than this are cut, the whole value is in the title */
+const MaxInlineValue = 48;
+
+class InlineChip extends WidgetType {
+	constructor(readonly shown: InlineValue) {
+		super();
+	}
+	eq(other: InlineChip): boolean {
+		return other.shown === this.shown;
+	}
+	toDOM(): HTMLElement {
+		const { value, type, error, warnings } = this.shown;
+		const look = error ? 'error' : value === '' ? 'null' : InlineLooks[type] ?? 'other';
+		const cut = value.length > MaxInlineValue ? `${value.slice(0, MaxInlineValue - 1)}\u2026` : value;
+		const chip = el('span', `cm-inline-value cm-inline-${look}${warnings.length > 0 ? ' cm-inline-warned' : ''}`, error ? `error: ${cut}` : look === 'null' ? (type === '' ? 'nothing' : `empty ${type}`) : cut);
+		chip.title = [error ? `the inline code failed: ${value}` : `${type === '' ? 'value' : type}, as knitr writes it into the text: ${value}`, ...warnings].join('\n');
+		return chip;
+	}
+	ignoreEvent(): boolean {
+		return false;
+	}
+}
+
+/** the value of each inline code that ran, shown right after its closing backtick */
+function inlineChips(state: EditorState, markdown: boolean, values: ReadonlyMap<string, InlineValue>): Range<Decoration>[] {
+	return values.size === 0 ? [] : inlineOf(state, markdown).flatMap(i => {
+		const shown = values.get(i.key);
+		if(shown === undefined || i.line > state.doc.lines) {
+			return [];
+		}
+		const line = state.doc.line(i.line);
+		const close = line.text.indexOf('`', i.col - 1 + i.code.length);
+		return close < 0 ? [] : [Decoration.widget({ widget: new InlineChip(shown), side: 1 }).range(line.from + close + 1)];
+	});
+}
+
 function cellRunning(file: string, markdown: boolean, run: CellRunner): { readonly runs: CellRuns, readonly shown: Extension, readonly took: ReadonlyMap<number, number>, readonly ran: (state: EditorState) => readonly CellRun[], readonly fixpoint: (view: EditorView) => Promise<void> } {
 	const took = new Map<number, number>();
+	const inlineValues = new Map<string, InlineValue>();
 	const history: CellRun[] = [];
 	/* before the first run here, what the notebook recorded: its cells in the order of their execution counts */
 	/* a transcript ran its commands top to bottom, as they read when it was opened */
@@ -1067,14 +1191,36 @@ function cellRunning(file: string, markdown: boolean, run: CellRunner): { readon
 		}
 		return box.lastElementChild as HTMLElement;
 	}
+	/* the first evaluation of a fresh run starts over, whether that is a cell or inline code above every cell */
 	const runs: CellRuns = (view, picked, cells, fresh = false) => {
-		return picked.filter(c => c.kind === 'code' && c.runs).reduce((before, cell, at) => before.then(async() => {
+		let startOver = fresh;
+		const exec = async(code: string, title: string, into: HTMLElement) => {
+			const clean = startOver;
+			startOver = false;
+			const ran = await run(code, title, into, clean);
+			if(clean) {
+				history.length = 0;
+				inlineValues.clear();
+			}
+			return ran;
+		};
+		const runInline = async(inline: readonly Inline[]) => {
+			for(const i of inline) {
+				const out = el('div');
+				if(await exec(inlineValueCode(i.code), `inline L${i.line}`, out) !== undefined) {
+					inlineValues.set(i.key, inlineValueOf(out));
+					view.dispatch({ effects: outputsChanged.of(null) });
+				}
+			}
+		};
+		const first = codeCells(cells).find(c => c.runs);
+		const steps = picked.filter(c => c.kind === 'code' && c.runs);
+		/* a document without a cell that runs still has its inline code when it all runs */
+		const start = first === undefined || steps[0] === first ? runInline(inlineAfter(view.state, markdown, cells, undefined)) : Promise.resolve();
+		return steps.reduce((before, cell) => before.then(async() => {
 			const body = outputOf(view, codeIndex(cell, cells));
 			const code = codeOf(view.state, cell);
-			const ran = await run(code, runTitle(file, cell, cells), body, fresh && at === 0);
-			if(fresh && at === 0) {
-				history.length = 0;
-			}
+			const ran = await exec(code, runTitle(file, cell, cells), body);
 			if(ran !== undefined) {
 				history.push({ cell: codeIndex(cell, cells), code, ms: ran });
 				const times = history.filter(h => h.cell === codeIndex(cell, cells)).length;
@@ -1089,14 +1235,15 @@ function cellRunning(file: string, markdown: boolean, run: CellRunner): { readon
 				}
 				took.set(codeIndex(cell, cells), ran);
 				view.dispatch({ effects: outputsChanged.of(null) });
+				await runInline(inlineAfter(view.state, markdown, cellsOf(view.state, markdown), headedAt(view.state, markdown, cell.head) ?? cell));
 			}
-		}), Promise.resolve());
+		}), start);
 	};
 	function blocks(state: EditorState): DecorationSet {
 		const code = codeCells(cellsOf(state, markdown));
-		return Decoration.set([...outputs].filter(([index]) => code[index] !== undefined).map(([index, box]) => {
+		return Decoration.set([...[...outputs].filter(([index]) => code[index] !== undefined).map(([index, box]) => {
 			return Decoration.widget({ widget: new CellOutput(box), block: true, side: 1 }).range(lastLine(state.doc, code[index]).to);
-		}), true);
+		}), ...inlineChips(state, markdown, inlineValues)], true);
 	}
 	const shown = StateField.define<DecorationSet>({
 		create:  blocks,
@@ -1615,7 +1762,7 @@ export function notebookCells(name: string, run: CellRunner, menu: CellMenu): Ex
 		editable ? inserters(markdown) : [],
 		NotebookRun.of((view, fresh) => {
 			const cells = cellsOf(view.state, markdown);
-			return cells.some(c => c.kind === 'code') ? runs(view, cells, cells, fresh) : undefined;
+			return cells.some(c => c.kind === 'code') || inlineOf(view.state, markdown).length > 0 ? runs(view, cells, cells, fresh) : undefined;
 		}),
 		ViewPlugin.fromClass(class {
 			decorations: DecorationSet;
@@ -1715,6 +1862,14 @@ const cellLook = EditorView.theme({
 	'.cm-cell-status, .cm-cell-took, .cm-cell-skipped, .cm-cell-add': { fontFamily: 'system-ui, sans-serif', fontSize: '.68rem' },
 	'.cm-cell-status':                                                { color: 'var(--muted)', border: '1px solid var(--border)', borderRadius: '3px', padding: '0 4px', cursor: 'help' },
 	'.cm-cell-issue':                                                 { color: '#d55e00', borderColor: '#d55e00' },
+	'.cm-inline-value':                                               { marginLeft: '.3rem', padding: '0 .3rem', borderRadius: '4px', fontFamily: 'var(--mono, monospace)', fontSize: '.85em', whiteSpace: 'pre', cursor: 'help', backgroundColor: 'color-mix(in srgb, var(--chip) 14%, transparent)', boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--chip) 45%, transparent)', color: 'var(--fg)', '--chip': 'var(--muted)' },
+	'.cm-inline-value::before':                                       { content: '"\\2192 "', color: 'var(--chip)' },
+	'.cm-inline-num':                                                 { '--chip': '#0072b2' },
+	'.cm-inline-str':                                                 { '--chip': '#009e73' },
+	'.cm-inline-lgl':                                                 { '--chip': '#cc79a7' },
+	'.cm-inline-null':                                                { color: 'var(--muted)', fontStyle: 'italic' },
+	'.cm-inline-error':                                               { '--chip': '#d55e00', color: '#d55e00' },
+	'.cm-inline-warned':                                              { boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--chip) 45%, transparent), inset 0 -2px 0 #e69f00' },
 	'.cm-cell-took':                                                  { color: 'var(--muted)', fontVariantNumeric: 'tabular-nums' },
 	'.cm-cell-skipped':                                               { fontStyle: 'italic', color: 'var(--muted)', padding: '0 .4rem', border: '1px dashed var(--border)', borderRadius: '1rem' },
 	'.cm-cell-note, .cm-cell-head[data-note]::after':                 {

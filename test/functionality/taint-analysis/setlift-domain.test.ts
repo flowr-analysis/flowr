@@ -25,7 +25,7 @@ function topAndBottomCases(create: (d: ReadonlySet<symbol>) => AnyAbstractDomain
 
 describe('SetLift Domain', () => {
 	describe('Minimal Lattice', () => {
-		const minimalDomain = new FiniteDomainBuilder().addLeqOrder(Bottom, Top).build().setLift();
+		const minimalDomain = new FiniteDomainBuilder().addLeqOrder(Bottom, Top).build().lift();
 		const create = (value: AbstractValue<SetLiftDomain<Top, Bottom, [symbol]>>) => minimalDomain.create(value);
 		topAndBottomCases(create);
 	});
@@ -39,7 +39,7 @@ describe('SetLift Domain', () => {
 			.setTop(T)
 			.addLeqOrder(B, T)
 			.build()
-			.setLift();
+			.lift();
 
 		const create = (value: AbstractValue<SetLiftDomain<Top, Bottom, [symbol]>>) => customTopAndBottom.create(new Set(value));
 		topAndBottomCases(create, new Set([T]), new Set([B]));
@@ -62,7 +62,7 @@ describe('SetLift Domain', () => {
 			.addLeqOrder(E, Top)                  //       \   | |   /
 			.addLeqOrder(F, Top)                  //        \  | |  /
 			.build()                              //           Bot
-			.setLift();
+			.lift();
 
 		const create = (value: AbstractValue<SetLiftDomain<Top, Bottom, [symbol]>>) => lattice.create(new Set(value));
 		topAndBottomCases(create);

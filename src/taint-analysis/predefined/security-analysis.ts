@@ -30,10 +30,22 @@ export const NetworkProtocolRegex = /^(https?|ftps?):\/\//;
 const protocolTaint: TaintConditionFunction<typeof securityDomain> =
 	([path]) => typeof path === 'string' && NetworkProtocolRegex.test(path) ? NetworkInput : FileInput;
 
+const securitySources = [UserInput, NetworkInput, FileInput] as const;
+
 /** Tainted input on any argument leads to Bottom taint at sinks */
 const securitySinkCondition: TaintConditionFunction<typeof securityDomain> =
-	(_args, taints) => taints.some(taint => taint.value === UserInput || taint.value === NetworkInput || taint.value === FileInput) ? Bottom
-		: taints.length > 0 ? AbstractDomain.joinAll(taints).value : Top;
+	(_args, taints) => {
+		const containsSource = taints.some(taint =>
+			!taint.isTop()
+			&& securitySources.some(source => taint.create(source).leq(taint))
+		);
+
+		return containsSource
+			? Bottom
+			: taints.length > 0
+				? AbstractDomain.joinAll(taints).value
+				: Top;
+	};
 
 export const securityAnalysis = TaintAnalysisDefinition.create('security', securityDomain)
 	.on(TaintFnCategory.pureAlias)
@@ -137,3 +149,5 @@ export const securityAnalysis = TaintAnalysisDefinition.create('security', secur
 		return f.functionName ? `Untrusted input reached security-sensitive sink function '${f.functionName}' [${f.locString}]`
 			: `Untrusted input reached a security-sensitive sink (possible code or command injection) [${f.locString}]`;
 	});
+
+export const securityAnalysisLifted = securityAnalysis.lift();

@@ -1,8 +1,7 @@
 import { describe, test } from 'vitest';
 import { testTaintAnalysis, type TaintAnalysisExpectation } from '../helper';
 import { decorateLabelContext, label } from '../../_helper/label';
-import { securityAnalysisLifted } from '../../../../src/taint-analysis/predefined/security-analysis-lifted';
-import { FileInput, NetworkInput, UserInput } from '../../../../src/taint-analysis/predefined/security-analysis';
+import { securityAnalysisLifted, FileInput, NetworkInput, UserInput  } from '../../../../src/taint-analysis/predefined/security-analysis';
 import { Top, Bottom } from '../../../../src/abstract-interpretation/domains/lattice';
 import { testLoopFixpoint } from '../loop-helper';
 

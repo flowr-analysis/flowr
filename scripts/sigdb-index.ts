@@ -1,8 +1,4 @@
-/**
- * Reads the bundled signature database into the two flat tables both generated pages search:
- * one line per package, one line per exported name. Shared so the landing page and the full
- * signature browser never disagree about what flowR knows.
- */
+// Reads the bundled signature database into the flat tables the landing page and the signature browser search
 import { contextFromInput } from '../src/project/context/flowr-analyzer-context';
 import zlib from 'zlib';
 import ts from 'typescript';
@@ -13,7 +9,6 @@ import { execFileSync } from 'child_process';
 import { MergedSignatureSource, SigDatabase, SigDatabaseSet, type PackageSignatureSource } from '../src/project/sigdb/reader';
 import { defaultSigDbPaths } from '../src/project/sigdb/manifest';
 import { FnPropNames } from '../src/project/sigdb/schema';
-/* the plain function lists rather than the query module, which would pull in half the analyzer */
 import { LibraryFunctions } from '../src/queries/catalog/dependencies-query/function-info/library-functions';
 import { SourceFunctions } from '../src/queries/catalog/dependencies-query/function-info/source-functions';
 import { computeReadFunctions } from '../src/queries/catalog/dependencies-query/function-info/read-functions';
@@ -37,49 +32,42 @@ export interface PackageEntry {
 	readonly name:      BrandedNamespace;
 	readonly version:   string;
 	readonly base:      boolean;
-	/** monthly CRAN downloads, the one popularity number the database carries */
+	/** monthly CRAN downloads */
 	readonly downloads: number;
-	/** how many releases the database holds, and the year of the first one */
 	readonly releases:  number;
 	readonly since:     number;
-	/** CRAN no longer ships it: its newest source tarball only exists under `src/contrib/Archive` */
+	/** CRAN no longer ships it */
 	readonly archived:  boolean;
-	/** when its newest known release came out, as a timestamp */
+	/** timestamp of its newest known release */
 	readonly latest:    number;
-	/** the source files its exports live in, which each of them names by position rather than by path */
+	/** the source files its exports live in, which exports name by position */
 	readonly files:     readonly string[];
-	/** the repository the newest known release came from (`cran`, `bioc`, ...), where the database records one */
+	/** the repository of the newest release (`cran`, `bioc`, ...) */
 	readonly source?:   string;
-	/** every exported name, with what the database records about it */
 	readonly exports:   ReadonlyMap<string, ExportEntry>;
 }
 
 export interface SigIndex {
-	/** the newest release the database knows (`Aug 2026`), which is how current it is */
+	/** the newest release the database knows (`Aug 2026`) */
 	readonly updated:        string;
 	/** base R first, then by downloads, so `read.csv` answers `utils` before anything else exporting it */
 	readonly packages:       readonly PackageEntry[];
 	readonly names:          number;
-	/** what flowR itself treats a name as: `read`, `write`, `visualize`, ... (see {@link DefaultDependencyCategories}) */
+	/** what flowR treats a name as: `read`, `write`, `visualize`, ... */
 	readonly kinds:          ReadonlyMap<string, string[]>;
-	/** what flowR states about the functions it defines itself, see {@link statedSignatures} */
 	readonly stated:         ReadonlyMap<string, StatedSignature[]>;
-	/** every name some package records as a generic, which is what makes a dotted name a method of it */
+	/** every name some package records as a generic */
 	readonly generics:       ReadonlySet<string>;
-	/** the formals the database records for base R, `name -> [package, parameters][]`; only base R fits on a page */
+	/** the formals of base R, `name -> [package, parameters][]` */
 	readonly formals:        ReadonlyMap<string, [pkg: string, params: string][]>;
-	/**
-	 * `package::alias -> topic` for every documented base R name, the topic empty where it is the name itself.
-	 * Doubles as the set of base R names that have a manual page at all, see {@link baseTopics}.
-	 */
+	/** `package::alias -> topic` for every documented base R name, empty where it is the name itself */
 	readonly topics:         ReadonlyMap<string, string>;
-	/** whether {@link topics} is that full set: without an R to read the alias tables from it holds the primitives alone */
+	/** false without an R to read the alias tables from, then {@link topics} holds the primitives alone */
 	readonly topicsComplete: boolean;
-	/** the S4 group generic a name belongs to (`sin` to `Math`), see {@link S4GroupOfMember} */
 	readonly groups:         ReadonlyMap<BrandedIdentifier, string>;
 }
 
-/** What the page shows of the guards of the base packages, as `pkg::name ->` {@link Guards}. */
+/** The guards of the base packages as `pkg::name ->` {@link Guards} */
 export function guardsForPage(): Record<string, Guards> {
 	return Object.fromEntries(namesWithGuards().flatMap(([pkg, name]) => {
 		const shown = guardsTuple(builtInGuards(name, pkg));
@@ -87,11 +75,7 @@ export function guardsForPage(): Record<string, Guards> {
 	}));
 }
 
-/**
- * What the words of a signature mean that the vocabulary of {@link CallProps} and {@link ArgProps} does not word itself: the
- * semantic tags (`draws-graphics`) and the properties the database records (`can-throw`), read off their documentation in the code,
- * which is the one place they are explained.
- */
+/** what the semantic tags (`draws-graphics`) and database properties (`can-throw`) mean, read off their JSDoc */
 export function wordDocsForPage(): Record<string, string> {
 	const docs: Record<string, string> = {};
 	function read(file: string, enumName: string, keyOf: (member: ts.EnumMember) => string | undefined) {
@@ -118,7 +102,7 @@ export function wordDocsForPage(): Record<string, string> {
 	return docs;
 }
 
-/** The words a page needs to speak of the parts of the global state and the accesses to them, see {@link AmbientFamilyInfo}. */
+/** The words a page needs for the global state parts and accesses */
 export function ambientWordsForPage(): AmbientWordsOnPage {
 	return {
 		families: Object.fromEntries(Object.entries(AmbientFamilyInfo).map(([family, { label, description, of }]) => [family, [label, description, of ?? '']])),
@@ -126,11 +110,7 @@ export function ambientWordsForPage(): AmbientWordsOnPage {
 	};
 }
 
-/**
- * What flowR answers about each function as it returns it, which a page shows on demand: the `builtIns` entry of the
- * `inspect-fn-guards` query per `pkg::name` with a contract, and the ambient summary of `:signature` per `pkg::name` that
- * touches the global state. Gzipped and base64-encoded, as only a reader opening one of them needs it.
- */
+/** the `inspect-fn-guards` contract and the ambient summary per `pkg::name`, gzipped and base64-encoded as a page shows them on demand */
 export function rawForPage(stated: ReadonlyMap<string, readonly StatedSignature[]>): string {
 	const contracts = Object.fromEntries(namesWithGuards().flatMap(([pkg, name]) => {
 		const guards = builtInGuards(name, pkg);
@@ -141,22 +121,18 @@ export function rawForPage(stated: ReadonlyMap<string, readonly StatedSignature[
 	return zlib.gzipSync(Buffer.from(JSON.stringify({ contracts, ambient })), { level: 9 }).toString('base64');
 }
 
-/** one exported name, as much of it as fits in a page */
 export interface ExportEntry {
-	/** one letter per property flowR recorded (`t` can-throw, `n` non-deterministic, ...) */
+	/** one letter per recorded property (`t` can-throw, `n` non-deterministic, ...) */
 	readonly flags:  string;
 	readonly params: number;
-	/** the help topic documenting it, when that is not simply its name */
+	/** the help topic, when it differs from the name */
 	readonly topic?: string;
-	/** which of the package's {@link PackageEntry#files|files} holds it, and the line it starts on */
+	/** index into the package's files, and the line */
 	readonly file?:  number;
 	readonly line?:  number;
 }
 
-/**
- * Every bundled database at once: the `current` shards answer what a package exports today, and the
- * `history` shards are what knows how many releases there have been.
- */
+/** Every bundled database at once */
 export async function openDatabase(): Promise<PackageSignatureSource | undefined> {
 	const sources: PackageSignatureSource[] = [];
 	for(const source of defaultSigDbPaths()) {
@@ -167,11 +143,7 @@ export async function openDatabase(): Promise<PackageSignatureSource | undefined
 	return sources.length === 0 ? undefined : new MergedSignatureSource(sources);
 }
 
-/**
- * The packages CRAN currently ships, from its own index. Anything the database knows that is missing
- * here was archived or removed; `undefined` when CRAN cannot be reached, and then the stored
- * archive-URL is all we have to go on.
- */
+/** the packages CRAN currently ships, `undefined` when it cannot be reached */
 async function currentOnCran(): Promise<Set<string> | undefined> {
 	try {
 		const answer = await fetch('https://cran.r-project.org/src/contrib/PACKAGES.gz');
@@ -182,7 +154,7 @@ async function currentOnCran(): Promise<Set<string> | undefined> {
 	}
 }
 
-/** Everything both pages need from the database, read once. */
+/** Everything both pages need from the database */
 export async function readSigIndex(): Promise<SigIndex | undefined> {
 	const db = await openDatabase();
 	if(db === undefined) {
@@ -190,8 +162,7 @@ export async function readSigIndex(): Promise<SigIndex | undefined> {
 	}
 	const onCran = await currentOnCran();
 	const all: PackageEntry[] = [];
-	/* the names something dispatches on, so `is.datacggm` is not read as a method of `is`, which dispatches
-	   nothing. R's own are known; a package's are whatever the database records as a generic */
+	/* the names something dispatches on, so `is.datacggm` is not read as a method of `is` */
 	const generics = new Set<BrandedIdentifier>([...RBasePackageStore.generics, ...Object.keys(RGroupGenerics)]);
 	for(const name of db.packageNames()) {
 		const library = db.lookup(name);
@@ -199,17 +170,10 @@ export async function readSigIndex(): Promise<SigIndex | undefined> {
 			continue;
 		}
 		const exports = new Map<BrandedIdentifier, ExportEntry>();
-		/* the same handful of paths carry a whole package, so each is named once and pointed at by position */
 		const files = new Map<string, number>();
 		for(const fn of db.functions(name) ?? []) {
 			if(fn.exported) {
-				/*
-				 * No body to point at. Usually a constant (`pi`, `LETTERS`) or a class object, but equally a
-				 * function the extractor could not locate because nothing wrote it down: an S4 generic that
-				 * `setGeneric` builds, a `Vectorize` result. Which of the two it is only the extractor knows
-				 * (`value` above, once the bundle carries it), so the flag says what is known and no more:
-				 * the database has no file and line for the name.
-				 */
+				/* no body to point at: a constant, a class object, or a function the extractor could not locate (`setGeneric`, `Vectorize`) */
 				const noLocation = fn.file === undefined && fn.line < 0;
 				if(fn.file !== undefined && !files.has(fn.file)) {
 					files.set(fn.file, files.size);
@@ -228,7 +192,6 @@ export async function readSigIndex(): Promise<SigIndex | undefined> {
 		}
 		for(const exported of library.exported) {
 			if(!exports.has(exported)) {
-				/* exported, but the database holds no entry for it at all, so there is no location either */
 				exports.set(exported, { flags: ExportFlag.NoLocation, params: 0 });
 			}
 		}
@@ -247,8 +210,7 @@ export async function readSigIndex(): Promise<SigIndex | undefined> {
 			latest:    releases.length > 0 ? releases[releases.length - 1].date.getTime() : 0
 		});
 	}
-	/* the formals of base R, which is the part of the database small enough for a page to carry: nothing
-	   else can tell a reader what `stats::filter(x, filter, method, ...)` takes */
+	/* only base R is small enough for a page to carry */
 	const formals = new Map<BrandedIdentifier, [pkg: string, params: string][]>();
 	for(const pkg of db.packageNames().filter(name => db.isBaseR(name))) {
 		const exported = new Set(db.lookup(pkg)?.exported ?? []);
@@ -262,7 +224,7 @@ export async function readSigIndex(): Promise<SigIndex | undefined> {
 	const { topics, complete: topicsComplete } = baseTopics(baseNames);
 	db.close();
 	const stated = statedWithRealPackages(new Set(baseNames), topics, topicsComplete);
-	/* flowR labels every name R dispatches on, which is where the internal generics (`c`, `as.character`) come from */
+	/* internal generics (`c`, `as.character`) come from flowR's labels */
 	for(const [name, entries] of stated) {
 		if(entries.some(entry => entry.props.includes('generic'))) {
 			generics.add(name);
@@ -285,17 +247,9 @@ export async function readSigIndex(): Promise<SigIndex | undefined> {
 }
 
 /**
- * What flowR states, with the package corrected wherever its built-in configuration had to guess one.
- *
- * A definition that names no namespace is attributed to base R, which is right for the operators, primitives and
- * reserved words and wrong for every name flowR merely recognizes: R has no `sinkplot`, plotrix does, and a page
- * that believed the attribution offered a `base` chip and a dead manual link with it. A base attribution stands
- * when a base package exports the name or R's own alias table documents it, moves when a different base package
- * owns it (`setNames` is stats'), and otherwise names no package at all, which leaves what flowR says about the
- * call intact while the packages that really export it are the only ones a reader is shown.
- *
- * Without an alias table to check against (no R at hand) nothing is corrected: the export lists alone would
- * throw out `NULL`, `TRUE` and the rest of what R documents but no NAMESPACE carries.
+ * What flowR states, with the package corrected where the built-in configuration defaulted to base R: a base attribution
+ * stands if a base package exports the name or R's alias table documents it, moves to the owner (`setNames` is stats'),
+ * and otherwise names no package (R has no `sinkplot`). Without an alias table (no R) nothing is corrected.
  */
 function statedWithRealPackages(baseNames: ReadonlySet<BrandedNamespace>, topics: ReadonlyMap<string, string>, complete: boolean): ReadonlyMap<BrandedIdentifier, StatedSignature[]> {
 	const stated = statedByFunctionInfo();
@@ -313,16 +267,13 @@ function statedWithRealPackages(baseNames: ReadonlySet<BrandedNamespace>, topics
 		[name, entries.map(entry => baseNames.has(entry.pkg) ? settled(name, entry) : entry)]));
 }
 
-/** What flowR states about every function it defines, each asked of `functionInfo`, so the page shows what an analysis knows of the call. */
+/** What flowR states about every function it defines */
 export function statedByFunctionInfo(): Map<BrandedIdentifier, StatedSignature[]> {
 	const ctx = contextFromInput('');
 	return statedSignatures(DefaultBuiltinConfig, id => ctx.functionInfo(id));
 }
 
-/**
- * What flowR's own dependency query says a name does. A few hundred entries, and the only part of this
- * index that comes from flowR's configuration rather than from the database.
- */
+/** what flowR's dependency query says a name does, the only part of the index not from the database */
 export function builtInKinds(): Map<string, string[]> {
 	const categories: Record<string, readonly { name: string, package?: string }[]> = {
 		library:     LibraryFunctions,
@@ -335,21 +286,17 @@ export function builtInKinds(): Map<string, string[]> {
 		interactive: functionsTagged(BuiltInIndex.default(), SemanticCallTag.Interactive)
 	};
 	const kinds = new Map<string, string[]>();
-	/* flowR's own built-in definitions: `:`, `<-`, `TRUE` and the rest of what it understands without
-	   any package, which the export lists of the database do not cover */
+	/* built-ins without a package (`:`, `<-`, `TRUE`), which the database does not cover */
 	for(const definition of DefaultBuiltinConfig) {
 		for(const id of definition.names) {
-			/* a name may carry several definitions, and one badge per name is enough */
 			kinds.set(String(Identifier.getName(id)), ['builtin']);
 		}
 	}
 	for(const [kind, functions] of Object.entries(categories)) {
 		for(const fn of functions) {
-			/* a name the dependency query knows is one flowR knows, whether or not it also has a
-			   built-in definition: `read_csv` is readr's, and flowR still recognizes the call */
 			const known = kinds.get(fn.name) ?? ['builtin'];
 			kinds.set(fn.name, known);
-			/* a kind of one package's definition only (`map` draws in maps, not in purrr) says so, as `visualize@maps` */
+			/* a kind of one package only is `visualize@maps` */
 			const tag = fn.package === undefined ? kind : `${kind}@${fn.package}`;
 			if(!known.includes(kind) && !known.includes(tag)) {
 				known.push(tag);
@@ -360,17 +307,11 @@ export function builtInKinds(): Map<string, string[]> {
 }
 
 /**
- * Which manual page documents a base R name: `sin` lives under `Trig`, `paste0` under `paste`, and most under
- * their own name. {@link BasePrimitiveTopics} carries the primitives, which the database cannot hold; a local R
- * adds the rest from the plain `alias\ttopic` table it ships per package.
- *
- * Every alias is in the result, those documented under their own name with an empty topic, so a caller can also
- * use it the other way round: a base R name the map does not carry has no manual page, and linking to one only
- * produces a dead link (flowR states `sinkplot`, R has never had it).
+ * Which manual page documents a base R name (`sin` under `Trig`, empty for the name itself): the primitives of
+ * {@link BasePrimitiveTopics} plus the `alias\ttopic` tables of a local R. A name not in the map has no manual page.
  * @returns the map, and whether an alias table was read at all
  */
 function baseTopics(packages: readonly BrandedNamespace[]): { topics: ReadonlyMap<string, string>, complete: boolean } {
-	/* what flowR states itself, which is the part that never depends on an R being around */
 	const topics = new Map<string, string>(
 		Object.entries(BasePrimitiveTopics).map(([name, topic]) => [`${PkgName.Base}::${name}`, topic]));
 	let home: string;
@@ -398,20 +339,14 @@ function baseTopics(packages: readonly BrandedNamespace[]): { topics: ReadonlyMa
 	return { topics, complete: read };
 }
 
-/**
- * The two blobs a page searches: `name\tversion\tbase` per package, and `name\towner,owner` per
- * exported name. Plain text beats JSON by about a third here, and a page only has to `split` it.
- */
+/** the two blobs a page searches: `name\tversion\tbase...` per package, and `name\towner,owner` per exported name */
 export function encode(packages: readonly PackageEntry[], stated: ReadonlyMap<string, unknown> = statedByFunctionInfo()): { packages: string, names: string, count: number } {
 	const owners = new Map<string, string[]>();
 	for(const [index, pkg] of packages.entries()) {
 		for(const [name, entry] of pkg.exports) {
 			const list = owners.get(name) ?? [];
 			owners.set(name, list);
-			/* `12` is package twelve; `12:tn:3:topic:4:88` adds its flags, its parameter count, the help
-			   topic (encoded, as it may hold the separators itself) when that differs from the name, and
-			   which of the package's files holds it at which line, both in base 36. Trailing parts are
-			   left off when there is nothing to say. */
+			/* `12:tn:3:topic:4:88`: package, flags, parameter count, encoded help topic, file and line in base 36; empty trailing parts are dropped */
 			const parts = [String(index), entry.flags, entry.params > 0 ? String(entry.params) : '',
 				entry.topic ? encodeURIComponent(entry.topic) : '',
 				entry.file !== undefined ? entry.file.toString(36) : '',
@@ -422,28 +357,24 @@ export function encode(packages: readonly PackageEntry[], stated: ReadonlyMap<st
 			list.push(parts.join(':'));
 		}
 	}
-	/*
-	 * A name no package exports is in no list, and a search would never see it: `if` and `NULL` are R itself
-	 * rather than anything's export, and a primitive is in no NAMESPACE either. flowR states them, so they get
-	 * a row of their own with no owner, which the page fills in from what flowR says (see `withStatedOwner`).
-	 */
+	/* names no package exports (`if`, `NULL`, primitives) get an owner-less row, which the page fills in from what flowR states */
 	for(const name of stated.keys()) {
 		if(!owners.has(name)) {
 			owners.set(name, []);
 		}
 	}
-	owners.delete('');   // an empty name would split the blob apart when the page reads it back
+	owners.delete('');
 	return {
 		packages: packages.map(p => [p.name, p.version, p.base ? (AttachedBasePackageSet.has(p.name) ? '2' : '1') : '0', p.downloads, p.exports.size,
 			p.releases, p.since, p.archived ? '1' : '0', p.files.join('|'), p.source ?? ''].join('\t')).join('\n'),
-		/* alphabetical, which is what lets gzip fold the shared prefixes; a page ranks its own hits */
+		/* alphabetical, so gzip folds the shared prefixes */
 		names: [...owners.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 			.map(([name, list]) => `${name}\t${list.join(',')}`).join('\n'),
 		count: owners.size
 	};
 }
 
-/** the two blobs as one gzipped, base64 payload a page can unpack in the browser */
+/** The two blobs as one gzipped, base64 payload */
 export function pack(packages: string, names: string): string {
 	return zlib.gzipSync(Buffer.from(`${names}\n\n${packages}`), { level: 9 }).toString('base64');
 }

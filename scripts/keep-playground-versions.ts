@@ -1,9 +1,7 @@
 /**
- * Keeps the playgrounds of earlier releases under `wiki/playground/v/<version>/`, taken from the site before it is
- * replaced. Kept are the newest patch of every other minor release of the current major, the newest release of each
- * earlier major, and every release tagged `playground/v<version>`.
- * A kept playground is stored as the gzipped difference to the playground the site serves, which a small page applies
- * in the browser: two releases share most of their bytes, so one costs a few hundred kilobytes rather than megabytes.
+ * Keeps the playgrounds of earlier releases under `wiki/playground/v/<version>/`: the newest patch of every other minor
+ * of the current major, the newest release of each earlier major, and every release tagged `playground/v<version>`.
+ * Each is stored as the gzipped difference to the served playground, which a small page applies in the browser.
  * Usage: `ts-node scripts/keep-playground-versions.ts <previous>`, the `wiki/playground` folder served so far.
  */
 import fs from 'fs';
@@ -16,9 +14,8 @@ import semver from 'semver';
 const Target = path.join('wiki', 'playground');
 const Files = ['index.html', 'bundle.js'] as const;
 type Files = Record<typeof Files[number], Buffer>;
-/* registered as a service worker, which has to be a file of its own next to the page */
+/* a service worker, so a file of its own next to the page */
 const Guard = 'webr-guard.js';
-/** the bytes a copy has to share at least, and how far apart the places in the reference are that a copy may start at */
 const Window = 16, Step = 4;
 
 const releaseOf = (page: Buffer | string): string | undefined => /data-release="v?([^"]+)"/.exec(page.toString())?.[1];
@@ -33,10 +30,7 @@ function varint(n: number): Buffer {
 	return Buffer.from(out);
 }
 
-/**
- * `target` as runs of new bytes and copies out of `reference`: its length, then the count and bytes of a run, the length
- * of a copy, and where it starts relative to the end of the copy before (zigzag), over and over.
- */
+/** `target` as its length, then repeated: run length and bytes, copy length, and the copy's start relative to the end of the last one (zigzag) */
 export function diff(reference: Buffer, target: Buffer): Buffer {
 	const key = (b: Buffer, at: number) => (b.readUInt32LE(at) ^ Math.imul(b.readUInt32LE(at + 4), 0x9e3779b1)
 		^ Math.imul(b.readUInt32LE(at + 8), 0x85ebca6b) ^ Math.imul(b.readUInt32LE(at + 12), 0xc2b2ae35)) >>> 0;
@@ -67,7 +61,7 @@ export function diff(reference: Buffer, target: Buffer): Buffer {
 	return Buffer.concat(out);
 }
 
-/** applies a {@link diff}, in the keeper and, written out as it stands, in the browser */
+/** applies a {@link diff}, also inlined into the browser loader */
 export function patch(reference: Uint8Array, delta: Uint8Array): Uint8Array {
 	let at = 0, last = 0, written = 0;
 	function read() {
@@ -98,7 +92,6 @@ export function patch(reference: Uint8Array, delta: Uint8Array): Uint8Array {
 	return out;
 }
 
-/** fetches the playground the site serves, patches it into the kept one, checks it is that, and shows it */
 export const Loader = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>flowR &middot; playground</title></head>
 <body><p id="state">loading the playground of an earlier release...</p><script>
@@ -126,17 +119,15 @@ fetch('delta.json').then(r => r.json()).then(async want => {
 
 const read = (dir: string): Files => Object.fromEntries(Files.map(file => [file, fs.readFileSync(path.join(dir, file))])) as Files;
 
-/** the files of a playground as the site served them, put back together if it was kept as a difference */
 function restore(dir: string, served: Files): Files {
 	if(!fs.existsSync(path.join(dir, 'delta.json'))) {
 		const files = read(dir);
-		/* the page now lies two folders further down, which its links to the rest of the site have to climb */
+		/* the page now lies two folders deeper */
 		return { ...files, 'index.html': Buffer.from(files['index.html'].toString().replace(/\b(href|src)="\.\.\//g, '$1="../../../')) };
 	}
 	return Object.fromEntries(Files.map(file => [file, Buffer.from(patch(served[file], zlib.gunzipSync(fs.readFileSync(path.join(dir, `${file}.delta.gz`)))))])) as Files;
 }
 
-/** keeps a playground as the difference to the one the site serves now */
 function keep(version: string, files: Files, guard: string, serving: Files): number {
 	const into = path.join(Target, 'v', version);
 	fs.mkdirSync(into, { recursive: true });
@@ -151,7 +142,6 @@ function keep(version: string, files: Files, guard: string, serving: Files): num
 	return fs.readdirSync(into).reduce((sum, file) => sum + fs.statSync(path.join(into, file)).size, 0);
 }
 
-/** the releases tagged `playground/v<version>` to be kept whatever else is dropped */
 function tagged(): Set<string> {
 	try {
 		return new Set(execSync('git ls-remote --tags origin "refs/tags/playground/*"', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
@@ -161,10 +151,7 @@ function tagged(): Set<string> {
 	}
 }
 
-/**
- * Which of the `versions` the site keeps next to the `current` release, newest first: the newest patch of every other minor
- * release of the current major, the newest release of every earlier major, and whatever is `pinned`.
- */
+/** which of the `versions` to keep next to the `current` release, newest first, see the file comment */
 export function keptReleases(versions: readonly string[], current: string | undefined, pinned: ReadonlySet<string>): string[] {
 	const sorted = versions.filter(v => semver.valid(v) !== null).sort(semver.rcompare);
 	const newestOf = (key: (v: string) => unknown) => (v: string) => sorted.find(other => key(other) === key(v)) === v;
@@ -187,7 +174,6 @@ function main(previous: string | undefined): void {
 		}
 	}
 	const kept = keptReleases([...found.keys()], releaseOf(serving['index.html']), tagged());
-	/* what is kept so far is read before it is replaced, against the playground the site served until now */
 	const served = previous !== undefined && kept.length > 0 ? read(previous) : serving;
 	const restored = kept.map(v => [v, restore(found.get(v) as string, served), path.join(found.get(v) as string, Guard)] as const);
 	fs.rmSync(path.join(Target, 'v'), { recursive: true, force: true });

@@ -1,10 +1,8 @@
 import { button, checkbox, counted, el, showDialog, wrap } from '../page-lib/dom';
 import { arraySum } from '../../src/util/collections/arrays';
 
-/** a table as the playground's `View()` hands it over */
 export interface Viewed {
 	readonly title:   string
-	/** the rows of the whole table, of which {@link cells} may only hold the first */
 	readonly rows:    number
 	readonly names:   readonly string[]
 	readonly classes: readonly string[]
@@ -12,20 +10,15 @@ export interface Viewed {
 }
 
 const Numeric = new Set(['numeric', 'integer', 'double', 'difftime']);
-/** what R prints for a missing value */
 const NA = 'NA';
 
-/** keeps the rows whose cell is one of `values`, or within `[min, max]` for a number */
 type Filter = { readonly kind: 'values', readonly values: ReadonlySet<string> } | { readonly kind: 'range', readonly min?: number, readonly max?: number, readonly na: boolean };
 
-/** what a viewer shows, shared by the inline table and its popped out copy so either picks up where the other is */
 interface ViewState {
 	query:          string
 	order:          { column: number, down: boolean } | undefined
 	filters:        Map<number, Filter>
-	/** the column whose summary is open */
 	focus:          number | undefined
-	/** the viewers showing this state, redrawn on every change */
 	readonly shown: Set<() => void>
 }
 
@@ -41,7 +34,6 @@ function keeps(filter: Filter, cell: string): boolean {
 	return (filter.min === undefined || x >= filter.min) && (filter.max === undefined || x <= filter.max);
 }
 
-/** the rows the state lets through, in the order it asks for */
 function visibleRows(view: Viewed, state: ViewState): (readonly string[])[] {
 	const query = state.query.trim().toLowerCase();
 	const rows = view.cells.filter(row => [...state.filters].every(([column, filter]) => keeps(filter, row[column] ?? NA))
@@ -70,7 +62,6 @@ function quantile(sorted: readonly number[], p: number): number {
 
 const fmt = (x: number) => Number.isInteger(x) ? String(x) : x.toPrecision(4).replace(/\.?0+$/, '');
 
-/** the values of the column among `rows`, with how often each occurs, most frequent first, NA last */
 function counts(rows: readonly (readonly string[])[], column: number): [string, number][] {
 	const found = new Map<string, number>();
 	for(const row of rows) {
@@ -80,7 +71,6 @@ function counts(rows: readonly (readonly string[])[], column: number): [string, 
 	return [...found].sort(([a, x], [b, y]) => a === NA ? 1 : b === NA ? -1 : y - x || a.localeCompare(b, undefined, { numeric: true }));
 }
 
-/** the summary of a column over the rows the other filters let through, with the controls to filter it */
 function columnPanel(view: Viewed, state: ViewState, column: number, change: () => void): HTMLElement {
 	const panel = el('div', 'dv-panel');
 	const others: ViewState = { ...state, filters: new Map([...state.filters].filter(([c]) => c !== column)), query: '' };
@@ -169,7 +159,6 @@ function columnPanel(view: Viewed, state: ViewState, column: number, change: () 
 	return panel;
 }
 
-/** a small histogram of `values`, which are sorted */
 function histogram(values: readonly number[]): HTMLElement {
 	const bins = Math.min(20, Math.max(5, Math.round(Math.sqrt(values.length))));
 	const [lo, hi] = [values[0], values[values.length - 1]];
@@ -189,7 +178,6 @@ function histogram(values: readonly number[]): HTMLElement {
 	return box;
 }
 
-/** what a filter keeps, as a chip reads */
 function describe(view: Viewed, column: number, filter: Filter): string {
 	const name = view.names[column] || 'row names';
 	if(filter.kind === 'values') {
@@ -201,7 +189,6 @@ function describe(view: Viewed, column: number, filter: Filter): string {
 	return `${name}: ${bounds}${filter.na ? ', NA' : ', no NA'}`;
 }
 
-/** one viewer of `state`, inline in the output or popped out into a dialog */
 function viewer(view: Viewed, state: ViewState, popped: boolean): HTMLElement {
 	const box = el('div', popped ? 'view dv popped' : 'view dv');
 	const bar = el('div', 'dv-bar-top');
@@ -286,17 +273,11 @@ function viewer(view: Viewed, state: ViewState, popped: boolean): HTMLElement {
 	return box;
 }
 
-/** the table as a dialog filling most of the page, sharing what the inline one searches, sorts, and filters */
 function popOut(view: Viewed, state: ViewState): void {
 	showDialog('dataview', viewer(view, state, true)).querySelector<HTMLInputElement>('.dv-search')?.focus();
 }
 
-/**
- * A table of a `View()` to scroll through, as RStudio's data viewer offers it: a click on a column head sorts by it,
- * its Σ shows a summary of the column (the quartiles and a histogram of a number, how often each value occurs
- * otherwise) where ticking values or bounds filters the rows, and a search finds rows by any of their cells.
- * It pops out into a dialog filling the page, which shares the search, order, and filters with the inline table.
- */
+/** A table of a `View()` to scroll through, sorted, summarized and filtered. */
 export function dataViewer(view: Viewed): HTMLElement {
 	return viewer(view, { query: '', order: undefined, filters: new Map(), focus: undefined, shown: new Set() }, false);
 }

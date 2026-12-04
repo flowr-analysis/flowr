@@ -1,8 +1,6 @@
 import fs from 'fs';
 import path from 'path';
 
-/* `ts-node scripts/extract-yield-snippets.ts <dir with .tex files> <out.json>` collects the `# :yields:` checks of minted R blocks */
-
 /** a `# :yields: <R value>` comment, on the statement's line or on a comment line after it */
 export interface YieldSnippetCheck {
 	/** the 0-based line of the statement within `code` */

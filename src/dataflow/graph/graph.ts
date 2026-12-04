@@ -707,6 +707,11 @@ export class DataflowGraph<
 					lastIds = this.typeList(lastTag = info.tag);
 				}
 				lastIds.push(id);
+			} else if(DfgVertex.isUse(currentInfo) && DfgVertex.isVariableDefinition(info)) {
+				/* what a pipe hands to a call binding it (`list(x = 1) |> list2env(e)`) is read where it is written and defined by the call */
+				this.vertexInformation.set(id, { ...currentInfo, ...info, environment: undefined });
+				this.unindexType(currentInfo.tag, id);
+				this.indexType(info.tag, id);
 			} else {
 				/* a known vertex keeps its tag, and with it its place in the index */
 				const merged = mergeNodeInfos(currentInfo, info);

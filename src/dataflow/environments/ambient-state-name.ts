@@ -16,6 +16,23 @@ export enum KeyedState {
 	InstalledPackages = 'installed-packages'
 }
 
+/** The states of named entries that are no {@link KeyedState}: they have no accumulating variable of their own. */
+export enum EntryState {
+	/** the files written (`#file:data.csv`) */
+	File = 'file',
+	/** the output sinks (`#sink:opener`) */
+	Sink = 'sink'
+}
+
+/** A pseudo variable of named entries, as {@link AmbientStateName.entryOf} takes it apart. */
+export interface AmbientEntry {
+	/** the state the entry is of, `undefined` for the other pseudo variables with a colon (`#graphics:other`) */
+	readonly state?:  KeyedState | EntryState
+	readonly key:     string
+	/** whether the entry is one we cannot name, as its key (or its last part) is {@link UnknownKey} */
+	readonly unnamed: boolean
+}
+
 /** The pseudo variable all writes to a {@link KeyedState} add to. */
 const AllOfKeyedState: Readonly<Record<KeyedState, AmbientStateName>> = {
 	[KeyedState.Option]:            '#options',
@@ -100,15 +117,17 @@ export const AmbientStateName = {
 	unknownOption:        '#option:*',
 	/** written along with the option `warn` when it may turn warnings into errors (`warn >= 2`) */
 	warnsAsErrors:        '#warn-error',
+	/** written along with the option `warn` when it surely turns warnings into errors, every value it may get being 2 or more */
+	warnsAsErrorsSurely:  '#warn-error:sure',
 	/** the finalizers registered (`reg.finalizer`) and the removals that may release their objects, which `gc()` may run */
 	finalizers:           '#finalizers',
 	/** marks `name` as bound to a text connection opened for writing, whose writes change it */
 	textConnection(this: void, name: BrandedIdentifier): AmbientStateName {
 		return `#text-connection:${name}` as const;
 	},
-	/** the file named `stem` (`data` for `out/data.csv`), so a read of a named file only sees writes that may hit it */
-	file(this: void, stem: string): AmbientStateName {
-		return `#file:${stem}` as const;
+	/** the file named `name` (`data.csv` for `out/data.csv`), so a read of a named file only sees writes that may hit it */
+	file(this: void, name: string): AmbientStateName {
+		return `#file:${name}` as const;
 	},
 	/** the pseudo variable holding the option `key`; setting the option replaces it */
 	option(this: void, key: BrandedIdentifier): AmbientStateName {
@@ -122,6 +141,21 @@ export const AmbientStateName = {
 	/** the pseudo variable every write to the state adds to, like `#env` */
 	allOf(this: void, state: KeyedState): AmbientStateName {
 		return AllOfKeyedState[state];
+	},
+	/** the state and the key of a pseudo variable of a keyed state (`#env:PATH` is the entry `PATH` of `env`, `#file:a.csv` the file `a.csv`), if it is one */
+	entryOf(this: void, name: AmbientStateName): AmbientEntry | undefined {
+		const colon = name.indexOf(':');
+		if(colon <= 1 || colon >= name.length - 1) {
+			return undefined;
+		}
+		const prefix = name.slice(1, colon);
+		const key = name.slice(colon + 1);
+		const state = [...Object.values(KeyedState), ...Object.values(EntryState)].find(s => s === prefix);
+		return { state, key, unnamed: key.split(':').at(-1) === UnknownKey };
+	},
+	/** the name without the `#` that marks it as a pseudo variable */
+	bareName(this: void, name: AmbientStateName): string {
+		return name.slice(1);
 	},
 	/** whether `name` is one of these pseudo variables */
 	is(this: void, name: Identifier | undefined): name is AmbientStateName {

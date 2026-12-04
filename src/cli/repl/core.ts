@@ -229,7 +229,13 @@ export function extractWatchPath(statement: string): string | undefined {
 	return /watch:\/\/(\S+)/.exec(statement)?.[1];
 }
 
-let activeWatcher: fs.FSWatcher | undefined;
+/** What the REPL needs of a watcher, met by `fs.watch` and by the polling fallback alike. */
+export interface ReplWatcher {
+	close(): void
+	unref(): void
+	on(event: 'error', listener: (err: Error) => void): unknown
+}
+let activeWatcher: ReplWatcher | undefined;
 
 /** Stop the active watcher. Pass `notify = false` when silently switching to a new watch target. */
 export function stopWatching(output: ReplOutput, notify = true): void {
@@ -244,23 +250,65 @@ export function stopWatching(output: ReplOutput, notify = true): void {
 	}
 }
 
-/** `watchImpl` is injectable so tests can pass a fake `fs.watch`. */
+/** Newest modification time and entry count below `watchPath`, changing whenever a file in it is written, added, or removed. */
+function watchSignature(watchPath: string): string {
+	try {
+		const stat = fs.statSync(watchPath);
+		if(!stat.isDirectory()) {
+			return `${stat.mtimeMs}`;
+		}
+		const entries = fs.readdirSync(watchPath, { recursive: true, withFileTypes: true });
+		let newest = stat.mtimeMs;
+		for(const entry of entries) {
+			newest = Math.max(newest, fs.statSync(path.join(entry.parentPath, entry.name)).mtimeMs);
+		}
+		return `${newest}/${entries.length}`;
+	} catch{
+		return 'missing';
+	}
+}
+
+/** Polls `watchPath`, used when the system has no file watchers to spare (e.g., the inotify limit is reached). */
+function pollWatch(watchPath: string, onChange: () => void, intervalMs = 250): ReplWatcher {
+	let last = watchSignature(watchPath);
+	const timer = setInterval(() => {
+		const now = watchSignature(watchPath);
+		if(now !== last) {
+			last = now;
+			onChange();
+		}
+	}, intervalMs);
+	const watcher: ReplWatcher = {
+		close: () => clearInterval(timer),
+		unref: () => timer.unref(),
+		on:    () => watcher
+	};
+	return watcher;
+}
+
+/** `watchImpl` is injectable so tests can pass a fake `fs.watch`, failing over to polling if it cannot watch. */
 export function startWatching(
 	watchPath: string,
 	output: ReplOutput,
 	onFire: () => void,
 	watchImpl: typeof fs.watch = fs.watch
-): fs.FSWatcher {
+): ReplWatcher {
 	const faint = (s: string) => output.formatter.format(s, { style: FontStyles.Faint });
 	const isDir = fs.existsSync(watchPath) && fs.statSync(watchPath).isDirectory();
 	let debounce: ReturnType<typeof setTimeout> | undefined;
-	const watcher = watchImpl(watchPath, { recursive: isDir }, () => {
+	const onChange = () => {
 		clearTimeout(debounce);
 		debounce = setTimeout(() => {
 			output.stdout(faint(`\nChange detected in '${watchPath}', re-running...`));
 			onFire();
 		}, 50);
-	});
+	};
+	let watcher: ReplWatcher;
+	try {
+		watcher = watchImpl(watchPath, { recursive: isDir }, onChange);
+	} catch{
+		watcher = pollWatch(watchPath, onChange);
+	}
 	output.stdout(faint(`Watching ${isDir ? 'folder' : 'file'} '${watchPath}'. Press Ctrl+C or enter another command to stop.`));
 	return watcher;
 }
@@ -315,40 +363,23 @@ async function executeStatement(output: ReplOutput, statement: string, analyzer:
 		await tryExecuteRShellCommand({ output, analyzer, remainingLine: statement, allowRSessionAccess });
 	}
 
+	/* the stats go where the answers go, a terminal or a page alike */
+	const stat = (text: string) => output.stdout(`${output.formatter.format(text, { style: FontStyles.Italic, effect: ColorEffect.Foreground, color: Colors.White })}\n`);
 	if(analyzer.inspectContext().config.repl.quickStats) {
-		try {
-			const duration = Date.now() - time;
-			console.log(output.formatter.format(`[REPL Stats] Processed in ${duration}ms`, {
-				style:  FontStyles.Italic,
-				effect: ColorEffect.Foreground,
-				color:  Colors.White
-			}));
-			const memoryUsage = process.memoryUsage();
-			const memoryUsageStr = Object.entries(memoryUsage).map(([key, value]) => `${key}: ${(value / 1024 / 1024).toFixed(2)} MB`).join(', ');
-			console.log(output.formatter.format(`[REPL Stats] Memory Usage: ${memoryUsageStr}`, {
-				style:  FontStyles.Italic,
-				effect: ColorEffect.Foreground,
-				color:  Colors.White
-			}));
-		} catch{
-			// do nothing, this is just a nice-to-have
+		stat(`[REPL Stats] Processed in ${Date.now() - time}ms`);
+		/* a browser has no memory usage of the process to tell */
+		const memoryUsage = typeof process === 'undefined' || typeof process.memoryUsage !== 'function' ? undefined : process.memoryUsage();
+		if(memoryUsage !== undefined) {
+			stat(`[REPL Stats] Memory Usage: ${Object.entries(memoryUsage).map(([key, value]) => `${key}: ${(value / 1024 / 1024).toFixed(2)} MB`).join(', ')}`);
 		}
 	}
 	if(heatMap.size > 0 && analyzer.inspectContext().config.repl.dfProcessorHeat) {
 		const sorted = Array.from(heatMap.entries()).sort((a, b) => b[1] - a[1]);
-		console.log(output.formatter.format('[REPL Stats] Dataflow Processor Heatmap:', {
-			style:  FontStyles.Italic,
-			effect: ColorEffect.Foreground,
-			color:  Colors.White
-		}));
+		stat('[REPL Stats] Dataflow Processor Heatmap:');
 		const longestKey = Math.max(...Array.from(heatMap.keys(), k => k.length));
 		const longestValue = Math.max(...Array.from(heatMap.values(), v => v.toString().length));
 		for(const [rType, count] of sorted) {
-			console.log(output.formatter.format(` - ${(rType + ':').padEnd(longestKey + 1, ' ')} ${count.toString().padStart(longestValue, ' ')}`, {
-				style:  FontStyles.Italic,
-				effect: ColorEffect.Foreground,
-				color:  Colors.White
-			}));
+			stat(` - ${(rType + ':').padEnd(longestKey + 1, ' ')} ${count.toString().padStart(longestValue, ' ')}`);
 		}
 	}
 }

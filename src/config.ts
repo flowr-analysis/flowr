@@ -25,6 +25,7 @@ import type { BuiltInFlowrPluginArgs, BuiltInFlowrPluginName } from './project/p
 import { type FlowrGasConfig, GasWikiRef } from './gas';
 import type { InputClassifierConfig } from './queries/catalog/input-sources-query/simple-input-classifier';
 import { InputType } from './queries/catalog/input-sources-query/input-types';
+import { CellMoves, type CellRuns, RunsPerCell } from './notebook/runs-per-cell';
 import { uniqueArray } from './util/collections/arrays';
 import { SecureMode } from './util/secure-mode';
 import type { BrandedNamespace } from './dataflow/environments/identifier';
@@ -129,6 +130,33 @@ export type WritableFlowrConfig = Writable<FlowrConfig>;
  * Deliberately not a `MergeableRecord`: an index signature turns `keyof` into `string`, which swallows the
  * literal keys `AutocompletablePaths` needs for `FlowrConfig::configure` and `linkConfig` to complete.
  */
+/** Whether the inline code of a notebook's text forms one cell per text block between two code chunks or one per line. */
+export type InlineCellGrouping = 'block' | 'line';
+
+/** How flowR splits notebooks into cells and how many orders of their cells it works through. */
+export interface NotebookConfig {
+	/** how the inline code of the text forms cells (default `block`) */
+	readonly inlineCells:        InlineCellGrouping
+	/** how often an order runs each code cell and each inline code of the text (default {@link RunsPerCell.Once} for both, as knitting does) */
+	readonly runsPerCell:        CellRuns
+	/** which cell an order may run next after the last one (default {@link CellMoves.Any}) */
+	readonly moves:              CellMoves
+	/** how many orders of the cells the cell-order query and the playground count at most (default 256) */
+	readonly countedOrders:      number
+	/** how many states of the session the cell-order query at most goes through to count exactly the orders that run all cells once (default 200,000), within `orderSearchSeconds` */
+	readonly countedStates:      number
+	/** how many of the orders that run all cells the playground shows (default 4) */
+	readonly shownOrders:        number
+	/** how many orders that run all cells the playground saves at most when downloading them (default 100,000) */
+	readonly downloadedOrders:   number
+	/** how many seconds the cell-order query at most counts the orders that run all cells, searches for the first of them, and for a statement to move out of a cycle, and the playground searches for them before it saves those it found as a file (default 5), as large notebooks and cells that may run again can make the search take minutes */
+	readonly orderSearchSeconds: number
+	/** how many random walks through the orders the cell-order query makes to estimate their number when it could not count them all (default 1,000), within `orderSearchSeconds` */
+	readonly estimateProbes:     number
+	/** whether a cell evaluating code flowR cannot see (`eval(parse(text = paste0(name, " <- 1")))`) may bind any name, as a `load` of unknown names does; unset, the cell-order query assumes it and every other analysis (the linter rules) does not */
+	readonly evalBindsAny?:      boolean
+}
+
 export interface FlowrConfig {
 	readonly logLevel?:         LogLevelName
 	readonly ignoreSourceCalls: boolean
@@ -192,6 +220,7 @@ export interface FlowrConfig {
 			notebookExtensions?:    string[]
 		}
 	}
+	readonly notebook: NotebookConfig
 	readonly linter: {
 		readonly disabledRules: string[]
 		/**
@@ -663,8 +692,9 @@ export const FlowrConfig = {
 				queryStats:          true,
 				showPlugins:         false,
 			},
-			project: { resolveUnknownPathsOnDisk: true, failOnInaccessiblePath: false, assumeImplicitEcho: true },
-			linter:  {
+			project:  { resolveUnknownPathsOnDisk: true, failOnInaccessiblePath: false, assumeImplicitEcho: true },
+			notebook: { inlineCells: 'block', runsPerCell: { code: RunsPerCell.Once, inline: RunsPerCell.Once }, moves: CellMoves.Any, countedOrders: 256, countedStates: 200_000, shownOrders: 4, downloadedOrders: 100_000, orderSearchSeconds: 5, estimateProbes: 1000 },
+			linter:   {
 				/* tests and the R CMD check rules only make sense for a package, which re-enables them below */
 				disabledRules: ['software-has-tests'],
 				disabledTags:  ['cmd-check']
@@ -773,6 +803,21 @@ export const FlowrConfig = {
 				notebookExtensions:    Joi.array().items(Joi.string()).optional().description('File extensions marking a notebook.')
 			}).optional().description('Overrides for the signals flowR uses to classify the project kind.')
 		}).description('Project specific configuration options.'),
+		notebook: Joi.object({
+			inlineCells: Joi.string().valid('block', 'line').optional().description('Whether the inline code of a notebook\'s text forms one cell per text block between two code chunks (`block`) or one per line (`line`).'),
+			runsPerCell: Joi.object({
+				code:   Joi.string().valid(...Object.values(RunsPerCell)).optional().description('How often an order runs each code cell: exactly once (`once`, as knitting does), `at-most-once`, `at-least-once`, or any number of times (`any`), as a live session may.'),
+				inline: Joi.string().valid(...Object.values(RunsPerCell)).optional().description('How often an order runs each inline code of the text, with the same choices as for code cells.')
+			}).optional().description('How often an order runs each cell.'),
+			moves:              Joi.string().valid(...Object.values(CellMoves)).optional().description('Which cell an order may run next after the last one: any, never one above it (`never-jump-back`), never more than the next one (`never-jump-ahead`), or only the last again or one that did not run yet (`blocks`).'),
+			countedOrders:      Joi.number().integer().min(1).optional().description('How many orders of the cells the cell-order query and the playground count at most.'),
+			countedStates:      Joi.number().integer().min(1).optional().description('How many states of the session the cell-order query at most goes through to count exactly the orders that run all cells once.'),
+			estimateProbes:     Joi.number().integer().min(0).optional().description('How many random walks through the orders the cell-order query makes to estimate their number when it could not count them all.'),
+			shownOrders:        Joi.number().integer().min(0).optional().description('How many of the orders that run all cells the playground shows.'),
+			downloadedOrders:   Joi.number().integer().min(1).optional().description('How many orders that run all cells the playground saves at most when downloading them.'),
+			orderSearchSeconds: Joi.number().min(0).optional().description('How many seconds the cell-order query at most counts the orders that run all cells, searches for the first of them, and for a statement to move out of a cycle, and the playground searches for them before it saves those it found as a file.'),
+			evalBindsAny:       Joi.boolean().optional().description('Whether a cell evaluating code flowR cannot see may bind any name, see the cell-order query; unset, only that query assumes it.')
+		}).optional().description('How flowR splits notebooks into cells and how many orders of their cells it works through.'),
 		linter: Joi.object({
 			disabledRules: Joi.array().items(Joi.string()).description('Linting rule names excluded from the default rule set (a rule requested explicitly via a linter query still runs). Usually set per project kind via specializeConfig.'),
 			disabledTags:  Joi.array().items(Joi.string()).optional().description('Linting rule tags whose rules are excluded from the default rule set (a rule requested explicitly via a linter query still runs). By default the cmd-check rules are disabled for everything but a package; a configured list replaces that default.')

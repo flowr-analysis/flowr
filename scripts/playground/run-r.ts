@@ -5,7 +5,7 @@
  */
 import { WebRBase, WebRVersion } from './webr-version';
 import { arraySum } from '../../src/util/collections/arrays';
-import { button, el } from '../page-lib/dom';
+import { button, el, wrap } from '../page-lib/dom';
 import { dataViewer, type Viewed } from './data-viewer';
 import { compressToEncodedURIComponent } from 'lz-string';
 
@@ -108,8 +108,7 @@ function showProgress(): void {
 
 /** the progress of the card's head for output the card does not show, as the card is closed while a cell or the repl runs */
 function meterRow(...lead: HTMLElement[]): HTMLElement {
-	const row = el('div', 'note runr-meter');
-	row.append(...lead, el('progress', 'runr-progress'), el('span', 'runr-bytes'));
+	const row = wrap('div', 'note runr-meter', ...lead, el('progress', 'runr-progress'), el('span', 'runr-bytes'));
 	return row;
 }
 
@@ -442,8 +441,7 @@ function figureTabs(figures: readonly Figure[]): HTMLElement {
 		tabs.append(tab);
 	}
 	show(figures[0], tabs.children[0]);
-	const box = el('div', 'figures');
-	box.append(el('div', 'note meta', figures.length === 1 ? 'saved figure:' : 'saved figures:'), tabs, view);
+	const box = wrap('div', 'figures', el('div', 'note meta', figures.length === 1 ? 'saved figure:' : 'saved figures:'), tabs, view);
 	return box;
 }
 

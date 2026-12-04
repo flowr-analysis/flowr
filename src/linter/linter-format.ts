@@ -38,6 +38,11 @@ export interface LinterRuleInformation<Config extends MergeableRecord = never> {
 	 * @see {@link executeLinterQuery} - reads this flag to pick the default rule set
 	 */
 	readonly activeByDefault?: boolean;
+	/**
+	 * The version of the rule. A version lower than 1.0.0 is considered to denote an in-development or unstable rule.
+	 * Version numbers should generally be increased according to the SemVer standard, with fixes to its behavior increasing the patch version, small behavior changes or default configuration changes increasing the minor version, and major behavior changes or non-backwards-compatible changes to its configuration object increasing the major version.
+	 */
+	readonly version:          string;
 }
 
 /**
@@ -117,19 +122,25 @@ export const LintQuickFix = {
 			default:
 				assertUnreachable(fix);
 		}
+	},
+	/** The fixes a finding offers to choose from: its {@link LintingResult#quickFix} first, then its {@link LintingResult#alternatives}, each a list of edits carried out together. */
+	choices(this: void, result: Pick<LintingResult, 'quickFix' | 'alternatives'>): readonly (readonly LintQuickFix[])[] {
+		return [result.quickFix ?? [], ...result.alternatives ?? []].filter(fix => fix.length > 0);
 	}
 } as const;
 
 /** A linting result for a single linting rule match. */
 export interface LintingResult {
 	/** The certainty of the linting result. */
-	readonly certainty:  LintingResultCertainty
-	/** If available, what to do to fix the linting result. */
-	readonly quickFix?:  LintQuickFix[]
+	readonly certainty:     LintingResultCertainty
+	/** If available, what to do to fix the linting result: the edits of one fix, which are carried out together. */
+	readonly quickFix?:     LintQuickFix[]
+	/** Other fixes to choose from instead of the {@link LintingResult#quickFix}, each again the edits carried out together, see {@link LintQuickFix.choices}. */
+	readonly alternatives?: readonly (readonly LintQuickFix[])[]
 	/** The node ID or IDs involved in this linting result, if applicable. */
-	readonly involvedId: NodeId | NodeId[] | undefined
+	readonly involvedId:    NodeId | NodeId[] | undefined
 	/** The source location where this linting result occurs */
-	readonly loc:        SourceLocation | undefined;
+	readonly loc:           SourceLocation | undefined;
 }
 
 export interface ConfiguredLintingRule<Name extends LintingRuleNames = LintingRuleNames> {

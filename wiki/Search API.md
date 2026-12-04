@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's search API">Generated</span> from '[wiki-search.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-search.ts "src/documentation/wiki-search.ts")' on 2026-11-15, 17:22:57 UTC (v2.17.7, R v4.5.0), do not edit directly._
+_<span title="an overview of flowR's search API">Generated</span> from '[wiki-search.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-search.ts "src/documentation/wiki-search.ts")' on 2026-12-01, 08:56:21 UTC (v2.17.16, R v4.6.2), do not edit directly._
 
 This page briefly summarizes flowR's search API which provides a set of functions to search for nodes in the [Dataflow Graph](https://github.com/flowr-analysis/flowr/wiki/Dataflow-Graph) and the
 [Normalized AST](https://github.com/flowr-analysis/flowr/wiki/Normalized-AST) of a given R code (the search will always consider both, with respect to your search query).
@@ -47,8 +47,10 @@ The returned results are highlighted thick and blue within the dataflow graph:
 flowchart LR
     1(["`*#91;RSymbol#93;* **x**
       *1.6* (**id: 1**)`"])
+    style 1 stroke:teal,stroke-width:7px,stroke-opacity:.8; 
     2(["`*#91;RSymbol#93;* **x**
       *1.10* (**id: 2**)`"])
+    style 2 stroke:teal,stroke-width:7px,stroke-opacity:.8; 
     3[["`*#91;RBinaryOp#93;* base#58;#58;**#42;**
       *1.6-10* (**id: 3**)
     arg: (1, 2)`"]]
@@ -57,6 +59,7 @@ flowchart LR
     style built-in:_42_ stroke:gray,fill:gray,stroke-width:2px,opacity:.8;
     0["`*#91;RSymbol#93;* **x**
       *1.1* (**id: 0**, v: 3)`"]
+    style 0 stroke:teal,stroke-width:7px,stroke-opacity:.8; 
     4[["`*#91;RBinaryOp#93;* base#58;#58;**#60;#45;**
       *1.1-10* (**id: 4**)
     arg: (0, 3)`"]]
@@ -167,6 +170,7 @@ print`"]
     arg: (10, 11)`"]]
     9["`*#91;RSymbol#93;* **x**
       *3.1* (**id: 9**, v: 12)`"]
+    style 9 stroke:teal,stroke-width:7px,stroke-opacity:.8; 
     13[["`*#91;RBinaryOp#93;* base#58;#58;**#60;#45;**
       *3.1-11* (**id: 13**)
     arg: (9, 12)`"]]
@@ -179,6 +183,7 @@ print`"]
       *5.6* (**id: 19**)`"}}
     18["`*#91;RSymbol#93;* **x**
       *5.1* (**id: 18**, v: 19)`"]
+    style 18 stroke:teal,stroke-width:7px,stroke-opacity:.8; 
     20[["`*#91;RBinaryOp#93;* base#58;#58;**#60;#45;**
       *5.1-6* (**id: 20**)
     arg: (18, 19)`"]]

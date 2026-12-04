@@ -132,6 +132,8 @@ export interface ReadOnlyFlowrAnalyzerFilesContext {
 	exists(path: string, ignoreCase: boolean): string | undefined;
 	/** The project root folder (common directory of the requested roots), or `undefined` if none was requested. */
 	root(): string | undefined;
+	/** The path of `filePath` seen from the {@link root}. */
+	relativePath(filePath: string): string;
 	/** Until parsers support multiple request types from the virtual context system, we resolve their contents. */
 	resolveRequest(r: RParseRequest): { r: RParseRequestFromText, path?: string };
 	/** Get all files that have been considered during dataflow analysis. */

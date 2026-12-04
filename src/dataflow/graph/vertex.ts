@@ -234,5 +234,16 @@ export const DfgVertex = {
 	/** Whether the vertex is a function call carrying the given origin. */
 	hasOrigin(this: void, vertex: DataflowGraphVertexBase | undefined, origin: BuiltInProcName): boolean {
 		return DfgVertex.isFunctionCall(vertex) && vertex.origin?.includes(origin) === true;
+	},
+	/**
+	 * Whether the vertex is a function call carrying any of the given origins.
+	 * @example
+	 * ```ts
+	 * // an assignment of any kind: `x <- 1`, `x <<- 1`, or `names(x) <- "a"`
+	 * DfgVertex.hasAnyOrigin(vertex, [BuiltInProcName.Assignment, BuiltInProcName.SuperAssignment, BuiltInProcName.Replacement]);
+	 * ```
+	 */
+	hasAnyOrigin(this: void, vertex: DataflowGraphVertexBase | undefined, origins: readonly BuiltInProcName[]): boolean {
+		return origins.some(o => DfgVertex.hasOrigin(vertex, o));
 	}
 } as const;

@@ -1,3 +1,4 @@
+import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import type { DataflowProcessorInformation } from '../../../../../processor';
 import type { DataflowInformation } from '../../../../../info';
@@ -57,7 +58,7 @@ export function processAttach<OtherInfo>(
 	const injected: NamedInGraphIdentifierDefinition[] = [];
 	for(const entry of listed ?? []) {
 		const at = (entry.value as RNodeWithParent).info.id;
-		injected.push({ nodeId: at, name: entry.name?.content as Identifier, type: ReferenceType.Variable, definedAt: rootId, cds: data.cds ? [...data.cds] : undefined });
+		injected.push({ nodeId: at, name: entry.name?.content as Identifier, type: RFunctionDefinition.is(entry.value) ? ReferenceType.Function : ReferenceType.Variable, definedAt: rootId, cds: data.cds ? [...data.cds] : undefined });
 		result.graph.addEdge(at, rootId, EdgeType.Reads);
 	}
 	for(const column of dataset?.columns ?? []) {

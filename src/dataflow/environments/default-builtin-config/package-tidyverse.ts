@@ -1,3 +1,4 @@
+import { PipePlaceholder } from '../pipe-placeholder';
 import { fn, pkg, Primitive, Overrides, Deprecated } from './define-helpers';
 import { Identifier, PkgName } from '../identifier';
 import { BuiltInProcName } from '../built-in-proc-name';
@@ -24,9 +25,9 @@ export const TidyverseDefinitions = [
 		{ indexOfFunction: 1, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure }),
 	fn(pkg(PkgName.Dplyr, 'if_else'), BuiltInProcName.IfThenElse, { args: { cond: 'condition', yes: 'true', no: 'false' }, props: CallProp.Pure }, Primitive),
 	fn(pkg(PkgName.Magrittr, '%<>%'), BuiltInProcName.Pipe,
-		{ pipePlaceholderName: '.', assignLhs: true, returnLhs: false, rhsMightBeSymbol: true, props: CallProp.Invisible | CallProp.Scope }, Primitive),
+		{ pipePlaceholderName: PipePlaceholder.Magrittr, assignLhs: true, returnLhs: false, rhsMightBeSymbol: true, props: CallProp.Invisible | CallProp.Scope }, Primitive),
 	fn(pkg(PkgName.Magrittr, '%T>%'), BuiltInProcName.Pipe,
-		{ pipePlaceholderName: '.', assignLhs: false, returnLhs: true, rhsMightBeSymbol: true, sig: sig({ lhs: ArgProp.Alias, rhs: ArgProp.Value }) }, Primitive),
+		{ pipePlaceholderName: PipePlaceholder.Magrittr, assignLhs: false, returnLhs: true, rhsMightBeSymbol: true, sig: sig({ lhs: ArgProp.Alias, rhs: ArgProp.Value }) }, Primitive),
 	fn(pkg(PkgName.Purrr, 'map', 'map_lgl', 'map_int', 'map_dbl', 'map_chr'), BuiltInProcName.PurrrFormula,
 		{ props: CallProp.MayPure, args: { '.x': { index: 0, name: '.x' } }, '.f': { index: 1, name: '.f' }, ignore: ['.progress'] }),
 	fn(pkg(PkgName.Purrr, 'pmap', 'pmap_lgl', 'pmap_int', 'pmap_dbl', 'pmap_chr'), BuiltInProcName.PurrrFormula,
@@ -163,4 +164,24 @@ export const TidyverseDefinitions = [
 		...pkg(PkgName.Tibble, 'repair_names', 'set_tidy_names', 'tidy_names'), ...pkg(PkgName.TidyR, 'nest_legacy')], BuiltInProcName.DefaultReadAllArgs, {}),
 	fn(pkg(PkgName.Purrr, 'rbernoulli', 'rdunif'), BuiltInProcName.DefaultReadAllArgs,
 		{ ambient: Ambient.rng.adds, tags: [SemanticCallTag.Random, SemanticCallTag.Deprecated] }, Overrides),
+	/* the arguments these calls always evaluate, checked in R with stringr 1.6.0 */
+	fn(pkg(PkgName.Stringr, 'str_detect', 'str_subset', 'str_which', 'str_starts', 'str_ends'), BuiltInProcName.Default, { libFn: true, sig: sig({ string: Forced.Value, pattern: Forced.Value, negate: Forced.Value }) }),
+	fn(pkg(PkgName.Stringr, 'str_count', 'str_locate', 'str_locate_all', 'str_match', 'str_match_all', 'str_remove', 'str_remove_all'), BuiltInProcName.Default, { libFn: true, sig: sig({ string: Forced.Value, pattern: Forced.Value }) }),
+	fn(pkg(PkgName.Stringr, 'str_extract'), BuiltInProcName.Default, { libFn: true, sig: sig({ string: Forced.Value, pattern: Forced.Value, group: Forced.Value }) }),
+	fn(pkg(PkgName.Stringr, 'str_extract_all'), BuiltInProcName.Default, { libFn: true, sig: sig({ string: Forced.Value, pattern: Forced.Value, simplify: Forced.Value }) }),
+	fn(pkg(PkgName.Stringr, 'str_split'), BuiltInProcName.Default, { libFn: true, sig: sig({ string: Forced.Value, pattern: Forced.Value, n: Forced.Value, simplify: Forced.Value }) }),
+	fn(pkg(PkgName.Stringr, 'str_replace', 'str_replace_all'), BuiltInProcName.Default, { libFn: true, sig: sig({ string: Forced.Value, pattern: Forced.Value, replacement: Forced.Value }) }),
+	fn(pkg(PkgName.Stringr, 'str_length', 'str_squish'), BuiltInProcName.Default, { libFn: true, sig: sig({ string: Forced.Value }) }),
+	fn(pkg(PkgName.Stringr, 'str_to_upper', 'str_to_lower', 'str_to_title', 'str_to_sentence'), BuiltInProcName.Default, { libFn: true, sig: sig({ string: Forced.Value, locale: Forced.Value }) }),
+	fn(pkg(PkgName.Stringr, 'str_trim'), BuiltInProcName.Default, { libFn: true, sig: sig({ string: Forced.Value, side: Forced.Value }) }),
+	fn(pkg(PkgName.Stringr, 'str_pad'), BuiltInProcName.Default, { libFn: true, sig: sig({ string: Forced.Value, width: Forced.Value, side: Forced.Value, pad: Forced.Value, use_width: Forced.Value }) }),
+	fn(pkg(PkgName.Stringr, 'str_sub'), BuiltInProcName.Default, { libFn: true, sig: sig({ string: Forced.Value, start: Forced.Value, end: Forced.Value }) }),
+	fn(pkg(PkgName.Stringr, 'str_sort', 'str_order'), BuiltInProcName.Default, { libFn: true, sig: sig({ x: Forced.Value, decreasing: Forced.Value, na_last: Forced.Value, locale: Forced.Value, numeric: Forced.Value, '...': Forced.Value }) }),
+	fn(pkg(PkgName.Stringr, 'str_equal'), BuiltInProcName.Default, { libFn: true, sig: sig({ x: Forced.Value, y: Forced.Value, locale: Forced.Value, ignore_case: Forced.Value, '...': Forced.Value }) }),
+	fn(pkg(PkgName.Stringr, 'str_dup'), BuiltInProcName.Default, { libFn: true, sig: sig({ string: Forced.Value, times: Forced.Value, sep: Forced.Value }) }),
+	fn(pkg(PkgName.Stringr, 'str_trunc'), BuiltInProcName.Default, { libFn: true, sig: sig({ string: Forced.Value, width: Forced.Value, side: Forced.Value, ellipsis: Forced.Value }) }),
+	fn(pkg(PkgName.Stringr, 'str_wrap'), BuiltInProcName.Default, { libFn: true, sig: sig({ string: Forced.Value, width: Forced.Value, indent: Forced.Value, exdent: Forced.Value, whitespace_only: Forced.Value }) }),
+	fn(pkg(PkgName.Stringr, 'fixed'), BuiltInProcName.Default, { libFn: true, sig: sig({ pattern: Forced.Value, ignore_case: Forced.Value }) }),
+	fn(pkg(PkgName.Stringr, 'coll'), BuiltInProcName.Default, { libFn: true, sig: sig({ pattern: Forced.Value, ignore_case: Forced.Value, locale: Forced.Value, '...': Forced.Value }) }),
+	fn(pkg(PkgName.Stringr, 'regex'), BuiltInProcName.Default, { libFn: true, sig: sig({ pattern: Forced.Value, ignore_case: Forced.Value, multiline: Forced.Value, comments: Forced.Value, dotall: Forced.Value, '...': Forced.Value }) }),
 ] as const satisfies AnyBuiltInDefinition[];

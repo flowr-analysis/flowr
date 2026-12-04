@@ -13,7 +13,8 @@ describe('Transitivity through environments and super assignments, checked again
 			{ name: 'a super assignment through a returned function', code: 'n <- 1\nmk <- function() function() n <<- n * 3\ninc <- mk()\ninc()\ninc()\nprint(n)' },
 			{ name: 'a super assignment by a function stored in a list', code: 'n <- 0\nl <- list(up = function() n <<- 5)\nl$up()\nprint(n)' },
 			{ name: 'a super assignment the callee never runs', code: 'n <- 0\nf <- function(go) if(go) n <<- 5\nf(FALSE)\nprint(n)' },
-			{ name: 'assign with a computed name', code: 'f <- function(nm) assign(nm, 2, envir = .GlobalEnv)\nf("v")\nprint(v)' }
+			{ name: 'assign with a computed name', code: 'f <- function(nm) assign(nm, 2, envir = .GlobalEnv)\nf("v")\nprint(v)' },
+			{ name: 'assign to the top environment of a function', code: 'f <- function() assign("z", 4, envir = topenv())\nf()\nprint(z)' }
 		];
 		for(const c of cases) {
 			sliceMatchesR(parser, c);
@@ -25,6 +26,7 @@ describe('Transitivity through environments and super assignments, checked again
 			{ name: 'local keeps its definitions', code: 'x <- 1\ny <- local({ x <- 2; x + 1 })\nprint(x)' },
 			{ name: 'local returns its last value', code: 'k <- 5\ny <- local({ x <- k; x + 1 })\nprint(y)' },
 			{ name: 'an environment read by a function', code: 'e <- new.env()\nassign("a", 5, envir = e)\nf <- function(env) get("a", envir = env)\nprint(f(e))' },
+			{ name: 'an environment keeps what it holds when its parent changes', code: 'e <- new.env()\ne$y <- 1\nparent.env(e) <- emptyenv()\nprint(e$y)' },
 			{ name: 'an environment changed by a function', code: 'e <- new.env()\nset <- function(env) env$v <- 6\nset(e)\nprint(e$v)' },
 			{ name: 'an environment changed two calls deep', code: 'e <- new.env()\nset <- function(env, x) assign("v", x, envir = env)\nup <- function(env) set(env, 7)\nup(e)\nprint(get("v", envir = e))' },
 			{ name: 'an environment changed two calls deep with $', code: 'e <- new.env()\nset <- function(env) env$v <- 7\nup <- function(env) set(env)\nup(e)\nprint(e$v)' },
@@ -78,7 +80,8 @@ describe('Transitivity through environments and super assignments, checked again
 			{ name: 'a package function writing into an R6 object', code: 'library(R6)\nC <- R6Class("C", public = list(n = 0))\no <- C$new()\nrlang::env_poke(o, "n", 9)\nprint(o$n)', sigdb: true },
 			{ name: 'a data.table sorted in place', code: 'library(data.table)\ndt <- data.table(a = c(2, 1))\nsetorder(dt, a)\nprint(dt$a)', sigdb: true },
 			{ name: 'data.table columns reordered in place', code: 'library(data.table)\ndt <- data.table(a = 1, b = 2)\nsetcolorder(dt, c("b", "a"))\nprint(names(dt))', sigdb: true },
-			{ name: 'a data frame turned into a data.table in place', code: 'library(data.table)\nd <- data.frame(a = 1)\nsetDT(d)\nprint(class(d)[1])', sigdb: true }
+			{ name: 'a data frame turned into a data.table in place', code: 'library(data.table)\nd <- data.frame(a = 1)\nsetDT(d)\nprint(class(d)[1])', sigdb: true },
+			{ name: 'a data frame piped into setDT', code: 'library(data.table)\nd <- data.frame(a = 1)\nd |> setDT()\nprint(class(d)[1])', sigdb: true }
 		];
 		for(const c of cases) {
 			sliceMatchesR(parser, c);
@@ -113,6 +116,10 @@ describe('Transitivity through environments and super assignments, checked again
 		resolvesLikeR(parser, 'a dollar read inside a function of a write into a free environment', 'e <- new.env()\ne$x <- 7\nf <- function() e$x\ny <- f()\ncat(y)', '5@y');
 		resolvesLikeR(parser, 'a dollar read after an unknown write', 'e <- new.env()\ne$x <- 1\nassign(Sys.getenv("FLOWR_UNSET_NAME", "x"), 2, envir = e)\ny <- e$x\ncat(y)', '5@y', { imprecise: 'the name assign writes is unknown' });
 		resolvesLikeR(parser, 'a dollar read after the environment goes to list2env', 'e <- new.env()\ne$x <- 1\nlist2env(list(x = 5), envir = e)\ny <- e$x\ncat(y)', '5@y', { imprecise: 'list2env writes names flowR does not track' });
+		resolvesLikeR(parser, 'a dollar read of what list2env makes without an environment', 'z <- list2env(list(b = 1))\ny <- z$b\ncat(y)', '2@y');
+		resolvesLikeR(parser, 'list2env without an environment binds nothing where it runs', 'b <- 2\nz <- list2env(list(b = 1))\ny <- b\ncat(y)', '3@y');
+		resolvesLikeR(parser, 'a dollar read of what a list piped into list2env binds', 'e <- new.env()\nlist(x = 4) |> list2env(e)\ny <- e$x\ncat(y)', '3@y', { imprecise: 'list2env writes names flowR does not track' });
+		resolvesLikeR(parser, 'local in the empty environment', 'e <- emptyenv()\ny <- local(1, envir = e)\ncat(y)', '2@y');
 		resolvesLikeR(parser, 'a dollar read of a list', 'e <- list(x = 1)\ne$x <- 2\ny <- e$x\ncat(y)', '4@y', { imprecise: 'the fields of a list, which a write copies, are not tracked' });
 		resolvesLikeR(parser, 'get without an environment of a name a parameter holds at two calls', 'k <- 1\nj <- 2\nf <- function(n) get(n)\nx <- f("k")\ny <- f("j")\ncat(y)', '5@y');
 		resolvesLikeR(parser, 'a dollar read after a conditional dollar write', 'e <- new.env()\ne$x <- 1\nif(nchar(Sys.getenv("HOME")) > 0) e$x <- 2\ny <- e$x\ncat(y)', '4@y', { imprecise: 'either write may hold' });

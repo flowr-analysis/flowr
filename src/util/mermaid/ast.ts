@@ -8,14 +8,6 @@ import { Mermaid } from './mermaid';
 import { RExpressionList } from '../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { EmptyArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 
-function identifyMermaidDirection(prefix: string): string {
-	const directionMatch = prefix.match(/flowchart (TD|LR|RL|BT)/);
-	if(directionMatch) {
-		return directionMatch[1];
-	}
-	return 'TD';
-}
-
 /** Serialize the normalized AST to mermaid format */
 export function normalizedAstToMermaid(ast: RProject<ParentInformation> | RNodeWithParent, { prefix = 'flowchart TD\n', markStyle = MermaidDefaultMarkStyle, includeOnlyIds, mark }: MermaidGraphPrinterInfo = {}): string {
 	let output = prefix;
@@ -54,11 +46,11 @@ export function normalizedAstToMermaid(ast: RProject<ParentInformation> | RNodeW
 	}
 
 	if(RProject.is(ast)) {
-		for(const f of ast.files) {
-			// add a subgraph for each file
+		for(const [at, f] of ast.files.entries()) {
+			// add a subgraph for each file, with an id of its own and the path as its label
 			if(ast.files.length !== 1 || (f.filePath && f.filePath !== FlowrFile.INLINE_PATH)) {
-				const direction = identifyMermaidDirection(prefix);
-				output += `    subgraph "File: ${Mermaid.escape(f.filePath ?? FlowrFile.INLINE_PATH)}"\n`;
+				const direction = Mermaid.subgraphDirection(prefix);
+				output += `    subgraph file${at} ["File: ${Mermaid.escape(f.filePath ?? FlowrFile.INLINE_PATH)}"]\n`;
 				output += `    direction ${direction}\n`;
 				showAst(f.root);
 				output += '    end\n';

@@ -1,3 +1,4 @@
+import { RWarnings } from '../../../dataflow/environments/default-builtin-config/warnings';
 import { satisfies as semverSatisfies, validRange } from 'semver';
 import { Ambient } from '../../../dataflow/environments/ambient-effect';
 import { FunctionSemantics } from '../../../dataflow/fn/function-semantics';
@@ -25,7 +26,7 @@ import { type BuiltInFnInfo, type FnSig, ArgProp } from '../../../dataflow/envir
 import { Identifier, PkgName, ReferenceType, type BrandedIdentifier, type BrandedNamespace } from '../../../dataflow/environments/identifier';
 import { globOf, matchArgs, norm, parseSpec } from '../../../project/sigdb/spec-query';
 import { RVersion } from '../../../util/r-version';
-import { baseRPackages, baseRExportOwner } from '../../../util/r-base-packages';
+import { baseRPackages, baseRExportOwner, isBaseRPackage } from '../../../util/r-base-packages';
 import { Mermaid } from '../../../util/mermaid/mermaid';
 import type { CommandCompletions } from '../../../cli/repl/completion';
 import { Resolve } from '../../../dataflow/environments/resolve-helper';
@@ -173,7 +174,7 @@ function locationFields(pkg: BrandedNamespace, fn: DecodedFunction, version: str
 }
 
 /** the view of one {@link BuiltInFnInfo}: every declared parameter with what it is used for, and what comes back */
-function flowrViewOf(info: BuiltInFnInfo, sigParams: readonly BrandedIdentifier[]): SignatureFlowrView {
+function flowrViewOf(info: BuiltInFnInfo, sigParams: readonly BrandedIdentifier[], name?: BrandedIdentifier): SignatureFlowrView {
 	/* every declared parameter, even one flowR says nothing about, so the answer is the whole signature */
 	const args = (info.sig ?? []).map(([n, p]) => ({ name: n, roles: FunctionSemantics.call.argument.words(p) }));
 	const params = args.map(a => a.name);
@@ -187,7 +188,8 @@ function flowrViewOf(info: BuiltInFnInfo, sigParams: readonly BrandedIdentifier[
 		returns,
 		parameters: params.length > 0 && !same ? params : undefined,
 		ambient:    ambient.length > 0 ? ambient : undefined,
-		muffles:    info.muffles?.length ? info.muffles : undefined
+		muffles:    info.muffles?.length ? info.muffles : undefined,
+		warns:      name === undefined ? undefined : RWarnings.get(String(name))
 	});
 }
 
@@ -197,10 +199,10 @@ function flowrViewOf(info: BuiltInFnInfo, sigParams: readonly BrandedIdentifier[
  */
 function flowrView(env: REnvironmentInformation | undefined, pkg: BrandedNamespace, name: BrandedIdentifier, sigParams: readonly BrandedIdentifier[]): SignatureFlowrView | undefined {
 	const info = env === undefined ? undefined : queryFnProps(Identifier.make(name, pkg), { environment: env });
-	if(info === undefined || (info.props === undefined && info.sig === undefined && info.ambient === undefined && info.muffles === undefined)) {
+	if(info === undefined || (info.props === undefined && info.sig === undefined && info.ambient === undefined && info.muffles === undefined && RWarnings.get(String(name)) === undefined)) {
 		return undefined;
 	}
-	return flowrViewOf(info, sigParams);
+	return flowrViewOf(info, sigParams, isBaseRPackage(pkg) ? name : undefined);
 }
 
 /**

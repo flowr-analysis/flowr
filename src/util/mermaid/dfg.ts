@@ -177,7 +177,10 @@ function printEnvironmentToLines(env: IEnvironment | undefined): string[] {
 /** label a built-in node: a package export shows as `pkg::fn` (`built-in:stats:acf` becomes `stats::acf`), everything else as its bare name */
 function builtInDisplayName(builtInId: NodeId): string {
 	const pkgFn = NodeId.toPkgFn(builtInId);
-	return pkgFn ? `${pkgFn[0]}::${pkgFn[1]}` : String(builtInId).replace('built-in:', '');
+	if(pkgFn !== undefined) {
+		return `${pkgFn[0]}::${pkgFn[1]}`;
+	}
+	return NodeId.isBuiltIn(builtInId) ? NodeId.fromBuiltIn(builtInId) : String(builtInId);
 }
 
 function vertexToMermaid(info: DataflowGraphVertexInfo, mermaid: MermaidGraph, id: NodeId, idPrefix: string, mark: ReadonlySet<NodeId> | undefined, includeOnlyIds: ReadonlySet<NodeId> | undefined): void {
@@ -233,7 +236,7 @@ function vertexToMermaid(info: DataflowGraphVertexInfo, mermaid: MermaidGraph, i
 			fCall ? displayFunctionArgMapping(info.args) : '' + (DfgVertex.isFunctionDefinition(info) && info.mode && info.mode.length > 0 ? Mermaid.escape(JSON.stringify(info.mode)) : '')
 		}\`"${close}`);
 	}
-	if(mark?.has(id)) {
+	if(mark?.has(origId) || mark?.has(id)) {
 		mermaid.nodeLines.push(`    style ${idPrefix}${id} ${mermaid.markStyle.vertex} `);
 	}
 	if(mermaid.rootGraph.unknownSideEffects.values().some(l => NodeId.normalize(UnknownSideEffect.id(l)) === NodeId.normalize(origId))) {
@@ -314,20 +317,40 @@ export interface MermaidGraphConfiguration {
 	includeOnlyIds?:      ReadonlySet<NodeId>, // If provided, only the given ids will be included in the mermaid graph
 	/** show the edge-free base-R package qualification (`acf` as `stats::acf`); pass `false` when the signature database is disabled. Default `true`. */
 	qualifyBaseR?:        boolean
+	/** vertices to draw boxed together under a label, as the cells of a notebook; a vertex of no group is drawn outside of all */
+	groups?:              readonly { readonly label: string, readonly ids: ReadonlySet<NodeId> }[]
 }
 
 // make the passing of root ids more performant again
 function graphToMermaidGraph(
 	rootIds: ReadonlySet<NodeId>,
-	{ simplified, graph, prefix = 'flowchart TD', idPrefix = '', includeEnvironments = !simplified, mark, rootGraph, presentEdges = new Set<string>(), markStyle = MermaidDefaultMarkStyle, includeOnlyIds, qualifyBaseR = true }: MermaidGraphConfiguration
+	{ simplified, graph, prefix = 'flowchart TD', idPrefix = '', includeEnvironments = !simplified, mark, rootGraph, presentEdges = new Set<string>(), markStyle = MermaidDefaultMarkStyle, includeOnlyIds, qualifyBaseR = true, groups = [] }: MermaidGraphConfiguration
 ): MermaidGraph {
 	const mermaid: MermaidGraph = { nodeLines: prefix === null ? [] : [prefix], edgeLines: [], presentEdges, presentVertices: new Set(), mark, rootGraph: rootGraph ?? graph, includeEnvironments, markStyle, simplified, qualifyBaseR };
-
-	for(const [id, info] of graph.vertices(true)) {
-		if(rootIds.has(id)) {
-			vertexToMermaid(info, mermaid, id, idPrefix, mark, includeOnlyIds);
+	const grouped = new Set(groups.flatMap(g => [...g.ids]));
+	const draw = (keep: (id: NodeId) => boolean) => {
+		for(const [id, info] of graph.vertices(true)) {
+			if(rootIds.has(id) && keep(id)) {
+				vertexToMermaid(info, mermaid, id, idPrefix, mark, includeOnlyIds);
+			}
 		}
+	};
+	for(const [at, { label, ids }] of groups.entries()) {
+		/* an empty subgraph would show as a box of its own */
+		if(ids.size === 0) {
+			continue;
+		}
+		mermaid.nodeLines.push(`\nsubgraph "${idPrefix}group-${at}" ["${Mermaid.escape(label)}"]`);
+		draw(id => ids.has(id));
+		mermaid.nodeLines.push('end');
 	}
+	/* the groups stand one below the other in their order, as the cells of a notebook do, rather than side by side */
+	const shown = groups.flatMap((g, at) => g.ids.size > 0 ? [`${idPrefix}group-${at}`] : []);
+	const upwards = /flowchart\s+BT/.test(prefix ?? '');
+	for(let at = 1; at < shown.length; at++) {
+		mermaid.edgeLines.push(upwards ? `${shown[at]} ~~~ ${shown[at - 1]}` : `${shown[at - 1]} ~~~ ${shown[at]}`);
+	}
+	draw(id => !grouped.has(id));
 
 	return mermaid;
 }

@@ -100,6 +100,7 @@ export const AUTOLOAD_FILES = {
 			allowEmptyFiles:     true,
 			allowInvalidFiles:   false,
 			allowedFilePatterns: []
-		})
+		}),
+		version: '1.0.0'
 	}
 } as const satisfies LintingRule<AutoloadFilesResult, MergeableRecord, AutoloadFilesConfig, never, never>;

@@ -7,7 +7,7 @@ import { ArgProp, CallProp, SemanticCallTag, type SemanticCallTags } from '../bu
 import { ClassSystem } from '../built-in-kinds';
 import { Ambient } from '../ambient-effect';
 import { DeprecationState } from '../deprecation-info';
-import { ReadsPlot, PlotAddonConfig, PlotCreateConfig } from './shared-configs';
+import { BuildsPlot, NewPlot, ReadsPlot, PlotAddonConfig, PlotCreateConfig } from './shared-configs';
 import type { AnyBuiltInDefinition } from '../built-in-config';
 import { FunctionDispatch } from '../../graph/vertex';
 
@@ -47,6 +47,11 @@ export const GraphicsDefinitions = [
 	/* `qplot` creates a plot like the ones above and is deprecated on top of it; registered after them so this definition is the one that sticks */
 	fn(pkg(PkgName.GgPlot2, 'qplot'), BuiltInProcName.Default, { ...PlotCreateConfig, tags: [SemanticCallTag.Graphics, SemanticCallTag.Deprecated] as SemanticCallTags },
 		{ overrides: true, assumePrimitive: true }),
+	/* `recordPlot()` makes an object of the plot open now, which printing (`p`) or `replayPlot(p)` draws as a new plot */
+	fn(pkg(PkgName.GrDevices, 'recordPlot'), BuiltInProcName.Default,
+		{ libFn: true, ambient: [BuildsPlot, ...ReadsPlot], tags: [SemanticCallTag.Graphics, SemanticCallTag.RecordsPlot], sig: sig({ '...': ArgProp.Forced }) }, Primitive),
+	fn(pkg(PkgName.GrDevices, 'replayPlot'), BuiltInProcName.Default,
+		{ libFn: true, props: CallProp.Invisible, ambient: NewPlot, tags: [SemanticCallTag.Graphics], sig: sig({ x: ArgProp.Forced, reloadPkgs: ArgProp.Forced }) }, Primitive),
 	fn(pkg(PkgName.GrDevices, 'dev.off'), BuiltInProcName.Default,
 		{ props: CallProp.Configures, libFn: true, ambient: Ambient.device.closes, tags: [SemanticCallTag.Graphics, SemanticCallTag.Closes, SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ '...': ArgProp.Forced }) },
 		Primitive),
@@ -59,11 +64,11 @@ export const GraphicsDefinitions = [
 		{ props: CallProp.Invisible, ambient: [Ambient.device.reads, Ambient.files.writes], tags: [SemanticCallTag.Graphics] }, Primitive),
 	/* they measure in the coordinates of the plot */
 	fn(pkg(PkgName.Graphics, 'strwidth', 'strheight', 'grconvertX', 'grconvertY', 'xinch', 'yinch', 'xyinch'), BuiltInProcName.DefaultReadAllArgs, { ambient: ReadsPlot, tags: [SemanticCallTag.Graphics] }, Primitive),
-	/* grid draws on the device, a new page starts a new plot */
+	/* grid draws on the device, on a page of its own where no plot is open (a new chunk of knitr), and a new page starts a new plot */
 	fn(pkg(PkgName.Grid, 'grid.newpage'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Invisible, ambient: Ambient.plot.resets, tags: [SemanticCallTag.Graphics] }, Primitive),
 	fn(pkg(PkgName.Grid, 'grid.rect', 'grid.lines', 'grid.points', 'grid.text', 'grid.polygon', 'grid.circle', 'grid.segments', 'grid.draw', 'grid.raster',
 		'grid.polyline', 'grid.path', 'grid.xaxis', 'grid.yaxis', 'grid.grill', 'grid.abline', 'grid.curve', 'grid.arrows', 'grid.roundrect', 'pushViewport', 'popViewport',
-		'upViewport', 'downViewport'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Invisible, ambient: Ambient.plot.adds, tags: [SemanticCallTag.Graphics] }, Primitive),
+		'upViewport', 'downViewport'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Invisible, ambient: { ...Ambient.plot.adds, orStarts: 'plot' }, tags: [SemanticCallTag.Graphics] }, Primitive),
 	/* `dev.next` and `dev.prev` only name another device, they switch to none */
 	fn(pkg(PkgName.GrDevices, 'dev.cur', 'dev.list', 'dev.size', 'dev.capabilities', 'dev.next', 'dev.prev'), BuiltInProcName.Default,
 		{ props: CallProp.Ambient, libFn: true, ambient: { ...Ambient.device.reads, member: 'every' }, tags: [SemanticCallTag.Graphics], sig: sig({ '...': ArgProp.Forced }) }),

@@ -14,7 +14,7 @@ import {
 	type NormalizedAst
 } from '../../../src/r-bridge/lang-4.x/ast/model/processing/decorate';
 import { executeLintingRule } from '../../../src/linter/linter-executor';
-import { LintingPrettyPrintContext, LintingResults, type LintingRule } from '../../../src/linter/linter-format';
+import { LintingPrettyPrintContext, LintingResults, type LintingRule, LintQuickFix } from '../../../src/linter/linter-format';
 import { log } from '../../../src/util/log';
 import type { DeepPartial } from 'ts-essentials';
 import type { KnownParser } from '../../../src/r-bridge/parser';
@@ -218,7 +218,7 @@ function assertLinterWithCleanup<Name extends LintingRuleNames, Result>(
 		const results = LintingResults.unpackSuccess(await executeLintingRule(ruleName, analyzer, lintingRuleConfig));
 
 		for(const [type, printer] of Object.entries({
-			text: (result: LintingRuleResult<Name>, metadata: LintingRuleMetadata<Name>) => `${rule.prettyPrint[LintingPrettyPrintContext.Query](result, metadata)} (${result.certainty})${result.quickFix ? ` (${result.quickFix.length} quick fix(es) available)` : ''}`,
+			text: (result: LintingRuleResult<Name>, metadata: LintingRuleMetadata<Name>) => `${rule.prettyPrint[LintingPrettyPrintContext.Query](result, metadata)} (${result.certainty})${LintQuickFix.choices(result).length > 0 ? ` (${LintQuickFix.choices(result).length} quick fix(es) available)` : ''}`,
 			json: (result: LintingRuleResult<Name>, metadata: LintingRuleMetadata<Name>) => JSON.stringify({ result, metadata })
 		})) {
 			log.info(`${type}:\n${results.results.map(r => `  ${printer(r, results['.meta'])}`).join('\n')}`);

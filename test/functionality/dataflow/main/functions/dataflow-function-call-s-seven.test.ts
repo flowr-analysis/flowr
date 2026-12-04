@@ -1,3 +1,6 @@
+import { RNode } from '../../../../../src/r-bridge/lang-4.x/ast/model/model';
+import type { DataflowGraph } from '../../../../../src/dataflow/graph/graph';
+import type { NodeId } from '../../../../../src/r-bridge/lang-4.x/ast/model/processing/node-id';
 import { describe, expect, test } from 'vitest';
 import { analyze } from '../../../_helper/analyzer';
 import { assertDataflow, assumedPackagesOf, assumeLoadedPackages, withTreeSitter } from '../../../_helper/shell';
@@ -9,6 +12,11 @@ import { Identifier } from '../../../../../src/dataflow/environments/identifier'
 import { Dataflow } from '../../../../../src/dataflow/graph/df-helper';
 
 assumeLoadedPackages('S7', 'ggplot2');
+
+/** whether the node `id` lies inside the call `call` in the AST, as the definitions flowR synthesizes for it do */
+function below(id: NodeId, call: NodeId, graph: DataflowGraph): boolean {
+	return graph.idMap !== undefined && RNode.iterateParents(graph.idMap.get(id), graph.idMap).some(p => p.info.id === call);
+}
 
 describe('S7 Function Calls', withTreeSitter(ts => {
 	assertDataflow(label('Simple S7 Generic Registration', ['function-definitions', 'oop-r7-s7']), ts,
@@ -49,6 +57,13 @@ sample(42)
 		{ expectIsSubgraph: true, resolveIdsAsCriterion: true }
 	);
 
+	test(label('a generic factory calls no constructor an earlier class factory made', ['function-definitions', 'oop-r7-s7'], ['dataflow']), async() => {
+		const analyzer = await analyze(ts, 'A <- new_class("A", constructor = function(x) 1)\nB <- new_generic("b", "x")', { assumeLoaded: assumedPackagesOf(undefined) });
+		const g = (await analyzer.dataflow()).graph;
+		const [generic] = g.vertices(true).filter(([, v]) => DfgVertex.isFunctionCall(v) && Identifier.getName(v.name) === 'new_generic').map(([id]) => id).toArray();
+		expect(Dataflow.callTargetsOf(generic, g).filter(t => DfgVertex.isFunctionDefinition(g.getVertex(t)) && !below(t, generic, g))).toEqual([]);
+	});
+
 	// the constructor-returning S7 factories model their result as a synthetic function definition, so the
 	// assigned symbol is recognised as callable (ggplot2 4.0 defines its geoms this way)
 	test(label('constructor + function factories recognised as callable definitions', ['function-definitions', 'oop-r7-s7'], ['dataflow']), async() => {
@@ -68,6 +83,16 @@ sample(42)
 			const targets = [...Dataflow.callTargetsOf(call[0], g)];
 			const resolvesToFdef = targets.some(t => DfgVertex.isFunctionDefinition(g.getVertex(t) ?? { tag: undefined } as never));
 			expect(resolvesToFdef, `${callName}() resolves to a (synthetic) function definition`).toBe(true);
+		}
+	});
+	/* each class factory call reads the RNG state the one before it leaves, which is no function it calls (found in the S7 vignette) */
+	test(label('a class factory calls no constructor an earlier call made', ['function-definitions', 'oop-r7-s7'], ['dataflow']), async() => {
+		const analyzer = await analyze(ts, 'library(S7)\nPet <- new_class("Pet")\nCat <- new_class("Cat", parent = Pet)\nCocktail <- new_class("Cocktail")', { assumeLoaded: assumedPackagesOf(undefined) });
+		const g = (await analyzer.dataflow()).graph;
+		const calls = g.vertices(true).filter(([, v]) => DfgVertex.isFunctionCall(v) && Identifier.getName(v.name) === 'new_class').map(([id]) => id).toArray();
+		expect(calls).toHaveLength(3);
+		for(const call of calls) {
+			expect(Dataflow.callTargetsOf(call, g).filter(t => DfgVertex.isFunctionDefinition(g.getVertex(t)) && !below(t, call, g))).toEqual([]);
 		}
 	});
 }));

@@ -47,6 +47,11 @@ function makeTagBadge(name: LintingRuleTag, info: TypeElementInSource[], message
 	return textWithTooltip(`<a href='${href}'>![${name}${message === undefined ? '' : ` ${message}`}](https://img.shields.io/badge/${badge}) </a>`, doc);
 }
 
+function makeRuleVersion(version: string, info: TypeElementInSource[]) {
+	const doc = getDocumentationForType('LinterRuleInformation::version', info, '', { fuzzy: true }).replaceAll('\n', ' ');
+	return textWithTooltip(`<code>${version}</code>`, doc);
+}
+
 function getPageNameForLintingRule(name: LintingRuleNames): string {
 	// convert file-path-validity to 'Linting Rule: File Path Validity'
 	const words = name.split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1));
@@ -55,8 +60,10 @@ function getPageNameForLintingRule(name: LintingRuleNames): string {
 
 /** an example that needs files besides its code shows them as a project, its code in `R/code.R` */
 export interface PackageExample {
-	readonly code:  string
-	readonly files: Readonly<Record<string, string>>
+	readonly code:      string
+	readonly files:     Readonly<Record<string, string>>
+	/** files of {@link PackageExample#files} analyzed after the code, as a project analyzes all of its scripts */
+	readonly requests?: readonly string[]
 }
 
 const ExampleDescription = 'Package: pkg\nVersion: 1.0\nTitle: A Package\nLicense: MIT\n';
@@ -273,6 +280,12 @@ server <- function(input, output, session) {
 	},
 	'autoload-files': {
 		example: { code: 'f <- function() 1', files: { '.RProfile': 'system("rm -rf /")' } }
+	},
+	'notebook-cell-order': {
+		example: '# %%\nprint(total)\n# %%\ntotal <- 1 + 2'
+	},
+	'project-entry-point': {
+		example: { code: 'print(total)', files: { 'R/setup.R': 'total <- 1 + 2' }, requests: ['R/setup.R'] }
 	}
 };
 
@@ -296,7 +309,11 @@ function rulesOverview(info: TypeElementInSource[]): string {
 		/* the steps are text, a badge naming them grows with them and squeezes the others */
 		const step = (n: number) => `[${n}](${ConformancePage}#cmd-check-${n})`;
 		const steps = cmdCheckRuns(name).map(r => r.from === r.to ? step(r.from) : `${step(r.from)}–${step(r.to)}`).join(', ');
-		return `| [${rule.name}](${FlowrWikiBaseRef}/${encodeURIComponent(getPageNameForLintingRule(name))}) | ${finds.replaceAll('|', '\\|')}${steps === '' ? '' : `<br><sub>R CMD check ${steps}</sub>`} | ${badges.join(' ')} |`;
+		return `| [${rule.name}](${FlowrWikiBaseRef}/${encodeURIComponent(getPageNameForLintingRule(name))}) ` +
+			   `| ${makeRuleVersion(rule.version, info)} ` +
+			   `| ${finds.replaceAll('|', '\\|')}${steps === '' ? '' : `<br><sub>R CMD check ${steps}</sub>`} ` +
+			   `| ${badges.join(' ')} ` +
+			   '|';
 	}
 	const groups = [...RuleKinds.map(([kind, title]) => [title, names.filter(n => kindOf(n) === kind)] as const), ['Package Files', names.filter(n => kindOf(n) === undefined)] as const];
 	const anchor = (title: string) => `rules-${title.toLowerCase().replaceAll(' ', '-')}`;
@@ -304,8 +321,8 @@ function rulesOverview(info: TypeElementInSource[]): string {
 	return `${toc}\n\n` + groups
 		.map(([title, rules]) => `${section(title, 3, anchor(title))}
 
-| Rule | Finds | Tags |
-| :-- | :-- | :-- |
+| Rule | Version | Finds | Tags |
+| :--  | :--     | :--   | :--  |
 ${rules.map(row).join('\n')}`).join('\n\n');
 }
 
@@ -333,7 +350,7 @@ ${tags}
 
 ${cmdCheckStepsOf(name)}
 
-This rule is a ${certaintyText} rule.
+This rule is a ${certaintyText} rule with version ${makeRuleVersion(rule.info.version, types)}.
  
 ${rule.info.description}\\
 _This linting rule is implemented in ${shortLinkFile(ruleType, types)}._
@@ -369,7 +386,7 @@ More examples are the test cases in ${linkFlowRSourceFile(`test/functionality/li
 async function exampleQuery(parser: KnownParser, name: LintingRuleNames, example: string | PackageExample, config: object = {}): Promise<string> {
 	const queries = [{ type: 'linter', rules: [{ name, config: config as never }] }] as const;
 	const shown = typeof example === 'string' ? await showQuery(parser, example, queries, { withJson: false })
-		: await showQuery(parser, `${fileProtocol}${ExampleRoot}/R/code.R`, queries, {
+		: await showQuery(parser, [`${fileProtocol}${ExampleRoot}/R/code.R`, ...(example.requests ?? []).map(f => `${fileProtocol}${ExampleRoot}/${f}`)], queries, {
 			withJson: false,
 			files:    [['R/code.R', example.code] as const, ...Object.entries(example.files)].map(([file, content]) => ({ name: `${ExampleRoot}/${file}`, content }))
 		});

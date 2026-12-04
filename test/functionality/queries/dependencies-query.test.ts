@@ -269,7 +269,16 @@ describe('Dependencies Query', withTreeSitter(parser => {
 		testQuery('a function ending in an assignment echoes nothing, even shadowing a built-in', 'points <- function() { x <- 2 }\npoints()', { write: [] });
 		testQuery('a function ending in a value echoes it', 'twice <- function(x) x * 2\ntwice(2)', { write: [{ nodeId: '2@twice', functionName: 'twice', value: 'stdout', implicit: true }] });
 		testQuery('a function returning what another hides echoes nothing', 'hide <- function(v) invisible(v)\nouter <- function(v) hide(v)\nouter(1)', { write: [] });
+		testQuery('mutually recursive functions are as visible as where their recursion ends', 'g <- function(n) if(n > 0) h(n - 1) else n\nh <- function(n) if(n > 0) g(n - 1) else n\ng(3)', { write: [{ nodeId: '3@g', functionName: 'g', value: 'stdout', implicit: true }] });
 		testQuery('a recursive function is as visible as where its recursion ends', 'f <- function(n) if(n > 0) f(n - 1) else n\nf(3)', { write: [{ nodeId: '2@f', functionName: 'f', value: 'stdout', implicit: true }] });
+		/* found by the full evaluation: each step of a long pipe used to ask for the inputs of all before it twice */
+		test('the inputs of a long pipe are found at once', async() => {
+			const steps = Array.from({ length: 30 }, (_, i) => `  kableExtra::row_spec(${i}, hline_after = TRUE)`);
+			const code = ['read_csv("a.csv") |>', '  mutate_all(function(x){gsub("a", "b", x)}) |>', '  mutate_all(kableExtra::linebreak) |>', '  csas_table(format = "latex") |>', steps.join(' |>\n')].join('\n');
+			const analyzer = await analyze(parser, code);
+			const results = await analyzer.query({ type: 'dependencies' });
+			assert.isTrue((results.write ?? []).some(d => d.implicit === true));
+		}, 20_000);
 	});
 
 	describe('Libraries', () => {
@@ -313,6 +322,11 @@ describe('Dependencies Query', withTreeSitter(parser => {
 		testQuery('Library of a variable with character only', 'p <- "dplyr"\nlibrary(p, character.only=TRUE)', { library: [
 			{ nodeId: '2@library', functionName: 'library', value: 'dplyr' }
 		] });
+
+		/* a later unknown side effect forgets values only from there on */
+		testQuery('Apply of require before a source', 'p <- "dplyr"\nsapply(p, require, character.only=TRUE)\nsource("a.R")', { library: [
+			{ nodeId: '2@require', functionName: 'require', value: 'dplyr' }
+		] }, { enabledCategories: ['library'] });
 
 		/* with character.only the symbol is read as a variable, and there is none of that name */
 		testQuery('Library of a package name with character only', 'library(dplyr, character.only=TRUE)', { library: [

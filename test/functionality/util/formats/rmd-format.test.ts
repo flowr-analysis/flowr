@@ -4,7 +4,8 @@ import {
 	FlowrRMarkdownFile,
 	isRCodeBlock,
 	parseRMarkdownFile,
-	restoreBlocksWithoutMd
+	restoreBlocksWithoutMd,
+	spliceInlineCode
 } from '../../../../src/project/plugins/file-plugins/files/flowr-rmarkdown-file';
 import { FlowrInlineTextFile, FlowrTextFile } from '../../../../src/project/context/flowr-file';
 import { FlowrAnalyzerContext } from '../../../../src/project/context/flowr-analyzer-context';
@@ -43,6 +44,17 @@ print(x)
 			['{rust}',              false],
 			['{c}',                 false],
 			['r',                   false],
+			/* blocks knitr and quarto only show: pandoc's class, an escaped chunk, other engines */
+			['{.r}',                false],
+			['{{r}}',               false],
+			['{{r, echo=FALSE}}',   false],
+			['{.python}',           false],
+			['{python}',            false],
+			['{bash}',              false],
+			['{sql}',               false],
+			['{.python label="{r}"}', false],
+			['{r, fig.cap="{a}"}',  true],
+			['{r label, eval=TRUE}', true],
 		])('isRCodeBlock(\'%s\') -> %s', (str, expected) => {
 			const node = new Node('code_block');
 			node.literal = 'Test';
@@ -454,6 +466,18 @@ x <- 1
 x <- 1
 \`\`\`
 `)], [['cache', 'FALSE']]);
+		});
+	});
+	describe('inline code', () => {
+		test('is found outside code blocks, at the column of its expression', () => {
+			assert.deepStrictEqual(parseRMarkdownFile('---\ndate: "`r Sys.Date()`"\n---\nA `r x` and `{r} y + 1`, not `x`.\n\n```{r}\n`r z`\n```\n').inline, [
+				{ code: 'Sys.Date()', line: 2, col: 11 },
+				{ code: 'x', line: 4, col: 6 },
+				{ code: 'y + 1', line: 4, col: 18 }
+			]);
+		});
+		test('is spliced into the code at its place', () => {
+			assert.strictEqual(spliceInlineCode('\n\n', [{ code: 'x', line: 2, col: 4 }, { code: 'y', line: 2, col: 10 }]), '\n   x;    y\n');
 		});
 	});
 });

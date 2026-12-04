@@ -1,4 +1,4 @@
-import { button, el } from '../page-lib/dom';
+import { button, checkbox, counted, el, showDialog, wrap } from '../page-lib/dom';
 import { arraySum } from '../../src/util/collections/arrays';
 
 /** a table as the playground's `View()` hands it over */
@@ -127,15 +127,8 @@ function columnPanel(view: Viewed, state: ViewState, column: number, change: () 
 			change();
 		}
 		const now = { min: range?.min, max: range?.max, na: range?.na ?? true };
-		const na = el('input');
-		na.type = 'checkbox';
-		na.checked = now.na;
-		na.addEventListener('change', () => apply({ ...now, na: na.checked }));
-		const naLabel = el('label', 'dv-check');
-		naLabel.append(na, ` NA (${nas})`);
-		const controls = el('div', 'dv-range');
-		controls.append('keep ', bound('min', now.min, min => apply({ ...now, min })), ' to ', bound('max', now.max, max => apply({ ...now, max })), naLabel);
-		panel.append(controls);
+		const naLabel = checkbox('dv-check', now.na, na => apply({ ...now, na }), ` NA (${nas})`);
+		panel.append(wrap('div', 'dv-range', 'keep ', bound('min', now.min, min => apply({ ...now, min })), ' to ', bound('max', now.max, max => apply({ ...now, max })), naLabel));
 	} else {
 		const found = counts(rows, column);
 		const chosen = filter?.kind === 'values' ? filter.values : undefined;
@@ -147,33 +140,26 @@ function columnPanel(view: Viewed, state: ViewState, column: number, change: () 
 			}
 			change();
 		}
-		const actions = el('div', 'dv-actions');
-		actions.append(
+		const actions = wrap('div', 'dv-actions',
 			button('dv-link', 'all', 'keep every value', () => set(undefined)),
 			button('dv-link', 'none', 'keep no value, then tick the ones to keep', () => set(new Set())),
 			...nas > 0 ? [button('dv-link', 'only NA', 'keep the rows missing a value', () => set(new Set([NA])))] : []
 		);
-		panel.append(el('div', 'dv-note', `${found.length} distinct value${found.length === 1 ? '' : 's'} in ${rows.length} row${rows.length === 1 ? '' : 's'}`), actions);
+		panel.append(el('div', 'dv-note', `${counted(found.length, 'distinct value')} in ${counted(rows.length, 'row')}`), actions);
 		const list = el('div', 'dv-values');
 		const most = found[0]?.[1] ?? 1;
 		for(const [value, count] of found.slice(0, 200)) {
-			const label = el('label', 'dv-value');
-			const box = el('input');
-			box.type = 'checkbox';
-			box.checked = chosen === undefined || chosen.has(value);
-			box.addEventListener('change', () => {
+			const bar = el('span', 'dv-bar');
+			bar.style.width = `${Math.max(2, 100 * count / most)}%`;
+			list.append(checkbox('dv-value', chosen === undefined || chosen.has(value), checked => {
 				const next = new Set(chosen ?? found.map(([v]) => v));
-				if(box.checked) {
+				if(checked) {
 					next.add(value);
 				} else {
 					next.delete(value);
 				}
 				set(next);
-			});
-			const bar = el('span', 'dv-bar');
-			bar.style.width = `${Math.max(2, 100 * count / most)}%`;
-			label.append(box, el('span', value === NA ? 'dv-name na' : 'dv-name', value === '' ? '(empty)' : value), el('span', 'dv-count', String(count)), bar);
-			list.append(label);
+			}, el('span', value === NA ? 'dv-name na' : 'dv-name', value === '' ? '(empty)' : value), el('span', 'dv-count', String(count)), bar));
 		}
 		panel.append(list);
 		if(found.length > 200) {
@@ -237,9 +223,8 @@ function viewer(view: Viewed, state: ViewState, popped: boolean): HTMLElement {
 	table.append(thead, body);
 	scroll.append(table);
 	const side = el('div', 'dv-side');
-	const main = el('div', 'dv-main');
-	main.append(scroll, side);
-	box.append(el('div', 'note meta', `View: ${view.title}, ${view.rows} row${view.rows === 1 ? '' : 's'} and ${view.names.length} column${view.names.length === 1 ? '' : 's'}${view.cells.length < view.rows ? `, the first ${view.cells.length} shown` : ''}`), bar, main);
+	const main = wrap('div', 'dv-main', scroll, side);
+	box.append(el('div', 'note meta', `View: ${view.title}, ${counted(view.rows, 'row')} and ${counted(view.names.length, 'column')}${view.cells.length < view.rows ? `, the first ${view.cells.length} shown` : ''}`), bar, main);
 	const change = () => state.shown.forEach(draw => draw());
 	search.addEventListener('input', () => {
 		state.query = search.value;
@@ -303,19 +288,7 @@ function viewer(view: Viewed, state: ViewState, popped: boolean): HTMLElement {
 
 /** the table as a dialog filling most of the page, sharing what the inline one searches, sorts, and filters */
 function popOut(view: Viewed, state: ViewState): void {
-	let dialog = document.getElementById('dataview') as HTMLDialogElement | null;
-	if(dialog === null) {
-		dialog = Object.assign(document.createElement('dialog'), { id: 'dataview' });
-		dialog.addEventListener('click', event => {
-			if(event.target === dialog) {
-				dialog?.close();
-			}
-		});
-		document.body.append(dialog);
-	}
-	dialog.replaceChildren(viewer(view, state, true));
-	dialog.showModal();
-	dialog.querySelector<HTMLInputElement>('.dv-search')?.focus();
+	showDialog('dataview', viewer(view, state, true)).querySelector<HTMLInputElement>('.dv-search')?.focus();
 }
 
 /**

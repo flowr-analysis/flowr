@@ -134,7 +134,6 @@ jobs:
     secrets: inherit
     permissions:
       contents: read
-      actions: read
     with:
       r-version: '4.5.0'
       test-command: "test:full -- --allowOnly=false"
@@ -150,16 +149,22 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      actions: read
     concurrency:
       group: release-main
       cancel-in-progress: false
-    # a cancelled arm64 leg marks test-macos as not successful, so we judge it by its verdict
-    if: ${{
-              !cancelled()
-          && needs.test-full.result == 'success'
-          && contains(fromJSON('["passed", "no-runner"]'), needs.test-macos.outputs.verdict)
-      }}
+    # an arm64 leg that GitHub abandons for lack of a runner is cancelled, which skips every job that needs test-macos
+    # unless it runs always; so the release runs always and checks the macOS verdict job itself in its first step
+    if: ${{ always() && needs.test-full.result == 'success' }}
     steps:
+      - name: "🍏 Check the macOS Verdict"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verdict=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs" \
+            --paginate -q '.jobs[] | select(.name | endswith("macOS Verdict")) | .conclusion')
+          [ "$verdict" = success ] || { echo "::error::The macOS verdict is '${verdict:-missing}', so we do not release"; exit 1; }
+
       - name: "🛒 Checkout Repository"
         uses: actions/checkout@v6
         with:
@@ -245,6 +250,7 @@ jobs:
         run: |
           rm -rf dist
           npm run build
+          npm run check:install
           npm run publish-library
     outputs:
       version: ${{ steps.release.outputs.version }}

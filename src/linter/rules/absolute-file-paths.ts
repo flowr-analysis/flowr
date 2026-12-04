@@ -213,6 +213,7 @@ export const ABSOLUTE_FILE_PATHS = {
 			absolutePathRegex:       undefined,
 			useAsWd:                 '@project',
 			ignoreUrls:              true
-		})
+		}),
+		version: '1.0.0'
 	}
 } as const satisfies LintingRule<AbsoluteFilePathsResult, AbsoluteFilePathsMetadata, AbsoluteFilePathsConfig>;

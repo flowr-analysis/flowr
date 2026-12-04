@@ -22,5 +22,8 @@ summary(fit)
 #| label: plot
 plot(cars)
 abline(fit)
+lines(lowess(cars), col = "gray")
 cat("each mph adds", round(slope, 2), "ft\n")
 ```
+
+Each mph adds `r round(slope, 1)` ft of stopping distance.

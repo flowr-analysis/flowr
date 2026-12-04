@@ -15,9 +15,9 @@ import type { DataflowGraphVertexInfo } from '../../../../../src/dataflow/graph/
 import { analyze } from '../../../_helper/analyzer';
 import type { KnownParser } from '../../../../../src/r-bridge/parser';
 
-/** the vertices `s.R` contributed, i.e. the ones its id names */
+/** the vertices `s.R` contributed, i.e. the ones of its file */
 function sourced(graph: DataflowGraph): [NodeId, DataflowGraphVertexInfo][] {
-	return graph.vertices(true).filter(([id]) => String(id).startsWith('s.R')).toArray();
+	return graph.vertices(true).filter(([id]) => graph.idMap?.get(id)?.info.file?.endsWith('s.R') === true).toArray();
 }
 
 /**

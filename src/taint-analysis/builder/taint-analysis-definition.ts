@@ -4,12 +4,14 @@ import { guard } from '../../util/assert';
 import { StateAbstractDomain } from '../../abstract-interpretation/domains/state-abstract-domain';
 import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { ProductReduction } from '../../abstract-interpretation/domains/partial-product-domain';
-import type { AnyAbstractDomain } from '../../abstract-interpretation/domains/abstract-domain';
+import type { AbstractValue, AnyAbstractDomain } from '../../abstract-interpretation/domains/abstract-domain';
 import type { ReportTemplate } from './report-template';
 import type { TaintFnCategory } from '../function-categories';
 import { resolveCategoryToTaintMappings } from '../function-categories';
 import type { TaintMapping, TaintConditionFunction } from '../taint-mapping';
-import { TaintMapper, TaintRole  } from '../taint-mapping';
+import { TaintMapper, TaintRole } from '../taint-mapping';
+import { FiniteDomain } from '../finite-domain';
+import type { LatticeElements } from '../finite-domain';
 
 export type TaintAnalysisName<Definition> =
 	Definition extends RunnableTaintAnalysisDefinition<infer Name> ? Name : never;
@@ -41,28 +43,44 @@ export interface ComposeOptions {
 	report?:     ReportTemplate;
 }
 
-export interface TaintAnalysisReportStage<Name extends string = string, Domain extends AnyAbstractDomain = AnyAbstractDomain> extends TaintAnalysisToStage<Name, Domain> {
+export interface TaintAnalysisReportStage<Name extends string = string, Domain extends AnyAbstractDomain = AnyAbstractDomain, RuleDomain extends AnyAbstractDomain = Domain> extends TaintAnalysisToStage<Name, Domain, RuleDomain> {
 	/** Set the message reported when the analysis produces a finding. */
-	report(msg: ReportTemplate): TaintAnalysisDefinition<Name, Domain>;
+	report(msg: ReportTemplate): TaintAnalysisDefinition<Name, Domain, AbsintVisitorConfiguration, RuleDomain>;
 }
 
-export interface TaintAnalysisToStage<Name extends string = string, Domain extends AnyAbstractDomain = AnyAbstractDomain> extends TaintAnalysisThroughStage<Name, Domain> {
+export interface TaintAnalysisToStage<Name extends string = string, Domain extends AnyAbstractDomain = AnyAbstractDomain, RuleDomain extends AnyAbstractDomain = Domain> extends TaintAnalysisThroughStage<Name, Domain, RuleDomain> {
 	/** Add sink rules signaling findings by yielding Bottom. */
-	to(...fnMapping: TaintMapping<Domain>[]): TaintAnalysisReportStage<Name, Domain>;
+	to(...fnMapping: TaintMapping<RuleDomain>[]): TaintAnalysisReportStage<Name, Domain, RuleDomain>;
 }
 
-export interface TaintAnalysisThroughStage<Name extends string = string, Domain extends AnyAbstractDomain = AnyAbstractDomain> extends TaintAnalysisFromStage<Name, Domain> {
+export interface TaintAnalysisThroughStage<Name extends string = string, Domain extends AnyAbstractDomain = AnyAbstractDomain, RuleDomain extends AnyAbstractDomain = Domain> extends TaintAnalysisFromStage<Name, Domain, RuleDomain> {
 	/** Add propagator or sanitizer rules that determine the resulting taint of matching calls. */
-	through(...fnMapping: TaintMapping<Domain>[]): TaintAnalysisToStage<Name, Domain>;
+	through(...fnMapping: TaintMapping<RuleDomain>[]): TaintAnalysisToStage<Name, Domain, RuleDomain>;
 }
 
-export interface TaintAnalysisFromStage<Name extends string = string, Domain extends AnyAbstractDomain = AnyAbstractDomain> {
+export interface TaintAnalysisFromStage<Name extends string = string, Domain extends AnyAbstractDomain = AnyAbstractDomain, RuleDomain extends AnyAbstractDomain = Domain> {
 	/** Add propagator or sanitizer rules that determine the resulting taint of matching calls. */
-	from(...fnMapping: TaintMapping<Domain>[]): TaintAnalysisThroughStage<Name, Domain>;
+	from(...fnMapping: TaintMapping<RuleDomain>[]): TaintAnalysisThroughStage<Name, Domain, RuleDomain>;
 	/** Add rules for function categories (i.e. sets of functions from {@link BuiltInIndex} fulfilling certain properties) */
-	on(category: TaintFnCategory, handler?: TaintConditionFunction<AnyAbstractDomain>): TaintAnalysisFromStage<Name, Domain>;
+	on(category: TaintFnCategory, handler?: TaintConditionFunction<AnyAbstractDomain>): TaintAnalysisFromStage<Name, Domain, RuleDomain>;
 	/** Shortcut when no transformers, sinks, and/or a report message should be defined */
-	getPartialDefinition(): TaintAnalysisDefinition<Name, Domain>;
+	getPartialDefinition(): TaintAnalysisDefinition<Name, Domain, AbsintVisitorConfiguration, RuleDomain>;
+}
+
+export interface TaintDomainAdapter<BaseDomain extends AnyAbstractDomain, ActiveDomain extends AnyAbstractDomain> {
+	readonly domain: ActiveDomain;
+	/** Create a Value in the ActiveDomain through an AbstractValue in the BaseDomain. */
+	createFromBase(value: AbstractValue<BaseDomain>): ActiveDomain;
+}
+
+function liftFiniteDomain<Top extends symbol, Bottom extends symbol, Elements extends LatticeElements<Top, Bottom>>(
+	base: FiniteDomain<Top, Bottom, Elements>
+): TaintDomainAdapter<FiniteDomain<Top, Bottom, Elements>, LiftedDomain<FiniteDomain<Top, Bottom, Elements>>> {
+	const domain = base.lift();
+	return {
+		domain,
+		createFromBase: value => domain.create(value)
+	};
 }
 
 /**
@@ -71,12 +89,19 @@ export interface TaintAnalysisFromStage<Name extends string = string, Domain ext
  * The methods {@link TaintAnalysis.from}, {@link TaintAnalysis.through},
  * {@link TaintAnalysis.to}, and {@link TaintAnalysis.report} have to be called in order.
  */
-export class TaintAnalysisDefinition<Name extends string = string, Domain extends AnyAbstractDomain = AnyAbstractDomain, Config extends AbsintVisitorConfiguration = AbsintVisitorConfiguration> implements TaintAnalysisReportStage<Name, Domain> {
-	public readonly domain: Domain;
-	public mapper:          TaintMapper<Domain>;
-	public categories:      TaintFnCategory[] = [];
-	public name:            Name;
-	public config:          Config | undefined;
+export class TaintAnalysisDefinition<
+	Name extends string = string,
+	Domain extends AnyAbstractDomain = AnyAbstractDomain,
+	Config extends AbsintVisitorConfiguration = AbsintVisitorConfiguration,
+	RuleDomain extends AnyAbstractDomain = Domain
+> implements TaintAnalysisReportStage<Name, Domain, RuleDomain> {
+	public readonly domain:        Domain;
+	public mapper:                 TaintMapper<RuleDomain>;
+	public categories:             TaintFnCategory[] = [];
+	public name:                   Name;
+	public config:                 Config | undefined;
+	/** Present on lifted definitions to bridge base-domain rule values to the active lifted domain. */
+	public readonly domainAdapter: TaintDomainAdapter<RuleDomain, Domain> | undefined;
 
 	private _msg: ReportTemplate | undefined;
 
@@ -84,11 +109,17 @@ export class TaintAnalysisDefinition<Name extends string = string, Domain extend
 		return this._msg;
 	}
 
-	private constructor(name: Name, domain: Domain, config?: Config) {
+	private constructor(
+		name: Name,
+		domain: Domain,
+		config?: Config,
+		domainAdapter?: TaintDomainAdapter<RuleDomain, Domain>
+	) {
 		this.name = name;
 		this.domain = domain;
 		this.config = config;
 		this.mapper = new TaintMapper();
+		this.domainAdapter = domainAdapter;
 	}
 
 	/**
@@ -96,7 +127,7 @@ export class TaintAnalysisDefinition<Name extends string = string, Domain extend
 	 * one of {@link add}, {@link addComposite}, or {@link addPredefined} has been called on it.
 	 */
 	public static create<Name extends string = string, Domain extends AnyAbstractDomain = AnyAbstractDomain, Config extends AbsintVisitorConfiguration = AbsintVisitorConfiguration>(name: Name, domain: Domain, config?: Config): TaintAnalysisFromStage<Name, Domain> {
-		return new TaintAnalysisDefinition(name, domain, config);
+		return new TaintAnalysisDefinition<Name, Domain, Config, Domain>(name, domain, config);
 	}
 
 	public on(category: TaintFnCategory, handler?: TaintConditionFunction<AnyAbstractDomain>) {
@@ -105,17 +136,17 @@ export class TaintAnalysisDefinition<Name extends string = string, Domain extend
 		return this;
 	}
 
-	public from(...fnMapping: TaintMapping<Domain>[]): TaintAnalysisThroughStage<Name, Domain> {
+	public from(...fnMapping: TaintMapping<RuleDomain>[]): TaintAnalysisThroughStage<Name, Domain, RuleDomain> {
 		this.mapper.pushMapping(fnMapping.map(m => ({ ...m, role: TaintRole.Source })));
 		return this;
 	}
 
-	public through(...fnMapping: TaintMapping<Domain>[]): TaintAnalysisToStage<Name, Domain> {
+	public through(...fnMapping: TaintMapping<RuleDomain>[]): TaintAnalysisToStage<Name, Domain, RuleDomain> {
 		this.mapper.pushMapping(fnMapping.map(m => ({ ...m, role: TaintRole.Transformer })));
 		return this;
 	}
 
-	public to(...fnMapping: TaintMapping<Domain>[]): TaintAnalysisReportStage<Name, Domain> {
+	public to(...fnMapping: TaintMapping<RuleDomain>[]): TaintAnalysisReportStage<Name, Domain, RuleDomain> {
 		this.mapper.pushMapping(fnMapping.map(m => ({ ...m, role: TaintRole.Sink })));
 		return this;
 	}
@@ -126,7 +157,7 @@ export class TaintAnalysisDefinition<Name extends string = string, Domain extend
 	}
 
 	public createVisitor(config: TaintVisitorConfiguration, fnCategories: TaintFnCategory[] = []): TaintInterpreter {
-		const completeMapper = this.mapper.clone();
+		const completeMapper = this.mapper.cloneAs<Domain>();
 
 		// Add mappings from function categories.
 		// Categories added to the individual analysis take precedence over passed categories.
@@ -147,7 +178,7 @@ export class TaintAnalysisDefinition<Name extends string = string, Domain extend
 			: new StateAbstractDomain(new Map(end.entries(this.name) as [NodeId, Domain][]), this.domain, false);
 	}
 
-	public getPartialDefinition(): this {
+	public getPartialDefinition(): TaintAnalysisDefinition<Name, Domain, Config, RuleDomain> {
 		return this;
 	}
 
@@ -166,8 +197,33 @@ export class TaintAnalysisDefinition<Name extends string = string, Domain extend
 	): CompositeTaintAnalysisDefinition<Name> {
 		return new CompositeTaintAnalysisDefinition(name, definitions, options);
 	}
+
+	public lift(this: TaintAnalysisDefinition<Name, Domain, Config, Domain>): TaintAnalysisDefinition<Name, LiftedDomain<Domain>, Config, Domain> {
+		if(this.domain instanceof FiniteDomain) {
+			const adapter = liftFiniteDomain(this.domain);
+			const lifted = new TaintAnalysisDefinition<Name, LiftedDomain<Domain>, Config, Domain>(
+				this.name,
+				adapter.domain as unknown as LiftedDomain<Domain>,
+				this.config,
+				adapter as unknown as TaintDomainAdapter<Domain, LiftedDomain<Domain>>
+			);
+
+			lifted.mapper = this.mapper.clone();
+			lifted.categories = [...this.categories];
+			lifted._msg = this._msg;
+
+			return lifted;
+		} else {
+			throw new Error('TaintAnalysisDefinition can only be lifted if its domain is a FiniteDomain');
+		}
+	}
 }
 
+// is this a valid way to do this? please criticise if not XD
+type LiftedDomain<Domain extends AnyAbstractDomain> =
+	Domain extends { lift(): infer Lifted extends AnyAbstractDomain }
+		? Lifted
+		: never;
 /**
  * A composite taint analysis definition combining multiple {@link TaintAnalysisDefinition|component analyses} into a
  * product (or reduced product) taint analysis. Create instances via {@link TaintAnalysisDefinition.compose}.

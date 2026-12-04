@@ -50,6 +50,16 @@ export class TaintMapper<Domain extends AnyAbstractDomain> {
 		return new TaintMapper<Domain>([...this.mapper]);
 	}
 
+	/**
+	 * Clone the stored rules while retyping them for a compatible active domain.
+	 * This does not convert values callbacks - target domain must accept the stored rule values.
+	 */
+	public cloneAs<OtherDomain extends AnyAbstractDomain>(): TaintMapper<OtherDomain> {
+		return new TaintMapper<OtherDomain>(
+			[...this.mapper] as unknown as TaintMappingInternal<OtherDomain>[]
+		);
+	}
+
 	private hasMappingForRole(rule: TaintMappingInternal<Domain>): boolean {
 		return this.getMappings(rule.identifier).some(i => i.role === rule.role);
 	}

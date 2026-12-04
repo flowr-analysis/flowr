@@ -171,7 +171,7 @@ export class FiniteDomain<Top extends symbol, Bot extends symbol, Elements exten
 		return this.create(this._config.bottom) as this & AbstractDomain<Elements[number], Top, Bot, Bot>;
 	}
 
-	public setLift(): SetLiftDomain<Top, Bot, Elements> {
+	public lift(): SetLiftDomain<Top, Bot, Elements> {
 		return new SetLiftDomain(this);
 	}
 

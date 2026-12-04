@@ -250,6 +250,7 @@ jobs:
         run: |
           rm -rf dist
           npm run build
+          npm run check:install
           npm run publish-library
     outputs:
       version: ${{ steps.release.outputs.version }}

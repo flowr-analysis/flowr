@@ -69,6 +69,7 @@
     "stage-library": "ts-node --transpile-only scripts/stage-library.ts",
     "publish-library": "npm run stage-library && cd dist/src && npm publish --access public",
     "pack-library": "npm run stage-library && cd dist/src && npm pack --pack-destination ../..",
+    "check:install": "npm run pack-library && D=$(mktemp -d) && npm install --prefix $D --omit=dev --no-audit --no-fund eagleoutice-flowr-*.tgz && node -e \"require('$D/node_modules/@eagleoutice/flowr')\"",
     "release": "npx release-it --ci"
   },
   "keywords": [
@@ -216,7 +217,6 @@
     "jsdom": "^29.1.1",
     "license-checker-rseidelsohn": "^5.0.1",
     "release-it": "^21.1.1",
-    "seedrandom": "^3.0.5",
     "ts-node": "^10.9.2",
     "typedoc": "^0.28.17",
     "typescript": "^5.9.3",
@@ -234,6 +234,7 @@
     "lz-string": "^1.5.0",
     "object-hash": "^3.0.0",
     "object-sizeof": "^2.6.5",
+    "seedrandom": "^3.0.5",
     "semver": "^7.7.4",
     "smol-toml": "^1.7.0",
     "tmp": "^0.2.3",

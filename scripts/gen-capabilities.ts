@@ -1,10 +1,3 @@
-/**
- * Generates the capabilities page at `wiki/capabilities/index.html`, which is what flowR's documentation
- * points at whenever it says what flowR can and cannot do with R.
- *
- * The page is plain static HTML like the landing page. It carries every capability, the tests that demonstrate
- * it, and its example, which opens in the playground rather than running here.
- */
 import fs from 'fs';
 import path from 'path';
 import { template, writePage, committedNote } from './html-page';

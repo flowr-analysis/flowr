@@ -1,16 +1,10 @@
-/**
- * Finishes the flowR development setup after `npm ci`. It checks the prerequisites, fetches the large files,
- * wires the git hooks, and prints where to continue reading.
- *
- * Run it with `npm run setup:dev`.
- */
+// Finishes the flowR development setup after `npm ci`: prerequisites, large files, git hooks (`npm run setup:dev`)
 import { spawnSync } from 'child_process';
 import { existsSync } from 'fs';
 import { FlowrGithubRef, FlowrWikiBaseRef } from '../src/documentation/doc-util/doc-files';
 import { NewQuestionUrl } from '../src/documentation/doc-util/doc-issue';
 import { minimumNodeMajor } from '../src/util/node-version';
 
-/** the wiki pages to point a new developer to, named as the file in `wiki/` so that a rename is caught below */
 const Pages: readonly [page: string, why: string][] = [
 	['Onboarding', 'where to start as a developer'],
 	['Setup', 'installing R, node, and flowR itself'],
@@ -47,7 +41,6 @@ function step(title: string): void {
 	console.log(`\n=== ${title}`);
 }
 
-/** the wiki turns spaces into dashes, so `Linting and Testing` lives at `.../Linting-and-Testing` */
 function wikiUrl(page: string): string {
 	return `${FlowrWikiBaseRef}/${page.replaceAll(' ', '-')}`;
 }
@@ -81,7 +74,6 @@ step('configuring the git hooks');
 if(existsSync('.githooks')) {
 	run('git', ['config', '--local', 'core.hooksPath', '.githooks/']);
 	console.log('hooks path set to .githooks/');
-	/* the pre-push hook lints, so this doubles as a check that the hooks work. It needs a remote to run against. */
 	if(run('git', ['remote', 'get-url', 'origin'], { optional: true, capture: true }) !== undefined) {
 		step('testing the hooks with git push --dry-run, which lints but pushes nothing');
 		if(run('git', ['push', '--dry-run'], { optional: true }) === undefined) {

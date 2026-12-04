@@ -1,11 +1,4 @@
-/**
- * Rewrites the benchmark history so that every run sits on its own line.
- *
- * The benchmark action pretty prints the file, which costs about half of its size and turns a single
- * appended run into a diff of thousands of lines. One line per run keeps both small.
- *
- * Run it with `npx ts-node --transpile-only scripts/compact-benchmark-data.ts [path]`.
- */
+// Rewrites the benchmark history with one line per run, so appending a run appends a line
 import fs from 'fs';
 
 const Prefix = 'window.BENCHMARK_DATA = ';
@@ -16,7 +9,6 @@ interface BenchmarkData {
 	[key: string]: unknown;
 }
 
-/** the whole file with one line per run, so appending a run appends a line */
 function serialize(data: BenchmarkData): string {
 	const { entries, ...rest } = data;
 	const head = Object.entries(rest).map(([key, value]) => `${JSON.stringify(key)}: ${JSON.stringify(value)}`);
@@ -34,7 +26,6 @@ if(!raw.startsWith(Prefix)) {
 const data = JSON.parse(raw.slice(Prefix.length)) as BenchmarkData;
 const out = serialize(data);
 
-/* never write something we cannot read back */
 const check = JSON.parse(out.slice(Prefix.length)) as BenchmarkData;
 if(JSON.stringify(check) !== JSON.stringify(data)) {
 	console.error('the compacted file would differ in content, leaving it alone');

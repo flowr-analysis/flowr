@@ -1,26 +1,18 @@
 /**
- * Compares the measurements of a new benchmark run with the release before it and fails if the run regressed.
- *
- * The benchmark action only alerts once a value at least doubles, and it uploads every metric as smaller is better,
- * so a slice reduction that drops reads as an improvement there. This guard checks what the action cannot:
+ * Fails if a benchmark run regressed against the release before it, which the benchmark action cannot see
+ * (it only alerts at double and reads a dropping slice reduction as an improvement):
  * - no `reduction (...)` may drop by more than {@link GuardLimits.reductionDrop},
- * - no timing of {@link GuardedTimings} may grow by more than {@link GuardLimits.slowdown}, each divided by the
- *   `Calibration` of its run, which describes the machine the run happened to get.
+ * - no timing of {@link GuardedTimings} may grow by more than {@link GuardLimits.slowdown}, divided by the run's `Calibration`.
  *
- * Over the recorded history this flags every release that made slices larger or the linter or the dataflow slower,
- * and about one run in a hundred of the others.
- *
- * Run it with `npx ts-node --transpile-only scripts/benchmark-guard.ts <summarized-graph.json> <suite name> [data.js]`.
+ * Usage: `npx ts-node --transpile-only scripts/benchmark-guard.ts <summarized-graph.json> <suite name> [data.js]`
  */
 import fs from 'fs';
 
-/** what a run uploads per metric, see `src/benchmark/summarizer/second-phase/graph.ts` */
 export interface BenchmarkValue {
 	readonly name:  string
 	readonly value: number
 }
 
-/** how far a run may fall behind the release before it */
 export interface GuardLimits {
 	/** the most a reduction may drop, as a share of the input (0.01 is one percentage point) */
 	readonly reductionDrop: number
@@ -30,10 +22,8 @@ export interface GuardLimits {
 
 export const DefaultGuardLimits: GuardLimits = { reductionDrop: 0.01, slowdown: 0.3 };
 
-/** the timings worth guarding, which every suite reports */
 export const GuardedTimings: readonly string[] = ['Produce dataflow information', 'Static slicing', 'Linter run', 'Dependencies query', 'Total per-file'];
 
-/** one finding of {@link guardBenchmark}, `failed` if the run regressed */
 export interface GuardCheck {
 	readonly name:     string
 	readonly value:    number
@@ -43,7 +33,6 @@ export interface GuardCheck {
 
 const isReduction = (name: string) => name.startsWith('reduction (');
 
-/** the value of `name` in the run, by the calibration of the run if it is a timing, `undefined` if the run lacks it */
 function valueOf(run: readonly BenchmarkValue[], name: string): number | undefined {
 	const value = run.find(b => b.name === name)?.value;
 	if(value === undefined || isReduction(name)) {
@@ -53,7 +42,7 @@ function valueOf(run: readonly BenchmarkValue[], name: string): number | undefin
 	return calibration === undefined || calibration <= 0 ? undefined : value / calibration;
 }
 
-/** Checks the `run` against the `previous` one, see the file comment. */
+/** Checks the `run` against the `previous` one, see the file comment */
 export function guardBenchmark(run: readonly BenchmarkValue[], previous: readonly BenchmarkValue[], limits: GuardLimits = DefaultGuardLimits): GuardCheck[] {
 	const checks: GuardCheck[] = [];
 	for(const { name } of run.filter(b => isReduction(b.name) || GuardedTimings.includes(b.name))) {
@@ -69,7 +58,7 @@ export function guardBenchmark(run: readonly BenchmarkValue[], previous: readonl
 
 const Prefix = 'window.BENCHMARK_DATA = ';
 
-/** the runs of `suite` in the benchmark history at `path`, oldest first */
+/** The runs of `suite` in the benchmark history at `path`, oldest first */
 export function historyOf(path: string, suite: string): BenchmarkValue[][] {
 	const raw = fs.readFileSync(path, 'utf-8');
 	const data = JSON.parse(raw.slice(raw.indexOf(Prefix) + Prefix.length).trim().replace(/;$/, '')) as { entries: Record<string, { benches: BenchmarkValue[] }[]> };

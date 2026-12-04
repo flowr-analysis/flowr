@@ -1,10 +1,5 @@
 import type { BrandedIdentifier } from '../src/dataflow/environments/identifier';
-/**
- * Recompute the R-core / base-package store from the bundled flowr-sigdb, run automatically when flowR is
- * bundled (see `build:copy-data`). For every base package it records the R-version range it was part of
- * core, so at runtime flowR can list the base packages available at the assumed R version without touching
- * the (large) signature database. Writes `src/data/r-base-packages.generated.ts`.
- */
+// Writes `src/data/r-base-packages.generated.ts` from the bundled flowr-sigdb: each base package's core R-version range and exports (run by `build:copy-data`)
 import fs from 'fs';
 import path from 'path';
 import { SigDatabase, SigDatabaseSet, type PackageSignatureSource } from '../src/project/sigdb/reader';
@@ -15,11 +10,8 @@ import { AttachedBasePackages } from '../src/util/r-base-packages';
 import { DispatchCallees } from '../src/dataflow/environments/built-in-props';
 import { info } from './script-log';
 
-const compareRVersion = (a: string, b: string): number => RVersion.compare(a, b);
-
 async function openDefault(): Promise<PackageSignatureSource | undefined> {
-	// FLOWR_SIGDB_BUNDLE lets a maintainer generate the store from a richer bundle (e.g. the full-history dump)
-	// that is not shipped inside flowR; without it we use the bundle discovered on flowR's search path
+	// FLOWR_SIGDB_BUNDLE generates the store from a richer bundle that is not shipped
 	const src = process.env.FLOWR_SIGDB_BUNDLE || defaultSigDbPath();
 	if(!src) {
 		return undefined;
@@ -32,16 +24,12 @@ async function openDefault(): Promise<PackageSignatureSource | undefined> {
 /** bump when the emitted store *format* changes, so a regeneration is forced even if the bundle is unchanged */
 const formatVersion = 9;
 
-/**
- * Base has no NAMESPACE, so what its sources bind is what it exports, the temporaries its `zzz.R` binds and removes
- * again included (`f`, `i`, `env`, ...). Of such a name nothing is known beyond it: no manual page, no place in the sources.
- */
+/** base has no NAMESPACE, so the temporaries its `zzz.R` binds and removes again (`f`, `i`, `env`, ...) count as exports; they have no topic and no file */
 function leftOver(db: PackageSignatureSource, pkg: string, name: BrandedIdentifier): boolean {
 	const fn = pkg === 'base' ? db.functionByName(pkg, name) : undefined;
 	return fn !== undefined && fn.topic === undefined && fn.file === undefined && fn.props.every(p => p === 'exported');
 }
 
-/** a cheap identity of the bundle (read from the manifest/header, no shard decompression) to detect changes */
 function bundleFingerprint(db: PackageSignatureSource): string {
 	if(db instanceof SigDatabaseSet) {
 		return `${db.manifest.date}|${db.manifest.shards.map(s => s.hash).join(',')}`;
@@ -59,7 +47,6 @@ async function main(): Promise<void> {
 		info('gen-base-packages: no bundled sigdb found; keeping the committed store');
 		return;
 	}
-	// skip the (expensive) extraction when neither the bundle nor the emitted format has changed since last time
 	const fingerprint = `v${formatVersion}|${bundleFingerprint(db)}`;
 	if(fs.existsSync(out)) {
 		const existing = fs.readFileSync(out, 'utf8').match(/bundle: (.+)/)?.[1]?.trim();
@@ -80,24 +67,17 @@ async function main(): Promise<void> {
 		}
 	}
 	for(const [, last] of Object.values(packages)) {
-		newest = compareRVersion(last, newest) > 0 ? last : newest;
+		newest = RVersion.compare(last, newest) > 0 ? last : newest;
 	}
-	// the packages that are part of the newest R release (precomputed so the common case needs no filtering)
 	const current = Object.keys(packages).filter(pkg => packages[pkg][1] === newest).sort();
-	/*
-	 * The order a shared export is claimed in: R's search path, on which `base` sits behind every attached
-	 * package and so loses a shared name to it (`data` and `methods` belong to utils). The packages no release
-	 * attaches come last, as an unqualified call never reaches them at all.
-	 */
+	// the order a shared export is claimed in: R's search path (`base` loses to every attached package), unattached packages last
 	const claimOrder = [
 		...AttachedBasePackages.filter(pkg => pkg !== 'base' && current.includes(pkg)),
 		...current.filter(pkg => pkg === 'base' || !AttachedBasePackages.includes(pkg))
 	];
-	// the exports of each current base package (each export listed under its first owner, so no name repeats),
-	// used to answer base-R qualification (`sd` -> `stats`); grouped by package so a package name is written once
+	// the exports of each current base package, each under its first owner (`sd` -> `stats`)
 	const claimed = new Set<BrandedIdentifier>();
 	const exportsByPackage: Record<string, string[]> = {};
-	// the exports that dispatch, so a built-in hiding one can still be labeled as the generic it shadows
 	const generics = new Set<BrandedIdentifier>();
 	let exportCount = 0;
 	for(const pkg of claimOrder) {
@@ -120,12 +100,9 @@ async function main(): Promise<void> {
 	}
 	db.close();
 
-	// all packages on one line: `"pkg": ["first", "last"], ...`
 	const packagesInline = Object.keys(packages).sort()
 		.map(pkg => `${JSON.stringify(pkg)}:[${JSON.stringify(packages[pkg][0])},${JSON.stringify(packages[pkg][1])}]`)
 		.join(',');
-	// one line per package: its exports as a string[] (the loader inverts these to an export -> owner map on
-	// first use, with no per-name splitting)
 	const exportLines = current
 		.map(pkg => `\t\t${JSON.stringify(pkg)}:[${exportsByPackage[pkg].map(n => JSON.stringify(n)).join(',')}],`)
 		.join('\n');

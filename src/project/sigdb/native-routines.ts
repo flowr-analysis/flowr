@@ -66,6 +66,7 @@ function matches(fact: string, asked: string): boolean {
 
 /**
  * Helpers for the native routines of a signature database.
+ * @helper project
  * @example
  * ```ts
  * const routines = db.nativeRoutines('data.table') ?? [];

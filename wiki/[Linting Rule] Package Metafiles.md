@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's linter">Generated</span> from '[wiki-linter.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-linter.ts "src/documentation/wiki-linter.ts")' on 2026-11-15, 08:40:19 UTC (v2.17.6), do not edit directly._
+_<span title="an overview of flowR's linter">Generated</span> from '[wiki-linter.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-linter.ts "src/documentation/wiki-linter.ts")' on 2026-12-04, 08:17:41 UTC (v2.17.20), do not edit directly._
 <h2 id="package-metafiles">Package Metafiles&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Linter">overview</a>]</sup></h2>
 
 <a href='https://github.com/flowr-analysis/flowr/wiki/R-CMD-check-Conformance'>![cmd-check 56–59](https://img.shields.io/badge/cmd--check-56%E2%80%9359-blueviolet) </a> <span title="This rule is used to detect issues that are related to the portability of the code. For example, platform-specific code, or code that relies on specific R versions or packages."><a href='https://github.com/flowr-analysis/flowr/wiki/Linter#robustness'>![robustness](https://img.shields.io/badge/robustness-teal) </a></span>
@@ -12,7 +12,7 @@ This rule ports the following steps of `R CMD check` (see the [conformance table
 | [58](https://github.com/flowr-analysis/flowr/wiki/R-CMD-check-Conformance#cmd-check-58) | [package subdirectories (CITATION)](https://github.com/wch/r-source/blob/tags/R-4-6-1/src/library/tools/R/check.R#L1796) ([book](https://r-pkgs.org/R-CMD-check.html#documentation)) | 🟩⭐ | ⭐ also the superseded citEntry and personList<br>the CITATION file is parsed, not evaluated |
 | [59](https://github.com/flowr-analysis/flowr/wiki/R-CMD-check-Conformance#cmd-check-59) | [relative paths in package URLs](https://github.com/wch/r-source/blob/tags/R-4-6-1/src/library/tools/R/check.R#L4402) ([book](https://r-pkgs.org/R-CMD-check.html#documentation)) | 🔷⭐ | ⭐ also links in README and NEWS<br>relative URLs in Rd files are not checked |
 
-This rule is a <code>best-effort</code> rule.
+This rule is a <code>best-effort</code> rule with version <span title="The version of the rule. A version lower than 1.0.0 is considered to denote an in-development or unstable rule. Version numbers should generally be increased according to the SemVer standard, with fixes to its behavior increasing the patch version, small behavior changes or default configuration changes increasing the minor version, and major behavior changes or non-backwards-compatible changes to its configuration object increasing the major version."><code>1.0.0</code></span>.
  
 Finds problems in the demo index, `INDEX`, `inst/CITATION`, and relative links in README, NEWS, and vignettes.\
 _This linting rule is implemented in <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/rules/cmd-check/package-metafiles.ts#L284">src/linter/rules/cmd-check/package-metafiles.ts</a>._
@@ -80,7 +80,7 @@ The linting query can be used to run this rule on the above example:
 
 _Results (prettified and summarized):_
 
-Query: **linter** (1 ms)\
+Query: **linter** (3 ms)\
 &nbsp;&nbsp;&nbsp;╰ **Package Metafiles** (package-metafiles):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ certain:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ undocumented-demo in demo/b.R at [/pkg/demo/b.R:1.1](file:///pkg/demo/b.R:1:1)

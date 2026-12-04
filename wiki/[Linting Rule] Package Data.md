@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's linter">Generated</span> from '[wiki-linter.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-linter.ts "src/documentation/wiki-linter.ts")' on 2026-10-25, 09:29:25 UTC (v2.16.6), do not edit directly._
+_<span title="an overview of flowR's linter">Generated</span> from '[wiki-linter.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-linter.ts "src/documentation/wiki-linter.ts")' on 2026-12-04, 08:17:41 UTC (v2.17.20), do not edit directly._
 <h2 id="package-data">Package Data&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Linter">overview</a>]</sup></h2>
 
 <a href='https://github.com/flowr-analysis/flowr/wiki/R-CMD-check-Conformance'>![cmd-check 34, 48, 60–64](https://img.shields.io/badge/cmd--check-34%2C%2048%2C%2060%E2%80%9364-blueviolet) </a>
@@ -15,7 +15,7 @@ This rule ports the following steps of `R CMD check` (see the [conformance table
 | [63](https://github.com/flowr-analysis/flowr/wiki/R-CMD-check-Conformance#cmd-check-63) | [serialization versions](https://github.com/wch/r-source/blob/tags/R-4-6-1/src/library/tools/R/check.R#L988) ([book](https://r-pkgs.org/R-CMD-check.html#data)) | 🟩 | .rds files and xz compressed saves are not read |
 | [64](https://github.com/flowr-analysis/flowr/wiki/R-CMD-check-Conformance#cmd-check-64) | [data for non-ASCII characters](https://github.com/wch/r-source/blob/tags/R-4-6-1/src/library/tools/R/check.R#L3002) ([book](https://r-pkgs.org/R-CMD-check.html#data)) | 🔶 | the encodings of saved strings are not read |
 
-This rule is a <code>best-effort</code> rule.
+This rule is a <code>best-effort</code> rule with version <span title="The version of the rule. A version lower than 1.0.0 is considered to denote an in-development or unstable rule. Version numbers should generally be increased according to the SemVer standard, with fixes to its behavior increasing the patch version, small behavior changes or default configuration changes increasing the minor version, and major behavior changes or non-backwards-compatible changes to its configuration object increasing the major version."><code>1.0.0</code></span>.
  
 Finds problems in `data/` and `R/sysdata.rda`: allowed file types, LazyData, compression, the serialization version R needs, and undocumented data sets.\
 _This linting rule is implemented in <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/rules/cmd-check/package-data.ts#L98">src/linter/rules/cmd-check/package-data.ts</a>._
@@ -68,7 +68,7 @@ The linting query can be used to run this rule on the above example:
 
 _Results (prettified and summarized):_
 
-Query: **linter** (1 ms)\
+Query: **linter** (3 ms)\
 &nbsp;&nbsp;&nbsp;╰ **Package Data** (package-data):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ certain:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 'data/notes.md' is not of a type allowed in a 'data' directory at [/pkg/data/notes.md:1.1](file:///pkg/data/notes.md:1:1)

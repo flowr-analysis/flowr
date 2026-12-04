@@ -24,6 +24,7 @@ body:
       options:
         - New Rule
         - Absolute Paths
+        - Autoload Files
         - Bogus Return
         - Call Arguments
         - Call Contracts
@@ -46,6 +47,7 @@ body:
         - Network Functions
         - No Leaked Credentials
         - Non-ASCII Code
+        - Notebook Cell Order
         - Overwritten File
         - Package Data
         - Package Hooks
@@ -54,6 +56,7 @@ body:
         - Package Structure
         - Problematic Inputs
         - Process State in Session
+        - Project Entry Point
         - Rd Files
         - Roxygen Arguments
         - S3 Method Consistency

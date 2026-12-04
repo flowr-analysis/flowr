@@ -8,6 +8,7 @@ import {
 	type EnrichmentSearchContent,
 	getEnrichment } from './search-executor/search-enrichers';
 import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
+import { type Sequence, concat } from '../util/collections/iterables';
 
 /**
  * Yes, for now we do technically not need a wrapper around the RNode, but this allows us to attach caches etc.
@@ -66,33 +67,70 @@ export interface FlowrSearchGetFilter extends Record<string, unknown> {
 	readonly innermostOnly?: boolean;
 }
 
-/** Intentionally, we abstract away from an array to avoid the use of conventional typescript operations */
+/** Intentionally, we abstract away from an array (or iterator) to avoid the use of conventional typescript operations */
 export class FlowrSearchElements<Info = NoInfo, Elements extends FlowrSearchElement<Info>[] = FlowrSearchElement<Info>[]> {
-	private elements:    Elements = [] as unknown as Elements;
+	private elements:    Sequence<FlowrSearchElement<Info>> = [];
 	private enrichments: { [E in Enrichment]?: EnrichmentSearchContent<E> } = {};
 
-	public constructor(elements?: Elements) {
+	public constructor(
+		elements?: Elements & FlowrSearchElement<Info>[] | Sequence<FlowrSearchElement<Info>>
+	) {
 		if(elements) {
 			this.elements = elements;
 		}
 	}
 
+	public isLazy(): boolean {
+		return !Array.isArray(this.elements);
+	}
+
+	public asIterable(): Iterable<FlowrSearchElement<Info>> {
+		return this.elements;
+	}
+
 	public add(element: FlowrSearchElement<Info>): this {
-		this.elements.push(element);
+		if(Array.isArray(this.elements)) {
+			this.elements.push(element);
+		} else {
+			this.elements = concat(this.elements, [element]);
+		}
 		return this;
 	}
 
-	public addAll(elements: FlowrSearchElement<Info>[]): this {
-		this.elements.push(...elements);
+	public addAll(elements: readonly FlowrSearchElement<Info>[] | Iterable<FlowrSearchElement<Info>>): this {
+		if(Array.isArray(this.elements) && Array.isArray(elements)) {
+			this.elements = this.elements.concat(elements);
+		} else {
+			this.elements = concat(this.elements, elements);
+		}
 		return this;
 	}
 
 	public getElements(): Readonly<Elements> {
-		return this.elements;
+		return this.asElements();
+	}
+
+	private asElements(): Elements {
+		if(!Array.isArray(this.elements)) {
+			this.elements = Array.from(this.elements);
+		}
+		return this.elements as Elements;
+	}
+
+	public transform(transformer: (elements: Sequence<FlowrSearchElement<Info>>) => Sequence<FlowrSearchElement<Info>>): this {
+		this.elements = transformer(this.elements);
+		return this;
+	}
+
+	/** Compresses the current elements/iterator into one element*/
+	public reduceToElement(reducer: (elements: Sequence<FlowrSearchElement<Info>>) => FlowrSearchElement<Info> | undefined): this {
+		const picked = reducer(this.elements);
+		this.elements = picked === undefined ? [] : [picked];
+		return this;
 	}
 
 	public mutate<OutElements extends Elements>(mutator: (elements: Elements) => OutElements | Promise<OutElements>): this | Promise<this> {
-		const result = mutator(this.elements);
+		const result = mutator(this.asElements());
 		if(result instanceof Promise) {
 			return result.then(resolvedElements => {
 				this.elements = resolvedElements;

@@ -1,7 +1,7 @@
 import type { FlowrSearchElement, FlowrSearchElements, FlowrSearchTransformerNodeBase } from '../flowr-search';
-import type { LastOfArray, Tail2TypesOrUndefined, TailOfArray } from '../../util/collections/arrays';
+import type { LastOfArray, TailOfArray, Tail3TypesOrUndefined } from '../../util/collections/arrays';
 import { type FlowrFilterExpression, prepareFilter } from '../flowr-search-filters';
-import type { FlowrSearchGeneratorNode } from './search-generators';
+import { DefaultFlowrSearchOptions, type FlowrSearchGeneratorNode, type FlowrSearchOptions } from './search-generators';
 import { runSearch } from '../flowr-search-executor';
 import type { FlowrSearch } from '../flowr-search-builder';
 import type { ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
@@ -9,12 +9,13 @@ import { isNotUndefined } from '../../util/assert';
 import { type Enrichment, type EnrichmentElementArguments, enrichElement } from './search-enrichers';
 import { type Mapper, type MapperArguments, map } from './search-mappers';
 import type { ReadonlyFlowrAnalysisProvider } from '../../project/flowr-analyzer';
+import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 
 /** This is a union of all possible transformer node types */
 export type FlowrSearchTransformerNode = {
 	[K in TransformerNames]:
 	FlowrSearchTransformerNodeBase<K,
-		Tail2TypesOrUndefined<Parameters<typeof transformers[K]>>
+		Tail3TypesOrUndefined<Parameters<typeof transformers[K]>>
 	>
 }[TransformerNames];
 
@@ -39,11 +40,11 @@ export const transformers = {
 } as const;
 
 /** Runs the search-api transformer described by the given node */
-export function runTransformer(node: FlowrSearchTransformerNode, input: ReadonlyFlowrAnalysisProvider, elements: FlowrSearchElements<ParentInformation>): FlowrSearchElements<ParentInformation> | Promise<FlowrSearchElements<ParentInformation>> {
+export function runTransformer(node: FlowrSearchTransformerNode, input: ReadonlyFlowrAnalysisProvider, elements: FlowrSearchElements<ParentInformation>, options: FlowrSearchOptions = DefaultFlowrSearchOptions): FlowrSearchElements<ParentInformation> | Promise<FlowrSearchElements<ParentInformation>> {
 	if(!transformers[node.name]) {
 		throw new Error(`Unknown transformer: ${node.name}`);
 	}
-	return (transformers[node.name] as (input: ReadonlyFlowrAnalysisProvider, elements: FlowrSearchElements<ParentInformation>, args: typeof node.args) => FlowrSearchElements<ParentInformation> | Promise<FlowrSearchElements<ParentInformation>>)(input, elements, node.args);
+	return (transformers[node.name] as (input: ReadonlyFlowrAnalysisProvider, elements: FlowrSearchElements<ParentInformation>, options: FlowrSearchOptions, args: typeof node.args) => FlowrSearchElements<ParentInformation> | Promise<FlowrSearchElements<ParentInformation>>)(input, elements, options, node.args);
 }
 
 function compareByLocation({ node: a }: FlowrSearchElement<ParentInformation>, { node: b }: FlowrSearchElement<ParentInformation>): number {
@@ -57,12 +58,17 @@ function compareByLocation({ node: a }: FlowrSearchElement<ParentInformation>, {
 }
 
 /** The element `keep` prefers over every other, `undefined` for an empty set. */
-function pickByLocation(elements: FlowrSearchElement<ParentInformation>[], keep: (comparison: number) => boolean): FlowrSearchElement<ParentInformation> | undefined {
-	return elements.reduce<FlowrSearchElement<ParentInformation> | undefined>(
-		(acc, cur) => acc !== undefined && keep(compareByLocation(acc, cur)) ? acc : cur, undefined);
+function pickByLocation(elements: Iterable<FlowrSearchElement<ParentInformation>>, keep: (comparison: number) => boolean): FlowrSearchElement<ParentInformation> | undefined {
+	let acc: FlowrSearchElement<ParentInformation> | undefined;
+	for(const cur of elements) {
+		if(acc === undefined || !keep(compareByLocation(acc, cur))) {
+			acc = cur;
+		}
+	}
+	return acc;
 }
 
-function getFirstByLocation(elements: FlowrSearchElement<ParentInformation>[]): FlowrSearchElement<ParentInformation> | undefined {
+function getFirstByLocation(elements: Iterable<FlowrSearchElement<ParentInformation>>): FlowrSearchElement<ParentInformation> | undefined {
 	return pickByLocation(elements, comparison => comparison < 0);
 }
 
@@ -71,7 +77,7 @@ function sortFully(elements: FlowrSearchElement<ParentInformation>[]): FlowrSear
 	return elements.sort(compareByLocation);
 }
 
-function getLastByLocation(elements: FlowrSearchElement<ParentInformation>[]): FlowrSearchElement<ParentInformation> | undefined {
+function getLastByLocation(elements: Iterable<FlowrSearchElement<ParentInformation>>): FlowrSearchElement<ParentInformation> | undefined {
 	return pickByLocation(elements, comparison => comparison > 0);
 }
 
@@ -87,21 +93,21 @@ type CascadeEmpty<Elements extends FlowrSearchElement<ParentInformation>[], NewE
 function getFirst<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
 	data: ReadonlyFlowrAnalysisProvider, elements: FSE
 ): CascadeEmpty<Elements, [Elements[0]]> {
-	return elements.mutate(e => asSingleton(getFirstByLocation(e)) as Elements) as unknown as CascadeEmpty<Elements, [Elements[0]]>;
+	return elements.reduceToElement(getFirstByLocation) as unknown as CascadeEmpty<Elements, [Elements[0]]>;
 }
 
 function getLast<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
 	data: ReadonlyFlowrAnalysisProvider, elements: FSE): CascadeEmpty<Elements, [LastOfArray<Elements>]> {
-	return elements.mutate(e => asSingleton(getLastByLocation(e)) as Elements) as unknown as CascadeEmpty<Elements, [LastOfArray<Elements>]>;
+	return elements.reduceToElement(getLastByLocation) as unknown as CascadeEmpty<Elements, [LastOfArray<Elements>]>;
 }
 
 function getIndex<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
-	data: ReadonlyFlowrAnalysisProvider, elements: FSE, { index }: { index: number }): CascadeEmpty<Elements, [Elements[number]]> {
+	data: ReadonlyFlowrAnalysisProvider, elements: FSE, _options: FlowrSearchOptions = DefaultFlowrSearchOptions, { index }: { index: number }): CascadeEmpty<Elements, [Elements[number]]> {
 	return elements.mutate(e => asSingleton(sortFully(e)[index]) as Elements) as unknown as CascadeEmpty<Elements, [Elements[number]]>;
 }
 
 function getSelect<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
-	data: ReadonlyFlowrAnalysisProvider, elements: FSE, { select }: { select: number[] }): CascadeEmpty<Elements, Elements> {
+	data: ReadonlyFlowrAnalysisProvider, elements: FSE, _options: FlowrSearchOptions = DefaultFlowrSearchOptions, { select }: { select: number[] }): CascadeEmpty<Elements, Elements> {
 	return elements.mutate(e => {
 		sortFully(e);
 		return select.map(i => e[i]).filter(isNotUndefined) as Elements;
@@ -117,30 +123,28 @@ function getTail<Elements extends FlowrSearchElement<ParentInformation>[], FSE e
 }
 
 function getTake<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
-	data: ReadonlyFlowrAnalysisProvider, elements: FSE, { count }: { count: number }): CascadeEmpty<Elements, TailOfArray<Elements>> {
+	data: ReadonlyFlowrAnalysisProvider, elements: FSE, _options: FlowrSearchOptions = DefaultFlowrSearchOptions, { count }: { count: number }): CascadeEmpty<Elements, TailOfArray<Elements>> {
 	return elements.mutate(e => sortFully(e).slice(0, count) as Elements) as unknown as CascadeEmpty<Elements, TailOfArray<Elements>>;
 }
 
 function getSkip<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
-	data: ReadonlyFlowrAnalysisProvider, elements: FSE, { count }: { count: number }): CascadeEmpty<Elements, TailOfArray<Elements>> {
+	data: ReadonlyFlowrAnalysisProvider, elements: FSE, _options: FlowrSearchOptions = DefaultFlowrSearchOptions, { count }: { count: number }): CascadeEmpty<Elements, TailOfArray<Elements>> {
 	return elements.mutate(e => sortFully(e).slice(count) as Elements) as unknown as CascadeEmpty<Elements, TailOfArray<Elements>>;
 }
 
 async function getFilter<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
-	data: ReadonlyFlowrAnalysisProvider, elements: FSE, { filter }: {
+	data: ReadonlyFlowrAnalysisProvider, elements: FSE, _options: FlowrSearchOptions = DefaultFlowrSearchOptions, { filter }: {
 		filter: FlowrFilterExpression
 	}): Promise<CascadeEmpty<Elements, Elements | []>> {
 	const dataflow = await data.dataflow();
 	// neither depends on the element, so build them once rather than n times
 	const test = prepareFilter(filter);
 	const shared = { dataflow };
-	return elements.mutate(
-		e => e.filter(e => test(e, shared)) as Elements
-	) as unknown as CascadeEmpty<Elements, Elements | []>;
+	return elements.transform(s => s.filter(e => test(e, shared))) as unknown as CascadeEmpty<Elements, Elements | []>;
 }
 
 async function getWith<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
-	input: ReadonlyFlowrAnalysisProvider, elements: FSE, { info, args }: {
+	input: ReadonlyFlowrAnalysisProvider, elements: FSE, _options: FlowrSearchOptions = DefaultFlowrSearchOptions, { info, args }: {
 		info:  Enrichment,
 		args?: EnrichmentElementArguments<Enrichment>
 	}): Promise<FlowrSearchElements<ParentInformation, FlowrSearchElement<ParentInformation>[]>> {
@@ -151,32 +155,31 @@ async function getWith<Elements extends FlowrSearchElement<ParentInformation>[],
 }
 
 function getMap<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
-	data: ReadonlyFlowrAnalysisProvider, elements: FSE, { mapper, args }: { mapper: Mapper, args: MapperArguments<Mapper> }): FlowrSearchElements<ParentInformation, Elements> {
-	return elements.mutate(
-		elements => elements.flatMap(e => map(e, data, mapper, args)) as Elements
-	) as unknown as FlowrSearchElements<ParentInformation, Elements>;
+	data: ReadonlyFlowrAnalysisProvider, elements: FSE, _options: FlowrSearchOptions = DefaultFlowrSearchOptions, { mapper, args }: { mapper: Mapper, args: MapperArguments<Mapper> }): FlowrSearchElements<ParentInformation, Elements> {
+	return elements.transform(s => s.flatMap(e => map(e, data, mapper, args)));
 }
 
 async function getMerge<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
 	/* search has to be unknown because it is a recursive type */
-	data: ReadonlyFlowrAnalysisProvider, elements: FSE, other: {
+	data: ReadonlyFlowrAnalysisProvider,
+	elements: FSE,
+	options: FlowrSearchOptions = DefaultFlowrSearchOptions,
+	other: {
 		search:    unknown[],
 		generator: FlowrSearchGeneratorNode
 	}): Promise<FlowrSearchElements<ParentInformation, FlowrSearchElement<ParentInformation>[]>> {
-	const resultOther = await runSearch(other as FlowrSearch, data);
-	return elements.addAll([...resultOther.getElements()]);
+	const resultOther = await runSearch(other as FlowrSearch, data, options);
+	return elements.addAll(resultOther.asIterable());
 }
 
-function getUnique<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
-	data: ReadonlyFlowrAnalysisProvider, elements: FSE): CascadeEmpty<Elements, Elements> {
-	return elements.mutate(e => {
-		const seen = new Set();
-		return e.filter(cur => {
-			if(seen.has(cur.node.info.id)) {
-				return false;
-			}
-			seen.add(cur.node.info.id);
-			return true;
-		}) as Elements;
-	}) as unknown as CascadeEmpty<Elements, Elements>;
+function getUnique<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(data: ReadonlyFlowrAnalysisProvider, elements: FSE): CascadeEmpty<Elements, Elements> {
+	const seen = new Set<NodeId>();
+	return elements.transform(s => s.filter(e => {
+		const id = e.node.info.id;
+		if(seen.has(id)) {
+			return false;
+		}
+		seen.add(id);
+		return true;
+	})) as unknown as CascadeEmpty<Elements, Elements>;
 }

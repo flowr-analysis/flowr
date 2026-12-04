@@ -17,6 +17,12 @@ import { format } from 'util';
 import type { RParseRequest } from '../../../src/r-bridge/retriever';
 import { assumedPackagesOf } from './shell';
 import { analyze } from './analyzer';
+import { runSearch } from '../../../src/search/flowr-search-executor';
+
+/** defines the lazy thresholds to test for, with undefined resulting in the default */
+const SearchLazyThresholds: readonly (number | undefined)[] = [
+	Number.POSITIVE_INFINITY, undefined, 10, 0
+];
 
 /**
  * Implementation of assertSearch that works with both string code and parse requests
@@ -47,10 +53,9 @@ export function assertSearch(
 				guard(isNotUndefined(ast), 'Normalized AST must be defined');
 				search = getFlowrSearch(search, optimize);
 
-				const result = (await analyzer.runSearch(search)).getElements();
 				try {
-					if(Array.isArray(expected)) {
-						expected = expected.map(id => {
+					const expectedIds = Array.isArray(expected)
+						? expected.map(id => {
 							try {
 								guard(isNotUndefined(ast), 'Normalized AST must be defined');
 								return SlicingCriterion.parse(id as SlicingCriterion, ast.idMap);
@@ -58,13 +63,30 @@ export function assertSearch(
 								/* just keep it :D */
 								return id as NodeId;
 							}
-						});
-						assert(
-							arrayEqual(result.map(r => r.node.info.id).sort(), [...expected].sort()),
-							`Expected search results to match. Wanted: [${expected.join(', ')}], got: [${result.map(r => r.node.info.id).join(', ')}]`);
-					} else {
-						const expectedFunc = expected as (result: FlowrSearchElement<ParentInformation>[]) => boolean;
-						assert(expectedFunc([...result]), `Expected search results ${JSON.stringify(result)} to match expected function`);
+						}).sort()
+						: undefined;
+					let nodeIds: NodeId[] | undefined;
+					for(const lazyThreshold of SearchLazyThresholds) {
+						const options = lazyThreshold === undefined ? undefined : { lazyThreshold };
+						const result = (await runSearch(search, analyzer, options)).getElements();
+						const resultIds = result.map(r => r.node.info.id);
+						if(nodeIds === undefined) {
+							nodeIds = resultIds;
+						} else {
+							assert.deepStrictEqual(
+								resultIds,
+								nodeIds,
+								'Search results should be equal for different thresholds'
+							);
+						}
+						if(expectedIds !== undefined) {
+							assert(
+								arrayEqual([...resultIds].sort(), expectedIds),
+								`Expected search results to match. Wanted: [${expectedIds.join(', ')}], got: [${result.map(r => r.node.info.id).join(', ')}]`);
+						} else {
+							const expectedFunc = expected as (result: FlowrSearchElement<ParentInformation>[]) => boolean;
+							assert(expectedFunc([...result]), `Expected search results ${JSON.stringify(result)} to match expected function`);
+						}
 					}
 				} /* v8 ignore next 4 */ catch(e: unknown) {
 					console.error('Dataflow-Graph', Dataflow.visualize.mermaid.url(dataflow));

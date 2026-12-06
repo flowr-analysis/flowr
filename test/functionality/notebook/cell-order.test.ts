@@ -736,7 +736,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 	test('moving cells after they ran', async() => {
 		const states = (facts: readonly CellFacts[], runs: number[]) => runStates(facts, runs).map(s => `${s.cell}:${s.state}${s.because === undefined ? '' : `<${s.because}`}${s.from === undefined ? '' : ` from ${s.from}`}${s.instead === undefined ? '' : ` instead ${s.instead}`}`);
 		/* `y <- x` moved above `x <- 1`: it and what reads it are no longer what running top to bottom gives */
-		assert.deepStrictEqual(states(await factsOf(parser, ['y <- x', 'print(y)', 'x <- 1']), [2, 0, 1]), ['0:out of order from 2', '1:stale<0', '2:up to date']);
+		assert.deepStrictEqual(states(await factsOf(parser, ['y <- x', 'print(y)', 'x <- 1']), [2, 0, 1]), ['0:out of order from 2', '1:up to date', '2:up to date']);
 		/* `x <- 2` moved above `x <- 1`: run top to bottom, the print gets the x of the latter */
 		assert.deepStrictEqual(states(await factsOf(parser, ['x <- 2', 'x <- 1', 'print(x)']), [1, 0, 2]), ['0:up to date', '1:up to date', '2:out of order from 0 instead 1']);
 		/* the same runs in the order of the text are up to date */
@@ -1637,6 +1637,22 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			assert.include(text?.reason, 'cell 1, which provides x,');
 			assert.isFalse(text?.issue);
 			assert.deepStrictEqual(nextSteps(facts, [0, 1, 2, 0], { edited: new Set([1]) }).map(s => s.mark), ['ran', 'safe', 'ran']);
+		});
+	});
+	describe('out of order does not make readers stale', () => {
+		const st = async(cells: string[], runs: number[], edited: number[] = []) => runStates(await factsOf(parser, cells, undefined, 'script'), runs, new Set(edited)).map(s => `${s.cell}:${s.state}`);
+		test('a cell reading what an out-of-order cell bound is up to date if its inputs are current', async() => {
+			const cells = ['means <- tapply(petal, species, mean)', 'petal <- c(1, 2)\nspecies <- c("a", "b")', 'longest <- names(which.max(means))\nprint(longest)'];
+			assert.deepStrictEqual(await st(cells, [1, 0, 2]), ['0:out of order', '1:up to date', '2:up to date']);
+		});
+		test('in the running example the model cell is out of order after the filter and the removal is not stale', async() => {
+			const GG = fakeSigDb({ ggplot2: [expFn('ggplot'), expFn('aes'), expFn('theme_set'), expFn('theme_minimal')] });
+			const example = ['library(ggplot2); theme_set(theme_minimal())', 'data <- read.csv("s.csv"); data <- na.omit(data)', 'm <- lm(score ~ age, data = data); ggplot(data, aes(age, score))', 'data <- subset(data, age >= 18); nrow(data)', 'rm(data); gc()'];
+			const f = await factsOf(parser, example, GG, 'script');
+			assert.deepStrictEqual(runStates(f, [0, 1, 2, 3, 2, 4]).map(s => `${s.cell}:${s.state}`), ['0:up to date', '1:up to date', '2:out of order', '3:up to date', '4:up to date']);
+		});
+		test('stale still spreads through a stale provider', async() => {
+			assert.deepStrictEqual(await st(['x <- 1', 'y <- x', 'z <- y', 'w <- z'], [0, 1, 2, 3, 0]), ['0:up to date', '1:stale', '2:stale', '3:stale']);
 		});
 	});
 	describe('states and marks clear again', () => {

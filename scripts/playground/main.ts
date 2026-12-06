@@ -3266,9 +3266,6 @@ async function analyze(): Promise<number> {
 	return took;
 }
 
-/** the contracts folded away by hand, kept across analyses like the unfolded lint groups */
-const foldedContracts = new Set<string>();
-
 /** what each function of the script asks of its calls, one card per definition, each folding away on its own */
 function showContracts(contracts: readonly ProgramContract[]): void {
 	const body = section(`Contracts: ${contracts.length}`, PlaygroundBox.Contracts, contracts.length === 0 ? undefined : 'inferred, what a call has to fulfill');
@@ -3279,25 +3276,9 @@ function showContracts(contracts: readonly ProgramContract[]): void {
 	const list = el('div', 'contracts');
 	list.dataset.mark = PlaygroundBox.Contracts;
 	for(const c of contracts) {
-		const row = el('div', 'card fncontract');
-		const signature = `${c.name}(${c.formals.join(', ')})`;
-		const key = `${c.file ?? ''}:${signature}`;
-		const head = el('div', 'tcall', signature);
-		const card = contractCard(c.name, c.formals, c.guards, { program: c }, place => reveal(place.file, place.line));
-		function fold(away: boolean): void {
-			card.hidden = away;
-			head.classList.toggle('folded', away);
-			head.title = away ? 'click to show this contract again' : 'click to fold this contract away';
-		}
-		head.addEventListener('click', () => {
-			const away = !foldedContracts.delete(key);
-			if(away) {
-				foldedContracts.add(key);
-			}
-			fold(away);
-		});
-		fold(foldedContracts.has(key));
-		row.append(head, card);
+		const row = el('details', 'card fncontract');
+		row.open = true;
+		row.append(el('summary', 'tcall', `${c.name}(${c.formals.join(', ')})`), contractCard(c.name, c.formals, c.guards, { program: c }, place => reveal(place.file, place.line)));
 		list.append(linkRow(row, [c.file === undefined ? c.line : undefined]));
 	}
 	body.append(list);

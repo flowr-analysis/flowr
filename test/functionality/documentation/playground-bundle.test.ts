@@ -131,22 +131,32 @@ describe('playground', { concurrent: false }, () => {
 		expect(page.errors).toEqual([]);
 	}, 5 * 60 * 1000);
 
-	test('a contract folds away on its own, and stays folded when the script is analyzed again', async() => {
+	test('each contract folds independently with native details, and opens again after re-analysis', async() => {
 		const page = await open({
 			code: 'checked <- function(x) {\n\tstopifnot(is.numeric(x))\n\tx\n}\nnamed <- function(s) {\n\tstopifnot(is.character(s))\n\ts\n}\nprint(checked(1))\nprint(named("a"))',
 			at:   '9@print'
 		});
-		const cards = () => [...page.document.querySelectorAll<HTMLElement>('#panel .fncontract')];
-		const folded = (card: HTMLElement | undefined) => card?.querySelector<HTMLElement>('.contract')?.hidden;
+		const cards = () => [...page.document.querySelectorAll<HTMLDetailsElement>('#panel .fncontract')];
+		const opened = () => cards().map(card => card.open);
 		await page.until(() => expect(cards()).toHaveLength(2));
-		cards()[0].querySelector<HTMLElement>('.tcall')?.click();
-		expect(cards().map(folded)).toEqual([true, false]);
+		expect(cards().map(card => card.tagName)).toEqual(['DETAILS', 'DETAILS']);
+		const summaries = page.document.querySelectorAll<HTMLElement>('#panel .fncontract > summary.tcall');
+		expect([...summaries].map(summary => summary.textContent)).toEqual(['checked(x)', 'named(s)']);
+		expect(opened()).toEqual([true, true]);
+		summaries[0].click();
+		expect(opened()).toEqual([false, true]);
+		summaries[1].click();
+		expect(opened()).toEqual([false, false]);
+		summaries[0].click();
+		expect(opened()).toEqual([true, false]);
 		const before = cards()[0];
 		[...page.document.querySelectorAll<HTMLElement>('#panel .way')].find(b => b.textContent === 'impact')?.click();
 		await page.until(() => expect(cards()[0]).not.toBe(before));
-		expect(cards().map(folded)).toEqual([true, false]);
-		cards()[0].querySelector<HTMLElement>('.tcall')?.click();
-		expect(cards().map(folded)).toEqual([false, false]);
+		expect(opened()).toEqual([true, true]);
+		cards()[1].querySelector<HTMLElement>('.chead a.at')?.click();
+		await page.until(() => expect(page.document.querySelector('#editor .cm-activeLine')?.textContent).toBe('named <- function(s) {'));
+		cards()[1].querySelector<HTMLElement>('.from a.at')?.click();
+		await page.until(() => expect(page.document.querySelector('#editor .cm-activeLine')?.textContent).toBe('\tstopifnot(is.character(s))'));
 		page.close();
 		expect(page.errors).toEqual([]);
 	}, 5 * 60 * 1000);

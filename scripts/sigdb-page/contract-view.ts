@@ -112,10 +112,7 @@ export function related(holds: string, formals: readonly string[]): string[] {
 	return formals.filter(f => new RegExp('\\b' + f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b').test(holds));
 }
 
-/**
- * Regroups a rendered condition into segments that start at its top-level connectives (`&&`, `||`, `and`, `unless`), so a long one breaks
- * there rather than inside a call or between an operand and its operator.
- */
+/** Regroups a rendered condition into segments starting at its top-level connectives, so a long one breaks there */
 export function breakAtTop(code: HTMLElement): void {
 	const segments: Node[][] = [[]];
 	let depth = 0;

@@ -1,4 +1,3 @@
-// Copy the tree-sitter wasm binaries into dist so they ship with npm and are found at runtime.
 import fs from 'fs';
 import path from 'path';
 import { info } from './script-log';

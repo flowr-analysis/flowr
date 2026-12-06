@@ -1,9 +1,7 @@
-// Copy the committed sigdb (`.br`/`.zst` shards, manifests, `sigdb.remote.json`) into dist so it ships with npm;
-// discovered at runtime by `defaultSigDbPath`. Skips plain/`.gz`/`.idx` files and drops stale copies.
+// Copies the committed sigdb (`.br`/`.zst` shards, manifests, `sigdb.remote.json`) into dist and drops stale copies
 import fs from 'fs';
 import path from 'path';
 import { info } from './script-log';
-// ship the two persisted codecs (brotli/zstd); `.gz` is a build-time byproduct and never shipped
 const ShippedExts = ['.br', '.zst'] as const;
 
 const src = 'src/data/sigdb';
@@ -19,15 +17,13 @@ const keep = new Set<string>();
 let bytes = 0;
 let copied = 0;
 for(const file of fs.readdirSync(src)) {
-	// ship the compressed artefacts (.br/.zst), the manifests, and the `sigdb.remote.json` link file (so the
-	// runtime downloader/autoSync finds it under dist); skip any plain .sigs.ndjson/.gz/.idx
 	if(!(ShippedExts.some(e => file.endsWith(e)) || file.endsWith('.manifest.json') || file === 'sigdb.remote.json')) {
 		continue;
 	}
 	const from = path.join(src, file), to = path.join(dst, file);
 	keep.add(file);
 	const fromStat = fs.statSync(from);
-	bytes += fromStat.size;   // count every shipped file, not just the ones (re)copied this run
+	bytes += fromStat.size;
 	if(fs.existsSync(to) && fs.statSync(to).mtimeMs >= fromStat.mtimeMs) {
 		continue;
 	}
@@ -35,7 +31,6 @@ for(const file of fs.readdirSync(src)) {
 	copied++;
 	info(`  sigdb ${file} (${(fromStat.size / 1e6).toFixed(2)} MB)`);
 }
-// drop stale files so only the current bundle ships
 for(const out of fs.readdirSync(dst)) {
 	if(!keep.has(out)) {
 		fs.rmSync(path.join(dst, out));

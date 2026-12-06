@@ -1,9 +1,4 @@
-/**
- * Records the formals R declares for every function flowR defines a built-in for, as `package -> name -> formals`,
- * for every package installed with the `Rscript`.
- * A name is looked up as `pkg::name` does, primitives are read through `args`, names that are no function (or a special without formals) are left out.
- * Writes `src/data/r-formals.generated.ts` with the versions of R and of every other package read (a base package has the version of R).
- */
+// Writes `src/data/r-formals.generated.ts`: the formals of every function flowR defines a built-in for, as `package -> name -> formals`
 import path from 'path';
 import { execFileSync } from 'child_process';
 import { WrittenBuiltinDefinitions } from '../src/dataflow/environments/default-builtin-config';

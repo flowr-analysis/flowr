@@ -18,6 +18,7 @@ import type { RParseRequest } from '../../../src/r-bridge/retriever';
 import { assumedPackagesOf } from './shell';
 import { analyze } from './analyzer';
 import { runSearch } from '../../../src/search/flowr-search-executor';
+import type { FlowrSearchOptions } from '../../../src/search/search-executor/search-generators';
 
 /** defines the lazy thresholds to test for, with undefined resulting in the default */
 const SearchLazyThresholds: readonly (number | undefined)[] = [
@@ -153,4 +154,43 @@ export function assertSearchEnrichment(
 		}
 		return true;
 	}, ...searches);
+}
+
+const EagerOptions: FlowrSearchOptions = { lazyThreshold: Number.POSITIVE_INFINITY };
+const LazyOptions: FlowrSearchOptions = { lazyThreshold: 0 };
+
+/**
+ * Benchmarks eager vs. lazy evaluation for the same search query.
+ */
+export function benchmarkLazySearch(
+	name: string | TestLabel,
+	parser: KnownParser,
+	code: string,
+	...searches: FlowrSearchLike[]
+) {
+	describe(decorateLabelContext(name, ['search']), async() => {
+		const analyzer = await analyze(parser, code, { getId: deterministicCountingIdGenerator(0) });
+		await analyzer.normalize();
+		await analyzer.dataflow();
+
+		for(const search of searches) {
+			const built = getFlowrSearch(search, true);
+
+			const register = () => {
+				bench('eager search', async() => {
+					(await runSearch(built, analyzer, EagerOptions)).getElements();
+				}, { throws: true });
+
+				bench('lazy search', async() => {
+					(await runSearch(built, analyzer, LazyOptions)).getElements();
+				}, { throws: true });
+			}
+
+			if(searches.length > 1) {
+				describe(flowrSearchToAscii(built), register);
+			} else {
+				register();
+			};
+		}
+	});
 }

@@ -197,7 +197,7 @@ export const CellOrderQueryDefinition = {
 			r.orders?.forEach(o => result.push(`     ╰ works: ${o.join(' -> ')}`));
 			r.states?.forEach(s => result.push(`     ╰ cell ${s.cell}: ${s.state}`));
 			const words = r.texts?.nextSteps;
-			r.nextSteps?.forEach((s, i) => result.push(`     ╰ next: cell ${s.cell}: ${s.mark}${words?.[i] ? ` (${words[i].note})` : ''}`));
+			r.nextSteps?.forEach((s, i) => result.push(`     ╰ next: cell ${s.cell}: ${s.mark}${words?.[i]?.note ? ` (${words[i].note})` : ''}`));
 			if(r.affected) {
 				result.push(`     ╰ affected: ${r.affected.join(', ')}`);
 			}

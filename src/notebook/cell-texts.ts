@@ -121,7 +121,7 @@ export function describeRunStates(facts: readonly CellFacts[], states: readonly 
 	return texts;
 }
 
-/** What the next step `s` of {@link nextSteps} means, in words: `needs ggplot2, which cell 1 attaches`, or what it strands. */
+/** Why the next step `s` of {@link nextSteps} has its mark, in words: `needs ggplot2, which cell 1 attaches`, or what it strands; empty if the mark says it all. */
 export function describeNextStep(s: CellNextStep, name: CellNamer = byNumber): string {
 	switch(s.mark) {
 		case NextStep.Blocked: {
@@ -146,10 +146,10 @@ export function describeNextStep(s: CellNextStep, name: CellNamer = byNumber): s
 			return `strands the notebook, as ${listed(cells, name, ' and ')} still need${cells.length === 1 ? 's' : ''} ${stuck.length > 0 ? stuck.join(', ') : 'what no cell provides any more'}`;
 		}
 		case NextStep.Ran:
-			return s.unblocks === undefined ? 'ran' : `ran, running it again unblocks ${listed(s.unblocks, name, ' and ')}`;
+			return s.unblocks === undefined ? '' : `running it again unblocks ${listed(s.unblocks, name, ' and ')}`;
 		default: {
 			const changes = (s.changes ?? []).map(c => `redefines ${describeSymbol(c.symbol)}, so ${listed(c.seenBy, name, ' and ')} would see the changed ${describeSymbol(c.symbol)}`);
-			return changes.length === 0 ? 'safe to run next' : changes.join('; ');
+			return changes.join('; ');
 		}
 	}
 }

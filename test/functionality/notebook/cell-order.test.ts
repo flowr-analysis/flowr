@@ -1747,7 +1747,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			const facts = await factsOf(parser, ['x <- 1', 'x <- 2', 'print(x)'], undefined, 'script');
 			const steps = nextSteps(facts, []);
 			assert.deepStrictEqual(marks(steps), ['0:safe', '1:safe', '2:blocked']);
-			assert.deepStrictEqual(steps[2].alternatives, [0, 1]);
+			assert.deepStrictEqual(steps[2].missing?.map(n => n.providers), [[0, 1]]);
 			assert.include(describeNextStep(steps[2]), 'either cell 1 or cell 2');
 		});
 		test('removing what the cells left read is a dead end', async() => {

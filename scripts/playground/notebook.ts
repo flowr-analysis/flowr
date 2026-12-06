@@ -24,7 +24,6 @@ import { reorderCells } from '../../src/notebook/reorder-cells';
 import { runStates, RunState } from '../../src/notebook/run-states';
 import { nextSteps, NextStep } from '../../src/notebook/next-steps';
 import { SessionReset } from './session-reset';
-import { editedCells, placeOfRun } from '../../src/notebook/session-edits';
 import { type CellRuns as AssumedRuns, CellMoves, mayMove, possibleOrders, repeats, RunsPerCell } from '../../src/notebook/runs-per-cell';
 import { uniqueArray } from '../../src/util/collections/arrays';
 
@@ -855,9 +854,44 @@ interface CellRun {
 	readonly ms?:  number
 }
 
-/** the cell a run belongs to: the one with its code, wherever the cell moved since, else the one at its place */
+/** the code without its comments and the blanks around and within its lines, so that a comment or an indentation is no change of what it does */
+function codeKey(code: string): string {
+	return code.split('\n').map(line => {
+		let quote: string | undefined;
+		for(let i = 0; i < line.length; i++) {
+			const c = line[i];
+			if(quote !== undefined) {
+				i += c === '\\' ? 1 : 0;
+				quote = c === quote ? undefined : quote;
+			} else if(c === '"' || c === '\'' || c === '`') {
+				quote = c;
+			} else if(c === '#') {
+				return line.slice(0, i).trim();
+			}
+		}
+		return line.trim();
+	}).filter(line => line !== '').join('\n').replace(/[ \t]+/g, ' ');
+}
+
+/** the cell a run belongs to: the one at its place if it still holds its code (so identical cells keep their own runs), else the one with its code wherever it moved, else the one at its place */
 function cellOfRun(state: EditorState, code: readonly Cell[], run: CellRun): Cell | undefined {
-	return code[placeOfRun(code.map(c => codeOf(state, c)), run) ?? -1];
+	const key = codeKey(run.code);
+	if(code[run.cell] !== undefined && codeKey(codeOf(state, code[run.cell])) === key) {
+		return code[run.cell];
+	}
+	const moved = code.findIndex(c => codeKey(codeOf(state, c)) === key);
+	return code[moved < 0 ? run.cell : moved];
+}
+
+/** the runs so far as flowR's cells, and the cells whose code changed since their last run, an undone change being none */
+function sessionOf(state: EditorState, code: readonly Cell[], runs: readonly CellRun[]): { readonly order: number[], readonly edited: Set<number> } {
+	const history = runs.flatMap(r => {
+		const cell = cellOfRun(state, code, r);
+		return cell === undefined || factOf(cell) < 0 ? [] : [{ at: factOf(cell), code: r.code }];
+	});
+	const now = new Map(code.map(c => [factOf(c), codeOf(state, c)]));
+	const last = new Map(history.map(h => [h.at, h.code]));
+	return { order: history.map(h => h.at), edited: new Set([...last].filter(([i, c]) => codeKey(c) !== codeKey(now.get(i) ?? '')).map(([i]) => i)) };
 }
 
 /**
@@ -1069,14 +1103,8 @@ function runStatus(state: EditorState, cells: readonly Cell[], runs: readonly Ce
 	if(!factsFit(code)) {
 		return new Map();
 	}
-	const texts = code.map(c => codeOf(state, c).trimEnd());
-	const history = runs.flatMap(r => {
-		const cell = cellOfRun(state, code, r);
-		return cell === undefined || factOf(cell) < 0 ? [] : [{ at: factOf(cell), code: r.code.trimEnd() }];
-	});
-	const now = new Map(code.map((c, i) => [factOf(c), texts[i]]));
-	const edited = editedCells(history, now);
-	const said = describeRunStates(cellFacts, runStates(cellFacts, history.map(h => h.at), edited), i => `cell ${nameOfFact(cells, i)}`);
+	const { order, edited } = sessionOf(state, code, runs);
+	const said = describeRunStates(cellFacts, runStates(cellFacts, order, edited), i => `cell ${nameOfFact(cells, i)}`);
 	const status = new Map<number, readonly [string, string, boolean]>();
 	for(const cell of code) {
 		const text = said.get(factOf(cell));
@@ -1090,17 +1118,12 @@ function runStatus(state: EditorState, cells: readonly Cell[], runs: readonly Ce
 /** the mark of running each code cell next and why, by the line its code starts at, once a cell ran: see {@link nextSteps} */
 function nextStatus(state: EditorState, cells: readonly Cell[], runs: readonly CellRun[]): Map<number, NextMark> {
 	const code = codeCells(cells);
-	const history = runs.flatMap(r => {
-		const cell = cellOfRun(state, code, r);
-		return cell === undefined || factOf(cell) < 0 ? [] : [{ at: factOf(cell), code: r.code.trimEnd() }];
-	});
 	const marks = new Map<number, NextMark>();
-	if(history.length === 0 || !factsFit(code)) {
+	if(runs.length === 0 || !factsFit(code)) {
 		return marks;
 	}
-	const now = new Map(code.map(c => [factOf(c), codeOf(state, c).trimEnd()]));
-	const edited = editedCells(history, now);
-	const steps = nextSteps(cellFacts, history.map(h => h.at), { edited, seconds: 1 });
+	const { order, edited } = sessionOf(state, code, runs);
+	const steps = nextSteps(cellFacts, order, { edited, seconds: 1 });
 	const said = describeNextSteps(steps, i => `cell ${nameOfFact(cells, i)}`);
 	for(const cell of code) {
 		const at = factOf(cell);
@@ -1369,13 +1392,10 @@ const NextIcons: Record<NextStep, string> = {
 	[NextStep.Strands]: '<path d="M8 1.3l7.2 12.4H.8z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M8 6v3.6" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="11.8" r=".9" fill="#fff"/>'
 };
 
-/** the notes that only say what the badge says */
-const NextRepeats: Partial<Record<NextStep, string>> = { [NextStep.Safe]: 'safe to run next', [NextStep.Ran]: 'ran' };
-
 /** the badge of a next step, an icon and a word (so not color alone) with the reason as its tooltip, and the reason itself beside the cell */
 function nextBadge([mark, note]: NextMark): HTMLElement {
 	const badge = el('span', `cm-cell-next cm-cell-next-${mark}`);
-	const label = `${mark}: ${note}`;
+	const label = note === '' ? mark : `${mark}: ${note}`;
 	badge.title = label;
 	badge.setAttribute('role', 'note');
 	badge.setAttribute('aria-label', label);
@@ -1384,10 +1404,8 @@ function nextBadge([mark, note]: NextMark): HTMLElement {
 	svg.setAttribute('aria-hidden', 'true');
 	svg.innerHTML = NextIcons[mark];
 	badge.append(svg, el('span', 'cm-cell-next-label', mark));
-	/* a note that only repeats the badge says nothing more */
-	const text = note === mark || note === NextRepeats[mark] ? '' : note;
-	if(text !== '') {
-		badge.append(el('span', 'cm-cell-next-note', text));
+	if(note !== '') {
+		badge.append(el('span', 'cm-cell-next-note', note));
 	}
 	return badge;
 }

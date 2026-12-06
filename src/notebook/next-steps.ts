@@ -2,7 +2,7 @@ import { type CellFacts, type CellIndex, type CellNeed, type CellSymbol, binds, 
 import { SessionKey, setOfCells, type Session } from './cell-states';
 import { CellMoves, type CellRuns, mayMove, repeats, RunsPerCell } from './runs-per-cell';
 import { mayComplete, ranMust, runsOf, searchOnce } from './order-search';
-import { missingIn, run } from './cell-session';
+import { missingIn, run, sessionsAlong } from './cell-session';
 import { uniqueArray } from '../util/collections/arrays';
 
 /** What running a cell next means for the rest of a notebook in a live session, see {@link nextSteps}. */
@@ -25,22 +25,18 @@ export interface NextStepChange {
 }
 
 export interface CellNextStep {
-	readonly cell:          CellIndex
-	readonly mark:          NextStep
+	readonly cell:      CellIndex
+	readonly mark:      NextStep
 	/** for {@link NextStep.Blocked}: what the cell lacks */
-	readonly missing?:      readonly CellNeed[]
-	/** for {@link NextStep.Blocked}: the cells that provide what it lacks, any of them suffices if there are several (an Or constraint, see {@link CellNextStep#alternatives}) */
-	readonly providers?:    readonly CellIndex[]
-	/** for a cell that lacks what several cells provide alternatively, and for a cell that reads what several cells provide: these cells */
-	readonly alternatives?: readonly CellIndex[]
+	readonly missing?:  readonly CellNeed[]
 	/** for {@link NextStep.Strands}: the cells left that need what no cell can provide any more */
-	readonly stuck?:        readonly CellNeed[]
+	readonly stuck?:    readonly CellNeed[]
 	/** for {@link NextStep.Strands}: the cells that no order can run any more */
-	readonly stranded?:     readonly CellIndex[]
+	readonly stranded?: readonly CellIndex[]
 	/** for {@link NextStep.Safe}: what it binds anew that other cells read */
-	readonly changes?:      readonly NextStepChange[]
+	readonly changes?:  readonly NextStepChange[]
 	/** for {@link NextStep.Ran}: the blocked cells that running this cell again unblocks */
-	readonly unblocks?:     readonly CellIndex[]
+	readonly unblocks?: readonly CellIndex[]
 }
 
 /** The options of {@link nextSteps}. */
@@ -54,13 +50,11 @@ export interface NextStepOptions {
 	readonly seconds?: number
 }
 
-/** The session after the cells of `runs` ran in a fresh one. */
-function replayed(facts: readonly CellFacts[], runs: readonly CellIndex[]): Session {
-	const session: Session = new Map();
-	for(const c of runs) {
-		run(session, facts[c]);
-	}
-	return session;
+/** The session `session` leaves once `cell` ran in it. */
+function after(session: Session, cell: CellFacts): Session {
+	const next: Session = new Map(session);
+	run(next, cell);
+	return next;
 }
 
 const hard = (needs: readonly CellNeed[]) => needs.filter(n => !n.soft);
@@ -93,7 +87,7 @@ function finishes(facts: readonly CellFacts[], each: readonly RunsPerCell[], don
 export function nextSteps(facts: readonly CellFacts[], runs: readonly CellIndex[], opts: NextStepOptions = {}): CellNextStep[] {
 	const { runs: perCell = RunsPerCell.Once, moves = CellMoves.Any, edited = new Set<CellIndex>(), seconds = 5 } = opts;
 	const each = runsOf(facts, perCell);
-	const session = replayed(facts, runs);
+	const session: Session = new Map(sessionsAlong(facts, runs).at(-1));
 	const again = (c: CellIndex) => repeats(each[c]) || edited.has(c);
 	/* cells that ran and are done, in the order of their first run */
 	const done = uniqueArray(runs).filter(c => !again(c));
@@ -103,27 +97,19 @@ export function nextSteps(facts: readonly CellFacts[], runs: readonly CellIndex[
 	const blockedNow = (c: CellIndex) => (missingNow.get(c) ?? []).length > 0;
 	return facts.map((f, cell): CellNextStep => {
 		if(done.includes(cell)) {
-			const after: Session = new Map(session);
-			run(after, f);
-			const unblocks = pending([]).filter(c => blockedNow(c) && hard(missingIn(after, facts[c], true)).length === 0);
+			const again = after(session, f);
+			const unblocks = pending([]).filter(c => blockedNow(c) && hard(missingIn(again, facts[c], true)).length === 0);
 			return { cell, mark: NextStep.Ran, ...unblocks.length > 0 ? { unblocks } : {} };
 		}
 		const missing = missingNow.get(cell) ?? [];
 		if(missing.length > 0 || !mayMove(moves, runs, cell)) {
-			if(missing.length === 0) {
-				return { cell, mark: NextStep.Blocked };
-			}
-			const providers = uniqueArray(missing.flatMap(n => n.providers));
-			const alternatives = uniqueArray(missing.flatMap(n => n.providers.length > 1 ? n.providers : []));
-			return { cell, mark: NextStep.Blocked, missing, providers, ...alternatives.length > 0 ? { alternatives } : {} };
+			return { cell, mark: NextStep.Blocked, ...missing.length > 0 ? { missing } : {} };
 		}
-		const after: Session = new Map(session);
-		run(after, f);
-		const ran = [...done, cell];
-		if(!finishes(facts, each, ran, after, moves, seconds)) {
+		const next = after(session, f);
+		if(!finishes(facts, each, [...done, cell], next, moves, seconds)) {
 			/* the cells left that lack something no cell left provides any more */
 			const left = pending([cell]);
-			const missed = new Map(left.map(c => [c, hard(missingIn(after, facts[c]))] as const));
+			const missed = new Map(left.map(c => [c, hard(missingIn(next, facts[c]))] as const));
 			/* a cell is stranded if it lacks what only stranded cells (or none) may still provide */
 			const stranded = new Set<CellIndex>();
 			const lost = (c: CellIndex) => missed.get(c)?.filter(n => !n.providers.some(p => p !== c && missed.has(p) && !stranded.has(p))) ?? [];

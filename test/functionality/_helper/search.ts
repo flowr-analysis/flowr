@@ -184,13 +184,13 @@ export function benchmarkLazySearch(
 				bench('lazy search', async() => {
 					(await runSearch(built, analyzer, LazyOptions)).getElements();
 				}, { throws: true });
-			}
+			};
 
 			if(searches.length > 1) {
 				describe(flowrSearchToAscii(built), register);
 			} else {
 				register();
-			};
+			}
 		}
 	});
 }

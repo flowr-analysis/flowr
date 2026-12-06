@@ -1154,13 +1154,15 @@ function cellRunning(file: string, markdown: boolean, run: CellRunner): { readon
 			const code = codeCells(cells);
 			const status = runStatus(view.state, cells, history);
 			const todo = new Set(code.filter(c => c.runs && NeedsRun.test(status.get(c.from)?.[0] ?? 'ok')).map(factOf));
-			/* A cell that built on its own result needs its input bound anew first. */
-			const states = runStates(cellFacts, history.flatMap(h => {
-				const i = factOf(code[h.cell]);
+			/* a cell that built on its own result again needs what it builds on bound anew first */
+			const ranCells = history.flatMap(h => {
+				const cell = cellOfRun(view.state, code, h);
+				const i = cell === undefined ? -1 : factOf(cell);
 				return i < 0 ? [] : [i];
-			}));
+			});
+			const states = runStates(cellFacts, ranCells);
 			states.filter(r => r.state === RunState.Repeated && r.because !== undefined).forEach(r => todo.add(r.because as number));
-			const inSession = new Set(history.map(h => factOf(code[h.cell])));
+			const inSession = new Set(ranCells);
 			for(const i of todo) {
 				cellFacts[i]?.needs.flatMap(n => n.providers).filter(p => !inSession.has(p)).forEach(p => todo.add(p));
 			}

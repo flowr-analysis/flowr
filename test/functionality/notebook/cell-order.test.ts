@@ -732,6 +732,15 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		assert.deepStrictEqual(runStates(facts, [1, 0]).map(s => `${s.cell}:${s.state}`), ['0:out of order', '1:up to date']);
 		assert.deepStrictEqual(runStates(facts, [0, 1]).map(s => `${s.cell}:${s.state}`), ['0:stale', '1:up to date']);
 	});
+	test('moving cells after they ran', async() => {
+		const states = (facts: readonly CellFacts[], runs: number[]) => runStates(facts, runs).map(s => `${s.cell}:${s.state}${s.because === undefined ? '' : `<${s.because}`}${s.from === undefined ? '' : ` from ${s.from}`}${s.instead === undefined ? '' : ` instead ${s.instead}`}`);
+		/* `y <- x` moved above `x <- 1`: it and what reads it are no longer what running top to bottom gives */
+		assert.deepStrictEqual(states(await factsOf(parser, ['y <- x', 'print(y)', 'x <- 1']), [2, 0, 1]), ['0:out of order from 2', '1:stale<0', '2:up to date']);
+		/* `x <- 2` moved above `x <- 1`: run top to bottom, the print gets the x of the latter */
+		assert.deepStrictEqual(states(await factsOf(parser, ['x <- 2', 'x <- 1', 'print(x)']), [1, 0, 2]), ['0:up to date', '1:up to date', '2:out of order from 0 instead 1']);
+		/* the same runs in the order of the text are up to date */
+		assert.deepStrictEqual(states(await factsOf(parser, ['x <- 1', 'x <- 2', 'print(x)']), [0, 1, 2]), ['0:up to date', '1:up to date', '2:up to date']);
+	});
 	test('a cell building on its own result after a failed run bound nothing anew is repeated', async() => {
 		const facts = await scriptFacts(parser, ['x <- 0', 'x <- x + 1', 'x <- y', 'y <- 1']);
 		/* cell 2 failed before it bound x, so the second run of cell 1 built on the first */

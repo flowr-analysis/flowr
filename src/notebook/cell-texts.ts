@@ -68,10 +68,11 @@ function describeRunState(facts: readonly CellFacts[], s: CellRunState, of: Read
 		}
 		case RunState.OutOfOrder: {
 			const used = s.below === undefined ? 'a value' : describeNeed(s.below);
-			const below = s.below?.providers.filter(p => p > s.cell) ?? [];
+			const ran = s.from === undefined ? `ran without ${used}` : `used ${used} from ${name(s.from)}${s.from > s.cell ? ', which comes after it' : ''}`;
+			const instead = s.instead === undefined ? 'it gets something else' : `it gets it from ${name(s.instead)}`;
 			return {
 				label:  'out of order',
-				reason: `this cell used ${used} from ${listed(below, name)}, which comes after it. Run top to bottom, it gets something else.`,
+				reason: `this cell ${ran}. Run top to bottom, ${instead}.`,
 				issue:  true
 			};
 		}

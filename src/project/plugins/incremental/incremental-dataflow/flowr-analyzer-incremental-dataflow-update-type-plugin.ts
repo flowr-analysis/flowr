@@ -45,7 +45,10 @@ export interface IncrementalUpdateResult {
 
 const UnchangedTypes: ReadonlySet<IncrementalUpdateType> = new Set([IncrementalUpdateType.Nothing, IncrementalUpdateType.Comment]);
 
-/** Helper functions to ask an {@link IncrementalUpdateResult} what kind of change it is. */
+/**
+ * Helper functions to ask an {@link IncrementalUpdateResult} what kind of change it is.
+ * @helper project
+ */
 export const IncrementalUpdate = {
 	name: 'IncrementalUpdate',
 	/** Whether the files changed in nothing the dataflow analysis reads, i.e., at most in their comments. */

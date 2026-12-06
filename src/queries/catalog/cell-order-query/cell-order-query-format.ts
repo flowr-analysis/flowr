@@ -10,10 +10,11 @@ import { affectedCells, firstWorkingOrder, countOrders, type OrderCount, working
 import { analyzeNotebook, analyzeProject } from '../../../notebook/cell-order';
 import { type projectFiles, projectEntry } from '../../../notebook/notebook-cells';
 import { type CellRunState, runStates } from '../../../notebook/run-states';
-import { describeFailure, describeHazard, describeLinks, describeRunStates, type RunStateText, describeNeed } from '../../../notebook/cell-texts';
+import { describeFailure, describeHazard, describeLinks, describeRunStates, type RunStateText, describeNeed, describeNextSteps } from '../../../notebook/cell-texts';
 import { countOrdersOverStates, estimateOrders, boundOrders } from '../../../notebook/order-count';
 import { type OrderHazard, orderHazards } from '../../../notebook/order-hazards';
 import type { CellFacts, CellIndex, NotebookCell } from '../../../notebook/cell-facts-model';
+import { type CellNextStep, nextSteps } from '../../../notebook/next-steps';
 import { checkOrder, type OrderFailure } from '../../../notebook/cell-session';
 import { CellMoves, type CellRuns, possibleOrders, RunsPerCell } from '../../../notebook/runs-per-cell';
 
@@ -53,12 +54,14 @@ export interface CellOrderQuery extends BaseQueryFormat {
 /** The answer in words, the cells called by the names of the query. */
 export interface CellOrderTexts {
 	/** for each cell of the order that lacks something */
-	readonly failures: readonly string[]
-	readonly hazards:  readonly string[]
+	readonly failures:  readonly string[]
+	readonly hazards:   readonly string[]
 	/** for each cell that reads what others provide */
-	readonly links:    readonly string[]
+	readonly links:     readonly string[]
 	/** for each cell of the session that is not up to date */
-	readonly states:   readonly (RunStateText & { readonly cell: CellIndex })[]
+	readonly states:    readonly (RunStateText & { readonly cell: CellIndex })[]
+	/** for each cell of a session: its next-step mark and why */
+	readonly nextSteps: readonly { readonly cell: CellIndex, readonly mark: CellNextStep['mark'], readonly note: string }[]
 }
 
 export interface CellOrderAnswer {
@@ -78,6 +81,11 @@ export interface CellOrderAnswer {
 	readonly affected?:        readonly CellIndex[]
 	/** for a session: what its runs mean for each cell that ran */
 	readonly states?:          readonly CellRunState[]
+	/**
+	 * for a session: for each cell the mark of running it next (`safe`, `strands`, `blocked`, or `ran`, see {@link nextSteps}), searched
+	 * from the session the runs left, cells that may run again (as `runs` allows, or {@link CellOrderQuery#edited}) counting as not run yet
+	 */
+	readonly nextSteps?:       readonly CellNextStep[]
 	readonly graph?:           CellGraph
 	readonly texts?:           CellOrderTexts
 	/** how many orders run all cells, counting at most the configured `notebook.countedOrders` and searching at most `notebook.orderSearchSeconds` */
@@ -132,6 +140,7 @@ async function executeCellOrderQuery({ analyzer }: BasicQueryData, queries: read
 		const failures = checkOrder(facts, order);
 		const hazards = orderHazards(facts);
 		const states = q.session === undefined ? undefined : runStates(facts, q.session, new Set(q.edited));
+		const steps = q.session === undefined ? undefined : nextSteps(facts, q.session, { runs, moves, edited: new Set(q.edited), seconds: orderSearchSeconds });
 		/* a file goes by its name, a cell is a cell */
 		const name = (i: CellIndex) => q.files ? q.names?.[i] ?? facts[i].cell.file ?? `file ${i + 1}` : `cell ${q.names?.[i] ?? i + 1}`;
 		const first = firstWorkingOrder(facts, countedOrders, runs, moves, orderSearchSeconds);
@@ -162,12 +171,14 @@ async function executeCellOrderQuery({ analyzer }: BasicQueryData, queries: read
 			more:            orders === undefined ? undefined : orders.length > (q.orders ?? 0),
 			affected:        q.changed === undefined ? undefined : affectedCells(facts, q.changed),
 			states,
+			nextSteps:       steps,
 			graph:           q.graph ? CellGraph.compute((await analyzer.dataflow()).graph, facts) : undefined,
 			texts:           q.names === undefined ? undefined : {
-				failures: failures.flatMap(f => describeFailure(f, name) ?? []),
-				hazards:  hazards.map(h => describeHazard(h, name)),
-				links:    describeLinks(facts, name),
-				states:   [...describeRunStates(facts, states ?? [], name)].map(([cell, text]) => ({ cell, ...text }))
+				failures:  failures.flatMap(f => describeFailure(f, name) ?? []),
+				hazards:   hazards.map(h => describeHazard(h, name)),
+				links:     describeLinks(facts, name),
+				states:    [...describeRunStates(facts, states ?? [], name)].map(([cell, text]) => ({ cell, ...text })),
+				nextSteps: describeNextSteps(steps ?? [], name)
 			}
 		};
 	}));
@@ -185,6 +196,8 @@ export const CellOrderQueryDefinition = {
 			r.hazards.forEach(h => result.push(`     ╰ cell ${h.cell} ${h.kind} on \`${h.need.name}\` (cells ${h.providers.join(', ')})`));
 			r.orders?.forEach(o => result.push(`     ╰ works: ${o.join(' -> ')}`));
 			r.states?.forEach(s => result.push(`     ╰ cell ${s.cell}: ${s.state}`));
+			const words = r.texts?.nextSteps;
+			r.nextSteps?.forEach((s, i) => result.push(`     ╰ next: cell ${s.cell}: ${s.mark}${words?.[i] ? ` (${words[i].note})` : ''}`));
 			if(r.affected) {
 				result.push(`     ╰ affected: ${r.affected.join(', ')}`);
 			}

@@ -14,9 +14,10 @@ import { countOrdersOverStates, interactionGroups, estimateOrders, boundOrders }
 import { runsFrom, sessionsAlong, checkOrder } from '../../../src/notebook/cell-session';
 import { analyzeNotebook } from '../../../src/notebook/cell-order';
 import { CellResource, type CellFacts } from '../../../src/notebook/cell-facts-model';
-import { describeFailure, describeLinks } from '../../../src/notebook/cell-texts';
+import { describeFailure, describeLinks, describeNextStep, describeRunStates } from '../../../src/notebook/cell-texts';
 import { HazardKind, orderHazards } from '../../../src/notebook/order-hazards';
 import { reorderCells } from '../../../src/notebook/reorder-cells';
+import { nextSteps, NextStep } from '../../../src/notebook/next-steps';
 import { runStates } from '../../../src/notebook/run-states';
 import type { KnownParser } from '../../../src/r-bridge/parser';
 import { CellRunner } from '../../../src/project/plugins/file-plugins/files/cell-runner';
@@ -1603,6 +1604,150 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		test('a failure under warnings as errors says why', async() => {
 			const facts = await scriptFacts(parser, ['options(warn = 2)', 'x <- log(-1)']);
 			assert.deepStrictEqual(checkOrder(facts, [0, 1]).map(f => describeFailure(f)), ['cell 2 warns, which cell 1 turned into an error with options(warn = 2)']);
+		});
+	});
+	describe('stale states', () => {
+		const GG = fakeSigDb({ ggplot2: [expFn('ggplot'), expFn('aes'), expFn('theme_set'), expFn('theme_minimal')] });
+		const chain = ['x <- 1', 'y <- x', 'z <- y'];
+		const st = async(cells: string[], runs: number[], edited: number[] = [], sigDb?: SigDbSource) => runStates(await factsOf(parser, cells, sigDb, 'script'), runs, new Set(edited)).map(s => `${s.cell}:${s.state}`);
+		test('editing the first cell makes the cells below it stale, transitively', async() => {
+			assert.deepStrictEqual(await st(chain, [0, 1, 2], [0]), ['0:edited', '1:stale', '2:stale']);
+		});
+		test('re-running a provider makes its readers stale until they run again', async() => {
+			assert.deepStrictEqual(await st(chain, [0, 1, 2, 0]), ['0:up to date', '1:stale', '2:stale']);
+			assert.deepStrictEqual(await st(chain, [0, 1, 2, 0, 1, 2]), ['0:up to date', '1:up to date', '2:up to date']);
+			assert.deepStrictEqual(await st(chain, [0, 1, 2, 0, 1]), ['0:up to date', '1:up to date', '2:stale']);
+		});
+		test('a cell whose providers did not change is not stale, and a cell that did not run has no state', async() => {
+			assert.deepStrictEqual(await st(chain, [0, 1]), ['0:up to date', '1:up to date']);
+			assert.deepStrictEqual(await st(chain, [0, 1, 2], [2]), ['0:up to date', '1:up to date', '2:edited']);
+		});
+		const example = ['library(ggplot2); theme_set(theme_minimal())', 'data <- read.csv("survey.csv"); data <- na.omit(data)', 'model <- lm(score ~ age, data = data); summary(model); ggplot(data, aes(age, score))', 'data <- subset(data, age >= 18); nrow(data)', 'rm(data); gc()'];
+		test('in the running example the filter marks the model cell stale, running it again makes it out of order', async() => {
+			assert.deepStrictEqual(await st(example, [0, 1, 2, 3], [], GG), ['0:up to date', '1:up to date', '2:stale', '3:up to date']);
+			assert.deepStrictEqual(await st(example, [0, 1, 2, 3, 2], [], GG), ['0:up to date', '1:up to date', '2:out of order', '3:up to date']);
+		});
+		test('a removal is no provider, so it makes no cell stale', async() => {
+			assert.deepStrictEqual(await st(example, [0, 1, 2, 4], [], GG), ['0:up to date', '1:up to date', '2:up to date', '4:up to date']);
+		});
+		test('a stale cell is said so, and still runs next', async() => {
+			const facts = await factsOf(parser, chain, undefined, 'script');
+			const states = runStates(facts, [0, 1, 2, 0]);
+			const text = describeRunStates(facts, states).get(1);
+			assert.include(text?.reason, 'cell 1, which provides x,');
+			assert.isFalse(text?.issue);
+			assert.deepStrictEqual(nextSteps(facts, [0, 1, 2, 0], { edited: new Set([1]) }).map(s => s.mark), ['ran', 'safe', 'ran']);
+		});
+	});
+	describe('states and marks clear again', () => {
+		const GG = fakeSigDb({ ggplot2: [expFn('ggplot'), expFn('aes'), expFn('theme_set'), expFn('theme_minimal')] });
+		const facts = (cells: string[], sigDb?: SigDbSource) => factsOf(parser, cells, sigDb, 'script');
+		const states = (f: CellFacts[], runs: number[], edited: number[] = []) => runStates(f, runs, new Set(edited)).map(s => `${s.cell}:${s.state}`);
+		const chain = ['x <- 1', 'y <- x', 'z <- y'];
+		test('stale clears once the cells ran again, up the chain', async() => {
+			const f = await facts(chain);
+			assert.deepStrictEqual(states(f, [0, 1, 2], [0]), ['0:edited', '1:stale', '2:stale']);
+			assert.deepStrictEqual(states(f, [0, 1, 2, 0]), ['0:up to date', '1:stale', '2:stale']);
+			assert.deepStrictEqual(states(f, [0, 1, 2, 0, 1]), ['0:up to date', '1:up to date', '2:stale']);
+			assert.deepStrictEqual(states(f, [0, 1, 2, 0, 1, 2]), ['0:up to date', '1:up to date', '2:up to date']);
+		});
+		test('edited clears when the cell runs again, and an undone edit is no edit', async() => {
+			const f = await facts(chain);
+			assert.deepStrictEqual(states(f, [0, 1, 2], [1]), ['0:up to date', '1:edited', '2:stale']);
+			assert.deepStrictEqual(states(f, [0, 1, 2, 1], []), ['0:up to date', '1:up to date', '2:stale']);
+			assert.deepStrictEqual(states(f, [0, 1, 2, 1, 2]), ['0:up to date', '1:up to date', '2:up to date']);
+			assert.deepStrictEqual(states(f, [0, 1, 2], []), ['0:up to date', '1:up to date', '2:up to date']);
+		});
+		test('out of order stays after a run in document order and clears once the cells are moved', async() => {
+			const example = ['library(ggplot2); theme_set(theme_minimal())', 'data <- read.csv("s.csv")', 'm <- lm(score ~ age, data = data); ggplot(data, aes(age, score))', 'data <- subset(data, age >= 18)'];
+			const f = await facts(example, GG);
+			assert.deepStrictEqual(states(f, [0, 1, 2, 3, 2]), ['0:up to date', '1:up to date', '2:out of order', '3:up to date']);
+			assert.deepStrictEqual(states(f, [0, 1, 2, 3, 2, 1, 3, 2]).filter(s => s.startsWith('2')), ['2:out of order']);
+			/* the filter moved above the model: runs 0,1,3 (old 2),2 (old 3 is now 2) */
+			const moved = await facts([example[0], example[1], example[3], example[2]], GG);
+			assert.deepStrictEqual(states(moved, [0, 1, 3, 2, 3]).filter(s => s.startsWith('3')), ['3:up to date']);
+		});
+		test('missing clears after the provider ran and the cell ran again', async() => {
+			const f = await facts(['x <- 1', 'print(x)']);
+			assert.deepStrictEqual(states(f, [1]), ['1:missing']);
+			assert.deepStrictEqual(states(f, [1, 0]), ['0:up to date', '1:missing']);
+			assert.deepStrictEqual(states(f, [1, 0, 1]), ['0:up to date', '1:up to date']);
+		});
+		test('blocked becomes safe once the provider ran, and a strand goes away with the situation', async() => {
+			const f = await facts(['x <- 1', 'print(x)', 'rm(x)']);
+			assert.deepStrictEqual(nextSteps(f, []).map(s => s.mark), ['safe', 'blocked', 'safe']);
+			assert.deepStrictEqual(nextSteps(f, [0]).map(s => s.mark), ['ran', 'safe', 'strands']);
+			assert.deepStrictEqual(nextSteps(f, [0, 1]).map(s => s.mark), ['ran', 'ran', 'safe']);
+			assert.deepStrictEqual(nextSteps(f, [0, 1, 2]).map(s => s.mark), ['ran', 'ran', 'ran']);
+			/* editing the first cell makes it run again, which unblocks the cells after the removal */
+			assert.deepStrictEqual(nextSteps(f, [0, 2], { edited: new Set([0]) }).map(s => s.mark), ['safe', 'blocked', 'ran']);
+		});
+		test('marks follow a cell that was inserted, deleted, or moved, as the facts of the new cells', async() => {
+			const base = ['x <- 1', 'y <- x', 'print(y)'];
+			assert.deepStrictEqual(nextSteps(await facts(base), [0]).map(s => s.mark), ['ran', 'safe', 'blocked']);
+			assert.deepStrictEqual(nextSteps(await facts(['x <- 1', 'w <- 0', 'y <- x', 'print(y)']), [0]).map(s => s.mark), ['ran', 'safe', 'safe', 'blocked']);
+			assert.deepStrictEqual(nextSteps(await facts(['x <- 1', 'print(y)']), [0]).map(s => s.mark), ['ran', 'blocked']);
+			assert.deepStrictEqual(nextSteps(await facts(['y <- x', 'x <- 1', 'print(y)']), [1]).map(s => s.mark), ['safe', 'ran', 'blocked']);
+		});
+		test('a session that forgot its runs has no states and every cell open', async() => {
+			const f = await facts(chain);
+			assert.deepStrictEqual(runStates(f, []), []);
+			assert.deepStrictEqual(nextSteps(f, []).map(s => s.mark), ['safe', 'blocked', 'blocked']);
+		});
+		test('odd notebooks give no nonsense', async() => {
+			assert.deepStrictEqual(nextSteps([], []), []);
+			assert.deepStrictEqual(runStates([], []), []);
+			assert.deepStrictEqual(nextSteps(await facts(['x <- 1']), [0]).map(s => s.mark), ['ran']);
+			assert.deepStrictEqual(nextSteps(await facts(['x <- 1']), []).map(s => s.mark), ['safe']);
+			const broken = await facts(['x <- (', 'y <- 2']);
+			assert.lengthOf(nextSteps(broken, [broken.length - 1]), broken.length);
+			const same = await facts(['print(1)', 'print(1)']);
+			assert.deepStrictEqual(nextSteps(same, [1]).map(s => s.mark), ['safe', 'ran']);
+			assert.deepStrictEqual(states(same, [0, 1]), ['0:up to date', '1:up to date']);
+		});
+	});
+	describe('next steps', () => {
+		const GG = fakeSigDb({ ggplot2: [expFn('ggplot'), expFn('aes'), expFn('theme_set'), expFn('theme_minimal')] });
+		const example = ['library(ggplot2); theme_set(theme_minimal())', 'data <- read.csv("survey.csv"); data <- na.omit(data)', 'model <- lm(score ~ age, data = data); summary(model); ggplot(data, aes(age, score))', 'data <- subset(data, age >= 18); nrow(data)', 'rm(data); gc()'];
+		const marks = (steps: ReturnType<typeof nextSteps>) => steps.map(s => `${s.cell}:${s.mark}`);
+		test('the running example after only the second cell ran', async() => {
+			const facts = await factsOf(parser, example, GG, 'script');
+			const steps = nextSteps(facts, [1]);
+			assert.deepStrictEqual(marks(steps), ['0:safe', '1:ran', '2:blocked', '3:safe', '4:strands']);
+			assert.include(describeNextStep(steps[2]), 'needs ggplot2, which cell 1 attaches');
+			assert.include(describeNextStep(steps[2]), 'cell 1');
+			assert.deepStrictEqual(steps[3].changes?.map(c => [c.symbol.name, c.seenBy]), [['data', [2]]]);
+			assert.include(describeNextStep(steps[3]), 'redefines data, so cell 3 would see');
+			assert.include(describeNextStep(steps[4]), 'strands the notebook, as cell 3 and cell 4 still need data');
+		});
+		test('running the last cell anyway blocks the cells that read the data until the second runs again', async() => {
+			const facts = await factsOf(parser, example, GG, 'script');
+			const steps = nextSteps(facts, [1, 4]);
+			assert.deepStrictEqual(marks(steps), ['0:strands', '1:ran', '2:blocked', '3:blocked', '4:ran']);
+			assert.deepStrictEqual(steps[1].unblocks, [3]);
+			assert.deepStrictEqual(nextSteps(facts, [1, 4], { runs: RunsPerCell.Any })[1].mark, NextStep.Safe);
+		});
+		test('a cell that gets what it needs from either of two cells names the alternatives', async() => {
+			const facts = await factsOf(parser, ['x <- 1', 'x <- 2', 'print(x)'], undefined, 'script');
+			const steps = nextSteps(facts, []);
+			assert.deepStrictEqual(marks(steps), ['0:safe', '1:safe', '2:blocked']);
+			assert.deepStrictEqual(steps[2].alternatives, [0, 1]);
+			assert.include(describeNextStep(steps[2]), 'either cell 1 or cell 2');
+		});
+		test('removing what the cells left read is a dead end', async() => {
+			const facts = await factsOf(parser, ['x <- 1', 'rm(x)', 'print(x)'], undefined, 'script');
+			assert.deepStrictEqual(marks(nextSteps(facts, [])), ['0:safe', '1:safe', '2:blocked']);
+			assert.deepStrictEqual(marks(nextSteps(facts, [0])), ['0:ran', '1:strands', '2:safe']);
+		});
+		test('an edited cell counts as not run yet', async() => {
+			const facts = await factsOf(parser, ['x <- 1', 'print(x)'], undefined, 'script');
+			assert.deepStrictEqual(marks(nextSteps(facts, [0, 1], { edited: new Set([0]) })), ['0:safe', '1:ran']);
+		});
+		test('the query reports the marks with words', async() => {
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.R' }, { files: [new FlowrInlineTextFile('nb.R', ['x <- 1', 'rm(x)', 'print(x)'].map(c => `# %%\n${c}`).join('\n'))] });
+			const r = (await analyzer.query([{ type: 'cell-order', session: [0], names: ['A', 'B', 'C'] }]))['cell-order'].results[0];
+			assert.deepStrictEqual(r.nextSteps?.map(s => s.mark), [NextStep.Ran, NextStep.Strands, NextStep.Safe]);
+			assert.include(r.texts?.nextSteps[1].note, 'strands the notebook, as cell C still needs x');
 		});
 	});
 }));

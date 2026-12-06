@@ -2,6 +2,7 @@
 import { WebRBase, WebRVersion } from './webr-version';
 import { arraySum } from '../../src/util/collections/arrays';
 import { button, el, wrap } from '../page-lib/dom';
+import { SessionReset } from './session-reset';
 import { dataViewer, type Viewed } from './data-viewer';
 import { compressToEncodedURIComponent } from 'lz-string';
 
@@ -548,6 +549,7 @@ export function setupRunR(prepare: () => Promise<RunInput>, packagesOf: PackageF
 	stop.addEventListener('click', () => {
 		running++;
 		endSession();
+		window.dispatchEvent(new Event(SessionReset));
 		line('stopped, the next run starts a fresh R session', 'bad');
 		done('');
 	});
@@ -560,6 +562,7 @@ export function setupRunR(prepare: () => Promise<RunInput>, packagesOf: PackageF
 		const run = ++running;
 		void clearSession().then(() => {
 			if(run === running) {
+				window.dispatchEvent(new Event(SessionReset));
 				out.replaceChildren();
 				line('the R session is clear: no variables, attached packages, or options from earlier runs', 'note');
 				state.textContent = '';

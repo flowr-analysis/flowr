@@ -17,11 +17,13 @@ import { FlowrConfig, type NotebookConfig } from '../../src/config';
 import { describeOrder } from '../../src/notebook/order-text';
 import { affectedCells, workingOrders, completes, firstWorkingOrder, runsOf } from '../../src/notebook/order-search';
 import type { CellFacts } from '../../src/notebook/cell-facts-model';
-import { cellLinks, describeFailure, describeHazard, describeRunStates } from '../../src/notebook/cell-texts';
+import { cellLinks, describeFailure, describeHazard, describeNextSteps, describeRunStates } from '../../src/notebook/cell-texts';
 import { checkOrder } from '../../src/notebook/cell-session';
 import { orderHazards } from '../../src/notebook/order-hazards';
 import { reorderCells } from '../../src/notebook/reorder-cells';
 import { runStates, RunState } from '../../src/notebook/run-states';
+import { nextSteps, NextStep } from '../../src/notebook/next-steps';
+import { SessionReset } from './session-reset';
 import { type CellRuns as AssumedRuns, CellMoves, mayMove, possibleOrders, repeats, RunsPerCell } from '../../src/notebook/runs-per-cell';
 import { uniqueArray } from '../../src/util/collections/arrays';
 
@@ -619,9 +621,17 @@ export function rewriteCells(state: EditorState, name: string, codeOf: (from: nu
 	return [...out, ...text].join('\n');
 }
 
+/** Whether a line is the `# %%` marker of a script cell. */
+export function marksCell(state: EditorState, name: string, line: number): boolean {
+	return !isMarkdownDocument(name) && !state.facet(SessionFile) && !state.facet(SweaveFile) && cellsOf(state, false).some(c => c.head === line);
+}
+
 /** Whether a line is R code. */
 export function writesR(state: EditorState, name: string, line: number): boolean {
 	const markdown = isMarkdownDocument(name);
+	if(marksCell(state, name, line)) {
+		return false;
+	}
 	const kind = cellAt(cellsOf(state, markdown), line)?.kind;
 	return markdown || state.facet(SessionFile) || state.facet(SweaveFile) ? kind === 'code' : kind !== 'text';
 }
@@ -797,9 +807,35 @@ function codeKey(code: string): string {
 	}).filter(line => line !== '').join('\n').replace(/[ \t]+/g, ' ');
 }
 
+/** The cell of a run: its own place if the code still matches, else where its code moved. */
 function cellOfRun(state: EditorState, code: readonly Cell[], run: CellRun): Cell | undefined {
-	const moved = code.findIndex(c => codeKey(codeOf(state, c)) === codeKey(run.code));
+	const key = codeKey(run.code);
+	if(code[run.cell] !== undefined && codeKey(codeOf(state, code[run.cell])) === key) {
+		return code[run.cell];
+	}
+	const moved = code.findIndex(c => codeKey(codeOf(state, c)) === key);
 	return code[moved < 0 ? run.cell : moved];
+}
+
+/** the runs so far as flowR's cells, and the cells whose code changed since their last run, an undone change being none */
+function sessionOf(state: EditorState, code: readonly Cell[], runs: readonly CellRun[]): { readonly order: number[], readonly edited: Set<number> } {
+	const history = runs.flatMap(r => {
+		const cell = cellOfRun(state, code, r);
+		return cell === undefined || factOf(cell) < 0 ? [] : [{ at: factOf(cell), code: r.code }];
+	});
+	const now = new Map(code.map(c => [factOf(c), codeOf(state, c)]));
+	const last = new Map(history.map(h => [h.at, h.code]));
+	return { order: history.map(h => h.at), edited: new Set([...last].filter(([i, c]) => codeKey(c) !== codeKey(now.get(i) ?? '')).map(([i]) => i)) };
+}
+
+/**
+ * Whether the facts of the last analysis are those of the cells as they stand: each code cell that runs has a fact starting at its first line and ending within its
+ * lines. After a cell was added, removed, or moved, or lines were typed into one, they are not until the analysis that follows the
+ * change is in, so the states and marks wait for it instead of telling about another cell.
+ */
+function factsFit(code: readonly Cell[]): boolean {
+	const running = code.filter(c => c.runs);
+	return running.length === cellFacts.length && running.every(c => cellFacts.some(f => f.cell.from === c.from && f.cell.to >= c.from && f.cell.to <= c.to));
 }
 
 const factOf = (cell: Cell) => cellFacts.findIndex(f => f.cell.from <= cell.to && f.cell.to >= cell.from);
@@ -956,18 +992,26 @@ function inRunnableOrder(cells: readonly Cell[], picked: readonly Cell[]): Cell[
 	return [...picked].sort((a, b) => rank(a) - rank(b));
 }
 
-/* Per code cell, by its start line: stale, edited, or missing something. */
+/** Keeps the pane width in `--cm-pane` for the cell tools. */
+const paneWidth = ViewPlugin.define(view => {
+	const set = () => view.dom.style.setProperty('--cm-pane', `${view.scrollDOM.clientWidth}px`);
+	set();
+	const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(set);
+	watch?.observe(view.scrollDOM);
+	return { destroy: () => watch?.disconnect() };
+});
+
+/** A next-step mark and its reason. */
+type NextMark = readonly [mark: NextStep, note: string];
+
+/* Per code cell, by its start line: stale, edited, out of order, or missing something. */
 function runStatus(state: EditorState, cells: readonly Cell[], runs: readonly CellRun[]): Map<number, readonly [label: string, title: string, issue: boolean]> {
 	const code = codeCells(cells);
-	const texts = code.map(c => codeOf(state, c).trimEnd());
-	const history = runs.flatMap(r => {
-		const cell = cellOfRun(state, code, r);
-		return cell === undefined || factOf(cell) < 0 ? [] : [{ at: factOf(cell), code: r.code.trimEnd() }];
-	});
-	const now = new Map(code.map((c, i) => [factOf(c), texts[i]]));
-	const lastCode = new Map(history.map(h => [h.at, h.code]));
-	const edited = new Set([...lastCode].filter(([i, c]) => codeKey(c) !== codeKey(now.get(i) ?? '')).map(([i]) => i));
-	const said = describeRunStates(cellFacts, runStates(cellFacts, history.map(h => h.at), edited), i => `cell ${nameOfFact(cells, i)}`);
+	if(!factsFit(code)) {
+		return new Map();
+	}
+	const { order, edited } = sessionOf(state, code, runs);
+	const said = describeRunStates(cellFacts, runStates(cellFacts, order, edited), i => `cell ${nameOfFact(cells, i)}`);
 	const status = new Map<number, readonly [string, string, boolean]>();
 	for(const cell of code) {
 		const text = said.get(factOf(cell));
@@ -976,6 +1020,25 @@ function runStatus(state: EditorState, cells: readonly Cell[], runs: readonly Ce
 		}
 	}
 	return status;
+}
+
+/* Per code cell, by its start line: the mark of running it next and why. */
+function nextStatus(state: EditorState, cells: readonly Cell[], runs: readonly CellRun[]): Map<number, NextMark> {
+	const code = codeCells(cells);
+	const marks = new Map<number, NextMark>();
+	if(runs.length === 0 || !factsFit(code)) {
+		return marks;
+	}
+	const { order, edited } = sessionOf(state, code, runs);
+	const steps = nextSteps(cellFacts, order, { edited, seconds: 1 });
+	const said = describeNextSteps(steps, i => `cell ${nameOfFact(cells, i)}`);
+	for(const cell of code) {
+		const at = factOf(cell);
+		if(at >= 0 && said[at] !== undefined) {
+			marks.set(cell.from, [said[at].mark, said[at].note]);
+		}
+	}
+	return marks;
 }
 
 /* Keyed by expression and occurrence, so edits elsewhere keep a value. */
@@ -1177,7 +1240,18 @@ function cellRunning(file: string, markdown: boolean, run: CellRunner): { readon
 			await runs(view, inRunnableOrder(cells, codeCellsOf(cells, [...todo])), cells);
 		}
 	}
-	return { runs, shown, took, ran, fixpoint };
+	/* a cleared or stopped R session has forgotten every run, so the states and marks of the cells go with them */
+	const forgets = ViewPlugin.define(view => {
+		const reset = () => {
+			history.length = 0;
+			inlineValues.clear();
+			took.clear();
+			view.dispatch({ effects: outputsChanged.of(null) });
+		};
+		window.addEventListener(SessionReset, reset);
+		return { destroy: () => window.removeEventListener(SessionReset, reset) };
+	});
+	return { runs, shown: [shown, forgets], took, ran, fixpoint };
 }
 
 const RunChoices: readonly (readonly [string, string, (cells: readonly Cell[], at: number) => readonly Cell[]])[] = [
@@ -1204,12 +1278,38 @@ class CellLabel extends WidgetType {
 	}
 }
 
+/** the icon of each next-step mark, drawn as in the paper: an arrow in a circle, a check, a bar in a circle, a warning triangle */
+const NextIcons: Record<NextStep, string> = {
+	[NextStep.Safe]:    '<circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M4.2 8h7M8.6 5l3 3-3 3" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+	[NextStep.Ran]:     '<path d="M3 8.5l3.3 3.3L13 4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+	[NextStep.Blocked]: '<circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M4.4 8h7.2" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/>',
+	[NextStep.Strands]: '<path d="M8 1.3l7.2 12.4H.8z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M8 6v3.6" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="11.8" r=".9" fill="#fff"/>'
+};
+
+/** the badge of a next step, an icon and a word (so not color alone) with the reason as its tooltip, and the reason itself beside the cell */
+function nextBadge([mark, note]: NextMark): HTMLElement {
+	const badge = el('span', `cm-cell-next cm-cell-next-${mark}`);
+	const label = note === '' ? mark : `${mark}: ${note}`;
+	badge.title = label;
+	badge.setAttribute('role', 'note');
+	badge.setAttribute('aria-label', label);
+	const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+	svg.setAttribute('viewBox', '0 0 16 16');
+	svg.setAttribute('aria-hidden', 'true');
+	svg.innerHTML = NextIcons[mark];
+	badge.append(svg, el('span', 'cm-cell-next-label', mark));
+	if(note !== '') {
+		badge.append(el('span', 'cm-cell-next-note', note));
+	}
+	return badge;
+}
+
 class RunButton extends WidgetType {
-	constructor(readonly cell: Cell, readonly note: string, readonly markdown: boolean, readonly editable: boolean, readonly runs: CellRuns, readonly menu: CellMenu, readonly took?: number, readonly status?: readonly [label: string, title: string, issue: boolean], readonly check?: string, readonly pinned = false, readonly rerun: readonly string[] = []) {
+	constructor(readonly cell: Cell, readonly note: string, readonly markdown: boolean, readonly editable: boolean, readonly runs: CellRuns, readonly menu: CellMenu, readonly took?: number, readonly status?: readonly [label: string, title: string, issue: boolean], readonly check?: string, readonly pinned = false, readonly rerun: readonly string[] = [], readonly next?: NextMark) {
 		super();
 	}
 	eq(other: RunButton): boolean {
-		return other.cell.from === this.cell.from && other.cell.to === this.cell.to && other.note === this.note && other.cell.runs === this.cell.runs && other.took === this.took && other.status?.join() === this.status?.join() && other.check === this.check && other.pinned === this.pinned && other.rerun.join() === this.rerun.join();
+		return other.cell.from === this.cell.from && other.cell.to === this.cell.to && other.note === this.note && other.cell.runs === this.cell.runs && other.took === this.took && other.status?.join() === this.status?.join() && other.check === this.check && other.pinned === this.pinned && other.rerun.join() === this.rerun.join() && other.next?.join() === this.next?.join();
 	}
 	toDOM(view: EditorView): HTMLElement {
 		const tools = el('span', 'cm-cell-tools');
@@ -1237,6 +1337,9 @@ class RunButton extends WidgetType {
 			keepFocus(shown);
 			shown.addEventListener('click', () => view.dispatch({ effects: this.pinned ? [pinCell.of(at), hoverCell.of(undefined)] : pinCell.of(at) }));
 			tools.append(shown);
+		}
+		if(this.next !== undefined) {
+			tools.append(nextBadge(this.next));
 		}
 		if(this.status !== undefined) {
 			const badge = el('span', `cm-cell-status${this.status[2] ? ' cm-cell-issue' : Outdated.test(this.status[0]) ? ' cm-cell-stale' : ''}`, this.status[0]);
@@ -1281,6 +1384,7 @@ function decorate(view: EditorView, markdown: boolean, editable: boolean, runs: 
 	const doc = view.state.doc;
 	const cells = cellsOf(view.state, markdown);
 	const status = runStatus(view.state, cells, ran(view.state));
+	const next = nextStatus(view.state, cells, ran(view.state));
 	const failures = topToBottomFailures(cells);
 	const checkOf = (cell: Cell) => factOf(cell) < 0 ? undefined : failures.get(factOf(cell)) ?? '';
 	const hazards = orderHazards(cellFacts);
@@ -1319,13 +1423,13 @@ function decorate(view: EditorView, markdown: boolean, editable: boolean, runs: 
 			inCell.add(cell.head);
 			if(cell.kind === 'code' && cell.head <= doc.lines) {
 				const note = fenced ? titleOf(cell, cells) : cell.label;
-				found.push(Decoration.widget({ widget: new RunButton(cell, note, markdown, editable, runs, menu, took.get(codeIndex(cell, cells)), status.get(cell.from), checkOf(cell), focus?.pins.includes(factOf(cell)) === true, rerunOf(cell)), side: 1 }).range(doc.line(cell.head).to));
+				found.push(Decoration.widget({ widget: new RunButton(cell, note, markdown, editable, runs, menu, took.get(codeIndex(cell, cells)), status.get(cell.from), checkOf(cell), focus?.pins.includes(factOf(cell)) === true, rerunOf(cell), next.get(cell.from)), side: 1 }).range(doc.line(cell.head).to));
 			} else if(editable && cell.kind === 'text' && cell.head <= doc.lines) {
 				found.push(Decoration.widget({ widget: new EditTools(cell.head, markdown), side: 1 }).range(doc.line(cell.head).to));
 			}
 		}
 		if(cell.prompt && cell.from <= doc.lines) {
-			found.push(Decoration.widget({ widget: new RunButton(cell, '', markdown, editable, runs, menu, took.get(codeIndex(cell, cells)), status.get(cell.from), checkOf(cell), focus?.pins.includes(factOf(cell)) === true, rerunOf(cell)), side: 1 }).range(doc.line(cell.from).to));
+			found.push(Decoration.widget({ widget: new RunButton(cell, '', markdown, editable, runs, menu, took.get(codeIndex(cell, cells)), status.get(cell.from), checkOf(cell), focus?.pins.includes(factOf(cell)) === true, rerunOf(cell), next.get(cell.from)), side: 1 }).range(doc.line(cell.from).to));
 		}
 		for(let line = cell.from; line <= cell.to; line++) {
 			at(line, lineDeco(`${kind}${outdated}${line === cell.to && cell.tail === undefined ? ' cm-cell-end' : ''}`));
@@ -1611,6 +1715,7 @@ export function notebookCells(name: string, run: CellRunner, menu: CellMenu): Ex
 			return {};
 		}),
 		shown,
+		paneWidth,
 		focusedCell,
 		cellFolding(markdown),
 		editable ? cellDragging(markdown) : [],
@@ -1671,7 +1776,7 @@ const cellLook = EditorView.theme({
 	'.cm-cell-head':                                                 { borderTop: '1px solid var(--border)', fontSize: '.85em' },
 	'.cm-cell-tail':                                                 { fontSize: '.85em' },
 	'.cm-cell-end':                                                  { borderBottom: '1px solid var(--border)' },
-	'.cm-cell-tools':                                                { float: 'right', display: 'inline-flex', alignItems: 'center', gap: '.5rem', margin: '0 .5rem 0 .75rem', position: 'relative', top: '.1rem' },
+	'.cm-cell-tools':                                                { float: 'right', display: 'inline-flex', alignItems: 'center', gap: '.5rem', margin: '.1rem .5rem 0 .75rem', position: 'sticky', right: '.5rem', flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: 'calc(var(--cm-pane, 100vw) - 3.5rem)' },
 	'.cm-foldGutter .cm-gutterElement':                              { display: 'flex', alignItems: 'center', justifyContent: 'center' },
 	'.cm-foldGutter .cm-gutterElement span':                         { fontSize: 0, display: 'inline-block', width: '.26rem', height: '.26rem', borderRight: '1.2px solid var(--muted)', borderBottom: '1.2px solid var(--muted)', transform: 'translateY(-1px) rotate(45deg)', opacity: 0, transition: 'opacity .12s', cursor: 'pointer' },
 	'.cm-foldGutter .cm-gutterElement span[title^="Unfold"]':        { transform: 'rotate(-45deg)', opacity: 1 },
@@ -1726,6 +1831,18 @@ const cellLook = EditorView.theme({
 	'.cm-inline-null':                                                { color: 'var(--muted)', fontStyle: 'italic' },
 	'.cm-inline-error':                                               { '--chip': '#d55e00', color: '#d55e00' },
 	'.cm-inline-warned':                                              { boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--chip) 45%, transparent), inset 0 -2px 0 #e69f00' },
+	'.cm-cell-next':                                                  { display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: '.25rem', fontFamily: 'system-ui, sans-serif', fontSize: '.68rem', minWidth: '0', cursor: 'help', '--next': 'var(--muted)' },
+	'.cm-cell-next svg':                                              { width: '.9rem', height: '.9rem', flex: 'none', color: 'var(--next)' },
+	'.cm-cell-next-label':                                            { fontWeight: '700', color: 'var(--next)', textTransform: 'uppercase', letterSpacing: '.04em' },
+	'.cm-cell-next-note':                                             { color: 'var(--muted)', whiteSpace: 'normal', textAlign: 'right', paddingLeft: '.3rem', borderLeft: '1px solid var(--border)' },
+	'.cm-cell-next-safe':                                             { '--next': '#267c68' },
+	'.cm-cell-next-blocked':                                          { '--next': '#b8284e' },
+	'.cm-cell-next-strands':                                          { '--next': '#cc9600' },
+	'.cm-cell-next-ran':                                              { '--next': '#6b7280' },
+	':root[data-theme="dark"] .cm-cell-next-safe':                    { '--next': '#3fc9a5' },
+	':root[data-theme="dark"] .cm-cell-next-blocked':                 { '--next': '#f0708f' },
+	':root[data-theme="dark"] .cm-cell-next-strands':                 { '--next': '#f0b429' },
+	':root[data-theme="dark"] .cm-cell-next-ran':                     { '--next': '#9aa3af' },
 	'.cm-cell-took':                                                  { color: 'var(--muted)', fontVariantNumeric: 'tabular-nums' },
 	'.cm-cell-skipped':                                               { fontStyle: 'italic', color: 'var(--muted)', padding: '0 .4rem', border: '1px dashed var(--border)', borderRadius: '1rem' },
 	'.cm-cell-note, .cm-cell-head[data-note]::after':                 {

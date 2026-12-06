@@ -52,7 +52,7 @@ import { explain } from '../page-lib/lint-text';
 import { evalInR, type RunInput, setupRunR } from './run-r';
 import { FileRole, FlowrInlineTextFile } from '../../src/project/context/flowr-file';
 import { isRSession, parseRSession, sessionAsScript } from './r-session';
-import { cellNamer, cellTitles, languageOf, loadNotebook, NotebookRun, notebookCells, onAssumption, rewriteCells, showCellFacts, showProjectStatus, writesR } from './notebook';
+import { cellNamer, cellTitles, languageOf, loadNotebook, NotebookRun, notebookCells, onAssumption, rewriteCells, showCellFacts, showProjectStatus, marksCell, writesR } from './notebook';
 import { analyzeNotebook, analyzeProject } from '../../src/notebook/cell-order';
 import type { CellFacts } from '../../src/notebook/cell-facts-model';
 import { projectEntry } from '../../src/notebook/notebook-cells';
@@ -434,7 +434,7 @@ const valueTips = hoverTooltip(async(view, pos) => {
 		const over = shownLints.filter(l => l.from <= pos && pos <= l.to);
 		return over.length === 0 ? null : { pos: Math.min(...over.map(l => l.from)), end: Math.max(...over.map(l => l.to)), above: false, create: () => ({ dom: tip(undefined, undefined, over) }) };
 	}
-	if(found === undefined) {
+	if(found === undefined || marksCell(view.state, files[active].name, line.number)) {
 		return lintOnly();
 	}
 	const [from, to] = [line.from + found.from, line.from + found.to];
@@ -3204,6 +3204,8 @@ function slicesFor(criteria: readonly string[]): object[] {
 
 async function analyze(): Promise<number> {
 	const started = performance.now();
+	/* what the analysis is of: the cells it finds belong to this text and file only */
+	const analyzed = { name: files[active].name, text: editor.state.doc.toString() };
 	const criterion = cursorCriterion();
 	const asked = cursorName();
 	const built = await analyzer();
@@ -3366,7 +3368,12 @@ async function analyze(): Promise<number> {
 	});
 	editor.dispatch({ effects: setLints.of(marked) });
 	const transcript = isRSession(files[active].name, textOf(active)) ? parseRSession(textOf(active)).flatMap(c => c.kind === 'input' ? [{ from: c.firstLine, to: c.firstLine + c.lines.length - 1 }] : []) : undefined;
-	showCellFacts(editor, await analyzeNotebook(built, transcript), files[active].name, built.flowrConfig.notebook, transcript === undefined ? await splitForCycle(built) : undefined);
+	const cells = await analyzeNotebook(built, transcript);
+	const split = transcript === undefined ? await splitForCycle(built) : undefined;
+	/* the text or file changed while flowR worked: these cells are no longer those of the editor, the analysis that follows shows them */
+	if(files[active].name === analyzed.name && editor.state.doc.toString() === analyzed.text) {
+		showCellFacts(editor, cells, files[active].name, built.flowrConfig.notebook, split);
+	}
 	shownLints = marked;
 	const fixable = found.flatMap(f => f.quickFix);
 	const acts = wrap('span', 'acts', ...fixable.length > 0 ? [fixButton(fixable, `fix ${fixable.length}`, uniqueArray(fixable.map(fix => fix.description)).join('\n'))] : [], suggestRule());

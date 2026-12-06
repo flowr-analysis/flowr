@@ -174,9 +174,10 @@ export const MaxRememberedStates = 100_000;
  * are counted once, up to `limit`, and a state from which some cell that has to run never may (see {@link mayComplete})
  * is a dead end at once. The first order counted is the first {@link workingOrders} lists. As there, the search gives up
  * after `tries` orders that get stuck (a dead end counting as one) or once past `end`.
+ * With `start`, the search goes on from the cells of `order` that ran and the `session` they left, as in a live session.
  */
-export function searchOnce(facts: readonly CellFacts[], each: readonly RunsPerCell[], end: number, moves: CellMoves, limit: number, tries = Infinity): OrderCount & { readonly first?: CellIndex[] } {
-	const order: CellIndex[] = [];
+export function searchOnce(facts: readonly CellFacts[], each: readonly RunsPerCell[], end: number, moves: CellMoves, limit: number, tries = Infinity, start?: { readonly order: readonly CellIndex[], readonly session: Session }): OrderCount & { readonly first?: CellIndex[] } {
+	const order: CellIndex[] = [...start?.order ?? []];
 	const known = new Map<string, number>();
 	const numbers = new EntryNumbers();
 	let steps = 0, tried = 0, late = false;
@@ -219,7 +220,7 @@ export function searchOnce(facts: readonly CellFacts[], each: readonly RunsPerCe
 		}
 		return found;
 	};
-	const total = count(new Map());
+	const total = count(new Map(start?.session));
 	return { count: total, first, ...late ? { cut: 'time' } as const : total >= limit ? { cut: 'limit' } as const : {} };
 }
 

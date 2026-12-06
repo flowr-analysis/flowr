@@ -13,7 +13,7 @@ export enum RunState {
 	OutOfOrder = 'out of order',
 	/** it builds on its own last result and ran again since a cell it reads first bound it, see {@link CellRunState#because} */
 	Repeated = 'repeated',
-	/** a cell it reads changed, ran again, is out of order, or is stale itself since it ran, see {@link CellRunState#because} */
+	/** a cell it reads was edited or ran after it, or is stale itself, so running it again would update its result, see {@link CellRunState#because} */
 	Stale = 'stale',
 	UpToDate = 'up to date'
 }
@@ -42,7 +42,7 @@ export function runStates(facts: readonly CellFacts[], runs: readonly CellIndex[
 	const replayed = replay(facts, runs);
 	const topDown = replay(facts, facts.map((_, i) => i));
 	const usedCell = (k: number, need: CellNeed): CellIndex | undefined => runs[replayed[k].used.get(need) ?? -1];
-	/* a cell that used what an out-of-order cell bound is stale for it instead, so its runs go first */
+	/* a cell that used what an out-of-order cell bound is not out of order for it as well, the first cell is the one to move, so the runs go first */
 	const outOfOrder = new Map<CellIndex, CellNeed>();
 	for(const [i, k] of [...last].sort(([, a], [, b]) => a - b)) {
 		const below = facts[i]?.needs.find(n => {
@@ -58,7 +58,7 @@ export function runStates(facts: readonly CellFacts[], runs: readonly CellIndex[
 		grew = false;
 		for(const [i, k] of last) {
 			const cause = stale.has(i) ? undefined : facts[i]?.needs.flatMap(n => [...n.providers.filter(p => (last.get(p) ?? -1) > k), usedCell(k, n)])
-				.find(p => p !== undefined && (edited.has(p) || stale.has(p) || outOfOrder.has(p) || (last.get(p) ?? -1) > k));
+				.find(p => p !== undefined && (edited.has(p) || stale.has(p) || (last.get(p) ?? -1) > k));
 			if(cause !== undefined) {
 				stale.set(i, cause);
 				grew = true;

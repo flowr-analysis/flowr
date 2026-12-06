@@ -5,6 +5,7 @@ import { HazardKind, type OrderHazard, orderHazards } from './order-hazards';
 import type { OrderFailure } from './cell-session';
 import { affectedCells } from './order-search';
 import { describeOrder } from './order-text';
+import { type CellNextStep, NextStep } from './next-steps';
 
 /** What to call a cell (or a file of a project) in a message, by its index: `cell 3` by default, `cell 3 / plot` in the playground, `a.R` for a file. */
 export type CellNamer = (cell: CellIndex) => string;
@@ -88,7 +89,11 @@ function describeRunState(facts: readonly CellFacts[], s: CellRunState, of: Read
 			return { label: 'edited', reason: `changed since it ran${consequence}`, issue: false };
 		}
 		case RunState.Stale:
-			return { label: 'stale', reason: `${name(cause)} ${staleBecause(of.get(cause))}. Run this cell again.`, issue: false };
+		{
+			const shared = uniqueArray(facts[s.cell].needs.filter(n => !n.soft && n.providers.includes(cause)).map(describeNeed));
+			const provides = shared.length > 0 ? `, which provides ${shared.join(', ')},` : '';
+			return { label: 'stale', reason: `${name(cause)}${provides} ${staleBecause(of.get(cause))}. Run this cell again.`, issue: false };
+		}
 		default:
 			return undefined;
 	}
@@ -114,6 +119,44 @@ export function describeRunStates(facts: readonly CellFacts[], states: readonly 
 		}
 	}
 	return texts;
+}
+
+/** Why the next step `s` of {@link nextSteps} has its mark, in words: `needs ggplot2, which cell 1 attaches`, or what it strands; empty if the mark says it all. */
+export function describeNextStep(s: CellNextStep, name: CellNamer = byNumber): string {
+	switch(s.mark) {
+		case NextStep.Blocked: {
+			if(s.missing === undefined || s.missing.length === 0) {
+				return 'cannot run next, as the order of the runs may not move here';
+			}
+			/* a package is named once, not by each of its functions the cell calls */
+			const named = (n: CellNeed) => n.resource === CellResource.Package ? uniqueArray(n.anyOf.map(a => a.name)).join(' or ') : describeNeed(n);
+			const parts = s.missing.map(n => {
+				const verb = n.resource === CellResource.Package ? 'attaches' : 'provides';
+				if(n.providers.length === 0) {
+					return `${named(n)}, which no cell provides`;
+				}
+				/* an Or constraint: any of the cells is enough */
+				return n.providers.length > 1 ? `${named(n)}, which either ${listed(n.providers, name)} ${verb} (one suffices)` : `${named(n)}, which ${name(n.providers[0])} ${verb}`;
+			});
+			return `needs ${uniqueArray(parts).join('; ')}`;
+		}
+		case NextStep.Strands: {
+			const stuck = uniqueArray((s.stuck ?? []).map(describeNeed));
+			const cells = s.stranded ?? [];
+			return `strands the notebook, as ${listed(cells, name, ' and ')} still need${cells.length === 1 ? 's' : ''} ${stuck.length > 0 ? stuck.join(', ') : 'what no cell provides any more'}`;
+		}
+		case NextStep.Ran:
+			return s.unblocks === undefined ? '' : `running it again unblocks ${listed(s.unblocks, name, ' and ')}`;
+		default: {
+			const changes = (s.changes ?? []).map(c => `redefines ${describeSymbol(c.symbol)}, so ${listed(c.seenBy, name, ' and ')} would see the changed ${describeSymbol(c.symbol)}`);
+			return changes.join('; ');
+		}
+	}
+}
+
+/** The `steps` of {@link nextSteps} in words, one line for each cell: its mark and the reason. */
+export function describeNextSteps(steps: readonly CellNextStep[], name: CellNamer = byNumber): { readonly cell: CellIndex, readonly mark: NextStep, readonly note: string }[] {
+	return steps.map(s => ({ cell: s.cell, mark: s.mark, note: describeNextStep(s, name) }));
 }
 
 /** What a cell failing in an order lacks and which cells provide it, `undefined` if it only reads global state another cell sets. */
@@ -178,5 +221,6 @@ export const CellTexts = {
 	hazard:    describeHazard,
 	links:     describeLinks,
 	runStates: describeRunStates,
+	nextStep:  describeNextStep,
 	byNumber
 } as const;

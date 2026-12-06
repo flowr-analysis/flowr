@@ -1,15 +1,8 @@
-/**
- * Records the shape of every data set that a package installed with the `Rscript` ships as a data frame, as
- * `package -> data set -> [rows, column names, column classes]`. This covers the lazy data of `datasets`
- * (like `penguins` or `mtcars`) and that of any other package (like `dplyr::starwars`).
- * Writes `src/data/r-datasets.generated.ts`, together with the versions of R and of every package read
- * (a base package has the version of R).
- */
+// Writes `src/data/r-datasets.generated.ts`: `package -> data set -> [rows, column names, column classes]` of every data frame an installed package ships
 import path from 'path';
 import { execFileSync } from 'child_process';
 import { writePacked } from './pack-generated';
 import { MaxDatasetColumns as MaxColumns } from '../src/util/r-datasets';
-
 
 const Reader = `
 items <- data(package = rownames(installed.packages()))$results

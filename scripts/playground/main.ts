@@ -1,7 +1,4 @@
-/**
- * The playground: a CodeMirror editor on the left, and on the right what flowR makes of it, all in
- * the browser. The wasm rides along inside this bundle, so the page fetches nothing.
- */
+/** The playground: a CodeMirror editor and flowR's answer to it, all in the browser. */
 import { type BakedRoutine, nameArgumentAt, placeOf, routineNamed, routineNames, sourceUrl, unbakeRoutine } from './native-links';
 import type { SigNativeRoutineInfo } from '../../src/project/sigdb/schema';
 import { SourceLocation, SourceRange } from '../../src/util/range';
@@ -82,22 +79,19 @@ import type { InspectFnGuardsQueryResult } from '../../src/queries/catalog/inspe
 import { allNodes, categoryInfo, dependencyTree, describeDependency, type DepNode, icon, noFindingsGroup, nodeIds, primaryCategory } from './dependency-view';
 import { datasetsOf } from '../../src/util/r-datasets';
 
-/* the script the page opens with, written into the page by the build so the documentation can link
-   to the same one rather than to a copy of it */
+/* Written in by the build so the docs link to this same sample. */
 const Sample = (document.getElementById('sample')?.textContent ?? '').trim();
 
 const panel = document.getElementById('panel') as HTMLElement;
 
-/* a page closed while an analysis still ran (a tab closed, a test done) has no document left to say anything in */
+/* The page may close mid-analysis, with no document left to report to. */
 const textInto = (id: string) => (text: string): void => {
 	const at = globalThis.document?.getElementById(id);
 	if(at) {
 		at.textContent = text;
 	}
 };
-/** how long the last analysis took, next to what it found */
 const showTook = textInto('took');
-/** what the tools bar says about the link, next to the button that copies it */
 const showShared = textInto('sharenote');
 
 const setJumpable = StateEffect.define<{ readonly from: number, readonly to: number } | undefined>();
@@ -155,10 +149,8 @@ const pins = StateField.define<DecorationSet>({
 	provide: field => EditorView.decorations.from(field)
 });
 const setLinked = StateEffect.define<readonly number[] | undefined>();
-/* what the link points at: whole lines and spans, resolved before they are handed over */
 const setShown = StateEffect.define<{ ranges: readonly ShownRange[], fresh: boolean }>();
 
-/** a place a link points at; every one of them is shown in the one colour a highlight has */
 interface ShownRange { from: number, to: number, line: boolean }
 
 function marksFrom<T>(effect: StateEffectType<T>, draw: (value: T, tr: Transaction) => DecorationSet): StateField<DecorationSet> {
@@ -177,7 +169,6 @@ function marksFrom<T>(effect: StateEffectType<T>, draw: (value: T, tr: Transacti
 	});
 }
 
-/** the names dataflow ties to the one at the cursor, which replace the plain matches of the same word */
 const setRelated = StateEffect.define<readonly { readonly from: number, readonly to: number }[]>();
 const relatedMarks = marksFrom(setRelated, value => Decoration.set(value.map(r => Decoration.mark({ class: 'cm-related' }).range(r.from, r.to)), true));
 
@@ -189,7 +180,6 @@ const linkMarks = marksFrom(setLinked, (value, tr) => {
 	}), true);
 });
 
-/** lights up the lines a panel row stands for, and the row itself, while the pointer rests on it */
 function linkRow(row: HTMLElement, lines: readonly (number | undefined)[]): HTMLElement {
 	const at = lines.filter((l): l is number => l !== undefined);
 	if(at.length > 0) {
@@ -204,7 +194,6 @@ function linkRow(row: HTMLElement, lines: readonly (number | undefined)[]): HTML
 const lintMarks = marksFrom(setLints, value =>
 	Decoration.set(value.map(l => Decoration.mark({ class: 'cm-lint', attributes: { 'data-category': l.rule === undefined ? 'bug' : category(l.rule) } }).range(l.from, l.to)), true));
 
-/** what a link points at, kept apart from every mark an analysis produces so nothing overwrites it */
 const shownMarks = marksFrom(setShown, value => {
 	const fresh = value.fresh ? ' fresh' : '';
 	return Decoration.set(value.ranges.map(at => at.line
@@ -212,7 +201,6 @@ const shownMarks = marksFrom(setShown, value => {
 		: Decoration.mark({ class: `cm-shown${fresh}` }).range(at.from, at.to)), true);
 });
 
-/** lines outside the current slice step back, so what is left reads as the answer */
 const sliceMarks = marksFrom(setSlice, (kept, tr) => kept === undefined ? Decoration.none : Decoration.set(
 	Array.from({ length: tr.state.doc.lines }, (_, i) => i + 1)
 		.filter(line => !kept.includes(line) && tr.state.doc.line(line).text.trim().length > 0)
@@ -300,7 +288,6 @@ const highlight = HighlightStyle.define([
 
 const rLanguage = StreamLanguage.define(r);
 
-/** the same colours the editor uses, for code the panel shows rather than edits */
 function paint(code: string, into: HTMLElement): void {
 	let at = 0;
 	function put(text: string, classes: string): void {
@@ -313,7 +300,7 @@ function paint(code: string, into: HTMLElement): void {
 	}
 	const tree = rLanguage.parser.parse(code);
 	highlightCode(code, tree, highlight, (text, classes) => {
-		/* the mode hands out whole unstyled runs, and a call name inside one is marked like in the editor */
+		/* The R mode hands out whole unstyled runs; call names inside them are marked too. */
 		let cursor = 0;
 		for(const found of text.matchAll(/[A-Za-z.][\w._]*/g)) {
 			const start = found.index;
@@ -337,7 +324,6 @@ function paint(code: string, into: HTMLElement): void {
 	});
 }
 
-/** a call whose name the R mode does not know, so `scale_to_max(...)` reads like `filter(...)` */
 const Keywords = new Set(['function', 'if', 'else', 'for', 'while', 'repeat', 'return', 'break', 'next', 'in']);
 const callMarks = ViewPlugin.fromClass(class {
 	decorations: DecorationSet;
@@ -363,7 +349,6 @@ const callMarks = ViewPlugin.fromClass(class {
 	}
 }, { decorations: v => v.decorations });
 
-/** the name around an offset in a line, which is what every question here is asked about */
 function nameAt(text: string, at: number): { name: string, from: number, to: number } | undefined {
 	const isName = (c: string | undefined): boolean => c !== undefined && /[\w._]/.test(c);
 	let i = at;
@@ -384,10 +369,7 @@ function nameAt(text: string, at: number): { name: string, from: number, to: num
 	return /^[A-Za-z.]/.test(name) ? { name, from, to: to + 1 } : undefined;
 }
 
-/**
- * What one spot in the text asks about. `scaled` in `clean$scaled` is a field, and on its own it means
- * nothing: the access is the thing, so the criterion moves to the `$` and covers `clean$scaled`.
- */
+/* On `clean$scaled` the criterion is the `$`, so the whole access is covered. */
 function targetAt(text: string, number: number, at: number): { criterion: string, name: string, from: number, to: number } | undefined {
 	const found = nameAt(text, at);
 	if(found === undefined) {
@@ -407,12 +389,10 @@ function targetAt(text: string, number: number, at: number): { criterion: string
 		: { criterion: `${number}:${operator + 1}`, name: text.slice(start, found.to), from: start, to: found.to };
 }
 
-/** what the linter said about a span of the code, so the tooltip carries it next to everything else */
 function lintsOver(from: number, to: number): readonly { rule: string, message: string }[] {
 	return shownLints.filter(found => found.from < to && found.to > from);
 }
 
-/** a finding as the page writes it: the rule as its own chip, and what it said next to it */
 function complaint(found: { rule: string, message: string }, cls: string): HTMLElement {
 	const at = el('div', cls);
 	const chip = el('span', 'rule', found.rule);
@@ -421,10 +401,7 @@ function complaint(found: { rule: string, message: string }, cls: string): HTMLE
 	return at;
 }
 
-/**
- * The given lines plus the ones holding the closing bracket of every bracket they open, which carry no code of their
- * own (`}` alone on a line) and so are in no slice, though a slice without them is no longer a program.
- */
+/* Closing `}` lines carry no code, but a slice without them is not a program. */
 function withClosers(lines: readonly number[]): number[] {
 	const state = editor.state;
 	const all = new Set(lines);
@@ -442,14 +419,10 @@ function withClosers(lines: readonly number[]): number[] {
 	return [...all].sort((a, b) => a - b);
 }
 
-/** whether the offset sits in a string or a comment, where a name is text and not the function it spells */
 function spelledOut(state: EditorState, pos: number): boolean {
 	return /string|comment/i.test(syntaxTree(state).resolveInner(pos, 1).name);
 }
 
-/**
- * What flowR can say about the name under the pointer: its value, its shape, or where it comes from.
- */
 const valueTips = hoverTooltip(async(view, pos) => {
 	/* an open menu is what the pointer is on, whatever lies under it */
 	if(!menu.hidden) {
@@ -457,7 +430,6 @@ const valueTips = hoverTooltip(async(view, pos) => {
 	}
 	const line = view.state.doc.lineAt(pos);
 	const found = targetAt(line.text, line.number, pos - line.from);
-	/* a finding shows wherever its squiggle is, in a string as much as on a name */
 	function lintOnly() {
 		const over = shownLints.filter(l => l.from <= pos && pos <= l.to);
 		return over.length === 0 ? null : { pos: Math.min(...over.map(l => l.from)), end: Math.max(...over.map(l => l.to)), above: false, create: () => ({ dom: tip(undefined, undefined, over) }) };
@@ -466,15 +438,13 @@ const valueTips = hoverTooltip(async(view, pos) => {
 		return lintOnly();
 	}
 	const [from, to] = [line.from + found.from, line.from + found.to];
-	/* what the call does as a dependency heads the card, whatever else flowR knows about the name */
 	const card = (dom: HTMLElement) => ({ pos: from, end: to, above: false, create: () => (dom.prepend(...depsOver(from, to)), { dom }) });
-	/* a package name stands for no value flowR could resolve, so what it knows about it is the package */
+	/* A package name resolves to no value, so the card describes the package. */
 	if(namesPackage(line.text, found)) {
 		const info = packageInfo(found.name);
 		return card(packageTip(info, lintsOver(from, to)));
 	}
-	/* a name is asked about only where it is one: `read.csv` in `"read.csv"` or behind a `#` is text. The
-	   package branch above runs first, as `library("dplyr")` writes the package it loads as a string */
+	/* `read.csv` in a string or after `#` is text; the package branch runs first. */
 	if(spelledOut(view.state, pos)) {
 		return lintOnly();
 	}
@@ -486,11 +456,7 @@ const valueTips = hoverTooltip(async(view, pos) => {
 	return said === undefined && known === undefined && contracted === undefined && complaints.length === 0 && depsOver(from, to).length === 0 ? null : card(tip(known, said, complaints, contracted));
 });
 
-/**
- * The packages flowR carries a definition for, per name. Without the signature database this page
- * cannot see what `library(dplyr)` really exports, but flowR's own definitions know that `filter`
- * is dplyr's once dplyr is attached.
- */
+/* Packages flowR has definitions for; the database alone cannot show their exports. */
 const definedIn = new Map<string, string[]>();
 for(const definition of DefaultBuiltinConfig) {
 	for(const id of definition.names) {
@@ -502,7 +468,6 @@ for(const definition of DefaultBuiltinConfig) {
 	}
 }
 
-/** flowR's own definitions, for the primitives (`sum`, `max`, `c`) the database cannot describe, as `functionInfo` answers for each */
 const stated = (() => {
 	const ctx = contextFromInput('');
 	return statedSignatures(DefaultBuiltinConfig, id => ctx.functionInfo(id));
@@ -513,26 +478,19 @@ function builtinSignature(name: string, pkg?: string): Signature | undefined {
 		: { call: `${own.pkg}::${name}${own.params === undefined ? '' : `(${own.params})`}`, props: own.props.map(p => p.replace(/ /g, '-')).join(' '), where: '' };
 }
 
-/** the packages the script attaches, which is what decides who owns a name */
 let attached = new Set<string>();
 
-/** the lines that attach a package, and the lines that reach into one with `::`, per package */
 const attachedLines = new Map<string, number[]>();
 const qualifiedLines = new Map<string, number[]>();
-/** the version a project pins a package to, when the analysis derived one from the files around it */
 const versionAsked = new Map<string, string>();
 
-/** the package a call belongs to here: an attached one that defines the name wins over base R */
 function ownerOf(name: string, resolved: string | undefined): string | undefined {
 	return resolved
 		?? (definedIn.get(name) ?? []).find(pkg => attached.has(pkg))
 		?? [...attached].find(pkg => exportsFrom(bakedPackages[pkg]).includes(name));
 }
 
-/**
- * What the signature database says about a base R function: its parameters, what flowR noticed about
- * it, and where it is defined. Parsed from the block the build put into the page, on first use.
- */
+/* Parsed from the block the build wrote into the page, on first use. */
 let signatures: Map<string, string[]> | undefined;
 interface Signature { call: string, props: string, where: string, source?: string, docs?: string, name?: string }
 function signatureOf(name: string, pkg?: string): Signature | undefined {
@@ -547,12 +505,10 @@ function signatureOf(name: string, pkg?: string): Signature | undefined {
 	}
 	const found = signatures.get(name);
 	if(found === undefined || (pkg !== undefined && pkg !== found[1])) {
-		/* a primitive has no source to point at, but flowR still states what it does */
 		const own = builtinSignature(name, pkg);
 		if(found === undefined && own !== undefined && (pkg === undefined || own.call.startsWith(`${pkg}::`))) {
 			return own;
 		}
-		/* the call belongs to a package this page does not carry: name it and point at the database */
 		return pkg === undefined ? undefined : { call: `${pkg}::${name}`, props: '', where: '' };
 	}
 	return {
@@ -564,17 +520,14 @@ function signatureOf(name: string, pkg?: string): Signature | undefined {
 	};
 }
 
-/** a plain outward link, in the same shape as the little labels around it */
 function link(text: string, href: string, cls: string): HTMLElement {
 	const at = blank(el('a', cls, text));
 	at.href = href;
 	return at;
 }
 
-/** what the page knows about a package: what the build baked in, and what this script does with it */
 interface PackageInfo {
 	name:        string,
-	/** whether the build carries this package at all; without that there is no version to show */
 	known:       boolean,
 	version?:    string,
 	released?:   string,
@@ -585,12 +538,10 @@ interface PackageInfo {
 	constraint?: string
 }
 
-/** whether the name at this spot names a package: the argument of `library()`, or the left of `::` */
 function namesPackage(text: string, found: { from: number, to: number }): boolean {
 	return /^\s*:{2,3}/.test(text.slice(found.to)) || Loading.test(text.slice(0, found.from));
 }
 
-/** the version the build read a package at, together with what this script asks of it */
 function packageInfo(name: string): PackageInfo {
 	const entry = bakedPackages[name];
 	const [version = '', released = ''] = entry ?? [];
@@ -607,12 +558,10 @@ function packageInfo(name: string): PackageInfo {
 	};
 }
 
-/** `attached on line 3`, and `attached on lines 3, 7` when the script asks for it more than once */
 function onLines(what: string, at: readonly number[]): string | undefined {
 	return at.length === 0 ? undefined : `${what}${at.length === 1 ? '' : 's'} ${at.join(', ')}`;
 }
 
-/** everything the page can say about a package, as the parts a card is written from */
 function packageFacts(info: PackageInfo): string[] {
 	return [
 		info.known ? info.baseR ? 'ships with R' : 'from CRAN' : 'no version info for it in this build',
@@ -624,17 +573,14 @@ function packageFacts(info: PackageInfo): string[] {
 	].filter((fact): fact is string => fact !== undefined);
 }
 
-/** the hover card of a package: its version, what came with it, and what the linter said here */
 function packageTip(info: PackageInfo, complaints: readonly { rule: string, message: string }[]): HTMLElement {
 	const head = info.version === undefined ? info.name : `${info.name} ${info.version}`;
 	return tip({ call: head, props: '', where: packageFacts(info).join(' · '), name: info.name }, undefined, complaints);
 }
 
-/** what the functions of the script ask of their calls, and the context of the last analysis to ask about the others */
 let shownContracts: readonly ProgramContract[] = [];
 let contractContext: ReadOnlyFlowrAnalyzerContext | undefined;
 
-/** the contract of what the name stands for: inferred for a function of the script, stated for one of R or a package */
 function contractOf(name: string, about: Known, known: Signature | undefined): HTMLElement | undefined {
 	const own = shownContracts.find(c => c.ids.some(id => about.defs?.includes(String(id))));
 	if(own !== undefined) {
@@ -648,17 +594,15 @@ function contractOf(name: string, about: Known, known: Signature | undefined): H
 	let id = Identifier.make(name, pkg);
 	let shown = statedContract(guardsOf(id), params);
 	let note: string | undefined;
-	/* a generic asks nothing itself, what a value of no class with a method of its own meets is the default method */
+	/* A generic asks nothing itself; a value of no class meets the default method. */
 	if(shown === undefined && (RBasePackageStore.generics as readonly string[]).includes(name)) {
 		id = Identifier.make(`${name}.default`, pkg);
 		shown = statedContract(guardsOf(id), params);
 		note = `${name} is an S3 generic, a value whose class has no method of its own reaches ${name}.default, which asks this`;
 	}
-	/* a function of a package R does not attach on startup is written with it */
 	return shown === undefined ? undefined : contractCard(Identifier.toPreludeString(id), shown.formals, shown.guards, { qualified: Identifier.toString(id), note }, () => undefined);
 }
 
-/** the hover card: what the database knows about the name, then what flowR made of this script */
 function tip(known: Signature | undefined, said: string | undefined, complaints: readonly { rule: string, message: string }[] = [], contracted?: HTMLElement): HTMLElement {
 	const dom = el('div', 'cm-valuetip');
 	function line(text: string, cls: string): void {
@@ -696,11 +640,9 @@ function tip(known: Signature | undefined, said: string | undefined, complaints:
 	return dom;
 }
 
-/** the names flowR knows without any package, offered alongside whatever the script defines */
 const builtInNames = uniqueArray(DefaultBuiltinConfig.flatMap(d => d.names.map(id => String(Identifier.getName(id)))))
 	.filter(n => /^[A-Za-z.][\w._]*$/.test(n));
 
-/** the exports of every package this page carries, `package -> names`, written in by the build */
 const bakedPackages: Readonly<Record<string, readonly string[]>> = (() => {
 	const baked = document.getElementById('pkgs')?.textContent?.trim();
 	try {
@@ -710,7 +652,6 @@ const bakedPackages: Readonly<Record<string, readonly string[]>> = (() => {
 	}
 })();
 
-/** the native routines of the packages this page carries, `package -> routines`, written in by the build */
 const bakedNatives: Readonly<Record<string, readonly BakedRoutine[]>> = (() => {
 	const baked = document.getElementById('natives')?.textContent?.trim();
 	try {
@@ -720,14 +661,12 @@ const bakedNatives: Readonly<Record<string, readonly BakedRoutine[]>> = (() => {
 	}
 })();
 
-/** the packages whose routines a foreign function call may reach: the one it names, the project's own, the attached ones */
 function routinePackages(named: string | undefined): string[] {
 	const description = files.find(f => f.name === 'DESCRIPTION' || f.name.endsWith('/DESCRIPTION'));
 	const own = description === undefined ? undefined : /^Package:\s*([\w.]+)/m.exec(textOf(files.indexOf(description)))?.[1];
 	return uniqueArray([named, own, ...attached].filter((p): p is string => p !== undefined && bakedNatives[p] !== undefined));
 }
 
-/** the routine a foreign function call at `pos` names, with its package, if the page carries it */
 function routineAt(text: string, pos: number): { readonly pkg: string, readonly routine: SigNativeRoutineInfo, readonly from: number, readonly to: number } | undefined {
 	const end = pos + (/^[\w.]*/.exec(text.slice(pos))?.[0].length ?? 0);
 	const asked = nameArgumentAt(text, end);
@@ -755,13 +694,11 @@ function showStats(steps: Readonly<Record<string, number>>, graph: DataflowGraph
 	}
 }
 
-/** what a package carries in the baked table, past the version and release date it starts with */
 const exportsFrom = (entry: readonly string[] = []): readonly string[] => entry.slice(2);
 
-/** the packages whose names a `library()` call may ask for */
 const packageNames = Object.keys(bakedPackages).sort(compareByCodeUnit);
 
-/** a package's exports as a set, so telling `print.foo` from `print` costs nothing per keystroke */
+/* A set, so membership checks cost nothing per keystroke. */
 const exportSets = new Map<string, ReadonlySet<string>>();
 function exportsOf(pkg: string): ReadonlySet<string> {
 	let known = exportSets.get(pkg);
@@ -772,17 +709,12 @@ function exportsOf(pkg: string): ReadonlySet<string> {
 	return known;
 }
 
-/** `dplyr::` asks about one package, and then nothing but that package's exports belongs in the list */
 const Qualified = /^([A-Za-z.][\w.]*)(:{2,3})([\w._]*)$/;
-/** the argument of a call that names a package rather than a value, where only package names belong */
 const Loading = /\b(?:library|require|loadNamespace|requireNamespace|attachNamespace|load_all)\(\s*["']?([\w.]*)$/;
-/** the base R packages the page carries, which the ranker puts ahead of what CRAN adds */
 const BaseRPackages = new Set(baseRPackages());
 
-/** one name to offer, weighed by the {@link rankName} the signature browser ranks its hits with */
 function offer(label: string, needle: string, where: { pkg?: string, type: string, detail: string, siblings?: ReadonlySet<string>, local?: boolean }): Completion & { boost: number } {
 	const dot = label.indexOf('.');
-	/* `print.foo` is a method of `print` when the generic is a name of its own, as the database decides it */
 	const generic = dot > 0 ? label.slice(0, dot) : undefined;
 	const points = rankName({
 		name:     label,
@@ -797,18 +729,12 @@ function offer(label: string, needle: string, where: { pkg?: string, type: strin
 	return { label, type: where.type, detail: where.detail, boost: points };
 }
 
-/** the names flowR has a definition for, which is what tells a function people call from a lone symbol */
 const knownNames = new Set(builtInNames);
 
-/**
- * CodeMirror takes `boost` as a number between -99 and 99, while the ranker answers on a far wider scale
- * with the odd outlier (an exact hit is worth a thousand). Their order is what matters, so the list is
- * sorted by points and spread evenly across the range rather than scaled, which no outlier can flatten.
- */
+/* CodeMirror boost is -99..99 while ranks run wider, so spread by order, not scale. */
 function ranked(options: readonly (Completion & { boost: number })[]): Completion[] {
 	const sorted = [...options].sort((a, b) => b.boost - a.boost);
-	/* the same name may reach the list from more than one source (a package the script attached and
-	   flowR's own built-ins both carry `ggplot`); the nearest source ranks first, so the rest go */
+	/* One name can come from several sources; the nearest one ranks first. */
 	const seen = new Set<string>();
 	const unique = sorted.filter(option => {
 		const first = !seen.has(option.label);
@@ -819,10 +745,8 @@ function ranked(options: readonly (Completion & { boost: number })[]): Completio
 	return unique.map((option, at) => ({ ...option, boost: Math.round(99 - at / last * 198) }));
 }
 
-/** `frame$col` and `frame[["col"`, with what is written of the column so far */
 const ColumnAccess = /([A-Za-z.][\w.]*)(\$|\[\[\s*["'])([\w. ]*)$/;
 
-/** the columns flowR knows the data frame named at `line`:`col` of the open file to have, the file analyzed as `code` */
 let columnsAsked: { code: string, at: string, columns: Promise<string[]> } | undefined;
 function columnsAt(code: string, line: number, col: number): Promise<string[]> {
 	const at = `${line}:${col}`;
@@ -840,7 +764,6 @@ function columnsAt(code: string, line: number, col: number): Promise<string[]> {
 	return columnsAsked.columns;
 }
 
-/** the columns to offer after `frame$` or `frame[["`, which the analysis of the script without the access knows */
 async function completeColumn(context: CompletionContext, access: { from: number, text: string }): Promise<CompletionResult | null> {
 	const [, frame, how, written] = ColumnAccess.exec(access.text) ?? [];
 	const nameEnd = access.from + frame.length;
@@ -859,10 +782,9 @@ async function completeColumn(context: CompletionContext, access: { from: number
 	};
 }
 
-/** what stands in for a name not typed yet, so the analysis has a node at the cursor */
+/* A placeholder name, so the analysis has a node at the cursor. */
 const Placeholder = '.flowr_completion_';
 
-/** the columns flowR's data columns query offers at `line`:`col` of the open file, the file analyzed as `code` */
 let maskedAsked: { code: string, at: string, columns: Promise<readonly { name: string, frame: string }[]> } | undefined;
 function maskedColumnsAt(code: string, line: number, col: number): Promise<readonly { name: string, frame: string }[]> {
 	const at = `${line}:${col}`;
@@ -878,7 +800,6 @@ function maskedColumnsAt(code: string, line: number, col: number): Promise<reado
 	return maskedAsked.columns;
 }
 
-/** the call whose parentheses hold `pos`, by its name, if any */
 function callAround(text: string, pos: number): string | undefined {
 	let depth = 0;
 	for(let at = pos - 1; at >= Math.max(0, pos - 2000); at--) {
@@ -895,7 +816,6 @@ function callAround(text: string, pos: number): string | undefined {
 	return undefined;
 }
 
-/** the parameters of the function `called`, as far as the page knows its signature */
 function parametersOf(called: string): string[] {
 	const [pkg, name] = called.includes('::') ? called.split(/:{2,3}/) : [undefined, called];
 	const call = signatureOf(name, ownerOf(name, pkg))?.call ?? '';
@@ -903,11 +823,9 @@ function parametersOf(called: string): string[] {
 	return call.includes('(') ? [...params.matchAll(/(?:^|,\s*)([A-Za-z.][\w.]*)(?=\s*(?:=|,|$))/g)].map(m => m[1]).filter(p => p !== '...') : [];
 }
 
-/** the names the last analysis saw defined, which reaches those the text alone does not show (`assign("x", 1)`) */
 let flowrDefined: readonly string[] = [];
 
 function complete(context: CompletionContext): CompletionResult | null | Promise<CompletionResult | null> {
-	/* a comment is prose, so nothing there completes */
 	if(!writesR(context.state, files[active].name, context.state.doc.lineAt(context.pos).number)
 		|| /comment/i.test(syntaxTree(context.state).resolveInner(context.pos, -1).name)) {
 		return null;
@@ -925,7 +843,6 @@ function complete(context: CompletionContext): CompletionResult | null | Promise
 	if(access !== null) {
 		return completeColumn(context, access);
 	}
-	/* the first argument of `.Call` and friends names a native routine of the packages around */
 	const native = nameArgumentAt(context.state.doc.toString(), context.pos);
 	if(native !== undefined) {
 		const options = routinePackages(native.pkg).flatMap(pkg => routineNames(bakedNatives[pkg].map(unbakeRoutine), native.quoted)
@@ -936,7 +853,6 @@ function complete(context: CompletionContext): CompletionResult | null | Promise
 	}
 	const loading = Loading.exec(context.matchBefore(Loading)?.text ?? '');
 	if(loading !== null) {
-		/* a call that loads a package takes a package and nothing else */
 		return {
 			from:    context.pos - loading[1].length,
 			options: ranked(packageNames.map(label => offer(label, loading[1], { pkg: label, type: 'namespace', detail: 'package' })))
@@ -946,23 +862,18 @@ function complete(context: CompletionContext): CompletionResult | null | Promise
 	if(word === null || (word.from === word.to && !context.explicit)) {
 		return null;
 	}
-	/* only what R would find at this position: what the script binds, what it attached, and the rest of
-	   the search path. A package name is not bound to anything, so it belongs in `library()` alone */
+	/* Only what R finds here; a package name is bound to nothing, so it belongs in library() alone. */
 	const needle = word.text;
 	const text = context.state.doc.toString();
 	const defined = uniqueArray([...text.matchAll(/([A-Za-z.][\w._]*)\s*(?:<-|=(?!=))/g)].map(m => m[1]));
-	/* right after `(` or `,` of a call, the parameters of what it calls come first */
 	const called = /[(,]\s*$/.test(text.slice(Math.max(0, word.from - 200), word.from)) ? callAround(text, word.from) : undefined;
 	const named = called === undefined ? [] : parametersOf(called).filter(p => p.startsWith(needle)).map(p => ({ label: p, apply: `${p} = `, type: 'property', detail: `argument of ${called}`, boost: 99 }));
 	const others = ranked([
 		...uniqueArray([...defined, ...flowrDefined]).map(label => offer(label, needle, { type: 'variable', detail: 'in this script', local: true })),
-		/* what the script attached is nearer than what flowR knows without it */
 		...[...attached].flatMap(pkg => exportsFrom(bakedPackages[pkg]).map(label => offer(label, needle, { pkg, type: 'function', detail: pkg }))),
 		...builtInNames.map(label => offer(label, needle, { type: 'function', detail: 'flowR built-in' })),
-		/* the data sets R finds as lazy data: those of datasets always, a package's once the script attaches it */
 		...['datasets', ...attached].flatMap(pkg => datasetsOf(pkg as BrandedNamespace).map(label => offer(label, needle, { pkg, type: 'variable', detail: `lazy data of ${pkg}, loaded on first use` })))
 	]);
-	/* within what a call evaluates in its data, as `filter(penguins, bi)` or `aes(x = bi)`, the columns of that data come first */
 	const line = context.state.doc.lineAt(word.to);
 	const typed = word.from === word.to ? Placeholder : '';
 	const code = text.slice(0, word.to) + typed + text.slice(word.to);
@@ -975,10 +886,7 @@ function complete(context: CompletionContext): CompletionResult | null | Promise
 	}));
 }
 
-/**
- * Every key of the configuration document with the path it sits at, so the pointer can ask the schema
- * what a key means. A small scanner rather than a parse: it also works while the text is broken.
- */
+/* A scanner, not a parse, so it also works on broken text. */
 function keyPaths(text: string): { from: number, to: number, path: string[] }[] {
 	const found: { from: number, to: number, path: string[] }[] = [];
 	const stack: string[] = [];
@@ -1006,21 +914,19 @@ function keyPaths(text: string): { from: number, to: number, path: string[] }[] 
 	return found.map(entry => ({ ...entry, path: entry.path.filter(part => part.length > 0) }));
 }
 
-/** what the schema says about every configuration key, written into the page by the build */
 let cfgDocs: Record<string, { t?: string, d?: string, v?: string[] }> | undefined;
 function configDocs(): Record<string, { t?: string, d?: string, v?: string[] }> {
 	cfgDocs ??= JSON.parse(document.getElementById('cfgdocs')?.textContent || '{}') as Record<string, { t?: string, d?: string, v?: string[] }>;
 	return cfgDocs;
 }
 
-/** what the schema says about the configuration key under the pointer */
 const configTips = hoverTooltip((view, pos) => {
 	const text = view.state.doc.toString();
 	const key = keyPaths(text).find(entry => pos >= entry.from && pos <= entry.to);
 	if(key === undefined) {
 		return null;
 	}
-	/* Joi's browser build refuses `describe()`, so the build wrote the schema's answers into the page */
+	/* Joi's browser build refuses describe(), so the build pre-computes the answers. */
 	const info = configDocs()[key.path.join('.')];
 	if(info === undefined) {
 		return null;
@@ -1041,16 +947,11 @@ const configTips = hoverTooltip((view, pos) => {
 	};
 });
 
-/**
- * A short script and a changed configuration live in the page's own url, so a link is the example: paste it
- * to someone and they open what you were looking at. Only what stays within {@link MaxShared} is kept, since
- * a link nobody can send is worse than none, and a configuration left at its defaults is not written at all.
- */
+/* Only what stays within MaxShared is kept: a link nobody can send is worse than none. */
 const MaxShared = 4000;
 const shared = (() => {
 	const params = new URLSearchParams(location.hash.replace(/^#/, ''));
-	/* a chat client stops a link at what looks like the end of a sentence, and what arrives then no longer
-	   reads back as what was sent: the page opens on its own sample and says why */
+	/* Chat clients cut a link at a sentence end; a cut link opens on the sample and says why. */
 	let cut = false;
 	function read(key: string) {
 		const found = params.get(key);
@@ -1062,12 +963,10 @@ const shared = (() => {
 		return back;
 	}
 	const changed = Playground.unpackConfig(params.get('k'));
-	/* everything about the view is one field, `<code width>,<repl height>,<flags>`, because four of them
-	   would be four `&`-separated names for what is really one thing: how the page was left looking */
+	/* One field, not four `&` names for one thing. */
 	const [split = '', repl = '', flags = ''] = (params.get('v') ?? '').split(',');
 	const view = Playground.readView(flags);
-	/* the unit is the same every time, so a link carries the bare number and gets it back here; links
-	   written before that spelled the unit out and still read as they did */
+	/* Links from before spelled the unit out; both still read. */
 	const sized = (value: string, unit: string) => value.length === 0 ? undefined : /^[\d.]+$/.test(value) ? value + unit : value;
 	const code = read('c');
 	const others = (() => {
@@ -1083,29 +982,21 @@ const shared = (() => {
 		others,
 		position:   /^\d+$/.test(params.get('p') ?? '') ? Math.min(Number(params.get('p')), others.length) : others.length,
 		cut,
-		/* the release of flowR a link insists on, see {@link copyLink} */
 		release:    params.get('r') ?? undefined,
 		config:     changed.length === 0 ? undefined : JSON.stringify(FlowrConfig.applyPaths(changed), null, 2),
-		/* `>` is how the landing page writes the forward direction, so a link reads the same on both */
 		direction:  view.forward ? SliceDirection.Forward : view.removal ? 'removal' as const : undefined,
 		split:      sized(split, '%'),
 		repl:       sized(repl, 'px'),
-		/* what the link points at, as `12`, `12-15`, `12@sum`, `12:5`, `lint:<rule>[@<line>]`, or a box */
 		marks:      Playground.Mark.expand((params.get('h') ?? '').split(',').filter(mark => mark.length > 0)),
-		/* stepping back what a slice leaves out is something to turn on, so only a link that says so does */
 		dim:        view.dim,
-		/* the repl and the whole of a slice are as much a part of how the page was left as the panes are */
 		replOpen:   view.replOpen,
 		wholeSlice: view.wholeSlice,
-		/* a slice across files keeps them apart, unless asked to splice what `source()` pulls in at the call */
+		/* Files stay apart unless asked to splice what source() pulls in. */
 		inline:     view.inline,
 		pins:       (params.get('P') ?? '').split(',').map(pin => /^(\d+):(\d+)-(\d+)$/.exec(pin)).filter(m => m !== null)
 			.map(([, file, from, to]) => ({ file: Number(file), from: Number(from), to: Number(to) })),
-		/* what was asked of the repl, so a link opens on the answer it was sent for */
 		said:   (read('q') ?? '').split('\n').filter(line => line.trim().startsWith(':')).slice(0, 8),
-		/* the tab of the panel a link opens on */
 		tab:    params.get('t') ?? undefined,
-		/* the line the cursor sat on rides along, so a link opens on the criterion it was shared for */
 		cursor: (() => {
 			const [line, column] = (params.get('p') ?? '').split(':').map(Number);
 			return Number.isInteger(line) && line > 0
@@ -1115,22 +1006,15 @@ const shared = (() => {
 	};
 })();
 
-/**
- * What the link points at, as the marks it carries. Alt-click adds what it is pointed at and takes it back
- * out, and every one of them is written the way flowR names a place: `12`, `12@sum`, `12:5`, or
- * `lint:<rule>[@<line>]` for what a linting rule reported. They name lines rather than follow them, so an
- * edit above a mark moves what it stands for.
- */
+/* The marks a link carries, written the way flowR names a place. */
 const marks: Mark[] = shared.marks;
 
 const GraphsTab = 'graphs', SignaturesTab = 'signatures', OutputTab = 'output';
-/** the tabs of the panel, in this order; a link that marks a box opens on its tab */
 const tabs = new PanelTabs(panel, [
 	{ id: PlaygroundBox.Deps, label: 'Overview' }, { id: OutputTab, label: 'Output' }, { id: PlaygroundBox.Lints, label: 'Lints' }, { id: PlaygroundBox.Contracts, label: 'Contracts' },
 	{ id: PlaygroundBox.Slice, label: 'Slice' }, { id: GraphsTab, label: 'Graphs' }, { id: SignaturesTab, label: 'Signatures' }, { id: PlaygroundBox.Project, label: 'Project' }
 ], shared.tab ?? marks.find(m => (Object.values(PlaygroundBox) as string[]).includes(m)) ?? PlaygroundBox.Deps, () => (remember(), void run()), new Set([OutputTab, SignaturesTab]));
-/* what a run prints and plots has a tab of its own, which a run opens */
-/* what a run prints and plots gets a tab of its own once something runs, and the run opens it */
+/* Run output gets a tab of its own, which the run opens. */
 const runCard = document.getElementById('runr');
 if(runCard !== null) {
 	new MutationObserver(() => {
@@ -1141,24 +1025,18 @@ if(runCard !== null) {
 	}).observe(runCard, { attributes: true, attributeFilter: ['hidden'] });
 }
 
-/** what the last analysis found, kept so a `lint:` or `dep:` mark can say which code it stands for */
 let shownLints: readonly { rule: string, message: string, line?: number, from: number, to: number }[] = [];
 interface ShownDep { readonly kind: string, readonly line?: number, readonly from: number, readonly to: number, readonly said?: { readonly name: string, readonly why: string } }
 let shownDeps: readonly ShownDep[] = [];
 
 function depsOver(from: number, to: number): Node[] {
-	/* a call standing for several entries in the function it calls says the same thing for each of them */
 	const over = shownDeps.filter(d => d.said !== undefined && d.from < to && from < d.to);
 	return [...new Map(over.map(d => [`${d.kind}\0${d.said?.name}\0${d.said?.why}`, d])).values()].map(d => depMessage(d.kind, d.said as NonNullable<ShownDep['said']>));
 }
 
 let shareTimer = 0;
 
-/**
- * Everything a link carries about the page as it stands right now. Built from the live state rather than read
- * back out of the address bar, which {@link remember} only catches up with after a pause, so a mark set a
- * moment ago is already in here.
- */
+/* Built from live state, not the address bar, which lags behind. */
 function shareFields(): [string, string][] {
 	const fields: [string, string][] = [];
 	const written = editor.state.doc.toString();
@@ -1176,7 +1054,6 @@ function shareFields(): [string, string][] {
 		}
 	}
 	const configured = config.state.doc.toString();
-	/* the configuration travels only when it is not the one the page opens with */
 	const settings = configured.trim() === Defaults.trim() ? undefined : FlowrConfig.parse(configured);
 	const changed = settings === undefined ? [] : FlowrConfig.changedPaths(settings);
 	if(changed.length > 0) {
@@ -1200,8 +1077,7 @@ function shareFields(): [string, string][] {
 		inline:   inlineFiles
 	});
 	const view = [dragged('--split', '%'), dragged('--repl-height', 'px'), flags];
-	/* a trailing empty field says nothing and would leave the link ending in a comma, which is where a
-	   chat client stops reading it */
+	/* A trailing comma would make chat clients cut the link short. */
 	while(view.length > 0 && view[view.length - 1].length === 0) {
 		view.pop();
 	}
@@ -1225,7 +1101,6 @@ function shareFields(): [string, string][] {
 	return fields;
 }
 
-/** writes the current script and configuration into the url, replacing rather than growing the history */
 function remember(): void {
 	clearTimeout(shareTimer);
 	shareTimer = window.setTimeout(() => {
@@ -1243,14 +1118,12 @@ function remember(): void {
 
 let settings: ReturnType<typeof FlowrConfig.parse>;
 
-/** what is wrong with the configuration, at the key it is about or where JSON stopped reading */
 interface ConfigProblem {
 	readonly from:    number
 	readonly to:      number
 	readonly message: string
 }
 
-/** browsers say where JSON stopped reading as a position, as a line and column, or both */
 function jsonStop(text: string, message: string): number {
 	const position = /position (\d+)/.exec(message);
 	const lineColumn = /line (\d+) column (\d+)/.exec(message);
@@ -1321,10 +1194,7 @@ function readSettings(): void {
 	}
 }
 
-/**
- * What the page analyzes with: flowR's own defaults, but with the lax tree-sitter parser, because a
- * script one is still typing is a script with a syntax error in it more often than not.
- */
+/* Lax tree-sitter parser: a script being typed usually has a syntax error in it. */
 const Defaults = JSON.stringify({
 	...FlowrConfig.default(),
 	engines: [{ type: 'tree-sitter', lax: true }]
@@ -1377,7 +1247,6 @@ function showTab(config: boolean): void {
 }
 configTab.addEventListener('click', () => showTab(true));
 
-/** which way the playground slices; `removal` is what can go together with the criteria */
 type Way = SliceDirection | 'removal';
 let direction: Way = shared.direction ?? SliceDirection.Backward;
 let intersect = false, negative = false, showWide = false;
@@ -1402,14 +1271,12 @@ function unpinAll(): void {
 	editor.dispatch({ effects: clearPins.of(null) });
 }
 
-/** the editor steps back what is not in the slice, or the slice itself for a negative one */
 function dim(): void {
 	const lines = editor.state.doc.lines;
 	const bright = negative ? Array.from({ length: lines }, (_, i) => i + 1).filter(l => !lastKept.includes(l)) : lastKept;
 	editor.dispatch({ effects: setSlice.of(dimOutside && lastKept.length > 0 ? bright : undefined) });
 }
 
-/** a slice asked for explicitly: it dims, and shows the slice whole */
 function askSlice(way: Way): void {
 	direction = way;
 	dimOutside = showWide = true;
@@ -1422,7 +1289,6 @@ function pinCursor(): void {
 	const target = targetAt(line.text, line.number, head - line.from);
 	if(target !== undefined) {
 		editor.dispatch({ effects: togglePin.of({ from: line.from + target.from, to: line.from + target.to }) });
-		/* a pin marks where it is, the panel keeps the slice */
 		remember();
 		void run();
 	}
@@ -1441,7 +1307,6 @@ const SliceActions: readonly { readonly label: string, readonly key: string, rea
 	} }
 ];
 const sliceKeys = Prec.high(keymap.of(SliceActions.map(action => ({ key: action.key, run: () => (action.run(), true) }))));
-/** the name under the cursor as R code, which a backtick quotes unless it is syntactic, as `x`, `d$col`, or `obj@slot` */
 function viewableAtCursor(): string | undefined {
 	const head = editor.state.selection.main.head;
 	const line = editor.state.doc.lineAt(head);
@@ -1452,7 +1317,6 @@ function viewableAtCursor(): string | undefined {
 	return /^(?:[A-Za-z]|\.(?![0-9]))[\w.]*(?:[$@](?:[A-Za-z]|\.(?![0-9]))[\w.]*)*$/.test(name) ? name : `\`${name.replaceAll('`', '\\`')}\``;
 }
 
-/** shows what `code` holds in R's `View()`, in the repl's R session, the one a run of the script leaves its variables in */
 function viewInR(code: string): void {
 	const drawer = document.getElementById('repl') as HTMLDetailsElement | null;
 	if(drawer !== null) {
@@ -1495,8 +1359,6 @@ const editorExtensions = [
 const fileKind = new Compartment();
 const kindOf = (name: string) => [languageOf(name), notebookCells(name, runCell, openMenu)];
 const fileState = (name: string, text: string) => EditorState.create({ doc: text, extensions: [editorExtensions, fileKind.of(kindOf(name))] });
-/** one editor state per file, the editor holds the live one at {@link active} */
-/* what the reset brings back: the project the page opened with or the example opened last, with the file shown first */
 let example: { project: readonly [string, string][], open: string } = { project: [...shared.others.slice(0, shared.position), [shared.name, shared.code ?? Sample] as [string, string], ...shared.others.slice(shared.position)], open: shared.name };
 const files = example.project.map(([name, text]) => ({ name, state: fileState(name, text) }));
 let active = shared.position;
@@ -1521,7 +1383,6 @@ const stateOf = (at: number): EditorState => at === active ? editor.state : file
 const textOf = (at: number): string => stateOf(at).doc.toString();
 const projectFiles = () => files.map((f, at) => [f.name, textOf(at)] as const);
 
-/** how far down each file was scrolled when it was left, so going back to it does not start at its top */
 const scrolledTo = new Map<string, number>();
 function openFile(at: number | string, change?: () => void): void {
 	files[active].state = editor.state;
@@ -1610,7 +1471,6 @@ async function readable(found: readonly [string, Blob][], failed: string[]): Pro
 	}
 	return read;
 }
-/** adds what `found` holds to the project, in place of the untouched example and of files of the same name */
 function load(found: Promise<[string, Blob][]> | [string, Blob][]): void {
 	const failed: string[] = [];
 	void Promise.resolve(found).then(f => readable(f, failed)).then(read => {
@@ -1669,9 +1529,7 @@ const tree = document.getElementById('tree') as HTMLElement;
 const treeHead = tree.firstElementChild as HTMLElement;
 const treeToggle = document.getElementById('treetoggle') as HTMLElement;
 treeToggle.addEventListener('click', () => (treeToggle.setAttribute('aria-expanded', String(tree.toggleAttribute('hidden') === false)), showFiles()));
-/** the files open as tabs, which the tree opens and a tab's x closes again, without removing the file */
 let openTabs: string[] = [];
-/** a part of a tab with a click of its own, which the tab does not get */
 function tabAction(cls: string, text: string, title: string, act: () => void): HTMLElement {
 	const part = el('span', cls, text);
 	part.title = title;
@@ -1687,7 +1545,6 @@ function showFiles(): void {
 		tab.setAttribute('role', 'tab');
 		tab.setAttribute('aria-selected', String(open));
 		tab.addEventListener('contextmenu', event => (event.preventDefault(), openMenu(tab, fileMenu(at))));
-		/* renaming is what one does to an open file, so it waits on the tab under the pointer */
 		tab.append(tabAction('pen', '\u270E', `rename ${name}`, () => renameFile(at)));
 		if(openTabs.length > 1) {
 			tab.append(tabAction('x', 'x', `close ${name}, the file stays in the project`, () => {
@@ -1705,7 +1562,7 @@ function showFiles(): void {
 	fileBar.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 	treeToggle.title = `${tree.hidden ? 'show' : 'hide'} the ${files.length === 1 ? 'file' : `${files.length} files`} of the project`;
 	const shown = new Set<string>();
-	/* a folder made with nothing in it yet shows as well, sorted in where a file of it would be */
+	/* Empty folders show too, sorted where a file of them would be. */
 	const entries = [...files.map((file, at) => ({ path: file.name, file, at })), ...[...emptyFolders].map(path => ({ path: `${path}/`, file: undefined, at: -1 }))];
 	const rows = entries.map(entry => ({ ...entry, folders: entry.path.split('/') }))
 		.sort((a, b) => a.path.localeCompare(b.path))
@@ -1755,10 +1612,8 @@ function showFiles(): void {
 }
 
 const foldedFolders = new Set<string>();
-/** folders made in the tree that hold no file yet, which only exist on this page until one is put in */
 const emptyFolders = new Set<string>();
 
-/** the drag of a file of the tree, which a folder (or the top of the tree) takes in */
 const MovedFile = 'application/x-flowr-file';
 function takesFiles(row: HTMLElement, folder: string): void {
 	row.addEventListener('dragover', event => {
@@ -1779,7 +1634,6 @@ function takesFiles(row: HTMLElement, folder: string): void {
 	});
 }
 
-/** puts the file into `folder`, `''` being the top of the project */
 function moveFile(at: number, folder: string): void {
 	const name = `${folder === '' ? '' : `${folder}/`}${files[at].name.split('/').pop() ?? files[at].name}`;
 	if(name !== files[at].name && nameAccepted(name, at)) {
@@ -1798,7 +1652,6 @@ function newFolder(): void {
 	showFiles();
 }
 
-/** whether the files are one of the examples as it opened, which nobody minds losing */
 function pristineExample(): boolean {
 	return Examples.some(example => example.files.length === files.length
 		&& example.files.map(([name, text]) => asProjectFile(name, text)).every(([name, text]) => files.some((f, at) => f.name === name && textOf(at) === text)))
@@ -1871,7 +1724,6 @@ function fileMenu(at: number): readonly MenuEntry[] {
 	];
 }
 
-/** a string is a heading, `''` a separator */
 type MenuEntry = { readonly label: string, readonly title?: string, readonly checked?: boolean, readonly run: () => void } | string;
 const menu = document.getElementById('menu') as HTMLElement;
 let menuAnchor: HTMLElement | undefined;
@@ -1945,7 +1797,7 @@ pane.addEventListener('dragover', event => {
 	}
 });
 pane.addEventListener('dragleave', () => pane.classList.remove('dropping'));
-/* captured, so a dropped file joins the project rather than being pasted into the editor */
+/* Captured so a dropped file joins the project rather than the editor. */
 pane.addEventListener('drop', event => {
 	pane.classList.remove('dropping');
 	if(carriesFiles(event)) {
@@ -1955,13 +1807,11 @@ pane.addEventListener('drop', event => {
 		load(Promise.all(entries.map(entryFiles)).then(found => found.flat()));
 	}
 }, true);
-/** the packages R code loads, outside of base R, as flowR's dependencies query finds them */
 async function packagesOf(code?: string): Promise<readonly string[]> {
 	const answer = await (await analyzer(code)).query([{ type: 'dependencies' }] as never) as unknown as { dependencies?: { library?: readonly Dependency[] } };
 	const found = (answer.dependencies?.library ?? []).map(d => d.value).filter((v): v is string => v !== undefined && v !== 'unknown');
 	return uniqueArray(found).filter(p => !BaseRPackages.has(p));
 }
-/** the project as R sees it on disk, a console transcript as the script it records */
 const runnableFiles = () => projectFiles().map(([name, text]) => [name, isRSession(name, text) ? sessionAsScript(text) : text] as const);
 async function toRun(): Promise<RunInput> {
 	const name = files[active].name;
@@ -1973,7 +1823,6 @@ async function toRun(): Promise<RunInput> {
 	return { code, files: runnableFiles(), fresh: runFresh };
 }
 const RunFreshKey = 'flowr-playground-run-fresh';
-/** whether the run button starts R over like `Rscript` or continues the session the cells share */
 let runFresh = (() => {
 	try {
 		return localStorage.getItem(RunFreshKey) !== 'false';
@@ -1999,16 +1848,14 @@ runMode.addEventListener('click', () => openMenu(runMode, [
 	{ label: 'in the same session', title: 'what earlier runs, cells, and the repl left behind stays', checked: !runFresh, run: () => setRunFresh(false) }
 ]));
 const runner = setupRunR(toRun, packagesOf, () => editor.state.facet(NotebookRun)[0]?.(editor, runFresh));
-/** cells share one R session, next to the project files as they are now */
 function runCell(code: string, title: string, into?: HTMLElement, fresh = false): Promise<number | undefined> {
 	return runner(() => Promise.resolve({ code, files: runnableFiles(), fresh }), title, into);
 }
 
-/** the code one mark stands for: a whole line, one name on it, or what a linting rule reported */
 function markRanges(mark: Mark): readonly ShownRange[] {
 	const doc = editor.state.doc;
 	if((Object.values(PlaygroundBox) as string[]).includes(mark)) {
-		return [];   /* a box of the page, which stands for itself rather than for a place in the script */
+		return [];
 	}
 	if(mark.startsWith('lint:') || mark.startsWith('dep:')) {
 		const found = mark.startsWith('lint:') ? shownLints : shownDeps;
@@ -2045,7 +1892,6 @@ function markRanges(mark: Mark): readonly ShownRange[] {
 	return at === undefined ? [] : [{ from: line.from + at, to: line.from + at + name.length, line: false }];
 }
 
-/** what touches or overlaps is one mark, so a name and the line it sits on do not draw a seam */
 function mergedRanges(ranges: readonly ShownRange[]): ShownRange[] {
 	const sorted = [...ranges].sort((a, b) => Number(b.line) - Number(a.line) || a.from - b.from || a.to - b.to);
 	const merged: ShownRange[] = [];
@@ -2060,15 +1906,11 @@ function mergedRanges(ranges: readonly ShownRange[]): ShownRange[] {
 	return merged;
 }
 
-/** whether the marks a link arrived with have been shown once; they pulse only that first time */
 let unseenMarks = true;
-/** how long the fade itself takes, after which what faded is taken out of the page and the link */
 const FadeTakes = 1500;
-/** how long a highlight stays before it fades out */
 const MarksLinger = 6000;
 let fadeTimer = 0;
 
-/** puts every mark the link carries back on the code, and on the rows and boxes that stand for one */
 function showMarks(): void {
 	const ranges = mergedRanges(marks.flatMap(markRanges));
 	const clear = document.getElementById('clearmarks');
@@ -2077,9 +1919,7 @@ function showMarks(): void {
 	editor.dispatch({ effects: setShown.of({ ranges, fresh }) });
 	for(const row of document.querySelectorAll<HTMLElement>('[data-mark]')) {
 		const mark = row.dataset.mark ?? '';
-		/* `lint:<rule>` stands for every finding of that rule, so it lights the rows of each of them */
 		const wanted = marks.some(m => m === mark || mark.startsWith(`${m}@`));
-		/* a highlight one cannot see is no highlight, so what it points at is unfolded first */
 		if(wanted) {
 			revealRow(row);
 			tabs.select(row.closest<HTMLElement>('.ppane')?.dataset.tab ?? tabs.selected);
@@ -2088,7 +1928,6 @@ function showMarks(): void {
 		row.classList.toggle('fresh', wanted && fresh);
 		marked ||= wanted;
 	}
-	/* a highlight is there to be noticed, not to stay: it fades, and the link keeps it all the same */
 	clearTimeout(fadeTimer);
 	editor.dom.classList.remove('faded');
 	panel.classList.remove('faded');
@@ -2097,26 +1936,22 @@ function showMarks(): void {
 			editor.dom.classList.add('faded');
 			panel.classList.add('faded');
 			clear?.toggleAttribute('hidden', true);
-			/* once it has faded there is nothing left to point at, so the link stops saying that there is */
 			window.setTimeout(clearMarks, FadeTakes);
 		}, MarksLinger);
 	}
 	if(marked && fresh) {
 		unseenMarks = false;
-		/* the animation runs twice and is then in the way of every later mark, so it is taken back off */
+		/* The animation runs twice, then is removed so later marks can animate. */
 		setTimeout(showMarks, 2400);
 	}
-	/* a link that points at the repl is a link about the repl, so it opens on it */
 	const drawer = document.getElementById('repl') as HTMLDetailsElement | null;
 	if(drawer !== null && marks.includes(PlaygroundBox.Repl)) {
 		drawer.open = true;
 	}
-	/* what it clears is what is lit, not what the link asks for: a mark the page cannot place (its code was
-	   edited away, its row is not in the current answer) lights nothing, and nothing is what it clears */
+	/* Clears what is lit, not what the link asks: an unplaceable mark lights nothing. */
 	clear?.toggleAttribute('hidden', !marked);
 }
 
-/** takes every highlight out of the page and out of the link */
 function clearMarks(): void {
 	if(marks.length === 0) {
 		return;
@@ -2126,10 +1961,7 @@ function clearMarks(): void {
 	remember();
 }
 
-/**
- * Alt-click points the link at what it hit, and points it away again when it hits the same thing twice.
- * It does not pile mark upon mark: holding shift as well is what adds one to those already there.
- */
+/* Alt-click toggles a mark; shift-alt-click adds one alongside the others. */
 function toggleMark(mark: string | undefined, add = false): void {
 	mark = mark !== undefined && /^\d+[:@]?[^(]*$/.test(mark) ? scoped(mark) : mark;
 	if(!Playground.Mark.isValid(mark)) {
@@ -2144,7 +1976,6 @@ function toggleMark(mark: string | undefined, add = false): void {
 	showShared(had ? `${mark} is no longer highlighted` : `${mark} is highlighted, the link carries it`);
 }
 
-/** what an alt-click in the code points at: the name under it, or the line it sits on */
 function markUnderPointer(event: MouseEvent): string | undefined {
 	const at = editor.posAtCoords({ x: event.clientX, y: event.clientY });
 	if(at === null) {
@@ -2154,7 +1985,6 @@ function markUnderPointer(event: MouseEvent): string | undefined {
 	return targetAt(line.text, line.number, at - line.from)?.criterion ?? String(line.number);
 }
 
-/** the name under the cursor, as the criterion flowR slices for; the first name on the line otherwise */
 function cursorTarget(): { readonly criterion?: string, readonly name?: string } {
 	const at = editor.state.selection.main.head;
 	const line = editor.state.doc.lineAt(at);
@@ -2171,7 +2001,6 @@ function cursorTarget(): { readonly criterion?: string, readonly name?: string }
 const cursorCriterion = () => cursorTarget().criterion;
 const cursorName = () => cursorTarget().name;
 
-/** the pane of a tab, with a bar for what it says aside and its controls, and the body below them */
 function section(box: string, count?: number, aside?: string, ...end: Node[]): HTMLElement {
 	const pane = tabs.pane(box, count);
 	if(aside !== undefined || end.length > 0) {
@@ -2183,31 +2012,25 @@ function section(box: string, count?: number, aside?: string, ...end: Node[]): H
 	return body;
 }
 
-/** the issue form, carrying the script as a link when it is short enough to travel in one */
 const IssueTemplate = 'https://github.com/flowr-analysis/flowr/issues/new?template=linting-rule.yaml';
 function issueUrl(): string {
-	/* the paths, addresses, and secrets a script carries are nobody's business but the author's */
 	const link = Playground.reportLink(editor.state.doc.toString(), { marks, at: cursorCriterion() });
 	return link === undefined ? IssueTemplate
 		: `${IssueTemplate}&description=${encodeURIComponent(`The script this is about, in the playground:\n\n${link}\n\n`)}`;
 }
 
-/* the linter is only as good as its rules, so the heading offers a way to ask for another one */
 function suggestRule(): HTMLElement {
 	const link = blank(el('a', 'suggest'));
 	link.href = IssueTemplate;
-	/* the script travels with the report, so it is read again where the link is followed, not before */
+	/* The script is read again where the link is followed, not before. */
 	link.addEventListener('mousedown', () => link.href = issueUrl());
 	link.append(document.createTextNode('Suggest a rule'));
 	link.title = 'suggest a new linting rule, with this script attached to the report';
 	return link;
 }
 
-/** how many entries a category may hold for the view to unfold it on its own, as vscode-flowR's auto reveal does */
 const AutoReveal = 5;
-/** the entries unfolded or folded by hand, kept so a re-analysis does not undo it */
 const unfoldedDeps = new Map<string, boolean>();
-/** the entries the view shows, and the one last clicked, whose unrelated entries step back */
 let shownTree: readonly DepNode[] = [];
 let focusedKey: string | undefined;
 let related: { readonly code: string, readonly key: string, readonly ids: ReadonlySet<string> } | undefined;
@@ -2226,7 +2049,6 @@ function setOpen(holder: HTMLElement, open: boolean, remember = true): void {
 	}
 }
 
-/** a highlight one cannot see is no highlight, so the entries around a marked row unfold */
 function revealRow(row: HTMLElement): void {
 	for(let at = row.parentElement?.closest<HTMLElement>('.dnode'); at; at = at.parentElement?.closest<HTMLElement>('.dnode')) {
 		if(at.querySelector(':scope > .drow') !== row && !at.classList.contains('open')) {
@@ -2249,14 +2071,13 @@ function revealDependency(node: DepNode): void {
 	if(from === undefined || to === undefined) {
 		return;
 	}
-	/* the head goes to the start, so the slice is for the call rather than for its closing parenthesis */
+	/* The head goes to the start, so the slice is for the call, not its `)`. */
 	editor.dispatch({ selection: { anchor: to, head: from }, scrollIntoView: true, effects: setFlash.of({ from, to, color: categoryInfo(node.kind).color }) });
 	clearTimeout(flashTimer);
 	flashTimer = window.setTimeout(() => editor.dispatch({ effects: setFlash.of(undefined) }), 2000);
 	void run();
 }
 
-/** a `[startLine, startCol, endLine, endCol]` span as offsets into the open file, none when it lies outside */
 function spanRange([startLine, startCol, endLine, endCol]: readonly number[]): { readonly from: number, readonly to: number } | undefined {
 	const doc = editor.state.doc;
 	if(startLine < 1 || startLine > doc.lines) {
@@ -2422,12 +2243,7 @@ function depEntry(node: DepNode, depth: number): HTMLElement {
 	return holder;
 }
 
-/**
- * The signature database of this page: a browser opens no file, so the build writes the exports of every
- * package the playground may attach into it, and they are handed to the resolver as a source of their own.
- * That is what makes `library(dplyr)` bring dplyr's names into scope here as it does on a machine with the
- * database, down to `filter` being dplyr's rather than the one in `stats`.
- */
+/* The exports of every package the page may attach, as a source of their own for the resolver. */
 function packageSource(): FlowrAnalyzerPackageVersionsSigDbPlugin | undefined {
 	return packageNames.length === 0 ? undefined
 		: new FlowrAnalyzerPackageVersionsSigDbPlugin(memorySourceOfPackages(bakedPackages));
@@ -2436,16 +2252,13 @@ const packages = packageSource();
 
 let ready: Promise<void> | undefined;
 
-/** the analyzer of the files as they are, kept across edits so that the dataflow analysis continues the one before, see `incremental.dataflow` */
 let live: { readonly key: string, readonly analyzer: Promise<FlowrAnalyzer> } | undefined;
 
-/** An analyzer of `code`, or of the files with `open` standing in for the open one, or (without either) the {@link live} one of the files as they are. */
 async function analyzer(code?: string, open?: string): Promise<FlowrAnalyzer> {
 	if(code !== undefined || open !== undefined) {
 		return freshAnalyzer(code, open);
 	}
 	const project = projectFiles().map(([name, text]) => [name, isRSession(name, text) ? sessionAsScript(text) : text, isRSession(name, text)] as const);
-	/* what the analyzer was built with besides the contents, which an edit only changes in place */
 	const key = JSON.stringify([settings, project.map(([name, , session]) => [name, session]), files.filter(f => Analyzed.test(f.name)).map(f => f.name)]);
 	const restart = () => (live = { key, analyzer: freshAnalyzer(undefined, undefined, true) }).analyzer;
 	if(live?.key !== key) {
@@ -2453,7 +2266,6 @@ async function analyzer(code?: string, open?: string): Promise<FlowrAnalyzer> {
 	}
 	const built = await live.analyzer;
 	const known = project.map(([name, content]) => [built.inspectContext().files.getFileByPath(name), content] as const);
-	/* a file the analyzer does not hold as it was handed over cannot be changed in place, so it starts over */
 	if(known.some(([file]) => !(file instanceof FlowrInlineTextFile))) {
 		return restart();
 	}
@@ -2470,7 +2282,7 @@ async function freshAnalyzer(code?: string, open?: string, incremental = false):
 	await ready;
 	const builder = new FlowrAnalyzerBuilder().setParser(new TreeSitterExecutor());
 	if(packages !== undefined) {
-		/* the shipped resolver would look for database files, which a browser has none of */
+		/* The shipped resolver looks for database files, which a browser has none of. */
 		builder.unregisterPlugins(SigDbPluginName).registerPlugins(packages);
 	}
 	if(settings !== undefined) {
@@ -2485,7 +2297,6 @@ async function freshAnalyzer(code?: string, open?: string, incremental = false):
 	if(code !== undefined) {
 		built.addRequest({ request: 'text', content: code });
 	} else {
-		/* `open` stands in for the open file, as it is about to be rather than as it is */
 		built.addFile(...projectFiles().map(([name, text]) => {
 			const content = open !== undefined && name === files[active].name ? open : text;
 			const file = new FlowrInlineTextFile(name, isRSession(name, content) ? sessionAsScript(content) : content);
@@ -2505,12 +2316,11 @@ interface Dependency {
 	functionName?:       string,
 	linkedIds?:          readonly (string | number)[],
 	implicit?:           boolean,
-	/* semver ranges, which only a project with a DESCRIPTION or a lockfile around it ever carries */
+	/* Semver ranges, which only a project with a DESCRIPTION or lockfile carries. */
 	derivedRange?:       { format?: () => string },
 	versionConstraints?: readonly { format?: () => string }[]
 }
 
-/** the version a project pins a package to, as the analysis derived it from the files around the script */
 function versionRange(entry: Dependency): string | undefined {
 	return [entry.derivedRange, ...entry.versionConstraints ?? []]
 		.map(range => typeof range?.format === 'function' ? range.format() : undefined)
@@ -2518,42 +2328,29 @@ function versionRange(entry: Dependency): string | undefined {
 }
 interface Finding { loc?: SourceLocation, quickFix?: LintQuickFix[], involvedId?: string | number | (string | number)[] }
 
-/* the finding whose details are open, which a new analysis opens again */
 let openedLint: string | undefined;
-/** the rules whose grouped findings are unfolded, kept across analyses like the opened finding */
 const openedLintGroups = new Set<string>();
-/** from this many findings on, a rule's findings fold into one row, so ten unused names do not bury the one error */
 const LintGroupFrom = 3;
 
-/** the rule that reports code which does not parse */
 const SyntaxRule = 'syntactically-valid';
-/** the categories whose findings are errors, those of any other one warnings */
 const ErrorCategories: ReadonlySet<string> = new Set(['bug', 'security']);
 const isError = (rule: string): boolean => ErrorCategories.has(category(rule));
 
-/** a rule as the lints tab names it, colored by what kind of problem it finds */
 function ruleChip(rule: string): HTMLElement {
 	const chip = wrap('span', 'rule', el('span', 'rulename', rule));
 	chip.dataset.category = category(rule);
 	return chip;
 }
 
-/** the first tag of a rule that says what kind of problem it is, which is what colours the chip */
 function category(rule: string): string {
 	const tags = (LintingRules as unknown as Record<string, { info?: { tags?: string[] } }>)[rule]?.info?.tags ?? [];
-	/* a rule states what it is about first, so the colour follows its order rather than one made up here:
-	   a network call is about reproducibility and only then about security, and it should not read as a leak */
+	/* A rule states its topic first, so the colour follows that order. */
 	const known = ['security', 'bug', 'reproducibility', 'robustness', 'deprecated', 'performance',
 		'style', 'smell', 'readability', 'usability', 'documentation'];
 	return tags.find(t => known.includes(t)) ?? 'other';
 }
 
-/**
- * Carry the given quick fixes out on the script, which {@link LintQuickFixes.apply} does the same way every other
- * consumer of flowR gets them done. The edit is a document change like any other, so the analysis reruns on its own.
- */
 function applyFixes(fixes: readonly LintQuickFix[]): void {
-	/* a fix of another file (a main.R to add, say) opens that file, made if the project has none, and is done there */
 	const other = uniqueArray(fixes.map(f => SourceLocation.getFile(f.loc)).filter((f): f is string => f !== undefined && f !== files[active].name));
 	if(other.length > 0) {
 		const name = other[0];
@@ -2589,7 +2386,7 @@ function ruleDetails(rule: string, fixes: readonly LintQuickFix[], note?: string
 		tail++;
 	}
 	const diff = el('pre', 'diff');
-	/* the numbers are those of the script before the fix on the removed lines and after it on the added ones, as in a patch */
+	/* Line numbers: pre-fix on removed lines, post-fix on added ones, as in a patch. */
 	const width = String(Math.max(before.length, after.length)).length;
 	function show(lines: readonly string[], sign: string) {
 		for(const [at, text] of lines.slice(0, 6).entries()) {
@@ -2606,12 +2403,10 @@ function ruleDetails(rule: string, fixes: readonly LintQuickFix[], note?: string
 	return more;
 }
 
-/** carries fixes out; the row itself links to the finding, so the click must not travel up to it */
 function fixButton(fixes: readonly LintQuickFix[], label: string, title: string): HTMLElement {
 	return button('fix', label, title, event => (event.stopPropagation(), applyFixes(fixes)));
 }
 
-/** a data frame shape as a sentence: `6 rows, 2 columns (id, value)` beats the raw intervals */
 function shapeOf(domain: unknown): string | undefined {
 	const d = domain as { colnames?: { must?: Set<string>, may?: Set<string>, isFinite?: () => boolean }, cols?: Bounds, rows?: Bounds };
 	if(d?.cols === undefined || d.rows === undefined) {
@@ -2636,7 +2431,6 @@ function shapeOf(domain: unknown): string | undefined {
 }
 interface Bounds { lower?: number, upper?: number }
 
-/** the value, the data frame shape, or where it comes from; asked once per name and remembered */
 interface Known { said?: string, pkg?: string, local: boolean, defs?: readonly string[] }
 const described = new Map<string, Known>();
 async function describe(criterion: string): Promise<Known> {
@@ -2662,11 +2456,8 @@ async function describe(criterion: string): Promise<Known> {
 		const shape = answers.absint?.result instanceof Map
 			? [...answers.absint.result.values()].map(d => shapeOf(d)).find(d => d !== undefined)
 			: undefined;
-		/* a value is the most useful answer, but every name has an origin, so that is the fallback */
 		const origins = answers.origin?.results?.[criterion] ?? [];
-		/* a call is its own origin, which says nothing the line does not */
 		const from = uniqueArray((await originLines(origins)).filter(o => o.file !== undefined || o.line !== Number.parseInt(criterion)).map(o => o.file === undefined ? String(o.line) : `${o.file}:${o.line}`));
-		/* `filter` is dplyr's once dplyr is attached, and flowR says so: `built-in:dplyr:filter` */
 		const attached = origins.map(o => /^built-in:([^:]+):/.exec(o.proc ?? '')?.[1]).find(p => p !== undefined);
 		answer = {
 			said: [shape, resolved.length > 0 ? `value ${resolved.join(' or ')}` : undefined, from.length > 0 ? `defined in line ${from.join(', ')}` : undefined]
@@ -2709,7 +2500,6 @@ function fileAt(pos: number): { readonly name: string, readonly from: number, re
 	return name === undefined || literal === undefined ? undefined : { name, from: line.from + (literal.index ?? 0), to: line.from + (literal.index ?? 0) + literal[0].length };
 }
 
-/** where what a criterion names is defined, other than where it stands itself; asked once per analysis */
 const definitions = new Map<string, Promise<{ readonly line: number, readonly file?: string } | undefined>>();
 function definitionOf(criterion: string): Promise<{ readonly line: number, readonly file?: string } | undefined> {
 	let found = definitions.get(criterion);
@@ -2729,7 +2519,6 @@ async function jumpTarget(pos: number): Promise<{ readonly from: number, readonl
 	if(file !== undefined) {
 		return { ...file, go: () => openFile(file.name) };
 	}
-	/* a native routine opens where it is defined: in the project if it carries the source, else on CRAN's mirror */
 	const native = routineAt(editor.state.doc.toString(), pos);
 	if(native !== undefined) {
 		const { routine, pkg } = native;
@@ -2745,7 +2534,7 @@ async function jumpTarget(pos: number): Promise<{ readonly from: number, readonl
 	}
 	const at = { from: line.from + found.from, to: line.from + found.to };
 	const away = (url: string | undefined) => url === undefined ? undefined : { ...at, go: () => void window.open(url, '_blank', 'noopener') };
-	/* the order vscode-flowR goes in: a package opens its CRAN page, a project name its definition, else its implementation */
+	/* Order: a package's CRAN page, a project name's definition, else its implementation. */
 	if(namesPackage(line.text, found)) {
 		return isBaseRPackage(found.name) ? undefined : away(cranPageUrl(found.name));
 	}
@@ -2759,23 +2548,19 @@ async function jumpTarget(pos: number): Promise<{ readonly from: number, readonl
 }
 
 
-/** what a box of a graph calls a cell of the open notebook */
 const cellLabel = () => {
 	const name = cellNamer(editor.state, files[active].name);
 	return (i: number) => `cell ${name(i)}`;
 };
-/** the simplifications of the control flow graph by the names a graph's options give them, as in `cfg:bb,dead` */
 const CfgPasses: Readonly<Record<string, { readonly passes: readonly CfgSimplificationPassName[], readonly what: string }>> = {
 	bb:     { passes: ['to-basic-blocks'], what: 'basic blocks: runs of code without branches as one vertex' },
 	dead:   { passes: ['analyze-dead-code', 'remove-dead-code'], what: 'without the code that never runs' },
 	unique: { passes: ['unique-cf-sets'], what: 'each edge once' }
 };
-/** The graphs flowR builds on the way to its answers as mermaid code, `mark` the vertices to highlight, `options` how to draw them. */
 const Views: Record<string, (mark?: ReadonlySet<NodeId>, options?: readonly string[]) => Promise<string>> = {
 	dataflow: async mark => {
 		const built = await analyzer();
 		const [{ graph }, facts] = await Promise.all([built.dataflow(), analyzeNotebook(built)]);
-		/* the vertices of a notebook boxed by the cell they stand in */
 		return DataflowMermaid.convert({ graph, includeEnvironments: false, simplified: true, mark, groups: CellGraph.groups(graph, facts, cellLabel()) }).string;
 	},
 	cfg: async(mark, options = []) => {
@@ -2806,7 +2591,6 @@ const Views: Record<string, (mark?: ReadonlySet<NodeId>, options?: readonly stri
 };
 
 
-/** the graphs the graphs tab can show, by what the menu calls them */
 const GraphKinds: readonly (readonly [keyof typeof Views, string, string])[] = [
 	['dataflow', 'dataflow', 'how values flow: definitions, their uses, and calls'],
 	['cfg', 'control flow', 'the order the code runs in, with branches and loops (cfg:bb,dead,unique simplifies)'],
@@ -2818,7 +2602,6 @@ const GraphKinds: readonly (readonly [keyof typeof Views, string, string])[] = [
 	['file-orders', 'file orders', 'the orders the files of a project can run in']
 ];
 const FitIcon = '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M1.5 5V1.5H5M9 1.5h3.5V5M12.5 9v3.5H9M5 12.5H1.5V9"/></svg>';
-/** the graphs the tab shows, side by side, kept for the session */
 const GraphsKey = 'flowr-playground-graphs';
 const stored = <T>(key: string, fallback: T): T => {
 	try {
@@ -2828,30 +2611,27 @@ const stored = <T>(key: string, fallback: T): T => {
 	}
 };
 const shownGraphs = new Set<keyof typeof Views>(stored(GraphsKey, ['dataflow']));
-/** the options of each graph, the control flow graph in basic blocks unless told otherwise */
 const graphOptions = new Map<keyof typeof Views, readonly string[]>(stored(`${GraphsKey}-options`, [['cfg', ['bb']]]));
 const optionsOf = (kind: keyof typeof Views) => graphOptions.get(kind) ?? [];
-/* mermaid is large and only the graphs tab needs it, so it comes from the network the first time that opens */
+/* mermaid is large; the graphs tab loads it from the network on first open. */
 const MermaidUrl = 'https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs';
 type MermaidLib = { readonly default: { initialize(config: object): void, render(id: string, code: string, container?: Element): Promise<{ readonly svg: string }> } };
 let mermaidLib: Promise<MermaidLib> | undefined;
-/** the mermaid theme of the page as it is now, dark or light */
 const mermaidTheme = () => document.documentElement.dataset.theme === 'dark' || document.documentElement.dataset.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default';
 let drawnTheme = '';
 const MermaidConfig = { startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, maxEdges: 20_000, maxTextSize: 2_000_000 };
-/* a graph mermaid cannot draw says so in its card, never in a bomb mermaid puts at the end of the page; a notebook of many cells has more edges than mermaid allows by default */
+/* Mermaid caps edges by default and a long notebook exceeds that: say so in the card. */
 function initMermaid(lib: MermaidLib): MermaidLib {
 	drawnTheme = mermaidTheme();
 	lib.default.initialize({ ...MermaidConfig, theme: drawnTheme });
 	return lib;
 }
 const loadMermaid = () => mermaidLib ??= (import(/* the url is no module to bundle */ String(MermaidUrl)) as Promise<MermaidLib>).then(initMermaid, (error: unknown) => {
-	/* a failed download is tried again the next time the tab draws */
+	/* A failed download is retried on the next draw. */
 	mermaidLib = undefined;
 	throw error;
 });
 
-/** the vertices at the cursor, which the graphs highlight */
 async function cursorIds(): Promise<Set<NodeId>> {
 	const { idMap } = await (await analyzer()).normalize();
 	const head = editor.state.selection.main.head, line = editor.state.doc.lineAt(head);
@@ -2860,17 +2640,15 @@ async function cursorIds(): Promise<Set<NodeId>> {
 	return new Set(inside.length === 0 ? [] : SourceRange.innermostNodes(inside).map(n => n.info.id));
 }
 
-/** one card per graph, kept across analyses: a new graph replaces the old one only once drawn, and keeps where it was moved to */
+/* A new graph replaces its card only once drawn, keeping where it was moved. */
 const graphCards = new Map<keyof typeof Views, { readonly card: HTMLElement, readonly view: HTMLElement, code?: string }>();
 const graphsBox = el('div', 'graphs');
-/* mermaid lays a graph out in a box it adds to the page and removes again, off screen it neither shows nor moves the page */
+/* Mermaid lays out off-screen, so it neither shows nor shifts the page. */
 const layoutBox = el('div', 'glayout');
-/** the graphs shown, as pills in a search field that adds the others by name */
 const graphPick = el('div', 'gsearch');
 const graphInput = el<'input'>('input');
 graphInput.placeholder = 'add a graph';
 graphInput.setAttribute('aria-label', 'add a graph by its name');
-/** the graphs not shown yet that match what is typed, each with what it shows */
 const graphSuggest = el('ul', 'gsuggest');
 graphSuggest.setAttribute('role', 'listbox');
 graphSuggest.hidden = true;
@@ -2879,22 +2657,17 @@ function setGraphs(change: () => void): void {
 	sessionStorage.setItem(GraphsKey, JSON.stringify([...shownGraphs]));
 	sessionStorage.setItem(`${GraphsKey}-options`, JSON.stringify([...graphOptions]));
 	showGraphPills();
-	/* into the body the last analysis gave the tab, where the pills are */
 	void showGraphs(graphPick.parentElement ?? tabs.pane(GraphsTab));
 }
-/** the cells of the open notebook and the files of the project, as flowR sees them */
 const unitsOf = (built: FlowrAnalyzer) => Promise.all([analyzeNotebook(built), analyzeProject(built, true)]);
-/** the graphs the open file has nothing to show in: the cells of a script */
 let missingGraphs = new Map<keyof typeof Views, string>();
 async function updateMissingGraphs(): Promise<void> {
 	const cells = await analyzeNotebook(await analyzer());
 	missingGraphs = new Map(cells.length === 0 ? [['cells', 'notebooks only'], ['order', 'notebooks only']] : []);
 }
-/** the options a graph takes after its name, as in `cfg:bb,dead`, each with what it does */
 const GraphOptionsOf: Partial<Record<keyof typeof Views, readonly (readonly [string, string])[]>> = {
 	cfg: Object.entries(CfgPasses).map(([name, { what }]) => [name, what] as const)
 };
-/** the graph `name:a,b` in the field names, the options it has, and the one being typed */
 function typedOptions(): { kind: keyof typeof Views, chosen: readonly string[], partial: string } | undefined {
 	const [name, options] = graphInput.value.split(':', 2) as [string, string | undefined];
 	const kind = options === undefined ? undefined : GraphKinds.find(([k, label]) => [k, label.toLowerCase()].includes(name.trim().toLowerCase()))?.[0];
@@ -2904,23 +2677,19 @@ function typedOptions(): { kind: keyof typeof Views, chosen: readonly string[], 
 	const parts = options.split(',').map(o => o.trim());
 	return { kind, chosen: parts.slice(0, -1), partial: parts.at(-1) ?? '' };
 }
-/** the options not chosen yet that start with what is typed */
 function optionMatches(): readonly (readonly [string, string])[] {
 	const typed = typedOptions();
 	return typed === undefined ? [] : (GraphOptionsOf[typed.kind] ?? []).filter(([o]) => !typed.chosen.includes(o) && o.startsWith(typed.partial));
 }
-/** completes the option being typed to `option`, ready for the next */
 function completeOption(option: string): void {
 	const typed = typedOptions();
 	if(typed !== undefined) {
-		/* ready for the next option, so that several combine (`cfg:bb,dead,`) */
 		graphInput.value = `${graphInput.value.split(':', 1)[0]}:${[...typed.chosen, option].join(',')},`;
 		activePick = 0;
 		showGraphSuggestions();
 	}
 }
 const graphMatches = () => GraphKinds.filter(([kind, label, what]) => !shownGraphs.has(kind) && !missingGraphs.has(kind) && `${kind} ${label} ${what}`.toLowerCase().includes(graphInput.value.split(':')[0].trim().toLowerCase()));
-/** the suggestions that can be chosen, the one the arrow keys are on, and whether they moved it */
 let picks: { readonly item: HTMLElement, readonly pick: () => void, readonly tab: () => void }[] = [];
 let activePick = 0;
 let navigated = false;
@@ -2928,7 +2697,7 @@ function suggestion(name: string, what: string, pick: () => void, tab = pick): H
 	const item = el('li', 'gsugg');
 	item.setAttribute('role', 'option');
 	item.append(el('b', undefined, name), el('span', undefined, what));
-	/* chosen on press, before the field loses its focus and the list goes */
+	/* Chosen on press, before blur closes the list. */
 	item.addEventListener('mousedown', event => (event.preventDefault(), pick()));
 	picks.push({ item, pick, tab });
 	return item;
@@ -2937,7 +2706,6 @@ function markActive(): void {
 	picks.forEach(({ item }, i) => item.classList.toggle('on', i === activePick));
 	picks[activePick]?.item.scrollIntoView({ block: 'nearest' });
 }
-/** the field set to the options of `kind`, to add more or remove some */
 function editGraph(kind: keyof typeof Views): void {
 	graphInput.value = `${kind}:${optionsOf(kind).map(o => `${o},`).join('')}`;
 	activePick = 0;
@@ -2954,7 +2722,6 @@ function showGraphSuggestions(): void {
 	const items = typedOptions() === undefined
 		? graphMatches().map(([kind, label, what]) => suggestion(label, what, () => addGraph(kind), GraphOptionsOf[kind] === undefined ? undefined : () => editGraph(kind)))
 		: optionMatches().map(([option, what]) => suggestion(option, what, () => completeOption(option)));
-	/* what the open file cannot show stays in the list, grayed out with why */
 	const unavailable = typedOptions() !== undefined ? [] : GraphKinds.filter(([kind]) => !shownGraphs.has(kind) && missingGraphs.has(kind)).map(([kind, label, what]) =>
 		wrap('li', 'gsugg off', el('b', undefined, label), wrap('span', undefined, what, el('small', 'gtag', missingGraphs.get(kind) ?? ''))));
 	graphSuggest.replaceChildren(...items, ...unavailable);
@@ -2979,7 +2746,6 @@ graphInput.addEventListener('focus', showGraphSuggestions);
 graphInput.addEventListener('input', () => (activePick = 0, navigated = false, showGraphSuggestions()));
 graphInput.addEventListener('blur', () => graphSuggest.hidden = true);
 graphInput.addEventListener('keydown', event => {
-	/* `name:a,b` shows a graph with options, e.g. `cfg:bb,dead`, `cfg:` without any */
 	const options = graphInput.value.split(':', 2)[1] as string | undefined;
 	const chosen = picks[activePick];
 	if((event.key === 'ArrowDown' || event.key === 'ArrowUp') && picks.length > 0) {
@@ -3015,11 +2781,9 @@ graphInput.addEventListener('keydown', event => {
 });
 showGraphPills();
 
-/** draws the chosen graphs into `into`, those whose code did not change left as they are */
 async function showGraphs(into: HTMLElement): Promise<void> {
 	into.append(graphPick, graphsBox);
 	await updateMissingGraphs();
-	/* a switch of the theme draws every graph again in the new one */
 	if(drawnTheme !== '' && drawnTheme !== mermaidTheme()) {
 		initMermaid(await loadMermaid());
 		graphCards.forEach(card => card.code = undefined);
@@ -3064,7 +2828,7 @@ async function showGraphs(into: HTMLElement): Promise<void> {
 				const old = shown.view.querySelector('svg');
 				shown.view.insertAdjacentHTML('beforeend', svg);
 				const fresh = shown.view.lastElementChild as SVGElement;
-				/* mermaid caps the width at the size it laid the graph out in, the view box fits it into the card instead */
+				/* Mermaid caps width at its layout size; the view box fits the card instead. */
 				fresh.style.maxWidth = 'none';
 				fresh.style.transform = old?.style.transform ?? '';
 				old?.remove();
@@ -3079,18 +2843,15 @@ async function showGraphs(into: HTMLElement): Promise<void> {
 	void markCursor();
 }
 
-/** highlights in the graphs what is at the cursor: its vertices, and the box of the cell it is in */
 async function markCursor(): Promise<void> {
 	const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
 	const [at, related, facts] = await Promise.all([cursorIds(), relatedIds(), analyzer().then(analyzeNotebook)]);
-	/* the fences of a cell belong to it as much as its code */
 	markGraphs(new Set([...at, ...related]), facts.findIndex(f => line >= (f.cell.head ?? f.cell.from) && line <= (f.cell.tail ?? f.cell.to)));
 }
 
 new MutationObserver(() => tabs.selected === GraphsTab && void showGraphs(graphPick.parentElement ?? tabs.pane(GraphsTab)))
 	.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
-/** lets the graph in `view` zoom by wheel around the pointer and move by dragging; a double click puts it back */
 function panZoom(view: HTMLElement): void {
 	let scale = 1, x = 0, y = 0;
 	const apply = () => {
@@ -3127,10 +2888,6 @@ function panZoom(view: HTMLElement): void {
 	});
 }
 
-/**
- * What a move of the cursor changes on the right: the rows of its line light up, the graphs highlight its vertices,
- * the signatures follow the name under it, and only a slice is computed again.
- */
 function showCursor(): void {
 	const line = String(editor.state.doc.lineAt(editor.state.selection.main.head).number);
 	for(const row of panel.querySelectorAll<HTMLElement>('[data-lines]')) {
@@ -3146,7 +2903,6 @@ function showCursor(): void {
 	}
 }
 
-/** the vertex at the cursor, the definitions it reads (or is), and every other read of them, by dataflow; empty if none is a name */
 async function relatedIds(): Promise<Set<NodeId>> {
 	const [{ graph }, at] = await Promise.all([analyzer().then(a => a.dataflow()), cursorIds()]);
 	const definitions = new Set([...at].flatMap(id => DfgVertex.isVariableDefinition(graph.getVertex(id)) ? [id] : (Dataflow.origin(graph, id) ?? []).map(o => o.id)));
@@ -3154,7 +2910,6 @@ async function relatedIds(): Promise<Set<NodeId>> {
 	return definitions.size === 0 ? new Set() : new Set([...definitions, ...readers, ...at]);
 }
 
-/** where the names related to the one at the cursor stand in the open file */
 async function relatedRanges(): Promise<{ readonly from: number, readonly to: number }[]> {
 	const [{ idMap }, ids] = await Promise.all([analyzer().then(a => a.normalize()), relatedIds()]);
 	return [...ids].flatMap(id => {
@@ -3164,7 +2919,6 @@ async function relatedRanges(): Promise<{ readonly from: number, readonly to: nu
 	});
 }
 
-/** highlights the vertices `ids` in the drawn graphs, whose nodes mermaid names `flowchart-<id>-<n>`, and the box of the cell `cell` */
 function markGraphs(ids: ReadonlySet<NodeId>, cell: number): void {
 	for(const node of panel.querySelectorAll<SVGElement>('.gcard g.node')) {
 		node.classList.toggle('at-cursor', ids.has(/^flowchart-(.+)-\d+$/.exec(node.id)?.[1] as NodeId));
@@ -3174,20 +2928,16 @@ function markGraphs(ids: ReadonlySet<NodeId>, cell: number): void {
 	}
 }
 
-/** the signature database for the name at the cursor, one page kept across analyses so it does not load again */
 const sigdbFrame = el<'iframe'>('iframe');
 sigdbFrame.className = 'sigdb';
 sigdbFrame.title = 'the signature database';
-/** puts the cursor into the search of the signature database, which is a page of the same site */
 function focusSignatures(): void {
 	sigdbFrame.contentDocument?.getElementById('q')?.focus({ preventScroll: true });
 }
 sigdbFrame.addEventListener('load', () => tabs.selected === SignaturesTab && focusSignatures());
-/** the signature database in its tab, which an analysis leaves alone so it neither reloads nor unpacks again */
 function showSignatures(focus = true): void {
 	const name = cursorName()?.replace(/^\d+@/, '') ?? '';
 	const field = sigdbFrame.contentDocument?.getElementById('q') as HTMLInputElement | null | undefined;
-	/* a loaded database takes the new name in its field, a reload would unpack it again */
 	if(!sigdbFrame.hasAttribute('src')) {
 		sigdbFrame.src = `../sigdb/?embed${name === '' ? '' : `&q=${encodeURIComponent(name)}`}`;
 	} else if(field && name !== '' && field.value !== name) {
@@ -3201,19 +2951,16 @@ function showSignatures(focus = true): void {
 		focusSignatures();
 	}
 }
-/* the database unpacks in the background once the page is idle, so the tab opens at once */
+/* Unpacks in the background once idle, so the tab opens at once. */
 (window.requestIdleCallback ?? ((f: () => void) => setTimeout(f, 3000)))(() => showSignatures(false));
 
-/** how the files of a project run together, for a project of scripts rather than a notebook; a click shows the lints with the fix */
 async function showFileOrder(built: FlowrAnalyzer): Promise<void> {
 	const host = document.getElementById('projstatus');
-	/* every file with what it reads of the others, also when a main.R sources them all */
 	const [cells, facts] = await unitsOf(built);
 	if(host === null || cells.length > 0) {
 		host?.toggleAttribute('hidden', true);
 		return;
 	}
-	/* the fix of the lint rule adds the main.R, the same one the lints tab offers */
 	const fix = () => void built.query([{ type: 'linter', rules: ['project-entry-point'] }]).then(answer => {
 		const found = (answer.linter.results['project-entry-point'] as { results?: readonly { quickFix?: readonly LintQuickFix[] }[] } | undefined)?.results ?? [];
 		applyFixes(found.flatMap(f => f.quickFix ?? []));
@@ -3221,7 +2968,6 @@ async function showFileOrder(built: FlowrAnalyzer): Promise<void> {
 	showProjectStatus(host, facts, built.flowrConfig.notebook, projectEntry(built), i => fileName(facts[i].cell.file), file => openFile(files.find(f => file.endsWith(f.name))?.name ?? file), fix);
 }
 
-/** the tabs the page fills itself, only the open one being built */
 function showExtraTabs(): void {
 	const graphs = section(GraphsTab);
 	tabs.pane(SignaturesTab);
@@ -3232,7 +2978,7 @@ function showExtraTabs(): void {
 	}
 }
 
-/** opens a graph flowR builds in mermaid.live; the tab opens on the click, else the browser takes it for a popup */
+/* Opened on the click, else the browser blocks it as a popup. */
 function openView(which: keyof typeof Views, label: string): void {
 	const tab = window.open('', '_blank');
 	showTook(`building the ${label}…`);
@@ -3248,12 +2994,9 @@ function openView(which: keyof typeof Views, label: string): void {
 		showTook(`that did not work: ${String(error)}`);
 	});
 }
-/** the menu entries that open these graphs in mermaid.live */
 const viewEntries = (views: readonly (readonly [keyof typeof Views, string])[]): MenuEntry[] => views.map(([which, label]) => ({ label, run: () => openView(which, label) }));
 const graphEntries = (): MenuEntry[] => ['Open in mermaid.live', ...viewEntries([['dataflow', 'dataflow graph'], ['cfg', 'control flow graph'], ['call', 'call graph'], ['ast', 'normalized AST']])];
-/** the last part of a path, what the playground calls a file */
 const fileName = (path: string | undefined) => path?.split(/[\\/]/).pop() ?? '?';
-/** the graphs of the cells of a notebook, and of the files of the project */
 const notebookEntries = ([cells]: readonly [readonly unknown[], readonly CellFacts[]]): MenuEntry[] => [
 	...cells.length === 0 ? [] : ['', 'Notebook cells in mermaid.live', ...viewEntries([['cells', 'cell dependency graph'], ['order', 'orders the cells run in']])],
 	'', 'Project files in mermaid.live', ...viewEntries([['files', 'file dependency graph'], ['file-orders', 'orders the files run in']])
@@ -3267,11 +3010,9 @@ moreButton.addEventListener('click', () => void analyzer().then(unitsOf).then(un
 	...notebookEntries(units)
 ])));
 
-/** what flowR rebuilds of a slice: one text, or one per file of the project */
 type Rebuilt = string | readonly { readonly path: string, readonly code: string }[];
 const rebuiltText = (code: Rebuilt): string => typeof code === 'string' ? code : code.map(f => `${fileBanner(f.path)}\n${f.code}`).join('\n\n');
 
-/** The bar over a slice and the lines under it, shared by the panel and the wide window. */
 function sliceParts(kept: readonly number[], asked: string | undefined, wide: boolean, code?: Rebuilt): HTMLElement[] {
 	let lines = code === undefined ? sliceLines(kept, wholeSlice) : el('div', 'slines rebuilt');
 	for(const part of code === undefined ? [] : typeof code === 'string' ? [{ path: undefined, code }] : code) {
@@ -3301,7 +3042,6 @@ function sliceParts(kept: readonly number[], asked: string | undefined, wide: bo
 	const adopt = button('sadopt', 'use as program', 'rewrite the program to what the slice keeps of it (ctrl+z takes it back)',
 		() => (widen.closest('dialog')?.close(), void adoptSlice(typeof code === 'string' ? code : undefined)));
 	bar.append(el('span', 'kept', code === undefined ? `${kept.length} of ${codeLines.length} lines of code` : `across ${files.filter(f => Analyzed.test(f.name)).length} files`), view, adopt, copy, widen);
-	/* the panel folds a long slice to the lines the room holds, at least a few, the wide window shows all */
 	const length = code === undefined ? kept.length : rebuiltText(code).split('\n').length;
 	if(!wide && length > FoldedSliceLines) {
 		lines.classList.add('folded');
@@ -3330,7 +3070,6 @@ function sliceTitle(asked: string | undefined): string {
 const iconButton = (cls: string, title: string, path: string, onClick: () => void) =>
 	withIcon(button(cls, '', title, onClick), `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${path}"/></svg>`, title);
 
-/** a row of buttons of which the pressed one is the current choice */
 function ways(label: string, options: readonly (readonly [string, string, () => void, boolean])[]): HTMLElement {
 	const group = el('span', 'ways');
 	group.setAttribute('role', 'group');
@@ -3343,7 +3082,6 @@ function ways(label: string, options: readonly (readonly [string, string, () => 
 	return group;
 }
 
-/** the fewest lines of a slice the panel shows when it folds the rest away */
 const FoldedSliceLines = 3;
 
 function showWideSlice(kept: readonly number[], asked: string | undefined, code?: Rebuilt): void {
@@ -3352,7 +3090,6 @@ function showWideSlice(kept: readonly number[], asked: string | undefined, code?
 
 const CellStart = /^# %%/;
 
-/** The slice as the lines it keeps under their original numbers, what it leaves out folded into a gap or stepped back. */
 function sliceLines(kept: readonly number[], inContext: boolean): HTMLElement {
 	const doc = editor.state.doc;
 	const keep = new Set(kept);
@@ -3410,12 +3147,10 @@ function showProject(project: ProjectQueryResult): void {
 	section(PlaygroundBox.Project, undefined, 'from the DESCRIPTION').append(list);
 }
 
-/** what the last slice was taken for, which is what replacing the program with it slices again */
 let lastCriteria: readonly string[] = [];
 
 const sameFile = (path: string | undefined, name: string): boolean => path === name || path?.endsWith(`/${name}`) === true;
 
-/** What the slice keeps of each file, unless `inlined` splices in the files `source()` pulls in. Each code cell gets the reconstruction within it. */
 async function slicedFiles(inlined: string | undefined): Promise<ReadonlyMap<string, string>> {
 	if(inlined !== undefined && inlineFiles) {
 		return new Map([[files[active].name, inlined]]);
@@ -3441,7 +3176,6 @@ async function slicedFiles(inlined: string | undefined): Promise<ReadonlyMap<str
 	}));
 }
 
-/** Replaces the program with the slice, keeping files like DESCRIPTION; the editor's history can take it back. */
 async function adoptSlice(inlined?: string): Promise<void> {
 	const sliced = await slicedFiles(inlined);
 	for(const [at, file] of files.entries()) {
@@ -3468,7 +3202,6 @@ function slicesFor(criteria: readonly string[]): object[] {
 	return criteria.length === 0 ? [] : intersect && criteria.length > 1 ? criteria.map(c => query([c])) : [query(criteria)];
 }
 
-/** everything the panel shows, from one analysis of the current text */
 async function analyze(): Promise<number> {
 	const started = performance.now();
 	/* what the analysis is of: the cells it finds belong to this text and file only */
@@ -3486,9 +3219,8 @@ async function analyze(): Promise<number> {
 	const idMap = normalized.idMap;
 	const answers = await built.query([
 		{ type: 'dependencies' },
-		/* off by default as a rule, but a script that does not parse is the first thing to say */
 		{ type: 'linter' }, { type: 'linter', rules: ['syntactically-valid'] },
-		/* what only a tab shows is computed only while it is open */
+		/* Computed only while its tab is open. */
 		...tabs.selected === PlaygroundBox.Contracts ? [{ type: 'inspect-fn-guards' }] : [],
 		...files.some(f => /(^|\/)DESCRIPTION$/.test(f.name)) ? [{ type: 'project' }] : [],
 		...tabs.selected === PlaygroundBox.Slice ? slicesFor(lastCriteria = pinnedCriteria().length > 0 ? pinnedCriteria() : criterion === undefined ? [] : [criterion]) : []
@@ -3520,9 +3252,7 @@ async function analyze(): Promise<number> {
 		.map(id => idMap?.get(id as never)).filter(node => elsewhere(node) === undefined).map(node => SourceRange.getStartLine(node?.location))
 		.filter((l): l is number => typeof l === 'number'));
 	const sliceLinesOf = sliced.map(r => linesOf(r.slice?.result)).reduce<number[] | undefined>((a, b) => a?.filter(l => b.includes(l)) ?? b, undefined) ?? [];
-	/* a removal slice keeps what is left once its lines are gone, which is the program one goes on with */
 	const doc = editor.state.doc;
-	/* the lines that hold code, which a slice keeps a share of: not the prose, fences, and blank lines of a notebook */
 	codeLines = withClosers(linesOf([...idMap?.entries() ?? []].filter(([, node]) => node.info.parent !== undefined).map(([id]) => id)));
 	const sliceWithClosers = withClosers(sliceLinesOf);
 	const keptLines = direction !== 'removal' || sliced.length === 0 ? sliceWithClosers : codeLines.filter(l => !sliceWithClosers.includes(l));
@@ -3534,7 +3264,6 @@ async function analyze(): Promise<number> {
 		dim();
 		remember();
 	}, 'dim', el('span', 'wide', ' the rest'));
-	/* the same pair the landing page offers: what this value is built from, or what depends on it */
 	const sliceBody = section(PlaygroundBox.Slice, undefined, sliceTitle(asked), ways('which way to slice', ([
 		[SliceDirection.Backward, 'origin', 'what this value is built from'],
 		[SliceDirection.Forward, 'impact', 'what depends on this value'],
@@ -3554,7 +3283,6 @@ async function analyze(): Promise<number> {
 	showWide = false;
 	sliceBody.append(slice);
 
-	/* whatever the dependencies query answers with, so a new category shows up here without a second list */
 	const answered = Object.entries(answers.dependencies ?? {}).filter((e): e is [string, readonly Dependency[]] => Array.isArray(e[1]));
 	const flat = answered.flatMap(([kind, list]) => list.map(entry => {
 		const node = idMap?.get(entry.nodeId as never);
@@ -3564,7 +3292,6 @@ async function analyze(): Promise<number> {
 		return { kind, entry, node, value, call, file, line: file === undefined ? SourceRange.getStartLine(node?.location) : undefined };
 	}));
 	attached = new Set(flat.filter(d => d.kind === 'library' && d.value !== undefined).map(d => d.value as string));
-	/* where each package is asked for, so hovering its name says what this script does with it */
 	attachedLines.clear();
 	qualifiedLines.clear();
 	for(const d of flat) {
@@ -3615,21 +3342,19 @@ async function analyze(): Promise<number> {
 
 	const found = Object.entries(answers.linter?.results ?? {}).flatMap(([rule, per]) =>
 		(per?.results ?? []).map(f => {
-			/* the linter names the file of a finding, which may be another one of the project than the one shown */
 			const named = f.loc?.[4];
 			const file = named === undefined ? elsewhere(idMap?.get([f.involvedId ?? []].flat()[0] as never)) : named === files[active].name ? undefined : named;
-			/* a finding about the project as a whole points at no line, which the linter writes as a negative one */
+			/* A project-wide finding has no line; the linter writes a negative one. */
 			const at = (f.loc?.[0] ?? 0) > 0 ? f.loc?.[0] : undefined;
 			const loc = file === undefined && at !== undefined ? f.loc : undefined;
 			return { rule, file, at, line: loc?.[0], loc, quickFix: f.quickFix ?? [], message: explain(rule, f, per?.['.meta']) };
 		})).sort((a, b) => Number(b.rule === SyntaxRule) - Number(a.rule === SyntaxRule) || Number(isError(b.rule)) - Number(isError(a.rule)));
-	/* flowR skips what it cannot parse, so whatever follows the first such spot may only look unused, dead or empty */
+	/* flowR skips unparsable code, so later findings may be spurious. */
 	const brokenAt = found.filter(f => f.rule === SyntaxRule && f.file === undefined).map(f => f.line).filter((l): l is number => l !== undefined).sort((a, b) => a - b)[0];
 	const followUp = (f: { rule: string, file?: string, line?: number }): string | undefined => brokenAt !== undefined && f.rule !== SyntaxRule && f.file === undefined && f.line !== undefined && f.line >= brokenAt
 		? `The syntax error in line ${brokenAt} may be the cause: flowR leaves out the code it cannot parse, so what follows can look unused, dead or empty. Fix that first.` : undefined;
 	const marked = found.flatMap(f => {
 		const [startLine, startCol, endLine, rawEnd] = f.loc ?? [];
-		/* a rule may point outside this file, e.g. at the project around it; a syntax error may span lines, so its first one is marked */
 		if(startLine === undefined || startCol === undefined || rawEnd === undefined || (startLine !== endLine && f.rule !== SyntaxRule) || startLine < 1 || startLine > editor.state.doc.lines) {
 			return [];
 		}
@@ -3642,7 +3367,6 @@ async function analyze(): Promise<number> {
 		}];
 	});
 	editor.dispatch({ effects: setLints.of(marked) });
-	/* the lint rule on the cell order derived these already, so this costs no analysis; a transcript reaches flowR as a script, so its commands are named here */
 	const transcript = isRSession(files[active].name, textOf(active)) ? parseRSession(textOf(active)).flatMap(c => c.kind === 'input' ? [{ from: c.firstLine, to: c.firstLine + c.lines.length - 1 }] : []) : undefined;
 	const cells = await analyzeNotebook(built, transcript);
 	const split = transcript === undefined ? await splitForCycle(built) : undefined;
@@ -3658,7 +3382,6 @@ async function analyze(): Promise<number> {
 		found.length === 0 ? undefined : [errors > 0 ? counted(errors, 'error') : '', found.length > errors ? counted(found.length - errors, 'warning') : ''].filter(Boolean).join(' · '), acts);
 	const lints = el('div', 'lints');
 	lints.dataset.mark = PlaygroundBox.Lints;
-	/* one rule may report several findings on a line (two undefined names in one call), so the column and message tell them apart */
 	const lintKeyOf = (f: typeof found[number]): string => `${f.rule}@${f.file ?? ''}:${f.at ?? ''}:${f.loc?.[1] ?? ''}:${f.message}`;
 	const rowsOf = new Map<string, HTMLElement[]>();
 	for(const f of found) {
@@ -3671,16 +3394,12 @@ async function analyze(): Promise<number> {
 			chip.classList.add('fixable');
 			chip.append(el('span', 'offer', 'fix'));
 		}
-		/* a narrow panel cuts the name short, so the whole of it waits under the pointer */
 		chip.title = f.quickFix.length > 0 ? `${f.rule}: ${uniqueArray(f.quickFix.map(fix => fix.description)).join('; ')}` : f.rule;
 		if(f.quickFix.length > 0) {
 			chip.addEventListener('click', event => (event.stopPropagation(), applyFixes(f.quickFix)));
 		}
-		/* one element per finding, so the hover lights the whole row; the columns still line up
-		   because the row borrows the surrounding grid */
 		const line = el('div', 'lint');
 		line.dataset.category = chip.dataset.category;
-		/* alt-click makes a link out of this one finding, which is how a new rule gets shown off */
 		line.dataset.mark = f.line === undefined ? `lint:${f.rule}` : `lint:${f.rule}@${f.line}`;
 		line.title = 'a click goes there, alt-click highlights this finding in the link';
 		line.append(chip, said, el('span', 'at', f.file === undefined ? f.line ? `L${f.line}` : 'project' : `${f.file}${f.at ? `:${f.at}` : ''}`));
@@ -3707,7 +3426,6 @@ async function analyze(): Promise<number> {
 			continue;
 		}
 		const of = found.filter(f => f.rule === rule);
-		/* most messages name what they are about in backticks, which makes for a better summary than a count alone */
 		const names = of.map(f => /`([^`]+)`/.exec(f.message)?.[1]);
 		const summary = names.every(n => n !== undefined) ? `${of.length} findings: ${uniqueArray(names).join(', ')}` : `${of.length} findings`;
 		const chip = ruleChip(rule);
@@ -3748,9 +3466,7 @@ async function analyze(): Promise<number> {
 	return took;
 }
 
-/** how many contracts the panel shows open, more start folded */
 const OpenContracts = 3;
-/** what each function of the script asks of its calls, one card per definition */
 function showContracts(contracts: readonly ProgramContract[] | undefined): void {
 	const body = section(PlaygroundBox.Contracts, contracts?.length, contracts === undefined || contracts.length === 0 ? undefined : 'inferred, what a call has to fulfill');
 	if(contracts === undefined) {
@@ -3763,7 +3479,6 @@ function showContracts(contracts: readonly ProgramContract[] | undefined): void 
 	const list = el('div', 'contracts');
 	list.dataset.mark = PlaygroundBox.Contracts;
 	for(const c of contracts) {
-		/* each contract folds on its own, open while there are few */
 		const row = el('details', 'card fncontract');
 		row.open = contracts.length <= OpenContracts;
 		row.append(el('summary', 'tcall', `${c.name}(${c.formals.join(', ')})`), contractCard(c.name, c.formals, c.guards, { program: c }, place => reveal(place.file, place.line)));
@@ -3775,7 +3490,6 @@ function showContracts(contracts: readonly ProgramContract[] | undefined): void 
 let wholeSlice = shared.wholeSlice;
 let inlineFiles = shared.inline;
 
-/* whether the lines outside the slice step back in the editor, what the last slice kept, and which way it runs */
 let dimOutside = shared.dim, lastKept: readonly number[] = [], codeLines: readonly number[] = [];
 let working = false, again = false;
 async function run(): Promise<void> {
@@ -3801,7 +3515,6 @@ async function run(): Promise<void> {
 	}
 }
 
-/* typing re-runs the analysis on its own, once the typing pauses */
 let timer = 0;
 function schedule(delay = 700): void {
 	clearTimeout(timer);
@@ -3816,11 +3529,8 @@ function showExample(project: readonly [string, string][], note: string, open = 
 	openFile(open, () => (scrolledTo.clear(), files.splice(0, files.length, ...project.map(([name, text]) => ({ name, state: fileState(name, text) })))));
 	showTab(false);
 	config.dispatch({ changes: { from: 0, to: config.state.doc.length, insert: Defaults } });
-	/* an example is the script together with everything a link says about it, so what was folded away,
-	   highlighted, or sliced the other way comes back as well. The pane sizes and the repl stay as they
-	   are: those are how one works, not what one is looking at */
+	/* An example is the script plus its link state; pane sizes and the repl are not part of it. */
 	marks.length = 0;
-	/* what earlier runs left in R and printed belongs to the code they ran, not to this one */
 	for(const id of ['runrclear', 'runrclose']) {
 		document.getElementById(id)?.click();
 	}
@@ -3833,16 +3543,14 @@ function showExample(project: readonly [string, string][], note: string, open = 
 	remember();
 	showShared(note);
 }
-/* the site keeps the playgrounds of the last releases (see `keep-playground-versions.ts`), which open with the same script */
+/* The site keeps past releases' playgrounds, which open the same script. */
 const siteRoot = location.pathname.replace(/v\/[^/]+\/?$/, '');
 const versionTag = document.getElementById('version');
 const release = versionTag?.dataset.release?.replace(/^v/, '');
-/* a kept playground reads the current release off the page the site serves, which it patches anyway and so is cached */
 const currentRelease = siteRoot === location.pathname ? Promise.resolve(release)
 	: fetch(`${siteRoot}index.html`).then(r => r.ok ? r.text() : '', () => '').then(page => /data-release="v?([^"]+)"/.exec(page)?.[1]);
 void Promise.all([fetch(`${siteRoot}v/index.json`).then(r => r.ok ? r.json() as Promise<string[]> : [], () => []), currentRelease]).then(([versions, current]: [readonly string[], string | undefined]) => {
 	const go = (to: string) => () => location.assign(`${to}${location.search}${location.hash}`);
-	/* a link that insists on a release opens it, or the kept one of the same minor release */
 	const asked = shared.release;
 	if(asked !== undefined && asked !== release) {
 		const minor = (v: string) => v.split('.').slice(0, 2).join('.');
@@ -3863,7 +3571,7 @@ void Promise.all([fetch(`${siteRoot}v/index.json`).then(r => r.ok ? r.json() as 
 });
 
 document.querySelector('[data-sample]')?.addEventListener('click', () => showExample(example.project, 'the example is back', example.open));
-/* a reset turns its arrow once around; the class goes again so the next click turns it again */
+/* Class is removed so the next click turns the arrow again. */
 for(const button of document.querySelectorAll<HTMLElement>('.spins')) {
 	button.addEventListener('click', () => {
 		button.classList.remove('spinning');
@@ -3873,10 +3581,6 @@ for(const button of document.querySelectorAll<HTMLElement>('.spins')) {
 	button.addEventListener('animationend', () => button.classList.remove('spinning'));
 }
 
-/**
- * Copies the link that brings this playground back, which the button and `ctrl+s` both ask for.
- * The cursor is written here rather than in {@link remember}, so the address bar does not churn on every click.
- */
 function copyLink(pinned?: string): void {
 	const fields = [...shareFields().filter(([key]) => key !== 'r'), ...pinned === undefined ? [] : [['r', pinned] as [string, string]]];
 	const head = editor.state.selection.main.head;
@@ -3885,7 +3589,6 @@ function copyLink(pinned?: string): void {
 		fields.push(['p', `${line.number}:${head - line.from + 1}`]);
 	}
 	const hash = Playground.hash(fields);
-	/* the link of a release goes to the site's playground, which sends it on to wherever that release is kept */
 	const link = (pinned === undefined ? location.href.replace(/#.*$/, '') : location.origin + siteRoot) + (hash.length > 0 ? `#${hash}` : '');
 	void navigator.clipboard?.writeText(link).then(
 		() => showShared('link copied'),
@@ -3902,7 +3605,6 @@ function copyLink(pinned?: string): void {
 
 document.getElementById('share')?.addEventListener('click', () => copyLink());
 
-/* there is nothing to save here, so `ctrl+s` keeps the script the only way this page can: as a link */
 document.addEventListener('keydown', event => {
 	if((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's') {
 		event.preventDefault();
@@ -3917,7 +3619,6 @@ editor.dom.addEventListener('click', event => {
 		toggleMark(markUnderPointer(event), event.shiftKey);
 	}
 });
-/* alt-m marks what the cursor is on, which is what alt-click does to what the pointer is on */
 editor.dom.addEventListener('keydown', event => {
 	if(event.altKey && (event.key === 'm' || event.key === 'M')) {
 		event.preventDefault();
@@ -3927,7 +3628,7 @@ editor.dom.addEventListener('keydown', event => {
 	}
 });
 
-/* alt-click marks a row rather than doing what a plain click on it does, so it runs before the row does */
+/* Runs before the row's own click handler. */
 document.addEventListener('click', event => {
 	const row = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-mark]');
 	if(event.altKey && row !== null && row !== undefined) {
@@ -3938,18 +3639,12 @@ document.addEventListener('click', event => {
 }, true);
 
 if(shared.config !== undefined) {
-	readSettings();   /* a configuration from the link is what the first analysis has to run with */
+	readSettings();
 }
 
-/**
- * flowR's own repl over the script in the editor: the page hands {@link replProcessAnswer} a place to write
- * to and lets it dispatch, so every command the repl carries is here and none of them is written twice.
- * What needs a machine (an R session, files, the scripts) says so itself when asked.
- */
 const replOut = document.getElementById('replout');
 const replIn = document.getElementById('replin') as HTMLInputElement | null;
 
-/** commands like `:dataflow*` answer with a url, and a url one cannot click is a url one has to select */
 const Url = /(https?:\/\/\S+)/g;
 
 function say(text: string, how?: string): void {
@@ -3964,7 +3659,6 @@ function say(text: string, how?: string): void {
 		}
 		const link = blank(el('a'));
 		link.href = part;
-		/* the whole base64 of a graph is unreadable and endless, so the link says where it goes */
 		link.textContent = part.length > 60 ? `${part.slice(0, part.indexOf('#') + 1) || part.slice(0, 40)}…` : part;
 		link.title = part;
 		line.append(link);
@@ -3973,11 +3667,7 @@ function say(text: string, how?: string): void {
 	replOut.scrollTop = replOut.scrollHeight;
 }
 
-/**
- * A command that shells out to one of flowR's scripts (`:benchmark`, `:slicer`, ...) needs a machine to run
- * it on, which a page is not. They are refused before the repl gets to try, statement by statement, the same
- * way {@link replProcessAnswer} splits them.
- */
+/* Shell-out commands are refused up front: they need a machine a page is not. */
 function refusedScript(line: string): string | undefined {
 	for(const statement of splitAtEscapeSensitive(line, false, /^;\s*:/)) {
 		const name = /^\s*:(\S+)/.exec(statement)?.[1];
@@ -3990,7 +3680,6 @@ function refusedScript(line: string): string | undefined {
 
 const replSink: ReplOutput = {
 	formatter: voidFormatter,
-	/* a command may colour its own output whatever the formatter says, and `[0m` is not a colour here */
 	stdout:    text => say(stripAnsi(text)),
 	stderr:    text => say(stripAnsi(text), 'bad')
 };
@@ -3998,20 +3687,13 @@ const replSink: ReplOutput = {
 const replHistory: string[] = [];
 let replAt = 0;
 
-/** how many repl commands a link carries, so a showcase stays a showcase and not a program */
 const MaxSharedCommands = 8;
 
-/** the commands typed into the repl, which a link carries so a showcase opens on what it showed */
 let replSaid: string[] = shared.said;
 
-/**
- * What the line typed so far can go on with, as a list above it that follows the typing: flowR's own completer
- * decides, so the page offers exactly what the terminal repl does, and says what each command is for.
- */
 const replHints = document.getElementById('replhints');
 let hints: { insert: string, label: string, says: string, docs?: string }[] = [];
 let hintsFrom = '';
-/** the hint the arrow keys moved to, none until they move */
 let hinted = -1;
 
 function showHints(): void {
@@ -4021,7 +3703,6 @@ function showHints(): void {
 	const line = replIn.value;
 	const [options, fragment, labels] = line.trim().length === 0 ? [[], ''] : computeCompletions(line, settings ?? FlowrConfig.default());
 	hintsFrom = fragment;
-	/* an alias is a second name for a command already listed, so it joins that row rather than taking its own */
 	const commandOf = (insert: string) => getCommand(/^:(\S+) $/.exec(insert)?.[1] ?? '');
 	hints = options.filter(option => option.trim() !== fragment && !commandOf(option)?.aliases.includes(option.trim().slice(1))).map(insert => {
 		const shown = insert.trim();
@@ -4089,7 +3770,6 @@ replIn?.addEventListener('keydown', event => {
 		if(!open) {
 			showHints();
 		}
-		/* one option, or one picked with the arrows, goes in; otherwise the list is the answer */
 		if(hints.length === 1 || hinted >= 0) {
 			takeHint(Math.max(hinted, 0));
 		}
@@ -4126,7 +3806,6 @@ replIn?.addEventListener('keydown', event => {
 	runRepl(line);
 });
 
-/** runs one repl line and, if it is a command, keeps it for the link */
 function runRepl(line: string): void {
 	say(`R> ${line}`, 'said');
 	const refused = refusedScript(line);
@@ -4134,14 +3813,13 @@ function runRepl(line: string): void {
 		say(refused, 'bad');
 		return;
 	}
-	/* bare R runs for real, in the R session the run button shares, so a run's leftovers can be inspected */
+	/* Bare R runs for real in the shared R session, so leftovers can be inspected. */
 	if(!line.trimStart().startsWith(':')) {
 		if(replOut !== null) {
 			void evalInR(line, packagesOf, say, replOut);
 		}
 		return;
 	}
-	/* only the commands travel, a link is not a place for a program */
 	replSaid = [...replSaid.filter(other => other !== line), line].slice(-MaxSharedCommands);
 	remember();
 	void analyzer()
@@ -4150,7 +3828,6 @@ function runRepl(line: string): void {
 }
 say('flowR\'s repl, over whatever the editor holds. :help lists what it knows, tab completes.');
 say('Plain R runs in your browser with webR, in the active session, so after a run its variables are here.', 'note');
-/* a link that carried commands opens on their answers, which is what it was sent for */
 if(replSaid.length > 0) {
 	(document.getElementById('repl') as HTMLDetailsElement | null)?.setAttribute('open', '');
 	for(const line of replSaid) {
@@ -4160,20 +3837,13 @@ if(replSaid.length > 0) {
 	replAt = replHistory.length;
 }
 
-/**
- * The two things one drags: how wide the code pane is and how much room the repl gets. Both are written
- * into the page as a custom property, and from there into the link, so a shared example opens laid out the
- * way it was left.
- */
+/* Drag widths are written into the page, and so into the link. */
 function draggable(handle: HTMLElement | null, property: string, begin: () => number, measure: (event: PointerEvent, from: PointerEvent, begun: number) => string): void {
 	handle?.addEventListener('pointerdown', start => {
 		start.preventDefault();
 		handle.setPointerCapture(start.pointerId);
-		/* what it measured before the drag: reading it again on every move would compound the delta */
 		const begun = begin();
 		const drag = (at: PointerEvent) => document.documentElement.style.setProperty(property, measure(at, start, begun));
-		/* a release, a touch the browser took over for scrolling, and a handle that folded away under the
-		   pointer all end the capture, and so the drag */
 		const done = () => {
 			handle.removeEventListener('pointermove', drag);
 			handle.removeEventListener('lostpointercapture', done);
@@ -4189,7 +3859,6 @@ const between = (low: number, value: number, high: number): number => Math.min(M
 const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize);
 const replBody = () => document.getElementById('repl')?.querySelector('.body')?.getBoundingClientRect().height ?? 224;
 
-/* a pane is at least as wide as the grid lets the panel get; dragged past half of that, it folds away */
 const splitBox = document.querySelector<HTMLElement>('.split');
 function fold(split: string): void {
 	const at = parseFloat(split);
@@ -4201,7 +3870,6 @@ function fold(split: string): void {
 		delete splitBox.dataset.fold;
 	}
 }
-/* where the bar was before it folded, which a click on the folded bar goes back to */
 let unfolded = '';
 draggable(document.getElementById('divider'), '--split', () => 0, at => {
 	const box = splitBox?.getBoundingClientRect();
@@ -4217,7 +3885,6 @@ draggable(document.getElementById('divider'), '--split', () => 0, at => {
 	fold(split);
 	return split;
 });
-/* a click on the folded bar, rather than a drag off it, brings the pane back to where it was */
 let foldedOnPress: string | undefined;
 document.getElementById('divider')?.addEventListener('pointerdown', () => {
 	foldedOnPress = splitBox?.dataset.fold;
@@ -4233,7 +3900,6 @@ document.getElementById('divider')?.addEventListener('click', () => {
 draggable(document.getElementById('treegrip'), '--tree-width', () => tree.getBoundingClientRect().width,
 	(at, from, begun) => `${Math.round(between(7 * rem(), begun + at.clientX - from.clientX, 30 * rem()))}px`);
 
-/* the repl folds the same way: dragged down past half its least height, it closes and keeps the height it had */
 draggable(document.getElementById('replgrip'), '--repl-height', replBody, (at, from, begun) => {
 	const least = 6 * rem(), height = begun + (from.clientY - at.clientY);
 	if(height < least / 2) {
@@ -4243,8 +3909,6 @@ draggable(document.getElementById('replgrip'), '--repl-height', replBody, (at, f
 	return `${Math.round(between(least, height, window.innerHeight * 0.8))}px`;
 });
 
-/* the R output grows downwards, into the analysis below it, while the bars under that stay put; dragged to
-   within a few lines of them, the analysis folds away entirely rather than leaving a clipped sliver */
 draggable(document.getElementById('runrgrip'), '--runr-height', () => document.getElementById('runr')?.getBoundingClientRect().height ?? 0, (at, from, begun) => {
 	const right = document.querySelector<HTMLElement>('.right');
 	const bars = [...right?.children ?? []].filter(child => child.id !== 'runr' && child.id !== 'panel')
@@ -4256,14 +3920,12 @@ draggable(document.getElementById('runrgrip'), '--runr-height', () => document.g
 	return `${Math.round(folded ? room : height)}px`;
 });
 
-/* a link that was shared with a layout opens with it */
 for(const [property, value] of [['--split', shared.split], ['--repl-height', shared.repl]] as const) {
 	if(value !== undefined && /^[\d.]+(%|px)$/.test(value)) {
 		document.documentElement.style.setProperty(property, value);
 	}
 }
 fold(document.documentElement.style.getPropertyValue('--split') || '50');
-/* opening it is what someone does to type into it */
 document.getElementById('repl')?.addEventListener('toggle', () => {
 	if((document.getElementById('repl') as HTMLDetailsElement | null)?.open) {
 		replIn?.focus();
@@ -4274,8 +3936,6 @@ if(shared.replOpen) {
 	(document.getElementById('repl') as HTMLDetailsElement | null)?.setAttribute('open', '');
 }
 
-/* a link that carried a cursor opens on it; otherwise the cursor starts on the call in the last line,
-   because slicing for `library` says nothing worth reading */
 const start = (() => {
 	if(shared.cursor !== undefined) {
 		const line = editor.state.doc.line(Math.min(shared.cursor.line, editor.state.doc.lines));

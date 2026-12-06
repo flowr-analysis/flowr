@@ -1,7 +1,4 @@
-/**
- * Serves `wiki/` on localhost so the generated pages (e.g. the playground) can be tried as GitHub Pages would
- * serve them. Usage: `ts-node scripts/serve-wiki.ts [page] [port]`, e.g. `playground/ 8000`.
- */
+// Serves `wiki/` on localhost: `ts-node scripts/serve-wiki.ts [page] [port]`
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
@@ -24,7 +21,7 @@ const Types: Readonly<Record<string, string>> = {
 const ReloadPath = '/__reload';
 const ReloadScript = `<script>new EventSource('${ReloadPath}').onmessage = () => location.reload();</script>`;
 
-/** Serves `wiki/`; with `live`, the returned function reloads every served page. */
+/** Serves `wiki/`; with `live`, the returned function reloads every served page */
 export function serveWiki(page = '', port = 8000, live = false): () => void {
 	const listening = new Set<http.ServerResponse>();
 	const server = http.createServer((req, res) => {
@@ -53,7 +50,6 @@ export function serveWiki(page = '', port = 8000, live = false): () => void {
 				.end(live && type === 'text/html' ? content.toString().replace('</body>', `${ReloadScript}</body>`) : content);
 		});
 	});
-	/* a busy port (often an earlier preview) moves on to the next one instead of failing */
 	function listen(at: number): void {
 		server.once('error', (e: NodeJS.ErrnoException) => {
 			if(e.code !== 'EADDRINUSE') {

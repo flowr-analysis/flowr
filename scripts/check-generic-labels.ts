@@ -1,5 +1,4 @@
-// Check the `Generic` labels of the built-in store against a synced signature database, which the test suite
-// does not load (see `test/functionality/test-setup.ts`).
+// Checks the `Generic` labels of the built-in store against a synced signature database (not loaded by the tests)
 import { info } from './script-log';
 import { FlowrAnalyzerBuilder } from '../src/project/flowr-analyzer-builder';
 import { BuiltInIndex, inferFnProps } from '../src/dataflow/environments/query-fn-props';

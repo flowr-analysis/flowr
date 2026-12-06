@@ -1,6 +1,6 @@
 import { describe } from 'vitest';
 import { withTreeSitter } from '../_helper/shell';
-import { benchmarkSearch } from '../_helper/search';
+import { benchmarkLazySearch, benchmarkSearch } from '../_helper/search';
 import { FlowrSearchGenerator as Q } from '../../../src/search/flowr-search-builder';
 import { FlowrFilter } from '../../../src/search/flowr-search-filters';
 import { type CfgInformationArguments, Enrichment } from '../../../src/search/search-executor/search-enrichers';
@@ -113,5 +113,28 @@ write.table(data.frame(), file="table.txt")
 			const functions = computeReadFunctions(DefaultBuiltinConfig).concat(computeWriteFunctions(DefaultBuiltinConfig)).map(f => f.name);
 			benchmarkSearch('large function finder', parser, code, functionFinderUtil.createSearch(functions));
 		});
+	});
+
+	describe('lazy search', () => {
+		// small AST
+		benchmarkLazySearch(
+			'~60 nodes',
+			parser,
+			'x <- 1\n'.repeat(20),
+			Q.get({ filePathRegex: '^$', name: 'x' })
+				.filter(FlowrFilter.DropEmptyArguments)
+				.unique()
+		);
+
+		// large AST
+		benchmarkLazySearch(
+			'~6000 nodes',
+			parser,
+			'x <- 1\n'.repeat(2000),
+			Q.all()
+				.filter(FlowrFilter.DropEmptyArguments)
+				.unique()
+				.first()
+		);
 	});
 }));

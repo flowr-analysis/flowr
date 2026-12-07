@@ -1201,9 +1201,13 @@ function cellRunning(file: string, markdown: boolean, run: CellRunner): { readon
 	};
 	function blocks(state: EditorState): DecorationSet {
 		const code = codeCells(cellsOf(state, markdown));
+		const notes = [...nextStatus(state, cellsOf(state, markdown), ran(state))].flatMap(([from, [mark, note]]) => {
+			const cell = code.find(c => c.from === from);
+			return note === '' || cell === undefined ? [] : [Decoration.widget({ widget: new NextNote(mark, note), block: true, side: 1 }).range(state.doc.line(Math.min(cell.head ?? cell.from, state.doc.lines)).to)];
+		});
 		return Decoration.set([...[...outputs].filter(([index]) => code[index] !== undefined).map(([index, box]) => {
 			return Decoration.widget({ widget: new CellOutput(box), block: true, side: 1 }).range(lastLine(state.doc, code[index]).to);
-		}), ...inlineChips(state, markdown, inlineValues)], true);
+		}), ...notes, ...inlineChips(state, markdown, inlineValues)], true);
 	}
 	const shown = StateField.define<DecorationSet>({
 		create:  blocks,
@@ -1286,7 +1290,7 @@ const NextIcons: Record<NextStep, string> = {
 	[NextStep.Strands]: '<path d="M8 1.3l7.2 12.4H.8z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M8 6v3.6" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="11.8" r=".9" fill="#fff"/>'
 };
 
-/** the badge of a next step, an icon and a word (so not color alone) with the reason as its tooltip, and the reason itself beside the cell */
+/** the badge of a next step, an icon and a word (so not color alone) with the reason as its tooltip; the reason itself is the block below the header */
 function nextBadge([mark, note]: NextMark): HTMLElement {
 	const badge = el('span', `cm-cell-next cm-cell-next-${mark}`);
 	const label = note === '' ? mark : `${mark}: ${note}`;
@@ -1298,10 +1302,23 @@ function nextBadge([mark, note]: NextMark): HTMLElement {
 	svg.setAttribute('aria-hidden', 'true');
 	svg.innerHTML = NextIcons[mark];
 	badge.append(svg, el('span', 'cm-cell-next-label', mark));
-	if(note !== '') {
-		badge.append(el('span', 'cm-cell-next-note', note));
-	}
 	return badge;
+}
+
+/** the reason of a next step in its own block below the cell header, so it never covers code */
+class NextNote extends WidgetType {
+	constructor(readonly mark: NextStep, readonly note: string) {
+		super();
+	}
+	eq(other: NextNote): boolean {
+		return other.mark === this.mark && other.note === this.note;
+	}
+	toDOM(): HTMLElement {
+		return el('div', `cm-cell-next-note cm-cell-next-${this.mark}`, this.note);
+	}
+	ignoreEvent(): boolean {
+		return true;
+	}
 }
 
 class RunButton extends WidgetType {
@@ -1834,7 +1851,7 @@ const cellLook = EditorView.theme({
 	'.cm-cell-next':                                                  { display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: '.25rem', fontFamily: 'system-ui, sans-serif', fontSize: '.68rem', minWidth: '0', cursor: 'help', '--next': 'var(--muted)' },
 	'.cm-cell-next svg':                                              { width: '.9rem', height: '.9rem', flex: 'none', color: 'var(--next)' },
 	'.cm-cell-next-label':                                            { fontWeight: '700', color: 'var(--next)', textTransform: 'uppercase', letterSpacing: '.04em' },
-	'.cm-cell-next-note':                                             { color: 'var(--muted)', whiteSpace: 'normal', textAlign: 'right', paddingLeft: '.3rem', borderLeft: '1px solid var(--border)' },
+	'.cm-cell-next-note':                                             { fontFamily: 'system-ui, sans-serif', fontSize: '.68rem', color: 'var(--muted)', whiteSpace: 'normal', overflowWrap: 'anywhere', padding: '.1rem .75rem .1rem 1rem', borderLeft: '2px solid var(--next)' },
 	'.cm-cell-next-safe':                                             { '--next': '#267c68' },
 	'.cm-cell-next-blocked':                                          { '--next': '#b8284e' },
 	'.cm-cell-next-strands':                                          { '--next': '#cc9600' },

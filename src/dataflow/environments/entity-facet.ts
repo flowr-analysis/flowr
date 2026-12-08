@@ -61,6 +61,12 @@ export enum EntityFacet {
 	ColumnLabels   = 'column-labels'
 }
 
+/** The facets a plot shows once, so that a later value replaces an earlier one where R replaces rather than draws again, as in a ggplot. */
+export const SingularFacets: ReadonlySet<EntityFacet> = new Set([
+	EntityFacet.Title, EntityFacet.Subtitle, EntityFacet.Caption, EntityFacet.Alt, EntityFacet.LabelX, EntityFacet.LabelY,
+	EntityFacet.LimitsX, EntityFacet.LimitsY, EntityFacet.LegendPosition
+]);
+
 /** Per formal of a function, the facet its argument sets. The key `...` covers every argument going to the dots. */
 export type EntityFacets = Readonly<Record<BrandedIdentifier, EntityFacet>>;
 
@@ -71,8 +77,18 @@ export const SideFacets: Readonly<Partial<Record<EntityFacet, readonly [bottom: 
 	[EntityFacet.Label]:      [EntityFacet.LabelX, EntityFacet.LabelY, EntityFacet.Subtitle, EntityFacet.LabelY]
 };
 
+/**
+ * A default R deparses from the code of an argument, as `hist(x)` is titled `Histogram of x`: the `prefix` and the code given for the formal `codeOf`,
+ * only if the formal `with` is given too, as `plot` labels its axes by the code of `x` and `y` only when it is given both.
+ */
+export interface CodeDefault {
+	readonly codeOf:  BrandedIdentifier
+	readonly prefix?: string
+	readonly with?:   BrandedIdentifier
+}
+
 /** The value R uses for a facet when no argument sets it, as `pch = 1` for `plot`. */
-export type FacetDefaults = Readonly<Partial<Record<EntityFacet, string | number | boolean>>>;
+export type FacetDefaults = Readonly<Partial<Record<EntityFacet, string | number | boolean | CodeDefault>>>;
 
 /** What a function tells about the plot or table it builds or adds to, stated in its built-in definition. */
 export interface EntityFacts {
@@ -84,4 +100,6 @@ export interface EntityFacts {
 	/** the formal whose argument sets the facet when no other argument does, as `y` of `legend("topright", c("a", "b"))` gives its entries */
 	readonly orElse?:   readonly [formal: BrandedIdentifier, facet: EntityFacet]
 	readonly defaults?: FacetDefaults
+	/** what `plot` draws for its result by the method of its class, as lines for a `density` */
+	readonly plotted?:  SemanticCallTags
 }

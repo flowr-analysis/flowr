@@ -21,6 +21,8 @@ interface Shown {
 	readonly comments?: readonly string[]
 	readonly device?:   string
 	readonly file?:     string
+	/** whether the version extends another one */
+	readonly extends?:  boolean
 }
 
 function shown(e: Entity, want: Shown): Shown {
@@ -41,7 +43,8 @@ function shown(e: Entity, want: Shown): Shown {
 		panels:   e.panels?.length ?? 0,
 		comments: e.comments ?? [],
 		device:   e.device?.function as string,
-		file:     e.file as string
+		file:     e.file as string,
+		extends:  e.extends !== undefined
 	};
 	return Object.fromEntries(Object.keys(want).map(k => [k, all[k as keyof Shown]])) as unknown as Shown;
 }
@@ -81,6 +84,19 @@ describe('Inspect Entity Query', withTreeSitter(parser => {
 		entities('text in the top margin is a subtitle', 'plot(1)\nmtext("S", side = 3)', [{ kind: 'plot', facets: { subtitle: ['"S"'], side: ['3'] } }]);
 		entities('a plot in a function is drawn by each call', 'f <- function(t) plot(1, main = t)\ng <- function(u) f(u)\ng("A")\ng("B")',
 			[{ kind: 'plot', facets: { title: ['"A"'] } }, { kind: 'plot', facets: { title: ['"B"'] } }]);
+		entities('hist is titled by the code of its data', 'x <- rnorm(9)\nhist(x)', [{ kind: 'plot', defaults: { title: ['"Histogram of x" (default)'], 'x-label': ['"x" (default)'] } }]);
+		entities('plot labels its axes by the code of x and y', 'plot(a, b^2)', [{ kind: 'plot', defaults: { 'plot-type': ['"p" (default)'], color: ['"black" (default)'], shape: ['1 (default)'], size: ['1 (default)'], 'x-label': ['"a" (default)'], 'y-label': ['"b^2" (default)'] } }]);
+		entities('an argument overrides par', 'par(col = "red")\nplot(1, col = "blue")', [{ kind: 'plot', facets: { color: ['"red" (overridden)', '"blue"'] } }]);
+		entities('a later par overrides an earlier one', 'par(col = "red")\npar(col = "green")\nplot(1)', [{ kind: 'plot', facets: { color: ['"red" (overridden)', '"green"'] } }]);
+		entities('a later title draws over an earlier one', 'plot(1, main = "A")\ntitle(main = "B")', [{ kind: 'plot', facets: { title: ['"A"', '"B"'] } }]);
+		entities('a density is plotted as a line', 'plot(density(x))', [{ kind: 'plot', marks: ['draws-lines'] }]);
+		entities('par restored by its old value', 'op <- par(col = "red")\nplot(1)\npar(op)\nplot(2)', [
+			{ kind: 'plot', facets: { color: ['"red"'] } }, { kind: 'plot', facets: { color: ['"red" (overridden)'] }, defaults: { 'plot-type': ['"p" (default)'], color: ['"black" (default)'], shape: ['1 (default)'], size: ['1 (default)'] } }
+		]);
+		entities('par set inside a function', 'f <- function() par(col = "red")\nf()\nplot(1)', [{ kind: 'plot', facets: { color: ['"red"'] } }]);
+		entities('options draw nothing', 'options(digits = 3)\nplot(1)', [{ kind: 'plot', layers: ['plot'], facets: {} }]);
+		entities('do.call', 'do.call(plot, list(1:10, main = "T"))', [{ kind: 'plot', facets: { title: ['"T"'] } }]);
+		entities('with', 'with(df, hist(x, main = "T"))', [{ kind: 'plot', facets: { title: ['"T"'] }, defaults: { 'x-label': ['"x" (default)'] } }]);
 		entities('the comment right above the plot', 'pdf("a.pdf")\n# Figure 1\nplot(1)\ndev.off()', [{ kind: 'plot', comments: ['Figure 1'] }]);
 	});
 
@@ -106,6 +122,27 @@ describe('Inspect Entity Query', withTreeSitter(parser => {
 		entities('ggpubr', 'library(ggpubr)\nggscatter(d, "a", "b", title = "T")', [{ kind: 'plot', marks: ['draws-points'], facets: { x: ['"a"'], y: ['"b"'], title: ['"T"'] } }]);
 		entities('lattice densityplot', 'library(lattice)\ndensityplot(~ x, data = d, main = "T")', [{ kind: 'plot', marks: ['draws-distribution'], facets: { title: ['"T"'] } }]);
 		entities('ggtitle positionally', `${lib}ggplot(df) + ggtitle("T", "S")`, [{ kind: 'plot', facets: { title: ['"T"'], subtitle: ['"S"'] } }]);
+		entities('a printed plot is drawn on the open device', `${lib}p <- ggplot(df) + geom_point()\npng("a.png")\nprint(p)\ndev.off()`, [{ kind: 'plot', device: 'png', file: 'a.png' }]);
+		entities('an echoed plot is drawn on the open device', `${lib}p <- ggplot(df) + geom_point()\npng("a.png")\np\ndev.off()`, [{ kind: 'plot', device: 'png', file: 'a.png' }]);
+		const versions = `${lib}q <- ggplot(mtcars, aes(wt, mpg)) + geom_point()\nprint(q)\nq2 <- q + labs(title = "Weight")\n`;
+		entities('each place showing a plot shows a version of it', `${versions}q2\nq + geom_smooth()`, [
+			{ kind: 'plot', name: 'q', layers: ['ggplot', 'aes', 'geom_point'], facets: { x: ['~wt'], y: ['~mpg'] }, extends: false },
+			{ kind: 'plot', name: 'q2', layers: ['ggplot', 'aes', 'geom_point', 'labs'], facets: { x: ['~wt'], y: ['~mpg'], title: ['"Weight"'] }, extends: true },
+			{ kind: 'plot', layers: ['ggplot', 'aes', 'geom_point', 'geom_smooth'], facets: { x: ['~wt'], y: ['~mpg'] }, extends: true }
+		]);
+		entities('a saved version', `${versions}ggsave("a.png", q2)`, [
+			{ kind: 'plot', name: 'q', file: undefined, extends: false }, { kind: 'plot', name: 'q2', layers: ['ggplot', 'aes', 'geom_point', 'labs'], file: 'a.png', extends: true }
+		]);
+		entities('a later label replaces an earlier one', `${lib}ggplot(df) + labs(title = "A") + labs(title = "B")`, [{ kind: 'plot', facets: { title: ['"A" (overridden)', '"B"'] } }]);
+		entities('the name of a scale wins over labs', `${lib}ggplot(df) + scale_x_log10("M") + labs(x = "X")`, [{ kind: 'plot', facets: { 'x-label': ['"M"', '"X"'] } }]);
+		entities('the same plot arranged twice', `${lib}library(gridExtra)\na <- ggplot(df) + geom_point()\ngrid.arrange(a, a)`, [{ kind: 'plot' }, { kind: 'composite', panels: 2 }]);
+		entities('patchwork composes plots', `${lib}library(patchwork)\np1 <- ggplot(df) + geom_point()\np2 <- ggplot(df) + geom_line()\np1 | p2\np1 / p2 + plot_annotation(title = "T", tag_levels = "A")`, [
+			{ kind: 'plot', name: 'p1' }, { kind: 'plot', name: 'p2' }, { kind: 'composite', panels: 2 },
+			{ kind: 'composite', panels: 2, layers: ['plot_annotation'], facets: { title: ['"T"'], 'panel-label': ['"A"'] } }
+		]);
+		entities('a reassigned plot shown', `${lib}p <- ggplot(df) + geom_point()\np <- p + labs(title = "T")\np`, [{ kind: 'plot', name: 'p', layers: ['ggplot', 'geom_point', 'labs'], facets: { title: ['"T"'] } }]);
+		entities('ggsave saves the last plot', `${lib}ggplot(df) + geom_point()\nggsave("a.png")`, [{ kind: 'plot', file: 'a.png' }]);
+		entities('a lattice plot printed on a device', 'library(lattice)\np <- xyplot(y ~ x, data = d, main = "T")\npdf("a.pdf")\nprint(p)\ndev.off()', [{ kind: 'plot', device: 'pdf', file: 'a.pdf' }]);
 		entities('arranging plots makes a composite', `${lib}library(ggpubr)\na <- ggplot(df) + geom_point()\nb <- ggplot(df) + geom_line()\nggarrange(a, b, labels = c("A", "B"), ncol = 2)`,
 			[{ kind: 'plot', name: 'a' }, { kind: 'plot', name: 'b' }, { kind: 'composite', panels: 2, facets: { 'panel-label': ['["A","B"]'], panels: ['2'] } }]);
 	});
@@ -122,6 +159,9 @@ describe('Inspect Entity Query', withTreeSitter(parser => {
 		entities('gt spanners label columns', 'library(gt)\ngt(df) |> tab_spanner("G", columns = a)', [{ kind: 'table', facets: { 'column-labels': ['"G"'] } }]);
 		entities('styling hands the table on', 'library(kableExtra)\nkbl(df, caption = "C") %>% kable_styling() %>% add_header_above(c(" " = 1, "G" = 2)) %>% footnote(general = "N")',
 			[{ kind: 'table', facets: { caption: ['"C"'], 'column-labels': ['<c(" " = 1, "G" = 2)>'], note: ['"N"'] } }]);
+		entities('a named vector in a variable keeps its names', 'library(kableExtra)\nhdr <- c(" " = 1, "G" = 2)\nkbl(df) %>% add_header_above(hdr)', [{ kind: 'table', facets: { 'column-labels': ['<hdr>'] } }]);
+		entities('kable takes the column names fifth', 'library(knitr)\nkable(df, "html", 2, FALSE, c("x", "y"))', [{ kind: 'table', facets: { 'column-labels': ['["x","y"]'] } }]);
+		entities('kable in a pipe', 'df |> knitr::kable(caption = "C")', [{ kind: 'table', facets: { caption: ['"C"'] } }]);
 		entities('gtsummary headers', 'library(gtsummary)\ntbl_summary(df) %>% modify_header(label = "V") %>% modify_caption("C")', [{ kind: 'table', facets: { 'column-labels': ['"V"'], caption: ['"C"'] } }]);
 	});
 

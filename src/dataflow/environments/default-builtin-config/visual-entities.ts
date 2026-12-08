@@ -1,8 +1,8 @@
 import { sig, Forced } from './shared-signatures';
-import { fn, pkg } from './define-helpers';
+import { fn, pkg, stats } from './define-helpers';
 import { Identifier, PkgName, type BrandedIdentifier } from '../identifier';
 import { BuiltInProcName } from '../built-in-proc-name';
-import { SemanticCallTag, type SemanticCallTags } from '../built-in-props';
+import { CallProp, SemanticCallTag, type SemanticCallTags } from '../built-in-props';
 import type { AnyBuiltInDefinition, BuiltInDefinitions } from '../built-in-config';
 import { EntityFacet as F, type EntityFacets, type EntityFacts, type FacetDefaults } from '../entity-facet';
 import { GgPlotImplicitAddons } from './shared-configs';
@@ -63,12 +63,18 @@ const TableStyling = {
 export const EntityFactsOf: Readonly<Record<BrandedIdentifier, EntityFacts>> = Object.fromEntries<EntityFacts>([
 	...GgPlotImplicitAddons.filter(n => n.startsWith('scale_') && n !== 'scale_type').map((n): [BrandedIdentifier, EntityFacts] => [n, scaleFacts(n)]),
 	/* base graphics and lattice */
-	...each(['plot', 'plot.default'], { facets: PlotFacets, tags: [T.DrawsPoints], formals: ['x', 'y', 'type', 'xlim', 'ylim', 'log', 'main', 'sub', 'xlab', 'ylab', '...'], defaults: PointInk }),
+	/* given only `x`, `plot` dispatches on its class, so only a plot of `x` and `y` is labeled by their code */
+	...each(['plot', 'plot.default'], { facets:   PlotFacets, tags:     [T.DrawsPoints], formals:  ['x', 'y', 'type', 'xlim', 'ylim', 'log', 'main', 'sub', 'xlab', 'ylab', '...'],
+		defaults: { ...PointInk, [F.LabelX]: { codeOf: 'x', with: 'y' }, [F.LabelY]: { codeOf: 'y' } } }),
 	...each(['points'], { facets: PlotFacets, tags: [T.DrawsPoints], defaults: PointInk }),
 	...each(['xyplot', 'stripchart', 'matpoints'], { facets: PlotFacets, tags: [T.DrawsPoints] }),
 	...each(['lines', 'abline', 'segments', 'arrows', 'curve'], { facets: PlotFacets, tags: [T.DrawsLines], defaults: LineInk }),
 	...each(['matplot', 'matlines', 'contour'], { facets: PlotFacets, tags: [T.DrawsLines] }),
-	...each(['hist', 'boxplot', 'density', 'bwplot', 'histogram', 'densityplot'], { facets: { ...BaseFacets, names: F.TickLabelsX }, tags: [T.DrawsDistribution] }),
+	['hist', { facets: BaseFacets, tags: [T.DrawsDistribution], defaults: { [F.Title]: { codeOf: 'x', prefix: 'Histogram of ' }, [F.LabelX]: { codeOf: 'x' } } }],
+	['density', { facets: {}, plotted: [T.DrawsLines] }],
+	/* a step function draws its jumps as points too, unless it has a thousand of them or more */
+	['ecdf', { facets: {}, plotted: [T.DrawsLines, T.DrawsPoints] }],
+	...each(['boxplot', 'bwplot', 'histogram', 'densityplot'], { facets: { ...BaseFacets, names: F.TickLabelsX }, tags: [T.DrawsDistribution] }),
 	...each(['image', 'heatmap', 'filled.contour', 'levelplot'], { facets: BaseFacets, tags: [T.DrawsTiles] }),
 	...each(['polygon', 'rect'], { facets: BaseFacets, tags: [T.DrawsAreas] }),
 	/* `legend` partially matches `legend.text` */
@@ -119,9 +125,11 @@ export const EntityFactsOf: Readonly<Record<BrandedIdentifier, EntityFacts>> = O
 	['ggbarplot', { facets: PubrFacets, formals: PubrFormals, tags: [T.DrawsBars] }],
 	...each(['ggboxplot', 'ggviolin', 'gghistogram', 'ggdensity'], { facets: PubrFacets, formals: PubrFormals, tags: [T.DrawsDistribution] }),
 	...each(['ggarrange', 'grid.arrange', 'plot_grid', 'wrap_plots'], { facets: ArrangeFacets, tags: [T.ArrangesPlots] }),
+	['plot_annotation', { facets: { ...TitleFacets, tag_levels: F.PanelLabel }, formals: ['title', 'subtitle', 'caption', 'tag_levels'] }],
 	/* tables */
 	['xtable', { facets: TableFacets, tags: [T.BuildsTable], formals: ['x', 'caption', 'label'] }],
-	...each(['kable', 'kbl', 'datatable', 'pander', 'tt', 'modelsummary', 'gt', 'flextable', 'huxtable', 'tbl_summary'], { facets: TableFacets, tags: [T.BuildsTable] }),
+	...each(['kable', 'kbl'], { facets: TableFacets, tags: [T.BuildsTable], formals: ['x', 'format', 'digits', 'row.names', 'col.names', 'align', 'caption', 'label', 'format.args', 'escape', '...'] }),
+	...each(['datatable', 'pander', 'tt', 'modelsummary', 'gt', 'flextable', 'huxtable', 'tbl_summary'], { facets: TableFacets, tags: [T.BuildsTable] }),
 	['stargazer', { facets: { ...TableFacets, 'column.labels': F.ColumnLabels }, tags: [T.BuildsTable] }],
 	['tab_header', { facets: TitleFacets, formals: ['data', 'title', 'subtitle'] }],
 	['tab_caption', { facets: TitleFacets, formals: ['data', 'caption'] }],
@@ -141,7 +149,7 @@ export const EntityFactsOf: Readonly<Record<BrandedIdentifier, EntityFacts>> = O
 
 /** a table operator, like `tab_header(data, title)`, takes the table first and returns it changed */
 const TableOp = { libFn: true, sig: sig({ data: Forced.Value, '...': Forced.Value }) } as const;
-/** The table builders and operators and the guides of ggplot2 no other definition covers, defined here so {@link EntityFactsOf} can describe them. */
+/** The table builders and operators, the guides of ggplot2, the annotation of patchwork and the estimates `plot` has a method for no other definition covers, defined here so {@link EntityFactsOf} can describe them. */
 export const TableDefinitions = [
 	fn([...pkg(PkgName.Gt, 'gt'), ...pkg(PkgName.Flextable, 'flextable'), ...pkg(PkgName.Xtable, 'xtable'), ...pkg(PkgName.Dt, 'datatable'), ...pkg(PkgName.Pander, 'pander'),
 		...pkg(PkgName.TinyTable, 'tt'), ...pkg(PkgName.ModelSummary, 'modelsummary'), ...pkg(PkgName.Huxtable, 'huxtable'), ...pkg(PkgName.GtSummary, 'tbl_summary'),
@@ -149,7 +157,9 @@ export const TableDefinitions = [
 	fn([...pkg(PkgName.Gt, 'tab_header', 'tab_caption', 'tab_source_note', 'tab_footnote', 'cols_label'), ...pkg(PkgName.Flextable, 'set_caption', 'set_header_labels', 'add_footer_lines'),
 		...pkg(PkgName.Huxtable, 'set_label'), ...pkg(PkgName.KableExtra, 'footnote', 'add_header_above'), ...pkg(PkgName.GtSummary, 'modify_caption', 'modify_header'),
 		...pkg(PkgName.Gt, 'tab_spanner'), ...Object.entries(TableStyling).flatMap(([p, names]) => pkg(p as PkgName, ...names))], BuiltInProcName.Default, TableOp),
-	fn(pkg(PkgName.GgPlot2, 'guide_legend', 'guide_colourbar', 'guide_colorbar'), BuiltInProcName.Default, { libFn: true, sig: sig({ title: Forced.Value, '...': Forced.Value }) })
+	fn(pkg(PkgName.GgPlot2, 'guide_legend', 'guide_colourbar', 'guide_colorbar'), BuiltInProcName.Default, { libFn: true, sig: sig({ title: Forced.Value, '...': Forced.Value }) }),
+	fn(stats('density', 'ecdf'), BuiltInProcName.Default, { props: CallProp.Pure, sig: sig({ x: Forced.Value, '...': Forced.Value }) }),
+	fn(pkg(PkgName.Patchwork, 'plot_annotation'), BuiltInProcName.Default, { libFn: true, sig: sig({ title: Forced.Value, subtitle: Forced.Value, caption: Forced.Value, tag_levels: Forced.Value, '...': Forced.Value }) })
 ] as const satisfies AnyBuiltInDefinition[];
 
 /** Adds the {@link EntityFactsOf} to the definitions, splitting a definition whose names have different facts. */

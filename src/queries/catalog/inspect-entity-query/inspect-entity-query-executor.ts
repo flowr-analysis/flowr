@@ -3,13 +3,13 @@ import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/nod
 import type { NormalizedAst } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { DataflowInformation } from '../../../dataflow/info';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flowr-analyzer-context';
-import { DfgVertex, VertexType } from '../../../dataflow/graph/vertex';
+import { type DataflowGraphVertexFunctionCall, DfgVertex, VertexType } from '../../../dataflow/graph/vertex';
 import { DfEdge, EdgeType } from '../../../dataflow/graph/edge';
 import { FunctionArgument } from '../../../dataflow/graph/graph';
 import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { attachedPackageFnProps, callFnProps } from '../../../dataflow/environments/query-fn-props';
 import { CallProp, SemanticCallTag } from '../../../dataflow/environments/built-in-props';
-import { EntityFacet, type EntityFacets, SideFacets } from '../../../dataflow/environments/entity-facet';
+import { type CodeDefault, EntityFacet, type EntityFacets, type FacetDefaults, SideFacets, SingularFacets } from '../../../dataflow/environments/entity-facet';
 import { MarkTags, PlotTypeMarks } from '../../../dataflow/environments/default-builtin-config';
 import { type BrandedIdentifier, Identifier } from '../../../dataflow/environments/identifier';
 import { BuiltInProcName } from '../../../dataflow/environments/built-in-proc-name';
@@ -18,13 +18,14 @@ import type { CallContext } from '../../../dataflow/eval/resolve/alias-tracking'
 import { valueSetGuard } from '../../../dataflow/eval/values/general';
 import { RValue } from '../../../dataflow/eval/values/r-value';
 import { RFunctionDefinition } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
+import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RComment } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-comment';
 import { RExpressionList } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
 import { SlicingCriterion } from '../../../slicing/criterion/parse';
 import { SourceRange } from '../../../util/range';
 import { isNotUndefined } from '../../../util/assert';
-import { uniqueArray } from '../../../util/collections/arrays';
+import { arraysGroupBy, uniqueArray } from '../../../util/collections/arrays';
 import { compactRecord } from '../../../util/objects';
 import { DotsParameterName, matchArgumentsToParameters } from '../../../util/arg-matching';
 import { metaSince } from '../../query-meta';
@@ -32,6 +33,7 @@ import type { DependencyInfo } from '../dependencies-query/dependencies-query-fo
 import { executeDependenciesQuery } from '../dependencies-query/dependencies-query-executor';
 import { assignmentOf, makeFlowMemo } from '../dependencies-query/data-flow';
 import { rootsReaching } from '../dependencies-query/plot-description';
+import { drawsOnDevice, inDevices, type PlotShowing, plotObjects, plotShowings } from '../dependencies-query/link-devices';
 import { type Entity, type EntityDevice, type EntityLabel, type FacetValue, type InspectEntityQuery, type InspectEntityQueryResult, EntityKind } from './inspect-entity-query-format';
 
 interface Run {
@@ -44,13 +46,28 @@ interface Run {
 
 /** What the calls building an entity tell about it, gathered call by call. */
 interface Told {
-	readonly facets:  [EntityFacet, FacetValue][]
+	/** each with the call setting it */
+	readonly facets:  [EntityFacet, FacetValue, NodeId][]
 	readonly marks:   SemanticCallTag[]
 	readonly labels:  EntityLabel[]
 	/** the calls telling something, each before the calls in its arguments */
 	readonly calls:   NodeId[]
 	readonly data:    BrandedIdentifier[]
 	readonly columns: BrandedIdentifier[]
+}
+
+/** A plot, version, composite or table found, see {@link Entity}. */
+interface Found {
+	readonly id:           NodeId
+	/** the call telling about it first */
+	readonly root:         NodeId
+	readonly parts:        readonly NodeId[]
+	readonly file?:        string
+	readonly callContext?: CallContext
+	readonly name?:        BrandedIdentifier
+	readonly shown?:       NodeId
+	readonly extends?:     NodeId
+	readonly panels?:      readonly NodeId[]
 }
 
 /** What flowR states about the call `id`, the export of an attached package flowR has no signature database for included. */
@@ -66,10 +83,28 @@ function functionOf(id: NodeId, { dataflow }: Run): string {
 
 function facetValue(id: NodeId, { dataflow, normalize, ctx, callContext }: Run, mapped: boolean): FacetValue {
 	const set = valueSetGuard(Resolve.toValue(id, { ...Resolve.info(dataflow.graph, ctx), callContext }));
-	const vertex = dataflow.graph.getVertex(id);
-	/* the value of `c(" " = 1, "G" = 2)` drops the names, so its code says more */
-	const named = DfgVertex.isFunctionCall(vertex) && DfgVertex.hasOrigin(vertex, BuiltInProcName.Vector) && vertex.args.some(FunctionArgument.isNamed);
+	/* the value of `c(" " = 1, "G" = 2)` drops the names, so its code says more, also when a variable holds it */
+	const named = (Dataflow.valueSources(id, dataflow.graph) ?? [id]).map(v => dataflow.graph.getVertex(v))
+		.some(v => DfgVertex.isFunctionCall(v) && DfgVertex.hasOrigin(v, BuiltInProcName.Vector) && v.args.some(FunctionArgument.isNamed));
 	return compactRecord({ id, code: RNode.lexeme(normalize.idMap.get(id)) ?? String(id), value: set && !named ? RValue.plainOf(set) : undefined, mapped: mapped || undefined });
+}
+
+/** Per argument of the call, the formal R matches it to, by the formals its {@link EntityFacts} or else its signature names. */
+function formalsMatched(call: DataflowGraphVertexFunctionCall, info: NonNullable<ReturnType<typeof callFnProps>>): (BrandedIdentifier | undefined)[] {
+	const formals = info.entity?.formals ?? info.sig?.map(([name]) => name) ?? [];
+	const bound = matchArgumentsToParameters(call.args.map(a => FunctionArgument.isNamed(a) ? a.name : undefined), formals);
+	return bound.map(at => at === undefined ? undefined : formals[at]);
+}
+
+/** whether the call hands an argument without a name to `...` */
+function unnamedToDots(id: NodeId, run: Run): boolean {
+	const call = run.dataflow.graph.getVertex(id);
+	const info = factsOf(id, run);
+	if(!DfgVertex.isFunctionCall(call) || info === undefined) {
+		return false;
+	}
+	const bound = formalsMatched(call, info);
+	return call.args.some((a, at) => !FunctionArgument.isNamed(a) && (bound[at] ?? DotsParameterName) === DotsParameterName);
 }
 
 /** The facet an argument sets, by the formal R matches it to, or else, for an argument going to `...` or a formal flowR does not know, by its own name. */
@@ -95,9 +130,8 @@ function tell(id: NodeId, run: Run, out: Told, seen: Set<NodeId>): boolean {
 	const before = out.calls.length;
 	const entity = info.entity;
 	const mapped = info.tags?.includes(SemanticCallTag.MapsAesthetics) ?? false;
-	const formals = entity?.formals ?? info.sig?.map(([name]) => name) ?? [];
 	const names = call.args.map(a => FunctionArgument.isNamed(a) ? a.name : undefined);
-	const bound = matchArgumentsToParameters(names, formals);
+	const bound = formalsMatched(call, info);
 	const own: [EntityFacet, FacetValue, BrandedIdentifier | undefined][] = [];
 	for(const [at, arg] of call.args.entries()) {
 		const ref = FunctionArgument.getReference(arg);
@@ -105,7 +139,7 @@ function tell(id: NodeId, run: Run, out: Told, seen: Set<NodeId>): boolean {
 			continue;
 		}
 		(mapped ? out.columns : out.data).push(...Dataflow.variablesReadIn(ref, run.dataflow.graph, run.normalize.idMap));
-		const formal = bound[at] === undefined ? undefined : formals[bound[at]];
+		const formal = bound[at];
 		const facet = facetOf(entity.facets, formal, names[at]);
 		if(facet !== undefined) {
 			own.push([facet, facetValue(ref, run, mapped), formal ?? names[at]]);
@@ -123,13 +157,16 @@ function tell(id: NodeId, run: Run, out: Told, seen: Set<NodeId>): boolean {
 	const side = valueOf(EntityFacet.Side)?.value;
 	const sided = own.map(([f, v]): [EntityFacet, FacetValue] => [(typeof side === 'number' ? SideFacets[f]?.[side - 1] : undefined) ?? f, v]);
 	const type = valueOf(EntityFacet.PlotType)?.value;
-	out.marks.push(...typeof type === 'string' ? PlotTypeMarks[type] ?? [] : (info.tags ?? []).filter(t => MarkTags.has(t)));
+	/* a plot of a result whose class has a method of its own, as `plot(density(x))`, draws what that method draws */
+	const [first] = call.args.map(FunctionArgument.getReference);
+	const plotted = first === undefined ? undefined : factsOf(first, run)?.entity?.plotted;
+	out.marks.push(...typeof type === 'string' ? PlotTypeMarks[type] ?? [] : plotted ?? (info.tags ?? []).filter(t => MarkTags.has(t)));
 	const text = mapped ? undefined : sided.find(([f]) => f === EntityFacet.Label)?.[1];
 	const placed = new Set(text ? [EntityFacet.Label, EntityFacet.X, EntityFacet.Y] : []);
 	if(text) {
 		out.labels.push(compactRecord({ text, x: valueOf(EntityFacet.X), y: valueOf(EntityFacet.Y) }));
 	}
-	out.facets.push(...sided.filter(([f]) => !placed.has(f)));
+	out.facets.push(...sided.filter(([f]) => !placed.has(f)).map(([f, v]): [EntityFacet, FacetValue, NodeId] => [f, v, id]));
 	return true;
 }
 
@@ -154,14 +191,40 @@ function tableParts(root: NodeId, run: Run): NodeId[] {
 	return parts;
 }
 
+function bySource(a: NodeId, b: NodeId, { normalize }: Run): number {
+	return SourceRange.compare(normalize.idMap.get(a)?.location ?? SourceRange.invalid(), normalize.idMap.get(b)?.location ?? SourceRange.invalid());
+}
+
 /** The calls configuring the state the calls draw with, as the `par(col = "red")` a later `plot` reads, those telling something about an entity. */
 function settersRead(calls: readonly NodeId[], run: Run): NodeId[] {
 	const configures = (id: NodeId) => {
 		const info = factsOf(id, run);
 		return info?.entity !== undefined && ((info.props ?? 0) & CallProp.Configures) !== 0;
 	};
-	return calls.flatMap(c => Dataflow.targetsOf(run.dataflow.graph, c, EdgeType.Reads)).filter(configures);
+	return uniqueArray(calls.flatMap(c => Dataflow.targetsOf(run.dataflow.graph, c, EdgeType.Reads)).filter(configures)).sort((a, b) => bySource(a, b, run));
 }
+
+/**
+ * The facets told, those a later call replaces marked: in a plot object, like a ggplot, a later call setting a {@link SingularFacets|singular facet}
+ * replaces what an earlier one set, a scale only by a scale as ggplot prefers the name of a scale to `labs`, and a setter like `par` is replaced
+ * by a later setter of the same facet or one restoring settings, or for a facet every call drawing a mark sets itself.
+ */
+function overridden({ facets, calls }: Told, run: Run, object: boolean): [EntityFacet, FacetValue][] {
+	const has = (id: NodeId, tags: ReadonlySet<SemanticCallTag>) => factsOf(id, run)?.tags?.some(t => tags.has(t)) ?? false;
+	const scale = (id: NodeId) => has(id, ScaleTags);
+	const drawing = calls.filter(c => has(c, MarkTags));
+	const configures = (id: NodeId) => ((factsOf(id, run)?.props ?? 0) & CallProp.Configures) !== 0;
+	/* a setter handed the settings unnamed, as `par(op)` restoring what an earlier `op <- par(col = "red")` changed, may set any facet */
+	const restoring = calls.filter(c => configures(c) && unnamedToDots(c, run));
+	return facets.map(([facet, value, call], at): [EntityFacet, FacetValue] => {
+		const later = facets.slice(at + 1).filter(([f, , c]) => f === facet && c !== call).map(([, , c]) => c);
+		const replaced = (object && SingularFacets.has(facet) && later.some(c => scale(c) || !scale(call)))
+			|| (configures(call) && (later.some(configures) || restoring.some(r => bySource(call, r, run) < 0) || (drawing.length > 0 && drawing.every(d => facets.some(([f, , c]) => f === facet && c === d)))));
+		return [facet, replaced ? { ...value, overridden: true } : value];
+	});
+}
+
+const ScaleTags: ReadonlySet<SemanticCallTag> = new Set([SemanticCallTag.ContinuousScale, SemanticCallTag.DiscreteScale]);
 
 /** the comments directly above the statement holding `id`, like `# Figure 1`, without their `#` */
 function commentsAbove(id: NodeId, { normalize }: Run): string[] {
@@ -180,19 +243,43 @@ const LabeledByMapping: readonly [EntityFacet, readonly EntityFacet[]][] = [
 	[EntityFacet.LegendTitle, [EntityFacet.Color, EntityFacet.Fill, EntityFacet.Size, EntityFacet.Shape, EntityFacet.Alpha, EntityFacet.LineType]]
 ];
 
-/** Adds the value R uses for each facet no call sets: the label a mapping implies, then the defaults the definitions of the calls state, the first call's first. */
+/** whether no value of the facet is left in effect */
+function unset(values: readonly FacetValue[] | undefined): boolean {
+	return values?.every(v => v.overridden) ?? true;
+}
+
+/** Adds the value R uses for each facet no call sets or every value set is overridden for: the label a mapping implies, then the defaults the definitions of the calls state, the first call's first. */
 function addDefaults(facets: Partial<Record<EntityFacet, FacetValue[]>>, calls: readonly NodeId[], run: Run): void {
 	for(const [label, from] of LabeledByMapping) {
 		const mapping = from.flatMap(f => facets[f] ?? []).find(v => v.mapped);
-		if(facets[label] === undefined && mapping) {
-			facets[label] = [{ id: mapping.id, code: mapping.code, value: mapping.code, default: true }];
+		if(unset(facets[label]) && mapping) {
+			facets[label] = [...facets[label] ?? [], { id: mapping.id, code: mapping.code, value: mapping.code, default: true }];
 		}
 	}
 	for(const call of calls) {
-		for(const [facet, value] of Object.entries(factsOf(call, run)?.entity?.defaults ?? {}) as [EntityFacet, string | number | boolean][]) {
-			facets[facet] ??= [{ id: call, code: typeof value === 'string' ? JSON.stringify(value) : String(value).toUpperCase(), value, default: true }];
+		for(const [facet, given] of Object.entries(factsOf(call, run)?.entity?.defaults ?? {}) as [EntityFacet, FacetDefaults[EntityFacet]][]) {
+			const value = typeof given === 'object' ? deparsed(given, call, run) : given;
+			if(value !== undefined && unset(facets[facet])) {
+				facets[facet] = [...facets[facet] ?? [], { id: call, code: typeof value === 'string' ? JSON.stringify(value) : String(value).toUpperCase(), value, default: true }];
+			}
 		}
 	}
+}
+
+/** the text of a {@link CodeDefault} for the call, if it is given the formals it needs */
+function deparsed({ codeOf, prefix = '', with: needs }: CodeDefault, id: NodeId, run: Run): string | undefined {
+	const call = run.dataflow.graph.getVertex(id);
+	const info = factsOf(id, run);
+	if(!DfgVertex.isFunctionCall(call) || info === undefined) {
+		return undefined;
+	}
+	const bound = formalsMatched(call, info);
+	const code = (formal: BrandedIdentifier) => {
+		const at = bound.indexOf(formal);
+		return at < 0 ? undefined : RNode.lexeme(run.normalize.idMap.get(FunctionArgument.getReference(call.args[at]) ?? ''));
+	};
+	const text = code(codeOf);
+	return text === undefined || (needs !== undefined && code(needs) === undefined) ? undefined : prefix + text;
 }
 
 function nonEmpty<T>(values: readonly T[]): readonly T[] | undefined {
@@ -259,12 +346,40 @@ export async function executeInspectEntityQuery({ analyzer }: BasicQueryData, qu
 		}
 		return { root: p.nodeId as NodeId, parts: p.parts ?? [], callContext };
 	};
-	const found = [
-		...plots.filter(p => !drawnByCalls.has(p.nodeId)).map(p => ({ id: p.nodeId as NodeId, file: p.savedTo, ...drawn(p) })),
-		...tables.map(id => ({ id, root: id, parts: tableParts(id, run), file: undefined, callContext: undefined }))
+	const objects = plotObjects(deps.visualize, run.dataflow, run.normalize);
+	const showings = plotShowings(deps.write, objects, run.dataflow, run.normalize, run.ctx, memo);
+	const { files, order } = inDevices(showings.map(s => s.site), deps.write, run.dataflow, run.normalize, run.ctx);
+	const deviceAt = new Map(order);
+	/* where a showing places what it shows: on the device open there, or into the file it saves */
+	const placed = (s: PlotShowing) => {
+		const device = drawsOnDevice(s, run.dataflow) ? deviceAt.get(s.site) ?? [] : undefined;
+		const value = run.normalize.idMap.get(s.value);
+		return { shown: s.site, name: RSymbol.is(value) ? value.content : undefined, device: device ?? [], file: device === undefined ? deps.write.find(w => w.nodeId === s.site)?.value : files.get(device[0]) };
+	};
+	/* a showing of several plots at once, as patchwork's `p1 | p2`, shows a composite of them */
+	const composed = [...arraysGroupBy(showings, s => s.site).values()].filter(ss => new Set(ss.map(s => s.root)).size > 1);
+	const single = showings.filter(s => !composed.some(ss => ss.includes(s)));
+	/* a plot object shown at several places is one version per place, with the parts reaching it, each extending the largest version shown before whose parts it has */
+	const versions = <T extends { readonly root: NodeId, readonly parts: readonly NodeId[], readonly file?: string }>(plot: T) => {
+		const candidates = new Set([plot.root, ...plot.parts]);
+		const shown = single.filter(s => s.root === plot.root).map(s => ({ ...plot, ...placed(s), reached: rootsReaching({ ...run, memo }, s.value, candidates).sort((a, b) => bySource(a, b, run)) }));
+		return shown.length === 0 ? [plot] : shown.map(({ reached, device, ...v }, i) => {
+			const base = shown.slice(0, i).filter(o => o.reached.every(r => reached.includes(r))).reduce<typeof shown[number] | undefined>((a, o) => a && a.reached.length > o.reached.length ? a : o, undefined);
+			/* a file no version is drawn into is the one `ggsave()` writes the last plot to */
+			const file = v.file ?? (i < shown.length - 1 || shown.some(o => o.file === plot.file) ? undefined : plot.file);
+			return { ...v, file, parts: [...reached, ...device, v.shown], extends: base?.shown };
+		});
+	};
+	const found: Found[] = [
+		...plots.filter(p => !drawnByCalls.has(p.nodeId)).flatMap(p => versions({ id: p.nodeId as NodeId, file: p.savedTo, ...drawn(p) })),
+		...composed.map(([s, ...rest]) => {
+			const { device, ...at } = placed(s);
+			return { id: s.value, root: s.value, ...at, parts: [...device, s.site], panels: uniqueArray([s, ...rest].map(r => r.root)).sort((a, b) => bySource(a, b, run)) };
+		}),
+		...tables.map(id => ({ id, root: id, parts: tableParts(id, run) }))
 	];
 
-	const entities = found.map(({ id, root, parts, file, callContext }): Entity => {
+	const entities = found.map(({ id, root, parts, file, callContext, panels, ...version }): Entity => {
 		const told: Told = { facets: [], marks: [], labels: [], calls: [], data: [], columns: [] };
 		const seen = new Set<NodeId>();
 		const drawing = [root, ...parts.filter(p => !devices.has(p))];
@@ -272,22 +387,22 @@ export async function executeInspectEntityQuery({ analyzer }: BasicQueryData, qu
 			tell(call, { ...run, callContext }, told, seen);
 		}
 		const facets: Partial<Record<EntityFacet, FacetValue[]>> = {};
-		for(const [facet, value] of told.facets) {
+		for(const [facet, value] of overridden(told, run, objects.has(root))) {
 			(facets[facet] ??= []).push(value);
 		}
 		addDefaults(facets, told.calls, run);
 		const rootVertex = run.dataflow.graph.getVertex(root);
 		const args = DfgVertex.isFunctionCall(rootVertex) ? rootVertex.args.map(FunctionArgument.getReference).filter(isNotUndefined) : [];
-		const arranges = tagsOf(root).includes(SemanticCallTag.ArrangesPlots);
+		const arranges = tagsOf(root).includes(SemanticCallTag.ArrangesPlots) || panels !== undefined;
 		const scales = told.calls.flatMap(c => {
 			const continuous = tagsOf(c).includes(SemanticCallTag.ContinuousScale);
 			return continuous || tagsOf(c).includes(SemanticCallTag.DiscreteScale) ? [{ id: c, function: functionOf(c, run), continuous }] : [];
 		});
 		return compactRecord({
 			id,
-			kind:     !plotIds.has(id) ? EntityKind.Table : arranges ? EntityKind.Composite : EntityKind.Plot,
+			kind:     arranges ? EntityKind.Composite : plotIds.has(id) ? EntityKind.Plot : EntityKind.Table,
 			function: functionOf(id, run),
-			name:     assignmentOf(run.dataflow, run.normalize, id, memo)?.name,
+			name:     version.shown === undefined ? assignmentOf(run.dataflow, run.normalize, id, memo)?.name : version.name,
 			layers:   told.calls.map(c => ({ id: c, function: functionOf(c, run) })),
 			data:     nonEmpty(uniqueArray(told.data).map(String)),
 			columns:  nonEmpty(uniqueArray(told.columns).map(String)),
@@ -295,10 +410,12 @@ export async function executeInspectEntityQuery({ analyzer }: BasicQueryData, qu
 			facets,
 			labels:   nonEmpty(told.labels),
 			scales:   nonEmpty(scales),
-			panels:   nonEmpty(arranges ? uniqueArray(args.flatMap(a => rootsReaching({ ...run, memo }, a, plotIds))) : []),
+			panels:   nonEmpty(panels ?? (arranges ? args.flatMap(a => rootsReaching({ ...run, memo }, a, plotIds)) : [])),
 			comments: nonEmpty(commentsAbove(id, run)),
 			device:   parts.map(p => devices.get(p)).find(isNotUndefined),
 			file,
+			shown:    version.shown,
+			extends:  version.extends,
 			parts:    uniqueArray([id, root, ...parts, ...told.calls])
 		});
 	});

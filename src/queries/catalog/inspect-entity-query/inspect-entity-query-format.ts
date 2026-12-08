@@ -21,15 +21,17 @@ export enum EntityKind {
 /** The value of an argument setting a facet. When flowR cannot tell the value, the code stands for it. */
 export interface FacetValue {
 	/** the argument */
-	readonly id:       NodeId
+	readonly id:          NodeId
 	/** the code of the argument */
-	readonly code:     string
+	readonly code:        string
 	/** the value R computes for it: a string, number, logical, or a vector of them; missing if flowR cannot tell */
-	readonly value?:   unknown
+	readonly value?:      unknown
 	/** set by a mapping like `aes(colour = cyl)`, so the code names a column of the data instead of a value */
-	readonly mapped?:  true
+	readonly mapped?:     true
 	/** no argument sets it, R uses this value by default (the `id` is then the call it is the default of) */
-	readonly default?: true
+	readonly default?:    true
+	/** a later value replaces it, as `labs(title = "B")` replaces an earlier `labs(title = "A")` or an argument of `plot` what `par` set */
+	readonly overridden?: true
 }
 
 /** Text placed into a plot, like `text(2, 3, "peak")` or `annotate("text", x = 2, y = 3, label = "peak")`. */
@@ -92,6 +94,13 @@ export interface Entity {
 	readonly device?:   EntityDevice
 	/** the file it ends up in, through a device or `ggsave` */
 	readonly file?:     string
+	/**
+	 * For a plot object, like a ggplot, built step by step and shown at several places, each place shows a version of its own with the parts reaching it:
+	 * the node showing this version, the statement echoing it, `print(p)` or `ggsave("a.png", p)`. Missing for a plot never shown or drawn at once.
+	 */
+	readonly shown?:    NodeId
+	/** the {@link Entity#shown} node of the version this one adds to */
+	readonly extends?:  NodeId
 	/** every call building it, the creating one first */
 	readonly parts:     readonly NodeId[]
 }
@@ -118,10 +127,10 @@ export interface InspectEntityQueryResult extends BaseQueryResult {
 	readonly entities: readonly Entity[]
 }
 
-/** The value as JSON, a mapping as `~` and the code it maps, and the code in angle brackets when flowR cannot tell the value. */
-export function showFacetValue({ value, code, mapped, default: byDefault }: FacetValue): string {
+/** The value as JSON, a mapping as `~` and the code it maps, and the code in angle brackets when flowR cannot tell the value, marked if it is a default or overridden. */
+export function showFacetValue({ value, code, mapped, default: byDefault, overridden }: FacetValue): string {
 	const shown = mapped ? `~${code}` : value === undefined ? `<${code}>` : JSON.stringify(value);
-	return byDefault ? `${shown} (default)` : shown;
+	return byDefault ? `${shown} (default)` : overridden ? `${shown} (overridden)` : shown;
 }
 
 /** What each mark tag reads as, `points and lines` for a plot combining both. */
@@ -130,13 +139,16 @@ const MarkNames: Readonly<Partial<Record<SemanticCallTag, string>>> = {
 	[SemanticCallTag.DrawsDistribution]: 'distribution', [SemanticCallTag.DrawsTiles]:        'tiles', [SemanticCallTag.DrawsPie]:          'pie', [SemanticCallTag.DrawsMap]:          'map', [SemanticCallTag.DrawsText]:         'text'
 };
 
-/** The lines describing an entity below its heading, as `[what, text]`, empty texts included. */
-export function entityLines(e: Entity): [string, string][] {
+/** The lines describing an entity below its heading, as `[what, text]`, empty texts included, naming the version it extends among `entities` and nodes by `at`. */
+export function entityLines(e: Entity, entities: readonly Entity[] = [], at: (id: NodeId) => string = id => `node ${id}`): [string, string][] {
 	const shown = (vs: readonly FacetValue[] = []) => vs.map(showFacetValue).join(', ');
+	const base = e.extends === undefined ? undefined : entities.find(o => o.shown === e.extends);
 	const facets = Object.entries(e.facets).filter(([f]) => f !== EntityFacet.Title);
 	const set = facets.map(([f, vs]): [string, string] => [f, shown(vs.filter(v => !v.default))]);
 	const byDefault = facets.flatMap(([f, vs]) => vs.filter(v => v.default).map(v => `${f} ${showFacetValue({ ...v, default: undefined })}`));
 	return [
+		['shown', e.shown === undefined ? '' : at(e.shown)],
+		['extends', e.extends === undefined ? '' : `${base?.facets[EntityFacet.Title]?.map(showFacetValue).join(' ') || base?.function || ''} (${at(e.extends)})`],
 		['layers', e.layers.map(l => l.function).join(' + ')],
 		['marks', e.marks.map(m => MarkNames[m] ?? m).join(' and ')],
 		['data', e.data?.join(', ') ?? ''],
@@ -161,7 +173,7 @@ export const InspectEntityQueryDefinition = {
 		for(const e of out.entities) {
 			const where = [e.name && `as ${e.name}`, e.device && `on ${e.device.function}`, e.file && `to ${e.file}`].filter(Boolean).join(' ');
 			result.push(`   ${bold(e.kind, formatter)} ${(e.facets[EntityFacet.Title] ?? []).map(showFacetValue).join(' ')} ${faint(`${e.function} (node ${e.id}) ${where}`, formatter)}`);
-			result.push(...entityLines(e).filter(([, v]) => v !== '').map(([k, v]) => `     ${faint(`${k}:`, formatter)} ${v}`));
+			result.push(...entityLines(e, out.entities).filter(([, v]) => v !== '').map(([k, v]) => `     ${faint(`${k}:`, formatter)} ${v}`));
 		}
 		return true;
 	},

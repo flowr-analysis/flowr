@@ -23,7 +23,7 @@ import {
 } from '../../../../src/dataflow/environments/built-in-props';
 import { builtInNames, BuiltInIndex, inferFnProps, queryFnProps } from '../../../../src/dataflow/environments/query-fn-props';
 import type { BuiltInIdentifierDefinition } from '../../../../src/dataflow/environments/built-in';
-import { DefaultBuiltinConfig, WrittenBuiltinDefinitions } from '../../../../src/dataflow/environments/default-builtin-config';
+import { DefaultBuiltinConfig, EntityFactsOf, WrittenBuiltinDefinitions } from '../../../../src/dataflow/environments/default-builtin-config';
 import { Identifier, PkgName } from '../../../../src/dataflow/environments/identifier';
 import { BuiltInProcName } from '../../../../src/dataflow/environments/built-in-proc-name';
 import { defaultEnv } from '../../_helper/dataflow/environment-builder';
@@ -356,13 +356,16 @@ describe('Built-in properties', () => {
 		const registered = new Map(DefaultBuiltinConfig.flatMap(d => builtInNames(d).map(n => [Identifier.toString(n), d] as const)));
 		/* the two labeling passes the written definitions go through, and the only bits they may add */
 		const labeled = CallProp.Generic | CallProp.Primitive;
-		test(label('every definition stays registered, and nothing but the `Generic` and `Primitive` bits, the guard facts and the formals of R change', ['name-normal'], ['other']), () => {
+		test(label('every definition stays registered, and nothing but the `Generic` and `Primitive` bits, the guard facts, the formals of R and the entity facts change', ['name-normal'], ['other']), () => {
 			assert.deepStrictEqual([...registered.keys()].sort(), [...written.keys()].sort());
 			for(const [name, def] of registered) {
 				const before = written.get(name) as typeof def;
 				const info = (d: typeof def) => (d as { config?: BuiltInFnInfo }).config;
-				assert.deepStrictEqual({ ...info(def), props: undefined, guards: undefined, sig: undefined }, { ...info(before), props: undefined, guards: undefined, sig: undefined }, name);
-				assert.deepStrictEqual(info(def)?.tags, info(before)?.tags);
+				assert.deepStrictEqual({ ...info(def), props: undefined, guards: undefined, sig: undefined, facets: undefined, facetFormals: undefined, tags: undefined }, { ...info(before), props: undefined, guards: undefined, sig: undefined, facets: undefined, facetFormals: undefined, tags: undefined }, name);
+				const facts = EntityFactsOf[Identifier.getName(Identifier.parse(name))];
+				assert.deepStrictEqual(info(def)?.facets, facts?.facets, name);
+				assert.deepStrictEqual(info(def)?.facetFormals, facts?.formals, name);
+				assert.deepStrictEqual(info(def)?.tags, facts?.tags ? [...info(before)?.tags ?? [], ...facts.tags] : info(before)?.tags, name);
 				assert.deepStrictEqual((def as { processor?: string }).processor, (before as { processor?: string }).processor, name);
 				assert.deepStrictEqual((def as { evalHandler?: string }).evalHandler, (before as { evalHandler?: string }).evalHandler, name);
 				const gained = (info(def)?.props ?? 0) & ~(info(before)?.props ?? 0);

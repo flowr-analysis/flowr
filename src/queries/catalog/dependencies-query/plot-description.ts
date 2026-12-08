@@ -38,7 +38,7 @@ function titleOf(call: DataflowGraphVertexFunctionCall, { dataflow, config, form
 }
 
 /** the plot roots (by id) the value `start` is built from, looking through variables and the calls handing a value on */
-function rootsReaching({ dataflow, normalize: ast, memo }: QueryRun, start: NodeId, roots: ReadonlySet<NodeId>): NodeId[] {
+export function rootsReaching({ dataflow, normalize: ast, memo }: Pick<QueryRun, 'dataflow' | 'normalize' | 'memo'>, start: NodeId, roots: ReadonlySet<NodeId>): NodeId[] {
 	const dfg = dataflow.graph;
 	const found = new Set<NodeId>();
 	const seen = new Set<NodeId>();

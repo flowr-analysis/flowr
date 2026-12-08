@@ -23,6 +23,8 @@ import { describeSchema } from '../util/schema';
 import { markdownFormatter } from '../util/text/ansi';
 import { exampleQueryCode } from './data/query/example-query-code';
 import { block, details } from './doc-util/doc-structure';
+import { EntityFacet } from '../dataflow/environments/entity-facet';
+import { EntityFactsOf } from '../dataflow/environments/default-builtin-config';
 import { codeBlock } from './doc-util/doc-code';
 import { getReplCommand } from './doc-util/doc-cli-option';
 import { NewIssueUrl } from './doc-util/doc-issue';
@@ -1167,6 +1169,37 @@ ${
 	await showQuery(shell, exampleCode, [{ type: 'cell-order', orders: 3, changed: [1], session: [1] }])
 }
 	`;
+	}
+});
+
+registerQueryDocumentation('inspect-entity', {
+	type:             'active',
+	shortDescription: 'Lists the plots and tables the code builds and what each of them shows.',
+	buildExplanation: async(shell: RShell, ctx: GeneralDocContext) => {
+		const exampleCode = 'library(ggplot2)\npdf("cars.pdf")\n# Figure 1: weight against mileage\np <- ggplot(mtcars, aes(wt, mpg, colour = factor(cyl))) +\n  geom_point() + geom_smooth() +\n  labs(title = "Heavier cars use more fuel", x = "Weight", y = "Miles per gallon") +\n  xlim(1, 6)\nprint(p)\ndev.off()\nlibrary(knitr)\nkable(head(mtcars), caption = "The first cars")';
+		const facetRows = Object.values(EntityFacet).map(facet => {
+			const setBy = Object.entries(EntityFactsOf).flatMap(([fn, facts]) => Object.entries(facts.facets).filter(([, f]) => f === facet).map(([formal]) => `\`${fn}(${formal})\``));
+			return [`\`${facet}\``, setBy.length > 8 ? `${setBy.slice(0, 8).join(', ')}, and ${setBy.length - 8} more` : setBy.join(', ')];
+		});
+		return `
+An _entity_ is a plot, several plots arranged into one figure (a _composite_), or a table.
+For each entity, the query reports its _facets_: the things a reader sees, like the title, the label and the limits of an axis, the colors, the legend, or the caption of a table.
+Every value comes with the code it was written as, and with the value itself whenever flowR can tell it (it follows variables and constants, see the ${linkToQueryOfName('resolve-value')}). A value flowR cannot tell is shown as its code in angle brackets, a value set by a mapping such as \`aes(colour = cyl)\` names a column and is marked with a \`~\`.
+The query also reports what the entity draws (its _marks_, more than one for a combined plot), the labels placed into it, its scales, the comments directly above it (like \`# Figure 1\`), the graphics device it is drawn on, and the file it ends up in.
+
+Plots are those the ${linkToQueryOfName('dependencies')} finds as visualizations, together with what it links to them. Tables are the calls building one, together with the calls they flow into.
+None of this is hard-coded in the query: the built-in definition of each function names the facet each of its formals sets, and the tags saying what it draws, in \`EntityFactsOf\` of the default built-in configuration. Adding a plotting or table package means adding its functions there.
+
+${await showQuery(shell, exampleCode, [{ type: 'inspect-entity' }], { showCode: true, collapseResult: true, ctx })}
+
+To search, \`match\` takes a regular expression per facet (ignoring case), \`comment\` for the comments above the entity, and \`any\` for every text; \`kinds\`, \`name\` (the variable it is assigned to) and \`filter\` (slicing criteria of its calls) narrow the answer further, and \`facets\` keeps only the facets named:
+
+${await showQuery(shell, exampleCode, [{ type: 'inspect-entity', match: { title: 'fuel' }, facets: [EntityFacet.Title, EntityFacet.LabelX] }], { showCode: false, collapseResult: true, ctx })}
+
+The facets, and the functions and formals setting them by default:
+
+${details('All facets', `| Facet | Set by |\n|---|---|\n${facetRows.map(([f, by]) => `| ${f} | ${by} |`).join('\n')}`)}
+`;
 	}
 });
 

@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:57:55 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
 <h2 id="Ambient Access Query">Ambient Access Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 What code reads and writes of the global state\
@@ -7,7 +7,7 @@ Run in the REPL: `:query @ambient-access [(<crit>;...)] <code | file://path>`
 
 This query reports what code reads and writes of the global state, such as options, environment variables,
 the working directory, open devices, or the search path, as the pseudo variables of <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-state-name.ts#L59"><code><span title="Graphics parameters, options and other global state, tracked as global pseudo variables (#...) so readers link to the calls that set them.">AmbientStateName</span></code></a>
-(`#option:digits`, `#env:A`, ...). A call counts with what the functions it calls access, so `f()` above writes `digits`.
+(`#option:digits`, `#env:A`, ...). A call counts with what the functions it calls access, so a call of a function setting an option writes it too.
 Use it to find out what a script or function depends on beyond its arguments, or leaves behind for the code after it,
 for example before moving code into a function or running it in parallel.
 The same is available in code as `Dataflow.sideEffects.ambientAccess`.
@@ -23,42 +23,7 @@ Each answer lists the state by how the code accesses it, named after <a href="ht
 | `variables` | the global variables the functions the code calls may bind, by `x <<- 1` reaching the global frame or `assign("x", 1, envir = .GlobalEnv)`, with the ids of these definitions; the graph does not know them for a single call |
 | `draws` | the calls tagged <code>SemanticCallTag.Graphics</code> (`plot`, `lines`, `par`, ...), which write the canvas only if `semantics.ambient.drawingWritesDevice` is set; the graph does not know them for a single call |
 
-Without criteria, the query answers for every file and for the whole project (`<project>`):
-
-```json
-[ { "type": "ambient-access" } ]
-```
-
-(This can be shortened to `@ambient-access` when used with the REPL command <span title="Description (Repl Command): Query the given R code (use 'help' for more information)">`:query`</span>).
-
-_Results (prettified and summarized):_
-
-Query: **ambient-access** (8 ms)\
-&nbsp;&nbsp;&nbsp;╰ **<file 1>**: reads: #option:*, #option:digits writes: #env, #env:A, #option:digits, #options\
-&nbsp;&nbsp;&nbsp;╰ **<project>**: reads: #option:*, #option:digits writes: #env, #env:A, #option:digits, #options
-
-<details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
-
-```json
-{"ambient-access":{".meta":{},"results":{"<file 1>":{"reads":["#option:*","#option:digits"],"writes":["#env","#env:A","#option:digits","#options"],"assumed":[],"kills":[],"variables":[],"draws":[]},"<project>":{"reads":["#option:*","#option:digits"],"writes":["#env","#env:A","#option:digits","#options"],"assumed":[],"kills":[],"variables":[],"draws":[]}}},".meta":{}}
-```
-
-</details>
-
-<details> <summary style="color:gray">Original Code</summary>
-
-```r
-f <- function() options(digits = 3)
-f()
-Sys.setenv(A = "1")
-```
-
-</details>
-	
+Without criteria, the query answers for every file and for the whole project (`<project>`).
 With slicing criteria, it answers for each criterion with all the code its node spans, so `3^` asks for the statement on line 3.
 Set `functions` to also learn what calling each function accesses:
 
@@ -175,7 +140,7 @@ options(digits = 3)
 
 _Results (prettified and summarized):_
 
-Query: **ambient-access** (8 ms)\
+Query: **ambient-access** (7 ms)\
 &nbsp;&nbsp;&nbsp;╰ **<file 1>**: writes: #option:digits, #options\
 &nbsp;&nbsp;&nbsp;╰ **<project>**: writes: #option:digits, #options
 
@@ -210,7 +175,7 @@ f()
 
 _Results (prettified and summarized):_
 
-Query: **ambient-access** (6 ms)\
+Query: **ambient-access** (9 ms)\
 &nbsp;&nbsp;&nbsp;╰ **<file 1>**: reads: #option:*, #option:digits writes: #option:digits, #options\
 &nbsp;&nbsp;&nbsp;╰ **<project>**: reads: #option:*, #option:digits writes: #option:digits, #options\
 &nbsp;&nbsp;&nbsp;╰ **function 7**: reads: #option:*, #option:digits writes: #option:digits, #options

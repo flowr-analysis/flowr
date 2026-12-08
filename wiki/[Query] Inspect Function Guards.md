@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 11:22:21 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
 <h2 id="Inspect Function Guards Query">Inspect Function Guards Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Infer what functions ask of the calls they return from\
@@ -6,54 +6,9 @@ _This query is requested with the type `inspect-fn-guards`._\
 Run in the REPL: `:query @inspect-fn-guards [(<crit>;...)] <code | file://path>`
 
 This query works out the *contract* of every function of a program: what a call has to fulfill to return normally, read off the checks in the body.
-In the example below, `f` stops unless `x` is a non-negative number at least `n` long, and `match.arg` only lets `type` be `"a"` or `"b"`.
-The query states exactly that: per formal what a call has to give and what holds of it, and what relates several formals, like `length(x) >= n`:
+For example, a function that stops unless `x` is a non-negative number at least `n` long, and whose `match.arg` only lets `type` be `"a"` or `"b"`, has exactly that stated:
+per formal what a call has to give and what holds of it, and what relates several formals, like `length(x) >= n`.
 
-```json
-[ { "type": "inspect-fn-guards" } ]
-```
-
-(This can be shortened to `@inspect-fn-guards` when used with the REPL command <span title="Description (Repl Command): Query the given R code (use 'help' for more information)">`:query`</span>).
-
-_Results (prettified and summarized):_
-
-Query: **inspect-fn-guards**\
-&nbsp;&nbsp;- Function **53** (1.6-6.1) requires succeeds(match.arg(type, c("a", "b"))) && (!is.function(x) && !is.environment(x) && !is.symbol(x) && !is.call(x) || is.object(x)) && is.numeric(x) && x >= 0 && (!is.function(n) && !is.environment(n) && !is.symbol(n) && !is.call(n) || is.object(n) || is.object(length(x))) && length(x) >= n\
-&nbsp;&nbsp;&nbsp;&nbsp;x (required): integer or double, unless classed, value >= 0\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;checked by: is.numeric(x), x >= 0, length(x) >= n\
-&nbsp;&nbsp;&nbsp;&nbsp;n (required): (anything but function, environment, symbol, or language, unless classed) unless is.object(length(x))\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;checked by: length(x) >= n\
-&nbsp;&nbsp;&nbsp;&nbsp;between x and n: length(x) >= n\
-&nbsp;&nbsp;&nbsp;&nbsp;type: NULL or character, one of a, b (or a prefix)\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;checked by: succeeds(match.arg(type, c("a", "b")))
-
-<details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
-
-_As the code is pretty long, we inhibit pretty printing and syntax highlighting (JSON, hiding built-in):_
-
-```text
-{"inspect-fn-guards":{".meta":{},"guards":{"53":{"requires":"succeeds(match.arg(type, c(\"a\", \"b\"))) && (!is.function(x) && !is.environment(x) && !is.symbol(x) && !is.call(x) || is.object(x)) && is.numeric(x) && x >= 0 && (!is.function(n) && !is.environment(n) && !is.symbol(n) && !is.call(n) || is.object(n) || is.object(length(x))) && length(x) >= n","pure":"succeeds(match.arg(type, c(\"a\", \"b\"))) && (!is.function(x) && !is.environment(x) && !is.symbol(x) && !is.call(x) || is.object(x)) && is.numeric(x) && x >= 0 && (!is.function(n) && !is.environment(n) && !is.symbol(n) && !is.call(n) || is.object(n) || is.object(length(x))) && length(x) >= n","clauses":[{"requires":{"kind":"call","fn":"succeeds","known":true,"args":[{"value":{"kind":"call","fn":"match.arg","args":[{"value":{"kind":"formal","name":"type"}},{"value":{"kind":"call","fn":"c","args":[{"value":{"kind":"constant","lexeme":"\"a\"","value":"a"}},{"value":{"kind":"constant","lexeme":"\"b\"","value":"b"}}],"pkg":"base","known":true}}],"pkg":"base","known":true}}]},"rendered":"succeeds(match.arg(type, c(\"a\", \"b\")))","at":19,"kind":"explicit","pure":true},{"requires":{"kind":"call","fn":"||","known":true,"args":[{"value":{"kind":"call","fn":"&&","known":true,"args":[{"value":{"kind":"call","fn":"&&","known":true,"args":[{"value":{"kind":"call","fn":"&&","known":true,"args":[{"value":{"kind":"call","fn":"!","known":true,"args":[{"value":{"kind":"call","fn":"is.function","known":true,"args":[{"value":{"kind":"formal","name":"x"}}]}}]}},{"value":{"kind":"call","fn":"!","known":true,"args":[{"value":{"kind":"call","fn":"is.environment","known":true,"args":[{"value":{"kind":"formal","name":"x"}}]}}]}}]}},{"value":{"kind":"call","fn":"!","known":true,"args":[{"value":{"kind":"call","fn":"is.symbol","known":true,"args":[{"value":{"kind":"formal","name":"x"}}]}}]}}]}},{"value":{"kind":"call","fn":"!","known":true,"args":[{"value":{"kind":"call","fn":"is.call","known":true,"args":[{"value":{"kind":"formal","name":"x"}}]}}]}}]}},{"value":{"kind":"call","fn":"is.object","known":true,"args":[{"value":{"kind":"formal","name":"x"}}]}}]},"rendered":"!is.function(x) && !is.environment(x) && !is.symbol(x) && !is.call(x) || is.object(x)","at":28,"kind":"implicit","message":"comparison (<) is possible only for atomic and list types","pure":true,"under":[{"kind":"call","fn":"is.numeric","args":[{"value":{"kind":"formal","name":"x"}}],"pkg":"base","known":true}]},{"requires":{"kind":"call","fn":"is.numeric","args":[{"value":{"kind":"formal","name":"x"}}],"pkg":"base","known":true},"rendered":"is.numeric(x)","at":33,"kind":"explicit","message":"invalid x","pure":true,"under":[{"kind":"call","fn":"||","known":true,"args":[{"value":{"kind":"call","fn":"!","known":true,"args":[{"value":{"kind":"call","fn":"is.numeric","args":[{"value":{"kind":"formal","name":"x"}}],"pkg":"base","known":true}}]}},{"value":{"kind":"call","fn":"<","args":[{"value":{"kind":"formal","name":"x"}},{"value":{"kind":"constant","lexeme":"0","value":0}}],"pkg":"base","known":true}}]}]},{"requires":{"kind":"call","fn":">=","args":[{"value":{"kind":"formal","name":"x"}},{"value":{"kind":"constant","lexeme":"0","value":0}}],"pkg":"base","known":true},"rendered":"x >= 0","at":33,"kind":"explicit","message":"invalid x","pure":true,"under":[{"kind":"call","fn":"||","known":true,"args":[{"value":{"kind":"call","fn":"!","known":true,"args":[{"value":{"kind":"call","fn":"is.numeric","args":[{"value":{"kind":"formal","name":"x"}}],"pkg":"base","known":true}}]}},{"value":{"kind":"call","fn":"<","args":[{"value":{"kind":"formal","name":"x"}},{"value":{"kind":"constant","lexeme":"0","value":0}}],"pkg":"base","known":true}}]}]},{"requires":{"kind":"call","fn":"||","known":true,"args":[{"value":{"kind":"call","fn":"||","known":true,"args":[{"value":{"kind":"call","fn":"&&","known":true,"args":[{"value":{"kind":"call","fn":"&&","known":true,"args":[{"value":{"kind":"call","fn":"&&","known":true,"args":[{"value":{"kind":"call","fn":"!","known":true,"args":[{"value":{"kind":"call","fn":"is.function","known":true,"args":[{"value":{"kind":"formal","name":"n"}}]}}]}},{"value":{"kind":"call","fn":"!","known":true,"args":[{"value":{"kind":"call","fn":"is.environment","known":true,"args":[{"value":{"kind":"formal","name":"n"}}]}}]}}]}},{"value":{"kind":"call","fn":"!","known":true,"args":[{"value":{"kind":"call","fn":"is.symbol","known":true,"args":[{"value":{"kind":"formal","name":"n"}}]}}]}}]}},{"value":{"kind":"call","fn":"!","known":true,"args":[{"value":{"kind":"call","fn":"is.call","known":true,"args":[{"value":{"kind":"formal","name":"n"}}]}}]}}]}},{"value":{"kind":"call","fn":"is.object","known":true,"args":[{"value":{"kind":"formal","name":"n"}}]}}]}},{"value":{"kind":"call","fn":"is.object","known":true,"args":[{"value":{"kind":"call","fn":"length","args":[{"value":{"kind":"formal","name":"x"}}],"pkg":"base","known":true}}]}}]},"rendered":"!is.function(n) && !is.environment(n) && !is.symbol(n) && !is.call(n) || is.object(n) || is.object(length(x))","at":41,"kind":"implicit","message":"comparison (<) is possible only for atomic and list types","pure":true},{"requires":{"kind":"call","fn":">=","args":[{"value":{"kind":"call","fn":"length","args":[{"value":{"kind":"formal","name":"x"}}],"pkg":"base","known":true}},{"value":{"kind":"formal","name":"n"}}],"pkg":"base","known":true},"rendered":"length(x) >= n","at":45,"kind":"explicit","message":"x is too short","pure":true,"under":[{"kind":"call","fn":"<","args":[{"value":{"kind":"call","fn":"length","args":[{"value":{"kind":"formal","name":"x"}}],"pkg":"base","known":true}},{"value":{"kind":"formal","name":"n"}}],"pkg":"base","known":true}]}],"conditions":{"type":["succeeds(match.arg(type, c(\"a\", \"b\")))"],"x":["is.numeric(x)","x >= 0","length(x) >= n"],"n":["length(x) >= n"]},"formals":{"x":{"unclassedTypes":["integer","double"],"bounds":{"value":[0,null]}},"type":{"types":["NULL","character"],"values":["a","b"],"partial":true}},"relations":[{"holds":"length(x) >= n","formals":["x","n"]}],"conditional":[{"formal":"n","claim":{"unclassedTypes":["NULL","logical","integer","double","complex","character","raw","list","pairlist","expression","other"]},"unless":"is.object(length(x))"}],"required":["x","n"]}}},".meta":{}}
-```
-
-</details>
-
-<details> <summary style="color:gray">Original Code</summary>
-
-```r
-f <- function(x, n, type = c("a", "b")) {
-  type <- match.arg(type)
-  if(!is.numeric(x) || x < 0) stop("invalid x")
-  if(length(x) < n) stop("x is too short")
-  sum(x)
-}
-```
-
-</details>
-	
 ### Where the contracts are used
 
 - the `call-contracts` linting rule reports a call that cannot fulfill the contract of what it calls, like `f(-1)` or `f("a")`

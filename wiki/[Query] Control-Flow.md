@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 11:22:21 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
 <h2 id="Control-Flow Query">Control-Flow Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Provides the control-flow of the program.\
@@ -10,63 +10,7 @@ Use it for analyses that depend on order rather than on data, like whether somet
 `config.simplificationPasses` sets the passes run on the graph, from `unique-cf-sets`, `analyze-dead-code`, `remove-dead-code`, `to-basic-blocks`
 (by default `unique-cf-sets`).
 
-For a script reading `if(TRUE) 1 else 2`, the following query returns the CFG:
-
-```json
-[ { "type": "control-flow" } ]
-```
-
-(This can be shortened to `@control-flow` when used with the REPL command <span title="Description (Repl Command): Query the given R code (use 'help' for more information)">`:query`</span>).
-
- <details> <summary style="color:gray">Show Results</summary>
-
-_Results (prettified and summarized):_
-
-Query: **control-flow**\
-&nbsp;&nbsp;&nbsp;╰ CFG: https://mermaid.live/view#base64:eyJjb2RlIjoiZmxvd2NoYXJ0IFREXG4gICAgbjAoW1wiYFJMb2dpY2FsICgwKVxuKipUUlVFKipgXCJdKVxuICAgIG4xW1wiYFJOdW1iZXIgKDEpXG4qKjEqKmBcIl1cbiAgICBuNVtcImBSSWZUaGVuRWxzZSAoNSlcbioqaWYoVFJVRSkgMSBlbHNlIDIqKmBcIl1cbiAgICBuMCAtLT58XCJmbG93cyB0b1wifCBuMVxuICAgIG4xIC0tPnxcImZsb3dzIHRvXCJ8IG41XG4gICAgc3R5bGUgbjAgc3Ryb2tlOmN5YW4sc3Ryb2tlLXdpZHRoOjYuNXB4OyAgICBzdHlsZSBuNSBzdHJva2U6Z3JlZW4sc3Ryb2tlLXdpZHRoOjYuNXB4OyIsIm1lcm1haWQiOiJ7XCJhdXRvU3luY1wiOnRydWV9In0=
-
-<details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
-
-```json
-{"control-flow":{".meta":{},"controlFlow":{"graph":{"roots":[0,1,5],"vtxInfos":[[0,[2,0]],[1,[1,1]],[5,[1,5]]],"bbChildren":[],"edgeInfos":[[0,[[1,0]]],[1,[[5,0]]]],"mayHaveBasicBlocks":false},"entryPoints":[0],"exitPoints":[5],"returns":[],"breaks":[],"nexts":[]}},".meta":{}}
-```
-
-</details>
-
-</details>
-
-To group the vertices into basic blocks:
-
-```json
-[ { "type": "control-flow",   "config": { "simplificationPasses": [ "unique-cf-sets",     "to-basic-blocks" ] } } ]
-```
-
- <details> <summary style="color:gray">Show Results</summary>
-
-_Results (prettified and summarized):_
-
-Query: **control-flow**\
-&nbsp;&nbsp;&nbsp;╰ CFG: https://mermaid.live/view#base64:eyJjb2RlIjoiZmxvd2NoYXJ0IFREXG4gICAgc3ViZ3JhcGggbmJiLTAgW0Jsb2NrIGJiLTBdXG4gICAgICAgIGRpcmVjdGlvbiBUQlxuICAgIG4wKFtcImBSTG9naWNhbCAoMClcbioqVFJVRSoqYFwiXSlcbiAgICBuMVtcImBSTnVtYmVyICgxKVxuKioxKipgXCJdXG4gICAgbjAgLS0+IG4xXG4gICAgbjVbXCJgUklmVGhlbkVsc2UgKDUpXG4qKmlmKFRSVUUpIDEgZWxzZSAyKipgXCJdXG4gICAgbjEgLS0+IG41XG4gICAgZW5kXG4gICAgc3R5bGUgbmJiLTAgc3Ryb2tlOmN5YW4sc3Ryb2tlLXdpZHRoOjYuNXB4OyAgICBzdHlsZSBuYmItMCBzdHJva2U6Z3JlZW4sc3Ryb2tlLXdpZHRoOjYuNXB4OyIsIm1lcm1haWQiOiJ7XCJhdXRvU3luY1wiOnRydWV9In0=
-
-<details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
-
-```json
-{"control-flow":{".meta":{},"controlFlow":{"returns":[],"entryPoints":["bb-0"],"exitPoints":["bb-0"],"breaks":[],"nexts":[],"graph":{"roots":["bb-0"],"vtxInfos":[["bb-0",[3,"bb-0",[[2,0],[1,1],[1,5]]]]],"bbChildren":[[0,"bb-0"],[1,"bb-0"],[5,"bb-0"]],"edgeInfos":[],"mayHaveBasicBlocks":true}}},".meta":{}}
-```
-
-</details>
-
-</details>
-
-this produces: 
+For a script reading `if(TRUE) 1 else 2`, the `to-basic-blocks` pass groups the vertices into basic blocks:
 
 ```mermaid
 flowchart LR

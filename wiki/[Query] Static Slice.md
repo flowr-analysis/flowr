@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 11:22:21 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
 <h2 id="Static Slice Query">Static Slice Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Slice the dataflow graph reducing the code to just the parts relevant for the given criteria (backward and forward).\
@@ -45,31 +45,6 @@ The JSON contains the ids of the nodes in question (see the [Interface](https://
 
 ```json
 {"static-slice":{".meta":{},"results":{"3@z,4@x":{"slice":{"timesHitThreshold":0,"result":[6,9,0,2,1,8,7],"slicedFor":[6,9],"freeNames":[],".meta":{}},"reconstruct":{"code":"x <- 1\nz <- 3\nx","files":[{"code":"x <- 1\nz <- 3\nx"}],"linesWithAutoSelected":0,".meta":{}}}}},".meta":{}}
-```
-
-</details>
-
-The forward slice for the definition of `x` keeps it and its use:
-
-```json
-[ { "type": "static-slice",   "criteria": [ "1@x" ],   "direction": "forward" } ]
-```
-
-(This can be shortened to `@static-slice (1@x)f "x <- 1\ny <- 2\nz <- 3\nx"` when used with the REPL command <span title="Description (Repl Command): Query the given R code (use 'help' for more information)">`:query`</span>).
-
-_Results (prettified and summarized):_
-
-x <- 1\
-x
-
-<details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
-
-```json
-{"static-slice":{".meta":{},"results":{"1@x":{"slice":{"timesHitThreshold":0,"result":[0,2,9],"slicedFor":[0],"freeNames":[],".meta":{}},"reconstruct":{"code":"x <- 1\nx","files":[{"code":"x <- 1\nx"}],"linesWithAutoSelected":0,".meta":{}}}}},".meta":{}}
 ```
 
 </details>

@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:57:55 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
 <h2 id="Provenance Query">Provenance Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Calculate the provenance of a given variable, optionally restricted to its enveloping fdef\
@@ -9,40 +9,6 @@ Given a [slicing criterion](https://github.com/flowr-analysis/flowr/wiki/Termino
 a cheaper and coarser version of a backward [Static Slice Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Static-Slice): it follows the dataflow back without telling apart the calls of a function
 (it is not context-sensitive) and does not follow into the functions called (it is not interprocedural).
 With `restrictFdef` it stops at the boundary of the function definition the element is in, so you get the provenance within that function only.
-The result maps the criterion to the ids of the nodes found.
-
-For the `x` in the last line of the following code:
-
-```r
-x <- 1
-y <- 2
-z <- 3
-x
-```
-
-```json
-[ { "type": "provenance",   "criterion": "4@x" } ]
-```
-
-(This can be shortened to `@provenance (4@x) "x <- 1\ny <- 2\nz <- 3\nx"` when used with the REPL command <span title="Description (Repl Command): Query the given R code (use 'help' for more information)">`:query`</span>).
-
-_Results (prettified and summarized):_
-
-Query: **provenance** (6 ms)\
-&nbsp;&nbsp;&nbsp;╰ Provenance for 4@x\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ [Mermaid Url](https://mermaid.live/view#base64:eyJjb2RlIjoiZmxvd2NoYXJ0IFREXG4gICAgMXt7XCJgKiM5MTtSTnVtYmVyIzkzOyogKioxKipcbiAgICAgICoxLjYqICgqKmlkOiAxKiopYFwifX1cbiAgICAwW1wiYCojOTE7UlN5bWJvbCM5MzsqICoqeCoqXG4gICAgICAqMS4xKiAoKippZDogMCoqLCB2OiAxKWBcIl1cbiAgICAyW1tcImAqIzkxO1JCaW5hcnlPcCM5MzsqIGJhc2UjNTg7IzU4OyoqIzYwOyM0NTsqKlxuICAgICAgKjEuMS02KiAoKippZDogMioqKVxuICAgIGFyZzogKDAsIDEpYFwiXV1cbiAgICBidWlsdC1pbjpfNjBfLVtcImBCdWlsdC1JbjpcbiM2MDsjNDU7YFwiXVxuICAgIHN0eWxlIGJ1aWx0LWluOl82MF8tIHN0cm9rZTpncmF5LGZpbGw6Z3JheSxzdHJva2Utd2lkdGg6MnB4LG9wYWNpdHk6Ljg7XG4gICAgOShbXCJgKiM5MTtSU3ltYm9sIzkzOyogKip4KipcbiAgICAgICo0LjEqICgqKmlkOiA5KiopYFwiXSlcbiAgICAxIC0uLT58XCJmbG93XCJ8IDBcbiAgICBsaW5rU3R5bGUgMCBzdHJva2U6Z3JheSxjb2xvcjpncmF5O1xuICAgIDAgLS0+fFwiZGVmaW5lZC1ieSwgZmxvd1wifCAyXG4gICAgMCAtLT58XCJkZWZpbmVkLWJ5XCJ8IDFcbiAgICAyIC0tPnxcInJlYWRzLCBhcmdcInwgMVxuICAgIDIgLS0+fFwicmV0dXJucywgYXJnXCJ8IDBcbiAgICAyIC0uLT58XCJyZWFkcywgY2FsbHNcInwgYnVpbHQtaW46XzYwXy1cbiAgICBsaW5rU3R5bGUgNSBzdHJva2U6Z3JheTtcbiAgICA5IC0tPnxcInJlYWRzXCJ8IDAiLCJtZXJtYWlkIjoie1wiYXV0b1N5bmNcIjp0cnVlfSJ9)
-
-<details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
-
-```json
-{"provenance":{".meta":{},"results":{"4@x":[9,0,1,2,"built-in:<-"]}},".meta":{}}
-```
-
-</details>
 
 <h3 id="Options">Options</h3>
 
@@ -131,7 +97,7 @@ f(2)
 
 _Results (prettified and summarized):_
 
-Query: **provenance** (6 ms)\
+Query: **provenance** (12 ms)\
 &nbsp;&nbsp;&nbsp;╰ Provenance for 3@b\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ [Mermaid Url](https://mermaid.live/view#base64:eyJjb2RlIjoiZmxvd2NoYXJ0IFREXG4gICAgMVtcImAqIzkxO1JTeW1ib2wjOTM7KiAqKmEqKlxuICAgICAgKjEuMTUqICgqKmlkOiAxKiosIHY6IClgXCJdXG4gICAgNihbXCJgKiM5MTtSU3ltYm9sIzkzOyogKiphKipcbiAgICAgICoyLjgqICgqKmlkOiA2KiopYFwiXSlcbiAgICA3e3tcImAqIzkxO1JOdW1iZXIjOTM7KiAqKjEqKlxuICAgICAgKjIuMTIqICgqKmlkOiA3KiopYFwifX1cbiAgICA4W1tcImAqIzkxO1JCaW5hcnlPcCM5MzsqIGJhc2UjNTg7IzU4OyoqIzQzOyoqXG4gICAgICAqMi44LTEyKiAoKippZDogOCoqKVxuICAgIGFyZzogKDYsIDcpYFwiXV1cbiAgICA1W1wiYCojOTE7UlN5bWJvbCM5MzsqICoqYioqXG4gICAgICAqMi4zKiAoKippZDogNSoqLCB2OiA4KWBcIl1cbiAgICA5W1tcImAqIzkxO1JCaW5hcnlPcCM5MzsqIGJhc2UjNTg7IzU4OyoqIzYwOyM0NTsqKlxuICAgICAgKjIuMy0xMiogKCoqaWQ6IDkqKilcbiAgICBhcmc6ICg1LCA4KWBcIl1dXG4gICAgMTAoW1wiYCojOTE7UlN5bWJvbCM5MzsqICoqYioqXG4gICAgICAqMy4zKiAoKippZDogMTAqKilgXCJdKVxuICAgIDEgLS4tPnxcImZsb3dcInwgNlxuICAgIGxpbmtTdHlsZSAwIHN0cm9rZTpncmF5LGNvbG9yOmdyYXk7XG4gICAgNiAtLT58XCJyZWFkc1wifCAxXG4gICAgNiAtLi0+fFwiZmxvd1wifCA3XG4gICAgbGlua1N0eWxlIDIgc3Ryb2tlOmdyYXksY29sb3I6Z3JheTtcbiAgICA3IC0uLT58XCJmbG93XCJ8IDhcbiAgICBsaW5rU3R5bGUgMyBzdHJva2U6Z3JheSxjb2xvcjpncmF5O1xuICAgIDggLS0+fFwicmVhZHMsIGFyZ1wifCA2XG4gICAgOCAtLT58XCJyZWFkcywgYXJnXCJ8IDdcbiAgICA4IC0uLT58XCJmbG93XCJ8IDVcbiAgICBsaW5rU3R5bGUgNiBzdHJva2U6Z3JheSxjb2xvcjpncmF5O1xuICAgIDUgLS0+fFwiZGVmaW5lZC1ieSwgZmxvd1wifCA5XG4gICAgNSAtLT58XCJkZWZpbmVkLWJ5XCJ8IDhcbiAgICA5IC0tPnxcInJlYWRzLCBhcmdcInwgOFxuICAgIDkgLS0+fFwicmV0dXJucywgYXJnXCJ8IDVcbiAgICA5IC0uLT58XCJmbG93XCJ8IDEwXG4gICAgbGlua1N0eWxlIDExIHN0cm9rZTpncmF5LGNvbG9yOmdyYXk7XG4gICAgMTAgLS0+fFwicmVhZHNcInwgNSIsIm1lcm1haWQiOiJ7XCJhdXRvU3luY1wiOnRydWV9In0=)
 

@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:57:55 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
 <h2 id="Taint Analysis Query">Taint Analysis Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns the taint values inferred for every expression.\
@@ -11,47 +11,7 @@ and reports where a marked value reaches a call it should not reach. Use this qu
 
 The result's `results` maps each analysis to its `findings` (one per node where a marked value reaches what it should not), a `msg` describing them,
 and the `domains` (the marks the analysis inferred for every node).
-The following query runs the analysis finding summary statistics whose result is known in advance, like the mean of values just centered with `scale`:
 
-```json
-[ { "type": "taint",   "defs": [ "normalization-constant" ] } ]
-```
-
-_Results (prettified and summarized):_
-
-Query: **taint** (10 ms)\
-&nbsp;&nbsp;&nbsp;╰ **normalization-constant**:\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ mean calculated on normalized data yields a known result [3.6-12] \
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ Known summary statistic calculated on normalized data [3.1] \
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 12: ⊤\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 0: ⊤\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 18: z-Score\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 14: z-Score\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 24: ⊥\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 20: ⊥
-
-<details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
-
-```json
-{"taint":{"results":[["normalization-constant",{"domains":{"0":"top","12":"top","14":"z-Score","18":"z-Score","20":"bottom","24":"bottom"},"findings":[{"nodeId":24,"loc":[3,6,3,12],"msg":"mean calculated on normalized data yields a known result [3.6-12]"},{"nodeId":20,"loc":[3,1,3,1],"msg":"Known summary statistic calculated on normalized data [3.1]"}]}]],".meta":{}},".meta":{}}
-```
-
-</details>
-
-<details> <summary style="color:gray">Original Code</summary>
-
-```r
-x <- c(1, 2, 3, 4, 5)
-y <- scale(x)
-z <- mean(y)
-```
-
-</details>
-	
 <h3 id="Options">Options</h3>
 
 Besides its `type`, the query takes:
@@ -134,7 +94,7 @@ mean(y)
 
 _Results (prettified and summarized):_
 
-Query: **taint** (8 ms)\
+Query: **taint** (11 ms)\
 &nbsp;&nbsp;&nbsp;╰ **normalization-constant**:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ mean calculated on normalized data yields a known result [2.1-7] \
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 4: ⊤\
@@ -173,7 +133,7 @@ write.csv(r, "r.csv")
 
 _Results (prettified and summarized):_
 
-Query: **taint** (6 ms)\
+Query: **taint** (9 ms)\
 &nbsp;&nbsp;&nbsp;╰ **randomness**:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ Randomness reached write/graphics function 'write.csv' [2.1-21] \
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 4: Random\

@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 11:22:21 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
 <h2 id="Input Sources Query">Input Sources Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Classify the input sources of function calls\
@@ -35,41 +35,6 @@ and the `trace` of how its data gets to the call (`alias`, `pure`, `known`, `unk
 
 </details>
 
-For example, consider the following code:
-
-```r
-f <- function(x) {
-	x <- x * 2
-	print(x)
-}
-```
-
-If you are interested in the input-sources of the `print` call, you can use:
-
-```json
-[ { "type": "input-sources",   "criterion": "3@print" } ]
-```
-
-(This can be shortened to `@input-sources (3@print) "f <- function(x) {\n	x <- x * 2\n	print(x)\n}"` when used with the REPL command <span title="Description (Repl Command): Query the given R code (use 'help' for more information)">`:query`</span>).
-
-_Results (prettified and summarized):_
-
-Query: **input-sources** (71 ms)\
-&nbsp;&nbsp;&nbsp;╰ Input Sources for 3@print\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 3.15 (id: 11), type: ["param","const","dconst"], trace: alias
-
-<details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
-
-```json
-{"input-sources":{".meta":{},"results":{"3@print":[{"id":11,"types":["param","const","dconst"],"trace":"alias"}]}},".meta":{}}
-```
-
-</details>
-
 Some objects are handed to the code by a framework rather than defined in it, like the `input` of a shiny
 server function. The <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1180"><code><span title="Objects provided by a framework rather than by the code itself, like shiny's input.">InputClassifierConfig::<b>linkedObjects</b></span></code></a> configuration lists them, so that reads
 of such an object (and of its fields) classify as user input instead of stopping at a <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/input-types.ts#L27"><code>InputType::<b>Parameter</b></code></a>:
@@ -88,7 +53,7 @@ server <- function(input, output, session) {
 
 _Results (prettified and summarized):_
 
-Query: **input-sources** (20 ms)\
+Query: **input-sources** (38 ms)\
 &nbsp;&nbsp;&nbsp;╰ Input Sources for 2@system\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 2.16-43 (id: 18), type: ["const","param","dconst"], trace: known
 
@@ -227,7 +192,7 @@ print(d)
 
 _Results (prettified and summarized):_
 
-Query: **input-sources** (25 ms)\
+Query: **input-sources** (9 ms)\
 &nbsp;&nbsp;&nbsp;╰ Input Sources for 2@d\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 2.7 (id: 7), type: ["file"], trace: alias
 
@@ -262,7 +227,7 @@ print(d)
 
 _Results (prettified and summarized):_
 
-Query: **input-sources** (19 ms)\
+Query: **input-sources** (8 ms)\
 &nbsp;&nbsp;&nbsp;╰ Input Sources for 2@d\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 2.7 (id: 7), type: ["file"], trace: alias
 

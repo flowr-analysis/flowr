@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:57:55 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
 <h2 id="Happens-Before Query">Happens-Before Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Check whether one normalized AST node happens before another in the CFG.\
@@ -8,44 +8,7 @@ Use this query to ask whether one piece of code runs before another, for example
 It answers on the [control flow graph](https://github.com/flowr-analysis/flowr/wiki/Control-Flow-Graph), with one <a href="https://github.com/flowr-analysis/flowr/tree/main/src/util/logic.ts#L2"><code>Ternary</code></a> per query, keyed by its two criteria:
 `always` if every path reaching `b` passes `a` first, `never` if none does, and `maybe` if it depends on the path taken
 (or a criterion does not resolve to a node).
-
-For the following code, the first assignment always happens before the second:
-
-```r
-x <- 1
-y <- 2
-```
-
-```json
-[ { "type": "happens-before",   "a": "1@x",   "b": "2@y" } ]
-```
-
-_Results (prettified and summarized):_
-
-Query: **happens-before** (5 ms)\
-&nbsp;&nbsp;&nbsp;╰ **1@x** happens before **2@y**: always
-
-<details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
-
-```json
-{"happens-before":{".meta":{},"results":{"1@x<2@y":"always"}},".meta":{}}
-```
-
-</details>
-
-<details> <summary style="color:gray">Original Code</summary>
-
-```r
-x <- 1
-y <- 2
-```
-
-</details>
-	
+		
 <h3 id="Options">Options</h3>
 
 Besides its `type`, the query takes:
@@ -87,7 +50,7 @@ y <- x
 
 _Results (prettified and summarized):_
 
-Query: **happens-before** (5 ms)\
+Query: **happens-before** (6 ms)\
 &nbsp;&nbsp;&nbsp;╰ **1@x** happens before **2@y**: always
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>

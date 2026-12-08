@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 11:22:21 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
 <h2 id="Origin Query">Origin Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Retrieve the origin of a variable, function call, ...\
@@ -10,43 +10,7 @@ The result maps the criterion to a list of <a href="https://github.com/flowr-ana
 (a number of <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/origin/dfg-get-origin.ts#L10"><code>OriginType</code></a>): a read or write of a variable names its definitions, a call names the function definitions it may call
 (for a built-in function, its name `fn` and the processor `proc` flowR handles it with), and a constant names itself.
 Several origins mean that each of them is possible, like the two definitions of `x` after an `if` that may overwrite it.
-
-Using the example code `x <- 1
-print(x)` (with the `print(x)` in the second line), the following query returns the origins of `x` in the code:
-
-```json
-[ { "type": "origin",   "criterion": "2@x" } ]
-```
-
-(This can be shortened to `@origin (2@x) "x <- 1\nprint(x)"` when used with the REPL command <span title="Description (Repl Command): Query the given R code (use 'help' for more information)">`:query`</span>).
-
-_Results (prettified and summarized):_
-
-Query: **origin** (10 ms)\
-&nbsp;&nbsp;&nbsp;╰ Origins for {2@x}\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ {"type":0,"id":0}
-
-<details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
-
-```json
-{"origin":{".meta":{},"results":{"2@x":[{"type":0,"id":0}]}},".meta":{}}
-```
-
-</details>
-
-<details> <summary style="color:gray">Original Code</summary>
-
-```r
-x <- 1
-print(x)
-```
-
-</details>
-	
+		
 <h3 id="Options">Options</h3>
 
 Besides its `type`, the query takes:
@@ -140,7 +104,7 @@ print(x)
 
 _Results (prettified and summarized):_
 
-Query: **origin** (12 ms)\
+Query: **origin** (8 ms)\
 &nbsp;&nbsp;&nbsp;╰ Origins for {2@x}\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ {"type":0,"id":0}
 
@@ -175,7 +139,7 @@ f()
 
 _Results (prettified and summarized):_
 
-Query: **origin** (16 ms)\
+Query: **origin** (6 ms)\
 &nbsp;&nbsp;&nbsp;╰ Origins for {2@f}\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ {"type":2,"id":3}, {"type":0,"id":0}
 

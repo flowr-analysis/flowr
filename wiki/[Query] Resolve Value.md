@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 11:22:21 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
 <h2 id="Resolve Value Query">Resolve Value Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Provides access to flowR's value tracking (which is configurable)\
@@ -12,47 +12,7 @@ How far it follows values is set by <a href="https://github.com/flowr-analysis/f
 The result has one entry per criterion, whose `values` is a <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/eval/values/r-value.ts#L28"><code><span title="describes the static case of we do not know which value">ValueSet</span></code></a> of every value possible there.
 `set` with several `elements` means each of them is possible (like after an `if`), and <a href="https://github.com/flowr-analysis/flowr/tree/main/src/abstract-interpretation/domains/lattice.ts#L2"><code><span title="The Top symbol to represent the Top element of complete lattices (e.g. of abstract domains).">Top</span></code></a> means flowR cannot tell.
 Each value has a `type` (`number`, `string`, `logical`, `vector`, `interval`, ...) and, if known, its `value`.
-
-Using the example code `x <- 1
-y <-2
-print(x)
-print(y)` (with newlines), the following query returns all values of `x` and `y`:
-
-```json
-[ { "type": "resolve-value",   "criteria": [ "3@x",    "4@y" ] } ]
-```
-
-(This can be shortened to `@resolve-value (3@x;4@y) "x <- 1\ny <-2\nprint(x)\nprint(y)"` when used with the REPL command <span title="Description (Repl Command): Query the given R code (use 'help' for more information)">`:query`</span>).
-
-_Results (prettified and summarized):_
-
-Query: **resolve-value** (16 ms)\
-&nbsp;&nbsp;&nbsp;╰ Values for {3@x, 4@y}\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ [1L, 1L], [2L, 2L]
-
-<details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
-
-```json
-{"resolve-value":{".meta":{},"results":{"{\"type\":\"resolve-value\",\"criteria\":[\"3@x\",\"4@y\"]}":{"values":[{"type":"set","elements":[{"type":"interval","start":{"type":"number","value":{"markedAsInt":true,"num":1,"complexNumber":false}},"end":{"type":"number","value":{"markedAsInt":true,"num":1,"complexNumber":false}},"startInclusive":true,"endInclusive":true}]},{"type":"set","elements":[{"type":"interval","start":{"type":"number","value":{"markedAsInt":true,"num":2,"complexNumber":false}},"end":{"type":"number","value":{"markedAsInt":true,"num":2,"complexNumber":false}},"startInclusive":true,"endInclusive":true}]}]}}},".meta":{}}
-```
-
-</details>
-
-<details> <summary style="color:gray">Original Code</summary>
-
-```r
-x <- 1
-y <-2
-print(x)
-print(y)
-```
-
-</details>
-	
+		
 <h3 id="Options">Options</h3>
 
 Besides its `type`, the query takes:
@@ -158,7 +118,7 @@ print(x)
 
 _Results (prettified and summarized):_
 
-Query: **resolve-value** (10 ms)\
+Query: **resolve-value** (12 ms)\
 &nbsp;&nbsp;&nbsp;╰ Values for {2@x}\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ [1L, 1L]
 
@@ -193,7 +153,7 @@ print(x)
 
 _Results (prettified and summarized):_
 
-Query: **resolve-value** (14 ms)\
+Query: **resolve-value** (10 ms)\
 &nbsp;&nbsp;&nbsp;╰ Values for {2@x}\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ { [2L, 2L],[1L, 1L] }
 

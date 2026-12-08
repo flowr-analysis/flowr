@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:57:55 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
 <h2 id="Signature Query">Signature Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Inspects the signature database: packages, function signatures, source and documentation links.\
@@ -19,45 +19,6 @@ What you get back depends on how specific you are:
 | a glob in either (`gg*`, `geom_*`) | the set of matching packages or functions |
 
 Without `version`, the release that flowR resolved for the analyzed script is used, so the signature you see is the one the analysis actually assumed.
-
-Given a script such as:
-
-```r
-library(dplyr)
-lead(1:10, n = 1)
-```
-
-we can inspect the signature of the function it calls:
-
-```json
-[ { "type": "signature",   "package": "dplyr",   "function": "lead" } ]
-```
-
- <details> <summary style="color:gray">Show Results</summary>
-
-_Results (prettified and summarized):_
-
-Query: **signature** (6 ms)\
-&nbsp;&nbsp;&nbsp;╰ **dplyr**::**lead** v1.2.1\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **lead**(_x_, _n_ = _1L_, _default_ = _NULL_, _order_by_ = _NULL_, ...)\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ exported  _can-throw_\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _source_  R/lead-lag.R:74  [https://github.com/cran/dplyr/blob/1.2.1/R/lead-lag.R#L74](https://github.com/cran/dplyr/blob/1.2.1/R/lead-lag.R#L74)\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _docs_    [rdrr.io](https://rdrr.io/cran/dplyr/man/lead-lag.html)  [man v1.2.1](https://github.com/cran/dplyr/blob/1.2.1/man/lead-lag.Rd)\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _calls_ (6): -, <, abort, shift, check_number_whole, check_dots_empty0
-
-<details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
-
-```json
-{"signature":{".meta":{},"databases":[{"scope":"current","version":2,"date":"2026-07-19"},{"scope":"base","version":2,"date":"2026-07-19"},{"scope":"history","version":2,"date":"2026-07-19"}],"packageCount":23765,"sourceCount":3,"function":{"name":"lead","package":"dplyr","version":"1.2.1","exported":true,"properties":["exported","can-throw"],"parameters":[{"name":"x","props":2},{"name":"n","props":0,"default":"1L"},{"name":"default","props":0,"default":"NULL"},{"name":"order_by","props":0,"default":"NULL"},{"name":"...","props":2}],"callees":["-","<","abort","shift","check_number_whole","check_dots_empty0"],"file":"R/lead-lag.R","line":74,"sourceUrl":"https://github.com/cran/dplyr/blob/1.2.1/R/lead-lag.R#L74","docUrl":"https://rdrr.io/cran/dplyr/man/lead-lag.html","manUrl":"https://github.com/cran/dplyr/blob/1.2.1/man/lead-lag.Rd"}},".meta":{}}
-```
-
-</details>
-
-</details>
 
 `parameters` and `requiredParameters` filter by the _shape_ of a function, which helps to find
 functions you only half-remember: `{ package: '*', parameters: ['data', 'mapping'] }` finds every known function taking both of these.
@@ -298,7 +259,7 @@ x <- 1
 
 _Results (prettified and summarized):_
 
-Query: **signature** (31 ms)\
+Query: **signature** (36 ms)\
 &nbsp;&nbsp;&nbsp;╰ **stats**::**sd** v4.5.3\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **sd**(_x_, _na.rm_ = _FALSE_)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _contracts of R 4.6.1, updated 2026-11-17_\
@@ -343,15 +304,15 @@ x <- 1
 
 _Results (prettified and summarized):_
 
-Query: **signature** (2 ms)\
+Query: **signature** (3 ms)\
 &nbsp;&nbsp;&nbsp;╰ **23765** packages across 3 sources\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **2909** names come from flowR's built-in configuration _(the [flowR built-in] fallback, answered even when no database records them)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ current v2_ (2026-07-19)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ base v2_ (2026-07-19)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ history v2_ (2026-07-19)_\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _shards_: 5/5 accessed, 5/5 unpacked\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _shards_: 4/5 accessed, 5/5 unpacked\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _base_: base-current accessed, base-full accessed\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _current_: current-top accessed, current-rest accessed\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _current_: current-top accessed, current-rest unpacked\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _history_: history-rest accessed
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
@@ -361,7 +322,7 @@ The analysis ran (including parsing and normalization and the query) within the 
 The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
-{"signature":{".meta":{},"databases":[{"scope":"current","version":2,"date":"2026-07-19"},{"scope":"base","version":2,"date":"2026-07-19"},{"scope":"history","version":2,"date":"2026-07-19"}],"packageCount":23765,"sourceCount":3,"shards":[{"id":"base-current","compressed":true,"accessed":true,"unpacked":true},{"id":"base-full","compressed":true,"accessed":true,"unpacked":true},{"id":"current-top","compressed":true,"accessed":true,"unpacked":true},{"id":"current-rest","compressed":true,"accessed":true,"unpacked":true},{"id":"history-rest","compressed":true,"accessed":true,"unpacked":true}],"builtInCount":2909},".meta":{}}
+{"signature":{".meta":{},"databases":[{"scope":"current","version":2,"date":"2026-07-19"},{"scope":"base","version":2,"date":"2026-07-19"},{"scope":"history","version":2,"date":"2026-07-19"}],"packageCount":23765,"sourceCount":3,"shards":[{"id":"base-current","compressed":true,"accessed":true,"unpacked":true},{"id":"base-full","compressed":true,"accessed":true,"unpacked":true},{"id":"current-top","compressed":true,"accessed":true,"unpacked":true},{"id":"current-rest","compressed":true,"accessed":false,"unpacked":true},{"id":"history-rest","compressed":true,"accessed":true,"unpacked":true}],"builtInCount":2909},".meta":{}}
 ```
 
 </details>

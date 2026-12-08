@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 11:22:21 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
 <h2 id="Location Map Query">Location Map Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns a simple mapping of ids to their location in the source file\
@@ -8,67 +8,7 @@ Run in the REPL: `:query @location-map [(<crit>;...)] [token|full|statement] <co
 Most queries answer with node ids. This query tells you where in the source each id is, for example to highlight the nodes of a slice in an editor,
 without the size of the full [Id-Map Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Id-Map). `span` chooses whether a location covers just the node's token, its whole subtree, or its top-level statement.
 
-Consider you have the following code:
-
-```r
-x + 1
-x * 2
-```
-
-The following query then gives you the aforementioned mapping:
-
-```json
-[ { "type": "location-map" } ]
-```
-
-(This can be shortened to `@location-map` when used with the REPL command <span title="Description (Repl Command): Query the given R code (use 'help' for more information)">`:query`</span>).
-
-_Results (prettified and summarized):_
-
-Query: **location-map** (30 ms)\
-&nbsp;&nbsp;&nbsp;╰ File List:\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 0: `@inline`\
-&nbsp;&nbsp;&nbsp;╰ Id List: {<span title="['0','1','2','3','4','5','2-arg','5-arg','0-arg','1-arg','3-arg','4-arg']">0, 1, 2, 3, 4, 5, 2-arg, ... (see JSON)</span>}
-
-<details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
-
-```json
-{"location-map":{".meta":{},"map":{"files":{"0":"@inline"},"ids":{"0":[0,[1,1,1,1]],"1":[0,[1,5,1,5]],"2":[0,[1,3,1,3]],"3":[0,[2,1,2,1]],"4":[0,[2,5,2,5]],"5":[0,[2,3,2,3]],"2-arg":[0,[1,3,1,3]],"5-arg":[0,[2,3,2,3]],"0-arg":[0,[1,1,1,1]],"1-arg":[0,[1,5,1,5]],"3-arg":[0,[2,1,2,1]],"4-arg":[0,[2,5,2,5]]}}},".meta":{}}
-```
-
-</details>
-
-The query also accepts a list of slice criteria to filter the results to only include the locations of specific nodes. For example:
-
-```json
-[ { "type": "location-map",   "ids": [ "1@x",    "2@x" ] } ]
-```
-
-(This can be shortened to `@location-map (1@x;2@x) "x + 1\nx * 2"` when used with the REPL command <span title="Description (Repl Command): Query the given R code (use 'help' for more information)">`:query`</span>).
-
-_Results (prettified and summarized):_
-
-Query: **location-map** (6 ms)\
-&nbsp;&nbsp;&nbsp;╰ File List:\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 0: `@inline`\
-&nbsp;&nbsp;&nbsp;╰ Id List: {0, 3}
-
-<details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
-
-```json
-{"location-map":{".meta":{},"map":{"files":{"0":"@inline"},"ids":{"0":[0,[1,1,1,1]],"3":[0,[2,1,2,1]]}}},".meta":{}}
-```
-
-</details>
-
+`ids` filters the result to the locations of specific nodes.
 `map.files` maps each file id to its path, and `map.ids` maps each node id to its location,
 as a <a href="https://github.com/flowr-analysis/flowr/tree/main/src/util/range.ts#L35"><code><span title="**Please note** that for multi-file projects we also have a source location type that includes the file name. Describe the start and end source position of an element. Every source range is also a valid source location (one without a file), so all readers below accept either.">SourceRange</span></code></a> paired with the file id: `[file-id, [start-line, start-column, end-line, end-column]]`.
 
@@ -125,7 +65,7 @@ y <- 2
 
 _Results (prettified and summarized):_
 
-Query: **location-map** (5 ms)\
+Query: **location-map** (4 ms)\
 &nbsp;&nbsp;&nbsp;╰ File List:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 0: `@inline`\
 &nbsp;&nbsp;&nbsp;╰ Id List: {<span title="['0','1','2','3','4','5','2-arg','5-arg','0-arg','1-arg','3-arg','4-arg']">0, 1, 2, 3, 4, 5, 2-arg, ... (see JSON)</span>}
@@ -161,7 +101,7 @@ y <- 2
 
 _Results (prettified and summarized):_
 
-Query: **location-map** (6 ms)\
+Query: **location-map** (3 ms)\
 &nbsp;&nbsp;&nbsp;╰ File List:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 0: `@inline`\
 &nbsp;&nbsp;&nbsp;╰ Id List: {3}
@@ -198,7 +138,7 @@ f <- function(a) {
 
 _Results (prettified and summarized):_
 
-Query: **location-map** (7 ms)\
+Query: **location-map** (5 ms)\
 &nbsp;&nbsp;&nbsp;╰ File List:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 0: `@inline`\
 &nbsp;&nbsp;&nbsp;╰ Id List: {5}

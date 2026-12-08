@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:57:55 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
 <h2 id="Abstract Interpretation Query">Abstract Interpretation Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns the abstract values inferred for every expression or at specific locations.\
@@ -13,41 +13,8 @@ or to know the columns to offer in an editor (as the [Data Columns Query](https:
 
 The numbers are intervals `[min, max]` (with `Infinity` for no upper bound), and the column names a pair of the names a data frame surely has
 and those it may have. A value flowR knows nothing about shows as the top of the lattice, a place no data frame can reach as its bottom.
-Without `criteria` the `result` maps every node to the state after it, with `criteria` it maps each criterion to the shape at that node:
+Without `criteria` the `result` maps every node to the state after it, with `criteria` it maps each criterion to the shape at that node.
 
-```json
-[ { "type": "absint",   "inference": "df-shape",   "criteria": [ "1@df",    "2@small" ] } ]
-```
-
-(This can be shortened to `@absint (1@df;2@small) "df <- data.frame(id = 1:3, name = c("a", "b", "c"))\nsmall <- df[df$id > 1, "id", drop = FALSE]"` when used with the REPL command <span title="Description (Repl Command): Query the given R code (use 'help' for more information)">`:query`</span>).
-
-_Results (prettified and summarized):_
-
-Query: **absint** (2 ms)\
-&nbsp;&nbsp;&nbsp;╰ 1@df: (colnames: [{"id", "name"}, {}], cols: [2, 2], rows: [3, 3])\
-&nbsp;&nbsp;&nbsp;╰ 2@small: (colnames: [{"id"}, {}], cols: [1, 1], rows: [0, 3])
-
-<details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
-
-```json
-{"absint":{".meta":{},"result":[["1@df",{"colnames":{"must":["id","name"],"may":[]},"cols":[2,2],"rows":[3,3]}],["2@small",{"colnames":{"must":["id"],"may":[]},"cols":[1,1],"rows":[0,3]}]]},".meta":{}}
-```
-
-</details>
-
-<details> <summary style="color:gray">Original Code</summary>
-
-```r
-df <- data.frame(id = 1:3, name = c("a", "b", "c"))
-small <- df[df$id > 1, "id", drop = FALSE]
-```
-
-</details>
-	
 <h3 id="Options">Options</h3>
 
 Besides its `type`, the query takes:
@@ -149,7 +116,7 @@ d <- data.frame(a = 1:3)
 
 _Results (prettified and summarized):_
 
-Query: **absint** (1 ms)\
+Query: **absint** (3 ms)\
 &nbsp;&nbsp;&nbsp;╰ $7: (colnames: [{"a"}, {}], cols: [1, 1], rows: [3, 3])\
 &nbsp;&nbsp;&nbsp;╰ $0: (colnames: [{"a"}, {}], cols: [1, 1], rows: [3, 3])
 

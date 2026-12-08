@@ -25,7 +25,6 @@ import { type LinterQuery, LinterQueryDefinition } from './catalog/linter-query/
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { type ControlFlowQuery, ControlFlowQueryDefinition } from './catalog/control-flow-query/control-flow-query-format';
 import type { AsyncOrSync } from 'ts-essentials';
-import { deepMergeObject, type MergeableRecord } from '../util/objects';
 import type { FlowrConfig } from '../config';
 import { type InspectHigherOrderQuery, InspectHigherOrderQueryDefinition } from './catalog/inspect-higher-order-query/inspect-higher-order-query-format';
 import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
@@ -234,25 +233,32 @@ function errorMessage(e: unknown): string {
 }
 
 /**
- * Re-runs the queries of a batch that failed as a whole one by one, so a faulty query does not discard its
- * siblings' results. Merges everything computed and carries the errors of the queries that still failed.
+ * Re-runs the queries of a batch that failed as a whole one by one to find those failing, then runs the others
+ * together again, so a faulty query neither discards its siblings' results nor has to be merged into them.
  */
 async function retryQueriesIndividually(data: BasicQueryData, group: readonly Query[], fallback: string): Promise<BaseQueryResult> {
 	if(group.length <= 1) {
 		return { '.meta': { timing: 0 }, error: fallback } as BaseQueryResult;
 	}
 	const errors: string[] = [];
-	let merged: BaseQueryResult | undefined;
+	const working: Query[] = [];
 	for(const query of group) {
 		try {
-			const result = await runExecutor(data, query.type, [query]);
-			merged = merged === undefined ? result : deepMergeObject(merged as unknown as MergeableRecord, result as unknown as MergeableRecord) as unknown as BaseQueryResult;
+			await runExecutor(data, query.type, [query]);
+			working.push(query);
 		} catch(e) {
 			errors.push(errorMessage(e));
 		}
 	}
 	const error = errors.length > 0 ? errors.join('\n') : fallback;
-	return merged === undefined ? { '.meta': { timing: 0 }, error } as BaseQueryResult : { ...merged, error } as BaseQueryResult;
+	if(working.length === 0) {
+		return { '.meta': { timing: 0 }, error } as BaseQueryResult;
+	}
+	try {
+		return { ...await runExecutor(data, working[0].type, working), error } as BaseQueryResult;
+	} catch(e) {
+		return { '.meta': { timing: 0 }, error: `${error}\n${errorMessage(e)}` } as BaseQueryResult;
+	}
 }
 
 /** Produces a Joi schema representing all supported queries. */

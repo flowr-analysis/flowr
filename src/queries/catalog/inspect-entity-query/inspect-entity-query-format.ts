@@ -5,7 +5,7 @@ import { bold, faint } from '../../../util/text/ansi';
 import { queryHeader } from '../../query-print';
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { SlicingCriterion } from '../../../slicing/criterion/parse';
-import type { SemanticCallTag } from '../../../dataflow/environments/built-in-props';
+import { SemanticCallTag } from '../../../dataflow/environments/built-in-props';
 import { EntityFacet } from '../../../dataflow/environments/entity-facet';
 import { executeInspectEntityQuery } from './inspect-entity-query-executor';
 
@@ -124,19 +124,29 @@ export function showFacetValue({ value, code, mapped, default: byDefault }: Face
 	return byDefault ? `${shown} (default)` : shown;
 }
 
+/** What each mark tag reads as, `points and lines` for a plot combining both. */
+const MarkNames: Readonly<Partial<Record<SemanticCallTag, string>>> = {
+	[SemanticCallTag.DrawsPoints]:       'points', [SemanticCallTag.DrawsLines]:        'lines', [SemanticCallTag.DrawsBars]:         'bars', [SemanticCallTag.DrawsAreas]:        'areas',
+	[SemanticCallTag.DrawsDistribution]: 'distribution', [SemanticCallTag.DrawsTiles]:        'tiles', [SemanticCallTag.DrawsPie]:          'pie', [SemanticCallTag.DrawsMap]:          'map', [SemanticCallTag.DrawsText]:         'text'
+};
+
 /** The lines describing an entity below its heading, as `[what, text]`, empty texts included. */
 export function entityLines(e: Entity): [string, string][] {
 	const shown = (vs: readonly FacetValue[] = []) => vs.map(showFacetValue).join(', ');
+	const facets = Object.entries(e.facets).filter(([f]) => f !== EntityFacet.Title);
+	const set = facets.map(([f, vs]): [string, string] => [f, shown(vs.filter(v => !v.default))]);
+	const byDefault = facets.flatMap(([f, vs]) => vs.filter(v => v.default).map(v => `${f} ${showFacetValue({ ...v, default: undefined })}`));
 	return [
 		['layers', e.layers.map(l => l.function).join(' + ')],
-		['marks', e.marks.length > 1 ? `${e.marks.join(', ')} (combined)` : e.marks.join('')],
+		['marks', e.marks.map(m => MarkNames[m] ?? m).join(' and ')],
 		['data', e.data?.join(', ') ?? ''],
 		['columns', e.columns?.join(', ') ?? ''],
-		...Object.entries(e.facets).filter(([f]) => f !== EntityFacet.Title).map(([f, vs]): [string, string] => [f, shown(vs)]),
+		...set,
 		...(e.labels ?? []).map(({ text, x, y }): [string, string] => ['free label', x || y ? `${showFacetValue(text)} at ${shown([x, y].filter(v => v !== undefined))}` : showFacetValue(text)]),
 		...(e.scales ?? []).map((s): [string, string] => ['scale', `${s.function} (${s.continuous ? 'continuous' : 'discrete'})`]),
 		['panels', e.panels?.join(', ') ?? ''],
-		...(e.comments ?? []).map((c): [string, string] => ['comment', c])
+		...(e.comments ?? []).map((c): [string, string] => ['comment', c]),
+		['defaults', byDefault.join(', ')]
 	];
 }
 

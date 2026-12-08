@@ -3503,7 +3503,7 @@ function showEntities(entities: readonly Entity[] | undefined, placeOf: (id: Nod
 		}
 		facts.append(el('dt', '', 'layers'), stack);
 		for(const [what, text] of entityLines(e).filter(([what, t]) => t !== '' && what !== 'layers')) {
-			facts.append(el('dt', '', what), el('dd', e.facets[what as EntityFacet]?.every(v => v.default) ? 'default' : '', text));
+			facts.append(el('dt', '', what), el('dd', what === 'defaults' ? 'default' : '', text));
 		}
 		const summary = el('summary', 'tcall', title || `${e.function}()`);
 		summary.prepend(el('span', 'kind', e.kind));

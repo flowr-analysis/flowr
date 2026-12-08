@@ -506,7 +506,8 @@ code, pre { font-family: var(--mono); }
 #panel .facets dd { margin: 0; font-family: var(--mono); overflow-wrap: anywhere; }
 #panel .facets dd.default { color: var(--muted, #777); }
 #panel .facets .layers { display: flex; flex-wrap: wrap; gap: .25rem; }
-#panel .facets .layer { font: inherit; padding: 0 .35rem; border: 1px solid var(--line, #ccc); border-radius: .25rem; background: var(--bg, transparent); cursor: pointer; }
+#panel .facets .layer { font: inherit; font-size: .76rem; padding: 0 .5rem; border: 0; border-radius: 999px; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); cursor: pointer; }
+#panel .facets .layer:hover { background: color-mix(in srgb, var(--accent) 26%, transparent); }
 #panel .fncontract .kind { font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted, #777); margin-right: .4rem; }
 .cm-editor { height: 100%; }
 .cm-editor.cm-focused { outline: none; }

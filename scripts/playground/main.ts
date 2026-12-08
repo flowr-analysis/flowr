@@ -39,7 +39,8 @@ import { type PlaygroundMark as Mark, Playground, PlaygroundBox } from '../../sr
 import type { ProjectQueryResult } from '../../src/queries/catalog/project-query/project-query-format';
 import { rAuthorInfoToReadable } from '../../src/util/r-author';
 import { stringifyRLicense } from '../../src/util/r-license';
-import { baseRPackages, isBaseRPackage } from '../../src/util/r-base-packages';
+import { AttachedBasePackageSet, baseRExportOwner, baseRPackages, isBaseRPackage } from '../../src/util/r-base-packages';
+import { hoveredFunction, type HoveredFunction } from './hover-target';
 import { RBasePackageStore } from '../../src/data/r-base-packages.generated';
 import { DataflowMermaid } from '../../src/util/mermaid/dfg';
 import { cfgToMermaid } from '../../src/util/mermaid/cfg';
@@ -450,9 +451,9 @@ const valueTips = hoverTooltip(async(view, pos) => {
 	if(spelledOut(view.state, pos)) {
 		return lintOnly();
 	}
-	const about = await describe(scoped(found.criterion));
+	const about = await describe(scoped(found.criterion), found.name);
 	const said = about.said;
-	const known = about.local ? undefined : signatureOf(found.name, ownerOf(found.name, about.pkg));
+	const known = functionSignature(found.name, about);
 	const complaints = lintsOver(from, to);
 	const contracted = contractOf(found.name, about, known);
 	return said === undefined && known === undefined && contracted === undefined && complaints.length === 0 && depsOver(from, to).length === 0 ? null : card(tip(known, said, complaints, contracted));
@@ -489,7 +490,18 @@ const versionAsked = new Map<string, string>();
 function ownerOf(name: string, resolved: string | undefined): string | undefined {
 	return resolved
 		?? (definedIn.get(name) ?? []).find(pkg => attached.has(pkg))
-		?? [...attached].find(pkg => exportsFrom(bakedPackages[pkg]).includes(name));
+		?? [...attached].find(pkg => exportsFrom(bakedPackages[pkg]).includes(name))
+		?? attachedBaseOwner(name);
+}
+
+function attachedBaseOwner(name: string): string | undefined {
+	const owner = baseRExportOwner(name);
+	return owner !== undefined && AttachedBasePackageSet.has(owner) ? owner : undefined;
+}
+
+/* Only a name flowR knows as a function, of the package it resolves to, gets a signature. */
+function functionSignature(name: string, about: Known): Signature | undefined {
+	return about.local || about.fn === undefined ? undefined : signatureOf(name, ownerOf(name, about.fn.pkg));
 }
 
 /* Parsed from the block the build wrote into the page, on first use. */
@@ -500,18 +512,18 @@ function signatureOf(name: string, pkg?: string): Signature | undefined {
 		signatures = new Map();
 		for(const row of (document.getElementById('sigs')?.textContent ?? '').split('\n')) {
 			const cells = row.split('\t');
-			if(cells.length === 7 && !signatures.has(cells[0])) {
-				signatures.set(cells[0], cells);
+			if(cells.length === 7) {
+				signatures.set(`${cells[1]}::${cells[0]}`, cells);
 			}
 		}
 	}
-	const found = signatures.get(name);
-	if(found === undefined || (pkg !== undefined && pkg !== found[1])) {
+	if(pkg === undefined) {
+		return undefined;
+	}
+	const found = signatures.get(`${pkg}::${name}`);
+	if(found === undefined) {
 		const own = builtinSignature(name, pkg);
-		if(found === undefined && own !== undefined && (pkg === undefined || own.call.startsWith(`${pkg}::`))) {
-			return own;
-		}
-		return pkg === undefined ? undefined : { call: `${pkg}::${name}`, props: '', where: '' };
+		return own !== undefined && own.call.startsWith(`${pkg}::`) ? own : { call: `${pkg}::${name}`, props: '', where: '' };
 	}
 	return {
 		call:   `${found[1]}::${found[0]}(${found[2]})`,
@@ -2433,9 +2445,9 @@ function shapeOf(domain: unknown): string | undefined {
 }
 interface Bounds { lower?: number, upper?: number }
 
-interface Known { said?: string, pkg?: string, local: boolean, defs?: readonly string[] }
+interface Known { said?: string, fn?: HoveredFunction, local: boolean, defs?: readonly string[] }
 const described = new Map<string, Known>();
-async function describe(criterion: string): Promise<Known> {
+async function describe(criterion: string, name: string): Promise<Known> {
 	const remembered = described.get(criterion);
 	if(remembered !== undefined) {
 		return remembered;
@@ -2460,11 +2472,12 @@ async function describe(criterion: string): Promise<Known> {
 			: undefined;
 		const origins = answers.origin?.results?.[criterion] ?? [];
 		const from = uniqueArray((await originLines(origins)).filter(o => o.file !== undefined || o.line !== Number.parseInt(criterion)).map(o => o.file === undefined ? String(o.line) : `${o.file}:${o.line}`));
-		const attached = origins.map(o => /^built-in:([^:]+):/.exec(o.proc ?? '')?.[1]).find(p => p !== undefined);
+		const [{ idMap }, { graph }] = await Promise.all([built.normalize(), built.dataflow()]);
+		const id = SlicingCriterion.tryParse(criterion, idMap);
 		answer = {
 			said: [shape, resolved.length > 0 ? `value ${resolved.join(' or ')}` : undefined, from.length > 0 ? `defined in line ${from.join(', ')}` : undefined]
 				.filter(Boolean).join(' · ') || undefined,
-			pkg:   attached,
+			fn:    id === undefined ? undefined : hoveredFunction(graph, idMap, id, name),
 			local: origins.length > 0 && origins.every(o => o.proc === undefined),
 			defs:  origins.map(o => String(o.id))
 		};
@@ -2544,8 +2557,8 @@ async function jumpTarget(pos: number): Promise<{ readonly from: number, readonl
 	if(target !== undefined) {
 		return { ...at, go: () => reveal(target.file, target.line) };
 	}
-	const about = await describe(scoped(found.criterion));
-	const known = about.local ? undefined : signatureOf(found.name, ownerOf(found.name, about.pkg));
+	const about = await describe(scoped(found.criterion), found.name);
+	const known = functionSignature(found.name, about);
 	return away(known?.source ?? known?.docs);
 }
 

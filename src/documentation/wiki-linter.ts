@@ -48,7 +48,7 @@ function makeTagBadge(name: LintingRuleTag, info: TypeElementInSource[], message
 }
 
 function makeRuleVersion(version: string, info: TypeElementInSource[]) {
-	const doc = getDocumentationForType('LinterRuleInformation::version', info, '', { fuzzy: true }).replaceAll('\n', ' ');
+	const doc = getDocumentationForType('LinterRuleInformation::version', info).replaceAll('\n', ' ');
 	return textWithTooltip(`<code>${version}</code>`, doc);
 }
 
@@ -562,7 +562,8 @@ ${numberedConformance().filter(e => e.area === area).map(e =>
 
 /** Maps file-names to their content, the 'main' file is named 'main' */
 async function getTexts(parser: KnownParser, ctx: GeneralDocContext): Promise<Record<string, string> & { main: string }> {
-	const tagTypes = getTypesFromFolder({ rootFolder: path.resolve('./src/linter/'), inlineTypes: mermaidHide });
+	/* all of src, as the configuration of a rule may extend a type from elsewhere, like the code clones rule does */
+	const tagTypes = getTypesFromFolder({ rootFolder: path.resolve('./src/'), inlineTypes: mermaidHide });
 
 	return {
 		'main':                                           await getTextMainPage(parser, tagTypes, ctx),

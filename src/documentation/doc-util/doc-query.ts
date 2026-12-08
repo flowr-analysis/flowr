@@ -1,6 +1,9 @@
 import type { RShell } from '../../r-bridge/shell';
+import type Joi from 'joi';
 import {
 	type Queries,
+	type Query,
+	type QueryExample,
 	type SupportedQuery,
 	type SupportedQueryTypes,
 	queryWikiPage,
@@ -183,6 +186,42 @@ export function tocForQueryType(type: 'active' | 'virtual') {
 	return result.join('\n');
 }
 
+/** the flags of a described Joi schema the docs read */
+interface DescribedFlags {
+	readonly only?:        boolean
+	readonly presence?:    string
+	readonly description?: string
+}
+
+/** a Joi type as it reads in the docs: `string[]`, `"a" | "b"`, `object` */
+function typeOf(d: Joi.Description): string {
+	const allowed = (d.allow as unknown[] | undefined)?.filter(a => a !== null);
+	if(allowed?.length && (d.flags as DescribedFlags | undefined)?.only) {
+		return allowed.map(a => JSON.stringify(a)).join(' \\| ');
+	}
+	const items = (d.items as Joi.Description[] | undefined)?.[0];
+	return d.type === 'array' && items ? `${typeOf(items)}[]` : d.type ?? 'any';
+}
+
+/** The options a query takes, read off its schema: their type, whether they are needed, and what they do. */
+export function queryOptions(schema: Joi.ObjectSchema): string {
+	const keys = Object.entries((schema.describe().keys ?? {}) as Record<string, Joi.Description>).filter(([key]) => key !== 'type');
+	if(keys.length === 0) {
+		return '';
+	}
+	const rows = keys.map(([key, d]) => [key, d, (d.flags ?? {}) as DescribedFlags] as const).map(([key, d, flags]) => `| \`${key}\` | ${typeOf(d)} | ${flags.presence === 'required' ? 'yes' : 'no'} | ${(flags.description ?? '').replaceAll('\n', ' ').replaceAll('|', '\\|')} |`);
+	return `${section('Options', 3)}\n\nBesides its \`type\`, the query takes:\n\n| Option | Type | Required | Description |\n|---|---|---|---|\n${rows.join('\n')}\n`;
+}
+
+/** The worked examples of a query, each run here so the results shown are those of the current flowR. */
+async function queryExamples(shell: RShell, ctx: GeneralDocContext, examples: readonly QueryExample[]): Promise<string> {
+	const shown: string[] = [];
+	for(const { title, description, code, query } of examples) {
+		shown.push(`${section(title, 4)}\n\n${description ?? ''}\n\n${codeBlock('r', code)}\n${await showQuery(shell, code, [query as Query], { collapseResult: true, ctx })}`);
+	}
+	return `${section('Examples', 3)}\n\n${shown.join('\n\n')}`;
+}
+
 async function explainQuery(shell: RShell, ctx: GeneralDocContext, id: string, { shortDescription, buildExplanation }: QueryDocumentation) {
 	const name = getQueryTitle(id);
 	const supported = SupportedQueries[id as SupportedQueryTypes] as SupportedQuery | undefined;
@@ -195,6 +234,10 @@ ${shortDescription}\\
 _This query is requested with the type \`${id}\`._${syntax ? `\\\nRun in the REPL: \`:query ${syntax}\`` : ''}
 
 ${await buildExplanation(shell, ctx)}
+
+${supported ? queryOptions(supported.schema) : ''}
+
+${supported?.examples ? await queryExamples(shell, ctx, supported.examples) : ''}
 
 <details>
 

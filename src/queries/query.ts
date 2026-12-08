@@ -79,6 +79,17 @@ export interface ParsedQueryLine<QueryType extends BaseQueryFormat['type']> {
 	rCode?: string;
 }
 
+/** A worked example of a query: the wiki shows it, with its result, on the page of the query, and a test runs it. */
+export interface QueryExample<Q extends BaseQueryFormat = BaseQueryFormat> {
+	/** what the example shows, as a heading */
+	readonly title:        string
+	/** why one asks this, and what to look for in the answer */
+	readonly description?: string
+	/** the R code to analyze */
+	readonly code:         string
+	readonly query:        Q
+}
+
 export interface SupportedQuery<QueryType extends BaseQueryFormat['type'] = BaseQueryFormat['type']> {
 	executor:              QueryExecutor<QueryArgumentsWithType<QueryType>, Promise<BaseQueryResult>>
 	/** optional completion in, e.g., the repl */
@@ -103,6 +114,8 @@ export interface SupportedQuery<QueryType extends BaseQueryFormat['type'] = Base
 	flattenInvolvedNodes?: (queryResults: BaseQueryResult, query: readonly Query[], certainty?: LintingResultCertainty) => NodeId[]
 	/** each query of this type reports exactly one entry in the `results` of its result, which {@link Query.one} answers with */
 	perQueryResults?:      true
+	/** worked examples, shown on the wiki page of the query and run by a test */
+	examples?:             readonly QueryExample<QueryArgumentsWithType<QueryType>>[]
 }
 
 export const SupportedQueries = {

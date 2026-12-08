@@ -363,10 +363,13 @@ export function getAllCategoryNames(queries: readonly DependenciesQuery[]): Depe
 }
 
 const functionInfoSchema: Joi.ArraySchema = Joi.array().items(Joi.object({
-	name:    Joi.string().required().description('The name of the library function.'),
-	package: Joi.string().optional().description('The package name of the library function'),
-	argIdx:  Joi.number().optional().description('The index of the argument that contains the library name.'),
-	argName: Joi.string().optional().description('The name of the argument that contains the library name.'),
+	name:         Joi.string().required().description('The name of the library function.'),
+	package:      Joi.string().optional().description('The package name of the library function'),
+	argIdx:       Joi.alternatives(Joi.number(), Joi.string().valid('unnamed')).optional().description('The index of the argument that contains the library name, `unnamed` for any argument given without a name.'),
+	argName:      Joi.string().optional().description('The name of the argument that contains the library name.'),
+	resolveValue: Joi.alternatives(Joi.boolean(), Joi.string().valid('library')).optional().description('Whether to resolve the value of the argument when it is no constant (`library` resolves it as a package name, as `library` does when `character.only` is set).'),
+	defaultValue: Joi.string().optional().description('The value to report when the call names none.'),
+	ignoreIf:     Joi.string().valid('arg-missing', 'mode-only-read', 'mode-only-write', 'arg-true', 'arg-false').optional().description('When a call of the function is no dependency after all, e.g. `arg-missing` if the argument is not given.')
 })).optional();
 
 export const DependenciesQueryDefinition = {
@@ -402,6 +405,44 @@ export const DependenciesQueryDefinition = {
 			defaultValue:     Joi.string().description('The default value to return when there is no value to gather from the function information.').optional()
 		})).description('A set of additional, user-supplied dependency categories, whose results will be included in the query return value. Using the name of a built-in category extends it instead of replacing it.').optional()
 	}).description('The dependencies query retrieves and returns the set of all dependencies in the dataflow graph, which includes libraries, sourced files, read data, and written data.'),
+	examples: [
+		{
+			title:       'Only some categories',
+			description: '`enabledCategories` restricts the answer to the categories named, here the libraries and the files read.',
+			code:        'library(dplyr)\nd <- read.csv("data.csv")\nwrite.csv(d, "out.csv")',
+			query:       { type: 'dependencies', enabledCategories: ['library', 'read'] }
+		},
+		{
+			title:       'Teaching it a reader of your own',
+			description: 'A `<category>Functions` entry adds functions to the defaults of a category: `load_measurements` reads the file its first argument (or `path`) names.',
+			code:        'load_measurements <- function(path) read.csv(path)\nm <- load_measurements("lab.csv")',
+			query:       { type: 'dependencies', enabledCategories: ['read'], readFunctions: [{ name: 'load_measurements', argIdx: 0, argName: 'path' }] }
+		},
+		{
+			title:       'Replacing the defaults',
+			description: 'With `ignoreDefaultFunctions`, only the functions given count: here `print` stands in for loading a library, and `resolveValue` resolves its argument through the variable.',
+			code:        'pkg <- "ggplot2"\nprint(pkg)\nlibrary(dplyr)',
+			query:       { type: 'dependencies', ignoreDefaultFunctions: true, enabledCategories: ['library'], libraryFunctions: [{ package: 'base', name: 'print', argIdx: 0, argName: 'x', resolveValue: true }] }
+		},
+		{
+			title:       'A category of your own',
+			description: '`additionalCategories` adds categories next to the built-in ones, here every call of `Sys.time` as a `clock` dependency; naming a built-in category extends it instead.',
+			code:        'start <- Sys.time()\nSys.sleep(1)\nprint(Sys.time() - start)',
+			query:       { type: 'dependencies', enabledCategories: ['clock'], additionalCategories: { clock: { queryDisplayName: 'Clock', functions: [{ name: 'Sys.time' }], defaultValue: 'now' } } }
+		},
+		{
+			title:       'What R attaches on its own',
+			description: 'With `assumedPackages`, a bare `sd` reports the `stats` package R attaches on start, as an `implicit` library entry.',
+			code:        'sd(c(1, 2, 3))',
+			query:       { type: 'dependencies', assumedPackages: true, enabledCategories: ['library'] }
+		},
+		{
+			title:       'The lines behind a dependency',
+			description: '`focus` names, in `.meta.focus`, every node taking part in the dependencies at the given criteria, here the file written in line 3 and what flows into it.',
+			code:        'd <- read.csv("in.csv")\nd$x <- d$x * 2\nwrite.csv(d, "out.csv")',
+			query:       { type: 'dependencies', focus: ['3@write.csv'] }
+		}
+	],
 	flattenInvolvedNodes: (queryResults, query): NodeId[] => {
 		const out = queryResults as DependenciesQueryResult;
 		return getAllCategoryNames(query as DependenciesQuery[]).flatMap(c => out[c] ?? []).map(o => o.nodeId).filter((id): id is NodeId => id !== undefined);

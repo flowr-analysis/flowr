@@ -147,5 +147,25 @@ export const InspectEntityQueryDefinition = {
 		match:  Joi.object(Object.fromEntries([...FacetNames, 'comment', 'any'].map(k => [k, Joi.string()]))).optional().description('Keep the entities where every facet given (`comment` for the comments above, `any` for all text) matches its regular expression, ignoring case, e.g. `{ "title": "mpg" }`.'),
 		facets: Joi.array().items(Joi.string().valid(...FacetNames)).min(1).optional().description('Report only these facets.')
 	}).description('Lists the plots and tables the code builds and what each of them shows.'),
+	examples: [
+		{
+			title:       'A base plot',
+			description: 'The title, axis labels, limits and color of `plot`, the line `lines` adds, which makes the plot a combined one, and the legend.',
+			code:        'plot(speed ~ dist, data = cars, main = "Stopping", xlab = "Distance", ylab = "Speed", xlim = c(0, 120), col = "gray")\nlines(lowess(cars$dist, cars$speed))\nlegend("topleft", legend = c("cars", "trend"))',
+			query:       { type: 'inspect-entity' }
+		},
+		{
+			title:       'Searching by title',
+			description: '`match` takes a regular expression per facet (`any` for every text) and keeps only the entities matching all of them.',
+			code:        'hist(rnorm(50), main = "Noise")\nplot(cars, main = "Stopping distances")',
+			query:       { type: 'inspect-entity', match: { title: 'stop' } }
+		},
+		{
+			title:       'Only tables, only captions',
+			description: '`kinds` keeps the tables, `facets` reports only their captions.',
+			code:        'library(knitr)\nkable(head(cars), caption = "The first cars", col.names = c("Speed", "Distance"))\nplot(cars)',
+			query:       { type: 'inspect-entity', kinds: [EntityKind.Table], facets: [EntityFacet.Caption] }
+		}
+	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] => (queryResults as InspectEntityQueryResult).entities.flatMap(e => e.parts)
 } as const satisfies SupportedQuery<'inspect-entity'>;

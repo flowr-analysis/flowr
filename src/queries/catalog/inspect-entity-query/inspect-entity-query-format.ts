@@ -21,13 +21,15 @@ export enum EntityKind {
 /** The value of an argument setting a facet. When flowR cannot tell the value, the code stands for it. */
 export interface FacetValue {
 	/** the argument */
-	readonly id:      NodeId
+	readonly id:       NodeId
 	/** the code of the argument */
-	readonly code:    string
+	readonly code:     string
 	/** the value R computes for it: a string, number, logical, or a vector of them; missing if flowR cannot tell */
-	readonly value?:  unknown
+	readonly value?:   unknown
 	/** set by a mapping like `aes(colour = cyl)`, so the code names a column of the data instead of a value */
-	readonly mapped?: true
+	readonly mapped?:  true
+	/** no argument sets it, R uses this value by default (the `id` is then the call it is the default of) */
+	readonly default?: true
 }
 
 /** Text placed into a plot, like `text(2, 3, "peak")` or `annotate("text", x = 2, y = 3, label = "peak")`. */
@@ -54,6 +56,12 @@ export interface EntityDevice {
 	readonly file?:    string
 }
 
+/** A call building an entity, as the `geom_point()` layer of a ggplot. */
+export interface EntityLayer {
+	readonly id:       NodeId
+	readonly function: string
+}
+
 /** Every {@link FacetValue} the calls building an entity give for each facet, in the order of the calls. */
 export type EntityFacetValues = { readonly [F in EntityFacet]?: readonly FacetValue[] };
 
@@ -66,6 +74,12 @@ export interface Entity {
 	readonly function:  string
 	/** the variable it is assigned to */
 	readonly name?:     string
+	/** the calls telling something about it, the creating one first, as `ggplot`, `geom_point`, `labs` */
+	readonly layers:    readonly EntityLayer[]
+	/** the variables it reads, like the data frame it shows */
+	readonly data?:     readonly string[]
+	/** the columns its mappings name, like `cyl` in `aes(colour = cyl)` */
+	readonly columns?:  readonly string[]
 	/** what it draws; a plot drawing more than one kind of mark combines them */
 	readonly marks:     readonly SemanticCallTag[]
 	readonly facets:    EntityFacetValues
@@ -104,16 +118,20 @@ export interface InspectEntityQueryResult extends BaseQueryResult {
 	readonly entities: readonly Entity[]
 }
 
-/** The value as JSON, or its code in angle brackets when flowR cannot tell the value. */
-export function showFacetValue({ value, code, mapped }: FacetValue): string {
-	return `${mapped ? '~' : ''}${value === undefined ? `<${code}>` : JSON.stringify(value)}`;
+/** The value as JSON, a mapping as `~` and the code it maps, and the code in angle brackets when flowR cannot tell the value. */
+export function showFacetValue({ value, code, mapped, default: byDefault }: FacetValue): string {
+	const shown = mapped ? `~${code}` : value === undefined ? `<${code}>` : JSON.stringify(value);
+	return byDefault ? `${shown} (default)` : shown;
 }
 
 /** The lines describing an entity below its heading, as `[what, text]`, empty texts included. */
 export function entityLines(e: Entity): [string, string][] {
 	const shown = (vs: readonly FacetValue[] = []) => vs.map(showFacetValue).join(', ');
 	return [
+		['layers', e.layers.map(l => l.function).join(' + ')],
 		['marks', e.marks.length > 1 ? `${e.marks.join(', ')} (combined)` : e.marks.join('')],
+		['data', e.data?.join(', ') ?? ''],
+		['columns', e.columns?.join(', ') ?? ''],
 		...Object.entries(e.facets).filter(([f]) => f !== EntityFacet.Title).map(([f, vs]): [string, string] => [f, shown(vs)]),
 		...(e.labels ?? []).map(({ text, x, y }): [string, string] => ['free label', x || y ? `${showFacetValue(text)} at ${shown([x, y].filter(v => v !== undefined))}` : showFacetValue(text)]),
 		...(e.scales ?? []).map((s): [string, string] => ['scale', `${s.function} (${s.continuous ? 'continuous' : 'discrete'})`]),
@@ -150,20 +168,20 @@ export const InspectEntityQueryDefinition = {
 	examples: [
 		{
 			title:       'A base plot',
-			description: 'The title, axis labels, limits and color of `plot`, the line `lines` adds, which makes the plot a combined one, and the legend.',
-			code:        'plot(speed ~ dist, data = cars, main = "Stopping", xlab = "Distance", ylab = "Speed", xlim = c(0, 120), col = "gray")\nlines(lowess(cars$dist, cars$speed))\nlegend("topleft", legend = c("cars", "trend"))',
+			description: 'The title, axis label and limits `plot` sets, the line `lines` adds (making the plot a combined one), and the legend.',
+			code:        'plot(cars, main = "Stopping", xlab = "Speed", xlim = c(0, 30))\nlines(lowess(cars))\nlegend("topleft", legend = c("cars", "trend"))',
 			query:       { type: 'inspect-entity' }
 		},
 		{
 			title:       'Searching by title',
 			description: '`match` takes a regular expression per facet (`any` for every text) and keeps only the entities matching all of them.',
-			code:        'hist(rnorm(50), main = "Noise")\nplot(cars, main = "Stopping distances")',
+			code:        'hist(rnorm(9), main = "Noise")\nplot(cars, main = "Stopping")',
 			query:       { type: 'inspect-entity', match: { title: 'stop' } }
 		},
 		{
 			title:       'Only tables, only captions',
 			description: '`kinds` keeps the tables, `facets` reports only their captions.',
-			code:        'library(knitr)\nkable(head(cars), caption = "The first cars", col.names = c("Speed", "Distance"))\nplot(cars)',
+			code:        'knitr::kable(cars, caption = "Cars")\nplot(cars)',
 			query:       { type: 'inspect-entity', kinds: [EntityKind.Table], facets: [EntityFacet.Caption] }
 		}
 	],

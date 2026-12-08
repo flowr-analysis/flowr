@@ -3489,10 +3489,24 @@ function showFigures(entities: readonly Entity[] | undefined, placeOf: (id: Node
 		card.open = entities.length <= OpenContracts;
 		const title = (e.facets[EntityFacet.Title] ?? []).map(showFacetValue).join(' ');
 		const facts = el('dl', 'facets');
-		for(const [what, text] of entityLines(e).filter(([, t]) => t !== '')) {
-			facts.append(el('dt', '', what), el('dd', '', text));
+		const stack = el('dd', 'layers');
+		for(const layer of e.layers) {
+			const at = placeOf(layer.id);
+			const chip = el('button', 'layer', layer.function);
+			chip.title = at.line === undefined ? '' : `line ${at.line}`;
+			chip.addEventListener('click', ev => (ev.stopPropagation(), reveal(at.file, at.line)));
+			stack.append(chip);
 		}
-		card.append(el('summary', 'tcall', `${e.kind} ${title || e.function}${e.name ? ` (${e.name})` : ''}`), facts);
+		facts.append(el('dt', '', 'layers'), stack);
+		for(const [what, text] of entityLines(e).filter(([what, t]) => t !== '' && what !== 'layers')) {
+			facts.append(el('dt', '', what), el('dd', e.facets[what as EntityFacet]?.every(v => v.default) ? 'default' : '', text));
+		}
+		const summary = el('summary', 'tcall', title || `${e.function}()`);
+		summary.prepend(el('span', 'kind', e.kind));
+		if(e.name) {
+			summary.append(el('span', 'faint', ` as ${e.name}`));
+		}
+		card.append(summary, facts);
 		list.append(linkRow(card, [placeOf(e.id).line]));
 	}
 	search.addEventListener('input', () => {

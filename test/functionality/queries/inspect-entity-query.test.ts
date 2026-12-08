@@ -9,7 +9,12 @@ interface Shown {
 	readonly kind:      string
 	readonly name?:     string
 	readonly marks?:    readonly string[]
+	/** the facets set by the code, see {@link Shown.defaults} for those R takes by default */
 	readonly facets?:   Readonly<Record<string, readonly string[]>>
+	readonly defaults?: Readonly<Record<string, readonly string[]>>
+	readonly layers?:   readonly string[]
+	readonly data?:     readonly string[]
+	readonly columns?:  readonly string[]
 	readonly labels?:   readonly string[]
 	readonly scales?:   readonly string[]
 	readonly panels?:   number
@@ -19,11 +24,18 @@ interface Shown {
 }
 
 function shown(e: Entity, want: Shown): Shown {
+	const facets = (byDefault: boolean) => Object.fromEntries(Object.entries(e.facets)
+		.map(([f, vs]) => [f, vs.filter(v => (v.default ?? false) === byDefault).map(showFacetValue)] as const)
+		.filter(([, vs]) => vs.length > 0));
 	const all: Required<Shown> = {
 		kind:     e.kind,
 		name:     e.name as string,
 		marks:    e.marks,
-		facets:   Object.fromEntries(Object.entries(e.facets).map(([f, vs]) => [f, vs.map(showFacetValue)])),
+		facets:   facets(false),
+		defaults: facets(true),
+		layers:   e.layers.map(l => l.function),
+		data:     e.data ?? [],
+		columns:  e.columns ?? [],
 		labels:   (e.labels ?? []).map(l => [l.text, l.x, l.y].filter(v => v !== undefined).map(showFacetValue).join(' ')),
 		scales:   (e.scales ?? []).map(s => `${s.function}:${s.continuous ? 'continuous' : 'discrete'}`),
 		panels:   e.panels?.length ?? 0,
@@ -57,19 +69,42 @@ describe('Inspect Entity Query', withTreeSitter(parser => {
 		entities('a value flows through a variable', 't <- "T"\nhist(rnorm(5), main = t)', [{ kind: 'plot', marks: ['draws-distribution'], facets: { title: ['"T"'] } }]);
 		entities('the comment above and the device', '# Figure 1\npdf("a.pdf")\nplot(1)\ndev.off()',
 			[{ kind: 'plot', comments: [], device: 'pdf', file: 'a.pdf' }]);
+		entities('par sets what later plots draw with', 'par(col = "red", pch = 19)\nplot(1:10)',
+			[{ kind: 'plot', layers: ['par', 'plot'], facets: { color: ['"red"'], shape: ['19'] }, defaults: { 'plot-type': ['"p" (default)'], size: ['1 (default)'] } }]);
+		entities('a value set by a variable, the variable read', 'ttl <- "Cars"\nd <- cars\nplot(d, main = ttl)', [{ kind: 'plot', facets: { title: ['"Cars"'] }, data: ['d', 'ttl'] }]);
+		entities('a formal given by a prefix', 'plot(1:10, xla = "X", ma = "T")', [{ kind: 'plot', facets: { 'x-label': ['"X"'], title: ['"T"'] } }]);
+		entities('the defaults of a plot', 'plot(1:10)', [{ kind: 'plot', facets: {}, defaults: { 'plot-type': ['"p" (default)'], color: ['"black" (default)'], shape: ['1 (default)'], size: ['1 (default)'] } }]);
+		entities('the third argument of plot is its type', 'plot(1:10, 1:10, "l")', [{ kind: 'plot', marks: ['draws-lines'] }]);
+		entities('legend takes a text y for its entries', 'plot(1)\nlegend("topright", c("a", "b"))', [{ kind: 'plot', facets: { 'legend-position': ['"topright"'], legend: ['["a","b"]'] } }]);
+		entities('legend at coordinates', 'plot(1)\nlegend(1, 10, c("a", "b"))', [{ kind: 'plot', facets: { 'legend-position': ['1', '10'], legend: ['["a","b"]'] } }]);
+		entities('legend of barplot matches partially', 'barplot(m, legend = c("a", "b"))', [{ kind: 'plot', facets: { legend: ['["a","b"]'] } }]);
+		entities('text in the top margin is a subtitle', 'plot(1)\nmtext("S", side = 3)', [{ kind: 'plot', facets: { subtitle: ['"S"'], side: ['3'] } }]);
+		entities('a plot in a function is drawn by each call', 'f <- function(t) plot(1, main = t)\ng <- function(u) f(u)\ng("A")\ng("B")',
+			[{ kind: 'plot', facets: { title: ['"A"'] } }, { kind: 'plot', facets: { title: ['"B"'] } }]);
 		entities('the comment right above the plot', 'pdf("a.pdf")\n# Figure 1\nplot(1)\ndev.off()', [{ kind: 'plot', comments: ['Figure 1'] }]);
 	});
 
 	describe('ggplot2', () => {
 		const lib = 'library(ggplot2)\n';
 		entities('aesthetics, labels and limits', `${lib}p <- ggplot(mtcars, aes(wt, mpg, colour = cyl)) + geom_point() + labs(title = "T", x = "w", caption = "c", alt = "a") + xlim(0, 5)`,
-			[{ kind: 'plot', name: 'p', marks: ['draws-points'], facets: { x: ['~<wt>'], y: ['~<mpg>'], color: ['~<cyl>'], title: ['"T"'], 'x-label': ['"w"'], caption: ['"c"'], alt: ['"a"'], 'x-limits': ['0', '5'] } }]);
+			[{ kind: 'plot', name: 'p', marks: ['draws-points'], facets: { x: ['~wt'], y: ['~mpg'], color: ['~cyl'], title: ['"T"'], 'x-label': ['"w"'], caption: ['"c"'], alt: ['"a"'], 'x-limits': ['0', '5'] } }]);
+		entities('the layers, the data and the columns mapped', `${lib}ggplot(mtcars, aes(wt, mpg)) + geom_point()`,
+			[{ kind: 'plot', layers: ['ggplot', 'aes', 'geom_point'], data: ['mtcars'], columns: ['wt', 'mpg'] }]);
+		entities('an axis or legend is labeled by what it maps', `${lib}ggplot(mtcars, aes(wt, mpg, colour = factor(cyl))) + geom_point()`,
+			[{ kind: 'plot', defaults: { 'x-label': ['"wt" (default)'], 'y-label': ['"mpg" (default)'], 'legend-title': ['"factor(cyl)" (default)'], 'legend-position': ['"right" (default)'], shape: ['19 (default)'], size: ['1.5 (default)'] } }]);
 		entities('several layers combine', `${lib}ggplot(df) + geom_col(aes(x, y)) + geom_line(aes(x, y), colour = "red")`,
 			[{ kind: 'plot', marks: ['draws-bars', 'draws-lines'] }]);
 		entities('scales', `${lib}ggplot(df) + geom_point() + scale_x_log10("Mass", breaks = c(1, 10)) + scale_fill_manual(values = c("red"))`,
 			[{ kind: 'plot', scales: ['scale_x_log10:continuous', 'scale_fill_manual:discrete'], facets: { 'x-label': ['"Mass"'], 'x-ticks': ['[1,10]'] } }]);
 		entities('free labels by annotate', `${lib}ggplot(df) + geom_point() + annotate("text", x = 1, y = 2, label = "here")`,
 			[{ kind: 'plot', labels: ['"here" 1 2'] }]);
+		entities('legend titles of every aesthetic', `${lib}ggplot(df) + geom_point() + labs(shape = "S", size = "Z")`, [{ kind: 'plot', facets: { 'legend-title': ['"S"', '"Z"'] } }]);
+		entities('the name of a scale positionally', `${lib}ggplot(df) + geom_point() + scale_colour_manual("C", values = 1:2)`, [{ kind: 'plot', facets: { 'legend-title': ['"C"'] } }]);
+		entities('the title of a guide', `${lib}ggplot(df) + geom_point() + guides(colour = guide_legend(title = "G"))`, [{ kind: 'plot', facets: { 'legend-title': ['"G"'] } }]);
+		entities('stats draw marks', `${lib}ggplot(df) + stat_smooth() + geom_errorbarh()`, [{ kind: 'plot', marks: ['draws-lines'] }]);
+		entities('qplot', `${lib}qplot(wt, mpg, data = d, main = "T", xlab = "W")`, [{ kind: 'plot', facets: { title: ['"T"'], 'x-label': ['"W"'] } }]);
+		entities('ggpubr', 'library(ggpubr)\nggscatter(d, "a", "b", title = "T")', [{ kind: 'plot', marks: ['draws-points'], facets: { x: ['"a"'], y: ['"b"'], title: ['"T"'] } }]);
+		entities('lattice densityplot', 'library(lattice)\ndensityplot(~ x, data = d, main = "T")', [{ kind: 'plot', marks: ['draws-distribution'], facets: { title: ['"T"'] } }]);
 		entities('ggtitle positionally', `${lib}ggplot(df) + ggtitle("T", "S")`, [{ kind: 'plot', facets: { title: ['"T"'], subtitle: ['"S"'] } }]);
 		entities('arranging plots makes a composite', `${lib}library(ggpubr)\na <- ggplot(df) + geom_point()\nb <- ggplot(df) + geom_line()\nggarrange(a, b, labels = c("A", "B"), ncol = 2)`,
 			[{ kind: 'plot', name: 'a' }, { kind: 'plot', name: 'b' }, { kind: 'composite', panels: 2, facets: { 'panel-label': ['["A","B"]'], panels: ['2'] } }]);
@@ -80,6 +115,14 @@ describe('Inspect Entity Query', withTreeSitter(parser => {
 			[{ kind: 'table', facets: { caption: ['"Results"'], 'column-labels': ['["a","b"]'] } }]);
 		entities('gt operators add to the table', 'library(gt)\nt <- gt(df)\nt <- tab_header(t, title = "T", subtitle = "S")\ndf |> gt() |> tab_source_note("src")',
 			[{ kind: 'table', name: 't', facets: { title: ['"T"'], subtitle: ['"S"'] } }, { kind: 'table', facets: { note: ['"src"'] } }]);
+	});
+
+	describe('table operators', () => {
+		entities('xtable takes the caption second', 'library(xtable)\nxtable(df, "C")', [{ kind: 'table', facets: { caption: ['"C"'] } }]);
+		entities('gt spanners label columns', 'library(gt)\ngt(df) |> tab_spanner("G", columns = a)', [{ kind: 'table', facets: { 'column-labels': ['"G"'] } }]);
+		entities('styling hands the table on', 'library(kableExtra)\nkbl(df, caption = "C") %>% kable_styling() %>% add_header_above(c(" " = 1, "G" = 2)) %>% footnote(general = "N")',
+			[{ kind: 'table', facets: { caption: ['"C"'], 'column-labels': ['<c(" " = 1, "G" = 2)>'], note: ['"N"'] } }]);
+		entities('gtsummary headers', 'library(gtsummary)\ntbl_summary(df) %>% modify_header(label = "V") %>% modify_caption("C")', [{ kind: 'table', facets: { 'column-labels': ['"V"'], caption: ['"C"'] } }]);
 	});
 
 	describe('searching', () => {

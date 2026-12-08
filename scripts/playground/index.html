@@ -504,6 +504,10 @@ code, pre { font-family: var(--mono); }
 #panel .facets { display: grid; grid-template-columns: max-content 1fr; gap: .15rem .6rem; margin: .4rem 0 0; font-size: .8rem; }
 #panel .facets dt { color: var(--muted, #777); }
 #panel .facets dd { margin: 0; font-family: var(--mono); overflow-wrap: anywhere; }
+#panel .facets dd.default { color: var(--muted, #777); }
+#panel .facets .layers { display: flex; flex-wrap: wrap; gap: .25rem; }
+#panel .facets .layer { font: inherit; padding: 0 .35rem; border: 1px solid var(--line, #ccc); border-radius: .25rem; background: var(--bg, transparent); cursor: pointer; }
+#panel .fncontract .kind { font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted, #777); margin-right: .4rem; }
 #panel .fsearch { font: inherit; font-size: .8rem; padding: .1rem .4rem; }
 .cm-editor { height: 100%; }
 .cm-editor.cm-focused { outline: none; }

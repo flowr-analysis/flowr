@@ -6,7 +6,7 @@ import type { DecodedFunction } from '../../project/sigdb/decode';
 import { Record } from '../../util/record';
 import { Ternary } from '../../util/logic';
 import type { BrandedIdentifier } from './identifier';
-import type { EntityFacets } from './entity-facet';
+import type { EntityFacts } from './entity-facet';
 
 /** What a single argument of a call is used for, as a bitmask ({@link ArgProp.Forced}/{@link ArgProp.NoDefault} lead, being the two bits the signature database can also state). */
 export enum ArgProp {
@@ -524,10 +524,8 @@ export interface BuiltInFnInfo extends StatedProps {
 	readonly dispatches?:            string[]
 	/** a state of the object its first argument holds the call puts it in (`solve` solves an `lpSolveAPI` model in place) or needs it in (`get.variables` of a solved model) */
 	readonly objectState?:           { readonly sets?: string, readonly needs?: string }
-	/** what the arguments state about the plot or table the call builds, by formal, see {@link EntityFacets} */
-	readonly facets?:                EntityFacets
-	/** the formals unnamed arguments fill when matching them to {@link BuiltInFnInfo#facets}, for a function whose signature hides them behind `...`, as `text(x, ...)` does those of `text.default(x, y, labels)` */
-	readonly facetFormals?:          readonly BrandedIdentifier[]
+	/** what the call tells about the plot or table it builds or adds to, see {@link EntityFacts} */
+	readonly entity?:                EntityFacts
 }
 
 /** A {@link FnSig} in the form the call processors use it, see {@link sigLayout}. */

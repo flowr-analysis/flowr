@@ -134,7 +134,7 @@ export const PlotFunctionPackages: Readonly<Record<string, readonly BrandedIdent
 	mirt:            ['itemplot'],
 	gplots:          ['bandplot', 'barplot2', 'boxplot2', 'bubbleplot', 'heatmap.2', 'lmplot2', 'overplot', 'plotCI', 'plotmeans', 'residplot', 'sinkplot', 'textplot'],
 	gridExtra:       ['grid.arrange'],
-	lattice:         ['bwplot', 'dotplot', 'histogram', 'levelplot', 'splom', 'stripplot', 'trellis.device', 'xyplot'],
+	lattice:         ['barchart', 'bwplot', 'densityplot', 'dotplot', 'histogram', 'levelplot', 'splom', 'stripplot', 'trellis.device', 'xyplot'],
 	leaflet:         ['leaflet'],
 	magick:          ['image_draw', 'image_graph'],
 	maps:            ['map'],
@@ -198,10 +198,10 @@ export const GraphicsPlotCreate = ['plot', 'plot.new', 'filled.contour', 'cdplot
 	'plot_ly', 'plotSimulatedResiduals', 'plotmeans', 'overplot', 'residplot', 'heatmap.2', 'lmplot2', 'sinkplot', 'textplot', 'boxplot2',
 	'ggarrange', 'ggboxplot', 'ggscatter', 'corrplot', 'plot_grid', 'wrap_plots', 'levelplot', 'image.plot', 'biplot', 'screeplot',
 	'interaction.plot', 'termplot', 'plot_model', 'emmip', 'qgraph', 'semPaths', 'pairs.panels', 'fa.diagram', 'corPlot', 'cor.plot', 'error.bars',
-	'scatter.hist', 'itemplot', 'pie', 'qqnorm', 'symbols'];
+	'scatter.hist', 'itemplot', 'pie', 'qqnorm', 'symbols', 'densityplot', 'barchart'];
 export const PlotCreate = GraphicsPlotCreate.concat(TinyPlotCrate, GgPlotCreate);
 /** the creators above that, other than base graphics, return their plot visibly instead of drawing it at once */
-export const VisiblePlotCreate: ReadonlySet<string> = new Set(['xyplot', 'stripplot', 'bwplot', 'dotplot', 'histogram', 'splom', 'leaflet', 'plot_ly', 'tm_shape', 'itemplot']);
+export const VisiblePlotCreate: ReadonlySet<string> = new Set(['xyplot', 'stripplot', 'bwplot', 'dotplot', 'histogram', 'densityplot', 'barchart', 'splom', 'leaflet', 'plot_ly', 'tm_shape', 'itemplot']);
 /** the plot creators that return the plot to draw when printed, where base graphics draw at once and return something else */
 export const PlotObjectCreate: ReadonlySet<string> = new Set([...GgPlotCreate.filter(f => f !== 'grid.arrange'), 'last_plot', ...VisiblePlotCreate, 'pheatmap']);
 export const TinyPlotAddons = ['tinyplot_add', 'plt_add'];
@@ -268,7 +268,7 @@ export const GgPlotAddons = ['ggdraw', 'last_plot'];
 
 /** The packages exporting magrittr's `%>%`: the tidyverse and friends re-export the very same function. */
 export const MagrittrPipePackages = [PkgName.Magrittr, PkgName.Dplyr, PkgName.Purrr, PkgName.Stringr, PkgName.Tibble,
-	PkgName.TidyR, PkgName.Testthat, PkgName.Magick, PkgName.Promises, PkgName.Janitor] as const;
+	PkgName.TidyR, PkgName.Testthat, PkgName.Magick, PkgName.Promises, PkgName.Janitor, PkgName.KableExtra, PkgName.Gt, PkgName.GtSummary] as const;
 
 /** The packages re-exporting rlang's tidy-evaluation helpers unchanged. */
 export const TidyEvalPackages = [PkgName.Rlang, PkgName.Dplyr, PkgName.GgPlot2] as const;

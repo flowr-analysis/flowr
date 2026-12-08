@@ -192,6 +192,28 @@ export const RValue = {
 	stringOf(this: void, value: Value): string | undefined {
 		return value.type === 'string' && isValue(value.value) ? value.value.str : undefined;
 	},
+	/** The string, number, logical, or array of them the value stands for, as JSON shows it; `undefined` unless it stands for exactly one. */
+	plainOf(this: void, value: Value): unknown {
+		switch(value.type) {
+			case 'string':
+				return RValue.stringOf(value);
+			case 'number':
+			case 'interval':
+				return RValue.numberOf(value);
+			case 'logical':
+				return typeof value.value === 'boolean' ? value.value : undefined;
+			case 'set':
+			case 'vector': {
+				const elements = isValue(value.elements) ? value.elements.map(RValue.plainOf) : [undefined];
+				if(elements.includes(undefined) || (value.type === 'set' && elements.length !== 1)) {
+					return undefined;
+				}
+				return elements.length === 1 ? elements[0] : elements;
+			}
+			default:
+				return undefined;
+		}
+	},
 	/** The logical value R takes the value to be as a condition (`if`), `undefined` if it is none or not known. */
 	truthOf(this: void, value: Value): boolean | undefined {
 		if(value.type === 'vector') {

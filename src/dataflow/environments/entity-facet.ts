@@ -1,3 +1,4 @@
+import type { SemanticCallTags } from './built-in-props';
 import type { BrandedIdentifier } from './identifier';
 
 /**
@@ -63,9 +64,24 @@ export enum EntityFacet {
 /** Per formal of a function, the facet its argument sets. The key `...` covers every argument going to the dots. */
 export type EntityFacets = Readonly<Record<BrandedIdentifier, EntityFacet>>;
 
-/** What a facet tied to a {@link EntityFacet.Side} becomes on the x axis (sides 1 and 3) and on the y axis (sides 2 and 4). */
-export const SideFacets: Readonly<Partial<Record<EntityFacet, readonly [x: EntityFacet, y: EntityFacet]>>> = {
-	[EntityFacet.Ticks]:      [EntityFacet.TicksX, EntityFacet.TicksY],
-	[EntityFacet.TickLabels]: [EntityFacet.TickLabelsX, EntityFacet.TickLabelsY],
-	[EntityFacet.Label]:      [EntityFacet.LabelX, EntityFacet.LabelY]
+/** What a facet tied to a {@link EntityFacet.Side} becomes on each side, bottom, left, top and right: text in the top margin reads as a subtitle. */
+export const SideFacets: Readonly<Partial<Record<EntityFacet, readonly [bottom: EntityFacet, left: EntityFacet, top: EntityFacet, right: EntityFacet]>>> = {
+	[EntityFacet.Ticks]:      [EntityFacet.TicksX, EntityFacet.TicksY, EntityFacet.TicksX, EntityFacet.TicksY],
+	[EntityFacet.TickLabels]: [EntityFacet.TickLabelsX, EntityFacet.TickLabelsY, EntityFacet.TickLabelsX, EntityFacet.TickLabelsY],
+	[EntityFacet.Label]:      [EntityFacet.LabelX, EntityFacet.LabelY, EntityFacet.Subtitle, EntityFacet.LabelY]
 };
+
+/** The value R uses for a facet when no argument sets it, as `pch = 1` for `plot`. */
+export type FacetDefaults = Readonly<Partial<Record<EntityFacet, string | number | boolean>>>;
+
+/** What a function tells about the plot or table it builds or adds to, stated in its built-in definition. */
+export interface EntityFacts {
+	readonly facets:    EntityFacets
+	/** what it draws or builds, like `SemanticCallTag.DrawsLines` */
+	readonly tags?:     SemanticCallTags
+	/** the formals unnamed arguments fill, for a function whose signature hides them behind `...`, as `text(x, ...)` does those of `text.default(x, y, labels)` */
+	readonly formals?:  readonly BrandedIdentifier[]
+	/** the formal whose argument sets the facet when no other argument does, as `y` of `legend("topright", c("a", "b"))` gives its entries */
+	readonly orElse?:   readonly [formal: BrandedIdentifier, facet: EntityFacet]
+	readonly defaults?: FacetDefaults
+}

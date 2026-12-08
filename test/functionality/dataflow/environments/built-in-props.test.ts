@@ -361,10 +361,10 @@ describe('Built-in properties', () => {
 			for(const [name, def] of registered) {
 				const before = written.get(name) as typeof def;
 				const info = (d: typeof def) => (d as { config?: BuiltInFnInfo }).config;
-				assert.deepStrictEqual({ ...info(def), props: undefined, guards: undefined, sig: undefined, facets: undefined, facetFormals: undefined, tags: undefined }, { ...info(before), props: undefined, guards: undefined, sig: undefined, facets: undefined, facetFormals: undefined, tags: undefined }, name);
+				const changed = { props: undefined, guards: undefined, sig: undefined, entity: undefined, tags: undefined };
+				assert.deepStrictEqual({ ...info(def), ...changed }, { ...info(before), ...changed }, name);
 				const facts = EntityFactsOf[Identifier.getName(Identifier.parse(name))];
-				assert.deepStrictEqual(info(def)?.facets, facts?.facets, name);
-				assert.deepStrictEqual(info(def)?.facetFormals, facts?.formals, name);
+				assert.deepStrictEqual(info(def)?.entity, facts, name);
 				assert.deepStrictEqual(info(def)?.tags, facts?.tags ? [...info(before)?.tags ?? [], ...facts.tags] : info(before)?.tags, name);
 				assert.deepStrictEqual((def as { processor?: string }).processor, (before as { processor?: string }).processor, name);
 				assert.deepStrictEqual((def as { evalHandler?: string }).evalHandler, (before as { evalHandler?: string }).evalHandler, name);

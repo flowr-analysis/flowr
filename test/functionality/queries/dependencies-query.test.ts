@@ -116,6 +116,17 @@ describe('Dependencies Query', withTreeSitter(parser => {
 		testQuery('No dependencies', 'x + 1', { write: [{ nodeId: 2, functionName: '+', value: 'stdout', implicit: true, inputVariables: ['x'] }] });
 	});
 
+	test(label('batched queries answer the categories and functions each asks for', ['functions-with-global-side-effects'], ['other']), async() => {
+		const analyzer = await analyze(parser, 'library(dplyr)\nd <- read.csv("a.csv")\nload_data("b")');
+		const { dependencies } = await analyzer.query([
+			{ type: 'dependencies' },
+			{ type: 'dependencies', enabledCategories: ['library'] },
+			{ type: 'dependencies', enabledCategories: ['read'], readFunctions: [{ name: 'load_data', argIdx: 0 }] }
+		]);
+		assert.deepStrictEqual(dependencies.read?.map(r => r.value), ['a.csv', 'b']);
+		assert.deepStrictEqual(dependencies.library?.map(r => r.value), ['dplyr']);
+	});
+
 	describe('Through the dataflow', () => {
 		testQuery('a handle reads what it was opened on', 'con <- file("a.txt", "r")\nl <- readLines(con)', {
 			read: [{ nodeId: '1@file', functionName: 'file', value: 'a.txt', assignedTo: 'con' }, { nodeId: '2@readLines', functionName: 'readLines', value: 'a.txt', assignedTo: 'l' }]

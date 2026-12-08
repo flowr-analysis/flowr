@@ -10,7 +10,8 @@ import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing
 import { RExpressionList } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RLogical } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-logical';
-import { statedFunctions } from '../../../../../environments/query-fn-props';
+import { queryFnProps, statedFunctions } from '../../../../../environments/query-fn-props';
+import { exitsInvisibly } from '../../../../../fn/function-props';
 import { type NamedInGraphIdentifierDefinition, type BrandedIdentifier, Identifier, isInGraphDefinition, type IdentifierDefinition, type IdentifierReference, type InGraphIdentifierDefinition, isReferenceType, ReferenceType } from '../../../../../environments/identifier';
 import { type Environment, REnvironment, type REnvironmentInformation } from '../../../../../environments/environment';
 import { applyCdsToDefinitions } from '../../../../../environments/reference-to-maybe';
@@ -1031,7 +1032,7 @@ function resultIsUsed<OtherInfo>(rootId: NodeId, data: DataflowProcessorInformat
 	const node = data.completeAst.idMap.get(rootId);
 	const parent = node === undefined ? undefined : RNode.directParent(node, data.completeAst.idMap);
 	/* R prints the value a top-level statement leaves visible */
-	printed ??= !(RFunctionCall.isNamed(node) && returnsInvisibly(node.functionName.content, data.environment));
+	printed ??= !(RFunctionCall.isNamed(node) && returnsInvisibly(node.functionName.content, data.environment, []));
 	if(parent === undefined) {
 		return false;
 	} else if(RExpressionList.is(parent)) {
@@ -1227,8 +1228,8 @@ export function autoPrintsStatementsOf<OtherInfo>(list: NodeId, data: DataflowPr
 	return data.referenceChain.length <= 1 && data.environment.level === 0 && data.completeAst.ast.files.some(f => f.root.info.id === list);
 }
 
-/** whether the value of the top-level `expression` is visible, so that R prints it, decided on its vertex */
-export function autoPrints<OtherInfo>(expression: RNode<OtherInfo & ParentInformation>, processed: DataflowInformation, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): boolean {
+/** whether the value of the top-level `expression` is visible, so that R prints it, decided on its vertex; `definitions` holds the closures defined so far */
+export function autoPrints<OtherInfo>(expression: RNode<OtherInfo & ParentInformation>, processed: DataflowInformation, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, definitions?: DataflowGraph): boolean {
 	const vertex = processed.graph.getVertex(expression.info.id);
 	if(vertex === undefined) {
 		return false;
@@ -1238,15 +1239,26 @@ export function autoPrints<OtherInfo>(expression: RNode<OtherInfo & ParentInform
 		return false;
 	} else if(RExpressionList.is(expression) && expression.grouping?.[0].lexeme === '{' && vertex.onlyBuiltin && expression.children.length > 0) {
 		/* a block hands on its last value, visible or not */
-		return autoPrints(expression.children[expression.children.length - 1], processed, data);
+		return autoPrints(expression.children[expression.children.length - 1], processed, data, definitions);
 	}
-	return !returnsInvisibly(vertex.name, data.environment);
+	return !returnsInvisibly(vertex.name, data.environment, [definitions, data.filesBefore]);
 }
 
-/** `invisible`, `library`, ...: whether everything `name` resolves to returns invisibly */
-function returnsInvisibly(name: Identifier, environment: REnvironmentInformation): boolean {
+/** `invisible`, `library`, a closure ending in a call of them: whether everything `name` resolves to returns invisibly */
+function returnsInvisibly(name: Identifier, environment: REnvironmentInformation, definitions: readonly (DataflowGraph | undefined)[]): boolean {
 	const targets = Resolve.byNameAndType(name, environment, ReferenceType.Function);
-	return targets !== undefined && targets.length > 0 && targets.every(t => t.type === ReferenceType.BuiltInFunction && CallProps.hasAny(t.config, CallProp.Invisible));
+	return targets !== undefined && targets.length > 0 && targets.every(t => t.type === ReferenceType.BuiltInFunction ? CallProps.hasAny(t.config, CallProp.Invisible) : closureReturnsInvisibly(t, environment, definitions));
+}
+
+/** whether every closure `target` is bound to returns invisibly, as far as one of the `definitions` holds them */
+function closureReturnsInvisibly(target: IdentifierDefinition, environment: REnvironmentInformation, definitions: readonly (DataflowGraph | undefined)[]): boolean {
+	const closures = isInGraphDefinition(target) ? target.value ?? [] : [];
+	const info = (name: Identifier) => queryFnProps(name, { environment });
+	return closures.length > 0 && closures.every(id => {
+		const graph = definitions.find(g => g?.hasVertex(id));
+		const definition = graph?.getVertex(id);
+		return graph !== undefined && DfgVertex.isFunctionDefinition(definition) && exitsInvisibly(definition, { graph, info });
+	});
 }
 
 /** A call through a variable bound to a built-in (`p <- par; p(...)`), only revealed when linking the statement's calls. */

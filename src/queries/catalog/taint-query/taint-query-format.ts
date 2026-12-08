@@ -129,7 +129,7 @@ export const TaintQueryDefinition = {
 	fromLine:  taintQueryLineParser,
 	schema:    Joi.object({
 		type: Joi.string().valid('taint').required().description('The type of the query.'),
-		defs: Joi.array().description('The taint analyses to run.')
+		defs: Joi.array().items(Joi.string().valid(...Object.keys(predefinedTaintAnalyses))).required().description('The taint analyses to run.')
 	}).description('The taint query conducts taint analyses and returns their results.'),
 	examples: [
 		{

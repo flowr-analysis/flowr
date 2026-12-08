@@ -24,8 +24,7 @@ export async function executeProvenanceQuery({ analyzer }: BasicQueryData, queri
 		}
 		const criterionId = SlicingCriterion.tryParse(key, nast.idMap) ?? key;
 
-		const provenanceNode = nast.idMap.get(criterionId);
-		const fdef = RFunctionDefinition.wrappingFunctionDefinition(provenanceNode, nast.idMap);
+		const fdef = query.restrictFdef ? RFunctionDefinition.wrappingFunctionDefinition(nast.idMap.get(criterionId), nast.idMap) : undefined;
 		results[key] = Array.from(Dataflow.provenance(criterionId, df.graph, fdef ? RNode.collectAllIds(fdef) : undefined));
 	}
 	return { ...metaSince(start), results };
@@ -71,7 +70,7 @@ export const ProvenanceQueryDefinition = {
 	schema:    Joi.object({
 		type:         Joi.string().valid('provenance').required().description('The type of the query.'),
 		criterion:    Joi.string().required().description('The slicing criterion to use.'),
-		restrictFdef: Joi.boolean().required().description('Whether to stop on fdef boundaries.')
+		restrictFdef: Joi.boolean().optional().description('Whether to stop on fdef boundaries.')
 	}).description('Provenance query definition'),
 	examples: [
 		{

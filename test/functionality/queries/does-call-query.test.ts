@@ -60,6 +60,19 @@ describe('Does Call Query', withTreeSitter(parser => {
 		{ call: '1@function', calls: oneOf(n('rofl')) }
 	], ['1@function', '2@f', false, '1@function', false]);
 
+	test('call is required by the schema', () => {
+		expect(DoesCallQueryDefinition.schema.validate({ type: 'does-call', calls: n('eval') }).error).toBeDefined();
+	});
+
+	testQuery('one-of fails if several constraints match', 'f <- function(x) { print(x); cat(x) }', [
+		{ call: '1@function', calls: oneOf(n('print'), n('cat')) },
+		{ call: '1@function', calls: oneOf(n('print'), n('rofl')) }
+	], [false, '1@function']);
+
+	testQuery('a variable stands for the function bound to it', 'f <- function(x) { eval(x) }', [
+		{ call: '1@f', calls: n('eval') }
+	], ['1@function']);
+
 	testQuery('Calling eval (named & regex)', 'f <- function(x) { eval(x) }\nf(1)', [
 		{ call: '1@function',  calls: n('eval') },
 		{ call: '1@function',  calls: r('eval') },

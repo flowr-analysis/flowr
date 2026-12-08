@@ -4,7 +4,7 @@ import { queryHeader } from '../../query-print';
 import Joi from 'joi';
 import type { QueryResults, SupportedQuery } from '../../query';
 import { metaSince } from '../../query-meta';
-import { Ternary } from '../../../util/logic';
+import type { Ternary } from '../../../util/logic';
 import { log } from '../../../util/log';
 import { happensBefore } from '../../../control-flow/happens-before';
 import { SlicingCriterion } from '../../../slicing/criterion/parse';
@@ -23,17 +23,9 @@ export async function executeHappensBefore({ analyzer }: BasicQueryData, queries
 		const fingerprint = HappensBeforeKey.of(a, b);
 		if(fingerprint in results) {
 			log.warn('Duplicate happens-before query', query, 'ignoring');
+			continue;
 		}
-
-		try {
-			const resolvedA = SlicingCriterion.parse(a, ast.idMap);
-			const resolvedB = SlicingCriterion.parse(b, ast.idMap);
-
-			results[fingerprint] = happensBefore(cfg.graph, resolvedA, resolvedB);
-		} catch(e) {
-			log.error('Error while executing happens-before query', query, e);
-			results[fingerprint] = Ternary.Maybe;
-		}
+		results[fingerprint] = happensBefore(cfg.graph, SlicingCriterion.parse(a, ast.idMap), SlicingCriterion.parse(b, ast.idMap));
 	}
 
 	return { ...metaSince(start), results };

@@ -227,7 +227,7 @@ describe('source', withTreeSitter(parser => {
 	);
 
 	assertDataflow(label('sourcing a closure w/ side effects', ['name-normal', ...BuiltInOperators.byName['<-'].capabilities, 'sourcing-external-files', 'newlines', 'normal-definition', 'implicit-return', 'closures', 'numbers', ...BuiltInOperators.byName['<<-'].capabilities]),
-		parser, 'x <- 2\nsource("closure2")\nf()\nprint(x)', emptyGraph().autoPrints([12]).autoPrints([8], true)
+		parser, 'x <- 2\nsource("closure2")\nf()\nprint(x)', emptyGraph().autoPrints([12])
 			.use(10, 'x')
 			.reads(10, 'closure2:2:1-3')
 			.call(2, '<-', [argumentInCall(0), argumentInCall(1)], { returns: [0], reads: [NodeId.toBuiltIn('<-'), 1], onlyBuiltIn: true })

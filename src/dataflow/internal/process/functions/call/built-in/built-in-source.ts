@@ -365,7 +365,8 @@ export function standaloneSourceFile<OtherInfo>(
 	return sourceRequest('file-' + idx, file, {
 		...data,
 		environment:    information.environment,
-		referenceChain: []
+		referenceChain: [],
+		filesBefore:    information.graph
 	}, information, false, undefined, false, false);
 }
 

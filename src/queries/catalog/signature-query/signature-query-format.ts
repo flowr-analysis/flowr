@@ -38,7 +38,7 @@ export const DefaultCallGraphMaxNodes = 300;
  */
 export interface SignatureQuery extends BaseQueryFormat {
 	readonly type:                'signature';
-	/** the package to inspect (glob wildcards allowed); omit for a summary of the loaded databases */
+	/** the package to inspect (glob wildcards allowed); omit for a summary of the loaded databases, or with a function for the attached base package exporting it, else every package */
 	readonly package?:            string;
 	/** the function/symbol within {@link package} to inspect (glob wildcards allowed) */
 	readonly function?:           string;
@@ -365,7 +365,7 @@ export const SignatureQueryDefinition = {
 	syntax:    '@signature [<pkg>[@<version>]] [<pkg>::<fn> | <fn>] [--param <name>[,...]] [--required <n>] [<name>(<arg>, [<role>], *) [<prop>]] [--cg] [--cg-max <n>] [--help]',
 	schema:    Joi.object({
 		type:               Joi.string().valid('signature').required().description('The type of the query.'),
-		package:            Joi.string().optional().description('The package to inspect (glob wildcards allowed); omit for a summary of the loaded databases.'),
+		package:            Joi.string().optional().description('The package to inspect (glob wildcards allowed); omit for a summary of the loaded databases, or, with a function, for the attached base package exporting it, else every package.'),
 		function:           Joi.string().optional().description('A function/symbol to inspect (glob wildcards allowed).'),
 		version:            Joi.string().optional().description('A version spec: an exact version, a glob (3.*), a semver range (>=3.0.0, 3.x), or a release-date bound (<=2026, >=2021.05 in YYYY.MM.DD).'),
 		parameters:         Joi.array().items(Joi.string()).optional().description('Keep only functions that have a parameter matching every one of these names (glob wildcards allowed, position-independent).'),

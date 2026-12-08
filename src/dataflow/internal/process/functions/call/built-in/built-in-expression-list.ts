@@ -709,7 +709,7 @@ export function processExpressionList<OtherInfo>(
 		if(span !== undefined) {
 			span[1] = order?.size ?? Infinity;
 		}
-		const printed = autoPrint && autoPrints(expression, processed, data);
+		const printed = autoPrint && autoPrints(expression, processed, data, nextGraph);
 		if(printed) {
 			processed = readsOfAutoPrint(processed, expression, data);
 		}

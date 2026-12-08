@@ -26,11 +26,6 @@ export async function executeAbsintQuery<AbsintType extends AbsintQueryType>({ a
 	if(queries.length === 0 || queries.some(query => query.inference !== queries[0].inference)) {
 		throw new Error('The inference types of bundled abstract interpretation queries must be the same.');
 	}
-	if(queries.length > 1 && queries.some(query => query.criteria === undefined)) {
-		log.warn('The abstract interpretation query expects only up to one query without slicing criteria, but got', queries.length);
-		queries = [{ type: 'absint', inference: queries[0].inference }];
-	}
-
 	const inference = AbsintQueryInferences[queries[0].inference];
 	const ast = await analyzer.normalize();
 	const dfg = (await analyzer.dataflow()).graph;
@@ -41,19 +36,16 @@ export async function executeAbsintQuery<AbsintType extends AbsintQueryType>({ a
 	const interpreter = new AbstractInterpreter({ controlFlow: cfg, dfg, normalizedAst: ast, ctx: analyzer.inspectContext() }, analysis);
 	interpreter.start();
 
-	if(queries.length === 1 && queries[0].criteria === undefined) {
-		const state = ('domain' in inference ? interpreter.getEndState(inference.domain) : interpreter.getEndState()) as AbsintQueryStateDomain<AbsintType>;
-
+	const whole = queries.some(query => query.criteria === undefined);
+	const state = whole ? ('domain' in inference ? interpreter.getEndState(inference.domain) : interpreter.getEndState()) as AbsintQueryStateDomain<AbsintType> : undefined;
+	if(state && queries.every(query => query.criteria === undefined)) {
 		return { ...metaSince(start), result: state };
 	}
-	const result = new Map<SlicingCriterion, AbsintQueryDomain<AbsintType> | undefined>();
+	/* batched with queries naming criteria, the end state is given for every node it holds */
+	const result = new Map<SlicingCriterion, AbsintQueryDomain<AbsintType> | undefined>(state?.entries().map(([id, value]) => [SlicingCriterion.fromId(id), value as AbsintQueryDomain<AbsintType>]));
 
 	for(const query of queries) {
-		if(query.criteria === undefined) {
-			log.warn('Missing criterion in abstract interpretation query');
-			continue;
-		}
-		for(const criterion of query.criteria) {
+		for(const criterion of query.criteria ?? []) {
 			if(result.has(criterion)) {
 				log.warn('Duplicate criterion in abstract interpretation query:', query.criteria);
 				continue;
@@ -193,7 +185,7 @@ export const AbsintQueryDefinition = {
 	schema:    Joi.object({
 		type:      Joi.string().valid('absint').required().description('The type of the query.'),
 		inference: Joi.string().valid(...Record.keys(AbsintQueryInferences)).required().description('The type of abstract interpretation inference.'),
-		criteria:  Joi.array().items(Joi.string()).optional().description('The slicing criteria of the nodes to get the inferred abstract values for.')
+		criteria:  Joi.array().items(Joi.string()).optional().description('The slicing criteria of the nodes to get the inferred abstract values for. Without them, the answer is the state at the end of the program, given per node (as `$id`) if batched with queries naming criteria.')
 	}).description('The abstract interpretation query retrieves inferred abstract values'),
 	examples: [
 		{

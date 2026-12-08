@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's core">Generated</span> from '[wiki-core.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-core.ts "src/documentation/wiki-core.ts")' on 2026-12-08, 11:22:21 UTC (v2.17.21, R v4.6.2), do not edit directly._
+_<span title="an overview of flowR's core">Generated</span> from '[wiki-core.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-core.ts "src/documentation/wiki-core.ts")' on 2026-12-08, 12:57:55 UTC (v2.17.21, R v4.6.2), do not edit directly._
 
 This wiki page provides an overview of the inner workings of _flowR_.
 It is mostly intended for developers that want to extend the capabilities of _flowR_
@@ -1020,7 +1020,7 @@ All ids conform to the <a href="https://github.com/flowr-analysis/flowr/tree/mai
 The core of the dataflow graph generation works as a "stateful [fold](https://en.wikipedia.org/wiki/Fold_(higher-order_function))", 
 which uses the tree-like structure of the AST to combine the dataflow information of the children, while tracking the currently active variables and control flow 
 information as a “backpack” (state).
-We use the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/extractor.ts#L901"><code><span title="This is the main function to produce the dataflow graph from a given request and normalized AST.">produceDataFlowGraph</span></code></a> function as an entry point to the dataflow generation (the actual fold entry is in <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/processor.ts#L82"><code><span title="Originally, dataflow processor was written as a two-way fold, but this produced problems when trying to resolve function calls which require information regarding the calling *and* definition context. While this only is a problem for late bindings as they happen with functions (and probably quote'd R-expressions), it is still a problem that must be dealt with. Therefore, the dataflow processor has...">processDataflowFor</span></code></a>).
+We use the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/extractor.ts#L901"><code><span title="This is the main function to produce the dataflow graph from a given request and normalized AST.">produceDataFlowGraph</span></code></a> function as an entry point to the dataflow generation (the actual fold entry is in <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/processor.ts#L85"><code><span title="Originally, dataflow processor was written as a two-way fold, but this produced problems when trying to resolve function calls which require information regarding the calling *and* definition context. While this only is a problem for late bindings as they happen with functions (and probably quote'd R-expressions), it is still a problem that must be dealt with. Therefore, the dataflow processor has...">processDataflowFor</span></code></a>).
 The function is mainly backed by its <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/extractor.ts#L78"><code><span title="The best friend of produceDataFlowGraph and processDataflowFor . Maps every RType in the normalized AST to a processor.">processors</span></code></a> object which maps each type in the normalized AST to an appropriate handler ("fold-function").
 
 To understand these handlers, let's start with the simplest one, <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/internal/process/process-uninteresting-leaf.ts#L10"><code><span title="Processes a leaf node that does not contribute to dataflow by initializing a clean dataflow information object for it. This can be used to ignore nodes that do not affect dataflow analysis.">processUninterestingLeaf</span></code></a> signals that 
@@ -1047,7 +1047,7 @@ Looking at the function showcases the general structure of a processor:
    </details>
    
 Every processor has the same shape. It takes the normalized node (see the [normalized AST](https://github.com/flowr-analysis/flowr/wiki/Normalized-AST) for more information),
-and a <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/processor.ts#L13"><code>DataflowProcessorInformation</code></a> object which, as some kind of "backpack" carries global information
+and a <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/processor.ts#L14"><code>DataflowProcessorInformation</code></a> object which, as some kind of "backpack" carries global information
 to every handler. 
 This information is to be used to create a <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/info.ts#L248"><code><span title="Helper object for DataflowInformation .">DataflowInformation</span></code></a>:
 
@@ -1251,15 +1251,15 @@ function calls over to the function calling it).
 
 | Call property | Built-ins | Meaning |
 | :-- | --: | :-- |
-| `Pure`<sup>db</sup> | 499 | computes a result and nothing else, the positive counterpart of `hasUnknownSideEffects` (excludes ImpureProps). It may still read global state to do so, as `paste` formats numbers by the `scipen` option: what it reads is in its `ambient` effects, it changes none of it. CallProp.Ambient is for a call whose result is that state. |
+| `Pure`<sup>db</sup> | 501 | computes a result and nothing else, the positive counterpart of `hasUnknownSideEffects` (excludes ImpureProps). It may still read global state to do so, as `paste` formats numbers by the `scipen` option: what it reads is in its `ambient` effects, it changes none of it. CallProp.Ambient is for a call whose result is that state. |
 | `MayPure` | 158 | pure on its own, but it runs code it is handed, so whatever that code does happens too. |
 | `Throws`<sup>db</sup> | 45 | may signal an error, like `stop()` (see SigDbInferable) |
 | `Invisible` | 636 | returns invisibly, so the result is not auto-printed |
-| `Generic`<sup>db</sup> | 202 | dispatches on the class of an argument (S3, S4, or S7), a group generic like `+` on either operand |
+| `Generic`<sup>db</sup> | 203 | dispatches on the class of an argument (S3, S4, or S7), a group generic like `+` on either operand |
 | `Scope` | 84 | binds, rebinds, or removes names outside of its own frame, like `assign` or `library` |
 | `NonDet`<sup>db</sup> | 36 | the result may differ between two identical calls for a reason neither `Random` nor `Ambient` covers (see SigDbInferable) |
 | `Ambient` | 36 | the result is ambient state like the clock, the locale, environment variables, or global options (stated instead of `NonDet`); a call that only reads some of it on the way says so in its `ambient` effects |
-| `Configures` | 116 | sets ambient state later calls read back: the working directory, environment variables, options, the locale, the RNG seed. |
+| `Configures` | 119 | sets ambient state later calls read back: the working directory, environment variables, options, the locale, the RNG seed. |
 | `Ffi` | 10 | calls native code through the foreign function interface, like `.Call` |
 | `Lang` | 84 | produces a language object, like `quote` or `deparse` |
 | `Concurrent`<sup>db</sup> | 79 | runs its work in parallel (workers, a cluster, a future/promise backend); says nothing about purity, only reproducibility and where an error surfaces. |
@@ -1346,10 +1346,10 @@ parameter in that role.
 
 | Argument role | Built-ins | Meaning |
 | :-- | --: | :-- |
-| `Forced` | 1858 | evaluated whenever the call happens, even if the result goes unused, like `x` in `force(x)` |
+| `Forced` | 1862 | evaluated whenever the call happens, even if the result goes unused, like `x` in `force(x)` |
 | `NoDefault` | 68 | declared without a default value, like `x` in `nchar(x, type)`; says nothing about whether a call must supply it |
 | `Alias` | 54 | the result is this argument, handed back unchanged, like `x` in `identity(x)`; this is what draws the `Returns` edge. |
-| `Value` | 1088 | the result is computed from the argument's value, like `x` in `sum(x)` |
+| `Value` | 1092 | the result is computed from the argument's value, like `x` in `sum(x)` |
 | `Shape` | 32 | only the shape is used (length, dimensions, names, other attributes), like `x` in `nrow(x)` |
 | `Flag` | 121 | selects a behavior instead of carrying data, like `na.rm` in `sum(x, na.rm = TRUE)` |
 | `Resource` | 402 | names the resource the call reads or writes, like `file` in `write.csv(x, file)`. |

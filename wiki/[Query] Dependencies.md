@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 11:22:21 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:57:55 UTC (v2.17.21), do not edit directly._
 <h2 id="Dependencies Query">Dependencies Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns all direct dependencies (in- and outputs) of a given R script\
@@ -22,7 +22,7 @@ file of a `read.csv`:
 | `source` (Sourced Files) | 4 | `source`, `sys.source`, `source_url`, `source_gist` | `unknown` |
 | `read` (Read Data) | 235 | `dbConnect`, `scan`, `read.dcf`, `readRenviron` | `unknown` |
 | **Outputs** | | | |
-| `write` (Outputs) | 216 | `dump`, `open`, `seek`, `open.connection` | `stdout` |
+| `write` (Outputs) | 220 | `dump`, `open`, `seek`, `open.connection` | `stdout` |
 | `visualize` (Visualizations) | 584 | `ggplot`, `ggplotly`, `ggMarginal`, `ggcorrplot` |  |
 | **What the script does with data** | | | |
 | `transform` (Data Transformations) | 148 | `subset`, `transform`, `filter`, `filter_out` |  |
@@ -69,7 +69,7 @@ print("hello world!")
 
 _Results (prettified and summarized):_
 
-Query: **dependencies** (11 ms)\
+Query: **dependencies** (3 ms)\
 &nbsp;&nbsp;&nbsp;**Libraries** _(2)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**bar** _via loadNamespace (node 8)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**better** _via :: (node 32)_\
@@ -139,7 +139,7 @@ The `transform` category holds every built-in labeled `SemanticCallTag.Transform
 
 _Results (prettified and summarized):_
 
-Query: **dependencies** (7 ms)\
+Query: **dependencies** (2 ms)\
 &nbsp;&nbsp;&nbsp;**Visualizations** _(3)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_<unresolved>_ _via ggplot (node 38)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_<unresolved>_ _via geom_point (node 40, linked 38)_\
@@ -348,7 +348,7 @@ read.csv("data.csv")
 
 _Results (prettified and summarized):_
 
-Query: **dependencies** (7 ms)\
+Query: **dependencies** (1 ms)\
 &nbsp;&nbsp;&nbsp;**Libraries** _(1)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**dplyr** _1.2.1_ _via library (node 3)_\
 &nbsp;&nbsp;&nbsp;**Read Data** _(1)_\
@@ -422,7 +422,7 @@ library(ggplot2)
 
 _Results (prettified and summarized):_
 
-Query: **dependencies** (17 ms)\
+Query: **dependencies** (0 ms)\
 &nbsp;&nbsp;&nbsp;**Libraries** _(1)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**dplyr** _1.2.1_ _via load_pkg (node 6)_
 
@@ -458,7 +458,7 @@ Sys.time()
 
 _Results (prettified and summarized):_
 
-Query: **dependencies** (2 ms)\
+Query: **dependencies** (0 ms)\
 &nbsp;&nbsp;&nbsp;**Clock** _(1)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**now** _via Sys.time (node 1)_
 
@@ -492,7 +492,7 @@ sd(1:3)
 
 _Results (prettified and summarized):_
 
-Query: **dependencies** (1 ms)\
+Query: **dependencies** (0 ms)\
 &nbsp;&nbsp;&nbsp;**Libraries** _(2)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**base** _always attached by R, used at 3_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**stats** _attached by R at startup, used at 5_
@@ -528,7 +528,7 @@ write.csv(d, "out.csv")
 
 _Results (prettified and summarized):_
 
-Query: **dependencies** (7 ms)\
+Query: **dependencies** (2 ms)\
 &nbsp;&nbsp;&nbsp;**Read Data** _(1)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**in.csv** _via read.csv (node 4)_\
 &nbsp;&nbsp;&nbsp;**Outputs** _(1)_\
@@ -553,6 +553,6 @@ The JSON contains the ids of the nodes in question (see the [Interface](https://
 
 <summary style="color:gray">Implementation Details</summary>
 
-The Dependencies Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dependencies-query/dependencies-query-executor.ts#L40"><code><span title="Executes a dependencies query.">executeDependenciesQuery</span></code></a>.
+The Dependencies Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dependencies-query/dependencies-query-executor.ts#L39"><code><span title="Executes a dependencies query.">executeDependenciesQuery</span></code></a>.
 
 </details>

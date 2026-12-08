@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 11:22:21 UTC (v2.17.21, R v4.6.2), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:57:55 UTC (v2.17.21, R v4.6.2), do not edit directly._
 
 This page briefly summarizes flowR's query API, represented by the executeQueries function in [`./src/queries/query.ts`](https://github.com/flowr-analysis/flowr/tree/main/src/queries/query.ts).
 Please see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page for more information on how to access this API.
@@ -221,7 +221,7 @@ Valid item types:
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'does-call'
                 - **queryId** [optional] _An optional unique identifier for this query, to identify it in the output._ (string)
-                - **call** _The function from which calls are being made. This is a slicing criterion that resolves to a function definition node._ (string)
+                - **call** [required] _The function from which calls are being made. This is a slicing criterion that resolves to a function definition node._ (string)
                 - **calls** [required] _The constraints on which functions are being called. This can be a combination of name-based or id-based constraints, combined with logical operators (and, or, one-of)._ (object)
                 - **expandLibraryInternals** [optional] _Expand a reached library/built-in leaf call into its internal callees via the signature database and match constraints against those too (default false)._ (boolean)
             - _The dataflow-lens query returns a simplified view on the dataflow graph_ (object)
@@ -232,13 +232,16 @@ Valid item types:
                     Only allows: 'absint'
                 - **inference** [required] _The type of abstract interpretation inference._ (string)
                     Only allows: 'df-shape'
-                - **criteria** [optional] _The slicing criteria of the nodes to get the inferred abstract values for._ (array)
+                - **criteria** [optional] _The slicing criteria of the nodes to get the inferred abstract values for. Without them, the answer is the state at the end of the program, given per node (as `$id`) if batched with queries naming criteria._ (array)
                 Valid item types:
                     - (string)
             - _The taint query conducts taint analyses and returns their results._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'taint'
-                - **defs** _The taint analyses to run._ (array)
+                - **defs** [required] _The taint analyses to run._ (array)
+                Valid item types:
+                    - (string)
+                        Only allows: 'normalization-constant', 'normalization-reach', 'security', 'randomness', 'determinism', 'secret'
             - _The file query finds files in the project based on their roles and path patterns._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'files'
@@ -283,7 +286,7 @@ Valid item types:
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'provenance'
                 - **criterion** [required] _The slicing criterion to use._ (string)
-                - **restrictFdef** [required] _Whether to stop on fdef boundaries._ (boolean)
+                - **restrictFdef** [optional] _Whether to stop on fdef boundaries._ (boolean)
             - _Input Sources query definition_ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'input-sources'
@@ -634,7 +637,7 @@ Valid item types:
             - _Inspects the loaded signature database(s): loaded databases, a package, a function, or wildcard matches (optionally filtered by parameter name or required-parameter count). Names no database records are answered from flowR's own built-in configuration instead and marked as such._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'signature'
-                - **package** [optional] _The package to inspect (glob wildcards allowed); omit for a summary of the loaded databases._ (string)
+                - **package** [optional] _The package to inspect (glob wildcards allowed); omit for a summary of the loaded databases, or, with a function, for the attached base package exporting it, else every package._ (string)
                 - **function** [optional] _A function/symbol to inspect (glob wildcards allowed)._ (string)
                 - **version** [optional] _A version spec: an exact version, a glob (3.*), a semver range (>=3.0.0, 3.x), or a release-date bound (<=2026, >=2021.05 in YYYY.MM.DD)._ (string)
                 - **parameters** [optional] _Keep only functions that have a parameter matching every one of these names (glob wildcards allowed, position-independent)._ (array)

@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 11:22:21 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:57:55 UTC (v2.17.21), do not edit directly._
 <h2 id="Abstract Interpretation Query">Abstract Interpretation Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns the abstract values inferred for every expression or at specific locations.\
@@ -23,7 +23,7 @@ Without `criteria` the `result` maps every node to the state after it, with `cri
 
 _Results (prettified and summarized):_
 
-Query: **absint** (8 ms)\
+Query: **absint** (2 ms)\
 &nbsp;&nbsp;&nbsp;╰ 1@df: (colnames: [{"id", "name"}, {}], cols: [2, 2], rows: [3, 3])\
 &nbsp;&nbsp;&nbsp;╰ 2@small: (colnames: [{"id"}, {}], cols: [1, 1], rows: [0, 3])
 
@@ -55,11 +55,11 @@ Besides its `type`, the query takes:
 | Option | Type | Required | Description |
 |---|---|---|---|
 | `inference` | "df-shape" | yes | The type of abstract interpretation inference. |
-| `criteria` | string[] | no | The slicing criteria of the nodes to get the inferred abstract values for. |
+| `criteria` | string[] | no | The slicing criteria of the nodes to get the inferred abstract values for. Without them, the answer is the state at the end of the program, given per node (as `$id`) if batched with queries naming criteria. |
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/absint-query/absint-query-format.ts#L80"><code>AbsintQueryResult</code></a>, made up of the types below (click one to see its definition):
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/absint-query/absint-query-format.ts#L72"><code>AbsintQueryResult</code></a>, made up of the types below (click one to see its definition):
 
 ```mermaid
 classDiagram
@@ -67,11 +67,11 @@ direction LR
 class AbsintQueryResult{
     result#58; AbsintQueryStateDomain#60;AbsintType#62; | Map#60;SlicingCriterion...
 }
-click AbsintQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/absint-query/absint-query-format.ts#L80" ""
+click AbsintQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/absint-query/absint-query-format.ts#L72" ""
 class AbsintQueryStateDomain{
     = typeof AbsintQueryInferences#91;AbsintType#93; extends #123; domain...
 }
-click AbsintQueryStateDomain href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/absint-query/absint-query-format.ts#L105" ""
+click AbsintQueryStateDomain href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/absint-query/absint-query-format.ts#L97" ""
 class SlicingCriterion{
     = #96;$#123;number#125;#58;$#123;number#125;$#123;FileFilterSuffix#125;#96; | #96;$#123;number#125;~$#123;n...
 }
@@ -79,7 +79,7 @@ click SlicingCriterion href "https://github.com/flowr-analysis/flowr/tree/main/s
 class AbsintQueryDomain{
     = typeof AbsintQueryInferences#91;AbsintType#93; extends #123; domain...
 }
-click AbsintQueryDomain href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/absint-query/absint-query-format.ts#L108" ""
+click AbsintQueryDomain href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/absint-query/absint-query-format.ts#L100" ""
 class StateDomain{
     = unknown
 }
@@ -87,7 +87,7 @@ click StateDomain href "https://github.com/flowr-analysis/flowr/tree/main/src/ab
 class AbsintQueryDomains{
     = ReturnType#60;typeof AbsintQueryInferences#91;AbsintType#93;#91;#39;crea...
 }
-click AbsintQueryDomains href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/absint-query/absint-query-format.ts#L102" "The abstract domains of the analysis performed by an abstract interpretation query"
+click AbsintQueryDomains href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/absint-query/absint-query-format.ts#L94" "The abstract domains of the analysis performed by an abstract interpretation query"
 class FileFilterSuffix{
     = #39;#39; | #96;($#123;string#125;)#96;
 }
@@ -184,7 +184,7 @@ print(d)
 
 _Results (prettified and summarized):_
 
-Query: **absint** (3 ms)\
+Query: **absint** (1 ms)\
 &nbsp;&nbsp;&nbsp;╰ 2@d: (colnames: [{"a"}, {}], cols: [1, 1], rows: [3, 3])
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>

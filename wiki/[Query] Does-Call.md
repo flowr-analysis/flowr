@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 11:22:21 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:57:55 UTC (v2.17.21), do not edit directly._
 <h2 id="Does-Call Query">Does-Call Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Checks whether a function calls another function matching given constraints.\
@@ -62,13 +62,13 @@ Besides its `type`, the query takes:
 | Option | Type | Required | Description |
 |---|---|---|---|
 | `queryId` | string | no | An optional unique identifier for this query, to identify it in the output. |
-| `call` | string | no | The function from which calls are being made. This is a slicing criterion that resolves to a function definition node. |
+| `call` | string | yes | The function from which calls are being made. This is a slicing criterion that resolves to a function definition node. |
 | `calls` | object | yes | The constraints on which functions are being called. This can be a combination of name-based or id-based constraints, combined with logical operators (and, or, one-of). |
 | `expandLibraryInternals` | boolean | no | Expand a reached library/built-in leaf call into its internal callees via the signature database and match constraints against those too (default false). |
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/does-call-query/does-call-query-format.ts#L177"><code>DoesCallQueryResult</code></a>, made up of the types below (click one to see its definition):
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/does-call-query/does-call-query-format.ts#L160"><code>DoesCallQueryResult</code></a>, made up of the types below (click one to see its definition):
 
 ```mermaid
 classDiagram
@@ -76,11 +76,11 @@ direction LR
 class DoesCallQueryResult{
     results#58; Record#60;string, FindAllCallsResult | false#62;
 }
-click DoesCallQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/does-call-query/does-call-query-format.ts#L177" ""
+click DoesCallQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/does-call-query/does-call-query-format.ts#L160" ""
 class FindAllCallsResult{
     call#58; NodeId
 }
-click FindAllCallsResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/does-call-query/does-call-query-format.ts#L173" ""
+click FindAllCallsResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/does-call-query/does-call-query-format.ts#L156" ""
 DoesCallQueryResult --> FindAllCallsResult : results
 ```
 
@@ -166,6 +166,6 @@ The JSON contains the ids of the nodes in question (see the [Interface](https://
 
 <summary style="color:gray">Implementation Details</summary>
 
-The Does-Call Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/does-call-query/does-call-query-format.ts#L22"><code><span title="Execute does call queries on the given analyzer.">executeDoesCallQuery</span></code></a>.
+The Does-Call Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/does-call-query/does-call-query-format.ts#L25"><code><span title="Execute does call queries on the given analyzer.">executeDoesCallQuery</span></code></a>.
 
 </details>

@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 11:22:21 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:57:55 UTC (v2.17.21), do not edit directly._
 <h2 id="Ambient Access Query">Ambient Access Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 What code reads and writes of the global state\
@@ -33,9 +33,9 @@ Without criteria, the query answers for every file and for the whole project (`<
 
 _Results (prettified and summarized):_
 
-Query: **ambient-access** (18 ms)\
-&nbsp;&nbsp;&nbsp;╰ **<file 1>**: reads: #option:*, #option:digits, #options, #sink writes: #env, #env:A, #option:digits, #options, #sink:output\
-&nbsp;&nbsp;&nbsp;╰ **<project>**: reads: #option:*, #option:digits, #options, #sink writes: #env, #env:A, #option:digits, #options, #sink:output
+Query: **ambient-access** (8 ms)\
+&nbsp;&nbsp;&nbsp;╰ **<file 1>**: reads: #option:*, #option:digits writes: #env, #env:A, #option:digits, #options\
+&nbsp;&nbsp;&nbsp;╰ **<project>**: reads: #option:*, #option:digits writes: #env, #env:A, #option:digits, #options
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
@@ -44,7 +44,7 @@ The analysis ran (including parsing and normalization and the query) within the 
 The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
-{"ambient-access":{".meta":{},"results":{"<file 1>":{"reads":["#option:*","#option:digits","#options","#sink"],"writes":["#env","#env:A","#option:digits","#options","#sink:output"],"assumed":[],"kills":[],"variables":[],"draws":[]},"<project>":{"reads":["#option:*","#option:digits","#options","#sink"],"writes":["#env","#env:A","#option:digits","#options","#sink:output"],"assumed":[],"kills":[],"variables":[],"draws":[]}}},".meta":{}}
+{"ambient-access":{".meta":{},"results":{"<file 1>":{"reads":["#option:*","#option:digits"],"writes":["#env","#env:A","#option:digits","#options"],"assumed":[],"kills":[],"variables":[],"draws":[]},"<project>":{"reads":["#option:*","#option:digits"],"writes":["#env","#env:A","#option:digits","#options"],"assumed":[],"kills":[],"variables":[],"draws":[]}}},".meta":{}}
 ```
 
 </details>
@@ -70,8 +70,8 @@ Set `functions` to also learn what calling each function accesses:
 
 _Results (prettified and summarized):_
 
-Query: **ambient-access** (12 ms)\
-&nbsp;&nbsp;&nbsp;╰ **2^**: reads: #option:*, #option:digits, #options, #sink writes: #option:digits, #options, #sink:output\
+Query: **ambient-access** (7 ms)\
+&nbsp;&nbsp;&nbsp;╰ **2^**: reads: #option:*, #option:digits writes: #option:digits, #options\
 &nbsp;&nbsp;&nbsp;╰ **function 7**: reads: #option:*, #option:digits writes: #option:digits, #options
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
@@ -81,7 +81,7 @@ The analysis ran (including parsing and normalization and the query) within the 
 The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
-{"ambient-access":{".meta":{},"results":{"2^":{"reads":["#option:*","#option:digits","#options","#sink"],"writes":["#option:digits","#options","#sink:output"],"assumed":[],"kills":[],"variables":[],"draws":[]}},"functions":{"7":{"reads":["#option:*","#option:digits"],"writes":["#option:digits","#options"],"assumed":[],"kills":[],"variables":[],"draws":[]}}},".meta":{}}
+{"ambient-access":{".meta":{},"results":{"2^":{"reads":["#option:*","#option:digits"],"writes":["#option:digits","#options"],"assumed":[],"kills":[],"variables":[],"draws":[]}},"functions":{"7":{"reads":["#option:*","#option:digits"],"writes":["#option:digits","#options"],"assumed":[],"kills":[],"variables":[],"draws":[]}}},".meta":{}}
 ```
 
 </details>
@@ -116,19 +116,19 @@ class AmbientAccessSummary{
     names#58; AmbientMembers#91;#93;
     orStarts?#58; #39;device#39; | #39;plot#39;
 }
-click AmbientAccessSummary href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L264" "One access of a built#45;in to a part, as #60;code#62;ambientSummaryOf#60;/code#62; lists it; #60;code#62;AmbientWording#60;/code#62; words it."
+click AmbientAccessSummary href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L268" "One access of a built#45;in to a part, as #60;code#62;ambientSummaryOf#60;/code#62; lists it; #60;code#62;AmbientWording#60;/code#62; words it."
 class AmbientFamilyName{
     = AmbientPart | KeyedState
 }
-click AmbientFamilyName href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L43" "A part of the global state, see #60;code#62;AmbientEffect#60;/code#62; ."
+click AmbientFamilyName href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L45" "A part of the global state, see #60;code#62;AmbientEffect#60;/code#62; ."
 class AmbientCondition{
     = | #39;no#45;arguments#39; /#42;#42; every argument is an unnamed string ...
 }
-click AmbientCondition href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L67" "What the arguments of a call decide an #60;code#62;AmbientEffect#60;/code#62; on, which with unknown arguments may hold or not."
+click AmbientCondition href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L69" "What the arguments of a call decide an #60;code#62;AmbientEffect#60;/code#62; on, which with unknown arguments may hold or not."
 class AmbientMembers{
     = AmbientKeys | #39;every#39; | #123; from#58; #39;resources#39;, formals#58; Bra...
 }
-click AmbientMembers href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L261" "How an access names the entries of its part it is about#58; as the configuration states them, or by the resource formals naming the files."
+click AmbientMembers href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L265" "How an access names the entries of its part it is about#58; as the configuration states them, or by the resource formals naming the files."
 class AmbientKeys{
     = #123; /#42;#42; #42; The names of the named arguments, like #96;Sys.seten...
 }
@@ -175,7 +175,7 @@ options(digits = 3)
 
 _Results (prettified and summarized):_
 
-Query: **ambient-access** (9 ms)\
+Query: **ambient-access** (8 ms)\
 &nbsp;&nbsp;&nbsp;╰ **<file 1>**: writes: #option:digits, #options\
 &nbsp;&nbsp;&nbsp;╰ **<project>**: writes: #option:digits, #options
 
@@ -210,9 +210,9 @@ f()
 
 _Results (prettified and summarized):_
 
-Query: **ambient-access** (9 ms)\
-&nbsp;&nbsp;&nbsp;╰ **<file 1>**: reads: #option:*, #option:digits, #options, #sink writes: #option:digits, #options, #sink:output\
-&nbsp;&nbsp;&nbsp;╰ **<project>**: reads: #option:*, #option:digits, #options, #sink writes: #option:digits, #options, #sink:output\
+Query: **ambient-access** (6 ms)\
+&nbsp;&nbsp;&nbsp;╰ **<file 1>**: reads: #option:*, #option:digits writes: #option:digits, #options\
+&nbsp;&nbsp;&nbsp;╰ **<project>**: reads: #option:*, #option:digits writes: #option:digits, #options\
 &nbsp;&nbsp;&nbsp;╰ **function 7**: reads: #option:*, #option:digits writes: #option:digits, #options
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
@@ -222,7 +222,7 @@ The analysis ran (including parsing and normalization and the query) within the 
 The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
-{"ambient-access":{".meta":{},"results":{"<file 1>":{"reads":["#option:*","#option:digits","#options","#sink"],"writes":["#option:digits","#options","#sink:output"],"assumed":[],"kills":[],"variables":[],"draws":[]},"<project>":{"reads":["#option:*","#option:digits","#options","#sink"],"writes":["#option:digits","#options","#sink:output"],"assumed":[],"kills":[],"variables":[],"draws":[]}},"functions":{"7":{"reads":["#option:*","#option:digits"],"writes":["#option:digits","#options"],"assumed":[],"kills":[],"variables":[],"draws":[]}}},".meta":{}}
+{"ambient-access":{".meta":{},"results":{"<file 1>":{"reads":["#option:*","#option:digits"],"writes":["#option:digits","#options"],"assumed":[],"kills":[],"variables":[],"draws":[]},"<project>":{"reads":["#option:*","#option:digits"],"writes":["#option:digits","#options"],"assumed":[],"kills":[],"variables":[],"draws":[]}},"functions":{"7":{"reads":["#option:*","#option:digits"],"writes":["#option:digits","#options"],"assumed":[],"kills":[],"variables":[],"draws":[]}}},".meta":{}}
 ```
 
 </details>

@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 11:22:21 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:57:55 UTC (v2.17.21), do not edit directly._
 <h2 id="Taint Analysis Query">Taint Analysis Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns the taint values inferred for every expression.\
@@ -19,7 +19,7 @@ The following query runs the analysis finding summary statistics whose result is
 
 _Results (prettified and summarized):_
 
-Query: **taint** (20 ms)\
+Query: **taint** (10 ms)\
 &nbsp;&nbsp;&nbsp;╰ **normalization-constant**:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ mean calculated on normalized data yields a known result [3.6-12] \
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ Known summary statistic calculated on normalized data [3.1] \
@@ -58,7 +58,7 @@ Besides its `type`, the query takes:
 
 | Option | Type | Required | Description |
 |---|---|---|---|
-| `defs` | array | no | The taint analyses to run. |
+| `defs` | ("normalization-constant" \| "normalization-reach" \| "security" \| "randomness" \| "determinism" \| "secret")[] | yes | The taint analyses to run. |
 
 <h3 id="Result">Result</h3>
 
@@ -134,7 +134,7 @@ mean(y)
 
 _Results (prettified and summarized):_
 
-Query: **taint** (17 ms)\
+Query: **taint** (8 ms)\
 &nbsp;&nbsp;&nbsp;╰ **normalization-constant**:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ mean calculated on normalized data yields a known result [2.1-7] \
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 4: ⊤\
@@ -173,7 +173,7 @@ write.csv(r, "r.csv")
 
 _Results (prettified and summarized):_
 
-Query: **taint** (17 ms)\
+Query: **taint** (6 ms)\
 &nbsp;&nbsp;&nbsp;╰ **randomness**:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ Randomness reached write/graphics function 'write.csv' [2.1-21] \
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 4: Random\

@@ -64,12 +64,17 @@ export interface BaxterDetectionConfig extends MergeableRecord {
 }
 
 export interface CloneDetectionConfig extends MergeableRecord {
+	/** the algorithms to run, each reporting its own pairs */
 	readonly algorithms: readonly CloneAlgorithm[];
+	/** which fragments are compared with each other, e.g. only those of different files */
 	readonly scope:      CloneScope;
 	/** report at most this many pairs per algorithm (the most similar ones), `0` for no limit */
 	readonly maxPairs:   number;
+	/** the settings of greedy string tiling over the token streams */
 	readonly gst:        GstConfig;
+	/** the settings of winnowing, comparing fingerprints of token windows */
 	readonly winnowing:  WinnowingConfig;
+	/** the settings of Baxter's algorithm, comparing hashed subtrees of the syntax tree */
 	readonly baxter:     BaxterDetectionConfig;
 }
 

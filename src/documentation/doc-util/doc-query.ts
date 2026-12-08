@@ -76,7 +76,7 @@ The analysis${docTook(duration)} ran (including parsing and normalization and th
 	`.trim();
 
 	const str = JSON.stringify(queries, jsonReplacer, ' ');
-	return `
+	const shown = `
 
 ${codeBlock('json', str.split('\n').join(' ').replace(/([{[])\s{2,}/g, '$1 ').replace(/\s{2,}([\]}])/g, ' $1'))}
 
@@ -90,7 +90,7 @@ ${(function() {
 
 ${collapseResult ? ' <details> <summary style="color:gray">Show Results</summary>' : ''}
 
-_Results (prettified and summarized):_
+${collapseResult ? '' : '_Results (prettified and summarized):_'}
 
 ${
 	await asciiSummaryOfQueryResult(markdownFormatter, duration, results, analyzer, queries)
@@ -98,9 +98,9 @@ ${
 
 ${withJson ? `<details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
-${metaInfo}
+${collapseResult ? '' : `${metaInfo}
 
-The JSON contains the ids of the nodes in question (see the ${ctx ? ctx.linkPage('wiki/Interface', 'Interface') : `[Interface](${FlowrWikiBaseRef}/Interface)`} wiki page).
+The JSON contains the ids of the nodes in question (see the ${ctx ? ctx.linkPage('wiki/Interface', 'Interface') : `[Interface](${FlowrWikiBaseRef}/Interface)`} wiki page).`}
 
 ${jsonWithLimit(results)}
 
@@ -120,7 +120,8 @@ ${codeBlock('r', typeof code === 'string' ? code : code.join('\n'))}
 ${collapseResult ? '</details>' : ''}
 
 	`;
-
+	/* a worked example of a query page shows only what it adds, without the blank lines of the parts it leaves out */
+	return collapseResult ? shown.replace(/\n\s*\n(\s*\n)+/g, '\n\n').trim() + '\n' : shown;
 }
 
 export interface QueryDocumentation {
@@ -258,7 +259,9 @@ interface ResultType {
 
 /** types with more fields than this are linked, not expanded, like the configuration, unless they belong to the queries */
 const MaxExpandedFields = 12;
-const MaxResultTypes = 10;
+const MaxResultTypes = 4;
+/** results made of fewer types are listed as a table of their fields, not drawn */
+const MinDiagramTypes = 4;
 
 function expands({ decl, fields }: ResultType): boolean {
 	return (fields?.length ?? 0) <= MaxExpandedFields || decl.filePath.includes(`${path.sep}queries${path.sep}`);
@@ -332,7 +335,7 @@ function resultTypesOf(info: readonly TypeElementInSource[], root: string): Resu
 }
 
 /**
- * What a query returns: its result type and the types it is made of as a class diagram, and the documentation of their fields.
+ * What a query returns: its result type and the types it is made of, as a class diagram if there are many, else as a table of their fields.
  * The result type is found by name, `InspectEntityQueryResult` for `inspect-entity`.
  */
 export function queryResultFormat(ctx: GeneralDocContext, info: readonly TypeElementInSource[], id: string): string {
@@ -346,21 +349,14 @@ export function queryResultFormat(ctx: GeneralDocContext, info: readonly TypeEle
 	});
 	const edges = types.flatMap(({ decl, fields }) => (fields ?? [{ name: '', type: (decl.node as ts.TypeAliasDeclaration).type, doc: '' }])
 		.flatMap(f => uniqueArray(referencedTypes(f.type)).filter(r => names.has(r) && r !== decl.name).map(r => `${decl.name} --> ${r}${f.name ? ` : ${Mermaid.escape(f.name)}` : ''}`)));
-	const documented = types.filter(expands).flatMap(({ decl, fields }) => (fields ?? []).filter(f => f.doc !== '').map(f => `| \`${decl.name}\` | \`${f.name}\` | ${escapeCell(f.doc)} |`));
+	const diagram = types.length >= MinDiagramTypes ? codeBlock('mermaid', `classDiagram\ndirection LR\n${classes.join('\n')}\n${uniqueArray(edges).join('\n')}`) : undefined;
+	const rows = diagram ? [] : types.filter(expands).flatMap(({ decl, fields }) => (fields ?? [{ name: '', type: (decl.node as ts.TypeAliasDeclaration).type, doc: decl.comments?.join(' ') ?? '' }]).map(f => `| \`${[types.length > 1 || !f.name ? decl.name : '', f.name].filter(Boolean).join('.')}\` | \`${escapeCell(typeText(f.type))}\` | ${escapeCell(f.doc)} |`));
 	return `${section('Result', 3)}
 
-The query answers with ${ctx.link(root)}${types.length > 1 ? ', made up of the types below (click one to see its definition)' : ''}:
+The query answers with ${ctx.link(root)}${diagram ? ', made up of the types below (click one to see its definition)' : ''}:
 
-${codeBlock('mermaid', `classDiagram\ndirection LR\n${classes.join('\n')}\n${uniqueArray(edges).join('\n')}`)}
-${documented.length === 0 ? '' : `
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
-|---|---|---|
-${documented.join('\n')}
-
-</details>
-`}`;
+${diagram ?? `| Field | Type | Meaning |\n|---|---|---|\n${rows.join('\n')}`}
+`;
 }
 
 async function explainQuery(shell: RShell, ctx: GeneralDocContext, id: string, { shortDescription, buildExplanation }: QueryDocumentation, info: readonly TypeElementInSource[]) {

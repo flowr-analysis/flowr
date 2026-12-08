@@ -50,7 +50,8 @@ describe('Ambient Access Query', withTreeSitter(parser => {
 		analyzer.addRequest({ request: 'file', content: 'a.R' }, { request: 'file', content: 'b.R' });
 		const { results } = await analyzer.query({ type: 'ambient-access' });
 		assert.deepStrictEqual(results['a.R'].writes, []);
-		assert.deepStrictEqual(results['b.R'].writes, ['#option:digits', '#options', '#sink:output']);
+		/* `options` returns invisibly, and so does `f`, so R prints nothing */
+		assert.deepStrictEqual(results['b.R'].writes, ['#option:digits', '#options']);
 	});
 
 	test(label('criteria answer for the code their node spans', ['name-normal'], ['other']), async() => {
@@ -64,7 +65,15 @@ describe('Ambient Access Query', withTreeSitter(parser => {
 	test(label('includeCallees false only counts the calls of the scope', ['name-normal'], ['other']), async() => {
 		const analyzer = await analyzerFor('f <- function() options(digits = 3)\nf()');
 		const { results } = await analyzer.query({ type: 'ambient-access', criteria: ['2^'], includeCallees: false });
-		assert.deepStrictEqual(results['2^'].writes, ['#sink:output']);
+		assert.deepStrictEqual(results['2^'].writes, []);
+	});
+
+	test(label('a top-level call prints what its closure returns visibly', ['name-normal'], ['other']), async() => {
+		const analyzer = await analyzerFor('f <- function() options(digits = 3)\nf()\ng <- function() { x <- 2; invisible(x) }\ng()\nh <- function() 3\nh()');
+		const { results } = await analyzer.query({ type: 'ambient-access', criteria: ['2^', '4^', '6^'] });
+		assert.notInclude(results['2^'].writes, '#sink:output');
+		assert.notInclude(results['4^'].writes, '#sink:output');
+		assert.include(results['6^'].writes, '#sink:output');
 	});
 
 	test(label('the summary names each scope', ['name-normal'], ['other']), async() => {

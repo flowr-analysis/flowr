@@ -1,3 +1,4 @@
+import { SliceDirection } from '../../../util/slice-direction';
 import type { BrandedNamespace } from '../../../dataflow/environments/identifier';
 import { type BasicQueryData, type BaseQueryFormat, type BaseQueryResult, invalidQueryLine } from '../../base-query-format';
 import type { PipelineOutput } from '../../../core/steps/pipeline/pipeline';
@@ -10,7 +11,6 @@ import type { ReplOutput } from '../../../cli/repl/commands/repl-main';
 import type { FlowrConfig } from '../../../config';
 import { StaticSliceFlags, criteriaQueryCompleter, describeSliceFlags, queryLineCode, sliceCriteriaParser, sliceDirectionParser, sliceQueryOptionsParser, sliceRemovalParser, warnAboutSliceFlags } from '../../../cli/repl/parser/slice-query-parser';
 import { summarizeSliceResults, type SliceQueryOptions, SliceQueryOptionsSchema, reconstructSlice, resolveSliceCriteria, sliceResultKey, sliceResultKeys, timedSliceEntry } from '../slice-query-options';
-import { SliceDirection } from '../../../util/slice-direction';
 import { staticSlice } from '../../../slicing/static/static-slicer';
 import { log } from '../../../util/log';
 import { metaSince } from '../../query-meta';
@@ -150,6 +150,20 @@ export const StaticSliceQueryDefinition = {
 		removal:   Joi.boolean().optional().description('Compute the removal slice instead: the code that only exists for the criteria, which can go while the rest keeps working. The result holds the removed statements, the reconstruction the program without them.'),
 		...SliceQueryOptionsSchema
 	}).description('Slice query used to slice the dataflow graph'),
+	examples: [
+		{
+			title:       'Forward slice',
+			description: '`direction` slices forward from the criterion, so the answer holds what depends on `x`: its definition and `y`, but not `z`.',
+			code:        'x <- 1\ny <- x + 1\nz <- 3',
+			query:       { type: 'static-slice', criteria: ['1@x'], direction: SliceDirection.Forward }
+		},
+		{
+			title:       'Removal slice',
+			description: 'With `removal`, the slice holds the code that only exists for the criteria, here the line of `z`, and the reconstruction is the program without it.',
+			code:        'x <- 1\ny <- x + 1\nz <- 3',
+			query:       { type: 'static-slice', criteria: ['3@z'], removal: true }
+		}
+	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult) => {
 		const flattened: NodeId[] = [];
 		const out = queryResults as QueryResults<'static-slice'>['static-slice'];

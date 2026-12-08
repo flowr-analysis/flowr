@@ -58,6 +58,20 @@ export const DataflowLensQueryDefinition = {
 		result.push(`   ╰ [Simplified Graph](${Dataflow.visualize.mermaid.url(out.simplifiedGraph, false, undefined, true)})`);
 		return true;
 	},
+	examples: [
+		{
+			title:       'Operators hidden',
+			description: 'The lens hides the syntax, like `<-` and `+`, and keeps the variables and the values. Look for `x` and `y` in the simplified graph.',
+			code:        'x <- 1 + 2\ny <- x',
+			query:       { type: 'dataflow-lens' }
+		},
+		{
+			title:       'Calls kept',
+			description: 'Named functions are kept, so the calls `sqrt` and `abs` still show up in the simplified graph.',
+			code:        'y <- sqrt(abs(-4))',
+			query:       { type: 'dataflow-lens' }
+		}
+	],
 	schema: Joi.object({
 		type: Joi.string().valid('dataflow-lens').required().description('The type of the query.'),
 	}).description('The dataflow-lens query returns a simplified view on the dataflow graph')

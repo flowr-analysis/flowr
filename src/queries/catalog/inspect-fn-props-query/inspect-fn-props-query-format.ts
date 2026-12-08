@@ -143,6 +143,20 @@ export const InspectFnPropsQueryDefinition = {
 		formals:  Joi.array().items(Joi.string()).min(1).optional().description('Keep only the formals written as one of these names.'),
 		props:    Joi.array().items(Joi.string().valid(...[...enumMembers(ArgProp), ...enumMembers(CallProp)].map(([name]) => name), ...Object.keys(SemanticCallTag))).min(1).optional().description('Keep only these properties, named as the ArgProp/CallProp/SemanticCallTag members they are.')
 	}).custom(rejectEmptyAnswer).description('Either returns all function definitions alongside what they and their formals do, or just those matching the filters.'),
+	examples: [
+		{
+			title:       'Roles of the formals',
+			description: 'For each function, the roles of its formals and the properties of the function itself. Here `f` always evaluates `x` and `y` and uses their values, and `f` is pure.',
+			code:        'f <- function(x, y) x + y',
+			query:       { type: 'inspect-fn-props' }
+		},
+		{
+			title:       'Only some formals',
+			description: 'The `formals` option keeps only the formals with these names, here `y`.',
+			code:        'f <- function(x, y) x + y',
+			query:       { type: 'inspect-fn-props', formals: ['y'] }
+		}
+	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] => {
 		const out = queryResults as QueryResults<'inspect-fn-props'>['inspect-fn-props'];
 		return uniqueArrayMerge(Object.keys(out.roles), Object.keys(out.props));

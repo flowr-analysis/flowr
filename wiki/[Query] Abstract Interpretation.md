@@ -1,28 +1,78 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-11-16, 20:55:37 UTC (v2.17.7), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Abstract Interpretation Query">Abstract Interpretation Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns the abstract values inferred for every expression or at specific locations.\
 _This query is requested with the type `absint`._\
 Run in the REPL: `:query @absint <inference> [(<crit>;...)] <code | file://path>`
 
-This query infers all shapes of dataframes within the code using abstract interpretation. For example, you can use:
+This query runs flowR's abstract interpretation, which works out what values may arise at every point of the program without running it.
+The `inference` names what to infer, of which flowR currently offers `df-shape`:
+the shape of the data frames, that is, the names of their columns (`colnames`), the number of columns (`cols`), and the number of rows (`rows`).
+Use it, for example, to spot an access to a column a data frame does not have (as the `dataframe-access-validation` [linting rule](https://github.com/flowr-analysis/flowr/wiki/Linter) does)
+or to know the columns to offer in an editor (as the [Data Columns Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Data-Columns) does).
+
+The numbers are intervals `[min, max]` (with `Infinity` for no upper bound), and the column names a pair of the names a data frame surely has
+and those it may have. A value flowR knows nothing about shows as the top of the lattice, a place no data frame can reach as its bottom.
+Without `criteria` the `result` maps every node to the state after it, with `criteria` it maps each criterion to the shape at that node.
+
+<h3 id="Options">Options</h3>
+
+Besides its `type`, the query takes:
+
+| Option | Type | Required | Description |
+|---|---|---|---|
+| `inference` | "df-shape" | yes | The type of abstract interpretation inference. |
+| `criteria` | string[] | no | The slicing criteria of the nodes to get the inferred abstract values for. Without them, the answer is the state at the end of the program, given per node (as `$id`) if batched with queries naming criteria. |
+
+<h3 id="Result">Result</h3>
+
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/absint-query/absint-query-format.ts#L72"><code>AbsintQueryResult</code></a>, made up of the types below (click one to see its definition):
+
+```mermaid
+classDiagram
+direction LR
+class AbsintQueryResult{
+    result#58; AbsintQueryStateDomain#60;AbsintType#62; | Map#60;SlicingCriterion...
+}
+click AbsintQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/absint-query/absint-query-format.ts#L72" ""
+class AbsintQueryStateDomain{
+    = typeof AbsintQueryInferences#91;AbsintType#93; extends #123; domain...
+}
+click AbsintQueryStateDomain href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/absint-query/absint-query-format.ts#L97" ""
+class SlicingCriterion{
+    = #96;$#123;number#125;#58;$#123;number#125;$#123;FileFilterSuffix#125;#96; | #96;$#123;number#125;~$#123;n...
+}
+click SlicingCriterion href "https://github.com/flowr-analysis/flowr/tree/main/src/slicing/criterion/parse.ts#L16" "see #60;code#62;SlicingCriterion.tryParse#60;/code#62; for what each of these formats resolves to"
+class AbsintQueryDomain{
+    = typeof AbsintQueryInferences#91;AbsintType#93; extends #123; domain...
+}
+click AbsintQueryDomain href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/absint-query/absint-query-format.ts#L100" ""
+AbsintQueryResult --> AbsintQueryStateDomain : result
+AbsintQueryResult --> SlicingCriterion : result
+AbsintQueryResult --> AbsintQueryDomain : result
+```
+
+<h3 id="Examples">Examples</h3>
+
+<h4 id="The_32_shape_32_of_32_a_32_data_32_frame">The shape of a data frame</h4>
+
+The `df-shape` inference tracks the columns and rows of data frames. Without criteria, the answer is the state at the end of the program: `d` has the one column `a` and three rows.
+
+```r
+d <- data.frame(a = 1:3)
+```
 
 ```json
 [ { "type": "absint",   "inference": "df-shape" } ]
 ```
 
-_Results (prettified and summarized):_
+ <details> <summary style="color:gray">Show Results</summary>
 
-Query: **absint** (5 ms)\
-&nbsp;&nbsp;&nbsp;╰ $7: (colnames: [{"id"}, {}], cols: [1, 1], rows: [3, 3])\
-&nbsp;&nbsp;&nbsp;╰ $14: (colnames: [{"id"}, {}], cols: [1, 1], rows: [0, 3])\
-&nbsp;&nbsp;&nbsp;╰ $0: (colnames: [{"id"}, {}], cols: [1, 1], rows: [0, 3])
+Query: **absint** (4 ms)\
+&nbsp;&nbsp;&nbsp;╰ $7: (colnames: [{"a"}, {}], cols: [1, 1], rows: [3, 3])\
+&nbsp;&nbsp;&nbsp;╰ $0: (colnames: [{"a"}, {}], cols: [1, 1], rows: [3, 3])
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"absint":{".meta":{},"result":{"domain":{"colnames":{"must":[],"may":"top"},"cols":[0,null],"rows":[0,null]}}},".meta":{}}
@@ -30,50 +80,36 @@ The JSON contains the ids of the nodes in question (see the [Interface](https://
 
 </details>
 
-<details> <summary style="color:gray">Original Code</summary>
+</details>
+
+<h4 id="The_32_shape_32_at_32_a_32_chosen_32_point">The shape at a chosen point</h4>
+
+`criteria` restricts the answer to the nodes named, here the `d` that `print` reads.
 
 ```r
-df <- data.frame(id = 1:3) |>
-  filter(df, FALSE)
+d <- data.frame(a = 1:3)
+print(d)
 ```
-
-</details>
-	
-The query optionally also accepts slice criteria to narrow the results to specific nodes. For example:
 
 ```json
-[ { "type": "absint",   "inference": "df-shape",   "criteria": [ "1@df",    "1@data.frame" ] } ]
+[ { "type": "absint",   "inference": "df-shape",   "criteria": [ "2@d" ] } ]
 ```
 
-(This can be shortened to `@absint (1@df;1@data.frame) "df <- data.frame(id = 1:3) |>\n  filter(df, FALSE)"` when used with the REPL command <span title="Description (Repl Command): Query the given R code (use 'help' for more information)">`:query`</span>).
-
-_Results (prettified and summarized):_
+ <details> <summary style="color:gray">Show Results</summary>
 
 Query: **absint** (2 ms)\
-&nbsp;&nbsp;&nbsp;╰ 1@df: (colnames: [{"id"}, {}], cols: [1, 1], rows: [0, 3])\
-&nbsp;&nbsp;&nbsp;╰ 1@data.frame: (colnames: [{"id"}, {}], cols: [1, 1], rows: [3, 3])
+&nbsp;&nbsp;&nbsp;╰ 2@d: (colnames: [{"a"}, {}], cols: [1, 1], rows: [3, 3])
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
-
 ```json
-{"absint":{".meta":{},"result":[["1@df",{"colnames":{"must":["id"],"may":[]},"cols":[1,1],"rows":[0,3]}],["1@data.frame",{"colnames":{"must":["id"],"may":[]},"cols":[1,1],"rows":[3,3]}]]},".meta":{}}
+{"absint":{".meta":{},"result":[["2@d",{"colnames":{"must":["a"],"may":[]},"cols":[1,1],"rows":[3,3]}]]},".meta":{}}
 ```
 
 </details>
 
-<details> <summary style="color:gray">Original Code</summary>
-
-```r
-df <- data.frame(id = 1:3) |>
-  filter(df, FALSE)
-```
-
 </details>
-	
+
 <details>
 
 <summary style="color:gray">Implementation Details</summary>

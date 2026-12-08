@@ -50,6 +50,20 @@ export const DataflowQueryDefinition = {
 		type:         Joi.string().valid('dataflow').required().description('The type of the query.'),
 		environments: Joi.boolean().optional().description('Whether to include the environments of the vertices and function definitions (default: true). They make up most of the answer, so leave them out if only the graph itself is of interest.'),
 	}).description('The dataflow query simply returns the dataflow graph, there is no need to pass it multiple times!'),
+	examples: [
+		{
+			title:       'The graph of two statements',
+			description: 'The graph links the read of `x` in the second line to its definition in the first.',
+			code:        'x <- 1\ny <- x',
+			query:       { type: 'dataflow' }
+		},
+		{
+			title:       'Without the environments',
+			description: '`environments: false` leaves out the environments that function definitions carry, which keeps the answer short.',
+			code:        'f <- function(x) x',
+			query:       { type: 'dataflow', environments: false }
+		}
+	],
 	flattenInvolvedNodes: (queryResults): NodeId[] => {
 		const out = queryResults as QueryResults<'dataflow'>['dataflow'];
 		return [...out.graph.idMap?.keys() ?? []];

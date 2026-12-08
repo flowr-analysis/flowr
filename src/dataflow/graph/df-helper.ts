@@ -1,3 +1,4 @@
+import { isNotUndefined } from '../../util/assert';
 import { DataflowGraph, UnknownSideEffect, type CallQualifier } from './graph';
 import { AmbientAccess } from './ambient-access';
 import { DfEdge, EdgeType } from './edge';
@@ -29,7 +30,7 @@ import { metaPackageCore } from '../../project/attached-packages';
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { RBinaryOp } from '../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
-import type { ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
+import type { AstIdMap, ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 
 /** Copies the unknown side effects and ambient accesses of the selected ids of `graph` to `df`. */
 function copySelectedMarks(graph: DataflowGraph, df: DataflowGraph, select: ReadonlySet<NodeId>): DataflowGraph {
@@ -176,6 +177,11 @@ export const Dataflow = {
 			}
 		}
 		return found;
+	},
+	/** The names of the variables the code at `id` reads, in order, each once. */
+	variablesReadIn(this: void, id: NodeId, graph: DataflowGraph, idMap: AstIdMap): BrandedIdentifier[] {
+		const reads = [...RNode.collectAllIds(idMap.get(id))].filter(u => DfgVertex.isUse(graph.getVertex(u)) && idMap.get(u)?.info.role !== RoleInParent.ArgumentName);
+		return uniqueArray(reads.map(u => RNode.lexeme(idMap.get(u))).filter(isNotUndefined));
 	},
 	/** The vertices the value at `id` originates from: an argument is followed to its value, a read to the definitions it reads, a definition to what it is defined by (other than the assignment making it) or, for a replacement (`e$f <- v`), to what the variable held before, and with `throughAccess` an access to what it accesses. */
 	valueSources(this: void, id: NodeId, graph: DataflowGraph, opts?: { readonly throughAccess?: boolean, readonly budget?: number }): NodeId[] | undefined {

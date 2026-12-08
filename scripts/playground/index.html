@@ -501,6 +501,14 @@ code, pre { font-family: var(--mono); }
 #panel .fncontract .tcall { font-family: var(--mono); font-size: .8rem; font-weight: 600; }
 #panel .fncontract > summary { cursor: pointer; list-style-position: inside; }
 #panel .fncontract:not([open]) > summary { margin-bottom: 0; }
+#panel .facets { display: grid; grid-template-columns: max-content 1fr; gap: .15rem .6rem; margin: .4rem 0 0; font-size: .8rem; }
+#panel .facets dt { color: var(--muted, #777); }
+#panel .facets dd { margin: 0; font-family: var(--mono); overflow-wrap: anywhere; }
+#panel .facets dd.default { color: var(--muted, #777); }
+#panel .facets .layers { display: flex; flex-wrap: wrap; gap: .25rem; }
+#panel .facets .layer { font: inherit; font-size: .76rem; padding: 0 .5rem; border: 0; border-radius: 999px; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); cursor: pointer; }
+#panel .facets .layer:hover { background: color-mix(in srgb, var(--accent) 26%, transparent); }
+#panel .fncontract .kind { font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted, #777); margin-right: .4rem; }
 .cm-editor { height: 100%; }
 .cm-editor.cm-focused { outline: none; }
 .right { min-height: 0; min-width: 0; display: flex; flex-direction: column; background: var(--sunk); overflow: hidden; }
@@ -529,6 +537,7 @@ code, pre { font-family: var(--mono); }
 .pbar .aside.focusing { color: var(--accent); }
 .gsearch { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-bottom: .6rem; padding: .3rem .4rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--panel); }
 .gsearch:focus-within { border-color: var(--accent); }
+.gsearch .aside { color: var(--muted); font-size: .75rem; }
 .gsearch input { flex: 1; min-width: 8rem; border: 0; outline: 0; background: none; color: var(--fg); font: inherit; font-size: .85rem; }
 .gpill { display: inline-flex; align-items: center; gap: .2rem; padding: .05rem .2rem .05rem .55rem; border-radius: 999px; font-size: .78rem; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .gpillx { border: 0; background: none; color: inherit; font: inherit; line-height: 1; cursor: pointer; padding: 0 .25rem; border-radius: 50%; }

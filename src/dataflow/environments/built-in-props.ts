@@ -6,6 +6,7 @@ import type { DecodedFunction } from '../../project/sigdb/decode';
 import { Record } from '../../util/record';
 import { Ternary } from '../../util/logic';
 import type { BrandedIdentifier } from './identifier';
+import type { EntityFacts } from './entity-facet';
 
 /** What a single argument of a call is used for, as a bitmask ({@link ArgProp.Forced}/{@link ArgProp.NoDefault} lead, being the two bits the signature database can also state). */
 export enum ArgProp {
@@ -167,7 +168,35 @@ export enum SemanticCallTag {
 	/** records the plot drawn on the current device as a value, like `p <- recordPlot()` */
 	RecordsPlot     = 'records-plot',
 	/** sets the parent of an environment, like `parent.env(e) <- emptyenv()` */
-	SetsParentEnv   = 'sets-parent-env'
+	SetsParentEnv   = 'sets-parent-env',
+	/** draws points, like `geom_point` or `plot(x, y)` */
+	DrawsPoints     = 'draws-points',
+	/** draws lines, like `geom_line` or `lines` */
+	DrawsLines      = 'draws-lines',
+	/** draws bars, like `geom_col` or `barplot` */
+	DrawsBars       = 'draws-bars',
+	/** draws filled areas, like `geom_area` or `polygon` */
+	DrawsAreas      = 'draws-areas',
+	/** draws a distribution, like `geom_boxplot`, `hist` or `density` */
+	DrawsDistribution = 'draws-distribution',
+	/** draws tiles colored by value, like `geom_tile` or `image` */
+	DrawsTiles      = 'draws-tiles',
+	/** draws a pie, like `pie` */
+	DrawsPie        = 'draws-pie',
+	/** draws a map, like `geom_sf` or `map` */
+	DrawsMap        = 'draws-map',
+	/** draws text into the plot, like `geom_text` or `text` */
+	DrawsText       = 'draws-text',
+	/** maps the columns of the data to what a plot shows, like `aes` */
+	MapsAesthetics  = 'maps-aesthetics',
+	/** arranges several plots into one, like `ggarrange` or `grid.arrange` */
+	ArrangesPlots   = 'arranges-plots',
+	/** builds a table for a report, like `kable` or `gt` */
+	BuildsTable     = 'builds-table',
+	/** a scale mapping numbers onto what the plot shows, like `scale_x_continuous` */
+	ContinuousScale = 'scales-continuous',
+	/** a scale mapping categories onto what the plot shows, like `scale_fill_manual` */
+	DiscreteScale   = 'scales-discrete'
 }
 
 /** a bitfield of {@link ArgProp} */
@@ -495,6 +524,8 @@ export interface BuiltInFnInfo extends StatedProps {
 	readonly dispatches?:            string[]
 	/** a state of the object its first argument holds the call puts it in (`solve` solves an `lpSolveAPI` model in place) or needs it in (`get.variables` of a solved model) */
 	readonly objectState?:           { readonly sets?: string, readonly needs?: string }
+	/** what the call tells about the plot or table it builds or adds to, see {@link EntityFacts} */
+	readonly entity?:                EntityFacts
 }
 
 /** A {@link FnSig} in the form the call processors use it, see {@link sigLayout}. */

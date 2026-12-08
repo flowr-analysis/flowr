@@ -39,7 +39,8 @@ import { type PlaygroundMark as Mark, Playground, PlaygroundBox } from '../../sr
 import type { ProjectQueryResult } from '../../src/queries/catalog/project-query/project-query-format';
 import { rAuthorInfoToReadable } from '../../src/util/r-author';
 import { stringifyRLicense } from '../../src/util/r-license';
-import { baseRPackages, isBaseRPackage } from '../../src/util/r-base-packages';
+import { AttachedBasePackageSet, baseRExportOwner, baseRPackages, isBaseRPackage } from '../../src/util/r-base-packages';
+import { hoveredFunction, type HoveredFunction } from './hover-target';
 import { RBasePackageStore } from '../../src/data/r-base-packages.generated';
 import { DataflowMermaid } from '../../src/util/mermaid/dfg';
 import { cfgToMermaid } from '../../src/util/mermaid/cfg';
@@ -72,10 +73,12 @@ import { NodeId } from '../../src/r-bridge/lang-4.x/ast/model/processing/node-id
 import { Dataflow } from '../../src/dataflow/graph/df-helper';
 import { EdgeType } from '../../src/dataflow/graph/edge';
 import { PanelTabs } from './panel-tabs';
-import { contractCard, placeIn, programContracts, statedContract, type ProgramContract } from './contracts';
+import { contractCard, placeIn, programContracts, statedContract, type ProgramContract, type Place } from './contracts';
 import { FunctionSemantics } from '../../src/dataflow/fn/function-semantics';
 import { contextFromInput, type ReadOnlyFlowrAnalyzerContext } from '../../src/project/context/flowr-analyzer-context';
 import type { InspectFnGuardsQueryResult } from '../../src/queries/catalog/inspect-fn-guards-query/inspect-fn-guards-query-format';
+import { type Entity, type InspectEntityQueryResult, entityLines, showFacetValue } from '../../src/queries/catalog/inspect-entity-query/inspect-entity-query-format';
+import { EntityFacet } from '../../src/dataflow/environments/entity-facet';
 import { allNodes, categoryInfo, dependencyTree, describeDependency, type DepNode, icon, noFindingsGroup, nodeIds, primaryCategory } from './dependency-view';
 import { datasetsOf } from '../../src/util/r-datasets';
 
@@ -448,9 +451,9 @@ const valueTips = hoverTooltip(async(view, pos) => {
 	if(spelledOut(view.state, pos)) {
 		return lintOnly();
 	}
-	const about = await describe(scoped(found.criterion));
+	const about = await describe(scoped(found.criterion), found.name);
 	const said = about.said;
-	const known = about.local ? undefined : signatureOf(found.name, ownerOf(found.name, about.pkg));
+	const known = functionSignature(found.name, about);
 	const complaints = lintsOver(from, to);
 	const contracted = contractOf(found.name, about, known);
 	return said === undefined && known === undefined && contracted === undefined && complaints.length === 0 && depsOver(from, to).length === 0 ? null : card(tip(known, said, complaints, contracted));
@@ -487,7 +490,18 @@ const versionAsked = new Map<string, string>();
 function ownerOf(name: string, resolved: string | undefined): string | undefined {
 	return resolved
 		?? (definedIn.get(name) ?? []).find(pkg => attached.has(pkg))
-		?? [...attached].find(pkg => exportsFrom(bakedPackages[pkg]).includes(name));
+		?? [...attached].find(pkg => exportsFrom(bakedPackages[pkg]).includes(name))
+		?? attachedBaseOwner(name);
+}
+
+function attachedBaseOwner(name: string): string | undefined {
+	const owner = baseRExportOwner(name);
+	return owner !== undefined && AttachedBasePackageSet.has(owner) ? owner : undefined;
+}
+
+/* Only a name flowR knows as a function, of the package it resolves to, gets a signature. */
+function functionSignature(name: string, about: Known): Signature | undefined {
+	return about.local || about.fn === undefined ? undefined : signatureOf(name, ownerOf(name, about.fn.pkg));
 }
 
 /* Parsed from the block the build wrote into the page, on first use. */
@@ -498,18 +512,18 @@ function signatureOf(name: string, pkg?: string): Signature | undefined {
 		signatures = new Map();
 		for(const row of (document.getElementById('sigs')?.textContent ?? '').split('\n')) {
 			const cells = row.split('\t');
-			if(cells.length === 7 && !signatures.has(cells[0])) {
-				signatures.set(cells[0], cells);
+			if(cells.length === 7) {
+				signatures.set(`${cells[1]}::${cells[0]}`, cells);
 			}
 		}
 	}
-	const found = signatures.get(name);
-	if(found === undefined || (pkg !== undefined && pkg !== found[1])) {
+	if(pkg === undefined) {
+		return undefined;
+	}
+	const found = signatures.get(`${pkg}::${name}`);
+	if(found === undefined) {
 		const own = builtinSignature(name, pkg);
-		if(found === undefined && own !== undefined && (pkg === undefined || own.call.startsWith(`${pkg}::`))) {
-			return own;
-		}
-		return pkg === undefined ? undefined : { call: `${pkg}::${name}`, props: '', where: '' };
+		return own !== undefined && own.call.startsWith(`${pkg}::`) ? own : { call: `${pkg}::${name}`, props: '', where: '' };
 	}
 	return {
 		call:   `${found[1]}::${found[0]}(${found[2]})`,
@@ -1012,7 +1026,7 @@ const marks: Mark[] = shared.marks;
 const GraphsTab = 'graphs', SignaturesTab = 'signatures', OutputTab = 'output';
 const tabs = new PanelTabs(panel, [
 	{ id: PlaygroundBox.Deps, label: 'Overview' }, { id: OutputTab, label: 'Output' }, { id: PlaygroundBox.Lints, label: 'Lints' }, { id: PlaygroundBox.Contracts, label: 'Contracts' },
-	{ id: PlaygroundBox.Slice, label: 'Slice' }, { id: GraphsTab, label: 'Graphs' }, { id: SignaturesTab, label: 'Signatures' }, { id: PlaygroundBox.Project, label: 'Project' }
+	{ id: PlaygroundBox.Entities, label: 'Entities' }, { id: PlaygroundBox.Slice, label: 'Slice' }, { id: GraphsTab, label: 'Graphs' }, { id: SignaturesTab, label: 'Signatures' }, { id: PlaygroundBox.Project, label: 'Project' }
 ], shared.tab ?? marks.find(m => (Object.values(PlaygroundBox) as string[]).includes(m)) ?? PlaygroundBox.Deps, () => (remember(), void run()), new Set([OutputTab, SignaturesTab]));
 /* Run output gets a tab of its own, which the run opens. */
 const runCard = document.getElementById('runr');
@@ -2431,9 +2445,9 @@ function shapeOf(domain: unknown): string | undefined {
 }
 interface Bounds { lower?: number, upper?: number }
 
-interface Known { said?: string, pkg?: string, local: boolean, defs?: readonly string[] }
+interface Known { said?: string, fn?: HoveredFunction, local: boolean, defs?: readonly string[] }
 const described = new Map<string, Known>();
-async function describe(criterion: string): Promise<Known> {
+async function describe(criterion: string, name: string): Promise<Known> {
 	const remembered = described.get(criterion);
 	if(remembered !== undefined) {
 		return remembered;
@@ -2458,11 +2472,12 @@ async function describe(criterion: string): Promise<Known> {
 			: undefined;
 		const origins = answers.origin?.results?.[criterion] ?? [];
 		const from = uniqueArray((await originLines(origins)).filter(o => o.file !== undefined || o.line !== Number.parseInt(criterion)).map(o => o.file === undefined ? String(o.line) : `${o.file}:${o.line}`));
-		const attached = origins.map(o => /^built-in:([^:]+):/.exec(o.proc ?? '')?.[1]).find(p => p !== undefined);
+		const [{ idMap }, { graph }] = await Promise.all([built.normalize(), built.dataflow()]);
+		const id = SlicingCriterion.tryParse(criterion, idMap);
 		answer = {
 			said: [shape, resolved.length > 0 ? `value ${resolved.join(' or ')}` : undefined, from.length > 0 ? `defined in line ${from.join(', ')}` : undefined]
 				.filter(Boolean).join(' · ') || undefined,
-			pkg:   attached,
+			fn:    id === undefined ? undefined : hoveredFunction(graph, idMap, id, name),
 			local: origins.length > 0 && origins.every(o => o.proc === undefined),
 			defs:  origins.map(o => String(o.id))
 		};
@@ -2542,8 +2557,8 @@ async function jumpTarget(pos: number): Promise<{ readonly from: number, readonl
 	if(target !== undefined) {
 		return { ...at, go: () => reveal(target.file, target.line) };
 	}
-	const about = await describe(scoped(found.criterion));
-	const known = about.local ? undefined : signatureOf(found.name, ownerOf(found.name, about.pkg));
+	const about = await describe(scoped(found.criterion), found.name);
+	const known = functionSignature(found.name, about);
 	return away(known?.source ?? known?.docs);
 }
 
@@ -3222,6 +3237,7 @@ async function analyze(): Promise<number> {
 		{ type: 'linter' }, { type: 'linter', rules: ['syntactically-valid'] },
 		/* Computed only while its tab is open. */
 		...tabs.selected === PlaygroundBox.Contracts ? [{ type: 'inspect-fn-guards' }] : [],
+		...tabs.selected === PlaygroundBox.Entities ? [{ type: 'inspect-entity' }] : [],
 		...files.some(f => /(^|\/)DESCRIPTION$/.test(f.name)) ? [{ type: 'project' }] : [],
 		...tabs.selected === PlaygroundBox.Slice ? slicesFor(lastCriteria = pinnedCriteria().length > 0 ? pinnedCriteria() : criterion === undefined ? [] : [criterion]) : []
 	] as never) as unknown as {
@@ -3229,6 +3245,7 @@ async function analyze(): Promise<number> {
 		project?:             ProjectQueryResult,
 		linter?:              { results?: Record<string, { results?: Finding[], '.meta'?: object }>, '.meta'?: { timing?: number } },
 		'inspect-fn-guards'?: InspectFnGuardsQueryResult,
+		'inspect-entity'?:    InspectEntityQueryResult,
 		'static-slice'?:      { results?: Record<string, { reconstruct?: { code?: string | readonly string[], files?: readonly { path?: string, code: string }[] }, slice?: { result?: Iterable<string | number> } }> }
 	};
 	const took = performance.now() - started;
@@ -3460,10 +3477,66 @@ async function analyze(): Promise<number> {
 	const guards = answers['inspect-fn-guards']?.guards;
 	shownContracts = guards === undefined ? [] : programContracts(guards, info.graph, idMap, placeIn(idMap, elsewhere));
 	showContracts(guards === undefined ? undefined : shownContracts);
+	showEntities(answers['inspect-entity']?.entities, placeIn(idMap, elsewhere));
 	showExtraTabs();
 	void showFileOrder(built);
 	showMarks();
 	return took;
+}
+
+/** The plots and tables of the script, one card each, and a box narrowing them down to those mentioning a text. */
+function showEntities(entities: readonly Entity[] | undefined, placeOf: (id: NodeId) => Place): void {
+	const body = section(PlaygroundBox.Entities, entities?.length, entities === undefined || entities.length === 0 ? undefined : 'what the plots and tables show');
+	if(entities === undefined) {
+		return;
+	}
+	if(entities.length === 0) {
+		body.append(el('p', 'empty', 'the script builds no plot or table flowR knows'));
+		return;
+	}
+	const search = el<'input'>('input');
+	search.type = 'search';
+	search.placeholder = 'search titles, labels, columns, comments';
+	search.setAttribute('aria-label', 'show only the entities mentioning a text');
+	const shownCount = el('span', 'aside');
+	const list = el('div', 'contracts');
+	body.append(wrap('div', 'gsearch', search, shownCount));
+	for(const e of entities) {
+		const card = el('details', 'card fncontract');
+		card.open = entities.length <= OpenContracts;
+		const title = (e.facets[EntityFacet.Title] ?? []).map(showFacetValue).join(' ');
+		const facts = el('dl', 'facets');
+		const stack = el('dd', 'layers');
+		for(const layer of e.layers) {
+			const at = placeOf(layer.id);
+			const chip = el('button', 'layer', layer.function);
+			chip.title = at.line === undefined ? '' : `line ${at.line}`;
+			chip.addEventListener('click', ev => (ev.stopPropagation(), reveal(at.file, at.line)));
+			stack.append(chip);
+		}
+		facts.append(el('dt', '', 'layers'), stack);
+		for(const [what, text] of entityLines(e, entities, id => `line ${placeOf(id).line ?? '?'}`).filter(([what, t]) => t !== '' && what !== 'layers')) {
+			facts.append(el('dt', '', what), el('dd', what === 'defaults' ? 'default' : '', text));
+		}
+		const summary = el('summary', 'tcall', title || `${e.function}()`);
+		summary.prepend(el('span', 'kind', e.kind));
+		if(e.name) {
+			summary.append(el('span', 'faint', ` as ${e.name}`));
+		}
+		card.append(summary, facts);
+		list.append(linkRow(card, [placeOf(e.id).line]));
+	}
+	search.addEventListener('input', () => {
+		const wanted = search.value.trim().toLowerCase();
+		let shown = 0;
+		for(const card of list.children) {
+			const hidden = !card.textContent?.toLowerCase().includes(wanted);
+			(card as HTMLElement).hidden = hidden;
+			shown += hidden ? 0 : 1;
+		}
+		shownCount.textContent = wanted === '' ? '' : `${shown} of ${entities.length}`;
+	});
+	body.append(list);
 }
 
 const OpenContracts = 3;

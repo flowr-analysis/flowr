@@ -1,4 +1,4 @@
-import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { EmptyArgument, RFunctionCall } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { FunctionSemantics } from '../../../dataflow/fn/function-semantics';
 import type { NormalizedAst, ParentInformation } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
@@ -117,7 +117,7 @@ function callName(node: RFunctionCall<ParentInformation>, dataflow: DataflowInfo
 		return undefined;
 	}
 	const idMap = dataflow.graph.idMap;
-	const callees = [...Dataflow.calleesOf(dataflow.graph, node.info.id)];
+	const callees = [...Dataflow.calleesOf(dataflow.graph, node.info.id)].filter(c => !NodeId.isBuiltIn(c.id));
 	if(callees.length > 0 && idMap !== undefined) {
 		/* a recursive call is as visible as the call that started it, which the others decide */
 		if(seen.has(node.info.id)) {
@@ -180,4 +180,9 @@ export function collectImplicitEchoes(ast: NormalizedAst, dataflow: DataflowInfo
 			result.push({ nodeId: echoed.info.id, functionName: echoName(echoed, dataflow), value: StdOut, implicit: true, inputVariables: inputs.length > 0 ? inputs : undefined });
 		}
 	}
+}
+
+/** The statements of the top level that print a plot, which draws it, as a lone `p` holding a ggplot does, or one of the plot `objects`, as a call returning one. */
+export function echoedPlots(ast: NormalizedAst, dataflow: DataflowInformation, objects?: ReadonlySet<NodeId>): NodeId[] {
+	return ast.ast.files.flatMap(f => f.root.children).map(s => echoedValue(s, dataflow, [])).filter(e => e !== undefined && (objects?.has(e.info.id) || isPlot(e, dataflow))).map(e => (e as RNode<ParentInformation>).info.id);
 }

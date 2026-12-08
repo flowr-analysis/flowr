@@ -116,6 +116,17 @@ describe('Dependencies Query', withTreeSitter(parser => {
 		testQuery('No dependencies', 'x + 1', { write: [{ nodeId: 2, functionName: '+', value: 'stdout', implicit: true, inputVariables: ['x'] }] });
 	});
 
+	test(label('batched queries answer the categories and functions each asks for', ['functions-with-global-side-effects'], ['other']), async() => {
+		const analyzer = await analyze(parser, 'library(dplyr)\nd <- read.csv("a.csv")\nload_data("b")');
+		const { dependencies } = await analyzer.query([
+			{ type: 'dependencies' },
+			{ type: 'dependencies', enabledCategories: ['library'] },
+			{ type: 'dependencies', enabledCategories: ['read'], readFunctions: [{ name: 'load_data', argIdx: 0 }] }
+		]);
+		assert.deepStrictEqual(dependencies.read?.map(r => r.value), ['a.csv', 'b']);
+		assert.deepStrictEqual(dependencies.library?.map(r => r.value), ['dplyr']);
+	});
+
 	describe('Through the dataflow', () => {
 		testQuery('a handle reads what it was opened on', 'con <- file("a.txt", "r")\nl <- readLines(con)', {
 			read: [{ nodeId: '1@file', functionName: 'file', value: 'a.txt', assignedTo: 'con' }, { nodeId: '2@readLines', functionName: 'readLines', value: 'a.txt', assignedTo: 'l' }]
@@ -267,6 +278,11 @@ describe('Dependencies Query', withTreeSitter(parser => {
 		});
 		/* the function of the program decides, not the built-in it shadows: an assignment hands its value back invisibly */
 		testQuery('a function ending in an assignment echoes nothing, even shadowing a built-in', 'points <- function() { x <- 2 }\npoints()', { write: [] });
+		testQuery('an export of an attached package echoes its value', 'library(dplyr)\nfilter(df, x > 1)', {
+			library:   [{ nodeId: '1@library', functionName: 'library', value: 'dplyr' }],
+			transform: [{ nodeId: '2@filter', functionName: 'filter', inputVariables: ['df'] }],
+			write:     [printed('2@filter', 'filter', ['df'])]
+		});
 		testQuery('a function ending in a value echoes it', 'twice <- function(x) x * 2\ntwice(2)', { write: [{ nodeId: '2@twice', functionName: 'twice', value: 'stdout', implicit: true }] });
 		testQuery('a function returning what another hides echoes nothing', 'hide <- function(v) invisible(v)\nouter <- function(v) hide(v)\nouter(1)', { write: [] });
 		testQuery('mutually recursive functions are as visible as where their recursion ends', 'g <- function(n) if(n > 0) h(n - 1) else n\nh <- function(n) if(n > 0) g(n - 1) else n\ng(3)', { write: [{ nodeId: '3@g', functionName: 'g', value: 'stdout', implicit: true }] });

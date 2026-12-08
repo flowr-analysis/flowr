@@ -328,6 +328,11 @@ describe('SigDb Query', { concurrent: false }, withTreeSitter(parser => {
 		expect(res.signature.suggestions).toContain('foo');
 	});
 
+	test(label('a function without a package is searched in every package', [], ['other']), async() => {
+		const { res } = await runQuery([{ type: 'signature', function: 'foo' }]);
+		expect(res.signature.matches?.map(m => m.package)).toEqual(['mypkg']);
+	});
+
 	test(label('the summary lists the loaded packages', [], ['other']), async() => {
 		const { res } = await runQuery([{ type: 'signature' }]);
 		expect(res.signature.packageCount).toBeGreaterThanOrEqual(2);

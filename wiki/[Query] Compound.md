@@ -1,18 +1,19 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-11-16, 20:55:37 UTC (v2.17.7), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Compound Query">Compound Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Combines multiple queries of the same type into one, specifying common arguments.\
 _This query is requested with the type `compound`._
 
-A compound query comes in use, whenever we want to state multiple queries of the same type with a set of common arguments.
-It offers the following properties of interest:
+A compound query states several queries of the same type that share some arguments, so you write the shared ones only once.
+flowR expands it into the individual queries before running them, so the result is exactly that of the individual queries, under the type in `query`.
+It takes the following properties:
 
-1. **Query** (`query`): the type of the query that is to be combined.
-2. **Common Arguments** (`commonArguments`): The arguments that are to be used as defaults for all queries (i.e., any argument the query may have).
-3. **Arguments** (`arguments`): The other arguments for the individual queries that are to be combined.
+1. **Query** (`query`): the type of the queries to combine.
+2. **Common Arguments** (`commonArguments`): the arguments every query gets, any argument the query type takes.
+3. **Arguments** (`arguments`): one object per query with its own arguments, which win over the common ones.
 
-For example, consider the following compound query that combines two call-context queries for `mean` and `print`, both of which are to be
-assigned to the kind `visualize` and the subkind `text` (using the example code from above):
+For example, the following compound query combines two [call-context queries](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Call-Context) for `mean` and `print`, both
+filed under the kind `visualize` and the subkind `text` (on the example code of the [Query API overview](https://github.com/flowr-analysis/flowr/wiki/Query-API#why-queries)):
 
 ```json
 [ { "type": "compound",   "query": "call-context",   "commonArguments": { "kind": "visualize",    "subkind": "text" },   "arguments": [ { "callName": "^mean$" },    { "callName": "^print$" } ] } ]
@@ -44,17 +45,11 @@ In this specific scenario, the following query would be equivalent:
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **call-context** (0 ms)\
 &nbsp;&nbsp;&nbsp;╰ **visualize** (4 hits):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **text** (4 hits): _`mean(data$x)`_ (L.9), _`print(m)`_ (L.10), _`mean(data2$k)`_ (L.19), _`print(mean(data2$k))`_ (L.19)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"call-context":{".meta":{},"kinds":{"visualize":{"subkinds":{"text":[{"id":31,"name":"mean"},{"id":36,"name":"print"},{"id":87,"name":"mean"},{"id":89,"name":"print"}]}}}},".meta":{}}

@@ -12,8 +12,10 @@ export enum AmbientPart {
 	Plot = 'plot',
 	/** the color palette all devices share */
 	Palette = 'palette',
-	/** the ggplot `last_plot()` returns, which every ggplot that is built or added to becomes */
+	/** the ggplot `last_plot()` returns, which every ggplot that is built, added to, or printed becomes */
 	LastPlot = 'last-plot',
+	/** the theme every ggplot is drawn with */
+	GgTheme = 'gg-theme',
 	/** the diversions of the console output, the last of which is active */
 	Sink = 'sink',
 	/** the diversion of messages and warnings */
@@ -121,6 +123,7 @@ export const Ambient = {
 	par:            effectsOf(KeyedState.Par),
 	palette:        effectsOf(AmbientPart.Palette),
 	lastPlot:       effectsOf(AmbientPart.LastPlot),
+	ggTheme:        effectsOf(AmbientPart.GgTheme),
 	sink:           effectsOf(AmbientPart.Sink),
 	messageSink:    effectsOf(AmbientPart.MessageSink),
 	option:         effectsOf(KeyedState.Option),
@@ -223,7 +226,8 @@ export const AmbientFamilyInfo: Readonly<Record<AmbientFamilyName, AmbientFamily
 	[AmbientPart.Plot]:             { label: 'plot', noun: 'plot', of: AmbientPart.Device, description: 'What is drawn on the active device: a new plot replaces it, an addon like points draws on top of it, and drawing opens a device if none is open.' },
 	[KeyedState.Par]:               { label: 'graphics parameters', noun: 'graphics parameters', of: AmbientPart.Device, description: 'The parameters par sets for the active device, each by its name, which every later base graphics plot on that device picks up.' },
 	[AmbientPart.Palette]:          { label: 'palette', noun: 'palette', description: 'The color palette all devices share, which a numeric color indexes into.' },
-	[AmbientPart.LastPlot]:         { label: 'last ggplot', noun: 'last ggplot', description: 'The ggplot last built or added to, which last_plot() returns and ggsave saves by default.' },
+	[AmbientPart.LastPlot]:         { label: 'last ggplot', noun: 'last ggplot', description: 'The ggplot last built, added to, or printed, which last_plot() returns and ggsave saves by default.' },
+	[AmbientPart.GgTheme]:          { label: 'ggplot theme', noun: 'ggplot theme', description: 'The theme every ggplot is drawn with, which theme_set replaces and theme_update adds to.' },
 	[AmbientPart.Sink]:             { label: 'output sink', noun: 'sink', verbs: { [AmbientVerb.Adds]: 'prints to the active' }, description: 'Where the console output goes: sink(file) diverts it on top of a stack, sink() ends the last diversion, which finishes what it wrote.' },
 	[AmbientPart.MessageSink]:      { label: 'message sink', noun: 'message sink', verbs: { [AmbientVerb.Adds]: 'signals to the active' }, description: 'Where messages and warnings go: sink(con, type = "message") diverts them, sink(type = "message") returns them to the console.' },
 	[KeyedState.Option]:            { label: 'options', noun: 'options', description: 'The options options() sets by name, like digits or scipen, which printing and many functions read.' },

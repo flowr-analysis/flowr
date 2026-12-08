@@ -34,9 +34,11 @@ export const LanguageDefinitions = [
 	fn(namespacePlotFunctions(GraphicsPlotAddons), BuiltInProcName.Default, { ...PlotAddonConfig, props: CallProp.Invisible, ambient: AddsToPlot }, Primitive),
 	fn(namespacePlotFunctions([...PlotFunctionsWithAddParam]), BuiltInProcName.Default, { ...PlotAddonConfig, props: CallProp.Invisible, ambient: MayAddToPlot }, { overrides: true, assumePrimitive: true }),
 	fn(namespacePlotFunctions(['curve']), BuiltInProcName.Default, { ...PlotAddonConfig, props: CallProp.Invisible, ambient: CurvePlot, binds: CurveVariable, useAsProcessor: BuiltInProcName.BindsVariable }, { overrides: true, assumePrimitive: true }),
-	fn(namespacePlotFunctions(GgPlotImplicitAddons.filter(f => !InvisibleGgPlotAddons.includes(f))), BuiltInProcName.Default, PlotAddonConfig, Primitive),
+	fn(namespacePlotFunctions(GgPlotImplicitAddons.filter(f => !f.startsWith('theme'))), BuiltInProcName.Default, PlotAddonConfig, Primitive),
+	/* a theme is no plot, added to one it is part of what becomes the last plot */
+	fn(namespacePlotFunctions(GgPlotImplicitAddons.filter(f => f.startsWith('theme') && !InvisibleGgPlotAddons.includes(f))), BuiltInProcName.Default, { ...PlotAddonConfig, ambient: Ambient.lastPlot.writes }, Primitive),
 	/* they change the theme every later ggplot is drawn with, like `theme_set` */
-	fn(namespacePlotFunctions(InvisibleGgPlotAddons), BuiltInProcName.Default, { ...PlotAddonConfig, props: CallProp.Invisible, ambient: [], hasUnknownSideEffects: true }, Primitive),
+	fn(namespacePlotFunctions(InvisibleGgPlotAddons), BuiltInProcName.Default, { ...PlotAddonConfig, props: CallProp.Invisible | CallProp.Configures, ambient: Ambient.ggTheme.adds }, Primitive),
 	// plot tags
 	fn(namespacePlotFunctions(GgPlotAddons), BuiltInProcName.Default,
 		{ libFn: true, ambient: [BuildsPlot, Ambient.lastPlot.reads], tags: [SemanticCallTag.Graphics], sig: sig({ '...': ArgProp.Forced }) },

@@ -2,10 +2,11 @@ import type { BaseQueryFormat, BaseQueryResult, BasicQueryData } from '../../bas
 import Joi from 'joi';
 import type { QueryResults, SupportedQuery } from '../../query';
 import { summarizeIdsIfTooLong, queryHeader } from '../../query-print';
-import type { FlowrSearch } from '../../../search/flowr-search-builder';
+import { type FlowrSearch, Q } from '../../../search/flowr-search-builder';
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { flowrSearchToMermaid } from '../../../search/flowr-search-printer';
 import { Mermaid } from '../../../util/mermaid/mermaid';
+import { VertexType } from '../../../dataflow/graph/vertex';
 import { metaSince } from '../../query-meta';
 import { runSearch } from '../../../search/flowr-search-executor';
 
@@ -46,8 +47,22 @@ export const SearchQueryDefinition = {
 	},
 	schema: Joi.object({
 		type:   Joi.string().valid('search').required().description('The type of the query.'),
-		search: Joi.object().required().description('The search query to execute.')
+		search: Joi.object().required().description('The search to execute, built with the search API, e.g., `Q.var(\'x\').build()`.')
 	}).description('The search query searches the normalized AST and dataflow graph for nodes that match the given search query.'),
+	examples: [
+		{
+			title:       'Uses of a variable',
+			description: 'The search starts from the name `x` and keeps only its uses. Look for the read in the second line.',
+			code:        'x <- 1\ny <- x',
+			query:       { type: 'search', search: Q.var('x').filter(VertexType.Use).build() }
+		},
+		{
+			title:       'Definitions of a variable',
+			description: 'Filtering by variable definitions keeps the places `y` is assigned to, both lines.',
+			code:        'y <- 1\ny <- 2',
+			query:       { type: 'search', search: Q.var('y').filter(VertexType.VariableDefinition).build() }
+		}
+	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] => {
 		const out = queryResults as QueryResults<'search'>['search'];
 		return out.results.flatMap(({ ids }) => ids);

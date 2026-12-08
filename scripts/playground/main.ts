@@ -1014,7 +1014,7 @@ const marks: Mark[] = shared.marks;
 const GraphsTab = 'graphs', SignaturesTab = 'signatures', OutputTab = 'output';
 const tabs = new PanelTabs(panel, [
 	{ id: PlaygroundBox.Deps, label: 'Overview' }, { id: OutputTab, label: 'Output' }, { id: PlaygroundBox.Lints, label: 'Lints' }, { id: PlaygroundBox.Contracts, label: 'Contracts' },
-	{ id: PlaygroundBox.Figures, label: 'Figures' }, { id: PlaygroundBox.Slice, label: 'Slice' }, { id: GraphsTab, label: 'Graphs' }, { id: SignaturesTab, label: 'Signatures' }, { id: PlaygroundBox.Project, label: 'Project' }
+	{ id: PlaygroundBox.Entities, label: 'Entities' }, { id: PlaygroundBox.Slice, label: 'Slice' }, { id: GraphsTab, label: 'Graphs' }, { id: SignaturesTab, label: 'Signatures' }, { id: PlaygroundBox.Project, label: 'Project' }
 ], shared.tab ?? marks.find(m => (Object.values(PlaygroundBox) as string[]).includes(m)) ?? PlaygroundBox.Deps, () => (remember(), void run()), new Set([OutputTab, SignaturesTab]));
 /* Run output gets a tab of its own, which the run opens. */
 const runCard = document.getElementById('runr');
@@ -3224,7 +3224,7 @@ async function analyze(): Promise<number> {
 		{ type: 'linter' }, { type: 'linter', rules: ['syntactically-valid'] },
 		/* Computed only while its tab is open. */
 		...tabs.selected === PlaygroundBox.Contracts ? [{ type: 'inspect-fn-guards' }] : [],
-		...tabs.selected === PlaygroundBox.Figures ? [{ type: 'inspect-entity' }] : [],
+		...tabs.selected === PlaygroundBox.Entities ? [{ type: 'inspect-entity' }] : [],
 		...files.some(f => /(^|\/)DESCRIPTION$/.test(f.name)) ? [{ type: 'project' }] : [],
 		...tabs.selected === PlaygroundBox.Slice ? slicesFor(lastCriteria = pinnedCriteria().length > 0 ? pinnedCriteria() : criterion === undefined ? [] : [criterion]) : []
 	] as never) as unknown as {
@@ -3464,7 +3464,7 @@ async function analyze(): Promise<number> {
 	const guards = answers['inspect-fn-guards']?.guards;
 	shownContracts = guards === undefined ? [] : programContracts(guards, info.graph, idMap, placeIn(idMap, elsewhere));
 	showContracts(guards === undefined ? undefined : shownContracts);
-	showFigures(answers['inspect-entity']?.entities, placeIn(idMap, elsewhere));
+	showEntities(answers['inspect-entity']?.entities, placeIn(idMap, elsewhere));
 	showExtraTabs();
 	void showFileOrder(built);
 	showMarks();
@@ -3472,10 +3472,8 @@ async function analyze(): Promise<number> {
 }
 
 /** The plots and tables of the script, one card each, and a box narrowing them down to those mentioning a text. */
-function showFigures(entities: readonly Entity[] | undefined, placeOf: (id: NodeId) => Place): void {
-	const search = el('input', 'fsearch');
-	search.placeholder = 'search titles, labels, comments';
-	const body = section(PlaygroundBox.Figures, entities?.length, entities === undefined || entities.length === 0 ? undefined : 'what the plots and tables show', search);
+function showEntities(entities: readonly Entity[] | undefined, placeOf: (id: NodeId) => Place): void {
+	const body = section(PlaygroundBox.Entities, entities?.length, entities === undefined || entities.length === 0 ? undefined : 'what the plots and tables show');
 	if(entities === undefined) {
 		return;
 	}
@@ -3483,7 +3481,13 @@ function showFigures(entities: readonly Entity[] | undefined, placeOf: (id: Node
 		body.append(el('p', 'empty', 'the script builds no plot or table flowR knows'));
 		return;
 	}
+	const search = el<'input'>('input');
+	search.type = 'search';
+	search.placeholder = 'search titles, labels, columns, comments';
+	search.setAttribute('aria-label', 'show only the entities mentioning a text');
+	const shownCount = el('span', 'aside');
 	const list = el('div', 'contracts');
+	body.append(wrap('div', 'gsearch', search, shownCount));
 	for(const e of entities) {
 		const card = el('details', 'card fncontract');
 		card.open = entities.length <= OpenContracts;
@@ -3510,10 +3514,14 @@ function showFigures(entities: readonly Entity[] | undefined, placeOf: (id: Node
 		list.append(linkRow(card, [placeOf(e.id).line]));
 	}
 	search.addEventListener('input', () => {
-		const wanted = search.value.toLowerCase();
+		const wanted = search.value.trim().toLowerCase();
+		let shown = 0;
 		for(const card of list.children) {
-			(card as HTMLElement).hidden = !card.textContent?.toLowerCase().includes(wanted);
+			const hidden = !card.textContent?.toLowerCase().includes(wanted);
+			(card as HTMLElement).hidden = hidden;
+			shown += hidden ? 0 : 1;
 		}
+		shownCount.textContent = wanted === '' ? '' : `${shown} of ${entities.length}`;
 	});
 	body.append(list);
 }

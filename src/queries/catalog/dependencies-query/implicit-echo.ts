@@ -181,3 +181,8 @@ export function collectImplicitEchoes(ast: NormalizedAst, dataflow: DataflowInfo
 		}
 	}
 }
+
+/** The statements of the top level that print a plot, which draws it, as a lone `p` holding a ggplot does. */
+export function echoedPlots(ast: NormalizedAst, dataflow: DataflowInformation): NodeId[] {
+	return ast.ast.files.flatMap(f => f.root.children).map(s => echoedValue(s, dataflow, [])).filter(e => e !== undefined && isPlot(e, dataflow)).map(e => (e as RNode<ParentInformation>).info.id);
+}

@@ -21,10 +21,12 @@ export function callIdentifierOf(node: RFunctionCall<ParentInformation>, dataflo
 }
 
 const GgPlotComponents: ReadonlySet<BrandedIdentifier> = new Set(GgPlotImplicitAddons);
+/** the operators patchwork composes plots with, as `p1 | p2` places them side by side */
+const ComposingOperators: ReadonlySet<string> = new Set(['|', '/', '-', '*', '&']);
 
 /**
  * Whether the value is a plot, which printing draws rather than writes: a call returning one, a `+` chain adding
- * to one (as ggplot builds them), or a variable bound to either.
+ * to one (as ggplot builds them), plots composed by an operator of patchwork, or a variable bound to either.
  */
 export function isPlot(node: RNode<ParentInformation> | undefined, dataflow: DataflowInformation, seen = new Set<NodeId>(), memo?: Map<NodeId, boolean>): boolean {
 	if(node === undefined || seen.has(node.info.id)) {
@@ -49,7 +51,8 @@ function isPlotNode(node: RNode<ParentInformation>, dataflow: DataflowInformatio
 		case RType.FunctionCall:
 			return isPlotCall(node, dataflow, PlotObjectCreate);
 		case RType.BinaryOp:
-			return node.operator === '+' && [node.lhs, node.rhs].some(o => isPlot(o, dataflow, seen, memo) || isPlotCall(o, dataflow, GgPlotComponents));
+			return (node.operator === '+' && [node.lhs, node.rhs].some(o => isPlot(o, dataflow, seen, memo) || isPlotCall(o, dataflow, GgPlotComponents)))
+				|| (ComposingOperators.has(node.operator) && [node.lhs, node.rhs].some(o => isPlot(o, dataflow, seen, memo)));
 		case RType.Symbol:
 			return Dataflow.targetsOf(dataflow.graph, node.info.id, EdgeType.Reads).some(def =>
 				Dataflow.targetsOf(dataflow.graph, def, EdgeType.DefinedBy).some(value => isPlot(dataflow.graph.idMap?.get(value), dataflow, seen, memo)));

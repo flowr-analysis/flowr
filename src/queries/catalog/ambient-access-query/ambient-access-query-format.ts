@@ -121,6 +121,20 @@ export const AmbientAccessQueryDefinition = {
 		functions:      Joi.boolean().optional().description('Also answer for every function definition the code writes.'),
 		includeCallees: Joi.boolean().optional().description('Whether what the called functions access counts as well (default true).')
 	}).description('What code reads and writes of the global state (options, environment variables, devices, ...).'),
+	examples: [
+		{
+			title:       'Global state of the project',
+			description: 'Lists what the code reads and writes of the global state, such as options. Check the writes of the project entry.',
+			code:        'f <- function() options(digits = 3)\nf()',
+			query:       { type: 'ambient-access' }
+		},
+		{
+			title:       'Per function definition',
+			description: 'The `functions` option also reports what calling each function accesses. Here the options set by `f`.',
+			code:        'f <- function() options(digits = 3)\nf()',
+			query:       { type: 'ambient-access', functions: true }
+		}
+	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] => {
 		const out = queryResults as AmbientAccessQueryResult;
 		return Object.values(out.results).flatMap(a => a.draws);

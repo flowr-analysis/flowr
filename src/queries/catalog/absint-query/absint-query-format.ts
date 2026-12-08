@@ -195,6 +195,20 @@ export const AbsintQueryDefinition = {
 		inference: Joi.string().valid(...Record.keys(AbsintQueryInferences)).required().description('The type of abstract interpretation inference.'),
 		criteria:  Joi.array().items(Joi.string()).optional().description('The slicing criteria of the nodes to get the inferred abstract values for.')
 	}).description('The abstract interpretation query retrieves inferred abstract values'),
+	examples: [
+		{
+			title:       'The shape of a data frame',
+			description: 'The `df-shape` inference tracks the dimensions of data frames. Look for the frame built on the first line.',
+			code:        'd <- data.frame(a = 1:3)',
+			query:       { type: 'absint', inference: 'df-shape' }
+		},
+		{
+			title:       'The shape at a chosen point',
+			description: '`criteria` restricts the answer to the nodes named, here the `d` that `print` reads.',
+			code:        'd <- data.frame(a = 1:3)\nprint(d)',
+			query:       { type: 'absint', inference: 'df-shape', criteria: ['2@d'] }
+		}
+	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] => {
 		const out = queryResults as QueryResults<'absint'>['absint'];
 		const entries = out.result instanceof Map ? out.result.entries().toArray() : out.result.entries();

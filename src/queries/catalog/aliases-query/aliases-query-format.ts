@@ -35,6 +35,20 @@ export const AliasesQueryDefinition = {
 		criteria: Joi.array().items(Joi.string()).optional().description('The slicing criteria of the nodes we want to find the alias for.'),
 		id:       Joi.array().items(Joi.number()).optional().description('The NodeId of the nodes we want to find the alias for.')
 	}).description('The alias query returns all aliases of the identifiers given as slicing criteria or node ids.'),
+	examples: [
+		{
+			title:       'Names bound to the same value',
+			description: 'The aliases of `x` are the names that may refer to the same value. Here `g`.',
+			code:        'x <- 1\ng <- x',
+			query:       { type: 'aliases', criteria: ['1@x'] }
+		},
+		{
+			title:       'Aliases of a later name',
+			description: 'The aliases of `g` include `x`, which it is assigned from.',
+			code:        'x <- 1\ng <- x',
+			query:       { type: 'aliases', criteria: ['2@g'] }
+		}
+	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] => {
 		const out = queryResults as QueryResults<'aliases'>['aliases'];
 		return out.result.flatMap(([, aliases]) => (aliases as readonly (NodeId | SourceLocation)[]).filter((alias): alias is NodeId => !Array.isArray(alias)));

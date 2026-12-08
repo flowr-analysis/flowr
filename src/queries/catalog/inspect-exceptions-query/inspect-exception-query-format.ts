@@ -65,6 +65,20 @@ export const InspectExceptionQueryDefinition = {
 		type:   Joi.string().valid('inspect-exception').required().description('The type of the query.'),
 		filter: FunctionFilterSchema,
 	}).description('Query to inspect which functions throw exceptions.'),
+	examples: [
+		{
+			title:       'Functions that throw',
+			description: 'Lists every function definition and whether it throws. Here `f` throws and `g` does not.',
+			code:        'f <- function(x) stop("no")\ng <- function(x) x',
+			query:       { type: 'inspect-exception' }
+		},
+		{
+			title:       'One function by criterion',
+			description: 'The `filter` reports only the definition at the criterion, here `f`.',
+			code:        'f <- function(x) stop("no")\ng <- function(x) x',
+			query:       { type: 'inspect-exception', filter: ['1@f'] }
+		}
+	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] => {
 		const out = queryResults as QueryResults<'inspect-exception'>['inspect-exception'];
 		return Object.keys(out.exceptions).filter(id => out.exceptions[id].length > 0);

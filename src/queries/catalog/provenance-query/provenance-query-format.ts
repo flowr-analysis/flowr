@@ -73,6 +73,20 @@ export const ProvenanceQueryDefinition = {
 		criterion:    Joi.string().required().description('The slicing criterion to use.'),
 		restrictFdef: Joi.boolean().required().description('Whether to stop on fdef boundaries.')
 	}).description('Provenance query definition'),
+	examples: [
+		{
+			title:       'Dependencies of a value',
+			description: 'The provenance of a criterion is the set of nodes its value depends on. Look for the `x` that `y` is computed from.',
+			code:        'x <- 1\ny <- x + 1',
+			query:       { type: 'provenance', criterion: '2@y', restrictFdef: false }
+		},
+		{
+			title:       'Stopping at a function boundary',
+			description: 'With `restrictFdef`, the provenance stops at the function boundary and keeps the local computation.',
+			code:        'f <- function(a) {\n  b <- a + 1\n  b\n}\nf(2)',
+			query:       { type: 'provenance', criterion: '3@b', restrictFdef: true }
+		}
+	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult) => {
 		const flattened: NodeId[] = [];
 		const out = queryResults as QueryResults<'provenance'>['provenance'];

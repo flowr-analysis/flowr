@@ -140,6 +140,26 @@ export const CallContextQueryDefinition = {
 		);
 		return true;
 	},
+	examples: [
+		{
+			title:       'Calls of a function, grouped',
+			description: '`kind` and `subkind` group the matching calls in the answer, here the `plot` calls under `visualize`.',
+			code:        'plot(1:10)\nhist(1:3)',
+			query:       { type: 'call-context', callName: 'plot', kind: 'visualize', subkind: 'plot' }
+		},
+		{
+			title:       'Exact names only',
+			description: 'The `callName` is a regular expression, so `plot` would also match `replot`. With `callNameExact` only `plot` counts.',
+			code:        'plot(1)\nreplot(2)',
+			query:       { type: 'call-context', callName: 'plot', callNameExact: true }
+		},
+		{
+			title:       'Linking an assertion to its test',
+			description: '`linkTo` connects a call to the call enclosing it, here `expect_equal` to the `test_that` it sits in.',
+			code:        'test_that("a", {\n  expect_equal(1, 1)\n})',
+			query:       { type: 'call-context', callName: 'expect_equal', linkTo: { type: 'link-to-nested-call', callName: 'test_that' } }
+		}
+	],
 	schema: Joi.object({
 		type:                  Joi.string().valid('call-context').required().description('The type of the query.'),
 		callName:              Joi.string().required().description('Regex regarding the function name!'),

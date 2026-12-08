@@ -374,5 +374,19 @@ export const SignatureQueryDefinition = {
 		callGraph:          Joi.boolean().optional().description('For a single function, also render its transitive call graph as a mermaid.live link (`--cg`).'),
 		callGraphMaxNodes:  Joi.number().min(1).optional().description(`How many nodes the rendered call graph may hold before the expansion stops (default ${DefaultCallGraphMaxNodes}, \`--cg-max <n>\`).`)
 	}).description('Inspects the loaded signature database(s): loaded databases, a package, a function, or wildcard matches (optionally filtered by parameter name or required-parameter count). Names no database records are answered from flowR\'s own built-in configuration instead and marked as such.'),
+	examples: [
+		{
+			title:       'A function without a database',
+			description: 'Without a loaded database, names flowR models itself are answered from its own configuration and marked as built-in. Here `get`.',
+			code:        'x <- 1',
+			query:       { type: 'signature', function: 'get' }
+		},
+		{
+			title:       'Summary of the databases',
+			description: 'Without a package or function the answer lists the loaded signature databases.',
+			code:        'x <- 1',
+			query:       { type: 'signature' }
+		}
+	],
 	flattenInvolvedNodes: (): NodeId[] => []
 } as const satisfies SupportedQuery<'signature'>;

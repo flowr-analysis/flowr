@@ -81,5 +81,19 @@ export const FunctionInfoQueryDefinition = {
 		type:     Joi.string().valid('function-info').required().description('The type of the query.'),
 		name:     Joi.string().required().description('The bare function/symbol name to look up.'),
 		packages: Joi.array().items(Joi.string()).optional().description('Restrict the package list to these names; every exporting package is considered when omitted.')
-	}).description('Reports which packages export a function name, its signature/details in each, and whether flowR itself carries a built-in definition for it.')
+	}).description('Reports which packages export a function name, its signature/details in each, and whether flowR itself carries a built-in definition for it.'),
+	examples: [
+		{
+			title:       'A base function',
+			description: 'Reports where a name comes from. Without a loaded database the answer comes from flowR built-in definitions, here `get`.',
+			code:        'x <- 1',
+			query:       { type: 'function-info', name: 'get' }
+		},
+		{
+			title:       'A name nothing records',
+			description: 'A name no loaded package exports and flowR does not model gets neither a package nor a built-in.',
+			code:        'x <- 1',
+			query:       { type: 'function-info', name: 'sd' }
+		}
+	]
 } as const satisfies SupportedQuery<'function-info'>;

@@ -30,11 +30,27 @@ export interface InspectRecursionQueryResult extends BaseQueryResult {
 	readonly recursive: Record<NodeId, boolean>;
 }
 
-export const InspectRecursionQueryDefinition = functionPropertyQuery({
-	type:      'inspect-recursion',
-	title:     'Inspect Recursive Functions Query',
-	noun:      'recursive',
-	resultKey: 'recursive',
-	phrase:    'recursive',
-	compute:   executeRecursionQuery
-}) satisfies SupportedQuery<'inspect-recursion'>;
+export const InspectRecursionQueryDefinition = {
+	...functionPropertyQuery({
+		type:      'inspect-recursion',
+		title:     'Inspect Recursive Functions Query',
+		noun:      'recursive',
+		resultKey: 'recursive',
+		phrase:    'recursive',
+		compute:   executeRecursionQuery
+	}),
+	examples: [
+		{
+			title:       'A function calling itself',
+			description: 'A function whose body calls it again is recursive. Here `fact` is and `sq` is not.',
+			code:        'fact <- function(n) if(n <= 1) 1 else n * fact(n - 1)\nsq <- function(x) x * x',
+			query:       { type: 'inspect-recursion' }
+		},
+		{
+			title:       'One function by criterion',
+			description: 'The `filter` reports only the definition at the criterion, here `sq`.',
+			code:        'fact <- function(n) if(n <= 1) 1 else n * fact(n - 1)\nsq <- function(x) x * x',
+			query:       { type: 'inspect-recursion', filter: ['2@function'] }
+		}
+	]
+} satisfies SupportedQuery<'inspect-recursion'>;

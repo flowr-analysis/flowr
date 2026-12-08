@@ -409,38 +409,38 @@ export const DependenciesQueryDefinition = {
 		{
 			title:       'Only some categories',
 			description: '`enabledCategories` restricts the answer to the categories named, here the libraries and the files read.',
-			code:        'library(dplyr)\nd <- read.csv("data.csv")\nwrite.csv(d, "out.csv")',
+			code:        'library(dplyr)\nread.csv("data.csv")',
 			query:       { type: 'dependencies', enabledCategories: ['library', 'read'] }
 		},
 		{
 			title:       'Teaching it a reader of your own',
-			description: 'A `<category>Functions` entry adds functions to the defaults of a category: `load_measurements` reads the file its first argument (or `path`) names.',
-			code:        'load_measurements <- function(path) read.csv(path)\nm <- load_measurements("lab.csv")',
-			query:       { type: 'dependencies', enabledCategories: ['read'], readFunctions: [{ name: 'load_measurements', argIdx: 0, argName: 'path' }] }
+			description: 'A `<category>Functions` entry adds functions to the defaults of a category: `load_data` reads the file its first argument names.',
+			code:        'load_data("lab.csv")',
+			query:       { type: 'dependencies', enabledCategories: ['read'], readFunctions: [{ name: 'load_data', argIdx: 0 }] }
 		},
 		{
 			title:       'Replacing the defaults',
 			description: 'With `ignoreDefaultFunctions`, only the functions given count: here `print` stands in for loading a library, and `resolveValue` resolves its argument through the variable.',
-			code:        'pkg <- "ggplot2"\nprint(pkg)\nlibrary(dplyr)',
+			code:        'pkg <- "ggplot2"\nprint(pkg)',
 			query:       { type: 'dependencies', ignoreDefaultFunctions: true, enabledCategories: ['library'], libraryFunctions: [{ package: 'base', name: 'print', argIdx: 0, argName: 'x', resolveValue: true }] }
 		},
 		{
 			title:       'A category of your own',
 			description: '`additionalCategories` adds categories next to the built-in ones, here every call of `Sys.time` as a `clock` dependency; naming a built-in category extends it instead.',
-			code:        'start <- Sys.time()\nSys.sleep(1)\nprint(Sys.time() - start)',
+			code:        'Sys.time()',
 			query:       { type: 'dependencies', enabledCategories: ['clock'], additionalCategories: { clock: { queryDisplayName: 'Clock', functions: [{ name: 'Sys.time' }], defaultValue: 'now' } } }
 		},
 		{
 			title:       'What R attaches on its own',
 			description: 'With `assumedPackages`, a bare `sd` reports the `stats` package R attaches on start, as an `implicit` library entry.',
-			code:        'sd(c(1, 2, 3))',
+			code:        'sd(1:3)',
 			query:       { type: 'dependencies', assumedPackages: true, enabledCategories: ['library'] }
 		},
 		{
 			title:       'The lines behind a dependency',
-			description: '`focus` names, in `.meta.focus`, every node taking part in the dependencies at the given criteria, here the file written in line 3 and what flows into it.',
-			code:        'd <- read.csv("in.csv")\nd$x <- d$x * 2\nwrite.csv(d, "out.csv")',
-			query:       { type: 'dependencies', focus: ['3@write.csv'] }
+			description: '`focus` names, in `.meta.focus`, every node taking part in the dependencies at the given criteria, here the file written in line 2 and the read flowing into it.',
+			code:        'd <- read.csv("in.csv")\nwrite.csv(d, "out.csv")',
+			query:       { type: 'dependencies', focus: ['2@write.csv'] }
 		}
 	],
 	flattenInvolvedNodes: (queryResults, query): NodeId[] => {

@@ -87,5 +87,19 @@ export const ResolveValueQueryDefinition = {
 	schema:    Joi.object({
 		type:     Joi.string().valid('resolve-value').required().description('The type of the query.'),
 		criteria: Joi.array().items(Joi.string()).min(1).required().description('The slicing criteria to use.'),
-	}).description('The resolve value query used to get definitions of an identifier')
+	}).description('The resolve value query used to get definitions of an identifier'),
+	examples: [
+		{
+			title:       'Value of a variable',
+			description: 'The value of `x` at the criterion, as flowR resolves it. Here `1`.',
+			code:        'x <- 1\nprint(x)',
+			query:       { type: 'resolve-value', criteria: ['2@x'] }
+		},
+		{
+			title:       'A value from outside',
+			description: 'A value read from a file may come back without a concrete value.',
+			code:        'x <- readLines("data.txt")\nprint(x)',
+			query:       { type: 'resolve-value', criteria: ['2@x'] }
+		}
+	]
 } as const satisfies SupportedQuery<'resolve-value'>;

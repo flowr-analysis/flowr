@@ -259,5 +259,19 @@ export const ProjectQueryDefinition = {
 		withDf:    Joi.boolean().optional().default(false).description('Whether to include Dataflow information in the result.'),
 		showFiles: Joi.boolean().optional().default(false).description('Whether to include the list of files in the result.')
 	}).description('The project query provides information on the analyzed project.'),
+	examples: [
+		{
+			title:       'Summary of the project',
+			description: 'Describes what flowR analyzed. Without options the file list and dataflow are left out.',
+			code:        'x <- 1',
+			query:       { type: 'project' }
+		},
+		{
+			title:       'Listing the files',
+			description: 'The `showFiles` option adds the analyzed files to the answer.',
+			code:        'x <- 1',
+			query:       { type: 'project', showFiles: true }
+		}
+	],
 	flattenInvolvedNodes: () => []
 } as const satisfies SupportedQuery<'project'>;

@@ -42,6 +42,20 @@ export const CallGraphQueryDefinition = {
 		expandLibraryInternals: Joi.boolean().optional().description('Expand library/built-in leaf calls into their internal callees via the signature database (default false).'),
 		reportUnreachable:      Joi.boolean().optional().description('Also report the calls that top-level execution never reaches (default false).'),
 	}).description('A query to compute the Call Graph of the analyzed project.'),
+	examples: [
+		{
+			title:       'Calls between functions',
+			description: 'The call graph holds the function definitions and the calls between them. Look for the edge from `g` to `f`.',
+			code:        'f <- function() 1\ng <- function() f()\ng()',
+			query:       { type: 'call-graph' }
+		},
+		{
+			title:       'Calls that never run',
+			description: '`reportUnreachable` also lists the calls top-level execution never reaches, here the `print` inside `f`.',
+			code:        'f <- function() print(1)\n2',
+			query:       { type: 'call-graph', reportUnreachable: true }
+		}
+	],
 	flattenInvolvedNodes: queryResults => {
 		const flattened: NodeId[] = [];
 		const out = queryResults as QueryResults<'call-graph'>['call-graph'];

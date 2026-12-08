@@ -80,6 +80,20 @@ export const HappensBeforeQueryDefinition = {
 		}
 		return true;
 	},
+	examples: [
+		{
+			title:       'Assignment before its use',
+			description: 'The answer tells whether the first criterion always runs before the second. Here `x` is set before it is read.',
+			code:        'x <- 1\ny <- x',
+			query:       { type: 'happens-before', a: '1@x', b: '2@y' }
+		},
+		{
+			title:       'The reverse order',
+			description: 'Asking the other way round gives the reverse answer, as the read on line 2 never happens before the definition on line 1.',
+			code:        'x <- 1\ny <- x',
+			query:       { type: 'happens-before', a: '2@y', b: '1@x' }
+		}
+	],
 	schema: Joi.object({
 		type: Joi.string().valid('happens-before').required().description('The type of the query.'),
 		a:    Joi.string().required().description('The first slicing criterion.'),

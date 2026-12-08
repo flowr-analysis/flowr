@@ -121,7 +121,27 @@ export const LocationMapQueryDefinition = {
 	fromLine:  locationMapLineParser,
 	completer: criteriaQueryCompleter,
 	syntax:    '@location-map [(<crit>;...)] [token|full|statement] <code | file://path>',
-	schema:    Joi.object({
+	examples:  [
+		{
+			title:       'Where the ids live',
+			description: 'Without `ids`, the answer maps every node id to its file and range.',
+			code:        'x <- 1\ny <- 2',
+			query:       { type: 'location-map' }
+		},
+		{
+			title:       'Only some ids',
+			description: '`ids` keeps only the ids of the criteria named, here the `y` on line 2.',
+			code:        'x <- 1\ny <- 2',
+			query:       { type: 'location-map', ids: ['2@y'] }
+		},
+		{
+			title:       'The whole statement',
+			description: '`span` reports the statement a node belongs to, so the range of `a` covers the whole function.',
+			code:        'f <- function(a) {\n  a\n}',
+			query:       { type: 'location-map', ids: ['2@a'], span: LocationMapSpan.Statement }
+		}
+	],
+	schema: Joi.object({
 		type: Joi.string().valid('location-map').required().description('The type of the query.'),
 		ids:  Joi.array().items(Joi.string()).optional().description('Optional list of ids to filter the results by.'),
 		span: Joi.string().valid(...Object.values(LocationMapSpan)).optional().description('How much of the source the reported range covers: the token itself (default), the whole subtree of the node, or the top-level statement it belongs to.')

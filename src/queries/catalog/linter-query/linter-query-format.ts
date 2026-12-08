@@ -232,6 +232,20 @@ export const LinterQueryDefinition = {
 			tags: Joi.array().items(Joi.string().valid(...Object.values(LintingRuleTag))).optional().description('Lint for every rule carrying one of these tags, e.g. cmd-check for the R CMD check rules.')
 		}).description('The linter query lints for the given set of rules and returns the result.');
 	},
+	examples: [
+		{
+			title:       'All active rules',
+			description: 'Without rules the query runs the rules active by default. Here the file path rule reports the missing file.',
+			code:        'read.csv("i_do_not_exist.csv")',
+			query:       { type: 'linter' }
+		},
+		{
+			title:       'Selected rules',
+			description: 'The `rules` option restricts the run to the named rules, here `unused-definitions`, which reports `y`.',
+			code:        'x <- 1\ny <- 2\nprint(x)',
+			query:       { type: 'linter', rules: ['unused-definitions'] }
+		}
+	],
 	flattenInvolvedNodes: (queryResults, _queries, certainty) => {
 		const out = queryResults as LinterQueryResult;
 		return Object.values(out.results).flatMap(v => {

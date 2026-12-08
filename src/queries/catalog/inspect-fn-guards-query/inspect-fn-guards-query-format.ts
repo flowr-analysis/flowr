@@ -146,5 +146,19 @@ export const InspectFnGuardsQueryDefinition = {
 		builtIns: Joi.array().items(Joi.string()).min(1).optional().description('Also state what these functions of R ask for, written `name` or `pkg::name`.'),
 		natives:  Joi.array().items(Joi.object().unknown()).optional().description('The native routines of the analyzed package (as the signature database records them), whose contracts the calls to them inherit.')
 	}).description('Returns what function definitions ask of the calls they return from, for all of them or just those matching the filter.'),
+	examples: [
+		{
+			title:       'What a function asks of its calls',
+			description: 'The conditions a function checks on its arguments before it works. Look at the `requires` line.',
+			code:        'f <- function(x) {\n  if(x < 0) stop("negative")\n  sqrt(x)\n}',
+			query:       { type: 'inspect-fn-guards' }
+		},
+		{
+			title:       'Only the checks in the body',
+			description: 'The `kind` option keeps the conditions the function checks itself.',
+			code:        'f <- function(x) {\n  if(x < 0) stop("negative")\n  sqrt(x)\n}',
+			query:       { type: 'inspect-fn-guards', kind: 'explicit' }
+		}
+	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] => Object.keys((queryResults as QueryResults<'inspect-fn-guards'>['inspect-fn-guards']).guards)
 } as const satisfies SupportedQuery<'inspect-fn-guards'>;

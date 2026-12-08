@@ -219,5 +219,19 @@ export const CellOrderQueryDefinition = {
 		moves:        Joi.string().valid(...Object.values(CellMoves)).optional().description('Which cell an order may run next after the last one (any, never-jump-back, never-jump-ahead, blocks); notebook.moves of the configuration if omitted.'),
 		evalBindsAny: Joi.boolean().optional().description('Whether an eval of code flowR cannot see may bind any name; overrides notebook.evalBindsAny of the configuration, true if both are omitted.'),
 		runner:       Joi.string().valid(...Object.values(CellRunner)).optional().description('What runs the cells: knitr (each chunk starts with a fresh plot and the directory of the document), a session (an R console keeping both across cells), or jupyter; the runner of the format by default.')
-	}).description('Checks whether the cells of a notebook run in a given order, lists the orders they run in, and which cells a change affects.')
+	}).description('Checks whether the cells of a notebook run in a given order, lists the orders they run in, and which cells a change affects.'),
+	examples: [
+		{
+			title:       'Running the cells top to bottom',
+			description: 'The first cell prints `total` before the second assigns it, so this order fails.',
+			code:        '# %%\nprint(total)\n# %%\ntotal <- 1 + 2',
+			query:       { type: 'cell-order' }
+		},
+		{
+			title:       'Cells a change affects',
+			description: 'The `changed` option names the cells that ran again or were edited, and the cells this affects.',
+			code:        '# %%\nprint(total)\n# %%\ntotal <- 1 + 2',
+			query:       { type: 'cell-order', changed: [1] }
+		}
+	]
 } as const satisfies SupportedQuery<'cell-order'>;

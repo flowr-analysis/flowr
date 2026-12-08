@@ -242,6 +242,20 @@ export const DoesCallQueryDefinition = {
 		calls:                  Joi.object().required().description('The constraints on which functions are being called. This can be a combination of name-based or id-based constraints, combined with logical operators (and, or, one-of).'),
 		expandLibraryInternals: Joi.boolean().optional().description('Expand a reached library/built-in leaf call into its internal callees via the signature database and match constraints against those too (default false).')
 	}).description('Either returns all function definitions alongside whether they are recursive, or just those matching the filters.'),
+	examples: [
+		{
+			title:       'Calls to eval',
+			description: 'The `call` is the function to inspect and `calls` the constraint on the calls it makes. Here `f` calls `eval`.',
+			code:        'f <- function(s) eval(parse(text = s))',
+			query:       { type: 'does-call', call: '1@f', calls: { type: 'name', name: 'eval', nameExact: true } }
+		},
+		{
+			title:       'One of several functions',
+			description: '`one-of` holds if the function calls at least one of the constraints listed, here `print` or `cat`.',
+			code:        'f <- function(x) cat(x)',
+			query:       { type: 'does-call', call: '1@f', calls: { type: 'one-of', calls: [{ type: 'name', name: 'print', nameExact: true }, { type: 'name', name: 'cat', nameExact: true }] } }
+		}
+	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] => {
 		const out = queryResults as QueryResults<'does-call'>['does-call'];
 		return Object.entries(out.results).flatMap(([, v]) => {

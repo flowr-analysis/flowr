@@ -131,6 +131,20 @@ export const TaintQueryDefinition = {
 		type: Joi.string().valid('taint').required().description('The type of the query.'),
 		defs: Joi.array().description('The taint analyses to run.')
 	}).description('The taint query conducts taint analyses and returns their results.'),
+	examples: [
+		{
+			title:       'Constants of a normalization',
+			description: 'The normalization analysis tracks which expressions stay constant. Look for `y`, which is no constant once it is scaled from `x`.',
+			code:        'x <- c(1, 2, 3)\ny <- scale(x)',
+			query:       { type: 'taint', defs: ['normalization-constant'] }
+		},
+		{
+			title:       'Randomness',
+			description: 'The randomness analysis marks the values that depend on a random draw. Look for the `print` of `r`.',
+			code:        'r <- runif(1)\nprint(r)',
+			query:       { type: 'taint', defs: ['randomness'] }
+		}
+	],
 	flattenInvolvedNodes: () => []
 } as const satisfies SupportedQuery<'taint'>;
 

@@ -128,7 +128,7 @@ export interface QueryDocumentation {
 	readonly name?:            string;
 	readonly type:             'virtual' | 'active';
 	readonly shortDescription: string;
-	readonly buildExplanation: (shell: RShell, ctx: GeneralDocContext) => Promise<string>;
+	readonly buildExplanation: (shell: RShell, ctx: GeneralDocContext) => string | Promise<string>;
 }
 
 export const RegisteredQueries = { 'active': new Map<string, QueryDocumentation>(), 'virtual': new Map<string, QueryDocumentation>() };
@@ -264,9 +264,13 @@ function expands({ decl, fields }: ResultType): boolean {
 	return (fields?.length ?? 0) <= MaxExpandedFields || decl.filePath.includes(`${path.sep}queries${path.sep}`);
 }
 
+function propertiesOf(members: ts.NodeArray<ts.TypeElement>, docOf: (n: ts.Node) => string): ResultField[] {
+	return members.filter(ts.isPropertySignature).map(m => ({ name: m.name.getText() + (m.questionToken ? '?' : ''), type: m.type, doc: docOf(m) }));
+}
+
 function fieldsOfTypeNode(type: ts.TypeNode, docOf: (n: ts.Node) => string): ResultField[] {
 	if(ts.isTypeLiteralNode(type)) {
-		return type.members.filter(ts.isPropertySignature).map(m => ({ name: m.name.getText() + (m.questionToken ? '?' : ''), type: m.type, doc: docOf(m) }));
+		return propertiesOf(type.members, docOf);
 	} else if(ts.isIntersectionTypeNode(type)) {
 		return type.types.flatMap(t => fieldsOfTypeNode(t, docOf));
 	} else if(ts.isMappedTypeNode(type)) {
@@ -277,7 +281,7 @@ function fieldsOfTypeNode(type: ts.TypeNode, docOf: (n: ts.Node) => string): Res
 
 function fieldsOf(decl: TypeElementInSource, docOf: (n: ts.Node) => string): readonly ResultField[] | undefined {
 	const node = decl.node;
-	const fields = ts.isInterfaceDeclaration(node) ? node.members.filter(ts.isPropertySignature).map(m => ({ name: m.name.getText() + (m.questionToken ? '?' : ''), type: m.type, doc: docOf(m) }))
+	const fields = ts.isInterfaceDeclaration(node) ? propertiesOf(node.members, docOf)
 		: ts.isTypeAliasDeclaration(node) ? fieldsOfTypeNode(node.type, docOf) : [];
 	/* a brand like the `__brand` of `NodeId` is no field one reads */
 	return fields.length > 0 ? fields.filter(f => !f.name.startsWith('__')) : undefined;

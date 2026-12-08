@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Inspect Function Guards Query">Inspect Function Guards Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Infer what functions ask of the calls they return from\
@@ -131,136 +131,10 @@ class GuardClause{
     under?#58; GuardTerm#91;#93;
 }
 click GuardClause href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/function-guards.ts#L67" "One condition every normal return of a function has passed; if it does not hold, the call fails."
-class FormalClaim{
-    types?#58; string#91;#93;
-    unclassedTypes?#58; string#91;#93;
-    values?#58; (string | number | boolean)#91;#93;
-    partial?#58; boolean
-    classes?#58; string#91;#93;
-    bounds?#58; Readonly#60;Record#60;string, ClaimedRange#62;#62;
-    notNA?#58; boolean
-    callable?#58; boolean
-    whole?#58; boolean
-    resolves?#58; ClaimedName#91;#93;
-    cases?#58; FormalCase#91;#93;
-}
-click FormalClaim href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/guard-claims.ts#L18" "What a call that returns normally has made sure of one of the formals of a function, each read off the guards. A field left out claims nothing."
-class ClaimedRelation{
-    holds#58; string
-    formals#58; BrandedIdentifier#91;#93;
-    unless?#58; string
-    unlessClaim?#58; #123; formal#58; BrandedIdentifier, claim#58; FormalClaim #125;
-}
-click ClaimedRelation href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/guard-claims.ts#L453" "A comparison relating what two formals hold, like #96;length(x) #62;= m#96;, which holds on a normal return unless something else let the call through."
-class ConditionalClaim{
-    formal#58; BrandedIdentifier
-    claim#58; FormalClaim
-    unless#58; string
-}
-click ConditionalClaim href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/guard-claims.ts#L497" "A claim on one formal that holds unless something else lets the call through, like #96;missing(package) || is.character(character.only)#96;."
-class GuardOrigin{
-    source#58; #39;base#45;table#39; | #39;sigdb#39; | #39;builtin#39;
-    r#58; string
-    date?#58; string
-    pkg?#58; BrandedNamespace
-    version?#58; string
-}
-click GuardOrigin href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/built-in-guards.ts#L30" "Where a #60;code#62;StatedGuards#60;/code#62; comes from#58; read off the closure of a function (by #96;scripts/gen#45;base#45;guards.ts#96; into the base table, or when the signature database was built), or stated by flowR for a function written in C. Another version of R may check less or more."
-class GuardReason{
-    requires#58; string
-    kind#58; GuardClause#91;#39;kind#39;#93;
-    fails#58; string
-    brief?#58; string
-    reads?#58; string
-    formals?#58; BrandedIdentifier#91;#93;
-    via?#58; string#91;#93;
-    message?#58; string
-    loc?#58; #123; fn#58; string, line#58; number, column#58; Column #125;
-}
-click GuardReason href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/built-in-guards.ts#L67" "Why a condition is in effect#58; the code that fails if it does not hold, see #60;code#62;GuardClause#60;/code#62; ."
-class GuardTerm{
-    = GuardFormal | GuardConstant | GuardFree | GuardCall
-}
-click GuardTerm href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/guard-term.ts#L112" "A boolean R expression over the formals of a function, which is all a guard needs#58; its boolean structure is in negation normal form, spelled with #96;#38;#38;#96;, #96;||#96;, and #96;!#96;, while everything below is what the code writes (see #60;code#62;GuardTerm.truth#60;/code#62; ). The one thing beyond plain R is #96;succeeds(e)#96;, stating that evaluating #96;e#96; does not raise an error."
 InspectFnGuardsQueryResult --> FunctionGuards : guards
 InspectFnGuardsQueryResult --> StatedGuards : builtIns?
 FunctionGuards --> GuardClause : clauses
-FunctionGuards --> FormalClaim : formals
-FunctionGuards --> ClaimedRelation : relations
-FunctionGuards --> ConditionalClaim : conditional
-FunctionGuards --> FormalClaim : returns?
-StatedGuards --> FormalClaim : formals?
-StatedGuards --> GuardOrigin : origin?
-StatedGuards --> GuardReason : because?
-GuardClause --> GuardTerm : requires
-GuardClause --> GuardTerm : under?
-ClaimedRelation --> FormalClaim : unlessClaim?
-ConditionalClaim --> FormalClaim : claim
-GuardReason --> GuardClause : kind
 ```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
-|---|---|---|
-| `InspectFnGuardsQueryResult` | `guards` | per function definition with anything to say about it, what it asks for |
-| `InspectFnGuardsQueryResult` | `builtIns?` | what the functions <code>InspectFnGuardsQuery.builtIns</code> names ask for, those flowR knows nothing of left out |
-| `FunctionGuards` | `clauses` | every condition found |
-| `FunctionGuards` | `formals` | per formal, what the conditions say about it |
-| `FunctionGuards` | `relations` | what the conditions say of formals relative to each other, like `length(x) >= m` |
-| `FunctionGuards` | `conditional` | what the conditions say of a formal unless something else lets the call through |
-| `FunctionGuards` | `conditions` | per formal, the conditions the function checks itself that read it (from `stopifnot`, `if` and `stop`, ...), in R syntax: what <code>FunctionGuards.formals</code> has no words for, like `x %% 2 == 0`, is here as well |
-| `FunctionGuards` | `required` | the formals a call has to supply, as it fails otherwise |
-| `FunctionGuards` | `requires` | all conditions in R syntax, an empty string if there are none |
-| `FunctionGuards` | `pure` | the conditions that fail before any side effect in R syntax, an empty string if there are none: the tightest precondition that guarantees a clean failure |
-| `FunctionGuards` | `returns?` | what holds of the value a call returns normally, said as of a formal |
-| `FunctionGuards` | `passes?` | the formal every normal return hands back unchanged |
-| `StatedGuards` | `required?` | see <code>FunctionGuards.required</code> |
-| `StatedGuards` | `formals?` | see <code>FunctionGuards.formals</code> |
-| `StatedGuards` | `origin?` | where they come from and which R they hold for, see <code>GuardOrigin</code> |
-| `StatedGuards` | `because?` | why each part of <code>StatedGuards.requires</code> is in effect |
-| `StatedGuards` | `methodOf?` | the S3 generic it is a method of, written `pkg::name`, and the class it is the method for |
-| `StatedGuards` | `dispatches?` | for an S3 generic, the formal it dispatches on |
-| `StatedGuards` | `methods?` | for an S3 generic, its methods, each written `pkg::name` |
-| `StatedGuards` | `calls?` | every function the conditions call, written `pkg::name` where the package is known, the base packages R attaches on startup included, which the conditions leave out |
-| `GuardClause` | `requires` | the condition, see <code>GuardTerm</code> |
-| `GuardClause` | `rendered` | the condition in R syntax |
-| `GuardClause` | `at` | what fails if the condition does not hold: a `stop`, a condition of a `stopifnot`, or the call that rejects its argument |
-| `GuardClause` | `kind` | `explicit` if the function checks this itself, or `implicit` if R fails on it, as `"a" + 1` does |
-| `GuardClause` | `pure` | the failure comes before anything else the function does beyond computing a value, so nothing is left to undo |
-| `GuardClause` | `via?` | the calls this was inherited through, outermost first, if the condition is that of a function called |
-| `GuardClause` | `message?` | what the failure says: the literal message of a `stop`, or what R typically says when it rejects a value |
-| `GuardClause` | `under?` | what held on the way to the condition, outermost first, which <code>FunctionGuards.requires</code> only has as alternatives |
-| `FormalClaim` | `types?` | the value has one of these types (see <code>RValueType</code> ) |
-| `FormalClaim` | `unclassedTypes?` | the same, for a value without a class attribute, as those can bring methods of their own; only stated if it says more than <code>FormalClaim.types</code> |
-| `FormalClaim` | `values?` | a character value holds only these, or abbreviates one of them if <code>FormalClaim.partial</code> is set, numbers and logicals are only stated for a value that is one |
-| `FormalClaim` | `partial?` | the <code>FormalClaim.values</code> are matched partially, as `match.arg` does |
-| `FormalClaim` | `classes?` | `class(x)` holds at least one of these, or `x` is an S4 object that `is` one, as `inherits` asks `is` for those |
-| `FormalClaim` | `bounds?` | the bounds of what the formal measures: `value` for a number without a class attribute, only stated if the formal is one, else `length`, `nchar`, `nrow`, `ncol`, `NROW`, or `NCOL`, which are taken to be whole numbers, as an S3 method of `length` returning anything else breaks its contract |
-| `FormalClaim` | `notNA?` | no element is `NA` |
-| `FormalClaim` | `callable?` | must be usable as a function: being one, naming one, or being bound to a name another function can be found by |
-| `FormalClaim` | `whole?` | every element is a whole number, as `trunc(x) == x` asks |
-| `FormalClaim` | `resolves?` | what the formal has to complete into a name that exists, like `paste0("f_", x)` |
-| `FormalClaim` | `cases?` | what holds in each of the cases a branch on the formal tells apart, like `if(is.logical(center)) ... else ...` |
-| `ClaimedRelation` | `holds` | the comparison in R syntax |
-| `ClaimedRelation` | `formals` | the formals it relates |
-| `ClaimedRelation` | `unless?` | what lets a call through instead, in R syntax |
-| `ClaimedRelation` | `unlessClaim?` | the same, as a claim, if it speaks of a single formal |
-| `ConditionalClaim` | `unless` | what lets a call through instead, in R syntax |
-| `GuardOrigin` | `r` | the R version the closure was read off, or for `builtin` the one the stated facts are taken for |
-| `GuardOrigin` | `date?` | when it was read off, as an ISO date, absent if unknown |
-| `GuardOrigin` | `pkg?` | the package the function is of, and its version |
-| `GuardReason` | `requires` | the condition in R syntax |
-| `GuardReason` | `kind` | see <code>GuardClause.kind</code> |
-| `GuardReason` | `fails` | the code that fails, as it is written |
-| `GuardReason` | `brief?` | the same, shortened to what a reader needs next to the message: `stop(...)` for a call raising it, or the `if (cond) ...` whose condition R rejects |
-| `GuardReason` | `reads?` | the condition in words, where it uses notation of flowR's own, see <code>readingOf</code> |
-| `GuardReason` | `formals?` | the formals the condition speaks of |
-| `GuardReason` | `via?` | the calls the condition is inherited through, outermost first, by the function they call, written `pkg::name` where the package is known |
-| `GuardReason` | `message?` | see <code>GuardClause.message</code> |
-| `GuardReason` | `loc?` | Where the failing code is: the function it is written in (`pkg::name` where the package is known, a helper for a condition inherited through <code>GuardReason.via</code> ) and its line and column counted from the line that function's definition starts on, in the code analyzed. For the base table that is the closure as R prints it, since base R keeps no source references. |
-
-</details>
 
 <h3 id="Examples">Examples</h3>
 
@@ -283,18 +157,12 @@ f <- function(x) {
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **inspect-fn-guards**\
 &nbsp;&nbsp;- Function **19** (1.6-4.1) requires (!is.function(x) && !is.environment(x) && !is.symbol(x) && !is.call(x) || is.object(x)) && x >= 0 && !identical(oldClass(x), "factor") && !identical(oldClass(x), c("ordered", "factor")) && !identical(oldClass(x), "Date") && !identical(oldClass(x), c("POSIXct", "POSIXt")) && !identical(oldClass(x), c("POSIXlt", "POSIXt")) && !identical(oldClass(x), "difftime") && (is.numeric(x) || is.logical(x) || is.complex(x) || is.object(x))\
 &nbsp;&nbsp;&nbsp;&nbsp;x (required): logical, integer, double, or complex, unless classed\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;checked by: x >= 0
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 _As the code is pretty long, we inhibit pretty printing and syntax highlighting (JSON, hiding built-in):_
 
@@ -323,18 +191,12 @@ f <- function(x) {
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **inspect-fn-guards**\
 &nbsp;&nbsp;- Function **19** (1.6-4.1) requires x >= 0\
 &nbsp;&nbsp;&nbsp;&nbsp;x (required): logical, integer, double, or complex, unless classed\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;checked by: x >= 0
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"inspect-fn-guards":{".meta":{},"guards":{"19":{"requires":"x >= 0","pure":"x >= 0","clauses":[{"requires":{"kind":"call","fn":">=","args":[{"value":{"kind":"formal","name":"x"}},{"value":{"kind":"constant","lexeme":"0","value":0}}],"pkg":"base","known":true},"rendered":"x >= 0","at":11,"kind":"explicit","message":"negative","pure":true,"under":[{"kind":"call","fn":"<","args":[{"value":{"kind":"formal","name":"x"}},{"value":{"kind":"constant","lexeme":"0","value":0}}],"pkg":"base","known":true}]}],"conditions":{"x":["x >= 0"]},"formals":{"x":{"unclassedTypes":["logical","integer","double","complex"]}},"relations":[],"conditional":[],"required":["x"]}}},".meta":{}}

@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:57:55 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Inspect Entity Query">Inspect Entity Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Lists the plots and tables the code builds and what each of them shows.\
@@ -21,9 +21,7 @@ None of this is hard-coded in the query: the built-in definition of each functio
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **inspect-entity** (29 ms)\
+Query: **inspect-entity** (44 ms)\
 &nbsp;&nbsp;&nbsp;**plot**  _ggplot (node 25) as p on pdf to cars.pdf_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_shown:_ node 55\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_layers:_ ggplot + aes\
@@ -40,10 +38,6 @@ Query: **inspect-entity** (29 ms)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_caption:_ "The first cars"
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"inspect-entity":{".meta":{},"entities":[{"id":25,"kind":"plot","function":"ggplot","name":"p","layers":[{"id":25,"function":"ggplot"},{"id":23,"function":"aes"}],"data":["mtcars"],"columns":["wt","mpg","cyl"],"marks":[],"facets":{"x":[{"id":13,"code":"wt","mapped":true}],"y":[{"id":15,"code":"mpg","mapped":true}],"color":[{"id":21,"code":"factor(cyl)","mapped":true}],"x-label":[{"id":13,"code":"wt","value":"wt","default":true}],"y-label":[{"id":15,"code":"mpg","value":"mpg","default":true}],"legend-title":[{"id":21,"code":"factor(cyl)","value":"factor(cyl)","default":true}],"legend-position":[{"id":25,"code":"\"right\"","value":"right","default":true}]},"comments":["Figure 1: weight against mileage"],"device":{"id":7,"function":"pdf","file":"cars.pdf"},"file":"cars.pdf","shown":55,"parts":[25,7,57,55,23]},{"id":71,"kind":"table","function":"kable","layers":[{"id":71,"function":"kable"}],"data":["mtcars"],"marks":[],"facets":{"caption":[{"id":69,"code":"\"The first cars\"","value":"The first cars"}]},"parts":[71]}]},".meta":{}}
@@ -68,7 +62,7 @@ kable(head(mtcars), caption = "The first cars")
 ```
 
 </details>
-	
+
 </details>
 
 Use the query to find a figure or table by what it shows, for example the plot titled "fuel" in a long analysis (see the examples below),
@@ -172,73 +166,10 @@ class EntityFacetValues{
     #91;F in EntityFacet#93;?#58; FacetValue#91;#93;
 }
 click EntityFacetValues href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/inspect-entity-query/inspect-entity-query-format.ts#L68" "Every #60;code#62;FacetValue#60;/code#62; the calls building an entity give for each facet, in the order of the calls."
-class EntityLabel{
-    text#58; FacetValue
-    x?#58; FacetValue
-    y?#58; FacetValue
-}
-click EntityLabel href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/inspect-entity-query/inspect-entity-query-format.ts#L38" "Text placed into a plot, like #96;text(2, 3, #34;peak#34;)#96; or #96;annotate(#34;text#34;, x = 2, y = 3, label = #34;peak#34;)#96;."
-class EntityScale{
-    id#58; NodeId
-    function#58; string
-    continuous#58; boolean
-}
-click EntityScale href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/inspect-entity-query/inspect-entity-query-format.ts#L45" "A scale of a plot, like #96;scale#95;x#95;log10()#96;."
-class EntityDevice{
-    id#58; NodeId
-    function#58; string
-    file?#58; string
-}
-click EntityDevice href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/inspect-entity-query/inspect-entity-query-format.ts#L53" "The graphics device a plot is drawn on, like #96;pdf(#34;a.pdf#34;)#96;."
-class FacetValue{
-    id#58; NodeId
-    code#58; string
-    value?#58; unknown
-    mapped?#58; true
-    default?#58; true
-    overridden?#58; true
-}
-click FacetValue href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/inspect-entity-query/inspect-entity-query-format.ts#L22" "The value of an argument setting a facet. When flowR cannot tell the value, the code stands for it."
 InspectEntityQueryResult --> Entity : entities
 Entity --> EntityLayer : layers
 Entity --> EntityFacetValues : facets
-Entity --> EntityLabel : labels?
-Entity --> EntityScale : scales?
-Entity --> EntityDevice : device?
-EntityFacetValues --> FacetValue : #91;F in EntityFacet#93;?
-EntityLabel --> FacetValue : text
-EntityLabel --> FacetValue : x?
-EntityLabel --> FacetValue : y?
 ```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
-|---|---|---|
-| `Entity` | `id` | the call creating it, like `ggplot(...)` |
-| `Entity` | `function` | the function creating it, like `ggplot` or `kable` |
-| `Entity` | `name?` | the variable it is assigned to |
-| `Entity` | `layers` | the calls telling something about it, as `ggplot`, `geom_point`, `labs`, after the setters it reads, as `par` or `theme_set` |
-| `Entity` | `data?` | the variables it reads, like the data frame it shows |
-| `Entity` | `columns?` | the columns its mappings name, like `cyl` in `aes(colour = cyl)` |
-| `Entity` | `marks` | what it draws; a plot drawing more than one kind of mark combines them |
-| `Entity` | `panels?` | for a composite, the plots it arranges |
-| `Entity` | `comments?` | the comments directly above the statement creating it, without the `#` |
-| `Entity` | `file?` | the file it ends up in, through a device, a copy of one (`dev.copy`), or `ggsave` |
-| `Entity` | `shown?` | For a plot object, like a ggplot, built step by step and shown at several places, each place shows a version of its own with the parts reaching it: the node showing this version, the statement echoing it, `print(p)` or `ggsave("a.png", p)`. Missing for a plot never shown or drawn at once. |
-| `Entity` | `extends?` | the <code>Entity#shown</code> node of the version this one adds to |
-| `Entity` | `parts` | every call building it, the creating one first |
-| `EntityScale` | `continuous` | whether it maps numbers (`true`) or categories (`false`) |
-| `EntityDevice` | `id` | the call opening it |
-| `EntityDevice` | `file?` | the file it writes, if it writes one |
-| `FacetValue` | `id` | the argument |
-| `FacetValue` | `code` | the code of the argument |
-| `FacetValue` | `value?` | the value R computes for it: a string, number, logical, or a vector of them; missing if flowR cannot tell |
-| `FacetValue` | `mapped?` | set by a mapping like `aes(colour = cyl)`, so the code names a column of the data instead of a value |
-| `FacetValue` | `default?` | no argument sets it, R uses this value by default (the `id` is then the call it is the default of) |
-| `FacetValue` | `overridden?` | a later value replaces it, as `labs(title = "B")` replaces an earlier `labs(title = "A")`, an argument of `plot` what `par` set, or `theme_update` what `theme_set` set |
-
-</details>
 
 <h3 id="Examples">Examples</h3>
 
@@ -260,9 +191,7 @@ legend("topleft", legend = c("cars", "trend"))
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **inspect-entity** (9 ms)\
+Query: **inspect-entity** (12 ms)\
 &nbsp;&nbsp;&nbsp;**plot** "Stopping" _plot (node 17) _\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_layers:_ plot + lines + legend\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_marks:_ points and lines\
@@ -274,10 +203,6 @@ Query: **inspect-entity** (9 ms)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_defaults:_ plot-type "p", color "black", shape 1, size 1, line-type "solid", line-width 1
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"inspect-entity":{".meta":{},"entities":[{"id":17,"kind":"plot","function":"plot","layers":[{"id":17,"function":"plot"},{"id":24,"function":"lines"},{"id":36,"function":"legend"}],"data":["cars"],"marks":["draws-points","draws-lines"],"facets":{"title":[{"id":4,"code":"\"Stopping\"","value":"Stopping"}],"x-label":[{"id":7,"code":"\"Speed\"","value":"Speed"}],"x-limits":[{"id":15,"code":"c(0, 30)","value":[0,30]}],"legend-position":[{"id":26,"code":"\"topleft\"","value":"topleft"}],"legend":[{"id":34,"code":"c(\"cars\", \"trend\")","value":["cars","trend"]}],"plot-type":[{"id":17,"code":"\"p\"","value":"p","default":true}],"color":[{"id":17,"code":"\"black\"","value":"black","default":true}],"shape":[{"id":17,"code":"1","value":1,"default":true}],"size":[{"id":17,"code":"1","value":1,"default":true}],"line-type":[{"id":24,"code":"\"solid\"","value":"solid","default":true}],"line-width":[{"id":24,"code":"1","value":1,"default":true}]},"parts":[17,24,36]}]},".meta":{}}
@@ -306,9 +231,7 @@ p + labs(title = "B")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **inspect-entity** (14 ms)\
+Query: **inspect-entity** (18 ms)\
 &nbsp;&nbsp;&nbsp;**plot** "A" _ggplot (node 15) as p_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_shown:_ node 26\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_layers:_ ggplot + aes + geom_point + labs\
@@ -330,10 +253,6 @@ Query: **inspect-entity** (14 ms)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_defaults:_ x-label "displ", y-label "hwy", legend-position "right", color "black", shape 19, size 1.5
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"inspect-entity":{".meta":{},"entities":[{"id":15,"kind":"plot","function":"ggplot","name":"p","layers":[{"id":15,"function":"ggplot"},{"id":13,"function":"aes"},{"id":17,"function":"geom_point"},{"id":23,"function":"labs"}],"data":["mpg"],"columns":["displ","hwy"],"marks":["draws-points"],"facets":{"x":[{"id":9,"code":"displ","mapped":true}],"y":[{"id":11,"code":"hwy","mapped":true}],"title":[{"id":21,"code":"\"A\"","value":"A"}],"x-label":[{"id":9,"code":"displ","value":"displ","default":true}],"y-label":[{"id":11,"code":"hwy","value":"hwy","default":true}],"legend-position":[{"id":15,"code":"\"right\"","value":"right","default":true}],"color":[{"id":17,"code":"\"black\"","value":"black","default":true}],"shape":[{"id":17,"code":"19","value":19,"default":true}],"size":[{"id":17,"code":"1.5","value":1.5,"default":true}]},"shown":26,"parts":[15,17,23,26,13]},{"id":15,"kind":"plot","function":"ggplot","layers":[{"id":15,"function":"ggplot"},{"id":13,"function":"aes"},{"id":17,"function":"geom_point"},{"id":23,"function":"labs"},{"id":32,"function":"labs"}],"data":["mpg"],"columns":["displ","hwy"],"marks":["draws-points"],"facets":{"x":[{"id":9,"code":"displ","mapped":true}],"y":[{"id":11,"code":"hwy","mapped":true}],"title":[{"id":21,"code":"\"A\"","value":"A","overridden":true},{"id":30,"code":"\"B\"","value":"B"}],"x-label":[{"id":9,"code":"displ","value":"displ","default":true}],"y-label":[{"id":11,"code":"hwy","value":"hwy","default":true}],"legend-position":[{"id":15,"code":"\"right\"","value":"right","default":true}],"color":[{"id":17,"code":"\"black\"","value":"black","default":true}],"shape":[{"id":17,"code":"19","value":19,"default":true}],"size":[{"id":17,"code":"1.5","value":1.5,"default":true}]},"shown":33,"extends":26,"parts":[15,17,23,32,33,13]}]},".meta":{}}
@@ -358,9 +277,7 @@ plot(cars, main = "Stopping")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **inspect-entity** (7 ms)\
+Query: **inspect-entity** (9 ms)\
 &nbsp;&nbsp;&nbsp;**plot** "Stopping" _plot (node 16) _\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_layers:_ plot\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_marks:_ points\
@@ -368,10 +285,6 @@ Query: **inspect-entity** (7 ms)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_defaults:_ plot-type "p", color "black", shape 1, size 1
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"inspect-entity":{".meta":{},"entities":[{"id":16,"kind":"plot","function":"plot","layers":[{"id":16,"function":"plot"}],"data":["cars"],"marks":["draws-points"],"facets":{"title":[{"id":14,"code":"\"Stopping\"","value":"Stopping"}],"plot-type":[{"id":16,"code":"\"p\"","value":"p","default":true}],"color":[{"id":16,"code":"\"black\"","value":"black","default":true}],"shape":[{"id":16,"code":"1","value":1,"default":true}],"size":[{"id":16,"code":"1","value":1,"default":true}]},"parts":[16]}]},".meta":{}}
@@ -396,19 +309,13 @@ plot(cars)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **inspect-entity** (8 ms)\
+Query: **inspect-entity** (13 ms)\
 &nbsp;&nbsp;&nbsp;**table**  _kable (node 6) _\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_layers:_ kable\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_data:_ cars\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_caption:_ "Cars"
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"inspect-entity":{".meta":{},"entities":[{"id":6,"kind":"table","function":"kable","layers":[{"id":6,"function":"kable"}],"data":["cars"],"marks":[],"facets":{"caption":[{"id":4,"code":"\"Cars\"","value":"Cars"}]},"parts":[6]}]},".meta":{}}

@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Input Sources Query">Input Sources Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Classify the input sources of function calls\
@@ -53,7 +53,7 @@ server <- function(input, output, session) {
 
 _Results (prettified and summarized):_
 
-Query: **input-sources** (38 ms)\
+Query: **input-sources** (29 ms)\
 &nbsp;&nbsp;&nbsp;╰ Input Sources for 2@system\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 2.16-43 (id: 18), type: ["const","param","dconst"], trace: known
 
@@ -161,18 +161,6 @@ InputSources --> InputSource
 InputSource --> ConstantValue : value?
 ```
 
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
-|---|---|---|
-| `InputSourcesQueryResult` | `results` | For each query key, a list of classified input sources (each with id and all traces) |
-| `InputSource` | `cds?` | if the trace is affected by control dependencies, they are classified too, this is a duplicate free array |
-| `InputSource` | `name?` | Argument name when this source originates from a named argument of the criterion function call, or the accessed field when it originates from a <code>LinkedInputObject</code> (e.g. `n` for `input$n`). |
-| `InputSource` | `value?` | the concrete scalar value when the source is a constant or a pure alias of one |
-| `InputSource` | `declaredAt?` | where the framework entry this source reads is declared, e.g. the `textInput("n", ...)` behind an `input$n` |
-
-</details>
-
 <h3 id="Examples">Examples</h3>
 
 <h4 id="Where_32_a_32_value_32_comes_32_from">Where a value comes from</h4>
@@ -190,17 +178,11 @@ print(d)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **input-sources** (9 ms)\
+Query: **input-sources** (11 ms)\
 &nbsp;&nbsp;&nbsp;╰ Input Sources for 2@d\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 2.7 (id: 7), type: ["file"], trace: alias
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"input-sources":{".meta":{},"results":{"2@d":[{"id":7,"types":["file"],"trace":"alias"}]}},".meta":{}}
@@ -225,17 +207,11 @@ print(d)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **input-sources** (8 ms)\
+Query: **input-sources** (9 ms)\
 &nbsp;&nbsp;&nbsp;╰ Input Sources for 2@d\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 2.7 (id: 7), type: ["file"], trace: alias
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"input-sources":{".meta":{},"results":{"2@d":[{"id":7,"types":["file"],"trace":"alias"}]}},".meta":{}}

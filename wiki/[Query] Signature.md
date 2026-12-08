@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Signature Query">Signature Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Inspects the signature database: packages, function signatures, source and documentation links.\
@@ -105,141 +105,10 @@ class SignaturePackageView{
     functions#58; SignatureFunctionView#91;#93;
 }
 click SignaturePackageView href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/signature-query/signature-query-format.ts#L152" "the full view of a package as stored in the signature database"
-class SignatureFunctionView{
-    guards?#58; StatedGuards
-    name#58; BrandedIdentifier
-    package#58; BrandedNamespace
-    version?#58; string
-    exported#58; boolean
-    properties#58; string#91;#93;
-    parameters#58; SignatureParameterView#91;#93;
-    callees#58; BrandedIdentifier#91;#93;
-    file?#58; string
-    line?#58; number
-    sourceUrl?#58; string
-    docUrl?#58; string
-    manUrl?#58; string
-    s3generic?#58; boolean
-    s3methods?#58; BrandedIdentifier#91;#93;
-    s3method?#58; #123; generic#58; BrandedIdentifier, class#58; string, package#58; Bra...
-    s4group?#58; #123; group#58; BrandedIdentifier, viaGroup?#58; boolean, members?#58;...
-    callGraph?#58; string
-    flowr?#58; SignatureFlowrView
-    flowrOnly?#58; boolean
-}
-click SignatureFunctionView href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/signature-query/signature-query-format.ts#L76" "the detailed view of a single function within a package"
-class SignatureMatchView{
-    package#58; BrandedNamespace
-    name#58; BrandedIdentifier
-    exported#58; boolean
-    version?#58; string
-    file?#58; string
-    line?#58; number
-    sourceUrl?#58; string
-    docUrl?#58; string
-    manUrl?#58; string
-    parameters?#58; BrandedIdentifier#91;#93;
-    matchedParameters?#58; BrandedIdentifier#91;#93;
-    flowrOnly?#58; boolean
-}
-click SignatureMatchView href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/signature-query/signature-query-format.ts#L184" "a compact hit from a wildcard function search"
-class SignaturePackageMatch{
-    name#58; BrandedNamespace
-    base#58; boolean
-    cran#58; boolean
-    latest?#58; string
-    versions?#58; string#91;#93;
-    cranPage?#58; string
-}
-click SignaturePackageMatch href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/signature-query/signature-query-format.ts#L209" "a hit from a wildcard package search"
-class SignatureDependencyView{
-    type#58; string
-    name#58; BrandedNamespace
-    constraint?#58; string
-}
-click SignatureDependencyView href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/signature-query/signature-query-format.ts#L145" "one declared dependency of a package"
-class StatedGuards{
-    required?#58; BrandedIdentifier#91;#93;
-    formals?#58; Readonly#60;Record#60;BrandedIdentifier, FormalClaim#62;#62;
-    origin?#58; GuardOrigin
-    because?#58; GuardReason#91;#93;
-    methodOf?#58; #123; generic#58; string, class#58; string #125;
-    dispatches?#58; BrandedIdentifier
-    methods?#58; string#91;#93;
-    calls?#58; string#91;#93;
-}
-click StatedGuards href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/built-in-guards.ts#L42" "What is known about a function without a program to read it from#58; #60;code#62;FunctionGuards#60;/code#62; without the clauses, which point at code."
-class SignatureParameterView{
-    name#58; BrandedIdentifier
-    props#58; ArgProps
-    default?#58; string
-}
-click SignatureParameterView href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/signature-query/signature-query-format.ts#L68" "one parameter of a function signature"
 SignatureQueryResult --> SignatureDatabaseView : databases
 SignatureQueryResult --> ShardStatus : shards?
 SignatureQueryResult --> SignaturePackageView : package?
-SignatureQueryResult --> SignatureFunctionView : function?
-SignatureQueryResult --> SignatureMatchView : matches?
-SignatureQueryResult --> SignaturePackageMatch : packages?
-SignaturePackageView --> SignatureDependencyView : dependencies
-SignaturePackageView --> SignatureFunctionView : functions
-SignatureFunctionView --> StatedGuards : guards?
-SignatureFunctionView --> SignatureParameterView : parameters
 ```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
-|---|---|---|
-| `SignatureQueryResult` | `shards?` | per-shard load state of the sharded sources (which shards this session has opened and unpacked); summary only |
-| `SignatureQueryResult` | `builtInCount?` | how many names flowR's own built-in configuration states, which every lookup falls back to when no loaded database records the name (so this stays non-zero even with no database mounted at all); summary only |
-| `SignatureQueryResult` | `package?` | set when a single package was requested and found |
-| `SignatureQueryResult` | `function?` | set when a single function was requested and found |
-| `SignatureQueryResult` | `matches?` | function hits from a wildcard search |
-| `SignatureQueryResult` | `searched?` | how many functions the search examined against the filters (only interesting when it exceeds the hit count) |
-| `SignatureQueryResult` | `latestOnly?` | whether the search covered only the latest version of each package, so historical releases were skipped |
-| `SignatureQueryResult` | `packages?` | package hits from a wildcard package search (no function given) |
-| `SignatureQueryResult` | `truncated?` | whether the match list was capped |
-| `SignatureQueryResult` | `message?` | a not-found / disabled note, with optional near-match suggestions |
-| `SignatureQueryResult` | `builtInSuggestions?` | near-match suggestions that only flowR's built-in configuration states, kept apart from <code>suggestions</code> so a name the database records is never confused with one it does not |
-| `ShardStatus` | `id` | the shard id, e.g. `current-top` (its `base`/`current`/`history` prefix is the scope it belongs to) |
-| `ShardStatus` | `compressed` | whether the shard ships only as a compressed `.br`/`.zst` bundle (so it must be unpacked to be read) |
-| `ShardStatus` | `accessed` | whether this session has opened (mounted) the shard |
-| `ShardStatus` | `unpacked` | whether the shard's decompressed cache exists on disk (unpacked, this session or an earlier one) |
-| `SignaturePackageView` | `resolved?` | the version the analyzer resolved the package to, if it differs from <code>version</code> |
-| `SignaturePackageView` | `cranUrl?` | the CRAN source tarball url, when known |
-| `SignaturePackageView` | `cranPage?` | the CRAN package landing page (`cran.r-project.org/package=<pkg>`), for CRAN packages |
-| `SignaturePackageView` | `repoUrl?` | the package's read-only CRAN GitHub mirror (`github.com/cran/<pkg>`), for CRAN packages |
-| `SignaturePackageView` | `coreVersions?` | for a base package: the R releases it was part of core, ascending |
-| `SignaturePackageView` | `attaches?` | The packages that end up on the search path together with this one, its `Depends` and a meta-package's core set, and theirs in turn, so that <code>exportsTotal</code> is not mistaken for everything `library(<name>)` brings into scope. Only what the database states; the analysis itself answers with `Dataflow.library.attaches`. |
-| `SignatureFunctionView` | `guards?` | what a call of this function of R has to fulfill, see <code>FunctionSemantics.builtInGuards</code> |
-| `SignatureFunctionView` | `sourceUrl?` | deep link to the definition on the read-only GitHub mirror of the sources (CRAN, or R's own for a base package) |
-| `SignatureFunctionView` | `docUrl?` | best-effort documentation link (R's own manual for base R, rdrr.io for CRAN), when the name maps to a documentable topic |
-| `SignatureFunctionView` | `manUrl?` | link to the `.Rd` help source *at the queried version*, which <code>docUrl</code> cannot offer (it serves the current release alone) |
-| `SignatureFunctionView` | `s3generic?` | whether the function looks like an S3 generic (has `<generic>.<class>` dispatch targets in the same package) |
-| `SignatureFunctionView` | `s3methods?` | the `<generic>.<class>` dispatch targets found in the same package |
-| `SignatureFunctionView` | `s3method?` | when the function is an S3 method, the generic it dispatches for (`print.rema` is `print` in `base`, class `rema`); lazily computed |
-| `SignatureFunctionView` | `s4group?` | The S4 group generic the name belongs to (`sin` is in `Math`, `+` in `Arith`). `viaGroup` says the view was answered by the package's entry for the group rather than by one for the name itself: a `setMethod('Math', 'cls', ...)` answers every member of the group at once, and that is what a `sin(x)` call on such a class dispatches to. A member is often documented only under its `sin,cls-method` Rd alias, which is why such a name can carry `no-doc` and still have a help page. `members` lists every name the group entry answers for, present whenever the entry found is the group itself, with `Ops` flattened to its operators (see <code>groupGenericMembers</code> ). |
-| `SignatureFunctionView` | `callGraph?` | a mermaid.live link visualizing the transitive call graph from this function (only when requested with `--cg`) |
-| `SignatureFunctionView` | `flowr?` | what flowR itself states about the function, from the built-in environment of the analysis |
-| `SignatureFunctionView` | `flowrOnly?` | whether the whole view comes from flowR's built-in definition because the database has no entry: the primitives and operators (`+`, `[`, `if`) that appear in no package's sources, and anything a flowR configuration adds. |
-| `SignatureMatchView` | `docUrl?` | best-effort documentation link, see <code>SignatureFunctionView.docUrl</code> |
-| `SignatureMatchView` | `manUrl?` | link to the `.Rd` help source at the queried version, see <code>SignatureFunctionView.manUrl</code> |
-| `SignatureMatchView` | `parameters?` | a preview of the function's parameters (the ones a parameter/required filter matched first), when such a filter is active |
-| `SignatureMatchView` | `matchedParameters?` | the subset of <code>parameters</code> that the `--param` filter actually matched, so the renderer can highlight them |
-| `SignatureMatchView` | `flowrOnly?` | whether the hit comes from flowR's built-in configuration instead of a signature database, which is what a search falls back to when no database records the name (see <code>SignatureFunctionView.flowrOnly</code> ). Such a hit states no version, location, or export status: flowR's configuration records none of those. |
-| `SignaturePackageMatch` | `versions?` | the versions matching the version spec (present only for a versioned search) |
-| `StatedGuards` | `required?` | see <code>FunctionGuards.required</code> |
-| `StatedGuards` | `formals?` | see <code>FunctionGuards.formals</code> |
-| `StatedGuards` | `origin?` | where they come from and which R they hold for, see <code>GuardOrigin</code> |
-| `StatedGuards` | `because?` | why each part of <code>StatedGuards.requires</code> is in effect |
-| `StatedGuards` | `methodOf?` | the S3 generic it is a method of, written `pkg::name`, and the class it is the method for |
-| `StatedGuards` | `dispatches?` | for an S3 generic, the formal it dispatches on |
-| `StatedGuards` | `methods?` | for an S3 generic, its methods, each written `pkg::name` |
-| `StatedGuards` | `calls?` | every function the conditions call, written `pkg::name` where the package is known, the base packages R attaches on startup included, which the conditions leave out |
-| `SignatureParameterView` | `props` | bitfield of <code>ArgProp</code> : what the database states about the parameter, `0` when it states nothing |
-
-</details>
 
 <h3 id="Examples">Examples</h3>
 
@@ -257,9 +126,7 @@ x <- 1
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **signature** (36 ms)\
+Query: **signature** (43 ms)\
 &nbsp;&nbsp;&nbsp;╰ **stats**::**sd** v4.5.3\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **sd**(_x_, _na.rm_ = _FALSE_)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _contracts of R 4.6.1, updated 2026-11-17_\
@@ -273,10 +140,6 @@ Query: **signature** (36 ms)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _calls_ (5): sqrt, is.vector, is.factor, as.double, var
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"signature":{".meta":{},"databases":[{"scope":"current","version":2,"date":"2026-07-19"},{"scope":"base","version":2,"date":"2026-07-19"},{"scope":"history","version":2,"date":"2026-07-19"}],"packageCount":23765,"sourceCount":3,"function":{"name":"sd","package":"stats","version":"4.5.3","exported":true,"properties":["exported"],"parameters":[{"name":"x","props":2},{"name":"na.rm","props":0,"default":"FALSE"}],"callees":["sqrt","is.vector","is.factor","as.double","var"],"guards":{"requires":"is.vector(x) || is.factor(x) || !is.function(x) && !is.environment(x) && !is.symbol(x) && !is.call(x) && !is.expression(x) || is.object(x)","calls":["base::is.vector","base::is.factor","base::!","base::is.function","base::is.environment","base::is.symbol","base::is.call","base::is.expression","base::is.object"],"required":["x"],"formals":{"x":{"unclassedTypes":["NULL","logical","integer","double","complex","character","raw","list","pairlist","expression","other"]}},"because":[{"requires":"is.vector(x) || is.factor(x) || !is.function(x) && !is.environment(x) && !is.symbol(x) && !is.call(x) && !is.expression(x) || is.object(x)","kind":"implicit","fails":"as.double(x)","formals":["x"],"message":"cannot coerce to vector","loc":{"fn":"stats::sd","line":2,"column":51}}],"origin":{"source":"base-table","r":"4.6.1","date":"2026-11-17","pkg":"stats","version":"4.6.1"}},"file":"R/sd.R","line":19,"sourceUrl":"https://github.com/wch/r-source/blob/R-4-5-branch/src/library/stats/R/sd.R#L19","docUrl":"https://stat.ethz.ch/R-manual/R-devel/library/stats/html/sd.html","manUrl":"https://github.com/wch/r-source/blob/R-4-5-branch/src/library/stats/man/sd.Rd","flowr":{"props":["pure"],"args":[{"name":"x","roles":["forced","value"]},{"name":"na.rm","roles":["forced","value"]}]}}},".meta":{}}
@@ -302,9 +165,7 @@ x <- 1
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **signature** (3 ms)\
+Query: **signature** (4 ms)\
 &nbsp;&nbsp;&nbsp;╰ **23765** packages across 3 sources\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **2909** names come from flowR's built-in configuration _(the [flowR built-in] fallback, answered even when no database records them)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ current v2_ (2026-07-19)_\
@@ -316,10 +177,6 @@ Query: **signature** (3 ms)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _history_: history-rest accessed
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"signature":{".meta":{},"databases":[{"scope":"current","version":2,"date":"2026-07-19"},{"scope":"base","version":2,"date":"2026-07-19"},{"scope":"history","version":2,"date":"2026-07-19"}],"packageCount":23765,"sourceCount":3,"shards":[{"id":"base-current","compressed":true,"accessed":true,"unpacked":true},{"id":"base-full","compressed":true,"accessed":true,"unpacked":true},{"id":"current-top","compressed":true,"accessed":true,"unpacked":true},{"id":"current-rest","compressed":true,"accessed":false,"unpacked":true},{"id":"history-rest","compressed":true,"accessed":true,"unpacked":true}],"builtInCount":2909},".meta":{}}

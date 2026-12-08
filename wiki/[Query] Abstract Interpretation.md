@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Abstract Interpretation Query">Abstract Interpretation Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns the abstract values inferred for every expression or at specific locations.\
@@ -47,56 +47,10 @@ class AbsintQueryDomain{
     = typeof AbsintQueryInferences#91;AbsintType#93; extends #123; domain...
 }
 click AbsintQueryDomain href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/absint-query/absint-query-format.ts#L100" ""
-class StateDomain{
-    = unknown
-}
-click StateDomain href "https://github.com/flowr-analysis/flowr/tree/main/src/abstract-interpretation/domains/state-domain.ts#L5" "An interface for state#45;like domains that store abstract values for AST nodes."
-class AbsintQueryDomains{
-    = ReturnType#60;typeof AbsintQueryInferences#91;AbsintType#93;#91;#39;crea...
-}
-click AbsintQueryDomains href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/absint-query/absint-query-format.ts#L94" "The abstract domains of the analysis performed by an abstract interpretation query"
-class FileFilterSuffix{
-    = #39;#39; | #96;($#123;string#125;)#96;
-}
-click FileFilterSuffix href "https://github.com/flowr-analysis/flowr/tree/main/src/slicing/criterion/parse.ts#L13" "An optional #96;(file#45;regex)#96; suffix restricting a criterion to nodes stemming from a matching file."
-class AbsintAnalysis{
-    domains#58; Required#60;Domains#62;
-    semantics#58; DomainSemantics#60;Domains#62;
-    reductions?#58; ProductReduction#60;Partial#60;Domains#62;#62;#91;#93;
-    collapseOnBottom?#58; boolean
-}
-click AbsintAnalysis href "https://github.com/flowr-analysis/flowr/tree/main/src/abstract-interpretation/absint-inference.ts#L51" "Represents an abstract interpretation analysis with the given domains, abstract semantics, and reduction functions."
-class DomainSemantics{
-    #91;Key in keyof Domains#93;#58; AbstractSemantics#60;StateDomain#60;Domains#91;Key#93;#62;#62;
-}
-click DomainSemantics href "https://github.com/flowr-analysis/flowr/tree/main/src/abstract-interpretation/absint-inference.ts#L43" "Represents the abstract semantics for each abstract domain in an analysis."
-class ProductReduction{
-    = (value#58; Product) =#62; Product
-}
-click ProductReduction href "https://github.com/flowr-analysis/flowr/tree/main/src/abstract-interpretation/domains/partial-product-domain.ts#L16" "A reduction function of a reduced product domain refining the abstract value based on the values of its sub abstract domains."
 AbsintQueryResult --> AbsintQueryStateDomain : result
 AbsintQueryResult --> SlicingCriterion : result
 AbsintQueryResult --> AbsintQueryDomain : result
-AbsintQueryStateDomain --> StateDomain
-AbsintQueryStateDomain --> AbsintQueryDomains
-SlicingCriterion --> FileFilterSuffix
-AbsintQueryDomain --> AbsintQueryDomains
-AbsintQueryDomains --> AbsintAnalysis
-AbsintAnalysis --> DomainSemantics : semantics
-AbsintAnalysis --> ProductReduction : reductions?
-DomainSemantics --> StateDomain : #91;Key in keyof Domains#93;
 ```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
-|---|---|---|
-| `AbsintAnalysis` | `domains` | The value abstract domains inferred by the analysis, mapping each domain name to an instance of the respective abstract domain |
-| `AbsintAnalysis` | `semantics` | The abstract semantics to apply for each of the abstract domains of the analysis |
-| `AbsintAnalysis` | `reductions?` | Optional reduction functions of the reduced product domain, refining the inferred abstract values based on the values of the other abstract domains |
-| `AbsintAnalysis` | `collapseOnBottom?` | Whether a node inferred as Bottom collapses the whole state to Bottom (default), or stays a regular entry, e.g. to mark the findings of a taint analysis |
-
-</details>
 
 <h3 id="Examples">Examples</h3>
 
@@ -114,17 +68,11 @@ d <- data.frame(a = 1:3)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **absint** (3 ms)\
+Query: **absint** (4 ms)\
 &nbsp;&nbsp;&nbsp;╰ $7: (colnames: [{"a"}, {}], cols: [1, 1], rows: [3, 3])\
 &nbsp;&nbsp;&nbsp;╰ $0: (colnames: [{"a"}, {}], cols: [1, 1], rows: [3, 3])
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"absint":{".meta":{},"result":{"domain":{"colnames":{"must":[],"may":"top"},"cols":[0,null],"rows":[0,null]}}},".meta":{}}
@@ -149,16 +97,10 @@ print(d)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **absint** (1 ms)\
+Query: **absint** (2 ms)\
 &nbsp;&nbsp;&nbsp;╰ 2@d: (colnames: [{"a"}, {}], cols: [1, 1], rows: [3, 3])
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"absint":{".meta":{},"result":[["2@d",{"colnames":{"must":["a"],"may":[]},"cols":[1,1],"rows":[3,3]}]]},".meta":{}}

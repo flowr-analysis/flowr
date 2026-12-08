@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Normalized AST Query">Normalized AST Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns the normalized AST of the given code.\
@@ -37,61 +37,10 @@ class Node{
     = RNode#60;ParentInformation#62;
 }
 click Node href "https://github.com/flowr-analysis/flowr/tree/main/src/clones/clone-ast.ts#L19" ""
-class RNodeWithParent{
-    = RNode#60;OtherInfo #38; ParentInformation#62;
-}
-click RNodeWithParent href "https://github.com/flowr-analysis/flowr/tree/main/src/r-bridge/lang-4.x/ast/model/processing/decorate.ts#L74" ""
-class RNode{
-    = RExpressionList#60;Info#62; | RFunctions#60;Info#62; | ROther#60;Info#62; |...
-}
-click RNode href "https://github.com/flowr-analysis/flowr/tree/main/src/r-bridge/lang-4.x/ast/model/model.ts#L237" "The #96;RNode#96; type is the union of all possible nodes in the R#45;ast. It should be used whenever you either not care what kind of node you are dealing with or if you want to handle all possible nodes. #60;p#62; All other subtypes (like #60;code#62;RLoopConstructs#60;/code#62; ) listed above can be used to restrict the kind of node. They do not have to be exclusive, some nodes can appear in multiple subtypes."
-class ParentInformation{
-    id#58; NodeId
-    parent#58; NodeId | undefined
-}
-click ParentInformation href "https://github.com/flowr-analysis/flowr/tree/main/src/r-bridge/lang-4.x/ast/model/processing/decorate.ts#L67" ""
-class RExpressionList{
-    type#58; RType.ExpressionList
-    grouping#58; undefined | #91;start#58; RSymbol#60;Info#62;, end#58; RSymbol#60;Info#62;#93;
-}
-click RExpressionList href "https://github.com/flowr-analysis/flowr/tree/main/src/r-bridge/lang-4.x/ast/model/nodes/r-expression-list.ts#L9" "Holds a list of expressions (and hence may be the root of an AST, summarizing all expressions in a file). The #96;grouping#96; property holds information on if the expression list is structural or created by a wrapper like #96;#123;#125;#96; or #96;()#96;."
-class Info{
-    graph#58; DataflowGraph
-    idMap#58; AstIdMap
-}
-click Info href "https://github.com/flowr-analysis/flowr/tree/main/src/linter/rules/secret-exfiltration.ts#L86" ""
-class RFunctions{
-    = RFunctionDefinition#60;Info#62; | RFunctionCall#60;Info#62; | RParame...
-}
-click RFunctions href "https://github.com/flowr-analysis/flowr/tree/main/src/r-bridge/lang-4.x/ast/model/model.ts#L183" "This subtype of #60;code#62;RNode#60;/code#62; represents all types related to functions (calls and definitions) in the normalized AST."
 NormalizedAstQueryResult --> NormalizedAst : normalized
 NormalizedAst --> AstIdMap : idMap
 NormalizedAst --> Node : ast
-AstIdMap --> RNodeWithParent
-Node --> RNode
-Node --> ParentInformation
-RNodeWithParent --> RNode
-RNodeWithParent --> ParentInformation
-RNode --> RExpressionList
-RNode --> Info
-RNode --> RFunctions
-RExpressionList --> Info : grouping
-Info --> AstIdMap : idMap
-RFunctions --> Info
 ```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
-|---|---|---|
-| `NormalizedAst` | `idMap` | Bidirectional mapping of ids to the corresponding nodes and the other way |
-| `NormalizedAst` | `ast` | The root of the AST with parent information |
-| `NormalizedAst` | `hasError?` | marks whether the AST contains potential syntax errors |
-| `ParentInformation` | `id` | uniquely identifies an AST-Node |
-| `ParentInformation` | `parent` | Links to the parent node, using an id so that the AST stays serializable |
-| `RExpressionList` | `grouping` | encodes wrappers like `{}` or `()` |
-
-</details>
 
 <h3 id="Examples">Examples</h3>
 
@@ -111,16 +60,10 @@ f <- function(x) x
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **normalized-ast** (2 ms)\
+Query: **normalized-ast** (4 ms)\
 &nbsp;&nbsp;&nbsp;╰ [Normalized AST](https://mermaid.live/view#base64:eyJjb2RlIjoiZmxvd2NoYXJ0IFREXG4gICAgbjcoW1wiUkV4cHJlc3Npb25MaXN0ICg3KVxuIFwiXSlcbiAgICBuNihbXCJSQmluYXJ5T3AgKDYpXG4jNjA7IzQ1O1wiXSlcbiAgICBuNyAtLT58XCJlbC1jLTBcInwgbjZcbiAgICBuMChbXCJSU3ltYm9sICgwKVxuZlwiXSlcbiAgICBuNiAtLT58XCJiaW4tbFwifCBuMFxuICAgIG41KFtcIlJGdW5jdGlvbkRlZmluaXRpb24gKDUpXG5mdW5jdGlvblwiXSlcbiAgICBuNiAtLT58XCJiaW4tclwifCBuNVxuICAgIG4yKFtcIlJQYXJhbWV0ZXIgKDIpXG54XCJdKVxuICAgIG41IC0tPnxcInBhcmFtLTBcInwgbjJcbiAgICBuMShbXCJSU3ltYm9sICgxKVxueFwiXSlcbiAgICBuMiAtLT58XCJwYXJhbS1uXCJ8IG4xXG4gICAgbjQoW1wiUkV4cHJlc3Npb25MaXN0ICg0KVxuIFwiXSlcbiAgICBuNSAtLT58XCJmdW4tYlwifCBuNFxuICAgIG4zKFtcIlJTeW1ib2wgKDMpXG54XCJdKVxuICAgIG40IC0tPnxcImVsLWMtMFwifCBuM1xuIiwibWVybWFpZCI6IntcImF1dG9TeW5jXCI6dHJ1ZX0ifQ==)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 _As the code is pretty long, we inhibit pretty printing and syntax highlighting (JSON, hiding built-in):_
 
@@ -148,16 +91,10 @@ for(i in 1:3) print(i)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **normalized-ast** (2 ms)\
 &nbsp;&nbsp;&nbsp;╰ [Normalized AST](https://mermaid.live/view#base64:eyJjb2RlIjoiZmxvd2NoYXJ0IFREXG4gICAgbjEwKFtcIlJFeHByZXNzaW9uTGlzdCAoMTApXG4gXCJdKVxuICAgIG45KFtcIlJGb3JMb29wICg5KVxuZm9yXCJdKVxuICAgIG4xMCAtLT58XCJlbC1jLTBcInwgbjlcbiAgICBuMChbXCJSU3ltYm9sICgwKVxuaVwiXSlcbiAgICBuOSAtLT58XCJmb3ItdmFyXCJ8IG4wXG4gICAgbjMoW1wiUkJpbmFyeU9wICgzKVxuIzU4O1wiXSlcbiAgICBuOSAtLT58XCJmb3ItdmVjXCJ8IG4zXG4gICAgbjEoW1wiUk51bWJlciAoMSlcbjFcIl0pXG4gICAgbjMgLS0+fFwiYmluLWxcInwgbjFcbiAgICBuMihbXCJSTnVtYmVyICgyKVxuM1wiXSlcbiAgICBuMyAtLT58XCJiaW4tclwifCBuMlxuICAgIG44KFtcIlJFeHByZXNzaW9uTGlzdCAoOClcbiBcIl0pXG4gICAgbjkgLS0+fFwiZm9yLWJcInwgbjhcbiAgICBuNyhbXCJSRnVuY3Rpb25DYWxsICg3KVxucHJpbnRcIl0pXG4gICAgbjggLS0+fFwiZWwtYy0wXCJ8IG43XG4gICAgbjQoW1wiUlN5bWJvbCAoNClcbnByaW50XCJdKVxuICAgIG43IC0tPnxcImNhbGwtbmFtZVwifCBuNFxuICAgIG42KFtcIlJBcmd1bWVudCAoNilcbmlcIl0pXG4gICAgbjcgLS0+fFwiY2FsbC1hcmctMVwifCBuNlxuICAgIG41KFtcIlJTeW1ib2wgKDUpXG5pXCJdKVxuICAgIG42IC0tPnxcImFyZy12XCJ8IG41XG4iLCJtZXJtYWlkIjoie1wiYXV0b1N5bmNcIjp0cnVlfSJ9)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 _As the code is pretty long, we inhibit pretty printing and syntax highlighting (JSON, hiding built-in):_
 

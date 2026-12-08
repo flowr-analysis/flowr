@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Linter Query">Linter Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Lints a given R script for common issues.\
@@ -51,64 +51,10 @@ class LintingResultsSuccess{
     #39;.meta#39;#58; LintingRuleMetadata#60;Name#62; #38; #123; searchTimeMs#58; number; proce...
 }
 click LintingResultsSuccess href "https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L157" ""
-class LintingResultsError{
-    error#58; unknown
-}
-click LintingResultsError href "https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L152" "For when a linting rule throws an error during execution"
-class LintingRuleResult{
-    = typeof LintingRules#91;Name#93; extends LintingRule#60;infer Resul...
-}
-click LintingRuleResult href "https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-rules.ts#L132" ""
-class LintingRuleMetadata{
-    = typeof LintingRules#91;Name#93; extends LintingRule#60;infer #95;Resu...
-}
-click LintingRuleMetadata href "https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-rules.ts#L130" ""
-class LintingRule{
-    createSearch#58; (config#58; Config, data#58; ReadonlyFlowrAnalysisProvider) =#62; ...
-    processSearchResult#58; (elements#58; Elements, config#58; Config, data#58; ReadonlyFlowrA...
-    prettyPrint#58; #123; #91;C in LintingPrettyPrintContext#93;#58; (result#58; Result, meta...
-    info#58; LinterRuleInformation#60;NoInfer#60;Config#62;#62;
-}
-click LintingRule href "https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L52" "The base interface for a linting rule, which contains all of its relevant settings. The registry of valid linting rules is stored in #60;code#62;LintingRules#60;/code#62; ."
-class Result{
-    = BaseQueryResult #38; Record#60;K, Record#60;NodeId, boolean#62;#62;
-}
-click Result href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/query-function-property.ts#L22" ""
-class Metadata{
-    sigdb#58; number
-    builtin#58; number
-}
-click Metadata href "https://github.com/flowr-analysis/flowr/tree/main/src/linter/rules/deprecated-functions.ts#L86" ""
 LinterQueryResult --> LintResultsByRule : results
 LintResultsByRule --> LintingResults : #91;L in LintingRuleNames#93;?
 LintingResults --> LintingResultsSuccess
-LintingResults --> LintingResultsError
-LintingResultsSuccess --> LintingRuleResult : results
-LintingResultsSuccess --> LintingRuleMetadata : #39;.meta#39;
-LintingRuleResult --> LintingRule
-LintingRuleResult --> Result
-LintingRuleMetadata --> LintingRule
-LintingRuleMetadata --> Metadata
-LintingRule --> Result : processSearchResult
-LintingRule --> Metadata : processSearchResult
-LintingRule --> Result : prettyPrint
-LintingRule --> Metadata : prettyPrint
 ```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
-|---|---|---|
-| `LinterQueryResult` | `results` | The results of the linter query, which returns a set of linting results for each rule that was executed. |
-| `LinterQueryResult` | `formatted?` | The findings rendered in the requested <code>format</code> , if one was requested. |
-| `LintingResultsError` | `error` | the error thrown |
-| `LintingRule` | `createSearch` | Creates a flowR search that will then be executed and whose results will be passed to <code>processSearchResult</code> . The analyzer the rule runs on is handed in as well, so a search built from flowR's built-ins can read the ones its <code>FlowrConfig</code> registered rather than the defaults. In the future, additional optimizations and transformations may be applied to the search between this function and <code>processSearchResult</code> . |
-| `LintingRule` | `processSearchResult` | Processes the search results of the search created through <code>createSearch</code> . This function is expected to return the linting results from this rule for the given search, ie usually the given script file. |
-| `LintingRule` | `prettyPrint` | A set of functions used to pretty-print the given linting result. By default, the <code>LintingResult#certainty</code> and whether any <code>LintingResult#quickFix</code> values are available is automatically printed alongside this information. |
-| `Metadata` | `sigdb` | Number of deprecated functions flagged by the sigdb |
-| `Metadata` | `builtin` | Number of deprecated functions flagged by the builtin config |
-
-</details>
 
 <h3 id="Examples">Examples</h3>
 
@@ -128,19 +74,13 @@ read.csv("i_do_not_exist.csv")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **linter** (29 ms)\
+Query: **linter** (47 ms)\
 &nbsp;&nbsp;&nbsp;╰ **File Path Validity** (file-path-validity):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ certain:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ Path `i_do_not_exist.csv` at 1.1-30\
 &nbsp;&nbsp;&nbsp;╰ _+25 rules with no findings (:query* to see all)_
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"linter":{"results":{"deprecated-functions":{"results":[],".meta":{"builtin":0,"sigdb":0}},"file-path-validity":{"results":[{"involvedId":3,"loc":[1,1,1,30],"filePath":"i_do_not_exist.csv","certainty":"certain"}],".meta":{"totalReads":1,"totalUnknown":0,"totalWritesBeforeAlways":0,"totalValid":0}},"seeded-randomness":{"results":[],".meta":{"consumerCalls":0,"callsWithFunctionProducers":0,"callsWithAssignmentProducers":0,"callsWithNonConstantProducers":0,"callsWithOtherBranchProducers":0}},"absolute-file-paths":{"results":[],".meta":{"totalConsidered":1,"totalUnknown":0}},"unused-definitions":{"results":[],".meta":{"totalConsidered":0}},"network-functions":{"results":[],".meta":{"totalCalls":0,"totalFunctionDefinitions":0}},"dataframe-access-validation":{"results":[],".meta":{"numOperations":0,"numAccesses":0,"totalAccessed":0}},"dead-code":{"results":[],".meta":{}},"useless-loop":{"results":[],".meta":{"numOfUselessLoops":0}},"problematic-inputs":{"results":[],".meta":{}},"stop-call":{"results":[],".meta":{"consideredNodes":0}},"roxygen-arguments":{"results":[],".meta":{}},"no-leaked-credentials":{"results":[],".meta":{"totalChecked":1}},"undefined-symbol":{"results":[],".meta":{"totalFunctionCalls":1,"totalVariableUses":0,"suppressed":{"installed":0,"loadedPackage":0,"enclosingScope":0,"nonStandardEval":0,"subscript":0,"unresolvedLibrary":0,"declaredGlobal":0,"notebookCell":0}}},"unused-import":{"results":[],".meta":{"totalConsidered":0,"totalUnresolved":0,"totalMultiPackage":0,"totalUnused":0}},"unclosed-connection":{"results":[],".meta":{"totalOpened":0,"totalClosed":0}},"overwritten-file":{"results":[],".meta":{"totalFiles":0}},"unescaped-arguments":{"results":[],".meta":{"totalCriticalArguments":0,"totalEscapedArguments":0}},"namespace-access":{"results":[],".meta":{"unresolved":0}},"secret-exfiltration":{"results":[],".meta":{"secretSinkCalls":0}},"process-state-in-session":{"results":[],".meta":{"sessionFunctions":0}},"call-contracts":{"results":[],".meta":{"checkedCalls":0}},"interactive-functions":{"results":[],".meta":{"totalCalls":0,"totalFunctionDefinitions":0}},"autoload-files":{"results":[],".meta":{}},"notebook-cell-order":{"results":[],".meta":{}},"project-entry-point":{"results":[],".meta":{}}},".meta":{}},".meta":{}}
@@ -166,18 +106,12 @@ print(x)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **linter** (7 ms)\
+Query: **linter** (10 ms)\
 &nbsp;&nbsp;&nbsp;╰ **Unused Definitions** (unused-definitions):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ uncertain:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ Definition of `y` at 2.1 (1 quick fix(es) available)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"linter":{"results":{"unused-definitions":{"results":[{"certainty":"uncertain","variableName":"y","involvedId":3,"loc":[2,1,2,1],"quickFix":[{"type":"remove","loc":[2,1,2,6],"description":"Remove unused definition of `y`"}]}],".meta":{"totalConsidered":2}}},".meta":{}},".meta":{}}

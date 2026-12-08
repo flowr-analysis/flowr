@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Project Query">Project Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns information about the analyzed project\
@@ -62,69 +62,10 @@ class ProjectDependencyStats{
     rVersion?#58; string
 }
 click ProjectDependencyStats href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/project-query/project-query-format.ts#L119" "Statistics on the project#39;s declared dependencies, cross#45;referenced with the signature database."
-class RLicenseInfo{
-    type#58; #39;license#39;
-    license#58; string
-    versionConstraint?#58; Range
-}
-click RLicenseInfo href "https://github.com/flowr-analysis/flowr/tree/main/src/util/r-license.ts#L6" ""
-class RLicenseExceptionInfo{
-    type#58; #39;exception#39;
-    exception#58; string
-}
-click RLicenseExceptionInfo href "https://github.com/flowr-analysis/flowr/tree/main/src/util/r-license.ts#L12" ""
-class RLicenseCombinationInfo{
-    type#58; #39;combination#39;
-    combination#58; #39;and#39; | #39;or#39; | #39;with#39;
-    elements#58; #91;left#58; RLicenseElementInfo, right#58; RLicenseElementInfo#93;
-}
-click RLicenseCombinationInfo href "https://github.com/flowr-analysis/flowr/tree/main/src/util/r-license.ts#L17" ""
-class NoLicenseInfo{
-    type#58; #39;no#45;license#39;
-}
-click NoLicenseInfo href "https://github.com/flowr-analysis/flowr/tree/main/src/util/r-license.ts#L23" ""
 ProjectQueryResult --> RAuthorInfo : authors?
 ProjectQueryResult --> RLicenseElementInfo : licenses?
 ProjectQueryResult --> ProjectDependencyStats : dependencies?
-RLicenseElementInfo --> RLicenseInfo
-RLicenseElementInfo --> RLicenseExceptionInfo
-RLicenseElementInfo --> RLicenseCombinationInfo
-RLicenseElementInfo --> NoLicenseInfo
-RLicenseCombinationInfo --> RLicenseElementInfo : elements
 ```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
-|---|---|---|
-| `ProjectQueryResult` | `name?` | The name of the project, if available. |
-| `ProjectQueryResult` | `authors?` | The authors of the project. |
-| `ProjectQueryResult` | `files` | The files considered part of the project. |
-| `ProjectQueryResult` | `roleCounts?` | The counts of files by their role in the project. |
-| `ProjectQueryResult` | `roleFiles?` | The lists of files by their role in the project. |
-| `ProjectQueryResult` | `licenses?` | The licenses of the project. |
-| `ProjectQueryResult` | `encoding?` | The encoding of the project files. |
-| `ProjectQueryResult` | `version?` | The version of the project, if available. |
-| `ProjectQueryResult` | `rVersion?` | The R version the project targets, e.g. the `r_version` of an `rproject.toml`. |
-| `ProjectQueryResult` | `kind?` | The classified kind of the project (e.g. package, script, shiny app). |
-| `ProjectQueryResult` | `dependencies?` | Statistics on the project's declared dependencies, if a `DESCRIPTION` file is available. |
-| `ProjectQueryResult` | `dfaPerformed` | Determines whether dataflow analysis already happened. |
-| `RAuthorInfo` | `name` | The name (components) of the author. |
-| `RAuthorInfo` | `email?` | The email of the author, if available. |
-| `RAuthorInfo` | `roles` | The roles of the author in the project. |
-| `RAuthorInfo` | `orcid?` | The ORCID of the author, if available. |
-| `RAuthorInfo` | `comment?` | Any additional comments about the author. |
-| `ProjectDependencyStats` | `imports` | Number of packages in the `Imports` field. |
-| `ProjectDependencyStats` | `depends` | Number of packages in the `Depends` field (excluding the `R` version pseudo-package). |
-| `ProjectDependencyStats` | `suggests` | Number of packages in the `Suggests` field. |
-| `ProjectDependencyStats` | `linkingTo` | Number of packages in the `LinkingTo` field. |
-| `ProjectDependencyStats` | `runtime` | Number of unique runtime dependencies (`Imports`, `Depends`, and `LinkingTo` combined). |
-| `ProjectDependencyStats` | `base` | How many of the runtime dependencies are base or recommended R packages. |
-| `ProjectDependencyStats` | `covered` | How many of the non-base runtime dependencies are covered by the loaded signature database(s). |
-| `ProjectDependencyStats` | `first` | The first few runtime dependencies with the version the signature database resolved them to, if any. |
-| `ProjectDependencyStats` | `rVersion?` | The required R version derived from the `Depends` field, if declared. |
-
-</details>
 
 <h3 id="Examples">Examples</h3>
 
@@ -153,8 +94,6 @@ Version: 0.1.0
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **project** (1 ms)\
 &nbsp;&nbsp;&nbsp;╰ Project Name: demo\
 &nbsp;&nbsp;&nbsp;╰ Kind: package\
@@ -165,10 +104,6 @@ Query: **project** (1 ms)\
 &nbsp;&nbsp;&nbsp;╰ Dataflow not performed (run `:df#`, then re-run this query, or pass "withDf": true)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"project":{".meta":{},"name":"demo","files":[],"authors":[],"version":"0.1.0","roleCounts":{"description":1,"namespace":0,"news":0,"vignette":0,"test":0,"install":0,"data":0,"documentation":0,"license":0,"virtual-env":0,"manifest":0,"startup":0,"environment":0,"source":1,"other":0},"kind":"package","dfaPerformed":false},".meta":{}}
@@ -201,9 +136,7 @@ Version: 0.1.0
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **project** (0 ms)\
+Query: **project** (1 ms)\
 &nbsp;&nbsp;&nbsp;╰ Project Name: demo\
 &nbsp;&nbsp;&nbsp;╰ Kind: package\
 &nbsp;&nbsp;&nbsp;╰ Version: 0.1.0\
@@ -213,10 +146,6 @@ Query: **project** (0 ms)\
 &nbsp;&nbsp;&nbsp;╰ Dataflow not performed (run `:df#`, then re-run this query, or pass "withDf": true)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"project":{".meta":{},"name":"demo","files":[],"authors":[],"version":"0.1.0","roleFiles":{"description":["DESCRIPTION"],"namespace":[],"news":[],"vignette":[],"test":[],"install":[],"data":[],"documentation":[],"license":[],"virtual-env":[],"manifest":[],"startup":[],"environment":[],"source":["demo.R"],"other":[]},"kind":"package","dfaPerformed":false},".meta":{}}

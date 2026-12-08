@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Origin Query">Origin Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Retrieve the origin of a variable, function call, ...\
@@ -42,48 +42,10 @@ class FileFilterSuffix{
     = #39;#39; | #96;($#123;string#125;)#96;
 }
 click FileFilterSuffix href "https://github.com/flowr-analysis/flowr/tree/main/src/slicing/criterion/parse.ts#L13" "An optional #96;(file#45;regex)#96; suffix restricting a criterion to nodes stemming from a matching file."
-class SimpleOrigin{
-    type#58; OriginType.ReadVariableOrigin | OriginType.WriteVariableO...
-    id#58; NodeId
-}
-click SimpleOrigin href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/origin/dfg-get-origin.ts#L31" "An origin that indicates that the definition is read, written, or simply a constant. These origins only reference the #39;direct#39; dependencies. There is no transitivity."
-class FunctionCallOrigin{
-    type#58; OriginType.FunctionCallOrigin
-    id#58; NodeId
-}
-click FunctionCallOrigin href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/origin/dfg-get-origin.ts#L53" "Determines the (transitive) origin of a function call (i.e., all anonymous function definitions within the program that can be called)."
-class BuiltInFunctionOrigin{
-    type#58; OriginType.BuiltInFunctionOrigin
-    id#58; NodeId
-    proc#58; string
-    fn#58; OriginIdentifier
-}
-click BuiltInFunctionOrigin href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/origin/dfg-get-origin.ts#L59" "This is similar to a #60;code#62;FunctionCallOrigin#60;/code#62; , but used for built#45;in functions that have no direct correspondence in the dataflow graph."
-class OriginIdentifier{
-    name#58; Identifier
-}
-click OriginIdentifier href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/origin/dfg-get-origin.ts#L67" ""
-class Identifier{
-    = BrandedIdentifier | #91;id#58; BrandedIdentifier, namespace#58; Br...
-}
-click Identifier href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/identifier.ts#L21" "Refers to an identifier by its name."
 OriginQueryResult --> SlicingCriterion : results
 OriginQueryResult --> Origin : results
 SlicingCriterion --> FileFilterSuffix
-Origin --> SimpleOrigin
-Origin --> FunctionCallOrigin
-Origin --> BuiltInFunctionOrigin
-BuiltInFunctionOrigin --> OriginIdentifier : fn
-OriginIdentifier --> Identifier : name
 ```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
-|---|---|---|
-| `BuiltInFunctionOrigin` | `id` | processor that is used to process the built-in function |
-
-</details>
 
 <h3 id="Examples">Examples</h3>
 
@@ -102,17 +64,11 @@ print(x)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **origin** (8 ms)\
+Query: **origin** (9 ms)\
 &nbsp;&nbsp;&nbsp;╰ Origins for {2@x}\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ {"type":0,"id":0}
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"origin":{".meta":{},"results":{"2@x":[{"type":0,"id":0}]}},".meta":{}}
@@ -137,17 +93,11 @@ f()
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **origin** (6 ms)\
+Query: **origin** (8 ms)\
 &nbsp;&nbsp;&nbsp;╰ Origins for {2@f}\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ {"type":2,"id":3}, {"type":0,"id":0}
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"origin":{".meta":{},"results":{"2@f":[{"type":2,"id":3},{"type":0,"id":0}]}},".meta":{}}

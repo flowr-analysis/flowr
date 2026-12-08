@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Inspect Higher-Order Functions Query">Inspect Higher-Order Functions Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Determine whether functions are higher-order functions\
@@ -22,14 +22,9 @@ Besides its `type`, the query takes:
 
 The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/inspect-higher-order-query/inspect-higher-order-query-format.ts#L41"><code>InspectHigherOrderQueryResult</code></a>:
 
-```mermaid
-classDiagram
-direction LR
-class InspectHigherOrderQueryResult{
-    higherOrder#58; Record#60;NodeId, boolean#62;
-}
-click InspectHigherOrderQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/inspect-higher-order-query/inspect-higher-order-query-format.ts#L41" ""
-```
+| Field | Type | Meaning |
+|---|---|---|
+| `higherOrder` | `Record<NodeId, boolean>` |  |
 
 <h3 id="Examples">Examples</h3>
 
@@ -50,18 +45,12 @@ g <- function(x) x
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **inspect-higher-order**\
 &nbsp;&nbsp;- Function **5** (1.17-29) is not a higher-order function\
 &nbsp;&nbsp;- Function **7** (1.6-29) is a higher-order function\
 &nbsp;&nbsp;- Function **14** (2.6-18) is not a higher-order function
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"inspect-higher-order":{".meta":{},"higherOrder":{"5":false,"7":true,"14":false}},".meta":{}}
@@ -86,16 +75,10 @@ g <- function(x) x
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **inspect-higher-order**\
 &nbsp;&nbsp;- Function **7** (1.6-29) is a higher-order function
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"inspect-higher-order":{".meta":{},"higherOrder":{"7":true}},".meta":{}}

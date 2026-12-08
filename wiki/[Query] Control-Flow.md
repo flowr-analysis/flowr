@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Control-Flow Query">Control-Flow Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Provides the control-flow of the program.\
@@ -33,23 +33,16 @@ We used the following simplifications: `unique-cf-sets`, `to-basic-blocks` .
 	)_
 
 If, on the other hand, you want to prune dead code edges:
-
 ```json
 [ { "type": "control-flow",   "config": { "simplificationPasses": [ "unique-cf-sets",     "analyze-dead-code" ] } } ]
 ```
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **control-flow**\
 &nbsp;&nbsp;&nbsp;╰ CFG: https://mermaid.live/view#base64:eyJjb2RlIjoiZmxvd2NoYXJ0IFREXG4gICAgbjAoW1wiYFJMb2dpY2FsICgwKVxuKipUUlVFKipgXCJdKVxuICAgIG4xW1wiYFJOdW1iZXIgKDEpXG4qKjEqKmBcIl1cbiAgICBuNVtcImBSSWZUaGVuRWxzZSAoNSlcbioqaWYoVFJVRSkgMSBlbHNlIDIqKmBcIl1cbiAgICBuMCAtLT58XCJmbG93cyB0b1wifCBuMVxuICAgIG4xIC0tPnxcImZsb3dzIHRvXCJ8IG41XG4gICAgc3R5bGUgbjAgc3Ryb2tlOmN5YW4sc3Ryb2tlLXdpZHRoOjYuNXB4OyAgICBzdHlsZSBuNSBzdHJva2U6Z3JlZW4sc3Ryb2tlLXdpZHRoOjYuNXB4OyIsIm1lcm1haWQiOiJ7XCJhdXRvU3luY1wiOnRydWV9In0=
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"control-flow":{".meta":{},"controlFlow":{"returns":[],"entryPoints":[0],"exitPoints":[5],"breaks":[],"nexts":[],"graph":{"roots":[0,1,5],"vtxInfos":[[0,[2,0]],[1,[1,1]],[5,[1,5]]],"bbChildren":[],"edgeInfos":[[0,[[1,0]]],[1,[[5,0]]]],"mayHaveBasicBlocks":false}}},".meta":{}}
@@ -79,23 +72,16 @@ We used the following simplifications: `unique-cf-sets`, `analyze-dead-code` .
 	)_
 
 Or, completely remove dead code:
-
 ```json
 [ { "type": "control-flow",   "config": { "simplificationPasses": [ "unique-cf-sets",     "analyze-dead-code",     "remove-dead-code" ] } } ]
 ```
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **control-flow**\
 &nbsp;&nbsp;&nbsp;╰ CFG: https://mermaid.live/view#base64:eyJjb2RlIjoiZmxvd2NoYXJ0IFREXG4gICAgbjAoW1wiYFJMb2dpY2FsICgwKVxuKipUUlVFKipgXCJdKVxuICAgIG4xW1wiYFJOdW1iZXIgKDEpXG4qKjEqKmBcIl1cbiAgICBuNVtcImBSSWZUaGVuRWxzZSAoNSlcbioqaWYoVFJVRSkgMSBlbHNlIDIqKmBcIl1cbiAgICBuMCAtLT58XCJmbG93cyB0b1wifCBuMVxuICAgIG4xIC0tPnxcImZsb3dzIHRvXCJ8IG41XG4gICAgc3R5bGUgbjAgc3Ryb2tlOmN5YW4sc3Ryb2tlLXdpZHRoOjYuNXB4OyAgICBzdHlsZSBuNSBzdHJva2U6Z3JlZW4sc3Ryb2tlLXdpZHRoOjYuNXB4OyIsIm1lcm1haWQiOiJ7XCJhdXRvU3luY1wiOnRydWV9In0=
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"control-flow":{".meta":{},"controlFlow":{"returns":[],"entryPoints":[0],"exitPoints":[5],"breaks":[],"nexts":[],"graph":{"roots":[0,1,5],"vtxInfos":[[0,[2,0]],[1,[1,1]],[5,[1,5]]],"bbChildren":[],"edgeInfos":[[0,[[1,0]]],[1,[[5,0]]]],"mayHaveBasicBlocks":false}}},".meta":{}}
@@ -134,39 +120,17 @@ Besides its `type`, the query takes:
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/control-flow-query/control-flow-query-format.ts#L31"><code>ControlFlowQueryResult</code></a>, made up of the types below (click one to see its definition):
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/control-flow-query/control-flow-query-format.ts#L31"><code>ControlFlowQueryResult</code></a>:
 
-```mermaid
-classDiagram
-direction LR
-class ControlFlowQueryResult{
-    controlFlow#58; ControlFlowInformation
-}
-click ControlFlowQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/control-flow-query/control-flow-query-format.ts#L31" ""
-class ControlFlowInformation{
-    returns#58; NodeId#91;#93;
-    breaks#58; NodeId#91;#93;
-    nexts#58; NodeId#91;#93;
-    entryPoints#58; NodeId#91;#93;
-    exitPoints#58; NodeId#91;#93;
-    graph#58; ControlFlowGraph#60;Vertex#62;
-}
-click ControlFlowInformation href "https://github.com/flowr-analysis/flowr/tree/main/src/control-flow/control-flow-graph.ts#L803" "Summarizes the control information of a program"
-ControlFlowQueryResult --> ControlFlowInformation : controlFlow
-```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
+| Field | Type | Meaning |
 |---|---|---|
-| `ControlFlowInformation` | `returns` | all active 'return'(-like) unconditional jumps |
-| `ControlFlowInformation` | `breaks` | all active 'break'(-like) unconditional jumps |
-| `ControlFlowInformation` | `nexts` | all active 'next'(-like) unconditional jumps |
-| `ControlFlowInformation` | `entryPoints` | intended to construct a hammock graph, with 0 exit points representing a block that should not be part of the CFG (like a comment) |
-| `ControlFlowInformation` | `exitPoints` | See <code>entryPoints</code> |
-| `ControlFlowInformation` | `graph` | the control flow graph summarizing the flow information |
-
-</details>
+| `ControlFlowQueryResult.controlFlow` | `ControlFlowInformation` |  |
+| `ControlFlowInformation.returns` | `NodeId[]` | all active 'return'(-like) unconditional jumps |
+| `ControlFlowInformation.breaks` | `NodeId[]` | all active 'break'(-like) unconditional jumps |
+| `ControlFlowInformation.nexts` | `NodeId[]` | all active 'next'(-like) unconditional jumps |
+| `ControlFlowInformation.entryPoints` | `NodeId[]` | intended to construct a hammock graph, with 0 exit points representing a block that should not be part of the CFG (like a comment) |
+| `ControlFlowInformation.exitPoints` | `NodeId[]` | See <code>entryPoints</code> |
+| `ControlFlowInformation.graph` | `ControlFlowGraph<Vertex>` | the control flow graph summarizing the flow information |
 
 <h3 id="Examples">Examples</h3>
 
@@ -187,16 +151,10 @@ print(x)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **control-flow**\
 &nbsp;&nbsp;&nbsp;╰ CFG: https://mermaid.live/view#base64:eyJjb2RlIjoiZmxvd2NoYXJ0IFREXG4gICAgbjAoW1wiYFJTeW1ib2wgKDApXG4qKmEqKmBcIl0pXG4gICAgbjIoW1wiYFJOdW1iZXIgKDIpXG4qKjEqKmBcIl0pXG4gICAgbjEoW1wiYFJTeW1ib2wgKDEpXG4qKngqKmBcIl0pXG4gICAgbjNbXCJgUkJpbmFyeU9wICgzKVxuKip4ICM2MDsjNDU7IDEqKmBcIl1cbiAgICBuNihbXCJgUk51bWJlciAoNilcbioqMioqYFwiXSlcbiAgICBuNShbXCJgUlN5bWJvbCAoNSlcbioqeCoqYFwiXSlcbiAgICBuN1tcImBSQmluYXJ5T3AgKDcpXG4qKnggIzYwOyM0NTsgMioqYFwiXVxuICAgIG45W1wiYFJJZlRoZW5FbHNlICg5KVxuKippZihhKSB4ICM2MDsjNDU7IDEgZWxzZSB4ICM2MDsjNDU7IDIqKmBcIl1cbiAgICBuMTEoW1wiYFJTeW1ib2wgKDExKVxuKip4KipgXCJdKVxuICAgIG4xM1tcImBSRnVuY3Rpb25DYWxsICgxMylcbioqcHJpbnQoeCkqKmBcIl1cbiAgICBuMyAtLT58XCJmbG93cyB0b1wifCBuOVxuICAgIG4yIC0tPnxcImZsb3dzIHRvXCJ8IG4xXG4gICAgbjEgLS0+fFwiZmxvd3MgdG9cInwgbjNcbiAgICBuOSAtLT58XCJmbG93cyB0b1wifCBuMTFcbiAgICBuNyAtLT58XCJmbG93cyB0b1wifCBuOVxuICAgIG42IC0tPnxcImZsb3dzIHRvXCJ8IG41XG4gICAgbjUgLS0+fFwiZmxvd3MgdG9cInwgbjdcbiAgICBuMCAtLi0+fFwiYnJhbmNoIG9uIGEgKDApIGlmIFRcInwgbjJcbiAgICBuMCAtLi0+fFwiYnJhbmNoIG9uIGEgKDApIGlmIEZcInwgbjZcbiAgICBuMTEgLS0+fFwiZmxvd3MgdG9cInwgbjEzXG4gICAgc3R5bGUgbjAgc3Ryb2tlOmN5YW4sc3Ryb2tlLXdpZHRoOjYuNXB4OyAgICBzdHlsZSBuMTMgc3Ryb2tlOmdyZWVuLHN0cm9rZS13aWR0aDo2LjVweDsiLCJtZXJtYWlkIjoie1wiYXV0b1N5bmNcIjp0cnVlfSJ9
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"control-flow":{".meta":{},"controlFlow":{"graph":{"roots":[0,2,1,3,6,5,7,9,11,13],"vtxInfos":[[0,[2,0]],[2,[2,2]],[1,[2,1]],[3,[1,3]],[6,[2,6]],[5,[2,5]],[7,[1,7]],[9,[1,9]],[11,[2,11]],[13,[1,13]]],"bbChildren":[],"edgeInfos":[[3,[[9,0]]],[2,[[1,0]]],[1,[[3,0]]],[9,[[11,0]]],[7,[[9,0]]],[6,[[5,0]]],[5,[[7,0]]],[0,[[2,{"id":9,"when":true}],[6,{"id":9,"when":false}]]],[11,[[13,0]]]],"mayHaveBasicBlocks":false},"entryPoints":[0],"exitPoints":[13],"returns":[],"breaks":[],"nexts":[]}},".meta":{}}
@@ -221,16 +179,10 @@ y <- 2
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **control-flow**\
 &nbsp;&nbsp;&nbsp;╰ CFG: https://mermaid.live/view#base64:eyJjb2RlIjoiZmxvd2NoYXJ0IFREXG4gICAgc3ViZ3JhcGggbmJiLTEgW0Jsb2NrIGJiLTFdXG4gICAgICAgIGRpcmVjdGlvbiBUQlxuICAgIG4xKFtcImBSTnVtYmVyICgxKVxuKioxKipgXCJdKVxuICAgIG4wKFtcImBSU3ltYm9sICgwKVxuKip4KipgXCJdKVxuICAgIG4xIC0tPiBuMFxuICAgIG4yW1wiYFJCaW5hcnlPcCAoMilcbioqeCAjNjA7IzQ1OyAxKipgXCJdXG4gICAgbjAgLS0+IG4yXG4gICAgbjQoW1wiYFJOdW1iZXIgKDQpXG4qKjIqKmBcIl0pXG4gICAgbjIgLS0+IG40XG4gICAgbjMoW1wiYFJTeW1ib2wgKDMpXG4qKnkqKmBcIl0pXG4gICAgbjQgLS0+IG4zXG4gICAgbjVbXCJgUkJpbmFyeU9wICg1KVxuKip5ICM2MDsjNDU7IDIqKmBcIl1cbiAgICBuMyAtLT4gbjVcbiAgICBlbmRcbiAgICBzdHlsZSBuYmItMSBzdHJva2U6Y3lhbixzdHJva2Utd2lkdGg6Ni41cHg7ICAgIHN0eWxlIG5iYi0xIHN0cm9rZTpncmVlbixzdHJva2Utd2lkdGg6Ni41cHg7IiwibWVybWFpZCI6IntcImF1dG9TeW5jXCI6dHJ1ZX0ifQ==
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"control-flow":{".meta":{},"controlFlow":{"graph":{"roots":["bb-1"],"vtxInfos":[["bb-1",[3,"bb-1",[[2,1],[2,0],[1,2],[2,4],[2,3],[1,5]]]]],"bbChildren":[[1,"bb-1"],[0,"bb-1"],[2,"bb-1"],[4,"bb-1"],[3,"bb-1"],[5,"bb-1"]],"edgeInfos":[],"mayHaveBasicBlocks":true},"entryPoints":["bb-1"],"exitPoints":["bb-1"],"returns":[],"breaks":[],"nexts":[]}},".meta":{}}

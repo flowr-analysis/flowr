@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Config Query">Config Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns the current configuration of flowR.\
@@ -141,31 +141,12 @@ Besides its `type`, the query takes:
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/config-query/config-query-format.ts#L65"><code>ConfigQueryResult</code></a>, made up of the types below (click one to see its definition):
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/config-query/config-query-format.ts#L65"><code>ConfigQueryResult</code></a>:
 
-```mermaid
-classDiagram
-direction LR
-class ConfigQueryResult{
-    config#58; FlowrConfig
-    specialization?#58; #123; kind#58; ProjectKind, overwrite#58; DeepPartial#60;FlowrConfig#62; #125;
-}
-click ConfigQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/config-query/config-query-format.ts#L65" ""
-class FlowrConfig{
-    17 fields
-}
-click FlowrConfig href "https://github.com/flowr-analysis/flowr/tree/main/src/config.ts#L160" ""
-ConfigQueryResult --> FlowrConfig : config
-ConfigQueryResult --> FlowrConfig : specialization?
-```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
+| Field | Type | Meaning |
 |---|---|---|
-| `ConfigQueryResult` | `specialization?` | the project-kind specialization applied to <code>config</code> , if any (surfaced in the repl summary) |
-
-</details>
+| `ConfigQueryResult.config` | `FlowrConfig` |  |
+| `ConfigQueryResult.specialization?` | `{ kind: ProjectKind, overwrite: DeepPartial<FlowrConfig> }` | the project-kind specialization applied to <code>config</code> , if any (surfaced in the repl summary) |
 
 <h3 id="Examples">Examples</h3>
 
@@ -183,8 +164,6 @@ x <- 1
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **config** (0 ms)\
 &nbsp;&nbsp;&nbsp;╰ Config:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;- solver.sigdb.enabled _(boolean)_: true\
@@ -192,10 +171,6 @@ Query: **config** (0 ms)\
 &nbsp;&nbsp;&nbsp;╰ Specialized for project kind **unknown** (overrides linter.disabledRules)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"config":{".meta":{},"config":{"logLevel":"fatal","ignoreSourceCalls":false,"ignoreLoadCalls":false,"semantics":{"environment":{"overwriteBuiltIns":{"loadDefaults":true,"definitions":[]}},"ambient":{"drawingWritesDevice":false}},"defaultPlugins":["file:description","versions:description","versions:sigdb","versions:library","versions:on-demand","versions:namespace","versions:renv","versions:rv","versions:uvr","versions:rig","versions:packrat","versions:session-info","loading-order:description","loading-order:implicit-sources","loading-order:rprofile","loading-order:included-files","meta:description","meta:rproject","meta:uvr","meta:rig","meta:rig-script","file-roles:vignette","file-roles:test","file-roles:inst","file:rmd","file:qmd","file:rnw","file:ipynb","file:namespace","file:news","file:rd-macros","file:rd","file:rd-index","file:rd-topics","file:rd-meta","file:datalist","file:sysdata","file:rda","file:license","file:virtualenv","file:rproject","file:uvr","file:rig","file:rprofile"],"repl":{"quickStats":false,"dfProcessorHeat":false,"hints":true,"plugins":["flowr:default"],"autoUseFileProtocol":true,"queryStats":true,"showPlugins":false},"project":{"resolveUnknownPathsOnDisk":true,"failOnInaccessiblePath":false,"assumeImplicitEcho":true},"notebook":{"inlineCells":"block","runsPerCell":{"code":"once","inline":"once"},"moves":"any","countedOrders":256,"countedStates":200000,"shownOrders":4,"downloadedOrders":100000,"orderSearchSeconds":5,"estimateProbes":1000},"linter":{"disabledRules":["software-has-license","software-has-tests"],"disabledTags":["cmd-check"]},"specializeConfig":{"package":{"project":{"assumeImplicitEcho":false},"solver":{"resolveSource":{"assumeFilesExist":true}},"linter":{"disabledRules":[],"disabledTags":[]}},"project":{"solver":{"resolveSource":{"assumeFilesExist":true}}},"shiny-app":{"project":{"implicitSources":["global.R","R/*.R","ui.R","server.R","app.R"]},"solver":{"resolveSource":{"assumeFilesExist":true}}},"script":{"inherit":"unknown"},"notebook":{"inherit":"unknown"},"unknown":{"linter":{"disabledRules":["software-has-license","software-has-tests"]}}},"engines":[],"defaultEngine":"tree-sitter","solver":{"variables":"alias","evalStrings":true,"trackEnvironments":true,"sigdb":{"enabled":true,"loadProjectDependencies":true,"eagerlyLoad":false,"eagerlyLoadExports":false,"blobCacheBudgetMb":16,"assumedRVersion":"auto","linkBaseR":false,"linkDescriptionDependencies":false,"linkBaseRCalls":false,"linkPackageCalls":false,"warmInBackground":false,"additionalPaths":[],"autoSync":false,"versionSelection":"newest","versionOverrides":{},"installedLibrary":{"enabled":false,"paths":[],"useEnvironment":true,"useProjectLibrary":true,"maxDepth":3,"packages":[]},"onDemand":{"enabled":false}},"versionManagement":{"linkedVersionGroups":[]},"resolveSource":{"dropPaths":"no","ignoreCapitalization":true,"inferWorkingDirectory":"active-script","searchPath":[],"repeatedSourceLimit":2,"assumeFilesExist":false,"unseenMethods":false},"transitiveSideEffectRounds":32,"maxOverlayDepth":4,"instrument":{},"slicer":{"threshold":50,"autoExtend":false}},"abstractInterpretation":{"wideningThreshold":4,"followCalls":true,"dataFrame":{"maxColNames":50,"readLoadedData":{"readExternalFiles":true,"maxReadLines":1000000}}},"incremental":{"alwaysIncremental":false,"parsing":{"activated":false,"heuristics":{"activated":true,"mtime":true,"linesFrom":500,"bytesFrom":50000,"alwaysWithEdits":false,"minFiles":1}},"dataflow":{"reuse":true,"activated":false,"checkpoints":2,"minStatements":0}},"gas":{"thresholds":{"memory":{"problematic":0.7,"critical":0.9},"timeMs":{"problematic":100000,"critical":120000}},"features":{}}},"specialization":{"kind":"unknown","overwrite":{"linter":{"disabledRules":["software-has-license","software-has-tests"]}}}},".meta":{}}
@@ -219,18 +194,12 @@ x <- 1
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **config** (0 ms)\
 &nbsp;&nbsp;&nbsp;╰ Updated configuration:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;- solver.sigdb.enabled=false\
 &nbsp;&nbsp;&nbsp;╰ Specialized for project kind **unknown** (overrides linter.disabledRules)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"config":{".meta":{},"config":{"logLevel":"fatal","ignoreSourceCalls":false,"ignoreLoadCalls":false,"semantics":{"environment":{"overwriteBuiltIns":{"loadDefaults":true,"definitions":[]}},"ambient":{"drawingWritesDevice":false}},"defaultPlugins":["file:description","versions:description","versions:sigdb","versions:library","versions:on-demand","versions:namespace","versions:renv","versions:rv","versions:uvr","versions:rig","versions:packrat","versions:session-info","loading-order:description","loading-order:implicit-sources","loading-order:rprofile","loading-order:included-files","meta:description","meta:rproject","meta:uvr","meta:rig","meta:rig-script","file-roles:vignette","file-roles:test","file-roles:inst","file:rmd","file:qmd","file:rnw","file:ipynb","file:namespace","file:news","file:rd-macros","file:rd","file:rd-index","file:rd-topics","file:rd-meta","file:datalist","file:sysdata","file:rda","file:license","file:virtualenv","file:rproject","file:uvr","file:rig","file:rprofile"],"repl":{"quickStats":false,"dfProcessorHeat":false,"hints":true,"plugins":["flowr:default"],"autoUseFileProtocol":true,"queryStats":true,"showPlugins":false},"project":{"resolveUnknownPathsOnDisk":true,"failOnInaccessiblePath":false,"assumeImplicitEcho":true},"notebook":{"inlineCells":"block","runsPerCell":{"code":"once","inline":"once"},"moves":"any","countedOrders":256,"countedStates":200000,"shownOrders":4,"downloadedOrders":100000,"orderSearchSeconds":5,"estimateProbes":1000},"linter":{"disabledRules":["software-has-license","software-has-tests"],"disabledTags":["cmd-check"]},"specializeConfig":{"package":{"project":{"assumeImplicitEcho":false},"solver":{"resolveSource":{"assumeFilesExist":true}},"linter":{"disabledRules":[],"disabledTags":[]}},"project":{"solver":{"resolveSource":{"assumeFilesExist":true}}},"shiny-app":{"project":{"implicitSources":["global.R","R/*.R","ui.R","server.R","app.R"]},"solver":{"resolveSource":{"assumeFilesExist":true}}},"script":{"inherit":"unknown"},"notebook":{"inherit":"unknown"},"unknown":{"linter":{"disabledRules":["software-has-license","software-has-tests"]}}},"engines":[],"defaultEngine":"tree-sitter","solver":{"variables":"alias","evalStrings":true,"trackEnvironments":true,"sigdb":{"enabled":false,"loadProjectDependencies":true,"eagerlyLoad":false,"eagerlyLoadExports":false,"blobCacheBudgetMb":16,"assumedRVersion":"auto","linkBaseR":false,"linkDescriptionDependencies":false,"linkBaseRCalls":false,"linkPackageCalls":false,"warmInBackground":false,"additionalPaths":[],"autoSync":false,"versionSelection":"newest","versionOverrides":{},"installedLibrary":{"enabled":false,"paths":[],"useEnvironment":true,"useProjectLibrary":true,"maxDepth":3,"packages":[]},"onDemand":{"enabled":false}},"versionManagement":{"linkedVersionGroups":[]},"resolveSource":{"dropPaths":"no","ignoreCapitalization":true,"inferWorkingDirectory":"active-script","searchPath":[],"repeatedSourceLimit":2,"assumeFilesExist":false,"unseenMethods":false},"transitiveSideEffectRounds":32,"maxOverlayDepth":4,"instrument":{},"slicer":{"threshold":50,"autoExtend":false}},"abstractInterpretation":{"wideningThreshold":4,"followCalls":true,"dataFrame":{"maxColNames":50,"readLoadedData":{"readExternalFiles":true,"maxReadLines":1000000}}},"incremental":{"alwaysIncremental":false,"parsing":{"activated":false,"heuristics":{"activated":true,"mtime":true,"linesFrom":500,"bytesFrom":50000,"alwaysWithEdits":false,"minFiles":1}},"dataflow":{"reuse":true,"activated":false,"checkpoints":2,"minStatements":0}},"gas":{"thresholds":{"memory":{"problematic":0.7,"critical":0.9},"timeMs":{"problematic":100000,"critical":120000}},"features":{}}},"specialization":{"kind":"unknown","overwrite":{"linter":{"disabledRules":["software-has-license","software-has-tests"]}}}},".meta":{}}

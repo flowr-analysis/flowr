@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 11:22:21 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Aliases Query">Aliases Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns all aliases of a given identifier.\
@@ -73,14 +73,9 @@ class FileFilterSuffix{
     = #39;#39; | #96;($#123;string#125;)#96;
 }
 click FileFilterSuffix href "https://github.com/flowr-analysis/flowr/tree/main/src/slicing/criterion/parse.ts#L13" "An optional #96;(file#45;regex)#96; suffix restricting a criterion to nodes stemming from a matching file."
-class SourceRange{
-    = #91; /#42;#42; inclusive start position #42;/ startLine#58; Line, startC...
-}
-click SourceRange href "https://github.com/flowr-analysis/flowr/tree/main/src/util/range.ts#L35" "#42;#42;Please note#42;#42; that for multi#45;file projects we also have a #60;code#62;source location#60;/code#62; type that includes the file name. Describe the start and end #60;code#62;source position#60;/code#62; of an element. Every source range is also a valid #60;code#62;source location#60;/code#62; (one without a file), so all readers below accept either."
 AliasesQueryResult --> SlicingCriterion : result
 AliasesQueryResult --> SourceLocation : result
 SlicingCriterion --> FileFilterSuffix
-SourceLocation --> SourceRange
 ```
 
 <h3 id="Examples">Examples</h3>
@@ -100,17 +95,11 @@ g <- x
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **aliases**\
 1@x\
 &nbsp;&nbsp;&nbsp;╰ has aliases [2,1,2,1]
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"aliases":{".meta":{},"result":[["1@x",[[2,1,2,1]]]]},".meta":{}}
@@ -136,17 +125,11 @@ f(x)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **aliases**\
 2@x\
 &nbsp;&nbsp;&nbsp;╰ has aliases [1,15,1,15], [1,18,1,18]
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"aliases":{".meta":{},"result":[["2@x",[[1,15,1,15],[1,18,1,18]]]]},".meta":{}}

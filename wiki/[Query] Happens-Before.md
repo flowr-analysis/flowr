@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Happens-Before Query">Happens-Before Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Check whether one normalized AST node happens before another in the CFG.\
@@ -22,14 +22,9 @@ Besides its `type`, the query takes:
 
 The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/happens-before-query/happens-before-query-format.ts#L40"><code>HappensBeforeQueryResult</code></a>:
 
-```mermaid
-classDiagram
-direction LR
-class HappensBeforeQueryResult{
-    results#58; Record#60;string, Ternary#62;
-}
-click HappensBeforeQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/happens-before-query/happens-before-query-format.ts#L40" ""
-```
+| Field | Type | Meaning |
+|---|---|---|
+| `results` | `Record<string, Ternary>` |  |
 
 <h3 id="Examples">Examples</h3>
 
@@ -48,16 +43,10 @@ y <- x
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **happens-before** (6 ms)\
+Query: **happens-before** (8 ms)\
 &nbsp;&nbsp;&nbsp;╰ **1@x** happens before **2@y**: always
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"happens-before":{".meta":{},"results":{"1@x<2@y":"always"}},".meta":{}}
@@ -82,16 +71,10 @@ y <- x
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **happens-before** (5 ms)\
+Query: **happens-before** (8 ms)\
 &nbsp;&nbsp;&nbsp;╰ **2@y** happens before **1@x**: never
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"happens-before":{".meta":{},"results":{"2@y<1@x":"never"}},".meta":{}}

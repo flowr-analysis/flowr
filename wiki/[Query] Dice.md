@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Dice Query">Dice Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Reduces the code to the parts that carry information from a given start point to a given end point.\
@@ -39,14 +39,9 @@ Besides its `type`, the query takes:
 
 The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dice-query/dice-query-format.ts#L58"><code>DiceQueryResult</code></a>:
 
-```mermaid
-classDiagram
-direction LR
-class DiceQueryResult{
-    results#58; Record#60;string, #123; slice#58; #123; timesHitThreshold#58; number; resu...
-}
-click DiceQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dice-query/dice-query-format.ts#L58" ""
-```
+| Field | Type | Meaning |
+|---|---|---|
+| `results` | `Record<string, { slice: { timesHitThreshold: number; resu...` |  |
 
 <h3 id="Examples">Examples</h3>
 
@@ -67,16 +62,10 @@ print(z)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 x <- 1\
 z <- x + y
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"dice":{".meta":{},"results":{"1@x->3@z":{"slice":{"timesHitThreshold":0,"result":[0,2,7,9,10,6],"slicedFor":[0,6],".meta":{}},"reconstruct":{"code":"x <- 1\nz <- x + y","files":[{"code":"x <- 1\nz <- x + y"}],"linesWithAutoSelected":0,".meta":{}}}}},".meta":{}}
@@ -103,17 +92,11 @@ print(z)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 x <- 1\
 y <- 2\
 z <- x + y
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"dice":{".meta":{},"results":{"1@x,2@y->3@z":{"slice":{"timesHitThreshold":0,"result":[0,3,5,8,9,10,6,2,7],"slicedFor":[0,3,6],".meta":{}},"reconstruct":{"code":"x <- 1\ny <- 2\nz <- x + y","files":[{"code":"x <- 1\ny <- 2\nz <- x + y"}],"linesWithAutoSelected":0,".meta":{}}}}},".meta":{}}

@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Inspect Argument Roles Query">Inspect Argument Roles Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Determine what functions and their formals do\
@@ -98,31 +98,10 @@ class ArgProps{
     = number
 }
 click ArgProps href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/built-in-props.ts#L203" "a bitfield of #60;code#62;ArgProp#60;/code#62;"
-class CallProps{
-    = number
-}
-click CallProps href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/built-in-props.ts#L205" "a bitfield of #60;code#62;CallProp#60;/code#62;"
-class SemanticCallTags{
-    = SemanticCallTag#91;#93;
-}
-click SemanticCallTags href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/built-in-props.ts#L207" "the #60;code#62;SemanticCallTag#60;/code#62; entries of a call, in the order they were stated"
 InspectFnPropsQueryResult --> FunctionArgumentRoles : roles
 InspectFnPropsQueryResult --> StatedProps : props
 FunctionArgumentRoles --> ArgProps
-StatedProps --> CallProps : props?
-StatedProps --> SemanticCallTags : tags?
 ```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
-|---|---|---|
-| `InspectFnPropsQueryResult` | `roles` | per function definition, the <code>ArgProp</code> mask of the formals that carry one, strictness included |
-| `InspectFnPropsQueryResult` | `props` | per function definition, what its body states about the function itself |
-| `StatedProps` | `props?` | the bitfield of <code>CallProp</code> |
-| `StatedProps` | `tags?` | the array of <code>SemanticCallTag</code> |
-
-</details>
 
 <h3 id="Examples">Examples</h3>
 
@@ -142,16 +121,10 @@ f <- function(x, y) x + y
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **inspect-fn-props**\
 &nbsp;&nbsp;- Function **9** (1.6-25) x: forced, value, atomic, required, guarded, y: forced, value, atomic, required, guarded [pure, strict]
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"inspect-fn-props":{".meta":{},"roles":{"9":{"1":790537,"3":790537}},"props":{"9":{"props":4097}}},".meta":{}}
@@ -175,16 +148,10 @@ f <- function(x, y) x + y
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **inspect-fn-props**\
 &nbsp;&nbsp;- Function **9** (1.6-25) y: forced, value, atomic, required, guarded [pure, strict]
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"inspect-fn-props":{".meta":{},"roles":{"9":{"3":790537}},"props":{"9":{"props":4097}}},".meta":{}}

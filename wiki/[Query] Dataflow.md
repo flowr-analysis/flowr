@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Dataflow Query">Dataflow Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns the dataflow graph of the given code.\
@@ -22,22 +22,9 @@ Besides its `type`, the query takes:
 
 The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dataflow-query/dataflow-query-format.ts#L28"><code>DataflowQueryResult</code></a>:
 
-```mermaid
-classDiagram
-direction LR
-class DataflowQueryResult{
-    graph#58; DataflowGraph
-}
-click DataflowQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dataflow-query/dataflow-query-format.ts#L28" ""
-```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
+| Field | Type | Meaning |
 |---|---|---|
-| `DataflowQueryResult` | `graph` | Please be aware that this is the graph in its JSON representation, use <code>DataflowGraph#fromJson</code> if the result is serialized |
-
-</details>
+| `graph` | `DataflowGraph` | Please be aware that this is the graph in its JSON representation, use <code>DataflowGraph#fromJson</code> if the result is serialized |
 
 <h3 id="Examples">Examples</h3>
 
@@ -58,16 +45,10 @@ y <- x
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **dataflow** (22 ms)\
+Query: **dataflow** (8 ms)\
 &nbsp;&nbsp;&nbsp;╰ [Dataflow Graph](https://mermaid.live/view#base64:eyJjb2RlIjoiZmxvd2NoYXJ0IFREXG4gICAgMXt7XCJgKiM5MTtSTnVtYmVyIzkzOyogKioxKipcbiAgICAgICoxLjYqICgqKmlkOiAxKiopYFwifX1cbiAgICAwW1wiYCojOTE7UlN5bWJvbCM5MzsqICoqeCoqXG4gICAgICAqMS4xKiAoKippZDogMCoqLCB2OiAxKWBcIl1cbiAgICAyW1tcImAqIzkxO1JCaW5hcnlPcCM5MzsqIGJhc2UjNTg7IzU4OyoqIzYwOyM0NTsqKlxuICAgICAgKjEuMS02KiAoKippZDogMioqKVxuICAgIGFyZzogKDAsIDEpYFwiXV1cbiAgICBidWlsdC1pbjpfNjBfLVtcImBCdWlsdC1JbjpcbiM2MDsjNDU7YFwiXVxuICAgIHN0eWxlIGJ1aWx0LWluOl82MF8tIHN0cm9rZTpncmF5LGZpbGw6Z3JheSxzdHJva2Utd2lkdGg6MnB4LG9wYWNpdHk6Ljg7XG4gICAgNChbXCJgKiM5MTtSU3ltYm9sIzkzOyogKip4KipcbiAgICAgICoyLjYqICgqKmlkOiA0KiopYFwiXSlcbiAgICAzW1wiYCojOTE7UlN5bWJvbCM5MzsqICoqeSoqXG4gICAgICAqMi4xKiAoKippZDogMyoqLCB2OiA0KWBcIl1cbiAgICA1W1tcImAqIzkxO1JCaW5hcnlPcCM5MzsqIGJhc2UjNTg7IzU4OyoqIzYwOyM0NTsqKlxuICAgICAgKjIuMS02KiAoKippZDogNSoqKVxuICAgIGFyZzogKDMsIDQpYFwiXV1cbiAgICAxIC0uLT58XCJmbG93XCJ8IDBcbiAgICBsaW5rU3R5bGUgMCBzdHJva2U6Z3JheSxjb2xvcjpncmF5O1xuICAgIDAgLS0+fFwiZGVmaW5lZC1ieSwgZmxvd1wifCAyXG4gICAgMCAtLT58XCJkZWZpbmVkLWJ5XCJ8IDFcbiAgICAyIC0tPnxcInJlYWRzLCBhcmdcInwgMVxuICAgIDIgLS0+fFwicmV0dXJucywgYXJnXCJ8IDBcbiAgICAyIC0uLT58XCJyZWFkcywgY2FsbHNcInwgYnVpbHQtaW46XzYwXy1cbiAgICBsaW5rU3R5bGUgNSBzdHJva2U6Z3JheTtcbiAgICAyIC0uLT58XCJmbG93XCJ8IDRcbiAgICBsaW5rU3R5bGUgNiBzdHJva2U6Z3JheSxjb2xvcjpncmF5O1xuICAgIDQgLS0+fFwicmVhZHNcInwgMFxuICAgIDQgLS4tPnxcImZsb3dcInwgM1xuICAgIGxpbmtTdHlsZSA4IHN0cm9rZTpncmF5LGNvbG9yOmdyYXk7XG4gICAgMyAtLT58XCJkZWZpbmVkLWJ5LCBmbG93XCJ8IDVcbiAgICAzIC0tPnxcImRlZmluZWQtYnlcInwgNFxuICAgIDUgLS0+fFwicmVhZHMsIGFyZ1wifCA0XG4gICAgNSAtLT58XCJyZXR1cm5zLCBhcmdcInwgM1xuICAgIDUgLS4tPnxcInJlYWRzLCBjYWxsc1wifCBidWlsdC1pbjpfNjBfLVxuICAgIGxpbmtTdHlsZSAxMyBzdHJva2U6Z3JheTsiLCJtZXJtYWlkIjoie1wiYXV0b1N5bmNcIjp0cnVlfSJ9)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"dataflow":{".meta":{},"graph":{"rootVertices":[1,0,2,4,3,5],"vertexInformation":[[1,{"tag":"value","id":1}],[0,{"tag":"vdef","id":0,"source":[1]}],[2,{"tag":"fcall","id":2,"name":"<-","onlyBuiltin":true,"args":[{"nodeId":0,"type":32},{"nodeId":1,"type":32}],"origin":["builtin:assign"]}],[4,{"tag":"use","id":4}],[3,{"tag":"vdef","id":3,"source":[4]}],[5,{"tag":"fcall","id":5,"name":"<-","onlyBuiltin":true,"args":[{"nodeId":3,"type":32},{"nodeId":4,"type":32}],"origin":["builtin:assign"]}]],"edgeInformation":[[2,[[1,{"types":65}],[0,{"types":72}],["built-in:<-",{"types":5}],[4,{"types":4096}]]],[1,[[0,{"types":4096}]]],[0,[[2,{"types":4098}],[1,{"types":2}]]],[4,[[0,{"types":1}],[3,{"types":4096}]]],[5,[[4,{"types":65}],[3,{"types":72}],["built-in:<-",{"types":5}]]],[3,[[5,{"types":4098}],[4,{"types":2}]]]],"_unknownSideEffects":[]}},".meta":{}}
@@ -91,16 +72,10 @@ f <- function(x) x
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **dataflow** (13 ms)\
+Query: **dataflow** (11 ms)\
 &nbsp;&nbsp;&nbsp;╰ [Dataflow Graph](https://mermaid.live/view#base64:eyJjb2RlIjoiZmxvd2NoYXJ0IFREXG4gICAgNVtcImAqIzkxO1JGdW5jdGlvbkRlZmluaXRpb24jOTM7KiAqKmZ1bmN0aW9uKipcbiAgICAgICoxLjYtMTgqICgqKmlkOiA1KiopYFwiXVxuXG5zdWJncmFwaCBcImZsb3ctNVwiIFtmdW5jdGlvbiA1XVxuICAgIDFbXCJgKiM5MTtSU3ltYm9sIzkzOyogKip4KipcbiAgICAgICoxLjE1KiAoKippZDogMSoqLCB2OiApYFwiXVxuICAgIDMoW1wiYCojOTE7UlN5bWJvbCM5MzsqICoqeCoqXG4gICAgICAqMS4xOCogKCoqaWQ6IDMqKilgXCJdKVxuZW5kXG4gICAgMFtcImAqIzkxO1JTeW1ib2wjOTM7KiAqKmYqKlxuICAgICAgKjEuMSogKCoqaWQ6IDAqKiwgdjogNSlgXCJdXG4gICAgNltbXCJgKiM5MTtSQmluYXJ5T3AjOTM7KiBiYXNlIzU4OyM1ODsqKiM2MDsjNDU7KipcbiAgICAgICoxLjEtMTgqICgqKmlkOiA2KiopXG4gICAgYXJnOiAoMCwgNSlgXCJdXVxuICAgIGJ1aWx0LWluOl82MF8tW1wiYEJ1aWx0LUluOlxuIzYwOyM0NTtgXCJdXG4gICAgc3R5bGUgYnVpbHQtaW46XzYwXy0gc3Ryb2tlOmdyYXksZmlsbDpncmF5LHN0cm9rZS13aWR0aDoycHgsb3BhY2l0eTouODtcbiAgICAxIC0uLT58XCJmbG93XCJ8IDNcbiAgICBsaW5rU3R5bGUgMCBzdHJva2U6Z3JheSxjb2xvcjpncmF5O1xuICAgIDMgLS0+fFwicmVhZHNcInwgMVxuNSAtLi18ZnVuY3Rpb258IGZsb3ctNVxuXG4gICAgNSAtLi0+fFwiZmxvd1wifCAwXG4gICAgbGlua1N0eWxlIDMgc3Ryb2tlOmdyYXksY29sb3I6Z3JheTtcbiAgICAwIC0tPnxcImRlZmluZWQtYnksIGZsb3dcInwgNlxuICAgIDAgLS0+fFwiZGVmaW5lZC1ieVwifCA1XG4gICAgNiAtLT58XCJyZWFkcywgYXJnXCJ8IDVcbiAgICA2IC0tPnxcInJldHVybnMsIGFyZ1wifCAwXG4gICAgNiAtLi0+fFwicmVhZHMsIGNhbGxzXCJ8IGJ1aWx0LWluOl82MF8tXG4gICAgbGlua1N0eWxlIDggc3Ryb2tlOmdyYXk7IiwibWVybWFpZCI6IntcImF1dG9TeW5jXCI6dHJ1ZX0ifQ==)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"dataflow":{".meta":{},"graph":{"rootVertices":[5,0,6],"vertexInformation":[[1,{"tag":"vdef","id":1,"source":[]}],[3,{"tag":"use","id":3}],[5,{"tag":"fdef","id":5,"params":{"1":true},"subflow":{"unknownReferences":[],"in":[],"out":[],"entryPoint":3,"cfgEntry":1,"graph":[1,3],"hooks":[]},"exitPoints":[{"type":0,"nodeId":3}]}],[0,{"tag":"vdef","id":0,"source":[5]}],[6,{"tag":"fcall","id":6,"name":"<-","onlyBuiltin":true,"args":[{"nodeId":0,"type":32},{"nodeId":5,"type":32}],"origin":["builtin:assign"]}]],"edgeInformation":[[3,[[1,{"types":1}]]],[1,[[3,{"types":4096}]]],[6,[[5,{"types":65}],[0,{"types":72}],["built-in:<-",{"types":5}]]],[5,[[0,{"types":4096}]]],[0,[[6,{"types":4098}],[5,{"types":2}]]]],"_unknownSideEffects":[]}},".meta":{}}

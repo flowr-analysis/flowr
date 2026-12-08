@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Taint Analysis Query">Taint Analysis Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns the taint values inferred for every expression.\
@@ -47,33 +47,10 @@ class TaintFinding{
     msg?#58; string
 }
 click TaintFinding href "https://github.com/flowr-analysis/flowr/tree/main/src/taint-analysis/builder/taint-analysis.ts#L45" "A single finding produced by a taint analysis, i.e. an AST node whose inferred taint reached Bottom (e.g. a sink call)."
-class SourceLocation{
-    = #91;...r#58; SourceRange, f?#58; string#93;
-}
-click SourceLocation href "https://github.com/flowr-analysis/flowr/tree/main/src/util/range.ts#L49" "A source location consisting of a source range and an optional file name."
-class SourceRange{
-    = #91; /#42;#42; inclusive start position #42;/ startLine#58; Line, startC...
-}
-click SourceRange href "https://github.com/flowr-analysis/flowr/tree/main/src/util/range.ts#L35" "#42;#42;Please note#42;#42; that for multi#45;file projects we also have a #60;code#62;source location#60;/code#62; type that includes the file name. Describe the start and end #60;code#62;source position#60;/code#62; of an element. Every source range is also a valid #60;code#62;source location#60;/code#62; (one without a file), so all readers below accept either."
 TaintQueryResult --> TaintInferenceResult : results
 TaintInferenceResult --> AnyAbstractDomain : domains
 TaintInferenceResult --> TaintFinding : findings
-TaintFinding --> SourceLocation : loc?
-SourceLocation --> SourceRange
 ```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
-|---|---|---|
-| `TaintInferenceResult` | `domains` | The final abstract domain state after running the taint analysis visitor |
-| `TaintInferenceResult` | `msg?` | The message describing the findings |
-| `TaintInferenceResult` | `findings` | The findings produced by the analysis, i.e. one per AST node whose inferred taint reached Bottom |
-| `TaintFinding` | `nodeId` | The AST node ID that reached Bottom |
-| `TaintFinding` | `loc?` | The source location of the AST node, if it could be resolved |
-| `TaintFinding` | `msg?` | The rendered report message for this finding, set only when the analysis uses a per-finding <code>ReportTemplate</code> |
-
-</details>
 
 <h3 id="Examples">Examples</h3>
 
@@ -92,9 +69,7 @@ mean(y)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **taint** (11 ms)\
+Query: **taint** (18 ms)\
 &nbsp;&nbsp;&nbsp;╰ **normalization-constant**:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ mean calculated on normalized data yields a known result [2.1-7] \
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 4: ⊤\
@@ -103,10 +78,6 @@ Query: **taint** (11 ms)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 11: ⊥
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"taint":{"results":[["normalization-constant",{"domains":{"0":"z-Score","4":"top","6":"z-Score","11":"bottom"},"findings":[{"nodeId":11,"loc":[2,1,2,7],"msg":"mean calculated on normalized data yields a known result [2.1-7]"}]}]],".meta":{}},".meta":{}}
@@ -131,9 +102,7 @@ write.csv(r, "r.csv")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **taint** (9 ms)\
+Query: **taint** (14 ms)\
 &nbsp;&nbsp;&nbsp;╰ **randomness**:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ Randomness reached write/graphics function 'write.csv' [2.1-21] \
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 4: Random\
@@ -141,10 +110,6 @@ Query: **taint** (9 ms)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 11: ⊥
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"taint":{"results":[["randomness",{"domains":{"0":"Random","4":"Random","11":"bottom"},"findings":[{"nodeId":11,"loc":[2,1,2,21],"msg":"Randomness reached write/graphics function 'write.csv' [2.1-21]"}]}]],".meta":{}},".meta":{}}

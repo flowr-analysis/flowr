@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Data Columns Query">Data Columns Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns the columns of a data frame that can be written at a position, as an editor offers them to complete.\
@@ -29,47 +29,19 @@ Besides its `type`, the query takes:
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/data-columns-query/data-columns-query-format.ts#L226"><code>DataColumnsQueryResult</code></a>, made up of the types below (click one to see its definition):
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/data-columns-query/data-columns-query-format.ts#L226"><code>DataColumnsQueryResult</code></a>:
 
-```mermaid
-classDiagram
-direction LR
-class DataColumnsQueryResult{
-    results#58; Record#60;string, DataColumnsAt#62;
-}
-click DataColumnsQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/data-columns-query/data-columns-query-format.ts#L226" ""
-class DataColumnsAt{
-    context?#58; DataColumnsContext
-    columns#58; string#91;#93;
-    frames#58; DataColumnsFrame#91;#93;
-}
-click DataColumnsAt href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/data-columns-query/data-columns-query-format.ts#L218" "The columns that can be written at one position."
-class DataColumnsFrame{
-    id#58; NodeId
-    lexeme?#58; string
-    must#58; string#91;#93;
-    may#58; string#91;#93;
-    exact#58; boolean
-}
-click DataColumnsFrame href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/data-columns-query/data-columns-query-format.ts#L204" "One data frame whose columns can be written at a position."
-DataColumnsQueryResult --> DataColumnsAt : results
-DataColumnsAt --> DataColumnsFrame : frames
-```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
+| Field | Type | Meaning |
 |---|---|---|
-| `DataColumnsQueryResult` | `results` | the columns at each position asked about, by the position as given |
-| `DataColumnsAt` | `context?` | how the columns are written there, absent where no data frame is in reach |
-| `DataColumnsAt` | `columns` | every column of the <code>frames</code> , those they surely have first |
-| `DataColumnsFrame` | `id` | the node of the data frame, e.g. the `penguins` of `filter(penguins, ...)` |
-| `DataColumnsFrame` | `lexeme?` | the code of the node, if it has any of its own |
-| `DataColumnsFrame` | `must` | the columns it surely has |
-| `DataColumnsFrame` | `may` | the columns it may have as well |
-| `DataColumnsFrame` | `exact` | whether it has no other columns than these |
-
-</details>
+| `DataColumnsQueryResult.results` | `Record<string, DataColumnsAt>` | the columns at each position asked about, by the position as given |
+| `DataColumnsAt.context?` | `DataColumnsContext` | how the columns are written there, absent where no data frame is in reach |
+| `DataColumnsAt.columns` | `string[]` | every column of the <code>frames</code> , those they surely have first |
+| `DataColumnsAt.frames` | `DataColumnsFrame[]` |  |
+| `DataColumnsFrame.id` | `NodeId` | the node of the data frame, e.g. the `penguins` of `filter(penguins, ...)` |
+| `DataColumnsFrame.lexeme?` | `string` | the code of the node, if it has any of its own |
+| `DataColumnsFrame.must` | `string[]` | the columns it surely has |
+| `DataColumnsFrame.may` | `string[]` | the columns it may have as well |
+| `DataColumnsFrame.exact` | `boolean` | whether it has no other columns than these |
 
 <h3 id="Examples">Examples</h3>
 
@@ -88,16 +60,10 @@ penguins |> filter(year > 2008, bi)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **data-columns** (3 ms)\
+Query: **data-columns** (4 ms)\
 &nbsp;&nbsp;&nbsp;╰ **2:34** (masked of penguins): species, island, bill_len, bill_dep, flipper_len, body_mass, sex, year
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"data-columns":{".meta":{},"results":{"2:34":{"context":"masked","columns":["species","island","bill_len","bill_dep","flipper_len","body_mass","sex","year"],"frames":[{"id":5,"lexeme":"penguins","must":["species","island","bill_len","bill_dep","flipper_len","body_mass","sex","year"],"may":[],"exact":true}]}}},".meta":{}}
@@ -122,16 +88,10 @@ starwars$ma
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **data-columns** (1 ms)\
 &nbsp;&nbsp;&nbsp;╰ **2:12** (access of starwars): name, height, mass, hair_color, skin_color, eye_color, birth_year, sex, gender, homeworld, species, films, vehicles, starships
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"data-columns":{".meta":{},"results":{"2:12":{"context":"access","columns":["name","height","mass","hair_color","skin_color","eye_color","birth_year","sex","gender","homeworld","species","films","vehicles","starships"],"frames":[{"id":3,"lexeme":"starwars","must":["name","height","mass","hair_color","skin_color","eye_color","birth_year","sex","gender","homeworld","species","films","vehicles","starships"],"may":[],"exact":true}]}}},".meta":{}}

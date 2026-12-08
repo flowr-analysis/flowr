@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 11:22:21 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Cell Order Query">Cell Order Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Checks in which orders the cells of a notebook run.\
@@ -29,7 +29,7 @@ In the following script, the first cell reads `total` before the second defines 
 
 _Results (prettified and summarized):_
 
-Query: **cell-order** (54 ms)\
+Query: **cell-order** (49 ms)\
 &nbsp;&nbsp;&nbsp;╰ 0 -> 1 fails at cell 0 (needs total)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ works: 1 -> 0\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ cell 1: up to date\
@@ -129,122 +129,15 @@ class CellIndex{
     = number
 }
 click CellIndex href "https://github.com/flowr-analysis/flowr/tree/main/src/notebook/cell-facts-model.ts#L77" "The index of a code cell, counting from 0 the cells that run (so not those with #96;eval = FALSE#96;)."
-class OrderFailure{
-    cell#58; CellIndex
-    at#58; number
-    missing#58; CellNeed#91;#93;
-}
-click OrderFailure href "https://github.com/flowr-analysis/flowr/tree/main/src/notebook/cell-session.ts#L199" "A cell that lacked something when it ran, #96;at#96; being its place in the order."
-class OrderHazard{
-    kind#58; HazardKind
-    cell#58; CellIndex
-    need#58; CellNeed
-    providers#58; CellIndex#91;#93;
-}
-click OrderHazard href "https://github.com/flowr-analysis/flowr/tree/main/src/notebook/order-hazards.ts#L14" ""
-class CellRunState{
-    cell#58; CellIndex
-    state#58; RunState
-    missing?#58; CellNeed#91;#93;
-    below?#58; CellNeed
-    from?#58; CellIndex
-    instead?#58; CellIndex
-    because?#58; CellIndex
-}
-click CellRunState href "https://github.com/flowr-analysis/flowr/tree/main/src/notebook/run-states.ts#L21" ""
-class CellNextStep{
-    cell#58; CellIndex
-    mark#58; NextStep
-    missing?#58; CellNeed#91;#93;
-    stuck?#58; CellNeed#91;#93;
-    stranded?#58; CellIndex#91;#93;
-    changes?#58; NextStepChange#91;#93;
-    unblocks?#58; CellIndex#91;#93;
-}
-click CellNextStep href "https://github.com/flowr-analysis/flowr/tree/main/src/notebook/next-steps.ts#L27" ""
-class CellGraph{
-    = DataflowGraph
-}
-click CellGraph href "https://github.com/flowr-analysis/flowr/tree/main/src/notebook/cell-graph.ts#L15" "A cell graph is the dataflow graph of what the cells of a notebook read of each other#58; the vertices that read what another cell provides, the vertices of the other cells that provide it, and a reads edge from each read to them. A cell that reads what it binds itself (#96;x #60;#45; x #43; 1#96;) gets a virtual self#45;loop#58; a reads edge from its read to its own binding. Like a #60;code#62;CallGraph#60;/code#62; it is a view of the dataflow graph, so whatever draws one draws the other."
-class CellOrderTexts{
-    failures#58; string#91;#93;
-    hazards#58; string#91;#93;
-    links#58; string#91;#93;
-    states#58; (RunStateText #38; #123; cell#58; CellIndex #125;)#91;#93;
-    nextSteps#58; #123; cell#58; CellIndex, mark#58; CellNextStep#91;#39;mark#39;#93;, note#58; stri...
-}
-click CellOrderTexts href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/cell-order-query/cell-order-query-format.ts#L55" "The answer in words, the cells called by the names of the query."
 CellOrderQueryResult --> CellOrderAnswer : results
 CellOrderAnswer --> CellFacts : cells
 CellOrderAnswer --> CellIndex : order
-CellOrderAnswer --> OrderFailure : failures
-CellOrderAnswer --> OrderHazard : hazards
 CellOrderAnswer --> CellIndex : orders?
 CellOrderAnswer --> CellIndex : firstOrder?
 CellOrderAnswer --> CellIndex : affected?
-CellOrderAnswer --> CellRunState : states?
-CellOrderAnswer --> CellNextStep : nextSteps?
-CellOrderAnswer --> CellGraph : graph?
-CellOrderAnswer --> CellOrderTexts : texts?
 CellOrderAnswer --> CellIndex : lacking
 CellOrderAnswer --> CellIndex : cycle?
-OrderFailure --> CellIndex : cell
-OrderHazard --> CellIndex : cell
-OrderHazard --> CellIndex : providers
-CellRunState --> CellIndex : cell
-CellRunState --> CellIndex : from?
-CellRunState --> CellIndex : instead?
-CellRunState --> CellIndex : because?
-CellNextStep --> CellIndex : cell
-CellNextStep --> CellIndex : stranded?
-CellNextStep --> CellIndex : unblocks?
-CellOrderTexts --> CellIndex : states
-CellOrderTexts --> CellIndex : nextSteps
-CellOrderTexts --> CellNextStep : nextSteps
 ```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
-|---|---|---|
-| `CellOrderAnswer` | `cells` | each cell with what it needs from the others and what it does |
-| `CellOrderAnswer` | `failures` | the cells of <code>CellOrderAnswer#order</code> that need something no cell before them provides |
-| `CellOrderAnswer` | `hazards` | reads whose value depends on how often and in which order cells ran: a cell building on its own result, or a name several cells bind |
-| `CellOrderAnswer` | `orders?` | the working orders, each running as many cells as it can |
-| `CellOrderAnswer` | `firstOrder?` | the first order that runs all cells, preferring the order of the notebook, if one of the first few does |
-| `CellOrderAnswer` | `more?` | whether there are more working orders than listed |
-| `CellOrderAnswer` | `states?` | for a session: what its runs mean for each cell that ran |
-| `CellOrderAnswer` | `nextSteps?` | for a session: for each cell the mark of running it next (`safe`, `strands`, `blocked`, or `ran`, see <code>nextSteps</code> ), searched from the session the runs left, cells that may run again (as `runs` allows, or <code>CellOrderQuery#edited</code> ) counting as not run yet |
-| `CellOrderAnswer` | `count` | how many orders run all cells, counting at most the configured `notebook.countedOrders` and searching at most `notebook.orderSearchSeconds` |
-| `CellOrderAnswer` | `countCut?` | what ended the count early: `limit` (there are at least `count` orders) or `time` (there may be more), omitted if it counted all |
-| `CellOrderAnswer` | `estimate?` | if the count was cut: how many orders run all cells, their exact number if <code>CellOrderAnswer#countExact</code> is given, else an estimate from `notebook.estimateProbes` random walks (see <code>estimateOrders</code> ) |
-| `CellOrderAnswer` | `countExactLog10?` | `log10` of the exact number of orders that run all cells (see <code>countOrdersOverStates</code> ), `null` if none does, omitted unless every cell runs exactly once and the count over at most `notebook.countedStates` states of the session finished within `notebook.orderSearchSeconds` |
-| `CellOrderAnswer` | `countExact?` | the exact number of orders that run all cells, in decimal, whenever <code>CellOrderAnswer#countExactLog10</code> is given |
-| `CellOrderAnswer` | `boundLog10?` | `log10` of an upper bound on how many orders run all cells (see <code>boundOrders</code> ): `null` if none does (the cells need each other in a cycle, or a cell needs what no other cell binds), omitted unless every cell runs exactly once |
-| `CellOrderAnswer` | `boundExact?` | whether <code>CellOrderAnswer#boundLog10</code> counts the orders that keep the precedences exactly rather than bounding them |
-| `CellOrderAnswer` | `lacking` | the cells that lack what no cell binds (see <code>CellFacts#lacks</code> ): they fail in every order, which the orders do not show |
-| `CellOrderAnswer` | `possible?` | how many orders there are at all as the cells run as often as assumed, omitted if they are endless (cells may run again) |
-| `CellOrderAnswer` | `cycle?` | the cells that need each other so that no order runs them, and the move of one statement that mends it, if one does |
-| `CellOrderAnswer` | `entry?` | for the files of a project: the file that says in which order they run, if there is one |
-| `CellFacts` | `lacks` | what the cell reads and no other cell binds, before it binds it itself (`print(d); d <- 1`) or not at all. No order of the cells helps, but a run of the cell without it fails. |
-| `CellFacts` | `bans?` | what the cell fails with if the session holds it (see <code>CellNeed.absent</code> ), as a warning once a cell before set `options(warn = 2)` |
-| `OrderHazard` | `providers` | for <code>HazardKind.Accumulates</code> the cells that bind the name first, for <code>HazardKind.Competes</code> those binding it anew |
-| `CellRunState` | `missing?` | for <code>RunState.Missing</code> : what the cell lacked when it last ran |
-| `CellRunState` | `below?` | for <code>RunState.OutOfOrder</code> : what it used that running the notebook top to bottom gives it otherwise |
-| `CellRunState` | `from?` | for <code>RunState.OutOfOrder</code> : the cell it used <code>CellRunState#below</code> of |
-| `CellRunState` | `instead?` | for <code>RunState.OutOfOrder</code> : the cell it gets <code>CellRunState#below</code> of running the notebook top to bottom, if any |
-| `CellRunState` | `because?` | for <code>RunState.Stale</code> : the cell it reads that changed, ran again, or is stale, for <code>RunState.Repeated</code> : the cell to run before it |
-| `CellNextStep` | `missing?` | for <code>NextStep.Blocked</code> : what the cell lacks |
-| `CellNextStep` | `stuck?` | for <code>NextStep.Strands</code> : the cells left that need what no cell can provide any more |
-| `CellNextStep` | `stranded?` | for <code>NextStep.Strands</code> : the cells that no order can run any more |
-| `CellNextStep` | `changes?` | for <code>NextStep.Safe</code> : what it binds anew that other cells read |
-| `CellNextStep` | `unblocks?` | for <code>NextStep.Ran</code> : the blocked cells that running this cell again unblocks |
-| `CellOrderTexts` | `failures` | for each cell of the order that lacks something |
-| `CellOrderTexts` | `links` | for each cell that reads what others provide |
-| `CellOrderTexts` | `states` | for each cell of the session that is not up to date |
-| `CellOrderTexts` | `nextSteps` | for each cell of a session: its next-step mark and why |
-
-</details>
 
 <h3 id="Examples">Examples</h3>
 
@@ -267,16 +160,10 @@ total <- 1 + 2
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **cell-order** (36 ms)\
+Query: **cell-order** (20 ms)\
 &nbsp;&nbsp;&nbsp;╰ 0 -> 1 fails at cell 0 (needs total)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"cell-order":{".meta":{},"results":[{"cells":[{"cell":{"head":1,"from":2,"to":2},"effects":[],"needs":[{"name":"total","resource":"variable","id":1,"range":[2,7,2,11],"unit":3,"anyOf":[{"resource":"variable","name":"total","kind":"any"}],"providers":[1]}],"lacks":[],"bans":[]},{"cell":{"head":3,"from":4,"to":4},"effects":[{"binds":{"resource":"variable","name":"total","kind":"value"},"range":[4,1,4,14],"unit":8,"id":4}],"needs":[],"lacks":[],"bans":[]}],"order":[0,1],"failures":[{"cell":0,"at":0,"missing":[{"name":"total","resource":"variable","id":1,"range":[2,7,2,11],"unit":3,"anyOf":[{"resource":"variable","name":"total","kind":"any"}],"providers":[1]}]}],"hazards":[],"firstOrder":[1,0],"count":1,"countExactLog10":0,"countExact":"1","boundLog10":0,"boundExact":true,"lacking":[],"possible":2}]},".meta":{}}
@@ -303,17 +190,11 @@ total <- 1 + 2
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **cell-order** (27 ms)\
+Query: **cell-order** (18 ms)\
 &nbsp;&nbsp;&nbsp;╰ 0 -> 1 fails at cell 0 (needs total)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ affected: 0
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"cell-order":{".meta":{},"results":[{"cells":[{"cell":{"head":1,"from":2,"to":2},"effects":[],"needs":[{"name":"total","resource":"variable","id":1,"range":[2,7,2,11],"unit":3,"anyOf":[{"resource":"variable","name":"total","kind":"any"}],"providers":[1]}],"lacks":[],"bans":[]},{"cell":{"head":3,"from":4,"to":4},"effects":[{"binds":{"resource":"variable","name":"total","kind":"value"},"range":[4,1,4,14],"unit":8,"id":4}],"needs":[],"lacks":[],"bans":[]}],"order":[0,1],"failures":[{"cell":0,"at":0,"missing":[{"name":"total","resource":"variable","id":1,"range":[2,7,2,11],"unit":3,"anyOf":[{"resource":"variable","name":"total","kind":"any"}],"providers":[1]}]}],"hazards":[],"firstOrder":[1,0],"count":1,"countExactLog10":0,"countExact":"1","boundLog10":0,"boundExact":true,"lacking":[],"possible":2,"affected":[0]}]},".meta":{}}

@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:57:55 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Dependencies Query">Dependencies Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns all direct dependencies (in- and outputs) of a given R script\
@@ -67,9 +67,7 @@ print("hello world!")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **dependencies** (3 ms)\
+Query: **dependencies** (7 ms)\
 &nbsp;&nbsp;&nbsp;**Libraries** _(2)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**bar** _via loadNamespace (node 8)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**better** _via :: (node 32)_\
@@ -84,10 +82,6 @@ Query: **dependencies** (3 ms)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_<unresolved>_ _via geom_point (node 30, linked 28)_
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"dependencies":{".meta":{},"library":[{"nodeId":8,"functionName":"loadNamespace","value":"bar"},{"nodeId":32,"functionName":"::","value":"better"}],"remote":[],"source":[{"nodeId":3,"functionName":"source","value":"sample.R"}],"read":[{"nodeId":14,"functionName":"read.csv","assignedTo":"data","value":"data.csv"}],"write":[{"nodeId":41,"functionName":"print","value":"stdout"}],"visualize":[{"nodeId":28,"functionName":"ggplot","inputVariables":["data","x","y"],"parts":[30]},{"nodeId":30,"functionName":"geom_point","linkedIds":[28],"inputVariables":["data","x","y"]}],"transform":[],"test":[],"statistics":[],"interactive":[]},".meta":{}}
@@ -241,93 +235,11 @@ class Identifier{
     = BrandedIdentifier | #91;id#58; BrandedIdentifier, namespace#58; Br...
 }
 click Identifier href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/identifier.ts#L21" "Refers to an identifier by its name."
-class NamespaceInfo{
-    exportedSymbols#58; BrandedIdentifier#91;#93;
-    exportedS4Methods#58; BrandedIdentifier#91;#93;
-    exportedS4Classes#58; BrandedIdentifier#91;#93;
-    exportS3Generics#58; Map#60;BrandedIdentifier, string#91;#93;#62;
-    s3MethodFunctions?#58; Map#60;string, string#62;
-    exportedPatterns#58; string#91;#93;
-    importedPackages#58; Map#60;BrandedNamespace, BrandedIdentifier#91;#93; | #39;all#39;#62;
-    loadsWithSideEffects#58; boolean
-    dynLibs?#58; DynLibDirective#91;#93;
-    callable#58; BrandedIdentifier#91;#93;
-    conditional?#58; Map#60;RNode#60;ParentInformation#62;, NamespaceInfo#62;
-}
-click NamespaceInfo href "https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/file-plugins/files/flowr-namespace-file.ts#L20" ""
-class DynLibDirective{
-    library#58; string
-    registration#58; boolean
-    prefix#58; string
-    suffix#58; string
-    symbols#58; #123; rName#58; string, routine#58; string #125;#91;#93;
-}
-click DynLibDirective href "https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/file-plugins/files/flowr-namespace-file.ts#L49" "One #96;useDynLib(lib, ...)#96; directive, as R#39;s #96;parseNamespaceFile#96; reads it#58; #96;useDynLib(pkg, foo, bar = baz)#96; binds the R names #96;foo#96; and #96;bar#96; to the native routines #96;foo#96; and #96;baz#96;; with #96;.registration = TRUE#96;, every registered routine is bound, prefixed by #96;.fixes#96; (#96;useDynLib(pkg, .registration = TRUE, .fixes = #34;C#95;#34;)#96; binds #96;C#95;foo#96;)."
-class RNode{
-    = RExpressionList#60;Info#62; | RFunctions#60;Info#62; | ROther#60;Info#62; |...
-}
-click RNode href "https://github.com/flowr-analysis/flowr/tree/main/src/r-bridge/lang-4.x/ast/model/model.ts#L237" "The #96;RNode#96; type is the union of all possible nodes in the R#45;ast. It should be used whenever you either not care what kind of node you are dealing with or if you want to handle all possible nodes. #60;p#62; All other subtypes (like #60;code#62;RLoopConstructs#60;/code#62; ) listed above can be used to restrict the kind of node. They do not have to be exclusive, some nodes can appear in multiple subtypes."
-class ParentInformation{
-    id#58; NodeId
-    parent#58; NodeId | undefined
-}
-click ParentInformation href "https://github.com/flowr-analysis/flowr/tree/main/src/r-bridge/lang-4.x/ast/model/processing/decorate.ts#L67" ""
-class RExpressionList{
-    type#58; RType.ExpressionList
-    grouping#58; undefined | #91;start#58; RSymbol#60;Info#62;, end#58; RSymbol#60;Info#62;#93;
-}
-click RExpressionList href "https://github.com/flowr-analysis/flowr/tree/main/src/r-bridge/lang-4.x/ast/model/nodes/r-expression-list.ts#L9" "Holds a list of expressions (and hence may be the root of an AST, summarizing all expressions in a file). The #96;grouping#96; property holds information on if the expression list is structural or created by a wrapper like #96;#123;#125;#96; or #96;()#96;."
-class Info{
-    graph#58; DataflowGraph
-    idMap#58; AstIdMap
-}
-click Info href "https://github.com/flowr-analysis/flowr/tree/main/src/linter/rules/secret-exfiltration.ts#L86" ""
 DependenciesQueryResult --> DependenciesQueryMeta : #39;.meta#39;
 DependenciesQueryResult --> DependencyInfo : #91;C in DefaultDependencyCategoryName#93;
 DependenciesQueryResult --> DependencyInfo : #91;S in string#93;?
 DependencyInfo --> Identifier : functionName
-DependencyInfo --> NamespaceInfo : namespaceInfo?
-NamespaceInfo --> DynLibDirective : dynLibs?
-NamespaceInfo --> RNode : conditional?
-NamespaceInfo --> ParentInformation : conditional?
-RNode --> RExpressionList
-RNode --> Info
-RExpressionList --> Info : grouping
 ```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
-|---|---|---|
-| `DependenciesQueryMeta` | `focus?` | the nodes taking part in the dependencies the query <code>focuses</code> on |
-| `DependencyInfo` | `functionName` | the called name; an <code>Identifier</code> , so a namespaced call like `maps::map` keeps its package |
-| `DependencyInfo` | `via?` | Set on a call of a function of the program that does what this entry reports, transitively: the call of `report()` writes what the `cat()` in its body writes. It names the entry within the called function. The <code>value</code> is the one of this call, `save("a.csv")` writes `a.csv` even if other calls of `save` name other files. |
-| `DependencyInfo` | `parts?` | The other statements that build this output: for a plot, the addons drawn onto it and, when it lands in a file, the device opener and closer around it. Answers *which statements produce this output* without rebuilding it from <code>linkedIds</code> . A part is reported as an entry of its own as well, so to count plots rather than graphics calls, count the entries no other entry lists in its parts. |
-| `DependencyInfo` | `argumentId?` | the argument the value was read from, under the id the <code>InputSourcesQuery</code> reports it with: ask that query about <code>nodeId</code> and this entry of its answer says whether the value is a glob, a prompt, ... |
-| `DependencyInfo` | `lexemeOfArgument?` | the lexeme is presented whenever the specific info is <code>Unknown</code> or <code>Constant</code> |
-| `DependencyInfo` | `value?` | The library name, file, source, destination etc. being sourced, read from, or written to. |
-| `DependencyInfo` | `inputVariables?` | The variables the result of the call is computed from, resolved through the dataflow graph: `df` for `df \|> filter(x > 1)` (where `x` names a column) and `a`, `b` for `left_join(a, b)`; an addon to a plot draws its data. Reported for the `write`, `visualize` and `transform` categories. |
-| `DependencyInfo` | `assignedTo?` | The variable the result of the call is assigned to, following every call that hands it on (a pipe into a call, `( )`, a `+` adding to a plot) up to `<-`, `=` or `->`. Reported for the `read`, `visualize` and `transform` categories. |
-| `DependencyInfo` | `title?` | for a plot, the title its `ggtitle`, `labs(title = )` or `main =` states |
-| `DependencyInfo` | `savedTo?` | for a plot, the file it is written to by `ggsave` or by a graphics device open when it is drawn |
-| `DependencyInfo` | `implicit?` | the output is not written by a call asking for it: R echoes the top-level statement on its own |
-| `DependencyInfo` | `packageName?` | the package the dependency provides, when the <code>value</code> names it only implicitly (a `user/repo` slug, a clone url) |
-| `DependencyInfo` | `revision?` | the revision such a reference pins, the `v1.2` of `user/repo@v1.2` |
-| `NamespaceInfo` | `exportedS4Methods` | Names listed by `exportMethods()`: S4 methods the package registered for one of its classes, which is a different claim than an ordinary export (the package answers a generic, it does not define the function). As R's `loadNamespace`, this keeps only the non-primitive generics: a method on a primitive such as `+` or `[` binds nothing in the namespace, so `pkg::"+"` does not exist and the call stays with base. |
-| `NamespaceInfo` | `exportedS4Classes` | Classes listed by `exportClasses()`: the S4 classes the package owns. Separated like <code>exportedS4Methods</code> . |
-| `NamespaceInfo` | `s3MethodFunctions?` | For `S3method(generic, class, fun)`, the function registered as the method `generic.class` when it is not named so. |
-| `NamespaceInfo` | `dynLibs?` | the `useDynLib()` directives, with the R names they bind to native routines (absent when there are none) |
-| `NamespaceInfo` | `conditional?` | Present only in complex parsed NAMESPACE files. Maps conditions to the parts they gate. |
-| `DynLibDirective` | `library` | the shared library, usually the package's own name |
-| `DynLibDirective` | `registration` | whether `.registration` is `TRUE` |
-| `DynLibDirective` | `prefix` | the prefix of `.fixes` (its first element), `''` when not given |
-| `DynLibDirective` | `suffix` | the suffix of `.fixes` (its second element), `''` when not given |
-| `DynLibDirective` | `symbols` | the routines named explicitly: `{ rName: 'bar', routine: 'baz' }` for `bar = baz`, prefix and suffix applied to `rName` |
-| `ParentInformation` | `id` | uniquely identifies an AST-Node |
-| `ParentInformation` | `parent` | Links to the parent node, using an id so that the AST stays serializable |
-| `RExpressionList` | `grouping` | encodes wrappers like `{}` or `()` |
-
-</details>
 
 <h3 id="Examples">Examples</h3>
 
@@ -346,19 +258,13 @@ read.csv("data.csv")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **dependencies** (1 ms)\
+Query: **dependencies** (4 ms)\
 &nbsp;&nbsp;&nbsp;**Libraries** _(1)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**dplyr** _1.2.1_ _via library (node 3)_\
 &nbsp;&nbsp;&nbsp;**Read Data** _(1)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**data.csv** _via read.csv (node 7)_
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 _As the code is pretty long, we inhibit pretty printing and syntax highlighting (JSON, hiding built-in):_
 
@@ -384,17 +290,11 @@ load_data("lab.csv")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **dependencies** (1 ms)\
 &nbsp;&nbsp;&nbsp;**Read Data** _(1)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**lab.csv** _via load_data (node 3)_
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"dependencies":{".meta":{},"library":[],"remote":[],"source":[],"read":[{"nodeId":3,"functionName":"load_data","value":"lab.csv"}],"write":[],"visualize":[],"transform":[],"test":[],"statistics":[],"interactive":[]},".meta":{}}
@@ -420,17 +320,11 @@ library(ggplot2)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **dependencies** (0 ms)\
+Query: **dependencies** (1 ms)\
 &nbsp;&nbsp;&nbsp;**Libraries** _(1)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**dplyr** _1.2.1_ _via load_pkg (node 6)_
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 _As the code is pretty long, we inhibit pretty printing and syntax highlighting (JSON, hiding built-in):_
 
@@ -456,17 +350,11 @@ Sys.time()
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **dependencies** (0 ms)\
+Query: **dependencies** (1 ms)\
 &nbsp;&nbsp;&nbsp;**Clock** _(1)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**now** _via Sys.time (node 1)_
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"dependencies":{".meta":{},"library":[],"remote":[],"source":[],"read":[],"write":[],"visualize":[],"transform":[],"test":[],"statistics":[],"interactive":[],"clock":[{"nodeId":1,"functionName":"Sys.time","value":"now"}]},".meta":{}}
@@ -490,18 +378,12 @@ sd(1:3)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **dependencies** (0 ms)\
+Query: **dependencies** (1 ms)\
 &nbsp;&nbsp;&nbsp;**Libraries** _(2)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**base** _always attached by R, used at 3_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**stats** _attached by R at startup, used at 5_
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"dependencies":{".meta":{},"library":[{"functionName":"<attached>","value":"base","implicit":true,"alwaysAttached":true,"linkedIds":[3]},{"functionName":"<attached>","value":"stats","implicit":true,"linkedIds":[5]}],"remote":[],"source":[],"read":[],"write":[],"visualize":[],"transform":[],"test":[],"statistics":[],"interactive":[]},".meta":{}}
@@ -526,9 +408,7 @@ write.csv(d, "out.csv")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **dependencies** (2 ms)\
+Query: **dependencies** (3 ms)\
 &nbsp;&nbsp;&nbsp;**Read Data** _(1)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**in.csv** _via read.csv (node 4)_\
 &nbsp;&nbsp;&nbsp;**Outputs** _(1)_\
@@ -536,10 +416,6 @@ Query: **dependencies** (2 ms)\
 &nbsp;&nbsp;&nbsp;**focus** _the lines taking part:_ 1, 2
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"dependencies":{".meta":{"focus":[11,7,9,0,5,4,2]},"library":[],"remote":[],"source":[],"read":[{"nodeId":4,"functionName":"read.csv","assignedTo":"d","value":"in.csv"}],"write":[{"nodeId":11,"functionName":"write.csv","inputVariables":["d"],"value":"out.csv"}],"visualize":[],"transform":[],"test":[],"statistics":[],"interactive":[]},".meta":{}}

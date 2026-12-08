@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Does-Call Query">Does-Call Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Checks whether a function calls another function matching given constraints.\
@@ -26,29 +26,12 @@ Besides its `type`, the query takes:
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/does-call-query/does-call-query-format.ts#L160"><code>DoesCallQueryResult</code></a>, made up of the types below (click one to see its definition):
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/does-call-query/does-call-query-format.ts#L160"><code>DoesCallQueryResult</code></a>:
 
-```mermaid
-classDiagram
-direction LR
-class DoesCallQueryResult{
-    results#58; Record#60;string, FindAllCallsResult | false#62;
-}
-click DoesCallQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/does-call-query/does-call-query-format.ts#L160" ""
-class FindAllCallsResult{
-    call#58; NodeId
-}
-click FindAllCallsResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/does-call-query/does-call-query-format.ts#L156" ""
-DoesCallQueryResult --> FindAllCallsResult : results
-```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
+| Field | Type | Meaning |
 |---|---|---|
-| `DoesCallQueryResult` | `results` | Results are either false (does not call) or an object with details on the calls made |
-
-</details>
+| `DoesCallQueryResult.results` | `Record<string, FindAllCallsResult \| false>` | Results are either false (does not call) or an object with details on the calls made |
+| `FindAllCallsResult.call` | `NodeId` |  |
 
 <h3 id="Examples">Examples</h3>
 
@@ -66,17 +49,11 @@ f <- function(s) eval(parse(text = s))
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **does-call**\
 &nbsp;&nbsp;- **{"type":"does-call","call":"1@function","calls":{"type":"name","name":"eval","nameExact":true}}** found:\
 &nbsp;&nbsp;&nbsp;&nbsp;- Call with id **12** (1.6-13)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"does-call":{".meta":{},"results":{"{\"type\":\"does-call\",\"call\":\"1@function\",\"calls\":{\"type\":\"name\",\"name\":\"eval\",\"nameExact\":true}}":{"call":12}}},".meta":{}}
@@ -100,17 +77,11 @@ f <- function(x) cat(x)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **does-call**\
 &nbsp;&nbsp;- **{"type":"does-call","call":"1@function","calls":{"type":"or","calls":[{"type":"name","name":"print","nameExact":true},{"type":"name","name":"cat","nameExact":true}]}}** found:\
 &nbsp;&nbsp;&nbsp;&nbsp;- Call with id **8** (1.6-13)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"does-call":{".meta":{},"results":{"{\"type\":\"does-call\",\"call\":\"1@function\",\"calls\":{\"type\":\"or\",\"calls\":[{\"type\":\"name\",\"name\":\"print\",\"nameExact\":true},{\"type\":\"name\",\"name\":\"cat\",\"nameExact\":true}]}}":{"call":8}}},".meta":{}}

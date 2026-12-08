@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Dataflow Lens Query">Dataflow Lens Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns a simplified view on the dataflow graph, reduced to definitions, uses, and calls.\
@@ -25,22 +25,9 @@ The query takes no options besides its `type`.
 
 The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dataflow-lens-query/dataflow-lens-query-format.ts#L47"><code>DataflowLensQueryResult</code></a>:
 
-```mermaid
-classDiagram
-direction LR
-class DataflowLensQueryResult{
-    simplifiedGraph#58; DataflowGraph
-}
-click DataflowLensQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dataflow-lens-query/dataflow-lens-query-format.ts#L47" ""
-```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
+| Field | Type | Meaning |
 |---|---|---|
-| `DataflowLensQueryResult` | `simplifiedGraph` | This is the simplified dataflow graph |
-
-</details>
+| `simplifiedGraph` | `DataflowGraph` | This is the simplified dataflow graph |
 
 <h3 id="Examples">Examples</h3>
 
@@ -61,16 +48,10 @@ y <- x
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **dataflow-lens** (7 ms)\
+Query: **dataflow-lens** (9 ms)\
 &nbsp;&nbsp;&nbsp;╰ [Simplified Graph](https://mermaid.live/view#base64:eyJjb2RlIjoiZmxvd2NoYXJ0IFREXG4gICAgMFtcImAqKngqKiAoTC4gMSlcbipSU3ltYm9sKmBcIl1cbiAgICUlIE5vIGVkZ2VzIGZvdW5kIGZvciAwXG4gICAgNihbXCJgKip4KiogKEwuIDIpXG4qUlN5bWJvbCpgXCJdKVxuICAgIDVbXCJgKip5KiogKEwuIDIpXG4qUlN5bWJvbCpgXCJdXG4gICAgNiAtLT58XCJyZWFkc1wifCAwXG4gICAgNSAtLT58XCJkZWZpbmVkLWJ5XCJ8IDYiLCJtZXJtYWlkIjoie1wiYXV0b1N5bmNcIjp0cnVlfSJ9)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"dataflow-lens":{".meta":{},"simplifiedGraph":{"rootVertices":[0,6,5],"vertexInformation":[[0,{"tag":"vdef","id":0,"source":[3]}],[6,{"tag":"use","id":6}],[5,{"tag":"vdef","id":5,"source":[6]}]],"edgeInformation":[[6,[[0,{"types":1}],[5,{"types":4096}]]],[5,[[6,{"types":2}]]]],"_unknownSideEffects":[]}},".meta":{}}
@@ -96,16 +77,10 @@ y <- sqrt(abs(-4))
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **dataflow-lens** (6 ms)\
+Query: **dataflow-lens** (7 ms)\
 &nbsp;&nbsp;&nbsp;╰ [Simplified Graph](https://mermaid.live/view#base64:eyJjb2RlIjoiZmxvd2NoYXJ0IFREXG4gICAgNltbXCJgYmFzZSM1ODsjNTg7KiphYnMqKiAoTC4gMSlcbipSRnVuY3Rpb25DYWxsKmBcIl1dXG4gICAgOFtbXCJgYmFzZSM1ODsjNTg7KipzcXJ0KiogKEwuIDEpXG4qUkZ1bmN0aW9uQ2FsbCpgXCJdXVxuICAgIDBbXCJgKip5KiogKEwuIDEpXG4qUlN5bWJvbCpgXCJdXG4gICAgOCAtLT58XCJyZWFkcywgYXJnXCJ8IDZcbiAgICAwIC0tPnxcImRlZmluZWQtYnlcInwgOCIsIm1lcm1haWQiOiJ7XCJhdXRvU3luY1wiOnRydWV9In0=)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"dataflow-lens":{".meta":{},"simplifiedGraph":{"rootVertices":[6,8,0],"vertexInformation":[[6,{"tag":"fcall","id":6,"name":"abs","onlyBuiltin":true,"args":[{"nodeId":4,"type":32}],"origin":["builtin:d"]}],[8,{"tag":"fcall","id":8,"name":"sqrt","onlyBuiltin":true,"args":[{"nodeId":6,"type":32}],"origin":["builtin:d"]}],[0,{"tag":"vdef","id":0,"source":[8]}]],"edgeInformation":[[6,[[8,{"types":4096}]]],[8,[[6,{"types":65}],[0,{"types":4096}]]],[0,[[8,{"types":2}]]]],"_unknownSideEffects":[]}},".meta":{}}

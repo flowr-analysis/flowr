@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Location Map Query">Location Map Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns a simple mapping of ids to their location in the source file\
@@ -23,26 +23,13 @@ Besides its `type`, the query takes:
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/location-map-query/location-map-query-format.ts#L94"><code>LocationMapQueryResult</code></a>, made up of the types below (click one to see its definition):
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/location-map-query/location-map-query-format.ts#L94"><code>LocationMapQueryResult</code></a>:
 
-```mermaid
-classDiagram
-direction LR
-class LocationMapQueryResult{
-    map#58; #123; files#58; Record#60;FileId, FilePath#62;; ids#58; Record#60;NodeId, #91;F...
-}
-click LocationMapQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/location-map-query/location-map-query-format.ts#L94" ""
-class FilePath{
-    = string
-}
-click FilePath href "https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-file.ts#L9" "Just a readable alias for file paths, mostly for documentation purposes. We separate #60;code#62;PathLike#60;/code#62; types from string paths that are used for project paths."
-class SourceRange{
-    = #91; /#42;#42; inclusive start position #42;/ startLine#58; Line, startC...
-}
-click SourceRange href "https://github.com/flowr-analysis/flowr/tree/main/src/util/range.ts#L35" "#42;#42;Please note#42;#42; that for multi#45;file projects we also have a #60;code#62;source location#60;/code#62; type that includes the file name. Describe the start and end #60;code#62;source position#60;/code#62; of an element. Every source range is also a valid #60;code#62;source location#60;/code#62; (one without a file), so all readers below accept either."
-LocationMapQueryResult --> FilePath : map
-LocationMapQueryResult --> SourceRange : map
-```
+| Field | Type | Meaning |
+|---|---|---|
+| `LocationMapQueryResult.map` | `{ files: Record<FileId, FilePath>; ids: Record<NodeId, [F...` |  |
+| `FilePath` | `string` | Just a readable alias for file paths, mostly for documentation purposes. We separate <code>PathLike</code> types from string paths that are used for project paths. |
+| `SourceRange` | `[ /** inclusive start position */ startLine: Line, startC...` | **Please note** that for multi-file projects we also have a <code>source location</code> type that includes the file name. Describe the start and end <code>source position</code> of an element. Every source range is also a valid <code>source location</code> (one without a file), so all readers below accept either. |
 
 <h3 id="Examples">Examples</h3>
 
@@ -63,18 +50,12 @@ y <- 2
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **location-map** (4 ms)\
+Query: **location-map** (6 ms)\
 &nbsp;&nbsp;&nbsp;╰ File List:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 0: `@inline`\
 &nbsp;&nbsp;&nbsp;╰ Id List: {<span title="['0','1','2','3','4','5','2-arg','5-arg','0-arg','1-arg','3-arg','4-arg']">0, 1, 2, 3, 4, 5, 2-arg, ... (see JSON)</span>}
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"location-map":{".meta":{},"map":{"files":{"0":"@inline"},"ids":{"0":[0,[1,1,1,1]],"1":[0,[1,6,1,6]],"2":[0,[1,3,1,4]],"3":[0,[2,1,2,1]],"4":[0,[2,6,2,6]],"5":[0,[2,3,2,4]],"2-arg":[0,[1,3,1,4]],"5-arg":[0,[2,3,2,4]],"0-arg":[0,[1,1,1,1]],"1-arg":[0,[1,6,1,6]],"3-arg":[0,[2,1,2,1]],"4-arg":[0,[2,6,2,6]]}}},".meta":{}}
@@ -99,18 +80,12 @@ y <- 2
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **location-map** (3 ms)\
+Query: **location-map** (5 ms)\
 &nbsp;&nbsp;&nbsp;╰ File List:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 0: `@inline`\
 &nbsp;&nbsp;&nbsp;╰ Id List: {3}
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"location-map":{".meta":{},"map":{"files":{"0":"@inline"},"ids":{"3":[0,[2,1,2,1]]}}},".meta":{}}
@@ -136,18 +111,12 @@ f <- function(a) {
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **location-map** (5 ms)\
+Query: **location-map** (6 ms)\
 &nbsp;&nbsp;&nbsp;╰ File List:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 0: `@inline`\
 &nbsp;&nbsp;&nbsp;╰ Id List: {5}
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"location-map":{".meta":{},"map":{"files":{"0":"@inline"},"ids":{"5":[0,[1,1,3,1]]}}},".meta":{}}

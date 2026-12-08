@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Files Query">Files Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns the files matching the given criteria.\
@@ -42,23 +42,14 @@ Besides its `type`, the query takes:
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/files-query/files-query-format.ts#L60"><code>FilesQueryResult</code></a>, made up of the types below (click one to see its definition):
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/files-query/files-query-format.ts#L60"><code>FilesQueryResult</code></a>:
 
-```mermaid
-classDiagram
-direction LR
-class FilesQueryResult{
-    files#58; FileQueryInfo#91;#93;
-}
-click FilesQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/files-query/files-query-format.ts#L60" ""
-class FileQueryInfo{
-    roles?#58; FileRole#91;#93;
-    path#58; string
-    content#58; T
-}
-click FileQueryInfo href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/files-query/files-query-format.ts#L54" ""
-FilesQueryResult --> FileQueryInfo : files
-```
+| Field | Type | Meaning |
+|---|---|---|
+| `FilesQueryResult.files` | `FileQueryInfo[]` |  |
+| `FileQueryInfo.roles?` | `FileRole[]` |  |
+| `FileQueryInfo.path` | `string` |  |
+| `FileQueryInfo.content` | `T` |  |
 
 <h3 id="Examples">Examples</h3>
 
@@ -87,8 +78,6 @@ Version: 0.1.0
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **files**\
 &nbsp;&nbsp;&nbsp;╰ Found 2 files\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **analysis.R** string [role: source]:\
@@ -107,10 +96,6 @@ Query: **files**\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;... (truncated)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"files":{".meta":{},"files":[{"roles":["source"],"content":"x <- 1","path":"analysis.R"},{"roles":["description"],"content":[["Package",["demo"]],["Version",["0.1.0"]]],"path":"DESCRIPTION"}]},".meta":{}}
@@ -143,18 +128,12 @@ Version: 0.1.0
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **files**\
 &nbsp;&nbsp;&nbsp;╰ Found 1 file\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **analysis.R** string [role: source]:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;"x <- 1"
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"files":{".meta":{},"files":[{"roles":["source"],"content":"x <- 1","path":"analysis.R"}]},".meta":{}}

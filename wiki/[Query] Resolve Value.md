@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Resolve Value Query">Resolve Value Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Provides access to flowR's value tracking (which is configurable)\
@@ -45,59 +45,10 @@ class ValueSet{
     elements#58; Elements
 }
 click ValueSet href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/eval/values/r-value.ts#L28" "describes the static case of we do not know which value"
-class Value{
-    = Lift#60; ValueInterval | ValueVector | ValueList | ValueSet ...
-}
-click Value href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/eval/values/r-value.ts#L65" ""
-class ValueInterval{
-    type#58; #39;interval#39;
-    start#58; Limit
-    startInclusive#58; boolean
-    end#58; Limit
-    endInclusive#58; boolean
-}
-click ValueInterval href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/eval/values/r-value.ts#L12" ""
-class ValueVector{
-    type#58; #39;vector#39;
-    elements#58; Elements
-    elementDomain#58; Domain
-}
-click ValueVector href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/eval/values/r-value.ts#L21" "An R vector with either a known set of elements or a known domain."
-class ValueList{
-    type#58; #39;list#39;
-    elements#58; ValueListElement#91;#93;
-}
-click ValueList href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/eval/values/r-value.ts#L46" "An R list with known elements in their order, each of which may still be unknown (#96;list(a = f(), b = 2)#96;)."
-class ValueNumber{
-    type#58; #39;number#39;
-    value#58; Num
-}
-click ValueNumber href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/eval/values/r-value.ts#L32" ""
-class ValueString{
-    type#58; #39;string#39;
-    value#58; Str
-}
-click ValueString href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/eval/values/r-value.ts#L36" ""
 ResolveValueQueryResult --> ResolveResult : results
 ResolveResult --> Lift
 ResolveResult --> ValueSet
-ResolveResult --> Value
-Value --> Lift
-Value --> ValueInterval
-Value --> ValueVector
-Value --> ValueList
-Value --> ValueSet
-Value --> ValueNumber
-Value --> ValueString
 ```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
-|---|---|---|
-| `ValueVector` | `elementDomain` | if we do not know the amount of elements, we can still know the domain |
-
-</details>
 
 <h3 id="Examples">Examples</h3>
 
@@ -116,17 +67,11 @@ print(x)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **resolve-value** (12 ms)\
+Query: **resolve-value** (9 ms)\
 &nbsp;&nbsp;&nbsp;╰ Values for {2@x}\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ [1L, 1L]
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"resolve-value":{".meta":{},"results":{"{\"type\":\"resolve-value\",\"criteria\":[\"2@x\"]}":{"values":[{"type":"set","elements":[{"type":"interval","start":{"type":"number","value":{"markedAsInt":true,"num":1,"complexNumber":false}},"end":{"type":"number","value":{"markedAsInt":true,"num":1,"complexNumber":false}},"startInclusive":true,"endInclusive":true}]}]}}},".meta":{}}
@@ -151,17 +96,11 @@ print(x)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **resolve-value** (10 ms)\
+Query: **resolve-value** (11 ms)\
 &nbsp;&nbsp;&nbsp;╰ Values for {2@x}\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ { [2L, 2L],[1L, 1L] }
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"resolve-value":{".meta":{},"results":{"{\"type\":\"resolve-value\",\"criteria\":[\"2@x\"]}":{"values":[{"type":"set","elements":[{"type":"interval","start":{"type":"number","value":{"markedAsInt":true,"num":2,"complexNumber":false}},"end":{"type":"number","value":{"markedAsInt":true,"num":2,"complexNumber":false}},"startInclusive":true,"endInclusive":true},{"type":"interval","start":{"type":"number","value":{"markedAsInt":true,"num":1,"complexNumber":false}},"end":{"type":"number","value":{"markedAsInt":true,"num":1,"complexNumber":false}},"startInclusive":true,"endInclusive":true}]}]}}},".meta":{}}

@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 11:22:21 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Code Clones Query">Code Clones Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Finds code clones in all analyzed files with a configurable selection of AST, token, and fingerprint based algorithms.\
@@ -26,7 +26,7 @@ The following query reports them:
 
 _Results (prettified and summarized):_
 
-Query: **code-clones** (51 ms)\
+Query: **code-clones** (10 ms)\
 &nbsp;&nbsp;&nbsp;╰ 2 clone pairs in 1 file\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ [gst 1.00] **normalize** _<input 0>:1.14-4.1_ ~ **scale_it** _<input 0>:5.13-8.1_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ [winnowing 1.00] **normalize** _<input 0>:1.14-4.1_ ~ **scale_it** _<input 0>:5.13-8.1_
@@ -126,62 +126,10 @@ class SerializedCloneIndex{
     files#58; (Omit#60;CloneAst, #39;inline#39;#62; #38; #123; inline?#58; #123; replace#58; #91;NodeId...
 }
 click SerializedCloneIndex href "https://github.com/flowr-analysis/flowr/tree/main/src/clones/clone-index.ts#L21" "The JSON form of a #60;code#62;CloneIndex#60;/code#62; ."
-class CloneFragment{
-    file#58; string
-    id#58; NodeId
-    loc#58; SourceLocation
-    name?#58; string
-    external?#58; true
-}
-click CloneFragment href "https://github.com/flowr-analysis/flowr/tree/main/src/clones/clone-detector.ts#L98" "One side of a clone."
-class SourceRange{
-    = #91; /#42;#42; inclusive start position #42;/ startLine#58; Line, startC...
-}
-click SourceRange href "https://github.com/flowr-analysis/flowr/tree/main/src/util/range.ts#L35" "#42;#42;Please note#42;#42; that for multi#45;file projects we also have a #60;code#62;source location#60;/code#62; type that includes the file name. Describe the start and end #60;code#62;source position#60;/code#62; of an element. Every source range is also a valid #60;code#62;source location#60;/code#62; (one without a file), so all readers below accept either."
-class CloneAst{
-    file#58; string
-    root#58; Node
-    inline?#58; InlinePlan
-}
-click CloneAst href "https://github.com/flowr-analysis/flowr/tree/main/src/clones/clone-ast.ts#L52" "The normalized AST of one file and, for the #96;dataflow#96; perspective, the temporaries to inline in it."
-class RNodeWithParent{
-    = RNode#60;OtherInfo #38; ParentInformation#62;
-}
-click RNodeWithParent href "https://github.com/flowr-analysis/flowr/tree/main/src/r-bridge/lang-4.x/ast/model/processing/decorate.ts#L74" ""
-class SourceLocation{
-    = #91;...r#58; SourceRange, f?#58; string#93;
-}
-click SourceLocation href "https://github.com/flowr-analysis/flowr/tree/main/src/util/range.ts#L49" "A source location consisting of a source range and an optional file name."
-class Node{
-    = RNode#60;ParentInformation#62;
-}
-click Node href "https://github.com/flowr-analysis/flowr/tree/main/src/clones/clone-ast.ts#L19" ""
 CodeClonesQueryResult --> ClonePair : pairs
 CodeClonesQueryResult --> CloneDetectionStats : stats
 CodeClonesQueryResult --> SerializedCloneIndex : index?
-ClonePair --> CloneFragment : a
-ClonePair --> CloneFragment : b
-ClonePair --> SourceRange : matches?
-SerializedCloneIndex --> CloneAst : files
-SerializedCloneIndex --> RNodeWithParent : files
-CloneFragment --> SourceLocation : loc
-CloneAst --> Node : root
-SourceLocation --> SourceRange
 ```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
-|---|---|---|
-| `ClonePair` | `similarity` | the symmetric similarity in [0, 1] |
-| `ClonePair` | `containment?` | how much of `a` is found in `b` and vice versa |
-| `ClonePair` | `matches?` | the matched regions of the token-based algorithms |
-| `CloneDetectionStats` | `units` | compared units (subtrees for `baxter`) per algorithm |
-| `CloneDetectionStats` | `comparisons` | pairs that passed the lossless filters and were compared in full |
-| `CloneFragment` | `name?` | the function name, if the fragment is a named function |
-| `CloneFragment` | `external?` | set for fragments of the `against` index, whose ids belong to another analysis |
-
-</details>
 
 <h3 id="Examples">Examples</h3>
 
@@ -202,17 +150,11 @@ g <- function(v) (v - mean(v)) / sd(v)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **code-clones** (5 ms)\
 &nbsp;&nbsp;&nbsp;╰ 1 clone pair in 1 file\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ [gst 1.00] **f** _<input 0>:1.6-38_ ~ **g** _<input 0>:2.6-38_
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"code-clones":{".meta":{},"pairs":[{"algorithm":"gst","similarity":1,"containment":[1,1],"a":{"file":"<input 0>","id":18,"loc":[1,6,1,38,"<input 0>"],"name":"f"},"b":{"file":"<input 0>","id":38,"loc":[2,6,2,38,"<input 0>"],"name":"g"},"matches":[{"a":[1,6,1,37],"b":[2,6,2,37]}]}],"stats":{"files":1,"units":{"gst":2},"comparisons":{"gst":1}}},".meta":{}}
@@ -239,17 +181,11 @@ g <- function(d) d |> head() |> nrow()
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **code-clones** (4 ms)\
+Query: **code-clones** (5 ms)\
 &nbsp;&nbsp;&nbsp;╰ 1 clone pair in 1 file\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ [gst 1.00] **f** _<input 0>:1.6-30_ ~ **g** _<input 0>:2.6-38_
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"code-clones":{".meta":{},"pairs":[{"algorithm":"gst","similarity":1,"containment":[1,1],"a":{"file":"<input 0>","id":11,"loc":[1,6,1,30,"<input 0>"],"name":"f"},"b":{"file":"<input 0>","id":26,"loc":[2,6,2,38,"<input 0>"],"name":"g"},"matches":[{"a":[1,6,1,29],"b":[2,6,2,36]}]}],"stats":{"files":1,"units":{"gst":2},"comparisons":{"gst":1}}},".meta":{}}

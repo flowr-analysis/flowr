@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Static Slice Query">Static Slice Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Slice the dataflow graph reducing the code to just the parts relevant for the given criteria (backward and forward).\
@@ -101,29 +101,12 @@ Besides its `type`, the query takes:
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/static-slice-query/static-slice-query-format.ts#L91"><code>StaticSliceQueryResult</code></a>, made up of the types below (click one to see its definition):
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/static-slice-query/static-slice-query-format.ts#L91"><code>StaticSliceQueryResult</code></a>:
 
-```mermaid
-classDiagram
-direction LR
-class StaticSliceQueryResult{
-    results#58; Record#60;string, StaticSliceResult#62;
-}
-click StaticSliceQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/static-slice-query/static-slice-query-format.ts#L91" ""
-class StaticSliceResult{
-    packages?#58; BrandedNamespace#91;#93;
-}
-click StaticSliceResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/static-slice-query/static-slice-query-format.ts#L86" "One slice#58; the sliced ids, and the reconstructed code unless the query asked for #60;code#62;SliceQueryOptions#noReconstruction#60;/code#62; ."
-StaticSliceQueryResult --> StaticSliceResult : results
-```
-
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
+| Field | Type | Meaning |
 |---|---|---|
-| `StaticSliceQueryResult` | `results` | only contains the results of the slice steps to not repeat ourselves, this does not contain the reconstruction if you set the <code>noReconstruction</code> flag. The keys are the <code>name</code> each query was given, and the serialized query (i.e., the result of `JSON.stringify`) for the ones given none. Without a name, multiple slice queries with the same query configuration are therefore _not_ re-executed. |
-
-</details>
+| `StaticSliceQueryResult.results` | `Record<string, StaticSliceResult>` | only contains the results of the slice steps to not repeat ourselves, this does not contain the reconstruction if you set the <code>noReconstruction</code> flag. The keys are the <code>name</code> each query was given, and the serialized query (i.e., the result of `JSON.stringify`) for the ones given none. Without a name, multiple slice queries with the same query configuration are therefore _not_ re-executed. |
+| `StaticSliceResult.packages?` | `BrandedNamespace[]` |  |
 
 <h3 id="Examples">Examples</h3>
 
@@ -143,16 +126,10 @@ z <- 3
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 x <- 1\
 y <- x + 1
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"static-slice":{".meta":{},"results":{"1@x":{"slice":{"timesHitThreshold":0,"result":[0,2,4,6,7,3],"slicedFor":[0],"freeNames":[],".meta":{}},"reconstruct":{"code":"x <- 1\ny <- x + 1","files":[{"code":"x <- 1\ny <- x + 1"}],"linesWithAutoSelected":0,".meta":{}}}}},".meta":{}}
@@ -178,16 +155,10 @@ z <- 3
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 x <- 1\
 y <- x + 1
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"static-slice":{".meta":{},"results":{"3@z":{"slice":{"timesHitThreshold":0,"result":[8,9,10,"10-arg","8-arg","9-arg"],"slicedFor":[8],".meta":{}},"reconstruct":{"code":"x <- 1\ny <- x + 1","files":[{"code":"x <- 1\ny <- x + 1"}],"linesWithAutoSelected":0,".meta":{}}}}},".meta":{}}

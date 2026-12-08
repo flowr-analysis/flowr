@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 11:22:21 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Call-Context Query">Call-Context Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Finds all calls in a set of files that matches specified criteria.\
@@ -32,7 +32,7 @@ and links every call of `points` to the last call of `plot` before it (with `lin
 
 _Results (prettified and summarized):_
 
-Query: **call-context** (2 ms)\
+Query: **call-context** (1 ms)\
 &nbsp;&nbsp;&nbsp;╰ **input** (2 hits):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **csv-file** (2 hits): _`read_csv('data.csv')`_ (L.6) with 1 call (UNKNOWN: built-in (info: undefined)), _`read_csv('data2.csv')`_ (L.7) with 1 call (UNKNOWN: built-in (info: undefined))\
 &nbsp;&nbsp;&nbsp;╰ **visualize** (3 hits):\
@@ -73,7 +73,7 @@ Now let's say we want to query _all_ uses of the `my_test_function`:
 
 _Results (prettified and summarized):_
 
-Query: **call-context** (2 ms)\
+Query: **call-context** (1 ms)\
 &nbsp;&nbsp;&nbsp;╰ **.** (3 hits):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **.** (3 hits): _`foo()`_ (L.2) with 1 alias root (_`my_test_function`_ (L.1)), _`bar()`_ (L.4) with 1 alias root (_`my_test_function`_ (L.1)), _`my_test_function()`_ (L.5)
 
@@ -140,18 +140,6 @@ CallContextQueryKindResult --> CallContextQuerySubKindResult
 CallContextQuerySubKindResult --> Identifier : name
 ```
 
-<details><summary style="color:gray">What the fields mean</summary>
-
-| Type | Field | Meaning |
-|---|---|---|
-| `CallContextQuerySubKindResult` | `id` | The id of the call vertex identified within the supplied dataflow graph |
-| `CallContextQuerySubKindResult` | `name` | The name of the function call |
-| `CallContextQuerySubKindResult` | `calls?` | Ids of functions which are called by the respective function call, this will only be populated whenever you explicitly state the <code>DefaultCallContextQueryFormat#callTargets</code> . An empty array means that the call targets only non-local functions. |
-| `CallContextQuerySubKindResult` | `linkedIds?` | ids attached by the linkTo query, if you attached information with the `attachLinkInfo` field you can find it here |
-| `CallContextQuerySubKindResult` | `aliasRoots?` | (Direct) alias locations this call stems from |
-
-</details>
-
 <h3 id="Examples">Examples</h3>
 
 <h4 id="Calls_32_of_32_a_32_function_44__32_grouped">Calls of a function, grouped</h4>
@@ -169,17 +157,11 @@ hist(1:3)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **call-context** (0 ms)\
 &nbsp;&nbsp;&nbsp;╰ **visualize** (1 hit):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **plot** (1 hit): _`plot(1:10)`_ (L.1)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"call-context":{".meta":{},"kinds":{"visualize":{"subkinds":{"plot":[{"id":5,"name":"plot"}]}}}},".meta":{}}
@@ -204,17 +186,11 @@ replot(2)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **call-context** (0 ms)\
 &nbsp;&nbsp;&nbsp;╰ **.** (1 hit):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **.** (1 hit): _`plot(1)`_ (L.1)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"call-context":{".meta":{},"kinds":{".":{"subkinds":{".":[{"id":3,"name":"plot"}]}}}},".meta":{}}
@@ -240,19 +216,13 @@ test_that("a", {
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **call-context** (4 ms)\
+Query: **call-context** (1 ms)\
 &nbsp;&nbsp;&nbsp;╰ **.** (1 hit):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **.** (1 hit): _`test_that("a", {\\\
 &nbsp;&nbsp;expect_equal(1, 1)\\\
 })`_ (L.1) with 1 link (_`expect_equal(1, 1)`_ (L.2))
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"call-context":{".meta":{},"kinds":{".":{"subkinds":{".":[{"id":13,"name":"test_that","linkedIds":[10]}]}}}},".meta":{}}

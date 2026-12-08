@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:58:25 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Inspect Recursive Functions Query">Inspect Recursive Functions Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Determine whether functions are recursive\
@@ -21,14 +21,9 @@ Besides its `type`, the query takes:
 
 The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/inspect-recursion-query/inspect-recursion-query-format.ts#L29"><code>InspectRecursionQueryResult</code></a>:
 
-```mermaid
-classDiagram
-direction LR
-class InspectRecursionQueryResult{
-    recursive#58; Record#60;NodeId, boolean#62;
-}
-click InspectRecursionQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/inspect-recursion-query/inspect-recursion-query-format.ts#L29" ""
-```
+| Field | Type | Meaning |
+|---|---|---|
+| `recursive` | `Record<NodeId, boolean>` |  |
 
 <h3 id="Examples">Examples</h3>
 
@@ -49,17 +44,11 @@ sq <- function(x) x * x
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **inspect-recursion**\
 &nbsp;&nbsp;- Function **19** (1.9-53) is recursive\
 &nbsp;&nbsp;- Function **28** (2.7-23) is not recursive
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"inspect-recursion":{".meta":{},"recursive":{"19":true,"28":false}},".meta":{}}
@@ -84,16 +73,10 @@ sq <- function(x) x * x
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
 Query: **inspect-recursion**\
 &nbsp;&nbsp;- Function **19** (1.9-53) is recursive
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
-
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
 {"inspect-recursion":{".meta":{},"recursive":{"19":true}},".meta":{}}

@@ -71,9 +71,9 @@ export const EntityFactsOf: Readonly<Record<BrandedIdentifier, EntityFacts>> = O
 	...each(['lines', 'abline', 'segments', 'arrows', 'curve'], { facets: PlotFacets, tags: [T.DrawsLines], defaults: LineInk }),
 	...each(['matplot', 'matlines', 'contour'], { facets: PlotFacets, tags: [T.DrawsLines] }),
 	['hist', { facets: BaseFacets, tags: [T.DrawsDistribution], defaults: { [F.Title]: { codeOf: 'x', prefix: 'Histogram of ' }, [F.LabelX]: { codeOf: 'x' } } }],
-	['density', { facets: {}, plotted: [T.DrawsLines] }],
-	/* a step function draws its jumps as points too, unless it has a thousand of them or more */
-	['ecdf', { facets: {}, plotted: [T.DrawsLines, T.DrawsPoints] }],
+	/* see `?plot.density` and `?plot.stepfun`, a step function draws its jumps as points too, unless it has a thousand of them or more */
+	['density', { facets: {}, plotted: { defaults: { ...LineInk, [F.PlotType]: 'l', [F.LabelY]: 'Density' } } }],
+	['ecdf', { facets: {}, plotted: { tags: [T.DrawsLines, T.DrawsPoints], defaults: { [F.LabelX]: 'x', [F.LabelY]: 'Fn(x)', [F.Shape]: 19 } } }],
 	...each(['boxplot', 'bwplot', 'histogram', 'densityplot'], { facets: { ...BaseFacets, names: F.TickLabelsX }, tags: [T.DrawsDistribution] }),
 	...each(['image', 'heatmap', 'filled.contour', 'levelplot'], { facets: BaseFacets, tags: [T.DrawsTiles] }),
 	...each(['polygon', 'rect'], { facets: BaseFacets, tags: [T.DrawsAreas] }),

@@ -12,7 +12,7 @@ import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/nod
 import { isPlot } from './plot-objects';
 import { echoedPlots } from './implicit-echo';
 import { rootsReaching } from './plot-description';
-import { argumentRoles, type FlowMemo, makeFlowMemo } from './data-flow';
+import { argumentRoles, type FlowMemo, lastPlotRead, makeFlowMemo } from './data-flow';
 
 function callHas(id: NodeId, dataflow: DataflowInformation, props: PropSelector): boolean {
 	return FunctionSemantics.call.props.hasAny(callFnProps(id, dataflow), props);
@@ -31,13 +31,18 @@ export function plotObjects(plots: readonly DependencyInfo[], dataflow: Dataflow
 }
 
 /**
- * Where the plot `objects` are shown, in source order: echoed by the top level, or handed as a value to an output, as `print(p)` or `ggsave("a.png", p)`.
+ * Where the plot `objects` are shown, in source order: echoed by the top level, or handed as a value to an output, as `print(p)` or `ggsave("a.png", p)`,
+ * or else, as `ggsave("a.png")` does, the last plot.
  */
 export function plotShowings(written: readonly DependencyInfo[], objects: ReadonlySet<NodeId>, dataflow: DataflowInformation, ast: NormalizedAst, ctx: ReadOnlyFlowrAnalyzerContext, memo: FlowMemo = makeFlowMemo()): PlotShowing[] {
-	const echoed = ctx.config.project.assumeImplicitEcho === false ? [] : echoedPlots(ast, dataflow).map(id => [id, id] as const);
+	const echoed = ctx.config.project.assumeImplicitEcho === false ? [] : echoedPlots(ast, dataflow, objects).map(id => [id, id] as const);
 	const handed = written.flatMap(({ nodeId }) => {
 		const call = nodeId === undefined ? undefined : dataflow.graph.getVertex(nodeId);
-		return DfgVertex.isFunctionCall(call) ? argumentRoles(dataflow, call, memo).filter(([, roles]) => (roles & (ArgProp.Value | ArgProp.Alias)) !== 0).map(([arg]) => [call.id, arg] as const) : [];
+		if(!DfgVertex.isFunctionCall(call)) {
+			return [];
+		}
+		const values = argumentRoles(dataflow, call, memo).filter(([, roles]) => (roles & (ArgProp.Value | ArgProp.Alias)) !== 0).map(([arg]) => arg);
+		return (values.length > 0 ? values : lastPlotRead(call.id, dataflow)).map(arg => [call.id, arg] as const);
 	});
 	return [...echoed, ...handed]
 		.flatMap(([site, value]) => rootsReaching({ dataflow, normalize: ast, memo }, value, objects).map(root => ({ site, value, root })))

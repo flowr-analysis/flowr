@@ -100,6 +100,6 @@ export interface EntityFacts {
 	/** the formal whose argument sets the facet when no other argument does, as `y` of `legend("topright", c("a", "b"))` gives its entries */
 	readonly orElse?:   readonly [formal: BrandedIdentifier, facet: EntityFacet]
 	readonly defaults?: FacetDefaults
-	/** what `plot` draws for its result by the method of its class, as lines for a `density` */
-	readonly plotted?:  SemanticCallTags
+	/** what `plot` draws for its result by the method of its class, as lines labeled `Density` for a `density`, in place of what `plot` draws by default */
+	readonly plotted?:  Pick<EntityFacts, 'tags' | 'defaults'>
 }

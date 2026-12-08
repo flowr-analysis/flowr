@@ -6,6 +6,7 @@ import { Identifier, type BrandedIdentifier } from '../../../dataflow/environmen
 import type { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
 import { RType } from '../../../r-bridge/lang-4.x/ast/model/type';
 import { RFunctionCall } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RBinaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { DfgVertex } from '../../../dataflow/graph/vertex';
 import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { EdgeType } from '../../../dataflow/graph/edge';
@@ -51,7 +52,7 @@ function isPlotNode(node: RNode<ParentInformation>, dataflow: DataflowInformatio
 		case RType.FunctionCall:
 			return isPlotCall(node, dataflow, PlotObjectCreate);
 		case RType.BinaryOp:
-			return (node.operator === '+' && [node.lhs, node.rhs].some(o => isPlot(o, dataflow, seen, memo) || isPlotCall(o, dataflow, GgPlotComponents)))
+			return (node.operator === '+' && [node.lhs, node.rhs].some(o => isPlot(o, dataflow, seen, memo) || isPlotComponent(o, dataflow)))
 				|| (ComposingOperators.has(node.operator) && [node.lhs, node.rhs].some(o => isPlot(o, dataflow, seen, memo)));
 		case RType.Symbol:
 			return Dataflow.targetsOf(dataflow.graph, node.info.id, EdgeType.Reads).some(def =>
@@ -59,6 +60,16 @@ function isPlotNode(node: RNode<ParentInformation>, dataflow: DataflowInformatio
 		default:
 			return false;
 	}
+}
+
+/** Whether the node calls a ggplot component, as `theme()`, which is no plot on its own but what is added to one. */
+export function isPlotComponent(node: RNode<ParentInformation> | undefined, dataflow: DataflowInformation): boolean {
+	return node !== undefined && isPlotCall(node, dataflow, GgPlotComponents);
+}
+
+/** Whether the node composes plots by an operator of patchwork, as `p1 | p2` places them side by side. */
+export function composesPlots(node: RNode<ParentInformation> | undefined, dataflow: DataflowInformation): boolean {
+	return RBinaryOp.is(node) && ComposingOperators.has(node.operator) && isPlot(node, dataflow);
 }
 
 /** whether the node calls one of the given graphics functions */

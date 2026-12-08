@@ -7,7 +7,7 @@ import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/nod
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flowr-analyzer-context';
 import { getArgumentStringValue } from '../../../dataflow/eval/resolve/resolve-argument';
 import { SourceRange } from '../../../util/range';
-import { argumentRoles, handedOn } from './data-flow';
+import { argumentRoles, handedOn, lastPlotRead } from './data-flow';
 import type { QueryRun } from './dependencies-query-executor';
 import { ArgProp } from '../../../dataflow/environments/built-in-props';
 
@@ -37,7 +37,7 @@ function titleOf(call: DataflowGraphVertexFunctionCall, { dataflow, config, form
 	return values?.values().flatMap(v => [...v]).find(isResolved);
 }
 
-/** the plot roots (by id) the value `start` is built from, looking through variables and the calls handing a value on */
+/** the plot roots (by id) the value `start` is built from, looking through variables, the calls handing a value on and `last_plot()`, which is part of the plot it returns */
 export function rootsReaching({ dataflow, normalize: ast, memo }: Pick<QueryRun, 'dataflow' | 'normalize' | 'memo'>, start: NodeId, roots: ReadonlySet<NodeId>): NodeId[] {
 	const dfg = dataflow.graph;
 	const found = new Set<NodeId>();
@@ -51,12 +51,13 @@ export function rootsReaching({ dataflow, normalize: ast, memo }: Pick<QueryRun,
 		const vertex = dfg.getVertex(id);
 		if(roots.has(id)) {
 			found.add(id);
-		} else if(DfgVertex.isUse(vertex)) {
+		}
+		if(DfgVertex.isUse(vertex)) {
 			todo.push(...dfg.edgesFrom(id).entries().filter(([, e]) => DfEdge.includesType(e, EdgeType.Reads)).map(([to]) => to));
 		} else if(DfgVertex.isVariableDefinition(vertex)) {
 			todo.push(...dfg.edgesFrom(id).entries().filter(([, e]) => DfEdge.includesType(e, EdgeType.DefinedBy)).map(([to]) => to));
 		} else if(DfgVertex.isFunctionCall(vertex)) {
-			todo.push(...handedOn(dataflow, ast, vertex, memo));
+			todo.push(...lastPlotRead(id, dataflow), ...roots.has(id) ? [] : handedOn(dataflow, ast, vertex, memo));
 		}
 	}
 	return [...found];

@@ -149,13 +149,13 @@ export const InspectFnGuardsQueryDefinition = {
 	examples: [
 		{
 			title:       'What a function asks of its calls',
-			description: 'The conditions a function checks on its arguments before it works. Look at the `requires` line.',
+			description: 'The conditions a call has to meet so that the function does not fail. The `requires` line joins the `x >= 0` that `f` checks with what `<` and `sqrt` need of `x`.',
 			code:        'f <- function(x) {\n  if(x < 0) stop("negative")\n  sqrt(x)\n}',
 			query:       { type: 'inspect-fn-guards' }
 		},
 		{
 			title:       'Only the checks in the body',
-			description: 'The `kind` option keeps the conditions the function checks itself.',
+			description: 'With `kind: \'explicit\'` only the conditions the function checks itself remain, here `x >= 0`.',
 			code:        'f <- function(x) {\n  if(x < 0) stop("negative")\n  sqrt(x)\n}',
 			query:       { type: 'inspect-fn-guards', kind: 'explicit' }
 		}

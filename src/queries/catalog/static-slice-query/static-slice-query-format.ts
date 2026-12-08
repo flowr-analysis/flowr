@@ -153,13 +153,13 @@ export const StaticSliceQueryDefinition = {
 	examples: [
 		{
 			title:       'Forward slice',
-			description: '`direction` slices forward from the criterion, so the answer shows what depends on `x`.',
+			description: '`direction` slices forward from the criterion, so the answer holds what depends on `x`: its definition and `y`, but not `z`.',
 			code:        'x <- 1\ny <- x + 1\nz <- 3',
 			query:       { type: 'static-slice', criteria: ['1@x'], direction: SliceDirection.Forward }
 		},
 		{
 			title:       'Removal slice',
-			description: '`removal` answers the code that exists only for the criteria, which can go while the rest keeps working. Here the line of `z`.',
+			description: 'With `removal`, the slice holds the code that only exists for the criteria, here the line of `z`, and the reconstruction is the program without it.',
 			code:        'x <- 1\ny <- x + 1\nz <- 3',
 			query:       { type: 'static-slice', criteria: ['3@z'], removal: true }
 		}

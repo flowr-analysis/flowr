@@ -74,9 +74,9 @@ export const InspectExceptionQueryDefinition = {
 		},
 		{
 			title:       'One function by criterion',
-			description: 'The `filter` reports only the definition at the criterion, here `f`.',
+			description: 'The `filter` reports only the function definitions at the criteria, here the `function` on line 1, which throws.',
 			code:        'f <- function(x) stop("no")\ng <- function(x) x',
-			query:       { type: 'inspect-exception', filter: ['1@f'] }
+			query:       { type: 'inspect-exception', filter: ['1@function'] }
 		}
 	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] => {

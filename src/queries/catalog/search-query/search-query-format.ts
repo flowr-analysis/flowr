@@ -58,7 +58,7 @@ export const SearchQueryDefinition = {
 		},
 		{
 			title:       'Definitions of a variable',
-			description: 'Filtering by `VariableDefinition` keeps the places `y` is assigned to.',
+			description: 'Filtering by variable definitions keeps the places `y` is assigned to, both lines.',
 			code:        'y <- 1\ny <- 2',
 			query:       { type: 'search', search: Q.var('y').filter(VertexType.VariableDefinition).build() }
 		}

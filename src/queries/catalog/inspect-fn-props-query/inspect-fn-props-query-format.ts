@@ -146,7 +146,7 @@ export const InspectFnPropsQueryDefinition = {
 	examples: [
 		{
 			title:       'Roles of the formals',
-			description: 'For each function the roles its formals play in a call, and what the body states. Here `x` and `y` are used in the sum.',
+			description: 'For each function, the roles of its formals and the properties of the function itself. Here `f` always evaluates `x` and `y` and uses their values, and `f` is pure.',
 			code:        'f <- function(x, y) x + y',
 			query:       { type: 'inspect-fn-props' }
 		},

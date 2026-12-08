@@ -96,9 +96,9 @@ export const ResolveValueQueryDefinition = {
 			query:       { type: 'resolve-value', criteria: ['2@x'] }
 		},
 		{
-			title:       'A value from outside',
-			description: 'A value read from a file may come back without a concrete value.',
-			code:        'x <- readLines("data.txt")\nprint(x)',
+			title:       'Values of both branches',
+			description: 'When `x` depends on a branch, the answer holds every value it may have, here `1` and `2`.',
+			code:        'if(a) x <- 1 else x <- 2\nprint(x)',
 			query:       { type: 'resolve-value', criteria: ['2@x'] }
 		}
 	]

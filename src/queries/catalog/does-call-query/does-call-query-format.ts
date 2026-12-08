@@ -245,15 +245,15 @@ export const DoesCallQueryDefinition = {
 	examples: [
 		{
 			title:       'Calls to eval',
-			description: 'The `call` is the function to inspect and `calls` the constraint on the calls it makes. Here `f` calls `eval`.',
+			description: '`call` names the function definition to inspect, here with `1@function`, and `calls` what it has to call. As `f` calls `eval`, the answer names the definition, otherwise it would be `false`.',
 			code:        'f <- function(s) eval(parse(text = s))',
-			query:       { type: 'does-call', call: '1@f', calls: { type: 'name', name: 'eval', nameExact: true } }
+			query:       { type: 'does-call', call: '1@function', calls: { type: 'name', name: 'eval', nameExact: true } }
 		},
 		{
 			title:       'One of several functions',
-			description: '`one-of` holds if the function calls at least one of the constraints listed, here `print` or `cat`.',
+			description: '`or` holds if the function calls at least one of the functions listed. Here `f` calls `cat`.',
 			code:        'f <- function(x) cat(x)',
-			query:       { type: 'does-call', call: '1@f', calls: { type: 'one-of', calls: [{ type: 'name', name: 'print', nameExact: true }, { type: 'name', name: 'cat', nameExact: true }] } }
+			query:       { type: 'does-call', call: '1@function', calls: { type: 'or', calls: [{ type: 'name', name: 'print', nameExact: true }, { type: 'name', name: 'cat', nameExact: true }] } }
 		}
 	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] => {

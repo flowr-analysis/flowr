@@ -154,10 +154,10 @@ export const CallContextQueryDefinition = {
 			query:       { type: 'call-context', callName: 'plot', callNameExact: true }
 		},
 		{
-			title:       'Linking an assertion to its test',
-			description: '`linkTo` connects a call to the call enclosing it, here `expect_equal` to the `test_that` it sits in.',
+			title:       'Linking a test to its assertions',
+			description: 'A `link-to-nested-call` in `linkTo` links each matching call to the calls nested inside it. Here `test_that` lists the `expect_equal` it holds in `linkedIds`.',
 			code:        'test_that("a", {\n  expect_equal(1, 1)\n})',
-			query:       { type: 'call-context', callName: 'expect_equal', linkTo: { type: 'link-to-nested-call', callName: 'test_that' } }
+			query:       { type: 'call-context', callName: 'test_that', linkTo: { type: 'link-to-nested-call', callName: 'expect_equal' } }
 		}
 	],
 	schema: Joi.object({

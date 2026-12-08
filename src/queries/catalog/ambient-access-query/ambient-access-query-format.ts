@@ -124,8 +124,8 @@ export const AmbientAccessQueryDefinition = {
 	examples: [
 		{
 			title:       'Global state of the project',
-			description: 'Lists what the code reads and writes of the global state, such as options. Check the writes of the project entry.',
-			code:        'f <- function() options(digits = 3)\nf()',
+			description: 'Lists the global state the code reads and writes, such as options. Here it writes the `digits` option.',
+			code:        'options(digits = 3)',
 			query:       { type: 'ambient-access' }
 		},
 		{

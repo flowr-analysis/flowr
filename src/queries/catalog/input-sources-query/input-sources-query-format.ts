@@ -135,9 +135,9 @@ export const InputSourcesDefinition = {
 		},
 		{
 			title:       'A reader of your own',
-			description: '`config` adds functions to an input type. Here `load_data` counts as a file read.',
-			code:        'load_data <- function(p) readRDS(p)\nd <- load_data("x.rds")\nprint(d)',
-			query:       { type: 'input-sources', criterion: '3@d', config: { file: ['load_data'] } }
+			description: '`config` adds functions to an input type. Here `load_data` counts as a file read, without it the source of `d` would be `unknown`.',
+			code:        'd <- load_data("x.rds")\nprint(d)',
+			query:       { type: 'input-sources', criterion: '2@d', config: { file: ['load_data'] } }
 		}
 	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult) => {

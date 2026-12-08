@@ -237,8 +237,9 @@ export function queryOptions(schema: Joi.ObjectSchema): string {
 /** The worked examples of a query, each run here so the results shown are those of the current flowR. */
 async function queryExamples(shell: RShell, ctx: GeneralDocContext, examples: readonly QueryExample[]): Promise<string> {
 	const shown: string[] = [];
-	for(const { title, description, code, query } of examples) {
-		shown.push(`${section(title, 4)}\n\n${description ?? ''}\n\n${codeBlock('r', code)}\n${await showQuery(shell, code, [query as Query], { collapseResult: true, ctx })}`);
+	for(const { title, description, code, query, files } of examples) {
+		const shownFiles = files?.map(f => `File \`${f.name}\`:\n\n${codeBlock(f.name.endsWith('.R') ? 'r' : 'text', f.content)}\n`).join('\n') ?? '';
+		shown.push(`${section(title, 4)}\n\n${description ?? ''}\n\n${shownFiles}${code.startsWith(fileProtocol) ? '' : codeBlock('r', code) + '\n'}${await showQuery(shell, code, [query as Query], { collapseResult: true, ctx, files })}`);
 	}
 	return `${section('Examples', 3)}\n\n${shown.join('\n\n')}`;
 }

@@ -128,10 +128,10 @@ export const CodeClonesQueryDefinition = {
 			query:       { type: 'code-clones' }
 		},
 		{
-			title:       'Comparing the code as written',
-			description: 'The `syntax` perspective compares the code as written, so renamed copies only match with the same spelling.',
-			code:        'f <- function(x) (x - mean(x)) / sd(x)\ng <- function(v) (v - mean(v)) / sd(v)',
-			query:       { type: 'code-clones', perspective: ClonePerspective.Syntax }
+			title:       'Pipes and calls alike',
+			description: 'By default, pipes are rewritten to plain calls before the comparison, so `f` and `g` are a pair. With `perspective: \'syntax\'` the code is compared as written and the two do not match.',
+			code:        'f <- function(d) nrow(head(d))\ng <- function(d) d |> head() |> nrow()',
+			query:       { type: 'code-clones' }
 		}
 	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] => {

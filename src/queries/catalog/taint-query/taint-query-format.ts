@@ -134,14 +134,14 @@ export const TaintQueryDefinition = {
 	examples: [
 		{
 			title:       'Constants of a normalization',
-			description: 'The normalization analysis tracks which expressions stay constant. Look for `y`, which is no constant once it is scaled from `x`.',
-			code:        'x <- c(1, 2, 3)\ny <- scale(x)',
+			description: 'The normalization analysis tracks how data is scaled. `scale` makes `y` a z-score, so its `mean` is known to be 0, and the finding points at that `mean`.',
+			code:        'y <- scale(1:3)\nmean(y)',
 			query:       { type: 'taint', defs: ['normalization-constant'] }
 		},
 		{
 			title:       'Randomness',
-			description: 'The randomness analysis marks the values that depend on a random draw. Look for the `print` of `r`.',
-			code:        'r <- runif(1)\nprint(r)',
+			description: 'The randomness analysis marks the values that depend on a random draw. Here `r` is random, and the finding points at `write.csv`, where it is written out.',
+			code:        'r <- runif(3)\nwrite.csv(r, "r.csv")',
 			query:       { type: 'taint', defs: ['randomness'] }
 		}
 	],

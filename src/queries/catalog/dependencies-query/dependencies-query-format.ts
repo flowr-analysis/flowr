@@ -420,13 +420,13 @@ export const DependenciesQueryDefinition = {
 		},
 		{
 			title:       'Replacing the defaults',
-			description: 'With `ignoreDefaultFunctions`, only the functions given count: here `print` stands in for loading a library, and `resolveValue` resolves its argument through the variable.',
-			code:        'pkg <- "ggplot2"\nprint(pkg)',
-			query:       { type: 'dependencies', ignoreDefaultFunctions: true, enabledCategories: ['library'], libraryFunctions: [{ package: 'base', name: 'print', argIdx: 0, argName: 'x', resolveValue: true }] }
+			description: 'With `ignoreDefaultFunctions`, only the functions given count: here `load_pkg` loads a library, but `library` does not. `resolveValue` resolves the argument through the variable `pkg`.',
+			code:        'pkg <- "dplyr"\nload_pkg(pkg)\nlibrary(ggplot2)',
+			query:       { type: 'dependencies', ignoreDefaultFunctions: true, enabledCategories: ['library'], libraryFunctions: [{ name: 'load_pkg', argIdx: 0, resolveValue: true }] }
 		},
 		{
 			title:       'A category of your own',
-			description: '`additionalCategories` adds categories next to the built-in ones, here every call of `Sys.time` as a `clock` dependency; naming a built-in category extends it instead.',
+			description: '`additionalCategories` adds categories next to the built-in ones, here every call of `Sys.time` as a `clock` dependency. Naming a built-in category extends it instead.',
 			code:        'Sys.time()',
 			query:       { type: 'dependencies', enabledCategories: ['clock'], additionalCategories: { clock: { queryDisplayName: 'Clock', functions: [{ name: 'Sys.time' }], defaultValue: 'now' } } }
 		},

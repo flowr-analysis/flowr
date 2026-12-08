@@ -406,15 +406,15 @@ export const ConfigQueryDefinition = {
 	examples:  [
 		{
 			title:       'Reading one value',
-			description: '`inspect` takes a path of the configuration and answers the value at that path only.',
+			description: '`inspect` names a path in the configuration, and the summary shows only the value there, with its type and description. The JSON still holds the whole configuration.',
 			code:        'x <- 1',
 			query:       { type: 'config', inspect: ['solver', 'sigdb', 'enabled'] }
 		},
 		{
 			title:       'Updating a value',
-			description: '`update` changes the configuration before it is read, so the answer shows the new value.',
+			description: '`update` changes the configuration, and the summary lists each key it changed with the new value.',
 			code:        'x <- 1',
-			query:       { type: 'config', update: { solver: { sigdb: { enabled: false } } }, inspect: ['solver', 'sigdb', 'enabled'] }
+			query:       { type: 'config', update: { solver: { sigdb: { enabled: false } } } }
 		}
 	],
 	schema: Joi.object({

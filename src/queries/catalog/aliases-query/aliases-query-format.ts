@@ -38,15 +38,15 @@ export const AliasesQueryDefinition = {
 	examples: [
 		{
 			title:       'Names bound to the same value',
-			description: 'The aliases of `x` are the names that may refer to the same value. Here `g`.',
+			description: 'The aliases of `x` are the names later bound to the same value. Here `g`.',
 			code:        'x <- 1\ng <- x',
 			query:       { type: 'aliases', criteria: ['1@x'] }
 		},
 		{
-			title:       'Aliases of a later name',
-			description: 'The aliases of `g` include `x`, which it is assigned from.',
-			code:        'x <- 1\ng <- x',
-			query:       { type: 'aliases', criteria: ['2@g'] }
+			title:       'Aliases through a call',
+			description: 'Passing `x` to `f` binds the parameter `a` to the same value, so `a` and its use in the body are aliases of `x`.',
+			code:        'f <- function(a) a\nx <- 1\nf(x)',
+			query:       { type: 'aliases', criteria: ['2@x'] }
 		}
 	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] => {

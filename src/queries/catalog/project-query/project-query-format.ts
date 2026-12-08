@@ -262,15 +262,17 @@ export const ProjectQueryDefinition = {
 	examples: [
 		{
 			title:       'Summary of the project',
-			description: 'Describes what flowR analyzed. Without options the file list and dataflow are left out.',
-			code:        'x <- 1',
-			query:       { type: 'project' }
+			description: 'Describes the analyzed project. With a `DESCRIPTION` file it is a package, and the answer holds its name, its version, and how many files have each role.',
+			code:        'file://R/demo.R',
+			query:       { type: 'project' },
+			files:       [{ name: 'R/demo.R', content: 'x <- 1' }, { name: 'DESCRIPTION', content: 'Package: demo\nVersion: 0.1.0' }]
 		},
 		{
 			title:       'Listing the files',
-			description: 'The `showFiles` option adds the analyzed files to the answer.',
-			code:        'x <- 1',
-			query:       { type: 'project', showFiles: true }
+			description: 'The `showFiles` option adds the files of the project to the answer, by role.',
+			code:        'file://R/demo.R',
+			query:       { type: 'project', showFiles: true },
+			files:       [{ name: 'R/demo.R', content: 'x <- 1' }, { name: 'DESCRIPTION', content: 'Package: demo\nVersion: 0.1.0' }]
 		}
 	],
 	flattenInvolvedNodes: () => []

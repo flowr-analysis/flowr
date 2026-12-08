@@ -85,15 +85,15 @@ export const FunctionInfoQueryDefinition = {
 	examples: [
 		{
 			title:       'A base function',
-			description: 'Reports where a name comes from. Without a loaded database the answer comes from flowR built-in definitions, here `get`.',
+			description: 'Reports where a name comes from: the packages exporting it, as the signature database records them, and the definitions flowR has built in. Here `get` comes from `base` and `config`, among others.',
 			code:        'x <- 1',
 			query:       { type: 'function-info', name: 'get' }
 		},
 		{
 			title:       'A name nothing records',
-			description: 'A name no loaded package exports and flowR does not model gets neither a package nor a built-in.',
+			description: 'A name no package exports and flowR does not model gets neither a package nor a built-in.',
 			code:        'x <- 1',
-			query:       { type: 'function-info', name: 'sd' }
+			query:       { type: 'function-info', name: 'my_helper' }
 		}
 	]
 } as const satisfies SupportedQuery<'function-info'>;

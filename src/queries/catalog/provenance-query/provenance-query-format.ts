@@ -81,8 +81,8 @@ export const ProvenanceQueryDefinition = {
 			query:       { type: 'provenance', criterion: '2@y', restrictFdef: false }
 		},
 		{
-			title:       'Stopping at a function boundary',
-			description: 'With `restrictFdef`, the provenance stops at the function boundary and keeps the local computation.',
+			title:       'Inside a function',
+			description: 'For a criterion inside a function, the provenance stays within that function: here the `b` on line 3 depends on `a + 1` and the parameter `a`, but not on the `2` of the call.',
 			code:        'f <- function(a) {\n  b <- a + 1\n  b\n}\nf(2)',
 			query:       { type: 'provenance', criterion: '3@b', restrictFdef: true }
 		}

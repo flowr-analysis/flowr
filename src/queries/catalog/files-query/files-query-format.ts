@@ -155,15 +155,17 @@ export const FilesQueryDefinition = {
 	examples: [
 		{
 			title:       'The files of the analysis',
-			description: 'Without roles or a path, the answer lists every file of the analysis with its roles and content.',
-			code:        'x <- 1',
-			query:       { type: 'files' }
+			description: 'Without roles or a path, the answer lists every file of the project with its roles and content, here `analysis.R` and `DESCRIPTION`.',
+			code:        'file://analysis.R',
+			query:       { type: 'files' },
+			files:       [{ name: 'analysis.R', content: 'x <- 1' }, { name: 'DESCRIPTION', content: 'Package: demo\nVersion: 0.1.0' }]
 		},
 		{
 			title:       'Files by path',
-			description: '`matchesPathRegex` keeps the files whose path matches the regular expression, here the R files.',
-			code:        'x <- 1',
-			query:       { type: 'files', matchesPathRegex: '\\.R$' }
+			description: '`matchesPathRegex` keeps the files whose path matches the regular expression, here only `analysis.R`.',
+			code:        'file://analysis.R',
+			query:       { type: 'files', matchesPathRegex: '\\.R$' },
+			files:       [{ name: 'analysis.R', content: 'x <- 1' }, { name: 'DESCRIPTION', content: 'Package: demo\nVersion: 0.1.0' }]
 		}
 	],
 	flattenInvolvedNodes: (_: BaseQueryResult): NodeId[] => {

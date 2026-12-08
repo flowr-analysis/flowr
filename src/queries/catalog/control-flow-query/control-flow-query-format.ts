@@ -52,13 +52,13 @@ export const ControlFlowQueryDefinition = {
 	examples: [
 		{
 			title:       'The branches of an if',
-			description: 'The control flow graph has a block for each branch of the `if`. Look for the two assignments and the join before `print`.',
-			code:        'if(runif(1) > 0.5) x <- 1 else x <- 2\nprint(x)',
+			description: 'The control flow graph branches at the condition of the `if`: one edge leads to `x <- 1`, the other to `x <- 2`, and both meet again before `print`.',
+			code:        'if(a) x <- 1 else x <- 2\nprint(x)',
 			query:       { type: 'control-flow' }
 		},
 		{
 			title:       'Basic blocks',
-			description: '`simplificationPasses` runs only the passes named. `to-basic-blocks` merges straight-line statements into one block.',
+			description: '`simplificationPasses` runs only the passes named. `to-basic-blocks` merges the two statements, which always run one after the other, into one block.',
 			code:        'x <- 1\ny <- 2',
 			query:       { type: 'control-flow', config: { simplificationPasses: ['to-basic-blocks'] } }
 		}

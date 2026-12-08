@@ -45,14 +45,14 @@ export const CallGraphQueryDefinition = {
 	examples: [
 		{
 			title:       'Calls between functions',
-			description: 'The call graph holds the function definitions and the calls between them. Look for the edge from `g` to `f`.',
+			description: 'The call graph holds the function definitions and the calls between them. Look for the body of `g` calling `f()`, which leads to the definition of `f`.',
 			code:        'f <- function() 1\ng <- function() f()\ng()',
 			query:       { type: 'call-graph' }
 		},
 		{
 			title:       'Calls that never run',
 			description: '`reportUnreachable` also lists the calls top-level execution never reaches, here the `print` inside `f`.',
-			code:        'f <- function() print(1)\n2',
+			code:        'f <- function() print(1)',
 			query:       { type: 'call-graph', reportUnreachable: true }
 		}
 	],

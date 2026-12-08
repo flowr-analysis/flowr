@@ -376,10 +376,10 @@ export const SignatureQueryDefinition = {
 	}).description('Inspects the loaded signature database(s): loaded databases, a package, a function, or wildcard matches (optionally filtered by parameter name or required-parameter count). Names no database records are answered from flowR\'s own built-in configuration instead and marked as such.'),
 	examples: [
 		{
-			title:       'A function without a database',
-			description: 'Without a loaded database, names flowR models itself are answered from its own configuration and marked as built-in. Here `get`.',
+			title:       'One function',
+			description: 'With a package and a function, the answer is what the signature database records for it: here the parameters of `stats::sd`, the functions it calls, and what flowR knows about it.',
 			code:        'x <- 1',
-			query:       { type: 'signature', function: 'get' }
+			query:       { type: 'signature', package: 'stats', function: 'sd' }
 		},
 		{
 			title:       'Summary of the databases',

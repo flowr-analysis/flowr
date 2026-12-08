@@ -85,9 +85,11 @@ export interface QueryExample<Q extends BaseQueryFormat = BaseQueryFormat> {
 	readonly title:        string
 	/** why one asks this, and what to look for in the answer */
 	readonly description?: string
-	/** the R code to analyze */
+	/** the R code to analyze, `file://<name>` analyzes one of the {@link QueryExample#files} */
 	readonly code:         string
 	readonly query:        Q
+	/** further files of the project, for queries that ask about the files */
+	readonly files?:       readonly { readonly name: string, readonly content: string }[]
 }
 
 export interface SupportedQuery<QueryType extends BaseQueryFormat['type'] = BaseQueryFormat['type']> {

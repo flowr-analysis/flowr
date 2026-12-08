@@ -229,7 +229,7 @@ export const CellOrderQueryDefinition = {
 		},
 		{
 			title:       'Cells a change affects',
-			description: 'The `changed` option names the cells that ran again or were edited, and the cells this affects.',
+			description: 'The `changed` option names the cells that ran again or were edited, and the answer lists the cells this affects. Cell 1 assigns `total`, so the cell 0 printing it is affected.',
 			code:        '# %%\nprint(total)\n# %%\ntotal <- 1 + 2',
 			query:       { type: 'cell-order', changed: [1] }
 		}

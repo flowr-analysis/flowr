@@ -48,9 +48,9 @@ export const InspectRecursionQueryDefinition = {
 		},
 		{
 			title:       'One function by criterion',
-			description: 'The `filter` reports only the definition at the criterion, here `sq`.',
+			description: 'The `filter` reports only the definition at the criterion, here `fact` on line 1.',
 			code:        'fact <- function(n) if(n <= 1) 1 else n * fact(n - 1)\nsq <- function(x) x * x',
-			query:       { type: 'inspect-recursion', filter: ['2@function'] }
+			query:       { type: 'inspect-recursion', filter: ['1@function'] }
 		}
 	]
 } satisfies SupportedQuery<'inspect-recursion'>;

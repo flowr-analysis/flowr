@@ -198,7 +198,7 @@ export const AbsintQueryDefinition = {
 	examples: [
 		{
 			title:       'The shape of a data frame',
-			description: 'The `df-shape` inference tracks the dimensions of data frames. Look for the frame built on the first line.',
+			description: 'The `df-shape` inference tracks the columns and rows of data frames. Without criteria, the answer is the state at the end of the program: `d` has the one column `a` and three rows.',
 			code:        'd <- data.frame(a = 1:3)',
 			query:       { type: 'absint', inference: 'df-shape' }
 		},

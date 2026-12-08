@@ -59,8 +59,8 @@ export const DataflowQueryDefinition = {
 		},
 		{
 			title:       'Without the environments',
-			description: '`environments: false` leaves out the environments of the vertices, which make up most of the answer.',
-			code:        'x <- 1\ny <- x',
+			description: '`environments: false` leaves out the environments that function definitions carry, which keeps the answer short.',
+			code:        'f <- function(x) x',
 			query:       { type: 'dataflow', environments: false }
 		}
 	],

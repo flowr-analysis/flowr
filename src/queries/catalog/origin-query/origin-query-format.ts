@@ -82,10 +82,10 @@ export const OriginQueryDefinition = {
 			query:       { type: 'origin', criterion: '2@x' }
 		},
 		{
-			title:       'Origin through a call',
-			description: 'The origin of `x` on line 3 goes through the call to `f`.',
-			code:        'f <- function(a) a\nx <- f(1)\nprint(x)',
-			query:       { type: 'origin', criterion: '3@x' }
+			title:       'The origin of a call',
+			description: 'For the call `f()`, the origins are the function definition it calls (type 2) and the definition of `f` it reads (type 0).',
+			code:        'f <- function() 1\nf()',
+			query:       { type: 'origin', criterion: '2@f' }
 		}
 	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] => {

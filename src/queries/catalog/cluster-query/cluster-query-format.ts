@@ -52,13 +52,13 @@ export const ClusterQueryDefinition = {
 	examples: [
 		{
 			title:       'Clusters of independent statements',
-			description: 'A cluster groups the vertices of the dataflow that belong together. Here the two definitions form clusters of their own until `print` joins them.',
-			code:        'a <- 1\nb <- 2\nprint(a + b)',
+			description: 'A cluster groups the vertices that dataflow connects. Here `a` and its `print` form one cluster, and the unused `b` a second one.',
+			code:        'a <- 1\nb <- 2\nprint(a)',
 			query:       { type: 'dataflow-cluster' }
 		},
 		{
-			title:       'Clusters of a function',
-			description: 'The body of a function forms a cluster of its own, separate from the call on the last line.',
+			title:       'A function and its call',
+			description: 'A call joins the cluster of the function it calls, so the definition of `f` and `f(3)` form a single cluster.',
 			code:        'f <- function(x) x * 2\nf(3)',
 			query:       { type: 'dataflow-cluster' }
 		}

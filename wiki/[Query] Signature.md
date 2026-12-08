@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 18:40:02 UTC (v2.17.21), do not edit directly._
 <h2 id="Signature Query">Signature Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Inspects the signature database: packages, function signatures, source and documentation links.\
@@ -126,8 +126,8 @@ x <- 1
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **signature** (43 ms)\
-&nbsp;&nbsp;&nbsp;╰ **stats**::**sd** v4.5.3\
+Query: **signature** (47 ms)\
+&nbsp;&nbsp;&nbsp;╰ **stats**::**sd** v4.5.0\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **sd**(_x_, _na.rm_ = _FALSE_)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _contracts of R 4.6.1, updated 2026-11-17_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _guard_   x: anything but function, environment, symbol, or language, unless classed\
@@ -135,14 +135,14 @@ Query: **signature** (43 ms)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _because_  is.vector(x) || is.factor(x) || !is.function(x) && !is.environment(x) && !is.symbol(x) && !is.call(x) && !is.expression(x) || is.object(x): R fails in as.double(x)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ exported\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _source_  R/sd.R:19  [https://github.com/wch/r-source/blob/R-4-5-branch/src/library/stats/R/sd.R#L19](https://github.com/wch/r-source/blob/R-4-5-branch/src/library/stats/R/sd.R#L19)\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _docs_    [rdrr.io](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/sd.html)  [man v4.5.3](https://github.com/wch/r-source/blob/R-4-5-branch/src/library/stats/man/sd.Rd)\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _docs_    [rdrr.io](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/sd.html)  [man v4.5.0](https://github.com/wch/r-source/blob/R-4-5-branch/src/library/stats/man/sd.Rd)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _flowR_   pure  _(x: forced+value, na.rm: forced+value)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _calls_ (5): sqrt, is.vector, is.factor, as.double, var
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
 ```json
-{"signature":{".meta":{},"databases":[{"scope":"current","version":2,"date":"2026-07-19"},{"scope":"base","version":2,"date":"2026-07-19"},{"scope":"history","version":2,"date":"2026-07-19"}],"packageCount":23765,"sourceCount":3,"function":{"name":"sd","package":"stats","version":"4.5.3","exported":true,"properties":["exported"],"parameters":[{"name":"x","props":2},{"name":"na.rm","props":0,"default":"FALSE"}],"callees":["sqrt","is.vector","is.factor","as.double","var"],"guards":{"requires":"is.vector(x) || is.factor(x) || !is.function(x) && !is.environment(x) && !is.symbol(x) && !is.call(x) && !is.expression(x) || is.object(x)","calls":["base::is.vector","base::is.factor","base::!","base::is.function","base::is.environment","base::is.symbol","base::is.call","base::is.expression","base::is.object"],"required":["x"],"formals":{"x":{"unclassedTypes":["NULL","logical","integer","double","complex","character","raw","list","pairlist","expression","other"]}},"because":[{"requires":"is.vector(x) || is.factor(x) || !is.function(x) && !is.environment(x) && !is.symbol(x) && !is.call(x) && !is.expression(x) || is.object(x)","kind":"implicit","fails":"as.double(x)","formals":["x"],"message":"cannot coerce to vector","loc":{"fn":"stats::sd","line":2,"column":51}}],"origin":{"source":"base-table","r":"4.6.1","date":"2026-11-17","pkg":"stats","version":"4.6.1"}},"file":"R/sd.R","line":19,"sourceUrl":"https://github.com/wch/r-source/blob/R-4-5-branch/src/library/stats/R/sd.R#L19","docUrl":"https://stat.ethz.ch/R-manual/R-devel/library/stats/html/sd.html","manUrl":"https://github.com/wch/r-source/blob/R-4-5-branch/src/library/stats/man/sd.Rd","flowr":{"props":["pure"],"args":[{"name":"x","roles":["forced","value"]},{"name":"na.rm","roles":["forced","value"]}]}}},".meta":{}}
+{"signature":{".meta":{},"databases":[{"scope":"current","version":2,"date":"2026-07-19"},{"scope":"base","version":2,"date":"2026-07-19"},{"scope":"history","version":2,"date":"2026-07-19"}],"packageCount":23765,"sourceCount":3,"function":{"name":"sd","package":"stats","version":"4.5.0","exported":true,"properties":["exported"],"parameters":[{"name":"x","props":2},{"name":"na.rm","props":0,"default":"FALSE"}],"callees":["sqrt","is.vector","is.factor","as.double","var"],"guards":{"requires":"is.vector(x) || is.factor(x) || !is.function(x) && !is.environment(x) && !is.symbol(x) && !is.call(x) && !is.expression(x) || is.object(x)","calls":["base::is.vector","base::is.factor","base::!","base::is.function","base::is.environment","base::is.symbol","base::is.call","base::is.expression","base::is.object"],"required":["x"],"formals":{"x":{"unclassedTypes":["NULL","logical","integer","double","complex","character","raw","list","pairlist","expression","other"]}},"because":[{"requires":"is.vector(x) || is.factor(x) || !is.function(x) && !is.environment(x) && !is.symbol(x) && !is.call(x) && !is.expression(x) || is.object(x)","kind":"implicit","fails":"as.double(x)","formals":["x"],"message":"cannot coerce to vector","loc":{"fn":"stats::sd","line":2,"column":51}}],"origin":{"source":"base-table","r":"4.6.1","date":"2026-11-17","pkg":"stats","version":"4.6.1"}},"file":"R/sd.R","line":19,"sourceUrl":"https://github.com/wch/r-source/blob/R-4-5-branch/src/library/stats/R/sd.R#L19","docUrl":"https://stat.ethz.ch/R-manual/R-devel/library/stats/html/sd.html","manUrl":"https://github.com/wch/r-source/blob/R-4-5-branch/src/library/stats/man/sd.Rd","flowr":{"props":["pure"],"args":[{"name":"x","roles":["forced","value"]},{"name":"na.rm","roles":["forced","value"]}]}}},".meta":{}}
 ```
 
 </details>
@@ -165,21 +165,21 @@ x <- 1
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **signature** (4 ms)\
+Query: **signature** (3 ms)\
 &nbsp;&nbsp;&nbsp;╰ **23765** packages across 3 sources\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **2909** names come from flowR's built-in configuration _(the [flowR built-in] fallback, answered even when no database records them)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ current v2_ (2026-07-19)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ base v2_ (2026-07-19)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ history v2_ (2026-07-19)_\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _shards_: 4/5 accessed, 5/5 unpacked\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _shards_: 4/5 accessed, 4/5 unpacked\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _base_: base-current accessed, base-full accessed\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _current_: current-top accessed, current-rest unpacked\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _current_: current-top accessed, current-rest _on disk_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _history_: history-rest accessed
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
 ```json
-{"signature":{".meta":{},"databases":[{"scope":"current","version":2,"date":"2026-07-19"},{"scope":"base","version":2,"date":"2026-07-19"},{"scope":"history","version":2,"date":"2026-07-19"}],"packageCount":23765,"sourceCount":3,"shards":[{"id":"base-current","compressed":true,"accessed":true,"unpacked":true},{"id":"base-full","compressed":true,"accessed":true,"unpacked":true},{"id":"current-top","compressed":true,"accessed":true,"unpacked":true},{"id":"current-rest","compressed":true,"accessed":false,"unpacked":true},{"id":"history-rest","compressed":true,"accessed":true,"unpacked":true}],"builtInCount":2909},".meta":{}}
+{"signature":{".meta":{},"databases":[{"scope":"current","version":2,"date":"2026-07-19"},{"scope":"base","version":2,"date":"2026-07-19"},{"scope":"history","version":2,"date":"2026-07-19"}],"packageCount":23765,"sourceCount":3,"shards":[{"id":"base-current","compressed":true,"accessed":true,"unpacked":true},{"id":"base-full","compressed":true,"accessed":true,"unpacked":true},{"id":"current-top","compressed":true,"accessed":true,"unpacked":true},{"id":"current-rest","compressed":true,"accessed":false,"unpacked":false},{"id":"history-rest","compressed":true,"accessed":true,"unpacked":true}],"builtInCount":2909},".meta":{}}
 ```
 
 </details>

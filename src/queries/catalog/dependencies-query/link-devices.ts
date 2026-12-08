@@ -13,6 +13,10 @@ import { isPlot } from './plot-objects';
 import { echoedPlots } from './implicit-echo';
 import { rootsReaching } from './plot-description';
 import { argumentRoles, type FlowMemo, lastPlotRead, makeFlowMemo } from './data-flow';
+import { AmbientAccessKind } from '../../../dataflow/graph/ambient-access';
+import { AmbientStateName } from '../../../dataflow/environments/ambient-state-name';
+import { Dataflow } from '../../../dataflow/graph/df-helper';
+import { EdgeType } from '../../../dataflow/graph/edge';
 
 function callHas(id: NodeId, dataflow: DataflowInformation, props: PropSelector): boolean {
 	return FunctionSemantics.call.props.hasAny(callFnProps(id, dataflow), props);
@@ -58,6 +62,7 @@ export function drawsOnDevice({ site, value }: PlotShowing, dataflow: DataflowIn
  * The device each of the `ids` is drawn on, in source order: the opener of the innermost device open at it, followed by the call closing that device if one does,
  * empty if none is open. `files` names the file each opener writes.
  * Openers are the `write` entries that draw ({@link SemanticCallTag.Graphics}), other than what a call prints, closers the calls that end a device ({@link SemanticCallTag.Closes}).
+ * A copy of the active device (`dev.copy`, `dev.print`) holds the plot drawn on it so far as well.
  */
 export function inDevices(ids: Iterable<NodeId>, written: readonly DependencyInfo[], dataflow: DataflowInformation, ast: NormalizedAst, ctx: ReadOnlyFlowrAnalyzerContext): { readonly files: ReadonlyMap<NodeId, string>, readonly order: readonly (readonly [NodeId, readonly NodeId[]])[] } {
 	/* only a call of a name some built-in closing a device goes by can close one, which spares asking every call */
@@ -67,17 +72,30 @@ export function inDevices(ids: Iterable<NodeId>, written: readonly DependencyInf
 		.map(w => [w.nodeId as NodeId, w.value as string]));
 	const closed = new Set(dataflow.graph.verticesOfType(VertexType.FunctionCall)
 		.filter(([id, call]) => closers.has(Identifier.getName(call.name)) && callHas(id, dataflow, SemanticCallTag.Closes)).map(([id]) => id));
-	const located = [...new Set([...files.keys(), ...closed, ...ids])]
-		.flatMap(id => {
-			const at = ast.idMap.get(id)?.location; return at ? [[id, at] as const] : [];
-		})
-		.sort(([, a], [, b]) => SourceRange.compare(a, b));
+	const drawn = new Set(ids);
+	const bySource = (ids: Iterable<NodeId>) => [...ids].flatMap(id => {
+		const at = ast.idMap.get(id)?.location; return at ? [[id, at] as const] : [];
+	}).sort(([, a], [, b]) => SourceRange.compare(a, b)).map(([id]) => id);
+	/* a new plot, as `plot(1)`, starts the plot without adding to it */
+	const startsPlot = (id: NodeId) => {
+		const access = dataflow.graph.ambientAccessOf(id);
+		return access?.[AmbientAccessKind.Write].has(AmbientStateName.plot) && !access[AmbientAccessKind.Read].has(AmbientStateName.plot);
+	};
+	const located = bySource(new Set([...files.keys(), ...closed, ...drawn]));
 	/* each device open, as its opener and, once it is closed, its closer, shared by everything drawn on it */
 	const open: NodeId[][] = [];
 	const order: [NodeId, readonly NodeId[]][] = [];
-	for(const [id] of located) {
+	for(const id of located) {
 		if(files.has(id)) {
-			open.push([id]);
+			/* a copy of the active device, as `dev.copy(png, "a.png")`, holds its plot, one put on disk at once, as `dev.print`, opens no device */
+			const access = dataflow.graph.ambientAccessOf(id);
+			const read = access?.[AmbientAccessKind.Read].has(AmbientStateName.device) && !closed.has(id) ? bySource(Dataflow.targetsOf(dataflow.graph, id, EdgeType.Reads).filter(t => !closed.has(t))) : undefined;
+			const copied = read?.slice(Math.max(0, read.findLastIndex(startsPlot))).filter(t => drawn.has(t));
+			const device = [id];
+			order.push(...(copied ?? []).map(t => [t, device] as [NodeId, NodeId[]]));
+			if(copied === undefined || access?.[AmbientAccessKind.Write].has(AmbientStateName.deviceOpener)) {
+				open.push(device);
+			}
 		} else if(closed.has(id)) {
 			open.pop()?.push(id);
 		} else {

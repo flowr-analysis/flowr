@@ -72,8 +72,10 @@ export const AmbientStateName = {
 	/** the calls drawing the plot on the active device: a new plot (`plot`) replaces it, an addon (`points`) reads and adds to it */
 	plot:                 '#plot',
 	otherPlots:           '#plot:other',
-	/** the plot ggplot2's `last_plot()` returns, which building a ggplot (`ggplot`, `+`) replaces and `ggsave` reads; it belongs to no device */
+	/** the plot ggplot2's `last_plot()` returns, which building (`ggplot`, `+`) or printing a ggplot replaces and `ggsave` reads; it belongs to no device */
 	lastPlot:             '#last-plot',
+	/** the theme ggplot2 draws every ggplot with, which `theme_set` replaces, `theme_update` adds to, and printing a ggplot reads */
+	ggTheme:              '#ggtheme',
 	/** what is drawn on the active device, which every plot adds to; only written if `semantics.ambient.drawingWritesDevice` is set */
 	canvas:               '#canvas',
 	/** the color palette, which, other than the graphics parameters, all devices share */

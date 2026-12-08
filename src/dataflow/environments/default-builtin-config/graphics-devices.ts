@@ -39,9 +39,9 @@ export const GraphicsDefinitions = [
 	fn(pkg(PkgName.VisNetwork, 'visSave'), BuiltInProcName.DefaultReadAllArgs, writesFile('file', 'graph')),
 	fn(pkg(PkgName.DiagrammeR, 'save_graph'), BuiltInProcName.DefaultReadAllArgs, writesFile('file', 'graph')),
 	fn(pkg(PkgName.GgPlot2, 'ggsave'), BuiltInProcName.Default,
-		{ props: CallProp.Invisible, libFn: true, readAllArguments: true, ambient: Ambient.lastPlot.reads, tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ filename: Forced.Resource, plot: Forced.Value, device: ArgProp.Flag, path: ArgProp.Resource | ArgProp.Optional, scale: ArgProp.Flag, width: ArgProp.Flag, height: ArgProp.Flag, units: ArgProp.Flag, dpi: ArgProp.Flag, limitsize: ArgProp.Flag, bg: ArgProp.Flag, 'create.dir': ArgProp.Flag, '...': ArgProp.Flag }) }),
+		{ props: CallProp.Invisible, libFn: true, readAllArguments: true, ambient: [Ambient.lastPlot.reads, Ambient.ggTheme.reads], tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ filename: Forced.Resource, plot: Forced.Value, device: ArgProp.Flag, path: ArgProp.Resource | ArgProp.Optional, scale: ArgProp.Flag, width: ArgProp.Flag, height: ArgProp.Flag, units: ArgProp.Flag, dpi: ArgProp.Flag, limitsize: ArgProp.Flag, bg: ArgProp.Flag, 'create.dir': ArgProp.Flag, '...': ArgProp.Flag }) }),
 	fn(pkg(PkgName.Cowplot, 'ggsave2'), BuiltInProcName.Default,
-		{ props: CallProp.Invisible, libFn: true, readAllArguments: true, ambient: Ambient.lastPlot.reads, tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ filename: Forced.Resource, '...': Forced.Value }) }),
+		{ props: CallProp.Invisible, libFn: true, readAllArguments: true, ambient: [Ambient.lastPlot.reads, Ambient.ggTheme.reads], tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ filename: Forced.Resource, '...': Forced.Value }) }),
 	fn(pkg(PkgName.Svglite, 'svglite'), BuiltInProcName.DefaultReadAllArgs,
 		{ props: CallProp.Invisible, libFn: true, tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ file: Forced.Resource, '...': Forced.Value }) }),
 	/* `qplot` creates a plot like the ones above and is deprecated on top of it; registered after them so this definition is the one that sticks */
@@ -88,7 +88,10 @@ export const GraphicsDefinitions = [
 	/* the palette, other than the parameters above, is shared by all devices */
 	fn(pkg(PkgName.GrDevices, 'palette'), BuiltInProcName.Default,
 		{ props: CallProp.Configures | CallProp.Invisible, ambient: [Ambient.palette.reads, { ...Ambient.palette.writes, unless: 'no-arguments' }], tags: [SemanticCallTag.Graphics], sig: sig({ value: ArgProp.Forced }) }),
-	fn([...pkg(PkgName.GgPlot2, 'theme_set'), ...pkg(PkgName.Testthat, 'context'), ...base('library.dynam')], BuiltInProcName.Default,
+	/* the theme every later ggplot is drawn with, `theme_update` and `theme_replace` add to it */
+	fn(pkg(PkgName.GgPlot2, 'theme_set'), BuiltInProcName.Default,
+		{ props: CallProp.Configures | CallProp.Invisible, libFn: true, ambient: Ambient.ggTheme.writes, sig: sig({ new: Forced.Value }) }),
+	fn([...pkg(PkgName.Testthat, 'context'), ...base('library.dynam')], BuiltInProcName.Default,
 		{ hasUnknownSideEffects: true, libFn: true, props: CallProp.Invisible, sig: sig({ chname: ArgProp.NoDefault, package: ArgProp.NoDefault, 'lib.loc': ArgProp.NoDefault, verbose: 0, 'file.ext': 0, '...': 0 }) }),
 	fn(pkg(PkgName.TinyPlot, 'tinytheme'), BuiltInProcName.Default,
 		{ props: CallProp.Invisible, hasUnknownSideEffects: true, libFn: true, sig: sig({ chname: ArgProp.NoDefault, package: ArgProp.NoDefault, 'lib.loc': ArgProp.NoDefault, verbose: 0, 'file.ext': 0, '...': 0 }) }),

@@ -9,7 +9,7 @@ import { FunctionArgument } from '../../../dataflow/graph/graph';
 import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { attachedPackageFnProps, callFnProps } from '../../../dataflow/environments/query-fn-props';
 import { CallProp, CallProps, type PropSelector, SemanticCallTag } from '../../../dataflow/environments/built-in-props';
-import { EntityFacet, type EntityFacets, type FacetDefaults, SideFacets, SingularFacets } from '../../../dataflow/environments/entity-facet';
+import { EntityFacet, type EntityFacets, type FacetDefaults, LabeledByMapping, SideFacets, SingularFacets } from '../../../dataflow/environments/entity-facet';
 import { MarkTags, PlotTypeMarks } from '../../../dataflow/environments/default-builtin-config';
 import { type BrandedIdentifier, Identifier } from '../../../dataflow/environments/identifier';
 import { BuiltInProcName } from '../../../dataflow/environments/built-in-proc-name';
@@ -203,14 +203,23 @@ function tableParts(root: NodeId, run: Run): NodeId[] {
 	return parts;
 }
 
-function bySource(a: NodeId, b: NodeId, { normalize }: Run): number {
-	return SourceRange.compare(normalize.idMap.get(a)?.location ?? SourceRange.invalid(), normalize.idMap.get(b)?.location ?? SourceRange.invalid());
+function bySource({ normalize }: Run): (a: NodeId, b: NodeId) => number {
+	return (a, b) => SourceRange.compare(normalize.idMap.get(a)?.location ?? SourceRange.invalid(), normalize.idMap.get(b)?.location ?? SourceRange.invalid());
 }
 
-/** The calls configuring the state the calls draw with, as the `par(col = "red")` a later `plot` reads, those telling something about an entity. */
+/**
+ * The calls configuring the state the calls draw with, those telling something about an entity: the `par(col = "red")` a later `plot` reads,
+ * and the setters such a setter reads in turn, as the `theme_set` a `theme_update` adds to.
+ */
 function settersRead(calls: readonly NodeId[], run: Run): NodeId[] {
 	const configures = (id: NodeId) => factsOf(id, run)?.entity !== undefined && has(id, run, CallProp.Configures);
-	return uniqueArray(calls.flatMap(c => Dataflow.targetsOf(run.dataflow.graph, c, EdgeType.Reads)).filter(configures)).sort((a, b) => bySource(a, b, run));
+	const found = new Set<NodeId>();
+	for(let todo = [...calls], id = todo.pop(); id !== undefined; id = todo.pop()) {
+		const setters = Dataflow.targetsOf(run.dataflow.graph, id, EdgeType.Reads).filter(t => !found.has(t) && configures(t));
+		setters.forEach(t => found.add(t));
+		todo.push(...setters);
+	}
+	return [...found].sort(bySource(run));
 }
 
 /**
@@ -225,7 +234,7 @@ function overridden({ facets, calls, restores }: Told, run: Run, object: boolean
 	return facets.map(([facet, value, call], at): [EntityFacet, FacetValue] => {
 		const later = facets.slice(at + 1).filter(([f, , c]) => f === facet && c !== call).map(([, , c]) => c);
 		const replaced = (object && SingularFacets.has(facet) && later.some(c => scale(c) || !scale(call)))
-			|| (configures(call) && (later.some(configures) || restores.some(r => bySource(call, r, run) < 0) || (drawing.length > 0 && drawing.every(d => facets.some(([f, , c]) => f === facet && c === d)))));
+			|| (configures(call) && (later.some(configures) || restores.some(r => bySource(run)(call, r) < 0) || (drawing.length > 0 && drawing.every(d => facets.some(([f, , c]) => f === facet && c === d)))));
 		return [facet, replaced ? { ...value, overridden: true } : value];
 	});
 }
@@ -239,24 +248,13 @@ function commentsAbove(id: NodeId, { normalize }: Run): string[] {
 		.filter(c => (SourceRange.getStartLine(c.location) ?? start) < start).map(c => c.lexeme.replace(/^#+'?\s*/, ''));
 }
 
-/** As ggplot2 does, an axis or legend without a label of its own is labeled with the code it maps. */
-const LabeledByMapping: readonly [EntityFacet, readonly EntityFacet[]][] = [
-	[EntityFacet.LabelX, [EntityFacet.X]],
-	[EntityFacet.LabelY, [EntityFacet.Y]],
-	[EntityFacet.LegendTitle, [EntityFacet.Color, EntityFacet.Fill, EntityFacet.Size, EntityFacet.Shape, EntityFacet.Alpha, EntityFacet.LineType]]
-];
-
-/** whether no value of the facet is left in effect */
-function unset(values: readonly FacetValue[] | undefined): boolean {
-	return values?.every(v => v.overridden) ?? true;
-}
-
 /** Adds the value R uses for each facet no call sets or every value set is overridden for: the label a mapping implies, then the defaults the calls state. */
 function addDefaults(facets: Partial<Record<EntityFacet, FacetValue[]>>, defaults: readonly (readonly [EntityFacet, FacetValue])[]): void {
 	const implied = LabeledByMapping.flatMap(([label, from]) => from.flatMap(f => facets[f] ?? []).filter(v => v.mapped).slice(0, 1)
 		.map(({ id, code }): [EntityFacet, FacetValue] => [label, { id, code, value: code, default: true }]));
 	for(const [facet, value] of [...implied, ...defaults]) {
-		if(unset(facets[facet])) {
+		/* no value of the facet is left in effect */
+		if(facets[facet]?.every(v => v.overridden) ?? true) {
 			(facets[facet] ??= []).push(value);
 		}
 	}
@@ -340,7 +338,7 @@ export async function executeInspectEntityQuery({ analyzer }: BasicQueryData, qu
 		const [source = s.value] = Dataflow.valueSources(s.value, run.dataflow.graph) ?? [];
 		const operands = panelsOf(source);
 		return rest.length > 0 || composesPlots(run.normalize.idMap.get(source), run.dataflow)
-			? [{ s, source, panels: operands.length > 1 ? operands : uniqueArray([s, ...rest].map(r => r.root)).sort((a, b) => bySource(a, b, run)) }] : [];
+			? [{ s, source, panels: operands.length > 1 ? operands : uniqueArray([s, ...rest].map(r => r.root)).sort(bySource(run)) }] : [];
 	});
 	const single = showings.filter(s => !composed.some(c => c.s.site === s.site));
 	/*
@@ -349,7 +347,7 @@ export async function executeInspectEntityQuery({ analyzer }: BasicQueryData, qu
 	 */
 	const versions = <T extends { readonly id: NodeId, readonly root: NodeId, readonly parts: readonly NodeId[] }>(plot: T) => {
 		const candidates = new Set([plot.root, ...plot.parts]);
-		const reaching = (s: PlotShowing) => plot.id === plot.root ? rootsReaching({ ...run, memo }, s.value, candidates).sort((a, b) => bySource(a, b, run)) : [...candidates];
+		const reaching = (s: PlotShowing) => plot.id === plot.root ? rootsReaching({ ...run, memo }, s.value, candidates).sort(bySource(run)) : [...candidates];
 		const shown = single.filter(s => s.root === plot.id).map(s => ({ ...plot, ...placed(s), reached: reaching(s) }));
 		return shown.length === 0 ? [plot] : shown.map(({ reached, device, ...v }, i) => {
 			const base = shown.slice(0, i).filter(o => o.reached.every(r => reached.includes(r))).reduce<typeof shown[number] | undefined>((a, o) => a && a.reached.length > o.reached.length ? a : o, undefined);

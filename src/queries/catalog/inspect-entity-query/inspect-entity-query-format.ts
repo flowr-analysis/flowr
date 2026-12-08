@@ -30,7 +30,7 @@ export interface FacetValue {
 	readonly mapped?:     true
 	/** no argument sets it, R uses this value by default (the `id` is then the call it is the default of) */
 	readonly default?:    true
-	/** a later value replaces it, as `labs(title = "B")` replaces an earlier `labs(title = "A")` or an argument of `plot` what `par` set */
+	/** a later value replaces it, as `labs(title = "B")` replaces an earlier `labs(title = "A")`, an argument of `plot` what `par` set, or `theme_update` what `theme_set` set */
 	readonly overridden?: true
 }
 
@@ -76,7 +76,7 @@ export interface Entity {
 	readonly function:  string
 	/** the variable it is assigned to */
 	readonly name?:     string
-	/** the calls telling something about it, the creating one first, as `ggplot`, `geom_point`, `labs` */
+	/** the calls telling something about it, as `ggplot`, `geom_point`, `labs`, after the setters it reads, as `par` or `theme_set` */
 	readonly layers:    readonly EntityLayer[]
 	/** the variables it reads, like the data frame it shows */
 	readonly data?:     readonly string[]
@@ -92,7 +92,7 @@ export interface Entity {
 	/** the comments directly above the statement creating it, without the `#` */
 	readonly comments?: readonly string[]
 	readonly device?:   EntityDevice
-	/** the file it ends up in, through a device or `ggsave` */
+	/** the file it ends up in, through a device, a copy of one (`dev.copy`), or `ggsave` */
 	readonly file?:     string
 	/**
 	 * For a plot object, like a ggplot, built step by step and shown at several places, each place shows a version of its own with the parts reaching it:
@@ -192,6 +192,12 @@ export const InspectEntityQueryDefinition = {
 			title:       'A base plot',
 			description: 'The title, axis label and limits `plot` sets, the line `lines` adds (making the plot a combined one), and the legend.',
 			code:        'plot(cars, main = "Stopping", xlab = "Speed", xlim = c(0, 30))\nlines(lowess(cars))\nlegend("topleft", legend = c("cars", "trend"))',
+			query:       { type: 'inspect-entity' }
+		},
+		{
+			title:       'A ggplot shown twice',
+			description: 'Each place showing the plot shows a version with the layers reaching it: the second extends the first and its title overrides the first one. The data, the columns mapped, and the values R uses by default are listed too.',
+			code:        'library(ggplot2)\np <- ggplot(mpg, aes(displ, hwy)) + geom_point() + labs(title = "A")\np\np + labs(title = "B")',
 			query:       { type: 'inspect-entity' }
 		},
 		{

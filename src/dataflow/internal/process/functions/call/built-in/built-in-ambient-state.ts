@@ -378,6 +378,7 @@ const Families: Readonly<Record<AmbientFamilyName, FamilyState>> = {
 	[KeyedState.Par]:               { state: AmbientStateName.graphics, keyed: KeyedState.Par, of: GraphicsDevices },
 	[AmbientPart.Palette]:          { state: AmbientStateName.palette },
 	[AmbientPart.LastPlot]:         { state: AmbientStateName.lastPlot },
+	[AmbientPart.GgTheme]:          { state: AmbientStateName.ggTheme },
 	[KeyedState.Option]:            { state: AmbientStateName.allOptions, keyed: KeyedState.Option },
 	[KeyedState.Env]:               { state: AmbientStateName.allOf(KeyedState.Env), keyed: KeyedState.Env },
 	[KeyedState.Locale]:            { state: AmbientStateName.allOf(KeyedState.Locale), keyed: KeyedState.Locale },
@@ -557,13 +558,17 @@ function applyEffect<OtherInfo>(res: DataflowInformation, args: readonly Potenti
 			return openTextConnection(res, args, rootId, data);
 		case AmbientPart.Finalizers:
 			return effect.access === AmbientVerb.Reads ? runFinalizers(res, rootId, data) : registerFinalizer(res, args, rootId, data);
-		case AmbientPart.LastPlot:
-			if(changes(effect)) {
-				/* the plot object is what the outermost `+` the call is part of builds */
-				recordAmbient(res.graph, rootId, res.environment, [], [AmbientStateName.lastPlot]);
-				return { ...res, environment: defineAmbient(res.environment, outermostPlus(rootId, data.completeAst.idMap), data.cds ? [...data.cds] : undefined, [AmbientStateName.lastPlot]) };
+		case AmbientPart.LastPlot: {
+			/* the plot object is what the outermost `+` the call is part of builds, unless it only adds up themes, as `theme_bw() + theme()` does */
+			const plot = changes(effect) ? outermostPlus(rootId, data.completeAst.idMap) : undefined;
+			if(plot === undefined) {
+				break;
+			} else if(!mayHoldPlot(data.completeAst.idMap.get(plot), data, BuildsPlotObject)) {
+				return res;
 			}
-			break;
+			recordAmbient(res.graph, rootId, res.environment, [], [AmbientStateName.lastPlot]);
+			return { ...res, environment: defineAmbient(res.environment, plot, data.cds ? [...data.cds] : undefined, [AmbientStateName.lastPlot]) };
+		}
 		case KeyedState.Env:
 		case KeyedState.Par:
 			if(effect.handsBack && keys !== undefined && keyed !== undefined) {
@@ -610,7 +615,8 @@ function instanceStateAccess(effect: AmbientEffect, state: AmbientStateName, fam
 function readOptions<OtherInfo>(res: DataflowInformation, args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], rootId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, effect: AmbientEffect, keys: readonly BrandedIdentifier[] | undefined): DataflowInformation {
 	if(effect.dispatchOn !== undefined) {
 		const dispatched = RArgument.valueOf(args[effect.dispatchOn]);
-		return withAccess(res, rootId, data, printingReads(dispatched, true, keys ?? [], data), mayHoldPlot(dispatched, data) ? DrawsNewPlot : []);
+		const plot = printedPlotAccess(dispatched, data);
+		return withAccess(res, rootId, data, [...printingReads(dispatched, true, keys ?? [], data), ...plot.reads], plot.writes);
 	}
 	if(effect.handsBack) {
 		linkEntryValue(res, rootId, KeyedState.Option, keys ?? [], data);
@@ -651,29 +657,40 @@ function runFinalizers<OtherInfo>(res: DataflowInformation, rootId: NodeId, data
 /** drawing a new plot adds to the device, which opens one if none is open, and replaces its plot */
 const DrawsNewPlot: readonly (AmbientStateName | AmbientWrite)[] = [AmbientStateName.device, { name: AmbientStateName.plot, mode: AmbientWriteMode.Reset }];
 
+const BuildsPlotObject = (a: AmbientEffect) => a.family === AmbientPart.Plot && a.access === AmbientVerb.Builds;
+const BuildsGgPlot = (a: AmbientEffect) => a.family === AmbientPart.LastPlot;
+
+/** What printing the value of `node` accesses: a plot object draws a new plot, a ggplot, as `print.ggplot` does, reads the theme and becomes the last plot. */
+function printedPlotAccess<OtherInfo>(node: RNode<OtherInfo & ParentInformation> | undefined, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): Pick<StateAccess, 'reads' | 'writes'> {
+	if(!mayHoldPlot(node, data, BuildsPlotObject)) {
+		return { reads: [], writes: [] };
+	}
+	return mayHoldPlot(node, data, BuildsGgPlot) ? { reads: [AmbientStateName.ggTheme], writes: [...DrawsNewPlot, AmbientStateName.lastPlot] } : { reads: [], writes: DrawsNewPlot };
+}
+
 /**
- * Whether the value of `node` may be a plot object, which printing draws: a call building one ({@link AmbientVerb.Builds}, as `ggplot` does),
- * a `+` adding to one, or a variable bound to either.
+ * Whether the value of `node` may be a plot object a call `builds`, as `ggplot` does ({@link AmbientVerb.Builds}), which printing draws:
+ * the call, a `+` adding to one, or a variable bound to either.
  */
-function mayHoldPlot<OtherInfo>(node: RNode<OtherInfo & ParentInformation> | undefined, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, seen = new Set<NodeId>()): boolean {
+function mayHoldPlot<OtherInfo>(node: RNode<OtherInfo & ParentInformation> | undefined, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, builds: (a: AmbientEffect) => boolean, seen = new Set<NodeId>()): boolean {
 	if(node === undefined || seen.has(node.info.id)) {
 		return false;
 	}
 	seen.add(node.info.id);
 	if(RFunctionCall.isNamed(node)) {
-		return (statedFunctions(node.functionName.content, data.environment) ?? []).some(t => hiddenAccess(t).some(a => a.family === AmbientPart.Plot && a.access === AmbientVerb.Builds));
+		return (statedFunctions(node.functionName.content, data.environment) ?? []).some(t => hiddenAccess(t).some(builds));
 	} else if(RBinaryOp.is(node)) {
-		return node.operator === '+' && (mayHoldPlot(node.lhs, data, seen) || mayHoldPlot(node.rhs, data, seen));
+		return node.operator === '+' && (mayHoldPlot(node.lhs, data, builds, seen) || mayHoldPlot(node.rhs, data, builds, seen));
 	} else if(RIfThenElse.is(node)) {
-		return mayHoldPlot(node.then, data, seen) || mayHoldPlot(node.otherwise, data, seen);
+		return mayHoldPlot(node.then, data, builds, seen) || mayHoldPlot(node.otherwise, data, builds, seen);
 	} else if(RExpressionList.is(node)) {
-		return mayHoldPlot(node.children.at(-1), data, seen);
+		return mayHoldPlot(node.children.at(-1), data, builds, seen);
 	} else if(!RSymbol.is(node)) {
 		return false;
 	}
 	return (Resolve.byName(node.content, data.environment) ?? []).filter(isInGraphDefinition).some(d => {
 		const source = data.completeAst.idMap.get(d.definedAt);
-		return RBinaryOp.is(source) && mayHoldPlot(source.lhs.info.id === d.nodeId ? source.rhs : source.lhs, data, seen);
+		return RBinaryOp.is(source) && mayHoldPlot(source.lhs.info.id === d.nodeId ? source.rhs : source.lhs, data, builds, seen);
 	});
 }
 
@@ -1216,7 +1233,8 @@ export function readsOfAutoPrint<OtherInfo>(processed: DataflowInformation, expr
 	const print = Resolve.byNameAndType('print', { current: REnvironment.findBuiltIn(data.environment.current), level: 0 }, ReferenceType.Function)?.slice(0, 1) ?? [];
 	const reads = print.flatMap(hiddenAccess).flatMap(effect => effect.family === KeyedState.Option && effect.access === AmbientVerb.Reads
 		? printingReads(expression, effect.dispatchOn !== undefined, typeof effect.member === 'object' && effect.member.from === 'constant' ? effect.member.keys : [], data) : []);
-	return withAccess(processed, expression.info.id, data, [...reads, AmbientStateName.sink], [...PrintWrites, ...mayHoldPlot(expression, data) ? DrawsNewPlot : []]);
+	const plot = printedPlotAccess(expression, data);
+	return withAccess(processed, expression.info.id, data, [...reads, AmbientStateName.sink, ...plot.reads], [...PrintWrites, ...plot.writes]);
 }
 
 /** the processors whose calls return invisibly, although their configuration states no {@link CallProp.Invisible} */

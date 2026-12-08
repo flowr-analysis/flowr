@@ -271,8 +271,11 @@ describe('Ambient access of code', withTreeSitter(ts => {
 		check('lines adds to the plot', 'lines(1:2)', 'file', { reads: ['#graphics', '#palette', '#plot'], writes: ['#device', '#plot'], draws: 1 });
 		check('curve adds only if asked', 'curve(sin)\ncurve(cos, add = TRUE)', 'second', { reads: ['#graphics', '#palette', '#plot'], writes: ['#device', '#plot'], draws: 1 });
 		check('building a ggplot leaves the device alone', 'library(ggplot2)\np <- ggplot(d)', 'second', { writes: ['#last-plot'] });
-		check('printing a ggplot draws it', 'library(ggplot2)\np <- ggplot(d) + geom_point()\nprint(p)', 'last', { reads: ['#options', '#sink'], writes: ['#device', '#plot', '#sink:output'] });
-		check('ggsave reads the last plot', 'library(ggplot2)\nggplot(d)\nggsave("a.png")', 'last', { reads: ['#dirs', '#last-plot', '#wd'], writes: ['#file:a.png', '#files'] });
+		check('printing a ggplot draws it with the theme and makes it the last plot', 'library(ggplot2)\np <- ggplot(d) + geom_point()\nprint(p)', 'last', { reads: ['#ggtheme', '#options', '#sink'], writes: ['#device', '#last-plot', '#plot', '#sink:output'] });
+		check('printing a lattice plot leaves the last ggplot', 'library(lattice)\np <- xyplot(y ~ x, d)\nprint(p)', 'last', { reads: ['#options', '#sink'], writes: ['#device', '#plot', '#sink:output'] });
+		check('ggsave reads the last plot and the theme', 'library(ggplot2)\nggplot(d)\nggsave("a.png")', 'last', { reads: ['#dirs', '#ggtheme', '#last-plot', '#wd'], writes: ['#file:a.png', '#files'] });
+		check('theme_set replaces the theme', 'library(ggplot2)\ntheme_set(theme_bw())', 'last', { reads: [], writes: ['#ggtheme'] });
+		check('theme_update adds to the theme', 'library(ggplot2)\ntheme_update(legend.position = "top")', 'last', { reads: ['#ggtheme'], writes: ['#ggtheme'] });
 		check('a function drawing', 'f <- function() plot(1)\nf()', 'second', { reads: ['#graphics', '#palette'], writes: ['#device', '#plot'], draws: 1 });
 		check('plot writes the canvas if configured', 'plot(1)', 'file', { reads: ['#graphics', '#palette'], writes: ['#canvas', '#device', '#plot'], draws: 1 }, true);
 		check('a function plotting writes the canvas if configured', 'f <- function() plot(1)\nf()', 'second', { reads: ['#graphics', '#palette'], writes: ['#canvas', '#device', '#plot'], draws: 1 }, true);

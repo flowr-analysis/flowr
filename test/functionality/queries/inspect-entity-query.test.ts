@@ -105,6 +105,10 @@ describe('Inspect Entity Query', withTreeSitter(parser => {
 			{ kind: 'plot', facets: { panels: ['[1,2] (overridden)', '<matrix(1:2, 1)>'] } }
 		]);
 		entities('several plots on one device', 'png("b.png")\nplot(2)\nplot(3)\ndev.off()', [{ kind: 'plot', device: 'png', file: 'b.png' }, { kind: 'plot', device: 'png', file: 'b.png' }]);
+		entities('a copy of the device holds its current plot', 'plot(1)\nplot(2)\nlines(1:2)\ndev.copy(png, "a.png")\npoints(1)\ndev.off()', [
+			{ kind: 'plot', file: undefined }, { kind: 'plot', layers: ['plot', 'lines', 'points'], device: 'dev.copy', file: 'a.png' }
+		]);
+		entities('a device printed to a file', 'plot(1)\ndev.copy2pdf(file = "a.pdf")', [{ kind: 'plot', device: 'dev.copy2pdf', file: 'a.pdf' }]);
 		entities('an ecdf is plotted as steps', 'plot(ecdf(x))', [{ kind: 'plot', marks: ['draws-lines', 'draws-points'], defaults: { 'x-label': ['"x" (default)'], 'y-label': ['"Fn(x)" (default)'], shape: ['19 (default)'] } }]);
 		entities('the comment right above the plot', 'pdf("a.pdf")\n# Figure 1\nplot(1)\ndev.off()', [{ kind: 'plot', comments: ['Figure 1'] }]);
 	});
@@ -158,7 +162,18 @@ describe('Inspect Entity Query', withTreeSitter(parser => {
 		entities('last_plot extends the last plot', `${lib}ggplot(df) + geom_point()\nlast_plot() + labs(title = "T")`, [
 			{ kind: 'plot', layers: ['ggplot', 'geom_point'] }, { kind: 'plot', layers: ['ggplot', 'geom_point', 'labs'], facets: { title: ['"T"'] }, extends: true }
 		]);
-		entities('a theme alone is no plot', `${lib}theme_set(theme_gray() + theme(legend.position = "bottom"))\nggplot(df) + geom_point()`, [{ kind: 'plot', layers: ['ggplot', 'geom_point'] }]);
+		entities('a theme alone is no plot, the theme set is read by the plot shown', `${lib}theme_set(theme_gray() + theme(legend.position = "bottom"))\nggplot(df) + geom_point()`,
+			[{ kind: 'plot', layers: ['theme_set', 'theme', 'ggplot', 'geom_point'], facets: { 'legend-position': ['"bottom"'] } }]);
+		entities('theme_update adds to the theme set, the plot adds last', `${lib}theme_set(theme(legend.position = "bottom"))\np <- ggplot(df) + geom_point()\ntheme_update(legend.position = "top")\np\np + theme(legend.position = "left")`, [
+			{ kind: 'plot', facets: { 'legend-position': ['"bottom" (overridden)', '"top"'] } },
+			{ kind: 'plot', facets: { 'legend-position': ['"bottom" (overridden)', '"top" (overridden)', '"left"'] } }
+		]);
+		entities('printing a plot makes it the last plot', `${lib}p <- ggplot(df) + geom_point()\nq <- p + labs(title = "Q")\nprint(p)\nggsave("a.png")`, [
+			{ kind: 'plot', name: 'p', layers: ['ggplot', 'geom_point'], file: undefined }, { kind: 'plot', layers: ['ggplot', 'geom_point'], file: 'a.png' }
+		]);
+		entities('echoing a plot makes it the last plot', `${lib}p <- ggplot(df) + geom_point()\nq <- p + labs(title = "Q")\np\nggsave("a.png")`, [
+			{ kind: 'plot', name: 'p', layers: ['ggplot', 'geom_point'], file: undefined }, { kind: 'plot', layers: ['ggplot', 'geom_point'], file: 'a.png' }
+		]);
 		entities('a plot returned by a function is shown by the caller', `${lib}mk <- function(t) ggplot(df) + geom_point() + labs(title = t)\nmk("A")\nq <- mk("B")\nprint(q)`, [
 			{ kind: 'plot', facets: { title: ['"A"'] }, shown: true }, { kind: 'plot', name: 'q', layers: ['ggplot', 'geom_point', 'labs'], facets: { title: ['"B"'] }, shown: true }
 		]);

@@ -473,7 +473,7 @@ function callActiveBindings(graph: DataflowGraph): void {
 /** A call of what a closure returned that we could not link (`h2 <- h()` with `h` returning `sys.function()`) may run anything. */
 function markCallsOfUnknownValues(graph: DataflowGraph, environment: REnvironmentInformation): void {
 	const fromClosure = (def: NodeId) => DfgVertex.isVariableDefinition(graph.getVertex(def))
-		&& Dataflow.targetsOf(graph, def, EdgeType.DefinedBy).some(c => Dataflow.calleeIdsOf(graph, c).length > 0);
+		&& Dataflow.targetsOf(graph, def, EdgeType.DefinedBy).some(c => Dataflow.calleeIdsOf(graph, c).some(t => !NodeId.isBuiltIn(t)));
 	for(const [id, call] of graph.verticesOfType(VertexType.FunctionCall)) {
 		if(!call.onlyBuiltin && Dataflow.targetsOf(graph, id, EdgeType.Calls).length === 0 && Dataflow.targetsOf(graph, id, EdgeType.Reads).some(fromClosure)) {
 			handleUnknownSideEffect(graph, environment, id);

@@ -67,6 +67,13 @@ export const SingularFacets: ReadonlySet<EntityFacet> = new Set([
 	EntityFacet.LimitsX, EntityFacet.LimitsY, EntityFacet.LegendPosition
 ]);
 
+/** As ggplot2 does, an axis or legend without a label of its own is labeled with the code it maps. */
+export const LabeledByMapping: readonly (readonly [label: EntityFacet, mapped: readonly EntityFacet[]])[] = [
+	[EntityFacet.LabelX, [EntityFacet.X]],
+	[EntityFacet.LabelY, [EntityFacet.Y]],
+	[EntityFacet.LegendTitle, [EntityFacet.Color, EntityFacet.Fill, EntityFacet.Size, EntityFacet.Shape, EntityFacet.Alpha, EntityFacet.LineType]]
+];
+
 /** Per formal of a function, the facet its argument sets. The key `...` covers every argument going to the dots. */
 export type EntityFacets = Readonly<Record<BrandedIdentifier, EntityFacet>>;
 

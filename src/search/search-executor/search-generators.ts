@@ -1,5 +1,4 @@
 import { type FlowrSearchElement, type FlowrSearchGeneratorNodeBase, type FlowrSearchGetFilter, FlowrSearchElements } from '../flowr-search';
-import type { TailTypesOrUndefined } from '../../util/collections/arrays';
 import type { ParentInformation, RNodeWithParent } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { SlicingCriterion, type SlicingCriteria } from '../../slicing/criterion/parse';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
@@ -16,12 +15,25 @@ import { searchLogger } from '../search-logger';
 import type TreeSitter from 'web-tree-sitter';
 import { RProject } from '../../r-bridge/lang-4.x/ast/model/nodes/r-project';
 import { ParserName } from '../../r-bridge/parser';
+import type { Tail2TypesOrUndefined } from '../../util/collections/arrays';
+import type { Sequence } from '../../util/collections/iterables';
+
+const DefaultThreshold = 50;
+
+export interface FlowrSearchOptions {
+	/** minimum requirement of elements to be lazy */
+	readonly lazyThreshold?: number;
+}
+
+export const DefaultFlowrSearchOptions: Required<FlowrSearchOptions> = {
+	lazyThreshold: DefaultThreshold
+};
 
 /** This is a union of all possible generator node types */
 export type FlowrSearchGeneratorNode = {
 	[K in GeneratorNames]:
 	FlowrSearchGeneratorNodeBase<K,
-		TailTypesOrUndefined<Parameters<typeof generators[K]>>
+		Tail2TypesOrUndefined<Parameters<typeof generators[K]>>
 	>
 }[GeneratorNames];
 
@@ -37,27 +49,44 @@ export const generators = {
 	syntax:       generateSyntax
 } as const;
 
-async function generateAll(data: ReadonlyFlowrAnalysisProvider): Promise<FlowrSearchElements<ParentInformation>> {
-	return new FlowrSearchElements((await getAllNodes(data)).map(node => ({ node })));
+async function generateAll(data: ReadonlyFlowrAnalysisProvider, options: FlowrSearchOptions = DefaultFlowrSearchOptions): Promise<FlowrSearchElements<ParentInformation>> {
+	return new FlowrSearchElements((await getAllNodes(data, options)).map(node => ({ node })));
 }
 
-async function getAllNodes(data: ReadonlyFlowrAnalysisProvider): Promise<RNodeWithParent[]> {
+async function getAllNodes(data: ReadonlyFlowrAnalysisProvider, options: FlowrSearchOptions = DefaultFlowrSearchOptions): Promise<Sequence<RNodeWithParent>> {
 	const normalize = await data.normalize();
-	// the id map holds some nodes under more than one id, so dedup; filled in place to skip the two
-	// intermediate arrays a spread plus `map` would build
-	const byId = new Map<NodeId, RNodeWithParent>();
-	for(const n of normalize.idMap.values()) {
-		byId.set(n.info.id, n);
+	const threshold = options?.lazyThreshold ?? DefaultThreshold;
+	// the id map holds some nodes under more than one id, so dedup
+	if(normalize.idMap.size > threshold) {
+		const seen = new Set<NodeId>();
+		return normalize.idMap.values().filter(n => {
+			const id = n.info.id;
+			if(seen.has(id)) {
+				return false;
+			}
+			seen.add(id);
+			return true;
+		});
+	} else {
+		const seen = new Set<NodeId>();
+		const result: RNodeWithParent[] = [];
+		for(const n of normalize.idMap.values()) {
+			const id = n.info.id;
+			if(!seen.has(id)) {
+				seen.add(id);
+				result.push(n);
+			}
+		}
+		return result;
 	}
-	return [...byId.values()];
 }
 
-async function generateGet(input: ReadonlyFlowrAnalysisProvider, { filter: { line, column, id, name, nameIsRegex, filePathRegex, fuzzy, innermostOnly } }: { filter: FlowrSearchGetFilter }): Promise<FlowrSearchElements<ParentInformation>> {
+async function generateGet(input: ReadonlyFlowrAnalysisProvider, options: FlowrSearchOptions = DefaultFlowrSearchOptions, { filter: { line, column, id, name, nameIsRegex, filePathRegex, fuzzy, innermostOnly } }: { filter: FlowrSearchGetFilter }): Promise<FlowrSearchElements<ParentInformation>> {
 	const normalize = await input.normalize();
-	let potentials = (id ?
+	let potentials: Sequence<RNodeWithParent> = id ?
 		[normalize.idMap.get(id)].filter(isNotUndefined) :
-		await getAllNodes(input)
-	);
+		await getAllNodes(input, options);
+
 	if(filePathRegex) {
 		const filePathFilter = new RegExp(filePathRegex);
 		potentials = potentials.filter(({ info }: RNodeWithParent) => filePathFilter.test(info.file ?? ''));
@@ -66,19 +95,19 @@ async function generateGet(input: ReadonlyFlowrAnalysisProvider, { filter: { lin
 	if(line && line < 0) {
 		guard(normalize.ast.files.length === 1, 'Currently, negative line numbers are only supported for single-file inputs');
 		const maxLines = SourceRange.getEndLine(normalize.ast.files[0].root.info.fullRange) ??
-			(id ? (await getAllNodes(input)) : potentials).reduce(
+			normalize.idMap.values().reduce(
 				(maxLine, { location }) => location && location[2] > maxLine ? location[2] : maxLine,
 				0
 			);
-
 		line = maxLines + line + 1;
+
 	}
 
 	if(fuzzy) {
 		guard(line, 'Fuzzy location matching requires line to be provided');
 		potentials = SourceRange.nodesContaining(potentials, line, column);
 		if(innermostOnly) {
-			potentials = SourceRange.innermostNodes(potentials);
+			potentials = SourceRange.innermostNodes(Array.from(potentials));
 		}
 	} else if(line && column) {
 		potentials = potentials.filter(({ location }: RNodeWithParent) => location?.[0] === line && location?.[1] === column);
@@ -96,11 +125,15 @@ async function generateGet(input: ReadonlyFlowrAnalysisProvider, { filter: { lin
 	return new FlowrSearchElements(potentials.map(node => ({ node })));
 }
 
-function generateFrom(_input: ReadonlyFlowrAnalysisProvider, args: { from: FlowrSearchElement<ParentInformation> | FlowrSearchElement<ParentInformation>[] }): FlowrSearchElements<ParentInformation> {
-	return new FlowrSearchElements(Array.isArray(args.from) ? args.from : [args.from]);
+function generateFrom(_input: ReadonlyFlowrAnalysisProvider, options: FlowrSearchOptions = DefaultFlowrSearchOptions, args: { from: FlowrSearchElement<ParentInformation> | FlowrSearchElement<ParentInformation>[] }): FlowrSearchElements<ParentInformation> {
+	if(Array.isArray(args.from)) {
+		const threshold = options?.lazyThreshold ?? DefaultThreshold;
+		return new FlowrSearchElements(args.from.length > threshold ? Iterator.from(args.from) : args.from);
+	}
+	return new FlowrSearchElements([args.from]);
 }
 
-async function generateFromQuery(input: ReadonlyFlowrAnalysisProvider, args: {
+async function generateFromQuery(input: ReadonlyFlowrAnalysisProvider, _options: FlowrSearchOptions = DefaultFlowrSearchOptions, args: {
 	from:       readonly Query[],
 	certainty?: LintingResultCertainty
 }): Promise<FlowrSearchElements<ParentInformation, FlowrSearchElement<ParentInformation>[]>> {
@@ -139,7 +172,7 @@ async function generateFromQuery(input: ReadonlyFlowrAnalysisProvider, args: {
 	})));
 }
 
-async function generateSyntax(input: ReadonlyFlowrAnalysisProvider, args: { source: TreeSitter.Query | string, captures: readonly string[] }): Promise<FlowrSearchElements<ParentInformation, FlowrSearchElement<ParentInformation>[]>> {
+async function generateSyntax(input: ReadonlyFlowrAnalysisProvider, options: FlowrSearchOptions = DefaultFlowrSearchOptions, args: { source: TreeSitter.Query | string, captures: readonly string[] }): Promise<FlowrSearchElements<ParentInformation, FlowrSearchElement<ParentInformation>[]>> {
 	// if the user didn't specify a specific capture, we want to capture the outermost item
 	if(!args.captures?.length) {
 		guard(typeof args.source === 'string', `Cannot use default capture name for pre-compiled query ${JSON.stringify(args.source)}, specify captures explicitly`);
@@ -179,20 +212,21 @@ async function generateSyntax(input: ReadonlyFlowrAnalysisProvider, args: { sour
 			searchLogger.debug(`tree-sitter node ${capture.node.id} with type ${capture.node.type} does not have a corresponding normalized ast node`);
 		}
 	}
-	return new FlowrSearchElements(ret);
+	const threshold = options?.lazyThreshold ?? DefaultThreshold;
+	return new FlowrSearchElements(ret.length > threshold ? Iterator.from(ret) : ret);
 }
 
-async function generateCriterion(input: ReadonlyFlowrAnalysisProvider, args: { criterion: SlicingCriteria }): Promise<FlowrSearchElements<ParentInformation>> {
+async function generateCriterion(input: ReadonlyFlowrAnalysisProvider, options: FlowrSearchOptions = DefaultFlowrSearchOptions, args: { criterion: SlicingCriteria }): Promise<FlowrSearchElements<ParentInformation>> {
+	const threshold = options?.lazyThreshold ?? DefaultThreshold;
 	const idMap = (await input.normalize()).idMap;
-	return new FlowrSearchElements(
-		args.criterion.map(c => ({ node: idMap.get(SlicingCriterion.parse(c, idMap)) as RNodeWithParent }))
-	);
+	const ret = args.criterion.map(c => ({ node: idMap.get(SlicingCriterion.parse(c, idMap)) as RNodeWithParent }));
+	return new FlowrSearchElements(ret.length > threshold ? Iterator.from(ret) : ret);
 }
 
 /** Runs the search generator described by the given node */
-export function runGenerator(node: FlowrSearchGeneratorNode, input: ReadonlyFlowrAnalysisProvider): Promise<FlowrSearchElements<ParentInformation>> {
+export function runGenerator(node: FlowrSearchGeneratorNode, input: ReadonlyFlowrAnalysisProvider,  options: FlowrSearchOptions = DefaultFlowrSearchOptions): Promise<FlowrSearchElements<ParentInformation>> {
 	if(!generators[node.name]) {
 		throw new Error(`Unknown generator: ${node.name}`);
 	}
-	return (generators[node.name] as (input: ReadonlyFlowrAnalysisProvider, args: typeof node.args) => Promise<FlowrSearchElements<ParentInformation>>)(input, node.args);
+	return (generators[node.name] as (input: ReadonlyFlowrAnalysisProvider, options: FlowrSearchOptions, args: typeof node.args) => Promise<FlowrSearchElements<ParentInformation>>)(input, options, node.args);
 }

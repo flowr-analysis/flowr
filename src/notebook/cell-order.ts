@@ -1,7 +1,7 @@
 import type { ReadOnlyFlowrAnalyzerContext } from '../project/context/flowr-analyzer-context';
 import type { DataflowInformation } from '../dataflow/info';
 import type { NormalizedAst } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
-import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
+import type { FlowrAnalysisProvider, ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
 import { CellRunner } from '../project/plugins/file-plugins/files/cell-runner';
 import type { CellDependencies, CellFacts, CellFactsOptions, NotebookCell } from './cell-facts-model';
 import { affectedCells, firstWorkingOrder, workingOrders } from './order-search';
@@ -20,7 +20,7 @@ import { AmbientEffects } from './ambient-effects';
 import { NeedResolver } from './need-resolver';
 
 /** The facts of the cells of the analyzed notebook (or of `cells` if given), derived once per analysis from its dataflow graph. */
-export function analyzeNotebook(analyzer: ReadonlyFlowrAnalysisProvider, cells?: readonly NotebookCell[], runner?: CellRunner, options: CellFactsOptions = {}): Promise<CellFacts[]> {
+export function analyzeNotebook(analyzer: FlowrAnalysisProvider, cells?: readonly NotebookCell[], runner?: CellRunner, options: CellFactsOptions = {}): Promise<CellFacts[]> {
 	const settled = settledOptions(analyzer, options);
 	const compute = async() => {
 		const found = (cells ?? firstCells(analyzer)).map(c => runner === undefined ? c : runAs(c, runner));
@@ -66,7 +66,7 @@ const factsKey = (key: object, options: CellFactsOptions): object => {
  * The facts of the files of the analyzed project as {@link projectFiles}, derived once per analysis. With `everyFile`, each file
  * is a unit of its own, also one another file sources, to show what each file reads of the others rather than how they run.
  */
-export function analyzeProject(analyzer: ReadonlyFlowrAnalysisProvider, everyFile = false, options: CellFactsOptions = {}): Promise<CellFacts[]> {
+export function analyzeProject(analyzer: FlowrAnalysisProvider, everyFile = false, options: CellFactsOptions = {}): Promise<CellFacts[]> {
 	const settled = settledOptions(analyzer, options);
 	return analyzer.derive(factsKey(everyFile ? analyzeEveryFile : analyzeProject, settled), async() => {
 		const units = await projectFiles(analyzer, everyFile);
@@ -80,7 +80,7 @@ export function analyzeProject(analyzer: ReadonlyFlowrAnalysisProvider, everyFil
 }
 /* the key {@link analyzeProject} derives the facts of every file under */
 
-const analyzeEveryFile = (analyzer: ReadonlyFlowrAnalysisProvider) => analyzeProject(analyzer, true);
+const analyzeEveryFile = (analyzer: FlowrAnalysisProvider) => analyzeProject(analyzer, true);
 
 /**
  * What each of the `cells` needs and does, read off the one dataflow graph of the whole notebook: a cell needs what it

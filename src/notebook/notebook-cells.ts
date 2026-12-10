@@ -9,7 +9,7 @@ import { FlowrRSessionFile } from '../project/plugins/file-plugins/files/flowr-r
 import { parseRSession } from '../project/plugins/file-plugins/files/r-session';
 import { FlowrJupyterFile, jupyterCells } from '../project/plugins/file-plugins/files/flowr-jupyter-file';
 import type { FlowrFileProvider } from '../project/context/flowr-file';
-import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
+import type { FlowrAnalysisProvider, ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
 import { executeDependenciesQuery } from '../queries/catalog/dependencies-query/dependencies-query-executor';
 import type { CellDependencies, NotebookCell } from './cell-facts-model';
 import { ChunkOptions } from './cell-states';
@@ -131,7 +131,7 @@ export function runAs(cell: NotebookCell, runner: CellRunner): NotebookCell {
 }
 
 /** the library, read and source dependencies of the analysis */
-export async function cellDependencies(analyzer: ReadonlyFlowrAnalysisProvider): Promise<CellDependencies> {
+export async function cellDependencies(analyzer: FlowrAnalysisProvider): Promise<CellDependencies> {
 	const deps = await executeDependenciesQuery({ analyzer }, [{ type: 'dependencies', enabledCategories: ['library', 'read', 'source', 'write'] }]);
 	return { libraries: deps.library ?? [], reads: deps.read ?? [], sources: deps.source ?? [], writes: deps.write ?? [] };
 }
@@ -154,7 +154,7 @@ function textOf(file: FlowrFileProvider | undefined): string {
  * one cell of all its lines, but not a file another file sources, as it runs as part of that file. A notebook is one unit
  * as a whole, as running a cell, then a whole file, and then another cell is no order anyone means.
  */
-export async function projectFiles(analyzer: ReadonlyFlowrAnalysisProvider, everyFile = false): Promise<NotebookCell[]> {
+export async function projectFiles(analyzer: FlowrAnalysisProvider, everyFile = false): Promise<NotebookCell[]> {
 	const files = analyzer.inspectContext().files;
 	const sources = everyFile ? [] : (await cellDependencies(analyzer)).sources ?? [];
 	return files.loadingOrder.getLoadingOrder().flatMap(r => {

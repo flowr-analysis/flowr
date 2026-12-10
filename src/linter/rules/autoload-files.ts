@@ -3,7 +3,6 @@ import { FileRole, FlowrInlineTextFile, FlowrTextFile } from '../../project/cont
 import { LintingRuleTag } from '../linter-tags';
 import type { MergeableRecord } from '../../util/objects';
 import { dirname, isAbsolute, join, normalize } from 'path';
-import type { FlowrAnalyzer } from '../../project/flowr-analyzer';
 
 export interface AutoloadFilesResult extends LintingResult {
 	readonly filePath: string;
@@ -46,7 +45,7 @@ export const AUTOLOAD_FILES = {
 		}
 
 		// use dependency query to find files that are sourced by our top-level startup files (and recursively)
-		const analyzer = await (data as FlowrAnalyzer).fork({ lazy: true, forkDataflow: false, decoupleFiles: false });
+		const analyzer = await data.fork({ lazy: true, forkDataflow: false, decoupleFiles: false });
 		try {
 			/* the files of the main analyzer, as copies where possible, since a file shared with this short-lived analyzer would notify it of every later change */
 			for(const file of ctx.files.getAllFiles()) {

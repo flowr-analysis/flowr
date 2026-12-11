@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's creating linting rules">Generated</span> from '[wiki-create-linting-rules.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-create-linting-rules.ts "src/documentation/wiki-create-linting-rules.ts")' on 2026-12-04, 08:17:41 UTC (v2.17.20, R v4.6.2), do not edit directly._
+_<span title="an overview of flowR's creating linting rules">Generated</span> from '[wiki-create-linting-rules.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-create-linting-rules.ts "src/documentation/wiki-create-linting-rules.ts")' on 2026-12-11, 10:47:48 UTC (v2.17.22, R v4.5.0), do not edit directly._
 
 # Create Linting Rules
 
@@ -18,7 +18,7 @@ For new rules, the central interface is <a href="https://github.com/flowr-analys
 
 A new linting rule must implement the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L52"><code><span title="The base interface for a linting rule, which contains all of its relevant settings. The registry of valid linting rules is stored in LintingRules .">LintingRule</span></code></a> interface. It consists of the following main parts:
 
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L59"><code><span title="Creates a flowR search that will then be executed and whose results will be passed to processSearchResult . The analyzer the rule runs on is handed in as well, so a search built from flowR's built-ins can read the ones its FlowrConfig registered rather than the defaults. In the future, additional optimizations and transformations may be applied to the search between this function and processSearch...">LintingRule::<b>createSearch</b></span></code></a> Creates a flowR search that will then be executed and whose results will be passed to
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L60"><code><span title="Creates a flowR search that will then be executed and whose results will be passed to processSearchResult . The analyzer the rule runs on is handed in as well, so a search built from flowR's built-ins can read the ones its FlowrConfig registered rather than the defaults. In the future, additional optimizations and transformations may be applied to the search between this function and processSearch...">LintingRule::<b>createSearch</b></span></code></a> Creates a flowR search that will then be executed and whose results will be passed to
 <code>processSearchResult</code>
 .
 The analyzer the rule runs on is handed in as well, so a search built from flowR's built-ins can read the ones
@@ -28,19 +28,29 @@ registered rather than the defaults.
 In the future, additional optimizations and transformations may be applied to the search between this function and
 <code>processSearchResult</code>
 .
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L64"><code><span title="Processes the search results of the search created through createSearch . This function is expected to return the linting results from this rule for the given search, ie usually the given script file.">LintingRule::<b>processSearchResult</b></span></code></a> Processes the search results of the search created through
+Note that, while the passed
+<code>FlowrAnalysisProvider</code>
+is non-readonly, adding additional files to it should be avoided, and it should be
+<code>forked</code>
+instead where possible.
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L66"><code><span title="Processes the search results of the search created through createSearch . This function is expected to return the linting results from this rule for the given search, ie usually the given script file. Note that, while the passed FlowrAnalysisProvider is non-readonly, adding additional files to it should be avoided, and it should be forked instead where possible.">LintingRule::<b>processSearchResult</b></span></code></a> Processes the search results of the search created through
 <code>createSearch</code>
 .
 This function is expected to return the linting results from this rule for the given search, ie usually the given script file.
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L72"><code><span title="A set of functions used to pretty-print the given linting result. By default, the LintingResult#certainty and whether any LintingResult#quickFix values are available is automatically printed alongside this information.">LintingRule::<b>prettyPrint</b></span></code></a> A set of functions used to pretty-print the given linting result.
+Note that, while the passed
+<code>FlowrAnalysisProvider</code>
+is non-readonly, adding additional files to it should be avoided, and it should be
+<code>forked</code>
+instead where possible.
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L74"><code><span title="A set of functions used to pretty-print the given linting result. By default, the LintingResult#certainty and whether any LintingResult#quickFix values are available is automatically printed alongside this information.">LintingRule::<b>prettyPrint</b></span></code></a> A set of functions used to pretty-print the given linting result.
 By default, the
 <code>LintingResult#certainty</code>
 and whether any
 <code>LintingResult#quickFix</code>
 values are available is automatically printed alongside this information.
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L73"><code>LintingRule::<b>info</b></code></a> 
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L75"><code>LintingRule::<b>info</b></code></a> 
 
-The <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L73"><code>LintingRule::<b>info</b></code></a> field has type <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L16"><code>LinterRuleInformation</code></a> and contains:
+The <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L75"><code>LintingRule::<b>info</b></code></a> field has type <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L16"><code>LinterRuleInformation</code></a> and contains:
 
   - <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L18"><code><span title="Human-Readable name of the linting rule.">LinterRuleInformation::<b>name</b></span></code></a> Human-Readable name of the linting rule.
   - <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L26"><code><span title="A short list of tags that describe and categorize the linting rule.">LinterRuleInformation::<b>tags</b></span></code></a> A short list of tags that describe and categorize the linting rule.

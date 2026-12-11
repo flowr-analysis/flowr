@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-11, 10:47:48 UTC (v2.17.22), do not edit directly._
 <h2 id="Linter Query">Linter Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Lints a given R script for common issues.\
@@ -45,12 +45,12 @@ click LintResultsByRule href "https://github.com/flowr-analysis/flowr/tree/main/
 class LintingResults{
     = LintingResultsSuccess#60;Name#62; | LintingResultsError
 }
-click LintingResults href "https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L166" "The results of executing a linting rule."
+click LintingResults href "https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L168" "The results of executing a linting rule."
 class LintingResultsSuccess{
     results#58; LintingRuleResult#60;Name#62;#91;#93;
     #39;.meta#39;#58; LintingRuleMetadata#60;Name#62; #38; #123; searchTimeMs#58; number; proce...
 }
-click LintingResultsSuccess href "https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L157" ""
+click LintingResultsSuccess href "https://github.com/flowr-analysis/flowr/tree/main/src/linter/linter-format.ts#L159" ""
 LinterQueryResult --> LintResultsByRule : results
 LintResultsByRule --> LintingResults : #91;L in LintingRuleNames#93;?
 LintingResults --> LintingResultsSuccess
@@ -74,7 +74,7 @@ read.csv("i_do_not_exist.csv")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **linter** (47 ms)\
+Query: **linter** (33 ms)\
 &nbsp;&nbsp;&nbsp;╰ **File Path Validity** (file-path-validity):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ certain:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ Path `i_do_not_exist.csv` at 1.1-30\
@@ -106,7 +106,7 @@ print(x)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **linter** (10 ms)\
+Query: **linter** (6 ms)\
 &nbsp;&nbsp;&nbsp;╰ **Unused Definitions** (unused-definitions):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ uncertain:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ Definition of `y` at 2.1 (1 quick fix(es) available)

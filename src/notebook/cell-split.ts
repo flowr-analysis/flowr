@@ -1,9 +1,9 @@
-import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
 import { type Line, SourceRange } from '../util/range';
 import { analyzeNotebook } from './cell-order';
 import type { CellFacts, CellFactsOptions, CellIndex, NotebookCell } from './cell-facts-model';
 import { checkOrder, runsFrom, sessionsAlong } from './cell-session';
 import { firstWorkingOrder } from './order-search';
+import type { FlowrAnalysisProvider } from '../project/flowr-analyzer';
 
 /** Moving the statement on lines `from` to `to` out of the cell `cell` into a cell of its own just above the cell `before`, or at the end if it is `undefined`. */
 export interface CellSplit {
@@ -19,7 +19,7 @@ export interface CellSplit {
  * to make the notebook run top to bottom. `undefined` if some order of the cells runs already, or no such move does, or the
  * search took longer than `seconds` (it analyzes each statement on its own and tries each place for each of them).
  */
-export async function splitForCycle(analyzer: ReadonlyFlowrAnalysisProvider, seconds = Infinity, options: CellFactsOptions = {}): Promise<CellSplit | undefined> {
+export async function splitForCycle(analyzer: FlowrAnalysisProvider, seconds = Infinity, options: CellFactsOptions = {}): Promise<CellSplit | undefined> {
 	const end = Date.now() + seconds * 1000;
 	const facts = await analyzeNotebook(analyzer, undefined, undefined, options);
 	const cycle = new Set(cellsInCycle(facts));

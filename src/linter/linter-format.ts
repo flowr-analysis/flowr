@@ -8,7 +8,7 @@ import type { LintingRuleConfig, LintingRuleMetadata, LintingRuleNames, LintingR
 import type { AsyncOrSync, DeepPartial, DeepReadonly } from 'ts-essentials';
 import type { LintingRuleTag } from './linter-tags';
 import { SourceLocation } from '../util/range';
-import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
+import type { FlowrAnalysisProvider } from '../project/flowr-analyzer';
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { assertUnreachable, isNotUndefined } from '../util/assert';
 import type { ReadOnlyFlowrAnalyzerContext } from '../project/context/flowr-analyzer-context';
@@ -55,13 +55,15 @@ export interface LintingRule<Result extends LintingResult, Metadata extends Merg
 	 * The analyzer the rule runs on is handed in as well, so a search built from flowR's built-ins can read the ones
 	 * its {@link FlowrConfig} registered rather than the defaults.
 	 * In the future, additional optimizations and transformations may be applied to the search between this function and {@link processSearchResult}.
+	 * Note that, while the passed {@link FlowrAnalysisProvider} is non-readonly, adding additional files to it should be avoided, and it should be {@link FlowrAnalysisProvider.fork|forked} instead where possible.
 	 */
-	readonly createSearch:        (config: Config, data: ReadonlyFlowrAnalysisProvider) => FlowrSearchLike<Info, GeneratorNames, TransformerNames[], Elements>
+	readonly createSearch:        (config: Config, data: FlowrAnalysisProvider) => FlowrSearchLike<Info, GeneratorNames, TransformerNames[], Elements>
 	/**
 	 * Processes the search results of the search created through {@link createSearch}.
 	 * This function is expected to return the linting results from this rule for the given search, ie usually the given script file.
+	 * Note that, while the passed {@link FlowrAnalysisProvider} is non-readonly, adding additional files to it should be avoided, and it should be {@link FlowrAnalysisProvider.fork|forked} instead where possible.
 	 */
-	readonly processSearchResult: (elements: Elements, config: Config, data: ReadonlyFlowrAnalysisProvider) => AsyncOrSync<{
+	readonly processSearchResult: (elements: Elements, config: Config, data: FlowrAnalysisProvider) => AsyncOrSync<{
 		results:  Result[],
 		'.meta'?: Metadata
 	}>

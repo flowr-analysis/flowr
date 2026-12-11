@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's normalized ast">Generated</span> from '[wiki-normalized-ast.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-normalized-ast.ts "src/documentation/wiki-normalized-ast.ts")' on 2026-11-22, 13:52:23 UTC (v2.17.9, R v4.5.0), do not edit directly._
+_<span title="an overview of flowR's normalized ast">Generated</span> from '[wiki-normalized-ast.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-normalized-ast.ts "src/documentation/wiki-normalized-ast.ts")' on 2026-11-28, 21:22:40 UTC (v2.17.13, R v4.5.0), do not edit directly._
 
 _flowR_ produces a normalized version of R's abstract syntax tree (AST),
 offering the following benefits:
@@ -1434,7 +1434,7 @@ Visualizing the resulting AST yields the following.
 
 ```mermaid
 flowchart LR
-    subgraph "File: a.R"
+    subgraph file0 ["File: a.R"]
     direction LR
     n5(["RExpressionList (5)
  "])
@@ -1454,7 +1454,7 @@ x"])
 3"])
     n3 -->|"bin-r"| n2
     end
-    subgraph "File: b.R"
+    subgraph file1 ["File: b.R"]
     direction LR
     n12(["RExpressionList (12)
  "])
@@ -1477,7 +1477,7 @@ y"])
 y"])
     n10 -->|"arg-v"| n9
     end
-    subgraph "File: foo.R"
+    subgraph file2 ["File: foo.R"]
     direction LR
     n20(["RExpressionList (20)
  "])

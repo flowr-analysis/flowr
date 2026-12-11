@@ -21,6 +21,8 @@ import { REnvironment } from '../../../../../environments/environment';
 
 interface QuoteConfig {
 	quoteArgumentsWithIndex: number
+	/** quote every argument, not only the one at {@link quoteArgumentsWithIndex}, as `expression(a, b)` does */
+	quoteAll?:               boolean
 	envArgIndex?:            number
 	/** which unquote escape the function supports, {@link Unquote.None} if unset */
 	unquote?:                Unquote
@@ -37,12 +39,13 @@ export function processQuote<OtherInfo>(
 ): DataflowInformation {
 	const startEnv = data.environment;
 	let lastEnv = startEnv;
+	const quoted = (index: number) => index === config.quoteArgumentsWithIndex || config.quoteAll === true;
 	const { information, processedArguments, fnRef } = processKnownFunctionCall({
 		keepArgumentGraphs: true,
 		name, args, rootId, data, origin:             BuiltInProcName.Quote, sig:                config.sig,
 		patchData(data: DataflowProcessorInformation<OtherInfo & ParentInformation>, index: number): DataflowProcessorInformation<OtherInfo & ParentInformation> {
-			if(index === config.quoteArgumentsWithIndex) {
-				lastEnv = data.environment;
+			if(quoted(index)) {
+				lastEnv = index === config.quoteArgumentsWithIndex ? data.environment : lastEnv;
 				return { ...data, environment: REnvironment.cleanOf(data.environment) };
 			} else {
 				return { ...data, environment: lastEnv };
@@ -50,11 +53,14 @@ export function processQuote<OtherInfo>(
 		}
 	});
 
-	const others = processedArguments.filter((p, i) => p !== undefined && i !== config.quoteArgumentsWithIndex) as DataflowInformation[];
+	const others = processedArguments.filter((p, i) => p !== undefined && !quoted(i)) as DataflowInformation[];
 	const inRefs: IdentifierReference[] = [fnRef, ...others.flatMap(p => p.in)];
 	const quotedArg = args[config.quoteArgumentsWithIndex];
 	const evaluated = FunctionSemantics.call.nse.unquoted(RArgument.valueOf(quotedArg), config.unquote ?? Unquote.None);
 	const quotedProcessed = processedArguments[config.quoteArgumentsWithIndex];
+	if(config.quoteAll === true) {
+		markArgumentsAsNonStandardEvaluation(information.graph, rootId, processedArguments, processedArguments.flatMap((p, i) => p !== undefined && i !== config.quoteArgumentsWithIndex ? [i] : []));
+	}
 	if(quotedProcessed) {
 		markArgumentsAsNonStandardEvaluation(information.graph, rootId, processedArguments, [config.quoteArgumentsWithIndex], { evaluated });
 		if(evaluated) {

@@ -1,10 +1,4 @@
-/**
- * Regenerates `src/data/r-base-guards.generated.ts`: what the closures of the base packages ask of their
- * arguments, as the `inspect-fn-guards` query works it out for the R running this script.
- * The closures of a package are analyzed together, so its internal helpers count, except for `base`, which
- * defines `stop` and `stopifnot` itself and so has each of its closures analyzed on its own.
- *   ts-node --transpile-only scripts/gen-base-guards.ts [--json <path>]
- */
+// Regenerates `src/data/r-base-guards.generated.ts`: what the base packages' closures ask of their arguments (via `inspect-fn-guards`); `--json <path>` also dumps the guards
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
@@ -28,9 +22,7 @@ interface Closure {
 	readonly name:        string
 	readonly exported:    boolean
 	readonly code:        string
-	/** the generic and class it is the S3 method of */
 	readonly methodOf?:   { readonly generic: string, readonly class: string }
-	/** the formal it dispatches on, for a generic */
 	readonly dispatches?: string
 }
 
@@ -48,7 +40,6 @@ function readClosures(file: string, pkg: string): Closure[] {
 	});
 }
 
-/** Adds what the closures state of the given names to `into`, leaving out those with nothing to state. */
 async function guardsIn(closures: readonly Closure[], names: ReadonlySet<string>, into: Record<string, StatedGuards>): Promise<void> {
 	const analyzer = await new FlowrAnalyzerBuilder().setEngine('tree-sitter').build();
 	analyzer.addRequest(requestFromInput(closures.map(definition).join('\n')));
@@ -66,10 +57,10 @@ async function guardsIn(closures: readonly Closure[], names: ReadonlySet<string>
 	}
 }
 
-/** What flowR models itself, which keeps its built-in meaning rather than the closure R has for it, like `stop` or `match.arg`. */
+// what flowR models itself keeps its built-in meaning over R's closure (`stop`, `match.arg`)
 const Modeled: ReadonlySet<string> = new Set(DefaultBuiltinConfig.flatMap(d => d.type === 'constant' ? [] : builtInNames(d).map(Identifier.getName)));
 
-/** The closures `from` calls, transitively, that flowR does not model itself, so what they check counts as well. */
+/** the closures `from` calls transitively that flowR does not model itself */
 function calledClosures(this: void, from: readonly Closure[], available: ReadonlyMap<string, Closure>): Closure[] {
 	const found = new Map<string, Closure>();
 	const queue = [...from];
@@ -89,11 +80,10 @@ async function guardsOfPackage(pkg: string, closures: readonly Closure[], others
 	const guards: Record<string, StatedGuards> = {};
 	const exported = closures.filter(c => c.exported);
 	const own = new Map(closures.map(c => [c.name, c]));
-	/* what a closure calls of its own package wins over a name another package has as well */
 	const available = new Map([...others, ...own]);
-	/* one small program per exported closure: a whole package as one program makes the interprocedural part grow far faster than its size */
+	/* one small program per closure, as a whole package makes the interprocedural part grow too fast */
 	for(const closure of exported) {
-		/* what a value without a class attribute runs of a generic counts, the other methods would only make the program larger */
+		/* only the methods a value without a class attribute runs */
 		const methods = closure.dispatches === undefined ? [] : (methodsOf.get(closure.name) ?? []).filter(m => m.methodOf?.class === 'default' || ImplicitClasses.includes(m.methodOf?.class ?? ''));
 		const helpers = calledClosures([closure, ...methods], available);
 		await guardsIn([closure, ...methods, ...helpers], new Set([closure.name]), guards);
@@ -101,10 +91,8 @@ async function guardsOfPackage(pkg: string, closures: readonly Closure[], others
 	return Object.fromEntries(Object.entries(guards).map(([name, stated]) => [name, { ...stated, ...relationOf(own.get(name)) }]));
 }
 
-/** Every S3 method of the packages, by the generic it is for. */
 const methodsOf = new Map<string, Closure[]>();
 
-/** The generic a closure is a method of, or the methods a generic has, as {@link StatedGuards} states them. */
 function relationOf(this: void, closure: Closure | undefined): Pick<StatedGuards, 'methodOf' | 'methods' | 'dispatches'> {
 	if(closure === undefined) {
 		return {};
@@ -117,7 +105,6 @@ function relationOf(this: void, closure: Closure | undefined): Pick<StatedGuards
 	};
 }
 
-/** The generics of the packages by name, base winning as it is attached last. */
 const genericsByName = new Map<string, Closure>();
 
 async function main(): Promise<void> {
@@ -126,7 +113,7 @@ async function main(): Promise<void> {
 	const version = fs.readFileSync(path.join(dir, 'R-version'), 'utf8').trim();
 	const all: Record<string, Record<string, StatedGuards>> = {};
 	const packages = fs.readdirSync(dir).filter(f => f.endsWith('.closures.tsv')).sort().map(file => file.slice(0, -'.closures.tsv'.length)).map(pkg => [pkg, readClosures(path.join(dir, `${pkg}.closures.tsv`), pkg)] as const);
-	/* the exported closures of every package, base winning a name others export as well, as it is attached last */
+	/* base wins a name others export as well, as it is attached last */
 	const exports = new Map([...packages.filter(([pkg]) => pkg !== 'base'), ...packages.filter(([pkg]) => pkg === 'base')].flatMap(([, closures]) => closures.filter(c => c.exported).map(c => [c.name, c] as const)));
 	for(const closure of packages.flatMap(([, closures]) => closures)) {
 		if(closure.methodOf !== undefined) {

@@ -18,6 +18,8 @@ import { SOFTWARE_HAS_TESTS } from './rules/software-has-tests';
 import { NO_LEAKED_CREDENTIALS } from './rules/no-leaked-credentials';
 import { UNDEFINED_SYMBOL } from './rules/undefined-symbol';
 import { UNUSED_IMPORT } from './rules/unused-import';
+import { NOTEBOOK_CELL_ORDER } from './rules/notebook-cell-order';
+import { PROJECT_ENTRY_POINT } from './rules/project-entry-point';
 import { SYNTACTICALLY_VALID } from './rules/syntactically-valid';
 import { UNCLOSED_CONNECTION } from './rules/unclosed-connection';
 import { OVERWRITTEN_FILE } from './rules/overwritten-file';
@@ -103,6 +105,8 @@ export const LintingRules = {
 	'call-contracts':                  CALL_CONTRACTS,
 	'interactive-functions':           INTERACTIVE_FUNCTIONS,
 	'autoload-files':                  AUTOLOAD_FILES,
+	'notebook-cell-order':             NOTEBOOK_CELL_ORDER,
+	'project-entry-point':             PROJECT_ENTRY_POINT,
 	'figure-type-mismatch':            FIGURE_TYPE_MISMATCH
 } as const;
 

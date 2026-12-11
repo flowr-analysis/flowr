@@ -406,8 +406,13 @@ function mayBeFunctionSource(graph: DataflowGraph, info: DataflowGraphVertexFunc
 		return false;
 	}
 	const vertex = graph.getVertex(target);
-	if(DfgVertex.hasOrigin(info, BuiltInProcName.Unnamed)) {
+	/* an earlier call of the same function binds no name for the later one, which reads it for state only (`#rng` of two `new_class`) */
+	if(DfgVertex.isFunctionCall(vertex) && info.name !== undefined && Identifier.getName(vertex.name) === Identifier.getName(info.name)) {
+		return false;
+	} else if(DfgVertex.hasOrigin(info, BuiltInProcName.Unnamed)) {
 		return true;
+	} else if(DfgVertex.isFunctionCall(vertex) && Dataflow.targetsOf(graph, target, EdgeType.Returns).some(t => DfgVertex.isFunctionDefinition(graph.getVertex(t)))) {
+		return false;
 	} else if(info.environment === undefined) {
 		/*
 		 * a call that only reached built-ins when it was processed keeps no environment, so its name is bound by a definition or a built-in call of its scope binding names (`library(dplyr)`);
@@ -559,7 +564,9 @@ export function getAllFunctionCallTargets(call: NodeId, graph: DataflowGraph, en
 	if(known !== undefined && info.name !== undefined && !Identifier.getName(info.name).startsWith(UnnamedFunctionCallPrefix)) {
 		functionCallDefs = Resolve.byNameAndType(info.name, known, refType)?.map(d => d.nodeId) ?? [];
 	}
-	const followBits = DfgVertex.hasOrigin(info, BuiltInProcName.Unnamed) || functionCallDefs.length === 0 ? FCallLinkReadBits : EdgeType.Calls;
+	/* `ls()` reads every binding it lists, which it does not call */
+	const listsBindings = DfgVertex.hasOrigin(info, BuiltInProcName.EnvContents);
+	const followBits = !listsBindings && (DfgVertex.hasOrigin(info, BuiltInProcName.Unnamed) || functionCallDefs.length === 0) ? FCallLinkReadBits : EdgeType.Calls;
 	const unbound = known !== undefined && functionCallDefs.length === 0;
 	for(const [target, edge] of graph.edgesFrom(call)) {
 		if(DfEdge.includesType(edge, followBits) && DfEdge.doesNotIncludeType(edge, EdgeType.Argument) && (known !== undefined || !NodeId.isBuiltIn(target))

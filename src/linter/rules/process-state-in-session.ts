@@ -296,6 +296,7 @@ export const PROCESS_STATE_IN_SESSION = {
 			sharedState: ['reactiveValues', 'reactiveVal'],
 			caches:      ['cache_mem', 'cache_disk', 'cache_layered'],
 			memoisers:   ['memoise', 'memoize', 'addMemoization']
-		})
+		}),
+		version: '1.0.0'
 	}
 } as const satisfies LintingRule<ProcessStateInSessionResult, ProcessStateInSessionMetadata, ProcessStateInSessionConfig>;

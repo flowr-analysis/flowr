@@ -9,7 +9,7 @@ import { FunctionSemantics } from '../fn/function-semantics';
 import type { BuiltIns } from './built-in';
 import type { BuiltInDefinition, BuiltInDefinitions } from './built-in-config';
 import { DefaultBuiltinConfig } from './default-builtin-config';
-import { type REnvironmentInformation, REnvironment } from './environment';
+import { type Environment, type REnvironmentInformation, REnvironment } from './environment';
 import { type BrandedIdentifier, type IdentifierDefinition, type BrandedNamespace, Identifier, PkgName, ReferenceType } from './identifier';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { PackageSignatureSource } from '../../project/sigdb/reader';
@@ -127,6 +127,24 @@ export function builtInLookup(ctx?: ReadOnlyFlowrAnalyzerContext): (name: Identi
 		}
 		return bucket.get(key);
 	};
+}
+
+/**
+ * What flowR states about `name` as an export of a package the code attached itself (`library(ggplot2)`), innermost first; R attaches its own base packages on start.
+ * This answers for a call {@link callFnProps} settles on the built-ins of R alone when no signature database tells the exports of the package.
+ */
+export function attachedPackageFnProps(name: Identifier, env: Environment): BuiltInFnInfo | undefined {
+	/* an environment like `emptyenv()` reaches no global one, and with it no search path */
+	if(!REnvironment.findGlobal(env).globalEnv) {
+		return undefined;
+	}
+	for(const pkg of REnvironment.attachedPackages(env)) {
+		const info = AttachedBasePackageSet.has(pkg) ? undefined : BuiltInIndex.default().get(Identifier.make(Identifier.getName(name), pkg));
+		if(info !== undefined) {
+			return info;
+		}
+	}
+	return undefined;
 }
 
 /** What flowR states about the call `id` makes, together with the name the call resolved to. */

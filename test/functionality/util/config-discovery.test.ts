@@ -106,7 +106,7 @@ describe('Project config trust', () => {
 			'project.basePackages.*', 'project.classification.notebookExtensions.*', 'project.classification.shinyDescriptionTypes.*',
 			'project.classification.shinyEntryFiles.*', 'project.classification.shinyUsagePattern', 'project.discovery.ignore.*',
 			'project.discovery.perKind.*.exclude.*', 'project.discovery.perKind.*.include.*', 'project.implicitSources.*', 'project.useProjectType',
-			'repl.plugins.*', 'repl.plugins.*.0', 'solver.assumeAttachedPackages.*', 'solver.resolveSource.dropPaths', 'solver.resolveSource.inferWorkingDirectory',
+			'notebook.inlineCells', 'notebook.runsPerCell.code', 'notebook.runsPerCell.inline', 'notebook.moves', 'repl.plugins.*', 'repl.plugins.*.0', 'solver.assumeAttachedPackages.*', 'solver.resolveSource.dropPaths', 'solver.resolveSource.inferWorkingDirectory',
 			// reads files the invoking user can already read (see SECURITY.md)
 			'solver.resolveSource.searchPath.*',
 			'solver.sigdb.assumedRVersion', 'solver.sigdb.installedLibrary.packages.*', 'solver.sigdb.versionOverrides.*',

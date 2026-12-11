@@ -119,3 +119,14 @@ describe('Static Slice Query in the REPL', () => {
 		assert.notInclude((await sliced(':query @static-slice (1@x) x <- 1')).join('\n'), '\u001b[');
 	});
 });
+
+describe('REPL stats', () => {
+	test('quick stats go to the output of the REPL, where a page shows them as well', async() => {
+		const analyzer = await new FlowrAnalyzerBuilder().setEngine('tree-sitter').amendConfig(c => {
+			c.repl.quickStats = true;
+		}).build();
+		const out: string[] = [];
+		await replProcessAnswer(analyzer, { ...discardingReplOutput, formatter: voidFormatter, stdout: s => out.push(s) }, ':query @static-slice (1@x) "x <- 1"', false);
+		assert.isTrue(out.some(line => line.startsWith('[REPL Stats] Processed in')), JSON.stringify(out));
+	});
+});

@@ -27,6 +27,8 @@ import { BuiltInProcName } from '../../../../environments/built-in-proc-name';
 export interface ProcessKnownFunctionCallInput<OtherInfo> {
 	/** the signature of the called function, the one place stating which arguments it evaluates */
 	readonly sig?:                  FnSig
+	/** the call holds the arguments {@link ProcessKnownFunctionCallInput#sig} does not state forced as promises, as an R function does */
+	readonly promises?:             boolean
 	/** The name of the function being called. */
 	readonly name:                  RSymbol<OtherInfo & ParentInformation>
 	/** The arguments to the function call. */
@@ -127,7 +129,7 @@ function markArgument(graph: DataflowGraph, rootId: NodeId, arg: DataflowInforma
 
 /** The main processor for function calls for which we know the target but need not add any specific handling. */
 export function processKnownFunctionCall<OtherInfo>(
-	{ name, args, rootId, data, reverseOrder = false, markAsNSE = undefined, sig, patchData, hasUnknownSideEffect, origin, nonFunction, customControlFlow, alternativeArgsFrom, keepArgumentGraphs }: ProcessKnownFunctionCallInput<OtherInfo>,
+	{ name, args, rootId, data, reverseOrder = false, markAsNSE = undefined, sig, promises, patchData, hasUnknownSideEffect, origin, nonFunction, customControlFlow, alternativeArgsFrom, keepArgumentGraphs }: ProcessKnownFunctionCallInput<OtherInfo>,
 ): ProcessKnownFunctionCallResult {
 	const functionName = processDataflowFor(name, data);
 	const finalGraph = new DataflowGraph(data.completeAst.idMap);
@@ -143,7 +145,8 @@ export function processKnownFunctionCall<OtherInfo>(
 	} = processAllArguments<OtherInfo>({
 		functionName,
 		args:             processArgs,
-		data:             origin === 'default' ? ControlFlow.withinPromise(data, rootId) : data,
+		data,
+		promised:         origin === 'default' ? { by: rootId, args: processArgs.map(() => true) } : promises ? { by: rootId, args: processArgs.map((_, i) => forced?.[i] !== true) } : undefined,
 		finalGraph,
 		functionRootId:   rootId,
 		keepGraphs:       keepArgumentGraphs,

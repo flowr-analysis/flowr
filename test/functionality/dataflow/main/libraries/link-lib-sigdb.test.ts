@@ -222,6 +222,12 @@ describe('Link libraries from a signature database (sigdb)', withTreeSitter(ts =
 		const { analyzer } = await analyze(ts, 'x <- 1', buildDb(), pinned);
 		expect(analyzer.inspectContext().resolvedRVersion).toBe('4.3.2');
 	});
+
+	test(label('calling the function a package function returned runs no closure of the program', ['library-loading', 'closures', 'side-effects-in-function-call'], ['dataflow']), async() => {
+		const { df } = await analyze(ts, 'library(cranpkg)\nlab <- cranfn()\nlab(0.5)', buildDb());
+		expect(hasBuiltIn(df, 'cranpkg', 'cranfn')).toBe(true);
+		expect(df.graph.unknownSideEffects.size).toBe(0);
+	});
 }));
 
 describe('edge-free base-R qualification (linkBaseR off: no namespaces, no dataflow edges)', withTreeSitter(ts => {

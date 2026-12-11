@@ -114,6 +114,7 @@ export async function makeAllWikis(force: boolean, filter: string[] | undefined)
 
 	console.log(`Setup for wiki generation took ${(Date.now() - setupStart.getTime())}ms`);
 	const changedWikis = new Set<string>();
+	const failed: string[] = [];
 	try {
 		const sortedDocs = sortByLeastRecentChanged(AllWikiDocuments);
 		console.log(`Generating ${sortedDocs.length} wikis/docs, sorted by most recently updated...`);
@@ -125,7 +126,14 @@ export async function makeAllWikis(force: boolean, filter: string[] | undefined)
 			}
 			const now = new Date();
 			console.log(ansiFormatter.format(`  [${doc.getTarget()}] Updating ${type}...`, { style: FontStyles.Bold, color: Colors.Cyan, effect: ColorEffect.Foreground }));
-			const changed = await doc.make(info);
+			let changed: boolean;
+			try {
+				changed = await doc.make(info);
+			} catch(error) {
+				failed.push(doc.getTarget());
+				console.error(`  [${doc.getTarget()}] Error while generating ${type}:`, error);
+				continue;
+			}
 			const text = changed ? `${type} updated` : `${type} identical, no changes made`;
 			if(changed) {
 				changedWikis.add(doc.getTarget());
@@ -140,10 +148,12 @@ export async function makeAllWikis(force: boolean, filter: string[] | undefined)
 				warnIfNearGitHubLimit(out);
 			}
 		}
-	} catch(error) {
-		console.error('Error while generating documents:', error);
 	} finally {
 		shell.close();
+	}
+	if(failed.length > 0) {
+		console.error(`    * Failed to generate ${failed.length} wiki/doc files: ${failed.join(', ')}`);
+		process.exitCode = 1;
 	}
 	console.log('All wikis processed in ' + (new Date().getTime() - setupStart.getTime()) + 'ms');
 	console.log(`    * Changed ${changedWikis.size} wiki/doc files.`);

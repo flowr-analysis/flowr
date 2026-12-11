@@ -109,6 +109,7 @@ export const STOP_CALL = {
 		tags:          [LintingRuleTag.Smell, LintingRuleTag.QuickFix],
 		certainty:     LintingRuleCertainty.BestEffort,
 		description:   'Finds `stop()` calls that do not set `call.` to `FALSE`.',
-		defaultConfig: () => ({})
+		defaultConfig: () => ({}),
+		version:       '1.0.0'
 	}
 } as const satisfies LintingRule<StopCallResult, StopCallMetadata, StopCallConfig>;

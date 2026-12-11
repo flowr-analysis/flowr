@@ -1,3 +1,7 @@
+/**
+ * @lintIgnore no-node-id-parsing the printer spells ids back as builder code
+ */
+
 import {
 	UnnamedFunctionCallPrefix
 } from '../../../../src/dataflow/internal/process/functions/call/unnamed-call-handling';

@@ -29,6 +29,9 @@ describe('the wiki example of every linting rule, with a quick fix exactly when 
 					analyzer.addFile(new FlowrInlineTextFile(`/pkg/${file}`, content));
 				}
 				analyzer.addRequest(requestFromInput(`${fileProtocol}/pkg/R/code.R`));
+				for(const file of example.requests ?? []) {
+					analyzer.addRequest(requestFromInput(`${fileProtocol}/pkg/${file}`));
+				}
 			}
 			const result = (await analyzer.query({ type: 'linter', rules: [{ name: name as LintingRuleNames, config: (config ?? {}) as never }] })).results[name as LintingRuleNames];
 			assert.isDefined(result, `${name} was not run`);

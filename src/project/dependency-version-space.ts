@@ -5,6 +5,7 @@
  * assignments. This is a source-agnostic resolver over {@link PackageSignatureSource} and the dependencies context;
  * the `guess-dep-versions` query presents it, but it is usable on its own (e.g. for compatibility-matrix tooling).
  */
+import { EmptyArgument, RFunctionCall } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { minVersion, type Range } from 'semver';
 import { FunctionSemantics } from '../dataflow/fn/function-semantics';
 import { RRange, RVersion, rReleaseDate, type VersionString } from '../util/r-version';
@@ -20,7 +21,6 @@ import { Dataflow } from '../dataflow/graph/df-helper';
 import { OriginType } from '../dataflow/origin/dfg-get-origin';
 import { AttachedBasePackages, baseRExportOwner, isBasePrimitive } from '../util/r-base-packages';
 import { collectScopeDefinedNames, isDefinedInEnclosingScope, isNonStandardEvaluated } from '../linter/rules/undefined-symbol-util';
-import { S7SyntheticFunArgSuffix } from '../dataflow/internal/process/functions/call/built-in/built-in-s-seven-new-generic';
 import type { ReadOnlyFlowrAnalyzerDependenciesContext } from './context/flowr-analyzer-dependencies-context';
 import type { ReadonlyFlowrAnalysisProvider } from './flowr-analyzer';
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
@@ -289,19 +289,23 @@ function addClassOwnershipUsage(usage: Map<BrandedNamespace, PackageUsage>, deps
 }
 
 /**
- * Whether an argument was synthesized by flowR rather than written in the code. Such an argument is not evidence of
- * how the package is called, so a signature that lacks its parameter must not reject the version (S7's `new_class`
- * has no `fun` parameter, yet flowR appends one to model the constructor it returns).
+ * The arguments of the call `at` as the code writes them, without those flowR synthesized. Such an argument is not
+ * evidence of how the package is called, so a signature that lacks its parameter must not reject the version (S7's
+ * `new_class` has no `fun` parameter, yet flowR appends one to model the constructor it returns).
  */
-function isSyntheticArgument(arg: FunctionArgument): boolean {
-	return !FunctionArgument.isEmpty(arg) && String(arg.nodeId).endsWith(S7SyntheticFunArgSuffix);
+function writtenArguments(graph: DataflowGraph, at: NodeId, args: readonly FunctionArgument[]): readonly FunctionArgument[] {
+	const call = graph.idMap?.get(at);
+	if(!RFunctionCall.is(call) || call.arguments.length >= args.length) {
+		return args;
+	}
+	const written = new Set(call.arguments.flatMap(a => a === EmptyArgument ? [] : [a.info.id, a.value?.info.id]));
+	return args.filter(a => FunctionArgument.isEmpty(a) || written.has(a.nodeId));
 }
 
 /** record one call of `fn` (made at `at`) into `pkgUsage`: union its named argument names and keep one representative per call shape */
-function recordCallUsage(pkgUsage: PackageUsage, fn: BrandedIdentifier, rawArgs: readonly FunctionArgument[], at: NodeId): void {
+function recordCallUsage(pkgUsage: PackageUsage, fn: BrandedIdentifier, args: readonly FunctionArgument[], at: NodeId): void {
 	const entry = atKey(pkgUsage, fn, () => ({ named: new Map(), calls: new Map() }));
 	entry.at ??= at;
-	const args = rawArgs.some(isSyntheticArgument) ? rawArgs.filter(a => !isSyntheticArgument(a)) : rawArgs;
 	const named: BrandedIdentifier[] = [];
 	let positional = 0;
 	for(const arg of args) {
@@ -329,7 +333,7 @@ export function collectUsage(graph: DataflowGraph, deps?: ReadOnlyFlowrAnalyzerD
 		const qualified = Dataflow.qualify(id, graph, true);
 		const pkg = qualified === undefined ? undefined : Identifier.getNamespace(qualified);
 		if(qualified !== undefined && pkg !== undefined) {
-			recordCallUsage(atKey(usage, pkg, () => new Map()), Identifier.getName(qualified), vertex.args, id);
+			recordCallUsage(atKey(usage, pkg, () => new Map()), Identifier.getName(qualified), writtenArguments(graph, id, vertex.args), id);
 		}
 	}
 	if(deps) {
@@ -428,7 +432,7 @@ export function collectOrphanUsage(graph: DataflowGraph, deps: ReadOnlyFlowrAnal
 		if(pkg === undefined || Dataflow.origin(graph, id)?.some(o => o.type === OriginType.FunctionCallOrigin) === true) {
 			continue;
 		}
-		recordCallUsage(atKey(usage, pkg, () => new Map()), name, vertex.args, id);
+		recordCallUsage(atKey(usage, pkg, () => new Map()), name, writtenArguments(graph, id, vertex.args), id);
 		// a package the project already declares or loads is a normal target, not an orphan needing attachment
 		if(isKnown(pkg)) {
 			continue;
@@ -442,7 +446,7 @@ export function collectOrphanUsage(graph: DataflowGraph, deps: ReadOnlyFlowrAnal
 		const losers = providers.filter(p => p !== pkg);
 		alternatives.set(pkg, uniqueArray([...alternatives.get(pkg) ?? [], ...losers]));
 		for(const alt of losers) {
-			recordCallUsage(atKey(alternativeUsage, alt, () => new Map()), name, vertex.args, id);
+			recordCallUsage(atKey(alternativeUsage, alt, () => new Map()), name, writtenArguments(graph, id, vertex.args), id);
 		}
 	}
 	return { attributed, alternatives, alternativeUsage };

@@ -1,32 +1,30 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-11-16, 20:55:37 UTC (v2.17.7), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Call-Context Query">Call-Context Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Finds all calls in a set of files that matches specified criteria.\
 _This query is requested with the type `call-context`._
 
-Call context queries can be used to identify calls to specific functions that match criteria of your interest.
-For now, we support two criteria:
+Use this query to find the calls of the functions you are interested in, for example every call reading data.
+Unlike a text search, it works on the [dataflow graph](https://github.com/flowr-analysis/flowr/wiki/Dataflow-Graph): it ignores names in comments and strings,
+and it can tell a call of a library function from one of a function the script defines under the same name.
 
-1. **Function Name** (`callName`): The function name is specified by a regular expression. This allows you to find all calls to functions that match a specific pattern. Please note, that if you do not use Regex-Anchors, the query will match any function name that contains the given pattern (you can set the `callNameExact` property to `true` to automatically add the `^...$` anchors).
-2. **Call Targets**  (`callTargets`): This specifies to what the function call targets. For example, you may want to find all calls to a function that is not defined locally.
+`callName` is a regular expression, so without anchors `read` also matches `spread` (set `callNameExact` to add `^` and `$` for you).
+`callTargets` restricts what the call may resolve to:
 
-Besides this, we provide the following ways to automatically categorize and link identified invocations:
+| Value | Meaning |
+|---|---|
+| `global` | call targets a function that is not defined locally in the script (e.g., the call targets a library function) |
+| `must-include-global` | call targets a function that is defined locally or globally, but must include a global function |
+| `local` | call targets a function that is defined locally |
+| `must-include-local` | call targets a function that is defined locally or globally, but must include a local function |
+| `any` | call targets a function that is defined locally or globally |
 
-1. **Kind**         (`kind`): This is a general category that can be used to group calls together. For example, you may want to link all calls to `plot` to `visualize`.
-2. **Subkind**      (`subkind`): This is used to uniquely identify the respective call type when grouping the output. For example, you may want to link all calls to `ggplot` to `plot`.
-3. **Linked Calls** (`linkTo`): This links the current call to the last/nested/.. call of the given kind. This way, you can link a call like `points` to the latest graphics plot etc.
-4. **Aliases**      (`includeAliases`): Consider a case like `f <- function_of_interest`, do you want calls to `f` to be included in the results? There is probably no need to combine this with a global call target!
+The result groups the calls found by the `kind` and `subkind` you give each query (`.` if you give none), as `kinds[kind].subkinds[subkind]`,
+so several queries naming the same kind and subkind land in one list. Each entry is a call, with its `id`, its `name`, and (with `callTargets`) the functions it `calls`.
 
-It's also possible to filter the results based on the following properties:
-
-1. **File** (`fileFilter`): This allows you to filter the results based on the file in which the call is located. This can be useful if you are only interested in calls in, e.g., specific folders.
-   The `fileFilter` property is an object made up of two properties:
-     - **Filter** (`filter`): A regular expression that a node's file attribute must match to be considered.
-     - **Include Undefined Files** (`includeUndefinedFiles`): If `fileFilter` is set, but a node's file attribute is not present, should we include it in the results? Defaults to `true`.
-2. **Ignore Parameter Values** (`ignoreParameterValues`): Should we ignore default values for parameters in the results?
-
-Re-using the example code from above, the following query attaches all calls to `mean` to the kind `visualize` and the subkind `text`,
-all calls that start with `read_` to the kind `input` but only if they are not locally overwritten, and the subkind `csv-file`, and links all calls to `points` to the last call to `plot`:
+The following query, on the example code of the [Query API overview](https://github.com/flowr-analysis/flowr/wiki/Query-API#why-queries), files the calls of `mean` under `visualize` and `text`,
+the calls whose name starts with `read_` and that do not resolve to a local definition under `input` and `csv-file`,
+and links every call of `points` to the last call of `plot` before it (with `linkTo`):
 
 ```json
 [ { "type": "call-context",   "callName": "^mean$",   "kind": "visualize",   "subkind": "text" },  { "type": "call-context",   "callName": "^read_",   "kind": "input",   "subkind": "csv-file",   "callTargets": "global" },  { "type": "call-context",   "callName": "^points$",   "kind": "visualize",   "subkind": "plot",   "linkTo": { "type": "link-to-last-call",    "callName": "^plot$" } } ]
@@ -34,7 +32,7 @@ all calls that start with `read_` to the kind `input` but only if they are not l
 
 _Results (prettified and summarized):_
 
-Query: **call-context** (2 ms)\
+Query: **call-context** (1 ms)\
 &nbsp;&nbsp;&nbsp;╰ **input** (2 hits):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **csv-file** (2 hits): _`read_csv('data.csv')`_ (L.6) with 1 call (UNKNOWN: built-in (info: undefined)), _`read_csv('data2.csv')`_ (L.7) with 1 call (UNKNOWN: built-in (info: undefined))\
 &nbsp;&nbsp;&nbsp;╰ **visualize** (3 hits):\
@@ -53,9 +51,8 @@ The JSON contains the ids of the nodes in question (see the [Interface](https://
 
 </details>
 
-All kinds and subkinds with the same name are grouped together.
-Yet, re-stating common arguments and kinds may be cumbersome (although you can already use clever regex patterns).
-See the [Compound Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Compound) for a way to structure your queries more compactly if you think it gets too verbose. 
+To state common arguments like the kind only once, wrap the queries in a [Compound Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Compound).
+With `includeAliases`, a call of a variable bound to the function (`f <- mean; f(x)`) counts too, and `aliasRoots` names the binding it stems from:
 
 <details><summary>Alias Example</summary>
 
@@ -94,6 +91,147 @@ The JSON contains the ids of the nodes in question (see the [Interface](https://
 
 </details>
 		
+<h3 id="Options">Options</h3>
+
+Besides its `type`, the query takes:
+
+| Option | Type | Required | Description |
+|---|---|---|---|
+| `callName` | string | yes | Regex regarding the function name! |
+| `callNameExact` | boolean | no | Should we automatically add the `^` and `$` anchors to the regex to make it an exact match? |
+| `kind` | string | no | The kind of the call, this can be used to group calls together (e.g., linking `plot` to `visualize`). Defaults to `.` |
+| `subkind` | string | no | The subkind of the call, this can be used to uniquely identify the respective call type when grouping the output (e.g., the normalized name, linking `ggplot` to `plot`). Defaults to `.` |
+| `callTargets` | "global" \| "must-include-global" \| "local" \| "must-include-local" \| "any" | no | Call targets the function may have. This defaults to `any`. Request this specifically to gain all call targets we can resolve. |
+| `callTargetNamespace` | string | no | Only keep calls that resolve to (or are explicitly qualified with) this package (e.g. `bar` to find `bar::foo`). |
+| `ignoreParameterValues` | boolean | no | Should we ignore default values for parameters in the results? |
+| `includeAliases` | boolean | no | Consider a case like `f <- function_of_interest`, do you want uses of `f` to be included in the results? |
+| `fileFilter` | object | no | Filter that, when set, a node's file attribute must match to be considered |
+| `linkTo` | object \| object[] | no | Links the current call to the last call of the given kind. This way, you can link a call like `points` to the latest graphics plot etc. |
+
+<h3 id="Result">Result</h3>
+
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/call-context-query/call-context-query-format.ts#L110"><code>CallContextQueryResult</code></a>, made up of the types below (click one to see its definition):
+
+```mermaid
+classDiagram
+direction LR
+class CallContextQueryResult{
+    kinds#58; CallContextQueryKindResult
+}
+click CallContextQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/call-context-query/call-context-query-format.ts#L110" ""
+class CallContextQueryKindResult{
+    = Record#60;string, #123; /#42;#42; maps each subkind to the results fou...
+}
+click CallContextQueryKindResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/call-context-query/call-context-query-format.ts#L105" ""
+class CallContextQuerySubKindResult{
+    id#58; NodeId
+    name#58; Identifier
+    calls?#58; NodeId#91;#93;
+    linkedIds?#58; (NodeId | #123; id#58; NodeId, info#58; object #125;)#91;#93;
+    aliasRoots?#58; NodeId#91;#93;
+}
+click CallContextQuerySubKindResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/call-context-query/call-context-query-format.ts#L88" ""
+class Identifier{
+    = BrandedIdentifier | #91;id#58; BrandedIdentifier, namespace#58; Br...
+}
+click Identifier href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/identifier.ts#L21" "Refers to an identifier by its name."
+CallContextQueryResult --> CallContextQueryKindResult : kinds
+CallContextQueryKindResult --> CallContextQuerySubKindResult
+CallContextQuerySubKindResult --> Identifier : name
+```
+
+<h3 id="Examples">Examples</h3>
+
+<h4 id="Calls_32_of_32_a_32_function_44__32_grouped">Calls of a function, grouped</h4>
+
+`kind` and `subkind` group the matching calls in the answer, here the `plot` calls under `visualize`.
+
+```r
+plot(1:10)
+hist(1:3)
+```
+
+```json
+[ { "type": "call-context",   "callName": "plot",   "kind": "visualize",   "subkind": "plot" } ]
+```
+
+ <details> <summary style="color:gray">Show Results</summary>
+
+Query: **call-context** (0 ms)\
+&nbsp;&nbsp;&nbsp;╰ **visualize** (1 hit):\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **plot** (1 hit): _`plot(1:10)`_ (L.1)
+
+<details> <summary style="color:gray">Show Detailed Results as Json</summary>
+
+```json
+{"call-context":{".meta":{},"kinds":{"visualize":{"subkinds":{"plot":[{"id":5,"name":"plot"}]}}}},".meta":{}}
+```
+
+</details>
+
+</details>
+
+<h4 id="Exact_32_names_32_only">Exact names only</h4>
+
+The `callName` is a regular expression, so `plot` would also match `replot`. With `callNameExact` only `plot` counts.
+
+```r
+plot(1)
+replot(2)
+```
+
+```json
+[ { "type": "call-context",   "callName": "plot",   "callNameExact": true } ]
+```
+
+ <details> <summary style="color:gray">Show Results</summary>
+
+Query: **call-context** (0 ms)\
+&nbsp;&nbsp;&nbsp;╰ **.** (1 hit):\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **.** (1 hit): _`plot(1)`_ (L.1)
+
+<details> <summary style="color:gray">Show Detailed Results as Json</summary>
+
+```json
+{"call-context":{".meta":{},"kinds":{".":{"subkinds":{".":[{"id":3,"name":"plot"}]}}}},".meta":{}}
+```
+
+</details>
+
+</details>
+
+<h4 id="Linking_32_a_32_test_32_to_32_its_32_assertions">Linking a test to its assertions</h4>
+
+A `link-to-nested-call` in `linkTo` links each matching call to the calls nested inside it. Here `test_that` lists the `expect_equal` it holds in `linkedIds`.
+
+```r
+test_that("a", {
+  expect_equal(1, 1)
+})
+```
+
+```json
+[ { "type": "call-context",   "callName": "test_that",   "linkTo": { "type": "link-to-nested-call",    "callName": "expect_equal" } } ]
+```
+
+ <details> <summary style="color:gray">Show Results</summary>
+
+Query: **call-context** (1 ms)\
+&nbsp;&nbsp;&nbsp;╰ **.** (1 hit):\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **.** (1 hit): _`test_that("a", {\\\
+&nbsp;&nbsp;expect_equal(1, 1)\\\
+})`_ (L.1) with 1 link (_`expect_equal(1, 1)`_ (L.2))
+
+<details> <summary style="color:gray">Show Detailed Results as Json</summary>
+
+```json
+{"call-context":{".meta":{},"kinds":{".":{"subkinds":{".":[{"id":13,"name":"test_that","linkedIds":[10]}]}}}},".meta":{}}
+```
+
+</details>
+
+</details>
+
 <details>
 
 <summary style="color:gray">Implementation Details</summary>

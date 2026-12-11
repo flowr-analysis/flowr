@@ -1,3 +1,4 @@
+import { analyzeNotebook } from '../../notebook/cell-order';
 import { BuiltInProcName } from '../../dataflow/environments/built-in-proc-name';
 import { DfgVertex, VertexType } from '../../dataflow/graph/vertex';
 import { UnknownSideEffect, type DataflowGraph } from '../../dataflow/graph/graph';
@@ -68,6 +69,8 @@ export interface SuppressionCounts {
 	unresolvedLibrary: number
 	/** declared by `utils::globalVariables()` or set by R's method dispatch (`.Generic`, `.Method`, `.Class`) */
 	declaredGlobal:    number
+	/** another cell of the notebook binds it, see the `notebook-cell-order` rule for whether it runs before */
+	notebookCell:      number
 }
 
 export interface UndefinedSymbolMetadata extends MergeableRecord {
@@ -160,7 +163,7 @@ export const UNDEFINED_SYMBOL = {
 		const meta: UndefinedSymbolMetadata = {
 			totalFunctionCalls: 0,
 			totalVariableUses:  0,
-			suppressed:         { installed: 0, loadedPackage: 0, enclosingScope: 0, nonStandardEval: 0, subscript: 0, unresolvedLibrary: 0, declaredGlobal: 0 }
+			suppressed:         { installed: 0, loadedPackage: 0, enclosingScope: 0, nonStandardEval: 0, subscript: 0, unresolvedLibrary: 0, declaredGlobal: 0, notebookCell: 0 }
 		};
 		function suppress(reason: keyof SuppressionCounts): undefined {
 			meta.suppressed[reason]++;
@@ -185,6 +188,8 @@ export const UNDEFINED_SYMBOL = {
 		// names a package declares global (`utils::globalVariables`) are no undefined symbols to R CMD check either
 		const declaredGlobals = declaredGlobalVariables(graph, ctx);
 		const boundByAssign = assignedNames(graph, ctx);
+
+		const otherCellBinds = new Set((await analyzeNotebook(data)).flatMap(f => f.needs.map(n => n.id)));
 
 		// scope-defined names, a fallback for closure variables flowR's dataflow did not statically link
 		const scopeDefined = collectScopeDefinedNames(graph);
@@ -217,6 +222,9 @@ export const UNDEFINED_SYMBOL = {
 				|| (kind === 'function' && namespace === undefined && ctx.env.builtInEnvironment.memory.has(name))
 				|| (namespace === undefined ? isAttachedBaseName(name) : baseRExportOwner(name) === namespace)) {
 				return undefined;
+			}
+			if(otherCellBinds.has(id)) {
+				return suppress('notebookCell');
 			}
 			// a bare name a test framework exports, used in a test file where that framework's namespace is attached
 			if(namespace === undefined && isImplicitTestExport(name, node.info.file)) {
@@ -294,6 +302,7 @@ export const UNDEFINED_SYMBOL = {
 		certainty:     LintingRuleCertainty.OverApproximative,
 		description:   'Finds functions and variables that are neither defined locally, a base R builtin, nor exported by a loaded package.',
 		tags:          [LintingRuleTag.Bug, LintingRuleTag.Experimental],
-		defaultConfig: () => ({ checkFunctions: true, checkVariables: true, checkSubscripts: false })
+		defaultConfig: () => ({ checkFunctions: true, checkVariables: true, checkSubscripts: false }),
+		version:       '1.0.0'
 	}
 } as const satisfies LintingRule<UndefinedSymbolResult, UndefinedSymbolMetadata, UndefinedSymbolConfig>;

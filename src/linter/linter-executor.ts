@@ -4,7 +4,7 @@ import type { AstIdMap } from '../r-bridge/lang-4.x/ast/model/processing/decorat
 import { runSearch } from '../search/flowr-search-executor';
 import type { DeepPartial } from 'ts-essentials';
 import { deepMergeObject } from '../util/objects';
-import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
+import type { FlowrAnalysisProvider } from '../project/flowr-analyzer';
 import { SecureMode } from '../util/secure-mode';
 
 /**
@@ -37,7 +37,7 @@ function locatedIn<Result extends LintingResult>(found: Result, idMap: AstIdMap)
 }
 
 /** Executes a specific linting rule on the given analysis provider input. */
-export async function executeLintingRule<Name extends LintingRuleNames>(ruleName: Name, input: ReadonlyFlowrAnalysisProvider, lintingRuleConfig?: DeepPartial<LintingRuleConfig<Name>>): Promise<LintingResults<Name>> {
+export async function executeLintingRule<Name extends LintingRuleNames>(ruleName: Name, input: FlowrAnalysisProvider, lintingRuleConfig?: DeepPartial<LintingRuleConfig<Name>>): Promise<LintingResults<Name>> {
 	try {
 		const rule = getLintingRule(ruleName);
 		const fullConfig = deepMergeObject<LintingRuleConfig<Name>>(rule.info.defaultConfig(input.inspectContext()), withoutUntrustedRegexes(ruleName, lintingRuleConfig));

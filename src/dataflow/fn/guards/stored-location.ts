@@ -1,6 +1,9 @@
 import type { Column } from '../../../util/range';
 
-/** Where the failing code of a guard reason is, as stored guards keep it: `line:column`, prefixed by `pkg::name:` for one in another function than `self`. */
+/**
+ * Where the failing code of a guard reason is, as stored guards keep it: `line:column`, prefixed by `pkg::name:` for one in another function than `self`.
+ * @helper location
+ */
 export const StoredLocation = {
 	name: 'StoredLocation',
 	format(this: void, { fn, line, column }: { readonly fn: string, readonly line: number, readonly column: Column }, self: string): string {

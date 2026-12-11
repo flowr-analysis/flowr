@@ -12,14 +12,14 @@ import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r
 import { Resolve } from '../../../../../environments/resolve-helper';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { type BrandedIdentifier, type IdentifierReference, Identifier, PkgName, ReferenceType } from '../../../../../environments/identifier';
-import { envirOf, resolveArgToEnvirOrAmbiguous, routeWrittenToEnvir, signatureParamNames, unknownIfAmbiguous } from './built-in-envir-utils';
+import { bindsForSure, envirOf, resolveArgToEnvirOrAmbiguous, routeWrittenToEnvir, signatureParamNames, unknownIfAmbiguous } from './built-in-envir-utils';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { isPipedArgument, patchFunctionCall } from '../common';
 import { EdgeType } from '../../../../../graph/edge';
 import type { DataflowGraph } from '../../../../../graph/graph';
 import { ControlFlow } from '../../../../control-flow';
 import { linkInputs } from '../../../../linker';
-import { REnvironment } from '../../../../../environments/environment';
+import { REnvironment, type REnvironmentInformation } from '../../../../../environments/environment';
 import { getAliases } from '../../../../../eval/resolve/alias-tracking';
 
 /** Fallback formal parameter names for `with(data, expr, ...)` / `within(data, expr, ...)` when the signature database has no `base::with`. */
@@ -146,7 +146,8 @@ export function processWithEnv<OtherInfo>(
 	const cfgEntry = ControlFlow.inSequence(merged, pipedData ? [dfExpr] : [dfDataArg, dfExpr], rootId);
 
 	const ingoing = dfDataArg.in.concat(
-		dfExpr.in,
+		/* what the environment binds is read from it alone */
+		dfExpr.in.filter(r => !bindsForSure(envirResolution.envirData.environment.current, r)),
 		dfDataArg.unknownReferences,
 		remainingFromExpr,  /* unresolved expr refs propagate to outer scope */
 		[{ nodeId: rootId, name: name.content, cds: data.cds, type: ReferenceType.Function }]
@@ -176,9 +177,12 @@ export function processWithEnv<OtherInfo>(
 	return callsOpaque(dfExpr.graph, rootId) ? mayWriteInto(dataArg.value, result, rootId, data) : result;
 }
 
-/** The named elements of a `list(a = ..., b = ...)` written as the data, `undefined` if the data is no such call or the names it binds are unknown (a `...`). */
-function literalListElements<OtherInfo>(dataNode: RNode<OtherInfo & ParentInformation>, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): [BrandedIdentifier, RNode<OtherInfo & ParentInformation>][] | undefined {
-	if(!RFunctionCall.isNamed(dataNode, 'list') || !Resolve.isBuiltIn(dataNode.functionName.content, data.environment, ReferenceType.Function)) {
+/** the calls whose named arguments are the variables of the frame they make, a data frame being a list of its columns */
+const FrameMakingCalls: ReadonlySet<BrandedIdentifier> = new Set([Identifier.make('list'), Identifier.make('data.frame')].map(Identifier.getName));
+
+/** The named elements of a `list(a = ..., b = ...)` or `data.frame(a = ...)` written as the data, `undefined` if the data is no such call or the names it binds are unknown (a `...`). */
+export function literalListElements<OtherInfo>(dataNode: RNode<OtherInfo & ParentInformation>, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): [BrandedIdentifier, RNode<OtherInfo & ParentInformation>][] | undefined {
+	if(!RFunctionCall.isNamed(dataNode, FrameMakingCalls) || !Resolve.isBuiltIn(dataNode.functionName.content, data.environment, ReferenceType.Function)) {
 		return undefined;
 	}
 	const elements: [BrandedIdentifier, RNode<OtherInfo & ParentInformation>][] = [];
@@ -197,9 +201,33 @@ function literalListElements<OtherInfo>(dataNode: RNode<OtherInfo & ParentInform
 }
 
 /**
- * `with(list(f = system, x = readline()), f(x))` evaluates `expr` in a frame holding the named elements of the
- * list, whose parent is the calling environment: `f` is `system` there and `x` the value of `readline()`.
- * Neither `with` nor `within` changes a variable of the caller.
+ * The frame `with(list(...), expr)` and `evalq(expr, list(...))` evaluate `expr` in: the named `elements` of the list,
+ * whose parent is the calling environment. `dfData` is the dataflow of the list, which tells the kind of each value.
+ */
+export function listFrame<OtherInfo>(
+	elements: readonly [BrandedIdentifier, RNode<OtherInfo & ParentInformation>][],
+	dfData:   DataflowInformation,
+	data:     DataflowProcessorInformation<OtherInfo & ParentInformation>
+): REnvironmentInformation {
+	let frame = REnvironment.pushLocal(data.environment);
+	for(const [element, value] of elements) {
+		const vertex = dfData.graph.getVertex(value.info.id);
+		frame = REnvironment.define({
+			nodeId:    value.info.id,
+			name:      element,
+			type:      DfgVertex.isFunctionDefinition(vertex) ? ReferenceType.Function : DfgVertex.isValue(vertex) ? ReferenceType.Variable : ReferenceType.Unknown,
+			definedAt: value.info.id,
+			cds:       data.cds,
+			/* like `f <- system`, the element holds what its value aliases */
+			value:     getAliases([value.info.id], dfData.graph, data.environment)
+		}, false, frame);
+	}
+	return frame;
+}
+
+/**
+ * `with(list(f = system, x = readline()), f(x))` evaluates `expr` in the {@link listFrame} of the list:
+ * `f` is `system` there and `x` the value of `readline()`. Neither `with` nor `within` changes a variable of the caller.
  */
 function processWithLiteralList<OtherInfo>(
 	name:     RSymbol<OtherInfo & ParentInformation>,
@@ -210,19 +238,7 @@ function processWithLiteralList<OtherInfo>(
 	elements: readonly [BrandedIdentifier, RNode<OtherInfo & ParentInformation>][]
 ): DataflowInformation {
 	const dfDataArg = processDataflowFor(dataNode, data);
-	let frame = REnvironment.pushLocal(data.environment);
-	for(const [element, value] of elements) {
-		const vertex = dfDataArg.graph.getVertex(value.info.id);
-		frame = REnvironment.define({
-			nodeId:    value.info.id,
-			name:      element,
-			type:      DfgVertex.isFunctionDefinition(vertex) ? ReferenceType.Function : DfgVertex.isValue(vertex) ? ReferenceType.Variable : ReferenceType.Unknown,
-			definedAt: value.info.id,
-			cds:       data.cds,
-			/* like `f <- system`, the element holds what its value aliases */
-			value:     getAliases([value.info.id], dfDataArg.graph, data.environment)
-		}, false, frame);
-	}
+	const frame = listFrame(elements, dfDataArg, data);
 	const dfExpr = processDataflowFor(expr, { ...data, environment: frame });
 	const remainingFromExpr: IdentifierReference[] = [];
 	linkInputs(dfExpr.unknownReferences, frame, remainingFromExpr, dfExpr.graph, false);
@@ -247,7 +263,8 @@ function processWithLiteralList<OtherInfo>(
 		entryPoint:        rootId,
 		cfgEntry,
 		cfgExit:           rootId,
-		in:                dfDataArg.in.concat(dfExpr.in, dfDataArg.unknownReferences, remainingFromExpr, [{ nodeId: rootId, name: name.content, cds: data.cds, type: ReferenceType.Function }]),
+		/* a read of an element is resolved in the frame, the caller must not resolve it again to a variable of the same name: `x` in `with(list(x = 2), y <- x)` */
+		in:                dfDataArg.in.concat(dfExpr.in.filter(r => !bindsForSure(frame.current, r)), dfDataArg.unknownReferences, remainingFromExpr, [{ nodeId: rootId, name: name.content, cds: data.cds, type: ReferenceType.Function }]),
 		out:               [],
 		unknownReferences: []
 	};

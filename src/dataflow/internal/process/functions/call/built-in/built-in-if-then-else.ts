@@ -3,6 +3,7 @@ import { type DataflowProcessorInformation, processDataflowFor } from '../../../
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { type ControlDependency, type DataflowInformation, type KillReference, withCds } from '../../../../../info';
 import { onlyLiterals } from '../../../../../eval/resolve/resolve';
+import { CodeBindings } from '../../../../../eval/resolve/code-bindings';
 import { processKnownFunctionCall } from '../known-call-handling';
 import { convertFnArguments, patchFunctionCall } from '../common';
 import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
@@ -76,7 +77,9 @@ export function processIfThenElse<OtherInfo>(
 
 	/* within a loop, what the condition reads may change after it, for the next iteration */
 	const mayChange = !onlyLiterals(condArg) && RLoopConstructs.encloses(rootId, data.completeAst.idMap);
-	const values = mayChange ? undefined : NodeValue.setOf(condArg.info.id, data);
+	/* as is a condition whose value another order of the top-level expressions (the cells of a notebook) may change */
+	const settled = !mayChange && CodeBindings.inAnyOrder(condArg, data.completeAst.idMap, data.ctx);
+	const values = settled ? NodeValue.setOf(condArg.info.id, data) : undefined;
 	/* `ifelse` and its relatives are ordinary functions, so R evaluates every argument whatever the condition says; only the `if` keyword leaves a branch unevaluated and may therefore be resolved away here. */
 	const branchesAreLazy = config?.args === undefined;
 	const conditionIsAlways = (value: boolean) => branchesAreLazy && (values?.elements.every(d => d.type === 'logical' && d.value === value) ?? false);

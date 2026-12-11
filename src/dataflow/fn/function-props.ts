@@ -156,7 +156,7 @@ function propsOf(id: NodeId, state: PropsState): OwnProps {
 }
 
 /** Whether every unconditional exit ends in a call returning invisibly; a bare value result (`function() 1`) never does. */
-function exitsInvisibly(definition: DataflowGraphVertexFunctionDefinition, state: LookupState): boolean {
+export function exitsInvisibly(definition: DataflowGraphVertexFunctionDefinition, state: LookupState): boolean {
 	const unconditional = definition.exitPoints.filter(e => happensInEveryBranch(e.cds)).map(e => e.nodeId);
 	return unconditional.length > 0 && unconditional.every(node => yieldsInvisibly(node, state));
 }

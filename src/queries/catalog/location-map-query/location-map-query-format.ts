@@ -14,20 +14,14 @@ import type { AstIdMap, RNodeWithParent } from '../../../r-bridge/lang-4.x/ast/m
 import { isNotUndefined } from '../../../util/assert';
 import { SlicingCriterion } from '../../../slicing/criterion/parse';
 
-const fileIdRegex = /^(?<file>.*(\.[rR]))-/;
-
+/** the file of the node, the one of the nearest node around it that names one, `@inline` for code of no file */
 function fuzzyFindFile(node: RNodeWithParent | undefined, idMap: AstIdMap): string {
 	if(node?.info.file) {
 		return node.info.file;
-	} else if(node?.info.id) {
-		const file = fileIdRegex.exec(String(node.info.id));
-		if(file && file.groups?.file.trim()) {
-			return file.groups?.file.trim();
-		}
-	} else if(node?.info.parent) {
-		const parent = idMap.get(node.info.parent);
-		if(parent) {
-			return fuzzyFindFile(parent, idMap);
+	}
+	for(const parent of RNode.iterateParents(node, idMap)) {
+		if(parent.info.file) {
+			return parent.info.file;
 		}
 	}
 	return '@inline';
@@ -127,7 +121,27 @@ export const LocationMapQueryDefinition = {
 	fromLine:  locationMapLineParser,
 	completer: criteriaQueryCompleter,
 	syntax:    '@location-map [(<crit>;...)] [token|full|statement] <code | file://path>',
-	schema:    Joi.object({
+	examples:  [
+		{
+			title:       'Where the ids live',
+			description: 'Without `ids`, the answer maps every node id to its file and range.',
+			code:        'x <- 1\ny <- 2',
+			query:       { type: 'location-map' }
+		},
+		{
+			title:       'Only some ids',
+			description: '`ids` keeps only the ids of the criteria named, here the `y` on line 2.',
+			code:        'x <- 1\ny <- 2',
+			query:       { type: 'location-map', ids: ['2@y'] }
+		},
+		{
+			title:       'The whole statement',
+			description: '`span` reports the statement a node belongs to, so the range of `a` covers the whole function.',
+			code:        'f <- function(a) {\n  a\n}',
+			query:       { type: 'location-map', ids: ['2@a'], span: LocationMapSpan.Statement }
+		}
+	],
+	schema: Joi.object({
 		type: Joi.string().valid('location-map').required().description('The type of the query.'),
 		ids:  Joi.array().items(Joi.string()).optional().description('Optional list of ids to filter the results by.'),
 		span: Joi.string().valid(...Object.values(LocationMapSpan)).optional().description('How much of the source the reported range covers: the token itself (default), the whole subtree of the node, or the top-level statement it belongs to.')

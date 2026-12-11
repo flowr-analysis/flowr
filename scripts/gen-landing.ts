@@ -1,12 +1,6 @@
 import { SourceRange } from '../src/util/range';
 import { RNode } from '../src/r-bridge/lang-4.x/ast/model/model';
-/**
- * Generates the landing page at `index.html`, which is what GitHub Pages serves as the site root.
- *
- * Every number and every answer on that page is produced here, by running flowR over the samples
- * below, so the page ships as plain static HTML with nothing to load and nothing that can go stale
- * without this script noticing.
- */
+// Generates the landing page `index.html` as static HTML: every number and answer on it is produced by running flowR over the samples below
 import fs from 'fs';
 import { template, writePage, committedNote } from './html-page';
 import { execSync } from 'child_process';
@@ -21,10 +15,7 @@ import { explain } from './page-lib/lint-text';
 import { arraySum, uniqueArray } from '../src/util/collections/arrays';
 import { highlightR, renderRToken, tokenizeR, escapeHtml as escape } from '../src/util/text/r-highlight';
 
-/**
- * The samples every tab runs on. Each one is written next to the page as a real `.R` file, so the
- * command a tab shows is the command a reader can actually run.
- */
+// the samples every tab runs on, each written next to the page as a real `.R` file
 const Samples = {
 	'survey.R': [
 		'clean <- function(d) {',
@@ -44,16 +35,13 @@ const Samples = {
 	'packages.R': 'library(dplyr)\nfilter(df, age > 30)'
 } as const;
 
-/** The names the reader can point at in the slice demo; every occurrence slices at its own position. */
 const Names: readonly string[] = ['clean', 'd', 'survey', 'mean_age', 'model',
 	'read.csv', 'as.numeric', 'mean', 'lm', 'plot'];
 
-/** The names the reader can point at in the value and origin demos, as `line@name`. */
 const ValueNames = ['1@df', '2@df', '3@n'] as const;
 const OriginNames = ['1@square', '2@square', '2@area', '3@area', '3@print'] as const;
 
 const SliceSample = Samples['survey.R'];
-/** The slice the demo shows until the reader points at the code, so the page opens on an answer. */
 const PreviewSlice = '9@plot';
 const DependencySample = Samples['project.R'];
 const LintSample = Samples['messy.R'];
@@ -67,11 +55,9 @@ async function analyzerFor(code: string): Promise<FlowrAnalyzer> {
 	return analyzer;
 }
 
-/** The one-based lines a slice for the given criterion keeps, backward (what reaches it) or forward (what it reaches). */
 async function sliceLines(code: string, criterion: string, direction = SliceDirection.Backward): Promise<number[]> {
 	const analyzer = await analyzerFor(code);
-	/* `includeCallees` carries the slice past a function-definition boundary, so pointing at a call keeps
-	   the function it reaches instead of stopping at the name */
+	/* `includeCallees` keeps the function a pointed-at call reaches */
 	const result = await analyzer.query([{ type: 'static-slice', criteria: [criterion], direction, includeCallees: true }] as never) as unknown as Record<string, unknown>;
 	const answers = (result['static-slice'] as { results?: Record<string, { slice?: { result?: Iterable<unknown> } }> } | undefined)?.results ?? {};
 	const ids = Object.values(answers).flatMap(answer => [...(answer?.slice?.result ?? [])]);
@@ -84,8 +70,7 @@ async function sliceLines(code: string, criterion: string, direction = SliceDire
 			continue;
 		}
 		lines.add(start);
-		/* a kept node that closes with a brace keeps the line that brace sits on, the way the
-		   reconstructed slice prints it; without it the block looks cut off in the highlighting */
+		/* a node closing with a brace keeps the brace's line, like the reconstructed slice */
 		const full = node?.info?.fullRange;
 		if(full !== undefined && full[2] > full[0] && RNode.lexeme(node)?.trimEnd().endsWith('}')) {
 			lines.add(full[2]);
@@ -94,7 +79,6 @@ async function sliceLines(code: string, criterion: string, direction = SliceDire
 	return [...lines].sort((a, b) => a - b);
 }
 
-/** Every dependency, with the line it was found on so the code and the answer can point at each other. */
 async function dependencyLines(code: string): Promise<string[][]> {
 	const analyzer = await analyzerFor(code);
 	const idMap = (await analyzer.normalize()).idMap;
@@ -108,10 +92,7 @@ async function dependencyLines(code: string): Promise<string[][]> {
 		]));
 }
 
-/**
- * Every finding, in the words the linter itself uses for it (its `prettyPrint`, the same text the
- * REPL prints), and with the exact range it covers so the code underlines that much and no more.
- */
+/** every finding in the linter's own `prettyPrint` words, with its exact range */
 async function lintLines(code: string): Promise<Finding[]> {
 	interface Raw { loc?: [number, number, number, number] }
 	const analyzer = await analyzerFor(code);
@@ -135,10 +116,6 @@ interface Finding {
 	readonly to:   number;
 }
 
-/**
- * What flowR inferred for each name: the `absint` query answers a domain per criterion, printed by the
- * domain itself, which is how flowR's own summarizer renders it (see `AbsintQueryDefinition`).
- */
 async function valueLines(code: string): Promise<string[][]> {
 	const analyzer = await analyzerFor(code);
 	const criteria = ValueNames.filter(c => !c.endsWith('@n'));
@@ -148,15 +125,13 @@ async function valueLines(code: string): Promise<string[][]> {
 	const shapes = domains instanceof Map
 		? [...domains.entries()].map(([criterion, domain]) => [criterion, readable(domain?.toString() ?? 'top'), domain?.toString() ?? 'top'])
 		: [];
-	/* the value resolver runs for every name; it answers where the shape inference has nothing to say
-	   (a plain number) and adds nothing where it does. Its results are keyed by the request rather than
-	   by the criterion, so each one is asked for on its own. */
+	/* the value resolver covers what the shape inference does not (a plain number); its results are keyed by request, so each is asked on its own */
 	const resolved: string[][] = [];
 	for(const criterion of ValueNames) {
 		const found = await analyzer.query({ type: 'resolve-value', criteria: [criterion] });
 		const values = uniqueArray(found.values.map(v => stringifyValue(v))).filter(v => v.length > 0 && !/^(top|⊤|⊥|bottom)$/.test(v));
 		if(values.length > 0) {
-			/* the comment says what it means, the tooltip keeps flowR's own form (`[6L, 6L]`) */
+			/* the tooltip keeps flowR's own form (`[6L, 6L]`) */
 			resolved.push([criterion, values.map(plain).join(', '), values.join(', ')]);
 		}
 	}
@@ -187,10 +162,7 @@ function readable(domain: string): string {
 		+ (columns.length > 0 ? ` named ${columns.join(', ')}` : '');
 }
 
-/**
- * Where each name in {@link OriginSample} comes from: the `origin` query answers one {@link Origin} list per
- * criterion, and each origin points at a node, so the id map turns it back into the line a reader can see.
- */
+/** where each name in {@link OriginSample} comes from, via the `origin` query */
 async function originLines(code: string): Promise<string[][]> {
 	const analyzer = await analyzerFor(code);
 	const idMap = (await analyzer.normalize()).idMap;
@@ -204,9 +176,7 @@ async function originLines(code: string): Promise<string[][]> {
 				origin.type === OriginType.FunctionCallOrigin ? 'call' : 'read']);
 		}
 	}
-	/* pointing at a name should light one thing: the definition it reaches, which for a call is the
-	   function, not the variable that happens to hold it. Everything a name answers goes on one row,
-	   so the tab stays as tall as the others. */
+	/* one row per name, pointing at the definition it reaches (for a call the function, not the variable holding it) */
 	const merged: string[][] = [];
 	for(const [criterion, text, line, kind] of lines) {
 		const already = merged.find(([c]) => c === criterion);
@@ -223,7 +193,6 @@ async function originLines(code: string): Promise<string[][]> {
 	return merged.map(([criterion, text, line]) => [criterion, text, line]);
 }
 
-/** What one origin is, in as few words as say it: `calls function (line 3)` rather than a sentence. */
 function phrase(type: OriginType, what: string, line: number | undefined, builtIn: string): string {
 	const where = line !== undefined ? ` (line ${line})` : '';
 	switch(type) {
@@ -235,7 +204,6 @@ function phrase(type: OriginType, what: string, line: number | undefined, builtI
 	}
 }
 
-/** What the database holds for one function, straight off the `signature` query's {@link SignatureFunctionView}. */
 async function signatureLines(code: string, pkg: string, fn: string): Promise<string[][]> {
 	const analyzer = await analyzerFor(code);
 	const found = (await analyzer.query({ type: 'signature', package: pkg, function: fn })).function;
@@ -250,21 +218,17 @@ async function signatureLines(code: string, pkg: string, fn: string): Promise<st
 	].filter(([, value]) => value.length > 0);
 }
 
-/** what a dependency line does, said out loud */
 const Verbs: Readonly<Record<string, string>> = {
 	library: 'loads', source: 'sources', read: 'reads', write: 'writes', transform: 'transforms', visualize: 'plots to'
 };
 
-/** the same, for a dependency the query found without a name to go with it */
+/** for a dependency without a name */
 const Silent: Readonly<Record<string, string>> = {
 	library:   'loads a package', source:    'sources a file', read:      'reads a file',
 	write:     'writes a file', transform: 'transforms data', visualize: 'draws a plot'
 };
 
-/**
- * What each answer costs, read from the file the benchmark page plots so the two can never disagree.
- * `analysis` is parse plus normalize plus dataflow, the same sum the README quotes.
- */
+/** what each answer costs, read from the benchmark page's data; `analysis` is parse plus normalize plus dataflow */
 function timings(): { rows: string[][], files: string, lines: string, when: string, release: string, calibration: string } | undefined {
 	const file = path.join('wiki', 'stats', 'benchmark', 'data.js');
 	if(!fs.existsSync(file)) {
@@ -288,7 +252,7 @@ function timings(): { rows: string[][], files: string, lines: string, when: stri
 		['linting it', b => of(b, 'Linter run')],
 		['slicing for one name', b => of(b, 'Static slicing')]
 	];
-	/* the trend covers the last two months of releases, which is recent enough to mean something */
+	/* the trend covers the last two months */
 	const since = Date.parse(runs[runs.length - 1].commit.timestamp) - 60 * 24 * 60 * 60 * 1000;
 	const recent = runs.filter(r => Date.parse(r.commit.timestamp) >= since);
 	const rows = wanted.map(([label, pick]) => {
@@ -299,7 +263,6 @@ function timings(): { rows: string[][], files: string, lines: string, when: stri
 
 	const facts = info?.[info.length - 1]?.benches ?? [];
 	const last = runs[runs.length - 1];
-	/* the calibration is the same fixed workload on every run, so it says how quick that runner was */
 	const calibration = of(last.benches, 'Calibration');
 	const release = /\b(\d+\.\d+\.\d+)\b/.exec(last.commit.message)?.[1];
 	return {
@@ -312,7 +275,7 @@ function timings(): { rows: string[][], files: string, lines: string, when: stri
 	};
 }
 
-/** a measurement over the last releases, small enough to sit inside a sentence */
+/** an inline sparkline */
 function spark(series: readonly number[]): string {
 	if(series.length < 2) {
 		return '';
@@ -328,7 +291,7 @@ function spark(series: readonly number[]): string {
 interface Benchmark { name: string, value: number, unit: string }
 interface BenchmarkData { entries: Record<string, { commit: { timestamp: string, message: string }, benches: Benchmark[] }[]> }
 
-/** when the page was last updated, taken from the repository so that rebuilding alone does not change it */
+/** taken from the repository so that rebuilding alone does not change it */
 function lastUpdated(): string {
 	try {
 		return execSync('git log -1 --format=%cI', { encoding: 'utf8' }).trim().slice(0, 16).replace('T', ', ');
@@ -341,8 +304,7 @@ async function main(): Promise<void> {
 	await TreeSitterExecutor.initTreeSitter();
 	const code = SliceSample;
 
-	/* one slice per occurrence, so pointing at `survey` on the last line answers for that use, and
-	   one per `x$y` access, whose criterion is the position of the `$` rather than a name */
+	/* one slice per occurrence and per `x$y` access (criterion at the `$`) */
 	const slices: Record<string, number[]> = {};
 	for(const [index, text] of SliceSample.split('\n').entries()) {
 		const criteria = Names
@@ -350,7 +312,6 @@ async function main(): Promise<void> {
 			.map(name => `${index + 1}@${name}`)
 			.concat(accessesOf(text, index + 1).map(access => access.criterion));
 		for(const criterion of criteria) {
-			/* both directions, so the page can answer "what reaches this" and "what does this reach" */
 			slices[criterion] = await sliceLines(code, criterion);
 			slices[`${criterion}>`] = await sliceLines(code, criterion, SliceDirection.Forward);
 			console.log(`  ${criterion.padEnd(14)} back ${slices[criterion].join(',')} | forward ${slices[`${criterion}>`].join(',')}`);
@@ -391,7 +352,6 @@ function accessesOf(line: string, number: number): { criterion: string, text: st
 	}));
 }
 
-/** one stretch of a line's own columns to wrap in a tag, laid over the R highlighting rather than into it */
 interface Mark {
 	readonly from:  number;   // 1-indexed column, inclusive
 	readonly to:    number;   // 1-indexed column, inclusive
@@ -403,7 +363,7 @@ function overlaps(a: { from: number, to: number }, b: { from: number, to: number
 	return a.from <= b.to && b.from <= a.to;
 }
 
-/** columns `name` occupies in `line`, via tokens so a mark never lands inside a string or comment */
+/** via tokens, so a mark never lands inside a string or comment */
 function nameRanges(line: string, name: string): { from: number, to: number }[] {
 	const ranges: { from: number, to: number }[] = [];
 	let col = 1;
@@ -438,7 +398,6 @@ function marksFor(line: string, number: number, names: readonly { criterion: str
 	return marks;
 }
 
-/** renders a line by tokenizing it whole, so a mark's tag wraps tokens without re-tokenizing in isolation */
 function highlightWithMarks(line: string, marks: readonly Mark[]): string {
 	const sorted = [...marks].sort((a, b) => a.from - b.from);
 	let out = '';
@@ -450,7 +409,7 @@ function highlightWithMarks(line: string, marks: readonly Mark[]): string {
 		const to = col + token.text.length - 1;
 		col = to + 1;
 		while(!active && mi < sorted.length && sorted[mi].from < from) {
-			mi++;   // a mark that starts inside a token already rendered plain; drop it
+			mi++;
 		}
 		if(!active && mi < sorted.length && sorted[mi].from === from) {
 			active = { mark: sorted[mi], buf: '' };
@@ -508,8 +467,7 @@ function render(data: PageData): string {
 
 	const flagged = (code: string, found: readonly Finding[]): string => code.split('\n').map((line, index) => {
 		const number = index + 1;
-		/* several rules can point at the very same token, and marks must not nest: one mark per range,
-		   applied right to left so the earlier columns still refer to the untouched text */
+		/* one mark per range, as marks must not nest */
 		const ranges = new Map<string, { from: number, to: number, rules: string[] }>();
 		for(const f of found.filter(f => f.line === number && f.to > f.from)) {
 			const key = `${f.from}-${f.to}`;
@@ -521,7 +479,7 @@ function render(data: PageData): string {
 		const marks: Mark[] = [];
 		for(const range of [...ranges.values()].sort((a, b) => b.from - a.from)) {
 			if(range.to >= covered) {
-				continue;   // overlaps a mark that is already there
+				continue;
 			}
 			covered = range.from;
 			marks.push({ from: range.from, to: range.to, tag: 'bad', attrs: `data-tip="${escape(range.rules.join(' + '))}"` });
@@ -546,7 +504,6 @@ function render(data: PageData): string {
 		return `\t\t\t<span class="line${kinds.length > 0 ? ' dep ' + kinds[0] + edge : ''}" data-line="${number}"${run}${tag}${tip}>${highlightR(line)}</span>`;
 	}).join('\n');
 
-	/* one bar per answer, scaled against the slowest of them */
 	const measured = timings();
 	const bars = (measured?.rows ?? [])
 		.map(([label, ms, trend]) => `\t\t<span class="timing">${escape(label)}${trend}<b>${escape(ms)} ms</b></span>`)

@@ -126,7 +126,7 @@ describe('REPL ghost hint', () => {
 	test(label('completes the R name a plain line ends in', [], ['other']), () => {
 		const cfg = FlowrConfig.default();
 		expect(replCompleter('Vie', cfg)[0]).toContain('View');
-		expect(replCompleter('x <- pengu', cfg)).toEqual([['penguins'], 'pengu']);
+		expect(replCompleter('x <- pengu', cfg)).toEqual([['penguins  data set of datasets', 'penguins_raw  data set of datasets'], 'pengu']);
 		expect(completionSuggestion('summary(mtc', cfg)).toBe('ars');
 		/* a command line is not R */
 		expect(replCompleter(':que', cfg)[0]).toContain(':query ');

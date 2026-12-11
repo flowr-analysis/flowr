@@ -4,7 +4,7 @@ import { missingRootsWithoutRequests, queryHeader } from '../../query-print';
 import Joi from 'joi';
 import { LintingRuleTag } from '../../../linter/linter-tags';
 import { type LintingRuleNames, type LintingRuleResult, LintingRules, getLintingRule } from '../../../linter/linter-rules';
-import { type LintingResultsError, type ConfiguredLintingRule, LintingPrettyPrintContext, LintingResultCertainty, LintingResults } from '../../../linter/linter-format';
+import { type LintingResultsError, type ConfiguredLintingRule, LintingPrettyPrintContext, LintingResultCertainty, LintingResults, LintQuickFix } from '../../../linter/linter-format';
 import { bold, italic, ColorEffect, Colors, FontStyles, type OutputFormatter } from '../../../util/text/ansi';
 import type { FlowrConfig } from '../../../config';
 import type { ReplOutput } from '../../../cli/repl/commands/repl-main';
@@ -232,6 +232,20 @@ export const LinterQueryDefinition = {
 			tags: Joi.array().items(Joi.string().valid(...Object.values(LintingRuleTag))).optional().description('Lint for every rule carrying one of these tags, e.g. cmd-check for the R CMD check rules.')
 		}).description('The linter query lints for the given set of rules and returns the result.');
 	},
+	examples: [
+		{
+			title:       'All active rules',
+			description: 'Without rules the query runs the rules active by default. Here the file path rule reports the missing file.',
+			code:        'read.csv("i_do_not_exist.csv")',
+			query:       { type: 'linter' }
+		},
+		{
+			title:       'Selected rules',
+			description: 'The `rules` option restricts the run to the named rules, here `unused-definitions`, which reports `y`.',
+			code:        'x <- 1\ny <- 2\nprint(x)',
+			query:       { type: 'linter', rules: ['unused-definitions'] }
+		}
+	],
 	flattenInvolvedNodes: (queryResults, _queries, certainty) => {
 		const out = queryResults as LinterQueryResult;
 		return Object.values(out.results).flatMap(v => {
@@ -273,7 +287,8 @@ function addLintingRuleResult<Name extends LintingRuleNames>(ruleName: Name, res
 			result.push(`       ╰ ${certainty}:`);
 			for(const res of certaintyResults.slice(0, MaxFindingsShown)) {
 				const pretty = rule.prettyPrint[LintingPrettyPrintContext.Query](res, results['.meta']);
-				result.push(`           ╰ ${hyperlinkLocations(pretty, formatter)}${res.quickFix ? ` (${res.quickFix.length} quick fix(es) available)` : ''}`);
+				const fixes = LintQuickFix.choices(res).length;
+				result.push(`           ╰ ${hyperlinkLocations(pretty, formatter)}${fixes > 0 ? ` (${fixes} quick fix(es) available)` : ''}`);
 			}
 			if(certaintyResults.length > MaxFindingsShown) {
 				result.push(`           ╰ ${italic(`… +${certaintyResults.length - MaxFindingsShown} more (:query* for the full JSON)`, formatter)}`);

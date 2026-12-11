@@ -1,9 +1,3 @@
-/**
- * Writes the benchmark history page from its template so it carries the same version link as the landing page,
- * the signature browser and the playground.
- *
- * Run it with `npx ts-node --transpile-only scripts/gen-benchmark-index.ts`.
- */
 import path from 'path';
 import { template, writePage, committedNote } from './html-page';
 

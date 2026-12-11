@@ -214,3 +214,32 @@ export function resolveAsNumeric(this: void, args: BuiltInEvalHandlerArgs): Valu
 	return folded === undefined ? Top : vectorFrom(folded.map(n => intervalFrom(n, n)));
 }
 
+
+/** A bound of the values a draw takes: a number, or the parameter giving it with the default R uses without it. */
+type DrawBound = number | readonly [param: string, fallback?: number];
+/** The values one draw of each distribution can take, within closed bounds, by the parameters R declares for it (see `?Distributions`), the first being the number of draws. Teaching flowR one more is a line here plus the `evalHandler` `eval:random-draw` in the built-in configuration. */
+export const RandomDraws: Readonly<Record<string, readonly [params: readonly string[], lower: DrawBound, upper: DrawBound]>> = {
+	runif:  [['n', 'min', 'max'], ['min', 0], ['max', 1]],
+	rbeta:  [['n', 'shape1', 'shape2', 'ncp'], 0, 1],
+	rbinom: [['n', 'size', 'prob'], 0, ['size']],
+	/* the distributions on the non-negative numbers, each with its parameters */
+	...Object.fromEntries([['rpois', 'n', 'lambda'], ['rexp', 'n', 'rate'], ['rgamma', 'n', 'shape', 'rate', 'scale'], ['rchisq', 'n', 'df', 'ncp'], ['rgeom', 'n', 'prob'],
+		['rnbinom', 'n', 'size', 'prob', 'mu'], ['rweibull', 'n', 'shape', 'scale'], ['rlnorm', 'n', 'meanlog', 'sdlog'], ['rf', 'n', 'df1', 'df2', 'ncp'],
+		['rsignrank', 'nn', 'n'], ['rwilcox', 'nn', 'm', 'n']].map(([f, ...params]) => [f, [params, 0, Infinity] as const]))
+};
+
+/** Resolves a single random draw (`runif(1)`, `rbinom(1, 5, 0.5)`) to the interval of the values it can take, so that a comparison no draw passes (`runif(1) > 2`) folds. More than one draw, or a bound that does not resolve, stays `Top`. */
+export function resolveAsRandomDraw(this: void, args: BuiltInEvalHandlerArgs): Value {
+	const name = calledName(args.node);
+	const [params, ...bounds] = (name === undefined ? undefined : RandomDraws[String(name)]) ?? [[] as string[]];
+	const nodes = matchCallArguments(args.node, params as BrandedIdentifier[]) as (RNodeWithParent | undefined)[] | undefined;
+	if(nodes?.[0] === undefined || bounds.length === 0 || numeric(nodes[0], args) !== 1) {
+		return Top;
+	}
+	const [lower, upper] = (bounds as DrawBound[]).map(b => {
+		const node = typeof b === 'number' ? undefined : nodes[params.indexOf(b[0])];
+		const value = typeof b === 'number' ? b : node === undefined ? b[1] : numeric(node, args);
+		return typeof value === 'number' && !Number.isNaN(value) ? value : undefined;
+	});
+	return lower === undefined || upper === undefined || lower > upper ? Top : intervalFrom(lower, upper);
+}

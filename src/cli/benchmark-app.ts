@@ -65,8 +65,8 @@ interface RequestFile {
 }
 
 async function benchmark() {
+	/* each helper creates the folders of its own output, so a run benchmarking nothing leaves no empty folder behind */
 	removeIfExists(options.output);
-	fs.mkdirSync(options.output, { recursive: true });
 
 	console.log(`Storing output in ${options.output}`);
 	console.log(`Using ${options.parallel} parallel executors`);

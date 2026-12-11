@@ -351,9 +351,14 @@ footer { margin: 3.5rem auto 1.5rem; max-width: 62rem; width: 100%; flex: none; 
 .more-hits:hover { color: var(--accent); border-color: var(--accent); }
 .more { font: inherit; font-size: .78rem; color: var(--muted); background: none; border: 0; cursor: pointer; padding: .1rem .3rem; }
 .more:hover { color: var(--accent); }
+/* embedded, as the playground does: no header and no footer, the full width */
+[data-embed] .bar, [data-embed] main > h1, [data-embed] .lead, [data-embed] .support, [data-embed] footer { display: none; }
+[data-embed] body { min-height: 0; }
+[data-embed] main { max-width: none; padding: .5rem .8rem; }
 </style>
 </head>
 <body>
+<script>if(new URLSearchParams(location.search).has('embed')) document.documentElement.dataset.embed = '';</script>
 <main>
 
 <div class="bar">

@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's linter">Generated</span> from '[wiki-linter.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-linter.ts "src/documentation/wiki-linter.ts")' on 2026-11-15, 08:40:19 UTC (v2.17.6), do not edit directly._
+_<span title="an overview of flowR's linter">Generated</span> from '[wiki-linter.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-linter.ts "src/documentation/wiki-linter.ts")' on 2026-12-08, 11:22:21 UTC (v2.17.21), do not edit directly._
 <h2 id="package-runtime">Package Runtime&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Linter">overview</a>]</sup></h2>
 
 <span title="This rule is used to detect bugs in the code. Everything that affects the semantics of the code, such as incorrect function calls, wrong arguments, etc. is to be considered a bug. Otherwise, it may be a smell or a style issue."><a href='https://github.com/flowr-analysis/flowr/wiki/Linter#bug'>![bug](https://img.shields.io/badge/bug-red) </a></span> <a href='https://github.com/flowr-analysis/flowr/wiki/R-CMD-check-Conformance'>![cmd-check 4–5, 7, 33, 77, 79–81, 83–87, 89–91](https://img.shields.io/badge/cmd--check-4%E2%80%935%2C%207%2C%2033%2C%2077%2C%2079%E2%80%9381%2C%2083%E2%80%9387%2C%2089%E2%80%9391-blueviolet) </a> <span title="This rule is used to detect issues that are related to the portability of the code. For example, platform-specific code, or code that relies on specific R versions or packages."><a href='https://github.com/flowr-analysis/flowr/wiki/Linter#robustness'>![robustness](https://img.shields.io/badge/robustness-teal) </a></span>
@@ -24,7 +24,7 @@ This rule ports the following steps of `R CMD check` (see the [conformance table
 | [90](https://github.com/flowr-analysis/flowr/wiki/R-CMD-check-Conformance#cmd-check-90) | [for detritus in the temp directory](https://github.com/wch/r-source/blob/tags/R-4-6-1/src/library/tools/R/check.R#L8151) ([book](https://r-pkgs.org/R-CMD-check.html#package-structure)) | 🔶 | only the files written by name |
 | [91](https://github.com/flowr-analysis/flowr/wiki/R-CMD-check-Conformance#cmd-check-91) | [for new files in some other directories](https://github.com/wch/r-source/blob/tags/R-4-6-1/src/library/tools/R/check.R#L8173) ([book](https://r-pkgs.org/R-CMD-check.html#package-structure)) | 🔶 | only the files written by name |
 
-This rule is a <code>best-effort</code> rule.
+This rule is a <code>best-effort</code> rule with version <span title="The version of the rule. A version lower than 1.0.0 is considered to denote an in-development or unstable rule. Version numbers should generally be increased according to the SemVer standard, with fixes to its behavior increasing the patch version, small behavior changes or default configuration changes increasing the minor version, and major behavior changes or non-backwards-compatible changes to its configuration object increasing the major version."><code>1.0.0</code></span>.
  
 Finds what makes installing, loading, or running the package fail without doing so: undefined exports, export patterns matching nothing, a NAMESPACE exporting nothing, S3 methods without a function, bad NAMESPACE imports, a package attaching itself, tests that never run, test or vignette code that does not parse, missing vignette metadata, and files written into the working directory.\
 _This linting rule is implemented in <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/rules/cmd-check/package-runtime.ts#L330">src/linter/rules/cmd-check/package-runtime.ts</a>._
@@ -77,7 +77,7 @@ The linting query can be used to run this rule on the above example:
 
 _Results (prettified and summarized):_
 
-Query: **linter** (3 ms)\
+Query: **linter** (4 ms)\
 &nbsp;&nbsp;&nbsp;╰ **Package Runtime** (package-runtime):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ certain:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ empty-export-pattern at /pkg/NAMESPACE:3.1\

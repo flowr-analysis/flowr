@@ -26,6 +26,7 @@ import {
 	FlowrPositron, FlowrRAdapter, FlowrRStudioAddin,
 	FlowrSiteBaseRef,
 	FlowrVsCode,
+	MagicRRef,
 	FlowrWikiBaseRef
 } from '../doc-util/doc-files';
 import type { scripts } from '../../cli/common/scripts-info';
@@ -79,6 +80,7 @@ export const ConstantWikiLinkInfo = {
 	'flowr:positron':      { url: FlowrPositron, name: 'flowR extension for Positron' },
 	'flowr:rstudio-addin': { url: FlowrRStudioAddin, name: 'flowR RStudio Addin' },
 	'flowr:radapter':      { url: FlowrRAdapter, name: 'flowR R Adapter' },
+	'flowr:magic-r':       { url: MagicRRef, name: 'magic-r LaTeX package' },
 	'flowr:benchmarks':    { url: `${FlowrSiteBaseRef}/wiki/stats/benchmark`, name: 'flowR benchmark page' },
 	'flowr:capabilities':  { url: `${FlowrSiteBaseRef}/wiki/capabilities/`, name: 'flowR capabilities page' },
 	'flowr:docs':          { url: `${FlowrSiteBaseRef}/doc/`, name: 'flowR code docs' },

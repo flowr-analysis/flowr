@@ -1,11 +1,8 @@
-// Requires every compiled module of dist/src as the first one of a fresh module cache, as a library user may do,
-// and fails if one throws while loading (typically an import cycle that reads a half-initialized module at load time).
-// Run `npm run build` first.
+// Requires every compiled module of dist/src first in a fresh module cache and fails if one throws (typically an import cycle)
 import fs from 'fs';
 import path from 'path';
 
 const root = path.resolve(__dirname, '../dist/src');
-/* programs that start on import */
 const Entries = [/^cli\/.*-app\.js$/, /^cli\/flowr\.js$/, /\.min\.js$/, /^taint-analysis\/eval\/eval\.js$/];
 
 function modules(dir: string): string[] {

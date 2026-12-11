@@ -411,6 +411,7 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
  * or hands itself to the processors as their {@link DataflowProcessorInformation#checkpoints|checkpoints} to resume the top-level statements of a file after
  * those that did not change.
  * Either way, it {@link IncrementalDataflowSession#end|ends} before the dataflow is finalized, keeping copies of what the next analysis may continue from.
+ * @helper dataflow
  */
 export const IncrementalDataflow = {
 	name: 'IncrementalDataflow',

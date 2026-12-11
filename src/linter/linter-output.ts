@@ -27,11 +27,12 @@ export enum LinterOutputFormat {
 type Level = 'error' | 'warning' | 'note';
 
 interface Finding {
-	readonly rule:     LintingRuleNames
-	readonly message:  string
-	readonly level:    Level
-	readonly loc:      SourceLocation | undefined
-	readonly quickFix: readonly LintQuickFix[]
+	readonly rule:    LintingRuleNames
+	readonly message: string
+	readonly level:   Level
+	readonly loc:     SourceLocation | undefined
+	/** the fixes to choose from, each the edits carried out together */
+	readonly fixes:   readonly (readonly LintQuickFix[])[]
 }
 
 /** flattened, as neither format groups by rule */
@@ -41,14 +42,14 @@ function findings(results: LintResultsByRule): Finding[] {
 		const perRule = perRuleResults as LintingResults<LintingRuleNames>;
 		/* staying silent about a rule that threw would claim it passed */
 		if(LintingResults.isError(perRule)) {
-			return [{ rule, message: `the linting rule failed: ${LintingResults.stringifyError(perRule)}`, level: 'error', loc: undefined, quickFix: [] }];
+			return [{ rule, message: `the linting rule failed: ${LintingResults.stringifyError(perRule)}`, level: 'error', loc: undefined, fixes: [] }];
 		}
 		return (perRule.results as readonly LintingResult[]).map(result => ({
 			rule,
-			message:  LintingRules[rule].prettyPrint[LintingPrettyPrintContext.Query](result as never, perRule['.meta']),
-			level:    (result.certainty === LintingResultCertainty.Certain ? 'warning' : 'note'),
-			loc:      result.loc,
-			quickFix: result.quickFix ?? []
+			message: LintingRules[rule].prettyPrint[LintingPrettyPrintContext.Query](result as never, perRule['.meta']),
+			level:   (result.certainty === LintingResultCertainty.Certain ? 'warning' : 'note'),
+			loc:     result.loc,
+			fixes:   LintQuickFix.choices(result)
 		}));
 	});
 }
@@ -72,28 +73,31 @@ function sarifLocation(loc: SourceLocation | undefined): object[] {
 }
 
 /**
- * The quick fixes of one finding as SARIF `fixes`. A fix needs a file and a span to change, so the ones flowR cannot
- * place are left out rather than reported against no artifact or an invalid region.
+ * The fixes to choose from of one finding as SARIF `fixes`, the edits of each as the changes it makes. A fix needs a file and
+ * a span for each edit, so one flowR cannot place is left out rather than reported against no artifact or an invalid region.
  */
-function sarifFixes(fixes: readonly LintQuickFix[]): object[] {
-	return fixes.flatMap(fix => {
-		const file = SourceLocation.getFile(fix.loc);
-		if(file === undefined || !LintQuickFix.isPlaced(fix)) {
+function sarifFixes(choices: readonly (readonly LintQuickFix[])[]): object[] {
+	return choices.flatMap(fix => {
+		if(fix.some(edit => SourceLocation.getFile(edit.loc) === undefined || !LintQuickFix.isPlaced(edit))) {
 			return [];
 		}
-		const [startLine, startColumn, endLine, endColumn] = SourceLocation.getRange(fix.loc);
 		return [{
-			description:     { text: fix.description },
-			artifactChanges: [{
-				artifactLocation: { uri: reportedPath(file) },
-				replacements:     [{
-					deletedRegion:   { startLine, startColumn, endLine, endColumn },
-					insertedContent: { text: LintQuickFix.inserted(fix) }
-				}]
-			}]
+			description:     { text: describeFix(fix) },
+			artifactChanges: fix.map(edit => {
+				const [startLine, startColumn, endLine, endColumn] = SourceLocation.getRange(edit.loc);
+				return {
+					artifactLocation: { uri: reportedPath(SourceLocation.getFile(edit.loc) as string) },
+					replacements:     [{
+						deletedRegion:   { startLine, startColumn, endLine, endColumn },
+						insertedContent: { text: LintQuickFix.inserted(edit) }
+					}]
+				};
+			})
 		}];
 	});
 }
+
+const describeFix = (fix: readonly LintQuickFix[]) => uniqueArray(fix.map(edit => edit.description)).join('; ');
 
 /**
  * Renders the linting results as SARIF 2.1.0, the format code scanners (e.g. GitHub's) ingest, on a single line.
@@ -120,7 +124,7 @@ function lintsToSarif(results: LintResultsByRule, flowrVersion: string): string 
 				}
 			},
 			results: flat.map(f => {
-				const fixes = sarifFixes(f.quickFix);
+				const fixes = sarifFixes(f.fixes);
 				return {
 					ruleId:    f.rule,
 					level:     f.level,
@@ -147,7 +151,7 @@ function lintsToGithub(results: LintResultsByRule): string {
 		const loc = f.loc !== undefined && f.loc[4] !== undefined ? f.loc : undefined;
 		const where = loc === undefined ? '' : ` file=${escapeGithubData(reportedPath(loc[4] as string))},line=${loc[0]},col=${loc[1]},endLine=${loc[2]},endColumn=${loc[3]},`;
 		// github annotations carry no fix of their own, so the offer goes into the message
-		const fixes = f.quickFix.length === 0 ? '' : ` [quick fix: ${f.quickFix.map(fix => fix.description).join('; ')}]`;
+		const fixes = f.fixes.length === 0 ? '' : ` [quick fix: ${f.fixes.map(describeFix).join(' or ')}]`;
 		return `::${githubCommand[f.level]}${where}${loc === undefined ? ' ' : ''}title=${escapeGithubData(f.rule)}::${escapeGithubData(f.message + fixes)}`;
 	}).join('\n');
 }

@@ -72,8 +72,22 @@ export const OriginQueryDefinition = {
 	syntax:    '@origin (<criterion>) <code | file://path>',
 	schema:    Joi.object({
 		type:      Joi.string().valid('origin').required().description('The type of the query.'),
-		criterion: Joi.string().required().description('The slicing criteria to use'),
-	}).description('The resolve value query used to get definitions of an identifier'),
+		criterion: Joi.string().required().description('The slicing criterion of the node whose origin to find.'),
+	}).description('Returns where the value of a node comes from, as the origins it reads from.'),
+	examples: [
+		{
+			title:       'Where a read comes from',
+			description: 'The origin of `x` read on line 2 points at the assignment on line 1.',
+			code:        'x <- 1\nprint(x)',
+			query:       { type: 'origin', criterion: '2@x' }
+		},
+		{
+			title:       'The origin of a call',
+			description: 'For the call `f()`, the origins are the function definition it calls (type 2) and the definition of `f` it reads (type 0).',
+			code:        'f <- function() 1\nf()',
+			query:       { type: 'origin', criterion: '2@f' }
+		}
+	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] => {
 		const out = queryResults as QueryResults<'origin'>['origin'];
 		return Object.entries(out.results).flatMap(([_, obj]) => obj?.map(origin => origin.id) ?? []);

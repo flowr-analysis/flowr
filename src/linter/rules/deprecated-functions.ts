@@ -233,7 +233,8 @@ export const DEPRECATED_FUNCTIONS = {
 		defaultConfig: ctx => ({
 			always:        ctx.env.deriveFromDefinitions(alwayDeprecatedFromBuiltinConfig),
 			conditionally: ctx.env.deriveFromDefinitions(conditionalyDeprecatedFromBuiltinConfig)
-		})
+		}),
+		version: '1.0.0'
 	}
 } as const satisfies LintingRule<DeprecatedFunctionRuleResult, Metadata, DeprecatedFunctionsConfig>;
 

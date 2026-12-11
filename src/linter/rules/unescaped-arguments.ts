@@ -479,6 +479,7 @@ export const UNESCAPED_ARGUMENTS = {
 			disabledCategories: [],
 			acceptedInputs:     AcceptedInputs,
 			maxDecentDepth:     MaxDescentDepth
-		})
+		}),
+		version: '1.0.0'
 	}
 } as const satisfies LintingRule<UnescapedArgumentsResult, UnescapedArgumentsMetadata, UnescapedArgumentsConfig>;

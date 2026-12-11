@@ -1,10 +1,5 @@
 #!/usr/bin/env node
-/*
- * `npm run test`: runs the tests affected by uncommitted changes (`vitest --changed`), unless the call already
- * names what to run (test files, directories, or a `-t` name filter), which `--changed` would otherwise narrow
- * down to nothing for unchanged tests. The tests are selected by `scripts/test-select.mjs` (near importers and the
- * mirrored test folder), as the complete import graph of `--changed` selects nearly everything. `--exact` restores that.
- */
+/* `npm run test`: tests affected by uncommitted changes, picked by test-select.mjs; `--exact` uses plain `vitest --changed` */
 import { spawnSync } from 'node:child_process';
 import { changedFiles, selectTests } from './test-select.mjs';
 

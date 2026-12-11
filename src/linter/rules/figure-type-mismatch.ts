@@ -97,6 +97,7 @@ export const FIGURE_TYPE_MISMATCH = {
 		tags:          [LintingRuleTag.Smell],
 		certainty:     LintingRuleCertainty.BestEffort,
 		description:   'Finds plots whose figure type does not fit the type of the variables on their axes.',
-		defaultConfig: () => ({})
+		defaultConfig: () => ({}),
+		version:       '0.1.0'
 	}
 } as const satisfies LintingRule<FigureTypeMismatchResult, FigureTypeMismatchMetadata, FigureTypeMismatchConfig>;

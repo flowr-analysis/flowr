@@ -1,6 +1,4 @@
-// Regenerate the committed link file `src/data/sigdb/sigdb.remote.json`: the release tag + repo + each
-// downloadable shard's sha256 + size, which the runtime uses to fetch and verify them.
-//   npm run sigdb:remote -- --tag=sigdb-v2.11.2 [--repo=flowr-analysis/flowr]
+// Regenerates the committed link file `src/data/sigdb/sigdb.remote.json` (tag, repo, sha256 and size of each shard): `npm run sigdb:remote -- --tag=sigdb-v2.11.2 [--repo=owner/repo]`
 
 import fs from 'fs';
 import path from 'path';
@@ -10,7 +8,6 @@ import { info } from './script-log';
 
 const RepoRoot = path.resolve(__dirname, '..');
 
-/** verify that a GitHub release tag exists (returns true if it exists, false if not found, throws on network error) */
 async function tagExistsOnGitHub(owner: string, repo: string, tag: string): Promise<boolean> {
 	return new Promise((resolve, reject) => {
 		const url = `https://api.github.com/repos/${owner}/${repo}/releases/tags/${tag}`;
@@ -21,33 +18,23 @@ async function tagExistsOnGitHub(owner: string, repo: string, tag: string): Prom
 }
 
 export interface WriteRemotePointerOptions {
-	/** the sigdb bundle directory (default `<repo>/src/data/sigdb`) */
+	/** default `<repo>/src/data/sigdb` */
 	readonly bundleDir?:        string
-	/** the release tag (must be explicitly provided; auto-generation from package.json is disabled for safety) */
 	readonly tag?:              string
-	/** the GitHub `owner/repo` (default `$GH_REPO` or `flowr-analysis/flowr`) */
+	/** the GitHub `owner/repo`, default `$GH_REPO` or `flowr-analysis/flowr` */
 	readonly repo?:             string
-	/** skip GitHub tag existence verification (for testing only) */
 	readonly skipVerification?: boolean
 }
 
 export interface WriteRemotePointerResult {
-	/** where the link file was written */
 	readonly out:          string
-	/** the downloadable shard file names, sorted */
 	readonly downloadable: readonly string[]
-	/** total bytes across the downloadable shards */
 	readonly totalBytes:   number
-	/** the recorded shards (name to sha256 + size) */
 	readonly shards:       SigDbRemote['shards']
 }
 
-/** the bundle dir a call resolves to (default `<repo>/src/data/sigdb`) */
-function resolveBundleDir(opts: WriteRemotePointerOptions): string {
-	return opts.bundleDir ?? path.join(RepoRoot, 'src', 'data', 'sigdb');
-}
+const resolveBundleDir = (opts: WriteRemotePointerOptions): string => opts.bundleDir ?? path.join(RepoRoot, 'src', 'data', 'sigdb');
 
-/** the release tag + repo a call resolves to (requires explicit tag, defaults repo to `$GH_REPO`/flowr) */
 function resolveTagRepo(opts: WriteRemotePointerOptions): { tag: string, repo: string } {
 	if(!opts.tag) {
 		throw new Error('tag must be explicitly provided via --tag=<tag> (auto-generation from package.json is disabled for safety)');
@@ -58,22 +45,16 @@ function resolveTagRepo(opts: WriteRemotePointerOptions): { tag: string, repo: s
 	};
 }
 
-// persisted compressed shard codecs (brotli/zstd); a bundle is written in one of them
 const ShardExts = ['.br', '.zst'] as const;
 
-/** every downloadable compressed shard in a bundle dir (all scopes, including the base floor), sorted */
 function downloadableShards(bundleDir: string): string[] {
 	return fs.existsSync(bundleDir)
 		? fs.readdirSync(bundleDir).filter(f => ShardExts.some(e => f.endsWith(e))).sort()
 		: [];
 }
 
-/**
- * Whether the committed link file already matches the local shards, so `sigdb:sync` can skip re-hashing the
- * (large) shards on every build. Cheap check only: same tag/repo, same shard set + byte sizes, and the pointer
- * is at least as new as every shard (mtime). Any mismatch re-hashes and rewrites via {@link writeRemotePointer}.
- */
-export function remotePointerUpToDate(opts: WriteRemotePointerOptions = {}): boolean {
+/** Cheap check (tag, repo, shard set, sizes, mtimes) so a build can skip re-hashing the large shards. */
+function remotePointerUpToDate(opts: WriteRemotePointerOptions = {}): boolean {
 	const bundleDir = resolveBundleDir(opts);
 	const out = path.join(bundleDir, SigDbRemoteFileName);
 	const downloadable = downloadableShards(bundleDir);
@@ -98,23 +79,18 @@ export function remotePointerUpToDate(opts: WriteRemotePointerOptions = {}): boo
 	});
 }
 
-/**
- * (Re)write the link file for the downloadable shards in the bundle dir. Shared by `sigdb:sync`
- * and `publish-sigdb.ts` so the pointer and the uploaded assets can never drift.
- */
+/** (Re)writes the link file for the downloadable shards in the bundle dir */
 export async function writeRemotePointer(opts: WriteRemotePointerOptions = {}): Promise<WriteRemotePointerResult> {
 	const bundleDir = resolveBundleDir(opts);
 	const { tag, repo } = resolveTagRepo(opts);
 
 	if(!opts.skipVerification) {
 		const [owner, repoName] = repo.split('/');
-		const exists = await tagExistsOnGitHub(owner, repoName, tag);
-		if(!exists) {
+		if(!await tagExistsOnGitHub(owner, repoName, tag)) {
 			throw new Error(`GitHub release tag "${tag}" does not exist in ${repo}`);
 		}
 	}
 
-	// downloadable = every compressed shard (base floor + CRAN sets); none are committed, all are pulled from the release
 	const downloadable = downloadableShards(bundleDir);
 	if(downloadable.length === 0) {
 		throw new Error(`no downloadable shards in ${bundleDir} (expected current.*.br / current.*.zst etc.) -- copy a bundle in first`);
@@ -134,7 +110,6 @@ export async function writeRemotePointer(opts: WriteRemotePointerOptions = {}): 
 	return { out, downloadable, totalBytes, shards };
 }
 
-/** parse `--tag=` / `--repo=` from an argv list */
 function parseArgs(argv: readonly string[]): WriteRemotePointerOptions {
 	return {
 		tag:  argv.find(a => a.startsWith('--tag='))?.slice('--tag='.length),
@@ -142,8 +117,6 @@ function parseArgs(argv: readonly string[]): WriteRemotePointerOptions {
 	};
 }
 
-// CLI (skipped when imported). Runs on every build to keep the pointer in step with the local shards; a no-op
-// (no re-hashing, no output) when nothing changed, and non-fatal so a base-floor-only checkout is left untouched.
 if(require.main === module) {
 	void (async() => {
 		try {

@@ -4,7 +4,7 @@
  */
 import { EmptyArgument, type PotentiallyEmptyRArgument, RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { RParameter } from '../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
-import type { ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
+import type { AstIdMap, ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { NoInfo, RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { type DataflowGraph, FunctionArgument } from './graph';
 import { type DataflowGraphVertexFunctionCall, DfgVertex, VertexType } from './vertex';
@@ -125,6 +125,32 @@ export const MatchArgs = {
 			}
 		}
 	},
+	/**
+	 * The value of the argument a call binds to the formal one of the `names` is. With the real `formals` of the callee, this is R's own
+	 * matching, so a named argument for another formal takes no position. Without them, the formals before the given `position` are taken
+	 * as anonymous (as they are also if none of the `names` is a formal), so the argument at that place among those without a name binds, and an argument written with exactly one of the names binds in any case. The first of the `names` that is bound wins.
+	 * @example
+	 * ```ts
+	 * MatchArgs.valueOf(call.args, ast.idMap, ['parent'], 1); // `parent` of `new.env(TRUE, e)`, or of `new.env(parent = e)`
+	 * MatchArgs.valueOf(call.args, ast.idMap, ['parent'], 1, ['hash', 'parent', 'size']); // `e` of `new.env(hash = TRUE, e)`
+	 * ```
+	 */
+	valueOf(this: void, args: readonly FunctionArgument[], idMap: AstIdMap<ParentInformation>, names: readonly BrandedIdentifier[], position?: number, formals?: readonly BrandedIdentifier[]): RNode<ParentInformation> | undefined {
+		if(formals?.some(f => names.includes(f)) === true) {
+			return valueByFormals(args, idMap, names, formals);
+		}
+		for(const name of names) {
+			const named = args.find(a => a !== EmptyArgument && FunctionArgument.isNamed(a) && FunctionArgument.getName(a) === name);
+			if(named !== undefined && named !== EmptyArgument) {
+				return RArgument.valueOf(idMap.get(named.nodeId));
+			}
+		}
+		const unnamed = position === undefined ? undefined : args.filter(a => a === EmptyArgument || !FunctionArgument.isNamed(a))[position];
+		if(unnamed !== undefined && unnamed !== EmptyArgument) {
+			return RArgument.valueOf(idMap.get(unnamed.nodeId));
+		}
+		return undefined;
+	},
 	/** Whether the call hands on the dots of the function it is in (`g(...)`), so that what it binds depends on the calls of that function, see {@link MatchArgs.onCallAndLink}. */
 	handsOnDots(this: void, args: readonly FunctionArgument[], graph: DataflowGraph): boolean {
 		return args.some(a => dotsHandedOnBy(a, graph) !== undefined);
@@ -144,6 +170,20 @@ export const MatchArgs = {
 			.map(FunctionArgument.getReference).filter(isNotUndefined);
 	}
 } as const;
+
+/** The value of the argument R binds to the first of the `names` among the real `formals`. */
+function valueByFormals(args: readonly FunctionArgument[], idMap: AstIdMap<ParentInformation>, names: readonly BrandedIdentifier[], formals: readonly BrandedIdentifier[]): RNode<ParentInformation> | undefined {
+	const matched = matchArgumentsToParameters(args.map(FunctionArgument.getName), formals);
+	for(const name of names) {
+		const formal = formals.indexOf(name);
+		const at = formal < 0 ? -1 : matched.indexOf(formal);
+		const arg = at < 0 ? undefined : args[at];
+		if(arg !== undefined && arg !== EmptyArgument) {
+			return RArgument.valueOf(idMap.get(arg.nodeId));
+		}
+	}
+	return undefined;
+}
 
 /** The formals a call binds against, taken from the first of flowR's three sources that knows them: 1. */
 function formalsOf<Info extends ParentInformation>(this: void, call: RFunctionCall<Info>, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext): readonly BrandedIdentifier[] | undefined {

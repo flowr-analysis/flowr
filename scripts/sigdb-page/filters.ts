@@ -49,6 +49,7 @@ const Filters: readonly Filter[] = [
 	{ kind: FilterKind.Only, key: 'package', label: 'packages', about: 'list packages rather than the names they export' },
 	{ kind: FilterKind.Package, key: 'archive', label: 'archived', about: 'names from a package CRAN no longer carries' },
 	{ kind: FilterKind.Flag, key: ExportFlag.CanThrow, label: 'throw', about: Flags[ExportFlag.CanThrow].about ?? '' },
+	{ kind: FilterKind.Flag, key: ExportFlag.Warns, label: 'warns', about: Flags[ExportFlag.Warns].about ?? '' },
 	{ kind: FilterKind.Flag, key: ExportFlag.NonDeterministic, label: 'non-det.', about: Flags[ExportFlag.NonDeterministic].about ?? '' },
 	{ kind: FilterKind.Flag, key: ExportFlag.S3Method, label: 'S3', about: Flags[ExportFlag.S3Method].about ?? '' },
 	{ kind: FilterKind.Flag, key: ExportFlag.Deprecated, label: 'depr.', about: Flags[ExportFlag.Deprecated].about ?? '' },

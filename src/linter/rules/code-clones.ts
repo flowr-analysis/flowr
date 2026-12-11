@@ -65,6 +65,7 @@ export const CODE_CLONES = {
 		tags:            [LintingRuleTag.Smell, LintingRuleTag.Readability, LintingRuleTag.Experimental],
 		certainty:       LintingRuleCertainty.BestEffort,
 		activeByDefault: false,
-		defaultConfig:   () => ({ ...DefaultCloneDetectionConfig, algorithms: [], perspective: ClonePerspective.Canonical })
+		defaultConfig:   () => ({ ...DefaultCloneDetectionConfig, algorithms: [], perspective: ClonePerspective.Canonical }),
+		version:         '1.0.0'
 	}
 } as const satisfies LintingRule<CodeClonesResult, CodeClonesMetadata, CodeClonesConfig>;

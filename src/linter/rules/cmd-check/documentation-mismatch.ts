@@ -318,7 +318,8 @@ export const DOCUMENTATION_MISMATCH = {
 			checkUsage:           true,
 			checkInternalUsage:   false,
 			requireDocumentation: true
-		})
+		}),
+		version: '1.0.0'
 	}
 } as const satisfies LintingRule<DocumentationMismatchResult, DocumentationMismatchMetadata, DocumentationMismatchConfig>;
 

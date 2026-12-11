@@ -280,8 +280,13 @@ interface DeferringInfo {
  * @param sigs - the signatures of the calls met on the way, filled as they are asked for
  */
 export function deferringCall(id: NodeId, info: DataflowInformation, idMap: AstIdMap, sigs: Map<NodeId, DeferringInfo>): NodeId | undefined {
-	for(let child = idMap.get(id), parent = child && RNode.directParent(child, idMap); child !== undefined && parent !== undefined && !RFunctionDefinition.is(parent); child = parent, parent = RNode.directParent(parent, idMap)) {
-		if(!RArgument.is(child) || !RFunctionCall.is(parent)) {
+	let below = idMap.get(id);
+	for(const parent of RNode.iterateParents(below, idMap)) {
+		const child = below;
+		below = parent;
+		if(RFunctionDefinition.is(parent)) {
+			break;
+		} else if(!RArgument.is(child) || !RFunctionCall.is(parent)) {
 			continue;
 		}
 		const call = parent.info.id;

@@ -1,4 +1,4 @@
-import { el } from '../page-lib/dom';
+import { el, wrap } from '../page-lib/dom';
 import { contract, link, originTag, originWords, titled, type Part } from '../sigdb-page/contract-view';
 import { guardsTuple } from '../sigdb-page/contract-tuple';
 import { contractFormals } from '../sigdb-page/contract-formals';
@@ -79,8 +79,7 @@ export function contractCard(name: string, formals: readonly string[], guards: G
 		? [originTag(updated), ...updated === '' ? [] : [el('span', 'rver', originWords(updated))]]
 		: [titled(el('span', 'origin inferred', 'inferred'), 'inferred by reading the code of ' + name + ' in this script'),
 			...program.line === undefined ? [] : [at(program, (program.file === undefined ? '' : program.file + ':') + 'L' + program.line)]];
-	const head = el('div', 'chead');
-	head.append(el('span', 'label', 'contract'), ...origin, ...note === undefined ? [] : [titled(el('span', 'via', 'of ' + name), note)]);
+	const head = wrap('div', 'chead', el('span', 'label', 'contract'), ...origin, ...note === undefined ? [] : [titled(el('span', 'via', 'of ' + name), note)]);
 	const fn = (named: string) => titled(el('code', 'fn', named.replace(/^.*::/, '')), named);
 	const box = contract(name, guards, formals, {
 		head:    () => [head],

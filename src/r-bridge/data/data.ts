@@ -1499,7 +1499,7 @@ ${await printDfGraphForCode(parser, code, { simplified: true, timeless: true })}
 					name:        'R-Markdown files',
 					id:          'file:rmd',
 					supported:   'partially',
-					description: 'Support R-Markdown files as R sources. Code chunks are extracted, but not inline `r expr` or the `params` of the YAML front matter.',
+					description: 'Support R-Markdown files as R sources. Code chunks and inline `r expr` code are extracted, the `params` of the YAML front matter are bound for the analysis of the cells.',
 					url:         [{ name: 'R Markdown', href: 'https://rmarkdown.rstudio.com/' }]
 				},
 				{
@@ -1513,7 +1513,7 @@ ${await printDfGraphForCode(parser, code, { simplified: true, timeless: true })}
 					name:        'Quarto',
 					id:          'file:qmd',
 					supported:   'partially',
-					description: 'Support Quarto files as R sources. Code chunks are extracted, but not inline `r expr` or the `params` of the YAML front matter.',
+					description: 'Support Quarto files as R sources. Code chunks and inline `r expr` code are extracted, the `params` of the YAML front matter are bound for the analysis of the cells.',
 					url:         [{ name: 'Quarto', href: 'https://quarto.org/' }]
 				},
 				{
@@ -1522,6 +1522,50 @@ ${await printDfGraphForCode(parser, code, { simplified: true, timeless: true })}
 					supported:   'partially',
 					description: 'Support for Sweave files as R sources. Code chunks are extracted, `\\Sexpr{}` inline expressions are not.',
 					url:         [{ name: 'Sweave', href: 'https://stat.ethz.ch/R-manual/R-devel/library/utils/doc/Sweave.pdf' }]
+				},
+				{
+					name:         'Notebook Cell Orders',
+					id:           'notebook-cell-orders',
+					supported:    'partially',
+					description:  '_What the cells of a notebook need of each other and the orders they run in._ The facts of each cell are read off the one dataflow graph of the whole notebook and checked by simulating a session, for R Markdown, Quarto, Sweave, Jupyter, console transcripts, and `# %%` scripts, see the cell-order query and the `notebook-cell-order` linting rule.',
+					example:      codeBlock('r', '# %%\nx <- 1\n# %%\ny <- x + 1'),
+					capabilities: [
+						{
+							name:        'Cell Dependencies',
+							id:          'notebook-cell-dependencies',
+							supported:   'partially',
+							description: '_What a cell reads that another binds: variables, attached packages, files, options, the plot, the columns of a data frame._ A read that may not run (in a branch or a loop) or of global state (an option, the seed) is soft and never blocks a cell. What only a value tracking could tell (the rows of a data frame) is not followed.',
+							example:     codeBlock('r', '# %%\nlibrary(dplyr)\n# %%\nd <- mtcars |> filter(mpg > 20)')
+						},
+						{
+							name:        'Working Orders',
+							id:          'notebook-working-orders',
+							supported:   'partially',
+							description: '_The orders in which the cells run without an error, as often and moving as configured (`notebook.runsPerCell`, `notebook.moves`)._ Knitting runs every cell once top to bottom, a live session may skip or repeat a cell.',
+							example:     codeBlock('r', '# %%\np <- 1\n# %%\nq <- p; rm(p)\n# %%\nprint(p + q)')
+						},
+						{
+							name:        'Counting Orders',
+							id:          'notebook-order-count',
+							supported:   'fully',
+							description: '_How many orders run every cell once._ Counted exactly over the states of the session, splitting cells that do not interact, or else bounded by the precedences every working order keeps and estimated by random walks.',
+							example:     codeBlock('r', '# %%\nx <- 1\n# %%\ny <- 2\n# %%\nz <- x + y')
+						},
+						{
+							name:        'Run States',
+							id:          'notebook-run-states',
+							supported:   'partially',
+							description: '_What the runs of a live session mean for each cell: stale, edited, missing what it needs, out of order, or repeated._',
+							example:     codeBlock('r', '# %%\nx <- 1\n# %%\nx <- x + 1')
+						},
+						{
+							name:        'Reordering Cells',
+							id:          'notebook-reorder',
+							supported:   'partially',
+							description: '_Moving the cells so that the notebook runs top to bottom, or splitting a statement off a cell to break a cycle._',
+							example:     codeBlock('r', '# %%\ny <- x + 1\n# %%\nx <- 1')
+						}
+					]
 				}
 			]
 		},

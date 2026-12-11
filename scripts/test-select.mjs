@@ -1,8 +1,6 @@
 /*
- * Selects the tests for `npm run test`. `vitest --changed` follows the complete import graph, but the analyzer imports
- * the query and linter registries, which import nearly all of `src`, so almost every change selects almost every test.
- * Here a changed source file selects the tests that import it, or one of its importers up to `MaxImporterDepth` levels,
- * plus the tests in the matching test folder. This is a development shortcut. CI runs every test.
+ * Selects the tests for `npm run test`: those importing a changed file (up to `MaxImporterDepth` levels) plus the mirrored
+ * test folder, as `vitest --changed` selects nearly everything through the registries. A development shortcut, CI runs all.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -59,7 +57,6 @@ function importerGraph() {
 	return importers;
 }
 
-/** the test folder mirroring a source file, e.g. `src/dataflow/graph/x.ts` gives `test/functionality/dataflow/graph` */
 function mirroredFolder(file) {
 	const [, ...segments] = file.split(path.sep);
 	for(let depth = Math.min(2, segments.length - 1); depth > 0; depth--) {
@@ -80,7 +77,6 @@ export function selectTests(changedFiles) {
 		if(!/\.m?ts$/.test(file) || !(file.startsWith('src') || file.startsWith('test'))) {
 			return undefined;
 		}
-		/* importers in the sources count as a level, helpers and tests importing them are followed all the way */
 		const reached = new Set([file]);
 		let frontier = [[file, 0]];
 		while(frontier.length > 0) {

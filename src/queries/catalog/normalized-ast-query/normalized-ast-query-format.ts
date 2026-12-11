@@ -32,6 +32,20 @@ export const NormalizedAstQueryDefinition = {
 		result.push(`   ╰ [Normalized AST](${normalizedAstToMermaidUrl(out.normalized.ast)})`);
 		return true;
 	},
+	examples: [
+		{
+			title:       'A function definition',
+			description: 'The normalized AST is the tree every other query builds on. Look for the parameter and the body of the function.',
+			code:        'f <- function(x) x',
+			query:       { type: 'normalized-ast' }
+		},
+		{
+			title:       'A loop as a node',
+			description: 'Loops get nodes of their own with their parts, so one can match on the shape of a program.',
+			code:        'for(i in 1:3) print(i)',
+			query:       { type: 'normalized-ast' }
+		}
+	],
 	schema: Joi.object({
 		type: Joi.string().valid('normalized-ast').required().description('The type of the query.'),
 	}).description('The normalized AST query simply returns the normalized AST, there is no need to pass it multiple times!')

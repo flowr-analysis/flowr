@@ -3,6 +3,7 @@ import type { DataflowProcessorInformation } from '../../../../../processor';
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { type DataflowInformation, ExitPointType } from '../../../../../info';
 import { markArgumentsAsNonStandardEvaluation, processKnownFunctionCall } from '../known-call-handling';
+import { isPipedArgument } from '../common';
 import { NseArguments, NseKind } from '../nse-kind';
 import { Unquote } from '../nse';
 import { DataMaskingFunctionNames } from '../../../../../environments/data-masking-functions';
@@ -32,7 +33,7 @@ import { RoleInParent } from '../../../../../../r-bridge/lang-4.x/ast/model/proc
 import { ControlFlow } from '../../../../control-flow';
 import { type REnvironmentInformation, REnvironment } from '../../../../../environments/environment';
 import type { DataflowGraph } from '../../../../../graph/graph';
-import { closureFrameResolution, type EnvirResolution, EnvironmentProducers, EnvirPositionFormals, findReturnsEnvState, suppliesArg, resolveConstantString, resolveEnvirArgOrAmbiguous, resolveFirstEnvirArg, resolveSymbolToEnvir, rebindHolders, routeWrittenToEnvir } from './built-in-envir-utils';
+import { closureFrameResolution, type EnvirResolution, globalFrameResolution, EnvironmentProducers, EnvirPositionFormals, findReturnsEnvState, suppliesArg, resolveConstantString, resolveEnvirArgOrAmbiguous, resolveFirstEnvirArg, resolveSymbolToEnvir, rebindHolders, routeWrittenToEnvir } from './built-in-envir-utils';
 import { markAsOnlyBuiltIn } from '../named-call-handling';
 import { BuiltInProcessorMapper } from '../../../../../environments/built-in';
 import { ArgProp, type FnSig } from '../../../../../environments/built-in-props';
@@ -139,7 +140,8 @@ function tryReplacement<OtherInfo>(
 	beforeDefine?: AssignmentConfiguration['beforeDefine']
 ): DataflowInformation {
 	const resolved = Resolve.byNameAndType(functionName.content, data.environment, ReferenceType.Function) ?? [];
-	const builtIn = resolved.length === 1 && resolved[0].type === ReferenceType.BuiltInFunction ? resolved[0] : undefined;
+	/* an export named like a primitive (lubridate's `$<-`) is a method for it, which carries what flowR states about the primitive along, as the primitive still runs the call */
+	const builtIn = resolved.length === 1 && (resolved[0].type === ReferenceType.BuiltInFunction || 'processor' in resolved[0]) ? resolved[0] : undefined;
 
 	/* every replacement function rebinds its target, no matter whether we ship a built-in for it or the user wrote it; a user-defined one is only ever bound under its `<-` name, the `<<-` form stays in the configuration */
 	const name = builtIn ? functionName.content : Identifier.mapName(functionName.content, n => superAssignment ? n.slice(0, -'<<-'.length) + '<-' : n);
@@ -310,9 +312,9 @@ function processAssignmentTarget<OtherInfo>(
 	const target = RArgument.valueOf(effectiveArgs[0]);
 	const source = RArgument.valueOf(effectiveArgs[1]);
 
-	/* an in-place setter of one argument, as `setDT(d)`, works on its target alone */
+	/* an in-place setter of one argument, as `setDT(d)`, works on its target alone, also the one a pipe gives (`d |> setDT()`) */
 	if(source === undefined && args.length === 1 && config.readTarget && RSymbol.is(target)) {
-		return processAssignmentTarget(name, [args[0], args[0]], rootId, data, config);
+		return processAssignmentTarget(name, [args[0], args[0]], rootId, isPipedArgument(args[0], rootId, data) ? { ...data, pipedArgument: undefined } : data, config);
 	}
 	if(target === undefined || source === undefined) {
 		dataflowLogger.warn(`Assignment ${Identifier.toString(name.content)} has an undefined target or source, skipping`);
@@ -515,7 +517,8 @@ function tryRouteFieldEnvAssign<OtherInfo>(
 	if(!fieldNode || (target.operator !== '$' && (target.operator !== '[[' || !RString.is(fieldNode)))) {
 		return undefined;
 	}
-	const envirResolution = RSymbol.is(target.accessed) ? resolveSymbolToEnvir(target.accessed.content, target.accessed.info.id, data) : closureFrameResolution(target.accessed, data);
+	const envirResolution = globalFrameResolution(target.accessed, data)
+		?? (RSymbol.is(target.accessed) ? resolveSymbolToEnvir(target.accessed.content, target.accessed.info.id, data) : closureFrameResolution(target.accessed, data));
 	if(!envirResolution) {
 		return undefined;
 	}
@@ -742,7 +745,14 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 		const valueEntry = valueEntryPointOf(sourceArg);
 		const stackEnv = stackEnvStateFromSource(sourceArg, data, valueEntry) ?? frameNamedBy(source, data);
 		frame = closureFrameResolution(source, data as DataflowProcessorInformation<OtherInfo & ParentInformation>)?.envDef;
-		if(frame !== undefined) {
+		/* a replacement (`parent.env(e) <- emptyenv()`) changes the environment its target holds, which keeps its bindings */
+		const target = config.replacement ? data.completeAst.idMap.get(targetId) : undefined;
+		const name = targetName ?? (RSymbol.is(target) ? target.content : undefined);
+		const replaced = config.replacement && name !== undefined ? Resolve.byNameAndType(name, data.environment, ReferenceType.Variable)?.find(hasEnvState) : undefined;
+		if(replaced !== undefined) {
+			envState = replaced.envState;
+			envId = replaced.envId ?? replaced.nodeId;
+		} else if(frame !== undefined) {
 			/* the frame of a closure, shared with the variable holding the closure */
 			envState = frame.envState;
 			envId = frame.envId;
@@ -765,6 +775,11 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 			const entryVertex = sourceArg.graph.getVertex(entry);
 			if(DfgVertex.hasOrigin(entryVertex, BuiltInProcName.List)) {
 				envState = resolveListToEnvState(value, data);
+			} else if(RFunctionCall.is(value) && (DfgVertex.hasOrigin(entryVertex, BuiltInProcName.ListToEnv) && !value.arguments.slice(1).some(a => !RArgument.isEmpty(a) && (a.name === undefined || Identifier.getName(a.name.content) === 'envir'))
+				|| RFunctionCall.isNamed(value, 'as.environment') && Resolve.isBuiltIn(value.functionName.content, data.environment, ReferenceType.Function) && value.arguments.length === 1 && RFunctionCall.isNamed(RArgument.valueOf(value.arguments[0]), 'list'))) {
+				/* `list2env(list(y = 1))` and `as.environment(list(y = 1))` make a new environment of the elements */
+				const list = RArgument.valueOf(value.arguments[0]);
+				envState = (list === undefined ? undefined : resolveListToEnvState(list, data, true)) ?? REnvironment.pushLocal(data.environment);
 			} else if(DfgVertex.hasOrigin(entryVertex, BuiltInProcName.ClassGenerator)) {
 				returnsEnvState = resolveClassMethodsToEnvState(value, data);
 			} else if(DfgVertex.isFunctionDefinition(entryVertex) && entryVertex.returnEnvState !== undefined) {

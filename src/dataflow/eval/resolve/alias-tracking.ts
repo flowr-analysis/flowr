@@ -7,8 +7,8 @@ import { VisitingQueue } from '../../../slicing/static/visiting-queue';
 import { guard } from '../../../util/assert';
 import { uniqueArray } from '../../../util/collections/arrays';
 import type { BuiltInIdentifierConstant } from '../../environments/built-in';
-import type { IEnvironment, REnvironmentInformation } from '../../environments/environment';
-import { Identifier, type IdentifierDefinition, ReferenceType } from '../../environments/identifier';
+import type { Environment, IEnvironment, REnvironmentInformation } from '../../environments/environment';
+import { type BrandedIdentifier, Identifier, type IdentifierDefinition, ReferenceType } from '../../environments/identifier';
 import { DfEdge, EdgeType } from '../../graph/edge';
 import { RForLoop } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
 import { RWhileLoop } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-while-loop';
@@ -317,29 +317,29 @@ enum ParameterDefault {
 	Unknown = 'unknown'
 }
 
-/** Forgets the tracked values of the definitions `defsOf` picks in every frame of `env`. */
-function clearValues(env: REnvironmentInformation, defsOf: (frame: IEnvironment) => Iterable<readonly IdentifierDefinition[]>): void {
-	for(let current: IEnvironment | undefined = env.current; current; current = current.parent) {
-		for(const defs of defsOf(current)) {
-			for(const def of defs) {
-				if(def.type !== ReferenceType.BuiltInConstant && def.type !== ReferenceType.BuiltInFunction && def.value !== undefined) {
-					def.value.length = 0;
-				}
-			}
-		}
+/** Forgets the tracked values of the definitions of the names `namesOf` picks in every frame of `env`, writing copies so that what shares the definitions keeps their values. */
+function clearValues(env: REnvironmentInformation, namesOf: (frame: Environment) => IteratorObject<BrandedIdentifier>): void {
+	for(let current: Environment | undefined = env.current; current !== undefined && !current.builtInEnv; current = current.writableParent) {
+		const forgotten = namesOf(current).flatMap(name => {
+			const defs = current.memory.get(name);
+			return defs?.some(hasValues) ? [[name, defs.map(d => hasValues(d) ? { ...d, value: [] } : d)] as const] : [];
+		}).toArray();
+		forgotten.forEach(([name, defs]) => current.writableMemory.set(name, defs));
 	}
 }
+
+const hasValues = (def: IdentifierDefinition) => def.type !== ReferenceType.BuiltInConstant && def.type !== ReferenceType.BuiltInFunction && def.value !== undefined && def.value.length > 0;
 
 /** given an unknown alias, we have to clear all values in the environments */
 onUnknownSideEffect((_graph: DataflowGraph, env: REnvironmentInformation, _id: NodeId, target?: LinkTo<RegExp | string>) => {
 	if(!target) {
-		clearValues(env, frame => frame.memory.values());
+		clearValues(env, frame => frame.memory.keys());
 	}
 });
 
 onReplacementOperator(({ target, env }: ReplacementOperatorHandlerArgs) => {
 	if(target) {
-		clearValues(env, frame => [frame.memory.get(target) ?? []]);
+		clearValues(env, () => [target as BrandedIdentifier].values());
 	}
 });
 

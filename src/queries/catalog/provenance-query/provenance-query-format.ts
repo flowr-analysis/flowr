@@ -24,8 +24,7 @@ export async function executeProvenanceQuery({ analyzer }: BasicQueryData, queri
 		}
 		const criterionId = SlicingCriterion.tryParse(key, nast.idMap) ?? key;
 
-		const provenanceNode = nast.idMap.get(criterionId);
-		const fdef = RFunctionDefinition.wrappingFunctionDefinition(provenanceNode, nast.idMap);
+		const fdef = query.restrictFdef ? RFunctionDefinition.wrappingFunctionDefinition(nast.idMap.get(criterionId), nast.idMap) : undefined;
 		results[key] = Array.from(Dataflow.provenance(criterionId, df.graph, fdef ? RNode.collectAllIds(fdef) : undefined));
 	}
 	return { ...metaSince(start), results };
@@ -71,8 +70,22 @@ export const ProvenanceQueryDefinition = {
 	schema:    Joi.object({
 		type:         Joi.string().valid('provenance').required().description('The type of the query.'),
 		criterion:    Joi.string().required().description('The slicing criterion to use.'),
-		restrictFdef: Joi.boolean().required().description('Whether to stop on fdef boundaries.')
+		restrictFdef: Joi.boolean().optional().description('Whether to stop on fdef boundaries.')
 	}).description('Provenance query definition'),
+	examples: [
+		{
+			title:       'Dependencies of a value',
+			description: 'The provenance of a criterion is the set of nodes its value depends on. Look for the `x` that `y` is computed from.',
+			code:        'x <- 1\ny <- x + 1',
+			query:       { type: 'provenance', criterion: '2@y', restrictFdef: false }
+		},
+		{
+			title:       'Inside a function',
+			description: 'For a criterion inside a function, the provenance stays within that function: here the `b` on line 3 depends on `a + 1` and the parameter `a`, but not on the `2` of the call.',
+			code:        'f <- function(a) {\n  b <- a + 1\n  b\n}\nf(2)',
+			query:       { type: 'provenance', criterion: '3@b', restrictFdef: true }
+		}
+	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult) => {
 		const flattened: NodeId[] = [];
 		const out = queryResults as QueryResults<'provenance'>['provenance'];

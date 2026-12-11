@@ -1,8 +1,6 @@
 /**
- * Merges test-suite-produced counters into benchmark graph outputs (the suite runs as a separate job).
- * A label may repeat across tests, so tests are counted by id, not by label occurrence.
- * --results/--mutation-results add total test counts from a vitest report; --mutations adds the
- * counterexample suite's own coverage (mutants, passes) from its details file.
+ * Merges test-suite counters into benchmark graph outputs; tests are counted by id, as a label may repeat.
+ * --results/--mutation-results add test totals from a vitest report; --mutations adds mutants and passes.
  *
  * Usage: test-label-counts.ts [--results f] [--mutations f] [--mutation-results f] details.json graph.json...
  */
@@ -20,17 +18,14 @@ interface GraphEntry {
 	extra?: string;
 }
 
-/** the counterexample suite's own coverage of metamorphic mutations */
 interface MutationDetails {
 	readonly passes?:          number;
 	readonly counterexamples?: number;
 	readonly mutants?:         number;
-	/** the passes of each category of rewrites */
 	readonly categories?:      Readonly<Record<string, readonly string[]>>;
 }
 
 const argv = process.argv.slice(2);
-/** the value of a named option, `undefined` if it was not given */
 function option(name: string): string | undefined {
 	const at = argv.indexOf(name);
 	return at >= 0 ? argv[at + 1] : undefined;
@@ -38,7 +33,6 @@ function option(name: string): string | undefined {
 const resultsPath = option('--results');
 const mutationsPath = option('--mutations');
 const mutationResultsPath = option('--mutation-results');
-/* whatever is neither an option nor the value of one */
 const [detailsPath, ...graphPaths] = argv.filter((a, i) => !a.startsWith('--') && !argv[i - 1]?.startsWith('--'));
 
 if(!detailsPath || graphPaths.length === 0) {
@@ -46,7 +40,6 @@ if(!detailsPath || graphPaths.length === 0) {
 	process.exit(2);
 }
 
-/** the number of tests a vitest json report collected, read from its `numTotalTests` */
 function numTotalTestsEntry(name: string, path: string | undefined): GraphEntry | undefined {
 	if(path === undefined || !fs.existsSync(path)) {
 		return undefined;
@@ -61,10 +54,6 @@ function numTotalTestsEntry(name: string, path: string | undefined): GraphEntry 
 	}
 }
 
-/**
- * mutants can be fewer than passes * counterexamples (a pass may not fit a program).
- * only fields the page actually shows are emitted; the rest stays in the suite's own file.
- */
 function mutationEntries(path: string | undefined, resultsPath: string | undefined): GraphEntry[] {
 	const testsEntry = numTotalTestsEntry('mutation tests', resultsPath);
 	if(path === undefined || !fs.existsSync(path)) {

@@ -1,24 +1,18 @@
-/**
- * Records the shape of every data set that a package installed with the `Rscript` ships as a data frame, as
- * `package -> data set -> [rows, column names, column classes]`. This covers the lazy data of `datasets`
- * (like `penguins` or `mtcars`) and that of any other package (like `dplyr::starwars`).
- * Writes `src/data/r-datasets.generated.ts`, together with the versions of R and of every package read
- * (a base package has the version of R).
- */
+// Writes `src/data/r-datasets.generated.ts`: `package -> data set -> [rows, column names, column classes]` of every data frame an installed package ships
 import path from 'path';
 import { execFileSync } from 'child_process';
 import { writePacked } from './pack-generated';
-
-/** a data set with more columns than this keeps only the first ones, a completion list longer than that helps no one */
-const MaxColumns = 200;
+import { MaxDatasetColumns as MaxColumns } from '../src/util/r-datasets';
 
 const Reader = `
 items <- data(package = rownames(installed.packages()))$results
 for (i in seq_len(nrow(items))) {
   pkg <- items[i, "Package"]
   name <- sub(" .*$", "", items[i, "Item"])
+  # "lung (cancer)" is the data set lung the file cancer holds, which R binds as lazy data all the same
+  file <- sub("^.* \\\\((.*)\\\\)$", "\\\\1", items[i, "Item"])
   e <- new.env()
-  ok <- tryCatch({ suppressMessages(suppressWarnings(utils::data(list = name, package = pkg, envir = e))); TRUE }, error = function(err) FALSE)
+  ok <- tryCatch({ suppressMessages(suppressWarnings(utils::data(list = file, package = pkg, envir = e))); TRUE }, error = function(err) FALSE)
   if (!ok || !exists(name, envir = e, inherits = FALSE)) next
   d <- get(name, envir = e)
   if (!is.data.frame(d) || ncol(d) == 0L) next

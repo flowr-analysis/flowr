@@ -122,7 +122,9 @@ export const randomnessAnalysis = TaintAnalysisDefinition.create('randomness', r
 			identifier: ['ggplot', PkgName.GgPlot2],
 			condition:  { argDefinition: [{ pos: 0, name: 'data' }], conditionFn: randomnessSinkCondition }
 		},
-		...taintMappingFromBuiltInIndex<typeof randomnessDomain>([SemanticCallTag.Writes, SemanticCallTag.Graphics], ArgProp.Value, randomnessSinkCondition),
+		...taintMappingFromBuiltInIndex<typeof randomnessDomain>(SemanticCallTag.Writes, ArgProp.Value, randomnessSinkCondition),
+		/* a graphics call returns no value computed from what it draws, which it forces instead */
+		...taintMappingFromBuiltInIndex<typeof randomnessDomain>(SemanticCallTag.Graphics, ArgProp.Forced, randomnessSinkCondition),
 	).report((f) => {
 		return f.functionName ? `Randomness reached write/graphics function '${f.functionName}' [${f.locString}]`
 			: `Randomness reached a write/graphics function [${f.locString}]`;

@@ -46,7 +46,6 @@ function cfgOfNode(vert: CfgVertex, normalizedVertex: RNodeWithParent | undefine
 	return output;
 }
 
-const getDirRegex = /flowchart\s+([A-Za-z]+)/;
 
 /**
  * The vertices that make up each function body, keyed by the definition that holds it.
@@ -163,7 +162,7 @@ export function cfgToMermaid(cfg: ControlFlowInformation, normalizedAst: Normali
 		includeOnlyIds = completed;
 	}
 
-	const dirIs: string = getDirRegex.exec(prefix)?.at(1) ?? 'LR';
+	const dirIs = Mermaid.subgraphDirection(prefix, 'LR');
 	const diagramIncludedIds = new Set<NodeId>();
 	/* a function body runs when the function is called, so it is drawn as a region of its own instead of floating free */
 	const bodies = cfg.graph.mayHaveBasicBlocks() ? new Map<NodeId, NodeId[]>() : collectBodies(cfg.graph);

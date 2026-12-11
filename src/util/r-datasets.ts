@@ -2,6 +2,8 @@ import { RDatasets } from '../data/r-datasets.generated';
 import { BaseDatasets } from './r-base-packages';
 import type { BrandedIdentifier, BrandedNamespace } from '../dataflow/environments/identifier';
 
+/** a data set with more columns than this keeps only the first ones, a completion list longer than that helps no one */
+export const MaxDatasetColumns = 200;
 /** The shape of a data set a package ships as a data frame, like `penguins` of `datasets` or `starwars` of `dplyr`. */
 export interface DatasetShape {
 	/** the package shipping the data set */

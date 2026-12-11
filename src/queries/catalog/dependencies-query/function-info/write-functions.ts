@@ -65,6 +65,9 @@ const WriteFunctionsWithMore: FunctionInfo[] = [
 	{ package: 'base', name: 'url', argIdx: 0, argName: 'description', resolveValue: true, ignoreIf: 'mode-only-read', additionalArgs: { mode: { argIdx: 1, argName: 'open', resolveValue: true } } },
 	{ package: 'grDevices', name: 'jpeg',       argIdx: 0, argName: 'filename', resolveValue: true },
 	{ package: 'grDevices', name: 'png',        argIdx: 0, argName: 'filename', resolveValue: true },
+	/* they hand the file on to the device they copy the plot to, which names it `file` (`pdf`) or `filename` (`png`, given by position only) */
+	...['dev.copy', 'dev.print'].map(name => ({ package: 'grDevices', name, argIdx: 1, argName: 'file', resolveValue: true, ignoreIf: 'arg-missing' } as const)),
+	...['dev.copy2pdf', 'dev.copy2eps'].map(name => ({ package: 'grDevices', name, argIdx: 0, argName: 'file', resolveValue: true, ignoreIf: 'arg-missing' } as const)),
 	{ package: 'grDevices', name: 'windows',    argIdx: 0, argName: 'file', resolveValue: true },
 	{ package: 'grDevices', name: 'cairo_pdf',  argIdx: 0, argName: 'filename', resolveValue: true },
 	{ package: 'grDevices', name: 'svg',        argIdx: 0, argName: 'filename', resolveValue: true },

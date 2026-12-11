@@ -2,6 +2,7 @@ import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { type ControlDependency, ExitPointType } from '../info';
 import { BuiltInProcName } from '../environments/built-in-proc-name';
 import type { CallGraph } from '../graph/call-graph';
+import type { DataflowGraph } from '../graph/graph';
 import { type DataflowGraphVertexArgument, DfgVertex } from '../graph/vertex';
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
@@ -23,7 +24,7 @@ export interface ExceptionPoint {
 export type ExceptionsByFunction = Record<NodeId, ExceptionPoint[]>;
 
 /** Whether the vertex catches an error raised below it, which ends the walk. */
-function catches(vertex: DataflowGraphVertexArgument | undefined, graph: CallGraph, info: BuiltInLookup): boolean {
+export function catches(vertex: DataflowGraphVertexArgument | undefined, graph: Pick<DataflowGraph, 'getVertex' | 'idMap'>, info: BuiltInLookup): boolean {
 	if(!DfgVertex.isFunctionCall(vertex) || !DfgVertex.hasOrigin(vertex, BuiltInProcName.Try)) {
 		return false;
 	}

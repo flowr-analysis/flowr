@@ -18,6 +18,7 @@ import {
 } from '../../../../../environments/identifier';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { EdgeType } from '../../../../../graph/edge';
+import { VertexType } from '../../../../../graph/vertex';
 import { handleUnknownSideEffect } from '../../../../../graph/unknown-side-effect';
 import { envirOf, resolveEnvirArgOrAmbiguous, resolveFirstEnvirArg, routeWrittenToEnvir, suppliesArg, unknownIfAmbiguous } from './built-in-envir-utils';
 import { linkFieldReads } from '../../../../linker';
@@ -103,10 +104,21 @@ export function processListToEnv<OtherInfo>(
 		if(RArgument.isEmpty(arg) || arg.name === undefined || arg.value === undefined) {
 			continue;
 		}
-		written.push({ type: ReferenceType.Variable, name: arg.name.content, nodeId: arg.info.id, definedAt: rootId, cds: data.cds });
+		const definition: NamedInGraphIdentifierDefinition = { type: ReferenceType.Variable, name: arg.name.content, nodeId: arg.info.id, definedAt: rootId, cds: data.cds };
+		written.push(definition);
+		/* the element is a definition of its name, as the target of `assign` is, also where it is piped in from a graph of its own, which the pipe merges */
+		if(result.graph.hasVertex(arg.info.id)) {
+			result.graph.setDefinitionOfVertex(definition, [arg.value.info.id]);
+		} else {
+			result.graph.addVertex({ tag: VertexType.VariableDefinition, id: arg.info.id, cds: data.cds, source: [arg.value.info.id] }, undefined, false);
+		}
 		result.graph.addEdge(arg.info.id, arg.value.info.id, EdgeType.DefinedBy);
 		result.graph.addEdge(arg.info.id, rootId, EdgeType.DefinedBy);
 		result.graph.addEdge(rootId, arg.value.info.id, EdgeType.Reads);
+	}
+	/* without `envir` the elements go into a new environment, which the call returns */
+	if(!suppliesArg(args, config.sig, ['envir'])) {
+		return result;
 	}
 	if(written.length === 0) {
 		handleUnknownSideEffect(result.graph, result.environment, rootId);

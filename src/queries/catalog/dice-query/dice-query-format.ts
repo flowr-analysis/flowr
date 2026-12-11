@@ -124,6 +124,20 @@ export const DiceQueryDefinition = {
 		to:   Joi.array().items(Joi.string()).min(1).required().description('Slicing criteria for the end of the dice (backward slice seeds).'),
 		...SliceQueryOptionsSchema
 	}).description('Dice query: selects only paths from the given start nodes that reach the given end nodes.'),
+	examples: [
+		{
+			title:       'Between two points',
+			description: 'Keeps the statements carrying information from `x` on line 1 to `z` on line 3.',
+			code:        'x <- 1\ny <- 2\nz <- x + y\nprint(z)',
+			query:       { type: 'dice', from: ['1@x'], to: ['3@z'] }
+		},
+		{
+			title:       'Several start criteria',
+			description: 'Both `x` and `y` seed the dice, so the statement computing `z` is kept.',
+			code:        'x <- 1\ny <- 2\nz <- x + y\nprint(z)',
+			query:       { type: 'dice', from: ['1@x', '2@y'], to: ['3@z'] }
+		}
+	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult) => {
 		const flattened: NodeId[] = [];
 		const out = queryResults as QueryResults<'dice'>['dice'];

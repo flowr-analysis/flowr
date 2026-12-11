@@ -13,8 +13,8 @@ import { BuiltInProcName } from '../../../../../environments/built-in-proc-name'
 import { EnvType, REnvironment, SearchPathPackagePrefix, type Environment, type REnvironmentInformation } from '../../../../../environments/environment';
 import { DfgVertex } from '../../../../../graph/vertex';
 import type { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
-import { StackEnvBuiltins, StackEnvKind } from '../../../../../environments/default-builtin-config';
-import { type BrandedIdentifier, Identifier, ReferenceType } from '../../../../../environments/identifier';
+import { stackEnvKindByName, StackEnvKind } from '../../../../../environments/default-builtin-config';
+import { Identifier, ReferenceType } from '../../../../../environments/identifier';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RNumber } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-number';
@@ -25,11 +25,6 @@ type StackEnvContext = Pick<DataflowProcessorInformation<never>, 'environment' |
 
 /** The rlang pronoun for the scope surrounding a data mask. */
 const EnvPronoun = '.env';
-
-/** The stack env kind a builtin/constant `name` denotes, or `undefined`. */
-function stackEnvKind(name: BrandedIdentifier): StackEnvKind | undefined {
-	return (StackEnvBuiltins as Readonly<Record<BrandedIdentifier, StackEnvKind>>)[name];
-}
 
 /** Processes the env-returning builtins (`globalenv`/`baseenv`/`emptyenv`), tagging the call with the {@link BuiltInProcName.StackEnv} origin so an assignment (`e <- globalenv()`) attaches the stack env as the variable's `envState`. */
 export function processStackEnv<OtherInfo>(
@@ -59,7 +54,7 @@ function fixedStackEnv(kind: StackEnvKind | undefined, data: StackEnvContext): R
 export function stackEnvKindOf<Info>(node: RNode<Info> | undefined, data: Pick<StackEnvContext, 'environment'>): StackEnvKind | undefined {
 	const symbol = RSymbol.is(node) ? node.content
 		: RFunctionCall.calledName(node);
-	const kind = symbol !== undefined ? stackEnvKind(Identifier.getName(symbol)) : undefined;
+	const kind = symbol !== undefined ? stackEnvKindByName(Identifier.getName(symbol)) : undefined;
 	if(kind === undefined || !Resolve.isBuiltIn(symbol as Identifier, data.environment, RSymbol.is(node) ? ReferenceType.Constant : ReferenceType.Function)) {
 		return undefined;
 	}
@@ -79,7 +74,7 @@ function numbersGlobalFrame<Info>(node: RNode<Info> | undefined): boolean {
 /** Whether `node` calls a built-in returning an environment of the stack, whichever one it is (`environment(f)`, `sys.frame(n)`). */
 export function returnsStackEnv<Info>(node: RNode<Info> | undefined, data: Pick<StackEnvContext, 'environment'>): boolean {
 	const name = RFunctionCall.calledName(node);
-	return name !== undefined && stackEnvKind(Identifier.getName(name)) !== undefined && Resolve.isBuiltIn(name, data.environment, ReferenceType.Function);
+	return name !== undefined && stackEnvKindByName(Identifier.getName(name)) !== undefined && Resolve.isBuiltIn(name, data.environment, ReferenceType.Function);
 }
 
 /** Whether `parent.frame` as `node` is handed no generation count or the count 1, or `sys.frame` the count -1. */
@@ -148,7 +143,7 @@ function definingFrame(environment: REnvironmentInformation): REnvironmentInform
 
 /** Resolves a named search-path entry: a `.GlobalEnv`/`.BaseEnv` name, or `package:<name>` to that package's namespace layer. */
 function asSearchPathEnv(name: string, data: StackEnvContext): REnvironmentInformation | undefined {
-	const fixed = fixedStackEnv(stackEnvKind(name), data);
+	const fixed = fixedStackEnv(stackEnvKindByName(name), data);
 	if(fixed !== undefined) {
 		return fixed;
 	}
@@ -169,7 +164,7 @@ export function stackEnvStateFromSource(sourceInfo: DataflowInformation, data: S
 	if(!DfgVertex.isFunctionCall(vertex) || vertex.name === undefined) {
 		return undefined;
 	}
-	const kind = stackEnvKind(Identifier.getName(vertex.name));
+	const kind = stackEnvKindByName(Identifier.getName(vertex.name));
 	if(DfgVertex.hasOrigin(vertex, BuiltInProcName.StackEnv)) {
 		return fixedStackEnv(kind, data);
 	}

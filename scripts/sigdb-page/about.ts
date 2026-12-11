@@ -1,11 +1,7 @@
 import { aboutWord } from './query';
 import { ExportFlag, PropFlags } from './export-flags';
 
-/**
- * What every word the page shows means, the one table hovers and filter chips read: the roles and properties as the built-in
- * configuration words them, and the semantic tags and database properties as their documentation in the code does
- * (see `wordDocsForPage` in `scripts/sigdb-index.ts`).
- */
+/** What every word the page shows means: the one table hovers and filter chips read (see `wordDocsForPage` in `scripts/sigdb-index.ts`) */
 const Docs: Readonly<Record<string, string>> = JSON.parse(document.getElementById('docs')?.textContent ?? '{}') as Record<string, string>;
 
 /** what a role, property, tag, or database property means, `undefined` for a word nothing explains */
@@ -27,6 +23,7 @@ interface FlagInfo {
 /** how a flag reads on the page and what it means, from the database property it stands for unless it is the page's own */
 export const Flags: Readonly<Record<ExportFlag, FlagInfo>> = Object.fromEntries(Object.entries({
 	[ExportFlag.CanThrow]:         { name: 'can throw' },
+	[ExportFlag.Warns]:            { name: 'may warn', short: 'warns' },
 	[ExportFlag.S3Method]:         { name: 'S3 method', short: 's3' },
 	[ExportFlag.NonDeterministic]: { name: 'non-deterministic', short: 'nondet' },
 	[ExportFlag.CallsDeprecated]:  { name: 'calls something deprecated', short: 'calls depr' },

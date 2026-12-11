@@ -59,6 +59,11 @@ export interface ReadOnlyFlowrAnalyzerDependenciesContext {
 	/** Metadata of the signature databases the version plugins currently have loaded. */
 	loadedSignatureDatabases(): SigDbLoadedInfo[];
 
+	/** Whether any version plugin can resolve the base-R packages (a versioned signature source is available). */
+	hasBaseRSource(): boolean;
+	/** Cheap fingerprint of only the base-R-providing databases, so base-R-derived caches survive unrelated database changes. */
+	baseRSourceFingerprint(): string;
+
 	/**
 	 * The identifying names (scopes, e.g. `base`/`current`/`history`) of the signature databases currently
 	 * available, deduplicated. A simple view over {@link loadedSignatureDatabases} for checking what a project

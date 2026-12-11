@@ -77,6 +77,24 @@ describe('watch-mode helpers', () => {
 			expect(output.lines[0]).toContain("Watching folder '/some/dir'");
 		});
 
+		test('falls back to polling when no file watcher is available', () => {
+			vi.useFakeTimers();
+			let mtimeMs = 1;
+			vi.spyOn(fs, 'statSync').mockImplementation(() => ({ isDirectory: () => false, mtimeMs }) as unknown as fs.Stats);
+			const noWatchers = vi.fn(() => {
+				throw new Error('ENOSPC: System limit for number of file watchers reached');
+			}) as unknown as typeof fs.watch;
+			const onFire = vi.fn();
+			const watcher = startWatching('/tmp/test.R', makeOutput(), onFire, noWatchers);
+			vi.advanceTimersByTime(1000);
+			expect(onFire).not.toHaveBeenCalled();
+			mtimeMs = 2;
+			vi.advanceTimersByTime(1000);
+			expect(onFire).toHaveBeenCalledTimes(1);
+			watcher.close();
+			vi.useRealTimers();
+		});
+
 		test('stopWatching with no active watcher prints nothing', () => {
 			const output = makeOutput();
 			const before = output.lines.length;

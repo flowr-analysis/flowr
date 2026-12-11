@@ -16,6 +16,8 @@ export function sig(formals: Readonly<Record<string, ArgProps>>): FnSig {
 /* the signatures several built-in definitions share */
 export const SigAtomicBinOp: FnSig = sig({ e1: Forced.Value | ArgProp.Atomic, e2: Forced.Value | ArgProp.Atomic });
 export const SigAtomicX: FnSig     = sig({ x: Forced.Value | ArgProp.Atomic });
+/* a replacement R stops on a closure for, like `names(x) <- v` */
+export const SigReplacesData: FnSig = sig({ x: Forced.Value | ArgProp.Atomic, value: Forced.Value });
 export const SigXY: FnSig    = sig({ x: Forced.Value, y: Forced.Value });
 export const SigX: FnSig     = sig({ x: Forced.Value });
 /* `f(x, ...)`, the shape of most of R's summarizing and coercing functions */

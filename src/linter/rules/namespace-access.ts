@@ -87,6 +87,7 @@ export const NAMESPACE_ACCESS = {
 		certainty:     LintingRuleCertainty.BestEffort,
 		description:   'Finds `pkg:::name` where `name` is actually exported by `pkg` (so `::` would do), and `pkg::name` where the signature database knows `name` is not exported (which fails at runtime in R). Stays silent whenever the database has no definite answer for the name.',
 		tags:          [LintingRuleTag.Bug, LintingRuleTag.QuickFix],
-		defaultConfig: () => ({})
+		defaultConfig: () => ({}),
+		version:       '1.0.0'
 	}
 } as const satisfies LintingRule<NamespaceAccessResult, NamespaceAccessMetadata, NamespaceAccessConfig>;

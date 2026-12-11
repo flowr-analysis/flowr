@@ -215,6 +215,7 @@ export const PACKAGE_HOOKS = {
 			allowedOutput:           ['warning'],
 			unsafeCalls:             ['installed.packages'],
 			followCalls:             true
-		})
+		}),
+		version: '1.0.0'
 	}
 } as const satisfies LintingRule<PackageHooksResult, PackageHooksMetadata, PackageHooksConfig>;

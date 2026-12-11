@@ -4,6 +4,8 @@ export interface RecordedRun {
 	readonly line?:   number
 	readonly code:    string
 	readonly output:  string
+	/** when the code last ran, as the format counts runs (the execution count of a Jupyter cell) */
+	readonly count?:  number
 	/** how many plots the run drew, if the format records images */
 	readonly plots?:  number
 	/** the recorded plots as data URLs, if the format records images */

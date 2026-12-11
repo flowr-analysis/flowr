@@ -26,6 +26,11 @@ export const BaseDatasets: ReadonlySet<BrandedIdentifier> = new Set([
 	'Theoph', 'Titanic', 'ToothGrowth', 'treering', 'trees', 'UCBAdmissions', 'UKDriverDeaths', 'UKgas', 'USAccDeaths', 'USArrests',
 	'UScitiesD', 'USJudgeRatings', 'USPersonalExpenditure', 'uspop', 'VADeaths', 'volcano', 'warpbreaks', 'women', 'WorldPhones', 'WWWusage'
 ]);
+/** The exports of the attached base packages that are no functions, as R holds them as values (`pi`, `.Machine`). */
+export const BaseValues: ReadonlySet<BrandedIdentifier> = new Set([
+	'T', 'F', 'pi', 'letters', 'LETTERS', 'month.abb', 'month.name', 'R.version', 'R.version.string', 'version', '.Machine', '.Platform', '.Library', '.Library.site',
+	'.leap.seconds', '.Last.value', '.GlobalEnv', '.BaseNamespaceEnv', '.Options', '.Device', '.Devices', 'p.adjust.methods', 'osVersion', 'blues9', 'colorspaces', 'Hershey'
+]);
 /** {@link AttachedBasePackages} for membership tests, which happen far more often than iteration. */
 export const AttachedBasePackageSet: ReadonlySet<BrandedNamespace> = new Set(AttachedBasePackages);
 
@@ -74,9 +79,12 @@ export function attachedBasePackages(rVersion?: string): readonly BrandedNamespa
 /** the base export to owning-package map, materialised once from the grouped store (never per lookup) */
 let exportOwners: Map<BrandedIdentifier, BrandedNamespace> | undefined;
 
-/** whether `name` is a base primitive or internal that the sigdb export lists do not carry */
+/** Syntax of R that flowR reads as a call of its own name although R exports no function of that name: the native pipe `x |> f()`, which the R parser turns into `f(x)`. R itself provides it, whatever is attached. */
+const RSyntaxCalls: ReadonlySet<BrandedIdentifier> = new Set(['|>'] as BrandedIdentifier[]);
+
+/** whether `name` is a base primitive or internal that the sigdb export lists do not carry, or syntax R reads as a call (`|>`) */
 export function isBasePrimitive(name: BrandedIdentifier): boolean {
-	return (RBasePrimitives).has(name);
+	return RBasePrimitives.has(name) || RSyntaxCalls.has(name);
 }
 
 /**

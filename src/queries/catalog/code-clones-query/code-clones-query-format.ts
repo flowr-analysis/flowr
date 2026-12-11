@@ -120,6 +120,20 @@ export const CodeClonesQueryDefinition = {
 			files:       Joi.array().items(Joi.object()).required()
 		}).unknown(false)).optional().description('Previously exported clone indices to search the analyzed files against. They must use the same perspective as the query.')
 	}).description('Finds code clones with a configurable selection of algorithms (AST, token, and fingerprint based).'),
+	examples: [
+		{
+			title:       'Clones of two functions',
+			description: 'Two functions computing the same thing under different names are reported as a pair.',
+			code:        'f <- function(x) (x - mean(x)) / sd(x)\ng <- function(v) (v - mean(v)) / sd(v)',
+			query:       { type: 'code-clones' }
+		},
+		{
+			title:       'Pipes and calls alike',
+			description: 'By default, pipes are rewritten to plain calls before the comparison, so `f` and `g` are a pair. With `perspective: \'syntax\'` the code is compared as written and the two do not match.',
+			code:        'f <- function(d) nrow(head(d))\ng <- function(d) d |> head() |> nrow()',
+			query:       { type: 'code-clones' }
+		}
+	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] => {
 		const out = queryResults as QueryResults<'code-clones'>['code-clones'];
 		return (out.pairs ?? []).flatMap(p => [p.a, p.b]).filter(f => !f.external).map(f => f.id);

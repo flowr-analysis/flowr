@@ -602,6 +602,14 @@ function retrieveNode(name: string, hierarchy: readonly TypeElementInSource[], f
 		&& (!container || (fuzzy ? e.extends.some(n => fuzzyCompare(n, container)) : e.extends.includes(container)))
 		&& (!type || e.kind === type));
 	if(node.length === 0) {
+		/* a member the container inherits, like the `scope` a config interface takes from the one it extends */
+		const supertypes = container ? hierarchy.find(e => e.name === container && e.kind !== 'variable')?.extends ?? [] : [];
+		for(const supertype of supertypes) {
+			const inherited = retrieveNode(`${supertype}::${name}`, hierarchy, fuzzy, type);
+			if(inherited) {
+				return [container, name, inherited[2]];
+			}
+		}
 		return undefined;
 	}
 	if(!container) {

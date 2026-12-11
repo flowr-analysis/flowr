@@ -29,7 +29,8 @@ describe('flowR linter', withTreeSitter(parser => {
 				certainty:     LintingRuleCertainty.Exact,
 				description:   'Always Throws',
 				tags:          [LintingRuleTag.Experimental],
-				defaultConfig: () => ({})
+				defaultConfig: () => ({}),
+				version:       '0.0.0'
 			}
 		} as const satisfies LintingRule<LintingResult, MergeableRecord, MergeableRecord>;
 

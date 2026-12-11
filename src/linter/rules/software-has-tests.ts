@@ -47,6 +47,7 @@ export const SOFTWARE_HAS_TESTS = {
 		description:   'Finds software projects without tests (test files in a test directory or test function calls in R code).',
 		tags:          [LintingRuleTag.Smell, LintingRuleTag.Usability, LintingRuleTag.Reproducibility],
 		certainty:     LintingRuleCertainty.BestEffort,
-		defaultConfig: () => ({ additionalTestFunctions: [] })
+		defaultConfig: () => ({ additionalTestFunctions: [] }),
+		version:       '1.0.0'
 	}
 } as const satisfies LintingRule<SoftwareHasTestsResult, SoftwareHasTestsMetadata, SoftwareHasTestsConfig>;

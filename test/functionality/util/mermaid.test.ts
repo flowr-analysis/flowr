@@ -56,4 +56,9 @@ describe('Mermaid', () => {
 			});
 		});
 	});
+	test('a subgraph takes TB for the TD of a header, which it does not know', () => {
+		assert.strictEqual(Mermaid.subgraphDirection('flowchart TD\n'), 'TB');
+		assert.strictEqual(Mermaid.subgraphDirection('flowchart LR\n'), 'LR');
+		assert.strictEqual(Mermaid.subgraphDirection('', 'LR'), 'LR');
+	});
 });

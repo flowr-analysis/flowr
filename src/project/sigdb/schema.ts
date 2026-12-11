@@ -101,7 +101,9 @@ export const enum FnProp {
 	/** runs code concurrently: it reaches a call flowR knows does (`future::future`), or a native routine that forks or starts threads */
 	Concurrent       = 1 << 15,
 	/** computes a result and nothing else (flowR's `CallProp.Pure`): every call it makes does so, a native routine one only if {@link NativeFlag.Pure} */
-	Pure             = 1 << 16
+	Pure             = 1 << 16,
+	/** may signal a warning: it calls `warning`, or a function that may (like `as.numeric` or `log`, see `RWarnings`), which `options(warn = 2)` turns into an error */
+	Warns            = 1 << 17
 }
 
 /** the {@link FnProp} bit to its name (for decoding); integer keys iterate in ascending bit order */
@@ -122,7 +124,8 @@ export const FnPropNames: Readonly<Record<FnProp, string>> = {
 	[FnProp.Value]:            'value',
 	[FnProp.Generic]:          'generic',
 	[FnProp.Concurrent]:       'concurrent',
-	[FnProp.Pure]:             'pure'
+	[FnProp.Pure]:             'pure',
+	[FnProp.Warns]:            'warns'
 };
 
 /**

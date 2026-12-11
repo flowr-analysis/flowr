@@ -403,7 +403,21 @@ export const ConfigQueryDefinition = {
 	},
 	completer: configReplCompleter,
 	fromLine:  configQueryLineParser,
-	schema:    Joi.object({
+	examples:  [
+		{
+			title:       'Reading one value',
+			description: '`inspect` names a path in the configuration, and the summary shows only the value there, with its type and description. The JSON still holds the whole configuration.',
+			code:        'x <- 1',
+			query:       { type: 'config', inspect: ['solver', 'sigdb', 'enabled'] }
+		},
+		{
+			title:       'Updating a value',
+			description: '`update` changes the configuration, and the summary lists each key it changed with the new value.',
+			code:        'x <- 1',
+			query:       { type: 'config', update: { solver: { sigdb: { enabled: false } } } }
+		}
+	],
+	schema: Joi.object({
 		type:    Joi.string().valid('config').required().description('The type of the query.'),
 		update:  Joi.object().optional().description('An optional partial configuration to update the current configuration with before returning it. Only the provided fields will be updated, all other fields will remain unchanged.'),
 		inspect: Joi.array().items(Joi.string()).optional().description('An optional `.`-separated path (as a string array) to read a single configuration value instead of returning the whole configuration.'),

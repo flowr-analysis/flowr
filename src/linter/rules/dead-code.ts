@@ -59,7 +59,8 @@ export const DEAD_CODE = {
 		// our limited dead code analysis causes complex cases of dead code not to be included in the linting result, but deadness is properly investigated for returned results
 		certainty:     LintingRuleCertainty.BestEffort,
 		description:   'Finds code that is never reached during execution.',
-		defaultConfig: () => ({})
+		defaultConfig: () => ({}),
+		version:       '1.0.0'
 	}
 } as const satisfies LintingRule<DeadCodeResult, never, DeadCodeConfig>;
 

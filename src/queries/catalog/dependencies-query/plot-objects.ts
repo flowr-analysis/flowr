@@ -6,6 +6,7 @@ import { Identifier, type BrandedIdentifier } from '../../../dataflow/environmen
 import type { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
 import { RType } from '../../../r-bridge/lang-4.x/ast/model/type';
 import { RFunctionCall } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RBinaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { DfgVertex } from '../../../dataflow/graph/vertex';
 import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { EdgeType } from '../../../dataflow/graph/edge';
@@ -21,10 +22,12 @@ export function callIdentifierOf(node: RFunctionCall<ParentInformation>, dataflo
 }
 
 const GgPlotComponents: ReadonlySet<BrandedIdentifier> = new Set(GgPlotImplicitAddons);
+/** the operators patchwork composes plots with, as `p1 | p2` places them side by side */
+const ComposingOperators: ReadonlySet<string> = new Set(['|', '/', '-', '*', '&']);
 
 /**
  * Whether the value is a plot, which printing draws rather than writes: a call returning one, a `+` chain adding
- * to one (as ggplot builds them), or a variable bound to either.
+ * to one (as ggplot builds them), plots composed by an operator of patchwork, or a variable bound to either.
  */
 export function isPlot(node: RNode<ParentInformation> | undefined, dataflow: DataflowInformation, seen = new Set<NodeId>(), memo?: Map<NodeId, boolean>): boolean {
 	if(node === undefined || seen.has(node.info.id)) {
@@ -49,13 +52,24 @@ function isPlotNode(node: RNode<ParentInformation>, dataflow: DataflowInformatio
 		case RType.FunctionCall:
 			return isPlotCall(node, dataflow, PlotObjectCreate);
 		case RType.BinaryOp:
-			return node.operator === '+' && [node.lhs, node.rhs].some(o => isPlot(o, dataflow, seen, memo) || isPlotCall(o, dataflow, GgPlotComponents));
+			return (node.operator === '+' && [node.lhs, node.rhs].some(o => isPlot(o, dataflow, seen, memo) || isPlotComponent(o, dataflow)))
+				|| (ComposingOperators.has(node.operator) && [node.lhs, node.rhs].some(o => isPlot(o, dataflow, seen, memo)));
 		case RType.Symbol:
 			return Dataflow.targetsOf(dataflow.graph, node.info.id, EdgeType.Reads).some(def =>
 				Dataflow.targetsOf(dataflow.graph, def, EdgeType.DefinedBy).some(value => isPlot(dataflow.graph.idMap?.get(value), dataflow, seen, memo)));
 		default:
 			return false;
 	}
+}
+
+/** Whether the node calls a ggplot component, as `theme()`, which is no plot on its own but what is added to one. */
+export function isPlotComponent(node: RNode<ParentInformation> | undefined, dataflow: DataflowInformation): boolean {
+	return node !== undefined && isPlotCall(node, dataflow, GgPlotComponents);
+}
+
+/** Whether the node composes plots by an operator of patchwork, as `p1 | p2` places them side by side. */
+export function composesPlots(node: RNode<ParentInformation> | undefined, dataflow: DataflowInformation): boolean {
+	return RBinaryOp.is(node) && ComposingOperators.has(node.operator) && isPlot(node, dataflow);
 }
 
 /** whether the node calls one of the given graphics functions */

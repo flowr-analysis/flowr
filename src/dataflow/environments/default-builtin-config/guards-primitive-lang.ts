@@ -4,7 +4,7 @@ import { ArgProp, CallProp } from '../built-in-props';
 import { AnyType, RValueType, type GuardFacts, type RCondition, type RFailure } from '../guard-facts';
 import type { BrandedIdentifier } from '../identifier';
 import { base, fn, Primitive, replacement } from './define-helpers';
-import { Forced, sig } from './shared-signatures';
+import { Forced, sig, SigReplacesData } from './shared-signatures';
 import { all, any, Computes, each, fail as fails, is, not, Returns } from './guard-builders';
 
 const { Null, Logical, Integer, Double, Character, List, Function: Fn, Environment, Language, Expression } = RValueType;
@@ -228,5 +228,6 @@ export const PrimitiveLanguageDefinitions = [
 	fn(base('forceAndCall'), BuiltInProcName.DefaultReadAllArgs, { sig: sig({ n: Forced.Value, FUN: Forced.Value, '...': ArgProp.Value }) }, Primitive),
 	fn(base('Exec'), BuiltInProcName.DefaultReadAllArgs, { sig: sig({ expr: Forced.Value, envir: Forced.Value }) }, Primitive),
 	fn(base('declare'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ '...': 0 }) }, Primitive),
-	replacement(base('oldClass', 'storage.mode'), ['<-', '<<-'], { readIndices: true, props: CallProp.Scope })
+	replacement(base('oldClass'), ['<-', '<<-'], { readIndices: true, props: CallProp.Scope }),
+	replacement(base('storage.mode'), ['<-', '<<-'], { readIndices: true, props: CallProp.Scope, sig: SigReplacesData })
 ] as const satisfies AnyBuiltInDefinition[];

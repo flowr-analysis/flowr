@@ -4,7 +4,7 @@
  */
 import { RNode } from '../../../../../r-bridge/lang-4.x/ast/model/model';
 import type { ControlFlowGraph } from '../../../../../control-flow/control-flow-graph';
-import { RFunctionCall } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { EmptyArgument, RFunctionCall } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { MatchArgs } from '../../../../graph/match-args';
 import type { AstIdMap, ParentInformation } from '../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { NodeId } from '../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
@@ -88,6 +88,13 @@ export const Quoted = {
 		const vertex = graph.getVertex(id);
 		return DfgVertex.isFunctionCall(vertex) && DelayingCalls.has(Identifier.getName(vertex.name))
 			? Dataflow.sourcesOf(graph, id, EdgeType.DefinedBy).find(target => DfgVertex.isVariableDefinition(graph.getVertex(target))) : undefined;
+	},
+
+	/** The promise a delaying call (`delayedAssign`) captures, with the variable it is bound to. */
+	promiseOf(this: void, graph: DataflowGraph, id: NodeId): { readonly binding: NodeId, readonly promise: NodeId } | undefined {
+		const binding = Quoted.promisedBinding(graph, id);
+		const promise = binding === undefined ? undefined : capturedArgumentsOf(graph, id, true)[0];
+		return promise === undefined || binding === undefined ? undefined : { binding, promise };
 	},
 
 	/** Links every name in `expr` against `environment` and hands back what stays unresolved. */
@@ -354,6 +361,26 @@ function linkAgainstAnyBinding(graph: DataflowGraph, open: readonly IdentifierRe
 	}
 }
 
+const EvalFormals = ['expr', 'envir', 'enclos'] as const;
+
+/** The `uses` of the names `expr` binds with `<<-`, the only writes that leave the frame it is evaluated in. */
+function superAssignedUses(graph: DataflowGraph, expr: NodeId, idMap: AstIdMap<ParentInformation>, uses: NodesByName): NodesByName {
+	const node = idMap.get(expr);
+	const names = new Set<BrandedIdentifier>(node === undefined ? [] : [...RNode.collectAllIds(node)].flatMap(id => {
+		const name = DfgVertex.isVariableDefinition(graph.getVertex(id)) && Dataflow.definedBySuperAssignment(graph, id) ? NodeId.recoverBareName(id, idMap) : undefined;
+		return name === undefined ? [] : [name];
+	}));
+	return new Map([...uses].filter(([name]) => names.has(name)));
+}
+
+/** The names a `list(a = ..., b = ...)` written as `envir` binds, `undefined` for any other `envir` or one whose names are unknown (a `...`). */
+function listNamesOf(envir: RNode<ParentInformation> | undefined): ReadonlySet<BrandedIdentifier> | undefined {
+	if(!RFunctionCall.isNamed(envir, Identifier.make('list')) || envir.arguments.some(a => a !== EmptyArgument && RSymbol.is(a.value) && a.value.content === Identifier.dotdotdot())) {
+		return undefined;
+	}
+	return new Set(envir.arguments.flatMap(a => a !== EmptyArgument && a.name !== undefined ? [Identifier.getName(a.name.content)] : []));
+}
+
 /** Links a capture handed to an evaluating call, in that call's scope. */
 function resolveEvaluation<Info>(graph: DataflowGraph, call: DataflowGraphVertexFunctionCall, idMap: AstIdMap<Info & ParentInformation>, names: ReturnType<typeof Deferred.indexOf>, bindings: NodesByName, cfg: ControlFlowGraph | undefined, reachOf: (sites: readonly NodeId[]) => Reach, enclosing: ReadonlyMap<NodeId, readonly NodeId[]>, evaluated: NodeId[]): void {
 	const id = call.id;
@@ -364,6 +391,9 @@ function resolveEvaluation<Info>(graph: DataflowGraph, call: DataflowGraphVertex
 	const elsewhere = environment === undefined || (RFunctionCall.isNamed(node) && node.arguments.length > 1);
 	const sites = sources.length > 0 ? evaluationSites(graph, id, enclosing) : undefined;
 	const reach = reachOf(sites ?? []);
+	/* `eval(expr, list(x = 2))` finds `x` in the list, and what `expr` binds stays in the frame made of it */
+	const frame = RFunctionCall.is(node) ? listNamesOf(MatchArgs.toNames(node.arguments, EvalFormals).get('envir')?.value) : undefined;
+	const candidates = frame === undefined ? bindings : new Map([...bindings].filter(([name]) => !frame.has(name)));
 	for(const { expr, at } of sources) {
 		if(elsewhere) {
 			/* every call evaluating the same capture at the same sites links it to the same bindings, so the first one does */
@@ -371,8 +401,10 @@ function resolveEvaluation<Info>(graph: DataflowGraph, call: DataflowGraphVertex
 			if(!linked.has(expr)) {
 				linked.add(expr);
 				const forces = cfg === undefined || sites === undefined ? undefined : { cfg, sites, binding: id, reach };
-				Deferred.link(graph, expr, { definitions: bindings, uses: names.uses, held: names.held }, idMap, forces);
-				Deferred.publish(graph, expr, names, idMap, id, sites ?? []);
+				Deferred.link(graph, expr, { definitions: candidates, uses: frame === undefined ? names.uses : superAssignedUses(graph, expr, idMap, names.uses), held: names.held }, idMap, forces);
+				if(frame === undefined) {
+					Deferred.publish(graph, expr, names, idMap, id, sites ?? []);
+				}
 			}
 		} else {
 			const open = linkExpressionIn(graph, expr, environment, idMap);

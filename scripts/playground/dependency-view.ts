@@ -1,4 +1,3 @@
-/** The dependency overview of the playground, laid out like vscode-flowR's dependency view. */
 import { RNode } from '../../src/r-bridge/lang-4.x/ast/model/model';
 import type { AstIdMap, NormalizedAst, ParentInformation } from '../../src/r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { NodeId } from '../../src/r-bridge/lang-4.x/ast/model/processing/node-id';
@@ -12,17 +11,12 @@ import { RBinaryOp } from '../../src/r-bridge/lang-4.x/ast/model/nodes/r-binary-
 import { RPipe } from '../../src/r-bridge/lang-4.x/ast/model/nodes/r-pipe';
 import { RExpressionList } from '../../src/r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import type { SourceRange } from '../../src/util/range';
-import { el } from '../page-lib/dom';
+import { counted, el } from '../page-lib/dom';
 import { RString } from '../../src/r-bridge/lang-4.x/ast/model/nodes/r-string';
 
-/** how the calls building a path join their parts, `undefined` for a separator of their own */
 const PathJoins: Readonly<Record<string, string>> = { paste0: '', paste: ' ', 'file.path': '/', sprintf: '' };
 
-/**
- * The path an argument builds, with what is not known (a parameter no call fills, a variable) shown as `<name>`:
- * `file.path("out", paste0(name, ".csv"))` is `out/<name>.csv`. `undefined` unless every part is a string, a name,
- * or such a joining call; only `sprintf` with a format of nothing but `%s` and text counts.
- */
+/** Unknown parts show as `<name>`; `undefined` unless every part is a string, a name or such a join. */
 export function pathPattern(node: RNode<ParentInformation> | undefined): string | undefined {
 	if(RString.is(node)) {
 		return node.content.str;
@@ -45,7 +39,6 @@ export function pathPattern(node: RNode<ParentInformation> | undefined): string 
 	return (args as string[]).join(join);
 }
 
-const items = (n: number, what = 'item'): string => `${n} ${what}${n === 1 ? '' : 's'}`;
 
 export type IconName = 'library' | 'cloud-download' | 'file-code' | 'file-text' | 'filter' | 'search' | 'beaker' | 'graph'
 	| 'new-file' | 'folder' | 'link' | 'circle-small-filled' | 'circle-slash' | 'chevron' | 'arrow-up' | 'arrow-down' | 'terminal' | 'trash';
@@ -54,12 +47,10 @@ interface CategoryInfo {
 	readonly name:             string
 	readonly verb:             string
 	readonly icon:             IconName
-	/** the default of vscode-flowR's `vscodeFlowr.category.*` theme color, the same in light and dark */
 	readonly color:            string
 	readonly useReverseLinks?: boolean
 }
 
-/** in the order of an analysis: set up, load data, transform it, analyze, check, then communicate the results */
 const DependencyCategories: Readonly<Record<string, CategoryInfo>> = {
 	library:    { name: 'Libraries', verb: 'loads the library', icon: 'library', color: '#4CAF50' },
 	remote:     { name: 'Remote Installs', verb: 'installs', icon: 'cloud-download', color: '#26A69A' },
@@ -72,18 +63,17 @@ const DependencyCategories: Readonly<Record<string, CategoryInfo>> = {
 	write:      { name: 'Outputs', verb: 'produces the output', icon: 'new-file', color: '#D55E00' }
 };
 
-/** a category flowR may add later still shows, after the known ones and without a color of its own */
+/** A category flowR may add later still shows, after the known ones, without a color of its own. */
 export function categoryInfo(kind: string): CategoryInfo {
 	return DependencyCategories[kind] ?? { name: kind, verb: 'uses', icon: 'circle-small-filled', color: 'var(--muted)' };
 }
 
-/** the category whose color a line shows: the one furthest along the analysis (the plot, not the library it uses) */
+/** The category whose color a line shows: the one furthest along the analysis. */
 export function primaryCategory(categories: readonly string[]): string {
 	const order = Object.keys(DependencyCategories);
 	return categories.reduce((a, b) => order.indexOf(b) > order.indexOf(a) ? b : a);
 }
 
-/* simplified codicons, drawn on the same 16 by 16 grid */
 const Paths: Readonly<Record<IconName, string>> = {
 	'library':             'M3 2.5v11M6 2.5v11M9.2 3l3.3 10.5',
 	'cloud-download':      'M4.5 11.5H4a3 3 0 0 1-.3-6A4 4 0 0 1 11.4 4.6a3 3 0 0 1 .6 6.9h-.5M8 7.5v6m-2-2 2 2 2-2',
@@ -105,7 +95,7 @@ const Paths: Readonly<Record<IconName, string>> = {
 	'trash':               'M2.5 4h11M6 4V2.5h4V4M4 4l.8 9.5h6.4L12 4M6.8 6.5v5M9.2 6.5v5'
 };
 
-/** the icon as inline svg in `currentColor`, which is what the category color is set on */
+/** An icon as inline svg in `currentColor`, which the category color is set on. */
 export function icon(name: IconName, cls = 'dicon'): HTMLElement {
 	const at = el('span', cls);
 	at.setAttribute('aria-hidden', 'true');
@@ -115,7 +105,6 @@ export function icon(name: IconName, cls = 'dicon'): HTMLElement {
 	return at;
 }
 
-/** one entry of the view: a category, a group of uses of the same thing, a use, or what a use links to */
 export interface DepNode {
 	key:                string
 	readonly kind:      string
@@ -123,35 +112,29 @@ export interface DepNode {
 	description?:       string
 	tooltip?:           string
 	icon?:              IconName
-	/** whether the icon carries the category color, rather than the plain foreground */
 	colored:            boolean
 	readonly root:      boolean
 	readonly children:  DepNode[]
 	readonly id?:       NodeId
-	/** where a click takes the editor: the whole call, in the file it was written in */
 	readonly target?:   { readonly file?: string, readonly span: SourceRange }
 	readonly implicit?: boolean
 }
 
-/** the ids of this entry, or of all entries below this group or category */
+/** The ids of this entry, or of all entries below this group or category. */
 export function nodeIds(node: DepNode): NodeId[] {
-	/* a plot links the calls that add to it, which belong to it as much as it does itself */
+	/* A plot also links the calls that add to it. */
 	return [...node.id === undefined ? [] : [node.id], ...node.children.flatMap(nodeIds)];
 }
 
-/** the entries of the view, depth first */
+/** The entries of the view, depth first. */
 export function allNodes(roots: readonly DepNode[]): DepNode[] {
 	return roots.flatMap(r => [r, ...allNodes(r.children)]);
 }
 
-/** how the view gets at what it cannot know on its own */
 export interface ViewContext {
 	readonly ast:       NormalizedAst
-	/** the file a node belongs to, `undefined` for the one the editor shows */
 	readonly fileOf:    (node: RNode<ParentInformation> | undefined) => string | undefined
-	/** the version of a package the page knows */
 	readonly versionOf: (pkg: string) => string | undefined
-	/** the code a range spans in the file the editor shows */
 	readonly textAt:    (range: SourceRange) => string | undefined
 }
 
@@ -195,7 +178,6 @@ function describePlots(visualize: readonly DependencyInfo[], ast: NormalizedAst)
 	return result;
 }
 
-/** a function name as R writes it: `purrr::map`, not `map,purrr,false` */
 function renderFunctionName(fn: Identifier | undefined): string {
 	try {
 		return Identifier.toString(fn) ?? String(fn);
@@ -226,10 +208,9 @@ function shortenPath(path: string, max = 32): { label: string, folder?: string }
 const NoDataFlow = new Set(['library', 'remote', 'source']);
 const ConsoleStreams: ReadonlySet<string> = new Set(['stdout', 'stderr']);
 
-/** builds the view from one answer of the dependencies query */
+/** Builds the view from one answer of the dependencies query. */
 export function dependencyTree(answer: Readonly<Record<string, readonly DependencyInfo[] | unknown>>, ctx: ViewContext): { roots: DepNode[], empty: DepNode[] } {
 	const known = Object.keys(DependencyCategories);
-	/* the known categories first, in their order, then whatever else the query answered with */
 	const kinds = [...known, ...Object.keys(answer).filter(k => !k.startsWith('.') && Array.isArray(answer[k]) && !known.includes(k))];
 	const plots = describePlots((answer.visualize ?? []) as DependencyInfo[], ctx.ast);
 	const ids = ctx.ast.idMap;
@@ -238,7 +219,7 @@ export function dependencyTree(answer: Readonly<Record<string, readonly Dependen
 		const la = locOf(a), lb = locOf(b);
 		return la && lb ? la[0] - lb[0] || la[1] - lb[1] : la ? -1 : lb ? 1 : 0;
 	}
-	const groupNode = (key: string, kind: string, label: string, tooltip: string, icon: IconName, children: DepNode[]): DepNode => ({ key, kind, label, description: items(allNodes(children).length), tooltip, icon, colored: true, root: false, children });
+	const groupNode = (key: string, kind: string, label: string, tooltip: string, icon: IconName, children: DepNode[]): DepNode => ({ key, kind, label, description: counted(allNodes(children).length, 'item'), tooltip, icon, colored: true, root: false, children });
 	function guardedName(e: DependencyInfo): string {
 		const plot = plots.get(e);
 		if(plot) {
@@ -282,7 +263,7 @@ export function dependencyTree(answer: Readonly<Record<string, readonly Dependen
 		const known = info.value !== undefined && info.value !== Unknown;
 		const folder = known && typeof info.value === 'string' ? shortenPath(info.value).folder : undefined;
 		const pkg = known ? undefined : packageOf(info);
-		const linked = info.linkedIds?.length ? `, linked to ${items(info.linkedIds.length, 'id')}` : '';
+		const linked = info.linkedIds?.length ? `, linked to ${counted(info.linkedIds.length, 'id')}` : '';
 		const span = RNode.span(node) ?? loc;
 		let children: DepNode[] = [];
 		if(!link && cat.useReverseLinks) {
@@ -313,7 +294,6 @@ export function dependencyTree(answer: Readonly<Record<string, readonly Dependen
 		};
 	}
 
-	/* a call holds the uses inside the function it calls, as `report(x)` holds the `cat()` in it */
 	function viaNested(group: readonly DependencyInfo[], make: (e: DependencyInfo) => DepNode): DepNode[] {
 		const inner = new Set(group.map(e => e.via).filter(v => v !== undefined));
 		function nest(e: DependencyInfo, seen: ReadonlySet<DependencyInfo>): DepNode {
@@ -325,7 +305,6 @@ export function dependencyTree(answer: Readonly<Record<string, readonly Dependen
 		return (roots.length > 0 ? roots : group).map(e => nest(e, new Set([e])));
 	}
 
-	/* what reaches the console is told apart by the code that prints it, `print(x)` or a name echoed on its own */
 	function printed(e: DependencyInfo): string {
 		const node = e.nodeId === undefined ? undefined : ids.get(e.nodeId);
 		const span = RNode.span(node) ?? node?.location;
@@ -342,8 +321,7 @@ export function dependencyTree(answer: Readonly<Record<string, readonly Dependen
 	}
 
 	function grouped(kind: string, shown: readonly DependencyInfo[], all: readonly DependencyInfo[]): DepNode[] {
-		/* a call that cannot tell which of the values in its function is its own names none, and shows them all below it
-		   instead, as `save_figure()` holds both files the `ggsave()` in its body may write */
+		/* A call that cannot tell which of its function's values is its own shows them all below it instead. */
 		const open = (e: DependencyInfo): boolean => e.via !== undefined && (e.value === undefined || e.value === Unknown);
 		const heldBelow = new Set(shown.filter(open).map(e => e.via));
 		function withHeld(e: DependencyInfo, made: DepNode, seen: ReadonlySet<DependencyInfo>): DepNode {
@@ -382,7 +360,7 @@ export function dependencyTree(answer: Readonly<Record<string, readonly Dependen
 			key:         `cat:${kind}`,
 			kind,
 			label:       cat.name,
-			description: items(children.length),
+			description: counted(children.length, 'item'),
 			tooltip:     cat.name,
 			icon:        cat.icon,
 			colored:     children.length > 0,
@@ -397,7 +375,6 @@ export function dependencyTree(answer: Readonly<Record<string, readonly Dependen
 	return { roots: roots.filter(r => r.children.length > 0), empty: roots.filter(r => r.children.length === 0) };
 }
 
-/** keys identify an entry across re-analyses, so what is unfolded stays unfolded */
 function uniqueKeys(node: DepNode, parent: string, seen: Set<string>): void {
 	let key = parent + node.key;
 	for(let n = 1; seen.has(key); n++) {
@@ -410,7 +387,7 @@ function uniqueKeys(node: DepNode, parent: string, seen: Set<string>): void {
 	}
 }
 
-/** the collapsed group of categories without findings */
+/** The collapsed group of categories without findings. */
 export function noFindingsGroup(empty: readonly DepNode[]): DepNode {
 	return {
 		key:         'no-findings',
@@ -425,7 +402,7 @@ export function noFindingsGroup(empty: readonly DepNode[]): DepNode {
 	};
 }
 
-/** what a line's indicator says: the category, what the line does, and why it counts */
+/** What a line's indicator says: the category, what the line does, and why it counts. */
 export function describeDependency(kind: string, info: DependencyInfo): { readonly name: string, readonly why: string } {
 	const cat = categoryInfo(kind);
 	const fn = renderFunctionName(info.functionName);

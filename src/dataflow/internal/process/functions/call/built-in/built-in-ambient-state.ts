@@ -10,7 +10,8 @@ import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing
 import { RExpressionList } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RLogical } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-logical';
-import { statedFunctions } from '../../../../../environments/query-fn-props';
+import { queryFnProps, statedFunctions } from '../../../../../environments/query-fn-props';
+import { exitsInvisibly } from '../../../../../fn/function-props';
 import { type NamedInGraphIdentifierDefinition, type BrandedIdentifier, Identifier, isInGraphDefinition, type IdentifierDefinition, type IdentifierReference, type InGraphIdentifierDefinition, isReferenceType, ReferenceType } from '../../../../../environments/identifier';
 import { type Environment, REnvironment, type REnvironmentInformation } from '../../../../../environments/environment';
 import { applyCdsToDefinitions } from '../../../../../environments/reference-to-maybe';
@@ -377,6 +378,7 @@ const Families: Readonly<Record<AmbientFamilyName, FamilyState>> = {
 	[KeyedState.Par]:               { state: AmbientStateName.graphics, keyed: KeyedState.Par, of: GraphicsDevices },
 	[AmbientPart.Palette]:          { state: AmbientStateName.palette },
 	[AmbientPart.LastPlot]:         { state: AmbientStateName.lastPlot },
+	[AmbientPart.GgTheme]:          { state: AmbientStateName.ggTheme },
 	[KeyedState.Option]:            { state: AmbientStateName.allOptions, keyed: KeyedState.Option },
 	[KeyedState.Env]:               { state: AmbientStateName.allOf(KeyedState.Env), keyed: KeyedState.Env },
 	[KeyedState.Locale]:            { state: AmbientStateName.allOf(KeyedState.Locale), keyed: KeyedState.Locale },
@@ -556,13 +558,17 @@ function applyEffect<OtherInfo>(res: DataflowInformation, args: readonly Potenti
 			return openTextConnection(res, args, rootId, data);
 		case AmbientPart.Finalizers:
 			return effect.access === AmbientVerb.Reads ? runFinalizers(res, rootId, data) : registerFinalizer(res, args, rootId, data);
-		case AmbientPart.LastPlot:
-			if(changes(effect)) {
-				/* the plot object is what the outermost `+` the call is part of builds */
-				recordAmbient(res.graph, rootId, res.environment, [], [AmbientStateName.lastPlot]);
-				return { ...res, environment: defineAmbient(res.environment, outermostPlus(rootId, data.completeAst.idMap), data.cds ? [...data.cds] : undefined, [AmbientStateName.lastPlot]) };
+		case AmbientPart.LastPlot: {
+			/* the plot object is what the outermost `+` the call is part of builds, unless it only adds up themes, as `theme_bw() + theme()` does */
+			const plot = changes(effect) ? outermostPlus(rootId, data.completeAst.idMap) : undefined;
+			if(plot === undefined) {
+				break;
+			} else if(!mayHoldPlot(data.completeAst.idMap.get(plot), data, BuildsPlotObject)) {
+				return res;
 			}
-			break;
+			recordAmbient(res.graph, rootId, res.environment, [], [AmbientStateName.lastPlot]);
+			return { ...res, environment: defineAmbient(res.environment, plot, data.cds ? [...data.cds] : undefined, [AmbientStateName.lastPlot]) };
+		}
 		case KeyedState.Env:
 		case KeyedState.Par:
 			if(effect.handsBack && keys !== undefined && keyed !== undefined) {
@@ -609,7 +615,8 @@ function instanceStateAccess(effect: AmbientEffect, state: AmbientStateName, fam
 function readOptions<OtherInfo>(res: DataflowInformation, args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], rootId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, effect: AmbientEffect, keys: readonly BrandedIdentifier[] | undefined): DataflowInformation {
 	if(effect.dispatchOn !== undefined) {
 		const dispatched = RArgument.valueOf(args[effect.dispatchOn]);
-		return withAccess(res, rootId, data, printingReads(dispatched, true, keys ?? [], data), mayHoldPlot(dispatched, data) ? DrawsNewPlot : []);
+		const plot = printedPlotAccess(dispatched, data);
+		return withAccess(res, rootId, data, [...printingReads(dispatched, true, keys ?? [], data), ...plot.reads], plot.writes);
 	}
 	if(effect.handsBack) {
 		linkEntryValue(res, rootId, KeyedState.Option, keys ?? [], data);
@@ -620,18 +627,22 @@ function readOptions<OtherInfo>(res: DataflowInformation, args: readonly Potenti
 /** what every access of a file reads to find it: the working directory a relative path starts from and the directories the path leads through */
 const FileSystemReads: readonly AmbientStateName[] = [AmbientStateName.workingDirectory, AmbientStateName.directories];
 
-/** What reading or writing the files the call names does, see {@link fileStems}. */
+/** What reading or writing the files the call names does, see {@link fileNames}. */
 function fileAccess<OtherInfo>(res: DataflowInformation, rootId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, effect: AmbientEffect): DataflowInformation {
-	const stems = fileStems(res, rootId, data, effect);
-	if(stems?.length === 0) {
+	const names = fileNames(res, rootId, data, effect);
+	if(names?.length === 0) {
 		return res;
 	}
 	if(effect.access === AmbientVerb.Reads) {
 		/* a read through a connection the program holds moves its position, so the next read depends on this one */
-		const moves = readsThroughHandle(res, rootId, data, effect.sig) ? stems === undefined ? [AmbientStateName.anyFile, AmbientStateName.files] : stems.map(AmbientStateName.file) : [];
-		return withAccess(res, rootId, data, [...FileSystemReads, ...stems === undefined ? [AmbientStateName.files] : [...stems.map(AmbientStateName.file), AmbientStateName.anyFile]], moves);
+		const moves = readsThroughHandle(res, rootId, data, effect.sig) ? names === undefined ? [AmbientStateName.anyFile, AmbientStateName.files] : names.map(AmbientStateName.file) : [];
+		return withAccess(res, rootId, data, [...FileSystemReads, ...names === undefined ? [AmbientStateName.files] : [...names.map(AmbientStateName.file), AmbientStateName.anyFile]], moves);
 	}
-	return withAccess(res, rootId, data, FileSystemReads, [...stems === undefined ? [AmbientStateName.anyFile] : stems.map(AmbientStateName.file), AmbientStateName.files]);
+	/* removing a file (`unlink`) leaves nothing of what was written to it */
+	if(effect.access === AmbientVerb.Kills) {
+		return withAccess(res, rootId, data, FileSystemReads, [AmbientStateName.files], names?.map(AmbientStateName.file) ?? []);
+	}
+	return withAccess(res, rootId, data, FileSystemReads, [...names === undefined ? [AmbientStateName.anyFile] : names.map(AmbientStateName.file), AmbientStateName.files]);
 }
 
 /** `gc()` may run every registered finalizer whose object is released. */
@@ -646,29 +657,40 @@ function runFinalizers<OtherInfo>(res: DataflowInformation, rootId: NodeId, data
 /** drawing a new plot adds to the device, which opens one if none is open, and replaces its plot */
 const DrawsNewPlot: readonly (AmbientStateName | AmbientWrite)[] = [AmbientStateName.device, { name: AmbientStateName.plot, mode: AmbientWriteMode.Reset }];
 
+const BuildsPlotObject = (a: AmbientEffect) => a.family === AmbientPart.Plot && a.access === AmbientVerb.Builds;
+const BuildsGgPlot = (a: AmbientEffect) => a.family === AmbientPart.LastPlot;
+
+/** What printing the value of `node` accesses: a plot object draws a new plot, a ggplot, as `print.ggplot` does, reads the theme and becomes the last plot. */
+function printedPlotAccess<OtherInfo>(node: RNode<OtherInfo & ParentInformation> | undefined, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): Pick<StateAccess, 'reads' | 'writes'> {
+	if(!mayHoldPlot(node, data, BuildsPlotObject)) {
+		return { reads: [], writes: [] };
+	}
+	return mayHoldPlot(node, data, BuildsGgPlot) ? { reads: [AmbientStateName.ggTheme], writes: [...DrawsNewPlot, AmbientStateName.lastPlot] } : { reads: [], writes: DrawsNewPlot };
+}
+
 /**
- * Whether the value of `node` may be a plot object, which printing draws: a call building one ({@link AmbientVerb.Builds}, as `ggplot` does),
- * a `+` adding to one, or a variable bound to either.
+ * Whether the value of `node` may be a plot object a call `builds`, as `ggplot` does ({@link AmbientVerb.Builds}), which printing draws:
+ * the call, a `+` adding to one, or a variable bound to either.
  */
-function mayHoldPlot<OtherInfo>(node: RNode<OtherInfo & ParentInformation> | undefined, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, seen = new Set<NodeId>()): boolean {
+function mayHoldPlot<OtherInfo>(node: RNode<OtherInfo & ParentInformation> | undefined, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, builds: (a: AmbientEffect) => boolean, seen = new Set<NodeId>()): boolean {
 	if(node === undefined || seen.has(node.info.id)) {
 		return false;
 	}
 	seen.add(node.info.id);
 	if(RFunctionCall.isNamed(node)) {
-		return (statedFunctions(node.functionName.content, data.environment) ?? []).some(t => hiddenAccess(t).some(a => a.family === AmbientPart.Plot && a.access === AmbientVerb.Builds));
+		return (statedFunctions(node.functionName.content, data.environment) ?? []).some(t => hiddenAccess(t).some(builds));
 	} else if(RBinaryOp.is(node)) {
-		return node.operator === '+' && (mayHoldPlot(node.lhs, data, seen) || mayHoldPlot(node.rhs, data, seen));
+		return node.operator === '+' && (mayHoldPlot(node.lhs, data, builds, seen) || mayHoldPlot(node.rhs, data, builds, seen));
 	} else if(RIfThenElse.is(node)) {
-		return mayHoldPlot(node.then, data, seen) || mayHoldPlot(node.otherwise, data, seen);
+		return mayHoldPlot(node.then, data, builds, seen) || mayHoldPlot(node.otherwise, data, builds, seen);
 	} else if(RExpressionList.is(node)) {
-		return mayHoldPlot(node.children.at(-1), data, seen);
+		return mayHoldPlot(node.children.at(-1), data, builds, seen);
 	} else if(!RSymbol.is(node)) {
 		return false;
 	}
 	return (Resolve.byName(node.content, data.environment) ?? []).filter(isInGraphDefinition).some(d => {
 		const source = data.completeAst.idMap.get(d.definedAt);
-		return RBinaryOp.is(source) && mayHoldPlot(source.lhs.info.id === d.nodeId ? source.rhs : source.lhs, data, seen);
+		return RBinaryOp.is(source) && mayHoldPlot(source.lhs.info.id === d.nodeId ? source.rhs : source.lhs, data, builds, seen);
 	});
 }
 
@@ -755,8 +777,8 @@ function namesNoFile<OtherInfo>(id: NodeId, data: DataflowProcessorInformation<O
 	return values.length > 0 && values.every(v => (RString.is(v) && v.content.str === '') || (RSymbol.is(v) && v.content === RNull) || callsTagged(v, data, SemanticCallTag.Console));
 }
 
-/** The stems of the files the call names, `undefined` unless every file argument is a known path to a file with an extension (a device's `plot%03d.png` or a directory may stand for others). */
-function fileStems<OtherInfo>(res: DataflowInformation, rootId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, { sig, numbered }: { readonly sig?: FnSig, readonly numbered?: boolean }): string[] | undefined {
+/** The names of the files the call names (`data.csv` for `out/data.csv`), `undefined` unless every file argument is a known path to a file with an extension (a device's `plot%03d.png` or a directory may stand for others). */
+function fileNames<OtherInfo>(res: DataflowInformation, rootId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, { sig, numbered }: { readonly sig?: FnSig, readonly numbered?: boolean }): string[] | undefined {
 	const call = res.graph.getVertex(rootId);
 	if(sig === undefined || !DfgVertex.isFunctionCall(call)) {
 		return undefined;
@@ -767,7 +789,7 @@ function fileStems<OtherInfo>(res: DataflowInformation, rootId: NodeId, data: Da
 		: named.length < resources.filter(([n, p]) => n !== '...' && (p & (ArgProp.Forced | ArgProp.Optional)) === ArgProp.Forced).length) {
 		return undefined;
 	}
-	const stems: string[] = [];
+	const names: string[] = [];
 	for(const id of named) {
 		if(namesNoFile(id, data)) {
 			continue;
@@ -775,19 +797,19 @@ function fileStems<OtherInfo>(res: DataflowInformation, rootId: NodeId, data: Da
 		/* every `tempfile()` names a file no other call names */
 		const fresh = boundValues(id, data);
 		if(fresh.length > 0 && fresh.every(v => callsTagged(v, data, SemanticCallTag.TempFile))) {
-			stems.push(...fresh.map(v => `tmp-${v.info.id}`));
+			names.push(...fresh.map(v => `tmp-${v.info.id}`));
 			continue;
 		}
 		const paths = NodeValue.stringsOf(id, data);
 		for(const path of paths?.length ? paths : ['']) {
-			const [stem, ...extension] = path.split(/[/\\]/).at(-1)?.split('.') ?? [];
-			if(!stem || extension.length === 0 || /[*?[]/.test(path) || (numbered && path.includes('%'))) {
+			const name = path.split(/[/\\]/).at(-1) ?? '';
+			if(!/^[^.]+\../.test(name) || /[*?[]/.test(path) || (numbered && path.includes('%'))) {
 				return undefined;
 			}
-			stems.push(stem);
+			names.push(name);
 		}
 	}
-	return stems;
+	return names;
 }
 
 /** What printing `value` reads: the printing `keys` for a plain value, all options for an unknown one (a tibble reads the pillar options). */
@@ -973,6 +995,7 @@ function setOptions<OtherInfo>(res: DataflowInformation, args: readonly Potentia
 	const queried: string[] = [];
 	const written: AmbientStateName[] = [];
 	let warnsAsErrors = false;
+	let surely = false;
 	let global = false;
 	let unknownKeys = false;
 	for(const arg of args) {
@@ -983,7 +1006,9 @@ function setOptions<OtherInfo>(res: DataflowInformation, args: readonly Potentia
 			const key = Identifier.getName(arg.name.content);
 			written.push(AmbientStateName.option(key));
 			global ||= GlobalEffectOptions.has(key);
-			warnsAsErrors ||= key === 'warn' && !NodeValue.setOf(arg.value?.info.id, data)?.elements.every(value => value.type === 'logical' || (RValue.numberOf(value) ?? 2) < 2);
+			const levels = key === 'warn' ? NodeValue.setOf(arg.value?.info.id, data)?.elements : undefined;
+			warnsAsErrors ||= key === 'warn' && !levels?.every(value => value.type === 'logical' || (RValue.numberOf(value) ?? 2) < 2);
+			surely ||= levels !== undefined && levels.length > 0 && levels.every(value => (RValue.numberOf(value) ?? 0) >= 2);
 		} else if(RString.is(arg.value)) {
 			queried.push(arg.value.content.str);
 		} else {
@@ -998,7 +1023,7 @@ function setOptions<OtherInfo>(res: DataflowInformation, args: readonly Potentia
 	/* the call returns the previous values of what it sets, which only matters if that value is used */
 	const previous = resultIsUsed(rootId, data) ? written : [];
 	const reads = [...queried.map(AmbientStateName.option), ...previous, ...args.length === 0 || unknownKeys ? [AmbientStateName.allOptions] : []];
-	const writes = [...written, ...unknownKeys ? [AmbientStateName.unknownOption] : [], ...warnsAsErrors ? [AmbientStateName.warnsAsErrors] : []];
+	const writes = [...written, ...unknownKeys ? [AmbientStateName.unknownOption] : [], ...warnsAsErrors ? [AmbientStateName.warnsAsErrors] : [], ...surely ? [AmbientStateName.warnsAsErrorsSurely] : []];
 	return withAccess(res, rootId, data, reads.length > 0 ? [...reads, AmbientStateName.unknownOption] : [], writes.length > 0 ? [...writes, AmbientStateName.allOptions] : []);
 }
 
@@ -1024,7 +1049,7 @@ function resultIsUsed<OtherInfo>(rootId: NodeId, data: DataflowProcessorInformat
 	const node = data.completeAst.idMap.get(rootId);
 	const parent = node === undefined ? undefined : RNode.directParent(node, data.completeAst.idMap);
 	/* R prints the value a top-level statement leaves visible */
-	printed ??= !(RFunctionCall.isNamed(node) && returnsInvisibly(node.functionName.content, data.environment));
+	printed ??= !(RFunctionCall.isNamed(node) && returnsInvisibly(node.functionName.content, data.environment, []));
 	if(parent === undefined) {
 		return false;
 	} else if(RExpressionList.is(parent)) {
@@ -1208,7 +1233,8 @@ export function readsOfAutoPrint<OtherInfo>(processed: DataflowInformation, expr
 	const print = Resolve.byNameAndType('print', { current: REnvironment.findBuiltIn(data.environment.current), level: 0 }, ReferenceType.Function)?.slice(0, 1) ?? [];
 	const reads = print.flatMap(hiddenAccess).flatMap(effect => effect.family === KeyedState.Option && effect.access === AmbientVerb.Reads
 		? printingReads(expression, effect.dispatchOn !== undefined, typeof effect.member === 'object' && effect.member.from === 'constant' ? effect.member.keys : [], data) : []);
-	return withAccess(processed, expression.info.id, data, [...reads, AmbientStateName.sink], [...PrintWrites, ...mayHoldPlot(expression, data) ? DrawsNewPlot : []]);
+	const plot = printedPlotAccess(expression, data);
+	return withAccess(processed, expression.info.id, data, [...reads, AmbientStateName.sink, ...plot.reads], [...PrintWrites, ...plot.writes]);
 }
 
 /** the processors whose calls return invisibly, although their configuration states no {@link CallProp.Invisible} */
@@ -1220,8 +1246,8 @@ export function autoPrintsStatementsOf<OtherInfo>(list: NodeId, data: DataflowPr
 	return data.referenceChain.length <= 1 && data.environment.level === 0 && data.completeAst.ast.files.some(f => f.root.info.id === list);
 }
 
-/** whether the value of the top-level `expression` is visible, so that R prints it, decided on its vertex */
-export function autoPrints<OtherInfo>(expression: RNode<OtherInfo & ParentInformation>, processed: DataflowInformation, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): boolean {
+/** whether the value of the top-level `expression` is visible, so that R prints it, decided on its vertex; `definitions` holds the closures defined so far */
+export function autoPrints<OtherInfo>(expression: RNode<OtherInfo & ParentInformation>, processed: DataflowInformation, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, definitions?: DataflowGraph): boolean {
 	const vertex = processed.graph.getVertex(expression.info.id);
 	if(vertex === undefined) {
 		return false;
@@ -1231,15 +1257,26 @@ export function autoPrints<OtherInfo>(expression: RNode<OtherInfo & ParentInform
 		return false;
 	} else if(RExpressionList.is(expression) && expression.grouping?.[0].lexeme === '{' && vertex.onlyBuiltin && expression.children.length > 0) {
 		/* a block hands on its last value, visible or not */
-		return autoPrints(expression.children[expression.children.length - 1], processed, data);
+		return autoPrints(expression.children[expression.children.length - 1], processed, data, definitions);
 	}
-	return !returnsInvisibly(vertex.name, data.environment);
+	return !returnsInvisibly(vertex.name, data.environment, [definitions, data.filesBefore]);
 }
 
-/** `invisible`, `library`, ...: whether everything `name` resolves to returns invisibly */
-function returnsInvisibly(name: Identifier, environment: REnvironmentInformation): boolean {
+/** `invisible`, `library`, a closure ending in a call of them: whether everything `name` resolves to returns invisibly */
+function returnsInvisibly(name: Identifier, environment: REnvironmentInformation, definitions: readonly (DataflowGraph | undefined)[]): boolean {
 	const targets = Resolve.byNameAndType(name, environment, ReferenceType.Function);
-	return targets !== undefined && targets.length > 0 && targets.every(t => t.type === ReferenceType.BuiltInFunction && CallProps.hasAny(t.config, CallProp.Invisible));
+	return targets !== undefined && targets.length > 0 && targets.every(t => t.type === ReferenceType.BuiltInFunction ? CallProps.hasAny(t.config, CallProp.Invisible) : closureReturnsInvisibly(t, environment, definitions));
+}
+
+/** whether every closure `target` is bound to returns invisibly, as far as one of the `definitions` holds them */
+function closureReturnsInvisibly(target: IdentifierDefinition, environment: REnvironmentInformation, definitions: readonly (DataflowGraph | undefined)[]): boolean {
+	const closures = isInGraphDefinition(target) ? target.value ?? [] : [];
+	const info = (name: Identifier) => queryFnProps(name, { environment });
+	return closures.length > 0 && closures.every(id => {
+		const graph = definitions.find(g => g?.hasVertex(id));
+		const definition = graph?.getVertex(id);
+		return graph !== undefined && DfgVertex.isFunctionDefinition(definition) && exitsInvisibly(definition, { graph, info });
+	});
 }
 
 /** A call through a variable bound to a built-in (`p <- par; p(...)`), only revealed when linking the statement's calls. */

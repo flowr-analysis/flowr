@@ -118,7 +118,7 @@ describe('flowR linter', withTreeSitter(parser => {
 			assertLinter('a seed in a closure handed to a user function', parser, 'g <- function(f) f()\ng(function() set.seed(1))\nrunif(1)', 'seeded-randomness', []);
 			assertLinter('a seed in a closure handed down twice', parser, 'g <- function(f) f()\nk <- function(f) g(f)\nk(function() set.seed(1))\nrunif(1)', 'seeded-randomness', []);
 			/* the closure is only called on some paths, so the draw may see the initial state */
-			assertLinter('a seed in a closure the receiver may not call', parser, 'g <- function(f) if(runif(1) > 2) f()\ng(function() set.seed(1))\nrnorm(1)', 'seeded-randomness', [
+			assertLinter('a seed in a closure the receiver may not call', parser, 'g <- function(f) if(runif(1) > 0.5) f()\ng(function() set.seed(1))\nrnorm(1)', 'seeded-randomness', [
 				{ loc: [1, 21, 1, 28], function: 'runif', certainty: LintingResultCertainty.Uncertain },
 				{ loc: [3, 1, 3, 8], function: 'rnorm', certainty: LintingResultCertainty.Uncertain }
 			]);

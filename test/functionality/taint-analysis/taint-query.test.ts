@@ -42,6 +42,12 @@ describe('Taint Query', () => {
 		});
 	});
 
+	test('schema requires known defs', () => {
+		assert.isDefined(TaintQueryDefinition.schema.validate({ type: 'taint' }).error);
+		assert.isDefined(TaintQueryDefinition.schema.validate({ type: 'taint', defs: ['unknown'] }).error);
+		assert.isUndefined(TaintQueryDefinition.schema.validate({ type: 'taint', defs: ['randomness'] }).error);
+	});
+
 	describe('Result Formatting', () => {
 		test('jsonFormatter renders per-node domains alongside msg and findings', async() => {
 			const result = await runTaintQuery('x <- scale(x)\nx <- mean(x)', ['normalization-constant']);

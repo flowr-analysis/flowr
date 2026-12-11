@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 18:40:02 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-11, 19:55:40 UTC (v2.17.22), do not edit directly._
 <h2 id="Signature Query">Signature Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Inspects the signature database: packages, function signatures, source and documentation links.\
@@ -126,7 +126,7 @@ x <- 1
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **signature** (47 ms)\
+Query: **signature** (57 ms)\
 &nbsp;&nbsp;&nbsp;╰ **stats**::**sd** v4.5.0\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **sd**(_x_, _na.rm_ = _FALSE_)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _contracts of R 4.6.1, updated 2026-11-17_\
@@ -165,7 +165,7 @@ x <- 1
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **signature** (3 ms)\
+Query: **signature** (4 ms)\
 &nbsp;&nbsp;&nbsp;╰ **23765** packages across 3 sources\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **2909** names come from flowR's built-in configuration _(the [flowR built-in] fallback, answered even when no database records them)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ current v2_ (2026-07-19)_\
@@ -190,6 +190,6 @@ Query: **signature** (3 ms)\
 
 <summary style="color:gray">Implementation Details</summary>
 
-The Signature Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/signature-query/signature-query-executor.ts#L910"><code><span title="Executes the signature query. With no package it summarizes the loaded databases. A glob in package/function or a multi-version version triggers a wildcard search (matching packages or functions). Otherwise a single exact package (optionally at an exact version) yields its full view, or the detailed function view.">executeSignatureQuery</span></code></a>.
+The Signature Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/signature-query/signature-query-executor.ts#L904"><code><span title="Executes the signature query. With no package it summarizes the loaded databases. A glob in package/function or a multi-version version triggers a wildcard search (matching packages or functions). Otherwise a single exact package (optionally at an exact version) yields its full view, or the detailed function view.">executeSignatureQuery</span></code></a>.
 
 </details>

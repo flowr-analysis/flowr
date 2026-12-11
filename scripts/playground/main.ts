@@ -29,7 +29,7 @@ import { SliceDirection } from '../../src/util/slice-direction';
 import { SlicingCriterion } from '../../src/slicing/criterion/parse';
 import { rankName } from '../../src/util/text/name-rank';
 import { stripAnsi, voidFormatter } from '../../src/util/text/ansi';
-import { escapeRegex, compareByCodeUnit } from '../../src/util/text/strings';
+import { escapeRegex, compareByCodeUnit, matchByPrefixOrSubsequence } from '../../src/util/text/strings';
 import { computeCompletions, replProcessAnswer } from '../../src/cli/repl/core';
 import { getCommand } from '../../src/cli/repl/commands/repl-commands';
 import { splitAtEscapeSensitive } from '../../src/util/text/args';
@@ -881,7 +881,7 @@ function complete(context: CompletionContext): CompletionResult | null | Promise
 	const text = context.state.doc.toString();
 	const defined = uniqueArray([...text.matchAll(/([A-Za-z.][\w._]*)\s*(?:<-|=(?!=))/g)].map(m => m[1]));
 	const called = /[(,]\s*$/.test(text.slice(Math.max(0, word.from - 200), word.from)) ? callAround(text, word.from) : undefined;
-	const named = called === undefined ? [] : parametersOf(called).filter(p => p.startsWith(needle)).map(p => ({ label: p, apply: `${p} = `, type: 'property', detail: `argument of ${called}`, boost: 99 }));
+	const named = called === undefined ? [] : parametersOf(called).map(p => ({ label: p, apply: `${p} = `, type: 'property', detail: `argument of ${called}`, boost: 99 }));
 	const others = ranked([
 		...uniqueArray([...defined, ...flowrDefined]).map(label => offer(label, needle, { type: 'variable', detail: 'in this script', local: true })),
 		...[...attached].flatMap(pkg => exportsFrom(bakedPackages[pkg]).map(label => offer(label, needle, { pkg, type: 'function', detail: pkg }))),
@@ -2694,7 +2694,7 @@ function typedOptions(): { kind: keyof typeof Views, chosen: readonly string[], 
 }
 function optionMatches(): readonly (readonly [string, string])[] {
 	const typed = typedOptions();
-	return typed === undefined ? [] : (GraphOptionsOf[typed.kind] ?? []).filter(([o]) => !typed.chosen.includes(o) && o.startsWith(typed.partial));
+	return typed === undefined ? [] : matchByPrefixOrSubsequence((GraphOptionsOf[typed.kind] ?? []).filter(([o]) => !typed.chosen.includes(o)), typed.partial, option => option.join(' '));
 }
 function completeOption(option: string): void {
 	const typed = typedOptions();
@@ -2704,7 +2704,7 @@ function completeOption(option: string): void {
 		showGraphSuggestions();
 	}
 }
-const graphMatches = () => GraphKinds.filter(([kind, label, what]) => !shownGraphs.has(kind) && !missingGraphs.has(kind) && `${kind} ${label} ${what}`.toLowerCase().includes(graphInput.value.split(':')[0].trim().toLowerCase()));
+const graphMatches = () => matchByPrefixOrSubsequence(GraphKinds.filter(([kind]) => !shownGraphs.has(kind) && !missingGraphs.has(kind)), graphInput.value.split(':')[0].trim(), graph => graph.join(' '));
 let picks: { readonly item: HTMLElement, readonly pick: () => void, readonly tab: () => void }[] = [];
 let activePick = 0;
 let navigated = false;

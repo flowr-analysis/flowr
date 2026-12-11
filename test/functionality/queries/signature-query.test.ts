@@ -12,6 +12,8 @@ import { ArgProp } from '../../../src/dataflow/environments/built-in-props';
 import { BuiltInIndex } from '../../../src/dataflow/environments/query-fn-props';
 import { ansiFormatter } from '../../../src/util/text/ansi';
 import { SignatureQueryDefinition, type SignatureQuery } from '../../../src/queries/catalog/signature-query/signature-query-format';
+import { FlowrConfig } from '../../../src/config';
+import { replCompleter } from '../../../src/cli/repl/core';
 import { signatureFunctionInfo, signaturePackageInfo, cranMirrorSourceUrl, rSourceRef, signatureQueryCompleter } from '../../../src/queries/catalog/signature-query/signature-query-executor';
 import { withGuards } from '../../../src/project/sigdb/guarded-source';
 import { RBaseGuardsVersion } from '../../../src/data/r-base-guards.generated';
@@ -705,6 +707,16 @@ describe('signature query completer', () => {
 		const dbl = signatureQueryCompleter(['ggplot2::aes'], false).completions;
 		expect(dbl).toContain('ggplot2::aes ');
 		expect(dbl.every(c => c.startsWith('ggplot2::aes'))).toBe(true);
+	});
+
+	test.runIf(bundled)(label('completes packages and functions fuzzily', [], ['other']), () => {
+		expect(signatureQueryCompleter(['ggplt2'], false).completions).toContain('ggplot2 ');
+		expect(signatureQueryCompleter(['ggplot2', 'string'], false).completions).toContain('aes_string ');
+		expect(signatureQueryCompleter(['ggplot2::string'], false).completions).toContain('ggplot2::aes_string ');
+		/* the repl must not filter them again, and that for the command just as for the query */
+		for(const command of [':query @signature', ':signature query']) {
+			expect(replCompleter(`${command} ggplot2::string`, FlowrConfig.default())[0]).toContain('ggplot2::aes_string ');
+		}
 	});
 
 	test.runIf(bundled)(label('caps a broad set at 200 but spreads them across the alphabet', [], ['other']), () => {

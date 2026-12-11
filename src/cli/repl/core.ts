@@ -81,11 +81,12 @@ export function computeCompletions(line: string, config: FlowrConfig): [string[]
 				hints = queryHints;
 				preFiltered = queryPreFiltered ?? false;
 			} else if(cmd === signatureCommand) {
-				const { completions: sigCompletions, argumentPart: splitArg } = replSignatureCompleter(splitLine, startingNewArg);
+				const { completions: sigCompletions, argumentPart: splitArg, preFiltered: sigPreFiltered } = replSignatureCompleter(splitLine, startingNewArg);
 				if(splitArg !== undefined) {
 					currentArg = splitArg;
 				}
 				completions = completions.concat(sigCompletions);
+				preFiltered = sigPreFiltered ?? false;
 			} else if(cmd?.isCodeCommand) {
 				completions.push(fileProtocol);
 				completions.push(watchProtocol);
@@ -101,7 +102,7 @@ export function computeCompletions(line: string, config: FlowrConfig): [string[]
 		return completeRName(line);
 	}
 	// if no command is already typed, just return all commands that match
-	return [replCompleterKeywords().filter(k => k.startsWith(line)).map(k => `${k} `), line];
+	return [matchByPrefixOrSubsequence(replCompleterKeywords().map(k => `${k} `), line), line];
 }
 
 /** the most names a plain R line is offered, the first ones in order */
@@ -144,7 +145,8 @@ function completeRName(line: string): [string[], string, ReadonlyMap<string, str
 	}
 	const [, pkg, fragment] = typed;
 	const known = rNames;
-	const found = [...known.keys()].filter(name => name.startsWith(fragment) && name !== fragment && (pkg === undefined || known.get(name)?.includes(pkg)))
+	const inPackage = [...known.keys()].filter(name => pkg === undefined || known.get(name)?.includes(pkg));
+	const found = matchByPrefixOrSubsequence(inPackage, fragment)
 		.sort((a, b) => a.length - b.length || a.localeCompare(b)).slice(0, MaxRNames);
 	const what = (name: string) => known.get(name)?.includes('datasets') ? 'data set of datasets' : 'flowR built-in';
 	return [found, fragment, new Map(found.map(name => [name, `${name}  ${what(name)}`]))];
@@ -188,7 +190,9 @@ function replQueryCompleter(splitLine: readonly string[], startingNewArg: boolea
 	const asking = !startingNewArg && nonEmpty.length === 1 && nonEmpty[0].startsWith('?');
 	const queryShorts = asking ? Object.keys(SupportedQueries).map(q => `?${q}`)
 		: ['help'].concat(Object.keys(SupportedQueries).map(q => `@${q}`));
-	if(asking || nonEmpty.length === 0 || (nonEmpty.length === 1 && queryShorts.some(q => q.startsWith(nonEmpty[0]) && nonEmpty[0] !== q && !startingNewArg))) {
+	const typingName = nonEmpty.length === 1 && !startingNewArg
+		&& (!queryShorts.includes(nonEmpty[0]) || queryShorts.some(q => q.startsWith(nonEmpty[0]) && q !== nonEmpty[0]));
+	if(asking || nonEmpty.length === 0 || typingName) {
 		return { completions: queryShorts.map(q => `${q} `) };
 	} else {
 		const q = nonEmpty[0].slice(1);

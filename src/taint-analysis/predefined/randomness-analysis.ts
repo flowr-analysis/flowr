@@ -7,7 +7,7 @@ import { BuiltInIndex } from '../../dataflow/environments/query-fn-props';
 import { ArgProp, SemanticCallTag } from '../../dataflow/environments/built-in-props';
 import { TaintFnCategory } from '../function-categories';
 import { taintMappingFromBuiltInIndex } from '../builtin-index-bridge';
-import type { TaintConditionFunction } from '../taint-mapping';
+import { containsSource, type TaintConditionFunction } from '../taint-mapping';
 
 export const Random = Symbol('Random');
 export const Deterministic = Symbol('Deterministic');
@@ -19,14 +19,17 @@ export const randomnessDomain = new FiniteDomainBuilder<Top, Bottom, [Top, Botto
 	.build();
 
 const randomnessSinkCondition: TaintConditionFunction<typeof randomnessDomain> =
-	(_args, taints) => taints.some(taint => taint.value === Random) ? Bottom
-		: taints.length > 0 ? AbstractDomain.joinAll(taints).value : Top;
+	(_args, taints) => containsSource(taints, Random)
+		? Bottom
+		: taints.length > 0
+			? AbstractDomain.joinAll(taints).value
+			: Top;
 
 export const randomnessAnalysis = TaintAnalysisDefinition.create('randomness', randomnessDomain)
 	.on(TaintFnCategory.pureAlias)
 	// propagate randomness if any incoming argument is random
 	.on(TaintFnCategory.pureComputer, ([_arg], taints) => {
-		if(taints.some(t => t?.value === Random)) {
+		if(containsSource(taints, Random)) {
 			return Random;
 		}
 		if(taints.length > 0) {
@@ -140,3 +143,4 @@ export const randomnessAnalysis = TaintAnalysisDefinition.create('randomness', r
 			: `Randomness reached a write/graphics function [${f.locString}]`;
 	});
 
+export const randomnessAnalysisLifted = randomnessAnalysis.lift();

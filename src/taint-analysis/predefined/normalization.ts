@@ -2,8 +2,9 @@ import { Bottom, Top } from '../../abstract-interpretation/domains/lattice';
 import { TaintAnalysisDefinition } from '../builder/taint-analysis-definition';
 import { FiniteDomainBuilder } from '../builder/domain';
 import { PkgName  } from '../../dataflow/environments/identifier';
-import type { TaintCondition, TaintMapping } from '../taint-mapping';
+import { containsSource, type TaintCondition, type TaintMapping } from '../taint-mapping';
 import { TaintFnCategory } from '../function-categories';
+import { AbstractDomain } from '../../abstract-interpretation/domains/abstract-domain';
 
 export const MinMax = Symbol('Min-Max');
 export const ZeroCentered = Symbol('Zero Centered');
@@ -24,7 +25,11 @@ export const normalizationDomain = new FiniteDomainBuilder<Top, Bottom, [Top, Bo
 const checkKnownConstant = (...checkedTaints: symbol[]): TaintCondition<typeof normalizationDomain> => {
 	return {
 		argDefinition: [{ pos: 0, name: 'x' }],
-		conditionFn:   (_args, [taint]) => checkedTaints.includes(taint.value) ? Bottom : (taint.value ?? Top)
+		conditionFn:   (_args, taints) => containsSource(taints, checkedTaints)
+			? Bottom
+			: taints.length > 0
+				? AbstractDomain.joinAll(taints).value
+				: Top
 	};
 };
 
@@ -95,7 +100,13 @@ const normalizationTransformers: TaintMapping<typeof normalizationDomain>[] = [
 			argDefinition: [{ pos: 0, name: 'x' }],
 			// Rounding only removes centering and variance assumption, min-max taint is kept
 			conditionFn:   (_args, [taint]) =>
-				taint.value === ZScore || taint.value === ZeroCentered || taint.value === UnitVariance ? Top : taint.value
+				(taint.create(ZScore).leq(taint)
+				|| taint.create(ZeroCentered).leq(taint)
+				|| taint.create(UnitVariance).leq(taint))
+					? taint.create(MinMax).leq(taint)
+						? taint.meet(MinMax).value
+						: Top
+					: taint.value
 		}
 	},
 	{
@@ -133,6 +144,8 @@ export const normalizationKnownConstant = TaintAnalysisDefinition.create('normal
 		return f.functionName ? `${f.functionName} calculated on normalized data yields a known result [${f.locString}]` : `Known summary statistic calculated on normalized data [${f.locString}]`;
 	});
 
+export const normalizationKnownConstantLifted = normalizationKnownConstant.lift();
+
 /**
  * Detects any normalized value reaching any summary statistic, regardless of which normalization was applied
  * or whether the result is a statically known constant.
@@ -168,3 +181,5 @@ export const normalizationReach = TaintAnalysisDefinition.create('normalization-
 	).report((f) => {
 		return f.functionName ? `${f.functionName} calculated on normalized data [${f.locString}]` : `Summary statistic calculated on normalized data [${f.locString}]`;
 	});
+
+export const normalizationReachLifted = normalizationReach.lift();

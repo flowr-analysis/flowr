@@ -5,7 +5,7 @@ import { FiniteDomainBuilder } from '../builder/domain';
 import { PkgName } from '../../dataflow/environments/identifier';
 import { ArgProp, CallProp, SemanticCallTag } from '../../dataflow/environments/built-in-props';
 import { BuiltInIndex } from '../../dataflow/environments/query-fn-props';
-import type { TaintConditionFunction } from '../taint-mapping';
+import { containsSource, type TaintConditionFunction } from '../taint-mapping';
 import { taintMappingFromBuiltInIndex } from '../builtin-index-bridge';
 import { TaintFnCategory } from '../function-categories';
 
@@ -34,18 +34,11 @@ const securitySources = [UserInput, NetworkInput, FileInput] as const;
 
 /** Tainted input on any argument leads to Bottom taint at sinks */
 const securitySinkCondition: TaintConditionFunction<typeof securityDomain> =
-	(_args, taints) => {
-		const containsSource = taints.some(taint =>
-			!taint.isTop()
-			&& securitySources.some(source => taint.create(source).leq(taint))
-		);
-
-		return containsSource
-			? Bottom
-			: taints.length > 0
-				? AbstractDomain.joinAll(taints).value
-				: Top;
-	};
+	(_args, taints) => containsSource(taints, securitySources)
+		? Bottom
+		: taints.length > 0
+			? AbstractDomain.joinAll(taints).value
+			: Top;
 
 export const securityAnalysis = TaintAnalysisDefinition.create('security', securityDomain)
 	.on(TaintFnCategory.pureAlias)

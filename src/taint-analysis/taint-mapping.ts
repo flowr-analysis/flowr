@@ -138,3 +138,17 @@ export interface TaintParameterLocation {
 	pos:   number,
 	name?: string
 }
+
+/**
+ * Generic function to check if a taint is leq any of the specified sources
+ */
+export function containsSource<Domain extends AnyAbstractDomain>(
+	taints: readonly TaintConditionDomain<Domain>[],
+	sources: readonly AbstractValue<Domain>[] | AbstractValue<Domain>
+): boolean {
+	const sourcesList = Array.isArray(sources) ? sources : [sources];
+	return taints.some(taint =>
+		!taint.equals(taint.top())
+    && sourcesList.some(source => taint.create(source).leq(taint))
+	);
+}

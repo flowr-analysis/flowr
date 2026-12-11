@@ -32,7 +32,7 @@ import type { CommandCompletions } from '../../../cli/repl/completion';
 import { Resolve } from '../../../dataflow/environments/resolve-helper';
 import { groupGenericMembers, groupGenericOf, isGroupGeneric } from '../../../dataflow/environments/group-generics';
 import { uniqueArray } from '../../../util/collections/arrays';
-import { dottedSplits } from '../../../util/text/strings';
+import { dottedSplits, matchByPrefixOrSubsequence } from '../../../util/text/strings';
 import { compactRecord } from '../../../util/objects';
 import { baseManualTopicUrl, cranMirrorRepoUrl, cranMirrorSourceUrl, cranPageUrl, rdrrTopicUrl, rSourceRef, rSourceUrl } from '../../../util/r-package-urls';
 
@@ -475,10 +475,9 @@ export function signaturePackageInfo(src: PackageSignatureSource, pkg: BrandedNa
 	});
 }
 
-/** a few near matches for a mistyped package/symbol (case-insensitive substring), for a friendly hint */
+/** a few near matches for a mistyped package/symbol (see {@link matchByPrefixOrSubsequence}), for a friendly hint */
 function suggest(candidates: Iterable<BrandedIdentifier | BrandedNamespace>, query: string, limit = 6): string[] {
-	const needle = query.toLowerCase();
-	return Iterator.from(candidates).filter(c => c.toLowerCase().includes(needle)).take(limit).map(String).toArray();
+	return matchByPrefixOrSubsequence([...candidates], query).slice(0, limit).map(String);
 }
 
 /** cap on wildcard-search hits, so a `* *` search cannot exhaust memory */
@@ -839,14 +838,9 @@ export function signatureQueryCompleter(line: readonly string[], startingNewArg:
 	if(sources.length === 0) {
 		return { completions: [] };
 	}
-	function capped(names: Iterable<BrandedIdentifier | BrandedNamespace>, prefix: string, decorate: (n: BrandedIdentifier | BrandedNamespace) => string): string[] {
-		const all: string[] = [];
-		for(const n of names) {
-			const d = decorate(n);   // filter on the offered text (e.g. `pkg::fn`), not the bare name
-			if(d.startsWith(prefix)) {
-				all.push(d);
-			}
-		}
+	/** the `names` matching `typed`, each followed by a space, which also keeps one typed in full on offer */
+	function capped(names: readonly (BrandedIdentifier | BrandedNamespace)[], typed: string, qualifier = ''): string[] {
+		const all = matchByPrefixOrSubsequence(names.map(n => `${n} `), typed).map(n => qualifier + n);
 		if(all.length <= MaxCompletions) {
 			return all;
 		}
@@ -866,18 +860,18 @@ export function signatureQueryCompleter(line: readonly string[], startingNewArg:
 		const token = line[0] ?? '';
 		const dbl = token.indexOf('::');
 		if(dbl >= 0) {
-			const pkg = packageOf(token), frag = token.slice(0, dbl + 2);
-			return { completions: capped(functionsOf(pkg), token, fn => `${frag}${fn} `), argumentPart: token };
+			const qualifier = token.slice(0, dbl + 2);
+			return { completions: capped(functionsOf(packageOf(token)), token.slice(dbl + 2), qualifier), argumentPart: token, preFiltered: true };
 		}
 		if(token.includes('@')) {
 			return { completions: [] };   // typing a version, nothing to offer
 		}
-		return { completions: capped(packageNames(), token, p => `${p} `), argumentPart: token };
+		return { completions: capped(packageNames(), token), argumentPart: token, preFiltered: true };
 	}
 	// second token: the function within the first token's package
 	if((line.length === 1 && startingNewArg) || (line.length === 2 && !startingNewArg)) {
 		const frag = line.length === 2 ? line[1] : '';
-		return { completions: capped(functionsOf(packageOf(line[0])), frag, fn => `${fn} `), argumentPart: frag };
+		return { completions: capped(functionsOf(packageOf(line[0])), frag), argumentPart: frag, preFiltered: true };
 	}
 	return { completions: [] };
 }

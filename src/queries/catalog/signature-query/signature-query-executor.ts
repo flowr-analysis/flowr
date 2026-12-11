@@ -1,4 +1,6 @@
+import { RWarnings } from '../../../dataflow/environments/default-builtin-config/warnings';
 import { satisfies as semverSatisfies, validRange } from 'semver';
+import { Ambient } from '../../../dataflow/environments/ambient-effect';
 import { FunctionSemantics } from '../../../dataflow/fn/function-semantics';
 import type { BasicQueryData } from '../../base-query-format';
 import {
@@ -24,13 +26,13 @@ import { type BuiltInFnInfo, type FnSig, ArgProp } from '../../../dataflow/envir
 import { Identifier, PkgName, ReferenceType, type BrandedIdentifier, type BrandedNamespace } from '../../../dataflow/environments/identifier';
 import { globOf, matchArgs, norm, parseSpec } from '../../../project/sigdb/spec-query';
 import { RVersion } from '../../../util/r-version';
-import { baseRPackages, baseRExportOwner } from '../../../util/r-base-packages';
+import { AttachedBasePackageSet, baseRPackages, baseRExportOwner, isBaseRPackage } from '../../../util/r-base-packages';
 import { Mermaid } from '../../../util/mermaid/mermaid';
 import type { CommandCompletions } from '../../../cli/repl/completion';
 import { Resolve } from '../../../dataflow/environments/resolve-helper';
 import { groupGenericMembers, groupGenericOf, isGroupGeneric } from '../../../dataflow/environments/group-generics';
 import { uniqueArray } from '../../../util/collections/arrays';
-import { dottedSplits } from '../../../util/text/strings';
+import { dottedSplits, matchByPrefixOrSubsequence } from '../../../util/text/strings';
 import { compactRecord } from '../../../util/objects';
 import { baseManualTopicUrl, cranMirrorRepoUrl, cranMirrorSourceUrl, cranPageUrl, rdrrTopicUrl, rSourceRef, rSourceUrl } from '../../../util/r-package-urls';
 
@@ -172,18 +174,22 @@ function locationFields(pkg: BrandedNamespace, fn: DecodedFunction, version: str
 }
 
 /** the view of one {@link BuiltInFnInfo}: every declared parameter with what it is used for, and what comes back */
-function flowrViewOf(info: BuiltInFnInfo, sigParams: readonly BrandedIdentifier[]): SignatureFlowrView {
+function flowrViewOf(info: BuiltInFnInfo, sigParams: readonly BrandedIdentifier[], name?: BrandedIdentifier): SignatureFlowrView {
 	/* every declared parameter, even one flowR says nothing about, so the answer is the whole signature */
 	const args = (info.sig ?? []).map(([n, p]) => ({ name: n, roles: FunctionSemantics.call.argument.words(p) }));
 	const params = args.map(a => a.name);
 	const returns = info.sig?.find(([, p]) => (p & ArgProp.Alias) !== 0)?.[0];
 	/* flowR usually declares only the parameters it models, which is no disagreement as long as they line up */
 	const same = params.every((n, i) => n === sigParams[i]);
+	const ambient = uniqueArray(Ambient.list(info.ambient).map(effect => `${effect.family}:${effect.access}`));
 	return compactRecord({
 		props:      FunctionSemantics.call.props.names([info.props ?? 0, ...info.tags ?? []]).map(name => name.toLowerCase()),
 		args:       args.length > 0 ? args : undefined,
 		returns,
-		parameters: params.length > 0 && !same ? params : undefined
+		parameters: params.length > 0 && !same ? params : undefined,
+		ambient:    ambient.length > 0 ? ambient : undefined,
+		muffles:    info.muffles?.length ? info.muffles : undefined,
+		warns:      name === undefined ? undefined : RWarnings.get(String(name))
 	});
 }
 
@@ -193,10 +199,10 @@ function flowrViewOf(info: BuiltInFnInfo, sigParams: readonly BrandedIdentifier[
  */
 function flowrView(env: REnvironmentInformation | undefined, pkg: BrandedNamespace, name: BrandedIdentifier, sigParams: readonly BrandedIdentifier[]): SignatureFlowrView | undefined {
 	const info = env === undefined ? undefined : queryFnProps(Identifier.make(name, pkg), { environment: env });
-	if(info === undefined || (info.props === undefined && info.sig === undefined)) {
+	if(info === undefined || (info.props === undefined && info.sig === undefined && info.ambient === undefined && info.muffles === undefined && RWarnings.get(String(name)) === undefined)) {
 		return undefined;
 	}
-	return flowrViewOf(info, sigParams);
+	return flowrViewOf(info, sigParams, isBaseRPackage(pkg) ? name : undefined);
 }
 
 /**
@@ -469,10 +475,9 @@ export function signaturePackageInfo(src: PackageSignatureSource, pkg: BrandedNa
 	});
 }
 
-/** a few near matches for a mistyped package/symbol (case-insensitive substring), for a friendly hint */
+/** a few near matches for a mistyped package/symbol (see {@link matchByPrefixOrSubsequence}), for a friendly hint */
 function suggest(candidates: Iterable<BrandedIdentifier | BrandedNamespace>, query: string, limit = 6): string[] {
-	const needle = query.toLowerCase();
-	return Iterator.from(candidates).filter(c => c.toLowerCase().includes(needle)).take(limit).map(String).toArray();
+	return matchByPrefixOrSubsequence([...candidates], query).slice(0, limit).map(String);
 }
 
 /** cap on wildcard-search hits, so a `* *` search cannot exhaust memory */
@@ -833,14 +838,9 @@ export function signatureQueryCompleter(line: readonly string[], startingNewArg:
 	if(sources.length === 0) {
 		return { completions: [] };
 	}
-	function capped(names: Iterable<BrandedIdentifier | BrandedNamespace>, prefix: string, decorate: (n: BrandedIdentifier | BrandedNamespace) => string): string[] {
-		const all: string[] = [];
-		for(const n of names) {
-			const d = decorate(n);   // filter on the offered text (e.g. `pkg::fn`), not the bare name
-			if(d.startsWith(prefix)) {
-				all.push(d);
-			}
-		}
+	/** the `names` matching `typed`, each followed by a space, which also keeps one typed in full on offer */
+	function capped(names: readonly (BrandedIdentifier | BrandedNamespace)[], typed: string, qualifier = ''): string[] {
+		const all = matchByPrefixOrSubsequence(names.map(n => `${n} `), typed).map(n => qualifier + n);
 		if(all.length <= MaxCompletions) {
 			return all;
 		}
@@ -860,18 +860,18 @@ export function signatureQueryCompleter(line: readonly string[], startingNewArg:
 		const token = line[0] ?? '';
 		const dbl = token.indexOf('::');
 		if(dbl >= 0) {
-			const pkg = packageOf(token), frag = token.slice(0, dbl + 2);
-			return { completions: capped(functionsOf(pkg), token, fn => `${frag}${fn} `), argumentPart: token };
+			const qualifier = token.slice(0, dbl + 2);
+			return { completions: capped(functionsOf(packageOf(token)), token.slice(dbl + 2), qualifier), argumentPart: token, preFiltered: true };
 		}
 		if(token.includes('@')) {
 			return { completions: [] };   // typing a version, nothing to offer
 		}
-		return { completions: capped(packageNames(), token, p => `${p} `), argumentPart: token };
+		return { completions: capped(packageNames(), token), argumentPart: token, preFiltered: true };
 	}
 	// second token: the function within the first token's package
 	if((line.length === 1 && startingNewArg) || (line.length === 2 && !startingNewArg)) {
 		const frag = line.length === 2 ? line[1] : '';
-		return { completions: capped(functionsOf(packageOf(line[0])), frag, fn => `${fn} `), argumentPart: frag };
+		return { completions: capped(functionsOf(packageOf(line[0])), frag), argumentPart: frag, preFiltered: true };
 	}
 	return { completions: [] };
 }
@@ -886,6 +886,15 @@ function collectShardStatus(sources: readonly PackageSignatureSource[]): ShardSt
 	return [...byId.values()];
 }
 
+/** A function without a package is that of the attached base package exporting it, as in R, otherwise it is searched in every package. */
+function withPackage(q: SignatureQuery): SignatureQuery {
+	if(q.package !== undefined || q.function === undefined) {
+		return q;
+	}
+	const owner = hasGlob(q.function) ? undefined : baseRExportOwner(q.function);
+	return { ...q, package: owner !== undefined && AttachedBasePackageSet.has(owner) ? String(owner) : '*' };
+}
+
 /**
  * Executes the signature query. With no `package` it summarizes the loaded databases. A glob in `package`/`function`
  * or a multi-version `version` triggers a wildcard search (matching packages or functions). Otherwise a single
@@ -894,7 +903,7 @@ function collectShardStatus(sources: readonly PackageSignatureSource[]): ShardSt
 // eslint-disable-next-line @typescript-eslint/require-await -- executor contract returns a Promise; the work is synchronous
 export async function executeSignatureQuery({ analyzer }: BasicQueryData, queries: readonly SignatureQuery[]): Promise<SignatureQueryResult> {
 	const start = Date.now();
-	const q = queries[queries.length - 1] ?? { type: 'signature' };
+	const q = withPackage(queries[queries.length - 1] ?? { type: 'signature' });
 	const ctx = analyzer.inspectContext();
 	const deps = ctx.deps;
 	const builtIns = ctx.env.builtInIndex;

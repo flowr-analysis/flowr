@@ -121,7 +121,7 @@ export const FILE_PATH_VALIDITY = {
 					metadata.totalValid++;
 					return [];
 				}
-				return [{ involvedId: nodeId, loc: loc as SourceLocation, filePath, certainty, ...(quickFix ? { quickFix } : {}) }];
+				return [{ involvedId: nodeId, loc: loc, filePath, certainty, ...(quickFix ? { quickFix } : {}) }];
 			}
 			if(namesOnly.has(Identifier.getName(matchingRead.functionName))) {
 				if(!loc || typeof value !== 'string' || value === Unknown || librariesLoadedBefore(id) || BaseDatasets.has(value) || namesPackage(element.node)) {
@@ -172,7 +172,8 @@ export const FILE_PATH_VALIDITY = {
 		// checks all found paths for whether they're valid to ensure correctness, but doesn't handle non-constant paths so not all will be returned
 		certainty:     LintingRuleCertainty.BestEffort,
 		tags:          [LintingRuleTag.Robustness, LintingRuleTag.Reproducibility, LintingRuleTag.Bug, LintingRuleTag.QuickFix],
-		defaultConfig: () => ({ additionalReadFunctions: [], additionalWriteFunctions: [], includeUnknown: false, checkUrls: false })
+		defaultConfig: () => ({ additionalReadFunctions: [], additionalWriteFunctions: [], includeUnknown: false, checkUrls: false }),
+		version:       '1.0.0'
 	},
 	prettyPrint: prettyPrintAt(result => `Path \`${result.filePath}\``, () => 'does not point to a valid file')
 } as const satisfies LintingRule<FilePathValidityResult, FilePathValidityMetadata, FilePathValidityConfig>;

@@ -1,11 +1,14 @@
 import { type FlowrFileProvider, FileRole, FlowrFile } from '../../../context/flowr-file';
 import { guard } from '../../../../util/assert';
+import { CellRunner } from './cell-runner';
 
 /**
  * This decorates a text file and parses its contents as a Sweave (latex with R code) file.
  * Finally, it provides access to the single cells, and all cells fused together as one R file.
  * So far, this does *not* support `\Sexpr` calls.
  */
+const KnitrSweave = /\\VignetteEngine\{knitr::|!Rnw\s+weave\s*=\s*knitr|\bknitr::|\bopts_(chunk|knit)\$/;
+
 export class FlowrSweaveFile extends FlowrFile {
 	private readonly wrapped: FlowrFileProvider<string>;
 	private data?:            SweaveInfo;
@@ -17,6 +20,11 @@ export class FlowrSweaveFile extends FlowrFile {
 	constructor(file: FlowrFileProvider<string>) {
 		super(file.path(), file.roles ? [...file.roles, FileRole.Source] : [FileRole.Source]);
 		this.wrapped = file;
+	}
+
+	/** knitr weaves a document that names it as its vignette engine, in the magic comment of RStudio, or in its own code, `Sweave` any other */
+	get runner(): CellRunner {
+		return KnitrSweave.test(this.rawText()) ? CellRunner.Knitr : CellRunner.Session;
 	}
 
 	/** The content of the Sweave file. */

@@ -1,0 +1,99 @@
+name: "Test Suite (macOS)"
+# GitHub abandons a hosted job that no runner acquires within 15 minutes, and the macOS arm64 pool is often
+# congested. So we try the arm64 pool first and only fall back to the separate intel pool if GitHub abandoned
+# the first job. Test failures and timeouts still fail, but finding no macOS runner at all only warns.
+
+'on':
+  workflow_call:
+    inputs:
+      r-version:
+        description: "The R version to test with, defaults to the global configuration"
+        required: false
+        default: ""
+        type: string
+      test-command:
+        description: "The flowR npm command that runs the tests"
+        required: true
+        type: string
+      system-tests:
+        description: "Whether to run the system tests as well"
+        required: false
+        default: false
+        type: boolean
+      codecov:
+        description: "Whether to upload the coverage reports to Codecov"
+        required: false
+        default: false
+        type: boolean
+    outputs:
+      verdict:
+        description: "'passed' if a macOS leg passed, 'no-runner' if no macOS runner was acquired, 'failed' otherwise"
+        value: ${{ jobs.verdict.outputs.verdict }}
+
+permissions:
+  contents: read
+
+jobs:
+  arm64:
+    name: "🍏 macOS (arm64)"
+    runs-on: macos-latest
+    timeout-minutes: 65
+    steps:
+      - name: "🛒 Checkout Repository"
+        uses: actions/checkout@v6
+        with:
+          submodules: true
+
+      - name: "🧪 Test"
+        uses: ./.github/actions/macos-test-suite
+        with:
+          r-version: ${{ inputs.r-version }}
+          test-command: ${{ inputs.test-command }}
+          system-tests: ${{ inputs.system-tests }}
+          codecov-token: ${{ inputs.codecov && secrets.CODECOV_TOKEN || '' }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  intel:
+    name: "🍏 macOS (intel fallback)"
+    needs: [ arm64 ]
+    if: ${{ !cancelled() && needs.arm64.result == 'abandoned' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 65
+    steps:
+      - name: "🛒 Checkout Repository"
+        uses: actions/checkout@v6
+        with:
+          submodules: true
+
+      - name: "🧪 Test"
+        uses: ./.github/actions/macos-test-suite
+        with:
+          r-version: ${{ inputs.r-version }}
+          test-command: ${{ inputs.test-command }}
+          system-tests: ${{ inputs.system-tests }}
+          codecov-token: ${{ inputs.codecov && secrets.CODECOV_TOKEN || '' }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  verdict:
+    name: "🍏 macOS Verdict"
+    needs: [ arm64, intel ]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      verdict: ${{ steps.verdict.outputs.verdict }}
+    steps:
+      - name: "🛒 Checkout Scripts"
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/workflows/scripts
+
+      - name: "⚖️ Decide"
+        id: verdict
+        env:
+          ARM64: ${{ needs.arm64.result }}
+          INTEL: ${{ needs.intel.result }}
+        run: |
+          verdict=$(bash .github/workflows/scripts/macos-verdict.sh "$ARM64" "$INTEL")
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          [ "$verdict" != failed ]

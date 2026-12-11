@@ -47,6 +47,7 @@ export const USELESS_LOOP = {
 		description:   'Finds loops that iterate only once.',
 		certainty:     LintingRuleCertainty.BestEffort,
 		tags:          [LintingRuleTag.Smell, LintingRuleTag.Readability],
-		defaultConfig: () => ({ loopyFunctions: loopyFunctions })
+		defaultConfig: () => ({ loopyFunctions: loopyFunctions }),
+		version:       '1.0.0'
 	}
 } as const satisfies LintingRule<UselessLoopResult, UselessLoopMetadata, UselessLoopConfig>;

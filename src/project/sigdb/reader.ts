@@ -15,6 +15,7 @@ import { tupleToBlob, decodeFunction, decodeDependencies, decodeClasses, decodeN
 import { isCompressed, isUnpacked, parseHeader, sigDbStream, resolveSource, ensurePlain, ensurePlainSync } from './decompress';
 import { stripCompressedExt } from './codec';
 import { SigDict } from './dict';
+import { exportKeysFor, type ExportKeys } from './export-keys';
 import { contentHash, dictionaryHash, shardHash } from './hash';
 import { readManifestFile, SigDbManifestMagic, type SigDbManifest, type SigDbShardRef } from './manifest';
 import { uniqueArray } from '../../util/collections/arrays';
@@ -34,37 +35,47 @@ function applyDictLine(json: string, strings: string[]): void {
 
 /**
  * Dictionary ids grouped by first byte and byte length, kept per dictionary rather than per reader (the shards of one
- * database read the same one). One `Int32Array` per group, ascending, so a lookup answers what `indexOf` would while
- * comparing a few hundred names rather than the 1.4 million a scan of the whole dictionary walks.
+ * database read the same one). The ids of a group are ascending and next to each other, so a lookup answers what `indexOf`
+ * would while comparing a few hundred names rather than the 1.4 million a scan of the whole dictionary walks.
  */
-const dictionaryBuckets = new WeakMap<SigDict, Map<number, Int32Array>>();
+interface DictionaryBuckets {
+	readonly ids:    Int32Array;
+	/** where the ids of each group start in {@link ids}, the start of the next group being its end */
+	readonly starts: Int32Array;
+}
+const dictionaryBuckets = new WeakMap<SigDict, DictionaryBuckets>();
+
+/** Sorts the ids by their group, counting the groups first, so every id is written once to where it belongs. */
+function bucketsOf(strings: SigDict): DictionaryBuckets {
+	const starts = new Int32Array(SigDict.Groups + 1);
+	for(let i = 0; i < strings.length; i++) {
+		starts[strings.groupOf(i) + 1]++;
+	}
+	for(let group = 0; group < SigDict.Groups; group++) {
+		starts[group + 1] += starts[group];
+	}
+	const next = starts.slice();
+	const ids = new Int32Array(strings.length);
+	for(let i = 0; i < strings.length; i++) {
+		ids[next[strings.groupOf(i)]++] = i;
+	}
+	return { ids, starts };
+}
 
 /** the id `strings.indexOf(name)` would give, through {@link dictionaryBuckets}; `-1` when the dictionary lacks it */
 function dictionaryIdOf(strings: SigDict, name: BrandedIdentifier): number {
 	let buckets = dictionaryBuckets.get(strings);
 	if(buckets === undefined) {
-		/* one pass over the 1.4 million entries: sizing them first meant walking all of them twice and a map
-		   lookup per entry to know where in its group the next one goes */
-		const grouped = new Map<number, number[]>();
-		for(let i = 0; i < strings.length; i++) {
-			const key = strings.groupOf(i);
-			const group = grouped.get(key);
-			if(group === undefined) {
-				grouped.set(key, [i]);
-			} else {
-				group.push(i);
-			}
-		}
-		buckets = new Map();
-		for(const [key, group] of grouped) {
-			buckets.set(key, Int32Array.from(group));
-		}
+		buckets = bucketsOf(strings);
 		dictionaryBuckets.set(strings, buckets);
 	}
-	const bucket = buckets.get(SigDict.keyOf(name));
+	const bytes = Buffer.from(name, 'utf8');
+	const group = SigDict.groupOfBytes(bytes);
 	/* ascending, so the first match is the one a scan from the front would have found */
-	for(const id of bucket ?? []) {
-		if(strings.at(id) === name) {
+	for(let at = buckets.starts[group]; at < buckets.starts[group + 1]; at++) {
+		const id = buckets.ids[at];
+		/* the bytes rule out nearly every name of the group without building it */
+		if(strings.spells(id, bytes) && strings.at(id) === name) {
 			return id;
 		}
 	}
@@ -386,7 +397,8 @@ export interface SigDbOpenOptions {
 /** a caller-supplied index/dictionary for {@link SigDatabase.openSync} (both derived from the source otherwise) */
 export interface OpenSyncOptions {
 	index?:   SigDbIndex;
-	strings?: SigDict;
+	/** the dictionary, or how to load it once the first name is asked for */
+	strings?: SigDict | (() => SigDict);
 }
 /** {@link SigDatabase.openSyncFrom} options: cache settings plus an optional precomputed hash/index/dictionary */
 export interface OpenSyncFromOptions extends SigDbOpenOptions, OpenSyncOptions {
@@ -545,14 +557,20 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 	 */
 	private readonly outlines = new Map<BrandedNamespace, { readonly latest: RVersion | undefined, readonly versions: ReadonlySet<string> }>();
 	private readonly fd:       number;
-	readonly strings:          SigDict;
+	/** the plain bundle file, `undefined` for an in-memory one */
+	private readonly file:     string | undefined;
+	/** what {@link packagesExporting} reads, derived (or read from where an earlier process left it) on the first call */
+	private exportKeys:        ExportKeys | undefined;
+	/** the dictionary, or how to load it: a bundle asked only for the versions it holds never needs its names */
+	private dictionary:        SigDict | (() => SigDict);
 	readonly index:            SigDbIndex;
 	readonly content:          SigDbContent | undefined;
 	private readonly cranBase: string;
-	private constructor(fd: number, strings: SigDict, index: SigDbIndex, content: SigDbContent | undefined, cranBase: string) {
+	private constructor(fd: number, file: string | undefined, strings: SigDict | (() => SigDict), index: SigDbIndex, content: SigDbContent | undefined, cranBase: string) {
 		super();
 		this.fd = fd;
-		this.strings = strings;
+		this.file = file;
+		this.dictionary = strings;
 		this.index = index;
 		this.content = content;
 		this.cranBase = cranBase;
@@ -561,7 +579,7 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 	/** Use an already-built {@link SigDb} directly, no file involved: its blobs start out in the cache, so a test needs only {@link SigDbBuilder} plus this. */
 	public static fromMemory(db: SigDb): SigDatabase {
 		const index: SigDbIndex = { byteCount: 0, dict: [0, 0], blobs: [], pkgs: db.pkgs, meta: db.meta };
-		const source = new SigDatabase(NoFile, SigDict.of(db.strings), index, db.content, db.cranBase ?? DefaultCranBase);
+		const source = new SigDatabase(NoFile, undefined, SigDict.of(db.strings), index, db.content, db.cranBase ?? DefaultCranBase);
 		db.blobs.forEach((blob, i) => source.blobCache.set(i, { blob }));
 		return source;
 	}
@@ -591,7 +609,7 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 			}
 		}
 		const cranBase = (header?.cranBase as string | undefined) ?? DefaultCranBase;
-		return new SigDatabase(fd, strings, index, header?.content as SigDbContent | undefined, cranBase);
+		return new SigDatabase(fd, plainFile, strings, index, header?.content as SigDbContent | undefined, cranBase);
 	}
 
 	/** open a `.sigs.ndjson`, `.br` or `.gz`; compressed sources are decompressed into a hash-keyed cache once */
@@ -612,6 +630,13 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 			plain = ensurePlainSync(source, { cacheDir: opts.cacheDir, hash: opts.hash, index: opts.index, bytes: opts.index?.byteCount });
 		}
 		return SigDatabase.openSync(plain, { index: opts.index, strings: opts.strings });
+	}
+
+	public get strings(): SigDict {
+		if(typeof this.dictionary === 'function') {
+			this.dictionary = this.dictionary();
+		}
+		return this.dictionary;
 	}
 
 	public has(pkg: BrandedNamespace): boolean {
@@ -682,33 +707,6 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 			}
 		}
 		return false;
-	}
-
-	/**
-	 * Whether `pkg` may offer the name with dictionary id `id`, deciding from the raw bytes of a blob not decoded yet: every `[id,` they hold may
-	 * start a function record, so their ids are a superset of the names the package has, kept for {@link mayOffer} as {@link nameIdsOfBlob}.
-	 */
-	private mayHoldNameId(pkg: BrandedNamespace, name: BrandedIdentifier): boolean {
-		const blobIdx = this.index.pkgs[pkg];
-		if(blobIdx === undefined || this.fd === NoFile || this.blobCache.has(blobIdx) || this.nameIdsOfBlob.has(blobIdx)) {
-			return true;
-		}
-		const [start, bytes] = this.index.blobs[blobIdx];
-		const buf = Buffer.allocUnsafe(bytes);
-		fs.readSync(this.fd, buf, 0, bytes, start);
-		const ids = new Set<number>();
-		for(let at = buf.indexOf(91); at >= 0; at = buf.indexOf(91, at + 1)) {
-			let num = 0;
-			let end = at + 1;
-			for(; end < bytes && buf[end] >= 48 && buf[end] <= 57; end++) {
-				num = num * 10 + buf[end] - 48;
-			}
-			if(end > at + 1 && buf[end] === 44) {
-				ids.add(num);
-			}
-		}
-		this.nameIdsOfBlob.set(blobIdx, Int32Array.from(ids).sort());
-		return this.mayOffer(pkg, name);
 	}
 
 	/** drop one decoded blob, for the shared budget to reclaim what it costs (see {@link keepBlob}) */
@@ -803,24 +801,26 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 		if(id < 0) {
 			return [];
 		}
-		const found: string[] = [];
-		for(const pkg in this.index.pkgs) {
-			if(this.mayHoldNameId(pkg, name) && this.mayOffer(pkg, name) && this.exportsNameId(pkg, id)) {
-				found.push(pkg);
-			}
-		}
-		return found.sort((a, b) => this.downloads(b) - this.downloads(a) || compareByCodeUnit(a, b));
+		const names = Object.keys(this.index.pkgs);
+		this.exportKeys ??= exportKeysFor(this.file, names.length, () => this.exportedPairs(names));
+		return this.exportKeys.ordinalsOf(id).map(ordinal => names[ordinal]).sort((a, b) => this.downloads(b) - this.downloads(a) || compareByCodeUnit(a, b));
 	}
 
 	/**
-	 * Whether the newest version of `pkg` exports the name with dictionary id `id`. The same answer
-	 * {@link lookup}'s `exported` gives, off the function records themselves: asking a package at a time is what
-	 * {@link packagesExporting} does, and deriving a whole export view per package to read one name out of it is not
+	 * Every `[name id, package ordinal]` the newest version of a package exports, the same answer {@link lookup}'s `exported` gives
+	 * off the function records themselves: deriving a whole export view per package to read the names out of it is not
 	 * worth the five arrays and the map it builds.
 	 */
-	private exportsNameId(pkg: BrandedNamespace, id: number): boolean {
-		const r = this.versionFns(pkg);
-		return r?.fns.idxs.some(i => r.blob.fns[i][0] === id && (r.blob.fns[i][3] & FnProp.Exported) !== 0) ?? false;
+	private *exportedPairs(names: readonly BrandedNamespace[]): Generator<readonly [number, number]> {
+		for(const [ordinal, pkg] of names.entries()) {
+			const r = this.versionFns(pkg);
+			for(const i of r?.fns.idxs ?? []) {
+				const fn = r?.blob.fns[i];
+				if(fn !== undefined && (fn[3] & FnProp.Exported) !== 0) {
+					yield [fn[0], ordinal];
+				}
+			}
+		}
 	}
 
 	/**
@@ -981,6 +981,8 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 	/** package name to shard indices, ordered by preference (current before full) */
 	private readonly routes:    Map<BrandedNamespace, number[]>;
 	private readonly cacheDir?: string;
+	/** the latest version per package asked for, as every name resolved asks for it and parsing it costs more than the lookup; at most one per package of the set */
+	private readonly latest = new Map<BrandedNamespace, RVersion | undefined>();
 
 	private constructor(manifest: SigDbManifest, baseDir: string, indices: SigDbIndex[], routes: Map<BrandedNamespace, number[]>, cacheDir?: string) {
 		super();
@@ -1089,7 +1091,8 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 			return existing;
 		}
 		const ref = this.manifest.shards[i];
-		const strings = ref.dict ? this.dictionaryStrings(ref.dict) : undefined;
+		const dict = ref.dict;
+		const strings = dict ? () => this.dictionaryStrings(dict) : undefined;
 		return this.opened[i] = SigDatabase.openSyncFrom(resolveSource(this.baseDir, ref.path),
 			{ cacheDir: this.cacheDir, hash: ref.hash, index: this.indices[i], strings });
 	}
@@ -1121,9 +1124,9 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 			return ref ? ensurePlain(resolveSource(this.baseDir, ref.path), { cacheDir: this.cacheDir, hash: ref.hash, indexless: true, bytes: ref.byteCount }) : Promise.resolve('');
 		});
 		await Promise.all([...shardJobs, ...dictJobs]);
-		// open each shard now so later synchronous queries never block
+		// open each shard and its dictionary now so later synchronous queries never block
 		for(const i of need) {
-			this.shard(i);
+			void this.shard(i).strings;
 		}
 	}
 
@@ -1251,6 +1254,13 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 
 	protected recordedLatest(pkg: BrandedNamespace): string {
 		return this.manifest.meta?.[pkg]?.[0] ?? '';
+	}
+
+	public override latestVersion(pkg: BrandedNamespace): RVersion | undefined {
+		if(!this.latest.has(pkg)) {
+			this.latest.set(pkg, super.latestVersion(pkg));
+		}
+		return this.latest.get(pkg);
 	}
 
 	/**

@@ -1,5 +1,5 @@
 import type { FlowrSearchLike } from '../search/flowr-search-builder';
-import type { FlowrSearchElement, FlowrSearchElements } from '../search/flowr-search';
+import type { FlowrSearchElements } from '../search/flowr-search';
 import type { MergeableRecord } from '../util/objects';
 import type { GeneratorNames } from '../search/search-executor/search-generators';
 import type { TransformerNames } from '../search/search-executor/search-transformer';
@@ -8,7 +8,7 @@ import type { LintingRuleConfig, LintingRuleMetadata, LintingRuleNames, LintingR
 import type { AsyncOrSync, DeepPartial, DeepReadonly } from 'ts-essentials';
 import type { LintingRuleTag } from './linter-tags';
 import { SourceLocation } from '../util/range';
-import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
+import type { FlowrAnalysisProvider } from '../project/flowr-analyzer';
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { assertUnreachable, isNotUndefined } from '../util/assert';
 import type { ReadOnlyFlowrAnalyzerContext } from '../project/context/flowr-analyzer-context';
@@ -38,25 +38,32 @@ export interface LinterRuleInformation<Config extends MergeableRecord = never> {
 	 * @see {@link executeLinterQuery} - reads this flag to pick the default rule set
 	 */
 	readonly activeByDefault?: boolean;
+	/**
+	 * The version of the rule. A version lower than 1.0.0 is considered to denote an in-development or unstable rule.
+	 * Version numbers should generally be increased according to the SemVer standard, with fixes to its behavior increasing the patch version, small behavior changes or default configuration changes increasing the minor version, and major behavior changes or non-backwards-compatible changes to its configuration object increasing the major version.
+	 */
+	readonly version:          string;
 }
 
 /**
  * The base interface for a linting rule, which contains all of its relevant settings.
  * The registry of valid linting rules is stored in {@link LintingRules}.
  */
-export interface LintingRule<Result extends LintingResult, Metadata extends MergeableRecord = never, Config extends MergeableRecord = never, Info = ParentInformation, Elements extends FlowrSearchElement<Info>[] = FlowrSearchElement<Info>[]> {
+export interface LintingRule<Result extends LintingResult, Metadata extends MergeableRecord = never, Config extends MergeableRecord = never, Info = ParentInformation, Elements extends FlowrSearchElements<Info> | never = FlowrSearchElements<Info>> {
 	/**
 	 * Creates a flowR search that will then be executed and whose results will be passed to {@link processSearchResult}.
 	 * The analyzer the rule runs on is handed in as well, so a search built from flowR's built-ins can read the ones
 	 * its {@link FlowrConfig} registered rather than the defaults.
 	 * In the future, additional optimizations and transformations may be applied to the search between this function and {@link processSearchResult}.
+	 * Note that, while the passed {@link FlowrAnalysisProvider} is non-readonly, adding additional files to it should be avoided, and it should be {@link FlowrAnalysisProvider.fork|forked} instead where possible.
 	 */
-	readonly createSearch:        (config: Config, data: ReadonlyFlowrAnalysisProvider) => FlowrSearchLike<Info, GeneratorNames, TransformerNames[], FlowrSearchElements<Info, Elements>>
+	readonly createSearch:        (config: Config, data: FlowrAnalysisProvider) => FlowrSearchLike<Info, GeneratorNames, TransformerNames[], Elements>
 	/**
 	 * Processes the search results of the search created through {@link createSearch}.
 	 * This function is expected to return the linting results from this rule for the given search, ie usually the given script file.
+	 * Note that, while the passed {@link FlowrAnalysisProvider} is non-readonly, adding additional files to it should be avoided, and it should be {@link FlowrAnalysisProvider.fork|forked} instead where possible.
 	 */
-	readonly processSearchResult: (elements: FlowrSearchElements<Info, Elements>, config: Config, data: ReadonlyFlowrAnalysisProvider) => AsyncOrSync<{
+	readonly processSearchResult: (elements: Elements, config: Config, data: FlowrAnalysisProvider) => AsyncOrSync<{
 		results:  Result[],
 		'.meta'?: Metadata
 	}>
@@ -117,19 +124,25 @@ export const LintQuickFix = {
 			default:
 				assertUnreachable(fix);
 		}
+	},
+	/** The fixes a finding offers to choose from: its {@link LintingResult#quickFix} first, then its {@link LintingResult#alternatives}, each a list of edits carried out together. */
+	choices(this: void, result: Pick<LintingResult, 'quickFix' | 'alternatives'>): readonly (readonly LintQuickFix[])[] {
+		return [result.quickFix ?? [], ...result.alternatives ?? []].filter(fix => fix.length > 0);
 	}
 } as const;
 
 /** A linting result for a single linting rule match. */
 export interface LintingResult {
 	/** The certainty of the linting result. */
-	readonly certainty:  LintingResultCertainty
-	/** If available, what to do to fix the linting result. */
-	readonly quickFix?:  LintQuickFix[]
+	readonly certainty:     LintingResultCertainty
+	/** If available, what to do to fix the linting result: the edits of one fix, which are carried out together. */
+	readonly quickFix?:     LintQuickFix[]
+	/** Other fixes to choose from instead of the {@link LintingResult#quickFix}, each again the edits carried out together, see {@link LintQuickFix.choices}. */
+	readonly alternatives?: readonly (readonly LintQuickFix[])[]
 	/** The node ID or IDs involved in this linting result, if applicable. */
-	readonly involvedId: NodeId | NodeId[] | undefined
+	readonly involvedId:    NodeId | NodeId[] | undefined
 	/** The source location where this linting result occurs */
-	readonly loc:        SourceLocation;
+	readonly loc:           SourceLocation | undefined;
 }
 
 export interface ConfiguredLintingRule<Name extends LintingRuleNames = LintingRuleNames> {

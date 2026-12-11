@@ -203,7 +203,8 @@ export const SEEDED_RANDOMNESS = {
 		// only finds proper randomness producers and consumers due to its config, but will not find all producers/consumers since not all existing deprecated functions will be in the config
 		certainty:   LintingRuleCertainty.BestEffort,
 		name:        'Seeded Randomness',
-		description: 'Finds randomness-based function calls not preceded by a random seed generation function. For consistent reproducibility, functions that use randomness should only be called after a constant random seed is set using a function like `set.seed`.'
+		description: 'Finds randomness-based function calls not preceded by a random seed generation function. For consistent reproducibility, functions that use randomness should only be called after a constant random seed is set using a function like `set.seed`.',
+		version:     '1.0.0'
 	},
 	prettyPrint: prettyPrintAt(result => `Function \`${result.function}\``, () => 'is called without a preceding random seed function like `set.seed`')
 } as const satisfies LintingRule<SeededRandomnessResult, SeededRandomnessMeta, SeededRandomnessConfig>;

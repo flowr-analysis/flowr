@@ -4,7 +4,7 @@ import { ArgProp, CallProp } from '../built-in-props';
 import { AnyType, RValueType, type GuardFacts, type RCondition, type RFailure } from '../guard-facts';
 import type { BrandedIdentifier } from '../identifier';
 import { base, fn, Primitive, replacement } from './define-helpers';
-import { Forced, sig } from './shared-signatures';
+import { Forced, sig, SigReplacesData } from './shared-signatures';
 import { all, any, Computes, each, fail as fails, is, not, Returns } from './guard-builders';
 
 const { Null, Logical, Integer, Double, Character, List, Function: Fn, Environment, Language, Expression } = RValueType;
@@ -175,7 +175,7 @@ export const PrimitiveLanguageGuardFacts: Readonly<Record<BrandedIdentifier, Gua
 	'UseMethod':       { asks: { generic: OneString("'generic' argument must be a character string") } },
 	'standardGeneric': { asks: { f: [fails(is('is.character'), "argument to 'standardGeneric' must be a non-empty character string"), fails(length('>=', 1), "argument to 'standardGeneric' must be a non-empty character string")] } },
 	'forceAndCall':    { asks: { n: [], FUN: [fails(is('is.function'), 'attempt to apply non-function')] } },
-	'Exec':            { asks: { expr: [fails(is('is.call'), '"expr" must be a call expression', { since: '4.4.0' })] }, opensFrame: true },
+	'Exec':            { asks: { expr: [fails(is('is.call'), '"expr" must be a call expression', { since: '4.4.0' })] }, opensFrame: true, missingOk: ['envir'] },
 	'declare':         Returns(Null),
 	'if':              { asks: { cond: Condition } },
 	'while':           { asks: { cond: Condition } },
@@ -228,5 +228,6 @@ export const PrimitiveLanguageDefinitions = [
 	fn(base('forceAndCall'), BuiltInProcName.DefaultReadAllArgs, { sig: sig({ n: Forced.Value, FUN: Forced.Value, '...': ArgProp.Value }) }, Primitive),
 	fn(base('Exec'), BuiltInProcName.DefaultReadAllArgs, { sig: sig({ expr: Forced.Value, envir: Forced.Value }) }, Primitive),
 	fn(base('declare'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ '...': 0 }) }, Primitive),
-	replacement(base('oldClass', 'storage.mode'), ['<-', '<<-'], { readIndices: true, props: CallProp.Scope })
+	replacement(base('oldClass'), ['<-', '<<-'], { readIndices: true, props: CallProp.Scope }),
+	replacement(base('storage.mode'), ['<-', '<<-'], { readIndices: true, props: CallProp.Scope, sig: SigReplacesData })
 ] as const satisfies AnyBuiltInDefinition[];

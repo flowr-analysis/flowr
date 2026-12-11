@@ -15,7 +15,9 @@ export enum PlaygroundBox {
 	/** what the functions of the script ask of their calls */
 	Contracts = 'contracts',
 	/** what the DESCRIPTION of the project says */
-	Project = 'project'
+	Project = 'project',
+	/** the plots and tables the script builds */
+	Entities = 'entities'
 }
 
 /**
@@ -110,8 +112,8 @@ export interface PlaygroundLinkParts {
 	readonly files?:      readonly { name: string, code: string }[];
 	/** what the page marks when it opens, and what alt-click toggles from there on */
 	readonly marks?:      readonly PlaygroundMark[];
-	/** the boxes that open folded away, for whatever the example is not about */
-	readonly collapsed?:  readonly PlaygroundBox[];
+	/** the tab of the panel the page opens on, else that of the first box a mark names */
+	readonly tab?:        PlaygroundBox;
 	/** where the cursor lands, as a slicing criterion (`12@sum`, `12:5`) or a bare line */
 	readonly at?:         string;
 	/** slice forward from the criterion rather than backward */
@@ -171,7 +173,7 @@ export const Playground = {
 	 * sits, and how the page is laid out.
 	 */
 	link(this: void, parts: PlaygroundLinkParts): string {
-		const { code, name, files = [], marks = [], collapsed = [], at, forward, dim, replOpen, wholeSlice, config = [], split, repl } = parts;
+		const { code, name, files = [], marks = [], tab, at, forward, dim, replOpen, wholeSlice, config = [], split, repl } = parts;
 		const base = parts.base ?? Playground.BaseRef;
 		/* one field for everything about the layout, with the trailing empty parts dropped */
 		const view = [
@@ -191,7 +193,7 @@ export const Playground = {
 			['o', files.length > 0 ? packForUrl(JSON.stringify(files.map(f => [f.name, f.code]))) : ''],
 			['k', config.length > 0 ? Playground.packConfig(config) : ''],
 			['h', Mark.compress(marks).join(',')],
-			['f', uniqueArray(collapsed).filter(box => (Object.values(PlaygroundBox) as string[]).includes(box)).join(',')],
+			['t', tab ?? ''],
 			['v', view.join(',')],
 			['p', position ?? '']
 		]);

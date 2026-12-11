@@ -9,6 +9,10 @@ import { RBasePackageStore } from '../../../src/data/r-base-packages.generated';
  * invariants the generator promises, so a bad regeneration is caught here rather than deep in dataflow.
  */
 describe('generated base-R export list (loader)', () => {
+	test('the native pipe is base R, though R exports no function of its name', () => {
+		/* `mtcars |> head()` in a notebook needed whatever package a cell attached */
+		expect(baseRExportOwner('|>')).toBe('base');
+	});
 	test('baseRExportOwner maps real base exports to their owning package', () => {
 		// spread across several base packages, so this actually exercises the grouped generated list
 		expect(baseRExportOwner('sd')).toBe('stats');

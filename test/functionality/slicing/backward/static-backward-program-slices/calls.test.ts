@@ -73,6 +73,18 @@ describe('Calls', { concurrent: false }, withShell(shell => {
 		const redefinedCaps: FlowrCapabilityId[] = [...caps, 'resolve-arguments', 'formals-named', 'unnamed-arguments', 'call-anonymous', 'lambda-syntax'];
 		assertSliced(label('A call does not see the body of a later redefinition', redefinedCaps),
 			shell, redefined, ['5@print'], 'f <- function(g) g(1)\nk <- f(function(x) x)\nprint(k)', { expectedSliceOutput: '[1] 1' });
+		/* each run of a function has a frame of its own, so a call in its body cannot dispatch to a method the body binds only later */
+		assertSliced(label('A call in a body does not see a later binding of the body', caps),
+			shell, 'f <- function(v, h) {\n  s <- sort(v)\n  min.x <- v[1] / h\n  s\n}\nprint(f(c(3, 1), 2))', ['2@s'], 'f <- function(v, h) s <- sort(v)', { expectedOutput: '[1] 1 3' });
+		/* a closure called only before the body binds a name reads it from further out, as R looks it up when the call runs */
+		assertSliced(label('A closure called before a later binding of the body does not see it', caps),
+			shell, 'x <- 1\nf <- function() {\n  g <- function() x\n  y <- g()\n  x <- 2\n  y\n}\nprint(f())', ['8@print'], 'x <- 1\nf <- function() {\n        g <- function() x\n        y <- g()\n        y\n    }\nprint(f())', { expectedOutput: '[1] 1' });
+		assertSliced(label('A closure called after a binding of the body sees it', caps),
+			shell, 'x <- 1\nf <- function() {\n  g <- function() x\n  x <- 2\n  y <- g()\n  y\n}\nprint(f())', ['8@print'], 'f <- function() {\n        g <- function() x\n        x <- 2\n        y <- g()\n        y\n    }\nprint(f())', { expectedOutput: '[1] 2' });
+		assertSliced(label('A closure the body hands out sees every binding of the body', caps),
+			shell, 'f <- function() {\n  g <- function() x\n  x <- 2\n  g\n}\nprint(f()())', ['6@print'], 'f <- function() {\n        g <- function() x\n        x <- 2\n        g\n    }\nprint(f()())', { expectedOutput: '[1] 2' });
+		assertSliced(label('A closure called on exit sees the bindings after the hook', caps),
+			shell, 'x <- 1\nf <- function() {\n  g <- function() x\n  on.exit(print(g()))\n  x <- 2\n  3\n}\nf()', ['4@print'], 'f <- function() {\n        g <- function() x\n        on.exit(print(g()))\n        x <- 2\n    }\nf()');
 		const nested = 'f <- function(g, a, b) {\n  x <- g(a + b) + b\n  print(x)\n  return(x)\n}\nk <- f(\\(x) { return(x * 2) }, 3, 4)\nprint(-k)\n';
 		assertSliced(label('Repeated redefinition keeps each call to its own copy', redefinedCaps),
 			shell, nested + nested + nested, ['7@print'], 'f <- function(g, a, b) {\n        x <- g(a + b) + b\n        return(x)\n    }\nk <- f(\\(x) { return(x * 2) }, 3, 4)\nprint(-k)', { minRVersion: MIN_VERSION_LAMBDA });
@@ -1202,6 +1214,13 @@ describe('Calls run in R', withShell(shell => {
 	});
 }));
 
+describe('conflicted preferences', withTreeSitter(parser => {
+	/* conflicted 1.2.1 drops a preference instead of binding it, so R cannot check these, but the slice has to keep what sets the preference */
+	const prefer = (how: string) => `suppressMessages({ library(conflicted); library(dplyr) })\nsuppressMessages(${how})\nx <- 1\nprint(as.vector(filter(1:5, rep(1, 2))))`;
+	assertSliceKeeps('conflicted prefers a package', parser, prefer('conflict_prefer("filter", "stats")'), '4@print', { kept: ['library(conflicted)', 'conflict_prefer("filter", "stats")'], dropped: ['x <- 1'] });
+	assertSliceKeeps('conflicted prefers a qualified name', parser, prefer('conflicts_prefer(stats::filter)'), '4@print', { kept: ['library(conflicted)', 'conflicts_prefer(stats::filter)'], dropped: ['x <- 1'] });
+}));
+
 describe('Calls checked against R', withTreeSitter(parser => {
 	function check(cases: readonly (readonly [string, string, string?])[]) {
 		for(const [name, code, dropped] of cases) {
@@ -1269,9 +1288,6 @@ describe('Calls checked against R', withTreeSitter(parser => {
 		['devices opened in a loop and closed in another', 'n <- 0\nfor(i in 1:3) { pdf(NULL); n <- n + 1 }\nfor(i in 1:2) dev.off()\nprint(names(dev.cur()))', 'n <- n + 1'],
 		['needs attaches a package', 'invisible(capture.output(needs::needs(tools), type = "message"))\nprint(file_ext("a.txt"))'],
 		['needs attaches a package named with its version', 'invisible(capture.output(needs::needs(tools = "4.0"), type = "message"))\nprint(file_ext("a.txt"))'],
-		['conflicted prefers a package', 'suppressMessages({ library(conflicted); library(dplyr) })\nsuppressMessages(conflict_prefer("filter", "stats"))\nprint(as.vector(filter(1:5, rep(1, 2))))'],
-		['a preference does not need the packages it overrules', 'library(conflicted)\nsuppressMessages(library(dplyr))\nsuppressMessages(conflict_prefer("filter", "stats"))\nx <- 1\nprint(as.vector(filter(1:5, rep(1, 2))))', 'x <- 1'],
-		['conflicted prefers a qualified name', 'suppressMessages({ library(conflicted); library(dplyr) })\nsuppressMessages(conflicts_prefer(stats::filter))\nprint(as.vector(filter(1:5, rep(1, 2))))'],
 		['an option set in a block is overwritten', '{ options(digits = 3) }\n{ options(digits = 5) }\nprint(pi)', 'digits = 3'],
 		['an option set under if(TRUE) is overwritten', 'if(TRUE) options(digits = 3)\nif(TRUE) options(digits = 5)\nprint(pi)', 'digits = 3'],
 		['a block handing on the old options', 'old <- { options(digits = 3) }\noptions(digits = 5)\noptions(old)\nprint(pi)'],
@@ -1525,7 +1541,7 @@ describe('Primer', { concurrent: false }, withShell(shell => {
 			['muffled in braces', 'options(warn = 2)\n', '7@print', 'f <- function() "after"\noptions(warn = 2)\n', 'withCallingHandlers(f(), warning = function(w) { invokeRestart("muffleWarning") })', '[1] "after"'],
 			['not muffled', 'options(warn = 2)\n', '7@print', fn + 'options(warn = 2)\n', 'withCallingHandlers(f(), warning = function(w) 1)', '[1] "aborted"'],
 			['muffled messages only', 'options(warn = 2)\n', '7@print', fn + 'options(warn = 2)\n', 'withCallingHandlers(f(), message = function(m) invokeRestart("muffleMessage"))', '[1] "aborted"'],
-			['branch', 'if(runif(1) < 2) options(warn = 2)\n', '7@print', fn + 'if(runif(1) < 2) options(warn = 2)\n', 'f()', '[1] "aborted"'],
+			['branch', 'if(nchar(Sys.getenv("R_FLOWR_UNSET")) == 0) options(warn = 2)\n', '7@print', fn + 'if(nchar(Sys.getenv("R_FLOWR_UNSET")) == 0) options(warn = 2)\n', 'f()', '[1] "aborted"'],
 			['in function', 'g <- function() options(warn = 2)\ng()\n', '8@print', fn + 'g <- function() options(warn = 2)\ng()\n', 'f()', '[1] "aborted"'],
 			['restore', 'options(warn = 0)\nop <- options(warn = 2)\noptions(op)\n', '9@print', fn + 'options(warn = 0)\nop <- options(warn = 2)\noptions(op)\n', 'f()', '[1] "after"'],
 		] as const) {

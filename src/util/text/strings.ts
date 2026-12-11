@@ -27,16 +27,27 @@ export function isSubsequence(needle: string, hay: string): boolean {
 }
 
 /**
+ * The one way flowR matches a typed `needle` against names it offers, so every completion feels the same.
  * The `candidates` that start with `needle`, or -- if none do -- those that contain it as a
- * {@link isSubsequence|subsequence} (case-insensitive). `needle` itself is never returned.
+ * {@link isSubsequence|subsequence} (case-insensitive). Of these, only the closest are kept: those with a
+ * word starting with it, else those with it in one piece, else all. A leading sigil may stand apart, so `@ent`
+ * finds `@inspect-entity`, but not `@ambient-access`. `needle` itself is never returned.
+ * @param textOf - The text a candidate is matched by, if it is no string itself
  */
-export function matchByPrefixOrSubsequence(candidates: readonly string[], needle: string): string[] {
-	const prefixed = candidates.filter(c => c.startsWith(needle) && c !== needle);
+export function matchByPrefixOrSubsequence<T = string>(candidates: readonly T[], needle: string, textOf: (candidate: T) => string = String): T[] {
+	const others = candidates.map(c => ({ c, text: textOf(c) })).filter(({ text }) => text !== needle);
+	const prefixed = others.filter(({ text }) => text.startsWith(needle));
 	if(prefixed.length > 0) {
-		return prefixed;
+		return prefixed.map(({ c }) => c);
 	}
 	const lower = needle.toLowerCase();
-	return candidates.filter(c => c !== needle && isSubsequence(lower, c.toLowerCase()));
+	const fuzzy = others.map(({ c, text }) => ({ c, text: text.toLowerCase() })).filter(({ text }) => isSubsequence(lower, text));
+	const word = lower.replace(/^\W+/, '');
+	const startsWord = new RegExp(`(?<![a-z0-9])${escapeRegex(word)}`);
+	const closest = [(text: string) => startsWord.test(text), (text: string) => text.includes(word)]
+		.map(close => fuzzy.filter(({ text }) => close(text)))
+		.find(found => found.length > 0);
+	return (closest ?? fuzzy).map(({ c }) => c);
 }
 
 /** Removes all whitespace in the given string */

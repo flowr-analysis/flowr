@@ -25,6 +25,7 @@ import type { BuiltInFlowrPluginArgs, BuiltInFlowrPluginName } from './project/p
 import { type FlowrGasConfig, GasWikiRef } from './gas';
 import type { InputClassifierConfig } from './queries/catalog/input-sources-query/simple-input-classifier';
 import { InputType } from './queries/catalog/input-sources-query/input-types';
+import { CellMoves, type CellRuns, RunsPerCell } from './notebook/runs-per-cell';
 import { uniqueArray } from './util/collections/arrays';
 import { SecureMode } from './util/secure-mode';
 import type { BrandedNamespace } from './dataflow/environments/identifier';
@@ -97,10 +98,20 @@ export interface FlowrLaxSourcingOptions extends MergeableRecord {
 	 */
 	readonly applyReplacements?:    Record<string, string>[]
 	readonly assumeFilesExist?:     boolean
+	readonly unseenMethods?:        boolean
 }
 
 export type ConfigPlugin<T extends BuiltInFlowrPluginName | string> =
-	T | string | (T extends BuiltInFlowrPluginName ? [T, BuiltInFlowrPluginArgs<T>] : [string, unknown[]]);
+	T | string | (T extends BuiltInFlowrPluginName ? [T, BuiltInFlowrPluginArgs<T>?] : [string, unknown[]?]);
+
+/**
+ * A plugin name or a `[name, args]` tuple. The args reach the plugin constructor and override what the config
+ * says (e.g., the on-demand mirrors), so an untrusted config keeps the plugin but loses its args.
+ */
+const ConfigPluginsSchema = Joi.array().items(Joi.alternatives().try(
+	Joi.string(),
+	Joi.array().ordered(Joi.string().required(), securitySensitive(Joi.array().items(Joi.any()))).min(1).max(2)
+));
 
 /** One {@link FlowrConfig.specializeConfig} entry: a config overwrite, optionally `inherit`ing another kind's overwrite (own keys win). */
 export type SpecializeConfigEntry = DeepPartial<FlowrConfig> & { readonly inherit?: ProjectKind };
@@ -119,6 +130,33 @@ export type WritableFlowrConfig = Writable<FlowrConfig>;
  * Deliberately not a `MergeableRecord`: an index signature turns `keyof` into `string`, which swallows the
  * literal keys `AutocompletablePaths` needs for `FlowrConfig::configure` and `linkConfig` to complete.
  */
+/** Whether the inline code of a notebook's text forms one cell per text block between two code chunks or one per line. */
+export type InlineCellGrouping = 'block' | 'line';
+
+/** How flowR splits notebooks into cells and how many orders of their cells it works through. */
+export interface NotebookConfig {
+	/** how the inline code of the text forms cells (default `block`) */
+	readonly inlineCells:        InlineCellGrouping
+	/** how often an order runs each code cell and each inline code of the text (default {@link RunsPerCell.Once} for both, as knitting does) */
+	readonly runsPerCell:        CellRuns
+	/** which cell an order may run next after the last one (default {@link CellMoves.Any}) */
+	readonly moves:              CellMoves
+	/** how many orders of the cells the cell-order query and the playground count at most (default 256) */
+	readonly countedOrders:      number
+	/** how many states of the session the cell-order query at most goes through to count exactly the orders that run all cells once (default 200,000), within `orderSearchSeconds` */
+	readonly countedStates:      number
+	/** how many of the orders that run all cells the playground shows (default 4) */
+	readonly shownOrders:        number
+	/** how many orders that run all cells the playground saves at most when downloading them (default 100,000) */
+	readonly downloadedOrders:   number
+	/** how many seconds the cell-order query at most counts the orders that run all cells, searches for the first of them, and for a statement to move out of a cycle, and the playground searches for them before it saves those it found as a file (default 5), as large notebooks and cells that may run again can make the search take minutes */
+	readonly orderSearchSeconds: number
+	/** how many random walks through the orders the cell-order query makes to estimate their number when it could not count them all (default 1,000), within `orderSearchSeconds` */
+	readonly estimateProbes:     number
+	/** whether a cell evaluating code flowR cannot see (`eval(parse(text = paste0(name, " <- 1")))`) may bind any name, as a `load` of unknown names does; unset, the cell-order query assumes it and every other analysis (the linter rules) does not */
+	readonly evalBindsAny?:      boolean
+}
+
 export interface FlowrConfig {
 	readonly logLevel?:         LogLevelName
 	readonly ignoreSourceCalls: boolean
@@ -182,6 +220,7 @@ export interface FlowrConfig {
 			notebookExtensions?:    string[]
 		}
 	}
+	readonly notebook: NotebookConfig
 	readonly linter: {
 		readonly disabledRules: string[]
 		/**
@@ -332,6 +371,16 @@ export interface FlowrConfig {
 				readonly alwaysWithEdits: boolean;
 				readonly minFiles:        number
 			}
+		}
+		readonly dataflow: {
+			/** Hand out the last dataflow analysis again if the files did not change besides their comments, which costs next to nothing. */
+			readonly reuse:         boolean;
+			/** Resume the analysis of a file after its last unchanged top-level statement, from checkpoints the analysis before kept, see {@link checkpoints}. */
+			readonly activated:     boolean;
+			/** After how many of the last top-level statements to keep a checkpoint to resume from (each copies the graph). */
+			readonly checkpoints:   number;
+			/** Keep checkpoints only for files with at least this many top-level statements. */
+			readonly minStatements: number;
 		}
 	}
 
@@ -643,8 +692,9 @@ export const FlowrConfig = {
 				queryStats:          true,
 				showPlugins:         false,
 			},
-			project: { resolveUnknownPathsOnDisk: true, failOnInaccessiblePath: false, assumeImplicitEcho: true },
-			linter:  {
+			project:  { resolveUnknownPathsOnDisk: true, failOnInaccessiblePath: false, assumeImplicitEcho: true },
+			notebook: { inlineCells: 'block', runsPerCell: { code: RunsPerCell.Once, inline: RunsPerCell.Once }, moves: CellMoves.Any, countedOrders: 256, countedStates: 200_000, shownOrders: 4, downloadedOrders: 100_000, orderSearchSeconds: 5, estimateProbes: 1000 },
+			linter:   {
 				/* tests and the R CMD check rules only make sense for a package, which re-enables them below */
 				disabledRules: ['software-has-tests'],
 				disabledTags:  ['cmd-check']
@@ -676,7 +726,8 @@ export const FlowrConfig = {
 					inferWorkingDirectory: InferWorkingDirectory.ActiveScript,
 					searchPath:            [],
 					repeatedSourceLimit:   2,
-					assumeFilesExist:      false
+					assumeFilesExist:      false,
+					unseenMethods:         false
 				},
 				transitiveSideEffectRounds: DefaultTransitiveSideEffectRounds,
 				maxOverlayDepth:            DefaultMaxOverlayDepth,
@@ -693,7 +744,8 @@ export const FlowrConfig = {
 				parsing:           {
 					activated:  false,
 					heuristics: { activated: true, mtime: true, linesFrom: 500, bytesFrom: 50_000, alwaysWithEdits: false, minFiles: 1 }
-				}
+				},
+				dataflow: { reuse: true, activated: false, checkpoints: 2, minStatements: 0 }
 			},
 			gas: {
 				thresholds: { memory: { problematic: 0.7,       critical: 0.9 }, timeMs: { problematic: 100_000,   critical: 120_000 } },
@@ -719,12 +771,12 @@ export const FlowrConfig = {
 				drawingWritesDevice: Joi.boolean().optional().description('Whether calls drawing on a graphics device (e.g., `plot`) count as writing to it, which the ambient state queries then report.')
 			}).optional().description('Semantics regarding the global state (options, devices, files, ...) calls access.')
 		}).description('Configure language semantics and how flowR handles them.'),
-		defaultPlugins: Joi.array().items(Joi.alternatives().try(Joi.string(), Joi.array().ordered(Joi.string(), Joi.array().items(Joi.any())).length(2))).optional().description('The default plugins to load when creating a new instance of FlowrAnalyzer'),
+		defaultPlugins: ConfigPluginsSchema.optional().description('The default plugins to load when creating a new instance of FlowrAnalyzer'),
 		repl:           Joi.object({
 			quickStats:          Joi.boolean().optional().description('Whether to show quick stats in the REPL after each evaluation.'),
 			dfProcessorHeat:     Joi.boolean().optional().description('This instruments the dataflow processors to count how often each processor is called.'),
 			hints:               Joi.boolean().optional().description('Whether to show dim inline hints on the empty prompt (automatically disabled on non-interactive terminals).'),
-			plugins:             Joi.array().items(Joi.alternatives().try(Joi.string(), Joi.array().ordered(Joi.string(), Joi.array().items(Joi.any())).length(2))).optional().description('The plugins to load in REPL mode'),
+			plugins:             ConfigPluginsSchema.optional().description('The plugins to load in REPL mode'),
 			autoUseFileProtocol: Joi.boolean().optional().description('Prepend the file protocol to a repl input that looks like a path, instead of only warning about it.'),
 			queryStats:          Joi.boolean().optional().description('Whether `:query` closes with the line stating how long the queries took (`:query*` never prints it).'),
 			showPlugins:         Joi.boolean().optional().description('Whether `:version` grays out the plugins that did not activate during the last analysis.')
@@ -751,6 +803,21 @@ export const FlowrConfig = {
 				notebookExtensions:    Joi.array().items(Joi.string()).optional().description('File extensions marking a notebook.')
 			}).optional().description('Overrides for the signals flowR uses to classify the project kind.')
 		}).description('Project specific configuration options.'),
+		notebook: Joi.object({
+			inlineCells: Joi.string().valid('block', 'line').optional().description('Whether the inline code of a notebook\'s text forms one cell per text block between two code chunks (`block`) or one per line (`line`).'),
+			runsPerCell: Joi.object({
+				code:   Joi.string().valid(...Object.values(RunsPerCell)).optional().description('How often an order runs each code cell: exactly once (`once`, as knitting does), `at-most-once`, `at-least-once`, or any number of times (`any`), as a live session may.'),
+				inline: Joi.string().valid(...Object.values(RunsPerCell)).optional().description('How often an order runs each inline code of the text, with the same choices as for code cells.')
+			}).optional().description('How often an order runs each cell.'),
+			moves:              Joi.string().valid(...Object.values(CellMoves)).optional().description('Which cell an order may run next after the last one: any, never one above it (`never-jump-back`), never more than the next one (`never-jump-ahead`), or only the last again or one that did not run yet (`blocks`).'),
+			countedOrders:      Joi.number().integer().min(1).optional().description('How many orders of the cells the cell-order query and the playground count at most.'),
+			countedStates:      Joi.number().integer().min(1).optional().description('How many states of the session the cell-order query at most goes through to count exactly the orders that run all cells once.'),
+			estimateProbes:     Joi.number().integer().min(0).optional().description('How many random walks through the orders the cell-order query makes to estimate their number when it could not count them all.'),
+			shownOrders:        Joi.number().integer().min(0).optional().description('How many of the orders that run all cells the playground shows.'),
+			downloadedOrders:   Joi.number().integer().min(1).optional().description('How many orders that run all cells the playground saves at most when downloading them.'),
+			orderSearchSeconds: Joi.number().min(0).optional().description('How many seconds the cell-order query at most counts the orders that run all cells, searches for the first of them, and for a statement to move out of a cycle, and the playground searches for them before it saves those it found as a file.'),
+			evalBindsAny:       Joi.boolean().optional().description('Whether a cell evaluating code flowR cannot see may bind any name, see the cell-order query; unset, only that query assumes it.')
+		}).optional().description('How flowR splits notebooks into cells and how many orders of their cells it works through.'),
 		linter: Joi.object({
 			disabledRules: Joi.array().items(Joi.string()).description('Linting rule names excluded from the default rule set (a rule requested explicitly via a linter query still runs). Usually set per project kind via specializeConfig.'),
 			disabledTags:  Joi.array().items(Joi.string()).optional().description('Linting rule tags whose rules are excluded from the default rule set (a rule requested explicitly via a linter query still runs). By default the cmd-check rules are disabled for everything but a package; a configured list replaces that default.')
@@ -796,7 +863,7 @@ export const FlowrConfig = {
 				warmInBackground:            Joi.boolean().optional().description('Decompress the hot shards (base + most-downloaded) in a background task on startup so the first library() lookup is warm (default false; for long-running servers/REPLs).'),
 				additionalPaths:             securitySensitive(Joi.array().items(Joi.string()).optional()).description('Extra directories or bundle/manifest files searched for signature databases (alongside the shipped default and $FLOWR_SIGDB_DIR); a downloaded full-history bundle placed here is mounted automatically.'),
 				downloadRepo:                securitySensitive(Joi.string().optional()).description('GitHub owner/repo the full-history bundle is downloaded from via ":signature download" (default "flowr-analysis/flowr"; the release tag comes from the committed sigdb.remote.json unless a version is given).'),
-				autoSync:                    Joi.boolean().optional().description('On startup, re-download shards whose committed sigdb.remote.json hash no longer matches the cache, in the background (default false; opt-in network sync after a git pull).'),
+				autoSync:                    securitySensitive(Joi.boolean().optional()).description('On startup, re-download shards whose committed sigdb.remote.json hash no longer matches the cache, in the background (default false; opt-in network sync after a git pull).'),
 				installedLibrary:            Joi.object({
 					enabled:           Joi.boolean().required().description('Recover packages no signature database knows from their installed copy (default false).'),
 					paths:             securitySensitive(Joi.array().items(Joi.string()).optional()).description('Library directories to search; when empty they are discovered from the environment and the project.'),
@@ -831,7 +898,7 @@ export const FlowrConfig = {
 			transitiveSideEffectRounds: Joi.number().min(1).optional().description(`How many rounds the transitive side-effect fixpoint may run before it is cut off (default ${DefaultTransitiveSideEffectRounds}); the propagation stops on its own as soon as a round adds nothing.`),
 			maxOverlayDepth:            Joi.number().min(0).optional().description(`How many binding overlays may stack on one environment frame before a write flattens them (default ${DefaultMaxOverlayDepth}); a pure performance knob, trading lookup cost against copy cost without changing any result.`),
 			instrument:                 Joi.object({
-				dataflowExtractors: Joi.any().optional().description('These keys are only intended for use within code, allowing to instrument the dataflow analyzer!')
+				dataflowExtractors: securitySensitive(Joi.any().optional()).description('These keys are only intended for use within code, allowing to instrument the dataflow analyzer!')
 			}),
 			resolveSource: Joi.object({
 				dropPaths:             Joi.string().valid(...Object.values(DropPathsOption)).description('Allow to drop the first or all parts of the sourced path, if it is relative.'),
@@ -840,7 +907,8 @@ export const FlowrConfig = {
 				searchPath:            Joi.array().items(Joi.string()).description('Additionally search in these paths.'),
 				repeatedSourceLimit:   Joi.number().optional().description('How often the same file can be sourced within a single run? Please be aware: in case of cyclic sources this may not reach a fixpoint so give this a sensible limit.'),
 				applyReplacements:     regexOption(Joi.array().items(Joi.object())).description('Provide name replacements for loaded files'),
-				assumeFilesExist:      Joi.boolean().optional().description('Assume a sourced file is always there, making what it defines certain instead of conditional on the source call.')
+				assumeFilesExist:      Joi.boolean().optional().description('Assume a sourced file is always there, making what it defines certain instead of conditional on the source call.'),
+				unseenMethods:         Joi.boolean().optional().description('Whether a sourced file flowR cannot read may bind S3/S4 methods that later calls dispatch to. This is sound, but chains every later call that may dispatch, so it is off by default.')
 			}).optional().description('If lax source calls are active, flowR searches for sourced files much more freely, based on the configurations you give it. This option is only in effect if `ignoreSourceCalls` is set to false.'),
 			slicer: Joi.object({
 				threshold:  Joi.number().optional().description('The maximum number of iterations to perform on a single function call during slicing.'),
@@ -870,6 +938,12 @@ export const FlowrConfig = {
 					alwaysWithEdits: Joi.boolean().optional().description('Always take the incremental path whenever there is a computed edit region, regardless of the other thresholds.'),
 					minFiles:        Joi.number().min(1).optional().description('Only apply these heuristics once the project has at least this many files loaded.'),
 				}),
+			}),
+			dataflow: Joi.object({
+				reuse:         Joi.boolean().optional().description('Hand out the last dataflow analysis again if the files did not change besides their comments.'),
+				activated:     Joi.boolean().description('Resume the analysis of a file after its last unchanged top-level statement, from checkpoints the analysis before kept.'),
+				checkpoints:   Joi.number().integer().min(0).optional().description('After how many of the last top-level statements to keep a checkpoint to resume from (each copies the graph).'),
+				minStatements: Joi.number().integer().min(0).optional().description('Keep checkpoints only for files with at least this many top-level statements.'),
 			}),
 		}),
 		gas: Joi.object({
@@ -946,7 +1020,7 @@ export const FlowrConfig = {
 	},
 	/** Like {@link FlowrConfig.dropSecuritySensitive}, but in {@link SecureMode} also drops the {@link FlowrConfig.regexPaths}. */
 	dropUntrusted(this: void, raw: unknown): string[] {
-		const dropped = FlowrConfig.dropSecuritySensitive(raw);
+		const dropped = [...dropPrototypeKeys(raw, ''), ...FlowrConfig.dropSecuritySensitive(raw)];
 		return SecureMode.isEnabled() ? [...dropped, ...FlowrConfig.regexPaths().flatMap(p => dropPath(raw, p, ''))] : dropped;
 	},
 	/** Creates a new flowr config that has the updated values. */
@@ -1133,6 +1207,7 @@ function taggedPaths(meta: string): readonly (readonly string[])[] {
 interface JoiDescription {
 	readonly keys?:    Record<string, JoiDescription>
 	readonly items?:   readonly JoiDescription[]
+	readonly ordered?: readonly JoiDescription[]
 	readonly matches?: readonly { readonly schema?: JoiDescription }[]
 	readonly metas?:   readonly Record<string, unknown>[]
 }
@@ -1146,8 +1221,31 @@ function collectTaggedPaths(d: JoiDescription | undefined, meta: string, at: rea
 	return [
 		...Object.entries(d.keys ?? {}).flatMap(([k, v]) => collectTaggedPaths(v, meta, [...at, k])),
 		...(d.items ?? []).flatMap(i => collectTaggedPaths(i, meta, [...at, '*'])),
+		...(d.ordered ?? []).flatMap((o, i) => collectTaggedPaths(o, meta, [...at, String(i)])),
 		...(d.matches ?? []).flatMap(m => collectTaggedPaths(m.schema, meta, at))
 	];
+}
+
+/**
+ * Removes every own `__proto__` key: merging the config assigns it as the prototype, which hides the options below it
+ * from {@link dropPath} while reads still find them (e.g. `specializeConfig.package.solver.sigdb.__proto__.downloadRepo`).
+ */
+function dropPrototypeKeys(obj: unknown, at: string): string[] {
+	if(obj === null || typeof obj !== 'object') {
+		return [];
+	}
+	const record = obj as Record<string, unknown>;
+	const dropped: string[] = [];
+	for(const key of Object.keys(record)) {
+		const next = at === '' ? key : `${at}.${key}`;
+		if(key === '__proto__') {
+			Reflect.deleteProperty(record, key);
+			dropped.push(next);
+		} else {
+			dropped.push(...dropPrototypeKeys(record[key], next));
+		}
+	}
+	return dropped;
 }
 
 function dropPath(obj: unknown, path: readonly string[], at: string): string[] {
@@ -1157,11 +1255,13 @@ function dropPath(obj: unknown, path: readonly string[], at: string): string[] {
 	const [head, ...rest] = path;
 	const record = obj as Record<string, unknown>;
 	const dropped: string[] = [];
-	for(const key of head === '*' ? Object.keys(record) : Object.hasOwn(record, head) ? [head] : []) {
+	const keys = head === '*' ? Object.keys(record) : Object.hasOwn(record, head) ? [head] : [];
+	// back to front, so removing an array element does not shift the ones still to visit
+	for(const key of Array.isArray(obj) ? keys.reverse() : keys) {
 		const next = at === '' ? key : `${at}.${key}`;
 		if(rest.length > 0) {
 			dropped.push(...dropPath(record[key], rest, next));
-		} else if(Reflect.deleteProperty(record, key)) {
+		} else if(Array.isArray(obj) ? obj.splice(Number(key), 1).length > 0 : Reflect.deleteProperty(record, key)) {
 			dropped.push(next);
 		}
 	}

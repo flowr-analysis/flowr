@@ -166,6 +166,12 @@ export class Environment implements IEnvironment {
 		return this.frame;
 	}
 
+	/** Marks {@link memory} as shared, so the next write to this forks it, and hands it out for a copy to hold on to. */
+	public shareMemory(): Frame {
+		this.sharedMemory = true;
+		return this.frame;
+	}
+
 	/** Whether `other` holds the very bindings this does. */
 	public sameMemoryAs(other: Environment): boolean {
 		return this === other || this.frame === other.frame;
@@ -265,8 +271,8 @@ export class Environment implements IEnvironment {
 			this.cache?.delete(marker);
 		}
 		definition = isolateCds(definition);
-		/* a maybe definition joins the existing ones; the array may be shared with clones, so replace instead of push */
-		const existing = definition.cds === undefined ? undefined : this.lookup(name);
+		/* a maybe definition joins the existing ones, replacing an earlier version of itself (made at the same place by the same call), which would pile up with every call; the array may be shared with clones, so replace instead of push */
+		const existing = definition.cds === undefined ? undefined : this.lookup(name)?.filter(d => d.nodeId !== definition.nodeId || d.definedAt !== definition.definedAt);
 		this.writableMemory.set(name, existing === undefined ? [definition] : [...existing, definition]);
 	}
 
@@ -511,7 +517,7 @@ function isolateCds<D extends IdentifierDefinition>(definition: D): D {
 /** Walks up to the global environment (see {@link Environment#globalEnv}), falling back to the last non-builtin env. */
 function findGlobalEnvironment(this: void, env: Environment): Environment {
 	let current = env;
-	while(!current.globalEnv && !current.parent.builtInEnv) {
+	while(!current.globalEnv && !current.builtInEnv && !current.parent.builtInEnv) {
 		current = current.parent;
 	}
 	return current;

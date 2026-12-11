@@ -2,7 +2,8 @@ import type { BrandedIdentifier } from '../../environments/identifier';
 import type { GuardFactsLookup } from '../../environments/guard-facts';
 import { s3GroupGenericOf } from '../../environments/group-generics';
 import { RGroupMethodGuards } from '../../../data/r-group-method-guards.generated';
-import { GuardTerm } from './guard-term';
+import { GuardFn, GuardTerm } from './guard-term';
+import { getOrSet } from '../../../util/collections/defaultmap';
 
 /**
  * What a value of a class vector R makes, like `c("POSIXct", "POSIXt")`, runs for a member of a group generic, and what that asks:
@@ -24,11 +25,19 @@ const OfTheFrame: ReadonlySet<BrandedIdentifier> = new Set(['nargs', 'missing', 
 
 /** The condition with every part that reads the frame of the method weakened into `TRUE`, the condition being in negation normal form. */
 function withoutFrame(this: void, term: GuardTerm): GuardTerm {
-	if(GuardTerm.isCall(term) && term.known && (term.fn === '&&' || term.fn === '||')) {
+	if(!OfTheFrame.values().some(fn => GuardTerm.mentions(term, fn))) {
+		return term;
+	} else if(GuardTerm.isCall(term) && term.known && (term.fn === GuardFn.And || term.fn === GuardFn.Or)) {
 		const operands = term.args.map(a => withoutFrame(a.value));
-		return term.fn === '&&' ? GuardTerm.all(...operands) : GuardTerm.any(...operands);
+		return term.fn === GuardFn.And ? GuardTerm.allOf(operands) : GuardTerm.anyOf(operands);
 	}
-	return [...OfTheFrame].some(fn => GuardTerm.mentions(term, fn)) ? GuardTerm.True : term;
+	return GuardTerm.True;
+}
+
+/** the methods of the member with their conditions {@link withoutFrame|without the frame}, worked out once, as they are R's own */
+const weakened = new Map<string, readonly GroupMethodGuard[]>();
+function methodsOf(this: void, name: BrandedIdentifier): readonly GroupMethodGuard[] {
+	return getOrSet(weakened, String(name), () => (RGroupMethodGuards()[String(name)] ?? []).map(e => ({ ...e, requires: withoutFrame(e.requires) })));
 }
 
 /** The operands a member of the group dispatches on: both of an operator, the first one else. */
@@ -45,28 +54,29 @@ export function dispatchedOperands(this: void, name: BrandedIdentifier): number 
  * @param excluded  - the classes with a method of the program, which may run instead
  */
 export function groupMethodConditions(this: void, name: BrandedIdentifier, operands: readonly (GuardTerm | undefined)[], excluded: ReadonlySet<string>, facts?: GuardFactsLookup): GuardTerm[] {
-	const entries = RGroupMethodGuards()[String(name)] ?? [];
 	const dispatched = operands.slice(0, dispatchedOperands(name));
 	/* the classes asking the same, so that each operand needs only one condition for them */
 	const byAsked = new Map<string, { readonly asked: GuardTerm, readonly classes: (readonly string[])[] }>();
-	for(const { classes, formals, requires } of entries.filter(e => !e.classes.some(c => excluded.has(c)))) {
-		const asked = GuardTerm.substituteCondition(withoutFrame(requires), new Map(formals.slice(0, dispatched.length).flatMap((f, at) => {
+	for(const { classes, formals, requires } of methodsOf(name).filter(e => !e.classes.some(c => excluded.has(c)))) {
+		const asked = GuardTerm.substituteCondition(requires, new Map(formals.slice(0, dispatched.length).flatMap((f, at) => {
 			const operand = dispatched[at];
 			return operand === undefined ? [] : [[f, operand] as const];
 		})), undefined, facts);
 		const key = GuardTerm.render(asked);
 		if(!GuardTerm.isTrue(asked)) {
-			byAsked.set(key, { asked, classes: [...byAsked.get(key)?.classes ?? [], classes] });
+			const known = byAsked.get(key)?.classes ?? [];
+			known.push(classes);
+			byAsked.set(key, { asked, classes: known });
 		}
 	}
-	return [...byAsked.values()].flatMap(({ asked, classes }) => dispatched.flatMap((operand, at) => {
+	return byAsked.values().flatMap(({ asked, classes }) => dispatched.flatMap((operand, at) => {
 		/* the other operand having a class may bring a method of its own */
 		const others = dispatched.filter((_, i) => i !== at);
 		if(operand === undefined || operand.kind === 'constant' || others.includes(undefined)) {
 			return [];
 		}
-		const notOfClass = classes.map(cls => GuardTerm.known('!', GuardTerm.known('identical', GuardTerm.known('oldClass', operand), cls.length === 1 ? GuardTerm.string(cls[0]) : GuardTerm.known('c', ...cls.map(GuardTerm.string)))));
-		const classed = (others as GuardTerm[]).filter(o => o.kind !== 'constant').map(o => GuardTerm.known('is.object', o));
-		return [GuardTerm.any(GuardTerm.all(...notOfClass), ...classed, asked)];
-	}));
+		const notOfClass = classes.map(cls => GuardTerm.known(GuardFn.Not, GuardTerm.known(GuardFn.Identical, GuardTerm.known(GuardFn.OldClass, operand), cls.length === 1 ? GuardTerm.string(cls[0]) : GuardTerm.knownOf(GuardFn.Combine, cls.map(GuardTerm.string)))));
+		const classed = (others as GuardTerm[]).filter(o => o.kind !== 'constant').map(o => GuardTerm.known(GuardFn.IsObject, o));
+		return [GuardTerm.anyOf([GuardTerm.allOf(notOfClass), ...classed, asked])];
+	})).toArray();
 }

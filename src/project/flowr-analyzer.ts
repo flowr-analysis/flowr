@@ -1,4 +1,4 @@
-import type { FlowrConfig } from '../config';
+import { FlowrConfig } from '../config';
 import type { DeepPartial } from 'ts-essentials';
 import { type KnownParser, type KnownParserInformation, ParserName } from '../r-bridge/parser';
 import { executeQueries, Query, type Queries, type QueryArgumentsWithType, type QueryResults, type SingleQueryResult, type SupportedQueryTypes } from '../queries/query';
@@ -14,7 +14,7 @@ import type { FlowrAnalyzerContext, ReadOnlyFlowrAnalyzerContext } from './conte
 import type { RAnalysisRequest } from './context/flowr-analyzer-files-context';
 import { type RParseRequest, type RParseRequestFromFile, isParseRequest, fileProtocol, requestFromInput } from '../r-bridge/retriever';
 import { isFilePath } from '../util/files';
-import type { FlowrFileProvider } from './context/flowr-file';
+import { type FlowrFileProvider, FlowrInlineTextFile } from './context/flowr-file';
 import type { Tree } from 'web-tree-sitter';
 import { normalizeTreeSitterTreeToAst } from '../r-bridge/lang-4.x/tree-sitter/tree-sitter-normalize';
 import { TreeSitterExecutor } from '../r-bridge/lang-4.x/tree-sitter/tree-sitter-executor';
@@ -27,8 +27,9 @@ import { VertexType } from '../dataflow/graph/vertex';
 import { Dataflow } from '../dataflow/graph/df-helper';
 import type { InvalidationEvent } from './cache/flowr-cache';
 import type { GasOverrides } from '../gas';
-import type { FnInfo } from '../dataflow/environments/query-fn-props';
+import type { FnInfo, FnInfoOptions } from '../dataflow/environments/query-fn-props';
 import type { Identifier } from '../dataflow/environments/identifier';
+import { FlowrAnalyzerBuilder } from './flowr-analyzer-builder';
 
 /** Options for a single analyzer operation, bounding what it may cost. */
 export interface FlowrAnalysisOptions {
@@ -43,7 +44,19 @@ export interface FlowrAnalysisOptions {
 	readonly gas?: GasOverrides;
 }
 
-/** Extends the {@link ReadonlyFlowrAnalysisProvider} with methods that allow modifying the analyzer state. */
+/** Options for forking an analyzer */
+export interface ForkOptions {
+	/** Shares state until modified */
+	readonly lazy?:          boolean;
+	/** Reuses the dataflow result from the parent analyzer */
+	readonly forkDataflow?:  boolean;
+	/** Decouples inline files instead of using their references */
+	readonly decoupleFiles?: boolean;
+}
+
+/**
+ * Extends the {@link ReadonlyFlowrAnalysisProvider} with methods that allow modifying the analyzer state.
+ */
 export interface FlowrAnalysisProvider<Parser extends KnownParser = KnownParser> extends ReadonlyFlowrAnalysisProvider<Parser> {
 	/**
 	 * Returns project context information.
@@ -64,9 +77,15 @@ export interface FlowrAnalysisProvider<Parser extends KnownParser = KnownParser>
 	 * @see {@link FlowrAnalysisProvider.addRequest|addRequest} - for adding analysis requests to the analyzer.
 	 */
 	addFile(...f: (string | FlowrFileProvider<string> | RParseRequestFromFile)[]): void
+	/**
+	 * Tell the analyzer that the file at `path` changed, e.g., as an editor edits it.
+	 * With `content`, the analyzer analyzes that content instead of what is on disk, without `content` it reads the file again.
+	 * Only what depends on the file is analyzed again, and with {@link FlowrConfig.incremental.dataflow} the dataflow analysis continues the one before.
+	 */
+	updateFile(path: string, content?: string): void
+	fork(options?: ForkOptions): Promise<FlowrAnalyzer>;
 	/** Reset the analyzer state, including the context and the cache. */
 	reset(): void;
-
 	/** Receive cache invalidation events from the cache and propagate them to the context and other relevant components. */
 	receive(event: InvalidationEvent): void
 }
@@ -94,9 +113,9 @@ export interface ReadonlyFlowrAnalysisProvider<Parser extends KnownParser = Know
 	 * A string is read the way R source spells a name, so `'dplyr::lead'` and `'dplyr:::internal'` name the
 	 * package function rather than a symbol with a `::` in it (pass an {@link Identifier} for that one).
 	 * @param name    - The function to ask about, `'dplyr::lead'` or `Identifier.make('lead', 'dplyr')` to pin the package down.
-	 * @param version - The package version to answer for, the one the analysis assumes if omitted.
+	 * @param options - The package version to answer for (the one the analysis assumes if omitted), and the fields to leave out (all are there by default).
 	 */
-	functionInfo(name: Identifier | string, version?: string): FnInfo | undefined
+	functionInfo(name: Identifier | string, options?: FnInfoOptions): FnInfo | undefined
 	/**
 	 * Get the parse output for the request.
 	 *
@@ -241,6 +260,22 @@ export class FlowrAnalyzer<Parser extends KnownParser = KnownParser> implements 
 		this.cache = cache;
 	}
 
+	public async fork(options?: ForkOptions): Promise<FlowrAnalyzer> {
+		const forkedPlugins = this.ctx.plugins.values().toArray().flat().map(plugin => {
+			return typeof plugin.fork === 'function' ? plugin.fork() : plugin;
+		});
+
+		const fork = await  new FlowrAnalyzerBuilder(false)
+			.setEngine(this.parser.name)
+			.setConfig(FlowrConfig.clone(this.flowrConfig))
+			.registerPlugins(...forkedPlugins)
+			.build();
+
+		fork.ctx.fork(this.ctx, options);
+		fork.cache.fork(this.cache, options);
+		return fork;
+	}
+
 	public get flowrConfig(): FlowrConfig {
 		return this.ctx.config;
 	}
@@ -257,8 +292,8 @@ export class FlowrAnalyzer<Parser extends KnownParser = KnownParser> implements 
 		return this.ctx.inspect();
 	}
 
-	public functionInfo(name: Identifier | string, version?: string): FnInfo | undefined {
-		return this.ctx.functionInfo(name, version);
+	public functionInfo(name: Identifier | string, options?: FnInfoOptions): FnInfo | undefined {
+		return this.ctx.functionInfo(name, options);
 	}
 
 	public reset() {
@@ -315,6 +350,29 @@ export class FlowrAnalyzer<Parser extends KnownParser = KnownParser> implements 
 
 	public addFile(...f: (string | FlowrFileProvider | RParseRequestFromFile)[]): this {
 		this.ctx.addFiles(f);
+		return this;
+	}
+
+	public updateFile(path: string, content?: string): this {
+		const known = this.ctx.files.getFileByPath(path);
+		if(content === undefined) {
+			known?.invalidate();
+		} else if(known instanceof FlowrInlineTextFile) {
+			if(known.content() !== content) {
+				known.updateInlineContent(content);
+			}
+		} else {
+			/* the file stands in for the one known, starting out as what it held, so the change is one from that */
+			const before = known === undefined ? undefined : String(known.content());
+			const file = new FlowrInlineTextFile(known?.path() ?? path, before ?? content);
+			const added = this.ctx.files.addFile(file);
+			file.content();
+			file.updateInlineContent(content);
+			/* a notebook wraps the text, and only the wrapper tells the analyzer it changed */
+			if(added !== file) {
+				added?.invalidate();
+			}
+		}
 		return this;
 	}
 

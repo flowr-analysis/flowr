@@ -7,7 +7,7 @@ import { BuiltInEvalName } from '../built-in-eval-name';
 import { NseArguments } from '../../internal/process/functions/call/nse-kind';
 import { ArgProp, CallProp, type FnSig, SemanticCallTag } from '../built-in-props';
 import { KeyedState } from '../ambient-state-name';
-import { SigXY, SigX, SigXDots, SigShape, SigXTable, SigDots, SigUnique, SigDotsDeparsed, sig, Forced } from './shared-signatures';
+import { SigXY, SigX, SigXDots, SigReplacesData, SigShape, SigXTable, SigDots, SigUnique, SigDotsDeparsed, sig, Forced } from './shared-signatures';
 import { StackEnvKind, StackEnvBuiltins, SetsAnyEnvVar, CopiesFiles, WithSig, ReadPrintingOptions, PrintDispatched, ReadsNumberFormat, SetsEntryNamedBy, SetsEntry, LibrarySearchPath, DetachSearchPath, AttachSearchPath, ReadsInstalled } from './shared-configs';
 import type { AnyBuiltInDefinition } from '../built-in-config';
 import type { DefaultBuiltInProcessorConfiguration } from '../built-in';
@@ -23,7 +23,7 @@ const SetsRngKind = (formals: readonly string[]) => [{ ...Ambient.rng.adds, when
 /* closing a connection flushes what was written through it, so the file it leaves holds those writes */
 const ClosesConnection = [Ambient.files.reads, Ambient.files.writes] as const;
 /* removing a file tells whether it was there, and the path may name a directory */
-const RemovesFiles = (removed: FnSig) => ({ ambient: [Ambient.directories.adds, { ...Ambient.files.reads, sig: removed }], tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: removed });
+const RemovesFiles = (removed: FnSig) => ({ ambient: [Ambient.directories.adds, { ...Ambient.files.reads, sig: removed }, { ...Ambient.files.kills, sig: removed }], tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: removed });
 
 /** what signaling or reporting a condition asks of it, any method of them may run */
 const ConditionAccessors = ['conditionMessage', 'conditionCall', 'as.character', 'as.vector'];
@@ -73,6 +73,8 @@ export const BaseDefinitions = [
 	{ props: CallProp.Pure, tags: [SemanticCallTag.Narrows], sig: SigShape }, Primitive),
 	/* the names and the class are read off the argument, so whatever it carries can show up in the result */
 	fn(base('dimnames', 'names', 'rownames', 'colnames', 'class'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: SigShape }, Primitive),
+	/* the read forms of `levels<-` and friends: only `levels<-` was known, so `levels(x)` resolved to an unknown function, and inside `with(data, ...)` that made the call opaque */
+	fn(base('levels', 'droplevels'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: SigShape }),
 	fn(base('structure'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ '.Data': Forced.Value, '...': Forced.Value }) }),
 	fn(base('nchar'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], sig: SigShape },
 		{ assumePrimitive: true, evalHandler: BuiltInEvalName.StringFn }),
@@ -115,7 +117,8 @@ export const BaseDefinitions = [
 	fn(base('as.vector'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ x: Forced.Value, mode: Forced.Flag }) }, Primitive),
 	fn(base('rep_len'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ x: Forced.Value, 'length.out': Forced.Value }) }, Primitive),
 	/* two data arguments, under the names R gives them */
-	fn(base('xor', 'crossprod', 'tcrossprod', 'intersect', 'union', 'setdiff'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: SigXY }, Primitive),
+	fn(base('xor', 'crossprod', 'tcrossprod', 'intersect', 'union'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: SigXY }, Primitive),
+	fn(base('setdiff'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.SetDifference], sig: SigXY }, Primitive),
 	/* they answer with a position or a logical, never with what they matched */
 	fn(base('match', 'pmatch', 'charmatch'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], sig: SigXTable }, Primitive),
 	fn(base('is.element'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], sig: sig({ el: Forced.Value, set: Forced.Value }) }, Primitive),
@@ -134,14 +137,17 @@ export const BaseDefinitions = [
 		Primitive),
 	fn(base('endsWith'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], sig: sig({ x: Forced.Value, suffix: Forced.Value }) }, Primitive),
 	/* the rest of the pure computations, where no single shape fits */
-	fn([...Identifier.fromAll(PkgName.Base, ['rep', 'rep.int', 'seq.int', 'append', 'complex', 'matrix', 'array', 'prop.table', 'colSums', 'rowSums', 'colMeans', 'rowMeans', 'solve',
+	fn([...Identifier.fromAll(PkgName.Base, ['rep', 'rep.int', 'seq.int', 'append', 'complex', 'matrix', 'array', 'prop.table', 'colSums', 'rowSums', 'colMeans', 'rowMeans',
 		'det', 'eigen', 'aperm', /* string */ 'grep', 'sub', 'gsub', 'substr', 'substring', 'strsplit', 'strrep', 'chartr', 'strtoi', 'shQuote', 'regexpr', 'gregexpr', 'regexec', 'format',
 		/* regmatches yields a substring of its subject, so what flows in flows out */ 'regmatches']), ...stats('cor', 'cov', 'xtabs')], BuiltInProcName.DefaultReadAllArgs,
 	{ props: CallProp.Pure }, Primitive),
+	/* the method of `lpSolveAPI` solves the model it is given in place */
+	fn(base('solve'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, objectState: { sets: 'solved' } }, Primitive),
 
 	/* indices and index sequences: bounded by the shape of what they are handed, never by its contents */
 	/* `seq_along(x)` asks `length(x)` and `which.max(x)` asks `xtfrm(x)` */
-	fn(base('which', 'which.max', 'which.min', 'seq_len', 'seq_along'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], dispatches: ['length', 'xtfrm'] }, Primitive),
+	fn(base('which', 'which.max', 'which.min', 'seq_along'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], dispatches: ['length', 'xtfrm'] }, Primitive),
+	fn(base('seq_len'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], dispatches: ['length', 'xtfrm'] }, { ...Primitive, evalHandler: BuiltInEvalName.Seq }),
 	/* `seq` dispatches, so `...` really is all it declares; the named formals belong to `seq.default`/`seq.int` */
 	fn(base('seq'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ '...': Forced.Value }) }, Primitive),
 	fn(base('scan'), BuiltInProcName.DefaultReadAllArgs,
@@ -203,10 +209,13 @@ export const BaseDefinitions = [
 		{ props: CallProp.Invisible, tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ x: Forced.Value, file: Forced.Resource | ArgProp.Optional }) }),
 	fn(base('jitter'), BuiltInProcName.DefaultReadAllArgs,
 		{ ambient: Ambient.rng.adds, tags: [SemanticCallTag.Random], sig: sig({ x: ArgProp.NoDefault, factor: 0, amount: 0 }) }, Primitive),
-	fn([...base('sample', 'sample.int'), ...stats('runif', 'rnorm', 'rbinom', 'rpois', 'rexp', 'rgamma', 'rbeta', 'rcauchy', 'rchisq', 'rgeom', 'rhyper', 'rlnorm', 'rlogis',
-		'rmultinom', 'rnbinom', 'rsignrank', 'rt', 'rf', 'rweibull', 'rwilcox', 'arima.sim', 'simulate', 'kmeans')], BuiltInProcName.DefaultReadAllArgs,
-	{ ambient: Ambient.rng.adds, tags: [SemanticCallTag.Random] }),
-	fn(base('expression'), BuiltInProcName.Default, { props: CallProp.Lang, sig: sig({ '...': ArgProp.Nse }) }, Primitive),
+	fn([...base('sample', 'sample.int'), ...stats('rnorm', 'rcauchy', 'rhyper', 'rlogis', 'rmultinom', 'rt', 'arima.sim', 'simulate', 'kmeans')], BuiltInProcName.DefaultReadAllArgs,
+		{ ambient: Ambient.rng.adds, tags: [SemanticCallTag.Random] }),
+	/* a single draw of these folds to the values it can take, see `RandomDraws` of the value solver */
+	fn(stats('runif', 'rbeta', 'rbinom', 'rpois', 'rexp', 'rgamma', 'rchisq', 'rgeom', 'rnbinom', 'rweibull', 'rlnorm', 'rf', 'rsignrank', 'rwilcox'), BuiltInProcName.DefaultReadAllArgs,
+		{ ambient: Ambient.rng.adds, tags: [SemanticCallTag.Random] }, { evalHandler: BuiltInEvalName.RandomDraw }),
+	/* quotes all its arguments, as `quote` does its one */
+	fn(base('expression'), BuiltInProcName.Quote, { quoteArgumentsWithIndex: 0, quoteAll: true, keepEnvironment: true, props: CallProp.Lang, sig: sig({ '...': ArgProp.Nse }) }, Primitive),
 	fn(base('reg.finalizer'), BuiltInProcName.Default,
 		{ ambient: Ambient.finalizers.adds, sig: sig({ e: ArgProp.Forced, f: ArgProp.Forced, onexit: Forced.Flag }) }),
 	fn(base('gc'), BuiltInProcName.Default, { ambient: Ambient.finalizers.reads, sig: sig({ verbose: Forced.Flag, reset: Forced.Flag, full: Forced.Flag }) }),
@@ -249,7 +258,7 @@ export const BaseDefinitions = [
 	fn(base('rapply'), BuiltInProcName.Apply,
 		{ indexOfFunction: 1, nameOfFunctionArgument: 'f', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ object: ArgProp.NoDefault, f: ArgProp.NoDefault, classes: ArgProp.Forced, deflt: ArgProp.Forced, how: ArgProp.Forced, '...': 0 }) }),
 	fn(base('print'), BuiltInProcName.Default,
-		{ keepArgumentOut: true, ambient: PrintDispatched, props: CallProp.Invisible | CallProp.Generic, tags: [SemanticCallTag.Prints], sig: sig({ x: ArgProp.Alias | ArgProp.Forced, '...': Forced.Value }), dispatches: ['show', 'format'] }),
+		{ keepArgumentOut: true, ambient: PrintDispatched, props: CallProp.Invisible | CallProp.Generic, tags: [SemanticCallTag.Prints, SemanticCallTag.ShowsValue], sig: sig({ x: ArgProp.Alias | ArgProp.Forced, '...': Forced.Value }), dispatches: ['show', 'format'] }),
 	fn(base('message'), BuiltInProcName.Default, { ...Signals, signals: ['simpleMessage', 'message', 'condition'] }),
 	fn(base('warning'), BuiltInProcName.Default, { ...Signals, signals: ['simpleWarning', 'warning', 'condition'] }),
 	fn([...pkg(PkgName.Rlang, 'warn'), ...pkg(PkgName.Msgr, 'info')], BuiltInProcName.Default, Signals),
@@ -285,7 +294,7 @@ export const BaseDefinitions = [
 	fn(base('environment'), BuiltInProcName.Default,
 		{ hasUnknownSideEffects: true, readsFrame: true, frame: ArgProp.Value, tags: [SemanticCallTag.Frames], sig: sig({ fun: Forced.Handle }) }, Primitive),
 	fn(base('.Call', '.External', '.C', '.Fortran', '.External2', '.Call.graphics', '.External.graphics'), BuiltInProcName.Default,
-		{ hasUnknownSideEffects: true, sig: sig({ '.NAME': Forced.Value }), markArgsAsMasked: NseArguments.First, treatAsFnCall: { '.Call': ['.NAME'], '.External': ['.NAME'], '.C': ['.NAME'], '.Fortran': ['.NAME'], /* the entry points R's graphics engine and internal code call foreign routines through */ '.External2': ['.NAME'], '.Call.graphics': ['.NAME'], '.External.graphics': ['.NAME'] }, props: CallProp.Ffi },
+		{ hasUnknownSideEffects: true, sig: sig({ '.NAME': Forced.Value | ArgProp.Callee }), markArgsAsMasked: NseArguments.First, treatAsFnCall: { '.Call': ['.NAME'], '.External': ['.NAME'], '.C': ['.NAME'], '.Fortran': ['.NAME'], /* the entry points R's graphics engine and internal code call foreign routines through */ '.External2': ['.NAME'], '.Call.graphics': ['.NAME'], '.External.graphics': ['.NAME'] }, props: CallProp.Ffi },
 		Primitive),
 	fn(base('eval'), BuiltInProcName.Eval,
 		{ includeFunctionCall: true, supportFunctionCall: false, keepEnvironment: true, tags: [SemanticCallTag.Eval], sig: sig({ expr: Forced.Value | ArgProp.Injectable, envir: Forced.Value, enclos: Forced.Value }) },
@@ -324,15 +333,15 @@ export const BaseDefinitions = [
 		{ keepEnvironment: true, props: CallProp.Pure, tags: [SemanticCallTag.Eval], sig: sig({ x: Forced.Value | ArgProp.Injectable, pos: ArgProp.Flag, envir: Forced.Value, mode: Forced.Flag, inherits: Forced.Flag }) },
 		{ evalHandler: BuiltInEvalName.Get }),
 	fn(base('get0'), BuiltInProcName.Get,
-		{ keepEnvironment: true, props: CallProp.Pure, tags: [SemanticCallTag.Eval], sig: sig({ x: Forced.Value | ArgProp.Injectable, envir: Forced.Value, mode: Forced.Flag, inherits: Forced.Flag, ifnotfound: Forced.Value }) },
+		{ keepEnvironment: true, props: CallProp.Pure, tags: [SemanticCallTag.Eval, SemanticCallTag.GetsIfPresent], sig: sig({ x: Forced.Value | ArgProp.Injectable, envir: Forced.Value, mode: Forced.Flag, inherits: Forced.Flag, ifnotfound: Forced.Value }) },
 		{ evalHandler: BuiltInEvalName.Get }),
 	fn(base('ls', 'objects'), BuiltInProcName.EnvContents,
-		{ props: CallProp.NonDet, sig: sig({ name: Forced.Value, pos: ArgProp.Flag, envir: Forced.Value, 'all.names': ArgProp.Flag, pattern: ArgProp.Value, sorted: ArgProp.Flag }) }),
+		{ props: CallProp.NonDet, tags: [SemanticCallTag.ListsNames], sig: sig({ name: Forced.Value, pos: ArgProp.Flag, envir: Forced.Value, 'all.names': ArgProp.Flag, pattern: ArgProp.Value, sorted: ArgProp.Flag }) }),
 	fn(base('list2env'), BuiltInProcName.ListToEnv, { props: CallProp.Scope, sig: sig({ x: Forced.Value, envir: ArgProp.Written }) }),
 	fn(base('mget'), BuiltInProcName.Get,
 		{ keepEnvironment: true, props: CallProp.Pure, tags: [SemanticCallTag.Eval], sig: sig({ x: Forced.Value | ArgProp.Injectable, envir: Forced.Value, mode: Forced.Flag, ifnotfound: Forced.Value, inherits: Forced.Flag }) }),
 	fn(base('exists'), BuiltInProcName.Get,
-		{ returnsValue: false, props: CallProp.Pure, tags: [SemanticCallTag.Eval], sig: sig({ x: Forced.Value | ArgProp.Injectable, where: ArgProp.Flag, envir: Forced.Value, frame: ArgProp.Flag, mode: Forced.Flag, inherits: Forced.Flag }) }),
+		{ returnsValue: false, props: CallProp.Pure, tags: [SemanticCallTag.Eval, SemanticCallTag.AsksExistence], sig: sig({ x: Forced.Value | ArgProp.Injectable, where: ArgProp.Flag, envir: Forced.Value, frame: ArgProp.Flag, mode: Forced.Flag, inherits: Forced.Flag }) }),
 	fn(base('match.fun'), BuiltInProcName.Get,
 		{ keepEnvironment: true, props: CallProp.Pure, tags: [SemanticCallTag.Eval], sig: sig({ FUN: Forced.Value | ArgProp.Injectable | ArgProp.Alias, descend: ArgProp.Flag }) },
 		{ evalHandler: BuiltInEvalName.Get }),
@@ -378,15 +387,15 @@ export const BaseDefinitions = [
 		{ quoteArgumentsWithIndex: 0, envArgIndex: 1, keepEnvironment: true, props: CallProp.Lang, sig: sig({ expr: ArgProp.Nse, env: ArgProp.Value }) }, Primitive),
 	/* `local(expr)` evaluates `expr` in a frame of its own and hands its value back */
 	fn(base('local'), BuiltInProcName.Local, { args: { env: 'envir', expr: 'expr' }, sig: sig({ expr: ArgProp.Alias | ArgProp.Forced, envir: ArgProp.Written }) }),
-	fn(base('with'), BuiltInProcName.With, { sig: WithSig }),
-	fn(base('within'), BuiltInProcName.With, { tags: [SemanticCallTag.Transforms], sig: WithSig }),
+	fn(base('with', 'with.default'), BuiltInProcName.With, { sig: WithSig }),
+	fn(base('within', 'within.data.frame', 'within.list'), BuiltInProcName.With, { tags: [SemanticCallTag.Transforms], sig: WithSig }),
 	fn([...base('new.env'), ...pkg(PkgName.Rlang, 'new_environment', 'env')], BuiltInProcName.NewEnv, { sig: sig({ hash: ArgProp.Forced, parent: ArgProp.Forced, size: ArgProp.Forced }) }, Primitive),
 	/* env-returning builtins pointing into the current search-path stack (`e <- globalenv(); e$x`) */
 	fn(Object.entries(StackEnvBuiltins).filter(([n,
 		kind]) => !n.startsWith('.') && (kind === StackEnvKind.Global || kind === StackEnvKind.Base || kind === StackEnvKind.Empty)).map(([n]) => Identifier.from([n, PkgName.Base])),
 	BuiltInProcName.StackEnv, {}, Primitive),
 	fn(base('parent.env', 'environmentName', 'as.environment', 'pos.to.env'), BuiltInProcName.Default, {}, Primitive),
-	fn(base('parent.frame', 'topenv'), BuiltInProcName.Default, { tags: [SemanticCallTag.Frames] }, Primitive),
+	fn(base('parent.frame'), BuiltInProcName.Default, { tags: [SemanticCallTag.Frames] }, Primitive),
 	/* `sys.frame(sys.nframe())` is the own frame written the long way round, and its values are there to be read */
 	fn(base('sys.frame', 'sys.frames'), BuiltInProcName.Default, { frame: ArgProp.Value, tags: [SemanticCallTag.Frames] }, Primitive),
 	fn(base('load'), BuiltInProcName.Load, { props: CallProp.Invisible | CallProp.Scope, tags: [SemanticCallTag.File, SemanticCallTag.Reads], sig: sig({ file: ArgProp.Resource }) }),
@@ -506,8 +515,11 @@ export const BaseDefinitions = [
 	fn(base('tempfile', 'tempdir'), BuiltInProcName.Default, { tags: [SemanticCallTag.TempFile], sig: sig({ '...': ArgProp.Forced }) }),
 	/* they are all mapped to `<-` but we separate super assignments */
 	/* R dispatches these on the class of the target, to the `names<-.<class>` methods the code writes */
-	replacement(['[', '[[', ...base('names', 'dimnames', 'levels', 'length', 'dim')], ['<-', '<<-'], { readIndices: true, props: CallProp.Scope | CallProp.Generic }),
-	replacement(base('attributes', 'attr', 'class', 'rownames', 'colnames', 'environment'), ['<-', '<<-'], { readIndices: true, props: CallProp.Scope }),
+	replacement(['[', '[[', ...base('levels')], ['<-', '<<-'], { readIndices: true, props: CallProp.Scope | CallProp.Generic }),
+	replacement(base('names', 'dimnames', 'length', 'dim'), ['<-', '<<-'], { readIndices: true, props: CallProp.Scope | CallProp.Generic, sig: SigReplacesData }),
+	replacement(base('parent.env'), ['<-', '<<-'], { readIndices: true, props: CallProp.Scope, tags: [SemanticCallTag.SetsParentEnv] }),
+	replacement(base('attributes', 'attr', 'class', 'environment'), ['<-', '<<-'], { readIndices: true, props: CallProp.Scope }),
+	replacement(base('rownames', 'colnames'), ['<-', '<<-'], { readIndices: true, props: CallProp.Scope, sig: SigReplacesData }),
 	replacement(base('body', 'formals'), ['<-', '<<-'],
 		{ readIndices: true, props: CallProp.Scope | CallProp.Lang, sig: sig({ fun: ArgProp.Value, value: ArgProp.Value | ArgProp.Injectable }) }),
 	/* the string and shape functions R declares formals for, restated one by one: the group above gives them what they do, this gives them the arguments they do it with (the names are R's own) */
@@ -535,7 +547,8 @@ export const BaseDefinitions = [
 	fn(base('matrix'), BuiltInProcName.DefaultReadAllArgs,
 		{ props: CallProp.Pure, sig: sig({ data: Forced.Value, nrow: Forced.Value, ncol: Forced.Value, byrow: Forced.Flag, dimnames: Forced.Value }) },
 		{ overrides: true, assumePrimitive: true }),
-	fn(base('subset', 'transform'), BuiltInProcName.Default,
+	/* the methods R exports for them (`subset.data.frame(df, a > 1)`) mask their data as well */
+	fn(base('subset', 'transform', 'subset.data.frame', 'subset.default', 'subset.matrix', 'transform.data.frame', 'transform.default'), BuiltInProcName.Default,
 		{ markArgsAsMasked: NseArguments.AllButFirst, props: CallProp.Pure, tags: [SemanticCallTag.Transforms], sig: sig({ x: ArgProp.Value, '...': ArgProp.Value }) }, Overrides),
 
 	/* these share the `f(x, ...)` shape above, but R puts one more formal before the `...`: leaving it out would shift every position after it, so each names its own */

@@ -15,9 +15,11 @@ import { Identifier, type IdentifierReference, isInGraphDefinition, ReferenceTyp
 import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
-import { type EnvirResolution, envirOf, resolveArgToEnvirOrAmbiguous, routeWrittenToEnvir, unknownIfAmbiguous } from './built-in-envir-utils';
+import { listFrame, literalListElements } from './built-in-with';
+import { bindsForSure, type EnvirResolution, envirOf, resolveArgToEnvirOrAmbiguous, routeWrittenToEnvir, unknownIfAmbiguous } from './built-in-envir-utils';
 import type { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import { Resolve } from '../../../../../environments/resolve-helper';
+import { linkInputs } from '../../../../linker';
 import { REnvironment, type REnvironmentInformation } from '../../../../../environments/environment';
 import { AmbientStateName } from '../../../../../environments/ambient-state-name';
 
@@ -64,7 +66,7 @@ export function processLocal<OtherInfo>(
 		return dfEnv;
 	}
 
-	const dfExpr = config.inCaller && env === undefined ? processDataflowFor(expr, data) : evaluateInEnvir(expr, envirResolution, rootId, data);
+	const dfExpr = config.inCaller && env === undefined ? processDataflowFor(expr, data) : evaluateInEnvir(expr, envirResolution, rootId, data, literalFrameOf(env, envirResolution, dfEnv, data));
 	patchFunctionCall({
 		nextGraph:             dfEnv.graph,
 		rootId,
@@ -100,18 +102,30 @@ export function processLocal<OtherInfo>(
 		unknownReferences: []
 	};
 
-	unknownIfAmbiguous(envirRouting, baseResult, rootId);
+	unknownIfAmbiguous(envirRouting, baseResult, rootId, env?.info.id);
 	return baseResult;
 }
 
-/** Evaluates `expr` in the environment `envir` pins down, or in a fresh frame on top of the current one, as `local` and `eval(expr, envir)` do. */
+/** The {@link listFrame} of `envir` if it is a `list(...)` written down rather than an environment `resolution` pins down, as in `evalq(expr, list(x = 1))`. */
+export function literalFrameOf<OtherInfo>(
+	envir:      RNode<OtherInfo & ParentInformation> | undefined,
+	resolution: EnvirResolution<OtherInfo> | undefined,
+	dfEnvir:    DataflowInformation,
+	data:       DataflowProcessorInformation<OtherInfo & ParentInformation>
+): REnvironmentInformation | undefined {
+	const elements = envir === undefined || resolution !== undefined ? undefined : literalListElements(envir, data);
+	return elements === undefined ? undefined : listFrame(elements, dfEnvir, data);
+}
+
+/** Evaluates `expr` in the environment `envir` pins down, or in a fresh `frame` on top of the current one (an empty one by default), as `local` and `eval(expr, envir)` do. */
 export function evaluateInEnvir<OtherInfo>(
 	expr: RNode<OtherInfo & ParentInformation>,
 	envir: EnvirResolution<OtherInfo> | undefined,
 	rootId: NodeId,
-	data: DataflowProcessorInformation<OtherInfo & ParentInformation>
+	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
+	frame?: REnvironmentInformation
 ): DataflowInformation {
-	const dfExpr = processDataflowFor(expr, { ...data, environment: envir?.envirData.environment ?? REnvironment.pushLocal(data.environment) });
+	const dfExpr = processDataflowFor(expr, { ...data, environment: envir?.envirData.environment ?? frame ?? REnvironment.pushLocal(data.environment) });
 	/* in `local({ y <- 1; function() y })` the read of `y` is linked now, as the frame of `local` is dropped below */
 	updateNestedFunctionClosures(dfExpr.graph, dfExpr.environment, []);
 	if(envir !== undefined) {
@@ -124,7 +138,7 @@ export function evaluateInEnvir<OtherInfo>(
 			for(const def of defs ?? []) {
 				dfExpr.graph.addEdge(ref.nodeId, def.nodeId, EdgeType.Reads);
 			}
-			return defs !== undefined && defs.length > 0;
+			return defs !== undefined && defs.length > 0 || bindsForSure(own, ref);
 		}
 		const linked = { ...dfExpr, environment, in: dfExpr.in.filter(r => !boundInEnvir(r)), unknownReferences: dfExpr.unknownReferences.filter(r => !boundInEnvir(r)) };
 		const routed = routeWrittenToEnvir(linked, envir, rootId, data.environment);
@@ -133,7 +147,13 @@ export function evaluateInEnvir<OtherInfo>(
 	const environment = REnvironment.popLocal(dfExpr.environment);
 	/* definitions of the local scope vanish with it, only what escaped it may bubble up */
 	const out = dfExpr.out.filter(o => o.name !== undefined && Resolve.byNameAndType(o.name, environment, o.type)?.some(d => d.nodeId === o.nodeId));
-	return { ...dfExpr, environment, out };
+	if(frame === undefined) {
+		return { ...dfExpr, environment, out };
+	}
+	/* a name of the frame is read from it alone, the caller must not resolve it again */
+	const unknownReferences: IdentifierReference[] = [];
+	linkInputs(dfExpr.unknownReferences, frame, unknownReferences, dfExpr.graph, false);
+	return { ...dfExpr, environment, out, in: dfExpr.in.filter(r => !bindsForSure(frame.current, r)), unknownReferences: unknownReferences.filter(r => !bindsForSure(frame.current, r)) };
 }
 
 /** The state of the session `dfExpr` writes (options, sinks, the device) is the same whatever environment it is evaluated in, so it stays written for the caller as well: `local(options(digits = 3), envir = e)`. */

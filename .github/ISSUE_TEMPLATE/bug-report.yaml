@@ -31,14 +31,14 @@ body:
       options:
 # START::Versions
         - <Older> (please consider updating)
-        - v2.17.0 (Nov 3, 2026)
-        - v2.17.1 (Nov 3, 2026)
-        - v2.17.2 (Nov 5, 2026)
-        - v2.17.3 (Nov 6, 2026)
-        - v2.17.4 (Nov 7, 2026)
-        - v2.17.5 (Nov 8, 2026)
-        - v2.17.6 (Nov 13, 2026)
-        - v2.17.7 (Nov 15, 2026)
+        - v2.17.15 (Nov 29, 2026)
+        - v2.17.16 (Nov 30, 2026)
+        - v2.17.17 (Dec 1, 2026)
+        - v2.17.18 (Dec 3, 2026)
+        - v2.17.19 (Dec 3, 2026)
+        - v2.17.20 (Dec 4, 2026)
+        - v2.17.21 (Dec 6, 2026)
+        - v2.17.22 (Dec 8, 2026)
         - Unknown
         - Unreleased/Dev 
 # END::Versions

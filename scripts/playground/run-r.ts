@@ -1,19 +1,13 @@
-/**
- * Runs the script for real with webR, R compiled to WebAssembly, in a worker of its own. webR is only
- * fetched on the first run: R is about 30 MB and most visits never execute anything. Packages the
- * script loads are fetched from the webR repository right before the run that needs them.
- */
+/** Runs the script in webR (R as WebAssembly) in a worker, fetching webR only on the first run. */
 import { WebRBase, WebRVersion } from './webr-version';
 import { arraySum } from '../../src/util/collections/arrays';
-import { button, el } from '../page-lib/dom';
+import { button, el, wrap } from '../page-lib/dom';
+import { SessionReset } from './session-reset';
 import { dataViewer, type Viewed } from './data-viewer';
 import { compressToEncodedURIComponent } from 'lz-string';
 
 
-/**
- * Installs the service worker that checks every file of webR against the release pinned at build time, and
- * waits until it watches this page. Without it, R does not run: a webR that cannot be checked is not used.
- */
+/** Installs the service worker that verifies every webR file against the pinned release; without it R does not run. */
 async function guard(): Promise<void> {
 	if(!('serviceWorker' in navigator)) {
 		throw new Error('this browser cannot check webR (no service workers), so R does not run here');
@@ -26,7 +20,6 @@ async function guard(): Promise<void> {
 	}
 }
 
-/* the few parts of webR the page uses, the package itself is never bundled */
 interface RString {
 	toString(): Promise<string>
 }
@@ -53,18 +46,14 @@ interface WebR {
 
 interface Session {
 	readonly r:         WebR
-	/** what the session can load without a download */
 	readonly installed: Set<string>
-	/** the search path R started with, a fresh run detaches what was attached since */
 	readonly attached:  readonly string[]
 }
 
 let session: Promise<Session> | undefined;
 
-/** the files of webR the guard let through, each matched the pinned release, see `webr-guard.js` */
 const verified = new Set<string>();
 
-/** what the output card says about the webR it shows, updated as the guard reports */
 function showTrust(refusal?: string): void {
 	const at = document.getElementById('runrtrust');
 	if(at === null) {
@@ -77,7 +66,6 @@ function showTrust(refusal?: string): void {
 		: '');
 }
 
-/** a download the page waits for, `then` naming what follows it */
 interface Step {
 	readonly counts: (url: string) => boolean
 	readonly total?: number
@@ -89,7 +77,6 @@ const transfers = new Map<string, number>();
 
 const megabytes = (bytes: number) => (bytes / 1_000_000).toFixed(1);
 
-/** every bar that shows the download, in the head of the card and in a cell or the repl line waiting for it */
 function showProgress(): void {
 	const loaded = arraySum([...transfers.values()]);
 	for(const bar of document.querySelectorAll<HTMLProgressElement>('progress.runr-progress')) {
@@ -106,10 +93,8 @@ function showProgress(): void {
 	}
 }
 
-/** the progress of the card's head for output the card does not show, as the card is closed while a cell or the repl runs */
 function meterRow(...lead: HTMLElement[]): HTMLElement {
-	const row = el('div', 'note runr-meter');
-	row.append(...lead, el('progress', 'runr-progress'), el('span', 'runr-bytes'));
+	const row = wrap('div', 'note runr-meter', ...lead, el('progress', 'runr-progress'), el('span', 'runr-bytes'));
 	return row;
 }
 
@@ -119,10 +104,8 @@ function beginStep(next?: Step): void {
 	showProgress();
 }
 
-/** how much every start of webR downloads outside its lazily mounted file system */
 const startBytes = Number(document.getElementById('runr')?.dataset.webrStartBytes) || undefined;
 
-/** rejects once the guard refuses a file of webR */
 function refused(): Promise<never> {
 	return new Promise((_, reject) => navigator.serviceWorker.addEventListener('message', (event: MessageEvent<{ webrRefused?: string, webrVerified?: string, webrProgress?: { url: string, loaded: number } }>) => {
 		if(event.data.webrProgress !== undefined) {
@@ -141,10 +124,8 @@ function refused(): Promise<never> {
 	}));
 }
 
-/** where the options R started with are kept, out of the reach of `rm` */
 const StartOptions = 'file.path(tempdir(), "flowr-start-options.rds")';
 
-/** R as it started: without the variables, attachments, and options earlier runs left behind */
 const startOver = (s: Session) => `local({
 	for(name in setdiff(search(), c(${s.attached.map(a => JSON.stringify(a)).join(', ')}))) detach(name, character.only = TRUE)
 	start <- readRDS(${StartOptions})
@@ -154,15 +135,10 @@ const startOver = (s: Session) => `local({
 })
 rm(list = ls(all.names = TRUE))`;
 
-/** marks a line of output as a `View()` of the playground's, followed by the file that holds the table */
 const ViewMark = '\u0001flowr-view\u0001';
-/** how many rows a `View()` hands over, a table of a million rows would only freeze the page */
+/* A million-row table would only freeze the page. */
 const MaxViewRows = 1000;
-/**
- * `View()` as the playground offers it, as webR has no data viewer. It sits on the search path before utils, so
- * scripts calling `View(x)` show a table instead of failing. The table travels as a file of fields separated by
- * the ASCII unit separator and rows by line breaks: title, row count, column names, column classes, then the rows.
- */
+/* `View()` as the page offers it, since webR has no data viewer; it sits before utils on the search path. */
 const DefineView = `local({
 	e <- new.env()
 	e$View <- function(x, title) {
@@ -192,7 +168,6 @@ const DefineView = `local({
 	attach(e, name = "playground:view", pos = 2L, warn.conflicts = FALSE)
 })`;
 
-/** reads the table a `View()` wrote, or nothing if the line is no `View()` of the playground's */
 async function viewed(s: Session, line: string): Promise<Viewed | undefined> {
 	if(!line.startsWith(ViewMark)) {
 		return undefined;
@@ -226,27 +201,19 @@ function start(): Promise<Session> {
 	return session;
 }
 
-/** the packages `code` loads, or the whole project without code, from flowR's dependencies query */
 export type PackageFinder = (code?: string) => Promise<readonly string[]>;
 
-/** what a run executes next to the project files, `fresh` from an empty workspace like `Rscript`, otherwise like a notebook cell */
 export interface RunInput {
 	readonly code:  string
 	readonly files: readonly (readonly [string, string])[]
 	readonly fresh: boolean
 }
 
-/**
- * Shiny needs a web server, which Shinylive runs in the browser, in a tab of its own: its service worker, which a
- * browser may refuse a frame of another site, always runs there. The project goes into a folder of its own, started
- * from a generated `app.R`, so its own `app.R` and relative paths keep working. The files travel in the URL fragment,
- * which no server sees.
- */
+/* Shiny needs a web server; Shinylive runs it in the browser, in a tab of its own. */
 function shinyApp({ code, files }: RunInput): string | undefined {
 	if(!/\bshinyApp\s*\(/.test(code)) {
 		return undefined;
 	}
-	/* code no file holds, like a notebook cell, gets a free file name */
 	const named = files.find(([, text]) => text === code)?.[0];
 	let script = named ?? 'run.R';
 	for(let i = 1; named === undefined && files.some(([name]) => name === script); i++) {
@@ -274,7 +241,6 @@ async function provideFiles(s: Session, { files, fresh }: RunInput): Promise<voi
 const Packages = 'https://repo.r-wasm.org/';
 const fileName = (url: string) => url.slice(url.lastIndexOf('/') + 1);
 
-/** the archives installing `packages` downloads, with every dependency not installed yet */
 async function packageArchives(s: Session, packages: readonly string[]): Promise<string[]> {
 	return await s.r.evalRRaw(`local({
 		contrib <- file.path(getOption("webr_pkg_repos")[1], "bin", "emscripten", "contrib", paste(R.version$major, sub("[.].*", "", R.version$minor), sep = "."))
@@ -286,7 +252,6 @@ async function packageArchives(s: Session, packages: readonly string[]): Promise
 	})`, 'string[]').catch(() => []);
 }
 
-/** fetches what the script needs and is not there yet, and says which of it webR does not have */
 async function provide(s: Session, wanted: readonly string[], say: (text: string) => void): Promise<readonly string[]> {
 	const missing = wanted.filter(p => !s.installed.has(p));
 	if(missing.length === 0) {
@@ -316,14 +281,13 @@ interface PlotSize {
 	readonly pointsize: number
 }
 
-/** a canvas as wide as the card has room for, at the screen's resolution so text stays legible on a phone */
 function plotSize(into: HTMLElement): PlotSize {
 	const css = Math.max(240, Math.min(480, into.clientWidth - 32));
 	const scale = window.devicePixelRatio || 1;
 	return { width: Math.round(css * scale), height: Math.round(css * .7 * scale), pointsize: Math.round(12 * scale) };
 }
 
-/** R's message, warning, and error conditions arrive as R lists, everything else as text */
+/* R conditions arrive as lists; everything else is text. */
 async function textOf(entry: Captured['output'][number]): Promise<string> {
 	if(typeof entry.data === 'string') {
 		return entry.data;
@@ -336,7 +300,6 @@ function classOf(type: string): string | undefined {
 	return type === 'stdout' ? undefined : type === 'warning' || type === 'message' ? 'note' : 'bad';
 }
 
-/** where an evaluation reports to */
 interface Sink {
 	readonly line:   (text: string, cls?: string) => void
 	readonly plot:   (canvas: HTMLCanvasElement) => void
@@ -344,15 +307,12 @@ interface Sink {
 	readonly status: (text: string) => void
 }
 
-/** a figure the script saved to a file rather than drew */
 interface Figure {
 	readonly name:    string
 	readonly blob:    Blob
-	/** width over height of the first page of a PDF, so the viewer takes the figure's shape */
 	readonly aspect?: number
 }
 
-/** the text of the PDF with its compressed streams inflated, where cairo keeps the page objects */
 async function pdfText(data: Uint8Array): Promise<string> {
 	const latin1 = new TextDecoder('latin1');
 	const text = latin1.decode(data);
@@ -372,7 +332,6 @@ async function pdfText(data: Uint8Array): Promise<string> {
 	return parts.join('\n');
 }
 
-/** the PDF's page count and the shape of its first page */
 async function pdfShape(data: Uint8Array): Promise<{ readonly pages: number, readonly aspect?: number }> {
 	const text = await pdfText(data);
 	const pages = Number(/\/Type\s*\/Pages\b[^>]*?\/Count\s+(\d+)/s.exec(text)?.[1] ?? 1);
@@ -381,16 +340,13 @@ async function pdfShape(data: Uint8Array): Promise<{ readonly pages: number, rea
 }
 
 const FigureTypes: Readonly<Record<string, string>> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', svg: 'image/svg+xml', pdf: 'application/pdf' };
-/** every figure file below the working directory, with its size and time so an overwritten one counts as new */
 const FigureFiles = `local({
 	f <- list.files(recursive = TRUE, pattern = "[.](${Object.keys(FigureTypes).join('|')})$", ignore.case = TRUE)
 	i <- file.info(f)
 	paste(f, i$size, as.numeric(i$mtime), sep = "\t")
 })`;
-/** a script writing hundreds of figures would only clog the card */
 const MaxFigures = 24;
 
-/** the figures written since `before` listed the working directory */
 async function savedFigures(s: Session, before: readonly string[]): Promise<Figure[]> {
 	const known = new Set(before);
 	const [dir] = await s.r.evalRRaw('getwd()', 'string[]');
@@ -399,7 +355,7 @@ async function savedFigures(s: Session, before: readonly string[]): Promise<Figu
 		const name = entry.slice(0, entry.indexOf('\t'));
 		const data = await s.r.FS.readFile(`${dir}/${name}`).catch(() => undefined);
 		const type = FigureTypes[name.slice(name.lastIndexOf('.') + 1).toLowerCase()];
-		/* R opens Rplots.pdf for a plot drawn without a device, and leaves it there without a page */
+		/* R opens Rplots.pdf for a plot drawn without a device, leaving a page-less file. */
 		const shape = type === FigureTypes.pdf && data !== undefined ? await pdfShape(data) : undefined;
 		if(data !== undefined && data.length > 0 && shape?.pages !== 0) {
 			figures.push({ name, blob: new Blob([data], { type }), aspect: shape?.aspect });
@@ -408,7 +364,6 @@ async function savedFigures(s: Session, before: readonly string[]): Promise<Figu
 	return figures;
 }
 
-/** one tab per saved figure, showing one at a time so a dozen files do not push the console out of sight */
 function figureTabs(figures: readonly Figure[]): HTMLElement {
 	const tabs = el('div', 'figure-tabs');
 	const view = el('div', 'figure-view');
@@ -427,7 +382,6 @@ function figureTabs(figures: readonly Figure[]): HTMLElement {
 			/* the page fills the width with no toolbar, so it reads like the images beside it */
 			/* chrome hides its toolbar for the first hints, firefox keeps it but fits the page for the last */
 			pdf.data = `${url}#toolbar=0&navpanes=0&view=Fit&zoom=page-fit`;
-			/* the page's own shape plus room for the viewer's toolbar */
 			pdf.style.height = `calc(100cqw / ${figure.aspect ?? 4 / 3} + 2.5rem)`;
 			view.replaceChildren(pdf);
 		} else {
@@ -442,8 +396,7 @@ function figureTabs(figures: readonly Figure[]): HTMLElement {
 		tabs.append(tab);
 	}
 	show(figures[0], tabs.children[0]);
-	const box = el('div', 'figures');
-	box.append(el('div', 'note meta', figures.length === 1 ? 'saved figure:' : 'saved figures:'), tabs, view);
+	const box = wrap('div', 'figures', el('div', 'note meta', figures.length === 1 ? 'saved figure:' : 'saved figures:'), tabs, view);
 	return box;
 }
 
@@ -458,7 +411,6 @@ function canvasOf(image: ImageBitmap, plot: PlotSize): HTMLCanvasElement {
 	return canvas;
 }
 
-/** whether the guard already keeps files of webR, so starting it needs no download */
 async function webrStored(): Promise<boolean> {
 	try {
 		return (await (await caches.open('flowr-webr-verified')).keys()).length > 0;
@@ -467,7 +419,6 @@ async function webrStored(): Promise<boolean> {
 	}
 }
 
-/** runs `code` in the page's R session, giving up silently once `current` fails */
 async function evaluate(code: string, wanted: () => Promise<readonly string[]>, sink: Sink, plot: PlotSize, current: () => boolean, project?: RunInput): Promise<{ readonly said: boolean, readonly took: number }> {
 	if(session === undefined) {
 		sink.status(await webrStored() ? 'starting R...' : 'downloading R, only once...');
@@ -518,13 +469,12 @@ async function evaluate(code: string, wanted: () => Promise<readonly string[]>, 
 	}
 }
 
-/** ends the session, the next evaluation starts a fresh one: webR can only interrupt R with headers GitHub Pages does not send */
+/* Ends the session; webR can only interrupt R with headers GitHub Pages does not send. */
 function endSession(): void {
 	void session?.then(s => s.r.close(), () => undefined);
 	session = undefined;
 }
 
-/** forgets what earlier runs, cells, and the repl left in the session, without the wait of starting R again */
 async function clearSession(): Promise<void> {
 	const s = await session?.catch(() => undefined);
 	if(s === undefined) {
@@ -540,10 +490,7 @@ async function clearSession(): Promise<void> {
 
 let repl = 0;
 
-/**
- * Evaluates one line of the repl in the session the run button uses, so what a run left behind can be inspected.
- * `into` is where plots go, `line` prints.
- */
+/** Evaluates one line of the repl in the session the run button uses. */
 export async function evalInR(code: string, packagesOf: PackageFinder, line: (text: string, cls?: string) => void, into: HTMLElement): Promise<void> {
 	const mine = ++repl;
 	const meter = into.appendChild(meterRow());
@@ -572,10 +519,9 @@ export async function evalInR(code: string, packagesOf: PackageFinder, line: (te
 	}
 }
 
-/** runs what `prepare` returns under `title`, into the card or `into` */
 export type Runner = (prepare: () => Promise<RunInput>, title: string, into?: HTMLElement) => Promise<number | undefined>;
 
-/** wires the run button and the output card, returning a runner for notebook cells */
+/** Wires the run button and the output card, returning a runner for notebook cells. */
 export function setupRunR(prepare: () => Promise<RunInput>, packagesOf: PackageFinder, instead?: () => Promise<void> | undefined): Runner {
 	const go = document.getElementById('runrgo') as HTMLButtonElement | null;
 	const stop = document.getElementById('runrstop') as HTMLButtonElement | null;
@@ -597,13 +543,13 @@ export function setupRunR(prepare: () => Promise<RunInput>, packagesOf: PackageF
 		go.disabled = false;
 		card.classList.remove('busy');
 		stop.hidden = true;
-		/* a session to clear is there after every run but a stopped one, which ended it */
 		clear.hidden = session === undefined;
 	};
 
 	stop.addEventListener('click', () => {
 		running++;
 		endSession();
+		window.dispatchEvent(new Event(SessionReset));
 		line('stopped, the next run starts a fresh R session', 'bad');
 		done('');
 	});
@@ -616,6 +562,7 @@ export function setupRunR(prepare: () => Promise<RunInput>, packagesOf: PackageF
 		const run = ++running;
 		void clearSession().then(() => {
 			if(run === running) {
+				window.dispatchEvent(new Event(SessionReset));
 				out.replaceChildren();
 				line('the R session is clear: no variables, attached packages, or options from earlier runs', 'note');
 				state.textContent = '';
@@ -641,7 +588,6 @@ export function setupRunR(prepare: () => Promise<RunInput>, packagesOf: PackageF
 		if(into === undefined) {
 			out.replaceChildren();
 		}
-		/* stacked on a phone, the card is far below the editor */
 		if(into === undefined && matchMedia('(max-width: 52rem)').matches) {
 			card.scrollIntoView({ behavior: 'smooth', block: 'start' });
 		}

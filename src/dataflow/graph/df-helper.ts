@@ -1,3 +1,4 @@
+import { isNotUndefined } from '../../util/assert';
 import { DataflowGraph, UnknownSideEffect, type CallQualifier } from './graph';
 import { AmbientAccess } from './ambient-access';
 import { DfEdge, EdgeType } from './edge';
@@ -14,18 +15,22 @@ import { getCallables, importOrigin } from '../../project/plugins/file-plugins/f
 import { DefaultMap } from '../../util/collections/defaultmap';
 import { getAllFunctionCallTargets, type LinkedFunctionResolver } from '../internal/linker';
 import { getAllRefsToSymbol } from '../origin/dfg-get-symbol-refs';
-import type { FlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
+import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 import { attachLibrary, type AttachSpec } from '../internal/process/functions/call/built-in/built-in-library';
 import { type Environment, EnvType, REnvironment, type REnvironmentInformation } from '../environments/environment';
 import { DepType } from '../../project/sigdb/schema';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RoleInParent } from '../../r-bridge/lang-4.x/ast/model/processing/role';
-import { EmptyArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { EmptyArgument, RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RPipe } from '../../r-bridge/lang-4.x/ast/model/nodes/r-pipe';
+import { RExpressionList } from '../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
+import { uniqueArray } from '../../util/collections/arrays';
+import { PipePlaceholder } from '../environments/pipe-placeholder';
 import { metaPackageCore } from '../../project/attached-packages';
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { RBinaryOp } from '../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
-import type { ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
+import type { AstIdMap, ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 
 /** Copies the unknown side effects and ambient accesses of the selected ids of `graph` to `df`. */
 function copySelectedMarks(graph: DataflowGraph, df: DataflowGraph, select: ReadonlySet<NodeId>): DataflowGraph {
@@ -152,6 +157,32 @@ export const Dataflow = {
 		const byAssignment = Dataflow.targetsOf(graph, def, EdgeType.DefinedBy).some(t => DfgVertex.hasOrigin(graph.getVertex(t), BuiltInProcName.Assignment));
 		return DfgVertex.isVariableDefinition(vertex) && byAssignment && vertex.source?.length === 1 ? vertex.source[0] : undefined;
 	},
+	/**
+	 * The bindings a read of a variable may take its value from, a replacement (`x[1] <- 2`) followed to the
+	 * bindings it changed a copy of. Other vertices a read links to (the calls a `return` or an `if` may tie it to) are none of them.
+	 */
+	bindingsReadBy(this: void, id: NodeId, graph: DataflowGraph): NodeId[] {
+		const found: NodeId[] = [];
+		const seen = new Set<NodeId>();
+		const todo = Dataflow.targetsOf(graph, id, EdgeType.Reads);
+		for(let at = todo.pop(); at !== undefined; at = todo.pop()) {
+			if(seen.has(at) || !DfgVertex.isVariableDefinition(graph.getVertex(at))) {
+				continue;
+			}
+			seen.add(at);
+			if(graph.idMap?.get(at)?.info.role === RoleInParent.Accessed) {
+				todo.push(...Dataflow.targetsOf(graph, at, EdgeType.Reads));
+			} else {
+				found.push(at);
+			}
+		}
+		return found;
+	},
+	/** The names of the variables the code at `id` reads, in order, each once. */
+	variablesReadIn(this: void, id: NodeId, graph: DataflowGraph, idMap: AstIdMap): BrandedIdentifier[] {
+		const reads = [...RNode.collectAllIds(idMap.get(id))].filter(u => DfgVertex.isUse(graph.getVertex(u)) && idMap.get(u)?.info.role !== RoleInParent.ArgumentName);
+		return uniqueArray(reads.map(u => RNode.lexeme(idMap.get(u))).filter(isNotUndefined));
+	},
 	/** The vertices the value at `id` originates from: an argument is followed to its value, a read to the definitions it reads, a definition to what it is defined by (other than the assignment making it) or, for a replacement (`e$f <- v`), to what the variable held before, and with `throughAccess` an access to what it accesses. */
 	valueSources(this: void, id: NodeId, graph: DataflowGraph, opts?: { readonly throughAccess?: boolean, readonly budget?: number }): NodeId[] | undefined {
 		const budget = opts?.budget ?? 256;
@@ -205,6 +236,51 @@ export const Dataflow = {
 	definedBySuperAssignment(this: void, graph: DataflowGraph, def: NodeId): boolean {
 		return Dataflow.targetsOf(graph, def, EdgeType.DefinedBy).some(t => Dataflow.superAssigns(graph, t));
 	},
+	/**
+	 * Whether the use is the placeholder of a pipe around it, which stands for the value piped in rather than for a variable:
+	 * the `.` of magrittr's `ab %>% setdiff(b, .)` or the `_` of `x |> f(y = _)`. The pipe links the placeholder to its left-hand side.
+	 */
+	isPipePlaceholder(this: void, graph: DataflowGraph, id: NodeId): boolean {
+		const idMap = graph.idMap;
+		const reads = Dataflow.targetsOf(graph, id, EdgeType.Reads);
+		const name = NodeId.recoverName(id, idMap);
+		if(idMap === undefined || reads.length === 0 || !DfgVertex.isUse(graph.getVertex(id))) {
+			return false;
+		}
+		for(const parent of RNode.iterateParents(idMap.get(id), idMap)) {
+			if(RFunctionDefinition.is(parent)) {
+				return false;
+			} else if(!DfgVertex.hasOrigin(graph.getVertex(parent.info.id), BuiltInProcName.Pipe)) {
+				continue;
+			}
+			/* the placeholder belongs to the first pipe around it */
+			const lhs = RFunctionCall.is(parent) ? parent.arguments[0] : RBinaryOp.is(parent) || RPipe.is(parent) ? parent.lhs : undefined;
+			const value = RArgument.valueOf(lhs);
+			const placeholder = RPipe.is(parent) ? PipePlaceholder.Native : PipePlaceholder.Magrittr;
+			return value !== undefined && name === placeholder && reads.includes(value.info.id);
+		}
+		return false;
+	},
+	/**
+	 * The `source` calls that run the code of the file whose AST root is `root`: flowR links the entry point of sourced code to
+	 * the call that sources it, by a reads edge or, if the call may not run, by a control dependency. A file sourced by several
+	 * calls has one root per call (its ids carry the place of the call), unless it is a file of the project, which all share.
+	 * @example
+	 * ```ts
+	 * // `source("a.R")` in `main.R`: the root of `a.R` gives the id of that call
+	 * Dataflow.sourcingCalls(graph, rootOfA);
+	 * ```
+	 */
+	sourcingCalls(this: void, graph: DataflowGraph, root: RNode<ParentInformation>): NodeId[] {
+		const entry = RExpressionList.is(root) ? root.children.find(c => graph.hasVertex(c.info.id)) : undefined;
+		const vertex = entry === undefined ? undefined : graph.getVertex(entry.info.id);
+		if(entry === undefined || vertex === undefined) {
+			return [];
+		}
+		const candidates = [...Dataflow.targetsOf(graph, entry.info.id, EdgeType.Reads), ...(vertex.cds ?? []).map(cd => cd.id)];
+		const outside = (call: NodeId) => graph.idMap === undefined || RNode.findEnclosing(call, graph.idMap, n => n === root) === undefined;
+		return uniqueArray(candidates.filter(c => DfgVertex.hasOrigin(graph.getVertex(c), BuiltInProcName.Source) && outside(c)));
+	},
 
 	/** Every variable definition of the graph by its unquoted name, in a single pass. */
 	definitionsByName(this: void, graph: DataflowGraph): DefaultMap<BrandedIdentifier, NodeId[]> {
@@ -228,7 +304,7 @@ export const Dataflow = {
 		foldCallGraph:            foldCallGraph,
 		/** What running the given code reads and writes of the global state (pseudo variables like `#option:digits`, see {@link AmbientStateName}), the global variables the functions it calls bind, and its drawing calls (`SemanticCallTag.Graphics`), including what the functions it calls access. */
 		ambientAccess:            ambientAccessOf,
-		/** {@link Dataflow.sideEffects.ambientAccess} for every function definition when it is called, including what the functions it calls access. */
+		/** {@link Dataflow.sideEffects.ambientAccess} for every function definition when it is called, including what the functions it calls access unless not `transitive`. */
 		ambientAccessOfFunctions: ambientAccessOfFunctions,
 	},
 	/** Only returns the sub-part of the graph that is determined by the given selection. */
@@ -371,21 +447,21 @@ function aliasedBaseR(graph: DataflowGraph, id: NodeId, origins: readonly Origin
 }
 
 /** The layers `library(pkg)` puts on an empty search path, innermost first, built by the {@link attachLibrary} the analysis uses: per attached package its namespace (exports) and imports layer, or for an unresolved one what flowR states about it or a bare {@link EnvType.LoadedNamespace}. */
-function libraryLayersOf(this: void, ctx: FlowrAnalyzerContext, pkg: BrandedNamespace, spec?: AttachSpec): readonly Environment[] {
+function libraryLayersOf(this: void, ctx: ReadOnlyFlowrAnalyzerContext, pkg: BrandedNamespace, spec?: AttachSpec): readonly Environment[] {
 	return [...REnvironment.searchPath(attachLibrary(pkg, ctx.deps.getDependency(pkg), ctx.env.makeCleanEnv(), ctx, spec).current)];
 }
 
 /** The `search()` entries `library(pkg)` adds, in `search()` order: `pkg`, its `Depends` and a meta-package's core set, recursively. */
-function libraryAttachesOf(this: void, ctx: FlowrAnalyzerContext, pkg: BrandedNamespace, spec?: AttachSpec): readonly BrandedNamespace[] {
+function libraryAttachesOf(this: void, ctx: ReadOnlyFlowrAnalyzerContext, pkg: BrandedNamespace, spec?: AttachSpec): readonly BrandedNamespace[] {
 	if(spec?.namespaceOnly) {
 		return []; // loading a namespace puts nothing on the search path
 	}
 	/* a package R attaches on startup is on the search path already, so a `Depends: methods` adds no entry */
-	return libraryLayersOf(ctx, pkg, spec).filter(l => l.t !== EnvType.Imports && l.n !== undefined && !AttachedBasePackageSet.has(l.n)).map(l => l.n as string);
+	return libraryLayersOf(ctx, pkg, spec).filter(l => l.t !== EnvType.Imports && l.n !== undefined && l.n !== '' && !AttachedBasePackageSet.has(l.n)).map(l => l.n as string);
 }
 
 /** The exports of `pkg` it re-exports from another package, mapped to that package (`%>%` of dplyr to `magrittr`). */
-function libraryReexportsOf(this: void, ctx: FlowrAnalyzerContext, pkg: BrandedNamespace): ReadonlyMap<BrandedIdentifier, BrandedNamespace> {
+function libraryReexportsOf(this: void, ctx: ReadOnlyFlowrAnalyzerContext, pkg: BrandedNamespace): ReadonlyMap<BrandedIdentifier, BrandedNamespace> {
 	const ns = ctx.deps.getDependency(pkg)?.namespaceInfo;
 	const reexports = new Map<BrandedIdentifier, BrandedNamespace>();
 	if(ns === undefined) {
@@ -401,7 +477,7 @@ function libraryReexportsOf(this: void, ctx: FlowrAnalyzerContext, pkg: BrandedN
 }
 
 /** The packages loading `pkg` loads directly: its `Depends` and `Imports`, its `NAMESPACE` imports, and a meta-package's core set. */
-function directLoadsOf(ctx: FlowrAnalyzerContext, pkg: BrandedNamespace): BrandedNamespace[] {
+function directLoadsOf(ctx: ReadOnlyFlowrAnalyzerContext, pkg: BrandedNamespace): BrandedNamespace[] {
 	const db = ctx.deps.signatures();
 	const dependency = ctx.deps.getDependency(pkg);
 	return [
@@ -414,7 +490,7 @@ function directLoadsOf(ctx: FlowrAnalyzerContext, pkg: BrandedNamespace): Brande
 }
 
 /** The namespaces `library(pkg)` loads, `pkg` first: the closure over {@link directLoadsOf} at the versions the analysis assumes. */
-function libraryLoadsOf(this: void, ctx: FlowrAnalyzerContext, pkg: BrandedNamespace): readonly BrandedNamespace[] {
+function libraryLoadsOf(this: void, ctx: ReadOnlyFlowrAnalyzerContext, pkg: BrandedNamespace): readonly BrandedNamespace[] {
 	const loaded = new Set([pkg]);
 	for(const p of loaded) {
 		for(const d of directLoadsOf(ctx, p)) {

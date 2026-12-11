@@ -6,7 +6,7 @@ import type { BrandedIdentifier, BrandedNamespace } from '../../dataflow/environ
  */
 import type { SigDict } from './dict';
 import {
-	NativeArgProp, NativeFlag, NativeIfaceNames, NativeLangNames, type SigNativeParamInfo, type SigNativeRoutineInfo,
+	NativeFlag, NativeIfaceNames, NativeLangNames, type SigNativeParamInfo, type SigNativeRoutineInfo,
 	ClassProp, DefaultCranBase, FnProp, FnPropNames, SigClassSystemNames,
 	type DepType, type LibraryExports, type PkgBlob, type PkgBlobTuple, type SigClassInfo, type SigDbPkgMeta,
 	type SigDefinitionLocation, type SigSlotInfo
@@ -14,6 +14,7 @@ import {
 import type { ArgProps } from '../../dataflow/environments/built-in-props';
 import { resolveVersion } from './sigdb-version';
 import { compactRecord } from '../../util/objects';
+import { DefaultMap } from '../../util/collections/defaultmap';
 import type { StatedGuards } from '../../dataflow/fn/guards/built-in-guards';
 import type { withGuards } from './guarded-source';
 import { RPrimitives } from '../../data/r-primitives.generated';
@@ -165,27 +166,28 @@ export function decodeNatives(strings: SigDict, blob: Readonly<PkgBlob>, ver: st
 		if(rec === undefined) {
 			continue;
 		}
-		const [nameIdx, flags, symbolIdx, fileIdx, line, arity, rNames, params, facts] = rec;
+		const [nameIdx, flags, symbolIdx, fileIdx, line, arity, rNames, params, facts, contractIdx = -1, endLine = -1, column = -1] = rec;
 		out.push(compactRecord({
-			name:   strings.at(nameIdx),
-			iface:  NativeIfaceNames[(flags >> 3) & 0b111],
-			symbol: symbolIdx >= 0 ? strings.at(symbolIdx) : undefined,
-			lang:   NativeLangNames[flags & 0b111],
-			file:   fileIdx >= 0 ? strings.at(fileIdx) : undefined,
-			line:   line >= 0 ? line : undefined,
-			arity:  arity >= 0 ? arity : undefined,
-			rNames: rNames.length ? rNames.map(i => strings.at(i)) : undefined,
-			params: params.map(([n, props, t]): SigNativeParamInfo => compactRecord({
-				name:    strings.at(n),
-				type:    t === undefined ? undefined : strings.at(t),
-				read:    (props & NativeArgProp.Read) !== 0,
-				written: props & NativeArgProp.Written ? true : props & NativeArgProp.NotWritten ? false : undefined,
-				escapes: props & NativeArgProp.Escapes ? true : undefined
+			name:    strings.at(nameIdx),
+			iface:   NativeIfaceNames[(flags >> 3) & 0b111],
+			symbol:  symbolIdx >= 0 ? strings.at(symbolIdx) : undefined,
+			lang:    NativeLangNames[flags & 0b111],
+			file:    fileIdx >= 0 ? strings.at(fileIdx) : undefined,
+			line:    line >= 0 ? line : undefined,
+			column:  column >= 0 ? column : undefined,
+			endLine: endLine >= 0 ? endLine : undefined,
+			arity:   arity >= 0 ? arity : undefined,
+			rNames:  rNames.length ? rNames.map(i => strings.at(i)) : undefined,
+			params:  params.map(([n, props, t]): SigNativeParamInfo => compactRecord({
+				name:  strings.at(n),
+				type:  t === undefined ? undefined : strings.at(t),
+				props: props === 0 ? undefined : props
 			})),
 			facts:     facts.map(i => strings.at(i)),
 			closed:    (flags & NativeFlag.Closed) !== 0,
 			pure:      flags & NativeFlag.Pure ? true : undefined,
-			undefined: flags & NativeFlag.Undefined ? true : undefined
+			undefined: flags & NativeFlag.Undefined ? true : undefined,
+			guards:    contractIdx < 0 ? undefined : blob.contracts?.[contractIdx]
 		}));
 	}
 	return out;
@@ -278,6 +280,8 @@ export function deriveLibraryExports(
 	const s4Classes: string[] = [];
 	const locations = new Map<string, SigDefinitionLocation>();
 	const reexports = new Map<string, string>();
+	/* the functions of a package share a few files, so each of their names is built once */
+	const files = new DefaultMap<number, string>(idx => strings.at(idx));
 	for(const i of idxs) {
 		const [nameIdx, , , bits, fileIdx, line, , reexportIdx] = blob.fns[i];
 		const name = strings.at(nameIdx);
@@ -292,7 +296,7 @@ export function deriveLibraryExports(
 			s4Classes.push(name);
 		}
 		if(fileIdx >= 0) {
-			locations.set(name, { file: strings.at(fileIdx), line });
+			locations.set(name, { file: files.get(fileIdx), line });
 		}
 		if(reexportIdx !== undefined) {
 			reexports.set(name, strings.at(reexportIdx));

@@ -101,6 +101,20 @@ describe('REPL ghost hint', () => {
 		expect(replCompleter(':query ?guess-dep-version', cfg)).toEqual([['?guess-dep-versions '], '?guess-dep-version']);
 	});
 
+	test(label('names without a prefix match complete fuzzily', [], ['other']), () => {
+		const cfg = config(true);
+		expect(replCompleter(':query @ent', cfg)).toEqual([['@inspect-entity '], '@ent']);
+		expect(replCompleter(':query @ENT', cfg)).toEqual([['@inspect-entity '], '@ENT']);
+		expect(replCompleter(':query ?ent', cfg)).toEqual([['?inspect-entity '], '?ent']);
+		expect(replCompleter(':query @insent', cfg)[0]).toContain('@inspect-entity ');
+		expect(replCompleter(':query @zzz', cfg)[0]).toEqual([]);
+		expect(replCompleter(':mark', cfg)).toEqual([[':benchmark '], ':mark']);
+		expect(replCompleter(':bnchmrk', cfg)).toEqual([[':benchmark '], ':bnchmrk']);
+		// a prefix match still wins, and there is no text to ghost behind a fuzzy one
+		expect(replCompleter(':query @inspect-ent', cfg)[0]).toEqual(['@inspect-entity ']);
+		expect(completionSuggestion(':query @ent', cfg)).toBe('');
+	});
+
 	test(label('the file path protocol is offered by Tab completion but never ghosted', [], ['other']), () => {
 		const cfg = config(true);
 		// `file://` is highlighted as a URL by terminals, so ghosting it is misleading -- suppressed
@@ -126,8 +140,9 @@ describe('REPL ghost hint', () => {
 	test(label('completes the R name a plain line ends in', [], ['other']), () => {
 		const cfg = FlowrConfig.default();
 		expect(replCompleter('Vie', cfg)[0]).toContain('View');
-		expect(replCompleter('x <- pengu', cfg)).toEqual([['penguins'], 'pengu']);
+		expect(replCompleter('x <- pengu', cfg)).toEqual([['penguins  data set of datasets', 'penguins_raw  data set of datasets'], 'pengu']);
 		expect(completionSuggestion('summary(mtc', cfg)).toBe('ars');
+		expect(replCompleter('x <- pgns_raw', cfg)).toEqual([['penguins_raw'], 'pgns_raw']);
 		/* a command line is not R */
 		expect(replCompleter(':que', cfg)[0]).toContain(':query ');
 	});

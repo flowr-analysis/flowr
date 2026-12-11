@@ -1,10 +1,8 @@
-import { button, el } from '../page-lib/dom';
+import { button, checkbox, counted, el, showDialog, wrap } from '../page-lib/dom';
 import { arraySum } from '../../src/util/collections/arrays';
 
-/** a table as the playground's `View()` hands it over */
 export interface Viewed {
 	readonly title:   string
-	/** the rows of the whole table, of which {@link cells} may only hold the first */
 	readonly rows:    number
 	readonly names:   readonly string[]
 	readonly classes: readonly string[]
@@ -12,20 +10,15 @@ export interface Viewed {
 }
 
 const Numeric = new Set(['numeric', 'integer', 'double', 'difftime']);
-/** what R prints for a missing value */
 const NA = 'NA';
 
-/** keeps the rows whose cell is one of `values`, or within `[min, max]` for a number */
 type Filter = { readonly kind: 'values', readonly values: ReadonlySet<string> } | { readonly kind: 'range', readonly min?: number, readonly max?: number, readonly na: boolean };
 
-/** what a viewer shows, shared by the inline table and its popped out copy so either picks up where the other is */
 interface ViewState {
 	query:          string
 	order:          { column: number, down: boolean } | undefined
 	filters:        Map<number, Filter>
-	/** the column whose summary is open */
 	focus:          number | undefined
-	/** the viewers showing this state, redrawn on every change */
 	readonly shown: Set<() => void>
 }
 
@@ -41,7 +34,6 @@ function keeps(filter: Filter, cell: string): boolean {
 	return (filter.min === undefined || x >= filter.min) && (filter.max === undefined || x <= filter.max);
 }
 
-/** the rows the state lets through, in the order it asks for */
 function visibleRows(view: Viewed, state: ViewState): (readonly string[])[] {
 	const query = state.query.trim().toLowerCase();
 	const rows = view.cells.filter(row => [...state.filters].every(([column, filter]) => keeps(filter, row[column] ?? NA))
@@ -70,7 +62,6 @@ function quantile(sorted: readonly number[], p: number): number {
 
 const fmt = (x: number) => Number.isInteger(x) ? String(x) : x.toPrecision(4).replace(/\.?0+$/, '');
 
-/** the values of the column among `rows`, with how often each occurs, most frequent first, NA last */
 function counts(rows: readonly (readonly string[])[], column: number): [string, number][] {
 	const found = new Map<string, number>();
 	for(const row of rows) {
@@ -80,7 +71,6 @@ function counts(rows: readonly (readonly string[])[], column: number): [string, 
 	return [...found].sort(([a, x], [b, y]) => a === NA ? 1 : b === NA ? -1 : y - x || a.localeCompare(b, undefined, { numeric: true }));
 }
 
-/** the summary of a column over the rows the other filters let through, with the controls to filter it */
 function columnPanel(view: Viewed, state: ViewState, column: number, change: () => void): HTMLElement {
 	const panel = el('div', 'dv-panel');
 	const others: ViewState = { ...state, filters: new Map([...state.filters].filter(([c]) => c !== column)), query: '' };
@@ -127,15 +117,8 @@ function columnPanel(view: Viewed, state: ViewState, column: number, change: () 
 			change();
 		}
 		const now = { min: range?.min, max: range?.max, na: range?.na ?? true };
-		const na = el('input');
-		na.type = 'checkbox';
-		na.checked = now.na;
-		na.addEventListener('change', () => apply({ ...now, na: na.checked }));
-		const naLabel = el('label', 'dv-check');
-		naLabel.append(na, ` NA (${nas})`);
-		const controls = el('div', 'dv-range');
-		controls.append('keep ', bound('min', now.min, min => apply({ ...now, min })), ' to ', bound('max', now.max, max => apply({ ...now, max })), naLabel);
-		panel.append(controls);
+		const naLabel = checkbox('dv-check', now.na, na => apply({ ...now, na }), ` NA (${nas})`);
+		panel.append(wrap('div', 'dv-range', 'keep ', bound('min', now.min, min => apply({ ...now, min })), ' to ', bound('max', now.max, max => apply({ ...now, max })), naLabel));
 	} else {
 		const found = counts(rows, column);
 		const chosen = filter?.kind === 'values' ? filter.values : undefined;
@@ -147,33 +130,26 @@ function columnPanel(view: Viewed, state: ViewState, column: number, change: () 
 			}
 			change();
 		}
-		const actions = el('div', 'dv-actions');
-		actions.append(
+		const actions = wrap('div', 'dv-actions',
 			button('dv-link', 'all', 'keep every value', () => set(undefined)),
 			button('dv-link', 'none', 'keep no value, then tick the ones to keep', () => set(new Set())),
 			...nas > 0 ? [button('dv-link', 'only NA', 'keep the rows missing a value', () => set(new Set([NA])))] : []
 		);
-		panel.append(el('div', 'dv-note', `${found.length} distinct value${found.length === 1 ? '' : 's'} in ${rows.length} row${rows.length === 1 ? '' : 's'}`), actions);
+		panel.append(el('div', 'dv-note', `${counted(found.length, 'distinct value')} in ${counted(rows.length, 'row')}`), actions);
 		const list = el('div', 'dv-values');
 		const most = found[0]?.[1] ?? 1;
 		for(const [value, count] of found.slice(0, 200)) {
-			const label = el('label', 'dv-value');
-			const box = el('input');
-			box.type = 'checkbox';
-			box.checked = chosen === undefined || chosen.has(value);
-			box.addEventListener('change', () => {
+			const bar = el('span', 'dv-bar');
+			bar.style.width = `${Math.max(2, 100 * count / most)}%`;
+			list.append(checkbox('dv-value', chosen === undefined || chosen.has(value), checked => {
 				const next = new Set(chosen ?? found.map(([v]) => v));
-				if(box.checked) {
+				if(checked) {
 					next.add(value);
 				} else {
 					next.delete(value);
 				}
 				set(next);
-			});
-			const bar = el('span', 'dv-bar');
-			bar.style.width = `${Math.max(2, 100 * count / most)}%`;
-			label.append(box, el('span', value === NA ? 'dv-name na' : 'dv-name', value === '' ? '(empty)' : value), el('span', 'dv-count', String(count)), bar);
-			list.append(label);
+			}, el('span', value === NA ? 'dv-name na' : 'dv-name', value === '' ? '(empty)' : value), el('span', 'dv-count', String(count)), bar));
 		}
 		panel.append(list);
 		if(found.length > 200) {
@@ -183,7 +159,6 @@ function columnPanel(view: Viewed, state: ViewState, column: number, change: () 
 	return panel;
 }
 
-/** a small histogram of `values`, which are sorted */
 function histogram(values: readonly number[]): HTMLElement {
 	const bins = Math.min(20, Math.max(5, Math.round(Math.sqrt(values.length))));
 	const [lo, hi] = [values[0], values[values.length - 1]];
@@ -203,7 +178,6 @@ function histogram(values: readonly number[]): HTMLElement {
 	return box;
 }
 
-/** what a filter keeps, as a chip reads */
 function describe(view: Viewed, column: number, filter: Filter): string {
 	const name = view.names[column] || 'row names';
 	if(filter.kind === 'values') {
@@ -215,7 +189,6 @@ function describe(view: Viewed, column: number, filter: Filter): string {
 	return `${name}: ${bounds}${filter.na ? ', NA' : ', no NA'}`;
 }
 
-/** one viewer of `state`, inline in the output or popped out into a dialog */
 function viewer(view: Viewed, state: ViewState, popped: boolean): HTMLElement {
 	const box = el('div', popped ? 'view dv popped' : 'view dv');
 	const bar = el('div', 'dv-bar-top');
@@ -237,9 +210,8 @@ function viewer(view: Viewed, state: ViewState, popped: boolean): HTMLElement {
 	table.append(thead, body);
 	scroll.append(table);
 	const side = el('div', 'dv-side');
-	const main = el('div', 'dv-main');
-	main.append(scroll, side);
-	box.append(el('div', 'note meta', `View: ${view.title}, ${view.rows} row${view.rows === 1 ? '' : 's'} and ${view.names.length} column${view.names.length === 1 ? '' : 's'}${view.cells.length < view.rows ? `, the first ${view.cells.length} shown` : ''}`), bar, main);
+	const main = wrap('div', 'dv-main', scroll, side);
+	box.append(el('div', 'note meta', `View: ${view.title}, ${counted(view.rows, 'row')} and ${counted(view.names.length, 'column')}${view.cells.length < view.rows ? `, the first ${view.cells.length} shown` : ''}`), bar, main);
 	const change = () => state.shown.forEach(draw => draw());
 	search.addEventListener('input', () => {
 		state.query = search.value;
@@ -301,29 +273,11 @@ function viewer(view: Viewed, state: ViewState, popped: boolean): HTMLElement {
 	return box;
 }
 
-/** the table as a dialog filling most of the page, sharing what the inline one searches, sorts, and filters */
 function popOut(view: Viewed, state: ViewState): void {
-	let dialog = document.getElementById('dataview') as HTMLDialogElement | null;
-	if(dialog === null) {
-		dialog = Object.assign(document.createElement('dialog'), { id: 'dataview' });
-		dialog.addEventListener('click', event => {
-			if(event.target === dialog) {
-				dialog?.close();
-			}
-		});
-		document.body.append(dialog);
-	}
-	dialog.replaceChildren(viewer(view, state, true));
-	dialog.showModal();
-	dialog.querySelector<HTMLInputElement>('.dv-search')?.focus();
+	showDialog('dataview', viewer(view, state, true)).querySelector<HTMLInputElement>('.dv-search')?.focus();
 }
 
-/**
- * A table of a `View()` to scroll through, as RStudio's data viewer offers it: a click on a column head sorts by it,
- * its Σ shows a summary of the column (the quartiles and a histogram of a number, how often each value occurs
- * otherwise) where ticking values or bounds filters the rows, and a search finds rows by any of their cells.
- * It pops out into a dialog filling the page, which shares the search, order, and filters with the inline table.
- */
+/** A table of a `View()` to scroll through, sorted, summarized and filtered. */
 export function dataViewer(view: Viewed): HTMLElement {
 	return viewer(view, { query: '', order: undefined, filters: new Map(), focus: undefined, shown: new Set() }, false);
 }

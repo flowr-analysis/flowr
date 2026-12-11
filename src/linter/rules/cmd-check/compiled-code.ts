@@ -409,6 +409,7 @@ export const COMPILED_CODE = {
 				'Eigen/':          'RcppEigen', 'cpp11.hpp':       'cpp11', 'cpp11/':          'cpp11', 'boost/':          'BH', 'RcppParallel.h':  'RcppParallel', 'RcppThread.hpp':  'RcppThread'
 			},
 			flagStarKinds: true
-		})
+		}),
+		version: '1.0.0'
 	}
 } as const satisfies LintingRule<CompiledCodeResult, CompiledCodeMetadata, CompiledCodeConfig>;

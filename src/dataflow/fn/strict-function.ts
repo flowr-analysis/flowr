@@ -24,6 +24,7 @@ import { builtInLookup } from '../environments/query-fn-props';
 import { Identifier } from '../environments/identifier';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 import { Ternary, TernaryLogic } from '../../util/logic';
+import { MatchArgs } from '../graph/match-args';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RParameter } from '../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
@@ -347,8 +348,12 @@ function strictnessOfParameter(param: NodeId, definition: DataflowGraphVertexFun
 		/* a `NextMethod` hands the parameter on unforced, the methods it reaches decide below */
 		if(!DfgVertex.hasOrigin(state.graph.getVertex(read), BuiltInProcName.S3DispatchNext)) {
 			const { value, onlyUnder = [] } = forces(read, definition, state);
-			reads.push(value);
-			branches.push(...onlyUnder);
+			/* a read that may also be of a rebinding (`if(c) v <- h(v); v + 1`) forces the parameter only where it was not rebound */
+			const rebound = DfgVertex.isUse(state.graph.getVertex(read)) && Dataflow.bindingsReadBy(read, state.graph).some(b => b !== param);
+			reads.push(rebound ? weaken(value) : value);
+			if(!rebound) {
+				branches.push(...onlyUnder);
+			}
 		}
 	}
 	if(ControlDependency.happensInEveryBranch(branches)) {
@@ -573,8 +578,19 @@ export function promiseForcing(this: void, graph: DataflowGraph, { ctx, constant
 			return Ternary.Maybe;
 		}
 		const argument = RNode.findEnclosing(inner, idMap, n => n.info.parent === holder);
-		return argument === undefined ? Ternary.Maybe : forcedByCallee(call, argument, idMap, state);
+		if(argument === undefined) {
+			return Ternary.Maybe;
+		}
+		const forced = forcedByCallee(call, argument, idMap, state);
+		return forced === Ternary.Maybe && dispatchesOn(call, argument, graph, ctx) ? Ternary.Always : forced;
 	};
+}
+
+/** Whether `argument` is what the generic of a package the call names dispatches on, which `UseMethod` evaluates to find the method. */
+function dispatchesOn(call: DataflowGraphVertexFunctionCall, argument: NodeId, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext | undefined): boolean {
+	const info = Dataflow.calleeIdsOf(graph, call.id).length === 0 ? ctx?.functionInfo(call.name) : undefined;
+	const formal = info?.contract?.dispatches;
+	return info !== undefined && formal !== undefined && MatchArgs.toSpec(call.args, Object.fromEntries(info.parameters.map(p => [p, p]))).get(formal)?.includes(argument) === true;
 }
 
 /** Whether nothing can ever evaluate the promise bound to the parameter: the function never reads it, not even through its frame, and calls nothing but built-ins that leave its frame alone, so no callee looks it up either. */

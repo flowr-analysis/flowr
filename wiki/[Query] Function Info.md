@@ -1,12 +1,12 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-11-10, 21:10:40 UTC (v2.17.5), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Function Info Query">Function Info Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Reports where a function name comes from: which packages export it, their signature, and whether flowR itself has a built-in definition for it.\
 _This query is requested with the type `function-info`._\
 Run in the REPL: `:query @function-info <name> [<package>...]`
 
-This query answers "where does this function come from?" for a bare name, combining two sources flowR otherwise
-consults separately: the [signature database](https://github.com/flowr-analysis/flowr/wiki/Signature-Database) (which packages export
+This query answers "where does this function come from?" for a bare name, for example to find the package to load for an unknown call.
+It combines two sources flowR otherwise consults separately: the [signature database](https://github.com/flowr-analysis/flowr/wiki/Signature-Database) (which packages export
 the name, and their signature/definition site) and flowR's own built-in configuration (whether flowR models the
 name itself, and how).
 
@@ -18,9 +18,7 @@ Given a base-R name such as `sd`:
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **function-info** (6 ms)\
+Query: **function-info** (35 ms)\
 &nbsp;&nbsp;&nbsp;╰ **stats** _(x, na.rm)_ _(R/sd.R:19)_\
 &nbsp;&nbsp;&nbsp;╰ **posterior** _(x, ...)_ _(R/rvar-summaries-over-draws.R:192)_\
 &nbsp;&nbsp;&nbsp;╰ **h2o** _(x, na.rm)_ _(R/frame.R:2998)_\
@@ -55,10 +53,6 @@ Query: **function-info** (6 ms)\
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
-
 ```json
 {"function-info":{".meta":{},"name":"sd","packages":[{"package":"stats","exported":true,"parameters":["x","na.rm"],"file":"R/sd.R","line":19},{"package":"posterior","exported":true,"parameters":["x","..."],"file":"R/rvar-summaries-over-draws.R","line":192},{"package":"h2o","exported":true,"parameters":["x","na.rm"],"file":"R/frame.R","line":2998},{"package":"mosaic","exported":true,"parameters":[],"line":-1},{"package":"elliptic","exported":true,"parameters":["u","m","..."],"file":"R/elliptic.R","line":1447},{"package":"sn","exported":true,"parameters":[],"file":"R/sn-funct.R","line":5070},{"package":"actuar","exported":true,"parameters":["x","..."],"file":"R/var-methods.R","line":12},{"package":"rapportools","exported":true,"parameters":[],"file":"R/univar.R","line":189},{"package":"circular","exported":true,"parameters":["x","..."],"file":"R/sd.circular.R","line":2},{"package":"CVXR","exported":true,"parameters":["x","..."],"file":"R/263_zzz_R_specific_masking.R","line":56},{"package":"fdth","exported":true,"parameters":["x","..."],"file":"R/sd.R","line":2},{"package":"ftsa","exported":true,"parameters":[],"file":"R/sd.R","line":1},{"package":"Bolstad","exported":true,"parameters":["x","..."],"file":"R/sd.R","line":6},{"package":"crunch","exported":true,"parameters":["x","na.rm"],"file":"R/univariate.R","line":65},{"package":"spant","exported":true,"parameters":["x","na.rm"],"file":"R/mrs_data_proc.R","line":3140},{"package":"DynTxRegime","exported":true,"parameters":["x","na.rm"],"file":"R/E_class_IQLearnFS_C.R","line":169},{"package":"RSDA","exported":true,"parameters":["x","..."],"file":"R/symbolic_objects.R","line":405},{"package":"cmvnorm","exported":true,"parameters":["x","na.rm"],"file":"R/cmvnorm.R","line":276},{"package":"BayesTools","exported":true,"parameters":["x","..."],"file":"R/priors.R","line":2213},{"package":"spectrolab","exported":true,"parameters":["x","na.rm"],"file":"R/stats_function_overloads.R","line":121},{"package":"tf","exported":true,"parameters":["x","na.rm"],"file":"R/summarize.R","line":113},{"package":"fChange","exported":true,"parameters":["object","..."],"file":"R/generic_functions.R","line":263},{"package":"HistDat","exported":true,"parameters":[],"file":"R/histogram.R","line":175},{"package":"estimators","exported":true,"parameters":[],"file":"R/02_Weib.R","line":137},{"package":"ReMFPCA","exported":true,"parameters":["x","..."],"file":"R/mfdMethods.R","line":92},{"package":"rvec","exported":true,"parameters":["x","na.rm"],"file":"R/sd.R","line":32},{"package":"joker","exported":true,"parameters":[],"file":"R/02_Weib.R","line":239},{"package":"ibdsegments","exported":true,"parameters":["x","..."],"file":"R/distribution_methods.R","line":55},{"package":"descsuppR","exported":true,"parameters":["x","..."],"file":"R/tod.r","line":201},{"package":"tidyna","exported":true,"parameters":["x","na.rm","all_na","..."],"file":"R/aaa-utils.R","line":25}],"builtin":[{"kind":"function","namespace":"stats","processor":"builtin:d-ra","assumePrimitive":true,"tags":[],"configKeys":["props","sig"]}]},".meta":{}}
 ```
@@ -67,10 +61,54 @@ The JSON contains the ids of the nodes in question (see the [Interface](https://
 
 </details>
 
-The `packages` property restricts which packages are considered (every exporting package is checked by default),
-which is useful once a name is exported by more than one package on CRAN. A name flowR models itself, like `get`,
+Restrict `packages` once a name is exported by many packages on CRAN. A name flowR models itself, like `get`,
 also reports the built-in's processor, its evaluation handler (if it folds to a constant), and the semantic tags
-flowR states for it:
+flowR states for it.
+
+> [!NOTE]
+> To find out what a script _uses_, reach for the [Dependencies Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Dependencies); to inspect a specific
+> package/version in the database directly, reach for the [Signature Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Signature). In the REPL, `:signature info <name>` is a shorthand for this query.
+
+<h3 id="Options">Options</h3>
+
+Besides its `type`, the query takes:
+
+| Option | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The bare function/symbol name to look up. |
+| `packages` | string[] | no | Restrict the package list to these names; every exporting package is considered when omitted. |
+
+<h3 id="Result">Result</h3>
+
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/function-info-query/function-info-query-format.ts#L35"><code>FunctionInfoQueryResult</code></a>:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `FunctionInfoQueryResult.name` | `string` |  |
+| `FunctionInfoQueryResult.packages` | `FunctionInfoPackageHit[]` | the packages the database knows to export <code>FunctionInfoQueryResult.name</code> , with their details |
+| `FunctionInfoQueryResult.builtin` | `BuiltinModel[]` | flowR's own built-in definitions for the name, empty when it has none |
+| `FunctionInfoPackageHit.package` | `string` |  |
+| `FunctionInfoPackageHit.exported` | `boolean` |  |
+| `FunctionInfoPackageHit.parameters?` | `string[]` |  |
+| `FunctionInfoPackageHit.file?` | `string` |  |
+| `FunctionInfoPackageHit.line?` | `number` |  |
+| `BuiltinModel.kind` | `'function' \| 'constant' \| 'replacement'` |  |
+| `BuiltinModel.namespace?` | `BrandedNamespace` | the package the entry names it under, e.g. `stats` for `sd`; `undefined` for an unqualified entry like most of `base` |
+| `BuiltinModel.processor?` | `string` |  <code>BuiltInProcName</code> value, for a `function` entry |
+| `BuiltinModel.assumePrimitive` | `boolean` |  |
+| `BuiltinModel.evalHandler?` | `string` |  <code>BuiltInEvalName</code> value, when the entry folds calls to a constant |
+| `BuiltinModel.tags` | `string[]` |  <code>SemanticCallTag</code> values the entry's config states, empty when it states none |
+| `BuiltinModel.configKeys` | `string[]` | the config keys the entry declares |
+
+<h3 id="Examples">Examples</h3>
+
+<h4 id="A_32_base_32_function">A base function</h4>
+
+Reports where a name comes from: the packages exporting it, as the signature database records them, and the definitions flowR has built in. Here `get` comes from `base` and `config`, among others.
+
+```r
+x <- 1
+```
 
 ```json
 [ { "type": "function-info",   "name": "get" } ]
@@ -78,9 +116,7 @@ flowR states for it:
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **function-info** (8 ms)\
+Query: **function-info** (13 ms)\
 &nbsp;&nbsp;&nbsp;╰ **base** _(x, pos, envir, mode, inherits)_ _(R/get.R:26)_\
 &nbsp;&nbsp;&nbsp;╰ **config** _(value, config, file, use_parent)_ _(R/get.R:43)_\
 &nbsp;&nbsp;&nbsp;╰ **crmPack**\
@@ -90,10 +126,6 @@ Query: **function-info** (8 ms)\
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
-
 ```json
 {"function-info":{".meta":{},"name":"get","packages":[{"package":"base","exported":true,"parameters":["x","pos","envir","mode","inherits"],"file":"R/get.R","line":26},{"package":"config","exported":true,"parameters":["value","config","file","use_parent"],"file":"R/get.R","line":43},{"package":"crmPack","exported":true,"parameters":[],"line":-1},{"package":"ale","exported":true,"parameters":["obj","..."],"file":"R/000-startup.R","line":52}],"builtin":[{"kind":"function","namespace":"base","processor":"builtin:get","assumePrimitive":false,"evalHandler":"eval:get","tags":["eval"],"configKeys":["keepEnvironment","props","tags","sig","guards"]},{"kind":"function","namespace":"config","processor":"builtin:d-ra","assumePrimitive":false,"tags":["file","reads"],"configKeys":["libFn","tags","sig"]}]},".meta":{}}
 ```
@@ -102,9 +134,32 @@ The JSON contains the ids of the nodes in question (see the [Interface](https://
 
 </details>
 
-> [!NOTE]
-> To find out what a script _uses_, reach for the [Dependencies Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Dependencies); to inspect a specific
-> package/version in the database directly, reach for the [Signature Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Signature). In the REPL, `:signature info <name>` is a shorthand for this query.
+<h4 id="A_32_name_32_nothing_32_records">A name nothing records</h4>
+
+A name no package exports and flowR does not model gets neither a package nor a built-in.
+
+```r
+x <- 1
+```
+
+```json
+[ { "type": "function-info",   "name": "my_helper" } ]
+```
+
+ <details> <summary style="color:gray">Show Results</summary>
+
+Query: **function-info** (3 ms)\
+&nbsp;&nbsp;&nbsp;╰ _No package or built-in definition known for my_helper_
+
+<details> <summary style="color:gray">Show Detailed Results as Json</summary>
+
+```json
+{"function-info":{".meta":{},"name":"my_helper","packages":[],"builtin":[]},".meta":{}}
+```
+
+</details>
+
+</details>
 
 <details>
 

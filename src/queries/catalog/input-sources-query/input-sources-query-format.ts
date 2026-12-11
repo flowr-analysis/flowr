@@ -126,6 +126,20 @@ export const InputSourcesDefinition = {
 			})).optional().description('Calls that hand a function to a framework, which binds its objects to the parameters by position.')
 		}).optional()
 	}).description('Input Sources query definition'),
+	examples: [
+		{
+			title:       'Where a value comes from',
+			description: 'For the criterion, the answer lists the input sources it depends on. Look for the file read of `d`.',
+			code:        'd <- read.csv("data.csv")\nprint(d)',
+			query:       { type: 'input-sources', criterion: '2@d' }
+		},
+		{
+			title:       'A reader of your own',
+			description: '`config` adds functions to an input type. Here `load_data` counts as a file read, without it the source of `d` would be `unknown`.',
+			code:        'd <- load_data("x.rds")\nprint(d)',
+			query:       { type: 'input-sources', criterion: '2@d', config: { file: ['load_data'] } }
+		}
+	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult) => {
 		const flattened: NodeId[] = [];
 		const out = queryResults as QueryResults<'input-sources'>['input-sources'];

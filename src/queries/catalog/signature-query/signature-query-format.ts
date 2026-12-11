@@ -1,3 +1,4 @@
+import type { WarnsWhen } from '../../../dataflow/environments/default-builtin-config/warnings';
 import type { BaseQueryFormat, BaseQueryResult } from '../../base-query-format';
 import type { ArgProps } from '../../../dataflow/environments/built-in-props';
 import { queryHeader } from '../../query-print';
@@ -37,7 +38,7 @@ export const DefaultCallGraphMaxNodes = 300;
  */
 export interface SignatureQuery extends BaseQueryFormat {
 	readonly type:                'signature';
-	/** the package to inspect (glob wildcards allowed); omit for a summary of the loaded databases */
+	/** the package to inspect (glob wildcards allowed); omit for a summary of the loaded databases, or with a function for the attached base package exporting it, else every package */
 	readonly package?:            string;
 	/** the function/symbol within {@link package} to inspect (glob wildcards allowed) */
 	readonly function?:           string;
@@ -132,6 +133,12 @@ export interface SignatureFlowrView {
 	readonly returns?:    BrandedIdentifier;
 	/** flowR's own parameter names, only present when they disagree with the ones the database records */
 	readonly parameters?: readonly BrandedIdentifier[];
+	/** what the call reads or changes of the global state, as `part:access` like `option:reads` */
+	readonly ambient?:    readonly string[];
+	/** the condition classes the call muffles while its code runs, like `message` for `suppressMessages` */
+	readonly muffles?:    readonly string[];
+	/** when a call surely warns, by the values of its arguments, see `RWarnings` */
+	readonly warns?:      readonly WarnsWhen[];
 }
 
 /** one declared dependency of a package */
@@ -358,7 +365,7 @@ export const SignatureQueryDefinition = {
 	syntax:    '@signature [<pkg>[@<version>]] [<pkg>::<fn> | <fn>] [--param <name>[,...]] [--required <n>] [<name>(<arg>, [<role>], *) [<prop>]] [--cg] [--cg-max <n>] [--help]',
 	schema:    Joi.object({
 		type:               Joi.string().valid('signature').required().description('The type of the query.'),
-		package:            Joi.string().optional().description('The package to inspect (glob wildcards allowed); omit for a summary of the loaded databases.'),
+		package:            Joi.string().optional().description('The package to inspect (glob wildcards allowed); omit for a summary of the loaded databases, or, with a function, for the attached base package exporting it, else every package.'),
 		function:           Joi.string().optional().description('A function/symbol to inspect (glob wildcards allowed).'),
 		version:            Joi.string().optional().description('A version spec: an exact version, a glob (3.*), a semver range (>=3.0.0, 3.x), or a release-date bound (<=2026, >=2021.05 in YYYY.MM.DD).'),
 		parameters:         Joi.array().items(Joi.string()).optional().description('Keep only functions that have a parameter matching every one of these names (glob wildcards allowed, position-independent).'),
@@ -367,5 +374,19 @@ export const SignatureQueryDefinition = {
 		callGraph:          Joi.boolean().optional().description('For a single function, also render its transitive call graph as a mermaid.live link (`--cg`).'),
 		callGraphMaxNodes:  Joi.number().min(1).optional().description(`How many nodes the rendered call graph may hold before the expansion stops (default ${DefaultCallGraphMaxNodes}, \`--cg-max <n>\`).`)
 	}).description('Inspects the loaded signature database(s): loaded databases, a package, a function, or wildcard matches (optionally filtered by parameter name or required-parameter count). Names no database records are answered from flowR\'s own built-in configuration instead and marked as such.'),
+	examples: [
+		{
+			title:       'One function',
+			description: 'With a package and a function, the answer is what the signature database records for it: here the parameters of `stats::sd`, the functions it calls, and what flowR knows about it.',
+			code:        'x <- 1',
+			query:       { type: 'signature', package: 'stats', function: 'sd' }
+		},
+		{
+			title:       'Summary of the databases',
+			description: 'Without a package or function the answer lists the loaded signature databases.',
+			code:        'x <- 1',
+			query:       { type: 'signature' }
+		}
+	],
 	flattenInvolvedNodes: (): NodeId[] => []
 } as const satisfies SupportedQuery<'signature'>;

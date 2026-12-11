@@ -1,7 +1,7 @@
 /** Shared utilities for built-in functions that interact with tracked R environments. */
 import type { DataflowProcessorInformation } from '../../../../../processor';
 import { RValue } from '../../../../../eval/values/r-value';
-import type { DataflowInformation } from '../../../../../info';
+import { type DataflowInformation, ControlDependency  } from '../../../../../info';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import {
 	type PotentiallyEmptyRArgument,
@@ -15,6 +15,8 @@ import {
 	type IdentifierDefinition,
 	type InGraphIdentifierDefinition,
 	type NamedInGraphIdentifierDefinition,
+	type IdentifierReference,
+	isInGraphDefinition,
 	hasEnvState,
 	ReferenceType
 } from '../../../../../environments/identifier';
@@ -25,7 +27,8 @@ import {
 	REnvironment
 } from '../../../../../environments/environment';
 import { findByPrefixIfUnique } from '../../../../../../util/prefix';
-import { isEnclosingFrame, resolveNodeToStackEnv } from './built-in-stack-env';
+import { isEnclosingFrame, resolveNodeToStackEnv, stackEnvKindOf } from './built-in-stack-env';
+import { StackEnvKind } from '../../../../../environments/default-builtin-config/shared-configs';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
 import type { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import { dataflowLogger } from '../../../../../logger';
@@ -75,10 +78,16 @@ function resolveDefsToEnvirResolution<OtherInfo>(defs: readonly IdentifierDefini
 	if(inDefs.some(d => stackKindOf(d.envState) !== stack)) {
 		return 'ambiguous';
 	}
-	/* the variable may hold any of them, so each binding of each joins the others */
-	let mergedEnvState = inDefs[0].envState;
-	for(let i = 1; i < inDefs.length; i++) {
+	/* the variable may hold any of them, so each binding of each joins the others, as a maybe one where only some of them have it */
+	const first = inDefs[0].envState;
+	const partial = (name: BrandedIdentifier) => inDefs.some(d => !d.envState.current.memory.has(name));
+	const own = [...first.current.memory.keys()].filter(partial).map(name => ({ name }));
+	let mergedEnvState = own.length === 0 ? first : { ...first, current: first.current.removeAll(own) };
+	for(let i = 0; i < inDefs.length; i++) {
 		for(const [name, varDefs] of (inDefs[i].envState).current.memory) {
+			if(i === 0 && !partial(name)) {
+				continue;
+			}
 			for(const varDef of varDefs) {
 				const named = varDef as NamedInGraphIdentifierDefinition;
 				if(named.name !== undefined && !mergedEnvState.current.memory.get(name)?.some(d => d.nodeId === named.nodeId)) {
@@ -88,6 +97,16 @@ function resolveDefsToEnvirResolution<OtherInfo>(defs: readonly IdentifierDefini
 		}
 	}
 	return { envirData: { ...data, environment: mergedEnvState }, envDef: { ...inDefs[0] as NamedInGraphIdentifierDefinition, envState: mergedEnvState }, envirNodeId: nodeId, stack };
+}
+
+/**
+ * Whether `frame` itself binds what `ref` reads whenever the read happens, so the read is resolved there and the caller
+ * of an evaluation in `frame` must not resolve it again in its own scope: `x` in `with(list(x = 2), y <- x)`.
+ */
+export function bindsForSure(frame: Environment, ref: IdentifierReference): boolean {
+	const defs = ref.name === undefined ? undefined : frame.lookup(Identifier.getName(ref.name));
+	/* empty cds mark a definition that may or may not have happened */
+	return defs?.some(d => isInGraphDefinition(d) && (d.cds === undefined || d.cds.length > 0 && d.cds.every(cd => ref.cds?.some(c => ControlDependency.same(c, cd))))) ?? false;
 }
 
 /** The formal parameter names of the qualified call `id` (a `pkg::fn` {@link Identifier}) from the signature database (excluding `...`), or `fallback` when the database is disabled or does not carry the function. */
@@ -205,6 +224,12 @@ function freeEnvirResolution<OtherInfo>(name: Identifier, nodeId: NodeId, data: 
 	return { envirData: { ...data, environment: envState }, envDef, envirNodeId: nodeId };
 }
 
+/** The global frame `.GlobalEnv` and `globalenv()` name directly, as in `.GlobalEnv$f <- v`, `undefined` for any other node. */
+export function globalFrameResolution<OtherInfo>(node: RNode<OtherInfo & ParentInformation>, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): EnvirResolution<OtherInfo> | undefined {
+	const envState = stackEnvKindOf(node, data) === StackEnvKind.Global ? resolveNodeToStackEnv(node, data) : undefined;
+	return envState === undefined ? undefined : stackEnvirResolution(envState, node.info.id, node.lexeme ?? '', data);
+}
+
 /** Builds an {@link EnvirResolution} for an environment obtained directly (not via a holder variable), e.g. `globalenv()` / `.GlobalEnv`. */
 function stackEnvirResolution<OtherInfo>(envState: REnvironmentInformation, nodeId: NodeId, lexeme: string, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): EnvirResolution<OtherInfo> {
 	// no holder variable: envDef is only a carrier for envState/nodeId
@@ -264,12 +289,19 @@ export function resolveFirstEnvirArg<OtherInfo>(args: readonly PotentiallyEmptyR
 	return undefined;
 }
 
-/** Marks `result` as an unknown side effect when the envir argument names a value that cannot be pinned down (e.g. a parameter), so routing the writes anywhere would be a guess (and what they bind may be any method); reports whether it did. */
-export function unknownIfAmbiguous<OtherInfo>(routing: EnvirArgRouting<OtherInfo>, result: DataflowInformation, rootId: NodeId): boolean {
+/**
+ * Marks `result` as an unknown side effect when the envir argument names a value that cannot be pinned down (e.g. a parameter), so routing the writes anywhere would be a guess (and what they bind may be any method); reports whether it did.
+ * With the node `envir` of the argument's value, the effect only holds while that value may be an environment, which the dataflow extractor decides on the complete graph
+ * (see {@link DataflowGraph#markUnknownUnlessNoEnvironment}): a list or a data frame gives the evaluation a frame of its own, which no other binding sees.
+ */
+export function unknownIfAmbiguous<OtherInfo>(routing: EnvirArgRouting<OtherInfo>, result: DataflowInformation, rootId: NodeId, envir?: NodeId): boolean {
 	if(routing !== 'ambiguous') {
 		return false;
 	}
 	handleUnknownSideEffect(result.graph, result.environment, rootId);
+	if(envir !== undefined) {
+		result.graph.markUnknownUnlessNoEnvironment(rootId, envir);
+	}
 	noteUnknownMethods(result.environment, rootId);
 	return true;
 }

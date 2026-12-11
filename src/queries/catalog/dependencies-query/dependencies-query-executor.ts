@@ -21,7 +21,6 @@ import type { FlowrConfig } from '../../../config';
 import { guard, isNotUndefined } from '../../../util/assert';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flowr-analyzer-context';
 import type { NormalizedAst } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
-import { log } from '../../../util/log';
 import { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
 import { linkPlotsToDevices } from './link-devices';
 import { uniqueArray, uniqueArrayBy } from '../../../util/collections/arrays';
@@ -40,22 +39,6 @@ import type { CallContext } from '../../../dataflow/eval/resolve/alias-tracking'
 export async function executeDependenciesQuery({
 	analyzer,
 }: BasicQueryData, queries: readonly DependenciesQuery[]): Promise<DependenciesQueryResult> {
-	let query = queries[0];
-	if(queries.length !== 1) {
-		for(let i = 1; i < queries.length; i++) {
-			const q = queries[i];
-			query = {
-				...query,
-				enabledCategories:      query.enabledCategories === undefined && q.enabledCategories === undefined ? undefined : [...(query.enabledCategories ?? []), ...(q.enabledCategories ?? [])],
-				ignoreDefaultFunctions: query.ignoreDefaultFunctions || q.ignoreDefaultFunctions,
-				assumedPackages:        query.assumedPackages || q.assumedPackages,
-				focus:                  query.focus === undefined && q.focus === undefined ? undefined : [...query.focus ?? [], ...q.focus ?? []],
-				additionalCategories:   { ...query.additionalCategories, ...q.additionalCategories }
-			};
-		}
-		log.info('Merged multiple dependencies queries into one:', query);
-	}
-
 	const data = { analyzer };
 
 	const normalize = await analyzer.normalize();
@@ -63,20 +46,13 @@ export async function executeDependenciesQuery({
 	const config = analyzer.flowrConfig;
 
 	const now = Date.now();
-	const ignoreDefault = query.ignoreDefaultFunctions ?? false;
 	const ctx = analyzer.inspectContext();
-	const functions = new Map<DependencyCategoryName, FunctionInfo[]>(Object.entries(defaultDependencyCategories(ctx)).map(([c, v]) =>
-		[c, getFunctionsToCheck(query[`${c as DefaultDependencyCategoryName}Functions`], c, query.enabledCategories, ignoreDefault, v.functions)]));
-	for(const [category, value] of Object.entries(query.additionalCategories ?? {})) {
-		/* custom categories only use their "functions" collection and allow no additional functions in the object itself */
-		const custom = getFunctionsToCheck(undefined, category, undefined, false, value.functions);
-		functions.set(category, [...(functions.get(category) ?? []), ...custom]);
-	}
+	const { functions, keepsDefaults } = functionsToCheck(queries, ctx);
 
 	const queryResults = !functions.values().toArray().some(f => f.length > 0) ? { kinds: {}, '.meta': { timing: 0 } } :
 		await executeQueriesOfSameType<CallContextQuery>(data, functions.entries().flatMap(makeCallContextQuery).toArray());
 	const g = getAllCategories(queries, ctx);
-	const enabled = query.enabledCategories;
+	const enabled = queries.some(q => q.enabledCategories === undefined) ? undefined : uniqueArray(queries.flatMap(q => q.enabledCategories ?? []));
 
 	const run: QueryRun = { dataflow, config, normalize, memo: makeFlowMemo(), formals: formalsLookup(dataflow.graph, ctx), revalue: new Map(), opened: new Map() };
 	/* the packages the code attaches decide which package a bare call further down belongs to */
@@ -87,7 +63,7 @@ export async function executeDependenciesQuery({
 		const results = uniqueArrayBy(c === 'library' ? library : getResults(g, run, queryResults, c, f, data, attaching), e => `${String(e.nodeId)}\0${String(e.argumentId)}\0${e.value ?? ''}`);
 		/* only default categories allow additional analyses */
 		if(enabled === undefined || enabled.includes(c)) {
-			await g[c]?.additionalAnalysis?.(data, ignoreDefault, f, queryResults, results);
+			await g[c]?.additionalAnalysis?.(data, !keepsDefaults.has(c), f, queryResults, results);
 		}
 		return [c, results];
 	}))) as { [C in DependencyCategoryName]?: DependencyInfo[] };
@@ -105,7 +81,7 @@ export async function executeDependenciesQuery({
 		}
 	}
 
-	if(query.assumedPackages && (enabled === undefined || enabled.includes('library'))) {
+	if(queries.some(q => q.assumedPackages && enables(q, 'library'))) {
 		const explicit = new Set((results.library ?? []).map(r => r.value).filter((v): v is string => v !== undefined && v !== Unknown && v !== Constant));
 		const assumed = assumedBasePackageEntries(dataflow.graph, ctx.resolvedRVersion, explicit);
 		if(assumed.length > 0) {
@@ -113,7 +89,8 @@ export async function executeDependenciesQuery({
 		}
 	}
 
-	const focus = query.focus?.length ? await focusOf(data, query.focus) : undefined;
+	const criteria = queries.flatMap(q => q.focus ?? []);
+	const focus = criteria.length > 0 ? await focusOf(data, criteria) : undefined;
 	return { '.meta': { ...metaSince(now)['.meta'], ...focus === undefined ? {} : { focus } }, ...results } as DependenciesQueryResult;
 }
 
@@ -471,9 +448,37 @@ function collectValuesFromLinks(args: Map<NodeId, Set<string | undefined>> | und
 	return map.size ? map : undefined;
 }
 
-function getFunctionsToCheck(customFunctions: readonly FunctionInfo[] | undefined, functionFlag: DependencyCategoryName, enabled: readonly DependencyCategoryName[] | undefined, ignoreDefaultFunctions: boolean, defaultFunctions: readonly FunctionInfo[]): FunctionInfo[] {
-	if(enabled !== undefined && !enabled.includes(functionFlag)) {
-		return [];
+function enables(query: DependenciesQuery, category: DependencyCategoryName): boolean {
+	return query.enabledCategories === undefined || query.enabledCategories.includes(category);
+}
+
+/**
+ * The functions to check per category, the union of what each of the queries asks for, so that the one answer covers every query.
+ * `keepsDefaults` names the categories a query asks for without ignoring the default functions.
+ */
+function functionsToCheck(queries: readonly DependenciesQuery[], ctx: ReadOnlyFlowrAnalyzerContext): { functions: Map<DependencyCategoryName, FunctionInfo[]>, keepsDefaults: ReadonlySet<DependencyCategoryName> } {
+	const defaults = Object.entries(defaultDependencyCategories(ctx));
+	const functions = new Map<DependencyCategoryName, FunctionInfo[]>(defaults.map(([c]) => [c, []]));
+	const keepsDefaults = new Set<DependencyCategoryName>();
+	const add = (category: DependencyCategoryName, found: readonly FunctionInfo[]) => functions.set(category, uniqueArray([...functions.get(category) ?? [], ...found]));
+	for(const query of queries) {
+		for(const [c, v] of defaults) {
+			if(!enables(query, c)) {
+				continue;
+			}
+			if(!query.ignoreDefaultFunctions) {
+				keepsDefaults.add(c);
+				add(c, v.functions);
+			}
+			add(c, query[`${c as DefaultDependencyCategoryName}Functions`] ?? []);
+		}
+		/* custom categories only use their "functions" collection and allow no additional functions in the object itself */
+		for(const [category, value] of Object.entries(query.additionalCategories ?? {})) {
+			if(!query.ignoreDefaultFunctions) {
+				keepsDefaults.add(category);
+			}
+			add(category, value.functions);
+		}
 	}
-	return [...(ignoreDefaultFunctions ? [] : defaultFunctions), ...(customFunctions ?? [])];
+	return { functions, keepsDefaults };
 }

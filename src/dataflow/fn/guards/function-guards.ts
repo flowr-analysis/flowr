@@ -36,16 +36,20 @@ import { RArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-argument
 import { bindsOutside, type BuiltInLookup } from '../frame-reflection';
 import { definitionsBehind } from '../higher-order-function';
 import { memoize } from '../../../util/collections/defaultmap';
-import { GuardTerm, RConstantNames, type GuardArgument, type GuardBinding, type GuardCall, type GuardConstant, type GuardOuter } from './guard-term';
+import { GuardFn, GuardTerm, RConstantNames, type GuardArgument, type GuardBinding, type GuardCall, type GuardConstant, type GuardOuter } from './guard-term';
 import type { GuardFacts, GuardFactsLookup, RFailure, RRecycling } from '../../environments/guard-facts';
 import { uniqueArray } from '../../../util/collections/arrays';
+import { NativeRoutines } from '../../../project/sigdb/native-routines';
+import type { SigNativeRoutineInfo } from '../../../project/sigdb/schema';
+import { parseGuardTerm } from './guard-term-syntax';
 import { type FormalTerms, asksCallable, callable, composesName, getAsExists, guardFactsOf, ImplicitClasses, messageFor, onlyComputesBy, passes, recyclingConditions, succeeds } from './guard-knowledge';
 import { s3GroupGenericOf } from '../../environments/group-generics';
 import { groupMethodConditions } from './group-method-guards';
 import { s4CandidatesFor, s4MethodsOf, type S4Method } from '../dispatch';
 import { linkedFunctionIds, MaxContextDepth } from '../../internal/dispatch-linking';
-import { baseRExportOwner, isBasePrimitive } from '../../../util/r-base-packages';
+import { baseRExportOwner } from '../../../util/r-base-packages';
 import { RBaseGuards } from '../../../data/r-base-guards.generated';
+import { RPrimitives } from '../../../data/r-primitives.generated';
 import { BranchPaths, type BranchStep } from '../../../abstract-interpretation/branch-paths';
 import { ControlFlowGraph, CfgVertex, type CfgBasicBlockVertex } from '../../../control-flow/control-flow-graph';
 import { RBinaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
@@ -56,6 +60,7 @@ import { RUnaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-unary-op'
 import { RAccess } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RPipe } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-pipe';
 import { happensBeforeEach } from '../../../control-flow/happens-before';
+import { compactRecord, nonEmpty } from '../../../util/objects';
 import { casesOf, claimsOf, conditionalClaimsOf, impliedBy, relationsOf, returnedFormalOf, returnsOf, type ClaimedName, type ClaimedRelation, type ConditionalClaim, type FormalCase, type FormalClaim, type ReturnedTerm } from './guard-claims';
 
 /** One condition every normal return of a function has passed; if it does not hold, the call fails. */
@@ -118,8 +123,10 @@ type Path = readonly PathStep[];
 /** What one definition is known to do, kept while one run is underway. */
 interface Contract {
 	readonly clauses:  readonly GuardClause[]
-	/** the formals read on every way through, which a call therefore has to supply */
+	/** the formals a call has to supply */
 	readonly required: readonly BrandedIdentifier[]
+	/** the formals evaluated on every way through, which fails for one a call left out unless its default gives a value */
+	readonly forced:   readonly BrandedIdentifier[]
 	/** whether anything else may have happened than computing a result */
 	readonly effects:  boolean
 	/** whether it may have written to the frame of its caller */
@@ -132,12 +139,18 @@ interface Contract {
 	readonly called:   boolean
 }
 
-const NoContract: Contract = { clauses: [], required: [], effects: true, opens: false, returned: [], reach: 0, called: false };
+const NoContract: Contract = { clauses: [], required: [], forced: [], effects: true, opens: false, returned: [], reach: 0, called: false };
 
 /** What to ask for beyond the definitions, see {@link guardsOfFunctions}. */
 export interface FunctionGuardsOptions {
 	/** how to ask what a built-in states, so a configured or overwritten one answers, in the R version analyzed for */
-	readonly ctx?: ReadOnlyFlowrAnalyzerContext
+	readonly ctx?:     ReadOnlyFlowrAnalyzerContext
+	/**
+	 * The native routines of the analyzed package, as a tool read them off its compiled code, which flowR cannot do itself:
+	 * a call to one asks what the routine's {@link SigNativeRoutineInfo.guards} state, and has an effect unless the routine is pure.
+	 * Without them, those the signature database records for the analyzed package (see {@link NativeRoutines.ofProject}).
+	 */
+	readonly natives?: readonly SigNativeRoutineInfo[]
 }
 
 /** What one run shares between the definitions it answers. */
@@ -164,6 +177,8 @@ interface GuardState {
 	paths?:                 BranchPaths
 	/** the origins of each node asked about, see {@link originsOf}: resolving them walks the call targets, and the graph does not change meanwhile */
 	origins?:               (id: NodeId) => Origin[] | undefined
+	/** the native routine each foreign function call runs, see {@link FunctionGuardsOptions.natives} */
+	readonly routineOf:     (vertex: DataflowGraphVertexFunctionCall) => SigNativeRoutineInfo | undefined
 }
 
 /** {@link Dataflow.origin} of the node, worked out once per node and guard state. */
@@ -195,8 +210,8 @@ interface Run {
 	readonly scope:    Scope
 	readonly state:    GuardState
 	readonly clauses:  Map<string, GuardClause>
-	/** the formals read without any condition */
-	readonly read:     Set<BrandedIdentifier>
+	/** the formals evaluated without any condition */
+	readonly forced:   Set<BrandedIdentifier>
 	/** the nodes writing to the frame behind the back of the dataflow, see {@link frameOpeners} */
 	readonly openers:  ReadonlySet<NodeId>
 	/** the nodes whose value the function returns, see {@link markTails} */
@@ -284,7 +299,7 @@ function onlyComputes(this: void, id: NodeId, vertex: DataflowGraphVertexFunctio
 	if(DfgVertex.hasOrigin(vertex, BuiltInProcName.Assignment)) {
 		return !bindsOutside(vertex, info);
 	}
-	return onlyComputesBy(state.facts(name)) || CallProps.hasAny(info, CallProp.Pure);
+	return onlyComputesBy(state.facts(name)) || CallProps.hasAny(info, CallProp.Pure) || state.routineOf(vertex)?.pure === true;
 }
 
 /** Whether every call within the term is one flowR knows computes nothing but its value, so it may stand in where a variable was read. */
@@ -432,37 +447,51 @@ function namesFormal(this: void, argument: DataflowGraphVertexFunctionCall['args
 /** What the caller states the value of an argument as, `undefined` if it cannot. */
 export type ArgumentTerm = (value: RNodeWithParent) => GuardTerm | undefined;
 
-/** What the given arguments of the call bind the formals `names` of the callee to, seen from the caller, with whether that leaves no formal unbound. */
-function bindingOfArguments(this: void, vertex: DataflowGraphVertexFunctionCall, args: DataflowGraphVertexFunctionCall['args'], names: readonly BrandedIdentifier[], graph: DataflowGraph, termOfArgument: ArgumentTerm): { readonly binding: GuardBinding, readonly complete: boolean } {
+/** How the caller states the arguments of a call. */
+export interface ArgumentTerms {
+	readonly value:   ArgumentTerm
+	/** what `missing` is of a formal handed an argument that is but a name, the only kind R looks through to a formal of the caller */
+	readonly missing: ArgumentTerm
+}
+
+/** What the given arguments of the call bind the formals `names` of the callee to, seen from the caller, with what `missing` is of them where the call tells, and whether that leaves no formal unbound. */
+function bindingOfArguments(this: void, vertex: DataflowGraphVertexFunctionCall, args: DataflowGraphVertexFunctionCall['args'], names: readonly BrandedIdentifier[], graph: DataflowGraph, terms: ArgumentTerms): { readonly binding: GuardBinding, readonly absent: GuardBinding, readonly complete: boolean } {
 	const binding = new Map<BrandedIdentifier, GuardTerm>();
+	const absent = new Map<BrandedIdentifier, GuardTerm>();
 	const matched = MatchArgs.toSpec<BrandedIdentifier>(args, Object.fromEntries(names.map(n => [n, n])));
+	const given = (formal: BrandedIdentifier) => (matched.get(formal)?.length ?? 0) > 0;
+	const set = (to: Map<BrandedIdentifier, GuardTerm>, formal: BrandedIdentifier, term: GuardTerm | undefined) => term === undefined ? to : to.set(formal, term);
 	for(const [formal, ids] of matched) {
 		const value = formal === '...' || ids.length !== 1 ? undefined : valueOfArgument(ids[0], vertex, graph);
-		const term = value === undefined ? undefined : termOfArgument(value);
-		if(term !== undefined) {
-			binding.set(formal, term);
+		if(value !== undefined) {
+			set(binding, formal, terms.value(value));
+			set(absent, formal, RSymbol.is(value) ? terms.missing(value) : GuardTerm.False);
 		}
 	}
-	return { binding, complete: names.every(n => n !== '...' && (matched.get(n)?.length ?? 0) > 0) };
+	/* what the dots hand on may fill any formal the call leaves out */
+	if(!MatchArgs.handsOnDots(vertex.args, graph)) {
+		names.filter(n => n !== '...' && !given(n)).forEach(n => absent.set(n, GuardTerm.True));
+	}
+	return { binding, absent, complete: names.every(n => n !== '...' && given(n)) };
 }
 
 /** What the arguments of the call bind the formals of the callee to for sure: what the dots hand on may name any formal, which moves the arguments given by position, so only the ones given by their full name stay. */
-function bindingOf(this: void, vertex: DataflowGraphVertexFunctionCall, names: readonly BrandedIdentifier[], graph: DataflowGraph, termOfArgument: ArgumentTerm): GuardBinding {
+function bindingOf(this: void, vertex: DataflowGraphVertexFunctionCall, names: readonly BrandedIdentifier[], graph: DataflowGraph, terms: ArgumentTerms): ReturnType<typeof bindingOfArguments> {
 	const args = MatchArgs.handsOnDots(vertex.args, graph) ? vertex.args.filter(a => namesFormal(a, names)) : vertex.args;
-	return bindingOfArguments(vertex, args, names, graph, termOfArgument).binding;
+	return bindingOfArguments(vertex, args, names, graph, terms);
 }
 
 /** What the arguments of a call handing on dots bind if the dots name nothing, which only keeps the arguments in front of the dots in place. */
-function bindingBesidesDots(this: void, vertex: DataflowGraphVertexFunctionCall, names: readonly BrandedIdentifier[], graph: DataflowGraph, termOfArgument: ArgumentTerm): ReturnType<typeof bindingOfArguments> | undefined {
+function bindingBesidesDots(this: void, vertex: DataflowGraphVertexFunctionCall, names: readonly BrandedIdentifier[], graph: DataflowGraph, terms: ArgumentTerms): ReturnType<typeof bindingOfArguments> | undefined {
 	const dots = vertex.args.findIndex(a => MatchArgs.handsOnDots([a], graph));
 	if(dots < 0) {
 		return undefined;
 	}
-	return bindingOfArguments(vertex, vertex.args.filter((a, at) => at < dots || namesFormal(a, names)), names, graph, termOfArgument);
+	return bindingOfArguments(vertex, vertex.args.filter((a, at) => at < dots || namesFormal(a, names)), names, graph, terms);
 }
 
 /** Whether something the dots hand on bears a name, which only the function holding the dots can tell. */
-const DotsBearNames = GuardTerm.known('!', GuardTerm.known('is.null', GuardTerm.known('...names')));
+const DotsBearNames = GuardTerm.known(GuardFn.Not, GuardTerm.known(GuardFn.IsNull, GuardTerm.known(GuardFn.DotsNames)));
 const DotsBearNamesText = GuardTerm.render(DotsBearNames);
 
 /** Whether the dots of the callee are its own and a call leaves them without a name, as nothing it hands on could bear one: a name not spelled out in full may still end up in them. */
@@ -474,6 +503,8 @@ function leavesDotsUnnamed(this: void, vertex: DataflowGraphVertexFunctionCall, 
 export interface CallBinding {
 	/** what the formals stand for for sure */
 	readonly binding:     GuardBinding
+	/** what `missing` is of each formal, where the call tells */
+	readonly absent?:     GuardBinding
 	/** if the call hands on dots, what they stand for if the dots name nothing */
 	readonly besides?:    ReturnType<typeof bindingOfArguments>
 	/** the call leaves the dots of the callee without a name */
@@ -482,13 +513,13 @@ export interface CallBinding {
 
 /**
  * What the call binds the formals `names` of its callee to, by R's argument matching, the way the contract of a callee is inherited:
- * `termOfArgument` states the value of an argument in the words of the caller.
+ * `terms` state the arguments in the words of the caller.
  */
-export function callBinding(this: void, vertex: DataflowGraphVertexFunctionCall, names: readonly BrandedIdentifier[], graph: DataflowGraph, termOfArgument: ArgumentTerm): CallBinding {
-	const besides = bindingBesidesDots(vertex, names, graph, termOfArgument);
+export function callBinding(this: void, vertex: DataflowGraphVertexFunctionCall, names: readonly BrandedIdentifier[], graph: DataflowGraph, terms: ArgumentTerms): CallBinding {
+	const besides = bindingBesidesDots(vertex, names, graph, terms);
 	/* with every formal bound and no dots to take more, anything further the dots hand on is an error, so nothing can move */
-	const binding = besides?.complete ? besides.binding : bindingOf(vertex, names, graph, termOfArgument);
-	return { binding, ...(besides === undefined ? {} : { besides }), dotsUnnamed: leavesDotsUnnamed(vertex, names, graph) };
+	const { binding, absent } = besides?.complete ? besides : bindingOf(vertex, names, graph, terms);
+	return compactRecord({ binding, absent, besides, dotsUnnamed: leavesDotsUnnamed(vertex, names, graph) });
 }
 
 /**
@@ -496,13 +527,40 @@ export function callBinding(this: void, vertex: DataflowGraphVertexFunctionCall,
  * `requires` holds for sure, and `unlessNamed`, if the call hands on dots, holds as long as they name nothing.
  */
 export function atCall(this: void, condition: GuardTerm, call: CallBinding, outer: GuardOuter | undefined, facts: GuardFactsLookup): { readonly requires: GuardTerm, readonly unlessNamed?: GuardTerm } {
-	const asked = call.dotsUnnamed ? GuardTerm.any(...GuardTerm.disjuncts(condition).filter(d => GuardTerm.render(d) !== DotsBearNamesText)) : condition;
-	const requires = GuardTerm.substituteCondition(asked, call.binding, outer, facts);
+	const asked = call.dotsUnnamed ? GuardTerm.anyOf(GuardTerm.disjuncts(condition).filter(d => GuardTerm.render(d) !== DotsBearNamesText)) : condition;
+	const requires = GuardTerm.substituteCondition(asked, call.binding, outer, facts, call.absent);
 	if(call.besides === undefined || call.besides.complete) {
 		return { requires };
 	}
-	const unlessNamed = GuardTerm.substituteCondition(asked, call.besides.binding, outer, facts);
+	const unlessNamed = GuardTerm.substituteCondition(asked, call.besides.binding, outer, facts, call.besides.absent);
 	return GuardTerm.render(unlessNamed) === GuardTerm.render(requires) ? { requires } : { requires, unlessNamed: GuardTerm.any(DotsBearNames, unlessNamed) };
+}
+
+/**
+ * The arguments of a call as the function calling states them. A callee finds a formal missing that was handed the name of a formal the call
+ * of the caller left out, unless that has a default (R then only looks through a default that is a name again, which is not followed).
+ */
+function statedBy(this: void, scope: Scope, state: GuardState, depth = 0): ArgumentTerms {
+	const value = (node: RNodeWithParent) => termOf(node, scope, state, depth);
+	return {
+		value,
+		missing: name => {
+			const term = value(name);
+			if(term?.kind !== 'formal') {
+				return term === undefined ? undefined : GuardTerm.False;
+			}
+			const own = scope.definition.parameters.find(p => p.name.content === term.name);
+			return own === undefined || own.defaultValue !== undefined || name.lexeme !== term.name ? undefined : GuardTerm.known(GuardFn.Missing, term);
+		}
+	};
+}
+
+/** Nothing of the arguments stated, as the callee decides which of them R evaluates first, so one binding a name changes what the others read. */
+const Unstated: ArgumentTerms = { value: () => undefined, missing: () => undefined };
+
+/** Whether the code binds a name itself, as `g(x, x <- 1)` does. */
+function bindsWithin(this: void, node: RNodeWithParent | undefined, state: GuardState): boolean {
+	return node !== undefined && RNode.collectAllIdsWithStop(node, n => RFunctionDefinition.is(n)).values().some(id => DfgVertex.isVariableDefinition(state.graph.getVertex(id)));
 }
 
 /** The node of the value of an argument, a named argument being bound by the node that names it. */
@@ -520,9 +578,13 @@ function inlined(this: void, id: NodeId, vertex: DataflowGraphVertexFunctionCall
 	const callee = target === undefined || depth >= MaxTermDepth ? undefined : scopeOf(target, state);
 	const single = callee === undefined ? undefined : singleExpression(callee.definition, state);
 	/* a generic hands over to whichever method it dispatches to, what it says itself is no value of the call */
-	const body = single !== undefined && RFunctionCall.isNamed(single) && Identifier.getName(single.functionName.content) === 'UseMethod' ? undefined : single;
+	const body = single !== undefined && RFunctionCall.isNamed(single) && Identifier.getName(single.functionName.content) === GuardFn.UseMethod ? undefined : single;
 	const term = callee === undefined || body === undefined ? undefined : termOf(body, callee, state, depth + 1);
-	return term === undefined || callee === undefined ? undefined : GuardTerm.substitute(term, bindingOf(vertex, formalNamesOf(callee), state.graph, v => termOf(v, scope, state, depth + 1)));
+	if(term === undefined || callee === undefined) {
+		return undefined;
+	}
+	const { binding, absent } = bindingOf(vertex, formalNamesOf(callee), state.graph, statedBy(scope, state, depth + 1));
+	return GuardTerm.substitute(term, binding, undefined, absent);
 }
 
 function callTerm(this: void, id: NodeId, fn: string, args: readonly GuardArgument[], state: GuardState): GuardCall | undefined {
@@ -534,8 +596,7 @@ function callTerm(this: void, id: NodeId, fn: string, args: readonly GuardArgume
 	const known = vertex === undefined ? undefined : knownNameOf(id, vertex, state);
 	/* the package is what the call resolves to, which a function of the program has none of */
 	const pkg = vertex === undefined ? undefined : (known === undefined ? undefined : packageOf(state.facts(known))) ?? Identifier.getNamespace(Dataflow.qualify(id, state.graph) ?? vertex.name);
-	const named = { kind: 'call', fn: pkg === undefined || vertex === undefined ? fn : Identifier.getName(vertex.name), args, ...(pkg === undefined ? {} : { pkg }) } as const;
-	return known === undefined ? named : { ...named, known: true };
+	return compactRecord({ kind: 'call' as const, fn: pkg === undefined || vertex === undefined ? fn : Identifier.getName(vertex.name), args, pkg, known: known === undefined ? undefined : true });
 }
 
 /** The expression as a term in the formals of the function it is written in, `undefined` if it depends on what cannot be stated in them, worked out once while nothing has changed what the formals hold. */
@@ -572,7 +633,7 @@ function termOfUncached(this: void, node: RNodeWithParent, scope: Scope, state: 
 				return undefined;
 			}
 			/* only a numeric literal, as `-1` is a value */
-			if(node.operator === '-' && operand.kind === 'constant' && typeof operand.value === 'number') {
+			if(node.operator === GuardFn.Minus && operand.kind === 'constant' && typeof operand.value === 'number') {
 				return { kind: 'constant', lexeme: `-${operand.lexeme}`, value: -operand.value };
 			}
 			return callTerm(node.info.id, node.operator, [{ value: operand }], state);
@@ -587,7 +648,7 @@ function termOfUncached(this: void, node: RNodeWithParent, scope: Scope, state: 
 			if(accessed === undefined) {
 				return undefined;
 			}
-			if(node.operator === '$' || node.operator === '@') {
+			if(node.operator === GuardFn.Dollar || node.operator === GuardFn.At) {
 				const [field] = node.access;
 				const lexeme = field.value?.lexeme;
 				return lexeme === undefined ? undefined : callTerm(node.info.id, node.operator, [{ value: accessed }, { value: { kind: 'constant', lexeme } }], state);
@@ -616,7 +677,9 @@ function termOfUncached(this: void, node: RNodeWithParent, scope: Scope, state: 
 			if(args === undefined) {
 				return undefined;
 			}
-			return callTerm(node.info.id, Identifier.toString(node.functionName.content), args, state);
+			const call = callTerm(node.info.id, Identifier.toString(node.functionName.content), args, state);
+			/* a formal that got a value in the body is not missing anymore */
+			return GuardTerm.isCall(call, GuardFn.Missing) && call.known && (args[0]?.value.kind === 'constant' || GuardTerm.isCall(args[0]?.value)) ? GuardTerm.False : call;
 		}
 		default:
 			return undefined;
@@ -625,16 +688,16 @@ function termOfUncached(this: void, node: RNodeWithParent, scope: Scope, state: 
 
 /** Whether a condition only computes on constants, as `is.numeric(1)`: true or not, no call can change that. */
 function asksNothingOfCalls(this: void, term: GuardTerm, state: GuardState): boolean {
-	return !GuardTerm.isFalse(term) && GuardTerm.formalsOf(term).size === 0 && !GuardTerm.readsFree(term) && isPureTerm(term, state) && !GuardTerm.mentions(term, 'exists');
+	return !GuardTerm.isFalse(term) && GuardTerm.formalsOf(term).size === 0 && !GuardTerm.readsFree(term) && isPureTerm(term, state) && !GuardTerm.mentions(term, GuardFn.Exists);
 }
 
 function addClause(this: void, run: Run, path: Path, condition: GuardTerm, at: NodeId, extra: Partial<Pick<GuardClause, 'via' | 'message' | 'pure'>> & Pick<GuardClause, 'kind'>): void {
 	/* what R rejects on a path that has already made sure of it, like `x > 0` after `is.numeric(x) &&`, asks nothing */
 	const reached = path.flatMap(step => GuardTerm.conjuncts(step.holds));
-	if(run.scope.frameIsOpen || (extra.kind === 'implicit' && impliedBy(condition, reached, [...run.scope.formals.values()], run.state.facts))) {
+	if(run.scope.frameIsOpen || (extra.kind === 'implicit' && impliedBy(condition, reached, run.scope.formals.values().toArray(), run.state.facts))) {
 		return;
 	}
-	const all = GuardTerm.any(...path.map(step => step.fails), condition);
+	const all = GuardTerm.anyOf(path.map(step => step.fails).concat(condition));
 	const under = path.map(step => step.holds).filter(holds => !GuardTerm.isTrue(holds));
 	for(const requires of GuardTerm.conjuncts(all)) {
 		if(GuardTerm.isTrue(requires) || asksNothingOfCalls(requires, run.state)) {
@@ -645,9 +708,14 @@ function addClause(this: void, run: Run, path: Path, condition: GuardTerm, at: N
 		const pure = (extra.pure ?? true) && !run.effects;
 		/* the same condition may come up again in a place that is purer than where it was seen first */
 		if(known === undefined || (!known.pure && pure)) {
-			run.clauses.set(rendered, { requires, rendered, at, ...extra, pure, ...(under.length > 0 ? { under } : {}) });
+			run.clauses.set(rendered, compactRecord({ requires, rendered, at, ...extra, pure, under: nonEmpty(under) }));
 		}
 	}
+}
+
+/** Whether the node of a call is but the name of the function, which an applier like `do.call` runs. */
+function isHandedOver(this: void, node: RNodeWithParent | undefined): boolean {
+	return RSymbol.is(node) || RString.is(node);
 }
 
 /**
@@ -669,6 +737,10 @@ function frameOpeners(this: void, definition: RFunctionDefinition<ParentInformat
 				openers.add(id);
 			}
 		}
+		/* what an applier runs binds without a definition the dataflow sees, as `do.call("<-", .)` does */
+		if(vertex !== undefined && isHandedOver(node) && CallProps.hasAny(state.info(vertex.name), CallProp.Scope)) {
+			openers.add(id);
+		}
 	});
 	return openers;
 }
@@ -678,10 +750,10 @@ function mayReturnOnExit(this: void, definition: RFunctionDefinition<ParentInfor
 	const callees = new Set<NodeId>();
 	let found = false;
 	RNode.visitAst(definition.body, node => {
-		if(RFunctionCall.isNamed(node, 'on.exit')) {
+		if(RFunctionCall.isNamed(node, GuardFn.OnExit)) {
 			callees.add(node.functionName.info.id);
-			found ||= node.arguments.some(a => a !== EmptyArgument && a.value !== undefined && hasSymbol(a.value, 'return'));
-		} else if((RSymbol.is(node) && !callees.has(node.info.id) && Identifier.getName(node.content) === 'on.exit') || (RString.is(node) && node.content.str === 'on.exit')) {
+			found ||= node.arguments.some(a => a !== EmptyArgument && a.value !== undefined && hasSymbol(a.value, GuardFn.Return));
+		} else if((RSymbol.is(node) && !callees.has(node.info.id) && Identifier.getName(node.content) === GuardFn.OnExit) || (RString.is(node) && node.content.str === GuardFn.OnExit)) {
 			found = true;
 		}
 	});
@@ -710,7 +782,7 @@ function stepsOf(this: void, term: GuardTerm | undefined, facts: GuardFactsLooku
 	if(term === undefined) {
 		return [UnknownStep, UnknownStep];
 	}
-	const leading = GuardTerm.firstOnly(facts, fn, fn === 'if' ? 'cond' : 'x');
+	const leading = GuardTerm.firstOnly(facts, fn, fn === GuardFn.If ? 'cond' : 'x');
 	const [holds, fails] = [GuardTerm.truth(term, true, facts, false, leading), GuardTerm.truth(term, false, facts, false, leading)];
 	return [{ holds, fails }, { holds: fails, fails: holds }];
 }
@@ -759,22 +831,24 @@ function boundArguments(this: void, vertex: DataflowGraphVertexFunctionCall, sig
 }
 
 /**
- * The formals of a function of base R written in R, not C, a missing formal of the caller may be handed to: R hands on a promise, and that only
- * fails once the function evaluates it, which its own contract says it does (`matpoints(x, y)` hands a missing `y` to `matplot`, which asks `missing(y)`).
- * Nothing for a function written in C, or one without a contract, which flowR's model describes as it is.
+ * The formals of a function written in R, not C, a missing formal of the caller may be handed to: R hands on a promise, and that only fails once
+ * the function evaluates it (`matpoints(x, y)` hands a missing `y` to `matplot`, which asks `missing(y)`). So all of them but the ones the function
+ * is known to evaluate: what `asks` something of its value whatever else was given, what the contract of a function of base R requires, or,
+ * without one, what it dispatches on as a generic.
  */
-function closureMissingOk(this: void, name: BrandedIdentifier, formals: readonly BrandedIdentifier[]): BrandedIdentifier[] {
+function closureMissingOk(this: void, name: BrandedIdentifier, formals: readonly BrandedIdentifier[], facts: GuardFacts | undefined): BrandedIdentifier[] {
+	if(RPrimitives.has(String(name))) {
+		return [];
+	}
 	const owner = baseRExportOwner(name);
-	if(owner === undefined || isBasePrimitive(name)) {
+	const stored = owner === undefined ? undefined : RBaseGuards()[String(owner)]?.[String(name)];
+	/* a function of base R without a contract of its own evaluates what flowR's model of it says */
+	if(owner !== undefined && stored === undefined) {
 		return [];
 	}
-	const stored = RBaseGuards()[String(owner)]?.[String(name)];
-	/* without a contract of its own, flowR's model of the function (a generic forcing what it dispatches on) is all there is */
-	if(stored === undefined) {
-		return [];
-	}
-	const required = [...stored.required ?? [], ...stored.dispatches === undefined ? [] : [stored.dispatches]];
-	return formals.filter(f => !required.includes(f));
+	const asked = Object.entries(facts?.asks ?? {}).filter(([, failures]) => failures.some(f => f.when === undefined)).map(([formal]) => formal);
+	const evaluated = new Set<string>(asked.concat(stored?.required ?? [], stored?.dispatches === undefined ? [] : [String(stored.dispatches)]));
+	return formals.filter(f => !evaluated.has(String(f)));
 }
 
 /** The arguments handed over which R evaluates for sure, in the order they are written, and those it may not. */
@@ -787,7 +861,8 @@ function evaluatedAndNot(this: void, vertex: DataflowGraphVertexFunctionCall, st
 	const bound = boundArguments(vertex, sig, state);
 	/* a special primitive matching its arguments itself takes a missing formal handed to some of its own as not given */
 	const name = Identifier.getName(vertex.name);
-	const missingOk = [...state.facts(name)?.missingOk ?? [], ...closureMissingOk(name, sig.map(([formal]) => formal))];
+	const facts = state.facts(name);
+	const missingOk = (facts?.missingOk ?? []).concat(closureMissingOk(name, sig.map(([formal]) => formal), facts));
 	const forcedIds = new Set(sig.filter(([, props]) => (props & ArgProp.Forced) !== 0).flatMap(([formal]) => (bound.get(formal) ?? []).filter(v => !missingOk.includes(formal) || !RSymbol.is(v))));
 	return { forced: values.filter(v => forcedIds.has(v)), lazy: values.filter(v => !forcedIds.has(v)) };
 }
@@ -815,7 +890,7 @@ function builtInRequirements(this: void, name: BrandedIdentifier, vertex: Datafl
 	if(asks === undefined && facts?.recycles === undefined) {
 		return;
 	}
-	const stated = [...Object.keys(asks ?? {}), ...(facts?.recycles ?? []).flatMap(r => [...r.among, ...[r.to, r.unless].filter(f => f !== undefined)])];
+	const stated = Object.keys(asks ?? {}).concat((facts?.recycles ?? []).flatMap(r => r.among.concat([r.to, r.unless].filter(f => f !== undefined))));
 	const bound = boundArguments(vertex, state.info(vertex.name)?.sig?.map(([formal]) => formal) ?? uniqueArray(stated), state);
 	const termOfNode = (n: RNodeWithParent) => termOf(n, scope, state);
 	recyclingRequirements(facts?.recycles ?? [], facts?.masks === true, bound, termOfNode, vertex, path, run);
@@ -823,7 +898,7 @@ function builtInRequirements(this: void, name: BrandedIdentifier, vertex: Datafl
 		return;
 	}
 	/* an operator also dispatches on its other operand, which has to be stated to be ruled out */
-	const operands = Object.keys(asks).length === 2 ? [...bound.values()].flat() : [];
+	const operands = Object.keys(asks).length === 2 ? bound.values().flatMap(values => values).toArray() : [];
 	/* what another formal was handed, as far as it is one of the caller's, as a literal would only spell out what is known of it */
 	const formals: FormalTerms = formal => {
 		const values = bound.get(formal) ?? [];
@@ -841,6 +916,26 @@ function builtInRequirements(this: void, name: BrandedIdentifier, vertex: Datafl
 				addFailures(stated, term, vertex.id, path, run, other, formals);
 			}
 		}
+	}
+}
+
+/** What the native routine a foreign function call runs asks of the values handed to it, see {@link FunctionGuardsOptions.natives}. */
+function nativeRequirements(this: void, vertex: DataflowGraphVertexFunctionCall, path: Path, run: Run): void {
+	const { state, scope } = run;
+	const routine = state.routineOf(vertex);
+	const params = routine?.params?.map(p => p.name) ?? [];
+	const condition = routine?.guards?.requires ? parseGuardTerm(routine.guards.requires, params, state.facts) : undefined;
+	if(condition === undefined) {
+		return;
+	}
+	const args = NativeRoutines.argumentsOf(vertex, state.graph.idMap as AstIdMap);
+	const binding = new Map(params.flatMap((param, i) => {
+		const term = args[i] === undefined ? undefined : termOf(args[i], scope, state);
+		return term === undefined ? [] : [[param, term] as const];
+	}));
+	const { requires } = atCall(condition, { binding, dotsUnnamed: false }, undefined, state.facts);
+	if(GuardTerm.formalsOf(requires).size > 0) {
+		addClause(run, path, requires, vertex.id, { kind: 'implicit' });
 	}
 }
 
@@ -873,7 +968,7 @@ function maskedNames(this: void, vertex: DataflowGraphVertexFunctionCall, termOf
  * a formal of that name the function never binds anew, whose value is what it was handed wherever the call is.
  */
 function maskedFormal(this: void, name: BrandedIdentifier, scope: Scope, state: GuardState): GuardTerm | undefined {
-	if(scope.frameIsOpen || !isFormalName(name, scope) || [...scope.formals].some(([id, formal]) => formal === name && scope.drifting.has(id))) {
+	if(scope.frameIsOpen || !isFormalName(name, scope) || scope.formals.entries().some(([id, formal]) => formal === name && scope.drifting.has(id))) {
 		return undefined;
 	}
 	const rebinds = scope.vertex.subflow.graph.values().some(id => {
@@ -936,7 +1031,7 @@ function groupMethodRequirements(this: void, name: BrandedIdentifier, asks: NonN
 		const term = values.length === 1 ? termOfNode(values[0]) : undefined;
 		return term?.kind === 'formal' || term?.kind === 'constant' ? term : undefined;
 	});
-	const excluded = new Set([...run.state.methodClasses(name), ...run.state.methodClasses(group)]);
+	const excluded = new Set(run.state.methodClasses(name).concat(run.state.methodClasses(group)));
 	for(const condition of groupMethodConditions(name, operands, excluded, run.state.facts)) {
 		addClause(run, path, condition, vertex.id, { kind: 'implicit' });
 	}
@@ -951,7 +1046,17 @@ function isDefined(this: void, name: BrandedIdentifier, state: GuardState): bool
 function getRequirement(this: void, node: RNodeWithParent, path: Path, run: Run): void {
 	const term = termOf(node, run.scope, run.state);
 	if(GuardTerm.isCall(term) && term.args.length > 0 && (composesName(term.args[0].value) || term.args[0].value.kind === 'formal')) {
-		addClause(run, path, getAsExists({ ...term, fn: 'get' }), node.info.id, { kind: 'implicit' });
+		addClause(run, path, getAsExists({ ...term, fn: GuardFn.Get }), node.info.id, { kind: 'implicit' });
+	}
+}
+
+/** A check that only fails for an argument that was not given asks `missing` of what it is handed, as any callee does, see {@link statedBy}. */
+function presenceRequirement(this: void, vertex: DataflowGraphVertexFunctionCall, path: Path, run: Run): void {
+	const { state, scope } = run;
+	const [given] = vertex.args.filter(FunctionArgument.isNotEmpty).map(a => valueOfArgument(a.nodeId, vertex, state.graph));
+	const gone = RSymbol.is(given) ? statedBy(scope, state).missing(given) : undefined;
+	if(gone !== undefined) {
+		addClause(run, path, GuardTerm.truth(gone, false, state.facts), vertex.id, { kind: 'explicit' });
 	}
 }
 
@@ -959,6 +1064,10 @@ function getRequirement(this: void, node: RNodeWithParent, path: Path, run: Run)
 function checkRequirement(this: void, name: BrandedIdentifier, node: RNodeWithParent, vertex: DataflowGraphVertexFunctionCall, path: Path, run: Run): void {
 	const term = termOf(node, run.scope, run.state);
 	const check = run.state.facts(name)?.check;
+	if(check?.present) {
+		presenceRequirement(vertex, path, run);
+		return;
+	}
 	if(check === undefined || !GuardTerm.isCall(term) || check.defers?.some(d => term.args.some(a => a.name === d))) {
 		return;
 	}
@@ -988,14 +1097,14 @@ function inherit(this: void, target: NodeId, vertex: DataflowGraphVertexFunction
 		run.effects = true;
 		return;
 	}
-	const call = callBinding(vertex, formalNamesOf(callee), state.graph, v => termOf(v, scope, state));
+	const call = callBinding(vertex, formalNamesOf(callee), state.graph, bindsWithin(nodeOf(vertex.id, state), state) ? Unstated : statedBy(scope, state));
 	/* a closure reads the formals of the function it is called from as well */
 	function outer(origin: NodeId) {
 		const name = scope.formals.get(origin);
 		return name === undefined ? undefined : GuardTerm.formal(name);
 	}
 	for(const clause of contract.clauses) {
-		const inherited = { kind: clause.kind, pure: clause.pure, via: [vertex.id, ...clause.via ?? []], ...(clause.message === undefined ? {} : { message: clause.message }) };
+		const inherited = { kind: clause.kind, pure: clause.pure, via: [vertex.id, ...clause.via ?? []], message: clause.message };
 		const { requires, unlessNamed } = atCall(clause.requires, call, outer, state.facts);
 		if(GuardTerm.formalsOf(requires).size > 0 || GuardTerm.isFalse(requires)) {
 			addClause(run, path, requires, clause.at, inherited);
@@ -1004,11 +1113,11 @@ function inherit(this: void, target: NodeId, vertex: DataflowGraphVertexFunction
 			addClause(run, path, unlessNamed, clause.at, inherited);
 		}
 	}
-	if(path.length === 0) {
-		for(const formal of contract.required) {
+	if(path.length === 0 && !scope.frameIsOpen) {
+		for(const formal of contract.forced) {
 			const bound = call.binding.get(formal);
 			if(bound?.kind === 'formal') {
-				run.read.add(bound.name);
+				run.forced.add(bound.name);
 			}
 		}
 	}
@@ -1032,7 +1141,7 @@ function definitionsNamed(this: void, name: BrandedIdentifier, state: GuardState
 /** The methods of the generic a value without a class attribute may run, found by their names, `undefined` if one of them may come from outside the program. */
 function unclassedMethods(this: void, generic: string, state: GuardState): NodeId[] | undefined {
 	const methods: NodeId[] = [];
-	for(const cls of [...ImplicitClasses, 'default']) {
+	for(const cls of ImplicitClasses.concat('default')) {
 		const name = `${generic}.${cls}`;
 		const own = definitionsNamed(name, state);
 		if(own === undefined || (own.length === 0 && (state.info(name) !== undefined || baseRExportOwner(name) !== undefined))) {
@@ -1050,7 +1159,7 @@ function knowsClasses(this: void, dispatch: DataflowGraphVertexFunctionCall | un
 
 /** How many calls deep the narrowing of the dispatch per call goes, see {@link Contract.reach}: one for a `NextMethod`, which the dispatch running its method may decide. */
 function reachOf(this: void, dispatch: DataflowGraphVertexFunctionCall): number {
-	const depth = (perCall: readonly CallRuledOut[] | undefined): number => perCall === undefined ? 0 : 1 + Math.max(0, ...perCall.map(p => depth(p.within)));
+	const depth = (perCall: readonly CallRuledOut[] | undefined): number => perCall === undefined ? 0 : 1 + perCall.reduce((deepest, p) => Math.max(deepest, depth(p.within)), 0);
 	return Math.max(depth(dispatch.ruledOutAt), DfgVertex.hasOrigin(dispatch, BuiltInProcName.S3DispatchNext) ? 1 : 0);
 }
 
@@ -1102,9 +1211,9 @@ function dispatchBinding(this: void, from: Scope, to: Scope, changed: ReadonlySe
 const MaxJoined = 64;
 
 /** What holds whichever of the methods ran, given the clauses of each: one clause of each as alternatives, or, as those grow fast, the clauses all of them share. */
-function joined(this: void, of: readonly (readonly GuardClause[])[]): GuardClause[] {
+function joined(this: void, of: readonly (readonly GuardClause[])[]): readonly GuardClause[] {
 	if(of.reduce((n, clauses) => n * clauses.length, 1) <= MaxJoined) {
-		return of.slice(1).reduce<GuardClause[]>((acc, clauses) => acc.flatMap(a => clauses.map(c => ({ ...a, requires: GuardTerm.any(a.requires, c.requires), pure: a.pure && c.pure }))), [...of[0]]);
+		return of.slice(1).reduce((acc, clauses) => acc.flatMap(a => clauses.map(c => ({ ...a, requires: GuardTerm.any(a.requires, c.requires), pure: a.pure && c.pure }))), of[0]);
 	}
 	const shared = of.slice(1).map(clauses => new Set(clauses.map(c => GuardTerm.render(c.requires))));
 	return of[0].filter(c => shared.every(s => s.has(GuardTerm.render(c.requires))));
@@ -1122,9 +1231,9 @@ function addMethodContracts(this: void, methods: readonly NodeId[], bindingOfMet
 		return;
 	}
 	for(const clause of joined(contracts)) {
-		const requires = GuardTerm.any(...unless, clause.requires);
+		const requires = GuardTerm.anyOf(unless.concat(clause.requires));
 		if(GuardTerm.formalsOf(clause.requires).size > 0 || GuardTerm.isFalse(clause.requires)) {
-			addClause(run, path, requires, clause.at, { kind: clause.kind, pure: clause.pure, via: [at, ...clause.via ?? []], ...(clause.message === undefined ? {} : { message: clause.message }) });
+			addClause(run, path, requires, clause.at, { kind: clause.kind, pure: clause.pure, via: [at, ...clause.via ?? []], message: clause.message });
 		}
 	}
 }
@@ -1148,7 +1257,7 @@ function dispatchedContracts(this: void, node: RFunctionCall<ParentInformation>,
 		return;
 	}
 	const changed = unclassed === undefined ? reboundFormals(scope, state) : new Set<BrandedIdentifier>();
-	const unless = decided !== undefined || unclassed === undefined ? [] : [GuardTerm.known('is.object', GuardTerm.formal(unclassed.object))];
+	const unless = decided !== undefined || unclassed === undefined ? [] : [GuardTerm.known(GuardFn.IsObject, GuardTerm.formal(unclassed.object))];
 	addMethodContracts(methods, callee => dispatchBinding(scope, callee, changed), node.info.id, dispatch === undefined ? [] : viaCall(dispatch.id, run), unless, path, run);
 }
 
@@ -1168,7 +1277,7 @@ function dispatchRequirement(this: void, node: RFunctionCall<ParentInformation>,
 	if(name === undefined || first === undefined || first.special || state.bindsFunction(`${name}.default`) || state.info(`${name}.default`) !== undefined) {
 		return;
 	}
-	const call: GuardCall = { kind: 'call', fn: 'UseMethod', known: true, args: [{ value: GuardTerm.string(name) }, { value: GuardTerm.formal(first.name.content) }] };
+	const call: GuardCall = { kind: 'call', fn: GuardFn.UseMethod, known: true, args: [{ value: GuardTerm.string(name) }, { value: GuardTerm.formal(first.name.content) }] };
 	addClause(run, path, succeeds(call), node.info.id, { kind: 'implicit' });
 }
 
@@ -1190,9 +1299,9 @@ function operatorMethods(this: void, name: BrandedIdentifier, vertex: DataflowGr
 		return;
 	}
 	const terms = operands as GuardTerm[];
-	const bound = (callee: Scope) => bindingOf(vertex, formalNamesOf(callee), state.graph, v => termOf(v, scope, state));
-	const unclassed = (others: readonly GuardTerm[]) => others.filter(o => o.kind !== 'constant').map(o => GuardTerm.known('is.object', o));
-	const classes = new Set([...state.methodClasses(name), ...state.methodClasses(group)]);
+	const bound = (callee: Scope) => bindingOf(vertex, formalNamesOf(callee), state.graph, statedBy(scope, state)).binding;
+	const unclassed = (others: readonly GuardTerm[]) => others.filter(o => o.kind !== 'constant').map(o => GuardTerm.known(GuardFn.IsObject, o));
+	const classes = new Set(state.methodClasses(name).concat(state.methodClasses(group)));
 	if(s4.length === 0) {
 		for(const cls of classes) {
 			const own = definitionsNamed(`${name}.${cls}`, state);
@@ -1202,14 +1311,14 @@ function operatorMethods(this: void, name: BrandedIdentifier, vertex: DataflowGr
 				if(operand.kind === 'constant') {
 					continue;
 				}
-				const notOfClass = GuardTerm.known('!', GuardTerm.known('identical', GuardTerm.known('oldClass', operand), GuardTerm.string(cls)));
-				addMethodContracts(methods ?? [], bound, vertex.id, [], [notOfClass, ...group === 'Ops' ? unclassed(terms.filter((_, i) => i !== at)) : []], path, run);
+				const notOfClass = GuardTerm.known(GuardFn.Not, GuardTerm.known(GuardFn.Identical, GuardTerm.known(GuardFn.OldClass, operand), GuardTerm.string(cls)));
+				addMethodContracts(methods ?? [], bound, vertex.id, [], [notOfClass].concat(group === 'Ops' ? unclassed(terms.filter((_, i) => i !== at)) : []), path, run);
 			}
 		}
 	} else if(s4.length === 1 && classes.size === 0 && s4[0].signature !== undefined && s4[0].signature.length <= terms.length && s4[0].signature.every(e => e.name === undefined && e.cls !== 'missing')) {
-		const notS4 = GuardTerm.all(...terms.map(t => GuardTerm.known('!', GuardTerm.known('isS4', t))));
-		const notOf = s4[0].signature.flatMap((e, at) => e.cls === 'ANY' ? [] : [GuardTerm.known('!', GuardTerm.known('is', terms[at], GuardTerm.string(String(e.cls))))]);
-		addMethodContracts(s4[0].functions, bound, vertex.id, [], [notS4, ...notOf], path, run);
+		const notS4 = GuardTerm.allOf(terms.map(t => GuardTerm.known(GuardFn.Not, GuardTerm.known('isS4', t))));
+		const notOf = s4[0].signature.flatMap((e, at) => e.cls === 'ANY' ? [] : [GuardTerm.known(GuardFn.Not, GuardTerm.known('is', terms[at], GuardTerm.string(String(e.cls))))]);
+		addMethodContracts(s4[0].functions, bound, vertex.id, [], [notS4].concat(notOf), path, run);
 	}
 }
 
@@ -1254,7 +1363,7 @@ function returnsValue(this: void, value: GuardTerm | undefined, path: Path, run:
 }
 
 /** What only steers where the body goes on, which does nothing of its own: the effects are what it runs. */
-const Steering: readonly BuiltInProcName[] = [BuiltInProcName.Stop, BuiltInProcName.StopIfNot, BuiltInProcName.Return, BuiltInProcName.IfThenElse, BuiltInProcName.ForLoop,
+export const Steering: readonly BuiltInProcName[] = [BuiltInProcName.Stop, BuiltInProcName.StopIfNot, BuiltInProcName.Return, BuiltInProcName.IfThenElse, BuiltInProcName.ForLoop,
 	BuiltInProcName.WhileLoop, BuiltInProcName.RepeatLoop, BuiltInProcName.ExpressionList, BuiltInProcName.Break, BuiltInProcName.Switch];
 
 /** What may have happened before which node of a body, read off the control flow, see {@link orderOf}. */
@@ -1267,6 +1376,8 @@ interface RunOrder {
 	readonly effectfulDefaults: boolean
 	/** the ways out of the function the control flow does not tell, see {@link exitStep} */
 	readonly exits:             ReadonlySet<NodeId>
+	/** the ways out the branches on the way do not tell, see {@link inBranchesOnly}, or in code that may not run at all: nothing is known of what is reached after one */
+	readonly unsureExits:       Set<NodeId>
 	/** {@link exitStep} of an exit, worked out once */
 	readonly exitStep:          (exit: NodeId) => PathStep
 	/** those of the `candidates` that may run before `node`, see {@link happensBeforeEach} */
@@ -1287,10 +1398,27 @@ function branchPathsOf(this: void, state: GuardState): BranchPaths {
 /** Whether the node runs in the body of a loop of the function. */
 function inLoopOf(this: void, node: RNodeWithParent | undefined, { state, scope }: Run): boolean {
 	const idMap = state.graph.idMap as AstIdMap;
-	return node !== undefined && [node, ...RNode.iterateParents(node, idMap)].some(n => {
+	const isLoopBody = (n: RNodeWithParent) => {
 		const parent = RNode.directParent(n, idMap);
 		return (RForLoop.is(parent) || RWhileLoop.is(parent) || RRepeatLoop.is(parent)) && parent.body === n && within(parent, scope.definition.body, state);
-	});
+	};
+	return node !== undefined && (isLoopBody(node) || RNode.iterateParents(node, idMap).some(isLoopBody));
+}
+
+/**
+ * Whether only blocks and the branches of `if`s lie between the node and the body, which the paths to what comes after tell apart:
+ * a loop, an operand, or an argument around a `return` joins the way through it with the ways around.
+ */
+function inBranchesOnly(this: void, node: RNodeWithParent, { state, scope }: Run): boolean {
+	const idMap = state.graph.idMap as AstIdMap;
+	for(let at = node; at !== scope.definition.body;) {
+		const parent = RNode.directParent(at, idMap);
+		if(!RExpressionList.is(parent) && !(RIfThenElse.is(parent) && parent.condition !== at)) {
+			return false;
+		}
+		at = parent;
+	}
+	return true;
 }
 
 /** Whether the code ends in a `stop`, so it never completes. */
@@ -1324,14 +1452,14 @@ function stepOf(this: void, { cause, when, target }: BranchStep, node: RNodeWith
 		if(other !== undefined && !within(node, construct, state) && alwaysFails(other, state)) {
 			return undefined;
 		}
-		return pick(termOf(construct.condition, scope, state), 'if');
+		return pick(termOf(construct.condition, scope, state), GuardFn.If);
 	} else if(RForLoop.is(construct) || RWhileLoop.is(construct) || RRepeatLoop.is(construct)) {
 		/* what comes after a loop is reached either way, what runs within it is known nothing of, and a `return` in it is an exit of its own, see {@link pathsAt} */
 		return undefined;
-	} else if(RBinaryOp.is(construct) && (construct.operator === '&&' || construct.operator === '||')) {
+	} else if(RBinaryOp.is(construct) && (construct.operator === GuardFn.And || construct.operator === GuardFn.Or)) {
 		/* the left operand decides whether the right one runs, and nothing after */
 		return within(node, construct.rhs, state) ? pick(termOf(construct.lhs, scope, state), construct.operator) : undefined;
-	} else if(RFunctionCall.is(construct) && knownNameOf(cause, callVertexOf(cause, state) as DataflowGraphVertexFunctionCall, state) === 'switch') {
+	} else if(RFunctionCall.is(construct) && knownNameOf(cause, callVertexOf(cause, state) as DataflowGraphVertexFunctionCall, state) === GuardFn.Switch) {
 		/* what comes after it was reached through whichever alternative did not leave, of which nothing is known */
 		return within(node, construct, state) ? switchStep(construct, when ? target : undefined, run) : UnknownStep;
 	}
@@ -1347,8 +1475,8 @@ function switchStep(this: void, node: RFunctionCall<ParentInformation>, entered:
 	const [selector, ...alternatives] = node.arguments;
 	const term = selector === undefined || selector === EmptyArgument || selector.value === undefined ? undefined : termOf(selector.value, scope, state);
 	const names = alternatives.flatMap(a => a === EmptyArgument || a.name === undefined ? [] : [GuardTerm.string(String(a.name.content))]);
-	const notString = term === undefined ? GuardTerm.True : GuardTerm.known('!', GuardTerm.known('is.character', term));
-	const isAny = (of: readonly GuardTerm[]) => term === undefined ? GuardTerm.True : GuardTerm.known('%in%', term, of.length === 1 ? of[0] : GuardTerm.known('c', ...of));
+	const notString = term === undefined ? GuardTerm.True : GuardTerm.known(GuardFn.Not, GuardTerm.known(GuardFn.IsCharacter, term));
+	const isAny = (of: readonly GuardTerm[]) => term === undefined ? GuardTerm.True : GuardTerm.known(GuardFn.In, term, of.length === 1 ? of[0] : GuardTerm.knownOf(GuardFn.Combine, of));
 	const selected = term?.kind === 'constant' && typeof term.value === 'string' ? term.value : undefined;
 	const enteredNode = entered === undefined ? undefined : nodeOf(entered, state);
 	let falling: GuardTerm[] = [];
@@ -1357,11 +1485,13 @@ function switchStep(this: void, node: RFunctionCall<ParentInformation>, entered:
 			continue;
 		}
 		const name = alternative.name === undefined ? undefined : GuardTerm.string(String(alternative.name.content));
+		if(name !== undefined) {
+			falling.push(name);
+		}
 		if(alternative.value === undefined) {
-			falling = name === undefined ? falling : [...falling, name];
 			continue;
 		}
-		const reachedBy = name === undefined ? undefined : [...falling, name];
+		const reachedBy = name === undefined ? undefined : falling;
 		falling = [];
 		if(enteredNode === undefined || !within(enteredNode, alternative.value, state)) {
 			continue;
@@ -1369,7 +1499,7 @@ function switchStep(this: void, node: RFunctionCall<ParentInformation>, entered:
 		/* a literal string selects the alternative right away, as in a method with `.Generic` spelled out */
 		const fails = selected !== undefined ? ((reachedBy ?? names).some(n => GuardTerm.constantString(n) === selected) === (reachedBy !== undefined) ? GuardTerm.False : GuardTerm.True)
 			: reachedBy === undefined ? GuardTerm.any(notString, isAny(names))
-				: GuardTerm.any(notString, GuardTerm.known('!', isAny(reachedBy)));
+				: GuardTerm.any(notString, GuardTerm.known(GuardFn.Not, isAny(reachedBy)));
 		return { holds: GuardTerm.True, fails: names.length === 0 ? GuardTerm.True : fails };
 	}
 	/* no alternative was taken: the selector names none of them */
@@ -1399,10 +1529,16 @@ function pathsAt(this: void, node: RNodeWithParent, run: Run): { readonly path: 
 	const { scope } = run;
 	const order = run.order as RunOrder;
 	/* what holds of the formals is gone once the frame may have been written behind the back of the dataflow */
-	scope.frameIsOpen = order.openers.has(node.info.id) || order.before(order.openers, node.info.id).length > 0;
+	/* one within the node may run before the rest of it, as an argument R evaluates once the callee asks for it */
+	scope.frameIsOpen = order.openers.size > 0 && (RNode.collectAllIds(node).values().some(id => order.openers.has(id)) || order.before(order.openers, node.info.id).length > 0);
 	run.effects = order.effectfulDefaults || order.before(order.effects, node.info.id).length > 0;
 	const exits = order.before(order.exits, node.info.id).map(order.exitStep);
-	return stepsTo(node, run)?.map(({ path, skips }) => ({ path: [...path, ...exits], skips }));
+	/* the control flow ends at a `return`, so what is written after one comes after it as well */
+	const at = positionOf(node.info.id, run.state);
+	if(order.unsureExits.size > 0 && (order.before(order.unsureExits, node.info.id).length > 0 || order.unsureExits.values().some(exit => positionOf(exit, run.state) < at))) {
+		exits.push(UnknownStep);
+	}
+	return stepsTo(node, run)?.map(({ path, skips }) => ({ path: path.concat(exits), skips }));
 }
 
 /**
@@ -1411,7 +1547,7 @@ function pathsAt(this: void, node: RNodeWithParent, run: Run): { readonly path: 
  */
 function exitStep(this: void, exit: NodeId, run: Run): PathStep {
 	const paths = stepsTo(nodeOf(exit, run.state) as RNodeWithParent, run);
-	return paths?.length === 1 ? { holds: GuardTerm.True, fails: GuardTerm.all(...paths[0].path.map(step => step.holds)) } : UnknownStep;
+	return paths?.length === 1 ? { holds: GuardTerm.True, fails: GuardTerm.allOf(paths[0].path.map(step => step.holds)) } : UnknownStep;
 }
 
 /** Whether the condition the branch takes its way by can be stated, without which which way it went tells nothing apart. */
@@ -1429,10 +1565,10 @@ function stepsTo(this: void, node: RNodeWithParent, run: Run): { readonly path: 
 	const looped = inLoopOf(node, run);
 	/* what flowR cannot tell how it is reached is reached in a way nothing is known of */
 	return (found ?? [[]]).map(steps => {
-		const sorted = [...steps].sort((a, b) => positionOf(a.cause, state) - positionOf(b.cause, state));
+		const sorted = steps.toSorted((a, b) => positionOf(a.cause, state) - positionOf(b.cause, state));
 		const skips = untaken(sorted, state);
 		scope.skips = skips;
-		const path = [...sorted.map(step => stepOf(step, node, run)).filter(isNotUndefined), ...looped || found === undefined ? [UnknownStep] : []];
+		const path = sorted.map(step => stepOf(step, node, run)).filter(isNotUndefined).concat(looped || found === undefined ? [UnknownStep] : []);
 		scope.skips = new Set();
 		return { path, skips };
 	});
@@ -1444,15 +1580,23 @@ function orderOf(this: void, run: Run): RunOrder {
 	const effects = new Set<NodeId>();
 	const openers = new Set(run.openers);
 	const exits: NodeId[] = [];
+	const unsureExits = new Set<NodeId>();
 	const inUseMethod = new Set<NodeId>();
 	for(const id of RNode.collectAllIdsWithStop(scope.definition.body, n => RFunctionDefinition.is(n))) {
 		const vertex = callVertexOf(id, state);
 		const node = nodeOf(id, state);
-		if(DfgVertex.hasOrigin(vertex, BuiltInProcName.Return) && (!runsBuiltIn(vertex, BuiltInProcName.Return) || inLoopOf(node, run))) {
-			exits.push(id);
+		if(DfgVertex.hasOrigin(vertex, BuiltInProcName.Return) && node !== undefined && !RSymbol.is(node)) {
+			if(!runsBuiltIn(vertex, BuiltInProcName.Return)) {
+				exits.push(id);
+			} else if(!inBranchesOnly(node, run)) {
+				unsureExits.add(id);
+			}
+		} else if(vertex !== undefined && isHandedOver(node) && knownNameOf(id, vertex, state) === GuardFn.Return) {
+			/* `do.call(return, .)` */
+			unsureExits.add(id);
 		}
 		/* what names the generic of a `UseMethod` is no call of its own, whatever the dataflow turns it into */
-		if(vertex !== undefined && knownNameOf(id, vertex, state) === 'UseMethod' && RFunctionCall.is(node)) {
+		if(vertex !== undefined && knownNameOf(id, vertex, state) === GuardFn.UseMethod && RFunctionCall.is(node)) {
 			node.arguments.forEach(a => a !== EmptyArgument && a.value !== undefined && RNode.collectAllIds(a.value).forEach(i => inUseMethod.add(i)));
 		}
 		/* a name standing for a call, as the generic `UseMethod` names stands for the dispatch, does nothing of its own */
@@ -1474,7 +1618,7 @@ function orderOf(this: void, run: Run): RunOrder {
 			return vertex !== undefined && !RSymbol.is(nodeOf(id, state)) && !onlyComputes(id, vertex, state);
 		}));
 	const cfg = branchPathsOf(state).controlFlow.graph;
-	return { effects, openers, effectfulDefaults, exits: new Set(exits), exitStep: memoize((exit: NodeId) => exitStep(exit, run)), before: (candidates, node) => [...happensBeforeEach(cfg, candidates, node).keys()].filter(c => c !== node) };
+	return { effects, openers, effectfulDefaults, exits: new Set(exits), unsureExits, exitStep: memoize((exit: NodeId) => exitStep(exit, run)), before: (candidates, node) => happensBeforeEach(cfg, candidates, node).keys().filter(c => c !== node).toArray() };
 }
 
 /** Each path to the node, with what flowR cannot tell how the node is reached left without any. */
@@ -1541,16 +1685,16 @@ function guardVisitor(this: void): new (run: Run) => { walk(): void } {
 			const condition = (construct: BrandedIdentifier, part: BrandedIdentifier, decides: RNodeWithParent) =>
 				this.evaluated.set(decides.info.id, () => eachPath(decides, run, path => conditionRequirement(construct, part, decides, path, run)));
 			if(RIfThenElse.is(node)) {
-				condition('if', 'cond', node.condition);
+				condition(GuardFn.If, 'cond', node.condition);
 				return;
 			} else if(RForLoop.is(node) || RWhileLoop.is(node)) {
 				if(RForLoop.is(node) && runsBuiltIn(vertex, BuiltInProcName.ForLoop)) {
-					condition('for', 'seq', node.vector);
+					condition(GuardFn.For, 'seq', node.vector);
 				} else if(RWhileLoop.is(node) && runsBuiltIn(vertex, BuiltInProcName.WhileLoop)) {
-					condition('while', 'cond', node.condition);
+					condition(GuardFn.While, 'cond', node.condition);
 				}
 				return;
-			} else if(RBinaryOp.is(node) && (node.operator === '&&' || node.operator === '||') && name !== undefined) {
+			} else if(RBinaryOp.is(node) && (node.operator === GuardFn.And || node.operator === GuardFn.Or) && name !== undefined) {
 				/* the path already states what makes R look at the right operand */
 				const operand = (formal: BrandedIdentifier) => {
 					return (state.facts(node.operator)?.asks?.[formal] ?? []).map(({ when: _, ...failure }) => failure);
@@ -1572,13 +1716,13 @@ function guardVisitor(this: void): new (run: Run) => { walk(): void } {
 				}
 				conditions?.forEach(expression => this.evaluated.set(expression.info.id, () => conditionClause(expression, asserting === undefined, run)));
 				return;
-			} else if(call !== undefined && name === 'switch') {
+			} else if(call !== undefined && name === GuardFn.Switch) {
 				const [selector] = call.arguments;
 				if(selector !== EmptyArgument && selector?.value !== undefined) {
-					condition('switch', 'EXPR', selector.value);
+					condition(GuardFn.Switch, 'EXPR', selector.value);
 				}
 				return;
-			} else if(RExpressionList.is(node) || RRepeatLoop.is(node) || (call !== undefined && (runsBuiltIn(vertex, BuiltInProcName.Return) || name === 'UseMethod'))) {
+			} else if(RExpressionList.is(node) || RRepeatLoop.is(node) || (call !== undefined && (runsBuiltIn(vertex, BuiltInProcName.Return) || name === GuardFn.UseMethod))) {
 				return;
 			}
 			const all = () => {
@@ -1595,6 +1739,7 @@ function guardVisitor(this: void): new (run: Run) => { walk(): void } {
 			const vertex = callVertexOf(id, this.run.state);
 			if(vertex !== undefined && !RSymbol.is(nodeOf(id, this.run.state)) && (DfgVertex.hasOrigin(vertex, BuiltInProcName.Return) || Identifier.getName(vertex.name) === 'return_from')) {
 				eachPath(nodeOf(id, this.run.state) as RNodeWithParent, this.run, path => returnsValue(undefined, path, this.run));
+				this.run.order?.unsureExits.add(id);
 			}
 		}
 
@@ -1612,7 +1757,7 @@ function guardVisitor(this: void): new (run: Run) => { walk(): void } {
 			if(node !== undefined && paths?.length === 1 && paths[0].path.length === 0) {
 				const read = termOf(node, this.run.scope, this.run.state);
 				if(read?.kind === 'formal') {
-					this.run.read.add(read.name);
+					this.run.forced.add(read.name);
 				}
 			}
 		}
@@ -1631,10 +1776,10 @@ function callRequirements(this: void, node: RNodeWithParent, vertex: DataflowGra
 	const { state } = run;
 	const id = node.info.id;
 	const call = RFunctionCall.is(node) ? node : undefined;
-	if(RIfThenElse.is(node) || RForLoop.is(node) || RWhileLoop.is(node) || (RBinaryOp.is(node) && (node.operator === '&&' || node.operator === '||') && knownNameOf(id, vertex, state) !== undefined)) {
+	if(RIfThenElse.is(node) || RForLoop.is(node) || RWhileLoop.is(node) || (RBinaryOp.is(node) && (node.operator === GuardFn.And || node.operator === GuardFn.Or) && knownNameOf(id, vertex, state) !== undefined)) {
 		return;
 	} else if(call !== undefined && runsBuiltIn(vertex, BuiltInProcName.Stop)) {
-		eachPath(node, run, path => addClause(run, path, GuardTerm.False, id, { kind: 'explicit', ...(messageOf(node) === undefined ? {} : { message: messageOf(node) }) }));
+		eachPath(node, run, path => addClause(run, path, GuardTerm.False, id, { kind: 'explicit', message: messageOf(node) }));
 		return;
 	} else if(call !== undefined && runsBuiltIn(vertex, BuiltInProcName.StopIfNot)) {
 		return;
@@ -1647,9 +1792,9 @@ function callRequirements(this: void, node: RNodeWithParent, vertex: DataflowGra
 		return;
 	}
 	const name = knownNameOf(id, vertex, state);
-	if(call !== undefined && name === 'switch') {
+	if(call !== undefined && name === GuardFn.Switch) {
 		return;
-	} else if(call !== undefined && name === 'UseMethod') {
+	} else if(call !== undefined && name === GuardFn.UseMethod) {
 		eachPath(node, run, path => {
 			dispatchRequirement(call, path, run);
 			/* whichever method it finds, flowR does not know what that does */
@@ -1669,12 +1814,13 @@ function callRequirements(this: void, node: RNodeWithParent, vertex: DataflowGra
 			calledFormal(call, path, run);
 		}
 		if(name !== undefined) {
-			if(name === 'NextMethod' && call !== undefined) {
+			if(name === GuardFn.NextMethod && call !== undefined) {
 				dispatchedContracts(call, DfgVertex.hasOrigin(vertex, BuiltInProcName.S3DispatchNext) ? vertex : undefined, undefined, path, run);
 			}
 			operatorMethods(name, vertex, path, run);
 			builtInRequirements(name, vertex, path, run);
-			if(name === 'get') {
+			nativeRequirements(vertex, path, run);
+			if(name === GuardFn.Get) {
 				getRequirement(node, path, run);
 			} else if(state.facts(name)?.check !== undefined) {
 				checkRequirement(name, node, vertex, path, run);
@@ -1691,7 +1837,7 @@ function conditionClause(this: void, expression: RNodeWithParent, vector: boolea
 	eachPath(expression, run, path => {
 		const term = termOf(expression, run.scope, run.state);
 		if(term !== undefined) {
-			addClause(run, path, GuardTerm.truth(term, true, run.state.facts, vector), expression.info.id, { kind: 'explicit', ...(message === undefined ? {} : { message: String(message) }) });
+			addClause(run, path, GuardTerm.truth(term, true, run.state.facts, vector), expression.info.id, { kind: 'explicit', message: message === undefined ? undefined : String(message) });
 		}
 	});
 }
@@ -1704,7 +1850,7 @@ function tailReturns(this: void, run: Run): void {
 		if(node === undefined) {
 			continue;
 		} else if(tail === Tail.Elseless && RIfThenElse.is(node)) {
-			eachPath(node.condition, run, path => returnsValue(NullValue, [...path, stepsOf(termOf(node.condition, run.scope, state), state.facts, 'if')[1]], run));
+			eachPath(node.condition, run, path => returnsValue(NullValue, path.concat(stepsOf(termOf(node.condition, run.scope, state), state.facts, GuardFn.If)[1]), run));
 		} else if(tail === Tail.Value && !endsRun(node, state)) {
 			eachPath(node, run, path => returnsValue(termOf(node, run.scope, state), path, run));
 		}
@@ -1714,18 +1860,18 @@ function tailReturns(this: void, run: Run): void {
 /** Whether the node never hands back a value of its own, as it raises an error or returns from the function. */
 function endsRun(this: void, node: RNodeWithParent, state: GuardState): boolean {
 	const vertex = callVertexOf(node.info.id, state);
-	return runsBuiltIn(vertex, BuiltInProcName.Stop) || runsBuiltIn(vertex, BuiltInProcName.Return) || (vertex !== undefined && knownNameOf(node.info.id, vertex, state) === 'UseMethod');
+	return runsBuiltIn(vertex, BuiltInProcName.Stop) || runsBuiltIn(vertex, BuiltInProcName.Return) || (vertex !== undefined && knownNameOf(node.info.id, vertex, state) === GuardFn.UseMethod);
 }
 
 /** Takes out of a clause what another one rules out: `is.null(x) || is.numeric(x)` is `is.numeric(x)` once `!is.null(x)` holds, as code reads `if(is.null(x)) stop() else if(!is.numeric(x)) stop()`. */
 function withUnitsApplied(this: void, clauses: readonly GuardClause[], facts: GuardFactsLookup): GuardClause[] {
-	const isUnit = (term: GuardTerm) => !GuardTerm.isCall(term, '||');
+	const isUnit = (term: GuardTerm) => !GuardTerm.isCall(term, GuardFn.Or);
 	const units = new Set(clauses.filter(c => isUnit(c.requires)).map(c => GuardTerm.render(GuardTerm.truth(c.requires, false, facts))));
 	const applied = clauses.map(clause => {
 		if(isUnit(clause.requires)) {
 			return clause;
 		}
-		const requires = GuardTerm.any(...GuardTerm.disjuncts(clause.requires).filter(d => !units.has(GuardTerm.render(d))));
+		const requires = GuardTerm.anyOf(GuardTerm.disjuncts(clause.requires).filter(d => !units.has(GuardTerm.render(d))));
 		return { ...clause, requires, rendered: GuardTerm.render(requires) };
 	});
 	/* of `a` and `a || b`, the former says it all */
@@ -1741,17 +1887,14 @@ function mergeClauses(this: void, a: GuardClause, b: GuardClause, requires: Guar
 /** The clauses without what R asks for that the function checked already, which adds nothing: `x > 0` needs no function to be ruled out after `is.numeric(x)`. */
 function withoutImplied(this: void, clauses: readonly GuardClause[], scope: Scope, facts: GuardFactsLookup): GuardClause[] {
 	const explicit = clauses.filter(c => c.kind === 'explicit').map(c => c.requires);
-	const formals = [...scope.formals.values()];
+	const formals = scope.formals.values().toArray();
 	return clauses.filter(c => c.kind === 'explicit' || !impliedBy(c.requires, explicit, formals, facts));
 }
 
 /** The formals the condition asks to be there, as `!missing(x)` does, whether or not they come with a default. */
-function demandsPresenceOf(this: void, condition: GuardTerm, facts: GuardFactsLookup): BrandedIdentifier[] {
-	if(!GuardTerm.isCall(condition) || !condition.known || (condition.fn !== '!' && condition.fn !== 'succeeds')) {
-		return [];
-	}
-	const [{ value: inner }] = condition.args;
-	const asked = GuardTerm.isCall(inner) && (condition.fn === '!' ? inner.fn === 'missing' : facts(GuardTerm.bareName(inner.fn))?.check?.present) ? inner.args[0]?.value : undefined;
+function demandsPresenceOf(this: void, condition: GuardTerm): BrandedIdentifier[] {
+	const inner = GuardTerm.isCall(condition, GuardFn.Not) && condition.known ? condition.args[0].value : undefined;
+	const asked = GuardTerm.isCall(inner, GuardFn.Missing) ? inner.args[0]?.value : undefined;
 	return asked?.kind === 'formal' ? [asked.name] : [];
 }
 
@@ -1769,7 +1912,8 @@ function contractOf(this: void, id: NodeId, state: GuardState, via: readonly Nod
 		return known;
 	}
 	const scope = state.depth > MaxCalleeDepth ? undefined : scopeOf(id, state);
-	if(scope === undefined || mayReturnOnExit(scope.definition)) {
+	/* a default returning from the function, as `y = return(1)`, does so wherever the formal is first read */
+	if(scope === undefined || mayReturnOnExit(scope.definition) || scope.definition.parameters.some(p => p.defaultValue !== undefined && hasSymbol(p.defaultValue, GuardFn.Return))) {
 		return NoContract;
 	}
 	/* a recursive call counts for nothing, which only ever leaves out what the recursion could have added */
@@ -1777,15 +1921,18 @@ function contractOf(this: void, id: NodeId, state: GuardState, via: readonly Nod
 	state.depth++;
 	const tails = new Map<NodeId, Tail>();
 	markTails(scope.definition.body, state, tails);
-	const run: Run = { scope, state, clauses: new Map(), read: new Set(), openers: frameOpeners(scope.definition, state), tails, returned: [], via: via.slice(0, reach), reach: 0, called: false, effects: false };
+	const run: Run = { scope, state, clauses: new Map(), forced: new Set(), openers: frameOpeners(scope.definition, state), tails, returned: [], via: via.slice(0, reach), reach: 0, called: false, effects: false };
 	const order = run.order = orderOf(run);
 	new (guardVisitor())(run).walk();
 	tailReturns(run);
 	state.depth--;
-	const demanded = new Set([...run.clauses.values()].flatMap(c => demandsPresenceOf(c.requires, state.facts)));
+	const demanded = new Set(run.clauses.values().flatMap(c => demandsPresenceOf(c.requires)));
+	/* a default that only fails, as `x = stop("x is needed")`, is as good as none */
+	const failsForced = ({ defaultValue }: RParameter<ParentInformation>) => defaultValue === undefined || alwaysFails(defaultValue, state);
 	const contract: Contract = {
-		clauses:  withoutImplied(GuardTerm.resolved(withUnitsApplied([...run.clauses.values()], state.facts), c => c.requires, mergeClauses), scope, state.facts),
-		required: scope.definition.parameters.filter(p => demanded.has(p.name.content) || (p.defaultValue === undefined && run.read.has(p.name.content))).map(p => p.name.content),
+		clauses:  withoutImplied(GuardTerm.resolved(withUnitsApplied(run.clauses.values().toArray(), state.facts), c => c.requires, mergeClauses), scope, state.facts),
+		required: scope.definition.parameters.filter(p => demanded.has(p.name.content) || (run.forced.has(p.name.content) && failsForced(p))).map(p => p.name.content),
+		forced:   run.forced.values().toArray(),
 		effects:  order.effects.size > 0 || order.effectfulDefaults,
 		opens:    order.openers.size > 0,
 		returned: run.returned,
@@ -1796,11 +1943,13 @@ function contractOf(this: void, id: NodeId, state: GuardState, via: readonly Nod
 	return contract;
 }
 
-function stateOf(this: void, graph: DataflowGraph, { ctx }: FunctionGuardsOptions): GuardState {
+function stateOf(this: void, graph: DataflowGraph, { ctx, natives = ctx === undefined ? [] : NativeRoutines.ofProject(ctx) }: FunctionGuardsOptions): GuardState {
 	const bindings = Dataflow.definitionsByName(graph);
+	const info = builtInLookup(ctx);
+	const routineOf = NativeRoutines.lookup(natives, graph, info, ctx);
 	const bindsFunction = memoize((name: BrandedIdentifier) => bindings.get(name).some(id => definitionsBehind(id, graph).size > 0));
-	const methodClasses = memoize((generic: BrandedIdentifier) => [...bindings.keys()].flatMap(fn => fn.startsWith(`${generic}.`) && bindsFunction(fn) ? [fn.slice(generic.length + 1)] : []));
-	return { graph, info: builtInLookup(ctx), facts: guardFactsOf(ctx), contracts: new Map(), terms: new Map(), bindings, bindsFunction, methodClasses, depth: 0, ctx: ctx ?? contextFromInput('') };
+	const methodClasses = memoize((generic: BrandedIdentifier) => bindings.keys().filter(fn => fn.startsWith(`${generic}.`) && bindsFunction(fn)).map(fn => fn.slice(generic.length + 1)).toArray());
+	return { graph, info, facts: guardFactsOf(ctx), contracts: new Map(), terms: new Map(), bindings, bindsFunction, methodClasses, depth: 0, ctx: ctx ?? contextFromInput(''), routineOf };
 }
 
 /** The claims with the cases of each formal. */
@@ -1816,9 +1965,10 @@ function withCandidates(this: void, claims: Readonly<Record<BrandedIdentifier, F
 			return name;
 		}
 		const [start, end] = [prefix ?? '', suffix ?? ''];
-		const candidates = [...state.bindings.keys()]
+		const candidates = state.bindings.keys()
 			.filter(fn => fn.length > start.length + end.length && fn.startsWith(start) && fn.endsWith(end) && state.bindsFunction(fn))
-			.map(fn => fn.slice(start.length, fn.length - end.length));
+			.map(fn => fn.slice(start.length, fn.length - end.length))
+			.toArray();
 		return candidates.length === 0 ? name : { ...name, candidates };
 	}
 	return Object.fromEntries(Object.entries(claims).map(([formal, claim]) => [formal, claim.resolves === undefined ? claim : { ...claim, resolves: claim.resolves.map(fill) }]));
@@ -1840,19 +1990,21 @@ export function guardsOfFunctions(this: void, definitions: readonly NodeId[], gr
 			continue;
 		}
 		const { clauses, required, returned } = contractOf(id, state);
-		const returns = returnsOf(returned, clauses.map(c => c.requires), state.facts);
-		const passes = returnedFormalOf(returned, state.facts);
-		result[id] = {
+		const conditions = clauses.map(c => c.requires);
+		const formals = scope.formals.values().toArray();
+		const { requires, pure } = summarizeClauses(clauses);
+		result[id] = compactRecord({
 			clauses,
-			formals:     withCases(withCandidates(claimsOf(clauses.map(c => c.requires), [...scope.formals.values()], state.facts), state), casesOf(clauses, [...scope.formals.values()], state.facts)),
+			formals:     withCases(withCandidates(claimsOf(conditions, formals, state.facts), state), casesOf(clauses, formals, state.facts)),
 			conditions:  conditionsPerFormal(clauses),
-			relations:   relationsOf(clauses.map(c => c.requires), state.facts),
-			conditional: conditionalClaimsOf(clauses.map(c => c.requires), [...scope.formals.values()], state.facts),
+			relations:   relationsOf(conditions, state.facts),
+			conditional: conditionalClaimsOf(conditions, formals, state.facts),
 			required,
-			...summarizeClauses(clauses),
-			...(returns === undefined ? {} : { returns }),
-			...(passes === undefined ? {} : { passes })
-		};
+			requires,
+			pure,
+			returns:     returnsOf(returned, conditions, state.facts),
+			passes:      returnedFormalOf(returned, state.facts)
+		});
 	}
 	return result;
 }
@@ -1872,7 +2024,7 @@ export function conditionsPerFormal(this: void, clauses: readonly GuardClause[])
 
 /** All of the given clauses and those failing cleanly, in R syntax. */
 export function summarizeClauses(this: void, clauses: readonly GuardClause[]): Pick<FunctionGuards, 'requires' | 'pure'> {
-	const conjunction = (of: readonly GuardClause[]) => GuardTerm.render(GuardTerm.all(...of.map(c => c.requires)));
+	const conjunction = (of: readonly GuardClause[]) => GuardTerm.render(GuardTerm.allOf(of.map(c => c.requires)));
 	return {
 		requires: clauses.length === 0 ? '' : conjunction(clauses),
 		pure:     clauses.some(c => c.pure) ? conjunction(clauses.filter(c => c.pure)) : ''
@@ -1887,7 +2039,7 @@ export function guardRoles(this: void, definitions: readonly NodeId[], graph: Da
 		if(!RFunctionDefinition.is(definition)) {
 			continue;
 		}
-		const guarded = new Set(clauses.flatMap(c => [...GuardTerm.formalsOf(c.requires)]));
+		const guarded = new Set(clauses.values().flatMap(c => GuardTerm.formalsOf(c.requires)));
 		const mine: Record<NodeId, ArgProps> = {};
 		for(const { name, special } of definition.parameters) {
 			const bits = special ? 0 : (required.includes(name.content) ? ArgProp.Required : 0) | (guarded.has(name.content) ? ArgProp.Guarded : 0);

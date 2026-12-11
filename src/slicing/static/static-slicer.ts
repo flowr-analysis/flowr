@@ -371,10 +371,11 @@ function handedOnCall(edges: ReadonlyOutgoingEdges): NodeId[] {
 /** The top-level statement `id` is part of, as its file root and its index there. */
 function topLevelStatement(id: NodeId, idMap: AstIdMap): [NodeId, number] | undefined {
 	let node = idMap.get(id);
-	for(let parent = node && RNode.directParent(node, idMap); node !== undefined && parent !== undefined; node = parent, parent = RNode.directParent(parent, idMap)) {
-		if(parent.info.parent === undefined) {
+	for(const parent of RNode.iterateParents(node, idMap)) {
+		if(parent.info.parent === undefined && node !== undefined) {
 			return [parent.info.id, node.info.index];
 		}
+		node = parent;
 	}
 	return undefined;
 }

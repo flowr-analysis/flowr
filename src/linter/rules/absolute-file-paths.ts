@@ -121,7 +121,7 @@ function resolvePathForAbsoluteCheck(value: string, ignoreUrls: boolean): string
 
 /** A path built within a call that already reports it, as `file.path` within `read.csv`, is one finding. */
 function withoutNested(results: readonly AbsoluteFilePathsResult[]): AbsoluteFilePathsResult[] {
-	return results.filter((r, i) => !results.some((o, j) => i !== j && o.filePath === r.filePath
+	return results.filter((r, i) => !results.some((o, j) => i !== j && o.filePath === r.filePath && r.loc !== undefined && o.loc !== undefined
 		&& (SourceRange.isStrictSubsetOf(r.loc, o.loc) || (j < i && SourceRange.equals(r.loc, o.loc)))));
 }
 
@@ -213,6 +213,7 @@ export const ABSOLUTE_FILE_PATHS = {
 			absolutePathRegex:       undefined,
 			useAsWd:                 '@project',
 			ignoreUrls:              true
-		})
+		}),
+		version: '1.0.0'
 	}
 } as const satisfies LintingRule<AbsoluteFilePathsResult, AbsoluteFilePathsMetadata, AbsoluteFilePathsConfig>;

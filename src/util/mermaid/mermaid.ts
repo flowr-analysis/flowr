@@ -10,7 +10,15 @@ function charCode(c: string): string {
  * @helper output
  */
 export const Mermaid = {
-	name:         'Mermaid',
+	name: 'Mermaid',
+	/**
+	 * The direction a subgraph of a flowchart with the header `prefix` lays out in, `fallback` without one.
+	 * A subgraph knows `TB` but not its alias `TD`, which a header may use.
+	 */
+	subgraphDirection(this: void, prefix: string, fallback = 'TB'): string {
+		const header = /flowchart\s+([A-Za-z]+)/.exec(prefix)?.[1] ?? fallback;
+		return header === 'TD' ? 'TB' : header;
+	},
 	/** Replacements applied by escape functions! */
 	replacements: {
 		// keep newlines
@@ -74,7 +82,7 @@ export const Mermaid = {
 	 * @param edit - if true, the url will point to the editor, otherwise it will point to the viewer
 	 */
 	codeToUrl(this: void, code: string, edit = false): string {
-		const obj = { code, mermaid: '{}', autoSync: true };
+		const obj = { code, mermaid: JSON.stringify({ autoSync: true }) };
 		/* `btoa` rather than a `Buffer`, so the pages flowR ships can build this url as well */
 		return `https://mermaid.live/${edit ? 'edit' : 'view'}#base64:${toBase64(new TextEncoder().encode(JSON.stringify(obj)))}`;
 	}

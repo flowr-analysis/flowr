@@ -1,3 +1,4 @@
+import { FlowrInlineTextFile, type FlowrFileProvider  } from '../../../src/project/context/flowr-file';
 import { FlowrAnalyzerBuilder } from '../../../src/project/flowr-analyzer-builder';
 import type { FlowrAnalyzer } from '../../../src/project/flowr-analyzer';
 import type { KnownParser } from '../../../src/r-bridge/parser';
@@ -5,7 +6,6 @@ import type { RAnalysisRequest } from '../../../src/project/context/flowr-analyz
 import type { FlowrConfig } from '../../../src/config';
 import type { IdGenerator, NormalizedAst } from '../../../src/r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { NoInfo } from '../../../src/r-bridge/lang-4.x/ast/model/model';
-import type { FlowrFileProvider } from '../../../src/project/context/flowr-file';
 import type { DataflowInformation } from '../../../src/dataflow/info';
 import type { SliceResult } from '../../../src/slicing/static/slicer-types';
 import { type ReconstructionResult, reconstructToCode } from '../../../src/reconstruct/reconstruct';
@@ -64,9 +64,14 @@ export function testAnalyzerBuilder(parser: KnownParser | undefined, { config, g
  * The analyzer for the given code, a `file://` path, or analysis requests: the way a test obtains flowR's results.
  * Prefer this over creating pipelines or builders by hand.
  */
-export async function analyze(parser: KnownParser, input: string | RAnalysisRequest | readonly RAnalysisRequest[], options: AnalyzeOptions = {}): Promise<FlowrAnalyzer> {
+export async function analyze(parser: KnownParser | undefined, input: string | RAnalysisRequest | readonly RAnalysisRequest[], options: AnalyzeOptions = {}): Promise<FlowrAnalyzer> {
 	const analyzer = await testAnalyzerBuilder(parser, options).build();
 	return analyzer.addFile(...options.files ?? []).addRequest(input);
+}
+
+/** A project of the given files (path to code), each analyzed as a file of its own, in the order given. */
+export function project(parser: KnownParser | undefined, files: Readonly<Record<string, string>>): Promise<FlowrAnalyzer> {
+	return analyze(parser, Object.keys(files).map(f => ({ request: 'file' as const, content: f })), { files: Object.entries(files).map(([f, code]) => new FlowrInlineTextFile(f, code)) });
 }
 
 /** What a slice test checks: the analysis the slice was computed on, the slice, and its reconstruction. */

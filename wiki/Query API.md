@@ -1,8 +1,8 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-11-16, 20:55:37 UTC (v2.17.7, R v4.5.0), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 12:57:55 UTC (v2.17.21, R v4.6.2), do not edit directly._
 
 This page briefly summarizes flowR's query API, represented by the executeQueries function in [`./src/queries/query.ts`](https://github.com/flowr-analysis/flowr/tree/main/src/queries/query.ts).
 Please see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page for more information on how to access this API.
-In code, you run queries with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L375"><code>FlowrAnalyzer::<b>query</b></code></a>.
+In code, you run queries with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L433"><code>FlowrAnalyzer::<b>query</b></code></a>.
 Pass it a single query object, and it answers with the result of that query directly, which is the most common case and also the fastest, as there is nothing to group.
 For queries that report one entry per query (e.g., the [Static Slice Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Static-Slice)), the result is just that entry.
 A failing single query throws an error.
@@ -38,12 +38,16 @@ We support the following **active** queries (which we refer to as a `query`):
 
 1. [Abstract Interpretation Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Abstract-Interpretation) (`absint`):\
     Returns the abstract values inferred for every expression or at specific locations.
+1. [Aliases Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Aliases) (`aliases`):\
+    Returns all aliases of a given identifier.
 1. [Ambient Access Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Ambient-Access) (`ambient-access`):\
     What code reads and writes of the global state
 1. [Call-Context Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Call-Context) (`call-context`):\
     Finds all calls in a set of files that matches specified criteria.
 1. [Call-Graph Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Call-Graph) (`call-graph`):\
     Returns the call graph of the given code.
+1. [Cell Order Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Cell-Order) (`cell-order`):\
+    Checks in which orders the cells of a notebook run.
 1. [Code Clones Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Code-Clones) (`code-clones`):\
     Finds code clones in all analyzed files with a configurable selection of AST, token, and fingerprint based algorithms.
 1. [Config Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Config) (`config`):\
@@ -78,6 +82,8 @@ We support the following **active** queries (which we refer to as a `query`):
     Classify the input sources of function calls
 1. [Inspect Argument Roles Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Inspect-Argument-Roles) (`inspect-fn-props`):\
     Determine what functions and their formals do
+1. [Inspect Entity Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Inspect-Entity) (`inspect-entity`):\
+    Lists the plots and tables the code builds and what each of them shows.
 1. [Inspect Exceptions of Functions Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Inspect-Exceptions-of-Functions) (`inspect-exception`):\
     Determine whether functions throw exceptions (known to flowR)
 1. [Inspect Function Guards Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Inspect-Function-Guards) (`inspect-fn-guards`):\
@@ -215,7 +221,7 @@ Valid item types:
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'does-call'
                 - **queryId** [optional] _An optional unique identifier for this query, to identify it in the output._ (string)
-                - **call** _The function from which calls are being made. This is a slicing criterion that resolves to a function definition node._ (string)
+                - **call** [required] _The function from which calls are being made. This is a slicing criterion that resolves to a function definition node._ (string)
                 - **calls** [required] _The constraints on which functions are being called. This can be a combination of name-based or id-based constraints, combined with logical operators (and, or, one-of)._ (object)
                 - **expandLibraryInternals** [optional] _Expand a reached library/built-in leaf call into its internal callees via the signature database and match constraints against those too (default false)._ (boolean)
             - _The dataflow-lens query returns a simplified view on the dataflow graph_ (object)
@@ -226,13 +232,16 @@ Valid item types:
                     Only allows: 'absint'
                 - **inference** [required] _The type of abstract interpretation inference._ (string)
                     Only allows: 'df-shape'
-                - **criteria** [optional] _The slicing criteria of the nodes to get the inferred abstract values for._ (array)
+                - **criteria** [optional] _The slicing criteria of the nodes to get the inferred abstract values for. Without them, the answer is the state at the end of the program, given per node (as `$id`) if batched with queries naming criteria._ (array)
                 Valid item types:
                     - (string)
             - _The taint query conducts taint analyses and returns their results._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'taint'
-                - **defs** _The taint analyses to run._ (array)
+                - **defs** [required] _The taint analyses to run._ (array)
+                Valid item types:
+                    - (string)
+                        Only allows: 'normalization-constant', 'normalization-reach', 'security', 'randomness', 'determinism', 'secret'
             - _The file query finds files in the project based on their roles and path patterns._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'files'
@@ -277,7 +286,7 @@ Valid item types:
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'provenance'
                 - **criterion** [required] _The slicing criterion to use._ (string)
-                - **restrictFdef** [required] _Whether to stop on fdef boundaries._ (boolean)
+                - **restrictFdef** [optional] _Whether to stop on fdef boundaries._ (boolean)
             - _Input Sources query definition_ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'input-sources'
@@ -360,71 +369,171 @@ Valid item types:
                     - (object)
                         - **name** [required] _The name of the library function._ (string)
                         - **package** [optional] _The package name of the library function_ (string)
-                        - **argIdx** [optional] _The index of the argument that contains the library name._ (number)
+                        - **argIdx** [optional] _The index of the argument that contains the library name, `unnamed` for any argument given without a name._ (alternatives)
+                            - (number)
+                            - (string)
+                                Only allows: 'unnamed'
                         - **argName** [optional] _The name of the argument that contains the library name._ (string)
+                        - **resolveValue** [optional] _Whether to resolve the value of the argument when it is no constant (`library` resolves it as a package name, as `library` does when `character.only` is set)._ (alternatives)
+                            - (boolean)
+                            - (string)
+                                Only allows: 'library'
+                        - **defaultValue** [optional] _The value to report when the call names none._ (string)
+                        - **ignoreIf** [optional] _When a call of the function is no dependency after all, e.g. `arg-missing` if the argument is not given._ (string)
+                            Only allows: 'arg-missing', 'mode-only-read', 'mode-only-write', 'arg-true', 'arg-false'
                 - **remoteFunctions** [optional] _The set of remote functions to search for._ (array)
                 Valid item types:
                     - (object)
                         - **name** [required] _The name of the library function._ (string)
                         - **package** [optional] _The package name of the library function_ (string)
-                        - **argIdx** [optional] _The index of the argument that contains the library name._ (number)
+                        - **argIdx** [optional] _The index of the argument that contains the library name, `unnamed` for any argument given without a name._ (alternatives)
+                            - (number)
+                            - (string)
+                                Only allows: 'unnamed'
                         - **argName** [optional] _The name of the argument that contains the library name._ (string)
+                        - **resolveValue** [optional] _Whether to resolve the value of the argument when it is no constant (`library` resolves it as a package name, as `library` does when `character.only` is set)._ (alternatives)
+                            - (boolean)
+                            - (string)
+                                Only allows: 'library'
+                        - **defaultValue** [optional] _The value to report when the call names none._ (string)
+                        - **ignoreIf** [optional] _When a call of the function is no dependency after all, e.g. `arg-missing` if the argument is not given._ (string)
+                            Only allows: 'arg-missing', 'mode-only-read', 'mode-only-write', 'arg-true', 'arg-false'
                 - **sourceFunctions** [optional] _The set of source functions to search for._ (array)
                 Valid item types:
                     - (object)
                         - **name** [required] _The name of the library function._ (string)
                         - **package** [optional] _The package name of the library function_ (string)
-                        - **argIdx** [optional] _The index of the argument that contains the library name._ (number)
+                        - **argIdx** [optional] _The index of the argument that contains the library name, `unnamed` for any argument given without a name._ (alternatives)
+                            - (number)
+                            - (string)
+                                Only allows: 'unnamed'
                         - **argName** [optional] _The name of the argument that contains the library name._ (string)
+                        - **resolveValue** [optional] _Whether to resolve the value of the argument when it is no constant (`library` resolves it as a package name, as `library` does when `character.only` is set)._ (alternatives)
+                            - (boolean)
+                            - (string)
+                                Only allows: 'library'
+                        - **defaultValue** [optional] _The value to report when the call names none._ (string)
+                        - **ignoreIf** [optional] _When a call of the function is no dependency after all, e.g. `arg-missing` if the argument is not given._ (string)
+                            Only allows: 'arg-missing', 'mode-only-read', 'mode-only-write', 'arg-true', 'arg-false'
                 - **readFunctions** [optional] _The set of read functions to search for._ (array)
                 Valid item types:
                     - (object)
                         - **name** [required] _The name of the library function._ (string)
                         - **package** [optional] _The package name of the library function_ (string)
-                        - **argIdx** [optional] _The index of the argument that contains the library name._ (number)
+                        - **argIdx** [optional] _The index of the argument that contains the library name, `unnamed` for any argument given without a name._ (alternatives)
+                            - (number)
+                            - (string)
+                                Only allows: 'unnamed'
                         - **argName** [optional] _The name of the argument that contains the library name._ (string)
+                        - **resolveValue** [optional] _Whether to resolve the value of the argument when it is no constant (`library` resolves it as a package name, as `library` does when `character.only` is set)._ (alternatives)
+                            - (boolean)
+                            - (string)
+                                Only allows: 'library'
+                        - **defaultValue** [optional] _The value to report when the call names none._ (string)
+                        - **ignoreIf** [optional] _When a call of the function is no dependency after all, e.g. `arg-missing` if the argument is not given._ (string)
+                            Only allows: 'arg-missing', 'mode-only-read', 'mode-only-write', 'arg-true', 'arg-false'
                 - **writeFunctions** [optional] _The set of write functions to search for._ (array)
                 Valid item types:
                     - (object)
                         - **name** [required] _The name of the library function._ (string)
                         - **package** [optional] _The package name of the library function_ (string)
-                        - **argIdx** [optional] _The index of the argument that contains the library name._ (number)
+                        - **argIdx** [optional] _The index of the argument that contains the library name, `unnamed` for any argument given without a name._ (alternatives)
+                            - (number)
+                            - (string)
+                                Only allows: 'unnamed'
                         - **argName** [optional] _The name of the argument that contains the library name._ (string)
+                        - **resolveValue** [optional] _Whether to resolve the value of the argument when it is no constant (`library` resolves it as a package name, as `library` does when `character.only` is set)._ (alternatives)
+                            - (boolean)
+                            - (string)
+                                Only allows: 'library'
+                        - **defaultValue** [optional] _The value to report when the call names none._ (string)
+                        - **ignoreIf** [optional] _When a call of the function is no dependency after all, e.g. `arg-missing` if the argument is not given._ (string)
+                            Only allows: 'arg-missing', 'mode-only-read', 'mode-only-write', 'arg-true', 'arg-false'
                 - **visualizeFunctions** [optional] _The set of visualize functions to search for._ (array)
                 Valid item types:
                     - (object)
                         - **name** [required] _The name of the library function._ (string)
                         - **package** [optional] _The package name of the library function_ (string)
-                        - **argIdx** [optional] _The index of the argument that contains the library name._ (number)
+                        - **argIdx** [optional] _The index of the argument that contains the library name, `unnamed` for any argument given without a name._ (alternatives)
+                            - (number)
+                            - (string)
+                                Only allows: 'unnamed'
                         - **argName** [optional] _The name of the argument that contains the library name._ (string)
+                        - **resolveValue** [optional] _Whether to resolve the value of the argument when it is no constant (`library` resolves it as a package name, as `library` does when `character.only` is set)._ (alternatives)
+                            - (boolean)
+                            - (string)
+                                Only allows: 'library'
+                        - **defaultValue** [optional] _The value to report when the call names none._ (string)
+                        - **ignoreIf** [optional] _When a call of the function is no dependency after all, e.g. `arg-missing` if the argument is not given._ (string)
+                            Only allows: 'arg-missing', 'mode-only-read', 'mode-only-write', 'arg-true', 'arg-false'
                 - **transformFunctions** [optional] _The set of transform functions to search for._ (array)
                 Valid item types:
                     - (object)
                         - **name** [required] _The name of the library function._ (string)
                         - **package** [optional] _The package name of the library function_ (string)
-                        - **argIdx** [optional] _The index of the argument that contains the library name._ (number)
+                        - **argIdx** [optional] _The index of the argument that contains the library name, `unnamed` for any argument given without a name._ (alternatives)
+                            - (number)
+                            - (string)
+                                Only allows: 'unnamed'
                         - **argName** [optional] _The name of the argument that contains the library name._ (string)
+                        - **resolveValue** [optional] _Whether to resolve the value of the argument when it is no constant (`library` resolves it as a package name, as `library` does when `character.only` is set)._ (alternatives)
+                            - (boolean)
+                            - (string)
+                                Only allows: 'library'
+                        - **defaultValue** [optional] _The value to report when the call names none._ (string)
+                        - **ignoreIf** [optional] _When a call of the function is no dependency after all, e.g. `arg-missing` if the argument is not given._ (string)
+                            Only allows: 'arg-missing', 'mode-only-read', 'mode-only-write', 'arg-true', 'arg-false'
                 - **testFunctions** [optional] _The set of test functions to search for._ (array)
                 Valid item types:
                     - (object)
                         - **name** [required] _The name of the library function._ (string)
                         - **package** [optional] _The package name of the library function_ (string)
-                        - **argIdx** [optional] _The index of the argument that contains the library name._ (number)
+                        - **argIdx** [optional] _The index of the argument that contains the library name, `unnamed` for any argument given without a name._ (alternatives)
+                            - (number)
+                            - (string)
+                                Only allows: 'unnamed'
                         - **argName** [optional] _The name of the argument that contains the library name._ (string)
+                        - **resolveValue** [optional] _Whether to resolve the value of the argument when it is no constant (`library` resolves it as a package name, as `library` does when `character.only` is set)._ (alternatives)
+                            - (boolean)
+                            - (string)
+                                Only allows: 'library'
+                        - **defaultValue** [optional] _The value to report when the call names none._ (string)
+                        - **ignoreIf** [optional] _When a call of the function is no dependency after all, e.g. `arg-missing` if the argument is not given._ (string)
+                            Only allows: 'arg-missing', 'mode-only-read', 'mode-only-write', 'arg-true', 'arg-false'
                 - **statisticsFunctions** [optional] _The set of statistics functions to search for._ (array)
                 Valid item types:
                     - (object)
                         - **name** [required] _The name of the library function._ (string)
                         - **package** [optional] _The package name of the library function_ (string)
-                        - **argIdx** [optional] _The index of the argument that contains the library name._ (number)
+                        - **argIdx** [optional] _The index of the argument that contains the library name, `unnamed` for any argument given without a name._ (alternatives)
+                            - (number)
+                            - (string)
+                                Only allows: 'unnamed'
                         - **argName** [optional] _The name of the argument that contains the library name._ (string)
+                        - **resolveValue** [optional] _Whether to resolve the value of the argument when it is no constant (`library` resolves it as a package name, as `library` does when `character.only` is set)._ (alternatives)
+                            - (boolean)
+                            - (string)
+                                Only allows: 'library'
+                        - **defaultValue** [optional] _The value to report when the call names none._ (string)
+                        - **ignoreIf** [optional] _When a call of the function is no dependency after all, e.g. `arg-missing` if the argument is not given._ (string)
+                            Only allows: 'arg-missing', 'mode-only-read', 'mode-only-write', 'arg-true', 'arg-false'
                 - **interactiveFunctions** [optional] _The set of interactive functions to search for._ (array)
                 Valid item types:
                     - (object)
                         - **name** [required] _The name of the library function._ (string)
                         - **package** [optional] _The package name of the library function_ (string)
-                        - **argIdx** [optional] _The index of the argument that contains the library name._ (number)
+                        - **argIdx** [optional] _The index of the argument that contains the library name, `unnamed` for any argument given without a name._ (alternatives)
+                            - (number)
+                            - (string)
+                                Only allows: 'unnamed'
                         - **argName** [optional] _The name of the argument that contains the library name._ (string)
+                        - **resolveValue** [optional] _Whether to resolve the value of the argument when it is no constant (`library` resolves it as a package name, as `library` does when `character.only` is set)._ (alternatives)
+                            - (boolean)
+                            - (string)
+                                Only allows: 'library'
+                        - **defaultValue** [optional] _The value to report when the call names none._ (string)
+                        - **ignoreIf** [optional] _When a call of the function is no dependency after all, e.g. `arg-missing` if the argument is not given._ (string)
+                            Only allows: 'arg-missing', 'mode-only-read', 'mode-only-write', 'arg-true', 'arg-false'
                 - **enabledCategories** [optional] _A set of flags that determines what types of dependencies are searched for. If unset, all dependency types are searched for._ (array)
                 Valid item types:
                     - (string)
@@ -445,7 +554,7 @@ Valid item types:
             - _The search query searches the normalized AST and dataflow graph for nodes that match the given search query._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'search'
-                - **search** [required] _The search query to execute._ (object)
+                - **search** [required] _The search to execute, built with the search API, e.g., `Q.var('x').build()`._ (object)
             - _Happens-Before tracks whether a always happens before b._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'happens-before'
@@ -475,6 +584,9 @@ Valid item types:
                 - **filter** [optional] _If given, only function definitions that match one of the given slicing criteria are considered. Each criterion can be either `line:column`, `line@variable-name`, or `$id`, where the latter directly specifies the node id of the function definition to be considered._ (array)
                 Valid item types:
                     - [required] (string)
+                - **natives** [optional] _The native routines of the analyzed package (as the signature database records them), whose purity and concurrency the calls to them inherit._ (array)
+                Valid item types:
+                    - (object)
                 - **maxDepth** [optional] _How far a value is followed back through names and calls when deciding what a formal stands for (default 6)._ (number)
                 - **only** [optional] _Infer only what the formals do, or only what the function itself does; both are inferred when this is left out._ (string)
                     Only allows: 'arguments', 'function'
@@ -484,7 +596,7 @@ Valid item types:
                 - **props** [optional] _Keep only these properties, named as the ArgProp/CallProp/SemanticCallTag members they are._ (array)
                 Valid item types:
                     - (string)
-                        Only allows: 'Forced', 'NoDefault', 'Alias', 'Value', 'Shape', 'Flag', 'Resource', 'Written', 'Nse', 'Callee', 'Presence', 'Bounds', 'Atomic', 'Handle', 'Lazy', 'Injectable', 'Deparsed', 'Optional', 'Required', 'Guarded', 'Pure', 'MayPure', 'Throws', 'Invisible', 'Generic', 'Method', 'Scope', 'NonDet', 'Ambient', 'Configures', 'Ffi', 'Lang', 'Strict', 'Concurrent', 'Primitive', 'Random', 'File', 'TempFile', 'Network', 'Process', 'User', 'Interactive', 'CommandLine', 'Glob', 'Graphics', 'Console', 'Database', 'Opens', 'Closes', 'Reads', 'Writes', 'Prints', 'Narrows', 'Edits', 'Statistics', 'Transforms', 'Deprecated', 'Eval', 'Html', 'JavaScript', 'LoadsPackage', 'AttachesPackage', 'ChecksPackage', 'DetachesPackage', 'Declares', 'Frames'
+                        Only allows: 'Forced', 'NoDefault', 'Alias', 'Value', 'Shape', 'Flag', 'Resource', 'Written', 'Nse', 'Callee', 'Presence', 'Bounds', 'Atomic', 'Handle', 'Lazy', 'Injectable', 'Deparsed', 'Optional', 'Required', 'Guarded', 'Pure', 'MayPure', 'Throws', 'Invisible', 'Generic', 'Method', 'Scope', 'NonDet', 'Ambient', 'Configures', 'Ffi', 'Lang', 'Strict', 'Concurrent', 'Primitive', 'Random', 'File', 'TempFile', 'Network', 'Process', 'User', 'Interactive', 'CommandLine', 'Glob', 'Graphics', 'Console', 'Database', 'Opens', 'Closes', 'Reads', 'Writes', 'Prints', 'Narrows', 'Edits', 'Statistics', 'Transforms', 'Deprecated', 'Eval', 'Html', 'JavaScript', 'LoadsPackage', 'AttachesPackage', 'ChecksPackage', 'DetachesPackage', 'Declares', 'Frames', 'AsksExistence', 'GetsIfPresent', 'ListsNames', 'ShowsValue', 'SetDifference', 'EndsDocument', 'RecordsPlot', 'SetsParentEnv', 'DrawsPoints', 'DrawsLines', 'DrawsBars', 'DrawsAreas', 'DrawsDistribution', 'DrawsTiles', 'DrawsPie', 'DrawsMap', 'DrawsText', 'MapsAesthetics', 'ArrangesPlots', 'BuildsTable', 'ContinuousScale', 'DiscreteScale'
             - _Returns what function definitions ask of the calls they return from, for all of them or just those matching the filter._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'inspect-fn-guards'
@@ -500,6 +612,9 @@ Valid item types:
                 - **builtIns** [optional] _Also state what these functions of R ask for, written `name` or `pkg::name`._ (array)
                 Valid item types:
                     - (string)
+                - **natives** [optional] _The native routines of the analyzed package (as the signature database records them), whose contracts the calls to them inherit._ (array)
+                Valid item types:
+                    - (object)
             - _What code reads and writes of the global state (options, environment variables, devices, ...)._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'ambient-access'
@@ -522,7 +637,7 @@ Valid item types:
             - _Inspects the loaded signature database(s): loaded databases, a package, a function, or wildcard matches (optionally filtered by parameter name or required-parameter count). Names no database records are answered from flowR's own built-in configuration instead and marked as such._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'signature'
-                - **package** [optional] _The package to inspect (glob wildcards allowed); omit for a summary of the loaded databases._ (string)
+                - **package** [optional] _The package to inspect (glob wildcards allowed); omit for a summary of the loaded databases, or, with a function, for the attached base package exporting it, else every package._ (string)
                 - **function** [optional] _A function/symbol to inspect (glob wildcards allowed)._ (string)
                 - **version** [optional] _A version spec: an exact version, a glob (3.*), a semver range (>=3.0.0, 3.x), or a release-date bound (<=2026, >=2021.05 in YYYY.MM.DD)._ (string)
                 - **parameters** [optional] _Keep only functions that have a parameter matching every one of these names (glob wildcards allowed, position-independent)._ (array)
@@ -532,10 +647,10 @@ Valid item types:
                 - **flowr** [optional] _A spec over flowR's own built-in view: name(arg, [role], name[role], *) [prop], e.g. p*([alias]) [invisible]._ (string)
                 - **callGraph** [optional] _For a single function, also render its transitive call graph as a mermaid.live link (`--cg`)._ (boolean)
                 - **callGraphMaxNodes** [optional] _How many nodes the rendered call graph may hold before the expansion stops (default 300, `--cg-max <n>`)._ (number)
-            - _The resolve value query used to get definitions of an identifier_ (object)
+            - _Returns where the value of a node comes from, as the origins it reads from._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'origin'
-                - **criterion** [required] _The slicing criteria to use_ (string)
+                - **criterion** [required] _The slicing criterion of the node whose origin to find._ (string)
             - _The linter query lints for the given set of rules and returns the result._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'linter'
@@ -544,10 +659,10 @@ Valid item types:
                 - **rules** _The rules to lint for. If unset, all rules will be included._ (array)
                 Valid item types:
                     - (string)
-                        Only allows: 'deprecated-functions', 'file-path-validity', 'seeded-randomness', 'absolute-file-paths', 'unused-definitions', 'naming-convention', 'network-functions', 'dataframe-access-validation', 'dead-code', 'useless-loop', 'problematic-inputs', 'stop-call', 'roxygen-arguments', 'software-has-license', 'software-has-tests', 'no-leaked-credentials', 'undefined-symbol', 'unused-import', 'syntactically-valid', 'unclosed-connection', 'overwritten-file', 'unescaped-arguments', 'namespace-access', 'class-string-comparison', 'description-metadata', 'documentation-mismatch', 'non-ascii-code', 'true-false-abbreviation', 'bogus-return', 'package-hooks', 'global-environment-modification', 'namespace-tampering', 's3-method-consistency', 'foreign-function-calls', 'dependency-declaration', 'call-arguments', 'package-structure', 'compiled-code', 'package-metafiles', 'rd-files', 'package-data', 'package-runtime', 'secret-exfiltration', 'process-state-in-session', 'code-clones', 'call-contracts', 'interactive-functions'
+                        Only allows: 'deprecated-functions', 'file-path-validity', 'seeded-randomness', 'absolute-file-paths', 'unused-definitions', 'naming-convention', 'network-functions', 'dataframe-access-validation', 'dead-code', 'useless-loop', 'problematic-inputs', 'stop-call', 'roxygen-arguments', 'software-has-license', 'software-has-tests', 'no-leaked-credentials', 'undefined-symbol', 'unused-import', 'syntactically-valid', 'unclosed-connection', 'overwritten-file', 'unescaped-arguments', 'namespace-access', 'class-string-comparison', 'description-metadata', 'documentation-mismatch', 'non-ascii-code', 'true-false-abbreviation', 'bogus-return', 'package-hooks', 'global-environment-modification', 'namespace-tampering', 's3-method-consistency', 'foreign-function-calls', 'dependency-declaration', 'call-arguments', 'package-structure', 'compiled-code', 'package-metafiles', 'rd-files', 'package-data', 'package-runtime', 'secret-exfiltration', 'process-state-in-session', 'code-clones', 'call-contracts', 'interactive-functions', 'autoload-files', 'notebook-cell-order', 'project-entry-point'
                     - (object)
                         - **name** [required] (string)
-                            Only allows: 'deprecated-functions', 'file-path-validity', 'seeded-randomness', 'absolute-file-paths', 'unused-definitions', 'naming-convention', 'network-functions', 'dataframe-access-validation', 'dead-code', 'useless-loop', 'problematic-inputs', 'stop-call', 'roxygen-arguments', 'software-has-license', 'software-has-tests', 'no-leaked-credentials', 'undefined-symbol', 'unused-import', 'syntactically-valid', 'unclosed-connection', 'overwritten-file', 'unescaped-arguments', 'namespace-access', 'class-string-comparison', 'description-metadata', 'documentation-mismatch', 'non-ascii-code', 'true-false-abbreviation', 'bogus-return', 'package-hooks', 'global-environment-modification', 'namespace-tampering', 's3-method-consistency', 'foreign-function-calls', 'dependency-declaration', 'call-arguments', 'package-structure', 'compiled-code', 'package-metafiles', 'rd-files', 'package-data', 'package-runtime', 'secret-exfiltration', 'process-state-in-session', 'code-clones', 'call-contracts', 'interactive-functions'
+                            Only allows: 'deprecated-functions', 'file-path-validity', 'seeded-randomness', 'absolute-file-paths', 'unused-definitions', 'naming-convention', 'network-functions', 'dataframe-access-validation', 'dead-code', 'useless-loop', 'problematic-inputs', 'stop-call', 'roxygen-arguments', 'software-has-license', 'software-has-tests', 'no-leaked-credentials', 'undefined-symbol', 'unused-import', 'syntactically-valid', 'unclosed-connection', 'overwritten-file', 'unescaped-arguments', 'namespace-access', 'class-string-comparison', 'description-metadata', 'documentation-mismatch', 'non-ascii-code', 'true-false-abbreviation', 'bogus-return', 'package-hooks', 'global-environment-modification', 'namespace-tampering', 's3-method-consistency', 'foreign-function-calls', 'dependency-declaration', 'call-arguments', 'package-structure', 'compiled-code', 'package-metafiles', 'rd-files', 'package-data', 'package-runtime', 'secret-exfiltration', 'process-state-in-session', 'code-clones', 'call-contracts', 'interactive-functions', 'autoload-files', 'notebook-cell-order', 'project-entry-point'
                         - **config** (object)
                 - **tags** [optional] _Lint for every rule carrying one of these tags, e.g. cmd-check for the R CMD check rules._ (array)
                 Valid item types:
@@ -654,6 +769,120 @@ Valid item types:
                 Valid item types:
                     - (string)
                 - **file** [optional] _The file the positions are in, if the analysis holds more than one._ (string)
+            - _The alias query returns all aliases of the identifiers given as slicing criteria or node ids._ (object)
+                - **type** [required] _The type of the query._ (string)
+                    Only allows: 'aliases'
+                - **criteria** [optional] _The slicing criteria of the nodes we want to find the alias for._ (array)
+                Valid item types:
+                    - (string)
+                - **id** [optional] _The NodeId of the nodes we want to find the alias for._ (array)
+                Valid item types:
+                    - (number)
+            - _Checks whether the cells of a notebook run in a given order, lists the orders they run in, and which cells a change affects._ (object)
+                - **type** [required] _The type of the query._ (string)
+                    Only allows: 'cell-order'
+                - **order** [optional] _The order of the cells to check, top to bottom if omitted._ (array)
+                Valid item types:
+                    - (number)
+                - **orders** [optional] _How many working orders to list._ (number)
+                - **session** [optional] _The cells in the order a session ran them, to find which cells are stale, out of order, or lacked something._ (array)
+                Valid item types:
+                    - (number)
+                - **edited** [optional] _Cells whose code changed since they last ran in the session._ (array)
+                Valid item types:
+                    - (number)
+                - **changed** [optional] _Cells that ran again or changed, to find which cells this affects._ (array)
+                Valid item types:
+                    - (number)
+                - **cells** [optional] _The cells as line ranges, if not those of the analyzed notebook._ (array)
+                Valid item types:
+                    - (object)
+                        - **from** [required] (number)
+                        - **to** [required] (number)
+                        - **head** [optional] (number)
+                        - **tail** [optional] (number)
+                        - **file** [optional] (string)
+                        - **runner** [optional] (string)
+                        - **sets** [optional] (array)
+                        Valid item types:
+                            - (string)
+                        - **inline** [optional] (boolean)
+                            Only allows: 'true'
+                - **graph** [optional] _Whether to return the cell graph: the dataflow graph of what the cells read of each other._ (boolean)
+                - **files** [optional] _Whether the units are the files of the project (each notebook as one) rather than the cells of a notebook; every makes each file a unit, also those another file sources._ (alternatives)
+                    - (boolean)
+                    - (any)
+                        Only allows: 'every'
+                - **names** [optional] _What to call the cells, to have the answer in words as well._ (array)
+                Valid item types:
+                    - (string)
+                - **runs** [optional] _How often an order runs each cell (once, at-most-once, at-least-once, any), for all cells or for code cells and inline code apart; notebook.runsPerCell of the configuration if omitted._ (alternatives)
+                    - (string)
+                        Only allows: 'once', 'at-most-once', 'at-least-once', 'any'
+                    - (object)
+                        - **code** [required] (string)
+                            Only allows: 'once', 'at-most-once', 'at-least-once', 'any'
+                        - **inline** [required] (string)
+                            Only allows: 'once', 'at-most-once', 'at-least-once', 'any'
+                - **moves** [optional] _Which cell an order may run next after the last one (any, never-jump-back, never-jump-ahead, blocks); notebook.moves of the configuration if omitted._ (string)
+                    Only allows: 'any', 'never-jump-back', 'never-jump-ahead', 'blocks'
+                - **evalBindsAny** [optional] _Whether an eval of code flowR cannot see may bind any name; overrides notebook.evalBindsAny of the configuration, true if both are omitted._ (boolean)
+                - **runner** [optional] _What runs the cells: knitr (each chunk starts with a fresh plot and the directory of the document), a session (an R console keeping both across cells), or jupyter; the runner of the format by default._ (string)
+                    Only allows: 'session', 'knitr', 'jupyter'
+            - _Lists the plots and tables the code builds and what each of them shows._ (object)
+                - **type** [required] _The type of the query._ (string)
+                    Only allows: 'inspect-entity'
+                - **filter** [optional] _Keep the entities built by a call at one of these slicing criteria._ (array)
+                Valid item types:
+                    - (string)
+                - **kinds** [optional] _Keep only these kinds: plot, composite (several plots arranged into one), or table._ (array)
+                Valid item types:
+                    - (string)
+                        Only allows: 'plot', 'composite', 'table'
+                - **name** [optional] _Keep the entities assigned to a variable matching this regular expression._ (string)
+                - **match** [optional] _Keep the entities where every facet given (`comment` for the comments above, `any` for all text) matches its regular expression, ignoring case, e.g. `{ "title": "mpg" }`._ (object)
+                    - **title** (string)
+                    - **subtitle** (string)
+                    - **caption** (string)
+                    - **note** (string)
+                    - **alt** (string)
+                    - **reference** (string)
+                    - **x-label** (string)
+                    - **y-label** (string)
+                    - **x-ticks** (string)
+                    - **y-ticks** (string)
+                    - **x-tick-labels** (string)
+                    - **y-tick-labels** (string)
+                    - **x-limits** (string)
+                    - **y-limits** (string)
+                    - **ticks** (string)
+                    - **tick-labels** (string)
+                    - **side** (string)
+                    - **legend** (string)
+                    - **legend-title** (string)
+                    - **legend-position** (string)
+                    - **label** (string)
+                    - **x** (string)
+                    - **y** (string)
+                    - **color** (string)
+                    - **fill** (string)
+                    - **size** (string)
+                    - **shape** (string)
+                    - **alpha** (string)
+                    - **line-type** (string)
+                    - **line-width** (string)
+                    - **group** (string)
+                    - **plot-type** (string)
+                    - **panels-by** (string)
+                    - **panels** (string)
+                    - **panel-label** (string)
+                    - **column-labels** (string)
+                    - **comment** (string)
+                    - **any** (string)
+                - **facets** [optional] _Report only these facets._ (array)
+                Valid item types:
+                    - (string)
+                        Only allows: 'title', 'subtitle', 'caption', 'note', 'alt', 'reference', 'x-label', 'y-label', 'x-ticks', 'y-ticks', 'x-tick-labels', 'y-tick-labels', 'x-limits', 'y-limits', 'ticks', 'tick-labels', 'side', 'legend', 'legend-title', 'legend-position', 'label', 'x', 'y', 'color', 'fill', 'size', 'shape', 'alpha', 'line-type', 'line-width', 'group', 'plot-type', 'panels-by', 'panels', 'panel-label', 'column-labels'
         - _Virtual queries (used for structure)_ (alternatives)
             - _Compound query used to combine queries of the same type_ (object)
                 - **type** [required] _The type of the query._ (string)

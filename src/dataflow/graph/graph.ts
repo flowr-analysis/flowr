@@ -98,6 +98,9 @@ export type ReadonlyOutgoingEdges<Edge extends DfEdge = DfEdge> = ReadonlyMap<No
 /** The shared answer for a vertex without edges. */
 export const NoEdges: ReadonlyMap<NodeId, never> = new Map<NodeId, never>();
 
+/** from this many edges leaving a vertex on, {@link DataflowGraph#edgesBeyondSideEffects} keeps those it hands out */
+const ManyEdges = 64;
+
 /** Resolves the `pkg::fn` name of the call `id`, without and with the base-R qualification. Passed to {@link DataflowGraph#qualify}, which caches what it returns. */
 export type CallQualifier =
 	(graph: DataflowGraph, id: NodeId, vertex: DataflowGraphVertexInfo | undefined) => readonly [bare: Identifier | undefined, baseR: Identifier | undefined];
@@ -169,6 +172,9 @@ export class DataflowGraph<
 	/* sparse: only the calls touching the global state (options, devices, files, ...) have an entry */
 	private readonly _ambientAccess = new Map<NodeId, AmbientAccess>();
 
+	/* the unknown side effects a call only has if the value at the node it maps to may be an environment, see {@link markUnknownUnlessNoEnvironment} */
+	private readonly _unlessNoEnvironment = new Map<NodeId, NodeId>();
+
 	constructor(idMap: AstIdMap | undefined) {
 		this._idMap = idMap;
 	}
@@ -181,6 +187,8 @@ export class DataflowGraph<
 	private edgeInformation:   Map<NodeId, OutgoingEdges<Edge>> = new Map<NodeId, OutgoingEdges<Edge>>();
 	/* the reverse of `edgeInformation`, built on demand, then kept up to date by `addEdge` and dropped only on a bulk write (`mergeEdges`, `fromJson`): rebuilding it per lookup made every caller asking for the ingoing edges of many nodes scan the whole graph once per node */
 	private incomingIndex?:    Map<NodeId, IngoingEdges<Edge>>;
+	/* per vertex with many edges leaving it, those carrying more than a side effect on a call, see `edgesBeyondSideEffects`; dropped for a vertex whenever its edges change */
+	private beyondSideEffects: Map<NodeId, readonly [NodeId, Edge][]> = new Map();
 
 	/* tag to the ids carrying it; a lookup re-checks the vertex, as another graph may retag an object they share */
 	private types: Map<Vertex['tag'], NodeId[]> = new Map<Vertex['tag'], NodeId[]>();
@@ -236,6 +244,7 @@ export class DataflowGraph<
 		const graph = new DataflowGraph<Vertex, Edge>(this._idMap);
 		graph.rootVertices = this.rootVertices;
 		graph.edgeInformation = this.edgeInformation;
+		graph.beyondSideEffects = this.beyondSideEffects;
 		graph.types = this.types;
 		graph.vertexInformation = new Map(Array.from(this.vertexInformation, ([id, vertex]) => [id, (DfgVertex.isFunctionDefinition(vertex)
 			? { ...vertex, environment: undefined, subflow: { ...vertex.subflow, environment: undefined } }
@@ -265,12 +274,26 @@ export class DataflowGraph<
 	 * @useInstead {@link DataflowGraph#edgesFrom|edgesFrom()} - unless you mean to write into what you get back
 	 */
 	public outgoingEdges(id: NodeId): OutgoingEdges | undefined {
+		/* the caller may write into it */
+		this.beyondSideEffects.delete(id);
 		return this.edgeInformation.get(id);
 	}
 
 	/** The edges leaving `id`, i.e. what it depends on, as a map from target to edge. */
 	public edgesFrom(id: NodeId): ReadonlyOutgoingEdges {
 		return this.edgeInformation.get(id) ?? NoEdges;
+	}
+
+	/**
+	 * The edges leaving `id` but those that only state a {@link EdgeType.SideEffectOnCall}: a write escaping into thousands of calls
+	 * has an edge to each, which a walk along the flow of values steps over every time it passes the write.
+	 */
+	public edgesBeyondSideEffects(id: NodeId): Iterable<[NodeId, Edge]> {
+		const edges = this.edgeInformation.get(id);
+		if(edges === undefined || edges.size < ManyEdges) {
+			return edges ?? NoEdges;
+		}
+		return getOrSet(this.beyondSideEffects, id, () => edges.entries().filter(([, e]) => !DfEdge.isOnlyType(e, EdgeType.SideEffectOnCall)).toArray());
 	}
 
 	/** The edges arriving at `id`, i.e. what depends on it, as a map from source to edge. */
@@ -303,13 +326,17 @@ export class DataflowGraph<
 
 	/** Whether `id` is quoted, i.e. affected by a {@link EdgeType.NonStandardEvaluation} edge that keeps it from being evaluated (a loop's own NSE-marked body still is evaluated, so that does not count). */
 	public isQuoted(id: NodeId, withOutgoing = false): boolean {
-		/* an nse edge quotes iff it does not originate from a loop marking its body */
-		const quotes = (source: NodeId, e: DfEdge): boolean =>
-			DfEdge.includesType(e, EdgeType.NonStandardEvaluation) && !RLoopConstructs.is(this.idMap?.get(source));
-		if(this.edgesTo(id).entries().some(([source, e]) => quotes(source, e))) {
-			return true;
+		for(const [source, e] of this.edgesTo(id)) {
+			if(this.quotes(source, e)) {
+				return true;
+			}
 		}
-		return withOutgoing && this.edgesFrom(id).values().some(e => quotes(id, e));
+		return withOutgoing && this.edgesFrom(id).values().some(e => this.quotes(id, e));
+	}
+
+	/** an nse edge quotes iff it does not originate from a loop marking its body */
+	private quotes(source: NodeId, e: DfEdge): boolean {
+		return DfEdge.includesType(e, EdgeType.NonStandardEvaluation) && !RLoopConstructs.is(this._idMap?.get(source));
 	}
 
 	/**
@@ -522,6 +549,7 @@ export class DataflowGraph<
 		}
 		this.dropQualifications();
 		this.countRead(to, type);
+		this.beyondSideEffects.delete(from);
 		edge.types &= ~type;
 		if(DfEdge.hasAnyType(edge)) {
 			/* the reverse index holds this very object, so a narrowed type is already visible through it */
@@ -590,6 +618,7 @@ export class DataflowGraph<
 			return this;
 		}
 		this.dropQualifications();
+		this.beyondSideEffects.delete(fromId);
 		if(existing !== undefined) {
 			/* the reverse index holds this very object, so a widened type is already visible through it */
 			existing.types |= type;
@@ -636,6 +665,7 @@ export class DataflowGraph<
 		this.dropQualifications();
 		this.vertexInformation = otherGraph.vertexInformation;
 		this.edgeInformation = otherGraph.edgeInformation;
+		this.beyondSideEffects = otherGraph.beyondSideEffects;
 		this.types = otherGraph.types;
 		this.incomingIndex = undefined;
 		const takeRoots = mergeRootVertices && this.rootVertices.size === 0;
@@ -653,6 +683,9 @@ export class DataflowGraph<
 		}
 		for(const unknown of otherGraph.unknownSideEffects) {
 			this._unknownSideEffects.add(unknown);
+		}
+		for(const [id, value] of otherGraph._unlessNoEnvironment) {
+			this._unlessNoEnvironment.set(id, value);
 		}
 		for(const [id, access] of otherGraph._ambientAccess) {
 			const known = this._ambientAccess.get(id);
@@ -674,6 +707,11 @@ export class DataflowGraph<
 					lastIds = this.typeList(lastTag = info.tag);
 				}
 				lastIds.push(id);
+			} else if(DfgVertex.isUse(currentInfo) && DfgVertex.isVariableDefinition(info)) {
+				/* what a pipe hands to a call binding it (`list(x = 1) |> list2env(e)`) is read where it is written and defined by the call */
+				this.vertexInformation.set(id, { ...currentInfo, ...info, environment: undefined });
+				this.unindexType(currentInfo.tag, id);
+				this.indexType(info.tag, id);
 			} else {
 				/* a known vertex keeps its tag, and with it its place in the index */
 				const merged = mergeNodeInfos(currentInfo, info);
@@ -687,6 +725,7 @@ export class DataflowGraph<
 	private mergeEdges(otherGraph: DataflowGraph<Vertex, Edge>, consume = false) {
 		this.dropQualifications();
 		this.incomingIndex = undefined;
+		this.beyondSideEffects.clear();
 		for(const [id, edges] of otherGraph.edgeInformation) {
 			const existing = this.edgeInformation.get(id);
 			if(existing === undefined) {
@@ -754,6 +793,22 @@ export class DataflowGraph<
 			linkTo: typeof target.callName === 'string' ? { ...target, callName: new RegExp(target.callName) } : target as LinkTo<RegExp>
 		} : NodeId.normalize(id));
 		return this;
+	}
+
+	/**
+	 * Marks `id` as having unknown side effects that it only has if the value at `envir` may be an environment:
+	 * `eval(expr, envir = v)` writes into `v` if it is one, which may be any environment of the program, but into a frame of its own if `v` is a list or a data frame.
+	 * The dataflow extractor drops the effect once the complete graph shows `v` to be none, see {@link unknownSideEffectsUnlessNoEnvironment}.
+	 */
+	public markUnknownUnlessNoEnvironment(id: NodeId, envir: NodeId): this {
+		this.markIdForUnknownSideEffects(id);
+		this._unlessNoEnvironment.set(NodeId.normalize(id), NodeId.normalize(envir));
+		return this;
+	}
+
+	/** The calls marked by {@link markUnknownUnlessNoEnvironment}, with the node whose value they take as their environment. */
+	public get unknownSideEffectsUnlessNoEnvironment(): ReadonlyMap<NodeId, NodeId> {
+		return this._unlessNoEnvironment;
 	}
 
 	/** Constructs a dataflow graph instance from the given JSON data, e.g. as sent by the flowR server for further analysis. */

@@ -161,9 +161,23 @@ export const TaintQueryDefinition = {
 	fromLine:  taintQueryLineParser,
 	schema:    Joi.object({
 		type:             Joi.string().valid('taint').required().description('The type of the query.'),
-		defs:             Joi.array().description('The taint analyses to run.'),
+		defs:             Joi.array().items(Joi.string().valid(...Object.keys(predefinedTaintAnalyses))).required().description('The taint analyses to run.'),
 		recordProvenance: Joi.boolean().optional().description('Whether to record where the taints of the findings originate from.')
 	}).description('The taint query conducts taint analyses and returns their results.'),
+	examples: [
+		{
+			title:       'Constants of a normalization',
+			description: 'The normalization analysis tracks how data is scaled. `scale` makes `y` a z-score, so its `mean` is known to be 0, and the finding points at that `mean`.',
+			code:        'y <- scale(1:3)\nmean(y)',
+			query:       { type: 'taint', defs: ['normalization-constant'] }
+		},
+		{
+			title:       'Randomness',
+			description: 'The randomness analysis marks the values that depend on a random draw. Here `r` is random, and the finding points at `write.csv`, where it is written out.',
+			code:        'r <- runif(3)\nwrite.csv(r, "r.csv")',
+			query:       { type: 'taint', defs: ['randomness'] }
+		}
+	],
 	flattenInvolvedNodes: () => []
 } as const satisfies SupportedQuery<'taint'>;
 

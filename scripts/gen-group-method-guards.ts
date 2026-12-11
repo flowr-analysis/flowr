@@ -1,10 +1,4 @@
-/**
- * Regenerates `src/data/r-group-method-guards.generated.ts`: what the S3 methods the base packages define for the members of
- * R's group generics ask of their arguments, one entry per member and class vector of a value R makes, as the
- * `inspect-fn-guards` query works it out for the R running this script with `.Generic` replaced by the member,
- * leaving out the methods that ask nothing. The analysis of the methods reads the table already there, so start from an empty one to reproduce it.
- *   ts-node --transpile-only scripts/gen-group-method-guards.ts
- */
+// Regenerates `src/data/r-group-method-guards.generated.ts`: what the base packages' S3 methods for group generics ask of their arguments (via `inspect-fn-guards`)
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
@@ -27,7 +21,6 @@ interface Extracted {
 	readonly code:    string
 }
 
-/** What the method, defined on its own as `base` defines `stop` itself, asks, `TRUE` if nothing. */
 async function requiresOf(code: string): Promise<GuardTerm> {
 	const analyzer = await new FlowrAnalyzerBuilder().setEngine('tree-sitter').build();
 	analyzer.addRequest(requestFromInput(`method <- ${code}\n`));
@@ -54,7 +47,6 @@ async function main(): Promise<void> {
 	for(const { member, classes, method, formals, code } of extracted) {
 		const requires = known.get(code) ?? await requiresOf(code);
 		known.set(code, requires);
-		/* a method asking nothing lets anything through, as a class not listed does */
 		if(!GuardTerm.isTrue(requires)) {
 			(table[member] ??= []).push({ classes, method, formals, requires });
 		}

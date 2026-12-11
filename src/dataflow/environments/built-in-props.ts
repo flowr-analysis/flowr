@@ -6,6 +6,7 @@ import type { DecodedFunction } from '../../project/sigdb/decode';
 import { Record } from '../../util/record';
 import { Ternary } from '../../util/logic';
 import type { BrandedIdentifier } from './identifier';
+import type { EntityFacts } from './entity-facet';
 
 /** What a single argument of a call is used for, as a bitmask ({@link ArgProp.Forced}/{@link ArgProp.NoDefault} lead, being the two bits the signature database can also state). */
 export enum ArgProp {
@@ -53,7 +54,11 @@ export enum ArgProp {
 
 /** The properties of the behavior of a call, as a bitmask. */
 export enum CallProp {
-	/** computes a result and nothing else, the positive counterpart of `hasUnknownSideEffects` (excludes {@link ImpureProps}) */
+	/**
+	 * computes a result and nothing else, the positive counterpart of `hasUnknownSideEffects` (excludes {@link ImpureProps}).
+	 * It may still read global state to do so, as `paste` formats numbers by the `scipen` option: what it reads is in its
+	 * `ambient` effects, it changes none of it. {@link CallProp.Ambient} is for a call whose result is that state.
+	 */
 	Pure       = 1 << 0,
 	/** pure on its own, but it runs code it is handed, so whatever that code does happens too. */
 	MayPure    = 1 << 1,
@@ -69,7 +74,7 @@ export enum CallProp {
 	Scope      = 1 << 6,
 	/** the result may differ between two identical calls for a reason neither `Random` nor `Ambient` covers (see {@link SigDbInferable}) */
 	NonDet     = 1 << 7,
-	/** depends on ambient state like the clock, the locale, environment variables, or global options (stated instead of `NonDet`) */
+	/** the result is ambient state like the clock, the locale, environment variables, or global options (stated instead of `NonDet`); a call that only reads some of it on the way says so in its `ambient` effects */
 	Ambient    = 1 << 8,
 	/** sets ambient state later calls read back: the working directory, environment variables, options, the locale, the RNG seed. */
 	Configures = 1 << 9,
@@ -147,7 +152,51 @@ export enum SemanticCallTag {
 	/** registers a class, generic, method, or global name without computing anything else, like `setClass` or `utils::globalVariables` */
 	Declares        = 'declares',
 	/** reads which environment it runs in, like `environment()` or `parent.frame()`, so moving the call into another frame changes its result */
-	Frames          = 'reflects-frame'
+	Frames          = 'reflects-frame',
+	/** looks a name up by a string and answers whether it is bound, like `exists("x")` */
+	AsksExistence   = 'asks-existence',
+	/** looks a name up by a string and gives a default instead of failing if it is not bound, like `get0("x")` */
+	GetsIfPresent   = 'gets-if-present',
+	/** lists the names bound in an environment, like `ls()` */
+	ListsNames      = 'lists-names',
+	/** shows a value by its print method, which replays a recorded plot, like `print(p)` */
+	ShowsValue      = 'shows-value',
+	/** keeps the elements of the first vector that are not in the second, like `setdiff(ls(), "keep")` */
+	SetDifference   = 'set-difference',
+	/** ends rendering the document, so no later chunk runs, like `knitr::knit_exit()` */
+	EndsDocument    = 'ends-document',
+	/** records the plot drawn on the current device as a value, like `p <- recordPlot()` */
+	RecordsPlot     = 'records-plot',
+	/** sets the parent of an environment, like `parent.env(e) <- emptyenv()` */
+	SetsParentEnv   = 'sets-parent-env',
+	/** draws points, like `geom_point` or `plot(x, y)` */
+	DrawsPoints     = 'draws-points',
+	/** draws lines, like `geom_line` or `lines` */
+	DrawsLines      = 'draws-lines',
+	/** draws bars, like `geom_col` or `barplot` */
+	DrawsBars       = 'draws-bars',
+	/** draws filled areas, like `geom_area` or `polygon` */
+	DrawsAreas      = 'draws-areas',
+	/** draws a distribution, like `geom_boxplot`, `hist` or `density` */
+	DrawsDistribution = 'draws-distribution',
+	/** draws tiles colored by value, like `geom_tile` or `image` */
+	DrawsTiles      = 'draws-tiles',
+	/** draws a pie, like `pie` */
+	DrawsPie        = 'draws-pie',
+	/** draws a map, like `geom_sf` or `map` */
+	DrawsMap        = 'draws-map',
+	/** draws text into the plot, like `geom_text` or `text` */
+	DrawsText       = 'draws-text',
+	/** maps the columns of the data to what a plot shows, like `aes` */
+	MapsAesthetics  = 'maps-aesthetics',
+	/** arranges several plots into one, like `ggarrange` or `grid.arrange` */
+	ArrangesPlots   = 'arranges-plots',
+	/** builds a table for a report, like `kable` or `gt` */
+	BuildsTable     = 'builds-table',
+	/** a scale mapping numbers onto what the plot shows, like `scale_x_continuous` */
+	ContinuousScale = 'scales-continuous',
+	/** a scale mapping categories onto what the plot shows, like `scale_fill_manual` */
+	DiscreteScale   = 'scales-discrete'
 }
 
 /** a bitfield of {@link ArgProp} */
@@ -200,7 +249,7 @@ export const InputProps: PropMask = getPropMask([
 ]);
 
 /** The {@link CallProp} bits the signature database states itself, so {@link fnInfoFromSignature} can read them off any package function without anyone writing them down. */
-export const SigDbInferable: CallProps = CallProp.Throws | CallProp.NonDet | CallProp.Method | CallProp.Generic | CallProp.Concurrent;
+export const SigDbInferable: CallProps = CallProp.Pure | CallProp.Throws | CallProp.NonDet | CallProp.Method | CallProp.Generic | CallProp.Concurrent;
 
 /** The properties that say a call takes its data from a file, as {@link SemanticCallTag.File} alone also covers the calls that only write one. */
 export const FileInputProps: PropMask = getPropMask([SemanticCallTag.File, SemanticCallTag.Reads]);
@@ -214,6 +263,12 @@ export const PropagatedProps: PropMask = getPropMask([
 	SemanticCallTag.Eval, SemanticCallTag.Html, SemanticCallTag.JavaScript, SemanticCallTag.LoadsPackage, SemanticCallTag.AttachesPackage,
 	SemanticCallTag.ChecksPackage, SemanticCallTag.DetachesPackage
 ]);
+
+/** The {@link PropagatedProps} a {@link CallProp.Pure} function still carries over: it vouches that nothing impure it reaches runs. */
+export const PureCarriedProps: PropMask = {
+	props: PropagatedProps.props & ~ImpureProps.props,
+	tags:  new Set([...PropagatedProps.tags].filter(tag => !ImpureProps.tags.has(tag)))
+};
 
 /** Checks whether a {@link PropSelector} is a bitfield of {@link CallProp}s */
 function isCallProp(this: void, selector: PropSelector): selector is CallProp | CallProps {
@@ -467,6 +522,10 @@ export interface BuiltInFnInfo extends StatedProps {
 	readonly guards?:                Readonly<Record<BrandedIdentifier, GuardFacts>>
 	/** the generics the call may dispatch to on (parts of) its arguments, like `as.character` for `paste` or `format` for the columns `print` shows of a data frame; any method of them may run */
 	readonly dispatches?:            string[]
+	/** a state of the object its first argument holds the call puts it in (`solve` solves an `lpSolveAPI` model in place) or needs it in (`get.variables` of a solved model) */
+	readonly objectState?:           { readonly sets?: string, readonly needs?: string }
+	/** what the call tells about the plot or table it builds or adds to, see {@link EntityFacts} */
+	readonly entity?:                EntityFacts
 }
 
 /** A {@link FnSig} in the form the call processors use it, see {@link sigLayout}. */
@@ -565,7 +624,9 @@ const SigDbProps: Readonly<Record<string, CallProp>> = {
 	'can-throw':         CallProp.Throws,
 	'non-deterministic': CallProp.NonDet,
 	's3-method':         CallProp.Method,
-	'generic':           CallProp.Generic
+	'generic':           CallProp.Generic,
+	'concurrent':        CallProp.Concurrent,
+	'pure':              CallProp.Pure
 };
 
 /** the callees that make the calling function itself a generic ({@link CallProp.Generic}) */

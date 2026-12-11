@@ -10,7 +10,7 @@ import type { BaseQueryResult } from '../../queries/base-query-format';
 import type { LintingResultCertainty } from '../../linter/linter-format';
 import type { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { enrichElement, Enrichment } from './search-enrichers';
-import type { ReadonlyFlowrAnalysisProvider } from '../../project/flowr-analyzer';
+import type { FlowrAnalysisProvider, ReadonlyFlowrAnalysisProvider } from '../../project/flowr-analyzer';
 import type { TreeSitterInfo } from '../../r-bridge/lang-4.x/tree-sitter/tree-sitter-normalize';
 import { searchLogger } from '../search-logger';
 import type TreeSitter from 'web-tree-sitter';
@@ -100,7 +100,7 @@ function generateFrom(_input: ReadonlyFlowrAnalysisProvider, args: { from: Flowr
 	return new FlowrSearchElements(Array.isArray(args.from) ? args.from : [args.from]);
 }
 
-async function generateFromQuery(input: ReadonlyFlowrAnalysisProvider, args: {
+async function generateFromQuery(input: FlowrAnalysisProvider, args: {
 	from:       readonly Query[],
 	certainty?: LintingResultCertainty
 }): Promise<FlowrSearchElements<ParentInformation, FlowrSearchElement<ParentInformation>[]>> {

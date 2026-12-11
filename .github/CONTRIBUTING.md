@@ -16,7 +16,7 @@ directly at <florian.sihler@uni-ulm.de>.
         - [Commit Types](#commit-types)
         - [Commit Scopes](#commit-scopes)
         - [Commit Subject](#commit-subject)
-        - [Commit Body](#commit-body)
+        - [No Commit Body](#no-commit-body)
         - [Examples](#examples)
     - [Coding Style and ToDo Comments](#coding-style-and-todo-comments)
     - [Releases](#releases)
@@ -119,8 +119,6 @@ In general, these commits have the following shape:
 
 ```text
 <type>(<scope(s)>): <subject>
-
-[<body>]
 ```
 
 ### Commit Types
@@ -139,7 +137,7 @@ We support the following commit types:
 | `dep`/`deps`, `dep-fix`/`deps-fix`         | Regards the explicit update of dependencies (or the addition of new dependencies).                 |
 | `lint`, `lint-fix`                         | Adapts or updates linter-issues.                                                                   |
 | `wip`                                      | *Use this only in combination with another type*. It marks the commit to be unfinished.            |
-| `meta`, `meta-fix`                         | *Use this only if none of the other categories apply*. Explain the details in your commit message. |
+| `meta`, `meta-fix`                         | *Use this only if none of the other categories apply*.                                             |
 
 Although we have done that earlier, we do no longer allow more than one type (as enforced
 by [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)).
@@ -162,11 +160,10 @@ consistent with it).
 The subject of your commit should be a terse, not-too-long (maximum of 42 characters) and not-too-short 
 (minimum of six characters), although we only warn if you roam outside of these bounds.
 
-Use the (optional) [body](#commit-body) to explain the details of your commit.
+### No Commit Body
 
-### Commit Body
-
-The body is optional, but feel free to use it to describe your commit in more detail.
+A commit consists of its header only. Bodies and footers are rejected, as hardly anyone reads them.
+Explain the details in the pull request or the linked issue instead.
 
 ### Examples
 

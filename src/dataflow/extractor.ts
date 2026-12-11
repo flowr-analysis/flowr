@@ -68,6 +68,11 @@ import { guardNesting } from '../util/assert';
 import type { CallContext } from './eval/resolve/alias-tracking';
 import { NodeValue } from './eval/resolve/node-value';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
+import type { RProjectFile } from '../r-bridge/lang-4.x/ast/model/nodes/r-project';
+import { IncrementalDataflow, type DataflowProcessorInformationBase, type IncrementalDataflowResult } from '../project/incremental/incremental-dataflow/incremental-dataflow';
+import type { ExpressionListCheckpoints } from './internal/process/functions/call/built-in/built-in-expression-list';
+import { ProgramOrder } from './internal/program-order';
+import { RValueType } from './environments/guard-facts';
 
 /** The best friend of {@link produceDataFlowGraph} and {@link processDataflowFor}. Maps every {@link RType} in the normalized AST to a processor. */
 export const processors: DataflowProcessors<ParentInformation> = {
@@ -153,6 +158,64 @@ function linkEnvironmentArgumentsWrittenByCallee(graph: DataflowGraph, environme
 	}
 }
 
+/** How deep {@link holdsNoEnvironment} follows values handed through a call returning its argument (`invisible(x)`). */
+const NoEnvironmentDepth = 8;
+
+/**
+ * Whether every value reaching `id` surely is no environment, read off the complete graph by {@link Dataflow.valueSources}:
+ * each is a constant, a function definition, or the result of a call of a built-in whose stated return type ({@link GuardFacts#returns}) has no environment,
+ * or of one returning its argument which is such a value. A parameter, a read nothing defines, a replacement of what nothing defines,
+ * and a call of a function of the program or of one whose body flowR does not see each may hold an environment.
+ */
+function holdsNoEnvironment(id: NodeId, graph: DataflowGraph, ctx: FlowrAnalyzerContext, depth = NoEnvironmentDepth): boolean {
+	const sources = depth > 0 ? Dataflow.valueSources(id, graph) : undefined;
+	return sources !== undefined && sources.length > 0 && sources.every(source => {
+		const vertex = graph.getVertex(source);
+		if(DfgVertex.isValue(vertex) || DfgVertex.isFunctionDefinition(vertex)) {
+			return true;
+		} else if(!DfgVertex.isFunctionCall(vertex) || !vertex.onlyBuiltin || EnvironmentProducers.some(o => DfgVertex.hasOrigin(vertex, o))) {
+			return false;
+		}
+		const returns = ctx.env.builtInFunctionOf(vertex.name)?.config?.guards?.[Identifier.getName(vertex.name)]?.returns;
+		if(returns === 'argument') {
+			const passed = vertex.args.length > 0 ? FunctionArgument.getReference(vertex.args[0]) : undefined;
+			return passed !== undefined && holdsNoEnvironment(passed, graph, ctx, depth - 1);
+		}
+		/* a method of a classed value may return anything */
+		return typeof returns === 'object' && returns.dispatchesOn === undefined && (returns.types & RValueType.Environment) === 0;
+	});
+}
+
+/**
+ * Drops the unknown side effect of each call marked by {@link DataflowGraph#markUnknownUnlessNoEnvironment} whose environment argument the complete graph shows to hold no environment:
+ * `eval(expr, v)`, `local(expr, v)` and `with(v, expr)` then evaluate in a frame of their own built from the list or data frame `v`, which no other binding sees.
+ * Another unknown side effect that may run before the call may rebind `v` to anything, so the effect stays then; dropping one may let others go, hence the fixpoint.
+ */
+function dropEffectsOnNoEnvironment(graph: DataflowGraph, environment: REnvironmentInformation, ctx: FlowrAnalyzerContext): void {
+	const pending = new Map(graph.unknownSideEffectsUnlessNoEnvironment);
+	const effects = graph.unknownSideEffects;
+	const dropped: NodeId[] = [];
+	for(let changed = pending.size > 0; changed;) {
+		changed = false;
+		for(const [call, envir] of pending) {
+			const rebindable = effects.values().some(e => {
+				const at = UnknownSideEffect.isLinked(e) ? e.id : e;
+				return at !== call && !ProgramOrder.runsBefore(call, at, graph);
+			});
+			if(!rebindable && holdsNoEnvironment(envir, graph, ctx)) {
+				effects.delete(call);
+				pending.delete(call);
+				dropped.push(call);
+				changed = true;
+			}
+		}
+	}
+	if(dropped.length > 0) {
+		const builtIn = REnvironment.findBuiltIn(environment.current);
+		builtIn.unknownMethodsAt = builtIn.unknownMethodsAt?.filter(at => !dropped.includes(at));
+	}
+}
+
 /** Whether the call goes to a function whose body flowR does not see: one nothing resolves, or one of a package other than base R */
 function callsUnseenBody(id: NodeId, graph: DataflowGraph): boolean {
 	const call = graph.getVertex(id);
@@ -179,15 +242,23 @@ function namesStackEnvironment(id: NodeId, graph: DataflowGraph): boolean {
 	return DfgVertex.hasOrigin(graph.getVertex(id), BuiltInProcName.StackEnv) || (name !== undefined && Object.hasOwn(StackEnvBuiltins, Identifier.getName(name)));
 }
 
+/** An argument bound to a parameter, with the calls handing it over. */
+interface BoundArgument {
+	readonly argument: NodeId
+	readonly calls:    readonly NodeId[]
+}
+
 /**
  * The environments the value at `id` may be: the vertices creating them, followed through the parameters of the functions
  * of the program to the arguments of their calls, and these calls, which hand the environment on.
  */
-function environmentsAt(id: NodeId, graph: DataflowGraph, parameters: ReadonlySet<NodeId>, produces: (id: NodeId) => boolean): { producers: ReadonlySet<NodeId>, via: ReadonlySet<NodeId> } {
+function environmentsAt(id: NodeId, graph: DataflowGraph, boundTo: (parameter: NodeId) => readonly BoundArgument[] | undefined, produces: (id: NodeId) => boolean): { producers: ReadonlySet<NodeId>, via: ReadonlySet<NodeId> } {
 	/* sets, as many paths lead to the same producers and calls (each call of a function binds its parameter again), and every pair of them makes an edge */
 	const producers = new Set<NodeId>();
 	const via = new Set<NodeId>();
 	const seen = new Set<NodeId>();
+	/* many values lead to the same parameter, whose arguments are only worth one look */
+	const expanded = new Set<NodeId>();
 	const todo = [id];
 	for(let at = todo.pop(); at !== undefined; at = todo.pop()) {
 		if(seen.has(at)) {
@@ -197,13 +268,10 @@ function environmentsAt(id: NodeId, graph: DataflowGraph, parameters: ReadonlySe
 		for(const source of produces(at) ? [at] : Dataflow.valueSources(at, graph) ?? []) {
 			if(produces(source)) {
 				producers.add(source);
-			} else if(parameters.has(source)) {
-				for(const argument of Dataflow.argumentsBoundTo(graph, source)) {
-					for(const call of Dataflow.sourcesOf(graph, argument, EdgeType.Argument)) {
-						if(DfgVertex.isFunctionCall(graph.getVertex(call))) {
-							via.add(call);
-						}
-					}
+			} else if(!expanded.has(source)) {
+				expanded.add(source);
+				for(const { argument, calls } of boundTo(source) ?? []) {
+					calls.forEach(call => via.add(call));
 					todo.push(argument);
 				}
 			}
@@ -214,7 +282,7 @@ function environmentsAt(id: NodeId, graph: DataflowGraph, parameters: ReadonlySe
 
 /**
  * A function whose body flowR does not see may write into an environment it is handed, as environments are shared by reference.
- * So every variable holding that environment is defined by the call (and by the calls of the program's functions handing it on),
+ * So every read of a variable holding that environment that may run after the call reads it (and the calls of the program's functions handing it on),
  * while an environment of the search path or the call stack, whose names no variable holds, makes the call a side effect of its own.
  */
 function linkEnvironmentsHandedToUnseenBodies(graph: DataflowGraph, environment: REnvironmentInformation): void {
@@ -231,9 +299,18 @@ function linkEnvironmentsHandedToUnseenBodies(graph: DataflowGraph, environment:
 		}
 		return holders.get(producer);
 	}
+	/* a write into the environment changes what the variables holding it give to the code reading them afterwards */
+	const readersOf = memoize((holder: NodeId): readonly NodeId[] => Dataflow.sourcesOf(graph, holder, EdgeType.Reads));
 	/* both are asked of the same vertices over and over (every value an argument may hold), and the edges added below change neither */
 	const callsUnseen = memoize((id: NodeId) => callsUnseenBody(id, graph));
 	const produces = memoize((id: NodeId) => producesEnvironment(id, graph, callsUnseen));
+	/* every value a parameter may hold leads to its arguments again, and their calls are picked out of all edges into them */
+	const boundTo = memoize((parameter: NodeId): readonly BoundArgument[] | undefined => parameters.has(parameter)
+		? Dataflow.argumentsBoundTo(graph, parameter).map(argument => ({
+			argument,
+			calls: Dataflow.sourcesOf(graph, argument, EdgeType.Argument).filter(call => DfgVertex.isFunctionCall(graph.getVertex(call)))
+		})).toArray()
+		: undefined);
 	/*
 	 * an unknown side effect forgets every value the environment holds, so a writer only needs it once; the effects and edges
 	 * are applied once every call is looked at, as any change to the graph drops what was resolved over it
@@ -249,7 +326,7 @@ function linkEnvironmentsHandedToUnseenBodies(graph: DataflowGraph, environment:
 			if(ref === undefined) {
 				continue;
 			}
-			const { producers, via } = environmentsAt(ref, graph, parameters, produces);
+			const { producers, via } = environmentsAt(ref, graph, boundTo, produces);
 			const writers = [id, ...via];
 			for(const producer of producers) {
 				if(namesStackEnvironment(producer, graph)) {
@@ -258,9 +335,10 @@ function linkEnvironmentsHandedToUnseenBodies(graph: DataflowGraph, environment:
 					}
 					continue;
 				}
-				for(const holder of holdersOf(producer)) {
-					for(const writer of writers) {
-						reads.add(holder, writer, EdgeType.Reads);
+				/* the argument itself is read before the call writes */
+				for(const reader of holdersOf(producer).flatMap(readersOf).filter(r => r !== ref)) {
+					for(const writer of writers.filter(w => !ProgramOrder.runsBefore(reader, w, graph))) {
+						reads.add(reader, writer, EdgeType.Reads);
 					}
 				}
 			}
@@ -395,7 +473,7 @@ function callActiveBindings(graph: DataflowGraph): void {
 /** A call of what a closure returned that we could not link (`h2 <- h()` with `h` returning `sys.function()`) may run anything. */
 function markCallsOfUnknownValues(graph: DataflowGraph, environment: REnvironmentInformation): void {
 	const fromClosure = (def: NodeId) => DfgVertex.isVariableDefinition(graph.getVertex(def))
-		&& Dataflow.targetsOf(graph, def, EdgeType.DefinedBy).some(c => Dataflow.calleeIdsOf(graph, c).length > 0);
+		&& Dataflow.targetsOf(graph, def, EdgeType.DefinedBy).some(c => Dataflow.calleeIdsOf(graph, c).some(t => !NodeId.isBuiltIn(t)));
 	for(const [id, call] of graph.verticesOfType(VertexType.FunctionCall)) {
 		if(!call.onlyBuiltin && Dataflow.targetsOf(graph, id, EdgeType.Calls).length === 0 && Dataflow.targetsOf(graph, id, EdgeType.Reads).some(fromClosure)) {
 			handleUnknownSideEffect(graph, environment, id);
@@ -845,8 +923,33 @@ function extractDataFlowGraph<OtherInfo>(
 ): DataflowInformation {
 	// we freeze the files here to avoid endless modifications during processing
 	const files = completeAst.ast.files.slice();
+	/* the project kind depends on the files considered, so a repeated analysis must not start from what the last one found */
+	ctx.files.forgetConsideredFiles();
 	ctx.files.addConsideredFile(files[0].filePath ? files[0].filePath : FlowrFile.INLINE_PATH);
 
+	const base: DataflowProcessorInformationBase<OtherInfo & ParentInformation> = {
+		parser,
+		completeAst,
+		processors: ctx.config.solver.instrument.dataflowExtractors?.(processors, ctx) ?? processors,
+		ctx
+	};
+	const session = IncrementalDataflow.begin(completeAst, ctx);
+	const reused = session?.reuseFinalized();
+	if(reused !== undefined) {
+		return reused;
+	}
+	const result = session?.reuse(base) ?? runFullDataflow(files, base, session);
+	session?.end(result);
+	const df = finalizeDataflow(result.df, result.dfData, completeAst, ctx);
+	return session?.finalized(df) ?? df;
+}
+
+function runFullDataflow<OtherInfo>(
+	files:       readonly RProjectFile<OtherInfo & ParentInformation>[],
+	base:        DataflowProcessorInformationBase<OtherInfo & ParentInformation>,
+	checkpoints: ExpressionListCheckpoints | undefined
+): IncrementalDataflowResult {
+	const ctx = base.ctx;
 	const env = ctx.env.makeCleanEnv();
 	/* what an earlier program noted on the built-in environment all programs share does not hold for this one */
 	REnvironment.findBuiltIn(env.current).forgetProgramMarks();
@@ -854,15 +957,13 @@ function extractDataFlowGraph<OtherInfo>(
 	const environment = attachProject(env, ctx);
 
 	const dfData: DataflowProcessorInformation<OtherInfo & ParentInformation> = {
-		parser,
-		completeAst,
+		...base,
 		environment,
-		processors:     ctx.config.solver.instrument.dataflowExtractors?.(processors, ctx) ?? processors,
 		cds:            undefined,
 		referenceChain: [files[0].filePath],
 		statementOrder: new Map(),
 		unreachable:    new Set(),
-		ctx
+		checkpoints
 	};
 	let df = guardNesting('Dataflow analysis', files[0].filePath, () => processDataflowFor<OtherInfo>(files[0].root, dfData));
 
@@ -871,11 +972,16 @@ function extractDataFlowGraph<OtherInfo>(
 		df = standaloneSourceFile(i, files[i], dfData, df);
 	}
 
+	return { df, dfData: dfData as unknown as DataflowProcessorInformation<ParentInformation> };
+}
+
+function finalizeDataflow<OtherInfo>(df: DataflowInformation, dfData: DataflowProcessorInformation<ParentInformation>, completeAst: NormalizedAst<OtherInfo & ParentInformation>, ctx: FlowrAnalyzerContext): DataflowInformation {
 	// resolve linkages and propagate transitive side effects across calls to a fixpoint
 	callActiveBindings(df.graph);
 	linkInstantiations(df.graph);
 	readFramesThroughEnvironment(df.graph);
 	df.graph.statementOrder = dfData.statementOrder;
+	dropEffectsOnNoEnvironment(df.graph, df.environment, ctx);
 	updateNestedFunctionCalls(df.graph, df.environment, ctx);
 	const escapedNames = new Set<BrandedIdentifier>();
 	/* carried across the rounds, so a definition already folded in does not read as growth again */

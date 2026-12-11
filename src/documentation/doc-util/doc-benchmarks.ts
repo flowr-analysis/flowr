@@ -1,5 +1,7 @@
 import path from 'path';
-import { guard } from '../../util/assert';
+import { guard, isNotUndefined } from '../../util/assert';
+import { arraySum } from '../../util/collections/arrays';
+import { summarizeMeasurement } from '../../util/summarizer';
 
 const BenchmarkDataPath = path.resolve(__dirname, '..', '..', '..', 'wiki', 'stats', 'benchmark', 'data.js');
 
@@ -41,14 +43,6 @@ export async function loadBenchmarkData(): Promise<BenchmarkData> {
 	return benchmarkData;
 }
 
-/** Returns the latest benchmark for the given suite. */
-export async function getLatestBenchmark(suite: string): Promise<BenchmarkElement> {
-	// provide a window object to attach to in the import
-	const suiteData = (await loadBenchmarkData()).entries[suite];
-	guard(suiteData, `No benchmark data for suite '${suite}' found!`);
-	return suiteData.sort((a, b) => b.date - a.date)[0];
-}
-
 /**
  * Returns the timestamp of the last benchmark update.
  * We can use this to find out when the last (recorded) benchmark run was.
@@ -57,15 +51,36 @@ export async function getLastBenchmarkUpdate(): Promise<number> {
 	return (await loadBenchmarkData()).lastUpdate;
 }
 
-function getBenchmarkElement(bench: BenchmarkElement, name: string): BenchmarkElementBench {
-	const element = bench.benches.find(b => b.name === name);
-	guard(element, `No benchmark data for '${name}' found!`);
-	return element;
+/** How many of the most recent runs of a suite {@link getLatestDfAnalysisTime} takes the median of. */
+const RecentRuns = 5;
+
+function benchValue(bench: BenchmarkElement, name: string): number | undefined {
+	return bench.benches.find(b => b.name === name)?.value;
 }
 
-/** Get the total time taken for dataflow analysis in the given suite. */
+function dfAnalysisTime(bench: BenchmarkElement): number {
+	return arraySum(['Retrieve AST from R code', 'Normalize R AST', 'Produce dataflow information'].map(name => {
+		const value = benchValue(bench, name);
+		guard(value !== undefined, `No benchmark data for '${name}' found!`);
+		return value;
+	}));
+}
+
+/**
+ * Get the time taken for parsing, normalization, and dataflow analysis per file in the given suite.
+ * A single CI run depends a lot on the runner it got, and the runners fall into a faster and a slower class.
+ * Hence, each run is first scaled by its calibration relative to the lower quartile of all calibrations (the faster class),
+ * and then the median of the most recent runs is reported. Runs without a calibration stay unscaled.
+ */
 export async function getLatestDfAnalysisTime(suite: string): Promise<number> {
-	const elem = await getLatestBenchmark(suite);
-	const [parse, normalize, analyze] = ['Retrieve AST from R code', 'Normalize R AST', 'Produce dataflow information'].map(name => getBenchmarkElement(elem, name));
-	return parse.value + normalize.value + analyze.value;
+	const runs = (await loadBenchmarkData()).entries[suite];
+	guard(runs, `No benchmark data for suite '${suite}' found!`);
+	const calibrations = runs.map(r => benchValue(r, 'Calibration')).filter(isNotUndefined).sort((a, b) => a - b);
+	const reference = calibrations.at(Math.floor(calibrations.length / 4));
+	const recent = [...runs].sort((a, b) => b.date - a.date).slice(0, RecentRuns).map(run => {
+		const calibration = benchValue(run, 'Calibration');
+		const time = dfAnalysisTime(run);
+		return reference !== undefined && calibration !== undefined ? time * reference / calibration : time;
+	});
+	return summarizeMeasurement(recent).median;
 }

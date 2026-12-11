@@ -64,6 +64,8 @@ import { FlowrAnalyzerLoadingOrderRprofilePlugin } from './loading-order-plugins
 import { FlowrAnalyzerPackageVersionsLibraryPlugin } from './package-version-plugins/flowr-analyzer-package-versions-library-plugin';
 import { FlowrAnalyzerPackageVersionsOnDemandPlugin } from './package-version-plugins/flowr-analyzer-package-versions-on-demand-plugin';
 import { FlowrAnalyzerLoadingOrderIncludedFilesPlugin } from './loading-order-plugins/flowr-analyzer-loading-order-included-files-plugin';
+import { DefaultFlowrAnalyzerIncrementalDataflowUpdateTypePlugin } from './incremental/incremental-dataflow/flowr-analyzer-incremental-dataflow-update-type-plugin';
+import { AdaptiveFlowrAnalyzerIncrementalDataflowHeuristicPlugin, ConfiguredFlowrAnalyzerIncrementalDataflowHeuristicPlugin } from './incremental/incremental-dataflow/flowr-analyzer-incremental-dataflow-heuristic-plugin';
 
 /** The built-in Flowr Analyzer plugins that are always available. */
 export const BuiltInPlugins = [
@@ -118,7 +120,10 @@ export const BuiltInPlugins = [
 	['project-discovery:rbuildignore', FlowrAnalyzerRbuildignoreProjectDiscoveryPlugin],
 	['project-discovery:ignore-files', FlowrAnalyzerIgnoreFileProjectDiscoveryPlugin],
 	['project-discovery:default', FlowrAnalyzerDefaultProjectDiscoveryPlugin],
-	['project-discovery:full', FlowrAnalyzerFullProjectDiscoveryPlugin]
+	['project-discovery:full', FlowrAnalyzerFullProjectDiscoveryPlugin],
+	['incremental-dataflow-update-type:default', DefaultFlowrAnalyzerIncrementalDataflowUpdateTypePlugin],
+	['incremental-dataflow-heuristic:configured', ConfiguredFlowrAnalyzerIncrementalDataflowHeuristicPlugin],
+	['incremental-dataflow-heuristic:adaptive', AdaptiveFlowrAnalyzerIncrementalDataflowHeuristicPlugin]
 ] as const satisfies [string, PluginProducer][];
 
 export type BuiltInFlowrPluginName = typeof BuiltInPlugins[number][0];
@@ -156,8 +161,8 @@ export function getPlugin(name: string, args?: unknown[]): FlowrAnalyzerPlugin |
 export type PluginToRegister<T extends BuiltInFlowrPluginName | string> =
 	FlowrAnalyzerPlugin | T | string |
 	(T extends BuiltInFlowrPluginName ?
-		[T, BuiltInFlowrPluginArgs<T>]
-		: [string, unknown[]]
+		[T, BuiltInFlowrPluginArgs<T>?]
+		: [string, unknown[]?]
 		);
 
 /** Create a Flowr Analyzer plugin from a {@link PluginToRegister} specification. */
@@ -166,8 +171,8 @@ export function makePlugin<T extends BuiltInFlowrPluginName | string>(toRegister
 		return toRegister;
 	}
 	if(Array.isArray(toRegister)) {
-		const [name, args] = toRegister;
-		const plugin = getPlugin(name, args as unknown[]);
+		const [name, args = []] = toRegister;
+		const plugin = getPlugin(name, args);
 		guard(plugin !== undefined, () => `Unknown Flowr Analyzer plugin: ${name.toString()}`);
 		return plugin;
 	}

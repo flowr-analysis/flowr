@@ -62,6 +62,7 @@ export const BOGUS_RETURN = {
 		tags:          [LintingRuleTag.CmdCheck, LintingRuleTag.Bug, LintingRuleTag.QuickFix],
 		certainty:     LintingRuleCertainty.Exact,
 		description:   'Finds a bare `return` (without `()`), which evaluates to the function `return` instead of returning. Offers `return()` as a quick fix.',
-		defaultConfig: () => ({})
+		defaultConfig: () => ({}),
+		version:       '1.0.0'
 	}
 } as const satisfies LintingRule<BogusReturnResult, BogusReturnMetadata, BogusReturnConfig>;

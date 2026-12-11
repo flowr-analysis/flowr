@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-11-15, 08:40:19 UTC (v2.17.6), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
 <h2 id="Guess Dependency Versions Query">Guess Dependency Versions Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Guesses the version range each dependency must have, from declared constraints and actual code usage.\
@@ -35,9 +35,7 @@ that produced the bound:
 
  <details> <summary style="color:gray">Show Results</summary>
 
-_Results (prettified and summarized):_
-
-Query: **guess-dep-versions** (936 ms)\
+Query: **guess-dep-versions** (172 ms)\
 &nbsp;&nbsp;&nbsp;╰ R _4.5.3_ _(config)_\
 &nbsp;&nbsp;&nbsp;_evidence_: d declared  t transitive  s signature  D date  b base-r  # available  i indirect\
 &nbsp;&nbsp;&nbsp;▶ **sample** _(newest)_: base@4.5.3, tidyselect@1.2.1 (works with all newest versions)\
@@ -54,10 +52,6 @@ Query: **guess-dep-versions** (936 ms)\
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
-The analysis ran (including parsing and normalization and the query) within the generation environment.
-
-The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
-
 ```json
 {"guess-dep-versions":{".meta":{},"dependencies":[{"package":"base","base":true,"declaredConstraints":[],"range":">=0.62.1 <=4.5.3","minVersion":"0.62.1","maxVersion":"4.5.3","candidateCount":136,"totalVersions":136,"constrained":false,"candidates":["0.62.1","0.62.2","0.62.3","0.62.4","0.63.1","0.63.2","0.63.3","0.64.0","0.64.1","0.64.2","0.65.0","0.65.1","0.90.0","0.90.1","0.99.0","0.99.0a"],"truncated":true,"evidence":[{"source":"available","origin":"signature database","detail":"data available from 0.62.1","bound":">=0.62.1"},{"source":"available","origin":"signature database","detail":"data available up to 4.5.3","bound":"<=4.5.3"},{"source":"base-r","origin":"R 4.5.3","detail":"base package bounded by R 4.5.3","bound":"<=4.5.3"}],"used":true},{"package":"dplyr","base":false,"declaredConstraints":[],"range":"*","candidateCount":0,"totalVersions":47,"evidence":[{"source":"available","origin":"signature database","detail":"data available from 0.1","bound":">=0.1"},{"source":"available","origin":"signature database","detail":"data available up to 1.2.1","bound":"<=1.2.1"},{"source":"signature","origin":"dplyr::everything","detail":"dplyr::everything exists only from 0.5.0","bound":">=0.5.0","function":"dplyr::everything","at":9,"location":"2:23"},{"source":"signature","origin":"dplyr::everything","detail":"dplyr::everything removed after 0.7.4","bound":"<=0.7.4","function":"dplyr::everything","at":9,"location":"2:23"},{"source":"signature","origin":"dplyr::across","detail":"dplyr::across exists only from 1.0.0","bound":">=1.0.0","function":"dplyr::across","at":13,"location":"2:16"}],"used":true},{"package":"tidyselect","base":false,"declaredConstraints":[],"range":">=1.2.0 <=1.2.1","minVersion":"1.2.0","maxVersion":"1.2.1","candidateCount":2,"totalVersions":13,"candidates":["1.2.0","1.2.1"],"evidence":[{"source":"available","origin":"signature database","detail":"data available from 0.1.1","bound":">=0.1.1"},{"source":"available","origin":"signature database","detail":"data available up to 1.2.1","bound":"<=1.2.1"},{"source":"transitive","origin":"dplyr 1.2.1","detail":"dplyr 1.2.1 requires tidyselect >= 1.2.0","bound":">= 1.2.0"}],"orphan":true,"orphanFunctions":["everything"],"orphanEvidence":[{"function":"everything","location":"2:23","reason":"most downloaded","exporters":3}],"orphanAlternatives":[{"package":"poorman","range":">=0.1.10 <=0.2.7","minVersion":"0.1.10","maxVersion":"0.2.7","candidateCount":10,"totalVersions":11},{"package":"rfoaas","range":">=0.0.4 <=2.3.3","minVersion":"0.0.4","maxVersion":"2.3.3","candidateCount":16,"totalVersions":16}],"used":true}],"rVersion":"4.5.3","rVersionOrigin":"config","versionSelection":"newest","runnableCombinations":0,"possibleCombinations":611},".meta":{}}
 ```
@@ -66,15 +60,9 @@ The JSON contains the ids of the nodes in question (see the [Interface](https://
 
 </details>
 
-The guess can be narrowed further:
-
-* `packages` restricts it to the dependencies you care about,
-* `date` caps every guess to releases available at that point in time (`YYYY.MM.DD`, also `YYYY` or `YYYY.MM`),
-* `clean` ignores the declared constraints entirely and guesses purely from usage,
-* `disabled` excludes individual evidence sources by name (repl: `--disabled` followed by their one-letter codes shown in the legend below, e.g. `--disabled ds` drops `declared` and `signature`),
-* `maxCandidates` caps how many candidate versions are listed per dependency,
-* `maxIterations` bounds the two fixpoint loops (packages constrain each other, so the guess is iterated until it settles), and
-* `explode` additionally enumerates concrete version _combinations_ (`order`, `prefer`, and `limit` control which and how many).
+Each entry of `dependencies` describes one package, with the `range` guessed and the `evidence` behind it.
+The options narrow the guess, for example to some `packages` or to the releases available at a `date`, and `explode` additionally lists concrete
+version _combinations_ in `assignments`. As packages constrain each other, the guess is iterated until it settles (at most `maxIterations` times).
 
 Packages can also be tied to one shared version (the base/R packages always are), and <a href="https://github.com/flowr-analysis/flowr/wiki/Interface#configuring-flowr" title="Configuration Option (array): Groups of packages that must resolve to the same version; version guessing intersects each group so its members stay mutually compatible (default [])."><code>solver.versionManagement.linkedVersionGroups</code></a>
 declares further groups. Such a package reports its partners in `linkedWith`, because its range is then no longer independent of theirs.
@@ -94,6 +82,82 @@ says how much the guess added).
 > This query needs the [signature database](https://github.com/flowr-analysis/flowr/wiki/Signature-Database), and specifically a database carrying the _history_ of a package,
 > since bounding a version means comparing releases. Without one it returns no guesses and says so in its `message`.
 > See the [Signature Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Signature) to inspect the signatures the guess is drawn from.
+
+<h3 id="Options">Options</h3>
+
+Besides its `type`, the query takes:
+
+| Option | Type | Required | Description |
+|---|---|---|---|
+| `packages` | string[] | no | Restrict the guess to these packages; omit to guess for every declared and used dependency. |
+| `date` | string | no | Only consider versions released on or before this day, written YYYY.MM.DD (also YYYY or YYYY.MM). |
+| `maxCandidates` | number | no | Cap the number of candidate versions listed per dependency. |
+| `maxIterations` | number | no | Bound both fixpoint loops (mutual transitive refinement and arc consistency). |
+| `clean` | boolean | no | Ignore the project declared constraints (DESCRIPTION/lockfile/transitive); guess purely from code usage and the date/R bounds. |
+| `disabled` | ("declared" \| "transitive" \| "signature" \| "date" \| "base-r" \| "available" \| "indirect")[] | no | Exclude these evidence sources from consideration entirely (repl: --disabled followed by their one-letter codes, e.g. --disabled ds for declared+signature). |
+| `explode` | object | no | Also explode the guessed space into concrete per-dependency version assignments. |
+
+<h3 id="Result">Result</h3>
+
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/guess-dep-versions-query/guess-dep-versions-query-format.ts#L508"><code>GuessDepVersionsQueryResult</code></a>, made up of the types below (click one to see its definition):
+
+```mermaid
+classDiagram
+direction LR
+class GuessDepVersionsQueryResult{
+    dependencies#58; GuessedDependency#91;#93;
+    dateCutoff?#58; string
+    rVersion?#58; string
+    rVersionOrigin?#58; RVersionOrigin
+    versionSelection?#58; VersionSelection
+    runnableCombinations?#58; number
+    possibleCombinations?#58; number
+    declaredCombinations?#58; number
+    linkedGroups?#58; (string#91;#93;)#91;#93;
+    assignments?#58; VersionAssignmentView#91;#93;
+    message?#58; string
+}
+click GuessDepVersionsQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/guess-dep-versions-query/guess-dep-versions-query-format.ts#L508" ""
+class GuessedDependency{
+    package#58; string
+    base#58; boolean
+    declaredConstraints#58; string#91;#93;
+    range#58; string
+    minVersion?#58; VersionString
+    maxVersion?#58; VersionString
+    candidateCount#58; number
+    totalVersions?#58; number
+    candidates?#58; VersionString#91;#93;
+    truncated?#58; boolean
+    evidence#58; GuessVersionEvidence#91;#93;
+    unsatisfiable?#58; boolean
+    linkedWith?#58; BrandedNamespace#91;#93;
+    coupledWith?#58; string#91;#93;
+    used?#58; boolean
+    known?#58; boolean
+    constrained?#58; boolean
+    orphan?#58; boolean
+    orphanFunctions?#58; BrandedIdentifier#91;#93;
+    orphanEvidence?#58; OrphanEvidenceView#91;#93;
+    orphanAlternatives?#58; OrphanAlternativeView#91;#93;
+}
+click GuessedDependency href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/guess-dep-versions-query/guess-dep-versions-query-format.ts#L440" "the guessed version range of one dependency"
+class VersionAssignmentView{
+    versions#58; Readonly#60;Record#60;string, VersionString#62;#62;
+    unverified?#58; string#91;#93;
+}
+click VersionAssignmentView href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/guess-dep-versions-query/guess-dep-versions-query-format.ts#L395" "one concrete version choice per resolvable dependency (#96;package #45;#62; version#96;)"
+class VersionString{
+    = string
+}
+click VersionString href "https://github.com/flowr-analysis/flowr/tree/main/src/util/r-version.ts#L87" "A version written as its source string (e.g. #96;1.5#45;8#96;, #96;4.3.0#96;), as it appears in a #96;DESCRIPTION#96;, the signature database, or a bound. Distinct from a parsed #60;code#62;RVersion#60;/code#62; #58; use #60;code#62;RVersion.parse#60;/code#62; / #60;code#62;RVersion.compare#60;/code#62; to order these. An alias for #96;string#96; that documents intent #45;#45; prefer it over a bare #96;string#96; for version values."
+GuessDepVersionsQueryResult --> GuessedDependency : dependencies
+GuessDepVersionsQueryResult --> VersionAssignmentView : assignments?
+GuessedDependency --> VersionString : minVersion?
+GuessedDependency --> VersionString : maxVersion?
+GuessedDependency --> VersionString : candidates?
+VersionAssignmentView --> VersionString : versions
+```
 
 <details>
 

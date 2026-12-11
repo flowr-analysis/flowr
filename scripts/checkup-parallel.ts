@@ -1,7 +1,7 @@
 // Runs checkup jobs (lint, tests, wiki, docker) concurrently to log files; exits non-zero if any fails.
 //   npm run checkup [-- --no-docker | lint tests system mutations wiki labels pages docker]
 
-import { spawn } from 'child_process';
+import { execSync, spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -13,8 +13,8 @@ interface Job {
 	argv:     string[]
 	summary?: boolean
 	needs?:   string[]
-	/** the share of the vitest workers a vitest job gets, by how much work it has */
 	weight?:  number
+	env?:     Record<string, string>
 }
 interface JobResult {
 	job:      Job
@@ -33,16 +33,28 @@ interface JobState {
 
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
-/** every job: a stable id, a label, and the argv to run (all forced into no-watch / one-shot mode) */
+function headCommit(): string {
+	try {
+		return execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim();
+	} catch{
+		return '';
+	}
+}
+
+// a checkup samples the mutants like CI does on a pull request (`FLOWR_MUTATION_SAMPLE=1` checks all), seeded by the commit
+const mutationEnv = {
+	FLOWR_MUTATION_SAMPLE: process.env.FLOWR_MUTATION_SAMPLE ?? '0.1',
+	FLOWR_MUTATION_SEED:   process.env.FLOWR_MUTATION_SEED ?? headCommit()
+};
+
 const allJobs: Job[] = [
 	{ id: 'lint',      label: 'lint',                 argv: [npm, 'run', 'lint'] },
-	{ id: 'tests',     label: 'functionality tests',  argv: [npm, 'run', 'test:all', '--', '--run', '--allowOnly=false'], summary: true, weight: 2 },
+	{ id: 'tests',     label: 'functionality tests',  argv: [npm, 'run', 'test:all', '--', '--run', '--allowOnly=false'], summary: true, weight: 3 },
 	{ id: 'system',    label: 'system tests',         argv: [npm, 'run', 'test:system', '--', '--run'], weight: 1 },
 	{ id: 'yields',    label: 'yield snippets',       argv: [npm, 'run', 'test:yields', '--', '--run'] },
-	{ id: 'mutations', label: 'mutation tests',       argv: [npm, 'run', 'test:mutations', '--', '--run'], summary: true, weight: 4 },
+	{ id: 'mutations', label: 'mutation tests',       argv: [npm, 'run', 'test:mutations', '--', '--run'], summary: true, weight: 2, env: mutationEnv },
 	{ id: 'wiki',      label: 'wiki generation',      argv: [npm, 'run', 'wiki'] },
 	{ id: 'labels',    label: 'generic labels',       argv: [npm, 'run', 'check:generic-labels'] },
-	/* the check loads the compiled modules, so it builds them first rather than trusting whatever dist holds */
 	{ id: 'load',      label: 'standalone loading',   argv: [npm, 'run', 'check:standalone-load:fresh'] },
 	{ id: 'pages',     label: 'landing pages',        argv: [npm, 'run', 'gen:landing'], needs: ['tests', 'mutations'] },
 	{ id: 'docker',    label: 'docker build + smoke', argv: [npm, 'run', 'test:docker'] }
@@ -70,32 +82,100 @@ if(jobs.length === 0) {
 	process.exit(2);
 }
 
-/*
- * Split what the machine has to offer now across the concurrent vitest jobs via --maxWorkers so they do not
- * oversubscribe it: bounded by the idle cores and by the available memory, after keeping some of both for the other
- * jobs (lint, wiki, docker) and the desktop. `FLOWR_CHECKUP_WORKERS` overrides the workers per vitest job.
- */
+function sleepSync(ms: number): void {
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function isAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch(e) {
+		// EPERM: it exists but belongs to someone else
+		return (e as NodeJS.ErrnoException).code === 'EPERM';
+	}
+}
+
+// a checkup waits for any other one on this machine; a lock whose owner is gone or older than StaleLockMs (pid reuse) is taken over
+const lockPath = path.join(os.tmpdir(), 'flowr-checkup.lock');
+const StaleLockMs = 3 * 60 * 60 * 1000;
+function acquireLock(): void {
+	let announced = false;
+	for(;;) {
+		try {
+			fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, cwd: process.cwd(), since: Date.now() }), { flag: 'wx' });
+			return;
+		} catch(e) {
+			if((e as NodeJS.ErrnoException).code !== 'EEXIST') {
+				return;
+			}
+		}
+		let owner: { pid?: number, cwd?: string, since?: number } = {};
+		try {
+			owner = JSON.parse(fs.readFileSync(lockPath, 'utf8')) as typeof owner;
+		} catch{
+			// half written or just released
+		}
+		if(typeof owner.pid === 'number' && (!isAlive(owner.pid) || Date.now() - (owner.since ?? 0) > StaleLockMs)) {
+			fs.rmSync(lockPath, { force: true });
+			continue;
+		}
+		if(!announced && owner.pid !== undefined) {
+			console.log(`another checkup (pid ${owner.pid}, ${owner.cwd ?? '?'}) is running, waiting for it to finish`);
+			announced = true;
+		}
+		sleepSync(2_000);
+	}
+}
+function releaseLock(): void {
+	try {
+		if((JSON.parse(fs.readFileSync(lockPath, 'utf8')) as { pid?: number }).pid === process.pid) {
+			fs.rmSync(lockPath, { force: true });
+		}
+	} catch{
+		// already gone
+	}
+}
+acquireLock();
+process.on('exit', releaseLock);
+for(const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+	process.on(signal, () => process.exit(130));
+}
+
+/** sampled from the CPU times, as the load average lags and is 0 on windows */
+function idleCoresNow(sampleMs = 1_000): number {
+	const idleOf = () => os.cpus().map(c => ({ idle: c.times.idle, total: c.times.user + c.times.nice + c.times.sys + c.times.irq + c.times.idle }));
+	const before = idleOf();
+	sleepSync(sampleMs);
+	const after = idleOf();
+	if(after.length === 0) {
+		return Number.POSITIVE_INFINITY;
+	}
+	return after.reduce((sum, a, i) => {
+		const total = a.total - (before[i]?.total ?? 0);
+		return sum + (total > 0 ? (a.idle - (before[i]?.idle ?? 0)) / total : 1);
+	}, 0);
+}
+
+// splits the idle cores and free memory (minus a reserve for the other jobs) across the vitest jobs via --maxWorkers; `FLOWR_CHECKUP_WORKERS` overrides
 const vitestIds = new Set(['tests', 'system', 'mutations']);
 const GiB = 1024 ** 3;
-/** what one vitest worker may hold at its peak, the R shell it spawns included */
 const perWorkerMemory = 2 * GiB;
 const otherJobs = jobs.filter(j => !vitestIds.has(j.id)).length;
 const reservedCores = 2 + otherJobs;
 const reservedMemory = 4 * GiB + otherJobs * GiB;
 const cores = Math.max(1, os.availableParallelism?.() ?? os.cpus().length);
-/* what the machine has to offer now: the cores the current load leaves idle and the memory still available */
-const idleCores = cores - Math.ceil(os.loadavg()[0]);
+const idleCores = Math.min(cores, Math.floor(idleCoresNow()));
 const availableMemory = os.freemem();
 const vitestJobs = jobs.filter(j => vitestIds.has(j.id));
 const totalWeight = vitestJobs.reduce((sum, j) => sum + (j.weight ?? 1), 0);
 const totalWorkers = Math.min(idleCores - reservedCores, Math.floor((availableMemory - reservedMemory) / perWorkerMemory));
 const override = Number(process.env.FLOWR_CHECKUP_WORKERS);
-/* split by weight, as an even split leaves the longest job (the mutations) running on few workers long after the others are done */
+/* by weight, so the longest job (mutations) does not run on few workers long after the others are done */
 const workersOf = (j: Job) => Number.isInteger(override) && override > 0 ? override : Math.max(1, Math.round(totalWorkers * (j.weight ?? 1) / totalWeight));
 console.log(`checkup budget: ${idleCores} of ${cores} cores idle, ${(availableMemory / GiB).toFixed(1)} GiB available, workers per vitest job: ${vitestJobs.map(j => `${j.id} ${workersOf(j)}`).join(', ')}`);
 jobs = jobs.map(j => vitestIds.has(j.id) ? { ...j, argv: [...j.argv, `--maxWorkers=${workersOf(j)}`, ...(j.summary ? ['--', '--make-summary'] : [])] } : j);
 
-/** run the jobs below the priority of the desktop, so a full checkup keeps the machine usable */
 function lowerPriority(pid: number | undefined): void {
 	if(pid === undefined) {
 		return;
@@ -103,13 +183,12 @@ function lowerPriority(pid: number | undefined): void {
 	try {
 		os.setPriority(pid, 10);
 	} catch{
-		// not permitted here, run at the normal priority
+		// not permitted here
 	}
 }
 
 const logPrefix = 'flowr-checkup-';
 
-/** log dirs stay around to be inspected after a run, so prune the older ones to not pile up in tmp */
 function pruneOldLogDirs(keep: number): void {
 	let dirs: { path: string, mtime: number }[];
 	try {
@@ -131,12 +210,11 @@ function pruneOldLogDirs(keep: number): void {
 		try {
 			fs.rmSync(p, { recursive: true, force: true });
 		} catch{
-			// a concurrent checkup may own it, leave it be
+			// a concurrent checkup may own it
 		}
 	}
 }
 
-// keep the previous run, so that with this run's dir at most two remain
 pruneOldLogDirs(1);
 const logDir = fs.mkdtempSync(path.join(os.tmpdir(), logPrefix));
 const bold = (s: string) => `\x1b[1m${s}\x1b[0m`;
@@ -149,10 +227,8 @@ console.log(dim(`logs: ${logDir}\n`));
 
 const started = Date.now();
 
-// live state per job, so the heartbeat can report what is still running and each job's latest output line
 const live = new Map<string, JobState>(jobs.map(j => [j.id, { label: j.label, begin: started, done: false, last: j.needs ? `waits for ${j.needs.join(', ')}` : '' }]));
 
-/** run one job, streaming its combined output to a per-job log file; resolve with its result record */
 function run(job: Job): Promise<JobResult> {
 	const logPath = path.join(logDir, `${job.id}.log`);
 	const log = fs.createWriteStream(logPath);
@@ -162,14 +238,13 @@ function run(job: Job): Promise<JobResult> {
 	console.log(`${dim('->')} ${bold(job.label)} started`);
 	function note(chunk: Buffer | string) {
 		log.write(chunk);
-		// keep the last non-empty line for the heartbeat (strip ansi so the ticker stays tidy)
 		const line = stripAnsi(chunk.toString()).split('\n').map(l => l.trim()).filter(Boolean).pop();
 		if(line) {
 			state.last = line.length > 80 ? line.slice(0, 79) + '…' : line;
 		}
 	}
 	return new Promise<JobResult>(resolve => {
-		const child = spawn(job.argv[0], job.argv.slice(1), { shell: false });
+		const child = spawn(job.argv[0], job.argv.slice(1), { shell: false, env: { ...process.env, ...job.env } });
 		lowerPriority(child.pid);
 		child.stdout.on('data', note);
 		child.stderr.on('data', note);
@@ -197,7 +272,6 @@ function skip(job: Job, failed: readonly string[]): Promise<JobResult> {
 	return Promise.resolve({ job, ok: false, code: 1, ms: 0, logPath, skipped: true });
 }
 
-// intermediate progress: every 15s report the still-running jobs, their elapsed time, and their latest line
 const HeartbeatMs = 15_000;
 const heartbeat = setInterval(() => {
 	const running = [...live.values()].filter(s => !s.done);
@@ -230,7 +304,6 @@ void (async() => {
 	const results = await Promise.all(jobs.map(schedule));
 	clearInterval(heartbeat);
 
-	// structured summary, failures last so the tail of a failing log is the last thing on screen
 	const pad = Math.max(...results.map(r => r.job.label.length));
 	console.log(bold('\nsummary'));
 	for(const r of results) {

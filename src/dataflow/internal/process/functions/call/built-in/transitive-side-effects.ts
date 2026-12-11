@@ -31,7 +31,7 @@ import { DefaultMap, memoize } from '../../../../../../util/collections/defaultm
 import { Dataflow } from '../../../../../graph/df-helper';
 import { type AmbientFamily, AmbientStateName, GraphicsDevices, OutputSinks } from '../../../../../environments/ambient-state-name';
 import { AmbientAccess, AmbientAccessKind } from '../../../../../graph/ambient-access';
-import { BuiltInIndex, callFnProps, queryFnProps } from '../../../../../environments/query-fn-props';
+import { BuiltInIndex, callFnProps, fnSignature, packageOfFunction, queryFnProps } from '../../../../../environments/query-fn-props';
 import { ArgProp, type BuiltInFnInfo, FnSig, SemanticCallTag } from '../../../../../environments/built-in-props';
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { Ternary } from '../../../../../../util/logic';
@@ -50,7 +50,7 @@ import { NodeValue } from '../../../../../eval/resolve/node-value';
 import { RValue } from '../../../../../eval/values/r-value';
 import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { removedNameOf } from '../../../../../environments/removal-marker';
-import { isBaseRPackage } from '../../../../../../util/r-base-packages';
+import { baseRExportOwner, isBaseRPackage } from '../../../../../../util/r-base-packages';
 
 /**
  * Computes, for every function-definition vertex `F`, `summary(F) = own(F)` unioned with `summary(G)` over every transitive callee `G`.
@@ -94,6 +94,8 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 	let forcing: ((holder: NodeId, inner: NodeId) => Ternary) | undefined;
 	let order: PromiseOrder | undefined;
 	let functions: ReadonlyMap<NodeId, AmbientAccess> | undefined;
+	/* a script calls the same few package functions over and over, and decoding a signature costs */
+	const signatureOf = Identifier.memoize(name => packageSignatureOf(name, ctx));
 	/* the global state a closure changes while it runs, which a promise it forces may see */
 	function changedBy(fns: readonly NodeId[]) {
 		functions ??= ambientAccessOfFunctions(graph);
@@ -102,7 +104,7 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 	for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
 		/* a function of a package flowR has no body for forces its arguments as its signature states, see `keptPromisesOfPackageCall` */
 		const kept = Dataflow.targetsOf(graph, id, EdgeType.Calls).some(t => !NodeId.isBuiltIn(t) && DfgVertex.isFunctionDefinition(graph.getVertex(t)))
-			? undefined : keptPromisesOfPackageCall(graph, vertex, ctx);
+			? undefined : keptPromisesOfPackageCall(graph, vertex, signatureOf);
 		if(kept === false) {
 			continue;
 		}
@@ -529,17 +531,34 @@ class PromiseOrder {
 	}
 }
 
-/** For a call of a package function flowR has no body for (not one of R's own packages, whose functions the built-in configuration states): `false` if it is none, else the arguments whose promises may be forced after the call returned. */
-function keptPromisesOfPackageCall(graph: DataflowGraph, call: DataflowGraphVertexFunctionCall, ctx: FlowrAnalyzerContext): ReadonlySet<NodeId> | false {
-	const info = call.name === undefined ? undefined : ctx.functionInfo(call.name);
-	const pkg = info?.package ?? (call.name === undefined ? undefined : Identifier.getNamespace(call.name));
+/** What a function of a package states of its parameters, `false` if `name` is no function of a package flowR has no body for (not one of R's own packages, whose functions the built-in configuration states). */
+type PackageSignature = { readonly sig?: FnSig } | false;
+
+function packageSignatureOf(name: Identifier, ctx: FlowrAnalyzerContext): PackageSignature {
+	/* the package alone rules out most names, which spares decoding the signature and everything it calls */
+	const named = packageOfFunction(name, ctx);
+	if(named === undefined || isBaseRPackage(named)) {
+		return false;
+	}
+	const info = fnSignature(name, ctx);
+	const pkg = info?.package ?? Identifier.getNamespace(name);
 	if(pkg === undefined || isBaseRPackage(pkg)) {
 		return false;
 	}
-	if(!handsBackCalledValue(graph, call.id)) {
+	return { sig: info?.sig };
+}
+
+/** For a call of a package function flowR has no body for, see {@link PackageSignature}: `false` if it is none, else the arguments whose promises may be forced after the call returned. */
+function keptPromisesOfPackageCall(graph: DataflowGraph, call: DataflowGraphVertexFunctionCall, signatureOf: (name: Identifier) => PackageSignature): ReadonlySet<NodeId> | false {
+	const signature = call.name === undefined ? false : signatureOf(call.name);
+	if(signature === false) {
+		return false;
+	}
+	/* a replacement (`x$f <- v`) gets the value already evaluated, whatever function it calls */
+	if(DfgVertex.hasOrigin(call, BuiltInProcName.Replacement) || !handsBackCalledValue(graph, call.id)) {
 		return new Set();
 	}
-	const layout = info?.sig === undefined ? undefined : FnSig.layout(info.sig);
+	const layout = signature.sig === undefined ? undefined : FnSig.layout(signature.sig);
 	const args = call.args.filter(FunctionArgument.isNotEmpty);
 	const slots = layout === undefined ? undefined : FnSig.slots(layout, args.map(FunctionArgument.getName));
 	return new Set(args.filter((_, i) => {
@@ -915,7 +934,23 @@ function graphOf(from: AmbientSource): [DataflowGraph, REnvironmentInformation |
 /** Whether the call `id` is tagged as a graphics call, or reaches one through a parameter (`g <- function(f) f(1); g(plot)`). */
 function drawsOn(graph: DataflowGraph, id: NodeId, environment: REnvironmentInformation | undefined): boolean {
 	const draws = (info: BuiltInFnInfo | undefined) => FunctionSemantics.call.props.hasAny(info, SemanticCallTag.Graphics);
-	if(draws(callFnProps(id, graph, environment))) {
+	/* a call in a body linked to functions of the code surely bound under its own name (`title <- function(d) 1`) finds those, not R's; the built-in it links as well is no draw then */
+	const call = graph.getVertex(id);
+	const name = DfgVertex.isFunctionCall(call) ? call.name : undefined;
+	const own = name === undefined || Identifier.getNamespace(name) !== undefined || graph.idMap === undefined ? [] : Dataflow.targetsOf(graph, id, EdgeType.Calls).filter(t => !NodeId.isBuiltIn(t));
+	const surely = (t: NodeId) => graph.idMap !== undefined && Dataflow.sourcesOf(graph, t, EdgeType.DefinedBy).some(s => NodeId.recoverName(s, graph.idMap) === Identifier.getName(name as Identifier) && graph.getVertex(s)?.cds === undefined);
+	if(own.length > 0 && own.every(surely)) {
+		return false;
+	}
+	const info = callFnProps(id, graph, environment);
+	if(draws(info)) {
+		return true;
+	}
+	/* a package exporting a graphics function of R under its name (`plot` of colorspace or raster) adds a method to it, which still draws */
+	const ns = info === undefined ? undefined : Identifier.getNamespace(info.name);
+	const named = info === undefined ? undefined : Identifier.getName(info.name);
+	const owner = ns === undefined || named === undefined ? undefined : baseRExportOwner(named);
+	if(named !== undefined && owner !== undefined && owner !== ns && draws(BuiltInIndex.default().get(Identifier.make(named, owner)))) {
 		return true;
 	}
 	const builtIns = environment === undefined ? undefined : { level: 0, current: REnvironment.findBuiltIn(environment.current) };
@@ -930,21 +965,22 @@ function accessOfCall(graph: DataflowGraph, id: NodeId, environment: REnvironmen
 }
 
 /**
- * What each function accesses when it is called: the pseudo variables it reads and changes (see {@link AmbientStateName}), the global variables it binds and the drawing calls it makes, together with what the functions it calls access.
+ * What each function accesses when it is called: the pseudo variables it reads and changes (see {@link AmbientStateName}), the global variables it binds and the drawing calls it makes, together with what the functions it calls access, unless not `transitive`.
  * @useInstead {@link Dataflow.sideEffects.ambientAccessOfFunctions}
  */
-export function ambientAccessOfFunctions(this: void, from: AmbientSource): Map<NodeId, AmbientAccess> {
+export function ambientAccessOfFunctions(this: void, from: AmbientSource, transitive = true): Map<NodeId, AmbientAccess> {
 	const [graph, environment] = graphOf(from);
 	const names = escapedDefinitionMap(graph, new Map());
 	const escaped = escapedDefinitions(graph, new Map());
-	return foldCallGraph(graph, AmbientAccess.monoid, (id, fdef) => Monoid.fold(AmbientAccess.monoid, [
+	const own = (id: NodeId, fdef: DataflowGraphVertexFunctionDefinition) => Monoid.fold(AmbientAccess.monoid, [
 		...Dataflow.callsIn(fdef, graph).map(([call]) => accessOfCall(graph, call, environment)),
 		{
 			...AmbientAccess.empty,
 			/* removing a global is a write of it, as far as what a function binds goes */
-			variables: Relation.fromPairs(escaped(id, fdef).flatMap(def => names.get(def) ?? []).filter(({ name }) => !AmbientStateName.is(name)).map(({ name, nodeId }) => [removedNameOf(name), nodeId]))
+			variables: Relation.fromPairs(escaped(id, fdef).flatMap(def => names.get(def) ?? []).filter(({ name }) => !AmbientStateName.is(name)).map(({ name, nodeId }) => [removedNameOf(Identifier.getName(name)), nodeId]))
 		}
-	]));
+	]);
+	return transitive ? foldCallGraph(graph, AmbientAccess.monoid, own) : new Map(graph.verticesOfType(VertexType.FunctionDefinition).map(([id, fdef]) => [id, own(id, fdef)]));
 }
 
 /** Adds the ids of every file a `source` call among `ids` runs, transitively, found by where the call continues with another file. */

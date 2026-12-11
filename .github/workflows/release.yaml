@@ -52,8 +52,6 @@ jobs:
         os: [ ubuntu-latest ]
         include:
            - r-version: '4.5.0'
-             os: macos-latest
-           - r-version: '4.5.0'
              os: windows-latest
     runs-on: ${{ matrix.os }}
     concurrency:
@@ -97,7 +95,7 @@ jobs:
       - name: "🧪 Run the Tests"
         run: bash .github/workflows/scripts/run-flowr-command.sh "test:full -- --allowOnly=false"
 
-      # `test:full` excludes them, so the matrix is the only place they meet macOS and windows. They shell out to
+      # `test:full` excludes them, so the release is the only place they meet macOS and windows. They shell out to
       # the cli, and the windows leg has never run them, so it reports without holding up a release until it is green.
       - name: "⚙️ Run System Tests"
         continue-on-error: ${{ matrix.os == 'windows-latest' }}
@@ -126,21 +124,47 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: true
 
+  test-macos:
+    name: "🧪 Test Suite (full, macOS)"
+    needs: ['lint']
+    if: startsWith(github.event.head_commit.message, '[release:minor]') ||
+        startsWith(github.event.head_commit.message, '[release:major]') ||
+        startsWith(github.event.head_commit.message, '[release:patch]')
+    uses: ./.github/workflows/test-macos.yaml
+    secrets: inherit
+    permissions:
+      contents: read
+    with:
+      r-version: '4.5.0'
+      test-command: "test:full -- --allowOnly=false"
+      system-tests: true
+      codecov: true
+
   release:
     name: "📦 Release"
     runs-on: ubuntu-latest
     timeout-minutes: 75
-    needs: ['test-full']
+    # a missing macOS runner must not block the release, failing macOS tests must
+    needs: ['test-full', 'test-macos']
     permissions:
       contents: read
       id-token: write
+      actions: read
     concurrency:
       group: release-main
       cancel-in-progress: false
-    if: startsWith(github.event.head_commit.message, '[release:minor]') ||
-        startsWith(github.event.head_commit.message, '[release:major]') ||
-        startsWith(github.event.head_commit.message, '[release:patch]')
+    # an arm64 leg that GitHub abandons for lack of a runner is cancelled, which skips every job that needs test-macos
+    # unless it runs always; so the release runs always and checks the macOS verdict job itself in its first step
+    if: ${{ always() && needs.test-full.result == 'success' }}
     steps:
+      - name: "🍏 Check the macOS Verdict"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verdict=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs" \
+            --paginate -q '.jobs[] | select(.name | endswith("macOS Verdict")) | .conclusion')
+          [ "$verdict" = success ] || { echo "::error::The macOS verdict is '${verdict:-missing}', so we do not release"; exit 1; }
+
       - name: "🛒 Checkout Repository"
         uses: actions/checkout@v6
         with:
@@ -226,6 +250,7 @@ jobs:
         run: |
           rm -rf dist
           npm run build
+          npm run check:install
           npm run publish-library
     outputs:
       version: ${{ steps.release.outputs.version }}
@@ -359,6 +384,8 @@ jobs:
         with:
           token:  ${{ secrets.RELEASE_TOKEN }}
           mutation-results: false
+          # the pull requests fail on a regression already, a release only reports it
+          guard: warn
 
       - name: "⬆️ Pull latest to avoid conflicts"
         run: git pull origin main --no-edit

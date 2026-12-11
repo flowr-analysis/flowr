@@ -5,7 +5,7 @@ import { guard } from '../../util/assert';
 import type { FlowrAnalyzerLoadingOrderContext, ReadOnlyFlowrAnalyzerLoadingOrderContext } from './flowr-analyzer-loading-order-context';
 import { FlowrAnalyzerProjectDiscoveryPlugin } from '../plugins/project-discovery/flowr-analyzer-project-discovery-plugin';
 import { FlowrAnalyzerFilePlugin } from '../plugins/file-plugins/flowr-analyzer-file-plugin';
-import { type FilePath, FlowrFile, type FlowrFileProvider, FlowrTextFile, FileRole } from './flowr-file';
+import { type FilePath, FlowrFile, type FlowrFileProvider, FlowrTextFile, FileRole, FlowrInlineTextFile } from './flowr-file';
 import type { FlowrDescriptionFile } from '../plugins/file-plugins/files/flowr-description-file';
 import { log } from '../../util/log';
 import fs from 'fs';
@@ -19,7 +19,7 @@ import { type FlowrRdFile, type FlowrRdIndexFile, type FlowrRdMacroFile, type Fl
 import { type SysdataObject, FlowrSysdataFile } from '../plugins/file-plugins/files/flowr-sysdata-file';
 import type { ProjectKind } from './project-kind';
 import { classifyProjectKind, resolveClassifyOptions, type ContentReader } from './classify-project-kind';
-import { FlowrAnalyzer } from '../flowr-analyzer';
+import type { ForkOptions } from '../flowr-analyzer';
 import type { FlowrAnalyzerContext } from './flowr-analyzer-context';
 import { type InvalidationEvent, type InvalidationEventReceiver, resetOnFullInvalidation } from '../cache/flowr-cache';
 
@@ -132,6 +132,8 @@ export interface ReadOnlyFlowrAnalyzerFilesContext {
 	exists(path: string, ignoreCase: boolean): string | undefined;
 	/** The project root folder (common directory of the requested roots), or `undefined` if none was requested. */
 	root(): string | undefined;
+	/** The path of `filePath` seen from the {@link root}. */
+	relativePath(filePath: string): string;
 	/** Until parsers support multiple request types from the virtual context system, we resolve their contents. */
 	resolveRequest(r: RParseRequest): { r: RParseRequestFromText, path?: string };
 	/** Get all files that have been considered during dataflow analysis. */
@@ -234,6 +236,28 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		this.rootResolved = false;
 	}
 
+	public fork(source: FlowrAnalyzerFilesContext, options?: ForkOptions): void {
+		const decoupleFiles = options?.decoupleFiles ?? false;
+
+		for(const file of source.getAllFiles()) {
+			if(decoupleFiles && file instanceof FlowrInlineTextFile) {
+				this.addFile(file.copy(), file.roles);
+			} else {
+				this.addFile(file);
+			}
+		}
+
+		for(const consideredFile of source.consideredFilesList()) {
+			this.addConsideredFile(consideredFile);
+		}
+
+		this.loadingOrder.fork(source.loadingOrder);
+		this.requestedRoots = source.requestedRoots.slice();
+		this.implicitSourceDirs = new Set(source.implicitSourceDirs);
+		this.rootCache = source.rootCache;
+		this.rootResolved = source.rootResolved;
+	}
+
 	/** The directory the analysis was asked about: a `project`'s folder, or the one holding the requested file(s). */
 	public root(): string | undefined {
 		if(!this.rootResolved) {
@@ -257,6 +281,12 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 	/** Record that a file has been considered during dataflow analysis. */
 	public addConsideredFile(path: string): void {
 		this.consideredFiles.push(path);
+		this.projectKindCache = undefined;
+	}
+
+	/** Forget the files an earlier dataflow analysis considered, as the next one considers its own, see {@link consideredFilesList}. */
+	public forgetConsideredFiles(): void {
+		this.consideredFiles.length = 0;
 		this.projectKindCache = undefined;
 	}
 

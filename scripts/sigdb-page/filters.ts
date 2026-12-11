@@ -49,6 +49,7 @@ const Filters: readonly Filter[] = [
 	{ kind: FilterKind.Only, key: 'package', label: 'packages', about: 'list packages rather than the names they export' },
 	{ kind: FilterKind.Package, key: 'archive', label: 'archived', about: 'names from a package CRAN no longer carries' },
 	{ kind: FilterKind.Flag, key: ExportFlag.CanThrow, label: 'throw', about: Flags[ExportFlag.CanThrow].about ?? '' },
+	{ kind: FilterKind.Flag, key: ExportFlag.Warns, label: 'warns', about: Flags[ExportFlag.Warns].about ?? '' },
 	{ kind: FilterKind.Flag, key: ExportFlag.NonDeterministic, label: 'non-det.', about: Flags[ExportFlag.NonDeterministic].about ?? '' },
 	{ kind: FilterKind.Flag, key: ExportFlag.S3Method, label: 'S3', about: Flags[ExportFlag.S3Method].about ?? '' },
 	{ kind: FilterKind.Flag, key: ExportFlag.Deprecated, label: 'depr.', about: Flags[ExportFlag.Deprecated].about ?? '' },
@@ -89,6 +90,16 @@ export function ambientFilters(families: readonly (readonly [key: string, label:
 	];
 }
 const idOf = (kind: FilterKind, key: string): string => kind + ':' + key;
+
+/** the word `{trait}` asks a chip by: its label, lowercased, dots dropped and spaces as dashes, `ambient` for any access to the global state */
+const traitWordOf = ({ kind, key, label }: Filter): string => kind === FilterKind.Ambient ? (key === 'any' ? 'ambient' : key) : label.toLowerCase().replace(/\./g, '').replace(/\s+/g, '-');
+
+/** The chips a query can ask for as `{trait}`, by word: the traits and the ambient state, as properties and roles already have `[...]`. */
+export function traitsOf(extra: readonly Filter[]): Map<string, readonly [id: string, about: string]> {
+	return new Map([...Filters, ...extra]
+		.filter(f => f.kind !== FilterKind.Only && f.kind !== FilterKind.Prop && f.kind !== FilterKind.Arg)
+		.map(f => [traitWordOf(f), [idOf(f.kind, f.key), f.about]] as const));
+}
 
 /** the kind and key of a chip `id` */
 export function filterOf(id: string): readonly [kind: FilterKind, key: string] {

@@ -1,4 +1,5 @@
 import { pkg, base } from './define-helpers';
+import type { BoundVariable } from '../built-in';
 import { sig, Forced } from './shared-signatures';
 import type { BuiltInDefinitions } from '../built-in-config';
 import { BuiltInOperators, OperatorCategory } from './base-operators';
@@ -27,6 +28,8 @@ export enum StackEnvKind {
 /** Maps the env-returning/-transforming base builtins and constants to the stack environment each denotes. */
 export const StackEnvBuiltins = {
 	globalenv:           StackEnvKind.Global,
+	/* the global environment for code outside the namespace of a package */
+	topenv:              StackEnvKind.Global,
 	baseenv:             StackEnvKind.Base,
 	emptyenv:            StackEnvKind.Empty,
 	environment:         StackEnvKind.Current,
@@ -41,6 +44,14 @@ export const StackEnvBuiltins = {
 	'.BaseEnv':          StackEnvKind.Base,
 	'.BaseNamespaceEnv': StackEnvKind.Base
 } as const satisfies Record<string, StackEnvKind>;
+
+/** The member of the objects knitr keeps its options in (`opts_chunk`, `opts_knit`) that sets options, `set` of `opts_chunk$set(echo = FALSE)`. */
+export const KnitrOptionSetter: BrandedIdentifier = 'set';
+
+/** The stack env kind the builtin or constant `name` denotes, or `undefined`. */
+export function stackEnvKindByName(name: BrandedIdentifier): StackEnvKind | undefined {
+	return (StackEnvBuiltins as Readonly<Record<BrandedIdentifier, StackEnvKind>>)[name];
+}
 
 /** The package exporting each plotting function flowR models, so {@link namespacePlotFunctions} can namespace it instead of leaving it bare (bare stays always-on, which is the conservative default for an unknown owner). */
 export const PlotFunctionPackages: Readonly<Record<string, readonly BrandedIdentifier[]>> = {
@@ -123,7 +134,7 @@ export const PlotFunctionPackages: Readonly<Record<string, readonly BrandedIdent
 	mirt:            ['itemplot'],
 	gplots:          ['bandplot', 'barplot2', 'boxplot2', 'bubbleplot', 'heatmap.2', 'lmplot2', 'overplot', 'plotCI', 'plotmeans', 'residplot', 'sinkplot', 'textplot'],
 	gridExtra:       ['grid.arrange'],
-	lattice:         ['bwplot', 'dotplot', 'histogram', 'levelplot', 'splom', 'stripplot', 'trellis.device', 'xyplot'],
+	lattice:         ['barchart', 'bwplot', 'densityplot', 'dotplot', 'histogram', 'levelplot', 'splom', 'stripplot', 'trellis.device', 'xyplot'],
 	leaflet:         ['leaflet'],
 	magick:          ['image_draw', 'image_graph'],
 	maps:            ['map'],
@@ -187,10 +198,10 @@ export const GraphicsPlotCreate = ['plot', 'plot.new', 'filled.contour', 'cdplot
 	'plot_ly', 'plotSimulatedResiduals', 'plotmeans', 'overplot', 'residplot', 'heatmap.2', 'lmplot2', 'sinkplot', 'textplot', 'boxplot2',
 	'ggarrange', 'ggboxplot', 'ggscatter', 'corrplot', 'plot_grid', 'wrap_plots', 'levelplot', 'image.plot', 'biplot', 'screeplot',
 	'interaction.plot', 'termplot', 'plot_model', 'emmip', 'qgraph', 'semPaths', 'pairs.panels', 'fa.diagram', 'corPlot', 'cor.plot', 'error.bars',
-	'scatter.hist', 'itemplot'];
+	'scatter.hist', 'itemplot', 'pie', 'qqnorm', 'symbols', 'densityplot', 'barchart'];
 export const PlotCreate = GraphicsPlotCreate.concat(TinyPlotCrate, GgPlotCreate);
 /** the creators above that, other than base graphics, return their plot visibly instead of drawing it at once */
-export const VisiblePlotCreate: ReadonlySet<string> = new Set(['xyplot', 'stripplot', 'bwplot', 'dotplot', 'histogram', 'splom', 'leaflet', 'plot_ly', 'tm_shape', 'itemplot']);
+export const VisiblePlotCreate: ReadonlySet<string> = new Set(['xyplot', 'stripplot', 'bwplot', 'dotplot', 'histogram', 'densityplot', 'barchart', 'splom', 'leaflet', 'plot_ly', 'tm_shape', 'itemplot']);
 /** the plot creators that return the plot to draw when printed, where base graphics draw at once and return something else */
 export const PlotObjectCreate: ReadonlySet<string> = new Set([...GgPlotCreate.filter(f => f !== 'grid.arrange'), 'last_plot', ...VisiblePlotCreate, 'pheatmap']);
 export const TinyPlotAddons = ['tinyplot_add', 'plt_add'];
@@ -250,14 +261,14 @@ export const GgPlotImplicitAddons = ['geom_count', 'geom_bin_2d', 'geom_spoke', 
 	'scale_fill_economist', 'scale_fill_fivethirtyeight', 'scale_colour_gradient_tableau', 'scale_colour_few', 'scale_color_calc', 'scale_fill_few',
 	'scale_fill_gdocs', 'scale_color_hc', 'scale_color_gdocs', 'scale_color_canva', 'scale_color_gradient_tableau', 'scale_fill_solarized',
 	'scale_fill_continuous_tableau', 'scale_colour_wsj', 'gradient_color', 'ggsurvplot_add_all'] as const;
-export const PlotFunctionsWithAddParam: Set<BrandedIdentifier> = new Set(['map', 'matplot', 'barplot', 'boxplot', 'curve', 'image', 'plotCI', 'bandplot', 'barplot2', 'bubbleplot']);
-export const GraphicsPlotAddons: BrandedIdentifier[] = ['plot.window', 'points', 'abline', 'mtext', 'lines', 'text', 'legend', 'title', 'axis', 'polygon', 'polypath', 'pie', 'rect', 'segments', 'arrows', 'symbols',
-	'qqline', 'qqnorm', 'rasterImage', 'tiplabels', 'rug', 'grid', 'box', 'clip', 'matpoints', 'matlines'];
+export const PlotFunctionsWithAddParam: Set<BrandedIdentifier> = new Set(['map', 'matplot', 'barplot', 'boxplot', 'image', 'contour', 'stripchart', 'sunflowerplot', 'plotCI', 'bandplot', 'barplot2', 'bubbleplot', 'symbols']);
+export const GraphicsPlotAddons: BrandedIdentifier[] = ['plot.window', 'points', 'abline', 'mtext', 'lines', 'text', 'legend', 'title', 'axis', 'polygon', 'polypath', 'rect', 'segments', 'arrows',
+	'qqline', 'rasterImage', 'tiplabels', 'rug', 'grid', 'box', 'clip', 'matpoints', 'matlines'];
 export const GgPlotAddons = ['ggdraw', 'last_plot'];
 
 /** The packages exporting magrittr's `%>%`: the tidyverse and friends re-export the very same function. */
 export const MagrittrPipePackages = [PkgName.Magrittr, PkgName.Dplyr, PkgName.Purrr, PkgName.Stringr, PkgName.Tibble,
-	PkgName.TidyR, PkgName.Testthat, PkgName.Magick, PkgName.Promises] as const;
+	PkgName.TidyR, PkgName.Testthat, PkgName.Magick, PkgName.Promises, PkgName.Janitor, PkgName.KableExtra, PkgName.Gt, PkgName.GtSummary] as const;
 
 /** The packages re-exporting rlang's tidy-evaluation helpers unchanged. */
 export const TidyEvalPackages = [PkgName.Rlang, PkgName.Dplyr, PkgName.GgPlot2] as const;
@@ -429,6 +440,15 @@ export const NewPlot = [Ambient.plot.resets, ...BasePlot] as const;
 export const AddsToPlot = [Ambient.plot.adds, ...BasePlot] as const;
 /** `curve(f, add = TRUE)` adds to the plot, `curve(f)` starts a new one */
 export const MayAddToPlot = [{ ...Ambient.plot.adds, when: { flag: 'add' } }, { ...Ambient.plot.resets, unless: { flag: 'add' } }, ...BasePlot] as const;
+/** `curve(f, add = TRUE)` with no device open warns and starts a new plot instead */
+export const CurvePlot = [{ ...Ambient.plot.adds, when: { flag: 'add' }, orStarts: 'device' }, ...MayAddToPlot.slice(1)] as const;
+/** `curve(sin(x))` evaluates `sin(x)` for the values of `x` it makes, or of the variable `xname` names */
+export const CurveVariable: BoundVariable = {
+	formals:  ['expr', 'from', 'to', 'n', 'add', 'type', 'xname'],
+	in:       'expr',
+	nameFrom: 'xname',
+	name:     'x'
+};
 /** a plot object (`ggplot`, `xyplot`), which draws once printed */
 export const BuildsPlot = Ambient.plot.builds;
 /** what building or adding to a ggplot does: the plot (the `+` the call is part of) becomes what `last_plot()` returns */

@@ -406,8 +406,13 @@ function mayBeFunctionSource(graph: DataflowGraph, info: DataflowGraphVertexFunc
 		return false;
 	}
 	const vertex = graph.getVertex(target);
-	if(DfgVertex.hasOrigin(info, BuiltInProcName.Unnamed)) {
+	/* an earlier call of the same function binds no name for the later one, which reads it for state only (`#rng` of two `new_class`) */
+	if(DfgVertex.isFunctionCall(vertex) && info.name !== undefined && Identifier.getName(vertex.name) === Identifier.getName(info.name)) {
+		return false;
+	} else if(DfgVertex.hasOrigin(info, BuiltInProcName.Unnamed)) {
 		return true;
+	} else if(DfgVertex.isFunctionCall(vertex) && Dataflow.targetsOf(graph, target, EdgeType.Returns).some(t => DfgVertex.isFunctionDefinition(graph.getVertex(t)))) {
+		return false;
 	} else if(info.environment === undefined) {
 		/*
 		 * a call that only reached built-ins when it was processed keeps no environment, so its name is bound by a definition or a built-in call of its scope binding names (`library(dplyr)`);
@@ -559,7 +564,9 @@ export function getAllFunctionCallTargets(call: NodeId, graph: DataflowGraph, en
 	if(known !== undefined && info.name !== undefined && !Identifier.getName(info.name).startsWith(UnnamedFunctionCallPrefix)) {
 		functionCallDefs = Resolve.byNameAndType(info.name, known, refType)?.map(d => d.nodeId) ?? [];
 	}
-	const followBits = DfgVertex.hasOrigin(info, BuiltInProcName.Unnamed) || functionCallDefs.length === 0 ? FCallLinkReadBits : EdgeType.Calls;
+	/* `ls()` reads every binding it lists, which it does not call */
+	const listsBindings = DfgVertex.hasOrigin(info, BuiltInProcName.EnvContents);
+	const followBits = !listsBindings && (DfgVertex.hasOrigin(info, BuiltInProcName.Unnamed) || functionCallDefs.length === 0) ? FCallLinkReadBits : EdgeType.Calls;
 	const unbound = known !== undefined && functionCallDefs.length === 0;
 	for(const [target, edge] of graph.edgesFrom(call)) {
 		if(DfEdge.includesType(edge, followBits) && DfEdge.doesNotIncludeType(edge, EdgeType.Argument) && (known !== undefined || !NodeId.isBuiltIn(target))
@@ -664,7 +671,8 @@ function walkLinkedDefinitions(graph: DataflowGraph, id: NodeId, viaAccess: bool
 	const handedBack = !viaAccess && DfgVertex.hasOrigin(vertex, BuiltInProcName.List) ? EdgeType.Returns | EdgeType.Argument : EdgeType.Returns;
 	/* only a call into a body binds parameters, a built-in hands back what it is given in the same context */
 	const returnedTo = DfgVertex.isFunctionCall(vertex) && !vertex.onlyBuiltin ? id : call;
-	for(const [target, e] of graph.edgesFrom(id)) {
+	/* an edge stating only a side effect on a call is neither handed back nor followed */
+	for(const [target, e] of graph.edgesBeyondSideEffects(id)) {
 		if(DfEdge.includesType(e, handedBack)) {
 			hasReturnEdge = true;
 			next(target, nextViaAccess, returnedTo === call ? scopedTo(graph, scopes, call, target) : returnedTo);
@@ -923,11 +931,18 @@ export function linkExpressionIn<Info>(this: void, graph: DataflowGraph, expr: N
 
 /** Links the call `callId` to the functions the given definitions bind, which it did not know of when it was processed. */
 export function linkCallToDefinitions(graph: DataflowGraph, callId: NodeId, definitions: readonly NodeId[], idMap: AstIdMap): void {
+	if(definitions.length > 0 && DfgVertex.isFunctionCall(graph.getVertex(callId))) {
+		linkCallToFunctions(graph, callId, getAllLinkedFunctionDefinitions(new Set(definitions), graph)[0], idMap);
+	}
+}
+
+/** Links the call `callId` to the given functions, as {@link linkCallToDefinitions} does once it found them. */
+export function linkCallToFunctions(graph: DataflowGraph, callId: NodeId, functions: Iterable<Required<DataflowGraphVertexFunctionDefinition>>, idMap: AstIdMap): void {
 	const call = graph.getVertex(callId);
-	if(definitions.length === 0 || !DfgVertex.isFunctionCall(call)) {
+	if(!DfgVertex.isFunctionCall(call)) {
 		return;
 	}
-	for(const fn of getAllLinkedFunctionDefinitions(new Set(definitions), graph)[0]) {
+	for(const fn of functions) {
 		if(!Dataflow.hasEdge(graph, callId, fn.id, EdgeType.Calls)) {
 			linkFunctionCallWithSingleTarget(graph, fn, call, idMap);
 		}

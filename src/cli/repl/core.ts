@@ -81,11 +81,12 @@ export function computeCompletions(line: string, config: FlowrConfig): [string[]
 				hints = queryHints;
 				preFiltered = queryPreFiltered ?? false;
 			} else if(cmd === signatureCommand) {
-				const { completions: sigCompletions, argumentPart: splitArg } = replSignatureCompleter(splitLine, startingNewArg);
+				const { completions: sigCompletions, argumentPart: splitArg, preFiltered: sigPreFiltered } = replSignatureCompleter(splitLine, startingNewArg);
 				if(splitArg !== undefined) {
 					currentArg = splitArg;
 				}
 				completions = completions.concat(sigCompletions);
+				preFiltered = sigPreFiltered ?? false;
 			} else if(cmd?.isCodeCommand) {
 				completions.push(fileProtocol);
 				completions.push(watchProtocol);
@@ -101,7 +102,7 @@ export function computeCompletions(line: string, config: FlowrConfig): [string[]
 		return completeRName(line);
 	}
 	// if no command is already typed, just return all commands that match
-	return [replCompleterKeywords().filter(k => k.startsWith(line)).map(k => `${k} `), line];
+	return [matchByPrefixOrSubsequence(replCompleterKeywords().map(k => `${k} `), line), line];
 }
 
 /** the most names a plain R line is offered, the first ones in order */
@@ -144,7 +145,8 @@ function completeRName(line: string): [string[], string, ReadonlyMap<string, str
 	}
 	const [, pkg, fragment] = typed;
 	const known = rNames;
-	const found = [...known.keys()].filter(name => name.startsWith(fragment) && name !== fragment && (pkg === undefined || known.get(name)?.includes(pkg)))
+	const inPackage = [...known.keys()].filter(name => pkg === undefined || known.get(name)?.includes(pkg));
+	const found = matchByPrefixOrSubsequence(inPackage, fragment)
 		.sort((a, b) => a.length - b.length || a.localeCompare(b)).slice(0, MaxRNames);
 	const what = (name: string) => known.get(name)?.includes('datasets') ? 'data set of datasets' : 'flowR built-in';
 	return [found, fragment, new Map(found.map(name => [name, `${name}  ${what(name)}`]))];
@@ -188,7 +190,9 @@ function replQueryCompleter(splitLine: readonly string[], startingNewArg: boolea
 	const asking = !startingNewArg && nonEmpty.length === 1 && nonEmpty[0].startsWith('?');
 	const queryShorts = asking ? Object.keys(SupportedQueries).map(q => `?${q}`)
 		: ['help'].concat(Object.keys(SupportedQueries).map(q => `@${q}`));
-	if(asking || nonEmpty.length === 0 || (nonEmpty.length === 1 && queryShorts.some(q => q.startsWith(nonEmpty[0]) && nonEmpty[0] !== q && !startingNewArg))) {
+	const typingName = nonEmpty.length === 1 && !startingNewArg
+		&& (!queryShorts.includes(nonEmpty[0]) || queryShorts.some(q => q.startsWith(nonEmpty[0]) && q !== nonEmpty[0]));
+	if(asking || nonEmpty.length === 0 || typingName) {
 		return { completions: queryShorts.map(q => `${q} `) };
 	} else {
 		const q = nonEmpty[0].slice(1);
@@ -229,7 +233,13 @@ export function extractWatchPath(statement: string): string | undefined {
 	return /watch:\/\/(\S+)/.exec(statement)?.[1];
 }
 
-let activeWatcher: fs.FSWatcher | undefined;
+/** What the REPL needs of a watcher, met by `fs.watch` and by the polling fallback alike. */
+export interface ReplWatcher {
+	close(): void
+	unref(): void
+	on(event: 'error', listener: (err: Error) => void): unknown
+}
+let activeWatcher: ReplWatcher | undefined;
 
 /** Stop the active watcher. Pass `notify = false` when silently switching to a new watch target. */
 export function stopWatching(output: ReplOutput, notify = true): void {
@@ -244,23 +254,65 @@ export function stopWatching(output: ReplOutput, notify = true): void {
 	}
 }
 
-/** `watchImpl` is injectable so tests can pass a fake `fs.watch`. */
+/** Newest modification time and entry count below `watchPath`, changing whenever a file in it is written, added, or removed. */
+function watchSignature(watchPath: string): string {
+	try {
+		const stat = fs.statSync(watchPath);
+		if(!stat.isDirectory()) {
+			return `${stat.mtimeMs}`;
+		}
+		const entries = fs.readdirSync(watchPath, { recursive: true, withFileTypes: true });
+		let newest = stat.mtimeMs;
+		for(const entry of entries) {
+			newest = Math.max(newest, fs.statSync(path.join(entry.parentPath, entry.name)).mtimeMs);
+		}
+		return `${newest}/${entries.length}`;
+	} catch{
+		return 'missing';
+	}
+}
+
+/** Polls `watchPath`, used when the system has no file watchers to spare (e.g., the inotify limit is reached). */
+function pollWatch(watchPath: string, onChange: () => void, intervalMs = 250): ReplWatcher {
+	let last = watchSignature(watchPath);
+	const timer = setInterval(() => {
+		const now = watchSignature(watchPath);
+		if(now !== last) {
+			last = now;
+			onChange();
+		}
+	}, intervalMs);
+	const watcher: ReplWatcher = {
+		close: () => clearInterval(timer),
+		unref: () => timer.unref(),
+		on:    () => watcher
+	};
+	return watcher;
+}
+
+/** `watchImpl` is injectable so tests can pass a fake `fs.watch`, failing over to polling if it cannot watch. */
 export function startWatching(
 	watchPath: string,
 	output: ReplOutput,
 	onFire: () => void,
 	watchImpl: typeof fs.watch = fs.watch
-): fs.FSWatcher {
+): ReplWatcher {
 	const faint = (s: string) => output.formatter.format(s, { style: FontStyles.Faint });
 	const isDir = fs.existsSync(watchPath) && fs.statSync(watchPath).isDirectory();
 	let debounce: ReturnType<typeof setTimeout> | undefined;
-	const watcher = watchImpl(watchPath, { recursive: isDir }, () => {
+	const onChange = () => {
 		clearTimeout(debounce);
 		debounce = setTimeout(() => {
 			output.stdout(faint(`\nChange detected in '${watchPath}', re-running...`));
 			onFire();
 		}, 50);
-	});
+	};
+	let watcher: ReplWatcher;
+	try {
+		watcher = watchImpl(watchPath, { recursive: isDir }, onChange);
+	} catch{
+		watcher = pollWatch(watchPath, onChange);
+	}
 	output.stdout(faint(`Watching ${isDir ? 'folder' : 'file'} '${watchPath}'. Press Ctrl+C or enter another command to stop.`));
 	return watcher;
 }
@@ -315,40 +367,23 @@ async function executeStatement(output: ReplOutput, statement: string, analyzer:
 		await tryExecuteRShellCommand({ output, analyzer, remainingLine: statement, allowRSessionAccess });
 	}
 
+	/* the stats go where the answers go, a terminal or a page alike */
+	const stat = (text: string) => output.stdout(`${output.formatter.format(text, { style: FontStyles.Italic, effect: ColorEffect.Foreground, color: Colors.White })}\n`);
 	if(analyzer.inspectContext().config.repl.quickStats) {
-		try {
-			const duration = Date.now() - time;
-			console.log(output.formatter.format(`[REPL Stats] Processed in ${duration}ms`, {
-				style:  FontStyles.Italic,
-				effect: ColorEffect.Foreground,
-				color:  Colors.White
-			}));
-			const memoryUsage = process.memoryUsage();
-			const memoryUsageStr = Object.entries(memoryUsage).map(([key, value]) => `${key}: ${(value / 1024 / 1024).toFixed(2)} MB`).join(', ');
-			console.log(output.formatter.format(`[REPL Stats] Memory Usage: ${memoryUsageStr}`, {
-				style:  FontStyles.Italic,
-				effect: ColorEffect.Foreground,
-				color:  Colors.White
-			}));
-		} catch{
-			// do nothing, this is just a nice-to-have
+		stat(`[REPL Stats] Processed in ${Date.now() - time}ms`);
+		/* a browser has no memory usage of the process to tell */
+		const memoryUsage = typeof process === 'undefined' || typeof process.memoryUsage !== 'function' ? undefined : process.memoryUsage();
+		if(memoryUsage !== undefined) {
+			stat(`[REPL Stats] Memory Usage: ${Object.entries(memoryUsage).map(([key, value]) => `${key}: ${(value / 1024 / 1024).toFixed(2)} MB`).join(', ')}`);
 		}
 	}
 	if(heatMap.size > 0 && analyzer.inspectContext().config.repl.dfProcessorHeat) {
 		const sorted = Array.from(heatMap.entries()).sort((a, b) => b[1] - a[1]);
-		console.log(output.formatter.format('[REPL Stats] Dataflow Processor Heatmap:', {
-			style:  FontStyles.Italic,
-			effect: ColorEffect.Foreground,
-			color:  Colors.White
-		}));
+		stat('[REPL Stats] Dataflow Processor Heatmap:');
 		const longestKey = Math.max(...Array.from(heatMap.keys(), k => k.length));
 		const longestValue = Math.max(...Array.from(heatMap.values(), v => v.toString().length));
 		for(const [rType, count] of sorted) {
-			console.log(output.formatter.format(` - ${(rType + ':').padEnd(longestKey + 1, ' ')} ${count.toString().padStart(longestValue, ' ')}`, {
-				style:  FontStyles.Italic,
-				effect: ColorEffect.Foreground,
-				color:  Colors.White
-			}));
+			stat(` - ${(rType + ':').padEnd(longestKey + 1, ' ')} ${count.toString().padStart(longestValue, ' ')}`);
 		}
 	}
 }
@@ -359,6 +394,10 @@ async function replProcessStatement(output: ReplOutput, statement: string, analy
 	if(statement.includes(watchProtocol)) {
 		const watchPath = extractWatchPath(statement);
 		const effective = toFileStatement(statement);
+		/* a watched file is analyzed again on every change, which the incremental dataflow analysis continues from the analysis before */
+		if(watchPath !== undefined && !analyzer.inspectContext().config.incremental.dataflow.activated) {
+			analyzer.updateConfig({ incremental: { dataflow: { activated: true } } });
+		}
 		await executeStatement(output, effective, analyzer, allowRSessionAccess, remote);
 		if(watchPath) {
 			try {

@@ -12,8 +12,10 @@ export enum AmbientPart {
 	Plot = 'plot',
 	/** the color palette all devices share */
 	Palette = 'palette',
-	/** the ggplot `last_plot()` returns, which every ggplot that is built or added to becomes */
+	/** the ggplot `last_plot()` returns, which every ggplot that is built, added to, or printed becomes */
 	LastPlot = 'last-plot',
+	/** the theme every ggplot is drawn with */
+	GgTheme = 'gg-theme',
 	/** the diversions of the console output, the last of which is active */
 	Sink = 'sink',
 	/** the diversion of messages and warnings */
@@ -99,6 +101,8 @@ export interface AmbientEffect {
 	readonly handsBack?:  true
 	/** for the options, the argument `print(x)` dispatches on: a package method may read any option unless the value is plain */
 	readonly dispatchOn?: number
+	/** for adding to the plot, the call starts a plot of its own instead with no device open (`curve(add = TRUE)`) or with no plot open (`grid.draw`, on a page of its own) */
+	readonly orStarts?:   'device' | 'plot'
 }
 
 /** The {@link AmbientEffect}s a configuration states, one or many. */
@@ -119,6 +123,7 @@ export const Ambient = {
 	par:            effectsOf(KeyedState.Par),
 	palette:        effectsOf(AmbientPart.Palette),
 	lastPlot:       effectsOf(AmbientPart.LastPlot),
+	ggTheme:        effectsOf(AmbientPart.GgTheme),
 	sink:           effectsOf(AmbientPart.Sink),
 	messageSink:    effectsOf(AmbientPart.MessageSink),
 	option:         effectsOf(KeyedState.Option),
@@ -155,7 +160,8 @@ function withFileAccess(config: BuiltInFnInfo): BuiltInFnInfo {
 	const verbs = [...split || !writes && tags.includes(SemanticCallTag.Reads) ? [AmbientVerb.Reads] : [], ...writes ? [AmbientVerb.Writes] : []];
 	const stated = Ambient.list(ambient);
 	const isDevice = (verb: AmbientVerb) => stated.some(a => a.family === AmbientPart.Device && a.access === verb);
-	if(verbs.length === 0 || stated.some(a => a.family === AmbientPart.Files && verbs.includes(a.access)) || isDevice(AmbientVerb.Closes)) {
+	/* removing a file (`unlink`) writes no content to it */
+	if(verbs.length === 0 || stated.some(a => a.family === AmbientPart.Files && (verbs.includes(a.access) || a.access === AmbientVerb.Kills)) || isDevice(AmbientVerb.Closes)) {
 		return config;
 	}
 	const glob = tags.includes(SemanticCallTag.Glob);
@@ -180,7 +186,10 @@ function withImplicitAccess(config: BuiltInFnInfo): BuiltInFnInfo {
 		...tags?.includes(SemanticCallTag.LoadsPackage) ? [Ambient.libPaths.reads, ...installed] : [],
 		...tags?.includes(SemanticCallTag.Prints) && !printsToMessages ? [Ambient.sink.adds] : []
 	];
-	return implied.length === 0 ? config : { ...config, ambient: [...stated, ...implied] };
+	/* asked again, the effects it implied are there already */
+	const known = new Set(stated.map(e => JSON.stringify(e)));
+	const fresh = implied.filter(e => !known.has(JSON.stringify(e)));
+	return fresh.length === 0 ? config : { ...config, ambient: [...stated, ...fresh] };
 }
 
 /** The configuration with the {@link AmbientEffect}s its tags imply added to the ones it states. */
@@ -217,7 +226,8 @@ export const AmbientFamilyInfo: Readonly<Record<AmbientFamilyName, AmbientFamily
 	[AmbientPart.Plot]:             { label: 'plot', noun: 'plot', of: AmbientPart.Device, description: 'What is drawn on the active device: a new plot replaces it, an addon like points draws on top of it, and drawing opens a device if none is open.' },
 	[KeyedState.Par]:               { label: 'graphics parameters', noun: 'graphics parameters', of: AmbientPart.Device, description: 'The parameters par sets for the active device, each by its name, which every later base graphics plot on that device picks up.' },
 	[AmbientPart.Palette]:          { label: 'palette', noun: 'palette', description: 'The color palette all devices share, which a numeric color indexes into.' },
-	[AmbientPart.LastPlot]:         { label: 'last ggplot', noun: 'last ggplot', description: 'The ggplot last built or added to, which last_plot() returns and ggsave saves by default.' },
+	[AmbientPart.LastPlot]:         { label: 'last ggplot', noun: 'last ggplot', description: 'The ggplot last built, added to, or printed, which last_plot() returns and ggsave saves by default.' },
+	[AmbientPart.GgTheme]:          { label: 'ggplot theme', noun: 'ggplot theme', description: 'The theme every ggplot is drawn with, which theme_set replaces and theme_update adds to.' },
 	[AmbientPart.Sink]:             { label: 'output sink', noun: 'sink', verbs: { [AmbientVerb.Adds]: 'prints to the active' }, description: 'Where the console output goes: sink(file) diverts it on top of a stack, sink() ends the last diversion, which finishes what it wrote.' },
 	[AmbientPart.MessageSink]:      { label: 'message sink', noun: 'message sink', verbs: { [AmbientVerb.Adds]: 'signals to the active' }, description: 'Where messages and warnings go: sink(con, type = "message") diverts them, sink(type = "message") returns them to the console.' },
 	[KeyedState.Option]:            { label: 'options', noun: 'options', description: 'The options options() sets by name, like digits or scipen, which printing and many functions read.' },
@@ -256,14 +266,16 @@ export type AmbientMembers = AmbientKeys | 'every' | { readonly from: 'resources
 
 /** One access of a built-in to a part, as {@link ambientSummaryOf} lists it; {@link AmbientWording} words it. */
 export interface AmbientAccessSummary {
-	readonly part:    AmbientFamilyName
-	readonly access:  AmbientVerb
+	readonly part:      AmbientFamilyName
+	readonly access:    AmbientVerb
 	/** the access happens only if this holds, see {@link AmbientEffect#when} */
-	readonly when?:   AmbientCondition
+	readonly when?:     AmbientCondition
 	/** the access happens only unless this holds, see {@link AmbientEffect#unless} */
-	readonly unless?: AmbientCondition
+	readonly unless?:   AmbientCondition
 	/** how the call names the entries it is about, empty for all of the part or the active instance */
-	readonly names:   readonly AmbientMembers[]
+	readonly names:     readonly AmbientMembers[]
+	/** see {@link AmbientEffect#orStarts} */
+	readonly orStarts?: 'device' | 'plot'
 }
 
 /** The accesses of a built-in to one part of the global state and the parts belonging to it, see {@link ambientSummaryOf}. */
@@ -325,9 +337,9 @@ export function summaryOfEffects(effects: AmbientEffects | undefined): readonly 
 		const family = AmbientFamilyInfo[effect.family].of ?? effect.family;
 		const accesses = families.get(family) ?? new Map<string, Access>();
 		families.set(family, accesses);
-		const { when, unless } = effect;
-		const key = JSON.stringify([effect.family, effect.access, when, unless]);
-		const known = accesses.get(key) ?? { part: effect.family, access: effect.access, ...when === undefined ? {} : { when }, ...unless === undefined ? {} : { unless }, names: [] };
+		const { when, unless, orStarts } = effect;
+		const key = JSON.stringify([effect.family, effect.access, when, unless, orStarts]);
+		const known = accesses.get(key) ?? { part: effect.family, access: effect.access, ...when === undefined ? {} : { when }, ...unless === undefined ? {} : { unless }, ...orStarts ? { orStarts } : {}, names: [] };
 		accesses.set(key, known);
 		known.names = [...known.names, ...membersOf(effect)];
 	}

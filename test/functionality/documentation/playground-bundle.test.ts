@@ -4,7 +4,7 @@ import { JSDOM, VirtualConsole } from 'jsdom';
 import { bundlePlayground, playgroundPage } from '../../../scripts/gen-playground';
 import { DefaultBuiltinConfig } from '../../../src/dataflow/environments/default-builtin-config';
 import { Identifier } from '../../../src/dataflow/environments/identifier';
-import { Playground, type PlaygroundLinkParts } from '../../../src/util/text/playground-link';
+import { Playground, PlaygroundBox, type PlaygroundLinkParts } from '../../../src/util/text/playground-link';
 
 function builtinExports(): string {
 	const out: Record<string, string[]> = {};
@@ -39,7 +39,7 @@ describe('playground', { concurrent: false }, () => {
 		const virtualConsole = new VirtualConsole();
 		virtualConsole.on('jsdomError', e => errors.push(e.cause instanceof Error ? String(e.cause) : e.message));
 		virtualConsole.on('error', (...args: unknown[]) => errors.push(args.map(String).join(' ')));
-		const { window } = new JSDOM(playgroundPage('', builtinExports(), 0).replace('<script src="bundle.js"></script>', ''), {
+		const { window } = new JSDOM(playgroundPage('', builtinExports(), '', 0).replace('<script src="bundle.js"></script>', ''), {
 			url:               typeof link === 'string' ? link : Object.keys(link).length === 0 ? Playground.BaseRef : Playground.link(link),
 			runScripts:        'dangerously',
 			pretendToBeVisual: true,
@@ -52,6 +52,13 @@ describe('playground', { concurrent: false }, () => {
 					disconnect() { /* empty */ }
 				} });
 				window.Element.prototype.scrollIntoView = () => undefined;
+				/* jsdom has no modal dialogs */
+				window.HTMLDialogElement.prototype.showModal = function(this: HTMLDialogElement) {
+					this.open = true;
+				};
+				window.HTMLDialogElement.prototype.close = function(this: HTMLDialogElement) {
+					this.open = false;
+				};
 				window.Range.prototype.getClientRects = () => ({ length: 0, item: () => null, [Symbol.iterator]: [][Symbol.iterator] });
 				window.Range.prototype.getBoundingClientRect = () => window.document.body.getBoundingClientRect();
 				/* what a click asks of the page beyond it is answered, and so is every question it asks before going on */
@@ -85,8 +92,9 @@ describe('playground', { concurrent: false }, () => {
 			expect(page.code()).toBe('x <- 1\ny <- x + 1\nprint(y)');
 			expect(page.document.querySelector('#editor .cm-activeLine')?.textContent).toBe('print(y)');
 			expect(page.document.querySelector('#editor .cm-shown')?.textContent).toBe('x');
-			expect(page.document.querySelector('#panel h3[data-fold="lints"]')?.classList.contains('folded')).toBe(true);
-			expect(page.document.querySelector('#panel .ways .way[aria-pressed="true"]')?.textContent).toBe('impact');
+			/* the panel has tabs now, a slice is computed once its tab is open, with the way and dimming the link asked for */
+			[...page.document.querySelectorAll<HTMLElement>('.ptab')].find(t => t.textContent === 'Slice')?.click();
+			await page.until(() => expect(page.document.querySelector('#panel .ways .way[aria-pressed="true"]')?.textContent).toBe('impact'));
 			expect(page.document.querySelector<HTMLInputElement>('#panel .switch input')?.checked).toBe(true);
 			/* the configuration differs from the defaults, which is when the page offers to go back to them */
 			expect(page.document.getElementById('configreset')?.hidden).toBe(false);
@@ -117,6 +125,19 @@ describe('playground', { concurrent: false }, () => {
 		expect(page.errors).toEqual([]);
 	}, 5 * 60 * 1000);
 
+	test('tab completes a query by a part of its name', async() => {
+		const page = await open();
+		const input = page.document.getElementById('replin') as HTMLInputElement;
+		const { Event, KeyboardEvent } = page.document.defaultView as unknown as typeof globalThis;
+		input.value = ':query @ent';
+		input.dispatchEvent(new Event('input'));
+		expect([...page.document.querySelectorAll('#replhints li b')].map(b => b.textContent)).toEqual(['@inspect-entity']);
+		input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }));
+		expect(input.value).toBe(':query @inspect-entity ');
+		page.close();
+		expect(page.errors).toEqual([]);
+	}, 5 * 60 * 1000);
+
 	test('a finding says what its rule looks for and shows its fix as a diff before carrying it out', async() => {
 		const page = await open();
 		const row = page.document.querySelector<HTMLElement>('#panel .lint');
@@ -135,7 +156,8 @@ describe('playground', { concurrent: false }, () => {
 		const page = await open({
 			files: [{ name: 'helpers.R', code: 'twice <- function(x) x * 2' }],
 			code:  'source("helpers.R")\nprint(twice(2))',
-			at:    '2@print'
+			at:    '2@print',
+			tab:   PlaygroundBox.Slice
 		});
 		await page.until(() => expect([...page.document.querySelectorAll('#panel .slines .scell')].map(h => h.textContent)).toEqual(['helpers.R', 'main.R']));
 		expect(sliced(page)).toContain('source(');
@@ -152,10 +174,46 @@ describe('playground', { concurrent: false }, () => {
 		expect(page.errors).toEqual([]);
 	}, 5 * 60 * 1000);
 
+	test('a Sweave document is analyzed, its chunks shown as cells that run', async() => {
+		const code = '\\documentclass{article}\n\\begin{document}\n<<show>>=\nprint(x)\n@\n\n<<>>=\nx <- 1\n@\n\\end{document}';
+		const page = await open({ name: 'nb.Rnw', code });
+		await page.until(() => expect(page.document.querySelector('#nbstatus .nbchip')?.textContent).toBe('cells in the wrong order'));
+		expect(page.document.querySelectorAll('#editor .cm-cell-run')).toHaveLength(2);
+		expect(page.code()).toContain('<<show>>=');
+		expect(page.document.querySelector('#nbstatus .nbpanel')?.textContent).toContain('cell 1 / show uses x from cell 2');
+		page.close();
+		expect(page.errors).toEqual([]);
+	}, 5 * 60 * 1000);
+
+	test('reordering asks whether the text moves along only where both ways run', async() => {
+		const reorder = async(code: string) => {
+			const page = await open({ name: 'nb.Rmd', code });
+			await page.until(() => expect(page.document.querySelector('#nbstatus .nbchip')?.textContent).toBe('cells in the wrong order'));
+			[...page.document.querySelectorAll<HTMLElement>('#nbstatus .nbact')].find(b => b.textContent === 'Reorder the cells')?.click();
+			const result = { asked: page.document.querySelector<HTMLDialogElement>('#reorder')?.open === true, code: page.code() };
+			page.close();
+			expect(page.errors).toEqual([]);
+			return result;
+		};
+		/* the inline code in the text reads x, so moving the text along with the cell below it fails, and only the cells move */
+		const inline = await reorder('```{r}\ny <- x + 1\n```\n\nText with `r x` inline.\n\n```{r}\nx <- 1\n```');
+		expect(inline.asked).toBe(false);
+		expect(inline.code).toMatch(/x <- 1[\s\S]*y <- x \+ 1/);
+		expect((await reorder('```{r}\ny <- x + 1\n```\n\nAbout x.\n\n```{r}\nx <- 1\n```')).asked).toBe(true);
+	}, 5 * 60 * 1000);
+
+	test('graphs that cannot load mermaid say so in their card', async() => {
+		const page = await open({ code: 'x <- 1\nprint(x)' });
+		[...page.document.querySelectorAll<HTMLElement>('.ptab')].find(t => t.textContent === 'Graphs')?.click();
+		await page.until(() => expect(page.document.querySelector('.gcard .gview')?.textContent).toMatch(/^no dataflow graph here/));
+		page.close();
+		expect(page.errors).toEqual([]);
+	}, 5 * 60 * 1000);
+
 	test('a document becomes its slice with its front matter, prose, and cell options kept', async() => {
 		const document = fs.readFileSync('scripts/playground/examples/analysis.qmd', 'utf8');
-		const page = await open({ name: 'analysis.qmd', code: document, at: '24@abline' });
-		await page.until(() => expect(page.document.querySelector('#panel .scell')?.textContent).toBe('cell 1 · fit'));
+		const page = await open({ name: 'analysis.qmd', code: document, at: '24@abline', tab: PlaygroundBox.Slice });
+		await page.until(() => expect(page.document.querySelector('#panel .scell')?.textContent).toBe('1 / fit'));
 		page.document.querySelector<HTMLElement>('#panel .sadopt')?.click();
 		await page.until(() => expect(page.code()).not.toContain('summary(fit)'));
 		const left = page.code();

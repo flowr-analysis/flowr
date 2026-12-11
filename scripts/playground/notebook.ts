@@ -1828,7 +1828,6 @@ const cellLook = EditorView.theme({
 	'.cm-cell-reads':                                                 { boxShadow: 'inset 5px 0 #56b4e9' },
 	'.cm-cell-affects':                                               { boxShadow: 'inset 5px 0 #e69f00' },
 	'.cm-cell-outdated':                                              { opacity: '.5' },
-	'.cm-cell-stale':                                                 { color: 'var(--accent-fg)', background: '#e69f00', borderColor: '#e69f00', fontWeight: '600' },
 	'.cm-name-read':                                                  { background: 'color-mix(in srgb, var(--name-color) 28%, transparent)', borderRadius: '2px', outline: '1px solid var(--name-color)' },
 	'.cm-name-bound, .cm-name-provided':                              { background: 'color-mix(in srgb, var(--name-color) 40%, transparent)', borderRadius: '2px', outline: '2px solid var(--name-color)' },
 	'.cm-name-affected':                                              { background: 'color-mix(in srgb, var(--name-color) 22%, transparent)', borderRadius: '2px', outline: '1px dashed var(--name-color)' },
@@ -1840,6 +1839,8 @@ const cellLook = EditorView.theme({
 	'.cm-cell-status, .cm-cell-took, .cm-cell-skipped, .cm-cell-add': { fontFamily: 'system-ui, sans-serif', fontSize: '.68rem' },
 	'.cm-cell-status':                                                { color: 'var(--muted)', border: '1px solid var(--border)', borderRadius: '3px', padding: '0 4px', cursor: 'help' },
 	'.cm-cell-issue':                                                 { color: '#d55e00', borderColor: '#d55e00' },
+	/* dark text on the orange in either theme, the muted status color is unreadable there */
+	'.cm-cell-stale':                                                 { color: '#000', background: '#e69f00', borderColor: '#e69f00', fontWeight: '600' },
 	'.cm-inline-value':                                               { marginLeft: '.3rem', padding: '0 .3rem', borderRadius: '4px', fontFamily: 'var(--mono, monospace)', fontSize: '.85em', whiteSpace: 'pre', cursor: 'help', backgroundColor: 'color-mix(in srgb, var(--chip) 14%, transparent)', boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--chip) 45%, transparent)', color: 'var(--fg)', '--chip': 'var(--muted)' },
 	'.cm-inline-value::before':                                       { content: '"\\2192 "', color: 'var(--chip)' },
 	'.cm-inline-num':                                                 { '--chip': '#0072b2' },

@@ -4,7 +4,7 @@ import type { ParentInformation } from '../../r-bridge/lang-4.x/ast/model/proces
 import { type SourceLocation, type Column, type Line, SourceLocation as SourceLocationOps } from '../../util/range';
 import { uniqueArray } from '../../util/collections/arrays';
 import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
-import type { TaintOrigin } from '../provenance/taint-provenance-graph';
+import { describeTaint, type TaintOrigin } from '../provenance/taint-provenance-graph';
 
 /** Per-finding context handed to a {@link ReportTemplate}. */
 export interface FindingContext {
@@ -78,20 +78,20 @@ export function defaultReportTemplate(s: string) {
 	return (f: FindingContext) => `${s} [${findingToken(f)} at ${f.locString}]`;
 }
 
-/** Default pattern for provenance reporting */
+/** Appends the calls that explain the taint of a finding to its message, one per line, so the message stays as is without provenance */
 export function withTaintOrigins(message: string, finding: FindingContext): string {
 	const lines = [message];
 	for(const origin of finding.taintOrigins) {
 		const inputs: string[] = [];
 		for(const { taint } of origin.inputs ?? []) {
-			const text = taint?.toString();
-			if(text !== undefined && !taint?.isTop()) {
+			const text = describeTaint(taint);
+			if(text !== undefined) {
 				inputs.push(text);
 			}
 		}
 		const withInputs = inputs.length > 0 ? ` with input ${uniqueArray(inputs).join(', ')}` : '';
 		const suffix = origin.notes.length > 0 ? ` (${origin.notes.join(', ')})` : '';
-		lines.push(`${'  '.repeat(origin.depth)}╰ ${origin.value.toString()} because: call to ${origin.code}${withInputs}${suffix} in line ${origin.loc?.[0]}`);
+		lines.push(`${'  '.repeat(origin.depth)}╰ ${describeTaint(origin.value)} because: call to ${origin.code}${withInputs}${suffix} in line ${origin.loc?.[0]}`);
 	}
 	return lines.join('\n');
 }

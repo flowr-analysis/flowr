@@ -3,7 +3,6 @@ import { TaintAnalysisDefinition } from '../builder/taint-analysis-definition';
 import { FiniteDomainBuilder } from '../builder/domain';
 import { PkgName } from '../../dataflow/environments/identifier';
 import type { TaintCondition, TaintMapping } from '../taint-mapping';
-import { withTaintOrigins } from '../builder/report-template';
 import { TaintFnCategory } from '../function-categories';
 
 export const MinMax = Symbol('Min-Max');
@@ -42,9 +41,10 @@ const normalizationSources: TaintMapping<typeof normalizationDomain>[] = [
 					provenance.meta.note('center = TRUE, scale = TRUE');
 					return ZScore;
 				} else if(center === true) {
-					provenance.meta.note('center = TRUE');
+					provenance.meta.note('center = TRUE, scale is not TRUE');
 					return ZeroCentered;
 				} else if(center === false && scale === false) {
+					provenance.meta.note('center = FALSE, scale = FALSE');
 					return taint.value ?? Top;
 				}
 				return Top;
@@ -128,8 +128,7 @@ export const normalizationKnownConstant = TaintAnalysisDefinition.create('normal
 		{ identifier: ['var', PkgName.Stats], condition: checkKnownConstant(UnitVariance, ZScore) },
 		{ identifier: [['min', PkgName.Base], ['max', PkgName.Base], ['range', PkgName.Base]], condition: checkKnownConstant(MinMax) }
 	).report((f) => {
-		const message = f.functionName ? `${f.functionName} calculated on normalized data yields a known result [${f.locString}]` : `Known summary statistic calculated on normalized data [${f.locString}]`;
-		return withTaintOrigins(message, f);
+		return f.functionName ? `${f.functionName} calculated on normalized data yields a known result [${f.locString}]` : `Known summary statistic calculated on normalized data [${f.locString}]`;
 	});
 
 /**

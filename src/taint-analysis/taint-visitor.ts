@@ -87,7 +87,7 @@ export interface TaintComponent<Domain extends AnyAbstractDomain = AnyAbstractDo
 }
 
 /** The abstract semantics of a taint component: every taintable call gets the taint its mappings resolve to. */
-function taintSemantics<Domain extends AnyAbstractDomain>({ domain, mapper }: TaintComponent<Domain>, fnCallHook?: TaintVisitorHook, provenance?: TaintProvenanceTracker): AbstractSemantics<StateDomain<Domain>> {
+function taintSemantics<Domain extends AnyAbstractDomain>({ name: component, domain, mapper }: TaintComponent<Domain>, fnCallHook?: TaintVisitorHook, provenance?: TaintProvenanceTracker): AbstractSemantics<StateDomain<Domain>> {
 	function handleCall(state: StateDomain<Domain>, call: DataflowGraphVertexFunctionCall, ctx: AbsintContext<StateDomain<Domain>>, explicitOnly: boolean): void {
 		const node = ctx.getAstNode(call.id);
 		const name = taintCallName(call, node);
@@ -99,7 +99,7 @@ function taintSemantics<Domain extends AnyAbstractDomain>({ domain, mapper }: Ta
 		const resolved = resolveFnCallToTaint(call, mappings, domain, projectArg, ctx.dfg, ctx.context);
 		const { value, role, category } = resolved;
 		state.set(call.id, value);
-		provenance?.record(call, resolved);
+		provenance?.record(call, resolved, component);
 		fnCallHook?.({ node, value, wasMapped: mappings.length > 0, projectArg, call, role, category });
 	}
 	return {

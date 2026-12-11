@@ -10,7 +10,7 @@ import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-a
 import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { SourceLocation } from '../../util/range';
 import { guard, isNotUndefined } from '../../util/assert';
-import { buildFindingContext, renderReport } from './report-template';
+import { buildFindingContext, renderReport, withTaintOrigins } from './report-template';
 import type { TaintConditionFunction, TaintRole } from '../taint-mapping';
 import type { TaintFnCategory } from '../function-categories';
 import { CallProvenanceTracker, type TaintProvenanceTracker } from '../provenance/taint-provenance-tracker';
@@ -80,6 +80,10 @@ export interface TaintAnalysisBuilder<Defs extends readonly string[]> {
 	/** Add a callback hook that is invoked for each function call mapping during taint analysis. */
 	withHook(fnCallHook: FnCallHook): this;
 
+	/**
+	 * Record where the taints stem from, available as `provenance` of the results and explained in the message of each finding.
+	 * @param createTracker - Creates the tracker for each analysis, by default a {@link CallProvenanceTracker}
+	 */
 	withProvenance(createTracker?: () => TaintProvenanceTracker): this;
 
 	/** Add a predefined taint analysis by name. */
@@ -185,9 +189,12 @@ export class TaintAnalysis<Defs extends readonly string[] = []> implements Runna
 			const findings: TaintFinding[] = report === undefined ? [] : endState.getBottomNodes().map(nodeId => {
 				const node = idMap.get(nodeId);
 				const loc = SourceLocation.fromNode(node);
-				return typeof report === 'function'
-					? { nodeId, loc, msg: renderReport(report, buildFindingContext(def.name, nodeId, node, loc, provenanceGraph === undefined ? [] : TaintProvenanceGraph.origins(provenanceGraph, nodeId))) }
-					: { nodeId, loc };
+				if(typeof report !== 'function') {
+					return { nodeId, loc };
+				}
+				const origins = provenanceGraph === undefined ? [] : TaintProvenanceGraph.origins(provenanceGraph, nodeId);
+				const finding = buildFindingContext(def.name, nodeId, node, loc, origins);
+				return { nodeId, loc, msg: withTaintOrigins(renderReport(report, finding), finding) };
 			});
 
 			// If the report message is a constant string, save it only once

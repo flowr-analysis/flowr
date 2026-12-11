@@ -409,6 +409,10 @@ ${Object.keys(predefinedTaintAnalyses).map(name => `\`${name}\``).join(', ')} (s
 
 The result's \`results\` maps each analysis to its \`findings\` (one per node where a marked value reaches what it should not), a \`msg\` describing them,
 and the \`domains\` (the marks the analysis inferred for every node).
+
+Set \`recordProvenance\` (\`provenance:on\` in the REPL) to also get the \`provenance\` of each analysis: a view on the ${ctx.linkPage('wiki/Dataflow Graph', 'dataflow graph')}
+with the calls that shaped the marks and everything their inputs stem from. It answers why a value is marked, and the summary links a rendered graph for every finding.
+The \`msg\` of each finding then lists the calls that explain it as well.
 `;
 });
 

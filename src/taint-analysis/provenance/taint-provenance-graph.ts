@@ -3,10 +3,12 @@ import type { AnyAbstractDomain } from '../../abstract-interpretation/domains/ab
 import { DataflowGraph, FunctionArgument } from '../../dataflow/graph/graph';
 import { type DataflowGraphVertexInfo, DfgVertex } from '../../dataflow/graph/vertex';
 import { DfEdge, EdgeType } from '../../dataflow/graph/edge';
+import { type PartialProduct, PartialProductDomain } from '../../abstract-interpretation/domains/partial-product-domain';
 import { GraphHelper } from '../../dataflow/graph/graph-helper';
 import { Dataflow, ProvenanceEdges } from '../../dataflow/graph/df-helper';
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
+import { TopSymbol } from '../../abstract-interpretation/domains/lattice';
 import { SourceLocation } from '../../util/range';
 import { DefaultMap } from '../../util/collections/defaultmap';
 import { Mermaid } from '../../util/mermaid/mermaid';
@@ -64,6 +66,25 @@ export interface TaintOrigin extends Omit<TaintProvenanceAnnotation, 'call'>, Ta
 	readonly inputs: readonly { readonly node: NodeId, readonly taint: AnyAbstractDomain | undefined }[]
 	/** How many calls lie between the call and the finding */
 	readonly depth:  number
+}
+
+/**
+ * Renders what a taint states, or `undefined` if it states nothing, i.e., if it is top.
+ * The taint of a composite analysis is a product, of which only the components that state something are shown.
+ */
+export function describeTaint(taint: AnyAbstractDomain | undefined): string | undefined {
+	if(taint instanceof PartialProductDomain) {
+		const components: string[] = [];
+		for(const [name, value] of Object.entries(taint.value as PartialProduct)) {
+			const text = describeTaint(value);
+			if(text !== undefined) {
+				components.push(`${name}: ${text}`);
+			}
+		}
+		return components.length > 0 ? components.join(', ') : undefined;
+	}
+	const top: boolean = taint?.isTop() ?? true;
+	return top ? undefined : taint?.toString();
 }
 
 /** Keeps only the vertices for which `isKept` holds and links each of them directly to the next kept vertices it reaches, skipping all others. */
@@ -181,7 +202,7 @@ export const TaintProvenanceGraph = {
 			}
 		}
 		const origins = shown.vertices(true).flatMap(([id, { taint: { call, ...annotation } }]) => {
-			if(call === undefined || annotation.value.isTop()) {
+			if(call === undefined || describeTaint(annotation.value) === undefined) {
 				return [];
 			}
 			const inputs = shown.edgesFrom(id).keys().map(input => ({ node: input, taint: shown.getVertex(input)?.taint.value })).toArray();
@@ -218,7 +239,7 @@ export const TaintProvenanceGraph = {
 				if(taint === undefined) {
 					return undefined;
 				}
-				const value = `**${Mermaid.escape(taint.value.toString())}**`;
+				const value = `**${Mermaid.escape(describeTaint(taint.value) ?? TopSymbol)}**`;
 				const named = name === undefined ? value : `${Mermaid.escape(name)}: ${value}`;
 				const notes = taint.call?.notes ?? [];
 				return notes.length > 0 ? `${named} (${Mermaid.escape(notes.join(', '))})` : named;

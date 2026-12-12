@@ -601,10 +601,11 @@ function callTerm(this: void, id: NodeId, fn: string, args: readonly GuardArgume
 
 /** The expression as a term in the formals of the function it is written in, `undefined` if it depends on what cannot be stated in them, worked out once while nothing has changed what the formals hold. */
 function termOf(this: void, node: RNodeWithParent, scope: Scope, state: GuardState, depth = 0): GuardTerm | undefined {
-	if(scope.frameIsOpen || scope.skips.size > 0) {
+	if(scope.frameIsOpen) {
 		return termOfUncached(node, scope, state, depth);
 	}
-	const key = `${scope.vertex.id}:${node.info.id}`;
+	/* a local read twice would double the work at every assignment it goes back through, so what holds on one path is kept as well */
+	const key = `${scope.vertex.id}:${node.info.id}` + (scope.skips.size > 0 ? `:${depth}:${[...scope.skips].sort().join(',')}` : '');
 	if(!state.terms.has(key)) {
 		state.terms.set(key, termOfUncached(node, scope, state, depth));
 	}

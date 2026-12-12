@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-12, 14:39:07 UTC (v2.17.22), do not edit directly._
 <h2 id="Taint Analysis Query">Taint Analysis Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns the taint values inferred for every expression.\
@@ -12,6 +12,10 @@ and reports where a marked value reaches a call it should not reach. Use this qu
 The result's `results` maps each analysis to its `findings` (one per node where a marked value reaches what it should not), a `msg` describing them,
 and the `domains` (the marks the analysis inferred for every node).
 
+Set `recordProvenance` (`provenance:on` in the REPL) to also get the `provenance` of each analysis: a view on the [dataflow graph](https://github.com/flowr-analysis/flowr/wiki/Dataflow-Graph)
+with the calls that shaped the marks and everything their inputs stem from. It answers why a value is marked, and the summary links a rendered graph for every finding.
+The `msg` of each finding then lists the calls that explain it as well.
+
 <h3 id="Options">Options</h3>
 
 Besides its `type`, the query takes:
@@ -19,10 +23,11 @@ Besides its `type`, the query takes:
 | Option | Type | Required | Description |
 |---|---|---|---|
 | `defs` | ("normalization-constant" \| "normalization-reach" \| "security" \| "randomness" \| "determinism" \| "secret")[] | yes | The taint analyses to run. |
+| `recordProvenance` | boolean | no | Whether to record where the taints of the findings originate from. |
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/taint-query/taint-query-format.ts#L40"><code>TaintQueryResult</code></a>, made up of the types below (click one to see its definition):
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/taint-query/taint-query-format.ts#L52"><code>TaintQueryResult</code></a>, made up of the types below (click one to see its definition):
 
 ```mermaid
 classDiagram
@@ -30,13 +35,14 @@ direction LR
 class TaintQueryResult{
     results#58; Map#60;Analyses#91;number#93;, TaintInferenceResult#62;
 }
-click TaintQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/taint-query/taint-query-format.ts#L40" ""
+click TaintQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/taint-query/taint-query-format.ts#L52" ""
 class TaintInferenceResult{
     domains#58; StateAbstractDomain#60;AnyAbstractDomain#62;
     msg?#58; string
     findings#58; TaintFinding#91;#93;
+    provenance?#58; #123; tracker#58; TaintProvenanceTracker, graph#58; TaintProvenance...
 }
-click TaintInferenceResult href "https://github.com/flowr-analysis/flowr/tree/main/src/taint-analysis/builder/taint-analysis.ts#L55" "Result of running a taint analysis, containing the final abstract domain state and any findings."
+click TaintInferenceResult href "https://github.com/flowr-analysis/flowr/tree/main/src/taint-analysis/builder/taint-analysis.ts#L57" "Result of running a taint analysis, containing the final abstract domain state and any findings."
 class AnyAbstractDomain{
     = AbstractDomain#60;unknown, unknown, unknown#62;
 }
@@ -46,7 +52,7 @@ class TaintFinding{
     loc?#58; SourceLocation
     msg?#58; string
 }
-click TaintFinding href "https://github.com/flowr-analysis/flowr/tree/main/src/taint-analysis/builder/taint-analysis.ts#L45" "A single finding produced by a taint analysis, i.e. an AST node whose inferred taint reached Bottom (e.g. a sink call)."
+click TaintFinding href "https://github.com/flowr-analysis/flowr/tree/main/src/taint-analysis/builder/taint-analysis.ts#L47" "A single finding produced by a taint analysis, i.e. an AST node whose inferred taint reached Bottom (e.g. a sink call)."
 TaintQueryResult --> TaintInferenceResult : results
 TaintInferenceResult --> AnyAbstractDomain : domains
 TaintInferenceResult --> TaintFinding : findings
@@ -69,7 +75,7 @@ mean(y)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **taint** (18 ms)\
+Query: **taint** (9 ms)\
 &nbsp;&nbsp;&nbsp;╰ **normalization-constant**:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ mean calculated on normalized data yields a known result [2.1-7] \
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 4: ⊤\
@@ -102,7 +108,7 @@ write.csv(r, "r.csv")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **taint** (14 ms)\
+Query: **taint** (7 ms)\
 &nbsp;&nbsp;&nbsp;╰ **randomness**:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ Randomness reached write/graphics function 'write.csv' [2.1-21] \
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 4: Random\
@@ -123,6 +129,6 @@ Query: **taint** (14 ms)\
 
 <summary style="color:gray">Implementation Details</summary>
 
-The Taint Analysis Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/taint-query/taint-query-format.ts#L19"><code><span title="Executes the given taint queries using the provided analyzer.">executeTaintQuery</span></code></a>.
+The Taint Analysis Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/taint-query/taint-query-format.ts#L21"><code><span title="Executes the given taint queries using the provided analyzer.">executeTaintQuery</span></code></a>.
 
 </details>

@@ -676,7 +676,7 @@ function walkLinkedDefinitions(graph: DataflowGraph, id: NodeId, viaAccess: bool
 	let hasReturnEdge = false;
 	let followTargets: [NodeId, boolean][] | undefined;
 	/* a list handed on as a whole (a loop, an apply) yields its entries, an access the entry it names */
-	const handedBack = !viaAccess && DfgVertex.hasOrigin(vertex, BuiltInProcName.List) ? EdgeType.Returns | EdgeType.Argument : EdgeType.Returns;
+	const handedBack = !viaAccess && (DfgVertex.hasOrigin(vertex, BuiltInProcName.List) || DfgVertex.hasOrigin(vertex, BuiltInProcName.Vector)) ? EdgeType.Returns | EdgeType.Argument : EdgeType.Returns;
 	/* only a call into a body binds parameters, a built-in hands back what it is given in the same context */
 	const returnedTo = DfgVertex.isFunctionCall(vertex) && !vertex.onlyBuiltin ? id : call;
 	/* an edge stating only a side effect on a call is neither handed back nor followed */

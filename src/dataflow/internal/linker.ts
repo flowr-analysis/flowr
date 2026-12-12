@@ -397,6 +397,14 @@ export type CalledFunctions = {
 	alternatives?:       boolean
 };
 
+const HandsBackFunction = Symbol('hands back a function');
+
+/** Whether the call hands back a function the program defines; kept until the graph changes, as every later call may ask it of the same one. */
+function handsBackFunction(graph: DataflowGraph, call: NodeId): boolean {
+	const known = graph.derivedUntilChanged(HandsBackFunction, () => new Map<NodeId, boolean>());
+	return getOrSet(known, call, () => Dataflow.targetsOf(graph, call, EdgeType.Returns).some(t => DfgVertex.isFunctionDefinition(graph.getVertex(t))));
+}
+
 /** Whether the call `info` may get its function from `target`, which it has the edge `e` to. */
 function mayBeFunctionSource(graph: DataflowGraph, info: DataflowGraphVertexFunctionCall, target: NodeId, e: DfEdge, unbound = false): boolean {
 	if(DfEdge.includesType(e, EdgeType.Calls | EdgeType.DefinedByOnCall)) {
@@ -411,7 +419,7 @@ function mayBeFunctionSource(graph: DataflowGraph, info: DataflowGraphVertexFunc
 		return false;
 	} else if(DfgVertex.hasOrigin(info, BuiltInProcName.Unnamed)) {
 		return true;
-	} else if(DfgVertex.isFunctionCall(vertex) && Dataflow.targetsOf(graph, target, EdgeType.Returns).some(t => DfgVertex.isFunctionDefinition(graph.getVertex(t)))) {
+	} else if(DfgVertex.isFunctionCall(vertex) && handsBackFunction(graph, target)) {
 		return false;
 	} else if(info.environment === undefined) {
 		/*

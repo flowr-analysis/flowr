@@ -5,6 +5,7 @@ import { log } from '../../util/log';
 import type { NodeToSlice, SliceResult } from './slicer-types';
 import type { Fingerprint } from './fingerprint';
 import { VisitingQueue } from './visiting-queue';
+import { UnusedDefaults } from './unused-defaults';
 import { assignmentHidingValue, callsRuledOutAt, printedClosures, deferringCall, handleReturns, includeCalleesOfDefinition, ruledOutInSlice, ruledOutVia, sliceForCall, sliceReachesFunctionInterface } from './slice-call';
 import { MaxContextDepth, methodOnlyEdges } from '../../dataflow/internal/dispatch-linking';
 import type { AstIdMap, NormalizedAst } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
@@ -89,6 +90,7 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 		}
 	}
 	const graph = sliceGraph ?? (direction === SliceDirection.Forward ? Dataflow.invertGraph(info.graph, ctx.env.makeCleanEnv()) : info.graph);
+	const defaults = direction === SliceDirection.Backward && sliceGraph === undefined ? new UnusedDefaults(graph, idMap, ctx, openedBodies) : undefined;
 	const emptyEnv = ctx.env.makeCleanEnv();
 	const basePrint = ctx.env.getCleanEnvFingerprint();
 	const queue = new VisitingQueue(options.threshold ?? 75, cache, graph, ctx.gas.scope(options.gas), [emptyEnv, basePrint]);
@@ -102,6 +104,8 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 	const cut: NodeToSlice[] = [];
 	const separatedWrite = (id: NodeId): boolean => info.graph.fileWritesPerCall?.has(id) === true
 		&& !openedBodies.has(RNode.findEnclosing(id, idMap, RFunctionDefinition.is) as NodeId);
+	/* the calls of which all that write within what they run are in the slice, whatever environment they are visited in */
+	const writesFollowed = new Set<NodeId>();
 	/* the dispatches within functions decided per call, as visited, and per call of such a function the dispatches it decides */
 	const dispatchVisits = new Map<NodeId, NodeToSlice>();
 	const dispatchesOfCall = new Map<NodeId, NodeId[]>();
@@ -170,6 +174,10 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 					queue.add(id, emptyEnv, basePrint, false);
 				}
 			}
+			/* last, as only then all calls that may evaluate a default are known */
+			if(!queue.nonEmpty()) {
+				defaults?.release().forEach(n => processNode(n));
+			}
 		} while(queue.nonEmpty());
 	}
 
@@ -199,7 +207,8 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 			dispatchVisits.set(id, current);
 			ruledOut = ruledOutInSlice(perCall, strictlyEnclosing, info.graph, queue, openedBodies);
 		}
-		const currentEdges = ruledOut === undefined ? reachable : withoutTypes(reachable, methodOnlyEdges(info.graph, id, ruledOut));
+		const dispatched = ruledOut === undefined ? reachable : withoutTypes(reachable, methodOnlyEdges(info.graph, id, ruledOut));
+		const currentEdges = defaults === undefined ? dispatched : withoutTypes(dispatched, defaults.edgesToHold(current, currentVertex, dispatched));
 		if(!enclosingHandled.has(strictlyEnclosing)) {
 			enclosingHandled.add(strictlyEnclosing);
 			definitionWithHolders(strictlyEnclosing, idMap, graph, trackCallees ? undefined : openedBodies).forEach(outer => enqueue(outer, emptyEnv, basePrint));
@@ -253,14 +262,17 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 			enqueue(printed, baseEnvironment, baseEnvFingerprint);
 		}
 		if(DfgVertex.isFunctionCall(currentVertex)) {
-			sliceForCall(current, currentVertex, info, queue, ctx, ruledOut);
+			sliceForCall(current, currentVertex, info, queue, ctx, ruledOut, defaults);
 			const hiding = direction === SliceDirection.Backward ? assignmentHidingValue(id, info, idMap) : undefined;
 			if(hiding !== undefined) {
 				enqueue(hiding, baseEnvironment, baseEnvFingerprint);
 			}
 			/* a built-in dispatching to a method of the program (`print(x)` running `print.foo`) changes the state as the calls within the method do */
 			const written = Array.isArray(currentVertex.origin) && !(currentVertex.origin as readonly string[]).includes('function') ? graph.ambientAccessOf(id)?.writes : undefined;
-			if(written !== undefined && written.size > 0) {
+			if(written !== undefined && written.size > 0 && !writesFollowed.has(id)) {
+				if(ruledOut === undefined) {
+					writesFollowed.add(id);
+				}
 				for(const inner of writesWithinCallees([id], graph, new Set(written.keys()), ruledOut)) {
 					enqueue(inner, emptyEnv, basePrint);
 				}

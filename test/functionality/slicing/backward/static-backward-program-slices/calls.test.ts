@@ -521,6 +521,69 @@ a()`, { minRVersion: MIN_VERSION_LAMBDA });
 			groupedDefault('Symbol default', false, 'f <- function(a, b = a) { b }\nv <- f(3)\nv', 'f <- function(a, b=a) b\nv <- f(3)\nv', '[1] 3');
 			groupedDefault('Call default', false, 'f <- function(a, b = length(a)) { b }\nv <- f(3)\nv', 'f <- function(a, b=length(a)) b\nv <- f(3)\nv', '[1] 1');
 		});
+		describe('Defaults the calls do not need', () => {
+			const caps: FlowrCapabilityId[] = [
+				'name-normal', ...BuiltInOperators.byName['<-'].capabilities, 'formals-default', 'numbers', 'newlines',
+				'implicit-return', 'normal-definition', 'unnamed-arguments', 'formals-named', 'call-normal'
+			];
+			const y = 'y <- 5\n';
+			const f = 'f <- function(x=y) x\n';
+			function defaultCase(name: string, code: string, criterion: SlicingCriterion, expected: string, out: string) {
+				assertSliced(label(name, caps), shell, code, [criterion], expected, { expectedOutput: out, expectedSliceOutput: out });
+			}
+			/* the argument is given, so the default is never evaluated */
+			defaultCase('positional', `${y}${f}a <- f(3)\na`, '4@a', `${f}a <- f(3)\na`, '[1] 3');
+			defaultCase('named', `${y}${f}a <- f(x=3)\na`, '4@a', `${f}a <- f(x=3)\na`, '[1] 3');
+			defaultCase('partially named', `${y}f <- function(xlong=y) xlong\na <- f(xl=3)\na`, '4@a', 'f <- function(xlong=y) xlong\na <- f(xl=3)\na', '[1] 3');
+			defaultCase('given by every call', `${y}${f}a <- f(3)\nb <- f(4)\na + b`, '5@+', `${f}a <- f(3)\nb <- f(4)\na + b`, '[1] 7');
+			defaultCase('by a call in a function', `${y}${f}h <- function(v) f(v)\na <- h(3)\na`, '5@a', `${f}h <- function(v) f(v)\na <- h(3)\na`, '[1] 3');
+			defaultCase('by a pipe', `${y}${f}a <- 3 |> f()\na`, '4@a', `${f}a <- 3 |> f()\na`, '[1] 3');
+			defaultCase('call in the default', 'g <- function() 1\nf <- function(x=g()) x\na <- f(3)\na', '4@a', 'f <- function(x=g()) x\na <- f(3)\na', '[1] 3');
+			defaultCase('only the other default', `${y}z <- 6\nf <- function(x=y, w=z) x + w\na <- f(3)\na`, '5@a', 'z <- 6\nf <- function(x=y, w=z) x + w\na <- f(3)\na', '[1] 9');
+			defaultCase('named next to dots', `${y}${f}h <- function(...) f(..., x=3)\na <- h()\na`, '5@a', `${f}h <- function(...) f(..., x=3)\na <- h()\na`, '[1] 3');
+			/* the default may be evaluated */
+			function keepsAll(name: string, code: string, criterion: SlicingCriterion, out: string) {
+				defaultCase(name, code, criterion, code, out);
+			}
+			keepsAll('omitted', `${y}${f}a <- f()\na`, '4@a', '[1] 5');
+			keepsAll('omitted by one of two calls', `${y}${f}a <- f(3)\nb <- f()\na + b`, '5@+', '[1] 8');
+			keepsAll('omitted by the first of two calls', `${y}${f}a <- f()\nb <- f(3)\na + b`, '5@+', '[1] 8');
+			keepsAll('empty argument', `${y}f <- function(p, x=y) p + x\na <- f(1, )\na`, '4@a', '[1] 6');
+			keepsAll('empty dots', `${y}${f}h <- function(...) f(...)\na <- h()\na`, '5@a', '[1] 5');
+			keepsAll('omitted by the recursive call', `${y}f <- function(n, x=y) if(n > 0) f(n - 1) else\n    x\na <- f(1, 3)\na`, '5@a', '[1] 5');
+			keepsAll('also read by a closure of the body', `${y}f <- function(x=y) function() x + y\ng <- f(3)\na <- g()\na`, '5@a', '[1] 8');
+			keepsAll('also read by the body', `${y}f <- function(x=y) x + y\na <- f(3)\na`, '4@a', '[1] 8');
+			keepsAll('used by another default', `${y}f <- function(x=y, w=x) w\na <- f()\na`, '4@a', '[1] 5');
+			keepsAll('called by a built-in', `${y}f <- function(p, x=y) p + x\na <- sapply(1, f)\na`, '4@a', '[1] 6');
+			keepsAll('called with a list of arguments', `${y}${f}a <- do.call(f, list())\na`, '4@a', '[1] 5');
+			keepsAll('called by a parameter', `${y}${f}h <- function(k) k()\na <- h(f) + f(3)\na`, '5@a', '[1] 8');
+			keepsAll('looked up by a helper', `${y}pick <- function(arg) eval(formals(sys.function(sys.parent()))[[deparse(substitute(arg))]])\nf <- function(x=y) pick(x)\na <- f(3)\na`, '5@a', '[1] 5');
+			keepsAll('bound later in a factory', `${y}mk <- function(d=y) function(n, m=d) n + m\nh <- mk()\na <- h(1)\na`, '5@a', '[1] 6');
+			keepsAll('dots handed on in a closure', `${y}f <- function(p, x=y) p + x\nw <- function(...) sapply(1, function(i) f(...))\na <- w(1)\na`, '5@a', '[1] 6');
+			keepsAll('mutual recursion', `${y}even <- function(n, x=y) if(n == 0) x else\n    odd(n - 1)\nodd <- function(n, x=y) if(n == 0) -x else\n    even(n - 1)\na <- even(3, 1)\na`, '7@a', '[1] -5');
+			keepsAll('evaluated captured call', `${y}f <- function(p, x=y) p + x\na <- eval(quote(f(1))) + f(1, 2)\na`, '4@a', '[1] 9');
+			keepsAll('stored in an environment', `${y}f <- function(p, x=y) p + x\ne <- new.env()\ne$f <- f\na <- e$f(1)\na`, '6@a', '[1] 6');
+			keepsAll('omitted by a loop iteration', `${y}f <- function(p, x=y) p + x\na <- 0\nfor(i in 1:3)\n    a <- if(i == 2) f(a) else\n        f(a, 1)\na`, '7@a', '[1] 7');
+			keepsAll('also read further down', 'z <- 7\nu <- function() z\nf <- function(p=1, x=u()) p + x\ng <- function(v=z, ...) f(v, ...)\na <- g(1)\na', '6@a', '[1] 8');
+			keepsAll('second call of a closure', `${y}f <- function(p) function(q=y) p + q\ng <- function(v, b) f(v)\nb <- f(1)\nif(is.function(b)) b <- b()\na <- g(b, 3)\nif(is.function(a)) a <- a()\na`, '8@a', '[1] 11');
+			defaultCase('default of a default', `${y}f <- function(x=z, z=y) x\na <- f(1)\na`, '4@a', 'f <- function(x=z, z=y) x\na <- f(1)\na', '[1] 1');
+			defaultCase('factory given the default', `${y}mk <- function(d=y) function(n, m=d) n + m\nh <- mk(2)\na <- h(1)\na`, '5@a', 'mk <- function(d=y) function(n, m=d) n + m\nh <- mk(2)\na <- h(1)\na', '[1] 3');
+			keepsAll('match.arg evaluates the default', 'ch <- c("a", "b")\nf <- function(x=ch) match.arg(x)\na <- f("b")\na', '4@a', '[1] "b"');
+			const nested = `${y}u <- function() y\nf <- function(p) p + u()\n`;
+			keepsAll('read further down by a list entry', `${nested}a <- list(h = f)$h(1)\na`, '5@a', '[1] 6');
+			keepsAll('read further down by an indexed list entry', `${nested}a <- list(f)[[1]](1)\na`, '5@a', '[1] 6');
+			keepsAll('read further down by a list a function returns', `${nested}mk <- function() list(h = f)\na <- mk()$h(1)\na`, '6@a', '[1] 6');
+			keepsAll('read further down by a nested list entry', `${nested}a <- list(list(h = f))[[1]]$h(1)\na`, '5@a', '[1] 6');
+			keepsAll('function replaced after its caller ran', `${nested}g <- function(v) f(v)\na <- g(1)\nf <- function(p) p\na`, '7@a', '[1] 6');
+			keepsAll('every function replaced after the call', `${nested}g <- function(v) f(v)\na <- g(1)\nu <- function() 0\nf <- function(p) p\na`, '8@a', '[1] 6');
+			defaultCase('read further down by a built-in, replaced later', `${nested}a <- integrate(function(v) v * 0 + f(0), 0, 1, stop.on.error=FALSE)$value\ny <- 6\na`, '6@a', `${nested}a <- integrate(function(v) v * 0 + f(0), 0, 1, stop.on.error=FALSE)$value\na`, '[1] 5');
+			keepsAll('body rebinds what the default reads', `${y}f <- function(p, x=y) {\n        y <- x\n        y + p\n    }\na <- f(1)\na`, '7@a', '[1] 6');
+			keepsAll('body rebinds it after using the parameter', `${y}f <- function(x=y) {\n        b <- x\n        y <- 2\n        x + b + y\n    }\na <- f()\na`, '8@a', '[1] 12');
+			defaultCase('body binds it first', `${y}f <- function(x=y) {\n        y <- 2\n        x\n    }\na <- f()\na`, '7@a', 'f <- function(x=y) {\n        y <- 2\n        x\n    }\na <- f()\na', '[1] 2');
+			keepsAll('taken from the code of the function', `${y}f <- function(x=y) eval(formals(f)$x)\na <- f(3)\na`, '4@a', '[1] 5');
+			keepsAll('evaluated with the frame', `${y}f <- function(x=y) as.list(environment())$x\na <- f()\na`, '4@a', '[1] 5');
+			defaultCase('given in the frame', `${y}f <- function(x=y) as.list(environment())$x\na <- f(3)\na`, '4@a', 'f <- function(x=y) as.list(environment())$x\na <- f(3)\na', '[1] 3');
+		});
 		describe('Grouped Conditions and Vectors', () => {
 			const caps: FlowrCapabilityId[] = [
 				'name-normal', ...BuiltInOperators.byName['<-'].capabilities, 'grouping', 'numbers', 'newlines'

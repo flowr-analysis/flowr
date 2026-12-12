@@ -1,8 +1,9 @@
 import type { NodeToSlice } from './slicer-types';
 import type { VisitingQueue } from './visiting-queue';
+import type { UnusedDefaults } from './unused-defaults';
 import { guard } from '../../util/assert';
 import { envFingerprint, type Fingerprint } from './fingerprint';
-import { getAllLinkedFunctionDefinitions } from '../../dataflow/internal/linker';
+import { getAllLinkedFunctionDefinitions, LinkedFunctionResolver } from '../../dataflow/internal/linker';
 import {
 	type CallRuledOut,
 	type DataflowGraphVertexFunctionCall,
@@ -35,6 +36,12 @@ const NoCallTargets: ReadonlySet<DataflowGraphVertexInfo> = new Set();
 
 const linkedByGraph = new WeakMap<DataflowGraph, Map<BrandedIdentifier, ReadonlySet<DataflowGraphVertexInfo>>>();
 
+/** The function definitions `ids` lead to: nothing changes the graph while slicing, so all calls share the walks there. */
+function definitionsReachedFrom(ids: readonly NodeId[], graph: DataflowGraph): ReadonlySet<Required<DataflowGraphVertexFunctionDefinition>> {
+	const reads = new Set(ids);
+	return (graph.sharedTargetWalks(g => new LinkedFunctionResolver(g))?.resolve(reads) ?? getAllLinkedFunctionDefinitions(reads, graph))[0];
+}
+
 function linkedFunctionsOf(defs: readonly NodeId[], graph: DataflowGraph): ReadonlySet<DataflowGraphVertexInfo> {
 	let known = linkedByGraph.get(graph);
 	if(known === undefined) {
@@ -43,7 +50,7 @@ function linkedFunctionsOf(defs: readonly NodeId[], graph: DataflowGraph): Reado
 	const key = defs.join(';');
 	let linked = known.get(key);
 	if(linked === undefined) {
-		known.set(key, linked = getAllLinkedFunctionDefinitions(new Set(defs), graph)[0]);
+		known.set(key, linked = definitionsReachedFrom(defs, graph));
 	}
 	return linked;
 }
@@ -64,18 +71,26 @@ export function getAllFunctionCallTargetsForSlice(dataflowGraph: DataflowGraph, 
 }
 
 function linkCallTargets(
+	current: NodeToSlice,
 	onlyForSideEffects: boolean,
 	functionCallTargets: ReadonlySet<DataflowGraphVertexInfo>,
 	activeEnvironment: REnvironmentInformation,
 	activeEnvironmentFingerprint: () => Fingerprint,
-	queue: VisitingQueue
+	queue: VisitingQueue,
+	defaults: UnusedDefaults | undefined
 ): void {
 	for(const functionCallTarget of functionCallTargets as ReadonlySet<DataflowGraphVertexFunctionDefinition>) {
 		/* a call kept only for what it does needs what its function reads, not what it returns */
 		for(const exitPoint of onlyForSideEffects ? [] : functionCallTarget.exitPoints) {
 			queue.add(exitPoint.nodeId, activeEnvironment, activeEnvironmentFingerprint(), false);
 		}
+		for(const value of defaults?.evaluatedUnnamed(functionCallTarget.id, current) ?? []) {
+			queue.add(value, activeEnvironment, activeEnvironmentFingerprint(), false);
+		}
 		for(const openIn of functionCallTarget.subflow.in) {
+			if(defaults?.holds(functionCallTarget.id, openIn.nodeId, current)) {
+				continue;
+			}
 			for(const res of openIn.name ? Resolve.byName(openIn.name, activeEnvironment) ?? [] : []) {
 				updatePotentialAddition(queue, functionCallTarget.id, res.nodeId, activeEnvironment, activeEnvironmentFingerprint());
 			}
@@ -86,14 +101,16 @@ function linkCallTargets(
 /**
  * Links the call `callerInfo` to the definitions it resolves to, or to the closures of its arguments if it resolves to none.
  * @param ruledOut - the methods the dispatch of the call does not run in this slice, beyond those it never runs
+ * @param defaults - the defaults the slice does not need, told about the functions the call runs
  */
-export function sliceForCall(current: NodeToSlice, callerInfo: DataflowGraphVertexFunctionCall, { graph }: DataflowInformation, queue: VisitingQueue, ctx: ReadOnlyFlowrAnalyzerContext, ruledOut?: ReadonlySet<NodeId>): void {
+export function sliceForCall(current: NodeToSlice, callerInfo: DataflowGraphVertexFunctionCall, { graph }: DataflowInformation, queue: VisitingQueue, ctx: ReadOnlyFlowrAnalyzerContext, ruledOut?: ReadonlySet<NodeId>, defaults?: UnusedDefaults): void {
 	const [functionCallTargets, activeEnvironment] = getAllFunctionCallTargetsForSlice(graph, callerInfo, current.baseEnvironment, ctx, ruledOut);
 	/* hashing the environment is expensive, so only a call that links something pays for it */
 	let fingerprint: Fingerprint | undefined;
 	const activeEnvironmentFingerprint = () => fingerprint ??= activeEnvironment === current.baseEnvironment ? current.envFingerprint : envFingerprint(activeEnvironment);
 	if(functionCallTargets.size > 0) {
-		linkCallTargets(current.onlyForSideEffects, functionCallTargets, activeEnvironment, activeEnvironmentFingerprint, queue);
+		functionCallTargets.forEach(t => defaults?.enter(t.id, callerInfo.id));
+		linkCallTargets(current, current.onlyForSideEffects, functionCallTargets, activeEnvironment, activeEnvironmentFingerprint, queue, defaults);
 		return;
 	}
 	/*
@@ -108,7 +125,9 @@ export function sliceForCall(current: NodeToSlice, callerInfo: DataflowGraphVert
 	for(const arg of callerInfo.args) {
 		const reference = FunctionArgument.getReference(arg);
 		if(reference && !Dataflow.hasEdge(graph, callerInfo.id, reference, EdgeType.Returns)) {
-			linkCallTargets(false, linkedFunctionsOf([reference], graph), activeEnvironment, activeEnvironmentFingerprint, queue);
+			const handed = linkedFunctionsOf([reference], graph);
+			handed.forEach(t => defaults?.enter(t.id, undefined));
+			linkCallTargets(current, false, handed, activeEnvironment, activeEnvironmentFingerprint, queue, defaults);
 		}
 	}
 }
@@ -344,7 +363,7 @@ export function printedClosures(id: NodeId, graph: DataflowGraph, idMap: AstIdMa
 	}
 	return Dataflow.targetsOf(graph, id, EdgeType.Reads).filter(printer => printer !== id && prints(printer, 'writes')).flatMap(printer => {
 		const called = Dataflow.calleeIdsOf(graph, printer);
-		return [...getAllLinkedFunctionDefinitions(new Set([printer]), graph)[0]].filter(closure => !called.includes(closure.id))
+		return [...definitionsReachedFrom([printer], graph)].filter(closure => !called.includes(closure.id))
 			.flatMap(closure => [...RNode.collectAllIds(idMap.get(closure.id))].filter(n => graph.hasVertex(n)));
 	});
 }

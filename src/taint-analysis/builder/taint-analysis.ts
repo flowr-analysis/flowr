@@ -10,9 +10,11 @@ import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-a
 import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { SourceLocation } from '../../util/range';
 import { guard, isNotUndefined } from '../../util/assert';
-import { buildFindingContext, renderReport } from './report-template';
+import { buildFindingContext, renderReport, withTaintOrigins } from './report-template';
 import type { TaintConditionFunction, TaintRole } from '../taint-mapping';
 import type { TaintFnCategory } from '../function-categories';
+import { CallProvenanceTracker, type TaintProvenanceTracker } from '../provenance/taint-provenance-tracker';
+import { TaintProvenanceGraph } from '../provenance/taint-provenance-graph';
 
 /** Information passed to a {@link FnCallHook} for each function call visited during taint analysis. */
 export interface FnCallHookInfo {
@@ -54,11 +56,13 @@ export interface TaintFinding {
 /** Result of running a taint analysis, containing the final abstract domain state and any findings. */
 export interface TaintInferenceResult {
 	/** The final abstract domain state after running the taint analysis visitor */
-	domains:  StateAbstractDomain<AnyAbstractDomain>
+	domains:     StateAbstractDomain<AnyAbstractDomain>
 	/** The message describing the findings */
-	msg?:     string
+	msg?:        string
 	/** The findings produced by the analysis, i.e. one per AST node whose inferred taint reached Bottom */
-	findings: TaintFinding[]
+	findings:    TaintFinding[]
+	/** The tracker that recorded the provenance and the resulting graph */
+	provenance?: { tracker: TaintProvenanceTracker, graph: TaintProvenanceGraph }
 }
 
 /**
@@ -75,6 +79,12 @@ export interface TaintAnalysisBuilder<Defs extends readonly string[]> {
 
 	/** Add a callback hook that is invoked for each function call mapping during taint analysis. */
 	withHook(fnCallHook: FnCallHook): this;
+
+	/**
+	 * Record where the taints stem from, available as `provenance` of the results and explained in the message of each finding.
+	 * @param createTracker - Creates the tracker for each analysis, by default a {@link CallProvenanceTracker}
+	 */
+	withProvenance(createTracker?: () => TaintProvenanceTracker): this;
 
 	/** Add a predefined taint analysis by name. */
 	addPredefined<Name extends AnyPredefinedTaintAnalysisName>(...names: Name[]): RunnableTaintAnalysis<readonly [...Defs, Name]>;
@@ -104,6 +114,7 @@ export class TaintAnalysis<Defs extends readonly string[] = []> implements Runna
 	private readonly defs:       RunnableTaintAnalysisDefinition<Defs[number]>[] = [];
 	private readonly categories: TaintFnCategory[] = [];
 	private fnCallHook:          FnCallHook | undefined;
+	private createTracker:       (() => TaintProvenanceTracker) | undefined;
 
 	private constructor(analyzer?: ReadonlyFlowrAnalysisProvider) {
 		this.analyzer = analyzer;
@@ -125,6 +136,11 @@ export class TaintAnalysis<Defs extends readonly string[] = []> implements Runna
 
 	public withHook(fnCallHook: FnCallHook): this {
 		this.fnCallHook = fnCallHook;
+		return this;
+	}
+
+	public withProvenance(createTracker: () => TaintProvenanceTracker = () => new CallProvenanceTracker()): this {
+		this.createTracker = createTracker;
 		return this;
 	}
 
@@ -153,12 +169,14 @@ export class TaintAnalysis<Defs extends readonly string[] = []> implements Runna
 		const dfg = (await analyzer.dataflow()).graph;
 		const ctx = analyzer.inspectContext();
 		for(const def of this.defs) {
+			const provenanceTracker = this.createTracker?.();
 			const baseConfig: TaintVisitorConfiguration = {
 				controlFlow:   await analyzer.controlflow(),
 				ctx:           ctx,
 				dfg:           dfg,
 				normalizedAst: await analyzer.normalize(),
 				fnCallHook:    this.wrapFnCallHook(this.fnCallHook, def.name, dfg, ctx),
+				provenanceTracker,
 			};
 
 			const interpreter = def.createVisitor(baseConfig, this.categories);
@@ -167,17 +185,22 @@ export class TaintAnalysis<Defs extends readonly string[] = []> implements Runna
 			const endState = def.resultState(interpreter);
 			const report = def.msg;
 			const idMap = baseConfig.normalizedAst.idMap;
+			const provenanceGraph = provenanceTracker?.graph(dfg, id => endState.get(id));
 			const findings: TaintFinding[] = report === undefined ? [] : endState.getBottomNodes().map(nodeId => {
 				const node = idMap.get(nodeId);
 				const loc = SourceLocation.fromNode(node);
-				return typeof report === 'function'
-					? { nodeId, loc, msg: renderReport(report, buildFindingContext(def.name, nodeId, node, loc)) }
-					: { nodeId, loc };
+				if(typeof report !== 'function') {
+					return { nodeId, loc };
+				}
+				const origins = provenanceGraph === undefined ? [] : TaintProvenanceGraph.origins(provenanceGraph, nodeId);
+				const finding = buildFindingContext(def.name, nodeId, node, loc, origins);
+				return { nodeId, loc, msg: withTaintOrigins(renderReport(report, finding), finding) };
 			});
 
 			// If the report message is a constant string, save it only once
 			const msg = typeof report === 'string' ? report : undefined;
-			results.set(def.name, { domains: endState, msg, findings });
+			const provenance = provenanceTracker === undefined || provenanceGraph === undefined ? undefined : { tracker: provenanceTracker, graph: provenanceGraph };
+			results.set(def.name, { domains: endState, msg, findings, provenance });
 		}
 		return results;
 	}

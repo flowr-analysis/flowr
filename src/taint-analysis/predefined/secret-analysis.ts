@@ -107,8 +107,16 @@ const strongestSecret = strongest(Secret, Credential, FileContent, Response);
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value : [value]).filter(v => typeof v === 'string');
 
 /** the response to a request carrying a secret: a token endpoint answers with a new secret */
-const responseTaint: TaintConditionFunction<typeof secretDomain> = ([url], taints) =>
-	!isSecret(taints) ? strongestSecret([], taints) : typeof url === 'string' && TokenUrlPattern.test(url) ? Secret : Response;
+const responseTaint: TaintConditionFunction<typeof secretDomain> = ([url], taints, provenance) => {
+	if(!isSecret(taints)) {
+		return strongestSecret([], taints, provenance);
+	}
+	if(typeof url === 'string' && TokenUrlPattern.test(url)) {
+		provenance.meta.note('token endpoint');
+		return Secret;
+	}
+	return Response;
+};
 
 /** a response is secret only from a token endpoint, the credentials it keeps are not part of its body */
 const bodyTaint = strongest(Secret, FileContent);
@@ -133,15 +141,26 @@ export interface SecretAnalysisOptions {
 
 /** The {@link secretAnalysis}, extended by the given options */
 export function createSecretAnalysis({ credentialNamePattern = CredentialNamePattern, sources = [], declassifiers = [], sinks = DefaultSecretSinks, fileTrust = FileTrust.None, secretFiles, trustedFiles }: SecretAnalysisOptions = {}) {
-	const fileTaint: TaintConditionFunction<typeof secretDomain> = ([path]) => {
+	const fileTaint: TaintConditionFunction<typeof secretDomain> = ([path], _taints, provenance) => {
 		const paths = strings(path);
 		if(paths.some(p => CredentialFilePattern.test(p) || secretFiles?.test(p))) {
+			provenance.meta.note('credential file');
 			return Secret;
 		}
 		return fileTrust === FileTrust.CredentialFiles || (paths.length > 0 && paths.every(p => trustedFiles?.test(p))) ? Top : FileContent;
 	};
-	const credentialNameTaint: TaintConditionFunction<typeof secretDomain> = ([name]) =>
-		strings(name).length === 0 || strings(name).some(n => credentialNamePattern.test(n)) ? Secret : Top;
+	const credentialNameTaint: TaintConditionFunction<typeof secretDomain> = ([name], _taints, provenance) => {
+		const names = strings(name);
+		if(names.length === 0) {
+			provenance.meta.note('unknown variable name');
+			return Secret;
+		}
+		if(names.some(n => credentialNamePattern.test(n))) {
+			provenance.meta.note('named like a credential');
+			return Secret;
+		}
+		return Top;
+	};
 	const sinksOf = (keep: (sink: SecretSink) => boolean) => sinks.filter(keep).flatMap(s => s.fns);
 	return TaintAnalysisDefinition.create('secret', secretDomain)
 		.on(TaintFnCategory.pureAlias)

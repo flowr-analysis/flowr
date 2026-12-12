@@ -36,12 +36,15 @@ const normalizationSources: TaintMapping<typeof normalizationDomain>[] = [
 		condition:  {
 			argValues:     [{ pos: 1, name: 'center', default: true }, { pos: 2, name: 'scale', default: true }],
 			argDefinition: [{ pos: 0, name: 'x' }],
-			conditionFn:   ([center, scale], [taint]) => {
+			conditionFn:   ([center, scale], [taint], provenance) => {
 				if(center === true && scale === true) {
+					provenance.meta.note('center = TRUE, scale = TRUE');
 					return ZScore;
 				} else if(center === true) {
+					provenance.meta.note('center = TRUE, scale is not TRUE');
 					return ZeroCentered;
 				} else if(center === false && scale === false) {
+					provenance.meta.note('center = FALSE, scale = FALSE');
 					return taint.value ?? Top;
 				}
 				return Top;

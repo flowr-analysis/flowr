@@ -1,0 +1,70 @@
+<!DOCTYPE html><html class="default" lang="en" data-base="../"><head><meta charset="utf-8"/><meta http-equiv="x-ua-compatible" content="IE=edge"/><title>countOrdersOverStates | @eagleoutice/flowr - v2.17.22</title><meta name="description" content="Documentation for @eagleoutice/flowr"/><meta name="viewport" content="width=device-width, initial-scale=1"/><link rel="stylesheet" href="../assets/style.css"/><link rel="stylesheet" href="../assets/highlight.css"/><script defer src="../assets/main.js"></script><script async src="../assets/icons.js" id="tsd-icons-script"></script><script async src="../assets/search.js" id="tsd-search-script"></script><script async src="../assets/navigation.js" id="tsd-nav-script"></script><script async src="../assets/hierarchy.js" id="tsd-hierarchy-script"></script></head><body><script>document.documentElement.dataset.theme = localStorage.getItem("tsd-theme") || "os";document.body.style.display="none";setTimeout(() => window.app?app.showPage():document.body.style.removeProperty("display"),500)</script><header class="tsd-page-toolbar">
+<div class="tsd-toolbar-contents container"><a href="../index.html" class="title">@eagleoutice/flowr - v2.17.22</a>
+<div id="tsd-toolbar-links"></div><button id="tsd-search-trigger" class="tsd-widget" aria-label="Search"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-search"></use></svg></button><dialog id="tsd-search" aria-label="Search"><input role="combobox" id="tsd-search-input" aria-controls="tsd-search-results" aria-autocomplete="list" aria-expanded="true" autocapitalize="off" autocomplete="off" placeholder="Search the docs" maxLength="100"/>
+<ul role="listbox" id="tsd-search-results"></ul>
+<div id="tsd-search-status" aria-live="polite" aria-atomic="true">
+<div>Preparing search index...</div></div></dialog><a href="#" class="tsd-widget menu" id="tsd-toolbar-menu-trigger" data-toggle="menu" aria-label="Menu"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-menu"></use></svg></a></div></header>
+<div class="container container-main">
+<div class="col-content">
+<div class="tsd-page-title">
+<ul class="tsd-breadcrumb" aria-label="Breadcrumb">
+<li><a href="../modules/src_notebook_order-count.html">src/notebook/order-count</a></li>
+<li><a href="" aria-current="page">countOrdersOverStates</a></li></ul>
+<h1>Function countOrdersOverStates</h1></div>
+<section class="tsd-panel">
+<ul class="tsd-signatures">
+<li class="">
+<div class="tsd-signature tsd-anchor-link" id="countordersoverstates"><span class="tsd-kind-call-signature">countOrdersOverStates</span><span class="tsd-signature-symbol">(</span><br/>    <span class="tsd-kind-parameter">facts</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-keyword">readonly</span> <a href="../interfaces/src_notebook_cell-facts-model.CellFacts.html" class="tsd-signature-type tsd-kind-interface">CellFacts</a><span class="tsd-signature-symbol">[]</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">states</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">seconds</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">runs</span><span class="tsd-signature-symbol">?:</span> <a href="../enums/src_notebook_runs-per-cell.RunsPerCell.html" class="tsd-signature-type tsd-kind-enum">RunsPerCell</a> <span class="tsd-signature-symbol">|</span> <a href="../interfaces/src_notebook_runs-per-cell.CellRuns.html" class="tsd-signature-type tsd-kind-interface">CellRuns</a><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">moves</span><span class="tsd-signature-symbol">?:</span> <a href="../enums/src_notebook_runs-per-cell.CellMoves.html" class="tsd-signature-type tsd-kind-enum">CellMoves</a><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">apart</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">,</span><br/><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <a href="../interfaces/src_notebook_order-count.ExactOrderCount.html" class="tsd-signature-type tsd-kind-interface">ExactOrderCount</a> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span><a href="#countordersoverstates" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
+<div class="tsd-description">
+<div class="tsd-comment tsd-typography"><p>Counts exactly the orders that run every cell once, as <a href="src_notebook_order-search.countOrders.html" class="tsd-kind-function">countOrders</a> does without a limit, by a search over the
+states of the session that remembers the count from each state, as model counters do with their components:</p>
+<ul>
+<li>The orders from a state are the sum, over each cell that may run next, of those from the state it leads to, as
+<a href="src_notebook_cell-session.missingIn.html" class="tsd-kind-function">missingIn</a> and <a href="src_notebook_cell-session.run.html" class="tsd-kind-function">run</a> look at the session and nothing else, and <a href="src_notebook_runs-per-cell.mayMove.html" class="tsd-kind-function">mayMove</a> at the last cell (with
+<code>moves</code>). A state from which some cell never may run (see <a href="src_notebook_order-search.mayComplete.html" class="tsd-kind-function">mayComplete</a>) has none.</li>
+<li>A state is the cells left and of the session only the keys they read (see <a href="src_notebook_order-count.sessionAccess.html" class="tsd-kind-function">sessionAccess</a>), as no other key
+decides what they do; so on a fixed order of needs the states are the downsets of the needs.</li>
+<li>With <code>apart</code> (and <code>moves</code> allowing any), the cells left split into parts that do not interact: a key ties those left
+that read it to those left that write it, unless it is settled (the session holds it, and every write left puts back
+what a reader sees there, see <a href="src_notebook_order-count.writesPlainly.html" class="tsd-kind-function">writesPlainly</a>, as a second <code>library(dplyr)</code> does, or the session does not hold it
+and every write left only takes it away, see <a href="src_notebook_order-count.onlyRemoves.html" class="tsd-kind-function">onlyRemoves</a>). Nor does it tie a cell that reads it only for needs
+met for good (the session binds what they want to a plain value no write left changes, and none of their keys holds a
+function now or later): they stay met whatever runs, as the needs of a call to a function any of several loaded packages
+may provide do once one of them is loaded. No cell of one part then sees
+what a cell of another does, so an order is valid iff its restriction to each part is (Mazurkiewicz traces), and the
+orders are the ways to interleave the parts, <code>n! / (n_1! ··· n_k!)</code>, times the product of their orders. As this holds
+in each state, cells that only read what a cell before set up count over the sum of their states, not their product.</li>
+</ul>
+<p><code>undefined</code> unless every cell runs exactly once, or once the count went through more than <code>states</code> states or took
+longer than <code>seconds</code>, so that the caller falls back to a bound (see <a href="src_notebook_order-count.boundOrders.html" class="tsd-kind-function">boundOrders</a>).</p>
+</div>
+<div class="tsd-parameters">
+<h4 class="tsd-parameters-title">Parameters</h4>
+<ul class="tsd-parameter-list">
+<li><span><span class="tsd-kind-parameter">facts</span>: <span class="tsd-signature-keyword">readonly</span> <a href="../interfaces/src_notebook_cell-facts-model.CellFacts.html" class="tsd-signature-type tsd-kind-interface">CellFacts</a><span class="tsd-signature-symbol">[]</span></span></li>
+<li><span><span class="tsd-kind-parameter">states</span>: <span class="tsd-signature-type">number</span></span></li>
+<li><span><span class="tsd-kind-parameter">seconds</span>: <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol"> = Infinity</span></span></li>
+<li><span><span class="tsd-kind-parameter">runs</span>: <a href="../enums/src_notebook_runs-per-cell.RunsPerCell.html" class="tsd-signature-type tsd-kind-enum">RunsPerCell</a> <span class="tsd-signature-symbol">|</span> <a href="../interfaces/src_notebook_runs-per-cell.CellRuns.html" class="tsd-signature-type tsd-kind-interface">CellRuns</a><span class="tsd-signature-symbol"> = RunsPerCell.Once</span></span></li>
+<li><span><span class="tsd-kind-parameter">moves</span>: <a href="../enums/src_notebook_runs-per-cell.CellMoves.html" class="tsd-signature-type tsd-kind-enum">CellMoves</a><span class="tsd-signature-symbol"> = CellMoves.Any</span></span></li>
+<li><span><span class="tsd-kind-parameter">apart</span>: <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol"> = true</span></span></li></ul></div>
+<h4 class="tsd-returns-title">Returns <a href="../interfaces/src_notebook_order-count.ExactOrderCount.html" class="tsd-signature-type tsd-kind-interface">ExactOrderCount</a> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span></h4><aside class="tsd-sources">
+<ul>
+<li>Defined in <a href="https://github.com/flowr-analysis/flowr/blob/6a6ccd2e83de05b3f2550b96ca1448ec2dc3bd77/src/notebook/order-count.ts#L501">src/notebook/order-count.ts:501</a></li></ul></aside></div></li></ul></section></div>
+<div class="col-sidebar">
+<div class="page-menu">
+<div class="tsd-navigation settings">
+<details class="tsd-accordion"><summary class="tsd-accordion-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
+<h3>Settings</h3></summary>
+<div class="tsd-accordion-details">
+<div class="tsd-filter-visibility"><span class="settings-label">Member Visibility</span>
+<ul id="tsd-filter-options">
+<li class="tsd-filter-item"><label class="tsd-filter-input"><input type="checkbox" id="tsd-filter-protected" name="protected" checked/><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect class="tsd-checkbox-background" width="30" height="30" x="1" y="1" rx="6" fill="none"></rect><path class="tsd-checkbox-checkmark" d="M8.35422 16.8214L13.2143 21.75L24.6458 10.25" stroke="none" stroke-width="3.5" stroke-linejoin="round" fill="none"></path></svg><span>Protected</span></label></li>
+<li class="tsd-filter-item"><label class="tsd-filter-input"><input type="checkbox" id="tsd-filter-inherited" name="inherited" checked/><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect class="tsd-checkbox-background" width="30" height="30" x="1" y="1" rx="6" fill="none"></rect><path class="tsd-checkbox-checkmark" d="M8.35422 16.8214L13.2143 21.75L24.6458 10.25" stroke="none" stroke-width="3.5" stroke-linejoin="round" fill="none"></path></svg><span>Inherited</span></label></li>
+<li class="tsd-filter-item"><label class="tsd-filter-input"><input type="checkbox" id="tsd-filter-external" name="external" checked/><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect class="tsd-checkbox-background" width="30" height="30" x="1" y="1" rx="6" fill="none"></rect><path class="tsd-checkbox-checkmark" d="M8.35422 16.8214L13.2143 21.75L24.6458 10.25" stroke="none" stroke-width="3.5" stroke-linejoin="round" fill="none"></path></svg><span>External</span></label></li></ul></div>
+<div class="tsd-theme-toggle"><label class="settings-label" for="tsd-theme">Theme</label><select id="tsd-theme"><option value="os">OS</option><option value="light">Light</option><option value="dark">Dark</option></select></div></div></details></div></div>
+<div class="site-menu">
+<nav class="tsd-navigation"><a href="../modules.html">@eagleoutice/flowr - v2.17.22</a>
+<ul class="tsd-small-nested-navigation" id="tsd-nav-container">
+<li>Loading...</li></ul></nav></div></div></div><footer>
+<p class="tsd-generator">Generated using <a href="https://typedoc.org/" target="_blank">TypeDoc</a></p></footer>
+<div class="overlay"></div></body></html>

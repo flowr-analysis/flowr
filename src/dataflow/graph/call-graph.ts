@@ -18,6 +18,9 @@ import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { Identifier, type BrandedIdentifier } from '../environments/identifier';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { Dataflow } from './df-helper';
+import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RAccess } from '../../r-bridge/lang-4.x/ast/model/nodes/r-access';
+import { InstanceMethods } from '../fn/instance-methods';
 import { isWithinArgumentOf, LinkedFunctionResolver } from '../internal/linker';
 
 /** A call graph is a dataflow graph where all vertices are function calls. */
@@ -31,6 +34,8 @@ export interface State {
 	potentials: [NodeId, Set<NodeId>][]
 	/** shares what the calls of the graph target between them */
 	resolver:   LinkedFunctionResolver
+	/** what the methods of a class reach through their instance (`self$m()`) */
+	instances:  InstanceMethods
 }
 
 /**
@@ -101,6 +106,27 @@ export function fallbackUntargetedCall(vtx: Pick<DataflowGraphVertexFunctionCall
 	return collected;
 }
 
+/** The processors whose calls run a function they are handed. */
+const RunsHanded: readonly BuiltInProcName[] = [BuiltInProcName.Apply, BuiltInProcName.PurrrFormula, BuiltInProcName.Try];
+
+/** The methods a call runs through the instance of the method it is written in: `self$m()`, `self$b` for an active binding `b`, and `lapply(x, self$m)`. */
+function methodsCalledThroughInstance(vtx: DataflowGraphVertexFunctionCall, graph: DataflowGraph, { instances }: State): Required<DataflowGraphVertexFunctionDefinition>[] {
+	const node = graph.idMap?.get(vtx.id);
+	const methods: NodeId[] = [];
+	if(RFunctionCall.isUnnamed(node) && RAccess.is(node.calledFunction)) {
+		methods.push(...instances.memberReadBy(node.calledFunction.info.id)?.methods ?? []);
+	} else if(RAccess.is(node)) {
+		const read = instances.memberReadBy(node.info.id);
+		methods.push(...read?.active ? read.methods : []);
+	} else if(RFunctionCall.isNamed(node)) {
+		methods.push(...instances.calledByName(node.info.id));
+	}
+	if(RFunctionCall.isNamed(node) && vtx.origin !== 'unnamed' && RunsHanded.some(p => DfgVertex.hasOrigin(vtx, p))) {
+		methods.push(...node.arguments.map(RArgument.valueOf).flatMap(a => RAccess.is(a) ? instances.memberReadBy(a.info.id)?.methods ?? [] : []));
+	}
+	return methods.map(m => graph.getVertex(m)).filter(DfgVertex.isFunctionDefinition) as Required<DataflowGraphVertexFunctionDefinition>[];
+}
+
 function* processCall(vtx: Required<DataflowGraphVertexFunctionCall>, from: NodeId | undefined, graph: DataflowGraph, result: CallGraph, state: State): Walk {
 	const vid = vtx.id;
 	if(from) {
@@ -113,8 +139,12 @@ function* processCall(vtx: Required<DataflowGraphVertexFunctionCall>, from: Node
 	result.addVertex(vtx, undefined, true);
 	yield* processCds(vtx, graph);
 
-	let addedTarget = false;
+	const throughInstance = methodsCalledThroughInstance(vtx, graph, state);
+	let addedTarget = throughInstance.length > 0;
 	let addedBiTarget = false;
+	for(const method of throughInstance) {
+		yield ['definition', method, vid];
+	}
 	for(const tar of Dataflow.callTargetsOf(vid, graph, vtx.environment, state.resolver)) {
 		const targetVtx = graph.getVertex(tar);
 		if(NodeId.isBuiltIn(tar)) {
@@ -414,7 +444,7 @@ export const CallGraph = {
 	/** Computes the call graph from the given dataflow graph. */
 	compute(this: void, graph: DataflowGraph): CallGraph {
 		const result: CallGraph = new DataflowGraph(graph.idMap);
-		const state: State = { visited: new Set(), potentials: [], resolver: new LinkedFunctionResolver(graph) };
+		const state: State = { visited: new Set(), potentials: [], resolver: new LinkedFunctionResolver(graph), instances: new InstanceMethods(graph, id => fallbackUntargetedCall({ id }, graph)) };
 		for(const [,vert] of graph.vertices(false)) {
 			if(DfgVertex.isFunctionCall(vert)) {
 				walk(processCall(vert, undefined, graph, result, state), graph, result, state);

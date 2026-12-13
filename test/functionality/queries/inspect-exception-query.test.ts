@@ -131,4 +131,12 @@ describe('Inspect Exception Query', withTreeSitter(parser => {
 		'function() tryCatch(expr = g(), error = function(e) 1)': false,
 		'function() tryCatch(1, finally = g())':                  true
 	});
+	testEachException('a method of an R6 class', 'A <- R6::R6Class("A", public = list(a = function() private$b(), c = function(x) sapply(x, self$a), d = function() self$e, f = function(self) self$a()),\n  private = list(b = function() stop("x")), active = list(e = function(v) stop("y")))', {
+		'function() private$b()':        true,
+		'function(x) sapply(x, self$a)': true,
+		'function() self$e':             true,
+		'function(self) self$a()':       false,
+		'function() stop("x")':          true,
+		'function(v) stop("y")':         true
+	});
 }));

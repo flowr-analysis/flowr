@@ -310,6 +310,8 @@ export class RDAParser {
 	private static readonly WORD_SIZE = 2 ** 7;
 	private static readonly MAX_VECTOR_LENGTH = 2 ** 16;
 	private format!:           SerializationFormat;
+	/** the encoding of the session that wrote the file, as version 3 of the format states it */
+	private nativeEncoding:    string | undefined;
 	private readonly refTable: RObject[] = [];
 
 	constructor(private readonly file: FlowrFileProvider, private readonly shortcut: boolean = true) {}
@@ -436,7 +438,7 @@ export class RDAParser {
 			if(neLen > RDAParser.R_CODE_SET_MAX || neLen < 0) {
 				throw new Error('invalid length of encoding name');
 			}
-			this.inString(neLen);
+			this.nativeEncoding = this.inString(neLen);
 		} else if(version !== 2) {
 			const [vw, pw, sw] = this.decodeVersion(writerVersion);
 			const unreleased = `cannot read unreleased workspace version ${version} written by experimental R ${vw}.${pw}.${sw}`;
@@ -990,7 +992,7 @@ export class RDAParser {
 
 	/**
 	 * Reads `len` bytes as a character string, decoded per the encoding flags in `levels` (bit 3 UTF-8, bit 2 Latin-1,
-	 * bit 1 raw bytes, bit 6 ASCII); answers `''` for a native encoding, which is not yet handled.
+	 * bit 1 raw bytes, bit 6 ASCII), else in the encoding of the session that wrote it, see {@link readNative}.
 	 * See {@link https://github.com/wch/r-source/blob/2196e6982a8f49082ee5c3d3521f6dd6596ea72c/src/main/serialize.c#L1689-L1759 | R source: ReadChar}
 	 */
 	readChar(len: number, levels: number): string {
@@ -1002,8 +1004,27 @@ export class RDAParser {
 		} else if(levels & (1 << 1) || levels & (1 << 6)) {
 			return bytes.toString('latin1');
 		}
-		rdaLog.warn('Native encoding detected! Native encoding not supported yet! Value will be empty');
-		return '';
+		return this.readNative(bytes);
+	}
+
+	/**
+	 * Decodes a string without an encoding flag, as every string is before R 2.10 marked the ASCII ones. Only version 3 of the
+	 * format states the encoding of the session that wrote the file, otherwise it is UTF-8 where the bytes are, and Latin-1 where not.
+	 */
+	private readNative(bytes: Buffer): string {
+		if(bytes.every(b => b < 0x80)) {
+			return bytes.toString('latin1');
+		}
+		for(const encoding of [this.nativeEncoding, 'utf-8']) {
+			try {
+				if(encoding !== undefined) {
+					return new TextDecoder(encoding, { fatal: true }).decode(bytes);
+				}
+			} catch{
+				/* an encoding unknown here, or not the one of these bytes */
+			}
+		}
+		return new TextDecoder('iso-8859-1').decode(bytes);
 	}
 
 	/**

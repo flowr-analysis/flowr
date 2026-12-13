@@ -49,3 +49,34 @@ describe('Reading serialized R files runs no R', () => {
 		assert.throws(() => decompressBzip2(bomb, 20_000_000), RangeError);
 	});
 });
+
+/** R marks ASCII strings as such since 2.10 only, and strings in the session's encoding never: both come without an encoding flag. */
+describe('Strings of serialized R files without an encoding flag', () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flowr-rda-native-'));
+	afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+	const int = (v: number) => {
+		const b = Buffer.alloc(4);
+		b.writeInt32BE(v);
+		return b;
+	};
+	/** `save()` of one object of that name, `NULL`, in version 2 or (stating `encoding`) version 3 of the format */
+	const workspace = (name: Buffer, encoding?: string) => Buffer.concat([
+		Buffer.from(encoding === undefined ? 'RDX2\nX\n' : 'RDX3\nX\n'), int(encoding === undefined ? 2 : 3), int(0x010601), int(0x010400),
+		...encoding === undefined ? [] : [int(encoding.length), Buffer.from(encoding)],
+		int(SexpType.ListSxp | (1 << 10)), int(SexpType.SymSxp), int(SexpType.CharSxp), int(name.length), name, int(254), int(254)
+	]);
+
+	test.each([
+		['ASCII, as R 1.6 wrote it', Buffer.from('welding'), undefined, 'welding'],
+		['UTF-8', Buffer.from('größe', 'utf8'), undefined, 'größe'],
+		['Latin-1', Buffer.from('größe', 'latin1'), undefined, 'größe'],
+		['the encoding the file states', Buffer.from([0xf0, 0xf2]), 'KOI8-R', 'ПР'],
+		['an encoding unknown here', Buffer.from('größe', 'utf8'), 'no-such-encoding', 'größe']
+	])(label('%s', ['name-normal'], ['other']), (title, name, encoding, expected) => {
+		const file = path.join(dir, `${title.replace(/\W/g, '-')}.rda`);
+		fs.writeFileSync(file, workspace(name, encoding));
+		const objects = new RDAParser({ path: () => file } as unknown as FlowrFileProvider, true).parse();
+		assert.deepStrictEqual(objects?.map(o => o.name), [expected]);
+	});
+});

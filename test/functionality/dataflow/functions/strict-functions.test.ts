@@ -119,10 +119,13 @@ describe('is-strict-function', withTreeSitter(ts => {
 	testStrict('an error is no early return', 'f <- function(x, y) { if(x) stop("no"); y }', '1@function', Ternary.Always, { x: Ternary.Always, y: Ternary.Always });
 
 	/* captured code may be run by the call capturing it, and a name in it may be that of a column, checked in R */
-	for(const body of ['with(x, y)', 'with(x, f(y))', 'with(x, y + 1)', 'within(x, b <- y)', 'subset(x, a > y)', 'dplyr::filter(x, a > y)', '{ on.exit(close(y)); x }', 'tryCatch(x, finally = y)', 'replicate(x, y)', 'Reduce(y, x)',
-		'{ bquote(.(y)); x }', '{ ~ y; x }', '{ z ~ y; x }', '{ ggplot2::aes(y); x }', 'purrr::map(x, ~ .x + y)', 'purrr::map(x, function(i) i + y)', 'get(x)']) {
+	for(const body of ['with(x, y)', 'with(x, f(y))', 'with(x, y + 1)', 'within(x, b <- y)', 'subset(x, a > y)', 'dplyr::filter(x, a > y)', '{ on.exit(close(y)); x }', 'tryCatch(x, finally = y)', 'replicate(x, y)', 'Reduce(y, x)', 'setdiff(x, y)', 'intersect(x, y)', 'vctrs::vec_size_common(x, .call = y)', 'rlang::arg_match(x, error_call = y)',
+		'{ bquote(.(y)); x }', '{ ~ y; x }', '{ z ~ y; x }', '{ ggplot2::aes(y); x }', 'purrr::map(x, ~ .x + y)', 'purrr::reduce(x, paste, sep = y)', 'purrr::map(x, function(i) i + y)', 'get(x)']) {
 		testStrict(`nothing is certain of y in ${body}`, `f <- function(x, y) ${body}`, '1@function', Ternary.Maybe, { x: Ternary.Always, y: Ternary.Maybe });
 	}
+	testStrict('raising an error names its call', 'f <- function(x, y) rlang::abort(x, call = y)', '1@function', Ternary.Always, { x: Ternary.Always, y: Ternary.Always });
+	testStrict('a function of the program is not the one of base it masks', 'outer <- function(y) y\nf <- function(x) outer(x)', '2@function', Ternary.Always, { x: Ternary.Always });
+	testStrict('a method a library function may dispatch to says nothing of the function', 'dim.perm <- function(x, ...) 1\nf <- function(x, y) vctrs::vec_rbind(x, .names_to = y)', '2@function', Ternary.Maybe, { x: Ternary.Maybe, y: Ternary.Maybe });
 	for(const body of ['quote(y)', 'substitute(y)', 'expression(y)', 'alist(y)', 'missing(y)', 'x$y', 'bquote(y)']) {
 		testStrict(`y is never read in ${body}`, `f <- function(x, y) { x; ${body} }`, '1@function', Ternary.Never, { x: Ternary.Always, y: Ternary.Never });
 	}

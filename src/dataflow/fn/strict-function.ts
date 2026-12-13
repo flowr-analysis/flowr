@@ -58,8 +58,18 @@ function mayNameColumn(vertex: DataflowGraphVertexFunctionCall, index: number): 
 	const name = Identifier.getName(vertex.name);
 	return name === '~' || name === 'aes' || (index !== 0 && DataMaskingFunctionNames.has(name));
 }
-/** The calls running the argument at that position once per element, so never for none: `replicate(0, x)`, `Reduce(f, NULL)`. */
-const RunsPerElement: ReadonlyMap<BrandedIdentifier, number> = new Map([['replicate', 1], ['Reduce', 0]]);
+/** The calls with an argument they do not get to for every value of the others, checked in R: `replicate(0, x)`, `Reduce(f, NULL)`, `setdiff(NULL, y)`, `intersect(NULL, y)`. */
+const NotAlwaysReached: ReadonlyMap<BrandedIdentifier, number> = new Map([['replicate', 1], ['Reduce', 0], ['setdiff', 1], ['intersect', 1]]);
+/** The names rlang, vctrs and what is built on them give what is only needed to word an error: `vctrs::vec_cast(x, 1, call = call)`. */
+const OnlyForErrors: ReadonlySet<BrandedIdentifier> = new Set(['call', '.call', 'error_call', '.error_call', 'arg', '.arg', 'error_arg', 'x_arg', 'y_arg', 'to_arg']);
+/** What raises a condition whenever it is called, so it always needs to know whose it is. */
+const AlwaysRaise: ReadonlySet<BrandedIdentifier> = new Set(['abort', 'warn', 'inform', 'cli_abort', 'cli_warn', 'cli_inform']);
+/** Whether the argument is one the call looks at only when it raises an error, which it does not always do. */
+function onlyForError(vertex: DataflowGraphVertexFunctionCall, index: number): boolean {
+	const arg = vertex.args[index];
+	return arg !== undefined && arg !== EmptyArgument && arg.name !== undefined && OnlyForErrors.has(arg.name)
+		&& !AlwaysRaise.has(Identifier.getName(vertex.name));
+}
 const HandsBackParts: readonly BuiltInProcName[] = [BuiltInProcName.Access];
 /** What splices a value into the code `bquote` hands back. */
 const Splices: ReadonlySet<BrandedIdentifier> = new Set(['.', '..']);
@@ -274,6 +284,11 @@ function argProps(vertex: DataflowGraphVertexFunctionCall, index: number, state:
  */
 function handedOnPerElement(vertex: DataflowGraphVertexFunctionCall, index: number, state: StrictnessState): boolean {
 	const sig = index >= 0 && hasProcessor(vertex, PerElement) ? state.fnInfo(vertex.name)?.sig : undefined;
+	if(sig === undefined && index >= 0 && DfgVertex.hasOrigin(vertex, BuiltInProcName.PurrrFormula)) {
+		/* the formals of these all start with a dot, and at most three come before what is handed on */
+		const handed = vertex.args[index];
+		return handed !== EmptyArgument && (handed.name === undefined ? index >= 3 : !Identifier.getName(handed.name).startsWith('.'));
+	}
 	const dots = sig?.findIndex(([name]) => name === '...') ?? -1;
 	if(sig === undefined || !sig.slice(0, dots === -1 ? 0 : dots).some(([, props]) => (props & ArgProp.Callee) === 0)) {
 		return false;
@@ -335,8 +350,23 @@ function boundParameters(call: DataflowGraphVertexFunctionCall, argument: NodeId
 	return params.length > 0 && params.every(isNotUndefined) ? params : undefined;
 }
 
+/** Whether a function the call is linked to is bound under the name it calls (`outer <- function(y) y`, even if base has an `outer`), not just a method its generic may pick. */
+function linksItsName(call: DataflowGraphVertexFunctionCall, idMap: AstIdMap, graph: DataflowGraph): boolean {
+	const name = Identifier.getName(call.name);
+	return Dataflow.calleeIdsOf(graph, call.id).some(fn => Dataflow.sourcesOf(graph, fn, EdgeType.DefinedBy).some(t => RNode.lexeme(idMap.get(t)) === name));
+}
+
 /** Whether handing `argument` to `call` forces it. */
 function forcedByCallee(call: DataflowGraphVertexFunctionCall, argument: NodeId, idMap: AstIdMap, state: StrictnessState): Ternary {
+	const ofProgram = linksItsName(call, idMap, state.graph);
+	if(!ofProgram && Dataflow.targetsOf(state.graph, call.id, EdgeType.Calls).some(NodeId.isBuiltIn)) {
+		/* a library function, linked to the methods of the program it may dispatch to on its way, which say nothing of what it does with the argument itself */
+		return (argProps(call, argumentIndex(call, argument, idMap), state) & ArgProp.Forced) === 0 ? Ternary.Maybe : Ternary.Always;
+	}
+	if(!ofProgram && Identifier.getNamespace(call.name) !== undefined && Dataflow.calleeIdsOf(state.graph, call.id).length > 0 && Dataflow.nameReadsOf(call.id, state.graph).length === 0) {
+		/* the same for `pkg::f` of which nothing is known: what it is linked to is not what its name stands for */
+		return Ternary.Maybe;
+	}
 	const bound = boundParameters(call, argument, idMap, state.graph, state.untargeted);
 	return bound === undefined || bound.length === 0 ? Ternary.Maybe : agree(bound.map(param => handedTo(param, state)));
 }
@@ -422,7 +452,7 @@ function forces(read: NodeId, definition: DataflowGraphVertexFunctionDefinition,
 				const props = argProps(vertex, index, state);
 				if(!spliced && neverEvaluates(vertex, props, state)) {
 					return { value: Ternary.Never };
-				} else if((props & ArgProp.Nse) !== 0 || mayNameColumn(vertex, index) || RunsPerElement.get(Identifier.getName(vertex.name)) === index) {
+				} else if((props & ArgProp.Nse) !== 0 || mayNameColumn(vertex, index) || NotAlwaysReached.get(Identifier.getName(vertex.name)) === index || onlyForError(vertex, index)) {
 					lazy = true;
 				} else if((props & ArgProp.Forced) === 0
 					&& (hasProcessor(vertex, LazyThroughout) || (index !== 0 && hasProcessor(vertex, LazyAfterFirst)))) {

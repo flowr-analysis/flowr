@@ -150,6 +150,11 @@ function sameValueAs(node: NodeId, state: RoleState): readonly [branches: readon
 function sameValueAsUncached(node: NodeId, state: RoleState): [branches: NodeId[], steps: NodeId[]] {
 	const graph = state.graph;
 	const vertex = graph.getVertex(node);
+	const replaced = replacedWith(vertex, graph);
+	if(replaced !== undefined) {
+		/* `x$a <- v` has the value `v` itself, the `x` it leaves behind is neither what it was nor `v` */
+		return [[], DfgVertex.isFunctionCall(vertex) ? replaced : []];
+	}
 	const returns = takesApart(vertex) ? [] : Dataflow.targetsOf(graph, node, EdgeType.Returns);
 	if(DfgVertex.isFunctionCall(vertex)) {
 		const alias = argumentsWith(vertex, state, ArgProp.Alias);
@@ -168,6 +173,15 @@ function sameValueAsUncached(node: NodeId, state: RoleState): [branches: NodeId[
 		return [[], Dataflow.targetsOf(graph, node, EdgeType.DefinedBy)];
 	}
 	return [[], []];
+}
+
+/** What a replacement puts into the variable (the `v` of `x$a <- v`), for the replacement as well as for the variable it binds; `undefined` for anything else. */
+function replacedWith(vertex: DataflowGraphVertexInfo | undefined, graph: DataflowGraph): NodeId[] | undefined {
+	const bound = DfgVertex.isVariableDefinition(vertex) ? [vertex.id]
+		: DfgVertex.isFunctionCall(vertex) && DfgVertex.hasOrigin(vertex, BuiltInProcName.Replacement) ? Dataflow.targetsOf(graph, vertex.id, EdgeType.Returns) : [];
+	const sources = bound.flatMap(b => Dataflow.targetsOf(graph, b, EdgeType.DefinedBy));
+	const put = sources.filter(s => !DfgVertex.hasOrigin(graph.getVertex(s), BuiltInProcName.Replacement));
+	return put.length < sources.length ? put : undefined;
 }
 
 /** Whether the call is an `if` that may skip its branch: no `else` was written and the condition is no `TRUE`. */

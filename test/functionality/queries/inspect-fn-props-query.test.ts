@@ -58,6 +58,11 @@ describe('Inspect Argument Roles Query', withTreeSitter(parser => {
 	testRoles('through a local', 'f <- function(x) { y <- x; y }', { x: ArgProp.Forced | ArgProp.Alias });
 	testRoles('through a function handed over, which is no call of it', 'f <- function(x) lapply(x, print)', { x: ArgProp.Forced | ArgProp.Value });
 	testRoles('a function handed over', 'f <- function(x, g) lapply(x, g)', { x: ArgProp.Forced | ArgProp.Value, g: ArgProp.Forced | ArgProp.Callee });
+	/* what is handed back is a changed `x`, neither `x` nor what was put into it */
+	for(const put of ['x$a <- v', 'x[["a"]] <- v', 'x[1] <- v', 'attr(x, "k") <- v', 'x@a <- v', 'x$a$b <- v', '{ x$a <- v; x$b <- 2 }']) {
+		testRoles(`changed by ${put}`, `f <- function(x, v) { ${put}; x }`, { x: ArgProp.Forced, v: ArgProp.Forced });
+	}
+	testRoles('the value of a replacement is what it puts in', 'f <- function(x, v) x$a <- v', { x: ArgProp.Forced, v: ArgProp.Forced | ArgProp.Alias });
 	testRoles('called in a closure', 'f <- function(x, g) lapply(x,\n  function(i) g(i))', { x: ArgProp.Forced | ArgProp.Value, g: ArgProp.Callee });
 	testRoles('code another call may run is not forced', 'f <- function(x, y) with(x, y + 1)', { x: ArgProp.Forced | ArgProp.Written, y: ArgProp.Value | ArgProp.Atomic });
 	testRoles('named by a string', 'f <- function(x) exists("x")', { x: ArgProp.Lazy });

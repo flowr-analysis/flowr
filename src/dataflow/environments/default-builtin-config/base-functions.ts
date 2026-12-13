@@ -117,8 +117,10 @@ export const BaseDefinitions = [
 	fn(base('as.vector'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ x: Forced.Value, mode: Forced.Flag }) }, Primitive),
 	fn(base('rep_len'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ x: Forced.Value, 'length.out': Forced.Value }) }, Primitive),
 	/* two data arguments, under the names R gives them */
-	fn(base('xor', 'crossprod', 'tcrossprod', 'intersect', 'union'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: SigXY }, Primitive),
-	fn(base('setdiff'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.SetDifference], sig: SigXY }, Primitive),
+	fn(base('xor', 'crossprod', 'tcrossprod', 'union'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: SigXY }, Primitive),
+	/* both return on a `NULL` as `x` without looking at `y` */
+	fn(base('intersect'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ x: Forced.Value, y: ArgProp.Value }) }, Primitive),
+	fn(base('setdiff'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.SetDifference], sig: sig({ x: Forced.Value, y: ArgProp.Value }) }, Primitive),
 	/* they answer with a position or a logical, never with what they matched */
 	fn(base('match', 'pmatch', 'charmatch'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], sig: SigXTable }, Primitive),
 	fn(base('is.element'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], sig: sig({ el: Forced.Value, set: Forced.Value }) }, Primitive),

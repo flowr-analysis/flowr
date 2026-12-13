@@ -1031,9 +1031,11 @@ describe('Inspect Function Guards Query', withTreeSitter(parser => {
 		assert.isUndefined(schema.validate({ type: 'inspect-fn-guards', kind: 'explicit', onlyPure: true, formals: ['x'], filter: ['1@function'] }).error);
 		assert.isDefined(schema.validate({ type: 'inspect-fn-guards', kind: 'nope' }).error);
 	});
+
 	describe('required formals, checked against R', () => {
 		requires('k <- function(a, b) if(b) a else 0; f <- function(x, flag) { k(return(1), flag); x }', []);
 		requires('f <- function(x, flag) { while(flag) return(1); x }', ['flag']);
+		requires('f <- function(x, y) { setdiff(names(x), y + 1); 1 }', ['x']);
 		requires('f <- function(x, y) { for(i in y) return(1); x }', ['y']);
 		requires('f <- function(x, flag) { flag && return(1); x }', ['flag']);
 		requires('f <- function(x, flag) { y <- flag || return(1); x }', ['flag']);

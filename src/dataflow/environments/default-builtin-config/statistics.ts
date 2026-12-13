@@ -1,5 +1,5 @@
 import { sig, Forced } from './shared-signatures';
-import { base, fn, pkg, stats, utils, Primitive, Overrides, readsFile, writesFile } from './define-helpers';
+import { base, fn, pkg, runs, stats, utils, Primitive, Overrides, readsFile, writesFile } from './define-helpers';
 import { Identifier, PkgName } from '../identifier';
 import { BuiltInProcName } from '../built-in-proc-name';
 import { ArgProp, CallProp, SemanticCallTag } from '../built-in-props';
@@ -34,7 +34,23 @@ export const StatsDefinitions = [
 	fn(pkg(PkgName.Inferference, 'interference'), BuiltInProcName.Apply, { unquoteFunction: true, nameOfFunctionArgument: 'propensity_integrand', libFn: true }),
 	fn([...stats('setNames'), ...pkg(PkgName.FastUtils, 'setNames')], BuiltInProcName.Default, { props: CallProp.Pure, sig: sig({ object: Forced.Value, nm: Forced.Value }) }),
 	fn(base('scale'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Transforms] }),
-	fn(utils('combn'), BuiltInProcName.DefaultReadAllArgs),
+	fn(utils('combn'), BuiltInProcName.Apply, runs(['x', 'm', 'FUN', 'simplify', '...'], ['FUN'])),
+	fn(utils('maphash'), BuiltInProcName.Apply, runs(['h', 'FUN'], ['FUN'], 2)),
+	/* the optimizers and integrators evaluate the function at points they pick */
+	fn(stats('optim'), BuiltInProcName.Apply, runs(['par', 'fn', 'gr', '...', 'method', 'lower', 'upper', 'control', 'hessian'], ['fn', 'gr'])),
+	fn(stats('optimHess'), BuiltInProcName.Apply, runs(['par', 'fn', 'gr', '...', 'control'], ['fn', 'gr'])),
+	fn(stats('constrOptim'), BuiltInProcName.Apply, runs(['theta', 'f', 'grad', 'ui', 'ci', 'mu', 'control', 'method', 'outer.iterations', 'outer.eps', '...', 'hessian'], ['f', 'grad'])),
+	fn(stats('nlm'), BuiltInProcName.Apply, runs(['f', 'p', '...', 'hessian', 'typsize', 'fscale', 'print.level', 'ndigit', 'gradtol', 'stepmax', 'steptol', 'iterlim', 'check.analyticals'], ['f'])),
+	fn(stats('nlminb'), BuiltInProcName.Apply, runs(['start', 'objective', 'gradient', 'hessian', '...', 'scale', 'control', 'lower', 'upper'], ['objective', 'gradient', 'hessian'])),
+	fn(stats('optimize', 'optimise'), BuiltInProcName.Apply, runs(['f', 'interval', '...', 'lower', 'upper', 'maximum', 'tol'], ['f'])),
+	fn(stats('uniroot'), BuiltInProcName.Apply, runs(['f', 'interval', '...', 'lower', 'upper', 'f.lower', 'f.upper', 'extendInt', 'check.conv', 'tol', 'maxiter', 'trace'], ['f'])),
+	fn(stats('integrate'), BuiltInProcName.Apply, runs(['f', 'lower', 'upper', '...', 'subdivisions', 'rel.tol', 'abs.tol', 'stop.on.error', 'keep.xy', 'aux'], ['f'])),
+	fn(stats('dendrapply'), BuiltInProcName.Apply, runs(['X', 'FUN', '...', 'how'], ['FUN'])),
+	fn(stats('addmargins'), BuiltInProcName.Apply, runs(['A', 'margin', 'FUN', 'quiet'], ['FUN'])),
+	fn(stats('pairwise.table'), BuiltInProcName.Apply, runs(['compare.levels', 'level.names', 'p.adjust.method'], ['compare.levels'], 2)),
+	/* the generic declares no more than its `...`, its methods take the function third (`aggregate(x, by, FUN)`, `aggregate(y ~ g, data, FUN)`) */
+	fn(stats('aggregate'), BuiltInProcName.Apply, { ...runs(['x', 'by', 'FUN', '...'], ['FUN']), tags: [SemanticCallTag.Transforms] }),
+	fn(stats('ave'), BuiltInProcName.Apply, { ...runs(['x', '...', 'FUN'], ['FUN']), keepsDots: true, tags: [SemanticCallTag.Transforms] }),
 	fn(stats('filter'), BuiltInProcName.DefaultReadAllArgs,
 		{ props: CallProp.Pure, sig: sig({ x: Forced.Value, filter: Forced.Value, method: Forced.Flag, sides: Forced.Value, circular: Forced.Flag, init: Forced.Value }) }),
 	fn(stats('step'), BuiltInProcName.DefaultReadAllArgs,

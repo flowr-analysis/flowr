@@ -20,6 +20,7 @@ import { contentHash, dictionaryHash, shardHash } from './hash';
 import { readManifestFile, SigDbManifestMagic, type SigDbManifest, type SigDbShardRef } from './manifest';
 import { uniqueArray } from '../../util/collections/arrays';
 import { log } from '../../util/log';
+import { Record } from '../../util/record';
 
 /** the run of names one `d` line (`["d", start, payload]`, newline-blob or legacy `string[]` form) adds */
 function dictLineRun(json: string): { start: number, names: string } {
@@ -640,7 +641,7 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 	}
 
 	public has(pkg: BrandedNamespace): boolean {
-		return this.index.pkgs[pkg] !== undefined;
+		return Record.has(this.index.pkgs, pkg);
 	}
 
 	public packageNames(): BrandedNamespace[] {
@@ -649,7 +650,7 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 
 	/** load a single package's blob by seeking to its line (undefined if absent); cached by blob index */
 	public blob(pkg: BrandedNamespace): PkgBlob | undefined {
-		const blobIdx = this.index.pkgs[pkg];
+		const blobIdx = Record.get(this.index.pkgs, pkg);
 		if(blobIdx === undefined) {
 			return undefined;
 		}
@@ -686,7 +687,7 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 	 * nothing is known about the package yet, so this only ever skips work that would have found nothing.
 	 */
 	private mayOffer(pkg: BrandedNamespace, name: BrandedIdentifier): boolean {
-		const blobIdx = this.index.pkgs[pkg];
+		const blobIdx = Record.get(this.index.pkgs, pkg);
 		const ids = blobIdx === undefined ? undefined : this.nameIdsOfBlob.get(blobIdx);
 		if(ids === undefined) {
 			return true;
@@ -787,7 +788,7 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 	/** `{ blob, meta }` for `pkg` when this bundle carries both, `undefined` otherwise; the shared prologue of most per-package queries below. */
 	private blobMeta(pkg: BrandedNamespace): { blob: PkgBlob, meta: SigDbPkgMeta } | undefined {
 		const blob = this.blob(pkg);
-		const meta = this.index.meta[pkg];
+		const meta = Record.get(this.index.meta, pkg);
 		return blob && meta ? { blob, meta } : undefined;
 	}
 
@@ -899,17 +900,17 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 
 	/** whether this is an R-core / base package (its versions are the R releases it shipped with; see {@link SigDbPkgMeta}) */
 	public isBaseR(pkg: BrandedNamespace): boolean {
-		return this.index.meta[pkg]?.[3] === 1;
+		return Record.get(this.index.meta, pkg)?.[3] === 1;
 	}
 
 	/** the download count recorded for the package, `0` when this source does not carry it */
 	public downloads(pkg: BrandedNamespace): number {
-		return this.index.meta[pkg]?.[2] ?? 0;
+		return Record.get(this.index.meta, pkg)?.[2] ?? 0;
 	}
 
 	/** whether the latest version of the package is CRAN-archived (its source tarball then lives under `Archive`) */
 	public archived(pkg: BrandedNamespace): boolean {
-		return this.index.meta[pkg]?.[1] === 1;
+		return Record.get(this.index.meta, pkg)?.[1] === 1;
 	}
 
 	protected historyBlob(pkg: BrandedNamespace): PkgBlob | undefined {
@@ -917,7 +918,7 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 	}
 
 	protected recordedLatest(pkg: BrandedNamespace): string | undefined {
-		return this.index.meta[pkg]?.[0];
+		return Record.get(this.index.meta, pkg)?.[0];
 	}
 
 	/** close the underlying file descriptor (idempotent; safe to call more than once) */
@@ -1236,24 +1237,24 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 
 	/** whether this is an R-core / base package (see {@link SigDatabase.isBaseR}); O(1) via the hoisted metadata */
 	public isBaseR(pkg: BrandedNamespace): boolean {
-		const meta = this.manifest.meta?.[pkg];
+		const meta = Record.get(this.manifest.meta, pkg);
 		return meta ? meta[3] === 1 : this.route(pkg).some(i => this.shard(i).isBaseR(pkg));
 	}
 
 	/** the download count of the package; O(1) via the hoisted metadata, so no shard has to be unpacked for it */
 	public downloads(pkg: BrandedNamespace): number {
-		const meta = this.manifest.meta?.[pkg];
+		const meta = Record.get(this.manifest.meta, pkg);
 		return meta ? meta[2] : Math.max(0, ...this.route(pkg).map(i => this.shard(i).downloads(pkg)));
 	}
 
 	/** whether the latest version of the package is CRAN-archived (see {@link SigDatabase.archived}); O(1) via the hoisted metadata */
 	public archived(pkg: BrandedNamespace): boolean {
-		const meta = this.manifest.meta?.[pkg];
+		const meta = Record.get(this.manifest.meta, pkg);
 		return meta ? meta[1] === 1 : this.route(pkg).some(i => this.shard(i).archived(pkg));
 	}
 
 	protected recordedLatest(pkg: BrandedNamespace): string {
-		return this.manifest.meta?.[pkg]?.[0] ?? '';
+		return Record.get(this.manifest.meta, pkg)?.[0] ?? '';
 	}
 
 	public override latestVersion(pkg: BrandedNamespace): RVersion | undefined {

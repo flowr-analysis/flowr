@@ -28,6 +28,7 @@ import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { arraySum, uniqueArray } from '../util/collections/arrays';
 import { memoize } from '../util/collections/defaultmap';
 import { isNotUndefined } from '../util/assert';
+import { Record } from '../util/record';
 
 
 /** the pseudo-package standing for the analyzed project itself, never one of its own dependencies */
@@ -221,7 +222,7 @@ function collectCodeClassUses(graph: DataflowGraph): Set<string> {
 	for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
 		const qualified = Dataflow.qualify(id, graph, true);
 		const fn = qualified === undefined ? undefined : Identifier.getName(qualified);
-		const spec = fn === undefined ? undefined : ClassUsageArgs[fn];
+		const spec = fn === undefined ? undefined : Record.get(ClassUsageArgs, fn);
 		if(spec === undefined) {
 			continue;
 		}
@@ -1134,7 +1135,7 @@ async function orderedCandidatesFor(analyzer: ReadonlyFlowrAnalysisProvider, opt
 	const space = new VersionSpace({ deps, usage, cutoff, rVersion });
 	const transitive = space.refineTransitive(targets);
 	const order = options.order ?? 'newest';
-	const candidates = targets.map(name => orderedCandidatesOf(space.resolve(name).src, name, space.survivors(name, transitive.get(name) ?? []), options.prefer?.[name], order)).filter(isNotUndefined);
+	const candidates = targets.map(name => orderedCandidatesOf(space.resolve(name).src, name, space.survivors(name, transitive.get(name) ?? []), Record.get(options.prefer, name), order)).filter(isNotUndefined);
 	return { candidates, declares: declaredDependenciesOf(space) };
 }
 

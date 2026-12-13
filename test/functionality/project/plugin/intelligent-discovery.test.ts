@@ -28,6 +28,8 @@ const pkg = {
 	'tests/testthat/test-foo.R': 'test_that("x", { expect_true(TRUE) })',
 	'vignettes/intro.Rmd':       'x <- 1',
 	'man/f.Rd':                  '\\name{f}',
+	'data/table.rda':            'BINARY',
+	'inst/data.rda':             'BINARY',
 	'inst/extdata/big.bin':      'BINARY',
 	'renv/library/foo/lib.R':    'ignored <- 1',
 	'RtmpAB12/scratch.R':        'tmp <- 1',
@@ -40,9 +42,10 @@ describe('Default (scoped) project discovery', () => {
 		assert.includeMembers(got, [
 			'R/foo.R', 'R/bar.R', 'DESCRIPTION', 'NAMESPACE', 'renv.lock',
 			'tests/testthat/test-foo.R', 'vignettes/intro.Rmd',
-			'man/f.Rd'   /* the manual says what documents a name, so the Rd plugin needs it */
+			'man/f.Rd'   /* the manual says what documents a name, so the Rd plugin needs it */,
+			'data/table.rda' /* its objects are part of what the package offers */
 		], 'project sources + metadata are kept');
-		for(const dropped of ['inst/extdata/big.bin', 'renv/library/foo/lib.R', 'RtmpAB12/scratch.R', 'README.md']) {
+		for(const dropped of ['inst/extdata/big.bin', 'renv/library/foo/lib.R', 'RtmpAB12/scratch.R', 'README.md', 'inst/data.rda']) {
 			assert.notInclude(got, dropped, `${dropped} is noise and must be dropped`);
 		}
 	});

@@ -17,11 +17,15 @@ import { Resolve } from '../environments/resolve-helper';
 import { fallbackUntargetedCall } from '../graph/call-graph';
 import { type DataflowGraphVertexFunctionCall, type DataflowGraphVertexFunctionDefinition, DfgVertex, VertexType } from '../graph/vertex';
 import { RSymbol } from '../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
+import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { BuiltInProcName } from '../environments/built-in-proc-name';
-import { type ArgProps, ArgProp, DispatchCallees, FnSig as Sig } from '../environments/built-in-props';
+import { type ArgProps, ArgProp, CallProp, DispatchCallees, FnSig as Sig, SemanticCallTag } from '../environments/built-in-props';
 import { type BuiltInLookup, reflectiveRolesOf } from './frame-reflection';
+import { AttachedBasePackageSet, isBaseRPackage } from '../../util/r-base-packages';
+import { FirstOfDots, forcedFormalsOf, formalsOfR, UnnamedDots } from '../environments/default-builtin-config/r-formals';
 import { builtInLookup } from '../environments/query-fn-props';
-import { Identifier } from '../environments/identifier';
+import { DataMaskingFunctionNames } from '../environments/data-masking-functions';
+import { type BrandedIdentifier, Identifier } from '../environments/identifier';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 import { Ternary, TernaryLogic } from '../../util/logic';
 import { MatchArgs } from '../graph/match-args';
@@ -31,6 +35,8 @@ import { RParameter } from '../../r-bridge/lang-4.x/ast/model/nodes/r-parameter'
 import { isNotUndefined } from '../../util/assert';
 import { memoize } from '../../util/collections/defaultmap';
 import { Dataflow } from '../graph/df-helper';
+import { readByEvaluatedCode } from './evaluated-code';
+import { isTemplate, rewrittenDefinitions } from './rewritten-definitions';
 import { DemandSolver } from '../../util/fixpoint';
 import { ProgramOrder } from '../internal/program-order';
 
@@ -42,14 +48,43 @@ export interface FunctionStrictness {
 	readonly parameters: Record<NodeId, Ternary>
 }
 
-/** What an argument is used for when the call never evaluates it: quoted or read in another frame ({@link ArgProp.Nse}), or looked at only for having been supplied ({@link ArgProp.Presence}). */
-const NotEvaluated = ArgProp.Nse | ArgProp.Presence;
+/**
+ * Whether the call never evaluates an argument of these `props`: one looked at only for having been supplied ({@link ArgProp.Presence}), or
+ * one captured ({@link ArgProp.Nse}) by a call that hands back code (`quote(x)`) or the part of that name (`d$x`). Any other call capturing code
+ * may well run it: `with(d, x)`, `on.exit(close(x))`, `tryCatch(1, finally = x)`.
+ */
+function neverEvaluates(vertex: DataflowGraphVertexFunctionCall, props: ArgProps, state: StrictnessState): boolean {
+	return (props & ArgProp.Presence) !== 0
+		|| ((props & ArgProp.Nse) !== 0 && (hasProcessor(vertex, HandsBackParts) || ((state.fnInfo(vertex.name)?.props ?? 0) & CallProp.Lang) !== 0));
+}
+/** Whether the argument is code in which a name may be that of a column (`subset(d, x > 1)`, `aes(x)`) or which is not run as it stands (a formula), so that the variable of the name may never be read. */
+function mayNameColumn(vertex: DataflowGraphVertexFunctionCall, index: number): boolean {
+	const name = Identifier.getName(vertex.name);
+	return name === '~' || name === 'aes' || (index !== 0 && DataMaskingFunctionNames.has(name));
+}
+/** The calls with an argument they do not get to for every value of the others, checked in R: `replicate(0, x)`, `Reduce(f, NULL)`, `setdiff(NULL, y)`, `intersect(NULL, y)`. */
+const NotAlwaysReached: ReadonlyMap<BrandedIdentifier, number> = new Map([['replicate', 1], ['Reduce', 0], ['setdiff', 1], ['intersect', 1]]);
+/** The names rlang, vctrs and what is built on them give what is only needed to word an error: `vctrs::vec_cast(x, 1, call = call)`. */
+const OnlyForErrors: ReadonlySet<BrandedIdentifier> = new Set(['call', '.call', 'error_call', '.error_call', 'arg', '.arg', 'error_arg', 'x_arg', 'y_arg', 'to_arg']);
+/** What raises a condition whenever it is called, so it always needs to know whose it is. */
+const AlwaysRaise: ReadonlySet<BrandedIdentifier> = new Set(['abort', 'warn', 'inform', 'cli_abort', 'cli_warn', 'cli_inform']);
+/** Whether the argument is one the call looks at only when it raises an error, which it does not always do. */
+function onlyForError(vertex: DataflowGraphVertexFunctionCall, index: number): boolean {
+	const arg = vertex.args[index];
+	return arg !== undefined && arg !== EmptyArgument && arg.name !== undefined && OnlyForErrors.has(arg.name)
+		&& !AlwaysRaise.has(Identifier.getName(vertex.name));
+}
+const HandsBackParts: readonly BuiltInProcName[] = [BuiltInProcName.Access];
+/** What splices a value into the code `bquote` hands back. */
+const Splices: ReadonlySet<BrandedIdentifier> = new Set(['.', '..']);
 /** What reflection has to reach for a parameter to be evaluated by it (`as.list(environment())`, not `match.call()`/`nargs()`). */
 const MayEvaluate = ArgProp.Value | ArgProp.Forced;
 /** The processors whose calls reach their first argument and the rest only on the way the run happens to take: `switch` picks one of its branches, and `try`/`tryCatch` reach a handler only when one is needed. */
 const LazyAfterFirst: readonly BuiltInProcName[] = [BuiltInProcName.Switch, BuiltInProcName.Try];
 /** The processors putting off what they are given until a moment that may never come: a hook runs when the function exits, and `Recall` starts the same function over rather than reading anything itself. */
 const LazyThroughout: readonly BuiltInProcName[] = [BuiltInProcName.RegisterHook, BuiltInProcName.Recall];
+/** The processors running a function once per element of the data they are given. */
+const PerElement: readonly BuiltInProcName[] = [BuiltInProcName.Apply, BuiltInProcName.PurrrFormula];
 /** The processors dispatching to a method chosen at run time. */
 const DispatchProcessors: readonly BuiltInProcName[] = [BuiltInProcName.S3Dispatch, BuiltInProcName.S3DispatchNext, BuiltInProcName.S7Dispatch];
 
@@ -85,6 +120,8 @@ interface StrictnessState {
 	readonly fnInfo:     BuiltInLookup
 	/** the value the condition of an `if` holds wherever it is reached, `undefined` if it may differ */
 	readonly branches:   (ifCall: NodeId) => boolean | undefined
+	/** the definitions given other formals or another body, see {@link rewrittenDefinitions} */
+	readonly rewritten:  (graph: DataflowGraph) => ReadonlySet<NodeId>
 	/** the definitions a call without a linked target leads back to, see {@link boundParameters} */
 	readonly untargeted: Map<NodeId, readonly NodeId[]>
 	/** whether a call of a function flowR states nothing about leaves the question open, see {@link FunctionStrictnessesOptions#knownOnly} */
@@ -131,8 +168,17 @@ function dispatchingDefinitions(graph: DataflowGraph): Map<NodeId, DispatchInfor
 	return dispatch;
 }
 
-/** The logical value the condition of an `if` holds wherever it is reached, `undefined` if it may differ. */
-function branchOutcomes(graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext | undefined): (ifCall: NodeId) => boolean | undefined {
+/** Whether a formal decides what the node evaluates to, so that the next call may hand it something else. */
+function readsFormal(id: NodeId, graph: DataflowGraph): boolean {
+	const idMap = graph.idMap;
+	return idMap !== undefined && Dataflow.provenance(id, graph).values().some(of => RRole.isParameterName(of, idMap));
+}
+
+/**
+ * The logical value the condition of an `if` holds wherever it is reached, `undefined` if it may differ.
+ * With `anyCall`, this is asked for every call there may be rather than for those the program holds, so the value must not hang on a formal.
+ */
+function branchOutcomes(graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext | undefined, anyCall: boolean): (ifCall: NodeId) => boolean | undefined {
 	return memoize((ifCall: NodeId): boolean | undefined => {
 		const call = graph.getVertex(ifCall);
 		const isIf = DfgVertex.hasOrigin(call, BuiltInProcName.IfThenElse) && DfgVertex.isFunctionCall(call);
@@ -142,11 +188,18 @@ function branchOutcomes(graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext 
 		}
 		const values = NodeValue.setOf(condition.nodeId, Resolve.info(graph, ctx))?.elements ?? [];
 		const outcomes = new Set(values.map(v => v.type === 'logical' && typeof v.value === 'boolean' ? v.value : undefined));
-		return outcomes.size === 1 ? [...outcomes][0] : undefined;
+		const outcome = outcomes.size === 1 ? [...outcomes][0] : undefined;
+		return outcome !== undefined && anyCall && readsFormal(condition.nodeId, graph) ? undefined : outcome;
 	});
 }
 
-function strictnessStateOf(graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext | undefined, constantBranches = true, knownOnly = false): StrictnessState {
+/** How far the answers have to hold, see {@link FunctionStrictnessesOptions}. */
+interface StrictnessScope extends Pick<FunctionStrictnessesOptions, 'constantBranches' | 'knownOnly'> {
+	/** whether they hold for every call of the definitions, those in code flowR does not see included, rather than for the calls of the program only */
+	readonly anyCall?: boolean
+}
+
+function strictnessStateOf(graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext | undefined, { constantBranches = true, knownOnly = false, anyCall = false }: StrictnessScope = {}): StrictnessState {
 	const owner = new Map<NodeId, NodeId>();
 	for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionDefinition)) {
 		for(const param of Object.keys(vertex.params)) {
@@ -159,7 +212,8 @@ function strictnessStateOf(graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerConte
 		owner,
 		dispatch:   dispatchingDefinitions(graph),
 		fnInfo:     builtInLookup(ctx),
-		branches:   branchOutcomes(graph, constantBranches ? ctx : undefined),
+		branches:   branchOutcomes(graph, constantBranches ? ctx : undefined, anyCall),
+		rewritten:  memoize(rewrittenDefinitions),
 		untargeted: new Map(),
 		knownOnly,
 		solver:     new DemandSolver({
@@ -199,6 +253,12 @@ function isBuiltInCall(vertex: DataflowGraphVertexFunctionCall): boolean {
 		&& !DfgVertex.hasOrigin(vertex, BuiltInProcName.Unnamed);
 }
 
+/** Whether all the call is linked to is a built-in flowR states the arguments of, as a lookup whose name is not known (`exists(n)`) is kept as a plain call. */
+function callsOnlyStated(vertex: DataflowGraphVertexFunctionCall, state: StrictnessState): boolean {
+	const called = Dataflow.targetsOf(state.graph, vertex.id, EdgeType.Calls);
+	return called.length > 0 && called.every(NodeId.isBuiltIn) && state.fnInfo(vertex.name)?.sig !== undefined;
+}
+
 /** The node whose value an argument stands for, carrying the link to the parameter it binds to. */
 function argumentValue(id: NodeId, idMap: AstIdMap): NodeId {
 	const node = idMap.get(id);
@@ -222,7 +282,57 @@ function isCallee(call: RNodeWithParent, child: NodeId): boolean {
 /** What flowR states the argument at `index` of the call is used for. */
 function argProps(vertex: DataflowGraphVertexFunctionCall, index: number, state: StrictnessState): ArgProps {
 	const sig = index < 0 ? undefined : state.fnInfo(vertex.name)?.sig;
-	return sig === undefined ? 0 : Sig.propAt(Sig.layout(sig), index);
+	return sig === undefined ? 0 : sig[slotOf(vertex, index, sig)]?.[1] ?? 0;
+}
+
+/** The position in `sig` of the formal the argument at `index` of the call is bound to, `-1` if there is none. */
+function slotOf(vertex: DataflowGraphVertexFunctionCall, index: number, sig: Sig): number {
+	return Sig.slots(Sig.layout(sig), vertex.args.map(a => a === EmptyArgument ? undefined : a.name))[index] ?? -1;
+}
+
+/** The syntax of R spelled as a name, whose operands the control dependencies of the graph tell the fate of. */
+const Syntax: ReadonlySet<BrandedIdentifier> = new Set(['if', 'for', 'while', 'repeat', 'function', 'return']);
+
+/**
+ * Whether every call of the built-in evaluates the argument at `index`: the code of the function in R does ({@link forcedFormalsOf}), or flowR states it
+ * and no method has a say in it (`format(d, nsmall = y)` picks one that ignores `nsmall`). Operators evaluate their operands unless stated otherwise.
+ */
+function surelyEvaluates(vertex: DataflowGraphVertexFunctionCall, index: number, props: ArgProps, state: StrictnessState): boolean {
+	const name = Identifier.getName(vertex.name);
+	if(!/^[\w.]+$/.test(name) || Syntax.has(name)) {
+		return true;
+	}
+	/* one linked to a method of the program as well does not qualify, yet may be the function of R */
+	const pkg = Identifier.getNamespace(vertex.name) ?? Identifier.getNamespace(Dataflow.qualify(vertex.id, state.graph) ?? name) ?? AttachedBasePackageSet.values().find(p => forcedFormalsOf(p, name) !== undefined);
+	const inR = pkg === undefined ? undefined : forcedFormalsOf(pkg, name);
+	const sig = state.fnInfo(vertex.name)?.sig ?? (pkg === undefined ? undefined : formalsOfR(String(pkg), String(name))?.map(f => [f, 0] as const));
+	const formal = sig?.[slotOf(vertex, index, sig)]?.[0];
+	const arg = vertex.args[index];
+	if(index === 0 && arg !== undefined && arg !== EmptyArgument && pkg !== undefined && inR?.formals.has(FirstOfDots) === true && (arg.name === undefined || formalsOfR(String(pkg), String(name))?.includes(arg.name) !== true)) {
+		return true;
+	}
+	return (formal !== undefined && (inR?.formals.has(formal) === true || (formal === '...' && arg !== EmptyArgument && arg.name === undefined && inR?.formals.has(UnnamedDots) === true)))
+		|| ((props & ArgProp.Forced) !== 0 && (pkg === undefined || inR === undefined || (!inR.dispatches && !isBaseRPackage(pkg))));
+}
+
+/**
+ * Whether the call hands the argument on to the function it runs once per element of its data, as `lapply(x, f, y)` does with `y`:
+ * without any element nothing evaluates it. `mapply(f, x, y)` takes its data as the `...`, so it goes over what is handed there.
+ */
+function handedOnPerElement(vertex: DataflowGraphVertexFunctionCall, index: number, state: StrictnessState): boolean {
+	const sig = index >= 0 && hasProcessor(vertex, PerElement) ? state.fnInfo(vertex.name)?.sig : undefined;
+	if(sig === undefined && index >= 0 && DfgVertex.hasOrigin(vertex, BuiltInProcName.PurrrFormula)) {
+		/* the formals of these all start with a dot, and at most three come before what is handed on */
+		const handed = vertex.args[index];
+		return handed !== EmptyArgument && (handed.name === undefined ? index >= 3 : !Identifier.getName(handed.name).startsWith('.'));
+	}
+	const dots = sig?.findIndex(([name]) => name === '...') ?? -1;
+	if(sig === undefined || !sig.slice(0, dots === -1 ? 0 : dots).some(([, props]) => (props & ArgProp.Callee) === 0)) {
+		return false;
+	}
+	const arg = vertex.args[index];
+	const given = vertex.args.map(a => a === EmptyArgument ? undefined : a.name);
+	return arg !== EmptyArgument && Sig.slots(Sig.layout(sig), given)[index] === dots;
 }
 
 /** The verdict a callee's parameter carries over to what is handed to it. */
@@ -277,8 +387,24 @@ function boundParameters(call: DataflowGraphVertexFunctionCall, argument: NodeId
 	return params.length > 0 && params.every(isNotUndefined) ? params : undefined;
 }
 
+/** Whether a function the call is linked to is bound under the name it calls (`outer <- function(y) y`, even if base has an `outer`), not just a method its generic may pick. */
+function linksItsName(call: DataflowGraphVertexFunctionCall, idMap: AstIdMap, graph: DataflowGraph): boolean {
+	const name = Identifier.getName(call.name);
+	return Dataflow.calleeIdsOf(graph, call.id).some(fn => Dataflow.sourcesOf(graph, fn, EdgeType.DefinedBy).some(t => RNode.lexeme(idMap.get(t)) === name));
+}
+
 /** Whether handing `argument` to `call` forces it. */
 function forcedByCallee(call: DataflowGraphVertexFunctionCall, argument: NodeId, idMap: AstIdMap, state: StrictnessState): Ternary {
+	const ofProgram = linksItsName(call, idMap, state.graph);
+	if(!ofProgram && Dataflow.targetsOf(state.graph, call.id, EdgeType.Calls).some(NodeId.isBuiltIn)) {
+		/* a library function, linked to the methods of the program it may dispatch to on its way, which say nothing of what it does with the argument itself */
+		const index = argumentIndex(call, argument, idMap);
+		return index >= 0 && surelyEvaluates(call, index, argProps(call, index, state), state) ? Ternary.Always : Ternary.Maybe;
+	}
+	if(!ofProgram && Identifier.getNamespace(call.name) !== undefined && Dataflow.calleeIdsOf(state.graph, call.id).length > 0 && Dataflow.nameReadsOf(call.id, state.graph).length === 0) {
+		/* the same for `pkg::f` of which nothing is known: what it is linked to is not what its name stands for */
+		return Ternary.Maybe;
+	}
 	const bound = boundParameters(call, argument, idMap, state.graph, state.untargeted);
 	return bound === undefined || bound.length === 0 ? Ternary.Maybe : agree(bound.map(param => handedTo(param, state)));
 }
@@ -287,6 +413,20 @@ function forcedByCallee(call: DataflowGraphVertexFunctionCall, argument: NodeId,
 interface Forcing {
 	readonly value:      Ternary
 	readonly onlyUnder?: readonly ControlDependency[]
+}
+
+/** What has to hold to get past the statements of the definition which may return, an error aside, as a call raising one does not return at all. `undefined` if unknown. */
+function pastEarlyReturns(definition: DataflowGraphVertexFunctionDefinition): ControlDependency[] | undefined {
+	const past: ControlDependency[] = [];
+	for(const { type, cds } of definition.exitPoints) {
+		if(type === ExitPointType.Default || type === ExitPointType.Error) {
+			continue;
+		} else if(cds === undefined || cds.length === 0) {
+			return undefined;
+		}
+		ControlDependency.append(past, cds.map(ControlDependency.negate));
+	}
+	return past;
 }
 
 /** How far the given read of a parameter is unavoidable: it has to stand under no condition the definition does not already stand under, must not sit in a function or a default of its own that may never be reached, and must not merely be handed to something that leaves it alone. */
@@ -298,14 +438,22 @@ function forces(read: NodeId, definition: DataflowGraphVertexFunctionDefinition,
 	/* the branches the read sits in, and whether anything else keeps it from being certain */
 	const conditions: ControlDependency[] = [];
 	let lazy = false;
+	let spliced = false;
 	const verdict = (value: Ternary): Forcing => ({
 		value:     lazy || conditions.length > 0 ? weaken(value) : value,
 		onlyUnder: lazy || value !== Ternary.Always ? undefined : conditions
 	});
 	let child = read;
 	let node = idMap.get(read);
+	const byText = RSymbol.is(node) && node.info.parent !== undefined && RString.is(idMap.get(node.info.parent));
 	while(node !== undefined && node.info.id !== definition.id) {
 		const vertex = state.graph.getVertex(node.info.id);
+		if(vertex?.cds?.length === 0) {
+			/* an empty list says that it may not be reached without saying why: an earlier statement may have left the function */
+			const past = pastEarlyReturns(definition);
+			lazy ||= past === undefined;
+			ControlDependency.append(conditions, past);
+		}
 		for(const cd of conditionsBeyond(vertex?.cds, definition.cds)) {
 			const holds = cd.when === undefined ? undefined : state.branches(cd.id);
 			if(holds === undefined) {
@@ -319,15 +467,37 @@ function forces(read: NodeId, definition: DataflowGraphVertexFunctionDefinition,
 				/* nothing says a nested definition is ever called, and a default is evaluated only when the argument is left out */
 				lazy = true;
 			} else if(DfgVertex.isFunctionCall(vertex) && !isDispatch(vertex) && !isCallee(node, child)) {
-				if(!isBuiltInCall(vertex)) {
-					return verdict(forcedByCallee(vertex, child, idMap, state));
+				if(!isBuiltInCall(vertex) && !callsOnlyStated(vertex, state)) {
+					spliced ||= Splices.has(Identifier.getName(vertex.name));
+					const handed = forcedByCallee(vertex, child, idMap, state);
+					if(handed === Ternary.Never) {
+						return { value: Ternary.Never };
+					}
+					/* what holds the call decides as well: `function() g(x)` and `lazy(g(x))` may never run it */
+					lazy ||= handed === Ternary.Maybe;
+					child = node.info.id;
+					node = node.info.parent === undefined ? undefined : idMap.get(node.info.parent);
+					continue;
+				}
+				if(byText && state.fnInfo(vertex.name)?.tags?.includes(SemanticCallTag.AsksExistence)) {
+					/* `exists("x")` finds the variable without looking at its value, only asked for a `mode` it has to */
+					if(vertex.args.length === 1) {
+						return { value: Ternary.Never };
+					}
+					lazy = true;
 				}
 				const index = argumentIndex(vertex, child, idMap);
 				const props = argProps(vertex, index, state);
-				if((props & NotEvaluated) !== 0) {
+				if(!spliced && neverEvaluates(vertex, props, state)) {
 					return { value: Ternary.Never };
+				} else if((props & ArgProp.Nse) !== 0 || mayNameColumn(vertex, index) || NotAlwaysReached.get(Identifier.getName(vertex.name)) === index || onlyForError(vertex, index)) {
+					lazy = true;
 				} else if((props & ArgProp.Forced) === 0
 					&& (hasProcessor(vertex, LazyThroughout) || (index !== 0 && hasProcessor(vertex, LazyAfterFirst)))) {
+					lazy = true;
+				} else if(index >= 0 && !surelyEvaluates(vertex, index, props, state)) {
+					lazy = true;
+				} else if(handedOnPerElement(vertex, index, state)) {
 					lazy = true;
 				} else if(state.knownOnly && state.fnInfo(vertex.name) === undefined) {
 					/* nothing says what the function does with the argument, it may just as well capture it unevaluated */
@@ -349,7 +519,13 @@ function strictnessOfParameter(param: NodeId, definition: DataflowGraphVertexFun
 		if(!DfgVertex.hasOrigin(state.graph.getVertex(read), BuiltInProcName.S3DispatchNext)) {
 			const { value, onlyUnder = [] } = forces(read, definition, state);
 			/* a read that may also be of a rebinding (`if(c) v <- h(v); v + 1`) forces the parameter only where it was not rebound */
-			const rebound = DfgVertex.isUse(state.graph.getVertex(read)) && Dataflow.bindingsReadBy(read, state.graph).some(b => b !== param);
+			const reader = state.graph.getVertex(read);
+			if(DfgVertex.isFunctionCall(reader) && Identifier.getName(reader.name) !== NodeId.recoverBareName(param, state.idMap)) {
+				/* the call depends on the parameter without reading it here: a closure it is handed does, or a name only known at runtime */
+				reads.push(weaken(value));
+				continue;
+			}
+			const rebound = DfgVertex.isUse(reader) && Dataflow.bindingsReadBy(read, state.graph).some(b => b !== param);
 			reads.push(rebound ? weaken(value) : value);
 			if(!rebound) {
 				branches.push(...onlyUnder);
@@ -414,10 +590,16 @@ function computeStrictness(id: NodeId, state: StrictnessState): FunctionStrictne
 	/* a dispatch, or reflection flowR could not follow, may read a parameter without any read of it showing in the code */
 	const reflective = (reflectiveRolesOf(vertex, state.graph, { known: state.fnInfo }) & MayEvaluate) !== 0;
 	const open = dispatch !== undefined || reflective;
+	/* what is written is not what runs, so it tells nothing of either */
+	if(params.length > 0 && (state.rewritten(state.graph).has(id) || (state.idMap !== undefined && isTemplate(id, state.idMap)))) {
+		return uniform(params.map(NodeId.normalize), Ternary.Maybe);
+	}
 	const parameters: Record<NodeId, Ternary> = {};
+	const evaluated = open ? undefined : readByEvaluatedCode(vertex, state.graph);
 	for(const param of params) {
 		const own = strictnessOfParameter(NodeId.normalize(param), vertex, state);
-		parameters[param] = open ? TernaryLogic.or(own, Ternary.Maybe) : own;
+		const unseen = open || (own === Ternary.Never && evaluated?.(String(NodeId.recoverBareName(NodeId.normalize(param), state.idMap))) === true);
+		parameters[param] = unseen ? TernaryLogic.or(own, Ternary.Maybe) : own;
 	}
 	/* the object a certain dispatch is on is forced by the dispatch itself */
 	const object = dispatch?.certain && !dispatch.named ? parameterIds(id, state.idMap)[0] : undefined;
@@ -432,7 +614,7 @@ function computeStrictness(id: NodeId, state: StrictnessState): FunctionStrictne
  * @useInstead {@link FunctionSemantics.strictness}
  */
 export function strictnessOfEach(this: void, ids: Iterable<NodeId>, graph: DataflowGraph, { ctx }: FunctionStrictnessesOptions = {}): Record<NodeId, FunctionStrictness> {
-	const state = strictnessStateOf(graph, ctx);
+	const state = strictnessStateOf(graph, ctx, { anyCall: true });
 	const result: Record<NodeId, FunctionStrictness> = {};
 	for(const id of ids) {
 		result[id] = strictnessOf(id, state);
@@ -569,7 +751,7 @@ export function promiseForcing(this: void, graph: DataflowGraph, { ctx, constant
 		if(idMap === undefined) {
 			return Ternary.Maybe;
 		}
-		state ??= strictnessStateOf(graph, ctx, constantBranches, knownOnly);
+		state ??= strictnessStateOf(graph, ctx, { constantBranches, knownOnly });
 		if(state.owner.has(holder)) {
 			return handedTo(holder, state);
 		}

@@ -36,6 +36,7 @@ import { rootsReaching } from '../dependencies-query/plot-description';
 import { drawsOnDevice, inDevices, type PlotShowing, plotObjects, plotShowings } from '../dependencies-query/link-devices';
 import { composesPlots, isPlotComponent } from '../dependencies-query/plot-objects';
 import { type Entity, type EntityDevice, type EntityLabel, type FacetValue, type InspectEntityQuery, type InspectEntityQueryResult, EntityKind } from './inspect-entity-query-format';
+import { Record } from '../../../util/record';
 
 interface Run {
 	readonly dataflow:     DataflowInformation
@@ -112,9 +113,9 @@ function formalsMatched(call: DataflowGraphVertexFunctionCall, info: NonNullable
 /** The facet an argument sets, by the formal R matches it to, or else, for an argument going to `...` or a formal flowR does not know, by its own name. */
 function facetOf(facets: EntityFacets, formal: BrandedIdentifier | undefined, name: BrandedIdentifier | undefined): EntityFacet | undefined {
 	if(formal !== undefined && formal !== DotsParameterName) {
-		return facets[formal];
+		return Record.get(facets, formal);
 	}
-	const byName = name === undefined ? undefined : facets[name];
+	const byName = name === undefined ? undefined : Record.get(facets, name);
 	return byName ?? (formal === undefined ? undefined : facets[DotsParameterName]);
 }
 
@@ -164,7 +165,7 @@ function tell(id: NodeId, run: Run, out: Told, seen: Set<NodeId>): boolean {
 	/* a plot of a result whose class has a method of its own, as `plot(density(x))`, draws what that method draws */
 	const drawn = (refs[0] === undefined ? undefined : factsOf(refs[0], run)?.entity?.plotted) ?? { tags: info.tags, defaults: entity.defaults };
 	const type = valueOf(EntityFacet.PlotType)?.value ?? drawn.defaults?.[EntityFacet.PlotType];
-	out.marks.push(...typeof type === 'string' ? PlotTypeMarks[type] ?? [] : CallProps.filter(drawn, Marks).tags ?? []);
+	out.marks.push(...typeof type === 'string' ? Record.get(PlotTypeMarks, type) ?? [] : CallProps.filter(drawn, Marks).tags ?? []);
 	const code = (formal: BrandedIdentifier) => RNode.lexeme(run.normalize.idMap.get(refs[bound.indexOf(formal)] ?? ''));
 	for(const [facet, given] of Object.entries(drawn.defaults ?? {}) as [EntityFacet, FacetDefaults[EntityFacet]][]) {
 		const text = typeof given === 'object' && (given.with === undefined || code(given.with) !== undefined) ? code(given.codeOf) : undefined;

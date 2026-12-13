@@ -4,6 +4,7 @@ import { s3GroupGenericOf } from '../../environments/group-generics';
 import { RGroupMethodGuards } from '../../../data/r-group-method-guards.generated';
 import { GuardFn, GuardTerm } from './guard-term';
 import { getOrSet } from '../../../util/collections/defaultmap';
+import { Record } from '../../../util/record';
 
 /**
  * What a value of a class vector R makes, like `c("POSIXct", "POSIXt")`, runs for a member of a group generic, and what that asks:
@@ -37,7 +38,7 @@ function withoutFrame(this: void, term: GuardTerm): GuardTerm {
 /** the methods of the member with their conditions {@link withoutFrame|without the frame}, worked out once, as they are R's own */
 const weakened = new Map<string, readonly GroupMethodGuard[]>();
 function methodsOf(this: void, name: BrandedIdentifier): readonly GroupMethodGuard[] {
-	return getOrSet(weakened, String(name), () => (RGroupMethodGuards()[String(name)] ?? []).map(e => ({ ...e, requires: withoutFrame(e.requires) })));
+	return getOrSet(weakened, String(name), () => (Record.get(RGroupMethodGuards(), name) ?? []).map(e => ({ ...e, requires: withoutFrame(e.requires) })));
 }
 
 /** The operands a member of the group dispatches on: both of an operator, the first one else. */

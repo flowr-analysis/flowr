@@ -82,6 +82,7 @@ import { processLoadCall } from '../internal/process/functions/call/built-in/bui
 import { processStringTemplate } from '../internal/process/functions/call/built-in/built-in-string-template';
 import { ArgProp, type BuiltInFnInfo, type FnSig, type SigLayout } from './built-in-props';
 import { AttachedBasePackageSet } from '../../util/r-base-packages';
+import { Record } from '../../util/record';
 
 export type BuiltInIdentifierProcessor = <OtherInfo>(
 	name:   RSymbol<OtherInfo & ParentInformation>,
@@ -323,7 +324,7 @@ function defaultBuiltInProcessor<OtherInfo>(
 		markLocking(data.environment);
 	}
 
-	const fnCallNames = treatAsFnCall?.[Identifier.getName(name.content)] ?? [];
+	const fnCallNames = Record.get(treatAsFnCall, Identifier.getName(name.content)) ?? [];
 	for(const arg of args) {
 		const rhs = arg !== EmptyArgument && fnCallNames.includes(arg.name?.content as string) ? arg.value : undefined;
 		if(RString.is(rhs) || RSymbol.is(rhs)) {

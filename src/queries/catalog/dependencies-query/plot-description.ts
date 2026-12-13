@@ -10,6 +10,7 @@ import { SourceRange } from '../../../util/range';
 import { argumentRoles, handedOn, lastPlotRead } from './data-flow';
 import type { QueryRun } from './dependencies-query-executor';
 import { ArgProp } from '../../../dataflow/environments/built-in-props';
+import { Record } from '../../../util/record';
 
 interface TitleArgument {
 	readonly argIdx?:  number
@@ -32,7 +33,7 @@ function titleOf(call: DataflowGraphVertexFunctionCall, { dataflow, config, form
 	if(call.args.length === 0) {
 		return undefined;
 	}
-	const { argIdx, argName } = TitleArguments[Identifier.getName(call.name)] ?? DefaultTitleArgument;
+	const { argIdx, argName } = Record.get(TitleArguments, Identifier.getName(call.name)) ?? DefaultTitleArgument;
 	const values = getArgumentStringValue(config.solver.variables, dataflow.graph, call, argIdx, argName, true, ctx, formals(call));
 	return values?.values().flatMap(v => [...v]).find(isResolved);
 }

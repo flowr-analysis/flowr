@@ -20,6 +20,7 @@ import { isExportedInInfo } from '../../../project/plugins/file-plugins/files/fl
 import { builtInOf, callsBuiltIn } from '../../linter-util';
 import type { DataflowGraph } from '../../../dataflow/graph/graph';
 import { at, printer, type CmdCheckResult, formalNames, packageInfo, topLevelDefinitions } from './cmd-check-util';
+import { Record } from '../../../util/record';
 
 /** what is wrong with a package hook */
 export type PackageHookIssue =
@@ -181,7 +182,7 @@ export const PACKAGE_HOOKS = {
 			for(const { id, name, via } of reachedCalls(def, df, idMap, config.followCalls)) {
 				const through = via === undefined ? '' : ` (through the call at ${SourceLocation.format(SourceLocation.fromNode(idMap.get(via)))})`;
 				const at = via ?? id;
-				const misplaced = MisplacedCalls[name];
+				const misplaced = Record.get(MisplacedCalls, name);
 				if(misplaced?.in.includes(hook)) {
 					report('misplaced-call', `${hook} should not call ${name}, which belongs into ${misplaced.instead}${through}`, at, name, via === undefined);
 					continue;

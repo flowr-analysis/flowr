@@ -89,6 +89,9 @@ describe('Inspect Function Guards Query', withTreeSitter(parser => {
 	guards('f <- function(x) { is.numeric(x) || stop("a"); 2 }', 'is.numeric(x)');
 	guards('f <- function(x) { is.numeric(x) && stop("a"); 2 }', '!is.numeric(x)');
 	guards('f <- function(x) { if(is.numeric(x)) 1 else stop("no") }', 'is.numeric(x)');
+	/* a method may ignore what it is handed, `format(data.frame(), nsmall = stop("no"))` returns */
+	guards('f <- function(x) format(x, nsmall = stop("no"))', '');
+	guards('f <- function(x) paste(x, stop("no"))', 'FALSE');
 	guards('f <- function(x) { if(any(x < 0)) stop("no"); 1 }', '(!is.function(x) && !is.environment(x) && !is.symbol(x) && !is.call(x) || is.object(x)) && all(x >= 0)');
 	guards('f <- function(x) { if(!all(x > 0)) stop("no"); 1 }', '(!is.function(x) && !is.environment(x) && !is.symbol(x) && !is.call(x) || is.object(x)) && all(x > 0)');
 	guards('f <- function(x) { stopifnot(!any(is.na(x))); 1 }', 'all(!is.na(x))');
@@ -98,6 +101,17 @@ describe('Inspect Function Guards Query', withTreeSitter(parser => {
 	guards('f <- function(x) { if(isFALSE(is.numeric(x))) stop("x"); 1 }', '!isFALSE(is.numeric(x))');
 	guards('f <- function(x) { if(x) stop("x"); 1 }', 'length(x) >= 1 && length(x) <= 1 && !is.na(x) && !as.logical(unclass(x))');
 	guards('f <- function(x) { stopifnot(x); 1 }', 'all(x)');
+	/* an empty operand empties the whole: `is.numeric(x) & x > 0` is `logical(0)` for `character(0)`, which `stopifnot` and `all` let through */
+	guards('f <- function(x, y) { stopifnot(is.character(x) & !is.na(y)); 1 }', '(is.character(x) || length(!is.na(y)) == 0) && all(!is.na(y))');
+	guards('f <- function(x, y) { if(any(!is.character(x) | is.na(y))) stop("a"); 1 }', '(is.character(x) || length(is.na(y)) == 0) && all(!is.na(y))');
+	guards('f <- function(x, y) { stopifnot(is.na(x) & is.na(y)); 1 }', '(all(is.na(x)) || length(is.na(y)) == 0) && (all(is.na(y)) || length(is.na(x)) == 0)');
+	guards('f <- function(x) { stopifnot(is.numeric(x) & length(x) == 1 & !is.object(x)); 1 }', 'is.numeric(x) && length(x) == 1 && !is.object(x)');
+	guards('f <- function(x) { stopifnot(!is.na(x) & is.na(x)); 1 }', 'all(!is.na(x)) && all(is.na(x))');
+	/* `if` fails on an empty condition, so nothing is empty there */
+	guards('f <- function(x, y) { if(!is.character(x) | is.na(y)) stop("a"); 1 }', 'is.character(x) && !is.na(y)');
+	/* only what the dots take is recycled */
+	guards('f <- function(x, e) { vctrs::vec_size_common(x, 1:2, .call = e, .arg = e, .absent = e); 1 }', 'is.null(x) || is.null(1:2) || vctrs::vec_size(x) == vctrs::vec_size(1:2) || vctrs::vec_size(x) == 1 || vctrs::vec_size(1:2) == 1');
+	guards('f <- function(x, e) { vctrs::vec_recycle_common(x, .call = e, .arg = e); 1 }', '');
 
 	/* what a formal holds by the time of the guard */
 	guards('f <- function(x) { x <- as.character(x); if(!is.character(x)) stop("x"); 1 }', '(!is.function(x) && !is.environment(x) || is.object(x)) && is.character(as.character(x))');
@@ -837,6 +851,10 @@ describe('Inspect Function Guards Query', withTreeSitter(parser => {
 	returns('f <- function(x) { paste0("a", x) }', { types: ['character'] });
 	returns('f <- function(x) { x <- as.integer(x); x }', undefined);
 	returns('f <- function(x) { list(x) }', { types: ['list'] });
+	/* the value is what R makes of the literal, not how it is written */
+	returns('f <- function(x) "a\\tb"', { types: ['character'], values: ['a\tb'], bounds: { length: [1, 1] }, notNA: true });
+	returns('f <- function(x) "\\x41\\\\"', { types: ['character'], values: ['A\\'], bounds: { length: [1, 1] }, notNA: true });
+	returns('f <- function(x) r"(a\\b)"', { types: ['character'], values: ['a\\b'], bounds: { length: [1, 1] }, notNA: true });
 	returns('f <- function(x) { c(1, 2L) }', { types: ['double'], values: [1, 2], bounds: { length: [2, 2], value: [1, 2] }, notNA: true, whole: true });
 	returns('f <- function(x) { c("a", NA) }', { types: ['character'], bounds: { length: [2, 2] } });
 	returns('f <- function(x) { c() }', { types: ['NULL'], bounds: { length: [0, 0] } });
@@ -868,6 +886,14 @@ describe('Inspect Function Guards Query', withTreeSitter(parser => {
 			[undefined, 'stop(...)', ['mine::g'], ['x']]
 		]);
 	});
+	test(label('a formal named like a member of every object', ['name-normal'], ['other']), async() => {
+		const code = 'f <- function(constructor, toString) { if(!is.function(constructor)) stop("no"); if(toString < 1) stop("small"); 1 }';
+		const guards = await guardsOfF(parser, code);
+		assert.deepStrictEqual(guards?.conditions, { constructor: ['is.function(constructor)'], toString: ['toString >= 1'] });
+		const { result } = await runQuery(parser, code, { type: 'inspect-fn-props' });
+		assert.isNotEmpty(result.roles);
+	});
+
 	test(label('what a call returns in words and conditions', ['name-normal'], ['other']), () => {
 		assert.deepStrictEqual(returnWords({ types: ['character'], bounds: { length: [1, 1] } }, 'x'), ['the value of x', 'character', 'length = 1']);
 		assert.deepStrictEqual(returnConditions({ types: ['character'] }, 'x'), ['identical(result, x)', 'typeof(result) in character']);
@@ -1007,46 +1033,47 @@ describe('Inspect Function Guards Query', withTreeSitter(parser => {
 		const { schema } = InspectFnGuardsQueryDefinition;
 		assert.isUndefined(schema.validate({ type: 'inspect-fn-guards', kind: 'explicit', onlyPure: true, formals: ['x'], filter: ['1@function'] }).error);
 		assert.isDefined(schema.validate({ type: 'inspect-fn-guards', kind: 'nope' }).error);
-		describe('required formals, checked against R', () => {
-			requires('k <- function(a, b) if(b) a else 0; f <- function(x, flag) { k(return(1), flag); x }', []);
-			requires('f <- function(x, flag) { while(flag) return(1); x }', ['flag']);
-			requires('f <- function(x, y) { for(i in y) return(1); x }', ['y']);
-			requires('f <- function(x, flag) { flag && return(1); x }', ['flag']);
-			requires('f <- function(x, flag) { y <- flag || return(1); x }', ['flag']);
-			requires('f <- function(x, flag) { if(flag) return(1); x }', ['flag']);
-			requires('f <- function(x) { do.call(return, list(1)); x }', []);
-			requires('f <- function(x) { do.call("<-", list(quote(x), 1)); x }', []);
-			requires('f <- function(x = c("a", "b"), y) match.arg(x, y)', []);
-			requires('f <- function(x, y = "a") match.arg(y, x)', []);
-			requires('f <- function(x) match.arg(x)', ['x']);
-			requires('f <- function(x = stop("x is needed")) x', ['x']);
-			requires('f <- function(x = stop("x is needed")) { x <- 2; x }', []);
-			requires('f <- function(x = stop("x is needed")) missing(x)', []);
-			requires('f <- function(x = stop("x is needed")) tryCatch(x, error = function(e) 1)', []);
-			requires('f <- function(x = stop("x is needed"), flag) { if(flag) x; 1 }', ['flag']);
-			requires('g <- function(a) a; f <- function(x = stop("x is needed")) g(x)', ['x']);
-			requires('g <- function(a = stop("a is needed")) a; f <- function(x) g(x)', ['x']);
-			requires('g <- function(a) { if(missing(a)) stop("a is needed"); 1 }; f <- function(x = stop("x is needed")) g(x)', []);
-			requires('g <- function(a) { if(missing(a)) stop("a is needed"); 1 }; f <- function(x) g(x)', ['x']);
-			requires('g <- function(a) { if(missing(a)) stop("a is needed"); 1 }; f <- function(x = 1) g(x)', []);
-			requires('g <- function(a) { if(missing(a)) stop("a is needed"); 1 }; f <- function(x) g((x))', []);
-			requires('g <- function(a) { if(missing(a)) stop("a is needed"); 1 }; f <- function(x) g(function() x)', []);
-			requires('g <- function(a) { if(missing(a)) stop("a is needed"); 1 }; f <- function(x) g(Sys.time())', []);
-			requires('g <- function(a) { if(missing(a)) stop("a is needed"); 1 }; f <- function(...) g(...)', []);
-			requires('g <- function(a) { if(missing(a)) stop("a is needed"); 1 }; f <- function(x) { if(missing(x)) x <- 1; g(x) }', []);
-			requires('g <- function(a) { if(missing(a)) stop("a is needed"); 1 }; f <- function(x = y, y) g(x)', []);
-			requires('g <- function(a, b) { if(missing(a) && missing(b)) stop("one is needed"); 1 }; f <- function(x, y = 2) g(x, y)', []);
-			requires('g <- function(a) { if(missing(a)) stop("a is needed"); 1 }; f <- function(x) g()', []);
-			requires('g <- function(a) { rlang::check_required(a); 1 }; f <- function(x = 1) g(x)', []);
-			requires('g <- function(a) { rlang::check_required(a); 1 }; f <- function(x) g(x)', ['x']);
-			requires('f <- function(x = 1) { rlang::check_required(x); 1 }', []);
-			requires('f <- function(x) { rlang::check_required((x)); 1 }', []);
-			requires('f <- function(x, y = return(1)) { y; x }', []);
-			requires('g <- function(a, b) { b; a }; f <- function(x) g(x, assign("x", 1))', []);
-			requires('f <- function(x, flag) { x <- 1; if(missing(x) || flag) stop("e"); 1 }', []);
-			requires('f <- function(x) { x <- force(x); if(missing(x)) stop("e"); 1 }', ['x']);
-		});
+	});
 
+	describe('required formals, checked against R', () => {
+		requires('k <- function(a, b) if(b) a else 0; f <- function(x, flag) { k(return(1), flag); x }', []);
+		requires('f <- function(x, flag) { while(flag) return(1); x }', ['flag']);
+		requires('f <- function(x, y) { setdiff(names(x), y + 1); 1 }', ['x']);
+		requires('f <- function(x, y) { for(i in y) return(1); x }', ['y']);
+		requires('f <- function(x, flag) { flag && return(1); x }', ['flag']);
+		requires('f <- function(x, flag) { y <- flag || return(1); x }', ['flag']);
+		requires('f <- function(x, flag) { if(flag) return(1); x }', ['flag']);
+		requires('f <- function(x) { do.call(return, list(1)); x }', []);
+		requires('f <- function(x) { do.call("<-", list(quote(x), 1)); x }', []);
+		requires('f <- function(x = c("a", "b"), y) match.arg(x, y)', []);
+		requires('f <- function(x, y = "a") match.arg(y, x)', []);
+		requires('f <- function(x) match.arg(x)', ['x']);
+		requires('f <- function(x = stop("x is needed")) x', ['x']);
+		requires('f <- function(x = stop("x is needed")) { x <- 2; x }', []);
+		requires('f <- function(x = stop("x is needed")) missing(x)', []);
+		requires('f <- function(x = stop("x is needed")) tryCatch(x, error = function(e) 1)', []);
+		requires('f <- function(x = stop("x is needed"), flag) { if(flag) x; 1 }', ['flag']);
+		requires('g <- function(a) a; f <- function(x = stop("x is needed")) g(x)', ['x']);
+		requires('g <- function(a = stop("a is needed")) a; f <- function(x) g(x)', ['x']);
+		requires('g <- function(a) { if(missing(a)) stop("a is needed"); 1 }; f <- function(x = stop("x is needed")) g(x)', []);
+		requires('g <- function(a) { if(missing(a)) stop("a is needed"); 1 }; f <- function(x) g(x)', ['x']);
+		requires('g <- function(a) { if(missing(a)) stop("a is needed"); 1 }; f <- function(x = 1) g(x)', []);
+		requires('g <- function(a) { if(missing(a)) stop("a is needed"); 1 }; f <- function(x) g((x))', []);
+		requires('g <- function(a) { if(missing(a)) stop("a is needed"); 1 }; f <- function(x) g(function() x)', []);
+		requires('g <- function(a) { if(missing(a)) stop("a is needed"); 1 }; f <- function(x) g(Sys.time())', []);
+		requires('g <- function(a) { if(missing(a)) stop("a is needed"); 1 }; f <- function(...) g(...)', []);
+		requires('g <- function(a) { if(missing(a)) stop("a is needed"); 1 }; f <- function(x) { if(missing(x)) x <- 1; g(x) }', []);
+		requires('g <- function(a) { if(missing(a)) stop("a is needed"); 1 }; f <- function(x = y, y) g(x)', []);
+		requires('g <- function(a, b) { if(missing(a) && missing(b)) stop("one is needed"); 1 }; f <- function(x, y = 2) g(x, y)', []);
+		requires('g <- function(a) { if(missing(a)) stop("a is needed"); 1 }; f <- function(x) g()', []);
+		requires('g <- function(a) { rlang::check_required(a); 1 }; f <- function(x = 1) g(x)', []);
+		requires('g <- function(a) { rlang::check_required(a); 1 }; f <- function(x) g(x)', ['x']);
+		requires('f <- function(x = 1) { rlang::check_required(x); 1 }', []);
+		requires('f <- function(x) { rlang::check_required((x)); 1 }', []);
+		requires('f <- function(x, y = return(1)) { y; x }', []);
+		requires('g <- function(a, b) { b; a }; f <- function(x) g(x, assign("x", 1))', []);
+		requires('f <- function(x, flag) { x <- 1; if(missing(x) || flag) stop("e"); 1 }', []);
+		requires('f <- function(x) { x <- force(x); if(missing(x)) stop("e"); 1 }', ['x']);
 	});
 }));
 

@@ -15,6 +15,7 @@ import { RUnaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-unary-op'
 import { RNumber } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-number';
 import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { CodeBindings } from './code-bindings';
+import { Record } from '../../../util/record';
 
 /** the scalar an operand folds to, with a logical counting as its `0`/`1` just like R would coerce it */
 function operand(node: RNodeWithParent, args: BuiltInEvalHandlerArgs): number | string | undefined {
@@ -46,7 +47,7 @@ function binary<T>(node: RNodeWithParent, ops: Record<BrandedIdentifier, T>): { 
 	} else {
 		return undefined;
 	}
-	const op = ops[name] as T | undefined;
+	const op = Record.get(ops, name);
 	return op === undefined || lhs === undefined || rhs === undefined ? undefined : { op, lhs, rhs };
 }
 

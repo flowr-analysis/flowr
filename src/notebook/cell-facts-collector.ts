@@ -44,6 +44,7 @@ import { CellLocator } from './cell-locator';
 import { definedBy } from './dataflow-reads';
 import { compactRecord } from '../util/objects';
 import type { SourceRange } from '../util/range';
+import { Record } from '../util/record';
 
 /** A read of a cell before the reads are resolved to the cells that provide them. */
 export interface CellRead extends CellSymbol, Pick<CellNeed, 'absent' | 'unless'> {
@@ -551,7 +552,7 @@ export class CellFactsCollector {
 			? undefined
 			: MatchArgs.toSpec(call.args, Object.fromEntries(info.parameters.map(p => [p, p])));
 		const formal = spec?.entries().find(([, ids]) => ids.some(a => a === id || a === arg?.info.id))?.[0];
-		const claim = formal === undefined ? undefined : info?.contract?.formals?.[formal];
+		const claim = formal === undefined ? undefined : Record.get(info?.contract?.formals, formal);
 		const plain = claim?.unclassedTypes ?? claim?.types;
 		const dispatches = info?.contract?.dispatches === formal;
 		return {

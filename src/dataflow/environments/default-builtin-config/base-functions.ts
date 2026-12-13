@@ -1,4 +1,4 @@
-import { fn, constant, replacement, pkg, base, utils, stats, Primitive, Overrides, Deprecated } from './define-helpers';
+import { fn, constant, replacement, pkg, base, utils, stats, methods, runs, Primitive, Overrides, Deprecated } from './define-helpers';
 import { ExitPointType, KnownHooks, Unquote, Top } from '../built-in-kinds';
 import { Ambient } from '../ambient-effect';
 import { Identifier, PkgName } from '../identifier';
@@ -117,8 +117,10 @@ export const BaseDefinitions = [
 	fn(base('as.vector'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ x: Forced.Value, mode: Forced.Flag }) }, Primitive),
 	fn(base('rep_len'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ x: Forced.Value, 'length.out': Forced.Value }) }, Primitive),
 	/* two data arguments, under the names R gives them */
-	fn(base('xor', 'crossprod', 'tcrossprod', 'intersect', 'union'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: SigXY }, Primitive),
-	fn(base('setdiff'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.SetDifference], sig: SigXY }, Primitive),
+	fn(base('xor', 'crossprod', 'tcrossprod', 'union'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: SigXY }, Primitive),
+	/* both return on a `NULL` as `x` without looking at `y` */
+	fn(base('intersect'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ x: Forced.Value, y: ArgProp.Value }) }, Primitive),
+	fn(base('setdiff'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.SetDifference], sig: sig({ x: Forced.Value, y: ArgProp.Value }) }, Primitive),
 	/* they answer with a position or a logical, never with what they matched */
 	fn(base('match', 'pmatch', 'charmatch'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], sig: SigXTable }, Primitive),
 	fn(base('is.element'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], sig: sig({ el: Forced.Value, set: Forced.Value }) }, Primitive),
@@ -242,12 +244,22 @@ export const BaseDefinitions = [
 	fn(base('vapply'), BuiltInProcName.Apply,
 		{ indexOfFunction: 1, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ X: ArgProp.Value, FUN: ArgProp.Callee, 'FUN.VALUE': ArgProp.Shape, '...': ArgProp.Value }) },
 		Overrides),
-	fn([...base('apply', 'tapply'), ...pkg(PkgName.Functools, 'Tapply')], BuiltInProcName.Apply,
-		{ indexOfFunction: 2, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, tags: [SemanticCallTag.Transforms], sig: sig({ X: ArgProp.NoDefault, '...': 0 }) }),
+	/* what comes before the `...` is named, as only the `...` is handed on to the function */
+	fn(base('apply'), BuiltInProcName.Apply,
+		{ indexOfFunction: 2, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, tags: [SemanticCallTag.Transforms], sig: sig({ X: ArgProp.NoDefault, MARGIN: 0, FUN: 0, '...': 0 }) }),
+	fn([...base('tapply'), ...pkg(PkgName.Functools, 'Tapply')], BuiltInProcName.Apply,
+		{ indexOfFunction: 2, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, tags: [SemanticCallTag.Transforms], sig: sig({ X: ArgProp.NoDefault, INDEX: 0, FUN: 0, '...': 0 }) }),
 	fn(base('Map'), BuiltInProcName.Apply,
 		{ indexOfFunction: 0, nameOfFunctionArgument: 'f', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ f: ArgProp.Callee, '...': ArgProp.Value }) }),
 	fn(base('outer'), BuiltInProcName.Apply,
 		{ indexOfFunction: 2, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ X: ArgProp.Value, Y: ArgProp.Value, FUN: ArgProp.Callee, '...': ArgProp.Value }) }),
+	fn([...base('kronecker'), ...methods('kronecker')], BuiltInProcName.Apply, runs(['X', 'Y', 'FUN', 'make.dimnames', '...'], ['FUN'], 2)),
+	fn(base('by'), BuiltInProcName.Apply, runs(['data', 'INDICES', 'FUN', '...', 'simplify'], ['FUN'])),
+	fn(base('sweep'), BuiltInProcName.Apply, runs(['x', 'MARGIN', 'STATS', 'FUN', 'check.margin', '...'], ['FUN'], 2)),
+	fn(base('eapply'), BuiltInProcName.Apply, runs(['env', 'FUN', '...', 'all.names', 'USE.NAMES'], ['FUN'])),
+	fn(base('.mapply'), BuiltInProcName.Apply, { indexOfFunction: 0, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ FUN: ArgProp.Callee, dots: ArgProp.Value, MoreArgs: ArgProp.Value }) }),
+	/* it hands the function the way out, and returns what the function does */
+	fn(base('callCC'), BuiltInProcName.Apply, runs(['fun'], ['fun'])),
 	fn(base('Filter'), BuiltInProcName.Apply,
 		{ indexOfFunction: 0, nameOfFunctionArgument: 'f', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ f: ArgProp.Callee, x: ArgProp.Value }), dispatches: ['as.list', 'as.vector', '['] }),
 	fn(base('Find', 'Position'), BuiltInProcName.Apply,
@@ -313,6 +325,7 @@ export const BaseDefinitions = [
 	/* an error it catches may set the last error message */
 	fn([...base('tryCatch'), ...pkg(PkgName.TryCatchLog, 'tryCatchLog')], BuiltInProcName.Try,
 		{ block: 'expr', handlers: { error: 'error', finally: 'finally' }, ambient: Ambient.errorMessage.adds, sig: sig({ expr: Forced.Value, '...': ArgProp.Callee, finally: ArgProp.Nse }) }, Primitive),
+	fn(pkg(PkgName.Rlang, 'try_fetch'), BuiltInProcName.Try, { block: 'expr', handlers: { error: 'error' }, ambient: Ambient.errorMessage.adds, sig: sig({ expr: Forced.Value, '...': ArgProp.Callee }) }),
 	fn(base('geterrmessage'), BuiltInProcName.Default, { ambient: Ambient.errorMessage.reads, props: CallProp.Ambient }),
 	fn(base('withCallingHandlers'), BuiltInProcName.Try, { block: 'expr', aborts: false, handlers: {}, sig: sig({ expr: Forced.Value, '...': ArgProp.Callee }) }, Primitive),
 	/* its handlers run on what the session signals from then on */
@@ -406,7 +419,7 @@ export const BaseDefinitions = [
 	fn(base('detach'), BuiltInProcName.Detach,
 		{ ambient: DetachSearchPath, props: CallProp.Invisible | CallProp.Configures, tags: [SemanticCallTag.DetachesPackage], sig: sig({ name: 0, pos: 0, unload: ArgProp.Flag, 'character.only': ArgProp.Flag, force: ArgProp.Flag }) }),
 	fn(base('do.call'), BuiltInProcName.Apply,
-		{ indexOfFunction: 0, unquoteFunction: true, isTheCall: true, props: CallProp.MayPure, tags: [SemanticCallTag.Eval], sig: sig({ what: ArgProp.Forced | ArgProp.Callee | ArgProp.Injectable, args: Forced.Value }) },
+		{ indexOfFunction: 0, nameOfFunctionArgument: 'what', unquoteFunction: true, isTheCall: true, props: CallProp.MayPure, tags: [SemanticCallTag.Eval], sig: sig({ what: ArgProp.Forced | ArgProp.Callee | ArgProp.Injectable, args: Forced.Value, quote: ArgProp.Flag, envir: ArgProp.Value }) },
 		Primitive),
 	fn(base('UseMethod'), BuiltInProcName.S3Dispatch,
 		{ args: { generic: 'generic', object: 'object' }, props: CallProp.Generic, sig: sig({ generic: ArgProp.NoDefault, object: ArgProp.NoDefault }) }, Primitive),

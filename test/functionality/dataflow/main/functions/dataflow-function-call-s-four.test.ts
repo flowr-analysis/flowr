@@ -37,6 +37,11 @@ setMethod("sz", "numeric", function(x) x * 3)
 		{ expectIsSubgraph: true, resolveIdsAsCriterion: true }
 	);
 
+	for(const def of ['def = function(x) standardGeneric("sz")', 'valueClass = "numeric", def = function(x) standardGeneric("sz")']) {
+		assertDataflow(label(`S4 setGeneric returns its definition: ${def}`, ['function-calls', 'oop-s4']), ts, `setGeneric("sz", ${def})`,
+			emptyGraph().returns('1@setGeneric', '1@function'), { expectIsSubgraph: true, resolveIdsAsCriterion: true });
+	}
+
 	/* `contains =` names a class that has to be registered first */
 	assertDataflow(label('S4 setClass reads the class it extends', ['function-calls', 'oop-s4', 'oop-s4-construction', 'oop-s4-inheritance']), ts,
 		`

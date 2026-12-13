@@ -4,6 +4,8 @@ import { assertUnreachable } from '../../../../util/assert';
 import { RFunTabOffsets } from './r-fun-tab';
 import { log } from '../../../../util/log';
 import { SecureMode } from '../../../../util/secure-mode';
+import { decompressBzip2 } from '../../../../util/decompress/bzip';
+import { decompressLzma, decompressXz } from '../../../../util/decompress/lzma';
 
 const rdaLog = log.getSubLogger({ name: 'flowr-rda-file' });
 
@@ -278,30 +280,6 @@ const SpecialValueSxps: ReadonlyMap<SexpType, { readonly value: RValues, readonl
 	[SexpType.BaseNamespaceSxp, { value: RValues.BaseNamespace, type: SexpType.EnvSxp }],
 ]);
 
-/** The parts of the (untyped) `bzip2` package we use. */
-export interface Bzip2 {
-	array(bytes: Uint8Array): unknown
-	header(bits: unknown): number
-	/** decompresses the next block (stopping after `len` bytes), `-1` after the last one */
-	decompress(bits: unknown, size: number, len?: number): Uint8Array | -1
-}
-
-/** Decompresses a bzip2 stream block by block, throwing a `RangeError` if it would yield more than `limit` bytes. */
-export function bunzip(bzip2: Bzip2, content: Buffer, limit = Infinity): Buffer {
-	const bits = bzip2.array(content);
-	const size = bzip2.header(bits);
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	for(let chunk = bzip2.decompress(bits, size, limit - total + 1); chunk !== -1; chunk = bzip2.decompress(bits, size, limit - total + 1)) {
-		total += chunk.byteLength;
-		if(total > limit) {
-			throw new RangeError(`Refusing to decompress more than ${limit} bytes`);
-		}
-		chunks.push(chunk);
-	}
-	return Buffer.concat(chunks);
-}
-
 /** the list-like SEXP types {@link RDAParser.VECTOR_ELT} and {@link RDAParser.SET_VECTOR_ELT} accept */
 const ListSexpTypes: ReadonlySet<SexpType | undefined> = new Set([SexpType.VecSxp, SexpType.ExprSxp, SexpType.WeakRefSxp]);
 
@@ -332,6 +310,8 @@ export class RDAParser {
 	private static readonly WORD_SIZE = 2 ** 7;
 	private static readonly MAX_VECTOR_LENGTH = 2 ** 16;
 	private format!:           SerializationFormat;
+	/** the encoding of the session that wrote the file, as version 3 of the format states it */
+	private nativeEncoding:    string | undefined;
 	private readonly refTable: RObject[] = [];
 
 	constructor(private readonly file: FlowrFileProvider, private readonly shortcut: boolean = true) {}
@@ -382,10 +362,11 @@ export class RDAParser {
 				}
 			}
 			case CompressionType.CompBz:
-				// eslint-disable-next-line @typescript-eslint/no-require-imports -- the untyped `bzip2` package has no module declaration, and is loaded on demand
-				return bunzip(require('bzip2') as Bzip2, fileContent, limit);
+				return decompressBzip2(fileContent, limit);
 			case CompressionType.CompXz:
+				return decompressXz(fileContent, limit);
 			case CompressionType.CompLzma:
+				return decompressLzma(fileContent, limit);
 			case CompressionType.CompZstd:
 				throw new Error(`${compressionType} is not supported yet.`);
 			case CompressionType.CompUnknownOrNo:
@@ -412,7 +393,7 @@ export class RDAParser {
 	}
 
 	/**
-	 * Deserializes a decompressed RDA-file. Answers {@link RObject}, or {@link RValues.NilValue} if deserialization fails.
+	 * Deserializes a decompressed RDA-file. Answers {@link RObject}, throws Error if the format is unknown or not supported.
 	 * @see {@link https://github.com/wch/r-source/blob/2196e6982a8f49082ee5c3d3521f6dd6596ea72c/src/main/saveload.c#L1923-L1972 | R source: R_LoadFromFile}
 	 */
 	deserialize2(): RObject {
@@ -429,7 +410,7 @@ export class RDAParser {
 		if(SupportedSerializationTypes.has(serializationType)) {
 			return this.deserialize();
 		} else if(VersionOneSerializationTypes.has(serializationType)) {
-			rdaLog.warn('Version one rda files are not supported yet');
+			throw new Error('workspaces written before R 1.4 are not supported');
 		}
 		return RValues.NilValue;
 	}
@@ -457,7 +438,7 @@ export class RDAParser {
 			if(neLen > RDAParser.R_CODE_SET_MAX || neLen < 0) {
 				throw new Error('invalid length of encoding name');
 			}
-			this.inString(neLen);
+			this.nativeEncoding = this.inString(neLen);
 		} else if(version !== 2) {
 			const [vw, pw, sw] = this.decodeVersion(writerVersion);
 			const unreleased = `cannot read unreleased workspace version ${version} written by experimental R ${vw}.${pw}.${sw}`;
@@ -1011,7 +992,7 @@ export class RDAParser {
 
 	/**
 	 * Reads `len` bytes as a character string, decoded per the encoding flags in `levels` (bit 3 UTF-8, bit 2 Latin-1,
-	 * bit 1 raw bytes, bit 6 ASCII); answers `''` for a native encoding, which is not yet handled.
+	 * bit 1 raw bytes, bit 6 ASCII), else in the encoding of the session that wrote it, see {@link readNative}.
 	 * See {@link https://github.com/wch/r-source/blob/2196e6982a8f49082ee5c3d3521f6dd6596ea72c/src/main/serialize.c#L1689-L1759 | R source: ReadChar}
 	 */
 	readChar(len: number, levels: number): string {
@@ -1023,8 +1004,27 @@ export class RDAParser {
 		} else if(levels & (1 << 1) || levels & (1 << 6)) {
 			return bytes.toString('latin1');
 		}
-		rdaLog.warn('Native encoding detected! Native encoding not supported yet! Value will be empty');
-		return '';
+		return this.readNative(bytes);
+	}
+
+	/**
+	 * Decodes a string without an encoding flag, as every string is before R 2.10 marked the ASCII ones. Only version 3 of the
+	 * format states the encoding of the session that wrote the file, otherwise it is UTF-8 where the bytes are, and Latin-1 where not.
+	 */
+	private readNative(bytes: Buffer): string {
+		if(bytes.every(b => b < 0x80)) {
+			return bytes.toString('latin1');
+		}
+		for(const encoding of [this.nativeEncoding, 'utf-8']) {
+			try {
+				if(encoding !== undefined) {
+					return new TextDecoder(encoding, { fatal: true }).decode(bytes);
+				}
+			} catch{
+				/* an encoding unknown here, or not the one of these bytes */
+			}
+		}
+		return new TextDecoder('iso-8859-1').decode(bytes);
 	}
 
 	/**

@@ -10,6 +10,7 @@ import { stringFrom } from '../values/string/string-constants';
 import { intervalFrom } from '../values/intervals/interval-constants';
 import { matchCallArguments } from './match-arguments';
 import { NodeValue } from './node-value';
+import { Record } from '../../../util/record';
 
 /** everything after the last separator, with trailing separators dropped first (`a/b/` is `b`, `/` is the empty string) */
 function basename(path: string): string {
@@ -128,7 +129,7 @@ function foldStringCall<Info>(this: void, node: RNamedFunctionCall<Info>, resolv
 			continue;
 		}
 		if(slot === undefined) {
-			const fallback = known.defaults?.[known.params[at]];
+			const fallback = Record.get(known.defaults, known.params[at]);
 			if(fallback === undefined) {
 				break;   // the parameters R gives a default are the trailing ones, so the fold sees a shorter prefix
 			}

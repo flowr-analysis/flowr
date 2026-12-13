@@ -100,7 +100,7 @@ export function processPurrrFormula<OtherInfo>(
 		return information;
 	}
 	const formulaArg = RArgument.getWithId(args, formulaArgId);
-	const formulaNode = formulaArg ? RArgument.unnamedValueOf(formulaArg) : undefined;
+	const formulaNode = formulaArg ? RArgument.valueOf(formulaArg) : undefined;
 	if(!formulaNode) {
 		return information;
 	}
@@ -191,7 +191,7 @@ export function processPurrrFormula<OtherInfo>(
 					return false;
 				}
 				const arg = RArgument.getWithId(args, pid);
-				const producedNode = arg ? RArgument.unnamedValueOf(arg) : undefined;
+				const producedNode = arg ? RArgument.valueOf(arg) : undefined;
 				if(!producedNode) {
 					return false;
 				}
@@ -209,7 +209,7 @@ export function processPurrrFormula<OtherInfo>(
 		const returnArgId = argMaps.get(config.returnArg)?.[0];
 		if(returnArgId) {
 			const returnArg = RArgument.getWithId(args, returnArgId);
-			const producedNode = returnArg ? RArgument.unnamedValueOf(returnArg) : undefined;
+			const producedNode = returnArg ? RArgument.valueOf(returnArg) : undefined;
 			if(producedNode) {
 				information.graph.addEdge(rootId, producedNode.info.id, EdgeType.Returns);
 			}

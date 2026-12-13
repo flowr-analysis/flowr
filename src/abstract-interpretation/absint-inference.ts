@@ -765,13 +765,16 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 	/** Interprets function bodies no call reached, from the state at their definition (e.g., a Shiny server). */
 	protected interpretUncalledFunctions(): void {
 		const pending = [...this.config.dfg.verticesOfType(VertexType.FunctionDefinition)].map(([id]) => id);
+		/* a visit leaves no trace of an entry the control flow does not hold, so the trace alone does not tell which were tried */
+		const tried = new Set<NodeId>();
 		for(let progress = true; progress;) {
 			progress = false;
 			for(const def of pending) {
 				const entry = this.getFunctionEntry(def);
-				if(entry === undefined || this.trace.has(entry) || !this.trace.has(def)) {
+				if(entry === undefined || tried.has(def) || this.trace.has(entry) || !this.trace.has(def)) {
 					continue;
 				}
+				tried.add(def);
 				progress = true;
 				this.enteredFrom.set(entry, def);
 				const outerStack = this.stack;

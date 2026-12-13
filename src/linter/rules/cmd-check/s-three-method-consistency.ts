@@ -18,6 +18,7 @@ import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/nod
 import { RGroupGenerics, s3GroupGenericMembers } from '../../../dataflow/environments/group-generics';
 import { isExportedInInfo } from '../../../project/plugins/file-plugins/files/flowr-namespace-file';
 import { at, type CmdCheckResult, printer, formalNames as rawFormalNames, packageInfo, projectNodes, topLevelDefinitions } from './cmd-check-util';
+import { Record } from '../../../util/record';
 
 const GenericFormals: Readonly<Record<BrandedIdentifier, readonly string[]>> = RS3Generics.genericFormals;
 
@@ -161,7 +162,7 @@ export const S3_METHOD_CONSISTENCY = {
 		const idMap = ast.idMap;
 		const pkg = packageInfo(ctx);
 		const ns = pkg.namespace;
-		const notMethods = new Set<BrandedIdentifier>(RS3Generics.nonS3Methods[pkg.name ?? ''] ?? []);
+		const notMethods = new Set<BrandedIdentifier>(Record.get(RS3Generics.nonS3Methods, pkg.name ?? '') ?? []);
 		const defs = topLevelDefinitions(ast, () => true).filter(d => pkg.isPackageCode(d.def.info.file));
 		const defined = new Set(defs.map(d => d.name));
 		const local = localGenerics(defs, ast, graph);
@@ -169,7 +170,7 @@ export const S3_METHOD_CONSISTENCY = {
 		/* a function of the package named like a generic of base hides it, unless it is a generic itself */
 		const genericNames = new Set(ctx.env.deriveFromIndex(index => index.with(CallProp.Generic).map(g => Identifier.getName(g))));
 		for(const name of genericNames) {
-			const formals = GenericFormals[name] ?? fnEntry(Identifier.make(name), ctx).entry?.signature.map(p => p.name) ?? [];
+			const formals = Record.get(GenericFormals, name) ?? fnEntry(Identifier.make(name), ctx).entry?.signature.map(p => p.name) ?? [];
 			if(!generics.has(name) && !defined.has(name) && !SubsetGenerics.has(name) && formals.length > 0) {
 				generics.set(name, { formals, local: false });
 			}

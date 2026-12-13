@@ -19,6 +19,7 @@ import { isNotUndefined } from '../../util/assert';
 import { ReachSummaries } from '../../util/fixpoint';
 import { Monoid } from '../../util/monoid';
 import { DefaultMap, getOrSet } from '../../util/collections/defaultmap';
+import { Record } from '../../util/record';
 
 const NoNodes: ReadonlySet<NodeId> = new Set();
 const NoEdges: ReadonlyMap<NodeId, EdgeType> = new Map();
@@ -168,7 +169,7 @@ export class UnusedDefaults {
 	private looksUpDefaults(fn: NodeId): boolean {
 		return this.reflects.of(fn) || this.callsOf(fn).some(([, { name }]) => {
 			const info = this.ctx.env.builtInFunctionOf(name)?.config;
-			return ((info?.frame ?? 0) & ArgProp.Value) !== 0 || info?.guards?.[Identifier.getName(name)]?.check?.choicesFromDefault === true;
+			return ((info?.frame ?? 0) & ArgProp.Value) !== 0 || Record.get(info?.guards, Identifier.getName(name))?.check?.choicesFromDefault === true;
 		});
 	}
 

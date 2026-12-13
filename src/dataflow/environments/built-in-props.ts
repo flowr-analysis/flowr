@@ -636,7 +636,7 @@ export const DispatchCallees: ReadonlySet<BrandedIdentifier> = new Set(['UseMeth
 export function fnInfoFromSignature(fn: DecodedFunction): BuiltInFnInfo {
 	let props = 0;
 	for(const name of fn.props) {
-		props |= SigDbProps[name] ?? 0;
+		props |= Record.get(SigDbProps, name) ?? 0;
 	}
 	/* the `generic` property settles it; without one (an older bundle, or none stored) the dispatching callee does */
 	if(!(props & CallProp.Generic) && fn.callees.some(c => DispatchCallees.has(c))) {

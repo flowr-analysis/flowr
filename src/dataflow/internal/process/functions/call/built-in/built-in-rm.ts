@@ -28,6 +28,7 @@ import { Resolve } from '../../../../../environments/resolve-helper';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { ambientWritesOfRelease } from './built-in-ambient-state';
 import { REnvironment } from '../../../../../environments/environment';
+import { Record } from '../../../../../../util/record';
 
 /** The variables an `rm` call targets for removal, and the frame it removes them from. */
 interface RmTargets<OtherInfo> {
@@ -107,7 +108,7 @@ function targetsCurrentFrame<OtherInfo>(
 
 /** The role R's argument matching gives `arg`; anything but an exactly named formal belongs to `...`. */
 function roleOf<OtherInfo>(arg: RArgument<OtherInfo & ParentInformation>): RmFormalRole | 'dots' {
-	return (arg.name === undefined ? undefined : RmFormals[arg.name.content]) ?? 'dots';
+	return (arg.name === undefined ? undefined : Record.get(RmFormals, arg.name.content)) ?? 'dots';
 }
 
 /** Adds the name a single `...` argument (an unquoted symbol or quoted string) refers to. */

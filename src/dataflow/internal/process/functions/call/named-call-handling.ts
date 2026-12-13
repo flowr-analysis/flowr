@@ -64,7 +64,9 @@ function builtInBehindExport<OtherInfo>(
 		|| Identifier.getNamespace(definition.name) === undefined) {
 		return undefined;
 	}
-	const known = data.ctx.env.builtInFunctionOf(definition.name);
+	/* a name the NAMESPACE imports is bound as one of the package itself, so ask for the export it is as well */
+	const [pkg, fn] = NodeId.toPkgFn(definition.nodeId) ?? [];
+	const known = data.ctx.env.builtInFunctionOf(definition.name) ?? (pkg === undefined || fn === undefined ? undefined : data.ctx.env.builtInFunctionOf(Identifier.make(fn, pkg)));
 	if(known !== undefined) {
 		return known;
 	}
@@ -145,7 +147,7 @@ export function processNamedCall<OtherInfo>(
 	const args = data.pipedArgument?.rootId === rootId ? [data.pipedArgument.argument, ...callArguments] : callArguments;
 	const resolved = Resolve.byNameAndType(name.content, data.environment, ReferenceType.Function) ?? [];
 	/* a function body sees its enclosing frames only where it is called, so a built-in there may be shadowed by the program */
-	const shadowable = resolved.length > 0 && data.environment.level > 0 && resolved.every(r => r.type === ReferenceType.BuiltInFunction)
+	const shadowable = resolved.length > 0 && data.environment.level > 0 && resolved.every(r => r.type === ReferenceType.BuiltInFunction || builtInBehindExport(data, r) !== undefined)
 		&& mayBeShadowed(Identifier.getName(name.content), rootId, data.completeAst.idMap);
 	let defaultProcessor = resolved.length === 0 || shadowable;
 

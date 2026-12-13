@@ -5,6 +5,7 @@ import { AtomPrecedence, GuardFn, GuardTerm, NegationPrecedence, Precedence, RCo
 import { closingQuote } from '../../../util/text/args';
 import { unescapeRString } from '../../eval/values/string/string-constants';
 import { compactRecord } from '../../../util/objects';
+import { Record } from '../../../util/record';
 
 /** What flowR writes into terms beyond plain R, see {@link GuardTerm}. */
 const OwnNotation: ReadonlySet<string> = new Set([GuardFn.Succeeds, GuardFn.DotsNames]);
@@ -103,7 +104,7 @@ class TermParser {
 		}
 		while(left !== undefined) {
 			const op = this.peek();
-			const precedence = op?.kind !== 'op' ? undefined : op.text.startsWith('%') ? SpecialPrecedence : Precedence[op.text];
+			const precedence = op?.kind !== 'op' ? undefined : op.text.startsWith('%') ? SpecialPrecedence : Record.get(Precedence, op.text);
 			if(op === undefined || precedence === undefined || precedence < min) {
 				break;
 			}

@@ -3,6 +3,7 @@ import { RBasePrimitives } from '../data/r-base-primitives.generated';
 import { compareRVersions } from './r-version-order';
 import { memoize } from './collections/defaultmap';
 import type { BrandedIdentifier, BrandedNamespace } from '../dataflow/environments/identifier';
+import { Record } from './record';
 
 /**
  * The base packages R attaches to the search path on startup, so their exports are usable without a `library` call.
@@ -108,8 +109,7 @@ export function baseRExportOwner(name: BrandedIdentifier): BrandedNamespace | un
 
 /** whether `name` is an R-core / base package at the assumed R version (see {@link baseRPackages}). */
 export function isBaseRPackage(name: BrandedNamespace, rVersion?: string): boolean {
-	// the store is `as const`, so it carries no string index signature; read it as a record for the dynamic lookup
-	const range = (RBasePackageStore.packages as Record<BrandedNamespace, readonly [first: string, last: string] | undefined>)[name];
+	const range = Record.get<readonly [first: string, last: string]>(RBasePackageStore.packages, name);
 	if(range === undefined) {
 		return false;
 	}

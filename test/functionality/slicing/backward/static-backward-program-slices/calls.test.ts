@@ -581,8 +581,9 @@ a()`, { minRVersion: MIN_VERSION_LAMBDA });
 			keepsAll('body rebinds it after using the parameter', `${y}f <- function(x=y) {\n        b <- x\n        y <- 2\n        x + b + y\n    }\na <- f()\na`, '8@a', '[1] 12');
 			defaultCase('body binds it first', `${y}f <- function(x=y) {\n        y <- 2\n        x\n    }\na <- f()\na`, '7@a', 'f <- function(x=y) {\n        y <- 2\n        x\n    }\na <- f()\na', '[1] 2');
 			keepsAll('taken from the code of the function', `${y}f <- function(x=y) eval(formals(f)$x)\na <- f(3)\na`, '4@a', '[1] 5');
+			keepsAll('taken from the code of the function outside', `${y}${f}a <- f(3)\na <- eval(formals(f)$x) + a\na`, '5@a', '[1] 8');
 			keepsAll('evaluated with the frame', `${y}f <- function(x=y) as.list(environment())$x\na <- f()\na`, '4@a', '[1] 5');
-			defaultCase('given in the frame', `${y}f <- function(x=y) as.list(environment())$x\na <- f(3)\na`, '4@a', 'f <- function(x=y) as.list(environment())$x\na <- f(3)\na', '[1] 3');
+			keepsAll('given, but held by the frame', `${y}f <- function(x=y) as.list(environment())$x\na <- f(3)\na`, '4@a', '[1] 3');
 		});
 		describe('Grouped Conditions and Vectors', () => {
 			const caps: FlowrCapabilityId[] = [

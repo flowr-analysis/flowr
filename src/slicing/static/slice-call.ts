@@ -71,7 +71,7 @@ export function getAllFunctionCallTargetsForSlice(dataflowGraph: DataflowGraph, 
 }
 
 function linkCallTargets(
-	current: NodeToSlice,
+	call: NodeId | undefined,
 	onlyForSideEffects: boolean,
 	functionCallTargets: ReadonlySet<DataflowGraphVertexInfo>,
 	activeEnvironment: REnvironmentInformation,
@@ -80,15 +80,16 @@ function linkCallTargets(
 	defaults: UnusedDefaults | undefined
 ): void {
 	for(const functionCallTarget of functionCallTargets as ReadonlySet<DataflowGraphVertexFunctionDefinition>) {
+		const unused = defaults?.enter(functionCallTarget.id, call);
 		/* a call kept only for what it does needs what its function reads, not what it returns */
 		for(const exitPoint of onlyForSideEffects ? [] : functionCallTarget.exitPoints) {
 			queue.add(exitPoint.nodeId, activeEnvironment, activeEnvironmentFingerprint(), false);
 		}
-		for(const value of defaults?.evaluatedUnnamed(functionCallTarget.id, current) ?? []) {
+		for(const value of defaults?.lookedUpBy(functionCallTarget.id) ?? []) {
 			queue.add(value, activeEnvironment, activeEnvironmentFingerprint(), false);
 		}
 		for(const openIn of functionCallTarget.subflow.in) {
-			if(defaults?.holds(functionCallTarget.id, openIn.nodeId, current)) {
+			if(unused?.has(openIn.nodeId)) {
 				continue;
 			}
 			for(const res of openIn.name ? Resolve.byName(openIn.name, activeEnvironment) ?? [] : []) {
@@ -109,8 +110,7 @@ export function sliceForCall(current: NodeToSlice, callerInfo: DataflowGraphVert
 	let fingerprint: Fingerprint | undefined;
 	const activeEnvironmentFingerprint = () => fingerprint ??= activeEnvironment === current.baseEnvironment ? current.envFingerprint : envFingerprint(activeEnvironment);
 	if(functionCallTargets.size > 0) {
-		functionCallTargets.forEach(t => defaults?.enter(t.id, callerInfo.id));
-		linkCallTargets(current, current.onlyForSideEffects, functionCallTargets, activeEnvironment, activeEnvironmentFingerprint, queue, defaults);
+		linkCallTargets(callerInfo.id, current.onlyForSideEffects, functionCallTargets, activeEnvironment, activeEnvironmentFingerprint, queue, defaults);
 		return;
 	}
 	/*
@@ -125,9 +125,7 @@ export function sliceForCall(current: NodeToSlice, callerInfo: DataflowGraphVert
 	for(const arg of callerInfo.args) {
 		const reference = FunctionArgument.getReference(arg);
 		if(reference && !Dataflow.hasEdge(graph, callerInfo.id, reference, EdgeType.Returns)) {
-			const handed = linkedFunctionsOf([reference], graph);
-			handed.forEach(t => defaults?.enter(t.id, undefined));
-			linkCallTargets(current, false, handed, activeEnvironment, activeEnvironmentFingerprint, queue, defaults);
+			linkCallTargets(undefined, false, linkedFunctionsOf([reference], graph), activeEnvironment, activeEnvironmentFingerprint, queue, defaults);
 		}
 	}
 }

@@ -208,7 +208,7 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 			ruledOut = ruledOutInSlice(perCall, strictlyEnclosing, info.graph, queue, openedBodies);
 		}
 		const dispatched = ruledOut === undefined ? reachable : withoutTypes(reachable, methodOnlyEdges(info.graph, id, ruledOut));
-		const currentEdges = defaults === undefined ? dispatched : withoutTypes(dispatched, defaults.edgesToHold(current, currentVertex, dispatched));
+		const currentEdges = defaults === undefined ? dispatched : withoutTypes(dispatched, defaults.unusedEdges(current, currentVertex));
 		if(!enclosingHandled.has(strictlyEnclosing)) {
 			enclosingHandled.add(strictlyEnclosing);
 			definitionWithHolders(strictlyEnclosing, idMap, graph, trackCallees ? undefined : openedBodies).forEach(outer => enqueue(outer, emptyEnv, basePrint));
@@ -305,6 +305,11 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 					queue.add(target, baseEnvironment, baseEnvFingerprint, false);
 					continue;
 				case TraverseEdge.OnlyIfBoth:
+					/* a call giving the argument does not bind what the default reads, so a default which is needed does not wait for one */
+					if(defaults !== undefined && DfEdge.includesType(e, EdgeType.DefinedByOnCall) && UnusedDefaults.isWithinDefault(id, idMap)) {
+						queue.add(target, baseEnvironment, baseEnvFingerprint, false);
+						continue;
+					}
 					updatePotentialAddition(queue, id, target, baseEnvironment, baseEnvFingerprint);
 					continue;
 				case TraverseEdge.SideEffect:

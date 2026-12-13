@@ -699,8 +699,8 @@ export function attachProjectImports(env: REnvironmentInformation, ctx: ReadOnly
 	for(const [pkg, funcs] of own.importedPackages) {
 		// an explicit `importFrom(pkg, a, b)` names the symbols directly; `import(pkg)` needs the package's own export list
 		let names: readonly BrandedIdentifier[];
+		const imported = ctx.deps.getDependency(pkg)?.namespaceInfo;
 		if(funcs === 'all') {
-			const imported = ctx.deps.getDependency(pkg)?.namespaceInfo;
 			if(imported === undefined) {
 				continue;
 			}
@@ -708,12 +708,11 @@ export function attachProjectImports(env: REnvironmentInformation, ctx: ReadOnly
 		} else {
 			names = funcs;
 		}
-		toDefine.push(...names.map((fn): NamedInGraphIdentifierDefinition => ({
-			name:      Identifier.make(fn, layerNamespace),
-			type:      ReferenceType.Function,
-			nodeId:    NodeId.fromPkgFn(pkg, fn),
-			definedAt: NodeId.toBuiltIn(pkg)
-		})));
+		/* as for an attached package, what flowR states about the export rides along, so that `abort("no")` is `rlang::abort("no")` */
+		toDefine.push(...names.map(fn => ({
+			...exportDefinition(pkg, { exported: fn, as: fn }, ctx, NodeId.toBuiltIn(pkg), undefined, imported),
+			name: Identifier.make(fn, layerNamespace)
+		} as NamedInGraphIdentifierDefinition)));
 	}
 	if(toDefine.length === 0) {
 		return env;

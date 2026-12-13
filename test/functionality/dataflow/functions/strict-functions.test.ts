@@ -155,6 +155,18 @@ describe('is-strict-function', withTreeSitter(ts => {
 		testStrict(`but the call evaluates the rest (${call})`, `f <- function(x, y) ${call}`, '1@function', Ternary.Always, { x: Ternary.Always, y: Ternary.Always });
 	}
 
+	/* what a method is handed it may ignore, and what R looks at on some ways only it does not always evaluate, each returns for some `x` in R 4.6 with `y` being `stop("evaluated")` */
+	for(const call of ['format(x, nsmall = y)', 'print(x, digits = y)', 'as.data.frame(x, row.names = y)', 'stats::median(x, na.rm = y)',
+		'getOption(x, y)', 'data.frame(x, check.names = y)', 'formatC(x, digits = y)', 'format(x, y)']) {
+		testStrict(`nor is an argument evaluated that may be ignored (${call})`, `f <- function(x, y) ${call}`, '1@function', Ternary.Maybe, { x: Ternary.Always, y: Ternary.Maybe });
+	}
+	for(const call of ['paste(x, y)', 'paste(x, sep = y)', 'sd(x, na.rm = y)', 'sum(x, y)', 'sum(x, na.rm = y)', 'matrix(x, nrow = y)', 'gsub(y, "", x)', 'grepl("a", x, fixed = y)', 'nchar(x, type = y)', 'stop(x, y)',
+		'sapply(x, sum, simplify = y)', 'vapply(x, sum, y)', 'cbind(x, y)', 'base::paste(x, y)', 'local({ x; y })', 'rnorm(x, y)', 'round(x, digits = y)', 'log(x, y)']) {
+		testStrict(`but it is where R always does (${call})`, `f <- function(x, y) ${call}`, '1@function', Ternary.Always, { x: Ternary.Always, y: Ternary.Always });
+	}
+
+	testStrict('a method handing on to the generic it is one of', 'as.data.frame.units <- function(x, row.names = NULL) as.data.frame(unclass(x), row.names)', '1@function', Ternary.Maybe, { 'row.names': Ternary.Maybe });
+
 	testStrict('arguments are matched by position', 'g <- function(p, q) p\nf <- function(a, b) g(b, a)', '2@function', Ternary.Never, { a: Ternary.Never, b: Ternary.Always });
 	testStrict('and by name where one is written', 'g <- function(p, q) p\nf <- function(a, b) g(q = a, p = b)', '2@function', Ternary.Never, { a: Ternary.Never, b: Ternary.Always });
 	testStrict('a name may be given in part', 'g <- function(value, other) value\nf <- function(a, b) g(val = a, oth = b)', '2@function', Ternary.Never, { a: Ternary.Always, b: Ternary.Never });

@@ -89,6 +89,9 @@ describe('Inspect Function Guards Query', withTreeSitter(parser => {
 	guards('f <- function(x) { is.numeric(x) || stop("a"); 2 }', 'is.numeric(x)');
 	guards('f <- function(x) { is.numeric(x) && stop("a"); 2 }', '!is.numeric(x)');
 	guards('f <- function(x) { if(is.numeric(x)) 1 else stop("no") }', 'is.numeric(x)');
+	/* a method may ignore what it is handed, `format(data.frame(), nsmall = stop("no"))` returns */
+	guards('f <- function(x) format(x, nsmall = stop("no"))', '');
+	guards('f <- function(x) paste(x, stop("no"))', 'FALSE');
 	guards('f <- function(x) { if(any(x < 0)) stop("no"); 1 }', '(!is.function(x) && !is.environment(x) && !is.symbol(x) && !is.call(x) || is.object(x)) && all(x >= 0)');
 	guards('f <- function(x) { if(!all(x > 0)) stop("no"); 1 }', '(!is.function(x) && !is.environment(x) && !is.symbol(x) && !is.call(x) || is.object(x)) && all(x > 0)');
 	guards('f <- function(x) { stopifnot(!any(is.na(x))); 1 }', 'all(!is.na(x))');

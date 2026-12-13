@@ -1,7 +1,10 @@
 import type { BuiltInDefinition, BuiltInDefinitions } from '../built-in-config';
-import { Identifier, PkgName, type BrandedIdentifier } from '../identifier';
+import { Identifier, PkgName, type BrandedIdentifier, type BrandedNamespace } from '../identifier';
+import { isBaseRPackage } from '../../../util/r-base-packages';
 import { ArgProp, type ArgProps, type FnSig } from '../built-in-props';
 import { RFormals } from '../../../data/r-formals.generated';
+import { RDispatching, RForced } from '../../../data/r-forced.generated';
+import { DefaultMap } from '../../../util/collections/defaultmap';
 import { Record } from '../../../util/record';
 
 /** The formals R renamed or flowR names differently, as `package::name -> stated formal -> formal of R`, so the roles stated for it stay on it. */
@@ -63,6 +66,37 @@ function withFormalsOf(pkg: string, name: string, formals: readonly BrandedIdent
 	const roles = new Map<BrandedIdentifier, ArgProps>(stated?.map(([formal, props]) => [Record.get(renamed, formal) ?? String(formal), props] as const));
 	const rest = roles.get('...') ?? 0;
 	return formals.map((formal, at) => [formal, roles.get(formal) ?? (at === 0 ? rest : rest & ~ArgProp.Alias)]);
+}
+
+/** Stands in {@link ForcedFormals.formals} for what the `...` takes without a name, as a name may be that of a formal of the function the `...` is handed on to. */
+export const UnnamedDots: BrandedIdentifier = '..';
+
+/** What R evaluates of the arguments of a function, see {@link forcedFormalsOf}. */
+export interface ForcedFormals {
+	/** the formals every call that returns evaluates if they are given */
+	readonly formals:    ReadonlySet<BrandedIdentifier>
+	/** whether the rest is up to a method, which may ignore it */
+	readonly dispatches: boolean
+}
+
+const knownForced = new DefaultMap<string, ForcedFormals | undefined>(key => {
+	const { pkg, name } = JSON.parse(key) as { pkg: string, name: string };
+	const formals = Record.get(Record.get(RForced(), pkg), name);
+	return formals === undefined ? undefined : { formals: new Set(formals.split(',')), dispatches: Record.get(RDispatching(), pkg)?.includes(name) ?? false };
+});
+
+/** What the code of `pkg::name` in R evaluates of its arguments, `undefined` if {@link RForced} does not tell. */
+export function forcedFormalsOf(pkg: BrandedNamespace, name: BrandedIdentifier): ForcedFormals | undefined {
+	return knownForced.get(JSON.stringify({ pkg, name }));
+}
+
+/**
+ * Whether R's code refutes that every call of `pkg::name` evaluates the `formal`, which a signature stated for several functions or every kind of object may claim.
+ * Only of the packages of R itself, whose code is the same for everyone.
+ */
+export function mayStayUnevaluated(pkg: BrandedNamespace, name: BrandedIdentifier, formal: BrandedIdentifier): boolean {
+	const inR = isBaseRPackage(pkg) ? forcedFormalsOf(pkg, name) : undefined;
+	return inR !== undefined && !inR.formals.has(formal) && !(formal === '...' && inR.formals.has(UnnamedDots));
 }
 
 /** The functions of R a definition names: a replacement is the function `name<-` (`name<<-` calls the same one). */

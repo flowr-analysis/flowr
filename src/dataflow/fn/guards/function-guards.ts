@@ -4,6 +4,7 @@
  */
 import { type DataflowGraph, FunctionArgument } from '../../graph/graph';
 import { contentOf } from '../../eval/values/string/string-constants';
+import { mayStayUnevaluated } from '../../environments/default-builtin-config/r-formals';
 import { Dataflow } from '../../graph/df-helper';
 import { OriginType, type Origin } from '../../origin/dfg-get-origin';
 import {
@@ -869,7 +870,8 @@ function evaluatedAndNot(this: void, vertex: DataflowGraphVertexFunctionCall, st
 	const name = Identifier.getName(vertex.name);
 	const facts = state.facts(name);
 	const missingOk = (facts?.missingOk ?? []).concat(closureMissingOk(name, sig.map(([formal]) => formal), facts));
-	const forcedIds = new Set(sig.filter(([, props]) => (props & ArgProp.Forced) !== 0).flatMap(([formal]) => (bound.get(formal) ?? []).filter(v => !missingOk.includes(formal) || !RSymbol.is(v))));
+	const pkg = Identifier.getNamespace(vertex.name) ?? Identifier.getNamespace(Dataflow.qualify(vertex.id, state.graph) ?? name);
+	const forcedIds = new Set(sig.filter(([formal, props]) => (props & ArgProp.Forced) !== 0 && (pkg === undefined || !mayStayUnevaluated(pkg, name, formal))).flatMap(([formal]) => (bound.get(formal) ?? []).filter(v => !missingOk.includes(formal) || !RSymbol.is(v))));
 	return { forced: values.filter(v => forcedIds.has(v)), lazy: values.filter(v => !forcedIds.has(v)) };
 }
 

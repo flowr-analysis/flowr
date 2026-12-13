@@ -601,10 +601,11 @@ function callTerm(this: void, id: NodeId, fn: string, args: readonly GuardArgume
 
 /** The expression as a term in the formals of the function it is written in, `undefined` if it depends on what cannot be stated in them, worked out once while nothing has changed what the formals hold. */
 function termOf(this: void, node: RNodeWithParent, scope: Scope, state: GuardState, depth = 0): GuardTerm | undefined {
-	if(scope.frameIsOpen || scope.skips.size > 0) {
+	if(scope.frameIsOpen) {
 		return termOfUncached(node, scope, state, depth);
 	}
-	const key = `${scope.vertex.id}:${node.info.id}`;
+	/* a local read twice would double the work at every assignment it goes back through, so what holds on one path is kept as well */
+	const key = `${scope.vertex.id}:${node.info.id}` + (scope.skips.size > 0 ? `:${depth}:${[...scope.skips].sort().join(',')}` : '');
 	if(!state.terms.has(key)) {
 		state.terms.set(key, termOfUncached(node, scope, state, depth));
 	}
@@ -1974,6 +1975,14 @@ function withCandidates(this: void, claims: Readonly<Record<BrandedIdentifier, F
 	return Object.fromEntries(Object.entries(claims).map(([formal, claim]) => [formal, claim.resolves === undefined ? claim : { ...claim, resolves: claim.resolves.map(fill) }]));
 }
 
+/** The key of what {@link guardsOfFunctions} answered last, kept until the graph changes: the roles of the formals ask for the guards of the same functions as the query for the guards does. */
+const LastGuards = Symbol('guards of functions');
+
+interface KnownGuards extends FunctionGuardsOptions {
+	readonly definitions: readonly NodeId[]
+	readonly guards:      Record<NodeId, FunctionGuards>
+}
+
 /**
  * What each of the `definitions` asks of the calls it returns from, a *necessary* condition: a call that returns normally
  * has passed all of it, with the formals standing for the values they hold at the guard.
@@ -1982,6 +1991,17 @@ function withCandidates(this: void, claims: Readonly<Record<BrandedIdentifier, F
  * @useInstead {@link FunctionSemantics.guards}
  */
 export function guardsOfFunctions(this: void, definitions: readonly NodeId[], graph: DataflowGraph, options: FunctionGuardsOptions = {}): Record<NodeId, FunctionGuards> {
+	const last = graph.derivedUntilChanged<{ known?: KnownGuards }>(LastGuards, () => ({}));
+	const { known } = last;
+	if(known !== undefined && known.ctx === options.ctx && known.natives === options.natives && known.definitions.length === definitions.length && known.definitions.every((d, i) => d === definitions[i])) {
+		return { ...known.guards };
+	}
+	const guards = inferGuardsOfFunctions(definitions, graph, options);
+	last.known = { ctx: options.ctx, natives: options.natives, definitions: definitions.slice(), guards };
+	return { ...guards };
+}
+
+function inferGuardsOfFunctions(this: void, definitions: readonly NodeId[], graph: DataflowGraph, options: FunctionGuardsOptions): Record<NodeId, FunctionGuards> {
 	const state = stateOf(graph, options);
 	const result: Record<NodeId, FunctionGuards> = {};
 	for(const id of definitions) {

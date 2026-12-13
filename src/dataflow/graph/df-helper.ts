@@ -142,6 +142,35 @@ export const Dataflow = {
 	callsOnlyKnownFunctions(this: void, call: NodeId, graph: DataflowGraph, environment?: REnvironmentInformation): boolean {
 		return Dataflow.callTargetsOf(call, graph, environment).every(t => NodeId.isBuiltIn(t) || DfgVertex.isFunctionDefinition(graph.getVertex(t)));
 	},
+	/**
+	 * The definitions the name of `call` reads, without what else it reads: the methods a built-in runs (`[.cls` for `x[i]`)
+	 * and what they return, which say nothing about what the name is bound to.
+	 */
+	nameReadsOf(this: void, call: NodeId, graph: DataflowGraph, types: EdgeType = EdgeType.Reads): NodeId[] {
+		const vertex = graph.getVertex(call);
+		const name = DfgVertex.isFunctionCall(vertex) && vertex.name !== undefined ? String(Identifier.getName(vertex.name)) : undefined;
+		return Dataflow.targetsOf(graph, call, types).filter(r => name === undefined || NodeId.recoverBareName(r, graph.idMap) === name);
+	},
+	/** The calls that run the function `definition`, or get it as an argument and may run it, as nothing tells which function they do run. */
+	callsThatMayRun(this: void, definition: NodeId, graph: DataflowGraph): ReadonlySet<NodeId> {
+		const calls = new Set<NodeId>();
+		/* the variables and parameters holding the function, and their uses */
+		const holders = new Set([definition]);
+		for(const holder of holders) {
+			for(const [by, edge] of graph.edgesTo(holder)) {
+				const vertex = graph.getVertex(by);
+				if(DfgVertex.isFunctionCall(vertex)) {
+					if((holder === definition && DfEdge.includesType(edge, EdgeType.Calls)) || (DfEdge.includesType(edge, EdgeType.Argument)
+						&& !DfgVertex.hasOrigin(vertex, BuiltInProcName.Assignment) && !DfgVertex.hasOrigin(vertex, BuiltInProcName.Replacement) && Dataflow.calleeIdsOf(graph, by).length === 0)) {
+						calls.add(by);
+					}
+				} else if(DfEdge.includesType(edge, EdgeType.DefinedBy | EdgeType.Reads | EdgeType.DefinedByOnCall) && !DfgVertex.isFunctionDefinition(vertex)) {
+					holders.add(by);
+				}
+			}
+		}
+		return calls;
+	},
 	/** The calls within the body of a function definition, id and vertex paired. */
 	* callsIn(this: void, definition: DataflowGraphVertexFunctionDefinition, graph: DataflowGraph): Generator<[NodeId, DataflowGraphVertexFunctionCall]> {
 		for(const node of definition.subflow.graph) {

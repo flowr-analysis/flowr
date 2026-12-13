@@ -517,13 +517,13 @@ function resolventsOf(this: void, conditions: readonly GuardTerm[], formals: rea
 	const out: GuardTerm[] = [];
 	for(const formal of formals) {
 		const split = conditions.map(c => splitAbout(c, formal)).filter(s => s !== undefined && s.about.length > 0 && s.others.length > 0) as { about: GuardTerm[], others: GuardTerm[] }[];
+		const abouts = split.map(s => GuardTerm.anyOf(s.about));
+		const texts = abouts.map(GuardTerm.render);
 		for(let i = 0; i < split.length; i++) {
 			for(let j = i + 1; j < split.length; j++) {
-				const [a, b] = [split[i], split[j]];
-				const about = GuardTerm.anyOf(a.about);
 				/* neither way through can hold when the other one does not */
-				if(GuardTerm.render(about) === GuardTerm.render(GuardTerm.anyOf(b.about)) && GuardTerm.isFalse(GuardTerm.any(GuardTerm.all(GuardTerm.anyOf(a.others), GuardTerm.anyOf(b.others))))) {
-					out.push(about);
+				if(texts[i] === texts[j] && GuardTerm.isFalse(GuardTerm.any(GuardTerm.all(GuardTerm.anyOf(split[i].others), GuardTerm.anyOf(split[j].others))))) {
+					out.push(abouts[i]);
 				}
 			}
 		}

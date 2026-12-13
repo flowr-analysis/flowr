@@ -6,7 +6,7 @@ import type { SigNativeRoutineInfo } from '../../project/sigdb/schema';
 import { type DataflowGraph, FunctionArgument } from '../graph/graph';
 import { FunctionSemantics } from './function-semantics';
 import { Dataflow } from '../graph/df-helper';
-import { DfEdge, EdgeType } from '../graph/edge';
+import { EdgeType } from '../graph/edge';
 import {
 	type DataflowGraphVertexFunctionCall,
 	type DataflowGraphVertexFunctionDefinition,
@@ -19,7 +19,7 @@ import { builtInLookup } from '../environments/query-fn-props';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { RSymbol } from '../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
-import { Identifier, type BrandedIdentifier } from '../environments/identifier';
+import type { BrandedIdentifier } from '../environments/identifier';
 import { RLogical } from '../../r-bridge/lang-4.x/ast/model/nodes/r-logical';
 import { BuiltInProcName } from '../environments/built-in-proc-name';
 import { happensInEveryBranch } from '../info';
@@ -72,8 +72,8 @@ interface RoleState extends LookupState {
 	readonly maxDepth:   number
 	/** What {@link rolesOfCall} answered for a call, as the walks ask the same calls over and over and matching arguments to formals is the expensive part. */
 	readonly args:       Map<NodeId, ArgumentProps>
-	/** what {@link identityFrom} found per node and depth, for the walks that may reuse it; lives for the one run as well */
-	readonly identities: Map<NodeId, Identity[]>
+	/** what {@link identityFrom} found per node and depth; lives for the one run as well */
+	readonly identities: Map<NodeId, ReadonlySet<NodeId>[]>
 	/** what {@link sameValueAs} answered per node, which every walk through the node asks again */
 	readonly sameValue:  Map<NodeId, readonly [branches: readonly NodeId[], steps: readonly NodeId[]]>
 }
@@ -109,74 +109,31 @@ const NotStatedByACall = ArgProp.Alias | ArgProp.NoDefault;
 
 /** What `nodes` always yield, following identity-preserving steps only: `if(c) x else x` is `x`, `if(c) x else y` neither. */
 function identityOf(nodes: readonly NodeId[], state: RoleState): Set<NodeId> {
-	return intersect(nodes.map(node => identityFrom(node, state, 0, new Set()).found));
+	return intersect(nodes.map(node => identityFrom(node, state)));
 }
 
-/** What {@link identityFrom} found for a node at a depth. */
-interface Identity {
-	readonly found:   ReadonlySet<NodeId>
-	/** the nodes the walk asked whether they are open */
-	readonly touched: ReadonlySet<NodeId>
-	/** those of them that were open when the walk started */
-	readonly open:    ReadonlySet<NodeId>
-}
-
-/** Whether the walk that found `known` would find the same with the given nodes open. */
-function holdsWith(known: Identity, open: ReadonlySet<NodeId>): boolean {
-	let shared = 0;
-	for(const id of open) {
-		if(known.touched.has(id)) {
-			if(!known.open.has(id)) {
-				return false;
-			}
-			shared++;
-		}
-	}
-	return shared === known.open.size;
-}
-
-const NoNodes: ReadonlySet<NodeId> = new Set();
-
-function identityFrom(node: NodeId, state: RoleState, depth: number, open: Set<NodeId>): Identity {
+/**
+ * The nodes `node` always has the value of, itself included, following at most {@link RoleState#maxDepth} steps.
+ * A cycle (functions returning what the others return) needs no care: how a node is found never has to pass another one twice, as
+ * the shorter way there finds it as well, so what is found depends on the node and the depth alone, and each is worked out once.
+ */
+function identityFrom(node: NodeId, state: RoleState, depth = 0): ReadonlySet<NodeId> {
 	if(depth > state.maxDepth) {
-		return { found: new Set([node]), touched: NoNodes, open: NoNodes };
-	} else if(open.has(node)) {
-		const self = new Set([node]);
-		return { found: self, touched: self, open: self };
+		return new Set([node]);
 	}
-	const byDepth = state.identities.get(node);
-	const cached = byDepth?.[depth];
-	if(cached !== undefined && holdsWith(cached, open)) {
-		return cached;
-	}
-	const found = new Set<NodeId>([node]);
-	const touched = new Set<NodeId>([node]);
-	const before = [...open];
-	open.add(node);
-	function walk(next: NodeId): ReadonlySet<NodeId> {
-		const reached = identityFrom(next, state, depth + 1, open);
-		for(const id of reached.touched) {
-			touched.add(id);
-		}
-		return reached.found;
+	const byDepth = getOrSet(state.identities, node, () => []);
+	if(byDepth[depth] !== undefined) {
+		return byDepth[depth];
 	}
 	const [branches, steps] = sameValueAs(node, state);
-	for(const step of steps) {
-		for(const id of walk(step)) {
+	const walk = (next: NodeId) => identityFrom(next, state, depth + 1);
+	const found = new Set<NodeId>([node]);
+	for(const reached of [...steps.map(walk), intersect(branches.map(walk))]) {
+		for(const id of reached) {
 			found.add(id);
 		}
 	}
-	if(branches.length > 0) {
-		for(const id of intersect(branches.map(walk))) {
-			found.add(id);
-		}
-	}
-	open.delete(node);
-	const identity: Identity = { found, touched, open: new Set(before.filter(id => touched.has(id))) };
-	const atDepth = byDepth ?? [];
-	atDepth[depth] = identity;
-	state.identities.set(node, atDepth);
-	return identity;
+	return byDepth[depth] = found;
 }
 
 /** What every one of the sets holds; nothing at all when there is not a single set. */
@@ -233,7 +190,7 @@ function statedRoles(definition: DataflowGraphVertexFunctionDefinition, state: R
 	const roles = new Map<NodeId, ArgProps>();
 	function add(node: NodeId, props: ArgProps): void {
 		/* forcing `if(c) a else b` evaluates only one of `a` and `b`, so neither is forced for certain */
-		const always = (props & ArgProp.Forced) === 0 ? undefined : identityFrom(node, state, 0, new Set()).found;
+		const always = (props & ArgProp.Forced) === 0 ? undefined : identityFrom(node, state);
 		const written = writtenFormal(node, byName, state, true);
 		for(const formal of aliasTargets(node, byName, state)) {
 			const own = always === undefined || always.has(formal) || formal === written ? props : props & ~ArgProp.Forced;
@@ -267,11 +224,7 @@ function calledNames(id: NodeId, vertex: DataflowGraphVertexFunctionCall, state:
 			}
 		}
 	}
-	const called = Identifier.getName(vertex.name);
-	return [...state.graph.edgesFrom(id)]
-		.filter(([target, edge]) => DfEdge.includesType(edge, EdgeType.Reads) && !handed.has(target) && !NodeId.isBuiltIn(target)
-			&& NodeId.recoverBareName(target, state.graph.idMap) === called)
-		.map(([target]) => target);
+	return Dataflow.nameReadsOf(id, state.graph).filter(target => !handed.has(target) && !NodeId.isBuiltIn(target));
 }
 
 /** Which definitions an argument stands for: what a name refers to, not what a value is (collects *may*, not identity). */

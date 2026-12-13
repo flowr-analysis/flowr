@@ -2,6 +2,7 @@ import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../..
 import { baseRExportOwner } from '../../../util/r-base-packages';
 import { type GuardFactsLookup, RValueType } from '../../environments/guard-facts';
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { getOrSet } from '../../../util/collections/defaultmap';
 
 /** The operators and functions of R the guards speak of by name, with flowR's own `succeeds` and `...names` (see {@link GuardTerm}). */
 export enum GuardFn {
@@ -170,6 +171,16 @@ function complementary(this: void, a: GuardTerm, b: GuardTerm): boolean {
 	return flips || negates(a, b) || negates(b, a);
 }
 
+/** The alternatives of each term split so far, with their text. */
+const splitTerms = new WeakMap<GuardTerm, { readonly alternatives: readonly GuardTerm[], readonly keys: ReadonlySet<string> }>();
+
+function alternativesOf(this: void, term: GuardTerm) {
+	return getOrSet(splitTerms, term, () => {
+		const alternatives = flatten(GuardFn.Or, [term]);
+		return { alternatives, keys: new Set(alternatives.map(render)) };
+	});
+}
+
 /**
  * The conjuncts with what follows from them by what they are written as: of `p` and `p || q` the former says it all,
  * and `a || p` with `!a || p` leaves `p`, `merge` telling what the item for that is.
@@ -178,8 +189,9 @@ function resolved<T>(this: void, items: readonly T[], termOf: (item: T) => Guard
 	let current = items.slice();
 	for(let changed = true; changed;) {
 		changed = false;
-		const alternatives = current.map(item => flatten(GuardFn.Or, [termOf(item)]));
-		const keys = alternatives.map(of => new Set(of.map(render)));
+		const split = current.map(item => alternativesOf(termOf(item)));
+		const alternatives = split.map(s => s.alternatives);
+		const keys = split.map(s => s.keys);
 		const kept = current.filter((_, j) => !keys.some((key, i) => i !== j && key.isSubsetOf(keys[j]) && (key.size < keys[j].size || i < j)));
 		if(kept.length < current.length) {
 			current = kept;
@@ -342,8 +354,15 @@ const Syntactic = /^(?:[A-Za-z]|\.(?![0-9]))[A-Za-z0-9._]*$|^\.$/;
 export const RConstantNames: ReadonlySet<string> = new Set(['NA', 'NULL', 'NaN', 'Inf', 'NA_integer_', 'NA_real_', 'NA_character_', 'NA_complex_']);
 const Reserved = new Set(['if', 'else', 'repeat', 'while', 'function', 'for', 'next', 'break', 'TRUE', 'FALSE', 'in', ...RConstantNames]);
 
+/** The text of each term rendered so far, as terms never change and comparing the clauses of a function renders each of them many times. */
+const renderedTerms = new WeakMap<GuardTerm, string>();
+
 /** The term in the R syntax it stands for. */
 function render(this: void, term: GuardTerm): string {
+	return getOrSet(renderedTerms, term, () => renderUncached(term));
+}
+
+function renderUncached(this: void, term: GuardTerm): string {
 	switch(term.kind) {
 		case 'formal':
 		case 'free':

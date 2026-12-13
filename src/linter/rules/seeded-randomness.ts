@@ -114,8 +114,10 @@ export const SEEDED_RANDOMNESS = {
 			const ownReads = Dataflow.targetsOf(graph, id, EdgeType.Reads | EdgeType.DefinedByOnCall);
 			return [...ownReads, ...callers.flatMap(c => Dataflow.targetsOf(graph, c, EdgeType.DefinedByOnCall))];
 		}
-		/** follows the draws behind the generator state `id` reads back to where it was seeded */
-		function collectSeeding(id: NodeId, visiting: ReadonlySet<NodeId>, seeding: Seeding): Seeding {
+		/** follows the draws behind the generator state `id` reads back to where it was seeded, each of them once however many ways lead there */
+		function collectSeeding(id: NodeId, seeding: Seeding, visiting = new Set<NodeId>(), seen = new Set<NodeId>()): Seeding {
+			seen.add(id);
+			visiting.add(id);
 			const own = new Set(graph.getVertex(id)?.cds);
 			const cds: ControlDependency[] = [];
 			let written = false;
@@ -137,7 +139,9 @@ export const SEEDED_RANDOMNESS = {
 				always ||= conditions.size === 0;
 				cds.push(...conditions);
 				if(kind === 'draw') {
-					collectSeeding(target, new Set([...visiting, id]), seeding);
+					if(!seen.has(target)) {
+						collectSeeding(target, seeding, visiting, seen);
+					}
 				} else if(kind.constant) {
 					seeding.seeds[kind.kind].add(target);
 				} else {
@@ -150,6 +154,7 @@ export const SEEDED_RANDOMNESS = {
 			} else if(!always && !happensInEveryBranch(cds)) {
 				seeding.otherBranch = seeding.unseeded = true;
 			}
+			visiting.delete(id);
 			return seeding;
 		}
 
@@ -157,7 +162,7 @@ export const SEEDED_RANDOMNESS = {
 			results: elements.getElements().flatMap(element => enrichmentContent(element, Enrichment.CallTargets).targets.flatMap(target => {
 				metadata.consumerCalls++;
 				const id = element.node.info.id;
-				const seeding = collectSeeding(id, new Set(), {
+				const seeding = collectSeeding(id, {
 					seeds:       { function: new Set(), assignment: new Set() },
 					nonConstant: false,
 					otherBranch: false,

@@ -742,6 +742,9 @@ interface FileWriteLevel {
 	readonly calls:      readonly { readonly call: NodeId, readonly paths: ReadonlySet<string> | undefined }[]
 }
 
+/** how many levels of calls {@link fileWriteLevels} follows: there is one per way to a write, so their number grows exponentially with how deep the functions call each other */
+const MaxFileWriteLevels = 5_000;
+
 /** The levels of calls that run the file write `writer`: the calls of the function holding it, then the calls of the function holding such a call, and so on. */
 function fileWriteLevels(writer: NodeId, graph: DataflowGraph, idMap: AstIdMap, paths: (callContext: CallContext) => ReadonlySet<string> | undefined): FileWriteLevel[] | undefined {
 	const affected = new Set(Dataflow.targetsOf(graph, writer, EdgeType.SideEffectOnCall));
@@ -762,7 +765,7 @@ function fileWriteLevels(writer: NodeId, graph: DataflowGraph, idMap: AstIdMap, 
 	for(let item = queue.shift(); item !== undefined; item = queue.shift()) {
 		const { at, definition, context } = item;
 		const calls = callsOf.get(definition) ?? [];
-		if(calls.length === 0 || context.has(definition)) {
+		if(calls.length === 0 || context.has(definition) || levels.length + queue.length > MaxFileWriteLevels) {
 			return undefined;
 		}
 		levels.push({ at, definition, calls: calls.map(call => {

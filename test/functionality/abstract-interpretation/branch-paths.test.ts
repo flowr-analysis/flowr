@@ -36,6 +36,14 @@ describe('Branch paths', withTreeSitter(parser => {
 	test('what is reached whichever way a branch went does not depend on it', async() => {
 		assert.deepStrictEqual(await pathsTo('f <- function(x) { if(is.null(x)) y <- 1 else y <- 2; log(x) }', 'log'), [[]]);
 	});
+	test('many branches in a row take no time exponential in their number', { timeout: 20_000 }, async() => {
+		const branches = Array.from({ length: 40 }, (_, i) => `if(x > ${i}) y <- y + ${i} else y <- y - x`).join('\n');
+		assert.deepStrictEqual(await pathsTo(`f <- function(x, y) { ${branches}\nlog(y) }`, 'log'), [[]]);
+	});
+	test('what follows a loop with many branches is reached whichever way they went', { timeout: 20_000 }, async() => {
+		const branches = Array.from({ length: 20 }, (_, i) => `if(x > ${i}) y <- y + ${i}`).join('\n');
+		assert.isDefined(await pathsTo(`f <- function(x, y) { for(i in x) { ${branches} }\nlog(y) }`, 'log'));
+	});
 	test('the right operand of && runs once the left one held', async() => {
 		assert.deepStrictEqual(await pathsTo('f <- function(x) is.numeric(x) && log(x) > 0', 'log'), [['&&=true']]);
 	});

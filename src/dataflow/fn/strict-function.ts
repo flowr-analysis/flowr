@@ -35,6 +35,7 @@ import { RParameter } from '../../r-bridge/lang-4.x/ast/model/nodes/r-parameter'
 import { isNotUndefined } from '../../util/assert';
 import { memoize } from '../../util/collections/defaultmap';
 import { Dataflow } from '../graph/df-helper';
+import { readByEvaluatedCode } from './evaluated-code';
 import { isTemplate, rewrittenDefinitions } from './rewritten-definitions';
 import { DemandSolver } from '../../util/fixpoint';
 import { ProgramOrder } from '../internal/program-order';
@@ -591,9 +592,11 @@ function computeStrictness(id: NodeId, state: StrictnessState): FunctionStrictne
 		return uniform(params.map(NodeId.normalize), Ternary.Maybe);
 	}
 	const parameters: Record<NodeId, Ternary> = {};
+	const evaluated = open ? undefined : readByEvaluatedCode(vertex, state.graph);
 	for(const param of params) {
 		const own = strictnessOfParameter(NodeId.normalize(param), vertex, state);
-		parameters[param] = open ? TernaryLogic.or(own, Ternary.Maybe) : own;
+		const unseen = open || (own === Ternary.Never && evaluated?.(String(NodeId.recoverBareName(NodeId.normalize(param), state.idMap))) === true);
+		parameters[param] = unseen ? TernaryLogic.or(own, Ternary.Maybe) : own;
 	}
 	/* the object a certain dispatch is on is forced by the dispatch itself */
 	const object = dispatch?.certain && !dispatch.named ? parameterIds(id, state.idMap)[0] : undefined;

@@ -179,6 +179,15 @@ describe('is-strict-function', withTreeSitter(ts => {
 	testStrict('nor does it matter what another one is given', 'h <- function(args) 1\ng <- function(args) 1\nbody(h) <- 2\nf <- function(x) g(x)', '4@function', Ternary.Never, { x: Ternary.Never });
 	testStrict('and a template without a hole is complete', 'g <- eval(bquote(function(args) 1))\nf <- function(x) g(x)', '2@function', Ternary.Never, { x: Ternary.Never });
 
+	/* each called in R, where all of them evaluate `y` */
+	for(const body of ['eval(parse(text = "y"))', '{ z <- substitute(y); eval(z) }', 'glue::glue("{y}")', 'rlang::eval_tidy(rlang::enquo(y))', 'rlang::eval_bare(quote(y))', '{ z <- quote(y); eval(z) }', '{ n <- "y"; eval(as.name(n)) }',
+		'do.call("sum", list(1, quote(y)))', '{ h <- match.call(); eval(h$y, parent.frame()) }', '{ s <- sys.call(); eval(s[[2]], parent.frame()) }']) {
+		testStrict(`evaluated code may read what shows no read (${body})`, `f <- function(y) ${body}`, '1@function', Ternary.Maybe, { y: Ternary.Maybe });
+	}
+	for(const body of ['glue::glue("{x}")', 'eval(quote(x))', 'do.call("sum", list(x))', 'substitute(y)', 'deparse(substitute(y))', 'exists("y")']) {
+		testStrict(`but not what it does not name, nor is code evaluated that is only handed back (${body})`, `f <- function(x, y) ${body}`, '1@function', Ternary.Never, { y: Ternary.Never });
+	}
+
 	testStrict('arguments are matched by position', 'g <- function(p, q) p\nf <- function(a, b) g(b, a)', '2@function', Ternary.Never, { a: Ternary.Never, b: Ternary.Always });
 	testStrict('and by name where one is written', 'g <- function(p, q) p\nf <- function(a, b) g(q = a, p = b)', '2@function', Ternary.Never, { a: Ternary.Never, b: Ternary.Always });
 	testStrict('a name may be given in part', 'g <- function(value, other) value\nf <- function(a, b) g(val = a, oth = b)', '2@function', Ternary.Never, { a: Ternary.Always, b: Ternary.Never });

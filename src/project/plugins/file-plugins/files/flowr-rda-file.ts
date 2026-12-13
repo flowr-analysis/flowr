@@ -393,7 +393,7 @@ export class RDAParser {
 	}
 
 	/**
-	 * Deserializes a decompressed RDA-file. Answers {@link RObject}, or {@link RValues.NilValue} if deserialization fails.
+	 * Deserializes a decompressed RDA-file. Answers {@link RObject}, throws Error if the format is unknown or not supported.
 	 * @see {@link https://github.com/wch/r-source/blob/2196e6982a8f49082ee5c3d3521f6dd6596ea72c/src/main/saveload.c#L1923-L1972 | R source: R_LoadFromFile}
 	 */
 	deserialize2(): RObject {
@@ -410,7 +410,7 @@ export class RDAParser {
 		if(SupportedSerializationTypes.has(serializationType)) {
 			return this.deserialize();
 		} else if(VersionOneSerializationTypes.has(serializationType)) {
-			rdaLog.warn('Version one rda files are not supported yet');
+			throw new Error('workspaces written before R 1.4 are not supported');
 		}
 		return RValues.NilValue;
 	}

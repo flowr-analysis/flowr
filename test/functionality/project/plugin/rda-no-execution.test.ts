@@ -79,4 +79,10 @@ describe('Strings of serialized R files without an encoding flag', () => {
 		const objects = new RDAParser({ path: () => file } as unknown as FlowrFileProvider, true).parse();
 		assert.deepStrictEqual(objects?.map(o => o.name), [expected]);
 	});
+
+	test(label('a workspace from before R 1.4 is unreadable, not empty', ['name-normal'], ['other']), () => {
+		const file = path.join(dir, 'version-one.rda');
+		fs.writeFileSync(file, Buffer.concat([Buffer.from('RDX1\n'), int(0), int(0)]));
+		assert.throws(() => new RDAParser({ path: () => file } as unknown as FlowrFileProvider, true).parse(), /before R 1\.4/);
+	});
 });

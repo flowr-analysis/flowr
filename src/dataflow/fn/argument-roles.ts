@@ -6,7 +6,7 @@ import type { SigNativeRoutineInfo } from '../../project/sigdb/schema';
 import { type DataflowGraph, FunctionArgument } from '../graph/graph';
 import { FunctionSemantics } from './function-semantics';
 import { Dataflow } from '../graph/df-helper';
-import { DfEdge, EdgeType } from '../graph/edge';
+import { EdgeType } from '../graph/edge';
 import {
 	type DataflowGraphVertexFunctionCall,
 	type DataflowGraphVertexFunctionDefinition,
@@ -19,7 +19,7 @@ import { builtInLookup } from '../environments/query-fn-props';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { RSymbol } from '../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
-import { Identifier, type BrandedIdentifier } from '../environments/identifier';
+import type { BrandedIdentifier } from '../environments/identifier';
 import { RLogical } from '../../r-bridge/lang-4.x/ast/model/nodes/r-logical';
 import { BuiltInProcName } from '../environments/built-in-proc-name';
 import { happensInEveryBranch } from '../info';
@@ -224,11 +224,7 @@ function calledNames(id: NodeId, vertex: DataflowGraphVertexFunctionCall, state:
 			}
 		}
 	}
-	const called = Identifier.getName(vertex.name);
-	return [...state.graph.edgesFrom(id)]
-		.filter(([target, edge]) => DfEdge.includesType(edge, EdgeType.Reads) && !handed.has(target) && !NodeId.isBuiltIn(target)
-			&& NodeId.recoverBareName(target, state.graph.idMap) === called)
-		.map(([target]) => target);
+	return Dataflow.nameReadsOf(id, state.graph).filter(target => !handed.has(target) && !NodeId.isBuiltIn(target));
 }
 
 /** Which definitions an argument stands for: what a name refers to, not what a value is (collects *may*, not identity). */

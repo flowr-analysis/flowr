@@ -375,7 +375,7 @@ export function settleConditionalWritesOfCalls(this: void, graph: DataflowGraph,
 const MaxPromiseHandOn = 4;
 
 /** When a promise is forced relative to the writes of the call it is handed to: `f <- function(a) { x <<- 2; a }` forces `a` only once `x` is replaced, so `f(x)` never sees what `x` held before the call. */
-class PromiseOrder {
+export class PromiseOrder {
 	private readonly graph: DataflowGraph;
 	private readonly idMap: AstIdMap;
 
@@ -504,6 +504,18 @@ class PromiseOrder {
 		}
 	}
 
+	/** Where among the statements the node is if `fn` runs it itself, `-1` if not. */
+	private ownStatementIndex(fn: NodeId, id: NodeId, statements: readonly RNode<ParentInformation>[]): number {
+		return RNode.findEnclosing(id, this.idMap, RFunctionDefinition.is) === fn ? this.statementIndex(id, statements) : -1;
+	}
+
+	/** The last statement of `fn` that surely defines `name` with one of `assignments` before any may force the default of `param`, `-1` if there is none or nothing tells what forces it. */
+	lastWriteBeforeDefault(fn: NodeId, param: NodeId, name: BrandedIdentifier, ...assignments: readonly BuiltInProcName[]): number {
+		const statements = this.statementsOf(fn);
+		const mayForce = Math.min(...Dataflow.sourcesOf(this.graph, param, EdgeType.Reads).map(r => this.ownStatementIndex(fn, r, statements)));
+		return Number.isFinite(mayForce) ? statements.findLastIndex((s, i) => i < mayForce && assignments.some(a => this.assigns(s.info.id, name, a))) : -1;
+	}
+
 	/** Drops what a read in the default of `param` cannot see: the default is evaluated once, in the frame of `fn`, by the statement first forcing it, so it sees neither what later statements define, nor, once a statement before surely redefines the name, the parameter it names or what came before (`function(a, b = a) { a <- 10; b }`). */
 	settleDefault(fn: NodeId, param: NodeId, read: NodeId, name: BrandedIdentifier): void {
 		const seen = Dataflow.targetsOf(this.graph, read, EdgeType.Reads);
@@ -512,7 +524,7 @@ class PromiseOrder {
 		}
 		const statements = this.statementsOf(fn);
 		const reads = Dataflow.sourcesOf(this.graph, param, EdgeType.Reads);
-		const at = (r: NodeId) => RNode.findEnclosing(r, this.idMap, RFunctionDefinition.is) === fn ? this.statementIndex(r, statements) : -1;
+		const at = (r: NodeId) => this.ownStatementIndex(fn, r, statements);
 		/* the first statement that may force it, and the first that surely does */
 		const mayForce = Math.min(...reads.map(at));
 		const own = this.graph.getVertex(fn)?.cds ?? [];
@@ -520,7 +532,7 @@ class PromiseOrder {
 		if(mayForce < 0 || !Number.isFinite(mayForce)) {
 			return;
 		}
-		const lastWrite = statements.findLastIndex((s, i) => i < mayForce && this.assigns(s.info.id, name, BuiltInProcName.Assignment));
+		const lastWrite = this.lastWriteBeforeDefault(fn, param, name, BuiltInProcName.Assignment);
 		for(const before of seen) {
 			const parameter = RRole.functionOfParameter(before, this.idMap) === fn;
 			const index = this.statementIndex(before, statements);

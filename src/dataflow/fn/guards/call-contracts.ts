@@ -27,6 +27,7 @@ import { MatchArgs } from '../../graph/match-args';
 import { isBaseRPackage } from '../../../util/r-base-packages';
 import { RS3Generics } from '../../../data/r-s3-generics.generated';
 import { uniqueArray } from '../../../util/collections/arrays';
+import { Record } from '../../../util/record';
 
 /** What a function asks of its calls: the conditions of its guards over its formals, and the formals a call has to give. */
 export interface FunctionContract {
@@ -116,7 +117,7 @@ function statedClauses(this: void, name: BrandedIdentifier, stated: StatedGuards
 		return term === undefined ? [] : GuardTerm.conjuncts(term);
 	});
 	/* a value without a class attribute may still run a method another package registers for its implicit class */
-	const open = (stated.dispatches !== undefined || RS3Generics.genericFormals[String(name)] !== undefined) && scope.mayAddMethods(name);
+	const open = (stated.dispatches !== undefined || Record.has(RS3Generics.genericFormals, String(name))) && scope.mayAddMethods(name);
 	return terms.filter(t => !open || !GuardTerm.mentions(t, GuardFn.IsObject));
 }
 

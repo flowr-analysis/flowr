@@ -73,6 +73,7 @@ import { IncrementalDataflow, type DataflowProcessorInformationBase, type Increm
 import type { ExpressionListCheckpoints } from './internal/process/functions/call/built-in/built-in-expression-list';
 import { ProgramOrder } from './internal/program-order';
 import { RValueType } from './environments/guard-facts';
+import { Record } from '../util/record';
 
 /** The best friend of {@link produceDataFlowGraph} and {@link processDataflowFor}. Maps every {@link RType} in the normalized AST to a processor. */
 export const processors: DataflowProcessors<ParentInformation> = {
@@ -176,7 +177,7 @@ function holdsNoEnvironment(id: NodeId, graph: DataflowGraph, ctx: FlowrAnalyzer
 		} else if(!DfgVertex.isFunctionCall(vertex) || !vertex.onlyBuiltin || EnvironmentProducers.some(o => DfgVertex.hasOrigin(vertex, o))) {
 			return false;
 		}
-		const returns = ctx.env.builtInFunctionOf(vertex.name)?.config?.guards?.[Identifier.getName(vertex.name)]?.returns;
+		const returns = Record.get(ctx.env.builtInFunctionOf(vertex.name)?.config?.guards, Identifier.getName(vertex.name))?.returns;
 		if(returns === 'argument') {
 			const passed = vertex.args.length > 0 ? FunctionArgument.getReference(vertex.args[0]) : undefined;
 			return passed !== undefined && holdsNoEnvironment(passed, graph, ctx, depth - 1);

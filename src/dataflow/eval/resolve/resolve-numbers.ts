@@ -9,6 +9,7 @@ import { intervalFrom } from '../values/intervals/interval-constants';
 import { vectorFrom } from '../values/vectors/vector-constants';
 import { matchCallArguments } from './match-arguments';
 import { Resolve } from '../../environments/resolve-helper';
+import { Record } from '../../../util/record';
 
 /** R breaks a tie to the even neighbor, unlike `Math.round`, which always goes up */
 function roundHalfEven(x: number, digits = 0): number {
@@ -231,7 +232,7 @@ export const RandomDraws: Readonly<Record<string, readonly [params: readonly str
 /** Resolves a single random draw (`runif(1)`, `rbinom(1, 5, 0.5)`) to the interval of the values it can take, so that a comparison no draw passes (`runif(1) > 2`) folds. More than one draw, or a bound that does not resolve, stays `Top`. */
 export function resolveAsRandomDraw(this: void, args: BuiltInEvalHandlerArgs): Value {
 	const name = calledName(args.node);
-	const [params, ...bounds] = (name === undefined ? undefined : RandomDraws[String(name)]) ?? [[] as string[]];
+	const [params, ...bounds] = (name === undefined ? undefined : Record.get(RandomDraws, name)) ?? [[] as string[]];
 	const nodes = matchCallArguments(args.node, params as BrandedIdentifier[]) as (RNodeWithParent | undefined)[] | undefined;
 	if(nodes?.[0] === undefined || bounds.length === 0 || numeric(nodes[0], args) !== 1) {
 		return Top;

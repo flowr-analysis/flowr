@@ -95,15 +95,17 @@ function pushClaims(result: string[], { required = [], formals = {}, relations: 
 	const named = [...new Set<string>([...required, ...Object.keys(formals), ...conditional.map(c => c.formal), ...Object.keys(conditions), ...relations.flatMap(r => r.formals)])];
 	const mentioned = (text: string) => named.filter(f => new RegExp(`\\b${escapeRegex(f)}\\b`).test(text));
 	const groups = linkedGroups(named, [...relations.map(r => r.formals.map(String)), ...conditional.map(c => [String(c.formal), ...mentioned(c.unless)])]);
+	/* a plain lookup would find something for a formal called `constructor` */
+	const [claimsOf, checksOf] = [new Map(Object.entries(formals)), new Map(Object.entries(conditions))];
 	for(const group of groups) {
 		for(const formal of group) {
-			const claims = formals[formal as BrandedIdentifier];
+			const [claims, checks] = [claimsOf.get(formal), checksOf.get(formal) ?? []];
 			const said = [...claims === undefined ? [] : [claimWords(claims).join(', ')], ...conditional.filter(c => c.formal === formal).map(c => `(${claimWords(c.claim).join(', ')}) unless ${c.unless}`)];
-			if(said.length > 0 || required.includes(formal) || conditions[formal]?.length) {
+			if(said.length > 0 || required.includes(formal) || checks.length > 0) {
 				result.push(`    ${formal}${required.includes(formal) ? ' (required)' : ''}${said.length > 0 ? `: ${said.join('; ')}` : ''}`);
 			}
-			if(conditions[formal]?.length) {
-				result.push(`      checked by: ${conditions[formal].join(', ')}`);
+			if(checks.length > 0) {
+				result.push(`      checked by: ${checks.join(', ')}`);
 			}
 		}
 		for(const { holds, formals: between, unless } of relations.filter(r => group.includes(String(r.formals[0])))) {

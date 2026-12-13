@@ -24,6 +24,7 @@ import {
 import { builtInNames, BuiltInIndex, inferFnProps, queryFnProps } from '../../../../src/dataflow/environments/query-fn-props';
 import type { BuiltInIdentifierDefinition } from '../../../../src/dataflow/environments/built-in';
 import { DefaultBuiltinConfig, EntityFactsOf, WrittenBuiltinDefinitions } from '../../../../src/dataflow/environments/default-builtin-config';
+import { Record } from '../../../../src/util/record';
 import { Identifier, PkgName } from '../../../../src/dataflow/environments/identifier';
 import { BuiltInProcName } from '../../../../src/dataflow/environments/built-in-proc-name';
 import { defaultEnv } from '../../_helper/dataflow/environment-builder';
@@ -363,7 +364,7 @@ describe('Built-in properties', () => {
 				const info = (d: typeof def) => (d as { config?: BuiltInFnInfo }).config;
 				const changed = { props: undefined, guards: undefined, sig: undefined, entity: undefined, tags: undefined };
 				assert.deepStrictEqual({ ...info(def), ...changed }, { ...info(before), ...changed }, name);
-				const facts = EntityFactsOf[Identifier.getName(Identifier.parse(name))];
+				const facts = Record.get(EntityFactsOf, Identifier.getName(Identifier.parse(name)));
 				assert.deepStrictEqual(info(def)?.entity, facts, name);
 				assert.deepStrictEqual(info(def)?.tags, facts?.tags ? [...info(before)?.tags ?? [], ...facts.tags] : info(before)?.tags, name);
 				assert.deepStrictEqual((def as { processor?: string }).processor, (before as { processor?: string }).processor, name);

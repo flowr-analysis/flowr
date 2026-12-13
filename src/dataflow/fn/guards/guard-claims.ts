@@ -7,6 +7,7 @@ import { setEquals } from '../../../util/collections/set';
 import { appliesFormal, typeNames } from './guard-knowledge';
 import { allOf } from './condition-grouping';
 import { compactRecord, nonEmpty } from '../../../util/objects';
+import { Record } from '../../../util/record';
 
 /** The inclusive bounds of a number, the upper one `Infinity` if there is none; JSON turns that into `null`, so it is stated as such. */
 export type ClaimedRange = readonly [lower: number | null, upper: number | null];
@@ -251,7 +252,7 @@ function ofComparison(this: void, read: GuardTerm, op: BrandedIdentifier, right:
 		const reader = facts(read.fn)?.reads;
 		const values = (op === GuardFn.Equal || op === GuardFn.In) && constants !== undefined ? valuesOf(constants) : undefined;
 		if(reader !== undefined && values !== undefined) {
-			const types = Array.from(values, v => reader[String(v)]);
+			const types = Array.from(values, v => Record.get(reader, String(v)));
 			return types.every(t => t !== undefined) ? ofTypes(types.reduce((acc, t) => acc | t, 0)) : Unconstrained;
 		} else if(read.fn === GuardFn.Class && values !== undefined) {
 			return constrained({ classes: new Set(values.values().map(String)) });
@@ -372,7 +373,7 @@ function abstractOf(this: void, term: GuardTerm, formal: BrandedIdentifier, fact
 			if(term.fn === GuardFn.Equal && operands.length === 2 && isWholeTest(first, second, formal)) {
 				return constrained({ whole: true });
 			}
-			if(Swapped[term.fn] !== undefined && operands.length === 2) {
+			if(Record.has(Swapped, term.fn) && operands.length === 2) {
 				return first.kind === 'constant' ? ofComparison(second, Swapped[term.fn], first, formal, facts) : ofComparison(first, term.fn, second, formal, facts);
 			}
 			return ofPredicate(term, formal, true, facts);
@@ -464,7 +465,7 @@ export interface ClaimedRelation {
 /** The comparison within `term`, also within the `all` that `stopifnot` spells a vector of them with, `undefined` if it is none. */
 function comparisonOf(this: void, term: GuardTerm): GuardCall | undefined {
 	const inner = GuardTerm.isCall(term, GuardFn.All) && term.known && term.args.length === 1 ? term.args[0].value : term;
-	return GuardTerm.isCall(inner) && inner.known && Swapped[inner.fn] !== undefined && inner.args.length === 2 ? inner : undefined;
+	return GuardTerm.isCall(inner) && inner.known && Record.has(Swapped, inner.fn) && inner.args.length === 2 ? inner : undefined;
 }
 
 /** The relations between formals the given conditions state, each one a comparison of two sides that read different formals. */

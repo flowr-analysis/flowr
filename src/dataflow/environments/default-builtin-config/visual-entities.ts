@@ -7,6 +7,7 @@ import type { AnyBuiltInDefinition, BuiltInDefinitions } from '../built-in-confi
 import { EntityFacet as F, type EntityFacets, type EntityFacts, type FacetDefaults } from '../entity-facet';
 import { GgPlotImplicitAddons } from './shared-configs';
 import { compactRecord } from '../../../util/objects';
+import { Record } from '../../../util/record';
 
 const T = SemanticCallTag;
 
@@ -171,7 +172,7 @@ export function markEntities(definitions: BuiltInDefinitions): BuiltInDefinition
 		}
 		const groups = new Map<EntityFacts | undefined, Identifier[]>();
 		for(const id of def.names as readonly Identifier[]) {
-			const facts = EntityFactsOf[Identifier.getName(id)];
+			const facts = Record.get(EntityFactsOf, Identifier.getName(id));
 			groups.set(facts, [...groups.get(facts) ?? [], id]);
 		}
 		if(groups.size === 1 && groups.has(undefined)) {

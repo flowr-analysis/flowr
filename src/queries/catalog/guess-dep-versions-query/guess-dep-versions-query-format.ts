@@ -19,6 +19,7 @@ import { VisualizeFunctions } from '../dependencies-query/function-info/visualiz
 import type { AstIdMap } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { SourceRange } from '../../../util/range';
+import { Record } from '../../../util/record';
 
 /** flowR's curated builtin-library function to package map (e.g. `ggplot` to `ggplot2`), disambiguating an orphan call several packages re-export */
 const BuiltinLibraryByFunction: ReadonlyMap<BrandedIdentifier, BrandedNamespace> = new Map(
@@ -327,7 +328,7 @@ export async function executeGuessDepVersionsQuery(
 			orphanEvidence:     orphanCalls.map(([fn, call]) => compactRecord({ function: fn, location: locate(call.at), reason: call.reason, exporters: call.exporters })),
 			orphanAlternatives: orphanAlternatives(g.name)
 		}));
-		const oc = query.explode ? orderedCandidatesOf(space.resolve(g.name).src, g.name, g.surviving, query.explode.prefer?.[g.name], explodeOrder) : undefined;
+		const oc = query.explode ? orderedCandidatesOf(space.resolve(g.name).src, g.name, g.surviving, Record.get(query.explode.prefer, g.name), explodeOrder) : undefined;
 		if(oc) {
 			ordered.push(oc);
 		}

@@ -11,6 +11,7 @@ import { PrimitiveLanguageGuardFacts } from './guards-primitive-lang';
 import { PrimitiveOpsGuardFacts } from './guards-primitive-ops';
 import { RGroupGenerics } from '../group-generics';
 import { Atomic, Computes, dispatched, each, fails, is, not, Numeric, Returns } from './guard-builders';
+import { Record } from '../../../util/record';
 
 const { Null, Logical, Integer, Double, Complex, Character, Raw, List, Pairlist, Function: Fn, Environment, Symbol, Language, Expression, Other } = RValueType;
 
@@ -236,7 +237,7 @@ export function markGuards(definitions: BuiltInDefinitions): BuiltInDefinitions 
 		const guards = Object.fromEntries((def.names as readonly Identifier[]).flatMap(id => {
 			const namespace = Identifier.getNamespace(id) ?? PkgName.Base;
 			const name = named(Identifier.getName(id));
-			const facts = GuardFactsOfPackages[namespace]?.[name];
+			const facts = Record.get(Record.get(GuardFactsOfPackages, namespace), name);
 			return facts === undefined ? [] : [[name, AttachedBasePackageSet.has(namespace) ? facts : { ...facts, pkg: namespace }]];
 		}));
 		if(Object.keys(guards).length === 0) {

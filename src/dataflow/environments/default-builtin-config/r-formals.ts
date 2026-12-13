@@ -2,6 +2,7 @@ import type { BuiltInDefinition, BuiltInDefinitions } from '../built-in-config';
 import { Identifier, PkgName, type BrandedIdentifier } from '../identifier';
 import { ArgProp, type ArgProps, type FnSig } from '../built-in-props';
 import { RFormals } from '../../../data/r-formals.generated';
+import { Record } from '../../../util/record';
 
 /** The formals R renamed or flowR names differently, as `package::name -> stated formal -> formal of R`, so the roles stated for it stay on it. */
 const Renamed: Readonly<Record<string, Readonly<Record<string, string>>>> = {
@@ -41,7 +42,7 @@ const Named = /^[A-Za-z.]/;
 
 /** The formals R declares for `pkg::name`, if the package was installed when {@link RFormals} was generated and exports a function of that name. */
 function declaredFormals(pkg: string, name: string): readonly BrandedIdentifier[] | undefined {
-	const formals = RFormals()[pkg]?.[name];
+	const formals = Record.get(Record.get(RFormals(), pkg), name);
 	return formals === undefined ? undefined : formals === '' ? [] : formals.split(',');
 }
 
@@ -59,7 +60,7 @@ export function formalsOfR(pkg: string, name: string): readonly BrandedIdentifie
  */
 function withFormalsOf(pkg: string, name: string, formals: readonly BrandedIdentifier[], stated: FnSig | undefined): FnSig {
 	const renamed = Renamed[`${pkg}::${name}`] ?? {};
-	const roles = new Map<BrandedIdentifier, ArgProps>(stated?.map(([formal, props]) => [renamed[String(formal)] ?? String(formal), props] as const));
+	const roles = new Map<BrandedIdentifier, ArgProps>(stated?.map(([formal, props]) => [Record.get(renamed, formal) ?? String(formal), props] as const));
 	const rest = roles.get('...') ?? 0;
 	return formals.map((formal, at) => [formal, roles.get(formal) ?? (at === 0 ? rest : rest & ~ArgProp.Alias)]);
 }

@@ -35,7 +35,7 @@ import { RParameter } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-paramet
 import { RArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { bindsOutside, type BuiltInLookup } from '../frame-reflection';
 import { definitionsBehind } from '../higher-order-function';
-import { memoize } from '../../../util/collections/defaultmap';
+import { DefaultMap, memoize } from '../../../util/collections/defaultmap';
 import { GuardFn, GuardTerm, RConstantNames, type GuardArgument, type GuardBinding, type GuardCall, type GuardConstant, type GuardOuter } from './guard-term';
 import type { GuardFacts, GuardFactsLookup, RFailure, RRecycling } from '../../environments/guard-facts';
 import { uniqueArray } from '../../../util/collections/arrays';
@@ -62,6 +62,7 @@ import { RPipe } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-pipe';
 import { happensBeforeEach } from '../../../control-flow/happens-before';
 import { compactRecord, nonEmpty } from '../../../util/objects';
 import { casesOf, claimsOf, conditionalClaimsOf, impliedBy, relationsOf, returnedFormalOf, returnsOf, type ClaimedName, type ClaimedRelation, type ConditionalClaim, type FormalCase, type FormalClaim, type ReturnedTerm } from './guard-claims';
+import { Record } from '../../../util/record';
 
 /** One condition every normal return of a function has passed; if it does not hold, the call fails. */
 export interface GuardClause {
@@ -842,7 +843,7 @@ function closureMissingOk(this: void, name: BrandedIdentifier, formals: readonly
 		return [];
 	}
 	const owner = baseRExportOwner(name);
-	const stored = owner === undefined ? undefined : RBaseGuards()[String(owner)]?.[String(name)];
+	const stored = owner === undefined ? undefined : Record.get(Record.get(RBaseGuards(), owner), name);
 	/* a function of base R without a contract of its own evaluates what flowR's model of it says */
 	if(owner !== undefined && stored === undefined) {
 		return [];
@@ -1955,7 +1956,7 @@ function stateOf(this: void, graph: DataflowGraph, { ctx, natives = ctx === unde
 
 /** The claims with the cases of each formal. */
 function withCases(this: void, claims: Readonly<Record<BrandedIdentifier, FormalClaim>>, cases: Readonly<Record<BrandedIdentifier, readonly FormalCase[]>>): Record<BrandedIdentifier, FormalClaim> {
-	return { ...claims, ...Object.fromEntries(Object.entries(cases).map(([formal, of]) => [formal, { ...claims[formal], cases: of }])) };
+	return { ...claims, ...Object.fromEntries(Object.entries(cases).map(([formal, of]) => [formal, { ...Record.get(claims, formal), cases: of }])) };
 }
 
 /** The claims with what the program offers for the names they need. */
@@ -2031,15 +2032,16 @@ function inferGuardsOfFunctions(this: void, definitions: readonly NodeId[], grap
 
 /** The clauses a function checks itself, per formal they read. */
 export function conditionsPerFormal(this: void, clauses: readonly GuardClause[]): Record<BrandedIdentifier, string[]> {
-	const conditions: Record<BrandedIdentifier, string[]> = {};
+	/* not an object while they are collected, which has something for a formal called `constructor` already */
+	const conditions = new DefaultMap<BrandedIdentifier, string[]>(() => []);
 	for(const { kind, requires, rendered } of clauses) {
 		if(kind === 'explicit') {
 			for(const formal of GuardTerm.formalsOf(requires)) {
-				(conditions[formal] ??= []).push(rendered);
+				conditions.get(formal).push(rendered);
 			}
 		}
 	}
-	return conditions;
+	return Object.fromEntries(conditions.entries());
 }
 
 /** All of the given clauses and those failing cleanly, in R syntax. */

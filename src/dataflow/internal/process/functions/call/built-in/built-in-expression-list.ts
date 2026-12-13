@@ -57,6 +57,7 @@ import { internalGenericMethods, linkedFunctionIds } from '../../../../dispatch-
 import { isGroupGeneric, s3MethodPrefixesOf } from '../../../../../environments/group-generics';
 import { InternalGenerics } from '../../../../../environments/default-builtin-config';
 import { CallProp, CallProps } from '../../../../../environments/built-in-props';
+import { Record } from '../../../../../../util/record';
 
 /** Whether the definitions of this list among the `targets` of a read cover every branch, alone or together. */
 function coveredByListDefinitions(targets: readonly IdentifierDefinition[], listEnvironments: Set<NodeId>): boolean {
@@ -506,7 +507,7 @@ export function cannotBeFunction(node: RNode<ParentInformation> | undefined, env
 	if(callees === undefined || callees.length === 0 || callees.some(d => !NodeId.isBuiltIn(d.nodeId))) {
 		return false;
 	}
-	const returns = ctx.env.builtInFunctionOf(name)?.config?.guards?.[Identifier.getName(name)]?.returns;
+	const returns = Record.get(ctx.env.builtInFunctionOf(name)?.config?.guards, Identifier.getName(name))?.returns;
 	const types = typeof returns !== 'object' || returns.dispatchesOn !== undefined ? undefined : elements ? returns.elements : returns.types;
 	return types !== undefined && (types & RValueType.Function) === 0;
 }

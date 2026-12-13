@@ -16,6 +16,7 @@ import { parseRRegexPattern } from '../../../../util/r-regex';
 import { RArgument } from '../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { uniqueArray } from '../../../../util/collections/arrays';
 import { splitRCodeArgs } from '../../../../util/text/args';
+import { Record } from '../../../../util/record';
 
 export interface NamespaceInfo {
 	exportedSymbols:      BrandedIdentifier[];
@@ -155,7 +156,7 @@ export class FlowrNamespaceFile extends FlowrFile<NamespaceFormat> {
  * @param pkg  - The package to check in
  */
 export function isExportedInNamespaceFormat(this: void, fmt: NamespaceFormat, name: BrandedIdentifier, pkg: BrandedNamespace = 'current'): boolean | RNode<ParentInformation>[] {
-	const nsInfo: NamespaceInfo | undefined = pkg === 'current' ? fmt.current : fmt[pkg];
+	const nsInfo: NamespaceInfo | undefined = pkg === 'current' ? fmt.current : Record.get(fmt, pkg);
 	return nsInfo ? isExportedInInfo(name, nsInfo) : false;
 }
 
@@ -339,7 +340,9 @@ function importArrayAt(map: Map<BrandedNamespace, BrandedIdentifier[] | 'all'>, 
 
 /** Registers `pkg` (creating it if new) as loading with side effects, as `useDynLib()` directives do. */
 function markSideEffectLoader(fmt: NamespaceFormat, pkg: BrandedNamespace): void {
-	(fmt[pkg] ??= emptyNamespaceInfo()).loadsWithSideEffects = true;
+	const info = Record.get<NamespaceInfo>(fmt, pkg) ?? emptyNamespaceInfo();
+	fmt[pkg] = info;
+	info.loadsWithSideEffects = true;
 }
 
 /** The positional arguments of a NAMESPACE directive as written, quotes included. */
@@ -434,8 +437,8 @@ function mergeNamespaceFormat(target: NamespaceFormat, source: NamespaceFormat):
 		...Object.fromEntries(
 			new Set<string>([...Object.keys(target), ...Object.keys(source)].filter(k => k !== 'current')).values()
 				.map(pkg => {
-					const targetPkg = target[pkg] || getEmptyNamespaceFormat().current;
-					const sourcePkg = source[pkg] || getEmptyNamespaceFormat().current;
+					const targetPkg = Record.get(target, pkg) || getEmptyNamespaceFormat().current;
+					const sourcePkg = Record.get(source, pkg) || getEmptyNamespaceFormat().current;
 					return [pkg, mergeNamespaceInfo(targetPkg, sourcePkg)];
 				}))
 	};

@@ -868,6 +868,14 @@ describe('Inspect Function Guards Query', withTreeSitter(parser => {
 			[undefined, 'stop(...)', ['mine::g'], ['x']]
 		]);
 	});
+	test(label('a formal named like a member of every object', ['name-normal'], ['other']), async() => {
+		const code = 'f <- function(constructor, toString) { if(!is.function(constructor)) stop("no"); if(toString < 1) stop("small"); 1 }';
+		const guards = await guardsOfF(parser, code);
+		assert.deepStrictEqual(guards?.conditions, { constructor: ['is.function(constructor)'], toString: ['toString >= 1'] });
+		const { result } = await runQuery(parser, code, { type: 'inspect-fn-props' });
+		assert.isNotEmpty(result.roles);
+	});
+
 	test(label('what a call returns in words and conditions', ['name-normal'], ['other']), () => {
 		assert.deepStrictEqual(returnWords({ types: ['character'], bounds: { length: [1, 1] } }, 'x'), ['the value of x', 'character', 'length = 1']);
 		assert.deepStrictEqual(returnConditions({ types: ['character'] }, 'x'), ['identical(result, x)', 'typeof(result) in character']);

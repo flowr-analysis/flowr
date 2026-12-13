@@ -17,6 +17,7 @@ import { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
 import { RParameter } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
 import { RFunctionDefinition } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { at, type CmdCheckResult, packageInfo, printer } from './cmd-check-util';
+import { Record } from '../../../util/record';
 
 export interface TrueFalseAbbreviationResult extends CmdCheckResult {
 	/** the abbreviation used */
@@ -89,7 +90,7 @@ export const TRUE_FALSE_ABBREVIATION = {
 				continue;
 			}
 			const name = Identifier.getName(node.content);
-			const replacement = Abbreviations[name];
+			const replacement = Record.get(Abbreviations, name);
 			const loc = SourceLocation.fromNode(node);
 			if(replacement === undefined || Identifier.getNamespace(node.content) !== undefined || loc === undefined || !pkg.isPackageCode(node.info.file)) {
 				continue;

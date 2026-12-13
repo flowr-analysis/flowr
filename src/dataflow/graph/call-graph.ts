@@ -158,6 +158,10 @@ function* processCall(vtx: Required<DataflowGraphVertexFunctionCall>, from: Node
 	/* handle arguments, traversing the 'reads' and the 'returns' edges */
 	for(const [tar, e] of graph.edgesFrom(vid)) {
 		const tVtx = graph.getVertex(tar);
+		/* a read of another call only orders the two on the global state (see `linkStateReadsToUnknownMethods`); the function of a named call never comes from it */
+		if(tVtx && vtx.origin !== 'unnamed' && DfEdge.doesNotIncludeType(e, EdgeType.Returns | EdgeType.Argument) && DfgVertex.isFunctionCall(tVtx)) {
+			continue;
+		}
 		if(tVtx) {
 			if(DfEdge.includesType(e, EdgeType.Reads | EdgeType.Returns | EdgeType.Argument)) {
 				yield ['unknown', tVtx, vid];

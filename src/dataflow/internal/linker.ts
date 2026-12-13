@@ -410,6 +410,14 @@ function handsBackFunction(graph: DataflowGraph, call: NodeId): boolean {
 	return getOrSet(known, call, () => Dataflow.targetsOf(graph, call, EdgeType.Returns).some(t => DfgVertex.isFunctionDefinition(graph.getVertex(t))));
 }
 
+/** The built-ins that bind names in their scope; a call to any other only waits for an earlier call (see `linkStateReadsToUnknownMethods`) and names no function for it. */
+const BindsNames: ReadonlySet<BuiltInProcName> = new Set([
+	BuiltInProcName.Library, BuiltInProcName.Source, BuiltInProcName.Attach, BuiltInProcName.Detach, BuiltInProcName.Load, BuiltInProcName.Assignment,
+	BuiltInProcName.AssignmentLike, BuiltInProcName.SuperAssignment, BuiltInProcName.BindsVariable, BuiltInProcName.ListToEnv, BuiltInProcName.Eval,
+	BuiltInProcName.Local, BuiltInProcName.Rm, BuiltInProcName.StackEnv, BuiltInProcName.Prefer, BuiltInProcName.TableAssignment,
+	BuiltInProcName.S7NewGeneric, BuiltInProcName.ClassGenerator
+]);
+
 /** Whether the call `info` may get its function from `target`, which it has the edge `e` to. */
 function mayBeFunctionSource(graph: DataflowGraph, info: DataflowGraphVertexFunctionCall, target: NodeId, e: DfEdge, unbound = false): boolean {
 	if(DfEdge.includesType(e, EdgeType.Calls | EdgeType.DefinedByOnCall)) {
@@ -437,7 +445,7 @@ function mayBeFunctionSource(graph: DataflowGraph, info: DataflowGraphVertexFunc
 			return defined === undefined || info.name === undefined || defined === Identifier.getName(info.name);
 		}
 		return (!DfgVertex.isUse(vertex) || isWithinCall(graph, info.id, target)) && (!DfgVertex.isFunctionCall(vertex)
-			|| (vertex.origin !== 'unnamed' && vertex.origin.some(o => o !== BuiltInProcName.Default) && !DfgVertex.hasOrigin(vertex, BuiltInProcName.Function) && isInScopeOf(graph, info.id, target)));
+			|| (vertex.origin !== 'unnamed' && vertex.origin.some(o => BindsNames.has(o)) && !DfgVertex.hasOrigin(vertex, BuiltInProcName.Function) && isInScopeOf(graph, info.id, target)));
 	}
 	/* a use outside the call is one it waits for (an earlier one forcing a promise that may raise), not one naming its function */
 	return (!DfgVertex.isUse(vertex) || isWithinCall(graph, info.id, target)) && (!DfgVertex.isFunctionCall(vertex) || (!unbound && (vertex.origin === 'unnamed' || vertex.origin.some(o => o !== BuiltInProcName.Default))));

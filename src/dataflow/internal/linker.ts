@@ -400,8 +400,12 @@ export type CalledFunctions = {
 
 const HandsBackFunction = Symbol('hands back a function');
 
-/** Whether the call hands back a function the program defines; kept until the graph changes, as every later call may ask it of the same one. */
+/** Whether the call hands back a function the program defines; kept until the graph changes (while nested calls are linked, until the call does), as every later call may ask it of the same one. */
 function handsBackFunction(graph: DataflowGraph, call: NodeId): boolean {
+	const walks = graph.loneWalks;
+	if(walks !== undefined) {
+		return walks.local(walks.numberOf(call), nothingKept).handsBack ??= Dataflow.targetsOf(graph, call, EdgeType.Returns).some(t => DfgVertex.isFunctionDefinition(graph.getVertex(t)));
+	}
 	const known = graph.derivedUntilChanged(HandsBackFunction, () => new Map<NodeId, boolean>());
 	return getOrSet(known, call, () => Dataflow.targetsOf(graph, call, EdgeType.Returns).some(t => DfgVertex.isFunctionDefinition(graph.getVertex(t))));
 }
@@ -628,6 +632,8 @@ interface KeptSteps {
 	readonly free:  [readonly number[] | undefined, readonly number[] | undefined]
 	/** the arguments it passes as a call */
 	passed?:        ReadonlySet<NodeId>
+	/** whether it hands back a function the program defines as a call */
+	handsBack?:     boolean
 }
 
 const nothingKept = (): KeptSteps => ({ steps: [undefined, undefined], free: [undefined, undefined] });
@@ -717,6 +723,8 @@ interface LinkedSteps {
 	readonly follows:   readonly NodeId[]
 	/** the places in `follows` of the arguments calls bind it to, as a parameter */
 	readonly onCall:    ReadonlyMap<NodeId, number>
+	/** the places of all others, worked out once as thousands of calls may bind the parameter */
+	readonly others:    readonly number[]
 	/** the call it is if that may run a body and so binds parameters */
 	readonly call?:     NodeId
 	/** whether an access leads to where the walk goes on to */
@@ -724,7 +732,7 @@ interface LinkedSteps {
 }
 
 const NotOnCall: ReadonlyMap<NodeId, number> = new Map();
-const NoSteps: LinkedSteps = { named: [], follows: [], onCall: NotOnCall, viaAccess: false };
+const NoSteps: LinkedSteps = { named: [], follows: [], onCall: NotOnCall, others: [], viaAccess: false };
 
 /** The {@link LinkedSteps} from `id`, which hang on nothing but its vertex and the edges leaving it. */
 function linkedStepsFrom(graph: DataflowGraph, id: NodeId, viaAccess: boolean): LinkedSteps {
@@ -760,7 +768,8 @@ function linkedStepsFrom(graph: DataflowGraph, id: NodeId, viaAccess: boolean): 
 		}
 	}
 	/* only a call into a body binds parameters, a built-in hands back what it is given in the same context */
-	return { named, returns, follows, onCall: onCall ?? NotOnCall, call: DfgVertex.isFunctionCall(vertex) && !vertex.onlyBuiltin ? id : undefined, viaAccess: nextViaAccess };
+	const others = onCall === undefined ? NoSteps.others : follows.keys().filter(at => !onCall.has(follows[at])).toArray();
+	return { named, returns, follows, onCall: onCall ?? NotOnCall, others, call: DfgVertex.isFunctionCall(vertex) && !vertex.onlyBuiltin ? id : undefined, viaAccess: nextViaAccess };
 }
 
 /** The arguments the call passes. */
@@ -773,7 +782,7 @@ function argumentsOf(graph: DataflowGraph, call: NodeId): ReadonlySet<NodeId> {
  * With `bindsLater`, the step leaves the parameters the call may bind to it: it gets the steps of a parameter, to whose arguments (without a call) the walk goes on to, and the call keeps just those it passes, if it passes any.
  */
 function walkLinkedDefinitions(graph: DataflowGraph, from: LinkedSteps, call: NodeId | undefined, scopes: CallScopes, passedBy: (call: NodeId) => ReadonlySet<NodeId>, next: (id: NodeId, viaAccess: boolean, call: NodeId | undefined) => void, bindsLater?: (from: LinkedSteps) => void): void {
-	const { named, returns, follows, onCall, viaAccess } = from;
+	const { named, returns, follows, onCall, others, viaAccess } = from;
 	for(const name of named) {
 		next(name, false, undefined);
 	}
@@ -789,7 +798,6 @@ function walkLinkedDefinitions(graph: DataflowGraph, from: LinkedSteps, call: No
 		/* a parameter the call binds holds only what that call passes, the walk then goes on in the caller */
 		const bound = bindsLater === undefined ? boundBy(passedBy(call), onCall) : [];
 		if(bound.length > 0 || bindsLater !== undefined) {
-			const others = onCall.size === follows.length ? [] : follows.keys().filter(at => !onCall.has(follows[at]));
 			for(const at of [...bound, ...others].sort((a, b) => a - b)) {
 				next(follows[at], viaAccess, onCall.has(follows[at]) ? undefined : scopedTo(graph, scopes, call, follows[at]));
 			}
@@ -832,12 +840,41 @@ function scopedTo(graph: DataflowGraph, scopes: CallScopes, call: NodeId | undef
 		return call;
 	}
 	const bodies = bodiesRunBy(graph, scopes, call);
-	for(let node = idMap.get(target); node !== undefined; node = RNode.directParent(node, idMap)) {
-		if(bodies.has(node.info.id)) {
+	for(const fn of functionsAround(target, idMap)) {
+		if(bodies.has(fn)) {
 			return call;
 		}
 	}
 	return undefined;
+}
+
+/** Per AST, the function definitions around each node asked for, as the syntax does not change. */
+const functionsAroundCache = new WeakMap<AstIdMap, Map<NodeId, readonly NodeId[]>>();
+
+/** The function definitions the node is in, itself included, the innermost first. The walks ask this of every vertex in every call, and code may be nested deep. */
+function functionsAround(id: NodeId, idMap: AstIdMap): readonly NodeId[] {
+	const known = getOrSet(functionsAroundCache, idMap, () => new Map<NodeId, readonly NodeId[]>());
+	const found = known.get(id);
+	if(found !== undefined) {
+		return found;
+	}
+	const path: RNode<ParentInformation>[] = [];
+	let around: readonly NodeId[] = [];
+	for(let node = idMap.get(id); node !== undefined; node = RNode.directParent(node, idMap)) {
+		const outer = known.get(node.info.id);
+		if(outer !== undefined) {
+			around = outer;
+			break;
+		}
+		path.push(node);
+	}
+	for(const node of path.reverse()) {
+		if(RFunctionDefinition.is(node)) {
+			around = [node.info.id, ...around];
+		}
+		known.set(node.info.id, around);
+	}
+	return around;
 }
 
 /** The function definitions whose bodies `call` runs, see {@link scopedTo}. */

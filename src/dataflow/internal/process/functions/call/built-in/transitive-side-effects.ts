@@ -734,8 +734,9 @@ function escapedDefinitions(this: void, graph: DataflowGraph, hidden: ReadonlyMa
 /** Emits {@link EdgeType.SideEffectOnCall} edges for definitions that escape a function transitively. */
 function propagateTransitiveDefinitions(graph: DataflowGraph, environment: REnvironmentInformation, ctx: FlowrAnalyzerContext, summary: Relation<NodeId, NodeId>): void {
 	for(const [id] of graph.verticesOfType(VertexType.FunctionCall)) {
-		for(const target of Dataflow.calleeIdsOf(graph, id)) {
-			for(const def of summary.get(target) ?? []) {
+		/* the functions calling each other share their summary, so a call reaching many of them (every method of a generic) takes it once */
+		for(const escaping of new Set(Dataflow.calleeIdsOf(graph, id).map(target => summary.get(target)))) {
+			for(const def of escaping ?? []) {
 				/* an escaping package export is only in the environment; materialize its vertex on demand */
 				if(NodeId.isBuiltIn(def)) {
 					attachExportVertex(graph, def, environment, ctx);
@@ -864,12 +865,19 @@ function propagateTransitiveEscapedDefinitions(graph: DataflowGraph, environment
 	let byName: DefaultMap<BrandedIdentifier, NodeId[]> | undefined;
 	const definitionsNamed = (name: BrandedIdentifier) => (byName ??= Dataflow.definitionsByName(graph)).get(name);
 	let grew = false;
+	/* all definitions of a summary are in `defined` once it was folded in, so every further call with the same one has nothing to add */
+	const folded = new Set<ReadonlySet<NodeId>>();
 	for(const [id] of graph.verticesOfType(VertexType.FunctionCall)) {
 		if(!graph.isRoot(id)) {
 			continue;
 		}
 		for(const target of Dataflow.calleeIdsOf(graph, id)) {
-			for(const def of (summary.get(target) ?? []).values().flatMap(nodeId => defs.get(nodeId) ?? [])) {
+			const escaping = summary.get(target);
+			if(escaping === undefined || folded.has(escaping)) {
+				continue;
+			}
+			folded.add(escaping);
+			for(const def of escaping.values().flatMap(nodeId => defs.get(nodeId) ?? [])) {
 				const nodeId = def.nodeId;
 				names.add(def.name);
 				/* a name may hold several definitions while a lookup answers with one, so asking the environment would call every shadowed one missing and define it again on every round; what this fixpoint has already folded in is what says whether there is anything left to add */

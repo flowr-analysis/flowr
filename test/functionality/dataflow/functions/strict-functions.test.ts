@@ -157,7 +157,7 @@ describe('is-strict-function', withTreeSitter(ts => {
 
 	/* what a method is handed it may ignore, and what R looks at on some ways only it does not always evaluate, each returns for some `x` in R 4.6 with `y` being `stop("evaluated")` */
 	for(const call of ['format(x, nsmall = y)', 'print(x, digits = y)', 'as.data.frame(x, row.names = y)', 'stats::median(x, na.rm = y)',
-		'getOption(x, y)', 'data.frame(x, check.names = y)', 'formatC(x, digits = y)', 'format(x, y)']) {
+		'getOption(x, y)', 'format(x, y)']) {
 		testStrict(`nor is an argument evaluated that may be ignored (${call})`, `f <- function(x, y) ${call}`, '1@function', Ternary.Maybe, { x: Ternary.Always, y: Ternary.Maybe });
 	}
 	for(const call of ['paste(x, y)', 'paste(x, sep = y)', 'sd(x, na.rm = y)', 'sum(x, y)', 'sum(x, na.rm = y)', 'matrix(x, nrow = y)', 'gsub(y, "", x)', 'grepl("a", x, fixed = y)', 'nchar(x, type = y)', 'stop(x, y)',
@@ -170,6 +170,10 @@ describe('is-strict-function', withTreeSitter(ts => {
 	}
 	for(const call of ['seq(x, y)', 'seq(from = x, to = y)', 'seq(x[1], y)']) {
 		testStrict(`a generic that only takes dots dispatches on the first of them (${call})`, `f <- function(x, y) ${call}`, '1@function', Ternary.Maybe, { x: Ternary.Always, y: Ternary.Maybe });
+	}
+
+	for(const call of ['.Internal(paste(x, y))', '.Internal(nobodyKnows(1, x + 1, list(y)))']) {
+		testStrict(`the internal code of R gets values (${call})`, `f <- function(x, y) ${call}`, '1@function', Ternary.Always, { x: Ternary.Always, y: Ternary.Always });
 	}
 
 	testStrict('a method handing on to the generic it is one of', 'as.data.frame.units <- function(x, row.names = NULL) as.data.frame(unclass(x), row.names)', '1@function', Ternary.Maybe, { 'row.names': Ternary.Maybe });

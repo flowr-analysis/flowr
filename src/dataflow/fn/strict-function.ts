@@ -19,10 +19,8 @@ import { type DataflowGraphVertexFunctionCall, type DataflowGraphVertexFunctionD
 import { RSymbol } from '../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { BuiltInProcName } from '../environments/built-in-proc-name';
-import { type ArgProps, ArgProp, CallProp, DispatchCallees, FnSig as Sig, SemanticCallTag } from '../environments/built-in-props';
+import { type ArgProps, ArgProp, CallProp, DispatchCallees, evaluatesOnlyDispatched, FnSig as Sig, SemanticCallTag } from '../environments/built-in-props';
 import { type BuiltInLookup, reflectiveRolesOf } from './frame-reflection';
-import { AttachedBasePackageSet, isBaseRPackage } from '../../util/r-base-packages';
-import { FirstOfDots, forcedFormalsOf, formalsOfR, UnnamedDots } from '../environments/default-builtin-config/r-formals';
 import { builtInLookup } from '../environments/query-fn-props';
 import { DataMaskingFunctionNames } from '../environments/data-masking-functions';
 import { type BrandedIdentifier, Identifier } from '../environments/identifier';
@@ -62,8 +60,8 @@ function mayNameColumn(vertex: DataflowGraphVertexFunctionCall, index: number): 
 	const name = Identifier.getName(vertex.name);
 	return name === '~' || name === 'aes' || (index !== 0 && DataMaskingFunctionNames.has(name));
 }
-/** The calls with an argument they do not get to for every value of the others, checked in R: `replicate(0, x)`, `Reduce(f, NULL)`, `setdiff(NULL, y)`, `intersect(NULL, y)`. */
-const NotAlwaysReached: ReadonlyMap<BrandedIdentifier, number> = new Map([['replicate', 1], ['Reduce', 0], ['setdiff', 1], ['intersect', 1]]);
+/** The calls with an argument they do not get to for every value of the others, checked in R: `replicate(0, x)`, `Reduce(f, NULL)`, `setdiff(NULL, y)`, `intersect(NULL, y)`, `getOption("digits", y)`. */
+const NotAlwaysReached: ReadonlyMap<BrandedIdentifier, number> = new Map([['replicate', 1], ['Reduce', 0], ['setdiff', 1], ['intersect', 1], ['getOption', 1]]);
 /** The names rlang, vctrs and what is built on them give what is only needed to word an error: `vctrs::vec_cast(x, 1, call = call)`. */
 const OnlyForErrors: ReadonlySet<BrandedIdentifier> = new Set(['call', '.call', 'error_call', '.error_call', 'arg', '.arg', 'error_arg', 'x_arg', 'y_arg', 'to_arg']);
 /** What raises a condition whenever it is called, so it always needs to know whose it is. */
@@ -279,40 +277,29 @@ function isCallee(call: RNodeWithParent, child: NodeId): boolean {
 	return (RFunctionCall.isNamed(call) ? call.functionName.info.id : call.calledFunction.info.id) === child;
 }
 
+/** The internal functions that look at their arguments themselves rather than being handed their values. */
+const InternalSpecials: ReadonlySet<BrandedIdentifier> = new Set(['lapply', 'vapply', 'eapply', 'mapply', 'Recall']);
+
+/** Whether the call is `.Internal(f(x))` or the `f(x)` in it, which evaluates every argument whatever the function of R named `f` does. */
+function isInternal(call: RNodeWithParent, idMap: AstIdMap): boolean {
+	const internal = RFunctionCall.isNamed(call, '.Internal') ? call : RNode.iterateParents(call, idMap).find(n => !RArgument.is(n));
+	const inner = RFunctionCall.isNamed(internal, '.Internal') ? RArgument.valueOf(internal.arguments[0]) : undefined;
+	return RFunctionCall.isNamed(inner) && !InternalSpecials.has(Identifier.getName(inner.functionName.content));
+}
+
+/** Whether the argument at `index` is one the generic called does not dispatch on, see {@link evaluatesOnlyDispatched}. */
+function isLeftToMethod(vertex: DataflowGraphVertexFunctionCall, index: number, state: StrictnessState): boolean {
+	const info = state.fnInfo(vertex.name);
+	const arg = vertex.args[index];
+	const dispatched = info?.sig?.[0]?.[0];
+	const byPosition = dispatched === '...' || arg === undefined || arg === EmptyArgument || arg.name === undefined;
+	return evaluatesOnlyDispatched(info) && (byPosition ? index !== 0 : arg.name !== dispatched);
+}
+
 /** What flowR states the argument at `index` of the call is used for. */
 function argProps(vertex: DataflowGraphVertexFunctionCall, index: number, state: StrictnessState): ArgProps {
 	const sig = index < 0 ? undefined : state.fnInfo(vertex.name)?.sig;
-	return sig === undefined ? 0 : sig[slotOf(vertex, index, sig)]?.[1] ?? 0;
-}
-
-/** The position in `sig` of the formal the argument at `index` of the call is bound to, `-1` if there is none. */
-function slotOf(vertex: DataflowGraphVertexFunctionCall, index: number, sig: Sig): number {
-	return Sig.slots(Sig.layout(sig), vertex.args.map(a => a === EmptyArgument ? undefined : a.name))[index] ?? -1;
-}
-
-/** The syntax of R spelled as a name, whose operands the control dependencies of the graph tell the fate of. */
-const Syntax: ReadonlySet<BrandedIdentifier> = new Set(['if', 'for', 'while', 'repeat', 'function', 'return']);
-
-/**
- * Whether every call of the built-in evaluates the argument at `index`: the code of the function in R does ({@link forcedFormalsOf}), or flowR states it
- * and no method has a say in it (`format(d, nsmall = y)` picks one that ignores `nsmall`). Operators evaluate their operands unless stated otherwise.
- */
-function surelyEvaluates(vertex: DataflowGraphVertexFunctionCall, index: number, props: ArgProps, state: StrictnessState): boolean {
-	const name = Identifier.getName(vertex.name);
-	if(!/^[\w.]+$/.test(name) || Syntax.has(name)) {
-		return true;
-	}
-	/* one linked to a method of the program as well does not qualify, yet may be the function of R */
-	const pkg = Identifier.getNamespace(vertex.name) ?? Identifier.getNamespace(Dataflow.qualify(vertex.id, state.graph) ?? name) ?? AttachedBasePackageSet.values().find(p => forcedFormalsOf(p, name) !== undefined);
-	const inR = pkg === undefined ? undefined : forcedFormalsOf(pkg, name);
-	const sig = state.fnInfo(vertex.name)?.sig ?? (pkg === undefined ? undefined : formalsOfR(String(pkg), String(name))?.map(f => [f, 0] as const));
-	const formal = sig?.[slotOf(vertex, index, sig)]?.[0];
-	const arg = vertex.args[index];
-	if(index === 0 && arg !== undefined && arg !== EmptyArgument && pkg !== undefined && inR?.formals.has(FirstOfDots) === true && (arg.name === undefined || formalsOfR(String(pkg), String(name))?.includes(arg.name) !== true)) {
-		return true;
-	}
-	return (formal !== undefined && (inR?.formals.has(formal) === true || (formal === '...' && arg !== EmptyArgument && arg.name === undefined && inR?.formals.has(UnnamedDots) === true)))
-		|| ((props & ArgProp.Forced) !== 0 && (pkg === undefined || inR === undefined || (!inR.dispatches && !isBaseRPackage(pkg))));
+	return sig === undefined ? 0 : Sig.propAt(Sig.layout(sig), index);
 }
 
 /**
@@ -399,7 +386,7 @@ function forcedByCallee(call: DataflowGraphVertexFunctionCall, argument: NodeId,
 	if(!ofProgram && Dataflow.targetsOf(state.graph, call.id, EdgeType.Calls).some(NodeId.isBuiltIn)) {
 		/* a library function, linked to the methods of the program it may dispatch to on its way, which say nothing of what it does with the argument itself */
 		const index = argumentIndex(call, argument, idMap);
-		return index >= 0 && surelyEvaluates(call, index, argProps(call, index, state), state) ? Ternary.Always : Ternary.Maybe;
+		return (argProps(call, index, state) & ArgProp.Forced) === 0 || isLeftToMethod(call, index, state) ? Ternary.Maybe : Ternary.Always;
 	}
 	if(!ofProgram && Identifier.getNamespace(call.name) !== undefined && Dataflow.calleeIdsOf(state.graph, call.id).length > 0 && Dataflow.nameReadsOf(call.id, state.graph).length === 0) {
 		/* the same for `pkg::f` of which nothing is known: what it is linked to is not what its name stands for */
@@ -466,7 +453,7 @@ function forces(read: NodeId, definition: DataflowGraphVertexFunctionDefinition,
 			if(DfgVertex.isFunctionDefinition(vertex) || RParameter.is(node)) {
 				/* nothing says a nested definition is ever called, and a default is evaluated only when the argument is left out */
 				lazy = true;
-			} else if(DfgVertex.isFunctionCall(vertex) && !isDispatch(vertex) && !isCallee(node, child)) {
+			} else if(DfgVertex.isFunctionCall(vertex) && !isDispatch(vertex) && !isCallee(node, child) && !isInternal(node, idMap)) {
 				if(!isBuiltInCall(vertex) && !callsOnlyStated(vertex, state)) {
 					spliced ||= Splices.has(Identifier.getName(vertex.name));
 					const handed = forcedByCallee(vertex, child, idMap, state);
@@ -495,7 +482,7 @@ function forces(read: NodeId, definition: DataflowGraphVertexFunctionDefinition,
 				} else if((props & ArgProp.Forced) === 0
 					&& (hasProcessor(vertex, LazyThroughout) || (index !== 0 && hasProcessor(vertex, LazyAfterFirst)))) {
 					lazy = true;
-				} else if(index >= 0 && !surelyEvaluates(vertex, index, props, state)) {
+				} else if(isLeftToMethod(vertex, index, state)) {
 					lazy = true;
 				} else if(handedOnPerElement(vertex, index, state)) {
 					lazy = true;

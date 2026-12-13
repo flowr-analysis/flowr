@@ -81,6 +81,16 @@ describe('Inspect Exception Query', withTreeSitter(parser => {
 		'function(e) stop("re")':                                         true,
 		'function() tryCatch(stop("x"), error = function(e) stop("re"))': true
 	});
+	testEachException('a callback of purrr that throws', 'th <- function(a) stop("x")\ng0 <- function(x) purrr::map(x, th)\ng1 <- function(x) purrr::map(.x = x, .f = th)\ng2 <- function(x) purrr::map(x, function(i) th(i))\ng3 <- function(x) purrr::walk2(x, x, th)\ng4 <- function(x) purrr::keep(x, th)\ng5 <- function(x) purrr::map(x, is.null)', {
+		'function(a) stop("x")':                        true,
+		'function(i) th(i)':                            true,
+		'function(x) purrr::map(x, th)':                true,
+		'function(x) purrr::map(.x = x, .f = th)':      true,
+		'function(x) purrr::map(x, function(i) th(i))': true,
+		'function(x) purrr::walk2(x, x, th)':           true,
+		'function(x) purrr::keep(x, th)':               true,
+		'function(x) purrr::map(x, is.null)':           false,
+	});
 	testEachException('a finally that throws throws', 'f <- function() tryCatch(1, finally = stop("f"))', {
 		'function() tryCatch(1, finally = stop("f"))': true
 	});

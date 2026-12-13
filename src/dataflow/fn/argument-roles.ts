@@ -19,6 +19,7 @@ import { builtInLookup } from '../environments/query-fn-props';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { RSymbol } from '../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
+import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import type { BrandedIdentifier } from '../environments/identifier';
 import { RLogical } from '../../r-bridge/lang-4.x/ast/model/nodes/r-logical';
 import { BuiltInProcName } from '../environments/built-in-proc-name';
@@ -186,9 +187,9 @@ function takesApart(vertex: DataflowGraphVertexInfo | undefined): boolean {
 
 /** The roles the calls inside a definition give to what they are handed, as one mask per node reached. */
 function statedRoles(definition: DataflowGraphVertexFunctionDefinition, state: RoleState): Map<NodeId, ArgProps> {
-	const byName = formalsByName(definition, state);
+	const formals = formalsByName(definition, state);
 	const roles = new Map<NodeId, ArgProps>();
-	function add(node: NodeId, props: ArgProps): void {
+	function add(node: NodeId, props: ArgProps, byName: ReadonlyMap<BrandedIdentifier, NodeId> = formals): void {
 		/* forcing `if(c) a else b` evaluates only one of `a` and `b`, so neither is forced for certain */
 		const always = (props & ArgProp.Forced) === 0 ? undefined : identityFrom(node, state);
 		const written = writtenFormal(node, byName, state, true);
@@ -206,11 +207,56 @@ function statedRoles(definition: DataflowGraphVertexFunctionDefinition, state: R
 		for(const [props, argument] of rolesOfCall(vertex, state)) {
 			const stated = props & ~notStated;
 			if(stated !== 0) {
-				add(argument, stated);
+				for(const meant of handedInstead(argument, state) ?? [argument]) {
+					add(meant, stated);
+				}
+			}
+		}
+	}
+	/* what a closure calls is a function as well (`lapply(x, function(i) f(i))`), everything else it does it may never do. The closure may have a parameter of the same name, so only what it reads counts */
+	const unnamed: ReadonlyMap<BrandedIdentifier, NodeId> = new Map();
+	for(const [node, vertex] of callsInClosures(definition, state.graph)) {
+		for(const callee of calledNames(node, vertex, state)) {
+			add(callee, ArgProp.Callee, unnamed);
+		}
+		for(const [props, argument] of rolesOfCall(vertex, state)) {
+			if((props & ArgProp.Callee) !== 0) {
+				for(const meant of handedInstead(argument, state) ?? [argument]) {
+					add(meant, ArgProp.Callee, unnamed);
+				}
 			}
 		}
 	}
 	return roles;
+}
+
+/** The calls within the functions defined in the body of `definition`, at any depth. */
+function* callsInClosures(definition: DataflowGraphVertexFunctionDefinition, graph: DataflowGraph): Generator<[NodeId, DataflowGraphVertexFunctionCall]> {
+	const pending = [definition];
+	for(let around = pending.pop(); around !== undefined; around = pending.pop()) {
+		for(const id of around.subflow.graph) {
+			const closure = graph.getVertex(id);
+			if(DfgVertex.isFunctionDefinition(closure) && closure.id !== around.id) {
+				pending.push(closure);
+				yield* Dataflow.callsIn(closure, graph);
+			}
+		}
+	}
+}
+
+/**
+ * What a call is handed where the graph holds something else in the place of the argument: the `print` of `lapply(x, print)` is a call of its own in the graph, the one
+ * `lapply` makes, but what `lapply` is handed is the function and not what that call yields. `undefined` for any other argument.
+ */
+function handedInstead(argument: NodeId, state: RoleState): NodeId[] | undefined {
+	const idMap = state.graph.idMap;
+	const node = idMap?.get(argument);
+	/* `exists("x")` is handed the text: the graph puts the variable of that name in its place, which is what the lookup finds */
+	if(RSymbol.is(node) && node.info.parent !== undefined && RString.is(idMap?.get(node.info.parent))) {
+		return [];
+	}
+	const vertex = state.graph.getVertex(argument);
+	return DfgVertex.isFunctionCall(vertex) && RSymbol.is(node) ? calledNames(argument, vertex, state) : undefined;
 }
 
 /** What the call reads to find the function it calls: the name it is written with, so `h()` after `h <- g` names `g`. */

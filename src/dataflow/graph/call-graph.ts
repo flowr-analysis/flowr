@@ -157,12 +157,33 @@ function* processCall(vtx: Required<DataflowGraphVertexFunctionCall>, from: Node
 
 	/* handle arguments, traversing the 'reads' and the 'returns' edges */
 	for(const [tar, e] of graph.edgesFrom(vid)) {
-		if(DfEdge.doesNotIncludeType(e, EdgeType.Reads | EdgeType.Returns | EdgeType.Argument)) {
-			continue;
-		}
 		const tVtx = graph.getVertex(tar);
 		if(tVtx) {
-			yield ['unknown', tVtx, vid];
+			if(DfEdge.includesType(e, EdgeType.Reads | EdgeType.Returns | EdgeType.Argument)) {
+				yield ['unknown', tVtx, vid];
+			}
+			if(DfEdge.includesType(e, EdgeType.Calls)) {
+				yield* processCallback(tVtx, vid, graph);
+			}
+		}
+	}
+}
+
+/**
+ * The definitions a call runs for an argument it was handed (`map(x, function(i) g(i))`, `map(x, g)`), where neither the argument is a
+ * call of its own nor an anonymous call stands for it (as it does for `lapply`).
+ */
+function* processCallback(handed: DataflowGraphVertexInfo, from: NodeId, graph: DataflowGraph): Walk {
+	if(DfgVertex.isFunctionDefinition(handed)) {
+		if(!graph.hasVertex(NodeId.anonymousCall(handed.id))) {
+			yield ['definition', handed, from];
+		}
+	} else if(DfgVertex.isUse(handed)) {
+		for(const origin of fallbackUntargetedCall(handed, graph)) {
+			const definition = graph.getVertex(origin);
+			if(DfgVertex.isFunctionDefinition(definition)) {
+				yield ['definition', definition, from];
+			}
 		}
 	}
 }

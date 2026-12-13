@@ -38,6 +38,14 @@ describe('Inspect Recursion Query', withTreeSitter(parser => {
 		testRecursion('a nested definition calling out and back in',
 			'outer <- function(n) {\n  inner <- function(m) if(m > 0) outer(m - 1) else 0\n  inner(n)\n}',
 			['1@function', '2@function']);
+		describe('through a callback of purrr', () => {
+			testRecursion('named', 'f <- function(x) if(is.list(x)) purrr::map(x, f) else x', ['1@function']);
+			testRecursion('given by the name of the argument', 'f <- function(x) if(is.list(x)) purrr::map(.x = x, .f = f) else x', ['1@function']);
+			testRecursion('in a closure', 'f <- function(x) purrr::map(x,\n  function(e) f(e))', ['1@function', '2@function']);
+			testRecursion('in a formula', 'f <- function(x) purrr::map(x, .f = ~ f(.x))', ['1@function']);
+			testRecursion('held by a variable', 'f <- function(x) {\n  g <- function(e) f(e)\n  purrr::walk(x, g)\n}', ['1@function', '2@function']);
+			testRecursion('of a fold', 'f <- function(x) purrr::reduce(x, f)', ['1@function']);
+		});
 		/* a definition shadowing a built-in of the same name is looked up when the body runs, not when it is written */
 		testRecursion('a definition shadowing a built-in', 'c <- function(n) if(n > 0) c(n - 1) else 0', ['1@function']);
 		testRecursion('two definitions shadowing built-ins calling each other', 'c <- function(n) rev(n)\nrev <- function(n) c(n)', ['1@function', '2@function']);

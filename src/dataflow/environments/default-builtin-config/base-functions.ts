@@ -242,8 +242,11 @@ export const BaseDefinitions = [
 	fn(base('vapply'), BuiltInProcName.Apply,
 		{ indexOfFunction: 1, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ X: ArgProp.Value, FUN: ArgProp.Callee, 'FUN.VALUE': ArgProp.Shape, '...': ArgProp.Value }) },
 		Overrides),
-	fn([...base('apply', 'tapply'), ...pkg(PkgName.Functools, 'Tapply')], BuiltInProcName.Apply,
-		{ indexOfFunction: 2, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, tags: [SemanticCallTag.Transforms], sig: sig({ X: ArgProp.NoDefault, '...': 0 }) }),
+	/* what comes before the `...` is named, as only the `...` is handed on to the function */
+	fn(base('apply'), BuiltInProcName.Apply,
+		{ indexOfFunction: 2, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, tags: [SemanticCallTag.Transforms], sig: sig({ X: ArgProp.NoDefault, MARGIN: 0, FUN: 0, '...': 0 }) }),
+	fn([...base('tapply'), ...pkg(PkgName.Functools, 'Tapply')], BuiltInProcName.Apply,
+		{ indexOfFunction: 2, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, tags: [SemanticCallTag.Transforms], sig: sig({ X: ArgProp.NoDefault, INDEX: 0, FUN: 0, '...': 0 }) }),
 	fn(base('Map'), BuiltInProcName.Apply,
 		{ indexOfFunction: 0, nameOfFunctionArgument: 'f', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ f: ArgProp.Callee, '...': ArgProp.Value }) }),
 	fn(base('outer'), BuiltInProcName.Apply,

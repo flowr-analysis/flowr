@@ -96,6 +96,22 @@ describe('Inspect Higher-Order Functions Query', withTreeSitter(parser => {
 	testEachHigherOrder('a built-in applied to a value is not', 'f1 <- function(x) sapply(x, sqrt)', {
 		'function(x) sapply(x, sqrt)': false
 	});
+	/* what the function handed over would yield for `x` is `x`, but that is not what is called */
+	testEachHigherOrder('nor one applying a built-in that hands back its argument', 'f1 <- function(x) lapply(x, print)\nf2 <- function(x) sapply(x, identity)\nf3 <- function(x, f) lapply(x, f)', {
+		'function(x) lapply(x, print)':    false,
+		'function(x) sapply(x, identity)': false,
+		'function(x, f) lapply(x, f)':     true
+	});
+	testEachHigherOrder('a formal called in a closure', 'f1 <- function(x, f) lapply(x, function(i) f(i))\nf2 <- function(x, f) lapply(x, function(f) f(1))', {
+		'function(i) f(i)':                           false,
+		'function(f) f(1)':                           true,
+		'function(x, f) lapply(x, function(i) f(i))': true,
+		'function(x, f) lapply(x, function(f) f(1))': false
+	});
+	testEachHigherOrder('a formal purrr calls', 'f1 <- function(x, f) purrr::keep(x, f)\nf2 <- function(x, f) purrr::map(.x = x, .f = f)', {
+		'function(x, f) purrr::keep(x, f)':          true,
+		'function(x, f) purrr::map(.x = x, .f = f)': true
+	});
 	testEachHigherOrder('nor is a value handed through one', 'm <- function(x) identity(x)', {
 		'function(x) identity(x)': false
 	});

@@ -143,6 +143,8 @@ const testOrVignetteDir = /(^|\/)(tests?|vignettes?)(\/|$)/i;
 const manPageFile = /(^|[\\/])man[\\/](macros[\\/])?[^\\/]+\.rd$/i;
 /** a package's system data, which R lazy-loads into its namespace (source `R/sysdata.rda`, installed `R/sysdata.rdx`) */
 const sysdataFile = /(^|[\\/])R[\\/]sysdata\.(rda|rdx)$/i;
+/** a package's lazy-loaded data, `data/<name>.rda`: its objects are exported as `pkg::name` */
+const lazyDataFile = /(^|[\\/])data[\\/][^\\/]+\.(rda|rdata)$/i;
 /** the tables R keeps beside the pages: what a package documents, and what its datasets provide */
 const documentationTables = [/^(INDEX|00Index)$/, /^datalist$/i];
 
@@ -157,7 +159,7 @@ function resolveRules(override: { include?: string[], exclude?: string[] } | und
 function keptByDefault(rel: string): boolean {
 	const base = path.basename(rel);
 	return discoverRSourcesRegex.test(rel) || metadataFilePatterns.some(p => p.test(base))
-		|| testOrVignetteDir.test(rel) || manPageFile.test(rel) || sysdataFile.test(rel)
+		|| testOrVignetteDir.test(rel) || manPageFile.test(rel) || sysdataFile.test(rel) || lazyDataFile.test(rel)
 		|| documentationTables.some(p => p.test(base));
 }
 
@@ -167,8 +169,8 @@ function keep(rel: string, rules: KeepRules, ignore: readonly ((p: string) => bo
 	if(ignore.some(m => m(rel)) || rules.exclude.some(m => m(rel))) {
 		return false;
 	}
-	// a binary/data blob is out too, except a `.Rd` under `man/` and the package's system data: those the analysis reads
-	if(noiseFiles.test(rel) && !manPageFile.test(rel) && !sysdataFile.test(rel)) {
+	// a binary/data blob is out too, except a `.Rd` under `man/`, the package's system data and its lazy-loaded data: those the analysis reads
+	if(noiseFiles.test(rel) && !manPageFile.test(rel) && !sysdataFile.test(rel) && !lazyDataFile.test(rel)) {
 		return false;
 	}
 	return keptByDefault(rel) || rules.include.some(m => m(rel));

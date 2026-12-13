@@ -221,8 +221,10 @@ export const GuardDefinitions = [
 	fn(pkg(PkgName.Rlang, 'arg_match', 'arg_match0', 'check_required'), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Throws }),
 	fn(pkg(PkgName.Rlang, 'env_poke', 'env_bind', 'caller_env', 'current_env'), BuiltInProcName.DefaultReadAllArgs, { libFn: true }),
 	fn(pkg(PkgName.Vctrs, 'vec_size'), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Pure, sig: sig({ x: Forced.Value }) }),
-	fn(pkg(PkgName.Vctrs, 'vec_recycle'), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Pure, sig: sig({ x: Forced.Value, size: Forced.Value }) }),
-	fn(pkg(PkgName.Vctrs, 'vec_recycle_common', 'vec_size_common'), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Pure, sig: sig({ '...': Forced.Value, '.size': Forced.Value }) }),
+	fn(pkg(PkgName.Vctrs, 'vec_recycle'), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Pure, sig: sig({ x: Forced.Value, size: Forced.Value, '...': ArgProp.Forced, 'x_arg': 0, call: 0 }) }),
+	/* what follows the `...` is named in full, as a name not listed is taken for one of the values recycled */
+	fn(pkg(PkgName.Vctrs, 'vec_recycle_common'), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Pure, sig: sig({ '...': Forced.Value, '.size': Forced.Value, '.arg': 0, '.call': 0 }) }),
+	fn(pkg(PkgName.Vctrs, 'vec_size_common'), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Pure, sig: sig({ '...': Forced.Value, '.size': Forced.Value, '.absent': 0, '.arg': 0, '.call': 0 }) }),
 	fn(pkg(PkgName.Tibble, 'tibble_row'), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Pure, markArgsAsMasked: NseArguments.All }),
 	fn(pkg('checkmate', ...Object.keys(CheckmateChecks).flatMap(name => [snakeCased(name), camelCased(name)])), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Invisible | CallProp.Throws })
 ] as const satisfies AnyBuiltInDefinition[];

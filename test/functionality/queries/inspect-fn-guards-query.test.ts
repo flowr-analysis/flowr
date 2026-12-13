@@ -98,6 +98,17 @@ describe('Inspect Function Guards Query', withTreeSitter(parser => {
 	guards('f <- function(x) { if(isFALSE(is.numeric(x))) stop("x"); 1 }', '!isFALSE(is.numeric(x))');
 	guards('f <- function(x) { if(x) stop("x"); 1 }', 'length(x) >= 1 && length(x) <= 1 && !is.na(x) && !as.logical(unclass(x))');
 	guards('f <- function(x) { stopifnot(x); 1 }', 'all(x)');
+	/* an empty operand empties the whole: `is.numeric(x) & x > 0` is `logical(0)` for `character(0)`, which `stopifnot` and `all` let through */
+	guards('f <- function(x, y) { stopifnot(is.character(x) & !is.na(y)); 1 }', '(is.character(x) || length(!is.na(y)) == 0) && all(!is.na(y))');
+	guards('f <- function(x, y) { if(any(!is.character(x) | is.na(y))) stop("a"); 1 }', '(is.character(x) || length(is.na(y)) == 0) && all(!is.na(y))');
+	guards('f <- function(x, y) { stopifnot(is.na(x) & is.na(y)); 1 }', '(all(is.na(x)) || length(is.na(y)) == 0) && (all(is.na(y)) || length(is.na(x)) == 0)');
+	guards('f <- function(x) { stopifnot(is.numeric(x) & length(x) == 1 & !is.object(x)); 1 }', 'is.numeric(x) && length(x) == 1 && !is.object(x)');
+	guards('f <- function(x) { stopifnot(!is.na(x) & is.na(x)); 1 }', 'all(!is.na(x)) && all(is.na(x))');
+	/* `if` fails on an empty condition, so nothing is empty there */
+	guards('f <- function(x, y) { if(!is.character(x) | is.na(y)) stop("a"); 1 }', 'is.character(x) && !is.na(y)');
+	/* only what the dots take is recycled */
+	guards('f <- function(x, e) { vctrs::vec_size_common(x, 1:2, .call = e, .arg = e, .absent = e); 1 }', 'is.null(x) || is.null(1:2) || vctrs::vec_size(x) == vctrs::vec_size(1:2) || vctrs::vec_size(x) == 1 || vctrs::vec_size(1:2) == 1');
+	guards('f <- function(x, e) { vctrs::vec_recycle_common(x, .call = e, .arg = e); 1 }', '');
 
 	/* what a formal holds by the time of the guard */
 	guards('f <- function(x) { x <- as.character(x); if(!is.character(x)) stop("x"); 1 }', '(!is.function(x) && !is.environment(x) || is.object(x)) && is.character(as.character(x))');
@@ -837,6 +848,10 @@ describe('Inspect Function Guards Query', withTreeSitter(parser => {
 	returns('f <- function(x) { paste0("a", x) }', { types: ['character'] });
 	returns('f <- function(x) { x <- as.integer(x); x }', undefined);
 	returns('f <- function(x) { list(x) }', { types: ['list'] });
+	/* the value is what R makes of the literal, not how it is written */
+	returns('f <- function(x) "a\\tb"', { types: ['character'], values: ['a\tb'], bounds: { length: [1, 1] }, notNA: true });
+	returns('f <- function(x) "\\x41\\\\"', { types: ['character'], values: ['A\\'], bounds: { length: [1, 1] }, notNA: true });
+	returns('f <- function(x) r"(a\\b)"', { types: ['character'], values: ['a\\b'], bounds: { length: [1, 1] }, notNA: true });
 	returns('f <- function(x) { c(1, 2L) }', { types: ['double'], values: [1, 2], bounds: { length: [2, 2], value: [1, 2] }, notNA: true, whole: true });
 	returns('f <- function(x) { c("a", NA) }', { types: ['character'], bounds: { length: [2, 2] } });
 	returns('f <- function(x) { c() }', { types: ['NULL'], bounds: { length: [0, 0] } });

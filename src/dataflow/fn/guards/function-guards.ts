@@ -3,6 +3,7 @@
  * @lintIgnore use-instead
  */
 import { type DataflowGraph, FunctionArgument } from '../../graph/graph';
+import { contentOf } from '../../eval/values/string/string-constants';
 import { Dataflow } from '../../graph/df-helper';
 import { OriginType, type Origin } from '../../origin/dfg-get-origin';
 import {
@@ -619,8 +620,11 @@ function termOfUncached(this: void, node: RNodeWithParent, scope: Scope, state: 
 			return { kind: 'constant', lexeme: node.lexeme ?? String(node.content.num), value: node.content.num };
 		case RType.Logical:
 			return node.content ? GuardTerm.True : GuardTerm.False;
-		case RType.String:
-			return { kind: 'constant', lexeme: node.lexeme ?? JSON.stringify(node.content.str), value: node.content.str };
+		case RType.String: {
+			/* the characters the literal stands for, `undefined` where R rejects it or stores a byte no character stands for */
+			const value = contentOf(node.content);
+			return value === undefined ? undefined : { kind: 'constant', lexeme: node.lexeme ?? JSON.stringify(value), value };
+		}
 		case RType.Symbol:
 			return symbolTerm(node, scope, state, depth);
 		case RType.ExpressionList: {
@@ -801,7 +805,7 @@ export function messageOf(this: void, node: RNodeWithParent | undefined): string
 		return undefined;
 	}
 	const [first] = node.arguments;
-	return first !== undefined && first !== EmptyArgument && first.name === undefined && RString.is(first.value) ? first.value.content.str : undefined;
+	return first !== undefined && first !== EmptyArgument && first.name === undefined && RString.is(first.value) ? contentOf(first.value.content) : undefined;
 }
 
 function stopIfNotConditions(this: void, node: RFunctionCall<ParentInformation>): readonly RNodeWithParent[] | undefined {

@@ -245,6 +245,32 @@ function isScalar(this: void, term: GuardCall, facts: GuardFactsLookup): boolean
 	return stated?.singleResult === true || stated?.predicate !== undefined;
 }
 
+/** Whether the term yields one logical however long its arguments are, the connectives looked through. */
+function yieldsOne(this: void, term: GuardTerm, facts: GuardFactsLookup): boolean {
+	if(!isCall(term) || !term.known) {
+		return false;
+	}
+	return isScalar(term, facts) || term.fn === GuardFn.And || term.fn === GuardFn.Or
+		|| ((term.fn === GuardFn.Not || term.fn === GuardFn.ElementAnd || term.fn === GuardFn.ElementOr) && term.args.every(a => yieldsOne(a.value, facts)));
+}
+
+/** What the term yields one logical per element of, as `x > 0 & !is.na(x)` does for `x`, `undefined` if it is nothing that simple. */
+function elementsOf(this: void, term: GuardTerm): string | undefined {
+	if(term.kind === 'formal') {
+		return render(term);
+	} else if(!isCall(term) || !term.known) {
+		return undefined;
+	}
+	const operands = term.args.map(a => a.value);
+	if(operands.length === 1 && (term.fn === GuardFn.Not || term.fn === GuardFn.IsNa)) {
+		return elementsOf(operands[0]);
+	} else if(operands.length !== 2 || (NegatedComparison[term.fn] === undefined && term.fn !== GuardFn.ElementAnd && term.fn !== GuardFn.ElementOr)) {
+		return undefined;
+	}
+	const [first, second] = operands.filter(o => o.kind !== 'constant' || o.lexeme === 'NULL').map(elementsOf);
+	return operands.some(o => o.kind === 'constant') || first === second ? first : undefined;
+}
+
 /** Whether R goes by the first element of a longer `operand` of `fn`, as before R 4.2 for `if` and before R 4.3 for `&&`, instead of failing on it. */
 function firstOnly(this: void, facts: GuardFactsLookup, fn: BrandedIdentifier, operand: BrandedIdentifier): boolean {
 	return !(facts(fn)?.asks?.[operand] ?? []).some(({ requires }) => 'length' in requires && requires.length === '<=' && requires.to === 1);
@@ -279,6 +305,15 @@ function truth(this: void, term: GuardTerm, holds: boolean, facts: GuardFactsLoo
 	}
 	const operands = term.args.map(a => a.value);
 	const [first, second] = operands;
+	/* `all(a & b)` is `all(a) && all(b)`, but for an empty one of them emptying the other: `all(is.numeric(x) & x > 0)` holds for `character(0)` */
+	function ofEach(): GuardTerm {
+		const sameLength = elementsOf(first) !== undefined && elementsOf(first) === elementsOf(second);
+		const unlessEmpty = (of: GuardTerm, other: GuardTerm) => {
+			const each = truth(of, holds, facts, true, leading);
+			return sameLength || yieldsOne(other, facts) ? each : any(each, known(GuardFn.Equal, known(GuardFn.Length, other), numberConstant(0, false)));
+		};
+		return all(unlessEmpty(first, second), unlessEmpty(second, first));
+	}
 	switch(term.fn) {
 		case GuardFn.Not:
 			return truth(first, !holds, facts, vector, leading);
@@ -291,9 +326,9 @@ function truth(this: void, term: GuardTerm, holds: boolean, facts: GuardFactsLoo
 		case GuardFn.Or:
 			return (holds ? any : all)(operand(GuardFn.Or, first), operand(GuardFn.Or, second));
 		case GuardFn.ElementAnd:
-			return vector && !holds ? leaf(term, holds, vector) : (holds ? all : any)(truth(first, holds, facts, vector, leading), truth(second, holds, facts, vector, leading));
+			return vector ? holds ? ofEach() : leaf(term, holds, vector) : (holds ? all : any)(truth(first, holds, facts, vector, leading), truth(second, holds, facts, vector, leading));
 		case GuardFn.ElementOr:
-			return vector && holds ? leaf(term, holds, vector) : (holds ? any : all)(truth(first, holds, facts, vector, leading), truth(second, holds, facts, vector, leading));
+			return vector ? holds ? leaf(term, holds, vector) : ofEach() : (holds ? any : all)(truth(first, holds, facts, vector, leading), truth(second, holds, facts, vector, leading));
 		case GuardFn.All:
 			return operands.length === 1 && holds ? truth(first, true, facts, true) : leaf(term, holds, false);
 		case GuardFn.Any:

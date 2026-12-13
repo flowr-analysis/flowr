@@ -47,4 +47,13 @@ describe('Branch paths', withTreeSitter(parser => {
 	test('the right operand of && runs once the left one held', async() => {
 		assert.deepStrictEqual(await pathsTo('f <- function(x) is.numeric(x) && log(x) > 0', 'log'), [['&&=true']]);
 	});
+	test('a definition whose entry the control flow does not hold is tried once', { timeout: 20_000 }, async() => {
+		const analyzer = await analyze(parser, 'f <- function() log(1)');
+		const dfg = (await analyzer.dataflow()).graph;
+		const [[, definition]] = dfg.verticesOfType(VertexType.FunctionDefinition).toArray();
+		Object.assign(definition.subflow, { cfgEntry: 'nowhere' });
+		const paths = BranchPaths.create({ controlFlow: await analyzer.controlflow(), dfg, normalizedAst: await analyzer.normalize(), ctx: analyzer.inspectContext() });
+		paths.start();
+		assert.isUndefined(paths.pathsTo(definition.id, NodeId.normalize('nowhere')));
+	});
 }));

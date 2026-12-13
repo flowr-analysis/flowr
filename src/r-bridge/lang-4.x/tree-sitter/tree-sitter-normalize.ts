@@ -288,7 +288,7 @@ function convertTreeNode(node: SyntaxNode | undefined): RNode<TreeSitterInfo> {
 				};
 			}
 			case TreeSitterType.Call: {
-				const [func, argsParentheses] = nonErrorChildren(node);
+				const [outerComments, [func, argsParentheses]] = splitCommentNodes(nonErrorChildren(node));
 				// tree-sitter wraps next and break in a function call, but we don't, so unwrap
 				if(func.type === TreeSitterType.Next || func.type === TreeSitterType.Break) {
 					return { ...convertTreeNode(func), ...defaultInfo() };
@@ -304,7 +304,7 @@ function convertTreeNode(node: SyntaxNode | undefined): RNode<TreeSitterInfo> {
 					location:  funcRange,
 					lexeme:    funcText,
 					...defaultInfo(),
-					info:      { ...defaultInfo().info, adToks: comments.map(c => c[1]) }
+					info:      { ...defaultInfo().info, adToks: comments.concat(outerComments).map(c => c[1]) }
 				};
 				if(func.type === TreeSitterType.Identifier || func.type === TreeSitterType.String || func.type === TreeSitterType.NamespaceOperator || func.type === TreeSitterType.Return) {
 					let funcNode = convertTreeNode(func) as RSymbol<TreeSitterInfo> | RString<TreeSitterInfo>;
@@ -322,7 +322,7 @@ function convertTreeNode(node: SyntaxNode | undefined): RNode<TreeSitterInfo> {
 				}
 			}
 			case TreeSitterType.FunctionDefinition: {
-				const [name, paramsParens, body] = nonErrorChildren(node);
+				const [outerComments, [name, paramsParens, body]] = splitCommentNodes(nonErrorChildren(node));
 				const [comments, noCommentRawParams] = splitCommentNodes(paramsParens.children.slice(1, -1));
 
 				const params = splitArrayOn(noCommentRawParams, x => x.type === 'comma');
@@ -332,7 +332,7 @@ function convertTreeNode(node: SyntaxNode | undefined): RNode<TreeSitterInfo> {
 					body:       ensureExpressionList(convertTreeNode(body)),
 					location:   makeSourceRange(name),
 					lexeme:     name.text,
-					info:       { ...defaultInfo().info, adToks: comments.map(c => c[1]) }
+					info:       { ...defaultInfo().info, adToks: comments.concat(outerComments).map(c => c[1]) }
 				};
 			}
 			case TreeSitterType.String:
@@ -353,7 +353,7 @@ function convertTreeNode(node: SyntaxNode | undefined): RNode<TreeSitterInfo> {
 			case TreeSitterType.Subset:
 			case TreeSitterType.Subset2: {
 				// subset has children like a and [x]
-				const [func, content] = nonErrorChildren(node);
+				const [outerComments, [func, content]] = splitCommentNodes(nonErrorChildren(node));
 				// bracket is now [ or [[ and argsClosing is x] or x]]
 				const [bracket, ...argsClosing] = nonErrorChildren(content);
 				const [argsComments, argsNoComments] = splitCommentNodes(argsClosing.slice(0, -1));
@@ -366,11 +366,11 @@ function convertTreeNode(node: SyntaxNode | undefined): RNode<TreeSitterInfo> {
 					access:   args.map(n => n.length === 0 ? EmptyArgument : convertTreeNode(n[0]) as RArgument<TreeSitterInfo>),
 					location: makeSourceRange(bracket),
 					lexeme:   bracketText,
-					info:     { ...defaultInfo().info, adToks: argsComments.map(c => c[1]) }
+					info:     { ...defaultInfo().info, adToks: argsComments.concat(outerComments).map(c => c[1]) }
 				};
 			}
 			case TreeSitterType.ExtractOperator: {
-				const [lhs, operator, rhs] = nonErrorChildren(node);
+				const [comments, [lhs, operator, rhs]] = splitCommentNodes(nonErrorChildren(node));
 				const rhsRange = makeSourceRange(rhs);
 				const rhsText = rhs?.text;
 				const operatorText = operator.text;
@@ -388,11 +388,11 @@ function convertTreeNode(node: SyntaxNode | undefined): RNode<TreeSitterInfo> {
 					}],
 					location: makeSourceRange(operator),
 					lexeme:   operatorText,
-					...defaultInfo()
+					info:     { ...defaultInfo().info, adToks: comments.map(c => c[1]) }
 				};
 			}
 			case TreeSitterType.Parameter: {
-				const children = nonErrorChildren(node);
+				const [comments, children] = splitCommentNodes(nonErrorChildren(node));
 				const name = children[0];
 				const nameRange = makeSourceRange(name);
 				let defaultValue: RNode<TreeSitterInfo> | undefined = undefined;
@@ -413,7 +413,7 @@ function convertTreeNode(node: SyntaxNode | undefined): RNode<TreeSitterInfo> {
 					defaultValue,
 					location: nameRange,
 					lexeme:   nameText,
-					info:     { fullRange: range, adToks: [], fullLexeme: nameText, tsId: name.id }
+					info:     { fullRange: range, adToks: comments.map(c => c[1]), fullLexeme: nameText, tsId: name.id }
 				};
 			}
 			case TreeSitterType.Argument: {

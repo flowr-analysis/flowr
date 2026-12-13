@@ -1167,7 +1167,7 @@ Set ${ctx.linkConfig('semantics.ambient.drawingWritesDevice')} to also let them 
 ${await ambientStateSection(treeSitter, ctx)}
 
 The \`load\` call above degrades to an unknown side effect only because the file could not be found.
-When the referenced \`.rda\`/\`.rdata\` file _is_ resolvable, flowR instead parses it natively (see ${ctx.link('RDAParser')}, supporting \`gzip\`- and \`bzip2\`-compressed files) and ${ctx.link('processLoadCall')} injects the loaded variable names into the dataflow graph as definitions, so subsequent uses resolve against them.
+When the referenced \`.rda\`/\`.rdata\` file _is_ resolvable, flowR instead parses it natively (see ${ctx.link('RDAParser')}, supporting \`gzip\`-, \`bzip2\`-, and \`xz\`-compressed files) and ${ctx.link('processLoadCall')} injects the loaded variable names into the dataflow graph as definitions, so subsequent uses resolve against them.
 You can disable this and always treat \`load\` as an unknown side effect with the ${ctx.linkConfig('ignoreLoadCalls')} configuration option.
 
 #### Linked Unknown Side Effects

@@ -4,6 +4,8 @@ import { assertUnreachable } from '../../../../util/assert';
 import { RFunTabOffsets } from './r-fun-tab';
 import { log } from '../../../../util/log';
 import { SecureMode } from '../../../../util/secure-mode';
+import { decompressBzip2 } from '../../../../util/decompress/bzip';
+import { decompressLzma, decompressXz } from '../../../../util/decompress/lzma';
 
 const rdaLog = log.getSubLogger({ name: 'flowr-rda-file' });
 
@@ -278,30 +280,6 @@ const SpecialValueSxps: ReadonlyMap<SexpType, { readonly value: RValues, readonl
 	[SexpType.BaseNamespaceSxp, { value: RValues.BaseNamespace, type: SexpType.EnvSxp }],
 ]);
 
-/** The parts of the (untyped) `bzip2` package we use. */
-export interface Bzip2 {
-	array(bytes: Uint8Array): unknown
-	header(bits: unknown): number
-	/** decompresses the next block (stopping after `len` bytes), `-1` after the last one */
-	decompress(bits: unknown, size: number, len?: number): Uint8Array | -1
-}
-
-/** Decompresses a bzip2 stream block by block, throwing a `RangeError` if it would yield more than `limit` bytes. */
-export function bunzip(bzip2: Bzip2, content: Buffer, limit = Infinity): Buffer {
-	const bits = bzip2.array(content);
-	const size = bzip2.header(bits);
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	for(let chunk = bzip2.decompress(bits, size, limit - total + 1); chunk !== -1; chunk = bzip2.decompress(bits, size, limit - total + 1)) {
-		total += chunk.byteLength;
-		if(total > limit) {
-			throw new RangeError(`Refusing to decompress more than ${limit} bytes`);
-		}
-		chunks.push(chunk);
-	}
-	return Buffer.concat(chunks);
-}
-
 /** the list-like SEXP types {@link RDAParser.VECTOR_ELT} and {@link RDAParser.SET_VECTOR_ELT} accept */
 const ListSexpTypes: ReadonlySet<SexpType | undefined> = new Set([SexpType.VecSxp, SexpType.ExprSxp, SexpType.WeakRefSxp]);
 
@@ -382,10 +360,11 @@ export class RDAParser {
 				}
 			}
 			case CompressionType.CompBz:
-				// eslint-disable-next-line @typescript-eslint/no-require-imports -- the untyped `bzip2` package has no module declaration, and is loaded on demand
-				return bunzip(require('bzip2') as Bzip2, fileContent, limit);
+				return decompressBzip2(fileContent, limit);
 			case CompressionType.CompXz:
+				return decompressXz(fileContent, limit);
 			case CompressionType.CompLzma:
+				return decompressLzma(fileContent, limit);
 			case CompressionType.CompZstd:
 				throw new Error(`${compressionType} is not supported yet.`);
 			case CompressionType.CompUnknownOrNo:

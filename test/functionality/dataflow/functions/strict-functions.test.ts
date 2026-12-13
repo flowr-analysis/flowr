@@ -165,6 +165,13 @@ describe('is-strict-function', withTreeSitter(ts => {
 		testStrict(`but it is where R always does (${call})`, `f <- function(x, y) ${call}`, '1@function', Ternary.Always, { x: Ternary.Always, y: Ternary.Always });
 	}
 
+	for(const call of ['stopifnot(is.numeric(x), y > 0)', 'stopifnot("no" = x, y)', 'stats::integrate(x, 0, y)']) {
+		testStrict(`nor does it return without what it checks (${call})`, `f <- function(x, y) ${call}`, '1@function', Ternary.Always, { x: Ternary.Always, y: Ternary.Always });
+	}
+	for(const call of ['seq(x, y)', 'seq(from = x, to = y)', 'seq(x[1], y)']) {
+		testStrict(`a generic that only takes dots dispatches on the first of them (${call})`, `f <- function(x, y) ${call}`, '1@function', Ternary.Maybe, { x: Ternary.Always, y: Ternary.Maybe });
+	}
+
 	testStrict('a method handing on to the generic it is one of', 'as.data.frame.units <- function(x, row.names = NULL) as.data.frame(unclass(x), row.names)', '1@function', Ternary.Maybe, { 'row.names': Ternary.Maybe });
 
 	/* the definition is not what is called in the end, checked in R */

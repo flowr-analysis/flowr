@@ -2,6 +2,7 @@
 # Takes "package<TAB>name" lines on stdin and writes "package<TAB>name<TAB>formals<TAB>whether it dispatches" lines.
 # It is a must-analysis over the code of the closures: what it cannot follow counts as not evaluated, and what never returns proves nothing.
 # `...` is what it takes whatever its name, `..` what it takes without one, as a name may be that of a formal the `...` is handed on to.
+# `..1` is the first argument when `...` takes it, which is what a generic without another formal before it dispatches on.
 # A generic evaluates no more than what it dispatches on, as a method may ignore the rest.
 All <- NULL # the state of code that is never reached: everything holds
 st <- function(forced = character(), rebound = character()) list(forced = forced, rebound = rebound)
@@ -14,7 +15,7 @@ Specials <- list(rep = "x", round = c("x", "digits"), signif = c("x", "digits"),
 memo <- new.env(); busy <- new.env(); dispatching <- new.env(); running <- character()
 # what the analysis cannot see: code handed on unevaluated and run by the call, messages put together on every way but that of a condition object
 Checked <- list(
-  base = list(stop = "...", warning = "...", message = "...", packageStartupMessage = "...", tryCatch = "expr", try = "expr", local = "expr", evalq = "expr",
+  base = list(stopifnot = "...", stop = "...", warning = "...", message = "...", packageStartupMessage = "...", tryCatch = "expr", try = "expr", local = "expr", evalq = "expr",
     trimws = "x", saveRDS = "object", system = "command", dget = "file", ls = "name", objects = "name", match.call = "definition"),
   stats = list(sd = "na.rm"),
   utils = list(write.csv = "x", write.csv2 = "x", capture.output = "..", packageVersion = "pkg", packageDescription = "pkg", download.file = "url", select.list = "choices"),
@@ -44,6 +45,7 @@ forcedOf <- function(f) {
 evaluatedBy <- function(f, key) {
   fm <- names(formals(f)); exits <- list(); env <- environment(f); leave <- function(s) exits[[length(exits) + 1]] <<- list(s)
   locals <- character()
+  dispatchedOn <- function(s) if(length(fm) == 0) s else if(fm[1] != "...") ev(as.name(fm[1]), s) else { if(!is.null(s)) s$forced <- union(s$forced, "..1"); s }
   ev <- function(e, s) {
     if(is.null(s) || missing(e)) return(s)
     if(is.name(e)) { n <- as.character(e); if(n %in% fm && !(n %in% s$rebound)) s$forced <- union(s$forced, n); return(s) }
@@ -74,8 +76,8 @@ evaluatedBy <- function(f, key) {
     }
     if(n %in% Quoting) return(s)
     if(n %in% Raising) return(All)
-    if(n == "UseMethod") { assign(key, TRUE, envir = dispatching); leave(if(length(e) > 2) ev(e[[3]], s) else if(length(fm) && fm[1] != "...") ev(as.name(fm[1]), s) else s); return(All) }
-    if(n == "standardGeneric") { assign(key, TRUE, envir = dispatching); leave(if(length(fm) && fm[1] != "...") ev(as.name(fm[1]), s) else s); return(All) }
+    if(n == "UseMethod") { assign(key, TRUE, envir = dispatching); leave(if(length(e) > 2) ev(e[[3]], s) else dispatchedOn(s)); return(All) }
+    if(n == "standardGeneric") { assign(key, TRUE, envir = dispatching); leave(dispatchedOn(s)); return(All) }
     if(n == ".Internal") { i <- e[[2]]; a <- as.list(i)[-1]; return(if(as.character(i[[1]]) %in% InternalSpecials) (if(length(a)) ev(a[[1]], s) else s) else seqs(a, s)) }
     if(n %in% c("[", "[[", "$", "@", "rep", "log", "round", "signif")) return(ev(e[[2]], s))
     if(n %in% fm || n %in% locals) return(ev(h, s))
@@ -103,7 +105,7 @@ evaluatedBy <- function(f, key) {
   }
   last <- ev(body(f), st()); leave(last)
   out <- All; for(x in exits) out <- join(out, x[[1]])
-  if(is.null(out)) character() else intersect(c(fm, ".."), out$forced)
+  if(is.null(out)) character() else intersect(c(fm, "..", "..1"), out$forced)
 }
 quiet <- function(e) suppressMessages(suppressWarnings(e))
 versions <- character()

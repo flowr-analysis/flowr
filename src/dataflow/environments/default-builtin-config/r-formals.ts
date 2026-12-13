@@ -71,6 +71,9 @@ function withFormalsOf(pkg: string, name: string, formals: readonly BrandedIdent
 /** Stands in {@link ForcedFormals.formals} for what the `...` takes without a name, as a name may be that of a formal of the function the `...` is handed on to. */
 export const UnnamedDots: BrandedIdentifier = '..';
 
+/** Stands in {@link ForcedFormals.formals} for the first argument of a call when the `...` takes it, what a generic like `seq` dispatches on. */
+export const FirstOfDots: BrandedIdentifier = '..1';
+
 /** What R evaluates of the arguments of a function, see {@link forcedFormalsOf}. */
 export interface ForcedFormals {
 	/** the formals every call that returns evaluates if they are given */

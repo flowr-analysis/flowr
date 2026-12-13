@@ -22,7 +22,7 @@ import { BuiltInProcName } from '../environments/built-in-proc-name';
 import { type ArgProps, ArgProp, CallProp, DispatchCallees, FnSig as Sig, SemanticCallTag } from '../environments/built-in-props';
 import { type BuiltInLookup, reflectiveRolesOf } from './frame-reflection';
 import { AttachedBasePackageSet, isBaseRPackage } from '../../util/r-base-packages';
-import { forcedFormalsOf, formalsOfR, UnnamedDots } from '../environments/default-builtin-config/r-formals';
+import { FirstOfDots, forcedFormalsOf, formalsOfR, UnnamedDots } from '../environments/default-builtin-config/r-formals';
 import { builtInLookup } from '../environments/query-fn-props';
 import { DataMaskingFunctionNames } from '../environments/data-masking-functions';
 import { type BrandedIdentifier, Identifier } from '../environments/identifier';
@@ -308,6 +308,9 @@ function surelyEvaluates(vertex: DataflowGraphVertexFunctionCall, index: number,
 	const sig = state.fnInfo(vertex.name)?.sig ?? (pkg === undefined ? undefined : formalsOfR(String(pkg), String(name))?.map(f => [f, 0] as const));
 	const formal = sig?.[slotOf(vertex, index, sig)]?.[0];
 	const arg = vertex.args[index];
+	if(index === 0 && arg !== undefined && arg !== EmptyArgument && pkg !== undefined && inR?.formals.has(FirstOfDots) === true && (arg.name === undefined || formalsOfR(String(pkg), String(name))?.includes(arg.name) !== true)) {
+		return true;
+	}
 	return (formal !== undefined && (inR?.formals.has(formal) === true || (formal === '...' && arg !== EmptyArgument && arg.name === undefined && inR?.formals.has(UnnamedDots) === true)))
 		|| ((props & ArgProp.Forced) !== 0 && (pkg === undefined || inR === undefined || (!inR.dispatches && !isBaseRPackage(pkg))));
 }

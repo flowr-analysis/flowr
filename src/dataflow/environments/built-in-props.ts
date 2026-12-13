@@ -632,6 +632,14 @@ const SigDbProps: Readonly<Record<string, CallProp>> = {
 /** the callees that make the calling function itself a generic ({@link CallProp.Generic}) */
 export const DispatchCallees: ReadonlySet<BrandedIdentifier> = new Set(['UseMethod', 'standardGeneric', 'S7_dispatch']);
 
+/**
+ * Whether a call of the function surely evaluates only what it dispatches on, as it is a generic written in R: the method it picks may ignore the rest
+ * (the one for data frames does so with `y` in `format(d, nsmall = y)`). What R provides itself evaluates its arguments before it dispatches.
+ */
+export function evaluatesOnlyDispatched(this: void, info: Pick<StatedProps, 'props'> | undefined): boolean {
+	return ((info?.props ?? 0) & (CallProp.Generic | CallProp.Primitive)) === CallProp.Generic;
+}
+
 /** The part of a {@link BuiltInFnInfo} the signature database already knows: the parameter names in order with the {@link ArgProp} bits stored for each, plus the {@link SigDbProps} properties; everything else is dropped. */
 export function fnInfoFromSignature(fn: DecodedFunction): BuiltInFnInfo {
 	let props = 0;

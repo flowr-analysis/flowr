@@ -4,7 +4,6 @@
  */
 import { type DataflowGraph, FunctionArgument } from '../../graph/graph';
 import { contentOf } from '../../eval/values/string/string-constants';
-import { mayStayUnevaluated } from '../../environments/default-builtin-config/r-formals';
 import { Dataflow } from '../../graph/df-helper';
 import { OriginType, type Origin } from '../../origin/dfg-get-origin';
 import {
@@ -15,7 +14,7 @@ import {
 	DfgVertex
 } from '../../graph/vertex';
 import { DfEdge, EdgeType } from '../../graph/edge';
-import { ArgProp, CallProp, CallProps, ImpureProps, SemanticCallTag, type ArgProps, type FnSig } from '../../environments/built-in-props';
+import { ArgProp, CallProp, CallProps, evaluatesOnlyDispatched, ImpureProps, SemanticCallTag, type ArgProps, type FnSig } from '../../environments/built-in-props';
 import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../../environments/identifier';
 import { BuiltInProcName } from '../../environments/built-in-proc-name';
 import { builtInLookup } from '../../environments/query-fn-props';
@@ -860,7 +859,8 @@ function closureMissingOk(this: void, name: BrandedIdentifier, formals: readonly
 
 /** The arguments handed over which R evaluates for sure, in the order they are written, and those it may not. */
 function evaluatedAndNot(this: void, vertex: DataflowGraphVertexFunctionCall, state: GuardState): { readonly forced: RNodeWithParent[], readonly lazy: RNodeWithParent[] } {
-	const sig = knownNameOf(vertex.id, vertex, state) === undefined ? undefined : state.info(vertex.name)?.sig;
+	const info = knownNameOf(vertex.id, vertex, state) === undefined ? undefined : state.info(vertex.name);
+	const sig = info?.sig;
 	const values = vertex.args.filter(FunctionArgument.isNotEmpty).map(a => valueOfArgument(a.nodeId, vertex, state.graph)).filter(n => n !== undefined);
 	if(sig === undefined) {
 		return { forced: [], lazy: values };
@@ -870,8 +870,7 @@ function evaluatedAndNot(this: void, vertex: DataflowGraphVertexFunctionCall, st
 	const name = Identifier.getName(vertex.name);
 	const facts = state.facts(name);
 	const missingOk = (facts?.missingOk ?? []).concat(closureMissingOk(name, sig.map(([formal]) => formal), facts));
-	const pkg = Identifier.getNamespace(vertex.name) ?? Identifier.getNamespace(Dataflow.qualify(vertex.id, state.graph) ?? name);
-	const forcedIds = new Set(sig.filter(([formal, props]) => (props & ArgProp.Forced) !== 0 && (pkg === undefined || !mayStayUnevaluated(pkg, name, formal))).flatMap(([formal]) => (bound.get(formal) ?? []).filter(v => !missingOk.includes(formal) || !RSymbol.is(v))));
+	const forcedIds = new Set(sig.filter(([, props], at) => (props & ArgProp.Forced) !== 0 && (at === 0 || !evaluatesOnlyDispatched(info))).flatMap(([formal]) => (bound.get(formal) ?? []).filter(v => !missingOk.includes(formal) || !RSymbol.is(v))));
 	return { forced: values.filter(v => forcedIds.has(v)), lazy: values.filter(v => !forcedIds.has(v)) };
 }
 

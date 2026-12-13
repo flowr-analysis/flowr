@@ -94,4 +94,37 @@ describe('Inspect Exception Query', withTreeSitter(parser => {
 	testEachException('a finally that throws throws', 'f <- function() tryCatch(1, finally = stop("f"))', {
 		'function() tryCatch(1, finally = stop("f"))': true
 	});
+	/* every function checked by calling it in R 4.6 */
+	describe('a raise nothing writes as a call', () => {
+		const raises = (name: string, f: string, expected: boolean) => testExceptions(name, `f <- ${f}`, expected);
+		raises('do.call', 'function() do.call(stop, list("a"))', true);
+		raises('do.call by name', 'function() do.call("stop", list("a"))', true);
+		raises('do.call with its arguments the other way round', 'function() do.call(args = list("a"), what = "stop")', true);
+		raises('do.call of what raises nothing', 'function() do.call(sum, list(1))', false);
+		raises('do.call, caught', 'function() try(do.call(stop, list("a")))', false);
+		raises('a handler that raises', 'function() tryCatch(stop("a"), error = stop)', true);
+		raises('one for a warning', 'function() tryCatch(warning("a"), warning = stop)', true);
+		raises('a calling one', 'function() withCallingHandlers(warning("a"), warning = stop)', true);
+		raises('one that runs for nothing', 'function() tryCatch(1, error = stop)', false);
+		raises('one that does not raise', 'function() tryCatch(stop("a"), error = print)', false);
+		raises('one that raises, caught around', 'function() try(tryCatch(stop("a"), error = stop))', false);
+		raises('caught by rlang', 'function() rlang::try_fetch(stop("a"), error = function(e) 1)', false);
+		raises('not caught by rlang', 'function() rlang::try_fetch(stop("a"), warning = function(e) 1)', true);
+		raises('applied', 'function(x) sapply(x, stop)', true);
+		raises('applied, caught', 'function(x) try(sapply(x, stop))', false);
+		raises('applied by purrr', 'function(x) purrr::map(x, stop)', true);
+		raises('folded', 'function(x) Reduce(stop, x)', true);
+		raises('under another name', 'function() { h <- stop; h("a") }', true);
+		raises('evaluated', 'function() eval(call("stop", "a"))', true);
+		raises('only handed to a function that may do anything', 'function(g) g(1, stop)', false);
+		raises('a function of its own by that name', 'function() { stop <- function(...) 1; do.call(stop, list("a")) }', false);
+	});
+	testExceptions('a function the program binds to the name raises nothing', 'stop <- function(...) 1\nf <- function() stop("a")', false);
+	testExceptions('nor does it through do.call', 'stop <- function(...) 1\nf <- function() do.call(stop, list("a"))', false);
+	testEachException('a block given by name is guarded as well', 'g <- function() stop("b")\nf <- function() tryCatch(expr = g(), error = function(e) 1)\nh <- function() tryCatch(1, finally = g())', {
+		'function() stop("b")':                                   true,
+		'function(e) 1':                                          false,
+		'function() tryCatch(expr = g(), error = function(e) 1)': false,
+		'function() tryCatch(1, finally = g())':                  true
+	});
 }));

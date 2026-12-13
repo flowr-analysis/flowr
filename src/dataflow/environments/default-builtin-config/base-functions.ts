@@ -318,6 +318,7 @@ export const BaseDefinitions = [
 	/* an error it catches may set the last error message */
 	fn([...base('tryCatch'), ...pkg(PkgName.TryCatchLog, 'tryCatchLog')], BuiltInProcName.Try,
 		{ block: 'expr', handlers: { error: 'error', finally: 'finally' }, ambient: Ambient.errorMessage.adds, sig: sig({ expr: Forced.Value, '...': ArgProp.Callee, finally: ArgProp.Nse }) }, Primitive),
+	fn(pkg(PkgName.Rlang, 'try_fetch'), BuiltInProcName.Try, { block: 'expr', handlers: { error: 'error' }, ambient: Ambient.errorMessage.adds, sig: sig({ expr: Forced.Value, '...': ArgProp.Callee }) }),
 	fn(base('geterrmessage'), BuiltInProcName.Default, { ambient: Ambient.errorMessage.reads, props: CallProp.Ambient }),
 	fn(base('withCallingHandlers'), BuiltInProcName.Try, { block: 'expr', aborts: false, handlers: {}, sig: sig({ expr: Forced.Value, '...': ArgProp.Callee }) }, Primitive),
 	/* its handlers run on what the session signals from then on */
@@ -411,7 +412,7 @@ export const BaseDefinitions = [
 	fn(base('detach'), BuiltInProcName.Detach,
 		{ ambient: DetachSearchPath, props: CallProp.Invisible | CallProp.Configures, tags: [SemanticCallTag.DetachesPackage], sig: sig({ name: 0, pos: 0, unload: ArgProp.Flag, 'character.only': ArgProp.Flag, force: ArgProp.Flag }) }),
 	fn(base('do.call'), BuiltInProcName.Apply,
-		{ indexOfFunction: 0, unquoteFunction: true, isTheCall: true, props: CallProp.MayPure, tags: [SemanticCallTag.Eval], sig: sig({ what: ArgProp.Forced | ArgProp.Callee | ArgProp.Injectable, args: Forced.Value }) },
+		{ indexOfFunction: 0, nameOfFunctionArgument: 'what', unquoteFunction: true, isTheCall: true, props: CallProp.MayPure, tags: [SemanticCallTag.Eval], sig: sig({ what: ArgProp.Forced | ArgProp.Callee | ArgProp.Injectable, args: Forced.Value, quote: ArgProp.Flag, envir: ArgProp.Value }) },
 		Primitive),
 	fn(base('UseMethod'), BuiltInProcName.S3Dispatch,
 		{ args: { generic: 'generic', object: 'object' }, props: CallProp.Generic, sig: sig({ generic: ArgProp.NoDefault, object: ArgProp.NoDefault }) }, Primitive),

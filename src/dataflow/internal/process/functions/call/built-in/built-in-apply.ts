@@ -2,7 +2,8 @@ import { type DataflowProcessorInformation, processDataflowFor } from '../../../
 import { ControlFlow } from '../../../../control-flow';
 import { noteUnknownMethods } from './built-in-expression-list';
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
-import type { DataflowInformation } from '../../../../../info';
+import { type DataflowInformation, ExitPointType } from '../../../../../info';
+import type { DefaultBuiltInProcessorConfiguration } from '../../../../../environments/built-in';
 import { processKnownFunctionCall } from '../known-call-handling';
 import { EmptyArgument, type PotentiallyEmptyRArgument, RFunctionCall } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RType } from '../../../../../../r-bridge/lang-4.x/ast/model/type';
@@ -12,6 +13,7 @@ import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { MergeableRecord } from '../../../../../../util/objects';
+import { convertFnArguments } from '../common';
 import { dataflowLogger } from '../../../../../logger';
 import { VertexType, DfgVertex } from '../../../../../graph/vertex';
 import { FunctionArgument } from '../../../../../graph/graph';
@@ -115,10 +117,7 @@ export function processApply<OtherInfo>(
 		handleUnknownSideEffect(information.graph, information.environment, rootId);
 	}
 
-	/* search, if one of the arguments actually contains the argument name if given in the config */
-	const named = nameOfFunctionArgument === undefined ? -1
-		: args.findIndex(arg => arg !== EmptyArgument && arg.name?.content === nameOfFunctionArgument);
-	const index = positionOfUnnamed(args, named >= 0 ? named : indexOfFunction);
+	const index = positionOfFunction(args, indexOfFunction, nameOfFunctionArgument, sig);
 	/* validate, that we indeed have so many arguments to fill this one :D */
 	if(index >= args.length) {
 		dataflowLogger.warn(`Function argument at index ${index} not found, skipping`);
@@ -216,6 +215,10 @@ export function processApply<OtherInfo>(
 	if(isTheCall || folded !== undefined) {
 		information.graph.addEdge(rootId, functionId, EdgeType.Returns);
 	}
+	if(isTheCall && raisesSurely(functionName, data)) {
+		/* `do.call(stop, list("a"))` raises as `stop("a")` does */
+		information = { ...information, exitPoints: [...information.exitPoints, { type: ExitPointType.Error, nodeId: rootId, cds: data.cds }] };
+	}
 	/* `do.call(f, list(quote(n <- 5)))` hands `f` the quoted code itself, which runs once `f` forces it */
 	if(DfgVertex.isFunctionCall(spread) && DfgVertex.hasOrigin(spread, BuiltInProcName.List)) {
 		const idMap = data.completeAst.idMap;
@@ -233,6 +236,15 @@ export function processApply<OtherInfo>(
 		in:                information.in.filter(ref => ref.nodeId !== functionId),
 		unknownReferences: information.unknownReferences.filter(ref => ref.nodeId !== functionId)
 	};
+}
+
+/** Whether a call of the function `name` stands for leaves with an error whatever it is handed, as one of `stop` does. */
+export function raisesSurely(name: Identifier, { environment }: Pick<DataflowProcessorInformation<unknown>, 'environment'>): boolean {
+	const targets = Resolve.byNameAndType(name, environment, ReferenceType.Function) ?? [];
+	return targets.length > 0 && targets.every(t => {
+		const config = t.type === ReferenceType.BuiltInFunction ? t.config as DefaultBuiltInProcessorConfiguration | undefined : undefined;
+		return config?.cfg === ExitPointType.Error && config.cfgUnless === undefined;
+	});
 }
 
 /**
@@ -317,6 +329,16 @@ export function callNamedFunction<OtherInfo>(
 function foldedArguments<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo>[], processed: readonly (DataflowInformation | undefined)[], sig: FnSig, formals: readonly BrandedIdentifier[]): NodeId[] {
 	const slots = FnSig.slots(FnSig.layout(sig), args.map(a => RArgument.isEmpty(a) || a.name === undefined ? undefined : Identifier.getName(a.name.content)));
 	return slots.flatMap((slot, i) => formals.includes(sig[slot]?.[0]) && processed[i] !== undefined ? [processed[i].entryPoint] : []);
+}
+
+/** The position in `args` of the one R binds to the function to run, the length of `args` if there is none. */
+function positionOfFunction<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], index: number, name: BrandedIdentifier | undefined, sig: FnSig | undefined): number {
+	if(name !== undefined && sig?.some(([formal]) => formal === name)) {
+		const [bound] = FunctionSemantics.call.match.toSpec(convertFnArguments(args), Object.fromEntries(sig.map(([formal]) => [formal, formal]))).get(name) ?? [];
+		return bound === undefined ? args.length : args.findIndex(a => a !== EmptyArgument && a.info.id === bound);
+	}
+	const named = name === undefined ? -1 : args.findIndex(arg => arg !== EmptyArgument && arg.name?.content === name);
+	return named >= 0 ? named : positionOfUnnamed(args, index);
 }
 
 /** The position in `args` of the `n`-th unnamed argument (counting empty ones), `n` itself if there are fewer. */

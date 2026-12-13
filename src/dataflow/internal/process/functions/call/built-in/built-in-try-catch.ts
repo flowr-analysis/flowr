@@ -25,6 +25,7 @@ import { VertexType, DfgVertex, type DataflowGraphVertexFunctionCall } from '../
 import { type DataflowGraph, FunctionArgument, type NamedFunctionArgument, PendingEdges } from '../../../../../graph/graph';
 import { isNotUndefined, isUndefined } from '../../../../../../util/assert';
 import { EdgeType } from '../../../../../graph/edge';
+import { raisesSurely } from './built-in-apply';
 import { UnnamedFunctionCallPrefix } from '../unnamed-call-handling';
 import { type BrandedIdentifier, Identifier, type IdentifierDefinition, type IdentifierReference, type InGraphIdentifierDefinition, ReferenceType } from '../../../../../environments/identifier';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
@@ -130,7 +131,7 @@ export function processTryCatch<OtherInfo>(
 			return exitPointsOfHandler(arg.entryPoint, info.graph) ?? arg.exitPoints;
 		} else if(errorArg.has(arg.entryPoint) && errorRuns) {
 			/* a `return` within the handler only leaves the handler, its value is the one of the construct */
-			const handlerExits = exitPointsOfHandler(arg.entryPoint, info.graph) ?? [];
+			const handlerExits = exitPointsOfHandler(arg.entryPoint, info.graph) ?? exitPointsOfNamedHandler(arg.entryPoint, rootId, data);
 			errorExitPoints.push(...handlerExits.map(e => e.type === ExitPointType.Return ? { ...e, type: ExitPointType.Default } : e));
 		}
 		if(!blockArg.has(arg.entryPoint)) {
@@ -592,6 +593,12 @@ function exitPointsOfHandler(id: NodeId, graph: DataflowGraph): readonly ExitPoi
 	const node = vertex === undefined ? undefined : graph.idMap?.get(id);
 	const definition = RArgument.is(node) && RFunctionDefinition.is(node.value) ? graph.getVertex(node.value.info.id) : undefined;
 	return DfgVertex.isFunctionDefinition(definition) ? definition.exitPoints : undefined;
+}
+
+/** What calling a handler given by the name of a function raises (`error = stop`), which the construct then raises itself. */
+function exitPointsOfNamedHandler<OtherInfo>(id: NodeId, construct: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): readonly ExitPoint[] {
+	const handler = RArgument.valueOf(data.completeAst.idMap.get(id));
+	return RSymbol.is(handler) && raisesSurely(handler.content, data) ? [{ type: ExitPointType.Error, nodeId: construct, cds: data.cds }] : [];
 }
 
 /** Constrains the given exit points to happen only when every node in `constrain` is reached (`when: true`). */

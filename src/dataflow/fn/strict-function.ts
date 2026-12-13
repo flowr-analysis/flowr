@@ -35,6 +35,7 @@ import { RParameter } from '../../r-bridge/lang-4.x/ast/model/nodes/r-parameter'
 import { isNotUndefined } from '../../util/assert';
 import { memoize } from '../../util/collections/defaultmap';
 import { Dataflow } from '../graph/df-helper';
+import { isTemplate, rewrittenDefinitions } from './rewritten-definitions';
 import { DemandSolver } from '../../util/fixpoint';
 import { ProgramOrder } from '../internal/program-order';
 
@@ -118,6 +119,8 @@ interface StrictnessState {
 	readonly fnInfo:     BuiltInLookup
 	/** the value the condition of an `if` holds wherever it is reached, `undefined` if it may differ */
 	readonly branches:   (ifCall: NodeId) => boolean | undefined
+	/** the definitions given other formals or another body, see {@link rewrittenDefinitions} */
+	readonly rewritten:  (graph: DataflowGraph) => ReadonlySet<NodeId>
 	/** the definitions a call without a linked target leads back to, see {@link boundParameters} */
 	readonly untargeted: Map<NodeId, readonly NodeId[]>
 	/** whether a call of a function flowR states nothing about leaves the question open, see {@link FunctionStrictnessesOptions#knownOnly} */
@@ -209,6 +212,7 @@ function strictnessStateOf(graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerConte
 		dispatch:   dispatchingDefinitions(graph),
 		fnInfo:     builtInLookup(ctx),
 		branches:   branchOutcomes(graph, constantBranches ? ctx : undefined, anyCall),
+		rewritten:  memoize(rewrittenDefinitions),
 		untargeted: new Map(),
 		knownOnly,
 		solver:     new DemandSolver({
@@ -582,6 +586,10 @@ function computeStrictness(id: NodeId, state: StrictnessState): FunctionStrictne
 	/* a dispatch, or reflection flowR could not follow, may read a parameter without any read of it showing in the code */
 	const reflective = (reflectiveRolesOf(vertex, state.graph, { known: state.fnInfo }) & MayEvaluate) !== 0;
 	const open = dispatch !== undefined || reflective;
+	/* what is written is not what runs, so it tells nothing of either */
+	if(params.length > 0 && (state.rewritten(state.graph).has(id) || (state.idMap !== undefined && isTemplate(id, state.idMap)))) {
+		return uniform(params.map(NodeId.normalize), Ternary.Maybe);
+	}
 	const parameters: Record<NodeId, Ternary> = {};
 	for(const param of params) {
 		const own = strictnessOfParameter(NodeId.normalize(param), vertex, state);

@@ -167,6 +167,18 @@ describe('is-strict-function', withTreeSitter(ts => {
 
 	testStrict('a method handing on to the generic it is one of', 'as.data.frame.units <- function(x, row.names = NULL) as.data.frame(unclass(x), row.names)', '1@function', Ternary.Maybe, { 'row.names': Ternary.Maybe });
 
+	/* the definition is not what is called in the end, checked in R */
+	for(const [what, code] of [
+		['other formals', 'g <- function(args) 1\nformals(g) <- alist(new = , code = )'], ['another body', 'g <- function(args) 1\nbody(g) <- quote(args)'], ['a part of the body', 'g <- function(args) 1\nbody(g)[[2]] <- quote(args)'],
+		['a template', 'g <- eval(bquote(function(args) .(quote(args))))'], ['a substituted one', 'g <- eval(substitute(function(args) b, list(b = quote(args))))'],
+		['what makes it', 'mk <- function() { fun <- eval(bquote(function(args) .(1))); formals(fun) <- alist(new = ); fun }\ng <- mk()']
+	] as const) {
+		testStrict(`a function given ${what} may evaluate its arguments or not`, `${code}\nf <- function(x) g(x)`, `${code.split('\n').length + 1}@function`, Ternary.Maybe, { x: Ternary.Maybe });
+	}
+	testStrict('one only given another environment is what is written', 'g <- function(args) 1\nenvironment(g) <- globalenv()\nf <- function(x) g(x)', '3@function', Ternary.Never, { x: Ternary.Never });
+	testStrict('nor does it matter what another one is given', 'h <- function(args) 1\ng <- function(args) 1\nbody(h) <- 2\nf <- function(x) g(x)', '4@function', Ternary.Never, { x: Ternary.Never });
+	testStrict('and a template without a hole is complete', 'g <- eval(bquote(function(args) 1))\nf <- function(x) g(x)', '2@function', Ternary.Never, { x: Ternary.Never });
+
 	testStrict('arguments are matched by position', 'g <- function(p, q) p\nf <- function(a, b) g(b, a)', '2@function', Ternary.Never, { a: Ternary.Never, b: Ternary.Always });
 	testStrict('and by name where one is written', 'g <- function(p, q) p\nf <- function(a, b) g(q = a, p = b)', '2@function', Ternary.Never, { a: Ternary.Never, b: Ternary.Always });
 	testStrict('a name may be given in part', 'g <- function(value, other) value\nf <- function(a, b) g(val = a, oth = b)', '2@function', Ternary.Never, { a: Ternary.Always, b: Ternary.Never });

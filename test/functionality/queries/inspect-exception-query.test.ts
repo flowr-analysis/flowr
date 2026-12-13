@@ -121,6 +121,10 @@ describe('Inspect Exception Query', withTreeSitter(parser => {
 	});
 	testExceptions('a function the program binds to the name raises nothing', 'stop <- function(...) 1\nf <- function() stop("a")', false);
 	testExceptions('nor does it through do.call', 'stop <- function(...) 1\nf <- function() do.call(stop, list("a"))', false);
+	testEachException('a wrapper named like what it wraps', 'abort <- function(m) rlang::abort(m)\nf <- function() abort("a")', {
+		'function(m) rlang::abort(m)': true,
+		'function() abort("a")':       true
+	});
 	testEachException('a block given by name is guarded as well', 'g <- function() stop("b")\nf <- function() tryCatch(expr = g(), error = function(e) 1)\nh <- function() tryCatch(1, finally = g())', {
 		'function() stop("b")':                                   true,
 		'function(e) 1':                                          false,

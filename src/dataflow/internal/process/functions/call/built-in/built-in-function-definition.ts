@@ -1024,8 +1024,8 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 					lifted.push([enclosing, ingoing, target]);
 					return false;
 				}
-				/* only writes from within functions (`<<-`) are left, and the call may run before them, seeing what they replace */
-				if(resolved.every(d => !graph.isRoot(d.nodeId)) && ingoing.name !== undefined) {
+				/* only writes from within functions (`<<-`) are left, and the call may run before them, seeing what they replace; `pkg::name` reads none of them */
+				if(ingoing.name !== undefined && Identifier.getNamespace(ingoing.name) === undefined && resolved.every(d => !graph.isRoot(d.nodeId))) {
 					rootDefinitions ??= Dataflow.definitionsByName(graph);
 					for(const def of rootDefinitions.get(Identifier.getName(ingoing.name)).filter(d => graph.isRoot(d))) {
 						graph.addEdge(ingoing.nodeId, def, EdgeType.Reads);

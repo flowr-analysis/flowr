@@ -139,4 +139,47 @@ describe('Inspect Exception Query', withTreeSitter(parser => {
 		'function() stop("x")':          true,
 		'function(v) stop("y")':         true
 	});
+	describe('the callbacks of R', () => {
+		testEachException('of packages', 'th <- function(a, ...) stop("x")\n'
+			+ ['parallel::mcMap(th, x)', 'parallel::pvec(x, th)', 'parallel::mcMap(f = th, x)', 'future.apply::future_apply(x, 1, th)', 'furrr::future_map2(x, x, th)', 'purrr::detect(x, .f = th)', 'furrr::future_map2(x, th, sum)']
+				.map((c, i) => `g${i} <- function(x) ${c}`).join('\n'), {
+			'function(a, ...) stop("x")':                       true,
+			'function(x) parallel::mcMap(th, x)':               true,
+			'function(x) parallel::pvec(x, th)':                true,
+			'function(x) parallel::mcMap(f = th, x)':           true,
+			'function(x) future.apply::future_apply(x, 1, th)': true,
+			'function(x) furrr::future_map2(x, x, th)':         true,
+			'function(x) purrr::detect(x, .f = th)':            true,
+			/* data, not a function to run */
+			'function(x) furrr::future_map2(x, th, sum)':       false
+		});
+		testEachException('raising', 'th <- function(a, ...) stop("x")\n'
+			+ ['optim(x, th)', 'optim(x, sum, th)', 'optimize(th, x)', 'uniroot(th, x)', 'integrate(th, 0, 1)', 'nlm(th, x)', 'nlminb(x, sum, th)', 'aggregate(x, x, th)', 'aggregate(y ~ g, data = x, th)',
+				'by(x, x, th)', 'ave(x, FUN = th)', 'sweep(x, 1, 2, th)', 'eapply(x, th)', 'outer(x, x, th)', 'kronecker(x, x, th)', 'combn(x, 2, th)', 'callCC(th)', 'dendrapply(x, th)', 'ave(x, th)', 'optim(th, sum)', 'integrate(sum, th, 1)']
+				.map((c, i) => `g${i} <- function(x) ${c}`).join('\n'), {
+			'function(a, ...) stop("x")':                 true,
+			'function(x) optim(x, th)':                   true,
+			'function(x) optim(x, sum, th)':              true,
+			'function(x) optimize(th, x)':                true,
+			'function(x) uniroot(th, x)':                 true,
+			'function(x) integrate(th, 0, 1)':            true,
+			'function(x) nlm(th, x)':                     true,
+			'function(x) nlminb(x, sum, th)':             true,
+			'function(x) aggregate(x, x, th)':            true,
+			'function(x) aggregate(y ~ g, data = x, th)': true,
+			'function(x) by(x, x, th)':                   true,
+			'function(x) ave(x, FUN = th)':               true,
+			'function(x) sweep(x, 1, 2, th)':             true,
+			'function(x) eapply(x, th)':                  true,
+			'function(x) outer(x, x, th)':                true,
+			'function(x) kronecker(x, x, th)':            true,
+			'function(x) combn(x, 2, th)':                true,
+			'function(x) callCC(th)':                     true,
+			'function(x) dendrapply(x, th)':              true,
+			/* data, not a function to run */
+			'function(x) ave(x, th)':                     false,
+			'function(x) optim(th, sum)':                 false,
+			'function(x) integrate(sum, th, 1)':          false
+		});
+	});
 }));

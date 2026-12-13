@@ -46,6 +46,14 @@ describe('Inspect Recursion Query', withTreeSitter(parser => {
 			testRecursion('held by a variable', 'f <- function(x) {\n  g <- function(e) f(e)\n  purrr::walk(x, g)\n}', ['1@function', '2@function']);
 			testRecursion('of a fold', 'f <- function(x) purrr::reduce(x, f)', ['1@function']);
 		});
+		describe('through what the arguments of an apply are bound to', () => {
+			testRecursion('the data by name', 'f <- function(x) lapply(X = x, f, 3)', ['1@function']);
+			testRecursion('the function abbreviated', 'f <- function(x) sapply(x, F = f)', ['1@function']);
+			testRecursion('do.call the other way round', 'f <- function(x) do.call(args = list(x), what = "f")', ['1@function']);
+			testRecursion('an optimizer', 'f <- function(x) if(x > 1) optim(x, f) else x', ['1@function']);
+			testRecursion('its gradient, in a closure', 'f <- function(x) optim(x, sum,\n  function(y) f(y))', ['1@function', '2@function']);
+			testRecursion('what only follows the function', 'g <- function(i, h) i\nf <- function(x) lapply(x, g, f)', []);
+		});
 		describe('through the instance of a class', () => {
 			testRecursion('a method of R6', 'A <- R6::R6Class("A", public = list(\nrec = function(n) if(n > 0) self$rec(n - 1) else 0))', ['2@function']);
 			testRecursion('by a computed access', 'A <- R6::R6Class("A", public = list(\nrec = function() self[["rec"]]()))', ['2@function']);

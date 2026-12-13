@@ -1,4 +1,4 @@
-import { fn, constant, replacement, pkg, base, utils, stats, Primitive, Overrides, Deprecated } from './define-helpers';
+import { fn, constant, replacement, pkg, base, utils, stats, methods, runs, Primitive, Overrides, Deprecated } from './define-helpers';
 import { ExitPointType, KnownHooks, Unquote, Top } from '../built-in-kinds';
 import { Ambient } from '../ambient-effect';
 import { Identifier, PkgName } from '../identifier';
@@ -253,6 +253,13 @@ export const BaseDefinitions = [
 		{ indexOfFunction: 0, nameOfFunctionArgument: 'f', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ f: ArgProp.Callee, '...': ArgProp.Value }) }),
 	fn(base('outer'), BuiltInProcName.Apply,
 		{ indexOfFunction: 2, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ X: ArgProp.Value, Y: ArgProp.Value, FUN: ArgProp.Callee, '...': ArgProp.Value }) }),
+	fn([...base('kronecker'), ...methods('kronecker')], BuiltInProcName.Apply, runs(['X', 'Y', 'FUN', 'make.dimnames', '...'], ['FUN'], 2)),
+	fn(base('by'), BuiltInProcName.Apply, runs(['data', 'INDICES', 'FUN', '...', 'simplify'], ['FUN'])),
+	fn(base('sweep'), BuiltInProcName.Apply, runs(['x', 'MARGIN', 'STATS', 'FUN', 'check.margin', '...'], ['FUN'], 2)),
+	fn(base('eapply'), BuiltInProcName.Apply, runs(['env', 'FUN', '...', 'all.names', 'USE.NAMES'], ['FUN'])),
+	fn(base('.mapply'), BuiltInProcName.Apply, { indexOfFunction: 0, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ FUN: ArgProp.Callee, dots: ArgProp.Value, MoreArgs: ArgProp.Value }) }),
+	/* it hands the function the way out, and returns what the function does */
+	fn(base('callCC'), BuiltInProcName.Apply, runs(['fun'], ['fun'])),
 	fn(base('Filter'), BuiltInProcName.Apply,
 		{ indexOfFunction: 0, nameOfFunctionArgument: 'f', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ f: ArgProp.Callee, x: ArgProp.Value }), dispatches: ['as.list', 'as.vector', '['] }),
 	fn(base('Find', 'Position'), BuiltInProcName.Apply,

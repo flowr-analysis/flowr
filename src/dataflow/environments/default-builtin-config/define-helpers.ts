@@ -1,7 +1,7 @@
 import type { BuiltInConstantDefinition, BuiltInFunctionDefinition, BuiltInReplacementDefinition } from '../built-in-config';
 import type { BuiltInProcessorMapper } from '../built-in';
 import type { BrandedIdentifier, BrandedNamespace, Identifier, PkgName } from '../identifier';
-import { CallProp, type FnSig, SemanticCallTag } from '../built-in-props';
+import { ArgProp, type ArgProps, CallProp, type FnSig, SemanticCallTag } from '../built-in-props';
 import { Forced, sig } from './shared-signatures';
 
 type Processor = keyof typeof BuiltInProcessorMapper;
@@ -54,3 +54,21 @@ export function writesFile(arg: string, value = 'x'): { props: CallProp, libFn: 
 
 /** A deprecated function flowR states nothing else about. */
 export const Deprecated = { tags: [SemanticCallTag.Deprecated] };
+
+/**
+ * What a function of R states that runs those it is handed as `fns` (the first of them the one it is called for) with values of its own making.
+ * @param formals - The formals in the order R declares them, as they tell which argument is which function
+ * @param fns     - The formals taking a function
+ * @param own     - How many arguments the function is called with before what the `...` hands on
+ */
+export function runs<const F extends BrandedIdentifier>(formals: readonly F[], [first, ...others]: readonly [F, ...F[]], own = 1) {
+	return {
+		indexOfFunction:        formals.indexOf(first),
+		nameOfFunctionArgument: first,
+		otherFunctions:         others,
+		ownArguments:           own,
+		unquoteFunction:        true,
+		props:                  CallProp.MayPure,
+		sig:                    formals.map((f): [string, ArgProps] => [String(f), f === first || others.includes(f) ? ArgProp.Callee : ArgProp.Value]) as FnSig
+	};
+}

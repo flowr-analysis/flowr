@@ -294,7 +294,7 @@ export const OtherTransforms: Identifier[] = [
 		...['mutate', 'transmute', 'filter', 'select', 'rename', 'arrange', 'summarise', 'summarize', 'group_by', 'distinct'].flatMap(verb => ['all', 'at', 'if'].map(scope => `${verb}_${scope}`))]),
 	...Identifier.fromAll(PkgName.DataTable, ['as.data.table', 'melt', 'dcast', 'rbindlist', 'merge.data.table']),
 	...Identifier.fromAll(PkgName.Tibble, ['add_column', 'add_row']),
-	...base('merge'), ...Identifier.fromAll(PkgName.Stats, ['aggregate', 'reshape', 'ave']),
+	...base('merge'), ...Identifier.fromAll(PkgName.Stats, ['reshape']),
 	...Identifier.fromAll(PkgName.Base, ['split', 'unsplit', 'expand.grid']), ...Identifier.fromAll(PkgName.Utils, ['stack', 'unstack']),
 	...Identifier.fromAll(PkgName.Reshape2, ['melt', 'dcast', 'acast']),
 	...Identifier.fromAll(PkgName.Plyr, ['ldply', 'llply', 'dlply', 'join', 'rbind.fill'])

@@ -12,7 +12,7 @@ export const ClassesDefinitions = [
 	/* `hasArg(x)` is `missing()` asked the other way round: it too only looks at whether an argument was supplied */
 	fn(methods('hasArg'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ name: ArgProp.Presence }) }, Primitive),
 	fn(methods('setValidity'), BuiltInProcName.ClassRelation,
-		{ tags: [SemanticCallTag.Declares], assignment: { targetVariable: true, mayHaveMoreArgs: true, environmentArg: 'envir' }, classDecl: { system: ClassSystem.S4, nameArg: { idx: 0, name: 'Class' }, validityArg: { idx: 1, name: 'method' }, relation: 'validity' }, props: CallProp.Scope | CallProp.Invisible, sig: sig({ Class: ArgProp.NoDefault, method: ArgProp.NoDefault, where: 0 }) },
+		{ tags: [SemanticCallTag.Declares], assignment: { targetVariable: true, mayHaveMoreArgs: true, environmentArg: 'where' }, classDecl: { system: ClassSystem.S4, nameArg: { idx: 0, name: 'Class' }, validityArg: { idx: 1, name: 'method' }, relation: 'validity' }, props: CallProp.Scope | CallProp.Invisible, sig: sig({ Class: ArgProp.NoDefault, method: ArgProp.NoDefault, where: 0 }) },
 		Primitive),
 	/* registers an S3 class vector as S4 classes, each extending the next, which S4 dispatch on an object of the first then walks */
 	fn(methods('setOldClass'), BuiltInProcName.ClassRelation,
@@ -35,14 +35,16 @@ export const ClassesDefinitions = [
 		{ props: CallProp.Invisible, tags: [SemanticCallTag.Declares], classDecl: { system: ClassSystem.RefClass, nameArg: { idx: 0, name: 'Class' }, containsArg: { idx: 2, name: 'contains' }, instanceBindings: ['.self'], memberArgs: [{ idx: 1, name: 'fields', typed: true }, { idx: 3, name: 'methods', methods: true }] }, sig: sig({ Class: ArgProp.NoDefault, fields: 0, contains: 0, methods: 0, where: 0, inheritPackage: 0, '...': 0 }) }),
 	fn(pkg(PkgName.S7, 'new_generic'), BuiltInProcName.S7NewGeneric, { args: { name: 'name', dispatchArg: 'dispatch_args', fun: 'fun' } }, Primitive),
 	fn(methods('setGeneric'), BuiltInProcName.S7NewGeneric,
-		{ tags: [SemanticCallTag.Declares], args: { name: 'name', dispatchArg: undefined, fun: 'fun' }, binds: true, sig: sig({ name: ArgProp.NoDefault, def: 0, group: 0, valueClass: 0, where: 0, package: 0, signature: 0, useAsDefault: 0, genericFunction: 0, simpleInheritanceOnly: 0 }) },
+		{ tags: [SemanticCallTag.Declares], args: { name: 'name', dispatchArg: undefined, fun: 'def' }, binds: true, sig: sig({ name: ArgProp.NoDefault, def: 0, group: 0, valueClass: 0, where: 0, package: 0, signature: 0, useAsDefault: 0, genericFunction: 0, simpleInheritanceOnly: 0 }) },
 		Primitive),
 	fn(pkg(PkgName.S7, 'S7_dispatch'), BuiltInProcName.S7Dispatch, { libFn: true }, Primitive),
 	/* S4 keeps its classes and generics in string-keyed registries, so a call naming one depends on whatever registered it */
 	/* fails for an unknown class, a slot of the wrong type, or an object its validity function rejects */
 	fn(methods('new'), BuiltInProcName.S4Use, { classArgs: [{ idx: 0, name: 'Class' }], instantiates: { initializer: 'initialize' }, props: CallProp.Throws, sig: sig({ Class: ArgProp.NoDefault, '...': 0 }) }),
-	fn(methods('getClass', 'getClassDef', 'getSlots', 'slotNames', 'isVirtualClass', 'removeClass', 'resetClass', 'getValidity'), BuiltInProcName.S4Use,
+	fn(methods('getClass', 'getClassDef', 'isVirtualClass', 'removeClass', 'resetClass'), BuiltInProcName.S4Use,
 		{ classArgs: [{ idx: 0, name: 'Class' }] }),
+	fn(methods('getSlots', 'slotNames'), BuiltInProcName.S4Use, { classArgs: [{ idx: 0, name: 'x' }] }),
+	fn(methods('getValidity'), BuiltInProcName.S4Use, { classArgs: [{ idx: 0, name: 'ClassDef' }] }),
 	fn(methods('as'), BuiltInProcName.S4Use, { classArgs: [{ idx: 1, name: 'Class' }], sig: sig({ object: ArgProp.NoDefault, Class: ArgProp.NoDefault, strict: 0, ext: 0 }) }),
 	fn(methods('is'), BuiltInProcName.S4Use, { classArgs: [{ idx: 1, name: 'class2' }], sig: sig({ object: ArgProp.NoDefault, class2: ArgProp.NoDefault }) }),
 	fn(methods('setAs'), BuiltInProcName.S4Use,

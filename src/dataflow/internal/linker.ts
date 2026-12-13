@@ -1,3 +1,4 @@
+import { WalkMemo } from '../graph/walk-memo';
 import type { ParameterOfArgument } from '../graph/match-args';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { uniqueArrayMerge } from '../../util/collections/arrays';
@@ -602,39 +603,89 @@ export function getAllFunctionCallTargets(call: NodeId, graph: DataflowGraph, en
  */
 const MaxContextSensitiveSteps = 20_000;
 
+/** The function definitions and built-ins reads may evaluate to. */
+export type LinkedFunctions = readonly [definitions: ReadonlySet<Required<DataflowGraphVertexFunctionDefinition>>, builtIns: ReadonlySet<BuiltIn>];
+
 /** Finds all linked function definitions starting from the given read ids; expects the caller to already have resolved the accessed objects (first layer of reads/returns/calls/...). */
-export function getAllLinkedFunctionDefinitions(
-	functionDefinitionReadIds: ReadonlySet<NodeId>,
-	dataflowGraph: DataflowGraph
-): [Set<Required<DataflowGraphVertexFunctionDefinition>>, Set<BuiltIn>] {
+export function getAllLinkedFunctionDefinitions(functionDefinitionReadIds: ReadonlySet<NodeId>, dataflowGraph: DataflowGraph): LinkedFunctions {
+	const walks = dataflowGraph.loneWalks;
+	if(walks === undefined) {
+		return walkToLinkedFunctionDefinitions(functionDefinitionReadIds, dataflowGraph, new WalkMemo());
+	}
+	/* the order the reads are walked in may decide what is found past the budget */
+	const walk = [...functionDefinitionReadIds].map(id => `${typeof id === 'number' ? '' : '~'}${id}`).join('\u0000');
+	return walks.get(walk) ?? walkToLinkedFunctionDefinitions(functionDefinitionReadIds, dataflowGraph, walks, walk);
+}
+
+/** From this many steps on, a walk is worth remembering. */
+const RememberedSteps = 64;
+
+/** What the walks keep of a vertex while nothing changes it. */
+interface KeptSteps {
+	/** the steps from it, by whether an access led there */
+	readonly steps: [LinkedSteps | undefined, LinkedSteps | undefined]
+	/** where a walk that forgot its calls goes on to, by whether an access led there, each as the number of the vertex doubled, plus one if an access leads there */
+	readonly free:  [readonly number[] | undefined, readonly number[] | undefined]
+	/** the arguments it passes as a call */
+	passed?:        ReadonlySet<NodeId>
+}
+
+const nothingKept = (): KeptSteps => ({ steps: [undefined, undefined], free: [undefined, undefined] });
+
+/** The walk of {@link getAllLinkedFunctionDefinitions}, which `walks` remembers as `walk` (if given) when it took long. */
+function walkToLinkedFunctionDefinitions(functionDefinitionReadIds: ReadonlySet<NodeId>, dataflowGraph: DataflowGraph, walks: WalkMemo<LinkedFunctions>, walk?: string): LinkedFunctions {
 	const result = new Set<Required<DataflowGraphVertexFunctionDefinition>>();
 	const builtIns = new Set<BuiltIn>();
-	const potential: [NodeId, boolean, NodeId | undefined][] = Array.from(functionDefinitionReadIds, id => [id, false, undefined]);
-	/* the calls each vertex was expanded under, by whether an access led to it */
-	const expanded = [new Map<NodeId, Set<NodeId | undefined>>(), new Map<NodeId, Set<NodeId | undefined>>()] as const;
+	/* a state is the number of its vertex doubled, plus one if an access led to it; one without a call is just that */
+	const potential: (number | [state: number, call: NodeId])[] = Array.from(functionDefinitionReadIds, id => walks.numberOf(id) * 2);
+	/* without a call nothing restricts the walk, so that visit of a state covers those under any call */
+	const covered = new Set<number>();
+	/* the calls each state was expanded under */
+	const expanded = new Map<number, Set<NodeId>>();
 	const scopes: CallScopes = new Map();
 	let steps = 0;
 	function next(id: NodeId, viaAccess: boolean, call: NodeId | undefined) {
+		const state = walks.numberOf(id) * 2 + (viaAccess ? 1 : 0);
 		/* past the budget, the walk forgets the calls it is in, which only lets it reach more (see `MaxContextSensitiveSteps`) */
-		const kept = steps < MaxContextSensitiveSteps ? call : undefined;
-		if(expanded[viaAccess ? 1 : 0].get(id)?.has(kept) !== true) {
-			potential.push([id, viaAccess, kept]);
+		if(call === undefined || steps >= MaxContextSensitiveSteps) {
+			if(!covered.has(state)) {
+				potential.push(state);
+			}
+		} else if(expanded.get(state)?.has(call) !== true) {
+			potential.push([state, call]);
 		}
 	}
+	const passedBy = (call: NodeId) => walks.local(walks.numberOf(call), nothingKept).passed ??= argumentsOf(dataflowGraph, call);
 
 	for(let item = potential.pop(); item !== undefined; item = potential.pop(), steps++) {
-		const [cid, viaAccess, call] = item;
-		const done = expanded[viaAccess ? 1 : 0];
-		const calls = done.get(cid);
-		/* without a call nothing restricts the walk, so that visit covers those under any call */
-		if(calls === undefined) {
-			done.set(cid, new Set([call]));
-		} else if(calls.has(call) || calls.has(undefined)) {
+		const [state, call] = typeof item === 'number' ? [item, undefined] : item;
+		if(covered.has(state)) {
 			continue;
+		} else if(call === undefined) {
+			covered.add(state);
 		} else {
+			const calls = getOrSet(expanded, state, () => new Set<NodeId>());
+			if(calls.has(call)) {
+				continue;
+			}
 			calls.add(call);
 		}
-		const end = walkLinkedDefinitions(dataflowGraph, cid, viaAccess, call, scopes, next);
+		const number = state >>> 1;
+		const via = (state & 1) as 0 | 1;
+		const kept = walks.local(number, nothingKept);
+		const from = kept.steps[via] ??= linkedStepsFrom(dataflowGraph, walks.idOf(number), via === 1);
+		if(call === undefined && steps >= MaxContextSensitiveSteps) {
+			/* past the budget, where the walk goes on to hangs on nothing but the vertex, so it is the same for every walk */
+			kept.free[via] ??= [...from.named.map(n => walks.numberOf(n) * 2), ...(from.returns ?? from.follows).map(t => walks.numberOf(t) * 2 + (from.viaAccess ? 1 : 0))];
+			for(const to of kept.free[via]) {
+				if(!covered.has(to)) {
+					potential.push(to);
+				}
+			}
+		} else {
+			walkLinkedDefinitions(dataflowGraph, from, call, scopes, passedBy, next);
+		}
+		const { end } = from;
 		if(end === undefined) {
 			continue;
 		} else if(NodeId.isBuiltIn(end)) {
@@ -643,81 +694,116 @@ export function getAllLinkedFunctionDefinitions(
 			result.add(dataflowGraph.getVertex(end) as Required<DataflowGraphVertexFunctionDefinition>);
 		}
 	}
-	return [result, builtIns];
+	const found = [result, builtIns] as const;
+	if(walk !== undefined && steps >= RememberedSteps) {
+		walks.set(walk, found, [...covered, ...expanded.keys()].map(state => state >>> 1));
+	}
+	return found;
 }
 
 function subsets(node: RNode<ParentInformation> | undefined): boolean {
 	return RAccess.is(node) && node.operator === '[';
 }
 
-/**
- * One step of the walk for the function definitions that reads may evaluate to: hands each state the walk goes on to from `id` to `next`, or returns `id` if the walk ends at it, being a built-in or a function definition.
- * With `bindsLater`, the step leaves the parameters the call may bind to it: it gets the arguments a parameter at `id` may hold, whose states (without a call) the walk goes on to, and the call keeps just those it passes, if it passes any.
- */
-function walkLinkedDefinitions(graph: DataflowGraph, id: NodeId, viaAccess: boolean, call: NodeId | undefined, scopes: CallScopes, next: (id: NodeId, viaAccess: boolean, call: NodeId | undefined) => void, bindsLater?: (arguments_: readonly NodeId[], viaAccess: boolean) => void): NodeId | undefined {
+/** The steps from a vertex the walk for the function definitions that reads may evaluate to has, whatever call it is in. */
+interface LinkedSteps {
+	/** the vertex itself if the walk ends at it, being a built-in or a function definition */
+	readonly end?:      NodeId
+	/** the functions it names as a string */
+	readonly named:     readonly NodeId[]
+	/** what it hands back, which is where the walk goes on to if there is any */
+	readonly returns?:  readonly NodeId[]
+	/** what it holds otherwise */
+	readonly follows:   readonly NodeId[]
+	/** the places in `follows` of the arguments calls bind it to, as a parameter */
+	readonly onCall:    ReadonlyMap<NodeId, number>
+	/** the call it is if that may run a body and so binds parameters */
+	readonly call?:     NodeId
+	/** whether an access leads to where the walk goes on to */
+	readonly viaAccess: boolean
+}
+
+const NotOnCall: ReadonlyMap<NodeId, number> = new Map();
+const NoSteps: LinkedSteps = { named: [], follows: [], onCall: NotOnCall, viaAccess: false };
+
+/** The {@link LinkedSteps} from `id`, which hang on nothing but its vertex and the edges leaving it. */
+function linkedStepsFrom(graph: DataflowGraph, id: NodeId, viaAccess: boolean): LinkedSteps {
 	if(NodeId.isBuiltIn(id)) {
-		return id;
+		return { ...NoSteps, end: id };
 	}
 	const vertex = graph.getVertex(id);
 	if(vertex === undefined) {
-		return undefined;
+		return NoSteps;
 	} else if(vertex.subflow !== undefined) {
-		return id;
-	} else if(!viaAccess && DfgVertex.isValue(vertex)) {
-		for(const named of functionsNamedBy(graph, id)) {
-			next(named, false, undefined);
-		}
+		return { ...NoSteps, end: id };
 	}
+	const named = !viaAccess && DfgVertex.isValue(vertex) ? functionsNamedBy(graph, id) : NoSteps.named;
 	/* a subset (`fs[1]`) holds entries as the list does, an element access (`fs[[1]]`, `fs$f`) the entry it names */
 	const nextViaAccess = viaAccess || (DfgVertex.hasOrigin(vertex, BuiltInProcName.Access) && !subsets(graph.idMap?.get(id)));
 	const isSkipType = DfgVertex.isFunctionCall(vertex);
 	/* a replacement keeps its target what it was (`environment(f) <- e` leaves `f` the same function), unless the call is to what it put into a part of it, so the walk goes on to the binding it replaces only */
 	const replaces = DfgVertex.isVariableDefinition(vertex) && vertex.par && !nextViaAccess;
-	let hasReturnEdge = false;
-	let followTargets: [NodeId, boolean][] | undefined;
 	/* a list handed on as a whole (a loop, an apply) yields its entries, an access the entry it names */
 	const handedBack = !viaAccess && (DfgVertex.hasOrigin(vertex, BuiltInProcName.List) || DfgVertex.hasOrigin(vertex, BuiltInProcName.Vector)) ? EdgeType.Returns | EdgeType.Argument : EdgeType.Returns;
-	/* only a call into a body binds parameters, a built-in hands back what it is given in the same context */
-	const returnedTo = DfgVertex.isFunctionCall(vertex) && !vertex.onlyBuiltin ? id : call;
+	let returns: NodeId[] | undefined;
+	const follows: NodeId[] = [];
+	let onCall: Map<NodeId, number> | undefined;
 	/* an edge stating only a side effect on a call is neither handed back nor followed */
 	for(const [target, e] of graph.edgesBeyondSideEffects(id)) {
 		if(DfEdge.includesType(e, handedBack)) {
-			hasReturnEdge = true;
-			next(target, nextViaAccess, returnedTo === call ? scopedTo(graph, scopes, call, target) : returnedTo);
-		} else if(!isSkipType && !hasReturnEdge && DfEdge.includesType(e, ValueFlowBits) && DfEdge.doesNotIncludeType(e, replaces ? EdgeType.SideEffectOnCall | EdgeType.DefinedBy : EdgeType.SideEffectOnCall)) {
-			(followTargets ??= []).push([target, DfEdge.includesType(e, EdgeType.DefinedByOnCall)]);
+			(returns ??= []).push(target);
+		} else if(!isSkipType && returns === undefined && DfEdge.includesType(e, ValueFlowBits) && DfEdge.doesNotIncludeType(e, replaces ? EdgeType.SideEffectOnCall | EdgeType.DefinedBy : EdgeType.SideEffectOnCall)) {
+			if(DfEdge.includesType(e, EdgeType.DefinedByOnCall)) {
+				(onCall ??= new Map()).set(target, follows.length);
+			}
+			follows.push(target);
 		}
 	}
-	if(!hasReturnEdge && followTargets) {
-		if(bindsLater !== undefined && call !== undefined) {
-			const bindable = followTargets.filter(([, onCall]) => onCall).map(([target]) => target);
-			if(bindable.length > 0) {
-				bindsLater(bindable, nextViaAccess);
-			}
-			for(const [target, onCall] of followTargets) {
-				if(!onCall) {
-					next(target, nextViaAccess, scopedTo(graph, scopes, call, target));
-				}
-			}
-			return undefined;
-		}
-		/* a parameter the call binds holds only what that call passes, the walk then goes on in the caller */
-		const passed = call === undefined ? undefined : new Set(Dataflow.targetsOf(graph, call, EdgeType.Argument));
-		const bound = followTargets.some(([target, onCall]) => onCall && passed?.has(target));
-		for(const [target, onCall] of followTargets) {
-			if(!bound || !onCall || passed?.has(target)) {
-				next(target, nextViaAccess, onCall ? undefined : scopedTo(graph, scopes, call, target));
-			}
-		}
-	}
-	return undefined;
+	/* only a call into a body binds parameters, a built-in hands back what it is given in the same context */
+	return { named, returns, follows, onCall: onCall ?? NotOnCall, call: DfgVertex.isFunctionCall(vertex) && !vertex.onlyBuiltin ? id : undefined, viaAccess: nextViaAccess };
 }
 
-/** The arguments a parameter may hold that `call` binds it to: those it passes, all of them if it passes none (see {@link walkLinkedDefinitions}). */
-function boundBy(graph: DataflowGraph, call: NodeId, arguments_: readonly NodeId[], passedBy: Map<NodeId, ReadonlySet<NodeId>>): readonly NodeId[] {
-	const passed = getOrSet(passedBy, call, () => new Set(Dataflow.targetsOf(graph, call, EdgeType.Argument)));
-	const bound = arguments_.filter(a => passed.has(a));
-	return bound.length > 0 ? bound : arguments_;
+/** The arguments the call passes. */
+function argumentsOf(graph: DataflowGraph, call: NodeId): ReadonlySet<NodeId> {
+	return new Set(Dataflow.targetsOf(graph, call, EdgeType.Argument));
+}
+
+/**
+ * One step of the walk for the function definitions that reads may evaluate to: hands each state the walk goes on to `from` a vertex to `next`.
+ * With `bindsLater`, the step leaves the parameters the call may bind to it: it gets the steps of a parameter, to whose arguments (without a call) the walk goes on to, and the call keeps just those it passes, if it passes any.
+ */
+function walkLinkedDefinitions(graph: DataflowGraph, from: LinkedSteps, call: NodeId | undefined, scopes: CallScopes, passedBy: (call: NodeId) => ReadonlySet<NodeId>, next: (id: NodeId, viaAccess: boolean, call: NodeId | undefined) => void, bindsLater?: (from: LinkedSteps) => void): void {
+	const { named, returns, follows, onCall, viaAccess } = from;
+	for(const name of named) {
+		next(name, false, undefined);
+	}
+	if(returns !== undefined) {
+		for(const target of returns) {
+			next(target, viaAccess, from.call === undefined || from.call === call ? scopedTo(graph, scopes, call, target) : from.call);
+		}
+		return;
+	} else if(onCall.size > 0 && call !== undefined) {
+		if(bindsLater !== undefined) {
+			bindsLater(from);
+		}
+		/* a parameter the call binds holds only what that call passes, the walk then goes on in the caller */
+		const bound = bindsLater === undefined ? boundBy(passedBy(call), onCall) : [];
+		if(bound.length > 0 || bindsLater !== undefined) {
+			const others = onCall.size === follows.length ? [] : follows.keys().filter(at => !onCall.has(follows[at]));
+			for(const at of [...bound, ...others].sort((a, b) => a - b)) {
+				next(follows[at], viaAccess, onCall.has(follows[at]) ? undefined : scopedTo(graph, scopes, call, follows[at]));
+			}
+			return;
+		}
+	}
+	for(const target of follows) {
+		next(target, viaAccess, onCall.has(target) ? undefined : scopedTo(graph, scopes, call, target));
+	}
+}
+
+/** The places of the arguments a parameter holds {@link LinkedSteps#onCall} that a call has `passed`, in no order; there may be thousands of calls binding it, each passing few. */
+function boundBy(passed: ReadonlySet<NodeId>, onCall: ReadonlyMap<NodeId, number>): number[] {
+	return passed.values().map(a => onCall.get(a)).filter(isNotUndefined).toArray();
 }
 
 /** A string where a function is wanted names the function (`match.fun`, `do.call` and the apply family look it up), which is resolved where the string is written, by the environment of the call it is passed to. */
@@ -774,6 +860,9 @@ export class LinkedFunctionResolver {
 	private readonly ends =     new Map<number, Reached>();
 	private readonly scopes:    CallScopes = new Map();
 	private readonly passedBy = new Map<NodeId, ReadonlySet<NodeId>>();
+	/** by whether an access led to the vertex */
+	private readonly steps:     readonly [Map<NodeId, LinkedSteps>, Map<NodeId, LinkedSteps>] = [new Map(), new Map()];
+	private readonly passed =   (call: NodeId) => getOrSet(this.passedBy, call, () => argumentsOf(this.graph, call));
 	private readonly summaries: ReachSummaries<number, Reached>;
 	/**
 	 * Within the bodies a call runs, the walk goes the same way under every call running them, but for the parameters it binds:
@@ -787,7 +876,7 @@ export class LinkedFunctionResolver {
 		/* by region state, filled once it is expanded */
 		within:   [] as (readonly number[])[],
 		leaving:  [] as (readonly number[])[],
-		hit:      new Map<number, readonly [arguments_: readonly NodeId[], viaAccess: boolean]>(),
+		hit:      new Map<number, LinkedSteps>(),
 		/** the region states, by their scope, that hold the outer state of the walk in them */
 		outer:    new Map<number, number>(),
 		/** the scope standing for each call, by the bodies it runs */
@@ -817,6 +906,11 @@ export class LinkedFunctionResolver {
 			}
 		}
 		return [definitions, builtIns];
+	}
+
+	/** The steps from a vertex, which are the same for every call the walk is in there. */
+	private stepsFrom(id: NodeId, viaAccess: boolean): LinkedSteps {
+		return getOrSet(this.steps[viaAccess ? 1 : 0], id, () => linkedStepsFrom(this.graph, id, viaAccess));
 	}
 
 	private state(id: NodeId, viaAccess: boolean, call: NodeId | undefined): number {
@@ -860,15 +954,16 @@ export class LinkedFunctionResolver {
 		const [id, viaAccess, scope] = this.regions.states[region];
 		const within: number[] = [];
 		const leaving: number[] = [];
-		const end = walkLinkedDefinitions(this.graph, id, viaAccess, scope, this.scopes, (target, nextViaAccess, nextCall) => {
+		const from = this.stepsFrom(id, viaAccess);
+		walkLinkedDefinitions(this.graph, from, scope, this.scopes, this.passed, (target, nextViaAccess, nextCall) => {
 			if(nextCall === scope) {
 				within.push(this.regionState(target, nextViaAccess, scope));
 			} else {
 				leaving.push(this.state(target, nextViaAccess, nextCall));
 			}
-		}, (arguments_, nextViaAccess) => this.regions.hit.set(region, [arguments_, nextViaAccess]));
-		if(end !== undefined) {
-			this.ends.set(this.outerOf(region), new Set([end]));
+		}, parameter => this.regions.hit.set(region, parameter));
+		if(from.end !== undefined) {
+			this.ends.set(this.outerOf(region), new Set([from.end]));
 		}
 		this.regions.within[region] = within;
 		this.regions.leaving[region] = leaving;
@@ -886,19 +981,22 @@ export class LinkedFunctionResolver {
 			const entry = this.regionState(id, viaAccess, this.scopeOf(call));
 			const successors = [this.outerOf(entry)];
 			for(const hit of this.hits.of(entry)) {
-				const [arguments_, nextViaAccess] = this.regions.hit.get(hit) as readonly [readonly NodeId[], boolean];
-				for(const argument of boundBy(this.graph, call, arguments_, this.passedBy)) {
+				const { follows, onCall, viaAccess: nextViaAccess } = this.regions.hit.get(hit) as LinkedSteps;
+				/* those it passes, all of them if it passes none (see {@link walkLinkedDefinitions}) */
+				const bound = boundBy(this.passed(call), onCall).sort((a, b) => a - b);
+				for(const argument of bound.length > 0 ? bound.map(at => follows[at]) : onCall.keys()) {
 					successors.push(this.state(argument, nextViaAccess, undefined));
 				}
 			}
 			return successors;
 		}
 		const successors: number[] = [];
-		const end = walkLinkedDefinitions(this.graph, id, viaAccess, call, this.scopes, (target, nextViaAccess, nextCall) => {
+		const from = this.stepsFrom(id, viaAccess);
+		walkLinkedDefinitions(this.graph, from, call, this.scopes, this.passed, (target, nextViaAccess, nextCall) => {
 			successors.push(this.state(target, nextViaAccess, nextCall));
 		});
-		if(end !== undefined) {
-			this.ends.set(state, new Set([end]));
+		if(from.end !== undefined) {
+			this.ends.set(state, new Set([from.end]));
 		}
 		return successors;
 	}

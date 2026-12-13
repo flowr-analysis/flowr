@@ -124,39 +124,77 @@ function linkEnvironmentArgumentsWrittenByCallee(graph: DataflowGraph, environme
 		return;
 	}
 	const written = writesOfParameters(graph, ownerOf, environment);
+	/* a parameter comes again with every further write of it, only what is new has to be linked then; the edges added below are none these flows follow */
+	const flows = new DefaultMap<NodeId, ParameterFlow>(parameter => flowOf(parameter, graph, ownerOf, environment));
 	const todo = [...written.keys()];
 	for(let parameter = todo.pop(); parameter !== undefined; parameter = todo.pop()) {
 		const writes = written.get(parameter);
-		const owner = ownerOf.get(parameter) as DataflowGraphVertexFunctionDefinition;
+		const { owner, calls, replayed, passedBy } = flows.get(parameter);
 		/* a write every call of its function replays is known wherever it happens */
-		const calls = Dataflow.sourcesOf(graph, owner.id, EdgeType.Calls).filter(c => DfgVertex.isFunctionCall(graph.getVertex(c)));
-		for(const write of calls.length === 0 ? [] : writes) {
+		for(const write of calls.length === 0 ? [] : writes.slice(replayed.checked)) {
 			if(calls.every(c => replayedAt(write, owner, c, graph))) {
-				graph.unknownSideEffects.delete(NodeId.normalize(write));
+				replayed.writes.push(write);
 			}
 		}
-		for(const argument of Dataflow.argumentsBoundTo(graph, parameter)) {
-			const holds = holdsEnvironment(graph, argument, environment);
-			/* a parameter handed on to the call is written by that call, so the calls of its own function write what they pass */
-			const handedOn = holds ? [] : parametersHeldBy(argument, graph, ownerOf).filter(r => ownerOf.get(r)?.subflow.graph.has(argument) === true);
-			if(!holds && handedOn.length === 0) {
-				continue;
+		replayed.checked = writes.length;
+		for(const write of replayed.writes) {
+			graph.unknownSideEffects.delete(NodeId.normalize(write));
+		}
+		for(const passed of passedBy) {
+			const { call, holds, handedOn } = passed;
+			/* a write the call replayed into the environment it hands over is known, see `instantiateEnvOps` */
+			passed.unknown ||= holds && !writes.slice(passed.linked).every(w => replayedAt(w, owner, call, graph));
+			if(passed.unknown) {
+				handleUnknownSideEffect(graph, environment, call);
 			}
-			for(const call of Dataflow.sourcesOf(graph, argument, EdgeType.Argument).filter(c => DfgVertex.isFunctionCall(graph.getVertex(c)))) {
-				/* a write the call replayed into the environment it hands over is known, see `instantiateEnvOps` */
-				if(holds && !writes.every(w => replayedAt(w, owner, call, graph))) {
-					handleUnknownSideEffect(graph, environment, call);
-				}
-				for(const write of writes) {
-					graph.addEdge(call, write, EdgeType.Reads);
-				}
-				for(const outer of handedOn.filter(o => !written.get(o).includes(call))) {
-					written.get(outer).push(call);
-					todo.push(outer);
-				}
+			for(; passed.linked < writes.length; passed.linked++) {
+				graph.addEdge(call, writes[passed.linked], EdgeType.Reads);
 			}
+			for(const outer of passed.handed ? [] : handedOn.filter(o => !written.get(o).includes(call))) {
+				written.get(outer).push(call);
+				todo.push(outer);
+			}
+			passed.handed = true;
 		}
 	}
+}
+
+/** A call passing a parameter its value, see {@link ParameterFlow}. */
+interface PassedBy {
+	readonly call:     NodeId
+	/** whether the argument may hold an environment */
+	readonly holds:    boolean
+	/** the parameters of the function the call is in that the argument holds, which the call hence writes */
+	readonly handedOn: readonly NodeId[]
+	/** how many of the writes of the parameter are linked to the call */
+	linked:            number
+	/** whether the call does not replay one of them */
+	unknown:           boolean
+	/** whether the call is one of the writes of {@link handedOn} */
+	handed:            boolean
+}
+
+/** Where the values of a parameter come from, and what of its writes was linked so far. */
+interface ParameterFlow {
+	readonly owner:    DataflowGraphVertexFunctionDefinition
+	/** the calls of the function of the parameter */
+	readonly calls:    readonly NodeId[]
+	/** the writes all of the calls replay, of the first `checked` ones */
+	readonly replayed: { readonly writes: NodeId[], checked: number }
+	readonly passedBy: readonly PassedBy[]
+}
+
+function flowOf(parameter: NodeId, graph: DataflowGraph, ownerOf: ReadonlyMap<NodeId, DataflowGraphVertexFunctionDefinition>, environment: REnvironmentInformation): ParameterFlow {
+	const callsAmong = (ids: readonly NodeId[]) => ids.filter(c => DfgVertex.isFunctionCall(graph.getVertex(c)));
+	const owner = ownerOf.get(parameter) as DataflowGraphVertexFunctionDefinition;
+	const passedBy = [...Dataflow.argumentsBoundTo(graph, parameter)].flatMap((argument): PassedBy[] => {
+		const holds = holdsEnvironment(graph, argument, environment);
+		/* a parameter handed on to the call is written by that call, so the calls of its own function write what they pass */
+		const handedOn = holds ? [] : parametersHeldBy(argument, graph, ownerOf).filter(r => ownerOf.get(r)?.subflow.graph.has(argument) === true);
+		return !holds && handedOn.length === 0 ? []
+			: callsAmong(Dataflow.sourcesOf(graph, argument, EdgeType.Argument)).map(call => ({ call, holds, handedOn, linked: 0, unknown: false, handed: false }));
+	});
+	return { owner, calls: callsAmong(Dataflow.sourcesOf(graph, owner.id, EdgeType.Calls)), replayed: { writes: [], checked: 0 }, passedBy };
 }
 
 /** How deep {@link holdsNoEnvironment} follows values handed through a call returning its argument (`invisible(x)`). */

@@ -24,7 +24,7 @@ export interface ForceSites {
 	readonly binding: NodeId
 	/** what reaches the sites and what they reach, filled on first use and shared by everyone handed these sites */
 	readonly reach?:  {
-		before?: ReadonlySet<NodeId>, after?: ReadonlySet<NodeId>, always?: Map<NodeId, boolean>, seen?: WeakMap<NodesByName, Map<BrandedIdentifier, readonly NodeId[]>>,
+		before?: ReadonlySet<NodeId>, after?: ReadonlySet<NodeId>, always?: Map<NodeId, boolean>, seen?: WeakMap<NodesByName, Map<BrandedIdentifier, readonly NodeId[]>>, reached?: WeakMap<NodesByName, Map<BrandedIdentifier, readonly NodeId[]>>,
 		/** the captures evaluated elsewhere that were linked with these sites already, the same for every call handing one on */
 		linked?: Set<NodeId>
 	}
@@ -169,6 +169,11 @@ export const Deferred = {
 			const byName = getOrSet(reach.seen ??= new WeakMap(), index.definitions, () => new Map<BrandedIdentifier, readonly NodeId[]>());
 			return getOrSet(byName, name, () => (index.definitions.get(name) ?? []).filter(seenByAForce));
 		}
+		/* the uses of a name some force can reach, asked again by every write of it in what these forces evaluate */
+		function reachedByAForceNamed(name: BrandedIdentifier): readonly NodeId[] {
+			const byName = getOrSet(reach.reached ??= new WeakMap(), index.uses, () => new Map<BrandedIdentifier, readonly NodeId[]>());
+			return getOrSet(byName, name, () => (index.uses.get(name) ?? []).filter(reachedByAForce));
+		}
 		/* whether some force always happens before `use`, asked again by every write of the bound name */
 		let sites: ReadonlySet<NodeId> | undefined;
 		function alwaysAfterAForce(use: NodeId): boolean {
@@ -189,15 +194,17 @@ export const Deferred = {
 			if(writes) {
 				/* a write of the bound name replaces the binding, so a read it definitely reaches sees only it */
 				const shadows = forces !== undefined && name === bindingName && graph.getVertex(node)?.cds === undefined;
-				for(const use of index.uses.get(name) ?? []) {
-					if(own.has(use) || !reachedByAForce(use)) {
+				let seen = false;
+				for(const use of reachedByAForceNamed(name)) {
+					if(own.has(use)) {
 						continue;
 					}
 					graph.addEdge(use, node, EdgeType.Reads);
-					/* the write only happens because a force runs it */
-					for(const site of forces?.sites ?? []) {
+					/* the write only happens because a force runs it, which is linked once however many uses see it */
+					for(const site of seen ? [] : forces?.sites ?? []) {
 						graph.addEdge(node, site, EdgeType.Reads);
 					}
+					seen = true;
 					if(shadows && alwaysAfterAForce(use)) {
 						graph.removeEdgeType(use, forces.binding, EdgeType.Reads);
 					}

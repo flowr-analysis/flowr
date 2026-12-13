@@ -5,6 +5,7 @@ import { label } from '../../_helper/label';
 import { NodeId } from '../../../../src/r-bridge/lang-4.x/ast/model/processing/node-id';
 import { SlicingCriterion } from '../../../../src/slicing/criterion/parse';
 import { Dataflow } from '../../../../src/dataflow/graph/df-helper';
+import { EdgeType } from '../../../../src/dataflow/graph/edge';
 import { analyze } from '../../_helper/analyzer';
 
 describe('Linked Function Definitions', withTreeSitter(ts => {
@@ -78,5 +79,40 @@ example <- ggp("example", a,
 )
 	`, {
 		'8@example': { fns: [] }
+	});
+
+	describe('while linking changes the graph', () => {
+		/** a chain of aliases of the first of two functions, long enough to be remembered */
+		async function chain() {
+			const a = await analyze(ts, `f1 <- function() 1\ng <- function() 2\nw <- 3\n${Array.from({ length: 100 }, (_, i) => `f${i + 2} <- f${i + 1}`).join('\n')}`);
+			const graph = (await a.dataflow()).graph;
+			const idMap = (await a.normalize()).idMap;
+			const id = (criterion: SlicingCriterion) => SlicingCriterion.tryParse(criterion, idMap) as NodeId;
+			return { graph, id, ask: () => getAllLinkedFunctionDefinitions(new Set([id('103@f101')]), graph) };
+		}
+		it('a walk is reused as long as nothing it visited changes', async() => {
+			const { graph, id, ask } = await chain();
+			graph.withoutSharedTargetWalks(() => {
+				const first = ask();
+				assert.deepStrictEqual(Array.from(first[0], l => l.id), [id('1@function')]);
+				graph.addEdge(id('3@w'), id('2@function'), EdgeType.Reads);
+				assert.strictEqual(ask(), first);
+			});
+		});
+		it('a walk is done anew once something it visited changes', async() => {
+			const { graph, id, ask } = await chain();
+			graph.withoutSharedTargetWalks(() => {
+				ask();
+				graph.addEdge(id('1@f1'), id('2@function'), EdgeType.Reads);
+				assert.sameMembers(Array.from(ask()[0], l => l.id), [id('1@function'), id('2@function')]);
+				graph.removeEdgeType(id('1@f1'), id('2@function'), EdgeType.Reads);
+				assert.deepStrictEqual(Array.from(ask()[0], l => l.id), [id('1@function')]);
+			});
+		});
+		it('nothing is kept once the linking is over', async() => {
+			const { graph, ask } = await chain();
+			graph.withoutSharedTargetWalks(ask);
+			assert.isUndefined(graph.loneWalks);
+		});
 	});
 }));

@@ -49,7 +49,7 @@ import { CallGraph } from '../../../src/dataflow/graph/call-graph';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { execFile } from 'child_process';
+import { execFile, execFileSync } from 'child_process';
 import { promisify } from 'util';
 import { EdgeType } from '../../../src/dataflow/graph/edge';
 import { uniqueArray } from '../../../src/util/collections/arrays';
@@ -158,6 +158,8 @@ export interface TestConfiguration extends MergeableRecord {
 	needsNetworkConnection: boolean
 	/** Packages this test's code may use without writing the `library()` call itself, as `solver.assumeAttachedPackages` states them. */
 	assumeLoaded?:          readonly string[]
+	/** A set of shell commands that this test's code will use. The commands in this array will be executed to check for their existence. */
+	requiredShellCommands?: readonly string[]
 }
 
 export interface TestConfigurationWithOutput extends TestConfiguration {
@@ -236,12 +238,22 @@ function skipTestBecauseSyntaxTooNew(code: string): boolean {
 	return needed !== undefined && skipTestBecauseInsufficientRVersion(`>=${needed.version}`);
 }
 
+function skipTestBecauseCommandNotExist(command: string): boolean {
+	try {
+		execFileSync(command);
+		return false;
+	} catch{
+		return true;
+	}
+}
+
 /** Automatically skip a test if the given configuration is not met, or if the R at hand cannot parse its `code` */
 export function skipTestBecauseConfigNotMet(userConfig?: Partial<TestConfiguration>, code?: string): boolean {
 	const config = deepMergeObject(defaultTestConfiguration, userConfig);
 	return config.needsNetworkConnection && skipTestBecauseNoNetwork()
 		|| config.minRVersion !== undefined && skipTestBecauseInsufficientRVersion(`>=${config.minRVersion}`)
-		|| code !== undefined && skipTestBecauseSyntaxTooNew(code);
+		|| code !== undefined && skipTestBecauseSyntaxTooNew(code)
+        || config.requiredShellCommands !== undefined && config.requiredShellCommands.some(skipTestBecauseCommandNotExist);
 }
 
 /**
@@ -827,8 +839,8 @@ export async function skipWithoutRPackages(code: string, skip: (condition: boole
  * Asserts that the slice for `criterion` (default: the call on the last line), run by `Rscript`, prints what the program
  * prints last (all of it with `whole`) and does not hold `dropped`; `sigdb` turns the shipped signature database on.
  */
-export function assertSliceMatchesR(parser: KnownParser, name: string, code: string, { criterion, dropped, whole, sigdb }: { criterion?: SlicingCriterion, dropped?: string, whole?: boolean, sigdb?: boolean } = {}) {
-	test.skipIf(skipTestBecauseConfigNotMet(undefined, code))(name, async({ skip }) => {
+export function assertSliceMatchesR(parser: KnownParser, name: string, code: string, { criterion, dropped, whole, sigdb, userConfig }: { criterion?: SlicingCriterion, dropped?: string, whole?: boolean, sigdb?: boolean, userConfig?: Partial<TestConfiguration> } = {}) {
+	test.skipIf(skipTestBecauseConfigNotMet(userConfig, code))(name, async({ skip }) => {
 		const lines = code.split('\n');
 		const disabled = process.env.FLOWR_DISABLE_DEFAULT_SIGDB;
 		if(sigdb) {

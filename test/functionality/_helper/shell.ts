@@ -242,7 +242,8 @@ function skipTestBecauseCommandNotExist(command: string): boolean {
 	try {
 		execFileSync(command);
 		return false;
-	} catch{
+	} catch(e) {
+		console.log('skipping test ', e);
 		return true;
 	}
 }

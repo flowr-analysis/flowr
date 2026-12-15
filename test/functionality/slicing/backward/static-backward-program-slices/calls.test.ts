@@ -1286,9 +1286,9 @@ describe('conflicted preferences', withTreeSitter(parser => {
 }));
 
 describe('Calls checked against R', withTreeSitter(parser => {
-	function check(cases: readonly (readonly [string, string, string?])[]) {
-		for(const [name, code, dropped] of cases) {
-			assertSliceMatchesR(parser, name, code, { dropped });
+	function check(cases: readonly (readonly [string, string, string?, Partial<TestConfiguration>?])[]) {
+		for(const [name, code, dropped, userConfig] of cases) {
+			assertSliceMatchesR(parser, name, code, { dropped, userConfig });
 		}
 	}
 	describe('soundness of slices', () => check([
@@ -1359,7 +1359,7 @@ describe('Calls checked against R', withTreeSitter(parser => {
 		['a nested function sees its definition frame, not its caller', 'outer <- function() { y <- 1; h <- function() y; k <- function() { y <- 2; h() }; k() }\nprint(outer())', 'y <- 2'],
 		['a handed closure sees where it was written', 'run <- function(fn) { y <- 5; fn() }\ny <- 1\nprint(run(function() y))', 'y <- 5'],
 		['a later Sys.setenv overwrites the variable', 'Sys.setenv(A = "1")\nSys.setenv(A = "2")\nprint(Sys.getenv("A"))', 'A = "1"'],
-		['a child process sees the environment', 'Sys.setenv(A = "1")\nr <- system("echo $A", intern = TRUE)\nprint(r)'],
+		['a child process sees the environment', 'Sys.setenv(A = "1")\nr <- system("echo $A", intern = TRUE)\nprint(r)', undefined, { requiredShellCommands: ['echo foo'] }],
 		['the time zone variable changes formatting', 'Sys.setenv(TZ = "UTC")\nprint(format(as.POSIXct(0, origin = "1970-01-01"), "%H"))'],
 		['a global binding shadows an attached list', 'attach(list(zz = 4))\nzz <- 1\nr <- zz\nprint(r)', 'attach'],
 		['an attached list binds its names', 'attach(list(zz = 4))\nr <- zz\nprint(r)'],

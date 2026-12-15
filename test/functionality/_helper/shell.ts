@@ -158,7 +158,7 @@ export interface TestConfiguration extends MergeableRecord {
 	needsNetworkConnection: boolean
 	/** Packages this test's code may use without writing the `library()` call itself, as `solver.assumeAttachedPackages` states them. */
 	assumeLoaded?:          readonly string[]
-	/** A set of shell commands that this test's code will use. The commands in this array will be executed to check for their existence. */
+	/** A set of shell commands that this test's code will use. The commands in this array will be executed to check for their existence, with a nonzero exit code causing the test to be skipped. */
 	requiredShellCommands?: readonly string[]
 }
 
@@ -238,7 +238,7 @@ function skipTestBecauseSyntaxTooNew(code: string): boolean {
 	return needed !== undefined && skipTestBecauseInsufficientRVersion(`>=${needed.version}`);
 }
 
-function skipTestBecauseCommandNotExist(command: string): boolean {
+function skipTestBecauseCommandFails(command: string): boolean {
 	try {
 		execSync(command);
 		return false;
@@ -253,7 +253,7 @@ export function skipTestBecauseConfigNotMet(userConfig?: Partial<TestConfigurati
 	return config.needsNetworkConnection && skipTestBecauseNoNetwork()
 		|| config.minRVersion !== undefined && skipTestBecauseInsufficientRVersion(`>=${config.minRVersion}`)
 		|| code !== undefined && skipTestBecauseSyntaxTooNew(code)
-        || config.requiredShellCommands !== undefined && config.requiredShellCommands.some(skipTestBecauseCommandNotExist);
+        || config.requiredShellCommands !== undefined && config.requiredShellCommands.some(skipTestBecauseCommandFails);
 }
 
 /**

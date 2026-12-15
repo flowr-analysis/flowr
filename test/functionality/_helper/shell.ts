@@ -49,7 +49,7 @@ import { CallGraph } from '../../../src/dataflow/graph/call-graph';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { execFile, execFileSync } from 'child_process';
+import { execFile, execSync } from 'child_process';
 import { promisify } from 'util';
 import { EdgeType } from '../../../src/dataflow/graph/edge';
 import { uniqueArray } from '../../../src/util/collections/arrays';
@@ -240,10 +240,9 @@ function skipTestBecauseSyntaxTooNew(code: string): boolean {
 
 function skipTestBecauseCommandNotExist(command: string): boolean {
 	try {
-		execFileSync(command);
+		execSync(command);
 		return false;
-	} catch(e) {
-		console.log('skipping test ', e);
+	} catch{
 		return true;
 	}
 }

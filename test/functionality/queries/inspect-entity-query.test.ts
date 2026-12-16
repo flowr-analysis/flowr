@@ -62,47 +62,47 @@ describe('Inspect Entity Query', withTreeSitter(parser => {
 
 	describe('base graphics', () => {
 		entities('title and axis labels', 'plot(1:10, main = "T", xlab = "x", ylab = "y")',
-			[{ kind: 'plot', marks: ['draws-points'], facets: { title: ['"T"'], 'x-label': ['"x"'], 'y-label': ['"y"'] } }]);
+			[{ kind: 'plot', marks: ['draws-points'], facets: { x: ['[1,2,3,4,5,6,7,8,9,10]'], title: ['"T"'], 'x-label': ['"x"'], 'y-label': ['"y"'] } }]);
 		entities('the type decides the marks', 'plot(1:10, type = "b")', [{ kind: 'plot', marks: ['draws-points', 'draws-lines'] }]);
 		entities('addons add marks, title and legend', 'plot(1:10)\nlines(1:10)\ntitle(main = "T")\nlegend("topright", legend = c("a", "b"))',
-			[{ kind: 'plot', marks: ['draws-points', 'draws-lines'], facets: { title: ['"T"'], 'legend-position': ['"topright"'], legend: ['["a","b"]'] } }]);
+			[{ kind: 'plot', marks: ['draws-points', 'draws-lines'], facets: { x: ['[1,2,3,4,5,6,7,8,9,10]', '[1,2,3,4,5,6,7,8,9,10]'], title: ['"T"'], 'legend-position': ['"topright"'], legend: ['["a","b"]'] } }]);
 		entities('the side of an axis decides the axis of its ticks', 'plot(1:10, axes = FALSE)\naxis(1, at = c(1, 5))\naxis(2, labels = c("lo", "hi"), at = 1:2)',
-			[{ kind: 'plot', facets: { side: ['1', '2'], 'x-ticks': ['[1,5]'], 'y-tick-labels': ['["lo","hi"]'], 'y-ticks': ['[1,2]'] } }]);
+			[{ kind: 'plot', facets: { x: ['[1,2,3,4,5,6,7,8,9,10]'], side: ['1', '2'], 'x-ticks': ['[1,5]'], 'y-tick-labels': ['["lo","hi"]'], 'y-ticks': ['[1,2]'] } }]);
 		entities('text is a free label at its position', 'plot(1:10)\ntext(2, 3, "peak")', [{ kind: 'plot', labels: ['"peak" 2 3'] }]);
 		entities('limits and colors', 'barplot(c(1, 2), xlim = c(0, 3), col = "red", names.arg = c("a", "b"))',
-			[{ kind: 'plot', marks: ['draws-bars'], facets: { 'x-limits': ['[0,3]'], color: ['"red"'], 'x-tick-labels': ['["a","b"]'] } }]);
-		entities('an unknown value is shown by its code', 'f <- function() "x"\nplot(1, main = paste("A", f()))', [{ kind: 'plot', facets: { title: ['<paste("A", f())>'] } }]);
-		entities('a value flows through a variable', 't <- "T"\nhist(rnorm(5), main = t)', [{ kind: 'plot', marks: ['draws-distribution'], facets: { title: ['"T"'] } }]);
+			[{ kind: 'plot', marks: ['draws-bars'], facets: { y: ['[1,2]'], 'x-limits': ['[0,3]'], color: ['"red"'], 'x-tick-labels': ['["a","b"]'] } }]);
+		entities('an unknown value is shown by its code', 'f <- function() "x"\nplot(1, main = paste("A", f()))', [{ kind: 'plot', facets: { x: ['1'], title: ['<paste("A", f())>'] } }]);
+		entities('a value flows through a variable', 't <- "T"\nhist(rnorm(5), main = t)', [{ kind: 'plot', marks: ['draws-distribution'], facets: { x: ['<rnorm(5)>'], title: ['"T"'] } }]);
 		entities('the comment above and the device', '# Figure 1\npdf("a.pdf")\nplot(1)\ndev.off()',
 			[{ kind: 'plot', comments: [], device: 'pdf', file: 'a.pdf' }]);
 		entities('par sets what later plots draw with', 'par(col = "red", pch = 19)\nplot(1:10)',
-			[{ kind: 'plot', layers: ['par', 'plot'], facets: { color: ['"red"'], shape: ['19'] }, defaults: { 'plot-type': ['"p" (default)'], size: ['1 (default)'] } }]);
-		entities('a value set by a variable, the variable read', 'ttl <- "Cars"\nd <- cars\nplot(d, main = ttl)', [{ kind: 'plot', facets: { title: ['"Cars"'] }, data: ['d', 'ttl'] }]);
-		entities('a formal given by a prefix', 'plot(1:10, xla = "X", ma = "T")', [{ kind: 'plot', facets: { 'x-label': ['"X"'], title: ['"T"'] } }]);
-		entities('the defaults of a plot', 'plot(1:10)', [{ kind: 'plot', facets: {}, defaults: { 'plot-type': ['"p" (default)'], color: ['"black" (default)'], shape: ['1 (default)'], size: ['1 (default)'] } }]);
+			[{ kind: 'plot', layers: ['par', 'plot'], facets: { x: ['[1,2,3,4,5,6,7,8,9,10]'], color: ['"red"'], shape: ['19'] }, defaults: { 'plot-type': ['"p" (default)'], size: ['1 (default)'] } }]);
+		entities('a value set by a variable, the variable read', 'ttl <- "Cars"\nd <- cars\nplot(d, main = ttl)', [{ kind: 'plot', facets: { x: ['<d>'], title: ['"Cars"'] }, data: ['d', 'ttl'] }]);
+		entities('a formal given by a prefix', 'plot(1:10, xla = "X", ma = "T")', [{ kind: 'plot', facets: { x: ['[1,2,3,4,5,6,7,8,9,10]'], 'x-label': ['"X"'], title: ['"T"'] } }]);
+		entities('the defaults of a plot', 'plot(1:10)', [{ kind: 'plot', facets: { x: ['[1,2,3,4,5,6,7,8,9,10]'] }, defaults: { 'plot-type': ['"p" (default)'], color: ['"black" (default)'], shape: ['1 (default)'], size: ['1 (default)'] } }]);
 		entities('the third argument of plot is its type', 'plot(1:10, 1:10, "l")', [{ kind: 'plot', marks: ['draws-lines'] }]);
-		entities('legend takes a text y for its entries', 'plot(1)\nlegend("topright", c("a", "b"))', [{ kind: 'plot', facets: { 'legend-position': ['"topright"'], legend: ['["a","b"]'] } }]);
-		entities('legend at coordinates', 'plot(1)\nlegend(1, 10, c("a", "b"))', [{ kind: 'plot', facets: { 'legend-position': ['1', '10'], legend: ['["a","b"]'] } }]);
-		entities('legend of barplot matches partially', 'barplot(m, legend = c("a", "b"))', [{ kind: 'plot', facets: { legend: ['["a","b"]'] } }]);
-		entities('text in the top margin is a subtitle', 'plot(1)\nmtext("S", side = 3)', [{ kind: 'plot', facets: { subtitle: ['"S"'], side: ['3'] } }]);
+		entities('legend takes a text y for its entries', 'plot(1)\nlegend("topright", c("a", "b"))', [{ kind: 'plot', facets: { x: ['1'], 'legend-position': ['"topright"'], legend: ['["a","b"]'] } }]);
+		entities('legend at coordinates', 'plot(1)\nlegend(1, 10, c("a", "b"))', [{ kind: 'plot', facets: { x: ['1'], 'legend-position': ['1', '10'], legend: ['["a","b"]'] } }]);
+		entities('legend of barplot matches partially', 'barplot(m, legend = c("a", "b"))', [{ kind: 'plot', facets: { y: ['<m>'], legend: ['["a","b"]'] } }]);
+		entities('text in the top margin is a subtitle', 'plot(1)\nmtext("S", side = 3)', [{ kind: 'plot', facets: { x: ['1'], subtitle: ['"S"'], side: ['3'] } }]);
 		entities('a plot in a function is drawn by each call', 'f <- function(t) plot(1, main = t)\ng <- function(u) f(u)\ng("A")\ng("B")',
-			[{ kind: 'plot', facets: { title: ['"A"'] } }, { kind: 'plot', facets: { title: ['"B"'] } }]);
+			[{ kind: 'plot', facets: { x: ['1'], title: ['"A"'] } }, { kind: 'plot', facets: { x: ['1'], title: ['"B"'] } }]);
 		entities('hist is titled by the code of its data', 'x <- rnorm(9)\nhist(x)', [{ kind: 'plot', defaults: { title: ['"Histogram of x" (default)'], 'x-label': ['"x" (default)'] } }]);
 		entities('plot labels its axes by the code of x and y', 'plot(a, b^2)', [{ kind: 'plot', defaults: { 'plot-type': ['"p" (default)'], color: ['"black" (default)'], shape: ['1 (default)'], size: ['1 (default)'], 'x-label': ['"a" (default)'], 'y-label': ['"b^2" (default)'] } }]);
-		entities('an argument overrides par', 'par(col = "red")\nplot(1, col = "blue")', [{ kind: 'plot', facets: { color: ['"red" (overridden)', '"blue"'] } }]);
-		entities('a later par overrides an earlier one', 'par(col = "red")\npar(col = "green")\nplot(1)', [{ kind: 'plot', facets: { color: ['"red" (overridden)', '"green"'] } }]);
-		entities('a later title draws over an earlier one', 'plot(1, main = "A")\ntitle(main = "B")', [{ kind: 'plot', facets: { title: ['"A"', '"B"'] } }]);
+		entities('an argument overrides par', 'par(col = "red")\nplot(1, col = "blue")', [{ kind: 'plot', facets: { x: ['1'], color: ['"red" (overridden)', '"blue"'] } }]);
+		entities('a later par overrides an earlier one', 'par(col = "red")\npar(col = "green")\nplot(1)', [{ kind: 'plot', facets: { x: ['1'], color: ['"red" (overridden)', '"green"'] } }]);
+		entities('a later title draws over an earlier one', 'plot(1, main = "A")\ntitle(main = "B")', [{ kind: 'plot', facets: { x: ['1'], title: ['"A"', '"B"'] } }]);
 		entities('a density is plotted as a line', 'plot(density(x))', [{ kind: 'plot', marks: ['draws-lines'], defaults: { color: ['"black" (default)'], 'line-type': ['"solid" (default)'], 'line-width': ['1 (default)'], 'plot-type': ['"l" (default)'], 'y-label': ['"Density" (default)'] } }]);
 		entities('par restored by its old value', 'op <- par(col = "red")\nplot(1)\npar(op)\nplot(2)', [
-			{ kind: 'plot', facets: { color: ['"red"'] } }, { kind: 'plot', facets: { color: ['"red" (overridden)'] }, defaults: { 'plot-type': ['"p" (default)'], color: ['"black" (default)'], shape: ['1 (default)'], size: ['1 (default)'] } }
+			{ kind: 'plot', facets: { x: ['1'], color: ['"red"'] } }, { kind: 'plot', facets: { x: ['2'], color: ['"red" (overridden)'] }, defaults: { 'plot-type': ['"p" (default)'], color: ['"black" (default)'], shape: ['1 (default)'], size: ['1 (default)'] } }
 		]);
-		entities('par set inside a function', 'f <- function() par(col = "red")\nf()\nplot(1)', [{ kind: 'plot', facets: { color: ['"red"'] } }]);
-		entities('options draw nothing', 'options(digits = 3)\nplot(1)', [{ kind: 'plot', layers: ['plot'], facets: {} }]);
-		entities('do.call', 'do.call(plot, list(1:10, main = "T"))', [{ kind: 'plot', facets: { title: ['"T"'] } }]);
-		entities('with', 'with(df, hist(x, main = "T"))', [{ kind: 'plot', facets: { title: ['"T"'] }, defaults: { 'x-label': ['"x" (default)'] } }]);
+		entities('par set inside a function', 'f <- function() par(col = "red")\nf()\nplot(1)', [{ kind: 'plot', facets: { x: ['1'], color: ['"red"'] } }]);
+		entities('options draw nothing', 'options(digits = 3)\nplot(1)', [{ kind: 'plot', layers: ['plot'], facets: { x: ['1'] } }]);
+		entities('do.call', 'do.call(plot, list(1:10, main = "T"))', [{ kind: 'plot', facets: { x: ['[1,2,3,4,5,6,7,8,9,10]'], title: ['"T"'] } }]);
+		entities('with', 'with(df, hist(x, main = "T"))', [{ kind: 'plot', facets: { x: ['<x>'], title: ['"T"'] }, defaults: { 'x-label': ['"x" (default)'] } }]);
 		entities('par(mfrow) and layout split the figure, each plot is one entity', 'par(mfrow = c(1, 2))\nplot(1, main = "A")\nplot(2, main = "B")\nlayout(matrix(1:2, 1))\nhist(x)', [
-			{ kind: 'plot', facets: { panels: ['[1,2]'], title: ['"A"'] } }, { kind: 'plot', facets: { panels: ['[1,2]'], title: ['"B"'] } },
-			{ kind: 'plot', facets: { panels: ['[1,2] (overridden)', '<matrix(1:2, 1)>'] } }
+			{ kind: 'plot', facets: { x: ['1'], panels: ['[1,2]'], title: ['"A"'] } }, { kind: 'plot', facets: { x: ['2'], panels: ['[1,2]'], title: ['"B"'] } },
+			{ kind: 'plot', facets: { x: ['<x>'], panels: ['[1,2] (overridden)', '<matrix(1:2, 1)>'] } }
 		]);
 		entities('several plots on one device', 'png("b.png")\nplot(2)\nplot(3)\ndev.off()', [{ kind: 'plot', device: 'png', file: 'b.png' }, { kind: 'plot', device: 'png', file: 'b.png' }]);
 		entities('a copy of the device holds its current plot', 'plot(1)\nplot(2)\nlines(1:2)\ndev.copy(png, "a.png")\npoints(1)\ndev.off()', [
@@ -210,11 +210,11 @@ describe('Inspect Entity Query', withTreeSitter(parser => {
 
 	describe('searching', () => {
 		const code = 'plot(1, main = "Speed")\nhist(2, main = "Weight")\nlibrary(knitr)\nx <- kable(df, caption = "Speed table")';
-		entities('by title', code, [{ kind: 'plot', facets: { title: ['"Speed"'] } }], { match: { title: '^speed' } });
+		entities('by title', code, [{ kind: 'plot', facets: { x: ['1'], title: ['"Speed"'] } }], { match: { title: '^speed' } });
 		entities('by any text', code, [{ kind: 'plot' }, { kind: 'table' }], { match: { any: 'speed' } });
 		entities('by kind', code, [{ kind: 'table' }], { kinds: ['table' as never] });
 		entities('by name', code, [{ kind: 'table', name: 'x' }], { name: '^x$' });
-		entities('by criterion', code, [{ kind: 'plot', facets: { title: ['"Weight"'] } }], { filter: ['2@hist'] });
+		entities('by criterion', code, [{ kind: 'plot', facets: { x: ['2'], title: ['"Weight"'] } }], { filter: ['2@hist'] });
 		entities('only some facets', 'plot(1, main = "T", xlab = "x")', [{ kind: 'plot', facets: { 'x-label': ['"x"'] } }], { facets: ['x-label' as never] });
 	});
 }));

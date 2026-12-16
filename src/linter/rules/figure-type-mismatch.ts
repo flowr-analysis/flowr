@@ -10,9 +10,10 @@ import type { ResolveInfo } from '../../dataflow/eval/resolve/alias-tracking';
 import { VariableResolve } from '../../config';
 import { taintCallName } from '../../taint-analysis/taint-visitor';
 import { Top } from '../../abstract-interpretation/domains/lattice';
-import type { AbstractValue } from '../../abstract-interpretation/domains/abstract-domain';
-import { type FigureAxis, figureAxesOf, figureTypeAnalysis, figureTypeDomain } from '../../taint-analysis/predefined/figure-type-analysis';
-import { variableTypeAnalysis, variableTypeDomain } from '../../taint-analysis/predefined/variable-type-analysis';
+import { Identifier } from '../../dataflow/environments/identifier';
+import { type FigureType, figureTypeAnalysis, figureTypeDomain, plotChannelsOf } from '../../taint-analysis/predefined/figure-type-analysis';
+import type { EntityFacet } from '../../dataflow/environments/entity-facet';
+import { type VariableType, variableTypeAnalysis, variableTypeDomain } from '../../taint-analysis/predefined/variable-type-analysis';
 import { type FigureTypeRule, FigureTypeRules } from './figure-type-rules';
 
 export interface FigureTypeMismatchResult extends LintingResult {
@@ -29,12 +30,10 @@ export interface FigureTypeMismatchMetadata extends MergeableRecord {
 	figureCalls: number
 }
 
-type FigureType = AbstractValue<typeof figureTypeDomain>;
-type VariableType = AbstractValue<typeof variableTypeDomain>;
-type AxisTypes = Partial<Record<FigureAxis, VariableType>>;
+type ChannelTypes = Partial<Record<EntityFacet, VariableType>>;
 
-function applies(rule: FigureTypeRule, figure: FigureType, axes: AxisTypes): boolean {
-	const variable = axes[rule.axis];
+function applies(rule: FigureTypeRule, figure: FigureType, channels: ChannelTypes): boolean {
+	const variable = channels[rule.channel];
 	return variable !== undefined
 		&& rule.figure.some(type => figureTypeDomain.create(figure).leq(figureTypeDomain.create(type)))
 		&& variableTypeDomain.create(variable).leq(variableTypeDomain.create(rule.variable));
@@ -46,48 +45,46 @@ export const FIGURE_TYPE_MISMATCH = {
 		const idMap = (await data.normalize()).idMap;
 		const info: ResolveInfo = { graph: (await data.dataflow()).graph, idMap, full: true, resolve: VariableResolve.Alias, ctx: data.inspectContext() };
 		const figures = new Map<NodeId, FigureType>();
-		const axisTypes = new Map<NodeId, AxisTypes>();
+		const channelTypes = new Map<NodeId, ChannelTypes>();
+		const names = new Map<NodeId, string>();
 		await data.taint().add(figureTypeAnalysis, variableTypeAnalysis).withHook(({ name, call, node, value, projectArg }) => {
 			if(name === figureTypeAnalysis.name) {
-				if(value.value !== Top) {
-					figures.set(call.id, value.value as FigureType);
-				}
+				figures.set(call.id, value.value as FigureType);
+				names.set(call.id, Identifier.toString(taintCallName(call, node)));
 				return;
 			}
-			const axes = name === variableTypeAnalysis.name ? figureAxesOf(taintCallName(call, node)) : undefined;
-			if(axes === undefined) {
+			const channels = name === variableTypeAnalysis.name ? plotChannelsOf(taintCallName(call, node)) : undefined;
+			if(channels === undefined) {
 				return;
 			}
 			const args = getVertexArguments(call, idMap);
-			const types: AxisTypes = {};
-			for(const [axis, location] of Object.entries(axes) as [FigureAxis, NonNullable<typeof axes[FigureAxis]>][]) {
+			const types: ChannelTypes = {};
+			for(const [channel, location] of Object.entries(channels) as [EntityFacet, NonNullable<typeof channels[EntityFacet]>][]) {
 				const id = RArgument.valueOf(getFunctionArgument(args, location, info))?.info.id;
-				const type = id === undefined ? undefined : projectArg(id)?.value as VariableType | undefined;
-				if(type !== undefined) {
-					types[axis] = type;
-				}
+				types[channel] = (id === undefined ? undefined : projectArg(id)?.value as VariableType | undefined) ?? Top;
 			}
-			axisTypes.set(call.id, types);
+			channelTypes.set(call.id, types);
 		}).run();
 
-		const results: FigureTypeMismatchResult[] = [...figures].flatMap(([id, figure]) => {
-			const axes = axisTypes.get(id);
-			if(axes === undefined) {
+		const known = [...figures].filter(([, figure]) => figure !== Top);
+		const results: FigureTypeMismatchResult[] = known.flatMap(([id, figure]) => {
+			const channels = channelTypes.get(id);
+			if(channels === undefined) {
 				return [];
 			}
 			const node = idMap.get(id);
-			return FigureTypeRules.filter(rule => applies(rule, figure, axes)).map(rule => ({
+			return FigureTypeRules.filter(rule => applies(rule, figure, channels)).map(rule => ({
 				involvedId: id,
 				loc:        SourceLocation.fromNode(node) ?? SourceLocation.invalid(),
 				certainty:  LintingResultCertainty.Certain,
-				function:   node?.lexeme ?? '',
+				function:   names.get(id) ?? node?.lexeme ?? '',
 				rule:       rule.id,
 				severity:   rule.severity,
 				message:    rule.message,
 				suggestion: rule.suggestion
 			}));
 		});
-		return { results, '.meta': { figureCalls: figures.size } };
+		return { results, '.meta': { figureCalls: known.length } };
 	},
 	prettyPrint: prettyPrint(
 		result => `${result.message} at ${SourceLocation.format(result.loc)}, ${result.suggestion}`

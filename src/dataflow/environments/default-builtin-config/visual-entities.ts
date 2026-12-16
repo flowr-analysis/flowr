@@ -64,13 +64,14 @@ export const EntityFactsOf: Readonly<Record<BrandedIdentifier, EntityFacts>> = O
 	...GgPlotImplicitAddons.filter(n => n.startsWith('scale_') && n !== 'scale_type').map((n): [BrandedIdentifier, EntityFacts] => [n, scaleFacts(n)]),
 	/* base graphics and lattice */
 	/* given only `x`, `plot` dispatches on its class, so only a plot of `x` and `y` is labeled by their code */
-	...each(['plot', 'plot.default'], { facets:   PlotFacets, tags:     [T.DrawsPoints], formals:  ['x', 'y', 'type', 'xlim', 'ylim', 'log', 'main', 'sub', 'xlab', 'ylab', '...'],
+	...each(['plot', 'plot.default'], { facets:   { ...PlotFacets, x: F.X, y: F.Y }, tags:     [T.DrawsPoints], formals:  ['x', 'y', 'type', 'xlim', 'ylim', 'log', 'main', 'sub', 'xlab', 'ylab', '...'],
 		defaults: { ...PointInk, [F.LabelX]: { codeOf: 'x', with: 'y' }, [F.LabelY]: { codeOf: 'y' } } }),
-	...each(['points'], { facets: PlotFacets, tags: [T.DrawsPoints], defaults: PointInk }),
+	...each(['points'], { facets: { ...PlotFacets, x: F.X, y: F.Y }, tags: [T.DrawsPoints], defaults: PointInk }),
 	...each(['xyplot', 'stripchart', 'matpoints'], { facets: PlotFacets, tags: [T.DrawsPoints] }),
-	...each(['lines', 'abline', 'segments', 'arrows', 'curve'], { facets: PlotFacets, tags: [T.DrawsLines], defaults: LineInk }),
+	...each(['lines'], { facets: { ...PlotFacets, x: F.X, y: F.Y }, tags: [T.DrawsLines], defaults: LineInk }),
+	...each(['abline', 'segments', 'arrows', 'curve'], { facets: PlotFacets, tags: [T.DrawsLines], defaults: LineInk }),
 	...each(['matplot', 'matlines', 'contour'], { facets: PlotFacets, tags: [T.DrawsLines] }),
-	['hist', { facets: BaseFacets, tags: [T.DrawsDistribution], defaults: { [F.Title]: { codeOf: 'x', prefix: 'Histogram of ' }, [F.LabelX]: { codeOf: 'x' } } }],
+	['hist', { facets: { ...BaseFacets, x: F.X }, tags: [T.DrawsDistribution], defaults: { [F.Title]: { codeOf: 'x', prefix: 'Histogram of ' }, [F.LabelX]: { codeOf: 'x' } } }],
 	/* see `?plot.density` and `?plot.stepfun`, a step function draws its jumps as points too, unless it has a thousand of them or more */
 	['density', { facets: {}, plotted: { defaults: { ...LineInk, [F.PlotType]: 'l', [F.LabelY]: 'Density' } } }],
 	['ecdf', { facets: {}, plotted: { tags: [T.DrawsLines, T.DrawsPoints], defaults: { [F.LabelX]: 'x', [F.LabelY]: 'Fn(x)', [F.Shape]: 19 } } }],
@@ -78,7 +79,7 @@ export const EntityFactsOf: Readonly<Record<BrandedIdentifier, EntityFacts>> = O
 	...each(['image', 'heatmap', 'filled.contour', 'levelplot'], { facets: BaseFacets, tags: [T.DrawsTiles] }),
 	...each(['polygon', 'rect'], { facets: BaseFacets, tags: [T.DrawsAreas] }),
 	/* `legend` partially matches `legend.text` */
-	['barplot', { facets: { ...BaseFacets, 'names.arg': F.TickLabelsX, 'legend.text': F.Legend, legend: F.Legend }, tags: [T.DrawsBars] }],
+	['barplot', { facets: { ...BaseFacets, height: F.Y, 'names.arg': F.TickLabelsX, 'legend.text': F.Legend, legend: F.Legend }, tags: [T.DrawsBars] }],
 	['barchart', { facets: BaseFacets, tags: [T.DrawsBars] }],
 	['dotchart', { facets: { ...BaseFacets, labels: F.TickLabelsY }, tags: [T.DrawsPoints] }],
 	['pie', { facets: { ...BaseFacets, labels: F.Legend }, tags: [T.DrawsPie] }],

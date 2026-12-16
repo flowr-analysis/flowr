@@ -1,8 +1,13 @@
 import { Bottom, Top } from '../../abstract-interpretation/domains/lattice';
 import { FiniteDomainBuilder } from '../builder/domain';
 import { TaintAnalysisDefinition } from '../builder/taint-analysis-definition';
-import { Identifier, PkgName } from '../../dataflow/environments/identifier';
-import { type TaintMapping, type TaintParameterLocation, TaintMapper } from '../taint-mapping';
+import { type BrandedIdentifier, Identifier } from '../../dataflow/environments/identifier';
+import type { TaintMapping } from '../taint-mapping';
+import { BuiltInIndex, type BuiltInEntry } from '../../dataflow/environments/query-fn-props';
+import { SemanticCallTag } from '../../dataflow/environments/built-in-props';
+import { EntityFacet } from '../../dataflow/environments/entity-facet';
+import { PlotTypeMarks } from '../../dataflow/environments/default-builtin-config/visual-entities';
+import { Ambient, AmbientPart, AmbientVerb } from '../../dataflow/environments/ambient-effect';
 import { AbstractDomain, type AbstractValue } from '../../abstract-interpretation/domains/abstract-domain';
 import type { FunctionParameterLocation } from '../../abstract-interpretation/data-frame/arguments';
 import { TaintFnCategory } from '../function-categories';
@@ -101,66 +106,105 @@ export type FigureType = AbstractValue<typeof figureTypeDomain>;
 export const figureTypeByName = (name: string): FigureType | undefined =>
 	FigureTypeFamilies.flatMap(([family, members]): FigureType[] => [family, ...members]).find(type => type.description === name);
 
-export type FigureAxis = 'x' | 'y';
-export type FigureAxes = Readonly<Partial<Record<FigureAxis, TaintParameterLocation>>>;
+export type PlotChannels = Readonly<Partial<Record<EntityFacet, FunctionParameterLocation<never>>>>;
 
-interface FigureFunctionBase {
-	readonly identifier: Identifier
-	readonly axes:       FigureAxes
-}
+const DataDraws: ReadonlySet<SemanticCallTag> = new Set([
+	SemanticCallTag.DrawsPoints, SemanticCallTag.DrawsLines, SemanticCallTag.DrawsBars, SemanticCallTag.DrawsDistribution,
+	SemanticCallTag.DrawsAreas, SemanticCallTag.DrawsTiles, SemanticCallTag.DrawsPie, SemanticCallTag.DrawsMap
+]);
 
-export type FigureFunction = FigureFunctionBase & (
-	| { readonly figure: FigureType }
-	| { readonly figureByArg: { readonly arg: FunctionParameterLocation<string>, readonly values: Readonly<Partial<Record<string, FigureType>>> } }
-	| { readonly transforms: readonly (readonly [FigureType, FigureType])[] }
-);
+const DataChannels: ReadonlySet<EntityFacet> = new Set([
+	EntityFacet.X, EntityFacet.Y, EntityFacet.Color, EntityFacet.Fill, EntityFacet.Size, EntityFacet.Shape, EntityFacet.Alpha, EntityFacet.LineType, EntityFacet.Group
+]);
 
-const xyAxes: FigureAxes = { x: { pos: 0, name: 'x' }, y: { pos: 1, name: 'y' } };
-
-export const FigureFunctions: readonly FigureFunction[] = [
-	{ identifier: ['hist', PkgName.Graphics], figure: Histogram, axes: { x: { pos: 0, name: 'x' } } },
-	{ identifier: ['barplot', PkgName.Graphics], figure: Barplot, axes: { x: { pos: 3, name: 'names.arg' }, y: { pos: 0, name: 'height' } } },
-	{
-		identifier:  ['plot', PkgName.Base],
-		figureByArg: { arg: { pos: 2, name: 'type', default: 'p' }, values: { p: Scatter, l: LinePlot, b: ConnectedScatter, c: ConnectedScatter, o: ConnectedScatter, s: Top, h: Top, n: Top } },
-		axes:        xyAxes
-	},
-	{ identifier: ['points', PkgName.Graphics], transforms: [[Scatter, Scatter], [LinePlot, ConnectedScatter]], axes: xyAxes },
-	{ identifier: ['lines', PkgName.Graphics], transforms: [[Scatter, ConnectedScatter]], axes: xyAxes }
+const FigureTypeOfDraws: readonly (readonly [FigureType, readonly SemanticCallTag[]])[] = [
+	[Scatter, [SemanticCallTag.DrawsPoints]],
+	[LinePlot, [SemanticCallTag.DrawsLines]],
+	[ConnectedScatter, [SemanticCallTag.DrawsPoints, SemanticCallTag.DrawsLines]],
+	[Barplot, [SemanticCallTag.DrawsBars]],
+	[Distribution, [SemanticCallTag.DrawsDistribution]],
+	[Area, [SemanticCallTag.DrawsAreas]],
+	[Heatmap, [SemanticCallTag.DrawsTiles]],
+	[PieChart, [SemanticCallTag.DrawsPie]],
+	[MapFamily, [SemanticCallTag.DrawsMap]]
 ];
 
-export const figureAxesOf = (called: Identifier): FigureAxes | undefined =>
-	FigureFunctions.find(f => TaintMapper.matches(f.identifier, called))?.axes;
+const dataDrawsOf = (tags: readonly SemanticCallTag[] | undefined): readonly SemanticCallTag[] =>
+	(tags ?? []).filter(tag => DataDraws.has(tag));
 
-const highLevelPlotNames = FigureFunctions.filter(f => !('transforms' in f)).map(f => Identifier.getName(f.identifier));
+const figureTypeOfDraws = (drawn: Iterable<SemanticCallTag>): FigureType => {
+	const draws = new Set(drawn);
+	return FigureTypeOfDraws.find(([, of]) => of.length === draws.size && of.every(tag => draws.has(tag)))?.[0] ?? Top;
+};
 
-function figureTypeSource(f: FigureFunction): TaintMapping<typeof figureTypeDomain> {
-	if('figure' in f) {
-		return { identifier: f.identifier, taint: f.figure };
+const drawsOfFigureType = (figure: FigureType): readonly SemanticCallTag[] | undefined =>
+	FigureTypeOfDraws.find(([of]) => of === figure)?.[1];
+
+const drawsOfPlotType = (value: unknown): readonly SemanticCallTag[] | undefined =>
+	typeof value === 'string' && Object.hasOwn(PlotTypeMarks, value) ? dataDrawsOf(PlotTypeMarks[value]) : undefined;
+
+const startsFigure = (entry: BuiltInEntry): boolean =>
+	Ambient.list(entry.ambient).some(effect => effect.family === AmbientPart.Plot && effect.access === AmbientVerb.Resets);
+
+const formalOf = (entry: BuiltInEntry, formal: BrandedIdentifier): FunctionParameterLocation<never> => {
+	const formals = entry.entity?.formals ?? entry.sig?.map(([name]) => name) ?? [];
+	return { pos: formals.indexOf(formal), name: formal };
+};
+
+const plotTypeFormalOf = (entry: BuiltInEntry): BrandedIdentifier | undefined =>
+	Object.entries(entry.entity?.facets ?? {}).find(([, facet]) => facet === EntityFacet.PlotType)?.[0];
+
+export const plotChannelsOf = (called: Identifier): PlotChannels | undefined => {
+	const entry = BuiltInIndex.default().get(called);
+	if(entry === undefined) {
+		return undefined;
 	}
-	if('figureByArg' in f) {
-		const { arg, values } = f.figureByArg;
-		return { identifier: f.identifier, condition: { argValues: [arg], conditionFn: ([value]) => typeof value === 'string' ? values[value] ?? Top : Top } };
+	const facets = entry.entity?.facets ?? {};
+	const channels = Object.entries(facets).filter(([, facet]) => DataChannels.has(facet));
+	return channels.length === 0 ? undefined : Object.fromEntries(channels.map(([formal, facet]) => [facet, formalOf(entry, formal)]));
+};
+
+const figureStarters = BuiltInIndex.default().entries.filter(startsFigure).map(entry => Identifier.getName(entry.name));
+
+function figureTypeSource(entry: BuiltInEntry): TaintMapping<typeof figureTypeDomain> | undefined {
+	const drawn = dataDrawsOf(entry.tags);
+	if(drawn.length === 0) {
+		return undefined;
 	}
-	const { transforms } = f;
+	const starts = startsFigure(entry);
+	const typeFormal = plotTypeFormalOf(entry);
+	if(starts && typeFormal === undefined) {
+		return { identifier: entry.name, taint: figureTypeOfDraws(drawn) };
+	}
+	const byDefault = entry.entity?.defaults?.[EntityFacet.PlotType];
 	return {
-		identifier: f.identifier,
+		identifier: entry.name,
 		condition:  {
-			readsCallsTo: highLevelPlotNames,
-			conditionFn:  (_args, plots) => {
-				if(plots.length === 0) {
+			argValues:    typeFormal === undefined ? [] : [{ ...formalOf(entry, typeFormal), default: typeof byDefault === 'string' ? byDefault : '' }],
+			readsCallsTo: starts ? undefined : figureStarters,
+			conditionFn:  ([value], figures) => {
+				const draws = typeFormal === undefined || value === '' ? drawn : drawsOfPlotType(value);
+				if(draws === undefined) {
 					return Top;
 				}
-				const plot = AbstractDomain.joinAll(plots).value;
-				return transforms.find(([from]) => from === plot)?.[1] ?? Top;
+				if(starts) {
+					return figureTypeOfDraws(draws);
+				}
+				const before = figures.length === 0 ? undefined : drawsOfFigureType(AbstractDomain.joinAll(figures).value);
+				return before === undefined ? Top : figureTypeOfDraws([...before, ...draws]);
 			}
 		}
 	};
 }
 
+const figureTypeSources = BuiltInIndex.default().entries.flatMap(entry => {
+	const source = figureTypeSource(entry);
+	return source === undefined ? [] : [source];
+});
+
 export const figureTypeAnalysis = TaintAnalysisDefinition.create('figure-type', figureTypeDomain)
 	.on(TaintFnCategory.pureAlias)
-	.from(...FigureFunctions.map(figureTypeSource))
+	.from(...figureTypeSources)
 	.through()
 	.to()
 	.report(f => `Figure created [${f.locString}]`);

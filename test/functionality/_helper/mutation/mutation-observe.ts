@@ -137,8 +137,8 @@ export async function observeRepl(parser: KnownParser, target: MutationTarget): 
 	}
 	return {
 		slice:        slice.join('\n'),
-		/* which dependency is listed first follows which call the values were found through first, which is no part of the answer */
-		dependencies: neutralized(await replLines(parser, ':query @dependencies'), target.renames).sort(),
+		/* which dependency is listed first follows which call the values were found through first, which is no part of the answer, nor is how a pass spells the code of an unresolved one */
+		dependencies: neutralized(await replLines(parser, ':query @dependencies'), target.renames).map(l => l.replace(/<unresolved: .*>(?= )/, '<unresolved>')).sort(),
 		linter:       linterFindings(neutralized(await replLines(parser, ':query @linter'), target.renames)),
 		graphs:       neutralized(graphs, target.renames).map(l => l.replace(/\s+/g, ''))
 	};

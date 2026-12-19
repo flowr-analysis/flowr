@@ -5,6 +5,7 @@ import { DfEdge, EdgeType } from './edge';
 import { emptyGraph } from './dataflowgraph-builder';
 import { getOriginInDfg, type Origin } from '../origin/dfg-get-origin';
 import { GraphHelper } from './graph-helper';
+import { GraphVisualize } from './graph-visualize';
 import { ambientAccessOf, ambientAccessOfFunctions, computeCallGraphSummaries, foldCallGraph, propagateTransitiveSideEffects } from '../internal/process/functions/call/built-in/transitive-side-effects';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { DfgVertex, VertexType, type DataflowGraphVertexFunctionCall, type DataflowGraphVertexFunctionDefinition, type DataflowGraphVertexInfo } from './vertex';
@@ -57,7 +58,11 @@ export const ProvenanceEdges = EdgeType.Calls | EdgeType.Reads | EdgeType.Return
  */
 export const Dataflow = {
 	...GraphHelper,
-	name:   'Dataflow',
+	name: 'Dataflow',
+	/** Maps to the mermaid-centric visualization helper for dataflow graphs and their views */
+	get visualize() {
+		return GraphVisualize;
+	},
 	/** Dispatches to helper functions to create new dataflow graphs, e.g. from a pipeline or an empty graph. */
 	create: {
 		/** Creates an empty dataflow graph with the given id map (or a new one if not provided). */

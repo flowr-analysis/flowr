@@ -5,6 +5,7 @@ import { type DataflowGraphVertexInfo, DfgVertex } from '../../dataflow/graph/ve
 import { DfEdge, EdgeType } from '../../dataflow/graph/edge';
 import { type PartialProduct, PartialProductDomain } from '../../abstract-interpretation/domains/partial-product-domain';
 import { GraphHelper } from '../../dataflow/graph/graph-helper';
+import { GraphVisualize } from '../../dataflow/graph/graph-visualize';
 import { Dataflow, ProvenanceEdges } from '../../dataflow/graph/df-helper';
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
@@ -133,6 +134,10 @@ function inputVerticesOf(dfg: DataflowGraph, id: NodeId, { inputs }: TaintProven
 export const TaintProvenanceGraph = {
 	...GraphHelper,
 	name: 'TaintProvenanceGraph',
+	/** Maps to the mermaid-centric visualization helper for dataflow graphs and their views */
+	get visualize() {
+		return GraphVisualize;
+	},
 	/**
 	 * Computes the provenance graph from the dataflow graph: the recorded calls with everything their read inputs stem from.
 	 * @param dfg     - The dataflow graph of the analysed program

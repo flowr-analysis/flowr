@@ -1,7 +1,7 @@
 import { AmbientStateName } from '../../dataflow/environments/ambient-state-name';
 import type { BrandedIdentifier } from '../../dataflow/environments/identifier';
 import { assertUnreachable, guard } from '../../util/assert';
-import { log } from '../../util/log';
+import { slicerLogger } from '../slicer-logger';
 import type { NodeToSlice, SliceResult } from './slicer-types';
 import type { Fingerprint } from './fingerprint';
 import { VisitingQueue } from './visiting-queue';
@@ -27,8 +27,6 @@ import type { GasOverrides } from '../../gas';
 import { RExpressionList } from '../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
-
-export const slicerLogger = log.getSubLogger({ name: 'slicer' });
 
 /** Options for {@link staticSlice}. */
 export interface StaticSliceOptions {

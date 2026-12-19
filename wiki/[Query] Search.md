@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 12:35:25 UTC (v2.17.23), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 14:34:09 UTC (v2.17.23), do not edit directly._
 <h2 id="Search Query">Search Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Provides access to flowR's search API\
@@ -34,7 +34,7 @@ click FlowrSearch href "https://github.com/flowr-analysis/flowr/tree/main/src/se
 class FlowrSearchGeneratorNode{
     = #123; #91;K in GeneratorNames#93;#58; FlowrSearchGeneratorNodeBase#60;K, ...
 }
-click FlowrSearchGeneratorNode href "https://github.com/flowr-analysis/flowr/tree/main/src/search/search-executor/search-generators.ts#L22" "This is a union of all possible generator node types"
+click FlowrSearchGeneratorNode href "https://github.com/flowr-analysis/flowr/tree/main/src/search/search-executor/search-generators.ts#L21" "This is a union of all possible generator node types"
 class FlowrSearchTransformerNode{
     = #123; #91;K in TransformerNames#93;#58; FlowrSearchTransformerNodeBase...
 }
@@ -61,7 +61,7 @@ y <- x
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **search** (7 ms)\
+Query: **search** (4 ms)\
 &nbsp;&nbsp;&nbsp;╰ [query](https://mermaid.live/view#base64:eyJjb2RlIjoiZmxvd2NoYXJ0IExSXG4wKFwiPGI+Z2V0PC9iPihmaWx0ZXI6ICMxMjM7IzM0O25hbWUjMzQ7IzU4OyMzNDt4IzM0OyMxMjU7KTxici8+X2dlbmVyYXRvcl9cIikgLS0+IDFbXCI8Yj5maWx0ZXI8L2I+KGZpbHRlcjogIzM0O3VzZSMzNDspPGJyLz5fdHJhbnNmb3JtZXJfXCJdIiwibWVybWFpZCI6IntcImF1dG9TeW5jXCI6dHJ1ZX0ifQ==): {4}
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>

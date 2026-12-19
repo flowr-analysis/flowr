@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 12:35:25 UTC (v2.17.23), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 14:34:09 UTC (v2.17.23), do not edit directly._
 <h2 id="Config Query">Config Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns the current configuration of flowR.\
@@ -141,7 +141,7 @@ Besides its `type`, the query takes:
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/config-query/config-query-format.ts#L66"><code>ConfigQueryResult</code></a>:
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/config-query/config-query-format.ts#L65"><code>ConfigQueryResult</code></a>:
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -213,6 +213,6 @@ Query: **config** (0 ms)\
 
 <summary style="color:gray">Implementation Details</summary>
 
-The Config Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/config-query/config-query-format.ts#L19"><code><span title="Executes the given configuration queries using the provided analyzer.">executeConfigQuery</span></code></a>.
+The Config Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/config-query/config-query-format.ts#L18"><code><span title="Executes the given configuration queries using the provided analyzer.">executeConfigQuery</span></code></a>.
 
 </details>

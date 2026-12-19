@@ -22,7 +22,7 @@ import { uniqueArray } from '../../../util/collections/arrays';
 import { RReexports } from '../../../data/r-reexports.generated';
 import { SecureMode } from '../../../util/secure-mode';
 import { Record } from '../../../util/record';
-import { reportSigDbIssue } from '../../sigdb/issues';
+import { SigDbIssues } from '../../sigdb/issues';
 
 const Reexports: Readonly<Record<BrandedNamespace, (typeof RReexports)[string]>> = RReexports;
 
@@ -334,7 +334,7 @@ export class FlowrAnalyzerPackageVersionsSigDbPlugin extends FlowrAnalyzerPackag
 			}
 			return opened;
 		} catch(e) {
-			reportSigDbIssue(`can not load ${source}: ${(e as Error).message}`);
+			SigDbIssues.report(`can not load ${source}: ${(e as Error).message}`);
 		}
 		return undefined;
 	}
@@ -351,7 +351,7 @@ export class FlowrAnalyzerPackageVersionsSigDbPlugin extends FlowrAnalyzerPackag
 			try {
 				await getSharedSigSource(source);
 			} catch(e) {
-				reportSigDbIssue(`can not load ${source}: ${(e as Error).message}`);
+				SigDbIssues.report(`can not load ${source}: ${(e as Error).message}`);
 			}
 		}
 		this.resetAssembled();

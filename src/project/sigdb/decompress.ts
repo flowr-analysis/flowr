@@ -10,7 +10,7 @@ import { randomBytes } from 'crypto';
 import path from 'path';
 import readline from 'readline';
 import { pipeline } from 'stream/promises';
-import type { Readable } from 'stream';
+import { pipeline as pipelineSync, type Readable } from 'stream';
 import { SigDbExt, type SigDbContent } from './schema';
 import { encodeIndex, readSigDbIndex, type SigDbIndex } from './index-format';
 import { Hash53 } from '../../util/hash';
@@ -33,7 +33,8 @@ export function parseHeader(text: string): Record<string, unknown> | undefined {
 }
 
 function decompressStream(file: string): Readable {
-	return fs.createReadStream(file).pipe(createDecompressFor(file));
+	/* unlike with `pipe`, the file is closed if it can not be decompressed, the error of which the reader gets */
+	return pipelineSync(fs.createReadStream(file), createDecompressFor(file), () => {});
 }
 
 /** a readable stream of the bundle's plain NDJSON, transparently decompressing `.gz`/`.br`/`.zst` inputs */
@@ -152,6 +153,26 @@ export function isUnpackedCopy(dir: string, file: string): boolean {
 	return file.startsWith(UnpackedPrefix) && path.resolve(dir) === path.resolve(sigDbCacheDir(undefined, false));
 }
 
+/** Removes a damaged file if flowR {@link isUnpackedCopy|unpacked it itself}, so it is unpacked again, `false` for any other file. */
+export function discardUnpacked(file: string): boolean {
+	const own = isUnpackedCopy(path.dirname(file), path.basename(file));
+	if(own) {
+		fs.rmSync(file, { force: true });
+	}
+	return own;
+}
+
+/** Opens a file of which the size is known, which a truncated one does not have. */
+export function openIntact(file: string, bytes: number): number {
+	const fd = fs.openSync(file, 'r');
+	const { size } = fs.fstatSync(fd);
+	if(size !== bytes) {
+		fs.closeSync(fd);
+		throw new Error(`it has ${size} bytes instead of ${bytes}`);
+	}
+	return fd;
+}
+
 /** the cache paths for a source given its content hash */
 interface CachePaths { plain: string; idx: string }
 function cachePaths(hash: string, cacheDir?: string): CachePaths {
@@ -168,17 +189,16 @@ export function isUnpacked(hash: string, cacheDir?: string): boolean {
 /** materialize the `.idx` for a freshly decompressed cache file -- from the supplied index or the source's sibling */
 function writeCacheIndex(source: string, idx: string, index?: SigDbIndex): void {
 	const tmp = uniqueTempPath(idx, 'tmp');
-	if(index) {
-		fs.writeFileSync(tmp, JSON.stringify(encodeIndex(index)));
-		moveIntoPlace(tmp, idx);
-		return;
-	}
 	const srcIdx = source.replace(/\.(br|zst|gz)$/, '') + '.idx';
-	if(!fs.existsSync(srcIdx)) {
+	if(!index && !fs.existsSync(srcIdx)) {
 		throw new Error(`missing sidecar index next to ${source} (expected ${srcIdx}), and none was supplied`);
 	}
-	fs.copyFileSync(srcIdx, tmp);
-	moveIntoPlace(tmp, idx);
+	try {
+		fs.writeFileSync(tmp, index ? JSON.stringify(encodeIndex(index)) : fs.readFileSync(srcIdx));
+		moveIntoPlace(tmp, idx);
+	} finally {
+		fs.rmSync(tmp, { force: true });
+	}
 }
 
 /** Whether the source is unpacked already, with a damaged copy (as of a process that was stopped) counting as none, so it is replaced. */

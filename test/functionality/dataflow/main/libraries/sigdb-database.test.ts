@@ -1,5 +1,5 @@
 import { SigDict } from '../../../../../src/project/sigdb/dict';
-import { afterAll, assert, describe, expect, test } from 'vitest';
+import { afterAll, assert, describe, expect, test, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import { SigDatabase, SigDatabaseSet, readSignatureDb, verifyShardedDatabase } from '../../../../../src/project/sigdb/reader';
@@ -9,7 +9,7 @@ import { readSigDbIndex, encodeIndex } from '../../../../../src/project/sigdb/in
 import { deriveLibraryExports } from '../../../../../src/project/sigdb/decode';
 import { newestVersion } from '../../../../../src/project/sigdb/sigdb-version';
 import { FnProp, DepType, SigDbMagic, SigDbSchema, SigDbExt, MaxDefaultLength, DefaultCranBase } from '../../../../../src/project/sigdb/schema';
-import { newSigDbIssues } from '../../../../../src/project/sigdb/issues';
+import { SigDbIssues } from '../../../../../src/project/sigdb/issues';
 import { readableExtsPreferred, zstdSupported } from '../../../../../src/project/sigdb/codec';
 import { ArgProp } from '../../../../../src/dataflow/environments/built-in-props';
 import { resolveSource } from '../../../../../src/project/sigdb/decompress';
@@ -602,7 +602,7 @@ describe('sigdb shared-dictionary shards, verification, R-core markers and relea
 			.rejects.toThrow(/no shards left/);
 	});
 
-	describe('damaged files', () => {
+	describe('damaged files', { concurrent: false }, () => {
 		const cutOff = (file: string) => fs.truncateSync(file, fs.statSync(file).size >> 1);
 		/** a shipped database, i.e., without the plain files, whose files that match are cut off */
 		async function damaged(files: RegExp): Promise<{ set: SigDatabaseSet, dir: string, cacheDir: string }> {
@@ -612,7 +612,7 @@ describe('sigdb shared-dictionary shards, verification, R-core markers and relea
 			await writeShardedDatabase(path.join(dir, 'sigs'), builder().buildSharded(meta, specs), manifestFile);
 			fs.readdirSync(dir).filter(f => f.endsWith(SigDbExt)).forEach(f => fs.rmSync(path.join(dir, f)));
 			fs.readdirSync(dir).filter(f => files.test(f)).forEach(f => cutOff(path.join(dir, f)));
-			newSigDbIssues();
+			SigDbIssues.takeNew();
 			return { set: await SigDatabaseSet.openManifest(manifestFile, { cacheDir }), dir, cacheDir };
 		}
 		const best = readableExtsPreferred()[0].slice(1);
@@ -623,8 +623,8 @@ describe('sigdb shared-dictionary shards, verification, R-core markers and relea
 			const { set, dir } = await damaged(files);
 			const read = what === 'manifest' ? await SigDatabaseSet.openManifest(path.join(dir, `sigs.manifest.json.${best}`), { cacheDir: sigTmpDir() }) : set;
 			expect(read.lookup('hot')?.exported).toEqual(['h_new']);
-			expect(newSigDbIssues()).toEqual([expect.stringMatching(/can not be read .* using .* instead/)]);
-			expect(newSigDbIssues(), 'each issue is told once').toEqual([]);
+			expect(SigDbIssues.takeNew()).toEqual([expect.stringMatching(/can not be read .* using .* instead/)]);
+			expect(SigDbIssues.takeNew(), 'each issue is told once').toEqual([]);
 			set.close();
 		});
 
@@ -633,7 +633,7 @@ describe('sigdb shared-dictionary shards, verification, R-core markers and relea
 			await set.preload();
 			/* the shard with the full history may still know the package */
 			expect(() => set.lookup('hot')).not.toThrow();
-			expect(newSigDbIssues().join()).toMatch(/ignoring the \d+ packages it holds; use `:signature download`/);
+			expect(SigDbIssues.takeNew().join()).toMatch(/ignoring the \d+ packages it holds; use `:signature download`/);
 			set.close();
 		});
 
@@ -645,9 +645,81 @@ describe('sigdb shared-dictionary shards, verification, R-core markers and relea
 			fs.readdirSync(cache).forEach(f => cutOff(path.join(cache, f)));
 			const again = await SigDatabaseSet.openManifest(path.join(dir, 'sigs.manifest.json'), { cacheDir });
 			expect(again.lookup('hot')?.exported).toEqual(['h_new']);
-			expect(newSigDbIssues()).toEqual([]);
+			expect(SigDbIssues.takeNew()).toEqual([]);
 			again.close();
 		});
+	});
+
+	describe('damaged plain files and unpacked copies', { concurrent: false }, () => {
+		const zero = (file: string) => fs.writeFileSync(file, Buffer.alloc(fs.statSync(file).size));
+		async function written(): Promise<{ dir: string, manifestFile: string, shardFile: (id: string) => string, dictFile: string }> {
+			const dir = sigTmpDir('sigdb-damaged-plain-');
+			const manifestFile = path.join(dir, 'sigs.manifest.json');
+			const { shards, dicts } = await writeShardedDatabase(path.join(dir, 'sigs'), builder().buildSharded(meta, specs), manifestFile);
+			SigDbIssues.takeNew();
+			assert(dicts !== undefined);
+			return { dir, manifestFile, shardFile: id => path.join(dir, shards.find(s => s.id === id)?.path ?? ''), dictFile: path.join(dir, dicts[0].path) };
+		}
+		/** runs with the default cache being a fresh folder, and gives that folder */
+		async function withCache(run: (cache: string) => Promise<void>): Promise<void> {
+			const cache = sigTmpDir('sigdb-damaged-cache-');
+			vi.stubEnv('FLOWR_SIGDB_CACHE', cache);
+			try {
+				await run(path.join(cache, 'sigdb'));
+			} finally {
+				vi.unstubAllEnvs();
+			}
+		}
+
+		test.each(['shard', 'dictionary', 'manifest'] as const)('a compressed copy stands in for a cut off plain %s', what => withCache(async() => {
+			const { manifestFile, shardFile, dictFile } = await written();
+			const file = { shard: shardFile('current-top'), dictionary: dictFile, manifest: manifestFile }[what];
+			fs.truncateSync(file, fs.statSync(file).size >> 1);
+			const set = await SigDatabaseSet.openManifest(manifestFile);
+			expect(set.lookup('hot')?.exported).toEqual(['h_new']);
+			expect(SigDbIssues.takeNew()).toEqual([expect.stringContaining(`${file} can not be read`)]);
+			set.close();
+		}));
+
+		test('a broken dictionary makes nothing up and leaves no file open', () => withCache(async() => {
+			const { dir, manifestFile } = await written();
+			fs.readdirSync(dir).filter(f => f.includes('dict')).forEach(f => zero(path.join(dir, f)));
+			const set = await SigDatabaseSet.openManifest(manifestFile);
+			const closed = vi.spyOn(SigDatabase.prototype, 'close');
+			for(let i = 0; i < 3; i++) {
+				expect(set.lookup('hot')).toBeUndefined();
+			}
+			expect(closed).toHaveBeenCalledTimes(2);
+			closed.mockRestore();
+			set.close();
+		}));
+
+		test('a package in a damaged part is looked up in the other shard, also for its versions', () => withCache(async() => {
+			const { manifestFile, shardFile } = await written();
+			zero(shardFile('full-top'));
+			const set = await SigDatabaseSet.openManifest(manifestFile);
+			expect(set.latestVersion('hot')?.str).toBe('2.0');
+			expect(set.lookup('hot')?.exported).toEqual(['h_new']);
+			expect(set.lookup('hot', '1.0')).toBeUndefined();
+			expect(SigDbIssues.takeNew().join()).toContain(`${shardFile('full-top')} is damaged`);
+			set.close();
+		}));
+
+		test('a damaged unpacked copy of the right size is restored', () => withCache(async cache => {
+			const { dir, manifestFile } = await written();
+			fs.readdirSync(dir).filter(f => f.endsWith(SigDbExt)).forEach(f => fs.rmSync(path.join(dir, f)));
+			const open = async() => {
+				const set = await SigDatabaseSet.openManifest(manifestFile);
+				const exported = set.lookup('hot')?.exported;
+				set.close();
+				return exported;
+			};
+			expect(await open()).toEqual(['h_new']);
+			fs.readdirSync(cache).filter(f => f.endsWith(SigDbExt)).forEach(f => zero(path.join(cache, f)));
+			await open();
+			expect(SigDbIssues.takeNew().join()).toContain('it is restored on the next start');
+			expect(await open()).toEqual(['h_new']);
+		}));
 	});
 
 	test('a shard whose file is gone is dropped instead of failing every lookup routed to it', async() => {

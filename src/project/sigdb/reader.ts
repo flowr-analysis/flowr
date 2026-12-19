@@ -12,14 +12,14 @@ import { DefaultCranBase, FnProp, SigDbExt, type LibraryExports, type PkgBlob, t
 import { dayToMillis, releasesOf, newestVersion, resolveVersion, type VersionRelease } from './sigdb-version';
 import { decodeIndex, readSigDbIndex, type ByteRange, type SigDbIndex } from './index-format';
 import { tupleToBlob, decodeFunction, decodeDependencies, decodeClasses, decodeNatives, deriveLibraryExports, versionFnIndices, transitiveCallees, type DecodedFunction, type ResolvedDependency } from './decode';
-import { isCompressed, isUnpacked, parseHeader, sigDbStream, resolveSource, resolveSources, ensurePlain, ensurePlainSync } from './decompress';
-import { fromFirstIntact, reportSigDbIssue } from './issues';
+import { isCompressed, isUnpacked, parseHeader, sigDbStream, resolveSource, resolveSources, ensurePlain, ensurePlainSync, openIntact, discardUnpacked } from './decompress';
+import { SigDbIssues } from './issues';
 import { stripCompressedExt } from './codec';
 import { SigDict } from './dict';
 import { exportKeysFor, type ExportKeys } from './export-keys';
 import { contentHash, dictionaryHash, shardHash } from './hash';
 import { readManifestFile, SigDbManifestMagic, type SigDbManifest, type SigDbShardRef } from './manifest';
-import { uniqueArray } from '../../util/collections/arrays';
+import { uniqueArray, uniqueArrayMerge } from '../../util/collections/arrays';
 import { Record } from '../../util/record';
 
 /** the run of names one `d` line (`["d", start, payload]`, newline-blob or legacy `string[]` form) adds */
@@ -264,7 +264,7 @@ function classOwnerAtVersion(src: Pick<PackageSignatureSource, 'packageNames' | 
  * Every package any of `sources` states exports `name`, most-downloaded first and ties broken by name.
  * The shared tail of the fan-out sources, which differ only in where their sub-sources come from.
  */
-function packagesExportingAcross(name: BrandedIdentifier, downloads: (pkg: BrandedNamespace) => number, sources: Iterable<PackageSignatureSource | undefined>): readonly BrandedNamespace[] {
+function packagesExportingAcross(name: BrandedIdentifier, downloads: (pkg: BrandedNamespace) => number, sources: Iterable<Pick<PackageSignatureSource, 'packagesExporting'> | undefined>): readonly BrandedNamespace[] {
 	const found = new Set<BrandedNamespace>();
 	for(const source of sources) {
 		for(const pkg of source?.packagesExporting(name) ?? []) {
@@ -597,7 +597,7 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 			throw new Error('SigDatabase.openSync needs the plain .sigs.ndjson; use open() for .br/.zst/.gz');
 		}
 		const index = opts.index ?? readSigDbIndex(plainFile);
-		const fd = fs.openSync(plainFile, 'r');
+		const fd = openIntact(plainFile, index.byteCount);
 		const head = Buffer.allocUnsafe(Math.min(65536, index.byteCount));
 		fs.readSync(fd, head, 0, head.length, 0);
 		const header = parseHeader(head.toString('utf8'));
@@ -668,7 +668,14 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 			return undefined;
 		}
 		const range = this.index.blobs[blobIdx];
-		const blob = this.readBlobAt(range);
+		let blob: PkgBlob;
+		try {
+			blob = this.readBlobAt(range);
+		} catch(e) {
+			const own = this.file !== undefined && discardUnpacked(this.file);
+			SigDbIssues.report(`${this.file} is damaged (${(e as Error).message}), ignoring the packages it no longer holds; ${own ? 'it is restored on the next start' : RestoreHint}`);
+			return undefined;
+		}
 		if(!this.nameIdsOfBlob.has(blobIdx)) {
 			this.nameIdsOfBlob.set(blobIdx, Int32Array.from(new Set(blob.fns.map(fn => fn[0]))).sort());
 		}
@@ -1012,7 +1019,7 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 			return present(s.path) && (dict === undefined || present(dict.path));
 		});
 		if(active.length < selected.length) {
-			reportSigDbIssue(`${manifestFile} lacks the files of ${selected.length - active.length} shard(s) (${selected.filter(s => !active.includes(s)).map(s => s.path).join(', ')}), ignoring them; ${RestoreHint}`);
+			SigDbIssues.report(`${manifestFile} lacks the files of ${selected.length - active.length} shard(s) (${selected.filter(s => !active.includes(s)).map(s => s.path).join(', ')}), ignoring them; ${RestoreHint}`);
 		}
 		if(active.length === 0) {
 			throw new Error(`openManifest: no shards left in ${manifestFile} after include/exclude filtering and dropping absent ones`);
@@ -1073,26 +1080,41 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 		if(!ref) {
 			throw new Error(`manifest references unknown dictionary '${dictId}'`);
 		}
-		const plain = fromFirstIntact(resolveSources(this.baseDir, ref.path), source =>
-			ensurePlainSync(source, { cacheDir: this.cacheDir, hash: ref.hash, indexless: true, bytes: ref.byteCount }));
-		let strings: SigDict;
-		const fd = fs.openSync(plain, 'r');
-		try {
-			const [start, bytes] = ref.range;
-			const buf = Buffer.allocUnsafe(bytes);
-			fs.readSync(fd, buf, 0, bytes, start);
-			strings = SigDict.ofLines(buf);
-		} finally {
-			fs.closeSync(fd);
-		}
+		const read = (source: string): SigDict => {
+			const plain = ensurePlainSync(source, { cacheDir: this.cacheDir, hash: ref.hash, indexless: true, bytes: ref.byteCount });
+			const fd = openIntact(plain, ref.byteCount);
+			try {
+				const [start, bytes] = ref.range;
+				const buf = Buffer.allocUnsafe(bytes);
+				fs.readSync(fd, buf, 0, bytes, start);
+				return SigDict.ofLines(buf);
+			} catch(e) {
+				if(discardUnpacked(plain)) {
+					return read(source);
+				}
+				throw e;
+			} finally {
+				fs.closeSync(fd);
+			}
+		};
+		const strings = SigDbIssues.firstIntact(resolveSources(this.baseDir, ref.path), read);
 		this.dictCache.set(dictId, strings);
 		return strings;
 	}
 
-	/** Goes on without a shard none of whose copies are usable, as losing some signatures is better than losing the analysis. */
-	private dropShard(i: number, e: unknown): SigDatabase {
-		reportSigDbIssue(`${(e as Error).message}, ignoring the ${this.indices[i].blobs.length} packages it holds; ${RestoreHint}`);
-		return this.opened[i] = SigDatabase.fromMemory({ strings: [], blobs: [], pkgs: {}, meta: {} });
+	/**
+	 * What `read` finds in the shard. If neither it nor its dictionary has a usable copy, we go on without it,
+	 * as losing some signatures is better than losing the analysis.
+	 */
+	private inShard<T>(i: number, read: (db: SigDatabase) => T): T | undefined {
+		try {
+			return read(this.shard(i));
+		} catch(e) {
+			SigDbIssues.report(`${(e as Error).message}, ignoring the ${this.indices[i].blobs.length} packages it holds; ${RestoreHint}`);
+			this.opened[i]?.close();
+			this.opened[i] = SigDatabase.fromMemory({ strings: [], blobs: [], pkgs: {}, meta: {} });
+			return undefined;
+		}
 	}
 
 	/** lazily open a shard, decompressing its `.br` (and its shared dictionary) into the cache on first access */
@@ -1103,19 +1125,9 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 		}
 		const ref = this.manifest.shards[i];
 		const dict = ref.dict;
-		const strings = dict ? () => {
-			try {
-				return this.dictionaryStrings(dict);
-			} catch(e) {
-				return this.dropShard(i, e).strings;
-			}
-		} : undefined;
-		try {
-			return this.opened[i] = fromFirstIntact(resolveSources(this.baseDir, ref.path), source =>
-				SigDatabase.openSyncFrom(source, { cacheDir: this.cacheDir, hash: ref.hash, index: this.indices[i], strings }));
-		} catch(e) {
-			return this.dropShard(i, e);
-		}
+		const strings = dict ? () => this.dictionaryStrings(dict) : undefined;
+		return this.opened[i] = SigDbIssues.firstIntact(resolveSources(this.baseDir, ref.path), source =>
+			SigDatabase.openSyncFrom(source, { cacheDir: this.cacheDir, hash: ref.hash, index: this.indices[i], strings }));
 	}
 
 	/**
@@ -1148,7 +1160,7 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 		await Promise.allSettled([...shardJobs, ...dictJobs]);
 		// open each shard and its dictionary now so later synchronous queries never block
 		for(const i of need) {
-			void this.shard(i).strings;
+			this.inShard(i, db => db.strings);
 		}
 	}
 
@@ -1159,17 +1171,20 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 			return candidates;
 		}
 		// keep only shards that actually carry the requested version (current shards may hold only the latest)
-		return candidates.filter(i => this.shard(i).hasVersion(pkg, version));
+		return candidates.filter(i => this.inShard(i, db => db.hasVersion(pkg, version)));
 	}
 
 	/** read (once) the blob from the shard with the most complete history: a `full` or `history` tier if present */
 	protected historyBlob(pkg: BrandedNamespace): PkgBlob | undefined {
-		const candidates = this.routes.get(pkg);
-		if(!candidates?.length) {
-			return undefined;
+		const candidates = this.routes.get(pkg) ?? [];
+		const full = candidates.filter(i => this.manifest.shards[i].tier === 'full' || this.manifest.shards[i].tier === 'history');
+		for(const i of uniqueArrayMerge(full, candidates)) {
+			const blob = this.inShard(i, db => db.blob(pkg));
+			if(blob !== undefined) {
+				return blob;
+			}
 		}
-		const full = candidates.find(i => this.manifest.shards[i].tier === 'full' || this.manifest.shards[i].tier === 'history');
-		return this.shard(full ?? candidates[0]).blob(pkg);
+		return undefined;
 	}
 
 	public has(pkg: BrandedNamespace): boolean {
@@ -1187,7 +1202,7 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 
 	public sourceOf(pkg: BrandedNamespace, version: string): string | undefined {
 		const shard = this.route(pkg, version)[0] ?? this.routes.get(pkg)?.[0];
-		return shard === undefined ? undefined : this.shard(shard).sourceOf(pkg, version);
+		return shard === undefined ? undefined : this.inShard(shard, db => db.sourceOf(pkg, version));
 	}
 
 	public packageNames(): BrandedNamespace[] {
@@ -1209,7 +1224,10 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 
 	/** open (blocking) and return every shard database with its manifest ref, for whole-set verification */
 	public allShards(): MountedShard[] {
-		return this.manifest.shards.map((ref, i) => ({ ref, db: this.shard(i) }));
+		return this.manifest.shards.map((ref, i) => {
+			this.inShard(i, db => db.strings);
+			return { ref, db: this.shard(i) };
+		});
 	}
 
 	/** load (and cache) a shared dictionary by id, for verification/inspection */
@@ -1220,7 +1238,7 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 	/** the first non-empty result from the shards that can serve `pkg` (in preferred order: current before full) */
 	private firstOf<T>(pkg: BrandedNamespace, version: string | undefined, read: (db: SigDatabase) => T | undefined): T | undefined {
 		for(const i of this.route(pkg, version)) {
-			const r = read(this.shard(i));
+			const r = this.inShard(i, read);
 			if(r) {
 				return r;
 			}
@@ -1233,7 +1251,7 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 	}
 
 	public packagesExporting(name: BrandedIdentifier): readonly BrandedNamespace[] {
-		return packagesExportingAcross(name, pkg => this.downloads(pkg), [...this.indices.keys()].map(idx => this.shard(idx)));
+		return packagesExportingAcross(name, pkg => this.downloads(pkg), [...this.indices.keys()].map(i => ({ packagesExporting: name => this.inShard(i, db => db.packagesExporting(name)) ?? [] })));
 	}
 
 	public functions(pkg: BrandedNamespace, version?: string): DecodedFunction[] | undefined {
@@ -1259,19 +1277,19 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 	/** whether this is an R-core / base package (see {@link SigDatabase.isBaseR}); O(1) via the hoisted metadata */
 	public isBaseR(pkg: BrandedNamespace): boolean {
 		const meta = Record.get(this.manifest.meta, pkg);
-		return meta ? meta[3] === 1 : this.route(pkg).some(i => this.shard(i).isBaseR(pkg));
+		return meta ? meta[3] === 1 : this.route(pkg).some(i => this.inShard(i, db => db.isBaseR(pkg)));
 	}
 
 	/** the download count of the package; O(1) via the hoisted metadata, so no shard has to be unpacked for it */
 	public downloads(pkg: BrandedNamespace): number {
 		const meta = Record.get(this.manifest.meta, pkg);
-		return meta ? meta[2] : Math.max(0, ...this.route(pkg).map(i => this.shard(i).downloads(pkg)));
+		return meta ? meta[2] : Math.max(0, ...this.route(pkg).map(i => this.inShard(i, db => db.downloads(pkg)) ?? 0));
 	}
 
 	/** whether the latest version of the package is CRAN-archived (see {@link SigDatabase.archived}); O(1) via the hoisted metadata */
 	public archived(pkg: BrandedNamespace): boolean {
 		const meta = Record.get(this.manifest.meta, pkg);
-		return meta ? meta[1] === 1 : this.route(pkg).some(i => this.shard(i).archived(pkg));
+		return meta ? meta[1] === 1 : this.route(pkg).some(i => this.inShard(i, db => db.archived(pkg)));
 	}
 
 	protected recordedLatest(pkg: BrandedNamespace): string {

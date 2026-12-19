@@ -375,17 +375,15 @@ async function runStatement(output: ReplOutput, statement: string, analyzer: Flo
 	}
 
 	/* the stats go where the answers go, a terminal or a page alike */
-	const stat = (text: string) => output.stdout(`${output.formatter.format(text, { style: FontStyles.Italic, effect: ColorEffect.Foreground, color: Colors.White })}\n`);
+	const stat = (text: string) => output.stdout(`${output.formatter.format(text, { style: FontStyles.Italic, effect: ColorEffect.Foreground, color: Colors.White })}`);
 	if(analyzer.inspectContext().config.repl.quickStats) {
+		/* a browser has no memory usage of the process to tell */
+		const memoryUsage = typeof process === 'undefined' || typeof process.memoryUsage !== 'function' ? undefined : process.memoryUsage();
+		const inMB = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
+		stat(`[REPL Stats] Processed in ${Date.now() - time}ms${memoryUsage === undefined ? '' : `, using ${inMB(memoryUsage.rss)} (heap: ${inMB(memoryUsage.heapUsed)} of ${inMB(memoryUsage.heapTotal)})`}`);
 		const overview = status?.overview();
 		if(overview !== undefined) {
 			output.stdout(overview);
-		}
-		stat(`[REPL Stats] Processed in ${Date.now() - time}ms`);
-		/* a browser has no memory usage of the process to tell */
-		const memoryUsage = typeof process === 'undefined' || typeof process.memoryUsage !== 'function' ? undefined : process.memoryUsage();
-		if(memoryUsage !== undefined) {
-			stat(`[REPL Stats] Memory Usage: ${Object.entries(memoryUsage).map(([key, value]) => `${key}: ${(value / 1024 / 1024).toFixed(2)} MB`).join(', ')}`);
 		}
 	}
 	if(heatMap.size > 0 && analyzer.inspectContext().config.repl.dfProcessorHeat) {

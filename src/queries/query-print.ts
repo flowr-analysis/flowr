@@ -26,10 +26,10 @@ function nodeString(nodeId: NodeId | { id: NodeId, info?: object }, formatter: O
 	const id = isObj ? nodeId.id : nodeId;
 	const info = isObj ? nodeId.info : undefined;
 	if(NodeId.isBuiltIn(id)) {
-		return italic(id, formatter) + (info ? ` (${JSON.stringify(info)})` : '');
+		return italic(NodeId.toPkgFn(id)?.join('::') ?? NodeId.fromBuiltIn(id), formatter) + (info ? ` (${JSON.stringify(info)})` : '');
 	}
 	if(id === NodeId.unknownGlobal) {
-		return italic('unknown global', formatter);
+		return italic('unknown function', formatter);
 	}
 	const node = idMap.get(id);
 	if(node === undefined) {
@@ -40,8 +40,12 @@ function nodeString(nodeId: NodeId | { id: NodeId, info?: object }, formatter: O
 
 function asciiCallContextHit({ id, calls = [], linkedIds = [], aliasRoots = [] }: CallContextQuerySubKindResult, formatter: OutputFormatter, idMap: AstIdMap<ParentInformation>): string {
 	const withAll = (items: readonly (NodeId | { id: NodeId, info?: object })[], noun: string) => items.length > 0 ? ` with ${items.length} ${noun}${items.length > 1 ? 's' : ''} (${items.map(c => nodeString(c, formatter, idMap)).join(', ')})` : '';
-	return idMap.get(id) === undefined ? bold('UNKNOWN: ' + JSON.stringify({ calls, linkedIds }), formatter)
-		: nodeString(id, formatter, idMap) + withAll(calls, 'call') + withAll(linkedIds, 'link') + withAll(aliasRoots, 'alias root');
+	const node = idMap.get(id);
+	/* that `mean(x)` calls `mean` is no news, only what the code does not tell is */
+	const lexeme = node && RNode.lexeme(node);
+	const targets = calls.filter(c => !NodeId.isBuiltIn(c) || !lexeme?.includes(NodeId.fromBuiltIn(c)));
+	return node === undefined ? bold('UNKNOWN: ' + JSON.stringify({ calls, linkedIds }), formatter)
+		: nodeString(id, formatter, idMap) + (targets.length > 0 ? ` → ${targets.map(c => nodeString(c, formatter, idMap)).join(', ')}` : '') + withAll(linkedIds, 'link') + withAll(aliasRoots, 'alias root');
 }
 
 /** Converts call context query results to an ASCII representation */

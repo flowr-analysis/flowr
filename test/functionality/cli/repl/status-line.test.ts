@@ -10,11 +10,12 @@ import { withTreeSitter } from '../../_helper/shell';
 
 const hint = ' · :query @config +repl.fancyOut=false to hide';
 
-function harness({ env = {}, isTTY = true, columns = 80, fancyOut = true }: { env?: NodeJS.ProcessEnv, isTTY?: boolean, columns?: number, fancyOut?: boolean } = {}) {
+function harness({ env = {}, isTTY = true, columns = 80, fancyOut = true, quickStats = false }: { quickStats?: boolean, env?: NodeJS.ProcessEnv, isTTY?: boolean, columns?: number, fancyOut?: boolean } = {}) {
 	const writes: string[] = [];
 	const clock = { time: 0 };
 	const config = FlowrConfig.amend(FlowrConfig.default(), c => {
 		c.repl.fancyOut = fancyOut;
+		c.repl.quickStats = quickStats;
 	});
 	const status = createStatusLine(config, { env, now: () => clock.time, stdout: { isTTY, columns, write: s => writes.push(s) } });
 	return { status, writes, clock, text: () => writes.map(w => stripAnsi(w.replace('\r\x1b[2K', '')).replace(hint, '')) };
@@ -63,6 +64,19 @@ describe('REPL status line', () => {
 		const [bar, legend] = stripAnsi(status?.overview() ?? '').split('\n');
 		assert.strictEqual(bar, '█'.repeat(60));
 		assert.strictEqual(legend, '■ parse 1.0s (25%)  ■ dataflow 1.0s (25%)  ■ evaluate 2.0s (50%)');
+	});
+
+	test('the overview names the places that took the longest', () => {
+		const { status, clock } = harness({ quickStats: true });
+		for(const [line, ms] of [[1, 10], [2, 400], [3, 20], [2, 100], [4, 30]]) {
+			status?.report(AnalysisPhase.Dataflow, { file: '/a/b.R', line });
+			clock.time += ms;
+		}
+		status?.report(AnalysisPhase.Evaluate, { task: '@linter' });
+		clock.time += 1;
+		const [, legend, hottest] = stripAnsi(status?.overview() ?? '').split('\n');
+		assert.strictEqual(legend, '■ dataflow 0.6s (100%)');
+		assert.strictEqual(hottest, 'hottest: dataflow b.R:2 (500\u2009ms), dataflow b.R:4 (30\u2009ms), dataflow b.R:3 (20\u2009ms)');
 	});
 
 	test('there is no overview if nothing was analyzed', () => {

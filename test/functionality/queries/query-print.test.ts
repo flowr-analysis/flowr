@@ -4,6 +4,7 @@ import { asciiSummaryOfQueryResult, executeQueries, type Query } from '../../../
 import { FlowrAnalyzerBuilder } from '../../../src/project/flowr-analyzer-builder';
 import { requestFromInput } from '../../../src/r-bridge/retriever';
 import { voidFormatter } from '../../../src/util/text/ansi';
+import { CallTargets } from '../../../src/queries/catalog/call-context-query/identify-link-to-last-call-relation';
 import { LinterOutputFormat } from '../../../src/linter/linter-output';
 import { withTreeSitter } from '../_helper/shell';
 
@@ -38,6 +39,11 @@ describe('Query summaries', withTreeSitter(parser => {
 	test('calls are listed one per line up to the limit', async() => {
 		const summary = await summaryOf('f(\n  1\n)\nf(2)\nf(3)', { type: 'call-context', callName: 'f' }, 2);
 		assert.match(summary, /\(3 hits\):\n +╰ `f\( 1 \)` \(L\.1\)\n +╰ `f\(2\)` \(L\.4\)\n +\.\.\. 1 more/);
+	});
+
+	test('a call only names the targets its code does not tell', async() => {
+		const summary = await summaryOf('library(car)\nAnova(x)\nfoo(y)\nmean(z)', { type: 'call-context', callName: '^(Anova|foo|mean)$', callTargets: CallTargets.MustIncludeGlobal });
+		assert.match(summary, /╰ `Anova\(x\)` \(L\.2\)( → car::Anova)?\n +╰ `foo\(y\)` \(L\.3\) → unknown function\n +╰ `mean\(z\)` \(L\.4\)\n/);
 	});
 
 	test('a machine-readable result is never shortened', async() => {

@@ -2,15 +2,16 @@ import type readline from 'readline';
 import type { EventEmitter } from 'events';
 import type { FlowrConfig } from '../../config';
 import { Terminal, type TerminalOutput, type TerminalStream } from './terminal';
+import { AnsiCursor, ansiFormatter, faint } from '../../util/text/ansi';
 
 export const defaultReplHint = ':help · Tab completes · :query @config +repl.hints=false to hide';
 
 /** ANSI that draws the dimmed `hint` and restores the cursor to where it was. */
 export function ghostHintShowSequence(hint: string): string {
-	return `\x1b7\x1b[2m${hint}\x1b[0m\x1b8`;
+	return AnsiCursor.Save + faint(hint, ansiFormatter) + AnsiCursor.Restore;
 }
 
-export const ghostHintClearSequence = '\x1b[0K';
+export const ghostHintClearSequence = AnsiCursor.EraseToLineEnd;
 
 export interface GhostHintIO {
 	stdin:  EventEmitter & TerminalStream;

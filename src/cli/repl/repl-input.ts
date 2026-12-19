@@ -3,13 +3,14 @@
  * @module
  */
 import fs from 'fs';
+import path from 'path';
 import type { ReadonlyFlowrAnalysisProvider } from '../../project/flowr-analyzer';
 import { FlowrInlineTextFile } from '../../project/context/flowr-file';
 import { requestFromInput, type RParseRequest } from '../../r-bridge/retriever';
 import { gitHubLogin, httpsFetcher } from '../../util/fetch';
 import { errorMessage } from '../../queries/query';
 import type { ReplCodeCommandInformation } from './commands/repl-main';
-import { filePathOf, handlePathLikeInput, respectsProtocols, urlOf } from './path-input';
+import { filePathOf, handlePathLikeInput, pathOfFileProtocol, respectsProtocols, urlOf } from './path-input';
 
 const MaxUrlBytes = 64 * 1024 * 1024;
 const GitHubFilePage = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/blob\//;
@@ -35,11 +36,11 @@ const JsonFile = /\.json(\.txt)?([?#]|$)/i;
 /** The text of the query file `input` names with a path or a URL, `undefined` if it names none. With `orCode`, it may name code as well, so only json counts. */
 export async function readQueryFile(input: string, orCode: boolean, { analyzer, remote }: Pick<ReplCodeCommandInformation, 'analyzer' | 'remote'>): Promise<string | undefined> {
 	const url = urlOf(input);
-	const path = url ?? filePathOf(input);
-	if(path === undefined || !respectsProtocols(analyzer.flowrConfig) || (orCode && !JsonFile.test(path))) {
+	const file = url ?? filePathOf(input);
+	if(file === undefined || !respectsProtocols(analyzer.flowrConfig) || (orCode && !JsonFile.test(file))) {
 		return undefined;
 	}
-	return url === undefined ? fs.readFileSync(path, 'utf8') : readUrl(url, remote);
+	return url === undefined ? fs.readFileSync(file, 'utf8') : readUrl(url, remote);
 }
 
 /**
@@ -59,6 +60,11 @@ export async function analyzeInput({ output, analyzer, remote }: Omit<ReplCodeCo
 	const request: RParseRequest = asCode ? { request: 'text', content: input } : url !== undefined ? { request: 'file', content: url } : requestFromInput(target);
 	if(analyzerHasTarget(analyzer, request)) {
 		return true;
+	}
+	const root = asCode ? undefined : pathOfFileProtocol(target);
+	if(root && path.resolve(root) === path.parse(path.resolve(root)).root) {
+		output.stderr(`refusing to analyze all of '${root}', please name a folder or a file in it`);
+		return false;
 	}
 	let file: FlowrInlineTextFile | undefined;
 	try {

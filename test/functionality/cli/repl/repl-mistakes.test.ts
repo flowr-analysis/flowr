@@ -2,10 +2,10 @@ import { afterAll, assert, beforeAll, describe, test } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { computeCompletions, replProcessAnswer } from '../../../../src/cli/repl/core';
+import { completionSuggestion, computeCompletions, replCompleter, replProcessAnswer } from '../../../../src/cli/repl/core';
 import { FlowrConfig } from '../../../../src/config';
 import { FlowrAnalyzerBuilder } from '../../../../src/project/flowr-analyzer-builder';
-import { voidFormatter } from '../../../../src/util/text/ansi';
+import { FontStyles, markdownFormatter, voidFormatter } from '../../../../src/util/text/ansi';
 import { withTreeSitter } from '../../_helper/shell';
 
 describe('What users get wrong in the repl', withTreeSitter(parser => {
@@ -32,6 +32,7 @@ describe('What users get wrong in the repl', withTreeSitter(parser => {
 		[':query @dependencies',                        'No R code to analyze'],
 		[':df# file://$/none.R',                        'Path does not exist'],
 		[':query @dependencies file://$/none.R',        'Path does not exist'],
+		[':df# file:///',                               'refusing to analyze all of'],
 		[':df# $/empty',                                'No R code found in'],
 		[':df# x <- (',                                 'syntax errors'],
 		[':query @linter rules:nope x <- 1',            'Invalid linting rule name(s): nope'],
@@ -48,6 +49,31 @@ describe('What users get wrong in the repl', withTreeSitter(parser => {
 		const { out, err } = await run(line);
 		assert.include(`${out}\n${err}`, expected);
 		assert.notMatch(`${out}\n${err}`, /report a bug|issues\/new|rules failed/i);
+	});
+
+	test('a failure outside of a command is reported, and the statements after it still run', async() => {
+		const analyzer = await new FlowrAnalyzerBuilder().setParser(parser).build();
+		analyzer.parserInformation = () => {
+			throw new Error('broken parser');
+		};
+		const out: string[] = [];
+		const err: string[] = [];
+		await replProcessAnswer(analyzer, { formatter: voidFormatter, stdout: m => out.push(m), stderr: m => err.push(m), allowClipboard: false }, 'x <- 1; :help', false);
+		assert.include(err.join(), 'broken parser');
+		assert.include(out.join(), ':query');
+	});
+
+	test('a failing completion suggests nothing', () => {
+		/* stands for any defect in a completer */
+		const line = { length: 1 } as unknown as string;
+		assert.throws(() => computeCompletions(line, FlowrConfig.default()));
+		assert.deepStrictEqual(replCompleter(line, FlowrConfig.default()), [[], line]);
+		assert.strictEqual(completionSuggestion(line, FlowrConfig.default()), '');
+	});
+
+	test('markdown output takes every style', () => {
+		assert.strictEqual(markdownFormatter.format('x', { style: FontStyles.Underline }), 'x');
+		assert.strictEqual(markdownFormatter.format('x', { style: [FontStyles.Bold, FontStyles.Italic] }), '**_x_**');
 	});
 
 	test.each([

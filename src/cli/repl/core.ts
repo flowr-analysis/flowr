@@ -53,6 +53,16 @@ function isReplStatsLine(line: string): boolean {
 	return (text.startsWith(rawPrompt) ? text.slice(rawPrompt.length).trimStart() : text).startsWith('[REPL Stats]');
 }
 
+/** {@link computeCompletions} runs on every key, so no failure of it may end the repl. */
+function completionsOrNone(line: string, config: FlowrConfig): ReturnType<typeof computeCompletions> {
+	try {
+		return computeCompletions(line, config);
+	} catch(e) {
+		log.warn(`Failed to complete '${line}': ${(e as Error).message}`);
+		return [[], line];
+	}
+}
+
 /**
  * Every completion for `line`, the fragment of it they replace, the labels saying what each does, and the
  * display-only hints; {@link replCompleter} and {@link completionSuggestion} are the two views the terminal needs.
@@ -178,7 +188,7 @@ function completeRName(line: string): [string[], string, ReadonlyMap<string, str
  * option, so Tab shows the full menu and only completes when a single option remains (standard readline behavior).
  */
 export function replCompleter(line: string, config: FlowrConfig): [string[], string] {
-	const [completions, fragment, labels] = computeCompletions(line, config);
+	const [completions, fragment, labels] = completionsOrNone(line, config);
 	if(labels === undefined || completions.length <= 1) {
 		return [completions, fragment];
 	}
@@ -194,7 +204,7 @@ export function completionSuggestion(line: string, config: FlowrConfig): string 
 	if(line.length === 0) {
 		return '';
 	}
-	const [completions, fragment, , hints] = computeCompletions(line, config);
+	const [completions, fragment, , hints] = completionsOrNone(line, config);
 	// prefer an insertable completion; otherwise preview a display-only hint (e.g. a `<string>` type placeholder)
 	const best = completions[0] ?? hints?.[0];
 	if(best === undefined || !best.startsWith(fragment) || best.length <= fragment.length) {
@@ -445,7 +455,7 @@ async function replProcessStatement(output: ReplOutput, statement: string, analy
 			try {
 				activeWatcher = startWatching(watchPath, output, () => {
 					analyzer.context().files.getFileByPath(watchPath)?.invalidate();
-					void executeStatement(output, effective, analyzer, allowRSessionAccess, remote);
+					void reportingFailure(output, () => executeStatement(output, effective, analyzer, allowRSessionAccess, remote));
 				});
 				activeWatcher.unref();
 				activeWatcher.on('error', (err: Error) => {
@@ -473,7 +483,17 @@ export async function replProcessAnswer(analyzer: FlowrAnalyzer, output: ReplOut
 	const statements = splitAtEscapeSensitive(expr, false, /^;\s*:/);
 
 	for(const statement of statements) {
-		await replProcessStatement(output, statement.trim(), analyzer, allowRSessionAccess, remote);
+		await reportingFailure(output, () => replProcessStatement(output, statement.trim(), analyzer, allowRSessionAccess, remote));
+	}
+}
+
+/** Whatever goes wrong in `run`, the repl and the server go on. */
+async function reportingFailure(output: ReplOutput, run: () => Promise<void>): Promise<void> {
+	try {
+		await run();
+	} catch(e) {
+		log.error(`Failed to process the input: ${(e as Error)?.stack ?? String(e)}`);
+		output.stderr(`Failed to process the input: ${(e as Error)?.message ?? String(e)}`);
 	}
 }
 
@@ -513,7 +533,13 @@ export async function repl(
 		allowRSessionAccess = false
 	}: FlowrReplOptions) {
 	if(historyFile) {
-		rl.on('history', h => fs.writeFileSync(historyFile, h.filter(l => !isReplStatsLine(l)).join('\n'), { encoding: 'utf-8' }));
+		rl.on('history', h => {
+			try {
+				fs.writeFileSync(historyFile, h.filter(l => !isReplStatsLine(l)).join('\n'), { encoding: 'utf-8' });
+			} catch(e) {
+				log.warn(`Failed to write the repl history to ${historyFile}: ${(e as Error).message}`);
+			}
+		});
 	}
 
 	const ghostHint = installGhostHint(rl, analyzer.flowrConfig, { suggest: line => completionSuggestion(line, analyzer.flowrConfig) });

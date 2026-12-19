@@ -185,6 +185,14 @@ function hookSignalHandlers(engines: { engines: KnownEngines; default: keyof Kno
 	process.on('SIGTERM', end);
 }
 
+/** Work in the background that fails must not take a running session or server with it. */
+function surviveRejections() {
+	process.on('unhandledRejection', e => {
+		log.error(`Unhandled rejection: ${(e as Error)?.stack ?? String(e)}`);
+		console.error(`Something failed in the background: ${(e as Error)?.message ?? String(e)}`);
+	});
+}
+
 function getReplPlugins(config: FlowrConfig) {
 	const plugins = config.repl.plugins.filter(p => p !== 'flowr:default');
 	if(plugins.length !== config.repl.plugins.length) {
@@ -245,6 +253,7 @@ async function mainRepl() {
 		await printVersionRepl(defaultEngine);
 		const w = (x: string) => ansiFormatter.format(x, { color: Colors.White, effect: ColorEffect.Foreground, style: FontStyles.Italic });
 		console.log(w('use ') + ansiFormatter.format(':help', { color: Colors.White, effect: ColorEffect.Foreground, style: FontStyles.Bold })  + w(' to get a list of available commands.'));
+		surviveRejections();
 		await repl({ analyzer, allowRSessionAccess, ...(options['no-fs'] ? { historyFile: '' } : {}) });
 	}
 	exitSafe(0);
@@ -254,6 +263,7 @@ async function mainServer(useWebSocket: boolean) {
 	const config = createConfig();
 	const engines = await retrieveEngineInstances(config);
 	hookSignalHandlers(engines);
+	surviveRejections();
 	// the server stack (incl. the `ws` websocket library) is only loaded when actually running a server,
 	// so the common one-shot analysis path does not pay for evaluating it
 	const { FlowRServer } = await import('./repl/server/server');

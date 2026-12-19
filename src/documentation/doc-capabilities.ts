@@ -13,6 +13,7 @@ import { highlightR, renderRToken, escapeHtml, type KnownNames } from '../util/t
 import { DefaultMap } from '../util/collections/defaultmap';
 import { uniqueArray } from '../util/collections/arrays';
 import { BuiltInOperators } from '../dataflow/environments/default-builtin-config/base-operators';
+import { color, Colors } from '../util/text/ansi';
 
 const testSuites = Object.values(TestSuites);
 const maxSignatureTests = 3;
@@ -611,7 +612,7 @@ async function categoryHtml(info: CapabilityInformation, capability: FlowrCapabi
  */
 export async function capabilitiesAsHtml(parser: KnownParser, knownNames?: KnownNames): Promise<{ body: string, summary: ChildrenSummary & { total: number } }> {
 	if(!testSuites.some(s => fs.existsSync(s.details))) {
-		console.warn('\x1b[31mNo detailed test data available. Run the full tests (npm run test:full) to generate it.\x1b[m');
+		console.warn(color('No detailed test data available. Run the full tests (npm run test:full) to generate it.', Colors.Red));
 	}
 	const info: CapabilityInformation = { parser, info: obtainDetailedInfos(), tests: indexTestSources(), knownNames };
 	const categories: readonly FlowrCapability[] = flowrCapabilities.capabilities;

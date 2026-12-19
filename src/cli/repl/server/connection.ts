@@ -102,6 +102,7 @@ export class FlowRServerConnection {
 			.then(() => this.dispatch(request.message))
 			.catch(e => {
 				this.logger.error(`[${this.name}] Error while handling request: ${String(e)}`);
+				this.sendError(request.message.id, `Error while handling request: ${String(e)}`);
 			});
 	}
 
@@ -149,17 +150,16 @@ export class FlowRServerConnection {
 		}
 
 		const tempFile = tmp.fileSync({ postfix: '.R' });
-		const analyzer = await this.createAnalyzerForRequest(message, tempFile.name);
-
 		try {
+			const analyzer = await this.createAnalyzerForRequest(message, tempFile.name);
 			await this.sendFileAnalysisResponse(analyzer, message);
 		} catch(e) {
 			this.logger.error(`[${this.name}] Error while analyzing file ${message.filename ?? 'unknown file'}: ${String(e)}`);
 			this.sendError(message.id, `Error while analyzing file ${message.filename ?? 'unknown file'}: ${String(e)}`);
+		} finally {
+			// this is an interestingly named function that means "I am a callback that removes a file" - so this deletes the file
+			tempFile.removeCallback();
 		}
-
-		// this is an interestingly named function that means "I am a callback that removes a file" - so this deletes the file
-		tempFile.removeCallback();
 		this.invalidateTokens(message.invalidateToken);
 	}
 

@@ -7,11 +7,11 @@ import { FlowrAnalyzerBuilder } from '../../../src/project/flowr-analyzer-builde
 import { FlowrAnalyzerPackageVersionsOnDemandPlugin, packagesNamedIn } from '../../../src/project/plugins/package-version-plugins/flowr-analyzer-package-versions-on-demand-plugin';
 import { readTarEntries, TarError } from '../../../src/project/sigdb/on-demand/tar';
 import { recoverPackage, sanitizeRecovered } from '../../../src/project/sigdb/on-demand/package-sources';
-import { checkedUrl, isLocalHost, RefusedUrlError } from '../../../src/project/sigdb/on-demand/fetch';
+import { checkedUrl, type FetchBytes, isLocalHost, RefusedUrlError } from '../../../src/util/fetch';
 import { type ConfigPlugin, FlowrConfig } from '../../../src/config';
 import { makePlugin } from '../../../src/project/plugins/plugin-registry';
 import { ProjectKind } from '../../../src/project/context/project-kind';
-import { bioconductorSource, cranSource, GitHubSource, isPackageName, parseGitHubRemote, parsePackagesIndex, type FetchBytes, type OnDemandSource } from '../../../src/project/sigdb/on-demand/remote-sources';
+import { bioconductorSource, cranSource, GitHubSource, isPackageName, parseGitHubRemote, parsePackagesIndex, type OnDemandSource } from '../../../src/project/sigdb/on-demand/remote-sources';
 import { OnDemandRecoverer, type OnDemandOptions } from '../../../src/project/sigdb/on-demand/recoverer';
 import { TreeSitterExecutor } from '../../../src/r-bridge/lang-4.x/tree-sitter/tree-sitter-executor';
 import { Identifier } from '../../../src/dataflow/environments/identifier';

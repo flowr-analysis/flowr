@@ -39,6 +39,8 @@ export interface ReplCodeCommandInformation {
 	output:        ReplOutput,
 	analyzer:      FlowrAnalysisProvider
 	remainingArgs: string[]
+	/** Whether an (untrusted) client of the server runs the command, see {@link replProcessAnswer} */
+	remote:        boolean
 }
 
 /** Content of a single command in the repl. The command may execute an external script or simply call *flowR* functions. */

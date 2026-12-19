@@ -3,7 +3,8 @@
  * @module
  */
 import { prompt, rawPrompt } from './prompt';
-import { extractWatchPath, handlePathLikeInput, pathOfFileProtocol, watchProtocol } from './path-input';
+import { analyzeInput } from './repl-input';
+import { extractWatchPath, respectsProtocols, watchProtocol } from './path-input';
 import * as readline from 'readline';
 import { installGhostHint } from './ghost-hint';
 import { createStatusLine, type StatusLine } from './status-line';
@@ -354,15 +355,11 @@ async function runStatement(output: ReplOutput, statement: string, analyzer: Flo
 					if(processor.isCodeCommand) {
 						const args = processor.argsParser(remainingLine);
 						if(args.rCode) {
-							const rawPath = pathOfFileProtocol(args.rCode);
-							const alreadyKnown = rawPath !== undefined
-								&& analyzer.context().files.getFileByPath(rawPath) !== undefined;
-							if(!alreadyKnown) {
-								analyzer.reset();
-								analyzer.addRequest(handlePathLikeInput(output, args.rCode, analyzer.flowrConfig));
+							if(!await analyzeInput({ output, analyzer, remote }, args.rCode)) {
+								return;
 							}
 						}
-						await processor.fn({ output, analyzer, remainingArgs: args.remaining });
+						await processor.fn({ output, analyzer, remainingArgs: args.remaining, remote });
 					} else {
 						await processor.fn({ output, analyzer, remainingLine, allowRSessionAccess });
 					}
@@ -377,13 +374,13 @@ async function runStatement(output: ReplOutput, statement: string, analyzer: Flo
 		await tryExecuteRShellCommand({ output, analyzer, remainingLine: statement, allowRSessionAccess });
 	}
 
+	/* the stats go where the answers go, a terminal or a page alike */
+	const stat = (text: string) => output.stdout(`${output.formatter.format(text, { style: FontStyles.Italic, effect: ColorEffect.Foreground, color: Colors.White })}\n`);
+	if(analyzer.inspectContext().config.repl.quickStats) {
 		const overview = status?.overview();
 		if(overview !== undefined) {
 			output.stdout(overview);
 		}
-	/* the stats go where the answers go, a terminal or a page alike */
-	const stat = (text: string) => output.stdout(`${output.formatter.format(text, { style: FontStyles.Italic, effect: ColorEffect.Foreground, color: Colors.White })}\n`);
-	if(analyzer.inspectContext().config.repl.quickStats) {
 		stat(`[REPL Stats] Processed in ${Date.now() - time}ms`);
 		/* a browser has no memory usage of the process to tell */
 		const memoryUsage = typeof process === 'undefined' || typeof process.memoryUsage !== 'function' ? undefined : process.memoryUsage();
@@ -403,9 +400,10 @@ async function runStatement(output: ReplOutput, statement: string, analyzer: Flo
 }
 
 async function replProcessStatement(output: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean): Promise<void> {
-	stopWatching(output, !statement.includes(watchProtocol));
+	const watches = statement.includes(watchProtocol) && respectsProtocols(analyzer.flowrConfig);
+	stopWatching(output, !watches);
 
-	if(statement.includes(watchProtocol)) {
+	if(watches) {
 		const watchPath = extractWatchPath(statement);
 		const effective = toFileStatement(statement);
 		/* a watched file is analyzed again on every change, which the incremental dataflow analysis continues from the analysis before */

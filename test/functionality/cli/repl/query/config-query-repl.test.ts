@@ -156,7 +156,7 @@ describe('Config Query REPL Completions', () => {
 		label:               'all second level nodes, including the ones no default sets',
 		startingNewArg:      false,
 		splitLine:           ['+repl.'],
-		expectedCompletions: ['+repl.quickStats', '+repl.dfProcessorHeat', '+repl.hints', '+repl.plugins', '+repl.autoUseFileProtocol', '+repl.queryStats', '+repl.showPlugins', '+repl.fancyOut', '+repl.query'],
+		expectedCompletions: ['+repl.quickStats', '+repl.dfProcessorHeat', '+repl.hints', '+repl.plugins', '+repl.autoUseFileProtocol', '+repl.queryStats', '+repl.showPlugins', '+repl.fancyOut', '+repl.respectProtocols', '+repl.query'],
 	});
 	assertReplCompletions({ completer,
 		label:               'provides completion for a partial second level node',

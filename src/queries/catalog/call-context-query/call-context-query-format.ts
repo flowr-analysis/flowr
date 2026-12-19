@@ -136,9 +136,9 @@ const CallContextQueryLinkTo = Joi.alternatives([
 ]);
 
 /** Parses `<name> <code>`. Without a name, i.e. if there is only a file, the query has none either, which its validation then reports. */
-function callContextLineParser(_output: ReplOutput, line: readonly string[], _config: FlowrConfig): ParsedQueryLine<'call-context'> {
+function callContextLineParser(_output: ReplOutput, line: readonly string[], config: FlowrConfig): ParsedQueryLine<'call-context'> {
 	const [name] = line;
-	if(!name || (line.length === 1 && namesFile(name))) {
+	if(!name || (line.length === 1 && namesFile(name, config))) {
 		return { query: { type: 'call-context' } as CallContextQuery };
 	}
 	return { query: { type: 'call-context', callName: RString.unquote(name) }, rCode: queryLineCode(line) };

@@ -204,6 +204,7 @@ export interface FlowrConfig {
 		/** Whether a line redrawn in place tells what the analysis is busy with (default `true`); automatically disabled on non-interactive terminals */
 		fancyOut?:            boolean
 		/** Whether `file://`, `watch://`, and URLs name what to load (the default), everything is taken as code otherwise */
+		respectProtocols?:    boolean
 		query?: {
 			/** How much of a query result is listed (default 20 and 10), `0` lists everything */
 			limits?: BulletLimits
@@ -705,6 +706,7 @@ export const FlowrConfig = {
 				queryStats:          true,
 				showPlugins:         false,
 				fancyOut:            true,
+				respectProtocols:    true,
 				query:               { limits: { bullets: 20, subbullets: 10 } }
 			},
 			project:  { resolveUnknownPathsOnDisk: true, failOnInaccessiblePath: false, assumeImplicitEcho: true },
@@ -796,6 +798,7 @@ export const FlowrConfig = {
 			queryStats:          Joi.boolean().optional().description('Whether `:query` closes with the line stating how long the queries took (`:query*` never prints it).'),
 			showPlugins:         Joi.boolean().optional().description('Whether `:version` grays out the plugins that did not activate during the last analysis.'),
 			fancyOut:            Joi.boolean().optional().description('Whether a status line tells what the analysis is currently busy with, e.g. the file and line the dataflow analysis is at (automatically disabled on non-interactive terminals).'),
+			respectProtocols:    Joi.boolean().optional().description('Whether `file://`, `watch://`, and URLs (or what looks like a path) in a repl input name what to load (default), everything is taken as code otherwise.'),
 			query:               Joi.object({
 				limits: Joi.object({
 					bullets:    Joi.number().integer().min(0).optional().description('How many top-level bullets to list (default 20), 0 lists all.'),

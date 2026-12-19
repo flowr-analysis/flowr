@@ -236,7 +236,8 @@ export async function executeQueries<Base extends SupportedQueryTypes, VirtualAr
 	return results as unknown as QueryResults<Base>;
 }
 
-function errorMessage(e: unknown): string {
+/** The message of whatever was thrown. */
+export function errorMessage(e: unknown): string {
 	return e instanceof Error ? e.message : String(e);
 }
 
@@ -378,8 +379,8 @@ export const Query = {
 	 */
 	async one<Type extends SupportedQueryTypes>(this: void, data: BasicQueryData, query: QueryArgumentsWithType<Type>): Promise<SingleQueryResult<Type>> {
 		const definition = SupportedQueries[query.type] as SupportedQuery;
-		const result = await runExecutor(data, query.type, [query]);
 		data.analyzer.context().progress?.(AnalysisPhase.Evaluate, { task: `@${query.type}` });
+		const result = await runExecutor(data, query.type, [query]);
 		if(!definition.perQueryResults) {
 			return result as SingleQueryResult<Type>;
 		}

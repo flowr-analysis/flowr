@@ -1,4 +1,4 @@
-import type { ReplCodeCommand, ReplOutput } from './repl-main';
+import type { ReplCodeCommand, ReplCodeCommandInformation, ReplOutput } from './repl-main';
 import { ansiInfo, bold, ColorEffect, Colors, italic, faint } from '../../../util/text/ansi';
 import {
 	executeQueries,
@@ -9,27 +9,17 @@ import {
 	type SupportedQuery,
 	type SupportedQueryTypes,
 	VirtualQuerySchema,
-	asciiSummaryOfQueryResult
+	asciiSummaryOfQueryResult,
+	errorMessage
 } from '../../../queries/query';
 import { SupportedVirtualQueries } from '../../../queries/virtual-query/virtual-queries';
-import type { FlowrAnalysisProvider, ReadonlyFlowrAnalysisProvider } from '../../../project/flowr-analyzer';
+import type { ReadonlyFlowrAnalysisProvider } from '../../../project/flowr-analyzer';
 import { jsonReplacer } from '../../../util/json';
 import type { BaseQueryResult } from '../../../queries/base-query-format';
 import { closingQuote, splitAtEscapeSensitive, unescapeArg } from '../../../util/text/args';
 import { Record } from '../../../util/record';
-import { requestFromInput } from '../../../r-bridge/retriever';
 import { unescapeRString } from '../../../dataflow/eval/values/string/string-constants';
-import { handlePathLikeInput } from '../path-input';
-
-/**
- * Whether the analyzer already holds exactly `input` as its sole request, so a prior analysis (e.g. a
- * dataflow computed via `:df#`) can be reused instead of being discarded by a reset.
- */
-function analyzerHasTarget(analyzer: ReadonlyFlowrAnalysisProvider, input: string): boolean {
-	const requested = requestFromInput(input);
-	const current = analyzer.inspectContext().files.loadingOrder.getUnorderedRequests();
-	return current.length === 1 && current[0].request === requested.request && current[0].content === requested.content;
-}
+import { analyzeInput, readQueryFile } from '../repl-input';
 
 function printQueryHelp(output: ReplOutput) {
 	output.stderr(`Format: ${italic(':query <query> <code>', output.formatter)}`);
@@ -39,6 +29,7 @@ function printQueryHelp(output: ReplOutput) {
 	output.stdout(`If you want to run the linter on a project use:\n    ${bold(':query @linter file://<path>', output.formatter)} (or ${bold('watch://<path>', output.formatter)} to re-run on changes).`);
 	output.stdout(ansiInfo('Otherwise, you can also directly pass the query json. Then, the query is an array of query objects to represent multiple queries.'));
 	output.stdout(ansiInfo('The example') + italic(String.raw`:query "[{\"type\": \"call-context\", \"callName\": \"mean\" }]" mean(1:10)`, output.formatter, { color: Colors.White, effect: ColorEffect.Foreground }) + ansiInfo('would return the call context of the mean function.'));
+	output.stdout(`Both also work from a json file, which may be a path or an https:// URL: ${bold(':query <queries.json> <code>', output.formatter)} runs all of its queries, ${bold(':query @<type> <queries.json> <code>', output.formatter)} only those of the type.`);
 	output.stdout('Please have a look at the wiki for more info: https://github.com/flowr-analysis/flowr/wiki/Query-API');
 }
 
@@ -128,7 +119,20 @@ export function validateQueries(output: ReplOutput, queries: readonly Query[]): 
 	return true;
 }
 
-async function processQueryArgs(output: ReplOutput, analyzer: FlowrAnalysisProvider, remainingArgs: string[]): Promise<undefined | { parsedQuery: Query[], query: QueryResults, analyzer: ReadonlyFlowrAnalysisProvider }> {
+/** A query as a file states it, `query` is what a compound query combines */
+type QueryInFile = { readonly type?: string, readonly query?: string };
+
+/** The queries in the text of a json file. With a `type` only those of this type, which then do not have to state it. */
+function parseQueryFile(text: string, type: string | undefined): Query[] {
+	const queries = [JSON.parse(text) as QueryInFile | QueryInFile[]].flat();
+	const ofType = type === undefined ? queries : queries.map(q => ({ type, ...q })).filter(q => q.type === type || q.query === type);
+	if(ofType.length === 0) {
+		throw new Error(`it holds no ${type === undefined ? '' : `@${type} `}query`);
+	}
+	return ofType as Query[];
+}
+
+async function processQueryArgs({ output, analyzer, remainingArgs, remote }: ReplCodeCommandInformation): Promise<undefined | { parsedQuery: Query[], query: QueryResults, analyzer: ReadonlyFlowrAnalysisProvider }> {
 	const query = remainingArgs.shift();
 
 	if(!query) {
@@ -147,7 +151,23 @@ async function processQueryArgs(output: ReplOutput, analyzer: FlowrAnalysisProvi
 
 	let parsedQuery: Query[];
 	let input: string | undefined;
-	if(query.startsWith('@')) {
+	const type = query.startsWith('@') ? query.slice(1) : undefined;
+	const file = type === undefined ? query : remainingArgs[0] ?? '';
+	let queryFile: Query[] | undefined;
+	try {
+		const text = await readQueryFile(file, type !== undefined, { analyzer, remote });
+		queryFile = text === undefined ? undefined : parseQueryFile(text, type);
+	} catch(e) {
+		output.stderr(`Can not read the queries of ${bold(file, output.formatter)}: ${errorMessage(e)}`);
+		return;
+	}
+	if(queryFile !== undefined) {
+		parsedQuery = queryFile;
+		if(!validateQueries(output, parsedQuery)) {
+			return;
+		}
+		input = remainingArgs.slice(type === undefined ? 0 : 1).join(' ').trim();
+	} else if(query.startsWith('@')) {
 		const queryName = query.slice(1);
 		const queryObj = SupportedQueries[queryName as keyof typeof SupportedQueries] as SupportedQuery;
 		if(queryObj?.fromLine) {
@@ -170,15 +190,12 @@ async function processQueryArgs(output: ReplOutput, analyzer: FlowrAnalysisProvi
 		input = remainingArgs.join(' ').trim();
 	} else {
 		parsedQuery = [{ type: 'call-context', callName: query }];
+		input = remainingArgs.join(' ').trim();
 	}
 
 	if(input) {
-		input = unwrapQuotedInput(input);
-		input = handlePathLikeInput(output, input, analyzer.flowrConfig);
-		// reuse a prior analysis (e.g. a dataflow from :df#) when the target is unchanged
-		if(!analyzerHasTarget(analyzer, input)) {
-			analyzer.reset();
-			analyzer.addRequest(input);
+		if(!await analyzeInput({ output, analyzer, remote }, unwrapQuotedInput(input))) {
+			return;
 		}
 	}
 
@@ -241,9 +258,10 @@ export const queryCommand: ReplCodeCommand = {
 	aliases:       [],
 	script:        false,
 	argsParser:    parseQueryArgs,
-	fn:            async({ output, analyzer, remainingArgs }) => {
+	fn:            async(information) => {
+		const { output } = information;
 		const totalStart = Date.now();
-		const results = await processQueryArgs(output, analyzer, remainingArgs);
+		const results = await processQueryArgs(information);
 		const totalEnd = Date.now();
 		if(results) {
 			output.stdout(await asciiSummaryOfQueryResult(output.formatter, totalEnd - totalStart, results.query, results.analyzer, results.parsedQuery));
@@ -258,8 +276,9 @@ export const queryStarCommand: ReplCodeCommand = {
 	aliases:       [],
 	script:        false,
 	argsParser:    parseQueryArgs,
-	fn:            async({ output, analyzer, remainingArgs }) => {
-		const results = await processQueryArgs(output, analyzer, remainingArgs);
+	fn:            async(information) => {
+		const { output } = information;
+		const results = await processQueryArgs(information);
 		if(results) {
 			const json = Record.map(results.query, ([query, queryResults]: [SupportedQueryTypes, BaseQueryResult]) =>
 				[query, (SupportedQueries[query] as SupportedQuery)?.jsonFormatter?.(queryResults) ?? queryResults]

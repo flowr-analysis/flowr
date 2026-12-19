@@ -7,6 +7,7 @@ import { fileProtocol } from '../../r-bridge/retriever';
 import type { FlowrConfig } from '../../config';
 import type { ReplOutput } from './commands/repl-main';
 import { ansiInfo, bold } from '../../util/text/ansi';
+import { isUrl } from '../../util/text/strings';
 import { closingQuote } from '../../util/text/args';
 
 /** Prefix of an input that is to be re-analyzed whenever the file changes, the counterpart of {@link fileProtocol}. */
@@ -47,6 +48,12 @@ function pathOf(input: string): string | undefined {
 	return startsAsString && !fs.existsSync(path.replace(fileProtocol, '')) ? undefined : path;
 }
 
+/** The unquoted path `input` names, with the {@link fileProtocol} or as it looks like a path, `undefined` for any other input. */
+export function filePathOf(input: string): string | undefined {
+	const path = pathOf(input);
+	return pathOfFileProtocol(input) ?? (path !== undefined && looksLikePath(path, input) ? path : undefined);
+}
+
 /** The unquoted path of an input that uses the {@link fileProtocol}, `undefined` for any other input. */
 export function pathOfFileProtocol(input: string): string | undefined {
 	const path = pathOf(input);
@@ -80,10 +87,24 @@ function looksLikePath(path: string, input: string): boolean {
 	return (path === input ? /^[^\s()]+\/[^\s()]+$/.test(path) : path.includes('/')) && fs.existsSync(path);
 }
 
+/** The URL `input` is, quoted or not, `undefined` for any other input. */
+export function urlOf(input: string): string | undefined {
+	const url = pathOf(input);
+	return url !== undefined && isUrl(url) ? url : undefined;
+}
+
+/** Whether the repl config lets protocols and paths name what to load, see {@link FlowrConfig.repl.respectProtocols}. */
+export function respectsProtocols(config: FlowrConfig): boolean {
+	return config.repl.respectProtocols !== false;
+}
+
 /** Whether `input`, quoted or not, names a file: with a protocol or because it looks like a path. */
-export function namesFile(input: string): boolean {
+export function namesFile(input: string, config: FlowrConfig): boolean {
+	if(!respectsProtocols(config)) {
+		return false;
+	}
 	const path = pathOf(input);
-	return path !== undefined && (path.startsWith(fileProtocol) || path.startsWith(watchProtocol) || looksLikePath(path, input));
+	return path !== undefined && (path.startsWith(fileProtocol) || path.startsWith(watchProtocol) || isUrl(path) || looksLikePath(path, input));
 }
 
 /** The input to analyze: one that looks like a path, quoted or not, gets the {@link fileProtocol}, unless the repl config says not to. */

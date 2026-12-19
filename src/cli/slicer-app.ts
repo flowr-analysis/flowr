@@ -54,8 +54,11 @@ async function getSlice() {
 	guard(options.input !== undefined, 'input must be given');
 	guard(options.criterion !== undefined, 'a slicing criterion must be given');
 
-	const config = (options['config-json'] ? FlowrConfig.parse(options['config-json']) : undefined)
-		?? FlowrConfig.fromFile(options['config-file'] && path.resolve(options['config-file']));
+	const config = options['config-json'] ? FlowrConfig.parse(options['config-json'])
+		: FlowrConfig.fromFile(options['config-file'] && path.resolve(options['config-file']));
+	if(config === undefined) {
+		throw new Error('the given --config-json is invalid');
+	}
 
 	await slicer.init(
 		options['input-is-text']

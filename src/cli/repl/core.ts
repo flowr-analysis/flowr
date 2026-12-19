@@ -262,7 +262,6 @@ export function toFileStatement(statement: string): string {
 /** What the REPL needs of a watcher, met by `fs.watch` and by the polling fallback alike. */
 export interface ReplWatcher {
 	close(): void
-	unref(): void
 	on(event: 'error', listener: (err: Error) => void): unknown
 }
 let activeWatcher: ReplWatcher | undefined;
@@ -308,9 +307,9 @@ function pollWatch(watchPath: string, onChange: () => void, intervalMs = 250): R
 			onChange();
 		}
 	}, intervalMs);
+	timer.unref();
 	const watcher: ReplWatcher = {
 		close: () => clearInterval(timer),
-		unref: () => timer.unref(),
 		on:    () => watcher
 	};
 	return watcher;
@@ -326,21 +325,44 @@ export function startWatching(
 	const faint = (s: string) => output.formatter.format(s, { style: FontStyles.Faint });
 	const isDir = fs.existsSync(watchPath) && fs.statSync(watchPath).isDirectory();
 	let debounce: ReturnType<typeof setTimeout> | undefined;
+	let watcher: ReplWatcher;
+	/* many editors save by replacing the file, while its watcher stays with the replaced one */
+	let moved = false;
 	const onChange = () => {
 		clearTimeout(debounce);
 		debounce = setTimeout(() => {
+			if(moved) {
+				moved = false;
+				watcher.close();
+				watcher = watch();
+			}
 			output.stdout(faint(`\nChange detected in '${watchPath}', re-running...`));
 			onFire();
 		}, 50);
 	};
-	let watcher: ReplWatcher;
-	try {
-		watcher = watchImpl(watchPath, { recursive: isDir }, onChange);
-	} catch{
-		watcher = pollWatch(watchPath, onChange);
+	let onError: (err: Error) => void = () => {};
+	function watch(): ReplWatcher {
+		try {
+			const created = watchImpl(watchPath, { recursive: isDir }, event => {
+				moved ||= event === 'rename' && !isDir;
+				onChange();
+			});
+			created.on('error', e => onError(e));
+			created.unref();
+			return created;
+		} catch{
+			return pollWatch(watchPath, onChange);
+		}
 	}
+	watcher = watch();
 	output.stdout(faint(`Watching ${isDir ? 'folder' : 'file'} '${watchPath}'. Press Ctrl+C or enter another command to stop.`));
-	return watcher;
+	return {
+		close: () => {
+			clearTimeout(debounce);
+			watcher.close();
+		},
+		on: (_, listener) => onError = listener
+	};
 }
 
 /** Runs the statement, with a {@link StatusLine.create|status line} if its output goes to the terminal. */
@@ -441,6 +463,10 @@ async function runStatement(output: ReplOutput, statement: string, analyzer: Flo
 
 async function replProcessStatement(output: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean): Promise<void> {
 	const watches = statement.includes(watchProtocol) && respectsProtocols(analyzer.flowrConfig);
+	if(watches && remote) {
+		output.stderr(`${watchProtocol} is only available in a local session, not to clients of the server\n`);
+		return;
+	}
 	stopWatching(output, !watches);
 
 	if(watches) {
@@ -457,7 +483,6 @@ async function replProcessStatement(output: ReplOutput, statement: string, analy
 					analyzer.context().files.getFileByPath(watchPath)?.invalidate();
 					void reportingFailure(output, () => executeStatement(output, effective, analyzer, allowRSessionAccess, remote));
 				});
-				activeWatcher.unref();
 				activeWatcher.on('error', (err: Error) => {
 					output.stderr(`Watch error for '${watchPath}': ${err.message}`);
 					stopWatching(output, false);
@@ -544,8 +569,14 @@ export async function repl(
 
 	const ghostHint = GhostHint.install(rl, analyzer.flowrConfig, { suggest: line => completionSuggestion(line, analyzer.flowrConfig) });
 
+	/* a paste or a pipe gives all of its lines at once, and the end of the input closes right after them, so they wait here for their turn */
+	const lines: string[] = [];
+	let closed = false;
+	let wake = () => {};
+
 	let sigintCount = 0;
 	rl.on('SIGINT', () => {
+		lines.length = 0;
 		process.stdout.write('\n');
 		if(activeWatcher !== undefined) {
 			stopWatching(output);
@@ -566,36 +597,51 @@ export async function repl(
 		rl.prompt();
 	});
 
+	rl.on('line', line => {
+		if(isReplStatsLine(line)) {
+			// copied REPL output, not input: keep it out of the history and do not run it
+			(rl as unknown as { history?: string[] }).history?.shift();
+		} else {
+			lines.push(line);
+		}
+		wake();
+	});
+
 	rl.on('close', () => {
-		stopWatching(output, false);
-		exitSafe(0);
+		closed = true;
+		wake();
 	});
 
 	// the incredible repl :D, we kill it with ':quit'
 
-	// noinspection InfiniteLoopJS
-	while(true) {
-		await new Promise<void>((resolve, reject) => {
-			rl.question(activeWatcher !== undefined ? '' : prompt(), answer => {
-				ghostHint.clear();
-				sigintCount = 0;
-				if(isReplStatsLine(answer)) {
-					// copied REPL output, not input: keep it out of the history and do not run it
-					(rl as unknown as { history?: string[] }).history?.shift();
-					resolve();
-					return;
-				}
-				rl.pause();
-				replProcessAnswer(analyzer, output, answer, allowRSessionAccess).then(() => {
-					rl.resume();
-					resolve();
-				}).catch(reject);
-			});
-			if(activeWatcher === undefined) {
+	while(!closed || lines.length > 0) {
+		const answer = lines.shift();
+		if(answer === undefined) {
+			const watching = activeWatcher !== undefined;
+			rl.setPrompt(watching ? '' : prompt());
+			rl.prompt();
+			if(!watching) {
 				ghostHint.show();
 			}
-		});
+			await new Promise<void>(resolve => {
+				wake = resolve;
+			});
+			continue;
+		}
+		ghostHint.clear();
+		sigintCount = 0;
+		if(!closed) {
+			rl.pause();
+		}
+		await replProcessAnswer(analyzer, output, answer, allowRSessionAccess);
+		if(!closed) {
+			rl.resume();
+		}
+		// lets a Ctrl+C in before the next waiting line
+		await new Promise(resolve => setImmediate(resolve));
 	}
+	stopWatching(output, false);
+	exitSafe(0);
 }
 
 /** Loads the REPL history from the given file. */

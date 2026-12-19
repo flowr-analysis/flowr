@@ -10,7 +10,7 @@ import type { DeepReadonly } from 'ts-essentials';
 import type { Server } from './repl/server/net';
 import { flowrVersion, printVersionInformation } from '../util/version';
 import commandLineUsage from 'command-line-usage';
-import { lazyLog, log, setVerbose } from '../util/log';
+import { log, setVerbose } from '../util/log';
 import { ansiFormatter, ColorEffect, Colors, FontStyles, formatter, italic, setFormatter, voidFormatter } from '../util/text/ansi';
 import commandLineArgs from 'command-line-args';
 import { type EngineConfig, FlowrConfig, type KnownEngines } from '../config';
@@ -24,7 +24,6 @@ import { printVersionRepl } from './repl/print-version';
 import { defaultConfigFile, flowrMainOptionDefinitions, getScriptArguments, getScriptsText } from './flowr-main-options';
 import type { KnownParser } from '../r-bridge/parser';
 import fs from 'fs';
-import path from 'path';
 import { retrieveEngineInstances } from '../engines';
 import { FlowrAnalyzerBuilder } from '../project/flowr-analyzer-builder';
 import { SecureMode } from '../util/secure-mode';
@@ -79,7 +78,16 @@ export const optionHelp = [
 	{ header: 'Options', optionList: flowrMainOptionDefinitions }
 ];
 
-const options = commandLineArgs(flowrMainOptionDefinitions) as FlowrCliOptions;
+function parseOptions(): FlowrCliOptions {
+	try {
+		return commandLineArgs(flowrMainOptionDefinitions) as FlowrCliOptions;
+	} catch(e) {
+		console.error(`${(e as Error).message}, see --help for what is available`);
+		process.exit(1);
+	}
+}
+
+const options = parseOptions();
 
 setVerbose(options.verbose === true);
 log.debug(`flowR ${flowrVersion().toString()}, node ${process.version}, ${process.platform}/${process.arch}`);
@@ -99,31 +107,13 @@ if(options['no-ansi'] || (process.env.NO_COLOR !== undefined && process.env.NO_C
 }
 
 function createConfig(): FlowrConfig {
-	let config: FlowrConfig | undefined;
-
-	if(options['config-json']) {
-		const passedConfig = FlowrConfig.parse(options['config-json']);
-		if(passedConfig) {
-			lazyLog(log, 'info', () => `Using passed config ${JSON.stringify(passedConfig)}`);
-			config = passedConfig;
-		}
-	}
-	if(config == undefined) {
-		if(options['no-fs']) {
-			config = FlowrConfig.default();
-		} else {
-			if(options['config-file']) {
-				// validate it exists
-				if(!fs.existsSync(path.resolve(options['config-file']))) {
-					log.error(`Config file '${options['config-file']}' does not exist`);
-					process.exit(1);
-				}
-			}
-			// a file named by the user is trusted, a flowr.json found in the analyzed project is not
-			config = options['config-file']
-				? FlowrConfig.fromFile(path.resolve(options['config-file']))
-				: FlowrConfig.fromFile(defaultConfigFile, process.cwd(), options['trust-config']);
-		}
+	// a file named by the user is trusted, a flowr.json found in the analyzed project is not
+	const file = options['no-fs'] ? undefined : options['config-file'];
+	const given = options['config-json'] || (file && fs.readFileSync(file, 'utf8'));
+	let config = given ? FlowrConfig.parse(given)
+		: options['no-fs'] ? FlowrConfig.default() : FlowrConfig.fromFile(defaultConfigFile, process.cwd(), options['trust-config']);
+	if(config === undefined) {
+		throw new Error('the given config is invalid');
 	}
 
 	// for all options that we manually supply that have a config equivalent, set them in the config
@@ -185,8 +175,14 @@ function hookSignalHandlers(engines: { engines: KnownEngines; default: keyof Kno
 	process.on('SIGTERM', end);
 }
 
-/** Work in the background that fails must not take a running session or server with it. */
+/** Work in the background that fails must not take a running session or server with it, and without a reader there is nothing left to do. */
 function surviveRejections() {
+	process.stdout.on('error', (e: NodeJS.ErrnoException) => {
+		if(e.code !== 'EPIPE') {
+			throw e;
+		}
+		process.exit(0);
+	});
 	process.on('unhandledRejection', e => {
 		log.error(`Unhandled rejection: ${(e as Error)?.stack ?? String(e)}`);
 		console.error(`Something failed in the background: ${(e as Error)?.message ?? String(e)}`);

@@ -61,7 +61,7 @@ describe('watch-mode helpers', () => {
 			const closeFn = vi.fn();
 			const fakeWatch = vi.fn((_p: fs.PathLike, _o: object, cb: fs.WatchListener<string>) => {
 				storedCb = cb as (() => void);
-				return { close: closeFn } as unknown as fs.FSWatcher;
+				return { close: closeFn, on: vi.fn(), unref: vi.fn() } as unknown as fs.FSWatcher;
 			}) as unknown as typeof fs.watch;
 
 			const output = makeOutput();
@@ -81,9 +81,33 @@ describe('watch-mode helpers', () => {
 			vi.useRealTimers();
 		});
 
+		test('a replaced file is watched again, and nothing fires after closing', () => {
+			vi.useFakeTimers();
+			const fire: fs.WatchListener<string>[] = [];
+			const closeFn = vi.fn();
+			const fakeWatch = ((_p: fs.PathLike, _o: object, cb: fs.WatchListener<string>) => {
+				fire.push(cb);
+				return { close: closeFn, on: vi.fn(), unref: vi.fn() } as unknown as fs.FSWatcher;
+			}) as unknown as typeof fs.watch;
+			const onFire = vi.fn();
+			const watcher = startWatching('/tmp/test.R', makeOutput(), onFire, fakeWatch);
+			fire[0]('rename', 'test.R');
+			vi.advanceTimersByTime(100);
+			expect(fire.length).toBe(2);
+			expect(closeFn).toHaveBeenCalledTimes(1);
+			fire[1]('change', 'test.R');
+			vi.advanceTimersByTime(100);
+			expect(onFire).toHaveBeenCalledTimes(2);
+			fire[1]('change', 'test.R');
+			watcher.close();
+			vi.advanceTimersByTime(100);
+			expect(onFire).toHaveBeenCalledTimes(2);
+			vi.useRealTimers();
+		});
+
 		test('startWatching uses "folder" label when path is a directory', () => {
 			vi.spyOn(fs, 'statSync').mockReturnValue({ isDirectory: () => true } as unknown as fs.Stats);
-			const fakeWatch = vi.fn(() => ({ close: vi.fn() }) as unknown as fs.FSWatcher) as unknown as typeof fs.watch;
+			const fakeWatch = vi.fn(() => ({ close: vi.fn(), on: vi.fn(), unref: vi.fn() }) as unknown as fs.FSWatcher) as unknown as typeof fs.watch;
 
 			const output = makeOutput();
 			startWatching('/some/dir', output, vi.fn(), fakeWatch);

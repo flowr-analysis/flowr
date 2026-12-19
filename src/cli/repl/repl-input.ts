@@ -40,7 +40,14 @@ export async function readQueryFile(input: string, orCode: boolean, { analyzer, 
 	if(file === undefined || !respectsProtocols(analyzer.flowrConfig) || (orCode && !JsonFile.test(file))) {
 		return undefined;
 	}
-	return url === undefined ? fs.readFileSync(file, 'utf8') : readUrl(url, remote);
+	if(url !== undefined) {
+		return readUrl(url, remote);
+	}
+	if(!fs.statSync(file).isFile()) {
+		/* a pipe would block until someone writes to it */
+		throw new Error(`'${file}' is not a regular file`);
+	}
+	return fs.readFileSync(file, 'utf8');
 }
 
 /**

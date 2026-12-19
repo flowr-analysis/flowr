@@ -16,10 +16,10 @@ describe('Remote REPL access', () => {
 	 * Commands that spawn processes, write files, or change global state must be `localOnly`.
 	 */
 	test(label('every command is classified for remote access', ['name-normal'], ['other']), () => {
-		const localOnly = ['benchmark', 'signature', 'slicer', 'summarizer'];
+		const localOnly = ['benchmark', 'quit', 'signature', 'slicer', 'summarizer'];
 		const remote = [
 			'controlflow', 'controlflow*', 'controlflowbb', 'controlflowbb*', 'dataflow', 'dataflow*', 'dataflowascii', 'dataflowsilent',
-			'dataflowsimple', 'dataflowsimple*', 'execute', 'help', 'normalize', 'normalize#', 'normalize*', 'parse', 'query', 'query*', 'quit', 'version'
+			'dataflowsimple', 'dataflowsimple*', 'execute', 'help', 'normalize', 'normalize#', 'normalize*', 'parse', 'query', 'query*', 'version'
 		];
 		const commands = Object.entries(getReplCommands());
 		assert.sameMembers(commands.filter(([, c]) => c.localOnly).map(([n]) => n), localOnly);
@@ -33,7 +33,7 @@ describe('Remote REPL access', () => {
 		return err.join('\n');
 	}
 
-	test.each([':slicer --help', ':benchmark --help', ':signature download', ':sig add /etc/passwd'])(label('%s is refused for server clients', ['name-normal'], ['other']), async expr => {
+	test.each([':quit', ':df# watch:///a.R', ':slicer --help', ':benchmark --help', ':signature download', ':sig add /etc/passwd'])(label('%s is refused for server clients', ['name-normal'], ['other']), async expr => {
 		assert.include(await run(expr, true), 'only available in a local session');
 	});
 

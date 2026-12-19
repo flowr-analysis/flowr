@@ -16,6 +16,7 @@ describe('What users get wrong in the repl', withTreeSitter(parser => {
 		fs.mkdirSync(path.join(dir, 'empty'));
 		fs.writeFileSync(path.join(dir, 'a b', 'q.json'), '[{ "type": "dependencies" }]');
 		fs.writeFileSync(path.join(dir, 'null.json'), 'null');
+		fs.mkdirSync(path.join(dir, 'pipe.json'));
 		fs.writeFileSync(path.join(dir, 'typeless.json'), '{ "query": "x" }');
 	});
 	afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -32,6 +33,8 @@ describe('What users get wrong in the repl', withTreeSitter(parser => {
 		[':query @dependencies',                        'No R code to analyze'],
 		[':df# file://$/none.R',                        'Path does not exist'],
 		[':query @dependencies file://$/none.R',        'Path does not exist'],
+		[':query $/pipe.json x <- 1',                   'is not a regular file'],
+		[`:df! ${'1+'.repeat(400)}1`,                   'can be drawn as text'],
 		[':df# file:///',                               'refusing to analyze all of'],
 		[':df# $/empty',                                'No R code found in'],
 		[':df# x <- (',                                 'syntax errors'],
@@ -78,7 +81,8 @@ describe('What users get wrong in the repl', withTreeSitter(parser => {
 
 	test.each([
 		[':df# "x <- \\"a;:b\\""'],
-		[':df# ~x']
+		[':df# ~x'],
+		[':df# source("$/empty")']
 	])('%s is code', async line => {
 		const { out, err } = await run(line);
 		assert.strictEqual(err, '');

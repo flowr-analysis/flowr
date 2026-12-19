@@ -28,9 +28,12 @@ function nodeString(nodeId: NodeId | { id: NodeId, info?: object }, formatter: O
 	if(NodeId.isBuiltIn(id)) {
 		return italic(id, formatter) + (info ? ` (${JSON.stringify(info)})` : '');
 	}
+	if(id === NodeId.unknownGlobal) {
+		return italic('unknown global', formatter);
+	}
 	const node = idMap.get(id);
 	if(node === undefined) {
-		return `UNKNOWN: ${id} (info: ${JSON.stringify(info)})`;
+		return `${italic('unknown node', formatter)} ${id}${info ? ` (${JSON.stringify(info)})` : ''}`;
 	}
 	return `${italic('`' + (RNode.lexeme(node) ?? 'UNKNOWN').replace(/\s*\n\s*/g, ' ') + '`', formatter)} (L.${SourceRange.getStartLine(node.location)}${info ? ', ' + JSON.stringify(info) : ''})`;
 }

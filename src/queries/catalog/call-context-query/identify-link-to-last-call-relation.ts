@@ -16,6 +16,7 @@ import { type ControlFlowGraph, CfgVertex } from '../../../control-flow/control-
 import { Resolve } from '../../../dataflow/environments/resolve-helper';
 import { RArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { Dataflow } from '../../../dataflow/graph/df-helper';
+import { uniqueArray } from '../../../util/collections/arrays';
 
 type KnownCalls = Map<NodeId, Required<DataflowGraphVertexFunctionCall>>;
 
@@ -40,49 +41,37 @@ export function satisfiesCallTargets(info: DataflowGraphVertexFunctionCall, grap
 	}
 	const callTargets = Dataflow.targetsOf(graph, info.id, EdgeType.Calls);
 
-	let builtIn = false;
-
 	/*
-     * a resolved call target that is itself a built-in - a base builtin or a loaded-package export
-     * like `ggplot2::ggplot` (added by `library()`) - is a global resolution, so such calls count
-     * as global for every call-context query (`callTargetNamespace` then narrows down to the package).
-     */
-	if(callTargets.some(t => NodeId.isBuiltIn(t))) {
-		builtIn = true;
-	}
-
-	if(info.environment !== undefined) {
-		/*
-         * for performance and scoping reasons, flowR will not identify the global linkage,
-         * including any potential built-in mapping.
-         */
-		const reResolved = Resolve.byName(info.name, info.environment);
-		if(reResolved?.some(t => NodeId.isBuiltIn(t.definedAt))) {
-			builtIn = true;
-		}
-	} else {
-		/* if we have a call with an unbound environment,
-         * this only happens if we are sure of built-in relations and want to save references
-         */
-		builtIn = true;
-	}
+	 * a resolved call target that is itself a built-in - a base builtin or a loaded-package export
+	 * like `ggplot2::ggplot` (added by `library()`) - is a global resolution, so such calls count
+	 * as global for every call-context query (`callTargetNamespace` then narrows down to the package).
+	 * For performance and scoping reasons, flowR does not link every call to its built-in, so those are resolved again.
+	 */
+	const builtIns = uniqueArray([
+		...callTargets,
+		...info.environment === undefined ? [] : Resolve.byName(info.name, info.environment)?.map(t => t.definedAt) ?? []
+	].filter(NodeId.isBuiltIn));
+	/* an unbound environment only happens if we are sure of built-in relations and want to save references */
+	const builtIn = builtIns.length > 0 || info.environment === undefined;
+	const globals = builtIns.length > 0 ? builtIns : [NodeId.unknownGlobal];
+	const locals = callTargets.filter(t => !NodeId.isBuiltIn(t));
 
 	switch(callTarget) {
 		case CallTargets.Any:
 			return callTargets;
 		case CallTargets.OnlyGlobal:
 			if(callTargets.every(NodeId.isBuiltIn)) {
-				return builtIn ? ['built-in'] : [];
+				return builtIn ? globals : [];
 			} else {
 				return 'no';
 			}
 		case CallTargets.MustIncludeGlobal:
-			return builtIn || callTargets.length === 0 ? [...callTargets, 'built-in'] : 'no';
+			return builtIn || callTargets.length === 0 ? [...locals, ...globals] : 'no';
 		case CallTargets.OnlyLocal:
 			return !builtIn && callTargets.length > 0 ? callTargets : 'no';
 		case CallTargets.MustIncludeLocal:
 			if(callTargets.length > 0) {
-				return builtIn ? [...callTargets, 'built-in'] : callTargets;
+				return builtIn ? [...locals, ...globals] : callTargets;
 			} else {
 				return 'no';
 			}

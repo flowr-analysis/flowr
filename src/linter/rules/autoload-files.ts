@@ -3,6 +3,7 @@ import { FileRole, FlowrInlineTextFile, FlowrTextFile } from '../../project/cont
 import { LintingRuleTag } from '../linter-tags';
 import type { MergeableRecord } from '../../util/objects';
 import { dirname, isAbsolute, join, normalize } from 'path';
+import { ForeignRegex } from '../../util/text/regex';
 
 export interface AutoloadFilesResult extends LintingResult {
 	readonly filePath: string;
@@ -18,7 +19,7 @@ export const AUTOLOAD_FILES = {
 	createSearch:        () => undefined as never,
 	processSearchResult: async(_elements, config, data) => {
 		const ctx = data.inspectContext();
-		const patterns = config.allowedFilePatterns.map(p => typeof p === 'string' ? new RegExp(p) : p);
+		const patterns = config.allowedFilePatterns.map(p => typeof p === 'string' ? ForeignRegex.compile(p) : p);
 		let startupFiles = ctx.files.getFilesByRole(FileRole.Startup).filter(f => !patterns.some(p => p.exec(f.path())));
 		if(config.allowEmptyFiles) {
 			// when allowing empty files, just ignore them in our search

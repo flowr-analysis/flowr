@@ -210,6 +210,11 @@ export interface FlowrConfig {
 			limits?: BulletLimits
 		}
 	}
+	/** Only for the server, as started with `--server` */
+	readonly server?: {
+		/** For how many milliseconds matching the regular expressions of requests may block the server at once (default 1000), `0` does not limit them */
+		readonly regexTimeout?: number
+	}
 	readonly project: {
 		resolveUnknownPathsOnDisk: boolean
 		failOnInaccessiblePath?:   boolean
@@ -806,6 +811,9 @@ export const FlowrConfig = {
 				}).optional().description('Limits how much of the result of a query is listed.')
 			}).optional().description('How `:query` presents results.')
 		}).description('Configuration options for the REPL.'),
+		server: Joi.object({
+			regexTimeout: securitySensitive(Joi.number().integer().min(0).optional()).description('For how many milliseconds matching the regular expressions of requests may block the server at once (default 1000), 0 does not limit them. The same holds for everything else in the process of the server, but nothing outside of it.')
+		}).optional().description('Configuration options for the server.'),
 		project: Joi.object({
 			resolveUnknownPathsOnDisk: Joi.boolean().optional().description('Whether to resolve unknown paths loaded by the r project disk when trying to source/analyze files.'),
 			failOnInaccessiblePath:    Joi.boolean().optional().description('Whether a directory that cannot be traversed during file discovery (e.g. due to permissions) aborts the analysis; when false (the default) such paths are logged and skipped.'),

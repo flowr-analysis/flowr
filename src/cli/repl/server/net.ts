@@ -1,3 +1,4 @@
+import { constants } from 'buffer';
 /** This is just a simple layer to allow me to mock the server's behavior in tests. */
 import net from 'net';
 import type WebSocket from 'ws';
@@ -45,7 +46,7 @@ export class WebSocketServerWrapper implements Server {
 	start(port: number) {
 		this.server = new WebSocketServer({
 			port,
-			maxPayload:   1024 * 1024 * 1024 * 1024,
+			maxPayload:   constants.MAX_STRING_LENGTH,
 			verifyClient: ({ origin }: { origin?: string }) => {
 				const allowed = isAllowedWebSocketOrigin(origin, this.allowedOrigins);
 				if(!allowed) {
@@ -92,7 +93,8 @@ export class WebSocketWrapper implements Socket {
 
 	on(event: 'data' | 'close' | 'error', listener: (data: Buffer) => void) {
 		if(event === 'data') {
-			this.socket.on('message', listener);
+			// a message of a WebSocket ends on its own
+			this.socket.on('message', (data: Buffer) => listener(Buffer.concat([data, Buffer.from('\n')])));
 		} else {
 			this.socket.on(event, listener);
 		}

@@ -11,6 +11,7 @@ import { uniqueArray } from '../../../util/collections/arrays';
 import fs from 'fs';
 import path from 'path';
 import type { BrandedNamespace } from '../../../dataflow/environments/identifier';
+import { ForeignRegex } from '../../../util/text/regex';
 
 export const libraryLog = log.getSubLogger({ name: 'flowr-analyzer-package-versions-library-plugin' });
 
@@ -93,7 +94,7 @@ export class FlowrAnalyzerPackageVersionsLibraryPlugin extends FlowrAnalyzerPack
 		if(!opts.enabled) {
 			return;
 		}
-		const only = opts.packages?.map(p => new RegExp(p)) ?? [];
+		const only = opts.packages?.map(p => ForeignRegex.compile(p)) ?? [];
 		/* walking the library directories is only worth it once something actually goes unresolved */
 		let roots: readonly string[] | undefined;
 		ctx.deps.addLazyResolver((name, existing) => {

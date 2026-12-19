@@ -1,5 +1,5 @@
 import { withShell } from '../_helper/shell';
-import { fakeSend, withSocket } from '../_helper/net';
+import { FakeServer, fakeSend, withSocket } from '../_helper/net';
 import type { FlowrHelloResponseMessage } from '../../../src/cli/repl/server/messages/message-hello';
 import type {
 	ExecuteEndMessage,
@@ -9,21 +9,28 @@ import type {
 import type {
 	FileAnalysisRequestMessage,
 	FileAnalysisResponseMessageCompact,
-	FileAnalysisResponseMessageJson
+	FileAnalysisResponseMessageJson,
+	FileAnalysisResponseMessageNQuads
 } from '../../../src/cli/repl/server/messages/message-analysis';
 import { jsonReplacer } from '../../../src/util/json';
 import { extractCfg } from '../../../src/control-flow/control-flow-graph';
 import { sanitizeAnalysisResults } from '../../../src/cli/repl/server/connection';
+import type { Query } from '../../../src/queries/query';
+import { Q } from '../../../src/search/flowr-search-builder';
 import type { QueryRequestMessage, QueryResponseMessage } from '../../../src/cli/repl/server/messages/message-query';
 import type { SliceRequestMessage, SliceResponseMessage } from '../../../src/cli/repl/server/messages/message-slice';
 import type { FlowrErrorMessage } from '../../../src/cli/repl/server/messages/message-error';
-import { assert, describe, test } from 'vitest';
+import { assert, describe, test, vi } from 'vitest';
 import { uncompact } from '../../../src/cli/repl/server/compact';
 import { getPlatform } from '../../../src/util/os';
 import { FlowrAnalyzerBuilder } from '../../../src/project/flowr-analyzer-builder';
 import { retrieveVersionInformation } from '../../../src/util/version';
 import { FlowrFile } from '../../../src/project/context/flowr-file';
 import { analyze } from '../_helper/analyzer';
+import { ForeignRegex } from '../../../src/util/text/regex';
+import { FlowRServer } from '../../../src/cli/repl/server/server';
+import { FlowrConfig } from '../../../src/config';
+import { TreeSitterExecutor } from '../../../src/r-bridge/lang-4.x/tree-sitter/tree-sitter-executor';
 
 describe('flowr', () => {
 	const skip = getPlatform() !== 'linux';
@@ -45,6 +52,52 @@ describe('flowr', () => {
 				}
 			}, 'Expected hello message to have the predefined format');
 		}));
+
+		test.skipIf(skip)('Messages do not have to arrive one per chunk', withSocket(shell, async socket => {
+			const message = (id: string) => `${JSON.stringify({ type: 'request-repl-execution', ansi: false, id, expression: ':parse "€"' })}\n`;
+			const all = Buffer.from(message('0') + message('1'));
+			const withinEuro = all.lastIndexOf(Buffer.from('€')) + 1;
+			socket.send(all.subarray(0, withinEuro));
+			socket.send(all.subarray(withinEuro));
+			await vi.waitFor(() => assert.deepStrictEqual(socket.getMessages().filter(m => m.type === 'end-repl-execution').map(m => m.id), ['0', '1']), 20_000);
+			const results = socket.getMessages().filter(m => m.type === 'response-repl-execution') as ExecuteIntermediateResponseMessage[];
+			assert.isTrue(['0', '1'].every(id => results.some(m => m.id === id && m.result.includes('€'))));
+		}));
+
+		test.skipIf(skip).each([
+			{ type: 'call-context', callName: '^(a+)+$' },
+			{ type: 'call-context', callName: '^(?=a)(a|aa)+$' },
+			{ type: 'does-call', call: '1@x', calls: { type: 'name', name: '^(a{1,20}){1,20}$' } },
+			{ type: 'search', search: Q.get({ name: '^(a+)+$', nameIsRegex: true }).build() }
+		] as Query[])('No regular expression blocks the server: %j', query => withSocket(shell, async socket => {
+			fakeSend<FileAnalysisRequestMessage>(socket, { type: 'request-file-analysis', id: '0', filetoken: 'x', content: `x <- function() ${'a'.repeat(42)}b()\nx()` });
+			await socket.waitForMessage('response-file-analysis');
+			fakeSend<QueryRequestMessage>(socket, { type: 'request-query', id: '1', filetoken: 'x', query: [query] });
+			fakeSend<QueryRequestMessage>(socket, { type: 'request-query', id: '2', filetoken: 'x', query: [{ type: 'call-context', callName: '^a+b$' }] });
+			await vi.waitFor(() => assert.strictEqual(socket.getMessages().at(-1)?.id, '2'), 20_000);
+			const [attack, usual] = socket.getMessages().slice(-2) as QueryResponseMessage[];
+			assert.include(JSON.stringify(attack.results), 'takes too long');
+			assert.notInclude(JSON.stringify(usual.results), 'takes too long');
+		})());
+
+		test.skipIf(skip)('The limit for regular expressions can be disabled, and is absent without a server', withSocket(shell, () => {
+			const isPlain = () => ForeignRegex.compile('a+').constructor === RegExp;
+			assert.isFalse(isPlain());
+			new FlowRServer({ [shell.name]: shell }, shell.name, false, FlowrConfig.setInConfig(FlowrConfig.default(), 'server.regexTimeout', 0), new FakeServer());
+			assert.isTrue(isPlain());
+			return Promise.resolve();
+		}));
+
+		test.skipIf(skip)('N-Quads hold the results of every step, whatever parsed the code', async() => {
+			await withSocket(new TreeSitterExecutor(), async socket => {
+				fakeSend<FileAnalysisRequestMessage>(socket, { type: 'request-file-analysis', id: '0', format: 'n-quads', content: 'x <- 1' });
+				await socket.waitForMessage('response-file-analysis');
+				const { results } = socket.getMessages().at(-1) as FileAnalysisResponseMessageNQuads;
+				assert.include(results.parse, '"binary_operator"');
+				assert.isNotEmpty(results.normalize);
+				assert.isNotEmpty(results.dataflow);
+			})();
+		});
 
 		test.skipIf(skip)('Process simple REPL Message', withSocket(shell, async socket => {
 			fakeSend<ExecuteRequestMessage>(socket, {
@@ -251,7 +304,7 @@ describe('flowr', () => {
 				id:              '43',
 				invalidateToken: 'super-token'
 			});
-			await socket.waitForMessage('response-file-analysis');
+			await vi.waitFor(() => assert.strictEqual(socket.getMessages().at(-1)?.id, '43'), 20_000);
 			const dropOnly = socket.getMessages(['hello', 'response-file-analysis', 'error', 'response-file-analysis'])[3] as FileAnalysisResponseMessageJson;
 			assert.strictEqual(dropOnly.id, '43', 'Expected the invalidation response to carry the request id');
 			assert.strictEqual(Object.keys(dropOnly.results).length, 0, 'Expected the drop-only request to be answered with empty results');

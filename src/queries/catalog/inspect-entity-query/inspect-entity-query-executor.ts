@@ -37,6 +37,7 @@ import { drawsOnDevice, inDevices, type PlotShowing, plotObjects, plotShowings }
 import { composesPlots, isPlotComponent } from '../dependencies-query/plot-objects';
 import { type Entity, type EntityDevice, type EntityLabel, type FacetValue, type InspectEntityQuery, type InspectEntityQueryResult, EntityKind } from './inspect-entity-query-format';
 import { Record } from '../../../util/record';
+import { ForeignRegex } from '../../../util/text/regex';
 
 interface Run {
 	readonly dataflow:     DataflowInformation
@@ -283,7 +284,7 @@ function searchedTexts(entity: Entity, key: string): readonly string[] {
 }
 
 function matches(pattern: string, texts: readonly string[]): boolean {
-	const regex = new RegExp(pattern, 'i');
+	const regex = ForeignRegex.compile(pattern, 'i');
 	return texts.some(t => regex.test(t));
 }
 

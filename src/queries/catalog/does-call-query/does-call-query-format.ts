@@ -20,6 +20,7 @@ import { transitiveLibraryCallees } from '../call-graph-query/expand-library-int
 import type { DataflowGraph } from '../../../dataflow/graph/graph';
 import { DfgVertex } from '../../../dataflow/graph/vertex';
 import { getAllLinkedFunctionDefinitions } from '../../../dataflow/internal/linker';
+import { ForeignRegex } from '../../../util/text/regex';
 
 /** Execute does call queries on the given analyzer. */
 export async function executeDoesCallQuery({ analyzer }: BasicQueryData, queries: readonly DoesCallQuery[]): Promise<DoesCallQueryResult> {
@@ -93,7 +94,7 @@ function holds(constraint: CallsConstraint, reached: readonly ReachedCall[]): bo
 		case 'calls-id':
 			return reached.some(c => c.id === constraint.id);
 		case 'name': {
-			const regex = constraint.nameExact ? undefined : new RegExp(constraint.name);
+			const regex = constraint.nameExact ? undefined : ForeignRegex.compile(constraint.name);
 			const matches = (name: BrandedIdentifier) => regex ? regex.test(String(name)) : name === constraint.name;
 			return reached.some(c => c.name !== undefined && matches(Identifier.getName(c.name)));
 		}

@@ -11,6 +11,7 @@ import { type LintingResult, type LintingRule, type LintQuickFixReplacement, Lin
 import { LintingRuleTag } from '../linter-tags';
 import { collectCalledNames, isS3MethodName } from './unused-definitions';
 import { Dataflow } from '../../dataflow/graph/df-helper';
+import { ForeignRegex } from '../../util/text/regex';
 
 export enum CasingConvention {
 	CamelCase       = 'camelCase',
@@ -51,7 +52,7 @@ function containsAlpha(s: BrandedIdentifier): boolean {
 }
 
 function withoutPrefix(identifier: BrandedIdentifier, ignorePrefix: string | undefined): string {
-	return ignorePrefix ? identifier.replace(new RegExp(`^(${ignorePrefix})`), '') : identifier;
+	return ignorePrefix ? identifier.replace(ForeignRegex.compile(`^(${ignorePrefix})`), '') : identifier;
 }
 
 /** Attempts to detect the possible casing conventions used in the given identifier and returns an array ordered by likelihood of the casing convention being correct. */

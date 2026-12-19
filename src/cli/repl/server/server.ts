@@ -2,11 +2,16 @@ import { FlowRServerConnection } from './connection';
 import { getUnnamedSocketName, sendMessage } from './send';
 import type { FlowrHelloResponseMessage } from './messages/message-hello';
 import type { FlowrErrorMessage } from './messages/message-error';
+import { timedRegex } from './timed-regex';
+import { ForeignRegex } from '../../../util/text/regex';
 import { type Server, type Socket, NetServer } from './net';
 import { FlowrLogger } from '../../../util/log';
 import type { FlowrConfig, KnownEngines } from '../../../config';
 import type { KnownParser } from '../../../r-bridge/parser';
 import { type VersionInformation, retrieveVersionInformation } from '../../../util/version';
+
+/** in milliseconds; not part of the default config, as another key there changes the short paths of shared links */
+const DefaultRegexTimeout = 1000;
 
 // we detach from the main logger so that it can have its own switch
 export const serverLog = new FlowrLogger({ name: 'server' });
@@ -29,6 +34,8 @@ export class FlowRServer {
 	private nameCounter = 0;
 
 	constructor(engines: KnownEngines, defaultEngine: keyof KnownEngines, allowRSessionAccess: boolean, config: FlowrConfig, server: Server = new NetServer()) {
+		const limit = config.server?.regexTimeout ?? DefaultRegexTimeout;
+		ForeignRegex.compileWith(limit > 0 ? timedRegex(limit) : undefined);
 		this.server = server;
 		this.server.onConnect(c => this.onConnect(c));
 		this.engines = engines;

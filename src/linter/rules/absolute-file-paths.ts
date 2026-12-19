@@ -23,6 +23,7 @@ import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { OtherPathFunctions } from '../../queries/catalog/dependencies-query/function-info/other-path-functions';
 import { Identifier } from '../../dataflow/environments/identifier';
 import { pathArgStringNode } from './file-path-validity';
+import { ForeignRegex } from '../../util/text/regex';
 
 export interface AbsoluteFilePathsResult extends LintingResult {
 	filePath: string,
@@ -144,7 +145,7 @@ export const ABSOLUTE_FILE_PATHS = {
 	processSearchResult: async(elements, config, data): Promise<{ results: AbsoluteFilePathsResult[], '.meta': AbsoluteFilePathsMetadata }> => {
 		const metadata: AbsoluteFilePathsMetadata = { totalConsidered: 0, totalUnknown: 0 };
 		const queryResults = elements.enrichmentContent(Enrichment.QueryData)?.queries;
-		const regex = config.absolutePathRegex ? new RegExp(config.absolutePathRegex) : undefined;
+		const regex = config.absolutePathRegex ? ForeignRegex.compile(config.absolutePathRegex) : undefined;
 		const { idMap } = await data.normalize();
 		const { graph } = await data.dataflow();
 		const ctx = data.inspectContext();

@@ -1,3 +1,5 @@
+import { constants } from 'buffer';
+import { StringDecoder } from 'string_decoder';
 import { sendMessage } from './send';
 import { answerForValidationError, validateBaseMessageFormat, validateMessage } from './validate';
 import {
@@ -72,7 +74,7 @@ export class FlowRServerConnection {
 		this.name = name;
 		/* no logger of its own, as the server would keep it after the connection is gone */
 		this.logger = serverLog;
-		this.socket.on('data', data => this.handleData(String(data)));
+		this.socket.on('data', data => this.handleData(data));
 		this.socket.on('error', e => this.logger.error(`[${this.name}] Error while handling connection: ${String(e)}`));
 		this.socket.on('close', () => {
 			this.fileMap.clear();
@@ -81,24 +83,40 @@ export class FlowRServerConnection {
 	}
 
 	private currentMessageBuffer = '';
+	/* a chunk may end within a character */
+	private readonly decoder = new StringDecoder('utf8');
 	/* requests of a single client share one analyzer, so we handle them one after another to avoid racing on it */
 	private requestQueue: Promise<void> = Promise.resolve();
-	private handleData(message: string) {
-		if(!message.endsWith('\n')) {
-			this.currentMessageBuffer += message;
-			this.logger.trace(`[${this.name}] Received partial message. Buffering ${this.currentMessageBuffer.length}.`);
+	/** Every message is a line, of which a chunk holds any number, or just a part of one. */
+	private handleData(data: Buffer) {
+		if(this.currentMessageBuffer.length + data.length > constants.MAX_STRING_LENGTH) {
+			this.currentMessageBuffer = '';
+			this.sendError(undefined, 'The message is too long.', true);
+			this.socket.end();
 			return;
 		}
-		message = this.currentMessageBuffer + message;
+		const [end, ...next] = this.decoder.write(data).split('\n');
+		this.currentMessageBuffer += end;
+		for(const start of next) {
+			const message = this.currentMessageBuffer;
+			this.currentMessageBuffer = start;
+			if(message.trim() !== '') {
+				this.handleMessage(message);
+			}
+		}
+	}
+
+	private handleMessage(message: string) {
 		lazyLog(this.logger, 'debug', () => `[${this.name}] Received message: ${message}`);
 
-		this.currentMessageBuffer = '';
 		const request = validateBaseMessageFormat(message);
 		if(request.type === 'error') {
 			answerForValidationError(this.socket, request);
 			return;
 		}
 		this.requestQueue = this.requestQueue
+			/* the other clients get their turn in between */
+			.then(() => new Promise<void>(resolve => setImmediate(resolve)))
 			.then(() => this.dispatch(request.message))
 			.catch(e => {
 				this.logger.error(`[${this.name}] Error while handling request: ${String(e)}`);

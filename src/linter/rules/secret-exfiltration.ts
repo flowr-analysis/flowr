@@ -28,6 +28,7 @@ import { taintCallName } from '../../taint-analysis/taint-visitor';
 import { createSecretAnalysis, Credential, CredentialNamePattern, DefaultSecretSinks, FileContent, FileTrust, Response, Secret, type SecretSink, SecretSinkClass } from '../../taint-analysis/predefined/secret-analysis';
 import { defaultCredentialValuePattern } from './no-leaked-credentials';
 import { FileInput, NetworkInput, securityAnalysis, UserInput } from '../../taint-analysis/predefined/security-analysis';
+import { ForeignRegex } from '../../util/text/regex';
 
 /** How a secret leaves the process, see {@link Leaks} */
 export enum SecretLeak { Exfiltration = 'exfiltration', Leakage = 'leakage', Url = 'url', Files = 'files', Process = 'process', Llm = 'llm' }
@@ -149,18 +150,18 @@ async function leakOf(data: ReadonlyFlowrAnalysisProvider, call: SecretSinkCall,
 export const SECRET_EXFILTRATION = {
 	createSearch:        () => Q.from([]),
 	processSearchResult: async(_elements, config, data) => {
-		const literal = new RegExp(config.credentialValuePattern);
+		const literal = ForeignRegex.compile(config.credentialValuePattern);
 		const info: Info = { graph: (await data.dataflow()).graph, idMap: (await data.normalize()).idMap, full: true, resolve: VariableResolve.Alias, ctx: data.inspectContext() };
 		const calls = new Map<NodeId, SecretSinkCall>();
 		const untrusted = new Set<NodeId>();
 		const analysis = createSecretAnalysis({
-			credentialNamePattern: new RegExp(config.credentialNamePattern, 'i'),
+			credentialNamePattern: ForeignRegex.compile(config.credentialNamePattern, 'i'),
 			sources:               config.sources,
 			declassifiers:         config.declassifiers,
 			sinks:                 config.sinks,
 			fileTrust:             config.fileTrust,
-			secretFiles:           config.secretFiles === '' ? undefined : new RegExp(config.secretFiles),
-			trustedFiles:          config.trustedFiles === '' ? undefined : new RegExp(config.trustedFiles)
+			secretFiles:           config.secretFiles === '' ? undefined : ForeignRegex.compile(config.secretFiles),
+			trustedFiles:          config.trustedFiles === '' ? undefined : ForeignRegex.compile(config.trustedFiles)
 		});
 		await data.taint().add(analysis).addPredefined('security').withHook(({ name, call, node, projectArg }) => {
 			const called = taintCallName(call, node);

@@ -6,6 +6,7 @@ import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { AstIdMap } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { isNotUndefined } from '../assert';
 import type { REnvironmentInformation } from '../../dataflow/environments/environment';
+import { ForeignRegex } from '../text/regex';
 
 export interface ReduceVertexOptions extends MergeableRecord {
 	tags:              VertexType[]
@@ -32,7 +33,7 @@ const defaultReduceOptions: Required<ReduceOptions> = {
 };
 
 function makeFilter(options: ReduceVertexOptions, idMap?: AstIdMap): <T extends DataflowGraphVertexArgument>(arg: T) => T | undefined {
-	const nameRegex = new RegExp(options.nameRegex);
+	const nameRegex = ForeignRegex.compile(options.nameRegex);
 	return <T extends DataflowGraphVertexArgument>(arg: T) => {
 		if(!options.tags.includes(arg.tag)) {
 			return undefined;

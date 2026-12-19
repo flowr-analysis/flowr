@@ -1,4 +1,5 @@
 import { ProjectKind } from './project-kind';
+import { ForeignRegex } from '../../util/text/regex';
 
 /** default DESCRIPTION `Type:` values marking a shiny app */
 const shinyDescriptionTypes = new Set(['shiny', 'shiny-app', 'shinyapp']);
@@ -45,8 +46,8 @@ export function resolveClassifyOptions(cfg?: ClassificationConfig): ResolvedClas
 	return {
 		shinyDescriptionTypes: cfg?.shinyDescriptionTypes ? new Set(cfg.shinyDescriptionTypes.map(s => s.toLowerCase())) : shinyDescriptionTypes,
 		shinyEntryFiles:       cfg?.shinyEntryFiles ? new Set(cfg.shinyEntryFiles.map(s => s.toLowerCase())) : shinyEntryFiles,
-		shinyUsage:            cfg?.shinyUsagePattern ? new RegExp(cfg.shinyUsagePattern) : shinyUsage,
-		notebookExtension:     cfg?.notebookExtensions ? new RegExp(`\\.(${cfg.notebookExtensions.join('|')})$`, 'i') : notebookExtension
+		shinyUsage:            cfg?.shinyUsagePattern ? ForeignRegex.compile(cfg.shinyUsagePattern) : shinyUsage,
+		notebookExtension:     cfg?.notebookExtensions ? ForeignRegex.compile(`\\.(${cfg.notebookExtensions.join('|')})$`, 'i') : notebookExtension
 	};
 }
 

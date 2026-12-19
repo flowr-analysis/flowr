@@ -22,6 +22,7 @@ import { type BuiltInIndex, quotedForWorker } from '../../dataflow/environments/
 import { boundArgumentIndex } from '../../dataflow/eval/resolve/resolve-argument';
 import { NodeValue } from '../../dataflow/eval/resolve/node-value';
 import { Resolve } from '../../dataflow/environments/resolve-helper';
+import { ForeignRegex } from '../../util/text/regex';
 
 /** what runs a command, and what evaluates code beyond looking up a name (`get`) or calling a function it is handed (`do.call`) */
 function defaultConsider(index: BuiltInIndex): readonly ConsiderSpec[] {
@@ -62,10 +63,10 @@ export interface ConsiderSpec {
 function normalizePatternList(cfg: string | string[] | ConsiderSpec | ConsiderSpec[] | undefined): { pattern: RegExp, allowedInputTypes?: InputType[], allowedValues?: RegExp, disallowedValues?: RegExp, resolveSourceArgs?: boolean }[] {
 	const raw = (Array.isArray(cfg) ? cfg : cfg !== undefined ? [cfg] : []).map(s => typeof s === 'string' ? { pattern: s } : s);
 	return raw.map(s => ({
-		pattern:           typeof s.pattern === 'string' ? new RegExp(s.pattern) : s.pattern,
+		pattern:           typeof s.pattern === 'string' ? ForeignRegex.compile(s.pattern) : s.pattern,
 		allowedInputTypes: s.allowedInputTypes,
-		allowedValues:     typeof s.allowedValues === 'string' ? new RegExp(s.allowedValues) : s.allowedValues,
-		disallowedValues:  typeof s.disallowedValues === 'string' ? new RegExp(s.disallowedValues) : s.disallowedValues,
+		allowedValues:     typeof s.allowedValues === 'string' ? ForeignRegex.compile(s.allowedValues) : s.allowedValues,
+		disallowedValues:  typeof s.disallowedValues === 'string' ? ForeignRegex.compile(s.disallowedValues) : s.disallowedValues,
 		resolveSourceArgs: s.resolveSourceArgs
 	}));
 }
@@ -75,11 +76,11 @@ function normalizePipeSpecs(cfg: PipeCommandFunctionSpec | PipeCommandFunctionSp
 		: Array.isArray(cfg) ? (cfg.length === 0 ? defaultPipeCommandFunctions : cfg)
 			: [cfg];
 	return raw.map(s => ({
-		pattern:          typeof s.pattern === 'string' ? new RegExp(s.pattern) : s.pattern,
+		pattern:          typeof s.pattern === 'string' ? ForeignRegex.compile(s.pattern) : s.pattern,
 		argIdx:           s.argIdx,
 		argName:          s.argName,
-		allowedValues:    typeof s.allowedValues === 'string' ? new RegExp(s.allowedValues) : s.allowedValues,
-		disallowedValues: typeof s.disallowedValues === 'string' ? new RegExp(s.disallowedValues) : s.disallowedValues
+		allowedValues:    typeof s.allowedValues === 'string' ? ForeignRegex.compile(s.allowedValues) : s.allowedValues,
+		disallowedValues: typeof s.disallowedValues === 'string' ? ForeignRegex.compile(s.disallowedValues) : s.disallowedValues
 	}));
 }
 

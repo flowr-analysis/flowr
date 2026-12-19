@@ -8,6 +8,7 @@ import { type FileResult, fileFindings, firstLine, onPackageFiles } from './file
 import { FileRole } from '../../../project/context/flowr-file';
 import type { PackageFiles } from './package-files';
 import { escapeRegex } from '../../../util/text/strings';
+import { ForeignRegex } from '../../../util/text/regex';
 
 /** The `R CMD check` checks (by the title it logs them under) this rule ports. */
 export type CompiledCodeKind =
@@ -360,7 +361,7 @@ export const COMPILED_CODE = {
 		const sysReq = pkg.description?.content().get('SystemRequirements')?.join(' ') ?? '';
 		const anyFile = (p: RegExp) => files.entries.some(e => !e.isDirectory && p.test(e.relative));
 		const have = { c: anyFile(/^src\/.*\.c$/), cxx: anyFile(/^src\/.*\.(cc|cpp)$/), f: anyFile(/^src\/.*\.f$/), f9x: anyFile(/^src\/.*\.f9[05]$/) };
-		const bad = new RegExp(`^-(${config.nonPortableFlags.join('|')})$`);
+		const bad = ForeignRegex.compile(`^-(${config.nonPortableFlags.join('|')})$`);
 		const isBad = (flag: string) => bad.test(flag) && !config.allowedFlags.includes(flag);
 		checkLineEndings(files, add);
 		checkMakevars(files, isBad, add);

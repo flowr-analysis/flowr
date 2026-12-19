@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's normalized ast">Generated</span> from '[wiki-normalized-ast.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-normalized-ast.ts "src/documentation/wiki-normalized-ast.ts")' on 2026-12-19, 09:20:55 UTC (v2.17.23, R v4.6.2), do not edit directly._
+_<span title="an overview of flowR's normalized ast">Generated</span> from '[wiki-normalized-ast.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-normalized-ast.ts "src/documentation/wiki-normalized-ast.ts")' on 2026-12-19, 12:35:25 UTC (v2.17.23, R v4.6.2), do not edit directly._
 
 _flowR_ produces a normalized version of R's abstract syntax tree (AST),
 offering the following benefits:
@@ -143,7 +143,7 @@ click PassedBy href "https://github.com/flowr-analysis/flowr/tree/main/src/dataf
 class Info{
     <<enum>>
 }
-click Info href "https://github.com/flowr-analysis/flowr/tree/main/src/util/log.ts#L67" ""
+click Info href "https://github.com/flowr-analysis/flowr/tree/main/src/util/log.ts#L93" ""
 class LogLevel{
     <<enum>>
     Silly#58; LogLevel.Silly
@@ -154,7 +154,7 @@ class LogLevel{
     Error#58; LogLevel.Error
     Fatal#58; LogLevel.Fatal
 }
-click LogLevel href "https://github.com/flowr-analysis/flowr/tree/main/src/util/log.ts#L63" ""
+click LogLevel href "https://github.com/flowr-analysis/flowr/tree/main/src/util/log.ts#L89" ""
 class RFunctions~Info~{
     <<type>>
 }
@@ -235,22 +235,22 @@ class Leaf{
     <<type>>
 }
 style Leaf opacity:.35,fill:#FAFAFA
-click Leaf href "https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-filters.ts#L140" ""
+click Leaf href "https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-filters.ts#L141" ""
 class LeafRType{
     <<type>>
 }
 style LeafRType opacity:.35,fill:#FAFAFA
-click LeafRType href "https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-filters.ts#L136" ""
+click LeafRType href "https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-filters.ts#L137" ""
 class LeafVertexType{
     <<type>>
 }
 style LeafVertexType opacity:.35,fill:#FAFAFA
-click LeafVertexType href "https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-filters.ts#L137" ""
+click LeafVertexType href "https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-filters.ts#L138" ""
 class LeafSpecial~F extends FlowrFilter = FlowrFilter~{
     <<type>>
 }
 style LeafSpecial opacity:.35,fill:#FAFAFA
-click LeafSpecial href "https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-filters.ts#L138" ""
+click LeafSpecial href "https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-filters.ts#L139" ""
 class RLineDirective~Info = NoInfo~{
     <<interface>>
     type#58; RType.LineDirective

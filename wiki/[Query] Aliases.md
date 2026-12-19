@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 12:35:25 UTC (v2.17.23), do not edit directly._
 <h2 id="Aliases Query">Aliases Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns all aliases of a given identifier.\
@@ -64,7 +64,7 @@ click AliasesQueryResult href "https://github.com/flowr-analysis/flowr/tree/main
 class SlicingCriterion{
     = #96;$#123;number#125;#58;$#123;number#125;$#123;FileFilterSuffix#125;#96; | #96;$#123;number#125;~$#123;n...
 }
-click SlicingCriterion href "https://github.com/flowr-analysis/flowr/tree/main/src/slicing/criterion/parse.ts#L16" "see #60;code#62;SlicingCriterion.tryParse#60;/code#62; for what each of these formats resolves to"
+click SlicingCriterion href "https://github.com/flowr-analysis/flowr/tree/main/src/slicing/criterion/parse.ts#L17" "see #60;code#62;SlicingCriterion.tryParse#60;/code#62; for what each of these formats resolves to"
 class SourceLocation{
     = #91;...r#58; SourceRange, f?#58; string#93;
 }
@@ -72,7 +72,7 @@ click SourceLocation href "https://github.com/flowr-analysis/flowr/tree/main/src
 class FileFilterSuffix{
     = #39;#39; | #96;($#123;string#125;)#96;
 }
-click FileFilterSuffix href "https://github.com/flowr-analysis/flowr/tree/main/src/slicing/criterion/parse.ts#L13" "An optional #96;(file#45;regex)#96; suffix restricting a criterion to nodes stemming from a matching file."
+click FileFilterSuffix href "https://github.com/flowr-analysis/flowr/tree/main/src/slicing/criterion/parse.ts#L14" "An optional #96;(file#45;regex)#96; suffix restricting a criterion to nodes stemming from a matching file."
 AliasesQueryResult --> SlicingCriterion : result
 AliasesQueryResult --> SourceLocation : result
 SlicingCriterion --> FileFilterSuffix

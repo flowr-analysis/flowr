@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 12:35:25 UTC (v2.17.23), do not edit directly._
 <h2 id="Does-Call Query">Does-Call Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Checks whether a function calls another function matching given constraints.\
@@ -26,7 +26,7 @@ Besides its `type`, the query takes:
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/does-call-query/does-call-query-format.ts#L160"><code>DoesCallQueryResult</code></a>:
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/does-call-query/does-call-query-format.ts#L161"><code>DoesCallQueryResult</code></a>:
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -95,6 +95,6 @@ Query: **does-call**\
 
 <summary style="color:gray">Implementation Details</summary>
 
-The Does-Call Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/does-call-query/does-call-query-format.ts#L25"><code><span title="Execute does call queries on the given analyzer.">executeDoesCallQuery</span></code></a>.
+The Does-Call Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/does-call-query/does-call-query-format.ts#L26"><code><span title="Execute does call queries on the given analyzer.">executeDoesCallQuery</span></code></a>.
 
 </details>

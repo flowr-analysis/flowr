@@ -220,7 +220,10 @@ export async function executeQueries<Base extends SupportedQueryTypes, VirtualAr
 ): Promise<QueryResults<Base>> {
 	const start = Date.now();
 	const results: Record<string, BaseQueryResult | BaseQueryMeta> = {};
-	for(const [type, group] of groupQueriesByType(queries)) {
+	const groups = groupQueriesByType(queries);
+	let done = 0;
+	for(const [type, group] of groups) {
+		data.analyzer.context().progress?.(AnalysisPhase.Evaluate, { task: `@${type}`, done: done++, total: groups.size });
 		try {
 			results[type] = await runExecutor(data, type, group);
 		} catch(e) {
@@ -376,6 +379,7 @@ export const Query = {
 	async one<Type extends SupportedQueryTypes>(this: void, data: BasicQueryData, query: QueryArgumentsWithType<Type>): Promise<SingleQueryResult<Type>> {
 		const definition = SupportedQueries[query.type] as SupportedQuery;
 		const result = await runExecutor(data, query.type, [query]);
+		data.analyzer.context().progress?.(AnalysisPhase.Evaluate, { task: `@${query.type}` });
 		if(!definition.perQueryResults) {
 			return result as SingleQueryResult<Type>;
 		}

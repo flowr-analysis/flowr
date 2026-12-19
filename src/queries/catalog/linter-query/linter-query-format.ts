@@ -17,6 +17,7 @@ import { log } from '../../../util/log';
 import { executeLintingRule } from '../../../linter/linter-executor';
 import { GasFeatureKey, GasLevel, GasWikiRef } from '../../../gas';
 import { flowrVersion } from '../../../util/version';
+import { AnalysisPhase } from '../../../project/analysis-progress';
 
 /**
  * Executes the given linter queries using the provided analyzer.
@@ -50,8 +51,10 @@ export async function executeLinterQuery({ analyzer }: BasicQueryData, queries: 
 	const start = Date.now();
 
 	const gas = analyzer.inspectContext().gas;
+	let done = 0;
 	for(const entry of distinct) {
 		const ruleName = typeof entry === 'string' ? entry : entry.name;
+		analyzer.context().progress?.(AnalysisPhase.Evaluate, { task: ruleName, done: done++, total: distinct.size });
 		if(gas.checkGas(GasFeatureKey.Linter) >= GasLevel.Critical) {
 			log.warn(`Skipping linting rule ${ruleName} due to resource pressure (gas: critical). See ${GasWikiRef}`);
 			results.results[ruleName] = { error: new Error(`skipped due to resource pressure (gas: critical), see ${GasWikiRef}`) };

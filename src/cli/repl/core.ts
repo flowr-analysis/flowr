@@ -6,7 +6,7 @@ import { prompt, rawPrompt } from './prompt';
 import { extractWatchPath, handlePathLikeInput, pathOfFileProtocol, watchProtocol } from './path-input';
 import * as readline from 'readline';
 import { installGhostHint } from './ghost-hint';
-import { createStatusLine } from './status-line';
+import { createStatusLine, type StatusLine } from './status-line';
 import { tryExecuteRShellCommand } from './commands/repl-execute';
 import os from 'os';
 import path from 'path';
@@ -322,14 +322,14 @@ async function executeStatement(output: ReplOutput, statement: string, analyzer:
 	const ctx = analyzer.context();
 	ctx.progress = status.report;
 	try {
-		await runStatement(status.wrap(output), statement, analyzer, allowRSessionAccess, remote);
+		await runStatement(status.wrap(output), statement, analyzer, allowRSessionAccess, remote, status);
 	} finally {
 		ctx.progress = undefined;
 		status.clear();
 	}
 }
 
-async function runStatement(output: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean): Promise<void> {
+async function runStatement(output: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean, status?: StatusLine): Promise<void> {
 	const time = Date.now();
 	const heatMap = new Map<RType, number>();
 	if(analyzer.inspectContext().config.repl.dfProcessorHeat) {
@@ -377,6 +377,10 @@ async function runStatement(output: ReplOutput, statement: string, analyzer: Flo
 		await tryExecuteRShellCommand({ output, analyzer, remainingLine: statement, allowRSessionAccess });
 	}
 
+		const overview = status?.overview();
+		if(overview !== undefined) {
+			output.stdout(overview);
+		}
 	/* the stats go where the answers go, a terminal or a page alike */
 	const stat = (text: string) => output.stdout(`${output.formatter.format(text, { style: FontStyles.Italic, effect: ColorEffect.Foreground, color: Colors.White })}\n`);
 	if(analyzer.inspectContext().config.repl.quickStats) {

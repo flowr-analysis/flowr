@@ -1,6 +1,7 @@
 import type readline from 'readline';
 import type { EventEmitter } from 'events';
 import type { FlowrConfig } from '../../config';
+import { Terminal, type TerminalOutput, type TerminalStream } from './terminal';
 
 export const defaultReplHint = ':help · Tab completes · :query @config +repl.hints=false to hide';
 
@@ -12,8 +13,8 @@ export function ghostHintShowSequence(hint: string): string {
 export const ghostHintClearSequence = '\x1b[0K';
 
 export interface GhostHintIO {
-	stdin:  EventEmitter & { isTTY?: boolean };
-	stdout: { isTTY?: boolean, columns?: number, write(s: string): unknown };
+	stdin:  EventEmitter & TerminalStream;
+	stdout: TerminalOutput;
 }
 
 export interface GhostHintOptions {
@@ -28,19 +29,14 @@ export interface GhostHintController {
 
 const noopController: GhostHintController = { show: () => {}, clear: () => {} };
 
-/** Whether `stdout` is an interactive terminal that may be drawn on (honoring `NO_COLOR`/`TERM=dumb`). */
-export function isCapableTerminal(env: NodeJS.ProcessEnv, stdout: { isTTY?: boolean }): boolean {
-	return Boolean(stdout.isTTY && !env.NO_COLOR && env.TERM !== 'dumb');
-}
-
-/** Whether hints may be shown: enabled in the config and on an interactive TTY (see {@link isCapableTerminal}). */
+/** Whether hints may be shown: enabled in the config and on an interactive TTY (see {@link Terminal.isCapable}). */
 export function ghostHintEnabled(
 	config: FlowrConfig,
 	env: NodeJS.ProcessEnv = process.env,
-	stdout: { isTTY?: boolean } = process.stdout,
-	stdin: { isTTY?: boolean } = process.stdin
+	stdout: TerminalStream = process.stdout,
+	stdin: TerminalStream = process.stdin
 ): boolean {
-	return Boolean(config.repl.hints && stdin.isTTY && isCapableTerminal(env, stdout));
+	return Boolean(config.repl.hints && stdin.isTTY && Terminal.isCapable(env, stdout));
 }
 
 /**

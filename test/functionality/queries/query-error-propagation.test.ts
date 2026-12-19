@@ -33,7 +33,7 @@ describe('Query API error propagation', () => {
 			setMinLevelOfAllLogs(LogLevel.Fatal);
 		}
 		try {
-			const res = await executeQueries({ analyzer: undefined } as never, [{ type: 'config' }]);
+			const res = await executeQueries({ analyzer: { context: () => ({}) } } as never, [{ type: 'config' }]);
 			expect((res as unknown as Record<string, { error?: string }>).config?.error).toBe('boom-during-execution');
 			expect(res['.meta']).toBeDefined();
 		} finally {

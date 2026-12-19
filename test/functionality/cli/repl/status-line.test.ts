@@ -8,6 +8,8 @@ import { stripAnsi, voidFormatter } from '../../../../src/util/text/ansi';
 import { uniqueArray } from '../../../../src/util/collections/arrays';
 import { withTreeSitter } from '../../_helper/shell';
 
+const hint = ' · :query @config +repl.fancyOut=false to hide';
+
 function harness({ env = {}, isTTY = true, columns = 80, fancyOut = true }: { env?: NodeJS.ProcessEnv, isTTY?: boolean, columns?: number, fancyOut?: boolean } = {}) {
 	const writes: string[] = [];
 	const clock = { time: 0 };
@@ -15,7 +17,7 @@ function harness({ env = {}, isTTY = true, columns = 80, fancyOut = true }: { en
 		c.repl.fancyOut = fancyOut;
 	});
 	const status = createStatusLine(config, { env, now: () => clock.time, stdout: { isTTY, columns, write: s => writes.push(s) } });
-	return { status, writes, clock, text: () => writes.map(w => stripAnsi(w.replace('\r\x1b[2K', ''))) };
+	return { status, writes, clock, text: () => writes.map(w => stripAnsi(w.replace('\r\x1b[2K', '')).replace(hint, '')) };
 }
 
 describe('REPL status line', () => {
@@ -38,16 +40,51 @@ describe('REPL status line', () => {
 		status?.report(AnalysisPhase.Dataflow, { file, line: 40, done: 40, total: 80 });
 		assert.deepStrictEqual(text(), [
 			'▶ parse a.R 0.0s',
-			'✔ parse ▶ dataflow ────────────────   1% a.R:1 0.0s',
-			'✔ parse ▶ dataflow ━━━━━━━━────────  50% a.R:40 1.5s'
+			'✔ parse 0.0s ▶ dataflow ────────────────   1% a.R:1 0.0s',
+			'✔ parse 0.0s ▶ dataflow ━━━━━━━━────────  50% a.R:40 1.5s'
 		]);
 	});
 
-	test.each([[60, '✔ parse ▶ dataflow ━━━━━━━━────────  50% a.R:40 0.0s'], [50, '▶ dataflow ━━━━━━━━────────  50% a.R:40 0.0s'], [40, '▶ dataflow ━━━━━━━━────────  50% 0.0s'], [20, '▶ dataflow  50%'], [12, '▶ dataflow'], [5, '']])('it never wraps with %i columns', (columns, expected) => {
+	test.each([[60, '✔ parse 0.0s ▶ dataflow ━━━━━━━━────────  50% a.R:40 0.0s'], [50, '▶ dataflow ━━━━━━━━────────  50% a.R:40 0.0s'], [40, '▶ dataflow ━━━━━━━━────────  50% 0.0s'], [20, '▶ dataflow  50%'], [12, '▶ dataflow'], [5, '']])('it never wraps with %i columns', (columns, expected) => {
 		const { status, text } = harness({ columns });
 		status?.report(AnalysisPhase.Parse);
 		status?.report(AnalysisPhase.Dataflow, { file: 'a.R', line: 40, done: 40, total: 80 });
 		assert.strictEqual(text()[1], expected);
+	});
+
+	test('a phase keeps the time it took, also if it is left and entered again', () => {
+		const { status, clock, text } = harness({ columns: 120 });
+		const phases: [AnalysisPhase, number][] = [[AnalysisPhase.Parse, 500], [AnalysisPhase.Dataflow, 1000], [AnalysisPhase.Parse, 500], [AnalysisPhase.Evaluate, 2000]];
+		for(const [phase, ms] of phases) {
+			status?.report(phase);
+			clock.time += ms;
+		}
+		assert.strictEqual(text().at(-1), '✔ parse 1.0s ✔ dataflow 1.0s ▶ evaluate 0.0s');
+		const [bar, legend] = stripAnsi(status?.overview() ?? '').split('\n');
+		assert.strictEqual(bar, '█'.repeat(60));
+		assert.strictEqual(legend, '■ parse 1.0s (25%)  ■ dataflow 1.0s (25%)  ■ evaluate 2.0s (50%)');
+	});
+
+	test('there is no overview if nothing was analyzed', () => {
+		assert.isUndefined(harness().status?.overview());
+	});
+
+	test('it names the query it works for, also after the analysis the query asked for', () => {
+		const { status, text } = harness();
+		status?.report(AnalysisPhase.Evaluate, { task: '@linter' });
+		status?.report(AnalysisPhase.Parse);
+		status?.report(AnalysisPhase.Evaluate);
+		status?.report(AnalysisPhase.Evaluate, { task: 'dead-code', done: 1, total: 4 });
+		assert.deepStrictEqual(text(), ['▶ evaluate @linter 0.0s', '▶ parse 0.0s', '✔ parse 0.0s ▶ evaluate @linter 0.0s', '✔ parse 0.0s ▶ evaluate ━━━━────────────  25% dead-code 0.0s']);
+	});
+
+	test('it says how to hide it if there is the space to', () => {
+		const drawn = [120, 40].map(columns => {
+			const { status, writes } = harness({ columns });
+			status?.report(AnalysisPhase.Parse);
+			return stripAnsi(writes[0]).includes(hint);
+		});
+		assert.deepStrictEqual(drawn, [true, false]);
 	});
 
 	test('it is removed before anything is printed, and only once', () => {
@@ -65,7 +102,7 @@ describe('REPL status line', () => {
 			status?.report(AnalysisPhase.Parse);
 			status?.report(AnalysisPhase.Dataflow, { done: 1, total: 2 });
 			status?.clear();
-			assert.deepStrictEqual(['3', '1;50', '0'].map((code, i) => writes[i].includes(`\x1b]9;4;${code}\x07`)), [expected, expected, expected]);
+			assert.deepStrictEqual(['3;0', '1;50', '0;0'].map((code, i) => writes[i].includes(`\x1b]9;4;${code}\x07`)), [expected, expected, expected]);
 		}
 	});
 });

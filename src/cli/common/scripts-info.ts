@@ -15,6 +15,8 @@ interface BaseScriptInformation extends MergeableRecord {
 	/** description of the tool for the user */
 	description:  string
 	usageExample: string
+	/** the command of the repl that answers the same without starting another process */
+	replQuery?:   string
 	/** command line options that are available */
 	options:      OptionDefinition[]
 }
@@ -38,6 +40,7 @@ const _scripts = {
 		description:  'Static backwards executable slicer for R',
 		options:      slicerOptions,
 		usageExample: 'slicer -c "12@product" test/testfiles/example.R',
+		replQuery:    ':query @static-slice (12@product) file://test/testfiles/example.R',
 		type:         'master script',
 	},
 	'benchmark': {

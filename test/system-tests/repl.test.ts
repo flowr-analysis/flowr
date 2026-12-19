@@ -52,6 +52,7 @@ describe('repl', () => {
 		const output = await flowrRepl([':slicer -c "3@a" -r "a <- 3\\nb <- 4\\nprint(a)"', ':quit']);
 		try {
 			assert.include(output, 'a <- 3\na');
+			assert.include(output, ':query @static-slice', 'points to the query that does the same');
 		} catch(e) {
 			console.error('Output was:', output);
 			throw e;

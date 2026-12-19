@@ -20,7 +20,7 @@ import { Q } from '../../../src/search/flowr-search-builder';
 import type { QueryRequestMessage, QueryResponseMessage } from '../../../src/cli/repl/server/messages/message-query';
 import type { SliceRequestMessage, SliceResponseMessage } from '../../../src/cli/repl/server/messages/message-slice';
 import type { FlowrErrorMessage } from '../../../src/cli/repl/server/messages/message-error';
-import { assert, describe, test, vi } from 'vitest';
+import { afterAll, assert, describe, test, vi } from 'vitest';
 import { uncompact } from '../../../src/cli/repl/server/compact';
 import { getPlatform } from '../../../src/util/os';
 import { FlowrAnalyzerBuilder } from '../../../src/project/flowr-analyzer-builder';
@@ -28,10 +28,14 @@ import { retrieveVersionInformation } from '../../../src/util/version';
 import { FlowrFile } from '../../../src/project/context/flowr-file';
 import { analyze } from '../_helper/analyzer';
 import { FlowRServer } from '../../../src/cli/repl/server/server';
+import { limitRegexes } from '../../../src/cli/repl/server/timed-regex';
 import { FlowrConfig } from '../../../src/config';
 import { TreeSitterExecutor } from '../../../src/r-bridge/lang-4.x/tree-sitter/tree-sitter-executor';
 
 describe('flowr', () => {
+	/* the tests of other files share the process */
+	afterAll(() => limitRegexes(0));
+
 	const skip = getPlatform() !== 'linux';
 	describe('Server', { concurrent: false }, withShell(shell => {
 		test.skipIf(skip)('Correct Hello Message', withSocket(shell, async socket => {

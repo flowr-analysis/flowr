@@ -28,10 +28,13 @@ export function limitRegexes(limit: number): void {
 				return null;
 			}
 			let result: RegExpExecArray | null = null;
+			/* without the start of the timer, which takes long on a busy machine, no matter the expression */
+			let took = 0;
 			guarded.flowrTimedMatch = () => {
+				const start = performance.now();
 				result = super.exec(text);
+				took = performance.now() - start;
 			};
-			const start = performance.now();
 			try {
 				if(left > 0) {
 					runMatch.runInThisContext({ timeout: Math.ceil(left) });
@@ -40,9 +43,8 @@ export function limitRegexes(limit: number): void {
 				if((e as NodeJS.ErrnoException).code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') {
 					throw e;
 				}
-				left = 0;
+				took = left;
 			}
-			const took = performance.now() - start;
 			if(took > SlowMs) {
 				left -= took;
 				setImmediate(() => {

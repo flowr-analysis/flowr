@@ -26,6 +26,7 @@ describe('validateQueries', () => {
 		expect(validateQueries(output, [{ type: 'call-context' } as unknown as Query])).toBe(false);
 		expect(errors.join('\n')).toContain('"callName" is required');
 		expect(errors.join('\n')).toContain('Template:');
+		expect(errors.join('\n')).toContain(':query @call-context <name regex>');
 	});
 
 	test(label('accepts a well-formed compound (virtual) query', [], ['other']), () => {

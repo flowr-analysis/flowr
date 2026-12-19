@@ -80,6 +80,12 @@ function looksLikePath(path: string, input: string): boolean {
 	return (path === input ? /^[^\s()]+\/[^\s()]+$/.test(path) : path.includes('/')) && fs.existsSync(path);
 }
 
+/** Whether `input`, quoted or not, names a file: with a protocol or because it looks like a path. */
+export function namesFile(input: string): boolean {
+	const path = pathOf(input);
+	return path !== undefined && (path.startsWith(fileProtocol) || path.startsWith(watchProtocol) || looksLikePath(path, input));
+}
+
 /** The input to analyze: one that looks like a path, quoted or not, gets the {@link fileProtocol}, unless the repl config says not to. */
 export function handlePathLikeInput(output: ReplOutput, input: string, config: FlowrConfig): string {
 	const given = pathOfFileProtocol(input);

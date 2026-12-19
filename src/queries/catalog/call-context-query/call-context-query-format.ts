@@ -11,6 +11,12 @@ import type { CascadeAction } from './cascade-action';
 import type { NoInfo } from '../../../r-bridge/lang-4.x/ast/model/model';
 import type { ReadonlyFlowrAnalysisProvider } from '../../../project/flowr-analyzer';
 import type { Identifier } from '../../../dataflow/environments/identifier';
+import type { ReplOutput } from '../../../cli/repl/commands/repl-main';
+import type { FlowrConfig } from '../../../config';
+import type { ParsedQueryLine } from '../../query';
+import { queryLineCode } from '../../../cli/repl/parser/slice-query-parser';
+import { namesFile } from '../../../cli/repl/path-input';
+import { RString } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 
 export interface FileFilter<FilterType> {
 	/** Regex that a node's file attribute must match to be considered */
@@ -129,6 +135,15 @@ const CallContextQueryLinkTo = Joi.alternatives([
 	}).description('Allows to link nested calls to their parent calls. This way, you can link an `assert_equal` call to the parent `test_that` call etc.')
 ]);
 
+/** Parses `<name> <code>`. Without a name, i.e. if there is only a file, the query has none either, which its validation then reports. */
+function callContextLineParser(_output: ReplOutput, line: readonly string[], _config: FlowrConfig): ParsedQueryLine<'call-context'> {
+	const [name] = line;
+	if(!name || (line.length === 1 && namesFile(name))) {
+		return { query: { type: 'call-context' } as CallContextQuery };
+	}
+	return { query: { type: 'call-context', callName: RString.unquote(name) }, rCode: queryLineCode(line) };
+}
+
 export const CallContextQueryDefinition = {
 	title:           'Call-Context Query',
 	executor:        executeCallContextQueries,
@@ -140,6 +155,8 @@ export const CallContextQueryDefinition = {
 		);
 		return true;
 	},
+	fromLine: callContextLineParser,
+	syntax:   '@call-context <name regex> <code | file://path>',
 	examples: [
 		{
 			title:       'Calls of a function, grouped',

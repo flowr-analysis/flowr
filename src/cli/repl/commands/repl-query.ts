@@ -117,6 +117,9 @@ export function validateQueries(output: ReplOutput, queries: readonly Query[]): 
 				output.stderr(`  - ${detail.message}`);
 			}
 			if(def) {
+				if(def.syntax !== undefined) {
+					output.stderr(`  Short form: ${bold(':query ' + def.syntax, output.formatter)}`);
+				}
 				output.stderr(`  Template: ${italic(queryTemplate(type, def.schema), output.formatter)}`);
 			}
 			return false;

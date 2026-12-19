@@ -426,7 +426,7 @@ export async function asciiSummaryOfQueryResult<S extends SupportedQueryTypes>(f
 		result.push(italic(`All queries together required ≈${printAsMs(results['.meta'].timing, 0)} (1ms accuracy, total ${printAsMs(totalInMs, 0)})`, formatter));
 	}
 	const summary = result.join('\n');
-	/* a machine-readable result has to stay complete */
-	const isFormatted = Object.values(results).some(r => (r as { formatted?: string }).formatted !== undefined);
-	return formatter.format(isFormatted ? summary : limitBullets(summary.split('\n'), analyzer.flowrConfig.repl.query?.limits).join('\n'));
+	/* a machine-readable result has to stay complete, and the config shortens itself, saying how to read the rest */
+	const isComplete = Object.entries(results).some(([query, r]) => query === 'config' || (r as { formatted?: string }).formatted !== undefined);
+	return formatter.format(isComplete ? summary : limitBullets(summary.split('\n'), analyzer.flowrConfig.repl.query?.limits).join('\n'));
 }

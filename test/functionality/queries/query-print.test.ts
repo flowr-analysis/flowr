@@ -46,6 +46,11 @@ describe('Query summaries', withTreeSitter(parser => {
 		assert.match(summary, /╰ `Anova\(x\)` \(L\.2\)( → car::Anova)?\n +╰ `foo\(y\)` \(L\.3\) → unknown function\n +╰ `mean\(z\)` \(L\.4\)\n/);
 	});
 
+	test('the config says itself how to read what it leaves out', async() => {
+		const query: Query = { type: 'config', inspect: ['solver'] };
+		assert.notInclude(await summaryOf('', query, 1), 'repl.query.limits.subbullets)');
+	});
+
 	test('a machine-readable result is never shortened', async() => {
 		const query: Query = { type: 'linter', rules: ['deprecated-functions'], format: LinterOutputFormat.Sarif };
 		const code = Array.from({ length: 5 }, () => 'dplyr::all_equal(a, b)').join('\n');

@@ -90,7 +90,7 @@ const replAnalyzers = new WeakMap<KnownParser, Promise<FlowrAnalyzer>>();
 
 /** what the REPL prints for `line`, without the timings that change from one run to the next */
 async function replLines(parser: KnownParser, line: string): Promise<string[]> {
-	const analyzer = replAnalyzers.get(parser) ?? new FlowrAnalyzerBuilder().setParser(parser).build();
+	const analyzer = replAnalyzers.get(parser) ?? new FlowrAnalyzerBuilder().setParser(parser).configure('repl.query.limits', { bullets: 0, subbullets: 0 }).build();
 	replAnalyzers.set(parser, analyzer);
 	const out: string[] = [];
 	const collect = (m: string) => out.push(...m.split('\n'));
@@ -103,7 +103,7 @@ async function replLines(parser: KnownParser, line: string): Promise<string[]> {
  * are undone first so a name reads as written.
  */
 function neutralized(lines: readonly string[], renames: Readonly<Record<string, string>> = {}): string[] {
-	return lines.map(l => unrenamed(l.replace(/#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code))), renames).replace(/\b\d+\.\d+(?:-\d+(?:\.\d+)?)?\b/g, '').replace(/\(node [^)]*\)|\{-?\d+@[^{}]*\}/g, ''));
+	return lines.map(l => unrenamed(l.replace(/#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code))), renames).replace(/\b\d+\.\d+(?:-\d+(?:\.\d+)?)?\b/g, '').replace(/\b(?:nodes?|used at) \d[^)]*(?=\))|\{-?\d+@[^{}]*\}/g, ''));
 }
 
 function linterFindings(lines: readonly string[]): string[] {

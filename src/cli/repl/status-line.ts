@@ -1,11 +1,14 @@
 import path from 'path';
 import type { FlowrConfig } from '../../config';
-import type { AnalysisPhase, AnalysisProgressListener } from '../../project/analysis-progress';
+import type { AnalysisPhase, AnalysisProgress, AnalysisProgressListener } from '../../project/analysis-progress';
 import type { ReplOutput } from './commands/repl-main';
 import { isCapableTerminal } from './ghost-hint';
+import { bold, color, Colors, faint, FontStyles, formatter, stripAnsi } from '../../util/text/ansi';
 
 /** How long the line stays as it is while the phase does not change. */
-const RedrawAfterMs = 200;
+const RedrawAfterMs = 100;
+
+const BarWidth = 16;
 
 const clearSequence = '\r\x1b[2K';
 
@@ -28,8 +31,27 @@ function showsTaskbarProgress(env: NodeJS.ProcessEnv): boolean {
 	return Boolean(env.WT_SESSION) || env.ConEmuANSI === 'ON' || env.TERM_PROGRAM === 'ghostty';
 }
 
+/** The share of the phase that is done in percent, `undefined` if it is not known. */
+function percentOf({ done, total }: AnalysisProgress): number | undefined {
+	return done === undefined || !total ? undefined : Math.min(100, Math.floor(100 * done / total));
+}
+
+/** The line for `phase` in at most `columns` characters: the less space there is, the fewer of its parts are shown. */
+function renderStatus(phase: AnalysisPhase, progress: AnalysisProgress, done: readonly AnalysisPhase[], elapsedMs: number, columns: number): string {
+	const percent = percentOf(progress);
+	const filled = Math.round(BarWidth * (percent ?? 0) / 100);
+	const past = done.map(p => `${color('✔', Colors.Green)} ${faint(p)} `).join('');
+	const current = color(`▶ ${phase}`, Colors.Cyan, formatter, { style: FontStyles.Bold });
+	const bar = percent === undefined ? '' : ` ${color('━'.repeat(filled), Colors.Cyan)}${faint('─'.repeat(BarWidth - filled))}`;
+	const share = percent === undefined ? '' : ` ${bold(`${percent}%`.padStart(4))}`;
+	const where = progress.file === undefined ? '' : ` ${path.basename(progress.file)}${progress.line === undefined ? '' : `:${progress.line}`}`;
+	const time = faint(` ${(elapsedMs / 1000).toFixed(1)}s`);
+	const layouts = [past + current + bar + share + where + time, current + bar + share + where + time, current + bar + share + time, current + share, current];
+	return layouts.find(l => stripAnsi(l).length <= columns) ?? '';
+}
+
 /**
- * A status line redrawn in place with the phase, file, and line the analysis is at, `undefined` if `repl.fancyOut` is off
+ * A status line redrawn in place with the phases done, the current one, and how far it is, `undefined` if `repl.fancyOut` is off
  * or the terminal can not show it. The analysis blocks the event loop, so the line is drawn as part of the reports and not by a timer.
  */
 export function createStatusLine(config: FlowrConfig, io: StatusLineIO = { stdout: process.stdout, env: process.env, now: Date.now }): StatusLine | undefined {
@@ -39,6 +61,7 @@ export function createStatusLine(config: FlowrConfig, io: StatusLineIO = { stdou
 	const taskbar = showsTaskbarProgress(io.env);
 	const start = io.now();
 	let shown = false;
+	const past: AnalysisPhase[] = [];
 	let lastPhase: AnalysisPhase | undefined;
 	let lastDraw = 0;
 
@@ -49,17 +72,20 @@ export function createStatusLine(config: FlowrConfig, io: StatusLineIO = { stdou
 		}
 	}
 	return {
-		report(phase, file, line) {
+		report(phase, progress = {}) {
 			const now = io.now();
 			if(phase === lastPhase && now - lastDraw < RedrawAfterMs) {
 				return;
 			}
+			if(phase !== lastPhase && lastPhase !== undefined && !past.includes(lastPhase)) {
+				past.push(lastPhase);
+			}
 			lastPhase = phase;
 			lastDraw = now;
-			const where = file === undefined ? '' : ` ${path.basename(file)}${line === undefined ? '' : `:${line}`}`;
+			const percent = percentOf(progress);
 			/* one column stays free, as a wrapped line could not be cleared */
-			const text = `[${((now - start) / 1000).toFixed(1)}s] ${phase}${where}`.slice(0, (io.stdout.columns ?? 80) - 1);
-			io.stdout.write(`${clearSequence}\x1b[2m${text}\x1b[0m${taskbar && !shown ? '\x1b]9;4;3\x07' : ''}`);
+			const text = renderStatus(phase, progress, past.filter(p => p !== phase), now - start, (io.stdout.columns ?? 80) - 1);
+			io.stdout.write(clearSequence + text + (taskbar ? `\x1b]9;4;${percent === undefined ? '3' : `1;${percent}`}\x07` : ''));
 			shown = true;
 		},
 		wrap: output => ({

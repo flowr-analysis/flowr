@@ -56,6 +56,7 @@ import { ReachSummaries } from '../../../../../../util/fixpoint';
 import { Monoid } from '../../../../../../util/monoid';
 import { DefaultMap, getOrSet, memoize } from '../../../../../../util/collections/defaultmap';
 import { Dataflow } from '../../../../../graph/df-helper';
+import { AnalysisPhase } from '../../../../../../project/analysis-progress';
 
 /** Process a function definition, i.e., `function(a, b) { ... }` */
 export function processFunctionDefinition<OtherInfo>(name: RSymbol<OtherInfo & ParentInformation>, args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], rootId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): DataflowInformation {
@@ -842,6 +843,7 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 			}
 			linked = false;
 		}
+		ctx.progress?.(AnalysisPhase.Linking, { done: i, total: calls.length });
 		const [id, vertex] = calls[i];
 		const { onlyBuiltin, name, args, origin } = vertex;
 		if(name === undefined) {

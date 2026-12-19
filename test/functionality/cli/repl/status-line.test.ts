@@ -28,20 +28,26 @@ describe('REPL status line', () => {
 		assert.isUndefined(harness({ env: { TERM: 'dumb' } }).status);
 	});
 
-	test('a new phase is drawn at once, a new line only after a while', () => {
+	test('a new phase is drawn at once, progress within it only after a while', () => {
 		const { status, clock, text } = harness();
-		status?.report(AnalysisPhase.Parse, '/some dir/a.R');
-		status?.report(AnalysisPhase.Dataflow, '/some dir/a.R', 1);
-		status?.report(AnalysisPhase.Dataflow, '/some dir/a.R', 2);
+		const file = '/some dir/a.R';
+		status?.report(AnalysisPhase.Parse, { file });
+		status?.report(AnalysisPhase.Dataflow, { file, line: 1, done: 1, total: 80 });
+		status?.report(AnalysisPhase.Dataflow, { file, line: 2, done: 2, total: 80 });
 		clock.time = 1500;
-		status?.report(AnalysisPhase.Dataflow, '/some dir/a.R', 42);
-		assert.deepStrictEqual(text(), ['[0.0s] parsing a.R', '[0.0s] dataflow a.R:1', '[1.5s] dataflow a.R:42']);
+		status?.report(AnalysisPhase.Dataflow, { file, line: 40, done: 40, total: 80 });
+		assert.deepStrictEqual(text(), [
+			'▶ parse a.R 0.0s',
+			'✔ parse ▶ dataflow ────────────────   1% a.R:1 0.0s',
+			'✔ parse ▶ dataflow ━━━━━━━━────────  50% a.R:40 1.5s'
+		]);
 	});
 
-	test('it never wraps', () => {
-		const { status, text } = harness({ columns: 12 });
-		status?.report(AnalysisPhase.Dataflow, 'a-long-file-name.R', 1);
-		assert.strictEqual(text()[0].length, 11);
+	test.each([[60, '✔ parse ▶ dataflow ━━━━━━━━────────  50% a.R:40 0.0s'], [50, '▶ dataflow ━━━━━━━━────────  50% a.R:40 0.0s'], [40, '▶ dataflow ━━━━━━━━────────  50% 0.0s'], [20, '▶ dataflow  50%'], [12, '▶ dataflow'], [5, '']])('it never wraps with %i columns', (columns, expected) => {
+		const { status, text } = harness({ columns });
+		status?.report(AnalysisPhase.Parse);
+		status?.report(AnalysisPhase.Dataflow, { file: 'a.R', line: 40, done: 40, total: 80 });
+		assert.strictEqual(text()[1], expected);
 	});
 
 	test('it is removed before anything is printed, and only once', () => {
@@ -57,9 +63,9 @@ describe('REPL status line', () => {
 		for(const [env, expected] of [[{}, false], [{ WT_SESSION: 'x' }, true]] as const) {
 			const { status, writes } = harness({ env });
 			status?.report(AnalysisPhase.Parse);
+			status?.report(AnalysisPhase.Dataflow, { done: 1, total: 2 });
 			status?.clear();
-			assert.strictEqual(writes[0].includes('\x1b]9;4;3\x07'), expected);
-			assert.strictEqual(writes[1].includes('\x1b]9;4;0\x07'), expected);
+			assert.deepStrictEqual(['3', '1;50', '0'].map((code, i) => writes[i].includes(`\x1b]9;4;${code}\x07`)), [expected, expected, expected]);
 		}
 	});
 });
@@ -69,11 +75,12 @@ describe('Analysis progress', withTreeSitter(parser => {
 		const analyzer = await new FlowrAnalyzerBuilder().setParser(parser).build();
 		const reports: Parameters<AnalysisProgressListener>[] = [];
 		analyzer.context().progress = (...args) => reports.push(args);
-		analyzer.addRequest(requestFromInput('x <- 1\nprint(x)'));
+		analyzer.addRequest(requestFromInput('x <- 1\nprint(x)\ny <- x'));
 		await analyzer.dataflow();
 		const phases = reports.map(([phase]) => phase).filter((p, i, all) => p !== AnalysisPhase.Evaluate && p !== all[i - 1]);
-		assert.deepStrictEqual(uniqueArray(phases), [AnalysisPhase.Parse, AnalysisPhase.Normalize, AnalysisPhase.Packages, AnalysisPhase.Dataflow, AnalysisPhase.Linking]);
-		assert.deepStrictEqual(reports.filter(([phase, , line]) => phase === AnalysisPhase.Dataflow && line !== undefined).map(([, , line]) => line), [2]);
+		assert.deepStrictEqual(uniqueArray(phases), [AnalysisPhase.Parse, AnalysisPhase.Normalize, AnalysisPhase.Packages, AnalysisPhase.Dataflow, AnalysisPhase.Linking, AnalysisPhase.Effects]);
+		assert.deepStrictEqual(reports.filter(([phase, at]) => phase === AnalysisPhase.Dataflow && at !== undefined).map(([, at]) => at), [{ file: undefined, line: 2, done: 2, total: 3 }]);
+		assert.isTrue(reports.every(([, at]) => at?.done === undefined || at.total === undefined || at.done <= at.total));
 		assert.strictEqual(reports.at(-1)?.[0], AnalysisPhase.Evaluate);
 	});
 }));

@@ -75,10 +75,16 @@ function takeByLocation(
 	const top: FlowrSearchElement<ParentInformation>[] = [];
 	for(const cur of elements) {
 		let l = top.length;
-		if(l === count && compareByLocation(cur, top[count - 1]) >= 0) continue;
-		while(l > 0 && compareByLocation(cur, top[l - 1]) < 0) l--;
+		if(l === count && compareByLocation(cur, top[count - 1]) >= 0) {
+			continue;
+		}
+		while(l > 0 && compareByLocation(cur, top[l - 1]) < 0) {
+			l--;
+		}
 		top.splice(l, 0, cur);
-		if(top.length > count) top.pop();
+		if(top.length > count) {
+			top.pop();
+		}
 	}
 	return top;
 }

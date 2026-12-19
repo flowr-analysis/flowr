@@ -18,7 +18,7 @@ import { ParserName } from '../../r-bridge/parser';
 import type { Tail2TypesOrUndefined } from '../../util/collections/arrays';
 import type { Sequence } from '../../util/collections/iterables';
 
-const DefaultThreshold = 50;
+const DefaultThreshold = 2500;
 
 export interface FlowrSearchOptions {
 	/** minimum requirement of elements to be lazy */
@@ -95,7 +95,6 @@ async function generateGet(input: ReadonlyFlowrAnalysisProvider, options: FlowrS
 
 	}
 
-	const threshold = options?.lazyThreshold ?? DefaultThreshold;
 	if(!id && !fuzzy) {
 		const threshold = options?.lazyThreshold ?? DefaultThreshold;
 		const matches = createNodeMatcher({ line, column, name, nameIsRegex, filePathRegex });
@@ -253,11 +252,21 @@ function createNodeMatcher(
 	const exactName = !nameIsRegex ? name : undefined;
 
 	return node => {
-		if(line && node.location?.[0] !== line) return false;
-		if(column && node.location?.[1] !== column) return false;
-		if(exactName && node.lexeme !== exactName) return false;
-		if(filePathFilter && !filePathFilter.test(node.info.file ?? '')) return false;
-		if(nameFilter && !(node.lexeme && nameFilter.test(node.lexeme))) return false;
+		if(line && SourceRange.getStartLine(node.location) !== line) {
+			return false;
+		}
+		if(column && SourceRange.getStartColumn(node.location) !== column) {
+			return false;
+		}
+		if(exactName && node.lexeme !== exactName) {
+			return false;
+		}
+		if(filePathFilter && !filePathFilter.test(node.info.file ?? '')) {
+			return false;
+		}
+		if(nameFilter && !(node.lexeme && nameFilter.test(node.lexeme))) {
+			return false;
+		}
 		return true;
 	};
 }
@@ -268,9 +277,13 @@ function* filterNodesLazy(
 ): Generator<FlowrSearchElement<ParentInformation>> {
 	const seen = new Set<NodeId>();
 	for(const node of nodes) {
-		if(!matches(node)) continue;
+		if(!matches(node)) {
+			continue;
+		}
 		const id = node.info.id;
-		if(seen.has(id)) continue;
+		if(seen.has(id)) {
+			continue;
+		}
 		seen.add(id);
 		yield { node };
 	}
@@ -283,9 +296,13 @@ function filterNodesEager(
 	const seen = new Set<NodeId>();
 	const result: FlowrSearchElement<ParentInformation>[] = [];
 	for(const node of nodes) {
-		if(!matches(node)) continue;
+		if(!matches(node)) {
+			continue;
+		}
 		const id = node.info.id;
-		if(seen.has(id)) continue;
+		if(seen.has(id)) {
+			continue;
+		}
 		seen.add(id);
 		result.push({ node });
 	}

@@ -50,164 +50,64 @@ import { INTERACTIVE_FUNCTIONS } from './rules/interactive-functions';
 import { CODE_CLONES } from './rules/code-clones';
 import { AUTOLOAD_FILES } from './rules/autoload-files';
 import { CALL_CONTRACTS } from './rules/call-contracts';
+import { lateBound } from '../util/objects';
 
 /**
  * The registry of currently supported linting rules.
  * A linting rule can be executed on a dataflow pipeline result using {@link executeLintingRule}.
- * Entries are getters: import cycles may load this module before what it registers, and a plain property would keep the `undefined` it saw then.
  */
-export const LintingRules = {
-	get 'deprecated-functions'() {
-		return DEPRECATED_FUNCTIONS;
-	},
-	get 'file-path-validity'() {
-		return FILE_PATH_VALIDITY;
-	},
-	get 'seeded-randomness'() {
-		return SEEDED_RANDOMNESS;
-	},
-	get 'absolute-file-paths'() {
-		return ABSOLUTE_FILE_PATHS;
-	},
-	get 'unused-definitions'() {
-		return UNUSED_DEFINITIONS;
-	},
-	get 'naming-convention'() {
-		return NAMING_CONVENTION;
-	},
-	get 'network-functions'() {
-		return NETWORK_FUNCTIONS;
-	},
-	get 'dataframe-access-validation'() {
-		return DATAFRAME_ACCESS_VALIDATION;
-	},
-	get 'dead-code'() {
-		return DEAD_CODE;
-	},
-	get 'useless-loop'() {
-		return USELESS_LOOP;
-	},
-	get 'problematic-inputs'() {
-		return PROBLEMATIC_INPUTS;
-	},
-	get 'stop-call'() {
-		return STOP_CALL;
-	},
-	get 'roxygen-arguments'() {
-		return ROXYGEN_ARGUMENTS;
-	},
-	get 'software-has-license'() {
-		return SOFTWARE_HAS_LICENSE;
-	},
-	get 'software-has-tests'() {
-		return SOFTWARE_HAS_TESTS;
-	},
-	get 'no-leaked-credentials'() {
-		return NO_LEAKED_CREDENTIALS;
-	},
-	get 'undefined-symbol'() {
-		return UNDEFINED_SYMBOL;
-	},
-	get 'unused-import'() {
-		return UNUSED_IMPORT;
-	},
-	get 'syntactically-valid'() {
-		return SYNTACTICALLY_VALID;
-	},
-	get 'unclosed-connection'() {
-		return UNCLOSED_CONNECTION;
-	},
-	get 'overwritten-file'() {
-		return OVERWRITTEN_FILE;
-	},
-	get 'unescaped-arguments'() {
-		return UNESCAPED_ARGUMENTS;
-	},
-	get 'namespace-access'() {
-		return NAMESPACE_ACCESS;
-	},
-	get 'class-string-comparison'() {
-		return CLASS_STRING_COMPARISON;
-	},
-	get 'description-metadata'() {
-		return DESCRIPTION_METADATA;
-	},
-	get 'documentation-mismatch'() {
-		return DOCUMENTATION_MISMATCH;
-	},
-	get 'non-ascii-code'() {
-		return NON_ASCII_CODE;
-	},
-	get 'true-false-abbreviation'() {
-		return TRUE_FALSE_ABBREVIATION;
-	},
-	get 'bogus-return'() {
-		return BOGUS_RETURN;
-	},
-	get 'package-hooks'() {
-		return PACKAGE_HOOKS;
-	},
-	get 'global-environment-modification'() {
-		return GLOBAL_ENVIRONMENT_MODIFICATION;
-	},
-	get 'namespace-tampering'() {
-		return NAMESPACE_TAMPERING;
-	},
-	get 's3-method-consistency'() {
-		return S3_METHOD_CONSISTENCY;
-	},
-	get 'foreign-function-calls'() {
-		return FOREIGN_FUNCTION_CALLS;
-	},
-	get 'dependency-declaration'() {
-		return DEPENDENCY_DECLARATION;
-	},
-	get 'call-arguments'() {
-		return CALL_ARGUMENTS;
-	},
-	get 'package-structure'() {
-		return PACKAGE_STRUCTURE;
-	},
-	get 'compiled-code'() {
-		return COMPILED_CODE;
-	},
-	get 'package-metafiles'() {
-		return PACKAGE_METAFILES;
-	},
-	get 'rd-files'() {
-		return RD_FILES;
-	},
-	get 'package-data'() {
-		return PACKAGE_DATA;
-	},
-	get 'package-runtime'() {
-		return PACKAGE_RUNTIME;
-	},
-	get 'secret-exfiltration'() {
-		return SECRET_EXFILTRATION;
-	},
-	get 'process-state-in-session'() {
-		return PROCESS_STATE_IN_SESSION;
-	},
-	get 'code-clones'() {
-		return CODE_CLONES;
-	},
-	get 'call-contracts'() {
-		return CALL_CONTRACTS;
-	},
-	get 'interactive-functions'() {
-		return INTERACTIVE_FUNCTIONS;
-	},
-	get 'autoload-files'() {
-		return AUTOLOAD_FILES;
-	},
-	get 'notebook-cell-order'() {
-		return NOTEBOOK_CELL_ORDER;
-	},
-	get 'project-entry-point'() {
-		return PROJECT_ENTRY_POINT;
-	}
-} as const;
+export const LintingRules = lateBound(() => ({
+	'deprecated-functions':            DEPRECATED_FUNCTIONS,
+	'file-path-validity':              FILE_PATH_VALIDITY,
+	'seeded-randomness':               SEEDED_RANDOMNESS,
+	'absolute-file-paths':             ABSOLUTE_FILE_PATHS,
+	'unused-definitions':              UNUSED_DEFINITIONS,
+	'naming-convention':               NAMING_CONVENTION,
+	'network-functions':               NETWORK_FUNCTIONS,
+	'dataframe-access-validation':     DATAFRAME_ACCESS_VALIDATION,
+	'dead-code':                       DEAD_CODE,
+	'useless-loop':                    USELESS_LOOP,
+	'problematic-inputs':              PROBLEMATIC_INPUTS,
+	'stop-call':                       STOP_CALL,
+	'roxygen-arguments':               ROXYGEN_ARGUMENTS,
+	'software-has-license':            SOFTWARE_HAS_LICENSE,
+	'software-has-tests':              SOFTWARE_HAS_TESTS,
+	'no-leaked-credentials':           NO_LEAKED_CREDENTIALS,
+	'undefined-symbol':                UNDEFINED_SYMBOL,
+	'unused-import':                   UNUSED_IMPORT,
+	'syntactically-valid':             SYNTACTICALLY_VALID,
+	'unclosed-connection':             UNCLOSED_CONNECTION,
+	'overwritten-file':                OVERWRITTEN_FILE,
+	'unescaped-arguments':             UNESCAPED_ARGUMENTS,
+	'namespace-access':                NAMESPACE_ACCESS,
+	'class-string-comparison':         CLASS_STRING_COMPARISON,
+	'description-metadata':            DESCRIPTION_METADATA,
+	'documentation-mismatch':          DOCUMENTATION_MISMATCH,
+	'non-ascii-code':                  NON_ASCII_CODE,
+	'true-false-abbreviation':         TRUE_FALSE_ABBREVIATION,
+	'bogus-return':                    BOGUS_RETURN,
+	'package-hooks':                   PACKAGE_HOOKS,
+	'global-environment-modification': GLOBAL_ENVIRONMENT_MODIFICATION,
+	'namespace-tampering':             NAMESPACE_TAMPERING,
+	's3-method-consistency':           S3_METHOD_CONSISTENCY,
+	'foreign-function-calls':          FOREIGN_FUNCTION_CALLS,
+	'dependency-declaration':          DEPENDENCY_DECLARATION,
+	'call-arguments':                  CALL_ARGUMENTS,
+	'package-structure':               PACKAGE_STRUCTURE,
+	'compiled-code':                   COMPILED_CODE,
+	'package-metafiles':               PACKAGE_METAFILES,
+	'rd-files':                        RD_FILES,
+	'package-data':                    PACKAGE_DATA,
+	'package-runtime':                 PACKAGE_RUNTIME,
+	'secret-exfiltration':             SECRET_EXFILTRATION,
+	'process-state-in-session':        PROCESS_STATE_IN_SESSION,
+	'code-clones':                     CODE_CLONES,
+	'call-contracts':                  CALL_CONTRACTS,
+	'interactive-functions':           INTERACTIVE_FUNCTIONS,
+	'autoload-files':                  AUTOLOAD_FILES,
+	'notebook-cell-order':             NOTEBOOK_CELL_ORDER,
+	'project-entry-point':             PROJECT_ENTRY_POINT
+} as const));
 
 export type LintingRuleNames = keyof typeof LintingRules;
 

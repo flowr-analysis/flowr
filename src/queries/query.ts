@@ -53,6 +53,8 @@ import { type CodeClonesQuery, CodeClonesQueryDefinition } from './catalog/code-
 import { type DataColumnsQuery, DataColumnsQueryDefinition } from './catalog/data-columns-query/data-columns-query-format';
 import { type CellOrderQuery, CellOrderQueryDefinition } from './catalog/cell-order-query/cell-order-query-format';
 import { type InspectEntityQuery, InspectEntityQueryDefinition } from './catalog/inspect-entity-query/inspect-entity-query-format';
+import { AnalysisPhase } from '../project/analysis-progress';
+import { lateBound } from '../util/objects';
 
 /** These are all queries that can be executed from within flowR */
 export type Query = CallContextQuery | ConfigQuery | SearchQuery | DataflowQuery | DoesCallQuery | CallGraphQuery | ControlFlowQuery | DataflowLensQuery | FilesQuery
@@ -121,127 +123,48 @@ export interface SupportedQuery<QueryType extends BaseQueryFormat['type'] = Base
 
 /**
  * The registry of all queries flowR supports, by their type.
- * Entries are getters: import cycles may load this module before what it registers, and a plain property would keep the `undefined` it saw then.
  */
-export const SupportedQueries = {
-	get 'call-context'() {
-		return CallContextQueryDefinition;
-	},
-	get 'config'() {
-		return ConfigQueryDefinition;
-	},
-	get 'control-flow'() {
-		return ControlFlowQueryDefinition;
-	},
-	get 'call-graph'() {
-		return CallGraphQueryDefinition;
-	},
-	get 'dataflow'() {
-		return DataflowQueryDefinition;
-	},
-	get 'does-call'() {
-		return DoesCallQueryDefinition;
-	},
-	get 'dataflow-lens'() {
-		return DataflowLensQueryDefinition;
-	},
-	get 'absint'() {
-		return AbsintQueryDefinition;
-	},
-	get 'taint'() {
-		return TaintQueryDefinition;
-	},
-	get 'files'() {
-		return FilesQueryDefinition;
-	},
-	get 'id-map'() {
-		return IdMapQueryDefinition;
-	},
-	get 'normalized-ast'() {
-		return NormalizedAstQueryDefinition;
-	},
-	get 'dataflow-cluster'() {
-		return ClusterQueryDefinition;
-	},
-	get 'static-slice'() {
-		return StaticSliceQueryDefinition;
-	},
-	get 'provenance'() {
-		return ProvenanceQueryDefinition;
-	},
-	get 'input-sources'() {
-		return InputSourcesDefinition;
-	},
-	get 'dependencies'() {
-		return DependenciesQueryDefinition;
-	},
-	get 'location-map'() {
-		return LocationMapQueryDefinition;
-	},
-	get 'search'() {
-		return SearchQueryDefinition;
-	},
-	get 'happens-before'() {
-		return HappensBeforeQueryDefinition;
-	},
-	get 'inspect-exception'() {
-		return InspectExceptionQueryDefinition;
-	},
-	get 'inspect-higher-order'() {
-		return InspectHigherOrderQueryDefinition;
-	},
-	get 'inspect-recursion'() {
-		return InspectRecursionQueryDefinition;
-	},
-	get 'inspect-fn-props'() {
-		return InspectFnPropsQueryDefinition;
-	},
-	get 'inspect-fn-guards'() {
-		return InspectFnGuardsQueryDefinition;
-	},
-	get 'ambient-access'() {
-		return AmbientAccessQueryDefinition;
-	},
-	get 'resolve-value'() {
-		return ResolveValueQueryDefinition;
-	},
-	get 'project'() {
-		return ProjectQueryDefinition;
-	},
-	get 'signature'() {
-		return SignatureQueryDefinition;
-	},
-	get 'origin'() {
-		return OriginQueryDefinition;
-	},
-	get 'linter'() {
-		return LinterQueryDefinition;
-	},
-	get 'dice'() {
-		return DiceQueryDefinition;
-	},
-	get 'guess-dep-versions'() {
-		return GuessDepVersionsQueryDefinition;
-	},
-	get 'function-info'() {
-		return FunctionInfoQueryDefinition;
-	},
-	get 'code-clones'() {
-		return CodeClonesQueryDefinition;
-	},
-	get 'data-columns'() {
-		return DataColumnsQueryDefinition;
-	},
-	get 'aliases'() {
-		return AliasesQueryDefinition;
-	},
-	get 'cell-order'() {
-		return CellOrderQueryDefinition;
-	},
-	get 'inspect-entity'() {
-		return InspectEntityQueryDefinition;
-	}
-} as const satisfies SupportedQueriesType;
+export const SupportedQueries = lateBound(() => ({
+	'call-context':         CallContextQueryDefinition,
+	'config':               ConfigQueryDefinition,
+	'control-flow':         ControlFlowQueryDefinition,
+	'call-graph':           CallGraphQueryDefinition,
+	'dataflow':             DataflowQueryDefinition,
+	'does-call':            DoesCallQueryDefinition,
+	'dataflow-lens':        DataflowLensQueryDefinition,
+	'absint':               AbsintQueryDefinition,
+	'taint':                TaintQueryDefinition,
+	'files':                FilesQueryDefinition,
+	'id-map':               IdMapQueryDefinition,
+	'normalized-ast':       NormalizedAstQueryDefinition,
+	'dataflow-cluster':     ClusterQueryDefinition,
+	'static-slice':         StaticSliceQueryDefinition,
+	'provenance':           ProvenanceQueryDefinition,
+	'input-sources':        InputSourcesDefinition,
+	'dependencies':         DependenciesQueryDefinition,
+	'location-map':         LocationMapQueryDefinition,
+	'search':               SearchQueryDefinition,
+	'happens-before':       HappensBeforeQueryDefinition,
+	'inspect-exception':    InspectExceptionQueryDefinition,
+	'inspect-higher-order': InspectHigherOrderQueryDefinition,
+	'inspect-recursion':    InspectRecursionQueryDefinition,
+	'inspect-fn-props':     InspectFnPropsQueryDefinition,
+	'inspect-fn-guards':    InspectFnGuardsQueryDefinition,
+	'ambient-access':       AmbientAccessQueryDefinition,
+	'resolve-value':        ResolveValueQueryDefinition,
+	'project':              ProjectQueryDefinition,
+	'signature':            SignatureQueryDefinition,
+	'origin':               OriginQueryDefinition,
+	'linter':               LinterQueryDefinition,
+	'dice':                 DiceQueryDefinition,
+	'guess-dep-versions':   GuessDepVersionsQueryDefinition,
+	'function-info':        FunctionInfoQueryDefinition,
+	'code-clones':          CodeClonesQueryDefinition,
+	'data-columns':         DataColumnsQueryDefinition,
+	'aliases':              AliasesQueryDefinition,
+	'cell-order':           CellOrderQueryDefinition,
+	'inspect-entity':       InspectEntityQueryDefinition
+} as const satisfies SupportedQueriesType));
 
 export type SupportedQueryTypes = keyof typeof SupportedQueries;
 

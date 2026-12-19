@@ -25,9 +25,13 @@ function rotatingStream(filename: string, options: Options): RotatingFileStream 
 	}
 }
 
-/** The place that logs: the first frame that is neither of tslog nor of this file. */
+const LoggingFrame = /[\\/]tslog[\\/]|[\\/]util[\\/]log\.[jt]s/;
+
+/** The place that logs: the first frame that is neither of tslog nor of this file, `undefined` in a bundle, where all is one file. */
 function callerOf(error: Error): IStackFrame | undefined {
-	return loggerEnvironment.getErrorTrace(error).find(f => !/[\\/]tslog[\\/]|[\\/]util[\\/]log\.[jt]s/.test(f.fullFilePath ?? ''));
+	const trace = loggerEnvironment.getErrorTrace(error);
+	const isLogging = (f: IStackFrame | undefined) => LoggingFrame.test(f?.fullFilePath ?? '');
+	return isLogging(trace[0]) ? trace.find(f => !isLogging(f)) : undefined;
 }
 
 export class FlowrLogger extends Logger<ILogObj> {

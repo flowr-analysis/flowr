@@ -7,6 +7,7 @@ import { fileProtocol } from '../../r-bridge/retriever';
 import type { FlowrConfig } from '../../config';
 import type { ReplOutput } from './commands/repl-main';
 import { ansiInfo, bold } from '../../util/text/ansi';
+import { closingQuote } from '../../util/text/args';
 
 /** Prefix of an input that is to be re-analyzed whenever the file changes, the counterpart of {@link fileProtocol}. */
 export const watchProtocol = 'watch://';
@@ -23,16 +24,22 @@ function looksLikePath(s: string): boolean {
 	return /^[^\s()]+\/[^\s()]+$/.test(s) && fs.existsSync(s);
 }
 
-/** The input to analyze: one that looks like a path gets the {@link fileProtocol}, unless the repl config says not to. */
+/** `input` without the quotes around all of it, as a shell or file manager adds them to a path with spaces */
+function withoutQuotes(input: string): string {
+	return (input[0] === '\'' || input[0] === '"') && closingQuote(input) === input.length - 1 ? input.slice(1, -1) : input;
+}
+
+/** The input to analyze: one that looks like a path, quoted or not, gets the {@link fileProtocol}, unless the repl config says not to. */
 export function handlePathLikeInput(output: ReplOutput, input: string, config: FlowrConfig): string {
-	if(!looksLikePath(input)) {
-		return input;
+	const path = withoutQuotes(input);
+	if(!looksLikePath(path)) {
+		return path.startsWith(fileProtocol) ? path : input;
 	}
-	const asFile = fileProtocol + input;
+	const asFile = fileProtocol + path;
 	if(config.repl.autoUseFileProtocol) {
-		output.stdout(ansiInfo(`'${input}' looks like a path, analyzing ${bold(asFile, output.formatter)} (${bold('repl.autoUseFileProtocol', output.formatter)} is set).`));
+		output.stdout(ansiInfo(`'${path}' looks like a path, analyzing ${bold(asFile, output.formatter)} (${bold('repl.autoUseFileProtocol', output.formatter)} is set).`));
 		return asFile;
 	}
-	output.stdout(ansiInfo(`'${input}' looks like a path. To analyze it, use ${bold(asFile, output.formatter)} (or ${bold(watchProtocol + input, output.formatter)} to re-run on changes), or re-enable ${bold('repl.autoUseFileProtocol', output.formatter)} to have flowR do this for you. Use ${bold(':help', output.formatter)} for more.`));
+	output.stdout(ansiInfo(`'${path}' looks like a path. To analyze it, use ${bold(asFile, output.formatter)} (or ${bold(watchProtocol + path, output.formatter)} to re-run on changes), or re-enable ${bold('repl.autoUseFileProtocol', output.formatter)} to have flowR do this for you. Use ${bold(':help', output.formatter)} for more.`));
 	return input;
 }

@@ -43,6 +43,19 @@ describe('Repl autoUseFileProtocol', () => {
 		}
 	});
 
+	test.each(['\'/some dir/a script.R\'', '"/some dir/a script.R"', '/some dir/a script.R'])('a path with spaces is found in %s', quoted => {
+		assert.strictEqual(handle(quoted, true).input, 'file:///some dir/a script.R');
+		assert.strictEqual(handle(quoted, false).input, quoted, 'the input must not be rewritten');
+	});
+
+	test('quotes around the protocol are dropped', () => {
+		assert.strictEqual(handle('\'file:///some dir/a.R\'', true).input, 'file:///some dir/a.R');
+	});
+
+	test.each(['\'some text\'', '"a" + "b"', '\'/a\' == \'/b\''])('the R code %s stays as it is', code => {
+		assert.deepStrictEqual(handle(code, true), { input: code, out: '' });
+	});
+
 	test('an input that already carries the protocol is left alone', () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flowr-prepend-'));
 		try {

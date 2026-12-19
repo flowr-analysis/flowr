@@ -16,6 +16,7 @@ describe('What users get wrong in the repl', withTreeSitter(parser => {
 		fs.mkdirSync(path.join(dir, 'empty'));
 		fs.writeFileSync(path.join(dir, 'a b', 'q.json'), '[{ "type": "dependencies" }]');
 		fs.writeFileSync(path.join(dir, 'null.json'), 'null');
+		fs.writeFileSync(path.join(dir, 'typeless.json'), '{ "query": "x" }');
 	});
 	afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -35,8 +36,13 @@ describe('What users get wrong in the repl', withTreeSitter(parser => {
 		[':df# x <- (',                                 'syntax errors'],
 		[':query @linter rules:nope x <- 1',            'Invalid linting rule name(s): nope'],
 		[':query @linter tags:nope x <- 1',             'Invalid linting rule tag(s): nope'],
+		[':query $/typeless.json x <- 1',               'needs a "type"'],
+		[':query @dependencies x <- (',                 'syntax errors'],
+		[':query @does-call (9@x:"f") x <- 1',          'match no element of the program'],
+		[':query @taint x <- 1',                        'Name what to look for with'],
+		[':query @taint definitions:nope x <- 1',       'Unknown taint definition names: nope'],
 		[':query $/null.json x <- 1',                   'it must hold a query object'],
-		...['origin', 'provenance', 'input-sources', 'inspect-entity', 'inspect-fn-props', 'inspect-fn-guards', 'ambient-access', 'dependencies'].map(q => [`:query @${q} (9@x) x <- 1`, 'match no element of the program'] as [string, string]),
+		...['origin', 'provenance', 'input-sources', 'inspect-entity', 'inspect-fn-props', 'inspect-fn-guards', 'ambient-access', 'dependencies', 'location-map'].map(q => [`:query @${q} (9@x) x <- 1`, 'match no element of the program'] as [string, string]),
 		[':query @absint df-shape (9@x) x <- 1',        'match no element of the program']
 	])('%s gets a plain answer', async(line, expected) => {
 		const { out, err } = await run(line);
@@ -74,5 +80,16 @@ describe('What users get wrong in the repl', withTreeSitter(parser => {
 		assert.deepStrictEqual(complete(':query @config  +')[0], complete(':query @config +')[0]);
 		assert.deepStrictEqual(complete('   :query @c')[0], complete(':query @c')[0]);
 		assert.notInclude(complete('stats::sd')[0], 'TukeyHSD');
+		assert.deepStrictEqual(complete('x <- abc')[0], []);
+	});
+
+	test.each([['library(dp', 'dplyr'], ['x <- 1; base::require("ggpl', 'ggplot2'], ["requireNamespace('dplyr", undefined]])('%s completes to the package', (line, expected) => {
+		const [packages] = computeCompletions(line, FlowrConfig.default());
+		assert.strictEqual(packages[0], expected);
+		assert.notInclude(packages, 'dput');
+	});
+
+	test.each(['# library(dp', 'mylibrary(dpu', 'library(dplyr, dpu'])('%s names no package', line => {
+		assert.notInclude(computeCompletions(line, FlowrConfig.default())[0], 'dplyr');
 	});
 }));

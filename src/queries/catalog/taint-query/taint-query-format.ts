@@ -82,8 +82,7 @@ function taintQueryLineParser(output: ReplOutput, line: readonly string[], _conf
 			const defsPart = line[at].slice(prefix.length).split(',');
 			const parseResult = defsInInput(defsPart);
 			if(parseResult.invalid.length > 0) {
-				output.stderr(`Unknown taint definition names: ${parseResult.invalid.map(r => bold(r, output.formatter)).join(', ')}`
-					+ `\nKnown taint definitions are: ${Object.keys(predefinedTaintAnalyses).map(r => bold(r, output.formatter)).join(', ')}`);
+				output.stderr(`Unknown taint definition names: ${parseResult.invalid.map(r => bold(r, output.formatter)).join(', ')}`);
 			}
 			defs = parseResult.valid;
 		} else if(line[at].startsWith(provenancePrefix)) {
@@ -96,6 +95,10 @@ function taintQueryLineParser(output: ReplOutput, line: readonly string[], _conf
 		} else {
 			break;
 		}
+	}
+	if(defs.length === 0) {
+		output.stderr(`Name what to look for with ${bold(prefix + '<name>,...', output.formatter)}, known are: ${Object.keys(predefinedTaintAnalyses).map(r => bold(r, output.formatter)).join(', ')}`);
+		return { query: [] };
 	}
 	return { query: [{ type: 'taint', defs, ...(recordProvenance === undefined ? {} : { recordProvenance }) }], rCode: queryLineCode(line, at) };
 }
@@ -131,7 +134,7 @@ export const TaintQueryDefinition = {
 
 			if(lift === Bottom) {
 				resultStrings.push(`      ╰ state: ${BottomSymbol}`);
-				return true;
+				continue;
 			}
 
 			resultStrings.push(...lift.entries().take(20)

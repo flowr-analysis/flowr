@@ -131,6 +131,9 @@ function parseQueryFile(text: string, type: string | undefined): Query[] {
 	if(!queries.every(isPlainObject)) {
 		throw new Error('it must hold a query object or an array of them');
 	}
+	if(type === undefined && queries.some(q => (q).type === undefined)) {
+		throw new Error('every query in it needs a "type"');
+	}
 	const ofType = type === undefined ? queries : queries.map(q => ({ type, ...q })).filter(q => q.type === type || q.query === type);
 	if(ofType.length === 0) {
 		throw new Error(`it holds no ${type === undefined ? '' : `@${type} `}query`);
@@ -140,8 +143,8 @@ function parseQueryFile(text: string, type: string | undefined): Query[] {
 
 /** The slicing criteria a query names, whatever it calls them. */
 function criteriaOf(query: Query): SlicingCriterion[] {
-	const { criteria, criterion, filter, focus } = query as Partial<Record<'criteria' | 'criterion' | 'filter' | 'focus', SlicingCriterion | SlicingCriterion[]>>;
-	return [criteria, criterion, filter, focus].flatMap(c => c ?? []);
+	const { criteria, criterion, filter, focus, ids, call } = query as Partial<Record<'criteria' | 'criterion' | 'filter' | 'focus' | 'ids' | 'call', SlicingCriterion | SlicingCriterion[]>>;
+	return [criteria, criterion, filter, focus, ids, call].flatMap(c => c ?? []);
 }
 
 async function processQueryArgs({ output, analyzer, remainingArgs, remote }: ReplCodeCommandInformation): Promise<undefined | { parsedQuery: Query[], query: QueryResults, analyzer: ReadonlyFlowrAnalysisProvider }> {

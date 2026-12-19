@@ -134,9 +134,9 @@ describe('Taint Provenance', () => {
 	});
 
 	test.each([
-		{ line: ['provenance:on', 'mean(x)'], recordProvenance: true },
+		{ line: ['definitions:randomness', 'provenance:on', 'mean(x)'], recordProvenance: true },
 		{ line: ['definitions:randomness', 'provenance:off', 'mean(x)'], recordProvenance: false },
-		{ line: ['mean(x)'], recordProvenance: undefined }
+		{ line: ['definitions:randomness', 'mean(x)'], recordProvenance: undefined }
 	])('repl line $line', ({ line, recordProvenance }) => {
 		const { query, rCode } = TaintQueryDefinition.fromLine({ stdout: assertUnreachable, stderr: assertUnreachable } as never, line, FlowrConfig.default());
 		assert.strictEqual(([query].flat()[0] as TaintQuery).recordProvenance, recordProvenance);

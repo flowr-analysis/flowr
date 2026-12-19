@@ -33,6 +33,9 @@ import { DefaultBuiltinConfig } from '../../dataflow/environments/default-builti
 import { Identifier } from '../../dataflow/environments/identifier';
 import { datasetsOf } from '../../util/r-datasets';
 import { NoCodeError } from '../../project/no-code-error';
+import { LibraryFunctions } from '../../queries/catalog/dependencies-query/function-info/library-functions';
+import { signatureQueryCompleter } from '../../queries/catalog/signature-query/signature-query-executor';
+import { uniqueArray, uniqueArrayMerge } from '../../util/collections/arrays';
 
 let _replCompleterKeywords: string[] | undefined = undefined;
 function replCompleterKeywords() {
@@ -115,6 +118,9 @@ const MaxRNames = 40;
 /** the functions flowR knows and the data sets R always finds (`penguins`), by name, with the packages they come from */
 let rNames: ReadonlyMap<string, readonly string[]> | undefined;
 
+/** what precedes the package named by a loader call, as `library(` or `base::require("` */
+const LoadsPackage = new RegExp(`(?<![\\w.$@])(?:${LibraryFunctions.filter(l => l.package === 'base' && l.resolveValue !== undefined && l.argName !== 'what').map(l => l.name).join('|')})\\(\\s*["']?$`);
+
 /** whether the end of `line` is within a string or a comment, where nothing names an R object */
 function endsInText(line: string): boolean {
 	let quote: string | undefined;
@@ -133,7 +139,7 @@ function endsInText(line: string): boolean {
 
 /**
  * Completes the name `line` ends in, as `Vi` to `View`, from {@link rNames}, only from the package named in
- * `base::pri`. Nothing after `$` or `@`, which name a column or slot, within a number, a string, or a comment.
+ * `base::pri`, and the package `library(dp` loads, those flowR models first. Nothing after `$` or `@`, which name a column or slot, within a number, a string, or a comment.
  */
 function completeRName(line: string): [string[], string, ReadonlyMap<string, string>] {
 	rNames ??= (() => {
@@ -143,15 +149,24 @@ function completeRName(line: string): [string[], string, ReadonlyMap<string, str
 		DefaultBuiltinConfig.forEach(d => d.names.forEach(id => add(String(Identifier.getName(id)), String(Identifier.getNamespace(id) ?? ''))));
 		return found;
 	})();
+	const known = rNames;
+	const loaded = /[\w.]*$/.exec(line)?.[0] ?? '';
+	const loader = LoadsPackage.exec(line.slice(0, line.length - loaded.length));
+	if(loader !== null && !endsInText(line.slice(0, loader.index))) {
+		const packages = signatureQueryCompleter([loaded], false).completions.map(p => p.trimEnd());
+		const named = uniqueArray([...known.values()].flat()).filter(pkg => pkg !== '').sort();
+		return [uniqueArrayMerge(named, packages).filter(pkg => pkg !== loaded && pkg.startsWith(loaded)).slice(0, MaxRNames), loaded, new Map()];
+	}
 	const typed = /(?:([A-Za-z][\w.]*):::?)?((?<![\w.$@])[A-Za-z.][\w.]*)$/.exec(line);
 	if(typed === null || endsInText(line) || /^\.\d/.test(typed[2])) {
 		return [[], '', new Map()];
 	}
 	const [, pkg, fragment] = typed;
-	const known = rNames;
 	const inPackage = [...known.keys()].filter(name => pkg === undefined || known.get(name)?.includes(pkg));
-	/* a package may export a name flowR does not know, which a fuzzy match must not replace */
-	const found = matchByPrefixOrSubsequence(inPackage, fragment).filter(name => pkg === undefined || name.startsWith(fragment))
+	/* most names are not flowR's to know, so only a close fuzzy match may replace what is typed, and none in a named package */
+	const isClose = (name: string) => name.startsWith(fragment)
+		|| (pkg === undefined && name[0].toLowerCase() === fragment[0].toLowerCase() && name.length <= 2 * fragment.length);
+	const found = matchByPrefixOrSubsequence(inPackage, fragment).filter(isClose)
 		.sort((a, b) => a.length - b.length || a.localeCompare(b)).slice(0, MaxRNames);
 	const what = (name: string) => known.get(name)?.includes('datasets') ? 'data set of datasets' : 'flowR built-in';
 	return [found, fragment, new Map(found.map(name => [name, `${name}  ${what(name)}`]))];
@@ -358,24 +373,22 @@ async function runStatement(output: ReplOutput, statement: string, analyzer: Flo
 			if(processor?.localOnly && remote) {
 				output.stderr(`the command '${command}' is only available in a local session, not to clients of the server\n`);
 			} else if(processor) {
-				{
-					const remainingLine = statement.slice(command.length + 2).trim();
-					if(processor.isCodeCommand) {
-						const args = processor.argsParser(remainingLine);
-						if(args.rCode) {
-							if(!await analyzeInput({ output, analyzer, remote }, args.rCode)) {
-								return;
-							}
+				const remainingLine = statement.slice(command.length + 2).trim();
+				if(processor.isCodeCommand) {
+					const args = processor.argsParser(remainingLine);
+					if(args.rCode) {
+						if(!await analyzeInput({ output, analyzer, remote }, args.rCode)) {
+							return;
 						}
-						const before = analyzer.peekNormalize()?.idMap;
-						await processor.fn({ output, analyzer, remainingArgs: args.remaining, remote });
-						const normalized = analyzer.peekNormalize();
-						if(normalized?.hasError && normalized.idMap !== before) {
-							output.stderr(failure('The code has syntax errors, what they affect is not part of the result (see :parse, or enable engine.tree-sitter.lax).'));
-						}
-					} else {
-						await processor.fn({ output, analyzer, remainingLine, allowRSessionAccess });
 					}
+					const before = analyzer.peekNormalize()?.idMap;
+					await processor.fn({ output, analyzer, remainingArgs: args.remaining, remote });
+					const normalized = analyzer.peekNormalize();
+					if(normalized?.hasError && normalized.idMap !== before) {
+						output.stderr(failure('The code has syntax errors, what they affect is not part of the result (see :parse, or enable engine.tree-sitter.lax).'));
+					}
+				} else {
+					await processor.fn({ output, analyzer, remainingLine, allowRSessionAccess });
 				}
 			} else {
 				output.stderr(`the command '${command}' is unknown, try ${bold(':help')} for more information\n`);

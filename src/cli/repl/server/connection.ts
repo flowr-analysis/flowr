@@ -20,7 +20,7 @@ import {
 	requestExecuteReplExpressionMessage
 } from './messages/message-repl';
 import { replProcessAnswer } from '../core';
-import { LogLevel } from '../../../util/log';
+import { lazyLog } from '../../../util/log';
 import { cfg2quads, type ControlFlowInformation } from '../../../control-flow/control-flow-graph';
 import { defaultQuadIdGenerator, type QuadSerializationConfiguration } from '../../../util/quads';
 import { printStepResult, StepOutputFormat } from '../../../core/print/print';
@@ -70,7 +70,8 @@ export class FlowRServerConnection {
 		this.socket = socket;
 		this.parser = parser;
 		this.name = name;
-		this.logger = serverLog.getSubLogger({ name });
+		/* no logger of its own, as the server would keep it after the connection is gone */
+		this.logger = serverLog;
 		this.socket.on('data', data => this.handleData(String(data)));
 		this.socket.on('error', e => this.logger.error(`[${this.name}] Error while handling connection: ${String(e)}`));
 		this.socket.on('close', () => {
@@ -89,9 +90,7 @@ export class FlowRServerConnection {
 			return;
 		}
 		message = this.currentMessageBuffer + message;
-		if(this.logger.settings.minLevel >= LogLevel.Debug) {
-			this.logger.debug(`[${this.name}] Received message: ${message}`);
-		}
+		lazyLog(this.logger, 'debug', () => `[${this.name}] Received message: ${message}`);
 
 		this.currentMessageBuffer = '';
 		const request = validateBaseMessageFormat(message);
@@ -144,7 +143,7 @@ export class FlowRServerConnection {
 		}
 
 		if(message.filetoken && this.fileMap.has(message.filetoken)) {
-			this.logger.warn(`File token ${message.filetoken} already exists. Overwriting.`);
+			this.logger.warn(`[${this.name}] File token ${message.filetoken} already exists. Overwriting.`);
 			// explicitly delete the previous store
 			this.fileMap.delete(message.filetoken);
 		}
@@ -236,7 +235,7 @@ export class FlowRServerConnection {
 		analyzer.addRequest(request);
 
 		if(message.filetoken) {
-			this.logger.info(`Storing file token ${message.filetoken}`);
+			this.logger.info(`[${this.name}] Storing file token ${message.filetoken}`);
 			this.fileMap.set(message.filetoken, { filename: message.filename, analyzer: analyzer });
 		}
 		return analyzer;
@@ -263,7 +262,7 @@ export class FlowRServerConnection {
 		}
 
 		const request = requestResult.message;
-		this.logger.info(`[${request.filetoken}] Received ${request.direction ?? SliceDirection.Backward} slice request with criteria ${JSON.stringify(request.criterion)}`);
+		this.logger.info(`[${this.name}] Received ${request.direction ?? SliceDirection.Backward} slice request for token ${request.filetoken} with criteria ${JSON.stringify(request.criterion)}`);
 
 		const fileInformation = this.getAnalyzedFile(request);
 		if(!fileInformation) {

@@ -574,8 +574,7 @@ export function loadReplHistory(historyFile: string): string[] | undefined {
 		}
 		return fs.readFileSync(historyFile, { encoding: 'utf-8' }).split('\n').filter(l => !isReplStatsLine(l));
 	} catch(e) {
-		log.error(`Failed to load repl history from ${historyFile}: ${(e as Error)?.message}`);
-		log.error((e as Error)?.stack);
+		log.error(`Failed to load repl history from ${historyFile}: ${(e as Error)?.stack ?? String(e)}`);
 		return undefined;
 	}
 }

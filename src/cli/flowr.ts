@@ -10,7 +10,7 @@ import type { DeepReadonly } from 'ts-essentials';
 import type { Server } from './repl/server/net';
 import { flowrVersion, printVersionInformation } from '../util/version';
 import commandLineUsage from 'command-line-usage';
-import { log, LogLevel } from '../util/log';
+import { lazyLog, log, setVerbose } from '../util/log';
 import { ansiFormatter, ColorEffect, Colors, FontStyles, formatter, italic, setFormatter, voidFormatter } from '../util/text/ansi';
 import commandLineArgs from 'command-line-args';
 import { type EngineConfig, FlowrConfig, type KnownEngines } from '../config';
@@ -81,7 +81,7 @@ export const optionHelp = [
 
 const options = commandLineArgs(flowrMainOptionDefinitions) as FlowrCliOptions;
 
-log.updateSettings(l => l.settings.minLevel = options.verbose ? LogLevel.Trace : LogLevel.Error);
+setVerbose(options.verbose === true);
 log.debug(`flowR ${flowrVersion().toString()}, node ${process.version}, ${process.platform}/${process.arch}`);
 log.info('running with options', options);
 
@@ -104,7 +104,7 @@ function createConfig(): FlowrConfig {
 	if(options['config-json']) {
 		const passedConfig = FlowrConfig.parse(options['config-json']);
 		if(passedConfig) {
-			log.info(`Using passed config ${JSON.stringify(passedConfig)}`);
+			lazyLog(log, 'info', () => `Using passed config ${JSON.stringify(passedConfig)}`);
 			config = passedConfig;
 		}
 	}

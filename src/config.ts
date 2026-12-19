@@ -11,7 +11,7 @@ import { DefaultMaxOverlayDepth } from './dataflow/environments/frame-memory';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
-import { log, LogLevelNames, setLogLevel, type LogLevelName } from './util/log';
+import { lazyLog, log, LogLevelNames, setLogLevel, type LogLevelName } from './util/log';
 import { getParentDirectory } from './util/files';
 import Joi from 'joi';
 import type { BuiltInDefinitions } from './dataflow/environments/built-in-config';
@@ -1009,8 +1009,9 @@ export const FlowrConfig = {
 	}).description('The configuration file format for flowR.'),
 	/**
 	 * Parses the given JSON string as a flowR config file, returning the resulting config object if the parsing and validation were successful, or `undefined` if there was an error.
+	 * `from` names the config in what is logged.
 	 */
-	parse(this: void, jsonString: string, trusted = true): FlowrConfig | undefined {
+	parse(this: void, jsonString: string, trusted = true, from = 'the given config'): FlowrConfig | undefined {
 		try {
 			const parsed   = JSON.parse(jsonString) as FlowrConfig;
 			const dropped = trusted && !SecureMode.isEnabled() ? [] : FlowrConfig.dropUntrusted(parsed);
@@ -1024,11 +1025,11 @@ export const FlowrConfig = {
 				// assign default values to all config options except for the specified ones
 				return mergeConfigOntoDefaults(FlowrConfig.default(), parsed);
 			} else {
-				log.error(`Failed to validate config ${jsonString}: ${validate.error.message}`);
+				log.error(`Failed to validate ${from}: ${validate.error.message}`);
 				return undefined;
 			}
 		} catch(e) {
-			log.error(`Failed to parse config ${jsonString}: ${(e as Error).message}`);
+			log.error(`Failed to parse ${from}: ${(e as Error).message}`);
 		}
 	},
 	/** Paths (`*` matching any key) of all {@link securitySensitive} options, also within `specializeConfig`. */
@@ -1296,10 +1297,9 @@ function dropPath(obj: unknown, path: readonly string[], at: string): string[] {
 function loadConfigFromFile(configFile: string | undefined, workingDirectory: string, trustProjectConfig: boolean): FlowrConfig {
 	if(configFile !== undefined) {
 		if(path.isAbsolute(configFile) && fs.existsSync(configFile)) {
-			log.trace(`Found config at ${configFile} (absolute)`);
-			const ret = FlowrConfig.parse(fs.readFileSync(configFile, { encoding: 'utf-8' }));
+			const ret = FlowrConfig.parse(fs.readFileSync(configFile, { encoding: 'utf-8' }), true, configFile);
 			if(ret) {
-				log.info(`Using config ${JSON.stringify(ret)}`);
+				lazyLog(log, 'info', () => `Using config ${configFile}: ${JSON.stringify(ret)}`);
 				return ret;
 			}
 		}
@@ -1307,10 +1307,9 @@ function loadConfigFromFile(configFile: string | undefined, workingDirectory: st
 		do{
 			const configPath = path.join(searchPath, configFile);
 			if(fs.existsSync(configPath)) {
-				log.trace(`Found config at ${configPath}`);
-				const ret = FlowrConfig.parse(fs.readFileSync(configPath, { encoding: 'utf-8' }), trustProjectConfig);
+				const ret = FlowrConfig.parse(fs.readFileSync(configPath, { encoding: 'utf-8' }), trustProjectConfig, configPath);
 				if(ret) {
-					log.info(`Using config ${JSON.stringify(ret)}`);
+					lazyLog(log, 'info', () => `Using config ${configPath}: ${JSON.stringify(ret)}`);
 					return ret;
 				}
 			}
@@ -1321,7 +1320,7 @@ function loadConfigFromFile(configFile: string | undefined, workingDirectory: st
 
 	const global = globalConfigFilePath();
 	if(fs.existsSync(global)) {
-		const ret = FlowrConfig.parse(fs.readFileSync(global, { encoding: 'utf-8' }));
+		const ret = FlowrConfig.parse(fs.readFileSync(global, { encoding: 'utf-8' }), true, global);
 		if(ret) {
 			log.info(`Using global config ${global}`);
 			return ret;

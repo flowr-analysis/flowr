@@ -8,7 +8,7 @@ import { NseArguments, NseKind } from '../nse-kind';
 import { Unquote } from '../nse';
 import { DataMaskingFunctionNames } from '../../../../../environments/data-masking-functions';
 import { RArgument, type RUnnamedArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
-import { log, LogLevel } from '../../../../../../util/log';
+import { lazyLog, log } from '../../../../../../util/log';
 import { toUnnamedArgument, wrapArgumentsUnnamed } from '../argument/make-argument';
 import { type Location, type RAstNodeBase, RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import { RAccess } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
@@ -804,8 +804,8 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 	const tracked = envState ? { envState, envId, ...frame !== undefined || copied?.closureFrame ? { closureFrame: true } as const : {} } : returnsEnvState ? { returnsEnvState } : envId === undefined ? {} : { envId };
 	const writeNodes = written.map(w => ({ ...w, ...tracked, ...forces.length > 0 ? { forces } : {}, ...forcedReads.length > 0 ? { forcedReads } : {}, ...forcedWrites.length > 0 ? { forcedWrites } : {}, ...forcedExits.length > 0 ? { forcedExits } : {} }));
 
-	if(writeNodes.length !== 1 && log.settings.minLevel >= LogLevel.Warn) {
-		log.warn(`Unexpected write number in assignment: ${JSON.stringify(writeNodes)}`);
+	if(writeNodes.length !== 1) {
+		lazyLog(log, 'warn', () => `Unexpected write number in assignment: ${JSON.stringify(writeNodes)}`);
 	}
 
 	/* we drop the first arg which we use to pass along arguments */

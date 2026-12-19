@@ -15,6 +15,7 @@ import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing
 import type { MergeableRecord } from '../../../../../../util/objects';
 import { convertFnArguments } from '../common';
 import { dataflowLogger } from '../../../../../logger';
+import { lazyLog } from '../../../../../../util/log';
 import { VertexType, DfgVertex } from '../../../../../graph/vertex';
 import { FunctionArgument } from '../../../../../graph/graph';
 import { EdgeType } from '../../../../../graph/edge';
@@ -147,14 +148,14 @@ function runHandedFunction<OtherInfo>(information: DataflowInformation, index: n
 	const { unquoteFunction, resolveInEnvironment, resolveValue, isTheCall, folds, sig, ownArguments, keepsDots } = config;
 	const arg = args[index];
 	if(RArgument.isEmpty(arg) || !arg.value || (!unquoteFunction && !RSymbol.is(arg.value) && !RFunctionDefinition.is(arg.value))) {
-		dataflowLogger.warn(`Expected symbol as argument at index ${index}, but got ${JSON.stringify(arg)} instead.`);
+		lazyLog(dataflowLogger, 'warn', () => `Expected symbol as argument at index ${index}, but got ${JSON.stringify(arg)} instead.`);
 		handleUnknownSideEffect(information.graph, information.environment, rootId);
 		return information;
 	}
 
 	const resolvedFn = resolveFunctionArgument(arg.value, data, { unquoteFunction, resolveValue });
 	if(resolvedFn === undefined) {
-		dataflowLogger.warn(`Expected symbol or string as function argument at index ${index}, but got ${JSON.stringify(arg.value)} instead.`);
+		lazyLog(dataflowLogger, 'warn', () => `Expected symbol or string as function argument at index ${index}, but got ${JSON.stringify(arg.value)} instead.`);
 		// the called function is dynamic and unresolvable: reached-but-unknown rather than dropped
 		handleUnknownSideEffect(information.graph, information.environment, rootId);
 		return information;

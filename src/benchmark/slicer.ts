@@ -5,7 +5,7 @@
 
 import { type IStoppableStopwatch, Measurements } from './stopwatch';
 import seedrandom from 'seedrandom';
-import { log, LogLevel } from '../util/log';
+import { lazyLog, log } from '../util/log';
 import type { MergeableRecord } from '../util/objects';
 import type { DataflowInformation } from '../dataflow/info';
 import type { SliceResult } from '../slicing/static/slicer-types';
@@ -298,12 +298,10 @@ export class BenchmarkSlicer {
 		benchmarkLogger.debug(`Produced code for ${JSON.stringify(slicingCriteria)}: ${stats.reconstructedCode.code as string}`);
 		const results = this.executor.getResults(false);
 
-		if(benchmarkLogger.settings.minLevel >= LogLevel.Info) {
-			benchmarkLogger.info(`mapped slicing criteria: ${slicedOutput.slicedFor.map(id => {
-				const node = results.normalize.idMap.get(id);
-				return `\n-   id: ${id}, location: ${JSON.stringify(node?.location)}, lexeme: ${JSON.stringify(node?.lexeme)}`;
-			}).join('')}`);
-		}
+		lazyLog(benchmarkLogger, 'info', () => `mapped slicing criteria: ${slicedOutput.slicedFor.map(id => {
+			const node = results.normalize.idMap.get(id);
+			return `\n-   id: ${id}, location: ${JSON.stringify(node?.location)}, lexeme: ${JSON.stringify(node?.lexeme)}`;
+		}).join('')}`);
 
 		// if it is not in the dataflow graph it was kept to be safe and should not count to the included nodes
 		stats.numberOfDataflowNodesSliced = Array.from(slicedOutput.result).filter(id => results.dataflow.graph.hasVertex(id, false)).length;

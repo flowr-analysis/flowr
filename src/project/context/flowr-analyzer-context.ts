@@ -170,7 +170,7 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 		this.runtimeOverrides = mergeOverwrite(this.runtimeOverrides ?? {}, update);
 		this._effective = undefined; // recompute on next `config` access
 		try {
-			const { error } = FlowrConfig.Schema.validate(this.config, { allowUnknown: false });
+			const { error } = FlowrConfig.Schema.validate(this.config, { allowUnknown: false, abortEarly: false });
 			if(error) {
 				throw new Error(`invalid config update: ${error.message}`);
 			}

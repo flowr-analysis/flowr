@@ -1020,7 +1020,7 @@ export const FlowrConfig = {
 					? `[flowR] Ignoring ${dropped.join(', ')}, the secure mode does not allow them in any config.`
 					: `[flowR] Ignoring ${dropped.join(', ')} from the project config, pass --config-file or --trust-config to use them.`);
 			}
-			const validate = FlowrConfig.Schema.validate(parsed);
+			const validate = FlowrConfig.Schema.validate(parsed, { abortEarly: false });
 			if(!validate.error) {
 				// assign default values to all config options except for the specified ones
 				return mergeConfigOntoDefaults(FlowrConfig.default(), parsed);

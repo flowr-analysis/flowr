@@ -8,11 +8,10 @@ import {
 	SupportedQueries,
 	type SupportedQuery,
 	type SupportedQueryTypes,
-	VirtualQuerySchema,
+	queryErrors,
 	asciiSummaryOfQueryResult,
 	errorMessage
 } from '../../../queries/query';
-import { SupportedVirtualQueries } from '../../../queries/virtual-query/virtual-queries';
 import type { ReadonlyFlowrAnalysisProvider } from '../../../project/flowr-analyzer';
 import { jsonReplacer } from '../../../util/json';
 import type { BaseQueryResult } from '../../../queries/base-query-format';
@@ -98,23 +97,18 @@ function queryTemplate(type: string, schema: SupportedQuery['schema']): string {
 /** Validates each query against its own type's schema and, on failure, prints a template for that type. */
 export function validateQueries(output: ReplOutput, queries: readonly Query[]): boolean {
 	for(const q of queries) {
-		const type = q?.type;
-		if(typeof type !== 'string' || (!Object.hasOwn(SupportedQueries, type) && !Object.hasOwn(SupportedVirtualQueries, type))) {
-			output.stderr(`Unknown query type ${italic(JSON.stringify(type), output.formatter)}, use ${bold(':query help', output.formatter)} for the list of queries.`);
-			return false;
-		}
-		const def = Object.hasOwn(SupportedQueries, type) ? SupportedQueries[type] as SupportedQuery : undefined;
-		const { error } = (def?.schema ?? VirtualQuerySchema()).validate(q);
-		if(error) {
-			output.stderr(`Invalid ${bold('@' + type, output.formatter)} query:`);
-			for(const detail of error.details) {
-				output.stderr(`  - ${detail.message}`);
+		const errors = queryErrors(q);
+		if(errors.length > 0) {
+			const def = Object.hasOwn(SupportedQueries, q?.type ?? '') ? SupportedQueries[q.type] as SupportedQuery : undefined;
+			output.stderr(def ? `Invalid ${bold('@' + q.type, output.formatter)} query:` : `Invalid query, use ${bold(':query help', output.formatter)} for the list of queries:`);
+			for(const error of errors) {
+				output.stderr(`  - ${error}`);
 			}
 			if(def) {
 				if(def.syntax !== undefined) {
 					output.stderr(`  Short form: ${bold(':query ' + def.syntax, output.formatter)}`);
 				}
-				output.stderr(`  Template: ${italic(queryTemplate(type, def.schema), output.formatter)}`);
+				output.stderr(`  Template: ${italic(queryTemplate(q.type, def.schema), output.formatter)}`);
 			}
 			return false;
 		}

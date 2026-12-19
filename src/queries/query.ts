@@ -55,6 +55,7 @@ import { type CellOrderQuery, CellOrderQueryDefinition } from './catalog/cell-or
 import { type InspectEntityQuery, InspectEntityQueryDefinition } from './catalog/inspect-entity-query/inspect-entity-query-format';
 import { AnalysisPhase } from '../project/analysis-progress';
 import { lateBound } from '../util/objects';
+import { matchByPrefixOrSubsequence } from '../util/text/strings';
 
 /** These are all queries that can be executed from within flowR */
 export type Query = CallContextQuery | ConfigQuery | SearchQuery | DataflowQuery | DoesCallQuery | CallGraphQuery | ControlFlowQuery | DataflowLensQuery | FilesQuery
@@ -287,9 +288,22 @@ export function VirtualQuerySchema() {
 	return Joi.alternatives(CompoundQuerySchema).description('Virtual queries (used for structure)');
 }
 
+/** Everything wrong with `query` according to the schema of its own type, which says more than that no type matches. */
+export function queryErrors(query: unknown): string[] {
+	const type = (query as { type?: unknown } | undefined)?.type;
+	const schema = type === 'compound' ? CompoundQuerySchema
+		: typeof type === 'string' && Object.hasOwn(SupportedQueries, type) ? SupportedQueries[type as SupportedQueryTypes].schema : undefined;
+	if(schema === undefined) {
+		const near = typeof type === 'string' ? matchByPrefixOrSubsequence(Object.keys(SupportedQueries), type).slice(0, 3) : [];
+		return [`Unknown query type ${JSON.stringify(type)}${near.length > 0 ? `, did you mean ${near.join(', ')}?` : ''}`];
+	}
+	return schema.validate(query, { abortEarly: false }).error?.details.map(d => d.message) ?? [];
+}
+
 /** Produces a Joi schema representing any supported query (including virtual queries). */
 export function AnyQuerySchema() {
-	return Joi.alternatives(SupportedQueriesSchema(), VirtualQuerySchema()).description('A virtual or an active query!');
+	return Joi.alternatives(SupportedQueriesSchema(), VirtualQuerySchema()).description('A virtual or an active query!')
+		.error(([{ value, path }]) => new Error(`"${path.join('.')}" is no valid query: ${queryErrors(value).join('. ')}`));
 }
 
 /** Produces a Joi schema representing an array of supported queries. */

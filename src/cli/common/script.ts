@@ -7,7 +7,7 @@ import commandLineUsage from 'command-line-usage';
 import type { CommonOptions } from './options';
 import commandLineArgs from 'command-line-args';
 import { italic } from '../../util/text/ansi';
-import { log, LogLevel } from '../../util/log';
+import { log, setVerbose } from '../../util/log';
 import { exitSafe } from '../../util/proc';
 
 /**
@@ -52,7 +52,7 @@ export function processCommandLineArgs<T extends CommonOptions>(script: keyof ty
 		}
 	}
 
-	log.updateSettings(l => l.settings.minLevel = options.verbose ? LogLevel.Trace : LogLevel.Error);
+	setVerbose(options.verbose === true);
 
 	if(options.verbose) {
 		log.info(`running with (debugging) options, ${JSON.stringify(options)}`);

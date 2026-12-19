@@ -65,8 +65,9 @@ export class FakeSocket implements Socket {
 		}
 	}
 
-	public send(data: string) {
-		this.dataHandler?.(Buffer.Buffer.from(`${data}\n`));
+	/** a string is a whole message, a buffer any chunk of the stream */
+	public send(data: string | Buffer) {
+		this.dataHandler?.(typeof data === 'string' ? Buffer.Buffer.from(`${data}\n`) : data);
 	}
 
 	public async waitForMessage(type: IdMessageBase['type'], timeoutInS?: number): Promise<void> {

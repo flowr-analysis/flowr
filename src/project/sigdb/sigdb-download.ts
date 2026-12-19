@@ -8,6 +8,7 @@ import { CompressedExtPattern, compressedExtOf, readableExtsPreferred, stripComp
 import CommittedRemote from '../../data/sigdb/sigdb.remote.json';
 import { joinUntrustedSegment } from '../../util/files';
 import { SecureMode } from '../../util/secure-mode';
+import { gitHubToken } from '../../util/fetch';
 
 /** the GitHub `owner/repo` the full-history bundle is published to (see `scripts/publish-sigdb.mjs`) */
 const DefaultRepo = 'flowr-analysis/flowr';
@@ -20,7 +21,7 @@ interface ReleaseAsset {
 
 /** GitHub request headers; the token (used only for the API's rate limit and private repos) is attached only when `withAuth` */
 function ghHeaders(accept: string, withAuth: boolean): Record<string, string> {
-	const token = withAuth ? (process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN) : undefined;
+	const token = withAuth ? gitHubToken() : undefined;
 	return { 'User-Agent': 'flowr', Accept: accept, ...(token ? { Authorization: `Bearer ${token}` } : {}) };
 }
 

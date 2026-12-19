@@ -1,8 +1,9 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 14:34:09 UTC (v2.17.23), do not edit directly._
 <h2 id="Call-Context Query">Call-Context Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Finds all calls in a set of files that matches specified criteria.\
-_This query is requested with the type `call-context`._
+_This query is requested with the type `call-context`._\
+Run in the REPL: `:query @call-context <name regex> <code | file://path>`
 
 Use this query to find the calls of the functions you are interested in, for example every call reading data.
 Unlike a text search, it works on the [dataflow graph](https://github.com/flowr-analysis/flowr/wiki/Dataflow-Graph): it ignores names in comments and strings,
@@ -34,10 +35,15 @@ _Results (prettified and summarized):_
 
 Query: **call-context** (1 ms)\
 &nbsp;&nbsp;&nbsp;╰ **input** (2 hits):\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **csv-file** (2 hits): _`read_csv('data.csv')`_ (L.6) with 1 call (UNKNOWN: built-in (info: undefined)), _`read_csv('data2.csv')`_ (L.7) with 1 call (UNKNOWN: built-in (info: undefined))\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **csv-file** (2 hits):\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`read_csv('data.csv')`_ (L.6) → _readr::read_csv_\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`read_csv('data2.csv')`_ (L.7) → _readr::read_csv_\
 &nbsp;&nbsp;&nbsp;╰ **visualize** (3 hits):\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **text** (2 hits): _`mean(data$x)`_ (L.9), _`mean(data2$k)`_ (L.19)\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **plot** (1 hit): _`points(data2$x, data2$y)`_ (L.17) with 1 link (_`plot(data2$x, data2$y)`_ (L.16))
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **text** (2 hits):\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`mean(data$x)`_ (L.9)\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`mean(data2$k)`_ (L.19)\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **plot** (1 hit):\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`points(data2$x, data2$y)`_ (L.17) with 1 link (_`plot(data2$x, data2$y)`_ (L.16))
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
@@ -46,7 +52,7 @@ The analysis ran (including parsing and normalization and the query) within the 
 The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
-{"call-context":{".meta":{},"kinds":{"input":{"subkinds":{"csv-file":[{"id":16,"name":"read_csv","calls":["built-in"]},{"id":22,"name":"read_csv","calls":["built-in"]}]}},"visualize":{"subkinds":{"text":[{"id":31,"name":"mean"},{"id":87,"name":"mean"}],"plot":[{"id":79,"name":"points","linkedIds":[67]}]}}}},".meta":{}}
+{"call-context":{".meta":{},"kinds":{"input":{"subkinds":{"csv-file":[{"id":16,"name":"read_csv","calls":["built-in:readr:read_csv"]},{"id":22,"name":"read_csv","calls":["built-in:readr:read_csv"]}]}},"visualize":{"subkinds":{"text":[{"id":31,"name":"mean"},{"id":87,"name":"mean"}],"plot":[{"id":79,"name":"points","linkedIds":[67]}]}}}},".meta":{}}
 ```
 
 </details>
@@ -75,7 +81,10 @@ _Results (prettified and summarized):_
 
 Query: **call-context** (1 ms)\
 &nbsp;&nbsp;&nbsp;╰ **.** (3 hits):\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **.** (3 hits): _`foo()`_ (L.2) with 1 alias root (_`my_test_function`_ (L.1)), _`bar()`_ (L.4) with 1 alias root (_`my_test_function`_ (L.1)), _`my_test_function()`_ (L.5)
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **.** (3 hits):\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`foo()`_ (L.2) with 1 alias root (_`my_test_function`_ (L.1))\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`bar()`_ (L.4) with 1 alias root (_`my_test_function`_ (L.1))\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`my_test_function()`_ (L.5)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
@@ -110,7 +119,7 @@ Besides its `type`, the query takes:
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/call-context-query/call-context-query-format.ts#L110"><code>CallContextQueryResult</code></a>, made up of the types below (click one to see its definition):
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/call-context-query/call-context-query-format.ts#L116"><code>CallContextQueryResult</code></a>, made up of the types below (click one to see its definition):
 
 ```mermaid
 classDiagram
@@ -118,11 +127,11 @@ direction LR
 class CallContextQueryResult{
     kinds#58; CallContextQueryKindResult
 }
-click CallContextQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/call-context-query/call-context-query-format.ts#L110" ""
+click CallContextQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/call-context-query/call-context-query-format.ts#L116" ""
 class CallContextQueryKindResult{
     = Record#60;string, #123; /#42;#42; maps each subkind to the results fou...
 }
-click CallContextQueryKindResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/call-context-query/call-context-query-format.ts#L105" ""
+click CallContextQueryKindResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/call-context-query/call-context-query-format.ts#L111" ""
 class CallContextQuerySubKindResult{
     id#58; NodeId
     name#58; Identifier
@@ -130,7 +139,7 @@ class CallContextQuerySubKindResult{
     linkedIds?#58; (NodeId | #123; id#58; NodeId, info#58; object #125;)#91;#93;
     aliasRoots?#58; NodeId#91;#93;
 }
-click CallContextQuerySubKindResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/call-context-query/call-context-query-format.ts#L88" ""
+click CallContextQuerySubKindResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/call-context-query/call-context-query-format.ts#L94" ""
 class Identifier{
     = BrandedIdentifier | #91;id#58; BrandedIdentifier, namespace#58; Br...
 }
@@ -159,7 +168,8 @@ hist(1:3)
 
 Query: **call-context** (0 ms)\
 &nbsp;&nbsp;&nbsp;╰ **visualize** (1 hit):\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **plot** (1 hit): _`plot(1:10)`_ (L.1)
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **plot** (1 hit):\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`plot(1:10)`_ (L.1)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
@@ -188,7 +198,8 @@ replot(2)
 
 Query: **call-context** (0 ms)\
 &nbsp;&nbsp;&nbsp;╰ **.** (1 hit):\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **.** (1 hit): _`plot(1)`_ (L.1)
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **.** (1 hit):\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`plot(1)`_ (L.1)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
@@ -218,9 +229,8 @@ test_that("a", {
 
 Query: **call-context** (1 ms)\
 &nbsp;&nbsp;&nbsp;╰ **.** (1 hit):\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **.** (1 hit): _`test_that("a", {\\\
-&nbsp;&nbsp;expect_equal(1, 1)\\\
-})`_ (L.1) with 1 link (_`expect_equal(1, 1)`_ (L.2))
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **.** (1 hit):\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`test_that("a", { expect_equal(1, 1) })`_ (L.1) with 1 link (_`expect_equal(1, 1)`_ (L.2))
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 

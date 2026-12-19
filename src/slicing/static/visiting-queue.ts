@@ -5,7 +5,7 @@ import type { DataflowGraph } from '../../dataflow/graph/graph';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { ReadOnlyFlowrAnalyzerGasContext } from '../../project/context/flowr-analyzer-gas-context';
 import { GasFeatureKey, GasLevel, GasWikiRef } from '../../gas';
-import { slicerLogger } from './static-slicer';
+import { slicerLogger } from '../slicer-logger';
 
 const enum SeenAs {
 	Normal     = 1,

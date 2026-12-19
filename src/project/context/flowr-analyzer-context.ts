@@ -1,3 +1,4 @@
+import type { AnalysisProgressListener } from '../analysis-progress';
 import { FlowrAnalyzerFilesContext, type RAnalysisRequest, type ReadOnlyFlowrAnalyzerFilesContext } from './flowr-analyzer-files-context';
 import type { ProjectKind } from './project-kind';
 import { FlowrAnalyzerDependenciesContext, type ReadOnlyFlowrAnalyzerDependenciesContext } from './flowr-analyzer-dependencies-context';
@@ -11,8 +12,7 @@ import type { FlowrAnalyzerFilePlugin } from '../plugins/file-plugins/flowr-anal
 import { FlowrAnalyzerFunctionsContext } from './flowr-analyzer-functions-context';
 import { arraysGroupBy } from '../../util/collections/arrays';
 import { type fileProtocol, type RParseRequestFromFile, type RParseRequests, requestFromInput } from '../../r-bridge/retriever';
-import { FlowrConfig, resolveAssumedRVersion } from '../../config';
-import { deepMergeObject } from '../../util/objects';
+import { FlowrConfig, resolveAssumedRVersion, mergeOverwrite } from '../../config';
 import { setLogLevel, type LogLevelName } from '../../util/log';
 import type { DeepPartial } from 'ts-essentials';
 import { type FileRole, type FlowrFileProvider, FlowrInlineTextFile } from './flowr-file';
@@ -104,6 +104,8 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 	/** class names of plugins that activated since the last reset; only filled when `config.repl.showPlugins` is set */
 	public readonly activatedPlugins = new Set<string>();
 	public readonly gas:   FlowrAnalyzerGasContext;
+	/** told what the analysis is busy with, e.g. to show it to the user */
+	public progress:       AnalysisProgressListener | undefined;
 	private _analyzer:     FlowrAnalyzer | undefined;
 
 	public readonly plugins:    ReadonlyMap<PluginType, readonly FlowrAnalyzerPlugin[]>;
@@ -132,7 +134,7 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 		const specialized = this.specializedConfig();
 		if(this.runtimeOverrides !== undefined && (this._effective === undefined || this._effectiveOf !== specialized)) {
 			// a fresh object, so neither the shared base nor the memoized specialized config is mutated
-			this._effective = deepMergeObject(specialized, this.runtimeOverrides) as FlowrConfig;
+			this._effective = mergeOverwrite(specialized, this.runtimeOverrides) as FlowrConfig;
 			this._effectiveOf = specialized;
 		}
 		const cfg = this.runtimeOverrides === undefined ? specialized : this._effective ?? specialized;
@@ -165,10 +167,10 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 		const overrides = this.runtimeOverrides;
 		const effective = this._effective;
 		const effectiveOf = this._effectiveOf;
-		this.runtimeOverrides = deepMergeObject(this.runtimeOverrides ?? {}, update);
+		this.runtimeOverrides = mergeOverwrite(this.runtimeOverrides ?? {}, update);
 		this._effective = undefined; // recompute on next `config` access
 		try {
-			const { error } = FlowrConfig.Schema.validate(this.config, { allowUnknown: false });
+			const { error } = FlowrConfig.Schema.validate(this.config, { allowUnknown: false, abortEarly: false });
 			if(error) {
 				throw new Error(`invalid config update: ${error.message}`);
 			}

@@ -53,7 +53,7 @@ export const FunctionInfoQueryDefinition = {
 	executor:        executeFunctionInfoQuery,
 	fromLine:        functionInfoLineParser,
 	syntax:          '@function-info <name> [<package>...]',
-	asciiSummarizer: (formatter: OutputFormatter, _analyzer, queryResults, result) => {
+	asciiSummarizer: (formatter: OutputFormatter, _analyzer, queryResults, result, queries) => {
 		const out = queryResults as FunctionInfoQueryResult;
 		result.push(queryHeader('function-info', formatter, out['.meta'].timing));
 		if(out.packages.length === 0 && out.builtin.length === 0) {
@@ -64,6 +64,9 @@ export const FunctionInfoQueryDefinition = {
 			const where = hit.file ? ` ${faint(`(${hit.file}${hit.line !== undefined ? `:${hit.line}` : ''})`, formatter)}` : '';
 			const params = hit.parameters?.length ? ` ${faint(`(${hit.parameters.join(', ')})`, formatter)}` : '';
 			result.push(`   ╰ ${bold(hit.package, formatter)}${params}${hit.exported ? '' : faint(' (internal)', formatter)}${where}`);
+		}
+		for(const pkg of (queries as readonly FunctionInfoQuery[]).flatMap(q => q.packages ?? []).filter(p => !out.packages.some(h => h.package === p))) {
+			result.push(`   ╰ ${italic(`No definition known in ${pkg}`, formatter)}`);
 		}
 		for(const b of out.builtin) {
 			const ns = b.namespace ? `${b.namespace}::` : '';

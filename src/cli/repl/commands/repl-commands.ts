@@ -194,7 +194,7 @@ export function getReplCommands(): Record<string, ReplCommand | ReplCodeCommand>
 	if(commandsInitialized) {
 		return _commands;
 	}
-	for(const [script, { target, description, type, options }] of Object.entries(scripts)) {
+	for(const [script, { target, description, type, options, replQuery }] of Object.entries(scripts)) {
 		if(type === 'master script') {
 			(_commands as Record<string, ReplCommand | ReplCodeCommand>)[script] = {
 				description,
@@ -213,6 +213,9 @@ export function getReplCommands(): Record<string, ReplCommand | ReplCodeCommand>
 							output.stderr(`Could not find the target script ${target} in the current directory or two directories up.`);
 							return;
 						}
+					}
+					if(replQuery !== undefined) {
+						output.stdout(italic(`Faster, and without starting another process: ${bold(replQuery, output.formatter)}`, output.formatter));
 					}
 					await waitOnScript(
 						path,

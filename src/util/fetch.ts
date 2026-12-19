@@ -1,10 +1,12 @@
 import https from 'https';
 import net from 'net';
 import type { IncomingMessage } from 'http';
-import type { FetchBytes } from './remote-sources';
-import { SecureMode } from '../../../util/secure-mode';
+import { SecureMode } from './secure-mode';
 
-/** an archive bigger than its source was allowed to be */
+/** Downloads `url`, `undefined` if the server does not have it. Throws on every other failure. */
+export type FetchBytes = (url: string, maxBytes: number) => Promise<Buffer | undefined>;
+
+/** something bigger than it was allowed to be */
 export class TooLargeError extends Error {
 	public constructor(url: string, max: number) {
 		super(`${url} is larger than ${Math.round(max / 1024 / 1024)} MiB`);
@@ -12,7 +14,7 @@ export class TooLargeError extends Error {
 	}
 }
 
-/** a URL the on-demand fetch refuses: anything but `https`, or a host on the local machine or network */
+/** a URL flowR refuses to fetch: anything but `https`, or a host on the local machine or network */
 export class RefusedUrlError extends Error {
 	public constructor(url: string, why: string) {
 		super(`refusing ${url}: ${why}`);
@@ -56,15 +58,28 @@ export function checkedUrl(url: string, trusted: ReadonlySet<string> = new Set()
 	return parsed;
 }
 
+/** The token for GitHub the user set in the environment, if any. */
+export function gitHubToken(env: NodeJS.ProcessEnv = process.env): string | undefined {
+	return env.GH_TOKEN ?? env.GITHUB_TOKEN;
+}
+
+/** Headers to send to `target`, asked again for every redirect. */
+export type HeadersFor = (target: URL) => Readonly<Record<string, string>>;
+
+/** Logs in with the {@link gitHubToken}, but only to the host of GitHub's raw files, so no redirect can carry it elsewhere. */
+export function gitHubLogin(target: URL, env?: NodeJS.ProcessEnv): Readonly<Record<string, string>> {
+	const token = target.host === 'raw.githubusercontent.com' ? gitHubToken(env) : undefined;
+	return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 const IdleTimeoutMs = 30_000;
 const MaxRedirects = 5;
 
-function get(url: string, redirects: number, trusted: ReadonlySet<string>): Promise<IncomingMessage | undefined> {
+function get(url: string, redirects: number, trusted: ReadonlySet<string>, headersFor: HeadersFor): Promise<IncomingMessage | undefined> {
 	SecureMode.guard('network access', url);
 	const target = checkedUrl(url, trusted);
 	return new Promise((resolve, reject) => {
-		/* no token or cookie ever goes out: these are public sources */
-		const req = https.get(target, { headers: { 'User-Agent': 'flowr', Accept: '*/*' } }, res => {
+		const req = https.get(target, { headers: { 'User-Agent': 'flowr', Accept: '*/*', ...headersFor(target) } }, res => {
 			const status = res.statusCode ?? 0;
 			if(status >= 300 && status < 400 && res.headers.location) {
 				res.resume();
@@ -73,7 +88,7 @@ function get(url: string, redirects: number, trusted: ReadonlySet<string>): Prom
 					return;
 				}
 				/* every hop is checked again, so a redirect cannot lead to plain http or into the local network */
-				get(new URL(res.headers.location, target).toString(), redirects - 1, trusted).then(resolve, reject);
+				get(new URL(res.headers.location, target).toString(), redirects - 1, trusted, headersFor).then(resolve, reject);
 			} else if(status >= 200 && status < 300) {
 				resolve(res);
 			} else {
@@ -92,11 +107,12 @@ function get(url: string, redirects: number, trusted: ReadonlySet<string>): Prom
 
 /**
  * {@link FetchBytes} over HTTPS, see {@link checkedUrl}. A 404 (or 410) means the server does not have it.
- * @param trusted - the hosts (with port) that may be local, as a company mirror is
+ * @param trusted    - the hosts (with port) that may be local, as a company mirror is
+ * @param headersFor - what to send along, by default no token or cookie ever goes out
  */
-export function httpsFetcher(trusted: ReadonlySet<string> = new Set()): FetchBytes {
+export function httpsFetcher(trusted: ReadonlySet<string> = new Set(), headersFor: HeadersFor = () => ({})): FetchBytes {
 	return async(url, maxBytes) => {
-		const res = await get(url, MaxRedirects, trusted);
+		const res = await get(url, MaxRedirects, trusted, headersFor);
 		if(res === undefined) {
 			return undefined;
 		}

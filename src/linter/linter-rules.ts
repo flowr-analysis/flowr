@@ -50,12 +50,13 @@ import { INTERACTIVE_FUNCTIONS } from './rules/interactive-functions';
 import { CODE_CLONES } from './rules/code-clones';
 import { AUTOLOAD_FILES } from './rules/autoload-files';
 import { CALL_CONTRACTS } from './rules/call-contracts';
+import { lateBound } from '../util/objects';
 
 /**
  * The registry of currently supported linting rules.
  * A linting rule can be executed on a dataflow pipeline result using {@link executeLintingRule}.
  */
-export const LintingRules = {
+export const LintingRules = lateBound(() => ({
 	'deprecated-functions':            DEPRECATED_FUNCTIONS,
 	'file-path-validity':              FILE_PATH_VALIDITY,
 	'seeded-randomness':               SEEDED_RANDOMNESS,
@@ -106,7 +107,7 @@ export const LintingRules = {
 	'autoload-files':                  AUTOLOAD_FILES,
 	'notebook-cell-order':             NOTEBOOK_CELL_ORDER,
 	'project-entry-point':             PROJECT_ENTRY_POINT
-} as const;
+} as const));
 
 export type LintingRuleNames = keyof typeof LintingRules;
 

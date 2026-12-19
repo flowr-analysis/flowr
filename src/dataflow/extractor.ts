@@ -74,6 +74,8 @@ import type { ExpressionListCheckpoints } from './internal/process/functions/cal
 import { ProgramOrder } from './internal/program-order';
 import { RValueType } from './environments/guard-facts';
 import { Record } from '../util/record';
+import { instrumentDataflowProgress } from './instrument/instrument-dataflow-progress';
+import { AnalysisPhase } from '../project/analysis-progress';
 
 /** The best friend of {@link produceDataFlowGraph} and {@link processDataflowFor}. Maps every {@link RType} in the normalized AST to a processor. */
 export const processors: DataflowProcessors<ParentInformation> = {
@@ -969,10 +971,11 @@ function extractDataFlowGraph<OtherInfo>(
 	ctx.files.forgetConsideredFiles();
 	ctx.files.addConsideredFile(files[0].filePath ? files[0].filePath : FlowrFile.INLINE_PATH);
 
+	const instrumented = ctx.config.solver.instrument.dataflowExtractors?.(processors, ctx) ?? processors;
 	const base: DataflowProcessorInformationBase<OtherInfo & ParentInformation> = {
 		parser,
 		completeAst,
-		processors: ctx.config.solver.instrument.dataflowExtractors?.(processors, ctx) ?? processors,
+		processors: ctx.progress === undefined ? instrumented : instrumentDataflowProgress(instrumented, files, ctx.progress),
 		ctx
 	};
 	const session = IncrementalDataflow.begin(completeAst, ctx);
@@ -1018,6 +1021,7 @@ function runFullDataflow<OtherInfo>(
 }
 
 function finalizeDataflow<OtherInfo>(df: DataflowInformation, dfData: DataflowProcessorInformation<ParentInformation>, completeAst: NormalizedAst<OtherInfo & ParentInformation>, ctx: FlowrAnalyzerContext): DataflowInformation {
+	ctx.progress?.(AnalysisPhase.Linking);
 	// resolve linkages and propagate transitive side effects across calls to a fixpoint
 	callActiveBindings(df.graph);
 	linkInstantiations(df.graph);
@@ -1032,6 +1036,7 @@ function finalizeDataflow<OtherInfo>(df: DataflowInformation, dfData: DataflowPr
 	/* a read of the options or graphics state nothing set reads the state R starts with, unless a write escaping a call replaces it */
 	const [initialState, open] = partitionArray(df.in, r => AmbientStateName.is(r.name));
 	for(let round = 0; round < rounds; round++) {
+		ctx.progress?.(AnalysisPhase.Effects);
 		const { environment, grew, escapedNames: roundNames } = Dataflow.sideEffects.propagateTransitive(df.graph, df.environment, ctx, foldedIn, initialState);
 		(df as Writable<typeof df>).environment = environment;
 		for(const n of roundNames) {
@@ -1042,33 +1047,45 @@ function finalizeDataflow<OtherInfo>(df: DataflowInformation, dfData: DataflowPr
 		}
 		updateNestedFunctionCalls(df.graph, df.environment, ctx);
 	}
-	separateMethodRegistrations(df.graph);
-	markCallsOfUnknownValues(df.graph, df.environment);
-	(df as Writable<typeof df>).in = open.concat(openReadsOfCalledFunctions(df.graph));
-	// resolve top-level reads that now see the escaped `<<-` definitions folded in above
-	if(escapedNames.size > 0) {
-		reResolveOpenReferences(df.graph, df.environment, [...df.in, ...df.unknownReferences], escapedNames);
+	const steps: readonly (() => void)[] = [
+		() => separateMethodRegistrations(df.graph),
+		() => markCallsOfUnknownValues(df.graph, df.environment),
+		() => {
+			(df as Writable<typeof df>).in = open.concat(openReadsOfCalledFunctions(df.graph));
+		},
+		// resolve top-level reads that now see the escaped `<<-` definitions folded in above
+		() => {
+			if(escapedNames.size > 0) {
+				reResolveOpenReferences(df.graph, df.environment, [...df.in, ...df.unknownReferences], escapedNames);
+			}
+		},
+		// link on-demand-materialized package exports back to their `library()` loaders
+		() => linkMaterializedExportsToLoaders(df.graph, df.environment, ctx),
+		() => {
+			const cleanEnvironment = ctx.env.makeCleanEnv();
+			separateClosureInstances(df.graph, name => queryFnProps(name, { environment: cleanEnvironment }));
+		},
+		() => linkPromisesToWritesOfCall(df.graph, ctx),
+		() => linkStatementsAfterCallsOfClosures(df.graph),
+		() => linkStateWritesOfForcedPromises(df.graph),
+		() => linkUsesOfScopedInstances(df.graph),
+		() => settleConditionalWritesOfCalls(df.graph, ctx),
+		() => FunctionSemantics.call.quoted.finalize(df.graph, df.environment, completeAst.idMap, () => new ControlFlowGraph(df.graph)),
+		() => linkLateWarningsAsErrors(df.graph, df.environment, completeAst.idMap),
+		() => linkHandlersToSignalSites(df.graph, df.environment, dfData),
+		() => orderRaisingBodies(df.graph, completeAst.idMap, ctx, df.environment),
+		() => FunctionSemantics.settleJumpsInPromises(df.graph, df.exitPoints, { ctx }),
+		() => FunctionSemantics.settleDefinitionsInPromises(df.graph, { ctx }),
+		() => linkEnvironmentArgumentsWrittenByCallee(df.graph, df.environment),
+		() => linkEnvironmentsHandedToUnseenBodies(df.graph, df.environment),
+		() => resolveLinkToSideEffects(df.graph, ctx),
+		() => linkResourceReadersToWriters(df.graph, df.environment, ctx),
+		() => linkReadsOfDivertedOutput(df.graph, df.environment),
+		() => separateFileWritesPerCall(df.graph, df.environment, ctx)
+	];
+	for(let done = 0; done < steps.length; done++) {
+		ctx.progress?.(AnalysisPhase.Effects, { done, total: steps.length });
+		steps[done]();
 	}
-	// link on-demand-materialized package exports back to their `library()` loaders
-	linkMaterializedExportsToLoaders(df.graph, df.environment, ctx);
-	const cleanEnvironment = ctx.env.makeCleanEnv();
-	separateClosureInstances(df.graph, name => queryFnProps(name, { environment: cleanEnvironment }));
-	linkPromisesToWritesOfCall(df.graph, ctx);
-	linkStatementsAfterCallsOfClosures(df.graph);
-	linkStateWritesOfForcedPromises(df.graph);
-	linkUsesOfScopedInstances(df.graph);
-	settleConditionalWritesOfCalls(df.graph, ctx);
-	FunctionSemantics.call.quoted.finalize(df.graph, df.environment, completeAst.idMap, () => new ControlFlowGraph(df.graph));
-	linkLateWarningsAsErrors(df.graph, df.environment, completeAst.idMap);
-	linkHandlersToSignalSites(df.graph, df.environment, dfData);
-	orderRaisingBodies(df.graph, completeAst.idMap, ctx, df.environment);
-	FunctionSemantics.settleJumpsInPromises(df.graph, df.exitPoints, { ctx });
-	FunctionSemantics.settleDefinitionsInPromises(df.graph, { ctx });
-	linkEnvironmentArgumentsWrittenByCallee(df.graph, df.environment);
-	linkEnvironmentsHandedToUnseenBodies(df.graph, df.environment);
-	resolveLinkToSideEffects(df.graph, ctx);
-	linkResourceReadersToWriters(df.graph, df.environment, ctx);
-	linkReadsOfDivertedOutput(df.graph, df.environment);
-	separateFileWritesPerCall(df.graph, df.environment, ctx);
 	return df;
 }

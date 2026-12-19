@@ -11,7 +11,7 @@ import { DefaultMaxOverlayDepth } from './dataflow/environments/frame-memory';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
-import { log, LogLevelNames, setLogLevel, type LogLevelName } from './util/log';
+import { lazyLog, log, LogLevelNames, setLogLevel, type LogLevelName } from './util/log';
 import { getParentDirectory } from './util/files';
 import Joi from 'joi';
 import type { BuiltInDefinitions } from './dataflow/environments/built-in-config';
@@ -157,6 +157,12 @@ export interface NotebookConfig {
 	readonly evalBindsAny?:      boolean
 }
 
+/** How many bullets of a query result are listed on the first and on every deeper level, `0` lists all. */
+export interface BulletLimits {
+	readonly bullets?:    number
+	readonly subbullets?: number
+}
+
 export interface FlowrConfig {
 	readonly logLevel?:         LogLevelName
 	readonly ignoreSourceCalls: boolean
@@ -195,6 +201,19 @@ export interface FlowrConfig {
 		queryStats?:          boolean
 		/** Whether `:version` grays out the plugins that did not activate during the last analysis (default `false`) */
 		showPlugins?:         boolean
+		/** Whether a line redrawn in place tells what the analysis is busy with (default `true`); automatically disabled on non-interactive terminals */
+		fancyOut?:            boolean
+		/** Whether `file://`, `watch://`, and URLs name what to load (the default), everything is taken as code otherwise */
+		respectProtocols?:    boolean
+		query?: {
+			/** How much of a query result is listed (default 20 and 10), `0` lists everything */
+			limits?: BulletLimits
+		}
+	}
+	/** Only for the server, as started with `--server` */
+	readonly server?: {
+		/** For how many milliseconds matching the regular expressions of requests may block the server at once (default 1000), `0` does not limit them */
+		readonly regexTimeout?: number
 	}
 	readonly project: {
 		resolveUnknownPathsOnDisk: boolean
@@ -567,7 +586,7 @@ export const FlowrDefaultPlugins = [
 ] satisfies ConfigPlugin<string>[];
 
 /** deep-merge two config overwrites with `own` winning; objects merge, arrays/scalars replace (matching {@link specialize}'s array-as-leaf treatment) */
-function mergeOverwrite(parent: DeepPartial<FlowrConfig>, own: DeepPartial<FlowrConfig>): DeepPartial<FlowrConfig> {
+export function mergeOverwrite(parent: DeepPartial<FlowrConfig>, own: DeepPartial<FlowrConfig>): DeepPartial<FlowrConfig> {
 	const result: Record<string, unknown> = { ...parent };
 	for(const [key, value] of Object.entries(own)) {
 		const prev = (parent as Record<string, unknown>)[key];
@@ -691,6 +710,9 @@ export const FlowrConfig = {
 				autoUseFileProtocol: true,
 				queryStats:          true,
 				showPlugins:         false,
+				fancyOut:            true,
+				respectProtocols:    true,
+				query:               { limits: { bullets: 20, subbullets: 10 } }
 			},
 			project:  { resolveUnknownPathsOnDisk: true, failOnInaccessiblePath: false, assumeImplicitEcho: true },
 			notebook: { inlineCells: 'block', runsPerCell: { code: RunsPerCell.Once, inline: RunsPerCell.Once }, moves: CellMoves.Any, countedOrders: 256, countedStates: 200_000, shownOrders: 4, downloadedOrders: 100_000, orderSearchSeconds: 5, estimateProbes: 1000 },
@@ -773,14 +795,25 @@ export const FlowrConfig = {
 		}).description('Configure language semantics and how flowR handles them.'),
 		defaultPlugins: ConfigPluginsSchema.optional().description('The default plugins to load when creating a new instance of FlowrAnalyzer'),
 		repl:           Joi.object({
-			quickStats:          Joi.boolean().optional().description('Whether to show quick stats in the REPL after each evaluation.'),
+			quickStats:          Joi.boolean().optional().description('Whether to show quick stats in the REPL after each evaluation, with `fancyOut` including how much each phase contributed.'),
 			dfProcessorHeat:     Joi.boolean().optional().description('This instruments the dataflow processors to count how often each processor is called.'),
 			hints:               Joi.boolean().optional().description('Whether to show dim inline hints on the empty prompt (automatically disabled on non-interactive terminals).'),
 			plugins:             ConfigPluginsSchema.optional().description('The plugins to load in REPL mode'),
 			autoUseFileProtocol: Joi.boolean().optional().description('Prepend the file protocol to a repl input that looks like a path, instead of only warning about it.'),
 			queryStats:          Joi.boolean().optional().description('Whether `:query` closes with the line stating how long the queries took (`:query*` never prints it).'),
-			showPlugins:         Joi.boolean().optional().description('Whether `:version` grays out the plugins that did not activate during the last analysis.')
+			showPlugins:         Joi.boolean().optional().description('Whether `:version` grays out the plugins that did not activate during the last analysis.'),
+			fancyOut:            Joi.boolean().optional().description('Whether a status line tells what the analysis is currently busy with, e.g. the file and line the dataflow analysis is at (automatically disabled on non-interactive terminals).'),
+			respectProtocols:    Joi.boolean().optional().description('Whether `file://`, `watch://`, and URLs (or what looks like a path) in a repl input name what to load (default), everything is taken as code otherwise.'),
+			query:               Joi.object({
+				limits: Joi.object({
+					bullets:    Joi.number().integer().min(0).optional().description('How many top-level bullets to list (default 20), 0 lists all.'),
+					subbullets: Joi.number().integer().min(0).optional().description('How many bullets to list below another one (default 10), 0 lists all.')
+				}).optional().description('Limits how much of the result of a query is listed.')
+			}).optional().description('How `:query` presents results.')
 		}).description('Configuration options for the REPL.'),
+		server: Joi.object({
+			regexTimeout: securitySensitive(Joi.number().integer().min(0).optional()).description('For how many milliseconds matching the regular expressions of requests may block the server at once (default 1000), 0 does not limit them. The same holds for everything else in the process of the server, but nothing outside of it.')
+		}).optional().description('Configuration options for the server.'),
 		project: Joi.object({
 			resolveUnknownPathsOnDisk: Joi.boolean().optional().description('Whether to resolve unknown paths loaded by the r project disk when trying to source/analyze files.'),
 			failOnInaccessiblePath:    Joi.boolean().optional().description('Whether a directory that cannot be traversed during file discovery (e.g. due to permissions) aborts the analysis; when false (the default) such paths are logged and skipped.'),
@@ -984,8 +1017,9 @@ export const FlowrConfig = {
 	}).description('The configuration file format for flowR.'),
 	/**
 	 * Parses the given JSON string as a flowR config file, returning the resulting config object if the parsing and validation were successful, or `undefined` if there was an error.
+	 * `from` names the config in what is logged.
 	 */
-	parse(this: void, jsonString: string, trusted = true): FlowrConfig | undefined {
+	parse(this: void, jsonString: string, trusted = true, from = 'the given config'): FlowrConfig | undefined {
 		try {
 			const parsed   = JSON.parse(jsonString) as FlowrConfig;
 			const dropped = trusted && !SecureMode.isEnabled() ? [] : FlowrConfig.dropUntrusted(parsed);
@@ -994,16 +1028,16 @@ export const FlowrConfig = {
 					? `[flowR] Ignoring ${dropped.join(', ')}, the secure mode does not allow them in any config.`
 					: `[flowR] Ignoring ${dropped.join(', ')} from the project config, pass --config-file or --trust-config to use them.`);
 			}
-			const validate = FlowrConfig.Schema.validate(parsed);
+			const validate = FlowrConfig.Schema.validate(parsed, { abortEarly: false });
 			if(!validate.error) {
 				// assign default values to all config options except for the specified ones
 				return mergeConfigOntoDefaults(FlowrConfig.default(), parsed);
 			} else {
-				log.error(`Failed to validate config ${jsonString}: ${validate.error.message}`);
+				log.error(`Failed to validate ${from}: ${validate.error.message}`);
 				return undefined;
 			}
 		} catch(e) {
-			log.error(`Failed to parse config ${jsonString}: ${(e as Error).message}`);
+			log.error(`Failed to parse ${from}: ${(e as Error).message}`);
 		}
 	},
 	/** Paths (`*` matching any key) of all {@link securitySensitive} options, also within `specializeConfig`. */
@@ -1271,10 +1305,9 @@ function dropPath(obj: unknown, path: readonly string[], at: string): string[] {
 function loadConfigFromFile(configFile: string | undefined, workingDirectory: string, trustProjectConfig: boolean): FlowrConfig {
 	if(configFile !== undefined) {
 		if(path.isAbsolute(configFile) && fs.existsSync(configFile)) {
-			log.trace(`Found config at ${configFile} (absolute)`);
-			const ret = FlowrConfig.parse(fs.readFileSync(configFile, { encoding: 'utf-8' }));
+			const ret = FlowrConfig.parse(fs.readFileSync(configFile, { encoding: 'utf-8' }), true, configFile);
 			if(ret) {
-				log.info(`Using config ${JSON.stringify(ret)}`);
+				lazyLog(log, 'info', () => `Using config ${configFile}: ${JSON.stringify(ret)}`);
 				return ret;
 			}
 		}
@@ -1282,10 +1315,9 @@ function loadConfigFromFile(configFile: string | undefined, workingDirectory: st
 		do{
 			const configPath = path.join(searchPath, configFile);
 			if(fs.existsSync(configPath)) {
-				log.trace(`Found config at ${configPath}`);
-				const ret = FlowrConfig.parse(fs.readFileSync(configPath, { encoding: 'utf-8' }), trustProjectConfig);
+				const ret = FlowrConfig.parse(fs.readFileSync(configPath, { encoding: 'utf-8' }), trustProjectConfig, configPath);
 				if(ret) {
-					log.info(`Using config ${JSON.stringify(ret)}`);
+					lazyLog(log, 'info', () => `Using config ${configPath}: ${JSON.stringify(ret)}`);
 					return ret;
 				}
 			}
@@ -1296,7 +1328,7 @@ function loadConfigFromFile(configFile: string | undefined, workingDirectory: st
 
 	const global = globalConfigFilePath();
 	if(fs.existsSync(global)) {
-		const ret = FlowrConfig.parse(fs.readFileSync(global, { encoding: 'utf-8' }));
+		const ret = FlowrConfig.parse(fs.readFileSync(global, { encoding: 'utf-8' }), true, global);
 		if(ret) {
 			log.info(`Using global config ${global}`);
 			return ret;

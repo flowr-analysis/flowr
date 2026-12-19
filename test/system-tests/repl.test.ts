@@ -1,5 +1,5 @@
 import { assert, beforeAll, describe, test } from 'vitest';
-import { flowrRepl } from './utility/utility';
+import { FlowrBin, flowrRepl, run } from './utility/utility';
 import { withShell } from '../functionality/_helper/shell';
 import type { DataflowGraph } from '../../src/dataflow/graph/graph';
 import { emptyGraph } from '../../src/dataflow/graph/dataflowgraph-builder';
@@ -52,10 +52,19 @@ describe('repl', () => {
 		const output = await flowrRepl([':slicer -c "3@a" -r "a <- 3\\nb <- 4\\nprint(a)"', ':quit']);
 		try {
 			assert.include(output, 'a <- 3\na');
+			assert.include(output, ':query @static-slice', 'points to the query that does the same');
 		} catch(e) {
 			console.error('Output was:', output);
 			throw e;
 		}
+	});
+
+	test('runs every line of a pipe, also without a newline at the end, until it quits', async() => {
+		const output = await run(`printf ':parse one\\n:parse two\\n:parse three' | ${FlowrBin} --no-ansi`);
+		for(const line of ['one', 'two', 'three']) {
+			assert.include(output, `identifier "${line}"`);
+		}
+		assert.notInclude(await run(`printf ':parse one\\n:quit\\n:parse two\\n' | ${FlowrBin} --no-ansi`), 'identifier "two"');
 	});
 
 	test('reports the loaded package database', async() => {

@@ -2,11 +2,10 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import {
 	toFileStatement,
-	extractWatchPath,
 	startWatching,
 	stopWatching,
 } from '../../../../src/cli/repl/core';
-import { watchProtocol } from '../../../../src/cli/repl/path-input';
+import { extractWatchPath, watchProtocol } from '../../../../src/cli/repl/path-input';
 import { fileProtocol } from '../../../../src/r-bridge/retriever';
 import type { ReplOutput } from '../../../../src/cli/repl/commands/repl-main';
 import { formatter } from '../../../../src/util/text/ansi';
@@ -32,6 +31,20 @@ describe('watch-mode helpers', () => {
 		expect(extractWatchPath(':df file://no-watch.R')).toBeUndefined();
 	});
 
+	test.each([
+		':df# watch://"/a b"/c.R', ':df# watch:///"a b"/c.R', ":df# watch://'/a b/c.R'", ':df# "watch:///a b/c.R"', ":df# 'watch:///a b'/c.R",
+		':df# watch:///a\\ b/c.R', ':query @linter watch:///a" "b/c.R', ':query @linter "watch:///a b/c.R" +flag'
+	])('extractWatchPath undoes the shell quoting of %s', statement => {
+		expect(extractWatchPath(statement)).toBe('/a b/c.R');
+	});
+
+	test.each([
+		[":df# watch:///Tom's/a.R", "/Tom's/a.R"], [':df# watch://C:\\dir\\a.R', 'C:\\dir\\a.R'],
+		[':df# watch:///a.R next', '/a.R'], [':df# watch://', undefined]
+	])('extractWatchPath of %s', (statement, expected) => {
+		expect(extractWatchPath(statement)).toBe(expected);
+	});
+
 	describe('faked file changes via startWatching', () => {
 		beforeEach(() => {
 			vi.spyOn(fs, 'existsSync').mockReturnValue(true);
@@ -48,7 +61,7 @@ describe('watch-mode helpers', () => {
 			const closeFn = vi.fn();
 			const fakeWatch = vi.fn((_p: fs.PathLike, _o: object, cb: fs.WatchListener<string>) => {
 				storedCb = cb as (() => void);
-				return { close: closeFn } as unknown as fs.FSWatcher;
+				return { close: closeFn, on: vi.fn(), unref: vi.fn() } as unknown as fs.FSWatcher;
 			}) as unknown as typeof fs.watch;
 
 			const output = makeOutput();
@@ -68,9 +81,33 @@ describe('watch-mode helpers', () => {
 			vi.useRealTimers();
 		});
 
+		test('a replaced file is watched again, and nothing fires after closing', () => {
+			vi.useFakeTimers();
+			const fire: fs.WatchListener<string>[] = [];
+			const closeFn = vi.fn();
+			const fakeWatch = ((_p: fs.PathLike, _o: object, cb: fs.WatchListener<string>) => {
+				fire.push(cb);
+				return { close: closeFn, on: vi.fn(), unref: vi.fn() } as unknown as fs.FSWatcher;
+			}) as unknown as typeof fs.watch;
+			const onFire = vi.fn();
+			const watcher = startWatching('/tmp/test.R', makeOutput(), onFire, fakeWatch);
+			fire[0]('rename', 'test.R');
+			vi.advanceTimersByTime(100);
+			expect(fire.length).toBe(2);
+			expect(closeFn).toHaveBeenCalledTimes(1);
+			fire[1]('change', 'test.R');
+			vi.advanceTimersByTime(100);
+			expect(onFire).toHaveBeenCalledTimes(2);
+			fire[1]('change', 'test.R');
+			watcher.close();
+			vi.advanceTimersByTime(100);
+			expect(onFire).toHaveBeenCalledTimes(2);
+			vi.useRealTimers();
+		});
+
 		test('startWatching uses "folder" label when path is a directory', () => {
 			vi.spyOn(fs, 'statSync').mockReturnValue({ isDirectory: () => true } as unknown as fs.Stats);
-			const fakeWatch = vi.fn(() => ({ close: vi.fn() }) as unknown as fs.FSWatcher) as unknown as typeof fs.watch;
+			const fakeWatch = vi.fn(() => ({ close: vi.fn(), on: vi.fn(), unref: vi.fn() }) as unknown as fs.FSWatcher) as unknown as typeof fs.watch;
 
 			const output = makeOutput();
 			startWatching('/some/dir', output, vi.fn(), fakeWatch);

@@ -74,12 +74,13 @@ export const voidFormatter: OutputFormatter = new class implements OutputFormatt
 export const markdownFormatter: OutputFormatter = new class implements OutputFormatter {
 	public format(input: Printable, options?: FormatOptions): string {
 		if(options && 'style' in options) {
-			if(options.style === FontStyles.Bold) {
-				input = `**${input}**`;
-			} else if(options.style === FontStyles.Italic || options.style === FontStyles.Faint) {
+			/* markdown can not underline */
+			const styles = [options.style].flat();
+			if(styles.includes(FontStyles.Italic) || styles.includes(FontStyles.Faint)) {
 				input = `_${input}_`;
-			} else {
-				throw new Error(`Unsupported font style: ${String(options.style)}`);
+			}
+			if(styles.includes(FontStyles.Bold)) {
+				input = `**${input}**`;
 			}
 		}
 
@@ -132,7 +133,24 @@ export function ansiInfo(s: Printable, f: OutputFormatter = formatter): string {
 	return f.format(s, { color: Colors.White, effect: ColorEffect.Foreground, style: FontStyles.Italic });
 }
 
-export const escape = '\x1b[';
+const Esc = '\x1b';
+export const escape = `${Esc}[`;
+
+/**
+ * What a terminal does besides printing, next to the colors of the {@link ansiFormatter}.
+ * @helper api
+ */
+export const AnsiControl = {
+	name:           'AnsiControl',
+	SaveCursor:     `${Esc}7`,
+	RestoreCursor:  `${Esc}8`,
+	EraseLine:      `${escape}2K`,
+	EraseToLineEnd: `${escape}0K`,
+	/** An operating system command, e.g., to link a text. */
+	command(this: void, command: string): string {
+		return `${Esc}]${command}\x07`;
+	}
+} as const;
 
 /** every {@link escape} sequence, so a place that cannot colour (a browser, a log file) can drop them */
 const AnsiSequence = new RegExp(`${String.fromCharCode(27)}\\[[\\d;]*m`, 'g');
@@ -169,7 +187,7 @@ export const ansiFormatter = {
 
 	hyperlink(text: Printable, url: string, force = false): string {
 		if(supportsHyperlinks()) {
-			return `\x1b]8;;${url}\x07${text}\x1b]8;;\x07`;
+			return `${AnsiControl.command(`8;;${url}`)}${text}${AnsiControl.command('8;;')}`;
 		}
 		return force ? String(text) : url;
 	},

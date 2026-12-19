@@ -24,6 +24,22 @@ describe('sigdb discovery', () => {
 		}
 	});
 
+	test('what flowR unpacked itself is no database, the bundles next to it are', () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flowr-sigdb-cache-'));
+		const bundle = path.join(dir, 'sigdb', 'bundles', 'v1');
+		fs.mkdirSync(bundle, { recursive: true });
+		for(const file of [path.join(bundle, 'full.manifest.json'), path.join(dir, 'sigdb', 'sigdb-0123456789abcdef.sigs.ndjson'), path.join(dir, 'sigdb', 'own.sigs.ndjson')]) {
+			fs.writeFileSync(file, '{}');
+		}
+		vi.stubEnv('FLOWR_SIGDB_CACHE', dir);
+		try {
+			assert.sameMembers(defaultSigDbPaths([bundle]).filter(p => p.startsWith(dir)).map(p => path.basename(p)), ['full.manifest.json', 'own.sigs.ndjson']);
+		} finally {
+			vi.unstubAllEnvs();
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	test('bundles in the working directory (the analyzed project) are never mounted', () => {
 		const project = fs.mkdtempSync(path.join(os.tmpdir(), 'flowr-sigdb-cwd-'));
 		const nested = path.join(project, 'R');

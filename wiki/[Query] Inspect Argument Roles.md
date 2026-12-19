@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 09:20:55 UTC (v2.17.23), do not edit directly._
 <h2 id="Inspect Argument Roles Query">Inspect Argument Roles Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Determine what functions and their formals do\
@@ -88,7 +88,7 @@ click InspectFnPropsQueryResult href "https://github.com/flowr-analysis/flowr/tr
 class FunctionArgumentRoles{
     = Record#60;NodeId, ArgProps#62;
 }
-click FunctionArgumentRoles href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/argument-roles.ts#L32" "What a function does with its formals, as an #60;code#62;ArgProp#60;/code#62; bitfield keyed by the id of each formal#39;s name."
+click FunctionArgumentRoles href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/argument-roles.ts#L33" "What a function does with its formals, as an #60;code#62;ArgProp#60;/code#62; bitfield keyed by the id of each formal#39;s name."
 class StatedProps{
     props?#58; CallProps
     tags?#58; SemanticCallTags

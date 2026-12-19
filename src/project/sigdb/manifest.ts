@@ -9,8 +9,10 @@ import path from 'path';
 import { SigDbExt, type SigDbPkgMetaIndex, type SigDbShard, type SigDbTier } from './schema';
 import type { ByteRange, SigDbIndexWire, SigShardIndexWire } from './index-format';
 import { CompressedExtPattern, compressedExtOf, decompressSyncFor, readableExtsPreferred, stripCompressedExt, writeCodecs } from './codec';
-import { sigDbCacheDir } from './decompress';
+import { isUnpackedCopy, resolveSources, sigDbCacheDir } from './decompress';
+import { SigDbIssues } from './issues';
 import { CacheScope, GlobalCaches } from '../../util/global-caches';
+import { uniqueArrayMerge } from '../../util/collections/arrays';
 
 export const SigDbManifestMagic = 'flowr-sigdb-manifest';
 export const SigDbManifestSchema = 2;
@@ -75,12 +77,16 @@ function codecRank(file: string): number {
 
 /** read a manifest file (transparently decompressing a `.br`/`.zst`/`.gz`) */
 export function readManifestFile(manifestFile: string): SigDbManifest {
-	return JSON.parse(readManifestText(manifestFile)) as SigDbManifest;
+	return readManifest(manifestFile, text => JSON.parse(text) as SigDbManifest);
 }
 
-function readManifestText(manifestFile: string): string {
-	const raw = fs.readFileSync(manifestFile);
-	return compressedExtOf(manifestFile) ? decompressSyncFor(manifestFile, raw).toString('utf8') : raw.toString('utf8');
+/** What `read` makes of the text of the manifest, or of another copy of it if it is damaged. */
+function readManifest<T>(manifestFile: string, read: (text: string) => T): T {
+	const given = path.resolve(manifestFile);
+	return SigDbIssues.firstIntact(uniqueArrayMerge([given], resolveSources(path.dirname(given), stripCompressedExt(path.basename(given)))), file => {
+		const raw = fs.readFileSync(file);
+		return read((compressedExtOf(file) ? decompressSyncFor(file, raw) : raw).toString('utf8'));
+	});
 }
 
 /**
@@ -88,9 +94,8 @@ function readManifestText(manifestFile: string): string {
  * Falls back to a full parse if the date is not where we expect it.
  */
 export function readManifestDate(manifestFile: string): string | undefined {
-	const text = readManifestText(manifestFile);
-	return /"date"\s*:\s*"([^"]*)"/.exec(text.slice(0, 4096))?.[1]
-		?? (JSON.parse(text) as SigDbManifest).date;
+	return readManifest(manifestFile, text => /"date"\s*:\s*"([^"]*)"/.exec(text.slice(0, 4096))?.[1]
+		?? (JSON.parse(text) as SigDbManifest).date);
 }
 
 /** breadth/temporal scope of a bundled sigdb: base R only, `current` (latest CRAN + base R), or the `full` history */
@@ -263,7 +268,7 @@ export function defaultSigDbPaths(searchRoots?: readonly string[]): string[] {
 			for(const file of entries) {
 				if(ManifestFilePattern.test(file)) {
 					keep(manifests, stripCompressedExt(file), path.join(dir, file), dir);
-				} else if(BundleFilePattern.test(file) && !file.includes('.dict' + SigDbExt)) {
+				} else if(BundleFilePattern.test(file) && !file.includes('.dict' + SigDbExt) && !isUnpackedCopy(dir, file)) {
 					keep(standalones, stripCompressedExt(file), path.join(dir, file), dir);
 				}
 			}

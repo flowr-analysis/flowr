@@ -121,9 +121,17 @@ export const dataflowCommand = mermaidCommand('Get mermaid code for the dataflow
 
 export const dataflowStarCommand = mermaidCommand('Returns the URL to mermaid.live', ':dataflow*', ['d*', 'df*'], { url: true, simplified: false });
 
+/** The memory of the layout explodes with the graph, 400 vertices already take a gigabyte */
+const MaxAsciiVertices = 300;
+
 export const dataflowAsciiCommand = codeCommand('Returns an ASCII representation of the dataflow graph', ':dataflowascii', ['df!'], async({ output, analyzer }) => {
-	const result = await analyzer.dataflow();
-	output.stdout(dfgToAscii(result.graph));
+	const { graph } = await analyzer.dataflow();
+	const vertices = [...graph.vertices(true)].length;
+	if(vertices > MaxAsciiVertices) {
+		output.stderr(`The dataflow graph has ${vertices} vertices, but only up to ${MaxAsciiVertices} can be drawn as text, please use :dataflow or :dataflow* instead`);
+		return;
+	}
+	output.stdout(dfgToAscii(graph));
 });
 
 export const dataflowSilentCommand = codeCommand('Just calculates the DFG, but only prints summary info', ':dataflowsilent', ['d#', 'df#'], async({ output, analyzer }) => {

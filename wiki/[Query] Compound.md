@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 09:20:55 UTC (v2.17.23), do not edit directly._
 <h2 id="Compound Query">Compound Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Combines multiple queries of the same type into one, specifying common arguments.\
@@ -23,7 +23,11 @@ _Results (prettified and summarized):_
 
 Query: **call-context** (0 ms)\
 &nbsp;&nbsp;&nbsp;╰ **visualize** (4 hits):\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **text** (4 hits): _`mean(data$x)`_ (L.9), _`print(m)`_ (L.10), _`mean(data2$k)`_ (L.19), _`print(mean(data2$k))`_ (L.19)
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **text** (4 hits):\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`mean(data$x)`_ (L.9)\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`print(m)`_ (L.10)\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`mean(data2$k)`_ (L.19)\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`print(mean(data2$k))`_ (L.19)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
@@ -47,7 +51,11 @@ In this specific scenario, the following query would be equivalent:
 
 Query: **call-context** (0 ms)\
 &nbsp;&nbsp;&nbsp;╰ **visualize** (4 hits):\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **text** (4 hits): _`mean(data$x)`_ (L.9), _`print(m)`_ (L.10), _`mean(data2$k)`_ (L.19), _`print(mean(data2$k))`_ (L.19)
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **text** (4 hits):\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`mean(data$x)`_ (L.9)\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`print(m)`_ (L.10)\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`mean(data2$k)`_ (L.19)\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`print(mean(data2$k))`_ (L.19)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
@@ -72,7 +80,9 @@ _Results (prettified and summarized):_
 
 Query: **call-context** (0 ms)\
 &nbsp;&nbsp;&nbsp;╰ **visualize** (2 hits):\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **text** (2 hits): _`mean(data$x)`_ (L.9) with 1 call (UNKNOWN: built-in (info: undefined)), _`mean(data2$k)`_ (L.19) with 1 call (UNKNOWN: built-in (info: undefined))
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **text** (2 hits):\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`mean(data$x)`_ (L.9)\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`mean(data2$k)`_ (L.19)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
@@ -81,7 +91,7 @@ The analysis ran (including parsing and normalization and the query) within the 
 The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
-{"call-context":{".meta":{},"kinds":{"visualize":{"subkinds":{"text":[{"id":31,"name":"mean","calls":["built-in"]},{"id":87,"name":"mean","calls":["built-in"]}]}}}},".meta":{}}
+{"call-context":{".meta":{},"kinds":{"visualize":{"subkinds":{"text":[{"id":31,"name":"mean","calls":["built-in:mean"]},{"id":87,"name":"mean","calls":["built-in:mean"]}]}}}},".meta":{}}
 ```
 
 </details>

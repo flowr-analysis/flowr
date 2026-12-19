@@ -12,6 +12,7 @@ import { DfEdge, EdgeType } from './edge';
 import { isBuiltInProcName, bareProcName, BuiltInProcName } from '../environments/built-in-proc-name';
 import { DefaultMap } from '../../util/collections/defaultmap';
 import { GraphHelper } from './graph-helper';
+import { GraphVisualize } from './graph-visualize';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RBinaryOp } from '../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
@@ -328,6 +329,10 @@ function mayRunAnyway(graph: CallGraph, reached: ReadonlySet<NodeId>): NodeId[] 
 export const CallGraph = {
 	...GraphHelper,
 	name: 'CallGraph',
+	/** Maps to the mermaid-centric visualization helper for dataflow graphs and their views */
+	get visualize() {
+		return GraphVisualize;
+	},
 	/** Extracts the sub call graph from the given call graph, starting from the given entry points. */
 	computeSubCallGraph(this: void, graph: CallGraph, entryPoints: Set<NodeId>): CallGraph {
 		const result: CallGraph = new DataflowGraph(graph.idMap);

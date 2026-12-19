@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 09:20:55 UTC (v2.17.23), do not edit directly._
 <h2 id="Inspect Exceptions of Functions Query">Inspect Exceptions of Functions Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Determine whether functions throw exceptions (known to flowR)\
@@ -34,12 +34,12 @@ click InspectExceptionQueryResult href "https://github.com/flowr-analysis/flowr/
 class ExceptionsByFunction{
     = Record#60;NodeId, ExceptionPoint#91;#93;#62;
 }
-click ExceptionsByFunction href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/exceptions-of-function.ts#L24" "The exceptions each function may raise, keyed by the id of its definition."
+click ExceptionsByFunction href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/exceptions-of-function.ts#L27" "The exceptions each function may raise, keyed by the id of its definition."
 class ExceptionPoint{
     id#58; NodeId
     cds?#58; ControlDependency#91;#93;
 }
-click ExceptionPoint href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/exceptions-of-function.ts#L18" ""
+click ExceptionPoint href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/exceptions-of-function.ts#L21" ""
 class ControlDependency{
     id#58; NodeId
     when?#58; boolean

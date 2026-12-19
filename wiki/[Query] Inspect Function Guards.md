@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 09:20:55 UTC (v2.17.23), do not edit directly._
 <h2 id="Inspect Function Guards Query">Inspect Function Guards Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Infer what functions ask of the calls they return from\
@@ -18,8 +18,8 @@ per formal what a call has to give and what holds of it, and what relates severa
 
 ### Reading the result
 
-The result maps each function the program defines to its <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/function-guards.ts#L87"><code><span title="What a function asks for of the calls it can return from, see guardsOfFunctions .">FunctionGuards</span></code></a> (see the result format below).
-The most telling part is its `formals`, what the conditions together claim of each formal as a <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/guard-claims.ts#L18"><code><span title="What a call that returns normally has made sure of one of the formals of a function, each read off the guards. A field left out claims nothing.">FormalClaim</span></code></a>:
+The result maps each function the program defines to its <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/function-guards.ts#L89"><code><span title="What a function asks for of the calls it can return from, see guardsOfFunctions .">FunctionGuards</span></code></a> (see the result format below).
+The most telling part is its `formals`, what the conditions together claim of each formal as a <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/guard-claims.ts#L19"><code><span title="What a call that returns normally has made sure of one of the formals of a function, each read off the guards. A field left out claims nothing.">FormalClaim</span></code></a>:
 
 | field | a normal return makes sure that |
 |---|---|
@@ -108,7 +108,7 @@ class FunctionGuards{
     returns?#58; FormalClaim
     passes?#58; BrandedIdentifier
 }
-click FunctionGuards href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/function-guards.ts#L87" "What a function asks for of the calls it can return from, see #60;code#62;guardsOfFunctions#60;/code#62; ."
+click FunctionGuards href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/function-guards.ts#L89" "What a function asks for of the calls it can return from, see #60;code#62;guardsOfFunctions#60;/code#62; ."
 class StatedGuards{
     required?#58; BrandedIdentifier#91;#93;
     formals?#58; Readonly#60;Record#60;BrandedIdentifier, FormalClaim#62;#62;
@@ -119,7 +119,7 @@ class StatedGuards{
     methods?#58; string#91;#93;
     calls?#58; string#91;#93;
 }
-click StatedGuards href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/built-in-guards.ts#L42" "What is known about a function without a program to read it from#58; #60;code#62;FunctionGuards#60;/code#62; without the clauses, which point at code."
+click StatedGuards href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/built-in-guards.ts#L43" "What is known about a function without a program to read it from#58; #60;code#62;FunctionGuards#60;/code#62; without the clauses, which point at code."
 class GuardClause{
     requires#58; GuardTerm
     rendered#58; string
@@ -130,7 +130,7 @@ class GuardClause{
     message?#58; string
     under?#58; GuardTerm#91;#93;
 }
-click GuardClause href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/function-guards.ts#L67" "One condition every normal return of a function has passed; if it does not hold, the call fails."
+click GuardClause href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/guards/function-guards.ts#L69" "One condition every normal return of a function has passed; if it does not hold, the call fails."
 InspectFnGuardsQueryResult --> FunctionGuards : guards
 InspectFnGuardsQueryResult --> StatedGuards : builtIns?
 FunctionGuards --> GuardClause : clauses

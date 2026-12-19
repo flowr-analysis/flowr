@@ -19,7 +19,7 @@ import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/node
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
 import type { NoInfo } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
-import { expensiveTrace, log, LogLevel } from '../../../../../../util/log';
+import { expensiveTrace, lazyLog } from '../../../../../../util/log';
 import { normalize, normalizeTreeSitter } from '../../../../../../r-bridge/lang-4.x/ast/parser/json/parser';
 import { RShellExecutor } from '../../../../../../r-bridge/shell-executor';
 import { guard, isNotUndefined } from '../../../../../../util/assert';
@@ -121,9 +121,7 @@ export function findSource(
 			}
 		}
 	}
-	if(log.settings.minLevel >= LogLevel.Info) {
-		log.info(`Found sourced file ${JSON.stringify(seed)} at ${JSON.stringify([...found])}`);
-	}
+	lazyLog(dataflowLogger, 'info', () => `Found sourced file ${JSON.stringify(seed)} at ${JSON.stringify([...found])}`);
 	return [...found];
 }
 
@@ -303,8 +301,7 @@ export function sourceRequest<OtherInfo>(rootId: NodeId, request: RParseRequest 
 			referenceChain: [...data.referenceChain, fst.filePath]
 		});
 	} catch(e) {
-		dataflowLogger.error(`Failed to analyze sourced file ${JSON.stringify(request)}, skipping: ${(e as Error).message}`);
-		dataflowLogger.error((e as Error).stack);
+		dataflowLogger.error(`Failed to analyze sourced file ${JSON.stringify(request)}, skipping: ${(e as Error).stack ?? String(e)}`);
 		bindsUnseen(information, rootId, data);
 		return information;
 	}

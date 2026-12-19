@@ -30,7 +30,7 @@ import { type InspectHigherOrderQuery, InspectHigherOrderQueryDefinition } from 
 import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
 import { log } from '../util/log';
 import type { ReplOutput } from '../cli/repl/commands/repl-main';
-import { missingRootsWithoutRequests } from './query-print';
+import { limitBullets, missingRootsWithoutRequests } from './query-print';
 import type { CommandCompletions } from '../cli/repl/completion';
 import { type FilesQuery, FilesQueryDefinition } from './catalog/files-query/files-query-format';
 import { type CallGraphQuery, CallGraphQueryDefinition } from './catalog/call-graph-query/call-graph-query-format';
@@ -439,5 +439,8 @@ export async function asciiSummaryOfQueryResult<S extends SupportedQueryTypes>(f
 	if(analyzer.flowrConfig.repl.queryStats !== false) {
 		result.push(italic(`All queries together required ≈${printAsMs(results['.meta'].timing, 0)} (1ms accuracy, total ${printAsMs(totalInMs, 0)})`, formatter));
 	}
-	return formatter.format(result.join('\n'));
+	const summary = result.join('\n');
+	/* a machine-readable result has to stay complete */
+	const isFormatted = Object.values(results).some(r => (r as { formatted?: string }).formatted !== undefined);
+	return formatter.format(isFormatted ? summary : limitBullets(summary.split('\n'), analyzer.flowrConfig.repl.query?.limits).join('\n'));
 }

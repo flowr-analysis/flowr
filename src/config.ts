@@ -157,6 +157,12 @@ export interface NotebookConfig {
 	readonly evalBindsAny?:      boolean
 }
 
+/** How many bullets of a query result are listed on the first and on every deeper level, `0` lists all. */
+export interface BulletLimits {
+	readonly bullets?:    number
+	readonly subbullets?: number
+}
+
 export interface FlowrConfig {
 	readonly logLevel?:         LogLevelName
 	readonly ignoreSourceCalls: boolean
@@ -197,6 +203,11 @@ export interface FlowrConfig {
 		showPlugins?:         boolean
 		/** Whether a line redrawn in place tells what the analysis is busy with (default `true`); automatically disabled on non-interactive terminals */
 		fancyOut?:            boolean
+		/** Whether `file://`, `watch://`, and URLs name what to load (the default), everything is taken as code otherwise */
+		query?: {
+			/** How much of a query result is listed (default 20 and 10), `0` lists everything */
+			limits?: BulletLimits
+		}
 	}
 	readonly project: {
 		resolveUnknownPathsOnDisk: boolean
@@ -693,7 +704,8 @@ export const FlowrConfig = {
 				autoUseFileProtocol: true,
 				queryStats:          true,
 				showPlugins:         false,
-				fancyOut:            true
+				fancyOut:            true,
+				query:               { limits: { bullets: 20, subbullets: 10 } }
 			},
 			project:  { resolveUnknownPathsOnDisk: true, failOnInaccessiblePath: false, assumeImplicitEcho: true },
 			notebook: { inlineCells: 'block', runsPerCell: { code: RunsPerCell.Once, inline: RunsPerCell.Once }, moves: CellMoves.Any, countedOrders: 256, countedStates: 200_000, shownOrders: 4, downloadedOrders: 100_000, orderSearchSeconds: 5, estimateProbes: 1000 },
@@ -776,14 +788,20 @@ export const FlowrConfig = {
 		}).description('Configure language semantics and how flowR handles them.'),
 		defaultPlugins: ConfigPluginsSchema.optional().description('The default plugins to load when creating a new instance of FlowrAnalyzer'),
 		repl:           Joi.object({
-			quickStats:          Joi.boolean().optional().description('Whether to show quick stats in the REPL after each evaluation.'),
+			quickStats:          Joi.boolean().optional().description('Whether to show quick stats in the REPL after each evaluation, with `fancyOut` including how much each phase contributed.'),
 			dfProcessorHeat:     Joi.boolean().optional().description('This instruments the dataflow processors to count how often each processor is called.'),
 			hints:               Joi.boolean().optional().description('Whether to show dim inline hints on the empty prompt (automatically disabled on non-interactive terminals).'),
 			plugins:             ConfigPluginsSchema.optional().description('The plugins to load in REPL mode'),
 			autoUseFileProtocol: Joi.boolean().optional().description('Prepend the file protocol to a repl input that looks like a path, instead of only warning about it.'),
 			queryStats:          Joi.boolean().optional().description('Whether `:query` closes with the line stating how long the queries took (`:query*` never prints it).'),
 			showPlugins:         Joi.boolean().optional().description('Whether `:version` grays out the plugins that did not activate during the last analysis.'),
-			fancyOut:            Joi.boolean().optional().description('Whether a status line tells what the analysis is currently busy with, e.g. the file and line the dataflow analysis is at (automatically disabled on non-interactive terminals).')
+			fancyOut:            Joi.boolean().optional().description('Whether a status line tells what the analysis is currently busy with, e.g. the file and line the dataflow analysis is at (automatically disabled on non-interactive terminals).'),
+			query:               Joi.object({
+				limits: Joi.object({
+					bullets:    Joi.number().integer().min(0).optional().description('How many top-level bullets to list (default 20), 0 lists all.'),
+					subbullets: Joi.number().integer().min(0).optional().description('How many bullets to list below another one (default 10), 0 lists all.')
+				}).optional().description('Limits how much of the result of a query is listed.')
+			}).optional().description('How `:query` presents results.')
 		}).description('Configuration options for the REPL.'),
 		project: Joi.object({
 			resolveUnknownPathsOnDisk: Joi.boolean().optional().description('Whether to resolve unknown paths loaded by the r project disk when trying to source/analyze files.'),

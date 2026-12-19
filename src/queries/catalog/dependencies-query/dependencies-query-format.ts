@@ -13,7 +13,7 @@ import type { RArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-arg
 import { EmptyArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { ParentInformation } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { queryHeader } from '../../query-print';
+import { queryHeader, summarizeIdsIfTooLong } from '../../query-print';
 import type { SupportedQuery } from '../../query';
 import { bold, faint, type OutputFormatter } from '../../../util/text/ansi';
 import Joi from 'joi';
@@ -41,7 +41,7 @@ import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { collectImplicitEchoes } from './implicit-echo';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flowr-analyzer-context';
 import type { ReadOnlyFlowrAnalyzerEnvironmentContext } from '../../../project/context/flowr-analyzer-environment-context';
-import { uniqueArray, uniqueArrayMerge } from '../../../util/collections/arrays';
+import { arraysGroupBy, uniqueArray, uniqueArrayMerge } from '../../../util/collections/arrays';
 import { memoize } from '../../../util/collections/defaultmap';
 import { SourceRange } from '../../../util/range';
 import { Constant, StdOut, Unknown } from './dependency-values';
@@ -317,24 +317,27 @@ function printResultSection(title: string, infos: DependencyInfo[], result: stri
 	if(infos.length <= 0) {
 		return;
 	}
-	result.push(`   ${bold(title, formatter)} ${faint(`(${infos.length})`, formatter)}`);
-	// one line per dependency: the value (package/file) up front, its function + node as a faint provenance suffix
-	for(const i of infos) {
+	/* one line per dependency: the value (package/file) up front, how it is used as a faint suffix, and the same use at several places merged */
+	const uses = arraysGroupBy(infos, i => {
 		/* neither names a resource: inline data is resolved but no path, `unknown` is a path we could not resolve */
 		const stands = i.value === Constant ? '<inline data>' : i.value === Unknown || i.value === undefined ? '<unresolved>' : undefined;
 		const value = stands !== undefined ? faint(stands, formatter) : bold(i.value as string, formatter);
 		const version = i.derivedRange !== undefined ? ` ${faint(i.derivedRange.format(), formatter)}` : '';
-		if(i.nodeId === undefined) {
-			const uses = i.linkedIds?.length ? `, used at ${i.linkedIds.join(', ')}` : '';
-			const how = i.alwaysAttached ? 'always attached by R' : 'attached by R at startup';
-			result.push(`     ${value}${version} ${faint(`${how}${uses}`, formatter)}`);
-			continue;
-		}
-		const fn = Identifier.getName(i.functionName);
-		const linked = i.linkedIds ? `, linked ${i.linkedIds.join(', ')}` : '';
 		/* an output nothing asked for reads like every other one, so it says that it is the top level echoing */
-		const how = i.implicit ? 'auto-printed by' : 'via';
-		result.push(`     ${value}${version} ${faint(`${how} ${fn} (node ${i.nodeId}${linked})`, formatter)}`);
+		const how = i.nodeId !== undefined ? `${i.implicit ? 'auto-printed by' : 'via'} ${Identifier.getName(i.functionName)}`
+			: i.alwaysAttached ? 'always attached by R' : 'attached by R at startup';
+		return `${value}${version} ${faint(how, formatter)}`;
+	});
+	result.push(`   ${bold(title, formatter)} ${faint(`(${infos.length}${uses.size < infos.length ? `, ${uses.size} distinct` : ''})`, formatter)}`);
+	for(const [use, at] of uses) {
+		const nodes = at.flatMap(i => i.nodeId ?? []);
+		const linked = uniqueArray(at.flatMap(i => i.linkedIds ?? []));
+		const where = [
+			...nodes.length > 1 ? [`${nodes.length}×`] : [],
+			...nodes.length > 0 ? [`node${nodes.length > 1 ? 's' : ''} ${summarizeIdsIfTooLong(formatter, nodes)}`] : [],
+			...linked.length > 0 ? [`${nodes.length > 0 ? 'linked' : 'used at'} ${summarizeIdsIfTooLong(formatter, linked)}`] : []
+		];
+		result.push(`     ${use}${where.length > 0 ? ` ${faint(`(${where.join(', ')})`, formatter)}` : ''}`);
 	}
 }
 

@@ -9,8 +9,10 @@ import path from 'path';
 import { SigDbExt, type SigDbPkgMetaIndex, type SigDbShard, type SigDbTier } from './schema';
 import type { ByteRange, SigDbIndexWire, SigShardIndexWire } from './index-format';
 import { CompressedExtPattern, compressedExtOf, decompressSyncFor, readableExtsPreferred, stripCompressedExt, writeCodecs } from './codec';
-import { sigDbCacheDir } from './decompress';
+import { isUnpackedCopy, resolveSources, sigDbCacheDir } from './decompress';
+import { fromFirstIntact } from './issues';
 import { CacheScope, GlobalCaches } from '../../util/global-caches';
+import { uniqueArrayMerge } from '../../util/collections/arrays';
 
 export const SigDbManifestMagic = 'flowr-sigdb-manifest';
 export const SigDbManifestSchema = 2;
@@ -79,8 +81,11 @@ export function readManifestFile(manifestFile: string): SigDbManifest {
 }
 
 function readManifestText(manifestFile: string): string {
-	const raw = fs.readFileSync(manifestFile);
-	return compressedExtOf(manifestFile) ? decompressSyncFor(manifestFile, raw).toString('utf8') : raw.toString('utf8');
+	const copies = compressedExtOf(manifestFile) ? resolveSources(path.dirname(manifestFile), stripCompressedExt(path.basename(manifestFile))) : [];
+	return fromFirstIntact(uniqueArrayMerge([manifestFile], copies), file => {
+		const raw = fs.readFileSync(file);
+		return compressedExtOf(file) ? decompressSyncFor(file, raw).toString('utf8') : raw.toString('utf8');
+	});
 }
 
 /**
@@ -263,7 +268,7 @@ export function defaultSigDbPaths(searchRoots?: readonly string[]): string[] {
 			for(const file of entries) {
 				if(ManifestFilePattern.test(file)) {
 					keep(manifests, stripCompressedExt(file), path.join(dir, file), dir);
-				} else if(BundleFilePattern.test(file) && !file.includes('.dict' + SigDbExt)) {
+				} else if(BundleFilePattern.test(file) && !file.includes('.dict' + SigDbExt) && !isUnpackedCopy(dir, file)) {
 					keep(standalones, stripCompressedExt(file), path.join(dir, file), dir);
 				}
 			}

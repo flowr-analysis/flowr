@@ -12,10 +12,12 @@ import readline from 'readline';
 import { pipeline } from 'stream/promises';
 import type { Readable } from 'stream';
 import { SigDbExt, type SigDbContent } from './schema';
-import { encodeIndex, type SigDbIndex } from './index-format';
+import { encodeIndex, readSigDbIndex, type SigDbIndex } from './index-format';
 import { Hash53 } from '../../util/hash';
 import { createDecompressFor, decompressSyncFor, isCompressedExt, readableExtsPreferred } from './codec';
 import { joinUntrustedSegment } from '../../util/files';
+import { nonEmpty } from '../../util/objects';
+import { log } from '../../util/log';
 
 /** whether a bundle path is a compressed (`.br`/`.zst`/`.gz`) source that must be decompressed to be seekable */
 export const isCompressed = (f: string): boolean => isCompressedExt(f);
@@ -46,17 +48,13 @@ export function sigDbStream(file: string): Readable {
  * (it could not be decompressed), so `.br`-only bundles read on any Node. Falls back to the plain path.
  */
 export function resolveSource(baseDir: string, relPath: string): string {
+	return resolveSources(baseDir, relPath)[0];
+}
+
+/** Like {@link resolveSource}, but with every copy this runtime can read, the best one first. */
+export function resolveSources(baseDir: string, relPath: string): readonly string[] {
 	const plain = path.resolve(baseDir, relPath);
-	if(fs.existsSync(plain)) {
-		return plain;
-	}
-	for(const ext of readableExtsPreferred()) {
-		const compressed = `${plain}${ext}`;
-		if(fs.existsSync(compressed)) {
-			return compressed;
-		}
-	}
-	return plain;
+	return nonEmpty([plain, ...readableExtsPreferred().map(ext => `${plain}${ext}`)].filter(f => fs.existsSync(f))) ?? [plain];
 }
 
 /**
@@ -146,11 +144,19 @@ export interface EnsureOptions {
 	bytes?:     number;
 }
 
+/** what the name of every file unpacked into {@link sigDbCacheDir} starts with */
+const UnpackedPrefix = 'sigdb-';
+
+/** Whether this is what flowR unpacked itself: a shard or dictionary of a bundle found elsewhere, and no database on its own. */
+export function isUnpackedCopy(dir: string, file: string): boolean {
+	return file.startsWith(UnpackedPrefix) && path.resolve(dir) === path.resolve(sigDbCacheDir(undefined, false));
+}
+
 /** the cache paths for a source given its content hash */
 interface CachePaths { plain: string; idx: string }
 function cachePaths(hash: string, cacheDir?: string): CachePaths {
 	// the hash may come from the header of a project-supplied bundle
-	const plain = joinUntrustedSegment(sigDbCacheDir(cacheDir), `sigdb-${hash}${SigDbExt}`);
+	const plain = joinUntrustedSegment(sigDbCacheDir(cacheDir), `${UnpackedPrefix}${hash}${SigDbExt}`);
 	return { plain, idx: `${plain}.idx` };
 }
 
@@ -161,24 +167,36 @@ export function isUnpacked(hash: string, cacheDir?: string): boolean {
 
 /** materialize the `.idx` for a freshly decompressed cache file -- from the supplied index or the source's sibling */
 function writeCacheIndex(source: string, idx: string, index?: SigDbIndex): void {
+	const tmp = uniqueTempPath(idx, 'tmp');
 	if(index) {
-		fs.writeFileSync(idx, JSON.stringify(encodeIndex(index)));
+		fs.writeFileSync(tmp, JSON.stringify(encodeIndex(index)));
+		moveIntoPlace(tmp, idx);
 		return;
 	}
 	const srcIdx = source.replace(/\.(br|zst|gz)$/, '') + '.idx';
 	if(!fs.existsSync(srcIdx)) {
 		throw new Error(`missing sidecar index next to ${source} (expected ${srcIdx}), and none was supplied`);
 	}
-	fs.copyFileSync(srcIdx, idx);
+	fs.copyFileSync(srcIdx, tmp);
+	moveIntoPlace(tmp, idx);
 }
 
+/** Whether the source is unpacked already, with a damaged copy (as of a process that was stopped) counting as none, so it is replaced. */
 function isCachedPlain(plain: string, idx: string, opts: EnsureOptions): boolean {
-	try {
-		const size = fs.statSync(plain).size;
-		return (opts.bytes === undefined || size === opts.bytes) && (opts.indexless || fs.existsSync(idx));
-	} catch{
+	if(!fs.existsSync(plain)) {
 		return false;
 	}
+	try {
+		const size = fs.statSync(plain).size;
+		const expected = opts.bytes ?? (opts.indexless || opts.index ? size : readSigDbIndex(plain).byteCount);
+		if(size === expected && (opts.indexless || fs.existsSync(idx))) {
+			return true;
+		}
+	} catch{
+		/* the index is missing or cut off */
+	}
+	log.info(`sigdb: the unpacked ${plain} is damaged or lacks its index, unpacking it again`);
+	return false;
 }
 
 function commitPlain(source: string, tmp: string, plain: string, idx: string, opts: EnsureOptions): string {

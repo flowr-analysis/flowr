@@ -32,6 +32,7 @@ import { exitSafe } from '../../util/proc';
 import { DefaultBuiltinConfig } from '../../dataflow/environments/default-builtin-config';
 import { Identifier } from '../../dataflow/environments/identifier';
 import { datasetsOf } from '../../util/r-datasets';
+import { newSigDbIssues } from '../../project/sigdb/issues';
 import { NoCodeError } from '../../project/no-code-error';
 import { LibraryFunctions } from '../../queries/catalog/dependencies-query/function-info/library-functions';
 import { signatureQueryCompleter } from '../../queries/catalog/signature-query/signature-query-executor';
@@ -398,6 +399,11 @@ async function runStatement(output: ReplOutput, statement: string, analyzer: Flo
 		}
 	} else {
 		await tryExecuteRShellCommand({ output, analyzer, remainingLine: statement, allowRSessionAccess });
+	}
+
+	/* the paths are no business of a client of the server */
+	for(const issue of remote ? [] : newSigDbIssues()) {
+		output.stderr(output.formatter.format(`Signature database: ${issue}`, { color: Colors.Yellow, effect: ColorEffect.Foreground }));
 	}
 
 	/* the stats go where the answers go, a terminal or a page alike */

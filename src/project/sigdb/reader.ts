@@ -12,14 +12,14 @@ import { DefaultCranBase, FnProp, SigDbExt, type LibraryExports, type PkgBlob, t
 import { dayToMillis, releasesOf, newestVersion, resolveVersion, type VersionRelease } from './sigdb-version';
 import { decodeIndex, readSigDbIndex, type ByteRange, type SigDbIndex } from './index-format';
 import { tupleToBlob, decodeFunction, decodeDependencies, decodeClasses, decodeNatives, deriveLibraryExports, versionFnIndices, transitiveCallees, type DecodedFunction, type ResolvedDependency } from './decode';
-import { isCompressed, isUnpacked, parseHeader, sigDbStream, resolveSource, ensurePlain, ensurePlainSync } from './decompress';
+import { isCompressed, isUnpacked, parseHeader, sigDbStream, resolveSource, resolveSources, ensurePlain, ensurePlainSync } from './decompress';
+import { fromFirstIntact, reportSigDbIssue } from './issues';
 import { stripCompressedExt } from './codec';
 import { SigDict } from './dict';
 import { exportKeysFor, type ExportKeys } from './export-keys';
 import { contentHash, dictionaryHash, shardHash } from './hash';
 import { readManifestFile, SigDbManifestMagic, type SigDbManifest, type SigDbShardRef } from './manifest';
 import { uniqueArray } from '../../util/collections/arrays';
-import { log } from '../../util/log';
 import { Record } from '../../util/record';
 
 /** the run of names one `d` line (`["d", start, payload]`, newline-blob or legacy `string[]` form) adds */
@@ -406,6 +406,9 @@ export interface OpenSyncFromOptions extends SigDbOpenOptions, OpenSyncOptions {
 	hash?: string;
 }
 
+/** how to get back a damaged database */
+const RestoreHint = 'use `:signature download` in the repl or reinstall flowR to restore them';
+
 /** the {@link SigDatabase.fd} of a database that has no file behind it (see {@link SigDatabase.fromMemory}) */
 const NoFile = -1;
 
@@ -578,7 +581,7 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 	}
 
 	/** Use an already-built {@link SigDb} directly, no file involved: its blobs start out in the cache, so a test needs only {@link SigDbBuilder} plus this. */
-	public static fromMemory(db: SigDb): SigDatabase {
+	public static fromMemory(db: Pick<SigDb, 'strings' | 'blobs' | 'pkgs' | 'meta'> & Partial<SigDb>): SigDatabase {
 		const index: SigDbIndex = { byteCount: 0, dict: [0, 0], blobs: [], pkgs: db.pkgs, meta: db.meta };
 		const source = new SigDatabase(NoFile, undefined, SigDict.of(db.strings), index, db.content, db.cranBase ?? DefaultCranBase);
 		db.blobs.forEach((blob, i) => source.blobCache.set(i, { blob }));
@@ -1009,7 +1012,7 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 			return present(s.path) && (dict === undefined || present(dict.path));
 		});
 		if(active.length < selected.length) {
-			log.warn(`sigdb: ${manifestFile} lacks the files of ${selected.length - active.length} shard(s) (${selected.filter(s => !active.includes(s)).map(s => s.path).join(', ')}), ignoring them; download the bundle again to restore them`);
+			reportSigDbIssue(`${manifestFile} lacks the files of ${selected.length - active.length} shard(s) (${selected.filter(s => !active.includes(s)).map(s => s.path).join(', ')}), ignoring them; ${RestoreHint}`);
 		}
 		if(active.length === 0) {
 			throw new Error(`openManifest: no shards left in ${manifestFile} after include/exclude filtering and dropping absent ones`);
@@ -1070,7 +1073,8 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 		if(!ref) {
 			throw new Error(`manifest references unknown dictionary '${dictId}'`);
 		}
-		const plain = ensurePlainSync(resolveSource(this.baseDir, ref.path), { cacheDir: this.cacheDir, hash: ref.hash, indexless: true, bytes: ref.byteCount });
+		const plain = fromFirstIntact(resolveSources(this.baseDir, ref.path), source =>
+			ensurePlainSync(source, { cacheDir: this.cacheDir, hash: ref.hash, indexless: true, bytes: ref.byteCount }));
 		let strings: SigDict;
 		const fd = fs.openSync(plain, 'r');
 		try {
@@ -1085,6 +1089,12 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 		return strings;
 	}
 
+	/** Goes on without a shard none of whose copies are usable, as losing some signatures is better than losing the analysis. */
+	private dropShard(i: number, e: unknown): SigDatabase {
+		reportSigDbIssue(`${(e as Error).message}, ignoring the ${this.indices[i].blobs.length} packages it holds; ${RestoreHint}`);
+		return this.opened[i] = SigDatabase.fromMemory({ strings: [], blobs: [], pkgs: {}, meta: {} });
+	}
+
 	/** lazily open a shard, decompressing its `.br` (and its shared dictionary) into the cache on first access */
 	private shard(i: number): SigDatabase {
 		const existing = this.opened[i];
@@ -1093,9 +1103,19 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 		}
 		const ref = this.manifest.shards[i];
 		const dict = ref.dict;
-		const strings = dict ? () => this.dictionaryStrings(dict) : undefined;
-		return this.opened[i] = SigDatabase.openSyncFrom(resolveSource(this.baseDir, ref.path),
-			{ cacheDir: this.cacheDir, hash: ref.hash, index: this.indices[i], strings });
+		const strings = dict ? () => {
+			try {
+				return this.dictionaryStrings(dict);
+			} catch(e) {
+				return this.dropShard(i, e).strings;
+			}
+		} : undefined;
+		try {
+			return this.opened[i] = fromFirstIntact(resolveSources(this.baseDir, ref.path), source =>
+				SigDatabase.openSyncFrom(source, { cacheDir: this.cacheDir, hash: ref.hash, index: this.indices[i], strings }));
+		} catch(e) {
+			return this.dropShard(i, e);
+		}
 	}
 
 	/**
@@ -1124,7 +1144,8 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 			const ref = this.manifest.dicts?.find(d => d.id === id);
 			return ref ? ensurePlain(resolveSource(this.baseDir, ref.path), { cacheDir: this.cacheDir, hash: ref.hash, indexless: true, bytes: ref.byteCount }) : Promise.resolve('');
 		});
-		await Promise.all([...shardJobs, ...dictJobs]);
+		/* opening them falls back to another copy of what failed here */
+		await Promise.allSettled([...shardJobs, ...dictJobs]);
 		// open each shard and its dictionary now so later synchronous queries never block
 		for(const i of need) {
 			void this.shard(i).strings;

@@ -12,7 +12,6 @@ import { searchLogger } from './search-logger';
 import { callFnProps } from '../dataflow/environments/query-fn-props';
 import type { CallProp, PropSelector, SemanticCallTag } from '../dataflow/environments/built-in-props';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
-import { ForeignRegex } from '../util/text/regex';
 
 export type FlowrFilterName = keyof typeof FlowrFilters;
 interface FlowrFilterWithArgs<Filter extends FlowrFilterName, Args extends FlowrFilterArgs<Filter>> {
@@ -84,7 +83,7 @@ export const FlowrFilters = {
 	}) satisfies FlowrFilterFunction<{ roleInParent: RoleInParent }>,
 	[FlowrFilter.FilePathFilter]: ((e: FlowrSearchElement<ParentInformation>, args: FilePathFilterArgs) => {
 		const file = e.node.info.file;
-		const rx = args.filePathRegex instanceof RegExp ? args.filePathRegex : ForeignRegex.compile(args.filePathRegex);
+		const rx = args.filePathRegex instanceof RegExp ? args.filePathRegex : new RegExp(args.filePathRegex);
 		return rx.test(file ?? '');
 	}) satisfies FlowrFilterFunction<FilePathFilterArgs>,
 	[FlowrFilter.CallProps]: ((e: FlowrSearchElement<ParentInformation>, args: CallPropsArgs, data: { dataflow: DataflowInformation }) => {

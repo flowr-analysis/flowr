@@ -30,7 +30,6 @@ import { ArrayQueue } from '../../../util/collections/queue';
 import { StronglyConnected } from '../../../util/fixpoint';
 import { baseRExportOwner } from '../../../util/r-base-packages';
 import type { ReadOnlyFlowrAnalyzerDependenciesContext } from '../../../project/context/flowr-analyzer-dependencies-context';
-import { ForeignRegex } from '../../../util/text/regex';
 
 /** The report of what was collected, dropping results identical to an earlier one of the same subkind. */
 function makeReport(collector: TwoLayerCollector<string, string, CallContextQuerySubKindResult>): CallContextQueryKindResult {
@@ -57,7 +56,7 @@ export function promoteCallName(callName: CallNameTypes, exact = false): Promote
 	}
 	const source = typeof callName === 'string' ? callName : exact ? '^' + callName.source + '$' : callName.source;
 	let r: RegExp | undefined;
-	return (t: BrandedIdentifier) => (r ??= typeof callName === 'string' ? ForeignRegex.compile(source) : new RegExp(source)).test(t);
+	return (t: BrandedIdentifier) => (r ??= new RegExp(source)).test(t);
 }
 
 // when promoting queries, we convert all strings to regexes, and all string arrays to string sets

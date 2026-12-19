@@ -13,7 +13,6 @@ import type { ProjectKind } from '../../../project/context/project-kind';
 import { escapeRegex, matchByPrefixOrSubsequence } from '../../../util/text/strings';
 import { log } from '../../../util/log';
 import { isNotUndefined } from '../../../util/assert';
-import { ForeignRegex } from '../../../util/text/regex';
 
 /** Executes the given configuration queries using the provided analyzer. */
 export function executeConfigQuery({ analyzer }: BasicQueryData, queries: readonly ConfigQuery[]): Promise<ConfigQueryResult> {
@@ -157,7 +156,7 @@ function configGlobMatcher(pattern: string): (path: readonly string[]) => boolea
 			regex += segments[i].split('*').map(part => escapeRegex(part)).join('[^.]*') + (last ? '' : '\\.');
 		}
 	}
-	const matches = ForeignRegex.compile(regex + '$');
+	const matches = new RegExp(regex + '$');
 	return path => matches.test(path.join('.'));
 }
 

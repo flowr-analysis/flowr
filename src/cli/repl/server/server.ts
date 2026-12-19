@@ -2,8 +2,7 @@ import { FlowRServerConnection } from './connection';
 import { getUnnamedSocketName, sendMessage } from './send';
 import type { FlowrHelloResponseMessage } from './messages/message-hello';
 import type { FlowrErrorMessage } from './messages/message-error';
-import { timedRegex } from './timed-regex';
-import { ForeignRegex } from '../../../util/text/regex';
+import { limitRegexes } from './timed-regex';
 import { type Server, type Socket, NetServer } from './net';
 import { FlowrLogger } from '../../../util/log';
 import type { FlowrConfig, KnownEngines } from '../../../config';
@@ -34,8 +33,7 @@ export class FlowRServer {
 	private nameCounter = 0;
 
 	constructor(engines: KnownEngines, defaultEngine: keyof KnownEngines, allowRSessionAccess: boolean, config: FlowrConfig, server: Server = new NetServer()) {
-		const limit = config.server?.regexTimeout ?? DefaultRegexTimeout;
-		ForeignRegex.compileWith(limit > 0 ? timedRegex(limit) : undefined);
+		limitRegexes(config.server?.regexTimeout ?? DefaultRegexTimeout);
 		this.server = server;
 		this.server.onConnect(c => this.onConnect(c));
 		this.engines = engines;

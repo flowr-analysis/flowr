@@ -8,7 +8,6 @@ import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RExpressionList } from '../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
-import { ForeignRegex } from '../../util/text/regex';
 
 /** An optional `(file-regex)` suffix restricting a criterion to nodes stemming from a matching file. */
 type FileFilterSuffix = '' | `(${string})`;
@@ -212,7 +211,7 @@ function splitFileFilter<S extends string>(criterion: S): { rest: string, file: 
 		return { rest: criterion, file: undefined };
 	}
 	try {
-		return { rest: match[1], file: ForeignRegex.compile(match[2]) };
+		return { rest: match[1], file: new RegExp(match[2]) };
 	} catch{
 		return undefined;
 	}

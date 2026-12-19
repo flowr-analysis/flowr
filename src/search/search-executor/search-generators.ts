@@ -16,7 +16,6 @@ import { searchLogger } from '../search-logger';
 import type TreeSitter from 'web-tree-sitter';
 import { RProject } from '../../r-bridge/lang-4.x/ast/model/nodes/r-project';
 import { ParserName } from '../../r-bridge/parser';
-import { ForeignRegex } from '../../util/text/regex';
 
 /** This is a union of all possible generator node types */
 export type FlowrSearchGeneratorNode = {
@@ -60,7 +59,7 @@ async function generateGet(input: ReadonlyFlowrAnalysisProvider, { filter: { lin
 		await getAllNodes(input)
 	);
 	if(filePathRegex) {
-		const filePathFilter = ForeignRegex.compile(filePathRegex);
+		const filePathFilter = new RegExp(filePathRegex);
 		potentials = potentials.filter(({ info }: RNodeWithParent) => filePathFilter.test(info.file ?? ''));
 	}
 
@@ -89,7 +88,7 @@ async function generateGet(input: ReadonlyFlowrAnalysisProvider, { filter: { lin
 		potentials = potentials.filter(({ location }: RNodeWithParent) => location?.[1] === column);
 	}
 	if(nameIsRegex && name) {
-		const nameFilter = ForeignRegex.compile(name);
+		const nameFilter = new RegExp(name);
 		potentials = potentials.filter(({ lexeme }: RNodeWithParent) => lexeme && nameFilter.test(lexeme));
 	} else if(name) {
 		potentials = potentials.filter(({ lexeme }: RNodeWithParent) => lexeme === name);

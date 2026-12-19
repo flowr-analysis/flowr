@@ -1,5 +1,5 @@
 import { ArgProps, CallProps, SemanticCallTag, type PropWord } from '../../dataflow/environments/built-in-props';
-import { compileRegex, slashedRegex, tryRegex, ForeignRegex } from '../../util/text/regex';
+import { compileRegex, slashedRegex, tryRegex } from '../../util/text/regex';
 /** The query language of the sigdb page: `name(arg, [role], name[role], *)[prop]{trait}`. */
 
 /** the kinds of words a query states: roles of an argument in parentheses, properties of a call outside, traits of a name in braces */
@@ -196,7 +196,7 @@ export function globOf(name: string): RegExp | undefined {
 	if(!name.includes('*') || !/^[\w.*]+$/.test(name) || /^\*+$/.test(name)) {
 		return undefined;
 	}
-	return ForeignRegex.compile('^' + name.split('*').map(part => part.replaceAll('.', '\\.')).join('.*') + '$', 'i');
+	return new RegExp('^' + name.split('*').map(part => part.replaceAll('.', '\\.')).join('.*') + '$', 'i');
 }
 
 export interface Completion {

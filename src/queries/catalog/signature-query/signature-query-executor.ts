@@ -35,7 +35,6 @@ import { uniqueArray } from '../../../util/collections/arrays';
 import { dottedSplits, matchByPrefixOrSubsequence } from '../../../util/text/strings';
 import { compactRecord } from '../../../util/objects';
 import { baseManualTopicUrl, cranMirrorRepoUrl, cranMirrorSourceUrl, cranPageUrl, rdrrTopicUrl, rSourceRef, rSourceUrl } from '../../../util/r-package-urls';
-import { ForeignRegex } from '../../../util/text/regex';
 
 export { cranMirrorSourceUrl, cranPageUrl, rSourceRef, rSourceUrl };
 
@@ -47,7 +46,7 @@ function hasGlob(pattern: string | undefined): boolean {
 /** compile a glob (`*` matches any run, `?` matches one char) into an anchored, case-sensitive RegExp */
 function globToRegExp(glob: string): RegExp {
 	const escaped = glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
-	return ForeignRegex.compile(`^${escaped}$`);
+	return new RegExp(`^${escaped}$`);
 }
 
 /** a name matcher: exact equality, or a glob test when the pattern uses wildcards (unless it is meant literally) */

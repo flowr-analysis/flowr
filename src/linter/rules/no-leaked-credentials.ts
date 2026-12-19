@@ -16,7 +16,6 @@ import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-i
 import { Identifier, type BrandedIdentifier } from '../../dataflow/environments/identifier';
 import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { Dataflow } from '../../dataflow/graph/df-helper';
-import { ForeignRegex } from '../../util/text/regex';
 
 const defaultCredentialNamePattern =
 	'(?:passw(?:or)?d|authorization|passphrase|(?:^|[_.])pass(?:$|[_.])|pwd|secret|api[_.]?key|access[_.]?key|(?:^|[_.])token$|api[_.]?token|access[_.]?token|auth[_.]?token|bearer[_.]?token|private[_.]?key|credential|(?:^|[_.])pat$)';
@@ -146,11 +145,11 @@ class CredentialContexts {
 export const NO_LEAKED_CREDENTIALS = {
 	createSearch:        () => Q.all().filter(VertexType.Value),
 	processSearchResult: async(elements, config, data): Promise<{ results: NoLeakedCredentialsResult[], '.meta': NoLeakedCredentialsMetadata }> => {
-		const namePattern  = ForeignRegex.compile(config.credentialNamePattern, 'i');
-		const valuePattern = ForeignRegex.compile(config.credentialValuePattern);
+		const namePattern  = new RegExp(config.credentialNamePattern, 'i');
+		const valuePattern = new RegExp(config.credentialValuePattern);
 		const normalize = await data.normalize();
 		const dfg = (await data.dataflow()).graph;
-		const contexts = new CredentialContexts(dfg, normalize.idMap, ForeignRegex.compile(config.credentialCallPattern, 'i'), namePattern,
+		const contexts = new CredentialContexts(dfg, normalize.idMap, new RegExp(config.credentialCallPattern, 'i'), namePattern,
 			new Set<BrandedIdentifier>(data.inspectContext().env.builtInIndex.pure.flatMap((p): BrandedIdentifier[] => [Identifier.getName(p), Identifier.toString(p)])));
 		let totalChecked = 0;
 		const results = new Map<NodeId, NoLeakedCredentialsResult>();

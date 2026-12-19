@@ -10,7 +10,6 @@ import type { ReplOutput } from '../../../cli/repl/commands/repl-main';
 import type { FlowrConfig } from '../../../config';
 import { type CommandCompletions, completePrefixedList } from '../../../cli/repl/completion';
 import { metaSince } from '../../query-meta';
-import { ForeignRegex } from '../../../util/text/regex';
 
 /** Executes the given files queries using the provided analyzer. */
 export function executeFileQuery({ analyzer }: BasicQueryData, queries: readonly FilesQuery[]): Promise<FilesQueryResult> {
@@ -24,7 +23,7 @@ export function executeFileQuery({ analyzer }: BasicQueryData, queries: readonly
 			files = base.map(l => ({ roles: l.roles, content: l.content(), path: l.path() }));
 			break;
 		}
-		const pathRegex = query.matchesPathRegex ? ForeignRegex.compile(query.matchesPathRegex) : undefined;
+		const pathRegex = query.matchesPathRegex ? new RegExp(query.matchesPathRegex) : undefined;
 		for(const file of base) {
 			const fingerprint = `${file.roles?.join(':')}:::${file.path()}`;
 			if(foundFingerprints.has(fingerprint)) {

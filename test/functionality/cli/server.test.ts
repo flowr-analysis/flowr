@@ -27,7 +27,6 @@ import { FlowrAnalyzerBuilder } from '../../../src/project/flowr-analyzer-builde
 import { retrieveVersionInformation } from '../../../src/util/version';
 import { FlowrFile } from '../../../src/project/context/flowr-file';
 import { analyze } from '../_helper/analyzer';
-import { ForeignRegex } from '../../../src/util/text/regex';
 import { FlowRServer } from '../../../src/cli/repl/server/server';
 import { FlowrConfig } from '../../../src/config';
 import { TreeSitterExecutor } from '../../../src/r-bridge/lang-4.x/tree-sitter/tree-sitter-executor';
@@ -81,7 +80,7 @@ describe('flowr', () => {
 		})());
 
 		test.skipIf(skip)('The limit for regular expressions can be disabled, and is absent without a server', withSocket(shell, () => {
-			const isPlain = () => ForeignRegex.compile('a+').constructor === RegExp;
+			const isPlain = () => new RegExp('a+').constructor === /a+/.constructor;
 			assert.isFalse(isPlain());
 			new FlowRServer({ [shell.name]: shell }, shell.name, false, FlowrConfig.setInConfig(FlowrConfig.default(), 'server.regexTimeout', 0), new FakeServer());
 			assert.isTrue(isPlain());

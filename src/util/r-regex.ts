@@ -1,5 +1,4 @@
 import { log } from './log';
-import { ForeignRegex } from './text/regex';
 
 /**
  * Represents R's `.standard_regexps` definitions.
@@ -70,7 +69,7 @@ export function parseRRegexPattern(pattern: string): RegExp {
 		convertedPattern = convertedPattern.slice(inline[0].length);
 	}
 	try {
-		return ForeignRegex.compile(convertedPattern, flags);
+		return new RegExp(convertedPattern, flags);
 	} catch(e) {
 		log.warn(`R pattern ${JSON.stringify(pattern)} is no JavaScript regex, treating it as matching nothing: ${(e as Error).message}`);
 		return matchesNothing;

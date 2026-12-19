@@ -11,7 +11,6 @@ import { escapeRegex } from '../../../util/text/strings';
 import { getPlatform } from '../../../util/os';
 import { type FileResult, fileFindings, prettyPrintMessageAtLocation, onPackageFiles } from './file-checks';
 import type { PackageEntry, PackageFiles } from './package-files';
-import { ForeignRegex } from '../../../util/text/regex';
 
 export type PackageStructureKind =
 	| 'non-portable-file-name' | 'duplicate-lowercase-name' | 'not-fully-portable-name' | 'long-path' | 'unstorable-path'
@@ -249,7 +248,7 @@ function wrongName(e: PackageEntry, env: Env): readonly [string, string] | undef
 		: invalidVignetteName(e, env) ? ['inst/doc', base(e.relative)] : undefined;
 }
 const looseFile = (e: PackageEntry) => !e.isDirectory && LooseDirs.includes(parent(e));
-const leftover = (e: PackageEntry, env: Env) => looseFile(e) && (ForeignRegex.compile(`[.](${env.config.leftoverExtensions.join('|')})$`, 'i').test(e.relative) || parent(e) === 'vignettes' && ['Rplots.ps', 'Rplots.pdf'].includes(base(e.relative)));
+const leftover = (e: PackageEntry, env: Env) => looseFile(e) && (new RegExp(`[.](${env.config.leftoverExtensions.join('|')})$`, 'i').test(e.relative) || parent(e) === 'vignettes' && ['Rplots.ps', 'Rplots.pdf'].includes(base(e.relative)));
 const licensed = (e: PackageEntry, env: Env) => !e.isDirectory && LooseDirs.some(d => under(e, d)) && /[.](cls|sty|drv)$/.test(e.relative) && !ShippedStyles.includes(base(e.relative))
 	&& LicenseNotice.every(l => (env.pf.read(e.relative) ?? '').includes(l));
 const unmentionedLicense = (e: PackageEntry, env: Env) => ['LICENCE', 'LICENSE'].includes(base(e.relative)) && ['.', 'inst'].includes(parent(e)) && env.license !== '' && !env.license.includes(base(e.relative));

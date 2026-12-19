@@ -136,17 +136,20 @@ export function ansiInfo(s: Printable, f: OutputFormatter = formatter): string {
 const Esc = '\x1b';
 export const escape = `${Esc}[`;
 
-/** An operating system command, with which a terminal does more than to print, e.g., link a text. */
-export function terminalCommand(command: string): string {
-	return `${Esc}]${command}\x07`;
-}
-
-/** Moves and erases on a terminal, next to the colors of the {@link ansiFormatter}. */
-export const AnsiCursor = {
-	Save:           `${Esc}7`,
-	Restore:        `${Esc}8`,
+/**
+ * What a terminal does besides printing, next to the colors of the {@link ansiFormatter}.
+ * @helper api
+ */
+export const AnsiControl = {
+	name:           'AnsiControl',
+	SaveCursor:     `${Esc}7`,
+	RestoreCursor:  `${Esc}8`,
 	EraseLine:      `${escape}2K`,
-	EraseToLineEnd: `${escape}0K`
+	EraseToLineEnd: `${escape}0K`,
+	/** An operating system command, e.g., to link a text. */
+	command(this: void, command: string): string {
+		return `${Esc}]${command}\x07`;
+	}
 } as const;
 
 /** every {@link escape} sequence, so a place that cannot colour (a browser, a log file) can drop them */
@@ -184,7 +187,7 @@ export const ansiFormatter = {
 
 	hyperlink(text: Printable, url: string, force = false): string {
 		if(supportsHyperlinks()) {
-			return `${terminalCommand(`8;;${url}`)}${text}${terminalCommand('8;;')}`;
+			return `${AnsiControl.command(`8;;${url}`)}${text}${AnsiControl.command('8;;')}`;
 		}
 		return force ? String(text) : url;
 	},

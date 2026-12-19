@@ -1,6 +1,6 @@
 import { assert, describe, test } from 'vitest';
 import { FlowrConfig } from '../../../../src/config';
-import { createStatusLine } from '../../../../src/cli/repl/status-line';
+import { StatusLine } from '../../../../src/cli/repl/status-line';
 import { AnalysisPhase, type AnalysisProgressListener } from '../../../../src/project/analysis-progress';
 import { FlowrAnalyzerBuilder } from '../../../../src/project/flowr-analyzer-builder';
 import { requestFromInput } from '../../../../src/r-bridge/retriever';
@@ -17,7 +17,7 @@ function harness({ env = {}, isTTY = true, columns = 80, fancyOut = true, quickS
 		c.repl.fancyOut = fancyOut;
 		c.repl.quickStats = quickStats;
 	});
-	const status = createStatusLine(config, { env, now: () => clock.time, stdout: { isTTY, columns, write: s => writes.push(s) } });
+	const status = StatusLine.create(config, { env, now: () => clock.time, stdout: { isTTY, columns, write: s => writes.push(s) } });
 	return { status, writes, clock, text: () => writes.map(w => stripAnsi(w.replace('\r\x1b[2K', '')).replace(hint, '')) };
 }
 

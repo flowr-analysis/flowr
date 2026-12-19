@@ -6,8 +6,8 @@ import { prompt, rawPrompt } from './prompt';
 import { analyzeInput } from './repl-input';
 import { extractWatchPath, respectsProtocols, watchProtocol } from './path-input';
 import * as readline from 'readline';
-import { installGhostHint } from './ghost-hint';
-import { createStatusLine, type StatusLine } from './status-line';
+import { GhostHint } from './ghost-hint';
+import { StatusLine } from './status-line';
 import { tryExecuteRShellCommand } from './commands/repl-execute';
 import os from 'os';
 import path from 'path';
@@ -343,9 +343,9 @@ export function startWatching(
 	return watcher;
 }
 
-/** Runs the statement, with a {@link createStatusLine|status line} if its output goes to the terminal. */
+/** Runs the statement, with a {@link StatusLine.create|status line} if its output goes to the terminal. */
 async function executeStatement(output: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean): Promise<void> {
-	const status = output === standardReplOutput ? createStatusLine(analyzer.flowrConfig) : undefined;
+	const status = output === standardReplOutput ? StatusLine.create(analyzer.flowrConfig) : undefined;
 	if(status === undefined) {
 		return runStatement(output, statement, analyzer, allowRSessionAccess, remote);
 	}
@@ -542,7 +542,7 @@ export async function repl(
 		});
 	}
 
-	const ghostHint = installGhostHint(rl, analyzer.flowrConfig, { suggest: line => completionSuggestion(line, analyzer.flowrConfig) });
+	const ghostHint = GhostHint.install(rl, analyzer.flowrConfig, { suggest: line => completionSuggestion(line, analyzer.flowrConfig) });
 
 	let sigintCount = 0;
 	rl.on('SIGINT', () => {

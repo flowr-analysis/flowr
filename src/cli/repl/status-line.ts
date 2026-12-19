@@ -41,7 +41,7 @@ export interface StatusLineIO {
 	now(this: void): number
 }
 
-/** The single line telling what flowR is busy with, see {@link createStatusLine}. */
+/** The single line telling what flowR is busy with, see {@link StatusLine.create}. */
 export interface StatusLine {
 	readonly report: AnalysisProgressListener
 	/** `output`, but removing the status line before anything is printed */
@@ -88,75 +88,82 @@ function renderStatus(phase: AnalysisPhase, progress: AnalysisProgress, times: R
 }
 
 /**
- * A status line redrawn in place with the phases done, the current one, and how far it is, `undefined` if `repl.fancyOut` is off
- * or the terminal can not show it. The analysis blocks the event loop, so the line is drawn as part of the reports and not by a timer.
+ * Tells on the terminal what the analysis currently does, and how long each of its phases took.
+ * @helper api
  */
-export function createStatusLine(config: FlowrConfig, io: StatusLineIO = { stdout: process.stdout, env: process.env, now: Date.now }): StatusLine | undefined {
-	if(!config.repl.fancyOut || !Terminal.isCapable(io.env, io.stdout)) {
-		return undefined;
-	}
-	const taskbar = Terminal.showsTaskbarProgress(io.env);
-	let shown = false;
-	const times = new Map<AnalysisPhase, number>();
-	/** the time per place, only of interest for the {@link StatusLine#overview} */
-	const places = new Map<string, number>();
-	let lastPlace = '';
-	let lastReport = io.now();
-	let lastPhase: AnalysisPhase | undefined;
-	let lastDraw = 0;
-	let task: string | undefined;
+export const StatusLine = {
+	name: 'StatusLine',
+	/**
+	 * A status line redrawn in place with the phases done, the current one, and how far it is, `undefined` if `repl.fancyOut` is off
+	 * or the terminal can not show it. The analysis blocks the event loop, so the line is drawn as part of the reports and not by a timer.
+	 */
+	create(this: void, config: FlowrConfig, io: StatusLineIO = { stdout: process.stdout, env: process.env, now: Date.now }): StatusLine | undefined {
+		if(!config.repl.fancyOut || !Terminal.isCapable(io.env, io.stdout)) {
+			return undefined;
+		}
+		const taskbar = Terminal.showsTaskbarProgress(io.env);
+		let shown = false;
+		const times = new Map<AnalysisPhase, number>();
+		/** the time per place, only of interest for the {@link StatusLine#overview} */
+		const places = new Map<string, number>();
+		let lastPlace = '';
+		let lastReport = io.now();
+		let lastPhase: AnalysisPhase | undefined;
+		let lastDraw = 0;
+		let task: string | undefined;
 
-	function clear() {
-		if(shown) {
-			io.stdout.write(Terminal.ClearLine + (taskbar ? Terminal.taskbarProgress(TaskbarProgress.Hidden) : ''));
-			shown = false;
-		}
-	}
-	/** What passed since the last report belongs to the phase it announced. */
-	function account(now: number) {
-		if(lastPhase !== undefined) {
-			times.set(lastPhase, (times.get(lastPhase) ?? 0) + now - lastReport);
-			if(lastPlace && now > lastReport) {
-				const place = lastPhase + lastPlace;
-				places.set(place, (places.get(place) ?? 0) + now - lastReport);
+		function clear() {
+			if(shown) {
+				io.stdout.write(Terminal.ClearLine + (taskbar ? Terminal.taskbarProgress(TaskbarProgress.Hidden) : ''));
+				shown = false;
 			}
 		}
-		lastReport = now;
-	}
-	return {
-		report(phase, progress = {}) {
-			const now = io.now();
-			account(now);
-			const newTask = progress.task !== undefined && progress.task !== task;
-			task = progress.task ?? task;
-			lastPlace = config.repl.quickStats ? placeOf(phase, { ...progress, task }) : '';
-			if(phase === lastPhase && !newTask && now - lastDraw < RedrawAfterMs) {
-				return;
+		/** What passed since the last report belongs to the phase it announced. */
+		function account(now: number) {
+			if(lastPhase !== undefined) {
+				times.set(lastPhase, (times.get(lastPhase) ?? 0) + now - lastReport);
+				if(lastPlace && now > lastReport) {
+					const place = lastPhase + lastPlace;
+					places.set(place, (places.get(place) ?? 0) + now - lastReport);
+				}
 			}
-			lastPhase = phase;
-			lastDraw = now;
-			const percent = AnalysisProgress.percent(progress);
-			/* one column stays free, as a wrapped line could not be cleared */
-			const text = renderStatus(phase, { ...progress, task }, times, (io.stdout.columns ?? 80) - 1);
-			io.stdout.write(Terminal.ClearLine + text + (taskbar ? Terminal.taskbarProgress(percent === undefined ? TaskbarProgress.Busy : TaskbarProgress.Percent, percent) : ''));
-			shown = true;
-		},
-		wrap: output => ({
-			...output,
-			stdout: msg => {
-				clear();
-				output.stdout(msg);
+			lastReport = now;
+		}
+		return {
+			report(phase, progress = {}) {
+				const now = io.now();
+				account(now);
+				const newTask = progress.task !== undefined && progress.task !== task;
+				task = progress.task ?? task;
+				lastPlace = config.repl.quickStats ? placeOf(phase, { ...progress, task }) : '';
+				if(phase === lastPhase && !newTask && now - lastDraw < RedrawAfterMs) {
+					return;
+				}
+				lastPhase = phase;
+				lastDraw = now;
+				const percent = AnalysisProgress.percent(progress);
+				/* one column stays free, as a wrapped line could not be cleared */
+				const text = renderStatus(phase, { ...progress, task }, times, (io.stdout.columns ?? 80) - 1);
+				io.stdout.write(Terminal.ClearLine + text + (taskbar ? Terminal.taskbarProgress(percent === undefined ? TaskbarProgress.Busy : TaskbarProgress.Percent, percent) : ''));
+				shown = true;
 			},
-			stderr: msg => {
-				clear();
-				output.stderr(msg);
+			wrap: output => ({
+				...output,
+				stdout: msg => {
+					clear();
+					output.stdout(msg);
+				},
+				stderr: msg => {
+					clear();
+					output.stderr(msg);
+				}
+			}),
+			clear,
+			overview() {
+				account(io.now());
+				const total = arraySum([...times.values()]);
+				return times.size > 1 && total > 0 ? renderOverview(times, places, total) : undefined;
 			}
-		}),
-		clear,
-		overview() {
-			account(io.now());
-			const total = arraySum([...times.values()]);
-			return times.size > 1 && total > 0 ? renderOverview(times, places, total) : undefined;
-		}
-	};
-}
+		};
+	}
+} as const;

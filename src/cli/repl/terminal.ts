@@ -1,4 +1,4 @@
-import { AnsiCursor, terminalCommand } from '../../util/text/ansi';
+import { AnsiControl } from '../../util/text/ansi';
 
 /** A stream that may belong to a terminal. */
 export interface TerminalStream {
@@ -27,7 +27,7 @@ export const enum TaskbarProgress {
 export const Terminal = {
 	name:      'Terminal',
 	/** Returns to the start of the current line and empties it. */
-	ClearLine: `\r${AnsiCursor.EraseLine}`,
+	ClearLine: `\r${AnsiControl.EraseLine}`,
 	/** Whether `stdout` is an interactive terminal that may be drawn on (honoring `NO_COLOR`/`TERM=dumb`). */
 	isCapable(this: void, env: NodeJS.ProcessEnv, stdout: TerminalStream): boolean {
 		return Boolean(stdout.isTTY && !env.NO_COLOR && env.TERM !== 'dumb');
@@ -38,6 +38,6 @@ export const Terminal = {
 	},
 	/** The sequence that sets the progress the task bar shows. */
 	taskbarProgress(this: void, state: TaskbarProgress, percent = 0): string {
-		return terminalCommand(`9;4;${state};${percent}`);
+		return AnsiControl.command(`9;4;${state};${percent}`);
 	}
 } as const;

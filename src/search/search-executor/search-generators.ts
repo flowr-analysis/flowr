@@ -83,14 +83,6 @@ async function getAllNodes(data: ReadonlyFlowrAnalysisProvider, options: FlowrSe
 
 async function generateGet(input: ReadonlyFlowrAnalysisProvider, options: FlowrSearchOptions = DefaultFlowrSearchOptions, { filter: { line, column, id, name, nameIsRegex, filePathRegex, fuzzy, innermostOnly } }: { filter: FlowrSearchGetFilter }): Promise<FlowrSearchElements<ParentInformation>> {
 	const normalize = await input.normalize();
-	let potentials: Sequence<RNodeWithParent> = id ?
-		[normalize.idMap.get(id)].filter(isNotUndefined) :
-		await getAllNodes(input, options);
-
-	if(filePathRegex) {
-		const filePathFilter = new RegExp(filePathRegex);
-		potentials = potentials.filter(({ info }: RNodeWithParent) => filePathFilter.test(info.file ?? ''));
-	}
 
 	if(line && line < 0) {
 		guard(normalize.ast.files.length === 1, 'Currently, negative line numbers are only supported for single-file inputs');
@@ -101,6 +93,26 @@ async function generateGet(input: ReadonlyFlowrAnalysisProvider, options: FlowrS
 			);
 		line = maxLines + line + 1;
 
+	}
+
+	const threshold = options?.lazyThreshold ?? DefaultThreshold;
+	if(!id && !fuzzy) {
+		const threshold = options?.lazyThreshold ?? DefaultThreshold;
+		const matches = createNodeMatcher({ line, column, name, nameIsRegex, filePathRegex });
+		return new FlowrSearchElements(
+			normalize.idMap.size > threshold
+				? Iterator.from(filterNodesLazy(normalize.idMap.values(), matches))
+				: filterNodesEager(normalize.idMap.values(), matches)
+		);
+	}
+
+	let potentials: Sequence<RNodeWithParent> = id ?
+		[normalize.idMap.get(id)].filter(isNotUndefined) :
+		await getAllNodes(input, options);
+
+	if(filePathRegex) {
+		const filePathFilter = new RegExp(filePathRegex);
+		potentials = potentials.filter(({ info }: RNodeWithParent) => filePathFilter.test(info.file ?? ''));
 	}
 
 	if(fuzzy) {
@@ -229,4 +241,53 @@ export function runGenerator(node: FlowrSearchGeneratorNode, input: ReadonlyFlow
 		throw new Error(`Unknown generator: ${node.name}`);
 	}
 	return (generators[node.name] as (input: ReadonlyFlowrAnalysisProvider, options: FlowrSearchOptions, args: typeof node.args) => Promise<FlowrSearchElements<ParentInformation>>)(input, options, node.args);
+}
+
+
+
+function createNodeMatcher(
+	{ line, column, name, nameIsRegex, filePathRegex }: FlowrSearchGetFilter
+): (node: RNodeWithParent) => boolean {
+	const filePathFilter = filePathRegex ? new RegExp(filePathRegex) : undefined;
+	const nameFilter = nameIsRegex && name ? new RegExp(name) : undefined;
+	const exactName = !nameIsRegex ? name : undefined;
+
+	return node => {
+		if(line && node.location?.[0] !== line) return false;
+		if(column && node.location?.[1] !== column) return false;
+		if(exactName && node.lexeme !== exactName) return false;
+		if(filePathFilter && !filePathFilter.test(node.info.file ?? '')) return false;
+		if(nameFilter && !(node.lexeme && nameFilter.test(node.lexeme))) return false;
+		return true;
+	};
+}
+
+function* filterNodesLazy(
+	nodes: Iterable<RNodeWithParent>,
+	matches: (node: RNodeWithParent) => boolean
+): Generator<FlowrSearchElement<ParentInformation>> {
+	const seen = new Set<NodeId>();
+	for(const node of nodes) {
+		if(!matches(node)) continue;
+		const id = node.info.id;
+		if(seen.has(id)) continue;
+		seen.add(id);
+		yield { node };
+	}
+}
+
+function filterNodesEager(
+	nodes: Iterable<RNodeWithParent>,
+	matches: (node: RNodeWithParent) => boolean
+): FlowrSearchElement<ParentInformation>[] {
+	const seen = new Set<NodeId>();
+	const result: FlowrSearchElement<ParentInformation>[] = [];
+	for(const node of nodes) {
+		if(!matches(node)) continue;
+		const id = node.info.id;
+		if(seen.has(id)) continue;
+		seen.add(id);
+		result.push({ node });
+	}
+	return result;
 }

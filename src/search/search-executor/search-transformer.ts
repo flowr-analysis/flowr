@@ -68,6 +68,21 @@ function pickByLocation(elements: Iterable<FlowrSearchElement<ParentInformation>
 	return acc;
 }
 
+function takeByLocation(
+	elements: Iterable<FlowrSearchElement<ParentInformation>>,
+	count: number
+): FlowrSearchElement<ParentInformation>[] {
+	const top: FlowrSearchElement<ParentInformation>[] = [];
+	for(const cur of elements) {
+		let l = top.length;
+		if(l === count && compareByLocation(cur, top[count - 1]) >= 0) continue;
+		while(l > 0 && compareByLocation(cur, top[l - 1]) < 0) l--;
+		top.splice(l, 0, cur);
+		if(top.length > count) top.pop();
+	}
+	return top;
+}
+
 function getFirstByLocation(elements: Iterable<FlowrSearchElement<ParentInformation>>): FlowrSearchElement<ParentInformation> | undefined {
 	return pickByLocation(elements, comparison => comparison < 0);
 }
@@ -124,6 +139,9 @@ function getTail<Elements extends FlowrSearchElement<ParentInformation>[], FSE e
 
 function getTake<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
 	data: ReadonlyFlowrAnalysisProvider, elements: FSE, _options: FlowrSearchOptions = DefaultFlowrSearchOptions, { count }: { count: number }): CascadeEmpty<Elements, TailOfArray<Elements>> {
+	if(count > 0 && count <= 32) {
+		return elements.transform(s => takeByLocation(s, count)) as unknown as CascadeEmpty<Elements, TailOfArray<Elements>>;
+	}
 	return elements.mutate(e => sortFully(e).slice(0, count) as Elements) as unknown as CascadeEmpty<Elements, TailOfArray<Elements>>;
 }
 

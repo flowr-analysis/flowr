@@ -16,6 +16,7 @@ import type { ReadonlyFlowrAnalysisProvider } from '../../../project/flowr-analy
 import { jsonReplacer } from '../../../util/json';
 import type { BaseQueryResult } from '../../../queries/base-query-format';
 import { closingQuote, splitAtEscapeSensitive, unescapeArg } from '../../../util/text/args';
+import { filePathOf } from '../path-input';
 import { Record } from '../../../util/record';
 import { unescapeRString } from '../../../dataflow/eval/values/string/string-constants';
 import { analyzeInput, readQueryFile } from '../repl-input';
@@ -261,12 +262,13 @@ function unwrapQuotedInput(code: string): string {
 
 /**
  * Separates the query from everything after it. The query is either a bare token (`@static-slice`) or the
- * quoted JSON form (`"[{\"type\": ...}]"`), whose escapes are undone; the rest is handed on verbatim.
+ * quoted JSON form (`"[{\"type\": ...}]"`), whose escapes are undone. A path keeps its quotes, as its backslashes may separate folders.
+ * The rest is handed on verbatim.
  */
 function splitQueryFromRest(line: string): readonly [query: string, rest: string] {
 	const trimmed = line.trimStart();
 	const [query = ''] = splitAtEscapeSensitive(trimmed, false);
-	const isQuoted = (query[0] === '"' || query[0] === '\'') && (closingQuote(query) ?? query.length - 1) === query.length - 1;
+	const isQuoted = (query[0] === '"' || query[0] === '\'') && (closingQuote(query) ?? query.length - 1) === query.length - 1 && filePathOf(query) === undefined;
 	return [isQuoted ? unescapeArg(query.slice(1, closingQuote(query))) : query, trimmed.slice(query.length).trimStart()];
 }
 

@@ -11,7 +11,8 @@ import { withTreeSitter } from '../../_helper/shell';
 describe('What users get wrong in the repl', withTreeSitter(parser => {
 	let dir: string;
 	beforeAll(() => {
-		dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flowr-repl-'));
+		/* within a string of R code, a backslash escapes */
+		dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flowr-repl-')).replaceAll('\\', '/');
 		fs.mkdirSync(path.join(dir, 'a b'));
 		fs.mkdirSync(path.join(dir, 'empty'));
 		fs.writeFileSync(path.join(dir, 'a b', 'q.json'), '[{ "type": "dependencies" }]');

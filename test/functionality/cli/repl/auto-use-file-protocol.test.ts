@@ -63,8 +63,8 @@ describe('Repl autoUseFileProtocol', () => {
 			const file = path.join(dir, 'a.R');
 			fs.writeFileSync(file, 'x <- 1\n');
 			const relative = path.relative(process.cwd(), file);
-			assert.strictEqual(handle(`"${dir}"/a.R`, true).input, 'file://' + file);
-			assert.strictEqual(handle(`'file://${dir}'/a.R`, true).input, 'file://' + file);
+			assert.strictEqual(handle(`"${dir}"/a.R`, true).input, `file://${dir}/a.R`);
+			assert.strictEqual(handle(`'file://${dir}'/a.R`, true).input, `file://${dir}/a.R`);
 			assert.strictEqual(handle(`'${relative}'`, true).input, 'file://' + relative);
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true });

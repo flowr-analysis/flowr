@@ -8,6 +8,7 @@ import os from 'os';
 import path from 'path';
 import { queryCommand } from '../../../../../src/cli/repl/commands/repl-query';
 import { FlowrAnalyzerBuilder } from '../../../../../src/project/flowr-analyzer-builder';
+import { filePathOf } from '../../../../../src/cli/repl/path-input';
 import { voidFormatter } from '../../../../../src/util/text/ansi';
 import { gitHubLogin } from '../../../../../src/util/fetch';
 import { withTreeSitter } from '../../../_helper/shell';
@@ -88,6 +89,10 @@ describe('Queries from a file', withTreeSitter(parser => {
 		const { out, err } = await run(line);
 		assert.strictEqual(out, '');
 		assert.include(err, message);
+	});
+
+	test.each(['"file://C:\\Users\\fn\\q.json"', '\'C:\\Users\\fn\\q.json\''])('the backslashes of %s stay', file => {
+		assert.strictEqual(filePathOf(queryCommand.argsParser(`${file} x`).remaining[0]), 'C:\\Users\\fn\\q.json');
 	});
 
 	test('a query and its code from URLs', async() => {

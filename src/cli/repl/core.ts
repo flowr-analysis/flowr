@@ -6,6 +6,7 @@ import { prompt, rawPrompt } from './prompt';
 import { handlePathLikeInput, watchProtocol } from './path-input';
 import * as readline from 'readline';
 import { installGhostHint } from './ghost-hint';
+import { createStatusLine } from './status-line';
 import { tryExecuteRShellCommand } from './commands/repl-execute';
 import os from 'os';
 import path from 'path';
@@ -317,7 +318,23 @@ export function startWatching(
 	return watcher;
 }
 
+/** Runs the statement, with a {@link createStatusLine|status line} if its output goes to the terminal. */
 async function executeStatement(output: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean): Promise<void> {
+	const status = output === standardReplOutput ? createStatusLine(analyzer.flowrConfig) : undefined;
+	if(status === undefined) {
+		return runStatement(output, statement, analyzer, allowRSessionAccess, remote);
+	}
+	const ctx = analyzer.context();
+	ctx.progress = status.report;
+	try {
+		await runStatement(status.wrap(output), statement, analyzer, allowRSessionAccess, remote);
+	} finally {
+		ctx.progress = undefined;
+		status.clear();
+	}
+}
+
+async function runStatement(output: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean): Promise<void> {
 	const time = Date.now();
 	const heatMap = new Map<RType, number>();
 	if(analyzer.inspectContext().config.repl.dfProcessorHeat) {

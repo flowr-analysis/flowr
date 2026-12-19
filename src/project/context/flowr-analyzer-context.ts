@@ -1,3 +1,4 @@
+import type { AnalysisProgressListener } from '../analysis-progress';
 import { FlowrAnalyzerFilesContext, type RAnalysisRequest, type ReadOnlyFlowrAnalyzerFilesContext } from './flowr-analyzer-files-context';
 import type { ProjectKind } from './project-kind';
 import { FlowrAnalyzerDependenciesContext, type ReadOnlyFlowrAnalyzerDependenciesContext } from './flowr-analyzer-dependencies-context';
@@ -104,6 +105,8 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 	/** class names of plugins that activated since the last reset; only filled when `config.repl.showPlugins` is set */
 	public readonly activatedPlugins = new Set<string>();
 	public readonly gas:   FlowrAnalyzerGasContext;
+	/** told what the analysis is busy with, e.g. to show it to the user */
+	public progress:       AnalysisProgressListener | undefined;
 	private _analyzer:     FlowrAnalyzer | undefined;
 
 	public readonly plugins:    ReadonlyMap<PluginType, readonly FlowrAnalyzerPlugin[]>;

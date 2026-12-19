@@ -1,3 +1,4 @@
+import { AnalysisPhase } from '../project/analysis-progress';
 import type { RParseRequestFromText } from './retriever';
 import type { OutputCollectorConfiguration, RShell } from './shell';
 import type { RShellExecutor } from './shell-executor';
@@ -107,6 +108,7 @@ Promise<ParseStepOutput<T>> {
 		/* sadly we cannot Promise.all with the Rshell as it has to process commands in order and is not thread safe */
 		const files: ParseStepOutputSingleFile<T>[] = [];
 		for(const req of translatedRequests) {
+			ctx.progress?.(AnalysisPhase.Parse, req.path);
 			const parsed = await (input.parser).parse(req.r, ctx);
 			files.push({
 				parsed,
@@ -123,6 +125,7 @@ Promise<ParseStepOutput<T>> {
 			files: translatedRequests.map(r => {
 				const withPath: RParseRequestFromText & { filePath?: string } = r.r;
 				withPath.filePath = r.path;
+				ctx.progress?.(AnalysisPhase.Parse, r.path);
 				const parsed = p.parse(withPath, ctx);
 				return {
 					parsed,

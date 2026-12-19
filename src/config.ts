@@ -195,6 +195,8 @@ export interface FlowrConfig {
 		queryStats?:          boolean
 		/** Whether `:version` grays out the plugins that did not activate during the last analysis (default `false`) */
 		showPlugins?:         boolean
+		/** Whether a line redrawn in place tells what the analysis is busy with (default `true`); automatically disabled on non-interactive terminals */
+		fancyOut?:            boolean
 	}
 	readonly project: {
 		resolveUnknownPathsOnDisk: boolean
@@ -691,6 +693,7 @@ export const FlowrConfig = {
 				autoUseFileProtocol: true,
 				queryStats:          true,
 				showPlugins:         false,
+				fancyOut:            true
 			},
 			project:  { resolveUnknownPathsOnDisk: true, failOnInaccessiblePath: false, assumeImplicitEcho: true },
 			notebook: { inlineCells: 'block', runsPerCell: { code: RunsPerCell.Once, inline: RunsPerCell.Once }, moves: CellMoves.Any, countedOrders: 256, countedStates: 200_000, shownOrders: 4, downloadedOrders: 100_000, orderSearchSeconds: 5, estimateProbes: 1000 },
@@ -779,7 +782,8 @@ export const FlowrConfig = {
 			plugins:             ConfigPluginsSchema.optional().description('The plugins to load in REPL mode'),
 			autoUseFileProtocol: Joi.boolean().optional().description('Prepend the file protocol to a repl input that looks like a path, instead of only warning about it.'),
 			queryStats:          Joi.boolean().optional().description('Whether `:query` closes with the line stating how long the queries took (`:query*` never prints it).'),
-			showPlugins:         Joi.boolean().optional().description('Whether `:version` grays out the plugins that did not activate during the last analysis.')
+			showPlugins:         Joi.boolean().optional().description('Whether `:version` grays out the plugins that did not activate during the last analysis.'),
+			fancyOut:            Joi.boolean().optional().description('Whether a status line tells what the analysis is currently busy with, e.g. the file and line the dataflow analysis is at (automatically disabled on non-interactive terminals).')
 		}).description('Configuration options for the REPL.'),
 		project: Joi.object({
 			resolveUnknownPathsOnDisk: Joi.boolean().optional().description('Whether to resolve unknown paths loaded by the r project disk when trying to source/analyze files.'),

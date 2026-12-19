@@ -74,6 +74,8 @@ import type { ExpressionListCheckpoints } from './internal/process/functions/cal
 import { ProgramOrder } from './internal/program-order';
 import { RValueType } from './environments/guard-facts';
 import { Record } from '../util/record';
+import { instrumentDataflowProgress } from './instrument/instrument-dataflow-progress';
+import { AnalysisPhase } from '../project/analysis-progress';
 
 /** The best friend of {@link produceDataFlowGraph} and {@link processDataflowFor}. Maps every {@link RType} in the normalized AST to a processor. */
 export const processors: DataflowProcessors<ParentInformation> = {
@@ -969,10 +971,11 @@ function extractDataFlowGraph<OtherInfo>(
 	ctx.files.forgetConsideredFiles();
 	ctx.files.addConsideredFile(files[0].filePath ? files[0].filePath : FlowrFile.INLINE_PATH);
 
+	const instrumented = ctx.config.solver.instrument.dataflowExtractors?.(processors, ctx) ?? processors;
 	const base: DataflowProcessorInformationBase<OtherInfo & ParentInformation> = {
 		parser,
 		completeAst,
-		processors: ctx.config.solver.instrument.dataflowExtractors?.(processors, ctx) ?? processors,
+		processors: ctx.progress === undefined ? instrumented : instrumentDataflowProgress(instrumented, ctx.progress),
 		ctx
 	};
 	const session = IncrementalDataflow.begin(completeAst, ctx);
@@ -1018,6 +1021,7 @@ function runFullDataflow<OtherInfo>(
 }
 
 function finalizeDataflow<OtherInfo>(df: DataflowInformation, dfData: DataflowProcessorInformation<ParentInformation>, completeAst: NormalizedAst<OtherInfo & ParentInformation>, ctx: FlowrAnalyzerContext): DataflowInformation {
+	ctx.progress?.(AnalysisPhase.Linking);
 	// resolve linkages and propagate transitive side effects across calls to a fixpoint
 	callActiveBindings(df.graph);
 	linkInstantiations(df.graph);
@@ -1032,6 +1036,7 @@ function finalizeDataflow<OtherInfo>(df: DataflowInformation, dfData: DataflowPr
 	/* a read of the options or graphics state nothing set reads the state R starts with, unless a write escaping a call replaces it */
 	const [initialState, open] = partitionArray(df.in, r => AmbientStateName.is(r.name));
 	for(let round = 0; round < rounds; round++) {
+		ctx.progress?.(AnalysisPhase.Linking);
 		const { environment, grew, escapedNames: roundNames } = Dataflow.sideEffects.propagateTransitive(df.graph, df.environment, ctx, foldedIn, initialState);
 		(df as Writable<typeof df>).environment = environment;
 		for(const n of roundNames) {
@@ -1042,6 +1047,7 @@ function finalizeDataflow<OtherInfo>(df: DataflowInformation, dfData: DataflowPr
 		}
 		updateNestedFunctionCalls(df.graph, df.environment, ctx);
 	}
+	ctx.progress?.(AnalysisPhase.Linking);
 	separateMethodRegistrations(df.graph);
 	markCallsOfUnknownValues(df.graph, df.environment);
 	(df as Writable<typeof df>).in = open.concat(openReadsOfCalledFunctions(df.graph));

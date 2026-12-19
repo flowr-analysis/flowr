@@ -18,6 +18,7 @@ import { FlowrAnalyzerControlFlowCache } from './flowr-analyzer-controlflow-cach
 import type { Tree } from 'web-tree-sitter';
 import { CallGraph } from '../../dataflow/graph/call-graph';
 import type { ForkOptions } from '../flowr-analyzer';
+import { AnalysisPhase } from '../analysis-progress';
 
 interface FlowrAnalyzerCacheOptions<Parser extends KnownParser> {
 	parser:  Parser;
@@ -118,11 +119,15 @@ export class FlowrAnalyzerCache<Parser extends KnownParser> extends FlowrCache<A
 	}
 
 	private async stepTapeUntil<T>(until: () => T | undefined): Promise<T> {
+		const { context } = this.args;
 		let g: T | undefined;
 		while((g = until()) === undefined && this.pipeline.hasNextStep()) {
 			await this.prepareDataflow();
+			const { parse, normalize } = this.get();
+			context.progress?.(parse === undefined ? AnalysisPhase.Parse : normalize === undefined ? AnalysisPhase.Normalize : AnalysisPhase.Dataflow);
 			await this.pipeline.nextStep();
 		}
+		context.progress?.(AnalysisPhase.Evaluate);
 
 		this.storeIncrementalSnapshotIfAvailable();
 
@@ -138,6 +143,7 @@ export class FlowrAnalyzerCache<Parser extends KnownParser> extends FlowrCache<A
 		const { normalize, dataflow } = this.get();
 		if(normalize !== undefined && dataflow === undefined && this.prepared !== normalize) {
 			this.prepared = normalize;
+			this.args.context.progress?.(AnalysisPhase.Packages);
 			await this.args.context.deps.prepare(normalize);
 		}
 	}

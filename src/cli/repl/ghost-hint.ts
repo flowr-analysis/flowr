@@ -28,14 +28,19 @@ export interface GhostHintController {
 
 const noopController: GhostHintController = { show: () => {}, clear: () => {} };
 
-/** Whether hints may be shown: enabled in the config and on an interactive TTY (honoring `NO_COLOR`/`TERM=dumb`). */
+/** Whether `stdout` is an interactive terminal that may be drawn on (honoring `NO_COLOR`/`TERM=dumb`). */
+export function isCapableTerminal(env: NodeJS.ProcessEnv, stdout: { isTTY?: boolean }): boolean {
+	return Boolean(stdout.isTTY && !env.NO_COLOR && env.TERM !== 'dumb');
+}
+
+/** Whether hints may be shown: enabled in the config and on an interactive TTY (see {@link isCapableTerminal}). */
 export function ghostHintEnabled(
 	config: FlowrConfig,
 	env: NodeJS.ProcessEnv = process.env,
 	stdout: { isTTY?: boolean } = process.stdout,
 	stdin: { isTTY?: boolean } = process.stdin
 ): boolean {
-	return Boolean(config.repl.hints && stdout.isTTY && stdin.isTTY && !env.NO_COLOR && env.TERM !== 'dumb');
+	return Boolean(config.repl.hints && stdin.isTTY && isCapableTerminal(env, stdout));
 }
 
 /**

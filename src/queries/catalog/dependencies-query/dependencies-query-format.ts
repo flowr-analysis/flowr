@@ -313,6 +313,12 @@ export interface DependencyInfo extends Record<string, unknown> {
 	revision?:           string
 }
 
+/** What we could not resolve, by the code that is in its place */
+function unresolvedName(code: string | undefined): string {
+	const line = code?.replace(/\s+/g, ' ');
+	return line ? `<unresolved: ${line.length > 40 ? line.slice(0, 39) + '…' : line}>` : '<unresolved>';
+}
+
 function printResultSection(title: string, infos: DependencyInfo[], result: string[], formatter: OutputFormatter): void {
 	if(infos.length <= 0) {
 		return;
@@ -320,7 +326,7 @@ function printResultSection(title: string, infos: DependencyInfo[], result: stri
 	/* one line per dependency: the value (package/file) up front, how it is used as a faint suffix, and the same use at several places merged */
 	const uses = arraysGroupBy(infos, i => {
 		/* neither names a resource: inline data is resolved but no path, `unknown` is a path we could not resolve */
-		const stands = i.value === Constant ? '<inline data>' : i.value === Unknown || i.value === undefined ? '<unresolved>' : undefined;
+		const stands = i.value === Constant ? '<inline data>' : i.value === Unknown || i.value === undefined ? unresolvedName(i.lexemeOfArgument) : undefined;
 		const value = stands !== undefined ? faint(stands, formatter) : bold(i.value as string, formatter);
 		const version = i.derivedRange !== undefined ? ` ${faint(i.derivedRange.format(), formatter)}` : '';
 		/* an output nothing asked for reads like every other one, so it says that it is the top level echoing */

@@ -18,6 +18,7 @@ import { executeLintingRule } from '../../../linter/linter-executor';
 import { GasFeatureKey, GasLevel, GasWikiRef } from '../../../gas';
 import { flowrVersion } from '../../../util/version';
 import { AnalysisPhase } from '../../../project/analysis-progress';
+import { nonEmpty } from '../../../util/objects';
 
 /**
  * Executes the given linter queries using the provided analyzer.
@@ -137,6 +138,9 @@ function linterQueryLineParser(output: ReplOutput, line: readonly string[], _con
 				output.stderr(`Invalid linting rule tag(s): ${unknown.join(', ')}\nValid tags are: ${[...known].join(', ')}`);
 			}
 			tags = given.filter(t => known.has(t)) as LintingRuleTag[];
+			if(tags.length === 0 && unknown.length > 0) {
+				return { query: [] };
+			}
 			continue;
 		}
 		const parseResult = rulesFromInput(argument.slice(rulesPrefix.length).split(','));
@@ -145,6 +149,9 @@ function linterQueryLineParser(output: ReplOutput, line: readonly string[], _con
 				+ `\nValid rule names are: ${Object.keys(LintingRules).map(r => bold(r, output.formatter)).join(', ')}`);
 		}
 		rules = parseResult.valid;
+		if(rules.length === 0 && parseResult.invalid.some(r => r.length > 0)) {
+			return { query: [] };
+		}
 	}
 	/* an absent format must not show up as a key, a query is compared by its fingerprint */
 	return { query: [{ type: 'linter', rules, ...(tags ? { tags } : {}), ...(format ? { format } : {}) }], rCode: rest.join(' ').trim() || undefined };
@@ -189,7 +196,7 @@ export const LinterQueryDefinition = {
 		} else if(missing !== undefined) {
 			result.push(formatter.format('No R code to lint was found in the analysis.', { color: Colors.Yellow, effect: ColorEffect.Foreground, style: FontStyles.Bold }));
 		}
-		const allDidFail = Object.values(out.results).every(LintingResults.isError);
+		const allDidFail = nonEmpty(Object.values(out.results))?.every(LintingResults.isError);
 		if(allDidFail) {
 			result.push('All linting rules failed to execute.');
 			if(Object.values(out.results).length === 1) {

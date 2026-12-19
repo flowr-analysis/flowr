@@ -20,6 +20,9 @@ import { closingQuote, splitAtEscapeSensitive, unescapeArg } from '../../../util
 import { Record } from '../../../util/record';
 import { unescapeRString } from '../../../dataflow/eval/values/string/string-constants';
 import { analyzeInput, readQueryFile } from '../repl-input';
+import { isPlainObject } from '../../../util/objects';
+import { resolveSliceCriteria } from '../../../queries/catalog/slice-query-options';
+import type { SlicingCriterion } from '../../../slicing/criterion/parse';
 
 function printQueryHelp(output: ReplOutput) {
 	output.stderr(`Format: ${italic(':query <query> <code>', output.formatter)}`);
@@ -125,11 +128,20 @@ type QueryInFile = { readonly type?: string, readonly query?: string };
 /** The queries in the text of a json file. With a `type` only those of this type, which then do not have to state it. */
 function parseQueryFile(text: string, type: string | undefined): Query[] {
 	const queries = [JSON.parse(text) as QueryInFile | QueryInFile[]].flat();
+	if(!queries.every(isPlainObject)) {
+		throw new Error('it must hold a query object or an array of them');
+	}
 	const ofType = type === undefined ? queries : queries.map(q => ({ type, ...q })).filter(q => q.type === type || q.query === type);
 	if(ofType.length === 0) {
 		throw new Error(`it holds no ${type === undefined ? '' : `@${type} `}query`);
 	}
 	return ofType as Query[];
+}
+
+/** The slicing criteria a query names, whatever it calls them. */
+function criteriaOf(query: Query): SlicingCriterion[] {
+	const { criteria, criterion, filter, focus } = query as Partial<Record<'criteria' | 'criterion' | 'filter' | 'focus', SlicingCriterion | SlicingCriterion[]>>;
+	return [criteria, criterion, filter, focus].flatMap(c => c ?? []);
 }
 
 async function processQueryArgs({ output, analyzer, remainingArgs, remote }: ReplCodeCommandInformation): Promise<undefined | { parsedQuery: Query[], query: QueryResults, analyzer: ReadonlyFlowrAnalysisProvider }> {
@@ -193,8 +205,21 @@ async function processQueryArgs({ output, analyzer, remainingArgs, remote }: Rep
 		input = remainingArgs.join(' ').trim();
 	}
 
+	if(parsedQuery.length === 0) {
+		return;
+	}
 	if(input) {
 		if(!await analyzeInput({ output, analyzer, remote }, unwrapQuotedInput(input))) {
+			return;
+		}
+	}
+
+	const criteria = parsedQuery.flatMap(criteriaOf);
+	if(criteria.length > 0) {
+		try {
+			resolveSliceCriteria(criteria, await analyzer.normalize());
+		} catch(e) {
+			output.stderr(errorMessage(e));
 			return;
 		}
 	}
@@ -243,12 +268,9 @@ function unwrapQuotedInput(code: string): string {
  */
 function splitQueryFromRest(line: string): readonly [query: string, rest: string] {
 	const trimmed = line.trimStart();
-	if(trimmed[0] !== '"' && trimmed[0] !== '\'') {
-		const space = trimmed.indexOf(' ');
-		return space < 0 ? [trimmed, ''] : [trimmed.slice(0, space), trimmed.slice(space + 1)];
-	}
-	const end = closingQuote(trimmed) ?? trimmed.length;
-	return [unescapeArg(trimmed.slice(1, end)), trimmed.slice(end + 1).trimStart()];
+	const [query = ''] = splitAtEscapeSensitive(trimmed, false);
+	const isQuoted = (query[0] === '"' || query[0] === '\'') && (closingQuote(query) ?? query.length - 1) === query.length - 1;
+	return [isQuoted ? unescapeArg(query.slice(1, closingQuote(query))) : query, trimmed.slice(query.length).trimStart()];
 }
 
 export const queryCommand: ReplCodeCommand = {

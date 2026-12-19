@@ -581,7 +581,7 @@ export const FlowrDefaultPlugins = [
 ] satisfies ConfigPlugin<string>[];
 
 /** deep-merge two config overwrites with `own` winning; objects merge, arrays/scalars replace (matching {@link specialize}'s array-as-leaf treatment) */
-function mergeOverwrite(parent: DeepPartial<FlowrConfig>, own: DeepPartial<FlowrConfig>): DeepPartial<FlowrConfig> {
+export function mergeOverwrite(parent: DeepPartial<FlowrConfig>, own: DeepPartial<FlowrConfig>): DeepPartial<FlowrConfig> {
 	const result: Record<string, unknown> = { ...parent };
 	for(const [key, value] of Object.entries(own)) {
 		const prev = (parent as Record<string, unknown>)[key];

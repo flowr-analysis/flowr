@@ -1,0 +1,78 @@
+import { afterAll, assert, beforeAll, describe, test } from 'vitest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { computeCompletions, replProcessAnswer } from '../../../../src/cli/repl/core';
+import { FlowrConfig } from '../../../../src/config';
+import { FlowrAnalyzerBuilder } from '../../../../src/project/flowr-analyzer-builder';
+import { voidFormatter } from '../../../../src/util/text/ansi';
+import { withTreeSitter } from '../../_helper/shell';
+
+describe('What users get wrong in the repl', withTreeSitter(parser => {
+	let dir: string;
+	beforeAll(() => {
+		dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flowr-repl-'));
+		fs.mkdirSync(path.join(dir, 'a b'));
+		fs.mkdirSync(path.join(dir, 'empty'));
+		fs.writeFileSync(path.join(dir, 'a b', 'q.json'), '[{ "type": "dependencies" }]');
+		fs.writeFileSync(path.join(dir, 'null.json'), 'null');
+	});
+	afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+	async function run(line: string): Promise<{ out: string, err: string }> {
+		const analyzer = await new FlowrAnalyzerBuilder().setParser(parser).build();
+		const lines = { out: [] as string[], err: [] as string[] };
+		await replProcessAnswer(analyzer, { formatter: voidFormatter, stdout: m => lines.out.push(m), stderr: m => lines.err.push(m), allowClipboard: false }, line.replaceAll('$', dir), false);
+		return { out: lines.out.join('\n'), err: lines.err.join('\n') };
+	}
+
+	test.each<[line: string, expected: string]>([
+		[':df#',                                        'No R code to analyze'],
+		[':query @dependencies',                        'No R code to analyze'],
+		[':df# file://$/none.R',                        'Path does not exist'],
+		[':query @dependencies file://$/none.R',        'Path does not exist'],
+		[':df# $/empty',                                'No R code found in'],
+		[':df# x <- (',                                 'syntax errors'],
+		[':query @linter rules:nope x <- 1',            'Invalid linting rule name(s): nope'],
+		[':query @linter tags:nope x <- 1',             'Invalid linting rule tag(s): nope'],
+		[':query $/null.json x <- 1',                   'it must hold a query object'],
+		...['origin', 'provenance', 'input-sources', 'inspect-entity', 'inspect-fn-props', 'inspect-fn-guards', 'ambient-access', 'dependencies'].map(q => [`:query @${q} (9@x) x <- 1`, 'match no element of the program'] as [string, string]),
+		[':query @absint df-shape (9@x) x <- 1',        'match no element of the program']
+	])('%s gets a plain answer', async(line, expected) => {
+		const { out, err } = await run(line);
+		assert.include(`${out}\n${err}`, expected);
+		assert.notMatch(`${out}\n${err}`, /report a bug|issues\/new|rules failed/i);
+	});
+
+	test.each([
+		[':df# "x <- \\"a;:b\\""'],
+		[':df# ~x']
+	])('%s is code', async line => {
+		const { out, err } = await run(line);
+		assert.strictEqual(err, '');
+		assert.notInclude(out, 'looks like a path');
+	});
+
+	test.each([':query $/a\\ b/q.json library(x)', ':query $/"a b"/q.json library(x)', ':query @dependencies $/a\\ b/q.json library(x)'])('%s reads the file', async line => {
+		const { out, err } = await run(line);
+		assert.strictEqual(err, '');
+		assert.include(out, 'Libraries');
+	});
+
+	test('a configured list replaces the one before', async() => {
+		const { out } = await run(':query @config +linter.disabledTags=[]; :query @config linter.disabledTags');
+		assert.include(out, 'linter.disabledTags=[]');
+	});
+
+	test('a package without the function is named', async() => {
+		assert.include((await run(':query @function-info paste nosuchpkg')).out, 'No definition known in nosuchpkg');
+	});
+
+	test('completions keep what was typed', () => {
+		const complete = (line: string) => computeCompletions(line, FlowrConfig.default());
+		assert.isTrue(complete(':query @origin (1@"a b")')[0].every(c => c.startsWith('(1@"a b")')));
+		assert.deepStrictEqual(complete(':query @config  +')[0], complete(':query @config +')[0]);
+		assert.deepStrictEqual(complete('   :query @c')[0], complete(':query @c')[0]);
+		assert.notInclude(complete('stats::sd')[0], 'TukeyHSD');
+	});
+}));

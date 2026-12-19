@@ -22,7 +22,7 @@ import type { MergeableRecord } from '../../util/objects';
 import { log, LogLevel } from '../../util/log';
 import type { FlowrConfig } from '../../config';
 import type { CommandCompletions } from './completion';
-import { genericWrapReplFailIfNoRequest, SupportedQueries, type SupportedQuery } from '../../queries/query';
+import { SupportedQueries, type SupportedQuery } from '../../queries/query';
 import { signatureCommand, replSignatureCompleter } from './commands/repl-signature';
 import type { FlowrAnalyzer } from '../../project/flowr-analyzer';
 import { matchByPrefixOrSubsequence } from '../../util/text/strings';
@@ -32,6 +32,7 @@ import { exitSafe } from '../../util/proc';
 import { DefaultBuiltinConfig } from '../../dataflow/environments/default-builtin-config';
 import { Identifier } from '../../dataflow/environments/identifier';
 import { datasetsOf } from '../../util/r-datasets';
+import { NoCodeError } from '../../project/no-code-error';
 
 let _replCompleterKeywords: string[] | undefined = undefined;
 function replCompleterKeywords() {
@@ -53,7 +54,7 @@ function isReplStatsLine(line: string): boolean {
  * display-only hints; {@link replCompleter} and {@link completionSuggestion} are the two views the terminal needs.
  */
 export function computeCompletions(line: string, config: FlowrConfig): [string[], string, ReadonlyMap<string, string>?, (readonly string[])?] {
-	const splitLine = splitAtEscapeSensitive(line);
+	const splitLine = splitAtEscapeSensitive(line, false).map(arg => arg.trim()).filter(arg => arg.length > 0);
 	// did we just type a space (and are starting a new arg right now)?
 	const startingNewArg = line.endsWith(' ');
 
@@ -104,7 +105,8 @@ export function computeCompletions(line: string, config: FlowrConfig): [string[]
 		return completeRName(line);
 	}
 	// if no command is already typed, just return all commands that match
-	return [matchByPrefixOrSubsequence(replCompleterKeywords().map(k => `${k} `), line), line];
+	const command = line.trimStart();
+	return [matchByPrefixOrSubsequence(replCompleterKeywords().map(k => `${k} `), command), command];
 }
 
 /** the most names a plain R line is offered, the first ones in order */
@@ -148,7 +150,8 @@ function completeRName(line: string): [string[], string, ReadonlyMap<string, str
 	const [, pkg, fragment] = typed;
 	const known = rNames;
 	const inPackage = [...known.keys()].filter(name => pkg === undefined || known.get(name)?.includes(pkg));
-	const found = matchByPrefixOrSubsequence(inPackage, fragment)
+	/* a package may export a name flowR does not know, which a fuzzy match must not replace */
+	const found = matchByPrefixOrSubsequence(inPackage, fragment).filter(name => pkg === undefined || name.startsWith(fragment))
 		.sort((a, b) => a.length - b.length || a.localeCompare(b)).slice(0, MaxRNames);
 	const what = (name: string) => known.get(name)?.includes('datasets') ? 'data set of datasets' : 'flowR built-in';
 	return [found, fragment, new Map(found.map(name => [name, `${name}  ${what(name)}`]))];
@@ -339,7 +342,12 @@ async function runStatement(output: ReplOutput, statement: string, analyzer: Flo
 	if(statement.startsWith(':')) {
 		const command = statement.slice(1).split(' ')[0].toLowerCase();
 		const bold = (s: string) => output.formatter.format(s, { style: FontStyles.Bold });
+		const failure = (text: string) => output.formatter.format(text, { color: Colors.Red, effect: ColorEffect.Foreground, style: FontStyles.Bold });
 		function reportFailure(e: unknown) {
+			if(e instanceof NoCodeError) {
+				output.stderr(failure(e.message));
+				return;
+			}
 			output.stderr(`${bold(`Failed to execute command ${command}`)}: ${(e as Error)?.message}. Using the ${bold('--verbose')} flag on startup may provide additional information.\n`);
 			if(log.settings.minLevel < LogLevel.Fatal) {
 				console.error(e);
@@ -350,7 +358,7 @@ async function runStatement(output: ReplOutput, statement: string, analyzer: Flo
 			if(processor?.localOnly && remote) {
 				output.stderr(`the command '${command}' is only available in a local session, not to clients of the server\n`);
 			} else if(processor) {
-				await genericWrapReplFailIfNoRequest(async() => {
+				{
 					const remainingLine = statement.slice(command.length + 2).trim();
 					if(processor.isCodeCommand) {
 						const args = processor.argsParser(remainingLine);
@@ -359,11 +367,16 @@ async function runStatement(output: ReplOutput, statement: string, analyzer: Flo
 								return;
 							}
 						}
+						const before = analyzer.peekNormalize()?.idMap;
 						await processor.fn({ output, analyzer, remainingArgs: args.remaining, remote });
+						const normalized = analyzer.peekNormalize();
+						if(normalized?.hasError && normalized.idMap !== before) {
+							output.stderr(failure('The code has syntax errors, what they affect is not part of the result (see :parse, or enable engine.tree-sitter.lax).'));
+						}
 					} else {
 						await processor.fn({ output, analyzer, remainingLine, allowRSessionAccess });
 					}
-				}, output, analyzer);
+				}
 			} else {
 				output.stderr(`the command '${command}' is unknown, try ${bold(':help')} for more information\n`);
 			}

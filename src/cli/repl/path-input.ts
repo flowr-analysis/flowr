@@ -80,7 +80,7 @@ function looksLikePath(path: string, input: string): boolean {
 	if(path.startsWith(watchProtocol)) {
 		return false;
 	}
-	if(/^(~|\.{0,2}\/|[a-zA-Z]:[\\/])/.test(path)) {
+	if(/^(~\/|\.{0,2}\/|[a-zA-Z]:[\\/])/.test(path)) {
 		return true;
 	}
 	// a path-like token (a separator, no R-code punctuation unless quoted) that actually exists on disk

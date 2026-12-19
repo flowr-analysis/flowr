@@ -109,6 +109,9 @@ export function splitAtEscapeSensitive(inputString: string, escapeQuote = true, 
 			current += c;
 		} else if(c === '\\' && escapeQuote) {
 			escaped = true;
+		} else if(c === '\\' && i + 1 < inputString.length && (inQuotes || inputString[i + 1] === ' ')) {
+			/* kept as written, but what it escapes neither closes the quote nor splits */
+			current += c + inputString[++i];
 		} else {
 			current += c;
 		}

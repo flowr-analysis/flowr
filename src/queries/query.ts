@@ -1,7 +1,7 @@
 import { type CallContextQuery, type CallContextQuerySubKindResult, CallContextQueryDefinition } from './catalog/call-context-query/call-context-query-format';
 import { printAsMs } from '../util/text/time';
 import type { BaseQueryFormat, BaseQueryMeta, BaseQueryResult, BasicQueryData } from './base-query-format';
-import { getGuardIssueUrl, guard } from '../util/assert';
+import { guard } from '../util/assert';
 import { SupportedVirtualQueries, type VirtualQueryArgumentsWithType } from './virtual-query/virtual-queries';
 import type { VirtualCompoundConstraint } from './virtual-query/compound-query';
 import { type DataflowQuery, DataflowQueryDefinition } from './catalog/dataflow-query/dataflow-query-format';
@@ -10,7 +10,7 @@ import { type NormalizedAstQuery, NormalizedAstQueryDefinition } from './catalog
 import { type StaticSliceQuery, StaticSliceQueryDefinition } from './catalog/static-slice-query/static-slice-query-format';
 import { ClusterQueryDefinition, type DataflowClusterQuery } from './catalog/cluster-query/cluster-query-format';
 import { type DependenciesQuery, DependenciesQueryDefinition } from './catalog/dependencies-query/dependencies-query-format';
-import { type OutputFormatter, bold, ColorEffect, Colors, FontStyles, italic } from '../util/text/ansi';
+import { type OutputFormatter, bold, italic } from '../util/text/ansi';
 import Joi from 'joi';
 import { type LocationMapQuery, LocationMapQueryDefinition } from './catalog/location-map-query/location-map-query-format';
 import { type ConfigQuery, ConfigQueryDefinition } from './catalog/config-query/config-query-format';
@@ -30,7 +30,7 @@ import { type InspectHigherOrderQuery, InspectHigherOrderQueryDefinition } from 
 import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
 import { log } from '../util/log';
 import type { ReplOutput } from '../cli/repl/commands/repl-main';
-import { limitBullets, missingRootsWithoutRequests } from './query-print';
+import { limitBullets } from './query-print';
 import type { CommandCompletions } from '../cli/repl/completion';
 import { type FilesQuery, FilesQueryDefinition } from './catalog/files-query/files-query-format';
 import { type CallGraphQuery, CallGraphQueryDefinition } from './catalog/call-graph-query/call-graph-query-format';
@@ -295,25 +295,6 @@ export function AnyQuerySchema() {
 /** Produces a Joi schema representing an array of supported queries. */
 export function QueriesSchema() {
 	return Joi.array().items(AnyQuerySchema()).description('Queries to run on the file analysis information (in the form of an array)');
-}
-
-/** Wraps a function that executes a REPL query and, if it fails, checks whether there were any requests to analyze. */
-export async function genericWrapReplFailIfNoRequest<T>(fn: () => Promise<T>, output: ReplOutput, analyzer: ReadonlyFlowrAnalysisProvider): Promise<T | undefined> {
-	try {
-		return await fn();
-	} catch(e) {
-		const missing = missingRootsWithoutRequests(analyzer);
-		if(missing === undefined) {
-			throw e;
-		}
-		const red = (text: string) => output.formatter.format(text, { color: Colors.Red, style: FontStyles.Bold, effect: ColorEffect.Foreground });
-		if(missing.length > 0) {
-			output.stderr(red(`Path does not exist: ${missing.map(p => `'${p}'`).join(', ')}`));
-			return;
-		}
-		output.stderr(red('No requests to analyze were found.') + '\nIf you consider this an error, please report a bug: ' + getGuardIssueUrl('analyzer found no requests to analyze'));
-		output.stderr('Full error message: ' + errorMessage(e));
-	}
 }
 
 /** What a query reports per key, for the queries that report anything per key. */

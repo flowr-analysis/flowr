@@ -19,6 +19,7 @@ import type { Tree } from 'web-tree-sitter';
 import { CallGraph } from '../../dataflow/graph/call-graph';
 import type { ForkOptions } from '../flowr-analyzer';
 import { AnalysisPhase } from '../analysis-progress';
+import { NoCodeError } from '../no-code-error';
 
 interface FlowrAnalyzerCacheOptions<Parser extends KnownParser> {
 	parser:  Parser;
@@ -105,7 +106,9 @@ export class FlowrAnalyzerCache<Parser extends KnownParser> extends FlowrCache<A
 	}
 
 	private async runTapeUntil<T>(force: boolean | undefined, until: () => T | undefined): Promise<T> {
-		guard(this.args.context.files.hasRequests(), 'At least one request must be set to run the analysis pipeline');
+		if(!this.args.context.files.hasRequests()) {
+			throw new NoCodeError(this.args.context.files);
+		}
 		/* one tape: a second caller, as `analyzer.normalize()` while `analyzer.dataflow()` still runs, waits for the steps before */
 		const run = this.running.then(() => {
 			if(force) {

@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 09:20:55 UTC (v2.17.23), do not edit directly._
 <h2 id="Function Info Query">Function Info Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Reports where a function name comes from: which packages export it, their signature, and whether flowR itself has a built-in definition for it.\
@@ -18,7 +18,7 @@ Given a base-R name such as `sd`:
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **function-info** (35 ms)\
+Query: **function-info** (80 ms)\
 &nbsp;&nbsp;&nbsp;╰ **stats** _(x, na.rm)_ _(R/sd.R:19)_\
 &nbsp;&nbsp;&nbsp;╰ **posterior** _(x, ...)_ _(R/rvar-summaries-over-draws.R:192)_\
 &nbsp;&nbsp;&nbsp;╰ **h2o** _(x, na.rm)_ _(R/frame.R:2998)_\
@@ -39,17 +39,7 @@ Query: **function-info** (35 ms)\
 &nbsp;&nbsp;&nbsp;╰ **cmvnorm** _(x, na.rm)_ _(R/cmvnorm.R:276)_\
 &nbsp;&nbsp;&nbsp;╰ **BayesTools** _(x, ...)_ _(R/priors.R:2213)_\
 &nbsp;&nbsp;&nbsp;╰ **spectrolab** _(x, na.rm)_ _(R/stats_function_overloads.R:121)_\
-&nbsp;&nbsp;&nbsp;╰ **tf** _(x, na.rm)_ _(R/summarize.R:113)_\
-&nbsp;&nbsp;&nbsp;╰ **fChange** _(object, ...)_ _(R/generic_functions.R:263)_\
-&nbsp;&nbsp;&nbsp;╰ **HistDat** _(R/histogram.R:175)_\
-&nbsp;&nbsp;&nbsp;╰ **estimators** _(R/02_Weib.R:137)_\
-&nbsp;&nbsp;&nbsp;╰ **ReMFPCA** _(x, ...)_ _(R/mfdMethods.R:92)_\
-&nbsp;&nbsp;&nbsp;╰ **rvec** _(x, na.rm)_ _(R/sd.R:32)_\
-&nbsp;&nbsp;&nbsp;╰ **joker** _(R/02_Weib.R:239)_\
-&nbsp;&nbsp;&nbsp;╰ **ibdsegments** _(x, ...)_ _(R/distribution_methods.R:55)_\
-&nbsp;&nbsp;&nbsp;╰ **descsuppR** _(x, ...)_ _(R/tod.r:201)_\
-&nbsp;&nbsp;&nbsp;╰ **tidyna** _(x, na.rm, all_na, ...)_ _(R/aaa-utils.R:25)_\
-&nbsp;&nbsp;&nbsp;╰ _flowR built-in_ **stats::sd** [function] _processor builtin:d-ra, primitive_
+&nbsp;&nbsp;&nbsp;... 11 more (repl.query.limits.bullets)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
@@ -116,7 +106,7 @@ x <- 1
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **function-info** (13 ms)\
+Query: **function-info** (7 ms)\
 &nbsp;&nbsp;&nbsp;╰ **base** _(x, pos, envir, mode, inherits)_ _(R/get.R:26)_\
 &nbsp;&nbsp;&nbsp;╰ **config** _(value, config, file, use_parent)_ _(R/get.R:43)_\
 &nbsp;&nbsp;&nbsp;╰ **crmPack**\
@@ -148,7 +138,7 @@ x <- 1
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **function-info** (3 ms)\
+Query: **function-info** (2 ms)\
 &nbsp;&nbsp;&nbsp;╰ _No package or built-in definition known for my_helper_
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>

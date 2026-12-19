@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 09:20:55 UTC (v2.17.23), do not edit directly._
 <h2 id="Inspect Entity Query">Inspect Entity Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Lists the plots and tables the code builds and what each of them shows.\
@@ -21,7 +21,7 @@ None of this is hard-coded in the query: the built-in definition of each functio
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **inspect-entity** (44 ms)\
+Query: **inspect-entity** (33 ms)\
 &nbsp;&nbsp;&nbsp;**plot**  _ggplot (node 25) as p on pdf to cars.pdf_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_shown:_ node 55\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_layers:_ ggplot + aes\
@@ -191,7 +191,7 @@ legend("topleft", legend = c("cars", "trend"))
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **inspect-entity** (12 ms)\
+Query: **inspect-entity** (10 ms)\
 &nbsp;&nbsp;&nbsp;**plot** "Stopping" _plot (node 17) _\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_layers:_ plot + lines + legend\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_marks:_ points and lines\
@@ -277,7 +277,7 @@ plot(cars, main = "Stopping")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **inspect-entity** (9 ms)\
+Query: **inspect-entity** (12 ms)\
 &nbsp;&nbsp;&nbsp;**plot** "Stopping" _plot (node 16) _\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_layers:_ plot\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_marks:_ points\
@@ -329,6 +329,6 @@ Query: **inspect-entity** (13 ms)\
 
 <summary style="color:gray">Implementation Details</summary>
 
-The Inspect Entity Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/inspect-entity-query/inspect-entity-query-executor.ts#L296"><code><span title="Executes the InspectEntityQuery : plots come from the visualizations of the dependencies query, tables from the calls tagged as building one.">executeInspectEntityQuery</span></code></a>.
+The Inspect Entity Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/inspect-entity-query/inspect-entity-query-executor.ts#L297"><code><span title="Executes the InspectEntityQuery : plots come from the visualizations of the dependencies query, tables from the calls tagged as building one.">executeInspectEntityQuery</span></code></a>.
 
 </details>

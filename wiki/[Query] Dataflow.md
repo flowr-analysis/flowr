@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 09:20:55 UTC (v2.17.23), do not edit directly._
 <h2 id="Dataflow Query">Dataflow Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns the dataflow graph of the given code.\
@@ -7,7 +7,7 @@ _This query is requested with the type `dataflow`._
 This query returns the [dataflow graph](https://github.com/flowr-analysis/flowr/wiki/Dataflow-Graph) flowR builds for the code, to work on it yourself,
 for example to visualize it or to run an analysis flowR has no query for.
 `graph` holds the vertices (definitions, uses, calls, function definitions, values) and the edges between them, as explained on the
-[dataflow graph](https://github.com/flowr-analysis/flowr/wiki/Dataflow-Graph) page. Serialized, it is the graph's JSON form, which <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/graph.ts#L159"><code><span title="The dataflow graph holds the dataflow information found within the given AST: directed edges ( EdgeType ) are hoisted into a flat adjacency list, while vertices ( DataflowGraphVertexArgument ) nest hierarchically (a function-definition vertex contains its subgraph's node ids).">DataflowGraph</span></code></a>'s `fromJson` reads back.
+[dataflow graph](https://github.com/flowr-analysis/flowr/wiki/Dataflow-Graph) page. Serialized, it is the graph's JSON form, which <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/graph.ts#L163"><code><span title="The dataflow graph holds the dataflow information found within the given AST: directed edges ( EdgeType ) are hoisted into a flat adjacency list, while vertices ( DataflowGraphVertexArgument ) nest hierarchically (a function-definition vertex contains its subgraph's node ids).">DataflowGraph</span></code></a>'s `fromJson` reads back.
 If you only want to look at the graph, the [Dataflow Lens Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Dataflow-Lens) gives a smaller view, and `environments: false` drops the environments, which make up most of the answer.
 		
 <h3 id="Options">Options</h3>
@@ -45,7 +45,7 @@ y <- x
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **dataflow** (8 ms)\
+Query: **dataflow** (7 ms)\
 &nbsp;&nbsp;&nbsp;╰ [Dataflow Graph](https://mermaid.live/view#base64:eyJjb2RlIjoiZmxvd2NoYXJ0IFREXG4gICAgMXt7XCJgKiM5MTtSTnVtYmVyIzkzOyogKioxKipcbiAgICAgICoxLjYqICgqKmlkOiAxKiopYFwifX1cbiAgICAwW1wiYCojOTE7UlN5bWJvbCM5MzsqICoqeCoqXG4gICAgICAqMS4xKiAoKippZDogMCoqLCB2OiAxKWBcIl1cbiAgICAyW1tcImAqIzkxO1JCaW5hcnlPcCM5MzsqIGJhc2UjNTg7IzU4OyoqIzYwOyM0NTsqKlxuICAgICAgKjEuMS02KiAoKippZDogMioqKVxuICAgIGFyZzogKDAsIDEpYFwiXV1cbiAgICBidWlsdC1pbjpfNjBfLVtcImBCdWlsdC1JbjpcbiM2MDsjNDU7YFwiXVxuICAgIHN0eWxlIGJ1aWx0LWluOl82MF8tIHN0cm9rZTpncmF5LGZpbGw6Z3JheSxzdHJva2Utd2lkdGg6MnB4LG9wYWNpdHk6Ljg7XG4gICAgNChbXCJgKiM5MTtSU3ltYm9sIzkzOyogKip4KipcbiAgICAgICoyLjYqICgqKmlkOiA0KiopYFwiXSlcbiAgICAzW1wiYCojOTE7UlN5bWJvbCM5MzsqICoqeSoqXG4gICAgICAqMi4xKiAoKippZDogMyoqLCB2OiA0KWBcIl1cbiAgICA1W1tcImAqIzkxO1JCaW5hcnlPcCM5MzsqIGJhc2UjNTg7IzU4OyoqIzYwOyM0NTsqKlxuICAgICAgKjIuMS02KiAoKippZDogNSoqKVxuICAgIGFyZzogKDMsIDQpYFwiXV1cbiAgICAxIC0uLT58XCJmbG93XCJ8IDBcbiAgICBsaW5rU3R5bGUgMCBzdHJva2U6Z3JheSxjb2xvcjpncmF5O1xuICAgIDAgLS0+fFwiZGVmaW5lZC1ieSwgZmxvd1wifCAyXG4gICAgMCAtLT58XCJkZWZpbmVkLWJ5XCJ8IDFcbiAgICAyIC0tPnxcInJlYWRzLCBhcmdcInwgMVxuICAgIDIgLS0+fFwicmV0dXJucywgYXJnXCJ8IDBcbiAgICAyIC0uLT58XCJyZWFkcywgY2FsbHNcInwgYnVpbHQtaW46XzYwXy1cbiAgICBsaW5rU3R5bGUgNSBzdHJva2U6Z3JheTtcbiAgICAyIC0uLT58XCJmbG93XCJ8IDRcbiAgICBsaW5rU3R5bGUgNiBzdHJva2U6Z3JheSxjb2xvcjpncmF5O1xuICAgIDQgLS0+fFwicmVhZHNcInwgMFxuICAgIDQgLS4tPnxcImZsb3dcInwgM1xuICAgIGxpbmtTdHlsZSA4IHN0cm9rZTpncmF5LGNvbG9yOmdyYXk7XG4gICAgMyAtLT58XCJkZWZpbmVkLWJ5LCBmbG93XCJ8IDVcbiAgICAzIC0tPnxcImRlZmluZWQtYnlcInwgNFxuICAgIDUgLS0+fFwicmVhZHMsIGFyZ1wifCA0XG4gICAgNSAtLT58XCJyZXR1cm5zLCBhcmdcInwgM1xuICAgIDUgLS4tPnxcInJlYWRzLCBjYWxsc1wifCBidWlsdC1pbjpfNjBfLVxuICAgIGxpbmtTdHlsZSAxMyBzdHJva2U6Z3JheTsiLCJtZXJtYWlkIjoie1wiYXV0b1N5bmNcIjp0cnVlfSJ9)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
@@ -72,7 +72,7 @@ f <- function(x) x
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **dataflow** (11 ms)\
+Query: **dataflow** (6 ms)\
 &nbsp;&nbsp;&nbsp;╰ [Dataflow Graph](https://mermaid.live/view#base64:eyJjb2RlIjoiZmxvd2NoYXJ0IFREXG4gICAgNVtcImAqIzkxO1JGdW5jdGlvbkRlZmluaXRpb24jOTM7KiAqKmZ1bmN0aW9uKipcbiAgICAgICoxLjYtMTgqICgqKmlkOiA1KiopYFwiXVxuXG5zdWJncmFwaCBcImZsb3ctNVwiIFtmdW5jdGlvbiA1XVxuICAgIDFbXCJgKiM5MTtSU3ltYm9sIzkzOyogKip4KipcbiAgICAgICoxLjE1KiAoKippZDogMSoqLCB2OiApYFwiXVxuICAgIDMoW1wiYCojOTE7UlN5bWJvbCM5MzsqICoqeCoqXG4gICAgICAqMS4xOCogKCoqaWQ6IDMqKilgXCJdKVxuZW5kXG4gICAgMFtcImAqIzkxO1JTeW1ib2wjOTM7KiAqKmYqKlxuICAgICAgKjEuMSogKCoqaWQ6IDAqKiwgdjogNSlgXCJdXG4gICAgNltbXCJgKiM5MTtSQmluYXJ5T3AjOTM7KiBiYXNlIzU4OyM1ODsqKiM2MDsjNDU7KipcbiAgICAgICoxLjEtMTgqICgqKmlkOiA2KiopXG4gICAgYXJnOiAoMCwgNSlgXCJdXVxuICAgIGJ1aWx0LWluOl82MF8tW1wiYEJ1aWx0LUluOlxuIzYwOyM0NTtgXCJdXG4gICAgc3R5bGUgYnVpbHQtaW46XzYwXy0gc3Ryb2tlOmdyYXksZmlsbDpncmF5LHN0cm9rZS13aWR0aDoycHgsb3BhY2l0eTouODtcbiAgICAxIC0uLT58XCJmbG93XCJ8IDNcbiAgICBsaW5rU3R5bGUgMCBzdHJva2U6Z3JheSxjb2xvcjpncmF5O1xuICAgIDMgLS0+fFwicmVhZHNcInwgMVxuNSAtLi18ZnVuY3Rpb258IGZsb3ctNVxuXG4gICAgNSAtLi0+fFwiZmxvd1wifCAwXG4gICAgbGlua1N0eWxlIDMgc3Ryb2tlOmdyYXksY29sb3I6Z3JheTtcbiAgICAwIC0tPnxcImRlZmluZWQtYnksIGZsb3dcInwgNlxuICAgIDAgLS0+fFwiZGVmaW5lZC1ieVwifCA1XG4gICAgNiAtLT58XCJyZWFkcywgYXJnXCJ8IDVcbiAgICA2IC0tPnxcInJldHVybnMsIGFyZ1wifCAwXG4gICAgNiAtLi0+fFwicmVhZHMsIGNhbGxzXCJ8IGJ1aWx0LWluOl82MF8tXG4gICAgbGlua1N0eWxlIDggc3Ryb2tlOmdyYXk7IiwibWVybWFpZCI6IntcImF1dG9TeW5jXCI6dHJ1ZX0ifQ==)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>

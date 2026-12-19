@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-11, 10:47:48 UTC (v2.17.22), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 09:20:55 UTC (v2.17.23), do not edit directly._
 <h2 id="Linter Query">Linter Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Lints a given R script for common issues.\
@@ -28,7 +28,7 @@ Besides its `type`, the query takes:
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/linter-query/linter-query-format.ts#L83"><code>LinterQueryResult</code></a>, made up of the types below (click one to see its definition):
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/linter-query/linter-query-format.ts#L87"><code>LinterQueryResult</code></a>, made up of the types below (click one to see its definition):
 
 ```mermaid
 classDiagram
@@ -37,7 +37,7 @@ class LinterQueryResult{
     results#58; LintResultsByRule
     formatted?#58; string
 }
-click LinterQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/linter-query/linter-query-format.ts#L83" ""
+click LinterQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/linter-query/linter-query-format.ts#L87" ""
 class LintResultsByRule{
     #91;L in LintingRuleNames#93;?#58; LintingResults#60;L#62;
 }
@@ -74,7 +74,7 @@ read.csv("i_do_not_exist.csv")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **linter** (33 ms)\
+Query: **linter** (48 ms)\
 &nbsp;&nbsp;&nbsp;╰ **File Path Validity** (file-path-validity):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ certain:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ Path `i_do_not_exist.csv` at 1.1-30\
@@ -106,7 +106,7 @@ print(x)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **linter** (6 ms)\
+Query: **linter** (10 ms)\
 &nbsp;&nbsp;&nbsp;╰ **Unused Definitions** (unused-definitions):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ uncertain:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ Definition of `y` at 2.1 (1 quick fix(es) available)
@@ -125,6 +125,6 @@ Query: **linter** (6 ms)\
 
 <summary style="color:gray">Implementation Details</summary>
 
-The Linter Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/linter-query/linter-query-format.ts#L27"><code><span title="Executes the given linter queries using the provided analyzer. A query without an explicit rule list runs only the rules that are active by default.">executeLinterQuery</span></code></a>.
+The Linter Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/linter-query/linter-query-format.ts#L29"><code><span title="Executes the given linter queries using the provided analyzer. A query without an explicit rule list runs only the rules that are active by default.">executeLinterQuery</span></code></a>.
 
 </details>

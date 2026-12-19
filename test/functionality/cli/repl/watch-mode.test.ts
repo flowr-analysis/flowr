@@ -2,11 +2,10 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import {
 	toFileStatement,
-	extractWatchPath,
 	startWatching,
 	stopWatching,
 } from '../../../../src/cli/repl/core';
-import { watchProtocol } from '../../../../src/cli/repl/path-input';
+import { extractWatchPath, watchProtocol } from '../../../../src/cli/repl/path-input';
 import { fileProtocol } from '../../../../src/r-bridge/retriever';
 import type { ReplOutput } from '../../../../src/cli/repl/commands/repl-main';
 import { formatter } from '../../../../src/util/text/ansi';
@@ -30,6 +29,20 @@ describe('watch-mode helpers', () => {
 		expect(extractWatchPath(`:df ${watchProtocol}/tmp/test.R`)).toBe('/tmp/test.R');
 		expect(extractWatchPath(`:df ${watchProtocol}relative/path.R`)).toBe('relative/path.R');
 		expect(extractWatchPath(':df file://no-watch.R')).toBeUndefined();
+	});
+
+	test.each([
+		':df# watch://"/a b"/c.R', ':df# watch:///"a b"/c.R', ":df# watch://'/a b/c.R'", ':df# "watch:///a b/c.R"', ":df# 'watch:///a b'/c.R",
+		':df# watch:///a\\ b/c.R', ':query @linter watch:///a" "b/c.R', ':query @linter "watch:///a b/c.R" +flag'
+	])('extractWatchPath undoes the shell quoting of %s', statement => {
+		expect(extractWatchPath(statement)).toBe('/a b/c.R');
+	});
+
+	test.each([
+		[":df# watch:///Tom's/a.R", "/Tom's/a.R"], [':df# watch://C:\\dir\\a.R', 'C:\\dir\\a.R'],
+		[':df# watch:///a.R next', '/a.R'], [':df# watch://', undefined]
+	])('extractWatchPath of %s', (statement, expected) => {
+		expect(extractWatchPath(statement)).toBe(expected);
 	});
 
 	describe('faked file changes via startWatching', () => {

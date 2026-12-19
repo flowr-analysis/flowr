@@ -178,7 +178,7 @@ If you are working from the root directory of the _flowR_ repository, the follow
 > **Watch mode**: Replace \`${fileProtocol}\` with \`${watchProtocol}\` to enter watch mode.
 > flowR runs the command immediately and then re-runs it every time the file (or any file inside the folder) changes.
 > Enter any other command to leave watch mode.
-> For example: \`:df ${watchProtocol}analysis.R\`
+> For example: \`:df ${watchProtocol}analysis.R\`. A path with spaces can be quoted as in a shell, as in \`:df ${watchProtocol}"my project"/analysis.R\`.
 
 ${await documentReplSession(parser, [{
 	command:     `:parse ${fileProtocol}test/testfiles/example.R`,

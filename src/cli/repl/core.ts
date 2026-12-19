@@ -3,7 +3,7 @@
  * @module
  */
 import { prompt, rawPrompt } from './prompt';
-import { handlePathLikeInput, watchProtocol } from './path-input';
+import { extractWatchPath, handlePathLikeInput, pathOfFileProtocol, watchProtocol } from './path-input';
 import * as readline from 'readline';
 import { installGhostHint } from './ghost-hint';
 import { createStatusLine } from './status-line';
@@ -11,7 +11,7 @@ import { tryExecuteRShellCommand } from './commands/repl-execute';
 import os from 'os';
 import path from 'path';
 import fs from 'fs';
-import { splitAtEscapeSensitive } from '../../util/text/args';
+import { closingQuote, splitAtEscapeSensitive } from '../../util/text/args';
 import { ColorEffect, Colors, FontStyles } from '../../util/text/ansi';
 import { getCommand, getCommandNames } from './commands/repl-commands';
 import { getValidOptionsForCompletion, scripts } from '../common/scripts-info';
@@ -24,7 +24,7 @@ import type { CommandCompletions } from './completion';
 import { genericWrapReplFailIfNoRequest, SupportedQueries, type SupportedQuery } from '../../queries/query';
 import { signatureCommand, replSignatureCompleter } from './commands/repl-signature';
 import type { FlowrAnalyzer } from '../../project/flowr-analyzer';
-import { startAndEndsWith, matchByPrefixOrSubsequence } from '../../util/text/strings';
+import { matchByPrefixOrSubsequence } from '../../util/text/strings';
 import type { RType } from '../../r-bridge/lang-4.x/ast/model/type';
 import { instrumentDataflowCount } from '../../dataflow/instrument/instrument-dataflow-count';
 import { exitSafe } from '../../util/proc';
@@ -221,17 +221,12 @@ export function makeDefaultReplReadline(config: FlowrConfig, historyFile: string
 
 /** Handles a string input for the REPL, returning the parsed string and any remaining input. */
 export function handleString(code: string) {
-	return { rCode: code.length === 0 ? undefined : startAndEndsWith(code, '"') ? JSON.parse(code) as string : code, remaining: [] };
+	return { rCode: code.length === 0 ? undefined : code[0] === '"' && closingQuote(code) === code.length - 1 ? JSON.parse(code) as string : code, remaining: [] };
 }
 
 /** Convert a statement containing {@link watchProtocol} into one using {@link fileProtocol} so it can be executed. */
 export function toFileStatement(statement: string): string {
 	return statement.replaceAll(watchProtocol, fileProtocol);
-}
-
-/** Return the watch path from the first `watch://<path>` token in `statement`, or `undefined` if none is present. */
-export function extractWatchPath(statement: string): string | undefined {
-	return /watch:\/\/(\S+)/.exec(statement)?.[1];
 }
 
 /** What the REPL needs of a watcher, met by `fs.watch` and by the polling fallback alike. */
@@ -359,9 +354,7 @@ async function runStatement(output: ReplOutput, statement: string, analyzer: Flo
 					if(processor.isCodeCommand) {
 						const args = processor.argsParser(remainingLine);
 						if(args.rCode) {
-							const rawPath = args.rCode.startsWith(fileProtocol)
-								? args.rCode.slice(fileProtocol.length)
-								: undefined;
+							const rawPath = pathOfFileProtocol(args.rCode);
 							const alreadyKnown = rawPath !== undefined
 								&& analyzer.context().files.getFileByPath(rawPath) !== undefined;
 							if(!alreadyKnown) {

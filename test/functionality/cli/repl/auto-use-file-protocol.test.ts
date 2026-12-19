@@ -43,17 +43,32 @@ describe('Repl autoUseFileProtocol', () => {
 		}
 	});
 
-	test.each(['\'/some dir/a script.R\'', '"/some dir/a script.R"', '/some dir/a script.R'])('a path with spaces is found in %s', quoted => {
+	test.each(['\'/some dir/a script.R\'', '"/some dir/a script.R"', '/some dir/a script.R', '/"some dir"/a\\ script.R', '/some\' \'dir/"a script".R'])('a path with spaces is found in %s', quoted => {
 		assert.strictEqual(handle(quoted, true).input, 'file:///some dir/a script.R');
 		assert.strictEqual(handle(quoted, false).input, quoted, 'the input must not be rewritten');
 	});
 
-	test('quotes around the protocol are dropped', () => {
+	test('quotes around the protocol and within its path are dropped', () => {
+		assert.strictEqual(handle('file://"/some dir"/a.R', true).input, 'file:///some dir/a.R');
 		assert.strictEqual(handle('\'file:///some dir/a.R\'', true).input, 'file:///some dir/a.R');
 	});
 
-	test.each(['\'some text\'', '"a" + "b"', '\'/a\' == \'/b\''])('the R code %s stays as it is', code => {
+	test.each(['\'some text\'', '"a" + "b"', '\'/a\' == \'/b\'', '\'file://a\' == x', 'read.csv("/a b.csv")'])('the R code %s stays as it is', code => {
 		assert.deepStrictEqual(handle(code, true), { input: code, out: '' });
+	});
+
+	test('a path quoted only at its start, or relative with spaces, is one if it exists', () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flowr quoted-'));
+		try {
+			const file = path.join(dir, 'a.R');
+			fs.writeFileSync(file, 'x <- 1\n');
+			const relative = path.relative(process.cwd(), file);
+			assert.strictEqual(handle(`"${dir}"/a.R`, true).input, 'file://' + file);
+			assert.strictEqual(handle(`'file://${dir}'/a.R`, true).input, 'file://' + file);
+			assert.strictEqual(handle(`'${relative}'`, true).input, 'file://' + relative);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	test('an input that already carries the protocol is left alone', () => {

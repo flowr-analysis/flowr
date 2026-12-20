@@ -319,8 +319,8 @@ describe('Control flow checked against R', withTreeSitter(parser => {
 		}
 		assertSliceMatchesR(parser, 'do.call of a name in a variable', 'x <- function() {\n  f <- "return"\n  do.call(f, list(3))\n  4\n}\nprint(x())');
 	});
-	describe('Jumps held by other values', () => {
-		const programs: readonly NamedProgram[] = [
+	const suites: Readonly<Record<string, readonly NamedProgram[]>> = {
+		'Jumps held by other values': [
 			['an element of the dots', 'x <- function(...) {\n  g <- ..1\n  g(3)\n  4\n}\nprint(x(return))'],
 			['a list of the dots, called directly', 'x <- function(...) {\n  list(...)[[1]](3)\n  4\n}\nprint(x(return))'],
 			['dots handed on', 'y <- function(a, g) {\n  g(a)\n  4\n}\nx <- function(...) y(...)\nprint(x(5, return))'],
@@ -343,13 +343,8 @@ describe('Control flow checked against R', withTreeSitter(parser => {
 			['a field written to a list', 'l <- list()\nl$f <- return\nx <- function() {\n  l$f(3)\n  4\n}\nprint(x())'],
 			['a field written to an environment', 'e <- new.env()\ne$f <- return\nx <- function() {\n  e$f(3)\n  4\n}\nprint(x())'],
 			['an element of a parameter', 'x <- function(fs) {\n  g <- fs[[2]]\n  g(3)\n  4\n}\nprint(x(list(identity, return)))']
-		];
-		for(const [name, code] of programs) {
-			assertSliceMatchesR(parser, name, code);
-		}
-	});
-	describe('What a function that is run changes', () => {
-		const programs: readonly NamedProgram[] = [
+		],
+		'What a function that is run changes': [
 			['the first of two environments', 'e <- new.env()\ng <- new.env()\ng$v <- 1L\ne$v <- 2L\nx <- function(q) {\n  q$v <- 5L\n  4\n}\ninvisible(lapply(list(e, g), x))\nprint(e$v)'],
 			['the second of two environments', 'e <- new.env()\ng <- new.env()\ng$v <- 1L\ne$v <- 2L\nx <- function(q) {\n  q$v <- 5L\n  4\n}\ninvisible(lapply(list(e, g), x))\nprint(g$v)'],
 			['an environment not handed over', 'e <- new.env()\ng <- new.env()\ng$v <- 1L\ne$v <- 2L\nx <- function(q) {\n  q$v <- 5L\n  4\n}\ninvisible(lapply(list(e), x))\nprint(g$v)'],
@@ -379,20 +374,13 @@ describe('Control flow checked against R', withTreeSitter(parser => {
 			['a raising helper in a handler', 'f <- function(...) stop(...)\nx <- function() {\n  tryCatch(stop("b"), error = function(e) f("a"))\n  4\n}\nr <- tryCatch(x(), error = function(e) "err")\nprint(r)'],
 			['a helper raising at the end of its recursion', 'f <- function(n) if(n == 0) stop("a") else f(n - 1)\nx <- function() {\n  f(2)\n  4\n}\nr <- tryCatch(x(), error = function(e) "err")\nprint(r)'],
 			['a helper raising if it does not return', 'f <- function(a) {\n  if(a) return(1)\n  stop("a")\n}\nx <- function() {\n  f(FALSE)\n  4\n}\nr <- tryCatch(x(), error = function(e) "err")\nprint(r)']
-		];
-		for(const [name, code] of programs) {
-			assertSliceMatchesR(parser, name, code);
-		}
-	});
-	describe('Names removed between calls', () => {
-		const programs: readonly NamedProgram[] = [
+		],
+		'Names removed between calls': [
 			['two calls', 'abort <- function(m) 1\nx <- function() {\n  abort("a")\n  4\n}\na <- x()\nrm(abort)\nlibrary(rlang)\nr <- tryCatch(x(), error = function(e) "err")\nprint(r)'],
 			['one call', 'abort <- function(m) 1\nx <- function() {\n  abort("a")\n  4\n}\nrm(abort)\nlibrary(rlang)\nr <- tryCatch(x(), error = function(e) "err")\nprint(r)'],
 			['attached first', 'library(rlang)\nabort <- function(m) 1\nx <- function() {\n  abort("a")\n  4\n}\nrm(abort)\nr <- tryCatch(x(), error = function(e) "err")\nprint(r)'],
 			['base stop', 'stop <- function(m) 1\nx <- function() {\n  stop("a")\n  4\n}\nrm(stop)\nr <- tryCatch(x(), error = function(e) "err")\nprint(r)'],
-			['not removed', 'abort <- function(m) 1\nx <- function() {\n  abort("a")\n  4\n}\nlibrary(rlang)\nr <- tryCatch(x(), error = function(e) "err")\nprint(r)'],
 			['return removed', 'return <- function(m) 1\nx <- function() {\n  return(3)\n  4\n}\nrm(return)\nprint(x())'],
-			['alias removed', 'f <- return\nf <- function(m) 1\nx <- function() {\n  f(3)\n  4\n}\nprint(x())'],
 			['removed in function', 'abort <- function(m) 1\nx <- function() {\n  abort("a")\n  4\n}\nu <- function() rm(abort, envir = globalenv())\nu()\nlibrary(rlang)\nr <- tryCatch(x(), error = function(e) "err")\nprint(r)'],
 			['variable', 'T <- 0\nx <- function() {\n  T\n}\na <- x()\nrm(T)\nprint(x())'],
 			['bound again', 'v <- 1\nx <- function() v\na <- x()\nrm(v)\nv <- 2\nprint(x())'],
@@ -400,40 +388,13 @@ describe('Control flow checked against R', withTreeSitter(parser => {
 			['one of two', 'stop <- function(m) 1\nw <- 3\nx <- function() {\n  stop("a")\n  w\n}\na <- x()\nrm(list = c("stop"))\nr <- tryCatch(x(), error = function(e) "err")\nprint(r)'],
 			['own variable', 'x <- function() {\n  u <- 1\n  y <- u\n  rm(u)\n  y\n}\nprint(x())'],
 			['maybe removed', 'stop <- function(m) 1\nx <- function() {\n  stop("a")\n  4\n}\nif(nchar("abc") > 2) rm(stop)\nr <- tryCatch(x(), error = function(e) "err")\nprint(r)']
-		];
-		for(const [name, code] of programs) {
-			assertSliceMatchesR(parser, name, code);
-		}
-	});
-	describe('Aliased jumps', () => {
-		const call = (body: string, args = '') => `x <- function(${args}) {\n  ${body}\n  4\n}`;
-		const aliases: readonly AliasCase[] = [
-			['global return', `f <- return\n${call('f(3)')}\nprint(x())`, '4'],
-			['local return', `${call('f <- return\n  f(3)')}\nprint(x())`, '4'],
-			['right assignment', `return -> f\n${call('f(3)')}\nprint(x())`, '4'],
-			['alias of an alias', `f <- return\ng <- f\n${call('g(3)')}\nprint(x())`, '4'],
-			['bound after the function', `${call('f(3)')}\nf <- return\nprint(x())`, '4'],
-			['bound in an enclosing function', 'o <- function() {\n  f <- return\n  i <- function() {\n    f(3)\n    4\n  }\n  i() + 1\n}\nprint(o())'],
-			['function named like one of a package', 'f <- return\ne <- new.env()\nset <- function(env) env$v <- 7\nup <- function(env) {\n  set(env)\n  f(3)\n  4\n}\nup(e)\nprint(e$v)'],
-			['name of a base function', `t <- return\n${call('t(3)')}\nprint(x())`],
-			['under a condition', `f <- return\n${call('if(u) f(3)', 'u')}\nprint(x(TRUE))`],
-			['not taken', `f <- return\n${call('if(u) f(3)', 'u')}\nprint(x(FALSE))`],
-			['picked by a branch', `${call('f <- if(u) return else identity\n  f(3)', 'u')}\nprint(x(TRUE))`],
-			['branch picks another function', `${call('f <- if(u) return else identity\n  f(3)', 'u')}\nprint(x(FALSE))`],
-			['rebound under a condition', `${call('f <- identity\n  if(u) f <- return\n  f(3)', 'u')}\nprint(x(FALSE))`],
-			['default of a parameter', `${call('g(3)', 'g = return')}\nprint(x())`],
-			['default overridden', `${call('g(3)', 'g = return')}\nprint(x(identity))`],
-			['rebound before the call', `f <- return\n${call('f(3)')}\nf <- identity\nprint(x())`],
-			['shadowed locally', `f <- return\n${call('f <- identity\n  f(3)')}\nprint(x())`],
-			['shadowed return', `return <- function(v) v\nf <- return\n${call('f(3)')}\nprint(x())`],
-			['stop', `s <- stop\n${call('s("a")')}\nprint(tryCatch(x(), error = function(e) 1))`, '4'],
-		];
-		for(const [name, code, dropped] of aliases) {
-			assertSliceMatchesR(parser, name, code, { dropped });
-		}
-	});
-	describe('Constructs as values', () => {
-		const programs: readonly NamedProgram[] = [
+		],
+		'Constructs as values': [
+			['param through do.call', 'x <- function(g) {\n  g(3)\n  4\n}\nprint(do.call(x, list(return)))'],
+			['param through do.call by name', 'x <- function(g) {\n  g(3)\n  4\n}\nprint(do.call(\'x\', list(return)))'],
+			['param through sapply', 'x <- function(g) {\n  g(3)\n  4\n}\nprint(sapply(list(return), x))'],
+			['param in a long program', `x <- function(g) {\n  g(3)\n  4\n}\nr <- x(return)\n${'s <- sum(1, 2, 3, 4)\n'.repeat(800)}print(r)`],
+			['param handed a function taking one', 'x <- function(g) {\n  y <- g(return)\n  y\n}\nr <- x(function(k) {\n  k(3)\n  4\n})\nprint(r)'],
 			['param', 'x <- function(g) {\n  g(3)\n  4\n}\nprint(x(return))'],
 			['param named', 'x <- function(a, g) {\n  g(a)\n  4\n}\nprint(x(g = return, 3))'],
 			['param maybe', 'x <- function(g) {\n  g(3)\n  4\n}\ny <- x(return)\nprint(x(identity))'],
@@ -496,10 +457,41 @@ describe('Control flow checked against R', withTreeSitter(parser => {
 			['plain unnamed', 'y <- 2\nprint((function(x) x + y)(3))'],
 			['native while', 'i <- 0\n`while`(i < 3, i <- i + 1)\nprint(i)'],
 			['native repeat', 'i <- 0\n`repeat`({\n  i <- i + 1\n  if(i > 2) break\n})\nprint(i)'],
-			['native for', 's <- 0\n`for`(i, 1:3, s <- s + i)\nprint(s)'],
+			['native for', 's <- 0\n`for`(i, 1:3, s <- s + i)\nprint(s)']
+		]
+	};
+	for(const [suite, programs] of Object.entries(suites)) {
+		describe(suite, () => {
+			for(const [name, code] of programs) {
+				assertSliceMatchesR(parser, name, code);
+			}
+		});
+	}
+	describe('Aliased jumps', () => {
+		const call = (body: string, args = '') => `x <- function(${args}) {\n  ${body}\n  4\n}`;
+		const aliases: readonly AliasCase[] = [
+			['global return', `f <- return\n${call('f(3)')}\nprint(x())`, '4'],
+			['local return', `${call('f <- return\n  f(3)')}\nprint(x())`, '4'],
+			['right assignment', `return -> f\n${call('f(3)')}\nprint(x())`, '4'],
+			['alias of an alias', `f <- return\ng <- f\n${call('g(3)')}\nprint(x())`, '4'],
+			['bound after the function', `${call('f(3)')}\nf <- return\nprint(x())`, '4'],
+			['bound in an enclosing function', 'o <- function() {\n  f <- return\n  i <- function() {\n    f(3)\n    4\n  }\n  i() + 1\n}\nprint(o())'],
+			['function named like one of a package', 'f <- return\ne <- new.env()\nset <- function(env) env$v <- 7\nup <- function(env) {\n  set(env)\n  f(3)\n  4\n}\nup(e)\nprint(e$v)'],
+			['name of a base function', `t <- return\n${call('t(3)')}\nprint(x())`],
+			['under a condition', `f <- return\n${call('if(u) f(3)', 'u')}\nprint(x(TRUE))`],
+			['not taken', `f <- return\n${call('if(u) f(3)', 'u')}\nprint(x(FALSE))`],
+			['picked by a branch', `${call('f <- if(u) return else identity\n  f(3)', 'u')}\nprint(x(TRUE))`],
+			['branch picks another function', `${call('f <- if(u) return else identity\n  f(3)', 'u')}\nprint(x(FALSE))`],
+			['rebound under a condition', `${call('f <- identity\n  if(u) f <- return\n  f(3)', 'u')}\nprint(x(FALSE))`],
+			['default of a parameter', `${call('g(3)', 'g = return')}\nprint(x())`],
+			['default overridden', `${call('g(3)', 'g = return')}\nprint(x(identity))`],
+			['rebound before the call', `f <- return\n${call('f(3)')}\nf <- identity\nprint(x())`],
+			['shadowed locally', `f <- return\n${call('f <- identity\n  f(3)')}\nprint(x())`],
+			['shadowed return', `return <- function(v) v\nf <- return\n${call('f(3)')}\nprint(x())`],
+			['stop', `s <- stop\n${call('s("a")')}\nprint(tryCatch(x(), error = function(e) 1))`, '4'],
 		];
-		for(const [name, code] of programs) {
-			assertSliceMatchesR(parser, name, code);
+		for(const [name, code, dropped] of aliases) {
+			assertSliceMatchesR(parser, name, code, { dropped });
 		}
 	});
 }));

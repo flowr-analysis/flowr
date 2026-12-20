@@ -106,6 +106,9 @@ interface FunctionSummary<Domains extends AbstractProduct> {
 	readonly value: MultiValueDomain<Partial<Domains>> | undefined;
 }
 
+/** Bounds the runs of one recursion, as `n` functions calling each other have `n!` call paths. */
+const MaxRecursiveRuns = 4;
+
 /** Whether two rounds of a fixpoint bound the same values, `undefined` standing for nothing known yet. */
 function sameValues(a: readonly (AnyAbstractDomain | undefined)[], b: readonly (AnyAbstractDomain | undefined)[] | undefined): boolean {
 	return b !== undefined && a.length === b.length
@@ -181,6 +184,11 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 
 	/** The calls that lead back into a definition still being interpreted, and the definition they reach. */
 	private readonly recursiveCalls: Map<NodeId, NodeId> = new Map();
+
+	private recursiveRuns = 0;
+
+	/** The calls cut off by {@link MaxRecursiveRuns}, of unknown value. */
+	private readonly unfollowed: Set<NodeId> = new Set();
 
 	/**
 	 * The runs of each definition, so a call reading the same as an earlier one reuses it instead of running the body
@@ -281,6 +289,9 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 			return state.domain.bottom();
 		} else if(node === undefined) {
 			return;
+		}
+		if(this.unfollowed.has(node.info.id)) {
+			return undefined;
 		}
 		const reached = this.recursiveCalls.get(node.info.id);
 
@@ -829,9 +840,20 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 				this.recursiveCalls.set(callId, def);
 				continue;
 			}
+			const leadsBack = this.running.size > 0 && this.inputs(def).some(id => this.running.has(id));
+			if(leadsBack && this.recursiveRuns >= MaxRecursiveRuns) {
+				this.unfollowed.add(callId);
+				known = false;
+				continue;
+			}
+			const outerRuns = this.recursiveRuns;
+			this.recursiveRuns = leadsBack ? outerRuns + 1 : 0;
 			this.running.add(def);
 			const left = this.runFunction(callId, def, entry, outerState);
 			this.running.delete(def);
+			if(!leadsBack) {
+				this.recursiveRuns = outerRuns;
+			}
 			this.recursive.delete(def);
 			this.returns.delete(def);
 

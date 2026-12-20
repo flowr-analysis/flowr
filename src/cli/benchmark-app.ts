@@ -127,6 +127,10 @@ async function benchmark() {
 		await pool.run();
 		const stats = pool.getStats();
 		console.log(`Run ${i} of ${runs}: Benchmarked ${stats.counter} files, skipped ${stats.skipped.length} files due to errors`);
+		if(stats.timedOut.length > 0) {
+			console.error(`Exceeded the time limit of ${options['per-file-time-limit']}ms per file: ${stats.timedOut.map(a => a[a.indexOf('--input') + 1]).join(', ')}`);
+			process.exitCode = 1;
+		}
 	}
 }
 

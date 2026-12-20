@@ -54,6 +54,7 @@ body:
         - Package Metafiles
         - Package Runtime
         - Package Structure
+        - Package Version
         - Problematic Inputs
         - Process State in Session
         - Project Entry Point

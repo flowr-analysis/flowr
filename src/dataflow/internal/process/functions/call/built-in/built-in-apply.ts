@@ -2,7 +2,9 @@ import { type DataflowProcessorInformation, processDataflowFor } from '../../../
 import { ControlFlow } from '../../../../control-flow';
 import { noteUnknownMethods } from './built-in-expression-list';
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
-import { type DataflowInformation, ExitPointType } from '../../../../../info';
+import { type DataflowInformation, ExitPointType, withCds } from '../../../../../info';
+import { NameBindings } from '../../../../name-bindings';
+import { isNotUndefined } from '../../../../../../util/assert';
 import type { DefaultBuiltInProcessorConfiguration } from '../../../../../environments/built-in';
 import { processKnownFunctionCall } from '../known-call-handling';
 import { EmptyArgument, type PotentiallyEmptyRArgument, RFunctionCall } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
@@ -192,30 +194,8 @@ function runHandedFunction<OtherInfo>(information: DataflowInformation, index: n
 			: DfgVertex.isFunctionCall(spread) && DfgVertex.hasOrigin(spread, BuiltInProcName.List) ? spread.args : handedOn;
 
 	if(anonymous) {
-		const rootFnId = functionId;
-		functionId = NodeId.anonymousCall(rootFnId);
-		information.graph.addVertex({
-			tag:         VertexType.FunctionCall,
-			id:          functionId,
-			environment: data.environment,
-			name:        functionName,
-			/* can never be a direct built-in-call */
-			onlyBuiltin: false,
-			cds:         data.cds,
-			args:        allOtherArguments, // same reference
-			origin:      [BuiltInProcName.Function]
-		}, data.ctx.env.cleanEnv);
-		information.graph.addEdge(rootId, rootFnId, EdgeType.Calls | EdgeType.Reads);
-		information.graph.addEdge(rootId, functionId, EdgeType.Calls | EdgeType.Argument);
-		information.graph.addEdge(functionId, rootFnId, EdgeType.Calls | EdgeType.Reads);
-		information = {
-			...information,
-			in: [...information.in, { type: ReferenceType.Function, name: functionName, cds: data.cds, nodeId: functionId }]
-		};
-		const called = information.graph.getVertex(rootFnId);
-		if(DfgVertex.isFunctionDefinition(called)) {
-			ClosureRefs.resolveOpenIngoing(information.graph, functionId, called, data.environment);
-		}
+		information = callAnonymousFunction(information, functionId, functionName, allOtherArguments, rootId, data);
+		functionId = NodeId.anonymousCall(functionId);
 	} else {
 		[information, functionId] = callNamedFunction(information, resolvedFn, allOtherArguments, rootId, data, resolveInEnvironment);
 	}
@@ -241,6 +221,12 @@ function runHandedFunction<OtherInfo>(information: DataflowInformation, index: n
 	if(isTheCall && raisesSurely(functionName, data)) {
 		/* `do.call(stop, list("a"))` raises as `stop("a")` does */
 		information = { ...information, exitPoints: [...information.exitPoints, { type: ExitPointType.Error, nodeId: rootId, cds: data.cds }] };
+	} else if(isTheCall) {
+		/* `do.call(return, list(3))` returns from the function it is in */
+		const { steering, certain } = NameBindings.valuesOf(arg.value, data, true);
+		const jumps = steering.map(NameBindings.jumpOf).filter(isNotUndefined);
+		const cds = certain && jumps.length === 1 ? data.cds : withCds(data.cds, [{ id: rootId, when: true }]);
+		information = { ...information, exitPoints: [...information.exitPoints, ...jumps.map(type => ({ type, nodeId: rootId, cds }))] };
 	}
 	/* `do.call(f, list(quote(n <- 5)))` hands `f` the quoted code itself, which runs once `f` forces it */
 	if(DfgVertex.isFunctionCall(spread) && DfgVertex.hasOrigin(spread, BuiltInProcName.List)) {
@@ -286,6 +272,38 @@ function directCallOf<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherI
 		return targets.length > 0 && targets.every(t => t.type === ReferenceType.BuiltInFunction && (!binds || CallProps.hasAny(t.config, CallProp.Scope) && !CallProps.hasAny(t.config, SemanticCallTag.LoadsPackage)));
 	};
 	return builtIn(content, true) && builtIn(list.functionName.content, false) ? { name: { ...what, type: RType.Symbol, content, lexeme: Identifier.toString(content) }, args: list.arguments } : undefined;
+}
+
+/** Adds the call `rootId` makes of the function literal `fn` it is handed, with `args`, as {@link NodeId.anonymousCall}. */
+export function callAnonymousFunction<OtherInfo>(
+	information: DataflowInformation,
+	fn: NodeId,
+	name: Identifier,
+	args: FunctionArgument[],
+	rootId: NodeId,
+	data: DataflowProcessorInformation<OtherInfo & ParentInformation>
+): DataflowInformation {
+	const { graph } = information;
+	const id = NodeId.anonymousCall(fn);
+	graph.addVertex({
+		tag:         VertexType.FunctionCall,
+		id,
+		environment: data.environment,
+		name,
+		/* can never be a direct built-in-call */
+		onlyBuiltin: false,
+		cds:         data.cds,
+		args,
+		origin:      [BuiltInProcName.Function]
+	}, data.ctx.env.cleanEnv);
+	graph.addEdge(rootId, fn, EdgeType.Calls | EdgeType.Reads);
+	graph.addEdge(rootId, id, EdgeType.Calls | EdgeType.Argument);
+	graph.addEdge(id, fn, EdgeType.Calls | EdgeType.Reads);
+	const called = graph.getVertex(fn);
+	if(DfgVertex.isFunctionDefinition(called)) {
+		ClosureRefs.resolveOpenIngoing(graph, id, called, data.environment);
+	}
+	return { ...information, in: [...information.in, { type: ReferenceType.Function, name, cds: data.cds, nodeId: id }] };
 }
 
 /** Makes the node naming a function (`resolved`) the call of that function with `args`, as `do.call` does or evaluating a constructed call (`eval(call("f", x))`); a computed name gets a call of its own (`functionId`) that reads it. */

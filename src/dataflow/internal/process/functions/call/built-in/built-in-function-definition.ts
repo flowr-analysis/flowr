@@ -814,6 +814,7 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 			namedNextCalls.set(fn, [...namedNextCalls.get(fn) ?? [], id]);
 		}
 	}
+	const shadowedLookups = new Set<NodeId>();
 	/* the dispatches, decided once the calls they may reach are linked */
 	const deferred = new Set<NodeId>();
 	let dispatching: typeof calls = [];
@@ -851,12 +852,17 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 		}
 		if(isComputedLookup(vertex, graph)) {
 			/* the parameters the name reads are bound only once the calls handing them down are linked */
-			if(linkComputedLookup(graph, vertex, environmentAt(id), ctx, runsOnceAt(id))) {
-				linked = true;
-			} else {
+			/* a function of the program may shadow the lookup, so link it below as well, once, as that lets the lookups waiting try again */
+			const shadowed = origin.includes(BuiltInProcName.Function) && !shadowedLookups.has(id);
+			if(!linkComputedLookup(graph, vertex, environmentAt(id), ctx, runsOnceAt(id))) {
 				waiting.push(calls[i]);
+			} else if(!shadowed) {
+				linked = true;
 			}
-			continue;
+			if(!shadowed) {
+				continue;
+			}
+			shadowedLookups.add(id);
 		}
 		/* a method the code binds by a name we cannot tell may be one the call dispatches to, a function nothing resolves is just one we cannot see */
 		if(unknownMethodsAt.some(at => !ProgramOrder.definedLater(at, ProgramOrder.runsWithin(id, graph), graph)) && ((handsObjects(vertex, graph.idMap) && runWithin(name).length > 0) || CallProps.hasAny(fnPropsOf(name, environmentAt(id), databaseInfoOf), CallProp.Generic))) {

@@ -287,6 +287,7 @@ export function sourceRequest<OtherInfo>(rootId: NodeId, request: RParseRequest 
 			for(const [k, v] of normalized.idMap) {
 				data.completeAst.idMap.set(k, v);
 			}
+			data.names.include(normalized.idMap);
 			if(!data.completeAst.ast.files.some(f => f.filePath === fst.filePath)) {
 				data.completeAst.ast.files.push(fst);
 			}

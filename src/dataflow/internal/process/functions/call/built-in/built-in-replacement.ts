@@ -97,10 +97,7 @@ export function processReplacementFunction<OtherInfo>(
 	/* the call the assignment made, or for a nested target (`names(x$a) <- v`) the replacement it continued with, takes the value last */
 	const assigned = DfgVertex.isFunctionCall(createdVert) ? createdVert : res.graph.getVertex(res.entryPoint);
 	const valueArg = DfgVertex.isFunctionCall(assigned) ? assigned.args.at(-1) : undefined;
-	const targetVert = res.graph.getVertex(RArgument.valueOf(args[0])?.info.id as NodeId);
-	if(DfgVertex.isVariableDefinition(targetVert)) {
-		(targetVert as Writable<typeof targetVert>).par = true;
-	}
+	res.graph.markPartialDefinition(RArgument.valueOf(args[0])?.info.id);
 
 	/* an assignment that never defines a symbol target does not reach the hook, so the indices are processed here */
 	const { callArgs, processedArguments: indexArguments } = indices ?? processAllArguments({

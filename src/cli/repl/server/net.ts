@@ -84,7 +84,11 @@ export class WebSocketWrapper implements Socket {
 	}
 
 	write(data: string) {
-		this.socket.send(data);
+		this.socket.send(data, e => {
+			if(e) {
+				serverLog.error(`Cannot send to the WebSocket client: ${String(e)}`);
+			}
+		});
 	}
 
 	end() {

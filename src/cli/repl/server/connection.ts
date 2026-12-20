@@ -260,7 +260,12 @@ export class FlowRServerConnection {
 	}
 
 	private sendError(id: string | undefined, reason: string, fatal = false): void {
-		sendMessage<FlowrErrorMessage>(this.socket, { id, type: 'error', fatal, reason });
+		try {
+			sendMessage<FlowrErrorMessage>(this.socket, { id, type: 'error', fatal, reason });
+		} catch(e) {
+			/* nobody is left to tell, but the requests waiting must not fail because of this one */
+			this.logger.error(`[${this.name}] Cannot send the error "${reason}": ${String(e)}`);
+		}
 	}
 
 	/** Looks up the analysis stored for the given file token, answering with an error message if there is none. */

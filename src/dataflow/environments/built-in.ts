@@ -119,7 +119,7 @@ export type ConfigOfProcessor<P extends BuiltInProcName> = P extends keyof typeo
 	: unknown;
 
 /** What attaching a package export carries along of the built-in configured for its name, see {@link exportDefinition}. */
-export type AttachedBuiltIn = Pick<BuiltInIdentifierDefinition, 'name' | 'processor' | 'config' | 'evalHandler' | 'processorName'>;
+export type AttachedBuiltIn = { [P in keyof typeof BuiltInProcessorMapper]: Pick<BuiltInDefinitionOf<P>, 'name' | 'processor' | 'config' | 'evalHandler' | 'processorName'> }[keyof typeof BuiltInProcessorMapper];
 
 export interface BuiltInIdentifierConstant<T = unknown> extends IdentifierReference {
 	type:      ReferenceType.BuiltInConstant

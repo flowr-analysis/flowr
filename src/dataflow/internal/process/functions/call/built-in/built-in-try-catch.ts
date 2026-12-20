@@ -20,7 +20,10 @@ import { RParameter } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
-import { ClosureRefs } from '../../../../linker';
+import { ClosureRefs, isWithinArgumentOf } from '../../../../linker';
+import { NameBindings } from '../../../../name-bindings';
+import { guarded } from '../../../../../fn/exceptions-of-function';
+import type { ReadOnlyFlowrAnalyzerEnvironmentContext } from '../../../../../../project/context/flowr-analyzer-environment-context';
 import { VertexType, DfgVertex, type DataflowGraphVertexFunctionCall } from '../../../../../graph/vertex';
 import { type DataflowGraph, FunctionArgument, type NamedFunctionArgument, PendingEdges } from '../../../../../graph/graph';
 import { isNotUndefined, isUndefined } from '../../../../../../util/assert';
@@ -422,6 +425,51 @@ export function orderRaisingBodies(graph: DataflowGraph, idMap: AstIdMap, ctx: F
 					reach(n);
 					return RFunctionDefinition.is(n);
 				});
+			}
+		}
+	}
+}
+
+/** The built-ins that leave with an error whenever they are called. */
+function raisingBuiltIns(env: ReadOnlyFlowrAnalyzerEnvironmentContext): readonly NodeId[] {
+	return env.builtInIndex.with(CallProp.Throws).filter(n => raises(n, env)).map(n => NodeId.toBuiltIn(Identifier.getName(n)));
+}
+
+function raises(name: Identifier, env: ReadOnlyFlowrAnalyzerEnvironmentContext): boolean {
+	return NameBindings.jumpOf(env.builtInFunctionOf(name)) === ExitPointType.Error;
+}
+
+/**
+ * A body is analyzed before what its calls stand for is known, so this adds the errors of the functions it turned out to call:
+ * those that may raise, be it an export of a package attached later (`abort`) or a function of the program.
+ */
+export function raiseInCallers(graph: DataflowGraph, ctx: FlowrAnalyzerContext): void {
+	const idMap = graph.idMap;
+	if(idMap === undefined) {
+		return;
+	}
+	const raising = new Set<NodeId>(ctx.env.derive(raisingBuiltIns));
+	for(const [id, { exitPoints }] of graph.verticesOfType(VertexType.FunctionDefinition)) {
+		const [pkg, fn] = NodeId.toPkgFn(id) ?? [];
+		if(fn === undefined ? exitPoints.some(e => e.type === ExitPointType.Error) : raises(Identifier.make(fn, pkg), ctx.env)) {
+			raising.add(id);
+		}
+	}
+	const lookup = builtInLookup(ctx);
+	for(const callee of raising) {
+		for(const call of Dataflow.sourcesOf(graph, callee, EdgeType.Calls)) {
+			const vertex = graph.getVertex(call);
+			/* a handler or a function handed to an `lapply` is called where it is written */
+			const at = NodeId.nodeOf(call, idMap)?.info.id ?? call;
+			const within = RNode.strictlyEnclosingFunction(at, idMap);
+			const caller = within === undefined ? undefined : graph.getVertex(within);
+			const definition = within === undefined ? undefined : idMap.get(within);
+			if(!DfgVertex.isFunctionCall(vertex) || !RFunctionDefinition.is(definition) || !DfgVertex.isFunctionDefinition(caller) || isWithinArgumentOf(graph, call, callee) || guarded(at, graph, lookup)) {
+				continue;
+			}
+			if(!caller.exitPoints.some(e => e.nodeId === call && e.type === ExitPointType.Error)) {
+				caller.exitPoints = [...caller.exitPoints, { type: ExitPointType.Error, nodeId: call, cds: withCds(vertex.cds, [{ id: call, when: true }]) }];
+				raising.add(caller.id);
 			}
 		}
 	}

@@ -138,9 +138,10 @@ function processNumberBasedAccess<OtherInfo>(
 		/* the table changes in place: the change reads the table it changes, and every variable holding it sees the change */
 		const name = table.lexeme ?? '';
 		const before = (Resolve.byName(name, fnCall.information.environment) ?? []).filter(d => !NodeId.isBuiltIn(d.nodeId));
-		const [environment, envId] = rebindAliases(fnCall.information.environment, name, table.info.id, rootId);
+		const [environment, envId] = RSymbol.is(table) ? rebindAliases(fnCall.information.environment, name, table.info.id, rootId) : [fnCall.information.environment, undefined];
 		fnCall.information.environment = environment;
 		markAsAssignment(fnCall.information, { type: ReferenceType.Variable, name, nodeId: table.info.id, definedAt: rootId, cds: [], envId }, outInfo.definitionRootNodes, rootId, data);
+		fnCall.information.graph.markPartialDefinition(table.info.id);
 		before.forEach(d => fnCall.information.graph.addEdge(table.info.id, d.nodeId, EdgeType.Reads));
 	}
 

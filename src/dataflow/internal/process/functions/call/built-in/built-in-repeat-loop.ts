@@ -43,7 +43,7 @@ export function processRepeatLoop<OtherInfo>(
 		sig:       FunctionSemantics.call.signature.every,
 		patchData: (d, i) => {
 			if(i === 0) {
-				return { ...d, cds: [...d.cds ?? [], { id: name.info.id }] };
+				return { ...d, cds: [...d.cds ?? [], { id: rootId }] };
 			}
 			return d;
 		},

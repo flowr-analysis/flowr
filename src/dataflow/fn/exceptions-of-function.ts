@@ -43,7 +43,7 @@ export function catches(vertex: DataflowGraphVertexArgument | undefined, graph: 
 const Block: BrandedIdentifier = 'expr';
 
 /** Whether the call is written in the block of a construct catching what it raises, which keeps an error its callee raises from reaching the function around it. */
-function guarded(id: NodeId, graph: CallGraph, info: BuiltInLookup): boolean {
+export function guarded(id: NodeId, graph: Pick<DataflowGraph, 'getVertex' | 'idMap'>, info: BuiltInLookup): boolean {
 	const idMap = graph.idMap;
 	let node = idMap?.get(id);
 	while(idMap !== undefined && node !== undefined && !RFunctionDefinition.is(node)) {

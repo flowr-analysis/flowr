@@ -27,7 +27,8 @@ import { FlowrAnalyzerBuilder } from '../../../src/project/flowr-analyzer-builde
 import { retrieveVersionInformation } from '../../../src/util/version';
 import { FlowrFile } from '../../../src/project/context/flowr-file';
 import { analyze } from '../_helper/analyzer';
-import { FlowRServer } from '../../../src/cli/repl/server/server';
+import { FlowRServer, serverLog } from '../../../src/cli/repl/server/server';
+import { FlowrAnalyzer } from '../../../src/project/flowr-analyzer';
 import { limitRegexes } from '../../../src/cli/repl/server/timed-regex';
 import { FlowrConfig } from '../../../src/config';
 import { TreeSitterExecutor } from '../../../src/r-bridge/lang-4.x/tree-sitter/tree-sitter-executor';
@@ -311,6 +312,28 @@ describe('flowr', () => {
 			const dropOnly = socket.getMessages(['hello', 'response-file-analysis', 'error', 'response-file-analysis'])[3] as FileAnalysisResponseMessageJson;
 			assert.strictEqual(dropOnly.id, '43', 'Expected the invalidation response to carry the request id');
 			assert.strictEqual(Object.keys(dropOnly.results).length, 0, 'Expected the drop-only request to be answered with empty results');
+		}));
+
+		test.skipIf(skip)('An answer that cannot be stringified is logged, reported, and does not affect the next one', withSocket(shell, async socket => {
+			fakeSend<FileAnalysisRequestMessage>(socket, { type: 'request-file-analysis', id: '0', filetoken: 'x', content: 'x <- 1' });
+			await socket.waitForMessage('response-file-analysis');
+			const circular: Record<string, unknown> = {};
+			circular.self = circular;
+			const logged = vi.spyOn(serverLog, 'error');
+			const query = vi.spyOn(FlowrAnalyzer.prototype, 'query').mockResolvedValueOnce(circular as never).mockResolvedValueOnce(circular as never);
+			try {
+				fakeSend<QueryRequestMessage>(socket, { type: 'request-query', id: '1', filetoken: 'x', query: [{ type: 'call-context', callName: 'x' }] });
+				fakeSend<SliceRequestMessage>(socket, { type: 'request-slice', id: '2', filetoken: 'x', criterion: ['1@x'] });
+				fakeSend<QueryRequestMessage>(socket, { type: 'request-query', id: '3', filetoken: 'x', query: [{ type: 'call-context', callName: 'x' }] });
+				await socket.waitForMessage('response-query');
+				const messages = socket.getMessages(['hello', 'response-file-analysis', 'error', 'error', 'response-query']);
+				assert.deepStrictEqual(messages.slice(2).map(m => m.id), ['1', '2', '3']);
+				assert.isTrue(messages.slice(2, 4).every(m => (m as FlowrErrorMessage).reason.includes('circular')));
+				assert.strictEqual(logged.mock.calls.filter(([m]) => String(m).includes('circular')).length, 2);
+			} finally {
+				query.mockRestore();
+				logged.mockRestore();
+			}
 		}));
 
 		test.skipIf(skip)('Many requests in quick succession do not crash', withSocket(shell, async socket => {

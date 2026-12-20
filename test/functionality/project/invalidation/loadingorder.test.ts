@@ -21,6 +21,18 @@ const description = (collate: string) => `Package: pkg\nVersion: 1.0\nCollate: $
 const rmd = (child?: string) => `# doc\n\n\`\`\`{r${child ? `, child='${child}'` : ''}}\n\`\`\`\n`;
 
 describe('loading order after changes', () => {
+	test.each([
+		{ collate: 'b.R a.R ba.R', requests: ['ba.R', 'a.R', 'b.R'], expected: ['b.R', 'a.R', 'ba.R'] },
+		{ collate: 'b.R a.R ba.R', requests: ['R/ba.R', '/pkg/R/a.R', 'R/b.R'], expected: ['R/b.R', '/pkg/R/a.R', 'R/ba.R'] },
+		{ collate: 'a.R b.R unix/a.R', requests: ['R/unix/a.R', 'R/b.R', 'R/a.R'], expected: ['R/a.R', 'R/b.R', 'R/unix/a.R'] },
+		{ collate: 'a.R', requests: ['R/ba.R', 'R/c.R', 'R/a.R'], expected: ['R/a.R', 'R/ba.R', 'R/c.R'] }
+	])('Collate $collate orders $requests by whole file names', async({ collate, requests, expected }) => {
+		const a = await build();
+		a.addFile(inline('DESCRIPTION', description(collate)), ...requests.map(r => inline(r, 'x <- 1')));
+		a.addRequest(...requests.map(request));
+		assert.deepStrictEqual(orderOf(a), expected);
+	});
+
 	test('DESCRIPTION Collate added after the requests reorders them', async() => {
 		const a = await build();
 		a.addFile(inline('a.R', 'x <- 1'), inline('b.R', 'y <- 2'));

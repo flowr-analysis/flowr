@@ -4,8 +4,9 @@ import { label } from '../_helper/label';
 import { FlowrAnalyzerBuilder } from '../../../src/project/flowr-analyzer-builder';
 import { FlowrAnalyzerPackageVersionsSigDbPlugin, SigDbPluginName } from '../../../src/project/plugins/package-version-plugins/flowr-analyzer-package-versions-sigdb-plugin';
 import { SigDatabase, getSharedSigSourceSync } from '../../../src/project/sigdb/reader';
-import { SigDbBuilder, writeSignatureDb } from '../../../src/project/sigdb/build';
+import { SigDbBuilder, writeShardedDatabase, writeSignatureDb } from '../../../src/project/sigdb/build';
 import { defaultSigDbPaths } from '../../../src/project/sigdb/manifest';
+import { writeCodecs } from '../../../src/project/sigdb/codec';
 import { SigDbExt, FnProp, MaxDefaultLength, type SigFunctionInfo } from '../../../src/project/sigdb/schema';
 import { executeQueries, Query, asciiSummaryOfQueryResult } from '../../../src/queries/query';
 import { ArgProp } from '../../../src/dataflow/environments/built-in-props';
@@ -637,12 +638,26 @@ describe('SigDb Query', { concurrent: false }, withTreeSitter(parser => {
 }));
 
 describe('SigDb additionalPaths config', { concurrent: false }, withTreeSitter(parser => {
-	test(label('a database in solver.sigdb.additionalPaths is discovered and queryable', [], ['other']), async() => {
-		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flowr-sig-addpath-'));
+	test.for<[name: string, paths: (root: string) => string[]]>([
+		['a directory', root => [path.join(root, 'db')]],
+		// both files have the same name, so discovery alone only finds the first
+		...['', ...writeCodecs().map(c => c.ext)].map((ext): [string, (root: string) => string[]] =>
+			[`a second 'extra.manifest.json${ext}'`, root => ['other', 'db'].map(d => path.join(root, d, `extra.manifest.json${ext}`))])
+	])('a database in solver.sigdb.additionalPaths is discovered and queryable: %s', async([, paths]) => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flowr-sig-addpath-'));
+		const dir = path.join(root, 'db');
+		const other = new SigDbBuilder();
+		other.addPackage('otherpkg', { latest: '0.1.0' });
+		other.addVersion('otherpkg', '0.1.0', { cran: true, functions: [fn('other_fn', { file: 'R/o.R', line: 1 })] });
+		fs.mkdirSync(path.join(root, 'other'));
+		fs.mkdirSync(dir);
+		const write = (to: string, db: SigDbBuilder) =>
+			writeShardedDatabase(path.join(to, 'extra'), db.buildSharded({ date: '2026-07-01', generated: 0 }, [{ tier: 'current' }]), path.join(to, 'extra.manifest.json'));
+		await write(path.join(root, 'other'), other);
 		const b = new SigDbBuilder();
 		b.addPackage('cfgpkg', { latest: '0.2.0' });
 		b.addVersion('cfgpkg', '0.2.0', { cran: true, functions: [fn('cfg_fn', { file: 'R/c.R', line: 7 })] });
-		await writeSignatureDb(path.join(dir, 'extra'), b.build({ date: '2026-07-01', generated: 0 }));
+		await write(dir, b);
 		// additionalPaths group with the default discovery, so clear the hermetic disable flag around this test
 		// (in the test body, not a hook, so it is immune to sibling describes racing on these env vars); a sibling
 		// describe can also leave FLOWR_SIGDB pointing at a now-deleted temp db, so clear that too
@@ -653,7 +668,7 @@ describe('SigDb additionalPaths config', { concurrent: false }, withTreeSitter(p
 		try {
 			const analyzer = await new FlowrAnalyzerBuilder().setParser(parser)
 				.amendConfig(c => {
-					c.solver.sigdb.additionalPaths = [dir];
+					c.solver.sigdb.additionalPaths = paths(root);
 				})
 				.build();
 			const res = await Query.one({ analyzer }, { type: 'signature', package: 'cfgpkg', function: 'cfg_fn' });
@@ -670,7 +685,7 @@ describe('SigDb additionalPaths config', { concurrent: false }, withTreeSitter(p
 			} else {
 				process.env.FLOWR_SIGDB = prevSigDb;
 			}
-			fs.rmSync(dir, { recursive: true, force: true });
+			fs.rmSync(root, { recursive: true, force: true });
 		}
 	});
 }));

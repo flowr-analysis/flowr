@@ -10,7 +10,7 @@ import { availableVersionEntries, SigDatabase, SigDatabaseSet, getSharedSigSourc
 import { SigDbExt, type LibraryExports } from '../../sigdb/schema';
 import { defaultSigDbPaths } from '../../sigdb/manifest';
 import { resolveSource } from '../../sigdb/decompress';
-import { compressedExtOf } from '../../sigdb/codec';
+import { CompressedExtPattern, compressedExtOf } from '../../sigdb/codec';
 import { log } from '../../../util/log';
 import { FileRole } from '../../context/flowr-file';
 import { isSigDbEnabled, resolveAssumedRVersion, VersionSelection, type FlowrConfig } from '../../../config';
@@ -58,6 +58,9 @@ export const sigDbLog = log.getSubLogger({ name: SigDbPluginName });
 
 /** an opened signature source, or a local file path (a plain `.sigs.ndjson`, or a `.br`/manifest via {@link FlowrAnalyzerPackageVersionsSigDbPlugin.preload}) */
 export type SigDbSource = PackageSignatureSource | string;
+
+/** a manifest or a bundle, in any of the codecs we can read */
+const DatabaseFilePattern = new RegExp(`\\.(?:manifest\\.json|sigs\\.ndjson)${CompressedExtPattern}$`);
 
 /** additional sources from `$FLOWR_SIGDB` (path-delimiter separated), consulted after the explicit ones */
 function envSources(): string[] {
@@ -294,7 +297,7 @@ export class FlowrAnalyzerPackageVersionsSigDbPlugin extends FlowrAnalyzerPackag
 			// `additionalPaths` from the config are prioritized
 			const extra = (config ?? this.analyzerCtx?.config)?.solver.sigdb.additionalPaths ?? [];
 			sources.push(...defaultSigDbPaths(extra));
-			sources.push(...extra.filter(p => /\.(manifest\.json|sigs\.ndjson)(\.br|\.gz)?$/.test(p)));
+			sources.push(...extra.filter(p => DatabaseFilePattern.test(p)));
 		}
 		return sources;
 	}
@@ -340,7 +343,7 @@ export class FlowrAnalyzerPackageVersionsSigDbPlugin extends FlowrAnalyzerPackag
 	}
 
 	/**
-	 * Open every source, including compressed bundles (`.br`/`.gz`) and manifests (`*.manifest.json`).
+	 * Open every source, including compressed bundles (`.br`/`.zst`/`.gz`) and manifests (`*.manifest.json`).
 	 * Call once at the analyzer boundary so resolution can fall through to them.
 	 */
 	public async preload(): Promise<void> {

@@ -7,7 +7,10 @@ export function getUnnamedSocketName(c: Socket): string {
 	return `${c.remoteAddress ?? '?'}@${c.remotePort ?? '?'}`;
 }
 
-/** Sends a message to the given socket */
+/**
+ * Sends a message to the given socket
+ * @throws If the message cannot be stringified or sent, so the caller has to answer with an error message instead.
+ */
 export function sendMessage<T extends IdMessageBase>(c: Socket, message: T): void {
 	return superBigJsonStringify(message, '\n', msg => {
 		c.write(msg);

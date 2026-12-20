@@ -640,6 +640,29 @@ function definitionsAfter(graph: DataflowGraph, idMap: AstIdMap): (call: NodeId,
 	};
 }
 
+/**
+ * A function body may run before and after an `rm` of what it reads, so a read in it depends on the removal, and on the load of
+ * the package export it may reach from then on (`abort <- function(m) 1; f(); rm(abort); library(rlang); f()`).
+ */
+export function linkReadsToRemovals(graph: DataflowGraph): void {
+	const idMap = graph.idMap;
+	if(idMap === undefined) {
+		return;
+	}
+	for(const [removal, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
+		const removed = DfgVertex.hasOrigin(vertex, BuiltInProcName.Rm) ? Dataflow.targetsOf(graph, removal, EdgeType.Reads).filter(t => DfgVertex.isVariableDefinition(graph.getVertex(t))) : [];
+		for(const read of removed.flatMap(r => Dataflow.sourcesOf(graph, r, EdgeType.Reads | EdgeType.DefinedByOnCall))) {
+			if(read === removal || RNode.strictlyEnclosingFunction(read, idMap) === undefined) {
+				continue;
+			}
+			graph.addEdge(read, removal, EdgeType.Reads);
+			for(const load of Dataflow.targetsOf(graph, read, EdgeType.Calls).filter(NodeId.isBuiltIn).flatMap(t => Dataflow.targetsOf(graph, t, EdgeType.Reads))) {
+				graph.addEdge(read, load, EdgeType.Reads);
+			}
+		}
+	}
+}
+
 /** Links every materialized package-export vertex back to the `library()`/`use()` call that loaded it, reading the loading call from the export binding's `definedAt` in the (final, authoritative) environment. */
 export function linkMaterializedExportsToLoaders(graph: DataflowGraph, environment: REnvironmentInformation, ctx: FlowrAnalyzerContext): void {
 	/* the attached namespaces hold every export of every package, far more than the graph ever materializes, so the cheap direction is to ask the graph first: an export earns an edge only if it is a vertex or something points to it, called or read as a value (`g <- select`). */

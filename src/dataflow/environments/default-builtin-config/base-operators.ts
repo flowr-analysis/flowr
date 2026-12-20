@@ -2,6 +2,7 @@ import type { BrandedIdentifier } from '../identifier';
 import { fn, pkg, base, utils } from './define-helpers';
 import type { AnyBuiltInDefinition } from '../built-in-config';
 import { PkgName } from '../pkg-name';
+import type { AssignmentConfiguration } from '../../internal/process/functions/call/built-in/built-in-assignment';
 import { BuiltInProcName } from '../built-in-proc-name';
 import { BuiltInEvalName } from '../built-in-eval-name';
 import { ArgProp, CallProp } from '../built-in-props';
@@ -217,6 +218,14 @@ export const OperatorDefinitions = [
 
 const byName: Readonly<Record<BrandedIdentifier, OperatorFacts>> = Object.fromEntries(OperatorDefinitions.flatMap(d => Object.entries(d.operators ?? {})));
 const names: readonly BrandedIdentifier[] = Object.keys(byName);
+/** How an assignment operator binds, as its built-in definition configures it. */
+export type AssignmentOperatorFacts = Pick<AssignmentConfiguration, 'superAssignment' | 'swapSourceAndTarget'>;
+const assignments = new Map<string, AssignmentOperatorFacts>();
+for(const definition of OperatorDefinitions) {
+	if(definition.processor === BuiltInProcName.Assignment) {
+		Object.keys(definition.operators ?? {}).forEach(op => assignments.set(op, definition.config ?? {}));
+	}
+}
 const inRAst = (ops: readonly BrandedIdentifier[]): ReadonlySet<BrandedIdentifier> => new Set(ops.map(op => byName[op].stringUsedInRAst));
 
 /**
@@ -236,6 +245,10 @@ export const BuiltInOperators = {
 	/** the facts of `op`, `undefined` if it is no operator */
 	get(this: void, op: string): OperatorFacts | undefined {
 		return byName[op];
+	},
+	/** how `op` binds its target, `undefined` if it is no assignment */
+	assignment(this: void, op: string): AssignmentOperatorFacts | undefined {
+		return assignments.get(op);
 	},
 	/** the operators of the given category */
 	ofCategory(this: void, category: OperatorCategory): readonly BrandedIdentifier[] {

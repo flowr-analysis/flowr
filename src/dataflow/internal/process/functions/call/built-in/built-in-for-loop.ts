@@ -132,7 +132,7 @@ export function processForLoop<OtherInfo>(
 	for(const write of writtenVariable) {
 		const definition = {
 			...write,
-			definedAt: name.info.id,
+			definedAt: rootId,
 			type:      ReferenceType.Unknown,
 			value:     [vectorArg.info.id],
 			iterated:  true
@@ -142,7 +142,7 @@ export function processForLoop<OtherInfo>(
 	(data as Writable<typeof data>).environment = headEnvironments;
 
 	const body = empty ? DataflowInformation.initialize(bodyArg.info.id, data) : processDataflowFor(bodyArg, data);
-	const cd = [{ id: name.info.id, when: true }];
+	const cd = [{ id: rootId, when: true }];
 	const bodyRefs = body.in.concat(body.unknownReferences);
 	applyCdsToAllInGraphButConstants(body.graph, bodyRefs, cd);
 	/* likewise the body's, what is taken from it afterwards are its references, exit points and hooks */
@@ -177,7 +177,7 @@ export function processForLoop<OtherInfo>(
 	if(!empty) {
 		nextGraph.addEdge(rootId, body.entryPoint, EdgeType.NonStandardEvaluation);
 	}
-	nextGraph.addEdge(name.info.id, vector.entryPoint, EdgeType.Reads);
+	nextGraph.addEdge(rootId, vector.entryPoint, EdgeType.Reads);
 
 	const variableEntry = ControlFlow.entryOf(variable);
 	ControlFlow.continuesWith(nextGraph, vector, variableEntry);
@@ -197,7 +197,7 @@ export function processForLoop<OtherInfo>(
 		in:                [{ nodeId: rootId, name: name.content, cds: data.cds, type: ReferenceType.Function }, ...vector.unknownReferences, ...bodyReadsOfOthers, ...ambientReads],
 		out:               outgoing,
 		graph:             nextGraph,
-		entryPoint:        name.info.id,
+		entryPoint:        rootId,
 		cfgEntry:          ControlFlow.entryOf(vector),
 		cfgExit:           rootId,
 		/* unless the body certainly runs, it only jumps away when it runs */

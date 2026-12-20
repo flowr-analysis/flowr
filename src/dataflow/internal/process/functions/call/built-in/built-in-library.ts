@@ -246,6 +246,25 @@ function parseFromSpec<Info>(args: readonly PotentiallyEmptyRArgument<Info>[]): 
 	return { include: include.size > 0 ? include : undefined, exclude: exclude.size > 0 ? exclude : undefined, all };
 }
 
+/** Attaches what the load `call` names literally, whether or not it ever runs; a load that binds no bare names attaches nothing. */
+export function attachNamedIn(call: RFunctionCall<ParentInformation>, config: LibraryProcessorConfig, envInfo: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext): REnvironmentInformation {
+	if(config.namespaceOnly) {
+		return envInfo;
+	}
+	const formal = config.formals?.[0] ?? 'package';
+	const given = config.packagesInDots ? call.arguments.filter(a => a !== EmptyArgument && a.name === undefined)
+		: [config.fromImports || config.boxUse ? call.arguments[0] : FunctionSemantics.call.match.toNames(call.arguments, [formal]).get(formal)];
+	const spec = config.fromImports ? parseFromSpec(call.arguments) : undefined;
+	for(const value of given.map(RArgument.valueOf)) {
+		const box = config.boxUse ? parseBoxSpec(value) : undefined;
+		const pack = config.boxUse ? box?.pack : packageNameOf(value);
+		if(pack !== undefined) {
+			envInfo = attachLibrary(pack, ctx.deps.getDependency(pack), envInfo, ctx, box?.spec ?? spec, call.info.id);
+		}
+	}
+	return envInfo;
+}
+
 /** Parse a `box::use` bracket argument (`pkg[a, b]` or `pkg[...]`) into a package and its attach spec; `undefined` if not a bracket. */
 function parseBoxSpec<Info>(first: RNode<Info> | undefined): { pack: BrandedNamespace, spec: AttachSpec } | undefined {
 	if(!RAccess.isIndex(first)) {

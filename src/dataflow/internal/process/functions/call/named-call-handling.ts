@@ -2,13 +2,12 @@ import { RArgument } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-ar
 import type { DataflowProcessorInformation } from '../../../../processor';
 import { hidesBody, readsAllAmbientState } from './built-in/built-in-ambient-state';
 import { FunctionSemantics } from '../../../../fn/function-semantics';
-import { DataflowInformation, type ExitPoint, withCds } from '../../../../info';
+import { DataflowInformation, type ExitPoint, happensInEveryBranch, withCds } from '../../../../info';
 import { processKnownFunctionCall } from './known-call-handling';
-import type { AstIdMap, ParentInformation } from '../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
-import { RParameter } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
-import { RString } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
-import { RExpressionList } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
-import { RNode } from '../../../../../r-bridge/lang-4.x/ast/model/model';
+import { patchFunctionCall } from './common';
+import { ControlFlow } from '../../../control-flow';
+import { NameBindings } from '../../../name-bindings';
+import type { ParentInformation } from '../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { type PotentiallyEmptyRArgument, RFunctionCall } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RBinaryOp } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RSymbol } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
@@ -18,7 +17,6 @@ import {
 	Identifier,
 	isReferenceType,
 	ReferenceType,
-	type BrandedIdentifier,
 	type IdentifierDefinition,
 	type InGraphIdentifierDefinition
 } from '../../../../environments/identifier';
@@ -34,8 +32,8 @@ import { isNotUndefined } from '../../../../../util/assert';
 import { CallProp, CallProps, SemanticCallTag } from '../../../../environments/built-in-props';
 import { queryFnProps } from '../../../../environments/query-fn-props';
 import { REnvironment } from '../../../../environments/environment';
+import { BuiltInProcName } from '../../../../environments/built-in-proc-name';
 import { InternalGenerics } from '../../../../environments/default-builtin-config';
-import { BuiltInOperators, OperatorUsedAs } from '../../../../environments/default-builtin-config/base-operators';
 
 function mergeInformation(info: DataflowInformation | undefined, newInfo: DataflowInformation): DataflowInformation {
 	if(info === undefined) {
@@ -55,23 +53,51 @@ function mergeInformation(info: DataflowInformation | undefined, newInfo: Datafl
 	};
 }
 
-/** The flowR definition of `pkg::fn` behind an export a signature database attached. */
-function builtInBehindExport<OtherInfo>(
-	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
-	definition: IdentifierDefinition
-): AttachedBuiltIn | undefined {
-	if(definition.type !== ReferenceType.Function || definition.name === undefined || !NodeId.isBuiltIn(definition.nodeId)
-		|| Identifier.getNamespace(definition.name) === undefined) {
-		return undefined;
+/** `exit`, if the call `rootId` may as well go on. */
+function possibleExit(exit: ExitPoint, rootId: NodeId): ExitPoint {
+	return { ...exit, cds: withCds(exit.cds, [{ id: rootId, when: true }]) };
+}
+
+/** What the call `rootId` does if it goes to one of several callees. */
+export function joinAlternatives(alternatives: readonly DataflowInformation[], rootId: NodeId): DataflowInformation | undefined {
+	let information: DataflowInformation | undefined;
+	for(const alternative of alternatives) {
+		information = mergeInformation(information, alternative);
 	}
-	/* a name the NAMESPACE imports is bound as one of the package itself, so ask for the export it is as well */
-	const [pkg, fn] = NodeId.toPkgFn(definition.nodeId) ?? [];
-	const known = data.ctx.env.builtInFunctionOf(definition.name) ?? (pkg === undefined || fn === undefined ? undefined : data.ctx.env.builtInFunctionOf(Identifier.make(fn, pkg)));
-	if(known !== undefined) {
-		return known;
+	if(information === undefined || alternatives.length < 2) {
+		return information;
 	}
-	/* an alias binds the export under a name no built-in lookup finds, but attaching it carried what the configuration states about the exported name along */
-	return 'processor' in definition ? definition : undefined;
+	/* an exit only some of the possible callees take is not certain */
+	const inAll = (e: ExitPoint) => alternatives.every(a => a.exitPoints.some(o => o.nodeId === e.nodeId && o.type === e.type));
+	return { ...information, exitPoints: information.exitPoints.map(e => inAll(e) ? e : possibleExit(e, rootId)) };
+}
+
+/**
+ * Runs the processor of `builtIn` for a call of it. A construct steering control that is written as a call, like `w(cond, body)` with `w` an
+ * alias of `while`, has no syntax holding its parts together, so what it writes depends on the call.
+ */
+export function processCallOfBuiltIn<OtherInfo>(
+	builtIn: AttachedBuiltIn,
+	name: RSymbol<OtherInfo & ParentInformation>,
+	args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[],
+	rootId: NodeId,
+	data: DataflowProcessorInformation<OtherInfo & ParentInformation>
+): DataflowInformation {
+	const information = builtIn.processor(name, args, rootId, data);
+	if(information.out.length === 0 || !NameBindings.isSteering(builtIn) || !RFunctionCall.is(data.completeAst.idMap.get(rootId))) {
+		return information;
+	}
+	const { graph, out } = information;
+	const isVertex = graph.hasVertex(rootId);
+	if(!isVertex) {
+		const argumentProcessResult = args.map(RArgument.valueOf).map(v => v !== undefined && graph.hasVertex(v.info.id) ? { entryPoint: v.info.id } : undefined);
+		patchFunctionCall({ nextGraph: graph, rootId, name, data, argumentProcessResult, origin: builtIn.processorName ?? BuiltInProcName.Default });
+		ControlFlow.continuesWith(graph, information, rootId);
+	}
+	for(const { nodeId } of out) {
+		graph.addEdge(nodeId, rootId, EdgeType.DefinedBy);
+	}
+	return isVertex ? information : { ...information, cfgExit: rootId, in: [{ nodeId: rootId, name: name.content, cds: data.cds, type: ReferenceType.Function }, ...information.in] };
 }
 
 /** Marks the given function call node as only calling built-in functions. */
@@ -105,38 +131,6 @@ function rewrittenByReplacement<OtherInfo>(definition: IdentifierDefinition, dat
 	return RFunctionCall.is(node) || (RBinaryOp.is(node) && RFunctionCall.is(node.lhs));
 }
 
-const bindingFrames = new WeakMap<AstIdMap, ReadonlyMap<BrandedIdentifier, ReadonlySet<NodeId | undefined>>>();
-
-/** for each name the program binds, the functions binding it (`undefined` for the global frame or a `<<-`) */
-function framesBinding(idMap: AstIdMap): ReadonlyMap<BrandedIdentifier, ReadonlySet<NodeId | undefined>> {
-	let frames = bindingFrames.get(idMap);
-	if(frames === undefined) {
-		const found = new Map<BrandedIdentifier, Set<NodeId | undefined>>();
-		for(const node of idMap.values()) {
-			const target = RBinaryOp.is(node) && BuiltInOperators.byName[node.operator]?.usedAs === OperatorUsedAs.Assignment ? (node.operator.startsWith('-') ? node.rhs : node.lhs)
-				: RParameter.is(node) ? node.name : undefined;
-			const name = RSymbol.is(target) ? Identifier.getName(target.content) : RString.is(target) ? target.content.str : undefined;
-			if(name !== undefined) {
-				const global = RBinaryOp.is(node) && (node.operator === '<<-' || node.operator === '->>');
-				const frame = global ? undefined : RNode.findEnclosing(node.info.id, idMap, RFunctionDefinition.is);
-				found.set(name, new Set([...found.get(name) ?? [], frame]));
-			}
-		}
-		bindingFrames.set(idMap, frames = found);
-	}
-	return frames;
-}
-
-/** whether the program binds `name` in a frame enclosing the function the call is in, which a built-in found there leaves out */
-function mayBeShadowed(name: BrandedIdentifier, call: NodeId, idMap: AstIdMap): boolean {
-	const frames = framesBinding(idMap).get(name);
-	if(frames === undefined || RExpressionList.isImplicit(idMap.get(call))) {
-		return false;
-	}
-	const own = RNode.findEnclosing(call, idMap, RFunctionDefinition.is);
-	return frames.has(undefined) || [...RNode.iterateParents(idMap.get(own as NodeId), idMap)].some(p => frames.has(p.info.id));
-}
-
 /** Processes a named function call within the dataflow analysis. For example, `myFunction(arg1, arg2)`, resolves against the environment. */
 export function processNamedCall<OtherInfo>(
 	name: RSymbol<OtherInfo & ParentInformation>,
@@ -145,17 +139,23 @@ export function processNamedCall<OtherInfo>(
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>
 ): DataflowInformation {
 	const args = data.pipedArgument?.rootId === rootId ? [data.pipedArgument.argument, ...callArguments] : callArguments;
-	const resolved = Resolve.byNameAndType(name.content, data.environment, ReferenceType.Function) ?? [];
+	const visible = Resolve.byNameAndType(name.content, data.environment, ReferenceType.Function) ?? [];
+	const later = visible.length === 0 && data.environment.level > 0 ? NameBindings.attachedLater(name.content, data) : [];
+	const isLater = later.length > 0;
+	const resolved = isLater ? later : visible;
 	/* a function body sees its enclosing frames only where it is called, so a built-in there may be shadowed by the program */
-	const shadowable = resolved.length > 0 && data.environment.level > 0 && resolved.every(r => r.type === ReferenceType.BuiltInFunction || builtInBehindExport(data, r) !== undefined)
-		&& mayBeShadowed(Identifier.getName(name.content), rootId, data.completeAst.idMap);
-	let defaultProcessor = resolved.length === 0 || shadowable;
+	const shadowable = resolved.length > 0 && data.environment.level > 0 && resolved.every(r => r.type === ReferenceType.BuiltInFunction || NameBindings.builtInOf(r, data.ctx.env) !== undefined)
+		&& NameBindings.mayBeShadowed(Identifier.getName(name.content), rootId, data);
+	/* the body sees no binding of an enclosing frame, so an alias bound there is only found by name */
+	const outer = data.environment.level > 0 && (resolved.length === 0 || shadowable) ? NameBindings.valuesOf(name, data) : undefined;
+	const mayBeUnbound = !happensInEveryBranch(resolved.some(r => r.cds === undefined) ? undefined : resolved.flatMap(r => r.cds ?? []));
+	let defaultProcessor = (resolved.length === 0 && outer?.certain !== true) || shadowable;
 
 	/* a call whose meaning a later pass looks up in its environment has to keep it */
 	const keepEnvironment = resolved.some(r => r.type === ReferenceType.BuiltInFunction && r.config?.keepEnvironment === true);
 
 	/* a call marked as built-in only (see below) needs no environment snapshot */
-	if(resolved.length > 0 && !keepEnvironment
+	if(resolved.length > 0 && !isLater && !keepEnvironment
 		&& resolved.every(r => r.type === ReferenceType.BuiltInFunction && typeof r.processor === 'function')
 		&& resolved.some(r => r.type === ReferenceType.BuiltInFunction && r.config?.libFn !== true)) {
 		data = { ...data, builtInNoEnv: rootId };
@@ -164,14 +164,19 @@ export function processNamedCall<OtherInfo>(
 	let information: DataflowInformation | undefined;
 	let builtIn = false;
 	/* a set, because an export and the built-in behind it are two ways to the same definition */
-	const toRun = new Set<AttachedBuiltIn>();
+	const toRun = new Set<AttachedBuiltIn>(outer?.steering);
 	/* within a function, a call may still resolve to a user function where the function is called, so only the top level knows an unresolved call goes to a function we cannot see */
 	let unknownBody = resolved.length === 0 && data.environment.level === 0;
 	for(const resolvedFunction of resolved) {
 		const isBuiltIn = resolvedFunction.type === ReferenceType.BuiltInFunction && typeof resolvedFunction.processor === 'function';
 		/* a call through an attached export is not built-in only, but flowR's definition of it processes it */
-		const own = isBuiltIn ? resolvedFunction : builtInBehindExport(data, resolvedFunction);
+		const own = NameBindings.builtInOf(resolvedFunction, data.ctx.env);
 		if(own === undefined) {
+			const { steering, certain } = NameBindings.heldBy(resolvedFunction.definedAt, data);
+			steering.forEach(j => toRun.add(j));
+			if(certain && !mayBeUnbound) {
+				continue;
+			}
 			defaultProcessor = true;
 			/* a user function's body states what it reads itself */
 			unknownBody ||= hidesBody(resolvedFunction) || rewrittenByReplacement(resolvedFunction, data);
@@ -193,7 +198,7 @@ export function processNamedCall<OtherInfo>(
 		processDefault();
 	}
 	for(const own of toRun) {
-		alternatives.push(own.processor(name, args, rootId, data));
+		alternatives.push(processCallOfBuiltIn(own, name, args, rootId, data));
 		const pkg = own.name === undefined ? undefined : Identifier.getNamespace(own.name);
 		/* unless flowR states how it accesses the state, as for `withr::with_options`, or the export is a method the primitive dispatches to (lubridate's `rep`) */
 		packageFn ||= pkg !== undefined && own.config?.ambient === undefined && own.config?.scope === undefined && !isBaseRPackage(pkg)
@@ -202,16 +207,13 @@ export function processNamedCall<OtherInfo>(
 	if(defaultProcessor && !shadowable) {
 		processDefault();
 	}
-	for(const alternative of alternatives) {
-		information = mergeInformation(information, alternative);
+	information = joinAlternatives(alternatives, rootId);
+	if(isLater && information !== undefined) {
+		/* the package may not be attached yet when the function runs */
+		information = { ...information, exitPoints: information.exitPoints.map(e => possibleExit(e, rootId)) };
 	}
-	if(!defaultProcessor && information && builtIn) {
+	if(!defaultProcessor && !isLater && information && builtIn) {
 		markAsOnlyBuiltIn(information.graph, rootId, keepEnvironment);
-	}
-	/* an exit only some of the possible callees take is not certain */
-	if(information !== undefined && alternatives.length > 1) {
-		const inAll = (e: ExitPoint) => alternatives.every(a => a.exitPoints.some(o => o.nodeId === e.nodeId && o.type === e.type));
-		information = { ...information, exitPoints: information.exitPoints.map(e => inAll(e) ? e : { ...e, cds: withCds(e.cds, [{ id: rootId, when: true }]) }) };
 	}
 	/* a function whose body we do not see may read any option or draw on the device */
 	if(information !== undefined && (unknownBody || packageFn)) {
@@ -246,7 +248,7 @@ export function processNamedCall<OtherInfo>(
 		/* a call nothing resolves may call into whatever was attached in ways we cannot see (a package we could not resolve, code that is evaluated), so it reads the search path */
 		const loads = resolved.length === 0 && ns === undefined
 			? (Resolve.byName(AmbientStateName.allOf(KeyedState.SearchPath), data.environment) ?? []).map(d => d.nodeId)
-			: owners.flatMap(owner => loadNodesForNamespace(data.environment, String(owner)));
+			: owners.flatMap(owner => isLater ? data.names.loadsOf(String(owner)) : loadNodesForNamespace(data.environment, String(owner)));
 		for(const loadNode of loads) {
 			information.graph.addEdge(rootId, loadNode, EdgeType.Reads);
 		}

@@ -814,7 +814,9 @@ export function processExpressionList<OtherInfo>(
 	}
 
 	const ingoing: IdentifierReference[] = [...remainingRead.values()].flat();
-	const withGroup = idMap.get(rootId)?.grouping;
+	const self = idMap.get(rootId);
+	/* `{` may be written as a call, too */
+	const withGroup = self?.grouping !== undefined || RFunctionCall.is(self);
 
 	if(withGroup) {
 		ingoing.push({ nodeId: rootId, name: name.content, cds: data.cds, type: ReferenceType.Function });
@@ -836,7 +838,7 @@ export function processExpressionList<OtherInfo>(
 
 	const meId = withGroup ? rootId : (processedExpressions.find(isNotUndefined)?.entryPoint ?? rootId);
 	/* an empty group completes on the spot, otherwise the last expression has to be able to reach the end */
-	const reachesEnd = !!withGroup && (processedExpressions.length === 0 || exitPoints.some(e => e.type === ExitPointType.Default));
+	const reachesEnd = withGroup && (processedExpressions.length === 0 || exitPoints.some(e => e.type === ExitPointType.Default));
 	const cfgEntry = ControlFlow.inSequence(nextGraph, processedExpressions, reachesEnd ? rootId : undefined);
 	/* `{ break }` is entered and left by the jump within it, so its `{` is where that jump leaves the group: whatever catches the jump continues from there instead of from within the group, which keeps the `{` on the control flow rather than beside it as a vertex nothing leads away from. */
 	if(withGroup && !reachesEnd) {

@@ -762,6 +762,15 @@ export class DataflowGraph<
 		}
 	}
 
+	/** Marks the variable definition `id` as a partial one, which keeps the rest of what the variable held (`x$a <- 1`). */
+	public markPartialDefinition(id: NodeId | undefined): void {
+		const vertex = id === undefined ? undefined : this.getVertex(id);
+		if(DfgVertex.isVariableDefinition(vertex)) {
+			const definition: Writable<DataflowGraphVertexVariableDefinition> = vertex;
+			definition.par = true;
+		}
+	}
+
 	/** Marks the vertex referenced by `reference` as a definition, with `sourceIds` as the source vertex ids of the def if known. */
 	public setDefinitionOfVertex(reference: IdentifierReference, sourceIds: readonly NodeId[] | undefined): void {
 		this.dropQualifications();

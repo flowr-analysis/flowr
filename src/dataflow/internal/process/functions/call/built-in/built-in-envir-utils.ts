@@ -389,12 +389,12 @@ export function holdsValueOf(holder: Pick<IdentifierDefinition, 'nodeId'>, graph
 	return sources !== undefined && sources.length > 0 && sources.every(v => origins.some(o => DfgVertex.hasOrigin(graph.getVertex(v), o)));
 }
 
-/** Binds every other variable holding the same object as the variable `name` (copied from it by `y <- x`, see {@link InGraphIdentifierDefinition#envId}) to the change in place `change` as well (`x[, a := 9L]`), which reaches all of them. */
+/** Binds every other variable holding the same object as the variable `name` (copied from it by `y <- x`, see {@link InGraphIdentifierDefinition#envId}) to the change in place `change` as well (`x[, a := 9L]`), which reaches all of them. A name the function body does not bind is that of an enclosing frame, which holds the object changed. */
 export function rebindAliases(environment: REnvironmentInformation, name: Identifier, change: NodeId, definedAt: NodeId): [REnvironmentInformation, NodeId | undefined] {
 	const changed = Resolve.byName(name, environment) as readonly Partial<InGraphIdentifierDefinition>[] | undefined;
 	const identities = new Set(changed?.map(d => d.envId ?? d.nodeId).filter(i => i !== undefined && !NodeId.isBuiltIn(i)));
 	if(identities.size === 0) {
-		return [environment, undefined];
+		return [environment.level === 0 ? environment : REnvironment.define({ name, nodeId: change, definedAt, type: ReferenceType.Variable, cds: [] }, true, environment), undefined];
 	}
 	const target = Identifier.getName(name);
 	for(let env: Environment | undefined = environment.current; env !== undefined && !env.builtInEnv; env = env.parent) {

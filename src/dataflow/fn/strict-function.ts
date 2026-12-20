@@ -832,7 +832,7 @@ export function settleJumpsInPromises(this: void, graph: DataflowGraph, topLevel
 	for(const exit of [topLevel, ...definitions].flat()) {
 		for(const cd of exit.cds ?? []) {
 			/* a default sits in front of the body in the control flow, but R forces it where the parameter is first read, so the body before that read still runs */
-			if(cd.byPromise === true && !isParameterName(cd.id, graph) && forcing(cd.id, exit.nodeId) === Ternary.Always && (exit.type !== ExitPointType.Error || !caughtWhereForced(cd.id, exit.nodeId, graph))) {
+			if(cd.byPromise === true && Dataflow.hasEdge(graph, exit.nodeId, cd.id, EdgeType.FlowEdge) && !isParameterName(cd.id, graph) && forcing(cd.id, exit.nodeId) === Ternary.Always && (exit.type !== ExitPointType.Error || !caughtWhereForced(cd.id, exit.nodeId, graph))) {
 				graph.removeEdgeType(exit.nodeId, cd.id, EdgeType.FlowEdge);
 			}
 		}

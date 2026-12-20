@@ -221,7 +221,11 @@ export interface ReadonlyFlowrAnalysisProvider<Parser extends KnownParser = Know
 	flowrConfig: FlowrConfig;
 	/** Merge a runtime update into the base config and invalidate the derived config and cached analysis, so it takes effect. */
 	updateConfig(update: DeepPartial<FlowrConfig>): void;
-	/** Discard every {@link updateConfig} override made so far and invalidate the cached analysis. */
+	/**
+	 * Discard every {@link updateConfig} override made so far and invalidate the cached analysis.
+	 * This returns to the configuration the analyzer was built with (see {@link FlowrAnalyzerBuilder}), *not* to the
+	 * {@link FlowrConfig.default|default configuration} of flowR.
+	 */
 	resetConfig(): void;
 }
 
@@ -362,15 +366,11 @@ export class FlowrAnalyzer<Parser extends KnownParser = KnownParser> implements 
 				known.updateInlineContent(content);
 			}
 		} else {
-			/* the file stands in for the one known, starting out as what it held, so the change is one from that */
-			const before = known === undefined ? undefined : String(known.content());
-			const file = new FlowrInlineTextFile(known?.path() ?? path, before ?? content);
-			const added = this.ctx.files.addFile(file);
-			file.content();
-			file.updateInlineContent(content);
-			/* a notebook wraps the text, and only the wrapper tells the analyzer it changed */
-			if(added !== file) {
-				added?.invalidate();
+			const file = new FlowrInlineTextFile(known?.path() ?? path, content);
+			if(known === undefined) {
+				this.ctx.addFile(file);
+			} else {
+				this.ctx.files.addFile(file)?.invalidate();
 			}
 		}
 		return this;

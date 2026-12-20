@@ -1,3 +1,4 @@
+import type { FlowrConfig } from '../../config';
 import type { FlowrAnalyzerContext } from './flowr-analyzer-context';
 import { type IEnvironment, type REnvironmentInformation, Environment, REnvironment } from '../../dataflow/environments/environment';
 import type { DeepReadonly } from 'ts-essentials';
@@ -85,6 +86,8 @@ export class FlowrAnalyzerEnvironmentContext implements ReadOnlyFlowrAnalyzerEnv
 	public readonly name = 'flowr-analyzer-environment-context';
 	public readonly builtIns:           BuiltIns;
 	public readonly builtInDefinitions: BuiltInDefinitions;
+	/** what the built-ins were created from */
+	public readonly builtInsConfig:     FlowrConfig['semantics']['environment']['overwriteBuiltIns'];
 	private readonly builtInEnv:        Environment;
 	private readonly emptyBuiltInEnv:   Environment;
 	private index:                      BuiltInIndex | undefined;
@@ -100,6 +103,7 @@ export class FlowrAnalyzerEnvironmentContext implements ReadOnlyFlowrAnalyzerEnv
 
 	constructor(ctx: FlowrAnalyzerContext) {
 		const builtInsConfig = ctx.config.semantics.environment.overwriteBuiltIns;
+		this.builtInsConfig = builtInsConfig;
 		const { builtIns, definitions } = getBuiltInDefinitions(builtInsConfig.definitions, builtInsConfig.loadDefaults);
 		this.builtIns = builtIns;
 		this.builtInDefinitions = definitions;

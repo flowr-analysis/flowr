@@ -99,7 +99,7 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 	public readonly meta:  FlowrAnalyzerMetaContext;
 	public readonly files: FlowrAnalyzerFilesContext;
 	public readonly deps:  FlowrAnalyzerDependenciesContext;
-	public readonly env:   FlowrAnalyzerEnvironmentContext;
+	public env:            FlowrAnalyzerEnvironmentContext;
 	public readonly inc:   FlowrAnalyzerIncrementalAnalysisContext;
 	/** class names of plugins that activated since the last reset; only filled when `config.repl.showPlugins` is set */
 	public readonly activatedPlugins = new Set<string>();
@@ -180,13 +180,31 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 			this._effectiveOf = effectiveOf;
 			throw e;
 		}
+		this.configChanged();
 	}
 
-	/** Discards every {@link updateConfig} override made so far, reverting {@link config} back to {@link baseConfig} (specialized for the project kind). */
+	/**
+	 * Discards every {@link updateConfig} override made so far, reverting {@link config} back to {@link baseConfig} (specialized for the project kind).
+	 * This is the configuration the context was created with, *not* the {@link FlowrConfig.default|default one} of flowR.
+	 */
 	public resetConfig(): void {
 		this.runtimeOverrides = undefined;
 		this._effective = undefined;
 		this._effectiveOf = undefined;
+		this.configChanged();
+	}
+
+	/** Pass the new configuration on to whatever read the one before, and drop what was decided by it. */
+	private configChanged(): void {
+		this.projectChanged();
+		const { gas, project, semantics } = this.config;
+		this.gas.configure(gas);
+		if(this.env.builtInsConfig !== semantics.environment.overwriteBuiltIns) {
+			this.env = new FlowrAnalyzerEnvironmentContext(this);
+		}
+		if(!project.resolveUnknownPathsOnDisk) {
+			this.files.forgetFoundOnDisk();
+		}
 	}
 
 	/** The project kind the effective {@link config} is specialized for, plus the overrides it applies, or `undefined` when no specialization is in effect. */
@@ -301,17 +319,23 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 	/** delegate request addition */
 	public addRequests(requests: readonly RAnalysisRequest[]): void {
 		this.files.addRequests(requests);
-		this.gas.reset();
+		this.projectChanged(!this.files.missedFile && requests.every(r => r.request === 'text' || (r.request === 'file' && /\.R$/i.test(r.content))));
 	}
 
-	public addFile(f: string | FlowrFileProvider | RParseRequestFromFile, roles?: readonly FileRole[]): void {
-		this.files.addFile(f, roles);
-		this.gas.reset();
+	public addFile(f: string | FlowrFileProvider | RParseRequestFromFile, roles?: readonly FileRole[]): FlowrFileProvider | undefined {
+		const added = this.files.addFile(f, roles);
+		this.projectChanged();
+		return added;
 	}
 
 	public addFiles(f: (string | FlowrFileProvider | RParseRequestFromFile)[]): void {
 		this.files.addFiles(f);
-		this.gas.reset();
+		this.projectChanged();
+	}
+
+	/** Tell everyone that the results so far, including those the analyzer caches, do not hold for the project anymore. */
+	public projectChanged(onlyExtend = false): void {
+		(this._analyzer ?? this).receive({ type: InvalidationEventType.ProjectChange, onlyExtend });
 	}
 
 	/**
@@ -342,6 +366,9 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 	}
 
 	receive(event: InvalidationEvent): void {
+		if(event.type === InvalidationEventType.SingleFileInvalidate && this.files.describesProject(event.filePath)) {
+			this.inc.forgetDataflow();
+		}
 		this.meta.receive(event);
 		this.files.receive(event);
 		this.deps.receive(event);

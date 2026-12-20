@@ -125,7 +125,8 @@ export class Package {
 		this._dependencies = dependencies ?? this._dependencies;
 		this._namespaceInfo = namespaceInfo ?? this._namespaceInfo;
 		if(versionConstraints !== undefined && versionConstraints.length > 0) {
-			this._versionConstraints.push(...versionConstraints);
+			const known = new Set(this._versionConstraints.map(c => c.raw));
+			this._versionConstraints.push(...versionConstraints.filter(c => !known.has(c.raw)));
 			this._derivedRange = undefined;   // re-derived on the next read, once every source has had its say
 		}
 	}

@@ -20,6 +20,12 @@ export class FlowrSweaveFile extends FlowrFile {
 	constructor(file: FlowrFileProvider<string>) {
 		super(file.path(), file.roles ? [...file.roles, FileRole.Source] : [FileRole.Source]);
 		this.wrapped = file;
+		this.readFrom(file);
+	}
+
+	protected override unload(): void {
+		super.unload();
+		this.data = undefined;
 	}
 
 	/** knitr weaves a document that names it as its vignette engine, in the magic comment of RStudio, or in its own code, `Sweave` any other */

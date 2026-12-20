@@ -59,6 +59,9 @@ function wrapFile(file: string | FlowrFileProvider | RParseRequestFromFile, role
 	return typeof file === 'string' ? new FlowrTextFile(file, roles) : 'request' in file ? FlowrFile.fromRequest(file) : file;
 }
 
+/** the roles of the files that configure how every script is analyzed */
+const ProjectRoles: ReadonlySet<FileRole> = new Set([FileRole.Description, FileRole.Namespace, FileRole.Manifest, FileRole.VirtualEnv, FileRole.Data]);
+
 function emptyRoles(): RoleBasedFiles {
 	return Object.fromEntries<FlowrFileProvider[]>(Object.values(FileRole).map(k => [k, []])) as RoleBasedFiles;
 }
@@ -192,6 +195,8 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 	public readonly loadingOrder:      FlowrAnalyzerLoadingOrderContext;
 	/* all project files etc., this contains *all* (non-inline) files, loading orders etc. are to be handled by plugins */
 	private files:                     Map<FilePath, FlowrFileProvider> = new Map<FilePath, FlowrFileProvider>();
+	/** the files nobody added, but which were found on disk when something asked for them */
+	private readonly foundOnDisk = new Set<FlowrFileProvider>();
 	private inlineFiles:               FlowrFileProvider[] = [];
 	private readonly fileLoaders:      readonly FlowrAnalyzerFilePlugin[];
 	private readonly context:          FlowrAnalyzerContext;
@@ -210,6 +215,8 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 	/** cached {@link root}, fixed on first use as the ids built from it have to stay stable */
 	private rootCache:        string | undefined = undefined;
 	private rootResolved      = false;
+	/** whether a file was looked for that is not there, so that adding it later changes what was analyzed */
+	public missedFile         = false;
 	private caseIndex:        Map<string, Map<string, FilePath>> | undefined = undefined;
 	private readonly readdirCache = new Map<string, readonly string[] | undefined>();
 
@@ -234,6 +241,18 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		this.caseIndex = undefined;
 		this.readdirCache.clear();
 		this.implicitSourceDirs.clear();
+		this.missedFile = false;
+		this.foundOnDisk.clear();
+	}
+
+	/** Forget the files that are only known as the configuration allowed to look for them on disk. */
+	public forgetFoundOnDisk(): void {
+		for(const file of this.foundOnDisk) {
+			this.forget(file);
+			this.files.delete(RPath.of(file.path()));
+		}
+		this.foundOnDisk.clear();
+		this.caseIndex = undefined;
 	}
 
 	private addRoot(root: string): void {
@@ -278,9 +297,16 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		return root === undefined ? filePath : relativeTo(root, filePath);
 	}
 
-	/* only the content of a known file changes the file set, so revisit once we add dedicated FileAdded / FileRemoved events */
 	receive(event: InvalidationEvent): void {
 		resetOnFullInvalidation(this, event);
+		this.readdirCache.clear();
+		this.projectKindCache = undefined;
+		this.loadingOrder.requireRerun();
+		for(const file of this.files.values()) {
+			if(file.isOutdated?.()) {
+				file.invalidate();
+			}
+		}
 	}
 
 	/** Record that a file has been considered during dataflow analysis. */
@@ -359,7 +385,10 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 			if(request.request === 'file') {
 				this.discoverImplicitSources(request.content);
 				/* registers the file with its roles now, so they do not depend on whether it was parsed yet */
-				this.resolveFile(request.content);
+				const file = this.resolveFile(request.content);
+				if(file !== undefined) {
+					this.foundOnDisk.delete(file);
+				}
 			}
 			this.loadingOrder.addRequest(request);
 			this.projectKindCache = undefined;
@@ -427,12 +456,14 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		const wrapped = wrapFile(file, roles);
 		const known = wrapped.path() === FlowrFile.INLINE_PATH ? undefined : this.files.get(RPath.of(wrapped.path()));
 		if(known !== undefined) {
+			this.foundOnDisk.delete(known);
 			/* the same file on disk again only adds its roles, a provider of its own replaces the known one */
 			if(known === file || wrapped instanceof FlowrTextFile) {
 				this.addRoles(known, [...wrapped.roles ?? [], ...roles ?? []]);
 				return known;
 			}
 			this.forget(known);
+			this.context.inc.handleFileReplaced(known);
 			known.roles?.forEach(r => wrapped.assignRole(r));
 		}
 		const f = this.fileLoadPlugins(wrapped);
@@ -446,6 +477,11 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		f.roles?.forEach(r => this.byRole[r].push(f as never));
 		this.projectKindCache = undefined;
 		return f;
+	}
+
+	/** Whether the file at `path` states something about the project as a whole, rather than being a script of it. */
+	public describesProject(path: string): boolean {
+		return this.getFileByPath(path)?.roles?.some(r => ProjectRoles.has(r)) ?? false;
 	}
 
 	private forget(file: FlowrFileProvider): void {
@@ -473,7 +509,9 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 	}
 
 	public hasFile(path: string): boolean {
-		return this.hasCached(path) || (this.ctx.config.project.resolveUnknownPathsOnDisk && isFileOnDisk(path));
+		const has = this.hasCached(path) || (this.ctx.config.project.resolveUnknownPathsOnDisk && isFileOnDisk(path));
+		this.missedFile ||= !has;
+		return has;
 	}
 
 	private fileIndex(): ReadonlyMap<string, ReadonlyMap<string, FilePath>> {
@@ -574,9 +612,14 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		if(this.ctx.config.project.resolveUnknownPathsOnDisk) {
 			fileLog.debug(`File ${path} not found in context, trying to load from disk.`);
 			if(isFileOnDisk(path)) {
-				return this.addFile(new FlowrTextFile(path));
+				const found = this.addFile(new FlowrTextFile(path));
+				if(found !== undefined) {
+					this.foundOnDisk.add(found);
+				}
+				return found;
 			}
 		}
+		this.missedFile = true;
 		return undefined;
 	}
 

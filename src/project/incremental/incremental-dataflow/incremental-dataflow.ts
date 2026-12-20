@@ -1,3 +1,4 @@
+import type { BrandedNamespace } from '../../../dataflow/environments/identifier';
 import type { AstIdMap, NormalizedAst, ParentInformation, RNodeWithParent } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { FlowrAnalyzerContext } from '../../context/flowr-analyzer-context';
 import type { DataflowCfgInformation, DataflowInformation } from '../../../dataflow/info';
@@ -51,6 +52,10 @@ interface AnalysisAdditions {
 	 * (e.g., the files a source call reads) may change the {@link ProjectKind} and with it the configuration.
 	 */
 	readonly config:     FlowrConfig | undefined;
+	/** what the files stated about the packages in use, see {@link FlowrAnalyzerDependenciesContext#fingerprint} */
+	readonly project:    string;
+	/** the packages the analysis attached, which join the dependencies of the project */
+	readonly loaded:     readonly BrandedNamespace[];
 }
 
 /** What an analysis holds besides the dataflow information up to a checkpoint, and has to be restored to continue from it. */
@@ -210,7 +215,7 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
 
 	/** Whether the analysis up to the given state would run the same now: with the same configuration, and reading the same files. */
 	private holds(state: AnalysisAdditions): boolean {
-		return state.config === this.config && this.unchangedReads(state.considered);
+		return state.config === this.config && state.project === this.ctx.deps.fingerprint() && this.unchangedReads(state.considered);
 	}
 
 	private unchangedReads(considered: AnalysisAdditions['considered']): boolean {
@@ -308,7 +313,9 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
 			addedNodes: nodesAddedSince(data.completeAst.idMap, before),
 			addedFiles: data.completeAst.ast.files.slice(this.initialFiles),
 			considered: this.ctx.files.consideredFilesList().slice(this.initialRead).map(p => [p, contentOf(this.ctx, p)] as const),
-			config:     this.stableConfig()
+			config:     this.stableConfig(),
+			project:    this.ctx.deps.fingerprint(),
+			loaded:     this.ctx.deps.loadedByCode()
 		};
 	}
 
@@ -364,6 +371,9 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
 		for(const [path] of added.considered) {
 			this.ctx.files.addConsideredFile(path);
 		}
+		for(const pkg of added.loaded) {
+			this.ctx.deps.loadDependency(pkg);
+		}
 	}
 
 	/** Hands out the finalized analysis before again if the program did not change, which skips the analysis altogether. */
@@ -388,7 +398,9 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
 				addedNodes: nodesAddedSince(this.ast.idMap, this.initialNodes),
 				addedFiles: this.ast.ast.files.slice(this.initialFiles),
 				considered: this.ctx.files.consideredFilesList().slice(this.initialRead).filter(p => !requested.has(p)).map(p => [p, contentOf(this.ctx, p)] as const),
-				config:     this.stableConfig()
+				config:     this.stableConfig(),
+				project:    this.ctx.deps.fingerprint(),
+				loaded:     this.ctx.deps.loadedByCode()
 			} });
 		}
 		return df;

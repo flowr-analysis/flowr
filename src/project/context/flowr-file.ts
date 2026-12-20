@@ -114,6 +114,9 @@ export interface FlowrFileProvider<Content extends { toString(): string } = { to
 
 	/** Reload the file content because something has changed. */
 	invalidate(): void;
+
+	/** Whether the loaded content holds that of other files, which changed since. */
+	isOutdated?(): boolean;
 }
 
 /**
@@ -126,6 +129,8 @@ export abstract class FlowrFile<Content extends StringableContent = StringableCo
 	protected filePath:   PathLike;
 	private _roles?:      FileRole[];
 	private onInvalidate: InvalidationEventHandler<Content>[] = [];
+	/** the file this one gets its content from, see {@link readFrom} */
+	private source?:      FlowrFileProvider;
 	public static readonly INLINE_PATH = '@inline';
 
 	public constructor(filePath: PathLike, roles?: readonly FileRole[]) {
@@ -190,9 +195,28 @@ export abstract class FlowrFile<Content extends StringableContent = StringableCo
 		this.onInvalidate = this.onInvalidate.filter(cb => cb !== callback);
 	}
 
+	/** Reload this file together with `source`, whichever of the two is invalidated. */
+	protected readFrom(source: FlowrFileProvider): void {
+		this.source = source;
+		source.addOnInvalidate(() => this.reload());
+	}
+
 	public invalidate(): void {
-		const oldContent = this.contentCache;
+		if(this.source) {
+			this.source.invalidate();
+		} else {
+			this.reload();
+		}
+	}
+
+	/** Drop everything loaded from the file. */
+	protected unload(): void {
 		this.contentCache = undefined;
+	}
+
+	private reload(): void {
+		const oldContent = this.contentCache;
+		this.unload();
 		for(const invalidator of this.onInvalidate) {
 			invalidator({ type: InvalidationEventType.SingleFileInvalidate, oldContent, filePath: this.path()  });
 		}
@@ -244,6 +268,7 @@ export class FlowrInlineTextFile extends FlowrFile<string> {
 export abstract class FlowrWrappedFile<Content extends StringableContent = StringableContent> extends FlowrFile<Content> {
 	public constructor(protected readonly wrapped: FlowrFileProvider) {
 		super(wrapped.path(), wrapped.roles);
+		this.readFrom(wrapped);
 	}
 
 	/** The text the content was parsed from, e.g. to locate what the parsed content holds in the file. */

@@ -31,6 +31,14 @@ export interface ReadOnlyFlowrAnalyzerLoadingOrderContext {
 
 const loadingOrderLog = log.getSubLogger({ name: 'loading-order' });
 
+/** A loading order stated by hand rather than by a plugin. */
+interface GivenGuess {
+	readonly guess:    readonly RParseRequest[];
+	readonly certain?: boolean;
+	/** the number of requests known when the guess was made */
+	readonly known:    number;
+}
+
 /**
  * This context is responsible for managing the loading order of script files in a project, including guesses and known orders provided by {@link FlowrAnalyzerLoadingOrderPlugin}s.
  *
@@ -40,7 +48,12 @@ const loadingOrderLog = log.getSubLogger({ name: 'loading-order' });
 export class FlowrAnalyzerLoadingOrderContext extends AbstractFlowrAnalyzerContext<undefined, void, FlowrAnalyzerLoadingOrderPlugin> implements ReadOnlyFlowrAnalyzerLoadingOrderContext {
 	public readonly name = 'flowr-analyzer-loading-order-context';
 
-	private rerunRequired: boolean;
+	private rerunRequired:  boolean;
+	/** whether the orders known so far stem from a plugin run, so that the next one replaces them */
+	private ordered = false;
+	private runsPlugins = false;
+	/** the guesses no plugin made */
+	private readonly given: GivenGuess[] = [];
 
 	constructor(ctx: FlowrAnalyzerContext, plugins: readonly FlowrAnalyzerLoadingOrderPlugin[] | undefined) {
 		super(ctx, FlowrAnalyzerLoadingOrderPlugin.defaultPlugin(), plugins);
@@ -59,7 +72,14 @@ export class FlowrAnalyzerLoadingOrderContext extends AbstractFlowrAnalyzerConte
 		this.guesses.length = 0;
 		this.unordered.length = 0;
 		this.seen.clear();
+		this.ordered = false;
+		this.given.length = 0;
 		this.rerunRequired = this.plugins.length > 0;
+	}
+
+	/** Let the plugins order the requests anew, e.g. as a file they consult was added. */
+	public requireRerun(): void {
+		this.rerunRequired = true;
 	}
 
 	public fork(source: FlowrAnalyzerLoadingOrderContext): void {
@@ -77,6 +97,8 @@ export class FlowrAnalyzerLoadingOrderContext extends AbstractFlowrAnalyzerConte
 			this.knownOrder = source.knownOrder.slice();
 		}
 
+		this.ordered = source.ordered;
+		this.given.push(...source.given);
 		this.rerunRequired = source.rerunRequired;
 	}
 
@@ -132,6 +154,9 @@ export class FlowrAnalyzerLoadingOrderContext extends AbstractFlowrAnalyzerConte
 	 * In case you have a certain order, use the `certain` flag to indicate this -- but please take care of *really* being certain!
 	 */
 	public addGuess(guess: readonly RParseRequest[], certain?: boolean): void {
+		if(!this.runsPlugins) {
+			this.given.push({ guess, certain, known: this.unordered.length });
+		}
 		if(certain) {
 			if(this.knownOrder) {
 				loadingOrderLog.warn(`Adding certain guess ${guess.map(g => g.request).join(', ')} after known order!`);
@@ -209,7 +234,17 @@ export class FlowrAnalyzerLoadingOrderContext extends AbstractFlowrAnalyzerConte
 	public getLoadingOrder(): readonly RParseRequest[] {
 		if(this.rerunRequired) {
 			this.rerunRequired = false;
+			this.runsPlugins = true;
+			if(this.ordered) {
+				this.knownOrder = undefined;
+				this.guesses.length = 0;
+				for(const { guess, certain, known } of this.given) {
+					this.addGuess([...guess, ...this.unordered.slice(known).filter(r => !guess.includes(r))], certain);
+				}
+			}
+			this.ordered = true;
 			this.applyPlugins(undefined);
+			this.runsPlugins = false;
 		}
 
 		return this.peekLoadingOrder() ?? this.unordered;

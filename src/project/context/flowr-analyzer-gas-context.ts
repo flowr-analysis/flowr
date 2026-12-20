@@ -122,7 +122,7 @@ export class FlowrAnalyzerGasContext implements WriteableFlowrAnalyzerGasContext
 	private readonly base:    GasScope;
 	/** the contingents of the operations in flight, innermost last */
 	private readonly frames:  GasScope[] = [];
-	private readonly config:  FlowrGasConfig | undefined;
+	private config:           FlowrGasConfig | undefined;
 	private readonly ctx:     FlowrAnalyzerContext;
 	private readonly plugins: readonly FlowrAnalyzerGasPlugin[];
 
@@ -143,6 +143,11 @@ export class FlowrAnalyzerGasContext implements WriteableFlowrAnalyzerGasContext
 	 */
 	public reset(): void {
 		this.base.startTime = Date.now();
+	}
+
+	/** Continue with other bounds. */
+	public configure(config: FlowrGasConfig | undefined): void {
+		this.config = config;
 	}
 
 	fork(_source: FlowrAnalyzerGasContext): void {}

@@ -85,7 +85,9 @@ export interface ReadOnlyFlowrAnalyzerMetaContext {
  */
 export class FlowrAnalyzerMetaContext implements ReadOnlyFlowrAnalyzerMetaContext, InvalidationEventReceiver {
 	public readonly name = 'flowr-analyzer-meta-context';
-	private readonly fields = new Map<keyof ProjectMetaFields, { value: unknown, priority: MetaPriority }>();
+	private readonly fields = new Map<keyof ProjectMetaFields, { value: unknown, priority: MetaPriority, read?: boolean }>();
+	/** whether plugins contribute what they read from files, which is forgotten once the files change */
+	public readingFiles = false;
 	/** runs the plugins that contribute the metadata, as they only do so on demand */
 	private readonly ensureContributed: () => void;
 
@@ -102,11 +104,21 @@ export class FlowrAnalyzerMetaContext implements ReadOnlyFlowrAnalyzerMetaContex
 		source.fields.forEach((field, key) => {
 			this.fields.set(key, {
 				priority: field.priority,
+				read:     field.read,
 				value:    Array.isArray(field.value)
 					? field.value.slice()
 					: field.value
 			});
 		});
+	}
+
+	/** Forget what was read from files, but not what was contributed by hand. */
+	public forgetRead(): void {
+		for(const [key, { read }] of this.fields) {
+			if(read) {
+				this.fields.delete(key);
+			}
+		}
 	}
 
 	receive(event: InvalidationEvent): void {
@@ -125,7 +137,7 @@ export class FlowrAnalyzerMetaContext implements ReadOnlyFlowrAnalyzerMetaContex
 			}
 			const have = this.fields.get(key);
 			if(have === undefined || priority > have.priority) {
-				this.fields.set(key, { value, priority });
+				this.fields.set(key, { value, priority, read: this.readingFiles });
 			}
 		}
 		return this;

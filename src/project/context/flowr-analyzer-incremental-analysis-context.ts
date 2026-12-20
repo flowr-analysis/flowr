@@ -2,7 +2,7 @@ import type Parser from 'web-tree-sitter';
 import { type InvalidationEvent, type InvalidationEventReceiver, InvalidationEventType } from '../cache/flowr-cache';
 import { assertUnreachable, guard } from '../../util/assert';
 import type { FlowrAnalyzerContext } from './flowr-analyzer-context';
-import type { FilePath } from './flowr-file';
+import type { FilePath, FlowrFileProvider } from './flowr-file';
 import type { ParseStepOutput } from '../../r-bridge/parser';
 import fs from 'fs';
 import type { NormalizedAst } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
@@ -70,16 +70,10 @@ export class FlowrAnalyzerIncrementalAnalysisContext implements ReadOnlyFlowrAna
 	}
 
 	public fork(source: FlowrAnalyzerIncrementalAnalysisContext): void {
-		for(const [path, content] of source.changedFilesWithOldContent) {
-			this.changedFilesWithOldContent.set(path, content);
-		}
-		for(const [path, tree] of source.oldParseResults) {
-			this.oldParseResults.set(path, tree);
-		}
 		for(const [path, mtime] of source.lastKnownMtime) {
 			this.lastKnownMtime.set(path, mtime);
 		}
-		/* the dataflow snapshot is continued in place, so a fork starts its dataflow analysis from scratch */
+		/* the dataflow snapshot and the trees are continued in place, so a fork only starts with copies of the current trees */
 	}
 
 	handleFileInvalidate(filePath: FilePath, oldContent: string | undefined): void {
@@ -89,6 +83,14 @@ export class FlowrAnalyzerIncrementalAnalysisContext implements ReadOnlyFlowrAna
 		}
 
 		this.changedFilesWithOldContent.set(filePath, oldContent);
+	}
+
+	/** The tree kept for `known` belongs to its content, not to that of the file taking its place. */
+	handleFileReplaced(known: FlowrFileProvider): void {
+		const path = known.path();
+		if(this.oldParseResults.has(path) && !this.changedFilesWithOldContent.has(path)) {
+			this.handleFileInvalidate(path, known.content().toString());
+		}
 	}
 
 	handleShouldReparse(filePath: FilePath, ctx: FlowrAnalyzerContext): boolean {
@@ -182,6 +184,12 @@ export class FlowrAnalyzerIncrementalAnalysisContext implements ReadOnlyFlowrAna
 			case InvalidationEventType.SingleFileInvalidate:
 				this.handleFileInvalidate(event.filePath, event.oldContent?.toString());
 				break;
+			case InvalidationEventType.ProjectChange:
+				/* an unchanged AST may now source, load, or be configured by one of the new files */
+				if(!event.onlyExtend) {
+					this.forgetDataflow();
+				}
+				break;
 			default:
 				assertUnreachable(type);
 		}
@@ -195,7 +203,17 @@ export class FlowrAnalyzerIncrementalAnalysisContext implements ReadOnlyFlowrAna
 			}
 
 			this.oldParseResults.set(parsedStepSingleOutput.filePath, parsedStepSingleOutput.parsed);
+			this.deleteOldContentOf(parsedStepSingleOutput.filePath);
 		}
+	}
+
+	public forgetDataflow(): void {
+		this.dataflowSnapshot = undefined;
+	}
+
+	/** The trees are only valid until they are freed. */
+	public forgetParseResults(): void {
+		this.oldParseResults.clear();
 	}
 
 	public getOldParseResultOf(filePath: FilePath): Parser.Tree | undefined {

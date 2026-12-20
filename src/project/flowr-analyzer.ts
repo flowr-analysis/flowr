@@ -271,7 +271,7 @@ export class FlowrAnalyzer<Parser extends KnownParser = KnownParser> implements 
 
 		const fork = await  new FlowrAnalyzerBuilder(false)
 			.setEngine(this.parser.name)
-			.setConfig(FlowrConfig.clone(this.flowrConfig))
+			.setConfig(FlowrConfig.clone(this.ctx.baseConfig))
 			.registerPlugins(...forkedPlugins)
 			.build();
 

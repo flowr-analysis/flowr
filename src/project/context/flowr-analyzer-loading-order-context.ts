@@ -1,3 +1,4 @@
+import { RPath } from '../../util/files';
 import { AbstractFlowrAnalyzerContext } from './abstract-flowr-analyzer-context';
 import type { RParseRequest } from '../../r-bridge/retriever';
 import { log } from '../../util/log';
@@ -31,8 +32,9 @@ export interface ReadOnlyFlowrAnalyzerLoadingOrderContext {
 
 const loadingOrderLog = log.getSubLogger({ name: 'loading-order' });
 
-function keyOf(request: RParseRequest): string {
-	return `${request.request}\u0000${request.content}`;
+/** the same for every spelling of a path */
+function keyOf({ request, content }: RParseRequest): string {
+	return `${request}\u0000${request === 'file' ? RPath.of(content) : content}`;
 }
 
 /** A loading order stated by hand rather than by a plugin. */

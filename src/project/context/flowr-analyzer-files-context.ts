@@ -466,7 +466,7 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		if(!implicit || implicit.length === 0) {
 			return;
 		}
-		const dir = path.dirname(fileContent);
+		const dir = RPath.dirname(fileContent);
 		if(this.implicitSourceDirs.has(dir)) {
 			return;
 		}

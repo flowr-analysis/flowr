@@ -11,6 +11,9 @@ import { NoCodeError } from '../../../src/project/no-code-error';
 import { Package } from '../../../src/project/plugins/package-version-plugins/package';
 import { FlowrAnalyzerPackageVersionsSigDbPlugin, SigDbPluginName } from '../../../src/project/plugins/package-version-plugins/flowr-analyzer-package-versions-sigdb-plugin';
 import { RPath } from '../../../src/util/files';
+import { FlowrAnalyzerProjectDiscoveryPlugin } from '../../../src/project/plugins/project-discovery/flowr-analyzer-project-discovery-plugin';
+import type { RProjectAnalysisRequest } from '../../../src/project/context/flowr-analyzer-files-context';
+import { SemVer } from 'semver';
 import type { FlowrAnalyzer } from '../../../src/project/flowr-analyzer';
 
 type Files = Readonly<Record<string, string>>;
@@ -123,6 +126,16 @@ describe('Invalidation', withTreeSitter(parser => {
 		assert.deepStrictEqual(await stateOf(a), await stateOf(await build()));
 	}));
 
+	/** Finds the app under the other spelling of its path, as listing a folder on Windows does. */
+	class BackslashDiscovery extends FlowrAnalyzerProjectDiscoveryPlugin {
+		public readonly name = 'backslash-discovery';
+		public readonly description = 'Spells the path of the app with backslashes.';
+		public readonly version = new SemVer('0.1.0');
+		public process(_ctx: unknown, { content }: RProjectAnalysisRequest) {
+			return [request(`${content}/app.R`.replaceAll('/', '\\')), request(`${content}/global.R`)];
+		}
+	}
+
 	test.each([
 		{ by: 'nobody', requested: [], expected: ['app.R'] },
 		{ by: 'a request', requested: ['global.R'], expected: ['app.R', 'global.R'] }
@@ -130,7 +143,7 @@ describe('Invalidation', withTreeSitter(parser => {
 		const app = `${dir}/app.R`;
 		fs.writeFileSync(app, 'library(shiny)');
 		fs.writeFileSync(`${dir}/global.R`, 'y <- 2');
-		const a = (await builder(true).build()).addRequest(request(app), ...requested.map(r => request(`${dir}/${r}`)));
+		const a = (await builder(true).registerPlugins(new BackslashDiscovery()).build()).addRequest(request(app), ...requested.map(r => request(`${dir}/${r}`)));
 		const names = async(of: FlowrAnalyzer) => (await stateOf(of)).order.map(p => path.basename(p)).sort();
 		await names(a);
 		const fork = await a.fork();

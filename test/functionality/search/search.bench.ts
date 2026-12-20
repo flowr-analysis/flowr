@@ -126,6 +126,17 @@ write.table(data.frame(), file="table.txt")
 				.unique()
 		);
 
+		// Medium AST
+		benchmarkLazySearch(
+			'~2000 nodes',
+			parser,
+			'x <- 1\n'.repeat(700),
+			Q.all()
+				.filter(FlowrFilter.DropEmptyArguments)
+				.unique()
+				.first()
+		);
+
 		// large AST
 		benchmarkLazySearch(
 			'~6000 nodes',

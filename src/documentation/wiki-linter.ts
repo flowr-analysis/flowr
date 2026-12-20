@@ -286,6 +286,10 @@ server <- function(input, output, session) {
 	},
 	'project-entry-point': {
 		example: { code: 'print(total)', files: { 'R/setup.R': 'total <- 1 + 2' }, requests: ['R/setup.R'] }
+	},
+	'package-version': {
+		example: 'library(dplyr)\nall_equal(first, second)',
+		config:  { excludePackages: [{ name: 'dplyr', relation: '>=', version: '1.1.0', functions: ['all_equal'] }] }
 	}
 };
 

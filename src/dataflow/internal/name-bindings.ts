@@ -6,7 +6,7 @@ import { RAccess } from '../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RBinaryOp } from '../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RExpressionList } from '../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
-import { EmptyArgument, RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RIfThenElse } from '../../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
 import { RParameter } from '../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
@@ -19,11 +19,10 @@ import { DefaultMap, getOrSet } from '../../util/collections/defaultmap';
 import type { AttachedBuiltIn } from '../environments/built-in';
 import { BuiltInProcName } from '../environments/built-in-proc-name';
 import { ArgProp } from '../environments/built-in-props';
-import { BuiltInOperators } from '../environments/default-builtin-config/base-operators';
 import { REnvironment, type REnvironmentInformation } from '../environments/environment';
 import { type BrandedIdentifier, type BrandedNamespace, Identifier, type IdentifierDefinition, ReferenceType } from '../environments/identifier';
 import { Resolve } from '../environments/resolve-helper';
-import { attachNamedIn, loadNodesForNamespace, type LibraryProcessorConfig } from './process/functions/call/built-in/built-in-library';
+import { attachNamedIn, loadNodesForNamespace } from './process/functions/call/built-in/built-in-library';
 import { MatchArgs } from '../graph/match-args';
 import { ExitPointType } from '../info';
 import type { DataflowProcessorInformation } from '../processor';
@@ -33,87 +32,46 @@ type Frame = NodeId | undefined;
 type BuiltIns = Pick<FlowrAnalyzerContext['env'], 'builtInFunctionOf' | 'builtInDefinitionsOf' | 'statedDefinitionsOf'>;
 /** The program being analyzed, with the packages attached where the question is asked. */
 type AnalyzedProgram = Pick<DataflowProcessorInformation<unknown>, 'ctx' | 'environment' | 'names'>;
-
 /** The expressions a value may come from, `undefined` for one that is missing. */
 type Expressions = readonly (AstNode | undefined)[];
 
 /** What an assignment, a parameter, or a call like `assign("f", return)` writes. */
 interface NameWrite {
-	readonly target:           AstNode
-	readonly value:            AstNode | undefined
-	/** whether it binds like `<<-` */
-	readonly superAssignment?: boolean
-	/** whether it is handed more than a name and a value, like the environment to write to */
-	readonly elsewhere?:       boolean
+	readonly target:  AstNode
+	readonly value:   AstNode | undefined
+	/** whether it writes to a frame further out, like `<<-` */
+	readonly outside: boolean
+	/** whether the name may hold something else afterward, as for `l$f <- return` or with an environment to write to */
+	readonly partial: boolean
 }
 
-/** A name with the function it is bound in. */
-interface BoundName {
-	readonly name:  BrandedIdentifier
+/** A write with the function it binds its name in, `undefined` for the global frame. */
+interface Binding extends NameWrite {
 	readonly frame: Frame
 }
 
-/** An assignment or a parameter binding a name. */
-interface Binding {
-	readonly node:  AstNode
-	/** the function it binds the name in (`undefined` for the global frame or a `<<-`) */
-	readonly frame: Frame
-}
-
-/** Where the program binds and reads its names. */
-interface NameUses {
-	readonly bindings: DefaultMap<BrandedIdentifier, Binding[]>
-	readonly reads:    DefaultMap<BrandedIdentifier, AstNode[]>
-}
-
-/** What the assignment or parameter at `node` writes. */
-function writeOf(node: AstNode | undefined): NameWrite | undefined {
+/** What `node` writes, with the assignment it calls if that goes by another name. */
+function writeOf(node: AstNode | undefined, env: BuiltIns, assignment?: AttachedBuiltIn): NameWrite | undefined {
 	if(RParameter.is(node)) {
-		return { target: node.name, value: node.defaultValue };
+		return { target: node.name, value: node.defaultValue, outside: false, partial: false };
 	}
-	const assignment = RBinaryOp.is(node) ? BuiltInOperators.assignment(node.operator) : undefined;
-	if(!RBinaryOp.is(node) || assignment === undefined) {
-		return undefined;
-	}
-	const { superAssignment, swapSourceAndTarget } = assignment;
-	return swapSourceAndTarget ? { target: node.rhs, value: node.lhs, superAssignment } : { target: node.lhs, value: node.rhs, superAssignment };
-}
-
-/** What a `call` of the assignment `builtIn` writes, like `assign("f", return)`. */
-function writeOfCall(call: RFunctionCall<ParentInformation>, builtIn: AttachedBuiltIn | undefined): NameWrite | undefined {
+	const name = RBinaryOp.is(node) ? node.operator : RFunctionCall.calledName(node);
+	const builtIn = name === undefined ? undefined : assignment ?? env.builtInFunctionOf(name);
 	if(builtIn?.processorName !== BuiltInProcName.Assignment) {
 		return undefined;
 	}
 	const { sig = [], swapSourceAndTarget, superAssignment } = builtIn.config ?? {};
 	const formals = sig.map(([name]) => name);
-	const bound = MatchArgs.toNames(call.arguments, formals);
-	const [first, second] = formals.map(f => bound.get(f)?.value);
+	const bound = RFunctionCall.is(node) ? MatchArgs.toNames(node.arguments, formals) : undefined;
+	const [first, second] = RBinaryOp.is(node) ? [node.lhs, node.rhs] : formals.map(f => bound?.get(f)?.value);
 	const [target, value] = swapSourceAndTarget ? [second, first] : [first, second];
-	return target === undefined ? undefined : { target, value, superAssignment, elsewhere: bound.size > 2 };
+	const elsewhere = bound !== undefined && bound.size > 2;
+	return target && { target, value, outside: elsewhere || superAssignment === true, partial: elsewhere || RAccess.is(target) };
 }
 
-function nameOf(target: AstNode | undefined): BrandedIdentifier | undefined {
-	return RSymbol.is(target) ? Identifier.getName(target.content) : RString.is(target) ? target.content.str : undefined;
-}
-
-/** The variable an access is made on, like the `l` of `l$f[[1]]`. */
-function accessedRoot(target: AstNode | undefined): AstNode | undefined {
-	return RAccess.is(target) ? accessedRoot(target.accessed) : target;
-}
-
-/** The name the `write` at `node` binds. */
-function boundBy(node: AstNode, write: NameWrite | undefined, idMap: AstIdMap): BoundName | undefined {
-	const name = nameOf(write?.target);
-	return name === undefined ? undefined : { name, frame: write?.superAssignment || write?.elsewhere ? undefined : RNode.findEnclosing(node.info.id, idMap, RFunctionDefinition.is) };
-}
-
-/** Whether what `frame` binds is visible at `node`. */
-function isVisibleAt(frame: Frame, node: AstNode, idMap: AstIdMap): boolean {
-	return frame === undefined || RNode.iterateParents(node, idMap).some(p => p.info.id === frame);
-}
-
-function enclosingFunction(node: AstNode, idMap: AstIdMap): RFunctionDefinition<ParentInformation> | undefined {
-	return RNode.iterateParents(node, idMap).find(RFunctionDefinition.is);
+/** The name a symbol or string holds, or the variable an access is made on (the `l` of `l$f[[1]]`). */
+function nameOf(node: AstNode | undefined): BrandedIdentifier | undefined {
+	return RAccess.is(node) ? nameOf(node.accessed) : RSymbol.is(node) ? Identifier.getName(node.content) : RString.is(node) ? node.content.str : undefined;
 }
 
 /** The processors whose calls decide what of their arguments runs, or bind names in the frame of the caller. */
@@ -153,59 +111,56 @@ function namesSteering(node: AstNode, env: BuiltIns, known: Map<string, boolean>
 		&& getOrSet(known, Identifier.toString(name), () => env.builtInDefinitionsOf(name).some(d => isSteering(builtInOf(d, env))));
 }
 
-/** A call loading packages, with how it does. */
-interface PackageLoad {
-	readonly call:   RFunctionCall<ParentInformation>
-	readonly config: LibraryProcessorConfig
-}
-
-/** The load of packages that `node` is, if it is one. */
-function loadOf(node: AstNode, env: BuiltIns): PackageLoad | undefined {
-	const builtIn = RFunctionCall.isNamed(node) ? env.builtInFunctionOf(node.functionName.content) : undefined;
-	return builtIn?.processorName === BuiltInProcName.Library && RFunctionCall.isNamed(node) ? { call: node, config: builtIn.config ?? {} } : undefined;
-}
-
-/** Whether `node` is the name an assignment or a parameter binds. */
-function isBound(node: AstNode, idMap: AstIdMap): boolean {
-	return writeOf(RNode.directParent(node, idMap))?.target === node;
-}
-
-/** Whether a parameter of a function around the symbol binds its name. */
-function readsParameter(symbol: RSymbol<ParentInformation>, idMap: AstIdMap): boolean {
-	const name = Identifier.getName(symbol.content);
-	return RNode.iterateParents(symbol, idMap).some(p => RFunctionDefinition.is(p) && p.parameters.some(q => q.name.content === name));
-}
-
-/** Where a program binds and reads its names, collected on demand and kept for one analysis only. */
+/** Where a program binds its names, collected on demand and kept for one analysis only. */
 export class ProgramNames {
-	/** for each name, the frames binding it */
-	private frames: Map<BrandedIdentifier, Set<Frame>> | undefined;
-	/** `false` if the program uses no construct steering control as a value, as then no name stands for one */
-	private uses:   NameUses | false | undefined;
+	private bindings: DefaultMap<BrandedIdentifier, Binding[]> | undefined;
+	private readonly bindingAt = new Map<NodeId, Binding>();
+	/** whether the program uses a construct steering control as a value, as otherwise no name stands for one */
+	private steers = false;
+	/** the symbols reading each name, and the strings handed over, as `do.call("f", l)` looks one up */
+	private reads:    DefaultMap<BrandedIdentifier, AstNode[]> | undefined;
 	/** the search path with every package the program attaches anywhere */
-	private loaded: REnvironmentInformation | undefined;
+	private loaded:   REnvironmentInformation | undefined;
 
-	private readonly env: BuiltIns;
+	constructor(public readonly idMap: AstIdMap, private readonly ctx: FlowrAnalyzerContext) {}
 
-	constructor(public readonly idMap: AstIdMap, private readonly ctx: FlowrAnalyzerContext) {
-		this.env = ctx.env;
+	private get index(): DefaultMap<BrandedIdentifier, Binding[]> {
+		return this.bindings ??= this.collect(new DefaultMap(() => []), this.idMap);
 	}
 
-	/** The frames binding `name`. */
-	public framesOf(name: BrandedIdentifier): ReadonlySet<Frame> | undefined {
-		this.frames ??= this.collectFrames(new Map(), this.idMap);
-		return this.frames.get(name);
+	/** All bindings of `name`. */
+	public bindingsOf(name: BrandedIdentifier): readonly Binding[] {
+		return this.index.get(name);
 	}
 
-	/** All bindings and reads, `undefined` if no name can stand for a construct steering control. */
-	public usesOfSteering(): NameUses | undefined {
-		this.uses ??= this.usesSteering(this.idMap) && this.collectUses({ bindings: new DefaultMap(() => []), reads: new DefaultMap(() => []) }, this.idMap);
-		return this.uses || undefined;
+	/** The binding the assignment or parameter at `id` makes. */
+	public boundAt(id: NodeId): Binding | undefined {
+		return this.index && this.bindingAt.get(id);
+	}
+
+	/** Whether a name of the program may stand for a construct steering control. */
+	public maySteer(): boolean {
+		return this.index && this.steers;
+	}
+
+	/** The reads of `name` that see what `frame` binds. */
+	public readsOf(name: BrandedIdentifier, frame: Frame): readonly AstNode[] {
+		if(this.reads === undefined) {
+			this.reads = new DefaultMap(() => []);
+			for(const node of this.idMap.values()) {
+				const parent = RNode.directParent(node, this.idMap);
+				const name = RSymbol.is(node) || (RString.is(node) && RArgument.is(parent)) ? nameOf(node) : undefined;
+				if(name !== undefined && writeOf(parent, this.ctx.env)?.target !== node) {
+					this.reads.get(name).push(node);
+				}
+			}
+		}
+		return this.reads.get(name).filter(r => isVisibleAt(frame, r, this.idMap));
 	}
 
 	/** What the packages the program attaches anywhere state about the bare `name`, for a body analyzed before they are attached. */
 	public attachedAnywhere(name: Identifier): readonly IdentifierDefinition[] {
-		if(Identifier.getNamespace(name) !== undefined || this.env.statedDefinitionsOf(name) === undefined) {
+		if(Identifier.getNamespace(name) !== undefined || this.ctx.env.statedDefinitionsOf(name) === undefined) {
 			return [];
 		}
 		this.loaded ??= this.attachLoads(this.ctx.env.makeCleanEnv(), this.idMap);
@@ -219,91 +174,68 @@ export class ProgramNames {
 
 	/** Takes in the nodes of a file the program sources, which the {@link idMap} has to hold already. */
 	public include(sourced: AstIdMap): void {
-		if(this.frames !== undefined) {
-			this.collectFrames(this.frames, sourced);
-		}
-		if(this.uses) {
-			this.collectUses(this.uses, sourced);
-		} else if(this.uses === false && this.usesSteering(sourced)) {
-			this.uses = undefined;
-		}
-		if(this.loaded !== undefined) {
-			this.loaded = this.attachLoads(this.loaded, sourced);
-		}
+		this.bindings &&= this.collect(this.bindings, sourced);
+		this.reads = undefined;
+		this.loaded &&= this.attachLoads(this.loaded, sourced);
 	}
 
 	private attachLoads(environment: REnvironmentInformation, nodes: AstIdMap): REnvironmentInformation {
-		for(const node of nodes.values()) {
-			const load = loadOf(node, this.env);
-			if(load !== undefined) {
-				environment = attachNamedIn(load.call, load.config, environment, this.ctx);
-			}
-		}
-		return environment;
+		return nodes.values().reduce((env, node) => attachNamedIn(node, env, this.ctx), environment);
 	}
 
-	private collectFrames(frames: Map<BrandedIdentifier, Set<Frame>>, nodes: AstIdMap): Map<BrandedIdentifier, Set<Frame>> {
-		for(const node of nodes.values()) {
-			const bound = boundBy(node, writeOf(node), this.idMap);
-			if(bound !== undefined) {
-				getOrSet(frames, bound.name, () => new Set<Frame>()).add(bound.frame);
+	private collect(bindings: DefaultMap<BrandedIdentifier, Binding[]>, nodes: AstIdMap): DefaultMap<BrandedIdentifier, Binding[]> {
+		const { env } = this.ctx;
+		const known = new Map<string, boolean>();
+		const add = (node: AstNode, write: NameWrite | undefined) => {
+			const name = nameOf(write?.target);
+			if(write !== undefined && name !== undefined && !this.bindingAt.has(node.info.id)) {
+				const binding = { ...write, frame: write.outside ? undefined : RNode.findEnclosing(node.info.id, this.idMap, RFunctionDefinition.is) };
+				this.bindingAt.set(node.info.id, binding);
+				bindings.get(name).push(binding);
 			}
-		}
-		return frames;
-	}
-
-	private collectUses(uses: NameUses, nodes: AstIdMap): NameUses {
+		};
+		/* an assignment may go by another name itself, like `a` in `a <- assign; a("f", return)` */
 		const assignments = new Map<Identifier, AttachedBuiltIn>();
 		for(const node of nodes.values()) {
-			const write = writeOf(node);
-			this.collectWrite(uses, node, write);
-			const assignment = RSymbol.is(write?.value) ? this.env.builtInFunctionOf(write.value.content) : undefined;
-			const alias = assignment?.processorName === BuiltInProcName.Assignment ? nameOf(write?.target) : undefined;
-			if(assignment !== undefined && alias !== undefined) {
-				assignments.set(alias, assignment);
+			const write = writeOf(node, env);
+			add(node, write);
+			const assigned = RSymbol.is(write?.value) ? env.builtInFunctionOf(write.value.content) : undefined;
+			if(assigned?.processorName === BuiltInProcName.Assignment) {
+				assignments.set(nameOf(write?.target) ?? '', assigned);
 			}
-			if(RSymbol.is(node) && !isBound(node, this.idMap)) {
-				uses.reads.get(Identifier.getName(node.content)).push(node);
-			}
+			this.steers ||= namesSteering(node, env, known) && writeOf(RNode.directParent(node, this.idMap), env)?.target !== node && !this.readsParameter(node);
 		}
-		for(const node of nodes.values()) {
-			if(RFunctionCall.isNamed(node)) {
-				const name = node.functionName.content;
-				this.collectWrite(uses, node, writeOfCall(node, assignments.get(name) ?? this.env.builtInFunctionOf(name)));
-			}
+		for(const node of assignments.size === 0 ? [] : nodes.values()) {
+			const assignment = assignments.get(RFunctionCall.calledName(node) ?? '');
+			add(node, assignment && writeOf(node, env, assignment));
 		}
-		return uses;
+		return bindings;
 	}
 
-	private collectWrite(uses: NameUses, node: AstNode, write: NameWrite | undefined): void {
-		/* a write to an element changes what the variable holds as well */
-		const bound = boundBy(node, write && { ...write, target: accessedRoot(write.target) ?? write.target }, this.idMap);
-		if(bound !== undefined) {
-			uses.bindings.get(bound.name).push({ node, frame: bound.frame });
-		}
-	}
-
-	private usesSteering(nodes: AstIdMap): boolean {
-		const known = new Map<string, boolean>();
-		return nodes.values().some(n => namesSteering(n, this.env, known) && !isBound(n, this.idMap) && !(RSymbol.is(n) && readsParameter(n, this.idMap)));
+	private readsParameter(node: AstNode): boolean {
+		return RSymbol.is(node) && RNode.iterateParents(node, this.idMap).some(p => RFunctionDefinition.is(p) && p.parameters.some(q => q.name.content === node.content));
 	}
 }
 
 /** Whether the program binds `name` in a frame enclosing the function the call is in, which a built-in found there leaves out */
 function mayBeShadowed(name: BrandedIdentifier, call: NodeId, { names }: AnalyzedProgram): boolean {
-	const { idMap } = names;
-	const frames = names.framesOf(name);
-	if(frames === undefined || RExpressionList.isImplicit(idMap.get(call))) {
+	const bindings = names.bindingsOf(name).filter(b => !b.partial);
+	if(bindings.length === 0 || RExpressionList.isImplicit(names.idMap.get(call))) {
 		return false;
 	}
-	const own = RNode.findEnclosing(call, idMap, RFunctionDefinition.is);
-	return frames.has(undefined) || (own !== undefined && RNode.iterateParents(idMap.get(own), idMap).some(p => frames.has(p.info.id)));
+	const own = names.idMap.get(RNode.findEnclosing(call, names.idMap, RFunctionDefinition.is) ?? '');
+	return bindings.some(b => isVisibleAt(b.frame, own, names.idMap));
+}
+
+/** Whether what `frame` binds is visible at `node`. */
+function isVisibleAt(frame: Frame, node: AstNode | undefined, idMap: AstIdMap): boolean {
+	return frame === undefined || RNode.iterateParents(node, idMap).some(p => p.info.id === frame);
 }
 
 /** What a call of `name` in a function body means by the packages the program attaches later, unless it binds the name itself. */
 function attachedLater(name: Identifier, { names }: AnalyzedProgram): readonly IdentifierDefinition[] {
 	const attached = names.attachedAnywhere(name);
-	return attached.length > 0 && names.framesOf(Identifier.getName(name)) === undefined ? attached : [];
+	return attached.length > 0 && names.bindingsOf(Identifier.getName(name)).every(b => b.partial) ? attached : [];
 }
 
 /** The functions an expression may evaluate to. */
@@ -313,8 +245,6 @@ export interface FunctionValues {
 	/** whether it evaluates to nothing besides {@link steering} */
 	readonly certain:  boolean
 }
-
-const NoFunctions: FunctionValues = { steering: [], certain: false };
 
 interface Found {
 	readonly builtIns:    Set<AttachedBuiltIn>
@@ -326,6 +256,12 @@ interface Found {
 }
 
 const nothingFound = (lookedUpAt?: AstNode): Found => ({ builtIns: new Set(), definitions: new Set(), unknown: false, lookedUpAt });
+
+function include(found: Found, other: Found): void {
+	other.builtIns.forEach(b => found.builtIns.add(b));
+	other.definitions.forEach(d => found.definitions.add(d));
+	found.unknown ||= other.unknown;
+}
 
 /** How many nodes answering one question may look at. */
 const MaxSteps = 2000;
@@ -339,33 +275,16 @@ class FunctionValueSearch {
 	/** what is being answered right now, so that recursive functions end */
 	private readonly active = new Set<NodeId>();
 	private readonly knownCalls = new Map<NodeId, readonly RFunctionCall<ParentInformation>[]>();
-
-	private readonly idMap:      AstIdMap;
+	private readonly env:        BuiltIns;
 	/** what the search path holds without anything the program binds */
 	private readonly searchPath: REnvironmentInformation;
 
-	constructor(private readonly program: AnalyzedProgram, private readonly uses: NameUses) {
-		this.idMap = program.names.idMap;
+	constructor(private readonly program: AnalyzedProgram) {
+		this.env = program.ctx.env;
 		this.searchPath = REnvironment.cleanOf(program.environment);
 	}
 
-	/** @param byName - whether a string stands for the function it names, as for `do.call` */
-	public valuesOf(node: AstNode | undefined, byName = false): FunctionValues {
-		return this.summarize(this.search([node], nothingFound(byName ? node : undefined)));
-	}
-
-	/** What the name the assignment or parameter at `node` binds holds. */
-	public heldBy(node: AstNode | undefined): FunctionValues {
-		const found = nothingFound();
-		return this.summarize(this.search(this.valuesBoundBy(node, found), found));
-	}
-
-	private summarize({ builtIns, definitions, unknown }: Found): FunctionValues {
-		const steering = [...builtIns].filter(isSteering);
-		return { steering, certain: !unknown && definitions.size === 0 && steering.length > 0 && steering.length === builtIns.size };
-	}
-
-	private search(start: Expressions, found: Found): Found {
+	public search(start: Expressions, found: Found): Found {
 		const todo = [...start];
 		const seen = new Set<NodeId>();
 		while(todo.length > 0) {
@@ -400,49 +319,44 @@ class FunctionValueSearch {
 		} else if(RFunctionCall.is(node)) {
 			return this.resultsOfCall(node, found);
 		}
-		return [writeOf(node)?.value];
+		return [writeOf(node, this.env)?.value];
 	}
 
 	private valuesNamed(name: Identifier, at: AstNode, found: Found): Expressions {
-		const bindings = Identifier.getNamespace(name) === undefined ? this.uses.bindings.get(Identifier.getName(Identifier.boundAs(name))).filter(b => isVisibleAt(b.frame, at, this.idMap)) : [];
-		const isParameter = bindings.some(b => RParameter.is(b.node));
+		const { names } = this.program;
+		const bindings = Identifier.getNamespace(name) === undefined ? names.bindingsOf(Identifier.getName(Identifier.boundAs(name))).filter(b => isVisibleAt(b.frame, at, names.idMap)) : [];
+		const isParameter = bindings.some(isParameterBinding);
 		const attached = isParameter ? [] : this.definitionsOf(name);
 		/* the package may not be attached yet where the function runs */
-		const later = isParameter || attached.length > 0 ? [] : this.program.names.attachedAnywhere(name);
-		found.unknown ||= later.length > 0;
-		const definitions = [...attached, ...later];
-		for(const definition of definitions) {
-			const builtIn = builtInOf(definition, this.program.ctx.env);
+		const later = isParameter || attached.length > 0 ? [] : names.attachedAnywhere(name);
+		found.unknown ||= later.length > 0 || bindings.length + attached.length === 0;
+		for(const definition of [...attached, ...later]) {
+			const builtIn = builtInOf(definition, this.env);
 			if(builtIn !== undefined) {
 				found.builtIns.add(builtIn);
 			}
 			/* a package may be attached in some branches only */
 			found.unknown ||= builtIn === undefined || definition.cds !== undefined;
 		}
-		found.unknown ||= bindings.length + definitions.length === 0;
-		return bindings.flatMap(b => this.valuesBoundBy(b.node, found));
+		return bindings.flatMap(b => this.valuesBoundBy(b, found));
 	}
 
 	/** What `name` stands for if the program does not bind it, a name without its package only if that is attached. */
 	private definitionsOf(name: Identifier): readonly IdentifierDefinition[] {
-		if(Identifier.getNamespace(name) === undefined) {
-			return Resolve.byNameAndType(name, this.searchPath, ReferenceType.Function) ?? [];
-		}
-		const builtIn = this.program.ctx.env.builtInFunctionOf(name);
-		return builtIn === undefined ? [] : [builtIn];
+		return Identifier.getNamespace(name) === undefined ? Resolve.byNameAndType(name, this.searchPath, ReferenceType.Function) ?? []
+			: [this.env.builtInFunctionOf(name)].filter(isNotUndefined);
 	}
 
-	private valuesBoundBy(node: AstNode | undefined, found: Found): Expressions {
-		if(!RParameter.is(node)) {
-			const write = RFunctionCall.is(node) ? [...this.calleesOf(node).builtIns].map(b => writeOfCall(node, b)).find(isNotUndefined) : writeOf(node);
-			found.unknown ||= write?.elsewhere === true || RAccess.is(write?.target);
-			return [write?.value];
+	public valuesBoundBy(binding: Binding | undefined, found: Found): Expressions {
+		if(binding === undefined || !isParameterBinding(binding)) {
+			found.unknown ||= binding?.partial === true;
+			return [binding?.value];
 		}
 		/* a call we do not see may hand over anything */
 		found.unknown = true;
-		const fn = enclosingFunction(node, this.idMap);
-		const handed = fn !== undefined ? this.callsOf(fn).flatMap(c => handedTo(node, c, fn)) : [];
-		return [node.defaultValue, ...handed].filter(v => v !== undefined);
+		const fn = this.program.names.idMap.get(binding.frame ?? '');
+		const handed = RFunctionDefinition.is(fn) ? this.callsOf(fn).flatMap(c => this.applies(c) ? c.arguments.map(RArgument.valueOf) : handedTo(binding.target, c, fn)) : [];
+		return [binding.value, ...handed].filter(isNotUndefined);
 	}
 
 	/** Searches on its own what `node` evaluates to, unless this is being answered already. */
@@ -473,10 +387,7 @@ class FunctionValueSearch {
 		const values = call.arguments.map(RArgument.valueOf);
 		if(builtIn.processorName === BuiltInProcName.Get && builtIn.config?.returnsValue !== false && values[0] !== undefined) {
 			/* `match.fun("return")` and `get(n)` look the name up */
-			const named = this.searchOnce(values[0], nothingFound(call));
-			named.builtIns.forEach(b => found.builtIns.add(b));
-			named.definitions.forEach(d => found.definitions.add(d));
-			found.unknown ||= named.unknown;
+			include(found, this.searchOnce(values[0], nothingFound(call)));
 			return [];
 		}
 		/* the values a `switch` picks from, or a list holds */
@@ -493,20 +404,25 @@ class FunctionValueSearch {
 		const results: AstNode[] = [fn.body];
 		RNode.visitAst(fn.body, node => {
 			if(this.returns(node)) {
-				results.push(...node.arguments.map(RArgument.valueOf).filter(v => v !== undefined));
+				results.push(...node.arguments.map(RArgument.valueOf).filter(isNotUndefined));
 			}
 			return RFunctionDefinition.is(node);
 		});
 		return results;
 	}
 
-	private returns(node: AstNode | undefined): node is RFunctionCall<ParentInformation> {
+	private returns(node: AstNode): node is RFunctionCall<ParentInformation> {
 		const name = RFunctionCall.calledName(node);
-		return name !== undefined && this.definitionsOf(name).some(d => jumpOf(builtInOf(d, this.program.ctx.env)) === ExitPointType.Return);
+		return name !== undefined && this.definitionsOf(name).some(d => jumpOf(builtInOf(d, this.env)) === ExitPointType.Return);
+	}
+
+	/** Whether `call` runs a function it is handed (`do.call`, `lapply`), with any of the values it is handed as well. */
+	private applies(call: RFunctionCall<ParentInformation>): boolean {
+		return [...this.calleesOf(call).builtIns].some(b => b.processorName === BuiltInProcName.Apply);
 	}
 
 	/** The calls in the program that may call `fn`, following the closure to wherever it is handed. */
-	private callsOf(fn: RFunctionDefinition<ParentInformation>): readonly RFunctionCall<ParentInformation>[] {
+	private callsOf(fn: AstNode): readonly RFunctionCall<ParentInformation>[] {
 		const known = this.knownCalls.get(fn.info.id);
 		if(known !== undefined) {
 			return known;
@@ -514,10 +430,10 @@ class FunctionValueSearch {
 		/* a function reaching itself gets what was found so far */
 		const calls: RFunctionCall<ParentInformation>[] = [];
 		this.knownCalls.set(fn.info.id, calls);
-		const todo: AstNode[] = [fn];
+		const todo = [fn];
 		const seen = new Set<NodeId>();
 		for(let node = todo.pop(); node !== undefined && ++this.steps <= MaxSteps; node = todo.pop()) {
-			const parent = RNode.directParent(node, this.idMap);
+			const parent = RNode.directParent(node, this.program.names.idMap);
 			if(seen.has(node.info.id) || parent === undefined) {
 				continue;
 			}
@@ -533,10 +449,10 @@ class FunctionValueSearch {
 
 	/** Where the value of `node` goes on to from its `parent`. */
 	private usesThrough(node: AstNode, parent: AstNode): readonly AstNode[] {
-		const write = writeOf(parent);
-		const bound = boundBy(parent, write, this.idMap);
-		if(bound !== undefined) {
-			return write?.value !== node ? [] : [...RParameter.is(parent) ? [] : [parent], ...this.readsOf(bound.name, bound.frame)];
+		const { names } = this.program;
+		const binding = names.boundAt(parent.info.id);
+		if(binding !== undefined) {
+			return binding.value !== node ? [] : [...isParameterBinding(binding) ? [] : [parent], ...names.readsOf(nameOf(binding.target) ?? '', binding.frame)];
 		} else if(RExpressionList.is(parent)) {
 			return parent.children.at(-1) === node ? [parent] : [];
 		} else if(RIfThenElse.is(parent)) {
@@ -544,22 +460,20 @@ class FunctionValueSearch {
 		} else if(RFunctionDefinition.is(parent)) {
 			return this.callsOf(parent);
 		}
-		const call = RArgument.is(parent) ? RNode.directParent(parent, this.idMap) : undefined;
+		const call = RArgument.is(parent) ? RNode.directParent(parent, names.idMap) : undefined;
 		if(!RFunctionCall.is(call)) {
 			return [];
+		} else if(this.applies(call)) {
+			return [call.named ? call.functionName : call.calledFunction];
 		} else if(this.returns(call)) {
-			const own = enclosingFunction(call, this.idMap);
+			const own = RNode.iterateParents(call, names.idMap).find(RFunctionDefinition.is);
 			return own !== undefined ? this.callsOf(own) : [];
 		}
 		const { builtIns, definitions } = this.calleesOf(call);
 		return [
 			...[...builtIns].some(b => handedBackBy(call, b) === parent) ? [call] : [],
-			...[...definitions].flatMap(d => [...matched(call, d)].filter(([, a]) => a === parent).flatMap(([name]) => this.readsOf(name, d.info.id)))
+			...[...definitions].flatMap(d => [...matched(call, d)].filter(([, a]) => a === parent).flatMap(([name]) => names.readsOf(name, d.info.id)))
 		];
-	}
-
-	private readsOf(name: BrandedIdentifier, frame: Frame): readonly AstNode[] {
-		return this.uses.reads.get(name).filter(r => isVisibleAt(frame, r, this.idMap));
 	}
 }
 
@@ -568,14 +482,15 @@ function matched(call: RFunctionCall<ParentInformation>, fn: RFunctionDefinition
 	return MatchArgs.toNames(call.arguments, fn.parameters.map(p => Identifier.getName(p.name.content)));
 }
 
-/** What `call` hands to the parameter of `fn`, which may be any of the arguments it hands on with `...`. */
-function handedTo(parameter: RParameter<ParentInformation>, call: RFunctionCall<ParentInformation>, fn: RFunctionDefinition<ParentInformation>): Expressions {
+/** What `call` hands to the `parameter` of `fn`, which may be any of the arguments it hands on with `...`. */
+function handedTo(parameter: AstNode, call: RFunctionCall<ParentInformation>, fn: RFunctionDefinition<ParentInformation>): Expressions {
 	const bound = matched(call, fn);
-	if(Identifier.isDotDotDotAccess(parameter.name.content)) {
-		const named = new Set(fn.parameters.filter(p => p !== parameter).map(p => bound.get(Identifier.getName(p.name.content))));
-		return call.arguments.filter(a => a !== EmptyArgument && !named.has(a)).map(RArgument.valueOf);
+	const name = nameOf(parameter) ?? '';
+	if(Identifier.isDotDotDotAccess(name)) {
+		const named = new Set([...bound].filter(([p]) => p !== name).map(([, a]) => a));
+		return call.arguments.filter(RArgument.isNotEmpty).filter(a => !named.has(a)).map(a => a.value);
 	}
-	const own = bound.get(Identifier.getName(parameter.name.content));
+	const own = bound.get(name);
 	return own !== undefined ? [own.value] : call.arguments.map(RArgument.valueOf).filter(v => RSymbol.is(v) && Identifier.isDotDotDotAccess(v.content));
 }
 
@@ -586,54 +501,57 @@ function handedBackBy(call: RFunctionCall<ParentInformation>, { config }: Attach
 	return handedBack === undefined ? undefined : MatchArgs.toNames(call.arguments, sig.map(([name]) => name)).get(handedBack);
 }
 
-/** What the expression `node` may evaluate to. */
-function valuesOf(node: AstNode | undefined, program: AnalyzedProgram): FunctionValues {
-	const uses = program.names.usesOfSteering();
-	return uses === undefined ? NoFunctions : new FunctionValueSearch(program, uses).valuesOf(node);
+function isParameterBinding({ target }: Binding): boolean {
+	return target.info.role === RoleInParent.ParameterName;
 }
 
-/** Like {@link valuesOf}, but a string names the function, as for `do.call`. */
-function namedOrValuesOf(node: AstNode | undefined, program: AnalyzedProgram): FunctionValues {
-	const uses = program.names.usesOfSteering();
-	return uses === undefined ? NoFunctions : new FunctionValueSearch(program, uses).valuesOf(node, true);
+function functionsOf(program: AnalyzedProgram, search: (s: FunctionValueSearch) => Found): FunctionValues {
+	if(!program.names.maySteer()) {
+		return { steering: [], certain: false };
+	}
+	const { builtIns, definitions, unknown } = search(new FunctionValueSearch(program));
+	const steering = [...builtIns].filter(isSteering);
+	return { steering, certain: !unknown && definitions.size === 0 && steering.length > 0 && steering.length === builtIns.size };
+}
+
+/**
+ * What the expression `node` may evaluate to.
+ * @param byName - whether a string stands for the function it names, as for `do.call`
+ */
+function valuesOf(node: AstNode | undefined, program: AnalyzedProgram, byName = false): FunctionValues {
+	return functionsOf(program, s => s.search([node], nothingFound(byName ? node : undefined)));
 }
 
 /** What the variable or parameter bound at the node `definedAt` may hold, like `return` after `f <- return`. */
 function heldBy(definedAt: NodeId, program: AnalyzedProgram): FunctionValues {
-	const uses = program.names.usesOfSteering();
-	return uses === undefined ? NoFunctions : new FunctionValueSearch(program, uses).heldBy(program.names.idMap.get(definedAt));
-}
-
-/** Whether `changed` binds a name that a call in `kept` may stand for. */
-function rebindsCalled(kept: readonly RNode<ParentInformation>[], changed: readonly RNode<ParentInformation>[]): boolean {
-	const bound = new Set<BrandedIdentifier>();
-	RNode.visitAst(changed, node => {
-		const name = nameOf(writeOf(node)?.target);
-		if(name !== undefined) {
-			bound.add(name);
-		}
-		return false;
+	return functionsOf(program, s => {
+		const found = nothingFound();
+		return s.search(s.valuesBoundBy(program.names.boundAt(definedAt), found), found);
 	});
-	let found = false;
-	RNode.visitAst(bound.size === 0 ? [] : kept, node => {
-		const called = RFunctionCall.isNamed(node) ? Identifier.getName(node.functionName.content) : RBinaryOp.is(node) || RUnaryOp.is(node) ? node.operator : undefined;
-		found ||= called !== undefined && bound.has(called);
-		return found;
-	});
-	return found;
 }
 
 /** Whether what the statements in `kept` do may depend on those in `changed` by the functions their calls stand for. */
 function dependsOn(kept: readonly AstNode[], changed: readonly AstNode[], env: BuiltIns): boolean {
-	let steers = false;
 	const known = new Map<string, boolean>();
-	/* a body sees the packages attached after it */
+	const bound = new Set<BrandedIdentifier | undefined>();
 	let loads = false;
-	RNode.visitAst(changed, node => loads ||= loadOf(node, env) !== undefined);
-	RNode.visitAst(loads ? kept : [], node => steers ||= RFunctionDefinition.is(node));
 	/* a construct used as a value may reach any call from anywhere */
-	RNode.visitAst(changed.length === 0 ? [] : [...kept, ...changed], node => steers ||= namesSteering(node, env, known));
-	return steers || rebindsCalled(kept, changed);
+	let depends = false;
+	RNode.visitAst(changed, node => {
+		bound.add(nameOf(writeOf(node, env)?.target));
+		const name = RFunctionCall.calledName(node);
+		loads ||= name !== undefined && env.builtInFunctionOf(name)?.processorName === BuiltInProcName.Library;
+		depends ||= namesSteering(node, env, known);
+		return depends;
+	});
+	bound.delete(undefined);
+	RNode.visitAst(changed.length === 0 || depends ? [] : kept, node => {
+		const called = RFunctionCall.calledName(node) ?? (RBinaryOp.is(node) || RUnaryOp.is(node) ? node.operator : undefined);
+		/* a body sees the packages attached after it */
+		depends ||= namesSteering(node, env, known) || (loads && RFunctionDefinition.is(node)) || (called !== undefined && bound.has(Identifier.getName(called)));
+		return depends;
+	});
+	return depends;
 }
 
 /**
@@ -646,7 +564,6 @@ export const NameBindings = {
 	mayBeShadowed,
 	attachedLater,
 	valuesOf,
-	namedOrValuesOf,
 	heldBy,
 	isSteering,
 	builtInOf,

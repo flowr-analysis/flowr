@@ -223,7 +223,7 @@ function runHandedFunction<OtherInfo>(information: DataflowInformation, index: n
 		information = { ...information, exitPoints: [...information.exitPoints, { type: ExitPointType.Error, nodeId: rootId, cds: data.cds }] };
 	} else if(isTheCall) {
 		/* `do.call(return, list(3))` returns from the function it is in */
-		const { steering, certain } = NameBindings.namedOrValuesOf(arg.value, data);
+		const { steering, certain } = NameBindings.valuesOf(arg.value, data, true);
 		const jumps = steering.map(NameBindings.jumpOf).filter(isNotUndefined);
 		const cds = certain && jumps.length === 1 ? data.cds : withCds(data.cds, [{ id: rootId, when: true }]);
 		information = { ...information, exitPoints: [...information.exitPoints, ...jumps.map(type => ({ type, nodeId: rootId, cds }))] };

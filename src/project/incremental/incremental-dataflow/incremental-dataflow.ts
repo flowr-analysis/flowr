@@ -48,10 +48,10 @@ interface AnalysisAdditions {
 	/** the files the analysis read, with the content it read, as a change to one of them invalidates what it computed */
 	readonly considered: readonly (readonly [path: string, content: string | undefined])[];
 	/**
-	 * The configuration the analysis ran with, if it stayed the same, as what the analysis learns about the project
-	 * (e.g., the files a source call reads) may change the {@link ProjectKind} and with it the configuration.
+	 * The configuration the analysis started with. The files it read may change the {@link ProjectKind} and with it
+	 * the configuration, but they do so again for an analysis that starts the same and reads the same.
 	 */
-	readonly config:     FlowrConfig | undefined;
+	readonly config:     FlowrConfig;
 	/** what the files stated about the packages in use, see {@link FlowrAnalyzerDependenciesContext#fingerprint} */
 	readonly project:    string;
 	/** the packages the analysis attached, which join the dependencies of the project */
@@ -208,11 +208,6 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
 		}
 	}
 
-	/** The configuration of this analysis if it stayed the same so far, see {@link AnalysisAdditions#config}. */
-	private stableConfig(): FlowrConfig | undefined {
-		return this.ctx.config === this.config ? this.config : undefined;
-	}
-
 	/** Whether the analysis up to the given state would run the same now: with the same configuration, and reading the same files. */
 	private holds(state: AnalysisAdditions): boolean {
 		return state.config === this.config && state.project === this.ctx.deps.fingerprint() && this.unchangedReads(state.considered);
@@ -309,11 +304,18 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
 	private stateOf<T extends object>(changing: T, data: DataflowProcessorInformation<ParentInformation>, environment: Environment, before: number): T & AnalysisState {
 		return {
 			...this.copy({ ...changing, statementOrder: data.statementOrder, unreachable: data.unreachable }, data),
-			marks:      marksOf(environment),
-			addedNodes: nodesAddedSince(data.completeAst.idMap, before),
-			addedFiles: data.completeAst.ast.files.slice(this.initialFiles),
-			considered: this.ctx.files.consideredFilesList().slice(this.initialRead).map(p => [p, contentOf(this.ctx, p)] as const),
-			config:     this.stableConfig(),
+			marks: marksOf(environment),
+			...this.additionsTo(data.completeAst, before)
+		};
+	}
+
+	/** What the analysis added so far, with the nodes since the id map held `before` of them. */
+	private additionsTo(ast: NormalizedAst, before: number, requested?: ReadonlySet<string | undefined>): AnalysisAdditions {
+		return {
+			addedNodes: nodesAddedSince(ast.idMap, before),
+			addedFiles: ast.ast.files.slice(this.initialFiles),
+			considered: this.ctx.files.consideredFilesList().slice(this.initialRead).filter(p => !requested?.has(p)).map(p => [p, contentOf(this.ctx, p)] as const),
+			config:     this.config,
 			project:    this.ctx.deps.fingerprint(),
 			loaded:     this.ctx.deps.loadedByCode()
 		};
@@ -393,15 +395,7 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
 	public finalized(df: DataflowInformation): DataflowInformation {
 		if(this.reuses && this.stored !== undefined) {
 			const requested = new Set(this.files.map(f => f.filePath));
-			this.ctx.inc.storeDataflowSnapshot({ ...this.stored, finalized: {
-				df,
-				addedNodes: nodesAddedSince(this.ast.idMap, this.initialNodes),
-				addedFiles: this.ast.ast.files.slice(this.initialFiles),
-				considered: this.ctx.files.consideredFilesList().slice(this.initialRead).filter(p => !requested.has(p)).map(p => [p, contentOf(this.ctx, p)] as const),
-				config:     this.stableConfig(),
-				project:    this.ctx.deps.fingerprint(),
-				loaded:     this.ctx.deps.loadedByCode()
-			} });
+			this.ctx.inc.storeDataflowSnapshot({ ...this.stored, finalized: { df, ...this.additionsTo(this.ast, this.initialNodes, requested) } });
 		}
 		return df;
 	}

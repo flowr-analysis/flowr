@@ -99,7 +99,7 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 	public readonly meta:  FlowrAnalyzerMetaContext;
 	public readonly files: FlowrAnalyzerFilesContext;
 	public readonly deps:  FlowrAnalyzerDependenciesContext;
-	public readonly env:   FlowrAnalyzerEnvironmentContext;
+	public env:            FlowrAnalyzerEnvironmentContext;
 	public readonly inc:   FlowrAnalyzerIncrementalAnalysisContext;
 	/** class names of plugins that activated since the last reset; only filled when `config.repl.showPlugins` is set */
 	public readonly activatedPlugins = new Set<string>();
@@ -111,33 +111,21 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 	public readonly plugins:    ReadonlyMap<PluginType, readonly FlowrAnalyzerPlugin[]>;
 	/** the configuration as given, i.e. before {@link FlowrConfig.specializeConfig} is applied */
 	public readonly baseConfig: FlowrConfig;
-	/** {@link baseConfig}, specialized for {@link _configKind} */
-	private _config:            FlowrConfig;
-	/** the {@link ProjectKind} {@link _config} holds, `undefined` as long as it has to be resolved */
-	private _configKind:        ProjectKind | undefined;
+	/** the {@link config} per project kind it is specialized for, so that a kind always has the same object (`undefined` if not specialized) */
+	private configs = new Map<ProjectKind | undefined, FlowrConfig>();
 	/** set while classifying, as the classification must not read the config it decides, see {@link kindToSpecializeFor} */
 	private _classifying = false;
 
 	/** accumulated runtime overrides from {@link updateConfig}, applied on top of the specialized config so they always win */
 	private runtimeOverrides: DeepPartial<FlowrConfig> | undefined;
-	/** memoized {@link config}: {@link specializedConfig} merged with {@link runtimeOverrides} */
-	private _effective:       FlowrConfig | undefined;
 	private _appliedLogLevel: LogLevelName | undefined;
-	/** the specialized object {@link _effective} was built from, for identity-based invalidation on a kind change */
-	private _effectiveOf:     FlowrConfig | undefined;
 
 	/**
 	 * {@link baseConfig} specialized for the project {@link ProjectKind}, with any {@link updateConfig|runtime
 	 * overrides} applied on top (those win over both base and specialization).
 	 */
 	public get config(): FlowrConfig {
-		const specialized = this.specializedConfig();
-		if(this.runtimeOverrides !== undefined && (this._effective === undefined || this._effectiveOf !== specialized)) {
-			// a fresh object, so neither the shared base nor the memoized specialized config is mutated
-			this._effective = mergeOverwrite(specialized, this.runtimeOverrides) as FlowrConfig;
-			this._effectiveOf = specialized;
-		}
-		const cfg = this.runtimeOverrides === undefined ? specialized : this._effective ?? specialized;
+		const cfg = this.specializedConfig();
 		if(cfg.logLevel !== undefined && cfg.logLevel !== this._appliedLogLevel) {
 			this._appliedLogLevel = cfg.logLevel;
 			setLogLevel(cfg.logLevel);
@@ -145,17 +133,18 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 		return cfg;
 	}
 
-	/** {@link baseConfig} with the {@link FlowrConfig.specializeConfig} of the project's kind applied ({@link FlowrConfig.forKind}), resolved once per kind. */
 	private specializedConfig(): FlowrConfig {
-		if(this.baseConfig.specializeConfig === undefined || this._classifying) {
-			return this.baseConfig;
+		const kind = this.baseConfig.specializeConfig === undefined || this._classifying ? undefined : this.kindToSpecializeFor();
+		let config = this.configs.get(kind);
+		if(config === undefined) {
+			config = kind === undefined ? this.baseConfig : FlowrConfig.forKind(this.baseConfig, kind);
+			if(this.runtimeOverrides !== undefined) {
+				// a fresh object, so the shared base is not mutated
+				config = mergeOverwrite(config, this.runtimeOverrides) as FlowrConfig;
+			}
+			this.configs.set(kind, config);
 		}
-		const kind = this.kindToSpecializeFor();
-		if(this._configKind !== kind) {
-			this._configKind = kind;
-			this._config = FlowrConfig.forKind(this.baseConfig, kind);
-		}
-		return this._config;
+		return config;
 	}
 
 	/**
@@ -165,10 +154,9 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 	 */
 	public updateConfig(update: DeepPartial<FlowrConfig>): void {
 		const overrides = this.runtimeOverrides;
-		const effective = this._effective;
-		const effectiveOf = this._effectiveOf;
+		const configs = this.configs;
 		this.runtimeOverrides = mergeOverwrite(this.runtimeOverrides ?? {}, update);
-		this._effective = undefined; // recompute on next `config` access
+		this.configs = new Map(); // recompute on next `config` access
 		try {
 			const { error } = FlowrConfig.Schema.validate(this.config, { allowUnknown: false, abortEarly: false });
 			if(error) {
@@ -176,17 +164,33 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 			}
 		} catch(e) {
 			this.runtimeOverrides = overrides;
-			this._effective = effective;
-			this._effectiveOf = effectiveOf;
+			this.configs = configs;
 			throw e;
 		}
+		this.configChanged();
 	}
 
-	/** Discards every {@link updateConfig} override made so far, reverting {@link config} back to {@link baseConfig} (specialized for the project kind). */
+	/**
+	 * Discards every {@link updateConfig} override made so far, reverting {@link config} back to {@link baseConfig} (specialized for the project kind).
+	 * This is the configuration the context was created with, *not* the {@link FlowrConfig.default|default one} of flowR.
+	 */
 	public resetConfig(): void {
 		this.runtimeOverrides = undefined;
-		this._effective = undefined;
-		this._effectiveOf = undefined;
+		this.configs = new Map();
+		this.configChanged();
+	}
+
+	/** Pass the new configuration on to whatever read the one before, and drop what was decided by it. */
+	private configChanged(): void {
+		this.projectChanged();
+		const { gas, project, semantics } = this.config;
+		this.gas.configure(gas);
+		if(this.env.builtInsConfig !== semantics.environment.overwriteBuiltIns) {
+			this.env = new FlowrAnalyzerEnvironmentContext(this);
+		}
+		if(!project.resolveUnknownPathsOnDisk) {
+			this.files.forgetFoundOnDisk();
+		}
 	}
 
 	/** The project kind the effective {@link config} is specialized for, plus the overrides it applies, or `undefined` when no specialization is in effect. */
@@ -218,7 +222,6 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 			: plugins as ReadonlyMap<PluginType, readonly FlowrAnalyzerPlugin[]>;
 		this.plugins = byType;
 		this.baseConfig = config;
-		this._config = config;
 		const loadingOrder = new FlowrAnalyzerLoadingOrderContext(this, byType.get(PluginType.LoadingOrder) as FlowrAnalyzerLoadingOrderPlugin[]);
 		this.files = new FlowrAnalyzerFilesContext(this, loadingOrder, (byType.get(PluginType.ProjectDiscovery) ?? []) as FlowrAnalyzerProjectDiscoveryPlugin[],
 			(byType.get(PluginType.FileLoad) ?? []) as FlowrAnalyzerFilePlugin[]);
@@ -239,6 +242,9 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 			this.activatedPlugins.add(plugin);
 		}
 
+		if(source.runtimeOverrides !== undefined) {
+			this.updateConfig(source.runtimeOverrides);
+		}
 		this.files.fork(source.files, options);
 		this.inc.fork(source.inc);
 		this.gas.fork(source.gas);
@@ -301,17 +307,23 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 	/** delegate request addition */
 	public addRequests(requests: readonly RAnalysisRequest[]): void {
 		this.files.addRequests(requests);
-		this.gas.reset();
+		this.projectChanged(!this.files.missedFile && requests.every(r => r.request === 'text' || (r.request === 'file' && /\.R$/i.test(r.content))));
 	}
 
-	public addFile(f: string | FlowrFileProvider | RParseRequestFromFile, roles?: readonly FileRole[]): void {
-		this.files.addFile(f, roles);
-		this.gas.reset();
+	public addFile(f: string | FlowrFileProvider | RParseRequestFromFile, roles?: readonly FileRole[]): FlowrFileProvider | undefined {
+		const added = this.files.addFile(f, roles);
+		this.projectChanged();
+		return added;
 	}
 
 	public addFiles(f: (string | FlowrFileProvider | RParseRequestFromFile)[]): void {
 		this.files.addFiles(f);
-		this.gas.reset();
+		this.projectChanged();
+	}
+
+	/** Tell everyone that the results so far, including those the analyzer caches, do not hold for the project anymore. */
+	public projectChanged(onlyExtend = false): void {
+		(this._analyzer ?? this).receive({ type: InvalidationEventType.ProjectChange, onlyExtend });
 	}
 
 	/**
@@ -342,6 +354,9 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 	}
 
 	receive(event: InvalidationEvent): void {
+		if(event.type === InvalidationEventType.SingleFileInvalidate && this.files.describesProject(event.filePath)) {
+			this.inc.forgetDataflow();
+		}
 		this.meta.receive(event);
 		this.files.receive(event);
 		this.deps.receive(event);

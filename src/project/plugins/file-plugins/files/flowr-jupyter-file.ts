@@ -15,6 +15,7 @@ export class FlowrJupyterFile extends FlowrFile implements RecordsRuns {
 	 */
 	constructor(private readonly wrapped: FlowrFileProvider<string>) {
 		super(wrapped.path(), wrapped.roles ? [...wrapped.roles, FileRole.Source] : [FileRole.Source]);
+		this.readFrom(wrapped);
 	}
 
 	/** The text of the document itself, as its content is only the code it holds. */

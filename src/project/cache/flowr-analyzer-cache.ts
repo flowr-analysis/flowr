@@ -78,6 +78,7 @@ export class FlowrAnalyzerCache<Parser extends KnownParser> extends FlowrCache<A
 		for(const file of files ?? []) {
 			file.parsed?.delete?.();
 		}
+		this.args.context.inc.forgetParseResults();
 	}
 
 	public override receive(event: InvalidationEvent): void {
@@ -89,6 +90,7 @@ export class FlowrAnalyzerCache<Parser extends KnownParser> extends FlowrCache<A
 		switch(type) {
 			case InvalidationEventType.Full:
 			case InvalidationEventType.SingleFileInvalidate:
+			case InvalidationEventType.ProjectChange:
 				this.initCacheProviders();
 				break;
 			default:
@@ -106,11 +108,11 @@ export class FlowrAnalyzerCache<Parser extends KnownParser> extends FlowrCache<A
 	}
 
 	private async runTapeUntil<T>(force: boolean | undefined, until: () => T | undefined): Promise<T> {
-		if(!this.args.context.files.hasRequests()) {
-			throw new NoCodeError(this.args.context.files);
-		}
 		/* one tape: a second caller, as `analyzer.normalize()` while `analyzer.dataflow()` still runs, waits for the steps before */
 		const run = this.running.then(() => {
+			if(!this.args.context.files.hasRequests()) {
+				throw new NoCodeError(this.args.context.files);
+			}
 			if(force) {
 				this.reset();
 			}
@@ -220,7 +222,10 @@ export class FlowrAnalyzerCache<Parser extends KnownParser> extends FlowrCache<A
 	public fork(source: FlowrAnalyzerCache<KnownParser>, options?: ForkOptions): void {
 		const target = this.get();
 		target.normalize = source.peekNormalize();
-		target.parse = source.peekParse();
+		const parse = source.peekParse();
+		/* each analyzer frees and edits its own trees */
+		target.parse = isTreeSitterParse(parse) ? { ...parse, files: parse.files.map(f => ({ ...f, parsed: f.parsed.copy() })) } : parse;
+		this.storeIncrementalSnapshotIfAvailable();
 
 		if(options?.forkDataflow ?? true) {
 			target.dataflow = source.peekDataflow();
@@ -251,10 +256,16 @@ export class FlowrAnalyzerCache<Parser extends KnownParser> extends FlowrCache<A
 	 * @param force - Do not use the cache, instead force new analyses.
 	 */
 	public async callGraph(force?: boolean): Promise<CallGraph> {
-		if(!this.callGraphCache || force) {
-			this.callGraphCache = CallGraph.compute((await this.dataflow(force)).graph);
+		if(this.callGraphCache && !force) {
+			return this.callGraphCache;
 		}
-		return this.callGraphCache;
+		const { graph } = await this.dataflow(force);
+		const callGraph = CallGraph.compute(graph);
+		/* the project may have changed in the meantime */
+		if(this.peekDataflow()?.graph === graph) {
+			this.callGraphCache = callGraph;
+		}
+		return callGraph;
 	}
 
 	/**

@@ -23,6 +23,7 @@ import { DfEdge, EdgeType } from '../../../../../src/dataflow/graph/edge';
 import { FlowrAnalyzerPackageVersionsPlugin } from '../../../../../src/project/plugins/package-version-plugins/flowr-analyzer-package-versions-plugin';
 import { SemVer } from 'semver';
 import { label } from '../../../_helper/label';
+import { testAnalyzerBuilder } from '../../../_helper/analyzer';
 import { setMinLevelOfAllLogs } from '../../../_helper/log';
 import { LogLevel } from '../../../../../src/util/log';
 
@@ -505,6 +506,33 @@ describe('version selection for a constrained CRAN dependency (solver.sigdb.vers
 	versionCase('a per-package override forces an exact version (oldest policy)', '>= 1.2.0', selectionConfig(VersionSelection.Oldest, { multi: '2.0.0' }), '2.0.0');
 	/* the tree-sitter parser exposes no installedPackageVersions, so `system` gracefully falls back to newest */
 	versionCase('system selection with no R available falls back to newest-satisfying', '>= 1.2.0', selectionConfig(VersionSelection.System), '2.0.0');
+
+	/* `current` and `history` are databases of their own, with the older releases only in the latter */
+	test.for<[name: string, selection: VersionSelection, installed: string | undefined, constraint: string, expected: string, override?: string]>([
+		['newest takes the first database that fits', VersionSelection.Newest, undefined, '>= 1.2.0', '2.0.0'],
+		['newest goes on to the next one if none fits', VersionSelection.Newest, undefined, '< 2.0.0', '1.5.0'],
+		['oldest looks at all of them', VersionSelection.Oldest, undefined, '>= 1.2.0', '1.5.0'],
+		['system finds the installed version in a later one', VersionSelection.System, '1.0.0', '>= 1.2.0', '1.0.0'],
+		['system falls back to newest for an unknown version', VersionSelection.System, '0.1.0', '>= 1.2.0', '2.0.0'],
+		['an override finds its version in a later one', VersionSelection.Newest, undefined, '>= 1.2.0', '1.0.0', '1.0.0']
+	])('over several databases: %s', async([, selection, installed, constraint, expected, override]) => {
+		const only = (...versions: string[]) => {
+			const b = new SigDbBuilder();
+			b.addPackage('multi', { latest: versions[versions.length - 1], downloads: 7 });
+			for(const v of versions) {
+				b.addVersion('multi', v, { cran: true, functions: [expFn('mfn')] });
+			}
+			return SigDatabase.fromMemory(b.build({ date: '2026-05-23', generated: 0 }));
+		};
+		const plugin = new FlowrAnalyzerPackageVersionsSigDbPlugin(only('2.0.0'), only('1.0.0', '1.5.0'));
+		if(installed !== undefined) {
+			(plugin as unknown as { installedVersions: ReadonlyMap<string, string> }).installedVersions = new Map([['multi', installed]]);
+		}
+		const analyzer = await testAnalyzerBuilder(ts, { config: selectionConfig(selection, override === undefined ? undefined : { multi: override }), sigDb: false }).registerPlugins(plugin).build();
+		analyzer.addRequest('file://' + writePackageProject('link-several-', `Imports: multi (${constraint})\n`, 'library(multi)\nmfn()\n'));
+		await analyzer.dataflow();
+		expect(analyzer.inspectContext().deps.getDependency('multi')?.resolvedVersion).toBe(expected);
+	});
 }));
 
 describe('auto-attach the project\'s declared DESCRIPTION dependencies (solver.sigdb.linkDescriptionDependencies)', withTreeSitter(ts => {

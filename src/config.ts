@@ -1208,7 +1208,10 @@ export function globalConfigFilePath(): string {
 	return path.join(base, 'flowr.json');
 }
 
-/** Persist `dbPath` into `solver.sigdb.additionalPaths` in the global config (creating it, preserving the user's raw JSON); idempotent, returns the file written. */
+/**
+ * Persist `dbPath` as the first of `solver.sigdb.additionalPaths` in the global config (creating it, preserving the user's raw JSON);
+ * idempotent, returns the file written. The first database that knows a package answers for it, so a newer download has to lead.
+ */
 export function persistSigDbPathToGlobalConfig(dbPath: string): string {
 	const file = globalConfigFilePath();
 	let raw: object = {};
@@ -1219,7 +1222,7 @@ export function persistSigDbPathToGlobalConfig(dbPath: string): string {
 	}
 	const current: unknown = getOnPath(raw, 'solver.sigdb.additionalPaths');
 	const paths = Array.isArray(current) ? current as string[] : [];
-	setOnPath(raw, 'solver.sigdb.additionalPaths', uniqueArray([...paths, dbPath]));
+	setOnPath(raw, 'solver.sigdb.additionalPaths', uniqueArray([dbPath, ...paths]));
 	fs.mkdirSync(path.dirname(file), { recursive: true });
 	fs.writeFileSync(file, JSON.stringify(raw, null, '\t') + '\n');
 	return file;

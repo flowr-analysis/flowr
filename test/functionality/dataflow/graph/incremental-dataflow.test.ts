@@ -40,12 +40,12 @@ describe('incremental dataflow', () => {
 
 	describe('sourced files', () => {
 		const main = 'x <- 1\nsource("helper.R")\ny <- helper_value';
-		/* the first source call lets the analyzer learn that the project has a second file, which classifies it anew and changes the configuration */
+		/* reading the sourced file changes the project kind and with it the configuration, but it does so in every analysis */
 		assertIncrementalSequence('append after sourcing', [
 			{ files: { 'main.R': main, 'helper.R': 'helper_value <- x' } },
-			{ files: { 'main.R': `${main}\nprint(y)`, 'helper.R': 'helper_value <- x' }, applied: false },
+			{ files: { 'main.R': `${main}\nprint(y)`, 'helper.R': 'helper_value <- x' }, applied: true },
 			{ files: { 'main.R': `${main}\nprint(y)\nz <- y`, 'helper.R': 'helper_value <- x' }, applied: true }
-		]);
+		], { fresh: true });
 		assertIncrementalSequence('change the sourced file only', [
 			{ files: { 'main.R': main, 'helper.R': 'helper_value <- x' } },
 			{ files: { 'main.R': main, 'helper.R': 'helper_value <- 2' }, applied: false }
@@ -57,10 +57,10 @@ describe('incremental dataflow', () => {
 		assertIncrementalSequence('add a source call', [
 			{ files: { 'main.R': 'x <- 1', 'helper.R': 'helper_value <- x' } },
 			{ files: { 'main.R': 'x <- 1\nsource("helper.R")', 'helper.R': 'helper_value <- x' }, type: IncrementalUpdateType.AddedAtEnd, applied: true },
-			{ files: { 'main.R': 'x <- 1\nsource("helper.R")\nprint(helper_value)', 'helper.R': 'helper_value <- x' }, applied: false },
+			{ files: { 'main.R': 'x <- 1\nsource("helper.R")\nprint(helper_value)', 'helper.R': 'helper_value <- x' }, applied: true },
 			{ files: { 'main.R': 'x <- 1\nsource("helper.R")\nprint(helper_value)\ny <- 2', 'helper.R': 'helper_value <- x' }, applied: true },
 			{ files: { 'main.R': 'x <- 1', 'helper.R': 'helper_value <- x' } }
-		]);
+		], { fresh: true });
 	});
 
 	describe('multiple requested files', () => {

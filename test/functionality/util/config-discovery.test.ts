@@ -2,7 +2,7 @@ import { afterAll, assert, beforeAll, describe, test, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { FlowrConfig } from '../../../src/config';
+import { FlowrConfig, persistSigDbPathToGlobalConfig } from '../../../src/config';
 import { ProjectKind } from '../../../src/project/context/project-kind';
 import { label } from '../_helper/label';
 
@@ -141,5 +141,31 @@ describe('Project config trust', () => {
 		}
 		walk(FlowrConfig.Schema.describe(), []);
 		assert.deepStrictEqual(unclassified, [], 'classify these options in the config schema (securitySensitive) or in this test');
+	});
+});
+
+describe('persistSigDbPathToGlobalConfig', () => {
+	// one synchronous body, so no other test sees the changed environment
+	test(label('the database recorded last is searched first, once, and the rest of the config stays', [], ['other']), () => {
+		const home = fs.mkdtempSync(path.join(os.tmpdir(), 'flowr-config-sigdb-'));
+		const oldHome = process.env.FLOWR_CONFIG_HOME;
+		process.env.FLOWR_CONFIG_HOME = home;
+		try {
+			const file = path.join(home, 'flowr.json');
+			const recorded = (): unknown => JSON.parse(fs.readFileSync(file, 'utf-8'));
+			fs.writeFileSync(file, JSON.stringify({ ignoreSourceCalls: true }));
+			assert.strictEqual(persistSigDbPathToGlobalConfig('/v1'), file);
+			persistSigDbPathToGlobalConfig('/v2');
+			assert.deepStrictEqual(recorded(), { ignoreSourceCalls: true, solver: { sigdb: { additionalPaths: ['/v2', '/v1'] } } });
+			persistSigDbPathToGlobalConfig('/v1');
+			assert.deepStrictEqual(recorded(), { ignoreSourceCalls: true, solver: { sigdb: { additionalPaths: ['/v1', '/v2'] } } });
+		} finally {
+			if(oldHome === undefined) {
+				delete process.env.FLOWR_CONFIG_HOME;
+			} else {
+				process.env.FLOWR_CONFIG_HOME = oldHome;
+			}
+			fs.rmSync(home, { recursive: true, force: true });
+		}
 	});
 });

@@ -10,7 +10,7 @@ import { availableVersionEntries, SigDatabase, SigDatabaseSet, getSharedSigSourc
 import { SigDbExt, type LibraryExports } from '../../sigdb/schema';
 import { defaultSigDbPaths } from '../../sigdb/manifest';
 import { resolveSource } from '../../sigdb/decompress';
-import { compressedExtOf } from '../../sigdb/codec';
+import { CompressedExtPattern, compressedExtOf } from '../../sigdb/codec';
 import { log } from '../../../util/log';
 import { FileRole } from '../../context/flowr-file';
 import { isSigDbEnabled, resolveAssumedRVersion, VersionSelection, type FlowrConfig } from '../../../config';
@@ -19,6 +19,7 @@ import { baseRPackages } from '../../../util/r-base-packages';
 import { DefaultMap } from '../../../util/collections/defaultmap';
 import { BoundedMap } from '../../../util/collections/bounded-map';
 import { uniqueArray } from '../../../util/collections/arrays';
+import { isNotUndefined } from '../../../util/assert';
 import { RReexports } from '../../../data/r-reexports.generated';
 import { SecureMode } from '../../../util/secure-mode';
 import { Record } from '../../../util/record';
@@ -58,6 +59,9 @@ export const sigDbLog = log.getSubLogger({ name: SigDbPluginName });
 
 /** an opened signature source, or a local file path (a plain `.sigs.ndjson`, or a `.br`/manifest via {@link FlowrAnalyzerPackageVersionsSigDbPlugin.preload}) */
 export type SigDbSource = PackageSignatureSource | string;
+
+/** a manifest or a bundle, in any of the codecs we can read */
+const DatabaseFilePattern = new RegExp(`\\.(?:manifest\\.json|sigs\\.ndjson)${CompressedExtPattern}$`);
 
 /** additional sources from `$FLOWR_SIGDB` (path-delimiter separated), consulted after the explicit ones */
 function envSources(): string[] {
@@ -294,7 +298,7 @@ export class FlowrAnalyzerPackageVersionsSigDbPlugin extends FlowrAnalyzerPackag
 			// `additionalPaths` from the config are prioritized
 			const extra = (config ?? this.analyzerCtx?.config)?.solver.sigdb.additionalPaths ?? [];
 			sources.push(...defaultSigDbPaths(extra));
-			sources.push(...extra.filter(p => /\.(manifest\.json|sigs\.ndjson)(\.br|\.gz)?$/.test(p)));
+			sources.push(...extra.filter(p => DatabaseFilePattern.test(p)));
 		}
 		return sources;
 	}
@@ -340,7 +344,7 @@ export class FlowrAnalyzerPackageVersionsSigDbPlugin extends FlowrAnalyzerPackag
 	}
 
 	/**
-	 * Open every source, including compressed bundles (`.br`/`.gz`) and manifests (`*.manifest.json`).
+	 * Open every source, including compressed bundles (`.br`/`.zst`/`.gz`) and manifests (`*.manifest.json`).
 	 * Call once at the analyzer boundary so resolution can fall through to them.
 	 */
 	public async preload(): Promise<void> {
@@ -400,11 +404,15 @@ export class FlowrAnalyzerPackageVersionsSigDbPlugin extends FlowrAnalyzerPackag
 		const override = Record.get(sigdb?.versionOverrides, name);
 		const selection = sigdb?.versionSelection ?? VersionSelection.Newest;
 		const range = existing?.derivedRange;
-		let fallback: LibraryExports | undefined;
-		for(const src of this.loadSources()) {
-			if(!src.has(name)) {
-				continue;
+		const sources = this.loadSources().filter(s => s.has(name));
+		if(override === undefined && sources[0]?.isBaseR(name) === false) {
+			const info = this.selectAcross(sources.filter(s => !s.isBaseR(name)), name, range, selection);
+			if(info) {
+				return this.toResolvedPackage(name, info);
 			}
+		}
+		let fallback: LibraryExports | undefined;
+		for(const src of sources) {
 			// base R always resolves against the assumed R version, independent of override/selection
 			if(src.isBaseR(name)) {
 				const info = src.lookup(name, this.baseVersionFor(src, name)) ?? src.lookup(name);
@@ -416,14 +424,15 @@ export class FlowrAnalyzerPackageVersionsSigDbPlugin extends FlowrAnalyzerPackag
 			}
 			// a per-package override wins over both the constraint and the newest/oldest/system policy
 			if(override !== undefined) {
-				const info = src.lookup(name, override);
+				// asked for a version it lacks, a source may answer with its newest
+				const info = src.hasVersion(name, override) ? src.lookup(name, override) : undefined;
 				if(info) {
 					return this.toResolvedPackage(name, info);
 				}
 				fallback ??= src.lookup(name);
 				continue;
 			}
-			const info = this.selectVersion(src, name, range, selection);
+			const info = this.newestSatisfying(src, name, range);
 			if(info) {
 				return this.toResolvedPackage(name, info);
 			}
@@ -437,20 +446,20 @@ export class FlowrAnalyzerPackageVersionsSigDbPlugin extends FlowrAnalyzerPackag
 		return undefined;
 	}
 
-	/** the concrete export view for a non-base package under the active {@link VersionSelection} policy, or `undefined` if none satisfies */
-	private selectVersion(src: PackageSignatureSource, name: BrandedNamespace, range: Range | undefined, selection: VersionSelection): LibraryExports | undefined {
+	/**
+	 * The version a {@link VersionSelection} other than `newest` asks for, whichever source has it: the older releases are
+	 * usually in another database (`history`) than the current one. `undefined` leaves the choice to {@link newestSatisfying}.
+	 */
+	private selectAcross(sources: readonly PackageSignatureSource[], name: BrandedNamespace, range: Range | undefined, selection: VersionSelection): LibraryExports | undefined {
 		if(selection === VersionSelection.System) {
+			// the version that actually runs on this system (even if outside the declared constraint), if it is installed and known
 			const installed = this.installedVersions?.get(name);
-			const info = installed !== undefined ? src.lookup(name, installed) : undefined;
-			if(info) {
-				return info;   // the version that actually runs on this system (even if outside the declared constraint)
-			}
-			// not installed, not in the db, or no R available: fall through to newest-satisfying
+			return installed === undefined ? undefined : sources.find(s => s.hasVersion(name, installed))?.lookup(name, installed);
+		} else if(selection === VersionSelection.Oldest) {
+			return sources.map(s => this.oldestSatisfying(s, name, range)).filter(isNotUndefined)
+				.reduce<LibraryExports | undefined>((a, b) => a !== undefined && RVersion.compare(a.version, b.version) <= 0 ? a : b, undefined);
 		}
-		if(selection === VersionSelection.Oldest) {
-			return this.oldestSatisfying(src, name, range);
-		}
-		return this.newestSatisfying(src, name, range);
+		return undefined;
 	}
 
 	/**

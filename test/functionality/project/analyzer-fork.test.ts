@@ -2,6 +2,8 @@ import { assert, describe, test } from 'vitest';
 import { withTreeSitter } from '../_helper/shell';
 import { FlowrAnalyzerBuilder } from '../../../src/project/flowr-analyzer-builder';
 import { FlowrInlineTextFile } from '../../../src/project/context/flowr-file';
+import type { Tree } from 'web-tree-sitter';
+import type { ParseStepOutput } from '../../../src/r-bridge/parser';
 import type { FlowrAnalyzer } from '../../../src/project/flowr-analyzer';
 
 async function graph(analyzer: FlowrAnalyzer, force = true) {
@@ -92,6 +94,29 @@ describe('Analyzer', withTreeSitter(parser => {
 
 		b.addRequest('y <- x + 2');
 		assert.deepStrictEqual(await graph(b), await analyze(aFile, bFile));
+	});
+
+	test.each(['source', 'fork'] as const)('resetting the %s keeps the parse trees of the other', async(which) => {
+		const source = await new FlowrAnalyzerBuilder().setParser(parser).build();
+		source.addRequest('x <- 1');
+		await source.parse();
+		const fork = await source.fork();
+		const [reset, other] = which === 'source' ? [source, fork] : [fork, source];
+		reset.reset();
+		const { files } = await other.parse() as unknown as ParseStepOutput<Tree>;
+		assert.strictEqual(files[0].parsed.rootNode.text, 'x <- 1');
+	});
+
+	test('incremental parsing in a fork leaves the trees of its source be', async() => {
+		const source = await new FlowrAnalyzerBuilder().setParser(parser).configure('incremental.alwaysIncremental', true).build();
+		source.addFile(new FlowrInlineTextFile('a.R', 'x <- 1'));
+		source.addRequest({ request: 'file', content: 'a.R' });
+		await source.parse();
+		const fork = await source.fork({ decoupleFiles: true });
+		fork.updateFile('a.R', 'longer <- 1');
+		assert.strictEqual((await fork.normalize()).ast.files[0].root.children[0].lexeme, '<-');
+		const { files } = await source.parse() as unknown as ParseStepOutput<Tree>;
+		assert.strictEqual(files[0].parsed.rootNode.endIndex, 'x <- 1'.length);
 	});
 
 	test('forks reuse the dataflow by default', async() => {

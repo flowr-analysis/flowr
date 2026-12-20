@@ -18,6 +18,8 @@ export class FlowrRMarkdownFile extends FlowrFile {
 	private mergedCode?: string;
 
 	private readonly included: string[] = [];
+	/** the code each `child` option stood for when it was spliced in */
+	private readonly children = new Map<string, string | undefined>();
 
 	/**
 	 * Prefer the static {@link FlowrRMarkdownFile.from} method
@@ -26,6 +28,12 @@ export class FlowrRMarkdownFile extends FlowrFile {
 	 */
 	constructor(private readonly wrapped: FlowrFileProvider<string>, private readonly context: FlowrAnalyzerContext) {
 		super(wrapped.path(), wrapped.roles ? [...wrapped.roles, FileRole.Source] : [FileRole.Source]);
+		this.readFrom(wrapped);
+	}
+
+	protected override unload(): void {
+		super.unload();
+		this.data = undefined;
 	}
 
 	/** Gets the parsed R Markdown information */
@@ -67,27 +75,41 @@ export class FlowrRMarkdownFile extends FlowrFile {
 	/** Postprocess blocks with options like child='other.Rmd' */
 	private postProcessCodeBlocks() {
 		guard(this.data !== undefined);
+		this.included.length = 0;
+		this.children.clear();
 		for(const block of this.data.blocks) {
 			const childOpt = block.options.get('child');
-			const childPath = childOpt === undefined ? undefined : findSource(this.context.config.solver.resolveSource, childOpt, {
-				ctx:            this.context,
-				referenceChain: [this.path()]
-			});
-			if(childPath === undefined || childPath.length === 0) {
+			if(childOpt === undefined) {
 				continue;
 			}
-			if(childPath.length > 1) {
-				log.warn(`Found more than one path for child '${childOpt}' in rmd file '${this.path()}'. Only using the first path: '${childPath[0]}'`);
+			const child = this.resolveChild(childOpt);
+			const code = child && FlowrRMarkdownFile.from(child, this.context).content().toString();
+			this.children.set(childOpt, code);
+			if(child !== undefined && code !== undefined) {
+				this.included.push(child.path());
+				block.code = code;
 			}
-			// register but do not request, the content is spliced in here
-			const rawChildFile = (this.context.files.getFileByPath(childPath[0])
-				?? this.context.files.addFile(childPath[0])) as FlowrFileProvider<string> | undefined;
-			if(rawChildFile !== undefined) {
-				this.included.push(childPath[0]);
-				block.code = FlowrRMarkdownFile.from(rawChildFile, this.context).content().toString();
-			} else {
-				log.warn(`Child file '${childPath[0]}' of '${this.path()}' did not load as RMD.`);
-			}
+		}
+	}
+
+	private resolveChild(child: string): FlowrFileProvider<string> | undefined {
+		const paths = findSource(this.context.config.solver.resolveSource, child, { ctx: this.context, referenceChain: [this.path()] }) ?? [];
+		if(paths.length > 1) {
+			log.warn(`Found more than one path for child '${child}' in rmd file '${this.path()}'. Only using the first path: '${paths[0]}'`);
+		}
+		// register but do not request, the content is spliced in by the parent
+		return paths.length === 0 ? undefined
+			: (this.context.files.getFileByPath(paths[0]) ?? this.context.files.addFile(paths[0])) as FlowrFileProvider<string> | undefined;
+	}
+
+	public isOutdated(): boolean {
+		try {
+			return this.data !== undefined && this.children.entries().some(([option, code]) => {
+				const child = this.resolveChild(option);
+				return (child && FlowrRMarkdownFile.from(child, this.context).content().toString()) !== code;
+			});
+		} catch{
+			return true;
 		}
 	}
 

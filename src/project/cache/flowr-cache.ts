@@ -4,17 +4,21 @@ import type { StringableContent } from '../context/flowr-file';
 /**
  * Invalidation events describe how the cached analyzer state became stale.
  *
- * The current codebase triggers these events in two main ways:
+ * The current codebase triggers these events in three main ways:
  * - {@link InvalidationEventType.Full}: emitted by explicit reset flows such as
  *   {@link FlowrAnalyzerContext#reset} or {@link FlowrAnalyzerCache#reset}. Use this
  *   when the whole project state should be treated as stale.
  * - {@link InvalidationEventType.SingleFileInvalidate}: emitted by
  *   {@link FlowrFile#invalidate}, including {@link FlowrInlineTextFile#updateInlineContent},
  *   when one known file changed.
+ * - {@link InvalidationEventType.ProjectChange}: emitted when files, requests, or dependencies
+ *   are added to the {@link FlowrAnalyzerContext}. Plugins that run as part of
+ *   an analysis add to {@link FlowrAnalyzerContext#files} directly, which does not restart the analysis.
  */
 export const enum InvalidationEventType {
 	Full = 'full',
 	SingleFileInvalidate = 'single-file-invalidate',
+	ProjectChange = 'project-change',
 }
 
 /**
@@ -31,8 +35,16 @@ export interface SingleFileInvalidationEvent<Content extends StringableContent =
 	readonly filePath:   string;
 }
 
+/** Invalidation event for files, requests, or dependencies added to the project. */
+export interface ProjectChangeInvalidationEvent {
+	readonly type:       InvalidationEventType.ProjectChange;
+	/** whether these are only further scripts to analyze, which no analysis so far looked for */
+	readonly onlyExtend: boolean;
+}
+
 export type InvalidationEvent<Content extends StringableContent = StringableContent> =
 	{ type: InvalidationEventType.Full }
+ |  ProjectChangeInvalidationEvent
  |  SingleFileInvalidationEvent<Content>;
 
 export type InvalidationEventHandler<Content extends StringableContent = StringableContent> = (event: InvalidationEvent<Content>) => void;
@@ -43,7 +55,7 @@ export interface InvalidationEventReceiver<Content extends StringableContent = S
 
 /**
  * The {@link InvalidationEventReceiver.receive} of every context that only caches project-wide state: a full
- * invalidation drops it, a single changed file leaves it valid.
+ * invalidation drops it, a change of the project leaves it valid.
  * @param target - The receiver whose state is dropped.
  */
 export function resetOnFullInvalidation(target: { reset(): void }, event: InvalidationEvent): void {
@@ -53,6 +65,7 @@ export function resetOnFullInvalidation(target: { reset(): void }, event: Invali
 			target.reset();
 			break;
 		case InvalidationEventType.SingleFileInvalidate:
+		case InvalidationEventType.ProjectChange:
 			break;
 		default:
 			assertUnreachable(type);
@@ -77,6 +90,7 @@ export abstract class FlowrCache<Cache> implements InvalidationEventReceiver {
 		switch(type) {
 			case InvalidationEventType.Full:
 			case InvalidationEventType.SingleFileInvalidate:
+			case InvalidationEventType.ProjectChange:
 				this.value = undefined;
 				break;
 			default:

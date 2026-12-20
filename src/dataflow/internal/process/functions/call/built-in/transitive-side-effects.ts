@@ -50,7 +50,7 @@ import { NodeValue } from '../../../../../eval/resolve/node-value';
 import { RValue } from '../../../../../eval/values/r-value';
 import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { removedNameOf } from '../../../../../environments/removal-marker';
-import { isBaseRPackage } from '../../../../../../util/r-base-packages';
+import { baseRExportOwner, isBaseRPackage } from '../../../../../../util/r-base-packages';
 
 /**
  * Computes, for every function-definition vertex `F`, `summary(F) = own(F)` unioned with `summary(G)` over every transitive callee `G`.
@@ -375,7 +375,7 @@ export function settleConditionalWritesOfCalls(this: void, graph: DataflowGraph,
 const MaxPromiseHandOn = 4;
 
 /** When a promise is forced relative to the writes of the call it is handed to: `f <- function(a) { x <<- 2; a }` forces `a` only once `x` is replaced, so `f(x)` never sees what `x` held before the call. */
-class PromiseOrder {
+export class PromiseOrder {
 	private readonly graph: DataflowGraph;
 	private readonly idMap: AstIdMap;
 
@@ -504,6 +504,18 @@ class PromiseOrder {
 		}
 	}
 
+	/** Where among the statements the node is if `fn` runs it itself, `-1` if not. */
+	private ownStatementIndex(fn: NodeId, id: NodeId, statements: readonly RNode<ParentInformation>[]): number {
+		return RNode.findEnclosing(id, this.idMap, RFunctionDefinition.is) === fn ? this.statementIndex(id, statements) : -1;
+	}
+
+	/** The last statement of `fn` that surely defines `name` with one of `assignments` before any may force the default of `param`, `-1` if there is none or nothing tells what forces it. */
+	lastWriteBeforeDefault(fn: NodeId, param: NodeId, name: BrandedIdentifier, ...assignments: readonly BuiltInProcName[]): number {
+		const statements = this.statementsOf(fn);
+		const mayForce = Math.min(...Dataflow.sourcesOf(this.graph, param, EdgeType.Reads).map(r => this.ownStatementIndex(fn, r, statements)));
+		return Number.isFinite(mayForce) ? statements.findLastIndex((s, i) => i < mayForce && assignments.some(a => this.assigns(s.info.id, name, a))) : -1;
+	}
+
 	/** Drops what a read in the default of `param` cannot see: the default is evaluated once, in the frame of `fn`, by the statement first forcing it, so it sees neither what later statements define, nor, once a statement before surely redefines the name, the parameter it names or what came before (`function(a, b = a) { a <- 10; b }`). */
 	settleDefault(fn: NodeId, param: NodeId, read: NodeId, name: BrandedIdentifier): void {
 		const seen = Dataflow.targetsOf(this.graph, read, EdgeType.Reads);
@@ -512,7 +524,7 @@ class PromiseOrder {
 		}
 		const statements = this.statementsOf(fn);
 		const reads = Dataflow.sourcesOf(this.graph, param, EdgeType.Reads);
-		const at = (r: NodeId) => RNode.findEnclosing(r, this.idMap, RFunctionDefinition.is) === fn ? this.statementIndex(r, statements) : -1;
+		const at = (r: NodeId) => this.ownStatementIndex(fn, r, statements);
 		/* the first statement that may force it, and the first that surely does */
 		const mayForce = Math.min(...reads.map(at));
 		const own = this.graph.getVertex(fn)?.cds ?? [];
@@ -520,7 +532,7 @@ class PromiseOrder {
 		if(mayForce < 0 || !Number.isFinite(mayForce)) {
 			return;
 		}
-		const lastWrite = statements.findLastIndex((s, i) => i < mayForce && this.assigns(s.info.id, name, BuiltInProcName.Assignment));
+		const lastWrite = this.lastWriteBeforeDefault(fn, param, name, BuiltInProcName.Assignment);
 		for(const before of seen) {
 			const parameter = RRole.functionOfParameter(before, this.idMap) === fn;
 			const index = this.statementIndex(before, statements);
@@ -628,6 +640,29 @@ function definitionsAfter(graph: DataflowGraph, idMap: AstIdMap): (call: NodeId,
 	};
 }
 
+/**
+ * A function body may run before and after an `rm` of what it reads, so a read in it depends on the removal, and on the load of
+ * the package export it may reach from then on (`abort <- function(m) 1; f(); rm(abort); library(rlang); f()`).
+ */
+export function linkReadsToRemovals(graph: DataflowGraph): void {
+	const idMap = graph.idMap;
+	if(idMap === undefined) {
+		return;
+	}
+	for(const [removal, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
+		const removed = DfgVertex.hasOrigin(vertex, BuiltInProcName.Rm) ? Dataflow.targetsOf(graph, removal, EdgeType.Reads).filter(t => DfgVertex.isVariableDefinition(graph.getVertex(t))) : [];
+		for(const read of removed.flatMap(r => Dataflow.sourcesOf(graph, r, EdgeType.Reads | EdgeType.DefinedByOnCall))) {
+			if(read === removal || RNode.strictlyEnclosingFunction(read, idMap) === undefined) {
+				continue;
+			}
+			graph.addEdge(read, removal, EdgeType.Reads);
+			for(const load of Dataflow.targetsOf(graph, read, EdgeType.Calls).filter(NodeId.isBuiltIn).flatMap(t => Dataflow.targetsOf(graph, t, EdgeType.Reads))) {
+				graph.addEdge(read, load, EdgeType.Reads);
+			}
+		}
+	}
+}
+
 /** Links every materialized package-export vertex back to the `library()`/`use()` call that loaded it, reading the loading call from the export binding's `definedAt` in the (final, authoritative) environment. */
 export function linkMaterializedExportsToLoaders(graph: DataflowGraph, environment: REnvironmentInformation, ctx: FlowrAnalyzerContext): void {
 	/* the attached namespaces hold every export of every package, far more than the graph ever materializes, so the cheap direction is to ask the graph first: an export earns an edge only if it is a vertex or something points to it, called or read as a value (`g <- select`). */
@@ -722,8 +757,9 @@ function escapedDefinitions(this: void, graph: DataflowGraph, hidden: ReadonlyMa
 /** Emits {@link EdgeType.SideEffectOnCall} edges for definitions that escape a function transitively. */
 function propagateTransitiveDefinitions(graph: DataflowGraph, environment: REnvironmentInformation, ctx: FlowrAnalyzerContext, summary: Relation<NodeId, NodeId>): void {
 	for(const [id] of graph.verticesOfType(VertexType.FunctionCall)) {
-		for(const target of Dataflow.calleeIdsOf(graph, id)) {
-			for(const def of summary.get(target) ?? []) {
+		/* the functions calling each other share their summary, so a call reaching many of them (every method of a generic) takes it once */
+		for(const escaping of new Set(Dataflow.calleeIdsOf(graph, id).map(target => summary.get(target)))) {
+			for(const def of escaping ?? []) {
 				/* an escaping package export is only in the environment; materialize its vertex on demand */
 				if(NodeId.isBuiltIn(def)) {
 					attachExportVertex(graph, def, environment, ctx);
@@ -852,12 +888,19 @@ function propagateTransitiveEscapedDefinitions(graph: DataflowGraph, environment
 	let byName: DefaultMap<BrandedIdentifier, NodeId[]> | undefined;
 	const definitionsNamed = (name: BrandedIdentifier) => (byName ??= Dataflow.definitionsByName(graph)).get(name);
 	let grew = false;
+	/* all definitions of a summary are in `defined` once it was folded in, so every further call with the same one has nothing to add */
+	const folded = new Set<ReadonlySet<NodeId>>();
 	for(const [id] of graph.verticesOfType(VertexType.FunctionCall)) {
 		if(!graph.isRoot(id)) {
 			continue;
 		}
 		for(const target of Dataflow.calleeIdsOf(graph, id)) {
-			for(const def of (summary.get(target) ?? []).values().flatMap(nodeId => defs.get(nodeId) ?? [])) {
+			const escaping = summary.get(target);
+			if(escaping === undefined || folded.has(escaping)) {
+				continue;
+			}
+			folded.add(escaping);
+			for(const def of escaping.values().flatMap(nodeId => defs.get(nodeId) ?? [])) {
 				const nodeId = def.nodeId;
 				names.add(def.name);
 				/* a name may hold several definitions while a lookup answers with one, so asking the environment would call every shadowed one missing and define it again on every round; what this fixpoint has already folded in is what says whether there is anything left to add */
@@ -934,7 +977,23 @@ function graphOf(from: AmbientSource): [DataflowGraph, REnvironmentInformation |
 /** Whether the call `id` is tagged as a graphics call, or reaches one through a parameter (`g <- function(f) f(1); g(plot)`). */
 function drawsOn(graph: DataflowGraph, id: NodeId, environment: REnvironmentInformation | undefined): boolean {
 	const draws = (info: BuiltInFnInfo | undefined) => FunctionSemantics.call.props.hasAny(info, SemanticCallTag.Graphics);
-	if(draws(callFnProps(id, graph, environment))) {
+	/* a call in a body linked to functions of the code surely bound under its own name (`title <- function(d) 1`) finds those, not R's; the built-in it links as well is no draw then */
+	const call = graph.getVertex(id);
+	const name = DfgVertex.isFunctionCall(call) ? call.name : undefined;
+	const own = name === undefined || Identifier.getNamespace(name) !== undefined || graph.idMap === undefined ? [] : Dataflow.targetsOf(graph, id, EdgeType.Calls).filter(t => !NodeId.isBuiltIn(t));
+	const surely = (t: NodeId) => graph.idMap !== undefined && Dataflow.sourcesOf(graph, t, EdgeType.DefinedBy).some(s => NodeId.recoverName(s, graph.idMap) === Identifier.getName(name as Identifier) && graph.getVertex(s)?.cds === undefined);
+	if(own.length > 0 && own.every(surely)) {
+		return false;
+	}
+	const info = callFnProps(id, graph, environment);
+	if(draws(info)) {
+		return true;
+	}
+	/* a package exporting a graphics function of R under its name (`plot` of colorspace or raster) adds a method to it, which still draws */
+	const ns = info === undefined ? undefined : Identifier.getNamespace(info.name);
+	const named = info === undefined ? undefined : Identifier.getName(info.name);
+	const owner = ns === undefined || named === undefined ? undefined : baseRExportOwner(named);
+	if(named !== undefined && owner !== undefined && owner !== ns && draws(BuiltInIndex.default().get(Identifier.make(named, owner)))) {
 		return true;
 	}
 	const builtIns = environment === undefined ? undefined : { level: 0, current: REnvironment.findBuiltIn(environment.current) };
@@ -961,7 +1020,7 @@ export function ambientAccessOfFunctions(this: void, from: AmbientSource, transi
 		{
 			...AmbientAccess.empty,
 			/* removing a global is a write of it, as far as what a function binds goes */
-			variables: Relation.fromPairs(escaped(id, fdef).flatMap(def => names.get(def) ?? []).filter(({ name }) => !AmbientStateName.is(name)).map(({ name, nodeId }) => [removedNameOf(name), nodeId]))
+			variables: Relation.fromPairs(escaped(id, fdef).flatMap(def => names.get(def) ?? []).filter(({ name }) => !AmbientStateName.is(name)).map(({ name, nodeId }) => [removedNameOf(Identifier.getName(name)), nodeId]))
 		}
 	]);
 	return transitive ? foldCallGraph(graph, AmbientAccess.monoid, own) : new Map(graph.verticesOfType(VertexType.FunctionDefinition).map(([id, fdef]) => [id, own(id, fdef)]));

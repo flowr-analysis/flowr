@@ -8,8 +8,12 @@ export const quitCommand: ReplCommand = {
 	aliases:       ['q', 'exit'],
 	usageExample:  ':quit',
 	script:        false,
+	/* it would end the server for everyone */
+	localOnly:     true,
 	fn:            () => {
 		log.info('bye');
 		exitSafe(0);
+		/* exiting waits for the output, until then nothing after a `:quit` may run */
+		return new Promise<void>(() => {});
 	}
 };

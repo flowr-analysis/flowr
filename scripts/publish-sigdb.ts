@@ -1,9 +1,5 @@
-// Publish the sigdb shards to the GitHub Release `sigdb-v<version>` and/or the GHCR data image, then regenerate
-// the committed `sigdb.remote.json` so its hashes match the upload (commit it afterwards). DRY RUN by default.
-//   npm run sigdb:publish                          # dry run
-//   npm run sigdb:publish -- --confirm             # publish both (--target=release|ghcr for one)
-// Env: FLOWR_SIGDB_IMAGE (default ghcr.io/flowr-analysis/flowr-sigdb), GH_REPO.
-
+// Publishes the sigdb shards to the GitHub Release `sigdb-v<version>` and/or the GHCR data image and regenerates `sigdb.remote.json`.
+// Dry run unless `--confirm`; `--target=release|ghcr` for one, `--tag=` for an existing release. Env: FLOWR_SIGDB_IMAGE, GH_REPO.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -19,7 +15,6 @@ const confirm = args.has('--confirm');
 const targetArg = [...args].find(a => a.startsWith('--target='))?.slice('--target='.length) ?? 'both';
 const targets = targetArg === 'both' ? ['release', 'ghcr'] : [targetArg];
 
-/** run a command, echoing it; in dry-run mode only echo (never touch the outside world) */
 function run(cmd: string, cmdArgs: string[], { dryRunSafe = false } = {}): string {
 	const printable = `${cmd} ${cmdArgs.join(' ')}`;
 	if(!confirm && !dryRunSafe) {
@@ -39,12 +34,10 @@ function haveTool(cmd: string): boolean {
 	}
 }
 
-/** regenerate the committed link file (hashes match the upload) and return the downloadable shard paths */
 async function bundleAssets(tag: string): Promise<string[]> {
 	if(!fs.existsSync(bundleDir)) {
 		throw new Error(`no sigdb bundle at ${bundleDir} -- generate it first with the extractor, then copy into src/data/sigdb`);
 	}
-	// the pointer is written for the same tag we upload the assets to, so the two can never drift
 	const { downloadable } = await writeRemotePointer({ bundleDir, skipVerification: true, tag });
 	console.log(`regenerated sigdb.remote.json (${downloadable.length} shards) -- commit it so clients auto-sync`);
 	return downloadable.map((f: string) => path.join(bundleDir, f));
@@ -56,7 +49,6 @@ function publishRelease(tag: string, version: string, assets: string[]): void {
 	}
 	const repoFlag = process.env.GH_REPO ? ['--repo', process.env.GH_REPO] : [];
 	console.log(`-> GitHub Release ${tag} (${assets.length} assets)`);
-	// create the release only if it does not exist yet, then upload/overwrite the assets (idempotent)
 	let exists = false;
 	if(confirm) {
 		try {
@@ -77,14 +69,12 @@ function publishGhcr(version: string): void {
 	}
 	const tags = [`${image}:${version}`, `${image}:latest`];
 	console.log(`-> GHCR data image ${tags.join(', ')}`);
-	// a minimal busybox image that just carries the bundle at /data/sigdb for mounting elsewhere
 	const dockerfile = [
 		'FROM busybox:stable',
 		'LABEL org.opencontainers.image.source=https://github.com/flowr-analysis/flowr',
 		`LABEL org.opencontainers.image.version=${version}`,
 		'COPY sigdb/ /data/sigdb/'
 	].join('\n');
-	// keep the transient Dockerfile out of the repo tree entirely (the build context is src/data)
 	const dfPath = path.join(os.tmpdir(), `flowr-sigdb-${version}.Dockerfile`);
 	if(confirm) {
 		fs.writeFileSync(dfPath, dockerfile + '\n');
@@ -105,7 +95,6 @@ function publishGhcr(version: string): void {
 
 async function main(): Promise<void> {
 	const version = (JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { version: string }).version;
-	// `--tag=` targets an existing sigdb release (e.g. to re-clobber the last one); default is this version's tag
 	const tag = [...args].find(a => a.startsWith('--tag='))?.slice('--tag='.length) ?? `sigdb-v${version}`;
 	const assets = await bundleAssets(tag);
 	const totalMb = (assets.reduce((n, f) => n + fs.statSync(f).size, 0) / 1e6).toFixed(1);

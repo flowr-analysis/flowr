@@ -73,7 +73,8 @@ export const ROXYGEN_ARGUMENTS = {
 		tags:          [LintingRuleTag.Smell, LintingRuleTag.Documentation],
 		certainty:     LintingRuleCertainty.BestEffort,
 		description:   'Finds function parameters the roxygen documentation leaves out, and documented parameters the function does not have.',
-		defaultConfig: () => ({})
+		defaultConfig: () => ({}),
+		version:       '1.0.0'
 	}
 } as const satisfies LintingRule<RoxygenArgumentsResult, RoxygenArgumentsMetadata, RoxygenArgumentsConfig>;
 

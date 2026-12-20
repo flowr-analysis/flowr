@@ -93,14 +93,11 @@ function rolesOfDefinitions(definitions: readonly NodeId[], graph: DataflowGraph
 	for(const [id, { parameters }] of Object.entries(strict)) {
 		const roles: FunctionArgumentRoles = { ...all[id] };
 		for(const [formal, forced] of Object.entries(parameters)) {
-			const bit = forced === Ternary.Always ? ArgProp.Forced : forced === Ternary.Never ? ArgProp.Lazy : 0;
-			if(bit !== 0) {
-				roles[formal] = (roles[formal] ?? 0) | bit;
-			}
+			/* a call of the body forcing its argument says nothing of when that call is run (`with(d, x + 1)`), only the strictness does */
+			const props = (roles[formal] ?? 0) & ~ArgProp.Forced | (forced === Ternary.Always ? ArgProp.Forced : forced === Ternary.Never ? ArgProp.Lazy : 0);
+			roles[formal] = props;
 		}
-		if(Object.keys(roles).length > 0) {
-			all[id] = roles;
-		}
+		all[id] = Object.fromEntries(Object.entries(roles).filter(([, props]) => props !== 0));
 	}
 	return all;
 }
@@ -156,7 +153,7 @@ function propsOf(id: NodeId, state: PropsState): OwnProps {
 }
 
 /** Whether every unconditional exit ends in a call returning invisibly; a bare value result (`function() 1`) never does. */
-function exitsInvisibly(definition: DataflowGraphVertexFunctionDefinition, state: LookupState): boolean {
+export function exitsInvisibly(definition: DataflowGraphVertexFunctionDefinition, state: LookupState): boolean {
 	const unconditional = definition.exitPoints.filter(e => happensInEveryBranch(e.cds)).map(e => e.nodeId);
 	return unconditional.length > 0 && unconditional.every(node => yieldsInvisibly(node, state));
 }

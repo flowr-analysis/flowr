@@ -22,10 +22,13 @@ import { type DataflowGraphVertexAstLink, type FunctionOriginInformation, Vertex
 import type { RSymbol } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { EdgeType } from '../../../../graph/edge';
 import { RArgument } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
+import { ControlFlow } from '../../../control-flow';
 
 export interface ProcessAllArgumentInput<OtherInfo> {
 	/** which of the arguments the call evaluates, as {@link FunctionSemantics.call.signature.forced} answers it for the signature */
 	readonly forced?:           readonly boolean[]
+	/** the call that holds the arguments as promises, and for each argument whether it is one */
+	readonly promised?:         { readonly by: NodeId, readonly args: readonly boolean[] }
 	readonly functionName:      DataflowInformation
 	readonly args:              readonly (RNode<OtherInfo & ParentInformation> | PotentiallyEmptyRArgument<OtherInfo & ParentInformation>)[]
 	readonly data:              DataflowProcessorInformation<OtherInfo & ParentInformation>
@@ -104,7 +107,7 @@ function callsProgramFunction<OtherInfo>(call: NodeId, data: DataflowProcessorIn
 
 /** Processes all arguments for a function call, updating the given final graph and environment. */
 export function processAllArguments<OtherInfo>(
-	{ functionName, args, data, finalGraph, functionRootId, forced = [], patchData, nonFunction, alternativesFrom, keepGraphs, lookup }: ProcessAllArgumentInput<OtherInfo>,
+	{ functionName, args, data, finalGraph, functionRootId, forced = [], promised, patchData, nonFunction, alternativesFrom, keepGraphs, lookup }: ProcessAllArgumentInput<OtherInfo>,
 ): ProcessAllArgumentResult {
 	let finalEnv = functionName.environment;
 	/* a function of the program reads what its body reads, which linking the call decides, see `readArgumentContents` */
@@ -135,7 +138,8 @@ export function processAllArguments<OtherInfo>(
 
 		/* a precomputed argument stays alive where it was handed in from, only a freshly built one dies here */
 		const precomputed = i === 0 && data.precomputedFirstArg?.rootId === functionRootId ? data.precomputedFirstArg.info : undefined;
-		const processed = precomputed ?? (RArgument.is(arg) ? processFunctionArgument(arg, data) : processDataflowFor(arg, data));
+		const within = promised?.args[i] ? ControlFlow.withinPromise(data, promised.by) : data;
+		const processed = precomputed ?? (RArgument.is(arg) ? processFunctionArgument(arg, within) : processDataflowFor(arg, within));
 		if(RArgument.isWithValue(arg) && forced[i] && !RConstant.is(arg.value)) {
 			forceVertexArgumentValueReferences(functionRootId, processed, processed.graph, data.environment);
 		}

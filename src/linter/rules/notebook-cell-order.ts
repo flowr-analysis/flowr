@@ -4,7 +4,12 @@ import { Q } from '../../search/flowr-search-builder';
 import type { MergeableRecord } from '../../util/objects';
 import { SourceLocation, SourceRange } from '../../util/range';
 import { applySplit, splitForCycle } from '../../notebook/cell-split';
-import { analyzeNotebook, type CellFacts, type CellIndex, CellResource, checkOrder, describeSymbol, notebookCells, reorderCells } from '../../notebook/cell-order';
+import { analyzeNotebook } from '../../notebook/cell-order';
+import { type CellFacts, type CellIndex, CellResource } from '../../notebook/cell-facts-model';
+import { describeSymbol } from '../../notebook/cell-texts';
+import { checkOrder } from '../../notebook/cell-session';
+import { notebookCells } from '../../notebook/notebook-cells';
+import { reorderCells } from '../../notebook/reorder-cells';
 
 /** the rule has nothing to configure */
 export type NotebookCellOrderConfig = MergeableRecord;
@@ -111,6 +116,7 @@ export const NOTEBOOK_CELL_ORDER = {
 		tags:          [LintingRuleTag.Reproducibility, LintingRuleTag.Bug, LintingRuleTag.QuickFix],
 		certainty:     LintingRuleCertainty.BestEffort,
 		description:   'Finds notebook cells that read what only a cell further down provides, so the notebook fails or behaves differently when run top to bottom, and offers to move the providing cell up.',
-		defaultConfig: () => ({})
+		defaultConfig: () => ({}),
+		version:       '1.0.0'
 	}
 } as const satisfies LintingRule<NotebookCellOrderResult, MergeableRecord, NotebookCellOrderConfig>;

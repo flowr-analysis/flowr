@@ -257,6 +257,20 @@ export const DataColumnsQueryDefinition = {
 		positions: Joi.array().items(Joi.string().pattern(/^\d+:\d+$/)).min(1).required().description('The positions to ask about, as `line:column` of the cursor.'),
 		file:      Joi.string().optional().description('The file the positions are in, if the analysis holds more than one.')
 	}).description('The data columns query returns the columns of a data frame that can be written at a position, after `df$` or within the arguments a call evaluates within its data.'),
+	examples: [
+		{
+			title:       'Columns in a pipe',
+			description: 'Columns offered at the cursor after `bi` inside `filter`. Check that the answer includes `bill_len`.',
+			code:        'library(dplyr)\npenguins |> filter(year > 2008, bi)',
+			query:       { type: 'data-columns', positions: ['2:34'] }
+		},
+		{
+			title:       'Columns after a dollar sign',
+			description: 'Columns of the data frame at the cursor after `ma` in `starwars$ma`.',
+			code:        'starwars <- dplyr::starwars\nstarwars$ma',
+			query:       { type: 'data-columns', positions: ['2:12'] }
+		}
+	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] => {
 		return Object.values((queryResults as DataColumnsQueryResult).results).flatMap(at => at.frames.map(f => f.id));
 	}

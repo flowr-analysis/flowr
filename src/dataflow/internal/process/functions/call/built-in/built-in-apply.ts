@@ -2,7 +2,10 @@ import { type DataflowProcessorInformation, processDataflowFor } from '../../../
 import { ControlFlow } from '../../../../control-flow';
 import { noteUnknownMethods } from './built-in-expression-list';
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
-import type { DataflowInformation } from '../../../../../info';
+import { type DataflowInformation, ExitPointType, withCds } from '../../../../../info';
+import { NameBindings } from '../../../../name-bindings';
+import { isNotUndefined } from '../../../../../../util/assert';
+import type { DefaultBuiltInProcessorConfiguration } from '../../../../../environments/built-in';
 import { processKnownFunctionCall } from '../known-call-handling';
 import { EmptyArgument, type PotentiallyEmptyRArgument, RFunctionCall } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RType } from '../../../../../../r-bridge/lang-4.x/ast/model/type';
@@ -12,7 +15,9 @@ import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { MergeableRecord } from '../../../../../../util/objects';
+import { convertFnArguments } from '../common';
 import { dataflowLogger } from '../../../../../logger';
+import { lazyLog } from '../../../../../../util/log';
 import { VertexType, DfgVertex } from '../../../../../graph/vertex';
 import { FunctionArgument } from '../../../../../graph/graph';
 import { EdgeType } from '../../../../../graph/edge';
@@ -72,6 +77,12 @@ export interface BuiltInApplyConfiguration extends MergeableRecord {
 	readonly indexOfFunction?:        number
 	/** does the argument have a name that it can be given by as well? */
 	readonly nameOfFunctionArgument?: string
+	/** the formals of further functions the call runs, as `gr` of `optim(par, fn, gr)` */
+	readonly otherFunctions?:         readonly BrandedIdentifier[]
+	/** The function is called with this many values the call makes up (`optim` picks the points to evaluate `fn` at) followed by what the `...` of {@link BuiltInApplyConfiguration#sig} takes, rather than with the other arguments. */
+	readonly ownArguments?:           number
+	/** what the `...` takes is data of the call and not handed on to the function, as the groups of `ave(x, g, FUN = f)` */
+	readonly keepsDots?:              boolean
 	/** Should we unquote the function if it is given as a string? */
 	readonly unquoteFunction?:        boolean
 	/** Should the function be resolved in the global environment? */
@@ -96,7 +107,7 @@ export function processApply<OtherInfo>(
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
 	config: BuiltInApplyConfiguration
 ): DataflowInformation {
-	const { indexOfFunction = 1, nameOfFunctionArgument, unquoteFunction, resolveInEnvironment, resolveValue, hasUnknownSideEffects, isTheCall, folds, sig } = config;
+	const { indexOfFunction = 1, nameOfFunctionArgument, otherFunctions = [], isTheCall, hasUnknownSideEffects, sig } = config;
 	const direct = isTheCall ? directCallOf(args, data) : undefined;
 	if(direct !== undefined) {
 		/* the name is still evaluated first */
@@ -109,32 +120,44 @@ export function processApply<OtherInfo>(
 	const resFn = processKnownFunctionCall({
 		name, args, rootId, data, sig: FunctionSemantics.call.signature.only(indexOfFunction, nameOfFunctionArgument ?? 'FUN'), origin: BuiltInProcName.Apply
 	});
-	const { processedArguments } = resFn;
 	let information = resFn.information;
 	if(hasUnknownSideEffects) {
 		handleUnknownSideEffect(information.graph, information.environment, rootId);
 	}
-
-	/* search, if one of the arguments actually contains the argument name if given in the config */
-	const named = nameOfFunctionArgument === undefined ? -1
-		: args.findIndex(arg => arg !== EmptyArgument && arg.name?.content === nameOfFunctionArgument);
-	const index = positionOfUnnamed(args, named >= 0 ? named : indexOfFunction);
+	const index = positionOfFunction(args, indexOfFunction, nameOfFunctionArgument, sig);
 	/* validate, that we indeed have so many arguments to fill this one :D */
 	if(index >= args.length) {
 		dataflowLogger.warn(`Function argument at index ${index} not found, skipping`);
-		return information;
 	}
+	const positions = [index, ...otherFunctions.map(f => positionOfFunction(args, args.length, f, sig))].filter(i => i < args.length);
+	for(const at of positions) {
+		information = runHandedFunction(information, at, positions, { args, processedArguments: resFn.processedArguments, rootId, data, config });
+	}
+	return information;
+}
 
+/** What {@link runHandedFunction} needs to know of the call handing the function over. */
+interface ApplyingCall<OtherInfo> {
+	readonly args:               readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[]
+	readonly processedArguments: readonly (DataflowInformation | undefined)[]
+	readonly rootId:             NodeId
+	readonly data:               DataflowProcessorInformation<OtherInfo & ParentInformation>
+	readonly config:             BuiltInApplyConfiguration
+}
+
+/** Adds the call of the function handed over as the argument at `index`, `functions` being the positions of all the functions handed over. */
+function runHandedFunction<OtherInfo>(information: DataflowInformation, index: number, functions: readonly number[], { args, processedArguments, rootId, data, config }: ApplyingCall<OtherInfo>): DataflowInformation {
+	const { unquoteFunction, resolveInEnvironment, resolveValue, isTheCall, folds, sig, ownArguments, keepsDots } = config;
 	const arg = args[index];
 	if(RArgument.isEmpty(arg) || !arg.value || (!unquoteFunction && !RSymbol.is(arg.value) && !RFunctionDefinition.is(arg.value))) {
-		dataflowLogger.warn(`Expected symbol as argument at index ${index}, but got ${JSON.stringify(arg)} instead.`);
+		lazyLog(dataflowLogger, 'warn', () => `Expected symbol as argument at index ${index}, but got ${JSON.stringify(arg)} instead.`);
 		handleUnknownSideEffect(information.graph, information.environment, rootId);
 		return information;
 	}
 
 	const resolvedFn = resolveFunctionArgument(arg.value, data, { unquoteFunction, resolveValue });
 	if(resolvedFn === undefined) {
-		dataflowLogger.warn(`Expected symbol or string as function argument at index ${index}, but got ${JSON.stringify(arg.value)} instead.`);
+		lazyLog(dataflowLogger, 'warn', () => `Expected symbol or string as function argument at index ${index}, but got ${JSON.stringify(arg.value)} instead.`);
 		// the called function is dynamic and unresolvable: reached-but-unknown rather than dropped
 		handleUnknownSideEffect(information.graph, information.environment, rootId);
 		return information;
@@ -160,40 +183,19 @@ export function processApply<OtherInfo>(
 			type:    ReferenceType.Argument,
 			nodeId:  arg.entryPoint
 		};
-	}).filter((_, i) => i !== index);
+	}).filter((_, i) => !functions.includes(i));
 	/* `do.call(f, list(a, b))` passes `a` and `b` to `f` as separate arguments */
 	const spread = isTheCall && handedOn.length === 1 ? information.graph.getVertex(FunctionArgument.getReference(handedOn[0]) as NodeId) : undefined;
 	const folded = folds === undefined || sig === undefined ? undefined : foldedArguments(args, processedArguments, sig, folds);
-	/* a fold calls `f(sofar, element)` (or the other way round), both being what the call hands back at that point */
+	/* a fold calls `f(sofar, element)` (or the other way round), both being what the call hands back at that point; what the call makes up stems from it as well */
 	const sofar: FunctionArgument = { name: undefined, nodeId: rootId, cds: data.cds, type: ReferenceType.Argument };
 	const allOtherArguments = folded !== undefined ? [sofar, sofar]
-		: DfgVertex.isFunctionCall(spread) && DfgVertex.hasOrigin(spread, BuiltInProcName.List) ? spread.args : handedOn;
+		: ownArguments !== undefined && sig !== undefined ? [...Array<FunctionArgument>(ownArguments).fill(sofar), ...keepsDots ? [] : handedOn.filter(a => argumentsIn('...', args, sig).has(FunctionArgument.getId(a)))]
+			: DfgVertex.isFunctionCall(spread) && DfgVertex.hasOrigin(spread, BuiltInProcName.List) ? spread.args : handedOn;
 
 	if(anonymous) {
-		const rootFnId = functionId;
-		functionId = NodeId.anonymousCall(rootFnId);
-		information.graph.addVertex({
-			tag:         VertexType.FunctionCall,
-			id:          functionId,
-			environment: data.environment,
-			name:        functionName,
-			/* can never be a direct built-in-call */
-			onlyBuiltin: false,
-			cds:         data.cds,
-			args:        allOtherArguments, // same reference
-			origin:      [BuiltInProcName.Function]
-		}, data.ctx.env.cleanEnv);
-		information.graph.addEdge(rootId, rootFnId, EdgeType.Calls | EdgeType.Reads);
-		information.graph.addEdge(rootId, functionId, EdgeType.Calls | EdgeType.Argument);
-		information.graph.addEdge(functionId, rootFnId, EdgeType.Calls | EdgeType.Reads);
-		information = {
-			...information,
-			in: [...information.in, { type: ReferenceType.Function, name: functionName, cds: data.cds, nodeId: functionId }]
-		};
-		const called = information.graph.getVertex(rootFnId);
-		if(DfgVertex.isFunctionDefinition(called)) {
-			ClosureRefs.resolveOpenIngoing(information.graph, functionId, called, data.environment);
-		}
+		information = callAnonymousFunction(information, functionId, functionName, allOtherArguments, rootId, data);
+		functionId = NodeId.anonymousCall(functionId);
 	} else {
 		[information, functionId] = callNamedFunction(information, resolvedFn, allOtherArguments, rootId, data, resolveInEnvironment);
 	}
@@ -216,6 +218,16 @@ export function processApply<OtherInfo>(
 	if(isTheCall || folded !== undefined) {
 		information.graph.addEdge(rootId, functionId, EdgeType.Returns);
 	}
+	if(isTheCall && raisesSurely(functionName, data)) {
+		/* `do.call(stop, list("a"))` raises as `stop("a")` does */
+		information = { ...information, exitPoints: [...information.exitPoints, { type: ExitPointType.Error, nodeId: rootId, cds: data.cds }] };
+	} else if(isTheCall) {
+		/* `do.call(return, list(3))` returns from the function it is in */
+		const { steering, certain } = NameBindings.valuesOf(arg.value, data, true);
+		const jumps = steering.map(NameBindings.jumpOf).filter(isNotUndefined);
+		const cds = certain && jumps.length === 1 ? data.cds : withCds(data.cds, [{ id: rootId, when: true }]);
+		information = { ...information, exitPoints: [...information.exitPoints, ...jumps.map(type => ({ type, nodeId: rootId, cds }))] };
+	}
 	/* `do.call(f, list(quote(n <- 5)))` hands `f` the quoted code itself, which runs once `f` forces it */
 	if(DfgVertex.isFunctionCall(spread) && DfgVertex.hasOrigin(spread, BuiltInProcName.List)) {
 		const idMap = data.completeAst.idMap;
@@ -235,6 +247,15 @@ export function processApply<OtherInfo>(
 	};
 }
 
+/** Whether a call of the function `name` stands for leaves with an error whatever it is handed, as one of `stop` does. */
+export function raisesSurely(name: Identifier, { environment }: Pick<DataflowProcessorInformation<unknown>, 'environment'>): boolean {
+	const targets = Resolve.byNameAndType(name, environment, ReferenceType.Function) ?? [];
+	return targets.length > 0 && targets.every(t => {
+		const config = t.type === ReferenceType.BuiltInFunction ? t.config as DefaultBuiltInProcessorConfiguration | undefined : undefined;
+		return config?.cfg === ExitPointType.Error && config.cfgUnless === undefined;
+	});
+}
+
 /**
  * The call `do.call(what, args)` makes, when `what` is a literal naming built-ins only that bind or remove names (`"assign"`) and `args` a literal `list(...)`:
  * processed as that call (`assign("x", 1)`), its processor sees the arguments it needs to know which names it binds.
@@ -251,6 +272,38 @@ function directCallOf<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherI
 		return targets.length > 0 && targets.every(t => t.type === ReferenceType.BuiltInFunction && (!binds || CallProps.hasAny(t.config, CallProp.Scope) && !CallProps.hasAny(t.config, SemanticCallTag.LoadsPackage)));
 	};
 	return builtIn(content, true) && builtIn(list.functionName.content, false) ? { name: { ...what, type: RType.Symbol, content, lexeme: Identifier.toString(content) }, args: list.arguments } : undefined;
+}
+
+/** Adds the call `rootId` makes of the function literal `fn` it is handed, with `args`, as {@link NodeId.anonymousCall}. */
+export function callAnonymousFunction<OtherInfo>(
+	information: DataflowInformation,
+	fn: NodeId,
+	name: Identifier,
+	args: FunctionArgument[],
+	rootId: NodeId,
+	data: DataflowProcessorInformation<OtherInfo & ParentInformation>
+): DataflowInformation {
+	const { graph } = information;
+	const id = NodeId.anonymousCall(fn);
+	graph.addVertex({
+		tag:         VertexType.FunctionCall,
+		id,
+		environment: data.environment,
+		name,
+		/* can never be a direct built-in-call */
+		onlyBuiltin: false,
+		cds:         data.cds,
+		args,
+		origin:      [BuiltInProcName.Function]
+	}, data.ctx.env.cleanEnv);
+	graph.addEdge(rootId, fn, EdgeType.Calls | EdgeType.Reads);
+	graph.addEdge(rootId, id, EdgeType.Calls | EdgeType.Argument);
+	graph.addEdge(id, fn, EdgeType.Calls | EdgeType.Reads);
+	const called = graph.getVertex(fn);
+	if(DfgVertex.isFunctionDefinition(called)) {
+		ClosureRefs.resolveOpenIngoing(graph, id, called, data.environment);
+	}
+	return { ...information, in: [...information.in, { type: ReferenceType.Function, name, cds: data.cds, nodeId: id }] };
 }
 
 /** Makes the node naming a function (`resolved`) the call of that function with `args`, as `do.call` does or evaluating a constructed call (`eval(call("f", x))`); a computed name gets a call of its own (`functionId`) that reads it. */
@@ -317,6 +370,21 @@ export function callNamedFunction<OtherInfo>(
 function foldedArguments<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo>[], processed: readonly (DataflowInformation | undefined)[], sig: FnSig, formals: readonly BrandedIdentifier[]): NodeId[] {
 	const slots = FnSig.slots(FnSig.layout(sig), args.map(a => RArgument.isEmpty(a) || a.name === undefined ? undefined : Identifier.getName(a.name.content)));
 	return slots.flatMap((slot, i) => formals.includes(sig[slot]?.[0]) && processed[i] !== undefined ? [processed[i].entryPoint] : []);
+}
+
+/** The ids of the arguments bound to the `formal` of `sig`. */
+function argumentsIn<OtherInfo>(formal: BrandedIdentifier, args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], sig: FnSig): ReadonlySet<NodeId | undefined> {
+	return new Set(FunctionSemantics.call.match.toSpec(convertFnArguments(args), Object.fromEntries(sig.map(([name]) => [name, name]))).get(formal));
+}
+
+/** The position in `args` of the one R binds to the function to run, the length of `args` if there is none. */
+function positionOfFunction<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], index: number, name: BrandedIdentifier | undefined, sig: FnSig | undefined): number {
+	if(name !== undefined && sig?.some(([formal]) => formal === name)) {
+		const [bound] = argumentsIn(name, args, sig);
+		return bound === undefined ? args.length : args.findIndex(a => a !== EmptyArgument && a.info.id === bound);
+	}
+	const named = name === undefined ? -1 : args.findIndex(arg => arg !== EmptyArgument && arg.name?.content === name);
+	return named >= 0 ? named : positionOfUnnamed(args, index);
 }
 
 /** The position in `args` of the `n`-th unnamed argument (counting empty ones), `n` itself if there are fewer. */

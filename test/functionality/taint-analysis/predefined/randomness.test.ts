@@ -121,6 +121,8 @@ describe('Taint Analysis Randomness', () => {
 		testRandomness('random data passed to ggplot is flagged', 'x <- ggplot(runif(5))', { '1@x': Bottom });
 		testRandomness('namespaced ggplot2::ggplot of random data is flagged', 'x <- ggplot2::ggplot(runif(5))', { '1@x': Bottom });
 		testRandomness('Deterministic data passed to ggplot is not flagged', 'x <- ggplot(numeric(5))', { '1@x': Deterministic });
+		testRandomness('random data drawn by plot is flagged', 'x <- plot(runif(5))', { '1@x': Bottom });
+		testRandomness('Deterministic data drawn by plot is not flagged', 'x <- plot(numeric(5))', { '1@x': Deterministic });
 	});
 
 	describe('Loops preserve the taint (no unexpected widening)', () => {

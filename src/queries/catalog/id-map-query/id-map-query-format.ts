@@ -31,6 +31,20 @@ export const IdMapQueryDefinition = {
 		result.push(`   ╰ Id List: {${summarizeIdsIfTooLong(formatter, Array.from(out.idMap.keys()))}}`);
 		return true;
 	},
+	examples: [
+		{
+			title:       'Ids of a program',
+			description: 'The id map links every node id to its node, the ids the other queries refer to. Look for the ids of `x` and `1`.',
+			code:        'x <- 1',
+			query:       { type: 'id-map' }
+		},
+		{
+			title:       'Ids in a function',
+			description: 'Function definitions and their parameters get ids of their own.',
+			code:        'f <- function(a) a',
+			query:       { type: 'id-map' }
+		}
+	],
 	schema: Joi.object({
 		type: Joi.string().valid('id-map').required().description('The type of the query.'),
 	}).description('The id map query retrieves the id map from the normalized AST.')

@@ -2,14 +2,18 @@ import type { REnvironmentInformation } from './environment';
 import type { IdentifierDefinition } from './identifier';
 import { padToCommonScope } from './scoping';
 
-/** Merges two arrays of identifier definitions into a fresh array, unique by `nodeId` and `definedAt`. */
-export function uniqueMergeValuesInDefinitions(old: readonly IdentifierDefinition[], value: readonly IdentifierDefinition[]): IdentifierDefinition[] {
-	const result = old.slice();
-	for(const v of value) {
-		const find = result.findIndex(o => o.nodeId === v.nodeId && o.definedAt === v.definedAt);
-		if(find < 0) {
-			result.push(v);
+/** Merges two arrays of identifier definitions, unique by `nodeId` and `definedAt`. Returns `old` itself if `value` adds nothing. */
+export function uniqueMergeValuesInDefinitions(old: IdentifierDefinition[], value: readonly IdentifierDefinition[]): IdentifierDefinition[] {
+	let result = old;
+	for(let i = 0; i < value.length; i++) {
+		const v = value[i];
+		/* states forked from one another hold the same definitions at the same places */
+		if(v === old[i] || result.some(o => o.nodeId === v.nodeId && o.definedAt === v.definedAt)) {
+			continue;
+		} else if(result === old) {
+			result = old.slice();
 		}
+		result.push(v);
 	}
 	return result;
 }

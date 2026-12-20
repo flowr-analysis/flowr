@@ -1,3 +1,5 @@
+import { constants } from 'buffer';
+import { StringDecoder } from 'string_decoder';
 import { sendMessage } from './send';
 import { answerForValidationError, validateBaseMessageFormat, validateMessage } from './validate';
 import {
@@ -20,7 +22,7 @@ import {
 	requestExecuteReplExpressionMessage
 } from './messages/message-repl';
 import { replProcessAnswer } from '../core';
-import { LogLevel } from '../../../util/log';
+import { lazyLog } from '../../../util/log';
 import { cfg2quads, type ControlFlowInformation } from '../../../control-flow/control-flow-graph';
 import { defaultQuadIdGenerator, type QuadSerializationConfiguration } from '../../../util/quads';
 import { printStepResult, StepOutputFormat } from '../../../core/print/print';
@@ -70,8 +72,9 @@ export class FlowRServerConnection {
 		this.socket = socket;
 		this.parser = parser;
 		this.name = name;
-		this.logger = serverLog.getSubLogger({ name });
-		this.socket.on('data', data => this.handleData(String(data)));
+		/* no logger of its own, as the server would keep it after the connection is gone */
+		this.logger = serverLog;
+		this.socket.on('data', data => this.handleData(data));
 		this.socket.on('error', e => this.logger.error(`[${this.name}] Error while handling connection: ${String(e)}`));
 		this.socket.on('close', () => {
 			this.fileMap.clear();
@@ -80,29 +83,44 @@ export class FlowRServerConnection {
 	}
 
 	private currentMessageBuffer = '';
+	/* a chunk may end within a character */
+	private readonly decoder = new StringDecoder('utf8');
 	/* requests of a single client share one analyzer, so we handle them one after another to avoid racing on it */
 	private requestQueue: Promise<void> = Promise.resolve();
-	private handleData(message: string) {
-		if(!message.endsWith('\n')) {
-			this.currentMessageBuffer += message;
-			this.logger.trace(`[${this.name}] Received partial message. Buffering ${this.currentMessageBuffer.length}.`);
+	/** Every message is a line, of which a chunk holds any number, or just a part of one. */
+	private handleData(data: Buffer) {
+		if(this.currentMessageBuffer.length + data.length > constants.MAX_STRING_LENGTH) {
+			this.currentMessageBuffer = '';
+			this.sendError(undefined, 'The message is too long.', true);
+			this.socket.end();
 			return;
 		}
-		message = this.currentMessageBuffer + message;
-		if(this.logger.settings.minLevel >= LogLevel.Debug) {
-			this.logger.debug(`[${this.name}] Received message: ${message}`);
+		const [end, ...next] = this.decoder.write(data).split('\n');
+		this.currentMessageBuffer += end;
+		for(const start of next) {
+			const message = this.currentMessageBuffer;
+			this.currentMessageBuffer = start;
+			if(message.trim() !== '') {
+				this.handleMessage(message);
+			}
 		}
+	}
 
-		this.currentMessageBuffer = '';
+	private handleMessage(message: string) {
+		lazyLog(this.logger, 'debug', () => `[${this.name}] Received message: ${message}`);
+
 		const request = validateBaseMessageFormat(message);
 		if(request.type === 'error') {
 			answerForValidationError(this.socket, request);
 			return;
 		}
 		this.requestQueue = this.requestQueue
+			/* the other clients get their turn in between */
+			.then(() => new Promise<void>(resolve => setImmediate(resolve)))
 			.then(() => this.dispatch(request.message))
 			.catch(e => {
 				this.logger.error(`[${this.name}] Error while handling request: ${String(e)}`);
+				this.sendError(request.message.id, `Error while handling request: ${String(e)}`);
 			});
 	}
 
@@ -144,23 +162,22 @@ export class FlowRServerConnection {
 		}
 
 		if(message.filetoken && this.fileMap.has(message.filetoken)) {
-			this.logger.warn(`File token ${message.filetoken} already exists. Overwriting.`);
+			this.logger.warn(`[${this.name}] File token ${message.filetoken} already exists. Overwriting.`);
 			// explicitly delete the previous store
 			this.fileMap.delete(message.filetoken);
 		}
 
 		const tempFile = tmp.fileSync({ postfix: '.R' });
-		const analyzer = await this.createAnalyzerForRequest(message, tempFile.name);
-
 		try {
+			const analyzer = await this.createAnalyzerForRequest(message, tempFile.name);
 			await this.sendFileAnalysisResponse(analyzer, message);
 		} catch(e) {
 			this.logger.error(`[${this.name}] Error while analyzing file ${message.filename ?? 'unknown file'}: ${String(e)}`);
 			this.sendError(message.id, `Error while analyzing file ${message.filename ?? 'unknown file'}: ${String(e)}`);
+		} finally {
+			// this is an interestingly named function that means "I am a callback that removes a file" - so this deletes the file
+			tempFile.removeCallback();
 		}
-
-		// this is an interestingly named function that means "I am a callback that removes a file" - so this deletes the file
-		tempFile.removeCallback();
 		this.invalidateTokens(message.invalidateToken);
 	}
 
@@ -236,14 +253,19 @@ export class FlowRServerConnection {
 		analyzer.addRequest(request);
 
 		if(message.filetoken) {
-			this.logger.info(`Storing file token ${message.filetoken}`);
+			this.logger.info(`[${this.name}] Storing file token ${message.filetoken}`);
 			this.fileMap.set(message.filetoken, { filename: message.filename, analyzer: analyzer });
 		}
 		return analyzer;
 	}
 
 	private sendError(id: string | undefined, reason: string, fatal = false): void {
-		sendMessage<FlowrErrorMessage>(this.socket, { id, type: 'error', fatal, reason });
+		try {
+			sendMessage<FlowrErrorMessage>(this.socket, { id, type: 'error', fatal, reason });
+		} catch(e) {
+			/* nobody is left to tell, but the requests waiting must not fail because of this one */
+			this.logger.error(`[${this.name}] Cannot send the error "${reason}": ${String(e)}`);
+		}
 	}
 
 	/** Looks up the analysis stored for the given file token, answering with an error message if there is none. */
@@ -263,7 +285,7 @@ export class FlowRServerConnection {
 		}
 
 		const request = requestResult.message;
-		this.logger.info(`[${request.filetoken}] Received ${request.direction ?? SliceDirection.Backward} slice request with criteria ${JSON.stringify(request.criterion)}`);
+		this.logger.info(`[${this.name}] Received ${request.direction ?? SliceDirection.Backward} slice request for token ${request.filetoken} with criteria ${JSON.stringify(request.criterion)}`);
 
 		const fileInformation = this.getAnalyzedFile(request);
 		if(!fileInformation) {

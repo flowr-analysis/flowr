@@ -29,6 +29,10 @@ describe('Transitivity through environments and super assignments, checked again
 			{ name: 'an environment keeps what it holds when its parent changes', code: 'e <- new.env()\ne$y <- 1\nparent.env(e) <- emptyenv()\nprint(e$y)' },
 			{ name: 'an environment changed by a function', code: 'e <- new.env()\nset <- function(env) env$v <- 6\nset(e)\nprint(e$v)' },
 			{ name: 'an environment changed two calls deep', code: 'e <- new.env()\nset <- function(env, x) assign("v", x, envir = env)\nup <- function(env) set(env, 7)\nup(e)\nprint(get("v", envir = e))' },
+			{ name: 'a function named like assign changing an environment two calls deep', code: 'e <- new.env()\nassign <- function(env) env$v <- 7\nup <- function(env) {\n  assign(env)\n  4\n}\nup(e)\nprint(e$v)' },
+			{ name: 'a function named like get changing an environment two calls deep', code: 'e <- new.env()\nget <- function(env) env$v <- 7\nup <- function(env) {\n  get(env)\n  4\n}\nup(e)\nprint(e$v)' },
+			{ name: 'a function named like quote changing an environment two calls deep', code: 'e <- new.env()\nquote <- function(env) env$v <- 7\nup <- function(env) {\n  quote(env)\n  4\n}\nup(e)\nprint(e$v)' },
+			{ name: 'a function named like an attached package export changing an environment two calls deep', code: 'suppressWarnings(library(data.table, logical.return = TRUE))\ne <- new.env()\nset <- function(env) env$v <- 7\nup <- function(env) {\n  set(env)\n  4\n}\nup(e)\nprint(e$v)', sigdb: true },
 			{ name: 'an environment changed two calls deep with $', code: 'e <- new.env()\nset <- function(env) env$v <- 7\nup <- function(env) set(env)\nup(e)\nprint(e$v)' },
 			{ name: 'with over a list', code: 'd <- list(a = 2)\nk <- 3\nprint(with(d, a * k))' },
 			{ name: 'evalq into an environment', code: 'e <- new.env()\nk <- 4\nevalq(m <- k, e)\nprint(get("m", e))' },
@@ -80,7 +84,8 @@ describe('Transitivity through environments and super assignments, checked again
 			{ name: 'a package function writing into an R6 object', code: 'library(R6)\nC <- R6Class("C", public = list(n = 0))\no <- C$new()\nrlang::env_poke(o, "n", 9)\nprint(o$n)', sigdb: true },
 			{ name: 'a data.table sorted in place', code: 'library(data.table)\ndt <- data.table(a = c(2, 1))\nsetorder(dt, a)\nprint(dt$a)', sigdb: true },
 			{ name: 'data.table columns reordered in place', code: 'library(data.table)\ndt <- data.table(a = 1, b = 2)\nsetcolorder(dt, c("b", "a"))\nprint(names(dt))', sigdb: true },
-			{ name: 'a data frame turned into a data.table in place', code: 'library(data.table)\nd <- data.frame(a = 1)\nsetDT(d)\nprint(class(d)[1])', sigdb: true }
+			{ name: 'a data frame turned into a data.table in place', code: 'library(data.table)\nd <- data.frame(a = 1)\nsetDT(d)\nprint(class(d)[1])', sigdb: true },
+			{ name: 'a data frame piped into setDT', code: 'library(data.table)\nd <- data.frame(a = 1)\nd |> setDT()\nprint(class(d)[1])', sigdb: true }
 		];
 		for(const c of cases) {
 			sliceMatchesR(parser, c);

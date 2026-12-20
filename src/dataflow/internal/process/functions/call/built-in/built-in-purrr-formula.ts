@@ -11,7 +11,7 @@ import { processKnownFunctionCall } from '../known-call-handling';
 import type { PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
-import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { Dataflow } from '../../../../../graph/df-helper';
 import { convertFnArguments } from '../common';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
@@ -24,7 +24,8 @@ import { type DataflowGraph, FunctionArgument } from '../../../../../graph/graph
 import { DfgVertex, VertexType } from '../../../../../graph/vertex';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { isNotUndefined } from '../../../../../../util/assert';
-import { ClosureRefs } from '../../../../linker';
+import { callAnonymousFunction } from './built-in-apply';
+import { UnnamedFunctionCallPrefix } from '../unnamed-call-handling';
 
 interface BuiltInPurrrFormulaConfiguration {
 	/** Maps the created variable/variable to bind in the formula, to the argument that produces it. */
@@ -82,7 +83,8 @@ export function processPurrrFormula<OtherInfo>(
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
 	config: BuiltInPurrrFormulaConfiguration
 ): DataflowInformation {
-	const { information, callArgs } = processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.PurrrFormula });
+	const { information: called, callArgs } = processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.PurrrFormula });
+	let information = called;
 
 	const params: Record<BrandedIdentifier, BrandedIdentifier> = {};
 	for(const key of Object.keys(config.args)) {
@@ -100,7 +102,7 @@ export function processPurrrFormula<OtherInfo>(
 		return information;
 	}
 	const formulaArg = RArgument.getWithId(args, formulaArgId);
-	const formulaNode = formulaArg ? RArgument.unnamedValueOf(formulaArg) : undefined;
+	const formulaNode = formulaArg ? RArgument.valueOf(formulaArg) : undefined;
 	if(!formulaNode) {
 		return information;
 	}
@@ -118,11 +120,9 @@ export function processPurrrFormula<OtherInfo>(
 
 	if(RFunctionDefinition.is(formulaNode)) {
 		const fdef = formulaNode as RFunctionDefinition<ParentInformation & OtherInfo>;
-		information.graph.addEdge(rootId, fdef.info.id, EdgeType.Calls);
-		/* the call runs the definition here, so what its body reads is resolved here */
-		const called = information.graph.getVertex(fdef.info.id);
-		if(DfgVertex.isFunctionDefinition(called)) {
-			ClosureRefs.resolveOpenIngoing(information.graph, rootId, called, data.environment);
+		information = callAnonymousFunction(information, fdef.info.id, `${UnnamedFunctionCallPrefix}${fdef.info.id}`, filteredCallArgs, rootId, data);
+		for(const arg of filteredCallArgs.map(FunctionArgument.getReference).filter(isNotUndefined)) {
+			information.graph.addEdge(NodeId.anonymousCall(fdef.info.id), arg, EdgeType.Argument);
 		}
 		try {
 			argToParamMap = FunctionSemantics.call.match.onCallAndLink(filteredCallArgs, fdef.parameters, information.graph);
@@ -191,7 +191,7 @@ export function processPurrrFormula<OtherInfo>(
 					return false;
 				}
 				const arg = RArgument.getWithId(args, pid);
-				const producedNode = arg ? RArgument.unnamedValueOf(arg) : undefined;
+				const producedNode = arg ? RArgument.valueOf(arg) : undefined;
 				if(!producedNode) {
 					return false;
 				}
@@ -209,7 +209,7 @@ export function processPurrrFormula<OtherInfo>(
 		const returnArgId = argMaps.get(config.returnArg)?.[0];
 		if(returnArgId) {
 			const returnArg = RArgument.getWithId(args, returnArgId);
-			const producedNode = returnArg ? RArgument.unnamedValueOf(returnArg) : undefined;
+			const producedNode = returnArg ? RArgument.valueOf(returnArg) : undefined;
 			if(producedNode) {
 				information.graph.addEdge(rootId, producedNode.info.id, EdgeType.Returns);
 			}

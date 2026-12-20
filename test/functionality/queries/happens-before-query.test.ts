@@ -15,6 +15,13 @@ describe('Happens-Before Query', withTreeSitter(parser => {
 		assert.deepStrictEqual(Object.keys(results['happens-before'].results), [HappensBeforeKey.of('1@x', '2@y')]);
 	});
 
+	test(label('an unresolvable criterion is an error, not maybe', ['name-normal'], ['other']), async() => {
+		const analyzer = await analyze(parser, 'x <- 1\ny <- 2');
+		const results = await analyzer.query([...query, { type: 'happens-before', a: '9@z', b: '2@y' }] as never) as unknown as Record<'happens-before', { results: Record<string, unknown>, error?: string }>;
+		assert.deepStrictEqual(Object.keys(results['happens-before'].results), [HappensBeforeKey.of('1@x', '2@y')]);
+		assert.isDefined(results['happens-before'].error);
+	});
+
 	/* the summary reads the key back, so the two have to spell it the same way */
 	test(label('and the summary names them again', ['name-normal'], ['other']), async() => {
 		const analyzer = await analyze(parser, 'x <- 1\ny <- 2');

@@ -1,7 +1,7 @@
 import { type CallContextQuery, type CallContextQuerySubKindResult, CallContextQueryDefinition } from './catalog/call-context-query/call-context-query-format';
 import { printAsMs } from '../util/text/time';
 import type { BaseQueryFormat, BaseQueryMeta, BaseQueryResult, BasicQueryData } from './base-query-format';
-import { getGuardIssueUrl, guard } from '../util/assert';
+import { guard } from '../util/assert';
 import { SupportedVirtualQueries, type VirtualQueryArgumentsWithType } from './virtual-query/virtual-queries';
 import type { VirtualCompoundConstraint } from './virtual-query/compound-query';
 import { type DataflowQuery, DataflowQueryDefinition } from './catalog/dataflow-query/dataflow-query-format';
@@ -10,7 +10,7 @@ import { type NormalizedAstQuery, NormalizedAstQueryDefinition } from './catalog
 import { type StaticSliceQuery, StaticSliceQueryDefinition } from './catalog/static-slice-query/static-slice-query-format';
 import { ClusterQueryDefinition, type DataflowClusterQuery } from './catalog/cluster-query/cluster-query-format';
 import { type DependenciesQuery, DependenciesQueryDefinition } from './catalog/dependencies-query/dependencies-query-format';
-import { type OutputFormatter, bold, ColorEffect, Colors, FontStyles, italic } from '../util/text/ansi';
+import { type OutputFormatter, bold, italic } from '../util/text/ansi';
 import Joi from 'joi';
 import { type LocationMapQuery, LocationMapQueryDefinition } from './catalog/location-map-query/location-map-query-format';
 import { type ConfigQuery, ConfigQueryDefinition } from './catalog/config-query/config-query-format';
@@ -25,13 +25,12 @@ import { type LinterQuery, LinterQueryDefinition } from './catalog/linter-query/
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { type ControlFlowQuery, ControlFlowQueryDefinition } from './catalog/control-flow-query/control-flow-query-format';
 import type { AsyncOrSync } from 'ts-essentials';
-import { deepMergeObject, type MergeableRecord } from '../util/objects';
 import type { FlowrConfig } from '../config';
 import { type InspectHigherOrderQuery, InspectHigherOrderQueryDefinition } from './catalog/inspect-higher-order-query/inspect-higher-order-query-format';
 import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
 import { log } from '../util/log';
 import type { ReplOutput } from '../cli/repl/commands/repl-main';
-import { missingRootsWithoutRequests } from './query-print';
+import { limitBullets } from './query-print';
 import type { CommandCompletions } from '../cli/repl/completion';
 import { type FilesQuery, FilesQueryDefinition } from './catalog/files-query/files-query-format';
 import { type CallGraphQuery, CallGraphQueryDefinition } from './catalog/call-graph-query/call-graph-query-format';
@@ -53,13 +52,17 @@ import { type AliasesQuery, AliasesQueryDefinition } from './catalog/aliases-que
 import { type CodeClonesQuery, CodeClonesQueryDefinition } from './catalog/code-clones-query/code-clones-query-format';
 import { type DataColumnsQuery, DataColumnsQueryDefinition } from './catalog/data-columns-query/data-columns-query-format';
 import { type CellOrderQuery, CellOrderQueryDefinition } from './catalog/cell-order-query/cell-order-query-format';
+import { type InspectEntityQuery, InspectEntityQueryDefinition } from './catalog/inspect-entity-query/inspect-entity-query-format';
+import { AnalysisPhase } from '../project/analysis-progress';
+import { lateBound } from '../util/objects';
+import { matchByPrefixOrSubsequence } from '../util/text/strings';
 
 /** These are all queries that can be executed from within flowR */
 export type Query = CallContextQuery | ConfigQuery | SearchQuery | DataflowQuery | DoesCallQuery | CallGraphQuery | ControlFlowQuery | DataflowLensQuery | FilesQuery
 	| AbsintQuery | NormalizedAstQuery | IdMapQuery | DataflowClusterQuery | StaticSliceQuery | DependenciesQuery | LocationMapQuery | HappensBeforeQuery
 	| InspectExceptionQuery | InspectHigherOrderQuery | InspectRecursionQuery | InspectFnPropsQuery | InspectFnGuardsQuery | AmbientAccessQuery
 	| ResolveValueQuery | ProjectQuery | SignatureQuery | OriginQuery | LinterQuery | ProvenanceQuery | InputSourcesQuery | TaintQuery | DiceQuery
-	| GuessDepVersionsQuery | FunctionInfoQuery | CodeClonesQuery | DataColumnsQuery | AliasesQuery | CellOrderQuery;
+	| GuessDepVersionsQuery | FunctionInfoQuery | CodeClonesQuery | DataColumnsQuery | AliasesQuery | CellOrderQuery | InspectEntityQuery;
 
 export type QueryArgumentsWithType<QueryType extends BaseQueryFormat['type']> = Query & { type: QueryType };
 
@@ -76,6 +79,19 @@ export interface ParsedQueryLine<QueryType extends BaseQueryFormat['type']> {
 	query:  QueryArgumentsWithType<QueryType> | QueryArgumentsWithType<QueryType>[] | undefined;
 	/** Optional R code associated with the query. */
 	rCode?: string;
+}
+
+/** A worked example of a query: the wiki shows it, with its result, on the page of the query, and a test runs it. */
+export interface QueryExample<Q extends BaseQueryFormat = BaseQueryFormat> {
+	/** what the example shows, as a heading */
+	readonly title:        string
+	/** why one asks this, and what to look for in the answer */
+	readonly description?: string
+	/** the R code to analyze, `file://<name>` analyzes one of the {@link QueryExample#files} */
+	readonly code:         string
+	readonly query:        Q
+	/** further files of the project, for queries that ask about the files */
+	readonly files?:       readonly { readonly name: string, readonly content: string }[]
 }
 
 export interface SupportedQuery<QueryType extends BaseQueryFormat['type'] = BaseQueryFormat['type']> {
@@ -102,9 +118,14 @@ export interface SupportedQuery<QueryType extends BaseQueryFormat['type'] = Base
 	flattenInvolvedNodes?: (queryResults: BaseQueryResult, query: readonly Query[], certainty?: LintingResultCertainty) => NodeId[]
 	/** each query of this type reports exactly one entry in the `results` of its result, which {@link Query.one} answers with */
 	perQueryResults?:      true
+	/** worked examples, shown on the wiki page of the query and run by a test */
+	examples?:             readonly QueryExample<QueryArgumentsWithType<QueryType>>[]
 }
 
-export const SupportedQueries = {
+/**
+ * The registry of all queries flowR supports, by their type.
+ */
+export const SupportedQueries = lateBound(() => ({
 	'call-context':         CallContextQueryDefinition,
 	'config':               ConfigQueryDefinition,
 	'control-flow':         ControlFlowQueryDefinition,
@@ -142,8 +163,9 @@ export const SupportedQueries = {
 	'code-clones':          CodeClonesQueryDefinition,
 	'data-columns':         DataColumnsQueryDefinition,
 	'aliases':              AliasesQueryDefinition,
-	'cell-order':           CellOrderQueryDefinition
-} as const satisfies SupportedQueriesType;
+	'cell-order':           CellOrderQueryDefinition,
+	'inspect-entity':       InspectEntityQueryDefinition
+} as const satisfies SupportedQueriesType));
 
 export type SupportedQueryTypes = keyof typeof SupportedQueries;
 
@@ -199,7 +221,10 @@ export async function executeQueries<Base extends SupportedQueryTypes, VirtualAr
 ): Promise<QueryResults<Base>> {
 	const start = Date.now();
 	const results: Record<string, BaseQueryResult | BaseQueryMeta> = {};
-	for(const [type, group] of groupQueriesByType(queries)) {
+	const groups = groupQueriesByType(queries);
+	let done = 0;
+	for(const [type, group] of groups) {
+		data.analyzer.context().progress?.(AnalysisPhase.Evaluate, { task: `@${type}`, done: done++, total: groups.size });
 		try {
 			results[type] = await runExecutor(data, type, group);
 		} catch(e) {
@@ -212,30 +237,38 @@ export async function executeQueries<Base extends SupportedQueryTypes, VirtualAr
 	return results as unknown as QueryResults<Base>;
 }
 
-function errorMessage(e: unknown): string {
+/** The message of whatever was thrown. */
+export function errorMessage(e: unknown): string {
 	return e instanceof Error ? e.message : String(e);
 }
 
 /**
- * Re-runs the queries of a batch that failed as a whole one by one, so a faulty query does not discard its
- * siblings' results. Merges everything computed and carries the errors of the queries that still failed.
+ * Re-runs the queries of a batch that failed as a whole one by one to find those failing, then runs the others
+ * together again, so a faulty query neither discards its siblings' results nor has to be merged into them.
  */
 async function retryQueriesIndividually(data: BasicQueryData, group: readonly Query[], fallback: string): Promise<BaseQueryResult> {
 	if(group.length <= 1) {
 		return { '.meta': { timing: 0 }, error: fallback } as BaseQueryResult;
 	}
 	const errors: string[] = [];
-	let merged: BaseQueryResult | undefined;
+	const working: Query[] = [];
 	for(const query of group) {
 		try {
-			const result = await runExecutor(data, query.type, [query]);
-			merged = merged === undefined ? result : deepMergeObject(merged as unknown as MergeableRecord, result as unknown as MergeableRecord) as unknown as BaseQueryResult;
+			await runExecutor(data, query.type, [query]);
+			working.push(query);
 		} catch(e) {
 			errors.push(errorMessage(e));
 		}
 	}
 	const error = errors.length > 0 ? errors.join('\n') : fallback;
-	return merged === undefined ? { '.meta': { timing: 0 }, error } as BaseQueryResult : { ...merged, error } as BaseQueryResult;
+	if(working.length === 0) {
+		return { '.meta': { timing: 0 }, error } as BaseQueryResult;
+	}
+	try {
+		return { ...await runExecutor(data, working[0].type, working), error } as BaseQueryResult;
+	} catch(e) {
+		return { '.meta': { timing: 0 }, error: `${error}\n${errorMessage(e)}` } as BaseQueryResult;
+	}
 }
 
 /** Produces a Joi schema representing all supported queries. */
@@ -255,33 +288,27 @@ export function VirtualQuerySchema() {
 	return Joi.alternatives(CompoundQuerySchema).description('Virtual queries (used for structure)');
 }
 
+/** Everything wrong with `query` according to the schema of its own type, which says more than that no type matches. */
+export function queryErrors(query: unknown): string[] {
+	const type = (query as { type?: unknown } | undefined)?.type;
+	const schema = type === 'compound' ? CompoundQuerySchema
+		: typeof type === 'string' && Object.hasOwn(SupportedQueries, type) ? SupportedQueries[type as SupportedQueryTypes].schema : undefined;
+	if(schema === undefined) {
+		const near = typeof type === 'string' ? matchByPrefixOrSubsequence(Object.keys(SupportedQueries), type).slice(0, 3) : [];
+		return [`Unknown query type ${JSON.stringify(type)}${near.length > 0 ? `, did you mean ${near.join(', ')}?` : ''}`];
+	}
+	return schema.validate(query, { abortEarly: false }).error?.details.map(d => d.message) ?? [];
+}
+
 /** Produces a Joi schema representing any supported query (including virtual queries). */
 export function AnyQuerySchema() {
-	return Joi.alternatives(SupportedQueriesSchema(), VirtualQuerySchema()).description('A virtual or an active query!');
+	return Joi.alternatives(SupportedQueriesSchema(), VirtualQuerySchema()).description('A virtual or an active query!')
+		.error(([{ value, path }]) => new Error(`"${path.join('.')}" is no valid query: ${queryErrors(value).join('. ')}`));
 }
 
 /** Produces a Joi schema representing an array of supported queries. */
 export function QueriesSchema() {
 	return Joi.array().items(AnyQuerySchema()).description('Queries to run on the file analysis information (in the form of an array)');
-}
-
-/** Wraps a function that executes a REPL query and, if it fails, checks whether there were any requests to analyze. */
-export async function genericWrapReplFailIfNoRequest<T>(fn: () => Promise<T>, output: ReplOutput, analyzer: ReadonlyFlowrAnalysisProvider): Promise<T | undefined> {
-	try {
-		return await fn();
-	} catch(e) {
-		const missing = missingRootsWithoutRequests(analyzer);
-		if(missing === undefined) {
-			throw e;
-		}
-		const red = (text: string) => output.formatter.format(text, { color: Colors.Red, style: FontStyles.Bold, effect: ColorEffect.Foreground });
-		if(missing.length > 0) {
-			output.stderr(red(`Path does not exist: ${missing.map(p => `'${p}'`).join(', ')}`));
-			return;
-		}
-		output.stderr(red('No requests to analyze were found.') + '\nIf you consider this an error, please report a bug: ' + getGuardIssueUrl('analyzer found no requests to analyze'));
-		output.stderr('Full error message: ' + errorMessage(e));
-	}
 }
 
 /** What a query reports per key, for the queries that report anything per key. */
@@ -347,6 +374,7 @@ export const Query = {
 	 */
 	async one<Type extends SupportedQueryTypes>(this: void, data: BasicQueryData, query: QueryArgumentsWithType<Type>): Promise<SingleQueryResult<Type>> {
 		const definition = SupportedQueries[query.type] as SupportedQuery;
+		data.analyzer.context().progress?.(AnalysisPhase.Evaluate, { task: `@${query.type}` });
 		const result = await runExecutor(data, query.type, [query]);
 		if(!definition.perQueryResults) {
 			return result as SingleQueryResult<Type>;
@@ -411,5 +439,8 @@ export async function asciiSummaryOfQueryResult<S extends SupportedQueryTypes>(f
 	if(analyzer.flowrConfig.repl.queryStats !== false) {
 		result.push(italic(`All queries together required ≈${printAsMs(results['.meta'].timing, 0)} (1ms accuracy, total ${printAsMs(totalInMs, 0)})`, formatter));
 	}
-	return formatter.format(result.join('\n'));
+	const summary = result.join('\n');
+	/* a machine-readable result has to stay complete, and the config shortens itself, saying how to read the rest */
+	const isComplete = Object.entries(results).some(([query, r]) => query === 'config' || (r as { formatted?: string }).formatted !== undefined);
+	return formatter.format(isComplete ? summary : limitBullets(summary.split('\n'), analyzer.flowrConfig.repl.query?.limits).join('\n'));
 }

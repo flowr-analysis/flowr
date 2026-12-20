@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's normalized ast">Generated</span> from '[wiki-normalized-ast.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-normalized-ast.ts "src/documentation/wiki-normalized-ast.ts")' on 2026-11-28, 21:22:40 UTC (v2.17.13, R v4.5.0), do not edit directly._
+_<span title="an overview of flowR's normalized ast">Generated</span> from '[wiki-normalized-ast.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-normalized-ast.ts "src/documentation/wiki-normalized-ast.ts")' on 2026-12-20, 09:44:04 UTC (v2.17.23, R v4.6.2), do not edit directly._
 
 _flowR_ produces a normalized version of R's abstract syntax tree (AST),
 offering the following benefits:
@@ -112,7 +112,7 @@ click MergeableRecord href "https://github.com/flowr-analysis/flowr/tree/main/sr
 class Record{
     <<variable>>
 }
-click Record href "https://github.com/flowr-analysis/flowr/tree/main/src/util/record.ts#L5" "Helper for transforming records."
+click Record href "https://github.com/flowr-analysis/flowr/tree/main/src/util/record.ts#L7" "Helper for transforming records."
 class string{
     <<variable>>
 }
@@ -129,11 +129,21 @@ click ConstantSemantics href "https://github.com/flowr-analysis/flowr/tree/main/
 class unknown{
     <<variable>>
 }
-click unknown href "https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-helper-objects.ts#L86" ""
+click unknown href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/extractor.ts#L175" "whether the call does not replay one of them"
+class PassedBy{
+    <<interface>>
+    call#58; NodeId
+    holds#58; boolean
+    handedOn#58; #123;#125;
+    linked#58; number
+    unknown#58; boolean
+    handed#58; boolean
+}
+click PassedBy href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/extractor.ts#L166" "A call passing a parameter its value, see; #60;code#62;ParameterFlow#60;/code#62;; ."
 class Info{
     <<enum>>
 }
-click Info href "https://github.com/flowr-analysis/flowr/tree/main/src/util/log.ts#L67" ""
+click Info href "https://github.com/flowr-analysis/flowr/tree/main/src/util/log.ts#L93" ""
 class LogLevel{
     <<enum>>
     Silly#58; LogLevel.Silly
@@ -144,7 +154,7 @@ class LogLevel{
     Error#58; LogLevel.Error
     Fatal#58; LogLevel.Fatal
 }
-click LogLevel href "https://github.com/flowr-analysis/flowr/tree/main/src/util/log.ts#L63" ""
+click LogLevel href "https://github.com/flowr-analysis/flowr/tree/main/src/util/log.ts#L89" ""
 class RFunctions~Info~{
     <<type>>
 }
@@ -380,6 +390,7 @@ Record .. MergeableRecord
 string .. MergeableRecord
 ConstantSemantics <|-- string
 unknown .. MergeableRecord
+PassedBy <|-- unknown
 Info .. RNode
 LogLevel <|-- Info
 RFunctions .. RNode

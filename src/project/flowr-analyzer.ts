@@ -83,9 +83,9 @@ export interface FlowrAnalysisProvider<Parser extends KnownParser = KnownParser>
 	 * Only what depends on the file is analyzed again, and with {@link FlowrConfig.incremental.dataflow} the dataflow analysis continues the one before.
 	 */
 	updateFile(path: string, content?: string): void
+	fork(options?: ForkOptions): Promise<FlowrAnalyzer>;
 	/** Reset the analyzer state, including the context and the cache. */
 	reset(): void;
-
 	/** Receive cache invalidation events from the cache and propagate them to the context and other relevant components. */
 	receive(event: InvalidationEvent): void
 }

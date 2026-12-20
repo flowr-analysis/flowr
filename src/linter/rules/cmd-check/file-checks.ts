@@ -2,7 +2,7 @@ import { type LintingPrettyPrintContext, prettyPrint, LintingResultCertainty  } 
 import { SourceLocation, type Line } from '../../../util/range';
 import { type CmdCheckResult, type PackageInfo, packageInfo } from './cmd-check-util';
 import { type PackageFiles, packageFiles } from './package-files';
-import type { ReadonlyFlowrAnalysisProvider } from '../../../project/flowr-analyzer';
+import type { FlowrAnalysisProvider } from '../../../project/flowr-analyzer';
 import type { AsyncOrSync } from 'ts-essentials';
 
 /** A finding of a check kind at a file (and line) of the package. */
@@ -23,8 +23,8 @@ export function fileFindings<K extends string>(pf: PackageFiles, skip: readonly 
 }
 
 /** Runs `run` on the files of the package, yielding no results and the `zeroed` metadata if they are not available. */
-export function onPackageFiles<C, R, M>(zeroed: M, run: (pf: PackageFiles, pkg: PackageInfo, config: C, data: ReadonlyFlowrAnalysisProvider) => AsyncOrSync<{ results: R[], '.meta': M }>) {
-	return (_elements: unknown, config: C, data: ReadonlyFlowrAnalysisProvider) => {
+export function onPackageFiles<C, R, M>(zeroed: M, run: (pf: PackageFiles, pkg: PackageInfo, config: C, data: FlowrAnalysisProvider) => AsyncOrSync<{ results: R[], '.meta': M }>) {
+	return (_elements: unknown, config: C, data: FlowrAnalysisProvider) => {
 		const ctx = data.inspectContext();
 		const pkg = packageInfo(ctx);
 		const pf = packageFiles(ctx, pkg.name);

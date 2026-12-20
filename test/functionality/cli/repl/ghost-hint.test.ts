@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { EventEmitter } from 'events';
 import type readline from 'readline';
 import { FlowrConfig } from '../../../../src/config';
-import { ghostHintClearSequence, ghostHintEnabled, installGhostHint, ghostHintShowSequence } from '../../../../src/cli/repl/ghost-hint';
+import { GhostHint } from '../../../../src/cli/repl/ghost-hint';
 import { completionSuggestion, replCompleter } from '../../../../src/cli/repl/core';
 import { label } from '../../_helper/label';
 
@@ -19,22 +19,22 @@ describe('REPL ghost hint', () => {
 		const stdout = { isTTY: true, columns, write: (s: string) => (writes.push(s), true) };
 		const rl = { line: '' };
 		const cfg = config(true);
-		const controller = installGhostHint(rl as unknown as readline.Interface, cfg, { hint: 'HINT', suggest }, { stdin, stdout });
+		const controller = GhostHint.install(rl as unknown as readline.Interface, cfg, { hint: 'HINT', suggest }, { stdin, stdout });
 		return { stdin, writes, rl, controller, cfg };
 	}
 
 	test(label('is enabled only on an interactive, color-capable terminal with hints on', [], ['other']), () => {
-		expect(ghostHintEnabled(config(true), {}, tty, tty)).toBe(true);
-		expect(ghostHintEnabled(config(false), {}, tty, tty)).toBe(false);
-		expect(ghostHintEnabled(config(true), {}, notTty, tty)).toBe(false);
-		expect(ghostHintEnabled(config(true), {}, tty, notTty)).toBe(false);
-		expect(ghostHintEnabled(config(true), { NO_COLOR: '1' }, tty, tty)).toBe(false);
-		expect(ghostHintEnabled(config(true), { TERM: 'dumb' }, tty, tty)).toBe(false);
+		expect(GhostHint.isEnabled(config(true), {}, tty, tty)).toBe(true);
+		expect(GhostHint.isEnabled(config(false), {}, tty, tty)).toBe(false);
+		expect(GhostHint.isEnabled(config(true), {}, notTty, tty)).toBe(false);
+		expect(GhostHint.isEnabled(config(true), {}, tty, notTty)).toBe(false);
+		expect(GhostHint.isEnabled(config(true), { NO_COLOR: '1' }, tty, tty)).toBe(false);
+		expect(GhostHint.isEnabled(config(true), { TERM: 'dumb' }, tty, tty)).toBe(false);
 	});
 
 	test(label('draws dimmed and restores the cursor, clearing to end of line', [], ['other']), () => {
-		expect(ghostHintShowSequence('hi')).toBe('\x1b7\x1b[2mhi\x1b[0m\x1b8');
-		expect(ghostHintClearSequence).toBe('\x1b[0K');
+		expect(GhostHint.showSequence('hi')).toBe('\x1b7\x1b[2mhi\x1b[0m\x1b8');
+		expect(GhostHint.ClearSequence).toBe('\x1b[0K');
 	});
 
 	test(label('shows on the empty prompt, hides on input, and re-shows when cleared back to empty', [], ['other']), () => {
@@ -44,7 +44,7 @@ describe('REPL ghost hint', () => {
 
 		rl.line = ':';
 		stdin.emit('keypress');
-		expect(writes.at(-1)).toBe(ghostHintClearSequence);
+		expect(writes.at(-1)).toBe(GhostHint.ClearSequence);
 
 		rl.line = '';
 		stdin.emit('keypress');
@@ -56,14 +56,14 @@ describe('REPL ghost hint', () => {
 		controller.show();
 		expect(writes.at(-1)).toContain('HINT');
 		stdin.emit('keypress', undefined, { name: 'return' });
-		expect(writes.at(-1)).toBe(ghostHintClearSequence);
+		expect(writes.at(-1)).toBe(GhostHint.ClearSequence);
 	});
 
 	test(label('previews the best completion inline while typing', [], ['other']), () => {
 		const { stdin, writes, rl } = harness(200, line => line === ':que' ? 'ry ' : '');
 		rl.line = ':que';
 		stdin.emit('keypress');
-		expect(writes.at(-1)).toBe(ghostHintShowSequence('ry '));
+		expect(writes.at(-1)).toBe(GhostHint.showSequence('ry '));
 	});
 
 	test(label('never draws when it would not fit the terminal width', [], ['other']), () => {
@@ -101,6 +101,20 @@ describe('REPL ghost hint', () => {
 		expect(replCompleter(':query ?guess-dep-version', cfg)).toEqual([['?guess-dep-versions '], '?guess-dep-version']);
 	});
 
+	test(label('names without a prefix match complete fuzzily', [], ['other']), () => {
+		const cfg = config(true);
+		expect(replCompleter(':query @ent', cfg)).toEqual([['@inspect-entity '], '@ent']);
+		expect(replCompleter(':query @ENT', cfg)).toEqual([['@inspect-entity '], '@ENT']);
+		expect(replCompleter(':query ?ent', cfg)).toEqual([['?inspect-entity '], '?ent']);
+		expect(replCompleter(':query @insent', cfg)[0]).toContain('@inspect-entity ');
+		expect(replCompleter(':query @zzz', cfg)[0]).toEqual([]);
+		expect(replCompleter(':mark', cfg)).toEqual([[':benchmark '], ':mark']);
+		expect(replCompleter(':bnchmrk', cfg)).toEqual([[':benchmark '], ':bnchmrk']);
+		// a prefix match still wins, and there is no text to ghost behind a fuzzy one
+		expect(replCompleter(':query @inspect-ent', cfg)[0]).toEqual(['@inspect-entity ']);
+		expect(completionSuggestion(':query @ent', cfg)).toBe('');
+	});
+
 	test(label('the file path protocol is offered by Tab completion but never ghosted', [], ['other']), () => {
 		const cfg = config(true);
 		// `file://` is highlighted as a URL by terminals, so ghosting it is misleading -- suppressed
@@ -128,6 +142,7 @@ describe('REPL ghost hint', () => {
 		expect(replCompleter('Vie', cfg)[0]).toContain('View');
 		expect(replCompleter('x <- pengu', cfg)).toEqual([['penguins  data set of datasets', 'penguins_raw  data set of datasets'], 'pengu']);
 		expect(completionSuggestion('summary(mtc', cfg)).toBe('ars');
+		expect(replCompleter('x <- pgns_raw', cfg)).toEqual([['penguins_raw'], 'pgns_raw']);
 		/* a command line is not R */
 		expect(replCompleter(':que', cfg)[0]).toContain(':query ');
 	});

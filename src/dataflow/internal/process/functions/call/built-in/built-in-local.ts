@@ -177,3 +177,12 @@ export function exitsPassingReturn(exits: readonly ExitPoint[], rootId: NodeId):
 	const returns = exits.some(e => e.type === ExitPointType.Return);
 	return exits.filter(e => e.type !== ExitPointType.Return).map(e => returns && e.type !== ExitPointType.Default ? { ...e, cds: withCds(e.cds, [{ id: rootId, when: true }]) } : e);
 }
+
+/** `return` only leaves the evaluation `eval` opens (`eval(quote(return(1)))` does not return from the caller), like it does in `local` */
+export function keepReturnsInEval(evaluated: DataflowInformation, rootId: NodeId): DataflowInformation {
+	if(!evaluated.exitPoints.some(e => e.type === ExitPointType.Return)) {
+		return evaluated;
+	}
+	ControlFlow.jumpsTo(evaluated.graph, evaluated, ExitPointType.Return, rootId);
+	return { ...evaluated, exitPoints: exitsPassingReturn(evaluated.exitPoints, rootId) };
+}

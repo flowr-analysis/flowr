@@ -152,6 +152,22 @@ export const FilesQueryDefinition = {
 		).description('Optional roles of the files to query. If not provided, all roles are considered.'),
 		matchesPathRegex: Joi.string().optional().description('An optional regular expression to match the file paths against.')
 	}).description('The file query finds files in the project based on their roles and path patterns.'),
+	examples: [
+		{
+			title:       'The files of the analysis',
+			description: 'Without roles or a path, the answer lists every file of the project with its roles and content, here `analysis.R` and `DESCRIPTION`.',
+			code:        'file://analysis.R',
+			query:       { type: 'files' },
+			files:       [{ name: 'analysis.R', content: 'x <- 1' }, { name: 'DESCRIPTION', content: 'Package: demo\nVersion: 0.1.0' }]
+		},
+		{
+			title:       'Files by path',
+			description: '`matchesPathRegex` keeps the files whose path matches the regular expression, here only `analysis.R`.',
+			code:        'file://analysis.R',
+			query:       { type: 'files', matchesPathRegex: '\\.R$' },
+			files:       [{ name: 'analysis.R', content: 'x <- 1' }, { name: 'DESCRIPTION', content: 'Package: demo\nVersion: 0.1.0' }]
+		}
+	],
 	flattenInvolvedNodes: (_: BaseQueryResult): NodeId[] => {
 		return [];
 	}

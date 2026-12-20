@@ -5,10 +5,7 @@ import { Identifier } from '../../src/dataflow/environments/identifier';
 import { contractTokens } from './contract-search';
 import type { Guards } from './database';
 
-/**
- * A claim that holds unless something else lets the call through reads as the claim `unless` that, unless the cases of the formal say it shorter;
- * the same claim with several ways through is said once, holding unless all of them do.
- */
+/** A claim holding unless something else lets the call through reads as `unless` that; several ways through are said once */
 function conditionalClaims(stated: StatedGuards | undefined): [string, string[]][] {
 	const byFormal = new Map<string, { holds: string, unless: string }[]>();
 	for(const { formal, claim, unless } of (stated?.conditional ?? []).filter(({ formal }) => stated?.formals?.[formal]?.cases === undefined)) {

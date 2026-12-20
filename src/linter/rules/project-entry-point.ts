@@ -4,7 +4,11 @@ import { Q } from '../../search/flowr-search-builder';
 import type { MergeableRecord } from '../../util/objects';
 import { SourceLocation, SourceRange } from '../../util/range';
 import { join as joinPath } from 'path';
-import { analyzeProject, checkOrder, describeLinks, firstWorkingOrder, projectEntry } from '../../notebook/cell-order';
+import { analyzeProject } from '../../notebook/cell-order';
+import { checkOrder } from '../../notebook/cell-session';
+import { describeLinks } from '../../notebook/cell-texts';
+import { firstWorkingOrder } from '../../notebook/order-search';
+import { projectEntry } from '../../notebook/notebook-cells';
 
 /** the rule has nothing to configure */
 export type ProjectEntryPointConfig = MergeableRecord;
@@ -70,6 +74,7 @@ export const PROJECT_ENTRY_POINT = {
 		tags:          [LintingRuleTag.Reproducibility, LintingRuleTag.Smell, LintingRuleTag.QuickFix],
 		certainty:     LintingRuleCertainty.BestEffort,
 		description:   'Finds projects whose scripts read what other scripts define but that have no entry file (such as a main.R, a makefile, or _targets.R) that runs them in an order that works, and suggests a main.R that sources them in one.',
-		defaultConfig: () => ({})
+		defaultConfig: () => ({}),
+		version:       '1.0.0'
 	}
 } as const satisfies LintingRule<ProjectEntryPointResult, MergeableRecord, ProjectEntryPointConfig>;

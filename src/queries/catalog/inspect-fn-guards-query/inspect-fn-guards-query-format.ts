@@ -95,15 +95,17 @@ function pushClaims(result: string[], { required = [], formals = {}, relations: 
 	const named = [...new Set<string>([...required, ...Object.keys(formals), ...conditional.map(c => c.formal), ...Object.keys(conditions), ...relations.flatMap(r => r.formals)])];
 	const mentioned = (text: string) => named.filter(f => new RegExp(`\\b${escapeRegex(f)}\\b`).test(text));
 	const groups = linkedGroups(named, [...relations.map(r => r.formals.map(String)), ...conditional.map(c => [String(c.formal), ...mentioned(c.unless)])]);
+	/* a plain lookup would find something for a formal called `constructor` */
+	const [claimsOf, checksOf] = [new Map(Object.entries(formals)), new Map(Object.entries(conditions))];
 	for(const group of groups) {
 		for(const formal of group) {
-			const claims = formals[formal as BrandedIdentifier];
+			const [claims, checks] = [claimsOf.get(formal), checksOf.get(formal) ?? []];
 			const said = [...claims === undefined ? [] : [claimWords(claims).join(', ')], ...conditional.filter(c => c.formal === formal).map(c => `(${claimWords(c.claim).join(', ')}) unless ${c.unless}`)];
-			if(said.length > 0 || required.includes(formal) || conditions[formal]?.length) {
+			if(said.length > 0 || required.includes(formal) || checks.length > 0) {
 				result.push(`    ${formal}${required.includes(formal) ? ' (required)' : ''}${said.length > 0 ? `: ${said.join('; ')}` : ''}`);
 			}
-			if(conditions[formal]?.length) {
-				result.push(`      checked by: ${conditions[formal].join(', ')}`);
+			if(checks.length > 0) {
+				result.push(`      checked by: ${checks.join(', ')}`);
 			}
 		}
 		for(const { holds, formals: between, unless } of relations.filter(r => group.includes(String(r.formals[0])))) {
@@ -146,5 +148,19 @@ export const InspectFnGuardsQueryDefinition = {
 		builtIns: Joi.array().items(Joi.string()).min(1).optional().description('Also state what these functions of R ask for, written `name` or `pkg::name`.'),
 		natives:  Joi.array().items(Joi.object().unknown()).optional().description('The native routines of the analyzed package (as the signature database records them), whose contracts the calls to them inherit.')
 	}).description('Returns what function definitions ask of the calls they return from, for all of them or just those matching the filter.'),
+	examples: [
+		{
+			title:       'What a function asks of its calls',
+			description: 'The conditions a call has to meet so that the function does not fail. The `requires` line joins the `x >= 0` that `f` checks with what `<` and `sqrt` need of `x`.',
+			code:        'f <- function(x) {\n  if(x < 0) stop("negative")\n  sqrt(x)\n}',
+			query:       { type: 'inspect-fn-guards' }
+		},
+		{
+			title:       'Only the checks in the body',
+			description: 'With `kind: \'explicit\'` only the conditions the function checks itself remain, here `x >= 0`.',
+			code:        'f <- function(x) {\n  if(x < 0) stop("negative")\n  sqrt(x)\n}',
+			query:       { type: 'inspect-fn-guards', kind: 'explicit' }
+		}
+	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] => Object.keys((queryResults as QueryResults<'inspect-fn-guards'>['inspect-fn-guards']).guards)
 } as const satisfies SupportedQuery<'inspect-fn-guards'>;

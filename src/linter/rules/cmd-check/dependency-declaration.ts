@@ -353,6 +353,7 @@ export const DEPENDENCY_DECLARATION = {
 			checkOtherCode:           true,
 			checkAvailability:        true,
 			headerOnlyPackages:       ['BH', 'RcppArmadillo', 'RcppEigen']
-		})
+		}),
+		version: '1.0.0'
 	}
 } as const satisfies LintingRule<DependencyDeclarationResult, DependencyDeclarationMetadata, DependencyDeclarationConfig>;

@@ -19,6 +19,7 @@ import { accessedFieldName, linkFieldReads } from '../../../../linker';
 import { StackEnvKind } from '../../../../../environments/default-builtin-config';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { resolveConstructorInstanceEnvState } from './built-in-class-generator';
+import { resolveListToEnvState } from './built-in-list';
 
 interface TableAssignmentProcessorMarker {
 	definitionRootNodes: NodeId[]
@@ -80,7 +81,7 @@ export function processAccess<OtherInfo>(
 			&& args.length >= 2 && args[1] !== EmptyArgument) {
 		const stackEnvState = resolveNodeToStackEnv(head.value, data);
 		const envState = stackEnvState
-			?? (RSymbol.is(head.value) ? resolveSymbolToEnvir(head.value.content, head.value.info.id, data)?.envDef.envState : resolveConstructorInstanceEnvState(head.value, data));
+			?? (RSymbol.is(head.value) ? resolveSymbolToEnvir(head.value.content, head.value.info.id, data)?.envDef.envState : resolveConstructorInstanceEnvState(head.value, data) ?? resolveListToEnvState(head.value, data));
 		if(envState) {
 			const fieldName = accessedFieldName(RArgument.valueOf(args[1]), config.treatIndicesAsString);
 			const fieldDefs = fieldName
@@ -137,9 +138,10 @@ function processNumberBasedAccess<OtherInfo>(
 		/* the table changes in place: the change reads the table it changes, and every variable holding it sees the change */
 		const name = table.lexeme ?? '';
 		const before = (Resolve.byName(name, fnCall.information.environment) ?? []).filter(d => !NodeId.isBuiltIn(d.nodeId));
-		const [environment, envId] = rebindAliases(fnCall.information.environment, name, table.info.id, rootId);
+		const [environment, envId] = RSymbol.is(table) ? rebindAliases(fnCall.information.environment, name, table.info.id, rootId) : [fnCall.information.environment, undefined];
 		fnCall.information.environment = environment;
 		markAsAssignment(fnCall.information, { type: ReferenceType.Variable, name, nodeId: table.info.id, definedAt: rootId, cds: [], envId }, outInfo.definitionRootNodes, rootId, data);
+		fnCall.information.graph.markPartialDefinition(table.info.id);
 		before.forEach(d => fnCall.information.graph.addEdge(table.info.id, d.nodeId, EdgeType.Reads));
 	}
 

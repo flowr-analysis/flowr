@@ -64,6 +64,8 @@ export enum BuiltInProcName {
 	Replacement = 'builtin:repl',
 	/** for `return` calls */
 	Return = 'builtin:return',
+	/** for calls that evaluate an argument with a variable they bind themselves, like `curve(sin(x))`, see {@link BoundVariable} */
+	BindsVariable = 'builtin:binds-var',
 	/** for `rm` calls, see {@link processRm} */
 	Rm = 'builtin:rm',
 	/** for `UseMethod` calls, see {@link processS3Dispatch} */

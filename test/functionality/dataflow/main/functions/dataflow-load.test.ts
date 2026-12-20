@@ -1,3 +1,5 @@
+import { DfgVertex, VertexType } from '../../../../../src/dataflow/graph/vertex';
+import { Identifier } from '../../../../../src/dataflow/environments/identifier';
 import { rPath } from '../../../_helper/r-path';
 import { describe, expect, it } from 'vitest';
 import { assertDataflow, withTreeSitter } from '../../../_helper/shell';
@@ -209,7 +211,10 @@ describe('load random', withTreeSitter(parser => {
 		/* the restored names are bound after the call, so control flow reaches every one of them and goes on from the last */
 		it('the restored names are part of the control flow', async() => {
 			const analyzer = await analyze(parser, `load("${file}")\nprint(1)`);
-			const loaded = [...(await analyzer.dataflow()).graph.vertices(true)].filter(([id]) => String(id).includes(':loaded:'));
+			const graph = (await analyzer.dataflow()).graph;
+			/* the names `load` restores hang below its call in the AST */
+			const [load] = graph.verticesOfType(VertexType.FunctionCall).filter(([, v]) => Identifier.getName(v.name) === 'load').map(([id]) => id).toArray();
+			const loaded = [...graph.vertices(true)].filter(([id]) => id !== load && graph.idMap?.get(id)?.info.parent === load && DfgVertex.isVariableDefinition(graph.getVertex(id)));
 			expect(loaded.length).toBeGreaterThan(0);
 			expect(assertCfgSatisfiesProperties(await analyzer.controlflow())).toBe(true);
 		});

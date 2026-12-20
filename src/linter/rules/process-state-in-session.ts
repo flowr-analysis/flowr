@@ -27,6 +27,7 @@ import { uniqueArray } from '../../util/collections/arrays';
 import { accessedFieldName } from '../../dataflow/internal/linker';
 import { formalNames, isWithin, projectNodes } from './cmd-check/cmd-check-util';
 import { globalAssignment, superAssignmentTarget, targetVariable } from './cmd-check/global-environment-modification';
+import { Record } from '../../util/record';
 
 /** Ways per-session code changes process-wide state: `<<-` and `assign` to globals, `assignInNamespace`, setters like `options`, top-level reactive values, cache keys missing session values, and `addResourcePath` */
 export enum ProcessStateChange {
@@ -239,7 +240,7 @@ export const PROCESS_STATE_IN_SESSION = {
 				continue;
 			}
 			const global = fn === 'assign' ? globalAssignment(vertex, df, idMap, data.inspectContext()) : undefined;
-			if(config.settings[fn] !== undefined && node.arguments.length > 0 && !restoredOnExit(node, fn, idMap)) {
+			if(Record.has(config.settings, fn) && node.arguments.length > 0 && !restoredOnExit(node, fn, idMap)) {
 				add(node, ProcessStateChange.ProcessSetting, fn, config.settings[fn]);
 			} else if(fn === 'assignInNamespace' || fn === 'assignInMyNamespace') {
 				add(node, ProcessStateChange.NamespacePatch, fn, 'pass the changed behavior as an argument instead of patching the namespace');
@@ -258,7 +259,7 @@ export const PROCESS_STATE_IN_SESSION = {
 			}
 		}
 		const writtenGlobals = new Set(results.filter(r => r.change === ProcessStateChange.GlobalSuperAssignment || r.change === ProcessStateChange.GlobalAssign).map(r => r.name));
-		const changedSettings = new Set(results.filter(r => r.change === ProcessStateChange.ProcessSetting).flatMap(r => SettingReaders[r.name] ?? []));
+		const changedSettings = new Set(results.filter(r => r.change === ProcessStateChange.ProcessSetting).flatMap(r => Record.get(SettingReaders, r.name) ?? []));
 		const dependence = sessionDependence(df.graph, idMap, sessions, new Set(config.sharedState), writtenGlobals, changedSettings);
 		const caches = topLevelOf(nodes, idMap, config.caches);
 		for(const node of nodes.filter(inSession)) {
@@ -296,6 +297,7 @@ export const PROCESS_STATE_IN_SESSION = {
 			sharedState: ['reactiveValues', 'reactiveVal'],
 			caches:      ['cache_mem', 'cache_disk', 'cache_layered'],
 			memoisers:   ['memoise', 'memoize', 'addMemoization']
-		})
+		}),
+		version: '1.0.0'
 	}
 } as const satisfies LintingRule<ProcessStateInSessionResult, ProcessStateInSessionMetadata, ProcessStateInSessionConfig>;

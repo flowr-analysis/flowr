@@ -235,6 +235,7 @@ export const SECRET_EXFILTRATION = {
 			fileTrust:              FileTrust.None,
 			secretFiles:            '',
 			trustedFiles:           ''
-		})
+		}),
+		version: '1.0.0'
 	}
 } as const satisfies LintingRule<SecretExfiltrationResult, SecretExfiltrationMetadata, SecretExfiltrationConfig>;

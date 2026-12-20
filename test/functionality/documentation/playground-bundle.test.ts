@@ -125,6 +125,19 @@ describe('playground', { concurrent: false }, () => {
 		expect(page.errors).toEqual([]);
 	}, 5 * 60 * 1000);
 
+	test('tab completes a query by a part of its name', async() => {
+		const page = await open();
+		const input = page.document.getElementById('replin') as HTMLInputElement;
+		const { Event, KeyboardEvent } = page.document.defaultView as unknown as typeof globalThis;
+		input.value = ':query @ent';
+		input.dispatchEvent(new Event('input'));
+		expect([...page.document.querySelectorAll('#replhints li b')].map(b => b.textContent)).toEqual(['@inspect-entity']);
+		input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }));
+		expect(input.value).toBe(':query @inspect-entity ');
+		page.close();
+		expect(page.errors).toEqual([]);
+	}, 5 * 60 * 1000);
+
 	test('a finding says what its rule looks for and shows its fix as a diff before carrying it out', async() => {
 		const page = await open();
 		const row = page.document.querySelector<HTMLElement>('#panel .lint');

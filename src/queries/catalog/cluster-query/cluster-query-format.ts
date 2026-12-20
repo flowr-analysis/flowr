@@ -49,6 +49,20 @@ export const ClusterQueryDefinition = {
 	schema: Joi.object({
 		type: Joi.string().valid('dataflow-cluster').required().description('The type of the query.'),
 	}).description('The cluster query calculates and returns all clusters in the dataflow graph.'),
+	examples: [
+		{
+			title:       'Clusters of independent statements',
+			description: 'A cluster groups the vertices that dataflow connects. Here `a` and its `print` form one cluster, and the unused `b` a second one.',
+			code:        'a <- 1\nb <- 2\nprint(a)',
+			query:       { type: 'dataflow-cluster' }
+		},
+		{
+			title:       'A function and its call',
+			description: 'A call joins the cluster of the function it calls, so the definition of `f` and `f(3)` form a single cluster.',
+			code:        'f <- function(x) x * 2\nf(3)',
+			query:       { type: 'dataflow-cluster' }
+		}
+	],
 	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] => {
 		const out = queryResults as QueryResults<'dataflow-cluster'>['dataflow-cluster'];
 		return out.clusters.flatMap(({ members }) => members);

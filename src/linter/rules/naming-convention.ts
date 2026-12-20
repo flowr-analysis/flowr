@@ -216,6 +216,7 @@ export const NAMING_CONVENTION = {
 		tags:            [LintingRuleTag.Style, LintingRuleTag.QuickFix],
 		// heuristic and noisy on real package code, so only run when requested explicitly
 		activeByDefault: false,
-		defaultConfig:   () => ({ caseing: 'auto', ignoreNonAlpha: true })
+		defaultConfig:   () => ({ caseing: 'auto', ignoreNonAlpha: true }),
+		version:         '1.0.0'
 	}
 } as const satisfies LintingRule<NamingConventionResult, NamingConventionMetadata, NamingConventionConfig>;

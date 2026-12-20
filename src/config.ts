@@ -11,7 +11,7 @@ import { DefaultMaxOverlayDepth } from './dataflow/environments/frame-memory';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
-import { log, LogLevelNames, setLogLevel, type LogLevelName } from './util/log';
+import { lazyLog, log, LogLevelNames, setLogLevel, type LogLevelName } from './util/log';
 import { getParentDirectory } from './util/files';
 import Joi from 'joi';
 import type { BuiltInDefinitions } from './dataflow/environments/built-in-config';
@@ -25,6 +25,7 @@ import type { BuiltInFlowrPluginArgs, BuiltInFlowrPluginName } from './project/p
 import { type FlowrGasConfig, GasWikiRef } from './gas';
 import type { InputClassifierConfig } from './queries/catalog/input-sources-query/simple-input-classifier';
 import { InputType } from './queries/catalog/input-sources-query/input-types';
+import { CellMoves, type CellRuns, RunsPerCell } from './notebook/runs-per-cell';
 import { uniqueArray } from './util/collections/arrays';
 import { SecureMode } from './util/secure-mode';
 import type { BrandedNamespace } from './dataflow/environments/identifier';
@@ -129,6 +130,39 @@ export type WritableFlowrConfig = Writable<FlowrConfig>;
  * Deliberately not a `MergeableRecord`: an index signature turns `keyof` into `string`, which swallows the
  * literal keys `AutocompletablePaths` needs for `FlowrConfig::configure` and `linkConfig` to complete.
  */
+/** Whether the inline code of a notebook's text forms one cell per text block between two code chunks or one per line. */
+export type InlineCellGrouping = 'block' | 'line';
+
+/** How flowR splits notebooks into cells and how many orders of their cells it works through. */
+export interface NotebookConfig {
+	/** how the inline code of the text forms cells (default `block`) */
+	readonly inlineCells:        InlineCellGrouping
+	/** how often an order runs each code cell and each inline code of the text (default {@link RunsPerCell.Once} for both, as knitting does) */
+	readonly runsPerCell:        CellRuns
+	/** which cell an order may run next after the last one (default {@link CellMoves.Any}) */
+	readonly moves:              CellMoves
+	/** how many orders of the cells the cell-order query and the playground count at most (default 256) */
+	readonly countedOrders:      number
+	/** how many states of the session the cell-order query at most goes through to count exactly the orders that run all cells once (default 200,000), within `orderSearchSeconds` */
+	readonly countedStates:      number
+	/** how many of the orders that run all cells the playground shows (default 4) */
+	readonly shownOrders:        number
+	/** how many orders that run all cells the playground saves at most when downloading them (default 100,000) */
+	readonly downloadedOrders:   number
+	/** how many seconds the cell-order query at most counts the orders that run all cells, searches for the first of them, and for a statement to move out of a cycle, and the playground searches for them before it saves those it found as a file (default 5), as large notebooks and cells that may run again can make the search take minutes */
+	readonly orderSearchSeconds: number
+	/** how many random walks through the orders the cell-order query makes to estimate their number when it could not count them all (default 1,000), within `orderSearchSeconds` */
+	readonly estimateProbes:     number
+	/** whether a cell evaluating code flowR cannot see (`eval(parse(text = paste0(name, " <- 1")))`) may bind any name, as a `load` of unknown names does; unset, the cell-order query assumes it and every other analysis (the linter rules) does not */
+	readonly evalBindsAny?:      boolean
+}
+
+/** How many bullets of a query result are listed on the first and on every deeper level, `0` lists all. */
+export interface BulletLimits {
+	readonly bullets?:    number
+	readonly subbullets?: number
+}
+
 export interface FlowrConfig {
 	readonly logLevel?:         LogLevelName
 	readonly ignoreSourceCalls: boolean
@@ -167,6 +201,19 @@ export interface FlowrConfig {
 		queryStats?:          boolean
 		/** Whether `:version` grays out the plugins that did not activate during the last analysis (default `false`) */
 		showPlugins?:         boolean
+		/** Whether a line redrawn in place tells what the analysis is busy with (default `true`); automatically disabled on non-interactive terminals */
+		fancyOut?:            boolean
+		/** Whether `file://`, `watch://`, and URLs name what to load (the default), everything is taken as code otherwise */
+		respectProtocols?:    boolean
+		query?: {
+			/** How much of a query result is listed (default 20 and 10), `0` lists everything */
+			limits?: BulletLimits
+		}
+	}
+	/** Only for the server, as started with `--server` */
+	readonly server?: {
+		/** For how many milliseconds matching the regular expressions of requests may block the server at once (default 1000), `0` does not limit them */
+		readonly regexTimeout?: number
 	}
 	readonly project: {
 		resolveUnknownPathsOnDisk: boolean
@@ -192,6 +239,7 @@ export interface FlowrConfig {
 			notebookExtensions?:    string[]
 		}
 	}
+	readonly notebook: NotebookConfig
 	readonly linter: {
 		readonly disabledRules: string[]
 		/**
@@ -538,7 +586,7 @@ export const FlowrDefaultPlugins = [
 ] satisfies ConfigPlugin<string>[];
 
 /** deep-merge two config overwrites with `own` winning; objects merge, arrays/scalars replace (matching {@link specialize}'s array-as-leaf treatment) */
-function mergeOverwrite(parent: DeepPartial<FlowrConfig>, own: DeepPartial<FlowrConfig>): DeepPartial<FlowrConfig> {
+export function mergeOverwrite(parent: DeepPartial<FlowrConfig>, own: DeepPartial<FlowrConfig>): DeepPartial<FlowrConfig> {
 	const result: Record<string, unknown> = { ...parent };
 	for(const [key, value] of Object.entries(own)) {
 		const prev = (parent as Record<string, unknown>)[key];
@@ -662,9 +710,13 @@ export const FlowrConfig = {
 				autoUseFileProtocol: true,
 				queryStats:          true,
 				showPlugins:         false,
+				fancyOut:            true,
+				respectProtocols:    true,
+				query:               { limits: { bullets: 20, subbullets: 10 } }
 			},
-			project: { resolveUnknownPathsOnDisk: true, failOnInaccessiblePath: false, assumeImplicitEcho: true },
-			linter:  {
+			project:  { resolveUnknownPathsOnDisk: true, failOnInaccessiblePath: false, assumeImplicitEcho: true },
+			notebook: { inlineCells: 'block', runsPerCell: { code: RunsPerCell.Once, inline: RunsPerCell.Once }, moves: CellMoves.Any, countedOrders: 256, countedStates: 200_000, shownOrders: 4, downloadedOrders: 100_000, orderSearchSeconds: 5, estimateProbes: 1000 },
+			linter:   {
 				/* tests and the R CMD check rules only make sense for a package, which re-enables them below */
 				disabledRules: ['software-has-tests'],
 				disabledTags:  ['cmd-check']
@@ -743,14 +795,25 @@ export const FlowrConfig = {
 		}).description('Configure language semantics and how flowR handles them.'),
 		defaultPlugins: ConfigPluginsSchema.optional().description('The default plugins to load when creating a new instance of FlowrAnalyzer'),
 		repl:           Joi.object({
-			quickStats:          Joi.boolean().optional().description('Whether to show quick stats in the REPL after each evaluation.'),
+			quickStats:          Joi.boolean().optional().description('Whether to show quick stats in the REPL after each evaluation, with `fancyOut` including how much each phase contributed.'),
 			dfProcessorHeat:     Joi.boolean().optional().description('This instruments the dataflow processors to count how often each processor is called.'),
 			hints:               Joi.boolean().optional().description('Whether to show dim inline hints on the empty prompt (automatically disabled on non-interactive terminals).'),
 			plugins:             ConfigPluginsSchema.optional().description('The plugins to load in REPL mode'),
 			autoUseFileProtocol: Joi.boolean().optional().description('Prepend the file protocol to a repl input that looks like a path, instead of only warning about it.'),
 			queryStats:          Joi.boolean().optional().description('Whether `:query` closes with the line stating how long the queries took (`:query*` never prints it).'),
-			showPlugins:         Joi.boolean().optional().description('Whether `:version` grays out the plugins that did not activate during the last analysis.')
+			showPlugins:         Joi.boolean().optional().description('Whether `:version` grays out the plugins that did not activate during the last analysis.'),
+			fancyOut:            Joi.boolean().optional().description('Whether a status line tells what the analysis is currently busy with, e.g. the file and line the dataflow analysis is at (automatically disabled on non-interactive terminals).'),
+			respectProtocols:    Joi.boolean().optional().description('Whether `file://`, `watch://`, and URLs (or what looks like a path) in a repl input name what to load (default), everything is taken as code otherwise.'),
+			query:               Joi.object({
+				limits: Joi.object({
+					bullets:    Joi.number().integer().min(0).optional().description('How many top-level bullets to list (default 20), 0 lists all.'),
+					subbullets: Joi.number().integer().min(0).optional().description('How many bullets to list below another one (default 10), 0 lists all.')
+				}).optional().description('Limits how much of the result of a query is listed.')
+			}).optional().description('How `:query` presents results.')
 		}).description('Configuration options for the REPL.'),
+		server: Joi.object({
+			regexTimeout: securitySensitive(Joi.number().integer().min(0).optional()).description('For how many milliseconds matching the regular expressions of requests may block the server at once (default 1000), 0 does not limit them. The same holds for everything else in the process of the server, but nothing outside of it.')
+		}).optional().description('Configuration options for the server.'),
 		project: Joi.object({
 			resolveUnknownPathsOnDisk: Joi.boolean().optional().description('Whether to resolve unknown paths loaded by the r project disk when trying to source/analyze files.'),
 			failOnInaccessiblePath:    Joi.boolean().optional().description('Whether a directory that cannot be traversed during file discovery (e.g. due to permissions) aborts the analysis; when false (the default) such paths are logged and skipped.'),
@@ -773,6 +836,21 @@ export const FlowrConfig = {
 				notebookExtensions:    Joi.array().items(Joi.string()).optional().description('File extensions marking a notebook.')
 			}).optional().description('Overrides for the signals flowR uses to classify the project kind.')
 		}).description('Project specific configuration options.'),
+		notebook: Joi.object({
+			inlineCells: Joi.string().valid('block', 'line').optional().description('Whether the inline code of a notebook\'s text forms one cell per text block between two code chunks (`block`) or one per line (`line`).'),
+			runsPerCell: Joi.object({
+				code:   Joi.string().valid(...Object.values(RunsPerCell)).optional().description('How often an order runs each code cell: exactly once (`once`, as knitting does), `at-most-once`, `at-least-once`, or any number of times (`any`), as a live session may.'),
+				inline: Joi.string().valid(...Object.values(RunsPerCell)).optional().description('How often an order runs each inline code of the text, with the same choices as for code cells.')
+			}).optional().description('How often an order runs each cell.'),
+			moves:              Joi.string().valid(...Object.values(CellMoves)).optional().description('Which cell an order may run next after the last one: any, never one above it (`never-jump-back`), never more than the next one (`never-jump-ahead`), or only the last again or one that did not run yet (`blocks`).'),
+			countedOrders:      Joi.number().integer().min(1).optional().description('How many orders of the cells the cell-order query and the playground count at most.'),
+			countedStates:      Joi.number().integer().min(1).optional().description('How many states of the session the cell-order query at most goes through to count exactly the orders that run all cells once.'),
+			estimateProbes:     Joi.number().integer().min(0).optional().description('How many random walks through the orders the cell-order query makes to estimate their number when it could not count them all.'),
+			shownOrders:        Joi.number().integer().min(0).optional().description('How many of the orders that run all cells the playground shows.'),
+			downloadedOrders:   Joi.number().integer().min(1).optional().description('How many orders that run all cells the playground saves at most when downloading them.'),
+			orderSearchSeconds: Joi.number().min(0).optional().description('How many seconds the cell-order query at most counts the orders that run all cells, searches for the first of them, and for a statement to move out of a cycle, and the playground searches for them before it saves those it found as a file.'),
+			evalBindsAny:       Joi.boolean().optional().description('Whether a cell evaluating code flowR cannot see may bind any name, see the cell-order query; unset, only that query assumes it.')
+		}).optional().description('How flowR splits notebooks into cells and how many orders of their cells it works through.'),
 		linter: Joi.object({
 			disabledRules: Joi.array().items(Joi.string()).description('Linting rule names excluded from the default rule set (a rule requested explicitly via a linter query still runs). Usually set per project kind via specializeConfig.'),
 			disabledTags:  Joi.array().items(Joi.string()).optional().description('Linting rule tags whose rules are excluded from the default rule set (a rule requested explicitly via a linter query still runs). By default the cmd-check rules are disabled for everything but a package; a configured list replaces that default.')
@@ -939,8 +1017,9 @@ export const FlowrConfig = {
 	}).description('The configuration file format for flowR.'),
 	/**
 	 * Parses the given JSON string as a flowR config file, returning the resulting config object if the parsing and validation were successful, or `undefined` if there was an error.
+	 * `from` names the config in what is logged.
 	 */
-	parse(this: void, jsonString: string, trusted = true): FlowrConfig | undefined {
+	parse(this: void, jsonString: string, trusted = true, from = 'the given config'): FlowrConfig | undefined {
 		try {
 			const parsed   = JSON.parse(jsonString) as FlowrConfig;
 			const dropped = trusted && !SecureMode.isEnabled() ? [] : FlowrConfig.dropUntrusted(parsed);
@@ -949,16 +1028,16 @@ export const FlowrConfig = {
 					? `[flowR] Ignoring ${dropped.join(', ')}, the secure mode does not allow them in any config.`
 					: `[flowR] Ignoring ${dropped.join(', ')} from the project config, pass --config-file or --trust-config to use them.`);
 			}
-			const validate = FlowrConfig.Schema.validate(parsed);
+			const validate = FlowrConfig.Schema.validate(parsed, { abortEarly: false });
 			if(!validate.error) {
 				// assign default values to all config options except for the specified ones
 				return mergeConfigOntoDefaults(FlowrConfig.default(), parsed);
 			} else {
-				log.error(`Failed to validate config ${jsonString}: ${validate.error.message}`);
+				log.error(`Failed to validate ${from}: ${validate.error.message}`);
 				return undefined;
 			}
 		} catch(e) {
-			log.error(`Failed to parse config ${jsonString}: ${(e as Error).message}`);
+			log.error(`Failed to parse ${from}: ${(e as Error).message}`);
 		}
 	},
 	/** Paths (`*` matching any key) of all {@link securitySensitive} options, also within `specializeConfig`. */
@@ -1226,10 +1305,9 @@ function dropPath(obj: unknown, path: readonly string[], at: string): string[] {
 function loadConfigFromFile(configFile: string | undefined, workingDirectory: string, trustProjectConfig: boolean): FlowrConfig {
 	if(configFile !== undefined) {
 		if(path.isAbsolute(configFile) && fs.existsSync(configFile)) {
-			log.trace(`Found config at ${configFile} (absolute)`);
-			const ret = FlowrConfig.parse(fs.readFileSync(configFile, { encoding: 'utf-8' }));
+			const ret = FlowrConfig.parse(fs.readFileSync(configFile, { encoding: 'utf-8' }), true, configFile);
 			if(ret) {
-				log.info(`Using config ${JSON.stringify(ret)}`);
+				lazyLog(log, 'info', () => `Using config ${configFile}: ${JSON.stringify(ret)}`);
 				return ret;
 			}
 		}
@@ -1237,10 +1315,9 @@ function loadConfigFromFile(configFile: string | undefined, workingDirectory: st
 		do{
 			const configPath = path.join(searchPath, configFile);
 			if(fs.existsSync(configPath)) {
-				log.trace(`Found config at ${configPath}`);
-				const ret = FlowrConfig.parse(fs.readFileSync(configPath, { encoding: 'utf-8' }), trustProjectConfig);
+				const ret = FlowrConfig.parse(fs.readFileSync(configPath, { encoding: 'utf-8' }), trustProjectConfig, configPath);
 				if(ret) {
-					log.info(`Using config ${JSON.stringify(ret)}`);
+					lazyLog(log, 'info', () => `Using config ${configPath}: ${JSON.stringify(ret)}`);
 					return ret;
 				}
 			}
@@ -1251,7 +1328,7 @@ function loadConfigFromFile(configFile: string | undefined, workingDirectory: st
 
 	const global = globalConfigFilePath();
 	if(fs.existsSync(global)) {
-		const ret = FlowrConfig.parse(fs.readFileSync(global, { encoding: 'utf-8' }));
+		const ret = FlowrConfig.parse(fs.readFileSync(global, { encoding: 'utf-8' }), true, global);
 		if(ret) {
 			log.info(`Using global config ${global}`);
 			return ret;

@@ -57,6 +57,7 @@ import { internalGenericMethods, linkedFunctionIds } from '../../../../dispatch-
 import { isGroupGeneric, s3MethodPrefixesOf } from '../../../../../environments/group-generics';
 import { InternalGenerics } from '../../../../../environments/default-builtin-config';
 import { CallProp, CallProps } from '../../../../../environments/built-in-props';
+import { Record } from '../../../../../../util/record';
 
 /** Whether the definitions of this list among the `targets` of a read cover every branch, alone or together. */
 function coveredByListDefinitions(targets: readonly IdentifierDefinition[], listEnvironments: Set<NodeId>): boolean {
@@ -64,7 +65,9 @@ function coveredByListDefinitions(targets: readonly IdentifierDefinition[], list
 	if(own.some(t => t.cds === undefined)) {
 		return true;
 	}
-	return own.length > 0 && happensInEveryBranch(own.flatMap(t => t.cds ?? []));
+	/* a definition under all the conditions of another one adds no path */
+	const kept = own.filter(t => !own.some(o => o !== t && (o.cds?.length ?? 0) < (t.cds?.length ?? 0) && (o.cds ?? []).every(c => t.cds?.some(d => d.id === c.id && d.when === c.when))));
+	return own.length > 0 && happensInEveryBranch(kept.flatMap(t => t.cds ?? []));
 }
 
 /** The functions an active binding (`makeActiveBinding`) bound by `target` runs, the binding itself or the call making it. */
@@ -504,7 +507,7 @@ export function cannotBeFunction(node: RNode<ParentInformation> | undefined, env
 	if(callees === undefined || callees.length === 0 || callees.some(d => !NodeId.isBuiltIn(d.nodeId))) {
 		return false;
 	}
-	const returns = ctx.env.builtInFunctionOf(name)?.config?.guards?.[Identifier.getName(name)]?.returns;
+	const returns = Record.get(ctx.env.builtInFunctionOf(name)?.config?.guards, Identifier.getName(name))?.returns;
 	const types = typeof returns !== 'object' || returns.dispatchesOn !== undefined ? undefined : elements ? returns.elements : returns.types;
 	return types !== undefined && (types & RValueType.Function) === 0;
 }
@@ -707,7 +710,7 @@ export function processExpressionList<OtherInfo>(
 		if(span !== undefined) {
 			span[1] = order?.size ?? Infinity;
 		}
-		const printed = autoPrint && autoPrints(expression, processed, data);
+		const printed = autoPrint && autoPrints(expression, processed, data, nextGraph);
 		if(printed) {
 			processed = readsOfAutoPrint(processed, expression, data);
 		}
@@ -811,7 +814,9 @@ export function processExpressionList<OtherInfo>(
 	}
 
 	const ingoing: IdentifierReference[] = [...remainingRead.values()].flat();
-	const withGroup = idMap.get(rootId)?.grouping;
+	const self = idMap.get(rootId);
+	/* `{` may be written as a call, too */
+	const withGroup = self?.grouping !== undefined || RFunctionCall.is(self);
 
 	if(withGroup) {
 		ingoing.push({ nodeId: rootId, name: name.content, cds: data.cds, type: ReferenceType.Function });
@@ -833,7 +838,7 @@ export function processExpressionList<OtherInfo>(
 
 	const meId = withGroup ? rootId : (processedExpressions.find(isNotUndefined)?.entryPoint ?? rootId);
 	/* an empty group completes on the spot, otherwise the last expression has to be able to reach the end */
-	const reachesEnd = !!withGroup && (processedExpressions.length === 0 || exitPoints.some(e => e.type === ExitPointType.Default));
+	const reachesEnd = withGroup && (processedExpressions.length === 0 || exitPoints.some(e => e.type === ExitPointType.Default));
 	const cfgEntry = ControlFlow.inSequence(nextGraph, processedExpressions, reachesEnd ? rootId : undefined);
 	/* `{ break }` is entered and left by the jump within it, so its `{` is where that jump leaves the group: whatever catches the jump continues from there instead of from within the group, which keeps the `{` on the control flow rather than beside it as a vertex nothing leads away from. */
 	if(withGroup && !reachesEnd) {

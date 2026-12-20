@@ -15,7 +15,9 @@ export enum PlaygroundBox {
 	/** what the functions of the script ask of their calls */
 	Contracts = 'contracts',
 	/** what the DESCRIPTION of the project says */
-	Project = 'project'
+	Project = 'project',
+	/** the plots and tables the script builds */
+	Entities = 'entities'
 }
 
 /**

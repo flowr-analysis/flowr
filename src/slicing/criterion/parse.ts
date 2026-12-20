@@ -3,7 +3,7 @@ import { SourceRange, type SourcePosition, type Column, type Line } from '../../
 import { expensiveTrace } from '../../util/log';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { AstIdMap, RNodeWithParent } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
-import { slicerLogger } from '../static/static-slicer';
+import { slicerLogger } from '../slicer-logger';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RExpressionList } from '../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
@@ -72,11 +72,12 @@ export const SlicingCriterion = {
 	 * @see {@link SlicingCriterion.parse} for the version that throws an error
 	 */
 	tryParse(this: void, criterion: SlicingCriterion | NodeId, idMap: AstIdMap): NodeId | undefined {
-		criterion = criterion.toString(); // in case it's a number
-		if(criterion.startsWith('$')) {
-			return NodeId.normalize(criterion.slice(1));
+		/* the text of the criterion, a bare id comes as a number */
+		const text: string = criterion.toString();
+		if(text.startsWith('$')) {
+			return NodeId.normalize(text.slice(1));
 		}
-		const split = splitFileFilter(criterion);
+		const split = splitFileFilter(text);
 		if(split === undefined) {
 			return undefined; // a malformed file filter must not silently resolve without it
 		}

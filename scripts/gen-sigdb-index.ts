@@ -1,14 +1,5 @@
-/**
- * Generates the signature browser at `wiki/sigdb/index.html`.
- *
- * Every exported name flowR knows goes into that one file: as plain text the table is 13 MB, so it
- * ships gzipped and base64-encoded inside the page and the browser unpacks it with
- * `DecompressionStream` on the first search. Nothing is fetched, which is what keeps the page working
- * over GitHub Pages and straight off the file system alike.
- *
- * The result is a few megabytes, so it is deliberately not committed: the documentation job builds it
- * and publishes it to the orphan `gh-pages` branch, which keeps it off the repository's history.
- */
+// Generates the signature browser `wiki/sigdb/index.html`: one self-contained file with the gzipped, base64-encoded
+// name table inside, so nothing is fetched. A few MB, so it is not committed but published to `gh-pages`.
 import { AmbientWording } from '../src/dataflow/environments/ambient-effect';
 import fs from 'fs';
 import path from 'path';
@@ -16,7 +7,7 @@ import { build } from 'esbuild';
 import { wordDocsForPage, ambientWordsForPage, encode, guardsForPage, pack, rawForPage, readSigIndex } from './sigdb-index';
 import { template, writePage, committedNote } from './html-page';
 
-/** bundles sigdb-page/main.ts as iife; module scripts are CORS-blocked when opened from disk */
+/** an iife, as module scripts are CORS-blocked when opened from disk */
 async function pageScript(): Promise<string> {
 	const bundled = await build({
 		entryPoints:   [path.join('scripts', 'sigdb-page', 'main.ts')],
@@ -37,9 +28,6 @@ const Target = path.join('wiki', 'sigdb');
 
 const group = (n: number): string => n.toLocaleString('en-US');
 
-/**
- * The OpenSearch description, used by browsers to offer the page as a search engine
- */
 const OpenSearchDescription = `<?xml version="1.0" encoding="UTF-8"?>
 <OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/">
 	<ShortName>flowR sigdb</ShortName>
@@ -55,8 +43,6 @@ const OpenSearchDescription = `<?xml version="1.0" encoding="UTF-8"?>
 `;
 
 async function main(): Promise<void> {
-	/* the wiki job copies `wiki/` into the wiki repository, which has no business carrying megabytes;
-	   it therefore asks for the landing page alone and leaves the browser to the documentation job */
 	if(process.env.FLOWR_LANDING_ONLY) {
 		console.log('  FLOWR_LANDING_ONLY is set, skipping the signature browser');
 		return;
@@ -68,15 +54,12 @@ async function main(): Promise<void> {
 	}
 	const blobs = encode(index.packages);
 	const kinds = JSON.stringify(Object.fromEntries(index.kinds)).replaceAll('</', '<\\/');
-	/* what flowR states about the names it defines, so a hit can show its signature next to the database's.
-	   `|` separates the words, `no default` and `changes scope` being two of them rather than four */
 	const stated = JSON.stringify(Object.fromEntries([...index.stated].map(([name, entries]) =>
 		[name, entries.map(({ pkg, props, args, ambient }) =>
 			[pkg, props.join('|'), (args ?? []).map(([arg, roles]) => arg + ':' + roles.join('|')).join(','),
-				/* what it does to the global state, by part: `[family, [[part, access, label, members, when]]]` */
 				...ambient === undefined ? [] : [ambient.map(({ family, accesses }) => [family, accesses.map(a => [a.part, a.access, AmbientWording.access(a), AmbientWording.members(a), AmbientWording.conditions(a)])])]])
 		]))).replaceAll('</', '<\\/');
-	/* a replacement function, since the bundle holds `$` followed by a backtick, which a replacement string would expand */
+	/* a replacement function, as the bundle holds `$` followed by a backtick */
 	const script = await pageScript();
 	const page = Template
 		.replaceAll('<!--UPDATED-->', index.updated)

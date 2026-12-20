@@ -106,6 +106,9 @@ interface FunctionSummary<Domains extends AbstractProduct> {
 	readonly value: MultiValueDomain<Partial<Domains>> | undefined;
 }
 
+/** Bounds the runs of one recursion, as `n` functions calling each other have `n!` call paths. */
+const MaxRecursiveRuns = 4;
+
 /** Whether two rounds of a fixpoint bound the same values, `undefined` standing for nothing known yet. */
 function sameValues(a: readonly (AnyAbstractDomain | undefined)[], b: readonly (AnyAbstractDomain | undefined)[] | undefined): boolean {
 	return b !== undefined && a.length === b.length
@@ -181,6 +184,11 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 
 	/** The calls that lead back into a definition still being interpreted, and the definition they reach. */
 	private readonly recursiveCalls: Map<NodeId, NodeId> = new Map();
+
+	private recursiveRuns = 0;
+
+	/** The calls cut off by {@link MaxRecursiveRuns}, of unknown value. */
+	private readonly unfollowed: Set<NodeId> = new Set();
 
 	/**
 	 * The runs of each definition, so a call reading the same as an earlier one reuses it instead of running the body
@@ -281,6 +289,9 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 			return state.domain.bottom();
 		} else if(node === undefined) {
 			return;
+		}
+		if(this.unfollowed.has(node.info.id)) {
+			return undefined;
 		}
 		const reached = this.recursiveCalls.get(node.info.id);
 
@@ -765,13 +776,16 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 	/** Interprets function bodies no call reached, from the state at their definition (e.g., a Shiny server). */
 	protected interpretUncalledFunctions(): void {
 		const pending = [...this.config.dfg.verticesOfType(VertexType.FunctionDefinition)].map(([id]) => id);
+		/* a visit leaves no trace of an entry the control flow does not hold, so the trace alone does not tell which were tried */
+		const tried = new Set<NodeId>();
 		for(let progress = true; progress;) {
 			progress = false;
 			for(const def of pending) {
 				const entry = this.getFunctionEntry(def);
-				if(entry === undefined || this.trace.has(entry) || !this.trace.has(def)) {
+				if(entry === undefined || tried.has(def) || this.trace.has(entry) || !this.trace.has(def)) {
 					continue;
 				}
+				tried.add(def);
 				progress = true;
 				this.enteredFrom.set(entry, def);
 				const outerStack = this.stack;
@@ -826,9 +840,20 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 				this.recursiveCalls.set(callId, def);
 				continue;
 			}
+			const leadsBack = this.running.size > 0 && this.inputs(def).some(id => this.running.has(id));
+			if(leadsBack && this.recursiveRuns >= MaxRecursiveRuns) {
+				this.unfollowed.add(callId);
+				known = false;
+				continue;
+			}
+			const outerRuns = this.recursiveRuns;
+			this.recursiveRuns = leadsBack ? outerRuns + 1 : 0;
 			this.running.add(def);
 			const left = this.runFunction(callId, def, entry, outerState);
 			this.running.delete(def);
+			if(!leadsBack) {
+				this.recursiveRuns = outerRuns;
+			}
 			this.recursive.delete(def);
 			this.returns.delete(def);
 

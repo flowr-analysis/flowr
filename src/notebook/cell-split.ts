@@ -1,6 +1,9 @@
-import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
 import { type Line, SourceRange } from '../util/range';
-import { analyzeNotebook, type CellFacts, type CellIndex, checkOrder, firstWorkingOrder, type NotebookCell } from './cell-order';
+import { analyzeNotebook } from './cell-order';
+import type { CellFacts, CellFactsOptions, CellIndex, NotebookCell } from './cell-facts-model';
+import { checkOrder, runsFrom, sessionsAlong } from './cell-session';
+import { firstWorkingOrder } from './order-search';
+import type { FlowrAnalysisProvider } from '../project/flowr-analyzer';
 
 /** Moving the statement on lines `from` to `to` out of the cell `cell` into a cell of its own just above the cell `before`, or at the end if it is `undefined`. */
 export interface CellSplit {
@@ -10,21 +13,20 @@ export interface CellSplit {
 	readonly before?: CellIndex
 }
 
-const runs = (facts: readonly CellFacts[], order: readonly number[]) => checkOrder(facts, order).every(f => f.missing.every(m => m.soft));
-
 /**
  * For a notebook whose cells need each other in a cycle, so that no order of them runs: the simplest change that breaks the
  * cycle, moving one top-level statement out of its cell into a cell of its own between two others, the first place checked
- * to make the notebook run top to bottom. `undefined` if some order of the cells runs already, or no such move does.
+ * to make the notebook run top to bottom. `undefined` if some order of the cells runs already, or no such move does, or the
+ * search took longer than `seconds` (it analyzes each statement on its own and tries each place for each of them).
  */
-export async function splitForCycle(analyzer: ReadonlyFlowrAnalysisProvider): Promise<CellSplit | undefined> {
-	const facts = await analyzeNotebook(analyzer);
-	/* a notebook that fails for want of what no cell provides fails wherever its statements go, and only moving a statement of a cell in the cycle breaks it */
+export async function splitForCycle(analyzer: FlowrAnalysisProvider, seconds = Infinity, options: CellFactsOptions = {}): Promise<CellSplit | undefined> {
+	const end = Date.now() + seconds * 1000;
+	const facts = await analyzeNotebook(analyzer, undefined, undefined, options);
 	const cycle = new Set(cellsInCycle(facts));
-	if(facts.length < 2 || cycle.size === 0 || firstWorkingOrder(facts) !== undefined) {
+	/* the search and the analysis of each statement stay within the time given, as the query that asks keeps to it */
+	if(facts.length < 2 || cycle.size === 0 || firstWorkingOrder(facts, undefined, undefined, undefined, seconds) !== undefined || Date.now() > end) {
 		return undefined;
 	}
-	/* each top-level statement as a cell of its own, in the order of the notebook; those of one cell share its session */
 	const { ast } = await analyzer.normalize();
 	const statements = ast.files.flatMap(f => f.root.children)
 		.flatMap(n => {
@@ -33,24 +35,32 @@ export async function splitForCycle(analyzer: ReadonlyFlowrAnalysisProvider): Pr
 			return range === undefined || cell < 0 ? [] : [{ cell, unit: { from: range[0], to: range[2], file: facts[cell].cell.file } satisfies NotebookCell }];
 		})
 		.sort((a, b) => a.unit.from - b.unit.from);
-	const units = await analyzeNotebook(analyzer, statements.map(s => s.unit));
+	const units = await analyzeNotebook(analyzer, statements.map(s => s.unit), undefined, options);
+	if(Date.now() > end) {
+		return undefined;
+	}
 	const inDocument = statements.map((_, i) => i);
-	/* the statements before both the one moved and its new place run as before, so the first of them that fails, fails after any move behind it */
 	const firstFailure = checkOrder(units, inDocument).find(f => f.missing.some(m => !m.soft))?.at ?? statements.length;
-	/* a cell lacking what it removes before (`rm(e); e <- e + 1`) fails as long as the statement reading it stays in it */
+	// each order tried runs the statements of the document up to the moved one or its new place, whichever comes first,
+	// and no statement before the first failure of the document fails: so it goes on from the session there
+	const along = sessionsAlong(units, inDocument.slice(0, firstFailure));
 	const impossible = facts.flatMap(f => f.needs.filter(n => n.anyOf.length === 0 && !n.soft).map(n => SourceRange.getStartLine(n.range) ?? -1));
 	for(const [s, { cell, unit }] of statements.entries()) {
 		if(!cycle.has(cell) || impossible.some(line => line < unit.from || line > unit.to)) {
 			continue;
 		}
-		/* the statement runs just above the first statement of the cell `before` (or at the end), the rest as they are, those of its own cell too */
 		for(const before of [...facts.keys(), undefined]) {
+			if(Date.now() > end) {
+				return undefined;
+			}
 			const at = before === undefined ? statements.length : statements.findIndex(t => t.cell === before);
 			if(Math.min(s, at) > firstFailure) {
 				continue;
 			}
 			const order = [...inDocument.slice(0, at).filter(i => i !== s), s, ...inDocument.slice(at).filter(i => i !== s)];
-			if(runs(units, order)) {
+			// a cell without statements has no place (-1); the order is then tried from the start, as before
+			const from = Math.max(0, Math.min(s, at));
+			if(runsFrom(units, order, from, along[from])) {
 				return { cell, from: unit.from, to: unit.to, before };
 			}
 		}
@@ -80,10 +90,13 @@ export function applySplit(rows: readonly string[], facts: readonly CellFacts[],
 	if(cell.head === undefined) {
 		return undefined;
 	}
-	const fence = [rows[cell.head - 1].replace(/\{\s*r\b[^}]*\}/, '{r}'), ...rows.slice(split.from - 1, split.to), ...cell.tail === undefined ? [] : [rows[cell.tail - 1]]];
+	const fence = [
+		rows[cell.head - 1].replace(/\{\s*r\b[^}]*\}/, '{r}'),
+		...rows.slice(split.from - 1, split.to),
+		...cell.tail === undefined ? [] : [rows[cell.tail - 1]]
+	];
 	const target = split.before === undefined ? undefined : facts[split.before].cell;
 	const at = target === undefined ? rows.length : (target.head ?? target.from) - 1;
-	/* the new cell first, as it comes before or after the lines it leaves, then the statement out of its cell */
 	const next = [...rows.slice(0, at), ...fence, '', ...rows.slice(at)];
 	const shift = at < split.from ? fence.length + 1 : 0;
 	next.splice(split.from - 1 + shift, split.to - split.from + 1);

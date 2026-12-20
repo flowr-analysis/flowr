@@ -155,6 +155,9 @@ jobs:
       - name: "🧪 Run the Tests"
         run: bash .github/workflows/scripts/run-flowr-command.sh "test:full -- --allowOnly=false"
 
+      - name: "📦 Check the Installed Package"
+        run: npm run build && npm run check:install
+
       - name: "⚙️ Run System Tests"
         run: bash .github/workflows/scripts/run-flowr-command.sh "test:system -- --no-watch"
 
@@ -286,7 +289,6 @@ jobs:
     secrets: inherit
     permissions:
       contents: read
-      actions: read
     with:
       test-command: "test:all -- --run --allowOnly=false"
 

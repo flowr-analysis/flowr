@@ -176,6 +176,11 @@ function onDisk(path: string): boolean {
 	return fs.existsSync(path) === true;
 }
 
+/** Whether there is a file to read, which neither a folder nor a pipe is, as reading the latter may block forever. */
+function isFileOnDisk(path: string): boolean {
+	return onDisk(path) && fs.statSync(path).isFile();
+}
+
 /**
  * This is the analyzer file context to be modified by all plugins that affect the files.
  * If you are interested in inspecting these files, refer to {@link ReadOnlyFlowrAnalyzerFilesContext}.
@@ -468,7 +473,7 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 	}
 
 	public hasFile(path: string): boolean {
-		return this.hasCached(path) || (this.ctx.config.project.resolveUnknownPathsOnDisk && onDisk(path));
+		return this.hasCached(path) || (this.ctx.config.project.resolveUnknownPathsOnDisk && isFileOnDisk(path));
 	}
 
 	private fileIndex(): ReadonlyMap<string, ReadonlyMap<string, FilePath>> {
@@ -523,7 +528,8 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 					}
 				}
 				const found = files?.find(f => f.toLowerCase() === file);
-				return found ? path.join(realDir, found) : undefined;
+				const real = found && path.join(realDir, found);
+				return real && this.hasFile(real) ? real : undefined;
 			}
 			return undefined;
 		} catch(e) {
@@ -567,7 +573,7 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		}
 		if(this.ctx.config.project.resolveUnknownPathsOnDisk) {
 			fileLog.debug(`File ${path} not found in context, trying to load from disk.`);
-			if(onDisk(path)) {
+			if(isFileOnDisk(path)) {
 				return this.addFile(new FlowrTextFile(path));
 			}
 		}

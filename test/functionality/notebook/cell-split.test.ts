@@ -1,11 +1,13 @@
+import { NotebookText } from '../_helper/notebook';
 import { assert, describe, test } from 'vitest';
 import { withTreeSitter } from '../_helper/shell';
 import { analyze } from '../_helper/analyzer';
 import { FlowrInlineTextFile } from '../../../src/project/context/flowr-file';
 import { applySplit, cellsInCycle, splitForCycle } from '../../../src/notebook/cell-split';
-import { analyzeNotebook, checkOrder } from '../../../src/notebook/cell-order';
+import { analyzeNotebook } from '../../../src/notebook/cell-order';
+import { checkOrder } from '../../../src/notebook/cell-session';
 
-const rmd = (cells: readonly string[]) => cells.map(c => `\`\`\`{r}\n${c}\n\`\`\`\n`).join('\n');
+const rmd = (cells: readonly string[]) => NotebookText.rmd(cells, '');
 
 describe('Breaking a cycle of cells', withTreeSitter(parser => {
 	async function split(cells: readonly string[]) {

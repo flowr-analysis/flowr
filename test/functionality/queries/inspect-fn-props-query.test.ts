@@ -56,6 +56,17 @@ describe('Inspect Argument Roles Query', withTreeSitter(parser => {
 	testRoles('through return', 'f <- function(x) return(x)', { x: ArgProp.Forced | ArgProp.Alias });
 	testRoles('through invisible', 'f <- function(x) invisible(x)', { x: ArgProp.Forced | ArgProp.Alias });
 	testRoles('through a local', 'f <- function(x) { y <- x; y }', { x: ArgProp.Forced | ArgProp.Alias });
+	testRoles('through a function handed over, which is no call of it', 'f <- function(x) lapply(x, print)', { x: ArgProp.Forced | ArgProp.Value });
+	testRoles('a function handed over', 'f <- function(x, g) lapply(x, g)', { x: ArgProp.Forced | ArgProp.Value, g: ArgProp.Forced | ArgProp.Callee });
+	/* what is handed back is a changed `x`, neither `x` nor what was put into it */
+	for(const put of ['x$a <- v', 'x[["a"]] <- v', 'x[1] <- v', 'attr(x, "k") <- v', 'x@a <- v', 'x$a$b <- v', '{ x$a <- v; x$b <- 2 }']) {
+		testRoles(`changed by ${put}`, `f <- function(x, v) { ${put}; x }`, { x: ArgProp.Forced, v: ArgProp.Forced });
+	}
+	testRoles('the value of a replacement is what it puts in', 'f <- function(x, v) x$a <- v', { x: ArgProp.Forced, v: ArgProp.Forced | ArgProp.Alias });
+	testRoles('called in a closure', 'f <- function(x, g) lapply(x,\n  function(i) g(i))', { x: ArgProp.Forced | ArgProp.Value, g: ArgProp.Callee });
+	testRoles('code another call may run is not forced', 'f <- function(x, y) with(x, y + 1)', { x: ArgProp.Forced | ArgProp.Written, y: ArgProp.Value | ArgProp.Atomic });
+	testRoles('named by a string', 'f <- function(x) exists("x")', { x: ArgProp.Lazy });
+	testRoles('got by a string', 'f <- function(x) { get("x"); 1 }', { x: ArgProp.Forced });
 	testRoles('a branch is not always the result', 'f <- function(x, flag) if(flag) x else NULL', { flag: ArgProp.Forced | ArgProp.Atomic });
 	testRoles('nor is a conditional return', 'f <- function(x, flag) { if(flag) return(x); NULL }', { flag: ArgProp.Forced | ArgProp.Atomic });
 	testRoles('a formal only read is not returned', 'f <- function(x) nchar(x)', { x: ArgProp.Forced | ArgProp.Shape });
@@ -75,7 +86,7 @@ describe('Inspect Argument Roles Query', withTreeSitter(parser => {
 	testRoles('a formal called under another name is still called', 'f <- function(g) { h <- g; h() }', { g: ArgProp.Forced | ArgProp.Callee });
 	testRoles('print hands back what it printed', 'f <- function(x) print(x)', { x: ArgProp.Forced | ArgProp.Alias });
 
-	testRoles('a frame followed to a name states only that name', 'f <- function(x, y) { e <- environment(); get("x", envir = e) }', { x: ArgProp.Forced | ArgProp.Alias | ArgProp.Value | ArgProp.Injectable, y: ArgProp.Lazy });
+	testRoles('a frame followed to a name states only that name', 'f <- function(x, y) { e <- environment(); get("x", envir = e) }', { x: ArgProp.Forced | ArgProp.Alias, y: ArgProp.Lazy });
 	/* counterexamples: what the walk has to get right beyond the straightforward cases */
 	testRoles('a formal overwritten before the end is not the result', 'f <- function(x) { x <- 1; x }', { x: ArgProp.Lazy });
 	testRoles('nor is one overwritten on the way', 'f <- function(x) { y <- x; y <- 2; y }', { x: ArgProp.Forced });

@@ -1,10 +1,11 @@
 import { AmbientStateName } from '../../dataflow/environments/ambient-state-name';
 import type { BrandedIdentifier } from '../../dataflow/environments/identifier';
 import { assertUnreachable, guard } from '../../util/assert';
-import { log } from '../../util/log';
+import { slicerLogger } from '../slicer-logger';
 import type { NodeToSlice, SliceResult } from './slicer-types';
 import type { Fingerprint } from './fingerprint';
 import { VisitingQueue } from './visiting-queue';
+import { UnusedDefaults } from './unused-defaults';
 import { assignmentHidingValue, callsRuledOutAt, printedClosures, deferringCall, handleReturns, includeCalleesOfDefinition, ruledOutInSlice, ruledOutVia, sliceForCall, sliceReachesFunctionInterface } from './slice-call';
 import { MaxContextDepth, methodOnlyEdges } from '../../dataflow/internal/dispatch-linking';
 import type { AstIdMap, NormalizedAst } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
@@ -26,8 +27,6 @@ import type { GasOverrides } from '../../gas';
 import { RExpressionList } from '../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
-
-export const slicerLogger = log.getSubLogger({ name: 'slicer' });
 
 /** Options for {@link staticSlice}. */
 export interface StaticSliceOptions {
@@ -89,6 +88,7 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 		}
 	}
 	const graph = sliceGraph ?? (direction === SliceDirection.Forward ? Dataflow.invertGraph(info.graph, ctx.env.makeCleanEnv()) : info.graph);
+	const defaults = direction === SliceDirection.Backward && sliceGraph === undefined ? new UnusedDefaults(graph, idMap, ctx, openedBodies) : undefined;
 	const emptyEnv = ctx.env.makeCleanEnv();
 	const basePrint = ctx.env.getCleanEnvFingerprint();
 	const queue = new VisitingQueue(options.threshold ?? 75, cache, graph, ctx.gas.scope(options.gas), [emptyEnv, basePrint]);
@@ -102,6 +102,8 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 	const cut: NodeToSlice[] = [];
 	const separatedWrite = (id: NodeId): boolean => info.graph.fileWritesPerCall?.has(id) === true
 		&& !openedBodies.has(RNode.findEnclosing(id, idMap, RFunctionDefinition.is) as NodeId);
+	/* the calls of which all that write within what they run are in the slice, whatever environment they are visited in */
+	const writesFollowed = new Set<NodeId>();
 	/* the dispatches within functions decided per call, as visited, and per call of such a function the dispatches it decides */
 	const dispatchVisits = new Map<NodeId, NodeToSlice>();
 	const dispatchesOfCall = new Map<NodeId, NodeId[]>();
@@ -170,6 +172,10 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 					queue.add(id, emptyEnv, basePrint, false);
 				}
 			}
+			/* last, as only then all calls that may evaluate a default are known */
+			if(!queue.nonEmpty()) {
+				defaults?.release().forEach(n => processNode(n));
+			}
 		} while(queue.nonEmpty());
 	}
 
@@ -199,7 +205,8 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 			dispatchVisits.set(id, current);
 			ruledOut = ruledOutInSlice(perCall, strictlyEnclosing, info.graph, queue, openedBodies);
 		}
-		const currentEdges = ruledOut === undefined ? reachable : withoutTypes(reachable, methodOnlyEdges(info.graph, id, ruledOut));
+		const dispatched = ruledOut === undefined ? reachable : withoutTypes(reachable, methodOnlyEdges(info.graph, id, ruledOut));
+		const currentEdges = defaults === undefined ? dispatched : withoutTypes(dispatched, defaults.unusedEdges(current, currentVertex));
 		if(!enclosingHandled.has(strictlyEnclosing)) {
 			enclosingHandled.add(strictlyEnclosing);
 			definitionWithHolders(strictlyEnclosing, idMap, graph, trackCallees ? undefined : openedBodies).forEach(outer => enqueue(outer, emptyEnv, basePrint));
@@ -253,14 +260,17 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 			enqueue(printed, baseEnvironment, baseEnvFingerprint);
 		}
 		if(DfgVertex.isFunctionCall(currentVertex)) {
-			sliceForCall(current, currentVertex, info, queue, ctx, ruledOut);
+			sliceForCall(current, currentVertex, info, queue, ctx, ruledOut, defaults);
 			const hiding = direction === SliceDirection.Backward ? assignmentHidingValue(id, info, idMap) : undefined;
 			if(hiding !== undefined) {
 				enqueue(hiding, baseEnvironment, baseEnvFingerprint);
 			}
 			/* a built-in dispatching to a method of the program (`print(x)` running `print.foo`) changes the state as the calls within the method do */
 			const written = Array.isArray(currentVertex.origin) && !(currentVertex.origin as readonly string[]).includes('function') ? graph.ambientAccessOf(id)?.writes : undefined;
-			if(written !== undefined && written.size > 0) {
+			if(written !== undefined && written.size > 0 && !writesFollowed.has(id)) {
+				if(ruledOut === undefined) {
+					writesFollowed.add(id);
+				}
 				for(const inner of writesWithinCallees([id], graph, new Set(written.keys()), ruledOut)) {
 					enqueue(inner, emptyEnv, basePrint);
 				}
@@ -293,6 +303,11 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 					queue.add(target, baseEnvironment, baseEnvFingerprint, false);
 					continue;
 				case TraverseEdge.OnlyIfBoth:
+					/* a call giving the argument does not bind what the default reads, so a default which is needed does not wait for one */
+					if(defaults !== undefined && DfEdge.includesType(e, EdgeType.DefinedByOnCall) && UnusedDefaults.isWithinDefault(id, idMap)) {
+						queue.add(target, baseEnvironment, baseEnvFingerprint, false);
+						continue;
+					}
 					updatePotentialAddition(queue, id, target, baseEnvironment, baseEnvFingerprint);
 					continue;
 				case TraverseEdge.SideEffect:
@@ -371,10 +386,11 @@ function handedOnCall(edges: ReadonlyOutgoingEdges): NodeId[] {
 /** The top-level statement `id` is part of, as its file root and its index there. */
 function topLevelStatement(id: NodeId, idMap: AstIdMap): [NodeId, number] | undefined {
 	let node = idMap.get(id);
-	for(let parent = node && RNode.directParent(node, idMap); node !== undefined && parent !== undefined; node = parent, parent = RNode.directParent(parent, idMap)) {
-		if(parent.info.parent === undefined) {
+	for(const parent of RNode.iterateParents(node, idMap)) {
+		if(parent.info.parent === undefined && node !== undefined) {
 			return [parent.info.id, node.info.index];
 		}
+		node = parent;
 	}
 	return undefined;
 }

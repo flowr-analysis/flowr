@@ -16,6 +16,23 @@ export enum KeyedState {
 	InstalledPackages = 'installed-packages'
 }
 
+/** The states of named entries that are no {@link KeyedState}: they have no accumulating variable of their own. */
+export enum EntryState {
+	/** the files written (`#file:data.csv`) */
+	File = 'file',
+	/** the output sinks (`#sink:opener`) */
+	Sink = 'sink'
+}
+
+/** A pseudo variable of named entries, as {@link AmbientStateName.entryOf} takes it apart. */
+export interface AmbientEntry {
+	/** the state the entry is of, `undefined` for the other pseudo variables with a colon (`#graphics:other`) */
+	readonly state?:  KeyedState | EntryState
+	readonly key:     string
+	/** whether the entry is one we cannot name, as its key (or its last part) is {@link UnknownKey} */
+	readonly unnamed: boolean
+}
+
 /** The pseudo variable all writes to a {@link KeyedState} add to. */
 const AllOfKeyedState: Readonly<Record<KeyedState, AmbientStateName>> = {
 	[KeyedState.Option]:            '#options',
@@ -55,8 +72,10 @@ export const AmbientStateName = {
 	/** the calls drawing the plot on the active device: a new plot (`plot`) replaces it, an addon (`points`) reads and adds to it */
 	plot:                 '#plot',
 	otherPlots:           '#plot:other',
-	/** the plot ggplot2's `last_plot()` returns, which building a ggplot (`ggplot`, `+`) replaces and `ggsave` reads; it belongs to no device */
+	/** the plot ggplot2's `last_plot()` returns, which building (`ggplot`, `+`) or printing a ggplot replaces and `ggsave` reads; it belongs to no device */
 	lastPlot:             '#last-plot',
+	/** the theme ggplot2 draws every ggplot with, which `theme_set` replaces, `theme_update` adds to, and printing a ggplot reads */
+	ggTheme:              '#ggtheme',
 	/** what is drawn on the active device, which every plot adds to; only written if `semantics.ambient.drawingWritesDevice` is set */
 	canvas:               '#canvas',
 	/** the color palette, which, other than the graphics parameters, all devices share */
@@ -124,6 +143,21 @@ export const AmbientStateName = {
 	/** the pseudo variable every write to the state adds to, like `#env` */
 	allOf(this: void, state: KeyedState): AmbientStateName {
 		return AllOfKeyedState[state];
+	},
+	/** the state and the key of a pseudo variable of a keyed state (`#env:PATH` is the entry `PATH` of `env`, `#file:a.csv` the file `a.csv`), if it is one */
+	entryOf(this: void, name: AmbientStateName): AmbientEntry | undefined {
+		const colon = name.indexOf(':');
+		if(colon <= 1 || colon >= name.length - 1) {
+			return undefined;
+		}
+		const prefix = name.slice(1, colon);
+		const key = name.slice(colon + 1);
+		const state = [...Object.values(KeyedState), ...Object.values(EntryState)].find(s => s === prefix);
+		return { state, key, unnamed: key.split(':').at(-1) === UnknownKey };
+	},
+	/** the name without the `#` that marks it as a pseudo variable */
+	bareName(this: void, name: AmbientStateName): string {
+		return name.slice(1);
 	},
 	/** whether `name` is one of these pseudo variables */
 	is(this: void, name: Identifier | undefined): name is AmbientStateName {

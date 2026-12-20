@@ -3,6 +3,7 @@ import type { FlowrAnalyzerContext } from '../../context/flowr-analyzer-context'
 import type { DataflowCfgInformation, DataflowInformation } from '../../../dataflow/info';
 import type { DataflowProcessorInformation } from '../../../dataflow/processor';
 import type { ExpressionListCheckpoints, ExpressionListState } from '../../../dataflow/internal/process/functions/call/built-in/built-in-expression-list';
+import { NameBindings } from '../../../dataflow/internal/name-bindings';
 import { standaloneSourceFile } from '../../../dataflow/internal/process/functions/call/built-in/built-in-source';
 import { Environment, REnvironment } from '../../../dataflow/environments/environment';
 import { Frame, LazyBindings } from '../../../dataflow/environments/frame-memory';
@@ -218,7 +219,8 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
 
 	private plan(previous: DataflowSnapshot, update: IncrementalUpdateResult): void {
 		const unchanged = IncrementalUpdate.unchanged(update) || IncrementalUpdate.is(update, IncrementalUpdateType.NewFileAtEnd);
-		if(unchanged && previous.final !== undefined && this.holds(previous.final)) {
+		const added = this.ast.ast.files.slice(previous.files.length, this.initialFiles).map(f => f.root);
+		if(unchanged && previous.final !== undefined && this.holds(previous.final) && !NameBindings.dependsOn(previous.files.map(f => f.root), added, this.ctx.env)) {
 			this.reuseFinal = previous.final;
 			this.reuseFrom = previous.files.length;
 			return;
@@ -227,7 +229,9 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
 		if(prefix === undefined) {
 			return;
 		}
-		const usable = previous.checkpoints.filter(c => c.list.count <= prefix && this.holds(c));
+		const [before, now] = [previous.files[0], this.files[0]].map(f => f?.root.children ?? []);
+		const changed = [...before.slice(prefix), ...now.slice(prefix), ...added];
+		const usable = previous.checkpoints.filter(c => c.list.count <= prefix && this.holds(c) && !NameBindings.dependsOn(now.slice(0, c.list.count), changed, this.ctx.env));
 		this.resumeFrom = usable.at(-1);
 		const total = this.ast.ast.files[0].root.children.length;
 		this.carried = usable.filter(c => c !== this.resumeFrom && this.wants(c.list.count, total));
@@ -411,6 +415,7 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
  * or hands itself to the processors as their {@link DataflowProcessorInformation#checkpoints|checkpoints} to resume the top-level statements of a file after
  * those that did not change.
  * Either way, it {@link IncrementalDataflowSession#end|ends} before the dataflow is finalized, keeping copies of what the next analysis may continue from.
+ * @helper dataflow
  */
 export const IncrementalDataflow = {
 	name: 'IncrementalDataflow',

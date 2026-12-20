@@ -13,7 +13,7 @@ import type { RArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-arg
 import { EmptyArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { ParentInformation } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { queryHeader } from '../../query-print';
+import { queryHeader, summarizeIdsIfTooLong } from '../../query-print';
 import type { SupportedQuery } from '../../query';
 import { bold, faint, type OutputFormatter } from '../../../util/text/ansi';
 import Joi from 'joi';
@@ -41,7 +41,7 @@ import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { collectImplicitEchoes } from './implicit-echo';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flowr-analyzer-context';
 import type { ReadOnlyFlowrAnalyzerEnvironmentContext } from '../../../project/context/flowr-analyzer-environment-context';
-import { uniqueArray, uniqueArrayMerge } from '../../../util/collections/arrays';
+import { arraysGroupBy, uniqueArray, uniqueArrayMerge } from '../../../util/collections/arrays';
 import { memoize } from '../../../util/collections/defaultmap';
 import { SourceRange } from '../../../util/range';
 import { Constant, StdOut, Unknown } from './dependency-values';
@@ -313,28 +313,37 @@ export interface DependencyInfo extends Record<string, unknown> {
 	revision?:           string
 }
 
+/** What we could not resolve, by the code that is in its place */
+function unresolvedName(code: string | undefined): string {
+	const line = code?.replace(/\s+/g, ' ');
+	return line ? `<unresolved: ${line.length > 40 ? line.slice(0, 39) + '…' : line}>` : '<unresolved>';
+}
+
 function printResultSection(title: string, infos: DependencyInfo[], result: string[], formatter: OutputFormatter): void {
 	if(infos.length <= 0) {
 		return;
 	}
-	result.push(`   ${bold(title, formatter)} ${faint(`(${infos.length})`, formatter)}`);
-	// one line per dependency: the value (package/file) up front, its function + node as a faint provenance suffix
-	for(const i of infos) {
+	/* one line per dependency: the value (package/file) up front, how it is used as a faint suffix, and the same use at several places merged */
+	const uses = arraysGroupBy(infos, i => {
 		/* neither names a resource: inline data is resolved but no path, `unknown` is a path we could not resolve */
-		const stands = i.value === Constant ? '<inline data>' : i.value === Unknown || i.value === undefined ? '<unresolved>' : undefined;
+		const stands = i.value === Constant ? '<inline data>' : i.value === Unknown || i.value === undefined ? unresolvedName(i.lexemeOfArgument) : undefined;
 		const value = stands !== undefined ? faint(stands, formatter) : bold(i.value as string, formatter);
 		const version = i.derivedRange !== undefined ? ` ${faint(i.derivedRange.format(), formatter)}` : '';
-		if(i.nodeId === undefined) {
-			const uses = i.linkedIds?.length ? `, used at ${i.linkedIds.join(', ')}` : '';
-			const how = i.alwaysAttached ? 'always attached by R' : 'attached by R at startup';
-			result.push(`     ${value}${version} ${faint(`${how}${uses}`, formatter)}`);
-			continue;
-		}
-		const fn = Identifier.getName(i.functionName);
-		const linked = i.linkedIds ? `, linked ${i.linkedIds.join(', ')}` : '';
 		/* an output nothing asked for reads like every other one, so it says that it is the top level echoing */
-		const how = i.implicit ? 'auto-printed by' : 'via';
-		result.push(`     ${value}${version} ${faint(`${how} ${fn} (node ${i.nodeId}${linked})`, formatter)}`);
+		const how = i.nodeId !== undefined ? `${i.implicit ? 'auto-printed by' : 'via'} ${Identifier.getName(i.functionName)}`
+			: i.alwaysAttached ? 'always attached by R' : 'attached by R at startup';
+		return `${value}${version} ${faint(how, formatter)}`;
+	});
+	result.push(`   ${bold(title, formatter)} ${faint(`(${infos.length}${uses.size < infos.length ? `, ${uses.size} distinct` : ''})`, formatter)}`);
+	for(const [use, at] of uses) {
+		const nodes = at.flatMap(i => i.nodeId ?? []);
+		const linked = uniqueArray(at.flatMap(i => i.linkedIds ?? []));
+		const where = [
+			...nodes.length > 1 ? [`${nodes.length}×`] : [],
+			...nodes.length > 0 ? [`node${nodes.length > 1 ? 's' : ''} ${summarizeIdsIfTooLong(formatter, nodes)}`] : [],
+			...linked.length > 0 ? [`${nodes.length > 0 ? 'linked' : 'used at'} ${summarizeIdsIfTooLong(formatter, linked)}`] : []
+		];
+		result.push(`     ${use}${where.length > 0 ? ` ${faint(`(${where.join(', ')})`, formatter)}` : ''}`);
 	}
 }
 
@@ -363,10 +372,13 @@ export function getAllCategoryNames(queries: readonly DependenciesQuery[]): Depe
 }
 
 const functionInfoSchema: Joi.ArraySchema = Joi.array().items(Joi.object({
-	name:    Joi.string().required().description('The name of the library function.'),
-	package: Joi.string().optional().description('The package name of the library function'),
-	argIdx:  Joi.number().optional().description('The index of the argument that contains the library name.'),
-	argName: Joi.string().optional().description('The name of the argument that contains the library name.'),
+	name:         Joi.string().required().description('The name of the library function.'),
+	package:      Joi.string().optional().description('The package name of the library function'),
+	argIdx:       Joi.alternatives(Joi.number(), Joi.string().valid('unnamed')).optional().description('The index of the argument that contains the library name, `unnamed` for any argument given without a name.'),
+	argName:      Joi.string().optional().description('The name of the argument that contains the library name.'),
+	resolveValue: Joi.alternatives(Joi.boolean(), Joi.string().valid('library')).optional().description('Whether to resolve the value of the argument when it is no constant (`library` resolves it as a package name, as `library` does when `character.only` is set).'),
+	defaultValue: Joi.string().optional().description('The value to report when the call names none.'),
+	ignoreIf:     Joi.string().valid('arg-missing', 'mode-only-read', 'mode-only-write', 'arg-true', 'arg-false').optional().description('When a call of the function is no dependency after all, e.g. `arg-missing` if the argument is not given.')
 })).optional();
 
 export const DependenciesQueryDefinition = {
@@ -402,6 +414,44 @@ export const DependenciesQueryDefinition = {
 			defaultValue:     Joi.string().description('The default value to return when there is no value to gather from the function information.').optional()
 		})).description('A set of additional, user-supplied dependency categories, whose results will be included in the query return value. Using the name of a built-in category extends it instead of replacing it.').optional()
 	}).description('The dependencies query retrieves and returns the set of all dependencies in the dataflow graph, which includes libraries, sourced files, read data, and written data.'),
+	examples: [
+		{
+			title:       'Only some categories',
+			description: '`enabledCategories` restricts the answer to the categories named, here the libraries and the files read.',
+			code:        'library(dplyr)\nread.csv("data.csv")',
+			query:       { type: 'dependencies', enabledCategories: ['library', 'read'] }
+		},
+		{
+			title:       'Teaching it a reader of your own',
+			description: 'A `<category>Functions` entry adds functions to the defaults of a category: `load_data` reads the file its first argument names.',
+			code:        'load_data("lab.csv")',
+			query:       { type: 'dependencies', enabledCategories: ['read'], readFunctions: [{ name: 'load_data', argIdx: 0 }] }
+		},
+		{
+			title:       'Replacing the defaults',
+			description: 'With `ignoreDefaultFunctions`, only the functions given count: here `load_pkg` loads a library, but `library` does not. `resolveValue` resolves the argument through the variable `pkg`.',
+			code:        'pkg <- "dplyr"\nload_pkg(pkg)\nlibrary(ggplot2)',
+			query:       { type: 'dependencies', ignoreDefaultFunctions: true, enabledCategories: ['library'], libraryFunctions: [{ name: 'load_pkg', argIdx: 0, resolveValue: true }] }
+		},
+		{
+			title:       'A category of your own',
+			description: '`additionalCategories` adds categories next to the built-in ones, here every call of `Sys.time` as a `clock` dependency. Naming a built-in category extends it instead.',
+			code:        'Sys.time()',
+			query:       { type: 'dependencies', enabledCategories: ['clock'], additionalCategories: { clock: { queryDisplayName: 'Clock', functions: [{ name: 'Sys.time' }], defaultValue: 'now' } } }
+		},
+		{
+			title:       'What R attaches on its own',
+			description: 'With `assumedPackages`, a bare `sd` reports the `stats` package R attaches on start, as an `implicit` library entry.',
+			code:        'sd(1:3)',
+			query:       { type: 'dependencies', assumedPackages: true, enabledCategories: ['library'] }
+		},
+		{
+			title:       'The lines behind a dependency',
+			description: '`focus` names, in `.meta.focus`, every node taking part in the dependencies at the given criteria, here the file written in line 2 and the read flowing into it.',
+			code:        'd <- read.csv("in.csv")\nwrite.csv(d, "out.csv")',
+			query:       { type: 'dependencies', focus: ['2@write.csv'] }
+		}
+	],
 	flattenInvolvedNodes: (queryResults, query): NodeId[] => {
 		const out = queryResults as DependenciesQueryResult;
 		return getAllCategoryNames(query as DependenciesQuery[]).flatMap(c => out[c] ?? []).map(o => o.nodeId).filter((id): id is NodeId => id !== undefined);

@@ -1,28 +1,33 @@
+import { log10Factorial } from '../../../src/util/numbers';
 import { assert, describe, test } from 'vitest';
+import { uniqueArray } from '../../../src/util/collections/arrays';
 import { withTreeSitter } from '../_helper/shell';
 import { analyze, testAnalyzerBuilder } from '../_helper/analyzer';
 import { FlowrInlineTextFile } from '../../../src/project/context/flowr-file';
 import { CellOrderMermaid } from '../../../src/notebook/cell-order-mermaid';
 import { CellGraph } from '../../../src/notebook/cell-graph';
+import { describeOrder } from '../../../src/notebook/order-text';
+import { CellMoves, mayMove, possibleOrders, RunsPerCell } from '../../../src/notebook/runs-per-cell';
 import { DfEdge, EdgeType } from '../../../src/dataflow/graph/edge';
-import { affectedCells, analyzeNotebook, CellResource, describeFailure, describeLinks, HazardKind, orderHazards, reorderCells, runStates, checkOrder, workingOrders } from '../../../src/notebook/cell-order';
+import { countOrders, affectedCells, workingOrders, completes, firstWorkingOrder, runsOf } from '../../../src/notebook/order-search';
+import { countOrdersOverStates, interactionGroups, estimateOrders, boundOrders } from '../../../src/notebook/order-count';
+import { runsFrom, sessionsAlong, checkOrder } from '../../../src/notebook/cell-session';
+import { analyzeNotebook } from '../../../src/notebook/cell-order';
+import { CellResource, type CellFacts } from '../../../src/notebook/cell-facts-model';
+import { describeFailure, describeLinks, describeNextStep, describeRunStates } from '../../../src/notebook/cell-texts';
+import { HazardKind, orderHazards } from '../../../src/notebook/order-hazards';
+import { reorderCells } from '../../../src/notebook/reorder-cells';
+import { nextSteps, NextStep } from '../../../src/notebook/next-steps';
+import { runStates } from '../../../src/notebook/run-states';
 import type { KnownParser } from '../../../src/r-bridge/parser';
 import { CellRunner } from '../../../src/project/plugins/file-plugins/files/cell-runner';
 import { expFn, fakeSigDb } from '../_helper/sigdb';
+import { type NotebookFormat, NotebookFormats, NotebookText } from '../_helper/notebook';
 import type { SigDbSource } from '../../../src/project/plugins/package-version-plugins/flowr-analyzer-package-versions-sigdb-plugin';
 
-const rmd = (cells: readonly string[]) => cells.map(c => `\`\`\`{r}\n${c}\n\`\`\`\n`).join('\nSome text\n\n');
-
-const rnw = (cells: readonly string[]) => `\\begin{document}\n${cells.map(c => `<<>>=\n${c}\n@\n`).join('\nSome text\n\n')}\\end{document}\n`;
-/** the notebook formats with the file and text each holds the cells in, `script` being `# %%` cells run in one session */
-const Formats = {
-	rmd:         ['nb.Rmd', rmd],
-	qmd:         ['nb.qmd', rmd],
-	script:      ['nb.R', (cells: readonly string[]) => cells.map(c => `# %%\n${c}`).join('\n')],
-	sweave:      ['nb.Rnw', rnw],
-	knitrSweave: ['nb.Rnw', (cells: readonly string[]) => `%\\VignetteEngine{knitr::knitr}\n${rnw(cells)}`]
-} as const;
-type Format = keyof typeof Formats;
+const rmd = (cells: readonly string[]) => NotebookText.rmd(cells);
+const Formats = NotebookFormats;
+type Format = NotebookFormat;
 
 async function factsOf(parser: KnownParser, cells: readonly string[], sigDb?: SigDbSource | false, format: Format = 'rmd') {
 	const [file, text] = Formats[format];
@@ -30,6 +35,8 @@ async function factsOf(parser: KnownParser, cells: readonly string[], sigDb?: Si
 	return analyzeNotebook(analyzer);
 }
 const scriptFacts = (parser: KnownParser, cells: readonly string[]) => factsOf(parser, cells, undefined, 'script');
+
+const DplyrVerbs = fakeSigDb({ dplyr: [expFn('select'), expFn('rename'), expFn('filter'), expFn('summarise'), expFn('n'), expFn('across'), expFn('arrange')] });
 
 const key = (orders: readonly (readonly number[])[]) => orders.map(o => o.join(',')).sort();
 
@@ -51,18 +58,49 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('self loop', ['x <- x + 1', 'x <- 2', 'print(x)'], [[1, 0, 2], [1, 2, 0]]);
 		orders('multiple definitions in one cell', ['x <- 2\nx <- x + 1', 'print(x)'], [[0, 1]]);
 		/* found by the counterexample rounds: changing part of a name needs the name, here bound only by a later cell */
+		/* found by the full evaluation: once the own `mean` is removed, R finds its own again */
+		orders('removing a function shadowing one of R leaves that of R', ['x <- 1:10', 'mean <- function(x) x + 2\nrm(mean)\nmean(x)'], [[0, 1]], undefined, 'script');
 		orders('a cell that removes what it reads lacks it in every order', ['rm(list = ls()); a <- a + 1', 'a <- 3'], [[1]], undefined, 'script');
+		/* checked in R (knitr 1.52): R seeds the generator itself, so reading it never fails, however deep the draw */
+		orders('drawing random numbers runs in any order', ['a <- lapply(1:2, function(s) lapply(1:3, function(x) { sample(1:3, 1); matrix(0, 1) }))', 'b <- lapply(1:2, function(s) lapply(1:3, function(x) { sample(1:3, 1); matrix(0, 1) }))'], [[0, 1], [1, 0]]);
+		orders('reading a file through the apply family reads the generator softly', ['library(data.table)\nDAT <- lapply(c("a.csv"), fread)', 'samp <- sample(length(DAT), 9)'], [[0, 1]], fakeSigDb({ 'data.table': [expFn('fread')] }));
 		orders('clearing the global environment leaves the functions of R', ['rm(list = ls()); barplot(1:3)', 'x <- 1'], [[0, 1], [1, 0]], undefined, 'script');
+		/* checked in R (knitr 1.52): gather selects the column reg1, which the removal of the variables does not touch */
+		orders('clearing the global environment leaves the columns a data mask reads', ['library(dplyr)\nlibrary(tidyr)\nrm(list = ls())\nd <- data.frame(x = 1:3)\ncv <- d %>% mutate(reg1 = x + 1) %>% gather(model, reg, reg1)\nreg1 <- 5', 'print(cv)'], [[0, 1]], fakeSigDb({ dplyr: [expFn('mutate')], tidyr: [expFn('gather')] }));
 		orders('a read exists guards runs either way', ['if (exists("c")) print(c)', 'c <- 1'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('a guarded read after a removal of the cell runs as well', ['rm(a); if (exists("a")) print(a)', 'a <- 1'], [[0, 1], [1, 0]], undefined, 'script');
 		/* many calls take a function as any value (checked in R: `glimpse(df)`, `c(q, 1)`), so a name R binds to a function keeps no order from running */
 		orders('a name R binds to a function keeps no order from running', ['print(c)', 'c <- 1'], [[0, 1], [1, 0]], undefined, 'script');
+		/* checked in R: `grepl("a", c)` cannot coerce the function to a character vector */
+		orders('unless the call it is handed to takes no function', ['grepl("a", c)', 'c <- "a"'], [[1, 0]], undefined, 'script');
 		/* checked in R: `lm(y ~ x, data = data)`, `with(df, 1)` and `subset(df, y > 0)` stop with the function in place of the data */
 		orders('data named like a function of R is no data', ['lm(y ~ x, data = data)', 'data <- data.frame(x = 1, y = 1)'], [[1, 0]], undefined, 'script');
 		/* checked in R: a data mask asks the data first */
 		orders('a name the data has is its column', ['library(ggplot2)\nd <- data.frame(x = 1:3)\nggplot(d, aes(x = x))\nlm(y ~ z, data = data.frame(y = 1, z = 2))', 'x <- 2; z <- 1'], [[0, 1], [1, 0]], fakeSigDb({ ggplot2: [expFn('ggplot'), expFn('aes')] }), 'script');
+		/* checked in R: the formula finds `wt` in the data, given by name or by position */
+		orders('a formula reads the columns of a data set', ['wt <- 1', 'wilcox.test(wt ~ am, data = mtcars)\nwilcox.test(wt ~ am, mtcars)'], [[0, 1], [1, 0]], undefined, 'script');
+		orders('a formula reads the columns of its data', ['wt <- 1', 'm <- t.test(wt ~ am, mtcars)'], [[0, 1], [1, 0]], undefined, 'script');
+		orders('a formula reads the columns of data another cell makes', ['x <- 1', 'd <- data.frame(y = 1:3, x = 3:1)', 'm <- lm(y ~ x, data = d)'], [[0, 1, 2], [1, 0, 2], [1, 2, 0]], undefined, 'script');
 		orders('a name the data lacks is a variable', ['library(ggplot2)\nd <- data.frame(y = 1:3)\nggplot(d, aes(x = x, y = y))', 'x <- 2'], [[1, 0]], fakeSigDb({ ggplot2: [expFn('ggplot'), expFn('aes')] }), 'script');
 		orders('get finds the functions of R', ['rm(list = ls())', 'x <- get("c")'], [[0, 1], [1, 0]], undefined, 'script');
+		/* checked in R: a generic of a package evaluates what it dispatches on, toJSON its data, but not what it is not stated to evaluate */
+		orders('a package function evaluates the arguments it is stated to force', ['library(broom)\nlibrary(jsonlite)\ntidy(fit)\ntoJSON(m)', 'fit <- lm(mpg ~ wt, mtcars); m <- 1'], [[1, 0]], fakeSigDb({ broom: [expFn('tidy')], jsonlite: [expFn('toJSON')] }), 'script');
+		/* checked in R: hist fails on a string, so the cell binding a number has to be the last one before it */
+		orders('a call takes only the types it is stated to take', ['x <- "a"', 'x <- 2', 'hist(x)'], [[0, 1, 2], [1, 0], [1, 2, 0]], undefined, 'script');
+		orders('the other arguments of such a function stay promises', ['library(jsonlite)\nm <- 1\ntoJSON(m, digits = d)', 'd <- 2'], [[0, 1], [1, 0]], fakeSigDb({ jsonlite: [expFn('toJSON')] }), 'script');
+		/* checked in R: the function made inside `stepper` finds `delta` in the closure of the call */
+		orders('a closure reads the parameters of the function around it', ['stepper <- function(f, delta = 0.01) {\n  h <- function(x) (f(x + delta) - f(x)) / delta\n  h(1)\n}', 'stepper(function(x) x^2)', 'delta <- 5'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]]);
+		orders('a closure returned reads them as well', ['stepper <- function(delta) function(x) x + delta', 'g <- stepper(1); g(2)', 'delta <- 5'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]]);
+		/* checked in R: the returned closure calls threePC's parameter f, whatever a later cell binds to f */
+		orders('a returned closure calls the parameter of the function that made it', ['threePC <- function(f, delta = 0.01) function(x) (f(x + delta) - f(x - delta)) / (2 * delta)', 'e <- function(x) x^2\nd <- threePC(e)\nprint(d(0))', 'f <- function(x) sin(x)'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]]);
+		/* checked in R (knitr): every branch binds r, one of them twice, so the function never reads a global r */
+		orders('a name every branch binds is local, also bound again within a branch', ['f <- function(a) {\n if (a > 0) {\n  r <- 2\n  if (r > 1) {\n   r <- 1\n  }\n } else if (a < 0) {\n  r <- 4\n } else {\n  r <- 3\n }\n r\n}', 'for (i in 1:3) {\n s <- f(10)\n}', 'r <- sum(s)'], [[0, 1, 2]]);
+		orders('a name only some branches bind is read from outside', ['f <- function(a) {\n if (a > 0) {\n  r <- 2\n  if (r > 1) {\n   r <- 1\n  }\n }\n r\n}', 'for (i in 1:3) {\n s <- f(10)\n}', 'r <- 1'], [[0, 2, 1], [2, 0, 1]]);
+		/* the methods R exports for subset and with mask their data as these do */
+		orders('subset.data.frame reads the columns of its data', ['d <- data.frame(a = 1:3)', 'x <- subset.data.frame(d, a > 1)\ny <- with.default(d, a)', 'a <- 5'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]]);
+		/* checked in R: the call binds r globally before the read */
+		orders('a function the cell calls binds a global for a later read', ['f <- function(n) {\n  r <- n * 2\n  assign("r", r, envir = .GlobalEnv)\n}', 'for (i in 1:2) {\n  f(i)\n  s <- r + 1\n}', 'g <- function() assign("r", 0, envir = .GlobalEnv)\ng()'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]]);
+		orders('a function bound globally only after the read binds nothing for it', ['f <- function(n) assign("r", n, envir = .GlobalEnv)', 's <- r + 1\nf(1)', 'r <- 5'], [[0, 2, 1], [2, 0, 1]]);
 		orders('a definition of the cell after its read does not satisfy it', ['invisible(b)\nh <- function() b <<- 7; h()', 'b <- 1'], [[1, 0]], undefined, 'script');
 		orders('get of a name the cell defines only later needs it', ['x <- get("b")\nh <- function() b <<- 7; h()', 'b <- 1'], [[1, 0]], undefined, 'script');
 		/* checked in R: `b <- b + 1` fails without a global b and binds none, so `print(b)` never runs */
@@ -72,7 +110,8 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('partial definitions do not define', ['x<-data.frame()\nx$a <- x$a + 1\nx$b <- x$b + 1', 'x<-data.frame()'], [[0, 1], [1, 0]]);
 		orders('unknown links to both', ['x <- 1', 'x <- function() { print("hi")  }', 'print(x)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0]]);
 		orders('a local definition satisfies a later read', ['x <- 1; print(x)', 'x <- 2'], [[0, 1], [1, 0]]);
-		orders('a conditional local definition does not', ['if(u) x <- 1; print(x)', 'x <- 2'], [[1, 0]]);
+		orders('a conditional local definition may satisfy a later read', ['if(u) x <- 1; print(x)', 'x <- 2'], [[0, 1], [1, 0]]);
+		orders('all branches of an if bind for a later read', ['if(runif(1) > 0.5) x <- 1 else x <- 3\nprint(x)', 'library(dplyr)'], [[0, 1], [1, 0]]);
 		orders('a call needs a function', ['a <- a()', 'a <- function() { return(1) }', 'x <- a == 1'], [[1, 0, 2]]);
 		orders('a value read needs a value', ['x <- function() { return(1) }', 'x <- 5', 'print(x == 1)', 'print(x())'], [[0, 1, 2], [0, 3, 1, 2], [1, 0, 3], [1, 2, 0, 3]]);
 		orders('a read of unknown use takes either', ['a <- a()', 'a <- function() { return(1) }', 'x <- identical(a, 1)'], [[1, 0, 2], [1, 2, 0]]);
@@ -120,6 +159,80 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('eval of a parsed string reads what the string reads', ['eval(parse(text = "print(pv)"))', 'pv <- 1'], [[1, 0]], undefined, 'script');
 		orders('load binds the names save stored', ['x <- 1; save(x, file = "o.RData")', 'rm(x)', 'load("o.RData"); print(x)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2]], undefined, 'script');
 		orders('source of a file flowR cannot see may define the functions no cell defines', ['source("helpers.R")', 'x <- helper(1); print(y)', 'y <- 2'], [[0, 2, 1], [2, 0, 1]]);
+		/* checked in R: expression quotes all its arguments, as quote does, so what they name has to exist only once eval runs */
+		orders('expression quotes its arguments', ['e <- expression(2 * N1)\nN1 <- 0:2\nprint(eval(e))', 'S <- expression(a + 1, b)\na <- 1\nN1 <- eval(S[[1]])'], [[0, 1], [1, 0]]);
+		/* checked in R (knitr 1.52): the apply family sources the files as well */
+		for(const sourcing of ['lapply(list.files("functions", full.names = TRUE), source)', 's <- sapply(list.files("functions", full.names = TRUE), function(x) tryCatch(source(x), error = function(e) NULL))']) {
+			orders(`a source through the apply family may define the functions: ${sourcing}`, [`${sourcing}\ny <- data_clean(1)`, 'print(y)'], [[0, 1]]);
+		}
+		/* checked in R (knitr 1.52): read_csv and theme_bw come from the packages tidyverse attaches, ISLR lazy-loads Weekly; a later load or attach needs not bind them */
+		orders('a package attached may provide what a load may bind as well', ['library(tidyverse)\nd <- read_csv("a.csv")', 'n <- nrow(d)\nf <- "b.rda"\nload(f)'], [[0, 1]], fakeSigDb({ tidyverse: [expFn('tidyverse_packages')] }));
+		orders('a package attached elsewhere may provide a function a load may bind as well', ['library(tidyverse)\nlibrary(here)', 'theme_set(theme_bw())', 'f <- paste0("w_", 2016, ".rda")\nload(here("data", f))'], [[0, 1, 2], [0, 2, 1]], fakeSigDb({ tidyverse: [expFn('tidyverse_packages')], here: [expFn('here')] }));
+		orders('a package attached may lazy-load data an attach may bind as well', ['library(ISLR)\ncor(Weekly[, -9])', 'fit <- glm(Direction ~ Lag1, data = Weekly, family = binomial)', 'summary(fit)\nattach(Weekly)'], [[0, 1, 2]], fakeSigDb({ ISLR: [expFn('fake')] }));
+		/* checked in R (knitr 1.52): a backticked name reads the column of that name */
+		orders('a backticked column is the column of that name', ['library(ggplot2)', 'tbl <- data.frame(a = 1:3, b = 4:6)\ncolnames(tbl) <- c("sample ID", "Mean")', 'ggplot(tbl, aes(y = Mean, x = `sample ID`)) + geom_point()'], [[0, 1, 2], [1, 0, 2]], fakeSigDb({ ggplot2: [expFn('ggplot'), expFn('aes'), expFn('geom_point')] }));
+		/* checked in R (knitr 1.52): gather takes the names of the columns it makes */
+		for(const call of ['gather(test_data, key = variable, value = value, -date)', 'gather(test_data, variable, value, -date)', 'test_data %>% gather(variable, value, -date)']) {
+			orders(`the columns a call makes are named, not read: ${call}`, ['library(tidyr)\ntest_data <- data.frame(date = 1:3, a = 1:3, b = 3:1)', `test_data_long <- ${call}`], [[0, 1]], fakeSigDb({ tidyr: [expFn('gather')] }));
+		}
+		/* checked in R (knitr 1.52): data.table finds grp among the columns, which `$<-` added */
+		for(const add of ['dt$grp <- c("a", "b", "c")', 'dt[, grp := c("a", "b", "c")]']) {
+			orders(`a column added to a data.table is no variable: ${add}`, [`library(data.table)\ndt <- data.table(v = 1:3)\n${add}\nx <- dt[grp == "a"]`, 'for (grp in c("a", "b")) print(grp)'], [[0, 1], [1, 0]], fakeSigDb({ 'data.table': [expFn('data.table')] }));
+		}
+		/* found on real notebooks: telling whether a frame holds a data.table followed its partial rebinds back along every path (`bindsDataTable` asks each definition once) */
+		test('many partial rebinds are followed once', async() => {
+			const rebinds = Array.from({ length: 52 }, (_, i) => i % 2 === 0 ? `d$a <- d$a + ${i}` : `if (d$a[1] > ${i}) d$b <- ${i}`).join('\n');
+			const facts = await factsOf(parser, [`d <- data.frame(a = 1:3)\n${rebinds}\nx <- d[a > 1, ]`, 'a <- 1']);
+			assert.lengthOf(facts, 2);
+		}, 10000);
+		orders('the index of a data frame reads variables', ['d <- data.frame(v = 1:3)\nx <- d[grp == "a", ]', 'grp <- 1'], [[1, 0]]);
+		/* checked in R (knitr 1.52): select keeps m under the name month */
+		for(const select of ['select(d, id, month = m)', 'select(d, month = m)', 'select(d, -id, month = m)']) {
+			orders(`a column select renames is a column: ${select}`, [`library(dplyr)\nd <- data.frame(id = 1:3, m = 1:3)\ns <- ${select}`, 'f <- filter(s, month > 1)', 'month <- 1'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]], fakeSigDb({ dplyr: [expFn('select'), expFn('filter')] }));
+		}
+		/* magrittr calls a function named alone on the right */
+		orders('a function named alone on the right of a pipe is called', ['test_df <- as.data.frame(matrix(ncol = 2))\nnames(test_df) <- c("firstName", "abc")', 'library(janitor)\n\ntest_df %>%\n  clean_names', 'y <- 2'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]], fakeSigDb({ janitor: [expFn('clean_names')] }));
+		/* checked in R (knitr 1.52): magrittr binds `.` to what is piped in, wherever it stands on the right */
+		orders('the dot of a magrittr pipe is the value piped in', ['library(dplyr)\na <- data.frame(x = 1:3)\nb <- data.frame(x = 2:4)', 'a %>% inner_join(b, by = "x") -> ab', 'ab %>%\n  select(x) %>%\n  setdiff(b, .)', 'ab %>% setdiff(a, .)\nab %>% with(., x)'], [[0, 1, 2, 3], [0, 1, 3, 2]], fakeSigDb({ dplyr: [expFn('inner_join'), expFn('select'), expFn('setdiff')] }));
+		/* pacman's p_load takes the names of the packages, which are no variables */
+		orders('the packages p_load attaches are no variables', ['pacman::p_load(tidyverse, here)\nd <- 1', 'tidyverse <- 2; here <- 3'], [[0, 1], [1, 0]]);
+		orders('the packages p_load attaches are no names a load binds', ['pacman::p_load(tidyverse)\nd <- tibble(x = 1)', 'print(d)\nload("x.RData")'], [[0, 1]]);
+		/* a package flowR knows nothing of may export the pipe, a later cell attaching dplyr changes that not */
+		orders('a package the cell attaches may export what another cell attaches later', ['library(switchgrassGWAS)\nx <- c(1, 2) %>% sum()', 'library(dplyr)\ny <- x %>% mutate2()'], [[0, 1]], fakeSigDb({ dplyr: [expFn('%>%'), expFn('mutate')] }));
+		/* checked in R: the code eval runs binds a_n, which flowR cannot see */
+		test('evaluating code flowR cannot see may bind any name, by default only for the cell-order query', async() => {
+			const text = rmd(['x <- "a"', 'eval(parse(text = sprintf("%s_n = 1", x)))', 'print(a_n)']);
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
+			/* off, as for the linter rules: the read of a_n surely lacks it, as in 2.17.18 */
+			assert.deepStrictEqual((await analyzeNotebook(analyzer))[2].lacks.map(n => n.name), ['a_n']);
+			const answer = (await analyzer.query([{ type: 'cell-order' }]))['cell-order'].results[0];
+			assert.deepStrictEqual([answer.count, answer.lacking], [3, []]);
+			const off = (await analyzer.query([{ type: 'cell-order', evalBindsAny: false }]))['cell-order'].results[0];
+			assert.deepStrictEqual(off.lacking, [2]);
+		});
+		/* checked in R: load binds in the frame calling it, the global environment only if told so */
+		for(const loading of ['lapply(files, load, .GlobalEnv)', 'lapply(files, load, envir = globalenv())', 'invisible(sapply(files, function(f) load(f, envir = .GlobalEnv)))']) {
+			orders(`a load through the apply family may bind any name: ${loading}`, [`files <- file.path("data", c("a.rda", "b.rda"))\n${loading}`, 'student$x <- 1\ny <- nrow(student)'], [[0, 1]]);
+		}
+		test('a load through the apply family into its own frame binds no global name', async() => {
+			const facts = await factsOf(parser, ['files <- file.path("data", "a.rda")\nlapply(files, load)\ninvisible(sapply(files, function(f) load(f)))', 'y <- nrow(student)']);
+			assert.deepStrictEqual(facts[1].lacks.map(n => n.name), ['student']);
+		});
+		orders('a function sourcing when called sources in the cell calling it', ['f <- function(p) source(p)', 'f(list.files("functions")[1])\ny <- data_clean(1)', 'print(y)'], [[0, 1, 2]]);
+		/* found by the full evaluation: what a later source may define is no reason the second call of a function needs that cell, the first does not */
+		test('a later unseen source treats every call of a function alike', async() => {
+			const facts = await factsOf(parser, ['library(ggvega)', 'x <- foo("a")', 'y <- foo("b")', 'f <- function(p) source(p)$value\nf("z.R")']);
+			assert.deepStrictEqual(checkOrder(facts, [0, 1, 2, 3]).map(f => f.cell), checkOrder(facts, [0, 1, 3]).map(f => f.cell));
+			assert.isTrue(checkOrder(facts, [0, 1, 2, 3]).filter(f => f.cell === 2).every(f => f.missing.every(m => m.soft)));
+			assert.strictEqual(facts[3].effects.length, uniqueArray(facts[3].effects.map(e => JSON.stringify(e))).length, 'no effect twice');
+		});
+		/* found by the full evaluation: `source("../SETUP.R")` may attach knitr or bind any value, as `opts_chunk` read right after */
+		orders('the own source of a cell may define the values it reads', ['library(vcd)', 'source("../SETUP.R")\nopts_chunk$set(results = "asis")\nR.frmt <- function(x) format(x)', 'print(R.frmt(1))'], [[0, 1, 2], [1, 0, 2], [1, 2, 0]]);
+		test('the own source of a cell defines nothing it reads before', async() => {
+			const facts = await factsOf(parser, ['print(threshold)\nsource("cfg.R")']);
+			assert.deepStrictEqual(facts[0].lacks.map(n => n.name), ['threshold']);
+		});
+		orders('the own source of a cell may define its functions before a load of another cell', ['source(list.files("R")[1])\nx <- helper(1)', 'load("o.RData")', 'print(x)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0]]);
 		orders('load of a file of unknown names may bind any', ['x <- 1; save.image("all.RData")', 'rm(x)', 'load("all.RData"); print(x)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2]], undefined, 'script');
 		orders('attach of a data frame binds names', ['dd <- data.frame(aa = 1)', 'attach(dd)', 'print(aa)'], [[0, 1, 2]], undefined, 'script');
 		orders('attach of an environment binds its names', ['e <- new.env(); e$ev <- 1; attach(e)', 'print(ev)'], [[0, 1]], undefined, 'script');
@@ -162,7 +275,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		fails('unless the value is read only under a condition', ['z <- if(runif(1) > 2) mpgg else 1', 'print(z)'], []);
 		/* checked with knitr: with `error = TRUE` the expressions on one line stop together, the next line runs */
 		test('knitr goes on with the next line after an error', async() => {
-			const facts = await factsOf(parser, ['opts_chunk$set(error = TRUE)', 'x <- nope; y <- 1\nz <- 2', 'print(x)', 'print(y)', 'print(z)', 'nope <- 1']);
+			const facts = await factsOf(parser, ['knitr::opts_chunk$set(error = TRUE)', 'x <- nope; y <- 1\nz <- 2', 'print(x)', 'print(y)', 'print(z)', 'nope <- 1']);
 			assert.deepStrictEqual(checkOrder(facts, [0, 1, 2, 3, 4, 5]).map(f => `${f.cell}:${f.missing.map(m => m.name).join()}`), ['1:nope', '2:x', '3:y']);
 		});
 		test('as with a chunk whose options say error = TRUE', async() => {
@@ -185,6 +298,27 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
 			assert.deepStrictEqual(key(workingOrders(await analyzeNotebook(analyzer)).toArray()), key([[1, 0]]));
 		});
+		/* checked with knitr 1.52: it evaluates fig.cap (its `eval.after`) once the chunk ran, so the chunk may bind what it reads */
+		test('a figure caption reads after the chunk', async() => {
+			const orders = async(text: string) => {
+				const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
+				return key(workingOrders(await analyzeNotebook(analyzer), true).toArray());
+			};
+			assert.deepStrictEqual(await orders('```{r, fig.cap=cap}\nplot(1:3)\ncap <- "one"\n```\n\n```{r, fig.alt=alt}\nalt <- "two"\nplot(1:4)\n```\n'), key([[0, 1], [1, 0]]));
+			assert.deepStrictEqual(await orders('```{r, fig.cap=cap}\nplot(1:3)\n```\n\n```{r}\ncap <- "one"\n```\n'), key([[1, 0]]));
+		});
+		/* checked with knitr: the names of the arguments in an option value are no variables */
+		test('the argument names of an option value read nothing', async() => {
+			const text = '```{r, tidy.opts = list(width.cutoff = 60), eval = n == 1}\nf <- function(x) x + 1\n```\n\n```{r}\nf(1)\n```\n';
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
+			assert.deepStrictEqual((await analyzeNotebook(analyzer))[0].cell.reads, ['n']);
+		});
+		/* checked with knitr: it quotes the label, so `label = my.chunk` names the chunk and reads nothing */
+		test('an unquoted label reads nothing', async() => {
+			const text = '```{r, label = my.chunk}\nx <- 1\n```\n\n```{r}\nprint(x)\n```\n';
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
+			assert.deepStrictEqual(key(workingOrders(await analyzeNotebook(analyzer), true).toArray()), key([[0, 1]]));
+		});
 		test('a chunk knitr may not run may leave what it removes', async() => {
 			const text = '```{r}\ncran <- FALSE; x <- 1\n```\n\n```{r eval = cran}\nrm(x)\n```\n\n```{r}\nprint(x)\n```\n';
 			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
@@ -193,6 +327,8 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('a call nothing defines may come from a package flowR does not know', ['library(lpSolveAPI)', 'lp <- make.lp(0, 4)'], [[0, 1]]);
 		orders('or from any other package attached', ['library(dplyr)', 'lp <- make.lp(0, 4)', 'library(lpSolveAPI)'], [[0, 1, 2], [0, 2, 1], [2, 0, 1], [2, 1, 0]]);
 		orders('or from a package flowR knows in part', ['library(tibble)', 'glimpse(mtcars)'], [[0, 1]], fakeSigDb({ tibble: [expFn('tibble')] }));
+		/* checked in R: broom re-exports `tidy` of generics, dplyr does not */
+		orders('but not from another package where one re-exports it', ['library(dplyr)', 'library(broom)', 'tidy(lm(mpg ~ wt, data = mtcars))'], [[0, 1, 2], [1, 0, 2], [1, 2, 0]], fakeSigDb({ dplyr: [expFn('filter')], broom: [expFn('tidy_irlba')] }));
 		orders('a solution needs the model solved, which binding it anew undoes', ['library(lpSolveAPI)\nlp <- make.lp(0, 2)\nsolve(lp)', 'get.objective(lp); get.variables(lp)', 'lp <- make.lp(0, 3)'], [[0, 1, 2], [0, 2]]);
 		orders('a prediction needs the model fitted of the variables of its new data', ['d <- data.frame(y = 1:4, a = 1:4, b = 4:1)', 'm <- lm(y ~ a, data = d)', 'predict(m, data.frame(a = 1))', 'm <- glm(y ~ a + b, data = d)'], [[0, 1, 2, 3], [0, 1, 3], [0, 3, 1, 2]]);
 		orders('unless the formula finds the variable bound', ['d <- data.frame(y = 1:4, a = 1:4)\nb <- 1', 'm <- lm(y ~ a, data = d)', 'predict(m, newdata = data.frame(a = 1))', 'm <- lm(y ~ a + b, data = d)'], [[0, 1, 2, 3], [0, 1, 3, 2], [0, 3, 1, 2], [0, 3, 2, 1]]);
@@ -204,9 +340,17 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		});
 		orders('a value no cell binds runs only once knitr runs no cell', ['print(nobody)', 'knitr::opts_chunk$set(eval = FALSE)'], [[1, 0]]);
 		orders('but not a value of a formula or a function body', ['f <- function() sample(x = 1:3, replace = F)', 'f(); lm(mpg ~ z, data = mtcars)', 'knitr::opts_chunk$set(eval = FALSE)'], [[0, 1, 2], [0, 2, 1], [2, 0, 1], [2, 1, 0]]);
+		/* checked in R: `a <- return(a)` reads the global `a` before it binds the local one */
+		orders('unless the body reads it whenever it runs', ['f <- function() {\n  a <- return(a)\n}', 'f()', 'knitr::opts_chunk$set(eval = FALSE)'], [[0, 2, 1], [2, 0, 1], [2, 1, 0]]);
+		/* checked in R: a call that raises stops the cell, so what comes after it is read whenever the cell runs through */
+		orders('a read after a call that may raise is read', ['f <- function(v) {\n  if (v) stop("no")\n  1\n}', 'f(FALSE); y <- x', 'x <- 1'], [[0, 2, 1], [2, 0, 1]]);
+		/* checked in R: str_detect evaluates the string it is given, an unknown function of a package may not */
+		orders('a value handed to a function that forces it is read', ['library(stringr)\nstr_detect(x, "a")', 'x <- "a"'], [[1, 0]], fakeSigDb({ stringr: [expFn('str_detect')] }));
+		orders('as is one after a check that may stop', ['v <- 2', 'stopifnot(v > 1)\ny <- x', 'x <- 1'], [[0, 2, 1], [2, 0, 1]]);
+		orders('but not one a loop may skip', ['for (i in 1:2) {\n  if (i > 1) next\n  print(x)\n}', 'x <- 1'], [[0, 1], [1, 0]]);
 		/* knitting goes on after a chunk fails once `opts_chunk$set(error = TRUE)` ran */
-		test('opts_chunk$set(error = TRUE) lets later cells fail', async() => {
-			const facts = await factsOf(parser, ['opts_chunk$set(error = TRUE)', 'print(x)', 'x <- 1']);
+		test('knitr::opts_chunk$set(error = TRUE) lets later cells fail', async() => {
+			const facts = await factsOf(parser, ['knitr::opts_chunk$set(error = TRUE)', 'print(x)', 'x <- 1']);
 			assert.isTrue(checkOrder(facts, [0, 1, 2]).every(f => f.missing.every(m => m.soft)));
 			assert.isFalse(checkOrder(facts, [1, 0, 2]).every(f => f.missing.every(m => m.soft)));
 		});
@@ -218,7 +362,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		}
 		orders('a loop reads what the cell binds before it', ['i = 1987\nwhile (i < 2003) {\n  print(i)\n  i = i + 5\n}', 'i <- 1'], [[0, 1], [1, 0]]);
 		orders('a for loop over a range binds what its body binds', ['tt <- numeric(0)\nfor(i in 1:9) tt <- c(tt, i)\nmean(tt)', 'p <- rep(NA, 3)\nfor(i in 1:3) p[i] <- i\nsum(p)', 'tt <- 1; p <- 2'], [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]);
-		orders('a for loop may skip its body', ['for(i in v) tt <- i\ntt', 'for(i in 1:3) { if(i > u) next; w <- i }\nw', 'tt <- 1; w <- 1'], [[2, 0, 1], [2, 1, 0]]);
+		orders('a for loop may run its body or skip it', ['for(i in v) tt <- i\ntt', 'for(i in 1:3) { if(i > u) next; w <- i }\nw', 'tt <- 1; w <- 1'], [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]);
 		orders('a function a function body hands on reads its parameters', ['f <- function(d) lapply(1:2, function(e) d[e])', 'd <- 2'], [[0, 1], [1, 0]]);
 		/* checked with knitr: a chunk whose `eval` is false at knit time reads nothing but what its options read */
 		test('a cell knitr may not run needs what it reads only softly', async() => {
@@ -229,6 +373,69 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		});
 	});
 	/* checked with R: `lm(y ~ x, data = d)` fails with `object 'y' not found` until a cell adds the column `y` to `d` */
+	/* found by knitting orders of CRAN vignettes (S7, dplyr, testthat, here, tidyselect): each order listed knits */
+	describe('orders knitting the vignettes of packages', () => {
+		const hard = (facts: Awaited<ReturnType<typeof factsOf>>, order: readonly number[]) => checkOrder(facts, order).filter(f => f.missing.some(m => !m.soft));
+		test('a class factory reads state of the one before, not its class', async() => {
+			const facts = await factsOf(parser, ['library(S7)', 'Pet <- new_class("Pet")', 'Cat <- new_class("Cat", parent = Pet)', 'Cocktail <- new_class("Cocktail")']);
+			assert.isEmpty(hard(facts, [0, 1, 3, 2]));
+		});
+		orders('a function body reads a parameter a data mask finds as well', ['library(dplyr)\nf <- function(x) tibble("{{x}}_2" := x * 2)\nf(10)', 'x <- 1'], [[0, 1], [1, 0]], false);
+		orders('an argument a function never evaluates needs nothing', ['f <- function(d, ...) NULL\nf(a, b)', 'a <- 1; b <- 2'], [[0, 1], [1, 0]]);
+		orders('one it evaluates does', ['f <- function(d) d\nf(a)', 'a <- 1'], [[1, 0]]);
+		orders('as does quoting it', ['f <- function(...) quote(c(...))\nf(a)', 'a <- 1'], [[0, 1], [1, 0]]);
+		orders('an earlier argument of summarise makes the column a later one reads', ['library(dplyr)\nd <- data.frame(x = 1)', 'd |> summarise(n = n(), across(!n, sd))', 'n <- 3'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]], DplyrVerbs);
+		test('a data mask finds the function R has where the data lacks the column', async() => {
+			const facts = await factsOf(parser, ['library(dplyr)\nf <- function(x) x\nd <- tibble(x = 1:4, y = rnorm(4))\nd |> mutate(across(where(is.numeric), f))', 'd |> mutate_if(is.numeric, ~ mean(.x))\nd |> mutate_at(vars(c(x, starts_with("y"))), mean)', 'd <- tibble(x = c("a", "b"), y = 1)\nd |> filter(if_all(where(is.numeric), ~ .x > 0))']);
+			assert.isEmpty(hard(facts, [0, 1, 2]).flatMap(f => f.missing.filter(m => !m.soft).map(m => m.name)));
+		});
+		test('a piped call takes the left side as its data, also where a cell binds a name it selects', async() => {
+			const facts = await factsOf(parser, ['library(dplyr)', 'height <- 5\nname <- 2', 'df <- starwars |> select(name, height, mass)']);
+			assert.isEmpty(hard(facts, [0, 2, 1]));
+		});
+		test('a cell attaching the package before reading its data needs no other cell', async() => {
+			const facts = await factsOf(parser, ['library(dplyr)', 'invisible(require(dplyr))\nd <- starwars'], fakeSigDb({ dplyr: [expFn('filter')] }));
+			assert.isEmpty(hard(facts, [1, 0]));
+		});
+		orders('a default the function never forces needs nothing', ['g <- function(a = x) 1\ng()\nh <- function(a, b = a * y) a\nh(1)', 'x <- 1; y <- 2'], [[0, 1], [1, 0]]);
+		orders('one it forces does', ['k <- function(a = x) a\nk()', 'x <- 1'], [[1, 0]]);
+		orders('a column a call before the data mask adds is no variable', ['library(dplyr)\nd <- data.frame(a = 1:3)\nd %>% mutate(b = 1) %>% filter(b > 0)\nsubset(cbind(d, e = 1), e > 0)', 'b <- 1; e <- 2'], [[0, 1], [1, 0]], false);
+		orders('nor one flowR cannot name', ['d <- data.frame(a = 1:3)\nnm <- "b"\nd[[nm]] <- 1\nnames(d) <- toupper(names(d))\nsubset(d, B > 0)', 'B <- 1'], [[0, 1], [1, 0]], false);
+		test('an eval option knitr evaluates may skip the chunks after it', async() => {
+			const facts = await factsOf(parser, ['knitr::opts_chunk$set(eval = nchar("a") > 5)', 'print(zz)', 'zz <- 1']);
+			assert.isEmpty(hard(facts, [0, 1, 2]));
+		});
+		test('a column of a data set R ships needs no cell keeping knitr from running', async() => {
+			const facts = await factsOf(parser, ['library(dplyr)', 'Orange |> group_by(Tree) |> summarize(r = cor(age, circumference))', 'knitr::opts_chunk$set(eval = FALSE)']);
+			assert.isEmpty(hard(facts, [0, 1, 2]));
+		});
+		test('a function Map runs after a namespaced setter does not crash the analysis', async() => {
+			const facts = await factsOf(parser, ['d <- data.table::setDT(b::y)', 'f <- function(m) 1\nMap(f, 1)']);
+			assert.lengthOf(facts, 2);
+		});
+		orders('a hook a function registers reads its locals', ['op <- options()', 'f <- function(d) {\n  op <- options(digits = d)\n  on.exit(options(op), add = TRUE)\n}\nf(2)'], [[0, 1], [1, 0]]);
+		test('lazy data a cell changes in part still comes with its package', async() => {
+			const facts = await factsOf(parser, ['library(dplyr)', 'head(starwars)', 'starwars$s <- 1', 'head(starwars)'], fakeSigDb({ dplyr: [expFn('filter')] }));
+			assert.isEmpty(hard(facts, [0, 3, 2, 1]));
+		});
+		test('knitr options a function sets keep knitting as well', async() => {
+			const facts = await factsOf(parser, ['(function() knitr::opts_chunk$set(error = TRUE))()', 'print(y)', 'y <- 1']);
+			assert.isEmpty(hard(facts, [0, 1, 2]));
+		});
+		test('an error option knitr evaluates may keep knitting', async() => {
+			for(const set of ['knitr::opts_chunk$set(error = !identical(Sys.getenv("IN_PKGDOWN"), "true"))\n```\n\n```{r}', '1\n```\n\n```{r error = !interactive()}']) {
+				const text = `\`\`\`{r}\n${set}\nprint(y)\n\`\`\`\n\n\`\`\`{r}\ny <- 1\n\`\`\`\n`;
+				const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
+				const facts = await analyzeNotebook(analyzer);
+				assert.isEmpty(hard(facts, facts.map((_, i) => i)), set);
+			}
+		});
+		test('a chunk knitr may skip by an eval it evaluates needs nothing for sure', async() => {
+			const text = '```{r eval = requireNamespace("a")}\nprint(y)\n```\n\n```{r}\ny <- 1\n```\n';
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
+			assert.isEmpty(hard(await analyzeNotebook(analyzer), [0, 1]));
+		});
+	});
 	/* without a package database, so they need no download */
 	describe('columns', () => {
 		orders('a formula reads the column a cell adds', ['d <- data.frame(x = 1:3)', 'd$y <- d$x * 2', 'lm(y ~ x, data = d)'], [[0, 1, 2]], false);
@@ -238,12 +445,18 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('nor one of another frame', ['d <- data.frame(x = 1:3)', 'd$y <- d$x * 2', 'e <- read.csv("e.csv")\nlm(y ~ x, data = e)'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]], false);
 		orders('nor one read before the cell adding it', ['d <- read.csv("a.csv")', 'lm(y ~ x, data = d)', 'd$y <- 1'], [[0, 1, 2], [0, 2, 1]], false);
 		/* checked with R: a formula or filter reading a column fails with `object 'b' not found` once select, rename, or `<- NULL` dropped it */
-		orders('select keeps only the columns it names', ['library(dplyr)\nd <- data.frame(a = 1, b = 2)', 'd <- d %>% filter(b > 0)', 'd <- select(d, a)'], [[0, 1, 2], [0, 2]], false);
-		orders('a negated select drops the column', ['library(dplyr)\nd <- data.frame(a = 1, b = 2)', 'lm(b ~ a, data = d)', 'd <- d %>% select(-b)'], [[0, 1, 2], [0, 2]], false);
-		orders('as does rename', ['library(dplyr)\nd <- data.frame(a = 1, b = 2)', 'lm(b ~ a, data = d)', 'd <- rename(d, e = b)'], [[0, 1, 2], [0, 2]], false);
+		orders('select keeps only the columns it names', ['library(dplyr)\nd <- data.frame(a = 1, b = 2)', 'd <- d %>% filter(b > 0)', 'd <- select(d, a)'], [[0, 1, 2], [0, 2]], DplyrVerbs);
+		orders('a negated select drops the column', ['library(dplyr)\nd <- data.frame(a = 1, b = 2)', 'lm(b ~ a, data = d)', 'd <- d %>% select(-b)'], [[0, 1, 2], [0, 2]], DplyrVerbs);
+		orders('as does rename', ['library(dplyr)\nd <- data.frame(a = 1, b = 2)', 'lm(b ~ a, data = d)', 'd <- rename(d, e = b)'], [[0, 1, 2], [0, 2]], DplyrVerbs);
 		orders('and assigning NULL', ['d <- data.frame(a = 1, b = 2)', 'lm(b ~ a, data = d)', 'd$b <- NULL'], [[0, 1, 2], [0, 2]], false);
+		/* found by the full evaluation: R's native pipe nests the earlier steps as an argument of the later one */
+		orders('a column added earlier in a chain of native pipes stays', ['library(dplyr)', 'd <- read.csv("d.csv")\nd <- d[c("a", "b")]\nd <- d |> mutate(w = 3) |> select(-b)', 'd |> count(w)'], [[0, 1, 2]]);
+		/* found by the full evaluation: the dot of `funs(sum(is.na(.)))` is the column the function is applied to, not one of that name */
+		orders('the dot of a function a verb applies is no column', ['library(dplyr)\nppDay <- read.csv("p.csv")', 'est <- ppDay %>% select(date, q) %>% rename(Fecha = date, pp = q)', 'sum(summarise_all(est, funs(sum(is.na(.)))))'], [[0, 1, 2]]);
+		orders('an assigning pipe gives select the frame', ['library(magrittr)\nlibrary(dplyr)\nd <- data.frame(a = 1, b = 2, c = 3)', 'd %<>% select(a, b)', 'lm(b ~ a, data = d)'], [[0, 1, 2], [0, 2, 1]], false);
+		orders('a call after select may bring any column', ['library(dplyr)\nlibrary(tidyr)\nd <- data.frame(k = "w", v = 2, j = 0)', 'd <- d %>% select(k, v) %>% pivot_wider(names_from = k, values_from = v)', 'lm(w ~ 1, data = d)'], [[0, 1, 2]], false);
 		test('binding the frame anew brings it back', async() => {
-			const facts = await factsOf(parser, ['library(dplyr)\nd <- data.frame(a = 1, b = 2)', 'lm(b ~ a, data = d)', 'd <- select(d, a)', 'd <- read.csv("d.csv")'], false);
+			const facts = await factsOf(parser, ['library(dplyr)\nd <- data.frame(a = 1, b = 2)', 'lm(b ~ a, data = d)', 'd <- select(d, a)', 'd <- read.csv("d.csv")'], DplyrVerbs);
 			assert.isEmpty(checkOrder(facts, [0, 2, 3, 1]));
 			assert.deepStrictEqual(checkOrder(facts, [0, 3, 2, 1]).map(f => f.cell), [1]);
 		});
@@ -277,6 +490,28 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('a plot drawn from a formula opens the plot', ['d <- data.frame(x = 1:3, y = 1:3)', 'plot(y ~ x, data = d)', 'abline(1, 1)'], [[0, 1, 2]], undefined, 'script');
 	});
 	describe('plots in a knitted notebook', () => {
+		/* checked in R: matdensity of quantro opens a plot, which legend draws on; flowR cannot see into it, so it may open one */
+		for(const opener of ['matdensity(x)', 'quantro::matdensity(x)', 'heatmap(x)']) {
+			orders(`a call flowR cannot see may open the plot: ${opener}`, ['library(quantro)\nx <- matrix(rnorm(100), 10)', `${opener}\nlegend("topright", legend = "a")`, 'print(dim(x))'], [[0, 1, 2], [0, 2, 1]]);
+		}
+		/* checked in R: heatmap opens a plot within the function the cell calls */
+		orders('a call flowR cannot see within a function the cell calls may open the plot', ['m <- as.matrix(mtcars[1:5, 1:4])\nh <- function() heatmap(m)', 'h()\nlegend("topright", legend = "a")'], [[0, 1]]);
+		orders('a function calling what flowR knows not to draw opens no plot', ['m <- 1:3\nh <- function() nchar(m)', 'h()\nlegend("topright", legend = "a")'], [[0]]);
+		/* checked in R (knitr 1.52): hist opens the plot within histDens, plot(s) reaches plot.smry, whose plot opens it */
+		orders('a function of the notebook opening the plot and drawing on it', ['x <- rnorm(50)', 'histDens <- function(v) {\n  hist(v, probability = TRUE)\n  lines(density(v))\n}\nhistDens(x)', 's <- structure(c(a = 1, b = 2), class = "smry")\nplot.smry <- function(ob) {\n  plot(1:2, ob, type = "n")\n  text(1:2, ob, names(ob))\n}\nplot(s)'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]]);
+		/* checked in R (knitr 1.52): printing or replaying a recorded plot draws it as a new plot */
+		for(const replay of ['p', 'print(p)', 'replayPlot(p)']) {
+			orders(`a recorded plot drawn anew opens the plot: ${replay}`, ['plot(1:3)\np <- recordPlot()', `${replay}\nlegend("topright", legend = "a")`], [[0, 1]]);
+		}
+		/* found by the full evaluation: R finds the notebook's `title` from the body as well, which shadows graphics' `title` */
+		/* R semantics: unless the cell surely binds `title`, the body may call graphics' `title`, which needs a plot */
+		test('a function of the notebook named as a draw only maybe bound may still draw', async() => {
+			const facts = await factsOf(parser, ['if(Sys.getenv("FANCY") == "1") title <- function(d) "Mr"\nf <- function(data) {\n  title(data)\n}', 'f(1)']);
+			assert.isTrue(checkOrder(facts, [0, 1]).some(f => f.cell === 1 && f.missing.some(m => !m.soft)), JSON.stringify(facts[1].needs));
+		});
+		orders('a function of the notebook named as a draw draws nothing from a body', ['title <- function(d) "Mr"\nf <- function(data) {\n  title(data)\n}', 'f(1)'], [[0, 1]]);
+		orders('a call flowR knows not to draw opens no plot', ['x <- c(1,2,3)', 'y <- nchar("a"); par(mfrow = c(1, 2))\nabline(h = 1)'], [[0]]);
+		orders('a call flowR cannot see after the draw opens no plot for it', ['library(quantro)\nx <- c(1,2,3)', 'abline(h = 1)\nmatdensity(x)'], [[0]]);
 		for(const format of ['qmd', 'knitrSweave'] as const) {
 			orders('lines without a plot of its cell never run', ['x <- c(1,2,3)', 'plot(x)', 'lines(x)'], [[0, 1]], undefined, format);
 		}
@@ -286,8 +521,32 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		for(const call of ['plot(x)', 'barplot(x, ylab = "weight")', 'hist(x)', 'boxplot(x)', 'plot(x ~ x)', 'pie(x)', 'qqnorm(x)', 'symbols(x, x, circles = x)']) {
 			orders(`${call} opens its own plot`, ['x <- c(1,2,3)', `${call}; abline(h = 1)`], [[0, 1]]);
 		}
+		/* checked in R (knitr 1.52): the arguments drawing on the plot run once the call opened it */
+		for(const call of ['plot(x, x, panel.first = abline(h = 2))', 'plot(x, x, panel.last = points(1, 1))', 'filled.contour(volcano * x[1], plot.axes = { axis(1); points(10, 10) })']) {
+			orders(`a draw within the call opening the plot: ${call}`, ['x <- 1:3', call], [[0, 1]]);
+		}
+		orders('a draw within another call needs the plot still', ['x <- 1:3', 'print(abline(h = 2))'], [[0]]);
+		/* checked in R (knitr): curve binds x itself for its expression */
+		for(const call of ['curve(sin(x), add = TRUE)', 'curve(sin(t), add = TRUE, xname = "t")']) {
+			orders(`curve evaluates its expression itself: ${call}`, [`plot(1:10)\n${call}`, 'x <- 1:3; t <- 1'], [[0, 1], [1, 0]]);
+		}
+		orders('curve reads the other names of its expression', ['plot(1:10)\ncurve(a * x, add = TRUE)', 'a <- 2'], [[1, 0]]);
+		/* R semantics: these packages export `plot` as a generic or method, which still draws with graphics' plot */
+		orders('a package exporting plot still opens the plot', ['library(colorspace)', 'plot(0, 0)\nlines(1:2, 1:2)'], [[0, 1], [1, 0]], fakeSigDb({ colorspace: [expFn('plot'), expFn('hcl_palettes')] }));
+		/* found by the full evaluation: `geojson::polygon` builds a GeoJSON object, so a draw of a name an attached package exports may need no plot */
+		test('a package exporting the name of a draw may mask it', async() => {
+			const facts = await factsOf(parser, ['library(geojson)', 'polygon("{}")'], fakeSigDb({ geojson: [expFn('polygon'), expFn('linestring')] }));
+			assert.isTrue(checkOrder(facts, [0, 1]).every(f => f.missing.every(m => m.soft)));
+		});
+		/* R semantics: draws flowR states for their own package (ape, maps) and methods of graphics' generics (terra's lines) still need a plot */
+		for(const [pkg, draw, exports] of [['ape', 'tiplabels()', ['tiplabels']], ['maps', 'map("state", add = TRUE)', ['map']], ['terra', 'lines(1:3, 1:3)', ['lines', 'rast']]] as const) {
+			test(`a draw of ${pkg} still needs a plot: ${draw}`, async() => {
+				const facts = await factsOf(parser, [`library(${pkg})`, draw], fakeSigDb({ [pkg]: exports.map(e => expFn(e)) }));
+				assert.isTrue(checkOrder(facts, [0, 1]).some(f => f.cell === 1 && f.missing.some(m => !m.soft)), JSON.stringify(facts[1].needs));
+			});
+		}
 		/* checked with knitr 1.51: knitr reads the option as a chunk starts and ends, so the chunk that sets it keeps nothing yet */
-		for(const set of ['knitr::opts_knit$set(global.device = TRUE)', 'opts_knit$set(list(global.device = TRUE))']) {
+		for(const set of ['knitr::opts_knit$set(global.device = TRUE)', 'knitr::opts_knit$set(list(global.device = TRUE))']) {
 			orders(`${set} keeps the plot for the next chunks`, [set, 'plot(1:3)', 'abline(h = 1)'], [[0, 1, 2], [1, 0]]);
 		}
 		orders('the chunk setting global.device keeps no plot yet', ['knitr::opts_knit$set(global.device = TRUE); plot(1:3)', 'abline(h = 1)'], [[0]]);
@@ -302,7 +561,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('unresolved call goes to its library', ['library(dplyr)', 'mutate()'], [[0, 1]]);
 		orders('namespaced use needs no library', ['library(dplyr)', 'df <- data.frame(); dplyr::mutate(df, x = 1)'], [[0, 1], [1, 0]]);
 		orders('the same library twice', ['library(dplyr); mutate()', 'library(dplyr); mutate()'], [[0, 1], [1, 0]]);
-		orders('a local definition has precedence', ['library(dplyr)', 'mutate <- function() { print("no mutate for you")  }', 'mutate()'], [[0, 1, 2], [1, 0, 2], [1, 2, 0]]);
+		orders('the attached package or a cell defining it provides a call', ['library(dplyr)', 'mutate <- function() { print("no mutate for you")  }', 'mutate()'], [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0]]);
 		orders('a variable is no function', ['c <- 42', 'x <- c(1,2,3)'], [[0, 1], [1, 0]]);
 		orders('require attaches', ['require(dplyr)', 'mutate()'], [[0, 1]]);
 		orders('meta packages attach their members', ['library(tidyverse)', 'mutate(df)'], [[0, 1]], fakeSigDb({ tidyverse: [expFn('tidyverse_update')], dplyr: [expFn('mutate')] }));
@@ -316,6 +575,10 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 	describe('files', () => {
 		orders('a file one cell writes and another reads', ['write.csv(data.frame(a = 1), "out.csv")', 'x <- read.csv("out.csv")'], [[0, 1]]);
 		orders('a saved object', ['m <- 1; saveRDS(m, file = "m.rds")', 'm2 <- readRDS("m.rds")'], [[0, 1]]);
+		/* checked in R (knitr 1.52): data/in/2013/res.csv and data/out/res.csv are two files */
+		orders('a file of the same name in another directory is another file', ['in_dir <- "data/in/"\nout_dir <- "data/out/"\na <- read.csv(paste0(in_dir, "2013/res.csv"))', 'b <- a * 2\nwrite.csv(b, paste0(out_dir, "res.csv"))'], [[0, 1]]);
+		orders('a file in the same directory is the same file', ['a <- read.csv("data/out/res.csv")', 'write.csv(1, "data/out/res.csv")'], [[1, 0]]);
+		orders('after a setwd the directories may meet', ['setwd("data")\na <- read.csv("out/res.csv")', 'write.csv(1, "data/out/res.csv")'], [[1, 0]], undefined, 'script');
 		orders('a file nobody writes is no need', ['x <- read.csv("data.csv")', 'print(1)'], [[0, 1], [1, 0]]);
 		test('a file the project has is there before a cell writes it', async() => {
 			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', rmd(['write.csv(iris, "o.csv")', 'x <- read.csv("o.csv")'])), new FlowrInlineTextFile('o.csv', 'a\n1\n')] });
@@ -334,6 +597,25 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('the lazy data of a package needs it attached', ['library(survival)', 'head(lung)', 'lung$x <- 1'], [[0, 1, 2], [0, 2, 1]], fakeSigDb({ survival: [expFn('Surv')] }));
 		/* checked in R: `un_roll_calls` is lazy data of unvotes, which flowR knows no data sets of */
 		orders('a value no cell binds may be lazy data of an attached package', ['library(unvotes)\nun_votes', 'un_roll_calls'], [[0, 1]], fakeSigDb({ unvotes: [expFn('fake')] }));
+		/* checked in R (knitr 1.52): carData lazy-loads Prestige, so changing part of it or binding it anew from it runs after the library */
+		for(const sigDb of [fakeSigDb({ carData: [expFn('fake')] }), fakeSigDb({})]) {
+			orders('lazy data of a package may be changed in part, whatever flowR knows of the package', ['library(carData)\nhead(Prestige)', 'Prestige$income <- Prestige$income * 2', 'summary(Prestige)'], [[0, 1, 2], [0, 2, 1]], sigDb);
+		}
+		orders('lazy data of a package flowR knows no data sets of may be bound anew from itself', ['library(tidytext)\nstop_words <- stop_words[1:2, ]\ncustom <- stop_words$word', 'n <- length(custom)'], [[0, 1]], fakeSigDb({ tidytext: [expFn('fake')] }));
+		orders('lazy data several cells bind anew from itself', ['library(gapminder)', 'gapminder <- gapminder', 'print(nrow(gapminder))', 'gapminder <- gapminder[gapminder$year > 2000, ]'], [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 2, 3, 1], [0, 3, 1, 2], [0, 3, 2, 1]], fakeSigDb({ gapminder: [expFn('fake')] }));
+		/* checked in R (knitr): knitr ships no data, so a name nothing creates is missing whatever cells change it */
+		for(const cells of [['library(knitr)', 'names(counts)[1] <- "a"', 'print(counts)'], ['library(knitr)', 'pbmc <- toupper(pbmc)\nprint(pbmc)', 'nchar(pbmc)']]) {
+			test(`a package exporting functions lazy-loads no unknown data: ${cells[1]}`, async() => {
+				const facts = await factsOf(parser, cells, fakeSigDb({ knitr: ['kable', 'knit', 'opts_chunk', 'purl'].map(expFn) }));
+				assert.isTrue(facts[1].lacks.length > 0 || countOrders(facts, 256).count === 0, JSON.stringify(facts.map(f => f.needs.map(n => n.name))));
+			});
+		}
+		test('a name bound only after its read lacks without such a package', async() => {
+			const facts = await factsOf(parser, ['library(survival)\nx <- x + 1', 'print(x)'], fakeSigDb({ survival: [expFn('Surv')] }));
+			assert.deepStrictEqual(facts[0].lacks.map(n => n.name), ['x']);
+		});
+		/* checked in R (knitr): tidytext lazy-loads stop_words; a name no cell binds at all may be lazy data of any package attached */
+		orders('a name no cell binds may be lazy data of a package exporting functions', ['library(tidytext)\nw <- stop_words', 'nrow(w)'], [[0, 1]], fakeSigDb({ tidytext: ['unnest_tokens', 'get_stopwords', 'bind_tf_idf', 'cast_dtm'].map(expFn) }));
 		orders('the data sets of R need no package', ['library(unvotes)', 'mosaicplot(HairEyeColor)'], [[0, 1], [1, 0]], fakeSigDb({ unvotes: [expFn('fake')] }));
 		orders('a value no cell binds needs no package if none is attached', ['un_roll_calls', 'x <- 1'], [[0, 1], [1, 0]]);
 		orders('the columns base calls read need no package', ['d <- read.csv("d.csv")', 'subset(d, x > 0); with(d, c(x, y)); transform(d, z = x)', 'library(unvotes)'], [[0, 1, 2], [0, 2, 1], [2, 0, 1]], fakeSigDb({ unvotes: [expFn('fake')] }));
@@ -451,6 +733,15 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		assert.deepStrictEqual(runStates(facts, [1, 0]).map(s => `${s.cell}:${s.state}`), ['0:out of order', '1:up to date']);
 		assert.deepStrictEqual(runStates(facts, [0, 1]).map(s => `${s.cell}:${s.state}`), ['0:stale', '1:up to date']);
 	});
+	test('moving cells after they ran', async() => {
+		const states = (facts: readonly CellFacts[], runs: number[]) => runStates(facts, runs).map(s => `${s.cell}:${s.state}${s.because === undefined ? '' : `<${s.because}`}${s.from === undefined ? '' : ` from ${s.from}`}${s.instead === undefined ? '' : ` instead ${s.instead}`}`);
+		/* `y <- x` moved above `x <- 1`: it and what reads it are no longer what running top to bottom gives */
+		assert.deepStrictEqual(states(await factsOf(parser, ['y <- x', 'print(y)', 'x <- 1']), [2, 0, 1]), ['0:out of order from 2', '1:up to date', '2:up to date']);
+		/* `x <- 2` moved above `x <- 1`: run top to bottom, the print gets the x of the latter */
+		assert.deepStrictEqual(states(await factsOf(parser, ['x <- 2', 'x <- 1', 'print(x)']), [1, 0, 2]), ['0:up to date', '1:up to date', '2:out of order from 0 instead 1']);
+		/* the same runs in the order of the text are up to date */
+		assert.deepStrictEqual(states(await factsOf(parser, ['x <- 1', 'x <- 2', 'print(x)']), [0, 1, 2]), ['0:up to date', '1:up to date', '2:up to date']);
+	});
 	test('a cell building on its own result after a failed run bound nothing anew is repeated', async() => {
 		const facts = await scriptFacts(parser, ['x <- 0', 'x <- x + 1', 'x <- y', 'y <- 1']);
 		/* cell 2 failed before it bound x, so the second run of cell 1 built on the first */
@@ -466,6 +757,78 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		/* running it again computes what a run top to bottom does not, until what it builds on is bound anew */
 		assert.deepStrictEqual(states([0, 1, 2, 1]), ['0:up to date', '1:repeated<0', '2:stale<1']);
 		assert.deepStrictEqual(states([0, 1, 1, 0, 1]), ['0:up to date', '1:up to date']);
+	});
+	/* rmarkdown binds `params` before the first chunk if the yaml header declares them (`if (!is.null(front_matter$params))` in `render`) */
+	describe('params of the yaml header', () => {
+		const withHeader = async(header: string, cells: readonly string[], format = 'nb.Rmd') => {
+			const text = `---\ntitle: "x"\n${header}---\n\n${rmd(cells)}`;
+			const analyzer = await analyze(parser, { request: 'file', content: format }, { files: [new FlowrInlineTextFile(format, text)] });
+			return key(workingOrders(await analyzeNotebook(analyzer)).toArray());
+		};
+		/* without the header, flowR guesses that the package attached below exports `params`, which makes a cycle */
+		const cells = ['x <- seq_len(params$n)', 'library(knitr)\nkable(data.frame(x = x))'];
+		test('the header binds params', async() => {
+			assert.deepStrictEqual(await withHeader('params:\n  n: 10\n', cells), key([[0, 1]]));
+		});
+		/* rmarkdown evaluates the values tagged `!r` or `!expr`, so they keep the header from parsing no more */
+		test('a header with R expressions declares params as well', async() => {
+			assert.deepStrictEqual(await withHeader('params:\n  start: !r Sys.Date()\n  n: !expr 10\n  data: !r quote(prolfqua::prolfqua_data("x")$data)\n', cells), key([[0, 1]]));
+		});
+		test('a load needs not bind params', async() => {
+			assert.deepStrictEqual(await withHeader('params:\n  Model_Path:\n', ['x <- 1', 'load(params$Model_Path)', 'summary(model)\nprint(params$Model_Path)']), key([[0, 1, 2], [1, 0, 2], [1, 2, 0]]));
+		});
+		test('inline code reads params as well', async() => {
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', '---\nparams:\n  n: 1\n---\n\nThere are `r params$n` cases.\n\n```{r}\nlibrary(knitr)\n```\n')] });
+			const facts = await analyzeNotebook(analyzer);
+			assert.isTrue(facts.every(f => f.needs.length === 0 && f.lacks.length === 0));
+		});
+		test('without params in the header, params stays unbound', async() => {
+			assert.deepStrictEqual(await withHeader('params:\n', cells), key([[]]));
+			assert.deepStrictEqual(await withHeader('', cells), key([[]]));
+		});
+	});
+	/* checked with knitr 1.52 and quarto 1.9: they find chunks by their lines, also in an HTML comment or block or an outer fence */
+	test('chunks CommonMark does not see as code blocks are cells', async() => {
+		const text = '<!--\n```{r}\ny <- 1\n```\n-->\n\n<div>\n```{r}\nz <- 2\n```\n</div>\n\n````markdown\n```{r}\nw <- 3\n```\n````\n\n```{r}\nprint(y + z + w)\n```\n';
+		const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
+		const facts = await analyzeNotebook(analyzer);
+		assert.deepStrictEqual(facts.map(f => f.cell.from), [3, 9, 15, 20]);
+		assert.isTrue(checkOrder(facts, [0, 1, 2, 3]).every(f => f.missing.every(m => m.soft)));
+	});
+	/* checked with knitr 1.52: a label two chunks share stops knitting before any chunk runs */
+	test('chunks sharing a label run in no order when knitted', async() => {
+		const facts = async(text: string, runner?: CellRunner) => {
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
+			return analyzeNotebook(analyzer, undefined, runner);
+		};
+		const text = '```{r setup}\nx <- 1\n```\n\n```{r setup, echo = FALSE}\ny <- x + 1\n```\n\n```{r other}\nz <- 1\n```\n';
+		assert.deepStrictEqual(countOrders(await facts(text), 256), { count: 0 });
+		assert.deepStrictEqual(countOrders(await facts(text.replace('{r setup, echo', '{r label = "set", echo')), 256), { count: 3 });
+		assert.deepStrictEqual(countOrders(await facts(text, CellRunner.Session), 256), { count: 3 });
+		/* checked with knitr: an empty chunk may reuse a label to show the code of the chunk of that label */
+		assert.deepStrictEqual(countOrders(await facts('```{r a, echo=FALSE}\nx <- 1\n```\n\n```{r a, eval=FALSE}\n```\n\n```{r}\ny <- x + 1\n```\n'), 256), { count: 1 });
+		/* found by the full evaluation: knitr takes the `#|` lines as options, so a chunk of only those is empty as well (it runs no code, in any place) */
+		assert.deepStrictEqual(countOrders(await facts('```{r}\n#| label = "a",\n#| echo = FALSE\nx <- 1\n```\n\n```{r}\n#| label = "a",\n#| echo = TRUE\n```\n\n```{r}\ny <- x + 1\n```\n'), 256), { count: 3 });
+	});
+	/* found by the full evaluation, checked with xfun::csv_options of knitr 1.52: the label runs to the comma before the first `=`, braces and parentheses included */
+	test.each([
+		['{{id}}-set', '{{id}}-basis, eval = TRUE'],
+		['sim_(0,1,1)', 'sim_(0,1,1)_plot'],
+		['"{{.x}} Setup", echo = F', '"{{.x}} Load"'],
+		['TAD score', 'TAD score plot']
+	])('labels %s and %s differ', async(a, b) => {
+		const text = `\`\`\`{r ${a}}\nx <- 1\n\`\`\`\n\n\`\`\`{r ${b}}\ny <- x + 1\n\`\`\`\n`;
+		const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
+		assert.deepStrictEqual(countOrders(await analyzeNotebook(analyzer), 256), { count: 1 });
+	});
+	/* knitr and quarto only show these blocks: pandoc's class, an escaped chunk, other engines and a fence without braces */
+	test('blocks knitr does not run are no cells', async() => {
+		const shown = ['```{.r}\n1+1\n```', '```{{r}}\n1+1\n```', '```{.python}\na = []; a.append(2); print(a)\n```', '```{python}\na = 1\n```', '```{bash}\necho 1\n```', '```{sql}\nSELECT 1\n```', '```r\nprint(y)\n```'];
+		const text = ['```{r}\nx <- 1\n```', ...shown, '```{r label, eval=TRUE}\nprint(x)\n```'].join('\n\nThe following are only supported by Quarto.\n\n');
+		const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
+		const facts = await analyzeNotebook(analyzer);
+		assert.deepStrictEqual(facts.map(f => f.cell.from), [2, text.split('\n').indexOf('```{r label, eval=TRUE}') + 2]);
+		assert.deepStrictEqual(key(workingOrders(facts).toArray()), key([[0, 1]]));
 	});
 	test('in a knitted notebook each cell starts with a new plot, so drawing on that of another fails', async() => {
 		const facts = await factsOf(parser, ['plot(1:3)', 'abline(h = 2)']);
@@ -560,6 +923,15 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			assert.deepStrictEqual(facts.map(f => [f.cell.from, f.cell.to]), [[1, 1], [4, 4], [7, 7]]);
 			assert.deepStrictEqual(checkOrder(facts, facts.map((_, i) => i)).map(f => f.cell), [0]);
 		});
+		const twoLines = 'It is `r best`.\nTwice `r best * 2`.\n\n```{r}\nbest <- 3\n```\n';
+		test('of one text block is one cell', async() => {
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', twoLines)] });
+			assert.deepStrictEqual((await analyzeNotebook(analyzer)).map(f => [f.cell.from, f.cell.to]), [[1, 2], [5, 5]]);
+		});
+		test('is one cell per line if so configured', async() => {
+			const analyzer = (await testAnalyzerBuilder(parser).configure('notebook.inlineCells', 'line').build()).addFile(new FlowrInlineTextFile('nb.Rmd', twoLines)).addRequest({ request: 'file', content: 'nb.Rmd' });
+			assert.deepStrictEqual((await analyzeNotebook(analyzer)).map(f => [f.cell.from, f.cell.to]), [[1, 1], [2, 2], [5, 5]]);
+		});
 		test('is no unused definition', async() => {
 			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', '```{r}\nbest <- 3\n```\n\nIt is `r best`.\n')] });
 			const found = (await analyzer.query([{ type: 'linter', rules: ['unused-definitions'] }])).linter.results['unused-definitions'];
@@ -606,6 +978,132 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		assert.include(orders, 'root --> o1');
 		assert.include(orders, 'and more orders');
 	});
+	test('a cell building on its own result is a self-loop of the cell graph', async() => {
+		const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', rmd(['x <- 1', 'x <- x + 1']))] });
+		const facts = await analyzeNotebook(analyzer);
+		const dataflow = (await analyzer.dataflow()).graph;
+		const loop = CellGraph.selfLoops(facts).map(h => h.need.id);
+		assert.lengthOf(loop, 1);
+		const groups = CellGraph.groups(CellGraph.compute(dataflow, facts), facts);
+		assert.isTrue([...CellGraph.compute(dataflow, facts).edgesFrom(loop[0])].some(([to]) => groups[1].ids.has(to)));
+		const graph = CellOrderMermaid.graph(facts, dataflow);
+		assert.match(graph, new RegExp(`style ${loop[0]} stroke`));
+		assert.match(graph, /linkStyle \d+ /);
+	});
+	describe('how often each cell runs', () => {
+		const notebooks = [['print(y)', 'y <- 1', 'print(2)'], ['p <- 1', 'q <- p; rm(p)', 'print(p + q)'], ['x <- 1', 'rm(x)', 'print(x)'], ['x <- 1', 'x <- x + 1', 'library(stats)']];
+		/** every sequence of the cells up to `length` runs, each cell at most `most` times */
+		function* sequences(cells: number, length: number, most: number, prefix: number[] = []): Generator<number[]> {
+			if(prefix.length > 0) {
+				yield prefix;
+			}
+			for(let c = 0; c < cells && prefix.length < length; c++) {
+				if(prefix.filter(p => p === c).length < most) {
+					yield* sequences(cells, length, most, [...prefix, c]);
+				}
+			}
+		}
+		const runs = (facts: readonly CellFacts[], order: readonly number[]) => checkOrder(facts, order).every(f => f.missing.every(m => m.soft));
+		const moving = (moves: CellMoves) => (order: readonly number[]) => order.every((c, at) => mayMove(moves, order.slice(0, at), c));
+		const key = (o: readonly number[]) => o.join(' ');
+		for(const cells of notebooks) {
+			for(const moves of Object.values(CellMoves)) {
+				test(`${cells.join(' | ')}, moving ${moves}`, async() => {
+					const facts = await factsOf(parser, cells);
+					const listed = (mode: RunsPerCell) => workingOrders(facts, false, mode, moves).take(10_000).toArray();
+					for(const mode of Object.values(RunsPerCell)) {
+						assert.isTrue(listed(mode).every(o => runs(facts, o) && moving(moves)(o)), `${mode}: every listed order runs and moves as allowed`);
+					}
+					const valid = (most: number, length: number) => sequences(facts.length, length, most).filter(o => moving(moves)(o) && runs(facts, o)).toArray();
+					const once = valid(1, facts.length).filter(o => o.length === facts.length).map(key).sort();
+					assert.deepStrictEqual(listed(RunsPerCell.Once).filter(o => completes(facts, o)).map(key).sort(), once);
+					assert.deepStrictEqual(listed(RunsPerCell.AtMostOnce).map(key).sort(), valid(1, facts.length).map(key).sort());
+					const reached = (orders: readonly (readonly number[])[]) => uniqueArray(orders.map(o => key(uniqueArray(o).sort()))).sort();
+					assert.deepStrictEqual(reached(listed(RunsPerCell.Any)), reached(valid(3, facts.length * 2)));
+					const everyCell = (orders: readonly (readonly number[])[]) => orders.some(o => new Set(o).size === facts.length);
+					assert.strictEqual(everyCell(listed(RunsPerCell.AtLeastOnce).filter(o => completes(facts, o, RunsPerCell.AtLeastOnce))), everyCell(valid(3, facts.length * 2)));
+				});
+			}
+		}
+		test('toggled names do not wind the search through every state of the session', async() => {
+			const facts = await factsOf(parser, Array.from({ length: 10 }, (_, i) => [`v${i} <- 1`, `rm(v${i})`]).flat());
+			for(const mode of [RunsPerCell.AtLeastOnce, RunsPerCell.Any]) {
+				const listed = workingOrders(facts, false, mode).take(256).toArray();
+				assert.lengthOf(listed, 256);
+				assert.isTrue(listed.every(o => o.length <= facts.length * 2 && runs(facts, o)), `${mode}: every order is short and runs`);
+			}
+			assert.lengthOf(firstWorkingOrder(facts, 256, RunsPerCell.AtLeastOnce) ?? [], facts.length);
+		});
+		test('the number of possible orders', () => {
+			const { Once, AtMostOnce, AtLeastOnce } = RunsPerCell;
+			assert.deepStrictEqual([possibleOrders([Once, Once, Once]), possibleOrders([AtMostOnce, AtMostOnce, AtMostOnce]), possibleOrders([Once, AtMostOnce]), possibleOrders([Once, AtLeastOnce])], [6, 15, 3, Infinity]);
+			for(const each of [[Once, Once, Once], [AtMostOnce, AtMostOnce, AtMostOnce], [Once, AtMostOnce, Once], [AtMostOnce, Once, AtMostOnce], [AtMostOnce, AtMostOnce, Once]]) {
+				for(const moves of Object.values(CellMoves)) {
+					const brute = sequences(3, 3, 1).filter(o => moving(moves)(o) && each.every((r, i) => r !== Once || o.includes(i))).toArray().length;
+					assert.strictEqual(possibleOrders(each, moves), brute, `${each.join(',')} moving ${moves}`);
+				}
+			}
+		});
+		test('inline code may run apart from the code cells', async() => {
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', 'It is `r best`.\n\n```{r}\nbest <- 3\n```\n')] });
+			const facts = await analyzeNotebook(analyzer);
+			const runs = { code: RunsPerCell.Once, inline: RunsPerCell.AtMostOnce };
+			assert.deepStrictEqual(runsOf(facts, runs), [RunsPerCell.AtMostOnce, RunsPerCell.Once]);
+			assert.isTrue(completes(facts, [1], runs));
+			assert.isFalse(completes(facts, [1]));
+			assert.deepStrictEqual(workingOrders(facts, false, runs).toArray(), [[1, 0], [1]]);
+		});
+		test('the query counts the orders under the assumption it is asked for', async() => {
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', rmd(notebooks[0]))] });
+			const results = (await analyzer.query(Object.values(RunsPerCell).map(runs => ({ type: 'cell-order', runs }) as const)))['cell-order'].results;
+			assert.deepStrictEqual(results.map(r => [r.count, r.possible]), [[3, 6], [8, 15], [3, undefined], [8, undefined]]);
+		});
+		test('running a cell again mends a notebook no order of single runs does', async() => {
+			const facts = await factsOf(parser, notebooks[1]);
+			assert.isUndefined(firstWorkingOrder(facts));
+			assert.deepStrictEqual(firstWorkingOrder(facts, 256, RunsPerCell.AtLeastOnce), [0, 1, 0, 2]);
+		});
+		/* checked in R: each attach puts the data on the search path once more, and detach takes only one of them off */
+		test('a detach after attaching twice keeps what it attached', async() => {
+			const facts = await factsOf(parser, ['e <- list(z = 1)', 'attach(e)', 'detach(e)', 'print(z)']);
+			assert.isTrue(runs(facts, [0, 1, 1, 2, 3]));
+			assert.isFalse(runs(facts, [0, 1, 2, 3]));
+		});
+		/* found on real notebooks: running a cell again into a new state came before the cells not run yet, which made orders hundreds of cells long */
+		test('an order runs the cells not run yet first', async() => {
+			const facts = await factsOf(parser, ['x <- 1', 'x[1] <- 2', 'print(x)']);
+			for(const mode of Object.values(RunsPerCell)) {
+				assert.deepStrictEqual(firstWorkingOrder(facts, 256, mode), [0, 1, 2], mode);
+			}
+		});
+	});
+	describe('a notebook without cells', () => {
+		for(const [name, text] of [['empty', ''], ['text only', '# Title\n\nNo code.\n'], ['only skipped chunks', '```{r eval=FALSE}\nx\n```\n']]) {
+			test(name, async() => {
+				const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
+				const facts = await analyzeNotebook(analyzer);
+				assert.lengthOf(facts, 0);
+				const answer = (await analyzer.query([{ type: 'cell-order', orders: 3, graph: true }]))['cell-order'].results[0];
+				assert.deepStrictEqual([answer.count, answer.possible, answer.failures], [0, 0, []]);
+				assert.isString(CellOrderMermaid.graph(facts, (await analyzer.dataflow()).graph));
+				assert.isString(CellOrderMermaid.orders(facts));
+				assert.strictEqual(describeOrder([], 0), 'top to bottom');
+			});
+		}
+	});
+	describe('orders in words', () => {
+		for(const [order, count, text] of [
+			[[0, 1, 2], 3, 'top to bottom'],
+			[[0, 2, 1, 3], 4, 'swapping 2 & 3'],
+			[[3, 0, 1, 2], 4, '4 before 1'],
+			[[1, 2, 3, 0], 4, '1 after 4'],
+			[[0, 1, 2, 2], 3, '3 twice'],
+			[[0, 2], 3, 'without 2'],
+			[[3, 2, 1, 0], 4, '4 3 2 1']
+		] as const) {
+			test(text, () => assert.strictEqual(describeOrder(order, count), text));
+		}
+	});
 	test('the query checks top to bottom and lists orders', async() => {
 		const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', rmd(['print(y)', 'y <- 1']))] });
 		const { results } = (await analyzer.query([{ type: 'cell-order', orders: 5, changed: [1] }]))['cell-order'];
@@ -618,7 +1116,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 	test('the query gives the cell graph and the answer in words', async() => {
 		const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', rmd(['x <- 0', 'x <- x + 1', 'print(y)', 'y <- 1']))] });
 		const [r] = (await analyzer.query([{ type: 'cell-order', graph: true, names: ['init', 'inc', 'show', 'def'], session: [0, 1, 1] }]))['cell-order'].results;
-		assert.lengthOf([...r.graph?.vertices(true) ?? []], 4);
+		assert.lengthOf([...r.graph?.vertices(true) ?? []], 5);
 		assert.deepStrictEqual(r.texts?.failures, ['cell show uses y from cell def, which comes after it']);
 		assert.deepStrictEqual(r.texts?.states.map(s => `${s.cell} ${s.label}`), ['1 repeated']);
 		assert.match(r.texts?.hazards[0] ?? '', /^cell inc changes x based on its old value, so rerun cell init first/);
@@ -722,7 +1220,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			orders(`${drop} drops the column`, ['df <- data.frame(a = 1, b = 2)', 'print(df["b"])', drop], [[0, 1, 2], [0, 2]], undefined, 'script');
 		}
 		orders('a frame made anew has only the columns it names', ['df <- data.frame(a = 1)', 'df$b <- 2', 'print(df[, "b"])', 'df <- data.frame(a = 3)'], [[0, 1, 2, 3], [0, 1, 3], [0, 3, 1, 2], [3, 0, 1, 2], [3, 1, 0], [3, 1, 2, 0]], undefined, 'script');
-		orders('a column a select dropped is gone', ['library(dplyr)\ndf <- data.frame(a = 1, b = 2)', 'df <- select(df, -b)', 'print(arrange(df, b))'], [[0, 1], [0, 2, 1]], undefined, 'script');
+		orders('a column a select dropped is gone', ['library(dplyr)\ndf <- data.frame(a = 1, b = 2)', 'df <- select(df, -b)', 'print(arrange(df, b))'], [[0, 1], [0, 2, 1]], DplyrVerbs, 'script');
 		/* checked in R: `colnames<-`, `names<-`, `rownames<-`, and `dim<-` stop on a function, `levels<-`, `attr<-`, `class<-`, `body<-`, and `environment<-` do not */
 		for(const replace of ['colnames(df) <- "q"', 'names(df) <- "q"', 'rownames(df) <- "q"', 'dim(df) <- 1']) {
 			orders(`${replace} needs the data`, [replace, 'df <- data.frame(a = 1)'], [[1, 0]], undefined, 'script');
@@ -850,9 +1348,422 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		test('as far as the order is concerned, a cell lacking what no cell binds runs in every order', async() => {
 			assert.lengthOf(workingOrders(await factsOf(parser, ['if (FALSE) x <- 1', 'y <- x + 1', 'z <- 1'])).toArray(), 6);
 		});
+		/* found on real notebooks: the count stopped at orders that lack what no cell binds, while the failures of the document order did not, so a notebook ran top to bottom but had no order */
+		test('the count treats what a cell lacks as checkOrder does', async() => {
+			const facts = await factsOf(parser, ['if (FALSE) x <- 1', 'y <- x + 1', 'z <- 1']);
+			assert.isEmpty(checkOrder(facts, [0, 1, 2]).filter(f => f.missing.some(m => !m.soft)));
+			assert.deepStrictEqual(countOrders(facts, 256), { count: 6 });
+		});
+		/* found on real notebooks: orders that get stuck came first and used up the count, which then said no order runs; here 0 1 gets stuck, 0 2 1 and 1 0 2 run (rm of a name not there only warns) */
+		test('orders that get stuck do not use up the count', async() => {
+			const facts = await factsOf(parser, ['x <- 1', 'rm(x)', 'print(x)']);
+			assert.deepStrictEqual(workingOrders(facts).next().value, [0, 1]);
+			assert.deepStrictEqual(countOrders(facts, 1), { count: 1, cut: 'limit' });
+			assert.deepStrictEqual(countOrders(facts, 256), { count: 2 });
+		});
+		test('going on from a session along the document tells what checking the whole order tells', async() => {
+			const facts = await factsOf(parser, ['x <- 1', 'y <- x + 1', 'rm(x)', 'z <- y + 1', 'print(x)']);
+			const along = sessionsAlong(facts, [0, 1, 2, 3, 4]);
+			// the cells before `start` are those of the document, and none of them fails there (print(x) after rm(x) does)
+			const fails = checkOrder(facts, [0, 1, 2, 3, 4]).find(f => f.missing.some(m => !m.soft))?.at ?? 5;
+			for(const order of [[0, 1, 2, 3, 4], [0, 1, 3, 4, 2], [0, 4, 1, 2, 3], [1, 0, 2, 3, 4]]) {
+				const whole = checkOrder(facts, order).every(f => f.missing.every(m => m.soft));
+				const shared = order.findIndex((c, i) => c !== i);
+				for(let start = 0; start <= Math.min(shared < 0 ? order.length : shared, fails); start++) {
+					assert.strictEqual(runsFrom(facts, order, start, along[start]), whole, `${order.join(' ')} from ${start}`);
+				}
+			}
+		});
+		/* found on real notebooks (checked in R): a loop over seq(n) runs its body, so what the body reads is needed, also
+		   when the body is a single call without braces, which the loop quotes but which is no data mask */
+		test('a loop that surely runs needs what its body reads', async() => {
+			for(const vector of ['seq(n)', 'seq(3)', 'seq_along(v)', '1:n']) {
+				for(const body of ['{ f(i); print(y) }', 'f(i)', 'print(y)']) {
+					const facts = await factsOf(parser, ['n <- 3; v <- c(1, 2)', 'f <- function(x) x; y <- 1', `for (i in ${vector}) ${body}`]);
+					const runsIn = (order: number[]) => checkOrder(facts, order).every(f => f.missing.every(m => m.soft));
+					assert.isFalse(runsIn([0, 2, 1]), `${vector} ${body}`);
+					assert.isTrue(runsIn([0, 1, 2]), `${vector} ${body}`);
+				}
+			}
+		});
+		/* found on real notebooks: proving that no order runs all cells tried every order of the other cells first and ran out of time */
+		describe('the count does not try every order', () => {
+			const independent = Array.from({ length: 10 }, (_, i) => `a${i} <- ${i}`);
+			test('a cycle has no order at once', async() => {
+				const facts = await factsOf(parser, ['z <- w + 1', 'w <- z + 1', ...independent]);
+				assert.deepStrictEqual(countOrders(facts, 256, 30), { count: 0 });
+				assert.isUndefined(firstWorkingOrder(facts, 256, RunsPerCell.Once, CellMoves.Any, 30));
+			});
+			test('cells whose orders lead to the same session are counted once', async() => {
+				const facts = await factsOf(parser, ['x <- 1; y <- 1', 'rm(x)\nz <- y', 'print(x); print(z)', ...independent]);
+				assert.deepStrictEqual(countOrders(facts, 256, 30), { count: 0 });
+				assert.deepStrictEqual(countOrders(await factsOf(parser, independent.slice(0, 9)), Infinity, 30), { count: 362880 });
+			});
+			/* found on real notebooks: other cells binding the plot kept the search from seeing that the knitted cell drawing on nothing never runs */
+			test('a need no cell provides has no order at once', async() => {
+				const facts = await factsOf(parser, ['plot(1:3)', 'abline(h = 1)', ...Array.from({ length: 22 }, (_, i) => `b${i} <- ${i}`)]);
+				assert.deepStrictEqual(countOrders(facts, 256, 5), { count: 0 });
+			});
+			test('the first order is found past the orders that get stuck', async() => {
+				const facts = await factsOf(parser, ['x <- 1', 'rm(x)', 'print(x)', ...independent.slice(0, 8)]);
+				assert.deepStrictEqual(firstWorkingOrder(facts), [0, 2, 1, 3, 4, 5, 6, 7, 8, 9, 10]);
+			});
+		});
+		test('the estimate of the orders is near their count', async() => {
+			const facts = await factsOf(parser, ['x <- 1', 'rm(x)', 'print(x)', 'y <- 1', 'z <- y', ...Array.from({ length: 4 }, (_, i) => `a${i} <- ${i}`)]);
+			const exact = countOrders(facts, Infinity).count;
+			const estimate = estimateOrders(facts, 2000) as number;
+			assert.isTrue(exact > 256 && estimate > exact / 2 && estimate < exact * 2, `${estimate} for ${exact}`);
+			assert.strictEqual(estimateOrders(facts, 2000), estimate, 'the same walks for the same seed');
+			assert.isUndefined(estimateOrders(facts, 10, Infinity, RunsPerCell.Any));
+		});
+		test('the query estimates the orders only if it could not count them all', async() => {
+			const answer = async(cells: readonly string[]) => {
+				const analyzer = await analyze(parser, { request: 'file', content: 'nb.R' }, { files: [new FlowrInlineTextFile('nb.R', cells.map(c => `# %%\n${c}`).join('\n'))] });
+				return (await analyzer.query([{ type: 'cell-order' }]))['cell-order'].results[0];
+			};
+			const few = await answer(['x <- 1', 'print(x)']);
+			assert.deepStrictEqual([few.count, few.countCut, few.estimate], [1, undefined, undefined]);
+			const many = await answer(Array.from({ length: 7 }, (_, i) => `a${i} <- ${i}`));
+			assert.deepStrictEqual([many.count, many.countCut, many.estimate], [256, 'limit', 5040]);
+		});
+		describe('the exact count over states', () => {
+			const permutations = (n: number): number[][] => n === 0 ? [[]] : permutations(n - 1).flatMap(p => Array.from({ length: n }, (_, k) => [...p.slice(0, k), n - 1, ...p.slice(k)]));
+			const counts = (name: string, cells: readonly string[], orders: number, format: Format = 'script') => test(`${name} (${format})`, async() => {
+				const facts = await factsOf(parser, cells, undefined, format);
+				const exact = countOrdersOverStates(facts, 10_000);
+				const running = permutations(facts.length).filter(o => checkOrder(facts, o).every(f => f.missing.every(n => n.soft))).length;
+				assert.deepStrictEqual([exact?.count, running], [BigInt(orders), orders], JSON.stringify(facts.map(f => f.needs.map(n => n.name))));
+				assert.strictEqual(exact?.exact, orders);
+				if(orders === 0) {
+					assert.isNull(exact?.log10);
+				} else {
+					assert.closeTo(exact?.log10 ?? NaN, Math.log10(orders), 1e-9);
+				}
+				assert.strictEqual(countOrders(facts, Infinity).count, orders);
+			});
+			counts('independent cells run in any order', ['a <- 1', 'b <- 2', 'c <- 3', 'd <- 4', 'e <- 5'], 120);
+			counts('a chain runs in one order', ['x <- 1', 'y <- x', 'z <- y'], 1);
+			counts('a diamond runs in two orders', ['a <- 1', 'b <- a', 'c <- a', 'd <- b + c'], 2);
+			counts('a cycle runs in no order', ['z <- w + 1', 'w <- z + 1'], 0);
+			counts('a removal changes what runs after', ['x <- 1', 'rm(x)', 'print(x)', 'y <- x'], 4);
+			counts('a value and a function of the same name', ['x <- 1', 'x <- function() 1', 'x()', 'y <- x + 1'], 2);
+			counts('a chunk option eval = FALSE skips the cells after', ['knitr::opts_chunk$set(eval = FALSE)', 'print(zz)', 'zz <- 1'], 4, 'rmd');
+			counts('a chunk option error = TRUE goes on after a failure', ['knitr::opts_chunk$set(error = TRUE)', 'print(x)', 'x <- 1'], 4, 'rmd');
+			counts('a draw needs the plot', ['x <- c(1,2,3)', 'plot(x)', 'dev.off()', 'lines(x)'], 1);
+			counts('draws on several plots', ['x <- c(1,2,3)', 'plot(x)', 'plot(x)', 'lines(x)'], 4);
+			test('far more orders than states', async() => {
+				const facts = await scriptFacts(parser, ['a <- 1', ...Array.from({ length: 15 }, (_, i) => `b${i} <- a`)]);
+				const exact = countOrdersOverStates(facts, 100_000);
+				/* 15! orders after the first cell, which once it ran leaves 15 cells apart: one state for each and one before */
+				assert.strictEqual(exact?.count, 1307674368000n);
+				assert.strictEqual(exact?.exact, 1307674368000);
+				assert.strictEqual(exact?.states, 15 + 2);
+				/* without counting apart, one state for each set of the cells that ran */
+				assert.strictEqual(countOrdersOverStates(facts, 100_000, Infinity, RunsPerCell.Once, CellMoves.Any, false)?.states, 2 ** 15);
+				assert.closeTo(exact?.log10 ?? NaN, Math.log10(1307674368000), 1e-9);
+			});
+			counts('a rebinding of the same kind of value lets the readers go apart', ['x <- 1', 'x <- 2', 'print(x)', 'y <- x', 'z <- x'], 48);
+			test('a key every write left puts back ties no cell', async() => {
+				/* once a library is attached, attaching it again changes nothing the cells reading it see */
+				const facts = await scriptFacts(parser, ['library(dplyr)', 'library(dplyr)', ...Array.from({ length: 12 }, (_, i) => `a${i} <- filter(d${i})`)]);
+				const exact = countOrdersOverStates(facts, 100_000);
+				assert.strictEqual(exact?.count, 2n * Array.from({ length: 13 }, (_, i) => BigInt(i + 1)).reduce((a, b) => a * b));
+				assert.isBelow(exact?.states ?? Infinity, 100);
+			});
+			test('a soft read ties no cell', async() => {
+				const facts = await scriptFacts(parser, ['set.seed(1)', 'a <- runif(1)', 'b <- runif(1)', 'c <- runif(1)']);
+				assert.isTrue(facts[1].needs.some(n => n.soft), JSON.stringify(facts[1].needs));
+				assert.deepStrictEqual(interactionGroups(facts)?.groups, [[0], [1], [2], [3]]);
+				assert.strictEqual(countOrdersOverStates(facts, 100)?.count, 24n);
+			});
+			describe('needs met for good and keys nothing puts back tie no cell', () => {
+				/* a call to a function no package names needs any of the loaded packages: once one is attached, the others no longer matter */
+				counts('a need of any of several packages', ['library(aaa)', 'library(bbb)', 'f1()', 'f2()', 'f3()', 'f4()'], 240);
+				test('a need of any of several packages is met for good once one is attached', async() => {
+					const facts = await scriptFacts(parser, ['library(aaa)', 'library(bbb)', ...Array.from({ length: 12 }, (_, i) => `f${i}()`)]);
+					assert.isTrue(facts[2].needs.some(n => n.providers.length === 2), JSON.stringify(facts[2].needs));
+					const exact = countOrdersOverStates(facts, 100_000);
+					/* the first package before all calls, then the second anywhere among them */
+					assert.strictEqual(exact?.count, 2n * 13n * Array.from({ length: 12 }, (_, i) => BigInt(i + 1)).reduce((a, b) => a * b));
+					assert.isBelow(exact?.states ?? Infinity, 50);
+				});
+				/* a write left that takes the binding away, binds a function, or a need of absence keeps the cells together */
+				counts('a package detached again', ['library(aaa)', 'library(bbb)', 'detach("package:aaa")', 'f1()', 'f2()'], 30);
+				counts('a need any of two functions meet', ['g <- function() y', 'g <- function() z', 'y <- 1', 'z <- 1', 'g()', 'h <- 1'], 300);
+				counts('a package and a function', ['library(aaa)', 'f <- function() 1', 'f()', 'f1()', 'f2()'], 20);
+				counts('a value of another kind', ['x <- 1', 'x <- "a"', 'print(x)', 'nchar(x)', 'y <- x'], 48);
+				counts('warnings turned into errors and back', ['options(warn = 2)', 'x <- log(-1)', 'options(warn = 0)', 'y <- 1'], 16);
+				/* a chunk option only ever unset leaves the knitted cells apart */
+				counts('a chunk option nothing sets', ['knitr::opts_chunk$set(eval = TRUE)', 'a <- 1', 'b <- 2', 'c <- 3', 'd <- 4'], 120, 'rmd');
+				counts('a chunk option set and unset', ['knitr::opts_chunk$set(eval = FALSE)', 'knitr::opts_chunk$set(eval = TRUE)', 'print(zz)', 'zz <- 1'], 16, 'rmd');
+				test('a key the session lacks and every write left only takes away ties no cell', async() => {
+					const facts = await factsOf(parser, ['knitr::opts_chunk$set(eval = TRUE)', ...Array.from({ length: 12 }, (_, i) => `a${i} <- ${i}`)]);
+					const exact = countOrdersOverStates(facts, 100_000);
+					assert.strictEqual(exact?.count, Array.from({ length: 13 }, (_, i) => BigInt(i + 1)).reduce((a, b) => a * b));
+					assert.isBelow(exact?.states ?? Infinity, 50);
+				});
+			});
+			test('gives up past its budget or unless each cell runs once', async() => {
+				/* the removal ties every read to it, so the states are the sets of the reads that ran before it */
+				const facts = await scriptFacts(parser, ['x <- 1', ...Array.from({ length: 12 }, () => 'print(x)'), 'rm(x)']);
+				assert.isUndefined(countOrdersOverStates(facts, 100));
+				assert.isUndefined(countOrdersOverStates(facts, 100_000, 0));
+				assert.isUndefined(countOrdersOverStates(facts, 100_000, Infinity, RunsPerCell.AtMostOnce));
+				assert.isUndefined(countOrdersOverStates(facts, 100_000, Infinity, RunsPerCell.Any));
+				assert.deepStrictEqual(countOrdersOverStates([], 100), { count: 0n, log10: null, exact: 0, states: 1 });
+			});
+			test('counts independent cells apart', async() => {
+				const facts = await scriptFacts(parser, Array.from({ length: 30 }, (_, i) => `a${i} <- ${i}`));
+				const exact = countOrdersOverStates(facts, 1_000, 5);
+				assert.strictEqual(exact?.count, Array.from({ length: 30 }, (_, i) => BigInt(i + 1)).reduce((a, b) => a * b));
+				/* one state for all and one for each cell apart */
+				assert.strictEqual(exact?.states, 31);
+				assert.isUndefined(countOrdersOverStates(facts, 1_000, 5, RunsPerCell.Once, CellMoves.Any, false));
+			});
+			describe('groups of cells that may interact', () => {
+				const permutations = (n: number): number[][] => n === 0 ? [[]] : permutations(n - 1).flatMap(p => Array.from({ length: n }, (_, k) => [...p.slice(0, k), n - 1, ...p.slice(k)]));
+				const apart = (name: string, cells: readonly string[], orders: number, groups: readonly (readonly number[])[], format: Format = 'script') => test(`${name} (${format})`, async() => {
+					const facts = await factsOf(parser, cells, undefined, format);
+					const split = countOrdersOverStates(facts, 100_000);
+					const whole = countOrdersOverStates(facts, 100_000, Infinity, RunsPerCell.Once, CellMoves.Any, false);
+					const running = permutations(facts.length).filter(o => checkOrder(facts, o).every(f => f.missing.every(n => n.soft))).length;
+					assert.deepStrictEqual([split?.count, whole?.count, running], [BigInt(orders), BigInt(orders), orders]);
+					assert.deepStrictEqual(interactionGroups(facts)?.groups, groups);
+				});
+				apart('two independent chains interleave', ['x <- 1', 'y <- x', 'z <- y', 'p <- 1', 'q <- p'], 10, [[0, 1, 2], [3, 4]]);
+				apart('a chain beside independent cells', ['x <- 1', 'a <- 2', 'y <- x', 'b <- 3'], 12, [[0, 2], [1], [3]]);
+				apart('a load ties every read of a variable', ['load("f.RData")', 'print(x)', 'y <- 1', 'print(y)'], 9, [[0, 1, 2, 3]]);
+				apart('an attach ties every read of a variable', ['attach(readRDS("f.rds"))', 'y <- 1', 'print(y)', 'print(z)'], 9, [[0, 1, 2, 3]]);
+				apart('cells on a device stay apart from the rest', ['png("a.png")', 'plot(1:3)', 'dev.off()', 'x <- 1'], 16, [[0, 1, 2], [3]]);
+				apart('knitr giving the plot afresh ties every chunk to it', ['plot(1:3)', 'x <- 1', 'lines(1:3)'], 0, [[0, 1, 2]], 'rmd');
+				apart('a shared plot keeps cells together', ['plot(1:3)', 'lines(1:3)'], 1, [[0, 1]]);
+				apart('a chunk option keeps knitted cells together', ['knitr::opts_chunk$set(eval = FALSE)', 'print(zz)', 'zz <- 1'], 4, [[0, 1, 2]], 'rmd');
+				apart('a removal keeps the cells reading the name together', ['rm(x)', 'x <- 1', 'print(x)', 'y <- 2'], 8, [[0, 1, 2], [3]]);
+				apart('a removal of all names ties every variable', ['rm(list = ls())', 'x <- 1', 'print(x)', 'y <- 2', 'print(y)'], 14, [[0, 1, 2, 3, 4]]);
+			});
+			test('the query tells the exact count', async() => {
+				const answer = async(cells: readonly string[]) => {
+					const analyzer = await analyze(parser, { request: 'file', content: 'nb.R' }, { files: [new FlowrInlineTextFile('nb.R', cells.map(c => `# %%\n${c}`).join('\n'))] });
+					return (await analyzer.query([{ type: 'cell-order' }]))['cell-order'].results[0];
+				};
+				const many = await answer(Array.from({ length: 7 }, (_, i) => `a${i} <- ${i}`));
+				assert.deepStrictEqual([many.count, many.countCut, many.countExact], [256, 'limit', '5040']);
+				assert.closeTo(many.countExactLog10 ?? NaN, Math.log10(5040), 1e-9);
+				const cycle = await answer(['z <- w + 1', 'w <- z + 1']);
+				assert.deepStrictEqual([cycle.countExact, cycle.countExactLog10], ['0', null]);
+			});
+		});
+		describe('the bound on the orders', () => {
+			const permutations = (n: number): number[][] => n === 0 ? [[]] : permutations(n - 1).flatMap(p => Array.from({ length: n }, (_, k) => [...p.slice(0, k), n - 1, ...p.slice(k)]));
+			const bounds = (name: string, cells: readonly string[], orders: number | undefined, exact = true) => test(name, async() => {
+				const facts = await scriptFacts(parser, cells);
+				const bound = boundOrders(facts);
+				assert.isDefined(bound);
+				if(orders === undefined) {
+					assert.deepStrictEqual(bound, { log10: -Infinity, exact: true });
+				} else {
+					assert.closeTo(bound?.log10 ?? NaN, Math.log10(orders), 1e-9, JSON.stringify(facts.map(f => f.needs)));
+					assert.strictEqual(bound?.exact, exact);
+				}
+				/* never fewer than the orders that run */
+				const running = permutations(facts.length).filter(o => checkOrder(facts, o).every(f => f.missing.every(n => n.soft))).length;
+				assert.isAtMost(running, orders ?? 0);
+				assert.strictEqual(countOrders(facts, Infinity).count, running);
+			});
+			bounds('independent cells run in any order', ['a <- 1', 'b <- 2', 'c <- 3', 'd <- 4'], 24);
+			bounds('a chain runs in one order', ['x <- 1', 'y <- x', 'z <- y'], 1);
+			bounds('a diamond runs in two orders', ['a <- 1', 'b <- a', 'c <- a', 'd <- b + c'], 2);
+			bounds('two chains interleave', ['a <- 1', 'b <- a', 'u1 <- 1', 'u2 <- u1', 'u3 <- u2'], 10);
+			bounds('a need two cells provide orders nothing', ['x <- 1', 'x <- 2', 'y <- x'], 6);
+			bounds('a cycle runs in no order', ['z <- w + 1', 'w <- z + 1'], undefined);
+			bounds('a removal still bounds', ['x <- 1', 'rm(x)', 'print(x)', 'y <- x'], 8);
+			test('many cells are bounded by chains', async() => {
+				const facts = await scriptFacts(parser, ['a <- 1', ...Array.from({ length: 39 }, (_, i) => `b${i} <- a`)]);
+				const bound = boundOrders(facts);
+				assert.isFalse(bound?.exact);
+				assert.closeTo(bound?.log10 ?? NaN, log10Factorial(40) - Math.log10(2), 1e-9);
+				assert.isUndefined(boundOrders(facts, RunsPerCell.AtMostOnce));
+				assert.deepStrictEqual(boundOrders([]), { log10: 0, exact: true });
+			});
+			test('the query tells the bound', async() => {
+				const answer = async(cells: readonly string[]) => {
+					const analyzer = await analyze(parser, { request: 'file', content: 'nb.R' }, { files: [new FlowrInlineTextFile('nb.R', cells.map(c => `# %%\n${c}`).join('\n'))] });
+					return (await analyzer.query([{ type: 'cell-order' }]))['cell-order'].results[0];
+				};
+				const chain = await answer(['x <- 1', 'y <- x']);
+				assert.deepStrictEqual([chain.boundLog10, chain.boundExact], [0, true]);
+				const cycle = await answer(['z <- w + 1', 'w <- z + 1']);
+				assert.deepStrictEqual([cycle.boundLog10, cycle.boundExact], [null, true]);
+			});
+		});
+		test('a count out of time says so', async() => {
+			const facts = await factsOf(parser, Array.from({ length: 9 }, (_, i) => `x${i} <- ${i}`));
+			assert.deepStrictEqual(countOrders(facts, Infinity, 0).cut, 'time');
+		});
 		test('a failure under warnings as errors says why', async() => {
 			const facts = await scriptFacts(parser, ['options(warn = 2)', 'x <- log(-1)']);
 			assert.deepStrictEqual(checkOrder(facts, [0, 1]).map(f => describeFailure(f)), ['cell 2 warns, which cell 1 turned into an error with options(warn = 2)']);
+		});
+	});
+	describe('stale states', () => {
+		const GG = fakeSigDb({ ggplot2: [expFn('ggplot'), expFn('aes'), expFn('theme_set'), expFn('theme_minimal')] });
+		const chain = ['x <- 1', 'y <- x', 'z <- y'];
+		const st = async(cells: string[], runs: number[], edited: number[] = [], sigDb?: SigDbSource) => runStates(await factsOf(parser, cells, sigDb, 'script'), runs, new Set(edited)).map(s => `${s.cell}:${s.state}`);
+		test('editing the first cell makes the cells below it stale, transitively', async() => {
+			assert.deepStrictEqual(await st(chain, [0, 1, 2], [0]), ['0:edited', '1:stale', '2:stale']);
+		});
+		test('re-running a provider makes its readers stale until they run again', async() => {
+			assert.deepStrictEqual(await st(chain, [0, 1, 2, 0]), ['0:up to date', '1:stale', '2:stale']);
+			assert.deepStrictEqual(await st(chain, [0, 1, 2, 0, 1, 2]), ['0:up to date', '1:up to date', '2:up to date']);
+			assert.deepStrictEqual(await st(chain, [0, 1, 2, 0, 1]), ['0:up to date', '1:up to date', '2:stale']);
+		});
+		test('a cell whose providers did not change is not stale, and a cell that did not run has no state', async() => {
+			assert.deepStrictEqual(await st(chain, [0, 1]), ['0:up to date', '1:up to date']);
+			assert.deepStrictEqual(await st(chain, [0, 1, 2], [2]), ['0:up to date', '1:up to date', '2:edited']);
+		});
+		const example = ['library(ggplot2); theme_set(theme_minimal())', 'data <- read.csv("survey.csv"); data <- na.omit(data)', 'model <- lm(score ~ age, data = data); summary(model); ggplot(data, aes(age, score))', 'data <- subset(data, age >= 18); nrow(data)', 'rm(data); gc()'];
+		test('in the running example the filter marks the model cell stale, running it again makes it out of order', async() => {
+			assert.deepStrictEqual(await st(example, [0, 1, 2, 3], [], GG), ['0:up to date', '1:up to date', '2:stale', '3:up to date']);
+			assert.deepStrictEqual(await st(example, [0, 1, 2, 3, 2], [], GG), ['0:up to date', '1:up to date', '2:out of order', '3:up to date']);
+		});
+		test('a removal is no provider, so it makes no cell stale', async() => {
+			assert.deepStrictEqual(await st(example, [0, 1, 2, 4], [], GG), ['0:up to date', '1:up to date', '2:up to date', '4:up to date']);
+		});
+		test('a stale cell is said so, and still runs next', async() => {
+			const facts = await factsOf(parser, chain, undefined, 'script');
+			const states = runStates(facts, [0, 1, 2, 0]);
+			const text = describeRunStates(facts, states).get(1);
+			assert.include(text?.reason, 'cell 1, which provides x,');
+			assert.isFalse(text?.issue);
+			assert.deepStrictEqual(nextSteps(facts, [0, 1, 2, 0], { edited: new Set([1]) }).map(s => s.mark), ['ran', 'safe', 'ran']);
+		});
+	});
+	describe('out of order does not make readers stale', () => {
+		const st = async(cells: string[], runs: number[], edited: number[] = []) => runStates(await factsOf(parser, cells, undefined, 'script'), runs, new Set(edited)).map(s => `${s.cell}:${s.state}`);
+		test('a cell reading what an out-of-order cell bound is up to date if its inputs are current', async() => {
+			const cells = ['means <- tapply(petal, species, mean)', 'petal <- c(1, 2)\nspecies <- c("a", "b")', 'longest <- names(which.max(means))\nprint(longest)'];
+			assert.deepStrictEqual(await st(cells, [1, 0, 2]), ['0:out of order', '1:up to date', '2:up to date']);
+		});
+		test('in the running example the model cell is out of order after the filter and the removal is not stale', async() => {
+			const GG = fakeSigDb({ ggplot2: [expFn('ggplot'), expFn('aes'), expFn('theme_set'), expFn('theme_minimal')] });
+			const example = ['library(ggplot2); theme_set(theme_minimal())', 'data <- read.csv("s.csv"); data <- na.omit(data)', 'm <- lm(score ~ age, data = data); ggplot(data, aes(age, score))', 'data <- subset(data, age >= 18); nrow(data)', 'rm(data); gc()'];
+			const f = await factsOf(parser, example, GG, 'script');
+			assert.deepStrictEqual(runStates(f, [0, 1, 2, 3, 2, 4]).map(s => `${s.cell}:${s.state}`), ['0:up to date', '1:up to date', '2:out of order', '3:up to date', '4:up to date']);
+		});
+		test('stale still spreads through a stale provider', async() => {
+			assert.deepStrictEqual(await st(['x <- 1', 'y <- x', 'z <- y', 'w <- z'], [0, 1, 2, 3, 0]), ['0:up to date', '1:stale', '2:stale', '3:stale']);
+		});
+	});
+	describe('states and marks clear again', () => {
+		const GG = fakeSigDb({ ggplot2: [expFn('ggplot'), expFn('aes'), expFn('theme_set'), expFn('theme_minimal')] });
+		const facts = (cells: string[], sigDb?: SigDbSource) => factsOf(parser, cells, sigDb, 'script');
+		const states = (f: CellFacts[], runs: number[], edited: number[] = []) => runStates(f, runs, new Set(edited)).map(s => `${s.cell}:${s.state}`);
+		const chain = ['x <- 1', 'y <- x', 'z <- y'];
+		test('stale clears once the cells ran again, up the chain', async() => {
+			const f = await facts(chain);
+			assert.deepStrictEqual(states(f, [0, 1, 2], [0]), ['0:edited', '1:stale', '2:stale']);
+			assert.deepStrictEqual(states(f, [0, 1, 2, 0]), ['0:up to date', '1:stale', '2:stale']);
+			assert.deepStrictEqual(states(f, [0, 1, 2, 0, 1]), ['0:up to date', '1:up to date', '2:stale']);
+			assert.deepStrictEqual(states(f, [0, 1, 2, 0, 1, 2]), ['0:up to date', '1:up to date', '2:up to date']);
+		});
+		test('edited clears when the cell runs again, and an undone edit is no edit', async() => {
+			const f = await facts(chain);
+			assert.deepStrictEqual(states(f, [0, 1, 2], [1]), ['0:up to date', '1:edited', '2:stale']);
+			assert.deepStrictEqual(states(f, [0, 1, 2, 1], []), ['0:up to date', '1:up to date', '2:stale']);
+			assert.deepStrictEqual(states(f, [0, 1, 2, 1, 2]), ['0:up to date', '1:up to date', '2:up to date']);
+			assert.deepStrictEqual(states(f, [0, 1, 2], []), ['0:up to date', '1:up to date', '2:up to date']);
+		});
+		test('out of order stays after a run in document order and clears once the cells are moved', async() => {
+			const example = ['library(ggplot2); theme_set(theme_minimal())', 'data <- read.csv("s.csv")', 'm <- lm(score ~ age, data = data); ggplot(data, aes(age, score))', 'data <- subset(data, age >= 18)'];
+			const f = await facts(example, GG);
+			assert.deepStrictEqual(states(f, [0, 1, 2, 3, 2]), ['0:up to date', '1:up to date', '2:out of order', '3:up to date']);
+			assert.deepStrictEqual(states(f, [0, 1, 2, 3, 2, 1, 3, 2]).filter(s => s.startsWith('2')), ['2:out of order']);
+			/* the filter moved above the model: runs 0,1,3 (old 2),2 (old 3 is now 2) */
+			const moved = await facts([example[0], example[1], example[3], example[2]], GG);
+			assert.deepStrictEqual(states(moved, [0, 1, 3, 2, 3]).filter(s => s.startsWith('3')), ['3:up to date']);
+		});
+		test('missing clears after the provider ran and the cell ran again', async() => {
+			const f = await facts(['x <- 1', 'print(x)']);
+			assert.deepStrictEqual(states(f, [1]), ['1:missing']);
+			assert.deepStrictEqual(states(f, [1, 0]), ['0:up to date', '1:missing']);
+			assert.deepStrictEqual(states(f, [1, 0, 1]), ['0:up to date', '1:up to date']);
+		});
+		test('blocked becomes safe once the provider ran, and a strand goes away with the situation', async() => {
+			const f = await facts(['x <- 1', 'print(x)', 'rm(x)']);
+			assert.deepStrictEqual(nextSteps(f, []).map(s => s.mark), ['safe', 'blocked', 'safe']);
+			assert.deepStrictEqual(nextSteps(f, [0]).map(s => s.mark), ['ran', 'safe', 'strands']);
+			assert.deepStrictEqual(nextSteps(f, [0, 1]).map(s => s.mark), ['ran', 'ran', 'safe']);
+			assert.deepStrictEqual(nextSteps(f, [0, 1, 2]).map(s => s.mark), ['ran', 'ran', 'ran']);
+			/* editing the first cell makes it run again, which unblocks the cells after the removal */
+			assert.deepStrictEqual(nextSteps(f, [0, 2], { edited: new Set([0]) }).map(s => s.mark), ['safe', 'blocked', 'ran']);
+		});
+		test('marks follow a cell that was inserted, deleted, or moved, as the facts of the new cells', async() => {
+			const base = ['x <- 1', 'y <- x', 'print(y)'];
+			assert.deepStrictEqual(nextSteps(await facts(base), [0]).map(s => s.mark), ['ran', 'safe', 'blocked']);
+			assert.deepStrictEqual(nextSteps(await facts(['x <- 1', 'w <- 0', 'y <- x', 'print(y)']), [0]).map(s => s.mark), ['ran', 'safe', 'safe', 'blocked']);
+			assert.deepStrictEqual(nextSteps(await facts(['x <- 1', 'print(y)']), [0]).map(s => s.mark), ['ran', 'blocked']);
+			assert.deepStrictEqual(nextSteps(await facts(['y <- x', 'x <- 1', 'print(y)']), [1]).map(s => s.mark), ['safe', 'ran', 'blocked']);
+		});
+		test('a session that forgot its runs has no states and every cell open', async() => {
+			const f = await facts(chain);
+			assert.deepStrictEqual(runStates(f, []), []);
+			assert.deepStrictEqual(nextSteps(f, []).map(s => s.mark), ['safe', 'blocked', 'blocked']);
+		});
+		test('odd notebooks give no nonsense', async() => {
+			assert.deepStrictEqual(nextSteps([], []), []);
+			assert.deepStrictEqual(runStates([], []), []);
+			assert.deepStrictEqual(nextSteps(await facts(['x <- 1']), [0]).map(s => s.mark), ['ran']);
+			assert.deepStrictEqual(nextSteps(await facts(['x <- 1']), []).map(s => s.mark), ['safe']);
+			const broken = await facts(['x <- (', 'y <- 2']);
+			assert.lengthOf(nextSteps(broken, [broken.length - 1]), broken.length);
+			const same = await facts(['print(1)', 'print(1)']);
+			assert.deepStrictEqual(nextSteps(same, [1]).map(s => s.mark), ['safe', 'ran']);
+			assert.deepStrictEqual(states(same, [0, 1]), ['0:up to date', '1:up to date']);
+		});
+	});
+	describe('next steps', () => {
+		const GG = fakeSigDb({ ggplot2: [expFn('ggplot'), expFn('aes'), expFn('theme_set'), expFn('theme_minimal')] });
+		const example = ['library(ggplot2); theme_set(theme_minimal())', 'data <- read.csv("survey.csv"); data <- na.omit(data)', 'model <- lm(score ~ age, data = data); summary(model); ggplot(data, aes(age, score))', 'data <- subset(data, age >= 18); nrow(data)', 'rm(data); gc()'];
+		const marks = (steps: ReturnType<typeof nextSteps>) => steps.map(s => `${s.cell}:${s.mark}`);
+		test('the running example after only the second cell ran', async() => {
+			const facts = await factsOf(parser, example, GG, 'script');
+			const steps = nextSteps(facts, [1]);
+			assert.deepStrictEqual(marks(steps), ['0:safe', '1:ran', '2:blocked', '3:safe', '4:strands']);
+			assert.include(describeNextStep(steps[2]), 'needs ggplot2, which cell 1 attaches');
+			assert.include(describeNextStep(steps[2]), 'cell 1');
+			assert.deepStrictEqual(steps[3].changes?.map(c => [c.symbol.name, c.seenBy]), [['data', [2]]]);
+			assert.include(describeNextStep(steps[3]), 'redefines data, so cell 3 would see');
+			assert.include(describeNextStep(steps[4]), 'strands the notebook, as cell 3 and cell 4 still need data');
+		});
+		test('running the last cell anyway blocks the cells that read the data until the second runs again', async() => {
+			const facts = await factsOf(parser, example, GG, 'script');
+			const steps = nextSteps(facts, [1, 4]);
+			assert.deepStrictEqual(marks(steps), ['0:strands', '1:ran', '2:blocked', '3:blocked', '4:ran']);
+			assert.deepStrictEqual(steps[1].unblocks, [3]);
+			assert.deepStrictEqual(nextSteps(facts, [1, 4], { runs: RunsPerCell.Any })[1].mark, NextStep.Safe);
+		});
+		test('a cell that gets what it needs from either of two cells names the alternatives', async() => {
+			const facts = await factsOf(parser, ['x <- 1', 'x <- 2', 'print(x)'], undefined, 'script');
+			const steps = nextSteps(facts, []);
+			assert.deepStrictEqual(marks(steps), ['0:safe', '1:safe', '2:blocked']);
+			assert.deepStrictEqual(steps[2].missing?.map(n => n.providers), [[0, 1]]);
+			assert.include(describeNextStep(steps[2]), 'either cell 1 or cell 2');
+		});
+		test('removing what the cells left read is a dead end', async() => {
+			const facts = await factsOf(parser, ['x <- 1', 'rm(x)', 'print(x)'], undefined, 'script');
+			assert.deepStrictEqual(marks(nextSteps(facts, [])), ['0:safe', '1:safe', '2:blocked']);
+			assert.deepStrictEqual(marks(nextSteps(facts, [0])), ['0:ran', '1:strands', '2:safe']);
+		});
+		test('an edited cell counts as not run yet', async() => {
+			const facts = await factsOf(parser, ['x <- 1', 'print(x)'], undefined, 'script');
+			assert.deepStrictEqual(marks(nextSteps(facts, [0, 1], { edited: new Set([0]) })), ['0:safe', '1:ran']);
+		});
+		test('the query reports the marks with words', async() => {
+			const analyzer = await analyze(parser, { request: 'file', content: 'nb.R' }, { files: [new FlowrInlineTextFile('nb.R', ['x <- 1', 'rm(x)', 'print(x)'].map(c => `# %%\n${c}`).join('\n'))] });
+			const r = (await analyzer.query([{ type: 'cell-order', session: [0], names: ['A', 'B', 'C'] }]))['cell-order'].results[0];
+			assert.deepStrictEqual(r.nextSteps?.map(s => s.mark), [NextStep.Ran, NextStep.Strands, NextStep.Safe]);
+			assert.include(r.texts?.nextSteps[1].note, 'strands the notebook, as cell C still needs x');
 		});
 	});
 }));

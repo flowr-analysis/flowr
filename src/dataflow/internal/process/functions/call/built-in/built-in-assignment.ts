@@ -3,11 +3,12 @@ import type { DataflowProcessorInformation } from '../../../../../processor';
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { type DataflowInformation, ExitPointType } from '../../../../../info';
 import { markArgumentsAsNonStandardEvaluation, processKnownFunctionCall } from '../known-call-handling';
+import { isPipedArgument } from '../common';
 import { NseArguments, NseKind } from '../nse-kind';
 import { Unquote } from '../nse';
 import { DataMaskingFunctionNames } from '../../../../../environments/data-masking-functions';
 import { RArgument, type RUnnamedArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
-import { log, LogLevel } from '../../../../../../util/log';
+import { lazyLog, log } from '../../../../../../util/log';
 import { toUnnamedArgument, wrapArgumentsUnnamed } from '../argument/make-argument';
 import { type Location, type RAstNodeBase, RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import { RAccess } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
@@ -32,7 +33,7 @@ import { RoleInParent } from '../../../../../../r-bridge/lang-4.x/ast/model/proc
 import { ControlFlow } from '../../../../control-flow';
 import { type REnvironmentInformation, REnvironment } from '../../../../../environments/environment';
 import type { DataflowGraph } from '../../../../../graph/graph';
-import { closureFrameResolution, type EnvirResolution, globalFrameResolution, EnvironmentProducers, EnvirPositionFormals, findReturnsEnvState, suppliesArg, resolveConstantString, resolveEnvirArgOrAmbiguous, resolveFirstEnvirArg, resolveSymbolToEnvir, rebindHolders, routeWrittenToEnvir } from './built-in-envir-utils';
+import { closureFrameResolution, type EnvirResolution, globalFrameResolution, EnvironmentProducers, EnvirPositionFormals, findReturnsEnvState, suppliesArg, resolveConstantString, resolveEnvirArgOrAmbiguous, resolveFirstEnvirArg, resolveSymbolToEnvir, rebindAliases, rebindHolders, routeWrittenToEnvir } from './built-in-envir-utils';
 import { markAsOnlyBuiltIn } from '../named-call-handling';
 import { BuiltInProcessorMapper } from '../../../../../environments/built-in';
 import { ArgProp, type FnSig } from '../../../../../environments/built-in-props';
@@ -80,8 +81,8 @@ export interface AssignmentConfiguration {
 	readonly targetVariable?:      boolean
 	/** appended to a target named by a string (`setReplaceMethod("f", ...)` binds `f<-`) */
 	readonly targetSuffix?:        string
-	/** does the call use the old value of its target (e.g. `setNames(x, nm)`), so that the target reads its previous definition? */
-	readonly readTarget?:          boolean
+	/** does the call change the object its target holds (`set(d, ...)`), rather than a copy, so that every variable holding the object sees the change? */
+	readonly inPlace?:             boolean
 	readonly mayHaveMoreArgs?:     boolean
 	readonly modesForFn?:          DataflowGraphVertexFunctionDefinition['mode']
 	/** Name of the arg selecting the target env (e.g. `'envir'` for `assign`); if it resolves to a tracked {@link InGraphIdentifierDefinition#envState}, the assignment is routed there instead of the current scope. */
@@ -311,9 +312,9 @@ function processAssignmentTarget<OtherInfo>(
 	const target = RArgument.valueOf(effectiveArgs[0]);
 	const source = RArgument.valueOf(effectiveArgs[1]);
 
-	/* an in-place setter of one argument, as `setDT(d)`, works on its target alone */
-	if(source === undefined && args.length === 1 && config.readTarget && RSymbol.is(target)) {
-		return processAssignmentTarget(name, [args[0], args[0]], rootId, data, config);
+	/* an in-place setter of one argument, as `setDT(d)`, works on its target alone, also the one a pipe gives (`d |> setDT()`) */
+	if(source === undefined && args.length === 1 && config.inPlace && RSymbol.is(target)) {
+		return processAssignmentTarget(name, [args[0], args[0]], rootId, isPipedArgument(args[0], rootId, data) ? { ...data, pipedArgument: undefined } : data, config);
 	}
 	if(target === undefined || source === undefined) {
 		dataflowLogger.warn(`Assignment ${Identifier.toString(name.content)} has an undefined target or source, skipping`);
@@ -354,9 +355,10 @@ function processAssignmentTarget<OtherInfo>(
 	/** the target is a plain name, so the assignment defines it directly */
 	const assignToSymbol = (targetName?: Identifier) => {
 		const info = toSymbol(args, target.info.id, targetName);
-		if(config.readTarget && RSymbol.is(target)) {
+		if(config.inPlace && RSymbol.is(target)) {
 			/* just like a replacement function, the call works on the old value of its target */
 			info.graph.addEdge(target.info.id, rootId, EdgeType.Reads);
+			info.graph.markPartialDefinition(target.info.id);
 			return { ...info, in: [...info.in, { name: target.content, type: ReferenceType.Variable, nodeId: target.info.id, cds: data.cds }] };
 		}
 		return info;
@@ -658,6 +660,7 @@ export function processDefineArgument<OtherInfo>(
 		if(param === 0 && RSymbol.is(arg.value)) {
 			for(const node of produceWrittenNodes(rootId, targetArg, ReferenceType.Variable, data, false, undefined)) {
 				defineByCall(node);
+				info.graph.markPartialDefinition(node.nodeId);
 			}
 		} else if(param === 0 || (formals[param][1] & ArgProp.Value) !== 0) {
 			/* a name given as a string literal is defined at it, any other at the call */
@@ -745,9 +748,9 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 		const stackEnv = stackEnvStateFromSource(sourceArg, data, valueEntry) ?? frameNamedBy(source, data);
 		frame = closureFrameResolution(source, data as DataflowProcessorInformation<OtherInfo & ParentInformation>)?.envDef;
 		/* a replacement (`parent.env(e) <- emptyenv()`) changes the environment its target holds, which keeps its bindings */
-		const target = config.replacement ? data.completeAst.idMap.get(targetId) : undefined;
+		const target = config.replacement || config.inPlace ? data.completeAst.idMap.get(targetId) : undefined;
 		const name = targetName ?? (RSymbol.is(target) ? target.content : undefined);
-		const replaced = config.replacement && name !== undefined ? Resolve.byNameAndType(name, data.environment, ReferenceType.Variable)?.find(hasEnvState) : undefined;
+		const replaced = target !== undefined && name !== undefined ? Resolve.byNameAndType(name, data.environment, ReferenceType.Variable)?.find(hasEnvState) : undefined;
 		if(replaced !== undefined) {
 			envState = replaced.envState;
 			envId = replaced.envId ?? replaced.nodeId;
@@ -803,8 +806,8 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 	const tracked = envState ? { envState, envId, ...frame !== undefined || copied?.closureFrame ? { closureFrame: true } as const : {} } : returnsEnvState ? { returnsEnvState } : envId === undefined ? {} : { envId };
 	const writeNodes = written.map(w => ({ ...w, ...tracked, ...forces.length > 0 ? { forces } : {}, ...forcedReads.length > 0 ? { forcedReads } : {}, ...forcedWrites.length > 0 ? { forcedWrites } : {}, ...forcedExits.length > 0 ? { forcedExits } : {} }));
 
-	if(writeNodes.length !== 1 && log.settings.minLevel >= LogLevel.Warn) {
-		log.warn(`Unexpected write number in assignment: ${JSON.stringify(writeNodes)}`);
+	if(writeNodes.length !== 1) {
+		lazyLog(log, 'warn', () => `Unexpected write number in assignment: ${JSON.stringify(writeNodes)}`);
 	}
 
 	/* we drop the first arg which we use to pass along arguments */
@@ -829,7 +832,13 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 		if(!information.graph.hasVertex(write.nodeId)) {
 			information.graph.addVertex({ tag: VertexType.VariableDefinition, id: write.nodeId, cds: write.cds, source: useSourceIds }, data.environment);
 		}
-		markAsAssignment(information, write, useSourceIds, rootId, data, config);
+		if(config.inPlace) {
+			const [environment, object] = rebindAliases(information.environment, write.name, write.nodeId, rootId);
+			information.environment = environment;
+			markAsAssignment(information, { ...write, envId: write.envId ?? object }, useSourceIds, rootId, data, config);
+		} else {
+			markAsAssignment(information, write, useSourceIds, rootId, data, config);
+		}
 	}
 	if(frame !== undefined) {
 		information.environment = REnvironment.define(frame, information.environment.current.lookup(Identifier.getName(frame.name)) === undefined, information.environment);

@@ -175,6 +175,9 @@ cat("dump:", magick::image_write(img, format="jpg"))
 		graphicsCase('addons chain', 'plot(1)\nlines(2)\npoints(3)', '3@points', 'plot(1)\nlines(2)\npoints(3)');
 		graphicsCase('add = TRUE adds to the plot', 'plot(1)\ncurve(sin, add=TRUE)', '2@curve', 'plot(1)\ncurve(sin, add=TRUE)');
 		graphicsCase('curve starts a new plot otherwise', 'plot(1)\ncurve(sin)', '2@curve', 'curve(sin)');
+		graphicsCase('curve binds the variable of its expression', 'x <- 3\na <- 2\ncurve(a * x)', '3@curve', 'a <- 2\ncurve(a * x)');
+		graphicsCase('xname names the variable curve binds', 'x <- 3\nt <- 2\ncurve(x * t, xname = "t")', '3@curve', 'x <- 3\ncurve(x * t, xname = "t")');
+		graphicsCase('the other arguments of curve read the caller', 'x <- 3\ncurve(sin(x), 0, x)', '2@curve', 'x <- 3\ncurve(sin(x), 0, x)');
 		graphicsCase('a close keeps every page of its device', 'png("p%d.png")\nplot(1)\nplot(2)\ndev.off()', '4@dev.off', 'png("p%d.png")\nplot(1)\nplot(2)\ndev.off()');
 		graphicsCase('a printed close names the device active afterward', 'plot(0)\npng("a.png")\nplot(1)\ndev.off()', '4@dev.off', 'plot(0)\npng("a.png")\nplot(1)\ndev.off()');
 		graphicsCase('a close of a device a plot opened', 'x <- 1\nhist(x)\ndev.off()', '3@dev.off', 'x <- 1\nhist(x)\ndev.off()');

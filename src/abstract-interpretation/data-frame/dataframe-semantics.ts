@@ -1482,7 +1482,7 @@ function mayBeNull(node: RNode<ParentInformation> | undefined, info: ResolveInfo
 		return node.arguments.every(a => a === EmptyArgument || mayBeNull(a.value, info, seen));
 	}
 	const name = node.functionName.content;
-	const returns = info.ctx.env.builtInFunctionOf(name)?.config?.guards?.[Identifier.getName(name)]?.returns;
+	const returns = Record.get(info.ctx.env.builtInFunctionOf(name)?.config?.guards, Identifier.getName(name))?.returns;
 	if(returns === 'argument') {
 		return node.arguments.length === 0 || node.arguments[0] === EmptyArgument || mayBeNull(node.arguments[0].value, info, seen);
 	}

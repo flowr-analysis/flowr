@@ -29,7 +29,10 @@ export type CertainWarningsInfo = ResolveInfo & { readonly graph: DataflowGraph,
 const Eager: ReadonlySet<string> = new Set([BuiltInProcName.Default, BuiltInProcName.DefaultReadAllArgs]);
 const Exits: ReadonlySet<string> = new Set(['return', 'invokeRestart', 'q', 'quit', 'stop', 'on.exit', 'Recall']);
 
-/** The calls that surely signal a warning when they run, as `as.numeric("a")` or a call of a function whose body surely calls one (see {@link RWarnings}). A call may well warn without being reported, as for arguments whose value flowR does not know. */
+/**
+ * The calls that surely signal a warning when they run, as `as.numeric("a")` or a call of a function whose body surely calls one (see {@link RWarnings}). A call may well warn without being reported, as for arguments whose value flowR does not know.
+ * @helper dataflow
+ */
 export const CertainWarnings = {
 	name: 'CertainWarnings',
 	/** Whether the call `id` surely signals a warning when it runs (a handler around it aside). */
@@ -40,7 +43,7 @@ export const CertainWarnings = {
 		}
 		const builtin = builtInOf(id, info);
 		if(builtin !== undefined) {
-			return (RWarnings[builtin] ?? []).some(w => holds(w, node, info));
+			return (RWarnings.get(builtin) ?? []).some(w => holds(w, node, info));
 		}
 		const callees = Dataflow.calleeIdsOf(info.graph, id).map(c => info.idMap.get(c));
 		return callees.length > 0 && callees.every(c => RFunctionDefinition.is(c) && bodyWarns(c, info, new Set(seen).add(id)));
@@ -53,7 +56,7 @@ export const CertainWarnings = {
 	removals(this: void, root: NodeId, info: CertainWarningsInfo): { readonly id: NodeId, readonly names: readonly string[] }[] {
 		return eagerCalls(root, info).flatMap(n => {
 			/* a named argument may point the call elsewhere (`envir = e`) or list further names */
-			if(!RWarnings[builtInOf(n.info.id, info) ?? '']?.some(w => 'removesUnbound' in w) || n.arguments.some(a => a !== EmptyArgument && a.name !== undefined)) {
+			if(!RWarnings.get(builtInOf(n.info.id, info) ?? '')?.some(w => 'removesUnbound' in w) || n.arguments.some(a => a !== EmptyArgument && a.name !== undefined)) {
 				return [];
 			}
 			const names = n.arguments.flatMap(a => a !== EmptyArgument && (RSymbol.is(a.value) || RString.is(a.value)) ? [RString.unquote(a.value.lexeme)] : []);
@@ -106,12 +109,16 @@ function runsWith(call: RNodeWithParent, top: RNodeWithParent, info: CertainWarn
 	if((info.graph.getVertex(call.info.id)?.cds?.length ?? 0) > 0) {
 		return false;
 	}
-	for(let child = call, at = RNode.directParent(call, info.idMap); child !== top; child = at, at = RNode.directParent(at, info.idMap)) {
-		if(at === undefined || !evaluates(at, child, info)) {
+	let child = call;
+	for(const at of RNode.iterateParents(call, info.idMap)) {
+		if(child === top) {
+			return true;
+		} else if(!evaluates(at, child, info)) {
 			return false;
 		}
+		child = at;
 	}
-	return true;
+	return child === top;
 }
 
 /** Whether `parent` evaluates its child `child` as it runs, and lets a warning of it through. */

@@ -41,7 +41,8 @@ function defineRule() {
 			description:   'Detects something.',
 			tags:          [],
 			certainty:     LintingRuleCertainty.BestEffort,
-			defaultConfig: () => ({})
+			defaultConfig: () => ({}),
+			version:       '0.0.1'
 		}
 	} as const satisfies LintingRule<MyRuleResult, MyRuleMetadata, MyRuleConfig>;
 

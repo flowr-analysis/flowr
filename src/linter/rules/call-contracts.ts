@@ -66,6 +66,7 @@ export const CALL_CONTRACTS = {
 		tags:          [LintingRuleTag.Bug, LintingRuleTag.Robustness],
 		certainty:     LintingRuleCertainty.BestEffort,
 		description:   'Finds calls that hand a function a value its contract rules out, or leave out an argument it needs, so they fail whenever they run.',
-		defaultConfig: () => ({})
+		defaultConfig: () => ({}),
+		version:       '1.0.0'
 	}
 } as const satisfies LintingRule<CallContractsResult, CallContractsMetadata, CallContractsConfig>;

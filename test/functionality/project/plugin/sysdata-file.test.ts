@@ -67,6 +67,12 @@ testSysdata(label('the package\'s own code reads them without anything bringing 
 testSysdata('they are internal, so the `:::` spelling reaches them too', 'source-internal', { ...Pkg('mypkg'), 'R/main.R': 'h <- mypkg:::secretTable\n' }, SaveSysdata, { reads: ['secretTable', ['built-in:mypkg:secretTable']] });
 testSysdata('an assignment the package makes itself shadows them', 'source-shadowed', { ...Pkg('mypkg'), 'R/main.R': 'secretTable <- 5\nh <- secretTable\n' }, SaveSysdata, { reads: ['secretTable', []] });
 testSysdata('a project with no package namespace has nothing to lazy-load them into', 'no-package', { 'R/main.R': 'h <- secretTable\n' }, SaveSysdata, { reads: ['secretTable', []] });
+/* `usethis::use_data(compress = "xz")` writes what R picks for larger tables as well */
+for(const compress of ['gzip', 'bzip2', 'xz']) {
+	testSysdata(`data saved with ${compress}`, `saved-${compress}`, { ...Pkg('mypkg'), 'R/main.R': 'h <- secretTable\n' },
+		root => `secretTable <- c(1, 2, 3)\nsave(secretTable, file = "${root}/R/sysdata.rda", version = 2, compress = "${compress}")`,
+		{ objects: [{ name: 'secretTable', type: SexpType.RealSxp }], reads: ['secretTable', ['built-in:mypkg:secretTable']] });
+}
 /* the index only records where each object sits, so the type is not among what it states */
 testSysdata('an installed package states the names its lazy-load database holds, reached the same way', 'installed', { ...Pkg('instpkg'), 'R/main.R': 'h <- storedTable\n' },
 	r => `e <- new.env()\nassign("storedTable", 1:3, e)\ntools:::makeLazyLoadDB(e, "${r}/R/sysdata")`,

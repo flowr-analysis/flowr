@@ -12,6 +12,8 @@ import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { queryFnProps } from '../../../dataflow/environments/query-fn-props';
 import { ArgProp, FnSig } from '../../../dataflow/environments/built-in-props';
 import { isPlot } from './plot-objects';
+import { AmbientAccessKind } from '../../../dataflow/graph/ambient-access';
+import { AmbientStateName } from '../../../dataflow/environments/ambient-state-name';
 
 /** The variable an assignment stores a result in. */
 export interface AssignmentTarget {
@@ -155,6 +157,11 @@ export function inputVariablesAt(dataflow: DataflowInformation, ast: NormalizedA
 function targetOf(dataflow: DataflowInformation, assignment: DataflowGraphVertexFunctionCall, value: NodeId): NodeId | undefined {
 	return dataflow.graph.edgesFrom(assignment.id).entries()
 		.find(([to, edge]) => to !== value && DfEdge.includesType(edge, EdgeType.Returns) && DfgVertex.isVariableDefinition(dataflow.graph.getVertex(to)))?.[0];
+}
+
+/** what the call reads as ggplot's `last_plot()`, the `+` building the last plot, as `last_plot()` and `ggsave("a.png")` do */
+export function lastPlotRead(id: NodeId, { graph }: DataflowInformation): NodeId[] {
+	return graph.ambientAccessOf(id)?.[AmbientAccessKind.Read].has(AmbientStateName.lastPlot) ? Dataflow.targetsOf(graph, id, EdgeType.Reads).filter(t => !Dataflow.hasEdge(graph, id, t, EdgeType.Argument)) : [];
 }
 
 /**

@@ -23,7 +23,8 @@ import type { LinkTo } from '../../queries/catalog/call-context-query/call-conte
 import type { Writable } from 'ts-essentials';
 import { activeDataflowBudget } from '../../gas';
 import { AmbientAccess, type AmbientAccessNames } from './ambient-access';
-import type { LinkedFunctionResolver } from '../internal/linker';
+import type { LinkedFunctionResolver, LinkedFunctions } from '../internal/linker';
+import { WalkMemo } from './walk-memo';
 
 /** Describes the information we store per function body. */
 export type DataflowFunctionFlowInformation = Omit<DataflowInformation, 'graph' | 'exitPoints'>  & { graph: Set<NodeId> };
@@ -97,6 +98,9 @@ export type ReadonlyOutgoingEdges<Edge extends DfEdge = DfEdge> = ReadonlyMap<No
 
 /** The shared answer for a vertex without edges. */
 export const NoEdges: ReadonlyMap<NodeId, never> = new Map<NodeId, never>();
+
+/** what the walks for call targets follow or ask of the edges leaving a function call, where they go on to what it hands back and nothing else */
+const CallWalkBits = EdgeType.Returns | EdgeType.Argument | EdgeType.Calls;
 
 /** from this many edges leaving a vertex on, {@link DataflowGraph#edgesBeyondSideEffects} keeps those it hands out */
 const ManyEdges = 64;
@@ -394,6 +398,8 @@ export class DataflowGraph<
 	 * changes (see {@link DataflowGraph#dropQualifications}): resolving the calls one by one would walk the same reads again for each.
 	 */
 	private targetWalks?: LinkedFunctionResolver;
+	/** The walks done on their own within {@link DataflowGraph#withoutSharedTargetWalks}, each kept until something it visited changes. */
+	public loneWalks?:    WalkMemo<LinkedFunctions>;
 
 	/**
 	 * Runs `fn` with each walk for call targets on its own: code that changes the graph after nearly every call it asks about
@@ -401,10 +407,14 @@ export class DataflowGraph<
 	 */
 	public withoutSharedTargetWalks<T>(fn: () => T): T {
 		this.walkLoners++;
+		this.loneWalks ??= new WalkMemo();
 		try {
 			return fn();
 		} finally {
 			this.walkLoners--;
+			if(this.walkLoners === 0) {
+				this.loneWalks = undefined;
+			}
 		}
 	}
 
@@ -413,9 +423,14 @@ export class DataflowGraph<
 		return this.walkLoners > 0 ? undefined : this.targetWalks ??= create(this);
 	}
 
-	/** Drops the cached qualifications, as the graph may no longer imply them. Every mutator runs through here, so the guard covers them all. */
-	private dropQualifications(): void {
+	/** Drops the cached qualifications, as the graph may no longer imply them. Every mutator runs through here, so the guard covers them all. With `changed`, only the `types` of edges leaving this vertex do. */
+	private dropQualifications(changed?: NodeId, types: EdgeType | number = ~0): void {
 		guard(!this.consumed, 'this graph was consumed by a merge and must not be changed any more');
+		if(changed === undefined) {
+			this.loneWalks?.clear();
+		} else if(this.loneWalks !== undefined && ((types & CallWalkBits) !== 0 || !DfgVertex.isFunctionCall(this.vertexInformation.get(changed)))) {
+			this.loneWalks.changed(changed);
+		}
 		this.qualifiedNames = undefined;
 		this.targetWalks = undefined;
 		this.derived = undefined;
@@ -547,7 +562,7 @@ export class DataflowGraph<
 		if(edge === undefined || targets === undefined) {
 			return this;
 		}
-		this.dropQualifications();
+		this.dropQualifications(from, type);
 		this.countRead(to, type);
 		this.beyondSideEffects.delete(from);
 		edge.types &= ~type;
@@ -573,7 +588,11 @@ export class DataflowGraph<
 		const previous = this.vertexInformation.get(vid);
 		if(previous !== undefined && !overwrite) {
 			if(DfgVertex.isFunctionCall(previous) && DfgVertex.isFunctionCall(vertex)) {
+				const known = previous.origin.length;
 				mergeOrigins(previous, vertex);
+				if(previous.origin.length !== known) {
+					this.loneWalks?.clear();
+				}
 			}
 			return this;
 		}
@@ -609,7 +628,6 @@ export class DataflowGraph<
 		if(fromId === toId) {
 			return this;
 		}
-		this.countRead(toId, type);
 		const fromEdges = this.edgeInformation.get(fromId);
 		const existing = fromEdges?.get(toId);
 		/* an edge the graph already has changes nothing, so what was resolved over the graph still holds */
@@ -617,7 +635,8 @@ export class DataflowGraph<
 			guard(!this.consumed, 'this graph was consumed by a merge and must not be changed any more');
 			return this;
 		}
-		this.dropQualifications();
+		this.dropQualifications(fromId, type);
+		this.countRead(toId, type);
 		this.beyondSideEffects.delete(fromId);
 		if(existing !== undefined) {
 			/* the reverse index holds this very object, so a widened type is already visible through it */
@@ -740,6 +759,15 @@ export class DataflowGraph<
 					}
 				}
 			}
+		}
+	}
+
+	/** Marks the variable definition `id` as a partial one, which keeps the rest of what the variable held (`x$a <- 1`). */
+	public markPartialDefinition(id: NodeId | undefined): void {
+		const vertex = id === undefined ? undefined : this.getVertex(id);
+		if(DfgVertex.isVariableDefinition(vertex)) {
+			const definition: Writable<DataflowGraphVertexVariableDefinition> = vertex;
+			definition.par = true;
 		}
 	}
 

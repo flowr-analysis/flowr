@@ -22,7 +22,7 @@ import { Identifier, ReferenceType, type BrandedIdentifier } from '../../../../.
 import { toUnnamedArgument } from '../argument/make-argument';
 import { processAssignment } from './built-in-assignment';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
-import { log } from '../../../../../../util/log';
+import { expensiveTrace, log } from '../../../../../../util/log';
 import type { DataflowGraph } from '../../../../../graph/graph';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { applyKills, cancelRevivedKills } from '../../../../../environments/apply-kill';
@@ -147,7 +147,7 @@ export function processPipe<OtherInfo>(
 
 		// without a placeholder the lhs becomes the first argument of the rhs call
 		if(occurrenceIds.length === 0) {
-			dataflowLogger.trace(`Linking pipe arg ${argId} as first argument of ${rhs.info.id}`);
+			expensiveTrace(dataflowLogger, () => `Linking pipe arg ${argId} as first argument of ${rhs.info.id}`);
 			functionCallNode.args.unshift({ name: undefined, nodeId: argId, cds: data.cds, type: ReferenceType.Function });
 			information.graph.addEdge(functionCallNode.id, argId, EdgeType.Argument | EdgeType.Reads);
 		}

@@ -1,8 +1,10 @@
 /** Based on a two-way fold, this processor will automatically supply scope information */
+import type { ProgramNames } from './internal/name-bindings';
 import { type ControlDependency, DataflowInformation } from './info';
 import { activeDataflowBudget } from '../gas';
 import type { NormalizedAst, ParentInformation, RNodeWithParent } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { REnvironmentInformation } from './environments/environment';
+import type { DataflowGraph } from './graph/graph';
 import type { RNode } from '../r-bridge/lang-4.x/ast/model/model';
 import type { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import type { KnownParserType, Parser } from '../r-bridge/parser';
@@ -56,6 +58,10 @@ export interface DataflowProcessorInformation<OtherInfo> {
 	readonly unreachable?:         Set<NodeId>
 	/** Records and resumes the top-level statements of the files for an incremental analysis, see {@link ExpressionListCheckpoints} */
 	readonly checkpoints?:         ExpressionListCheckpoints
+	/** Where the program binds and reads its names, see {@link NameBindings} */
+	readonly names:                ProgramNames
+	/** The graph of the files analyzed before this one, holding the closures the top level of this file may call */
+	readonly filesBefore?:         DataflowGraph
 }
 
 export type DataflowProcessor<OtherInfo, NodeType extends RNodeWithParent<OtherInfo>> = (node: NodeType, data: DataflowProcessorInformation<OtherInfo>) => DataflowInformation;

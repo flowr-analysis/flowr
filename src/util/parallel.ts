@@ -20,6 +20,7 @@ export class LimitedThreadPool {
 	private readonly module:        string;
 	private counter = 0;
 	private skipped:                Arguments[] = [];
+	private readonly timedOut:      Arguments[] = [];
 	private currentlyRunning = new Set<Arguments>();
 	private reportingInterval:      NodeJS.Timer | undefined = undefined;
 	private readonly timeLimitInMs: number | undefined;
@@ -50,8 +51,8 @@ export class LimitedThreadPool {
 		clearInterval(this.reportingInterval as NodeJS.Timeout);
 	}
 
-	public getStats(): { counter: number, skipped: Arguments[] } {
-		return { counter: this.counter, skipped: this.skipped };
+	public getStats(): { counter: number, skipped: Arguments[], timedOut: readonly Arguments[] } {
+		return { counter: this.counter, skipped: this.skipped, timedOut: this.timedOut };
 	}
 
 	private async runNext(): Promise<void> {
@@ -74,6 +75,7 @@ export class LimitedThreadPool {
 		if(this.timeLimitInMs) {
 			timeout = setTimeout(() => {
 				log.error(`Killing child process with '${JSON.stringify(args)}' after ${this.timeLimitInMs}ms`);
+				this.timedOut.push(args);
 				child.kill();
 			}, this.timeLimitInMs);
 		}

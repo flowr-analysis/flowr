@@ -3,6 +3,7 @@
  * @lintIgnore use-instead
  */
 import { type DataflowGraph, FunctionArgument } from '../../graph/graph';
+import { contentOf } from '../../eval/values/string/string-constants';
 import { Dataflow } from '../../graph/df-helper';
 import { OriginType, type Origin } from '../../origin/dfg-get-origin';
 import {
@@ -13,7 +14,7 @@ import {
 	DfgVertex
 } from '../../graph/vertex';
 import { DfEdge, EdgeType } from '../../graph/edge';
-import { ArgProp, CallProp, CallProps, ImpureProps, SemanticCallTag, type ArgProps, type FnSig } from '../../environments/built-in-props';
+import { ArgProp, CallProp, CallProps, evaluatesOnlyDispatched, ImpureProps, SemanticCallTag, type ArgProps, type FnSig } from '../../environments/built-in-props';
 import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../../environments/identifier';
 import { BuiltInProcName } from '../../environments/built-in-proc-name';
 import { builtInLookup } from '../../environments/query-fn-props';
@@ -35,7 +36,7 @@ import { RParameter } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-paramet
 import { RArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { bindsOutside, type BuiltInLookup } from '../frame-reflection';
 import { definitionsBehind } from '../higher-order-function';
-import { memoize } from '../../../util/collections/defaultmap';
+import { DefaultMap, memoize } from '../../../util/collections/defaultmap';
 import { GuardFn, GuardTerm, RConstantNames, type GuardArgument, type GuardBinding, type GuardCall, type GuardConstant, type GuardOuter } from './guard-term';
 import type { GuardFacts, GuardFactsLookup, RFailure, RRecycling } from '../../environments/guard-facts';
 import { uniqueArray } from '../../../util/collections/arrays';
@@ -62,6 +63,7 @@ import { RPipe } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-pipe';
 import { happensBeforeEach } from '../../../control-flow/happens-before';
 import { compactRecord, nonEmpty } from '../../../util/objects';
 import { casesOf, claimsOf, conditionalClaimsOf, impliedBy, relationsOf, returnedFormalOf, returnsOf, type ClaimedName, type ClaimedRelation, type ConditionalClaim, type FormalCase, type FormalClaim, type ReturnedTerm } from './guard-claims';
+import { Record } from '../../../util/record';
 
 /** One condition every normal return of a function has passed; if it does not hold, the call fails. */
 export interface GuardClause {
@@ -601,10 +603,11 @@ function callTerm(this: void, id: NodeId, fn: string, args: readonly GuardArgume
 
 /** The expression as a term in the formals of the function it is written in, `undefined` if it depends on what cannot be stated in them, worked out once while nothing has changed what the formals hold. */
 function termOf(this: void, node: RNodeWithParent, scope: Scope, state: GuardState, depth = 0): GuardTerm | undefined {
-	if(scope.frameIsOpen || scope.skips.size > 0) {
+	if(scope.frameIsOpen) {
 		return termOfUncached(node, scope, state, depth);
 	}
-	const key = `${scope.vertex.id}:${node.info.id}`;
+	/* a local read twice would double the work at every assignment it goes back through, so what holds on one path is kept as well */
+	const key = `${scope.vertex.id}:${node.info.id}` + (scope.skips.size > 0 ? `:${depth}:${[...scope.skips].sort().join(',')}` : '');
 	if(!state.terms.has(key)) {
 		state.terms.set(key, termOfUncached(node, scope, state, depth));
 	}
@@ -617,8 +620,11 @@ function termOfUncached(this: void, node: RNodeWithParent, scope: Scope, state: 
 			return { kind: 'constant', lexeme: node.lexeme ?? String(node.content.num), value: node.content.num };
 		case RType.Logical:
 			return node.content ? GuardTerm.True : GuardTerm.False;
-		case RType.String:
-			return { kind: 'constant', lexeme: node.lexeme ?? JSON.stringify(node.content.str), value: node.content.str };
+		case RType.String: {
+			/* the characters the literal stands for, `undefined` where R rejects it or stores a byte no character stands for */
+			const value = contentOf(node.content);
+			return value === undefined ? undefined : { kind: 'constant', lexeme: node.lexeme ?? JSON.stringify(value), value };
+		}
 		case RType.Symbol:
 			return symbolTerm(node, scope, state, depth);
 		case RType.ExpressionList: {
@@ -799,7 +805,7 @@ export function messageOf(this: void, node: RNodeWithParent | undefined): string
 		return undefined;
 	}
 	const [first] = node.arguments;
-	return first !== undefined && first !== EmptyArgument && first.name === undefined && RString.is(first.value) ? first.value.content.str : undefined;
+	return first !== undefined && first !== EmptyArgument && first.name === undefined && RString.is(first.value) ? contentOf(first.value.content) : undefined;
 }
 
 function stopIfNotConditions(this: void, node: RFunctionCall<ParentInformation>): readonly RNodeWithParent[] | undefined {
@@ -841,7 +847,7 @@ function closureMissingOk(this: void, name: BrandedIdentifier, formals: readonly
 		return [];
 	}
 	const owner = baseRExportOwner(name);
-	const stored = owner === undefined ? undefined : RBaseGuards()[String(owner)]?.[String(name)];
+	const stored = owner === undefined ? undefined : Record.get(Record.get(RBaseGuards(), owner), name);
 	/* a function of base R without a contract of its own evaluates what flowR's model of it says */
 	if(owner !== undefined && stored === undefined) {
 		return [];
@@ -853,7 +859,8 @@ function closureMissingOk(this: void, name: BrandedIdentifier, formals: readonly
 
 /** The arguments handed over which R evaluates for sure, in the order they are written, and those it may not. */
 function evaluatedAndNot(this: void, vertex: DataflowGraphVertexFunctionCall, state: GuardState): { readonly forced: RNodeWithParent[], readonly lazy: RNodeWithParent[] } {
-	const sig = knownNameOf(vertex.id, vertex, state) === undefined ? undefined : state.info(vertex.name)?.sig;
+	const info = knownNameOf(vertex.id, vertex, state) === undefined ? undefined : state.info(vertex.name);
+	const sig = info?.sig;
 	const values = vertex.args.filter(FunctionArgument.isNotEmpty).map(a => valueOfArgument(a.nodeId, vertex, state.graph)).filter(n => n !== undefined);
 	if(sig === undefined) {
 		return { forced: [], lazy: values };
@@ -863,7 +870,7 @@ function evaluatedAndNot(this: void, vertex: DataflowGraphVertexFunctionCall, st
 	const name = Identifier.getName(vertex.name);
 	const facts = state.facts(name);
 	const missingOk = (facts?.missingOk ?? []).concat(closureMissingOk(name, sig.map(([formal]) => formal), facts));
-	const forcedIds = new Set(sig.filter(([, props]) => (props & ArgProp.Forced) !== 0).flatMap(([formal]) => (bound.get(formal) ?? []).filter(v => !missingOk.includes(formal) || !RSymbol.is(v))));
+	const forcedIds = new Set(sig.filter(([, props], at) => (props & ArgProp.Forced) !== 0 && (at === 0 || !evaluatesOnlyDispatched(info))).flatMap(([formal]) => (bound.get(formal) ?? []).filter(v => !missingOk.includes(formal) || !RSymbol.is(v))));
 	return { forced: values.filter(v => forcedIds.has(v)), lazy: values.filter(v => !forcedIds.has(v)) };
 }
 
@@ -1954,7 +1961,7 @@ function stateOf(this: void, graph: DataflowGraph, { ctx, natives = ctx === unde
 
 /** The claims with the cases of each formal. */
 function withCases(this: void, claims: Readonly<Record<BrandedIdentifier, FormalClaim>>, cases: Readonly<Record<BrandedIdentifier, readonly FormalCase[]>>): Record<BrandedIdentifier, FormalClaim> {
-	return { ...claims, ...Object.fromEntries(Object.entries(cases).map(([formal, of]) => [formal, { ...claims[formal], cases: of }])) };
+	return { ...claims, ...Object.fromEntries(Object.entries(cases).map(([formal, of]) => [formal, { ...Record.get(claims, formal), cases: of }])) };
 }
 
 /** The claims with what the program offers for the names they need. */
@@ -1974,6 +1981,14 @@ function withCandidates(this: void, claims: Readonly<Record<BrandedIdentifier, F
 	return Object.fromEntries(Object.entries(claims).map(([formal, claim]) => [formal, claim.resolves === undefined ? claim : { ...claim, resolves: claim.resolves.map(fill) }]));
 }
 
+/** The key of what {@link guardsOfFunctions} answered last, kept until the graph changes: the roles of the formals ask for the guards of the same functions as the query for the guards does. */
+const LastGuards = Symbol('guards of functions');
+
+interface KnownGuards extends FunctionGuardsOptions {
+	readonly definitions: readonly NodeId[]
+	readonly guards:      Record<NodeId, FunctionGuards>
+}
+
 /**
  * What each of the `definitions` asks of the calls it returns from, a *necessary* condition: a call that returns normally
  * has passed all of it, with the formals standing for the values they hold at the guard.
@@ -1982,6 +1997,17 @@ function withCandidates(this: void, claims: Readonly<Record<BrandedIdentifier, F
  * @useInstead {@link FunctionSemantics.guards}
  */
 export function guardsOfFunctions(this: void, definitions: readonly NodeId[], graph: DataflowGraph, options: FunctionGuardsOptions = {}): Record<NodeId, FunctionGuards> {
+	const last = graph.derivedUntilChanged<{ known?: KnownGuards }>(LastGuards, () => ({}));
+	const { known } = last;
+	if(known !== undefined && known.ctx === options.ctx && known.natives === options.natives && known.definitions.length === definitions.length && known.definitions.every((d, i) => d === definitions[i])) {
+		return { ...known.guards };
+	}
+	const guards = inferGuardsOfFunctions(definitions, graph, options);
+	last.known = { ctx: options.ctx, natives: options.natives, definitions: definitions.slice(), guards };
+	return { ...guards };
+}
+
+function inferGuardsOfFunctions(this: void, definitions: readonly NodeId[], graph: DataflowGraph, options: FunctionGuardsOptions): Record<NodeId, FunctionGuards> {
 	const state = stateOf(graph, options);
 	const result: Record<NodeId, FunctionGuards> = {};
 	for(const id of definitions) {
@@ -2011,15 +2037,16 @@ export function guardsOfFunctions(this: void, definitions: readonly NodeId[], gr
 
 /** The clauses a function checks itself, per formal they read. */
 export function conditionsPerFormal(this: void, clauses: readonly GuardClause[]): Record<BrandedIdentifier, string[]> {
-	const conditions: Record<BrandedIdentifier, string[]> = {};
+	/* not an object while they are collected, which has something for a formal called `constructor` already */
+	const conditions = new DefaultMap<BrandedIdentifier, string[]>(() => []);
 	for(const { kind, requires, rendered } of clauses) {
 		if(kind === 'explicit') {
 			for(const formal of GuardTerm.formalsOf(requires)) {
-				(conditions[formal] ??= []).push(rendered);
+				conditions.get(formal).push(rendered);
 			}
 		}
 	}
-	return conditions;
+	return Object.fromEntries(conditions.entries());
 }
 
 /** All of the given clauses and those failing cleanly, in R syntax. */

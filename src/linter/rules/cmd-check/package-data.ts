@@ -198,6 +198,7 @@ export const PACKAGE_DATA = {
 		tags:          [LintingRuleTag.CmdCheck],
 		certainty:     LintingRuleCertainty.BestEffort,
 		description:   'Finds problems in `data/` and `R/sysdata.rda`: allowed file types, LazyData, compression, the serialization version R needs, and undocumented data sets.',
-		defaultConfig: () => ({ maxUncompressedSize: 100_000, checkCompaction: true, checkUndocumented: true })
+		defaultConfig: () => ({ maxUncompressedSize: 100_000, checkCompaction: true, checkUndocumented: true }),
+		version:       '1.0.0'
 	}
 } as const satisfies LintingRule<PackageDataResult, PackageDataMetadata, PackageDataConfig>;

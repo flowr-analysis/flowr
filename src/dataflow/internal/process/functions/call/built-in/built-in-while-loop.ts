@@ -15,6 +15,7 @@ import type { PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-
 import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
+import { lazyLog } from '../../../../../../util/log';
 import type { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import { EdgeType } from '../../../../../graph/edge';
 import { ControlFlow } from '../../../../control-flow';
@@ -40,11 +41,10 @@ export function processWhileLoop<OtherInfo>(
 	}
 	const unpackedArgs = args.map(e => RArgument.unnamedValueOf(e));
 	if(unpackedArgs.some(isUndefined)) {
-		dataflowLogger.warn(`While-Loop ${Identifier.toString(name.content)} has empty arguments in ${JSON.stringify(args)}, skipping`);
+		lazyLog(dataflowLogger, 'warn', () => `While-Loop ${Identifier.toString(name.content)} has empty arguments in ${JSON.stringify(args)}, skipping`);
 		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
 	}
 
-	const nameId = name.info.id;
 	const origEnv = data.environment;
 	const values = NodeValue.setOf(unpackedArgs[0]?.info.id, data);
 	const conditionIsAlways = (value: boolean) => values?.elements.every(d => d.type === 'logical' && d.value === value) ?? false;
@@ -67,14 +67,14 @@ export function processWhileLoop<OtherInfo>(
 	const graph = information.graph;
 
 	if(condition !== undefined && conditionIsAlwaysFalse) {
-		graph.addEdge(nameId, condition.entryPoint, EdgeType.Reads);
+		graph.addEdge(rootId, condition.entryPoint, EdgeType.Reads);
 		/* the body never runs, but the condition is still evaluated before the loop is left */
-		ControlFlow.branchesTo(graph, condition, rootId, { id: nameId, when: false });
+		ControlFlow.branchesTo(graph, condition, rootId, { id: rootId, when: false });
 		return {
 			unknownReferences: [],
-			in:                [{ nodeId: nameId, name: name.lexeme, cds: data.cds, type: ReferenceType.Function }],
+			in:                [{ nodeId: rootId, name: name.content, cds: data.cds, type: ReferenceType.Function }],
 			out:               condition.out,
-			entryPoint:        nameId,
+			entryPoint:        rootId,
 			cfgEntry:          ControlFlow.entryOf(condition),
 			cfgExit:           rootId,
 			exitPoints:        [],
@@ -87,12 +87,12 @@ export function processWhileLoop<OtherInfo>(
 	guard(condition !== undefined && body !== undefined, () => `While-Loop ${Identifier.toString(name.content)} has no condition or body, impossible!`);
 	if(ControlFlow.alwaysExits(condition, data.cds)) {
 		dataflowLogger.warn(`While-Loop ${rootId} forces exit in condition, skipping rest`);
-		graph.addEdge(nameId, condition.entryPoint, EdgeType.Reads);
+		graph.addEdge(rootId, condition.entryPoint, EdgeType.Reads);
 		/* the condition's graph went into `graph` already, which a second merge refuses */
 		return { ...condition, graph };
 	}
 
-	const whenTrue: ControlDependency = { id: nameId, when: true };
+	const whenTrue: ControlDependency = { id: rootId, when: true };
 	const cdTrue = [whenTrue];
 	const bodyRead = body.in.concat(body.unknownReferences);
 	applyCdsToAllInGraphButConstants(body.graph, bodyRead, cdTrue);
@@ -104,11 +104,11 @@ export function processWhileLoop<OtherInfo>(
 	linkAmbientStateWithinLoop(graph, bodyRead.concat(condition.in, condition.unknownReferences), body);
 	reapplyLoopExitPoints(body.exitPoints, body.in.concat(body.out, body.unknownReferences), graph);
 	/* as the while-loop always evaluates its condition */
-	graph.addEdge(nameId, condition.entryPoint, EdgeType.Reads);
+	graph.addEdge(rootId, condition.entryPoint, EdgeType.Reads);
 
 	const conditionEntry = ControlFlow.entryOf(condition);
 	ControlFlow.branchesTo(graph, condition, ControlFlow.entryOf(body), whenTrue);
-	ControlFlow.branchesTo(graph, condition, rootId, { id: nameId, when: false });
+	ControlFlow.branchesTo(graph, condition, rootId, { id: rootId, when: false });
 	ControlFlow.continuesWith(graph, body, conditionEntry);
 	ControlFlow.jumpsTo(graph, body, ExitPointType.Next, conditionEntry);
 	ControlFlow.jumpsTo(graph, body, ExitPointType.Break, rootId);
@@ -120,9 +120,9 @@ export function processWhileLoop<OtherInfo>(
 	const loopKill = body.kill?.length ? (conditionIsAlwaysTrue ? body.kill : makeKillsMaybe(body.kill, cdTrue)) : undefined;
 	return {
 		unknownReferences: [],
-		in:                [{ nodeId: nameId, name: name.lexeme, cds: data.cds, type: ReferenceType.Function }, ...remainingInputs],
+		in:                [{ nodeId: rootId, name: name.content, cds: data.cds, type: ReferenceType.Function }, ...remainingInputs],
 		out:               condition.out.concat(body.out),
-		entryPoint:        nameId,
+		entryPoint:        rootId,
 		cfgEntry:          conditionEntry,
 		cfgExit:           rootId,
 		/* unless the body certainly runs, it only jumps away when it runs */

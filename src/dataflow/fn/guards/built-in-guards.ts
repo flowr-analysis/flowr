@@ -22,6 +22,7 @@ import { uniqueArray, uniqueArrayMerge } from '../../../util/collections/arrays'
 import type { Column } from '../../../util/range';
 import { StoredLocation } from './stored-location';
 import { CacheScope, GlobalCaches } from '../../../util/global-caches';
+import { Record } from '../../../util/record';
 
 /**
  * Where a {@link StatedGuards} comes from: read off the closure of a function (by `scripts/gen-base-guards.ts` into the base table, or when the signature
@@ -276,7 +277,7 @@ export function builtInGuards(this: void, name: BrandedIdentifier, pkg: BrandedN
 const builtInGuardsCache = GlobalCaches.map<string, StatedGuards | undefined>('built-in-guards', CacheScope.Process, 16_384);
 
 function readBuiltInGuards(this: void, name: BrandedIdentifier, owner: BrandedNamespace): StatedGuards | undefined {
-	const stored = RBaseGuards()[String(owner)]?.[String(name)];
+	const stored = Record.get(Record.get(RBaseGuards(), owner), name);
 	const read = stored === undefined ? undefined : statedGuardsOfStored(stored, `${String(owner)}::${String(name)}`);
 	return read !== undefined ? { ...read, origin: { source: 'base-table', r: RBaseGuardsVersion, date: RBaseGuardsDate, pkg: owner, version: RBaseGuardsVersion } } : (baseRExportOwner(name) === owner || owner === PkgName.Base ? requirementsOf(name) : undefined);
 }

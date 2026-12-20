@@ -23,8 +23,7 @@ describe('Purrr Formulas', withTreeSitter(ts => {
 			.definedByOnCall('1@.x', '1@df')
 			.reads('2@.x', '1@.x')
 			.definedByOnCall('1@y', '2@2')
-			.calls('1@map', '1@function')
-			.argument('1@map', '1@function'),
+			.addEdge('1@map', '1@function', EdgeType.Reads | EdgeType.Calls | EdgeType.Argument),
 		{ resolveIdsAsCriterion: true, expectIsSubgraph: true }
 	);
 	assertDataflow(label('walk has an invisible return', ['reflection-"computing-on-the-language"']), ts, 'walk(df, function(.x, y)\n.x + y, 2)',

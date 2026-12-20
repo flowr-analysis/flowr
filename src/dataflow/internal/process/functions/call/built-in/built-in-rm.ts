@@ -14,6 +14,7 @@ import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-s
 import type { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
+import { lazyLog } from '../../../../../../util/log';
 import { RNumber } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-number';
 import { Identifier, ReferenceType, type BrandedIdentifier, type IdentifierDefinition } from '../../../../../environments/identifier';
 import type { DataflowGraph } from '../../../../../graph/graph';
@@ -28,6 +29,7 @@ import { Resolve } from '../../../../../environments/resolve-helper';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { ambientWritesOfRelease } from './built-in-ambient-state';
 import { REnvironment } from '../../../../../environments/environment';
+import { Record } from '../../../../../../util/record';
 
 /** The variables an `rm` call targets for removal, and the frame it removes them from. */
 interface RmTargets<OtherInfo> {
@@ -107,7 +109,7 @@ function targetsCurrentFrame<OtherInfo>(
 
 /** The role R's argument matching gives `arg`; anything but an exactly named formal belongs to `...`. */
 function roleOf<OtherInfo>(arg: RArgument<OtherInfo & ParentInformation>): RmFormalRole | 'dots' {
-	return (arg.name === undefined ? undefined : RmFormals[arg.name.content]) ?? 'dots';
+	return (arg.name === undefined ? undefined : Record.get(RmFormals, arg.name.content)) ?? 'dots';
 }
 
 /** Adds the name a single `...` argument (an unquoted symbol or quoted string) refers to. */
@@ -117,7 +119,7 @@ function collectDotArg<OtherInfo>(targets: RmTargets<OtherInfo>, value: RNode<Ot
 	} else if(RString.is(value)) {
 		targets.names.push({ name: value.content.str, nodeId: value.info.id });
 	} else if(value !== undefined) {
-		dataflowLogger.warn(`argument is not a symbol or string in rm, skipping ${JSON.stringify(value)}`);
+		lazyLog(dataflowLogger, 'warn', () => `argument is not a symbol or string in rm, skipping ${JSON.stringify(value)}`);
 		targets.unknown = true;
 	}
 }

@@ -2,12 +2,16 @@ import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { type ControlDependency, ExitPointType } from '../info';
 import { BuiltInProcName } from '../environments/built-in-proc-name';
 import type { CallGraph } from '../graph/call-graph';
+import type { DataflowGraph } from '../graph/graph';
 import { type DataflowGraphVertexArgument, DfgVertex } from '../graph/vertex';
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
+import { RSymbol } from '../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
+import { type BrandedIdentifier, Identifier } from '../environments/identifier';
+import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
-import { ArgProp } from '../environments/built-in-props';
+import { ArgProp, CallProp } from '../environments/built-in-props';
 import { builtInLookup } from '../environments/query-fn-props';
 import type { BuiltInLookup } from './frame-reflection';
 import { namesAnErrorHandler } from './condition-handlers';
@@ -23,7 +27,7 @@ export interface ExceptionPoint {
 export type ExceptionsByFunction = Record<NodeId, ExceptionPoint[]>;
 
 /** Whether the vertex catches an error raised below it, which ends the walk. */
-function catches(vertex: DataflowGraphVertexArgument | undefined, graph: CallGraph, info: BuiltInLookup): boolean {
+export function catches(vertex: DataflowGraphVertexArgument | undefined, graph: Pick<DataflowGraph, 'getVertex' | 'idMap'>, info: BuiltInLookup): boolean {
 	if(!DfgVertex.isFunctionCall(vertex) || !DfgVertex.hasOrigin(vertex, BuiltInProcName.Try)) {
 		return false;
 	}
@@ -35,18 +39,66 @@ function catches(vertex: DataflowGraphVertexArgument | undefined, graph: CallGra
 	return RFunctionCall.is(node) && namesAnErrorHandler(node.arguments);
 }
 
+/** The formal `try`, `tryCatch` and their kin take the code under. */
+const Block: BrandedIdentifier = 'expr';
+
 /** Whether the call is written in the block of a construct catching what it raises, which keeps an error its callee raises from reaching the function around it. */
-function guarded(id: NodeId, graph: CallGraph, info: BuiltInLookup): boolean {
+export function guarded(id: NodeId, graph: Pick<DataflowGraph, 'getVertex' | 'idMap'>, info: BuiltInLookup): boolean {
 	const idMap = graph.idMap;
 	let node = idMap?.get(id);
 	while(idMap !== undefined && node !== undefined && !RFunctionDefinition.is(node)) {
 		const parent = RNode.directParent(node, idMap);
-		if(RArgument.isUnnamed(node) && RFunctionCall.is(parent) && catches(graph.getVertex(parent.info.id), graph, info)) {
+		if(RArgument.is(node) && (node.name === undefined || node.name.content === Block) && RFunctionCall.is(parent) && catches(graph.getVertex(parent.info.id), graph, info)) {
 			return true;
 		}
 		node = parent;
 	}
 	return false;
+}
+
+/** Whether all the call `id` may be of are built-ins of which one raises, where flowR settled that only by linking its name (`h <- stop; h("a")`) or makes the call for what another is handed (`lapply(x, stop)`). */
+function linksToThrower(id: NodeId, graph: CallGraph, info: BuiltInLookup): boolean {
+	const call = graph.getVertex(id);
+	if(!DfgVertex.isFunctionCall(call) || call.origin === 'unnamed' || call.origin.some(o => o !== BuiltInProcName.Function)) {
+		return false;
+	}
+	const targets = graph.edgesFrom(id).keys().filter(t => NodeId.isBuiltIn(t) || DfgVertex.isFunctionDefinition(graph.getVertex(t))).toArray();
+	return targets.every(NodeId.isBuiltIn) && targets.some(t => {
+		const [pkg, fn] = NodeId.toPkgFn(t) ?? [];
+		return ((info(fn === undefined ? NodeId.fromBuiltIn(t) : Identifier.make(fn, pkg))?.props ?? 0) & CallProp.Throws) !== 0;
+	});
+}
+
+/** Whether the call raises what no exit point says: it is linked to a built-in that does, or runs one for what it is handed (`lapply(x, stop)`, `tryCatch(x, warning = stop)`). */
+function runsThrower(call: DataflowGraphVertexArgument, graph: CallGraph, info: BuiltInLookup): boolean {
+	const idMap = graph.idMap;
+	if(idMap === undefined || !DfgVertex.isFunctionCall(call)) {
+		return false;
+	} else if(RFunctionCall.is(idMap.get(call.id)) && linksToThrower(call.id, graph, info)) {
+		return true;
+	}
+	return graph.edgesFrom(call.id).keys().some(id => {
+		const name = idMap.get(id);
+		if(name !== undefined && !((RSymbol.is(name) || RString.is(name)) && idMap.get(name.info.parent ?? '')?.info.parent === call.id)) {
+			return false;
+		}
+		return id !== call.id && linksToThrower(id, graph, info);
+	});
+}
+
+/** Whether the call an exit point sits on is one of a function the program binds to the name of one that raises (`stop <- function(...) 1`), known only once the calls are linked. */
+function isShadowed(id: NodeId, graph: CallGraph, info: BuiltInLookup): boolean {
+	const call = graph.getVertex(id);
+	if(!DfgVertex.isFunctionCall(call)) {
+		return false;
+	} else if(DfgVertex.hasOrigin(call, BuiltInProcName.Apply)) {
+		return !runsThrower(call, graph, info);
+	}
+	/* `rlang::abort` is that of rlang, even within a wrapper of the same name */
+	return Identifier.getNamespace(call.name) === undefined && graph.edgesFrom(id).keys().some(t => {
+		const target = graph.getVertex(t);
+		return NodeId.isWritten(t) && DfgVertex.isFunctionDefinition(target) && (target.cds ?? []).length === 0;
+	});
 }
 
 type Raised = ReadonlyMap<NodeId, ExceptionPoint>;
@@ -104,7 +156,9 @@ export function exceptionsOfFunctions(this: void, ids: Iterable<NodeId>, graph: 
 		}
 		if(DfgVertex.isFunctionDefinition(vertex)) {
 			defs.push(current);
-			own.set(current, new Map(vertex.exitPoints.filter(e => e.type === ExitPointType.Error).map(e => [e.nodeId, { id: e.nodeId, cds: e.cds }])));
+			own.set(current, new Map(vertex.exitPoints.filter(e => e.type === ExitPointType.Error && !isShadowed(e.nodeId, graph, info)).map(e => [e.nodeId, { id: e.nodeId, cds: e.cds }])));
+		} else if(runsThrower(vertex, graph, info)) {
+			own.set(current, new Map([[current, { id: current, cds: vertex.cds }]]));
 		}
 		/* a guarded call is only ever reached through the construct guarding it, which ends the walk of its own */
 		return graph.edgesFrom(current).keys().filter(n => !isGuarded(n));

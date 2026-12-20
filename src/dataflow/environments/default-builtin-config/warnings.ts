@@ -16,7 +16,7 @@ const Coerces: readonly WarnsWhen[] = [{ formal: 'x', notANumber: true }];
 const IntegerBound = 2147483648;
 
 /** The functions of R that surely warn for some values of their arguments, by name. Functions not listed may warn as well (any closure may call `warning`), they are just never sure to. */
-export const RWarnings: Readonly<Record<string, readonly WarnsWhen[]>> = {
+export const RWarnings: ReadonlyMap<string, readonly WarnsWhen[]> = new Map(Object.entries({
 	'warning':    [{ always: true }],
 	'as.numeric': Coerces,
 	'as.double':  Coerces,
@@ -33,7 +33,7 @@ export const RWarnings: Readonly<Record<string, readonly WarnsWhen[]>> = {
 	'max':       [{ noArguments: true }], 'min':       [{ noArguments: true }],
 	/* object 'x' not found */
 	'rm':        [{ removesUnbound: true }]
-};
+}));
 
 /** Whether the scalar `value` of an argument makes `when` hold, `undefined` for a condition on no argument. */
 export function warnsFor(when: WarnsWhen, value: string | number): boolean | undefined {

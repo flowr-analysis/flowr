@@ -389,6 +389,7 @@ export const PACKAGE_STRUCTURE = {
 			builtPackage:          false,
 			leftoverExtensions:    ['log', 'aux', 'bbl', 'blg', 'dvi', 'toc', 'out', 'Rd', 'Rout', 'dbj', 'drv', 'ins'],
 			docDirsNotInstalled:   ['auto', 'Bilder', 'fig', 'figs', 'figures', 'Figures', 'img', 'images', 'JSSstyle', 'jssStyle', 'screenshots2', 'src', 'tex', 'tmp']
-		})
+		}),
+		version: '1.0.0'
 	}
 } as const satisfies LintingRule<PackageStructureResult, PackageStructureMetadata, PackageStructureConfig>;

@@ -17,6 +17,7 @@ import { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
 import { RParameter } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
 import { RFunctionDefinition } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { at, type CmdCheckResult, packageInfo, printer } from './cmd-check-util';
+import { Record } from '../../../util/record';
 
 export interface TrueFalseAbbreviationResult extends CmdCheckResult {
 	/** the abbreviation used */
@@ -89,7 +90,7 @@ export const TRUE_FALSE_ABBREVIATION = {
 				continue;
 			}
 			const name = Identifier.getName(node.content);
-			const replacement = Abbreviations[name];
+			const replacement = Record.get(Abbreviations, name);
 			const loc = SourceLocation.fromNode(node);
 			if(replacement === undefined || Identifier.getNamespace(node.content) !== undefined || loc === undefined || !pkg.isPackageCode(node.info.file)) {
 				continue;
@@ -133,6 +134,7 @@ export const TRUE_FALSE_ABBREVIATION = {
 		/* R CMD check only runs `checkTnF` for a package without a NAMESPACE, which no current package is */
 		activeByDefault: false,
 		description:     'Finds `T` and `F` used for `TRUE` and `FALSE`, and top-level definitions of `T` or `F`. Off by default, as R only checks this for packages without a NAMESPACE.',
-		defaultConfig:   () => ({ reportRedefinitions: true })
+		defaultConfig:   () => ({ reportRedefinitions: true }),
+		version:         '1.0.0'
 	}
 } as const satisfies LintingRule<TrueFalseAbbreviationResult, TrueFalseAbbreviationMetadata, TrueFalseAbbreviationConfig>;

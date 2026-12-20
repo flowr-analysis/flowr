@@ -20,6 +20,7 @@ import type { DecodedFunction } from '../../project/sigdb/decode';
 
 /**
  * The one helper to ask what a function *does*: what it makes of its arguments, what it may raise, which formals it forces, and what it declares as a class.
+ * Imported helper objects are getters: import cycles may load this module before them, and a plain property would keep the `undefined` it saw then.
  * @helper api
  */
 export const FunctionSemantics = {
@@ -55,29 +56,49 @@ export const FunctionSemantics = {
 	/** What a function of the base packages asks for, what the signature database answers as {@link DecodedFunction.guards} as well. */
 	builtInGuards,
 	/** What a function asks of its calls by name, definition, or call, and what a call breaks of it, see {@link CallContracts}. */
-	contracts:       CallContracts,
+	get contracts() {
+		return CallContracts;
+	},
 	/** The reflective argument bits of one definition. */
 	frameReflection: reflectiveRolesOf,
 	/** What one *call* of a function means: what flowR states about it, how R binds its arguments, and which of them it does not simply evaluate. */
 	call:            {
 		/** What flowR states a call does (it reads a file, it asks the user, ...). */
-		props:       CallProps,
+		get props() {
+			return CallProps;
+		},
 		/** The formals a built-in declares. */
-		signature:   FnSig,
+		get signature() {
+			return FnSig;
+		},
 		/** The same as {@link FunctionSemantics.call.props}, for one argument. */
-		argument:    ArgProps,
+		get argument() {
+			return ArgProps;
+		},
 		/** R's argument matching -- exact, then partial, then positional. */
-		match:       MatchArgs,
+		get match() {
+			return MatchArgs;
+		},
 		/** Who calls a function the program defines and what a call stands for once the parameters it hands on are replaced, see {@link CallSites}. */
-		sites:       CallSites,
+		get sites() {
+			return CallSites;
+		},
 		/** The arguments a call does not evaluate. */
-		nse:         Nse,
+		get nse() {
+			return Nse;
+		},
 		/** The expressions it quotes instead. */
-		quoted:      Quoted,
+		get quoted() {
+			return Quoted;
+		},
 		/** The ones it evaluates at a time flowR cannot pin down. */
-		deferred:    Deferred,
+		get deferred() {
+			return Deferred;
+		},
 		/** The calls that change the environment in ways flowR cannot follow. */
-		unsupported: UnsupportedFunctions
+		get unsupported() {
+			return UnsupportedFunctions;
+		}
 	},
 	/** What the project declares as a class, and how those relate. */
 	classes: {

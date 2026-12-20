@@ -1,10 +1,11 @@
 import type { Writable } from 'ts-essentials';
+import { PromiseOrder } from './transitive-side-effects';
 import { type DataflowProcessorInformation, processDataflowFor } from '../../../../../processor';
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { convertFnArguments } from '../common';
 import { ControlFlow } from '../../../../control-flow';
 import { type DataflowInformation, ExitPointType, happensInEveryBranch, overwriteExitPoints } from '../../../../../info';
-import { bindAccessedField, getAllLinkedFunctionDefinitions, linkCircularRedefinitionsWithinALoop, linkInputs, linkInstanceReads, produceNameSharedIdMap, readsOfUncalledClosures } from '../../../../linker';
+import { accessedFieldName, bindAccessedField, getAllLinkedFunctionDefinitions, LinkedFunctionResolver, linkCircularRedefinitionsWithinALoop, linkInputs, linkInstanceReads, produceNameSharedIdMap, readsOfUncalledClosures } from '../../../../linker';
 import { deferredEnvOps, linkCallerFrameWrites } from './built-in-deferred-env-ops';
 import { processKnownFunctionCall } from '../known-call-handling';
 import { guard, isNotUndefined } from '../../../../../../util/assert';
@@ -12,6 +13,7 @@ import { dataflowLogger } from '../../../../../logger';
 import type { AstIdMap, ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { resolveListToEnvState } from './built-in-list';
 import { resolveClassMethodsToEnvState } from './built-in-class-generator';
+import { RAccess } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { EmptyArgument, type PotentiallyEmptyRArgument, RFunctionCall } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
@@ -50,8 +52,11 @@ import { addS3GenericsOfMethod, groupGenericOf, S3Groups, s3MethodPrefixesOf, s4
 import { InternalGenerics, RGenerics } from '../../../../../environments/default-builtin-config';
 import { RPrimitives } from '../../../../../../data/r-primitives.generated';
 import { DotsParameterName } from '../../../../../../util/arg-matching';
-import { DefaultMap, memoize } from '../../../../../../util/collections/defaultmap';
+import { ReachSummaries } from '../../../../../../util/fixpoint';
+import { Monoid } from '../../../../../../util/monoid';
+import { DefaultMap, getOrSet, memoize } from '../../../../../../util/collections/defaultmap';
 import { Dataflow } from '../../../../../graph/df-helper';
+import { AnalysisPhase } from '../../../../../../project/analysis-progress';
 
 /** Process a function definition, i.e., `function(a, b) { ... }` */
 export function processFunctionDefinition<OtherInfo>(name: RSymbol<OtherInfo & ParentInformation>, args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], rootId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): DataflowInformation {
@@ -124,7 +129,7 @@ export function processFunctionDefinition<OtherInfo>(name: RSymbol<OtherInfo & P
 	const readInBody = body.in.concat(body.unknownReferences);
 
 	// there is no uncertainty regarding the arguments, as if a function header is executed, so is its body
-	const remainingRead = linkInputs(readInBody, paramsEnvironments, readInParameters.slice(), body.graph, true /* functions do not have to be called */);
+	let remainingRead = linkInputs(readInBody, paramsEnvironments, readInParameters.slice(), body.graph, true /* functions do not have to be called */);
 
 	// functions can be called multiple times, so a global effect must link as if executed in a loop
 	if(remainingRead.length > 0) {
@@ -138,6 +143,14 @@ export function processFunctionDefinition<OtherInfo>(name: RSymbol<OtherInfo & P
 	}
 
 	subgraph.mergeWith(body.graph, true, true);
+
+	/* a default sees nothing outside if the body surely binds the name before it forces the default */
+	const order = new PromiseOrder(subgraph, idMap);
+	const openInDefaults = new Set(readInParameters.map(r => r.nodeId));
+	remainingRead = remainingRead.filter(({ nodeId, name: read }) => {
+		const parameter = openInDefaults.has(nodeId) && read !== undefined ? idMap.get(RNode.findEnclosing(nodeId, idMap, RParameter.is) ?? '') : undefined;
+		return !RParameter.is(parameter) || order.lastWriteBeforeDefault(rootId, parameter.name.info.id, Identifier.getName(read as Identifier), BuiltInProcName.Assignment, BuiltInProcName.SuperAssignment) < 0;
+	});
 
 	for(const param of parameters) {
 		const parameter = param !== EmptyArgument && RParameter.is(param.value) ? param.value : undefined;
@@ -432,17 +445,7 @@ function callsWithinBody(fn: NodeId, graph: DataflowGraph): NodeId[] | undefined
 
 /** Whether an enclosing scope binds the name of a call within a closure before the closure exists, see {@link boundBeforeClosure}: then the call reaches only what its reads do, and never looks further out, whatever the end of the script binds there. */
 export function callBoundInScope(call: NodeId, graph: DataflowGraph): boolean {
-	return !graph.isRoot(call) && nameReadsOf(call, graph).some(r => boundBeforeClosure(r, call, graph));
-}
-
-/**
- * The definitions the name of `call` reads, without what else it reads: the methods a built-in runs (`[.cls` for `x[i]`)
- * and what they return, which say nothing about what the name is bound to.
- */
-export function nameReadsOf(call: NodeId, graph: DataflowGraph): NodeId[] {
-	const vertex = graph.getVertex(call);
-	const name = DfgVertex.isFunctionCall(vertex) && vertex.name !== undefined ? String(Identifier.getName(vertex.name)) : undefined;
-	return Dataflow.targetsOf(graph, call, EdgeType.Reads).filter(r => name === undefined || NodeId.recoverBareName(r, graph.idMap) === name);
+	return !graph.isRoot(call) && Dataflow.nameReadsOf(call, graph).some(r => boundBeforeClosure(r, call, graph));
 }
 
 /** Whether the local definition `def` is made before the closure holding the read `read` is created, on every way there: `h <- function() 2; g <- function() h()` binds `h` in the scope before `g` exists, so no call of `g` looks past the scope for it. */
@@ -767,10 +770,14 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 	const { shadowing, generics } = namesShadowingBuiltIns(outEnvironment, graph);
 	let rootDefinitions: DefaultMap<BrandedIdentifier, NodeId[]> | undefined;
 	const calls = graph.verticesOfType(VertexType.FunctionCall).toArray();
+	const nested = calls.filter(([id]) => !graph.isRoot(id));
 	/* the calls that wait for the parameters they call through to be bound, and whether a call was linked since they began to */
 	let waiting: typeof calls = [];
 	let linked = false;
 	const lifted: [NodeId, IdentifierReference, NodeId][] = [];
+	const openReadsOf = new Map<NodeId, readonly IdentifierReference[]>();
+	/* the functions the name of a nested call stands for at the calls of the function it is in, as far as the end of the script binds it to others */
+	const boundWhereCalled = new Map<NodeId, Set<NodeId>>();
 	const handingOnDots: [readonly FunctionArgument[], readonly RParameter<ParentInformation>[]][] = [];
 	const enclosingOf = memoize((id: NodeId) => graph.idMap === undefined ? undefined : RNode.strictlyEnclosingFunction(id, graph.idMap));
 	const runsOnceAt = memoize((id: NodeId) => ProgramOrder.runsOnceAt(id, graph));
@@ -807,6 +814,7 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 			namedNextCalls.set(fn, [...namedNextCalls.get(fn) ?? [], id]);
 		}
 	}
+	const shadowedLookups = new Set<NodeId>();
 	/* the dispatches, decided once the calls they may reach are linked */
 	const deferred = new Set<NodeId>();
 	let dispatching: typeof calls = [];
@@ -822,10 +830,21 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 				calls.push(...dispatching);
 				dispatching = [];
 			} else {
-				break;
+				linkLiftedReads(graph, lifted, topLevelCallsRunning(graph, enclosingOf), outEnvironment, environmentAt, runsOnceAt);
+				/* nothing links while looking for what is missing, so the walks are shared */
+				const resolver = new LinkedFunctionResolver(graph);
+				for(const call of nested) {
+					if(missesTargets(call[0], graph, resolver, boundWhereCalled)) {
+						calls.push(call);
+					}
+				}
+				if(i === calls.length) {
+					break;
+				}
 			}
 			linked = false;
 		}
+		ctx.progress?.(AnalysisPhase.Linking, { done: i, total: calls.length });
 		const [id, vertex] = calls[i];
 		const { onlyBuiltin, name, args, origin } = vertex;
 		if(name === undefined) {
@@ -833,12 +852,17 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 		}
 		if(isComputedLookup(vertex, graph)) {
 			/* the parameters the name reads are bound only once the calls handing them down are linked */
-			if(linkComputedLookup(graph, vertex, environmentAt(id), ctx, runsOnceAt(id))) {
-				linked = true;
-			} else {
+			/* a function of the program may shadow the lookup, so link it below as well, once, as that lets the lookups waiting try again */
+			const shadowed = origin.includes(BuiltInProcName.Function) && !shadowedLookups.has(id);
+			if(!linkComputedLookup(graph, vertex, environmentAt(id), ctx, runsOnceAt(id))) {
 				waiting.push(calls[i]);
+			} else if(!shadowed) {
+				linked = true;
 			}
-			continue;
+			if(!shadowed) {
+				continue;
+			}
+			shadowedLookups.add(id);
 		}
 		/* a method the code binds by a name we cannot tell may be one the call dispatches to, a function nothing resolves is just one we cannot see */
 		if(unknownMethodsAt.some(at => !ProgramOrder.definedLater(at, ProgramOrder.runsWithin(id, graph), graph)) && ((handsObjects(vertex, graph.idMap) && runWithin(name).length > 0) || CallProps.hasAny(fnPropsOf(name, environmentAt(id), databaseInfoOf), CallProp.Generic))) {
@@ -860,7 +884,11 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 		/* the dispatch is decided anew, from every method the name may reach */
 		delete (vertex as Partial<Writable<typeof vertex>>).ruledOut;
 		delete (vertex as Partial<Writable<typeof vertex>>).ruledOutAt;
-		const targets = new Set(callBoundInScope(id, graph) ? linkedFunctionIds(new Set(nameReadsOf(id, graph)), graph) : Dataflow.callTargetsOf(id, graph, effectiveEnvironment));
+		const targets = new Set(callBoundInScope(id, graph) ? linkedFunctionIds(new Set(Dataflow.nameReadsOf(id, graph)), graph) : Dataflow.callTargetsOf(id, graph, effectiveEnvironment));
+		boundWhereCalled.get(id)?.forEach(t => targets.add(t));
+		if(!targets.values().some(t => NodeId.isBuiltIn(t) || DfgVertex.isFunctionDefinition(graph.getVertex(t)))) {
+			functionsHeldByCallee(id, graph).forEach(t => targets.add(t));
+		}
 		/* a dispatch depends on the classes of its arguments, so it waits for the value flow to be linked */
 		const dispatches = origin.includes(BuiltInProcName.S3Dispatch) || narrower.reachesS4Method(targets) || mayDispatch && dispatchesOnClass(name, effectiveEnvironment, databaseInfoOf);
 		if(dispatches && !deferred.has(id)) {
@@ -980,7 +1008,9 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 				linkInstanceReads(graph, vertex, targetVertex, effectiveEnvironment, graph.idMap);
 			}
 			const readWhereCalled = graph.idMap === undefined ? undefined : readsOfUncalledClosures(target, targetVertex.subflow, graph, graph.idMap);
-			targetVertex.subflow.in = resolveIngoingRefs(targetVertex.subflow.in, effectiveEnvironment, (ingoing, found) => {
+			/* every call of a function binds its open reads, not just the first one settling them */
+			const openReads = getOrSet(openReadsOf, target, () => targetVertex.subflow.in);
+			targetVertex.subflow.in = resolveIngoingRefs(openReads, effectiveEnvironment, (ingoing, found) => {
 				if(readWhereCalled?.(ingoing.nodeId)) {
 					return false;
 				}
@@ -1002,8 +1032,8 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 					lifted.push([enclosing, ingoing, target]);
 					return false;
 				}
-				/* only writes from within functions (`<<-`) are left, and the call may run before them, seeing what they replace */
-				if(resolved.every(d => !graph.isRoot(d.nodeId)) && ingoing.name !== undefined) {
+				/* only writes from within functions (`<<-`) are left, and the call may run before them, seeing what they replace; `pkg::name` reads none of them */
+				if(ingoing.name !== undefined && Identifier.getNamespace(ingoing.name) === undefined && resolved.every(d => !graph.isRoot(d.nodeId))) {
 					rootDefinitions ??= Dataflow.definitionsByName(graph);
 					for(const def of rootDefinitions.get(Identifier.getName(ingoing.name)).filter(d => graph.isRoot(d))) {
 						graph.addEdge(ingoing.nodeId, def, EdgeType.Reads);
@@ -1055,7 +1085,6 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 	}
 	FunctionSemantics.call.match.unforceUnreadDots(graph);
 	const topLevelCallsOf = topLevelCallsRunning(graph, enclosingOf);
-	linkLiftedReads(graph, lifted, topLevelCallsOf, environmentAt, runsOnceAt);
 	linkStateReadsToUnknownMethods(graph, runsUnknownMethod, unknownMethodsAt, enclosingOf, topLevelCallsOf);
 	/* a method only a next-method call reaches is linked by no call that resolves what it reads */
 	const called = new Set(graph.verticesOfType(VertexType.FunctionCall).filter(([, v]) => !DfgVertex.hasOrigin(v, BuiltInProcName.S3DispatchNext)).flatMap(([id]) => Dataflow.targetsOf(graph, id, EdgeType.Calls)));
@@ -1170,32 +1199,69 @@ function linkStateReadsToUnknownMethods(graph: DataflowGraph, calls: ReadonlySet
 
 /** The top-level calls that run a definition, through the calls of the functions that enclose its calls. */
 function topLevelCallsRunning(graph: DataflowGraph, enclosingOf: (id: NodeId) => NodeId | undefined): (definition: NodeId) => ReadonlySet<NodeId> {
-	return memoize((start: NodeId) => {
-		const calls = new Set<NodeId>();
-		const definitions = new Set<NodeId>([start]);
-		for(const definition of definitions) {
-			for(const call of Dataflow.sourcesOf(graph, definition, EdgeType.Calls)) {
-				if(!DfgVertex.isFunctionCall(graph.getVertex(call))) {
-					continue;
-				}
-				const outer = graph.isRoot(call) ? undefined : enclosingOf(call);
-				if(outer === undefined) {
-					calls.add(call);
-				} else {
-					definitions.add(outer);
-				}
+	const callerOf = (call: NodeId) => graph.isRoot(call) ? undefined : enclosingOf(call);
+	const callsOf = memoize((definition: NodeId) => Dataflow.callsThatMayRun(definition, graph));
+	const summaries = new ReachSummaries<NodeId, ReadonlySet<NodeId>>(
+		definition => new Set(callsOf(definition).values().map(callerOf).filter(isNotUndefined)),
+		definition => new Set(callsOf(definition).values().filter(c => callerOf(c) === undefined)),
+		Monoid.set()
+	);
+	return definition => summaries.of(definition);
+}
+
+/** Adds to `found` the functions the name of `call` is bound to where its function is called but which it has no link to yet, and returns whether there are new ones. */
+function missesTargets(call: NodeId, graph: DataflowGraph, resolver: LinkedFunctionResolver, found: Map<NodeId, Set<NodeId>>): boolean {
+	const vertex = graph.getVertex(call);
+	if(!DfgVertex.isFunctionCall(vertex) || DfgVertex.hasOrigin(vertex, BuiltInProcName.S3Dispatch)) {
+		return false;
+	}
+	const bindings = Dataflow.nameReadsOf(call, graph, EdgeType.Reads | EdgeType.DefinedByOnCall).filter(d => DfgVertex.isVariableDefinition(graph.getVertex(d)));
+	let missed = false;
+	for(const { id } of bindings.length === 0 ? [] : resolver.resolve(new Set(bindings))[0]) {
+		if(!Dataflow.hasEdge(graph, call, id, EdgeType.Calls) && !vertex.ruledOut?.includes(id) && !found.get(call)?.has(id)) {
+			getOrSet(found, call, () => new Set<NodeId>()).add(id);
+			missed = true;
+		}
+	}
+	return missed;
+}
+
+/** The functions in the value a call accesses for its function (`mk()$h(1)`), any of which it may run if the access does not tell which. */
+function functionsHeldByCallee(call: NodeId, graph: DataflowGraph): NodeId[] {
+	const accesses = new Set(DfgVertex.hasOrigin(graph.getVertex(call), BuiltInProcName.Unnamed) ? Dataflow.targetsOf(graph, call, EdgeType.Reads).filter(isAccess) : []);
+	const held = new Set<NodeId>();
+	for(const access of accesses) {
+		const node = graph.idMap?.get(access);
+		const field = RAccess.is(node) ? accessedFieldName(RArgument.valueOf(node.access[0]), RAccess.isNamed(node)) : undefined;
+		for(const from of Dataflow.targetsOf(graph, access, EdgeType.Returns)) {
+			if(isAccess(from)) {
+				accesses.add(from);
+				continue;
+			}
+			for(const source of Dataflow.valueSources(from, graph) ?? [from]) {
+				const list = graph.getVertex(source);
+				const entry = field !== undefined && DfgVertex.isFunctionCall(list) && DfgVertex.hasOrigin(list, BuiltInProcName.List) ? list.args.find(a => FunctionArgument.hasName(a, field)) : undefined;
+				held.add((entry && FunctionArgument.getReference(entry)) ?? source);
 			}
 		}
-		return calls;
-	});
+	}
+	return held.size === 0 ? [] : linkedFunctionIds(held, graph);
+
+	function isAccess(id: NodeId): boolean {
+		return DfgVertex.hasOrigin(graph.getVertex(id), BuiltInProcName.Access);
+	}
 }
 
 /** Resolves each global read of a nested call where the enclosing function is called. */
-function linkLiftedReads(graph: DataflowGraph, lifted: [NodeId, IdentifierReference, NodeId][], topLevelCallsOf: (definition: NodeId) => ReadonlySet<NodeId>, environmentAt: (call: NodeId) => REnvironmentInformation, runsOnceAt: (call: NodeId) => RNode<ParentInformation> | undefined): void {
+function linkLiftedReads(graph: DataflowGraph, lifted: [NodeId, IdentifierReference, NodeId][], topLevelCallsOf: (definition: NodeId) => ReadonlySet<NodeId>, outEnvironment: REnvironmentInformation, environmentAt: (call: NodeId) => REnvironmentInformation, runsOnceAt: (call: NodeId) => RNode<ParentInformation> | undefined): void {
 	/* a call reads several states under its own id (`#wd`, `#file:f`), so a read is told apart by its name as well */
 	const seen = new DefaultMap<NodeId, DefaultMap<NodeId, Set<string>>>(() => new DefaultMap(() => new Set()));
-	for(let next = lifted.pop(); next !== undefined; next = lifted.pop()) {
-		const [definition, read, holder] = next;
+	/* what a read sees at a call does not depend on the functions between the two */
+	const linkedAt = new DefaultMap<NodeId, DefaultMap<string, Set<NodeId>>>(() => new DefaultMap(() => new Set()));
+	/* every call sees bindings of the same few functions, and the edges added here leave from the read and the calls, which a walk for the functions a binding holds only passes through to what they return */
+	const methodsOf = memoize((d: NodeId) => linkedFunctionIds(new Set([d]), graph));
+	let rootDefinitions: DefaultMap<BrandedIdentifier, NodeId[]> | undefined;
+	for(const [definition, read, holder] of lifted) {
 		if(read.name === undefined) {
 			continue;
 		}
@@ -1212,9 +1278,19 @@ function linkLiftedReads(graph: DataflowGraph, lifted: [NodeId, IdentifierRefere
 				graph.addEdge(read.nodeId, write, EdgeType.Reads);
 			}
 		}
-		/* every call sees bindings of the same few functions, and the edges added here leave from the read and the calls, which a walk for the functions a binding holds only passes through to what they return */
-		const methodsOf = memoize((d: NodeId) => linkedFunctionIds(new Set([d]), graph));
-		for(const call of topLevelCallsOf(definition)) {
+		const calls = topLevelCallsOf(definition);
+		const linked = linkedAt.get(read.nodeId).get(name);
+		for(const call of calls) {
+			if(linked.has(call)) {
+				continue;
+			}
+			linked.add(call);
+			const site = graph.getVertex(call);
+			/* a built-in handed the function keeps no environment, so it may see whatever is bound before it */
+			if(DfgVertex.isFunctionCall(site) && site.environment === undefined) {
+				linkEarlierBindings(read.nodeId, Identifier.getName(read.name), call);
+				continue;
+			}
 			const found = Resolve.byNameAndType(read.name, environmentAt(call), read.type);
 			const resolved = found && withoutExcludedMethods(read, found, graph, methodsOf);
 			const target = graph.getVertex(holder);
@@ -1226,6 +1302,21 @@ function linkLiftedReads(graph: DataflowGraph, lifted: [NodeId, IdentifierRefere
 					graph.addEdge(read.nodeId, nodeId, EdgeType.Reads);
 					graph.addEdge(call, nodeId, EdgeType.DefinesOnCall);
 				}
+			}
+		}
+		/* a function nothing calls runs, if at all, once the code is done */
+		for(const { nodeId } of calls.size === 0 ? Resolve.byNameAndType(read.name, outEnvironment, read.type) ?? [] : []) {
+			if(!NodeId.isBuiltIn(nodeId)) {
+				graph.addEdge(read.nodeId, nodeId, EdgeType.Reads);
+			}
+		}
+	}
+
+	function linkEarlierBindings(read: NodeId, name: BrandedIdentifier, call: NodeId): void {
+		rootDefinitions ??= Dataflow.definitionsByName(graph);
+		for(const def of rootDefinitions.get(name)) {
+			if(graph.isRoot(def) && !ProgramOrder.definedLater(def, runsOnceAt(call), graph)) {
+				graph.addEdge(read, def, EdgeType.Reads);
 			}
 		}
 	}
@@ -1310,13 +1401,16 @@ function linkParameterReadToBodyWrites(graph: DataflowGraph, read: IdentifierRef
 	return true;
 }
 
-/** Binds the parameter reads `readInParameters` within the parameters, else to the body writes they may see; returns those still unresolved. */
+/** Binds the parameter reads `readInParameters` within the parameters, else to the writes of the `body` they may see; returns those that may (also) read what is outside of the function. */
 function findPromiseLinkagesForParameters(parameters: DataflowGraph, readInParameters: readonly IdentifierReference[], parameterEnvs: REnvironmentInformation, writesByName: ReadonlyMap<Identifier, IdentifierReference[]>): IdentifierReference[] {
 	return readInParameters.filter(read => {
 		const resolved = read.name ? Resolve.byNameAndType(read.name, parameterEnvs, read.type) : undefined;
 		for(const { nodeId } of resolved ?? []) {
 			parameters.addEdge(read.nodeId, nodeId, EdgeType.Reads);
 		}
-		return resolved === undefined && !linkParameterReadToBodyWrites(parameters, read, writesByName);
+		if(resolved === undefined) {
+			linkParameterReadToBodyWrites(parameters, read, writesByName);
+		}
+		return resolved === undefined;
 	});
 }

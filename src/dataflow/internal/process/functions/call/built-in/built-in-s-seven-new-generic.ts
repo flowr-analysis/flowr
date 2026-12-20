@@ -174,12 +174,8 @@ function linkWrappedFunction<OtherInfo>(
 	info.graph.addEdge(body, resolved.functionId, EdgeType.Reads | EdgeType.Calls);
 }
 
-/**
- * Node-id suffix of the `fun = function(...) S7_dispatch()` argument flowR synthesizes for S7 calls that do not
- * carry one (`new_class`, `new_generic`, ...). It stands for no argument in the source, so consumers that reason
- * about how the *code* calls a function (e.g. matching a call against a package's signature history) must skip it.
- */
-export const S7SyntheticFunArgSuffix = '-s7-new-generic-fun-arg';
+/** Node-id suffix of the `fun = function(...) S7_dispatch()` argument flowR synthesizes for S7 calls that do not carry one, which is no argument of the call as written. */
+const S7SyntheticFunArgSuffix = '-s7-new-generic-fun-arg';
 
 /** Synthesizes the argument `fun = function([dispatch_args], ...) S7_dispatch()`, returning it and the id of its value. */
 function makeS7DispatchFDef<OtherInfo>(name: RSymbol<ParentInformation>, names: (string | undefined)[], rootId: NodeId, args: number, idMap: AstIdMap): [RArgument<OtherInfo & ParentInformation>, NodeId] {

@@ -11,6 +11,7 @@ import { PrimitiveLanguageGuardFacts } from './guards-primitive-lang';
 import { PrimitiveOpsGuardFacts } from './guards-primitive-ops';
 import { RGroupGenerics } from '../group-generics';
 import { Atomic, Computes, dispatched, each, fails, is, not, Numeric, Returns } from './guard-builders';
+import { Record } from '../../../util/record';
 
 const { Null, Logical, Integer, Double, Complex, Character, Raw, List, Pairlist, Function: Fn, Environment, Symbol, Language, Expression, Other } = RValueType;
 
@@ -220,8 +221,10 @@ export const GuardDefinitions = [
 	fn(pkg(PkgName.Rlang, 'arg_match', 'arg_match0', 'check_required'), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Throws }),
 	fn(pkg(PkgName.Rlang, 'env_poke', 'env_bind', 'caller_env', 'current_env'), BuiltInProcName.DefaultReadAllArgs, { libFn: true }),
 	fn(pkg(PkgName.Vctrs, 'vec_size'), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Pure, sig: sig({ x: Forced.Value }) }),
-	fn(pkg(PkgName.Vctrs, 'vec_recycle'), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Pure, sig: sig({ x: Forced.Value, size: Forced.Value }) }),
-	fn(pkg(PkgName.Vctrs, 'vec_recycle_common', 'vec_size_common'), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Pure, sig: sig({ '...': Forced.Value, '.size': Forced.Value }) }),
+	fn(pkg(PkgName.Vctrs, 'vec_recycle'), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Pure, sig: sig({ x: Forced.Value, size: Forced.Value, '...': ArgProp.Forced, 'x_arg': 0, call: 0 }) }),
+	/* what follows the `...` is named in full, as a name not listed is taken for one of the values recycled */
+	fn(pkg(PkgName.Vctrs, 'vec_recycle_common'), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Pure, sig: sig({ '...': Forced.Value, '.size': Forced.Value, '.arg': 0, '.call': 0 }) }),
+	fn(pkg(PkgName.Vctrs, 'vec_size_common'), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Pure, sig: sig({ '...': Forced.Value, '.size': Forced.Value, '.absent': 0, '.arg': 0, '.call': 0 }) }),
 	fn(pkg(PkgName.Tibble, 'tibble_row'), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Pure, markArgsAsMasked: NseArguments.All }),
 	fn(pkg('checkmate', ...Object.keys(CheckmateChecks).flatMap(name => [snakeCased(name), camelCased(name)])), BuiltInProcName.DefaultReadAllArgs, { libFn: true, props: CallProp.Invisible | CallProp.Throws })
 ] as const satisfies AnyBuiltInDefinition[];
@@ -236,7 +239,7 @@ export function markGuards(definitions: BuiltInDefinitions): BuiltInDefinitions 
 		const guards = Object.fromEntries((def.names as readonly Identifier[]).flatMap(id => {
 			const namespace = Identifier.getNamespace(id) ?? PkgName.Base;
 			const name = named(Identifier.getName(id));
-			const facts = GuardFactsOfPackages[namespace]?.[name];
+			const facts = Record.get(Record.get(GuardFactsOfPackages, namespace), name);
 			return facts === undefined ? [] : [[name, AttachedBasePackageSet.has(namespace) ? facts : { ...facts, pkg: namespace }]];
 		}));
 		if(Object.keys(guards).length === 0) {

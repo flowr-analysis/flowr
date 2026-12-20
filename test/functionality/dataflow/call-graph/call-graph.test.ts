@@ -10,6 +10,7 @@ import {
 import { NodeId } from '../../../../src/r-bridge/lang-4.x/ast/model/processing/node-id';
 import { BuiltInProcName } from '../../../../src/dataflow/environments/built-in-proc-name';
 import { SlicingCriterion } from '../../../../src/slicing/criterion/parse';
+import { SourceRange } from '../../../../src/util/range';
 import { analyze } from '../../_helper/analyzer';
 
 assumeLoadedPackages('R6');
@@ -403,5 +404,20 @@ f.numeric <- function(x) {
 		const { idMap } = await analyzer.normalize();
 		const unreachable = new Set((await analyzer.query({ type: 'call-graph', reportUnreachable: true })).unreachable);
 		assert.isFalse(unreachable.has(SlicingCriterion.parse('1:22', idMap)), 'inner function');
+	});
+
+	/* after `assign(nm, v)` any later call may run a method we cannot see, so the calls read each other for their order, which says nothing of what they call */
+	describe('an earlier call is not where a later one has its function from', () => {
+		async function calledBy(code: string, criterion: SlicingCriterion): Promise<readonly NodeId[]> {
+			const analyzer = await analyze(ts, code);
+			const { idMap } = await analyzer.normalize();
+			return (await analyzer.callGraph()).edgesFrom(SlicingCriterion.parse(criterion, idMap)).keys().toArray().filter(id => !NodeId.isBuiltIn(id)).map(id => `${SourceRange.getStartLine(idMap.get(id)?.location)}@${NodeId.recoverName(id, idMap)}`);
+		}
+		const Program = 'start <- function(x) "s"\nassign(nm, v)\nfs <- c(start, y)\nlength(y)\nflag <- function(x) length(x) == 1\nflag(y)\nis.na(y)\nstart(y)';
+		test.each([
+			['4@length', []], ['5@length', []], ['7@is.na', []], ['5@==', ['5@length']], ['6@flag', ['5@function', '5@==']], ['8@start', ['1@function']]
+		] as const)('%s', async(call, expected) => {
+			assert.sameMembers([...await calledBy(Program, call)], [...expected]);
+		});
 	});
 }));

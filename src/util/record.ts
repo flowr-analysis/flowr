@@ -1,3 +1,5 @@
+import type { BrandedIdentifier, BrandedNamespace } from '../dataflow/environments/identifier';
+
 /**
  * Helper for transforming records.
  * @helper output
@@ -9,8 +11,18 @@ export const Record = {
 	 * @param object - The record to check the key for.
 	 * @param key    - The ley to check for.
 	 */
-	has<K extends string>(this: void, object: Partial<Record<K, unknown>>, key: string): key is K {
+	has<K extends string>(this: void, object: Partial<Record<K, unknown>>, key: BrandedIdentifier | BrandedNamespace): key is K {
 		return Object.hasOwn(object, key);
+	},
+	/**
+	 * The value a record itself has for `key`, `undefined` if it has none (or there is no record).
+	 * Look a name of the analyzed code up like this and never with `object[key]`: every object inherits `toString`, `constructor`, ...,
+	 * and these are function, parameter, and package names like any other.
+	 * @param object - The record to look the key up in.
+	 * @param key    - The key to look up.
+	 */
+	get<V>(this: void, object: Readonly<Partial<Record<string, V>>> | undefined, key: BrandedIdentifier | BrandedNamespace): V | undefined {
+		return object !== undefined && Object.hasOwn(object, key) ? object[String(key)] : undefined;
 	},
 	/**
 	 * Returns an array of the names of the properties of a record.

@@ -36,7 +36,24 @@ describe('Branch paths', withTreeSitter(parser => {
 	test('what is reached whichever way a branch went does not depend on it', async() => {
 		assert.deepStrictEqual(await pathsTo('f <- function(x) { if(is.null(x)) y <- 1 else y <- 2; log(x) }', 'log'), [[]]);
 	});
+	test('many branches in a row take no time exponential in their number', { timeout: 20_000 }, async() => {
+		const branches = Array.from({ length: 40 }, (_, i) => `if(x > ${i}) y <- y + ${i} else y <- y - x`).join('\n');
+		assert.deepStrictEqual(await pathsTo(`f <- function(x, y) { ${branches}\nlog(y) }`, 'log'), [[]]);
+	});
+	test('what follows a loop with many branches is reached whichever way they went', { timeout: 20_000 }, async() => {
+		const branches = Array.from({ length: 20 }, (_, i) => `if(x > ${i}) y <- y + ${i}`).join('\n');
+		assert.isDefined(await pathsTo(`f <- function(x, y) { for(i in x) { ${branches} }\nlog(y) }`, 'log'));
+	});
 	test('the right operand of && runs once the left one held', async() => {
 		assert.deepStrictEqual(await pathsTo('f <- function(x) is.numeric(x) && log(x) > 0', 'log'), [['&&=true']]);
+	});
+	test('a definition whose entry the control flow does not hold is tried once', { timeout: 20_000 }, async() => {
+		const analyzer = await analyze(parser, 'f <- function() log(1)');
+		const dfg = (await analyzer.dataflow()).graph;
+		const [[, definition]] = dfg.verticesOfType(VertexType.FunctionDefinition).toArray();
+		Object.assign(definition.subflow, { cfgEntry: 'nowhere' });
+		const paths = BranchPaths.create({ controlFlow: await analyzer.controlflow(), dfg, normalizedAst: await analyzer.normalize(), ctx: analyzer.inspectContext() });
+		paths.start();
+		assert.isUndefined(paths.pathsTo(definition.id, NodeId.normalize('nowhere')));
 	});
 }));

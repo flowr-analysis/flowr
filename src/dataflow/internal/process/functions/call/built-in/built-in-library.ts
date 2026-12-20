@@ -177,7 +177,10 @@ export function processLibrary<OtherInfo>(
 			location: n.location,
 			content:  { quotes: 'none', str: String(Identifier.getName(n.content)) }
 		});
-		args = config.packagesInDots ? args : wrapArgumentsUnnamed([...newArgs, ...args.slice(1)], data.completeAst.idMap);
+		/* the names of the packages are no variables the call reads, wherever they stand (`pacman::p_load(a, b)`) */
+		const asName = new Map<unknown, RString<OtherInfo & ParentInformation>>(namesToLoad.map((n, i) => [n, newArgs[i]]));
+		args = config.packagesInDots ? args.map(a => a === EmptyArgument || a.name !== undefined || a.value === undefined || !asName.has(a.value) ? a : { ...a, value: asName.get(a.value) })
+			: wrapArgumentsUnnamed([...newArgs, ...args.slice(1)], data.completeAst.idMap);
 	}
 	const info = processKnownFunctionCall({ name, args, rootId, data, hasUnknownSideEffect: false, origin: BuiltInProcName.Library }).information;
 
@@ -241,6 +244,27 @@ function parseFromSpec<Info>(args: readonly PotentiallyEmptyRArgument<Info>[]): 
 		}
 	}
 	return { include: include.size > 0 ? include : undefined, exclude: exclude.size > 0 ? exclude : undefined, all };
+}
+
+/** Attaches the packages `call` names literally if it is a load that binds bare names, whether or not it ever runs. */
+export function attachNamedIn(call: RNode<ParentInformation>, envInfo: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext): REnvironmentInformation {
+	const builtIn = RFunctionCall.isNamed(call) ? ctx.env.builtInFunctionOf(call.functionName.content) : undefined;
+	if(!RFunctionCall.isNamed(call) || builtIn?.processorName !== BuiltInProcName.Library || builtIn.config?.namespaceOnly) {
+		return envInfo;
+	}
+	const config: LibraryProcessorConfig = builtIn.config ?? {};
+	const formal = config.formals?.[0] ?? 'package';
+	const given = config.packagesInDots ? call.arguments.filter(a => a !== EmptyArgument && a.name === undefined)
+		: [config.fromImports || config.boxUse ? call.arguments[0] : FunctionSemantics.call.match.toNames(call.arguments, [formal]).get(formal)];
+	const spec = config.fromImports ? parseFromSpec(call.arguments) : undefined;
+	for(const value of given.map(RArgument.valueOf)) {
+		const box = config.boxUse ? parseBoxSpec(value) : undefined;
+		const pack = config.boxUse ? box?.pack : packageNameOf(value);
+		if(pack !== undefined) {
+			envInfo = attachLibrary(pack, ctx.deps.getDependency(pack), envInfo, ctx, box?.spec ?? spec, call.info.id);
+		}
+	}
+	return envInfo;
 }
 
 /** Parse a `box::use` bracket argument (`pkg[a, b]` or `pkg[...]`) into a package and its attach spec; `undefined` if not a bracket. */
@@ -338,6 +362,8 @@ function loadMarkerOf(pack: BrandedNamespace, loadedAt: NodeId, cds?: readonly C
  */
 function recordUnresolvedLibraryLoad(envInfo: REnvironmentInformation, pack: BrandedNamespace, loadedAt?: NodeId, pos?: number, cds?: readonly ControlDependency[]): REnvironmentInformation {
 	const layer = new Environment(envInfo.current).asLibrary(pack, EnvType.LoadedNamespace);
+	/* the data sets flowR knows the package ships are lazy data all the same (`Prestige` of `carData`) */
+	layer.d = shipsData(pack) ? loadedAt : undefined;
 	const marked = loadedAt === undefined ? layer : layer.define(loadMarkerOf(pack, loadedAt, cds));
 	return { level: envInfo.level, current: REnvironment.attachAt(envInfo.current, marked, marked, pos) };
 }
@@ -694,8 +720,8 @@ export function attachProjectImports(env: REnvironmentInformation, ctx: ReadOnly
 	for(const [pkg, funcs] of own.importedPackages) {
 		// an explicit `importFrom(pkg, a, b)` names the symbols directly; `import(pkg)` needs the package's own export list
 		let names: readonly BrandedIdentifier[];
+		const imported = ctx.deps.getDependency(pkg)?.namespaceInfo;
 		if(funcs === 'all') {
-			const imported = ctx.deps.getDependency(pkg)?.namespaceInfo;
 			if(imported === undefined) {
 				continue;
 			}
@@ -703,12 +729,11 @@ export function attachProjectImports(env: REnvironmentInformation, ctx: ReadOnly
 		} else {
 			names = funcs;
 		}
-		toDefine.push(...names.map((fn): NamedInGraphIdentifierDefinition => ({
-			name:      Identifier.make(fn, layerNamespace),
-			type:      ReferenceType.Function,
-			nodeId:    NodeId.fromPkgFn(pkg, fn),
-			definedAt: NodeId.toBuiltIn(pkg)
-		})));
+		/* as for an attached package, what flowR states about the export rides along, so that `abort("no")` is `rlang::abort("no")` */
+		toDefine.push(...names.map(fn => ({
+			...exportDefinition(pkg, { exported: fn, as: fn }, ctx, NodeId.toBuiltIn(pkg), undefined, imported),
+			name: Identifier.make(fn, layerNamespace)
+		} as NamedInGraphIdentifierDefinition)));
 	}
 	if(toDefine.length === 0) {
 		return env;
@@ -739,6 +764,7 @@ function attachStatedDefinitions(pack: BrandedNamespace, envInfo: REnvironmentIn
 	const layer = new Environment(envInfo.current)
 		.asLibrary(pack, as ?? (spec.namespaceOnly ? EnvType.LoadedNamespace : EnvType.Namespace));
 	layer.adoptMap(memory);
+	layer.d = shipsData(pack) ? loadedAt : undefined;
 	return { level: envInfo.level, current: REnvironment.attachAt(envInfo.current, layer, layer, spec.pos) };
 }
 

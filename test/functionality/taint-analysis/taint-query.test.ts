@@ -42,6 +42,12 @@ describe('Taint Query', () => {
 		});
 	});
 
+	test('schema requires known defs', () => {
+		assert.isDefined(TaintQueryDefinition.schema.validate({ type: 'taint' }).error);
+		assert.isDefined(TaintQueryDefinition.schema.validate({ type: 'taint', defs: ['unknown'] }).error);
+		assert.isUndefined(TaintQueryDefinition.schema.validate({ type: 'taint', defs: ['randomness'] }).error);
+	});
+
 	describe('Result Formatting', () => {
 		test('jsonFormatter renders per-node domains alongside msg and findings', async() => {
 			const result = await runTaintQuery('x <- scale(x)\nx <- mean(x)', ['normalization-constant']);
@@ -89,10 +95,9 @@ describe('Taint Query', () => {
 			assert.strictEqual(parsed.rCode, 'x <- scale(x)');
 		});
 
-		test('parses line with only R code', () => {
+		test('a line with only R code names nothing to look for', () => {
 			const parsed = TaintQueryDefinition.fromLine(noopOutput, ['x <- scale(x)'], undefined as never);
-			assert.deepStrictEqual(parsed.query, [{ type: 'taint', defs: [] }]);
-			assert.strictEqual(parsed.rCode, 'x <- scale(x)');
+			assert.deepStrictEqual(parsed.query, []);
 		});
 
 		test('unknown definition name is dropped and reported via stderr', () => {

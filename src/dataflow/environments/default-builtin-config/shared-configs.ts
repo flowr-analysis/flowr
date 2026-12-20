@@ -1,4 +1,5 @@
 import { pkg, base } from './define-helpers';
+import type { BoundVariable } from '../built-in';
 import { sig, Forced } from './shared-signatures';
 import type { BuiltInDefinitions } from '../built-in-config';
 import { BuiltInOperators, OperatorCategory } from './base-operators';
@@ -11,6 +12,7 @@ import { NumberFormatOptions, PrintingOptions } from '../built-in-kinds';
 import { KeyedState, UnknownKey } from '../ambient-state-name';
 import { RGroupGenerics } from '../group-generics';
 import { Ambient, type AmbientFamilySummary, AmbientVerb } from '../ambient-effect';
+import { Record } from '../../../util/record';
 
 /** Which stack environment an env-returning/-transforming builtin denotes (see {@link StackEnvBuiltins}). */
 export enum StackEnvKind {
@@ -43,6 +45,14 @@ export const StackEnvBuiltins = {
 	'.BaseEnv':          StackEnvKind.Base,
 	'.BaseNamespaceEnv': StackEnvKind.Base
 } as const satisfies Record<string, StackEnvKind>;
+
+/** The member of the objects knitr keeps its options in (`opts_chunk`, `opts_knit`) that sets options, `set` of `opts_chunk$set(echo = FALSE)`. */
+export const KnitrOptionSetter: BrandedIdentifier = 'set';
+
+/** The stack env kind the builtin or constant `name` denotes, or `undefined`. */
+export function stackEnvKindByName(name: BrandedIdentifier): StackEnvKind | undefined {
+	return Record.get<StackEnvKind>(StackEnvBuiltins, name);
+}
 
 /** The package exporting each plotting function flowR models, so {@link namespacePlotFunctions} can namespace it instead of leaving it bare (bare stays always-on, which is the conservative default for an unknown owner). */
 export const PlotFunctionPackages: Readonly<Record<string, readonly BrandedIdentifier[]>> = {
@@ -125,7 +135,7 @@ export const PlotFunctionPackages: Readonly<Record<string, readonly BrandedIdent
 	mirt:            ['itemplot'],
 	gplots:          ['bandplot', 'barplot2', 'boxplot2', 'bubbleplot', 'heatmap.2', 'lmplot2', 'overplot', 'plotCI', 'plotmeans', 'residplot', 'sinkplot', 'textplot'],
 	gridExtra:       ['grid.arrange'],
-	lattice:         ['bwplot', 'dotplot', 'histogram', 'levelplot', 'splom', 'stripplot', 'trellis.device', 'xyplot'],
+	lattice:         ['barchart', 'bwplot', 'densityplot', 'dotplot', 'histogram', 'levelplot', 'splom', 'stripplot', 'trellis.device', 'xyplot'],
 	leaflet:         ['leaflet'],
 	magick:          ['image_draw', 'image_graph'],
 	maps:            ['map'],
@@ -189,10 +199,10 @@ export const GraphicsPlotCreate = ['plot', 'plot.new', 'filled.contour', 'cdplot
 	'plot_ly', 'plotSimulatedResiduals', 'plotmeans', 'overplot', 'residplot', 'heatmap.2', 'lmplot2', 'sinkplot', 'textplot', 'boxplot2',
 	'ggarrange', 'ggboxplot', 'ggscatter', 'corrplot', 'plot_grid', 'wrap_plots', 'levelplot', 'image.plot', 'biplot', 'screeplot',
 	'interaction.plot', 'termplot', 'plot_model', 'emmip', 'qgraph', 'semPaths', 'pairs.panels', 'fa.diagram', 'corPlot', 'cor.plot', 'error.bars',
-	'scatter.hist', 'itemplot', 'pie', 'qqnorm', 'symbols'];
+	'scatter.hist', 'itemplot', 'pie', 'qqnorm', 'symbols', 'densityplot', 'barchart'];
 export const PlotCreate = GraphicsPlotCreate.concat(TinyPlotCrate, GgPlotCreate);
 /** the creators above that, other than base graphics, return their plot visibly instead of drawing it at once */
-export const VisiblePlotCreate: ReadonlySet<string> = new Set(['xyplot', 'stripplot', 'bwplot', 'dotplot', 'histogram', 'splom', 'leaflet', 'plot_ly', 'tm_shape', 'itemplot']);
+export const VisiblePlotCreate: ReadonlySet<string> = new Set(['xyplot', 'stripplot', 'bwplot', 'dotplot', 'histogram', 'densityplot', 'barchart', 'splom', 'leaflet', 'plot_ly', 'tm_shape', 'itemplot']);
 /** the plot creators that return the plot to draw when printed, where base graphics draw at once and return something else */
 export const PlotObjectCreate: ReadonlySet<string> = new Set([...GgPlotCreate.filter(f => f !== 'grid.arrange'), 'last_plot', ...VisiblePlotCreate, 'pheatmap']);
 export const TinyPlotAddons = ['tinyplot_add', 'plt_add'];
@@ -259,7 +269,7 @@ export const GgPlotAddons = ['ggdraw', 'last_plot'];
 
 /** The packages exporting magrittr's `%>%`: the tidyverse and friends re-export the very same function. */
 export const MagrittrPipePackages = [PkgName.Magrittr, PkgName.Dplyr, PkgName.Purrr, PkgName.Stringr, PkgName.Tibble,
-	PkgName.TidyR, PkgName.Testthat, PkgName.Magick, PkgName.Promises] as const;
+	PkgName.TidyR, PkgName.Testthat, PkgName.Magick, PkgName.Promises, PkgName.Janitor, PkgName.KableExtra, PkgName.Gt, PkgName.GtSummary] as const;
 
 /** The packages re-exporting rlang's tidy-evaluation helpers unchanged. */
 export const TidyEvalPackages = [PkgName.Rlang, PkgName.Dplyr, PkgName.GgPlot2] as const;
@@ -277,14 +287,14 @@ export const CopiesFiles = [SemanticCallTag.File, SemanticCallTag.Reads, Semanti
 export const Downloads = [SemanticCallTag.Network, SemanticCallTag.File, SemanticCallTag.Reads, SemanticCallTag.Writes];
 
 /* data.table's `set*` functions change their first argument in place */
-export const DataTableSetter = { canBeReplacement: false, targetVariable: false, makeMaybe: true, mayHaveMoreArgs: true, readTarget: true, props: CallProp.Invisible, sig: sig({ x: Forced.Value | ArgProp.Written | ArgProp.Alias, '...': Forced.Value }) } as const;
+export const DataTableSetter = { canBeReplacement: false, targetVariable: false, makeMaybe: true, mayHaveMoreArgs: true, inPlace: true, props: CallProp.Invisible, sig: sig({ x: Forced.Value | ArgProp.Written | ArgProp.Alias, '...': Forced.Value }) } as const;
 /* the calls that reshape, filter, join or aggregate data and are not data-masking, each under the package that declares it, so `stats::filter` is none */
 export const OtherTransforms: Identifier[] = [
 	...Identifier.fromAll(PkgName.Dplyr, ['ungroup', 'left_join', 'right_join', 'inner_join', 'full_join', 'semi_join', 'anti_join', 'nest_join', 'cross_join', 'bind_rows', 'bind_cols',
 		...['mutate', 'transmute', 'filter', 'select', 'rename', 'arrange', 'summarise', 'summarize', 'group_by', 'distinct'].flatMap(verb => ['all', 'at', 'if'].map(scope => `${verb}_${scope}`))]),
 	...Identifier.fromAll(PkgName.DataTable, ['as.data.table', 'melt', 'dcast', 'rbindlist', 'merge.data.table']),
 	...Identifier.fromAll(PkgName.Tibble, ['add_column', 'add_row']),
-	...base('merge'), ...Identifier.fromAll(PkgName.Stats, ['aggregate', 'reshape', 'ave']),
+	...base('merge'), ...Identifier.fromAll(PkgName.Stats, ['reshape']),
 	...Identifier.fromAll(PkgName.Base, ['split', 'unsplit', 'expand.grid']), ...Identifier.fromAll(PkgName.Utils, ['stack', 'unstack']),
 	...Identifier.fromAll(PkgName.Reshape2, ['melt', 'dcast', 'acast']),
 	...Identifier.fromAll(PkgName.Plyr, ['ldply', 'llply', 'dlply', 'join', 'rbind.fill'])
@@ -432,7 +442,14 @@ export const AddsToPlot = [Ambient.plot.adds, ...BasePlot] as const;
 /** `curve(f, add = TRUE)` adds to the plot, `curve(f)` starts a new one */
 export const MayAddToPlot = [{ ...Ambient.plot.adds, when: { flag: 'add' } }, { ...Ambient.plot.resets, unless: { flag: 'add' } }, ...BasePlot] as const;
 /** `curve(f, add = TRUE)` with no device open warns and starts a new plot instead */
-export const CurvePlot = [{ ...Ambient.plot.adds, when: { flag: 'add' }, orStarts: true }, ...MayAddToPlot.slice(1)] as const;
+export const CurvePlot = [{ ...Ambient.plot.adds, when: { flag: 'add' }, orStarts: 'device' }, ...MayAddToPlot.slice(1)] as const;
+/** `curve(sin(x))` evaluates `sin(x)` for the values of `x` it makes, or of the variable `xname` names */
+export const CurveVariable: BoundVariable = {
+	formals:  ['expr', 'from', 'to', 'n', 'add', 'type', 'xname'],
+	in:       'expr',
+	nameFrom: 'xname',
+	name:     'x'
+};
 /** a plot object (`ggplot`, `xyplot`), which draws once printed */
 export const BuildsPlot = Ambient.plot.builds;
 /** what building or adding to a ggplot does: the plot (the `+` the call is part of) becomes what `last_plot()` returns */

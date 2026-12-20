@@ -12,12 +12,16 @@ import { DfEdge, EdgeType } from './edge';
 import { isBuiltInProcName, bareProcName, BuiltInProcName } from '../environments/built-in-proc-name';
 import { DefaultMap } from '../../util/collections/defaultmap';
 import { GraphHelper } from './graph-helper';
+import { GraphVisualize } from './graph-visualize';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RBinaryOp } from '../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { Identifier, type BrandedIdentifier } from '../environments/identifier';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { Dataflow } from './df-helper';
+import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RAccess } from '../../r-bridge/lang-4.x/ast/model/nodes/r-access';
+import { InstanceMethods } from '../fn/instance-methods';
 import { isWithinArgumentOf, LinkedFunctionResolver } from '../internal/linker';
 
 /** A call graph is a dataflow graph where all vertices are function calls. */
@@ -31,6 +35,8 @@ export interface State {
 	potentials: [NodeId, Set<NodeId>][]
 	/** shares what the calls of the graph target between them */
 	resolver:   LinkedFunctionResolver
+	/** what the methods of a class reach through their instance (`self$m()`) */
+	instances:  InstanceMethods
 }
 
 /**
@@ -101,6 +107,27 @@ export function fallbackUntargetedCall(vtx: Pick<DataflowGraphVertexFunctionCall
 	return collected;
 }
 
+/** The processors whose calls run a function they are handed. */
+const RunsHanded: readonly BuiltInProcName[] = [BuiltInProcName.Apply, BuiltInProcName.PurrrFormula, BuiltInProcName.Try];
+
+/** The methods a call runs through the instance of the method it is written in: `self$m()`, `self$b` for an active binding `b`, and `lapply(x, self$m)`. */
+function methodsCalledThroughInstance(vtx: DataflowGraphVertexFunctionCall, graph: DataflowGraph, { instances }: State): Required<DataflowGraphVertexFunctionDefinition>[] {
+	const node = graph.idMap?.get(vtx.id);
+	const methods: NodeId[] = [];
+	if(RFunctionCall.isUnnamed(node) && RAccess.is(node.calledFunction)) {
+		methods.push(...instances.memberReadBy(node.calledFunction.info.id)?.methods ?? []);
+	} else if(RAccess.is(node)) {
+		const read = instances.memberReadBy(node.info.id);
+		methods.push(...read?.active ? read.methods : []);
+	} else if(RFunctionCall.isNamed(node)) {
+		methods.push(...instances.calledByName(node.info.id));
+	}
+	if(RFunctionCall.isNamed(node) && vtx.origin !== 'unnamed' && RunsHanded.some(p => DfgVertex.hasOrigin(vtx, p))) {
+		methods.push(...node.arguments.map(RArgument.valueOf).flatMap(a => RAccess.is(a) ? instances.memberReadBy(a.info.id)?.methods ?? [] : []));
+	}
+	return methods.map(m => graph.getVertex(m)).filter(DfgVertex.isFunctionDefinition) as Required<DataflowGraphVertexFunctionDefinition>[];
+}
+
 function* processCall(vtx: Required<DataflowGraphVertexFunctionCall>, from: NodeId | undefined, graph: DataflowGraph, result: CallGraph, state: State): Walk {
 	const vid = vtx.id;
 	if(from) {
@@ -113,8 +140,12 @@ function* processCall(vtx: Required<DataflowGraphVertexFunctionCall>, from: Node
 	result.addVertex(vtx, undefined, true);
 	yield* processCds(vtx, graph);
 
-	let addedTarget = false;
+	const throughInstance = methodsCalledThroughInstance(vtx, graph, state);
+	let addedTarget = throughInstance.length > 0;
 	let addedBiTarget = false;
+	for(const method of throughInstance) {
+		yield ['definition', method, vid];
+	}
 	for(const tar of Dataflow.callTargetsOf(vid, graph, vtx.environment, state.resolver)) {
 		const targetVtx = graph.getVertex(tar);
 		if(NodeId.isBuiltIn(tar)) {
@@ -157,12 +188,37 @@ function* processCall(vtx: Required<DataflowGraphVertexFunctionCall>, from: Node
 
 	/* handle arguments, traversing the 'reads' and the 'returns' edges */
 	for(const [tar, e] of graph.edgesFrom(vid)) {
-		if(DfEdge.doesNotIncludeType(e, EdgeType.Reads | EdgeType.Returns | EdgeType.Argument)) {
+		const tVtx = graph.getVertex(tar);
+		/* a read of another call only orders the two on the global state (see `linkStateReadsToUnknownMethods`); the function of a named call never comes from it */
+		if(tVtx && vtx.origin !== 'unnamed' && DfEdge.doesNotIncludeType(e, EdgeType.Returns | EdgeType.Argument) && DfgVertex.isFunctionCall(tVtx)) {
 			continue;
 		}
-		const tVtx = graph.getVertex(tar);
 		if(tVtx) {
-			yield ['unknown', tVtx, vid];
+			if(DfEdge.includesType(e, EdgeType.Reads | EdgeType.Returns | EdgeType.Argument)) {
+				yield ['unknown', tVtx, vid];
+			}
+			if(DfEdge.includesType(e, EdgeType.Calls)) {
+				yield* processCallback(tVtx, vid, graph);
+			}
+		}
+	}
+}
+
+/**
+ * The definitions a call runs for an argument it was handed (`map(x, function(i) g(i))`, `map(x, g)`), where neither the argument is a
+ * call of its own nor an anonymous call stands for it (as it does for `lapply`).
+ */
+function* processCallback(handed: DataflowGraphVertexInfo, from: NodeId, graph: DataflowGraph): Walk {
+	if(DfgVertex.isFunctionDefinition(handed)) {
+		if(!graph.hasVertex(NodeId.anonymousCall(handed.id))) {
+			yield ['definition', handed, from];
+		}
+	} else if(DfgVertex.isUse(handed)) {
+		for(const origin of fallbackUntargetedCall(handed, graph)) {
+			const definition = graph.getVertex(origin);
+			if(DfgVertex.isFunctionDefinition(definition)) {
+				yield ['definition', definition, from];
+			}
 		}
 	}
 }
@@ -273,6 +329,10 @@ function mayRunAnyway(graph: CallGraph, reached: ReadonlySet<NodeId>): NodeId[] 
 export const CallGraph = {
 	...GraphHelper,
 	name: 'CallGraph',
+	/** Maps to the mermaid-centric visualization helper for dataflow graphs and their views */
+	get visualize() {
+		return GraphVisualize;
+	},
 	/** Extracts the sub call graph from the given call graph, starting from the given entry points. */
 	computeSubCallGraph(this: void, graph: CallGraph, entryPoints: Set<NodeId>): CallGraph {
 		const result: CallGraph = new DataflowGraph(graph.idMap);
@@ -389,7 +449,7 @@ export const CallGraph = {
 	/** Computes the call graph from the given dataflow graph. */
 	compute(this: void, graph: DataflowGraph): CallGraph {
 		const result: CallGraph = new DataflowGraph(graph.idMap);
-		const state: State = { visited: new Set(), potentials: [], resolver: new LinkedFunctionResolver(graph) };
+		const state: State = { visited: new Set(), potentials: [], resolver: new LinkedFunctionResolver(graph), instances: new InstanceMethods(graph, id => fallbackUntargetedCall({ id }, graph)) };
 		for(const [,vert] of graph.vertices(false)) {
 			if(DfgVertex.isFunctionCall(vert)) {
 				walk(processCall(vert, undefined, graph, result, state), graph, result, state);

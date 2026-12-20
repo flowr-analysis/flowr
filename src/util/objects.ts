@@ -429,3 +429,15 @@ export function deepCloneSharing<T>(obj: T, keep: (o: object) => boolean, fields
 	}
 	return clone(obj) as T;
 }
+
+/**
+ * The object `entries` creates, reading each entry only once it is asked for. With this, a registry of imported values stays complete
+ * even if an import cycle loads it before them, when a plain object would keep the `undefined` it saw then.
+ */
+export function lateBound<T extends object>(entries: () => T): T {
+	const result = {} as T;
+	for(const key of Object.keys(entries()) as (keyof T)[]) {
+		Object.defineProperty(result, key, { enumerable: true, get: () => entries()[key] });
+	}
+	return result;
+}

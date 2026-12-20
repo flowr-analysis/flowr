@@ -1,5 +1,6 @@
 import zlib from 'zlib';
 import type { BrandedNamespace } from '../../../dataflow/environments/identifier';
+import type { FetchBytes } from '../../../util/fetch';
 
 /**
  * Where an on-demand signature source looks for the source of a package no database knows: CRAN, Bioconductor,
@@ -30,9 +31,6 @@ export interface PackageArchive {
 	 */
 	readonly fallback?: true;
 }
-
-/** Downloads `url`, `undefined` if the server does not have it. Throws on every other failure. */
-export type FetchBytes = (url: string, maxBytes: number) => Promise<Buffer | undefined>;
 
 /** A place to look for package sources. */
 export interface OnDemandSource {

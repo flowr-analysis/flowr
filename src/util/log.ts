@@ -1,13 +1,18 @@
-import { type ILogObj, type ISettingsParam, Logger } from 'tslog';
+import { type ILogObj, type IMeta, type ISettingsParam, type IStackFrame, Logger, loggerEnvironment } from 'tslog';
 import { createWriteStream } from 'fs';
 /* type-only, the package itself is optional and resolved at call time (see `logToFile`) */
 import type { Options, RotatingFileStream } from 'rotating-file-stream';
 
-/** Logs the supplied message on trace level, only computing it if that level is enabled. */
-export function expensiveTrace(log: Logger<ILogObj> | undefined, supplier: () => string): void {
-	if(log !== undefined && log.settings.minLevel <= LogLevel.Trace) {
-		log.trace(supplier());
+/** Logs the supplied message on the given level, only computing it if that level is enabled. */
+export function lazyLog(log: Logger<ILogObj> | undefined, level: LogLevelName, supplier: () => string): void {
+	if(log !== undefined && log.settings.minLevel <= LogLevelNames[level]) {
+		log[level](supplier());
 	}
+}
+
+/** {@link lazyLog} on trace level. */
+export function expensiveTrace(log: Logger<ILogObj> | undefined, supplier: () => string): void {
+	lazyLog(log, 'trace', supplier);
 }
 
 /** The rotating stream, or `undefined` if the optional dependency is not installed. */
@@ -20,9 +25,30 @@ function rotatingStream(filename: string, options: Options): RotatingFileStream 
 	}
 }
 
+const LoggingFrame = /[\\/]tslog[\\/]|[\\/]util[\\/]log\.[jt]s/;
+
+/** The place that logs: the first frame that is neither of tslog nor of this file, `undefined` in a bundle, where all is one file. */
+function callerOf(error: Error): IStackFrame | undefined {
+	const trace = loggerEnvironment.getErrorTrace(error);
+	const isLogging = (f: IStackFrame | undefined) => LoggingFrame.test(f?.fullFilePath ?? '');
+	return isLogging(trace[0]) ? trace.find(f => !isLogging(f)) : undefined;
+}
+
 export class FlowrLogger extends Logger<ILogObj> {
 	/** by keeping track of all children we can propagate updates of the settings (e.g., in tests) */
 	private readonly childLoggers: Logger<ILogObj>[] = [];
+
+	constructor(settings?: ISettingsParam<ILogObj>, logObj?: ILogObj) {
+		super({
+			...settings,
+			overwrite: {
+				...settings?.overwrite,
+				includeDefaultMetaInAddMeta: true,
+				/* tslog takes everything in a folder `internal` for a part of node, as our `dataflow/internal` */
+				addMeta:                     (entry, _id, _name, meta) => ({ ...entry, _meta: { ...meta as IMeta, path: callerOf(new Error('for its stack')) ?? meta?.path } })
+			}
+		}, logObj);
+	}
 
 	public getSubLogger(
 		settings?: ISettingsParam<ILogObj>,
@@ -41,7 +67,7 @@ export class FlowrLogger extends Logger<ILogObj> {
 	}
 
 	/**
-	 * make the logger log to a file as well
+	 * make the logger and those derived from it log to a file as well
 	 *
 	 * Rotation needs the optional `rotating-file-stream` dependency. Without it (the slim runtime images install with
 	 * `--omit=optional`) the log is appended to a single file instead.
@@ -52,9 +78,9 @@ export class FlowrLogger extends Logger<ILogObj> {
 	): void {
 		const stream = rotatingStream(filename, options) ?? createWriteStream(filename, { flags: 'a' });
 
-		log.attachTransport((logObj) => {
+		this.updateSettings(l => l.attachTransport(logObj => {
 			stream.write(`${JSON.stringify(logObj)}\n`);
-		});
+		}));
 	}
 }
 
@@ -81,11 +107,22 @@ export const LogLevelNames = {
 } as const;
 export type LogLevelName = keyof typeof LogLevelNames;
 
-/** Set the global minimum log level by name. */
+let verbose = false;
+
+/** Set the global minimum log level by name, as a config asks for it. This changes nothing while {@link setVerbose|verbose}. */
 export function setLogLevel(level: LogLevelName): void {
-	log.updateSettings(l => {
-		l.settings.minLevel = LogLevelNames[level];
-	});
+	if(!verbose) {
+		log.updateSettings(l => {
+			l.settings.minLevel = LogLevelNames[level];
+		});
+	}
+}
+
+/** What `--verbose` asks for: log everything, no matter the level of the configs loaded later, or only errors until one is. */
+export function setVerbose(on: boolean): void {
+	verbose = false;
+	setLogLevel(on ? 'trace' : 'error');
+	verbose = on;
 }
 
 function getActiveLog(): FlowrLogger {

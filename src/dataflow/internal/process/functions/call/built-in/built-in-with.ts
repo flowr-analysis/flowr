@@ -20,6 +20,7 @@ import type { DataflowGraph } from '../../../../../graph/graph';
 import { ControlFlow } from '../../../../control-flow';
 import { linkInputs } from '../../../../linker';
 import { REnvironment, type REnvironmentInformation } from '../../../../../environments/environment';
+import { keepReturnsInEval } from './built-in-local';
 import { getAliases } from '../../../../../eval/resolve/alias-tracking';
 
 /** Fallback formal parameter names for `with(data, expr, ...)` / `within(data, expr, ...)` when the signature database has no `base::with`. */
@@ -57,6 +58,15 @@ function markAsMaskedFallback<OtherInfo>(
  * to a tracked environment.
  */
 export function processWithEnv<OtherInfo>(
+	name:   RSymbol<OtherInfo & ParentInformation>,
+	args:   readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[],
+	rootId: NodeId,
+	data:   DataflowProcessorInformation<OtherInfo & ParentInformation>,
+): DataflowInformation {
+	return keepReturnsInEval(evaluateWith(name, args, rootId, data), rootId);
+}
+
+function evaluateWith<OtherInfo>(
 	name:   RSymbol<OtherInfo & ParentInformation>,
 	args:   readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[],
 	rootId: NodeId,

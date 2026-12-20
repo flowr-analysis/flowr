@@ -1,4 +1,5 @@
 import Parser, { type Query, type QueryCapture } from 'web-tree-sitter';
+import { joinClosingBrackets } from './split-brackets';
 import type { RParseRequest } from '../../retriever';
 import { type SyncParser, type TreeSitterInformation, ParserName } from '../../parser';
 import type { TreeSitterEngineConfig } from '../../../config';
@@ -86,7 +87,7 @@ export class TreeSitterExecutor implements SyncParser<Parser.Tree> {
 		}
 
 		if(request.filePath === undefined || !ctx.inc.handleShouldReparse(request.filePath, ctx)) {
-			return this.parser.parse(sourceCode);
+			return this.parseText(sourceCode);
 		}
 
 		const reparseInfo = computeReparseInfo(ctx, request.filePath);
@@ -97,7 +98,7 @@ export class TreeSitterExecutor implements SyncParser<Parser.Tree> {
 
 		if(!reparseInfo) {
 			// incremental parsing not possible
-			return this.parser.parse(sourceCode);
+			return this.parseText(sourceCode);
 		}
 
 		if(!reparseInfo.editRegion) {
@@ -106,12 +107,23 @@ export class TreeSitterExecutor implements SyncParser<Parser.Tree> {
 
 		const previousTree = reparseInfo.previousTree;
 		previousTree.edit(reparseInfo.editRegion);
-		return this.parser.parse(sourceCode, previousTree);
+		return this.parseText(sourceCode, previousTree);
 	}
 
 	/** Parses code that belongs to no analysis, like the sources of a package, without incremental reparsing. */
 	public parseCode(code: string): Parser.Tree {
-		return this.parser.parse(code);
+		return this.parseText(code);
+	}
+
+	/** Parses the code, with what is fine for R but not for the grammar (see {@link joinClosingBrackets}) written as the grammar knows it. */
+	private parseText(code: string, previousTree?: Parser.Tree): Parser.Tree {
+		const tree = this.parser.parse(code, previousTree);
+		const joined = tree.rootNode.hasError ? joinClosingBrackets(code) : undefined;
+		if(joined === undefined) {
+			return tree;
+		}
+		tree.delete();
+		return this.parser.parse(joined);
 	}
 
 	/** Whether {@link initTreeSitter} has loaded the R grammar, which every parser needs. */

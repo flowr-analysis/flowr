@@ -143,7 +143,8 @@ export const DATAFRAME_ACCESS_VALIDATION = {
 		// this rule is unable to detect all cases of dataframe access, but sufficiently ensures returned results are valid
 		certainty:     LintingRuleCertainty.BestEffort,
 		description:   'Finds accesses to columns and rows a data frame does not have.',
-		defaultConfig: () => ({ readLoadedData: false })
+		defaultConfig: () => ({ readLoadedData: false }),
+		version:       '1.0.0'
 	}
 } as const satisfies LintingRule<DataframeAccessValidationResult, DataframeAccessValidationMetadata, DataframeAccessValidationConfig>;
 

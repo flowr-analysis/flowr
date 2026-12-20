@@ -21,6 +21,8 @@ PARSER="${5-"r-shell"}"
 # pass "no-extra-phases" to skip the dependencies query, the linter run and the calibration
 EXTRA="${6-}"
 
+FILE_TIME_LIMIT_MS=120000
+
 SUITE="suite-${SUITE_NAME}"
 SETUP_SCRIPT="setup.sh"
 ULTIMATE_SUMMARY_SUFFIX="-ultimate.json"
@@ -45,7 +47,7 @@ if [[ "${EXTRA}" == "no-extra-phases" ]]; then
   SKIP_EXTRA=(--no-extra-phases)
 fi
 
-CMD=(npm run benchmark -- --cfg --cg --dataframe-shape-inference "${SKIP_EXTRA[@]}" --parallel "${PARALLEL}" --runs "${RUNS}" --output "${RAW_OUTPUT}" --parser "${PARSER}" "${FILES_DIR}")
+CMD=(npm run benchmark -- --cfg --cg --dataframe-shape-inference "${SKIP_EXTRA[@]}" --parallel "${PARALLEL}" --runs "${RUNS}" --output "${RAW_OUTPUT}" --parser "${PARSER}" --per-file-time-limit "${FILE_TIME_LIMIT_MS}" "${FILES_DIR}")
 
 echo -e "  * Running: \"${CMD[*]}\"...\033[33m"
 "${CMD[@]}"

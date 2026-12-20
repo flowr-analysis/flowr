@@ -1,7 +1,7 @@
 import { type BrandedIdentifier, Identifier } from '../../environments/identifier';
 import type { BuiltInDefinitions } from '../../environments/built-in-config';
 import { DefaultBuiltinConfig } from '../../environments/default-builtin-config';
-import { RValueType, type GuardFacts, type GuardFactsLookup, type RCondition, type RFailure, type RRecycling, type RValueTypes, type RVersions } from '../../environments/guard-facts';
+import { AnyType, RValueType, type GuardFacts, type GuardFactsLookup, type RCondition, type RFailure, type RRecycling, type RValueTypes, type RVersions } from '../../environments/guard-facts';
 import { compareRVersions } from '../../../util/r-version-order';
 import { RBaseGuardsVersion } from '../../../data/r-base-guards.generated';
 import { GuardFn, GuardTerm, type GuardCall } from './guard-term';
@@ -20,6 +20,11 @@ const TypeNames: readonly (readonly [RValueType, string])[] = [
 /** The names of the given types, see {@link TypeNames}. */
 export function typeNames(this: void, types: RValueTypes): string[] {
 	return TypeNames.filter(([bit]) => (types & bit) !== 0).map(([, name]) => name);
+}
+
+/** The types of the given names, see {@link TypeNames}, any for a name that is no type. */
+export function typeBitsOf(this: void, names: readonly string[]): RValueTypes {
+	return names.reduce((bits, name) => bits | (TypeNames.find(([, n]) => n === name)?.[0] ?? AnyType), 0);
 }
 
 /** Whether the R version is one of the given ones. */

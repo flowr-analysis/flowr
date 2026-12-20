@@ -374,10 +374,7 @@ export class Hits {
 	}
 }
 
-/**
- * One line within the row: the formals the contract speaks of, where it comes from, and the parts of the global state a call
- * touches, each with what is said of it on hover; the row opens the rest.
- */
+/** One line within the row: formals, origin and the parts of the global state a call touches, each with a hover */
 function teaser(name: string, guards: Guards | undefined, formals: readonly string[], ambient: readonly Stated[], crumbs: boolean): HTMLElement {
 	const box = el('div', 'teaser');
 	const line = el('div');
@@ -477,10 +474,7 @@ function rawToggle(target: HTMLElement, of: keyof RawAnswers, key: string, what:
 /** the verbs that only look at the state, which step back behind the ones changing it */
 const Looks: ReadonlySet<string> = new Set(['reads']);
 
-/**
- * What a call does to the global state, a line per part: `graphics device  starts a new plot · reads graphics parameters`.
- * An access stated under conditions or for some entries reads as its label alone if it is also stated always and for all.
- */
+/** What a call does to the global state, a line per part: `graphics device  starts a new plot · reads graphics parameters` */
 function ambientBlock(name: string, { pkg, ambient: families }: Stated, crumbs: boolean): HTMLElement {
 	const { families: words, verbs } = db.ambientWords;
 	const key = pkg + '::' + name;
@@ -521,10 +515,7 @@ function ambientBlock(name: string, { pkg, ambient: families }: Stated, crumbs: 
 /** at most this many methods are listed at a generic */
 const ShownMethods = 4;
 
-/**
- * How the name takes part in S3 dispatch: at a generic, the methods the database knows, those with a contract marked;
- * at a method, its generic, its class, and when dispatch reaches it. That is no claim about calls, as a method can be called directly.
- */
+/** How the name takes part in S3 dispatch: a generic's methods, or a method's generic and class (no claim about calls) */
 function s3Line(entry: Entry): HTMLElement | undefined {
 	const { name } = entry;
 	const generic = entry.dispatches.find(([system]) => system === 'S3')?.[1];
@@ -564,10 +555,7 @@ function methodLink(method: Entry, generic: string): HTMLElement {
 }
 
 
-/**
- * What every method of the S3 generic `guards` describes asks of a formal, beyond what the generic itself asks, by formal, with the methods it
- * is read off: a call of the generic dispatches to one of them, so it probably has to fulfill that too, unless a method no contract is known of takes it.
- */
+/** What the methods of the S3 generic `guards` ask of a formal beyond the generic, with the methods it is read off */
 function probableClaims(guards: Guards): { readonly methods: readonly string[], readonly claims: readonly (readonly [string, readonly string[]])[] } | undefined {
 	const dispatch = guards[8];
 	const methods = dispatch?.length === 2 ? dispatch[1].filter(m => db.guards.has(m)) : [];
@@ -655,11 +643,7 @@ function dispatchOf(name: string, guards: Guards, chip: (formal: string) => HTML
 	return lines;
 }
 
-/**
- * Where failing code is, from the `fn:line:column` of a reason, its line counted from the start of the definition of `fn`: as a line of the file
- * the database says `fn` is written in when it knows, else within `fn`. The line is counted in the closure as R prints it, which base R keeps
- * no source of, so in the file it is close to the failing code rather than at it.
- */
+/** Where failing code is, from the `fn:line:column` of a reason, counted from the start of `fn`'s definition (close to, not at, the code for base R) */
 function failingAt(loc: string, fallback: string, home: Owner | undefined, rVersion?: string): { parts: Part[], url?: string } {
 	const place = StoredLocation.parse(loc, fallback);
 	const { fn, line, column } = place;

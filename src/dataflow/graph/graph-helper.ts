@@ -1,5 +1,3 @@
-import { DataflowMermaid } from '../../util/mermaid/dfg';
-import { df2quads } from './quads';
 import { type NamedGraph, GraphDiff, GraphDifferenceReport, initDiffContext } from '../../util/diff-graph';
 import type { GenericDiffConfiguration } from '../../util/diff';
 import { diffDataflowGraph } from './diff-dataflow-graph';
@@ -33,13 +31,7 @@ export interface ReachOptions {
  * @helper dataflow
  */
 export const GraphHelper = {
-	name:      'GraphHelper',
-	/** Maps to the mermaid-centric visualization helper for dataflow graphs and their views */
-	visualize: {
-		/** Mermaid rendering helper for dataflow graphs - {@link DataflowMermaid.url}, {@link DataflowMermaid.raw} - to render the graph as a mermaid graph (e.g., in markdown or the mermaid live editor) - {@link DataflowMermaid.convert} - for the underlying transformation */
-		mermaid: DataflowMermaid,
-		quads:   { convert: df2quads }
-	},
+	name: 'GraphHelper',
 	/** The pieces a graph comparison is built from, for a view that brings its own edge shape. */
 	diff: GraphDiff,
 	/** Compare two dataflow graphs and return a report on the differences. */

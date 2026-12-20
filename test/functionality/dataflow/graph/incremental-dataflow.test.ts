@@ -30,6 +30,11 @@ describe('incremental dataflow', () => {
 		assertIncrementalSequence('append after a removal', singleFileSteps('x <- 1\nrm(x)', { code: 'x <- 1\nrm(x)\nx <- 2', applied: true }, { code: 'x <- 1\nrm(x)\nx <- 2\nprint(x)', applied: true }));
 		assertIncrementalSequence('append a read of a super assignment', singleFileSteps('f <- function() x <<- 2\nf()', { code: 'f <- function() x <<- 2\nf()\nprint(x)', applied: true }));
 		assertIncrementalSequence('append a call of an earlier closure', singleFileSteps('x <- 1\nf <- function() x', { code: 'x <- 1\nf <- function() x\nx <- 2\nf()', applied: true }));
+		assertIncrementalSequence('append a load of what a body calls', singleFileSteps('x <- function() { abort("a"); 4 }', { code: 'x <- function() { abort("a"); 4 }\nlibrary(rlang)\nx()' }, { code: 'x <- function() { abort("a"); 4 }' }));
+		assertIncrementalSequence('append an alias of a jump', singleFileSteps('g <- function() { f(3); 4 }', { code: 'g <- function() { f(3); 4 }\nf <- return\ng()' }));
+		assertIncrementalSequence('append a shadowing function', singleFileSteps('g <- function() { print(3); 4 }', { code: 'g <- function() { print(3); 4 }\nprint <- function(v) v\ng()' }));
+		assertIncrementalSequence('append a call handing over a jump', singleFileSteps('x <- function(g) { g(3); 4 }', { code: 'x <- function(g) { g(3); 4 }\nx(return)' }));
+		assertIncrementalSequence('append a call handing over an alias', singleFileSteps('f <- return\nx <- function(g) { g(3); 4 }', { code: 'f <- return\nx <- function(g) { g(3); 4 }\nx(f)' }, { code: 'f <- return\nx <- function(g) { g(3); 4 }' }));
 		assertIncrementalSequence('append to an empty file', singleFileSteps('', { code: 'x <- 1', applied: false }, { code: 'x <- 1\ny <- x', applied: true }));
 	});
 

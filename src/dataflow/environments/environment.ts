@@ -271,8 +271,8 @@ export class Environment implements IEnvironment {
 			this.cache?.delete(marker);
 		}
 		definition = isolateCds(definition);
-		/* a maybe definition joins the existing ones; the array may be shared with clones, so replace instead of push */
-		const existing = definition.cds === undefined ? undefined : this.lookup(name);
+		/* a maybe definition joins the existing ones, replacing an earlier version of itself (made at the same place by the same call), which would pile up with every call; the array may be shared with clones, so replace instead of push */
+		const existing = definition.cds === undefined ? undefined : this.lookup(name)?.filter(d => d.nodeId !== definition.nodeId || d.definedAt !== definition.definedAt);
 		this.writableMemory.set(name, existing === undefined ? [definition] : [...existing, definition]);
 	}
 

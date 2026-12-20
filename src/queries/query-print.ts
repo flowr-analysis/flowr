@@ -8,6 +8,7 @@ import { printAsMs } from '../util/text/time';
 import type { AstIdMap, ParentInformation } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
 import { RNode } from '../r-bridge/lang-4.x/ast/model/model';
+import type { BulletLimits } from '../config';
 import fs from 'fs';
 
 /** The first line of a query's ascii summary: its name and how long it took (`plainMs` for a plain `ms` suffix). */
@@ -25,24 +26,26 @@ function nodeString(nodeId: NodeId | { id: NodeId, info?: object }, formatter: O
 	const id = isObj ? nodeId.id : nodeId;
 	const info = isObj ? nodeId.info : undefined;
 	if(NodeId.isBuiltIn(id)) {
-		return italic(id, formatter) + (info ? ` (${JSON.stringify(info)})` : '');
+		return italic(NodeId.toPkgFn(id)?.join('::') ?? NodeId.fromBuiltIn(id), formatter) + (info ? ` (${JSON.stringify(info)})` : '');
+	}
+	if(id === NodeId.unknownGlobal) {
+		return italic('unknown function', formatter);
 	}
 	const node = idMap.get(id);
 	if(node === undefined) {
-		return `UNKNOWN: ${id} (info: ${JSON.stringify(info)})`;
+		return `${italic('unknown node', formatter)} ${id}${info ? ` (${JSON.stringify(info)})` : ''}`;
 	}
-	return `${italic('`' + (RNode.lexeme(node) ?? 'UNKNOWN') + '`', formatter)} (L.${SourceRange.getStartLine(node.location)}${info ? ', ' + JSON.stringify(info) : ''})`;
+	return `${italic('`' + (RNode.lexeme(node) ?? 'UNKNOWN').replace(/\s*\n\s*/g, ' ') + '`', formatter)} (L.${SourceRange.getStartLine(node.location)}${info ? ', ' + JSON.stringify(info) : ''})`;
 }
 
-function asciiCallContextSubHit(formatter: OutputFormatter, results: readonly CallContextQuerySubKindResult[], idMap: AstIdMap<ParentInformation>): string {
+function asciiCallContextHit({ id, calls = [], linkedIds = [], aliasRoots = [] }: CallContextQuerySubKindResult, formatter: OutputFormatter, idMap: AstIdMap<ParentInformation>): string {
 	const withAll = (items: readonly (NodeId | { id: NodeId, info?: object })[], noun: string) => items.length > 0 ? ` with ${items.length} ${noun}${items.length > 1 ? 's' : ''} (${items.map(c => nodeString(c, formatter, idMap)).join(', ')})` : '';
-	const result = results.slice(0, 20).map(({ id, calls = [], linkedIds = [], aliasRoots = [] }) => idMap.get(id) === undefined
-		? ` ${bold('UNKNOWN: ' + JSON.stringify({ calls, linkedIds }))}`
-		: nodeString(id, formatter, idMap) + withAll(calls, 'call') + withAll(linkedIds, 'link') + withAll(aliasRoots, 'alias root'));
-	if(results.length > 20) {
-		result.push(` ... and ${results.length - 20} more hits`);
-	}
-	return result.join(', ');
+	const node = idMap.get(id);
+	/* that `mean(x)` calls `mean` is no news, only what the code does not tell is */
+	const lexeme = node && RNode.lexeme(node);
+	const targets = calls.filter(c => !NodeId.isBuiltIn(c) || !lexeme?.includes(NodeId.fromBuiltIn(c)));
+	return node === undefined ? bold('UNKNOWN: ' + JSON.stringify({ calls, linkedIds }), formatter)
+		: nodeString(id, formatter, idMap) + (targets.length > 0 ? ` → ${targets.map(c => nodeString(c, formatter, idMap)).join(', ')}` : '') + withAll(linkedIds, 'link') + withAll(aliasRoots, 'alias root');
 }
 
 /** Converts call context query results to an ASCII representation */
@@ -50,8 +53,46 @@ export function asciiCallContext(formatter: OutputFormatter, results: QueryResul
 	const hits = (n: number) => `${n} hit${n === 1 ? '' : 's'}`;
 	return Object.entries(results['kinds']).flatMap(([kind, { subkinds }]) => [
 		`   ╰ ${bold(kind, formatter)} (${hits(Object.values(subkinds).reduce((acc, cur) => acc + cur.length, 0))}):`,
-		...Object.entries(subkinds).map(([subkind, values]) => `     ╰ ${bold(subkind, formatter)} (${hits(values.length)}): ${asciiCallContextSubHit(formatter, values, idMap)}`)
+		...Object.entries(subkinds).flatMap(([subkind, values]) => [
+			`     ╰ ${bold(subkind, formatter)} (${hits(values.length)}):`,
+			...values.map(hit => `       ╰ ${asciiCallContextHit(hit, formatter, idMap)}`)
+		])
 	]).join('\n');
+}
+
+/**
+ * Shortens every list of bullets in the `lines` of a summary to its limit, naming how many are left out. Bullets belong to one list
+ * if they are indented alike below the same line, and the lines below a bullet left out are left out with it.
+ */
+export function limitBullets(lines: readonly string[], { bullets = 0, subbullets = 0 }: BulletLimits = {}): string[] {
+	const result: string[] = [];
+	const lists: { readonly indent: number, count: number }[] = [];
+	const limitAt = (depth: number) => (depth === 0 ? bullets : subbullets) || Infinity;
+	const isLeftOut = () => lists.some(({ count }, depth) => count > limitAt(depth));
+	function closeListsBelow(indent: number) {
+		for(let last = lists.at(-1); last !== undefined && last.indent > indent; last = lists.at(-1)) {
+			lists.pop();
+			const left = last.count - limitAt(lists.length);
+			if(left > 0 && !isLeftOut()) {
+				result.push(`${' '.repeat(last.indent)}... ${left} more (repl.query.limits.${lists.length === 0 ? 'bullets' : 'subbullets'})`);
+			}
+		}
+	}
+	for(const line of lines) {
+		const indent = line.search(/\S|$/);
+		closeListsBelow(indent);
+		const list = lists.at(-1);
+		if(list?.indent === indent) {
+			list.count++;
+		} else if(indent > 0) {
+			lists.push({ indent, count: 1 });
+		}
+		if(!isLeftOut()) {
+			result.push(line);
+		}
+	}
+	closeListsBelow(0);
+	return result;
 }
 
 /**

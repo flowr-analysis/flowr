@@ -42,11 +42,27 @@ export interface InspectHigherOrderQueryResult extends BaseQueryResult {
 	readonly higherOrder: Record<NodeId, boolean>;
 }
 
-export const InspectHigherOrderQueryDefinition = functionPropertyQuery({
-	type:      'inspect-higher-order',
-	title:     'Inspect Higher-Order Functions Query',
-	noun:      'higher-order functions',
-	resultKey: 'higherOrder',
-	phrase:    'a higher-order function',
-	compute:   executeHigherOrderQuery
-}) satisfies SupportedQuery<'inspect-higher-order'>;
+export const InspectHigherOrderQueryDefinition = {
+	...functionPropertyQuery({
+		type:      'inspect-higher-order',
+		title:     'Inspect Higher-Order Functions Query',
+		noun:      'higher-order functions',
+		resultKey: 'higherOrder',
+		phrase:    'a higher-order function',
+		compute:   executeHigherOrderQuery
+	}),
+	examples: [
+		{
+			title:       'Functions returning functions',
+			description: 'A function returning another function is higher-order. Here `f` is.',
+			code:        'f <- function() function(x) x\ng <- function(x) x',
+			query:       { type: 'inspect-higher-order' }
+		},
+		{
+			title:       'One function by criterion',
+			description: 'The `filter` reports only the definition at the criterion, here `f`.',
+			code:        'f <- function() function(x) x\ng <- function(x) x',
+			query:       { type: 'inspect-higher-order', filter: ['1@function'] }
+		}
+	]
+} satisfies SupportedQuery<'inspect-higher-order'>;

@@ -1,7 +1,10 @@
 import { assert, describe, test } from 'vitest';
 import { withTreeSitter } from '../_helper/shell';
 import { project } from '../_helper/analyzer';
-import { analyzeProject, checkOrder, describeLinks, firstWorkingOrder } from '../../../src/notebook/cell-order';
+import { analyzeProject } from '../../../src/notebook/cell-order';
+import { checkOrder } from '../../../src/notebook/cell-session';
+import { describeLinks } from '../../../src/notebook/cell-texts';
+import { firstWorkingOrder } from '../../../src/notebook/order-search';
 
 describe('The order of the files of a project', withTreeSitter(parser => {
 	test('the files are the units, in the loading order', async() => {

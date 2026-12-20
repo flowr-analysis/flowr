@@ -11,6 +11,12 @@ import type { CascadeAction } from './cascade-action';
 import type { NoInfo } from '../../../r-bridge/lang-4.x/ast/model/model';
 import type { ReadonlyFlowrAnalysisProvider } from '../../../project/flowr-analyzer';
 import type { Identifier } from '../../../dataflow/environments/identifier';
+import type { ReplOutput } from '../../../cli/repl/commands/repl-main';
+import type { FlowrConfig } from '../../../config';
+import type { ParsedQueryLine } from '../../query';
+import { queryLineCode } from '../../../cli/repl/parser/slice-query-parser';
+import { namesFile } from '../../../cli/repl/path-input';
+import { RString } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 
 export interface FileFilter<FilterType> {
 	/** Regex that a node's file attribute must match to be considered */
@@ -129,6 +135,15 @@ const CallContextQueryLinkTo = Joi.alternatives([
 	}).description('Allows to link nested calls to their parent calls. This way, you can link an `assert_equal` call to the parent `test_that` call etc.')
 ]);
 
+/** Parses `<name> <code>`. Without a name, i.e. if there is only a file, the query has none either, which its validation then reports. */
+function callContextLineParser(_output: ReplOutput, line: readonly string[], config: FlowrConfig): ParsedQueryLine<'call-context'> {
+	const [name] = line;
+	if(!name || (line.length === 1 && namesFile(name, config))) {
+		return { query: { type: 'call-context' } as CallContextQuery };
+	}
+	return { query: { type: 'call-context', callName: RString.unquote(name) }, rCode: queryLineCode(line) };
+}
+
 export const CallContextQueryDefinition = {
 	title:           'Call-Context Query',
 	executor:        executeCallContextQueries,
@@ -140,6 +155,28 @@ export const CallContextQueryDefinition = {
 		);
 		return true;
 	},
+	fromLine: callContextLineParser,
+	syntax:   '@call-context <name regex> <code | file://path>',
+	examples: [
+		{
+			title:       'Calls of a function, grouped',
+			description: '`kind` and `subkind` group the matching calls in the answer, here the `plot` calls under `visualize`.',
+			code:        'plot(1:10)\nhist(1:3)',
+			query:       { type: 'call-context', callName: 'plot', kind: 'visualize', subkind: 'plot' }
+		},
+		{
+			title:       'Exact names only',
+			description: 'The `callName` is a regular expression, so `plot` would also match `replot`. With `callNameExact` only `plot` counts.',
+			code:        'plot(1)\nreplot(2)',
+			query:       { type: 'call-context', callName: 'plot', callNameExact: true }
+		},
+		{
+			title:       'Linking a test to its assertions',
+			description: 'A `link-to-nested-call` in `linkTo` links each matching call to the calls nested inside it. Here `test_that` lists the `expect_equal` it holds in `linkedIds`.',
+			code:        'test_that("a", {\n  expect_equal(1, 1)\n})',
+			query:       { type: 'call-context', callName: 'test_that', linkTo: { type: 'link-to-nested-call', callName: 'expect_equal' } }
+		}
+	],
 	schema: Joi.object({
 		type:                  Joi.string().valid('call-context').required().description('The type of the query.'),
 		callName:              Joi.string().required().description('Regex regarding the function name!'),

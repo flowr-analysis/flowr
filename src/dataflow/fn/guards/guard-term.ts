@@ -2,6 +2,8 @@ import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../..
 import { baseRExportOwner } from '../../../util/r-base-packages';
 import { type GuardFactsLookup, RValueType } from '../../environments/guard-facts';
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { getOrSet } from '../../../util/collections/defaultmap';
+import { Record } from '../../../util/record';
 
 /** The operators and functions of R the guards speak of by name, with flowR's own `succeeds` and `...names` (see {@link GuardTerm}). */
 export enum GuardFn {
@@ -165,9 +167,19 @@ function allOf(this: void, terms: readonly GuardTerm[]): GuardTerm {
 /** Whether `a` holds exactly when `b` does not, as far as what they are written as tells. */
 function complementary(this: void, a: GuardTerm, b: GuardTerm): boolean {
 	const negates = (x: GuardTerm, y: GuardTerm) => isCall(x, GuardFn.Not) && x.known === true && x.args.length === 1 && render(x.args[0].value) === render(y);
-	const flips = isCall(a) && isCall(b) && a.known === true && b.known === true && NegatedComparison[a.fn] === b.fn && a.args.length === 2 && b.args.length === 2
+	const flips = isCall(a) && isCall(b) && a.known === true && b.known === true && Record.get(NegatedComparison, a.fn) === b.fn && a.args.length === 2 && b.args.length === 2
 		&& a.args.every((arg, at) => render(arg.value) === render(b.args[at].value));
 	return flips || negates(a, b) || negates(b, a);
+}
+
+/** The alternatives of each term split so far, with their text. */
+const splitTerms = new WeakMap<GuardTerm, { readonly alternatives: readonly GuardTerm[], readonly keys: ReadonlySet<string> }>();
+
+function alternativesOf(this: void, term: GuardTerm) {
+	return getOrSet(splitTerms, term, () => {
+		const alternatives = flatten(GuardFn.Or, [term]);
+		return { alternatives, keys: new Set(alternatives.map(render)) };
+	});
 }
 
 /**
@@ -178,8 +190,9 @@ function resolved<T>(this: void, items: readonly T[], termOf: (item: T) => Guard
 	let current = items.slice();
 	for(let changed = true; changed;) {
 		changed = false;
-		const alternatives = current.map(item => flatten(GuardFn.Or, [termOf(item)]));
-		const keys = alternatives.map(of => new Set(of.map(render)));
+		const split = current.map(item => alternativesOf(termOf(item)));
+		const alternatives = split.map(s => s.alternatives);
+		const keys = split.map(s => s.keys);
 		const kept = current.filter((_, j) => !keys.some((key, i) => i !== j && key.isSubsetOf(keys[j]) && (key.size < keys[j].size || i < j)));
 		if(kept.length < current.length) {
 			current = kept;
@@ -225,11 +238,37 @@ const NegatedComparison: Readonly<Record<BrandedIdentifier, BrandedIdentifier>> 
 function isScalar(this: void, term: GuardCall, facts: GuardFactsLookup): boolean {
 	if(!term.known) {
 		return false;
-	} else if(NegatedComparison[term.fn] !== undefined) {
+	} else if(Record.has(NegatedComparison, term.fn)) {
 		return term.args.every(a => a.value.kind === 'constant' || (isCall(a.value) && facts(a.value.fn)?.measures === 'single'));
 	}
 	const stated = facts(term.fn);
 	return stated?.singleResult === true || stated?.predicate !== undefined;
+}
+
+/** Whether the term yields one logical however long its arguments are, the connectives looked through. */
+function yieldsOne(this: void, term: GuardTerm, facts: GuardFactsLookup): boolean {
+	if(!isCall(term) || !term.known) {
+		return false;
+	}
+	return isScalar(term, facts) || term.fn === GuardFn.And || term.fn === GuardFn.Or
+		|| ((term.fn === GuardFn.Not || term.fn === GuardFn.ElementAnd || term.fn === GuardFn.ElementOr) && term.args.every(a => yieldsOne(a.value, facts)));
+}
+
+/** What the term yields one logical per element of, as `x > 0 & !is.na(x)` does for `x`, `undefined` if it is nothing that simple. */
+function elementsOf(this: void, term: GuardTerm): string | undefined {
+	if(term.kind === 'formal') {
+		return render(term);
+	} else if(!isCall(term) || !term.known) {
+		return undefined;
+	}
+	const operands = term.args.map(a => a.value);
+	if(operands.length === 1 && (term.fn === GuardFn.Not || term.fn === GuardFn.IsNa)) {
+		return elementsOf(operands[0]);
+	} else if(operands.length !== 2 || (NegatedComparison[term.fn] === undefined && term.fn !== GuardFn.ElementAnd && term.fn !== GuardFn.ElementOr)) {
+		return undefined;
+	}
+	const [first, second] = operands.filter(o => o.kind !== 'constant' || o.lexeme === 'NULL').map(elementsOf);
+	return operands.some(o => o.kind === 'constant') || first === second ? first : undefined;
 }
 
 /** Whether R goes by the first element of a longer `operand` of `fn`, as before R 4.2 for `if` and before R 4.3 for `&&`, instead of failing on it. */
@@ -266,6 +305,15 @@ function truth(this: void, term: GuardTerm, holds: boolean, facts: GuardFactsLoo
 	}
 	const operands = term.args.map(a => a.value);
 	const [first, second] = operands;
+	/* `all(a & b)` is `all(a) && all(b)`, but for an empty one of them emptying the other: `all(is.numeric(x) & x > 0)` holds for `character(0)` */
+	function ofEach(): GuardTerm {
+		const sameLength = elementsOf(first) !== undefined && elementsOf(first) === elementsOf(second);
+		const unlessEmpty = (of: GuardTerm, other: GuardTerm) => {
+			const each = truth(of, holds, facts, true, leading);
+			return sameLength || yieldsOne(other, facts) ? each : any(each, known(GuardFn.Equal, known(GuardFn.Length, other), numberConstant(0, false)));
+		};
+		return all(unlessEmpty(first, second), unlessEmpty(second, first));
+	}
 	switch(term.fn) {
 		case GuardFn.Not:
 			return truth(first, !holds, facts, vector, leading);
@@ -278,16 +326,16 @@ function truth(this: void, term: GuardTerm, holds: boolean, facts: GuardFactsLoo
 		case GuardFn.Or:
 			return (holds ? any : all)(operand(GuardFn.Or, first), operand(GuardFn.Or, second));
 		case GuardFn.ElementAnd:
-			return vector && !holds ? leaf(term, holds, vector) : (holds ? all : any)(truth(first, holds, facts, vector, leading), truth(second, holds, facts, vector, leading));
+			return vector ? holds ? ofEach() : leaf(term, holds, vector) : (holds ? all : any)(truth(first, holds, facts, vector, leading), truth(second, holds, facts, vector, leading));
 		case GuardFn.ElementOr:
-			return vector && holds ? leaf(term, holds, vector) : (holds ? any : all)(truth(first, holds, facts, vector, leading), truth(second, holds, facts, vector, leading));
+			return vector ? holds ? leaf(term, holds, vector) : ofEach() : (holds ? any : all)(truth(first, holds, facts, vector, leading), truth(second, holds, facts, vector, leading));
 		case GuardFn.All:
 			return operands.length === 1 && holds ? truth(first, true, facts, true) : leaf(term, holds, false);
 		case GuardFn.Any:
 			/* `any(NULL)` is false while `!NULL` fails, so a formal keeps the `any` */
 			return operands.length === 1 && !holds && first.kind !== 'formal' ? truth(first, false, facts, true) : leaf(term, holds, false);
 		default:
-			if(NegatedComparison[term.fn] !== undefined && !holds) {
+			if(Record.has(NegatedComparison, term.fn) && !holds) {
 				return leaf({ ...term, fn: NegatedComparison[term.fn] }, true, vector);
 			}
 			return leaf(term, holds, vector);
@@ -328,7 +376,7 @@ function precedenceOf(this: void, term: GuardTerm): number {
 	} else if(term.args.length === 1 && (term.fn === GuardFn.Minus || term.fn === GuardFn.Plus)) {
 		return AtomPrecedence - 1;
 	}
-	return Precedence[term.fn] !== undefined && term.args.length === 2 ? Precedence[term.fn] : AtomPrecedence;
+	return Record.has(Precedence, term.fn) && term.args.length === 2 ? Precedence[term.fn] : AtomPrecedence;
 }
 
 function renderBelow(this: void, term: GuardTerm, atLeast: number): string {
@@ -342,8 +390,15 @@ const Syntactic = /^(?:[A-Za-z]|\.(?![0-9]))[A-Za-z0-9._]*$|^\.$/;
 export const RConstantNames: ReadonlySet<string> = new Set(['NA', 'NULL', 'NaN', 'Inf', 'NA_integer_', 'NA_real_', 'NA_character_', 'NA_complex_']);
 const Reserved = new Set(['if', 'else', 'repeat', 'while', 'function', 'for', 'next', 'break', 'TRUE', 'FALSE', 'in', ...RConstantNames]);
 
+/** The text of each term rendered so far, as terms never change and comparing the clauses of a function renders each of them many times. */
+const renderedTerms = new WeakMap<GuardTerm, string>();
+
 /** The term in the R syntax it stands for. */
 function render(this: void, term: GuardTerm): string {
+	return getOrSet(renderedTerms, term, () => renderUncached(term));
+}
+
+function renderUncached(this: void, term: GuardTerm): string {
 	switch(term.kind) {
 		case 'formal':
 		case 'free':
@@ -360,7 +415,7 @@ function render(this: void, term: GuardTerm): string {
 	} else if(term.fn === GuardFn.Index || term.fn === GuardFn.Element) {
 		const close = term.fn === GuardFn.Index ? ']' : ']]';
 		return `${renderBelow(first, AtomPrecedence)}${term.fn}${renderArgs(term.args.slice(1))}${close}`;
-	} else if(Precedence[term.fn] !== undefined && term.args.length === 2) {
+	} else if(Record.has(Precedence, term.fn) && term.args.length === 2) {
 		const own = Precedence[term.fn];
 		const spaced = term.fn === GuardFn.Colon ? ':' : ` ${term.fn} `;
 		return `${renderBelow(first, own)}${spaced}${renderBelow(second, own + 1)}`;
@@ -594,13 +649,13 @@ function evaluated(this: void, call: GuardCall): GuardTerm | undefined {
 		case GuardFn.Succeeds:
 			return isCall(first, GuardFn.MatchArg) && first.known ? (r => r === undefined ? undefined : logical(r))(matchesArg(first)) : undefined;
 	}
-	if(Rounding[fn] !== undefined && operands.length === 1 && typeof a === 'number') {
+	if(Record.has(Rounding, fn) && operands.length === 1 && typeof a === 'number') {
 		return numberConstant(Rounding[fn](a), false);
 	} else if(fn === GuardFn.Minus && operands.length === 1 && typeof a === 'number') {
 		return numberConstant(-a, isInteger(first));
 	} else if(operands.length !== 2 || a === undefined || b === undefined) {
 		return undefined;
-	} else if(Comparisons[fn] !== undefined) {
+	} else if(Record.has(Comparisons, fn)) {
 		if(a === null || b === null) {
 			return logical(null);
 		} else if(typeof a === 'string' || typeof b === 'string') {
@@ -608,7 +663,7 @@ function evaluated(this: void, call: GuardCall): GuardTerm | undefined {
 			return typeof a === 'string' && typeof b === 'string' && (fn === GuardFn.Equal || fn === GuardFn.NotEqual) ? logical((a === b) === (fn === GuardFn.Equal)) : undefined;
 		}
 		return logical(Comparisons[fn](Number(a), Number(b)));
-	} else if(Arithmetic[fn] !== undefined && typeof a === 'number' && typeof b === 'number') {
+	} else if(Record.has(Arithmetic, fn) && typeof a === 'number' && typeof b === 'number') {
 		return numberConstant(Arithmetic[fn](a, b), fn !== GuardFn.Divide && isInteger(first) && isInteger(second));
 	}
 	return undefined;

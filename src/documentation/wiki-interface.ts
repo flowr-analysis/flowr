@@ -25,6 +25,7 @@ import type { GeneralDocContext } from './wiki-mk/doc-context';
 import { explainWritingCode } from './data/interface/doc-writing-code';
 import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
 import { FlowrAnalyzer } from '../project/flowr-analyzer';
+import { CellMoves, RunsPerCell } from '../notebook/runs-per-cell';
 
 async function explainServer(parser: KnownParser, ctx: GeneralDocContext): Promise<string> {
 	documentAllServerMessages(ctx);
@@ -33,8 +34,9 @@ async function explainServer(parser: KnownParser, ctx: GeneralDocContext): Promi
 As explained in the ${ctx.linkPage('wiki/Overview', 'Overview')}, you can run the [TCP](https://de.wikipedia.org/wiki/Transmission_Control_Protocol)&nbsp;server by adding the ${getCliLongOptionOf('flowr', 'server', true)} flag (and, due to the interactive mode, exit with the conventional <kbd>CTRL</kbd>+<kbd>C</kbd>).
 Currently, every connection is handled by the same underlying \`${RShell.name}\` - so the server is not designed to handle many clients at a time.
 Additionally, the server is not well guarded against attacks (e.g., you can theoretically spawn an arbitrary number of&nbsp;${RShell.name} sessions on the target machine).
+However, matching the regular expressions of a request is limited in time, so a request fails if they take too long (see \`server.regexTimeout\` in the configuration, \`0\` disables this).
 
-Every message has to be given in a single line (i.e., without a newline in-between) and end with a newline character. Nevertheless, we will pretty-print example given in the following segments for the ease of reading.
+Every message has to be given in a single line (i.e., without a newline in-between) and end with a newline character (which is optional for a message of a WebSocket). Nevertheless, we will pretty-print example given in the following segments for the ease of reading.
 
 ${
 	block('NOTE', `
@@ -177,7 +179,7 @@ If you are working from the root directory of the _flowR_ repository, the follow
 > **Watch mode**: Replace \`${fileProtocol}\` with \`${watchProtocol}\` to enter watch mode.
 > flowR runs the command immediately and then re-runs it every time the file (or any file inside the folder) changes.
 > Enter any other command to leave watch mode.
-> For example: \`:df ${watchProtocol}analysis.R\`
+> For example: \`:df ${watchProtocol}analysis.R\`. A path with spaces can be quoted as in a shell, as in \`:df ${watchProtocol}"my project"/analysis.R\`.
 
 ${await documentReplSession(parser, [{
 	command:     `:parse ${fileProtocol}test/testfiles/example.R`,
@@ -268,6 +270,7 @@ ${codeBlock('json', JSON.stringify(
 			defaultPlugins:   ['file:description', 'versions:description'],
 			repl:             { quickStats: false, dfProcessorHeat: false, hints: true, plugins: ['flowr:default'] },
 			project:          { resolveUnknownPathsOnDisk: true, implicitSources: ['global.R', 'app.R'] },
+			notebook:         { inlineCells: 'block', runsPerCell: { code: RunsPerCell.Once, inline: RunsPerCell.Once }, moves: CellMoves.Any, countedOrders: 256, countedStates: 200_000, shownOrders: 4, downloadedOrders: 100_000, orderSearchSeconds: 5, estimateProbes: 1000 },
 			linter:           { disabledRules: [] },
 			specializeConfig: { [ProjectKind.ShinyApp]: { project: { implicitSources: ['global.R', 'ui.R', 'server.R', 'app.R'] } } },
 			engines:          [{ type: 'r-shell' }],

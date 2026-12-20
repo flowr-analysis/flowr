@@ -27,12 +27,16 @@ import { ParallelDefinitions } from './parallel-execution';
 import { MiscDefinitions } from './misc-packages';
 import { TestingDefinitions } from './unit-testing';
 import { GuardDefinitions, markGuards } from './guards';
+import { TableDefinitions, markEntities } from './visual-entities';
 import { PrimitiveLanguageDefinitions } from './guards-primitive-lang';
 import { PrimitiveOpsGuardDefinitions } from './guards-primitive-ops';
 import { formalsOfR, functionsOfR, markFormals } from './r-formals';
 
+export { stackEnvKindByName, KnitrOptionSetter } from './shared-configs';
 export type { StatedSignature } from './shared-configs';
 export { StackEnvKind, StackEnvBuiltins, PlotFunctionPackages, plotFunctionOwners, namespacePlotFunctions, GgPlotCreate, TinyPlotCrate, GraphicsPlotCreate, PlotCreate, PlotObjectCreate, TinyPlotAddons, GgPlotImplicitAddons, PlotFunctionsWithAddParam, GraphicsPlotAddons, GgPlotAddons, BasePrimitiveTopics, statedSignatureOf, LinkToLastGgPlot, InternalGenerics, RGenerics } from './shared-configs';
+export { EntityFactsOf, MarkTags, PlotTypeMarks } from './visual-entities';
+export { FrameColumnRole, FrameColumns, FrameMakerOptions } from './frame-columns';
 
 /**
  * What flowR states about every function it carries a definition for, as `name -> signatures` (a name may be defined for several packages, so all of them
@@ -76,6 +80,7 @@ export const WrittenBuiltinDefinitions = [
 	...TidyverseDefinitions,
 	...DataTableDefinitions,
 	...GraphicsDefinitions,
+	...TableDefinitions,
 	...ClassesDefinitions,
 	...IoDefinitions,
 	...StatsDefinitions,
@@ -95,7 +100,7 @@ export const WrittenBuiltinDefinitions = [
 ] as const satisfies AnyBuiltInDefinition[];
 
 /** Contains the built-in definitions recognized by flowR */
-export const DefaultBuiltinConfig = markFormals(markGuards(markPrimitives(markGenerics(WrittenBuiltinDefinitions))));
+export const DefaultBuiltinConfig = markEntities(markFormals(markGuards(markPrimitives(markGenerics(WrittenBuiltinDefinitions)))));
 
 /** Expensive and naive lookup of the default processor for a built-in function name */
 export function getDefaultProcessor(name: BrandedIdentifier): BuiltInProcName | undefined {

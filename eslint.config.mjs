@@ -51,5 +51,5 @@ export default [...flowr, {
 }, {
 	/* a semantic type must not silently turn into a plain string or number */
 	files: ['src/**/*.ts', 'test/**/*.ts'],
-	rules: { 'flowr/no-semantic-widening': 'error' },
+	rules: { 'flowr/no-semantic-widening': 'error', 'flowr/no-node-id-parsing': 'error' },
 }];

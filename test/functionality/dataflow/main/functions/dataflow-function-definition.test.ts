@@ -707,7 +707,7 @@ m <- function(g) {
 
 m(\\(x) x + 1)
 
-f(3)`, emptyGraph().autoPrints([29, 33], true)
+f(3)`, emptyGraph().autoPrints([33], true)
 				.use(4, 'x', undefined, false)
 				.reads(4, 1)
 				.use(15, 'g', undefined, false)

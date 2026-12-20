@@ -74,6 +74,8 @@ export const NodeId = {
 	},
 	/** The prefix used for built-in function or operator ids. */
 	builtInPrefix: 'built-in:',
+	/** Stands for the target of a call that is global without flowR knowing the function. */
+	unknownGlobal: 'built-in',
 	/**
 	 * Checks if a given node id is a built-in function or operator id by checking if it is a string that starts with the built-in prefix.
 	 * @see {@link toBuiltIn} - to convert a built-in function or operator name to a built-in id

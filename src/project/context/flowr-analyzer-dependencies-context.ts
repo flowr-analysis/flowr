@@ -152,10 +152,14 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 	private detectedR:     string | undefined;
 
 	public reset(): void {
-		this.dependencies = new Map();
 		this.registered = [];
-		this.loaded = new Set();
 		this.before = undefined;
+		this.forgetResolved();
+	}
+
+	private forgetResolved(): void {
+		this.dependencies = new Map();
+		this.loaded = new Set();
 		this.functionsContext.reset();
 		this.dependenciesChanged = ++this.changes;
 		this.resolvedOnly = new Map();
@@ -291,15 +295,8 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 			if(onlyScript) {
 				this.before = { stated: this.statedByFiles, dependencies: this.dependencies, resolvedOnly: this.resolvedOnly, changed: this.dependenciesChanged };
 			}
-			this.staticsLoaded = false;
-			this.lazyResolvers = [];
-			this.resolvedOnly = new Map();
-			this.resolvedMisses = new Set();
-			this.dependenciesChanged = ++this.changes;
+			this.forgetResolved();
 			this.ctx.meta.forgetRead();
-			this.functionsContext.reset();
-			this.loaded = new Set();
-			this.dependencies = new Map();
 			this.registered.forEach(pkg => this.mergeDependency(pkg));
 		}
 	}

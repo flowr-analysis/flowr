@@ -16,7 +16,7 @@ describe('flowR search', withTreeSitter(parser => {
 
 		describe('MatchesEnrichment', () => {
 			benchmarkSearch('none', parser, "cat('hello')\nprint('world')",
-				Q.all().filter({ name: FlowrFilter.MatchesEnrichment, args: {
+				Q.filter({ name: FlowrFilter.MatchesEnrichment, args: {
 					enrichment: Enrichment.CallTargets,
 					test:       {
 						targets: /library/

@@ -63,7 +63,7 @@ function quickFixFor(node: RString<ParentInformation>): LintQuickFix[] | undefin
  * The NAMESPACE file is inspected line by line, outside of comments, as `R CMD check` does.
  */
 export const NON_ASCII_CODE = {
-	createSearch:        () => Q.all().filter(FlowrFilterCombinator.or(RType.String, RType.Symbol)),
+	createSearch:        () => Q.filter(FlowrFilterCombinator.or(RType.String, RType.Symbol)),
 	processSearchResult: (elements, config, data) => {
 		const pkg = packageInfo(data.inspectContext());
 		let considered = 0;

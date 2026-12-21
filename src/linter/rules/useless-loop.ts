@@ -22,7 +22,7 @@ export interface UselessLoopMetadata extends MergeableRecord {
 }
 
 export const USELESS_LOOP = {
-	createSearch:        () => Q.all().filter(VertexType.FunctionCall),
+	createSearch:        () => Q.filter(VertexType.FunctionCall),
 	processSearchResult: async(elements, useLessLoopConfig, data) => {
 		const normalize = await data.normalize();
 		const dataflow = await data.dataflow();

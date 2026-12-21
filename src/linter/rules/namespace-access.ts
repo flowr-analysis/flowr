@@ -36,7 +36,7 @@ export interface NamespaceAccessMetadata extends MergeableRecord {
  *  - `pkg::name` when the record says it is NOT exported (fails at runtime in R).
  */
 export const NAMESPACE_ACCESS = {
-	createSearch:        (_config: NamespaceAccessConfig) => Q.all().filter(RType.Symbol),
+	createSearch:        (_config: NamespaceAccessConfig) => Q.filter(RType.Symbol),
 	processSearchResult: (elements, _config, data) => {
 		const db = data.inspectContext().deps.signatures();
 		const results: NamespaceAccessResult[] = [];

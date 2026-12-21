@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's search API">Generated</span> from '[wiki-search.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-search.ts "src/documentation/wiki-search.ts")' on 2026-12-01, 08:56:21 UTC (v2.17.16, R v4.6.2), do not edit directly._
+_<span title="an overview of flowR's search API">Generated</span> from '[wiki-search.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-search.ts "src/documentation/wiki-search.ts")' on 2026-12-19, 20:20:46 UTC (v2.17.23, R v4.5.2), do not edit directly._
 
 This page briefly summarizes flowR's search API which provides a set of functions to search for nodes in the [Dataflow Graph](https://github.com/flowr-analysis/flowr/wiki/Dataflow-Graph) and the
 [Normalized AST](https://github.com/flowr-analysis/flowr/wiki/Normalized-AST) of a given R code (the search will always consider both, with respect to your search query).
@@ -255,7 +255,7 @@ print`"]
 
 In summary, every search has two parts. It is initialized with a _generator_ (such as `Q.var('x')`)
 and can be further refined with _transformers_ or _modifiers_.
-Such queries can be constructed starting from the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L150"><code><span title="This is the root object to use for creating searches. See the FlowrSearchGenerator for the available methods. After the query is generated, you can use what is provided by the FlowrSearchBuilder to further refine the search.">Q</span></code></a> object (backed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L37"><code><span title="This object holds all the methods to generate search queries. For compatibility, please use the Q identifier object to access these methods.">FlowrSearchGenerator</span></code></a>) and
+Such queries can be constructed starting from the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L157"><code><span title="This is the root object to use for creating searches. See the FlowrSearchGenerator for the available methods. After the query is generated, you can use what is provided by the FlowrSearchBuilder to further refine the search.">Q</span></code></a> object (backed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L37"><code><span title="This object holds all the methods to generate search queries. For compatibility, please use the Q identifier object to access these methods.">FlowrSearchGenerator</span></code></a>) and
 are fully serializable so you can use them when communicating with the [Query API](https://github.com/flowr-analysis/flowr/wiki/Query-API).
 
 ## File Path Filtering
@@ -278,6 +278,9 @@ Returns all elements that match the given
 (e.g., `criterion('2@x', '3@<-')`,
 to retrieve the first use of `x` in the second line and the first `<-` assignment in the third line).
 This will throw an error, if any criteria cannot be resolved to an id.
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L146"><code><span title="Taking all elements into account, only returns the elements that match the given filter. Alternative to Q.all().filter()">FlowrSearchGenerator::<b>filter</b></span></code></a>\
+Taking all elements into account, only returns the elements that match the given filter.
+Alternative to Q.all().filter()
 - <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L44"><code><span title="Initialize a search query with the given elements. <b>This is not intended to serialize well</b> wrt. the nodes, see FlowrSearchGenerator.criterion for a serializable alternative (passing the ids with $id).">FlowrSearchGenerator::<b>from</b></span></code></a>\
 Initialize a search query with the given elements.
 <b>This is not intended to serialize well</b> wrt. the nodes,
@@ -346,37 +349,37 @@ filters:
 
 Likewise, we have a palette of _transformers_ and _modifiers_:
 
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L281"><code><span title="Construct the final search (this may happen automatically with most search handlers).">FlowrSearchBuilder::<b>build</b></span></code></a>\
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L288"><code><span title="Construct the final search (this may happen automatically with most search handlers).">FlowrSearchBuilder::<b>build</b></span></code></a>\
 Construct the final search (this may happen automatically with most search handlers).
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L192"><code><span title="only returns the elements that match the given filter.">FlowrSearchBuilder::<b>filter</b></span></code></a>\
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L199"><code><span title="only returns the elements that match the given filter.">FlowrSearchBuilder::<b>filter</b></span></code></a>\
 only returns the elements that match the given filter.
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L198"><code><span title="first either returns the first element of the search or nothing, if no elements are present.">FlowrSearchBuilder::<b>first</b></span></code></a>\
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L205"><code><span title="first either returns the first element of the search or nothing, if no elements are present.">FlowrSearchBuilder::<b>first</b></span></code></a>\
 first either returns the first element of the search or nothing, if no elements are present.
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L209"><code><span title="index returns the element at the given index if it exists">FlowrSearchBuilder::<b>index</b></span></code></a>\
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L216"><code><span title="index returns the element at the given index if it exists">FlowrSearchBuilder::<b>index</b></span></code></a>\
 index returns the element at the given index if it exists
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L204"><code><span title="last either returns the last element of the search or nothing, if no elements are present.">FlowrSearchBuilder::<b>last</b></span></code></a>\
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L211"><code><span title="last either returns the last element of the search or nothing, if no elements are present.">FlowrSearchBuilder::<b>last</b></span></code></a>\
 last either returns the last element of the search or nothing, if no elements are present.
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L253"><code><span title="Maps the elements of the search to new values using the given mapper function.">FlowrSearchBuilder::<b>map</b></span></code></a>\
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L260"><code><span title="Maps the elements of the search to new values using the given mapper function.">FlowrSearchBuilder::<b>map</b></span></code></a>\
 Maps the elements of the search to new values using the given mapper function.
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L264"><code><span title="merge combines the search results with those of another search.">FlowrSearchBuilder::<b>merge</b></span></code></a>\
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L271"><code><span title="merge combines the search results with those of another search.">FlowrSearchBuilder::<b>merge</b></span></code></a>\
 merge combines the search results with those of another search.
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L236"><code><span title="select returns only the elements at the given indices.">FlowrSearchBuilder::<b>select</b></span></code></a>\
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L243"><code><span title="select returns only the elements at the given indices.">FlowrSearchBuilder::<b>select</b></span></code></a>\
 select returns only the elements at the given indices.
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L229"><code><span title="skip returns all elements of the search except the first count ones.">FlowrSearchBuilder::<b>skip</b></span></code></a>\
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L236"><code><span title="skip returns all elements of the search except the first count ones.">FlowrSearchBuilder::<b>skip</b></span></code></a>\
 skip returns all elements of the search except the first `count` ones.
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L216"><code><span title="tail returns all elements of the search except the first one.">FlowrSearchBuilder::<b>tail</b></span></code></a>\
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L223"><code><span title="tail returns all elements of the search except the first one.">FlowrSearchBuilder::<b>tail</b></span></code></a>\
 tail returns all elements of the search except the first one.
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L222"><code><span title="take returns the first count elements of the search.">FlowrSearchBuilder::<b>take</b></span></code></a>\
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L229"><code><span title="take returns the first count elements of the search.">FlowrSearchBuilder::<b>take</b></span></code></a>\
 take returns the first `count` elements of the search.
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L259"><code><span title="A convenience function that combines with and the Mapper.Enrichment mapper to immediately add an enrichment and then map to its value(s).">FlowrSearchBuilder::<b>to</b></span></code></a>\
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L266"><code><span title="A convenience function that combines with and the Mapper.Enrichment mapper to immediately add an enrichment and then map to its value(s).">FlowrSearchBuilder::<b>to</b></span></code></a>\
 A convenience function that combines
 <code>with</code>
 and the
 <code>Mapper.Enrichment</code>
 mapper to immediately add an enrichment and then map to its value(s).
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L272"><code><span title="Removes duplicate elements based on the ids of the elements.">FlowrSearchBuilder::<b>unique</b></span></code></a>\
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L279"><code><span title="Removes duplicate elements based on the ids of the elements.">FlowrSearchBuilder::<b>unique</b></span></code></a>\
 Removes duplicate elements based on the ids of the elements.
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L247"><code><span title="Adds the given enrichment to each element of the search. Added enrichments can later be retrieved using the enrichmentContent function.">FlowrSearchBuilder::<b>with</b></span></code></a>\
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L254"><code><span title="Adds the given enrichment to each element of the search. Added enrichments can later be retrieved using the enrichmentContent function.">FlowrSearchBuilder::<b>with</b></span></code></a>\
 Adds the given enrichment to each element of the search.
 Added enrichments can later be retrieved using the
 <code>enrichmentContent</code>

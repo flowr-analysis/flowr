@@ -130,14 +130,14 @@ export const ABSOLUTE_FILE_PATHS = {
 	createSearch: (config, data) => {
 		const ctx = data.inspectContext();
 		const pathFunctions = readFunctions(ctx).concat(writeFunctions(ctx), SourceFunctions, OtherPathFunctions, config.additionalPathFunctions);
-		let q = config.include.allStrings ? Q.all().filter(RType.String) : Q.fromQuery({
+		let q = config.include.allStrings ? Q.filter(RType.String) : Q.fromQuery({
 			type:                   'dependencies',
 			// we use the dependencies query to give us all functions that take a file path as input
 			ignoreDefaultFunctions: true,
 			readFunctions:          pathFunctions,
 		});
 		if(config.include.constructed) {
-			q = q.merge(Q.all().filter(VertexType.FunctionCall).with(Enrichment.CallTargets));
+			q = q.merge(Q.filter(VertexType.FunctionCall).with(Enrichment.CallTargets));
 		}
 		return q.unique();
 	},

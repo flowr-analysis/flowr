@@ -44,39 +44,39 @@ describe('flowR search', withTreeSitter(parser => {
 
 	describe('picking from an empty set', () => {
 		assertSearch('no element to pick', parser, 'x <- 1\nprint(x)\nprint(2)', [],
-			Q.all().filter(RType.Break).first(),
-			Q.all().filter(RType.Break).last(),
-			Q.all().filter(RType.Break).index(0),
-			Q.all().filter(RType.Break).index(3)
+			Q.filter(RType.Break).first(),
+			Q.filter(RType.Break).last(),
+			Q.filter(RType.Break).index(0),
+			Q.filter(RType.Break).index(3)
 		);
 		assertSearch('index out of range', parser, 'x <- 1\nprint(x)\nprint(2)', [],
-			Q.all().filter(RType.FunctionCall).index(7)
+			Q.filter(RType.FunctionCall).index(7)
 		);
 		assertSearch('still picks the first when there is something to pick', parser, 'x <- 1\nprint(x)\nprint(2)', ['2@print'],
-			Q.all().filter(RType.FunctionCall).first(),
-			Q.all().filter(RType.FunctionCall).index(0)
+			Q.filter(RType.FunctionCall).first(),
+			Q.filter(RType.FunctionCall).index(0)
 		);
 		assertSearch('still picks the last when there is something to pick', parser, 'x <- 1\nprint(x)\nprint(2)', ['3@print'],
-			Q.all().filter(RType.FunctionCall).last(),
-			Q.all().filter(RType.FunctionCall).index(1)
+			Q.filter(RType.FunctionCall).last(),
+			Q.filter(RType.FunctionCall).index(1)
 		);
 	});
 
 	describe('unique', () => {
 		assertSearch('drops only the duplicates', parser, 'x <- 1\nprint(x)\nprint(2)', ['2@print', '3@print'],
-			Q.all().filter(RType.FunctionCall).merge(Q.all().filter(RType.FunctionCall)).unique(),
-			Q.all().filter(RType.FunctionCall).merge(Q.all().filter(RType.FunctionCall)).merge(Q.all().filter(RType.FunctionCall)).unique()
+			Q.filter(RType.FunctionCall).merge(Q.filter(RType.FunctionCall)).unique(),
+			Q.filter(RType.FunctionCall).merge(Q.filter(RType.FunctionCall)).merge(Q.filter(RType.FunctionCall)).unique()
 		);
 		assertSearch('keeps a set without duplicates', parser, 'x <- 1\nprint(x)\nprint(2)', ['2@print', '3@print'],
-			Q.all().filter(RType.FunctionCall).unique(),
-			Q.all().filter(RType.FunctionCall).unique().unique()
+			Q.filter(RType.FunctionCall).unique(),
+			Q.filter(RType.FunctionCall).unique().unique()
 		);
 	});
 
 	describe('Filters', () => {
 		describe('matches enrichment', () => {
 			assertSearch('call-targets (none)', parser, "cat('hello')\nprint('world')", [],
-				Q.all().filter({ name: FlowrFilter.MatchesEnrichment, args: {
+				Q.filter({ name: FlowrFilter.MatchesEnrichment, args: {
 					enrichment: Enrichment.CallTargets,
 					test:       {
 						targets: /^print$/
@@ -102,27 +102,27 @@ describe('flowR search', withTreeSitter(parser => {
 		});
 		describe('origin', () => {
 			assertSearch('default', parser, 'x <- 2\ncat(x)', ['2@cat'],
-				Q.all().filter({ name: FlowrFilter.OriginKind, args: { origin: BuiltInProcName.Default } })
+				Q.filter({ name: FlowrFilter.OriginKind, args: { origin: BuiltInProcName.Default } })
 			);
 			assertSearch('literal assignment', parser, 'x <- 2\ncat(x)', ['1@<-'],
-				Q.all().filter({ name: FlowrFilter.OriginKind, args: { origin: BuiltInProcName.Assignment } })
+				Q.filter({ name: FlowrFilter.OriginKind, args: { origin: BuiltInProcName.Assignment } })
 			);
 			assertSearch('include function calls', parser, 'x <- 2\ncat(x)', ['1@<-', '1@x', '1@2', '2@x', '$3', '$5', '$7'],
-				Q.all().filter({ name: FlowrFilter.OriginKind, args: { origin: BuiltInProcName.Assignment, keepNonFunctionCalls: true } })
+				Q.filter({ name: FlowrFilter.OriginKind, args: { origin: BuiltInProcName.Assignment, keepNonFunctionCalls: true } })
 			);
 			assertSearch('regex assignment', parser, 'x <- 2\ncat(x)', ['1@<-'],
-				Q.all().filter({ name: FlowrFilter.OriginKind, args: { origin: /:assign/ } })
+				Q.filter({ name: FlowrFilter.OriginKind, args: { origin: /:assign/ } })
 			);
 			assertSearch('for loop', parser, "for (i in 1:10) { cat('hi') }", ['1@for'],
-				Q.all().filter({ name: FlowrFilter.OriginKind, args: { origin: BuiltInProcName.ForLoop } })
+				Q.filter({ name: FlowrFilter.OriginKind, args: { origin: BuiltInProcName.ForLoop } })
 			);
 			assertSearch('for loop (overridden)', parser, "for <- function() {}; for (i in 1:10) { cat('hi') }", [],
-				Q.all().filter({ name: FlowrFilter.OriginKind, args: { origin: BuiltInProcName.ForLoop } })
+				Q.filter({ name: FlowrFilter.OriginKind, args: { origin: BuiltInProcName.ForLoop } })
 			);
 		});
 		/* what a call is, rather than what it is called, so that no consumer has to keep a list of names */
 		describe('call properties', () => {
-			const carrying = (props: PropSelector, matchType?: 'some' | 'every') => Q.all().filter({ name: FlowrFilter.CallProps, args: { props, matchType } });
+			const carrying = (props: PropSelector, matchType?: 'some' | 'every') => Q.filter({ name: FlowrFilter.CallProps, args: { props, matchType } });
 			const code = 'pdf("a.pdf")\nplot(1)\ndev.off()\nsetwd("/tmp")\nx <- readline("give: ")\nprint(1)';
 
 			assertSearch('asks the user', parser, code, ['5@readline'], carrying(SemanticCallTag.User));
@@ -135,9 +135,9 @@ describe('flowR search', withTreeSitter(parser => {
 			const tag = (props: PropSelector) => ({ name: FlowrFilter.CallProps, args: { props } }) as const;
 			assertSearch('attaches a package', parser, loaders, ['1@library', '2@require', '5@attachNamespace'], carrying(SemanticCallTag.AttachesPackage));
 			assertSearch('loads a package without attaching it', parser, loaders, ['3@requireNamespace', '4@loadNamespace'],
-				Q.all().filter(FlowrFilterCombinator.and(tag(SemanticCallTag.LoadsPackage), FlowrFilterCombinator.not(tag(SemanticCallTag.AttachesPackage)))));
+				Q.filter(FlowrFilterCombinator.and(tag(SemanticCallTag.LoadsPackage), FlowrFilterCombinator.not(tag(SemanticCallTag.AttachesPackage)))));
 			assertSearch('only checks for a package', parser, loaders, ['6@find.package'],
-				Q.all().filter(FlowrFilterCombinator.and(tag(SemanticCallTag.ChecksPackage), FlowrFilterCombinator.not(tag(SemanticCallTag.LoadsPackage)))));
+				Q.filter(FlowrFilterCombinator.and(tag(SemanticCallTag.ChecksPackage), FlowrFilterCombinator.not(tag(SemanticCallTag.LoadsPackage)))));
 			assertSearch('every one of them', parser, code, ['3@dev.off'], carrying([SemanticCallTag.Closes, SemanticCallTag.Graphics], 'every'));
 			/* a definition in the analyzed code shadows the built-in, so the call is no longer the one we labelled */
 			assertSearch('a shadowed built-in states nothing', parser, 'readline <- function(...) "x"\nreadline("give: ")', [], carrying(SemanticCallTag.User));
@@ -154,7 +154,7 @@ describe('flowR search', withTreeSitter(parser => {
 					{ request: 'file', content: 'test/testfiles/parse-multiple/b.R' }
 				],
 				(result) => result.length > 0 && result.every(r => r.node.info.file?.endsWith('a.R')),
-				Q.all().filter({ name: FlowrFilter.FilePathFilter, args: { filePathRegex: /a\.R$/ } })
+				Q.filter({ name: FlowrFilter.FilePathFilter, args: { filePathRegex: /a\.R$/ } })
 			);
 			assertSearch('excludes non-matching file paths', parser,
 				[

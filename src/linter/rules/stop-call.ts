@@ -57,7 +57,7 @@ export interface StopCallMetadata extends MergeableRecord {
 }
 
 export const STOP_CALL = {
-	createSearch:        () => Q.all().filter(VertexType.FunctionCall),
+	createSearch:        () => Q.filter(VertexType.FunctionCall),
 	processSearchResult: async(elements, _config, data) => {
 		const dataflow = await data.dataflow();
 		const meta: StopCallMetadata = { consideredNodes: 0 };

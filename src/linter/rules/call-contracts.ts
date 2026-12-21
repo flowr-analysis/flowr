@@ -30,7 +30,7 @@ export interface CallContractsMetadata extends MergeableRecord {
  * as the guard analysis takes them to a caller, and are only reported if they fail for every value the arguments may hold.
  */
 export const CALL_CONTRACTS = {
-	createSearch: () => Q.all().filter(VertexType.FunctionCall).with(Enrichment.CfgInformation, {
+	createSearch: () => Q.filter(VertexType.FunctionCall).with(Enrichment.CfgInformation, {
 		checkReachable:       true,
 		simplificationPasses: [...DefaultCfgSimplificationOrder, 'analyze-dead-code']
 	}),

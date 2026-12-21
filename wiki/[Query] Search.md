@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 14:34:09 UTC (v2.17.23), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 20:20:46 UTC (v2.17.23), do not edit directly._
 <h2 id="Search Query">Search Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Provides access to flowR's search API\
@@ -30,7 +30,7 @@ class FlowrSearch{
     generator#58; FlowrSearchGeneratorNode
     search#58; FlowrSearchTransformerNode#91;#93;
 }
-click FlowrSearch href "https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L159" "The search query is a combination of a generator and a list of transformers and allows this view to pass such queries in a serialized form."
+click FlowrSearch href "https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L166" "The search query is a combination of a generator and a list of transformers and allows this view to pass such queries in a serialized form."
 class FlowrSearchGeneratorNode{
     = #123; #91;K in GeneratorNames#93;#58; FlowrSearchGeneratorNodeBase#60;K, ...
 }
@@ -61,7 +61,7 @@ y <- x
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **search** (4 ms)\
+Query: **search** (5 ms)\
 &nbsp;&nbsp;&nbsp;╰ [query](https://mermaid.live/view#base64:eyJjb2RlIjoiZmxvd2NoYXJ0IExSXG4wKFwiPGI+Z2V0PC9iPihmaWx0ZXI6ICMxMjM7IzM0O25hbWUjMzQ7IzU4OyMzNDt4IzM0OyMxMjU7KTxici8+X2dlbmVyYXRvcl9cIikgLS0+IDFbXCI8Yj5maWx0ZXI8L2I+KGZpbHRlcjogIzM0O3VzZSMzNDspPGJyLz5fdHJhbnNmb3JtZXJfXCJdIiwibWVybWFpZCI6IntcImF1dG9TeW5jXCI6dHJ1ZX0ifQ==): {4}
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>

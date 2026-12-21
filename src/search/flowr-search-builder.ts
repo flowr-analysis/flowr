@@ -138,6 +138,13 @@ export const FlowrSearchGenerator = {
 	 */
 	id(id: NodeId, filePathRegex?: string): FlowrSearchBuilder<'get'> {
 		return FlowrSearchGenerator.get({ id, filePathRegex });
+	},
+	/**
+	 * Taking all elements into account, only returns the elements that match the given filter.
+	 * Alternative to Q.all().filter()
+	 */
+	filter<Filter extends FlowrFilter>(filter: FlowrFilterExpression<Filter>) {
+		return all().filter(filter);
 	}
 } as const;
 

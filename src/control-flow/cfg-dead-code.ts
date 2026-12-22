@@ -90,11 +90,17 @@ class CfgConditionalDeadCodeRemoval extends SemanticCfgGuidedVisitor {
 		}
 	}
 
+	/** Whether the value depends on what the functions of a package are handed, which its users decide as well. */
+	private isUpToCallers(id: NodeId | undefined): boolean {
+		const node = this.getNormalizedAst(id);
+		return node !== undefined && FunctionSemantics.call.sites.calledFromOutside(this.config.ctx) && FunctionSemantics.call.sites.readsParameter(node, this.config.dfg, this.config.normalizedAst.idMap);
+	}
+
 	private handleValuesFor(id: NodeId, valueId: NodeId): void {
 		if(this.cachedConditions.has(id)) {
 			return;
 		}
-		const value = NodeValue.soleOf(valueId, Resolve.info(this.config.dfg, this.config.ctx), 'logical', { idMap: this.config.normalizedAst.idMap });
+		const value = this.isUpToCallers(valueId) ? undefined : NodeValue.soleOf(valueId, Resolve.info(this.config.dfg, this.config.ctx), 'logical', { idMap: this.config.normalizedAst.idMap });
 		if(value === undefined || !isValue(value.value)) {
 			this.unableToCalculateValue(id);
 			return;
@@ -138,7 +144,7 @@ class CfgConditionalDeadCodeRemoval extends SemanticCfgGuidedVisitor {
 		if(this.cachedStatements.has(data.call.id) || this.mayStayUnforced(data.call.id)) {
 			return;
 		}
-		const arg = this.getBoolArgValue(data);
+		const arg = data.call.args.some(a => this.isUpToCallers(FunctionArgument.getReference(a))) ? undefined : this.getBoolArgValue(data);
 		if(arg !== undefined) {
 			this.cachedStatements.set(data.call.id, !arg);
 		}
@@ -194,7 +200,8 @@ class CfgConditionalDeadCodeRemoval extends SemanticCfgGuidedVisitor {
 	}
 
 	private computeSelectedSwitchArm(v: DataflowGraphVertexFunctionCall): { id: NodeId | undefined } | 'unknown' {
-		const target = NodeValue.singleStringOf(FunctionArgument.getReference(v.args[0]), Resolve.info(this.config.dfg, this.config.ctx), { idMap: this.config.normalizedAst.idMap });
+		const selector = FunctionArgument.getReference(v.args[0]);
+		const target = this.isUpToCallers(selector) ? undefined : NodeValue.singleStringOf(selector, Resolve.info(this.config.dfg, this.config.ctx), { idMap: this.config.normalizedAst.idMap });
 		if(target === undefined) {
 			return 'unknown';
 		}

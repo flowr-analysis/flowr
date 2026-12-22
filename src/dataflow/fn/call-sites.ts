@@ -15,6 +15,7 @@ import { type BrandedIdentifier, Identifier } from '../environments/identifier';
 import { DotsParameterName, matchArgumentsToParameters } from '../../util/arg-matching';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 import { FileRole } from '../../project/context/flowr-file';
+import { isNotUndefined } from '../../util/assert';
 
 /** One call of a function the program defines: the call and the definition it runs. */
 export interface CallSite<Info = ParentInformation> {
@@ -26,6 +27,8 @@ export interface CallSite<Info = ParentInformation> {
 const MaxContexts = 16;
 /** At most this many calls deep the arguments are followed, so a recursive function stops. */
 const MaxDepth = 8;
+/** How many nodes {@link CallSites.readsParameter} looks at before it gives up. */
+const MaxReads = 1024;
 
 type Args<Info> = readonly PotentiallyEmptyRArgument<Info & ParentInformation>[];
 
@@ -76,6 +79,28 @@ export const CallSites = {
 	/** Whether code other than the analyzed one may call the functions it defines, as for a package, whose users call what it exports (and `:::` reaches the rest). */
 	calledFromOutside(this: void, ctx: ReadOnlyFlowrAnalyzerContext | undefined): boolean {
 		return ctx !== undefined && (ctx.files.getFilesByRole(FileRole.Namespace).length > 0 || ctx.files.getFilesByRole(FileRole.Description).length > 0);
+	},
+	/** Whether what the expression holds may depend on a parameter of a function, which value resolution answers with what the calls flowR sees hand over, and not for every call. */
+	readsParameter(this: void, node: RNode<ParentInformation>, graph: DataflowGraph, idMap: AstIdMap): boolean {
+		const seen = new Set<NodeId>();
+		const todo: RNode<ParentInformation>[] = [node];
+		for(let at = todo.pop(); at !== undefined; at = todo.pop()) {
+			if(seen.has(at.info.id)) {
+				continue;
+			} else if(seen.size >= MaxReads) {
+				return true;
+			}
+			seen.add(at.info.id);
+			if(RSymbol.is(at)) {
+				const sources = Dataflow.valueSources(at.info.id, graph)?.map(s => idMap.get(s)).filter(isNotUndefined);
+				if(sources === undefined || sources.some(s => RParameter.is(RNode.directParent(s, idMap)))) {
+					return true;
+				}
+				todo.push(...sources);
+			}
+			todo.push(...RNode.directChildren(at).filter(c => c !== EmptyArgument));
+		}
+		return false;
 	},
 	/**
 	 * The known calls of `definition`, `undefined` if it may run with arguments flowR does not see: when it has no call,

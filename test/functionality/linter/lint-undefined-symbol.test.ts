@@ -127,6 +127,11 @@ describe('flowR linter', withTreeSitter(parser => {
 				assertLinter(`${load} defines the data set`, parser, `${load}\nprint(rat)`, 'undefined-symbol', []);
 				assertLinter(`${load} defines no other data set`, parser, `${load}\nprint(mouse)`, 'undefined-symbol', [{ certainty: LintingResultCertainty.Uncertain, name: 'mouse', kind: 'variable', loc: [2, 7, 2, 11] }]);
 			}
+			for(const code of ['purrr::map(1:3, ~ .x)', 'purrr::map2(c(1, 2), 4:6, ~ .x + .y)', '1:3 |> purrr::map_lgl(~ .x > 1)']) {
+				assertLinter(`a formula placeholder is bound by the call: ${code}`, parser, code, 'undefined-symbol', []);
+			}
+			assertLinter('a placeholder in a function definition is flagged', parser, 'purrr::map(1:3, function(x) .x)',
+				'undefined-symbol', [{ certainty: LintingResultCertainty.Uncertain, name: '.x', kind: 'variable', loc: [1, 29, 1, 30] }]);
 			assertLinter('undefined variable read is flagged (checked by default)', parser, 'f <- function() undefinedVar',
 				'undefined-symbol', [{ certainty: LintingResultCertainty.Uncertain, name: 'undefinedVar', kind: 'variable', loc: [1, 17, 1, 28] }]);
 			assertLinter('a read before the write in the same frame is flagged', parser, 'f <- function() { print(v); v <- 1 }',

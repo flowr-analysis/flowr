@@ -148,6 +148,11 @@ print(f()())`, '4@x', undefined]
 			assertLinter('a closure made and called through do.call is used', parser, 'adder <- function(n) function(x) x + n\nadd2 <- do.call(adder, list(2))\nr <- do.call(add2, list(5))\nprint(r)', 'unused-definitions', []);
 			assertLinter('do.call is as pure as what it calls', parser, 'df2 <- do.call(setNames, list(1, "A"))\nprint(1)', 'unused-definitions',
 				[{ certainty: LintingResultCertainty.Uncertain, variableName: 'df2', loc: [1, 1, 1, 3], quickFix: [{ type: 'remove', loc: [1, 1, 1, 38], description: 'Remove unused definition of `df2`' }] }]);
+			for(const exit of ['h <- function(x) if(x) stop("bad") else 2\nh(u)', 'f <- 1\nif(u) stop("bad")', 'f <- 1\nstopifnot(u)']) {
+				assertLinter(`overwritten after a possible exit: ${JSON.stringify(exit)}`, parser, `${exit}\nq <- 1\nq <- 2\nprint(q)\nprint(f)`, 'unused-definitions',
+					[{ certainty: LintingResultCertainty.Uncertain, variableName: 'q', loc: [3, 1, 3, 1], quickFix: [{ type: 'remove', loc: [3, 1, 3, 6], description: 'Remove unused definition of `q`' }] }]);
+			}
+			assertLinter('what an exit leaves bound is used', parser, 'for(i in 1:3) {\n  q <- i\n  if(u) break\n  q <- 10\n}\nprint(q)', 'unused-definitions', []);
 			assertLinter('do.call of a draw keeps its effect on the seed', parser, 'u <- do.call(runif, list(1))\nprint(1)', 'unused-definitions',
 				[{ certainty: LintingResultCertainty.Uncertain, variableName: 'u', loc: [1, 1, 1, 1], quickFix: undefined }]);
 			assertLinter('assign is removed as the assignment it is', parser,

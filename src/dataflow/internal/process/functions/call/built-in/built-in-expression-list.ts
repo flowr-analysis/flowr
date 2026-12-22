@@ -1,3 +1,4 @@
+import { mayRaise } from './built-in-try-catch';
 import {
 	type ControlDependency,
 	type DataflowCfgInformation,
@@ -61,9 +62,9 @@ import { CallProp, CallProps } from '../../../../../environments/built-in-props'
 import { Record } from '../../../../../../util/record';
 
 /** Whether the definitions of this list among the `targets` of a read cover every branch, alone or together. */
-function coveredByListDefinitions(targets: readonly IdentifierDefinition[], listEnvironments: Set<NodeId>): boolean {
+function coveredByListDefinitions(targets: readonly IdentifierDefinition[], listEnvironments: Set<NodeId>, sureWrites: ReadonlySet<NodeId>): boolean {
 	const own = targets.filter(t => listEnvironments.has(t.nodeId));
-	if(own.some(t => t.cds === undefined)) {
+	if(own.some(t => t.cds === undefined || sureWrites.has(t.nodeId))) {
 		return true;
 	}
 	/* a definition under all the conditions of another one adds no path */
@@ -261,12 +262,12 @@ function readAccessesOfParameters(call: NodeId, callee: DataflowGraphVertexInfo 
 }
 
 /** @returns whether `read` sees a definition */
-function linkReadNameToWriteIfPossible(read: IdentifierReference, environments: REnvironmentInformation, listEnvironments: Set<NodeId>, remainingRead: DefaultMap<BrandedIdentifier | undefined, IdentifierReference[]>, nextGraph: DataflowGraph, activeReads: IdentifierReference[]): boolean {
+function linkReadNameToWriteIfPossible(read: IdentifierReference, environments: REnvironmentInformation, listEnvironments: Set<NodeId>, sureWrites: ReadonlySet<NodeId>, remainingRead: DefaultMap<BrandedIdentifier | undefined, IdentifierReference[]>, nextGraph: DataflowGraph, activeReads: IdentifierReference[]): boolean {
 	const readName = Identifier.boundAs(read.name);
 	const probableTarget = readName ? Resolve.byNameAndType(readName, scopeOf(read, environments), read.type) : undefined;
 
 	/* without a target the read stays ingoing (read-ids are unique within the same fold), a later fold may still resolve it */
-	if(probableTarget === undefined || !coveredByListDefinitions(probableTarget, listEnvironments)) {
+	if(probableTarget === undefined || !coveredByListDefinitions(probableTarget, listEnvironments, sureWrites)) {
 		const has = remainingRead.get(readName ? Identifier.getName(readName) : undefined);
 		if(!has.some(h => h.nodeId === read.nodeId && h.name === read.name && h.cds === read.cds)) {
 			has.push(read);
@@ -648,12 +649,16 @@ export interface ExpressionListState {
 	readonly count:            number
 	readonly environment:      REnvironmentInformation
 	readonly listEnvironments: Set<NodeId>
+	/** the writes after an exit that happen whenever the list gets there */
+	readonly sureWrites:       Set<NodeId>
 	readonly remainingRead:    DefaultMap<BrandedIdentifier | undefined, IdentifierReference[]>
 	readonly graph:            DataflowGraph
 	readonly out:              IdentifierReference[]
 	readonly killed:           KillReference[] | undefined
 	readonly exitPoints:       ExitPoint[]
 	readonly invertExitCds:    ControlDependency[]
+	/** what may be bound where an exit so far left the list */
+	readonly exitEnvironment:  REnvironmentInformation | undefined
 	readonly processed:        (DataflowCfgInformation | undefined)[]
 	readonly defaultReturn:    DataflowCfgInformation | undefined
 	readonly initialState:     Set<IdentifierReference> | undefined
@@ -690,6 +695,7 @@ export function processExpressionList<OtherInfo>(
 	const idMap = data.completeAst.idMap;
 	/* the writes of this list, to detect whether a read sees one of them */
 	const listEnvironments = resumed?.listEnvironments ?? new Set<NodeId>();
+	const sureWrites = resumed?.sureWrites ?? new Set<NodeId>();
 	const remainingRead = resumed?.remainingRead ?? new DefaultMap<BrandedIdentifier | undefined, IdentifierReference[]>(() => []);
 	const nextGraph = resumed?.graph ?? new DataflowGraph(idMap);
 	const out: IdentifierReference[] = resumed?.out ?? [];
@@ -699,6 +705,7 @@ export function processExpressionList<OtherInfo>(
 	/* what the list stands under as a whole, copied since the vertices share and extend that array */
 	const context = data.cds?.slice();
 	const invertExitCds: ControlDependency[] = resumed?.invertExitCds ?? [];
+	let exitEnvironment = resumed?.exitEnvironment;
 
 	const processedExpressions: (DataflowCfgInformation | undefined)[] = resumed?.processed ?? [];
 	let defaultReturnExpr: DataflowCfgInformation | undefined = resumed?.defaultReturn;
@@ -737,8 +744,9 @@ export function processExpressionList<OtherInfo>(
 		/* the expression's graph dies here, what is kept of it afterward is its entry point and its references */
 		nextGraph.mergeWith(processed.graph, true, true);
 		defaultReturnExpr = processed;
-		/* a prior next/break means we do not know if the rest executes, so later environments append rather than overwrite */
+		/* a prior next/break means we do not know if the rest executes */
 		if(exitPoints.length > 0) {
+			processed.out.forEach(w => w.cds === undefined && sureWrites.add(w.nodeId));
 			processed.out = makeAllMaybe(processed.out, nextGraph, processed.environment, true, invertExitCds);
 			processed.in = makeAllMaybe(processed.in, nextGraph, processed.environment, false, invertExitCds);
 			processed.unknownReferences = makeAllMaybe(processed.unknownReferences, nextGraph, processed.environment, false);
@@ -748,7 +756,7 @@ export function processExpressionList<OtherInfo>(
 		// all inputs that have not been written until now are read!
 		const activeReads: IdentifierReference[] = [];
 		for(const read of processed.in.concat(processed.unknownReferences)) {
-			if(!linkReadNameToWriteIfPossible(read, environment, listEnvironments, remainingRead, nextGraph, activeReads) && autoPrint && AmbientStateName.is(read.name)) {
+			if(!linkReadNameToWriteIfPossible(read, environment, listEnvironments, sureWrites, remainingRead, nextGraph, activeReads) && autoPrint && AmbientStateName.is(read.name)) {
 				(initialState ??= new Set()).add(read);
 			}
 		}
@@ -785,14 +793,23 @@ export function processExpressionList<OtherInfo>(
 			};
 			processedExpressions[processedExpressions.length - 1] = processed;
 		}
+		const before = environment;
+		const exitsBefore = exitPoints.length;
 		addNonDefaultExitPoints(exitPoints, invertExitCds, data.cds, processed.exitPoints);
-		environment = exitPoints.length > 0 ? REnvironment.overwrite(environment, processed.environment) : processed.environment;
+		environment = processed.environment;
 		// if the called function has global redefinitions, we have to keep them within our environment
 		const beforeCalls = environment;
 		environment = updateSideEffectsForCalledFunctions(calledEnvs, environment, nextGraph, processed.out, idMap, listEnvironments, data.ctx);
 		const viaEnvOps = calledEnvs.length > 0 && mayForce(environment) ? bindingsAccessedByEnvOps(calledEnvs, processed, beforeCalls, environment, nextGraph) : [];
 		if(viaEnvOps.length > 0) {
 			environment = updateSideEffectsForCalledFunctions(viaEnvOps, environment, nextGraph, processed.out, idMap, listEnvironments, data.ctx);
+		}
+
+		/* an error at any point of the statement runs the hooks registered so far */
+		const runsHooks = hooks.length > 0 && mayRaise(processed.graph);
+		if(runsHooks || exitPoints.length > exitsBefore) {
+			const atExit = runsHooks ? REnvironment.append(before, environment) : REnvironment.overwrite(before, environment);
+			exitEnvironment = exitEnvironment === undefined ? atExit : REnvironment.append(exitEnvironment, atExit);
 		}
 
 		// removals are already reflected in the threaded environment; we only bubble them (net of later writes)
@@ -822,12 +839,14 @@ export function processExpressionList<OtherInfo>(
 				count:         index + 1,
 				environment,
 				listEnvironments,
+				sureWrites,
 				remainingRead,
 				graph:         nextGraph,
 				out,
 				killed,
 				exitPoints,
 				invertExitCds,
+				exitEnvironment,
 				processed:     processedExpressions,
 				defaultReturn: defaultReturnExpr,
 				initialState,
@@ -835,6 +854,10 @@ export function processExpressionList<OtherInfo>(
 				exited
 			}, data);
 		}
+	}
+
+	if(exitEnvironment !== undefined) {
+		environment = exited ? exitEnvironment : REnvironment.append(exitEnvironment, environment);
 	}
 
 	if(defaultReturnExpr) {

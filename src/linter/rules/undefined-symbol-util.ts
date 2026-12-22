@@ -21,6 +21,12 @@ export function isInstalledResourceFile(file: string | undefined): boolean {
 
 const ResolveEdges: number = EdgeType.Reads | EdgeType.DefinedByOnCall;
 
+/** Whether a call around the use `id` binds it to `value`, another of its arguments, as `map(1:3, ~ .x)` does with `.x`. */
+function isBoundToArgument(graph: DataflowGraph, id: NodeId, value: NodeId): boolean {
+	const around = graph.idMap === undefined ? [] : [...RNode.iterateParents(graph.idMap.get(id), graph.idMap)];
+	return around.every(p => p.info.id !== value) && around.some(p => Dataflow.hasEdge(graph, p.info.id, value, EdgeType.Argument));
+}
+
 /**
  * Whether the variable use `id` resolves to a local definition, a parameter, or a built-in (function or
  * constant such as `T`, `pi`). Broader than `Dataflow.origin`, which misses built-in constants.
@@ -35,7 +41,7 @@ export function useResolvesToDefinitionOrBuiltin(graph: DataflowGraph, id: NodeI
 		}
 		const targetVtx = graph.getVertex(target);
 		/* a value is what `attach(list(a = 1))` binds the name to */
-		if(DfgVertex.isVariableDefinition(targetVtx) || DfgVertex.isFunctionDefinition(targetVtx) || DfgVertex.isValue(targetVtx)) {
+		if(DfgVertex.isVariableDefinition(targetVtx) || DfgVertex.isFunctionDefinition(targetVtx) || DfgVertex.isValue(targetVtx) || isBoundToArgument(graph, id, target)) {
 			return true;
 		}
 		/* a name written without a definition vertex of its own is defined by its value (`list2env(list(a = 1), globalenv())`), or by the `attach` it names a data set for (`attach(mtcars)`) */

@@ -12,17 +12,18 @@ import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flow
 import { GuardFn, GuardTerm, type GuardBinding, type GuardConstant } from './guard-term';
 import { parseGuardTerm } from './guard-term-syntax';
 import { builtInClauses, builtInGuards, type GuardOrigin, type StatedGuards } from './built-in-guards';
-import { atCall, callBinding, guardsOfFunctions, isParameter, readsViaParameter, type FunctionGuards } from './function-guards';
+import { atCall, callBinding, guardsOfFunctions, readsViaParameter, type FunctionGuards } from './function-guards';
 import { statedGuardsOf } from './stated-guards';
 import { guardFactsOf } from './guard-knowledge';
 import { readingOf } from './guard-claims';
 import type { GuardFactsLookup } from '../../environments/guard-facts';
-import { RConstant, RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
+import { RConstant } from '../../../r-bridge/lang-4.x/ast/model/model';
 import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
+import { RString } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RFunctionDefinition } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
-import { EmptyArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { BuiltInProcName } from '../../environments/built-in-proc-name';
 import { DfgVertex, VertexType, type DataflowGraphVertexFunctionCall } from '../../graph/vertex';
+import { CallSites } from '../call-sites';
 import { MatchArgs } from '../../graph/match-args';
 import { isBaseRPackage } from '../../../util/r-base-packages';
 import { RS3Generics } from '../../../data/r-s3-generics.generated';
@@ -68,9 +69,6 @@ const FormalsRewriters: ReadonlySet<BrandedIdentifier> = new Set(['formals<-', '
 
 /** How many combinations of the values the arguments may hold a condition is evaluated for. */
 const MaxCombinations = 64;
-
-/** How many nodes {@link readsParameter} looks at before it gives up. */
-const MaxReads = 1024;
 
 const LoadingCalls: ReadonlySet<BrandedIdentifier> = new Set(['loadNamespace', 'requireNamespace', 'attachNamespace', 'registerS3method', 'source', 'sys.source', 'attach']);
 
@@ -180,9 +178,13 @@ function ofDefinition(this: void, definition: NodeId, scope: ContractScope): Fun
 	return scope.definitions.get(definition);
 }
 
-/** The contract of what the call reaches: the one definition of the program it calls, or a function of R flowR knows the guards of. */
+/** The contract of what the call reaches: the one definition of the program it calls, or a function of R flowR knows the guards of; none for a function handed over (`lapply(x, f)`), as its call is not written out and may get other arguments. */
 function ofCall(this: void, call: NodeId, scope: ContractScope): FunctionContract | undefined {
 	const { graph } = scope;
+	const written = scope.idMap.get(call);
+	if(RSymbol.is(written) || RString.is(written)) {
+		return undefined;
+	}
 	const origins = Dataflow.origin(graph, call) ?? [];
 	if(origins.length === 1 && origins[0].type === OriginType.BuiltInFunctionOrigin) {
 		return ofFunction(origins[0].fn.name, scope);
@@ -194,29 +196,6 @@ function ofCall(this: void, call: NodeId, scope: ContractScope): FunctionContrac
 /** The contract in the form the signature database stores and the browsers show, see {@link StatedGuards}. */
 function stated(this: void, contract: FunctionContract, idMap: AstIdMap): StatedGuards | undefined {
 	return contract.stated ?? (contract.guards === undefined ? undefined : statedGuardsOf(contract.guards, idMap));
-}
-
-/** Whether what the expression holds may depend on a parameter of a function, which value resolution answers with what the calls flowR sees hand over, and not for every call. */
-function readsParameter(this: void, node: RNodeWithParent, scope: ContractScope): boolean {
-	const seen = new Set<NodeId>();
-	const todo: RNodeWithParent[] = [node];
-	for(let at = todo.pop(); at !== undefined; at = todo.pop()) {
-		if(seen.has(at.info.id)) {
-			continue;
-		} else if(seen.size >= MaxReads) {
-			return true;
-		}
-		seen.add(at.info.id);
-		if(RSymbol.is(at)) {
-			const sources = Dataflow.valueSources(at.info.id, scope.graph);
-			if(sources === undefined || sources.some(s => isParameter(s, scope.idMap))) {
-				return true;
-			}
-			todo.push(...sources.flatMap(s => s === at.info.id ? [] : [scope.idMap.get(s)].filter(n => n !== undefined)));
-		}
-		todo.push(...RNode.directChildren(at).filter(c => c !== EmptyArgument));
-	}
-	return false;
 }
 
 /** A number as literals of the types it may have, as the value domain does not tell `1` from `1L`. */
@@ -273,7 +252,7 @@ function literalsOf(this: void, value: Value): GuardTerm[] | undefined {
 
 /** The literals the argument may hold, `undefined` if not all of them are known. */
 function argumentLiterals(this: void, node: RNodeWithParent, vertex: DataflowGraphVertexFunctionCall, scope: ContractScope): GuardTerm[] | undefined {
-	if(readsParameter(node, scope)) {
+	if(CallSites.readsParameter(node, scope.graph, scope.idMap)) {
 		return undefined;
 	}
 	const values = valueSetGuard(Resolve.toValue(node, { graph: scope.graph, environment: vertex.environment, ctx: scope.ctx }));
@@ -329,7 +308,8 @@ function breaches(this: void, call: NodeId, contract: FunctionContract, scope: C
 		}
 		return argument?.literals ?? [];
 	};
-	for(const clause of contract.clauses) {
+	/* a condition on no formal, as the `FALSE` of a function that always stops, is not about what the call hands over */
+	for(const clause of contract.clauses.filter(c => GuardTerm.formalsOf(c).size > 0)) {
 		const { requires } = atCall(clause, binding, undefined, facts);
 		const placeholders = GuardTerm.formalsOf(requires);
 		const bindings = combinations(new Map(placeholders.values().map(p => [p, literalsAt(p)])));

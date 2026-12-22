@@ -148,6 +148,17 @@ const groups: Readonly<Record<string, readonly TransitivityCase[]>> = {
 		{ name: 'condition with a side effect', code: 'k <- 0\nf <- function() { k <<- k + 1; k < 4 }\nwhile (f()) NULL\nprint(k)' },
 		{ name: 'condition with a side effect and a body', code: 'p <- 0\ngot <- 0\nnextv <- function() { p <<- p + 1; if (p < 3) p else NA }\nwhile (!is.na(nextv())) got <- got + 1\nprint(p)' }
 	],
+	'Bindings around an exit that may be taken': [
+		{ name: 'read by an exit hook after an error', code: 'g <- function(p) log("a")\nf <- function(p) {\n  done <- FALSE\n  on.exit(if(!done) cat("cleanup"))\n  g(p)\n  done <- TRUE\n  invisible(p)\n}\ntry(f(1), silent = TRUE)', criterion: '4@cat' },
+		{ name: 'read by a function an exit hook calls after an error', code: 'g <- function(p) log("a")\nf <- function(p) {\n  if(p == 0) return()\n  done <- FALSE\n  end <- function() { if(done) return(); cat("cleanup") }\n  on.exit(end())\n  g(p)\n  done <- TRUE\n  invisible(p)\n}\ntry(f(1), silent = TRUE)', criterion: '5@cat' },
+		{ name: 'overwritten after a return', code: 'f <- function(u) {\n  if(u) return(3)\n  q <- 1\n  q <- 2\n  q\n}\nprint(f(length(commandArgs()) > 99))', dropped: 'q <- 1' },
+		{ name: 'overwritten after a call that may stop', code: 'h <- function(x) if(x) stop(\'bad\')\nh(length(commandArgs()) > 99)\nq <- 1\nq <- 2\nprint(q)', dropped: 'q <- 1' },
+		{ name: 'maybe overwritten after a return', code: 'f <- function(a, b) {\n  if(a) return(3)\n  q <- 1\n  if(b) q <- 2\n  q\n}\nprint(f(length(commandArgs()) > 99, length(commandArgs()) > 98))' },
+		{ name: 'bound at a break', code: 'q <- 0\nfor(i in 1:3) {\n  q <- i\n  if(i == 2) break\n  q <- 10\n}\nprint(q)' },
+		{ name: 'bound at the second of two errors', code: 'q <- 1\ntry({\n  q <- 5\n  if(length(commandArgs()) > 99) stop(\'x\')\n  q <- 6\n  if(length(commandArgs()) > 0) stop(\'x\')\n  q <- 2\n}, silent = TRUE)\nprint(q)' },
+		{ name: 'removed after a return', code: 'q <- 1\nf <- function(u) {\n  q <- 2\n  if(u) return(0)\n  rm(q)\n  q\n}\nprint(f(length(commandArgs()) > 99))' },
+		{ name: 'a closure of each exit', code: 'mk <- function(u) {\n  s <- 1\n  g <- function() s\n  if(u) return(g)\n  s <- 5\n  if(!u) return(g)\n  s <- 9\n  g\n}\nprint(mk(TRUE)() + mk(FALSE)())' }
+	],
 	'Data code is evaluated in': [
 		{ name: 'list', code: 'd <- list(x = 1)\nx <- 100\nprint(eval(quote(x + 1), d))' },
 		{ name: 'data frame', code: 'd <- data.frame(x = 1:2)\nprint(eval(quote(x + 1), envir = d))' },

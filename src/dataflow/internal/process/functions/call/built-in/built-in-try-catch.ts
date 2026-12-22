@@ -506,6 +506,17 @@ function keepEscapingWritesBeforeRaise(fn: NodeId, raising: readonly NodeId[], g
 	}
 }
 
+/** Whether the call may raise beyond what its parts do: a built-in may on its own for what it is handed (`log("a")`, a locked binding), a function of the program for what its body does. */
+function raisesItself({ onlyBuiltin, origin }: DataflowGraphVertexFunctionCall): boolean {
+	return !onlyBuiltin || origin === 'unnamed' || !origin.every(o => NeverRaises.has(o));
+}
+
+/** Whether running the code of `graph` may raise an error, which binding a name to a value or registering a hook does not. */
+export function mayRaise(graph: DataflowGraph): boolean {
+	return graph.verticesOfType(VertexType.FunctionCall).some(([id, call]) => graph.isRoot(id) && raisesItself(call)
+		&& !DfgVertex.hasOrigin(call, BuiltInProcName.Assignment) && !DfgVertex.hasOrigin(call, BuiltInProcName.RegisterHook));
+}
+
 /** Makes every later call read the earlier ones that may raise, and those read the construct `rootId`; returns the raising ones. */
 function raisingOrder(graph: DataflowGraph, lookup: BuiltInLookup, { rootId, targetsOf, reach, locked }: { rootId?: NodeId, targetsOf?: (name: Identifier) => readonly IdentifierDefinition[], reach?: (node: RNode<ParentInformation>) => void, locked: boolean }) {
 	type Node = RNode<ParentInformation>;
@@ -515,8 +526,8 @@ function raisingOrder(graph: DataflowGraph, lookup: BuiltInLookup, { rootId, tar
 		if(name === undefined || CallProps.hasAny(lookup(name), CallProp.Throws) || testsValue(node) || (rootId !== undefined && Dataflow.hasEdge(graph, node.info.id, rootId, EdgeType.Reads))) {
 			return true;
 		} else if(DfgVertex.isFunctionCall(vertex)) {
-			/* a built-in may raise on its own for what it is handed (`log("a")`, a locked binding), binding a name raises only for what its value does, unless it may be locked */
-			return !vertex.onlyBuiltin || vertex.origin === 'unnamed' || !(vertex.origin.every(o => NeverRaises.has(o)) || (!locked && bindsName(node)));
+			/* binding a name raises only for what its value does, unless it may be locked */
+			return raisesItself(vertex) && (!vertex.onlyBuiltin || locked || !bindsName(node));
 		}
 		const targets = targetsOf?.(name) ?? [];
 		return targets.length === 0 || targets.some(t => !NodeId.isBuiltIn(t.nodeId));

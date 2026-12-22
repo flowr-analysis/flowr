@@ -217,6 +217,15 @@ describe('Resolve', { concurrent: false }, withShell(shell => {
 		testResolve('divide',             '2@x', 'x <- 9 / 2 \n x',        set([4.5]));
 		testResolve('power',              '2@x', 'x <- 2^10 \n x',         set([1024]));
 		testResolve('modulo',             '2@x', 'x <- 7 %% 3 \n x',       set([1]));
+		describe('answers R gives', () => {
+			testResolve('modulo of a fraction',        '2@x', 'x <- 1 %% 0.2 \n x',            set([0.19999999999999996]));
+			testResolve('division of a fraction',      '2@x', 'x <- 1 %/% 0.2 \n x',           set([4]));
+			testResolve('division towards -Inf',       '2@x', 'x <- -7 %/% 2 \n x',            set([-4]));
+			testResolve('rounding below a tie',        '2@x', 'x <- round(0.15, 1) \n x',      set([0.1]));
+			testResolve('rounding a tie to even',      '2@x', 'x <- round(2.5) \n x',          set([2]));
+			testResolve('logarithm to the base 10',    '2@x', 'x <- log(1000, 10) \n x',       set([3]));
+			testResolve('an integer sum may be NA',    '2@x', 'x <- 2147483647L + 1L \n x',    Top);
+		});
 		// R rounds towards -Inf, so this is 1 and not the -2 of a JS remainder
 		testResolve('modulo negative',    '3@x', 'y <- -5 \n x <- y %% 3 \n x',   set([1]));
 		testResolve('integer divide',     '3@x', 'y <- -5 \n x <- y %/% 2 \n x',  set([-3]));

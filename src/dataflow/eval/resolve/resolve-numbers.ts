@@ -11,22 +11,28 @@ import { matchCallArguments } from './match-arguments';
 import { Resolve } from '../../environments/resolve-helper';
 import { Record } from '../../../util/record';
 
-/** R breaks a tie to the even neighbor, unlike `Math.round`, which always goes up */
+/** R takes the closer of the two neighbors with that many digits, and the even one if they are equally close */
 function roundHalfEven(x: number, digits = 0): number {
-	const scale = 10 ** digits;
-	const scaled = x * scale;
-	const below = Math.floor(scaled);
-	const rounded = scaled - below !== 0.5 ? Math.round(scaled) : below % 2 === 0 ? below : below + 1;
-	return rounded / scale;
+	const scale = 10 ** Math.abs(digits);
+	const [scaled, unscale] = digits < 0 ? [x / scale, (n: number) => n * scale] : [x * scale, (n: number) => n / scale];
+	const [below, above] = [unscale(Math.floor(scaled)), unscale(Math.ceil(scaled))];
+	const closerToAbove = (x - below) - (above - x);
+	return closerToAbove > 0 || (closerToAbove === 0 && Math.floor(scaled) % 2 !== 0) ? above : below;
 }
 
-/** R rounds `%%` and `%/%` towards `-Inf`, unlike the JS `%` */
+/** R rounds `%%` and `%/%` towards `-Inf`, unlike the JS `%`, and its extended precision is only exact up to a quotient of 2^11, past which the rest of a fraction is unknown */
 function mod(a: number, b: number): number {
-	return a - Math.floor(a / b) * b;
+	const rest = Math.abs(a / b) < 2 ** 11 || (Number.isInteger(a) && Number.isInteger(b)) ? a % b : NaN;
+	return rest !== 0 && rest < 0 !== b < 0 ? rest + b : rest;
 }
 
 /** the largest R integer there is; the smallest one is its negation, as `-.Machine$integer.max` is `NA` */
 const IntegerMax = 2147483647;
+
+/** The arithmetic result, unknown if R answers `NA` for it on integers (`2147483647L + 1L`), as an operand does not tell whether it is one. */
+function unlessOverflow(result: number, ...operands: readonly number[]): number | undefined {
+	return Math.abs(result) > IntegerMax && operands.every(n => Number.isInteger(n) && Math.abs(n) <= IntegerMax) ? undefined : result;
+}
 
 /** the value as R's `as.integer` sees it, `undefined` for the ones it answers `NA` for */
 function asInteger(x: number): number | undefined {
@@ -80,14 +86,14 @@ export interface NumericFn {
  */
 export const NumericFns = {
 	/* the arithmetic operators; `+` and `-` fold their unary form as well, which is why `e2` may be missing */
-	'+':        { params: ['e1', 'e2'], fold: (a: number, b?: number) => b === undefined ? a : a + b },
-	'-':        { params: ['e1', 'e2'], fold: (a: number, b?: number) => b === undefined ? -a : a - b },
-	'*':        { params: ['e1', 'e2'], fold: (a: number, b: number) => a * b },
+	'+':        { params: ['e1', 'e2'], fold: (a: number, b?: number) => b === undefined ? a : unlessOverflow(a + b, a, b) },
+	'-':        { params: ['e1', 'e2'], fold: (a: number, b?: number) => b === undefined ? -a : unlessOverflow(a - b, a, b) },
+	'*':        { params: ['e1', 'e2'], fold: (a: number, b: number) => unlessOverflow(a * b, a, b) },
 	'/':        { params: ['e1', 'e2'], fold: (a: number, b: number) => a / b },
 	'^':        { params: ['e1', 'e2'], fold: (a: number, b: number) => a ** b },
 	'**':       { params: ['e1', 'e2'], fold: (a: number, b: number) => a ** b },
 	'%%':       { params: ['e1', 'e2'], fold: mod },
-	'%/%':      { params: ['e1', 'e2'], fold: (a: number, b: number) => Math.floor(a / b) },
+	'%/%':      { params: ['e1', 'e2'], fold: (a: number, b: number) => Math.round((a - mod(a, b)) / b) },
 	/* rounding, each under the parameter names R documents */
 	abs:        { params: ['x'], fold: Math.abs },
 	sqrt:       { params: ['x'], fold: Math.sqrt },
@@ -100,7 +106,7 @@ export const NumericFns = {
 	/* exponentials and logarithms; `log` takes its base as a second argument, the rest are fixed */
 	exp:        { params: ['x'], fold: Math.exp },
 	expm1:      { params: ['x'], fold: Math.expm1 },
-	log:        { params: ['x', 'base'], fold: (x: number, base?: number) => base === undefined ? Math.log(x) : Math.log(x) / Math.log(base) },
+	log:        { params: ['x', 'base'], fold: (x: number, base?: number) => base === undefined ? Math.log(x) : base === 10 ? Math.log10(x) : base === 2 ? Math.log2(x) : Math.log(x) / Math.log(base) },
 	log2:       { params: ['x'], fold: Math.log2 },
 	log10:      { params: ['x'], fold: Math.log10 },
 	log1p:      { params: ['x'], fold: Math.log1p },

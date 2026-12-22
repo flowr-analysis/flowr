@@ -34,7 +34,7 @@ export function processReplacementFunction<OtherInfo>(
 	args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[],
 	rootId: NodeId,
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
-	config: { makeMaybe?: boolean, constructName?: 's7', assignmentOperator?: '<-' | '<<-', readIndices?: boolean, assignRootId?: NodeId, beforeDefine?: AssignmentConfiguration['beforeDefine'] }
+	config: { makeMaybe?: boolean, constructName?: 's7', assignmentOperator?: '<-' | '<<-', readIndices?: boolean, setsFrame?: boolean, assignRootId?: NodeId, beforeDefine?: AssignmentConfiguration['beforeDefine'] }
 ): DataflowInformation {
 	if(args.length < 2) {
 		return processAsDefault({ name, args, rootId, data }, () => `Replacement ${Identifier.getName(name.content)} has less than 2 arguments, skipping`);
@@ -85,6 +85,7 @@ export function processReplacementFunction<OtherInfo>(
 			makeMaybe:        config.makeMaybe,
 			canBeReplacement: true,
 			replacement:      true,
+			setsFrame:        config.setsFrame,
 			beforeDefine:     processIndices
 		}
 	);

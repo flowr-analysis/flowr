@@ -3,7 +3,7 @@ import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-s
 import type { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { DataflowProcessorInformation } from '../../../../../processor';
-import { Identifier, ReferenceType, type InGraphReferenceType } from '../../../../../environments/identifier';
+import { hasEnvState, Identifier, ReferenceType, type InGraphReferenceType } from '../../../../../environments/identifier';
 import { type REnvironmentInformation, REnvironment } from '../../../../../environments/environment';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
@@ -21,8 +21,8 @@ export function holdsFunction<OtherInfo>(
 /**
  * Records a `list(...)`'s entries as a resolvable pseudo-env, so `d$foo(...)`, `d[["foo"]](...)` and `d[[1]](...)`
  * link to them; `undefined` if none. An entry is reachable under its name and, since R numbers list entries as
- * they are written, under its position as well. By default only the entries holding a function are recorded,
- * which is what makes a call through the container resolve; `values` records the rest too.
+ * they are written, under its position as well. By default only the entries holding a function or a tracked environment are recorded,
+ * which is what makes a call and a write through the container resolve; `values` records the rest too.
  */
 export function resolveListToEnvState<OtherInfo>(
 	source: RNode<OtherInfo & ParentInformation>,
@@ -42,14 +42,18 @@ export function resolveListToEnvState<OtherInfo>(
 		}
 		const value = arg.value;
 		const isFn = holdsFunction(value, data.environment);
-		if(!isFn && !values) {
+		const held = RSymbol.is(value) ? Resolve.byNameAndType(value.content, data.environment, ReferenceType.Variable) : undefined;
+		const holder = held?.length === 1 && hasEnvState(held[0]) ? held[0] : undefined;
+		const nested = holder === undefined && RFunctionCall.isNamed(value, 'list') && Resolve.isBuiltIn(value.functionName.content, data.environment, ReferenceType.Function) ? resolveListToEnvState(value, data, values) : undefined;
+		if(!isFn && !values && holder === undefined && nested === undefined) {
 			continue;
 		}
 		const definition = {
 			type:      isFn ? ReferenceType.Function : ReferenceType.Variable as InGraphReferenceType,
 			nodeId:    value.info.id,
 			definedAt: value.info.id,
-			cds:       undefined
+			cds:       undefined,
+			...holder !== undefined ? { envState: holder.envState, envId: holder.envId ?? holder.nodeId } : nested === undefined ? {} : { envState: nested }
 		};
 		for(const name of [arg.name?.content, Identifier.make(String(position))]) {
 			if(name !== undefined) {

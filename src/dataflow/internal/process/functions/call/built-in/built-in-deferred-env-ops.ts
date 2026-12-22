@@ -68,6 +68,12 @@ export function deferredEnvOps<OtherInfo>(roots: Iterable<NodeId>, graph: Datafl
 				(ops ??= []).push(op);
 			}
 			continue;
+		} else if(DfgVertex.hasOrigin(vertex, BuiltInProcName.Access)) {
+			const op = callerAccessOf(id, node, graph, data.completeAst.idMap, data.environment);
+			if(op !== undefined) {
+				(ops ??= []).push(op);
+			}
+			continue;
 		} else if(!DfgVertex.isFunctionCall(vertex) || !RFunctionCall.isNamed(node)) {
 			continue;
 		}
@@ -156,8 +162,24 @@ function replacementOf(id: NodeId, node: RNode<ParentInformation> | undefined, g
 	if(target === undefined || field === undefined || !(heldByParameter(target.accessed.info.id, graph, idMap) || callerGenerations(target.accessed, environment, graph, idMap) !== undefined)) {
 		return undefined;
 	}
-	const literal = target.operator === '$' || RString.is(field) ? literalName(field) : undefined;
-	return { id, kind: EnvOpKind.Replace, names: literal === undefined ? [field.info.id] : [], literals: literal === undefined ? [] : [literal], envir: target.accessed.info.id, value: value?.info.id, returns: true };
+	return { id, kind: EnvOpKind.Replace, ...namesOfField(target, field), envir: target.accessed.info.id, value: value?.info.id, returns: true };
+}
+
+function namesOfField(access: RAccess<ParentInformation>, field: RNode<ParentInformation>): Pick<DeferredEnvOp, 'names' | 'literals'> {
+	const literal = access.operator === '$' || RString.is(field) ? literalName(field) : undefined;
+	return literal === undefined ? { names: [field.info.id], literals: [] } : { names: [], literals: [literal] };
+}
+
+/** `env$x` or `env[["x"]]` in a body where `env` is the frame of a caller (`parent.frame()`, also as the default of a parameter). */
+function callerAccessOf(id: NodeId, node: RNode<ParentInformation> | undefined, graph: DataflowGraph, idMap: AstIdMap, environment: REnvironmentInformation): DeferredEnvOp | undefined {
+	const access: RAccess<ParentInformation> | undefined = RAccess.is(node) && FieldAccess.has(node.operator) ? node : undefined;
+	const field = access === undefined ? undefined : RArgument.valueOf(access.access[0]);
+	if(access === undefined || field === undefined) {
+		return undefined;
+	}
+	const ofCaller = callerGenerations(access.accessed, environment, graph, idMap) !== undefined
+		|| readBindings(access.accessed.info.id, graph).some(b => frameGenerations(defaultOf(b, idMap), environment) !== undefined);
+	return ofCaller ? { id, kind: EnvOpKind.Read, ...namesOfField(access, field), envir: access.accessed.info.id, returns: true } : undefined;
 }
 
 /** the assignments a replacement rebinds its target in the frame of the body with */
@@ -273,8 +295,12 @@ export function elementsOf(id: NodeId, graph: DataflowGraph): readonly NodeId[] 
 /** The default of the parameter `id` reads, if it reads just that and the call hands nothing to it: a `parent.frame()` there is evaluated in the frame of the function run. */
 function unhandedDefault(id: NodeId, run: Run): RNode<ParentInformation> | undefined {
 	const parameter = parameterReadBy(id, run);
-	const name = parameter === undefined || handedTo(parameter, run).length > 0 ? undefined : run.idMap.get(parameter);
-	const formal = name === undefined ? undefined : RNode.directParent(name, run.idMap);
+	return parameter === undefined || handedTo(parameter, run).length > 0 ? undefined : defaultOf(parameter, run.idMap);
+}
+
+function defaultOf(parameter: NodeId, idMap: AstIdMap): RNode<ParentInformation> | undefined {
+	const name = idMap.get(parameter);
+	const formal = name === undefined ? undefined : RNode.directParent(name, idMap);
 	return RParameter.isWithDefault(formal) ? formal.defaultValue : undefined;
 }
 
@@ -291,7 +317,7 @@ function envAtCall(envir: NodeId, environment: REnvironmentInformation, run: Run
 	/* run by a call of another function, only the global environment is the same for both */
 	if(stack === StackEnvKind.Global) {
 		return stack;
-	} else if(run.direct && callerGenerations(node, environment, run.graph, run.idMap) === 1) {
+	} else if(run.direct && (callerGenerations(node, environment, run.graph, run.idMap) ?? frameGenerations(unhandedDefault(envir, run), environment)) === 1) {
 		return StackEnvKind.CallerFrame;
 	}
 	const closure = frameOf(node);

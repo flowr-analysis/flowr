@@ -33,13 +33,14 @@ import {
 } from '../../../../../graph/vertex';
 import type { AstIdMap, ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { type PotentiallyEmptyRArgument, RFunctionCall } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import type { Writable } from 'ts-essentials';
 import { makeAllMaybe } from '../../../../../environments/reference-to-maybe';
 import { readRemovals, cancelRevivedKills, dropKilledWrites, makeKillsMaybe } from '../../../../../environments/apply-kill';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { valueFromTsValue } from '../../../../../eval/values/general';
-import { addEnvironmentWrites, linkClosureFrameReads } from './built-in-envir-utils';
+import { addEnvironmentWrites, linkClosureFrameReads, writeIntoClosureFrame } from './built-in-envir-utils';
 import { instantiateEnvOps } from './built-in-deferred-env-ops';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../../../../project/context/flowr-analyzer-context';
 import { Resolve } from '../../../../../environments/resolve-helper';
@@ -487,6 +488,15 @@ function valuesBoundBy(definition: NodeId, recorded: readonly NodeId[] | undefin
 	return RBinaryOp.is(parent) && parent.lhs === node && ['<-', '=', '<<-'].includes(parent.operator) ? [parent.rhs] : [];
 }
 
+/** The functions written down that `node` is or, as a symbol, may be bound to in `environment`, also by plain copies (`g <- f`). */
+export function functionsNamedBy(node: RNode<ParentInformation> | undefined, environment: REnvironmentInformation, graph: DataflowGraph, depth = 0): NodeId[] {
+	if(RFunctionDefinition.is(node)) {
+		return [node.info.id];
+	}
+	return node === undefined || !RSymbol.is(node) || depth >= MaxValueDepth ? [] : (Resolve.byNameAndType(node.content, environment, ReferenceType.Function) ?? []).filter(isInGraphDefinition)
+		.flatMap(d => valuesBoundBy(d.nodeId, d.value, graph)).flatMap(v => functionsNamedBy(v, environment, graph, depth + 1));
+}
+
 /** Whether the value of `node` (or with `elements` each of its elements) surely is no function: a constant, a call of a built-in stated to return no function, or a symbol bound only to such values. */
 export function cannotBeFunction(node: RNode<ParentInformation> | undefined, environment: REnvironmentInformation, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext | undefined, elements = false, depth = 0): boolean {
 	if(RConstant.is(node)) {
@@ -603,6 +613,7 @@ function updateSideEffectsForCalledFunctions(calledEnvs: ReturnType<typeof linkF
 			if(envWrites.length > 0) {
 				[environment, inputEnvironment] = addEnvironmentWrites(envWrites, environment, inputEnvironment, functionCall, nextGraph);
 			}
+			[environment, inputEnvironment] = writeIntoClosureFrame(chain?.at(-1) ?? functionCall, calledFn, environment, inputEnvironment, nextGraph);
 			const shadowing = localDefs.filter(d => isNotUndefined(d.name) && idMap.has(functionCall) && RNode.findEnclosing(d.nodeId, idMap, n => n.info.id === functionCall) === undefined);
 			if(shadowing.length > 0) {
 				environment = { current: environment.current.removeAll(shadowing as { name: BrandedIdentifier }[]), level: environment.level };

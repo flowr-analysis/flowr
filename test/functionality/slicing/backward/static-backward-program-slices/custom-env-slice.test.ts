@@ -449,4 +449,35 @@ describe('Custom Environment Slicing of closures', withTreeSitter(parser => {
 	keeps('domains:env closures stored in a list keep their calls', counter('cs <- lapply(1:2, function(i) mk())\ncs[[1]]()\nprint(cs[[1]]())'), '4@print', { kept: ['cs[[1]])()'] });
 	keeps('domains:env a closure called through a function keeps that call', counter('g <- function() a()\na <- mk()\nb <- mk()\ng()\nprint(a())'), '6@print', { kept: ['g()'] });
 	keeps('domains:env a closure of a global counter shares state', 'mk <- function() function() { n <<- n + 1; n }\nn <- 0\na <- mk()\nb <- mk()\na()\nprint(b())', '6@print', { kept: ['\na()'] });
+	const frame = (rest: string) => `f <- function() {\n  v <- 1\n  g <- function() v\n  environment()\n}\na <- f()\n${rest}`;
+	keeps('domains:env a method reads what an alias of its object writes', frame('b <- a\nb$v <- 2\nprint(a$g())'), '9@print', { kept: ['b <- a', 'b$v <- 2'] });
+	keeps('domains:env a method reads what assign writes through an alias', frame('b <- a\nassign("v", 2, b)\nprint(a$g())'), '9@print', { kept: ['b <- a', 'assign("v", 2, b)'] });
+	keeps('domains:env a method taken from its object still sees its writes', frame('g <- a$g\na$v <- 2\nprint(g())'), '9@print', { kept: ['a$v <- 2'] });
+
+	const inList = (rest: string) => `e <- new.env()\nl <- list(env = e)\n${rest}`;
+	keeps('domains:env a write through a list element is seen', inList('l$env$n <- 42\nprint(e$n)'), '4@print', { kept: ['l <- list(env = e)', 'l$env$n <- 42'] });
+	keeps('domains:env a write through an element by position is seen', inList('l[[1]]$n <- 42\nprint(e$n)'), '4@print', { kept: ['l[[1]]$n <- 42'] });
+	keeps('domains:env a variable bound to a list element is an alias', inList('x <- l$env\nx$n <- 42\nprint(e$n)'), '5@print', { kept: ['x <- l$env', 'x$n <- 42'] });
+	keeps('domains:env a write through a nested list is seen', 'e <- new.env()\nl <- list(a = list(env = e))\nl$a$env$n <- 42\nprint(e$n)', '4@print', { kept: ['l$a$env$n <- 42'] });
+	keeps('domains:env a write through an environment in an environment is seen', 'e <- new.env()\ns <- new.env()\ns$p <- e\ns$p$n <- 42\nprint(e$n)', '5@print', { kept: ['s$p <- e', 's$p$n <- 42'] });
+	keeps('domains:env a list keeps its environment when the variable is bound anew', inList('e <- new.env()\ne$n <- 1\nl$env$n <- 42\nprint(e$n)'), '6@print', { kept: ['e$n <- 1'], dropped: ['l$env$n <- 42'] });
+
+	const callee = (read: string) => `f <- function() {\n  k <- 5\n  g()\n}\ng <- function() ${read}\nprint(f())`;
+	for(const read of ['parent.frame()$k', '{ p <- parent.frame(); p[["k"]] }', 'sys.frame(sys.nframe() - 1)$k', '{ h <- function() parent.frame(2)$k; h() }']) {
+		keeps(`domains:env ${read} reads the binding of the caller`, callee(read), '6@print', { kept: ['k <- 5'] });
+	}
+	keeps('domains:env the default of a parameter names the frame of the caller', callee('0').replace('function() 0', 'function(p = parent.frame()) p$k'), '6@print', { kept: ['k <- 5'] });
+	keeps('domains:env the default of a parameter names the top level', 'k <- 3\ng <- function(p = parent.frame()) p$k\nprint(g())', '3@print', { kept: ['k <- 3'] });
+
+	const given = (rest: string) => `a <- 0\ne <- new.env()\ne$a <- 1\nf <- function() a <<- 2\nenvironment(f) <- e\n${rest}`;
+	keeps('domains:env a function writes into the environment it is given', given('f()\nprint(e$a)'), '7@print', { kept: ['environment(f) <- e', '\nf()'], dropped: ['a <- 0'] });
+	keeps('domains:env a function given an environment leaves the global binding', given('f()\nprint(a)'), '7@print', { kept: ['a <- 0'] });
+	for(const evaluation of ['local({ a <- 1; f <- function() a <<- 2 }, envir = e)', 'evalq({ a <- 1; f <- function() a <<- 2 }, e)']) {
+		keeps(`domains:env a function created by ${evaluation.slice(0, 5)} writes into its environment`, `e <- new.env()\n${evaluation}\ne$f()\nprint(e$a)`, '4@print', { kept: ['e$f)()'] });
+	}
+
+	const setter = 'function(x) { if(!missing(x)) store <<- x; store }';
+	keeps('domains:env every write of an active field runs its function', `store <- 0\ne <- new.env()\nmakeActiveBinding("v", ${setter}, e)\ne$v <- 4\ne$v <- 5\nprint(store)`, '6@print', { kept: ['e$v <- 5'] });
+	keeps('domains:env a read of a written active field runs its function', `store <- 0\ne <- new.env()\nmakeActiveBinding("v", ${setter}, e)\ne$v <- 4\nstore <- 9\nprint(e$v)`, '6@print', { kept: ['store <- 9'] });
+	keeps('domains:env an active binding may name its function', `store <- 0\nf <- ${setter}\nh <- f\nmakeActiveBinding("v", h, environment())\nv <- 4\nv <- 5\nprint(store)`, '7@print', { kept: ['h <- f', 'v <- 5'] });
 }));

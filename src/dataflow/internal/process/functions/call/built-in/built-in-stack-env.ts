@@ -18,6 +18,7 @@ import { Identifier, ReferenceType } from '../../../../../environments/identifie
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RNumber } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-number';
+import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RUnaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-unary-op';
 
 /** The context needed to resolve a stack env: the current environment (for the global) and the built-in environment. */
@@ -82,16 +83,18 @@ function namesDirectCaller<Info>(node: RNode<Info> | undefined): boolean {
 	return callerGenerationsOf(node) === 1;
 }
 
-/** How many calls up `parent.frame(n)`, `sys.frame(-n)` or `sys.frame(sys.parent(n))` as `node` looks, with a constant `n`. */
+/** How many calls up `parent.frame(n)`, `sys.frame(-n)`, `sys.frame(sys.nframe() - n)`, or `sys.frame(sys.parent(n))` as `node` looks, with a constant `n`. */
 export function callerGenerationsOf<Info>(node: RNode<Info> | undefined): number | undefined {
 	const [n, ...rest] = RFunctionCall.is(node) ? node.arguments : [];
-	const value = valueOf(n);
+	const given = valueOf(n);
+	/* the frames are numbered from the global one, a negative number counts from the own one */
+	const value = RBinaryOp.is(given) && given.operator === '-' && RFunctionCall.isNamed(given.lhs, 'sys.nframe') ? given.rhs : given;
 	const called = RFunctionCall.calledName(node);
 	const sysFrame = called !== undefined && Identifier.getName(called) === 'sys.frame';
 	/* `sys.parent(n)` numbers the frame `parent.frame(n)` is */
 	const parent = sysFrame && RFunctionCall.isNamed(value, 'sys.parent') && value.arguments.length <= 1 ? value : undefined;
 	const count = constantOf(parent === undefined ? value : valueOf(parent.arguments[0]));
-	const generations = parent !== undefined ? (parent.arguments.length === 0 ? 1 : count) : sysFrame ? (count === undefined ? undefined : -count) : n === undefined ? 1 : count;
+	const generations = parent !== undefined ? (parent.arguments.length === 0 ? 1 : count) : sysFrame ? (count === undefined || value !== given ? count : -count) : n === undefined ? 1 : count;
 	return rest.length === 0 && generations !== undefined && Number.isInteger(generations) && generations >= 1 ? generations : undefined;
 }
 

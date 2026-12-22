@@ -45,7 +45,7 @@ export interface BuiltInFunctionDefinition<BuiltInProcessor extends keyof typeof
 export interface BuiltInReplacementDefinition extends BaseBuiltInDefinition {
 	readonly type:     'replacement';
 	readonly suffixes: ('<<-' | '<-')[];
-	readonly config:   BuiltInFnInfo & { readIndices: boolean, constructName?: 's7' };
+	readonly config:   BuiltInFnInfo & { readIndices: boolean, constructName?: 's7', setsFrame?: boolean };
 }
 
 export type BuiltInDefinition<T extends keyof typeof BuiltInProcessorMapper = keyof typeof BuiltInProcessorMapper> = BuiltInConstantDefinition<unknown> | BuiltInFunctionDefinition<T> | BuiltInReplacementDefinition;

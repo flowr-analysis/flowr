@@ -23,8 +23,8 @@ import {
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
 import { type NamedInGraphIdentifierDefinition, type BrandedIdentifier, hasEnvState, Identifier, type IdentifierDefinition, type IdentifierReference, type InGraphIdentifierDefinition, type InGraphReferenceType, isInGraphDefinition, ReferenceType } from '../../../../../environments/identifier';
-import { ambientWritesBetween, ambientWritesOfAssignment, markForcing } from './built-in-ambient-state';
-import { bindsUnknownNames, noteOwnMethod } from './built-in-expression-list';
+import { ambientWritesBetween, ambientWritesOfAssignment, markForcing, mayForce } from './built-in-ambient-state';
+import { bindsUnknownNames, noteOwnMethod, functionsNamedBy } from './built-in-expression-list';
 import { AmbientStateName } from '../../../../../environments/ambient-state-name';
 import { uniqueArray } from '../../../../../../util/collections/arrays';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
@@ -34,7 +34,7 @@ import { RoleInParent } from '../../../../../../r-bridge/lang-4.x/ast/model/proc
 import { ControlFlow } from '../../../../control-flow';
 import { type REnvironmentInformation, REnvironment } from '../../../../../environments/environment';
 import type { DataflowGraph } from '../../../../../graph/graph';
-import { closureFrameResolution, type EnvirResolution, globalFrameResolution, EnvironmentProducers, EnvirPositionFormals, findReturnsEnvState, suppliesArg, resolveConstantString, resolveEnvirArgOrAmbiguous, resolveFirstEnvirArg, resolveSymbolToEnvir, rebindAliases, rebindHolders, routeWrittenToEnvir } from './built-in-envir-utils';
+import { closureFrameResolution, type EnvirResolution, globalFrameResolution, EnvironmentProducers, EnvirPositionFormals, findReturnsEnvState, suppliesArg, resolveConstantString, resolveEnvirArgOrAmbiguous, resolveFirstEnvirArg, resolveSymbolToEnvir, rebindAliases, rebindHolders, routeWrittenToEnvir, fieldEnvirResolution, frameOfField, identifyElements, identifyHeld } from './built-in-envir-utils';
 import { markAsOnlyBuiltIn } from '../named-call-handling';
 import { BuiltInProcessorMapper } from '../../../../../environments/built-in';
 import { ArgProp, type FnSig } from '../../../../../environments/built-in-props';
@@ -78,6 +78,8 @@ export interface AssignmentConfiguration {
 	readonly canBeReplacement?:    boolean
 	/** the call is a replacement function, which keeps the kind of its target whatever value it is given */
 	readonly replacement?:         boolean
+	/** the call gives its target, a closure, the value as its frame (`environment(f) <- e`) */
+	readonly setsFrame?:           boolean
 	/** is the target a variable pointing at the actual name? */
 	readonly targetVariable?:      boolean
 	/** appended to a target named by a string (`setReplaceMethod("f", ...)` binds `f<-`) */
@@ -268,12 +270,12 @@ function assignOrdered<OtherInfo>(
 ): DataflowInformation {
 	const information = processAssignmentTarget(name, args, rootId, data, config);
 	const source = config.callsSource ? RArgument.valueOf(args[config.swapSourceAndTarget ? 0 : 1]) : undefined;
-	const vertex = source ? information.graph.getVertex(source.info.id) : undefined;
+	const functions = functionsNamedBy(source, data.environment, information.graph);
 	/* the function runs when the name is read, so what it reads is resolved there and not where it is bound */
-	if(DfgVertex.isFunctionDefinition(vertex)) {
+	if(functions.length > 0) {
 		markForcing(information.environment);
 		for(const written of information.out) {
-			information.graph.addEdge(written.nodeId, vertex.id, EdgeType.Calls);
+			functions.forEach(f => information.graph.addEdge(written.nodeId, f, EdgeType.Calls));
 			/* binding a name that holds a regular binding fails */
 			for(const before of written.name === undefined ? [] : Resolve.byName(written.name, data.environment) ?? []) {
 				if(!NodeId.isBuiltIn(before.nodeId)) {
@@ -520,39 +522,48 @@ function tryRouteFieldEnvAssign<OtherInfo>(
 		return undefined;
 	}
 	const envirResolution = globalFrameResolution(target.accessed, data)
-		?? (RSymbol.is(target.accessed) ? resolveSymbolToEnvir(target.accessed.content, target.accessed.info.id, data) : closureFrameResolution(target.accessed, data));
+		?? (RSymbol.is(target.accessed) ? resolveSymbolToEnvir(target.accessed.content, target.accessed.info.id, data) : closureFrameResolution(target.accessed, data) ?? fieldEnvirResolution(target.accessed, data));
 	if(!envirResolution) {
 		return undefined;
 	}
 	const fieldName = (RString.is(fieldNode) ? fieldNode.content.str : fieldNode.lexeme) as Identifier;
 
 	const normalResult = tryReplacement(rootId, replacement, data, config.superAssignment ?? false, [toUnnamedArgument(target.accessed, data.completeAst.idMap), ...target.access, source], config.beforeDefine);
+	/* a field changed in place (`l$env$n <- v`) still holds the environment it did */
+	const held = config.replacement ? envirResolution.envDef.envState.current.lookup(Identifier.getName(fieldName))?.find(hasEnvState)
+		: RSymbol.is(source) ? Resolve.byNameAndType(source.content, data.environment, ReferenceType.Variable)?.find(hasEnvState) : undefined;
+	const isFrame = envirResolution.stack === 'global' || envirResolution.stack === 'enclosing';
+	/* a field that may be bound actively needs a definition of its own, as writing it runs its function */
+	const definesField = (isFrame || mayForce(data.environment)) && normalResult.graph.hasVertex(fieldNode.info.id);
 	const fieldDef: NamedInGraphIdentifierDefinition = {
 		type:      holdsFunction(source, data.environment) ? ReferenceType.Function : ReferenceType.Variable,
 		name:      fieldName,
-		nodeId:    source.info.id,
+		nodeId:    definesField ? fieldNode.info.id : source.info.id,
 		definedAt: normalResult.entryPoint,
-		cds:       data.cds ?? (config.makeMaybe ? [] : undefined)
+		cds:       data.cds ?? (config.makeMaybe ? [] : undefined),
+		...held === undefined ? {} : { envState: held.envState, envId: held.envId ?? held.nodeId }
 	};
-	if((envirResolution.stack === 'global' || envirResolution.stack === 'enclosing') && normalResult.graph.hasVertex(fieldNode.info.id)) {
-		/* `e$f <- v` with `e` the global frame (`e <- globalenv()`, or `environment()` at the top level) or that of a function around (`e <- parent.env(environment())`) is `f <<- v` */
-		const definition = { ...fieldDef, nodeId: fieldNode.info.id };
-		normalResult.graph.setDefinitionOfVertex(definition, [source.info.id]);
+	if(definesField) {
+		normalResult.graph.setDefinitionOfVertex(fieldDef, [source.info.id]);
 		normalResult.graph.addEdge(fieldNode.info.id, source.info.id, EdgeType.DefinedBy);
 		/* the field is bound by the replacement, which reads the environment it binds in */
 		normalResult.graph.addEdge(fieldNode.info.id, normalResult.entryPoint, EdgeType.DefinedBy);
+	}
+	if(isFrame && definesField) {
+		/* `e$f <- v` with `e` the global frame (`e <- globalenv()`, or `environment()` at the top level) or that of a function around (`e <- parent.env(environment())`) is `f <<- v` */
 		normalResult.graph.addEdge(normalResult.entryPoint, envirResolution.envirNodeId, EdgeType.Reads);
 		if(data.environment.level > 0) {
 			markSuperAssigning(normalResult.graph, normalResult.entryPoint, fieldNode.info.id);
 		}
 		noteOwnMethod(fieldName, normalResult.environment, data.ctx);
-		return { ...normalResult, environment: REnvironment.define(definition, true, normalResult.environment) };
+		return { ...normalResult, environment: REnvironment.define(fieldDef, true, normalResult.environment) };
 	}
 	/* a read of the field reaches the value it binds, which only the replacement binds there (`get("f", envir = e)` after `e$f <- v`), as a deferred write keeps its value as well */
 	normalResult.graph.addEdge(source.info.id, normalResult.entryPoint, EdgeType.SideEffectOnCall);
 	const newEnvState = REnvironment.define(fieldDef, false, envirResolution.envDef.envState);
-	if(envirResolution.envDef.closureFrame === true) {
-		/* `environment(g)$v <- x` writes the frame, `g` still holds the same closure */
+	normalResult.environment = identifyHeld(normalResult.environment, held);
+	if(envirResolution.envDef.closureFrame === true || !RSymbol.is(target.accessed)) {
+		/* `environment(g)$v <- x` writes the frame, `g` still holds the same closure, as `e` still holds the environment `l$env$v <- x` changes */
 		normalResult.graph.addEdge(normalResult.entryPoint, envirResolution.envirNodeId, EdgeType.Reads);
 		return { ...normalResult, environment: rebindHolders(normalResult.environment, envirResolution.envDef, newEnvState, rootId) };
 	}
@@ -770,18 +781,26 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 	let envState: REnvironmentInformation | undefined;
 	let envId: NodeId | undefined;
 	let returnsEnvState: REnvironmentInformation | undefined;
+	let setsFrame = false;
+	let holdsList = false;
 	let frame: EnvirResolution<OtherInfo>['envDef'] | undefined;
 	if(data.ctx.config.solver.trackEnvironments) {
 		const valueEntry = valueEntryPointOf(sourceArg);
 		const stackEnv = stackEnvStateFromSource(sourceArg, data, valueEntry) ?? frameNamedBy(source, data);
-		frame = closureFrameResolution(source, data as DataflowProcessorInformation<OtherInfo & ParentInformation>)?.envDef;
+		const parentData = data as DataflowProcessorInformation<OtherInfo & ParentInformation>;
+		frame = closureFrameResolution(source, parentData)?.envDef;
 		/* a replacement (`parent.env(e) <- emptyenv()`) changes the environment its target holds, which keeps its bindings */
 		const target = config.replacement || config.inPlace ? data.completeAst.idMap.get(targetId) : undefined;
 		const name = targetName ?? (RSymbol.is(target) ? target.content : undefined);
 		const replaced = target !== undefined && name !== undefined ? Resolve.byNameAndType(name, data.environment, ReferenceType.Variable)?.find(hasEnvState) : undefined;
-		if(replaced !== undefined) {
+		const field = RAccess.is(source) ? fieldEnvirResolution(source, parentData)?.envDef ?? frameOfField(source, parentData) : undefined;
+		if(replaced !== undefined && !config.setsFrame) {
 			envState = replaced.envState;
 			envId = replaced.envId ?? replaced.nodeId;
+		} else if(field !== undefined) {
+			copied = field;
+			envState = field.envState;
+			envId = field.envId ?? field.nodeId;
 		} else if(frame !== undefined) {
 			/* the frame of a closure, shared with the variable holding the closure */
 			envState = frame.envState;
@@ -794,6 +813,7 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 		} else if(RSymbol.is(source)) {
 			const defs = Resolve.byNameAndType(source.content, data.environment, ReferenceType.Variable);
 			copied = defs?.find(hasEnvState);
+			setsFrame = config.setsFrame === true && copied !== undefined;
 			envState = copied?.envState ?? findReturnsEnvState(defs);
 			/* only a copy needs an identity, its holders are rebound on every field write, of a closure on writes to its frame */
 			const held = copied ?? (defs?.length === 1 && !NodeId.isBuiltIn(defs[0].nodeId) ? defs[0] as InGraphIdentifierDefinition : undefined);
@@ -805,6 +825,7 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 			const entryVertex = sourceArg.graph.getVertex(entry);
 			if(DfgVertex.hasOrigin(entryVertex, BuiltInProcName.List)) {
 				envState = resolveListToEnvState(value, data);
+				holdsList = true;
 			} else if(RFunctionCall.is(value) && (DfgVertex.hasOrigin(entryVertex, BuiltInProcName.ListToEnv) && !value.arguments.slice(1).some(a => !RArgument.isEmpty(a) && (a.name === undefined || Identifier.getName(a.name.content) === 'envir'))
 				|| RFunctionCall.isNamed(value, 'as.environment') && Resolve.isBuiltIn(value.functionName.content, data.environment, ReferenceType.Function) && value.arguments.length === 1 && RFunctionCall.isNamed(RArgument.valueOf(value.arguments[0]), 'list'))) {
 				/* `list2env(list(y = 1))` and `as.environment(list(y = 1))` make a new environment of the elements */
@@ -831,7 +852,7 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 	if(forces.length > 0 || forcedReads.length > 0 || forcedWrites.length > 0 || forcedExits.length > 0) {
 		markForcing(data.environment);
 	}
-	const tracked = envState ? { envState, envId, ...frame !== undefined || copied?.closureFrame ? { closureFrame: true } as const : {} } : returnsEnvState ? { returnsEnvState } : envId === undefined ? {} : { envId };
+	const tracked = envState ? { envState, envId, ...frame !== undefined || setsFrame || copied?.closureFrame ? { closureFrame: true } as const : {} } : returnsEnvState ? { returnsEnvState } : envId === undefined ? {} : { envId };
 	const writeNodes = written.map(w => ({ ...w, ...tracked, ...forces.length > 0 ? { forces } : {}, ...forcedReads.length > 0 ? { forcedReads } : {}, ...forcedWrites.length > 0 ? { forcedWrites } : {}, ...forcedExits.length > 0 ? { forcedExits } : {} }));
 
 	if(writeNodes.length !== 1) {
@@ -871,8 +892,9 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 	if(frame !== undefined) {
 		information.environment = REnvironment.define(frame, information.environment.current.lookup(Identifier.getName(frame.name)) === undefined, information.environment);
 	}
-	if(copied?.name !== undefined && copied.envId === undefined && information.environment.current.lookup(Identifier.getName(copied.name))?.includes(copied)) {
-		information.environment = REnvironment.define({ ...copied, name: copied.name, envId: copied.nodeId }, false, information.environment);
+	information.environment = identifyHeld(information.environment, copied);
+	if(envState !== undefined && holdsList) {
+		information.environment = identifyElements(information.environment, envState);
 	}
 
 	for(const extra of extraArgs) {

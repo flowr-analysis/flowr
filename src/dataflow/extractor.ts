@@ -770,7 +770,7 @@ interface FileWriteLevel {
 const MaxFileWriteLevels = 5_000;
 
 /** The levels of calls that run the file write `writer`: the calls of the function holding it, then the calls of the function holding such a call, and so on. */
-function fileWriteLevels(writer: NodeId, graph: DataflowGraph, idMap: AstIdMap, paths: (callContext: CallContext) => ReadonlySet<string> | undefined): FileWriteLevel[] | undefined {
+function fileWriteLevels(writer: NodeId, graph: DataflowGraph, idMap: AstIdMap, calledBy: (call: NodeId) => readonly NodeId[], paths: (callContext: CallContext) => ReadonlySet<string> | undefined): FileWriteLevel[] | undefined {
 	const affected = new Set(Dataflow.targetsOf(graph, writer, EdgeType.SideEffectOnCall));
 	const first = RNode.findEnclosing(writer, idMap, RFunctionDefinition.is);
 	if(first === undefined || affected.size === 0) {
@@ -779,7 +779,7 @@ function fileWriteLevels(writer: NodeId, graph: DataflowGraph, idMap: AstIdMap, 
 	/* per definition, the affected calls calling it, in the order of `affected`, worked out once rather than per level */
 	const callsOf = new Map<NodeId, NodeId[]>();
 	for(const call of affected) {
-		for(const target of new Set(Dataflow.targetsOf(graph, call, EdgeType.Calls))) {
+		for(const target of calledBy(call)) {
 			getOrSet(callsOf, target, () => []).push(call);
 		}
 	}
@@ -826,9 +826,10 @@ function separateFileWritesPerCall(graph: DataflowGraph, environment: REnvironme
 	}
 	const writers = [...graph.verticesOfType(VertexType.FunctionCall)].map(([id]) => id)
 		.filter(id => graph.edgesFrom(id).values().some(e => DfEdge.includesType(e, EdgeType.SideEffectOnCall)) && !graph.unknownSideEffects.has(id) && writesFile(id));
+	const calledBy = memoize((call: NodeId) => Dataflow.targetsOf(graph, call, EdgeType.Calls));
 	const separated = new Set<NodeId>();
 	for(const writer of writers) {
-		const levels = fileWriteLevels(writer, graph, idMap, callContext => pathsOf(writer, true, graph, environment, ctx, callContext));
+		const levels = fileWriteLevels(writer, graph, idMap, calledBy, callContext => pathsOf(writer, true, graph, environment, ctx, callContext));
 		if(levels !== undefined) {
 			separated.add(writer);
 		}

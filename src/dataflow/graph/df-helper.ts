@@ -109,7 +109,7 @@ export const Dataflow = {
 	/** The ids at the far end of the outgoing edges of `node` that carry any of `types` (empty if there are none). */
 	targetsOf(this: void, graph: DataflowGraph, node: NodeId, types: EdgeType): NodeId[] {
 		const found: NodeId[] = [];
-		for(const [target, edge] of graph.edgesFrom(node)) {
+		for(const [target, edge] of (types & EdgeType.SideEffectOnCall) === 0 ? graph.edgesBeyondSideEffects(node) : graph.edgesFrom(node)) {
 			if(DfEdge.includesType(edge, types)) {
 				found.push(target);
 			}

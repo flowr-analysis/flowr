@@ -10,6 +10,7 @@ import {
 	type InputClassifierConfig,
 	type InputClassifierFunctionIdentifiers,
 	type InputSources,
+	InputClassifier,
 	classifyInput
 } from './simple-input-classifier';
 import type { ReadonlyFlowrAnalysisProvider } from '../../../project/flowr-analyzer';
@@ -34,6 +35,7 @@ export async function executeInputSourcesQuery({ analyzer }: BasicQueryData, que
 			? (query.criterion as readonly SlicingCriterion[])
 			: [(query.criterion as SlicingCriterion)];
 		const config = { ...defaultConfig, ...(await resolveSearches(analyzer, query.config ?? {})) };
+		const whole = new InputClassifier(df.graph, config, undefined, packages, df.environment);
 
 		for(const criterion of criteria) {
 			if(results[criterion]) {
@@ -48,7 +50,7 @@ export async function executeInputSourcesQuery({ analyzer }: BasicQueryData, que
 				df.graph,
 				fdef ? RNode.collectAllIds(fdef) : undefined
 			);
-			results[criterion] = classifyInput(criterionId, provenance, config, df.graph, packages, df.environment);
+			results[criterion] = classifyInput(criterionId, provenance, whole);
 		}
 	}
 

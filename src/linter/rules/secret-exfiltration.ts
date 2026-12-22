@@ -27,7 +27,7 @@ import { TaintMapper, type TaintParameterLocation } from '../../taint-analysis/t
 import { taintCallName } from '../../taint-analysis/taint-visitor';
 import { createSecretAnalysis, Credential, CredentialNamePattern, DefaultSecretSinks, FileContent, FileTrust, Response, Secret, type SecretSink, SecretSinkClass } from '../../taint-analysis/predefined/secret-analysis';
 import { defaultCredentialValuePattern } from './no-leaked-credentials';
-import { FileInput, NetworkInput, securityAnalysis, UserInput } from '../../taint-analysis/predefined/security-analysis';
+import { FileInput, NetworkInput, UserInput } from '../../taint-analysis/predefined/security-analysis';
 
 /** How a secret leaves the process, see {@link Leaks} */
 export enum SecretLeak { Exfiltration = 'exfiltration', Leakage = 'leakage', Url = 'url', Files = 'files', Process = 'process', Llm = 'llm' }
@@ -84,6 +84,9 @@ const RequestBuilder = /^(?:request|req_\w+)$/;
 const MaxDestinationHops = 5;
 
 type Info = ResolveInfo & { readonly graph: DataflowGraph, readonly idMap: AstIdMap };
+
+/** the sinks whose leak depends on who controls the destination */
+const RemoteSinks: ReadonlySet<SecretSinkClass> = new Set([SecretSinkClass.Network, SecretSinkClass.Auth]);
 
 interface SecretSinkCall {
 	readonly call:   DataflowGraphVertexFunctionCall
@@ -152,7 +155,6 @@ export const SECRET_EXFILTRATION = {
 		const literal = new RegExp(config.credentialValuePattern);
 		const info: Info = { graph: (await data.dataflow()).graph, idMap: (await data.normalize()).idMap, full: true, resolve: VariableResolve.Alias, ctx: data.inspectContext() };
 		const calls = new Map<NodeId, SecretSinkCall>();
-		const untrusted = new Set<NodeId>();
 		const analysis = createSecretAnalysis({
 			credentialNamePattern: new RegExp(config.credentialNamePattern, 'i'),
 			sources:               config.sources,
@@ -162,18 +164,10 @@ export const SECRET_EXFILTRATION = {
 			secretFiles:           config.secretFiles === '' ? undefined : new RegExp(config.secretFiles),
 			trustedFiles:          config.trustedFiles === '' ? undefined : new RegExp(config.trustedFiles)
 		});
-		await data.taint().add(analysis).addPredefined('security').withHook(({ name, call, node, projectArg }) => {
+		await data.taint().add(analysis).withHook(({ call, node, projectArg }) => {
 			const called = taintCallName(call, node);
 			const sink = config.sinks.find(s => s.fns.some(fn => TaintMapper.matches(fn, called)));
 			if(sink === undefined) {
-				return;
-			}
-			if(name === securityAnalysis.name) {
-				const destination = destinationOf(call, sink, info);
-				const taint = destination === undefined ? undefined : projectArg(destination)?.value;
-				if(taint === UserInput || taint === NetworkInput || taint === FileInput) {
-					untrusted.add(call.id);
-				}
 				return;
 			}
 			const secret = new Map<NodeId, symbol>();
@@ -194,6 +188,18 @@ export const SECRET_EXFILTRATION = {
 				calls.delete(call.id);
 			}
 		}).run();
+
+		const untrusted = new Set<NodeId>();
+		if(calls.values().some(({ sink }) => RemoteSinks.has(sink.class))) {
+			await data.taint().addPredefined('security').withHook(({ call, projectArg }) => {
+				const sink = calls.get(call.id)?.sink;
+				const destination = sink && destinationOf(call, sink, info);
+				const taint = destination === undefined ? undefined : projectArg(destination)?.value;
+				if(taint === UserInput || taint === NetworkInput || taint === FileInput) {
+					untrusted.add(call.id);
+				}
+			}).run();
+		}
 
 		const results: SecretExfiltrationResult[] = [];
 		for(const call of calls.values()) {

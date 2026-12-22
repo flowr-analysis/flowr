@@ -536,15 +536,15 @@ function referenceTypeOf(vertex: DataflowGraphVertexInfo | undefined, graph: Dat
 }
 
 /** The definitions the function `fn` makes in the frame of its caller (`assign("x", v, envir = parent.frame())`) for the call `call` within another function: the reads of that frame may see them, which the frame does not know of when it is processed, as it learns of the callee later (the top level runs them in {@link instantiateEnvOps}); likewise what it reads there (`get("x", envir = parent.frame())`) may be any definition of the frame. */
-export function linkCallerFrameWrites(call: NodeId, fn: DataflowGraphVertexFunctionDefinition, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext): void {
+export function linkCallerFrameWrites(call: NodeId, fn: DataflowGraphVertexFunctionDefinition, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext, ops = fn.envOps): void {
 	const idMap = graph.idMap;
 	const enclosing = idMap === undefined ? undefined : RNode.strictlyEnclosingFunction(call, idMap);
 	const frame = enclosing === undefined ? undefined : idMap?.get(enclosing);
-	if(fn.envOps === undefined || idMap === undefined || !RFunctionDefinition.is(frame)) {
+	if(ops === undefined || idMap === undefined || !RFunctionDefinition.is(frame)) {
 		return;
 	}
 	const run: Run = { fn, via: call, direct: true, graph, idMap, context: contextOfChain([call], fn.id, idMap) };
-	for(const op of fn.envOps) {
+	for(const op of ops) {
 		if(op.kind === EnvOpKind.ChangeInPlace) {
 			linkChangeInFrame(op, run, frame, ctx);
 			continue;
@@ -626,6 +626,6 @@ function handOnToCallers(op: DeferredEnvOp, fn: NodeId, graph: DataflowGraph, ct
 	}
 	(definition as Writable<typeof definition>).envOps = [...definition.envOps ?? [], op];
 	for(const caller of Dataflow.sourcesOf(graph, fn, EdgeType.Calls)) {
-		linkCallerFrameWrites(caller, definition, graph, ctx);
+		linkCallerFrameWrites(caller, definition, graph, ctx, [op]);
 	}
 }

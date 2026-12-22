@@ -21,7 +21,7 @@ import { ProgramOrder } from '../../../../program-order';
 import { AmbientAccessKind } from '../../../../../graph/ambient-access';
 import { type DataflowFunctionFlowInformation, DataflowGraph, FunctionArgument } from '../../../../../graph/graph';
 import { type BrandedIdentifier, hasEnvState, Identifier, type IdentifierDefinition, type InGraphIdentifierDefinition, type IdentifierReference, isReferenceType, ReferenceType } from '../../../../../environments/identifier';
-import { type CallRuledOut, type DataflowGraphVertexFunctionCall, DfgVertex, VertexType, FunctionDispatch } from '../../../../../graph/vertex';
+import { type CallRuledOut, type DataflowGraphVertexFunctionCall, type DataflowGraphVertexFunctionDefinition, DfgVertex, VertexType, FunctionDispatch } from '../../../../../graph/vertex';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
 import { type ClassFlowInfo, s3DispatchClassesOf } from '../../../../../fn/dispatch';
 import { instanceBindingsOfMethod } from '../../../../../fn/class-declaration';
@@ -354,9 +354,8 @@ function updateDispatches<Info>(graph: DataflowGraph, myArgs: FunctionArgument[]
 
 /** Resolves `refs` (open reads of a nested definition or call) against `environment`; `onResolved` handles each resolved reference and says whether it should stay in the returned "still open" list. */
 function resolveIngoingRefs(refs: readonly IdentifierReference[], environment: REnvironmentInformation, onResolved: (ingoing: IdentifierReference, resolved: readonly IdentifierReference[]) => boolean, method?: { readonly fn: NodeId, readonly graph: DataflowGraph }): IdentifierReference[] {
-	let instance: readonly BrandedIdentifier[] | undefined | null = null;
+	const instance = refs.length === 0 || method?.graph.idMap === undefined ? undefined : instanceBindingsOfMethod(method.fn, method.graph, method.graph.idMap);
 	return refs.filter(ingoing => {
-		instance ??= method?.graph.idMap === undefined ? undefined : instanceBindingsOfMethod(method.fn, method.graph, method.graph.idMap);
 		if(instance !== undefined && ingoing.name !== undefined && instance.includes(Identifier.getName(ingoing.name))) {
 			return true;
 		}
@@ -813,6 +812,7 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 			namedNextCalls.set(fn, [...namedNextCalls.get(fn) ?? [], id]);
 		}
 	}
+	const nextCallsIn = memoize((fn: DataflowGraphVertexFunctionDefinition) => [...Dataflow.callsIn(fn, graph)].filter(([, call]) => DfgVertex.hasOrigin(call, BuiltInProcName.S3DispatchNext)).map(([next]) => next));
 	const shadowedLookups = new Set<NodeId>();
 	/* the dispatches, decided once the calls they may reach are linked */
 	const deferred = new Set<NodeId>();
@@ -996,11 +996,7 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 				if(treatAsS3 && !targetVertex.mode.includes(FunctionDispatch.S3)) {
 					targetVertex.mode.push(FunctionDispatch.S3);
 				}
-				for(const [next, v] of Dataflow.callsIn(targetVertex, graph)) {
-					if(DfgVertex.hasOrigin(v, BuiltInProcName.S3DispatchNext)) {
-						collectedNextMethods.set(next, target);
-					}
-				}
+				nextCallsIn(targetVertex).forEach(next => collectedNextMethods.set(next, target));
 			}
 			const global = enclosingOf(target) === undefined;
 			if(graph.idMap !== undefined) {
@@ -1117,9 +1113,11 @@ function linkStateReadsToUnknownMethods(graph: DataflowGraph, calls: ReadonlySet
 	if(runs.length === 0) {
 		return;
 	}
-	const before = (a: NodeId, b: NodeId) => ProgramOrder.runsBefore(a, b, graph);
+	/* linking quotes nothing, so where a call runs is asked once */
+	const statementOf = memoize((id: NodeId) => ProgramOrder.runsWithin(id, graph));
+	const before = (a: NodeId, b: NodeId) => statementOf(b) !== undefined && ProgramOrder.definedLater(b, statementOf(a), graph);
 	const inOrder = (a: NodeId, b: NodeId) => before(a, b) ? -1 : before(b, a) ? 1 : 0;
-	const placed = (c: NodeId) => ProgramOrder.runsWithin(c, graph) !== undefined;
+	const placed = (c: NodeId) => statementOf(c) !== undefined;
 	/* the top-level calls `id` runs at in program order, `undefined` if we cannot place one of them */
 	const sitesOf = (id: NodeId): NodeId[] | undefined => {
 		if(placed(id)) {

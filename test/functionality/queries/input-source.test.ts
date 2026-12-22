@@ -19,6 +19,8 @@ import { ArgProp, SemanticCallTag } from '../../../src/dataflow/environments/bui
 import { Identifier } from '../../../src/dataflow/environments/identifier';
 import type { SigDbSource } from '../../../src/project/plugins/package-version-plugins/flowr-analyzer-package-versions-sigdb-plugin';
 import { controlledSigDb } from '../_helper/linter';
+import { requestFromInput } from '../../../src/r-bridge/retriever';
+import { VertexType } from '../../../src/dataflow/graph/vertex';
 
 assumeLoadedPackages('cohortBuilder', 'shiny', 'shinyCohortBuilder');
 
@@ -649,5 +651,18 @@ describe('Input Source Test', { concurrent: false }, withTreeSitter(parser => {
 		testQuery('the shiny gui is a user entry point', 'library(shinyCohortBuilder)\nfoo(gui(coh))', [{ type: 'input-sources', criterion: '2@foo' }], {
 			'2@foo': [{ id: '2@gui', types: [InputType.User], trace: InputTraceType.Unknown }]
 		});
+	});
+
+	test(label('the criteria of a query do not change what the others of a recursion yield', ['name-normal', 'normal-definition', 'recursion'], ['other']), async() => {
+		const analyzer = await new FlowrAnalyzerBuilder().setParser(parser).build();
+		analyzer.addRequest(requestFromInput('f <- function(n) { x <- g(n); if(x > 1) y <- 2 else y <- n; y }\ng <- function(n) { z <- f(n - 1); if(z) runif(1) else readline() }\nprint(f(3))\nprint(g(4))'));
+		const criteria = (await analyzer.dataflow()).graph.verticesOfType(VertexType.FunctionCall).map(([id]) => SlicingCriterion.fromId(id)).toArray();
+		const sourcesOf = async(criterion: SlicingCriterion | SlicingCriterion[]) => (await analyzer.query([{ type: 'input-sources', criterion }]))['input-sources'].results;
+		const [together, reversed] = [await sourcesOf(criteria), await sourcesOf(criteria.toReversed())];
+		for(const criterion of criteria) {
+			const alone = (await sourcesOf(criterion))[criterion];
+			assert.deepStrictEqual(together[criterion], alone, criterion);
+			assert.deepStrictEqual(reversed[criterion], alone, criterion);
+		}
 	});
 }));

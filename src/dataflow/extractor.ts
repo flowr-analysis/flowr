@@ -759,18 +759,18 @@ function pathsOf(id: NodeId, writes: boolean, graph: DataflowGraph, environment:
 	return resources.length === 0 ? undefined : paths;
 }
 
-/** One level of calls running a file write in a function body: the calls of the function holding `at`, each with what it writes. */
+/** One level of calls running a file write in a function body: the calls of the function holding `at`, each with the calls that lead to the write. */
 interface FileWriteLevel {
 	readonly at:         NodeId
 	readonly definition: NodeId
-	readonly calls:      readonly { readonly call: NodeId, readonly paths: ReadonlySet<string> | undefined }[]
+	readonly calls:      readonly { readonly call: NodeId, readonly context: CallContext }[]
 }
 
 /** how many levels of calls {@link fileWriteLevels} follows: there is one per way to a write, so their number grows exponentially with how deep the functions call each other */
 const MaxFileWriteLevels = 5_000;
 
 /** The levels of calls that run the file write `writer`: the calls of the function holding it, then the calls of the function holding such a call, and so on. */
-function fileWriteLevels(writer: NodeId, graph: DataflowGraph, idMap: AstIdMap, calledBy: (call: NodeId) => readonly NodeId[], paths: (callContext: CallContext) => ReadonlySet<string> | undefined): FileWriteLevel[] | undefined {
+function fileWriteLevels(writer: NodeId, graph: DataflowGraph, idMap: AstIdMap, calledBy: (call: NodeId) => readonly NodeId[]): FileWriteLevel[] | undefined {
 	const affected = new Set(Dataflow.targetsOf(graph, writer, EdgeType.SideEffectOnCall));
 	const first = RNode.findEnclosing(writer, idMap, RFunctionDefinition.is);
 	if(first === undefined || affected.size === 0) {
@@ -799,7 +799,7 @@ function fileWriteLevels(writer: NodeId, graph: DataflowGraph, idMap: AstIdMap, 
 			if(outer !== undefined) {
 				queue.push({ at: call, definition: outer, context: within });
 			}
-			return { call, paths: paths(within) };
+			return { call, context: within };
 		}) });
 	}
 	return covered.size === affected.size ? levels : undefined;
@@ -829,7 +829,7 @@ function separateFileWritesPerCall(graph: DataflowGraph, environment: REnvironme
 	const calledBy = memoize((call: NodeId) => Dataflow.targetsOf(graph, call, EdgeType.Calls));
 	const separated = new Set<NodeId>();
 	for(const writer of writers) {
-		const levels = fileWriteLevels(writer, graph, idMap, calledBy, callContext => pathsOf(writer, true, graph, environment, ctx, callContext));
+		const levels = fileWriteLevels(writer, graph, idMap, calledBy);
 		if(levels !== undefined) {
 			separated.add(writer);
 		}
@@ -839,7 +839,8 @@ function separateFileWritesPerCall(graph: DataflowGraph, environment: REnvironme
 			const holders = new Set([...RNode.iterateParents(idMap.get(at), idMap)].map(n => n.info.id));
 			/* a function reading the file reads it where it is called */
 			const readers = Dataflow.sourcesOf(graph, at, EdgeType.Reads | EdgeType.DefinedByOnCall).filter(r => !body.has(r) && !holders.has(r) && !calls.some(c => c.call === r));
-			for(const { call, paths } of calls) {
+			for(const { call, context } of readers.length === 0 ? [] : calls) {
+				const paths = pathsOf(writer, true, graph, environment, ctx, context);
 				for(const reader of readers) {
 					const read = readPaths(reader);
 					if(read === undefined || paths === undefined || read.values().some(r => paths.values().some(w => sharesFile(r, w)))) {

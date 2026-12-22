@@ -900,6 +900,7 @@ function propagateTransitiveEscapedDefinitions(graph: DataflowGraph, environment
 				continue;
 			}
 			folded.add(escaping);
+			const readsAfter = memoize((name: BrandedIdentifier) => readsSeeingAfter(graph, id, name, open, definitionsNamed, defs));
 			for(const def of escaping.values().flatMap(nodeId => defs.get(nodeId) ?? [])) {
 				const nodeId = def.nodeId;
 				names.add(def.name);
@@ -913,7 +914,7 @@ function propagateTransitiveEscapedDefinitions(graph: DataflowGraph, environment
 					continue;
 				}
 				environment = REnvironment.define(def, false, environment);
-				linkReadsAfter(graph, id, def, open, definitionsNamed, defs);
+				readsAfter(def.name).forEach(read => graph.addEdge(read, nodeId, EdgeType.Reads));
 				grew = true;
 			}
 		}
@@ -921,14 +922,14 @@ function propagateTransitiveEscapedDefinitions(graph: DataflowGraph, environment
 	return { environment, grew, names };
 }
 
-/** A read that may run after `call` and sees a definition the call may replace (or nothing, as with the `open` reads) may see `def` instead, as with a callee only the call binds: `g <- function(f) f(); x <- 1; g(function() x <<- 2); print(x)`, or `g(runif)`. */
-function linkReadsAfter(graph: DataflowGraph, call: NodeId, def: NamedDefinition, open: readonly IdentifierReference[], definitionsNamed: (name: BrandedIdentifier) => readonly NodeId[], escaped: ReadonlyMap<NodeId, readonly NamedDefinition[]>): void {
+/** The reads that may run after `call` and see a definition of `name` the call may replace (or nothing, as with the `open` reads), so they may see what the call defines instead, as with a callee only the call binds: `g <- function(f) f(); x <- 1; g(function() x <<- 2); print(x)`, or `g(runif)`. */
+function readsSeeingAfter(graph: DataflowGraph, call: NodeId, name: BrandedIdentifier, open: readonly IdentifierReference[], definitionsNamed: (name: BrandedIdentifier) => readonly NodeId[], escaped: ReadonlyMap<NodeId, readonly NamedDefinition[]>): readonly NodeId[] {
 	const before = graph.getVertex(call)?.environment;
-	const visible = before === undefined ? definitionsNamed(def.name) : Resolve.byName(def.name, before)?.map(d => d.nodeId) ?? [];
+	const visible = before === undefined ? definitionsNamed(name) : Resolve.byName(name, before)?.map(d => d.nodeId) ?? [];
 	/* a write of the call that escapes under another name (`par` beside `plot` in the body) replaces nothing of this one */
-	const sameName = (id: NodeId) => escaped.get(id)?.some(d => d.name === def.name) ?? true;
+	const sameName = (id: NodeId) => escaped.get(id)?.some(d => d.name === name) ?? true;
 	const replaced = new Set([...visible, ...Dataflow.sourcesOf(graph, call, EdgeType.SideEffectOnCall).filter(sameName)]);
-	const candidates = new Set(open.filter(r => r.name === def.name).map(r => r.nodeId));
+	const candidates = new Set(open.filter(r => r.name === name).map(r => r.nodeId));
 	/* the reads of a replaced definition are its incoming edges, so only those vertices are asked, not every vertex of the graph */
 	for(const target of replaced) {
 		for(const [id, edge] of graph.edgesTo(target)) {
@@ -938,11 +939,7 @@ function linkReadsAfter(graph: DataflowGraph, call: NodeId, def: NamedDefinition
 			}
 		}
 	}
-	for(const id of candidates) {
-		if(graph.hasVertex(id) && !ProgramOrder.definedLater(call, ProgramOrder.runsOnceAt(id, graph), graph)) {
-			graph.addEdge(id, def.nodeId, EdgeType.Reads);
-		}
-	}
+	return [...candidates].filter(id => graph.hasVertex(id) && !ProgramOrder.definedLater(call, ProgramOrder.runsOnceAt(id, graph), graph));
 }
 
 /** Re-resolves still-open reads whose name is one of the transitively escaped `<<-` definitions in `escapedNames`, adding {@link EdgeType.Reads} edges. */

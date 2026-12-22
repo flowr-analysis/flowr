@@ -75,6 +75,10 @@ j <- function() { tryCatch({ g() }, finally={stop("also direct")}) }
 		'6@function': ['6@stop'] // j
 	});
 
+	testExceptions('Calling handlers do not catch', `
+f <- function() withCallingHandlers(stop("error"), error = function(e) NULL)
+	`, { '2@function': ['2@stop'] });
+
 	test('every definition the walk passes counts what it calls', async() => {
 		const analyzer = await analyze(ts, 'h <- function() stop("boom")\ng <- function() h()\nf <- function() g()');
 		const idMap = (await analyzer.normalize()).idMap;

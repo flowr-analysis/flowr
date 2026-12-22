@@ -526,6 +526,8 @@ export interface BuiltInFnInfo extends StatedProps {
 	readonly objectState?:           { readonly sets?: string, readonly needs?: string }
 	/** what the call tells about the plot or table it builds or adds to, see {@link EntityFacts} */
 	readonly entity?:                EntityFacts
+	/** whether a condition handler the call establishes ends the code it handles, `false` if that goes on (`withCallingHandlers`) */
+	readonly aborts?:                boolean
 }
 
 /** A {@link FnSig} in the form the call processors use it, see {@link sigLayout}. */

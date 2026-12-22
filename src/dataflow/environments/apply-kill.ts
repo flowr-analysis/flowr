@@ -64,7 +64,8 @@ export function cancelRevivedKills(kills: readonly KillReference[], writes: read
 	return remaining;
 }
 
-function isBuiltInDef(d: IdentifierDefinition): boolean {
+/** Whether R itself, rather than the program, binds the name with it. */
+export function isBuiltInDef(d: IdentifierDefinition): boolean {
 	return d.type === ReferenceType.BuiltInFunction || d.type === ReferenceType.BuiltInConstant;
 }
 

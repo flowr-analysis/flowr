@@ -1,8 +1,9 @@
 import type { AstIdMap, ParentInformation, RNodeWithParent } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
+import { isNotUndefined } from '../../../../../../util/assert';
 import type { DataflowProcessorInformation } from '../../../../../processor';
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { type DataflowInformation, ExitPointType } from '../../../../../info';
-import { markArgumentsAsNonStandardEvaluation, processKnownFunctionCall } from '../known-call-handling';
+import { markArgumentsAsNonStandardEvaluation, processKnownFunctionCall, processAsDefault } from '../known-call-handling';
 import { isPipedArgument } from '../common';
 import { NseArguments, NseKind } from '../nse-kind';
 import { Unquote } from '../nse';
@@ -186,7 +187,7 @@ export function processAssignmentLike<OtherInfo>(
 	const source = argOf(config.source);
 	const target = argOf(config.target);
 	const classArg = config.targetClass === undefined ? undefined : argOf(config.targetClass);
-	const normalizedArgs = source && target ? [target, source, ...classArg ? [classArg] : []] : args;
+	const normalizedArgs = source && target ? [target, source, ...args.filter(a => a !== target && a !== source)] : args;
 	const classValue = RArgument.valueOf(classArg);
 	const cls = classValue === undefined ? undefined : resolveConstantString(classValue, data);
 	if(config.targetClass !== undefined && cls === undefined) {
@@ -296,8 +297,7 @@ function processAssignmentTarget<OtherInfo>(
 	}
 
 	if(!config.mayHaveMoreArgs && args.length !== 2) {
-		dataflowLogger.warn(`Assignment ${Identifier.toString(name.content)} has something else than 2 arguments, skipping`);
-		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
+		return processAsDefault({ name, args, rootId, data }, () => `Assignment ${Identifier.toString(name.content)} has something else than 2 arguments, skipping`);
 	}
 
 	/* route into a custom environment when envir resolves to a tracked env variable */
@@ -317,8 +317,7 @@ function processAssignmentTarget<OtherInfo>(
 		return processAssignmentTarget(name, [args[0], args[0]], rootId, isPipedArgument(args[0], rootId, data) ? { ...data, pipedArgument: undefined } : data, config);
 	}
 	if(target === undefined || source === undefined) {
-		dataflowLogger.warn(`Assignment ${Identifier.toString(name.content)} has an undefined target or source, skipping`);
-		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
+		return processAsDefault({ name, args, rootId, data }, () => `Assignment ${Identifier.toString(name.content)} has an undefined target or source, skipping`);
 	}
 	const { type, named } = target;
 
@@ -343,13 +342,10 @@ function processAssignmentTarget<OtherInfo>(
 			targetId,
 			targetName,
 			args:                     getEffectiveOrder(config, res.processedArguments as [DataflowInformation, DataflowInformation]),
-			extraArgs:                (() => {
-				const [a, b] = getEffectiveOrder(config, res.processedArguments as [DataflowInformation, DataflowInformation]);
-				return config.quoteSource ? res.processedArguments.filter((p): p is DataflowInformation => p !== undefined && p !== a && p !== b) : [];
-			})(),
+			extraArgs:                res.processedArguments.slice(2).filter(isNotUndefined),
 			rootId,
 			data,
-			information: res.information,
+			information:              res.information,
 		});
 	};
 	/** the target is a plain name, so the assignment defines it directly */

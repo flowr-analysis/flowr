@@ -663,8 +663,10 @@ export function processExpressionList<OtherInfo>(
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>
 ): DataflowInformation {
 	const fileIndex = data.completeAst.ast.files.findIndex(f => f.root.info.id === rootId);
-	const fileRoot = fileIndex >= 0;
-	const checkpoints = fileRoot ? data.checkpoints : undefined;
+	const checkpoints = fileIndex >= 0 ? data.checkpoints : undefined;
+	/* evaluated code is a root of its own as well */
+	const root = data.completeAst.idMap.get(rootId);
+	const isRoot = root !== undefined && root.info.parent === undefined;
 	/* an incremental analysis continues the list where an earlier one of the same statements left off */
 	const resumed = checkpoints?.resume(fileIndex, data);
 	let environment = resumed?.environment ?? data.environment;
@@ -701,7 +703,7 @@ export function processExpressionList<OtherInfo>(
 		}
 		(data as Writable<DataflowProcessorInformation<OtherInfo & ParentInformation>>).environment = environment;
 		/* a statement runs first where it is first analyzed, a file sourced again later does not move it */
-		const order = fileRoot && !data.statementOrder?.has(expression.info.id) ? data.statementOrder : undefined;
+		const order = isRoot && !data.statementOrder?.has(expression.info.id) ? data.statementOrder : undefined;
 		const span: [number, number] | undefined = order === undefined ? undefined : [order.size, Infinity];
 		if(span !== undefined) {
 			order?.set(expression.info.id, span);

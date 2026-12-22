@@ -220,6 +220,10 @@ function evaluateQuoted<OtherInfo>(
 	for(const r of results) {
 		result.graph.addEdge(rootId, r.entryPoint, EdgeType.Returns);
 	}
+	const evaluatedIn = RArgument.valueOf(envir);
+	if(evaluatedIn !== undefined) {
+		result.graph.addEdge(rootId, evaluatedIn.info.id, EdgeType.Reads);
+	}
 	unknownIfAmbiguous(routing, result, rootId, envir === undefined ? undefined : RArgument.valueOf(envir)?.info.id);
 	return result;
 }

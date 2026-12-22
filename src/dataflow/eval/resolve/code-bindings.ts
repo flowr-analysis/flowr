@@ -165,6 +165,20 @@ function attachedMayProvide(name: string, { packages }: Bindings, ctx: ReadOnlyF
 }
 
 export const CodeBindings = {
+	/** The names the assignments, replacements, and `for` loops within `code` bind or change. */
+	namesBoundWithin(this: void, code: RNodeWithParent): ReadonlySet<string> {
+		const names = new Set<string>();
+		RNode.visitAst(code, node => {
+			const target = RForLoop.is(node) ? node.variable
+				: RBinaryOp.is(node) && Object.hasOwn(Assignments, node.operator) ? (Assignments[node.operator] ? node.rhs : node.lhs) : undefined;
+			const name = nameOf(target) ?? nameOf(rootSymbol(target));
+			if(name !== undefined) {
+				names.add(name);
+			}
+			return false;
+		});
+		return names;
+	},
 	/** Whether a call of the function R ships under the name runs it in any order of the code: the code binds neither the name nor a method of it (`mean.character`), declares no methods, binds nothing flowR cannot see, and attaches no package that may provide it. */
 	callsBuiltIn(this: void, name: string, idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext): boolean {
 		const code = codeBindings(idMap, ctx);

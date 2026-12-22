@@ -7,9 +7,8 @@ import { ControlFlow } from '../../../../control-flow';
 import { type DataflowInformation, ExitPointType, happensInEveryBranch, overwriteExitPoints } from '../../../../../info';
 import { accessedFieldName, bindAccessedField, getAllLinkedFunctionDefinitions, LinkedFunctionResolver, linkCircularRedefinitionsWithinALoop, linkInputs, linkInstanceReads, produceNameSharedIdMap, readsOfUncalledClosures } from '../../../../linker';
 import { deferredEnvOps, linkCallerFrameWrites } from './built-in-deferred-env-ops';
-import { processKnownFunctionCall } from '../known-call-handling';
+import { processAsDefault } from '../known-call-handling';
 import { guard, isNotUndefined } from '../../../../../../util/assert';
-import { dataflowLogger } from '../../../../../logger';
 import type { AstIdMap, ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { resolveListToEnvState } from './built-in-list';
 import { resolveClassMethodsToEnvState } from './built-in-class-generator';
@@ -56,13 +55,13 @@ import { ReachSummaries } from '../../../../../../util/fixpoint';
 import { Monoid } from '../../../../../../util/monoid';
 import { DefaultMap, getOrSet, memoize } from '../../../../../../util/collections/defaultmap';
 import { Dataflow } from '../../../../../graph/df-helper';
+import { isBuiltInDef } from '../../../../../environments/apply-kill';
 import { AnalysisPhase } from '../../../../../../project/analysis-progress';
 
 /** Process a function definition, i.e., `function(a, b) { ... }` */
 export function processFunctionDefinition<OtherInfo>(name: RSymbol<OtherInfo & ParentInformation>, args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], rootId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): DataflowInformation {
 	if(args.length < 1) {
-		dataflowLogger.warn(`Function Definition ${Identifier.toString(name.content)} does not have an argument, skipping`);
-		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
+		return processAsDefault({ name, args, rootId, data }, () => `Function Definition ${Identifier.toString(name.content)} does not have an argument, skipping`);
 	}
 
 	/* we remove the last argument, as it is the body */
@@ -1411,6 +1410,7 @@ function findPromiseLinkagesForParameters(parameters: DataflowGraph, readInParam
 		if(resolved === undefined) {
 			linkParameterReadToBodyWrites(parameters, read, writesByName);
 		}
-		return resolved === undefined;
+		/* what only a built-in binds here may be bound outside as well */
+		return resolved === undefined || resolved.every(isBuiltInDef);
 	});
 }

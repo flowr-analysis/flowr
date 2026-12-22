@@ -21,6 +21,7 @@ import { Dataflow } from '../../dataflow/graph/df-helper';
 import { SliceDirection } from '../../util/slice-direction';
 import { RRole } from '../../r-bridge/lang-4.x/ast/model/processing/role';
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
+import { RWhileLoop } from '../../r-bridge/lang-4.x/ast/model/nodes/r-while-loop';
 import { RSymbol } from '../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import type { GasOverrides } from '../../gas';
@@ -256,6 +257,11 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 				enqueue(dep, baseEnvironment, baseEnvFingerprint);
 			}
 		}
+		/* what the condition of a loop changes depends on how often it runs, and so on its value */
+		const loop = onlyForSideEffects ? loopOfCondition(id, idMap) : undefined;
+		if(loop !== undefined) {
+			enqueue(loop, baseEnvironment, baseEnvFingerprint);
+		}
 		for(const printed of direction === SliceDirection.Backward ? printedClosures(id, graph, idMap) : []) {
 			enqueue(printed, baseEnvironment, baseEnvFingerprint);
 		}
@@ -364,6 +370,20 @@ function withoutTypes(edges: ReadonlyOutgoingEdges, drop: ReadonlyMap<NodeId, Ed
 		}
 	}
 	return kept;
+}
+
+/** The `while` loop whose condition holds `id`. */
+function loopOfCondition(id: NodeId, idMap: AstIdMap): NodeId | undefined {
+	let child = idMap.get(id);
+	for(const parent of RNode.iterateParents(child, idMap)) {
+		if(RFunctionDefinition.is(parent)) {
+			return undefined;
+		} else if(RWhileLoop.is(parent) && parent.condition === child) {
+			return parent.info.id;
+		}
+		child = parent;
+	}
+	return undefined;
 }
 
 /** The calls handing a definition over and the reads it is handed to, if its edges have both. */

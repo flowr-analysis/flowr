@@ -8,7 +8,7 @@ import { guard } from '../../../util/assert';
 import { uniqueArray } from '../../../util/collections/arrays';
 import type { BuiltInIdentifierConstant } from '../../environments/built-in';
 import type { Environment, IEnvironment, REnvironmentInformation } from '../../environments/environment';
-import { type BrandedIdentifier, Identifier, type IdentifierDefinition, ReferenceType } from '../../environments/identifier';
+import { type BrandedIdentifier, Identifier, type IdentifierDefinition, type InGraphIdentifierDefinition, ReferenceType } from '../../environments/identifier';
 import { DfEdge, EdgeType } from '../../graph/edge';
 import { RForLoop } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
 import { RWhileLoop } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-while-loop';
@@ -19,6 +19,7 @@ import { RNext } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-next';
 import { ControlDependency } from '../../info';
 import type { DataflowGraph } from '../../graph/graph';
 import { RParameter } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
+import { CodeBindings } from './code-bindings';
 import { onReplacementOperator, type ReplacementOperatorHandlerArgs } from '../../graph/unknown-replacement';
 import { onUnknownSideEffect } from '../../graph/unknown-side-effect';
 import { type DataflowGraphVertexFunctionCall, DfgVertex, VertexType } from '../../graph/vertex';
@@ -317,18 +318,77 @@ enum ParameterDefault {
 	Unknown = 'unknown'
 }
 
-/** Forgets the tracked values of the definitions of the names `namesOf` picks in every frame of `env`, writing copies so that what shares the definitions keeps their values. */
-function clearValues(env: REnvironmentInformation, namesOf: (frame: Environment) => IteratorObject<BrandedIdentifier>): void {
-	for(let current: Environment | undefined = env.current; current !== undefined && !current.builtInEnv; current = current.writableParent) {
-		const forgotten = namesOf(current).flatMap(name => {
+type NamesOfFrame = (frame: Environment) => IteratorObject<BrandedIdentifier>;
+
+/** The definitions of the names `namesOf` picks which `change` changes, per frame of `env` from the innermost one; ends with the last frame which has any. */
+function changedDefinitions(env: REnvironmentInformation, namesOf: NamesOfFrame, change: (def: IdentifierDefinition) => IdentifierDefinition): ReadonlyMap<BrandedIdentifier, IdentifierDefinition[]>[] {
+	const frames: Map<BrandedIdentifier, IdentifierDefinition[]>[] = [];
+	for(let current = env.current; current !== undefined && !current.builtInEnv; current = current.parent) {
+		const changed = new Map<BrandedIdentifier, IdentifierDefinition[]>();
+		for(const name of namesOf(current)) {
 			const defs = current.memory.get(name);
-			return defs?.some(hasValues) ? [[name, defs.map(d => hasValues(d) ? { ...d, value: [] } : d)] as const] : [];
-		}).toArray();
-		forgotten.forEach(([name, defs]) => current.writableMemory.set(name, defs));
+			const now = defs?.map(change);
+			if(now?.some((d, at) => d !== defs?.[at])) {
+				changed.set(name, now);
+			}
+		}
+		frames.push(changed);
+	}
+	return frames.slice(0, frames.findLastIndex(f => f.size > 0) + 1);
+}
+
+/** Writes the definitions into the frames of `env`, copying what it shares with others. */
+function writeDefinitions(env: REnvironmentInformation, frames: readonly ReadonlyMap<BrandedIdentifier, IdentifierDefinition[]>[]): void {
+	let current = env.current;
+	for(const [at, definitions] of frames.entries()) {
+		current = at === 0 ? current : current.writableParent;
+		definitions.forEach((defs, name) => current.writableMemory.set(name, defs));
 	}
 }
 
-const hasValues = (def: IdentifierDefinition) => def.type !== ReferenceType.BuiltInConstant && def.type !== ReferenceType.BuiltInFunction && def.value !== undefined && def.value.length > 0;
+/** Forgets the tracked values of the definitions of the names `namesOf` picks in every frame of `env`, writing copies so that what shares the definitions keeps their values. */
+function clearValues(env: REnvironmentInformation, namesOf: NamesOfFrame): void {
+	writeDefinitions(env, changedDefinitions(env, namesOf, withoutValue));
+}
+
+const isOfProgram = (def: IdentifierDefinition): def is InGraphIdentifierDefinition => def.type !== ReferenceType.BuiltInConstant && def.type !== ReferenceType.BuiltInFunction;
+
+const withoutValue = (def: IdentifierDefinition): IdentifierDefinition => isOfProgram(def) && def.value?.length ? { ...def, value: [] } : def;
+
+/** What a loop does to tracked values, see {@link iterating}. */
+export interface Iterating {
+	/** the environment the loop runs its code in */
+	readonly within: REnvironmentInformation
+	/** the environment `left` by the loop, in which the definitions before it hold their values again */
+	readonly after:  (left: REnvironmentInformation) => REnvironmentInformation
+}
+
+/** Lets a loop run `code` in `env`: the names `code` rebinds hold another value in the next iteration, so what they held before is unknown while it runs. */
+export function iterating(env: REnvironmentInformation, code: RNodeWithParent): Iterating {
+	const names = CodeBindings.namesBoundWithin(code);
+	const before = new Map<NodeId, InGraphIdentifierDefinition['value']>();
+	const change = (of: REnvironmentInformation, to: (def: IdentifierDefinition) => IdentifierDefinition) => {
+		const changed = changedDefinitions(of, frame => frame.memory.keys().filter(name => names.has(String(name))), to);
+		if(changed.length === 0) {
+			return of;
+		}
+		const copy = { ...of, current: of.current.clone(false) };
+		writeDefinitions(copy, changed);
+		return copy;
+	};
+	const within = change(env, def => {
+		const without = withoutValue(def);
+		if(without !== def && isOfProgram(def)) {
+			before.set(def.nodeId, def.value);
+		}
+		return without;
+	});
+	return {
+		within,
+		after: left => before.size === 0 ? left : change(left, def =>
+			before.has(def.nodeId) && isOfProgram(def) && !def.value?.length ? { ...def, value: before.get(def.nodeId) } : def)
+	};
+}
 
 /** given an unknown alias, we have to clear all values in the environments */
 onUnknownSideEffect((_graph: DataflowGraph, env: REnvironmentInformation, _id: NodeId, target?: LinkTo<RegExp | string>) => {

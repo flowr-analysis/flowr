@@ -81,7 +81,8 @@ export const GraphHelper = {
 		for(const [id, vertex] of graph.vertices(true)) {
 			resultGraph.addVertex({
 				...vertex,
-				id: resolve(id),
+				id:  resolve(id),
+				cds: vertex.cds?.map(cd => ({ ...cd, id: resolve(cd.id) })),
 				...(vertex.link ? { link: { ...vertex.link, origin: vertex.link.origin.map(resolve) } } : {})
 			}, ctx.env.makeCleanEnv(), roots.has(id));
 		}

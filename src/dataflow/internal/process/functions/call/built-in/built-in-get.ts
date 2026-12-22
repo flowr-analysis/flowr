@@ -77,6 +77,7 @@ export function isComputedLookup(vertex: DataflowGraphVertexFunctionCall, graph:
 /** Links a lookup whose name was not known where it is written (`f <- function(n) get(n)()`) to the definitions of every name that reaches it, through the parameters of the calls linked so far, seen from where it is written (`environment` holds the global names at the calls of the enclosing function). */
 export function linkComputedLookup(graph: DataflowGraph, vertex: DataflowGraphVertexFunctionCall, environment: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext, runsOnceAt: RNode<ParentInformation> | undefined): boolean {
 	const name = vertex.args[0] as Exclude<FunctionArgument, typeof EmptyArgument>;
+	graph.addEdge(vertex.id, name.nodeId, EdgeType.Reads);
 	const info = Resolve.info(graph, ctx);
 	const names = NodeValue.stringsOf(name.nodeId, info);
 	if(names === undefined) {

@@ -1,7 +1,7 @@
 import type { Writable } from 'ts-essentials';
 import type { DataflowProcessorInformation } from '../../../../../processor';
 import { DataflowInformation } from '../../../../../info';
-import { processKnownFunctionCall } from '../known-call-handling';
+import { processAsDefault } from '../known-call-handling';
 import { expensiveTrace } from '../../../../../../util/log';
 import { patchFunctionCall, processAllArguments, type ProcessAllArgumentResult } from '../common';
 import { ControlFlow } from '../../../../control-flow';
@@ -37,8 +37,7 @@ export function processReplacementFunction<OtherInfo>(
 	config: { makeMaybe?: boolean, constructName?: 's7', assignmentOperator?: '<-' | '<<-', readIndices?: boolean, assignRootId?: NodeId, beforeDefine?: AssignmentConfiguration['beforeDefine'] }
 ): DataflowInformation {
 	if(args.length < 2) {
-		dataflowLogger.warn(`Replacement ${Identifier.getName(name.content)} has less than 2 arguments, skipping`);
-		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
+		return processAsDefault({ name, args, rootId, data }, () => `Replacement ${Identifier.getName(name.content)} has less than 2 arguments, skipping`);
 	}
 
 	/* we only get here if <-, <<-, ... or whatever is part of the replacement is not overwritten */
@@ -100,7 +99,7 @@ export function processReplacementFunction<OtherInfo>(
 	res.graph.markPartialDefinition(RArgument.valueOf(args[0])?.info.id);
 
 	/* an assignment that never defines a symbol target does not reach the hook, so the indices are processed here */
-	const { callArgs, processedArguments: indexArguments } = indices ?? processAllArguments({
+	const { callArgs, processedArguments: indexArguments, remainingReadInArgs } = indices ?? processAllArguments({
 		functionName:   DataflowInformation.initialize(rootId, data),
 		args:           convertedArgs,
 		data,
@@ -114,7 +113,7 @@ export function processReplacementFunction<OtherInfo>(
 		/* `x$a[i] <- v` becomes one replacement call per accessor, each taking what the previous one produced (see the arguments of the call vertices), so the target is what this call continues from. */
 		res.graph.addEdge(targetNode.info.id, rootId, EdgeType.FlowEdge);
 	}
-	res = { ...res, cfgEntry: cfgEntry ?? res.cfgEntry, cfgExit: rootId };
+	res = { ...res, in: res.in.concat(remainingReadInArgs), cfgEntry: cfgEntry ?? res.cfgEntry, cfgExit: rootId };
 
 	patchFunctionCall({
 		nextGraph: res.graph,

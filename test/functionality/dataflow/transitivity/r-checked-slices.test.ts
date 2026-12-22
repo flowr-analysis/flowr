@@ -74,6 +74,60 @@ const groups: Readonly<Record<string, readonly TransitivityCase[]>> = {
 		{ name: 'do.call quote in variable', code: 'n <- 0\nq <- quote(n <- 5)\nf <- function(a) a\nr <- do.call(f, list(q))\nprint(n)' },
 		{ name: 'do.call two quotes', code: 'n <- 0\nm <- 0\nf <- function(a, b) a + b\nr <- do.call(f, list(quote(n <- 5), quote(m <- 2)))\nprint(n + m)' },
 		{ name: 'do.call quote', code: 'n <- 0\nf <- function(a) a\nr <- do.call(f, list(quote(n <- 5)))\nprint(n)' }
+	],
+	'Arguments an assignment does not name': [
+		{ name: 'setMethod signature in a variable', code: 'setClass("P", representation(a = "numeric"))\ncls <- "P"\ninvisible(setGeneric("greet", function(obj) standardGeneric("greet")))\nsetMethod("greet", cls, function(obj) 7)\nx <- greet(new("P", a = 1))\nprint(x)' },
+		{ name: 'setMethod arguments by name', code: 'setClass("P", representation(a = "numeric"))\ncls <- "P"\ninvisible(setGeneric("greet", function(obj) standardGeneric("greet")))\nsetMethod(definition = function(obj) 7, f = "greet", signature = cls)\nprint(greet(new("P", a = 1)))' },
+		{ name: 'setMethod where', code: 'setClass("P", representation(a = "numeric"))\nw <- globalenv()\ninvisible(setGeneric("greet", function(obj) standardGeneric("greet")))\nsetMethod("greet", "P", function(obj) 7, where = w)\nprint(greet(new("P", a = 1)))' },
+		{ name: 'assign into an environment by name', code: 'w <- globalenv()\nassign(envir = w, x = "x", value = 3)\nprint(x)' },
+		{ name: 'assign inherits', code: 'i <- FALSE\nassign("x", 3, inherits = i)\nprint(x)' },
+		{ name: 'assign pos', code: 'p <- 1\nassign("x", 3, pos = p)\nprint(x)' }
+	],
+	'Replacements with an empty index': [
+		{ name: 'vector', code: 'x <- c(1, 2)\nv <- 8\nx[] <- v\nprint(x)' },
+		{ name: 'matrix', code: 'x <- c(1, 2)\nv <- 8\nx <- matrix(1:4, 2)\nx[,] <- v\nprint(x)' },
+		{ name: 'names', code: 'x <- c(1, 2)\nv <- 8\nnames(x) <- c("a","b")\nnames(x)[] <- v\nprint(x)' },
+		{ name: 'list element', code: 'x <- c(1, 2)\nv <- 8\nx <- list(a = 1:2)\nx$a[] <- v\nprint(x)' },
+		{ name: 'attribute', code: 'x <- c(1, 2)\nv <- 8\nattr(x, "k") <- 1:2\nattr(x, "k")[] <- v\nprint(x)' },
+		{ name: 'data frame', code: 'x <- c(1, 2)\nv <- 8\nx <- data.frame(a = 1:2)\nx[] <- v\nprint(x)' }
+	],
+	'Code unquoted while it is quoted': [
+		{ name: 'bquote', code: 'x <- 1\ne <- bquote(.(x) + z)\nprint(e)' },
+		{ name: 'bquote with nested escapes', code: 'x <- 1\nk <- 2\ne <- bquote(f(.(x + k)) + .(k))\nprint(e)' },
+		{ name: 'bquote calling a function', code: 'g <- function(a) a + 1\nx <- 1\nprint(bquote(.(g(x)) * y))' },
+		{ name: 'bquote splicing', code: 'x <- list(1, 2)\nprint(bquote(f(..(x)), splice = TRUE))' },
+		{ name: 'rlang !!', code: 'library(rlang)\nx <- 1\ne <- expr(!!x + z)\nprint(e)', sigdb: true },
+		{ name: 'rlang !!!', code: 'library(rlang)\nx <- list(1, 2)\nprint(expr(f(!!!x)))', sigdb: true }
+	],
+	'Global names an index or a default reads': [
+		{ name: 'index', code: 'idx <- 1\nf <- function(x) { x[idx] <- 0; x }\nr <- f(c(5,6))\nprint(r)' },
+		{ name: 'element index', code: 'idx <- 1\nf <- function(x) { x[[idx]] <- 0; x }\nprint(f(c(5,6)))' },
+		{ name: 'nested replacement index', code: 'idx <- 2\nf <- function(x) { names(x)[idx] <- "z"; x }\nprint(f(c(a=5,b=6)))' },
+		{ name: 'attribute name', code: 'k <- "u"\nf <- function(x) { attr(x, k) <- 1; x }\nprint(f(3))' },
+		{ name: 'default named like a built-in constant', code: 'T <- 0\nf <- function(x = T) x\nprint(f())' },
+		{ name: 'default named like a built-in value', code: 'pi <- 0\nf <- function(x = pi) x\nprint(f())' }
+	],
+	'What a loop changes for its next run': [
+		{ name: 'assignment in the vector of a for', code: 'k <- 0\nfor (i in k <- 1:3) NULL\nprint(k)' },
+		{ name: 'assignment in a call in the vector of a for', code: 'for (i in seq_len(n <- 3)) NULL\nprint(n)' },
+		{ name: 'assign to a computed name in while', code: 'i <- 1\nwhile (i <= 2) {\n  assign(paste0("w", i), i * 5)\n  i <- i + 1\n}\nprint(w2)' },
+		{ name: 'assign to a computed name in repeat', code: 'i <- 1\nrepeat {\n  assign(paste0("w", i), i * 5)\n  i <- i + 1\n  if (i > 2) break\n}\nprint(w2)' },
+		{ name: 'assign to a computed name in a function', code: 'f <- function() {\n  i <- 1\n  while (i <= 2) {\n    assign(paste0("w", i), i * 5)\n    i <- i + 1\n  }\n  w2\n}\nprint(f())' },
+		{ name: 'assign to a name changed after it', code: 'n <- "a"\nfor (i in 1:2) {\n  assign(n, i)\n  n <- "b"\n}\nprint(b)' },
+		{ name: 'assign to a name that stays', code: 'n <- "a"\ni <- 0\nwhile (i < 2) {\n  assign(n, i)\n  i <- i + 1\n}\nprint(a)' },
+		{ name: 'get of a computed name', code: 'i <- 1\na1 <- 1\na2 <- 2\ns <- 0\nwhile (i <= 2) {\n  s <- s + get(paste0("a", i))\n  i <- i + 1\n}\nprint(s)' },
+		{ name: 'get of a name changed after it', code: 'n <- "x"\nx <- 1\ny <- 2\ns <- 0\nfor (k in 1:2) {\n  s <- s + get(n)\n  n <- "y"\n}\nprint(s)' },
+		{ name: 'condition with a side effect', code: 'k <- 0\nf <- function() { k <<- k + 1; k < 4 }\nwhile (f()) NULL\nprint(k)' },
+		{ name: 'condition with a side effect and a body', code: 'p <- 0\ngot <- 0\nnextv <- function() { p <<- p + 1; if (p < 3) p else NA }\nwhile (!is.na(nextv())) got <- got + 1\nprint(p)' }
+	],
+	'Data code is evaluated in': [
+		{ name: 'list', code: 'd <- list(x = 1)\nx <- 100\nprint(eval(quote(x + 1), d))' },
+		{ name: 'data frame', code: 'd <- data.frame(x = 1:2)\nprint(eval(quote(x + 1), envir = d))' },
+		{ name: 'list a function makes', code: 'mk <- function() list(x = 1)\nprint(eval(quote(x + 1), mk()))' }
+	],
+	'Access operators the program defines': [
+		{ name: 'bracket', code: 'f <- function() { `[` <- function(x, i) 0; c(5, 6, 7)[2] }\nprint(f())' },
+		{ name: 'dollar', code: 'f <- function() { `$` <- function(x, i) 0; list(a = 1)$a }\nprint(f())' }
 	]
 };
 

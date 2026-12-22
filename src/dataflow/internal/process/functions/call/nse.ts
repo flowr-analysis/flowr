@@ -4,7 +4,7 @@ import { RUnaryOp } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-una
 import { EmptyArgument, RFunctionCall } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { NodeId } from '../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { ParentInformation } from '../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
-import { Identifier } from '../../../../environments/identifier';
+import { type BrandedIdentifier, Identifier } from '../../../../environments/identifier';
 import { DataMaskingFunctionNames } from '../../../../environments/data-masking-functions';
 import type { DataflowGraph } from '../../../../graph/graph';
 import { type DataflowGraphVertexInfo, DfgVertex } from '../../../../graph/vertex';
@@ -12,14 +12,13 @@ import { DfEdge, EdgeType } from '../../../../graph/edge';
 import { Unquote } from '../../../../environments/built-in-kinds';
 export { Unquote } from '../../../../environments/built-in-kinds';
 
+/** `..(x)` only splices with `splice = TRUE` */
+const BquoteEscapes = new Set<BrandedIdentifier>(['.', '..']);
+
 /** `!!x` parses as `!(!x)`, so peel the run of `!` to reach the operand. */
 function unquotedOperandOf<Info>(node: RNode<Info>, style: Unquote): RNode<Info> | undefined {
 	if(style === Unquote.Bquote) {
-		if(!RFunctionCall.isNamed(node, '.') || node.arguments.length !== 1) {
-			return undefined;
-		}
-		const arg = node.arguments[0];
-		return RArgument.valueOf(arg);
+		return RFunctionCall.isNamed(node, BquoteEscapes) && node.arguments.length === 1 ? RArgument.valueOf(node.arguments[0]) : undefined;
 	}
 	if(!isNegation(node) || !isNegation(node.operand)) {
 		return undefined;

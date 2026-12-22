@@ -4,7 +4,7 @@ import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r
 import { type DataflowProcessorInformation, processDataflowFor } from '../../../../../processor';
 import { DataflowInformation, ExitPointType, filterOutLoopExitPoints } from '../../../../../info';
 import { findNonLocalReads, linkCircularRedefinitionsWithinALoop, produceNameSharedIdMap, reapplyLoopExitPoints } from '../../../../linker';
-import { processKnownFunctionCall } from '../known-call-handling';
+import { processAsDefault } from '../known-call-handling';
 import { guard } from '../../../../../../util/assert';
 import { patchFunctionCall } from '../common';
 import { dataflowLogger } from '../../../../../logger';
@@ -12,6 +12,7 @@ import type { AstIdMap, ParentInformation } from '../../../../../../r-bridge/lan
 import { EmptyArgument, type PotentiallyEmptyRArgument, RFunctionCall } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { EdgeType } from '../../../../../graph/edge';
+import { iterating, type ResolveInfo  } from '../../../../../eval/resolve/alias-tracking';
 import { ControlFlow } from '../../../../control-flow';
 import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { type BrandedIdentifier, type IdentifierDefinition, Identifier, ReferenceType } from '../../../../../environments/identifier';
@@ -23,7 +24,6 @@ import { NodeValue } from '../../../../../eval/resolve/node-value';
 import { CodeBindings } from '../../../../../eval/resolve/code-bindings';
 import type { Value } from '../../../../../eval/values/r-value';
 import { RLoopConstructs, RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
-import type { ResolveInfo } from '../../../../../eval/resolve/alias-tracking';
 import type { DataflowGraph } from '../../../../../graph/graph';
 import type { RForLoop } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
 import { RBreak } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-break';
@@ -105,13 +105,10 @@ export function processForLoop<OtherInfo>(
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>
 ): DataflowInformation {
 	if(args.length !== 3) {
-		dataflowLogger.warn(`For-Loop ${Identifier.toString(name.content)} does not have three arguments, skipping`);
-		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
+		return processAsDefault({ name, args, rootId, data }, () => `For-Loop ${Identifier.toString(name.content)} does not have three arguments, skipping`);
 	}
 
 	const [variableArg, vectorArg, bodyArg] = args.map(e => RArgument.unnamedValueOf(e));
-	/* merged back in case the loop never runs */
-	const origEnv = data.environment;
 	guard(variableArg !== undefined && vectorArg !== undefined && bodyArg !== undefined, () => `For-Loop ${JSON.stringify(args)} has missing arguments! Bad!`);
 	const vector = processDataflowFor(vectorArg, data);
 	if(ControlFlow.alwaysExits(vector, data.cds)) {
@@ -123,8 +120,8 @@ export function processForLoop<OtherInfo>(
 	const nonEmpty = iterates(vectorArg, vector.graph, data);
 	/* a vector with no element in any order of the code (`seq_len(0)`) never runs the body, so nothing in it happens */
 	const empty = CodeBindings.inAnyOrder(vectorArg, data.completeAst.idMap, data.ctx) && alwaysHolds(vectorArg, data, hasNoElement);
-	const variable = processDataflowFor(variableArg, data);
-	let headEnvironments = REnvironment.overwrite(vector.environment, variable.environment);
+	const variable = processDataflowFor(variableArg, { ...data, environment: vector.environment });
+	let headEnvironments = variable.environment;
 	/* only the vector's references and entry point are read past this, its graph is not */
 	const headGraph = variable.graph.mergeWith(vector.graph, true, true);
 
@@ -139,7 +136,8 @@ export function processForLoop<OtherInfo>(
 		} as IdentifierDefinition & { name: BrandedIdentifier };
 		headEnvironments = REnvironment.define(definition, false, headEnvironments);
 	}
-	(data as Writable<typeof data>).environment = headEnvironments;
+	const iterations = iterating(headEnvironments, bodyArg);
+	(data as Writable<typeof data>).environment = iterations.within;
 
 	const body = empty ? DataflowInformation.initialize(bodyArg.info.id, data) : processDataflowFor(bodyArg, data);
 	const cd = [{ id: rootId, when: true }];
@@ -153,6 +151,7 @@ export function processForLoop<OtherInfo>(
 
 	for(const write of writtenVariable) {
 		nextGraph.addEdge(write.nodeId, vector.entryPoint, EdgeType.DefinedBy);
+		nextGraph.addEdge(write.nodeId, rootId, EdgeType.DefinedBy);
 		nextGraph.setDefinitionOfVertex(write, [vector.entryPoint]);
 	}
 
@@ -162,7 +161,7 @@ export function processForLoop<OtherInfo>(
 	if(!once) {
 		applyCdToReferences(body.out, cd);
 	}
-	const outgoing = variable.out.concat(writtenVariable, body.out);
+	const outgoing = vector.out.concat(variable.out, writtenVariable, body.out);
 
 	linkCircularRedefinitionsWithinALoop(nextGraph, nameIdShares, body.out, body.environment);
 	const ambientReads = linkAmbientStateWithinLoop(nextGraph, bodyRefs, body);
@@ -189,7 +188,7 @@ export function processForLoop<OtherInfo>(
 
 	// unless the body certainly runs, a removal within it only happens maybe; apply it as the merge cannot represent it
 	const loopKill = body.kill?.length ? (once ? body.kill : makeKillsMaybe(body.kill, cd)) : undefined;
-	const loopEnvironment = once ? body.environment : REnvironment.append(origEnv, REnvironment.append(headEnvironments, body.environment));
+	const loopEnvironment = once ? body.environment : REnvironment.append(vector.environment, REnvironment.append(headEnvironments, body.environment));
 
 	return {
 		unknownReferences: [],
@@ -202,7 +201,7 @@ export function processForLoop<OtherInfo>(
 		cfgExit:           rootId,
 		/* unless the body certainly runs, it only jumps away when it runs */
 		exitPoints:        filterOutLoopExitPoints(once ? body.exitPoints : body.exitPoints.map(e => ({ ...e, cds: [...e.cds ?? data.cds ?? [], cd[0]] }))),
-		environment:       loopKill ? applyKills(loopEnvironment, loopKill) : loopEnvironment,
+		environment:       iterations.after(loopKill ? applyKills(loopEnvironment, loopKill) : loopEnvironment),
 		hooks:             variable.hooks.concat(vector.hooks, once ? body.hooks : hooksUnder(body.hooks, cd)),
 		kill:              loopKill,
 	};

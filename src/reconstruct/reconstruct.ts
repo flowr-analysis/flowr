@@ -246,24 +246,11 @@ function reconstructIfThenElse(ifThenElse: RIfThenElse<ParentInformation>, condi
 		} else {
 			return [];
 		}
-	} else if(otherwise.length === 0) {
-		if(isSelected(config, ifThenElse)) {
-			return reconstructBodyWithHeader(
-				{ line: `if(${reconstructableSource(ifThenElse.condition)})`, indent: 0 },
-				then, '{}'
-			);
-		} else {
-			return then;
-		}
-	} else if(then.length === 0) {
-		if(isSelected(config, ifThenElse)) {
-			return reconstructBodyWithHeader(
-				{ line: `if(${reconstructableSource(ifThenElse.condition)}) { } else`, indent: 0 },
-				otherwise, '{}'
-			);
-		} else {
-			return otherwise;
-		}
+	} else if(otherwise.length === 0 || then.length === 0) {
+		const [body, suffix] = otherwise.length === 0 ? [then, ''] : [otherwise, ' { } else'];
+		return isSelected(config, ifThenElse)
+			? reconstructBodyWithHeader({ line: `if(${reconstructableSource(ifThenElse.condition)})${suffix}`, indent: 0 }, body, '{}')
+			: body;
 	} else {
 		const thenRemainder = indentBy(then.slice(1), 1);
 		if(thenRemainder.length > 0) {
@@ -293,18 +280,14 @@ function parameterSource(p: RParameter<ParentInformation>): string {
 	return p.defaultValue === undefined ? reconstructableSource(p) : `${reconstructableSource(p.name)}=${reconstructableSource(p.defaultValue)}`;
 }
 
-function reconstructParameters(parameters: readonly RParameter<ParentInformation>[]): string[] {
-	return parameters.map(parameterSource);
-}
-
 function isNotEmptyArgument(a: Code | typeof EmptyArgument): a is Code {
 	return a !== EmptyArgument;
 }
 
-function reconstructFoldAccess(node: RAccess<ParentInformation>, accessed: Code, access: readonly (Code | typeof EmptyArgument)[]): Code {
-	if(accessed.length === 0) {
+function reconstructFoldAccess(node: RAccess<ParentInformation>, accessed: Code, access: readonly (Code | typeof EmptyArgument)[], config: ReconstructionConfiguration): Code {
+	if(accessed.length === 0 && !isSelected(config, node)) {
 		return access.filter(isNotEmptyArgument).flat();
-	} else if(access.every(a => a === EmptyArgument || a.length === 0)) {
+	} else if(accessed.length > 0 && (access.some(isNotEmptyArgument) || !isSelected(config, node)) && access.every(a => a === EmptyArgument || a.length === 0)) {
 		return accessed;
 	}
 
@@ -368,12 +351,12 @@ function reconstructFunctionDefinition(
 		const empty = body === undefined || body.length === 0;
 		const selected = isSelected(config, definition);
 		if(empty && selected) { // give function stub
-			return plain(`${definition.lexeme}(${reconstructParameters(definition.parameters).join(', ')}) { }`);
+			return plain(`${definition.lexeme}(${definition.parameters.map(parameterSource).join(', ')}) { }`);
 		} else if(!selected && (!hasSelectedAncestor(definition, config) || (empty && handedToUnselectedCall(definition, config)))) {
 			return isHandedToACall(definition) ? [] : body;
 		}
 	}
-	const parameters = reconstructParameters(definition.parameters).join(', ');
+	const parameters = definition.parameters.map(parameterSource).join(', ');
 	if(body.length <= 1) {
 		// 'inline'
 		const bodyStr = body.length === 0 ? '{ }' : `${body[0].line}`;

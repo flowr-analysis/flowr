@@ -147,7 +147,7 @@ export const FILE_PATH_VALIDITY = {
 				return config.checkUrls && !SecureMode.isEnabled() ? verdict(await urlExists(path), path, LintingResultCertainty.Uncertain) : [];
 			}
 			/* a write to the same file that always happens before the read excludes it */
-			const writers = new Set(results.write.filter(r => r.nodeId !== undefined && samePath(r.value as string, path, resolveSource?.ignoreCapitalization)).map(w => w.nodeId as NodeId));
+			const writers = new Set(results.write.filter(r => r.nodeId !== undefined && r.value !== undefined && samePath(r.value, path, resolveSource?.ignoreCapitalization)).map(w => w.nodeId as NodeId));
 			const writesBefore = happensBeforeEach(cfg, writers, id);
 			if(writesBefore.values().some(w => w === Ternary.Always)) {
 				metadata.totalWritesBeforeAlways++;

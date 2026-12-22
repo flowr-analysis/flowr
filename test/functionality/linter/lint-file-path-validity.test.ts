@@ -148,6 +148,8 @@ describe('flowR linter', withTreeSitter(parser => {
 		/* R: "data set 'rat' not found", the namespaced call and the second data set are checked just the same */
 		assertLinterFields(parser, 'utils::data("rat")', 'file-path-validity', [{ filePath: 'data/rat' }]);
 		assertLinterFields(parser, 'data("iris", "rat")', 'file-path-validity', [{ filePath: 'data/rat' }]);
+		/* a write whose target is unknown names no file */
+		assertLinterFields(parser, 'f <- function(g) g("a")\nf(message)\nf(print)\nread.csv("missing.csv")', 'file-path-validity', [{ filePath: 'missing.csv' }]);
 		/* R: these calls create the file, so the read succeeds */
 		assertLinterFields(parser, 'file.create("o.txt")\nreadLines("o.txt")', 'file-path-validity', []);
 		assertLinterFields(parser, 'download.file("https://x.org", "o.csv")\nread.csv("o.csv")', 'file-path-validity', []);

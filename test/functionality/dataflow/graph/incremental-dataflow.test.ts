@@ -35,6 +35,7 @@ describe('incremental dataflow', () => {
 		assertIncrementalSequence('append a shadowing function', singleFileSteps('g <- function() { print(3); 4 }', { code: 'g <- function() { print(3); 4 }\nprint <- function(v) v\ng()' }));
 		assertIncrementalSequence('append a call handing over a jump', singleFileSteps('x <- function(g) { g(3); 4 }', { code: 'x <- function(g) { g(3); 4 }\nx(return)' }));
 		assertIncrementalSequence('append a call handing over an alias', singleFileSteps('f <- return\nx <- function(g) { g(3); 4 }', { code: 'f <- return\nx <- function(g) { g(3); 4 }\nx(f)' }, { code: 'f <- return\nx <- function(g) { g(3); 4 }' }));
+		assertIncrementalSequence('change whether a chunk goes on after an error', ['', ', error=TRUE', ''].map(option => ({ files: { 'main.Rmd': `\`\`\`{r${option}}\nx <- 1\nstop("no")\nprint(x)\n\`\`\`\n` } })));
 		assertIncrementalSequence('append to an empty file', singleFileSteps('', { code: 'x <- 1', applied: false }, { code: 'x <- 1\ny <- x', applied: true }));
 	});
 

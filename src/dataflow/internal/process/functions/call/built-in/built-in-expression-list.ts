@@ -680,6 +680,7 @@ export function processExpressionList<OtherInfo>(
 ): DataflowInformation {
 	const fileIndex = data.completeAst.ast.files.findIndex(f => f.root.info.id === rootId);
 	const checkpoints = fileIndex >= 0 ? data.checkpoints : undefined;
+	const file = fileIndex >= 0 ? data.ctx.files.getFileByPath(data.completeAst.ast.files[fileIndex].filePath ?? '') : undefined;
 	/* evaluated code is a root of its own as well */
 	const root = data.completeAst.idMap.get(rootId);
 	const isRoot = root !== undefined && root.info.parent === undefined;
@@ -775,6 +776,15 @@ export function processExpressionList<OtherInfo>(
 			}
 		}
 
+		if(processed.exitPoints.some(e => e.type === ExitPointType.Error) && file?.continuesAfterErrorAt?.(RNode.span(expression)?.[0] ?? 0)) {
+			/* what the expression binds may not be bound once it failed */
+			processed = {
+				...processed,
+				exitPoints:  processed.exitPoints.map(e => e.type === ExitPointType.Error ? { ...e, type: ExitPointType.Default } : e),
+				environment: REnvironment.append(environment, processed.environment)
+			};
+			processedExpressions[processedExpressions.length - 1] = processed;
+		}
 		addNonDefaultExitPoints(exitPoints, invertExitCds, data.cds, processed.exitPoints);
 		environment = exitPoints.length > 0 ? REnvironment.overwrite(environment, processed.environment) : processed.environment;
 		// if the called function has global redefinitions, we have to keep them within our environment

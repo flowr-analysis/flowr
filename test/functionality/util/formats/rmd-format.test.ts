@@ -10,6 +10,9 @@ import {
 import { FlowrInlineTextFile, FlowrTextFile } from '../../../../src/project/context/flowr-file';
 import { FlowrAnalyzerContext } from '../../../../src/project/context/flowr-analyzer-context';
 import { FlowrConfig } from '../../../../src/config';
+import { FlowrAnalyzerBuilder } from '../../../../src/project/flowr-analyzer-builder';
+import type { SlicingCriterion } from '../../../../src/slicing/criterion/parse';
+import { withTreeSitter } from '../../_helper/shell';
 
 describe('rmd', () => {
 
@@ -359,51 +362,39 @@ kept()
 		});
 	});
 
-	describe('error tolerant chunks', () => {
-		const merge = (content: string) => FlowrRMarkdownFile.from(
-			new FlowrInlineTextFile('foo.Rmd', content), new FlowrAnalyzerContext(FlowrConfig.default())
-		).content().toString();
+	describe('error tolerant chunks', withTreeSitter(parser => {
+		const fileOf = (content: string) => FlowrRMarkdownFile.from(new FlowrInlineTextFile('foo.Rmd', content), new FlowrAnalyzerContext(FlowrConfig.default()));
+		const chunk = (header: string, code: string) => `\`\`\`${header}\n${code}\n\`\`\`\n`;
 
 		test.each([
-			['{r, error=TRUE}'],
-			['{r, error=T}'],
-			['{r}\n#| error: true']
-		])('an error=TRUE chunk keeps the rest of the document (%s)', header => {
-			const merged = merge(`\`\`\`${header}
-stop("no")
-\`\`\`
-
-\`\`\`{r}
-write.csv(1, "out.csv")
-\`\`\`
-`);
-			assert.include(merged, 'tryCatch({');
-			assert.include(merged, '}, error = function(e) NULL)');
-			assert.include(merged, 'write.csv(1, "out.csv")');
+			['{r, error=TRUE}', true],
+			['{r, error=T}', true],
+			['{r}\n#| error: true', true],
+			['{r, error=FALSE}', false],
+			['{r}', false]
+		])('%s goes on after an error: %s', (header, expected) => {
+			const file = fileOf(chunk(header, 'stop("no")') + '\n' + chunk('{r}', 'x <- 1'));
+			const lines = file.content().toString().split('\n');
+			assert.notInclude(file.content().toString(), 'tryCatch');
+			assert.strictEqual(file.continuesAfterErrorAt(lines.indexOf('stop("no")') + 1), expected);
+			assert.isFalse(file.continuesAfterErrorAt(lines.indexOf('x <- 1') + 1));
 		});
 
-		test('a plain chunk is left alone', () => {
-			assert.notInclude(merge(`\`\`\`{r}
-stop("no")
-\`\`\`
-`), 'tryCatch');
+		/* checked with knitr */
+		test.each([
+			['keeps what is bound before the error', ['x <- 1', 'stop("a")', 'print(x)'], ['x <- 1', 'print(x)']],
+			['runs what follows the error', ['stop("a")', 'x <- 1', 'print(x)'], ['x <- 1', 'print(x)']],
+			['adds no code of its own', ['undefined_fn()', 'x <- 1', 'print(x)'], ['x <- 1', 'print(x)']],
+			['keeps the binding a failing one does not replace', ['x <- 1', 'x <- stop("a")', 'print(x)'], ['x <- 1', 'x <- stop("a")', 'print(x)']]
+		])('a chunk %s', async(_, code, expected) => {
+			const analyzer = await new FlowrAnalyzerBuilder().setParser(parser).build();
+			analyzer.addFile(new FlowrInlineTextFile('foo.Rmd', chunk('{r, error=TRUE}', code.join('\n'))));
+			analyzer.addRequest({ request: 'file', content: 'foo.Rmd' });
+			const criterion: SlicingCriterion = `${code.length + 1}@print`;
+			const result = await analyzer.query([{ type: 'static-slice', criteria: [criterion] }]);
+			assert.deepStrictEqual(Object.values(result['static-slice'].results).map(r => r.reconstruct?.code), [expected.join('\n')]);
 		});
-
-		test('wrapping does not shift the lines of later chunks', () => {
-			const content = `\`\`\`{r, error=TRUE}
-stop("no")
-\`\`\`
-
-\`\`\`{r}
-write.csv(1, "out.csv")
-\`\`\`
-`;
-			const wrapped = merge(content).split('\n');
-			const plain = merge(content.replace(', error=TRUE', '')).split('\n');
-			assert.equal(wrapped.length, plain.length);
-			assert.equal(wrapped.indexOf('write.csv(1, "out.csv")'), plain.indexOf('write.csv(1, "out.csv")'));
-		});
-	});
+	}));
 
 	describe('quarto include shortcodes', () => {
 		test('an include is resolved like a knitr child', () => {

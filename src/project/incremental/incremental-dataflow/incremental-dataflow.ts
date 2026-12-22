@@ -10,6 +10,7 @@ import { Environment, REnvironment } from '../../../dataflow/environments/enviro
 import { Frame, LazyBindings } from '../../../dataflow/environments/frame-memory';
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { RProjectFile } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-project';
+import { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
 import { DataflowGraph } from '../../../dataflow/graph/graph';
 import type { DFControlFlowEdge, DfEdge } from '../../../dataflow/graph/edge';
 import { type ClonedFields, deepCloneSharing } from '../../../util/objects';
@@ -54,6 +55,8 @@ interface AnalysisAdditions {
 	readonly config:     FlowrConfig;
 	/** what the files stated about the packages in use, see {@link FlowrAnalyzerDependenciesContext#fingerprint} */
 	readonly project:    string;
+	/** the statements of the analyzed files after whose errors their runner goes on, which a chunk option sets without changing the code */
+	readonly tolerant:   string;
 	/** the packages the analysis attached, which join the dependencies of the project */
 	readonly loaded:     readonly BrandedNamespace[];
 }
@@ -156,6 +159,13 @@ function contentOf(ctx: FlowrAnalyzerContext, path: string): string | undefined 
 	}
 }
 
+function tolerantStatementsOf(files: readonly AnalyzedFile[], ctx: FlowrAnalyzerContext): string {
+	return files.flatMap(({ filePath, root }, at) => {
+		const file = ctx.files.getFileByPath(filePath ?? '');
+		return file?.continuesAfterErrorAt === undefined ? [] : root.children.flatMap((c, i) => file.continuesAfterErrorAt?.(RNode.span(c)?.[0] ?? 0) ? [`${at}:${i}`] : []);
+	}).join();
+}
+
 /**
  * One dataflow analysis that may reuse what the analysis before it kept, and keeps what the next one may reuse.
  * Created by {@link IncrementalDataflow.begin}.
@@ -210,7 +220,7 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
 
 	/** Whether the analysis up to the given state would run the same now: with the same configuration, and reading the same files. */
 	private holds(state: AnalysisAdditions): boolean {
-		return state.config === this.config && state.project === this.ctx.deps.fingerprint() && this.unchangedReads(state.considered);
+		return state.config === this.config && state.project === this.ctx.deps.fingerprint() && state.tolerant === tolerantStatementsOf(this.files, this.ctx) && this.unchangedReads(state.considered);
 	}
 
 	private unchangedReads(considered: AnalysisAdditions['considered']): boolean {
@@ -317,6 +327,7 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
 			considered: this.ctx.files.consideredFilesList().slice(this.initialRead).filter(p => !requested?.has(p)).map(p => [p, contentOf(this.ctx, p)] as const),
 			config:     this.config,
 			project:    this.ctx.deps.fingerprint(),
+			tolerant:   tolerantStatementsOf(this.files, this.ctx),
 			loaded:     this.ctx.deps.loadedByCode()
 		};
 	}

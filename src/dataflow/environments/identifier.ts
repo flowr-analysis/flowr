@@ -335,6 +335,12 @@ export interface IdentifierReference {
 /** The name of an S4, S7, reference, or R6 class. */
 export type ClassName = string & { __brand?: 'class' };
 
+/** A promise which runs in an environment a variable holds, `delayedAssign("p", x, eval.env = e)`. */
+export interface PromiseFrame {
+	readonly promise: NodeId
+	readonly holder:  Identifier
+}
+
 /** The definition of an {@link Identifier|identifier} within the {@link DataflowGraph|graph}. */
 export interface InGraphIdentifierDefinition extends IdentifierReference {
 	readonly type:             InGraphReferenceType
@@ -362,6 +368,8 @@ export interface InGraphIdentifierDefinition extends IdentifierReference {
 	readonly forcedExits?:     readonly ExitPoint[]
 	/** The ambient state forcing the promise this identifier binds reads, which it reads where it is forced. */
 	readonly forcedReads?:     readonly AmbientStateName[]
+	/** The environment forcing the promise this identifier binds evaluates its code in, if it is not the frame binding it. */
+	readonly forcedIn?:        PromiseFrame
 	/** Whether the ambient state is only assumed written, by a body flowR cannot see. */
 	readonly assumed?:         true
 	/** For a registered finalizer, the variable holding the object it is registered for. */

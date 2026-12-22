@@ -12,7 +12,7 @@ import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-s
 import { RLogical } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-logical';
 import { queryFnProps, statedFunctions } from '../../../../../environments/query-fn-props';
 import { exitsInvisibly } from '../../../../../fn/function-props';
-import { type NamedInGraphIdentifierDefinition, type BrandedIdentifier, Identifier, isInGraphDefinition, type IdentifierDefinition, type IdentifierReference, type InGraphIdentifierDefinition, isReferenceType, ReferenceType } from '../../../../../environments/identifier';
+import { type NamedInGraphIdentifierDefinition, type BrandedIdentifier, hasEnvState, Identifier, isInGraphDefinition, type IdentifierDefinition, type IdentifierReference, type InGraphIdentifierDefinition, isReferenceType, ReferenceType } from '../../../../../environments/identifier';
 import { type Environment, REnvironment, type REnvironmentInformation } from '../../../../../environments/environment';
 import { applyCdsToDefinitions } from '../../../../../environments/reference-to-maybe';
 import { RConstant, RLoopConstructs, RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
@@ -28,6 +28,7 @@ import { NodeValue } from '../../../../../eval/resolve/node-value';
 import { appliedArguments } from '../../../../../graph/applied-arguments';
 import { handleUnknownSideEffect } from '../../../../../graph/unknown-side-effect';
 import type { DataflowGraph } from '../../../../../graph/graph';
+import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { Dataflow } from '../../../../../graph/df-helper';
 import type { FlowrConfig } from '../../../../../../config';
 import { EdgeType } from '../../../../../graph/edge';
@@ -304,6 +305,12 @@ export function ambientAccessOfSymbol<OtherInfo>(res: DataflowInformation, symbo
 	let environment = accessed.environment;
 	for(const write of promises.flatMap(d => d.forcedWrites ?? [])) {
 		environment = REnvironment.define(write, false, environment, true);
+	}
+	/* the promise runs in its environment as it is by now */
+	for(const { promise, holder } of promises.flatMap(d => d.forcedIn ?? [])) {
+		for(const { envState } of Resolve.byNameAndType(holder, data.environment, ReferenceType.Variable)?.filter(hasEnvState) ?? []) {
+			FunctionSemantics.call.quoted.evaluateIn(accessed.graph, promise, envState, data.completeAst.idMap);
+		}
 	}
 	/* a read reached either forces the promise or comes after a forcing that left already, so it leaves as the promise does */
 	const exits = promises.flatMap(d => d.forcedExits ?? []).map(e => ({ ...e, nodeId: symbol.info.id, cds: e.cds ?? data.cds }));

@@ -3,6 +3,7 @@ import { guard } from '../../../../util/assert';
 import { type Node, Parser } from 'commonmark';
 import { DEFAULT_SCHEMA, load as loadYaml, Type } from 'js-yaml';
 import { log } from '../../../../util/log';
+import type { Line } from '../../../../util/range';
 import type { FlowrAnalyzerContext } from '../../../context/flowr-analyzer-context';
 import { findSource } from '../../../../dataflow/internal/process/functions/call/built-in/built-in-source';
 import { CellRunner } from './cell-runner';
@@ -20,6 +21,8 @@ export class FlowrRMarkdownFile extends FlowrFile {
 	private readonly included: string[] = [];
 	/** the code each `child` option stood for when it was spliced in */
 	private readonly children = new Map<string, string | undefined>();
+	private readonly childFiles = new Map<CodeBlock, FlowrRMarkdownFile>();
+	private readonly tolerantLines = new Set<Line>();
 
 	/**
 	 * Prefer the static {@link FlowrRMarkdownFile.from} method
@@ -64,12 +67,24 @@ export class FlowrRMarkdownFile extends FlowrFile {
 		this.data = parseRMarkdownFile(raw);
 		this.postProcessCodeBlocks();
 		const defaults = globalChunkOptions(this.data.options);
-		this.mergedCode = spliceInlineCode(restoreBlocksWithoutMd(
-			this.executableCells.map(b => continuesAfterError(b, defaults) ? { ...b, code: wrapErrorTolerant(b.code) } : b),
-			countNewlines(raw)
-		), this.data.inline);
+		const cells = this.executableCells;
+		this.mergedCode = spliceInlineCode(restoreBlocksWithoutMd(cells, countNewlines(raw)), this.data.inline);
+		const starts = startLinesOf(cells);
+		for(const [i, cell] of cells.entries()) {
+			const child = this.childFiles.get(cell);
+			for(let line = 0; line <= countNewlines(cell.code); line++) {
+				if(child === undefined ? continuesAfterError(cell, defaults) : child.continuesAfterErrorAt(line + 1)) {
+					this.tolerantLines.add(starts[i] + line);
+				}
+			}
+		}
 		guard(this.mergedCode !== undefined);
 		return this.mergedCode;
+	}
+
+	public continuesAfterErrorAt(line: Line): boolean {
+		this.content();
+		return this.tolerantLines.has(line);
 	}
 
 	/** Postprocess blocks with options like child='other.Rmd' */
@@ -77,17 +92,21 @@ export class FlowrRMarkdownFile extends FlowrFile {
 		guard(this.data !== undefined);
 		this.included.length = 0;
 		this.children.clear();
+		this.childFiles.clear();
+		this.tolerantLines.clear();
 		for(const block of this.data.blocks) {
 			const childOpt = block.options.get('child');
 			if(childOpt === undefined) {
 				continue;
 			}
 			const child = this.resolveChild(childOpt);
-			const code = child && FlowrRMarkdownFile.from(child, this.context).content().toString();
+			const childFile = child && FlowrRMarkdownFile.from(child, this.context);
+			const code = childFile?.content().toString();
 			this.children.set(childOpt, code);
-			if(child !== undefined && code !== undefined) {
-				this.included.push(child.path());
+			if(childFile !== undefined && code !== undefined) {
+				this.included.push(childFile.path());
 				block.code = code;
+				this.childFiles.set(block, childFile);
 			}
 		}
 	}
@@ -201,11 +220,6 @@ const ErrorStoppingValues: ReadonlySet<string> = new Set([...NonExecutableEvalVa
 export function continuesAfterError(block: CodeBlock, defaults: CodeBlockOptions): boolean {
 	const opt = block.options.get('error') ?? defaults.get('error');
 	return opt !== undefined && !ErrorStoppingValues.has(opt);
-}
-
-/** As `error=TRUE` keeps knitting, the chunk must not cut the document short. Adds no lines, so all following positions hold. */
-function wrapErrorTolerant(code: string): string {
-	return `tryCatch({${code}}, error = function(e) NULL)`;
 }
 
 /**
@@ -387,6 +401,16 @@ export function isRCodeBlock(node: Node): node is Node & { literal: string, info
 const LineRegex = /\r\n|\r|\n/;
 function countNewlines(str: string): number {
 	return str.split(LineRegex).length - 1;
+}
+
+/** The line each of the blocks starts at once restored, later than in the document if a block before it (a `child`) grew. */
+function startLinesOf(blocks: readonly CodeBlock[]): readonly number[] {
+	let line = 1;
+	return blocks.map(block => {
+		const start = Math.max(line, block.startpos.line);
+		line = start + countNewlines(block.code);
+		return start;
+	});
 }
 
 /** Restores an Rmd file from code blocks, filling non-code lines with empty lines */

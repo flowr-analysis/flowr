@@ -1,6 +1,7 @@
 import fs, { type PathLike } from 'fs';
 import type { RParseRequest } from '../../r-bridge/retriever';
 import { type InvalidationEventHandler, InvalidationEventType } from '../cache/flowr-cache';
+import type { Line } from '../../util/range';
 
 /**
  * Just a readable alias for file paths, mostly for documentation purposes.
@@ -99,6 +100,8 @@ export interface FlowrFileProvider<Content extends { toString(): string } = { to
 	content(): Content;
 	/** The text the {@link content} was parsed from, for files whose content is not their text (e.g. a DESCRIPTION or an R Markdown document). */
 	rawText?(): string;
+	/** Whether what runs the file goes on with the next expression if the one starting on the given line of the {@link content} raises an error, as knitr does for a chunk with `error=TRUE`. */
+	continuesAfterErrorAt?(line: Line): boolean;
 
 	/**
 	 * Assign a role to this file, this should be done by the loader plugins (cf. {@link PluginType}).

@@ -1039,7 +1039,7 @@ export function linkExpressionIn<Info>(this: void, graph: DataflowGraph, expr: N
 				callees.add(brace.info.id);
 			}
 		} else if(RSymbol.is(inner) && !callees.has(inner.info.id)) {
-			references.push({ nodeId: inner.info.id, name: inner.content, cds: undefined, type: ReferenceType.Variable });
+			references.push({ nodeId: inner.info.id, name: inner.content, cds: undefined, type: ReferenceType.Unknown });
 		}
 		return false;
 	});

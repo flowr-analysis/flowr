@@ -41,6 +41,7 @@ import { ArgProp, type FnSig } from '../../../../../environments/built-in-props'
 import { matchArgumentsToParameters } from '../../../../../../util/arg-matching';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
 import { getAliases } from '../../../../../eval/resolve/alias-tracking';
+import { Deferred } from '../deferred';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { createFreshEnvState } from './built-in-new-env';
 import { holdsFunction, resolveListToEnvState } from './built-in-list';
@@ -849,11 +850,13 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 	const forcedWrites = quoteSource ? sourceArg.out.filter((w): w is NamedInGraphIdentifierDefinition => isInGraphDefinition(w as IdentifierDefinition) && w.name !== undefined && !AmbientStateName.is(Identifier.getName(w.name))) : [];
 	/* and how it leaves the function it runs in, where it is forced */
 	const forcedExits = quoteSource ? sourceArg.exitPoints.filter(e => e.type !== ExitPointType.Default) : [];
-	if(forces.length > 0 || forcedReads.length > 0 || forcedWrites.length > 0 || forcedExits.length > 0) {
+	const evalEnv = quoteSource ? Deferred.evalEnvOf(data.completeAst.idMap.get(rootId)) : undefined;
+	const forcedIn = RSymbol.is(evalEnv) ? { promise: source.info.id, holder: evalEnv.content } : undefined;
+	if(forces.length > 0 || forcedReads.length > 0 || forcedWrites.length > 0 || forcedExits.length > 0 || forcedIn !== undefined) {
 		markForcing(data.environment);
 	}
 	const tracked = envState ? { envState, envId, ...frame !== undefined || setsFrame || copied?.closureFrame ? { closureFrame: true } as const : {} } : returnsEnvState ? { returnsEnvState } : envId === undefined ? {} : { envId };
-	const writeNodes = written.map(w => ({ ...w, ...tracked, ...forces.length > 0 ? { forces } : {}, ...forcedReads.length > 0 ? { forcedReads } : {}, ...forcedWrites.length > 0 ? { forcedWrites } : {}, ...forcedExits.length > 0 ? { forcedExits } : {} }));
+	const writeNodes = written.map(w => ({ ...w, ...tracked, ...forces.length > 0 ? { forces } : {}, ...forcedReads.length > 0 ? { forcedReads } : {}, ...forcedWrites.length > 0 ? { forcedWrites } : {}, ...forcedExits.length > 0 ? { forcedExits } : {}, ...forcedIn === undefined ? {} : { forcedIn } }));
 
 	if(writeNodes.length !== 1) {
 		lazyLog(log, 'warn', () => `Unexpected write number in assignment: ${JSON.stringify(writeNodes)}`);

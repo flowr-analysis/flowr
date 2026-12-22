@@ -14,6 +14,7 @@ import { RString } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-stri
 import { getAllLinkedFunctionDefinitions, linkCallToFunctions } from '../../../linker';
 import { RFunctionDefinition } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { BuiltInProcName } from '../../../../environments/built-in-proc-name';
+import { MatchArgs } from '../../../../graph/match-args';
 import { Dataflow } from '../../../../graph/df-helper';
 import { RoleInParent } from '../../../../../r-bridge/lang-4.x/ast/model/processing/role';
 
@@ -30,6 +31,8 @@ export interface ForceSites {
 		linked?: Set<NodeId>
 	}
 }
+
+const DelayedAssignFormals = ['x', 'value', 'eval.env', 'assign.env'];
 
 /** Where a name is bound and where it is read, so that a deferred expression can reach either. */
 export
@@ -105,6 +108,11 @@ function namesWithin<Info>(expr: NodeId, graph: DataflowGraph, idMap: AstIdMap<I
 
 /** An expression R evaluates at a time we cannot pin down: the body a `delayedAssign` binds, forced at some later read of the name, or a promise a closure carries past the call that created it. */
 export const Deferred = {
+	/** The `eval.env` a `delayedAssign` is handed. */
+	evalEnvOf(this: void, call: RNode<ParentInformation> | undefined): RNode<ParentInformation> | undefined {
+		return RFunctionCall.is(call) ? MatchArgs.toNames(call.arguments, DelayedAssignFormals).get('eval.env')?.value : undefined;
+	},
+
 	/** Where each name is bound and read, built once and shared by every deferred expression in the graph. */
 	indexOf<Info>(this: void, graph: DataflowGraph, idMap: AstIdMap<Info & ParentInformation>): NameIndex {
 		return {

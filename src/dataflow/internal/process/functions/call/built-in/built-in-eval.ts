@@ -16,7 +16,7 @@ import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-s
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
 import { expensiveTrace } from '../../../../../../util/log';
-import { mergeSourced, sourceRequest } from './built-in-source';
+import { expressionsWithin, mergeSourced, sourceRequest } from './built-in-source';
 import { EdgeType } from '../../../../../graph/edge';
 import { isUndefined } from '../../../../../../util/assert';
 import { handleUnknownSideEffect } from '../../../../../graph/unknown-side-effect';
@@ -36,6 +36,8 @@ import { evaluateInEnvir, keepReturnsInEval, literalFrameOf } from './built-in-l
 import { REnvironment } from '../../../../../environments/environment';
 import { CapturingCalls } from '../quoted';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
+import { RValue } from '../../../../../eval/values/r-value';
+import { RAccess } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { evaluatesCapturedCode } from './built-in-ambient-state';
 import { callNamedFunction, resolveFunctionArgument, type ResolvedFunctionArgument } from './built-in-apply';
@@ -320,6 +322,14 @@ function resolveEvalToCode<OtherInfo>(evalArgument: RNode<OtherInfo & ParentInfo
 			const arg = RFunctionCall.soleArgument(val.arguments);
 			const named = arg?.value ? resolveConstantString(arg.value, data) : undefined;
 			return named !== undefined && SyntacticName.test(named) ? [named] : undefined;
+		} else if(RAccess.isIndex(val) && val.access.length === 1) {
+			const code = resolveEvalToCode(val.accessed, config, data)?.map(c => expressionsWithin(c, data));
+			const access = RArgument.valueOf(val.access[0]);
+			const index = access === undefined ? undefined : NodeValue.soleOf(access.info.id, data);
+			const at = index === undefined ? undefined : RValue.numberOf(index);
+			/* any of them may be the one if the index is unknown, or the strings are a vector's */
+			const selected = code?.length === 1 && at !== undefined && at >= 1 ? code[0].slice(at - 1, at) : code?.flat();
+			return selected?.length ? selected : undefined;
 		} else if(RSymbol.is(val)) {
 			/* `nm <- as.name("w"); eval(nm)`: a name bound once to code we can read is that code */
 			const defs = Resolve.byName(val.content, data.environment);

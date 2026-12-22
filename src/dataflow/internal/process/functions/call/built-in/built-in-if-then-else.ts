@@ -4,14 +4,13 @@ import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { type ControlDependency, type DataflowInformation, type KillReference, withCds } from '../../../../../info';
 import { onlyLiterals } from '../../../../../eval/resolve/resolve';
 import { CodeBindings } from '../../../../../eval/resolve/code-bindings';
-import { processKnownFunctionCall } from '../known-call-handling';
+import { processAsDefault } from '../known-call-handling';
 import { convertFnArguments, patchFunctionCall } from '../common';
 import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
-import { lazyLog } from '../../../../../../util/log';
 import { EdgeType } from '../../../../../graph/edge';
 import { ControlFlow } from '../../../../control-flow';
 import { makeAmbientWritesMaybe } from './built-in-ambient-state';
@@ -57,14 +56,12 @@ export function processIfThenElse<OtherInfo>(
 	config?: IfThenElseConfig
 ): DataflowInformation {
 	if(args.length !== 2 && args.length !== 3) {
-		dataflowLogger.warn(`If-then-else ${Identifier.toString(name.content)} has something different from 2 or 3 arguments, skipping`);
-		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
+		return processAsDefault({ name, args, rootId, data }, () => `If-then-else ${Identifier.toString(name.content)} has something different from 2 or 3 arguments, skipping`);
 	}
 
 	const [condArg, thenArg, otherwiseArg] = conditionalArgsOf(config, args);
 	if(condArg === undefined || thenArg === undefined) {
-		lazyLog(dataflowLogger, 'warn', () => `If-then-else ${Identifier.toString(name.content)} has empty condition or then case in ${JSON.stringify(args)}, skipping`);
-		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
+		return processAsDefault({ name, args, rootId, data }, () => `If-then-else ${Identifier.toString(name.content)} has empty condition or then case in ${JSON.stringify(args)}, skipping`);
 	}
 
 	const cond = processDataflowFor(condArg, data);

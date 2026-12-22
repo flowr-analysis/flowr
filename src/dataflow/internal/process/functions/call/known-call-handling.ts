@@ -20,6 +20,7 @@ import { ControlFlow } from '../../../control-flow';
 import { Ternary } from '../../../../../util/logic';
 import { isNotUndefined } from '../../../../../util/assert';
 import { dataflowLogger } from '../../../../logger';
+import { lazyLog } from '../../../../../util/log';
 import { type FunctionOriginInformation, VertexType } from '../../../../graph/vertex';
 import { handleUnknownSideEffect } from '../../../../graph/unknown-side-effect';
 import { BuiltInProcName } from '../../../../environments/built-in-proc-name';
@@ -125,6 +126,15 @@ function markArgument(graph: DataflowGraph, rootId: NodeId, arg: DataflowInforma
 			graph.addEdge(rootId, vtx, EdgeType.NonStandardEvaluation);
 		}
 	}
+}
+
+/** Warns about a built-in call of an unexpected shape and processes it like any other function call */
+export function processAsDefault<OtherInfo>(
+	call:    Pick<ProcessKnownFunctionCallInput<OtherInfo>, 'name' | 'args' | 'rootId' | 'data'>,
+	warning: () => string
+): DataflowInformation {
+	lazyLog(dataflowLogger, 'warn', warning);
+	return processKnownFunctionCall({ ...call, origin: 'default' }).information;
 }
 
 /** The main processor for function calls for which we know the target but need not add any specific handling. */

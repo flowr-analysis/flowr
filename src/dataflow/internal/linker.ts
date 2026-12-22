@@ -454,43 +454,13 @@ function mayBeFunctionSource(graph: DataflowGraph, info: DataflowGraphVertexFunc
 /** Whether `target` is part of `call` (true without the AST to tell). */
 function isWithinCall(graph: DataflowGraph, call: NodeId, target: NodeId): boolean {
 	const idMap = graph.idMap;
-	if(idMap === undefined) {
-		return true;
-	}
-	for(let node = idMap.get(target); node !== undefined; node = RNode.directParent(node, idMap)) {
-		if(node.info.id === call) {
-			return true;
-		}
-	}
-	return false;
+	return idMap === undefined || RNode.findEnclosing(target, idMap, n => n.info.id === call) !== undefined;
 }
 
 /** Whether `target` lies in the body of a function enclosing `call` (or at the top level), where a call may bind a name `call` sees. */
 function isInScopeOf(graph: DataflowGraph, call: NodeId, target: NodeId): boolean {
-	const idMap = graph.idMap;
-	if(idMap === undefined) {
-		return true;
-	}
-	const own = enclosingFunctionOf(target, idMap);
-	if(own === undefined) {
-		return true;
-	}
-	for(let fn = enclosingFunctionOf(call, idMap); fn !== undefined; fn = enclosingFunctionOf(fn, idMap)) {
-		if(fn === own) {
-			return true;
-		}
-	}
-	return false;
-}
-
-/** The nearest function definition `id` lies in, none at the top level. */
-function enclosingFunctionOf(id: NodeId, idMap: AstIdMap): NodeId | undefined {
-	for(let node = idMap.get(id), parent = node && RNode.directParent(node, idMap); parent !== undefined; parent = RNode.directParent(parent, idMap)) {
-		if(RFunctionDefinition.is(parent)) {
-			return parent.info.id;
-		}
-	}
-	return undefined;
+	const own = graph.idMap === undefined ? undefined : RNode.strictlyEnclosingFunction(target, graph.idMap);
+	return own === undefined || isWithinCall(graph, own, call);
 }
 
 /** Whether `target` lies within an argument of `call`, which the call reads when it forces that argument, not to find its function. */

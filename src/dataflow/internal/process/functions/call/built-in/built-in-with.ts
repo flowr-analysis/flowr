@@ -172,18 +172,7 @@ function evaluateWith<OtherInfo>(
 		resultEnv = routeWrittenToEnvir(tempResult, envirResolution, rootId, data.environment).environment;
 	}
 
-	const result: DataflowInformation = {
-		hooks:             dfDataArg.hooks.concat(dfExpr.hooks),
-		environment:       resultEnv,
-		exitPoints:        dfDataArg.exitPoints.concat(dfExpr.exitPoints),
-		graph:             merged,
-		entryPoint:        rootId,
-		cfgEntry,
-		cfgExit:           rootId,
-		in:                ingoing,
-		out:               [],   /* writes are inside envState, not directly in outer scope */
-		unknownReferences: []
-	};
+	const result = withResult(dfDataArg, dfExpr, rootId, { graph: merged, cfgEntry, environment: resultEnv, in: ingoing });
 	return callsOpaque(dfExpr.graph, rootId) ? mayWriteInto(dataArg.value, result, rootId, data) : result;
 }
 
@@ -264,17 +253,29 @@ function processWithLiteralList<OtherInfo>(
 	const cfgEntry = ControlFlow.inSequence(merged, [dfDataArg, dfExpr], rootId);
 	/* the expression only runs because the call evaluates it, and the frame of the data is gone afterwards */
 	keepCallFor(dfExpr.out, merged, rootId);
-	return {
-		hooks:             dfDataArg.hooks.concat(dfExpr.hooks),
-		/* only what `<<-` writes beyond the frame stays */
-		environment:       REnvironment.popLocal(dfExpr.environment),
-		exitPoints:        dfDataArg.exitPoints.concat(dfExpr.exitPoints),
-		graph:             merged,
-		entryPoint:        rootId,
+	return withResult(dfDataArg, dfExpr, rootId, {
+		graph:       merged,
 		cfgEntry,
-		cfgExit:           rootId,
+		/* only what `<<-` writes beyond the frame stays */
+		environment: REnvironment.popLocal(dfExpr.environment),
 		/* a read of an element is resolved in the frame, the caller must not resolve it again to a variable of the same name: `x` in `with(list(x = 2), y <- x)` */
-		in:                dfDataArg.in.concat(dfExpr.in.filter(r => !bindsForSure(frame.current, r)), dfDataArg.unknownReferences, remainingFromExpr, [{ nodeId: rootId, name: name.content, cds: data.cds, type: ReferenceType.Function }]),
+		in:          dfDataArg.in.concat(dfExpr.in.filter(r => !bindsForSure(frame.current, r)), dfDataArg.unknownReferences, remainingFromExpr, [{ nodeId: rootId, name: name.content, cds: data.cds, type: ReferenceType.Function }])
+	});
+}
+
+/** the result of a `with`-like call, the writes of the expression are not visible outside */
+function withResult(
+	dfData: DataflowInformation,
+	dfExpr: DataflowInformation,
+	rootId: NodeId,
+	rest:   Pick<DataflowInformation, 'graph' | 'cfgEntry' | 'environment' | 'in'>
+): DataflowInformation {
+	return {
+		...rest,
+		hooks:             dfData.hooks.concat(dfExpr.hooks),
+		exitPoints:        dfData.exitPoints.concat(dfExpr.exitPoints),
+		entryPoint:        rootId,
+		cfgExit:           rootId,
 		out:               [],
 		unknownReferences: []
 	};

@@ -1,7 +1,7 @@
 import { RFunctionCall, EmptyArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RAccess } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { setOf } from '../values/sets/set-constants';
-import { valueSetGuard, valueFromRNumber } from '../values/general';
+import { valueSetGuard, valueFromRNodeConstant } from '../values/general';
 import { NodeValue } from './node-value';
 import {
 	RValue,
@@ -24,9 +24,9 @@ import type { RNumberValue } from '../../../r-bridge/lang-4.x/convert-values';
 import { isRNumberValue, unliftRValue } from '../../../util/r-value';
 import type { BuiltInEvalHandler, BuiltInEvalHandlerArgs } from '../../environments/built-in';
 import { OriginType } from '../../origin/dfg-get-origin';
-import { ValueLogicalFalse, ValueLogicalTrue } from '../values/logical/logical-constants';
 import { listElementAt, listField, listFrom } from '../values/lists/list-constants';
 import type { ResolveInfo, ResolveResult } from './alias-tracking';
+import { RFunctionDefinition } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { flattenVectorElements, vectorFrom } from '../values/vectors/vector-constants';
 import { liftScalar } from '../values/scalar/scalar-constants';
@@ -114,15 +114,8 @@ function evalNameOf({ node, graph, environment, ctx, idMap }: BuiltInEvalHandler
 /** Converts an RNode to its Value, either directly for a constant or by handing the node to the {@link BuiltInEvalHandler} its built-in declares, which may resolve further nodes recursively. */
 export function resolveNode(args: BuiltInEvalHandlerArgs): Value {
 	const { node, environment, ctx } = args;
-	const nt = node.type;
-	if(nt === RType.String) {
-		return RValue.ofStringLiteral(node.content) ?? Top;
-	} else if(nt === RType.Number) {
-		return valueFromRNumber(node.content);
-	} else if(nt === RType.Logical) {
-		return node.content.valueOf() ? ValueLogicalTrue : ValueLogicalFalse;
-	} else if(nt === RType.FunctionDefinition) {
-		return { type: 'function-definition' };
+	if(RString.is(node) || RNumber.is(node) || RLogical.is(node) || RFunctionDefinition.is(node)) {
+		return valueFromRNodeConstant(node);
 	}
 	const name = evalNameOf(args);
 	const handler = name === undefined ? undefined : evalHandlerOf(name, environment, ctx);

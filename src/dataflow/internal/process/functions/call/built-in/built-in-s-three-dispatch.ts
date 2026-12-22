@@ -1,12 +1,11 @@
 import { type DataflowProcessorInformation, processDataflowFor } from '../../../../../processor';
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { DataflowInformation } from '../../../../../info';
-import { processKnownFunctionCall } from '../known-call-handling';
+import { processKnownFunctionCall, processAsDefault } from '../known-call-handling';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { dataflowLogger } from '../../../../../logger';
 import { convertFnArguments, patchFunctionCall } from '../common';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
 import { EdgeType } from '../../../../../graph/edge';
@@ -50,8 +49,7 @@ export function processS3Dispatch<OtherInfo>(
 		return args.length > 0 && !config.next ? info : { ...info, in: [...info.in, ...formalReads(rootId, data)] };
 	}
 	if(args.length === 0) {
-		dataflowLogger.warn('empty s3, skipping');
-		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
+		return processAsDefault({ name, args, rootId, data }, () => 'empty s3, skipping');
 	}
 
 	const argMaps = FunctionSemantics.call.match.toSpec(convertFnArguments(args), {
@@ -79,8 +77,7 @@ export function processS3Dispatch<OtherInfo>(
 		accessedIdentifiers.push(...bound.flatMap(d => d.type === ReferenceType.BuiltInConstant || d.type === ReferenceType.BuiltInFunction ? [] : d.value ?? []).flatMap(value => NodeValue.knownStringsOf(value, data)));
 	}
 	if(accessedIdentifiers.length === 0) {
-		dataflowLogger.warn('s3 dispatch with non-resolvable generic, skipping');
-		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
+		return processAsDefault({ name, args, rootId, data }, () => 's3 dispatch with non-resolvable generic, skipping');
 	}
 	const dfGeneric = processDataflowFor(generic, data);
 	const symbol: RSymbol<OtherInfo & ParentInformation> = {

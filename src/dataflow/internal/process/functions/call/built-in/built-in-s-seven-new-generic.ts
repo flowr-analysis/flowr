@@ -1,12 +1,11 @@
 import type { DataflowProcessorInformation } from '../../../../../processor';
 import type { DataflowInformation } from '../../../../../info';
-import { processKnownFunctionCall } from '../known-call-handling';
+import { processKnownFunctionCall, processAsDefault } from '../known-call-handling';
 import type { AstIdMap, ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { PotentiallyEmptyRArgument, RFunctionCall } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { resolveFunctionArgument } from './built-in-apply';
 import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { dataflowLogger } from '../../../../../logger';
 import { convertFnArguments } from '../common';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { EdgeType } from '../../../../../graph/edge';
@@ -45,8 +44,7 @@ export function processS7NewGeneric<OtherInfo>(
 	config: S7GenericDispatchConfig
 ): DataflowInformation {
 	if(args.length < 1) {
-		dataflowLogger.warn('empty s7 new_generic, skipping');
-		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
+		return processAsDefault({ name, args, rootId, data }, () => 'empty s7 new_generic, skipping');
 	}
 	const { dispatchArg } = config.args;
 	const argMaps = FunctionSemantics.call.match.toSpec(convertFnArguments(args), {
@@ -62,8 +60,7 @@ export function processS7NewGeneric<OtherInfo>(
 	}
 	const accessedIdentifiers = NodeValue.knownStringsOf(genName.info.id, data);
 	if(accessedIdentifiers.length === 0) {
-		dataflowLogger.warn('s7 new_generic non-resolvable skipping');
-		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
+		return processAsDefault({ name, args, rootId, data }, () => 's7 new_generic non-resolvable skipping');
 	}
 	data = { ...data, currentS7name: accessedIdentifiers } as DataflowProcessorInformation<OtherInfo & ParentInformation>;
 

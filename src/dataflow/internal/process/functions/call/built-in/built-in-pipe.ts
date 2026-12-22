@@ -18,7 +18,7 @@ import { dataflowLogger } from '../../../../../logger';
 import { RType } from '../../../../../../r-bridge/lang-4.x/ast/model/type';
 import { VertexType, DfgVertex } from '../../../../../graph/vertex';
 import { EdgeType } from '../../../../../graph/edge';
-import { Identifier, ReferenceType, type BrandedIdentifier } from '../../../../../environments/identifier';
+import { Identifier, ReferenceType, type BrandedIdentifier, type IdentifierReference } from '../../../../../environments/identifier';
 import { toUnnamedArgument } from '../argument/make-argument';
 import { processAssignment } from './built-in-assignment';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
@@ -26,6 +26,7 @@ import { expensiveTrace, log } from '../../../../../../util/log';
 import type { DataflowGraph } from '../../../../../graph/graph';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { applyKills, cancelRevivedKills } from '../../../../../environments/apply-kill';
+import { uniqueArrayBy } from '../../../../../../util/collections/arrays';
 
 /** Configuration options for the basic R pipe */
 interface PipeConfiguration {
@@ -54,6 +55,12 @@ function markPipedDataMask<OtherInfo>(rhs: RFunctionCall<OtherInfo & ParentInfor
 			return false;
 		});
 	}
+}
+
+/** `own` followed by the references of `other` to further nodes, linear as long chains of pipes grow these lists */
+function unionByNodeId(own: readonly IdentifierReference[], other: readonly IdentifierReference[] = []): IdentifierReference[] {
+	const known = new Set(own.map(e => e.nodeId));
+	return own.concat(uniqueArrayBy(other, e => e.nodeId).filter(e => !known.has(e.nodeId)));
 }
 
 /** Support for R's pipe functions like `|>` or magrittr's `%>%` */
@@ -170,24 +177,9 @@ export function processPipe<OtherInfo>(
 		information.graph.addEdge(rootId, secondArgument.entryPoint, EdgeType.Returns);
 	}
 
-	const uniqueIn = information.in.slice();
-	for(const ing of (firstArgument?.in ?? [])) {
-		if(!uniqueIn.some(e => e.nodeId === ing.nodeId)) {
-			uniqueIn.push(ing);
-		}
-	}
-	const uniqueOut = information.out.slice();
-	for(const outg of (firstArgument?.out ?? [])) {
-		if(!uniqueOut.some(e => e.nodeId === outg.nodeId)) {
-			uniqueOut.push(outg);
-		}
-	}
-	const uniqueUnknownReferences = information.unknownReferences.slice();
-	for(const unknown of (firstArgument?.unknownReferences ?? [])) {
-		if(!uniqueUnknownReferences.some(e => e.nodeId === unknown.nodeId)) {
-			uniqueUnknownReferences.push(unknown);
-		}
-	}
+	const uniqueIn = unionByNodeId(information.in, firstArgument?.in);
+	const uniqueOut = unionByNodeId(information.out, firstArgument?.out);
+	const uniqueUnknownReferences = unionByNodeId(information.unknownReferences, firstArgument?.unknownReferences);
 
 	const kill = cancelRevivedKills((firstArgument?.kill ?? []).concat(secondArgument?.kill ?? []), uniqueOut);
 	const environment = kill.length > 0 ? applyKills(information.environment, kill) : information.environment;

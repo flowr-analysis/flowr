@@ -36,7 +36,6 @@ export const ControlFlow = {
 	/**
 	 * Whether the node runs as a statement of the program instead of as part of a larger expression.
 	 * Assignments count as statements wherever they stand.
-	 * @see {@link ControlFlow#isExpression|isExpression()} - for the other kind
 	 * @example
 	 * ```r
 	 * print(x + 1) # the call is a statement, `x + 1` and `x` are expressions
@@ -49,17 +48,6 @@ export const ControlFlow = {
 		}
 		return node.info.role === RoleInParent.ExpressionListChild
 			|| (RBinaryOp.is(node) && node.flavor === 'assignment');
-	},
-	/**
-	 * Whether the node runs as part of a larger expression instead of as a statement of its own.
-	 * @see {@link ControlFlow#isStatement|isStatement()} - for the other kind
-	 * @example
-	 * ```r
-	 * print(x + 1) # `x + 1` and `x` are expressions, the call is a statement
-	 * ```
-	 */
-	isExpression(this: void, graph: DataflowGraph, id: NodeId): boolean {
-		return graph.idMap?.get(id) !== undefined && !ControlFlow.isStatement(graph, id);
 	},
 	/**
 	 * Whether the subtree always jumps away instead of being left normally, i.e. whether a non-default exit

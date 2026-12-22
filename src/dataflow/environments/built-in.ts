@@ -29,8 +29,6 @@ import type { DataflowGraph } from '../graph/graph';
 import { processLibrary, processPrefer } from '../internal/process/functions/call/built-in/built-in-library';
 import { processSourceCall } from '../internal/process/functions/call/built-in/built-in-source';
 import { processApply } from '../internal/process/functions/call/built-in/built-in-apply';
-import { processList } from '../internal/process/functions/call/built-in/built-in-list';
-import { processVector } from '../internal/process/functions/call/built-in/built-in-vector';
 import { processRm } from '../internal/process/functions/call/built-in/built-in-rm';
 import { processEvalCall } from '../internal/process/functions/call/built-in/built-in-eval';
 import { VertexType } from '../graph/vertex';
@@ -418,6 +416,12 @@ function readNamedVariables<OtherInfo>(information: DataflowInformation, args: r
 	}
 }
 
+/** A processor which only records the call as one of `origin` */
+function plainCall(origin: BuiltInProcName) {
+	return <OtherInfo>(name: RSymbol<OtherInfo & ParentInformation>, args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], rootId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): DataflowInformation =>
+		processKnownFunctionCall({ name, args, rootId, data, origin }).information;
+}
+
 /** The processors that apply the configured {@link BuiltInFnInfo#ambient} access themselves, where it belongs among their steps; the others have it applied after them. */
 const PlacesAmbientItself: ReadonlySet<BuiltInProcName> = new Set([BuiltInProcName.Default, BuiltInProcName.Source]);
 
@@ -437,7 +441,7 @@ export const BuiltInProcessorMapper = {
 	[BuiltInProcName.Get]:                processGet,
 	[BuiltInProcName.IfThenElse]:         processIfThenElse,
 	[BuiltInProcName.Library]:            processLibrary,
-	[BuiltInProcName.List]:               processList,
+	[BuiltInProcName.List]:               plainCall(BuiltInProcName.List),
 	[BuiltInProcName.Load]:               processLoadCall,
 	[BuiltInProcName.Local]:              processLocal,
 	[BuiltInProcName.NamespaceAccess]:    processNamespaceAccess,
@@ -468,7 +472,7 @@ export const BuiltInProcessorMapper = {
 	[BuiltInProcName.S4Use]:              processS4Use,
 	[BuiltInProcName.StackEnv]:           processStackEnv,
 	[BuiltInProcName.With]:               processWithEnv,
-	[BuiltInProcName.Vector]:             processVector,
+	[BuiltInProcName.Vector]:             plainCall(BuiltInProcName.Vector),
 	[BuiltInProcName.WhileLoop]:          processWhileLoop,
 } as const satisfies Record<`builtin:${string}`, BuiltInIdentifierProcessorWithConfig<never>>;
 

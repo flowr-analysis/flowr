@@ -40,6 +40,8 @@ describe('What users get wrong in the repl', withTreeSitter(parser => {
 		[':df# $/empty',                                'No R code found in'],
 		[':df# x <- (',                                 'syntax errors'],
 		[':query @linter rules:nope x <- 1',            'Invalid linting rule name(s): nope'],
+		[':query {linter} x <- 1',                      'JSON'],
+		[':query "[null]" x <- 1',                      'Unknown query type null'],
 		[':query @linter tags:nope x <- 1',             'Invalid linting rule tag(s): nope'],
 		[':query $/typeless.json x <- 1',               'needs a "type"'],
 		[':query @dependencies x <- (',                 'syntax errors'],
@@ -53,6 +55,10 @@ describe('What users get wrong in the repl', withTreeSitter(parser => {
 		const { out, err } = await run(line);
 		assert.include(`${out}\n${err}`, expected);
 		assert.notMatch(`${out}\n${err}`, /report a bug|issues\/new|rules failed/i);
+	});
+
+	test.each([':help;;:help', ':help; ;:help', ':query @linter rules:,deprecated-functions x <- 1'])('%s ignores empty items', async line => {
+		assert.strictEqual((await run(line)).err, '');
 	});
 
 	test('a failure outside of a command is reported, and the statements after it still run', async() => {

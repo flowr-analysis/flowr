@@ -20,6 +20,8 @@ export function jsonReplacer(key: unknown, value: unknown): unknown {
 		return [...value];
 	} else if(typeof value === 'bigint') {
 		return `${value.toString()}n`;
+	} else if(value instanceof Error) {
+		return value.message;
 	} else {
 		return value;
 	}

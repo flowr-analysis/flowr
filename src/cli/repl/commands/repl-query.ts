@@ -31,7 +31,7 @@ function printQueryHelp(output: ReplOutput) {
 	output.stdout(`With this, ${bold(':query @config', output.formatter)} prints the result of the config query.`);
 	output.stdout(`If you want to run the linter on a project use:\n    ${bold(':query @linter file://<path>', output.formatter)} (or ${bold('watch://<path>', output.formatter)} to re-run on changes).`);
 	output.stdout(ansiInfo('Otherwise, you can also directly pass the query json. Then, the query is an array of query objects to represent multiple queries.'));
-	output.stdout(ansiInfo('The example') + italic(String.raw`:query "[{\"type\": \"call-context\", \"callName\": \"mean\" }]" mean(1:10)`, output.formatter, { color: Colors.White, effect: ColorEffect.Foreground }) + ansiInfo('would return the call context of the mean function.'));
+	output.stdout(ansiInfo('The example ') + italic(String.raw`:query "[{\"type\": \"call-context\", \"callName\": \"mean\" }]" mean(1:10)`, output.formatter, { color: Colors.White, effect: ColorEffect.Foreground }) + ansiInfo(' would return the call context of the mean function.'));
 	output.stdout(`Both also work from a json file, which may be a path or an https:// URL: ${bold(':query <queries.json> <code>', output.formatter)} runs all of its queries, ${bold(':query @<type> <queries.json> <code>', output.formatter)} only those of the type.`);
 	output.stdout('Please have a look at the wiki for more info: https://github.com/flowr-analysis/flowr/wiki/Query-API');
 }
@@ -192,8 +192,8 @@ async function processQueryArgs({ output, analyzer, remainingArgs, remote }: Rep
 		if(!validateQueries(output, parsedQuery)) {
 			return;
 		}
-	} else if(query.startsWith('[')) {
-		parsedQuery = JSON.parse(query) as Query[];
+	} else if(/^[[{]/.test(query)) {
+		parsedQuery = [JSON.parse(query) as Query | Query[]].flat();
 		if(!validateQueries(output, parsedQuery)) {
 			return;
 		}

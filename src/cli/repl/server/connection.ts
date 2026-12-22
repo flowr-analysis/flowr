@@ -11,7 +11,7 @@ import {
 } from './messages/message-analysis';
 import { requestSliceMessage, type SliceRequestMessage, type SliceResponseMessage } from './messages/message-slice';
 import type { FlowrErrorMessage } from './messages/message-error';
-import type { IdMessageBase } from './messages/all-messages';
+import type { IdMessageBase, MessageDefinition } from './messages/all-messages';
 import type { Socket } from './net';
 import { serverLog } from './server';
 import type { ILogObj, Logger } from 'tslog';
@@ -127,13 +127,13 @@ export class FlowRServerConnection {
 	private dispatch(message: IdMessageBase): Promise<void> {
 		switch(message.type) {
 			case 'request-file-analysis':
-				return this.handleFileAnalysisRequest(message as FileAnalysisRequestMessage);
+				return this.validated(message, requestAnalysisMessage, m => this.handleFileAnalysisRequest(m));
 			case 'request-slice':
-				return this.handleSliceRequest(message as SliceRequestMessage);
+				return this.validated(message, requestSliceMessage, m => this.handleSliceRequest(m));
 			case 'request-repl-execution':
-				return this.handleRepl(message as ExecuteRequestMessage);
+				return this.validated(message, requestExecuteReplExpressionMessage, m => this.handleRepl(m));
 			case 'request-query':
-				return this.handleQueryRequest(message as QueryRequestMessage);
+				return this.validated(message, requestQueryMessage, m => this.handleQueryRequest(m));
 			default:
 				this.sendError(message.id, `The message type ${JSON.stringify(message.type as string | undefined ?? 'undefined')} is not supported.`, true);
 				this.socket.end();
@@ -141,13 +141,17 @@ export class FlowRServerConnection {
 		}
 	}
 
-	private async handleFileAnalysisRequest(base: FileAnalysisRequestMessage) {
-		const requestResult = validateMessage(base, requestAnalysisMessage);
-		if(requestResult.type === 'error') {
-			answerForValidationError(this.socket, requestResult, base.id);
-			return;
+	/** Answers `base` with an error if it does not match `def`, otherwise hands it to `handle` */
+	private validated<T extends IdMessageBase>(base: IdMessageBase, def: MessageDefinition<T>, handle: (message: T) => Promise<void>): Promise<void> {
+		const result = validateMessage(base, def);
+		if(result.type === 'error') {
+			answerForValidationError(this.socket, result, base.id);
+			return Promise.resolve();
 		}
-		const message = requestResult.message;
+		return handle(result.message);
+	}
+
+	private async handleFileAnalysisRequest(message: FileAnalysisRequestMessage) {
 		this.logger.info(`[${this.name}] Received file analysis request for ${message.filename ?? 'unknown file'}${message.filetoken ? ' with token: ' + message.filetoken : ''}`);
 
 		if(message.content === undefined && message.filepath === undefined) {
@@ -161,16 +165,15 @@ export class FlowRServerConnection {
 			return;
 		}
 
-		if(message.filetoken && this.fileMap.has(message.filetoken)) {
-			this.logger.warn(`[${this.name}] File token ${message.filetoken} already exists. Overwriting.`);
-			// explicitly delete the previous store
-			this.fileMap.delete(message.filetoken);
-		}
-
 		const tempFile = tmp.fileSync({ postfix: '.R' });
 		try {
 			const analyzer = await this.createAnalyzerForRequest(message, tempFile.name);
 			await this.sendFileAnalysisResponse(analyzer, message);
+			/* stored only on success, so a failed request keeps the previous analysis of the token */
+			if(message.filetoken) {
+				this.logger.info(`[${this.name}] Storing file token ${message.filetoken}`);
+				this.fileMap.set(message.filetoken, { filename: message.filename, analyzer });
+			}
 		} catch(e) {
 			this.logger.error(`[${this.name}] Error while analyzing file ${message.filename ?? 'unknown file'}: ${String(e)}`);
 			this.sendError(message.id, `Error while analyzing file ${message.filename ?? 'unknown file'}: ${String(e)}`);
@@ -251,11 +254,6 @@ export class FlowRServerConnection {
 			.setParser(this.parser)
 			.build();
 		analyzer.addRequest(request);
-
-		if(message.filetoken) {
-			this.logger.info(`[${this.name}] Storing file token ${message.filetoken}`);
-			this.fileMap.set(message.filetoken, { filename: message.filename, analyzer: analyzer });
-		}
 		return analyzer;
 	}
 
@@ -277,14 +275,7 @@ export class FlowRServerConnection {
 		return fileInformation;
 	}
 
-	private async handleSliceRequest(base: SliceRequestMessage): Promise<void> {
-		const requestResult = validateMessage(base, requestSliceMessage);
-		if(requestResult.type === 'error') {
-			answerForValidationError(this.socket, requestResult, base.id);
-			return;
-		}
-
-		const request = requestResult.message;
+	private async handleSliceRequest(request: SliceRequestMessage): Promise<void> {
 		this.logger.info(`[${this.name}] Received ${request.direction ?? SliceDirection.Backward} slice request for token ${request.filetoken} with criteria ${JSON.stringify(request.criterion)}`);
 
 		const fileInformation = this.getAnalyzedFile(request);
@@ -306,16 +297,7 @@ export class FlowRServerConnection {
 		}
 	}
 
-	private async handleRepl(base: ExecuteRequestMessage): Promise<void> {
-		const requestResult = validateMessage(base, requestExecuteReplExpressionMessage);
-
-		if(requestResult.type === 'error') {
-			answerForValidationError(this.socket, requestResult, base.id);
-			return;
-		}
-
-		const request = requestResult.message;
-
+	private async handleRepl(request: ExecuteRequestMessage): Promise<void> {
 		const out = (stream: 'stdout' | 'stderr', msg: string) => {
 			sendMessage<ExecuteIntermediateResponseMessage>(this.socket, {
 				type:   'response-repl-execution',
@@ -341,15 +323,7 @@ export class FlowRServerConnection {
 		sendMessage<ExecuteEndMessage>(this.socket, { type: 'end-repl-execution', id: request.id });
 	}
 
-	private async handleQueryRequest(base: QueryRequestMessage): Promise<void> {
-		const requestResult = validateMessage(base, requestQueryMessage);
-
-		if(requestResult.type === 'error') {
-			answerForValidationError(this.socket, requestResult, base.id);
-			return;
-		}
-
-		const request = requestResult.message;
+	private async handleQueryRequest(request: QueryRequestMessage): Promise<void> {
 		this.logger.info(`[${this.name}] Received query request`);
 
 		const fileInformation = this.getAnalyzedFile(request);

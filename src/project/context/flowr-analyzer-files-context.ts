@@ -1,7 +1,6 @@
 import { AbstractFlowrAnalyzerContext } from './abstract-flowr-analyzer-context';
 import { type RecordedRun, recordsRuns } from '../plugins/file-plugins/files/recorded-runs';
 import { type RParseRequestFromText, type RParseRequest, type RParseRequestFromFile, isParseRequest } from '../../r-bridge/retriever';
-import { guard } from '../../util/assert';
 import type { FlowrAnalyzerLoadingOrderContext, ReadOnlyFlowrAnalyzerLoadingOrderContext } from './flowr-analyzer-loading-order-context';
 import { FlowrAnalyzerProjectDiscoveryPlugin } from '../plugins/project-discovery/flowr-analyzer-project-discovery-plugin';
 import { FlowrAnalyzerFilePlugin } from '../plugins/file-plugins/flowr-analyzer-file-plugin';
@@ -80,7 +79,7 @@ export interface ReadOnlyFlowrAnalyzerFilesContext {
 	 * Get all requests that have been added to this context.
 	 * @example If you want to obtain all description files, use
 	 * ```ts
-	 * getFilesByRole(SpecialFileRole.Description)
+	 * getFilesByRole(FileRole.Description)
 	 * ```
 	 */
 	getFilesByRole<Role extends FileRole>(role: Role): RoleBasedFiles[Role];
@@ -685,7 +684,9 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		}
 
 		const file = this.resolveFile(r.content);
-		guard(file !== undefined && file !== null, `File ${r.content} not found in context.`);
+		if(file === undefined || file === null) {
+			throw new Error(`File ${r.content} not found in context.`);
+		}
 
 		const content = file.content();
 		return { r: { request: 'text', content: typeof content === 'string' ? content : '' }, path: file.path() };

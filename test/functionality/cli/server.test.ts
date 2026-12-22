@@ -274,6 +274,19 @@ describe('flowr', () => {
 			assert.strictEqual(response.results.reconstruct.code, 'x <- 1\nx');
 		}));
 
+		test.skipIf(skip)('A failed re-analysis keeps the token, empty content and requests are validated', withSocket(shell, async socket => {
+			fakeSend<FileAnalysisRequestMessage>(socket, { type: 'request-file-analysis', id: '0', filetoken: 'x', content: 'x <- 1\nx + 1' });
+			await socket.waitForMessage('response-file-analysis');
+			fakeSend<FileAnalysisRequestMessage>(socket, { type: 'request-file-analysis', id: '1', filetoken: 'x', filepath: '/nonexistent/zz.R' });
+			fakeSend<SliceRequestMessage>(socket, { type: 'request-slice', id: '2', filetoken: 'x', criterion: ['2@x'], noMagicComments: true });
+			fakeSend<SliceRequestMessage>(socket, { type: 'request-slice', id: '3', filetoken: 'x', criterion: [] });
+			fakeSend<FileAnalysisRequestMessage>(socket, { type: 'request-file-analysis', id: '4', content: '' });
+			await vi.waitFor(() => assert.strictEqual(socket.getMessages().at(-1)?.id, '4'), 20_000);
+			const [failed, sliced, noCriteria, empty] = socket.getMessages().slice(-4);
+			assert.deepStrictEqual([failed.type, sliced.type, noCriteria.type, empty.type], ['error', 'response-slice', 'error', 'response-file-analysis']);
+			assert.notInclude((noCriteria as FlowrErrorMessage).reason, 'Report a Bug');
+		}));
+
 		test.skipIf(skip)('Invalidate a file token', withSocket(shell, async socket => {
 			/* analyze and drop the very same token in one request */
 			fakeSend<FileAnalysisRequestMessage>(socket, {

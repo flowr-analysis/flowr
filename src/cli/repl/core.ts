@@ -505,10 +505,10 @@ async function replProcessStatement(output: ReplOutput, statement: string, analy
  * @param remote              - If true, the expression comes from a (untrusted) client of the server, which may not use {@link ReplBaseCommand#localOnly} commands.
  */
 export async function replProcessAnswer(analyzer: FlowrAnalyzer, output: ReplOutput, expr: string, allowRSessionAccess: boolean, remote = false): Promise<void> {
-	const statements = splitAtEscapeSensitive(expr, false, /^;\s*:/);
+	const statements = splitAtEscapeSensitive(expr, false, /^;[\s;]*:/).map(s => s.replace(/^[\s;]+/, '').trimEnd()).filter(Boolean);
 
 	for(const statement of statements) {
-		await reportingFailure(output, () => replProcessStatement(output, statement.trim(), analyzer, allowRSessionAccess, remote));
+		await reportingFailure(output, () => replProcessStatement(output, statement, analyzer, allowRSessionAccess, remote));
 	}
 }
 

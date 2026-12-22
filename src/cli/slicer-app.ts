@@ -6,7 +6,7 @@ import { log } from '../util/log';
 import { summarizeSlicerStats } from '../benchmark/summarizer/first-phase/process';
 import { sliceDiffAnsi } from '../core/print/slice-diff-ansi';
 import { jsonReplacer } from '../util/json';
-import { processCommandLineArgs } from './common/script';
+import { processCommandLineArgs, requireExistingPaths } from './common/script';
 import { BenchmarkSlicer } from '../benchmark/slicer';
 import type { SlicingCriterion, SlicingCriteria } from '../slicing/criterion/parse';
 import type { ReconstructionResult } from '../reconstruct/reconstruct';
@@ -53,6 +53,9 @@ async function getSlice() {
 	const slicer = new BenchmarkSlicer(ParserName.Shell);
 	guard(options.input !== undefined, 'input must be given');
 	guard(options.criterion !== undefined, 'a slicing criterion must be given');
+	if(!options['input-is-text']) {
+		requireExistingPaths(options.input);
+	}
 
 	const config = options['config-json'] ? FlowrConfig.parse(options['config-json'])
 		: FlowrConfig.fromFile(options['config-file'] && path.resolve(options['config-file']));

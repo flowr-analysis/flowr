@@ -102,7 +102,7 @@ export class FlowrAnalyzerBuilder {
 	): this;
 	/** Set a specific value in the configuration used by the resulting analyzer. */
 	public configure(key: ValidFlowrConfigPaths | EngineConfigPath, value: unknown): this {
-		FlowrConfig.setInConfigInPlace(this.flowrConfig, key, value as never);
+		this.flowrConfig = FlowrConfig.setInConfig(this.flowrConfig, key, value as never);
 		return this;
 	}
 
@@ -123,8 +123,8 @@ export class FlowrAnalyzerBuilder {
 	 *               {@link FlowrAnalyzerBuilder#configure|configure} (`engine.tree-sitter.lax`, ...).
 	 */
 	public setEngine(engine: EngineConfig['type']): this {
-		(this.flowrConfig.defaultEngine as string) = engine;
-		return this;
+		this.parser = undefined;
+		return this.configure('defaultEngine', engine);
 	}
 
 	/** Additional parameters for the analyses. */

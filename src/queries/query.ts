@@ -295,7 +295,7 @@ export function queryErrors(query: unknown): string[] {
 		: typeof type === 'string' && Object.hasOwn(SupportedQueries, type) ? SupportedQueries[type as SupportedQueryTypes].schema : undefined;
 	if(schema === undefined) {
 		const near = typeof type === 'string' ? matchByPrefixOrSubsequence(Object.keys(SupportedQueries), type).slice(0, 3) : [];
-		return [`Unknown query type ${JSON.stringify(type)}${near.length > 0 ? `, did you mean ${near.join(', ')}?` : ''}`];
+		return [`Unknown query type ${JSON.stringify(type ?? query)}${near.length > 0 ? `, did you mean ${near.join(', ')}?` : ''}`];
 	}
 	return schema.validate(query, { abortEarly: false }).error?.details.map(d => d.message) ?? [];
 }

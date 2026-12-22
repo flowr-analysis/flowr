@@ -94,7 +94,6 @@ export interface LinterQueryResult extends BaseQueryResult {
 function rulesFromInput(rulesPart: readonly string[]): { valid: (LintingRuleNames | ConfiguredLintingRule)[], invalid: string[] } {
 	return rulesPart
 		.reduce((acc, ruleName) => {
-			ruleName = ruleName.trim();
 			if(ruleName in LintingRules) {
 				acc.valid.push(ruleName as LintingRuleNames);
 			} else {
@@ -102,6 +101,11 @@ function rulesFromInput(rulesPart: readonly string[]): { valid: (LintingRuleName
 			}
 			return acc;
 		}, { valid: [] as (LintingRuleNames | ConfiguredLintingRule)[], invalid: [] as string[] });
+}
+
+/** the non-empty, trimmed items of a comma separated argument */
+function commaList(list: string): string[] {
+	return list.split(',').map(t => t.trim()).filter(Boolean);
 }
 
 const rulesPrefix = 'rules:';
@@ -132,7 +136,7 @@ function linterQueryLineParser(output: ReplOutput, line: readonly string[], _con
 			continue;
 		} else if(argument.startsWith(tagsPrefix)) {
 			const known = new Set<string>(Object.values(LintingRuleTag));
-			const given = argument.slice(tagsPrefix.length).split(',').map(t => t.trim());
+			const given = commaList(argument.slice(tagsPrefix.length));
 			const unknown = given.filter(t => !known.has(t));
 			if(unknown.length > 0) {
 				output.stderr(`Invalid linting rule tag(s): ${unknown.join(', ')}\nValid tags are: ${[...known].join(', ')}`);
@@ -143,13 +147,13 @@ function linterQueryLineParser(output: ReplOutput, line: readonly string[], _con
 			}
 			continue;
 		}
-		const parseResult = rulesFromInput(argument.slice(rulesPrefix.length).split(','));
+		const parseResult = rulesFromInput(commaList(argument.slice(rulesPrefix.length)));
 		if(parseResult.invalid.length > 0) {
 			output.stderr(`Invalid linting rule name(s): ${parseResult.invalid.map(r => bold(r, output.formatter)).join(', ')}`
 				+ `\nValid rule names are: ${Object.keys(LintingRules).map(r => bold(r, output.formatter)).join(', ')}`);
 		}
 		rules = parseResult.valid;
-		if(rules.length === 0 && parseResult.invalid.some(r => r.length > 0)) {
+		if(rules.length === 0 && parseResult.invalid.length > 0) {
 			return { query: [] };
 		}
 	}

@@ -1,5 +1,5 @@
 import { assert, describe, test } from 'vitest';
-import { superBigJsonStringify } from '../../../src/util/json';
+import { jsonReplacer, superBigJsonStringify } from '../../../src/util/json';
 
 describe('Big JSON', () => {
 	function sent(obj: unknown): { lines: string[], error?: unknown } {
@@ -17,6 +17,10 @@ describe('Big JSON', () => {
 	/* only the chunks replace the built-in environment, whose parent is itself */
 	const builtIn: Record<string, unknown> = { builtInEnv: true };
 	builtIn.parent = builtIn;
+
+	test('an error keeps its message', () => {
+		assert.strictEqual(JSON.stringify({ error: new Error('why') }, jsonReplacer), '{"error":"why"}');
+	});
 
 	test('what is sent in chunks is valid JSON', () => {
 		const shared = { a: 1 };

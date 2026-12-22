@@ -7,7 +7,7 @@ import { allRFiles } from '../util/files';
 import { log } from '../util/log';
 import { LimitedThreadPool } from '../util/parallel';
 import { CalibrationSamples } from '../benchmark/calibration';
-import { processCommandLineArgs } from './common/script';
+import { processCommandLineArgs, requireExistingPaths } from './common/script';
 import type { RParseRequestFromFile } from '../r-bridge/retriever';
 import type { KnownParserName } from '../r-bridge/parser';
 
@@ -65,6 +65,7 @@ interface RequestFile {
 }
 
 async function benchmark() {
+	requireExistingPaths(...options.input);
 	/* each helper creates the folders of its own output, so a run benchmarking nothing leaves no empty folder behind */
 	removeIfExists(options.output);
 

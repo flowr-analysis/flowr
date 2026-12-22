@@ -37,11 +37,11 @@ export const QueryFunctionFilter = {
 		return graph.vertexIdsOfType(VertexType.FunctionDefinition).filter(id => QueryFunctionFilter.written(id) && (filterFor.size === 0 || filterFor.has(id)));
 	},
 	/** The call graph together with the functions the given queries want to inspect. */
-	async inCallGraph(this: void, queries: readonly FunctionFilteringQuery[], analyzer: ReadonlyFlowrAnalysisProvider, onlyDefinitions = true) {
+	async inCallGraph(this: void, queries: readonly FunctionFilteringQuery[], analyzer: ReadonlyFlowrAnalysisProvider) {
 		const filterFor = await QueryFunctionFilter.criteria(queries, analyzer);
 		const cg = await analyzer.callGraph();
 
-		const fns = (onlyDefinitions || filterFor.size === 0 ? cg.verticesOfType(VertexType.FunctionDefinition) : cg.vertices(true))
+		const fns = cg.verticesOfType(VertexType.FunctionDefinition)
 			.filter(([id]) => QueryFunctionFilter.written(id) && (filterFor.size === 0 || filterFor.has(id)));
 		return { cg, fns };
 	}

@@ -145,7 +145,7 @@ export const StaticSliceQueryDefinition = {
 	syntax:    `@static-slice (<crit>;...)[${StaticSliceFlags.map(f => f.flag).join('')}] <code | file://path>`,
 	schema:    Joi.object({
 		type:      Joi.string().valid('static-slice').required().description('The type of the query.'),
-		criteria:  Joi.array().items(Joi.string()).min(0).required().description('The slicing criteria to use.'),
+		criteria:  Joi.array().items(Joi.string()).min(1).required().description('The slicing criteria to use.'),
 		direction: Joi.string().valid(...Object.values(SliceDirection)).optional().description('The direction to slice in. Defaults to backward slicing if unset.'),
 		removal:   Joi.boolean().optional().description('Compute the removal slice instead: the code that only exists for the criteria, which can go while the rest keeps working. The result holds the removed statements, the reconstruction the program without them.'),
 		...SliceQueryOptionsSchema

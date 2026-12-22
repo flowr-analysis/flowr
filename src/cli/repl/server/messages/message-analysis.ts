@@ -55,7 +55,7 @@ export const requestAnalysisMessage: MessageDefinition<FileAnalysisRequestMessag
 		id:              Joi.string().optional().description('You may pass an id to link requests with responses (they get the same id).'),
 		filetoken:       Joi.string().optional().description('A unique token to identify the file for subsequent requests. Only use this if you plan to send more queries!'),
 		filename:        Joi.string().optional().description('A human-readable name of the file, only for debugging purposes.'),
-		content:         Joi.string().optional().description('The content of the file or an R expression (either give this or the filepath).'),
+		content:         Joi.string().allow('').optional().description('The content of the file or an R expression (either give this or the filepath).'),
 		filepath:        Joi.alternatives(Joi.string(), Joi.array().items(Joi.string())).optional().description('The path to the file(s) on the local machine (either give this or the content).'),
 		cfg:             Joi.boolean().optional().description('If you want to extract the control flow information of the file.'),
 		format:          Joi.string().valid('json', 'n-quads', 'compact').optional().description('The format of the results, if missing we assume json.'),

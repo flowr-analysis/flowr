@@ -5,7 +5,7 @@ import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { type DataflowInformation, ExitPointType, withCds } from '../../../../../info';
 import { NameBindings } from '../../../../name-bindings';
 import { isNotUndefined } from '../../../../../../util/assert';
-import type { DefaultBuiltInProcessorConfiguration } from '../../../../../environments/built-in';
+import type { AttachedBuiltIn, DefaultBuiltInProcessorConfiguration } from '../../../../../environments/built-in';
 import { processKnownFunctionCall } from '../known-call-handling';
 import { EmptyArgument, type PotentiallyEmptyRArgument, RFunctionCall } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RType } from '../../../../../../r-bridge/lang-4.x/ast/model/type';
@@ -256,9 +256,14 @@ export function raisesSurely(name: Identifier, { environment }: Pick<DataflowPro
 	});
 }
 
+/** Whether the built-in binds, changes, or removes what its arguments name; loading a package is handled on its own. */
+function bindsByArguments(builtIn: AttachedBuiltIn | undefined): boolean {
+	return CallProps.hasAny(builtIn?.config, CallProp.Scope) && !CallProps.hasAny(builtIn?.config, SemanticCallTag.LoadsPackage);
+}
+
 /**
- * The call `do.call(what, args)` makes, when `what` is a literal naming built-ins only that bind or remove names (`"assign"`) and `args` a literal `list(...)`:
- * processed as that call (`assign("x", 1)`), its processor sees the arguments it needs to know which names it binds.
+ * The call `do.call(what, args)` makes, when `what` is a literal naming built-ins only that bind or remove names (`"assign"`) or run a function (`"sapply"`) and `args` a literal `list(...)`:
+ * processed as that call (`assign("x", 1)`), its processor sees the arguments it needs to know which names it binds or which function it runs.
  */
 function directCallOf<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], data: DataflowProcessorInformation<OtherInfo & ParentInformation>): { name: RSymbol<OtherInfo & ParentInformation>, args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[] } | undefined {
 	const [what, list] = args.map(RArgument.valueOf);
@@ -267,9 +272,9 @@ function directCallOf<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherI
 		return undefined;
 	}
 	const content = RString.is(what) ? Identifier.make(what.content.str) : what.content;
-	const builtIn = (name: Identifier, binds: boolean) => {
+	const builtIn = (name: Identifier, needsArguments: boolean) => {
 		const targets = Resolve.byNameAndType(name, data.environment, ReferenceType.Function) ?? [];
-		return targets.length > 0 && targets.every(t => t.type === ReferenceType.BuiltInFunction && (!binds || CallProps.hasAny(t.config, CallProp.Scope) && !CallProps.hasAny(t.config, SemanticCallTag.LoadsPackage)));
+		return targets.length > 0 && targets.map(t => NameBindings.builtInOf(t, data.ctx.env)).every(t => t !== undefined && (!needsArguments || t.processorName === BuiltInProcName.Apply || bindsByArguments(t)));
 	};
 	return builtIn(content, true) && builtIn(list.functionName.content, false) ? { name: { ...what, type: RType.Symbol, content, lexeme: Identifier.toString(content) }, args: list.arguments } : undefined;
 }
@@ -328,9 +333,9 @@ export function callNamedFunction<OtherInfo>(
 	if(asString) {
 		information = { ...information, in: [...information.in, { type: ReferenceType.Function, name: functionName, cds: data.cds, nodeId: functionId }] };
 	}
-	/* a callee binding names (`do.call("assign", ...)`) does so with arguments we cannot see here; loading a package is handled on its own */
+	/* a callee binding names (`do.call("assign", ...)`) does so with arguments we cannot see here */
 	const targets = Resolve.byNameAndType(functionName, data.environment, ReferenceType.Function);
-	if(targets?.some(t => t.type === ReferenceType.BuiltInFunction && CallProps.hasAny(t.config, CallProp.Scope) && !CallProps.hasAny(t.config, SemanticCallTag.LoadsPackage))) {
+	if(targets?.some(t => bindsByArguments(NameBindings.builtInOf(t, data.ctx.env)))) {
 		information.graph.markIdForUnknownSideEffects(rootId);
 		noteUnknownMethods(information.environment, rootId);
 	}

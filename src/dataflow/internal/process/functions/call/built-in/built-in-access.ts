@@ -7,12 +7,12 @@ import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-s
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { RType } from '../../../../../../r-bridge/lang-4.x/ast/model/type';
 import { EdgeType } from '../../../../../graph/edge';
-import { markAsAssignment } from './built-in-assignment';
+import { markInPlaceChange } from './built-in-assignment';
 import { Identifier, ReferenceType } from '../../../../../environments/identifier';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { makeAllMaybe, makeReferenceMaybe } from '../../../../../environments/reference-to-maybe';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
-import { rebindAliases, resolveSymbolToEnvir } from './built-in-envir-utils';
+import { resolveSymbolToEnvir } from './built-in-envir-utils';
 import { isEnclosingFrame, resolveNodeToStackEnv, stackEnvInheritsFields, stackEnvKindOf } from './built-in-stack-env';
 import { accessedFieldName, linkFieldReads } from '../../../../linker';
 import { StackEnvKind } from '../../../../../environments/default-builtin-config';
@@ -127,20 +127,17 @@ function processNumberBasedAccess<OtherInfo>(
 
 	const fnCall = processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.Access });
 
-	/* recover the environment */
-	if(existing !== undefined) {
-		data.environment.current.writableMemory.set(':=', existing);
+	/* recover the environment, the arguments may have led to a new one */
+	for(const { current } of [data.environment, fnCall.information.environment]) {
+		if(existing !== undefined) {
+			current.writableMemory.set(':=', existing);
+		} else {
+			current.writableMemory.delete(':=');
+		}
 	}
 	const table = head.value;
 	if(table && outInfo.definitionRootNodes.length > 0) {
-		/* the table changes in place: the change reads the table it changes, and every variable holding it sees the change */
-		const name = table.lexeme ?? '';
-		const before = (Resolve.byName(name, fnCall.information.environment) ?? []).filter(d => !NodeId.isBuiltIn(d.nodeId));
-		const [environment, envId] = RSymbol.is(table) ? rebindAliases(fnCall.information.environment, name, table.info.id, rootId) : [fnCall.information.environment, undefined];
-		fnCall.information.environment = environment;
-		markAsAssignment(fnCall.information, { type: ReferenceType.Variable, name, nodeId: table.info.id, definedAt: rootId, cds: [], envId }, outInfo.definitionRootNodes, rootId, data);
-		fnCall.information.graph.markPartialDefinition(table.info.id);
-		before.forEach(d => fnCall.information.graph.addEdge(table.info.id, d.nodeId, EdgeType.Reads));
+		markInPlaceChange(fnCall.information, table, outInfo.definitionRootNodes, rootId, data);
 	}
 
 	return fnCall;

@@ -171,14 +171,14 @@ export function listElementOf(list: ValueList, key: string | number, operator: s
 	return typeof key === 'number' ? listElementAt(list, key) : listField(list, key, operator !== '$');
 }
 
-/** Resolves `x[[i]]` to the element of `x` at position `i`, so `c("a", "b")[[2]]` is `"b"`. */
+/** Resolves `x[[i]]` to the element of `x` at position `i`, so `c("a", "b")[[2]]` is `"b"`, as is `c("a", "b")[2]`. */
 export function resolveAsElement(args: BuiltInEvalHandlerArgs): Value {
 	const field = resolveAsField(args);
 	if(field !== undefined) {
 		return field;
 	}
 	const node = args.node;
-	const index = RAccess.is(node) && (node.operator === '[[' || node.operator === '$') && node.access.length === 1
+	const index = RAccess.is(node) && node.operator !== '@' && node.access.length === 1
 		&& node.access[0] !== EmptyArgument && node.access[0].name === undefined ? node.access[0].value : undefined;
 	if(!RAccess.is(node) || index === undefined) {
 		return Top;
@@ -187,18 +187,23 @@ export function resolveAsElement(args: BuiltInEvalHandlerArgs): Value {
 	const containers = valueSetGuard(Resolve.toValue(node.accessed, { ...args, blocked: new Set(args.blocked) }))?.elements;
 	if(containers === undefined || containers.length === 0) {
 		return Top;
-	} else if(containers.every(c => c.type === 'list' || c.type === 'null')) {
+	} else if(node.operator !== '[' && containers.every(c => c.type === 'list' || c.type === 'null')) {
 		const key = accessKeyOf(node, index, args);
 		const elements = key === undefined ? undefined : containers.map(c => c.type === 'null' ? c : listElementOf(c, key, node.operator));
 		return elements === undefined || elements.includes(undefined) ? Top : setOf(elements as Value[]);
 	}
-	const vectors = node.operator === '[[' ? containers : [];
+	const vectors = node.operator === '$' ? [] : containers;
 	if(vectors.length === 0 || !vectors.every(v => v.type === 'vector' && isValue(v.elements) && v.elements.length > 0)) {
 		return Top;
 	}
+	const elementsOf = (vectors as ValueVector<Value[]>[]).map(v => v.elements);
 	const positions = valueSetGuard(Resolve.toValue(index, args))?.elements.map(p => RValue.numberOf(p)) ?? [];
 	const known = positions.length > 0 && positions.every(p => p !== undefined && Number.isInteger(p)) ? positions as number[] : undefined;
-	return setOf((vectors as ValueVector<Value[]>[]).flatMap(v => known === undefined ? v.elements : known.flatMap(p => v.elements[p - 1] ?? [])));
+	/* `x[i]` with an unknown `i` may be any number of elements, and beyond the end of `x` it is `NA` */
+	if(node.operator === '[' && !known?.every(p => elementsOf.every(e => e[p - 1] !== undefined))) {
+		return Top;
+	}
+	return setOf(elementsOf.flatMap(e => known === undefined ? e : known.flatMap(p => e[p - 1] ?? [])));
 }
 
 /** Resolves the sequence operator `:` to a {@link ValueVector} of {@link ValueNumber}s; helper of {@link resolveNode}. */

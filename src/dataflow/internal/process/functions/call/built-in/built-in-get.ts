@@ -3,12 +3,12 @@ import type { DataflowInformation } from '../../../../../info';
 import { processKnownFunctionCall } from '../known-call-handling';
 import { wrapArgumentsUnnamed } from '../argument/make-argument';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
-import { EmptyArgument, type PotentiallyEmptyRArgument, RFunctionCall } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { EmptyArgument, type PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
 import { RType } from '../../../../../../r-bridge/lang-4.x/ast/model/type';
-import { EdgeType } from '../../../../../graph/edge';
+import { DfEdge, EdgeType } from '../../../../../graph/edge';
 import { handleUnknownSideEffect } from '../../../../../graph/unknown-side-effect';
 import { type DataflowGraphVertexFunctionCall, DfgVertex, VertexType } from '../../../../../graph/vertex';
 import type { DataflowGraph, FunctionArgument } from '../../../../../graph/graph';
@@ -27,6 +27,8 @@ import { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import { isNotUndefined } from '../../../../../../util/assert';
 import { ArgProp, type FnSig } from '../../../../../environments/built-in-props';
 import { Dataflow } from '../../../../../graph/df-helper';
+import { MatchArgs } from '../../../../../graph/match-args';
+import { callFnProps } from '../../../../../environments/query-fn-props';
 import { recordFound } from '../../../../linker';
 import { markLocking } from './built-in-ambient-state';
 
@@ -74,6 +76,24 @@ export function isComputedLookup(vertex: DataflowGraphVertexFunctionCall, graph:
 		&& !RString.is(graph.idMap?.get(name.nodeId)) && !graph.hasVertex(synthesizedTargetId(vertex.id, 0));
 }
 
+/** Whether the program calls what the lookup hands back (`get(n)()`, `f <- get(n); f()`, or `sapply(x, get(n))`). Only then a lookup of an unknown name may run each function it sees; following every lookup that far makes every program one call graph. */
+function isCalled(lookup: NodeId, graph: DataflowGraph, environment: REnvironmentInformation): boolean {
+	const holders = new Set([lookup]);
+	for(const holder of holders) {
+		for(const [by, edge] of graph.edgesTo(holder)) {
+			const vertex = graph.getVertex(by);
+			const isCall = DfgVertex.isFunctionCall(vertex);
+			if(DfEdge.includesType(edge, isCall ? EdgeType.Returns : EdgeType.DefinedBy | EdgeType.Reads | EdgeType.DefinedByOnCall)) {
+				holders.add(by);
+			} else if(isCall && (DfEdge.includesType(edge, EdgeType.Argument) ? MatchArgs.findWithProps(vertex.args, callFnProps(by, { graph, environment })?.sig ?? [], ArgProp.Callee).includes(holder)
+				: DfgVertex.hasOrigin(vertex, BuiltInProcName.Unnamed) || Dataflow.nameReadsOf(by, graph).includes(holder))) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 /** Links a lookup whose name was not known where it is written (`f <- function(n) get(n)()`) to the definitions of every name that reaches it, through the parameters of the calls linked so far, seen from where it is written (`environment` holds the global names at the calls of the enclosing function). */
 export function linkComputedLookup(graph: DataflowGraph, vertex: DataflowGraphVertexFunctionCall, environment: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext, runsOnceAt: RNode<ParentInformation> | undefined): boolean {
 	const name = vertex.args[0] as Exclude<FunctionArgument, typeof EmptyArgument>;
@@ -84,10 +104,7 @@ export function linkComputedLookup(graph: DataflowGraph, vertex: DataflowGraphVe
 		/* a name only known at runtime may be that of any variable the lookup sees */
 		const idMap = graph.idMap;
 		const around = idMap === undefined ? new Set<NodeId>() : new Set(RNode.iterateParents(idMap.get(vertex.id), idMap).map(p => p.info.id));
-		/* only `get(n)()` calls what it finds, so only then the call may run each function it sees; following every lookup that far makes every program one call graph */
-		const node = idMap?.get(vertex.id);
-		const parent = node && idMap ? RNode.directParent(node, idMap) : undefined;
-		const called = RFunctionCall.isUnnamed(parent) && parent.calledFunction === node;
+		const called = isCalled(vertex.id, graph, environment);
 		for(const [def] of graph.verticesOfType(VertexType.VariableDefinition)) {
 			const fn = idMap === undefined ? undefined : RNode.strictlyEnclosingFunction(def, idMap);
 			if((fn === undefined || around.has(fn)) && !ProgramOrder.definedLater(def, runsOnceAt, graph)) {

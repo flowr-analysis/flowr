@@ -287,7 +287,7 @@ export const CopiesFiles = [SemanticCallTag.File, SemanticCallTag.Reads, Semanti
 export const Downloads = [SemanticCallTag.Network, SemanticCallTag.File, SemanticCallTag.Reads, SemanticCallTag.Writes];
 
 /* data.table's `set*` functions change their first argument in place */
-export const DataTableSetter = { canBeReplacement: false, targetVariable: false, makeMaybe: true, mayHaveMoreArgs: true, inPlace: true, props: CallProp.Invisible, sig: sig({ x: Forced.Value | ArgProp.Written | ArgProp.Alias, '...': Forced.Value }) } as const;
+export const DataTableSetter = { canBeReplacement: false, targetVariable: false, makeMaybe: true, mayHaveMoreArgs: true, inPlace: true, props: CallProp.Invisible | CallProp.Scope, sig: sig({ x: Forced.Value | ArgProp.Written | ArgProp.Alias, '...': Forced.Value }) } as const;
 /* the calls that reshape, filter, join or aggregate data and are not data-masking, each under the package that declares it, so `stats::filter` is none */
 export const OtherTransforms: Identifier[] = [
 	...Identifier.fromAll(PkgName.Dplyr, ['ungroup', 'left_join', 'right_join', 'inner_join', 'full_join', 'semi_join', 'anti_join', 'nest_join', 'cross_join', 'bind_rows', 'bind_cols',

@@ -53,7 +53,8 @@ export const LanguageDefinitions = [
 	fn(['break'], BuiltInProcName.Default, { useAsProcessor: BuiltInProcName.Break, cfg: ExitPointType.Break }),
 	fn(['next'], BuiltInProcName.Default, { cfg: ExitPointType.Next }),
 	fn(['{'], BuiltInProcName.ExpressionList, { props: CallProp.Pure, sig: sig({ '...': ArgProp.Alias }) }, { assumePrimitive: true, evalHandler: BuiltInEvalName.Group }),
-	fn(['['], BuiltInProcName.Access, { treatIndicesAsString: false, props: CallProp.Pure, sig: sig({ x: Forced.Value, '...': ArgProp.Value }) }, Primitive),
+	fn(['['], BuiltInProcName.Access, { treatIndicesAsString: false, props: CallProp.Pure, sig: sig({ x: Forced.Value, '...': ArgProp.Value }) },
+		{ assumePrimitive: true, evalHandler: BuiltInEvalName.Element }),
 	fn(['[['], BuiltInProcName.Access, { treatIndicesAsString: false, resolveField: true, props: CallProp.Pure, sig: sig({ x: Forced.Value, '...': ArgProp.Value }) },
 		{ assumePrimitive: true, evalHandler: BuiltInEvalName.Element }),
 	/* the field is a name rather than a value, so it is never evaluated; a field of an environment folds to what it holds */

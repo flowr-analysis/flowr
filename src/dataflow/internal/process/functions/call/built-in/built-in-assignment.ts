@@ -316,6 +316,19 @@ function processAssignmentTarget<OtherInfo>(
 	if(source === undefined && args.length === 1 && config.inPlace && RSymbol.is(target)) {
 		return processAssignmentTarget(name, [args[0], args[0]], rootId, isPipedArgument(args[0], rootId, data) ? { ...data, pipedArgument: undefined } : data, config);
 	}
+	/* `set(l$d, ...)` changes what the variable `l` holds */
+	if(config.inPlace && RAccess.is(target)) {
+		const { information: info, processedArguments } = processKnownFunctionCall({ name, args, rootId, data, origin: originOf(config) });
+		for(const arg of processedArguments.filter(isNotUndefined)) {
+			info.graph.addEdge(rootId, arg.entryPoint, EdgeType.Reads);
+		}
+		const changed = markInPlaceChange(info, target, [source?.info.id ?? target.info.id], rootId, data);
+		if(changed === undefined) {
+			bindsUnknownNames(info.graph, info.environment, rootId, source, data.ctx);
+		}
+		info.graph.addEdge(rootId, changed ?? target.info.id, EdgeType.Returns);
+		return info;
+	}
 	if(target === undefined || source === undefined) {
 		return processAsDefault({ name, args, rootId, data }, () => `Assignment ${Identifier.toString(name.content)} has an undefined target or source, skipping`);
 	}
@@ -410,14 +423,6 @@ function processAssignmentTarget<OtherInfo>(
 			bindsUnknownNames(replaced.graph, replaced.environment, rootId, source, data.ctx);
 		}
 		return replaced;
-	} else if(type === RType.Access) {
-		let rootArg: RNode<OtherInfo & ParentInformation> = target;
-		while(RAccess.is(rootArg)) {
-			rootArg = rootArg.accessed;
-		}
-		if(RSymbol.is(rootArg)) {
-			return toSymbol([rootArg, source], rootArg.info.id);
-		}
 	} else if(type === RType.String) {
 		const symbol: RSymbol<OtherInfo & ParentInformation> = {
 			type:     RType.Symbol,
@@ -714,6 +719,33 @@ export function markAsAssignment<OtherInfo>(
 			information.graph.addEdge(nid, def.nodeId, EdgeType.Reads);
 		}
 	}
+}
+
+/** The variable whose object `node` hands out by reference, `d` for `d$a[[1]]` and, if changed in place, `d[, x := 1]`; any other subset is a copy. */
+function holderOf<OtherInfo>(node: RNode<OtherInfo & ParentInformation>, graph: DataflowGraph, idMap: AstIdMap): RNode<ParentInformation> | undefined {
+	let holder: RNode<ParentInformation> | undefined = node;
+	while(RAccess.is(holder)) {
+		holder = holder.operator !== '[' ? holder.accessed : idMap.get(Dataflow.sourcesOf(graph, holder.info.id, EdgeType.DefinedBy)[0]);
+	}
+	return holder;
+}
+
+/** Records that the call `rootId` changes the object of `target` in place: it reads what it changes, and every variable holding the object sees the change. Returns the changed variable, if there is one. */
+export function markInPlaceChange<OtherInfo>(information: DataflowInformation, target: RNode<OtherInfo & ParentInformation>, sources: readonly NodeId[], rootId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): NodeId | undefined {
+	const { graph } = information;
+	const holder = holderOf(target, graph, data.completeAst.idMap);
+	if(!RSymbol.is(holder)) {
+		return undefined;
+	}
+	const { content: name, info: { id } } = holder;
+	/* in a chain (`d[, x := 1][, y := 2]`) the change before already reads them */
+	const before = [...Dataflow.targetsOf(graph, id, EdgeType.Reads), ...(Resolve.byName(name, information.environment) ?? []).map(d => d.nodeId)].filter(d => d !== id && !NodeId.isBuiltIn(d));
+	const [environment, envId] = rebindAliases(information.environment, name, id, rootId);
+	information.environment = environment;
+	markAsAssignment(information, { type: ReferenceType.Variable, name, nodeId: id, definedAt: rootId, cds: [], envId }, sources, rootId, data);
+	graph.markPartialDefinition(id);
+	before.forEach(d => graph.addEdge(id, d, EdgeType.Reads));
+	return id;
 }
 
 /** Helper for when the _target_ of an assignment is known to be a (single) symbol (i.e. `x <- ...`, not `names(x) <- ...`). */

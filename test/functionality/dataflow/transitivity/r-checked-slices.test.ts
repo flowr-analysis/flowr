@@ -34,7 +34,19 @@ const groups: Readonly<Record<string, readonly TransitivityCase[]>> = {
 		{ name: 'data.table changed in function, alias read', code: 'library(data.table)\nd <- data.table(a = 1:2)\ne <- d\nupd <- function(t) t[, a := 9L]\nupd(d)\nprint(e$a)', sigdb: true },
 		{ name: 'data.table changed in function, named arg', code: 'library(data.table)\nd <- data.table(a = 1:2)\nupd <- function(x, t) t[, a := x]\nupd(t = d, x = 9L)\nprint(d$a)', sigdb: true },
 		{ name: 'data.table changed in function defined later', code: 'library(data.table)\nupd <- function(t) { t[, a := 9L]; invisible(NULL) }\nd <- data.table(a = 1:2)\nupd(d)\nprint(d$a)', sigdb: true },
-		{ name: 'data.table copy passed', code: 'library(data.table)\nd <- data.table(a = 1:2)\nupd <- function(t) t[, a := 9L]\nupd(copy(d))\nprint(d$a)', sigdb: true }
+		{ name: 'data.table copy passed', code: 'library(data.table)\nd <- data.table(a = 1:2)\nupd <- function(t) t[, a := 9L]\nupd(copy(d))\nprint(d$a)', sigdb: true },
+		{ name: 'data.table in a list', code: 'library(data.table)\nd <- data.table(a = 1:2)\nl <- list(d = d)\nl$d[, z := 1L]\nprint(l$d$z)', sigdb: true },
+		{ name: 'data.table in a list by index', code: 'library(data.table)\nd <- data.table(a = 1:2)\nl <- list(d = d)\nl[[1]][, z := 1L]\nprint(l$d$z)', sigdb: true },
+		{ name: 'data.table in an environment', code: 'library(data.table)\nd <- data.table(a = 1:2)\ne <- new.env()\ne$d <- d\ne$d[, z := 1L]\nprint(e$d$z)', sigdb: true },
+		{ name: 'data.table in a list changed in function', code: 'library(data.table)\nd <- data.table(a = 1:2)\nl <- list(d = d)\nupd <- function(x) x$d[, z := 1L]\ninvisible(upd(l))\nprint(l$d$z)', sigdb: true },
+		{ name: 'data.table in a list set in function', code: 'library(data.table)\nd <- data.table(a = 1:2)\nl <- list(d = d)\nupd <- function(x) set(x$d, j = "z", value = 1L)\ninvisible(upd(l))\nprint(l$d$z)', sigdb: true },
+		{ name: 'data.table in a list set to a variable', code: 'library(data.table)\nd <- data.table(a = 1:2)\nl <- list(d = d)\nk <- 1\nv <- 5L\nset(l[[k]], j = "a", value = v)\nprint(l$d$a)', sigdb: true },
+		{ name: 'data.table changed in a chain', code: 'library(data.table)\nd <- data.table(a = 1:2)\nd[, x := 1L][, y := 2L][, z := 3L]\nprint(d$z)', sigdb: true },
+		{ name: 'data.table subset changed in a chain', code: 'library(data.table)\nd <- data.table(a = 1:2)\ne <- d[a > 1][, z := 3L]\nprint(d$a)', sigdb: true, dropped: 'z :=' },
+		{ name: 'data.table set by do.call', code: 'library(data.table)\nd <- data.table(a = 1:2)\ndo.call("set", list(d, j = "a", value = 0L))\nprint(d$a)', sigdb: true },
+		{ name: 'data.table set by do.call with arguments in a variable', code: 'library(data.table)\nd <- data.table(a = 1:2)\nargs <- list(d, j = "a", value = 0L)\ndo.call(set, args)\nprint(d$a)', sigdb: true },
+		{ name: 'data.table renamed by do.call in function', code: 'library(data.table)\nd <- data.table(a = 1:2)\nupd <- function(t) do.call(setnames, list(t, "a", "b"))\ninvisible(upd(d))\nprint(names(d))', sigdb: true },
+		{ name: 'data.table set by mapply', code: 'library(data.table)\nd <- data.table(a = 1:2)\ninvisible(mapply(set, list(d), j = "a", value = 0L))\nprint(d$a)', sigdb: true }
 	],
 	'Slices through replacements, evaluation, and files': [
 		{ name: 'mget loop names', code: 'v1 <- 1\nv2 <- 2\nprint(unlist(mget(paste0("v", 1:2))))' }
@@ -50,7 +62,18 @@ const groups: Readonly<Record<string, readonly TransitivityCase[]>> = {
 		{ name: 'get of a runtime name, called', code: 'k <- 3\nh <- function() k\nprint(get(sample(c("h"), 1))())' },
 		{ name: 'get of a runtime name, called through an alias', code: 'k <- 3\nh <- function() k\nf <- get(sample(c("h"), 1))\nprint(f())' },
 		{ name: 'get of a runtime name, called with a side effect', code: 'n <- 0\nh <- function() n <<- 5\nget(sample(c("h"), 1))()\nprint(n)' },
-		{ name: 'get of a runtime name, called in a function', code: 'k <- 3\nh <- function() k\nf <- function() get(sample(c("h"), 1))()\nprint(f())' }
+		{ name: 'get of a runtime name, called in a function', code: 'k <- 3\nh <- function() k\nf <- function() get(sample(c("h"), 1))()\nprint(f())' },
+		{ name: 'get of a runtime name, body kept through a variable', code: 'sq <- function(x) x^2\nn <- sample(c("sq"), 1)\nf <- get(n)\nprint(f(3))' },
+		{ name: 'match.fun of a runtime name', code: 'sq <- function(x) x^2\nn <- sample(c("sq"), 1)\nf <- match.fun(n)\nprint(f(3))' },
+		{ name: 'get of a runtime name, handed to sapply', code: 'sq <- function(x) x^2\nn <- sample(c("sq"), 1)\nprint(sapply(1:2, get(n)))' },
+		{ name: 'get of a runtime name, handed to do.call', code: 'sq <- function(x) x^2\nn <- sample(c("sq"), 1)\nprint(do.call(get(n), list(3)))' },
+		{ name: 'get of a runtime name, called as a parameter', code: 'sq <- function(x) x^2\nn <- sample(c("sq"), 1)\nap <- function(h) h(4)\nprint(ap(get(n)))' },
+		{ name: 'get of a runtime name, never called', code: 'un <- function(x) {\n  x + 1\n}\nv <- 3\ny <- get(sample(c("v"), 1))\nprint(y)', dropped: 'x + 1' },
+		{ name: 'get of an element of a vector', code: 'sq <- function(x) x^2\nfs <- c("a", "sq")\nf <- get(fs[2])\nprint(f(3))' },
+		{ name: 'do.call of an element of a vector', code: 'sq <- function(x) x^2\nfs <- c("a", "sq")\ni <- 2\nprint(do.call(fs[i], list(3)))' },
+		{ name: 'sapply of an element of a vector', code: 'sq <- function(x) x^2\nfs <- c("a", "sq")\nprint(sapply(1:2, fs[2]))' },
+		{ name: 'several elements of a vector', code: 'x <- c(1, 2, 3)\ni <- c(1, 2)\nif(length(x[i]) > 1) z <- 5 else z <- 6\nprint(z)' },
+		{ name: 'an element beyond the end of a vector', code: 'x <- c("p")\nif(is.na(x[2])) z <- 5 else z <- 6\nprint(z)' }
 	],
 	'Writes into the frames of callers': [
 		{ name: 'parent.frame(2)', code: 'f <- function() g()\ng <- function() assign("y", 5, envir = parent.frame(2))\nh <- function() { y <- 1; f(); y }\nprint(h())' },
@@ -67,6 +90,11 @@ const groups: Readonly<Record<string, readonly TransitivityCase[]>> = {
 		{ name: 'env held in a variable', code: 'f <- function() k\ng <- function() NULL\nk <- 22\ne <- environment(g)\nprint(e$f())' },
 		{ name: 'get from environment(g)', code: 'f <- function() k\ng <- function() NULL\nk <- 22\nprint(get("f", envir = environment(g))())' },
 		{ name: 'value from environment(g)', code: 'g <- function() NULL\nk <- 22\nprint(environment(g)$k)' }
+	],
+	'Functions of base R handed a function by name through do.call': [
+		{ name: 'mapply', code: 'add <- function(a, b) a + b\nprint(do.call(mapply, list("add", 1:2, 3:4)))' },
+		{ name: 'sapply', code: 'add <- function(a) a + 1\nprint(do.call("sapply", list(1:2, FUN = "add")))' },
+		{ name: 'Reduce', code: 'add <- function(a, b) a + b\nprint(do.call(Reduce, list("add", 1:4)))' }
 	],
 	'Quoted code handed on by do.call': [
 		{ name: 'do.call quote never forced', code: 'n <- 0\nf <- function(a) 1\nr <- do.call(f, list(quote(n <- 5)))\nprint(n)' },

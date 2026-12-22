@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's analyzer">Generated</span> from '[wiki-analyzer.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-analyzer.ts "src/documentation/wiki-analyzer.ts")' on 2026-12-19, 14:34:09 UTC (v2.17.23, R v4.6.2), do not edit directly._
+_<span title="an overview of flowR's analyzer">Generated</span> from '[wiki-analyzer.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-analyzer.ts "src/documentation/wiki-analyzer.ts")' on 2026-12-22, 18:10:28 UTC (v2.17.23, R v4.6.2), do not edit directly._
 
 - [Overview](#Overview)
   - [Overview of the Analyzer](#Overview_32_of_32_the_32_Analyzer)  
@@ -29,7 +29,7 @@ your journey starts with the <a href="https://github.com/flowr-analysis/flowr/tr
 This builder allows you to configure the analysis in many different ways, for example, by specifying which [plugins](#Plugins) to use or
 what [engine](https://github.com/flowr-analysis/flowr/wiki/Engines) to use for the analysis.
 
-When building the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L237"><code><span title="Central class for conducting analyses with FlowR. Use the FlowrAnalyzerBuilder to create a new instance. If you want the original pattern of creating a pipeline and running all steps, you can still do this with FlowrAnalyzer#runFull . To inspect the context of the analyzer, use FlowrAnalyzer#inspectContext (if you are a plugin and need to modify it, use FlowrAnalyzer#context instead).">FlowrAnalyzer</span></code></a> instance, the builder will take care to
+When building the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L241"><code><span title="Central class for conducting analyses with FlowR. Use the FlowrAnalyzerBuilder to create a new instance. If you want the original pattern of creating a pipeline and running all steps, you can still do this with FlowrAnalyzer#runFull . To inspect the context of the analyzer, use FlowrAnalyzer#inspectContext (if you are a plugin and need to modify it, use FlowrAnalyzer#context instead).">FlowrAnalyzer</span></code></a> instance, the builder will take care to
 
 * load the [requested plugins](#Plugins)
 * setup an initial [context](#Context_Information)
@@ -50,12 +50,12 @@ The builder provides two methods for building the analyzer:
 <h3 id="Overview_32_of_32_the_32_Analyzer">Overview of the Analyzer</h3>
 
 Once you have created an analyzer instance, you can add R files, folders, or even entire projects for analysis using the
-<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L339"><code>FlowrAnalyzer::<b>addRequest</b></code></a> method.
+<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L343"><code>FlowrAnalyzer::<b>addRequest</b></code></a> method.
 All loaded [plugins](#Plugins) will be applied fully automatically during the analysis.
 Please note that adding new files _after_ you already requested analysis results may cause bigger invalidations and cause re-analysis of previously analyzed files.
 With the [files context](#Files_Context), you can also add virtual files to the analysis to consider, or *overwrite* existing files with modified content.
 For this, have a look at the
-<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L351"><code>FlowrAnalyzer::<b>addFile</b></code></a> method.
+<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L355"><code>FlowrAnalyzer::<b>addFile</b></code></a> method.
 
 > [!NOTE]
 > If you want to quickly try out the analyzer, you can use the following code snippet that analyzes a simple R expression:
@@ -77,18 +77,18 @@ For this, have a look at the
 > 
 > 
 
-To reset the analysis (e.g., to provide new requests) you can use <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L299"><code>FlowrAnalyzer::<b>reset</b></code></a>.
+To reset the analysis (e.g., to provide new requests) you can use <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L303"><code>FlowrAnalyzer::<b>reset</b></code></a>.
 If you need to pre-compute analysis results (e.g., to speed up future queries), you can use <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L409"><code>FlowrAnalyzer::<b>runFull</b></code></a>.
 
 <h3 id="Conducting_32_Analyses">Conducting Analyses</h3>
 
 Please make sure to add all of the files, folder, and projects you want to analyze using the
-<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L339"><code>FlowrAnalyzer::<b>addRequest</b></code></a> method (or <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L351"><code>FlowrAnalyzer::<b>addFile</b></code></a> for virtual files).
+<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L343"><code>FlowrAnalyzer::<b>addRequest</b></code></a> method (or <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L355"><code>FlowrAnalyzer::<b>addFile</b></code></a> for virtual files).
 Afterwards, you can request different kinds of analysis results, such as:
 
 * <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L379"><code>FlowrAnalyzer::<b>parse</b></code></a> to get the parsed information by the respective [engine](https://github.com/flowr-analysis/flowr/wiki/Engines)\
 You can also use <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L383"><code>FlowrAnalyzer::<i>peekParse</i></code></a> to inspect the parse information if it was already computed (but without triggering a computation).
-With <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L287"><code>FlowrAnalyzer::<i>parserInformation</i></code></a>, you get additional information on the parser used for the analysis.
+With <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L291"><code>FlowrAnalyzer::<i>parserInformation</i></code></a>, you get additional information on the parser used for the analysis.
 * <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L387"><code>FlowrAnalyzer::<b>normalize</b></code></a> to compute the [Normalized AST](https://github.com/flowr-analysis/flowr/wiki/Normalized-AST)\
 Likewise, <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L391"><code>FlowrAnalyzer::<i>peekNormalize</i></code></a> returns the normalized AST if it was already computed but without triggering a computation.
 * <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L395"><code>FlowrAnalyzer::<b>dataflow</b></code></a> to compute the [Dataflow Graph](https://github.com/flowr-analysis/flowr/wiki/Dataflow-Graph)\
@@ -128,7 +128,7 @@ With the builder you can either provide a complete configuration or amend the de
 By default, the builder uses flowR's standard configuration obtained with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/config.ts#L695"><code><span title="The default configuration for flowR, used when no config file is found or when a config file is missing some options. You can use this as a base for your own config and only specify the options you want to change.">FlowrConfig::<b>default</b></span></code></a>.
 
 > [!NOTE]
-> During the analysis with the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L237"><code><span title="Central class for conducting analyses with FlowR. Use the FlowrAnalyzerBuilder to create a new instance. If you want the original pattern of creating a pipeline and running all steps, you can still do this with FlowrAnalyzer#runFull . To inspect the context of the analyzer, use FlowrAnalyzer#inspectContext (if you are a plugin and need to modify it, use FlowrAnalyzer#context instead).">FlowrAnalyzer</span></code></a>, you can also access the configuration with
+> During the analysis with the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L241"><code><span title="Central class for conducting analyses with FlowR. Use the FlowrAnalyzerBuilder to create a new instance. If you want the original pattern of creating a pipeline and running all steps, you can still do this with FlowrAnalyzer#runFull . To inspect the context of the analyzer, use FlowrAnalyzer#inspectContext (if you are a plugin and need to modify it, use FlowrAnalyzer#context instead).">FlowrAnalyzer</span></code></a>, you can also access the configuration with
 > 		 the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-context.ts#L98"><code><span title="This summarizes the other context layers used by the FlowrAnalyzer . Have a look at the attributes and layers listed below (e.g., files and deps ) to get an idea of the capabilities provided by this context. Besides these, this layer only orchestrates the different steps and layers, providing a collection of convenience methods. In general, you do not have to worry about these details, as the Flow...">FlowrAnalyzerContext</span></code></a>.
 
 <h3 id="Configuring_32_the_32_Engine">Configuring the Engine</h3>
@@ -299,7 +299,7 @@ Currently, flowR supports the following plugin types built-in:
 | <code>incremental-dataflow-heuristic:adaptive</code> | <code>incremental-dataflow-heuristic</code> | Keeps a checkpoint for the incremental dataflow analysis only once the files are analyzed again, where the last change happened. | <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/incremental/incremental-dataflow/flowr-analyzer-incremental-dataflow-heuristic-plugin.ts#L59"><code><span title="With activated, resumes only once a context analyzes its files again, as an editor or a watch does, and where it pays: the first analysis keeps no checkpoint, so an analysis that stays the only one costs nothing. Every later one keeps a single checkpoint, after the statements its change left as they were, as the next change likely happens where this one did. So changing a statement again resumes r...">AdaptiveFlowrAnalyzerIncrementalDataflowHeuristicPlugin</span></code></a> |
 | <code>incremental-dataflow-heuristic:configured</code> | <code>incremental-dataflow-heuristic</code> | Plans the incremental dataflow analysis as the incremental.dataflow configuration states. | <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/incremental/incremental-dataflow/flowr-analyzer-incremental-dataflow-heuristic-plugin.ts#L41"><code><span title="Plans as FlowrConfig.incremental.dataflow states, checkpoints only if activated.">ConfiguredFlowrAnalyzerIncrementalDataflowHeuristicPlugin</span></code></a> |
 | <code>incremental-dataflow-update-type:default</code> | <code>incremental-dataflow-update-type</code> | Classifies changes by comparing the top-level statements of the analyzed files. | <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/incremental/incremental-dataflow/flowr-analyzer-incremental-dataflow-update-type-plugin.ts#L101"><code><span title="The default classifier, comparing the ASTs structurally. Node ids take part in the comparison, as the dataflow graph refers to the nodes by them.">DefaultFlowrAnalyzerIncrementalDataflowUpdateTypePlugin</span></code></a> |
-| <code>loading-order:description</code> | <code>loading-order</code> | Orders the files by the Collate field of a DESCRIPTION file. | <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/loading-order-plugins/flowr-analyzer-loading-order-description-file-plugin.ts#L11"><code><span title="This plugin extracts loading order information from R DESCRIPTION files. It looks at the Collate field to determine the order in which files should be loaded. If no Collate field is present, it does nothing.">FlowrAnalyzerLoadingOrderDescriptionFilePlugin</span></code></a> |
+| <code>loading-order:description</code> | <code>loading-order</code> | Orders the files by the Collate field of a DESCRIPTION file. | <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/loading-order-plugins/flowr-analyzer-loading-order-description-file-plugin.ts#L20"><code><span title="This plugin extracts loading order information from R DESCRIPTION files. It looks at the Collate field to determine the order in which files should be loaded. If no Collate field is present, it does nothing.">FlowrAnalyzerLoadingOrderDescriptionFilePlugin</span></code></a> |
 | <code>loading-order:implicit-sources</code> | <code>loading-order</code> | Orders the files a framework loads implicitly, as configured by project.implicitSources. | <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/loading-order-plugins/flowr-analyzer-loading-order-implicit-sources-plugin.ts#L14"><code><span title="Orders the files given by project.implicitSources, which is already specialized for the project kind. Files that are no implicit sources stay in front, as the implicit entry points consume them.">FlowrAnalyzerLoadingOrderImplicitSourcesPlugin</span></code></a> |
 | <code>loading-order:included-files</code> | <code>loading-order</code> | Drops files that another document includes from the loading order. | <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/loading-order-plugins/flowr-analyzer-loading-order-included-files-plugin.ts#L13"><code><span title="Drops the files an R Markdown document splices into itself ( FlowrRMarkdownFile#includedFiles ) from the loading order, as the including document already carries their content. This refines the orders the other loading-order plugins produced, so register it after them.">FlowrAnalyzerLoadingOrderIncludedFilesPlugin</span></code></a> |
 | <code>loading-order:rprofile</code> | <code>loading-order</code> | Loads the R startup profiles (.Rprofile, Rprofile.site) before any project code. | <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/loading-order-plugins/flowr-analyzer-loading-order-rprofile-plugin.ts#L18"><code><span title="Moves the R startup profiles ( FileRole.Startup , tagged by FlowrAnalyzerRprofileFilePlugin ) to the front of the loading order, as R evaluates them before any project code. This refines the orders the other loading-order plugins produced, so register it after them.">FlowrAnalyzerLoadingOrderRprofilePlugin</span></code></a> |
@@ -322,12 +322,12 @@ Currently, flowR supports the following plugin types built-in:
 | <code>versions:rig</code> | <code>package-versions</code> | Extracts package versions from a rig rproj.lock or script lockfile. | <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/package-version-plugins/flowr-analyzer-package-versions-lockfile-plugin.ts#L157"><code><span title="Reads package versions from a rig lockfile (TOML). rig solves one target per R version and platform, and the targets may pin a package (or R) differently, so only what all targets listing it agree on is a pin.">FlowrAnalyzerPackageVersionsRigPlugin</span></code></a> |
 | <code>versions:rv</code> | <code>package-versions</code> | Extracts package versions from an rv.lock lockfile. | <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/package-version-plugins/flowr-analyzer-package-versions-lockfile-plugin.ts#L108"><code><span title="Reads package versions from an rv.lock (the resolved rv project lockfile, TOML). rv pins are exact.">FlowrAnalyzerPackageVersionsRvPlugin</span></code></a> |
 | <code>versions:session-info</code> | <code>package-versions</code> | Extracts package and R versions from a pasted sessionInfo() output block. | <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/package-version-plugins/flowr-analyzer-package-versions-session-info-plugin.ts#L26"><code><span title="Reads package (and R) versions from a pasted sessionInfo() output block within a source file (typically inside a comment). This is how R users record a reproducible environment, so when present it pins exact versions, just like a lockfile. Detection is conservative: we only act once we see the R version line and/or one of sessionInfo()'s package-listing headers, and additionally require at least o...">FlowrAnalyzerPackageVersionsSessionInfoPlugin</span></code></a> |
-| <code>versions:sigdb</code> | <code>package-versions</code> | Resolves library exports (and versioned base R) from precomputed flowr-sigdb databases. | <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/package-version-plugins/flowr-analyzer-package-versions-sigdb-plugin.ts#L101"><code><span title="Resolves library(pkg) / use(pkg, fn) from precomputed flowr-sigdb databases via the PackageSignatureSource contract; for an R-core package it picks the version shipped with the assumed R release. Plain-file sources load lazily, a .br/manifest source needs preload ; on by default.">FlowrAnalyzerPackageVersionsSigDbPlugin</span></code></a> |
+| <code>versions:sigdb</code> | <code>package-versions</code> | Resolves library exports (and versioned base R) from precomputed flowr-sigdb databases. | <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/package-version-plugins/flowr-analyzer-package-versions-sigdb-plugin.ts#L105"><code><span title="Resolves library(pkg) / use(pkg, fn) from precomputed flowr-sigdb databases via the PackageSignatureSource contract; for an R-core package it picks the version shipped with the assumed R release. Plain-file sources load lazily, a .br/manifest source needs preload ; on by default.">FlowrAnalyzerPackageVersionsSigDbPlugin</span></code></a> |
 | <code>versions:uvr</code> | <code>package-versions</code> | Extracts package versions from a uvr.lock lockfile. | <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/package-version-plugins/flowr-analyzer-package-versions-lockfile-plugin.ts#L125"><code><span title="Reads package versions from a uvr.lock (TOML). uvr pins are exact, the dev-dependencies among them.">FlowrAnalyzerPackageVersionsUvrPlugin</span></code></a> |
 
 <h3 id="Plugin_32_Types">Plugin Types</h3>
 
-During the construction of a new <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L237"><code><span title="Central class for conducting analyses with FlowR. Use the FlowrAnalyzerBuilder to create a new instance. If you want the original pattern of creating a pipeline and running all steps, you can still do this with FlowrAnalyzer#runFull . To inspect the context of the analyzer, use FlowrAnalyzer#inspectContext (if you are a plugin and need to modify it, use FlowrAnalyzer#context instead).">FlowrAnalyzer</span></code></a>, plugins of different types are applied at different stages of the analysis.
+During the construction of a new <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L241"><code><span title="Central class for conducting analyses with FlowR. Use the FlowrAnalyzerBuilder to create a new instance. If you want the original pattern of creating a pipeline and running all steps, you can still do this with FlowrAnalyzer#runFull . To inspect the context of the analyzer, use FlowrAnalyzer#inspectContext (if you are a plugin and need to modify it, use FlowrAnalyzer#context instead).">FlowrAnalyzer</span></code></a>, plugins of different types are applied at different stages of the analysis.
 These plugins are grouped by their <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/flowr-analyzer-plugin.ts#L28"><code><span title="Based on *when* and *what-for* the plugin is applied during the analysis, plugins are categorized into different types.  Consult this diagram for an overview of orders and (implicit or explicit) dependencies:    ┌───────────┐ ┌───────────────────┐ ┌─────────────┐ ┌───────────────┐ ┌───────┐ │ │ │ │ │ │ │ │ │ │ │ *Builder* ├──▶│ Project Discovery ├──▶│ File Loader ├──▶│ Dependencies ├──▶│ *DFA* │ │...">PluginType</span></code></a> and are applied in the following order (as shown in the documentation of the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/flowr-analyzer-plugin.ts#L28"><code><span title="Based on *when* and *what-for* the plugin is applied during the analysis, plugins are categorized into different types.  Consult this diagram for an overview of orders and (implicit or explicit) dependencies:    ┌───────────┐ ┌───────────────────┐ ┌─────────────┐ ┌───────────────┐ ┌───────┐ │ │ │ │ │ │ │ │ │ │ │ *Builder* ├──▶│ Project Discovery ├──▶│ File Loader ├──▶│ Dependencies ├──▶│ *DFA* │ │...">PluginType</span></code></a>):
 
 ```text
@@ -384,7 +384,7 @@ All dependency identification plugins should conform to the <a href="https://git
 
 These plugins determine the order in which files are loaded and analyzed.
 This is crucial for correctly understanding the dependencies between files and improved analyses, especially in larger projects.
-For example, the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/loading-order-plugins/flowr-analyzer-loading-order-description-file-plugin.ts#L11"><code><span title="This plugin extracts loading order information from R DESCRIPTION files. It looks at the Collate field to determine the order in which files should be loaded. If no Collate field is present, it does nothing.">FlowrAnalyzerLoadingOrderDescriptionFilePlugin</span></code></a> provides a basic implementation that orders files based on
+For example, the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/loading-order-plugins/flowr-analyzer-loading-order-description-file-plugin.ts#L20"><code><span title="This plugin extracts loading order information from R DESCRIPTION files. It looks at the Collate field to determine the order in which files should be loaded. If no Collate field is present, it does nothing.">FlowrAnalyzerLoadingOrderDescriptionFilePlugin</span></code></a> provides a basic implementation that orders files based on
 the specification in a `DESCRIPTION` file, if present.
 
 All loading order plugins should conform to the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/loading-order-plugins/flowr-analyzer-loading-order-plugin.ts#L12"><code><span title="This is the base class for all plugins that determine the loading order of files in a project. These plugins interplay with the FlowrAnalyzerFilesContext to gather information about the files in the project and determine their loading order. See DefaultFlowrAnalyzerLoadingOrderPlugin for the dummy default implementation. In general, these plugins only trigger for a full project analysis after all ...">FlowrAnalyzerLoadingOrderPlugin</span></code></a> base class.
@@ -402,10 +402,10 @@ Otherwise, users will have to provide an instance of your plugin class directly.
 
 <h2 id="Context_32_Information">Context Information</h2>
 
-The <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L237"><code><span title="Central class for conducting analyses with FlowR. Use the FlowrAnalyzerBuilder to create a new instance. If you want the original pattern of creating a pipeline and running all steps, you can still do this with FlowrAnalyzer#runFull . To inspect the context of the analyzer, use FlowrAnalyzer#inspectContext (if you are a plugin and need to modify it, use FlowrAnalyzer#context instead).">FlowrAnalyzer</span></code></a> provides various context information during the analysis.
-You can access the context with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L291"><code>FlowrAnalyzer::<b>inspectContext</b></code></a>
+The <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L241"><code><span title="Central class for conducting analyses with FlowR. Use the FlowrAnalyzerBuilder to create a new instance. If you want the original pattern of creating a pipeline and running all steps, you can still do this with FlowrAnalyzer#runFull . To inspect the context of the analyzer, use FlowrAnalyzer#inspectContext (if you are a plugin and need to modify it, use FlowrAnalyzer#context instead).">FlowrAnalyzer</span></code></a> provides various context information during the analysis.
+You can access the context with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L295"><code>FlowrAnalyzer::<b>inspectContext</b></code></a>
 to receive a read-only view of the current analysis context.
-Likewise, you can use <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-context.ts#L322"><code><span title="Get a read-only version of this context. This is useful if you want to pass the context to a place where you do not want it to be modified or just to reduce the available methods.">FlowrAnalyzerContext::<b>inspect</b></span></code></a> to get a read-only view of a given context.
+Likewise, you can use <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-context.ts#L334"><code><span title="Get a read-only version of this context. This is useful if you want to pass the context to a place where you do not want it to be modified or just to reduce the available methods.">FlowrAnalyzerContext::<b>inspect</b></span></code></a> to get a read-only view of a given context.
 These read-only views prevent you from accidentally modifying the context during the analysis which may cause inconsistencies (this should be done either by
 wrapping methods or by [plugins](#Plugins)).
 The context is divided into multiple sub-contexts, each responsible for a specific aspect of the analysis.
@@ -415,23 +415,23 @@ For the general structure from an implementation perspective, please have a look
 
 > [!TIP]
 > If you need a context for testing or to create analyses with lower-level components, you can use
-> either <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-context.ts#L361"><code><span title="Lifting requestFromInput to create a full FlowrAnalyzerContext from input requests. Please use this only for a 'quick' setup, or to have compatibility with the pre-project flowR era. Otherwise, refer to a FlowrAnalyzerBuilder to create a fully customized FlowrAnalyzer instance.">contextFromInput</span></code></a> to create a context from input data (which lifts the old <a href="https://github.com/flowr-analysis/flowr/tree/main/src/r-bridge/retriever.ts#L48"><code>requestFromInput</code></a>) or
-> <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-context.ts#L376"><code><span title="Create a FlowrAnalyzerContext from a set of source code strings.">contextFromSources</span></code></a> to create a context from source files (e.g., if you need a virtual file system).
+> either <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-context.ts#L376"><code><span title="Lifting requestFromInput to create a full FlowrAnalyzerContext from input requests. Please use this only for a 'quick' setup, or to have compatibility with the pre-project flowR era. Otherwise, refer to a FlowrAnalyzerBuilder to create a fully customized FlowrAnalyzer instance.">contextFromInput</span></code></a> to create a context from input data (which lifts the old <a href="https://github.com/flowr-analysis/flowr/tree/main/src/r-bridge/retriever.ts#L48"><code>requestFromInput</code></a>) or
+> <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-context.ts#L391"><code><span title="Create a FlowrAnalyzerContext from a set of source code strings.">contextFromSources</span></code></a> to create a context from source files (e.g., if you need a virtual file system).
 
 If for whatever reason you need to reset the context during an analysis, you can use
-<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-context.ts#L334"><code><span title="Reset the context to its initial state, e.g., removing all files, dependencies, and loading orders. This also releases the module-level caches holding data of the analyzed program (see GlobalCaches ).">FlowrAnalyzerContext::<b>reset</b></span></code></a>.
+<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-context.ts#L346"><code><span title="Reset the context to its initial state, e.g., removing all files, dependencies, and loading orders. This also releases the module-level caches holding data of the analyzed program (see GlobalCaches ).">FlowrAnalyzerContext::<b>reset</b></span></code></a>.
 
 <h3 id="Files_32_Context">Files Context</h3>
 
-First, let's have look at the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L189"><code><span title="This is the analyzer file context to be modified by all plugins that affect the files. If you are interested in inspecting these files, refer to ReadOnlyFlowrAnalyzerFilesContext . Plugins, however, can use this context directly to modify files.">FlowrAnalyzerFilesContext</span></code></a>  class that provides access to the files to be analyzed and their [loading order](#Loading_Order_Context):
+First, let's have look at the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L192"><code><span title="This is the analyzer file context to be modified by all plugins that affect the files. If you are interested in inspecting these files, refer to ReadOnlyFlowrAnalyzerFilesContext . Plugins, however, can use this context directly to modify files.">FlowrAnalyzerFilesContext</span></code></a>  class that provides access to the files to be analyzed and their [loading order](#Loading_Order_Context):
 
- * [FlowrAnalyzerFilesContext](https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L189)   
+ * [FlowrAnalyzerFilesContext](https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L192)   
    This is the analyzer file context to be modified by all plugins that affect the files.
    If you are interested in inspecting these files, refer to
    <code>ReadOnlyFlowrAnalyzerFilesContext</code>
    .
    Plugins, however, can use this context directly to modify files.
-   <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L189">src/project/context/flowr-analyzer-files-context.ts#L189</a>)</i>
+   <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L192">src/project/context/flowr-analyzer-files-context.ts#L192</a>)</i>
    
     <details><summary>View more (AbstractFlowrAnalyzerContext, ReadOnlyFlowrAnalyzerFilesContext, InvalidationEventReceiver)</summary>
 
@@ -449,7 +449,7 @@ First, let's have look at the <a href="https://github.com/flowr-analysis/flowr/t
      to access the full project context.
      <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/abstract-flowr-analyzer-context.ts#L12">src/project/context/abstract-flowr-analyzer-context.ts#L12</a>)</i>
      
-   * **[ReadOnlyFlowrAnalyzerFilesContext](https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L71)**   
+   * **[ReadOnlyFlowrAnalyzerFilesContext](https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L74)**   
      This is the read-only interface for the files context, which is used to manage all files known to the
      <code>FlowrAnalyzer</code>
      .
@@ -461,33 +461,33 @@ First, let's have look at the <a href="https://github.com/flowr-analysis/flowr/t
      and want to modify the available files, you can use the
      <code>FlowrAnalyzerFilesContext</code>
      directly.
-     <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L71">src/project/context/flowr-analyzer-files-context.ts#L71</a>)</i>
+     <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L74">src/project/context/flowr-analyzer-files-context.ts#L74</a>)</i>
      
-   * **[InvalidationEventReceiver](https://github.com/flowr-analysis/flowr/tree/main/src/project/cache/flowr-cache.ts#L40)**   
+   * **[InvalidationEventReceiver](https://github.com/flowr-analysis/flowr/tree/main/src/project/cache/flowr-cache.ts#L52)**   
    
-     <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/cache/flowr-cache.ts#L40">src/project/cache/flowr-cache.ts#L40</a>)</i>
+     <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/cache/flowr-cache.ts#L52">src/project/cache/flowr-cache.ts#L52</a>)</i>
      
     </details>
 
 Using the available [plugins](#Plugins),
 the files context categorizes files by their <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-file.ts#L16"><code><span title="Some files have a special meaning in R projects, e.g., the DESCRIPTION file in R packages. This list may be extended in the future and reflects files that the FlowrAnalyzer can do something interesting with. If you add an interesting file that is only part of your plugin infrastructure, please use the other role.">FileRole</span></code></a> (e.g., source files or DESCRIPTION files)
-and makes them accessible by these roles (e.g., via <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L622"><code>FlowrAnalyzerFilesContext::<i>getFilesByRole</i></code></a>).
-It also provides methods to check for whether a file exists (e.g., <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L475"><code>FlowrAnalyzerFilesContext::<i>hasFile</i></code></a>,
-<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L504"><code>FlowrAnalyzerFilesContext::<i>exists</i></code></a>)
-and to translate requests so they respect the context (e.g., <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L583"><code>FlowrAnalyzerFilesContext::<i>resolveRequest</i></code></a>).
+and makes them accessible by these roles (e.g., via <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L721"><code>FlowrAnalyzerFilesContext::<i>getFilesByRole</i></code></a>).
+It also provides methods to check for whether a file exists (e.g., <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L567"><code>FlowrAnalyzerFilesContext::<i>hasFile</i></code></a>,
+<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L598"><code>FlowrAnalyzerFilesContext::<i>exists</i></code></a>)
+and to translate requests so they respect the context (e.g., <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L682"><code>FlowrAnalyzerFilesContext::<i>resolveRequest</i></code></a>).
 
 For legacy reasons it also provides the list of files considered by the dataflow analysis via
-<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L299"><code><span title="Get all files that have been considered during dataflow analysis.">FlowrAnalyzerFilesContext::<i>consideredFilesList</i></span></code></a>.
+<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L340"><code><span title="Get all files that have been considered during dataflow analysis.">FlowrAnalyzerFilesContext::<i>consideredFilesList</i></span></code></a>.
 
 <h3 id="Loading_32_Order_32_Context">Loading Order Context</h3>
 
 > [!NOTE]
 > Please be aware that the loading order is inherently tied to the files context (as it determines which files are available for ordering).
-> Hence, the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-loading-order-context.ts#L40"><code><span title="This context is responsible for managing the loading order of script files in a project, including guesses and known orders provided by FlowrAnalyzerLoadingOrderPlugin s. If you are interested in inspecting these orders, refer to ReadOnlyFlowrAnalyzerLoadingOrderContext . Plugins, however, can use this context directly to modify order guesses.">FlowrAnalyzerLoadingOrderContext</span></code></a> is accessible (only) via the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L189"><code><span title="This is the analyzer file context to be modified by all plugins that affect the files. If you are interested in inspecting these files, refer to ReadOnlyFlowrAnalyzerFilesContext . Plugins, however, can use this context directly to modify files.">FlowrAnalyzerFilesContext</span></code></a>.
+> Hence, the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-loading-order-context.ts#L54"><code><span title="This context is responsible for managing the loading order of script files in a project, including guesses and known orders provided by FlowrAnalyzerLoadingOrderPlugin s. If you are interested in inspecting these orders, refer to ReadOnlyFlowrAnalyzerLoadingOrderContext . Plugins, however, can use this context directly to modify order guesses.">FlowrAnalyzerLoadingOrderContext</span></code></a> is accessible (only) via the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-files-context.ts#L192"><code><span title="This is the analyzer file context to be modified by all plugins that affect the files. If you are interested in inspecting these files, refer to ReadOnlyFlowrAnalyzerFilesContext . Plugins, however, can use this context directly to modify files.">FlowrAnalyzerFilesContext</span></code></a>.
 
-Here is the structure of the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-loading-order-context.ts#L40"><code><span title="This context is responsible for managing the loading order of script files in a project, including guesses and known orders provided by FlowrAnalyzerLoadingOrderPlugin s. If you are interested in inspecting these orders, refer to ReadOnlyFlowrAnalyzerLoadingOrderContext . Plugins, however, can use this context directly to modify order guesses.">FlowrAnalyzerLoadingOrderContext</span></code></a> that provides access to the identified loading order of files:
+Here is the structure of the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-loading-order-context.ts#L54"><code><span title="This context is responsible for managing the loading order of script files in a project, including guesses and known orders provided by FlowrAnalyzerLoadingOrderPlugin s. If you are interested in inspecting these orders, refer to ReadOnlyFlowrAnalyzerLoadingOrderContext . Plugins, however, can use this context directly to modify order guesses.">FlowrAnalyzerLoadingOrderContext</span></code></a> that provides access to the identified loading order of files:
 
- * [FlowrAnalyzerLoadingOrderContext](https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-loading-order-context.ts#L40)   
+ * [FlowrAnalyzerLoadingOrderContext](https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-loading-order-context.ts#L54)   
    This context is responsible for managing the loading order of script files in a project, including guesses and known orders provided by
    <code>FlowrAnalyzerLoadingOrderPlugin</code>
    s.
@@ -495,7 +495,7 @@ Here is the structure of the <a href="https://github.com/flowr-analysis/flowr/tr
    <code>ReadOnlyFlowrAnalyzerLoadingOrderContext</code>
    .
    Plugins, however, can use this context directly to modify order guesses.
-   <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-loading-order-context.ts#L40">src/project/context/flowr-analyzer-loading-order-context.ts#L40</a>)</i>
+   <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-loading-order-context.ts#L54">src/project/context/flowr-analyzer-loading-order-context.ts#L54</a>)</i>
    
     <details><summary>View more (AbstractFlowrAnalyzerContext, ReadOnlyFlowrAnalyzerLoadingOrderContext)</summary>
 
@@ -513,7 +513,7 @@ Here is the structure of the <a href="https://github.com/flowr-analysis/flowr/tr
      to access the full project context.
      <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/abstract-flowr-analyzer-context.ts#L12">src/project/context/abstract-flowr-analyzer-context.ts#L12</a>)</i>
      
-   * **[ReadOnlyFlowrAnalyzerLoadingOrderContext](https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-loading-order-context.ts#L14)**   
+   * **[ReadOnlyFlowrAnalyzerLoadingOrderContext](https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-loading-order-context.ts#L15)**   
      Read-only interface for the loading order context, which is used to determine the order in which script files are loaded in a project.
      This interface prevents you from modifying the available files, but allows you to inspect them (which is probably what you want when using the
      <code>FlowrAnalyzer</code>
@@ -523,26 +523,26 @@ Here is the structure of the <a href="https://github.com/flowr-analysis/flowr/tr
      and want to modify the available orders, you can use the
      <code>FlowrAnalyzerLoadingOrderContext</code>
      directly.
-     <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-loading-order-context.ts#L14">src/project/context/flowr-analyzer-loading-order-context.ts#L14</a>)</i>
+     <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-loading-order-context.ts#L15">src/project/context/flowr-analyzer-loading-order-context.ts#L15</a>)</i>
      
     </details>
 
 Using the available [plugins](#Plugins), the loading order context determines the order in which files are loaded and analyzed by flowR's analyzer.
 You can inspect the identified loading order using
-<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-loading-order-context.ts#L209"><code>FlowrAnalyzerLoadingOrderContext::<i>getLoadingOrder</i></code></a>.
+<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-loading-order-context.ts#L249"><code>FlowrAnalyzerLoadingOrderContext::<i>getLoadingOrder</i></code></a>.
 If there are multiple possible loading orders (e.g., due to circular dependencies),
-you can use <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-loading-order-context.ts#L193"><code>FlowrAnalyzerLoadingOrderContext::<i>currentGuesses</i></code></a>.
+you can use <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-loading-order-context.ts#L233"><code>FlowrAnalyzerLoadingOrderContext::<i>currentGuesses</i></code></a>.
 
 <h3 id="Dependencies_32_Context">Dependencies Context</h3>
 
-Here is the structure of the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-dependencies-context.ts#L121"><code><span title="Manages the project's dependencies, their versions, and their interplay with FlowrAnalyzerPackageVersionsPlugin s.">FlowrAnalyzerDependenciesContext</span></code></a> that provides access to the identified dependencies and their versions,
+Here is the structure of the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-dependencies-context.ts#L129"><code><span title="Manages the project's dependencies, their versions, and their interplay with FlowrAnalyzerPackageVersionsPlugin s.">FlowrAnalyzerDependenciesContext</span></code></a> that provides access to the identified dependencies and their versions,
 including the version of R:
 
- * [FlowrAnalyzerDependenciesContext](https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-dependencies-context.ts#L121)   
+ * [FlowrAnalyzerDependenciesContext](https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-dependencies-context.ts#L129)   
    Manages the project's dependencies, their versions, and their interplay with
    <code>FlowrAnalyzerPackageVersionsPlugin</code>
    s.
-   <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-dependencies-context.ts#L121">src/project/context/flowr-analyzer-dependencies-context.ts#L121</a>)</i>
+   <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-dependencies-context.ts#L129">src/project/context/flowr-analyzer-dependencies-context.ts#L129</a>)</i>
    
     <details><summary>View more (AbstractFlowrAnalyzerContext, ReadOnlyFlowrAnalyzerDependenciesContext, InvalidationEventReceiver)</summary>
 
@@ -566,19 +566,19 @@ including the version of R:
      for inspecting dependencies without modifying them.
      <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-dependencies-context.ts#L19">src/project/context/flowr-analyzer-dependencies-context.ts#L19</a>)</i>
      
-   * **[InvalidationEventReceiver](https://github.com/flowr-analysis/flowr/tree/main/src/project/cache/flowr-cache.ts#L40)**   
+   * **[InvalidationEventReceiver](https://github.com/flowr-analysis/flowr/tree/main/src/project/cache/flowr-cache.ts#L52)**   
    
-     <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/cache/flowr-cache.ts#L40">src/project/cache/flowr-cache.ts#L40</a>)</i>
+     <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/cache/flowr-cache.ts#L52">src/project/cache/flowr-cache.ts#L52</a>)</i>
      
     </details>
 
 Probably the most important method is
-<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-dependencies-context.ts#L302"><code>FlowrAnalyzerDependenciesContext::<i>getDependency</i></code></a>
+<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-dependencies-context.ts#L373"><code>FlowrAnalyzerDependenciesContext::<i>getDependency</i></code></a>
 that allows you to query for a specific dependency by name.
 
 <h3 id="Functions_32_Context">Functions Context</h3>
 
-The <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-dependencies-context.ts#L121"><code><span title="Manages the project's dependencies, their versions, and their interplay with FlowrAnalyzerPackageVersionsPlugin s.">FlowrAnalyzerDependenciesContext</span></code></a> also provides access to the associated
+The <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-dependencies-context.ts#L129"><code><span title="Manages the project's dependencies, their versions, and their interplay with FlowrAnalyzerPackageVersionsPlugin s.">FlowrAnalyzerDependenciesContext</span></code></a> also provides access to the associated
 <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-functions-context.ts#L47"><code><span title="This context is responsible for managing the functions identified in the project, including their origins, types, and other metadata. It works in conjunction with FlowrAnalyzerPackageVersionsPlugin s to gather and maintain this information. If you are interested in inspecting these functions, refer to ReadOnlyFlowrAnalyzerFunctionsContext .">FlowrAnalyzerFunctionsContext</span></code></a> via its `functionsContext` attribute.
 
  * [FlowrAnalyzerFunctionsContext](https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-functions-context.ts#L47)   
@@ -629,28 +629,28 @@ that allows you to query for a specific function by name.
 
 <h3 id="Environment_32_Context">Environment Context</h3>
 
-Here is the structure of the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-environment-context.ts#L84"><code><span title="Provides the built-in environment, created from the FlowrAnalyzerContext configuration.">FlowrAnalyzerEnvironmentContext</span></code></a> that provides access to the built-in environment:
+Here is the structure of the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-environment-context.ts#L85"><code><span title="Provides the built-in environment, created from the FlowrAnalyzerContext configuration.">FlowrAnalyzerEnvironmentContext</span></code></a> that provides access to the built-in environment:
 
- * [FlowrAnalyzerEnvironmentContext](https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-environment-context.ts#L84)   
+ * [FlowrAnalyzerEnvironmentContext](https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-environment-context.ts#L85)   
    Provides the built-in environment, created from the
    <code>FlowrAnalyzerContext</code>
    configuration.
-   <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-environment-context.ts#L84">src/project/context/flowr-analyzer-environment-context.ts#L84</a>)</i>
+   <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-environment-context.ts#L85">src/project/context/flowr-analyzer-environment-context.ts#L85</a>)</i>
    
     <details><summary>View more (ReadOnlyFlowrAnalyzerEnvironmentContext)</summary>
 
-   * **[ReadOnlyFlowrAnalyzerEnvironmentContext](https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-environment-context.ts#L17)**   
+   * **[ReadOnlyFlowrAnalyzerEnvironmentContext](https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-environment-context.ts#L18)**   
      Read-only interface to the
      <code>FlowrAnalyzerEnvironmentContext</code>
      .
-     <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-environment-context.ts#L17">src/project/context/flowr-analyzer-environment-context.ts#L17</a>)</i>
+     <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-environment-context.ts#L18">src/project/context/flowr-analyzer-environment-context.ts#L18</a>)</i>
      
     </details>
 
 The environment context provides access to the built-in environment via
-<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-environment-context.ts#L205"><code>FlowrAnalyzerEnvironmentContext::<i>makeCleanEnv</i></code></a>.
+<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-environment-context.ts#L209"><code>FlowrAnalyzerEnvironmentContext::<i>makeCleanEnv</i></code></a>.
 It also provides the empty built-in environment, which only contains primitives, via
-<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-environment-context.ts#L216"><code>FlowrAnalyzerEnvironmentContext::<i>makeCleanEnvWithEmptyBuiltIns</i></code></a>.
+<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-environment-context.ts#L220"><code>FlowrAnalyzerEnvironmentContext::<i>makeCleanEnvWithEmptyBuiltIns</i></code></a>.
 
 <h3 id="Meta_32_Context">Meta Context</h3>
 
@@ -675,18 +675,18 @@ This <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/cont
    
      <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-meta-context.ts#L57">src/project/context/flowr-analyzer-meta-context.ts#L57</a>)</i>
      
-   * **[InvalidationEventReceiver](https://github.com/flowr-analysis/flowr/tree/main/src/project/cache/flowr-cache.ts#L40)**   
+   * **[InvalidationEventReceiver](https://github.com/flowr-analysis/flowr/tree/main/src/project/cache/flowr-cache.ts#L52)**   
    
-     <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/cache/flowr-cache.ts#L40">src/project/cache/flowr-cache.ts#L40</a>)</i>
+     <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/cache/flowr-cache.ts#L52">src/project/cache/flowr-cache.ts#L52</a>)</i>
      
     </details>
 
 You can access the project name via
-<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-meta-context.ts#L139"><code>FlowrAnalyzerMetaContext::<i>getProjectName</i></code></a>,
+<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-meta-context.ts#L151"><code>FlowrAnalyzerMetaContext::<i>getProjectName</i></code></a>,
 the project version via
-<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-meta-context.ts#L147"><code>FlowrAnalyzerMetaContext::<i>getProjectVersion</i></code></a>,
+<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-meta-context.ts#L159"><code>FlowrAnalyzerMetaContext::<i>getProjectVersion</i></code></a>,
 and the project namespace via
-<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-meta-context.ts#L155"><code>FlowrAnalyzerMetaContext::<i>getNamespace</i></code></a>.
+<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-meta-context.ts#L167"><code>FlowrAnalyzerMetaContext::<i>getNamespace</i></code></a>.
 
 <h3 id="Gas_32_Context">Gas Context</h3>
 
@@ -714,14 +714,14 @@ The <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/conte
        <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-gas-context.ts#L76">src/project/context/flowr-analyzer-gas-context.ts#L76</a>)</i>
        
       </details>
-   * **[InvalidationEventReceiver](https://github.com/flowr-analysis/flowr/tree/main/src/project/cache/flowr-cache.ts#L40)**   
+   * **[InvalidationEventReceiver](https://github.com/flowr-analysis/flowr/tree/main/src/project/cache/flowr-cache.ts#L52)**   
    
-     <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/cache/flowr-cache.ts#L40">src/project/cache/flowr-cache.ts#L40</a>)</i>
+     <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/cache/flowr-cache.ts#L52">src/project/cache/flowr-cache.ts#L52</a>)</i>
      
     </details>
 
 Expensive analysis sites ask for the current resource pressure with
-<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-gas-context.ts#L293"><code>FlowrAnalyzerGasContext::<i>checkGas</i></code></a>, passing the name of the feature they are about to run
+<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-gas-context.ts#L298"><code>FlowrAnalyzerGasContext::<i>checkGas</i></code></a>, passing the name of the feature they are about to run
 (see <a href="https://github.com/flowr-analysis/flowr/tree/main/src/gas.ts#L20"><code><span title="Known feature keys accepted by ReadOnlyFlowrAnalyzerGasContext.checkGas , each a sensitivity factor in FlowrGasConfig.features .">GasFeatureKey</span></code></a>), and may then degrade or skip their work.
 The level combines the current heap usage and the time elapsed within the contingent of the current operation,
 each scaled by the per-feature factor from `config.gas.features` and compared against the thresholds
@@ -729,15 +729,15 @@ configured for that key (see <a href="https://github.com/flowr-analysis/flowr/tr
 Registered <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/gas-plugins/flowr-analyzer-gas-plugin.ts#L19"><code><span title="Base class for gas plugins, queried on-demand by FlowrAnalyzerGasContext.checkGas . Override process to provide a custom resource-pressure assessment for a feature key. Return undefined to defer to the built-in memory and time checks. Multiple Gas plugins are combined by taking the maximum ( GasLevel ) returned by any plugin or by the built-in checks. A gas plugin is the right place to add domain-...">FlowrAnalyzerGasPlugin</span></code></a>s may escalate the level for any key.
 
 Every operation gets a contingent of its own, and anything beginning a new analysis (an added file, a cache
-invalidation, a <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-context.ts#L334"><code><span title="Reset the context to its initial state, e.g., removing all files, dependencies, and loading orders. This also releases the module-level caches holding data of the analyzed program (see GlobalCaches ).">FlowrAnalyzerContext::<b>reset</b></span></code></a>) restarts it. To restart it between your own
+invalidation, a <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-context.ts#L346"><code><span title="Reset the context to its initial state, e.g., removing all files, dependencies, and loading orders. This also releases the module-level caches holding data of the analyzed program (see GlobalCaches ).">FlowrAnalyzerContext::<b>reset</b></span></code></a>) restarts it. To restart it between your own
 phases, call <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-gas-context.ts#L144"><code><span title="Restart the contingent, so what follows is measured from now. Supported API: call it between phases that should each get the full allowance (analyzer.context().gas.reset()).  flowR calls it itself whenever a new analysis begins, so a caller only has to split its *own* phases. Operations in flight keep their contingent, as restarting a running traversal's clock would defeat the guard bounding it.">FlowrAnalyzerGasContext::<i>reset</i></span></code></a> on the
 writeable context (`analyzer.context().gas.reset()`). To bound a single call, pass `gas` overrides to it
 (`analyzer.query([...], { gas: { slicer: { critical: 30_000 } } })`) or derive a bounded view with
-<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-gas-context.ts#L206"><code>FlowrAnalyzerGasContext::<i>scope</i></code></a>.
+<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-gas-context.ts#L211"><code>FlowrAnalyzerGasContext::<i>scope</i></code></a>.
 
 > [!NOTE]
 > Gas is disabled for every feature by default, and with no gas plugins registered
-> <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-gas-context.ts#L293"><code>FlowrAnalyzerGasContext::<i>checkGas</i></code></a> returns `GasLevel.Normal` without measuring anything.
+> <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-gas-context.ts#L298"><code>FlowrAnalyzerGasContext::<i>checkGas</i></code></a> returns `GasLevel.Normal` without measuring anything.
 > See the [gas section of the Core wiki page](https://github.com/flowr-analysis/flowr/wiki/Core#gas-resource-guard) for the levels, the configuration, and how to write a gas plugin.
 
 <h3 id="Incremental_32_Analysis_32_Context">Incremental Analysis Context</h3>
@@ -754,9 +754,9 @@ The <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/conte
    
      <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-incremental-analysis-context.ts#L14">src/project/context/flowr-analyzer-incremental-analysis-context.ts#L14</a>)</i>
      
-   * **[InvalidationEventReceiver](https://github.com/flowr-analysis/flowr/tree/main/src/project/cache/flowr-cache.ts#L40)**   
+   * **[InvalidationEventReceiver](https://github.com/flowr-analysis/flowr/tree/main/src/project/cache/flowr-cache.ts#L52)**   
    
-     <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/cache/flowr-cache.ts#L40">src/project/cache/flowr-cache.ts#L40</a>)</i>
+     <br/><i>(Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/cache/flowr-cache.ts#L52">src/project/cache/flowr-cache.ts#L52</a>)</i>
      
     </details>
 
@@ -774,18 +774,18 @@ This context is used to exploit Tree-sitter's incremental parsing feature.
 For one file, the incremental state follows a fixed lifecycle:
 
 1. After a successful parse-oriented analysis run, the analyzer cache stores the latest Tree-sitter parse tree via
-   <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-incremental-analysis-context.ts#L190"><code>FlowrAnalyzerIncrementalAnalysisContext::<i>storeOldParseResults</i></code></a>.
+   <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-incremental-analysis-context.ts#L198"><code>FlowrAnalyzerIncrementalAnalysisContext::<i>storeOldParseResults</i></code></a>.
    This tree is the baseline for the next incremental parse of that file.
-2. When a mutable file provider such as <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-file.ts#L214"><code><span title="A basic implementation of the FlowrFileProvider interface for (constant) inline text files. This is also useful for 'special' files like the DESCRIPTION file in R packages that you want to pass in directly. These will be handled by the FlowrAnalyzerDescriptionFilePlugin (e.g., by using the FlowrDescriptionFile#from method decorator).">FlowrInlineTextFile</span></code></a> is invalidated via
-   <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-file.ts#L193"><code>FlowrFile::<i>invalidate</i></code></a>,
+2. When a mutable file provider such as <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-file.ts#L238"><code><span title="A basic implementation of the FlowrFileProvider interface for (constant) inline text files. This is also useful for 'special' files like the DESCRIPTION file in R packages that you want to pass in directly. These will be handled by the FlowrAnalyzerDescriptionFilePlugin (e.g., by using the FlowrDescriptionFile#from method decorator).">FlowrInlineTextFile</span></code></a> is invalidated via
+   <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-file.ts#L204"><code>FlowrFile::<i>invalidate</i></code></a>,
    the analyzer receives a file invalidation event and stores the file path together with the old source text.
    If the same file is invalidated again before the next parse, this stored old text is intentionally **not** replaced:
    the stored parse tree still belongs to the version from before the first invalidation, so the incremental parse must keep that matching old-content baseline.
 3. When parsing is requested again, flowR retrieves
    * the previous parse tree from
-     <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-incremental-analysis-context.ts#L201"><code>FlowrAnalyzerIncrementalAnalysisContext::<i>getOldParseResultOf</i></code></a>
+     <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-incremental-analysis-context.ts#L219"><code>FlowrAnalyzerIncrementalAnalysisContext::<i>getOldParseResultOf</i></code></a>
    * the stored old source text from
-     <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-incremental-analysis-context.ts#L205"><code>FlowrAnalyzerIncrementalAnalysisContext::<i>getOldContentOf</i></code></a>
+     <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-incremental-analysis-context.ts#L223"><code>FlowrAnalyzerIncrementalAnalysisContext::<i>getOldContentOf</i></code></a>
 
    Using these together with the current file content, <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/incremental/incremental-parse/edit-computation.ts#L8"><code><span title="Computes a single minimal change region ( Parser.Edit ) that contains all modifications.">computeEditRegion</span></code></a> derives a minimal tree-sitter `Parser.Edit`, only when a new parse is actually requested.
    If the file content did not change, the previous tree can be reused directly.
@@ -804,8 +804,8 @@ A repeated dataflow analysis can build on the one before in two ways, the <a hre
 
 A <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/incremental/incremental-dataflow/flowr-analyzer-incremental-dataflow-heuristic-plugin.ts#L32"><code><span title="Base class for plugins that plan how a dataflow analysis builds on the one before, see IncrementalDataflowPlan . At most one may be registered, AdaptiveFlowrAnalyzerIncrementalDataflowHeuristicPlugin runs otherwise.">FlowrAnalyzerIncrementalDataflowHeuristicPlugin</span></code></a> plans each analysis. By default, the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/plugins/incremental/incremental-dataflow/flowr-analyzer-incremental-dataflow-heuristic-plugin.ts#L59"><code><span title="With activated, resumes only once a context analyzes its files again, as an editor or a watch does, and where it pays: the first analysis keeps no checkpoint, so an analysis that stays the only one costs nothing. Every later one keeps a single checkpoint, after the statements its change left as they were, as the next change likely happens where this one did. So changing a statement again resumes r...">AdaptiveFlowrAnalyzerIncrementalDataflowHeuristicPlugin</span></code></a> keeps a single checkpoint, only once the files are analyzed again and where the last change happened, so a single analysis pays nothing and changing a statement in the middle of a file again resumes right before it.
 Register `incremental-dataflow-heuristic:configured` to keep the checkpoints exactly as configured, or a plugin of your own.
-<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-incremental-analysis-context.ts#L213"><code>FlowrAnalyzerIncrementalAnalysisContext::<i>getLastAppliedIncrementalUpdate</i></code></a> tells you what the last analysis reused.
-An editor tells the analyzer of an edit with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L356"><code>FlowrAnalyzer::<i>updateFile</i></code></a>, handing over the unsaved content of the file.
+<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-incremental-analysis-context.ts#L231"><code>FlowrAnalyzerIncrementalAnalysisContext::<i>getLastAppliedIncrementalUpdate</i></code></a> tells you what the last analysis reused.
+An editor tells the analyzer of an edit with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L360"><code>FlowrAnalyzer::<i>updateFile</i></code></a>, handing over the unsaved content of the file.
 The playground and the watch mode of the REPL (`:query @dataflow watch://file.R`) turn it on, as they analyze the same files again on every change.
 
 <h2 id="Caching">Caching</h2>
@@ -815,5 +815,5 @@ The cache is maintained by the <a href="https://github.com/flowr-analysis/flowr/
 Underlying, it relies on the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/core/pipeline-executor.ts#L97"><code><span title="**Please note:** The PipelineExecutor is now considered to be a rather low-level API for flowR. While it still works and is the basis for all other layers, we strongly recommend using the FlowrAnalyzer and its builder to create and use an analyzer instance that is pre-configured for your use-case. The pipeline executor allows to execute arbitrary pipelines in a step-by-step fashion. If you are not...">PipelineExecutor</span></code></a> to cache results of different pipeline stages.
 
 Usually, you do not have to worry about the cache, as it is managed automatically by the analyzer.
-If you want to overwrite cache information, the analysis methods in <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L237"><code><span title="Central class for conducting analyses with FlowR. Use the FlowrAnalyzerBuilder to create a new instance. If you want the original pattern of creating a pipeline and running all steps, you can still do this with FlowrAnalyzer#runFull . To inspect the context of the analyzer, use FlowrAnalyzer#inspectContext (if you are a plugin and need to modify it, use FlowrAnalyzer#context instead).">FlowrAnalyzer</span></code></a> (see [Conducting Analyses](#Conducting_Analyses) above)
+If you want to overwrite cache information, the analysis methods in <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L241"><code><span title="Central class for conducting analyses with FlowR. Use the FlowrAnalyzerBuilder to create a new instance. If you want the original pattern of creating a pipeline and running all steps, you can still do this with FlowrAnalyzer#runFull . To inspect the context of the analyzer, use FlowrAnalyzer#inspectContext (if you are a plugin and need to modify it, use FlowrAnalyzer#context instead).">FlowrAnalyzer</span></code></a> (see [Conducting Analyses](#Conducting_Analyses) above)
 usually provide an optional `force` parameter to control whether to use the cache or recompute the results.

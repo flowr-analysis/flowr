@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 09:20:55 UTC (v2.17.23), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-22, 18:10:28 UTC (v2.17.23), do not edit directly._
 <h2 id="Function Info Query">Function Info Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Reports where a function name comes from: which packages export it, their signature, and whether flowR itself has a built-in definition for it.\
@@ -18,7 +18,7 @@ Given a base-R name such as `sd`:
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **function-info** (80 ms)\
+Query: **function-info** (162 ms)\
 &nbsp;&nbsp;&nbsp;╰ **stats** _(x, na.rm)_ _(R/sd.R:19)_\
 &nbsp;&nbsp;&nbsp;╰ **posterior** _(x, ...)_ _(R/rvar-summaries-over-draws.R:192)_\
 &nbsp;&nbsp;&nbsp;╰ **h2o** _(x, na.rm)_ _(R/frame.R:2998)_\
@@ -29,22 +29,24 @@ Query: **function-info** (80 ms)\
 &nbsp;&nbsp;&nbsp;╰ **rapportools** _(R/univar.R:189)_\
 &nbsp;&nbsp;&nbsp;╰ **circular** _(x, ...)_ _(R/sd.circular.R:2)_\
 &nbsp;&nbsp;&nbsp;╰ **CVXR** _(x, ...)_ _(R/263_zzz_R_specific_masking.R:56)_\
+&nbsp;&nbsp;&nbsp;╰ **NADA**\
 &nbsp;&nbsp;&nbsp;╰ **fdth** _(x, ...)_ _(R/sd.R:2)_\
+&nbsp;&nbsp;&nbsp;╰ **distr**\
 &nbsp;&nbsp;&nbsp;╰ **ftsa** _(R/sd.R:1)_\
+&nbsp;&nbsp;&nbsp;╰ **distrEx**\
+&nbsp;&nbsp;&nbsp;╰ **BiocGenerics** _(R/var.R:-1)_\
 &nbsp;&nbsp;&nbsp;╰ **Bolstad** _(x, ...)_ _(R/sd.R:6)_\
 &nbsp;&nbsp;&nbsp;╰ **crunch** _(x, na.rm)_ _(R/univariate.R:65)_\
+&nbsp;&nbsp;&nbsp;╰ **MAINT.Data**\
 &nbsp;&nbsp;&nbsp;╰ **spant** _(x, na.rm)_ _(R/mrs_data_proc.R:3140)_\
-&nbsp;&nbsp;&nbsp;╰ **DynTxRegime** _(x, na.rm)_ _(R/E_class_IQLearnFS_C.R:169)_\
-&nbsp;&nbsp;&nbsp;╰ **RSDA** _(x, ...)_ _(R/symbolic_objects.R:405)_\
-&nbsp;&nbsp;&nbsp;╰ **cmvnorm** _(x, na.rm)_ _(R/cmvnorm.R:276)_\
-&nbsp;&nbsp;&nbsp;╰ **BayesTools** _(x, ...)_ _(R/priors.R:2213)_\
-&nbsp;&nbsp;&nbsp;╰ **spectrolab** _(x, na.rm)_ _(R/stats_function_overloads.R:121)_\
-&nbsp;&nbsp;&nbsp;... 11 more (repl.query.limits.bullets)
+&nbsp;&nbsp;&nbsp;... 38 more (repl.query.limits.bullets)
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
-```json
-{"function-info":{".meta":{},"name":"sd","packages":[{"package":"stats","exported":true,"parameters":["x","na.rm"],"file":"R/sd.R","line":19},{"package":"posterior","exported":true,"parameters":["x","..."],"file":"R/rvar-summaries-over-draws.R","line":192},{"package":"h2o","exported":true,"parameters":["x","na.rm"],"file":"R/frame.R","line":2998},{"package":"mosaic","exported":true,"parameters":[],"line":-1},{"package":"elliptic","exported":true,"parameters":["u","m","..."],"file":"R/elliptic.R","line":1447},{"package":"sn","exported":true,"parameters":[],"file":"R/sn-funct.R","line":5070},{"package":"actuar","exported":true,"parameters":["x","..."],"file":"R/var-methods.R","line":12},{"package":"rapportools","exported":true,"parameters":[],"file":"R/univar.R","line":189},{"package":"circular","exported":true,"parameters":["x","..."],"file":"R/sd.circular.R","line":2},{"package":"CVXR","exported":true,"parameters":["x","..."],"file":"R/263_zzz_R_specific_masking.R","line":56},{"package":"fdth","exported":true,"parameters":["x","..."],"file":"R/sd.R","line":2},{"package":"ftsa","exported":true,"parameters":[],"file":"R/sd.R","line":1},{"package":"Bolstad","exported":true,"parameters":["x","..."],"file":"R/sd.R","line":6},{"package":"crunch","exported":true,"parameters":["x","na.rm"],"file":"R/univariate.R","line":65},{"package":"spant","exported":true,"parameters":["x","na.rm"],"file":"R/mrs_data_proc.R","line":3140},{"package":"DynTxRegime","exported":true,"parameters":["x","na.rm"],"file":"R/E_class_IQLearnFS_C.R","line":169},{"package":"RSDA","exported":true,"parameters":["x","..."],"file":"R/symbolic_objects.R","line":405},{"package":"cmvnorm","exported":true,"parameters":["x","na.rm"],"file":"R/cmvnorm.R","line":276},{"package":"BayesTools","exported":true,"parameters":["x","..."],"file":"R/priors.R","line":2213},{"package":"spectrolab","exported":true,"parameters":["x","na.rm"],"file":"R/stats_function_overloads.R","line":121},{"package":"tf","exported":true,"parameters":["x","na.rm"],"file":"R/summarize.R","line":113},{"package":"fChange","exported":true,"parameters":["object","..."],"file":"R/generic_functions.R","line":263},{"package":"HistDat","exported":true,"parameters":[],"file":"R/histogram.R","line":175},{"package":"estimators","exported":true,"parameters":[],"file":"R/02_Weib.R","line":137},{"package":"ReMFPCA","exported":true,"parameters":["x","..."],"file":"R/mfdMethods.R","line":92},{"package":"rvec","exported":true,"parameters":["x","na.rm"],"file":"R/sd.R","line":32},{"package":"joker","exported":true,"parameters":[],"file":"R/02_Weib.R","line":239},{"package":"ibdsegments","exported":true,"parameters":["x","..."],"file":"R/distribution_methods.R","line":55},{"package":"descsuppR","exported":true,"parameters":["x","..."],"file":"R/tod.r","line":201},{"package":"tidyna","exported":true,"parameters":["x","na.rm","all_na","..."],"file":"R/aaa-utils.R","line":25}],"builtin":[{"kind":"function","namespace":"stats","processor":"builtin:d-ra","assumePrimitive":true,"tags":[],"configKeys":["props","sig"]}]},".meta":{}}
+_As the code is pretty long, we inhibit pretty printing and syntax highlighting (JSON, hiding built-in):_
+
+```text
+{"function-info":{".meta":{},"name":"sd","packages":[{"package":"stats","exported":true,"parameters":["x","na.rm"],"file":"R/sd.R","line":19},{"package":"posterior","exported":true,"parameters":["x","..."],"file":"R/rvar-summaries-over-draws.R","line":192},{"package":"h2o","exported":true,"parameters":["x","na.rm"],"file":"R/frame.R","line":2998},{"package":"mosaic","exported":true,"parameters":[],"line":-1},{"package":"elliptic","exported":true,"parameters":["u","m","..."],"file":"R/elliptic.R","line":1447},{"package":"sn","exported":true,"parameters":[],"file":"R/sn-funct.R","line":5070},{"package":"actuar","exported":true,"parameters":["x","..."],"file":"R/var-methods.R","line":12},{"package":"rapportools","exported":true,"parameters":[],"file":"R/univar.R","line":189},{"package":"circular","exported":true,"parameters":["x","..."],"file":"R/sd.circular.R","line":2},{"package":"CVXR","exported":true,"parameters":["x","..."],"file":"R/263_zzz_R_specific_masking.R","line":56},{"package":"NADA","exported":true},{"package":"fdth","exported":true,"parameters":["x","..."],"file":"R/sd.R","line":2},{"package":"distr","exported":true},{"package":"ftsa","exported":true,"parameters":[],"file":"R/sd.R","line":1},{"package":"distrEx","exported":true},{"package":"BiocGenerics","exported":true,"parameters":[],"file":"R/var.R","line":-1},{"package":"Bolstad","exported":true,"parameters":["x","..."],"file":"R/sd.R","line":6},{"package":"crunch","exported":true,"parameters":["x","na.rm"],"file":"R/univariate.R","line":65},{"package":"MAINT.Data","exported":true},{"package":"spant","exported":true,"parameters":["x","na.rm"],"file":"R/mrs_data_proc.R","line":3140},{"package":"IRISSeismic","exported":true,"parameters":["x","na.rm"],"file":"R/Class-Trace.R","line":419},{"package":"DynTxRegime","exported":true,"parameters":["x","na.rm"],"file":"R/E_class_IQLearnFS_C.R","line":169},{"package":"ibmdbR","exported":true},{"package":"RSDA","exported":true,"parameters":["x","..."],"file":"R/symbolic_objects.R","line":405},{"package":"fastai","exported":true},{"package":"cmvnorm","exported":true,"parameters":["x","na.rm"],"file":"R/cmvnorm.R","line":276},{"package":"RadOnc","exported":true},{"package":"BayesTools","exported":true,"parameters":["x","..."],"file":"R/priors.R","line":2213},{"package":"distrRmetrics","exported":true},{"package":"rsolr","exported":true,"parameters":["x","na.rm"],"file":"R/SolrPromise-class.R","line":991},{"package":"spectrolab","exported":true,"parameters":["x","na.rm"],"file":"R/stats_function_overloads.R","line":121},{"package":"tf","exported":true,"parameters":["x","na.rm"],"file":"R/summarize.R","line":113},{"package":"fChange","exported":true,"parameters":["object","..."],"file":"R/generic_functions.R","line":263},{"package":"HistDat","exported":true,"parameters":[],"file":"R/histogram.R","line":175},{"package":"estimators","exported":true,"parameters":[],"file":"R/02_Weib.R","line":137},{"package":"BigDataStatMeth","exported":true,"parameters":["x","na.rm","..."],"file":"R/S3_aggregations.R","line":153},{"package":"ReMFPCA","exported":true,"parameters":["x","..."],"file":"R/mfdMethods.R","line":92},{"package":"rvec","exported":true,"parameters":["x","na.rm"],"file":"R/sd.R","line":32},{"package":"joker","exported":true,"parameters":[],"file":"R/02_Weib.R","line":239},{"package":"ibdsegments","exported":true,"parameters":["x","..."],"file":"R/distribution_methods.R","line":55},{"package":"descsuppR","exported":true,"parameters":["x","..."],"file":"R/tod.r","line":201},{"package":"tidyna","exported":true,"parameters":["x","na.rm","all_na","..."],"file":"R/aaa-utils.R","line":25},{"package":"ggInterval","exported":true,"parameters":["x","..."],"file":"R/utilities.R","line":296},{"package":"distspec","exported":true,"parameters":["x","..."],"file":"R/dist_spec.R","line":273},{"package":"SparkR","exported":true,"parameters":["x","na.rm"],"file":"R/generics.R","line":1309},{"package":"FLCore","exported":true,"parameters":["x","na.rm"],"file":"R/FLQuantDistr.R","line":95},{"package":"fdars","exported":true,"parameters":["fdataobj","..."],"file":"R/depth.R","line":713},{"package":"ANTsR","exported":true,"parameters":["x","na.rm","..."],"file":"R/zzz_Summary.R","line":246},{"package":"BumpyMatrix","exported":true,"parameters":["x","na.rm"],"file":"R/AtomicMatrix.R","line":266},{"package":"DuckDBDataFrame","exported":true,"parameters":["x","na.rm"],"file":"R/DuckDBTable-utils.R","line":1018},{"package":"IRanges","exported":true,"parameters":["x","na.rm"],"file":"R/AtomicList-utils.R","line":171},{"package":"S4Vectors","exported":true,"parameters":[],"file":"R/Rle-utils.R","line":-1},{"package":"SparseArray","exported":true,"parameters":["x","na.rm"],"file":"R/SparseArray-summarization.R","line":235},{"package":"certestats","exported":true,"parameters":["x","na.rm"],"file":"R/math_from_R_with_global_na.rm.R","line":112},{"package":"ftsatoo","exported":true,"parameters":["..."],"file":"R/sd.R","line":1},{"package":"matter","exported":true,"parameters":["x","na.rm"],"file":"R/stats.R","line":108},{"package":"zitools","exported":true,"parameters":["x","na.rm"],"file":"R/inherited_functions.R","line":308}],"builtin":[{"kind":"function","namespace":"stats","processor":"builtin:d-ra","assumePrimitive":true,"tags":[],"configKeys":["props","sig"]}]},".meta":{}}
 ```
 
 </details>
@@ -106,18 +108,20 @@ x <- 1
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **function-info** (7 ms)\
+Query: **function-info** (17 ms)\
 &nbsp;&nbsp;&nbsp;╰ **base** _(x, pos, envir, mode, inherits)_ _(R/get.R:26)_\
 &nbsp;&nbsp;&nbsp;╰ **config** _(value, config, file, use_parent)_ _(R/get.R:43)_\
+&nbsp;&nbsp;&nbsp;╰ **BiocGenerics** _(R/get.R:-1)_\
 &nbsp;&nbsp;&nbsp;╰ **crmPack**\
 &nbsp;&nbsp;&nbsp;╰ **ale** _(obj, ...)_ _(R/000-startup.R:52)_\
+&nbsp;&nbsp;&nbsp;╰ **AnnotationDbi** _(x, pos, envir, mode, inherits)_ _(R/Bimap-envirAPI.R:106)_\
 &nbsp;&nbsp;&nbsp;╰ _flowR built-in_ **base::get** [function] _processor builtin:get, eval eval:get, eval_\
 &nbsp;&nbsp;&nbsp;╰ _flowR built-in_ **config::get** [function] _processor builtin:d-ra, file, reads_
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
 ```json
-{"function-info":{".meta":{},"name":"get","packages":[{"package":"base","exported":true,"parameters":["x","pos","envir","mode","inherits"],"file":"R/get.R","line":26},{"package":"config","exported":true,"parameters":["value","config","file","use_parent"],"file":"R/get.R","line":43},{"package":"crmPack","exported":true,"parameters":[],"line":-1},{"package":"ale","exported":true,"parameters":["obj","..."],"file":"R/000-startup.R","line":52}],"builtin":[{"kind":"function","namespace":"base","processor":"builtin:get","assumePrimitive":false,"evalHandler":"eval:get","tags":["eval"],"configKeys":["keepEnvironment","props","tags","sig","guards"]},{"kind":"function","namespace":"config","processor":"builtin:d-ra","assumePrimitive":false,"tags":["file","reads"],"configKeys":["libFn","tags","sig"]}]},".meta":{}}
+{"function-info":{".meta":{},"name":"get","packages":[{"package":"base","exported":true,"parameters":["x","pos","envir","mode","inherits"],"file":"R/get.R","line":26},{"package":"config","exported":true,"parameters":["value","config","file","use_parent"],"file":"R/get.R","line":43},{"package":"BiocGenerics","exported":true,"parameters":[],"file":"R/get.R","line":-1},{"package":"crmPack","exported":true,"parameters":[],"line":-1},{"package":"ale","exported":true,"parameters":["obj","..."],"file":"R/000-startup.R","line":52},{"package":"AnnotationDbi","exported":true,"parameters":["x","pos","envir","mode","inherits"],"file":"R/Bimap-envirAPI.R","line":106}],"builtin":[{"kind":"function","namespace":"base","processor":"builtin:get","assumePrimitive":false,"evalHandler":"eval:get","tags":["eval"],"configKeys":["keepEnvironment","props","tags","sig","guards"]},{"kind":"function","namespace":"config","processor":"builtin:d-ra","assumePrimitive":false,"tags":["file","reads"],"configKeys":["libFn","tags","sig"]}]},".meta":{}}
 ```
 
 </details>
@@ -138,7 +142,7 @@ x <- 1
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **function-info** (2 ms)\
+Query: **function-info** (1 ms)\
 &nbsp;&nbsp;&nbsp;╰ _No package or built-in definition known for my_helper_
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>

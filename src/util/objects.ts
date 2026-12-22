@@ -34,16 +34,7 @@ export function deepMergeObject<T extends Mergeable>(base: OrReadonly<T>, addon?
 export function deepMergeObject(base: Mergeable, addon: Mergeable): Mergeable;
 export function deepMergeObject(base?: Mergeable, addon?: Mergeable): Mergeable | undefined;
 export function deepMergeObject(base?: Mergeable, addon?: Mergeable): Mergeable | undefined {
-	if(!base) {
-		return addon;
-	} else if(!addon) {
-		return base;
-	} else if(typeof base !== 'object' || typeof addon !== 'object') {
-		// this case should be guarded by type guards, but in case we do not know
-		throw new Error('illegal types for deepMergeObject!');
-	}
-
-	return deepMergeObjectCore(base, addon, false);
+	return deepMergeGuarded(base, addon, false);
 }
 
 /**
@@ -102,16 +93,20 @@ function deepMergeObjectWithResult(addon: MergeableRecord, base: MergeableRecord
 export function deepMergeObjectInPlace<T extends Mergeable>(base: T, addon?: DeepPartial<T> | Partial<T>): T;
 export function deepMergeObjectInPlace<T extends Mergeable>(base: T | undefined, addon?: DeepPartial<T> | Partial<T>): T | undefined;
 export function deepMergeObjectInPlace(base?: Mergeable, addon?: Mergeable): Mergeable | undefined {
+	return deepMergeGuarded(base, addon, true);
+}
+
+function deepMergeGuarded(base: Mergeable | undefined, addon: Mergeable | undefined, inPlace: boolean): Mergeable | undefined {
 	if(!base) {
 		return addon;
 	} else if(!addon) {
 		return base;
 	} else if(typeof base !== 'object' || typeof addon !== 'object') {
 		// this case should be guarded by type guards, but in case we do not know
-		throw new Error('illegal types for deepMergeObjectInPlace!');
+		throw new Error('illegal types for deepMergeObject!');
 	}
 
-	return deepMergeObjectCore(base, addon, true);
+	return deepMergeObjectCore(base, addon, inPlace);
 }
 
 function assertSameType(base: unknown, addon: unknown): void {

@@ -13,7 +13,7 @@ import { DfEdge, EdgeType } from '../../../dataflow/graph/edge';
 import type { BasicQueryData } from '../../base-query-format';
 import { metaSince } from '../../query-meta';
 import { compactRecord } from '../../../util/objects';
-import { type DependencyInfoLinkAttachedInfo, DependencyInfoLinkConstraint, type FunctionInfo } from './function-info/function-info';
+import { type DependencyInfoLinkAttachedInfo, DependencyInfoLinkConstraint, type FunctionInfo, type FunctionArgInfo } from './function-info/function-info';
 import { CallTargets } from '../call-context-query/identify-link-to-last-call-relation';
 import { getArgumentStringValue, type OpenedResources } from '../../../dataflow/eval/resolve/resolve-argument';
 import type { DataflowInformation } from '../../../dataflow/info';
@@ -341,14 +341,15 @@ function getResults(categories: Record<DependencyCategoryName, DependencyCategor
 			const args = argsIn();
 			const linkedArgs = linkedIn(args);
 			const linked = linkedIds?.map(linkedId => typeof linkedId === 'object' ? linkedId.id : linkedId);
+			const valuesOf = (spec: FunctionArgInfo) => getArgumentStringValue(vars, dfg, vertex, spec.argIdx, spec.argName, spec.resolveValue, ictx, formals)
+				?.values().flatMap(v => Array.from(v)).toArray() ?? [];
 			const ignoreOnArgVal = () => {
 				if(info.ignoreIf !== 'arg-true' && info.ignoreIf !== 'arg-false') {
 					return false;
 				}
 				const margs = info.additionalArgs?.val;
 				guard(margs, 'Need additional argument val when checking for arg-true');
-				const valArgs = getArgumentStringValue(vars, dfg, vertex, margs.argIdx, margs.argName, margs.resolveValue, ictx, formals);
-				const valValues = valArgs?.values().flatMap(v => Array.from(v)).toArray() ?? [];
+				const valValues = valuesOf(margs);
 				/* ignore only if every value is the one the check asks for */
 				const ignoredValue = info.ignoreIf === 'arg-true' ? 'TRUE' : 'FALSE';
 				return valValues.length > 0 && valValues.every(v => v === ignoredValue);
@@ -372,10 +373,8 @@ function getResults(categories: Record<DependencyCategoryName, DependencyCategor
 				const margs = info.additionalArgs?.mode;
 				guard(margs, 'Need additional argument mode when checking for mode');
 				const modes = info.ignoreIf === 'mode-only-read' ? readOnlyModes : writeOnlyModes;
-				const modeArgs = getArgumentStringValue(vars, dfg, vertex, margs.argIdx, margs.argName, margs.resolveValue, ictx, formals);
-				const modeValues = modeArgs?.values().flatMap(v => Array.from(v)) ?? [];
 				/* all modes are read-only (resp. write-only), so we can ignore this */
-				if(modeValues.every(m => m && modes.has(m))) {
+				if(valuesOf(margs).every(m => m && modes.has(m))) {
 					continue;
 				}
 			} else if(ignoreOnArgVal()) {

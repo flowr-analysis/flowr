@@ -1,6 +1,6 @@
-import { LintingResultCertainty, type LintingResult, type LintingRule, prettyPrint, LintingRuleCertainty } from '../linter-format';
+import { type LintingResult, type LintingRule, prettyPrint, LintingRuleCertainty } from '../linter-format';
 import type { MergeableRecord } from '../../util/objects';
-import { SourceLocation } from '../../util/range';
+import { at } from '../linter-util';
 import { LintingRuleTag } from '../linter-tags';
 import { FileRole } from '../../project/context/flowr-file';
 import { FlowrDescriptionFile } from '../../project/plugins/file-plugins/files/flowr-description-file';
@@ -30,12 +30,7 @@ export const SOFTWARE_HAS_LICENSE = {
 				}
 			}
 		}
-		const results: SoftwareHasLicenseResult[] = hasLicense ? [] : [{
-			certainty:  LintingResultCertainty.Certain,
-			involvedId: undefined,
-			loc:        SourceLocation.invalid(),
-			message:    'No license found in the project'
-		}];
+		const results: SoftwareHasLicenseResult[] = hasLicense ? [] : [{ ...at(undefined), message: 'No license found in the project' }];
 		return { results, '.meta': {} };
 	},
 	prettyPrint: prettyPrint(

@@ -50,7 +50,7 @@ export interface FlowrSearchGetFilter extends Record<string, unknown> {
 	 * @example
 	 * ```ts
 	 * // matches all files in any 'tests' folder
-	 * filePathRegex: '.*\\tests\\.*'
+	 * filePathRegex: '.*[/]tests/.*'
 	 * // matches all files named 'myfile.R' in any folder
 	 * filePathRegex: '.*\\/myfile\\.R$'
 	 * // matches only inline code

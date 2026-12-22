@@ -14,6 +14,7 @@ import { retrieveNormalizedAstFromRCode, retrieveNumberOfRTokensOfLastParse } fr
 import { arraySum } from '../../../util/collections/arrays';
 import type { RShellEngineConfig } from '../../../config';
 import { DataFrameOperationNames } from '../../../abstract-interpretation/data-frame/semantics';
+import { Record } from '../../../util/record';
 
 const tempfile = (() => {
 	let _tempfile: tmp.FileResult | undefined = undefined;
@@ -219,20 +220,7 @@ export async function summarizeSlicerStats(
 			sliceTimePer100Lines:         summarizeMeasurement(sliceTimesPer100Lines),
 			reconstructTimePer100Lines:   summarizeMeasurement(reconstructTimesPer100Lines),
 			totalPerSliceTimePer100Lines: summarizeMeasurement(totalTimesPer100Lines),
-			sliceSize:                    {
-				lines:                             summarizeMeasurement(sliceSize.lines),
-				nonEmptyLines:                     summarizeMeasurement(sliceSize.nonEmptyLines),
-				characters:                        summarizeMeasurement(sliceSize.characters),
-				charactersNoComments:              summarizeMeasurement(sliceSize.charactersNoComments),
-				nonWhitespaceCharacters:           summarizeMeasurement(sliceSize.nonWhitespaceCharacters),
-				nonWhitespaceCharactersNoComments: summarizeMeasurement(sliceSize.nonWhitespaceCharactersNoComments),
-				linesWithAutoSelected:             summarizeMeasurement(sliceSize.linesWithAutoSelected),
-				tokens:                            summarizeMeasurement(sliceSize.tokens),
-				tokensNoComments:                  summarizeMeasurement(sliceSize.tokensNoComments),
-				normalizedTokens:                  summarizeMeasurement(sliceSize.normalizedTokens),
-				normalizedTokensNoComments:        summarizeMeasurement(sliceSize.normalizedTokensNoComments),
-				dataflowNodes:                     summarizeMeasurement(sliceSize.dataflowNodes)
-			}
+			sliceSize:                    Record.mapProps(sliceSize, v => summarizeMeasurement(v))
 		},
 		dataFrameShape: stats.dataFrameShape ? summarizeDfShapeStats(stats.dataFrameShape) : undefined
 	};
@@ -304,29 +292,20 @@ export function summarizeSummarizedMeasurement(data: SummarizedMeasurement[]): S
 	return { min, max, median, mean, std, total };
 }
 
-/** Summarizes the given reductions of summarized measurements. */
-export function summarizeSummarizedReductions(reductions: Reduction<SummarizedMeasurement>[]): Reduction<SummarizedMeasurement> {
-	return {
-		numberOfDataflowNodes:           summarizeSummarizedMeasurement(reductions.map(r => r.numberOfDataflowNodes)),
-		numberOfLines:                   summarizeSummarizedMeasurement(reductions.map(r => r.numberOfLines)),
-		numberOfCharacters:              summarizeSummarizedMeasurement(reductions.map(r => r.numberOfCharacters)),
-		numberOfNonWhitespaceCharacters: summarizeSummarizedMeasurement(reductions.map(r => r.numberOfNonWhitespaceCharacters)),
-		numberOfLinesNoAutoSelection:    summarizeSummarizedMeasurement(reductions.map(r => r.numberOfLinesNoAutoSelection)),
-		numberOfNormalizedTokens:        summarizeSummarizedMeasurement(reductions.map(r => r.numberOfNormalizedTokens)),
-		numberOfRTokens:                 summarizeSummarizedMeasurement(reductions.map(r => r.numberOfRTokens))
-	};
+/** Each of the fields `keys` of the objects `of` summarized by `summarize`. */
+export function summarizeFields<O, K extends keyof O, R>(of: readonly O[], keys: readonly K[], summarize: (values: O[K][]) => R): Record<K, R> {
+	return Object.fromEntries(keys.map(k => [k, summarize(of.map(o => o[k]))])) as Record<K, R>;
 }
 
-function summarizeReductions(reductions: Reduction<number | undefined>[]): Reduction<SummarizedMeasurement> {
-	return {
-		numberOfLines:                   summarizeMeasurement(reductions.map(r => r.numberOfLines).filter(isNotUndefined)),
-		numberOfLinesNoAutoSelection:    summarizeMeasurement(reductions.map(r => r.numberOfLinesNoAutoSelection).filter(isNotUndefined)),
-		numberOfCharacters:              summarizeMeasurement(reductions.map(r => r.numberOfCharacters).filter(isNotUndefined)),
-		numberOfNonWhitespaceCharacters: summarizeMeasurement(reductions.map(r => r.numberOfNonWhitespaceCharacters).filter(isNotUndefined)),
-		numberOfRTokens:                 summarizeMeasurement(reductions.map(r => r.numberOfRTokens).filter(isNotUndefined)),
-		numberOfNormalizedTokens:        summarizeMeasurement(reductions.map(r => r.numberOfNormalizedTokens).filter(isNotUndefined)),
-		numberOfDataflowNodes:           summarizeMeasurement(reductions.map(r => r.numberOfDataflowNodes).filter(isNotUndefined))
-	};
+const ReductionKeys = ['numberOfLines', 'numberOfLinesNoAutoSelection', 'numberOfCharacters', 'numberOfNonWhitespaceCharacters', 'numberOfRTokens', 'numberOfNormalizedTokens', 'numberOfDataflowNodes'] as const;
+
+/** Summarizes the given reductions of summarized measurements. */
+export function summarizeSummarizedReductions(reductions: readonly Reduction<SummarizedMeasurement>[]): Reduction<SummarizedMeasurement> {
+	return summarizeFields(reductions, ReductionKeys, summarizeSummarizedMeasurement);
+}
+
+function summarizeReductions(reductions: readonly Reduction<number | undefined>[]): Reduction<SummarizedMeasurement> {
+	return summarizeFields(reductions, ReductionKeys, v => summarizeMeasurement(v.filter(isNotUndefined)));
 }
 
 /** Summarizes the given times per token by calculating the min, max, median, mean, and standard deviation for each measurement. */

@@ -66,15 +66,6 @@ function getFirstByLocation(elements: FlowrSearchElement<ParentInformation>[]): 
 	return pickByLocation(elements, comparison => comparison < 0);
 }
 
-/* later we can add something like sort partially to get the first k elements */
-function sortFully(elements: FlowrSearchElement<ParentInformation>[]): FlowrSearchElement<ParentInformation>[] {
-	return elements.sort(compareByLocation);
-}
-
-function getLastByLocation(elements: FlowrSearchElement<ParentInformation>[]): FlowrSearchElement<ParentInformation> | undefined {
-	return pickByLocation(elements, comparison => comparison > 0);
-}
-
 /** wraps the picked element, dropping it if there is none (e.g., when picking from an empty set) */
 function asSingleton(element: FlowrSearchElement<ParentInformation> | undefined): FlowrSearchElement<ParentInformation>[] {
 	return element === undefined ? [] : [element];
@@ -92,18 +83,18 @@ function getFirst<Elements extends FlowrSearchElement<ParentInformation>[], FSE 
 
 function getLast<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
 	data: ReadonlyFlowrAnalysisProvider, elements: FSE): CascadeEmpty<Elements, [LastOfArray<Elements>]> {
-	return elements.mutate(e => asSingleton(getLastByLocation(e)) as Elements) as unknown as CascadeEmpty<Elements, [LastOfArray<Elements>]>;
+	return elements.mutate(e => asSingleton(pickByLocation(e, comparison => comparison > 0)) as Elements) as unknown as CascadeEmpty<Elements, [LastOfArray<Elements>]>;
 }
 
 function getIndex<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
 	data: ReadonlyFlowrAnalysisProvider, elements: FSE, { index }: { index: number }): CascadeEmpty<Elements, [Elements[number]]> {
-	return elements.mutate(e => asSingleton(sortFully(e)[index]) as Elements) as unknown as CascadeEmpty<Elements, [Elements[number]]>;
+	return elements.mutate(e => asSingleton(e.sort(compareByLocation)[index]) as Elements) as unknown as CascadeEmpty<Elements, [Elements[number]]>;
 }
 
 function getSelect<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
 	data: ReadonlyFlowrAnalysisProvider, elements: FSE, { select }: { select: number[] }): CascadeEmpty<Elements, Elements> {
 	return elements.mutate(e => {
-		sortFully(e);
+		e.sort(compareByLocation);
 		return select.map(i => e[i]).filter(isNotUndefined) as Elements;
 	}) as unknown as CascadeEmpty<Elements, Elements>;
 }
@@ -118,12 +109,12 @@ function getTail<Elements extends FlowrSearchElement<ParentInformation>[], FSE e
 
 function getTake<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
 	data: ReadonlyFlowrAnalysisProvider, elements: FSE, { count }: { count: number }): CascadeEmpty<Elements, TailOfArray<Elements>> {
-	return elements.mutate(e => sortFully(e).slice(0, count) as Elements) as unknown as CascadeEmpty<Elements, TailOfArray<Elements>>;
+	return elements.mutate(e => e.sort(compareByLocation).slice(0, count) as Elements) as unknown as CascadeEmpty<Elements, TailOfArray<Elements>>;
 }
 
 function getSkip<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
 	data: ReadonlyFlowrAnalysisProvider, elements: FSE, { count }: { count: number }): CascadeEmpty<Elements, TailOfArray<Elements>> {
-	return elements.mutate(e => sortFully(e).slice(count) as Elements) as unknown as CascadeEmpty<Elements, TailOfArray<Elements>>;
+	return elements.mutate(e => e.sort(compareByLocation).slice(count) as Elements) as unknown as CascadeEmpty<Elements, TailOfArray<Elements>>;
 }
 
 async function getFilter<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(

@@ -1,5 +1,5 @@
 import type { SummarizedDfShapeStats, SummarizedSlicerStats, UltimateSlicerStats } from '../data';
-import { summarizeSummarizedReductions, summarizeSummarizedMeasurement, summarizeSummarizedTimePerToken, summarizeTimePerToken } from '../first-phase/process';
+import { summarizeSummarizedReductions, summarizeSummarizedMeasurement, summarizeSummarizedTimePerToken, summarizeTimePerToken, summarizeFields } from '../first-phase/process';
 import { DefaultMap } from '../../../util/collections/defaultmap';
 import { type SummarizedMeasurement, summarizeMeasurement } from '../../../util/summarizer';
 import { guard, isNotUndefined } from '../../../util/assert';
@@ -21,11 +21,6 @@ function allKeys<T>(): <const K extends readonly (keyof T)[]>(keys: [keyof T] ex
 const InputKeys = allKeys<SlicerStatsInput>()(['numberOfLines', 'numberOfNonEmptyLines', 'numberOfCharacters', 'numberOfCharactersNoComments', 'numberOfNonWhitespaceCharacters',
 	'numberOfNonWhitespaceCharactersNoComments', 'numberOfRTokens', 'numberOfRTokensNoComments', 'numberOfNormalizedTokens', 'numberOfNormalizedTokensNoComments']);
 const DataflowKeys = allKeys<SlicerStatsDataflow>()(['numberOfNodes', 'numberOfFunctionDefinitions', 'numberOfCalls', 'numberOfEdges', 'numberOfControlFlowEdges', 'sizeOfObject']);
-
-/** Each of the fields `keys` of the objects `of` summarized by `summarize`. */
-function summarizeFields<O, K extends keyof O, R>(of: readonly O[], keys: readonly K[], summarize: (values: O[K][]) => R): Record<K, R> {
-	return Object.fromEntries(keys.map(k => [k, summarize(of.map(o => o[k]))])) as Record<K, R>;
-}
 
 /** The fields of a data frame shape summary in the order they are written, `perOperationNumber` aside; a few are summed or are summaries already. */
 const DfShapeKeys = allKeys<Omit<SummarizedDfShapeStats, 'perOperationNumber'>>()([

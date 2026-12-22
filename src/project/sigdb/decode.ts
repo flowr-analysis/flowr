@@ -133,11 +133,7 @@ export function decodeFunction(strings: SigDict, blob: Readonly<PkgBlob>, fnIdx:
 		const [n, props, def] = Array.isArray(p) ? [p[0], p[1], p.length === 3 ? p[2] : -1] : [p, 0, -1];
 		return compactRecord({ name: strings.at(n), props, default: def >= 0 ? strings.at(def) : undefined });
 	});
-	let callees: string[] = [];
-	if(cgIdx >= 0) {
-		let prev = 0;
-		callees = blob.cgs[cgIdx].map(d => strings.at(prev += d));
-	}
+	const callees = cgIdx >= 0 ? deltaDecode(blob.cgs[cgIdx]).map(d => strings.at(d)) : [];
 	return compactRecord({
 		name,
 		topic:      topicIdx !== undefined && topicIdx >= 0 ? strings.at(topicIdx) : undefined,
@@ -160,9 +156,8 @@ export function decodeNatives(strings: SigDict, blob: Readonly<PkgBlob>, ver: st
 		return [];
 	}
 	const out: SigNativeRoutineInfo[] = [];
-	let prev = 0;
-	for(const delta of list) {
-		const rec = pool[prev += delta];
+	for(const idx of deltaDecode(list)) {
+		const rec = pool[idx];
 		if(rec === undefined) {
 			continue;
 		}
@@ -218,9 +213,8 @@ export function decodeClasses(strings: SigDict, blob: Readonly<PkgBlob>, ver: st
 		return [];
 	}
 	const out: SigClassInfo[] = [];
-	let prev = 0;
-	for(const delta of list) {
-		const rec = pool[prev += delta];
+	for(const idx of deltaDecode(list)) {
+		const rec = pool[idx];
 		if(rec === undefined) {
 			continue;
 		}
@@ -240,18 +234,16 @@ export function decodeClasses(strings: SigDict, blob: Readonly<PkgBlob>, ver: st
 	return out;
 }
 
-/** the function indices of a blob version (undoing the delta encoding) */
+/** undoes the delta encoding of an index list */
+export function deltaDecode(list: readonly number[]): number[] {
+	let prev = 0;
+	return list.map(d => prev += d);
+}
+
+/** the function indices of a blob version */
 export function versionFnIndices(blob: Readonly<PkgBlob>, ver: string): number[] | undefined {
 	const list = blob.versions[ver];
-	if(list === undefined) {
-		return undefined;
-	}
-	const out: number[] = [];
-	let prev = 0;
-	for(const d of list) {
-		out.push(prev += d);
-	}
-	return out;
+	return list && deltaDecode(list);
 }
 
 /**

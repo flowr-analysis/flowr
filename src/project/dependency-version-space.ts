@@ -29,6 +29,7 @@ import { arraySum, uniqueArray } from '../util/collections/arrays';
 import { memoize } from '../util/collections/defaultmap';
 import { isNotUndefined } from '../util/assert';
 import { Record } from '../util/record';
+import { UnionFind } from '../util/collections/union-find';
 
 
 /** the pseudo-package standing for the analyzed project itself, never one of its own dependencies */
@@ -859,14 +860,12 @@ function compatibilityMatrix(c: FactorCoupling, factors: readonly CountFactor[],
 export function countRunnableCombinations(space: VersionSpace, factors: readonly CountFactor[]): CountedCombinations {
 	const requirements = factors.map(f => factorRequirements(space, f));
 	const found = factors.flatMap((_, a) => factors.slice(a + 1).map((_, k) => coupleFactors(a, a + 1 + k, factors, requirements))).filter(isNotUndefined);
-	const parent = factors.map((_, i) => i);
-	const find = (i: number): number => parent[i] === i ? i : (parent[i] = find(parent[i]));
+	const sets = new UnionFind(factors.length);
 	const tree: (FactorCoupling & { ok: boolean[][] })[] = [];
 	const couplings = found.sort((x, y) => Number(y.always) - Number(x.always)).map(c => {
-		const [ra, rb] = [find(c.a), find(c.b)];
-		const counted = ra !== rb;
+		const counted = sets.find(c.a) !== sets.find(c.b);
 		if(counted) {
-			parent[ra] = rb;
+			sets.join(c.a, c.b);
 			tree.push({ ...c, ok: compatibilityMatrix(c, factors, requirements) });
 		}
 		return { a: factors[c.a].name, b: factors[c.b].name, always: c.always, counted };

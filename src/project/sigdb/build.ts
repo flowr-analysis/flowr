@@ -11,7 +11,7 @@ import {
 	type PkgBlob, type Sig, type SigDb, type SigDbFeatures, type SigDbPkgMeta, type SigDbPkgMetaIndex, type SigDbShard, type SigDbTier,
 	type SigClass, type SigClassInfo, type SigDep, type SigDependencyInfo, type SigFn, type SigFunctionInfo, type SigParamInfo, type SigVersionInfo } from './schema';
 import { RVersion } from '../../util/r-version';
-import { blobTuple } from './decode';
+import { deltaDecode, blobTuple } from './decode';
 import type { StatedGuards } from '../../dataflow/fn/guards/built-in-guards';
 import { contentHash, dictionaryHash, shardHash } from './hash';
 import { encodeIndex, type ByteRange, type SigDbIndex, type SigShardIndexWire } from './index-format';
@@ -506,13 +506,7 @@ function mapStringRefs(blob: PkgBlob, map: (i: number) => number): void {
 		}
 	}
 	for(let c = 0; c < blob.cgs.length; c++) {
-		const idxs: number[] = [];
-		let prev = 0;
-		for(const d of blob.cgs[c]) {
-			prev += d;
-			idxs.push(at(prev));
-		}
-		blob.cgs[c] = deltaEncode(idxs.sort((x, y) => x - y));
+		blob.cgs[c] = deltaEncode(deltaDecode(blob.cgs[c]).map(d => at(d)).sort((x, y) => x - y));
 	}
 	for(const f of blob.fns) {
 		f[0] = at(f[0]);

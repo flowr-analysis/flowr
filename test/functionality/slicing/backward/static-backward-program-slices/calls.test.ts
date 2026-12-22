@@ -1363,6 +1363,8 @@ describe('Calls checked against R', withTreeSitter(parser => {
 		['the time zone variable changes formatting', 'Sys.setenv(TZ = "UTC")\nprint(format(as.POSIXct(0, origin = "1970-01-01"), "%H"))'],
 		['a global binding shadows an attached list', 'attach(list(zz = 4))\nzz <- 1\nr <- zz\nprint(r)', 'attach'],
 		['an attached list binds its names', 'attach(list(zz = 4))\nr <- zz\nprint(r)'],
+		['an attached variable without functions brings no methods', 'v <- 1:3\nd <- list(a = v, b = list(1, "x"))\nattach(d)\nb <- nchar("q")\nw <- 2\nprint(w)', 'nchar'],
+		['nor does an attached data frame', 'd <- data.frame(a = 1:3)\nattach(d)\nb <- nchar("q")\nprint(sum(a))', 'nchar'],
 		['a super-assignment of a nested function stays in its caller', 'f <- function() { v <- 0; g <- function() v <<- 5; g(); v }\nv <- 1\nprint(f())', 'v <- 1'],
 		['detach removes the attached list on top', 'attach(list(zz = 4))\nattach(list(zz = 5))\ndetach()\nprint(zz)'],
 		['detach by name removes that list', 'attach(list(zz = 4), name = "a")\nattach(list(zz = 5), name = "b")\ndetach("b")\nprint(zz)'],

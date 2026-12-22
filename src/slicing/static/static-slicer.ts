@@ -1,5 +1,6 @@
 import { AmbientStateName } from '../../dataflow/environments/ambient-state-name';
 import type { BrandedIdentifier } from '../../dataflow/environments/identifier';
+import { Relation } from '../../util/collections/relation';
 import { assertUnreachable, guard } from '../../util/assert';
 import { slicerLogger } from '../slicer-logger';
 import type { NodeToSlice, SliceResult } from './slicer-types';
@@ -81,7 +82,7 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 	// enclosing function definitions whose callees still need to be considered, mapped to the env to enqueue them in
 	const pendingCalleeBoundaries = new Map<NodeId, [REnvironmentInformation, string]>();
 	const resolvedCalleeBoundaries = new Set<NodeId>();
-	/* a body entered through a call gets its arguments from that call, so only bodies the slice starts in open their callers */
+	/* a body entered through a call gets its arguments from that call, so only bodies the slice starts in (or, forward, reaches past their parameters) open their callers */
 	const openedBodies = new Set<NodeId>();
 	function openBodiesAround(from: NodeId): void {
 		for(let fn = RNode.findEnclosing(from, idMap, RFunctionDefinition.is); fn !== undefined; fn = RNode.strictlyEnclosingFunction(fn, idMap)) {
@@ -89,11 +90,18 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 		}
 	}
 	const graph = sliceGraph ?? (direction === SliceDirection.Forward ? Dataflow.invertGraph(info.graph, ctx.env.makeCleanEnv()) : info.graph);
+	/* a dice hands in an inverted graph, so it slices forward as well */
+	const forward = direction === SliceDirection.Forward || sliceGraph !== undefined;
+	const controlled = forward ? controlledBy(graph) : undefined;
+	/* forward, what waits for the body of a function to open: the holders of its definition and the calls its results return to */
+	const withheld = new Map<NodeId, NodeId[]>();
+	const holders = new Set<NodeId>();
 	const defaults = direction === SliceDirection.Backward && sliceGraph === undefined ? new UnusedDefaults(graph, idMap, ctx, openedBodies) : undefined;
 	const emptyEnv = ctx.env.makeCleanEnv();
 	const basePrint = ctx.env.getCleanEnvFingerprint();
 	const queue = new VisitingQueue(options.threshold ?? 75, cache, graph, ctx.gas.scope(options.gas), [emptyEnv, basePrint]);
 	const enclosingHandled = new Set<NodeId | undefined>();
+	const promisesHandled = new Set<NodeId>();
 	const callSigs: Parameters<typeof deferringCall>[3] = new Map();
 	/* the unknown side effects every slice keeps are seeds as well, so what they reach is not cut off as running too late */
 	const effects = [...graph.unknownSideEffects].filter((id): id is NodeId => typeof id !== 'object');
@@ -207,10 +215,17 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 			ruledOut = ruledOutInSlice(perCall, strictlyEnclosing, info.graph, queue, openedBodies);
 		}
 		const dispatched = ruledOut === undefined ? reachable : withoutTypes(reachable, methodOnlyEdges(info.graph, id, ruledOut));
-		const currentEdges = defaults === undefined ? dispatched : withoutTypes(dispatched, defaults.unusedEdges(current, currentVertex));
 		if(!enclosingHandled.has(strictlyEnclosing)) {
 			enclosingHandled.add(strictlyEnclosing);
-			definitionWithHolders(strictlyEnclosing, idMap, graph, trackCallees ? undefined : openedBodies).forEach(outer => enqueue(outer, emptyEnv, basePrint));
+			const outer = definitionWithHolders(strictlyEnclosing, idMap, graph, trackCallees ? undefined : openedBodies);
+			/* forward, nothing follows the holders, so the names they bind come with them */
+			const bound = forward ? outer.flatMap(o => Dataflow.targetsOf(info.graph, o, EdgeType.Returns)).filter(t => DfgVertex.isVariableDefinition(graph.getVertex(t))) : [];
+			for(const holder of [...outer, ...bound]) {
+				if(forward && strictlyEnclosing !== undefined && withhold(strictlyEnclosing, holder)) {
+					holders.add(holder);
+				}
+				enqueue(holder, emptyEnv, basePrint);
+			}
 		}
 		// includeCallees: note the enclosing function definition (if any) so its callees can be considered once the body slice is complete
 		if(trackCallees) {
@@ -228,6 +243,11 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 				queue.add(cd.id, baseEnvironment, baseEnvFingerprint, false);
 			}
 		}
+		if(onlyForSideEffects && holders.has(id)) {
+			return;
+		}
+		const currentEdges = forward ? withinCalls(current, strictlyEnclosing, dispatched)
+			: defaults === undefined ? dispatched : withoutTypes(dispatched, defaults.unusedEdges(current, currentVertex));
 		/* code a call quotes or calls runs where and when that call says, so the call stays with it */
 		const deferring = deferringCall(id, info, idMap, callSigs);
 		if(deferring !== undefined) {
@@ -247,10 +267,11 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 		if(RSymbol.is(read)) {
 			enqueue(RNode.topLevelStatement(read, idMap).info.id, baseEnvironment, baseEnvFingerprint);
 		}
-		/* a call or a definition within a promise runs only when the promise is forced, within captured code only when it is evaluated */
-		if(DfgVertex.isFunctionCall(currentVertex) || DfgVertex.isVariableDefinition(currentVertex)) {
-			const dependencies = FunctionSemantics.promiseDependencies(id, graph);
-			if(graph.isQuoted(id)) {
+		/* code within a promise runs only when the promise is forced, a call or a definition within captured code only when it is evaluated */
+		if(!promisesHandled.has(id)) {
+			promisesHandled.add(id);
+			const dependencies = FunctionSemantics.promiseDependencies(id, info);
+			if(!plain && graph.isQuoted(id)) {
 				dependencies.push(...FunctionSemantics.call.quoted.evaluationDependencies(graph, id));
 			}
 			for(const dep of dependencies) {
@@ -291,10 +312,11 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 				}
 			}
 		}
-		/* forward, a definition a call hands to a read in its body has both edges itself */
-		if(direction === SliceDirection.Forward) {
-			for(const target of handedOnCall(currentEdges)) {
-				queue.add(target, baseEnvironment, baseEnvFingerprint, false);
+		/* forward, what the condition of a branch changes decides whether the code under that branch runs */
+		for(const target of controlled === undefined ? [] : decidedBy(id, info.graph).flatMap(c => [...controlled.get(c) ?? []])) {
+			queue.add(target, baseEnvironment, baseEnvFingerprint, false);
+			for(const effect of Dataflow.targetsOf(graph, target, EdgeType.SideEffectOnCall)) {
+				queue.add(effect, baseEnvironment, baseEnvFingerprint, true);
 			}
 		}
 		if(!onlyForSideEffects && handleReturns(id, queue, currentEdges, baseEnvFingerprint, baseEnvironment)) {
@@ -329,6 +351,51 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 		}
 	}
 
+	/** Keeps `target` until the body of `fn` opens, `false` if it is open already. */
+	function withhold(fn: NodeId, target: NodeId): boolean {
+		if(openedBodies.has(fn)) {
+			return false;
+		}
+		const waiting = withheld.get(fn);
+		if(waiting === undefined) {
+			withheld.set(fn, [target]);
+		} else {
+			waiting.push(target);
+		}
+		return true;
+	}
+
+	/** Opens the functions around `target` which `from` is not in, as every call of them meets what `from` changes. */
+	function openBodiesFor(target: NodeId, from: NodeId): void {
+		for(let fn = RNode.strictlyEnclosingFunction(target, idMap); fn !== undefined && !RNode.isWithin(from, fn, idMap); fn = RNode.strictlyEnclosingFunction(fn, idMap)) {
+			openedBodies.add(fn);
+			withheld.get(fn)?.forEach(waiting => queue.add(waiting, emptyEnv, basePrint, false));
+			withheld.delete(fn);
+		}
+	}
+
+	/**
+	 * Forward, the `edges` without the calls a function returns to if the slice only entered it through its parameters: the call
+	 * handing over the argument is in the slice with that argument, and the others do not see it.
+	 */
+	function withinCalls({ id, baseEnvironment, envFingerprint }: NodeToSlice, enclosing: NodeId | undefined, edges: ReadonlyOutgoingEdges): ReadonlyOutgoingEdges {
+		const drop = new Map<NodeId, EdgeType>();
+		for(const [target, edge] of edges) {
+			const handedOver = DfEdge.includesType(edge, EdgeType.DefinedByOnCall);
+			if(handedOver) {
+				queue.add(target, baseEnvironment, envFingerprint, false);
+			}
+			if(RNode.strictlyEnclosingFunction(target, idMap) === enclosing) {
+				continue;
+			} else if(enclosing !== undefined && DfEdge.includesType(edge, EdgeType.Returns) && withhold(enclosing, target)) {
+				drop.set(target, edge.types);
+			} else if(handedOver ? !DfgVertex.isVariableDefinition(graph.getVertex(target)) : shouldTraverseEdge(edge) === TraverseEdge.Always) {
+				openBodiesFor(target, id);
+			}
+		}
+		return withoutTypes(edges, drop);
+	}
+
 	function resolveCalleeBoundaries(): void {
 		const boundaries = [...pendingCalleeBoundaries];
 		pendingCalleeBoundaries.clear();
@@ -344,6 +411,16 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 	const status = queue.status();
 	const result = ctx.config.solver.slicer?.autoExtend ? extendSlices(status.result, idMap) : status.result;
 	return { ...status, slicedFor: ids, result, freeNames: freeNamesOf(result, info.graph) };
+}
+
+/** What runs under each control dependency of the `graph`, but for promises, as those run with the call forcing them. */
+function controlledBy(graph: DataflowGraph): Relation<NodeId, NodeId> {
+	return Relation.fromPairs([...graph.vertices(true)].flatMap(([id, { cds }]) => (cds ?? []).filter(cd => !cd.byPromise).map(cd => [cd.id, id])));
+}
+
+/** The control dependencies `id` decides, as its value picks the branch taken after it. */
+function decidedBy(id: NodeId, graph: DataflowGraph): NodeId[] {
+	return [...graph.outgoingEdges(id)?.values() ?? []].filter(DfEdge.isControl).map(e => e.cd.id);
 }
 
 /** The `edges` without those to what `misses` names. */
@@ -384,23 +461,6 @@ function loopOfCondition(id: NodeId, idMap: AstIdMap): NodeId | undefined {
 		child = parent;
 	}
 	return undefined;
-}
-
-/** The calls handing a definition over and the reads it is handed to, if its edges have both. */
-function handedOnCall(edges: ReadonlyOutgoingEdges): NodeId[] {
-	let defines = false;
-	let definedBy = false;
-	const targets: NodeId[] = [];
-	for(const [target, e] of edges) {
-		if(DfEdge.includesType(e, EdgeType.DefinesOnCall)) {
-			defines = true;
-			targets.push(target);
-		} else if(DfEdge.includesType(e, EdgeType.DefinedByOnCall)) {
-			definedBy = true;
-			targets.push(target);
-		}
-	}
-	return defines && definedBy ? targets : [];
 }
 
 /** The top-level statement `id` is part of, as its file root and its index there. */

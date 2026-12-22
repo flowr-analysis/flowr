@@ -498,4 +498,19 @@ describe('Control flow checked against R', withTreeSitter(parser => {
 			assertSliceMatchesR(parser, name, code, { dropped });
 		}
 	});
+
+	describe('A block ending in a jump keeps only the jump', () => {
+		const jumps: readonly (readonly [name: string, code: string, dropped?: string])[] = [
+			['stop', 'x <- 1\nif(x > 5) {\n  z <- 3\n  stop()\n}\nprint(x)', 'z <- 3'],
+			['stop in a function', 'f <- function(a) {\n  if(a < 0) {\n    m <- 3\n    stop("neg")\n  }\n  sqrt(a)\n}\nprint(f(4))', 'm <- 3'],
+			['quit', 'x <- 1\nif(x > 0) {\n  z <- 3\n  quit(status = 0)\n}\nprint(x)', 'z <- 3'],
+			['break', 'x <- 1\nfor(i in 1:5) {\n  x <- x * 2\n  if(x > 5) {\n    z <- 3\n    break\n  }\n}\nprint(x)', 'z <- 3'],
+			['next', 's <- 0\nfor(i in 1:5) {\n  if(i %% 2 == 0) {\n    u <- 3\n    next\n  }\n  s <- s + i\n}\nprint(s)', 'u <- 3'],
+			['several jumps', 's <- 0\nfor(i in 1:6) {\n  if(i > 2) {\n    w <- 1\n    if(i == 4) break\n    next\n  }\n  s <- s + i\n}\nprint(s)', 'w <- 1'],
+			['what the loop leaves with', 'x <- 1\nrepeat {\n  if(x > 5) {\n    x <- 100\n    z <- 3\n    break\n  }\n  x <- x + 1\n}\nprint(x)', 'z <- 3']
+		];
+		for(const [name, code, dropped] of jumps) {
+			assertSliceMatchesR(parser, name, code, { dropped });
+		}
+	});
 }));

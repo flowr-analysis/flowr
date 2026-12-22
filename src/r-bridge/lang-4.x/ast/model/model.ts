@@ -312,6 +312,10 @@ export const RNode = {
 		}
 		return undefined;
 	},
+	/** Whether the node `id` is `ancestor` or part of it. */
+	isWithin<OtherInfo>(this: void, id: NodeId, ancestor: NodeId, idMap: AstIdMap<OtherInfo & ParentInformation>): boolean {
+		return RNode.findEnclosing(id, idMap, n => n.info.id === ancestor) !== undefined;
+	},
 	/** The function definition strictly enclosing `id`, i.e., `id` itself excluded. */
 	strictlyEnclosingFunction<OtherInfo>(this: void, id: NodeId, idMap: AstIdMap<OtherInfo & ParentInformation>): NodeId | undefined {
 		const parent = idMap.get(id)?.info.parent;

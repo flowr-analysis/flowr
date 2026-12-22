@@ -8,7 +8,7 @@ import type { AstIdMap, RNodeWithParent } from '../../r-bridge/lang-4.x/ast/mode
 import { RoleInParent, RRole } from '../../r-bridge/lang-4.x/ast/model/processing/role';
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { EmptyArgument, RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
-import { type ExitPoint, ControlDependency, ExitPointType } from '../info';
+import { type ExitPoint, ControlDependency, type DataflowInformation, ExitPointType } from '../info';
 import { errorEscapes } from '../internal/linker';
 import type { DataflowGraph } from '../graph/graph';
 import { DfEdge, EdgeType } from '../graph/edge';
@@ -19,9 +19,9 @@ import { type DataflowGraphVertexFunctionCall, type DataflowGraphVertexFunctionD
 import { RSymbol } from '../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { BuiltInProcName } from '../environments/built-in-proc-name';
-import { type ArgProps, ArgProp, CallProp, DispatchCallees, evaluatesOnlyDispatched, FnSig as Sig, SemanticCallTag } from '../environments/built-in-props';
+import { type ArgProps, ArgProp, CallProp, CallProps, DispatchCallees, evaluatesOnlyDispatched, FnSig as Sig, SemanticCallTag } from '../environments/built-in-props';
 import { type BuiltInLookup, reflectiveRolesOf } from './frame-reflection';
-import { builtInLookup } from '../environments/query-fn-props';
+import { builtInLookup, callFnProps } from '../environments/query-fn-props';
 import { DataMaskingFunctionNames } from '../environments/data-masking-functions';
 import { type BrandedIdentifier, Identifier } from '../environments/identifier';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
@@ -676,18 +676,49 @@ export function promiseForcingPoints(this: void, binding: NodeId, graph: Dataflo
 	return graph.idMap === undefined ? [] : forcingPointsOf([binding], graph, graph.idMap);
 }
 
-/** What a node within promises depends on to run: the holder of each `byPromise` dependency and where that promise may be forced. */
-export function promiseDependencies(this: void, id: NodeId, graph: DataflowGraph): NodeId[] {
-	const idMap = graph.idMap;
+/** Whether it shows when the promise `holders` keep `id` in is forced: `id` does more than compute a value, or reads what may change until then. */
+function showsWhenForced(id: NodeId, holders: readonly NodeId[], info: Pick<DataflowInformation, 'graph' | 'environment'>, idMap: AstIdMap): boolean {
+	const { graph } = info;
+	const isDefinition = (t: NodeId): boolean => DfgVertex.isVariableDefinition(graph.getVertex(t));
+	const acts = (t: NodeId): boolean => isDefinition(t) || (DfgVertex.isFunctionCall(graph.getVertex(t))
+		&& (DfgVertex.hasOrigin(graph.getVertex(t), BuiltInProcName.Return) || Dataflow.calleeIdsOf(graph, t).length > 0 || !CallProps.hasAll(callFnProps(t, info), CallProp.Pure)));
+	/* a call which only computes still runs what its arguments do, as `{ y <- 7; 2 }` does */
+	if([...RNode.collectAllIdsWithStop(idMap.get(id), RFunctionDefinition.is)].some(acts)) {
+		return true;
+	}
+	const readBy = (reader: NodeId): NodeId[] => {
+		const operands = Dataflow.targetsOf(graph, reader, EdgeType.Argument);
+		return Dataflow.targetsOf(graph, reader, EdgeType.Reads).filter(t => !NodeId.isBuiltIn(t) && !operands.includes(t) && !holders.includes(t));
+	};
+	/* what runs after `id`, or in a function it is not in, may run before the promise is forced */
+	const mayPrecede = (t: NodeId): boolean => {
+		const within = RNode.strictlyEnclosingFunction(t, idMap);
+		return NodeId.compare(t, id) > 0 || (within !== undefined && !RNode.isWithin(id, within, idMap));
+	};
+	const reads = readBy(id);
+	/* a variable defined only once has the same value wherever it has one */
+	if(reads.some(t => (reads.length > 1 || !isDefinition(t)) && mayPrecede(t))) {
+		return true;
+	}
+	/* a variable may hold an object the holder changes; what reads the ambient state has edges to its writers instead */
+	return DfgVertex.isUse(graph.getVertex(id)) && holders.some(h => readBy(h).some(t => !isDefinition(t) && mayPrecede(t))
+		|| Dataflow.sourcesOf(graph, h, EdgeType.SideEffectOnCall).some(t => (graph.ambientAccessOf(t)?.writes.size ?? 0) === 0));
+}
+
+/** What a node within promises depends on to run: the holder of each `byPromise` dependency and, if that shows, where that promise may be forced. */
+export function promiseDependencies(this: void, id: NodeId, info: Pick<DataflowInformation, 'graph' | 'environment'>): NodeId[] {
+	const { graph } = info;
+	const { idMap } = graph;
 	const found: NodeId[] = [];
-	if(idMap === undefined) {
+	const vertex = graph.getVertex(id);
+	const holders = vertex?.cds?.filter(cd => cd.byPromise).map(cd => cd.id) ?? [];
+	if(idMap === undefined || holders.length === 0) {
 		return found;
 	}
-	for(const cd of graph.getVertex(id)?.cds ?? []) {
-		if(cd.byPromise === true) {
-			const forcing = forcingPointsOfPromise(cd.id, id, graph, idMap);
-			found.push(...DfgVertex.isFunctionCall(graph.getVertex(cd.id)) ? [cd.id] : [], ...forcing, ...forcing.flatMap(at => catchersOf(at, idMap, graph)));
-		}
+	const shows = showsWhenForced(id, holders, info, idMap);
+	for(const holder of shows || DfgVertex.isFunctionCall(vertex) ? holders : []) {
+		const forcing = shows ? forcingPointsOfPromise(holder, id, graph, idMap) : [];
+		found.push(...DfgVertex.isFunctionCall(graph.getVertex(holder)) ? [holder] : [], ...forcing, ...forcing.flatMap(at => catchersOf(at, idMap, graph)));
 	}
 	return found;
 }

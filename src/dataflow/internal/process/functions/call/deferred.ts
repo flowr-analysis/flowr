@@ -10,6 +10,7 @@ import { type DataflowGraphVertexFunctionDefinition, DfgVertex, VertexType } fro
 import type { ControlFlowGraph } from '../../../../../control-flow/control-flow-graph';
 import { firstOnSomePath, reachableFrom, reachableTo, someAlwaysBefore } from '../../../../../control-flow/happens-before';
 import { RSymbol } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
+import { RString } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { getAllLinkedFunctionDefinitions, linkCallToFunctions } from '../../../linker';
 import { RFunctionDefinition } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { BuiltInProcName } from '../../../../environments/built-in-proc-name';
@@ -69,6 +70,9 @@ function touchedWithin<Info>(expr: NodeId, idMap: AstIdMap<Info & ParentInformat
 				touched.push({ call: true, id: inner.info.id, name: Identifier.getName(inner.functionName.content) });
 			} else if(RSymbol.is(inner) && !callees.has(inner.info.id)) {
 				touched.push({ call: false, id: inner.info.id, name: Identifier.getName(inner.content) });
+			} else if(RString.is(inner)) {
+				/* `assign("x", 1)` binds what the string names */
+				touched.push({ call: false, id: inner.info.id, name: Identifier.getName(Identifier.make(inner.content.str)) });
 			}
 			return false;
 		});

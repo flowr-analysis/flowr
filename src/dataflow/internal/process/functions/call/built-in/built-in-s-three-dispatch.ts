@@ -17,6 +17,7 @@ import { BuiltInProcName } from '../../../../../environments/built-in-proc-name'
 import { ControlFlow } from '../../../../control-flow';
 import { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
+import { Resolve } from '../../../../../environments/resolve-helper';
 import { DotsParameterName } from '../../../../../../util/arg-matching';
 
 /** e.g. UseMethod(generic, object) */
@@ -109,6 +110,9 @@ export function processS3Dispatch<OtherInfo>(
 	dfGeneric.graph.addEdge(generic.info.id, rootId, EdgeType.Reads);
 
 	const graph = dfObj.graph.mergeWith(dfGeneric.graph);
+	/* without an object named, a formal the function changed before is (also) what the dispatch is on */
+	const [object] = obj === undefined ? formalReads(rootId, data) : [];
+	const changed = object?.name !== undefined && Resolve.byName(object.name, data.environment)?.some(d => d.type !== ReferenceType.Parameter) ? [object] : [];
 	const methodPrefixes = accessedIdentifiers.map(id => ({ nodeId: generic.info.id, name: id, cds: data.cds, type: ReferenceType.S3MethodPrefix }));
 	return {
 		hooks:             dfGeneric.hooks.concat(dfObj.hooks),
@@ -118,7 +122,7 @@ export function processS3Dispatch<OtherInfo>(
 		entryPoint:        rootId,
 		cfgEntry:          ControlFlow.inSequence(graph, [dfGeneric, dfObj], rootId),
 		cfgExit:           rootId,
-		in:                [...dfObj.in, ...dfGeneric.in, ...dfObj.unknownReferences, ...dfGeneric.unknownReferences, fnRef, ...methodPrefixes],
+		in:                [...dfObj.in, ...dfGeneric.in, ...dfObj.unknownReferences, ...dfGeneric.unknownReferences, fnRef, ...changed, ...methodPrefixes],
 		out:               dfGeneric.out.concat(dfObj.out),
 		unknownReferences: []
 	};

@@ -1,6 +1,6 @@
 import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { type DataflowGraph, NoEdges } from '../dataflow/graph/graph';
-import { type DFControlFlowEdge, ControlFlowEdgeTypes, DfEdge, EdgeType } from '../dataflow/graph/edge';
+import { ControlFlowEdgeTypes, DfEdge, EdgeType } from '../dataflow/graph/edge';
 import {
 	type ControlDependency,
 	type DataflowInformation,
@@ -902,8 +902,8 @@ function bodyOf(vertex: DataflowGraphVertexFunctionDefinition): NodeId[] {
 
 /** The control flow part of a dataflow edge, or `undefined` if it carries none. */
 function toCfgEdge(edge: DfEdge): CfgEdge | undefined {
-	if(DfEdge.includesType(edge, EdgeType.ControlEdge)) {
-		return CfgEdge.makeCd((edge as DFControlFlowEdge).cd);
+	if(DfEdge.isControl(edge)) {
+		return CfgEdge.makeCd(edge.cd);
 	} else if(DfEdge.includesType(edge, EdgeType.FlowEdge)) {
 		return CfgEdge.makeFd();
 	}

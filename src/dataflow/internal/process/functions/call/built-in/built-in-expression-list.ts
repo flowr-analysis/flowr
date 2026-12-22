@@ -506,7 +506,8 @@ export function cannotBeFunction(node: RNode<ParentInformation> | undefined, env
 	} else if(RSymbol.is(node)) {
 		const definitions = Resolve.byName(node.content, environment);
 		return definitions !== undefined && definitions.length > 0 && definitions.every(d => {
-			const values = isInGraphDefinition(d) && !NodeId.isBuiltIn(d.nodeId) ? valuesBoundBy(d.nodeId, d.value, graph) : [];
+			/* a definition after the read is not what the read saw */
+			const values = isInGraphDefinition(d) && !NodeId.isBuiltIn(d.nodeId) && NodeId.compare(d.nodeId, node.info.id) < 0 ? valuesBoundBy(d.nodeId, d.value, graph) : [];
 			return values.length > 0 && values.every(v => v !== node && cannotBeFunction(v, environment, graph, ctx, elements, depth + 1));
 		});
 	} else if(!RFunctionCall.isNamed(node)) {
@@ -517,7 +518,11 @@ export function cannotBeFunction(node: RNode<ParentInformation> | undefined, env
 	if(callees === undefined || callees.length === 0 || callees.some(d => !NodeId.isBuiltIn(d.nodeId))) {
 		return false;
 	}
-	const returns = Record.get(ctx.env.builtInFunctionOf(name)?.config?.guards, Identifier.getName(name))?.returns;
+	const builtIn = ctx.env.builtInFunctionOf(name);
+	if(elements && builtIn?.processorName === BuiltInProcName.List) {
+		return node.arguments.every(a => cannotBeFunction(RArgument.valueOf(a), environment, graph, ctx, false, depth + 1));
+	}
+	const returns = Record.get(builtIn?.config?.guards, Identifier.getName(name))?.returns;
 	const types = typeof returns !== 'object' || returns.dispatchesOn !== undefined ? undefined : elements ? returns.elements : returns.types;
 	return types !== undefined && (types & RValueType.Function) === 0;
 }
@@ -842,10 +847,10 @@ export function processExpressionList<OtherInfo>(
 			origin:                BuiltInProcName.ExpressionList
 		});
 		nextGraph.addEdge(rootId, NodeId.toBuiltIn('{'), EdgeType.Reads | EdgeType.Calls);
-		for(const exit of exitPoints) {
-			if(exit.type === ExitPointType.Return || exit.type === ExitPointType.Default) {
-				nextGraph.addEdge(rootId, exit.nodeId, EdgeType.Returns);
-			}
+		/* a group which never yields a value yields its jumps, just as an `if` does */
+		const yielding = exitPoints.filter(e => e.type === ExitPointType.Return || e.type === ExitPointType.Default);
+		for(const exit of yielding.length > 0 ? yielding : exitPoints) {
+			nextGraph.addEdge(rootId, exit.nodeId, EdgeType.Returns);
 		}
 	}
 

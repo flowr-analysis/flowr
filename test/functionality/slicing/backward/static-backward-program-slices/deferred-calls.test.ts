@@ -64,7 +64,20 @@ describe('Deferred arguments checked against R', withTreeSitter(parser => {
 		['evalq expr call', 'x <- 1\nevalq(x <- 6)\nprint(x)'],
 		['eval expression multi', 'eval(expression(a <- 3, b <- a * 2))\nprint(b)'],
 		['Sys.setenv via sapply', 'sapply(1:2, function(i) Sys.setenv(A = "z"))\nprint(Sys.getenv("A"))'],
-		['outer fun', 'x <- 0\nf <- function(a, b) { x <<- x + 1; a + b }\nouter(1:2, 1:2, f)\nprint(x)']
+		['outer fun', 'x <- 0\nf <- function(a, b) { x <<- x + 1; a + b }\nouter(1:2, 1:2, f)\nprint(x)'],
+		['a computed argument is the same wherever it is forced', 'f <- function(d) {\n  n <- length(d)\n  head(d, 1)\n}\nprint(f(c(1, 2)))', 'd\n'],
+		['so is one reading a variable', 'y <- 1:4\nf <- function(d) {\n  cat("")\n  n <- length(d)\n  head(d, 1)\n}\nprint(f(y * 2))', 'd\n'],
+		['and a default', 'f <- function(v = 1:3) {\n  n <- length(v)\n  v[2]\n}\nprint(f())', 'v\n'],
+		['argument forced before its variable changes', 'y <- 1\nf <- function(d) {\n  n <- length(d)\n  y <<- 5\n  d + y\n}\nprint(f(y))'],
+		['computed argument forced before its variable changes', 'y <- 1\nf <- function(d) {\n  n <- length(d)\n  y <<- 5\n  d + y\n}\nprint(f(y * 2))'],
+		['default forced before its variable changes', 'f <- function(d = k * 2) {\n  k <- 3\n  n <- length(d)\n  k <- 10\n  d + k\n}\nprint(f())'],
+		['argument forced before the environment it reads changes', 'e <- new.env()\ne$v <- 1\nh <- function(o) { o$v <- 5; 1 }\nf <- function(d, k) {\n  n <- length(d)\n  m <- h(k)\n  d + m\n}\nprint(f(e$v * 2, e))'],
+		['argument forced before the option it reads changes', 'f <- function(d) {\n  n <- length(d)\n  options(digits = 3)\n  d\n}\nprint(f(format(pi)))'],
+		['argument forced for the assignment within', 'y <- 1\nf <- function(d) {\n  n <- length(d)\n  z <- y\n  d + z\n}\nprint(f({ y <- 7; 2 }))'],
+		['default writing a local of the body', 'f <- function(n = (k <- 3)) { k <- 1; n; k }\nprint(f())'],
+		['default assigning a local of the body', 'f <- function(n = assign("k", 3)) { k <- 1; force(n); k }\nprint(f())'],
+		['default writing what the body writes after', 'f <- function(n = (k <- 3)) { k <- 1; n; k <- 2; k }\nprint(f())', 'k <- 1'],
+		['default forced under a condition', 'f <- function(a, n = { k <- 3; 5 }) { k <- 1; if(a) m <- n + 1; k }\nprint(f(TRUE))']
 	];
 	for(const [name, code, dropped] of cases) {
 		assertSliceMatchesR(parser, name, code, { dropped });

@@ -4,6 +4,7 @@
  */
 import { RNode } from '../../../../../r-bridge/lang-4.x/ast/model/model';
 import type { ControlFlowGraph } from '../../../../../control-flow/control-flow-graph';
+import { RParameter } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
 import { EmptyArgument, RFunctionCall } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { MatchArgs } from '../../../../graph/match-args';
 import type { AstIdMap, ParentInformation } from '../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
@@ -200,6 +201,14 @@ export const Quoted = {
 				}
 			}
 		}
+		/* a default is the promise of its parameter, so what it writes is seen by what follows the reads forcing it */
+		for(const [parameter, defaultValue] of writingDefaults(graph, idMap)) {
+			const flow = cfgOnce();
+			const forces = flow === undefined ? undefined : forcesOf(graph, parameter, flow, forcing, reachOf);
+			if(forces !== undefined) {
+				Deferred.link(graph, defaultValue, namesOnce(), idMap, forces, true);
+			}
+		}
 		/* an evaluation reads a binding only once it is resolved (`eval(quote(v), e)`), so the reads of a promise are complete only now */
 		for(const [binding, promise] of promises) {
 			const flow = cfgOnce();
@@ -220,6 +229,20 @@ interface CapturedExpression {
 	readonly expr: NodeId
 	/** the capturing call, whose scope encloses `expr` */
 	readonly at:   NodeId
+}
+
+/** The parameters with a default writing a variable (`function(n = (k <- 3))`), each with that default. */
+function writingDefaults<Info>(graph: DataflowGraph, idMap: AstIdMap<Info & ParentInformation>): ReadonlyMap<NodeId, NodeId> {
+	const defaults = new Map<NodeId, NodeId>();
+	for(const [, { cds }] of graph.verticesOfType(VertexType.VariableDefinition)) {
+		for(const { id, byPromise } of cds ?? []) {
+			const parameter = byPromise ? idMap.get(idMap.get(id)?.info.parent ?? '') : undefined;
+			if(RParameter.is(parameter) && parameter.defaultValue !== undefined) {
+				defaults.set(id, parameter.defaultValue.info.id);
+			}
+		}
+	}
+	return defaults;
 }
 
 /** Where `parameter` is forced, shared by all calls handing it an argument; only reused while its reads are unchanged. */

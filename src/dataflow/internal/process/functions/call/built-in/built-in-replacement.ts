@@ -62,6 +62,9 @@ export function processReplacementFunction<OtherInfo>(
 	const convertedArgs = config.readIndices ? args.slice(1, -1) : symbolArgumentsToStrings(args.slice(1, -1), 0);
 	/* R evaluates the value, then the indices, and rebinds the target last */
 	let indices: ProcessAllArgumentResult | undefined;
+	const firstArg = RArgument.unnamedValueOf(args[0]);
+	/* what the value and the indices bind the target to (`x[2] <- { x[1] <- 9; 7 }`) */
+	let rebound: readonly NodeId[] = [];
 	const processIndices: AssignmentConfiguration['beforeDefine'] = ({ environment, graph }) => {
 		const indexData = { ...data, environment };
 		indices = processAllArguments({
@@ -71,6 +74,9 @@ export function processReplacementFunction<OtherInfo>(
 			functionRootId: rootId,
 			finalGraph:     graph,
 		});
+		if(RSymbol.is(firstArg)) {
+			rebound = Resolve.byName(firstArg.content, indices.finalEnv)?.map(d => d.nodeId).filter(d => !NodeId.isBuiltIn(d) && graph.hasVertex(d)) ?? [];
+		}
 		return config.beforeDefine?.({ environment: indices.finalEnv, graph }) ?? indices.finalEnv;
 	};
 
@@ -137,8 +143,6 @@ export function processReplacementFunction<OtherInfo>(
 	});
 	nameReplacedValue(res.graph.getVertex(rootId));
 
-	const firstArg = RArgument.unnamedValueOf(args[0]);
-
 	handleReplacementOperator({ operator: name.content, target: firstArg?.lexeme, env: res.environment, id: rootId });
 
 	if(firstArg) {
@@ -158,6 +162,9 @@ export function processReplacementFunction<OtherInfo>(
 	}
 
 	if(RSymbol.is(firstArg)) {
+		for(const definition of rebound) {
+			res.graph.addEdge(firstArg.info.id, definition, EdgeType.Reads);
+		}
 		/* the target may hold anything, `environment(f) <- e` changes a function */
 		res = { ...res, in: [...res.in, { name: firstArg.content, type: ReferenceType.Unknown, nodeId: firstArg.info.id, cds: data.cds }] };
 	} else if(firstArg !== undefined && RAccess.is(firstArg)) {

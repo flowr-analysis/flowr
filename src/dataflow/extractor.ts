@@ -24,7 +24,7 @@ import { DfEdge, EdgeType } from './graph/edge';
 import { identifyLinkToLastCallRelationSync } from '../queries/catalog/call-context-query/identify-link-to-last-call-relation';
 import type { KnownParserType, Parser } from '../r-bridge/parser';
 import { updateNestedFunctionCalls } from './internal/process/functions/call/built-in/built-in-function-definition';
-import { reResolveOpenReferences, linkMaterializedExportsToLoaders, linkReadsToRemovals, linkPromisesToWritesOfCall, linkStatementsAfterCallsOfClosures, linkStateWritesOfForcedPromises, linkUsesOfScopedInstances, settleConditionalWritesOfCalls } from './internal/process/functions/call/built-in/transitive-side-effects';
+import { reResolveOpenReferences, linkMaterializedExportsToLoaders, linkReadsToRemovals, linkPromisesToWritesOfCall, linkCodeAfterEffectsOfCalls, linkStateWritesOfForcedPromises, linkUsesOfScopedInstances, settleConditionalWritesOfCalls } from './internal/process/functions/call/built-in/transitive-side-effects';
 import { linkHandlersToSignalSites, linkLateWarningsAsErrors, orderRaisingBodies, raiseInCallers } from './internal/process/functions/call/built-in/built-in-try-catch';
 import { linkInstantiations, separateMethodRegistrations } from './internal/process/functions/call/built-in/built-in-s-four';
 import { getAllLinkedFunctionDefinitions, separateClosureInstances } from './internal/linker';
@@ -1053,7 +1053,7 @@ function finalizeDataflow<OtherInfo>(df: DataflowInformation, dfData: DataflowPr
 			separateClosureInstances(df.graph, name => queryFnProps(name, { environment: cleanEnvironment }));
 		},
 		() => linkPromisesToWritesOfCall(df.graph, ctx),
-		() => linkStatementsAfterCallsOfClosures(df.graph),
+		() => linkCodeAfterEffectsOfCalls(df.graph),
 		() => linkStateWritesOfForcedPromises(df.graph),
 		() => linkUsesOfScopedInstances(df.graph),
 		() => settleConditionalWritesOfCalls(df.graph, ctx),

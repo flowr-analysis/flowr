@@ -83,3 +83,46 @@ describe('Deferred arguments checked against R', withTreeSitter(parser => {
 		assertSliceMatchesR(parser, name, code, { dropped });
 	}
 }));
+
+/** what a call or an argument changes is seen by whatever R evaluates after it, also within the same block, body or expression */
+describe('Order of side effects checked against R', withTreeSitter(parser => {
+	const cases: readonly (readonly [name: string, code: string, dropped?: string])[] = [
+		['a call in a block', 'x <- 0\nf <- function() x <<- 1\n{\nf()\ny <- x\n}\nprint(y)'],
+		['a callee defined later', 'h <- function() { f(); y <- x; y }\nx <- 0\nf <- function() x <<- 1\nprint(h())'],
+		['a call within the callee', 'x <- 0\nf <- function() x <<- 1\ng <- function() f()\nh <- function() { g(); x }\nprint(h())'],
+		['a variable of the enclosing function', 'h <- function() {\nx <- 3\nf <- function() x <<- 1\nif(TRUE) {\nf()\ny <- x\n}\ny\n}\nprint(h())'],
+		['a loop calling a function', 'n <- 0\ninc <- function() n <<- n + 1\nh <- function() {\nwhile(n < 3) {\ninc()\nm <- n\n}\nm\n}\nprint(h())'],
+		['no write of a local of the same name', 'x <- 7\nf <- function() x <<- 1\nh <- function() { x <- 3; f(); x }\nprint(h())', '<<-'],
+		['a write replaced after the call', 'x <- 0\nf <- function() x <<- 1\n{\nf()\nx <- 5\ny <- x\n}\nprint(y)', 'f()'],
+		['a closure defined after the call', 'cfg <- 1\nsetup <- function() cfg <<- 10\nmain <- function(xs) {\nsetup()\nsapply(xs, function(i) i * cfg)\n}\nprint(main(1:3))'],
+		['a read in what a later call runs', 'x <- 0\nf <- function() x <<- 1\ng <- function() x\ngg <- function() g()\nmain <- function() { f(); gg() }\nprint(main())'],
+		['calls reading what each other wrote', 's <- c()\npush <- function(v) s <<- c(s, v)\npop <- function() { r <- s[length(s)]; s <<- s[-length(s)]; r }\nmain <- function() {\npush(1)\npush(2)\na <- pop()\nb <- pop()\na * 10 + b\n}\nprint(main())'],
+		['no write after the read', 'x <- 0\nf <- function() x <<- 1\ng <- function() x\nmain <- function() { r <- g(); f(); r }\nprint(main())', '<<-'],
+		['a function replaced by a call', 'g <- function() 1\ninit <- function() g <<- function() 2\n{\ninit()\ny <- g()\n}\nprint(y)'],
+		['a later operand', 'a <- 1\nf <- function() {\na <<- 2\n1\n}\nk <- f() + a\nprint(k)'],
+		['no earlier argument', 'a <- 1\nf <- function() {\na <<- 2\n1\n}\nk <- c(a, f())\nprint(k)', '<<-'],
+		['an argument of a closure', 'a <- 1\nf <- function() {\na <<- 2\n1\n}\ng <- function(x, y) y + x\nk <- g(f(), a)\nprint(k)'],
+		['a later condition', 'a <- 1\nf <- function() {\na <<- 2\n1\n}\nz <- 0\nif(f() == 1 && a == 2) z <- 7\nprint(z)'],
+		['the index of a replacement', 'a <- 1\nx <- c(1,2)\nf <- function() { a <<- 2; 9 }\nx[a] <- f()\nprint(x)'],
+		['an option set by the printed call', 'f <- function() { options(digits = 3); pi }\nprint(f())'],
+		['an option set in the printed block', 'print({ options(digits = 3); pi })'],
+		['an environment variable set by an argument', 'f <- function() { Sys.setenv(FOO = \'a\'); 1 }\nprint(c(f(), Sys.getenv(\'FOO\')))'],
+		['a replacement in the replacing value', 'x <- c(1, 2, 3)\nx[2] <- {x[1] <- 9; 7}\nprint(x)'],
+		['the target bound in the replacing value', 'x <- c(1, 2, 3)\nx[2] <- {x <- c(7,8,9); 5}\nprint(x)'],
+		['the target of a replacement function', 'x <- c(1, 2, 3)\nnames(x) <- {x[1] <- 9; c(\'a\',\'b\',\'c\')}\nprint(x)'],
+		['a replacement in the replacing value in a loop', 'x <- c(1,2,3)\nfor(i in 2:3) x[i] <- {x[1] <- i; 7}\nprint(x)'],
+		['an outer variable replaced in a while loop', 'l <- c(1, 2)\nf <- function() {\nwhile(TRUE) {\nl[2] <- 9\nbreak\n}\nl\n}\nr <- f()\nprint(r)'],
+		['an outer variable super-assigned in a while loop', 'l <- c(1, 2)\nf <- function() {\nwhile(TRUE) {\nl[2] <<- 9\nbreak\n}\nl\n}\nr <- f()\nprint(r)'],
+		['a promise forced for a closure in a loop', 'mk <- function(x) { force(x); function() x }\nfs <- list()\nfor (i in 1:2) fs[[i]] <- mk(i)\nprint(fs[[1]]())'],
+		['a promise forced by a statement', 'mk <- function(x) { x; function() x }\ny <- 1\nf <- mk(y)\ny <- 2\nprint(f() + y)'],
+		['a promise forced by a condition', 'mk <- function(x) { if(x > 0) 1; function() x }\ny <- 1\nf <- mk(y)\ny <- 2\nprint(f() + y)'],
+		['a promise handed on', 'mk <- function(x) { force(x); function() x }\nmm <- function(w) mk(w)\ny <- 1\nf <- mm(y)\ny <- 2\nprint(f() + y)'],
+		['a promise forced through a default', 'mk <- function(x, y = x) { force(y); function() y }\nz <- 1\nf <- mk(z)\nz <- 2\nprint(f() + z)'],
+		['a promise forced before a callee writes', 'y <- 1\ng <- function() y <<- 5\nf <- function(x) { force(x); g(); x }\nr <- f(y)\nprint(r + y)'],
+		['no forcing if nothing changes', 'mk <- function(x) { force(x); function() x }\ny <- 1\nf <- mk(y)\nprint(f() + y)', 'force'],
+		['no forcing without a closure', 'f <- function(n) { m <- n + 1; k <- m; n * 2 }\nfor(i in 1:3) x <- f(i)\nprint(x)', 'm <-']
+	];
+	for(const [name, code, dropped] of cases) {
+		assertSliceMatchesR(parser, name, code, { dropped });
+	}
+}));

@@ -95,7 +95,7 @@ export function processWhileLoop<OtherInfo>(
 	const cdTrue = [whenTrue];
 	const bodyRead = body.in.concat(body.unknownReferences);
 	applyCdsToAllInGraphButConstants(body.graph, bodyRead, cdTrue);
-	const remainingInputs = linkInputs(bodyRead, information.environment, condition.in.concat(condition.unknownReferences), graph, true);
+	const remainingInputs = linkInputs(bodyRead, condition.environment, condition.in.concat(condition.unknownReferences), graph, true);
 	applyCdToReferences(body.out, cdTrue);
 
 	const nonLocalReads = findNonLocalReads(graph);

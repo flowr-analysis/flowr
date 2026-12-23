@@ -739,7 +739,7 @@ function linkChangeInFrame(op: DeferredEnvOp, run: Run, frame: RFunctionDefiniti
 	}
 }
 
-/** Registers `op` with the function `fn`, so the calls of it, linked already or later, replay it in their frame in turn. */
+/** Registers `op` with the function `fn`, so the calls of it, linked already or later, replay it in their frame in turn; a call linked already replayed the others when they were registered, so it replays just this one. */
 function handOnToCallers(op: DeferredEnvOp, fn: NodeId, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext, namedIn: NamesOfFrame): void {
 	const definition = graph.getVertex(fn);
 	if(!DfgVertex.isFunctionDefinition(definition) || definition.envOps?.some(o => o.id === op.id && o.envir === op.envir && o.generations === op.generations)) {

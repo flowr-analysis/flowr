@@ -611,7 +611,8 @@ function resolveSpecialization(specializeConfig: FlowrConfig['specializeConfig']
 
 /**
  * Applies `overwrite` to `current`, key by key, keeping every value that differs from `base`: only a value nobody
- * configured is left to the overwrite. An array is replaced, never appended to.
+ * configured is left to the overwrite. An array is replaced, never appended to, but for the
+ * `disabledRules` of the linter.
  */
 function specialize(current: unknown, base: unknown, overwrite: unknown): unknown {
 	if(overwrite === undefined) {
@@ -619,7 +620,11 @@ function specialize(current: unknown, base: unknown, overwrite: unknown): unknow
 	} else if(isPlainObject(current) && isPlainObject(overwrite)) {
 		const result: Record<string, unknown> = { ...current };
 		for(const [key, value] of Object.entries(overwrite)) {
-			result[key] = specialize(current[key], isPlainObject(base) ? base[key] : undefined, value);
+			const own = current[key];
+			/* disabling a rule adds to what the kind disables, only an empty list takes that back */
+			result[key] = key === 'disabledRules' && Array.isArray(own) && JSON.stringify(own) !== JSON.stringify((base as Record<string, unknown> | undefined)?.[key])
+				? (own.length > 0 ? uniqueArray(own.concat(value)) : own)
+				: specialize(own, isPlainObject(base) ? base[key] : undefined, value);
 		}
 		return result;
 	}
@@ -852,7 +857,7 @@ export const FlowrConfig = {
 			evalBindsAny:       Joi.boolean().optional().description('Whether a cell evaluating code flowR cannot see may bind any name, see the cell-order query; unset, only that query assumes it.')
 		}).optional().description('How flowR splits notebooks into cells and how many orders of their cells it works through.'),
 		linter: Joi.object({
-			disabledRules: Joi.array().items(Joi.string()).description('Linting rule names excluded from the default rule set (a rule requested explicitly via a linter query still runs). Usually set per project kind via specializeConfig.'),
+			disabledRules: Joi.array().items(Joi.string()).description('Linting rule names excluded from the default rule set (a rule requested explicitly via a linter query still runs). They add to what the kind of project disables, an empty list replaces that. Usually set per project kind via specializeConfig.'),
 			disabledTags:  Joi.array().items(Joi.string()).optional().description('Linting rule tags whose rules are excluded from the default rule set (a rule requested explicitly via a linter query still runs). By default the cmd-check rules are disabled for everything but a package; a configured list replaces that default.')
 		}).description('Linter configuration options.'),
 		inputSources: Joi.object({
@@ -1032,7 +1037,7 @@ export const FlowrConfig = {
 			if(!validate.error) {
 				// assign default values to all config options except for the specified ones
 				const defaults = FlowrConfig.default();
-				leafPaths(parsed).forEach(p => dropSpecialized(defaults, p));
+				leafPaths(parsed).forEach(p => dropSpecialized(defaults, p, getOnPath(parsed, p.join('.'))));
 				return mergeConfigOntoDefaults(defaults, parsed);
 			} else {
 				log.error(`Failed to validate ${from}: ${validate.error.message}`);
@@ -1117,13 +1122,14 @@ export const FlowrConfig = {
 		}
 	},
 	/**
-	 * Every key `config` changed against the {@link FlowrConfig.default|default}, as `a.b.c=<json>` lines.
+	 * Every key `config` changed against the {@link FlowrConfig.default|default}, as `a.b.c=<json>` lines,
+	 * each path segment shortened to a unique prefix (`=undefined` for a removed key).
 	 * A whole configuration is a long document while an edit to it is usually one line, which is what makes
 	 * this the form to hand around: a link, a command line, a bug report.
 	 * @see {@link FlowrConfig.applyPaths} - to read them back
 	 * @example
 	 * ```ts
-	 * FlowrConfig.changedPaths(config); // ['solver.sigdb.enabled=false']
+	 * FlowrConfig.changedPaths(config); // ['so.si.en=false']
 	 * ```
 	 */
 	changedPaths(this: void, config: FlowrConfig): string[] {
@@ -1157,8 +1163,13 @@ export const FlowrConfig = {
 			if(key === undefined) {
 				continue;
 			}
+			const value = line.slice(at + 1);
 			try {
-				setOnPath(config, key, JSON.parse(line.slice(at + 1)));
+				if(value === 'undefined') {
+					dropPath(config, key.split('.'), '');
+				} else {
+					setOnPath(config, key, JSON.parse(value));
+				}
 			} catch{ /* a value nobody can read is one to leave alone */ }
 		}
 		return config;
@@ -1190,7 +1201,7 @@ export const FlowrConfig = {
 		if(engine) {
 			setEngineOption(config, engine[1] as EngineConfig['type'], engine[2], value);
 		} else {
-			dropSpecialized(config, key.split('.'));
+			dropSpecialized(config, key.split('.'), value);
 			setOnPath(config, key, value);
 		}
 	},
@@ -1314,8 +1325,17 @@ function leafPaths(obj: unknown): string[][] {
 }
 
 /** Forgets what the kinds of projects overwrite at `path`, for a value which is configured explicitly. */
-function dropSpecialized(config: FlowrConfig, path: readonly string[]): void {
-	dropPath(config.specializeConfig, ['*', ...path], '');
+function dropSpecialized(config: FlowrConfig, path: readonly string[], value: unknown): void {
+	if(path.join('.') !== 'linter.disabledRules' || !Array.isArray(value) || value.length === 0) {
+		dropPath(config.specializeConfig, ['*', ...path], '');
+		return;
+	}
+	/* the kinds still add to the list (see specialize), only those enabling rules again are dropped */
+	for(const entry of Object.values(config.specializeConfig ?? {})) {
+		if(entry.linter?.disabledRules?.length === 0) {
+			dropPath(entry, path, '');
+		}
+	}
 }
 
 function loadConfigFromFile(configFile: string | undefined, workingDirectory: string, trustProjectConfig: boolean): FlowrConfig {

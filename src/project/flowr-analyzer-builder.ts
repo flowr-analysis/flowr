@@ -64,6 +64,15 @@ export class FlowrAnalyzerBuilder {
 		}
 	}
 
+	/** Like {@link setConfig}, but keeps the plugins (and what was unregistered) unless the default ones changed. */
+	private changeConfig(config: FlowrConfig): this {
+		if(JSON.stringify(config.defaultPlugins) !== JSON.stringify(this.flowrConfig.defaultPlugins)) {
+			return this.setConfig(config);
+		}
+		this.flowrConfig = config;
+		return this;
+	}
+
 	/**
 	 * Apply an amendment to the configuration the builder currently holds.
 	 * This is mostly intended for more complex logic to transform the config.
@@ -73,8 +82,7 @@ export class FlowrAnalyzerBuilder {
 	 */
 	// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- amendments usually mutate in place and return nothing
 	public amendConfig(func: (config: WritableFlowrConfig) => FlowrConfig | void): this {
-		this.flowrConfig = FlowrConfig.amend(this.flowrConfig, func);
-		return this;
+		return this.changeConfig(FlowrConfig.amend(this.flowrConfig, func));
 	}
 
 	/**
@@ -108,8 +116,7 @@ export class FlowrAnalyzerBuilder {
 	): this;
 	/** Set a specific value in the configuration used by the resulting analyzer. */
 	public configure(key: ValidFlowrConfigPaths | EngineConfigPath, value: unknown): this {
-		this.flowrConfig = FlowrConfig.setInConfig(this.flowrConfig, key, value as never);
-		return this;
+		return this.changeConfig(FlowrConfig.setInConfig(this.flowrConfig, key, value as never));
 	}
 
 	/**

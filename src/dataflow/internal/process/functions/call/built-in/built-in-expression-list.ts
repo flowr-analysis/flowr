@@ -785,7 +785,7 @@ export function processExpressionList<OtherInfo>(
 		}
 		const accessing = mayForce(environment) ? callActiveBindingsAccessed(processed, environment, nextGraph, activeReads) : [];
 		for(const read of activeReads) {
-			nextGraph.updateToFunctionCall({ tag: VertexType.FunctionCall, id: read.nodeId, name: read.name as Identifier, args: [], environment, onlyBuiltin: false, cds: read.cds, origin: [BuiltInProcName.Function] });
+			nextGraph.symbolToCall(read.nodeId, read.name as Identifier, environment, read.cds);
 		}
 
 		const calledEnvs = linkFunctionCalls(nextGraph, idMap, processed.graph, [...activeReads.map(r => r.nodeId), ...accessing]);

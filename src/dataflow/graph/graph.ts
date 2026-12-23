@@ -13,6 +13,7 @@ import {
 } from './vertex';
 import { uniqueArrayMerge } from '../../util/collections/arrays';
 import { getOrSet } from '../../util/collections/defaultmap';
+import { BuiltInProcName } from '../environments/built-in-proc-name';
 import { EmptyArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { BrandedIdentifier, Identifier, IdentifierDefinition, IdentifierReference } from '../environments/identifier';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
@@ -786,6 +787,11 @@ export class DataflowGraph<
 			this.unindexType(oldTag, vid);
 			this.indexType(VertexType.VariableDefinition, vid);
 		}
+	}
+
+	/** Turns the vertex of a symbol which is run as a function into a call without arguments. */
+	public symbolToCall(id: NodeId, name: Identifier, environment: REnvironmentInformation | undefined, cds: DataflowGraphVertexFunctionCall['cds'], origin: DataflowGraphVertexFunctionCall['origin'] = [BuiltInProcName.Function]): void {
+		this.updateToFunctionCall({ tag: VertexType.FunctionCall, id, name, args: [], environment, onlyBuiltin: false, cds, origin });
 	}
 
 	/** Marks the vertex `info.id` in the graph to be a function call with the new `info`. */

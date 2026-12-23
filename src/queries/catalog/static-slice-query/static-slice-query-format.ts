@@ -50,18 +50,18 @@ export async function executeStaticSliceQuery({ analyzer }: BasicQueryData, quer
 		const df = await analyzer.dataflow();
 		const ids = resolveSliceCriteria(criteria, n);
 		const threshold = analyzer.flowrConfig.solver.slicer?.threshold;
+		const packagesOf = (nodes: Iterable<NodeId>) => query.reportPackages ? [...Dataflow.packagesOf(nodes, df.graph)] : undefined;
 		if(query.removal) {
 			/* the plots, devices and saves the dependencies state are what a removed plot takes along */
 			const dependencies = await analyzer.query({ type: 'dependencies' });
 			const removed = staticRemovalSlice(analyzer.inspectContext(), df, n, ids, Object.values(dependencies).filter(Array.isArray).flat() as DependencyInfo[], threshold).result;
 			const kept = keptAfterRemoval(n, removed);
-			results[key] = timedSliceEntry(query, { timesHitThreshold: 0, result: removed, slicedFor: ids }, Date.now() - sliceStart,
-				() => reconstructSlice(n, df.graph, kept, query));
+			results[key] = { packages: packagesOf(removed), ...timedSliceEntry(query, { timesHitThreshold: 0, result: removed, slicedFor: ids }, Date.now() - sliceStart,
+				() => reconstructSlice(n, df.graph, kept, query)) };
 			continue;
 		}
 		const slice = staticSlice({ ctx: analyzer.inspectContext(), info: df, ast: n, ids, direction: query.direction ?? SliceDirection.Backward, threshold, includeCallees });
-		const packages = query.reportPackages ? [...Dataflow.packagesOf(slice.result, df.graph)] : undefined;
-		results[key] = { packages, ...timedSliceEntry(query, slice, Date.now() - sliceStart,
+		results[key] = { packages: packagesOf(slice.result), ...timedSliceEntry(query, slice, Date.now() - sliceStart,
 			() => reconstructSlice(n, df.graph, slice.result, query)) };
 	}
 	return { ...metaSince(start), results };
@@ -85,7 +85,7 @@ export interface StaticSliceQuery extends BaseQueryFormat, SliceQueryOptions {
 /** One slice: the sliced ids, and the reconstructed code unless the query asked for {@link SliceQueryOptions#noReconstruction}. */
 export type StaticSliceResult = Omit<PipelineOutput<typeof DEFAULT_SLICE_WITHOUT_RECONSTRUCT_PIPELINE>, keyof PipelineOutput<typeof DEFAULT_DATAFLOW_PIPELINE>>
 	& Partial<Pick<PipelineOutput<typeof DEFAULT_SLICING_PIPELINE>, 'reconstruct'>>
-	/** the packages the slice calls into, only set with {@link SliceQueryOptions#reportPackages} */
+	/** the packages the slice (or the removed code) calls into, only set with {@link SliceQueryOptions#reportPackages} */
 	& { packages?: readonly BrandedNamespace[] };
 
 export interface StaticSliceQueryResult extends BaseQueryResult {

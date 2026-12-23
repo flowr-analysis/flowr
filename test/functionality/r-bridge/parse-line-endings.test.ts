@@ -15,6 +15,10 @@ function lexemes(ast: NormalizedAst): string[] {
 	return out;
 }
 
+function lines(ast: NormalizedAst): string[] {
+	return [...ast.idMap.values()].flatMap(n => n.location ? [String(n.location[0])] : []);
+}
+
 const program = 'x <- 1\ny <- x + 2\n# a comment\nif(y > 0) {\n  print("hi")\n}\nf <- function(a) a * 2\nz <- f(y)';
 
 const Staerke = 'st\u00e4rke';
@@ -64,6 +68,14 @@ describe('Parsing is robust to a byte-order mark', withTreeSitter(parser => {
 	test(label('non-ASCII parses with the tree-sitter engine too', ['source-encoding'], ['parse']), async() => {
 		const ast = await retrieveNormalizedAst(parser, NonAscii);
 		expect(lexemes(ast)).toContain(Staerke);
+	});
+
+	test(label('a lone CR ends a line with the tree-sitter engine', ['line-endings', 'newlines'], ['parse']), async() => {
+		const code = 'x <- 1 # c\ny <- 2\nprint(x + y)';
+		const lf = await retrieveNormalizedAst(parser, code);
+		const cr = await retrieveNormalizedAst(parser, code.replaceAll('\n', '\r'));
+		expect(lexemes(cr)).toEqual(lexemes(lf));
+		expect(lines(cr)).toEqual(lines(lf));
 	});
 
 	test(label('CRLF parses identically to LF with the tree-sitter engine', ['line-endings'], ['parse']), async() => {

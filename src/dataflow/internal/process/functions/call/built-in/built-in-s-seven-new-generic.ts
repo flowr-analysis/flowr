@@ -18,7 +18,7 @@ import type { RParameter } from '../../../../../../r-bridge/lang-4.x/ast/model/n
 import { type BrandedIdentifier, Identifier, isInGraphDefinition, ReferenceType } from '../../../../../environments/identifier';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
-import { VertexType, DfgVertex, FunctionDispatch } from '../../../../../graph/vertex';
+import { DfgVertex, FunctionDispatch } from '../../../../../graph/vertex';
 import { SourceRange } from '../../../../../../util/range';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { type ClassDeclarationConfig, argForImpl } from '../../../../../fn/class-declaration';
@@ -160,16 +160,7 @@ function linkWrappedFunction<OtherInfo>(
 	if(resolved.anonymous || !DfgVertex.isUse(info.graph.getVertex(resolved.functionId))) {
 		return;
 	}
-	info.graph.updateToFunctionCall({
-		tag:         VertexType.FunctionCall,
-		id:          resolved.functionId,
-		name:        resolved.functionName,
-		args:        [],
-		environment: data.environment,
-		onlyBuiltin: false,
-		cds:         data.cds,
-		origin:      [BuiltInProcName.Function]
-	});
+	info.graph.symbolToCall(resolved.functionId, resolved.functionName, data.environment, data.cds);
 	info.graph.addEdge(body, resolved.functionId, EdgeType.Reads | EdgeType.Calls);
 }
 

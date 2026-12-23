@@ -17,13 +17,23 @@ export interface ProjectManifest {
 	declares(): DeclaredPackages;
 }
 
+interface ProjectTable {
+	readonly name?: unknown
+}
+
 /**
  * A project manifest that is no `DESCRIPTION` (an rv `rproject.toml`, a uvr `uvr.toml`, a rig `rproj.toml`).
  * Prefer the static `from` method of the concrete subclass, which avoids re-wrapping and handles roles.
  */
 export abstract class FlowrManifestFile<Content extends StringableContent = StringableContent> extends FlowrWrappedFile<Content> implements ProjectManifest {
 	/** unlike the `Package` of a `DESCRIPTION` this is no namespace, such a project is no package */
-	public abstract projectName(): string | undefined;
+	public projectName(): string | undefined {
+		const name = this.projectTable()?.name;
+		return typeof name === 'string' ? name : undefined;
+	}
+
+	/** the table stating the project's name */
+	protected abstract projectTable(): ProjectTable | undefined;
 	/** `undefined` if the manifest only states a requirement like `>=4.0.0` */
 	public abstract rVersion(): string | undefined;
 	/** grouped as a `DESCRIPTION` groups them */
@@ -96,9 +106,8 @@ export class FlowrRProjectFile extends FlowrManifestFile<DeepReadonly<RvProject>
 		return (this.parseTomlContent() as { project?: RvProject }).project ?? {};
 	}
 
-	public projectName(): string | undefined {
-		const name = this.content().name;
-		return typeof name === 'string' ? name : undefined;
+	protected projectTable(): ProjectTable {
+		return this.content();
 	}
 
 	/** rv pins a concrete `r_version`, e.g. `4.5` */
@@ -110,17 +119,10 @@ export class FlowrRProjectFile extends FlowrManifestFile<DeepReadonly<RvProject>
 	/** either a plain name or a table carrying it (`{ name = "ggplot2", repository = "new-rspm" }`) */
 	public dependencies(): Package[] {
 		const deps = this.content().dependencies;
-		if(!Array.isArray(deps)) {
-			return [];
-		}
-		const out: Package[] = [];
-		for(const dep of deps) {
-			const name = typeof dep === 'string' ? dep : (dep as { name?: unknown })?.name;
-			if(typeof name === 'string' && name.length > 0) {
-				out.push(new Package({ name, type: 'package' }));
-			}
-		}
-		return out;
+		return !Array.isArray(deps) ? [] : deps
+			.map(dep => typeof dep === 'string' ? dep : (dep as ProjectTable | undefined)?.name)
+			.filter((name): name is string => typeof name === 'string' && name.length > 0)
+			.map(name => new Package({ name, type: 'package' }));
 	}
 
 	/** rv does not group its dependencies, they are all needed to run the project */
@@ -142,9 +144,8 @@ export class FlowrUvrManifestFile extends FlowrManifestFile<DeepReadonly<UvrMani
 		return this.parseTomlContent();
 	}
 
-	public projectName(): string | undefined {
-		const name = this.content().project?.name;
-		return typeof name === 'string' ? name : undefined;
+	protected projectTable(): ProjectTable | undefined {
+		return this.content().project;
 	}
 
 	/** uvr usually states a requirement (`>=4.0.0`), which pins nothing; the `uvr.lock` holds the resolved version */
@@ -197,9 +198,8 @@ export class FlowrRigProjectFile extends FlowrManifestFile<DeepReadonly<RigManif
 		return this.parseTomlContent();
 	}
 
-	public projectName(): string | undefined {
-		const name = this.content().project?.name;
-		return typeof name === 'string' ? name : undefined;
+	protected projectTable(): ProjectTable | undefined {
+		return this.content().project;
 	}
 
 	public rVersion(): string | undefined {

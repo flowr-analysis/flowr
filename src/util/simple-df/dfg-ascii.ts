@@ -228,36 +228,18 @@ function renderEdges(g: DagreGraph, canvas: AsciiCanvas): void {
 			const x2 = Math.round(b.x);
 			const y2 = Math.round(b.y);
 
-			if(x1 === x2) {
-				// vertical
-				const [start, end] = y1 < y2 ? [y1, y2] : [y2, y1];
-				for(let y = start; y <= end; y++) {
-					const key = `${x1},${y}`;
+			const vertical = x1 === x2;
+			if(vertical || y1 === y2) {
+				const [from, to] = vertical ? [y1, y2] : [x1, x2];
+				for(let i = Math.min(from, to); i <= Math.max(from, to); i++) {
+					const [x, y] = vertical ? [x1, i] : [i, y1];
+					const key = `${x},${y}`;
 					const overwrite = writtenPoints.has(key) && !otherEdges.has(key);
-					if(y === (y1 < y2 ? start : end)) {
-						const cornerChar = determineCornerChar(lastDirection, px, py, x2, y2);
-						canvas.set(x1, y, cornerChar, overwrite);
-					} else {
-						canvas.set(x1, y, edgesChar.vertical, overwrite);
-					}
-					writtenPoints.add(`${x1},${y}`);
+					const char = i === from ? determineCornerChar(lastDirection, px, py, x2, y2) : vertical ? edgesChar.vertical : edgesChar.horizontal;
+					canvas.set(x, y, char, overwrite);
+					writtenPoints.add(key);
 				}
-				lastDirection = 'vertical';
-			} else if(y1 === y2) {
-				// horizontal
-				const [start, end] = x1 < x2 ? [x1, x2] : [x2, x1];
-				for(let x = start; x <= end; x++) {
-					const key = `${x},${y1}`;
-					const overwrite = writtenPoints.has(key) && !otherEdges.has(key);
-					if(x === (x1 < x2 ? start : end)) {
-						const cornerChar = determineCornerChar(lastDirection, px, py, x2, y2);
-						canvas.set(x, y1, cornerChar, overwrite);
-					} else {
-						canvas.set(x, y1, edgesChar.horizontal, overwrite);
-					}
-					writtenPoints.add(`${x},${y1}`);
-				}
-				lastDirection = 'horizontal';
+				lastDirection = vertical ? 'vertical' : 'horizontal';
 			}
 		}
 		for(const p of writtenPoints) {

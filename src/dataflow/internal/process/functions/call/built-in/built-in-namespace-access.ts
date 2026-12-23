@@ -1,14 +1,13 @@
 import type { DataflowProcessorInformation } from '../../../../../processor';
-import { type DataflowInformation, ExitPointType } from '../../../../../info';
+import type { DataflowInformation } from '../../../../../info';
 import { processKnownFunctionCall } from '../known-call-handling';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
-import { Identifier, ReferenceType } from '../../../../../environments/identifier';
-import { DataflowGraph } from '../../../../../graph/graph';
-import { VertexType } from '../../../../../graph/vertex';
+import { Identifier } from '../../../../../environments/identifier';
+import { processUse } from '../../../process-value';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { packageNameOf, symbolOrStringName } from './built-in-library';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
@@ -34,18 +33,5 @@ export function processNamespaceAccess<OtherInfo>(
 
 	const id = Identifier.make(symbolName, namespace, config.internal);
 
-	return {
-		unknownReferences: [{ nodeId: rootId, name: id, cds: data.cds, type: ReferenceType.Unknown }],
-		in:                [],
-		out:               [],
-		environment:       data.environment,
-		graph:             new DataflowGraph(data.completeAst.idMap).addVertex({
-			tag: VertexType.Use,
-			id:  rootId,
-			cds: data.cds
-		}, data.ctx.env.cleanEnv),
-		entryPoint: rootId,
-		exitPoints: [{ nodeId: rootId, type: ExitPointType.Default, cds: data.cds }],
-		hooks:      []
-	};
+	return processUse(rootId, id, data);
 }

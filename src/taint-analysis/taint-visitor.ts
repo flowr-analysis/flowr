@@ -13,6 +13,10 @@ import { RUnaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-unary-op';
 import { RAccess } from '../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RSymbol } from '../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { Identifier } from '../dataflow/environments/identifier';
+import { REnvironment } from '../dataflow/environments/environment';
+import { Dataflow } from '../dataflow/graph/df-helper';
+import type { DataflowGraph } from '../dataflow/graph/graph';
+import { isBaseRPackage } from '../util/r-base-packages';
 import type { RNode } from '../r-bridge/lang-4.x/ast/model/model';
 import type { ParentInformation } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { TaintMapper } from './taint-mapping';
@@ -39,6 +43,19 @@ export function isTaintableCallNode(node: RNode<ParentInformation> | undefined):
 /** The name mappings of a call are looked up by: the called function, or `$method` for a method call `obj$method(...)` */
 export function taintCallName(call: DataflowGraphVertexFunctionCall, node: RNode<ParentInformation> | undefined): Identifier {
 	return methodName(node) ?? call.name;
+}
+
+/** Whether a mapping can mean the call: a call without namespace which resolves to base R is none of another package's */
+export function isCallOfMapped(mapped: Identifier, call: DataflowGraphVertexFunctionCall, graph: DataflowGraph): boolean {
+	const pkg = Identifier.getNamespace(mapped);
+	if(pkg === undefined || isBaseRPackage(pkg) || Identifier.getNamespace(call.name) !== undefined
+		/* without a package database an attached package's export looks like the base one */
+		|| (call.environment !== undefined && REnvironment.attachedPackages(call.environment.current).has(pkg))) {
+		return true;
+	}
+	const qualified = Dataflow.qualify(call.id, graph);
+	const from = qualified === undefined ? undefined : Identifier.getNamespace(qualified);
+	return from === undefined || !isBaseRPackage(from);
 }
 
 /**
@@ -91,7 +108,7 @@ function taintSemantics<Domain extends AnyAbstractDomain>({ name: component, dom
 	function handleCall(state: StateDomain<Domain>, call: DataflowGraphVertexFunctionCall, ctx: AbsintContext<StateDomain<Domain>>, explicitOnly: boolean): void {
 		const node = ctx.getAstNode(call.id);
 		const name = taintCallName(call, node);
-		const mappings = mapper.getMappings(name);
+		const mappings = mapper.getMappings(name).filter(m => isCallOfMapped(m.identifier, call, ctx.dfg));
 		if(!isTaintableCallNode(node) || ((explicitOnly || name !== call.name || RSymbol.is(node)) && !mappings.some(m => m.category === undefined))) {
 			return;
 		}

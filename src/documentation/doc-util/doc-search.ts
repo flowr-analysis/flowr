@@ -8,13 +8,8 @@ import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { FlowrAnalyzerBuilder } from '../../project/flowr-analyzer-builder';
 import { SourceRange } from '../../util/range';
 
-export interface ShowSearchOptions {
-	readonly showCode?:       boolean;
-	readonly collapseResult?: boolean;
-}
-
 /** Visualizes a search and its results in markdown format. */
-export async function showSearch(shell: RShell, code: string, search: FlowrSearchLike, { collapseResult = true }: ShowSearchOptions = {}): Promise<string> {
+export async function showSearch(shell: RShell, code: string, search: FlowrSearchLike): Promise<string> {
 	const now = performance.now();
 	const analyzer = await new FlowrAnalyzerBuilder().setParser(shell).buildFor(code);
 	const result = await analyzer.runSearch(search);
@@ -47,7 +42,7 @@ ${codeBlock('json', JSON.stringify(search))}
 </details>
 
 
-${collapseResult ? ' <details> <summary style="color:gray">Show Results</summary>' : ''}
+ <details> <summary style="color:gray">Show Results</summary>
 
 The query returns the following vetices (all references to \`x\` in the code):
 ${
@@ -61,7 +56,7 @@ The returned results are highlighted thick and blue within the dataflow graph:
 ${await printDfGraphForCode(shell, code, { showCode: false, switchCodeAndGraph: false, mark: new Set(result.getElements().map(({ node }) => node.info.id)) })}
 
 
-${collapseResult ? '</details>' : ''}
+</details>
 
 	`;
 }

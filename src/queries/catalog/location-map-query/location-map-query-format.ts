@@ -44,6 +44,7 @@ export async function executeLocationMapQuery({ analyzer }: BasicQueryData, quer
 	const ast = await analyzer.normalize();
 	const start = Date.now();
 	const requested = queries.flatMap(q => q.ids ?? []);
+	const all = queries.some(q => !q.ids?.length);
 	const criteriaOfInterest = new Set(requested.map(c => SlicingCriterion.tryParse(c, ast.idMap)).filter(isNotUndefined));
 	const locationMap: LocationMapQueryResult['map'] = { files: {}, ids: {} };
 	let count = 0;
@@ -58,7 +59,7 @@ export async function executeLocationMapQuery({ analyzer }: BasicQueryData, quer
 	const span = queries.find(q => q.span !== undefined)?.span ?? LocationMapSpan.Token;
 	for(const [id, node] of ast.idMap.entries()) {
 		/* asking for ids none of which resolve yields nothing, not everything */
-		if(node.location && (requested.length === 0 || criteriaOfInterest.has(id))) {
+		if(node.location && (all || criteriaOfInterest.has(id))) {
 			const file = fuzzyFindFile(node, ast.idMap);
 			locationMap.ids[id] = [inverseMap.get(file) ?? -1, rangeOf(node, ast.idMap, span)];
 		}

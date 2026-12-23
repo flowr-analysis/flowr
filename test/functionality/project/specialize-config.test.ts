@@ -89,6 +89,14 @@ describe('FlowrConfig.forKind', () => {
 		assert.deepStrictEqual(FlowrConfig.forKind(config, ProjectKind.Notebook).linter.disabledRules, ['software-has-tests'], 'own array replaces the inherited one');
 	});
 
+	test('disabling a rule keeps what the kind disables, an empty list does not', () => {
+		const disabled = (rules: string[]) => FlowrConfig.forKind(FlowrConfig.setInConfig(FlowrConfig.default(), 'linter.disabledRules', rules), ProjectKind.Script).linter.disabledRules;
+		assert.sameMembers(disabled(['nope']), ['nope', 'software-has-license', 'software-has-tests']);
+		assert.deepStrictEqual(disabled([]), []);
+		const forPackage = FlowrConfig.forKind(FlowrConfig.setInConfig(FlowrConfig.default(), 'linter.disabledRules', ['software-has-tests']), ProjectKind.Package);
+		assert.deepStrictEqual(forPackage.linter.disabledRules, ['software-has-tests']);
+	});
+
 	test('the shipped default has notebook/unknown inherit the script linter overrides', () => {
 		const forScript = FlowrConfig.forKind(FlowrConfig.default(), ProjectKind.Script).linter.disabledRules;
 		assert.deepStrictEqual(FlowrConfig.forKind(FlowrConfig.default(), ProjectKind.Notebook).linter.disabledRules, forScript);
@@ -187,6 +195,16 @@ describe('The plugins of a builder', () => {
 	test('are replaced by those of a new config', () => {
 		assert.strictEqual(count(new FlowrAnalyzerBuilder().setConfig(FlowrConfig.default())), all);
 		assert.strictEqual(count(new FlowrAnalyzerBuilder().registerPlugins('versions:sigdb').setConfig(FlowrConfig.default())), all + 1, 'but what the user registered stays');
+	});
+
+	test.each([
+		['configure', (b: FlowrAnalyzerBuilder) => b.configure('defaultPlugins', [])],
+		['amendConfig', (b: FlowrAnalyzerBuilder) => b.amendConfig(c => {
+			c.defaultPlugins = [];
+		})]
+	])('follow %s', (_name, change) => {
+		assert.strictEqual(count(change(new FlowrAnalyzerBuilder())), 0);
+		assert.strictEqual(count(new FlowrAnalyzerBuilder().unregisterPlugins('loading-order:description').configure('ignoreLoadCalls', true)), all - 1, 'but unrelated changes keep them');
 	});
 
 	test.each(['loading-order:description', getPlugin('loading-order:description', [])?.name ?? ''])('can be removed one by one as %s', name => {

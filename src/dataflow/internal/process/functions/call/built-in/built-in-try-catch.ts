@@ -597,16 +597,7 @@ function promoteCallToFunction<OtherInfo>(call: NodeId, arg: NodeId, info: Dataf
 	if(val === undefined) {
 		return;
 	} else if(RSymbol.is(val)) {
-		info.graph.updateToFunctionCall({
-			tag:         VertexType.FunctionCall,
-			id:          val.info.id,
-			name:        val.content,
-			args:        [],
-			environment: data.environment,
-			onlyBuiltin: false,
-			cds:         cds?.slice(),
-			origin:      [BuiltInProcName.Function]
-		});
+		info.graph.symbolToCall(val.info.id, val.content, data.environment, cds?.slice());
 		info.graph.addEdge(arg, val.info.id, EdgeType.Calls);
 		return;
 	}

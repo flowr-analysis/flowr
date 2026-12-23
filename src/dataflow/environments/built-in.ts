@@ -31,7 +31,6 @@ import { processSourceCall } from '../internal/process/functions/call/built-in/b
 import { processApply } from '../internal/process/functions/call/built-in/built-in-apply';
 import { processRm } from '../internal/process/functions/call/built-in/built-in-rm';
 import { processEvalCall } from '../internal/process/functions/call/built-in/built-in-eval';
-import { VertexType } from '../graph/vertex';
 import { handleUnknownSideEffect } from '../graph/unknown-side-effect';
 import { type AmbientCondition, withImpliedAmbient } from './ambient-effect';
 import { applyAmbientEffects, holds, markLocking, processAmbientScope } from '../internal/process/functions/call/built-in/built-in-ambient-state';
@@ -326,16 +325,7 @@ function defaultBuiltInProcessor<OtherInfo>(
 	for(const arg of args) {
 		const rhs = arg !== EmptyArgument && fnCallNames.includes(arg.name?.content as string) ? arg.value : undefined;
 		if(RString.is(rhs) || RSymbol.is(rhs)) {
-			res.graph.updateToFunctionCall({
-				tag:         VertexType.FunctionCall,
-				id:          rhs.info.id,
-				name:        RString.is(rhs) ? rhs.content.str : rhs.content,
-				args:        [],
-				environment: data.environment,
-				onlyBuiltin: false,
-				cds:         data.cds,
-				origin:      [useAsProcessor]
-			});
+			res.graph.symbolToCall(rhs.info.id, RString.is(rhs) ? rhs.content.str : rhs.content, data.environment, data.cds, [useAsProcessor]);
 		}
 	}
 

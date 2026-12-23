@@ -24,7 +24,7 @@ import { SlicingCriterion } from '../../slicing/criterion/parse';
 import { Resolve } from '../../dataflow/environments/resolve-helper';
 import { VariableResolve } from '../../config';
 import { TaintMapper, type TaintParameterLocation } from '../../taint-analysis/taint-mapping';
-import { taintCallName } from '../../taint-analysis/taint-visitor';
+import { isCallOfMapped, taintCallName } from '../../taint-analysis/taint-visitor';
 import { createSecretAnalysis, Credential, CredentialNamePattern, DefaultSecretSinks, FileContent, FileTrust, Response, Secret, type SecretSink, SecretSinkClass } from '../../taint-analysis/predefined/secret-analysis';
 import { defaultCredentialValuePattern } from './no-leaked-credentials';
 import { FileInput, NetworkInput, UserInput } from '../../taint-analysis/predefined/security-analysis';
@@ -166,7 +166,7 @@ export const SECRET_EXFILTRATION = {
 		});
 		await data.taint().add(analysis).withHook(({ call, node, projectArg }) => {
 			const called = taintCallName(call, node);
-			const sink = config.sinks.find(s => s.fns.some(fn => TaintMapper.matches(fn, called)));
+			const sink = config.sinks.find(s => s.fns.some(fn => TaintMapper.matches(fn, called) && isCallOfMapped(fn, call, info.graph)));
 			if(sink === undefined) {
 				return;
 			}

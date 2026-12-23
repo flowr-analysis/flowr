@@ -67,6 +67,11 @@ describe('Removal slices', { concurrent: false }, withShell(shell => {
 			const code = 'library(ggplot2)\nx <- 1\nprint(x)\nggplot(data.frame(a = 1:3), aes(a)) + geom_bar()';
 			assert.strictEqual(await removalOf(shell, code, ['4@ggplot']), 'x <- 1\nprint(x)');
 		});
+		test(decorateLabelContext(label('the packages of the removed code are reported', ['name-normal', 'call-normal']), ['slice']), async() => {
+			const analyzer = await analyze(shell, 'x <- 1\nggplot2::ggplot(data.frame(a = x))');
+			const { 'static-slice': slices } = await analyzer.query([{ type: 'static-slice', criteria: ['2@ggplot2::ggplot'], removal: true, reportPackages: true }]);
+			assert.deepStrictEqual(Object.values(slices.results)[0].packages?.map(String), ['ggplot2']);
+		});
 		test(decorateLabelContext(label('the save of a removed plot goes with it', ['name-normal', 'call-normal', 'newlines']), ['slice']), async() => {
 			const code = 'x <- 1\nprint(x)\nggplot(data.frame(a = 1:3), aes(a)) + geom_bar()\nggsave("a.png")';
 			assert.strictEqual(await removalOf(shell, code, ['3@ggplot']), 'x <- 1\nprint(x)');

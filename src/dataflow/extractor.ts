@@ -489,7 +489,7 @@ function callActiveBindings(graph: DataflowGraph): void {
 	for(const id of graph.vertexIdsOfType(VertexType.Use)) {
 		const node = graph.idMap?.get(id);
 		if(RSymbol.is(node) && Dataflow.targetsOf(graph, id, EdgeType.Reads).some(def => active.has(def))) {
-			graph.updateToFunctionCall({ tag: VertexType.FunctionCall, id, name: node.content, args: [], environment: undefined, onlyBuiltin: false, cds: graph.getVertex(id)?.cds, origin: [BuiltInProcName.Function] });
+			graph.symbolToCall(id, node.content, undefined, graph.getVertex(id)?.cds);
 		}
 	}
 }

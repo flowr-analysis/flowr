@@ -19,7 +19,7 @@ import { dataflowLogger } from '../../../../../logger';
 import { RawRType, RType } from '../../../../../../r-bridge/lang-4.x/ast/model/type';
 import { RExpressionList } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { SourceRange } from '../../../../../../util/range';
-import { VertexType, DfgVertex } from '../../../../../graph/vertex';
+import { DfgVertex } from '../../../../../graph/vertex';
 import { EdgeType } from '../../../../../graph/edge';
 import { Identifier, ReferenceType, type BrandedIdentifier, type IdentifierReference } from '../../../../../environments/identifier';
 import { toUnnamedArgument } from '../argument/make-argument';
@@ -150,16 +150,7 @@ export function processPipe<OtherInfo>(
 		// convert a plain symbol on the RHS into a function-call vertex so we can treat it like `df %>% head`
 		const maybeVertex = information.graph.getVertex(rhs.info.id);
 		if(maybeVertex && DfgVertex.isUse(maybeVertex)) {
-			information.graph.updateToFunctionCall({
-				tag:         VertexType.FunctionCall,
-				id:          rhs.info.id,
-				name:        rhs.content,
-				args:        [],
-				environment: data.environment,
-				onlyBuiltin: false,
-				cds:         data.cds,
-				origin:      [BuiltInProcName.Function]
-			});
+			information.graph.symbolToCall(rhs.info.id, rhs.content, data.environment, data.cds);
 			treatedAsFunctionCall = true;
 		}
 	}

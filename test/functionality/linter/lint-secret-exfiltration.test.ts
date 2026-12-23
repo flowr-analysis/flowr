@@ -40,6 +40,8 @@ server <- function(input, output, session) {
 		describe('sources', () => {
 			lint('a credential-like environment variable', 'message(Sys.getenv("GITHUB_TOKEN"))', [{ line: 1, function: 'message', leak: SecretLeak.Leakage }]);
 			lint('an environment variable whose name is unknown', 'f <- function(name) message(Sys.getenv(name))', [{ line: 1, leak: SecretLeak.Leakage }]);
+			lint('a value read by name with base get is no config value', 'zz <- 0.5\nprint(get("zz"))', []);
+			lint('get of an attached config package', 'library(config)\npw <- get("pw")\nprint(pw)', [{ line: 3, leak: SecretLeak.Leakage }]);
 			lint('a config value, through accesses', 'cfg <- config::get()\nmessage(cfg$db$password)', [{ line: 2, leak: SecretLeak.Leakage }]);
 			lint('an element of a list holding a secret', 'l <- list(k = Sys.getenv("API_KEY"))\nprint(l[["k"]])', [{ line: 2, leak: SecretLeak.Leakage }]);
 			lint('any other file may hold secrets', 'n <- readLines("data.txt")\nprint(n)', [{ line: 2, leak: SecretLeak.Leakage, certainty: Uncertain }]);

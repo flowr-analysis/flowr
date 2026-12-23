@@ -214,6 +214,14 @@ function processLiteralEntry(value: unknown, key: string, obj: DataForQuad, quad
 	));
 }
 
+/** the entries of a map, set or object, under the keys their quads use */
+function keyedEntries(value: object): [string, unknown][] {
+	if(value instanceof Map) {
+		return [...value].map(([k, v]) => ['key-' + String(k), v]);
+	}
+	return value instanceof Set ? [...value].map((v, i) => ['idx-' + String(i), v]) : Object.entries(value);
+}
+
 function processObjectEntry(key: string, value: unknown, obj: DataForQuad, quads: Quad[], config: Required<QuadSerializationConfiguration>) {
 	if(config.ignore(key, value) || guardCycle(value)) {
 		return;
@@ -221,14 +229,9 @@ function processObjectEntry(key: string, value: unknown, obj: DataForQuad, quads
 	if(isObjectOrArray(value)) {
 		if(Array.isArray(value)) {
 			processArrayEntries(key, value, obj, quads, config);
-		} else if(value instanceof Map) {
-			for(const [mapKey, mapValue] of value.entries()) {
-				processObjectEntry('key-' + String(mapKey), mapValue, obj, quads, config);
-			}
-		} else if(value instanceof Set) {
-			let i = 0;
-			for(const setValue of value.values()) {
-				processObjectEntry('idx-' + String(i++), setValue, obj, quads, config);
+		} else if(value instanceof Map || value instanceof Set) {
+			for(const [entryKey, entryValue] of keyedEntries(value)) {
+				processObjectEntry(entryKey, entryValue, obj, quads, config);
 			}
 		} else {
 			processObjectEntries(key, value, obj, quads, config);
@@ -260,18 +263,7 @@ function serializeObject(obj: DataForQuad | undefined | null, quads: Quad[], con
 	if(guardCycle(obj)) {
 		return;
 	}
-	if(obj instanceof Map) {
-		for(const [key, value] of obj.entries()) {
-			processObjectEntry('key-' + String(key), value, obj, quads, config);
-		}
-	} else if(obj instanceof Set) {
-		let i = 0;
-		for(const value of obj.values()) {
-			processObjectEntry('idx-' + String(i++), value, obj, quads, config);
-		}
-	} else {
-		for(const [key, value] of Object.entries(obj)) {
-			processObjectEntry(key, value, obj, quads, config);
-		}
+	for(const [key, value] of keyedEntries(obj)) {
+		processObjectEntry(key, value, obj, quads, config);
 	}
 }

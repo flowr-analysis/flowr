@@ -1,8 +1,9 @@
-import { describe } from 'vitest';
+import { assert, describe, test } from 'vitest';
+import { FlowrAnalyzerBuilder } from '../../../src/project/flowr-analyzer-builder';
 import { assertQuery } from '../_helper/query';
 import { label } from '../_helper/label';
 import { withTreeSitter } from '../_helper/shell';
-import { LocationMapSpan, type FileId, type FilePath } from '../../../src/queries/catalog/location-map-query/location-map-query-format';
+import { LocationMapSpan, type FileId, type FilePath, type LocationMapQuery } from '../../../src/queries/catalog/location-map-query/location-map-query-format';
 import { SlicingCriterion } from '../../../src/slicing/criterion/parse';
 import type { SourceRange } from '../../../src/util/range';
 
@@ -27,6 +28,13 @@ describe('Location Map Query', withTreeSitter(parser => {
 	/* the deepest node of the statement resolves to the same statement, which is what a criterion inside one needs */
 	testSpan('a node nested in the call reports the same statement', '4@size', LocationMapSpan.Statement, [1, 1, 4, 16]);
 	testSpan('a statement of its own is not widened', '5@x', LocationMapSpan.Statement, [5, 1, 5, 6]);
+
+	test('a query without ids asks for all, also next to one with ids', async() => {
+		const analyzer = await new FlowrAnalyzerBuilder().setParser(parser).build();
+		analyzer.addRequest('x <- 1\nfoo(x)');
+		const ids = async(...queries: LocationMapQuery[]) => Object.keys((await analyzer.query(queries))['location-map'].map.ids);
+		assert.deepStrictEqual(await ids({ type: 'location-map', ids: ['2@foo'] }, { type: 'location-map' }), await ids({ type: 'location-map' }));
+	});
 
 	/* only an unfiltered query reports the whole map; asking for ids answers with those */
 	assertQuery(label('ids that resolve to nothing report nothing'), parser, multiLine,

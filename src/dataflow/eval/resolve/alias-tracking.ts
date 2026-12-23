@@ -57,31 +57,31 @@ const AliasHandler = {
 
 export interface ResolveInfo {
 	/** The current environment used for name resolution */
-	environment?:  REnvironmentInformation;
+	environment?: REnvironmentInformation;
 	/** The id map to resolve the node if given as an id */
-	idMap?:        AstIdMap;
+	idMap?:       AstIdMap;
 	/** The graph to resolve in */
-	graph?:        DataflowGraph;
+	graph?:       DataflowGraph;
 	/** Whether to track variables */
-	full?:         boolean;
+	full?:        boolean;
 	/** Variable resolve mode */
-	resolve?:      VariableResolve;
+	resolve?:     VariableResolve;
 	/** Context used for resolving */
-	ctx:           ReadOnlyFlowrAnalyzerContext;
+	ctx:          ReadOnlyFlowrAnalyzerContext;
 	/** If set, the ids that should not be considered during resolution (=&gt; top) */
-	blocked?:      Set<VisitKey>;
+	blocked?:     Set<VisitKey>;
 	/** If set, resolves the parameters of the functions it names for one of their calls only, see {@link CallContext} */
-	callContext?:  CallContext;
+	callContext?: CallContext;
 	/** The frames of calls the node is resolved in, innermost last, see {@link CallFrame} */
-	frames?:       readonly CallFrame[];
+	frames?:      readonly CallFrame[];
 	/** The iterations of loops the node is resolved in, innermost last, see {@link LoopIteration} */
-	iterations?:   readonly LoopIteration[];
-	/** What the replacements one resolution walks hold, see {@link ReplacedValues} */
-	replacements?: ReplacedValues;
+	iterations?:  readonly LoopIteration[];
+	/** What one resolution has walked already, see {@link WalkedValues} */
+	walked?:      WalkedValues;
 }
 
-/** What each replacement (`l$a <- v`) holds in a run of a loop and frame, for the one resolution that walks it: its value in run `k` is asked for by run `k + 1` both for the old value and for the value it assigns (`l$a <- l$a + 1`), which would otherwise walk the earlier runs over and over. */
-export type ReplacedValues = Map<string, Value | undefined>;
+/** What each replacement (`l$a <- v`) or name holds in a run of a loop and frame, for the one resolution that walks it: run `k + 1` asks for what run `k` leaves several times (`x <- if(x > 0) x - 1 else x + 1`), which would otherwise walk the earlier runs over and over. */
+export type WalkedValues = Map<string, Value | undefined>;
 
 /** The `k`-th run of the body of the loop at `loop` (a `for`, `while`, or `repeat`), out of a number of runs the value walk knows. */
 export interface LoopIteration {
@@ -199,8 +199,9 @@ export function getAliases(sourceIds: readonly NodeId[], dataflow: DataflowGraph
  * Evaluates the value of a node in the set domain.
  * @useInstead {@link Resolve.toValue}
  */
-export function resolveIdToValue(id: NodeId | RNodeWithParent | undefined, { environment, graph, idMap, full = true, ctx, resolve = ctx.config.solver.variables, blocked, callContext, frames, iterations, replacements }: ResolveInfo): ResolveResult {
+export function resolveIdToValue(id: NodeId | RNodeWithParent | undefined, { environment, graph, idMap, full = true, ctx, resolve = ctx.config.solver.variables, blocked, callContext, frames, iterations, walked }: ResolveInfo): ResolveResult {
 	blocked ??= new Set<VisitKey>();
+	walked ??= new Map<string, Value | undefined>();
 	if(id === undefined) {
 		return Top;
 	}
@@ -216,13 +217,23 @@ export function resolveIdToValue(id: NodeId | RNodeWithParent | undefined, { env
 	switch(node.type) {
 		case RType.Argument:
 			/* a missing argument (`f(x=)`) carries no value, and it is no symbol to resolve either */
-			return node.value ? resolveIdToValue(node.value.info.id, { environment, graph, idMap, full, resolve, ctx, blocked, callContext, frames, iterations, replacements }) : Top;
+			return node.value ? resolveIdToValue(node.value.info.id, { environment, graph, idMap, full, resolve, ctx, blocked, callContext, frames, iterations, walked }) : Top;
 		case RType.Symbol:
 			if(full) {
 				if(environment) {
 					return trackAliasInEnvironments(Identifier.toString((node as RSymbol).content), environment, { idMap, resolve, ctx, graph, blocked, callContext });
 				} else if(graph && resolve === VariableResolve.Alias) {
-					return trackAliasesInGraph(node.info.id, graph, ctx, idMap, blocked, callContext, frames, iterations, replacements);
+					/* only runs of loops repeat walks often enough to remember them */
+					const run = callContext === undefined && iterations?.length ? `${key}|${frames?.map(f => `${f.fn}@${f.call}`).join('/')}` : undefined;
+					const known = run === undefined ? undefined : walked.get(run);
+					if(known !== undefined) {
+						return known.type === 'set' && isValue(known.elements) ? setOf(known.elements) : Top;
+					}
+					const value = trackAliasesInGraph(node.info.id, graph, ctx, idMap, blocked, callContext, frames, iterations, walked);
+					if(run !== undefined) {
+						walked.set(run, value);
+					}
+					return value;
 				}
 			}
 			return Top;
@@ -234,7 +245,7 @@ export function resolveIdToValue(id: NodeId | RNodeWithParent | undefined, { env
 		case RType.ExpressionList:
 		case RType.Access:
 			return setFrom(resolveNode({
-				resolve, node, ctx, environment, graph, idMap, blocked, callContext, frames, iterations, replacements
+				resolve, node, ctx, environment, graph, idMap, blocked, callContext, frames, iterations, walked
 			}));
 		case RType.String:
 		case RType.Number:
@@ -916,13 +927,13 @@ function chosenArguments(id: NodeId, vertex: DataflowGraphVertexFunctionCall, in
 }
 
 /** Please use {@link resolveIdToValue} Tries to resolve the value of a node by traversing the dataflow graph */
-export function trackAliasesInGraph(id: NodeId, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext, idMap?: AstIdMap, blocked?: Set<NodeId>, callContext?: CallContext, frames: readonly CallFrame[] = [], iterations: readonly LoopIteration[] = [], replacements?: ReplacedValues): ResolveResult {
+export function trackAliasesInGraph(id: NodeId, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext, idMap?: AstIdMap, blocked?: Set<NodeId>, callContext?: CallContext, frames: readonly CallFrame[] = [], iterations: readonly LoopIteration[] = [], walked: WalkedValues = new Map()): ResolveResult {
 	if(!graph.get(id)) {
 		return Bottom;
 	}
 	idMap ??= graph.idMap;
 	guard(idMap !== undefined, 'The ID map is required to get the lineage of a node');
-	const loops = new LoopRuns(graph, idMap, { graph, idMap, ctx, callContext, frames, blocked });
+	const loops = new LoopRuns(graph, idMap, { graph, idMap, ctx, callContext, frames, blocked, walked });
 	/* a loop makes the walk below give up, yet the variable of a `for` is precisely its sequence, elementwise */
 	const sequence = iteratedSequence(id, graph, idMap);
 	if(sequence !== undefined) {
@@ -969,13 +980,13 @@ export function trackAliasesInGraph(id: NodeId, graph: DataflowGraph, ctx: ReadO
 		}
 		const old: Value[] = [];
 		for(const [target, at, runs] of sources) {
-			const value = trackAliasesInGraph(target, graph, ctx, idMap, new Set(inner), callContext, at, runs, replacements);
+			const value = trackAliasesInGraph(target, graph, ctx, idMap, new Set(inner), callContext, at, runs, walked);
 			if(!isValue(value)) {
 				return undefined;
 			}
 			old.push(...value.elements);
 		}
-		return old.length === 0 ? undefined : replacedValue(id, old, { graph, idMap, ctx, blocked: inner, callContext, frames, iterations, replacements });
+		return old.length === 0 ? undefined : replacedValue(id, old, { graph, idMap, ctx, blocked: inner, callContext, frames, iterations, walked });
 	};
 	const resultIds: NodeId[] = [];
 	/* what a read in a closure frame knows is replaced stays so for the writes it leads to */
@@ -1039,7 +1050,7 @@ export function trackAliasesInGraph(id: NodeId, graph: DataflowGraph, ctx: ReadO
 		/* a replacement (`l$a <- v`) rebinds its target to what it was with a part changed, so the target holds that change applied to the old value, which the target reads */
 		if(t === VertexType.VariableDefinition && (vertex.par || idMap.get(id)?.info.role === RoleInParent.Accessed)) {
 			const key = `${id}@${iterations.map(i => `${i.loop}:${i.k}`).join('/')}|${frames.map(f => `${f.fn}@${f.call}`).join('/')}`;
-			const memo = callContext === undefined ? replacements ??= new Map<string, Value | undefined>() : undefined;
+			const memo = callContext === undefined ? walked : undefined;
 			const value = memo?.has(key) ? memo.get(key) : replacementValueAt(id, key, frames, iterations);
 			memo?.set(key, value);
 			if(value === undefined) {
@@ -1067,7 +1078,7 @@ export function trackAliasesInGraph(id: NodeId, graph: DataflowGraph, ctx: ReadO
 		const isFn = t === VertexType.FunctionCall;
 		/* an access hands back a part of what it accesses, `x[[2]]` an element of `x`, so its `Returns` edge to `x` says nothing about its value, which only the evaluation of the access knows */
 		if(isFn && RAccess.is(idMap.get(id))) {
-			if(!fold(resolveIdToValue(id, { graph, idMap, ctx, resolve: VariableResolve.Alias, blocked: new Set(blocked), callContext, frames, iterations, replacements }))) {
+			if(!fold(resolveIdToValue(id, { graph, idMap, ctx, resolve: VariableResolve.Alias, blocked: new Set(blocked), callContext, frames, iterations, walked }))) {
 				return Top;
 			}
 			continue;
@@ -1090,7 +1101,7 @@ export function trackAliasesInGraph(id: NodeId, graph: DataflowGraph, ctx: ReadO
 				}
 			}
 		} else if(isFn) {
-			const chosen = chosenArguments(id, vertex, { graph, idMap, ctx, blocked, callContext, frames, iterations });
+			const chosen = chosenArguments(id, vertex, { graph, idMap, ctx, blocked, callContext, frames, iterations, walked });
 			if(chosen === null) {
 				return Top;
 			}
@@ -1117,7 +1128,7 @@ export function trackAliasesInGraph(id: NodeId, graph: DataflowGraph, ctx: ReadO
 			if(state === ParameterDefault.Overridden) {
 				continue;
 			}
-			if(state === ParameterDefault.Unknown || !fold(resolveIdToValue(node, { graph, idMap, ctx, resolve: VariableResolve.Alias, blocked, callContext, frames, iterations, replacements }))) {
+			if(state === ParameterDefault.Unknown || !fold(resolveIdToValue(node, { graph, idMap, ctx, resolve: VariableResolve.Alias, blocked, callContext, frames, iterations, walked }))) {
 				return Top;
 			}
 			continue;

@@ -47,6 +47,16 @@ describe('DataflowGraph ingoing edges', () => {
 		assert.deepEqual(sources(graph, 'target'), ['a', 'b']);
 	});
 
+	test('sees further targets a merge brought to a known source', () => {
+		const graph = new DataflowGraph(undefined);
+		graph.addEdge('a', 'target', EdgeType.Reads);
+		assert.deepEqual(sources(graph, 'target'), ['a']);
+		const other = new DataflowGraph(undefined);
+		other.addEdge('a', 'later', EdgeType.Calls);
+		graph.mergeWith(other);
+		assert.deepEqual(sources(graph, 'later'), ['a']);
+	});
+
 	test('a self-edge is dropped, as it always was', () => {
 		const graph = new DataflowGraph(undefined);
 		graph.addEdge('a', 'a', EdgeType.Reads);

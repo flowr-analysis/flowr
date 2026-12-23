@@ -190,7 +190,7 @@ export class DataflowGraph<
 	private vertexInformation: DataflowGraphVertices<Vertex> = new Map<NodeId, Vertex>();
 	/** All edges in the complete graph (including those nested in function definition) */
 	private edgeInformation:   Map<NodeId, OutgoingEdges<Edge>> = new Map<NodeId, OutgoingEdges<Edge>>();
-	/* the reverse of `edgeInformation`, built on demand, then kept up to date by `addEdge` and dropped only on a bulk write (`mergeEdges`, `fromJson`): rebuilding it per lookup made every caller asking for the ingoing edges of many nodes scan the whole graph once per node */
+	/* the reverse of `edgeInformation`, built on demand, then kept up to date by `addEdge` and `mergeEdges`, and dropped only by `fromJson`: rebuilding it per lookup made every caller asking for the ingoing edges of many nodes scan the whole graph once per node */
 	private incomingIndex?:    Map<NodeId, IngoingEdges<Edge>>;
 	/* per vertex with many edges leaving it, those carrying more than a side effect on a call, see `edgesBeyondSideEffects`; dropped for a vertex whenever its edges change */
 	private beyondSideEffects: Map<NodeId, readonly [NodeId, Edge][]> = new Map();
@@ -653,13 +653,17 @@ export class DataflowGraph<
 			fromEdges.set(toId, added);
 		}
 		/* carry the new edge into the reverse index rather than dropping it: construction interleaves `addEdge` with `ingoingEdges`, and rebuilding costs a pass over every edge in the graph each time */
+		this.indexIncoming(fromId, toId, added);
+		return this;
+	}
+
+	private indexIncoming(fromId: NodeId, toId: NodeId, edge: Edge): void {
 		const into = this.incomingIndex?.get(toId);
 		if(into !== undefined) {
-			into.set(fromId, added);
+			into.set(fromId, edge);
 		} else {
-			this.incomingIndex?.set(toId, new Map([[fromId, added]]));
+			this.incomingIndex?.set(toId, new Map([[fromId, edge]]));
 		}
-		return this;
 	}
 
 	/** Merges `otherGraph` into *this* one in-place (the return value is only for convenience); `mergeRootVertices = false` excludes its root vertices (useful when merging in a function definition). */
@@ -685,7 +689,7 @@ export class DataflowGraph<
 		this.edgeInformation = otherGraph.edgeInformation;
 		this.beyondSideEffects = otherGraph.beyondSideEffects;
 		this.types = otherGraph.types;
-		this.incomingIndex = undefined;
+		this.incomingIndex = otherGraph.incomingIndex;
 		const takeRoots = mergeRootVertices && this.rootVertices.size === 0;
 		if(takeRoots) {
 			this.rootVertices = otherGraph.rootVertices;
@@ -742,17 +746,20 @@ export class DataflowGraph<
 
 	private mergeEdges(otherGraph: DataflowGraph<Vertex, Edge>, consume = false) {
 		this.dropQualifications();
-		this.incomingIndex = undefined;
 		this.beyondSideEffects.clear();
 		for(const [id, edges] of otherGraph.edgeInformation) {
 			const existing = this.edgeInformation.get(id);
 			if(existing === undefined) {
 				this.edgeInformation.set(id, consume ? edges : new Map(edges));
+				if(this.incomingIndex) {
+					edges.forEach((edge, target) => this.indexIncoming(id, target, edge));
+				}
 			} else {
 				for(const [target, edge] of edges) {
 					const get = existing.get(target);
 					if(get === undefined) {
 						existing.set(target, edge);
+						this.indexIncoming(id, target, edge);
 					} else {
 						get.types |= edge.types;
 					}

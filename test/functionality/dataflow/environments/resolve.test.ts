@@ -352,6 +352,8 @@ describe('Resolve', { concurrent: false }, withShell(shell => {
 		testResolve('for loop',            '3@x', 'x <- 0 \n for(i in 1:3) x <- x + 1 \n x',     Top);
 		testResolve('while loop',          '3@x', 'x <- 1 \n while(u) x <- x * 2 \n x',          Top);
 		testResolve('repeat loop',         '3@x', 'x <- 1 \n repeat { x <- x + 1 } \n x',        Top);
+		/* walking every run anew takes exponentially long */
+		testResolve('loop reading itself in several places', '5@n', 'n <- 27 \n while(n != 1) { \n n <- if(n %% 2 == 0) n / 2 else 3 * n + 1 \n } \n n', Top, Allow.ExactOnly, With.GraphOnly);
 		testResolve('loop with paste',     '4@x', 'p <- "a" \n for(i in 1:2) p <- paste0(p, "b") \n x <- p \n x', Top);
 		testResolve('unknown function',    '2@x', 'x <- foo(1) + 1 \n x',                        Top);
 		testResolve('unknown namespace',   '2@x', 'x <- pkg::f(1) + 1 \n x',                     Top);

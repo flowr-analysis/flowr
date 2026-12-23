@@ -319,10 +319,12 @@ function readArgumentContents(graph: DataflowGraph, call: NodeId, environment: R
 	const written = new Set(envOps?.filter(o => o.kind === EnvOpKind.Define || (o.kind === EnvOpKind.Replace && o.within === undefined)).map(o => o.envir));
 	for(const [arg, param] of argToParam) {
 		const value = RArgument.valueOf(idMap.get(arg)) ?? idMap.get(arg);
-		if(!RSymbol.is(value) || Dataflow.sourcesOf(graph, param, EdgeType.Reads).every(r => written.has(r))) {
+		/* only an environment has contents to read, asking who reads the parameter needs the ingoing edges */
+		const holders = RSymbol.is(value) ? Resolve.byName(value.content, environment)?.filter(hasEnvState) : undefined;
+		if(!holders?.length || Dataflow.sourcesOf(graph, param, EdgeType.Reads).every(r => written.has(r))) {
 			continue;
 		}
-		for(const holder of Resolve.byName(value.content, environment) ?? []) {
+		for(const holder of holders) {
 			readEnvironmentContents(graph, call, holder);
 		}
 	}

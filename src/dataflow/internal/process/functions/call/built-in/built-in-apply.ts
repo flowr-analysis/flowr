@@ -178,7 +178,7 @@ function runHandedFunction<OtherInfo>(information: DataflowInformation, index: n
 	}
 
 	/* `vapply` keeps its `FUN.VALUE`, `apply` its `MARGIN` */
-	const kept: ReadonlySet<NodeId | undefined> = new Set(sig === undefined ? [] : entryPointsIn(sig.filter(([formal, prop]) => formal !== '...' && (prop & ArgProp.Value) === 0).map(([formal]) => formal), args, processedArguments, sig));
+	const kept: ReadonlySet<NodeId | undefined> = new Set(sig === undefined ? [] : entryPointsIn(sig.filter(([formal, prop]) => formal !== '...' && ((prop & ArgProp.Value) === 0 || isTheCall && formal === 'envir')).map(([formal]) => formal), args, processedArguments, sig));
 	const handedOn: FunctionArgument[] = processedArguments.map((arg, i) => {
 		const counterpart = args[i];
 		if(!arg || counterpart === EmptyArgument) {

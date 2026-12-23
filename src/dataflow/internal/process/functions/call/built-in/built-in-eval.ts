@@ -352,6 +352,9 @@ function getAsString<OtherInfo>(val: RNode<ParentInformation> | undefined, data:
 	return undefined;
 }
 
+/** what `paste` takes besides the strings to paste */
+const PasteOptions: ReadonlySet<BrandedIdentifier> = new Set(['sep', 'collapse', 'recycle0']);
+
 function handlePaste<OtherInfo>(args: readonly PotentiallyEmptyRArgument<ParentInformation>[], data: DataflowProcessorInformation<OtherInfo & ParentInformation>, sepDefault: string[]): string[] | undefined {
 	const sepArg = RArgument.findNamed(args, 'sep');
 	if(sepArg) {
@@ -364,7 +367,7 @@ function handlePaste<OtherInfo>(args: readonly PotentiallyEmptyRArgument<ParentI
 	}
 
 	const allArgs = args
-		.filter(v => v !== EmptyArgument && v.name?.content !== 'sep' && v.value)
+		.filter(v => v !== EmptyArgument && !(v.name !== undefined && PasteOptions.has(Identifier.getName(v.name.content))) && v.value)
 		.map(v => getAsString((v as RArgument<ParentInformation>).value, data));
 	if(allArgs.some(isUndefined)) {
 		return undefined;

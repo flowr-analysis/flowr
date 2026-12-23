@@ -1,8 +1,9 @@
-import { type BrandedIdentifier, ReferenceType } from '../../../../../environments/identifier';
+import { MatchArgs } from '../../../../../graph/match-args';
+import { isNotUndefined } from '../../../../../../util/assert';
+import { type BrandedIdentifier, Identifier, ReferenceType } from '../../../../../environments/identifier';
 import {
 	RFunctionCall,
-	type PotentiallyEmptyRArgument,
-	EmptyArgument
+	type PotentiallyEmptyRArgument
 } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import type { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
@@ -24,6 +25,8 @@ import { linkS4Declaration } from './built-in-s-four';
 import { symbolOrStringName } from './built-in-library';
 
 /** R6's `public` / Reference Class's `methods` argument carrying the class generator's methods. */
+const R6ClassFormals: readonly BrandedIdentifier[] = ['classname', 'public', 'private'];
+const RefClassFormals: readonly BrandedIdentifier[] = ['Class', 'fields', 'contains', 'methods'];
 const MethodListArguments: readonly BrandedIdentifier[] = ['public', 'methods'];
 const FieldListArguments: readonly BrandedIdentifier[] = ['fields', 'private'];
 
@@ -49,10 +52,10 @@ export function resolveClassMethodsToEnvState<OtherInfo>(
 	if(!RFunctionCall.isNamed(source)) {
 		return undefined;
 	}
+	const bound = MatchArgs.toNames<OtherInfo & ParentInformation>(source.arguments, Identifier.getName(source.functionName.content) === 'R6Class' ? R6ClassFormals : RefClassFormals);
 	let envState: REnvironmentInformation | undefined;
 	for(const [names, values] of [[MethodListArguments, false], [FieldListArguments, true]] as const) {
-		const listArg = source.arguments.find(arg => arg !== EmptyArgument && arg.name !== undefined && names.includes(arg.name.content));
-		const list = RArgument.valueOf(listArg);
+		const list = RArgument.valueOf(names.map(n => bound.get(n)).find(isNotUndefined));
 		const resolved = list === undefined ? undefined : resolveListToEnvState(list, envState ? { environment: envState } : data, values);
 		envState = resolved ?? envState;
 	}

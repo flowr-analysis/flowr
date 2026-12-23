@@ -232,7 +232,7 @@ function parseFromSpec<Info>(args: readonly PotentiallyEmptyRArgument<Info>[]): 
 		}
 		const argName = arg.name === undefined ? undefined : Identifier.getName(arg.name.content);
 		if(argName === '.all') {
-			all ||= RLogical.isTrue(arg.value);
+			all ||= RLogical.isTrue(arg.value) || symbolOrStringName(arg.value) === 'T';
 		} else if(argName === '.except') {
 			stringLiterals(arg.value).forEach(s => exclude.add(s));
 			all = true;

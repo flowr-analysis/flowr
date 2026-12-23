@@ -1,3 +1,4 @@
+import { MatchArgs } from '../../../../../graph/match-args';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import type { DataflowProcessorInformation } from '../../../../../processor';
 import type { FnSig } from '../../../../../environments/built-in-props';
@@ -5,7 +6,7 @@ import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import type { DataflowInformation } from '../../../../../info';
 import { markArgumentsAsNonStandardEvaluation, processKnownFunctionCall } from '../known-call-handling';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
-import type { PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { EmptyArgument, type PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { VertexType, DfgVertex } from '../../../../../graph/vertex';
@@ -42,7 +43,14 @@ export function processQuote<OtherInfo>(
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
 	config: QuoteConfig
 ): DataflowInformation {
-	let quotedAt = config.quoteArgumentsWithIndex;
+	const formals = config.sig?.map(([formal]) => formal) ?? [];
+	const bound = MatchArgs.toNames(args, formals);
+	/* where the argument for the `i`-th formal is given, `substitute(env = l, expr = a)` names them in any order */
+	const givenAt = (i: number) => {
+		const at = args.findIndex(a => a !== EmptyArgument && a === bound.get(formals[i]));
+		return at < 0 ? i : at;
+	};
+	let quotedAt = givenAt(config.quoteArgumentsWithIndex);
 	if(config.namesSymbol) {
 		const named = RArgument.valueOf(args[0]);
 		const symbols = named === undefined ? [] : synthesizeTargets(named, name, rootId, data);
@@ -52,6 +60,7 @@ export function processQuote<OtherInfo>(
 		quotedAt = args.length;
 		args = [...args, ...wrapArgumentsUnnamed(symbols, data.completeAst.idMap)];
 	}
+	const envAt = config.envArgIndex === undefined ? -1 : givenAt(config.envArgIndex);
 	const startEnv = data.environment;
 	let lastEnv = startEnv;
 	const quoted = (index: number) => index === quotedAt || config.quoteAll === true;
@@ -86,7 +95,7 @@ export function processQuote<OtherInfo>(
 		}
 	}
 
-	const envProcessed = config.envArgIndex === undefined ? undefined : processedArguments[config.envArgIndex];
+	const envProcessed = processedArguments[envAt];
 	if(envProcessed && quotedProcessed) {
 		applyEnvListReplacement(information, envProcessed, quotedProcessed);
 	}

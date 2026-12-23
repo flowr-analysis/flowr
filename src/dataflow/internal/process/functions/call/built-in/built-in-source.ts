@@ -1,3 +1,5 @@
+import { Ternary } from '../../../../../../util/logic';
+import { flagValue } from './built-in-ambient-keys';
 import type { IdentifierReference } from '../../../../../environments/identifier';
 import { bindsUnknownNames } from './built-in-expression-list';
 import { handleUnknownSideEffect } from '../../../../../graph/unknown-side-effect';
@@ -36,7 +38,6 @@ import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-s
 import { ControlFlow } from '../../../../control-flow';
 import { REnvironment } from '../../../../../environments/environment';
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
-import { RLogical } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-logical';
 import type { FnSig } from '../../../../../environments/built-in-props';
 import { envirOf, resolveArgToEnvirOrAmbiguous, routeWrittenToEnvir, routeWrittenToStackEnv, unknownIfAmbiguous } from './built-in-envir-utils';
 
@@ -153,10 +154,12 @@ export function processSourceCall<OtherInfo>(
 		return unknown;
 	}
 	const localArg = bound.get(config.envIn ?? 'local');
-	const routing = localArg === undefined || RLogical.is(localArg.value) ? undefined : resolveArgToEnvirOrAmbiguous(localArg, data);
+	/* `T` and `F` are as good as `TRUE` and `FALSE`, everything that is no flag names an environment */
+	const local = flagValue(localArg?.value, data);
+	const routing = localArg === undefined || local !== Ternary.Maybe ? undefined : resolveArgToEnvirOrAmbiguous(localArg, data);
 	const resolution = envirOf(routing);
 	/* without an environment to evaluate in (or `local = FALSE`) the code runs in the global one, wherever the call is */
-	const global = (localArg === undefined || (RLogical.is(localArg.value) && !localArg.value.content)) && !data.environment.current.globalEnv
+	const global = local === Ternary.Never && !data.environment.current.globalEnv
 		? { level: 0, current: REnvironment.findGlobal(data.environment.current) } : undefined;
 	const information = config.includeFunctionCall ?
 		processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.Source }).information
@@ -172,7 +175,7 @@ export function processSourceCall<OtherInfo>(
 	const sourceFile = RString.is(sourceFileArgument.value) ? [sourceFileArgument.value.content.str] : NodeValue.knownStringsOf(sourceFileArgument.info.id, data);
 	const path = sourceFile.length === 1 ? sourceFile[0] : undefined;
 	const filepath = path ? findSource(data.ctx.config.solver.resolveSource, path, data) : undefined;
-	if(localArg !== undefined && !RLogical.is(localArg.value) && resolution === undefined) {
+	if(localArg !== undefined && local === Ternary.Maybe && resolution === undefined) {
 		bindsUnseen(information, rootId, data);
 		return withAmbient();
 	}

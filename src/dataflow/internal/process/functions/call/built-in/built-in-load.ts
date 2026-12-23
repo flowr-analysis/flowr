@@ -104,6 +104,10 @@ export function processLoadCall<OtherInfo>(
 				dataflowLogger.warn(`Could not read ${JSON.stringify(filepath)} as an RDA file, treating the load as unknown`);
 				continue;
 			}
+			if(sourceFile.length > 1) {
+				/* any of the other files may be the one that is loaded */
+				bindsUnknownNames(fn.information.graph, fn.information.environment, rootId);
+			}
 			if(variables.length === 0) {
 				return fn.information;
 			}

@@ -63,10 +63,14 @@ export function synthesizedTargetId(rootId: NodeId, i: number): NodeId {
 	return `${rootId}-get-name${i > 0 ? '-' + String(i) : ''}`;
 }
 
+/** The argument stating the name the lookup `vertex` is for, also in `get(envir = e, x = n)`. */
+function lookedUpName(vertex: DataflowGraphVertexFunctionCall): Exclude<FunctionArgument, typeof EmptyArgument> | undefined {
+	return vertex.args.filter(a => a !== EmptyArgument).find(a => a.name === undefined || a.name === 'x' || a.name === 'FUN');
+}
+
 /** Whether `vertex` is a lookup (`get(n)`) whose name was not known where it is written, see {@link linkComputedLookup}. */
 export function isComputedLookup(vertex: DataflowGraphVertexFunctionCall, graph: DataflowGraph): boolean {
-	const name = vertex.args[0];
-	return DfgVertex.hasOrigin(vertex, BuiltInProcName.Get) && name !== undefined && name !== EmptyArgument && !graph.hasVertex(synthesizedTargetId(vertex.id, 0));
+	return DfgVertex.hasOrigin(vertex, BuiltInProcName.Get) && lookedUpName(vertex) !== undefined && !graph.hasVertex(synthesizedTargetId(vertex.id, 0));
 }
 
 /** Whether the program calls what the lookup hands back (`get(n)()`, `f <- get(n); f()`, or `sapply(x, get(n))`). Only then a lookup of an unknown name may run each function it sees; following every lookup that far makes every program one call graph. */
@@ -80,7 +84,10 @@ function isCalled(lookup: NodeId, graph: DataflowGraph, environment: REnvironmen
 
 /** Links a lookup whose name was not known where it is written (`f <- function(n) get(n)()`) to the definitions of every name that reaches it, through the parameters of the calls linked so far, seen from where it is written (`environment` holds the global names at the calls of the enclosing function). */
 export function linkComputedLookup(graph: DataflowGraph, vertex: DataflowGraphVertexFunctionCall, environment: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext, runsOnceAt: RNode<ParentInformation> | undefined): boolean {
-	const name = vertex.args[0] as Exclude<FunctionArgument, typeof EmptyArgument>;
+	const name = lookedUpName(vertex);
+	if(name === undefined) {
+		return false;
+	}
 	graph.addEdge(vertex.id, name.nodeId, EdgeType.Reads);
 	const info = Resolve.info(graph, ctx);
 	const names = NodeValue.stringsOf(name.nodeId, info);
@@ -161,7 +168,10 @@ export function processGet<OtherInfo>(
 		markLocking(data.environment);
 	}
 
-	const retrieve = RArgument.unnamedValueOf(args[0]);
+	const formals = config.sig?.map(([formal]) => formal);
+	const bound = formals && MatchArgs.toNames(args, formals);
+	const nameArgument = bound === undefined ? args[0] : bound.get(formals?.[0] as BrandedIdentifier);
+	const retrieve = RArgument.valueOf(nameArgument);
 	const targets = retrieve === undefined ? [] : synthesizeTargets(retrieve, name, rootId, data);
 	if(targets.length === 0) {
 		dataflowLogger.warn(`symbol access with ${Identifier.toString(name.content)} has no resolvable name argument, skipping`);
@@ -177,7 +187,7 @@ export function processGet<OtherInfo>(
 		return information;
 	}
 	/* a computed name is an expression the call evaluates and reads */
-	const nameExpression = RString.is(retrieve) ? undefined : args[0];
+	const nameExpression = RString.is(retrieve) ? undefined : nameArgument;
 
 	/* resolve in the custom environment if one was found, else the global one. */
 	const { information, processedArguments } = processKnownFunctionCall({
@@ -185,7 +195,7 @@ export function processGet<OtherInfo>(
 		args: [
 			...wrapArgumentsUnnamed(targets, data.completeAst.idMap),
 			...(nameExpression !== undefined ? [nameExpression] : []),
-			...args.slice(1)
+			...args.filter(a => a !== nameArgument)
 		],
 		rootId,
 		data:   resolution ? resolution.envirData : data,
@@ -202,6 +212,11 @@ export function processGet<OtherInfo>(
 				targetVtx.constantFallback = true;
 			}
 		}
+	}
+
+	const fallback = bound?.get('ifnotfound')?.value?.info.id;
+	if(fallback !== undefined) {
+		information.graph.addEdge(rootId, fallback, EdgeType.Returns);
 	}
 
 	const nameExpressionProcessed = nameExpression === undefined ? undefined : processedArguments[targets.length];

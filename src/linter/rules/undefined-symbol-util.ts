@@ -128,7 +128,7 @@ export function collectScopeDefinedNames(graph: DataflowGraph): ScopeDefinedName
 		classDecl?.system === ClassSystem.RefClass ? classDecl.members.map(m => m.name) : [])));
 	/* function bindings/params surface as variable definitions of their name symbol */
 	for(const [id] of graph.verticesOfType(VertexType.VariableDefinition)) {
-		const name = NodeId.recoverName(id, idMap);
+		const name = NodeId.recoverBareName(id, idMap);
 		if(name === undefined) {
 			continue;
 		}

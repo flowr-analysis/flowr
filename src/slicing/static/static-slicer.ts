@@ -703,7 +703,7 @@ function freeNamesOf(slice: ReadonlySet<NodeId>, graph: DataflowGraph): readonly
 			continue;
 		}
 		const defined = Dataflow.targetsOf(graph, id, EdgeType.Reads).some(t => slice.has(t) || NodeId.isBuiltIn(t));
-		const name = defined ? undefined : NodeId.recoverName(id, graph.idMap);
+		const name = defined ? undefined : NodeId.recoverBareName(id, graph.idMap);
 		if(name !== undefined) {
 			free.add(name);
 		}

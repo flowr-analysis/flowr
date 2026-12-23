@@ -77,6 +77,7 @@ import { RValueType } from './environments/guard-facts';
 import { Record } from '../util/record';
 import { instrumentDataflowProgress } from './instrument/instrument-dataflow-progress';
 import { AnalysisPhase } from '../project/analysis-progress';
+import { setMaxOverlayDepth } from './environments/frame-memory';
 
 /** The best friend of {@link produceDataFlowGraph} and {@link processDataflowFor}. Maps every {@link RType} in the normalized AST to a processor. */
 export const processors: DataflowProcessors<ParentInformation> = {
@@ -566,7 +567,7 @@ function readFramesThroughEnvironment(graph: DataflowGraph): void {
 				frameCalls.push(id);
 			} else if(DfgVertex.isVariableDefinition(vertex) && !(id in definition.params)) {
 				/* a parameter is what the call binds, which reflecting on the frame already accounts for */
-				definitions.push({ id, own, name: NodeId.recoverName(id, idMap) });
+				definitions.push({ id, own, name: NodeId.recoverBareName(id, idMap) });
 			}
 		}
 		const local = new Set(definitions.filter(d => d.own && d.name !== undefined).map(d => d.name));
@@ -938,6 +939,7 @@ function extractDataFlowGraph<OtherInfo>(
 	completeAst: NormalizedAst<OtherInfo & ParentInformation>,
 	ctx:         FlowrAnalyzerContext
 ): DataflowInformation {
+	setMaxOverlayDepth(ctx.config.solver.maxOverlayDepth);
 	// we freeze the files here to avoid endless modifications during processing
 	const files = completeAst.ast.files.slice();
 	/* the project kind depends on the files considered, so a repeated analysis must not start from what the last one found */

@@ -1,4 +1,4 @@
-import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { FunctionSemantics } from '../../dataflow/fn/function-semantics';
 import type { AstIdMap, ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { RLoopConstructs, RNode } from '../../r-bridge/lang-4.x/ast/model/model';
@@ -30,6 +30,7 @@ import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-functio
 import { boundArgumentIndex } from '../../dataflow/eval/resolve/resolve-argument';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 import { getOrSet } from '../../util/collections/defaultmap';
+import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 
 export type UnclosedConnectionResult = LintingResult;
 
@@ -84,7 +85,9 @@ function liftedOutOfLoops(idMap: AstIdMap, id: NodeId, definition: NodeId): Node
 function closeFix(graph: DataflowGraph, open: NodeId): LintQuickFix[] | undefined {
 	const idMap = graph.idMap;
 	const definition = bindingOf(graph, open);
-	const name = idMap && definition !== undefined ? NodeId.recoverName(definition, idMap) : undefined;
+	const bound = definition === undefined ? undefined : idMap?.get(definition);
+	/* `close("con")` would close no connection */
+	const name = RString.is(bound) ? `\`${bound.content.str}\`` : bound?.lexeme;
 	if(idMap === undefined || definition === undefined || name === undefined) {
 		return undefined;
 	}

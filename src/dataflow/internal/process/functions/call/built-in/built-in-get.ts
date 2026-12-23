@@ -40,7 +40,7 @@ export function synthesizeTargets<OtherInfo>(
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>
 ): RSymbol<OtherInfo & ParentInformation>[] {
 	const literal = RString.is(retrieve);
-	const folded = literal ? RString.unquote(retrieve.lexeme) : resolveConstantString(retrieve, data);
+	const folded = literal ? retrieve.content.str : resolveConstantString(retrieve, data);
 	const names = folded === undefined ? NodeValue.stringsOf(retrieve.info.id, data) ?? [] : [folded];
 	const location = literal ? retrieve.location : retrieve.location ?? name.location ?? SourceRange.invalid();
 	const literalLexeme = literal ? retrieve.lexeme : undefined;

@@ -207,7 +207,7 @@ export class CellFactsCollector {
 	/** the names the definitions outside of function bodies bind */
 	private boundNames(): ReadonlySet<BrandedIdentifier> {
 		const defined = this.graph.verticesOfType(VertexType.VariableDefinition).filter(([id]) => !this.bodies.has(id));
-		return new Set(defined.map(([id]) => RString.unquote(NodeId.recoverName(id, this.ast.idMap) ?? '')));
+		return new Set(defined.map(([id]) => NodeId.recoverBareName(id, this.ast.idMap) ?? ''));
 	}
 
 	/** the calls within function bodies of names nothing defines */
@@ -243,8 +243,8 @@ export class CellFactsCollector {
 
 	/** the uses of the name a promise binds that force it, outside of function bodies */
 	private usesForcing(binding: NodeId): NodeId[] {
-		const name = RString.unquote(NodeId.recoverName(binding, this.ast.idMap) ?? '');
-		return this.graph.verticesOfType(VertexType.Use).filter(([id]) => !this.bodies.has(id) && NodeId.recoverName(id, this.ast.idMap) === name
+		const name = NodeId.recoverBareName(binding, this.ast.idMap);
+		return this.graph.verticesOfType(VertexType.Use).filter(([id]) => !this.bodies.has(id) && NodeId.recoverBareName(id, this.ast.idMap) === name
 			&& (definedBy(this.graph, id).length === 0 || Dataflow.targetsOf(this.graph, id, EdgeType.Reads).includes(binding))).map(([id]) => id).toArray();
 	}
 
@@ -253,7 +253,7 @@ export class CellFactsCollector {
 		for(const [id] of this.graph.verticesOfType(VertexType.VariableDefinition).filter(([id]) => !this.bodies.has(id) && this.bindsGlobally(id))) {
 			const parent = EnvironmentParent.ofDefinition(id, this.graph, this.ast, this.ctx, this.shadowed);
 			if(parent !== undefined) {
-				this.parents.get(RString.unquote(NodeId.recoverName(id, this.ast.idMap) ?? '')).push(parent);
+				this.parents.get(NodeId.recoverBareName(id, this.ast.idMap) ?? '').push(parent);
 			}
 		}
 		return new Set(this.parents.entries().filter(([, all]) => !all.includes(EnvParent.Other)).map(([name]) => name));

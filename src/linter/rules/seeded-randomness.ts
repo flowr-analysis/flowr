@@ -76,7 +76,7 @@ export const SEEDED_RANDOMNESS = {
 				return consumers.has(name) ? 'draw' : undefined;
 			}
 			const dest = FunctionArgument.getReference(vertex.args[argIdx]);
-			if(dest === undefined || !assignmentProducers.has(NodeId.recoverName(dest, graph.idMap) as string)) {
+			if(dest === undefined || !assignmentProducers.has(NodeId.recoverBareName(dest, graph.idMap) as string)) {
 				return undefined;
 			}
 			/* we either have arg index 0 or 1 for the destination, so the value is at 1-argIdx */

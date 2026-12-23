@@ -34,7 +34,7 @@ function keepRoles(all: Record<NodeId, FunctionArgumentRoles>, graph: DataflowGr
 	for(const [id, roles] of Object.entries(all)) {
 		const some: FunctionArgumentRoles = {};
 		for(const [formal, props] of Object.entries(roles)) {
-			const named = NodeId.recoverName(NodeId.normalize(formal), graph.idMap);
+			const named = NodeId.recoverBareName(NodeId.normalize(formal), graph.idMap);
 			if((formals === undefined || (named !== undefined && formals.has(named))) && (props & mask) !== 0) {
 				some[formal] = props & mask;
 			}

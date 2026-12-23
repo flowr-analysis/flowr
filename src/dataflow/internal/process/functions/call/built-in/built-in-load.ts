@@ -74,12 +74,11 @@ export function processLoadCall<OtherInfo>(
 		fn.information.graph.addEdge(rootId, envirResolution.envirNodeId, EdgeType.Reads);
 	}
 
-	const sourceFile = RString.is(fileArg) ? [RString.unquote(fileArg.lexeme)]
+	const sourceFile = RString.is(fileArg) ? [fileArg.content.str]
 		: NodeValue.setOf(fileArg.info.id, data, { environment: envirResolution?.envirData.environment ?? data.environment })?.elements
 			.map(r => r.type === 'string' && isValue(r.value) ? r.value.str : undefined).filter(isNotUndefined);
 	if(sourceFile) {
-		for(const candidate of sourceFile) {
-			const path = RString.unquote(candidate);
+		for(const path of sourceFile) {
 			let filepath = path ? findSource(data.ctx.config.solver.resolveSource, path, data) : path;
 
 			if(Array.isArray(filepath)) {
@@ -136,7 +135,7 @@ function savedInto<OtherInfo>(paths: readonly string[], data: DataflowProcessorI
 	const names = new Set<BrandedIdentifier>();
 	let complete = true;
 	for(const path of paths) {
-		const name = RString.unquote(path).split(/[/\\]/).at(-1);
+		const name = path.split(/[/\\]/).at(-1);
 		const writers = name ? Resolve.byName(AmbientStateName.file(name), data.environment) : undefined;
 		if(writers === undefined || writers.length === 0) {
 			return undefined;

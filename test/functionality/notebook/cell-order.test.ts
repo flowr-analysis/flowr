@@ -50,6 +50,25 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 	}
 	describe('general', () => {
 		orders('simple', ['x <- 1', 'y <- 2', 'print(x + y)'], [[0, 1, 2], [1, 0, 2]]);
+		/* a name keeps its meaning in backticks, so the orders are those of the plain spelling */
+		test.each<[string, readonly string[]]>([
+			['the frame of a data mask', ['@d <- data.frame(a = 1)', '@d$b <- 2', 'print(with(@d, b))']],
+			['a column', ['d <- data.frame(a = 1)', 'd$@d <- 2', 'print(with(d, @d))']],
+			['a column assigned within', ['df <- data.frame(a = 1)', 'print(with(df, @d))', 'df <- within(df, { @d <- 2 })']],
+			['a dropped column', ['df <- data.frame(d = 1, b = 2)', 'print(with(df, @d))', 'df <- subset(df, select = -@d)']],
+			['the element of a list', ['ff <- list()', 'ff$@d <- function() y', 'ff$@d()', 'y <- 1']],
+			['an alias', ['d <- function() y', 'g <- @d', 'g()', 'y <- 1']]
+		])('backticks around %s', async(_, cells) => {
+			const [plain, quoted] = await Promise.all(['d', '`d`'].map(async d => key(workingOrders(await factsOf(parser, cells.map(c => c.replaceAll('@d', d)))).toArray())));
+			assert.isNotEmpty(plain);
+			assert.deepStrictEqual(quoted, plain);
+		});
+		/* checked in R: every spelling names the same `x`, so reading it first stops with "object 'x' not found" */
+		orders('a read in backticks', ['print(`x`)', 'x <- 1'], [[1, 0]]);
+		orders('a function body reading in backticks', ['f <- function() `x`\nf()', 'x <- 1'], [[1, 0]]);
+		orders('a promise forced in backticks', ['delayedAssign("x", z)', 'z <- 1', 'print(`x`)'], [[0, 1, 2], [1, 0, 2]]);
+		orders('a definition by a string', ['"x" <- 1', 'print(x)'], [[0, 1]]);
+		orders('a definition by a raw string', ['assign(r"(x)", 1)', 'print(x)'], [[0, 1]]);
 		orders('one path', ['x <- 5', 'y <- x + 1', 'print(x + y)'], [[0, 1, 2]]);
 		orders('no dependencies', ['print(1)', 'print(2)', 'print(3)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]);
 		orders('one path with control dependencies', ['if (TRUE) {\n\tx <- 5\n}', 'print(y)', 'y <- x + 1'], [[0, 2, 1]]);
@@ -510,6 +529,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			assert.isTrue(checkOrder(facts, [0, 1]).some(f => f.cell === 1 && f.missing.some(m => !m.soft)), JSON.stringify(facts[1].needs));
 		});
 		orders('a function of the notebook named as a draw draws nothing from a body', ['title <- function(d) "Mr"\nf <- function(data) {\n  title(data)\n}', 'f(1)'], [[0, 1]]);
+		orders('a function of the notebook named as a draw draws nothing from a body if bound by a string', ['"title" <- function(d) "Mr"\nf <- function(data) {\n  title(data)\n}', 'f(1)'], [[0, 1]]);
 		orders('a call flowR knows not to draw opens no plot', ['x <- c(1,2,3)', 'y <- nchar("a"); par(mfrow = c(1, 2))\nabline(h = 1)'], [[0]]);
 		orders('a call flowR cannot see after the draw opens no plot for it', ['library(quantro)\nx <- c(1,2,3)', 'abline(h = 1)\nmatdensity(x)'], [[0]]);
 		for(const format of ['qmd', 'knitrSweave'] as const) {

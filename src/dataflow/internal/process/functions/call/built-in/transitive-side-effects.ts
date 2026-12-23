@@ -1173,7 +1173,7 @@ function drawsOn(graph: DataflowGraph, id: NodeId, environment: REnvironmentInfo
 	const call = graph.getVertex(id);
 	const name = DfgVertex.isFunctionCall(call) ? call.name : undefined;
 	const own = name === undefined || Identifier.getNamespace(name) !== undefined || graph.idMap === undefined ? [] : Dataflow.targetsOf(graph, id, EdgeType.Calls).filter(t => !NodeId.isBuiltIn(t));
-	const surely = (t: NodeId) => graph.idMap !== undefined && Dataflow.sourcesOf(graph, t, EdgeType.DefinedBy).some(s => NodeId.recoverName(s, graph.idMap) === Identifier.getName(name as Identifier) && graph.getVertex(s)?.cds === undefined);
+	const surely = (t: NodeId) => graph.idMap !== undefined && Dataflow.sourcesOf(graph, t, EdgeType.DefinedBy).some(s => NodeId.recoverBareName(s, graph.idMap) === Identifier.getName(name as Identifier) && graph.getVertex(s)?.cds === undefined);
 	if(own.length > 0 && own.every(surely)) {
 		return false;
 	}

@@ -208,6 +208,14 @@ describe('load random', withTreeSitter(parser => {
 			{ expectIsSubgraph: true }
 		);
 
+		assertDataflow(
+			label('load reads a file named by a raw string', ['name-normal', 'raw-strings']),
+			parser,
+			`load(r"(${file})")`,
+			loadedVarsGraph(varsAndTypes),
+			{ expectIsSubgraph: true }
+		);
+
 		/* the restored names are bound after the call, so control flow reaches every one of them and goes on from the last */
 		it('the restored names are part of the control flow', async() => {
 			const analyzer = await analyze(parser, `load("${file}")\nprint(1)`);

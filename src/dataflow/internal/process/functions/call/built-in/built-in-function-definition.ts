@@ -5,7 +5,7 @@ import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { convertFnArguments } from '../common';
 import { ControlFlow } from '../../../../control-flow';
 import { type ExitPoint, type DataflowInformation, ExitPointType, happensInEveryBranch, overwriteExitPoints } from '../../../../../info';
-import { accessedFieldName, linkFieldWritesOnCall, getAllLinkedFunctionDefinitions, LinkedFunctionResolver, linkCircularRedefinitionsWithinALoop, linkInputs, linkInstanceReads, produceNameSharedIdMap, readsOfUncalledClosures, surelyBound, type NameIdMap, outermostClosureOf } from '../../../../linker';
+import { accessedFieldName, linkFieldWritesOnCall, LinkedFunctionResolver, linkCircularRedefinitionsWithinALoop, linkInputs, linkInstanceReads, produceNameSharedIdMap, readsOfUncalledClosures, surelyBound, type NameIdMap, outermostClosureOf } from '../../../../linker';
 import { valueEntryPointOf } from './built-in-assignment';
 import { deferredEnvOps, linkCallerFrameWrites, namesOfFrames } from './built-in-deferred-env-ops';
 import { processAsDefault } from '../known-call-handling';
@@ -789,11 +789,6 @@ function genericsRunWithin(name: Identifier, ctx: ReadOnlyFlowrAnalyzerContext, 
 /** What the R code of a package function calls, asked once per name for a pass: the default method of a generic is asked for with every function calling the generic. */
 type CalleesOf = (name: Identifier) => readonly BrandedIdentifier[] | undefined;
 
-/** What the R code of the package function `name` calls, `undefined` if the signature database knows no code for it. */
-function calleesOf(name: Identifier, ctx: ReadOnlyFlowrAnalyzerContext): readonly BrandedIdentifier[] | undefined {
-	return fnEntry(name, ctx).entry?.callees;
-}
-
 /**
  * Update the closure links of all nested function calls, done once at the end of the script.
  * @lintIgnore vertex-has-origin
@@ -821,7 +816,7 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 	const namedIn = namesOfFrames(graph.idMap);
 	const databaseInfoOf = Identifier.memoize(name => ctx.functionInfo(name));
 	/* the generics a built-in dispatches to on its own whose methods the code binds */
-	const callees = Identifier.memoize(name => calleesOf(name, ctx));
+	const callees = Identifier.memoize(name => fnEntry(name, ctx).entry?.callees);
 	const runWithin = Identifier.memoize(name => genericsRunWithin(name, ctx, callees));
 	const bound = (g: BrandedIdentifier) => generics.has(g) || shadowing.has(g);
 	/* unless the code binds one of the generics a built-in runs on its own, only what the configuration states is left to ask, which spares the signature database */
@@ -950,7 +945,7 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 			const prefix = Identifier.getName(name) + '.';
 			for(const [defined, ids] of rootDefinitions.entries()) {
 				if(defined.startsWith(prefix)) {
-					getAllLinkedFunctionDefinitions(new Set(ids), graph)[0].forEach(t => targets.add(t.id));
+					linkedFunctionIds(new Set(ids), graph).forEach(t => targets.add(t));
 					ids.filter(d => !graph.isRoot(d)).forEach(d => graph.addEdge(id, d, EdgeType.Reads));
 				}
 			}

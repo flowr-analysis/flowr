@@ -2,6 +2,7 @@ import type { AstIdMap, ParentInformation } from './decorate';
 import type { DataflowGraph } from '../../../../../dataflow/graph/graph';
 import { DfgVertex } from '../../../../../dataflow/graph/vertex';
 import type { RNode } from '../model';
+import { RType } from '../type';
 import { Identifier } from '../../../../../dataflow/environments/identifier';
 import type { BuiltInProcName } from '../../../../../dataflow/environments/built-in-proc-name';
 import { compareByCodeUnit, splitRQuotes } from '../../../../../util/text/strings';
@@ -161,11 +162,13 @@ export const NodeId = {
 	/**
 	 * The name the {@link RNode|node} the id belongs to binds or reads, without the backticks or quotes R lets it be
 	 * written in (`"x"` and `x` in backticks both name `x`), which is how the environments know it.
+	 * It reads the node itself, as the AST helpers would make loading the identifiers expensive.
+	 * @lintIgnore
 	 * @see {@link NodeId.recoverName} - for the lexeme as written
 	 */
 	recoverBareName(this: void, id: NodeId, idMap?: AstIdMap): string | undefined {
-		const lexeme = NodeId.recoverName(id, idMap);
-		return lexeme === undefined ? undefined : splitRQuotes(lexeme).content;
+		const node = NodeId.nodeOf(id, idMap);
+		return node?.type === RType.String ? node.content.str : node?.lexeme === undefined ? undefined : splitRQuotes(node.lexeme).content;
 	},
 	/**
 	 * What the node the id belongs to stands for: the name a call resolved to, the unquoted name of a use, and

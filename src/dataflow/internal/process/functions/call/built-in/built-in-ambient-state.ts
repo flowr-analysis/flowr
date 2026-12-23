@@ -890,7 +890,7 @@ function unknownArgumentAccess(effect: AmbientEffect, drawing: boolean): { reado
  * A close reads the calls that opened and used the closed instance, the explicit opening reads the close in turn, so keeping it keeps the close.
  * Within a function the open instances are unknown, so a call only adds.
  */
-function deviceAccess<OtherInfo>(res: DataflowInformation, rootId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, kind: DeviceAccess, family: AmbientFamily = GraphicsDevices): DataflowInformation {
+function deviceAccess<OtherInfo>(res: DataflowInformation, rootId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, kind: DeviceAccess, family: AmbientFamily): DataflowInformation {
 	const otherOf = (state: AmbientStateName) => family.states.find(([active]) => active === state)?.[1] ?? state;
 	const actives = activeStates(family);
 	/* `x <- dev.off()` is the device that is active afterward, one of the others */

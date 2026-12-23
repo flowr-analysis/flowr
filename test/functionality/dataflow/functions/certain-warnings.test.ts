@@ -44,7 +44,7 @@ describe('Calls that surely warn', withTreeSitter(parser => {
 		});
 	}
 	test('the names rm removes, which warn where they are not bound', async() => {
-		const { tops, info } = await infoOf('rm(x, "y"); suppressWarnings(rm(z)); rm(w, envir = e)');
-		assert.deepStrictEqual(tops.map(e => CertainWarnings.removals(e.info.id, info).map(r => r.names)), [[['x', 'y']], [], []]);
+		const { tops, info } = await infoOf('rm(x, "y", r"(v)"); suppressWarnings(rm(z)); rm(w, envir = e)');
+		assert.deepStrictEqual(tops.map(e => CertainWarnings.removals(e.info.id, info).map(r => r.names)), [[['x', 'y', 'v']], [], []]);
 	});
 }));

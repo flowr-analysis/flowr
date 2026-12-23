@@ -74,7 +74,7 @@ function parameterAround(graph: DataflowGraph, id: NodeId, target: NodeId): bool
 	if(idMap === undefined) {
 		return false;
 	}
-	const name = NodeId.recoverName(id, idMap);
+	const name = NodeId.recoverBareName(id, idMap);
 	for(let around = RNode.strictlyEnclosingFunction(target, idMap); around !== undefined; around = RNode.strictlyEnclosingFunction(around, idMap)) {
 		const definition = idMap.get(around);
 		if(RFunctionDefinition.is(definition) && definition.parameters.some(p => Identifier.getName(p.name.content) === name)) {
@@ -276,7 +276,7 @@ export class CalledFunctions {
 			this.c.effect(id, { bindsAny: CellResource.Variable });
 		}
 		for(const { node: open, of } of called.reads) {
-			const name = NodeId.recoverName(open, ast.idMap);
+			const name = NodeId.recoverBareName(open, ast.idMap);
 			const call = DfgVertex.isFunctionCall(graph.getVertex(open));
 			const lookup = this.c.lookupOf(open);
 			if(lookup !== undefined) {

@@ -20,6 +20,7 @@ import { linkInputs } from '../../../../linker';
 import { REnvironment } from '../../../../../environments/environment';
 import { wrapArgumentsUnnamed } from '../argument/make-argument';
 import { synthesizeTargets } from './built-in-get';
+import { getOrSet } from '../../../../../../util/collections/defaultmap';
 
 interface QuoteConfig {
 	quoteArgumentsWithIndex: number
@@ -105,14 +106,9 @@ function usesByName(expr: DataflowInformation): NodesByName {
 	const useMap = new Map<BrandedIdentifier, NodeId[]>();
 	for(const vType of [VertexType.Use, VertexType.FunctionCall]) {
 		for(const [useId] of expr.graph.verticesOfType(vType)) {
-			const rn = NodeId.recoverName(useId, expr.graph.idMap);
-			if(rn) {
-				const arr = useMap.get(rn);
-				if(arr) {
-					arr.push(useId);
-				} else {
-					useMap.set(rn, [useId]);
-				}
+			const name = NodeId.recoverBareName(useId, expr.graph.idMap);
+			if(name) {
+				getOrSet(useMap, name, () => []).push(useId);
 			}
 		}
 	}

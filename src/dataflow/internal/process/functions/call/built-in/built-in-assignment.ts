@@ -423,7 +423,7 @@ function processAssignmentTarget<OtherInfo>(
 		const symbol: RSymbol<OtherInfo & ParentInformation> = {
 			type:     RType.Symbol,
 			info:     target.info,
-			content:  RString.unquote(target.lexeme) + (config.targetSuffix ?? ''),
+			content:  target.content.str + (config.targetSuffix ?? ''),
 			lexeme:   target.lexeme,
 			location: target.location,
 		};

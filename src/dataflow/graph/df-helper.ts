@@ -295,7 +295,7 @@ export const Dataflow = {
 	isPipePlaceholder(this: void, graph: DataflowGraph, id: NodeId): boolean {
 		const idMap = graph.idMap;
 		const reads = Dataflow.targetsOf(graph, id, EdgeType.Reads);
-		const name = NodeId.recoverName(id, idMap);
+		const name = NodeId.recoverBareName(id, idMap);
 		if(idMap === undefined || reads.length === 0 || !DfgVertex.isUse(graph.getVertex(id))) {
 			return false;
 		}

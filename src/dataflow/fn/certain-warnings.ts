@@ -8,8 +8,6 @@ import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-f
 import { RExpressionList } from '../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RBinaryOp } from '../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
-import { RSymbol } from '../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
-import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { Identifier, ReferenceType } from '../environments/identifier';
 import { Dataflow } from '../graph/df-helper';
 import { OriginType } from '../origin/dfg-get-origin';
@@ -21,6 +19,8 @@ import { isValue, RValue, type Value } from '../eval/values/r-value';
 import { RWarnings, warnsFor, type WarnsWhen } from '../environments/default-builtin-config/warnings';
 import { isBaseRPackage } from '../../util/r-base-packages';
 import { CodeBindings } from '../eval/resolve/code-bindings';
+import { symbolOrStringName } from '../internal/process/functions/call/built-in/built-in-library';
+import { isNotUndefined } from '../../util/assert';
 
 /** What {@link CertainWarnings} looks at: the finished graph, and how to resolve the values of arguments. */
 export type CertainWarningsInfo = ResolveInfo & { readonly graph: DataflowGraph, readonly idMap: AstIdMap };
@@ -59,7 +59,7 @@ export const CertainWarnings = {
 			if(!RWarnings.get(builtInOf(n.info.id, info) ?? '')?.some(w => 'removesUnbound' in w) || n.arguments.some(a => a !== EmptyArgument && a.name !== undefined)) {
 				return [];
 			}
-			const names = n.arguments.flatMap(a => a !== EmptyArgument && (RSymbol.is(a.value) || RString.is(a.value)) ? [RString.unquote(a.value.lexeme)] : []);
+			const names = n.arguments.map(a => symbolOrStringName(RArgument.valueOf(a))).filter(isNotUndefined);
 			return names.length === 0 ? [] : [{ id: n.info.id, names }];
 		});
 	}

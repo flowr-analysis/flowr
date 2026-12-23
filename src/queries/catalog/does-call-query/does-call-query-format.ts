@@ -19,7 +19,7 @@ import type { ReadOnlyFlowrAnalyzerDependenciesContext } from '../../../project/
 import { transitiveLibraryCallees } from '../call-graph-query/expand-library-internals';
 import type { DataflowGraph } from '../../../dataflow/graph/graph';
 import { DfgVertex } from '../../../dataflow/graph/vertex';
-import { getAllLinkedFunctionDefinitions } from '../../../dataflow/internal/linker';
+import { linkedFunctionIds } from '../../../dataflow/internal/dispatch-linking';
 
 /** Execute does call queries on the given analyzer. */
 export async function executeDoesCallQuery({ analyzer }: BasicQueryData, queries: readonly DoesCallQuery[]): Promise<DoesCallQueryResult> {
@@ -51,7 +51,7 @@ function boundFunctionDefinitions(id: NodeId, graph: DataflowGraph): readonly No
 	if(!DfgVertex.isVariableDefinition(graph.getVertex(id))) {
 		return [id];
 	}
-	return getAllLinkedFunctionDefinitions(new Set([id]), graph)[0].values().map(d => d.id).toArray();
+	return linkedFunctionIds(new Set([id]), graph);
 }
 
 interface ReachedCall {

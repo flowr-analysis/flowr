@@ -7,7 +7,6 @@ import { OriginType } from '../dataflow/origin/dfg-get-origin';
 import { type BrandedIdentifier, type BrandedNamespace, Identifier, PkgName } from '../dataflow/environments/identifier';
 import { builtInLookup } from '../dataflow/environments/query-fn-props';
 import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
-import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RSymbol } from '../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RAccess } from '../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { EmptyArgument, RFunctionCall } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
@@ -24,6 +23,7 @@ import { FrameColumnRole, FrameColumns } from '../dataflow/environments/default-
 import { type CellEffect, CellResource, type CellSymbol, SymbolKind, column, providedByR, resource, variable } from './cell-facts-model';
 import { type ColumnOp, frameColumns, indexedColumns, meetColumns, opColumns, rootData, rootFrame } from './frame-columns';
 import type { CellFactsCollector, CellRead } from './cell-facts-collector';
+import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 
 /** What a call does to the columns of the data frame `frame`, where it is done. */
 export interface ColumnBinding {
@@ -94,7 +94,7 @@ export class ColumnTracker {
 				continue;
 			}
 			for(const arg of vertex.args.filter(FunctionArgument.isPositional)) {
-				const dropped = RString.unquote(NodeId.recoverName(arg.nodeId, this.c.ast.idMap) ?? '');
+				const dropped = NodeId.recoverBareName(arg.nodeId, this.c.ast.idMap) ?? '';
 				this.bindings.push({ at: id, frame: String(Identifier.getName(env.content)), ops: [{ drop: dropped }], keeps: true });
 			}
 		}
@@ -266,7 +266,7 @@ export class ColumnTracker {
 		const path = new Set(seen).add(def);
 		const target = ast.idMap.get(def);
 		const assignment = target === undefined ? undefined : RNode.directParent(target, ast.idMap);
-		const binding = this.bindings.find(b => b.at === def && b.frame === RString.unquote(NodeId.recoverName(def, ast.idMap) ?? ''));
+		const binding = this.bindings.find(b => b.at === def && b.frame === NodeId.recoverBareName(def, ast.idMap));
 		const assigned = RBinaryOp.is(assignment) && assignment.lhs.info.id === def && this.c.isCall(assignment.info.id, BuiltInProcName.Assignment);
 		const from = assigned ? this.madeColumns(binding?.keeps === true ? rootData(assignment.rhs) : assignment.rhs, path)
 			: meetColumns(Dataflow.targetsOf(graph, def, EdgeType.Reads)
@@ -346,7 +346,7 @@ export class ColumnTracker {
 		}
 		const symbols = [...RNode.collectAllIds(formula.rhs)].map(id => ast.idMap.get(id))
 			.filter(n => RSymbol.is(n) && !RFunctionCall.isNamed(RNode.directParent(n, ast.idMap)));
-		return symbols.some(n => RSymbol.is(n) && n.lexeme === '.') ? undefined : symbols.flatMap(n => RSymbol.is(n) ? [n.lexeme] : []);
+		return symbols.some(n => RSymbol.is(n) && n.lexeme === '.') ? undefined : symbols.flatMap(n => RSymbol.is(n) ? [RString.unquote(n.lexeme)] : []);
 	}
 
 	/** whether some cell binds the name, or R does */
@@ -427,7 +427,7 @@ export class ColumnTracker {
 	/** the column symbols a read of a name of the data may be satisfied by, once calls added or dropped columns */
 	public columnRead({ name, ...r }: Pick<CellRead, 'id' | 'data' | 'name'>): readonly CellSymbol[] {
 		const data = this.dataRead(r);
-		const frame = RSymbol.is(data) ? data.lexeme : undefined;
+		const frame = RSymbol.is(data) ? RString.unquote(data.lexeme) : undefined;
 		const changes = (does: (o: ColumnOp) => boolean) => this.bindings.some(b => b.frame === frame && b.ops.some(does));
 		const drops = changes(o => 'any' in o || 'drop' in o && o.drop === name || 'keep' in o && !o.keep.includes(name));
 		/* the dot within a masked call is the value a function is applied to (`funs(sum(is.na(.)))`, `~ mean(.)`), not a column */

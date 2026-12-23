@@ -261,14 +261,14 @@ function generatorVariables(graph: DataflowGraph, classes: ReadonlyMap<ClassName
 	const classOfId = new Map(classes.values().map(d => [d.id, d.name] as const));
 	const generators = new Map<BrandedIdentifier, ClassName>();
 	for(const [id] of graph.verticesOfType(VertexType.VariableDefinition)) {
-		const lexeme = NodeId.recoverName(id, graph.idMap);
-		if(lexeme === undefined) {
+		const name = NodeId.recoverBareName(id, graph.idMap);
+		if(name === undefined) {
 			continue;
 		}
 		for(const target of Dataflow.targetsOf(graph, id, EdgeType.DefinedBy)) {
 			const cls = classOfId.get(target);
 			if(cls !== undefined) {
-				generators.set(lexeme, cls);
+				generators.set(name, cls);
 			}
 		}
 	}

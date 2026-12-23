@@ -133,7 +133,7 @@ function instanceHolders(receiver: NodeId, graph: DataflowGraph, environment: RE
 			/* an access hands back a field of what it accesses, a function what it returns */
 			todo.push(...Dataflow.targetsOf(graph, id, EdgeType.Returns));
 		} else if(DfgVertex.isVariableDefinition(vertex)) {
-			const name = NodeId.recoverName(id, idMap);
+			const name = NodeId.recoverBareName(id, idMap);
 			const known = name === undefined ? undefined : Resolve.byNameAndType(name, environment, ReferenceType.Variable)?.find(d => d.nodeId === id);
 			holders.push(known ?? { nodeId: id, name, type: ReferenceType.Variable, definedAt: id, cds: undefined });
 			const value = Dataflow.assignedValueOf(id, graph);

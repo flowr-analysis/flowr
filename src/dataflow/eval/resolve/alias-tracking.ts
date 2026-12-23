@@ -768,7 +768,7 @@ function superReplacementRepeats(id: NodeId, graph: DataflowGraph, idMap: AstIdM
 	if(fn === undefined || replacement === undefined || !Dataflow.superAssigns(graph, replacement)) {
 		return false;
 	}
-	const name = NodeId.recoverName(id, idMap);
+	const name = NodeId.recoverBareName(id, idMap);
 	const calls = Dataflow.sourcesOf(graph, fn, EdgeType.Calls);
 	const enclosingOrLoop = (n: RNodeWithParent) => RFunctionDefinition.is(n) || RLoopConstructs.is(n);
 	const outer = idMap.get(fn)?.info.parent;

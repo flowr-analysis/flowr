@@ -217,7 +217,7 @@ export function completionSuggestion(line: string, config: FlowrConfig): string 
 }
 
 function replQueryCompleter(splitLine: readonly string[], startingNewArg: boolean, config: FlowrConfig): CommandCompletions {
-	const nonEmpty = splitLine.slice(1).map(s => s.trim()).filter(s => s.length > 0);
+	const nonEmpty = splitLine.slice(1);
 	/* `?<type>` documents a query instead of running it, and completes to the same names */
 	const asking = !startingNewArg && nonEmpty.length === 1 && nonEmpty[0].startsWith('?');
 	const queryShorts = asking ? Object.keys(SupportedQueries).map(q => `?${q}`)

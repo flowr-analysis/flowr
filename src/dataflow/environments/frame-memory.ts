@@ -31,7 +31,7 @@ export const DefaultMaxOverlayDepth = 4;
 let maxOverlayDepth = DefaultMaxOverlayDepth;
 
 /** Overrides {@link DefaultMaxOverlayDepth} for every frame written from here on. */
-export function setMaxOverlayDepth(depth: number): void {
+export function setMaxOverlayDepth(depth = DefaultMaxOverlayDepth): void {
 	maxOverlayDepth = Math.max(0, Math.trunc(depth));
 }
 

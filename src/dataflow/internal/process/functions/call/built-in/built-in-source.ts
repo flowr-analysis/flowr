@@ -169,13 +169,8 @@ export function processSourceCall<OtherInfo>(
 		return withAmbient();
 	}
 
-	let sourceFile: string[] | undefined;
-	if(RString.is(sourceFileArgument.value)) {
-		sourceFile = [RString.unquote(sourceFileArgument.lexeme)];
-	} else {
-		sourceFile = NodeValue.knownStringsOf(sourceFileArgument.info.id, data);
-	}
-	const path = sourceFile?.length === 1 ? RString.unquote(sourceFile[0]) : undefined;
+	const sourceFile = RString.is(sourceFileArgument.value) ? [sourceFileArgument.value.content.str] : NodeValue.knownStringsOf(sourceFileArgument.info.id, data);
+	const path = sourceFile.length === 1 ? sourceFile[0] : undefined;
 	const filepath = path ? findSource(data.ctx.config.solver.resolveSource, path, data) : undefined;
 	if(localArg !== undefined && !RLogical.is(localArg.value) && resolution === undefined) {
 		bindsUnseen(information, rootId, data);

@@ -1658,4 +1658,20 @@ describe('Primer', { concurrent: false }, withShell(shell => {
 	});
 	assertSliced(label('unname only computes its result', ['name-normal', 'function-calls', 'functions-with-global-side-effects']), shell,
 		'y <- 5\nz <- c(1, 2)\nw <- unname(z)\nprint(y)', ['4@print'], 'y <- 5\nprint(y)', { expectedOutput: '[1] 5' });
+	describe('what built-ins call and evaluate', () => {
+		assertSliced(label('a method of a built-in generic bound anew after the call', ['name-normal', 'function-calls']), shell,
+			'length.cl <- function(x) 1L\no <- structure(1, class = "cl")\nk <- length(o)\nlength.cl <- function(x) 5L\nprint(k)', ['5@print'], 'length.cl <- function(x) 1L\no <- structure(1, class = "cl")\nk <- length(o)\nprint(k)');
+		assertSliced(label('a method of a built-in generic removed after the call', ['name-normal', 'function-calls']), shell,
+			'length.cl <- function(x) 1L\no <- structure(1, class = "cl")\nk <- length(o)\nrm(length.cl)\nprint(k)', ['5@print'], 'length.cl <- function(x) 1L\no <- structure(1, class = "cl")\nk <- length(o)\nprint(k)');
+		assertSliced(label('a method of a built-in generic reads what is bound at the call', ['name-normal', 'function-calls']), shell,
+			'k <- 3\nlength.cl <- function(x) k\no <- structure(1, class = "cl")\nb <- length(o)\nk <- 9\nprint(b)', ['6@print'], 'k <- 3\nlength.cl <- function(x) k\no <- structure(1, class = "cl")\nb <- length(o)\nprint(b)');
+		assertSliced(label('a nested replacement runs the getter it names', ['name-normal', 'function-calls']), shell,
+			'`f<-` <- function(x, value) value\nf <- function(x) x\nv <- c(1, 2)\nf(v)[2] <- 5\nprint(v)', ['5@print'], '`f<-` <- function(x, value) value\nf <- function(x) x\nv <- c(1, 2)\nf(v)[2] <- 5\nprint(v)');
+		assertSliced(label('do.call evaluates a literal list eagerly', ['name-normal', 'function-calls']), shell,
+			'f <- function(x) 1\na <- 2\nk <- do.call(f, list(a))\nprint(k)', ['4@print'], 'f <- function(x) 1\na <- 2\nk <- do.call(f, list(a))\nprint(k)');
+		assertSliced(label('a condition signaled within an argument reaches the handler forcing it', ['name-normal', 'function-calls']), shell,
+			'f <- function(x) tryCatch(x, warning = function(w) "w")\nr <- f({ warning("boom"); 2 })\nprint(r)', ['3@print'], 'f <- function(x) tryCatch(x, warning = function(w) "w")\nr <- f({ warning("boom"); 2 })\nprint(r)');
+		assertSliced(label('a function stored as an attribute keeps its body', ['name-normal', 'function-calls']), shell,
+			'x <- 5\nattr(x, "fn") <- function() 9\nprint(attr(x, "fn")())', ['3@print'], 'x <- 5\nattr(x, "fn") <- function() 9\nprint(attr(x, "fn")())');
+	});
 }));

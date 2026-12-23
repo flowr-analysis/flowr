@@ -1,6 +1,6 @@
 import { mayRaise } from './built-in-try-catch';
 import {
-	type ControlDependency,
+	ControlDependency,
 	type DataflowCfgInformation,
 	type DataflowInformation,
 	type ExitPoint,
@@ -28,6 +28,7 @@ import { EdgeType } from '../../../../../graph/edge';
 import { ControlFlow } from '../../../../control-flow';
 import {
 	type DataflowGraphVertexFunctionDefinition,
+	type DataflowGraphVertexFunctionCall,
 	type DataflowGraphVertexInfo,
 	EnvOpKind,
 	VertexType,
@@ -416,6 +417,8 @@ export function printMethodsOf(id: NodeId, environment: REnvironmentInformation,
 /** A call of a built-in generic (`length(x)`, `x$a`, `x + 1`) may run the `<name>.<class>` methods the code itself binds for it, and `new` the `initialize` methods, so it changes what they change, each only maybe. */
 function ownMethodsCalledBy(thisGraph: DataflowGraph, environment: REnvironmentInformation, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext): CalledFunctions[] {
 	const methods = new Map<NodeId, NodeId[]>();
+	/* the calls with a method bound in this very frame, which R finds as it is bound right now */
+	const boundHere = new Set<NodeId>();
 	const add = (call: NodeId, ids: readonly NodeId[]) => methods.set(call, [...methods.get(call) ?? [], ...ids]);
 	/* the calls by each name whose `<name>.<class>` methods they may run */
 	const generics = new Map<string, NodeId[]>();
@@ -440,6 +443,9 @@ function ownMethodsCalledBy(thisGraph: DataflowGraph, environment: REnvironmentI
 			for(let dot = name.indexOf('.', 1); dot > 0; dot = name.indexOf('.', dot + 1)) {
 				for(const call of generics.get(name.slice(0, dot)) ?? []) {
 					add(call, definitions.filter(d => !NodeId.isBuiltIn(d.nodeId)).map(d => d.nodeId));
+					if(frame === environment.current) {
+						boundHere.add(call);
+					}
 				}
 			}
 		}
@@ -451,6 +457,12 @@ function ownMethodsCalledBy(thisGraph: DataflowGraph, environment: REnvironmentI
 		const called = [...getAllLinkedFunctionDefinitions(new Set([...ids, ...returned]), graph)[0]];
 		if(called.length > 0) {
 			found.push({ functionCall, called, propagateExitPoints: [], alternatives: true });
+			/* so its final linking sees this state, not what is bound at the end; a loop may meet a later binding */
+			const vertex = graph.getVertex(functionCall) as DataflowGraphVertexFunctionCall;
+			if(boundHere.has(functionCall) && !vertex.cds?.some(cd => ControlDependency.isIterated(cd, graph.idMap))) {
+				vertex.methodsAt ??= environment;
+				called.forEach(fn => linkFreeReads(graph, fn.subflow, fn.id, { ...vertex, environment }, graph.idMap as AstIdMap));
+			}
 		}
 	}
 	return found;

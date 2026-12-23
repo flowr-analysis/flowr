@@ -219,6 +219,10 @@ function runHandedFunction<OtherInfo>(information: DataflowInformation, index: n
 			const ref = FunctionArgument.getReference(arg);
 			if(ref !== undefined) {
 				information.graph.addEdge(functionId, ref, EdgeType.Argument);
+				if(DfgVertex.isFunctionCall(spread) && allOtherArguments === spread.args) {
+					/* `list()` is eager, whether or not the callee forces what it holds */
+					information.graph.addEdge(rootId, ref, EdgeType.Reads);
+				}
 			}
 		}
 	}

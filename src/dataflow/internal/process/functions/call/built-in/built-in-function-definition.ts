@@ -831,7 +831,8 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 	const bindsRunWithin = RunWithinUnstated.values().some(bound);
 	const internalOf = Identifier.memoize(name => (bindsRunWithin ? runWithin(name) : ctx.env.builtInFunctionOf(name)?.config?.dispatches ?? []).filter(bound));
 	const environmentAt = memoize((id: NodeId) => {
-		const environment = (graph.getVertex(id) as DataflowGraphVertexFunctionCall).environment;
+		const vertex = graph.getVertex(id) as DataflowGraphVertexFunctionCall;
+		const environment = vertex.environment ?? vertex.methodsAt;
 		return environment ? REnvironment.overwrite(outEnvironment, environment) : outEnvironment;
 	});
 	const frameEnvironmentOf = memoize((fn: NodeId) => {
@@ -911,7 +912,7 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 			runsUnknownMethod.add(id);
 		}
 		/* the code writes a `<name>.<class>`, so a built-in `name` that dispatches may reach it */
-		const mayDispatch = s3MethodPrefixesOf(name).some(p => generics.has(p));
+		const mayDispatch = vertex.methodsAt !== undefined || s3MethodPrefixesOf(name).some(p => generics.has(p));
 		/* a `setMethod("Arith", ...)` claims every member of the S4 group, so a built-in member may reach its methods */
 		const s4Groups = s4GroupGenericsOf(Identifier.getName(name)).filter(g => shadowing.has(g));
 		const internal = handsObjects(vertex, graph.idMap) ? internalOf(name) : [];
@@ -968,7 +969,7 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 		let s3Objects: readonly NodeId[] | undefined = object === undefined ? undefined : [object];
 		/* a built-in keeps no environment, but the frame of the function it is in may bind methods */
 		function methodEnvironment() {
-			const fn = vertex.environment === undefined ? enclosingOf(id) : undefined;
+			const fn = (vertex.environment ?? vertex.methodsAt) === undefined ? enclosingOf(id) : undefined;
 			return (fn === undefined ? undefined : frameEnvironmentOf(fn)) ?? effectiveEnvironment;
 		}
 		if(mayDispatch && !treatAsS3 && dispatchesOnClass(name, effectiveEnvironment, databaseInfoOf)) {

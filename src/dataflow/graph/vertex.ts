@@ -80,6 +80,8 @@ export interface DataflowGraphVertexFunctionCall extends DataflowGraphVertexBase
 	s4Method?:     S4MethodRegistration
 	/** The method definitions the dispatch of the call rules out for the classes its arguments have, which a lookup by name still finds */
 	ruledOut?:     readonly NodeId[]
+	/** For a call of a built-in generic: what was bound as it ran, where its frame binds a method of it */
+	methodsAt?:    REnvironmentInformation
 	/** For a dispatch within a function on what the calls of that function hand it: per such call, the method definitions the dispatch further rules out when that call runs it. */
 	ruledOutAt?:   readonly CallRuledOut[]
 	/** For a lookup in an environment (`e$x`, `mget`): the definitions the contents tracked where it is written bind it to */

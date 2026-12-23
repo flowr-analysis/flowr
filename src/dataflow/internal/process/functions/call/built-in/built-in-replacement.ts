@@ -7,14 +7,14 @@ import { patchFunctionCall, processAllArguments, type ProcessAllArgumentResult }
 import { ControlFlow } from '../../../../control-flow';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
-import { type PotentiallyEmptyRArgument, EmptyArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { type PotentiallyEmptyRArgument, EmptyArgument, RFunctionCall } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
 import { EdgeType } from '../../../../../graph/edge';
 import { symbolArgumentsToStrings } from './built-in-access';
 import { BuiltInProcessorMapper } from '../../../../../environments/built-in';
 import type { AssignmentConfiguration } from './built-in-assignment';
-import { Identifier, ReferenceType } from '../../../../../environments/identifier';
+import { Identifier, isInGraphDefinition, ReferenceType } from '../../../../../environments/identifier';
 import { handleReplacementOperator } from '../../../../../graph/unknown-replacement';
 import { S7DispatchSeparator } from './built-in-s-seven-dispatch';
 import { toUnnamedArgument } from '../argument/make-argument';
@@ -170,6 +170,16 @@ export function processReplacementFunction<OtherInfo>(
 	} else if(firstArg !== undefined && RAccess.is(firstArg)) {
 		/* a nested target (e.g. `a$b$c <- 5`) is no variable read, it is read through its own accessor */
 		res.graph.addEdge(firstArg.info.id, NodeId.toBuiltIn(firstArg.operator), EdgeType.Reads);
+	} else if(RFunctionCall.isNamed(firstArg)) {
+		/* R calls the getter as well: `f(x)[i] <- v` runs `f` and `f<-` */
+		for(const def of Resolve.byNameAndType(firstArg.functionName.content, data.environment, ReferenceType.Function) ?? []) {
+			if(isInGraphDefinition(def) && !NodeId.isBuiltIn(def.nodeId)) {
+				res.graph.addEdge(rootId, def.nodeId, EdgeType.Reads);
+				for(const value of def.value ?? []) {
+					res.graph.addEdge(rootId, value, EdgeType.Calls);
+				}
+			}
+		}
 	}
 
 	/* a built-in replacement dispatches to the `<name>.<class>` methods, while one the program defines runs and dispatches itself */

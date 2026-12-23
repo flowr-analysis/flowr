@@ -283,6 +283,8 @@ export const DbPackages = [PkgName.Dbi, PkgName.Rsqlite, 'RPostgres', 'RMariaDB'
 /** reads the files some arguments name and writes the ones its {@link ArgProp.Written} arguments name, like `file.copy` or `unzip` */
 export const SetsAnyEnvVar = { ...Ambient.env.writes, member: { from: 'constant', keys: [UnknownKey] } } as const;
 export const CopiesFiles = [SemanticCallTag.File, SemanticCallTag.Reads, SemanticCallTag.Writes];
+/** removing a file tells whether it was there, and the path may name a directory */
+export const RemovesFiles = (removed: FnSig) => ({ ambient: [Ambient.directories.adds, { ...Ambient.files.reads, sig: removed }, { ...Ambient.files.kills, sig: removed }], tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: removed });
 /** reads what its URL (or remote object) arguments name from the network and writes the file its {@link ArgProp.Written} arguments name, like `download.file` */
 export const Downloads = [SemanticCallTag.Network, SemanticCallTag.File, SemanticCallTag.Reads, SemanticCallTag.Writes];
 

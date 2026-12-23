@@ -1,9 +1,10 @@
-import { describe } from 'vitest';
+import { assert, describe, test } from 'vitest';
 import { assumeLoadedPackages, withTreeSitter } from '../_helper/shell';
 import { assertLinter, controlledSigDb, assertLintedLines, assertLinterFields } from '../_helper/linter';
 import { LintingResultCertainty } from '../../../src/linter/linter-format';
 import { DepType } from '../../../src/project/sigdb/schema';
 import { decorateLabelContext, label } from '../_helper/label';
+import { analyze } from '../_helper/analyzer';
 
 assumeLoadedPackages('dplyr', 'ggplot2', 'magrittr');
 
@@ -60,6 +61,19 @@ describe('flowR linter', withTreeSitter(parser => {
 				'undefined-symbol', [], undefined, { sigDb: controlledSigDb({  base: ['print'], dplyr: ['mutate'] }), checkVariables: true });
 			assertLinter('a data set of a package not loaded is flagged', parser, 'print(starwars)',
 				'undefined-symbol', [{ certainty: LintingResultCertainty.Uncertain, name: 'starwars', kind: 'variable', loc: [1, 7, 1, 14] }], undefined, { sigDb: baseSigDb, checkVariables: true });
+			for(const [code, reported] of [
+				['if(!exists("cache")) cache <- list()\nprint(cache)', ''], ['print(exists("nope", envir = globalenv()))', ''], ['n <- "nope"\nprint(exists(n))', ''], ['print(get0("nope", ifnotfound = 0))', ''],
+				['print(mget(c("a", "b"), ifnotfound = 0, envir = globalenv()))', ''], ['print(get("nope"))', 'nope'], ['print(exists(nope))', 'nope']
+			] as const) {
+				test(`asking whether a name is bound is no use of it: ${code}`, async() => {
+					const analyzer = await analyze(parser, code);
+					/* it adds the names looked up to the nodes the rule searches */
+					await analyzer.dataflow();
+					const { results } = await analyzer.query({ type: 'linter', rules: [{ name: 'undefined-symbol', config: { checkVariables: true } }] });
+					const found = results['undefined-symbol'];
+					assert.strictEqual(found && 'results' in found ? found.results.map(r => r.name).join() : undefined, reported);
+				});
+			}
 			assertLinter('a data set of datasets is defined', parser, 'summary(iris)\nhead(mtcars)', 'undefined-symbol', []);
 			assertLinter('a namespaced name is still checked', parser, 'library(somePkg)\nfoo()\nbase::fooo()', 'undefined-symbol', [{ certainty: LintingResultCertainty.Uncertain, name: 'fooo', kind: 'function', loc: [3, 1, 3, 12] }]);
 		});

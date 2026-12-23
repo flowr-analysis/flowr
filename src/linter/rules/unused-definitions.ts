@@ -333,8 +333,11 @@ export const UNUSED_DEFINITIONS = {
 			if(!vertex || isKept(node, vertex, graph, normalize.idMap, s3GenericParams, usage)) {
 				return false;
 			}
-			const interestedIn = DfgVertex.isVariableDefinition(vertex) ? InterestingEdgesVariable : InterestingEdgesFunction;
-			return !graph.edgesTo(vertex.id).values().some(e => DfEdge.includesType(e, interestedIn));
+			const isVariable = DfgVertex.isVariableDefinition(vertex);
+			const interestedIn = isVariable ? InterestingEdgesVariable : InterestingEdgesFunction;
+			/* a named argument reads what its value defines (`f(x = { u <- 1; 2 })`), which is no use of the variable */
+			const around = isVariable ? new Set(RNode.iterateParents(node, normalize.idMap).filter(RArgument.is).map(a => a.info.id)) : undefined;
+			return !graph.edgesTo(vertex.id).entries().some(([from, e]) => DfEdge.includesType(e, interestedIn) && !around?.has(from));
 		}
 		return {
 			results: onlyKeepSupersetOfUnused(elements.getElements().flatMap(({ node }) => {

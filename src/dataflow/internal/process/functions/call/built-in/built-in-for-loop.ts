@@ -22,7 +22,7 @@ import { BuiltInProcName } from '../../../../../environments/built-in-proc-name'
 import { linkAmbientStateWithinLoop } from './built-in-ambient-state';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
 import { CodeBindings } from '../../../../../eval/resolve/code-bindings';
-import type { Value } from '../../../../../eval/values/r-value';
+import { isValue, type Value } from '../../../../../eval/values/r-value';
 import { RLoopConstructs, RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import type { DataflowGraph } from '../../../../../graph/graph';
 import type { RForLoop } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
@@ -37,7 +37,7 @@ const ScalarTypes: ReadonlySet<Value['type']> = new Set(['interval', 'number', '
 
 /** a value R iterates over at least once, `NULL` and empty vectors are the ones it does not */
 function hasElement(value: Value): boolean {
-	return value.type === 'vector' ? Array.isArray(value.elements) && value.elements.length > 0 : ScalarTypes.has(value.type);
+	return value.type === 'vector' ? Array.isArray(value.elements) && value.elements.some(isValue) : ScalarTypes.has(value.type);
 }
 
 /** a value R iterates over no round: `NULL` and an empty vector */

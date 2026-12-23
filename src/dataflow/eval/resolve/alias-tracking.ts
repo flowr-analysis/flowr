@@ -508,7 +508,7 @@ class LoopRuns {
 		if(RForLoop.is(node) && !this.cutShort(node.body)) {
 			const values = valueSetGuard(resolveIdToValue(node.vector.info.id, { ...this.info, blocked: new Set(this.info.blocked) }))?.elements;
 			const sequence = values?.length === 1 ? values[0] : undefined;
-			runs = sequence?.type === 'vector' && isValue(sequence.elements) && sequence.elements.length <= MaxUnrolledRuns ? iteratedElements(sequence) : undefined;
+			runs = sequence?.type === 'vector' && isValue(sequence.elements) && sequence.elements.length <= MaxUnrolledRuns && sequence.elements.every(isValue) ? sequence.elements : undefined;
 		} else if(RWhileLoop.is(node) && !this.cutShort(node.body)) {
 			runs = this.runsUntil(node.condition.info.id, loop, false);
 			runs = runs === undefined ? undefined : runs - 1;

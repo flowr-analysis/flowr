@@ -8,7 +8,7 @@ import { NseArguments } from '../../internal/process/functions/call/nse-kind';
 import { ArgProp, CallProp, type FnSig, SemanticCallTag } from '../built-in-props';
 import { KeyedState } from '../ambient-state-name';
 import { SigXY, SigX, SigXDots, SigReplacesData, SigShape, SigXTable, SigDots, SigUnique, SigDotsDeparsed, sig, Forced } from './shared-signatures';
-import { StackEnvKind, StackEnvBuiltins, SetsAnyEnvVar, CopiesFiles, WithSig, ReadPrintingOptions, PrintDispatched, PrintsUnlessGivenFile, ReadsNumberFormat, SetsEntryNamedBy, SetsEntry, LibrarySearchPath, DetachSearchPath, AttachSearchPath, ReadsInstalled } from './shared-configs';
+import { StackEnvKind, StackEnvBuiltins, SetsAnyEnvVar, CopiesFiles, RemovesFiles, WithSig, ReadPrintingOptions, PrintDispatched, PrintsUnlessGivenFile, ReadsNumberFormat, SetsEntryNamedBy, SetsEntry, LibrarySearchPath, DetachSearchPath, AttachSearchPath, ReadsInstalled } from './shared-configs';
 import type { AnyBuiltInDefinition } from '../built-in-config';
 import type { DefaultBuiltInProcessorConfiguration } from '../built-in';
 
@@ -22,8 +22,6 @@ const SetsRngKind = (formals: readonly string[]) => [{ ...Ambient.rng.adds, when
 
 /* closing a connection flushes what was written through it, so the file it leaves holds those writes */
 const ClosesConnection = [Ambient.files.reads, Ambient.files.writes] as const;
-/* removing a file tells whether it was there, and the path may name a directory */
-const RemovesFiles = (removed: FnSig) => ({ ambient: [Ambient.directories.adds, { ...Ambient.files.reads, sig: removed }, { ...Ambient.files.kills, sig: removed }], tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: removed });
 
 /** what signaling or reporting a condition asks of it, any method of them may run */
 const ConditionAccessors = ['conditionMessage', 'conditionCall', 'as.character', 'as.vector'];
@@ -170,6 +168,8 @@ export const BaseDefinitions = [
 	fn(base('socketConnection', 'serverSocket'), BuiltInProcName.DefaultReadAllArgs,
 		{ tags: [SemanticCallTag.Opens, SemanticCallTag.Network, SemanticCallTag.Reads], sig: sig({ host: Forced.Resource }) }),
 	fn(base('rawConnection'), BuiltInProcName.DefaultReadAllArgs, { tags: [SemanticCallTag.Opens], sig: sig({ object: Forced.Value }) }),
+	/* it hands back the connection it wraps */
+	fn(base('gzcon'), BuiltInProcName.Default, { keepArgumentOut: true, sig: sig({ con: ArgProp.Alias | ArgProp.Forced }) }),
 	fn(base('stdout', 'stderr', 'stdin'), BuiltInProcName.Default, { tags: [SemanticCallTag.Console] }),
 	/* how many diversions are on the stack */
 	fn(base('sink.number'), BuiltInProcName.Default, { ambient: { ...Ambient.sink.reads, member: 'every' } }),
@@ -448,13 +448,13 @@ export const BaseDefinitions = [
 		{ props: CallProp.Invisible, tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ paths: Forced.Resource, mode: ArgProp.Flag, use_umask: ArgProp.Flag }) }),
 	fn([...base('file.create'), ...pkg(PkgName.Fs, 'file_create', 'file_touch')], BuiltInProcName.DefaultReadAllArgs,
 		{ tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ '...': Forced.Resource, showWarnings: ArgProp.Flag }) }),
-	fn(base('file.remove'), BuiltInProcName.Default, { hasUnknownSideEffects: true, ...RemovesFiles(sig({ '...': Forced.Resource })) }),
-	fn(pkg(PkgName.Fs, 'file_delete', 'dir_delete', 'link_delete'), BuiltInProcName.Default, { hasUnknownSideEffects: true, ...RemovesFiles(sig({ path: Forced.Resource })) }),
+	fn(base('file.remove'), BuiltInProcName.DefaultReadAllArgs, RemovesFiles(sig({ '...': Forced.Resource }))),
+	fn(pkg(PkgName.Fs, 'file_delete', 'dir_delete', 'link_delete'), BuiltInProcName.DefaultReadAllArgs, RemovesFiles(sig({ path: Forced.Resource }))),
 	fn(base('Sys.junction'), BuiltInProcName.Default, { hasUnknownSideEffects: true, tags: [SemanticCallTag.File, SemanticCallTag.Writes] }),
 	fn(base('file.copy', 'file.link', 'file.symlink'), BuiltInProcName.Default,
 		{ tags: CopiesFiles, sig: sig({ from: Forced.Resource, to: Forced.Resource | ArgProp.Written, overwrite: ArgProp.Flag, recursive: ArgProp.Flag, 'copy.mode': ArgProp.Flag, 'copy.date': ArgProp.Flag }) }),
 	/* a moved file is gone from where it was */
-	fn(base('file.rename'), BuiltInProcName.Default, { hasUnknownSideEffects: true, ambient: Ambient.directories.adds, tags: CopiesFiles, sig: sig({ from: Forced.Resource, to: Forced.Resource | ArgProp.Written }) }),
+	fn(base('file.rename'), BuiltInProcName.DefaultReadAllArgs, { ...RemovesFiles(sig({ from: Forced.Resource })), tags: CopiesFiles, sig: sig({ from: Forced.Resource, to: Forced.Resource | ArgProp.Written }) }),
 	fn(base('file.append'), BuiltInProcName.Default, { tags: CopiesFiles, sig: sig({ file1: Forced.Resource | ArgProp.Written, file2: Forced.Resource }) }),
 	/* `sink` diverts the output, `par`/`tpar` set (or query) the parameters of the current device */
 	fn(base('sink'), BuiltInProcName.Default,

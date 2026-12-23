@@ -4,6 +4,7 @@ import type { FlowrAnalyzerContext } from '../../context/flowr-analyzer-context'
 import type { DataflowCfgInformation, DataflowInformation } from '../../../dataflow/info';
 import type { DataflowProcessorInformation } from '../../../dataflow/processor';
 import type { ExpressionListCheckpoints, ExpressionListState } from '../../../dataflow/internal/process/functions/call/built-in/built-in-expression-list';
+import { type CodeAnswers, CodeBindings } from '../../../dataflow/eval/resolve/code-bindings';
 import { NameBindings } from '../../../dataflow/internal/name-bindings';
 import { standaloneSourceFile } from '../../../dataflow/internal/process/functions/call/built-in/built-in-source';
 import { Environment, REnvironment } from '../../../dataflow/environments/environment';
@@ -59,6 +60,8 @@ interface AnalysisAdditions {
 	readonly tolerant:   string;
 	/** the packages the analysis attached, which join the dependencies of the project */
 	readonly loaded:     readonly BrandedNamespace[];
+	/** what the analysis asked about the program as a whole, which a change after the analyzed part may answer otherwise */
+	readonly answers:    CodeAnswers | undefined;
 }
 
 /** What an analysis holds besides the dataflow information up to a checkpoint, and has to be restored to continue from it. */
@@ -220,7 +223,8 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
 
 	/** Whether the analysis up to the given state would run the same now: with the same configuration, and reading the same files. */
 	private holds(state: AnalysisAdditions): boolean {
-		return state.config === this.config && state.project === this.ctx.deps.fingerprint() && state.tolerant === tolerantStatementsOf(this.files, this.ctx) && this.unchangedReads(state.considered);
+		return state.config === this.config && state.project === this.ctx.deps.fingerprint() && state.tolerant === tolerantStatementsOf(this.files, this.ctx) && this.unchangedReads(state.considered)
+			&& (state.answers === undefined || CodeBindings.answersAlike(state.answers, this.ast.idMap, this.ctx));
 	}
 
 	private unchangedReads(considered: AnalysisAdditions['considered']): boolean {
@@ -328,7 +332,8 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
 			config:     this.config,
 			project:    this.ctx.deps.fingerprint(),
 			tolerant:   tolerantStatementsOf(this.files, this.ctx),
-			loaded:     this.ctx.deps.loadedByCode()
+			loaded:     this.ctx.deps.loadedByCode(),
+			answers:    CodeBindings.answers(ast.idMap)
 		};
 	}
 

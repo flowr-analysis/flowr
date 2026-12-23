@@ -17,6 +17,7 @@ import { Enrichment, enrichmentContent } from '../../search/search-executor/sear
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 import { ArgProp, CallProp, SemanticCallTag } from '../../dataflow/environments/built-in-props';
 import { Identifier, type BrandedIdentifier } from '../../dataflow/environments/identifier';
+import { uniqueArray } from '../../util/collections/arrays';
 import { escapeRegex } from '../../util/text/strings';
 import { type BuiltInIndex, quotedForWorker } from '../../dataflow/environments/query-fn-props';
 import { boundArgumentIndex } from '../../dataflow/eval/resolve/resolve-argument';
@@ -159,30 +160,29 @@ export const PROBLEMATIC_INPUTS = {
 		const tempFileAccept = [InputType.Constant, InputType.DerivedConstant, InputType.TempFile];
 		const considerPats  = normalizePatternList(config.consider);
 		const pipePats      = normalizePipeSpecs(config.pipeCommandFunctions);
-		for(const element of elements.getElements()) {
-			const nid  = element.node.info.id;
-			if(seen.has(nid)) {
-				continue;
-			}
+		const considered = elements.getElements().flatMap(element => {
+			const nid = element.node.info.id;
 			if(Dataflow.isQuoted(nid, df.graph) && !quotedForWorker(nid, df.graph, data.inspectContext().env.builtInIndex)) {
-				continue;
+				return [];
 			}
 			const names = enrichmentContent(element, Enrichment.CallTargets).targets.flatMap(t => typeof t === 'string' ? [Identifier.getName(Identifier.parse(t))] : []);
 			const name = names.find(n => pipePats.some(s => s.pattern.test(n)) || considerPats.some(p => p.pattern.test(n))) ?? '';
 			const pipeSpec = pipePats.find(s => s.pattern.test(name));
 			const consider = pipeSpec === undefined ? considerPats.find(s => s.pattern.test(name)) : undefined;
 			/* a pipe spec checks the file argument of the call, a considered call the call itself */
-			let target: NodeId | undefined;
-			if(pipeSpec !== undefined) {
-				target = resolveFileArgId(df.graph, df.graph.getVertex(nid), pipeSpec.argIdx, pipeSpec.argName, data.inspectContext());
-			} else if(consider !== undefined) {
-				target = nid;
-			}
-			if(target === undefined) {
+			const target = pipeSpec !== undefined ? resolveFileArgId(df.graph, df.graph.getVertex(nid), pipeSpec.argIdx, pipeSpec.argName, data.inspectContext())
+				: consider !== undefined ? nid : undefined;
+			return target === undefined ? [] : [{ element, nid, name, pipeSpec, consider, target, criterion: SlicingCriterion.fromId(target), call: SlicingCriterion.fromId(nid) }];
+		});
+		if(considered.length === 0) {
+			return { results };
+		}
+		/* asked for all at once, as they share what they are computed from */
+		const res = (await data.query({ type: 'input-sources', criterion: uniqueArray(considered.flatMap(c => [c.criterion, c.call])), config: config.inputFns })).results;
+		for(const { element, nid, name, pipeSpec, consider, target, criterion, call } of considered) {
+			if(seen.has(nid)) {
 				continue;
 			}
-			const [criterion, call] = [SlicingCriterion.fromId(target), SlicingCriterion.fromId(nid)];
-			const res = (await data.query({ type: 'input-sources', criterion: target === nid ? call : [criterion, call], config: config.inputFns })).results;
 			const own = res[criterion] ?? [];
 			/* a file argument that is an input itself (`pdf(readline())`) only shows as a source of the call */
 			const sources = target === nid || own.some(s => s.id === target) ? own : own.concat((res[call] ?? []).filter(s => s.id === target));

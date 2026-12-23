@@ -7,7 +7,8 @@ import { type BrandedIdentifier, Identifier, PkgName } from '../../environments/
 import { isValue, RValue, Top, type Value } from '../values/r-value';
 import { setOf } from '../values/sets/set-constants';
 import { stringFrom } from '../values/string/string-constants';
-import { intervalFrom } from '../values/intervals/interval-constants';
+import { intervalFromValues } from '../values/intervals/interval-constants';
+import { getScalarFromInteger } from '../values/scalar/scalar-constants';
 import { matchCallArguments } from './match-arguments';
 import { NodeValue } from './node-value';
 import { Record } from '../../../util/record';
@@ -147,7 +148,7 @@ function foldStringCall<Info>(this: void, node: RNamedFunctionCall<Info>, resolv
 }
 
 /** the string a single value stands for, coercing a number or logical like `as.character` does if `coerce` is set */
-function valueAsString(this: void, value: Value, coerce: boolean): string | undefined {
+export function valueAsString(this: void, value: Value, coerce: boolean): string | undefined {
 	if(value.type === 'string' && isValue(value.value)) {
 		return value.value.str;
 	}
@@ -236,7 +237,7 @@ export function resolveAsStringFn(this: void, args: BuiltInEvalHandlerArgs): Val
 	if(folded === undefined) {
 		return Top;
 	}
-	const asValue = (f: string | number): Value => typeof f === 'number' ? intervalFrom(f, f) : stringFrom(f);
+	const asValue = (f: string | number): Value => typeof f === 'number' ? intervalFromValues(getScalarFromInteger(f, true)) : stringFrom(f);
 	return folded.length === 1 ? asValue(folded[0]) : setOf(folded.map(asValue));
 }
 

@@ -29,7 +29,11 @@ import type { ResolveInfo, ResolveResult } from './alias-tracking';
 import { RFunctionDefinition } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { flattenVectorElements, vectorFrom } from '../values/vectors/vector-constants';
-import { liftScalar } from '../values/scalar/scalar-constants';
+import { getScalarFromInteger, liftScalar } from '../values/scalar/scalar-constants';
+import { intervalFromValues } from '../values/intervals/interval-constants';
+import { stringFrom } from '../values/string/string-constants';
+import { valueAsString } from './resolve-strings';
+import { IntegerMax } from './resolve-numbers';
 import { Identifier, ReferenceType } from '../../environments/identifier';
 import { EdgeType } from '../../graph/edge';
 import { DfgVertex } from '../../graph/vertex';
@@ -122,6 +126,44 @@ export function resolveNode(args: BuiltInEvalHandlerArgs): Value {
 	return handler?.(args) ?? Top;
 }
 
+/** The types of single values from least to most general, the most general one among the elements of a vector is the type of all of them. */
+type ElementType = 'logical' | 'integer' | 'double' | 'complex' | 'string';
+
+/** the type of a single value, `undefined` for one of another or an unknown length */
+function elementTypeOf(value: Value): ElementType | undefined {
+	const single = value.type === 'interval' ? value.start : value;
+	switch(single.type) {
+		case 'logical':
+		case 'string':
+			return single.type;
+		case 'number':
+			return !isValue(single.value) ? undefined : single.value.complexNumber ? 'complex' : single.value.markedAsInt ? 'integer' : 'double';
+		default:
+			return undefined;
+	}
+}
+
+/** The elements in the one type R gives those of a vector. One which is not known to be a single value turns `Top`, as does one flowR cannot write in that type. */
+function asCommonType(elements: readonly Value[]): Value[] {
+	const alternatives = elements.map(e => e.type === 'set' && isValue(e.elements) ? e.elements : [e]);
+	const types = new Set(alternatives.flat().map(elementTypeOf));
+	const convert = (e: Value): Value => {
+		const type = elementTypeOf(e);
+		if(type === 'string' || (type !== undefined && types.size === 1)) {
+			return e;
+		} else if(type === undefined || types.has(undefined) || types.has('complex')) {
+			return Top;
+		} else if(types.has('string')) {
+			const str = valueAsString(e, true);
+			return str === undefined ? Top : stringFrom(str);
+		}
+		const asType = (n: number) => getScalarFromInteger(n, !types.has('double'));
+		const num = e.type === 'logical' && typeof e.value === 'boolean' ? Number(e.value) : RValue.numberOf(e);
+		return num === undefined ? Top : intervalFromValues(asType(num));
+	};
+	return alternatives.map(vals => vals.length === 1 ? convert(vals[0]) : setOf(vals.map(convert)));
+}
+
 /** Resolves a vector call `c` to a {@link ValueVector}; helper of {@link resolveNode|resolveNode}. */
 export function resolveAsVector(args: BuiltInEvalHandlerArgs): ValueVector | typeof Top {
 	const node = args.node;
@@ -129,8 +171,8 @@ export function resolveAsVector(args: BuiltInEvalHandlerArgs): ValueVector | typ
 		return Top;
 	}
 	const elements = flattenVectorElements(node.arguments.map(arg => arg !== EmptyArgument ? Resolve.toValue(arg.value, args) : Top));
-	/* combined with a list, `c` makes a list */
-	return isValue(elements) && elements.some(e => e.type === 'list' || (e.type === 'set' && isValue(e.elements) && e.elements.some(s => s.type === 'list'))) ? Top : vectorFrom(elements);
+	/* combined with a list, `c` makes a list, and `NULL` adds nothing */
+	return !isValue(elements) || elements.some(e => e.type === 'list') ? Top : vectorFrom(asCommonType(elements.filter(e => e.type !== 'null')));
 }
 
 /** The one value a resolution stands for, a set if it may be several. */
@@ -199,6 +241,10 @@ export function resolveAsElement(args: BuiltInEvalHandlerArgs): Value {
 	const elementsOf = (vectors as ValueVector<Value[]>[]).map(v => v.elements);
 	const positions = valueSetGuard(Resolve.toValue(index, args))?.elements.map(p => RValue.numberOf(p)) ?? [];
 	const known = positions.length > 0 && positions.every(p => p !== undefined && Number.isInteger(p)) ? positions as number[] : undefined;
+	/* what is before the element may be of any length */
+	if(known?.some(p => elementsOf.some(e => e.slice(0, p).includes(Top)))) {
+		return Top;
+	}
 	/* `x[i]` with an unknown `i` may be any number of elements, and beyond the end of `x` it is `NA` */
 	if(node.operator === '[' && !known?.every(p => elementsOf.every(e => e[p - 1] !== undefined))) {
 		return Top;
@@ -229,9 +275,10 @@ function createNumberSequence(start: RNumberValue, end: RNumberValue): RNumberVa
 		return undefined;
 	}
 	const step = start.num <= end.num ? 1 : -1;
+	const markedAsInt = Number.isInteger(start.num) && Math.max(Math.abs(start.num), Math.abs(end.num)) <= IntegerMax;
 	const sequence: RNumberValue[] = [];
 	for(let i = start.num; step > 0 ? i <= end.num : i >= end.num; i += step) {
-		sequence.push({ ...start, num: i });
+		sequence.push({ num: i, markedAsInt, complexNumber: false });
 	}
 	return sequence;
 }

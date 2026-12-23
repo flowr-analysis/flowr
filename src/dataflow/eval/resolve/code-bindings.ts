@@ -35,7 +35,11 @@ interface Bindings {
 	readonly entries:  MapIterator<[NodeId, RNodeWithParent]>
 	/** how many entries of the id map the bindings cover */
 	size:              number
+	readonly answers:  CodeAnswers
 }
+
+/** What an analysis asked of the code as a whole by name, and whether it holds: that a call runs the function of R, and that a name has its value in any order of the code. */
+export type CodeAnswers = Readonly<Record<'calls' | 'any' | 'draws', Map<string, boolean>>>;
 
 /** the calls binding names their code does not show, by the processor of their built-in */
 const DynamicBinders: ReadonlySet<string> = new Set([BuiltInProcName.Attach, BuiltInProcName.Load, BuiltInProcName.Source, BuiltInProcName.Eval, BuiltInProcName.ListToEnv]);
@@ -81,7 +85,7 @@ const nameOf = (node: RNodeWithParent | undefined) => RSymbol.is(node) ? String(
 function codeBindings(idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext): Readonly<Bindings> {
 	let code = Cache.get(idMap);
 	if(code === undefined) {
-		code = { bound: new Map(), methods: new Set(), packages: [], dynamic: false, entries: idMap.entries(), size: 0 };
+		code = { bound: new Map(), methods: new Set(), packages: [], dynamic: false, entries: idMap.entries(), size: 0, answers: { calls: new Map(), any: new Map(), draws: new Map() } };
 		Cache.set(idMap, code);
 	}
 	if(code.size === idMap.size) {
@@ -164,6 +168,21 @@ function attachedMayProvide(name: string, { packages }: Bindings, ctx: ReadOnlyF
 	});
 }
 
+function noted(answers: Map<string, boolean>, name: string, holds: boolean): boolean {
+	answers.set(name, holds);
+	return holds;
+}
+
+/** Whether the name has its value in any order of the code, see {@link CodeBindings.inAnyOrder}. */
+function nameInAnyOrder(name: string, idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext, names: 'any' | 'draws', seen: ReadonlySet<string> = new Set()): boolean {
+	const code = codeBindings(idMap, ctx);
+	const [value, ...others] = code.bound.get(name) ?? [];
+	const holds = others.length === 0 && value !== undefined && !seen.has(name) && !code.dynamic && !providedByR(name) && !attachedMayProvide(name, code, ctx)
+		&& (names === 'any' || drawn(value)) && CodeBindings.inAnyOrder(value, idMap, ctx, names, new Set(seen).add(name));
+	/* within the value of another name, its answer covers this one, which may differ on its own */
+	return seen.size > 0 ? holds : noted(code.answers[names], name, holds);
+}
+
 export const CodeBindings = {
 	/** The names the assignments, replacements, and `for` loops within `code` bind or change. */
 	namesBoundWithin(this: void, code: RNodeWithParent): ReadonlySet<string> {
@@ -182,7 +201,7 @@ export const CodeBindings = {
 	/** Whether a call of the function R ships under the name runs it in any order of the code: the code binds neither the name nor a method of it (`mean.character`), declares no methods, binds nothing flowR cannot see, and attaches no package that may provide it. */
 	callsBuiltIn(this: void, name: string, idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext): boolean {
 		const code = codeBindings(idMap, ctx);
-		return !code.dynamic && !code.bound.has(name) && !code.methods.has(name) && !attachedMayProvide(name, code, ctx);
+		return noted(code.answers.calls, name, !code.dynamic && !code.bound.has(name) && !code.methods.has(name) && !attachedMayProvide(name, code, ctx));
 	},
 	/** Whether the value of the node is the same in any order the top-level expressions of the code may run in (as the cells of a notebook do): it is a literal, an operator or call of a function R ships (see {@link CodeBindings.callsBuiltIn}) on such values (`runif(1) > 2`), or a name the code binds once, at the top level, to such a value, which R does not provide otherwise. With `names` set to `draws`, a name counts only if it holds a single random draw (`u <- runif(1)`). Value resolution may fold such a node while the analysis runs or for code running in another order. */
 	inAnyOrder(this: void, node: RNodeWithParent | undefined, idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext, names: 'any' | 'draws' = 'any', seen: ReadonlySet<string> = new Set()): boolean {
@@ -201,10 +220,17 @@ export const CodeBindings = {
 		} else if(!RSymbol.is(node)) {
 			return false;
 		}
-		const name = String(Identifier.getName(node.content));
-		const code = codeBindings(idMap, ctx);
-		const [value, ...others] = code.bound.get(name) ?? [];
-		return others.length === 0 && value !== undefined && !seen.has(name) && !code.dynamic && !providedByR(name) && !attachedMayProvide(name, code, ctx)
-			&& (names === 'any' || drawn(value)) && CodeBindings.inAnyOrder(value, idMap, ctx, names, new Set(seen).add(name));
+		return nameInAnyOrder(String(Identifier.getName(node.content)), idMap, ctx, names, seen);
+	},
+	/** What was asked about the code of the id map so far, with the answers. */
+	answers(this: void, idMap: AstIdMap): CodeAnswers | undefined {
+		const answers = Cache.get(idMap)?.answers;
+		return answers && { calls: new Map(answers.calls), any: new Map(answers.any), draws: new Map(answers.draws) };
+	},
+	/** Whether the code of the id map answers everything the same, so that what an analysis decided by the answers holds for it too. */
+	answersAlike(this: void, { calls, any, draws }: CodeAnswers, idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext): boolean {
+		return calls.entries().every(([name, holds]) => CodeBindings.callsBuiltIn(name, idMap, ctx) === holds)
+			&& any.entries().every(([name, holds]) => nameInAnyOrder(name, idMap, ctx, 'any') === holds)
+			&& draws.entries().every(([name, holds]) => nameInAnyOrder(name, idMap, ctx, 'draws') === holds);
 	}
 } as const;

@@ -11,12 +11,12 @@ import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { SlicingCriterion } from '../../slicing/criterion/parse';
 import { DfEdge, EdgeType } from './edge';
 import { DefaultMap } from '../../util/collections/defaultmap';
-import { type DataflowGraphVertexFunctionDefinition, DfgVertex } from './vertex';
+import { type DataflowGraphVertexFunctionDefinition, type DataflowGraphVertexInfo, DfgVertex } from './vertex';
 
 /** what {@link GraphHelper.reachable} follows and where it stops */
 export interface ReachOptions {
-	/** the edge types to follow, every edge when left out */
-	readonly follow?:   number;
+	/** the edge types to follow, for each vertex if it is a function, every edge when left out */
+	readonly follow?:   number | ((vertex: DataflowGraphVertexInfo) => number);
 	/** the only ids the walk may enter, e.g. the ids of one function definition */
 	readonly consider?: ReadonlySet<NodeId>;
 	/** whether the control dependencies of a vertex count as edges of their own */
@@ -143,8 +143,9 @@ export const GraphHelper = {
 			if(vertex === undefined || stopAt?.(current)) {
 				continue;
 			}
+			const followed = typeof follow === 'function' ? follow(vertex[0]) : follow;
 			for(const [to, types] of vertex[1]) {
-				if(follow === undefined || DfEdge.includesType(types, follow)) {
+				if(followed === undefined || DfEdge.includesType(types, followed)) {
 					pending.push(to);
 				}
 			}

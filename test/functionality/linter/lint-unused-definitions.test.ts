@@ -29,6 +29,8 @@ describe('flowR linter', withTreeSitter(parser => {
 				'(function() { x <- 42; print(x) })()',
 				'f <- function() {\n function() { 42 } }\nprint(f()())',
 				'x <- list()\nx$a <- 2\nprint(x)',
+				'print(x = { u <- 1; u })',
+				'print(x = u <- 1)\nprint(u)',
 				'x <- new.env()\nx$a <- 2\nprint(x)',
 				/* a parameter may be an environment (a Shiny `output`), which a write changes for the caller as well */
 				'server <- function(input, output) { output$plot <- input$x }\nshiny::shinyApp(NULL, server)',
@@ -100,6 +102,9 @@ print(x)`,
 				['f <- function(x) { x$a <- 1 }\nf(3)', '1:20', undefined],
 				['f <- function(v) { x <<- v * 2; 1 }\nf(2)', '1@x', SourceRange.from(1, 20, 1, 30)],
 				['f <- function(i) { tmp <- i * 2; 1 }\nprint(f(2))', '1@tmp', SourceRange.from(1, 20, 1, 31)],
+				['r <- switch("b", a = "alpha", b = { u <- 1; "beta" }, "other")\nprint(r)', '1@u', SourceRange.from(1, 37, 1, 42)],
+				['r <- tryCatch(1 + 1, finally = { u <- TRUE })\nprint(r)', '1@u', SourceRange.from(1, 34, 1, 42)],
+				['print(x = { u <- 1; 2 })', '1@u', SourceRange.from(1, 13, 1, 18)],
 				['res <- tryCatch(log(-1), warning = function(w) { z <- 1; NA })\nprint(res)', '1@z', SourceRange.from(1, 50, 1, 55)],
 				[`f <- function() {
    x <- 42

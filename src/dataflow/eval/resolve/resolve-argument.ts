@@ -1,12 +1,13 @@
 import { type DataflowGraph, FunctionArgument } from '../../graph/graph';
 import { RValue, isValue, type Value } from '../values/r-value';
-import { type DataflowGraphVertexFunctionCall, DfgVertex } from '../../graph/vertex';
+import { type DataflowGraphVertexFunctionCall, type DataflowGraphVertexInfo, DfgVertex } from '../../graph/vertex';
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { EmptyArgument, RFunctionCall } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { MatchArgs } from '../../graph/match-args';
 import { isNotUndefined } from '../../../util/assert';
 import { EdgeType } from '../../graph/edge';
 import { Dataflow } from '../../graph/df-helper';
+import { BuiltInProcName } from '../../environments/built-in-proc-name';
 import { callFnProps } from '../../environments/query-fn-props';
 import { ArgProp, SemanticCallTag } from '../../environments/built-in-props';
 import { FunctionSemantics } from '../../fn/function-semantics';
@@ -117,8 +118,17 @@ function openedResourceOf(variableResolve: VariableResolve, graph: DataflowGraph
 	return resource;
 }
 
+/** the calls whose result holds what they are handed, or a part of it */
+const Holders: readonly BuiltInProcName[] = [BuiltInProcName.Access, BuiltInProcName.Replacement, BuiltInProcName.List];
+
+/** The edges to what the vertex has its value from. A call only has what it returns, as `foo(con)` is not the connection `con`. */
+function edgesToValue(vertex: DataflowGraphVertexInfo): number {
+	return DfgVertex.isFunctionCall(vertex) && !Holders.some(h => DfgVertex.hasOrigin(vertex, h)) ? EdgeType.Returns
+		: EdgeType.Reads | EdgeType.DefinedBy | EdgeType.DefinedByOnCall | EdgeType.Returns;
+}
+
 function resourceOpenedBy(variableResolve: VariableResolve, graph: DataflowGraph, argument: NodeId, ctx: ReadOnlyFlowrAnalyzerContext, opening: ReadonlySet<NodeId>): BrandedIdentifier[] | undefined {
-	for(const id of Dataflow.provenance(argument, graph, undefined, EdgeType.Reads | EdgeType.DefinedBy | EdgeType.DefinedByOnCall | EdgeType.Returns)) {
+	for(const id of Dataflow.reachable(graph, argument, { follow: edgesToValue })) {
 		if(opening.has(id)) {
 			continue;
 		}

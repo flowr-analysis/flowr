@@ -4,7 +4,6 @@ import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import type { AstIdMap, ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
-import { RNumber } from '../../r-bridge/lang-4.x/ast/model/nodes/r-number';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RoleInParent, RRole } from '../../r-bridge/lang-4.x/ast/model/processing/role';
@@ -219,12 +218,7 @@ function implicitClassOf(id: NodeId, info: ClassFlowInfo): FlowStep {
 	} else if(value?.type === 'logical') {
 		return { source: ClassSource.Implicit, classes: ['logical'] };
 	} else if(value?.type === 'number' && isValue(value.value)) {
-		/* a resolved whole number does not say whether it is an integer or a double, but a literal does */
-		const node = info.idMap.get(id);
-		const { complexNumber, markedAsInt } = RNumber.is(node) ? node.content : value.value;
-		if(markedAsInt && !RNumber.is(node)) {
-			return undefined;
-		}
+		const { complexNumber, markedAsInt } = value.value;
 		return { source: ClassSource.Implicit, classes: complexNumber ? ['complex'] : [markedAsInt ? 'integer' : 'double', 'numeric'] };
 	}
 	return undefined;

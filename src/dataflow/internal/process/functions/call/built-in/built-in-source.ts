@@ -242,6 +242,11 @@ function readGlobally(result: DataflowInformation, call: DataflowInformation): P
 /** the files parsed for an inclusion, a requested file is not among them and its inclusions share its nodes */
 const includedFiles = new WeakSet<RProjectFile<unknown>>();
 
+/** Whether the file only runs as part of others (`source(f)`, `eval(parse(text = s))`), so that R echoes none of its statements. */
+export function isIncludedFile(file: RProjectFile<unknown>): boolean {
+	return includedFiles.has(file);
+}
+
 function parseText<OtherInfo>(request: RParseRequestFromText, filePath: string | undefined, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, getId?: IdGenerator<NoInfo>): NormalizedAst<OtherInfo & ParentInformation> {
 	const parsed = (!data.parser.async ? data.parser : sourceParser()).parse(request, data.ctx);
 	return (typeof parsed !== 'string' ?

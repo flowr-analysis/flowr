@@ -3,6 +3,8 @@ import { metaSince } from '../../query-meta';
 import { defaultInputClassifierConfig, type InputSourcesQuery, type InputSourcesQueryResult } from './input-sources-query-format';
 import { log } from '../../../util/log';
 import { SlicingCriterion } from '../../../slicing/criterion/parse';
+import type { ParentInformation } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
+import { DefaultMap } from '../../../util/collections/defaultmap';
 import { RFunctionDefinition } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
 import { Dataflow } from '../../../dataflow/graph/df-helper';
@@ -36,6 +38,8 @@ export async function executeInputSourcesQuery({ analyzer }: BasicQueryData, que
 			: [(query.criterion as SlicingCriterion)];
 		const config = { ...defaultConfig, ...(await resolveSearches(analyzer, query.config ?? {})) };
 		const whole = new InputClassifier(df.graph, config, undefined, packages, df.environment);
+		/* within a function, only what the function itself computes counts */
+		const within = new DefaultMap((fdef: RFunctionDefinition<ParentInformation>) => whole.reducedTo(Dataflow.reduceGraph(df.graph, RNode.collectAllIds(fdef))));
 
 		for(const criterion of criteria) {
 			if(results[criterion]) {
@@ -45,12 +49,7 @@ export async function executeInputSourcesQuery({ analyzer }: BasicQueryData, que
 			const criterionId = SlicingCriterion.tryParse(criterion, nast.idMap) ?? criterion;
 			const provenanceNode = nast.idMap.get(criterionId);
 			const fdef = RFunctionDefinition.rootFunctionDefinition(provenanceNode, nast.idMap);
-			const provenance = Dataflow.provenanceGraph(
-				criterionId,
-				df.graph,
-				fdef ? RNode.collectAllIds(fdef) : undefined
-			);
-			results[criterion] = classifyInput(criterionId, provenance, whole);
+			results[criterion] = classifyInput(criterionId, fdef ? within.get(fdef) : whole);
 		}
 	}
 

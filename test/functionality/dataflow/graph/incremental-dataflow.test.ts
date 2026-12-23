@@ -31,6 +31,11 @@ describe('incremental dataflow', () => {
 		assertIncrementalSequence('append a read of a super assignment', singleFileSteps('f <- function() x <<- 2\nf()', { code: 'f <- function() x <<- 2\nf()\nprint(x)', applied: true }));
 		assertIncrementalSequence('append a call of an earlier closure', singleFileSteps('x <- 1\nf <- function() x', { code: 'x <- 1\nf <- function() x\nx <- 2\nf()', applied: true }));
 		assertIncrementalSequence('append a load of what a body calls', singleFileSteps('x <- function() { abort("a"); 4 }', { code: 'x <- function() { abort("a"); 4 }\nlibrary(rlang)\nx()' }, { code: 'x <- function() { abort("a"); 4 }' }));
+		const decided = 'f <- function() {\n x <- 1\n if(nchar("a") == 2) x <- 7\n x\n}';
+		for(const added of ['nm <- "nchar"\nassign(nm, function(x) 2)', 'nchar <- function(x) 2', 'nchar.foo <- function(x) 2', 'setMethod("nchar", "character", function(x) 2)', 'load("a.RData")']) {
+			assertIncrementalSequence(`append and remove what a decided branch rests on: ${added}`, singleFileSteps(decided, { code: `${decided}\n${added}\nprint(f())` }, { code: decided }));
+		}
+		assertIncrementalSequence('append what a decided branch does not rest on', singleFileSteps(decided, { code: `${decided}\ny <- 2\nprint(f())`, applied: true }));
 		assertIncrementalSequence('append an alias of a jump', singleFileSteps('g <- function() { f(3); 4 }', { code: 'g <- function() { f(3); 4 }\nf <- return\ng()' }));
 		assertIncrementalSequence('append a shadowing function', singleFileSteps('g <- function() { print(3); 4 }', { code: 'g <- function() { print(3); 4 }\nprint <- function(v) v\ng()' }));
 		assertIncrementalSequence('append a call handing over a jump', singleFileSteps('x <- function(g) { g(3); 4 }', { code: 'x <- function(g) { g(3); 4 }\nx(return)' }));

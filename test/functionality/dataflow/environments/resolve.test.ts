@@ -318,17 +318,17 @@ describe('Resolve', { concurrent: false }, withShell(shell => {
 		testResolve('toupper',            '2@x', 'x <- toupper("aBc") \n x',       set(['ABC']));
 		testResolve('tolower',            '2@x', 'x <- tolower("AbC") \n x',       set(['abc']));
 		testResolve('trimws',             '2@x', 'x <- trimws("  a b\t") \n x',    set(['a b']));
-		testResolve('nchar',              '2@x', 'x <- nchar("abcd") \n x',        set([4]));
-		testResolve('nchar named arg',    '2@x', 'x <- nchar(x = "") \n x',        set([0]));
+		testResolve('nchar',              '2@x', 'x <- nchar("abcd") \n x',        setFrom(intervalFromValues(getScalarFromInteger(4, true))));
+		testResolve('nchar named arg',    '2@x', 'x <- nchar(x = "") \n x',        setFrom(intervalFromValues(getScalarFromInteger(0, true))));
 		testResolve('on a variable',      '3@x', 'y <- "Data" \n x <- tolower(y) \n x', set(['data']));
 		testResolve('nested with paste',  '2@x', 'x <- toupper(paste0("a", "b")) \n x', set(['AB']));
 		testResolve('unicode',            '2@x', 'x <- toupper("héllo") \n x',      set(['HÉLLO']));
-		testResolve('unicode nchar',      '2@x', 'x <- nchar("héllo") \n x',        set([5]));
+		testResolve('unicode nchar',      '2@x', 'x <- nchar("héllo") \n x',        setFrom(intervalFromValues(getScalarFromInteger(5, true))));
 		testResolve('unresolved',         '2@x', 'x <- toupper(Sys.getenv("P")) \n x',  Top);
 		/* a literal stands for the characters R reads it as, not for the source text spelling them out */
 		testResolve('escape folded',      '2@x', 'x <- toupper("a\\tb") \n x',      set(['A\tB']));
-		testResolve('escape counted',     '2@x', 'x <- nchar("a\\tb") \n x',        set([3]));
-		testResolve('backslash counted',  '2@x', 'x <- nchar("a\\\\b") \n x',       set([3]));
+		testResolve('escape counted',     '2@x', 'x <- nchar("a\\tb") \n x',        setFrom(intervalFromValues(getScalarFromInteger(3, true))));
+		testResolve('backslash counted',  '2@x', 'x <- nchar("a\\\\b") \n x',       setFrom(intervalFromValues(getScalarFromInteger(3, true))));
 		/* a second argument changes what these do, so the plain fold would be wrong */
 		testResolve('nchar in bytes',     '2@x', 'x <- nchar("ab", type = "bytes") \n x', Top);
 		testResolve('trimws one side',    '2@x', 'x <- trimws("  a  ", which = "left") \n x', Top);

@@ -131,7 +131,7 @@ export class InputClassifier {
 	 * `environment` is the environment of the program, used to look up the signatures of built-ins.
 	 */
 	constructor(
-		private readonly dfg: DataflowGraph,
+		public readonly dfg: DataflowGraph,
 		private readonly config: InputClassifierConfig<InputClassifierFunctionIdentifiers>,
 		private readonly full?: InputClassifier,
 		private readonly packages?: ReadonlySet<BrandedNamespace>,
@@ -142,19 +142,20 @@ export class InputClassifier {
 		return this.full?.dfg ?? this.dfg;
 	}
 
-	/** the classifier for the next criterion, reduced to `dfg`; of the previous ones it keeps what does not depend on them */
+	/** the classifier for the part `dfg` of the graph, which shares what is known of the full one */
 	public reducedTo(dfg: DataflowGraph): InputClassifier {
-		this.forgetCycles();
 		return new InputClassifier(dfg, this.config, this, this.packages, this.environment);
 	}
 
-	private forgetCycles(): void {
+	/** forgets what depends on the criterion it was classified for */
+	public forgetCycles(): void {
 		if(this.cyclic.size > 0) {
 			this.cyclic.forEach(id => this.cache.delete(id));
 			this.cyclic.clear();
 			this.declarationIndex = undefined;
 		}
 		this.unsanitized?.forgetCycles();
+		this.full?.forgetCycles();
 	}
 
 	/** this classifier without its sanitizers, as cutting into what one escaped undoes the escape */
@@ -1251,11 +1252,11 @@ export interface InputClassifierConfig<Functions extends InputClassifierFunction
  * - anything else - in that case the node itself is considered as an "input" - please note that in these scenarios the *return* value will only contain one mapping - that for the id you passed in.
  *
  * This method traces the dependencies in the dataflow graph using the specification of functions passed in.
- * `whole` classifies the full graph, `dfg` is that graph reduced to what `id` depends on.
+ * `c` classifies the graph holding `id`, and may serve any number of them.
  */
-export function classifyInput(id: NodeId, dfg: DataflowGraph, whole: InputClassifier): InputSources {
-	const vtx = dfg.getVertex(id);
-	const c = whole.reducedTo(dfg);
+export function classifyInput(id: NodeId, c: InputClassifier): InputSources {
+	c.forgetCycles();
+	const vtx = c.dfg.getVertex(id);
 	if(!DfgVertex.isFunctionCall(vtx)) {
 		return vtx ? [c.classifyEntry(vtx)] : [];
 	}

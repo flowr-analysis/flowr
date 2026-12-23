@@ -67,7 +67,8 @@ function sarifLocation(loc: SourceLocation | undefined): object[] {
 	return [{
 		physicalLocation: {
 			artifactLocation: { uri: reportedPath(loc[4]) },
-			region:           { startLine: loc[0], startColumn: loc[1], endLine: loc[2], endColumn: loc[3] }
+			/* SARIF names the column after the last character, flowR the one of it */
+			region:           { startLine: loc[0], startColumn: loc[1], endLine: loc[2], endColumn: loc[3] + 1 }
 		}
 	}];
 }
@@ -88,7 +89,7 @@ function sarifFixes(choices: readonly (readonly LintQuickFix[])[]): object[] {
 				return {
 					artifactLocation: { uri: reportedPath(SourceLocation.getFile(edit.loc) as string) },
 					replacements:     [{
-						deletedRegion:   { startLine, startColumn, endLine, endColumn },
+						deletedRegion:   { startLine, startColumn, endLine, endColumn: endColumn + 1 },
 						insertedContent: { text: LintQuickFix.inserted(edit) }
 					}]
 				};

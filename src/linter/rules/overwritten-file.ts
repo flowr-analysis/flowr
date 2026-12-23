@@ -11,7 +11,9 @@ import { Ternary } from '../../util/logic';
 import { happensBefore } from '../../control-flow/happens-before';
 import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { RFunctionCall, EmptyArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
-import { RLogical } from '../../r-bridge/lang-4.x/ast/model/nodes/r-logical';
+import { NodeValue } from '../../dataflow/eval/resolve/node-value';
+import { Resolve } from '../../dataflow/environments/resolve-helper';
+import type { ResolveInfo } from '../../dataflow/eval/resolve/alias-tracking';
 import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { Identifier } from '../../dataflow/environments/identifier';
 import { callFnProps } from '../../dataflow/environments/query-fn-props';
@@ -37,7 +39,7 @@ export interface OverwrittenFileMetadata extends MergeableRecord {
 }
 
 /** `append = TRUE`, or a connection opened in an append mode like `file(p, "a")` */
-function appends(id: NodeId, idMap: AstIdMap, opens: (id: NodeId) => boolean): boolean {
+function appends(id: NodeId, idMap: AstIdMap, opens: (id: NodeId) => boolean, info: ResolveInfo): boolean {
 	const node = idMap.get(id);
 	if(!RFunctionCall.is(node)) {
 		return false;
@@ -46,7 +48,7 @@ function appends(id: NodeId, idMap: AstIdMap, opens: (id: NodeId) => boolean): b
 		return a !== EmptyArgument && a.name !== undefined && Identifier.getName(a.name.content) === name;
 	};
 	const mode = node.arguments.find(a => named(a, 'open')) ?? (opens(id) ? node.arguments[1] : undefined);
-	return node.arguments.some(a => named(a, 'append') && a !== EmptyArgument && RLogical.is(a.value) && a.value.content)
+	return node.arguments.some(a => named(a, 'append') && a !== EmptyArgument && a.value !== undefined && NodeValue.soleOf(a.value.info.id, info, 'logical')?.value === true)
 		|| (mode !== undefined && mode !== EmptyArgument && (mode.name === undefined || named(mode, 'open')) && RString.is(mode.value) && /^a[tb+]*$/.test(mode.value.content.str));
 }
 
@@ -60,7 +62,7 @@ interface Write {
  * The writes that each start the file anew, per file. A call of a function of the program stands for the write in its
  * body when it names the same file, and the writes into a connection belong to the call opening it.
  */
-function writesPerFile(writes: readonly DependencyInfo[], idMap: AstIdMap, opens: (id: NodeId) => boolean): Map<string, Write[]> {
+function writesPerFile(writes: readonly DependencyInfo[], idMap: AstIdMap, opens: (id: NodeId) => boolean, info: ResolveInfo): Map<string, Write[]> {
 	const named = writes.filter((w): w is DependencyInfo & { nodeId: NodeId, value: string } =>
 		w.nodeId !== undefined && typeof w.value === 'string' && w.value !== Unknown && !ConsoleStreams.has(w.value));
 	const viaCalls = new Set(named.filter(w => w.via !== undefined).map(w => `${String(w.via)}\0${w.value}`));
@@ -68,7 +70,7 @@ function writesPerFile(writes: readonly DependencyInfo[], idMap: AstIdMap, opens
 	const perFile = new Map<string, Write[]>();
 	for(const w of named) {
 		const stream = opened.has(w.value) && !opens(w.nodeId);
-		if(stream || viaCalls.has(`${String(w.nodeId)}\0${w.value}`) || appends(w.nodeId, idMap, opens)) {
+		if(stream || viaCalls.has(`${String(w.nodeId)}\0${w.value}`) || appends(w.nodeId, idMap, opens, info)) {
 			continue;
 		}
 		const found = perFile.get(w.value) ?? [];
@@ -92,13 +94,16 @@ export const OVERWRITTEN_FILE = {
 		const df = await data.dataflow();
 		const idMap = (await data.normalize()).idMap;
 		const opens = (id: NodeId) => FunctionSemantics.call.props.hasAny(callFnProps(id, df), SemanticCallTag.Opens);
-		const perFile = writesPerFile(writes, idMap, opens);
+		const perFile = writesPerFile(writes, idMap, opens, Resolve.info(df.graph, data.inspectContext()));
 		const lineOf = (id: NodeId | undefined) => id === undefined ? undefined : SourceLocation.fromNode(idMap.get(id))?.[0];
+		/* lines order the writes of one file only, those of several files (`source`) by which one runs first */
+		const acrossFiles = (a: NodeId, b: NodeId) => idMap.get(a)?.info.file === idMap.get(b)?.info.file || !cfg.hasVertex(a) || !cfg.hasVertex(b) ? 0
+			: happensBefore(cfg, a, b) === Ternary.Always ? -1 : happensBefore(cfg, b, a) === Ternary.Always ? 1 : 0;
 		/* a call writing the file twice through the body of the function it calls is told by the writes in that body */
 		const where = (w: Write, other: Write) => w.at === other.at && w.within !== undefined ? w.within : w.at;
 		const results: OverwrittenFileResult[] = [];
 		for(const [file, found] of perFile) {
-			const ordered = found.toSorted((a, b) => (lineOf(a.at) ?? 0) - (lineOf(b.at) ?? 0) || (lineOf(a.within) ?? 0) - (lineOf(b.within) ?? 0));
+			const ordered = found.toSorted((a, b) => acrossFiles(a.at, b.at) || (lineOf(a.at) ?? 0) - (lineOf(b.at) ?? 0) || (lineOf(a.within) ?? 0) - (lineOf(b.within) ?? 0));
 			for(let i = 1; i < ordered.length; i++) {
 				const [before, after] = [where(ordered[i - 1], ordered[i]), where(ordered[i], ordered[i - 1])];
 				const loc = SourceLocation.fromNode(idMap.get(after));

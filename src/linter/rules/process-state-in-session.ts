@@ -195,7 +195,7 @@ function cacheWrite(node: Node, graph: DataflowGraph, idMap: AstIdMap, inSession
 		if(!RFunctionCall.is(memo) || (!direct && inSession(memo.info.id) && !sharedCache(argumentValue(memo, 'cache'), graph, idMap, inSession, false))) {
 			return undefined;
 		}
-		const wrapped = argValue(memo.arguments[0]);
+		const wrapped = argValue(RArgument.findNamed(memo.arguments, 'f') ?? memo.arguments.find(RArgument.isUnnamed) ?? EmptyArgument);
 		const fn = RSymbol.is(wrapped) ? Dataflow.targetsOf(graph, wrapped.info.id, EdgeType.Reads).map(d => assigned(d, graph, idMap)).find(RFunctionDefinition.is) : wrapped;
 		const args = direct ? memo.arguments.slice(1) : node.arguments;
 		const omitted = new Set<BrandedIdentifier>();
@@ -241,7 +241,7 @@ export const PROCESS_STATE_IN_SESSION = {
 				continue;
 			}
 			const global = fn === 'assign' ? globalAssignment(vertex, df, idMap, data.inspectContext()) : undefined;
-			if(Record.has(config.settings, fn) && node.arguments.length > 0 && !restoredOnExit(node, fn, idMap)) {
+			if(Record.has(config.settings, fn) && node.arguments.length > 0 && !(fn === 'options' && node.arguments.every(a => RString.is(RArgument.unnamedValueOf(a)))) && !restoredOnExit(node, fn, idMap)) {
 				add(node, ProcessStateChange.ProcessSetting, fn, config.settings[fn]);
 			} else if(fn === 'assignInNamespace' || fn === 'assignInMyNamespace') {
 				add(node, ProcessStateChange.NamespacePatch, fn, 'pass the changed behavior as an argument instead of patching the namespace');

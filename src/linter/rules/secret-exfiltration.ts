@@ -5,6 +5,7 @@ import { SourceLocation } from '../../util/range';
 import { LintingRuleTag } from '../linter-tags';
 import { Identifier } from '../../dataflow/environments/identifier';
 import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { type DataflowGraph, FunctionArgument } from '../../dataflow/graph/graph';
 import { type DataflowGraphVertexFunctionCall, type DataflowGraphVertexInfo, DfgVertex } from '../../dataflow/graph/vertex';
 import { EdgeType } from '../../dataflow/graph/edge';
@@ -130,7 +131,7 @@ async function classifyDestination(data: ReadonlyFlowrAnalysisProvider, id: Node
 
 /** whether the destination `file` is the console, `""` or a call flowR states {@link SemanticCallTag.Console} of */
 function namesConsole(file: RNode<ParentInformation>, info: Info): boolean {
-	return file.lexeme === '""' || FunctionSemantics.call.props.hasAll(callFnProps(file.info.id, { graph: info.graph, environment: info.environment ?? info.ctx.env.cleanEnv() }), [SemanticCallTag.Console]);
+	return RString.is(file) && file.content.str === '' || FunctionSemantics.call.props.hasAll(callFnProps(file.info.id, { graph: info.graph, environment: info.environment ?? info.ctx.env.cleanEnv() }), [SemanticCallTag.Console]);
 }
 
 async function leakOf(data: ReadonlyFlowrAnalysisProvider, call: SecretSinkCall, untrusted: boolean, info: Info, config: SecretExfiltrationConfig): Promise<{ leak: SecretLeak, certain: boolean } | undefined> {

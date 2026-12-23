@@ -56,10 +56,10 @@ function withoutPrefix(identifier: BrandedIdentifier, ignorePrefix: string | und
 
 /** Attempts to detect the possible casing conventions used in the given identifier and returns an array ordered by likelihood of the casing convention being correct. */
 export function detectPotentialCasings(identifier: BrandedIdentifier, ignorePrefix?: string): CasingConvention[] {
-	if(identifier.trim() === '' || !containsAlpha(identifier)) {
+	identifier = withoutPrefix(identifier, ignorePrefix);
+	if(!containsAlpha(identifier)) {
 		return [];
 	}
-	identifier = withoutPrefix(identifier, ignorePrefix);
 	const upper = identifier.toUpperCase();
 	const lower = identifier.toLowerCase();
 	const isAllUpper = identifier === upper;

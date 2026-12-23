@@ -47,6 +47,7 @@ server <- function(input, output, session) {
 			lint('any other file may hold secrets', 'n <- readLines("data.txt")\nprint(n)', [{ line: 2, leak: SecretLeak.Leakage, certainty: Uncertain }]);
 			lint('a hardcoded credential', 'message("using ghp_abcdefghijklmnopqrstuvwxyz0123456789")', [{ line: 1, leak: SecretLeak.Leakage }]);
 			lint('a hardcoded credential in a variable', 'tok <- "ghp_abcdefghijklmnopqrstuvwxyz0123456789"\nmessage(tok)', [{ line: 2, leak: SecretLeak.Leakage }]);
+			lint('the console named by either empty string', 'k <- Sys.getenv("API_KEY")\ncat(k, file = "")\ncat(k, file = \'\')', [{ line: 2, leak: SecretLeak.Leakage }, { line: 3, leak: SecretLeak.Leakage }]);
 			lint('a configured source', 'message(vault_read("db"))', [{ line: 1, leak: SecretLeak.Leakage }], { sources: [Identifier.make('vault_read')] });
 			lint('a configured credential name pattern', 'message(Sys.getenv("SESAME"))', [{ line: 1, leak: SecretLeak.Leakage }], { credentialNamePattern: 'sesame' });
 		});

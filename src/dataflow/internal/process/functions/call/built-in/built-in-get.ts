@@ -78,20 +78,11 @@ export function isComputedLookup(vertex: DataflowGraphVertexFunctionCall, graph:
 
 /** Whether the program calls what the lookup hands back (`get(n)()`, `f <- get(n); f()`, or `sapply(x, get(n))`). Only then a lookup of an unknown name may run each function it sees; following every lookup that far makes every program one call graph. */
 function isCalled(lookup: NodeId, graph: DataflowGraph, environment: REnvironmentInformation): boolean {
-	const holders = new Set([lookup]);
-	for(const holder of holders) {
-		for(const [by, edge] of graph.edgesTo(holder)) {
-			const vertex = graph.getVertex(by);
-			const isCall = DfgVertex.isFunctionCall(vertex);
-			if(DfEdge.includesType(edge, isCall ? EdgeType.Returns : EdgeType.DefinedBy | EdgeType.Reads | EdgeType.DefinedByOnCall)) {
-				holders.add(by);
-			} else if(isCall && (DfEdge.includesType(edge, EdgeType.Argument) ? MatchArgs.findWithProps(vertex.args, callFnProps(by, { graph, environment })?.sig ?? [], ArgProp.Callee).includes(holder)
-				: DfgVertex.hasOrigin(vertex, BuiltInProcName.Unnamed) || Dataflow.nameReadsOf(by, graph).includes(holder))) {
-				return true;
-			}
-		}
-	}
-	return false;
+	return Dataflow.usesOfValue(graph, new Set([lookup])).some(([by, holder, edge]) => {
+		const vertex = graph.getVertex(by);
+		return DfgVertex.isFunctionCall(vertex) && (DfEdge.includesType(edge, EdgeType.Argument) ? MatchArgs.findWithProps(vertex.args, callFnProps(by, { graph, environment })?.sig ?? [], ArgProp.Callee).includes(holder)
+			: DfgVertex.hasOrigin(vertex, BuiltInProcName.Unnamed) || Dataflow.nameReadsOf(by, graph).includes(holder));
+	});
 }
 
 /** Links a lookup whose name was not known where it is written (`f <- function(n) get(n)()`) to the definitions of every name that reaches it, through the parameters of the calls linked so far, seen from where it is written (`environment` holds the global names at the calls of the enclosing function). */

@@ -218,7 +218,7 @@ export const Dataflow = {
 		return uniqueArray(reads.map(u => RNode.lexeme(idMap.get(u))).filter(isNotUndefined));
 	},
 	/** The vertices the value at `id` originates from: an argument is followed to its value, a read to the definitions it reads, a definition to what it is defined by (other than the assignment making it) or, for a replacement (`e$f <- v`), to what the variable held before, and with `throughAccess` an access to what it accesses. */
-	valueSources(this: void, id: NodeId, graph: DataflowGraph, opts?: { readonly throughAccess?: boolean, readonly budget?: number }): NodeId[] | undefined {
+	valueSources(this: void, id: NodeId, graph: DataflowGraph, opts?: { readonly throughAccess?: boolean, readonly budget?: number, readonly stopAt?: (id: NodeId) => boolean }): NodeId[] | undefined {
 		const budget = opts?.budget ?? 256;
 		const origins: NodeId[] = [];
 		const seen = new Set<NodeId>();
@@ -233,11 +233,14 @@ export const Dataflow = {
 			const node = graph.idMap?.get(at);
 			const vertex = graph.getVertex(at);
 			let next: readonly NodeId[] = [];
-			if(RArgument.is(node)) {
+			if(opts?.stopAt?.(at)) {
+				origins.push(at);
+				continue;
+			} else if(RArgument.is(node)) {
 				next = node.value === undefined ? [] : [node.value.info.id];
 			} else if(DfgVertex.isUse(vertex)) {
 				next = Dataflow.targetsOf(graph, at, EdgeType.Reads);
-			} else if(DfgVertex.isVariableDefinition(vertex) && node?.info.role === RoleInParent.Accessed) {
+			} else if(DfgVertex.isVariableDefinition(vertex) && (vertex.par || node?.info.role === RoleInParent.Accessed)) {
 				/* a replacement (`e$f <- v`) rebinds `e` to what it held, changed in part */
 				next = Dataflow.targetsOf(graph, at, EdgeType.Reads).filter(t => DfgVertex.isVariableDefinition(graph.getVertex(t)));
 			} else if(DfgVertex.isVariableDefinition(vertex)) {
@@ -253,6 +256,20 @@ export const Dataflow = {
 			}
 		}
 		return origins;
+	},
+	/** The uses of the value the `holders` hold, each with the holder used and the edge to it. A variable, a list, or a call handing the value back holds it as well, and is added to the `holders`. */
+	* usesOfValue(this: void, graph: DataflowGraph, holders: Set<NodeId>): Generator<[by: NodeId, holder: NodeId, edge: DfEdge]> {
+		for(const holder of holders) {
+			for(const [by, edge] of graph.edgesTo(holder)) {
+				const vertex = graph.getVertex(by);
+				if(DfEdge.includesType(edge, DfgVertex.isFunctionCall(vertex) ? EdgeType.Returns : EdgeType.DefinedBy | EdgeType.Reads | EdgeType.DefinedByOnCall)
+					|| (DfEdge.includesType(edge, EdgeType.Argument) && DfgVertex.hasOrigin(vertex, BuiltInProcName.List))) {
+					holders.add(by);
+				} else {
+					yield [by, holder, edge];
+				}
+			}
+		}
 	},
 	/** Whether the call at `id` binds with `<<-` (or `->>`), be it the assignment itself or a replacement it runs: `x$a <<- v` rebinds `x` in an enclosing frame just like `x <<- v` does. */
 	superAssigns(this: void, graph: DataflowGraph, id: NodeId): boolean {

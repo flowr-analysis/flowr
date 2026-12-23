@@ -406,7 +406,7 @@ function writesOfParameters(graph: DataflowGraph, ownerOf: ReadonlyMap<NodeId, D
 	const inBodyOf = (parameter: NodeId, node: NodeId) => ownerOf.get(parameter)?.subflow.graph.has(node) === true;
 	for(const [node, vertex] of graph.vertices(true)) {
 		if(DfgVertex.isVariableDefinition(vertex) && vertex.par) {
-			const parameters = parametersHeldBy(Dataflow.targetsOf(graph, node, EdgeType.Reads), graph, ownerOf).filter(t => inBodyOf(t, node));
+			const parameters = Dataflow.targetsOf(graph, node, EdgeType.Reads).flatMap(r => parametersHeldBy(r, graph, ownerOf)).filter(t => inBodyOf(t, node));
 			if(parameters.length > 0) {
 				const replacements = Dataflow.targetsOf(graph, node, EdgeType.DefinedBy).filter(t => DfgVertex.hasOrigin(graph.getVertex(t), BuiltInProcName.Replacement));
 				for(const parameter of parameters) {

@@ -251,7 +251,8 @@ interface CapturedExpression {
 
 /** Links the names of the `formula` to what they are bound to where a call it is handed to later evaluates them, `fm <- y ~ x; x <- 2; lm(fm)`. */
 function linkFormulaWhereUsed<Info>(graph: DataflowGraph, formula: NodeId, names: () => NameIndex, controlFlow: () => ControlFlowGraph | undefined, idMap: AstIdMap<Info & ParentInformation>): void {
-	const { holders, sites } = flowIntoCalls(graph, formula);
+	const holders = new Set([formula]);
+	const sites = [...Dataflow.usesOfValue(graph, holders)].filter(([by, holder, edge]) => holder !== formula && DfEdge.includesType(edge, EdgeType.Argument) && DfgVertex.isFunctionCall(graph.getVertex(by))).map(([by]) => by);
 	/* a call inside a closure runs when the closure is called, and so on outwards to the frame of the formula */
 	const owner = RNode.findEnclosing(formula, idMap, RFunctionDefinition.is);
 	const runs = new Set(sites);
@@ -266,31 +267,6 @@ function linkFormulaWhereUsed<Info>(graph: DataflowGraph, formula: NodeId, names
 		const definitions = Map.groupBy(candidates.filter(d => later.has(d)), d => NodeId.recoverBareName(d, idMap) ?? '');
 		Deferred.link(graph, formula, { definitions, uses: new Map() }, idMap, { cfg, sites: [...runs], binding: formula }, true);
 	}
-}
-
-/** Where a value goes, see {@link flowIntoCalls}. */
-interface FlowIntoCalls {
-	readonly holders: ReadonlySet<NodeId>
-	readonly sites:   readonly NodeId[]
-}
-
-/** What holds the value at `id` (a variable, a list, a call of the function handing it back), and the calls any of these but `id` itself is handed to. */
-function flowIntoCalls(graph: DataflowGraph, id: NodeId): FlowIntoCalls {
-	const holders = new Set([id]);
-	const sites = new Set<NodeId>();
-	for(const holder of holders) {
-		for(const [by, edge] of graph.edgesTo(holder)) {
-			const vertex = graph.getVertex(by);
-			const isCall = DfgVertex.isFunctionCall(vertex);
-			if(DfEdge.includesType(edge, isCall ? EdgeType.Returns : EdgeType.DefinedBy | EdgeType.Reads | EdgeType.DefinedByOnCall)
-				|| (DfEdge.includesType(edge, EdgeType.Argument) && DfgVertex.hasOrigin(vertex, BuiltInProcName.List))) {
-				holders.add(by);
-			} else if(isCall && holder !== id && DfEdge.includesType(edge, EdgeType.Argument)) {
-				sites.add(by);
-			}
-		}
-	}
-	return { holders, sites: [...sites] };
 }
 
 /** The parameters with a default writing a variable (`function(n = (k <- 3))`), each with that default. */

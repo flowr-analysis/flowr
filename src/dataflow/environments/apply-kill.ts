@@ -19,6 +19,7 @@ import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-i
 import { withAppliedCds } from './reference-to-maybe';
 import type { DataflowGraph } from '../graph/graph';
 import { EdgeType } from '../graph/edge';
+import { DfgVertex } from '../graph/vertex';
 import { DefaultMap } from '../../util/collections/defaultmap';
 
 /** Accounts for the writes after a kill: a re-definition revives a `named` removal (dropping it), a conditional one only revives it in its branch, and a wholesale (`all`/`unknown`) removal stays but spares the names written after it. */
@@ -134,8 +135,8 @@ function removeAllInFrame(env: Environment, except?: ReadonlySet<BrandedIdentifi
 
 const NoRemovals: readonly NodeId[] = [];
 
-/** The calls that removed `name` from the scope it would otherwise still be bound in. */
-export function removalsOf(name: Identifier, env: REnvironmentInformation): readonly NodeId[] {
+/** The calls that removed `name` from the scope it would otherwise still be bound in, and unless it is read `asValue`, what hides a function of that name. */
+export function removalsOf(name: Identifier, env: REnvironmentInformation, asValue = false): readonly NodeId[] {
 	const plain = Identifier.getName(name);
 	if(!anyRemovalMarker(plain)) {
 		return NoRemovals;
@@ -145,7 +146,7 @@ export function removalsOf(name: Identifier, env: REnvironmentInformation): read
 	for(let e: Environment | undefined = env.current; e !== undefined && !e.builtInEnv; e = e.parent) {
 		for(const def of e.memory.get(marker) ?? []) {
 			const definedAt = (def as Partial<InGraphIdentifierDefinition>).definedAt;
-			if(definedAt !== undefined) {
+			if(definedAt !== undefined && !(asValue && def.type === ReferenceType.Function)) {
 				(nodes ??= []).push(definedAt);
 			}
 		}
@@ -164,7 +165,7 @@ export function noteHiddenFunction(env: REnvironmentInformation, { name, nodeId,
 	}
 	for(const frame of REnvironment.frames(env.current)) {
 		if(frame.lookup(plain)?.some(d => d.nodeId === nodeId)) {
-			markRemoval(frame, name, cds === undefined ? [nodeId] : [...earlier, nodeId], cds);
+			markRemoval(frame, name, cds === undefined ? [nodeId] : [...earlier, nodeId], cds, ReferenceType.Function);
 			return;
 		}
 	}
@@ -172,7 +173,7 @@ export function noteHiddenFunction(env: REnvironmentInformation, { name, nodeId,
 
 /** A read of `name` that still sees a definition depends on the calls that may have removed it, so a slice of the read keeps the `rm(name)` that might have run. */
 export function readRemovals(graph: DataflowGraph, read: NodeId, name: Identifier | undefined, env: REnvironmentInformation): void {
-	for(const removal of name === undefined ? NoRemovals : removalsOf(name, env)) {
+	for(const removal of name === undefined ? NoRemovals : removalsOf(name, env, DfgVertex.isUse(graph.getVertex(read)))) {
 		graph.addEdge(read, removal, EdgeType.Reads);
 	}
 }
@@ -198,14 +199,14 @@ function isCertainRemoval(refs: readonly IdentifierReference[]): boolean {
 	return refs.some(r => happensInEveryBranch(r.cds)) || happensInEveryBranch(refs.flatMap(r => r.cds ?? []));
 }
 
-/** Records the calls `killedBy` as removals of `name` in the frame, which replace the earlier ones unless `cds` makes them maybe. */
-function markRemoval(env: Environment, name: Identifier, killedBy: readonly NodeId[], cds: readonly ControlDependency[] | undefined): void {
+/** Records the calls `killedBy` as removals of `name` in the frame, which replace the earlier ones unless `cds` makes them maybe; of the type `Function` they only hide a function. */
+function markRemoval(env: Environment, name: Identifier, killedBy: readonly NodeId[], cds: readonly ControlDependency[] | undefined, type: ReferenceType.Variable | ReferenceType.Function = ReferenceType.Variable): void {
 	const plain = Identifier.getName(name);
 	const marker = removalMarkerOf(plain);
 	noteRemovalMarker(plain);
 	const earlier = cds === undefined ? [] : env.memory.get(marker) ?? [];
 	env.writableMemory.set(marker, earlier.concat(killedBy.map(by => (
-		{ name: marker, type: ReferenceType.Variable, nodeId: by, definedAt: by, cds }
+		{ name: marker, type, nodeId: by, definedAt: by, cds }
 	))));
 }
 

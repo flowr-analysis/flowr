@@ -106,6 +106,8 @@ print(x)`,
 				['r <- tryCatch(1 + 1, finally = { u <- TRUE })\nprint(r)', '1@u', SourceRange.from(1, 34, 1, 42)],
 				['print(x = { u <- 1; 2 })', '1@u', SourceRange.from(1, 13, 1, 18)],
 				['res <- tryCatch(log(-1), warning = function(w) { z <- 1; NA })\nprint(res)', '1@z', SourceRange.from(1, 50, 1, 55)],
+				/* `v` may have been a function, which the write hides from calls of `v` only */
+				['v <- c(0)\nprint(v)\ntryCatch({ v <- 1; stop("x") }, error = function(e) v <<- 2)\nprint(v)', '3@v', SourceRange.from(3, 12, 3, 17)],
 				[`f <- function() {
    x <- 42
    function() {

@@ -3,7 +3,6 @@ import type { GenericDiffConfiguration } from '../../util/diff';
 import { diffDataflowGraph } from './diff-dataflow-graph';
 import { DataflowGraph, UnknownSideEffect } from './graph';
 import { AmbientAccess } from './ambient-access';
-import type { REnvironmentInformation } from '../environments/environment';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 import type { AstIdMap } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { guard } from '../../util/assert';
@@ -42,19 +41,6 @@ export const GraphHelper = {
 		const ctx = initDiffContext(left, right, config);
 		diffDataflowGraph(ctx);
 		return ctx.report;
-	},
-	/** Inverts the given dataflow graph by reversing all edges. */
-	invertGraph<G extends DataflowGraph>(this: void, graph: G, cleanEnv: REnvironmentInformation): G {
-		const invertedGraph = new DataflowGraph(graph.idMap);
-		for(const [, v] of graph.vertices(true)) {
-			invertedGraph.addVertex(v, cleanEnv);
-		}
-		for(const [from, targets] of graph.edges()) {
-			for(const [to, { types }] of targets) {
-				invertedGraph.addEdge(to, from, types);
-			}
-		}
-		return invertedGraph as G;
 	},
 	/** Resolves the dataflow graph ids from slicing criterion form to ids. */
 	resolveGraphCriteria<G extends DataflowGraph>(graph: G, ctx: ReadOnlyFlowrAnalyzerContext, idMap?: AstIdMap): G {

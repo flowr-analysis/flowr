@@ -3,8 +3,6 @@ import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/nod
 import type { SlicingCriterion } from '../../../slicing/criterion/parse';
 import type { SupportedQuery } from '../../query';
 import { functionPropertyQuery } from '../../query-function-property';
-import type { DataflowGraph } from '../../../dataflow/graph/graph';
-import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { QueryFunctionFilter } from '../../query-function-filter';
 import { type ArgumentFacts, DefinitionsBehind } from '../../../dataflow/fn/higher-order-function';
 import { FunctionSemantics } from '../../../dataflow/fn/function-semantics';
@@ -17,16 +15,11 @@ export async function executeHigherOrderQuery({ analyzer }: BasicQueryData, quer
 
 	const fns = QueryFunctionFilter.definitions(graph, filterFor);
 
-	let invertedGraph: DataflowGraph | undefined;
-	if(filterFor.size === 0 || filterFor.size > 10) {
-		invertedGraph = Dataflow.invertGraph(graph, analyzer.inspectContext().env.makeCleanEnv());
-	}
-
 	const argumentFacts = new Map<NodeId, ArgumentFacts>();
 	const definitionsBehind = new DefinitionsBehind(graph);
 	const result: Record<NodeId, boolean> = {};
 	for(const id of fns) {
-		result[id] = FunctionSemantics.isHigherOrder(id, graph, { ctx: analyzer.inspectContext(), invertedGraph, argumentFacts, definitionsBehind });
+		result[id] = FunctionSemantics.isHigherOrder(id, graph, { ctx: analyzer.inspectContext(), argumentFacts, definitionsBehind });
 	}
 
 	return result;

@@ -182,6 +182,7 @@ function registeredClasses(call: DataflowGraphVertexFunctionCall, graph: Dataflo
 /** Drops what a `setMethod` reads of the methods registered before it for other signatures: it reads the generic by name, which finds them as well, yet R keeps them apart. */
 export function separateMethodRegistrations(graph: DataflowGraph): void {
 	const classesOf = memoize((call: DataflowGraphVertexFunctionCall) => registeredClasses(call, graph));
+	const registrationOf = memoize((definition: NodeId) => Dataflow.targetsOf(graph, definition, EdgeType.DefinedBy).map(d => graph.getVertex(d)).find(v => DfgVertex.isFunctionCall(v) && v.s4Method !== undefined) as DataflowGraphVertexFunctionCall | undefined);
 	for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
 		const classes = classesOf(vertex);
 		if(classes === undefined) {
@@ -189,7 +190,7 @@ export function separateMethodRegistrations(graph: DataflowGraph): void {
 		}
 		let replaces: boolean | undefined;
 		for(const read of Dataflow.targetsOf(graph, id, EdgeType.Reads)) {
-			const earlier = Dataflow.targetsOf(graph, read, EdgeType.DefinedBy).map(d => graph.getVertex(d)).find(v => DfgVertex.isFunctionCall(v) && v.s4Method !== undefined) as DataflowGraphVertexFunctionCall | undefined;
+			const earlier = registrationOf(read);
 			const other = earlier === undefined ? undefined : classesOf(earlier);
 			if(other !== undefined && earlier?.s4Method?.generic === vertex.s4Method?.generic && (other !== classes || (replaces ??= replacesForGood(id, graph)))) {
 				graph.removeEdgeType(id, read, EdgeType.Reads);

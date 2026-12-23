@@ -102,14 +102,15 @@ export function envFingerprint(env: REnvironmentInformation, hashOf: (frame: Env
  * If the code binds none of them at all, the number of its frames does not matter either.
  */
 export function envFingerprintFor(names: ReadonlySet<BrandedIdentifier>): (env: REnvironmentInformation) => Fingerprint {
+	const bindings = memoize((memory: MemoryView) => bindingsOf(memory, names));
 	const hashOf = memoize((frame: Environment) => frame.memory instanceof Frame && frame.memory.lazy() !== undefined ? frameHash(frame)
-		: digest([frame.n, frame.t, frame.closure, frame.globalEnv === true, bindingsOf(frame.memory, names)]));
+		: digest([frame.n, frame.t, frame.closure, frame.globalEnv === true, bindings(frame.memory)]));
 	return env => {
 		const attached: Fingerprint[] = [];
 		for(const frame of REnvironment.frames(env.current)) {
 			if(frame.t !== undefined) {
 				attached.push(hashOf(frame));
-			} else if(bindingsOf(frame.memory, names).length > 0) {
+			} else if(bindings(frame.memory).length > 0) {
 				return envFingerprint(env, hashOf);
 			}
 		}

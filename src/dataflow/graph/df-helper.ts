@@ -372,7 +372,7 @@ export const Dataflow = {
 		return copySelectedMarks(graph, df, select) as G;
 	},
 
-	/** Equivalent to {@link Dataflow.reduceGraph|`reduceGraph`} followed by {@link Dataflow.invertGraph|`invertGraph`} but in a single pass over the graph, allocating only one intermediate object instead of two. */
+	/** Equivalent to {@link Dataflow.reduceGraph|`reduceGraph`} followed by {@link DataflowGraph#inverted|inverted()} but in a single pass over the graph, allocating only one intermediate object instead of two. */
 	reduceAndInvertGraph<G extends DataflowGraph>(this: void, graph: G, select: ReadonlySet<NodeId>, cleanEnv: REnvironmentInformation): G {
 		const df = new DataflowGraph(graph.idMap);
 		for(const [id, vtx] of graph.vertices(true)) {

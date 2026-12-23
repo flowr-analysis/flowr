@@ -82,6 +82,11 @@ export function foldCallGraph<M>(this: void, graph: DataflowGraph, monoid: Monoi
 	return new Map(graph.verticesOfType(VertexType.FunctionDefinition).map(([id]) => [id, summaries.of(id)]));
 }
 
+/** What the recorded calls of each function and of those it calls access of the global state, which unlike {@link ambientAccessOfFunctions} leaves out what they draw and bind. */
+function stateAccessOfFunctions(graph: DataflowGraph): ReadonlyMap<NodeId, AmbientAccess> {
+	return foldCallGraph(graph, AmbientAccess.monoid, (_, { subflow }) => Monoid.fold(AmbientAccess.monoid, [...subflow.graph].map(id => graph.ambientAccessOf(id) ?? AmbientAccess.empty)));
+}
+
 /** A promise reads the state at the point it is forced, which is wherever the callee first needs it: after the call wrote what the promise reads (`g <- function(b) { x <<- 1; b }; g(x)`), after another argument did (`f(n, n <- 4)`), or, once a closure captured its parameter, after the call returned (`mk <- function(a) function() a`). */
 export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx: FlowrAnalyzerContext): void {
 	const idMap = graph.idMap;
@@ -102,8 +107,8 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 	const signatureOf = Identifier.memoize(name => packageSignatureOf(name, ctx));
 	/* the global state a closure changes while it runs, which a promise it forces may see */
 	function changedBy(fns: readonly NodeId[]) {
-		functions ??= ambientAccessOfFunctions(graph);
-		return Monoid.fold(AmbientAccess.monoid, fns.map(fn => functions?.get(fn) ?? AmbientAccess.empty));
+		functions ??= stateAccessOfFunctions(graph);
+		return fns.map(fn => functions?.get(fn) ?? AmbientAccess.empty);
 	}
 	for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
 		/* a function of a package flowR has no body for forces its arguments as its signature states, see `keptPromisesOfPackageCall` */
@@ -292,26 +297,28 @@ export function linkCodeAfterEffectsOfCalls(this: void, graph: DataflowGraph): v
 	}
 	let functions: ReadonlyMap<NodeId, AmbientAccess> | undefined;
 	let writes: WritesOfCalls | undefined;
+	const linked = new DefaultMap<ReadonlySet<NodeId>, Set<NodeId>>(() => new Set());
 	/* every call in a block asks for the statements after it */
-	const idsOf = memoize((node: RNode<ParentInformation>): ReadonlySet<NodeId> => new Set([...RNode.collectAllIds(node)].filter(i => graph.hasVertex(i))));
+	const idsOf = memoize((node: RNode<ParentInformation>): readonly NodeId[] => [...RNode.collectAllIds(node)].filter(i => graph.hasVertex(i)));
+	const readersIn = memoize((node: RNode<ParentInformation>) => idsOf(node).filter(i => (graph.ambientAccessOf(i)?.[AmbientAccessKind.Read].size ?? 0) > 0));
 	for(const [id] of graph.verticesOfType(VertexType.FunctionCall)) {
 		const closures = Dataflow.calleeIdsOf(graph, id).filter(t => !NodeId.isBuiltIn(t) && DfgVertex.isFunctionDefinition(graph.getVertex(t)));
 		const own: AmbientAccess = { ...AmbientAccess.empty, writes: graph.ambientAccessOf(id)?.writes ?? AmbientAccess.empty.writes };
 		const written = closures.length === 0 ? [] : Dataflow.sourcesOf(graph, id, EdgeType.SideEffectOnCall).filter(def => DfgVertex.isVariableDefinition(graph.getVertex(def)));
 		if(closures.length > 0) {
-			functions ??= ambientAccessOfFunctions(graph);
+			functions ??= stateAccessOfFunctions(graph);
 		}
-		const changed = Monoid.fold(AmbientAccess.monoid, [own, ...closures.map(fn => functions?.get(fn) ?? AmbientAccess.empty)]);
-		if(written.length === 0 && changed.writes.size + changed[AmbientAccessKind.Local].size + changed[AmbientAccessKind.Assumed].size === 0) {
+		const changed = [own, ...closures.map(fn => functions?.get(fn) ?? AmbientAccess.empty)];
+		if(written.length === 0 && changed.every(c => ChangingAccess.every(kind => c[kind].size === 0))) {
 			continue;
 		}
 		const { expression, later } = runsAfterCall(id, graph, idMap, idsOf, closures.length > 0);
-		for(const reader of linkAmbientReadsToWrites(graph, expression.union(later), () => changed, new Set())) {
+		for(const reader of linkAmbientReadsToWrites(graph, expression.union(new Set(later.flatMap(readersIn))), () => changed, new Set(), linked)) {
 			/* the reader sees the write only as the call runs it */
 			graph.addEdge(reader, id, EdgeType.Reads);
 		}
 		if(written.length > 0) {
-			(writes ??= new WritesOfCalls(graph, idMap)).linkReads(id, written, expression, later);
+			(writes ??= new WritesOfCalls(graph, idMap)).linkReads(id, written, expression, new Set(later.flatMap(idsOf)));
 		}
 	}
 }
@@ -321,23 +328,22 @@ interface RunsAfterCall {
 	/** the calls it is an argument of, and what they evaluate after it */
 	readonly expression: ReadonlySet<NodeId>
 	/** the later statements of each block around it, and all of a loop around it, if asked for: they know of what a built-in changes */
-	readonly later:      ReadonlySet<NodeId>
+	readonly later:      readonly RNode<ParentInformation>[]
 }
 
-function runsAfterCall(id: NodeId, graph: DataflowGraph, idMap: AstIdMap, idsOf: (node: RNode<ParentInformation>) => ReadonlySet<NodeId>, withLater: boolean): RunsAfterCall {
+function runsAfterCall(id: NodeId, graph: DataflowGraph, idMap: AstIdMap, idsOf: (node: RNode<ParentInformation>) => readonly NodeId[], withLater: boolean): RunsAfterCall {
 	const expression = new Set<NodeId>();
-	const later = new Set<NodeId>();
-	const add = (to: Set<NodeId>, nodes: readonly (RNode<ParentInformation> | typeof EmptyArgument)[]) => nodes.filter(n => n !== EmptyArgument)
-		.forEach(n => idsOf(n).forEach(i => to.add(i)));
+	const later: RNode<ParentInformation>[] = [];
 	let node = idMap.get(id);
 	for(let parent = node && RNode.directParent(node, idMap); parent?.info.parent !== undefined && node !== undefined && !RFunctionDefinition.is(parent); parent = RNode.directParent(parent, idMap)) {
 		if(RExpressionList.is(parent)) {
-			add(later, withLater ? parent.children.slice(parent.children.indexOf(node) + 1) : []);
+			later.push(...withLater ? parent.children.slice(parent.children.indexOf(node) + 1) : []);
 		} else if(RLoopConstructs.is(parent)) {
-			add(later, withLater ? [parent] : []);
+			later.push(...withLater ? [parent] : []);
 		} else if(!RIfThenElse.is(parent) || parent.condition === node) {
 			const children = RNode.directChildren(parent);
-			add(expression, evaluatesInOrder(parent.info.id, graph) ? children.slice(children.indexOf(node) + 1) : children.filter(c => c !== node));
+			(evaluatesInOrder(parent.info.id, graph) ? children.slice(children.indexOf(node) + 1) : children.filter(c => c !== node))
+				.filter(n => n !== EmptyArgument).forEach(n => idsOf(n).forEach(i => expression.add(i)));
 		}
 		expression.add(parent.info.id);
 		node = parent;
@@ -360,6 +366,8 @@ class WritesOfCalls {
 	private readonly byName:  DefaultMap<BrandedIdentifier, NodeId[]>;
 	private readonly scopeOf: (id: NodeId) => NodeId | undefined;
 	private readonly frameOf: (def: NodeId) => NodeId | undefined;
+	/** the function whose frame a write escaping the function it is in ends up in, `undefined` for the global environment */
+	private readonly written: (def: NodeId) => NodeId | undefined;
 	/** the reads in each function, and those it calls, of what calls write and it does not bind itself */
 	private readonly readsOf: Relation<NodeId, NodeId>;
 
@@ -368,14 +376,14 @@ class WritesOfCalls {
 		this.idMap = idMap;
 		this.byName = Dataflow.definitionsByName(graph);
 		this.scopeOf = memoize((id: NodeId) => RNode.strictlyEnclosingFunction(id, idMap));
-		this.frameOf = memoize((def: NodeId) => this.scopeOf(def) === undefined || Dataflow.definedBySuperAssignment(graph, def) ? this.frameWritten(def) : this.scopeOf(def));
+		this.written = memoize((def: NodeId) => this.frameWritten(def));
+		this.frameOf = memoize((def: NodeId) => this.scopeOf(def) === undefined || Dataflow.definedBySuperAssignment(graph, def) ? this.written(def) : this.scopeOf(def));
 		const escapes = new Set(this.byName.entries().filter(([, defs]) => defs.some(d => Dataflow.targetsOf(graph, d, EdgeType.SideEffectOnCall).length > 0)).map(([name]) => String(name)));
 		this.readsOf = computeCallGraphSummaries(graph, (_, { subflow }) => [...subflow.graph].filter(id => DfgVertex.isUse(graph.getVertex(id))
 			&& escapes.has(NodeId.recoverBareName(id, idMap) ?? '')
 			&& !Dataflow.targetsOf(graph, id, EdgeType.Reads).some(t => subflow.graph.has(t) && !Dataflow.definedBySuperAssignment(graph, t))));
 	}
 
-	/** The function whose frame a write escaping the function it is in ends up in, `undefined` for the global environment. */
 	private frameWritten(def: NodeId): NodeId | undefined {
 		const name = NodeId.recoverBareName(def, this.idMap);
 		const own = this.scopeOf(def);
@@ -405,7 +413,7 @@ class WritesOfCalls {
 				return [];
 			}
 			const visible = named.filter(def => {
-				const frame = this.frameWritten(def);
+				const frame = this.written(def);
 				return seen.length === 0 ? frame === undefined : seen.some(t => this.frameOf(t) === frame);
 			});
 			visible.forEach(def => graph.addEdge(read, def, types));
@@ -425,18 +433,31 @@ class WritesOfCalls {
 	}
 }
 
-/** The calls among `ids` of a promise read the global state where it is forced, after what the function forcing it may have `changed` (`function(code) { set.seed(1); code }`), but for what its `own` calls change; returns the readers so linked. */
-function linkAmbientReadsToWrites(graph: DataflowGraph, ids: ReadonlySet<NodeId>, changed: () => AmbientAccess, own = ids): NodeId[] {
-	let access: AmbientAccess | undefined;
-	const readers: NodeId[] = [];
+/** How code changes the global state for what runs after it. */
+const ChangingAccess = [AmbientAccessKind.Write, AmbientAccessKind.Local, AmbientAccessKind.Assumed] as const;
+
+/** The calls among `ids` of a promise read the global state where it is forced, after what the function forcing it may have `changed` (`function(code) { set.seed(1); code }`), but for what its `own` calls change; returns the readers so linked. Functions share the sets of what they change, so `linked` keeps the readers each set is linked to already. */
+function linkAmbientReadsToWrites(graph: DataflowGraph, ids: ReadonlySet<NodeId>, changed: () => readonly AmbientAccess[], own = ids, linked?: DefaultMap<ReadonlySet<NodeId>, Set<NodeId>>): ReadonlySet<NodeId> {
+	let access: readonly AmbientAccess[] | undefined;
+	const readers = new Set<NodeId>();
 	for(const node of ids) {
 		for(const name of graph.ambientAccessOf(node)?.[AmbientAccessKind.Read].keys() ?? []) {
 			access ??= changed();
-			for(const kind of [AmbientAccessKind.Write, AmbientAccessKind.Local, AmbientAccessKind.Assumed]) {
-				for(const writer of access[kind].get(name) ?? []) {
-					if(writer !== node && !own.has(writer)) {
-						graph.addEdge(node, writer, EdgeType.Reads);
-						readers.push(node);
+			/* what one of them changes is no longer only assumed changed */
+			const written = access.some(a => a[AmbientAccessKind.Write].has(name));
+			for(const kind of ChangingAccess) {
+				for(const writers of kind === AmbientAccessKind.Assumed && written ? [] : access.map(a => a[kind].get(name)).filter(isNotUndefined)) {
+					const known = linked?.get(writers);
+					if(known?.has(node)) {
+						readers.add(node);
+						continue;
+					}
+					for(const writer of writers) {
+						if(writer !== node && !own.has(writer)) {
+							graph.addEdge(node, writer, EdgeType.Reads);
+							readers.add(node);
+							known?.add(node);
+						}
 					}
 				}
 			}
@@ -908,14 +929,15 @@ function escapedDefinitions(this: void, graph: DataflowGraph, hidden: ReadonlyMa
 
 /** Emits {@link EdgeType.SideEffectOnCall} edges for definitions that escape a function transitively. */
 function propagateTransitiveDefinitions(graph: DataflowGraph, environment: REnvironmentInformation, ctx: FlowrAnalyzerContext, summary: Relation<NodeId, NodeId>): void {
+	/* an escaping package export is only in the environment; materialize its vertex on demand */
+	const materialized = memoize((escaping: ReadonlySet<NodeId>) => {
+		escaping.values().filter(NodeId.isBuiltIn).forEach(def => attachExportVertex(graph, def, environment, ctx));
+		return escaping;
+	});
 	for(const [id] of graph.verticesOfType(VertexType.FunctionCall)) {
 		/* the functions calling each other share their summary, so a call reaching many of them (every method of a generic) takes it once */
 		for(const escaping of new Set(Dataflow.calleeIdsOf(graph, id).map(target => summary.get(target)))) {
-			for(const def of escaping ?? []) {
-				/* an escaping package export is only in the environment; materialize its vertex on demand */
-				if(NodeId.isBuiltIn(def)) {
-					attachExportVertex(graph, def, environment, ctx);
-				}
+			for(const def of escaping === undefined ? [] : materialized(escaping)) {
 				graph.addEdge(def, id, EdgeType.SideEffectOnCall);
 			}
 		}

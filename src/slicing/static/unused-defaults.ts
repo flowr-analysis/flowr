@@ -50,6 +50,7 @@ export class UnusedDefaults {
 		return defaults.length > 0 && this.looksUpDefaults(fn) ? defaults.map(p => p.defaultValue.info.id) : [];
 	});
 	private readonly given:    DefaultMap<NodeId, Map<NodeId, ReadonlySet<NodeId>>> = new DefaultMap(() => new Map<NodeId, ReadonlySet<NodeId>>());
+	private readonly unusedOf: DefaultMap<NodeId, ReadonlyMap<NodeId, EdgeType>> = new DefaultMap(call => this.unusedEdgesOfCall(call));
 	/** whether a function or one it calls works with the code of functions */
 	private readonly reflects: ReachSummaries<NodeId, boolean>;
 
@@ -91,10 +92,12 @@ export class UnusedDefaults {
 	/** The edges of `current` only there for defaults the slice does not need (so far): from a parameter to its default, and from a call to what the defaults it never evaluates read. */
 	public unusedEdges(current: NodeToSlice, vertex: DataflowGraphVertexInfo): ReadonlyMap<NodeId, EdgeType> {
 		if(DfgVertex.isFunctionCall(vertex)) {
-			return this.unusedEdgesOfCall(current.id);
+			return this.unusedOf.get(current.id);
+		} else if(this.omitted.has(current.id)) {
+			return NoEdges;
 		}
 		const fn = DfgVertex.isVariableDefinition(vertex) ? FunctionSemantics.call.sites.parameterAt(current.id, this.graph)?.[0].info.id : undefined;
-		const own = fn === undefined || this.omitted.has(current.id) ? undefined : this.defaults.get(fn).find(d => d.parameter === current.id);
+		const own = fn === undefined ? undefined : this.defaults.get(fn).find(d => d.parameter === current.id);
 		if(fn === undefined || own === undefined) {
 			return NoEdges;
 		}

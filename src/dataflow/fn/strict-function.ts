@@ -679,10 +679,9 @@ function showsWhenForced(id: NodeId, holders: readonly NodeId[], info: Pick<Data
 	if([...RNode.collectAllIdsWithStop(idMap.get(id), RFunctionDefinition.is)].some(acts)) {
 		return true;
 	}
-	const readBy = (reader: NodeId): NodeId[] => {
-		const operands = Dataflow.targetsOf(graph, reader, EdgeType.Argument);
-		return Dataflow.targetsOf(graph, reader, EdgeType.Reads).filter(t => !NodeId.isBuiltIn(t) && !operands.includes(t) && !holders.includes(t));
-	};
+	/* but for its operands */
+	const readBy = (reader: NodeId): NodeId[] => [...graph.edgesBeyondSideEffects(reader)].flatMap(([t, { types }]) =>
+		(types & (EdgeType.Reads | EdgeType.Argument)) === EdgeType.Reads && !NodeId.isBuiltIn(t) && !holders.includes(t) ? [t] : []);
 	/* what runs after `id`, or in a function it is not in, may run before the promise is forced */
 	const mayPrecede = (t: NodeId): boolean => {
 		const within = RNode.strictlyEnclosingFunction(t, idMap);

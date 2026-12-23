@@ -121,9 +121,8 @@ export interface ArgumentFacts {
 	carriesFunction?: boolean
 }
 
-function inspectCallSitesArgumentsFns(def: DataflowGraphVertexFunctionDefinition, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext, invertedGraph?: DataflowGraph, facts?: Map<NodeId, ArgumentFacts>, behind?: DefinitionsBehind): boolean {
-	const callSites = invertedGraph?.outgoingEdges(def.id) ?? graph.ingoingEdges(def.id);
-	for(const [callerId, e] of callSites ?? []) {
+function inspectCallSitesArgumentsFns(def: DataflowGraphVertexFunctionDefinition, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext, facts?: Map<NodeId, ArgumentFacts>, behind?: DefinitionsBehind): boolean {
+	for(const [callerId, e] of graph.edgesTo(def.id)) {
 		if(!DfEdge.includesType(e, EdgeType.Calls)) {
 			continue;
 		}
@@ -166,8 +165,6 @@ function callsAFormal(id: NodeId, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyz
 export interface HigherOrderFunctionsOptions {
 	/** how to ask what a built-in states, and to resolve the value an argument carries */
 	readonly ctx:                ReadOnlyFlowrAnalyzerContext
-	/** the graph with edges reversed, to speed up repeat queries over the same call sites */
-	readonly invertedGraph?:     DataflowGraph
 	/** what is known about the arguments, to share between the definitions asked about in one go; a call site reaching several of them resolves its arguments once */
 	readonly argumentFacts?:     Map<NodeId, ArgumentFacts>
 	/** the definitions behind each argument, worked out once for the whole graph (see {@link DefinitionsBehind}) */
@@ -179,11 +176,11 @@ export interface HigherOrderFunctionsOptions {
  * formals as a function. `function(x) x` alone is not higher-order.
  * @useInstead {@link FunctionSemantics.isHigherOrder}
  */
-export function isHigherOrder(this: void, id: NodeId, graph: DataflowGraph, { ctx, invertedGraph, argumentFacts, definitionsBehind: behind }: HigherOrderFunctionsOptions): boolean {
+export function isHigherOrder(this: void, id: NodeId, graph: DataflowGraph, { ctx, argumentFacts, definitionsBehind: behind }: HigherOrderFunctionsOptions): boolean {
 	const vert = graph.getVertex(id);
 	if(!DfgVertex.isFunctionDefinition(vert)) {
 		return false;
 	}
-	return isAnyReturnAFunction(vert, graph) || callsAFormal(id, graph, ctx) || inspectCallSitesArgumentsFns(vert, graph, ctx, invertedGraph, argumentFacts, behind);
+	return isAnyReturnAFunction(vert, graph) || callsAFormal(id, graph, ctx) || inspectCallSitesArgumentsFns(vert, graph, ctx, argumentFacts, behind);
 }
 

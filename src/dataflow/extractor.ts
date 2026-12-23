@@ -770,10 +770,14 @@ interface FileWriteLevel {
 const MaxFileWriteLevels = 5_000;
 
 /** The levels of calls that run the file write `writer`: the calls of the function holding it, then the calls of the function holding such a call, and so on. */
-function fileWriteLevels(writer: NodeId, graph: DataflowGraph, idMap: AstIdMap, calledBy: (call: NodeId) => readonly NodeId[]): FileWriteLevel[] | undefined {
-	const affected = new Set(Dataflow.targetsOf(graph, writer, EdgeType.SideEffectOnCall));
+function fileWriteLevels(writer: NodeId, graph: DataflowGraph, idMap: AstIdMap, calledBy: (call: NodeId) => readonly NodeId[], recursiveCallsOf: (fn: NodeId) => readonly NodeId[]): FileWriteLevel[] | undefined {
 	const first = RNode.findEnclosing(writer, idMap, RFunctionDefinition.is);
-	if(first === undefined || affected.size === 0) {
+	/* the ways into a recursive function never end */
+	if(first === undefined || recursiveCallsOf(first).some(call => Dataflow.hasEdge(graph, writer, call, EdgeType.SideEffectOnCall))) {
+		return undefined;
+	}
+	const affected = new Set(Dataflow.targetsOf(graph, writer, EdgeType.SideEffectOnCall));
+	if(affected.size === 0) {
 		return undefined;
 	}
 	/* per definition, the affected calls calling it, in the order of `affected`, worked out once rather than per level */
@@ -827,9 +831,10 @@ function separateFileWritesPerCall(graph: DataflowGraph, environment: REnvironme
 	const writers = [...graph.verticesOfType(VertexType.FunctionCall)].map(([id]) => id)
 		.filter(id => graph.edgesFrom(id).values().some(e => DfEdge.includesType(e, EdgeType.SideEffectOnCall)) && !graph.unknownSideEffects.has(id) && writesFile(id));
 	const calledBy = memoize((call: NodeId) => Dataflow.targetsOf(graph, call, EdgeType.Calls));
+	const recursiveCallsOf = memoize((fn: NodeId) => Dataflow.sourcesOf(graph, fn, EdgeType.Calls).filter(call => RNode.strictlyEnclosingFunction(call, idMap) === fn));
 	const separated = new Set<NodeId>();
 	for(const writer of writers) {
-		const levels = fileWriteLevels(writer, graph, idMap, calledBy);
+		const levels = fileWriteLevels(writer, graph, idMap, calledBy, recursiveCallsOf);
 		if(levels !== undefined) {
 			separated.add(writer);
 		}

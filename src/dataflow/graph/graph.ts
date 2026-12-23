@@ -257,6 +257,18 @@ export class DataflowGraph<
 		return graph;
 	}
 
+	/** A read-only view of this graph with all edges reversed and every vertex at the root, sharing both. */
+	public inverted(): DataflowGraph<Vertex, Edge> {
+		const graph = new DataflowGraph<Vertex, Edge>(this._idMap);
+		graph.rootVertices = new Set(this.vertexInformation.keys());
+		graph.vertexInformation = this.vertexInformation;
+		graph.types = this.types;
+		graph.edgeInformation = reversed(this.edgeInformation);
+		graph.incomingIndex = this.edgeInformation;
+		graph.consumed = true;
+		return graph;
+	}
+
 	/** Gets the {@link DataflowGraphVertexInfo} attached to `id` (searching function definitions too if `includeDefinedFunctions`) and its outgoing edges. */
 	public get(id: NodeId, includeDefinedFunctions = true): [Vertex, OutgoingEdges] | undefined {
 		const vertex: Vertex | undefined = includeDefinedFunctions ? this.getVertex(id) : this.getRootVertex(id);
@@ -310,22 +322,8 @@ export class DataflowGraph<
 	 * @useInstead {@link DataflowGraph#edgesTo|edgesTo()} - which states in its type that it never answers `undefined`
 	 */
 	public ingoingEdges(id: NodeId): ReadonlyIngoingEdges | undefined {
-		if(this.incomingIndex === undefined) {
-			const index = new Map<NodeId, IngoingEdges<Edge>>();
-			for(const [source, outgoing] of this.edgeInformation) {
-				for(const [target, edge] of outgoing) {
-					const into = index.get(target);
-					if(into === undefined) {
-						index.set(target, new Map([[source, edge]]));
-					} else {
-						into.set(source, edge);
-					}
-				}
-			}
-			this.incomingIndex = index;
-		}
 		/* the historic contract is an (possibly empty) map for every id, never `undefined`; the miss is the common case in traversal loops, so it answers with the shared empty map rather than a fresh one */
-		return this.incomingIndex.get(id) ?? NoEdges;
+		return (this.incomingIndex ??= reversed(this.edgeInformation)).get(id) ?? NoEdges;
 	}
 
 	/** Whether `id` is quoted, i.e. affected by a {@link EdgeType.NonStandardEvaluation} edge that keeps it from being evaluated (a loop's own NSE-marked body still is evaluated, so that does not count). */
@@ -861,6 +859,22 @@ export class DataflowGraph<
 		}
 		return graph;
 	}
+}
+
+/** The `edges` by the vertex they arrive at, sharing the edges themselves. */
+function reversed<Edge extends DfEdge>(edges: ReadonlyMap<NodeId, ReadonlyMap<NodeId, Edge>>): Map<NodeId, Map<NodeId, Edge>> {
+	const index = new Map<NodeId, Map<NodeId, Edge>>();
+	for(const [source, outgoing] of edges) {
+		for(const [target, edge] of outgoing) {
+			const into = index.get(target);
+			if(into === undefined) {
+				index.set(target, new Map([[source, edge]]));
+			} else {
+				into.set(source, edge);
+			}
+		}
+	}
+	return index;
 }
 
 function mergeNodeInfos<Vertex extends DataflowGraphVertexInfo>(current: Vertex, next: Vertex): Vertex {

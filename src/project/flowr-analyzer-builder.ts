@@ -7,7 +7,7 @@ import type { NormalizeRequiredInput } from '../core/steps/all/core/10-normalize
 import { guard } from '../util/assert';
 import { FlowrAnalyzerContext } from './context/flowr-analyzer-context';
 import { FlowrAnalyzerCache } from './cache/flowr-analyzer-cache';
-import { type BuiltInFlowrPluginName, type PluginToRegister, makePlugin } from './plugins/plugin-registry';
+import { type BuiltInFlowrPluginName, type PluginToRegister, getPlugin, makePlugin } from './plugins/plugin-registry';
 
 /**
  * Builder for the {@link FlowrAnalyzer}, use it to configure all analysis aspects before creating the analyzer instance
@@ -38,6 +38,7 @@ export class FlowrAnalyzerBuilder {
 	private input?:                      Omit<NormalizeRequiredInput, 'context'>;
 	private readonly plugins:            Map<PluginType, FlowrAnalyzerPlugin[]> = new Map();
 	private readonly withDefaultPlugins: boolean;
+	private defaultPlugins:              readonly FlowrAnalyzerPlugin[] = [];
 
 	/**
 	 * Creates a new builder for the {@link FlowrAnalyzer}.
@@ -49,8 +50,17 @@ export class FlowrAnalyzerBuilder {
 	 */
 	constructor(withDefaultPlugins: boolean = true) {
 		this.withDefaultPlugins = withDefaultPlugins;
-		if(withDefaultPlugins) {
-			this.registerPlugins(...this.flowrConfig.defaultPlugins);
+		this.reloadDefaultPlugins();
+	}
+
+	/** Those given by the user stay, even if they share the name of a default one. */
+	private reloadDefaultPlugins(): void {
+		if(this.withDefaultPlugins) {
+			for(const [type, plugins] of this.plugins) {
+				this.plugins.set(type, plugins.filter(p => !this.defaultPlugins.includes(p)));
+			}
+			this.defaultPlugins = this.flowrConfig.defaultPlugins.map(p => makePlugin(p));
+			this.registerPlugins(...this.defaultPlugins);
 		}
 	}
 
@@ -74,12 +84,8 @@ export class FlowrAnalyzerBuilder {
 	 * @param config - The new configuration.
 	 */
 	public setConfig(config: FlowrConfig): this {
-		if(this.withDefaultPlugins) {
-			this.unregisterPlugins(...this.flowrConfig.defaultPlugins.map(p => Array.isArray(p) ? p[0] : p));
-			this.registerPlugins(...config.defaultPlugins);
-		}
-
 		this.flowrConfig = config;
+		this.reloadDefaultPlugins();
 		return this;
 	}
 
@@ -151,12 +157,12 @@ export class FlowrAnalyzerBuilder {
 	}
 
 	/**
-	 * Remove one or multiple plugins.
+	 * Remove one or multiple plugins, given as such, by their name, or by the name they are registered with.
 	 * @see {@link FlowrAnalyzerBuilder#registerPlugins} to add plugins.
 	 */
 	public unregisterPlugins(...plugin: readonly (FlowrAnalyzerPlugin | string | BuiltInFlowrPluginName)[]): this {
 		for(const p of plugin) {
-			const name = typeof p === 'string' ? p : p.name;
+			const name = typeof p === 'string' ? getPlugin(p, [])?.name ?? p : p.name;
 			for(const [type, plugins] of this.plugins) {
 				this.plugins.set(type, plugins.filter((pl) => pl.name !== name));
 			}

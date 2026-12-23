@@ -1653,4 +1653,6 @@ describe('Primer', { concurrent: false }, withShell(shell => {
 			emptyGraph().reads('1@[2]df', '1@[1]df').reads('1@[2]df', '3@[1]df'),
 			{ resolveIdsAsCriterion: true, expectIsSubgraph: true });
 	});
+	assertSliced(label('unname only computes its result', ['name-normal', 'function-calls', 'functions-with-global-side-effects']), shell,
+		'y <- 5\nz <- c(1, 2)\nw <- unname(z)\nprint(y)', ['4@print'], 'y <- 5\nprint(y)', { expectedOutput: '[1] 5' });
 }));

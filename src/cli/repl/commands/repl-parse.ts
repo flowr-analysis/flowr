@@ -39,9 +39,14 @@ function toDepthMap(entry: JsonEntry): DepthList {
 	return toDepthList(entry, e => e, e => e.children);
 }
 
+/** The parser gives what it expected but did not find as an empty node. */
+function labelOf(this: void, node: Parser.SyntaxNode): string {
+	return node.isMissing ? `missing ${node.type}` : node.type;
+}
+
 function treeSitterToJsonEntry(node: Parser.SyntaxNode): JsonEntry {
 	return {
-		token:    node.type,
+		token:    labelOf(node),
 		children: [],
 		text:     node.text,
 		id:       node.id,
@@ -197,7 +202,7 @@ export const parseCommand: ReplCodeCommand = {
 					}
 					output.stdout(output.formatter.format('Errors by line:\n', { style: FontStyles.Bold }));
 					for(const [line, nodes] of Array.from(errorsByLine.entries()).sort((a, b) => a[0] - b[0])) {
-						output.stdout(output.formatter.format(`  Line ${line}: ${nodes.map(n => n.type).join(', ')}`, { style: FontStyles.Italic }));
+						output.stdout(output.formatter.format(`  Line ${line}: ${nodes.map(labelOf).join(', ')}`, { style: FontStyles.Italic }));
 					}
 				}
 			}

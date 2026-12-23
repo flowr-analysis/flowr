@@ -230,7 +230,7 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
 	private plan(previous: DataflowSnapshot, update: IncrementalUpdateResult): void {
 		const unchanged = IncrementalUpdate.unchanged(update) || IncrementalUpdate.is(update, IncrementalUpdateType.NewFileAtEnd);
 		const added = this.ast.ast.files.slice(previous.files.length, this.initialFiles).map(f => f.root);
-		if(unchanged && previous.final !== undefined && this.holds(previous.final) && !NameBindings.dependsOn(previous.files.map(f => f.root), added, this.ctx.env)) {
+		if(unchanged && previous.final !== undefined && this.holds(previous.final) && !NameBindings.dependsOn([...previous.files, ...previous.final.addedFiles].map(f => f.root), added, this.ctx.env)) {
 			this.reuseFinal = previous.final;
 			this.reuseFrom = previous.files.length;
 			return;
@@ -241,7 +241,7 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
 		}
 		const [before, now] = [previous.files[0], this.files[0]].map(f => f?.root.children ?? []);
 		const changed = [...before.slice(prefix), ...now.slice(prefix), ...added];
-		const usable = previous.checkpoints.filter(c => c.list.count <= prefix && this.holds(c) && !NameBindings.dependsOn(now.slice(0, c.list.count), changed, this.ctx.env));
+		const usable = previous.checkpoints.filter(c => c.list.count <= prefix && this.holds(c) && !NameBindings.dependsOn([...now.slice(0, c.list.count), ...c.addedFiles.map(f => f.root)], changed, this.ctx.env));
 		this.resumeFrom = usable.at(-1);
 		const total = this.ast.ast.files[0].root.children.length;
 		this.carried = usable.filter(c => c !== this.resumeFrom && this.wants(c.list.count, total));

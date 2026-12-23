@@ -97,7 +97,11 @@ async function getSlice() {
 				console.log(reconstructedCode.code);
 			}
 		} catch(e: unknown) {
-			log.error(`[Skipped] Error while processing ${options.input}: ${(e as Error).message} (${(e as Error).stack ?? ''})`);
+			log.error(`[Skipped] Error while processing ${options.input}: ${(e as Error).stack ?? ''}`);
+			console.error(`Failed to slice for ${options.criterion}: ${(e as Error).message}`);
+			process.exitCode = 1;
+			slicer.finish();
+			return;
 		}
 	}
 
@@ -127,9 +131,11 @@ async function getSlice() {
 		}
 		if(options.stats) {
 			console.log(sliceStatsAsString);
-			const filename = `${options.input}.stats`;
-			console.log(`Writing stats for ${options.input} to "${filename}"`);
-			fs.writeFileSync(filename, sliceStatsAsString);
+			if(!options['input-is-text']) {
+				const filename = `${options.input}.stats`;
+				console.log(`Writing stats for ${options.input} to "${filename}"`);
+				fs.writeFileSync(filename, sliceStatsAsString);
+			}
 		}
 	}
 }

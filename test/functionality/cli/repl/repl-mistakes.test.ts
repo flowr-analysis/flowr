@@ -22,11 +22,11 @@ describe('What users get wrong in the repl', withTreeSitter(parser => {
 	});
 	afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-	async function run(line: string): Promise<{ out: string, err: string }> {
+	async function run(line: string): Promise<{ out: string, err: string, succeeded: boolean }> {
 		const analyzer = await new FlowrAnalyzerBuilder().setParser(parser).build();
 		const lines = { out: [] as string[], err: [] as string[] };
-		await replProcessAnswer(analyzer, { formatter: voidFormatter, stdout: m => lines.out.push(m), stderr: m => lines.err.push(m), allowClipboard: false }, line.replaceAll('$', dir), false);
-		return { out: lines.out.join('\n'), err: lines.err.join('\n') };
+		const succeeded = await replProcessAnswer(analyzer, { formatter: voidFormatter, stdout: m => lines.out.push(m), stderr: m => lines.err.push(m), allowClipboard: false }, line.replaceAll('$', dir), false);
+		return { out: lines.out.join('\n'), err: lines.err.join('\n'), succeeded };
 	}
 
 	test.each<[line: string, expected: string]>([
@@ -57,8 +57,16 @@ describe('What users get wrong in the repl', withTreeSitter(parser => {
 		assert.notMatch(`${out}\n${err}`, /report a bug|issues\/new|rules failed/i);
 	});
 
-	test.each([':help;;:help', ':help; ;:help', ':query @linter rules:,deprecated-functions x <- 1'])('%s ignores empty items', async line => {
+	test.each([':help;;:help', ':help; ;:help', ':help;', ':help\t', ':df#\tx <- 1', ':query @linter rules:,deprecated-functions x <- 1'])('%s ignores empty items', async line => {
 		assert.strictEqual((await run(line)).err, '');
+	});
+
+	test.each([[':help', true], [':nosuchcmd', false], [':nosuchcmd; :help', false], [':df#', false], [':query @linter rules:nope x <- 1', false]])('%s succeeds: %s', async(line, expected) => {
+		assert.strictEqual((await run(line)).succeeded, expected);
+	});
+
+	test('a missing operand is named as such', async() => {
+		assert.include((await run(':parse 1 +')).out, 'Line 1: missing identifier');
 	});
 
 	test('a failure outside of a command is reported, and the statements after it still run', async() => {

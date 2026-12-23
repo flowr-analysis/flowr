@@ -27,6 +27,7 @@ const wasmLog = log.getSubLogger({ name: 'tree-sitter-wasm' });
 export class TreeSitterExecutor implements SyncParser<Parser.Tree> {
 	public readonly name = ParserName.TreeSitter;
 	private readonly parser: Parser;
+	private closed = false;
 	public readonly incremental = true;
 	private static language: Parser.Language;
 
@@ -117,6 +118,9 @@ export class TreeSitterExecutor implements SyncParser<Parser.Tree> {
 
 	/** Parses the code, with what is fine for R but not for the grammar (see {@link joinClosingBrackets}) written as the grammar knows it. */
 	private parseText(code: string, previousTree?: Parser.Tree): Parser.Tree {
+		if(this.closed) {
+			throw new Error('The parser is closed, and so is the analyzer using it.');
+		}
 		const tree = this.parser.parse(code, previousTree);
 		const joined = tree.rootNode.hasError ? joinClosingBrackets(code) : undefined;
 		if(joined === undefined) {
@@ -151,6 +155,7 @@ export class TreeSitterExecutor implements SyncParser<Parser.Tree> {
 	}
 
 	public close(): void {
+		this.closed = true;
 		this.parser.delete();
 	}
 }

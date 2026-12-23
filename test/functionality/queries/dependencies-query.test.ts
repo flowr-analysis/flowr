@@ -116,6 +116,11 @@ describe('Dependencies Query', withTreeSitter(parser => {
 		testQuery('No dependencies', 'x + 1', { write: [{ nodeId: 2, functionName: '+', value: 'stdout', implicit: true, inputVariables: ['x'] }] });
 	});
 
+	describe('library without a package attaches none', () => {
+		testQuery('help', 'x <- library(help = "stats")', {});
+		testQuery('list', 'x <- library()', {});
+	});
+
 	test(label('batched queries answer the categories and functions each asks for', ['functions-with-global-side-effects'], ['other']), async() => {
 		const analyzer = await analyze(parser, 'library(dplyr)\nd <- read.csv("a.csv")\nload_data("b")');
 		const { dependencies } = await analyzer.query([

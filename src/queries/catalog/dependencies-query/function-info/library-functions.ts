@@ -9,7 +9,7 @@ export interface LibraryFunctionInfo extends FunctionInfo {
 }
 
 export const LibraryFunctions: LibraryFunctionInfo[] = [
-	{ package: 'base',         name: 'library',           argIdx: 0,         argName: 'package', resolveValue: 'library', attaches: true },
+	{ package: 'base',         name: 'library',           argIdx: 0,         argName: 'package', resolveValue: 'library', attaches: true, ignoreIf: 'arg-missing' },
 	{ package: 'base',         name: 'require',           argIdx: 0,         argName: 'package', resolveValue: 'library', attaches: true },
 	/* a namespace is loaded, not attached: whoever calls these reaches the package as `pkg::fn` */
 	{ package: 'base',         name: 'loadNamespace',     argIdx: 0,         argName: 'package', resolveValue: true,      attaches: false },

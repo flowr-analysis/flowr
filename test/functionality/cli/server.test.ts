@@ -6,11 +6,12 @@ import type {
 	ExecuteIntermediateResponseMessage,
 	ExecuteRequestMessage
 } from '../../../src/cli/repl/server/messages/message-repl';
-import type {
-	FileAnalysisRequestMessage,
-	FileAnalysisResponseMessageCompact,
-	FileAnalysisResponseMessageJson,
-	FileAnalysisResponseMessageNQuads
+import {
+	type FileAnalysisRequestMessage,
+	type FileAnalysisResponseMessageCompact,
+	type FileAnalysisResponseMessageJson,
+	type FileAnalysisResponseMessageNQuads,
+	requestAnalysisMessage
 } from '../../../src/cli/repl/server/messages/message-analysis';
 import { jsonReplacer } from '../../../src/util/json';
 import { extractCfg } from '../../../src/control-flow/control-flow-graph';
@@ -31,11 +32,18 @@ import { FlowRServer, serverLog } from '../../../src/cli/repl/server/server';
 import { FlowrAnalyzer } from '../../../src/project/flowr-analyzer';
 import { limitRegexes } from '../../../src/cli/repl/server/timed-regex';
 import { FlowrConfig } from '../../../src/config';
+import { validateMessage } from '../../../src/cli/repl/server/validate';
 import { TreeSitterExecutor } from '../../../src/r-bridge/lang-4.x/tree-sitter/tree-sitter-executor';
 
 describe('flowr', () => {
 	/* the tests of other files share the process */
 	afterAll(() => limitRegexes(0));
+
+	test('a message is used the way it was validated', () => {
+		const message = { type: 'request-file-analysis', id: '0', content: 'x', cfg: 'false' };
+		const result = validateMessage(message, requestAnalysisMessage);
+		assert.deepStrictEqual(result, { type: 'success', message: { type: 'request-file-analysis', id: '0', content: 'x', cfg: false } });
+	});
 
 	const skip = getPlatform() !== 'linux';
 	describe('Server', { concurrent: false }, withShell(shell => {

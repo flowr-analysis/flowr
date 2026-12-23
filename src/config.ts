@@ -1031,7 +1031,9 @@ export const FlowrConfig = {
 			const validate = FlowrConfig.Schema.validate(parsed, { abortEarly: false });
 			if(!validate.error) {
 				// assign default values to all config options except for the specified ones
-				return mergeConfigOntoDefaults(FlowrConfig.default(), parsed);
+				const defaults = FlowrConfig.default();
+				leafPaths(parsed).forEach(p => dropSpecialized(defaults, p));
+				return mergeConfigOntoDefaults(defaults, parsed);
 			} else {
 				log.error(`Failed to validate ${from}: ${validate.error.message}`);
 				return undefined;
@@ -1093,7 +1095,7 @@ export const FlowrConfig = {
 	/**
 	 * Resolves the configuration for the given {@link ProjectKind} by applying the matching
 	 * {@link FlowrConfig.specializeConfig} entry to every key it names. What you configured wins over the entry, which in
-	 * turn wins over flowR's default; a value that differs from the default counts as configured.
+	 * turn wins over flowR's default; a value counts as configured if it differs from the default, or was parsed or set on its path.
 	 * Returns `config` itself if the kind has no entry, so callers can use this freely.
 	 */
 	forKind(this: void, config: FlowrConfig, kind: ProjectKind): FlowrConfig {
@@ -1188,6 +1190,7 @@ export const FlowrConfig = {
 		if(engine) {
 			setEngineOption(config, engine[1] as EngineConfig['type'], engine[2], value);
 		} else {
+			dropSpecialized(config, key.split('.'));
 			setOnPath(config, key, value);
 		}
 	},
@@ -1303,6 +1306,16 @@ function dropPath(obj: unknown, path: readonly string[], at: string): string[] {
 		}
 	}
 	return dropped;
+}
+
+/** The paths of all values `obj` holds, a list being one value. */
+function leafPaths(obj: unknown): string[][] {
+	return isPlainObject(obj) ? Object.entries(obj).flatMap(([key, value]) => leafPaths(value).map(p => [key, ...p])) : [[]];
+}
+
+/** Forgets what the kinds of projects overwrite at `path`, for a value which is configured explicitly. */
+function dropSpecialized(config: FlowrConfig, path: readonly string[]): void {
+	dropPath(config.specializeConfig, ['*', ...path], '');
 }
 
 function loadConfigFromFile(configFile: string | undefined, workingDirectory: string, trustProjectConfig: boolean): FlowrConfig {

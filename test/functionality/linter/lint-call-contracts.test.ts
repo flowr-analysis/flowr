@@ -25,6 +25,11 @@ describe('flowR linter', withTreeSitter(parser => {
 			assertLinter('a required argument left out', parser, f + 'f()', 'call-contracts', [
 				{ certainty: Uncertain, loc: SourceRange.from(2, 1, 2, 3), function: 'f', broken: ['m is not given'] }
 			]);
+			for(const fn of ['seq_len', 'seq_along', 'which', 'which.max']) {
+				assertLinter(`a required argument left out that only ${fn} uses`, parser, `k <- function(n) ${fn}(n)\nk()`, 'call-contracts', [
+					{ certainty: Uncertain, loc: SourceRange.from(2, 1, 2, 3), function: 'k', broken: ['n is not given'] }
+				]);
+			}
 			assertLinter('a choice of match.arg that names none', parser, 'g <- function(how = c("a", "bb")) { how <- match.arg(how); how }\ng("c")', 'call-contracts', [
 				{ certainty: Uncertain, loc: SourceRange.from(2, 1, 2, 6), function: 'g', broken: ['how pmatches {"a", "bb"} fails for how = "c"'] }
 			]);

@@ -115,6 +115,7 @@ export const BaseDefinitions = [
 	fn(base('vector'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ mode: Forced.Flag, length: Forced.Value }) }, Primitive),
 	fn(base('mat.or.vec'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ nr: Forced.Value, nc: Forced.Value }) }, Primitive),
 	fn(base('as.vector'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ x: Forced.Value, mode: Forced.Flag }) }, Primitive),
+	fn(base('unname'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ obj: Forced.Value, force: Forced.Flag }), dispatches: ['names<-', 'dimnames<-'] }, Primitive),
 	fn(base('rep_len'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ x: Forced.Value, 'length.out': Forced.Value }) }, Primitive),
 	/* two data arguments, under the names R gives them */
 	fn(base('xor', 'crossprod', 'tcrossprod', 'union'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: SigXY }, Primitive),
@@ -148,8 +149,9 @@ export const BaseDefinitions = [
 
 	/* indices and index sequences: bounded by the shape of what they are handed, never by its contents */
 	/* `seq_along(x)` asks `length(x)` and `which.max(x)` asks `xtfrm(x)` */
-	fn(base('which', 'which.max', 'which.min', 'seq_along'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], dispatches: ['length', 'xtfrm'] }, Primitive),
-	fn(base('seq_len'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], dispatches: ['length', 'xtfrm'] }, { ...Primitive, evalHandler: BuiltInEvalName.Seq }),
+	fn(base('seq_along'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], sig: sig({ 'along.with': Forced.Value }), dispatches: ['length'] }, Primitive),
+	fn(base('which', 'which.max', 'which.min'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], sig: SigXDots, dispatches: ['length', 'xtfrm'] }, Primitive),
+	fn(base('seq_len'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], sig: sig({ 'length.out': Forced.Value }), dispatches: ['length', 'xtfrm'] }, { ...Primitive, evalHandler: BuiltInEvalName.Seq }),
 	/* `seq` dispatches, so `...` really is all it declares; the named formals belong to `seq.default`/`seq.int` */
 	fn(base('seq'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ '...': Forced.Value }) }, Primitive),
 	fn(base('scan'), BuiltInProcName.DefaultReadAllArgs,
@@ -434,7 +436,7 @@ export const BaseDefinitions = [
 	fn(base('sys.function'), BuiltInProcName.Recall,
 		{ libFn: true, unknownOnNonZeroArg: true, props: CallProp.Lang, frame: ArgProp.Nse, tags: [SemanticCallTag.Frames], sig: sig({ which: ArgProp.Forced }) }),
 	fn(base('c'), BuiltInProcName.Vector, { props: CallProp.Pure, sig: sig({ '...': ArgProp.Value }) }, { assumePrimitive: true, evalHandler: BuiltInEvalName.Vector }),
-	fn(base('sys.on.exit', 'asNamespace', 'unname'), BuiltInProcName.Default, { hasUnknownSideEffects: true }),
+	fn(base('sys.on.exit', 'asNamespace'), BuiltInProcName.Default, { hasUnknownSideEffects: true }),
 	/* they create, move, or delete files, and as we do not know which paths are directories, the directories as well */
 	fn([...base('dir.create'), ...pkg(PkgName.Fs, 'dir_create')], BuiltInProcName.DefaultReadAllArgs,
 		{ props: CallProp.Invisible, ambient: Ambient.directories.adds, tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ path: Forced.Resource, '...': ArgProp.Flag }) }),

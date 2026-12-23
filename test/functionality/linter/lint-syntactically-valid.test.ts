@@ -156,6 +156,31 @@ describe('flowR linter', withTreeSitter(parser => {
 			{ parser: 'tree-sitter', errors: 1, fixable: 1 }
 		);
 
+		// a comment would swallow the closing bracket
+		assertLinter('no comment-out within a call', parser, 'f(1 2)',
+			'syntactically-valid',
+			[{
+				certainty: LintingResultCertainty.Certain,
+				kind:      'error',
+				message:   'Unexpected `1`',
+				loc:       [1, 3, 1, 3],
+				quickFix:  undefined
+			}],
+			{ parser: 'tree-sitter', errors: 1, fixable: 0 }
+		);
+
+		assertLinter('comment-out of a line within a body', parser, 'f <- function() {\n,\n1\n}',
+			'syntactically-valid',
+			[{
+				certainty: LintingResultCertainty.Certain,
+				kind:      'error',
+				message:   'Unexpected `,`',
+				loc:       [2, 1, 2, 1],
+				quickFix:  [{ type: 'replace', loc: [2, 1, 2, 1], description: 'Comment out the offending code', replacement: '# ,' }]
+			}],
+			{ parser: 'tree-sitter', errors: 1, fixable: 1 }
+		);
+
 		// disabling the only applicable pattern leaves the error reported but without a quick-fix
 		assertLinter('disabling a fix drops its suggestion', parser, ',',
 			'syntactically-valid',

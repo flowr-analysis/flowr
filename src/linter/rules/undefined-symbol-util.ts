@@ -10,6 +10,7 @@ import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-f
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import type { BrandedIdentifier } from '../../dataflow/environments/identifier';
 import { BuiltInProcName } from '../../dataflow/environments/built-in-proc-name';
+import { ClassSystem } from '../../dataflow/environments/built-in-kinds';
 
 /**
  * Path heuristic for an R package `inst/` resource (installed verbatim, not namespace source). Fallback for
@@ -122,6 +123,9 @@ export function collectScopeDefinedNames(graph: DataflowGraph): ScopeDefinedName
 	if(idMap === undefined) {
 		return byScope;
 	}
+	/* the methods of a reference class see its members by name, wherever they are given */
+	byScope.set('top', new Set(graph.verticesOfType(VertexType.FunctionCall).flatMap(([, { classDecl }]) =>
+		classDecl?.system === ClassSystem.RefClass ? classDecl.members.map(m => m.name) : [])));
 	/* function bindings/params surface as variable definitions of their name symbol */
 	for(const [id] of graph.verticesOfType(VertexType.VariableDefinition)) {
 		const name = NodeId.recoverName(id, idMap);

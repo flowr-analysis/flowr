@@ -366,7 +366,7 @@ export function startWatching(
 }
 
 /** Runs the statement, with a {@link StatusLine.create|status line} if its output goes to the terminal. */
-async function executeStatement(output: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean): Promise<void> {
+async function executeStatement(output: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean): Promise<boolean> {
 	const status = output === standardReplOutput ? StatusLine.create(analyzer.flowrConfig) : undefined;
 	if(status === undefined) {
 		return runStatement(output, statement, analyzer, allowRSessionAccess, remote);
@@ -374,21 +374,30 @@ async function executeStatement(output: ReplOutput, statement: string, analyzer:
 	const ctx = analyzer.context();
 	ctx.progress = status.report;
 	try {
-		await runStatement(status.wrap(output), statement, analyzer, allowRSessionAccess, remote, status);
+		return await runStatement(status.wrap(output), statement, analyzer, allowRSessionAccess, remote, status);
 	} finally {
 		ctx.progress = undefined;
 		status.clear();
 	}
 }
 
-async function runStatement(output: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean, status?: StatusLine): Promise<void> {
+/** Whether the statement ran without anything to complain about. */
+async function runStatement(replOutput: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean, status?: StatusLine): Promise<boolean> {
+	let succeeded = true;
+	const output: ReplOutput = {
+		...replOutput,
+		stderr: msg => {
+			succeeded = false;
+			replOutput.stderr(msg);
+		}
+	};
 	const time = Date.now();
 	const heatMap = new Map<RType, number>();
 	if(analyzer.inspectContext().config.repl.dfProcessorHeat) {
 		analyzer.context().config.solver.instrument.dataflowExtractors = instrumentDataflowCount(heatMap, map => map.clear());
 	}
 	if(statement.startsWith(':')) {
-		const command = statement.slice(1).split(' ')[0].toLowerCase();
+		const command = statement.slice(1).split(/\s/)[0].toLowerCase();
 		const bold = (s: string) => output.formatter.format(s, { style: FontStyles.Bold });
 		const failure = (text: string) => output.formatter.format(text, { color: Colors.Red, effect: ColorEffect.Foreground, style: FontStyles.Bold });
 		function reportFailure(e: unknown) {
@@ -411,7 +420,7 @@ async function runStatement(output: ReplOutput, statement: string, analyzer: Flo
 					const args = processor.argsParser(remainingLine);
 					if(args.rCode) {
 						if(!await analyzeInput({ output, analyzer, remote }, args.rCode)) {
-							return;
+							return false;
 						}
 					}
 					const before = analyzer.peekNormalize()?.idMap;
@@ -435,7 +444,7 @@ async function runStatement(output: ReplOutput, statement: string, analyzer: Flo
 
 	/* the paths are no business of a client of the server */
 	for(const issue of remote ? [] : SigDbIssues.takeNew()) {
-		output.stderr(output.formatter.format(`Signature database: ${issue}`, { color: Colors.Yellow, effect: ColorEffect.Foreground }));
+		replOutput.stderr(output.formatter.format(`Signature database: ${issue}`, { color: Colors.Yellow, effect: ColorEffect.Foreground }));
 	}
 
 	/* the stats go where the answers go, a terminal or a page alike */
@@ -459,13 +468,14 @@ async function runStatement(output: ReplOutput, statement: string, analyzer: Flo
 			stat(` - ${(rType + ':').padEnd(longestKey + 1, ' ')} ${count.toString().padStart(longestValue, ' ')}`);
 		}
 	}
+	return succeeded;
 }
 
-async function replProcessStatement(output: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean): Promise<void> {
+async function replProcessStatement(output: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean): Promise<boolean> {
 	const watches = statement.includes(watchProtocol) && respectsProtocols(analyzer.flowrConfig);
 	if(watches && remote) {
 		output.stderr(`${watchProtocol} is only available in a local session, not to clients of the server\n`);
-		return;
+		return false;
 	}
 	stopWatching(output, !watches);
 
@@ -476,7 +486,7 @@ async function replProcessStatement(output: ReplOutput, statement: string, analy
 		if(watchPath !== undefined && !analyzer.inspectContext().config.incremental.dataflow.activated) {
 			analyzer.updateConfig({ incremental: { dataflow: { activated: true } } });
 		}
-		await executeStatement(output, effective, analyzer, allowRSessionAccess, remote);
+		const succeeded = await executeStatement(output, effective, analyzer, allowRSessionAccess, remote);
 		if(watchPath) {
 			try {
 				activeWatcher = startWatching(watchPath, output, () => {
@@ -489,12 +499,13 @@ async function replProcessStatement(output: ReplOutput, statement: string, analy
 				});
 			} catch(e) {
 				output.stderr(`Cannot watch '${watchPath}': ${(e as Error).message}`);
+				return false;
 			}
 		}
-		return;
+		return succeeded;
 	}
 
-	await executeStatement(output, statement, analyzer, allowRSessionAccess, remote);
+	return executeStatement(output, statement, analyzer, allowRSessionAccess, remote);
 }
 
 /**
@@ -503,22 +514,26 @@ async function replProcessStatement(output: ReplOutput, statement: string, analy
  * @param output              - Defines two methods that every function in the repl uses to output its data.
  * @param allowRSessionAccess - If true, allows the execution of arbitrary R code.
  * @param remote              - If true, the expression comes from a (untrusted) client of the server, which may not use {@link ReplBaseCommand#localOnly} commands.
+ * @returns whether every statement ran without an error
  */
-export async function replProcessAnswer(analyzer: FlowrAnalyzer, output: ReplOutput, expr: string, allowRSessionAccess: boolean, remote = false): Promise<void> {
-	const statements = splitAtEscapeSensitive(expr, false, /^;[\s;]*:/).map(s => s.replace(/^[\s;]+/, '').trimEnd()).filter(Boolean);
+export async function replProcessAnswer(analyzer: FlowrAnalyzer, output: ReplOutput, expr: string, allowRSessionAccess: boolean, remote = false): Promise<boolean> {
+	const statements = splitAtEscapeSensitive(expr, false, /^;[\s;]*(?::|$)/).map(s => s.replace(/^[\s;]+/, '').trimEnd()).filter(Boolean);
 
+	let succeeded = true;
 	for(const statement of statements) {
-		await reportingFailure(output, () => replProcessStatement(output, statement, analyzer, allowRSessionAccess, remote));
+		succeeded = await reportingFailure(output, () => replProcessStatement(output, statement, analyzer, allowRSessionAccess, remote)) && succeeded;
 	}
+	return succeeded;
 }
 
 /** Whatever goes wrong in `run`, the repl and the server go on. */
-async function reportingFailure(output: ReplOutput, run: () => Promise<void>): Promise<void> {
+async function reportingFailure(output: ReplOutput, run: () => Promise<boolean>): Promise<boolean> {
 	try {
-		await run();
+		return await run();
 	} catch(e) {
 		log.error(`Failed to process the input: ${(e as Error)?.stack ?? String(e)}`);
 		output.stderr(`Failed to process the input: ${(e as Error)?.message ?? String(e)}`);
+		return false;
 	}
 }
 

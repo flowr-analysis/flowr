@@ -54,5 +54,10 @@ describe('Reconstruct with Magic Comments', { concurrent: false }, withShell(she
 			'x <- 2\ncat()\ncat()\nx',
 			withMagicComments()
 		);
+		assertSliced(label('empty', ['local-left-assignment', 'assignments-and-bindings', 'numbers', 'comments']),
+			shell, 'x <- 2\n# flowr@include_start\n# flowr@include_end\ncat()\nx', ['5@x'],
+			'x <- 2\nx',
+			withMagicComments('[1] 2')
+		);
 	});
 }));

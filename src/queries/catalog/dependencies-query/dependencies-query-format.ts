@@ -58,6 +58,7 @@ export interface DependencyCategorySettings {
 	/**
 	 * An optional additional analysis step that is executed after the main function-based analysis has been performed.
 	 * To add or modify dependency info entries, simply modify the `result` array.
+	 * @param data          - The analyzer and what the queries share.
 	 * @param ignoreDefault - Whether the default functions were ignored.
 	 * @param functions     - The functions used for this category.
 	 * @param queryResults  - The results of the call context query.

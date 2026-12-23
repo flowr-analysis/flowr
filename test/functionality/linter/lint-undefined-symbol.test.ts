@@ -243,6 +243,16 @@ describe('flowR linter', withTreeSitter(parser => {
 		});
 	});
 	describe('counterexamples', () => {
+		for(const [name, code] of [
+			['a listed field', 'P <- setRefClass("P", fields = list(name = "character"), methods = list(hi = function() cat(name)))\nP$new(name = "a")$hi()'],
+			['a field in a vector', 'P <- setRefClass("P", fields = c("name"), methods = list(hi = function() cat(name)))\nP$new(name = "a")$hi()'],
+			['a field in a method added later', 'P <- setRefClass("P", fields = c(name = "character"))\nP$methods(hi = function() cat(name))\nP$new(name = "a")$hi()'],
+			['an inherited field', 'P <- setRefClass("P", fields = list(name = "character"))\nQ <- setRefClass("Q", contains = "P", methods = list(hi = function() cat(name)))\nQ$new(name = "a")$hi()']
+		] as const) {
+			assertLinter(`${name} of a reference class is defined`, parser, code, 'undefined-symbol', []);
+		}
+		assertLinter('a field of a reference class is not defined at the top level', parser, 'P <- setRefClass("P", fields = list(nme = "character"))\nprint(nme)', 'undefined-symbol',
+			[{ certainty: LintingResultCertainty.Uncertain, name: 'nme', kind: 'variable', loc: [2, 7, 2, 9] }]);
 		/* R: data("rat") and data(list = "rat") define rat just like data(rat) */
 		assertLinterFields(parser, 'data("rat")\nprint(rat)', 'undefined-symbol', [], ['data/rat.R'], []);
 		assertLinterFields(parser, 'data(list = "rat")\nprint(rat)', 'undefined-symbol', [], ['data/rat.R'], []);

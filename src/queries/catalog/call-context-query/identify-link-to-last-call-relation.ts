@@ -112,7 +112,7 @@ export function getValueOfArgument<Types extends readonly RType[] = readonly RTy
  * **Please refer to {@link identifyLinkToRelation}.**
  *
  * Identifies nodes that link to the last call of a specified function from a given starting node in the control flow graph.
- * If you pass on `knownCalls` (e.g., produced by {@link getCallsInCfg}), this will only respect the functions
+ * If you pass on `knownCalls` (the function calls of the dataflow graph), this will only respect the functions
  * listed there and ignore any other calls. This can be also used to speed up the process if you already have
  * the known calls available.
  * @see {@link identifyLinkToLastCallRelationSync} for the synchronous version.

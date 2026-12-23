@@ -76,4 +76,16 @@ describe('incremental dataflow through updateFile', () => {
 			}
 		], ':dataflow', [true]);
 	});
+
+	test.each([
+		['is analyzed again if the new code changes what it does', 'f <- stop\nh <- function() {\n f()\n print(2)\n}', [false, false]],
+		['is kept if the new code does not matter for it', 'h <- function() 2', [true, true]]
+	])('a sourced file %s', async(_, sourced, applied) => {
+		const steps = ['source("b.R")\ny <- 1', 'source("b.R")\nf <- function() 1\nh()'].map(code => (a: FlowrAnalyzer) => a.updateFile('a.R', code));
+		await compareSteps(a => {
+			a.addFile(new FlowrInlineTextFile('b.R', sourced));
+			a.addFile(new FlowrInlineTextFile('a.R', 'source("b.R")'));
+			a.addRequest({ request: 'file', content: 'a.R' });
+		}, steps, ':dataflow', applied);
+	});
 });

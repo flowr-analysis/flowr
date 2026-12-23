@@ -3,6 +3,9 @@ import { FlowrAnalyzerContext } from '../../../src/project/context/flowr-analyze
 import { ProjectKind } from '../../../src/project/context/project-kind';
 import { type WritableFlowrConfig, FlowrConfig, VariableResolve } from '../../../src/config';
 import { withoutLogs } from '../_helper/log';
+import { FlowrAnalyzerBuilder } from '../../../src/project/flowr-analyzer-builder';
+import { getPlugin } from '../../../src/project/plugins/plugin-registry';
+import { TreeSitterExecutor } from '../../../src/r-bridge/lang-4.x/tree-sitter/tree-sitter-executor';
 
 /** a config specializing `overwrite` for the given `kind` */
 function specializing(kind: ProjectKind, overwrite: (c: WritableFlowrConfig) => void): FlowrConfig {
@@ -103,6 +106,15 @@ describe('FlowrConfig.forKind', () => {
 		assert.strictEqual(forPackage.solver.variables, VariableResolve.Builtin, 'the user set this one');
 		assert.isTrue(forPackage.ignoreSourceCalls, 'but left this one to the kind');
 	});
+
+	test.each([
+		['parsed', FlowrConfig.parse('{"project":{"assumeImplicitEcho":true}}')],
+		['set on its path', FlowrConfig.setInConfig(FlowrConfig.default(), 'project.assumeImplicitEcho', true)]
+	])('a value %s wins even if it is the default', (_, config) => {
+		const forPackage = FlowrConfig.forKind(config ?? FlowrConfig.default(), ProjectKind.Package);
+		assert.isTrue(forPackage.project.assumeImplicitEcho);
+		assert.isTrue(forPackage.solver.resolveSource?.assumeFilesExist, 'the kind still decides what nobody configured');
+	});
 });
 
 describe('FlowrConfig.Schema validates specializeConfig.inherit', () => {
@@ -165,5 +177,19 @@ describe('The config of an analysis', () => {
 		ctx.resetConfig();
 		assert.isFalse(ctx.config.ignoreSourceCalls, 'the runtime update is gone');
 		assert.isTrue(ctx.config.ignoreLoadCalls, 'the kind specialization still applies');
+	});
+});
+
+describe('The plugins of a builder', () => {
+	const count = (builder: FlowrAnalyzerBuilder) => [...builder.setParser(new TreeSitterExecutor()).buildSync().context().plugins.values()].flat().length;
+	const all = FlowrConfig.default().defaultPlugins.length;
+
+	test('are replaced by those of a new config', () => {
+		assert.strictEqual(count(new FlowrAnalyzerBuilder().setConfig(FlowrConfig.default())), all);
+		assert.strictEqual(count(new FlowrAnalyzerBuilder().registerPlugins('versions:sigdb').setConfig(FlowrConfig.default())), all + 1, 'but what the user registered stays');
+	});
+
+	test.each(['loading-order:description', getPlugin('loading-order:description', [])?.name ?? ''])('can be removed one by one as %s', name => {
+		assert.strictEqual(count(new FlowrAnalyzerBuilder().unregisterPlugins(name)), all - 1);
 	});
 });

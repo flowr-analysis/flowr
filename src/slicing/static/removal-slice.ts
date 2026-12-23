@@ -1,7 +1,7 @@
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 import type { DataflowInformation } from '../../dataflow/info';
 import type { NormalizedAst, RNodeWithParent } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
-import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { RExpressionList } from '../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
@@ -109,8 +109,8 @@ function deviceWindows(ast: NormalizedAst, statements: ReadonlyMap<NodeId, RNode
 /** a definition the code that is left still reads, `undefined` if there is none */
 function danglingRead(info: DataflowInformation, removed: ReadonlySet<NodeId>): NodeId | undefined {
 	for(const [id] of info.graph.vertices(true)) {
-		/* the built-ins a loaded package provides (`built-in:pkg:fn`) are no code that is left, they read its library() call */
-		if(!removed.has(id) && NodeId.toPkgFn(id) === undefined) {
+		/* only what is written is left: neither the built-ins a loaded package provides, which read its library() call, nor the call of a wrapped function */
+		if(!removed.has(id) && info.graph.idMap?.has(id)) {
 			const target = Dataflow.targetsOf(info.graph, id, EdgeType.Reads).find(t => removed.has(t));
 			if(target !== undefined) {
 				return target;

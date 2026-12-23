@@ -99,8 +99,8 @@ export interface ClassDeclarationConfig {
 /** the class name R uses to mark a class as non-instantiable */
 const VirtualClass = 'VIRTUAL';
 
-/** The argument `ref` names, by name when the call gives one and by position among the unnamed ones otherwise. */
-export function argForImpl<Info>(args: readonly PotentiallyEmptyRArgument<Info & ParentInformation>[], ref: ClassArgRef | undefined): RNode<Info & ParentInformation> | undefined {
+/** The argument `ref` names, by name when the call gives one and by position among the unnamed ones otherwise, which the `others` given by name leave out. */
+export function argForImpl<Info>(args: readonly PotentiallyEmptyRArgument<Info & ParentInformation>[], ref: ClassArgRef | undefined, others: readonly (ClassArgRef | undefined)[] = []): RNode<Info & ParentInformation> | undefined {
 	if(ref === undefined) {
 		return undefined;
 	}
@@ -111,8 +111,9 @@ export function argForImpl<Info>(args: readonly PotentiallyEmptyRArgument<Info &
 	if(ref.idx === undefined) {
 		return undefined;
 	}
-	const unnamed = args.filter(a => !RArgument.isEmpty(a) && a.name === undefined);
-	return RArgument.valueOf(unnamed[ref.idx]);
+	const at = ref.idx;
+	const taken = others.filter(o => o?.idx !== undefined && o.idx < at && o.name !== undefined && RArgument.findNamed(args, o.name) !== undefined).length;
+	return RArgument.valueOf(args.filter(RArgument.isUnnamed)[at - taken]);
 }
 
 /** The string a node states literally, `undefined` for anything that is not a literal (a variable, a call, ...). */
@@ -121,8 +122,8 @@ function literal<Info>(node: RNode<Info & ParentInformation> | undefined): strin
 }
 
 /** The character vector a node states: a literal, or the literals of a `c(...)`/`list(...)` around them. */
-function literalVector<Info>(node: RNode<Info & ParentInformation> | undefined): { values: string[], byVariable: BrandedIdentifier[] } {
-	const values: string[] = [];
+function literalVector<Info>(node: RNode<Info & ParentInformation> | undefined): { values: ClassName[], byVariable: BrandedIdentifier[] } {
+	const values: ClassName[] = [];
 	const byVariable: BrandedIdentifier[] = [];
 	const collect = (n: RNode<Info & ParentInformation> | undefined): void => {
 		const str = literal(n);
@@ -139,12 +140,22 @@ function literalVector<Info>(node: RNode<Info & ParentInformation> | undefined):
 	return { values, byVariable };
 }
 
+/** What one member argument of a class declaration states, see {@link membersOf}. */
+interface MembersOfArgument {
+	readonly members:  readonly ClassMember[]
+	/** the superclasses `representation("A", x = "numeric")` names */
+	readonly contains: readonly ClassName[]
+	readonly virtual:  boolean
+}
+
 /** The members a `c(x = "numeric")` / `list(x = ...)` / `representation(...)` argument states, one per named element, plus the bare strings such a call may carry (an RC `fields = c("x", "y")`, or a `"VIRTUAL"` marker). */
-function membersOf<Info>(node: RNode<Info & ParentInformation> | undefined, ref: ClassMemberArgRef): { members: ClassMember[], virtual: boolean } {
+function membersOf<Info>(node: RNode<Info & ParentInformation> | undefined, ref: ClassMemberArgRef): MembersOfArgument {
 	if(!RFunctionCall.isNamed(node)) {
-		return { members: [], virtual: literal(node) === VirtualClass };
+		return { members: [], contains: [], virtual: literal(node) === VirtualClass };
 	}
 	const members: ClassMember[] = [];
+	const contains: ClassName[] = [];
+	const namesParents = RFunctionCall.isNamed(node, 'representation');
 	let virtual = false;
 	for(const arg of node.arguments) {
 		if(RArgument.isEmpty(arg) || arg.value === undefined) {
@@ -156,6 +167,8 @@ function membersOf<Info>(node: RNode<Info & ParentInformation> | undefined, ref:
 			const bare = literal(arg.value);
 			if(bare === VirtualClass) {
 				virtual = true;
+			} else if(bare !== undefined && namesParents) {
+				contains.push(bare);
 			} else if(bare !== undefined) {
 				members.push(compactRecord({ name: bare, visibility: ref.visibility, method: ref.methods ? true : undefined }));
 			}
@@ -166,7 +179,7 @@ function membersOf<Info>(node: RNode<Info & ParentInformation> | undefined, ref:
 		const isMethod = ref.methods === true || RFunctionDefinition.is(arg.value);
 		members.push(compactRecord({ name, type, method: isMethod ? true : undefined, visibility: ref.visibility }));
 	}
-	return { members, virtual };
+	return { members, contains, virtual };
 }
 
 /** Whether an argument states a literal `TRUE`. */
@@ -176,19 +189,21 @@ function isTrue<Info>(node: RNode<Info & ParentInformation> | undefined): boolea
 
 /** Reads the {@link ClassDeclaration} a call states, following the argument mapping its built-in declares. */
 export function classDeclarationOfImpl<Info>(config: ClassDeclarationConfig, args: readonly PotentiallyEmptyRArgument<Info & ParentInformation>[]): ClassDeclaration {
-	const nameNode = argForImpl(args, config.nameArg);
+	const refs = [config.nameArg, config.containsArg, config.virtualArg, config.unionArg, config.prototypeArg, config.validityArg, ...config.memberArgs ?? []];
+	const nameNode = argForImpl(args, config.nameArg, refs);
 	const name = literal(nameNode);
-	const parents = literalVector(argForImpl(args, config.containsArg));
+	const parents = literalVector(argForImpl(args, config.containsArg, refs));
 	const byVariable = name === undefined && RSymbol.is(nameNode) ? [RString.unquote(nameNode.lexeme), ...parents.byVariable] : parents.byVariable;
-	let virtual = parents.values.includes(VirtualClass) || isTrue(argForImpl(args, config.virtualArg));
+	let virtual = parents.values.includes(VirtualClass) || isTrue(argForImpl(args, config.virtualArg, refs));
 	const members: ClassMember[] = [];
 	for(const ref of config.memberArgs ?? []) {
-		const found = membersOf(argForImpl(args, ref), ref);
+		const found = membersOf(argForImpl(args, ref, refs), ref);
 		members.push(...found.members);
+		parents.values.push(...found.contains);
 		virtual ||= found.virtual;
 	}
-	const union = literalVector(argForImpl(args, config.unionArg)).values;
-	const prototype = membersOf(argForImpl(args, config.prototypeArg), config.prototypeArg ?? {}).members.map(m => m.name);
+	const union = literalVector(argForImpl(args, config.unionArg, refs)).values;
+	const prototype = membersOf(argForImpl(args, config.prototypeArg, refs), config.prototypeArg ?? {}).members.map(m => m.name);
 	/* a class union is virtual by construction: it exists to be extended, never to be instantiated */
 	const isUnion = union.length > 0;
 	const old = config.oldClass && literalVector(argForImpl(args, config.oldClass.classesArg));
@@ -203,7 +218,7 @@ export function classDeclarationOfImpl<Info>(config: ClassDeclarationConfig, arg
 		prototype:        prototype.length > 0 ? prototype : undefined,
 		relation:         config.relation,
 		byVariable,
-		validity:         argForImpl(args, config.validityArg)?.info.id,
+		validity:         argForImpl(args, config.validityArg, refs)?.info.id,
 		instanceBindings: config.instanceBindings,
 		oldClasses:       old === undefined ? undefined : oldOpen ? [] : old.values
 	});

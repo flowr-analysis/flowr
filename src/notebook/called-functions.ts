@@ -1,7 +1,7 @@
 import type { ParentInformation } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { RNode } from '../r-bridge/lang-4.x/ast/model/model';
 import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { DfgVertex } from '../dataflow/graph/vertex';
+import { type DataflowGraphVertexFunctionDefinition, DfgVertex } from '../dataflow/graph/vertex';
 import { Dataflow } from '../dataflow/graph/df-helper';
 import { OriginType } from '../dataflow/origin/dfg-get-origin';
 import { Identifier } from '../dataflow/environments/identifier';
@@ -85,7 +85,7 @@ function parameterAround(graph: DataflowGraph, id: NodeId, target: NodeId): bool
 }
 
 /** Whether the use or call `id` of the body of `fn` reads or calls something the body does not define itself, nor `local` (in `scoped`) the function is made in. */
-function leavesOpen(graph: DataflowGraph, scoped: ReadonlySet<NodeId>, id: NodeId, body: { readonly fn: DfgVertexFunction, readonly scope: NodeId, readonly target: NodeId }, given: ReadonlySet<NodeId>): boolean {
+function leavesOpen(graph: DataflowGraph, scoped: ReadonlySet<NodeId>, id: NodeId, body: { readonly fn: DataflowGraphVertexFunctionDefinition, readonly scope: NodeId, readonly target: NodeId }, given: ReadonlySet<NodeId>): boolean {
 	const vertex = graph.getVertex(id);
 	const readsName = DfgVertex.isUse(vertex) && !removesNamed(graph, id) && !RArgument.is(graph.idMap?.get(id));
 	const callsName = DfgVertex.isFunctionCall(vertex) && Identifier.getNamespace(vertex.name) === undefined;
@@ -97,9 +97,6 @@ function leavesOpen(graph: DataflowGraph, scoped: ReadonlySet<NodeId>, id: NodeI
 	const resolved = definedBy(graph, id);
 	return resolved.length === 0 || resolved.some(o => (!inside(o.id) || !boundBeforeInBody(graph, o.id, id)) && !scoped.has(o.id));
 }
-
-/** a function definition vertex of the graph */
-type DfgVertexFunction = Extract<NonNullable<ReturnType<DataflowGraph['getVertex']>>, { subflow: unknown }>;
 
 /**
  * The reads the functions a call runs leave open, through the functions these call in turn: the reads of their bodies

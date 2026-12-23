@@ -80,12 +80,8 @@ async function generateGet(input: ReadonlyFlowrAnalysisProvider, { filter: { lin
 		if(innermostOnly) {
 			potentials = SourceRange.innermostNodes(potentials);
 		}
-	} else if(line && column) {
-		potentials = potentials.filter(({ location }: RNodeWithParent) => location?.[0] === line && location?.[1] === column);
-	} else if(line) {
-		potentials = potentials.filter(({ location }: RNodeWithParent) => location?.[0] === line);
-	} else if(column) {
-		potentials = potentials.filter(({ location }: RNodeWithParent) => location?.[1] === column);
+	} else if(line || column) {
+		potentials = potentials.filter(({ location }: RNodeWithParent) => (!line || location?.[0] === line) && (!column || location?.[1] === column));
 	}
 	if(nameIsRegex && name) {
 		const nameFilter = new RegExp(name);

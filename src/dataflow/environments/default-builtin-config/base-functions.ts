@@ -80,7 +80,9 @@ export const BaseDefinitions = [
 	/* they fold everything they are handed into one result */
 	fn(base('sum', 'prod', 'min', 'max', 'range', 'pmin', 'pmax', 'order', 'any'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: SigDots }, Primitive),
 	fn(base('data.frame', 'table'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: SigDotsDeparsed, dispatches: ['as.data.frame', 'as.character', 'as.vector', 'length', 'names', 'unique'] }, Primitive),
-	fn(base('cbind', 'rbind'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Transforms], sig: SigDotsDeparsed }, Primitive),
+	/* an S4 object among the arguments has them combine by the methods of `cbind2` */
+	...([['cbind', 'cbind2'], ['rbind', 'rbind2']] as const).map(([name, generic]) => fn(base(name), BuiltInProcName.DefaultReadAllArgs,
+		{ props: CallProp.Pure, tags: [SemanticCallTag.Transforms], sig: SigDotsDeparsed, dispatches: [generic] }, Primitive)),
 	/* the separator sits behind the `...`, so R (and the {@link FnSig}) only ever matches it by its full name */
 	fn(base('paste', 'paste0'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, ambient: ReadsNumberFormat, sig: sig({ '...': Forced.Value, sep: Forced.Value }), dispatches: ['as.character', 'as.vector'] },
 		{ assumePrimitive: true, evalHandler: BuiltInEvalName.StringFn }),
@@ -248,9 +250,9 @@ export const BaseDefinitions = [
 		Overrides),
 	/* what comes before the `...` is named, as only the `...` is handed on to the function */
 	fn(base('apply'), BuiltInProcName.Apply,
-		{ indexOfFunction: 2, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, tags: [SemanticCallTag.Transforms], sig: sig({ X: ArgProp.NoDefault, MARGIN: 0, FUN: 0, '...': 0 }) }),
+		{ indexOfFunction: 2, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, tags: [SemanticCallTag.Transforms], sig: sig({ X: ArgProp.NoDefault | ArgProp.Value, MARGIN: 0, FUN: 0, '...': 0 }) }),
 	fn([...base('tapply'), ...pkg(PkgName.Functools, 'Tapply')], BuiltInProcName.Apply,
-		{ indexOfFunction: 2, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, tags: [SemanticCallTag.Transforms], sig: sig({ X: ArgProp.NoDefault, INDEX: 0, FUN: 0, '...': 0 }) }),
+		{ indexOfFunction: 2, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, tags: [SemanticCallTag.Transforms], sig: sig({ X: ArgProp.NoDefault | ArgProp.Value, INDEX: 0, FUN: 0, '...': 0 }) }),
 	fn(base('Map'), BuiltInProcName.Apply,
 		{ indexOfFunction: 0, nameOfFunctionArgument: 'f', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ f: ArgProp.Callee, '...': ArgProp.Value }) }),
 	fn(base('outer'), BuiltInProcName.Apply,
@@ -270,7 +272,7 @@ export const BaseDefinitions = [
 	fn(base('Reduce'), BuiltInProcName.Apply,
 		{ indexOfFunction: 0, nameOfFunctionArgument: 'f', unquoteFunction: true, folds: ['x', 'init'], props: CallProp.MayPure, sig: sig({ f: ArgProp.Callee, x: ArgProp.Value, init: ArgProp.Value, right: ArgProp.Flag, accumulate: ArgProp.Flag, simplify: ArgProp.Flag }), dispatches: ['as.list', 'as.vector', 'length'] }),
 	fn(base('rapply'), BuiltInProcName.Apply,
-		{ indexOfFunction: 1, nameOfFunctionArgument: 'f', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ object: ArgProp.NoDefault, f: ArgProp.NoDefault, classes: ArgProp.Forced, deflt: ArgProp.Forced, how: ArgProp.Forced, '...': 0 }) }),
+		{ indexOfFunction: 1, nameOfFunctionArgument: 'f', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ object: ArgProp.NoDefault | ArgProp.Value, f: ArgProp.NoDefault, classes: ArgProp.Forced, deflt: ArgProp.Forced, how: ArgProp.Forced, '...': 0 }) }),
 	fn(base('print'), BuiltInProcName.Default,
 		{ keepArgumentOut: true, ambient: PrintDispatched, props: CallProp.Invisible | CallProp.Generic, tags: [SemanticCallTag.Prints, SemanticCallTag.ShowsValue], sig: sig({ x: ArgProp.Alias | ArgProp.Forced, '...': Forced.Value }), dispatches: ['show', 'format'] }),
 	fn(base('print.default', 'print.data.frame', 'print.noquote', 'print.table', 'print.simple.list', 'prmatrix'), BuiltInProcName.Default,
@@ -397,6 +399,7 @@ export const BaseDefinitions = [
 	fn(base('registerS3method'), BuiltInProcName.AssignmentLike,
 		{ targetVariable: true, makeMaybe: true, registers: true, target: { idx: 0, name: 'genname' }, targetClass: { idx: 1, name: 'class' }, source: { idx: 2, name: 'method' }, props: CallProp.Scope | CallProp.Invisible, sig: sig({ genname: ArgProp.Value, class: ArgProp.Value, method: ArgProp.Value, envir: ArgProp.Written }) }),
 	fn(base('quote'), BuiltInProcName.Quote, { quoteArgumentsWithIndex: 0, keepEnvironment: true, props: CallProp.Lang, sig: sig({ expr: ArgProp.Nse }) }, Primitive),
+	fn(base('as.name', 'as.symbol'), BuiltInProcName.Quote, { quoteArgumentsWithIndex: 0, namesSymbol: true, keepEnvironment: true, props: CallProp.Lang, sig: sig({ '...': ArgProp.Forced }) }, Primitive),
 	/* `bquote` evaluates the operand of `.()` */
 	fn(base('bquote'), BuiltInProcName.Quote, { quoteArgumentsWithIndex: 0, unquote: Unquote.Bquote, keepEnvironment: true, props: CallProp.Lang, sig: sig({ expr: ArgProp.Nse }) },
 		Primitive),
@@ -470,7 +473,7 @@ export const BaseDefinitions = [
 		{ tags: [SemanticCallTag.File, SemanticCallTag.Reads, SemanticCallTag.Glob], sig: sig({ path: Forced.Resource }) }),
 	fn(base('Sys.glob'), BuiltInProcName.Default, { tags: [SemanticCallTag.File, SemanticCallTag.Reads, SemanticCallTag.Glob], sig: sig({ paths: Forced.Resource }) }),
 	/* language objects */
-	fn(base('enquote', 'call', 'as.call', 'as.expression', 'as.name', 'as.symbol', 'args', 'deparse', 'deparse1'), BuiltInProcName.Default,
+	fn(base('enquote', 'call', 'as.call', 'as.expression', 'args', 'deparse', 'deparse1'), BuiltInProcName.Default,
 		{ props: CallProp.Lang, sig: sig({ '...': ArgProp.Forced }) }),
 	/* they hand back the call they sit in, so the function around them reads its arguments as written, unevaluated */
 	fn(base('match.call', 'sys.call', 'sys.calls'), BuiltInProcName.Default, { props: CallProp.Lang | CallProp.NonDet, frame: ArgProp.Nse, sig: sig({ '...': ArgProp.Forced }) }),

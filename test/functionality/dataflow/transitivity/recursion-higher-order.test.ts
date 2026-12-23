@@ -115,4 +115,34 @@ describe('Transitivity through recursion and higher-order calls, checked against
 		callsLikeR(parser, 'get of a parameter at two calls', 'h <- function() 1\nh2 <- function() 2\nf <- function(n) get(n)()\nf("h")\nf("h2")\ncat("ok")', '5@f', ['1@function', '2@function']);
 		callsLikeR(parser, 'get of a parameter sees a local function', 'h <- function() 1\nf <- function(n) { h <- function() 2; get(n)() }\nf("h")\ncat("ok")', '3@f', ['2:25']);
 	}));
+
+	describe('functions and code held in values', () => testing(['higher-order-functions', 'name-created'], () => {
+		const cases: readonly TransitivityCase[] = [
+			{ name: 'a symbol built from a string within a constructed call', code: 'val <- 11\ncl <- call("identity", as.name("val"))\nprint(eval(cl))' },
+			{ name: 'a symbol built from a string within as.call', code: 'k <- 2\ncl <- as.call(list(as.name("c"), as.symbol("k"), 1))\nprint(eval(cl))' },
+			{ name: 'a symbol built from a string unquoted into bquote', code: 'zz <- 3\ns <- as.symbol("zz")\ne <- bquote(.(s) + 1)\nprint(eval(e))' },
+			{ name: 'do.call of a name each closure call hands over', code: 'a1 <- function() 1\nr <- sapply("a1", function(f) do.call(f, list()))\nprint(r)' },
+			{ name: 'do.call of a name computed from a loop variable', code: 'a1 <- function() 1\na2 <- function() 2\nn <- 0\nfor(i in 1:2) n <- n + do.call(paste0("a", i), list())\nprint(n)' },
+			{ name: 'do.call of a name put into a list', code: 'add <- function(x) x + 1\na <- list()\na$f <- "add"\nprint(do.call(a$f, list(1)))' },
+			{ name: 'do.call handing over a name put into a list', code: 'a <- list(1:3)\na$FUN <- "add"\nadd <- function(x) x + 1\nprint(do.call(sapply, a))' },
+			{ name: 'get of one of several names called right away', code: 'p <- function(x) x * 2\nr <- function(x) x\nf <- function(c) get(if(c) "p" else "r")(4)\nprint(f(TRUE))' },
+			{ name: 'a loop calling the functions put into a list', code: 'n <- 0\nf <- function(x) n <<- n + x\nhs <- list()\nhs[[1]] <- f\nfor(h in hs) h(3)\nprint(n)' },
+			{ name: 'lapply calling the functions put into a list', code: 'n <- 0\nhs <- list()\nhs$a <- function(x) n <<- n + x\ninvisible(lapply(hs, function(h) h(3)))\nprint(n)' },
+			{ name: 'the shape vapply takes is not handed on', code: 'n <- 3\nf <- function(x, y = n) x + y\nprint(vapply(c(1, 2), f, numeric(1)))' },
+			{ name: 'the margin of apply is not handed on', code: 'n <- 3\nf <- function(x, y = n) x + y\nprint(apply(matrix(1:4, 2), 1, f))' },
+			{ name: 'the groups of tapply are not handed on', code: 'n <- 3\nf <- function(x, y = n) x + y\nprint(tapply(c(1, 2), c("a", "b"), f))' },
+			{ name: 'a callback writing into an environment', code: 'v <- new.env()\nv$m <- 0\ncb <- function(g) g(1)\nr <- cb(function(t) { v$m <- 5; t })\nprint(v$m)' },
+			{ name: 'a callback handed on twice writing into an environment', code: 'v <- new.env()\ncb <- function(g) g()\ncc <- function(h) cb(h)\ninvisible(cc(function() v$m <- 5))\nprint(v$m)' },
+			{ name: 'two callbacks writing the same field', code: 'v <- new.env()\nw <- function(g) g()\nw(function() v$m <- 5)\nw(function() v$m <- 6)\nprint(v$m)' },
+			{ name: 'a callback that may not run', code: 'v <- new.env()\nv$m <- 1\nw <- function(g, b) if(b) g()\nw(function() v$m <- 5, FALSE)\nprint(v$m)' },
+			{ name: 'a nested call writing into an environment', code: 'v <- new.env()\nh <- function() v$m <- 5\nw <- function() h()\nw()\nprint(v$m)' },
+			{ name: 'a function printed as a value', code: 'q <- 7\nf <- function(y) y * 2\nprint(f)', dropped: 'q <- 7' },
+			{ name: 'a function put into a list handed through a built-in', code: 'k <- 7\nd <- list()\nd$t <- function(y) y * k\nz <- unclass(d)\nprint(z$t(3))' },
+			{ name: 'a function put into a list merged with another', code: 'd <- list()\nd$t <- function(y) y * 2\nz <- modifyList(list(u = 1), d)\nprint(z$t(3))' },
+			{ name: 'a method cbind combines by', code: 's <- 10\nsetClass("N", contains = "numeric")\nsetMethod("cbind2", c("N", "ANY"), function(x, y, ...) cbind(x@.Data, y) * s)\na <- new("N", 1:3)\nprint(cbind(a, 7:9))' }
+		];
+		for(const c of cases) {
+			sliceMatchesR(parser, c);
+		}
+	}));
 }));

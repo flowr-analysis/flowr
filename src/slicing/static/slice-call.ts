@@ -29,6 +29,7 @@ import { BuiltInProcName } from '../../dataflow/environments/built-in-proc-name'
 import { Dataflow } from '../../dataflow/graph/df-helper';
 import { ArgProp, CallProp, CallProps, FnSig, SemanticCallTag } from '../../dataflow/environments/built-in-props';
 import { callFnProps } from '../../dataflow/environments/query-fn-props';
+import { MatchArgs } from '../../dataflow/graph/match-args';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
@@ -390,5 +391,48 @@ export function printedClosures(id: NodeId, graph: DataflowGraph, idMap: AstIdMa
 		const called = Dataflow.calleeIdsOf(graph, printer);
 		return [...definitionsReachedFrom([printer], graph)].filter(closure => !called.includes(closure.id))
 			.flatMap(closure => [...RNode.collectAllIds(idMap.get(closure.id))].filter(n => graph.hasVertex(n)));
+	});
+}
+
+/** The origins of calls doing with a function they are handed what flowR does not follow: running it, printing it, or handing it on within something else (`unclass(l)`). */
+const HandsOnUnseen = [BuiltInProcName.Default, BuiltInProcName.DefaultReadAllArgs, BuiltInProcName.Function, BuiltInProcName.Apply, BuiltInProcName.Unnamed];
+
+/** Whether a call in the slice takes the function `definition` as a value, itself or within a list, and may do with it what flowR does not follow. */
+function isTakenUnseen(definition: DataflowGraphVertexInfo, info: DataflowInformation, queue: VisitingQueue): boolean {
+	const { graph } = info;
+	const holders = new Set([definition.id]);
+	for(const holder of holders) {
+		for(const [by, edge] of graph.edgesTo(holder)) {
+			const vertex = queue.hasId(by) ? graph.getVertex(by) : undefined;
+			if(DfgVertex.isFunctionCall(vertex)) {
+				if(DfEdge.includesType(edge, EdgeType.Argument) && graph.ambientAccessOf(by)?.writes.has(AmbientStateName.sinkOutput)) {
+					return true;
+				} else if(DfEdge.includesType(edge, EdgeType.Returns) || (DfEdge.includesType(edge, EdgeType.Argument) && (DfgVertex.hasAnyOrigin(vertex, [BuiltInProcName.List, BuiltInProcName.Vector])
+					|| (DfgVertex.hasOrigin(vertex, BuiltInProcName.Access) && definitionsReachedFrom([by], graph).has(definition as Required<DataflowGraphVertexFunctionDefinition>))))) {
+					holders.add(by);
+				} else if(DfEdge.includesType(edge, EdgeType.Argument) && DfgVertex.hasAnyOrigin(vertex, HandsOnUnseen) && Dataflow.calleeIdsOf(graph, by).length === 0
+					&& !MatchArgs.findWithProps(vertex.args, callFnProps(by, info)?.sig ?? [], ArgProp.Callee | ArgProp.Shape).includes(holder)) {
+					return true;
+				}
+			} else if(vertex !== undefined && !DfgVertex.isFunctionDefinition(vertex) && DfEdge.includesType(edge, EdgeType.DefinedBy | EdgeType.Reads | EdgeType.DefinedByOnCall)) {
+				holders.add(by);
+			}
+		}
+	}
+	return false;
+}
+
+/** What the bodies of the functions need which the slice holds without running them, once something takes them as a value (`print(f)`, `unclass(l)$f(1)`): the bodies, and the definitions `named` like what they read. */
+export function bodiesTakenAsValues(info: DataflowInformation, queue: VisitingQueue, idMap: AstIdMap, named: (name: BrandedIdentifier) => readonly NodeId[]): NodeId[] {
+	const { graph } = info;
+	return queue.visitedIds().flatMap(id => {
+		const node = idMap.get(id);
+		const definition = RFunctionDefinition.is(node) ? graph.getVertex(id) : undefined;
+		if(!RFunctionDefinition.is(node) || !DfgVertex.isFunctionDefinition(definition) || Dataflow.sourcesOf(graph, id, EdgeType.Calls).some(c => queue.hasId(c))) {
+			return [];
+		}
+		const body = [...RNode.collectAllIds(node.body)].filter(n => graph.hasVertex(n));
+		return !isTakenUnseen(definition, info, queue) ? []
+			: [...body.some(n => queue.hasId(n)) ? [] : body, ...definition.subflow.in.flatMap(({ name }) => name === undefined ? [] : named(Identifier.getName(name)))];
 	});
 }

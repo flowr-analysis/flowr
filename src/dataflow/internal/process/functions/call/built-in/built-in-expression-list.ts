@@ -11,7 +11,7 @@ import {
 	leaveThrough
 } from '../../../../../info';
 import { type DataflowProcessorInformation, processDataflowFor } from '../../../../../processor';
-import { bindAccessedField, callbacksOfUnseen, type CalledFunctions, errorEscapes, getAllLinkedFunctionDefinitions, linkFunctionCalls, linkFunctionCallWithSingleTarget, linkFreeReads, linkWritesCarriedByLoop } from '../../../../linker';
+import { bindAccessedField, callbacksOfUnseen, type CalledFunctions, errorEscapes, getAllLinkedFunctionDefinitions, linkFieldWritesThroughCall, linkFunctionCalls, linkFunctionCallWithSingleTarget, linkFreeReads, linkWritesCarriedByLoop } from '../../../../linker';
 import { isNotUndefined } from '../../../../../../util/assert';
 import { patchFunctionCall } from '../common';
 import { type REnvironmentInformation, REnvironment } from '../../../../../environments/environment';
@@ -42,7 +42,7 @@ import { readRemovals, cancelRevivedKills, dropKilledWrites, makeKillsMaybe } fr
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { valueFromTsValue } from '../../../../../eval/values/general';
 import { addEnvironmentWrites, linkClosureFrameReads, writeIntoClosureFrame } from './built-in-envir-utils';
-import { instantiateEnvOps } from './built-in-deferred-env-ops';
+import { handedTo, instantiateEnvOps } from './built-in-deferred-env-ops';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../../../../project/context/flowr-analyzer-context';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
@@ -160,7 +160,7 @@ function bindingsCalledThroughCallees(processed: DataflowInformation, before: RE
 	if(!mayForce(before)) {
 		return [];
 	}
-	const read = linked.flatMap(({ functionCall, called }) => [...transitivelyCalledDefinitions(called, graph, before)].flatMap(({ fn }) => activeBindingsReadIn(fn, functionCall, before, graph)));
+	const read = linked.flatMap(l => [...transitivelyCalledDefinitions(l, graph, before)].flatMap(({ fn }) => activeBindingsReadIn(fn, l.functionCall, before, graph)));
 	return read.concat(callActiveBindingsAccessed(processed, before, graph, []).filter(id => !known.includes(id)).map(functionCall => {
 		const fns = new Set(Dataflow.targetsOf(graph, functionCall, EdgeType.Reads).flatMap(t => activeFunctionsOf(t, graph)));
 		for(const callee of Dataflow.calleeIdsOf(graph, functionCall).filter(c => !fns.has(c))) {
@@ -181,13 +181,13 @@ function bindingsAccessedByEnvOps(linked: readonly CalledFunctions[], processed:
 		}
 		found.push({ functionCall, called: fns.map(f => graph.getVertex(f)).filter(v => DfgVertex.isFunctionDefinition(v)), propagateExitPoints: [], alternatives: true });
 	}
-	for(const { functionCall, called } of linked) {
-		for(const { fn } of transitivelyCalledDefinitions(called, graph, before)) {
+	for(const calls of linked) {
+		for(const { fn } of transitivelyCalledDefinitions(calls, graph, before)) {
 			for(const op of fn.envOps?.filter(o => o.kind === EnvOpKind.Read) ?? []) {
 				for(const binding of Dataflow.targetsOf(graph, op.id, EdgeType.Reads)) {
 					const fns = activeFunctionsOf(binding, graph);
 					if(fns.length > 0) {
-						runs(functionCall, binding, fns, op.id);
+						runs(calls.functionCall, binding, fns, op.id);
 					}
 				}
 			}
@@ -330,10 +330,11 @@ interface TransitiveCallee<Fn = DataflowGraphVertexInfo> {
 	readonly cds?:    readonly ControlDependency[]
 }
 
-/** Expands `initial` with everything it transitively calls, so a `<<-` escaping several call levels still folds into the caller. */
-function* transitivelyCalledDefinitions(initial: readonly DataflowGraphVertexInfo[], graph: DataflowGraph, resolveEnv: REnvironmentInformation): Generator<TransitiveCallee<DataflowGraphVertexFunctionDefinition>> {
+/** Expands the functions a call runs with everything they transitively call, so a `<<-` escaping several call levels still folds into the caller. */
+function* transitivelyCalledDefinitions({ functionCall, called }: CalledFunctions, graph: DataflowGraph, resolveEnv: REnvironmentInformation): Generator<TransitiveCallee<DataflowGraphVertexFunctionDefinition>> {
+	const { idMap } = graph;
 	const seen = new Set<NodeId>();
-	const stack: TransitiveCallee[] = initial.map(fn => ({ fn, direct: true }));
+	const stack: TransitiveCallee[] = called.map(fn => ({ fn, direct: true }));
 	for(let next = stack.pop(); next !== undefined; next = stack.pop()) {
 		const { fn, direct, chain, cds } = next;
 		if(!DfgVertex.isFunctionDefinition(fn) || seen.has(fn.id)) {
@@ -341,18 +342,24 @@ function* transitivelyCalledDefinitions(initial: readonly DataflowGraphVertexInf
 		}
 		seen.add(fn.id);
 		yield { fn, direct, chain, cds };
+		/* what the call of `fn` hands to a parameter, which other calls may bind as well */
+		const heldBy = (local: NodeId) => {
+			const handed = idMap === undefined ? [] : handedTo(local, { fn, via: chain?.at(-1) ?? functionCall, graph, idMap });
+			return handed.length > 0 ? handed : [local];
+		};
 		for(const [id, call] of Dataflow.callsIn(fn, graph)) {
 			if(call.onlyBuiltin || call.name === undefined) {
 				continue;
 			}
-			const resolved = Resolve.byNameAndType(call.name, resolveEnv, ReferenceType.Function);
-			if(resolved === undefined) {
-				continue;
-			}
-			const [targets] = getAllLinkedFunctionDefinitions(new Set(resolved.map(r => r.nodeId)), graph);
+			/* a parameter or local variable holding the function hides what the name is bound to outside */
+			const local = Dataflow.nameReadsOf(id, graph).filter(r => fn.subflow.graph.has(r) && DfgVertex.isVariableDefinition(graph.getVertex(r)));
+			const bound = local.length > 0 ? local.flatMap(heldBy) : Resolve.byNameAndType(call.name, resolveEnv, ReferenceType.Function)?.map(r => r.nodeId) ?? [];
+			/* a closure made within a function writes into the frame of that function first */
+			const targets = [...getAllLinkedFunctionDefinitions(new Set(bound), graph)[0]].filter(t => local.length === 0 || graph.isRoot(t.id));
+			/* a callee reached only on some paths, or one of several the variable holds, writes only maybe */
+			const maybe = local.length > 0 && targets.length > 1 ? [{ id, when: undefined }] : [];
 			for(const target of targets) {
-				/* a callee reached only on some paths writes only maybe */
-				stack.push({ fn: target, chain: [...chain ?? [], id], cds: call.cds === undefined ? cds : [...cds ?? [], ...call.cds] });
+				stack.push({ fn: target, chain: [...chain ?? [], id], cds: call.cds === undefined && maybe.length === 0 ? cds : [...cds ?? [], ...call.cds ?? [], ...maybe] });
 			}
 		}
 	}
@@ -569,13 +576,16 @@ function packageLayersOf(env: REnvironmentInformation): Set<MemoryView> {
 }
 
 function updateSideEffectsForCalledFunctions(calledEnvs: ReturnType<typeof linkFunctionCalls>, inputEnvironment: REnvironmentInformation, nextGraph: DataflowGraph, localDefs: readonly IdentifierReference[], idMap: AstIdMap, listEnvironments: Set<NodeId>, ctx: ReadOnlyFlowrAnalyzerContext) {
-	for(const { functionCall, called, alternatives } of calledEnvs) {
+	for(const calledEnv of calledEnvs) {
+		const { functionCall, alternatives } = calledEnv;
 		const callDependencies = nextGraph.getVertex(functionCall)?.cds;
-		for(const { fn: calledFn, direct, chain, cds } of transitivelyCalledDefinitions(called, nextGraph, inputEnvironment)) {
+		for(const { fn: calledFn, direct, chain, cds } of transitivelyCalledDefinitions(calledEnv, nextGraph, inputEnvironment)) {
 			if(direct) {
 				linkClosureFrameReads(functionCall, calledFn, inputEnvironment, nextGraph);
+			} else if(chain !== undefined) {
+				linkFieldWritesThroughCall(nextGraph, functionCall, calledFn, chain, inputEnvironment, idMap);
 			}
-			inputEnvironment = instantiateEnvOps(functionCall, calledFn, chain ?? [], inputEnvironment, nextGraph, ctx);
+			inputEnvironment = instantiateEnvOps(functionCall, calledFn, chain ?? [], cds ?? [], inputEnvironment, nextGraph, ctx);
 			/* walk the smaller of the two, a script may hold many unknown side effects and a function many vertices */
 			const inside = calledFn.subflow.graph;
 			const effects = nextGraph.unknownSideEffects;

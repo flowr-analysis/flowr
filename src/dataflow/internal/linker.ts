@@ -4,6 +4,7 @@ import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { uniqueArrayMerge } from '../../util/collections/arrays';
 import { DefaultMap, getOrSet } from '../../util/collections/defaultmap';
 import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RoleInParent } from '../../r-bridge/lang-4.x/ast/model/processing/role';
 import { FunctionSemantics } from '../fn/function-semantics';
 import { RLoopConstructs, RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { isNotUndefined } from '../../util/assert';
@@ -760,9 +761,8 @@ function linkedStepsFrom(graph: DataflowGraph, id: NodeId, viaAccess: boolean): 
 	/* a subset (`fs[1]`) holds entries as the list does, an element access (`fs[[1]]`, `fs$f`) the entry it names */
 	const nextViaAccess = viaAccess || (DfgVertex.hasOrigin(vertex, BuiltInProcName.Access) && !subsets(graph.idMap?.get(id)));
 	const isSkipType = DfgVertex.isFunctionCall(vertex);
-	/* a replacement keeps its target what it was (`environment(f) <- e` leaves `f` the same function), unless the call is to what it put into a part of it, so the walk goes on to the binding it replaces only */
-	const replaces = DfgVertex.isVariableDefinition(vertex) && vertex.par && !nextViaAccess;
-	/* a list handed on as a whole (a loop, an apply) yields its entries, an access the entry it names */
+	/* a list handed on as a whole (a loop, an apply) yields its entries, also those put into it (`l$a <- f`), an access the entry it names; any other replacement keeps its target what it was (`environment(f) <- e` leaves `f` the same function) */
+	const replaces = DfgVertex.isVariableDefinition(vertex) && vertex.par && !nextViaAccess && graph.idMap?.get(id)?.info.role !== RoleInParent.Accessed;
 	const handedBack = !viaAccess && holdsEntries(vertex) ? EdgeType.Returns | EdgeType.Argument : EdgeType.Returns;
 	let returns: NodeId[] | undefined;
 	const follows: NodeId[] = [];
@@ -825,9 +825,9 @@ function boundBy(passed: ReadonlySet<NodeId>, onCall: ReadonlyMap<NodeId, number
 	return passed.values().map(a => onCall.get(a)).filter(isNotUndefined).toArray();
 }
 
-/** Whether a variable or vector holds the value at `id`, or a call hands it back. */
+/** Whether a variable, parameter, or vector holds the value at `id`, or a call hands it back. */
 function isHeld(graph: DataflowGraph, id: NodeId): boolean {
-	return graph.edgesTo(id).entries().some(([by, e]) => DfEdge.includesType(e, EdgeType.DefinedBy | EdgeType.Returns)
+	return graph.edgesTo(id).entries().some(([by, e]) => DfEdge.includesType(e, EdgeType.DefinedBy | EdgeType.DefinedByOnCall | EdgeType.Returns)
 		|| (DfEdge.includesType(e, EdgeType.Argument) && holdsEntries(graph.getVertex(by)))
 		|| (DfEdge.includesType(e, EdgeType.Reads) && RArgument.is(graph.idMap?.get(by)) && isHeld(graph, by)));
 }
@@ -1360,6 +1360,20 @@ export function linkFieldReads(graph: DataflowGraph, accessId: NodeId, fieldDefs
 }
 
 const AssignFormals: readonly BrandedIdentifier[] = ['x', 'value', 'pos', 'envir', 'inherits', 'immediate'];
+
+/** What `fn` writes into an environment one of its free variables holds (`function() e$n <- 5`) is written by the call `id` as well, which runs `fn` by the `chain` of calls in the functions it runs. */
+export function linkFieldWritesThroughCall(graph: DataflowGraph, id: NodeId, fn: DataflowGraphVertexFunctionDefinition, chain: readonly NodeId[], environment: REnvironmentInformation, idMap: AstIdMap): void {
+	for(const { nodeId, name } of fn.subflow.in) {
+		const write = name === undefined ? undefined : fieldAssignmentOf(nodeId, idMap);
+		if(name === undefined || write === undefined || Dataflow.targetsOf(graph, nodeId, EdgeType.Reads).some(t => DfgVertex.isVariableDefinition(graph.getVertex(t)) && !graph.isRoot(t))) {
+			continue;
+		}
+		for(const holder of Resolve.byNameAndType(name, environment, ReferenceType.Variable)?.filter(hasEnvState) ?? []) {
+			linkFieldWritesOnCall(graph, id, fn.id, nodeId, holder.nodeId, holder.envState, idMap);
+			chain.forEach(via => graph.addEdge(write, via, EdgeType.Reads));
+		}
+	}
+}
 
 /** The call writing a field into the environment the symbol `readId` holds: `x$f <- v` (its replacement call) or `assign("f", v, envir = x)`. */
 function fieldAssignmentOf(readId: NodeId, idMap: AstIdMap): NodeId | undefined {

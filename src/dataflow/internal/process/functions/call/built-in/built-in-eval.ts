@@ -31,7 +31,7 @@ import {
 import { DfgVertex } from '../../../../../graph/vertex';
 import { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import { Resolve } from '../../../../../environments/resolve-helper';
-import { envirOf, pipedCall, resolveArgToEnvirOrAmbiguous, resolveConstantString, routeWrittenToStackEnv, unknownIfAmbiguous } from './built-in-envir-utils';
+import { envirOf, pipedCall, resolveArgToEnvirOrAmbiguous, routeWrittenToStackEnv, unknownIfAmbiguous } from './built-in-envir-utils';
 import { evaluateInEnvir, keepReturnsInEval, literalFrameOf } from './built-in-local';
 import { REnvironment } from '../../../../../environments/environment';
 import { CapturingCalls } from '../quoted';
@@ -39,6 +39,7 @@ import { BuiltInProcName } from '../../../../../environments/built-in-proc-name'
 import { RValue } from '../../../../../eval/values/r-value';
 import { RAccess } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
+import { synthesizedTargetId } from './built-in-get';
 import { evaluatesCapturedCode } from './built-in-ambient-state';
 import { callNamedFunction, resolveFunctionArgument, type ResolvedFunctionArgument } from './built-in-apply';
 import type { FunctionArgument } from '../../../../../graph/graph';
@@ -46,7 +47,6 @@ import type { FunctionArgument } from '../../../../../graph/graph';
 const SymbolConstructors: ReadonlySet<BrandedIdentifier> = new Set(['as.name', 'as.symbol']);
 const PasteFunctions: ReadonlySet<BrandedIdentifier> = new Set(['paste', 'paste0']);
 const StringParsers: ReadonlySet<BrandedIdentifier> = new Set(['str2lang', 'str2expression']);
-const SyntacticName = /^[.a-zA-Z][.a-zA-Z0-9_]*$/;
 
 /** the formals of `eval(expr, envir, enclos)` */
 const EvalParameterNames = ['expr', 'envir', 'enclos'] as const;
@@ -167,9 +167,11 @@ function capturedBy<OtherInfo>(node: RNode<OtherInfo & ParentInformation> | unde
 	}
 	const defs = Resolve.byNameAndType(node.functionName.content, data.environment, ReferenceType.Function);
 	const target = defs?.length === 1 && defs[0].type === ReferenceType.BuiltInFunction ? defs[0] : undefined;
-	const index = target?.processorName === BuiltInProcName.Quote ? target.config?.quoteArgumentsWithIndex
+	const quotes = target?.processorName === BuiltInProcName.Quote ? target.config : undefined;
+	const index = quotes !== undefined ? quotes.quoteArgumentsWithIndex
 		: target !== undefined && CapturingCalls.has(Identifier.getName(node.functionName.content)) ? 0 : undefined;
-	const code = index === undefined || node.arguments.length !== index + 1 ? undefined : RArgument.valueOf(node.arguments[index]);
+	const code = index === undefined || node.arguments.length !== index + 1 ? undefined
+		: quotes?.namesSymbol ? data.completeAst.idMap.get(synthesizedTargetId(node.info.id, 0)) : RArgument.valueOf(node.arguments[index]);
 	return code === undefined || data.referenceChain.includes(evaluationOf(code.info.id)) ? undefined : code;
 }
 
@@ -317,11 +319,6 @@ function resolveEvalToCode<OtherInfo>(evalArgument: RNode<OtherInfo & ParentInfo
 		} else if(RFunctionCall.isNamed(val, StringParsers)) {
 			/* both parse their string, like `parse(text = s)` */
 			return getAsString(RFunctionCall.soleArgument(val.arguments)?.value, data);
-		} else if(RFunctionCall.isNamed(val, SymbolConstructors)
-			&& Resolve.isBuiltIn(val.functionName.content, data.environment, ReferenceType.Function)) {
-			const arg = RFunctionCall.soleArgument(val.arguments);
-			const named = arg?.value ? resolveConstantString(arg.value, data) : undefined;
-			return named !== undefined && SyntacticName.test(named) ? [named] : undefined;
 		} else if(RAccess.isIndex(val) && val.access.length === 1) {
 			const code = resolveEvalToCode(val.accessed, config, data)?.map(c => expressionsWithin(c, data));
 			const access = RArgument.valueOf(val.access[0]);

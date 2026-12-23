@@ -916,7 +916,7 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 		const targets = new Set(callBoundInScope(id, graph) ? linkedFunctionIds(new Set(Dataflow.nameReadsOf(id, graph)), graph) : Dataflow.callTargetsOf(id, graph, effectiveEnvironment));
 		boundWhereCalled.get(id)?.forEach(t => targets.add(t));
 		if(!targets.values().some(t => NodeId.isBuiltIn(t) || DfgVertex.isFunctionDefinition(graph.getVertex(t)))) {
-			functionsHeldByCallee(id, graph).forEach(t => targets.add(t));
+			functionsHeldByCallee(id, graph, effectiveEnvironment, ctx).forEach(t => targets.add(t));
 		}
 		/* a dispatch depends on the classes of its arguments, so it waits for the value flow to be linked */
 		const dispatches = origin.includes(BuiltInProcName.S3Dispatch) || narrower.reachesS4Method(targets) || mayDispatch && dispatchesOnClass(name, effectiveEnvironment, databaseInfoOf);
@@ -1254,10 +1254,15 @@ function missesTargets(call: NodeId, graph: DataflowGraph, resolver: LinkedFunct
 }
 
 /** The functions in the value a call accesses for its function (`mk()$h(1)`), any of which it may run if the access does not tell which. */
-function functionsHeldByCallee(call: NodeId, graph: DataflowGraph): NodeId[] {
+function functionsHeldByCallee(call: NodeId, graph: DataflowGraph, environment: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext): NodeId[] {
 	const accesses = new Set(DfgVertex.hasOrigin(graph.getVertex(call), BuiltInProcName.Unnamed) ? Dataflow.targetsOf(graph, call, EdgeType.Reads).filter(isAccess) : []);
 	const held = new Set<NodeId>();
+	/* `do.call(l$f, args)` calls the function a string in `l` names, which is no call written there */
+	const byName = accesses.size > 0 && !RFunctionCall.is(graph.idMap?.get(call));
 	for(const access of accesses) {
+		for(const name of byName ? NodeValue.stringsOf(access, Resolve.info(graph, ctx)) ?? [] : []) {
+			Resolve.byNameAndType(name, environment, ReferenceType.Function)?.forEach(d => held.add(d.nodeId));
+		}
 		const node = graph.idMap?.get(access);
 		const field = RAccess.is(node) ? accessedFieldName(RArgument.valueOf(node.access[0]), RAccess.isNamed(node)) : undefined;
 		for(const from of Dataflow.targetsOf(graph, access, EdgeType.Returns)) {

@@ -24,7 +24,7 @@ import { REnvironment, type REnvironmentInformation } from '../../../../../envir
 import { type EnvHolderDefinition, type BrandedIdentifier, hasEnvState, Identifier, type IdentifierDefinition, type InGraphIdentifierDefinition, type InGraphReferenceType, type NamedInGraphIdentifierDefinition, ReferenceType } from '../../../../../environments/identifier';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { applyGlobalKills, applyKills } from '../../../../../environments/apply-kill';
-import type { KillReference } from '../../../../../info';
+import type { ControlDependency, KillReference } from '../../../../../info';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
 import type { CallContext } from '../../../../../eval/resolve/alias-tracking';
 import { recordFound } from '../../../../linker';
@@ -242,7 +242,7 @@ function rootOf(node: RNode<ParentInformation> | undefined): RSymbol<ParentInfor
 type EnvAtCall = { readonly holders: readonly (EnvHolderDefinition)[] } | StackEnvKind.Global | StackEnvKind.CallerFrame;
 
 /** How the call `via` of the function `fn` runs it, `direct` if `via` is the call being linked rather than one in a function it calls. */
-interface Run {
+export interface Run {
 	readonly fn:       DataflowGraphVertexFunctionDefinition
 	readonly via:      NodeId
 	readonly direct:   boolean
@@ -260,7 +260,7 @@ function parameterReadBy(id: NodeId, { fn, graph }: Run): NodeId | undefined {
 }
 
 /** What the call hands to `parameter`, matched as R matches arguments. */
-function handedTo(parameter: NodeId, { fn, via, graph, idMap }: Run): NodeId[] {
+export function handedTo(parameter: NodeId, { fn, via, graph, idMap }: Pick<Run, 'fn' | 'via' | 'graph' | 'idMap'>): NodeId[] {
 	const call = graph.getVertex(via);
 	if(!DfgVertex.isFunctionCall(call)) {
 		return [];
@@ -419,8 +419,8 @@ function namesAt(name: NodeId, run: Run, ctx: ReadOnlyFlowrAnalyzerContext): rea
 	return NodeValue.stringsOf(name, { ...info, callContext: run.context });
 }
 
-/** Runs the {@link deferredEnvOps} of the function `fn` for the call `call`, which runs `fn` itself or through the `chain` of calls in the functions it runs, the last one calling `fn`: the names they compute from parameters resolve with the values the call of `fn` hands over, and an environment a free variable or a parameter names is the one it holds at `call`, if `call` runs `fn` itself, else only the global environment is known to be the same. */
-export function instantiateEnvOps(call: NodeId, fn: DataflowGraphVertexFunctionDefinition, chain: readonly NodeId[], environment: REnvironmentInformation, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext): REnvironmentInformation {
+/** Runs the {@link deferredEnvOps} of the function `fn` for the call `call`, which runs `fn` itself or through the `chain` of calls in the functions it runs, the last one calling `fn`: the names they compute from parameters resolve with the values the call of `fn` hands over, and an environment a free variable or a parameter names is the one it holds at `call`, if `call` runs `fn` itself, else only the global environment is known to be the same. The calls of the chain only run under `chainCds`. */
+export function instantiateEnvOps(call: NodeId, fn: DataflowGraphVertexFunctionDefinition, chain: readonly NodeId[], chainCds: readonly ControlDependency[], environment: REnvironmentInformation, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext): REnvironmentInformation {
 	const idMap = graph.idMap;
 	if(fn.envOps === undefined || idMap === undefined) {
 		return environment;
@@ -441,7 +441,7 @@ export function instantiateEnvOps(call: NodeId, fn: DataflowGraphVertexFunctionD
 		const all = [...op.literals, ...names.flat() as BrandedIdentifier[]];
 		const holders = typeof at === 'object' ? at.holders : [];
 		/* with several names or environments, each is only maybe the one, and an op the body only runs under a condition (`if(flag) assign(...)`) only maybe runs */
-		const within = graph.getVertex(op.id)?.cds ?? [];
+		const within = [...chainCds, ...graph.getVertex(op.id)?.cds ?? []];
 		const cds = within.length > 0 ? [...callCds ?? [], ...within] : callCds ?? (all.length > 1 || holders.length > 1 ? [] : undefined);
 		/* what a call within another function hands over is kept by that call only, which a slice reaches through the value in the body */
 		const value = op.value === undefined || !run.direct ? op.value : valueAt(op.value, run);

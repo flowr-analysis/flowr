@@ -32,7 +32,7 @@ import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r
 import { evaluateQuotedArguments } from './built-in-eval';
 import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { applyAmbientStateOfCallee } from './built-in-ambient-state';
-import { CallProp, CallProps, FnSig, SemanticCallTag } from '../../../../../environments/built-in-props';
+import { ArgProp, CallProp, CallProps, FnSig, SemanticCallTag } from '../../../../../environments/built-in-props';
 import { Resolve } from '../../../../../environments/resolve-helper';
 
 /** the function reference extracted from an argument passed to a higher-order call */
@@ -45,11 +45,13 @@ export interface ResolvedFunctionArgument {
 	readonly computed?:    boolean
 	/** what it calls is unknown here, so the call runs whatever functions the argument holds or names once they are linked */
 	readonly unnamed?:     boolean
+	/** the functions an `unnamed` one may be, as far as the names the argument computes are known */
+	readonly candidates?:  readonly BrandedIdentifier[]
 }
 
 /** The call of whatever function the value at `functionId` holds or names, like the `fs[i]` of `do.call(fs[i], l)`. */
-function functionHeldBy(functionId: NodeId): ResolvedFunctionArgument {
-	return { functionId, functionName: `${UnnamedFunctionCallPrefix}${functionId}`, anonymous: false, asString: false, computed: true, unnamed: true };
+function functionHeldBy(functionId: NodeId, candidates?: readonly BrandedIdentifier[]): ResolvedFunctionArgument {
+	return { functionId, functionName: `${UnnamedFunctionCallPrefix}${functionId}`, anonymous: false, asString: false, computed: true, unnamed: true, candidates };
 }
 
 /** Resolve the function an argument stands for: a string (literal or computed), a symbol, or an inline definition; `undefined` if none. */
@@ -161,7 +163,7 @@ function runHandedFunction<OtherInfo>(information: DataflowInformation, index: n
 		return information;
 	}
 
-	const resolvedFn = resolveFunctionArgument(arg.value, data, { unquoteFunction, resolveValue }) ?? functionHeldBy(arg.value.info.id);
+	const resolvedFn = resolveFunctionArgument(arg.value, data, { unquoteFunction, resolveValue }) ?? functionHeldBy(arg.value.info.id, unquoteFunction ? NodeValue.stringsOf(arg.value.info.id, data) : undefined);
 	const { functionName, anonymous, computed, unnamed } = resolvedFn;
 	if(unnamed) {
 		// the called function is dynamic and unresolvable: reached-but-unknown rather than dropped
@@ -175,6 +177,8 @@ function runHandedFunction<OtherInfo>(information: DataflowInformation, index: n
 		return information;
 	}
 
+	/* `vapply` keeps its `FUN.VALUE`, `apply` its `MARGIN` */
+	const kept: ReadonlySet<NodeId | undefined> = new Set(sig === undefined ? [] : entryPointsIn(sig.filter(([formal, prop]) => formal !== '...' && (prop & ArgProp.Value) === 0).map(([formal]) => formal), args, processedArguments, sig));
 	const handedOn: FunctionArgument[] = processedArguments.map((arg, i) => {
 		const counterpart = args[i];
 		if(!arg || counterpart === EmptyArgument) {
@@ -187,10 +191,10 @@ function runHandedFunction<OtherInfo>(information: DataflowInformation, index: n
 			type:    ReferenceType.Argument,
 			nodeId:  arg.entryPoint
 		};
-	}).filter((_, i) => !functions.includes(i));
+	}).filter((_, i) => !functions.includes(i) && !kept.has(processedArguments[i]?.entryPoint));
 	/* `do.call(f, list(a, b))` passes `a` and `b` to `f` as separate arguments */
 	const spread = isTheCall && handedOn.length === 1 ? information.graph.getVertex(FunctionArgument.getReference(handedOn[0]) as NodeId) : undefined;
-	const folded = folds === undefined || sig === undefined ? undefined : foldedArguments(args, processedArguments, sig, folds);
+	const folded = folds === undefined || sig === undefined ? undefined : entryPointsIn(folds, args, processedArguments, sig);
 	/* a fold calls `f(sofar, element)` (or the other way round), both being what the call hands back at that point; what the call makes up stems from it as well */
 	const sofar: FunctionArgument = { name: undefined, nodeId: rootId, cds: data.cds, type: ReferenceType.Argument };
 	const allOtherArguments = folded !== undefined ? [sofar, sofar]
@@ -330,7 +334,7 @@ export function callNamedFunction<OtherInfo>(
 	resolveInEnvironment?: 'global' | 'local',
 	functionId: NodeId = resolved.computed ? `${resolved.functionId}-call` : resolved.functionId
 ): [DataflowInformation, NodeId] {
-	const { functionName, asString } = resolved;
+	const { functionName, asString, candidates = asString ? [functionName] : [] } = resolved;
 	if(functionId !== resolved.functionId) {
 		/* a use for now, made the call below like any other function handed over */
 		information.graph.addVertex({ tag: VertexType.Use, id: functionId, cds: data.cds }, data.ctx.env.cleanEnv);
@@ -339,8 +343,8 @@ export function callNamedFunction<OtherInfo>(
 		/* it runs only as the call making it runs */
 		information.graph.addEdge(functionId, rootId, EdgeType.Reads);
 	}
-	if(asString) {
-		information = { ...information, in: [...information.in, { type: ReferenceType.Function, name: functionName, cds: data.cds, nodeId: functionId }] };
+	if(candidates.length > 0) {
+		information = { ...information, in: [...information.in, ...candidates.map(name => ({ type: ReferenceType.Function as const, name, cds: data.cds, nodeId: functionId }))] };
 	}
 	/* a callee binding names (`do.call("assign", ...)`) does so with arguments we cannot see here */
 	const targets = Resolve.byNameAndType(functionName, data.environment, ReferenceType.Function);
@@ -375,7 +379,7 @@ export function callNamedFunction<OtherInfo>(
 }
 
 /** The entry points of the arguments that fill the `formals` of `sig`. */
-function foldedArguments<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo>[], processed: readonly (DataflowInformation | undefined)[], sig: FnSig, formals: readonly BrandedIdentifier[]): NodeId[] {
+function entryPointsIn<OtherInfo>(formals: readonly BrandedIdentifier[], args: readonly PotentiallyEmptyRArgument<OtherInfo>[], processed: readonly (DataflowInformation | undefined)[], sig: FnSig): NodeId[] {
 	const slots = FnSig.slots(FnSig.layout(sig), args.map(a => RArgument.isEmpty(a) || a.name === undefined ? undefined : Identifier.getName(a.name.content)));
 	return slots.flatMap((slot, i) => formals.includes(sig[slot]?.[0]) && processed[i] !== undefined ? [processed[i].entryPoint] : []);
 }

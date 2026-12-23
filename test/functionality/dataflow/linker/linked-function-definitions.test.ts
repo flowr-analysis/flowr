@@ -64,7 +64,7 @@ describe('Linked Function Definitions', withTreeSitter(ts => {
 	expectLinkedFns('indirected to no def', 'x <- function(a) { a + 1 }\ny <- x()', {
 		'2@y': { fns: [] }
 	});
-	expectLinkedFns('more complicated indirect to no def', `
+	expectLinkedFns('what holds a function put into it, as a list does', `
 ggp <- function(\`_x\` = NULL, ...) {
    e <- new.env(parent = emptyenv())
    x <- function() { eval('x') }
@@ -78,7 +78,7 @@ example <- ggp("example", a,
   }
 )
 	`, {
-		'8@example': { fns: [] }
+		'8@example': { fns: ['4@function'] }
 	});
 
 	describe('while linking changes the graph', () => {

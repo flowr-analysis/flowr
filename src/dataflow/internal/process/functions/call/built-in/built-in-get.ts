@@ -41,7 +41,7 @@ function namesDenotedBy<OtherInfo>(
 }
 
 /** One symbol per constant name the first argument of `get` denotes, so the lookup is processed like a plain read of them. */
-function synthesizeTargets<OtherInfo>(
+export function synthesizeTargets<OtherInfo>(
 	retrieve: RNode<OtherInfo & ParentInformation>,
 	name: RSymbol<OtherInfo & ParentInformation>,
 	rootId: NodeId,
@@ -65,7 +65,8 @@ function synthesizeTargets<OtherInfo>(
 	});
 }
 
-function synthesizedTargetId(rootId: NodeId, i: number): NodeId {
+/** The id of the symbol standing for the `i`-th name the lookup `rootId` denotes, see {@link synthesizeTargets}. */
+export function synthesizedTargetId(rootId: NodeId, i: number): NodeId {
 	return `${rootId}-get-name${i > 0 ? '-' + String(i) : ''}`;
 }
 

@@ -7,7 +7,7 @@ import type { NodeToSlice, SliceResult } from './slicer-types';
 import { type Fingerprint, envFingerprintFor } from './fingerprint';
 import { VisitingQueue } from './visiting-queue';
 import { UnusedDefaults } from './unused-defaults';
-import { assignmentHidingValue, callsDecidingInSlice, callsRuledOutAt, printedClosures, deferringCall, handleReturns, includeCalleesOfDefinition, namesLookedUp, ruledOutInSlice, ruledOutVia, sliceForCall, sliceReachesFunctionInterface } from './slice-call';
+import { assignmentHidingValue, bodiesTakenAsValues, callsDecidingInSlice, callsRuledOutAt, printedClosures, deferringCall, handleReturns, includeCalleesOfDefinition, namesLookedUp, ruledOutInSlice, ruledOutVia, sliceForCall, sliceReachesFunctionInterface } from './slice-call';
 import { MaxContextDepth, methodOnlyEdges } from '../../dataflow/internal/dispatch-linking';
 import type { AstIdMap, NormalizedAst } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { REnvironmentInformation } from '../../dataflow/environments/environment';
@@ -125,6 +125,7 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 	};
 	const queue = new VisitingQueue(options.threshold ?? 75, cache, graph, ctx.gas.scope(options.gas), [emptyEnv, basePrint]);
 	const enclosingHandled = new Set<NodeId | undefined>();
+	let definitions: ReturnType<typeof Dataflow.definitionsByName> | undefined;
 	const promisesHandled = new Set<NodeId>();
 	const promisedParameters = new Set<NodeId>();
 	const callSigs: Parameters<typeof deferringCall>[3] = new Map();
@@ -185,6 +186,12 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 		drain();
 	}
 
+	/** The global definitions of `name` a run up to the seeds makes. */
+	function globalsNamed(name: BrandedIdentifier): readonly NodeId[] {
+		definitions ??= Dataflow.definitionsByName(graph);
+		return definitions.get(name).filter(d => graph.isRoot(d) && missesSeeds?.(d) !== true);
+	}
+
 	function beyondSeeds(): NodeId[] {
 		const misses = missesSeeds;
 		return direction === SliceDirection.Backward && misses !== undefined ? [...queue.status().result].filter(misses) : [];
@@ -203,6 +210,11 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 			/* what the reconstruction prints as written is in the slice, and so is what it needs, see {@link printedAsWritten} */
 			if(!queue.nonEmpty()) {
 				for(const id of printedAsWritten(queue, idMap, graph)) {
+					queue.add(id, emptyEnv, basePrint, false);
+				}
+			}
+			if(!queue.nonEmpty() && !forward) {
+				for(const id of bodiesTakenAsValues(info, queue, idMap, globalsNamed)) {
 					queue.add(id, emptyEnv, basePrint, false);
 				}
 			}

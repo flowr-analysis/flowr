@@ -18,6 +18,8 @@ import { FunctionArgument } from '../../../../../graph/graph';
 import { Unquote } from '../nse';
 import { linkInputs } from '../../../../linker';
 import { REnvironment } from '../../../../../environments/environment';
+import { wrapArgumentsUnnamed } from '../argument/make-argument';
+import { synthesizeTargets } from './built-in-get';
 
 interface QuoteConfig {
 	quoteArgumentsWithIndex: number
@@ -26,6 +28,8 @@ interface QuoteConfig {
 	envArgIndex?:            number
 	/** which unquote escape the function supports, {@link Unquote.None} if unset */
 	unquote?:                Unquote
+	/** the argument names the symbol to quote, `as.name("x")` stands for `quote(x)` */
+	namesSymbol?:            boolean
 	readonly sig?:           FnSig
 }
 
@@ -37,6 +41,14 @@ export function processQuote<OtherInfo>(
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
 	config: QuoteConfig
 ): DataflowInformation {
+	if(config.namesSymbol) {
+		const named = RArgument.valueOf(args[0]);
+		const symbols = named === undefined ? [] : synthesizeTargets(named, name, rootId, data);
+		if(symbols.length !== 1) {
+			return processKnownFunctionCall({ name, args, rootId, data, origin: 'default', sig: config.sig }).information;
+		}
+		args = [...wrapArgumentsUnnamed(symbols, data.completeAst.idMap), ...args];
+	}
 	const startEnv = data.environment;
 	let lastEnv = startEnv;
 	const quoted = (index: number) => index === config.quoteArgumentsWithIndex || config.quoteAll === true;

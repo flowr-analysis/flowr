@@ -972,9 +972,10 @@ bar <- foo(l=x, c=y)`, ['8@bar'], 'foo <- function(l, c) {\n        tmp <- list(
 		calleeCase('includeCallees includes all call sites', 'f <- function(x) {\n  y <- x * 2\n  print(y)\n}\nf(21)\nf(99)', '3@print', 'f <- function(x) {\n        y <- x * 2\n        print(y)\n    }\nf(21)\nf(99)', true);
 		calleeCase('includeCallees does not pull in other callers of a function the slice calls', 'f <- function(x) x + 1\nz <- f(2)\nprint(z)\nw <- f(3)', '3@print', 'f <- function(x) x + 1\nz <- f(2)\nprint(z)', true);
 		calleeCase('includeCallees does not pull in unrelated code', 'g <- 3\nf <- function(x) {\n  y <- x * 2\n  print(y)\n}\nf(21)', '4@print', 'f <- function(x) {\n        y <- x * 2\n        print(y)\n    }\nf(21)', true);
-		// gate: a self-contained body (no parameter, no captured variable) must not pull in the callers
+		// gate: a self-contained body (no parameter, no captured variable, no side effect) must not pull in the callers
 		const codeSelfContained = 'f <- function(x) {\n  y <- 5\n  print(y)\n}\nf(21)';
-		calleeCase('includeCallees is a no-op when the body does not depend on the interface', codeSelfContained, '3@print', 'f <- function(x) {\n        y <- 5\n        print(y)\n    }', true);
+		calleeCase('includeCallees keeps the calls that make a self-contained body print', codeSelfContained, '3@print', 'f <- function(x) {\n        y <- 5\n        print(y)\n    }\nf(21)', true);
+		calleeCase('includeCallees is a no-op for a value that does not depend on the interface', 'f <- function(x) {\n  y <- 5\n  y\n}\nf(21)', '2@y', 'f <- function(x) y <- 5', true);
 		calleeCase('self-contained body slices identically without the flag', codeSelfContained, '3@print', 'f <- function(x) {\n        y <- 5\n        print(y)\n    }');
 		// gate: a captured variable from the enclosing scope does let the callers (and the capture) in
 		calleeCase('includeCallees follows a captured enclosing-scope variable', 'z <- 10\nf <- function(x) {\n  y <- z\n  print(y)\n}\nf(21)', '4@print', 'z <- 10\nf <- function(x) {\n        y <- z\n        print(y)\n    }\nf(21)', true);

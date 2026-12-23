@@ -231,9 +231,9 @@ export function callsRuledOutAt(perCall: readonly CallRuledOut[]): NodeId[] {
 /**
  * For `includeCallees`: decides whether the current slice of a function definition's body actually depends on
  * the function's interface, i.e., whether the callers can influence the sliced result at all. This is the case iff
- * the slice reaches one of the definition's parameters, or it reads a free reference captured from the enclosing
- * scope. If the sliced body is self-contained (only locally-defined variables, no parameter and no captured
- * variable), the callers are irrelevant and the boundary must not be crossed.
+ * the slice reaches one of the definition's parameters, reads a free reference captured from the enclosing
+ * scope, or holds a side effect such as printing, which only a call brings about. If the sliced body is self-contained (only locally-defined variables, no parameter, no captured
+ * variable, and no side effect), the callers are irrelevant and the boundary must not be crossed.
  */
 export function sliceReachesFunctionInterface(fnDefId: NodeId, graph: DataflowGraph, queue: VisitingQueue, idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext): boolean {
 	const vertex = graph.getVertex(fnDefId);
@@ -252,7 +252,7 @@ export function sliceReachesFunctionInterface(fnDefId: NodeId, graph: DataflowGr
 			continue;
 		}
 		const captures = Dataflow.targetsOf(graph, bodyId, EdgeType.DefinedByOnCall);
-		if(captures.some(target => !NodeId.isBuiltIn(target) && !bodyIds.has(target))) {
+		if(Dataflow.targetsOf(graph, bodyId, EdgeType.SideEffectOnCall).length > 0 || captures.some(target => !NodeId.isBuiltIn(target) && !bodyIds.has(target))) {
 			return true;
 		}
 	}

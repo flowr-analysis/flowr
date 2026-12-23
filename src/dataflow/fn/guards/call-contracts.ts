@@ -12,7 +12,7 @@ import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flow
 import { GuardFn, GuardTerm, type GuardBinding, type GuardConstant } from './guard-term';
 import { parseGuardTerm } from './guard-term-syntax';
 import { builtInClauses, builtInGuards, type GuardOrigin, type StatedGuards } from './built-in-guards';
-import { atCall, callBinding, guardsOfFunctions, readsViaParameter, type FunctionGuards } from './function-guards';
+import { atCall, callBinding, guardsOnDemand, readsViaParameter, type FunctionGuards } from './function-guards';
 import { statedGuardsOf } from './stated-guards';
 import { guardFactsOf } from './guard-knowledge';
 import { readingOf } from './guard-claims';
@@ -60,6 +60,7 @@ export interface ContractScope {
 	readonly mayAddMethods:   (generic: BrandedIdentifier) => boolean
 	/** whether the program rewrites a function (`formals(f) <- ...`), after which the contract of its definition no longer holds */
 	readonly rewritesFormals: boolean
+	readonly guardsOf:        (definition: NodeId) => FunctionGuards | undefined
 	readonly definitions:     Map<NodeId, FunctionContract | undefined>
 	readonly functions:       Map<string, FunctionContract | undefined>
 }
@@ -97,6 +98,7 @@ function of(this: void, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext,
 		graph, idMap, ctx, facts:           guardFactsOf(ctx),
 		mayAddMethods:   generic => bindings.keys().some(name => name.startsWith(`${generic}.`)) || (loads ??= loadsPackages(graph, ctx)),
 		rewritesFormals: graph.verticesOfType(VertexType.FunctionCall).some(([, v]) => FormalsRewriters.has(Identifier.getName(v.name))),
+		guardsOf:        guardsOnDemand(graph, { ctx }),
 		definitions:     new Map(),
 		functions:       new Map()
 	};
@@ -163,8 +165,7 @@ function ofDefinition(this: void, definition: NodeId, scope: ContractScope): Fun
 	}
 	if(!scope.definitions.has(definition)) {
 		const node = scope.idMap.get(definition);
-		// eslint-disable-next-line flowr/use-instead -- FunctionSemantics exposes this module, so it cannot be imported here
-		const guards = RFunctionDefinition.is(node) ? guardsOfFunctions([definition], scope.graph, { ctx: scope.ctx })[definition] : undefined;
+		const guards = RFunctionDefinition.is(node) ? scope.guardsOf(definition) : undefined;
 		/* a definition that asks nothing of its calls has no contract to check them against */
 		scope.definitions.set(definition, guards === undefined || !RFunctionDefinition.is(node) || (guards.clauses.length === 0 && guards.required.length === 0) ? undefined : {
 			formals:  node.parameters.map(p => p.name.content),

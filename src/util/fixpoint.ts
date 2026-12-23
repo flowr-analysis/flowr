@@ -171,6 +171,12 @@ export interface DemandProblem<K, V> {
 	readonly exhausted: (node: K) => V
 }
 
+/** How many nodes a {@link DemandSolver} computes within each other, which bounds the stack: a chain of calls may be longer than that. */
+const MaxNested = 150;
+
+/** Leaves the computation of all nodes at hand, as another one has to be computed first, see {@link DemandSolver.of}. */
+class Postponed extends Error {}
+
 /** Solves a {@link DemandProblem} for the nodes asked for, finding the cycles as Tarjan's algorithm does while the values are computed: a node outside any cycle is computed once, the nodes of a cycle are computed round by round, in the order they were reached and each seeing the latest values, until a round changes nothing. */
 export class DemandSolver<K, V> {
 	private readonly problem: DemandProblem<K, V>;
@@ -183,14 +189,43 @@ export class DemandSolver<K, V> {
 	private readonly asking:  K[] = [];
 	/** the open nodes asked for while they were open, a cycle of one if no other node is open above them */
 	private readonly cyclic =  new Set<K>();
+	/** the nodes to compute on their own, the last one first, see {@link of} */
+	private readonly todo:    K[] = [];
 	private entered = 0;
-	private readonly valueOf = (node: K): V => this.of(node);
+	private readonly valueOf = (node: K): V => this.solve(node);
 
 	constructor(problem: DemandProblem<K, V>) {
 		this.problem = problem;
 	}
 
+	/** The value of `node`. What is nested too deep is computed on its own before starting over, and a cycle too long for that answers `exhausted`. */
 	public of(node: K): V {
+		if(this.asking.length > 0) {
+			return this.solve(node);
+		}
+		const { todo } = this;
+		todo.push(node);
+		while(todo.length > 0) {
+			const next = todo[todo.length - 1];
+			try {
+				this.solve(next);
+				todo.pop();
+			} catch(e) {
+				if(!(e instanceof Postponed)) {
+					throw e;
+				}
+				[this.index, this.low, this.current, this.cyclic].forEach(unsettled => unsettled.clear());
+				this.open.length = this.asking.length = 0;
+				const first = todo[todo.length - 1];
+				if(todo.indexOf(first) < todo.length - 1) {
+					this.values.set(first, this.problem.exhausted(first));
+				}
+			}
+		}
+		return this.solve(node);
+	}
+
+	private solve(node: K): V {
 		const done = this.values.get(node);
 		if(done !== undefined || this.values.has(node)) {
 			return done as V;
@@ -200,6 +235,10 @@ export class DemandSolver<K, V> {
 			this.cyclic.add(node);
 			this.lower(at);
 			return this.current.has(node) ? this.current.get(node) as V : this.problem.initial(node);
+		}
+		if(this.asking.length >= MaxNested) {
+			this.todo.push(node);
+			throw new Postponed();
 		}
 		const own = this.entered++;
 		this.index.set(node, own);

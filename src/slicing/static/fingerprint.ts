@@ -1,8 +1,9 @@
 import objectHash from 'object-hash';
-import { Environment, type REnvironmentInformation, isDefaultBuiltInEnvironment } from '../../dataflow/environments/environment';
-import type { IdentifierDefinition } from '../../dataflow/environments/identifier';
+import { Environment, REnvironment, type REnvironmentInformation, isDefaultBuiltInEnvironment } from '../../dataflow/environments/environment';
+import type { BrandedIdentifier, IdentifierDefinition } from '../../dataflow/environments/identifier';
 import { Frame, type MemoryView } from '../../dataflow/environments/frame-memory';
 import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { memoize } from '../../util/collections/defaultmap';
 
 export type Fingerprint = string;
 
@@ -56,15 +57,21 @@ function memoryHash(memory: MemoryView): Fingerprint {
 		/* an attached package's exports: hashing what they bind would build a definition for every one of them */
 		hash = digest([lazy.origin, ...lazy.keys()]);
 	} else {
-		const entries: string[] = [];
-		for(const [name, definitions] of memory) {
-			entries.push(`${String(name)}=${definitions.map(definitionHash).join(',')}`);
-		}
-		entries.sort();
-		hash = digest(entries);
+		hash = digest(bindingsOf(memory));
 	}
 	memoryHashes.set(memory, hash);
 	return hash;
+}
+
+/** What the memory binds, or of that only the `names`. */
+function bindingsOf(memory: MemoryView, names?: ReadonlySet<BrandedIdentifier>): string[] {
+	const entries: string[] = [];
+	for(const [name, definitions] of memory) {
+		if(names === undefined || names.has(name)) {
+			entries.push(`${String(name)}=${definitions.map(definitionHash).join(',')}`);
+		}
+	}
+	return entries.sort();
 }
 
 function frameHash(frame: Environment): Fingerprint {
@@ -80,14 +87,34 @@ function frameHash(frame: Environment): Fingerprint {
  * Calculate a fingerprint for the given R environment information
  * @see {@link fingerprint}
  */
-export function envFingerprint(env: REnvironmentInformation): Fingerprint {
+export function envFingerprint(env: REnvironmentInformation, hashOf: (frame: Environment) => Fingerprint = frameHash): Fingerprint {
 	const parts: Fingerprint[] = [String(env.level)];
 	let frame: Environment | undefined = env.current;
 	while(frame !== undefined && !frame.builtInEnv) {
-		parts.push(frameHash(frame));
+		parts.push(hashOf(frame));
 		frame = frame.parent;
 	}
 	return parts.join('|');
+}
+
+/**
+ * {@link envFingerprint} for whoever only looks up the `names`, so environments that differ in nothing else are the same, sharing what it hashed for as long as the returned function is kept.
+ * If the code binds none of them at all, the number of its frames does not matter either.
+ */
+export function envFingerprintFor(names: ReadonlySet<BrandedIdentifier>): (env: REnvironmentInformation) => Fingerprint {
+	const hashOf = memoize((frame: Environment) => frame.memory instanceof Frame && frame.memory.lazy() !== undefined ? frameHash(frame)
+		: digest([frame.n, frame.t, frame.closure, frame.globalEnv === true, bindingsOf(frame.memory, names)]));
+	return env => {
+		const attached: Fingerprint[] = [];
+		for(const frame of REnvironment.frames(env.current)) {
+			if(frame.t !== undefined) {
+				attached.push(hashOf(frame));
+			} else if(bindingsOf(frame.memory, names).length > 0) {
+				return envFingerprint(env, hashOf);
+			}
+		}
+		return attached.join('|');
+	};
 }
 
 /**

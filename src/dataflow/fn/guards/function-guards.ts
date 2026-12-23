@@ -168,6 +168,10 @@ interface GuardState {
 	readonly bindsFunction: (name: BrandedIdentifier) => boolean
 	/** how many contracts are being worked out right now */
 	depth:                  number
+	/** the contracts resting on one still being worked out, by the lowest depth of such, see {@link contractOf} */
+	readonly partial:       Map<string, number>
+	/** the lowest depth of what the contract at hand rests on */
+	rests:                  number
 	/** the terms of the expressions, see {@link termOf} */
 	readonly terms:         Map<string, GuardTerm | undefined>
 	/** the classes the program binds a function `<generic>.<class>` for */
@@ -231,6 +235,8 @@ interface Run {
 	order?:            RunOrder
 }
 
+/** How many nodes the condition a callee hands on may have: it grows with every call in between, and no longer says anything to a reader by then. */
+const MaxInheritedSize = 128;
 /** How deep local definitions and predicates are followed. */
 const MaxTermDepth = 8;
 /** How deep calls are followed, far beyond what code does and well before the stack ends. */
@@ -706,7 +712,7 @@ function addClause(this: void, run: Run, path: Path, condition: GuardTerm, at: N
 	const all = GuardTerm.anyOf(path.map(step => step.fails).concat(condition));
 	const under = path.map(step => step.holds).filter(holds => !GuardTerm.isTrue(holds));
 	for(const requires of GuardTerm.conjuncts(all)) {
-		if(GuardTerm.isTrue(requires) || asksNothingOfCalls(requires, run.state)) {
+		if(GuardTerm.isTrue(requires) || (extra.via !== undefined && GuardTerm.isLargerThan(requires, MaxInheritedSize)) || asksNothingOfCalls(requires, run.state)) {
 			continue;
 		}
 		const rendered = GuardTerm.render(requires);
@@ -1916,6 +1922,7 @@ function contractOf(this: void, id: NodeId, state: GuardState, via: readonly Nod
 	const key = free === undefined ? String(id) : `${id}@${via.slice(0, free.reach).join(',')}`;
 	const known = state.contracts.get(key);
 	if(known !== undefined) {
+		state.rests = Math.min(state.rests, state.partial.get(key) ?? Infinity);
 		return known;
 	}
 	const scope = state.depth > MaxCalleeDepth ? undefined : scopeOf(id, state);
@@ -1925,6 +1932,9 @@ function contractOf(this: void, id: NodeId, state: GuardState, via: readonly Nod
 	}
 	/* a recursive call counts for nothing, which only ever leaves out what the recursion could have added */
 	state.contracts.set(key, NoContract);
+	const { depth, rests } = state;
+	state.partial.set(key, depth);
+	state.rests = Infinity;
 	state.depth++;
 	const tails = new Map<NodeId, Tail>();
 	markTails(scope.definition.body, state, tails);
@@ -1947,6 +1957,18 @@ function contractOf(this: void, id: NodeId, state: GuardState, via: readonly Nod
 		called:   run.called
 	};
 	state.contracts.set(key, contract);
+	if(state.rests < depth) {
+		state.partial.set(key, state.rests);
+		state.rests = Math.min(state.rests, rests);
+	} else {
+		state.partial.delete(key);
+		state.rests = rests;
+	}
+	if(depth === 0) {
+		/* what left out a recursive call only holds for the function asked for */
+		state.partial.keys().forEach(k => state.contracts.delete(k));
+		state.partial.clear();
+	}
 	return contract;
 }
 
@@ -1956,7 +1978,7 @@ function stateOf(this: void, graph: DataflowGraph, { ctx, natives = ctx === unde
 	const routineOf = NativeRoutines.lookup(natives, graph, info, ctx);
 	const bindsFunction = memoize((name: BrandedIdentifier) => bindings.get(name).some(id => definitionsBehind(id, graph).size > 0));
 	const methodClasses = memoize((generic: BrandedIdentifier) => bindings.keys().filter(fn => fn.startsWith(`${generic}.`) && bindsFunction(fn)).map(fn => fn.slice(generic.length + 1)).toArray());
-	return { graph, info, facts: guardFactsOf(ctx), contracts: new Map(), terms: new Map(), bindings, bindsFunction, methodClasses, depth: 0, ctx: ctx ?? contextFromInput(''), routineOf };
+	return { graph, info, facts: guardFactsOf(ctx), contracts: new Map(), terms: new Map(), bindings, bindsFunction, methodClasses, depth: 0, partial: new Map(), rests: Infinity, ctx: ctx ?? contextFromInput(''), routineOf };
 }
 
 /** The claims with the cases of each formal. */
@@ -2002,24 +2024,32 @@ export function guardsOfFunctions(this: void, definitions: readonly NodeId[], gr
 	if(known !== undefined && known.ctx === options.ctx && known.natives === options.natives && known.definitions.length === definitions.length && known.definitions.every((d, i) => d === definitions[i])) {
 		return { ...known.guards };
 	}
-	const guards = inferGuardsOfFunctions(definitions, graph, options);
+	const guardsOf = guardsOnDemand(graph, options);
+	const guards: Record<NodeId, FunctionGuards> = {};
+	for(const id of definitions) {
+		const of = guardsOf(id);
+		if(of !== undefined) {
+			guards[id] = of;
+		}
+	}
 	last.known = { ctx: options.ctx, natives: options.natives, definitions: definitions.slice(), guards };
 	return { ...guards };
 }
 
-function inferGuardsOfFunctions(this: void, definitions: readonly NodeId[], graph: DataflowGraph, options: FunctionGuardsOptions): Record<NodeId, FunctionGuards> {
-	const state = stateOf(graph, options);
-	const result: Record<NodeId, FunctionGuards> = {};
-	for(const id of definitions) {
+/** {@link guardsOfFunctions} for one definition after the other, sharing what they have in common for as long as the returned function is kept. */
+export function guardsOnDemand(this: void, graph: DataflowGraph, options: FunctionGuardsOptions = {}): (definition: NodeId) => FunctionGuards | undefined {
+	let shared: GuardState | undefined;
+	return id => {
+		const state = shared ??= stateOf(graph, options);
 		const scope = scopeOf(id, state);
 		if(scope === undefined) {
-			continue;
+			return undefined;
 		}
 		const { clauses, required, returned } = contractOf(id, state);
 		const conditions = clauses.map(c => c.requires);
 		const formals = scope.formals.values().toArray();
 		const { requires, pure } = summarizeClauses(clauses);
-		result[id] = compactRecord({
+		return compactRecord({
 			clauses,
 			formals:     withCases(withCandidates(claimsOf(conditions, formals, state.facts), state), casesOf(clauses, formals, state.facts)),
 			conditions:  conditionsPerFormal(clauses),
@@ -2031,8 +2061,7 @@ function inferGuardsOfFunctions(this: void, definitions: readonly NodeId[], grap
 			returns:     returnsOf(returned, conditions, state.facts),
 			passes:      returnedFormalOf(returned, state.facts)
 		});
-	}
-	return result;
+	};
 }
 
 /** The clauses a function checks itself, per formal they read. */

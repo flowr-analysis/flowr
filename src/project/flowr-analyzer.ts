@@ -456,16 +456,23 @@ export class FlowrAnalyzer<Parser extends KnownParser = KnownParser> implements 
 	}
 }
 
+/** The timer of the one qualification that is pending: a program analyzing file after file without ever idling would keep the graphs of all of them alive otherwise. */
+let pendingQualification: ReturnType<typeof setTimeout> | undefined;
+
 /**
  * Qualifies calls (see {@link Dataflow.qualify}) in idle time on unreferenced timers, so later queries find it done.
- * Stops once the graph is no longer `current`, and returns how to stop it right away: a pending timer keeps the graph alive.
+ * Stops once the graph is no longer `current` or another one is to be qualified, and returns how to stop it right away: a pending timer keeps the graph alive.
  */
 function qualifyInBackground(graph: DataflowGraph, current: () => boolean): () => void {
 	const calls = Array.from(graph.verticesOfType(VertexType.FunctionCall), ([id]) => id);
 	let next = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	function schedule() {
+		clearTimeout(pendingQualification);
+		pendingQualification = timer = later(step);
+	}
 	function step() {
-		timer = undefined;
+		pendingQualification = undefined;
 		if(!current()) {
 			return;
 		}
@@ -473,16 +480,11 @@ function qualifyInBackground(graph: DataflowGraph, current: () => boolean): () =
 			Dataflow.qualify(calls[next], graph, false);
 		}
 		if(next < calls.length) {
-			timer = later(step);
+			schedule();
 		}
 	}
-	timer = later(step);
-	return () => {
-		if(timer !== undefined) {
-			clearTimeout(timer);
-			timer = undefined;
-		}
-	};
+	schedule();
+	return () => clearTimeout(timer);
 }
 
 /** an unreferenced timer where there are such (node), a plain one elsewhere (the browser returns a number) */

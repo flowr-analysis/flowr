@@ -465,6 +465,11 @@ function formalsOf(this: void, term: GuardTerm, found: Set<BrandedIdentifier> = 
 	return found;
 }
 
+/** What is left of a budget of nodes once the term is counted, negative if it has more. */
+function budgetAfter(this: void, term: GuardTerm, budget: number): number {
+	return isCall(term) ? term.args.reduce((left, a) => left < 0 ? left : budgetAfter(a.value, left), budget - 1) : budget - 1;
+}
+
 /** Whether a name from outside of the function is read. */
 function readsFree(this: void, term: GuardTerm): boolean {
 	return term.kind === 'free' || (isCall(term) && term.args.some(a => readsFree(a.value)));
@@ -768,6 +773,10 @@ export const GuardTerm = {
 	/** Whether a function of the given name is called within the term. */
 	mentions(this: void, term: GuardTerm, fn: BrandedIdentifier): boolean {
 		return isCall(term) && (term.fn === fn || term.args.some(a => GuardTerm.mentions(a.value, fn)));
+	},
+	/** Whether the term has more than `size` nodes. */
+	isLargerThan(this: void, term: GuardTerm, size: number): boolean {
+		return budgetAfter(term, size) < 0;
 	},
 	/** A string literal. */
 	string(this: void, value: string): GuardConstant {

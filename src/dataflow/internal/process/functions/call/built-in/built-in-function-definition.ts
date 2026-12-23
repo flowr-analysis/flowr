@@ -6,7 +6,7 @@ import { convertFnArguments } from '../common';
 import { ControlFlow } from '../../../../control-flow';
 import { type DataflowInformation, ExitPointType, happensInEveryBranch, overwriteExitPoints } from '../../../../../info';
 import { accessedFieldName, bindAccessedField, getAllLinkedFunctionDefinitions, LinkedFunctionResolver, linkCircularRedefinitionsWithinALoop, linkInputs, linkInstanceReads, produceNameSharedIdMap, readsOfUncalledClosures } from '../../../../linker';
-import { deferredEnvOps, linkCallerFrameWrites } from './built-in-deferred-env-ops';
+import { deferredEnvOps, linkCallerFrameWrites, namesOfFrames } from './built-in-deferred-env-ops';
 import { processAsDefault } from '../known-call-handling';
 import { guard, isNotUndefined } from '../../../../../../util/assert';
 import type { AstIdMap, ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
@@ -779,6 +779,7 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 	const handingOnDots: [readonly FunctionArgument[], readonly RParameter<ParentInformation>[]][] = [];
 	const enclosingOf = memoize((id: NodeId) => graph.idMap === undefined ? undefined : RNode.strictlyEnclosingFunction(id, graph.idMap));
 	const runsOnceAt = memoize((id: NodeId) => ProgramOrder.runsOnceAt(id, graph));
+	const namedIn = namesOfFrames(graph.idMap);
 	const databaseInfoOf = Identifier.memoize(name => ctx.functionInfo(name));
 	/* the generics a built-in dispatches to on its own whose methods the code binds */
 	const callees = Identifier.memoize(name => calleesOf(name, ctx));
@@ -982,7 +983,7 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 			vertex.onlyBuiltin = false;
 			linked = true;
 			if(enclosing !== undefined) {
-				linkCallerFrameWrites(id, targetVertex, graph, ctx);
+				linkCallerFrameWrites(id, targetVertex, graph, ctx, namedIn);
 			}
 			for(const exitPoint of targetVertex.exitPoints) {
 				graph.addEdge(id, exitPoint.nodeId, EdgeType.Returns);

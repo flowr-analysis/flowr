@@ -1,7 +1,7 @@
 import { assert, describe, test } from 'vitest';
 import { Environment, REnvironment, type REnvironmentInformation } from '../../../src/dataflow/environments/environment';
 import { type InGraphIdentifierDefinition, Identifier, ReferenceType } from '../../../src/dataflow/environments/identifier';
-import { envFingerprint } from '../../../src/slicing/static/fingerprint';
+import { envFingerprint, envFingerprintFor } from '../../../src/slicing/static/fingerprint';
 import { contextFromInput } from '../../../src/project/context/flowr-analyzer-context';
 import type { NodeId } from '../../../src/r-bridge/lang-4.x/ast/model/processing/node-id';
 
@@ -16,6 +16,13 @@ describe('Environment Fingerprint', () => {
 		const holding = (held: NodeId) => define('e', 1, clean, define('x', held, REnvironment.pushLocal(clean)));
 		assert.strictEqual(envFingerprint(holding(2)), envFingerprint(holding(2)));
 		assert.notStrictEqual(envFingerprint(holding(2)), envFingerprint(holding(3)));
+	});
+
+	test('only the names asked for count', () => {
+		const print = envFingerprintFor(new Set([Identifier.getName(Identifier.make('f'))]));
+		const env = define('f', 1, clean);
+		assert.strictEqual(print(define('x', 2, env)), print(define('x', 3, env)));
+		assert.notStrictEqual(print(env), print(define('f', 2, clean)));
 	});
 
 	test('deeply nested environments stay small', () => {

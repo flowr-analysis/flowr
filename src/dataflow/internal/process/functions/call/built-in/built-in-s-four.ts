@@ -25,6 +25,7 @@ import { processKnownFunctionCall } from '../known-call-handling';
 import { ProgramOrder } from '../../../../program-order';
 import { runsOnlyAfter } from '../../../../dispatch-linking';
 import { REnvironment } from '../../../../../environments/environment';
+import { memoize } from '../../../../../../util/collections/defaultmap';
 
 /** shorthand for the decorated-info generics every helper below carries through */
 type Data<O> = DataflowProcessorInformation<O & ParentInformation>;
@@ -180,15 +181,16 @@ function registeredClasses(call: DataflowGraphVertexFunctionCall, graph: Dataflo
 
 /** Drops what a `setMethod` reads of the methods registered before it for other signatures: it reads the generic by name, which finds them as well, yet R keeps them apart. */
 export function separateMethodRegistrations(graph: DataflowGraph): void {
+	const classesOf = memoize((call: DataflowGraphVertexFunctionCall) => registeredClasses(call, graph));
 	for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
-		const classes = registeredClasses(vertex, graph);
+		const classes = classesOf(vertex);
 		if(classes === undefined) {
 			continue;
 		}
 		let replaces: boolean | undefined;
 		for(const read of Dataflow.targetsOf(graph, id, EdgeType.Reads)) {
 			const earlier = Dataflow.targetsOf(graph, read, EdgeType.DefinedBy).map(d => graph.getVertex(d)).find(v => DfgVertex.isFunctionCall(v) && v.s4Method !== undefined) as DataflowGraphVertexFunctionCall | undefined;
-			const other = earlier === undefined ? undefined : registeredClasses(earlier, graph);
+			const other = earlier === undefined ? undefined : classesOf(earlier);
 			if(other !== undefined && earlier?.s4Method?.generic === vertex.s4Method?.generic && (other !== classes || (replaces ??= replacesForGood(id, graph)))) {
 				graph.removeEdgeType(id, read, EdgeType.Reads);
 			}

@@ -34,6 +34,7 @@ import { EnvironmentProducers, holdsValueOf, rebindAliases, rebindHolders } from
 import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RAccess } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { noteOwnMethod } from './built-in-expression-list';
+import { memoize } from '../../../../../../util/collections/defaultmap';
 
 const OpOfProcessor: Partial<Record<BuiltInProcName, EnvOpKind>> = {
 	[BuiltInProcName.Assignment]: EnvOpKind.Define,
@@ -561,8 +562,16 @@ function referenceTypeOf(vertex: DataflowGraphVertexInfo | undefined, graph: Dat
 	return DfgVertex.isUse(vertex) || DfgVertex.isFunctionCall(vertex) ? ReferenceType.Unknown : ReferenceType.Variable;
 }
 
+/** The nodes in the body of a function itself by the name each stands for. */
+export type NamesOfFrame = (frame: RFunctionDefinition<ParentInformation>) => ReadonlyMap<BrandedIdentifier, readonly NodeId[]>;
+
+/** {@link NamesOfFrame}, walking each body once for as long as the returned function is kept. */
+export function namesOfFrames(idMap: AstIdMap | undefined): NamesOfFrame {
+	return memoize(frame => Map.groupBy(RNode.collectAllIdsWithStop(frame.body, RFunctionDefinition.is), id => NodeId.recoverBareName(id, idMap) ?? ''));
+}
+
 /** The definitions the function `fn` makes in the frame of its caller (`assign("x", v, envir = parent.frame())`) for the call `call` within another function: the reads of that frame may see them, which the frame does not know of when it is processed, as it learns of the callee later (the top level runs them in {@link instantiateEnvOps}); likewise what it reads there (`get("x", envir = parent.frame())`) may be any definition of the frame. */
-export function linkCallerFrameWrites(call: NodeId, fn: DataflowGraphVertexFunctionDefinition, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext, ops = fn.envOps): void {
+export function linkCallerFrameWrites(call: NodeId, fn: DataflowGraphVertexFunctionDefinition, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext, namedIn: NamesOfFrame, ops = fn.envOps): void {
 	const idMap = graph.idMap;
 	const enclosing = idMap === undefined ? undefined : RNode.strictlyEnclosingFunction(call, idMap);
 	const frame = enclosing === undefined ? undefined : idMap?.get(enclosing);
@@ -572,20 +581,20 @@ export function linkCallerFrameWrites(call: NodeId, fn: DataflowGraphVertexFunct
 	const run: Run = { fn, via: call, direct: true, graph, idMap, context: contextOfChain([call], fn.id, idMap) };
 	for(const op of ops) {
 		if(op.kind === EnvOpKind.ChangeInPlace) {
-			linkChangeInFrame(op, run, frame, ctx);
+			linkChangeInFrame(op, run, frame, ctx, namedIn);
 			continue;
 		}
 		const generations = op.kind === EnvOpKind.Remove ? undefined
 			: op.generations ?? callerGenerations(idMap.get(op.envir), fn.subflow.environment, graph, idMap) ?? callerGenerations(unhandedDefault(op.envir, run), fn.subflow.environment, graph, idMap);
 		if(generations === undefined) {
 			if(op.kind === EnvOpKind.Define || op.kind === EnvOpKind.Replace) {
-				linkChangeInFrame(op, run, frame, ctx);
+				linkChangeInFrame(op, run, frame, ctx, namedIn);
 			}
 			continue;
 		} else if(generations > 1) {
 			/* `parent.frame(n)` of the callee is `parent.frame(n - 1)` of the function the call is in, which runs it by this call */
 			graph.addEdge(op.value ?? op.id, call, EdgeType.SideEffectOnCall);
-			handOnToCallers({ ...op, generations: generations - 1 }, frame.info.id, graph, ctx);
+			handOnToCallers({ ...op, generations: generations - 1 }, frame.info.id, graph, ctx, namedIn);
 			continue;
 		}
 		const names = op.names.map(n => namesAt(n, run, ctx));
@@ -604,20 +613,20 @@ export function linkCallerFrameWrites(call: NodeId, fn: DataflowGraphVertexFunct
 		}
 		const value = op.value === undefined ? op.id : valueAt(op.value, run);
 		graph.addEdge(value, call, EdgeType.SideEffectOnCall);
-		for(const id of readsIn(frame, all, graph, idMap)) {
+		for(const id of readsIn(namedIn(frame), all, graph)) {
 			graph.addEdge(id, value, EdgeType.Reads);
 			graph.addEdge(id, op.id, EdgeType.Reads);
 		}
 	}
 }
 
-/** The reads of the variables `names` in the body of `frame` itself. */
-function readsIn(frame: RFunctionDefinition<ParentInformation>, names: ReadonlySet<BrandedIdentifier>, graph: DataflowGraph, idMap: AstIdMap): NodeId[] {
-	return [...RNode.collectAllIdsWithStop(frame.body, RFunctionDefinition.is)].filter(id => DfgVertex.isUse(graph.getVertex(id)) && names.has(NodeId.recoverBareName(id, idMap) ?? ''));
+/** The reads of the variables `names` among the nodes of the `frame`. */
+function readsIn(frame: ReturnType<NamesOfFrame>, names: ReadonlySet<BrandedIdentifier>, graph: DataflowGraph): NodeId[] {
+	return [...names].flatMap(name => frame.get(name) ?? []).filter(id => DfgVertex.isUse(graph.getVertex(id)));
 }
 
 /** Links the `op` changing the object of a parameter to the reads of the variable handed to it in the body `frame` the call is in, whose own calls replay it if that variable is a parameter. */
-function linkChangeInFrame(op: DeferredEnvOp, run: Run, frame: RFunctionDefinition<ParentInformation>, ctx: ReadOnlyFlowrAnalyzerContext): void {
+function linkChangeInFrame(op: DeferredEnvOp, run: Run, frame: RFunctionDefinition<ParentInformation>, ctx: ReadOnlyFlowrAnalyzerContext, namedIn: NamesOfFrame): void {
 	const { graph, idMap, via } = run;
 	const inPlace = op.kind === EnvOpKind.ChangeInPlace;
 	/* a function of the program shadows the built-in changing its argument */
@@ -632,26 +641,26 @@ function linkChangeInFrame(op: DeferredEnvOp, run: Run, frame: RFunctionDefiniti
 			if(!handsOn && !bindings.some(nodeId => holdsValueOf({ nodeId }, graph, EnvironmentProducers))) {
 				continue;
 			}
-			const reads = readsIn(frame, new Set([Identifier.getName(node.content)]), graph, idMap).filter(id => id !== node.info.id);
+			const reads = readsIn(namedIn(frame), new Set([Identifier.getName(node.content)]), graph).filter(id => id !== node.info.id);
 			for(const change of inPlace || op.value === undefined ? [op.id] : [op.id, valueAt(op.value, run)]) {
 				linkToCall(change, via, graph, idMap);
 				reads.forEach(id => graph.addEdge(id, change, EdgeType.Reads));
 			}
 			if(handsOn) {
-				handOnToCallers({ ...op, envir: node.info.id }, frame.info.id, graph, ctx);
+				handOnToCallers({ ...op, envir: node.info.id }, frame.info.id, graph, ctx, namedIn);
 			}
 		}
 	}
 }
 
 /** Registers `op` with the function `fn`, so the calls of it, linked already or later, replay it in their frame in turn. */
-function handOnToCallers(op: DeferredEnvOp, fn: NodeId, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext): void {
+function handOnToCallers(op: DeferredEnvOp, fn: NodeId, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext, namedIn: NamesOfFrame): void {
 	const definition = graph.getVertex(fn);
 	if(!DfgVertex.isFunctionDefinition(definition) || definition.envOps?.some(o => o.id === op.id && o.envir === op.envir && o.generations === op.generations)) {
 		return;
 	}
 	(definition as Writable<typeof definition>).envOps = [...definition.envOps ?? [], op];
 	for(const caller of Dataflow.sourcesOf(graph, fn, EdgeType.Calls)) {
-		linkCallerFrameWrites(caller, definition, graph, ctx, [op]);
+		linkCallerFrameWrites(caller, definition, graph, ctx, namedIn, [op]);
 	}
 }

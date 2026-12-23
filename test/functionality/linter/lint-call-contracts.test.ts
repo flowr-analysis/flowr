@@ -36,6 +36,9 @@ describe('flowR linter', withTreeSitter(parser => {
 			assertLinter('a relation of two formals', parser, 'f <- function(x, n) { stopifnot(length(x) >= n); x }\nf(1:3, 5)', 'call-contracts', [
 				{ certainty: Uncertain, loc: SourceRange.from(2, 1, 2, 9), function: 'f', broken: ['all(length(x) >= n) fails for x = c(1, 2, 3), n = 5'] }
 			]);
+			assertLinter('what a function asks through one that was looked at within a recursion', parser, 'b <- function(k) { stopifnot(k < 10); if(k > 5) a(k - 1) else k }\na <- function(n) b(n)\nb(3)\na(20)', 'call-contracts', [
+				{ certainty: Uncertain, loc: SourceRange.from(4, 1, 4, 5), function: 'a', broken: ['all(n < 10) fails for n = 20'] }
+			]);
 			assertLinter('a function of R written in C', parser, 'strsplit(1, "a")', 'call-contracts', [
 				{ certainty: Uncertain, loc: SourceRange.from(1, 1, 1, 16), function: 'strsplit', broken: ['is.character(x) fails for x = 1'] }
 			]);

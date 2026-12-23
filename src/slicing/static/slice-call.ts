@@ -2,21 +2,22 @@ import type { NodeToSlice } from './slicer-types';
 import type { VisitingQueue } from './visiting-queue';
 import type { UnusedDefaults } from './unused-defaults';
 import { guard } from '../../util/assert';
-import { envFingerprint, type Fingerprint } from './fingerprint';
+import type { Fingerprint } from './fingerprint';
 import { getAllLinkedFunctionDefinitions, LinkedFunctionResolver } from '../../dataflow/internal/linker';
 import {
 	type CallRuledOut,
 	type DataflowGraphVertexFunctionCall,
 	type DataflowGraphVertexFunctionDefinition,
 	type DataflowGraphVertexInfo,
-	DfgVertex
+	DfgVertex,
+	VertexType
 } from '../../dataflow/graph/vertex';
 import type { REnvironmentInformation } from '../../dataflow/environments/environment';
 import { type DataflowGraph, FunctionArgument, type ReadonlyOutgoingEdges } from '../../dataflow/graph/graph';
 import { Resolve } from '../../dataflow/environments/resolve-helper';
 import { DfEdge, EdgeType } from '../../dataflow/graph/edge';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { type BrandedIdentifier, ReferenceType } from '../../dataflow/environments/identifier';
+import { type BrandedIdentifier, Identifier, ReferenceType } from '../../dataflow/environments/identifier';
 import { callBoundInScope, retrieveActiveEnvironment } from '../../dataflow/internal/process/functions/call/built-in/built-in-function-definition';
 import { updatePotentialAddition } from './static-slicer';
 import type { DataflowInformation } from '../../dataflow/info';
@@ -99,16 +100,30 @@ function linkCallTargets(
 	}
 }
 
+/** The names {@link sliceForCall} looks up in the environment of a call: of whatever else it holds, the slice does not depend. */
+export function namesLookedUp(graph: DataflowGraph): ReadonlySet<BrandedIdentifier> {
+	const names = new Set(graph.verticesOfType(VertexType.FunctionCall).map(([, { name }]) => Identifier.getName(name)));
+	for(const [, { subflow }] of graph.verticesOfType(VertexType.FunctionDefinition)) {
+		for(const { name } of subflow.in) {
+			if(name !== undefined) {
+				names.add(Identifier.getName(name));
+			}
+		}
+	}
+	return names;
+}
+
 /**
  * Links the call `callerInfo` to the definitions it resolves to, or to the closures of its arguments if it resolves to none.
+ * @param printOf  - the fingerprint of an environment, see {@link namesLookedUp}
  * @param ruledOut - the methods the dispatch of the call does not run in this slice, beyond those it never runs
  * @param defaults - the defaults the slice does not need, told about the functions the call runs
  */
-export function sliceForCall(current: NodeToSlice, callerInfo: DataflowGraphVertexFunctionCall, { graph }: DataflowInformation, queue: VisitingQueue, ctx: ReadOnlyFlowrAnalyzerContext, ruledOut?: ReadonlySet<NodeId>, defaults?: UnusedDefaults): void {
+export function sliceForCall(current: NodeToSlice, callerInfo: DataflowGraphVertexFunctionCall, { graph }: DataflowInformation, queue: VisitingQueue, ctx: ReadOnlyFlowrAnalyzerContext, printOf: (env: REnvironmentInformation) => Fingerprint, ruledOut?: ReadonlySet<NodeId>, defaults?: UnusedDefaults): void {
 	const [functionCallTargets, activeEnvironment] = getAllFunctionCallTargetsForSlice(graph, callerInfo, current.baseEnvironment, ctx, ruledOut);
 	/* hashing the environment is expensive, so only a call that links something pays for it */
 	let fingerprint: Fingerprint | undefined;
-	const activeEnvironmentFingerprint = () => fingerprint ??= activeEnvironment === current.baseEnvironment ? current.envFingerprint : envFingerprint(activeEnvironment);
+	const activeEnvironmentFingerprint = () => fingerprint ??= activeEnvironment === current.baseEnvironment ? current.envFingerprint : printOf(activeEnvironment);
 	if(functionCallTargets.size > 0) {
 		linkCallTargets(callerInfo.id, current.onlyForSideEffects, functionCallTargets, activeEnvironment, activeEnvironmentFingerprint, queue, defaults);
 		return;
@@ -158,6 +173,15 @@ export function ruledOutInSlice(perCall: readonly CallRuledOut[], enclosing: Nod
 		}
 	}
 	return common;
+}
+
+/** The calls {@link ruledOutInSlice} looks for in the slice, whether the dispatch is decided for them or, as for a `do.call`, not. */
+export function callsDecidingInSlice(perCall: readonly CallRuledOut[], enclosing: NodeId | undefined, graph: DataflowGraph): NodeId[] {
+	const { idMap } = graph;
+	return enclosing === undefined || idMap === undefined ? [] : Dataflow.sourcesOf(graph, enclosing, EdgeType.Calls).flatMap(caller => {
+		const within = perCall.find(p => p.call === caller)?.within;
+		return [caller, ...within === undefined ? [] : callsDecidingInSlice(within, RNode.strictlyEnclosingFunction(caller, idMap), graph)];
+	});
 }
 
 /**

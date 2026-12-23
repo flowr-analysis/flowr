@@ -238,6 +238,14 @@ describe('Inspect Function Guards Query', withTreeSitter(parser => {
 	guards('g <- function(y) if(is.null(y)) y else g(NULL); f <- function(x) { g(x); 1 }', '');
 	guards('g <- function(y = c("u", "v")) { y <- match.arg(y); y }; f <- function(x) { g(x); 1 }', 'succeeds(match.arg(x, c("u", "v")))');
 
+	/* each call in between lengthens what is handed on, so that ends as well */
+	test(label('a long chain of functions', ['name-normal'], ['other']), async() => {
+		const chain = Array.from({ length: 40 }, (_, i) => `f${i} <- function(n) if(n <= 0) 1 else f${i + 1}(n - 1)`);
+		const found = await guardsOfF(parser, ['f40 <- function(n) { stopifnot(is.numeric(n)); n }', ...chain.reverse()].join('\n'));
+		assert.isNotEmpty(found?.clauses);
+		assert.isBelow(Math.max(...found?.clauses.map(c => c.rendered.length) ?? []), 2000);
+	});
+
 	/* redefinitions */
 	guards('is.numeric <- function(x) TRUE; f <- function(x) { if(!is.numeric(x)) stop("n"); 1 }', '');
 	guards('stop <- function(...) NULL; f <- function(x) { if(!is.character(x)) stop("n"); 1 }', '');

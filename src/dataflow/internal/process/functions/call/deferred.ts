@@ -10,6 +10,9 @@ import { type DataflowGraphVertexFunctionDefinition, DfgVertex, VertexType } fro
 import type { ControlFlowGraph } from '../../../../../control-flow/control-flow-graph';
 import { firstOnSomePath, reachableFrom, reachableTo, someAlwaysBefore } from '../../../../../control-flow/happens-before';
 import { RSymbol } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
+import { RBinaryOp } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
+import { RUnaryOp } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-unary-op';
+import { RAccess } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RString } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { getAllLinkedFunctionDefinitions, linkCallToFunctions } from '../../../linker';
 import { RFunctionDefinition } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
@@ -71,6 +74,8 @@ function touchedWithin<Info>(expr: NodeId, idMap: AstIdMap<Info & ParentInformat
 			} else if(RFunctionCall.isNamed(inner)) {
 				callees.add(inner.functionName.info.id);
 				touched.push({ call: true, id: inner.info.id, name: Identifier.getName(inner.functionName.content) });
+			} else if(RBinaryOp.is(inner) || RUnaryOp.is(inner) || RAccess.is(inner)) {
+				touched.push({ call: true, id: inner.info.id, name: Identifier.getName(Identifier.make(inner.operator)) });
 			} else if(RSymbol.is(inner) && !callees.has(inner.info.id)) {
 				touched.push({ call: false, id: inner.info.id, name: Identifier.getName(inner.content) });
 			} else if(RString.is(inner)) {
@@ -106,6 +111,16 @@ function namesWithin<Info>(expr: NodeId, graph: DataflowGraph, idMap: AstIdMap<I
 	return names;
 }
 
+/** The calls running the closures `id` is in within `owner`, which is where `owner` gets to `id`. */
+export function callsRunningClosuresAround(id: NodeId, owner: NodeId | undefined, graph: DataflowGraph, idMap: AstIdMap): NodeId[] {
+	const calls: NodeId[] = [];
+	let closure = RNode.findEnclosing(id, idMap, RFunctionDefinition.is);
+	for(; closure !== undefined && closure !== owner; closure = RNode.strictlyEnclosingFunction(closure, idMap)) {
+		calls.push(...Dataflow.sourcesOf(graph, closure, EdgeType.Calls));
+	}
+	return closure === owner ? calls : [];
+}
+
 /** An expression R evaluates at a time we cannot pin down: the body a `delayedAssign` binds, forced at some later read of the name, or a promise a closure carries past the call that created it. */
 export const Deferred = {
 	/** The `eval.env` a `delayedAssign` is handed. */
@@ -130,12 +145,17 @@ export const Deferred = {
 		const calls = viaClosures
 			? Dataflow.sourcesOf(graph, binding, EdgeType.DefinesOnCall | EdgeType.DefinedByOnCall).filter(r => !readSet.has(r))
 			: [];
-		if(reads.length < 2) {
-			return reads.concat(calls);
-		}
 		/* the reads of a parameter all sit in its function, which is where the walk can stay */
 		const parameter = graph.idMap?.get(binding)?.info.parent;
 		const owner = graph.getVertex(graph.idMap?.get(parameter ?? '')?.info.parent ?? '');
+		if(owner !== undefined && graph.idMap !== undefined) {
+			for(const read of reads) {
+				calls.push(...callsRunningClosuresAround(read, owner.id, graph, graph.idMap));
+			}
+		}
+		if(reads.length < 2) {
+			return reads.concat(calls);
+		}
 		const first = firstOnSomePath(cfg, readSet, DfgVertex.isFunctionDefinition(owner) && NodeId.normalize(binding) in owner.params ? owner.subflow.graph : undefined);
 		return reads.filter(r => first.has(r)).concat(calls);
 	},

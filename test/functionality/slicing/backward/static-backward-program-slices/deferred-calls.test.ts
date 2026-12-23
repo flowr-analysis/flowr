@@ -77,7 +77,13 @@ describe('Deferred arguments checked against R', withTreeSitter(parser => {
 		['default writing a local of the body', 'f <- function(n = (k <- 3)) { k <- 1; n; k }\nprint(f())'],
 		['default assigning a local of the body', 'f <- function(n = assign("k", 3)) { k <- 1; force(n); k }\nprint(f())'],
 		['default writing what the body writes after', 'f <- function(n = (k <- 3)) { k <- 1; n; k <- 2; k }\nprint(f())', 'k <- 1'],
-		['default forced under a condition', 'f <- function(a, n = { k <- 3; 5 }) { k <- 1; if(a) m <- n + 1; k }\nprint(f(TRUE))']
+		['default forced under a condition', 'f <- function(a, n = { k <- 3; 5 }) { k <- 1; if(a) m <- n + 1; k }\nprint(f(TRUE))'],
+		['default forced by a closure', 'f <- function(n = { k <- 3; 5 }) {\n  k <- 1\n  g <- function() n + 1\n  z <- g()\n  k\n}\nprint(f())', 'z <- g()'],
+		['default forced by a nested closure', 'f <- function(n = (k <- 3)) {\n  k <- 1\n  g <- function() { h <- function() n; h() }\n  g()\n  k\n}\nprint(f())'],
+		['default forced by an apply', 'f <- function(n = (k <- 3)) {\n  k <- 1\n  sapply(1:2, function(i) n)\n  k\n}\nprint(f())'],
+		['default a closure never called reads', 'f <- function(n = (k <- 3)) {\n  k <- 1\n  g <- function() n\n  k\n}\nprint(f())', 'function() n'],
+		['operator method writing within a promise', 'Ops.foo <- function(e1, e2) { y <<- 9; 4 }\nq <- structure(1, class = "foo")\nf <- function(a) {\n  y <<- 1\n  a\n  y\n}\ny <- 2\nprint(f(q * 2))'],
+		['error in an argument never evaluated', 'g <- function(v) stop("a")\nh <- function(x) 5\nz <- 1 + h(g(3))\ny <- 2\nprint(y)', 'stop']
 	];
 	for(const [name, code, dropped] of cases) {
 		assertSliceMatchesR(parser, name, code, { dropped });

@@ -10,7 +10,10 @@ import { isNotUndefined } from '../../util/assert';
 import { expensiveTrace } from '../../util/log';
 import { type BuiltIn, NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { type BrandedIdentifier, type InGraphIdentifierDefinition, hasEnvState, Identifier, type IdentifierDefinition, type IdentifierReference, isReferenceType, ReferenceType } from '../environments/identifier';
-import type { DataflowFunctionFlowInformation, DataflowGraph } from '../graph/graph';
+import { type DataflowFunctionFlowInformation, type DataflowGraph, FunctionArgument } from '../graph/graph';
+import { FnSig } from '../environments/built-in-props';
+import { callFnProps } from '../environments/query-fn-props';
+import { Ternary } from '../../util/logic';
 import type { AstIdMap, ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { dataflowLogger } from '../logger';
 import { ControlFlowEdgeTypes, DfEdge, EdgeType } from '../graph/edge';
@@ -348,14 +351,15 @@ function linkFieldWritesOnCall(graph: DataflowGraph, id: NodeId, fnId: NodeId, s
 	}
 }
 
-/** Whether an error raised by the call `from` still leaves the expression it is written in (the whole program for `undefined`): redoes what a `stop` written at that spot would have done, since we only learn a callee always throws after linking it here. */
-export function errorEscapes(from: NodeId, expression: NodeId | undefined, idMap: AstIdMap, graph: DataflowGraph): boolean {
+/** Whether an error raised by the call `from` still leaves the expression it is written in (the whole program for `undefined`): redoes what a `stop` written at that spot would have done, since we only learn a callee always throws after linking it here. With `throughForced`, it also leaves what the built-ins around it always evaluate, as the value of an `x <- f()`. */
+export function errorEscapes(from: NodeId, expression: NodeId | undefined, idMap: AstIdMap, graph: DataflowGraph, throughForced = false): boolean {
 	for(let node = raisedAt(from, idMap, graph); node !== undefined && node.info.id !== expression;) {
 		const parent = RNode.directParent(node, idMap);
 		if(parent === undefined) {
 			return true;
 		}
-		if(!errorPassesThrough(parent, node.info.id, graph)) {
+		const passes = !(throughForced && RFunctionCall.is(parent)) && errorPassesThrough(parent, node.info.id, graph);
+		if(!passes && !(throughForced && raisesFromForced(parent, node.info.id, graph))) {
 			return false;
 		}
 		node = parent;
@@ -370,6 +374,16 @@ function raisedAt(from: NodeId, idMap: AstIdMap, graph: DataflowGraph): RNode<Pa
 	}
 	const handler = Dataflow.sourcesOf(graph, from, EdgeType.Calls).map(c => idMap.get(c)).find(RArgument.is);
 	return handler === undefined ? NodeId.nodeOf(from, idMap) : RNode.directParent(handler, idMap);
+}
+
+/** Whether `parent` is a call of a built-in stating that it always evaluates its argument `child`, and does not handle its errors. */
+function raisesFromForced(parent: RNode<ParentInformation>, child: NodeId, graph: DataflowGraph): boolean {
+	const call = graph.getVertex(parent.info.id);
+	if(!DfgVertex.isFunctionCall(call) || DfgVertex.hasOrigin(call, BuiltInProcName.Try)) {
+		return false;
+	}
+	const at = call.args.findIndex(a => FunctionArgument.getReference(a) === child);
+	return at >= 0 && FnSig.forcing(callFnProps(call.id, graph)?.sig, call.args.length)?.[at] === Ternary.Always;
 }
 
 /** Whether an error raised within the child `child` of `parent` is sure to be raised by `parent` as well. */

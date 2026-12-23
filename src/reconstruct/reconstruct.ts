@@ -236,6 +236,7 @@ function reconstructRepeatLoop(loop: RRepeatLoop<ParentInformation>, body: Code,
 	return reconstructBodyWithHeader({ line: 'repeat', indent: 0 }, body, '{}');
 }
 
+/** Without its braces, an `if` in the first branch would take the `else`, and a branch left empty would print its `NULL`. */
 function reconstructIfThenElse(ifThenElse: RIfThenElse<ParentInformation>, condition: Code, then: Code, otherwise: Code | undefined, config: ReconstructionConfiguration): Code {
 	otherwise ??= [];
 	if(then.length === 0 && otherwise.length === 0) {
@@ -247,11 +248,14 @@ function reconstructIfThenElse(ifThenElse: RIfThenElse<ParentInformation>, condi
 			return [];
 		}
 	} else if(otherwise.length === 0 || then.length === 0) {
-		const [body, suffix] = otherwise.length === 0 ? [then, ''] : [otherwise, ' { } else'];
+		const [body, suffix] = otherwise.length === 0 ? [then, ''] : [otherwise, ' invisible() else'];
 		return isSelected(config, ifThenElse)
 			? reconstructBodyWithHeader({ line: `if(${reconstructableSource(ifThenElse.condition)})${suffix}`, indent: 0 }, body, '{}')
 			: body;
 	} else {
+		if(ifThenElse.then.grouping !== undefined && !isSelected(config, ifThenElse.then) && then[0].line !== '{') {
+			then = then.length === 1 ? plain(`{ ${then[0].line} }`) : [...plain('{'), ...indentBy(then, 1), ...plain('}')];
+		}
 		const thenRemainder = indentBy(then.slice(1), 1);
 		if(thenRemainder.length > 0) {
 			if(!thenRemainder[thenRemainder.length - 1].line.trim().endsWith('else')) {
@@ -327,14 +331,11 @@ function isHandedToACall(definition: RFunctionDefinition<ParentInformation>): bo
 	return definition.info.role === RoleInParent.FunctionCallArgument || definition.info.role === RoleInParent.ArgumentValue;
 }
 
-/** a definition handed to a call the slice drops is gone with it, even if the call sits in kept code: `tryCatch(return(1), error = function(e) 2)` */
-function handedToUnselectedCall(definition: RFunctionDefinition<ParentInformation>, config: ReconstructionConfiguration): boolean {
-	if(!isHandedToACall(definition)) {
-		return false;
-	}
+/** whether the slice keeps what takes the definition, a call or an assignment, as otherwise it is gone with it, even in kept code: `tryCatch(return(1), error = function(e) 2)` */
+function isTakenBySelected(definition: RFunctionDefinition<ParentInformation>, config: ReconstructionConfiguration): boolean {
 	for(const parent of RNode.iterateParents(definition, config.fullAst.idMap)) {
-		if(RFunctionCall.is(parent)) {
-			return !isSelected(config, parent);
+		if(!RArgument.is(parent)) {
+			return !RExpressionList.is(parent) && isSelected(config, parent);
 		}
 	}
 	return false;
@@ -352,7 +353,7 @@ function reconstructFunctionDefinition(
 		const selected = isSelected(config, definition);
 		if(empty && selected) { // give function stub
 			return plain(`${definition.lexeme}(${definition.parameters.map(parameterSource).join(', ')}) { }`);
-		} else if(!selected && (!hasSelectedAncestor(definition, config) || (empty && handedToUnselectedCall(definition, config)))) {
+		} else if(!selected && !(empty ? isTakenBySelected : hasSelectedAncestor)(definition, config)) {
 			return isHandedToACall(definition) ? [] : body;
 		}
 	}
@@ -455,7 +456,7 @@ function reconstructCallOfBlock(call: RNamedFunctionCall<ParentInformation>, arg
 			return plain(a.name === undefined ? value : `${RNode.ownLexeme(a.name) ?? ''} = ${value}`);
 		}
 		const block = args[i];
-		const body = block === EmptyArgument || block.length === 0 ? plain('{}') : block;
+		const body = block === EmptyArgument || block.length === 0 ? plain('invisible()') : block;
 		return a.name === undefined ? body : [{ ...body[0], line: `${RNode.ownLexeme(a.name) ?? ''} = ${body[0].line}` }, ...body.slice(1)];
 	});
 	const lines: PrettyPrintLine[] = [{ line: `${RNode.ownLexeme(call.functionName) ?? reconstructableSource(call.functionName)}(`, indent: 0 }];

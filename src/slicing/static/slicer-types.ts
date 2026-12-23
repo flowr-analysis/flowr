@@ -14,6 +14,8 @@ export interface NodeToSlice {
 	readonly envFingerprint:     string
 	/** if we add a function call, we may need it only for its side effects (e.g., a redefinition of a global variable), if so, 'returns' links will not be traced */
 	readonly onlyForSideEffects: boolean
+	/** what a construct like `if` decides needs its condition, but not what its branches return */
+	readonly onlyForControl?:    boolean
 }
 
 /**

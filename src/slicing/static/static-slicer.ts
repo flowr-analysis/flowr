@@ -214,7 +214,7 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 	}
 
 	function processNode(current: NodeToSlice = queue.next()): void {
-		const { baseEnvironment, id, onlyForSideEffects, envFingerprint: baseEnvFingerprint } = current;
+		const { baseEnvironment, id, onlyForSideEffects, onlyForControl, envFingerprint: baseEnvFingerprint } = current;
 		const currentInfo = graph.get(id, true);
 		if(currentInfo === undefined) {
 			slicerLogger.warn(`id: ${id} must be in graph but can not be found, keep in slice to be sure`);
@@ -265,7 +265,7 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 		const plain = DfgVertex.isUse(currentVertex) || DfgVertex.isValue(currentVertex);
 		for(const cd of currentVertex.cds?.filter(cd => !(plain && cd.byPromise) && !queue.hasId(cd.id)) ?? []) {
 			if(!topLevel || (idMap.get(cd.id)?.info.nest ?? 0) >= minNesting) {
-				queue.add(cd.id, baseEnvironment, baseEnvFingerprint, false);
+				queue.add(cd.id, baseEnvironment, baseEnvFingerprint, false, !forward && !cd.byPromise);
 			}
 		}
 		if(onlyForSideEffects && holders.has(id)) {
@@ -304,7 +304,7 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 			}
 		}
 		/* what the condition of a loop changes depends on how often it runs, and so on its value */
-		const loop = onlyForSideEffects ? loopOfCondition(id, idMap) : undefined;
+		const loop = onlyForSideEffects || DfgVertex.isVariableDefinition(currentVertex) ? loopOfCondition(id, idMap) : undefined;
 		if(loop !== undefined) {
 			enqueue(loop, baseEnvironment, baseEnvFingerprint);
 		}
@@ -345,7 +345,7 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 			}
 			visitedIn.add(baseEnvFingerprint);
 		}
-		if(!onlyForSideEffects && handleReturns(id, queue, currentEdges, baseEnvFingerprint, baseEnvironment)) {
+		if(!onlyForSideEffects && handleReturns(id, queue, currentEdges, baseEnvFingerprint, baseEnvironment, onlyForControl ? graph : undefined)) {
 			return;
 		}
 		for(const [target, e] of currentEdges) {

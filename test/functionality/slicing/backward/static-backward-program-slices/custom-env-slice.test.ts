@@ -90,7 +90,7 @@ describe('Custom Environment Slicing', { concurrent: false }, withShell(shell =>
 			shell,
 			[newEnv, flagSample, 'if (flag) {', `  ${assignX1}`, '} else {', `  ${assignX2}`, '}', getX].join('\n'),
 			['8@get'],
-			[newEnv, flagSample, `if(flag) { ${assignX1} } else`, `{ ${assignX2} }`, getX].join('\n')
+			[newEnv, flagSample, `if(flag) { ${assignX1} } else`, assignX2, getX].join('\n')
 		);
 
 		keepsAll('chained get-assign-get slice: full chain across two envs preserved', ['dynamic-environment-resolution', 'environment-sharing', 'name-created-resolved'],

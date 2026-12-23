@@ -257,8 +257,8 @@ cat("dump:", magick::image_write(img, format="jpg"))
 		counterexample('R4-B5-nested-suppress', 'con <- file("o.txt", "w")\nsink(con, type = "message")\nsuppressMessages(suppressWarnings({ message("a"); warning("w") }))\nmessage("visible")\nsink(type = "message")\nclose(con)', '6@close', 'con <- file("o.txt", "w")\nsink(con, type = "message")\nsuppressMessages(suppressWarnings({ message("a"); warning("w") }))\nmessage("visible")\nsink(type = "message")\nclose(con)');
 		counterexample('R4-B6-function-literal', 'sink("o.txt")\nfunction(x) x\nsink()', '3@sink', 'sink("o.txt")\nfunction(x) x\nsink()');
 		counterexample('R4-B6b-eval-quote', 'sink("o.txt")\neval(quote(5))\nsink()', '3@sink', 'sink("o.txt")\neval(quote(5))\nsink()');
-		counterexample('R4-B7-else-value', 'sink("o.txt")\nif(FALSE) 1 else 2\nsink()', '3@sink', 'sink("o.txt")\nif(FALSE) { } else 2\nsink()');
-		counterexample('R4-B7b-else-if-value', 'sink("o.txt")\nif(FALSE) 1 else if(FALSE) 2 else sum(1, 2)\nsink()', '3@sink', 'sink("o.txt")\nif(FALSE) { } else if(FALSE) { } else sum(1, 2)\nsink()');
+		counterexample('R4-B7-else-value', 'sink("o.txt")\nif(FALSE) 1 else 2\nsink()', '3@sink', 'sink("o.txt")\nif(FALSE) invisible() else 2\nsink()');
+		counterexample('R4-B7b-else-if-value', 'sink("o.txt")\nif(FALSE) 1 else if(FALSE) 2 else sum(1, 2)\nsink()', '3@sink', 'sink("o.txt")\nif(FALSE) invisible() else if(FALSE) invisible() else sum(1, 2)\nsink()');
 		counterexample('R4-B8-print-closure', 'f <- function() 1\nsink("o.txt")\nprint(f)\nsink()', '4@sink', 'f <- function() 1\nsink("o.txt")\nprint(f)\nsink()');
 		counterexample('R4-B8b-autoprint-closure', 'sink("o.txt")\nf <- function(x) { y <- x + 1; y }\nf\nsink()', '4@sink', 'sink("o.txt")\nf <- function(x) {\n        y <- x + 1\n        y\n    }\nf\nsink()');
 		counterexample('R5-B1-custom-class-handler', 'sink("o.txt")\ntryCatch(stop(errorCondition("m", class = "my")), my = function(e) cat("my\\n"))\nsink()', '3@sink', 'sink("o.txt")\ntryCatch(stop(errorCondition("m", class = "my")), my = function(e) cat("my\\n"))\nsink()');

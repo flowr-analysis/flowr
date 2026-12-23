@@ -29,9 +29,11 @@ if(y) {
 } else {
   x <- 4
 }
-print(x)`, ['11@x'], `if(y) { if(z) { x <- 3 } else 
-    { x <- 2 } } else 
-{ x <- 4 }
+print(x)`, ['11@x'], `if(y) { 
+        if(z) { x <- 3 } else
+        x <- 2
+    } else 
+x <- 4
 x`);
 
 		// we don't expect to be smart about loops other than repeat at the moment, see https://github.com/flowr-analysis/flowr/issues/804
@@ -510,6 +512,37 @@ describe('Control flow checked against R', withTreeSitter(parser => {
 			['what the loop leaves with', 'x <- 1\nrepeat {\n  if(x > 5) {\n    x <- 100\n    z <- 3\n    break\n  }\n  x <- x + 1\n}\nprint(x)', 'z <- 3']
 		];
 		for(const [name, code, dropped] of jumps) {
+			assertSliceMatchesR(parser, name, code, { dropped });
+		}
+	});
+
+	describe('A branch kept for what it decides leaves out what it returns', () => {
+		const branches: readonly (readonly [name: string, code: string, dropped?: string])[] = [
+			['last statement', 'b <- 0\nk <- sum(1:2)\nif(k > 0) {\n  b <- 2\n  z <- 7\n}\nprint(b)', 'z <- 7'],
+			['what the last statement reads', 'x <- 1:10\nw <- rev(x)\nn <- 0\nif(length(x) > 3) {\n  n <- length(x)\n  l <- paste(w)\n}\nprint(n)', 'w <- rev(x)'],
+			['every branch', 'b <- 0\nk <- sum(1:2)\nif(k > 5) {\n  z <- 7\n} else if(k > 1) {\n  b <- 2\n  z <- 7\n} else {\n  b <- 9\n  z <- 7\n}\nprint(b)', 'z <- 7'],
+			['within a loop', 's <- 0\nfor(i in 1:4) {\n  if(i > 1) {\n    s <- s + i\n    z <- i\n  }\n}\nprint(s)', 'z <- i'],
+			['blocks of a switch', 'b <- 0\nk <- sum(1:2)\nswitch(k, { z <- 7 }, { z <- 7 }, {\n  b <- 2\n  z <- 7\n})\nprint(b)', 'z <- 7'],
+			['arguments of a switch, printed as written', 'v <- 0\nfor(i in 1:5) switch(as.character(i), "3" = break, v <- v + i)\nprint(i)'],
+			['the value as well', 'b <- 0\nk <- sum(1:2)\nr <- if(k > 0) {\n  b <- 2\n  7\n} else 3\nprint(b + r)'],
+			['a jump of a function called last', 'g <- function(x) if(x < -1) stop("neg")\nf <- function(x) {\n  if(x < 0) {\n    w <- 1\n    g(x)\n  }\n  x\n}\nprint(tryCatch(f(-3), error = function(e) 5))', 'w <- 1'],
+			['no dangling else', 'a <- sum(7)\nb <- sum(0)\ny <- 0\nif(a > 5) {\n  if(b > 1) {\n    y <- 1\n    z <- 7\n  }\n} else {\n  y <- 7\n}\nprint(y)', 'z <- 7'],
+			['function defined in a block', 'o <- function(n) {\n  k <- function(a) a * 2\n  n\n}\nprint(o(3))', 'function(a)'],
+			['function defined in a loop', 's <- 0\nfor(i in 1:3) {\n  h <- function() i\n  s <- s + i\n}\nprint(s)', 'function()']
+		];
+		for(const [name, code, dropped] of branches) {
+			assertSliceMatchesR(parser, name, code, { dropped });
+		}
+	});
+
+	describe('What the condition of a loop changes depends on the exits of the loop', () => {
+		const loops: readonly (readonly [name: string, code: string, dropped?: string])[] = [
+			['break', 's <- 0\nwhile({ s <- s + 1; TRUE }) {\n  z <- 3\n  if(s > 4) break\n}\nprint(s)', 'z <- 3'],
+			['break on another variable', 's <- 0\nt <- 0\nwhile((s <- s + 1) < 9) {\n  t <- t + 2\n  if(t > 4) break\n}\nprint(s)'],
+			['return', 's <- 0\ng <- function() {\n  while({ s <<- s + 1; TRUE }) if(s > 4) return(invisible(1))\n}\ng()\nprint(s)'],
+			['next', 's <- 0\nwhile({ s <- s + 1; s < 9 }) if(s %% 2 == 0) next\nprint(s)', 'next']
+		];
+		for(const [name, code, dropped] of loops) {
 			assertSliceMatchesR(parser, name, code, { dropped });
 		}
 	});

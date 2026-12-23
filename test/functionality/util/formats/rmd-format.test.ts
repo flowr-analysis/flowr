@@ -385,7 +385,8 @@ kept()
 			['keeps what is bound before the error', ['x <- 1', 'stop("a")', 'print(x)'], ['x <- 1', 'print(x)']],
 			['runs what follows the error', ['stop("a")', 'x <- 1', 'print(x)'], ['x <- 1', 'print(x)']],
 			['adds no code of its own', ['undefined_fn()', 'x <- 1', 'print(x)'], ['x <- 1', 'print(x)']],
-			['keeps the binding a failing one does not replace', ['x <- 1', 'x <- stop("a")', 'print(x)'], ['x <- 1', 'x <- stop("a")', 'print(x)']]
+			['keeps the binding a failing one does not replace', ['x <- 1', 'x <- stop("a")', 'print(x)'], ['x <- 1', 'x <- stop("a")', 'print(x)']],
+			['keeps the binding a failing call does not replace', ['g <- function(v) stop("a")', 'x <- 1', 'x <- 1 + g(3)', 'print(x)'], ['g <- function(v) stop("a")', 'x <- 1', 'x <- 1 + g(3)', 'print(x)']]
 		])('a chunk %s', async(_, code, expected) => {
 			const analyzer = await new FlowrAnalyzerBuilder().setParser(parser).build();
 			analyzer.addFile(new FlowrInlineTextFile('foo.Rmd', chunk('{r, error=TRUE}', code.join('\n'))));

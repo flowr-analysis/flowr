@@ -37,6 +37,7 @@ import { readByEvaluatedCode } from './evaluated-code';
 import { isTemplate, rewrittenDefinitions } from './rewritten-definitions';
 import { DemandSolver } from '../../util/fixpoint';
 import { ProgramOrder } from '../internal/program-order';
+import { callsRunningClosuresAround } from '../internal/process/functions/call/deferred';
 
 /** How a function treats its parameters: R hands arguments over as promises, so a parameter is strict when calling the function is enough to force it. */
 export interface FunctionStrictness {
@@ -636,15 +637,7 @@ function forcingPointsOf(params: readonly NodeId[], graph: DataflowGraph, idMap:
 		for(const read of element ? [param] : Dataflow.sourcesOf(graph, param, global ? EdgeType.Reads | EdgeType.DefinedByOnCall : EdgeType.Reads)) {
 			found.push(read, ...global ? callersOf(read, graph, idMap) : []);
 			/* only a closure within the function owning the parameter captures it, a read elsewhere is no call of one */
-			const closures: NodeId[] = [];
-			let closure = RNode.findEnclosing(read, idMap, RFunctionDefinition.is);
-			while(closure !== undefined && closure !== owner) {
-				closures.push(closure);
-				closure = RNode.strictlyEnclosingFunction(closure, idMap);
-			}
-			if(closure === owner) {
-				found.push(...closures.flatMap(c => Dataflow.sourcesOf(graph, c, EdgeType.Calls)));
-			}
+			found.push(...callsRunningClosuresAround(read, owner, graph, idMap));
 			/* a read that is an argument hands the promise on */
 			for(const holder of Dataflow.sourcesOf(graph, read, EdgeType.Argument)) {
 				const call = graph.getVertex(holder);

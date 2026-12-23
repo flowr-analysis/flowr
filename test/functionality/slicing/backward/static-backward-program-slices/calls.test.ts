@@ -267,7 +267,7 @@ describe('Calls', { concurrent: false }, withShell(shell => {
 			shell, 'a <- function() { function(b) { if(FALSE) { x <<- b } } }\ny <- 5\nx <- 2\na()(y)\ncat(x)', ['5@x'], 'x <- 2\nx');
 
 		assertSliced(label('Must work with nested globals and maybe assignments', ['name-normal', ...BuiltInOperators.byName['<-'].capabilities, 'normal-definition', 'formals-named', 'if', 'call-normal', ...BuiltInOperators.byName['>'].capabilities, 'numbers', ...BuiltInOperators.byName['<<-'].capabilities, 'return-value-of-assignments', 'resolve-arguments', 'lexicographic-scope', 'newlines', 'unnamed-arguments', 'closures']),
-			shell, 'a <- function() { function(b) { if(runif() > .5) { x <<- b } } }\ny <- 5\nx <- 2\na()(y)\ncat(x)', ['5@x'], 'a <- function() function(b) if(runif() > .5) { x <<- b }\ny <- 5\nx <- 2\na()(y)\nx');
+			shell, 'a <- function() { function(b) { if(runif() > .5) { x <<- b } } }\ny <- 5\nx <- 2\na()(y)\ncat(x)', ['5@x'], 'a <- function() function(b) if(runif() > .5) x <<- b\ny <- 5\nx <- 2\na()(y)\nx');
 		assertSliced(label('A caller local is no binding of a global function', localCaps), shell, 'v <- 5\nf <- function() { v <- 1; g() }\ng <- function() v\nr <- f()\nprint(r)', ['5@print'], 'v <- 5\nf <- function() g()\ng <- function() v\nr <- f()\nprint(r)');
 		assertSliced(label('A global read through a nested call sees the value at the call', localCaps), shell, 'x <- 1\ng <- function() x\nf <- function() g()\nr <- f()\nx <- 2\nprint(r)', ['6@print'], 'x <- 1\ng <- function() x\nf <- function() g()\nr <- f()\nprint(r)');
 		assertSliced(label('A caller local is not needed by a global function that does not read it', localCaps), shell, 'f <- function() { v <- 1; g() }\ng <- function() 3\nr <- f()\nprint(r)', ['4@print'], 'f <- function() g()\ng <- function() 3\nr <- f()\nprint(r)', { expectedOutput: '[1] 3', expectedSliceOutput: '[1] 3' });
@@ -385,7 +385,7 @@ if(y) {
    assign("a", function() 1)
 }
 a()`, ['5@a'], `a <- \\() 2
-if(y) { assign("a", function() 1) }
+if(y) assign("a", function() 1)
 a()`, { minRVersion: MIN_VERSION_LAMBDA });
 		});
 		describe('DelayedAssign', () => {
@@ -626,7 +626,7 @@ a()`, { minRVersion: MIN_VERSION_LAMBDA });
 			assertSliced(label('Slice for initial x should return noting else', caps), shell, code, ['1@x'], 'x <- 3', { expectedOutput: '[1] 4' });
 			assertSliced(label('Slice for first condition', caps), shell, code, ['3@x'], 'x <- 3\nx');
 			assertSliced(label('Slice for last x', caps),
-				shell, code, ['8@x'], 'x <- 3\nif(x == 3) { \n        x <- 4\n        y <- 2\n    } else \n{ x <- y <- 3 }\nx');
+				shell, code, ['8@x'], 'x <- 3\nif(x == 3) { x <- 4 } else\nx <- y <- 3\nx');
 		});
 		describe('Apply Functions', () => {
 			const applyCaps: FlowrCapabilityId[] = ['name-normal', ...BuiltInOperators.byName['<-'].capabilities, 'numbers', 'normal-definition', 'newlines', 'unnamed-arguments', 'call-normal', 'implicit-return'];

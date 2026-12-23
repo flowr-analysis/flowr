@@ -31,6 +31,8 @@ import { callFnProps } from '../../dataflow/environments/query-fn-props';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
+import { RIfThenElse } from '../../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
+import { RExpressionList } from '../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { AmbientStateName, MessageSinks } from '../../dataflow/environments/ambient-state-name';
 
 const NoCallTargets: ReadonlySet<DataflowGraphVertexInfo> = new Set();
@@ -273,14 +275,22 @@ export function includeCalleesOfDefinition(fnDefId: NodeId, graph: DataflowGraph
 	return added;
 }
 
+/** Whether `target` is a branch the reconstruction can leave out of the construct `from`, and which does not jump away from it. A call is printed with its arguments as written, but for the blocks among them. */
+function isBranchCompleting(target: NodeId, from: NodeId, graph: DataflowGraph): boolean {
+	return (RIfThenElse.is(graph.idMap?.get(from)) || RExpressionList.is(graph.idMap?.get(target))) && Dataflow.hasEdge(graph, target, from, EdgeType.FlowEdge);
+}
+
 const PotentialFollowOnReturn = EdgeType.DefinesOnCall | EdgeType.DefinedByOnCall | EdgeType.Argument;
-/** Returns true if we found at least one return edge */
-export function handleReturns(from: NodeId, queue: VisitingQueue, currentEdges: ReadonlyOutgoingEdges, baseEnvFingerprint: Fingerprint, baseEnvironment: REnvironmentInformation): boolean {
+/**
+ * Returns true if we found at least one return edge
+ * @param decides - the graph if `from` is only needed for what it decides, which leaves out the branches it returns but for those jumping away, as they never complete
+ */
+export function handleReturns(from: NodeId, queue: VisitingQueue, currentEdges: ReadonlyOutgoingEdges, baseEnvFingerprint: Fingerprint, baseEnvironment: REnvironmentInformation, decides?: DataflowGraph): boolean {
 	if(![...currentEdges.values()].some(edge => DfEdge.includesType(edge, EdgeType.Returns))) {
 		return false;
 	}
 	for(const [target, edge] of currentEdges) {
-		if(DfEdge.includesType(edge, EdgeType.Returns)) {
+		if(DfEdge.includesType(edge, EdgeType.Returns) && (decides === undefined || !isBranchCompleting(target, from, decides))) {
 			queue.add(target, baseEnvironment, baseEnvFingerprint, false);
 		}
 	}

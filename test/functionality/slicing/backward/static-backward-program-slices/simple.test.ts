@@ -112,7 +112,7 @@ if(i > 3) {
 }
 cat(x)
     `, ['6@x'], `x <- 1
-if(i > 3) { x <- x * 2 }
+if(i > 3) x <- x * 2
 x`);
 
 		assertSliced(label('independent if-then with extra requirements', ['name-normal', 'if', 'newlines', 'unnamed-arguments', 'numbers', ...BuiltInOperators.byName['<-'].capabilities, 'function-calls', ...BuiltInOperators.byName['*'].capabilities, 'precedence']),
@@ -125,7 +125,7 @@ if(i > 3) {
 print(x)
     `, ['7@x'], `x <- 1
 i <- 3
-if(i > 3) { x <- x * 2 }
+if(i > 3) x <- x * 2
 x`, {
 				expectedOutput: '[1] 1'
 			});

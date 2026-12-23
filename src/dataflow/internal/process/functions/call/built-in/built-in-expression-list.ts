@@ -777,9 +777,9 @@ export function processExpressionList<OtherInfo>(
 			calledEnvs.push(...printMethodsOf(processed.entryPoint, environment, nextGraph, { graph: nextGraph, idMap, ctx: data.ctx, environment }));
 		}
 		for(const c of calledEnvs) {
-			if(c.propagateExitPoints.length > 0 && errorEscapes(c.functionCall, expression.info.id, idMap, nextGraph)) {
-				(processed.exitPoints as Writable<ExitPoint[]>).push(...c.propagateExitPoints);
-			}
+			/* an error which only may be raised stays with the expression it is written in, as with `x <- f()` */
+			(processed.exitPoints as Writable<ExitPoint[]>).push(...c.propagateExitPoints.filter(e => errorEscapes(c.functionCall, expression.info.id, idMap, nextGraph)
+				|| (happensInEveryBranch(e.cds) && errorEscapes(c.functionCall, expression.info.id, idMap, nextGraph, true))));
 		}
 		for(const c of calledEnvs) {
 			if(c.calledBuiltIns !== undefined) {

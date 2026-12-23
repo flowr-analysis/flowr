@@ -168,6 +168,6 @@ result <- total`,
 			shell,
 			'x <- 1\ny <- 1\nif(x > 0) { y <- 2 }\nprint(y)',
 			['1@x'], ['4@y'],
-			'x <- 1\nif(x > 0) { y <- 2 }\ny');
+			'x <- 1\nif(x > 0) y <- 2\ny');
 	});
 }));

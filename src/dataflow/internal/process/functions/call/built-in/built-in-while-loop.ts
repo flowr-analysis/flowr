@@ -102,6 +102,8 @@ export function processWhileLoop<OtherInfo>(
 	linkCircularRedefinitionsWithinALoop(graph, produceNameSharedIdMap(nonLocalReads), body.out, body.environment);
 	linkAmbientStateWithinLoop(graph, bodyRead.concat(condition.in, condition.unknownReferences), body);
 	reapplyLoopExitPoints(body.exitPoints, body.in.concat(body.out, body.unknownReferences), graph);
+	/* a `next` still gets back to the condition, any other exit decides how often it runs */
+	reapplyLoopExitPoints(body.exitPoints.filter(e => e.type !== ExitPointType.Next), condition.out.concat(condition.in.filter(r => r.type === ReferenceType.Function)), graph);
 	/* as the while-loop always evaluates its condition */
 	graph.addEdge(rootId, condition.entryPoint, EdgeType.Reads);
 

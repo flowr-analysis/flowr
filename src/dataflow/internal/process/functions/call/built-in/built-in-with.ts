@@ -11,8 +11,8 @@ import type { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model'
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { type BrandedIdentifier, type IdentifierReference, Identifier, PkgName, ReferenceType } from '../../../../../environments/identifier';
-import { bindsForSure, envirOf, resolveArgToEnvirOrAmbiguous, routeWrittenToEnvir, signatureParamNames, unknownIfAmbiguous } from './built-in-envir-utils';
+import { type BrandedIdentifier, type IdentifierReference, hasEnvState, Identifier, PkgName, ReferenceType } from '../../../../../environments/identifier';
+import { bindsForSure, envirOf, resolveArgToEnvirOrAmbiguous, signatureParamNames, unknownIfAmbiguous } from './built-in-envir-utils';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { isPipedArgument, patchFunctionCall } from '../common';
 import { EdgeType } from '../../../../../graph/edge';
@@ -20,7 +20,7 @@ import type { DataflowGraph } from '../../../../../graph/graph';
 import { ControlFlow } from '../../../../control-flow';
 import { linkInputs } from '../../../../linker';
 import { REnvironment, type REnvironmentInformation } from '../../../../../environments/environment';
-import { keepReturnsInEval } from './built-in-local';
+import { evaluateInEnvir, keepReturnsInEval } from './built-in-local';
 import { getAliases } from '../../../../../eval/resolve/alias-tracking';
 
 /** Fallback formal parameter names for `with(data, expr, ...)` / `within(data, expr, ...)` when the signature database has no `base::with`. */
@@ -131,17 +131,7 @@ function evaluateWith<OtherInfo>(
 
 	const pipedData = isPipedArgument(dataArg, rootId, data);
 	const dfDataArg = pipedData ? DataflowInformation.initialize(rootId, data) : processDataflowFor(dataArg.value, data);
-	/* evaluate expr in the resolved env's scope so variable lookup uses envState */
-	const dfExpr = processDataflowFor(exprArg.value, { ...data, environment: envirResolution.envirData.environment });
-
-	/*
-	 * processSymbol puts symbol uses in unknownReferences without creating reads edges.
-	 * Explicitly link expr's unknown references against the envState so reads edges are
-	 * created for names that resolve there (e.g. `x` in `with(e, x)` -> assign).
-	 * References that cannot be resolved in envState are kept for the outer scope.
-	 */
-	const remainingFromExpr: IdentifierReference[] = [];
-	linkInputs(dfExpr.unknownReferences, envirResolution.envirData.environment, remainingFromExpr, dfExpr.graph, false);
+	const dfExpr = evaluateInEnvir(exprArg.value, envirResolution, rootId, data);
 
 	patchFunctionCall({
 		nextGraph:             dfDataArg.graph,
@@ -155,24 +145,12 @@ function evaluateWith<OtherInfo>(
 	const merged = dfDataArg.graph.mergeWith(dfExpr.graph);
 	const cfgEntry = ControlFlow.inSequence(merged, pipedData ? [dfExpr] : [dfDataArg, dfExpr], rootId);
 
-	const ingoing = dfDataArg.in.concat(
-		/* what the environment binds is read from it alone */
-		dfExpr.in.filter(r => !bindsForSure(envirResolution.envirData.environment.current, r)),
-		dfDataArg.unknownReferences,
-		remainingFromExpr,  /* unresolved expr refs propagate to outer scope */
-		[{ nodeId: rootId, name: name.content, cds: data.cds, type: ReferenceType.Function }]
-	);
-
+	const ingoing = dfDataArg.in.concat(dfExpr.in, dfDataArg.unknownReferences, dfExpr.unknownReferences, [{ nodeId: rootId, name: name.content, cds: data.cds, type: ReferenceType.Function }]);
 	merged.addEdge(rootId, envirResolution.envirNodeId, EdgeType.Reads);
-	let resultEnv = data.environment;
 	/* an environment is not copied, so the writes of `with` stay in it just like those of `within` */
-	if(dfExpr.out.length > 0) {
-		keepCallFor(dfExpr.out, merged, rootId);
-		const tempResult = { ...dfExpr, environment: data.environment, graph: merged };
-		resultEnv = routeWrittenToEnvir(tempResult, envirResolution, rootId, data.environment).environment;
-	}
+	keepCallFor(dfExpr.out, merged, rootId);
 
-	const result = withResult(dfDataArg, dfExpr, rootId, { graph: merged, cfgEntry, environment: resultEnv, in: ingoing });
+	const result = withResult(dfDataArg, dfExpr, rootId, { graph: merged, cfgEntry, environment: dfExpr.environment, in: ingoing });
 	return callsOpaque(dfExpr.graph, rootId) ? mayWriteInto(dataArg.value, result, rootId, data) : result;
 }
 
@@ -303,10 +281,14 @@ function mayWriteInto<OtherInfo>(
 	data:     DataflowProcessorInformation<OtherInfo & ParentInformation>
 ): DataflowInformation {
 	keepCallFor(result.out, result.graph, rootId);
-	if(!RSymbol.is(dataNode) || Resolve.byNameAndType(dataNode.content, result.environment, ReferenceType.Variable) === undefined) {
+	const held = RSymbol.is(dataNode) ? Resolve.byNameAndType(dataNode.content, result.environment, ReferenceType.Variable) : undefined;
+	if(!RSymbol.is(dataNode) || held === undefined) {
 		return result;
 	}
-	return { ...result, environment: REnvironment.define({ name: dataNode.content, nodeId: rootId, definedAt: rootId, type: ReferenceType.Variable, cds: data.cds }, false, result.environment) };
+	const holder = held.find(hasEnvState);
+	/* what is known of a tracked environment stays */
+	const definition = holder === undefined ? { type: ReferenceType.Variable, cds: data.cds } as const : { ...holder, envId: holder.envId ?? holder.nodeId, cds: data.cds ?? [] };
+	return { ...result, environment: REnvironment.define({ ...definition, name: dataNode.content, nodeId: rootId, definedAt: rootId }, holder !== undefined && result.environment.current.lookup(Identifier.getName(dataNode.content)) === undefined, result.environment) };
 }
 
 /** a write in `expr` only happens because the call evaluates it */

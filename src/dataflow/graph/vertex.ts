@@ -175,6 +175,8 @@ export interface DeferredEnvOp {
 	/** the names written down as they are, as `rm` takes its `...` */
 	readonly literals:     readonly BrandedIdentifier[]
 	readonly envir:        NodeId
+	/** the element of what {@link envir} holds that is the environment, `l$env` for `l$env$n <- v` */
+	readonly within?:      NodeId
 	/** the value a definition binds */
 	readonly value?:       NodeId
 	/** whether a read hands back what it reads, as `get` does and `exists` does not */

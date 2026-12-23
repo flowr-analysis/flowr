@@ -162,7 +162,7 @@ export function processAllArguments<OtherInfo>(
 				: DfgVertex.isFunctionCall(finalGraph.getVertex(inId)) ? ReferenceType.Function
 					: ingoing.type === ReferenceType.NonFunction ? ReferenceType.NonFunction : ReferenceType.Unknown;
 			const tryToResolve = ingoing.name ? resolveByName(ingoing.name, scopeOf(ingoing, data.environment), refType) : undefined;
-			if(tryToResolve !== undefined) {
+			if(tryToResolve !== undefined || (refType === ReferenceType.Function && data.environment.level > 0)) {
 				readRemovals(finalGraph, inId, ingoing.name, data.environment);
 			}
 			/* unless one target is certainly of the current scope, a higher one may still be meant */

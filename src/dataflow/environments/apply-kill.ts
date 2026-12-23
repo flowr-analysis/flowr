@@ -4,12 +4,13 @@
  */
 import { AmbientStateName } from './ambient-state-name';
 import { type ControlDependency, type KillReference, happensInEveryBranch, negateControlDependency, withCds } from '../info';
-import type { Environment, REnvironmentInformation } from './environment';
+import { type Environment, REnvironment, type REnvironmentInformation } from './environment';
 import {
 	type BrandedIdentifier,
 	type IdentifierDefinition,
 	type IdentifierReference,
 	type InGraphIdentifierDefinition,
+	type NamedInGraphIdentifierDefinition,
 	Identifier,
 	ReferenceType
 } from './identifier';
@@ -150,6 +151,23 @@ export function removalsOf(name: Identifier, env: REnvironmentInformation): read
 		}
 	}
 	return nodes ?? NoRemovals;
+}
+
+/**
+ * Records that `definition` binds a value where a call may have found a function before (`replaced`): it hides that function from the call, which reads it for that
+ * just like a removal, as R looks past a value for a function (see {@link readRemovals}). `earlier` hid it before.
+ */
+export function noteHiddenFunction(env: REnvironmentInformation, { name, nodeId, type, cds }: NamedInGraphIdentifierDefinition, replaced: readonly IdentifierDefinition[] | undefined, earlier: readonly NodeId[]): void {
+	const plain = Identifier.getName(name);
+	if(type !== ReferenceType.Variable || (earlier.length === 0 && !replaced?.some(d => d.type !== ReferenceType.Variable))) {
+		return;
+	}
+	for(const frame of REnvironment.frames(env.current)) {
+		if(frame.lookup(plain)?.some(d => d.nodeId === nodeId)) {
+			markRemoval(frame, name, cds === undefined ? [nodeId] : [...earlier, nodeId], cds);
+			return;
+		}
+	}
 }
 
 /** A read of `name` that still sees a definition depends on the calls that may have removed it, so a slice of the read keeps the `rm(name)` that might have run. */

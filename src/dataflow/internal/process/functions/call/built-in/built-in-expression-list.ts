@@ -284,6 +284,9 @@ function linkReadNameToWriteIfPossible(read: IdentifierReference, environments: 
 			if(loads.length > 0 || BaseDatasets.has(Identifier.getName(readName))) {
 				readRemovals(nextGraph, read.nodeId, readName, environments);
 			}
+		} else if(environments.level > 0) {
+			/* a function may still be found around the body, where the binding hiding or removing a closer one matters */
+			readRemovals(nextGraph, read.nodeId, readName, environments);
 		}
 		return false;
 	}
@@ -480,7 +483,7 @@ export function bindsUnknownNames(graph: DataflowGraph, environment: REnvironmen
 const MaxValueDepth = 8;
 
 /** The values a definition binds: those it records, else the right-hand side of the plain assignment `x <- v` making it. */
-function valuesBoundBy(definition: NodeId, recorded: readonly NodeId[] | undefined, graph: DataflowGraph): RNode<ParentInformation>[] {
+export function valuesBoundBy(definition: NodeId, recorded: readonly NodeId[] | undefined, graph: DataflowGraph): RNode<ParentInformation>[] {
 	if(recorded !== undefined && recorded.length > 0) {
 		return recorded.map(v => graph.idMap?.get(v)).filter(v => v !== undefined);
 	}

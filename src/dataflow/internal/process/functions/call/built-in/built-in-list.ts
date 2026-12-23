@@ -45,6 +45,9 @@ export function resolveListToEnvState<OtherInfo>(
 		const held = RSymbol.is(value) ? Resolve.byNameAndType(value.content, data.environment, ReferenceType.Variable) : undefined;
 		const holder = held?.length === 1 && hasEnvState(held[0]) ? held[0] : undefined;
 		const nested = holder === undefined && RFunctionCall.isNamed(value, 'list') && Resolve.isBuiltIn(value.functionName.content, data.environment, ReferenceType.Function) ? resolveListToEnvState(value, data, values) : undefined;
+		if(nested !== undefined) {
+			nested.current.list = true;
+		}
 		if(!isFn && !values && holder === undefined && nested === undefined) {
 			continue;
 		}
@@ -61,6 +64,9 @@ export function resolveListToEnvState<OtherInfo>(
 			}
 		}
 		found = true;
+	}
+	if(!values) {
+		envState.current.list = true;
 	}
 	return found ? envState : undefined;
 }

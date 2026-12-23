@@ -99,6 +99,8 @@ export class Environment implements IEnvironment {
 	private sharedParent?: true;
 	/** marks the global environment (`.GlobalEnv`); attached packages (see {@link EnvType}) live below it */
 	globalEnv?:            true;
+	/** Holds the elements of a list, which R copies when it is changed, rather than an environment all its holders share. */
+	list?:                 true;
 	/** What the lexical frame this stands in for held when its closure was created; `<<-` binds lexically, so defining super needs this. */
 	superMemory?:          MemoryView;
 	/** What the configuration states about packages R does not attach on startup, by package; only the built-in env carries it (see {@link statedIn}). */
@@ -235,6 +237,7 @@ export class Environment implements IEnvironment {
 		env.d = this.d;
 		env.globalEnv = this.globalEnv;
 		env.superMemory = this.superMemory;
+		env.list = this.list;
 		return env;
 	}
 
@@ -611,6 +614,33 @@ function adoptSearchPathOf(this: void, target: Environment, source: Environment)
 	return cloned;
 }
 
+/**
+ * `target` with the frames around it as `source` knows them: those from the first one both see on, be it the frame of the same function or the global one.
+ * The first `own` frames of `target` and the first `skip` of `source` are never shared.
+ */
+function adoptOuterFramesOf(this: void, target: REnvironmentInformation, own: number, source: REnvironmentInformation, skip: number): REnvironmentInformation {
+	const known = [...framesOf(source.current)];
+	let kept = 0;
+	for(const frame of framesOf(target.current)) {
+		const at = kept < own ? -1 : known.findIndex((k, i) => i >= skip && (frame.globalEnv ? k.globalEnv : frame.closure !== undefined && k.closure === frame.closure));
+		if(at >= 0) {
+			return known[at] === frame ? target : { current: stackFrames(target.current, kept, known[at]), level: source.level - at + kept };
+		}
+		kept++;
+	}
+	return target;
+}
+
+/** The first `count` frames of `top` on top of `base`. */
+function stackFrames(this: void, top: Environment, count: number, base: Environment): Environment {
+	if(count === 0) {
+		return base;
+	}
+	const frame = top.clone(false);
+	frame.parent = stackFrames(top.parent, count - 1, base);
+	return frame;
+}
+
 /** The 1-based `search()` position of the entry called `name` (`.GlobalEnv`, `package:x`, or a bare package name), or `undefined` if absent; `package:base` resolves to the built-in env at the bottom if base R is not attached as its own layer. */
 function searchPositionOf(this: void, env: Environment, name: BrandedIdentifier): number | undefined {
 	const target = name.startsWith(SearchPathPackagePrefix) ? name.slice(SearchPathPackagePrefix.length) : name;
@@ -661,6 +691,8 @@ export const REnvironment = {
 	detachAt:         detachPackageAt,
 	/** Takes over what another evaluation attached to the (global) search path; see {@link adoptSearchPathOf}. */
 	adoptSearchPath:  adoptSearchPathOf,
+	/** Takes over the frames around the environment as another one knows them; see {@link adoptOuterFramesOf}. */
+	adoptOuter:       adoptOuterFramesOf,
 	/** The `search()` position of a named entry; see {@link searchPositionOf}. */
 	searchPosition:   searchPositionOf,
 	/** The packages on the search path; see {@link attachedPackagesOf}. */

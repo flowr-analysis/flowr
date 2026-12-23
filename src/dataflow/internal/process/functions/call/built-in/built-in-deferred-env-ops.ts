@@ -30,11 +30,12 @@ import { recordFound } from '../../../../linker';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../../../../project/context/flowr-analyzer-context';
 import { StackEnvKind } from '../../../../../environments/default-builtin-config/shared-configs';
 import { callerGenerationsOf, stackEnvKindOf } from './built-in-stack-env';
-import { EnvironmentProducers, holdsValueOf, rebindAliases, rebindHolders } from './built-in-envir-utils';
+import { environmentInField, EnvironmentProducers, holdsValueOf, rebindAliases, rebindHolders } from './built-in-envir-utils';
 import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RAccess } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { noteOwnMethod } from './built-in-expression-list';
 import { memoize } from '../../../../../../util/collections/defaultmap';
+import { resolveListToEnvState } from './built-in-list';
 
 const OpOfProcessor: Partial<Record<BuiltInProcName, EnvOpKind>> = {
 	[BuiltInProcName.Assignment]: EnvOpKind.Define,
@@ -157,13 +158,16 @@ function replacementOf(id: NodeId, node: RNode<ParentInformation> | undefined, g
 	const access: RAccess<ParentInformation> | undefined = RAccess.is(node) ? node : undefined;
 	const assignment = access && RNode.directParent(access, idMap);
 	const value = RBinaryOp.is(assignment) && assignment.lhs === access && ReplacedBy.has(assignment.operator) ? (assignment as RBinaryOp<ParentInformation>).rhs : undefined;
-	/* the environment is a variable, or the frame of the closure one holds (`environment(f)$n <- v`) */
-	const target = value !== undefined && (RSymbol.is(access?.accessed) || frameOf(access?.accessed) !== undefined) ? access : undefined;
+	const root = rootOf(access?.accessed);
+	/* the environment is a variable, an element of one (`l$env$n <- v`), or the frame of the closure one holds (`environment(f)$n <- v`) */
+	const target = value !== undefined && (root !== undefined || frameOf(access?.accessed) !== undefined) ? access : undefined;
 	const field = target !== undefined && target.access.length === 1 && FieldAccess.has(target.operator) ? RArgument.valueOf(target.access[0]) : undefined;
-	if(target === undefined || field === undefined || !(heldByParameter(target.accessed.info.id, graph, idMap) || callerGenerations(target.accessed, environment, graph, idMap) !== undefined)) {
+	const within = target !== undefined && root !== undefined && target.accessed !== root ? target.accessed.info.id : undefined;
+	const envir = within === undefined ? target?.accessed.info.id : root?.info.id;
+	if(target === undefined || field === undefined || envir === undefined || !(heldByParameter(envir, graph, idMap) || (within !== undefined && readBindings(envir, graph).length === 0) || callerGenerations(target.accessed, environment, graph, idMap) !== undefined)) {
 		return undefined;
 	}
-	return { id, kind: EnvOpKind.Replace, ...namesOfField(target, field), envir: target.accessed.info.id, value: value?.info.id, returns: true };
+	return { id, kind: EnvOpKind.Replace, ...namesOfField(target, field), envir, within, value: value?.info.id, returns: true };
 }
 
 function namesOfField(access: RAccess<ParentInformation>, field: RNode<ParentInformation>): Pick<DeferredEnvOp, 'names' | 'literals'> {
@@ -223,6 +227,14 @@ function frameGenerations(node: RNode<ParentInformation> | undefined, environmen
 function frameOf(node: RNode<ParentInformation> | undefined): RSymbol<ParentInformation> | undefined {
 	const fn = RFunctionCall.isNamed(node, 'environment') && node.arguments.length === 1 ? RArgument.valueOf(node.arguments[0]) : undefined;
 	return RSymbol.is(fn) ? fn : undefined;
+}
+
+/** The variable an access path starts at, `l` for `l$a$b`, which is the variable itself without any access. */
+function rootOf(node: RNode<ParentInformation> | undefined): RSymbol<ParentInformation> | undefined {
+	while(RAccess.is(node) && FieldAccess.has(node.operator)) {
+		node = node.accessed;
+	}
+	return RSymbol.is(node) ? node : undefined;
 }
 
 function literalName(node: RNode<ParentInformation> | undefined): string | undefined {
@@ -312,7 +324,7 @@ function valueAt(id: NodeId, run: Run): NodeId {
 	return handed.length === 1 ? handed[0] : id;
 }
 
-function envAtCall(envir: NodeId, environment: REnvironmentInformation, run: Run): EnvAtCall | undefined {
+function envAtCall({ envir, within }: DeferredEnvOp, environment: REnvironmentInformation, run: Run): EnvAtCall | undefined {
 	const node = run.idMap.get(envir);
 	const stack = stackEnvKindOf(node, { environment });
 	/* run by a call of another function, only the global environment is the same for both */
@@ -320,6 +332,17 @@ function envAtCall(envir: NodeId, environment: REnvironmentInformation, run: Run
 		return stack;
 	} else if(run.direct && (callerGenerations(node, environment, run.graph, run.idMap) ?? frameGenerations(unhandedDefault(envir, run), environment)) === 1) {
 		return StackEnvKind.CallerFrame;
+	}
+	const element = within === undefined ? undefined : run.idMap.get(within);
+	if(element !== undefined) {
+		/* `l$env` of the list the call hands over, or of the one the free variable `l` holds */
+		const container = run.idMap.get(valueAt(envir, run));
+		if(!run.direct || container === undefined || (container === node && readBindings(envir, run.graph).some(b => run.fn.subflow.graph.has(b)))) {
+			return undefined;
+		}
+		const holder = environmentInField(element, environment, resolveListToEnvState(container, { environment })
+			?? (container === node ? environmentsNamed(container, environment) : environmentsHanded(container, environment, run.graph))?.[0].envState);
+		return holder === undefined ? undefined : { holders: [holder] };
 	}
 	const closure = frameOf(node);
 	const symbol = closure ?? node;
@@ -414,7 +437,7 @@ export function instantiateEnvOps(call: NodeId, fn: DataflowGraphVertexFunctionD
 			continue;
 		}
 		const names = op.names.map(n => namesAt(n, run, ctx));
-		const at = envAtCall(op.envir, environment, run);
+		const at = envAtCall(op, environment, run);
 		if(at === undefined || names.some(n => n === undefined || n.length === 0) || (op.kind === EnvOpKind.Replace && at !== StackEnvKind.CallerFrame && (typeof at !== 'object' || !at.holders.every(h => h.closureFrame === true || holdsValueOf(h, graph, EnvironmentProducers))))) {
 			continue;
 		}
@@ -470,9 +493,10 @@ function changeInPlaceAt(op: DeferredEnvOp, run: Run, calls: readonly NodeId[], 
 	const changed = new Set<BrandedIdentifier>();
 	let held: readonly NodeId[] = [op.envir];
 	for(const via of calls.toReversed()) {
+		/* a list written into the call hands over its elements */
 		held = held.flatMap(h => parametersHeldBy(h, graph, { has: id => RRole.isParameterName(id, idMap) })).flatMap(p => {
 			const owner = graph.getVertex(RRole.functionOfParameter(p, idMap) ?? run.fn.id);
-			return DfgVertex.isFunctionDefinition(owner) ? handedTo(p, { ...run, fn: owner, via }) : [];
+			return DfgVertex.isFunctionDefinition(owner) ? handedTo(p, { ...run, fn: owner, via }).flatMap(id => RSymbol.is(idMap.get(id)) ? [id] : elementsOf(id, graph)) : [];
 		});
 		for(const id of held) {
 			const node = idMap.get(id);
@@ -487,7 +511,7 @@ function changeInPlaceAt(op: DeferredEnvOp, run: Run, calls: readonly NodeId[], 
 		linkToCall(op.id, c, graph, idMap);
 	}
 	for(const name of changed) {
-		const [rebound] = rebindAliases(environment, name, op.id, call);
+		const [rebound] = rebindAliases(environment, name, op.id, call, graph);
 		/* the caller's variable may still hold the object as it was, the change joins its binding */
 		environment = REnvironment.define({ name, nodeId: op.id, definedAt: call, type: ReferenceType.Variable, cds: [] }, false, rebound);
 	}

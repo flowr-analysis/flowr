@@ -298,7 +298,7 @@ export function linkFunctionCallWithSingleTarget(graph: DataflowGraph, { subflow
 
 /** A call reads everything written into an environment it hands to a parameter (see {@link readEnvironmentContents}), unless the body only writes into what the parameter holds, by writes each call replays (see {@link DeferredEnvOp}): `register <- function(env, f) env$h <- f` reads nothing of `env`, so one call does not read what another stored. */
 function readArgumentContents(graph: DataflowGraph, call: NodeId, environment: REnvironmentInformation, argToParam: ParameterOfArgument, envOps: readonly DeferredEnvOp[] | undefined, idMap: AstIdMap): void {
-	const written = new Set(envOps?.filter(o => o.kind === EnvOpKind.Define || o.kind === EnvOpKind.Replace).map(o => o.envir));
+	const written = new Set(envOps?.filter(o => o.kind === EnvOpKind.Define || (o.kind === EnvOpKind.Replace && o.within === undefined)).map(o => o.envir));
 	for(const [arg, param] of argToParam) {
 		const value = RArgument.valueOf(idMap.get(arg)) ?? idMap.get(arg);
 		if(!RSymbol.is(value) || Dataflow.sourcesOf(graph, param, EdgeType.Reads).every(r => written.has(r))) {

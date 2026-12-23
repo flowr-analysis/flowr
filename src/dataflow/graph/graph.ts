@@ -872,6 +872,10 @@ function mergeNodeInfos<Vertex extends DataflowGraphVertexInfo>(current: Vertex,
 		}
 	} else if(DfgVertex.isFunctionCall(current) && DfgVertex.isFunctionCall(next)) {
 		mergeOrigins(current, next);
+		/* captured code sees nothing until it is evaluated */
+		if(current.environment?.level === 0 && current.environment.current.memory.size === 0) {
+			current.environment = next.environment ?? current.environment;
+		}
 	}
 	return current;
 }

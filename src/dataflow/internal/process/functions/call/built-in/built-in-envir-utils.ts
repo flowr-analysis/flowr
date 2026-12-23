@@ -50,7 +50,7 @@ import { handleUnknownSideEffect } from '../../../../../graph/unknown-side-effec
 import { MatchArgs } from '../../../../../graph/match-args';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { FnSig } from '../../../../../environments/built-in-props';
-import { noteUnknownMethods } from './built-in-expression-list';
+import { noteUnknownMethods, valuesBoundBy } from './built-in-expression-list';
 import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 
 function stackKindOf(envState: REnvironmentInformation): StackEnv | undefined {
@@ -99,7 +99,9 @@ function resolveDefsToEnvirResolution<OtherInfo>(defs: readonly IdentifierDefini
 			}
 		}
 	}
-	return { envirData: { ...data, environment: mergedEnvState }, envDef: { ...inDefs[0] as NamedInGraphIdentifierDefinition, envState: mergedEnvState }, envirNodeId: nodeId, stack };
+	/* the environment sees the frames around it as they are now, not as they were when it was created */
+	const environment = REnvironment.adoptOuter(mergedEnvState, stack === undefined ? 1 : 0, data.environment, 0);
+	return { envirData: { ...data, environment }, envDef: { ...inDefs[0] as NamedInGraphIdentifierDefinition, envState: mergedEnvState }, envirNodeId: nodeId, stack };
 }
 
 /**
@@ -347,25 +349,34 @@ function enclosingFrameHolders(name: Identifier, environment: REnvironmentInform
 	return defs?.length && defs.every(d => hasEnvState(d) && isEnclosingFrame(d.envState)) ? defs : undefined;
 }
 
-/** What the field `node` of a tracked list or environment holds, for an environment a variable holds as well as that variable tracks it now. */
-function fieldHeldAt<OtherInfo>(node: RNode<OtherInfo & ParentInformation>, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): EnvHolderDefinition | undefined {
+/** What the field `node` of a tracked list or environment holds, `root` being the state of the variable its accesses start at, for an environment a variable holds as well as that variable tracks it now. */
+function fieldHeldAt(node: RNode<ParentInformation>, environment: REnvironmentInformation, root: REnvironmentInformation | undefined): EnvHolderDefinition | undefined {
 	if(!RAccess.is(node) || node.access.length !== 1) {
 		return undefined;
 	}
 	const field = accessedFieldName(RArgument.valueOf(node.access[0]), RAccess.isNamed(node));
-	const container = RSymbol.is(node.accessed) ? resolveSymbolToEnvir(node.accessed.content, node.accessed.info.id, data)?.envDef : fieldHeldAt(node.accessed, data);
-	const held = field === undefined ? undefined : container?.envState.current.lookup(field);
+	const container = RSymbol.is(node.accessed) ? root : fieldHeldAt(node.accessed, environment, root)?.envState;
+	const held = field === undefined ? undefined : container?.current.lookup(field);
 	const definition = held?.length === 1 ? held[0] : undefined;
 	return definition?.name === undefined || !hasEnvState(definition) ? undefined
-		: definition.envId === undefined ? definition as EnvHolderDefinition : holdersOf(data.environment, definition as EnvHolderDefinition)[1];
+		: definition.envId === undefined ? definition as EnvHolderDefinition : holdersOf(environment, definition as EnvHolderDefinition)[1];
+}
+
+/** The variable holding the environment of the field `node` (`l$env`), see {@link fieldHeldAt}. */
+export function environmentInField(node: RNode<ParentInformation>, environment: REnvironmentInformation, root: REnvironmentInformation | undefined): EnvHolderDefinition | undefined {
+	const holder = fieldHeldAt(node, environment, root);
+	/* a list within a list is no environment, its elements are copied */
+	return holder !== undefined && Resolve.byName(holder.name, environment)?.includes(holder) ? holder : undefined;
 }
 
 /** The environment the field `node` of a tracked list or environment holds (`l$env`), as the variables holding it track it now. */
 export function fieldEnvirResolution<OtherInfo>(node: RNode<OtherInfo & ParentInformation> | undefined, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): EnvirResolution<OtherInfo> | undefined {
-	const holder = node === undefined ? undefined : fieldHeldAt(node, data);
-	/* a list within a list is no environment, its elements are copied */
-	return node === undefined || holder === undefined || !Resolve.byName(holder.name, data.environment)?.includes(holder) ? undefined
-		: envirOf(resolveDefsToEnvirResolution([holder], node.info.id, data));
+	let root = node;
+	while(RAccess.is(root)) {
+		root = root.accessed;
+	}
+	const holder = node === undefined || node === root || !RSymbol.is(root) ? undefined : environmentInField(node, data.environment, resolveSymbolToEnvir(root.content, root.info.id, data)?.envDef.envState);
+	return node === undefined || holder === undefined ? undefined : envirOf(resolveDefsToEnvirResolution([holder], node.info.id, data));
 }
 
 /** The variable a closure is taken from by `node` (`a$g`) if it holds the frame the closure was created in (`a <- f()` with `f` returning its `environment()`), marked as tracking the frame of the closure. */
@@ -415,6 +426,9 @@ export function holdersOf(environment: REnvironmentInformation, envDef: EnvHolde
 
 function routeWrittenToCustomEnv(result: DataflowInformation, envDef: EnvHolderDefinition, newDefAt: NodeId, callerEnvironment: REnvironmentInformation, definedAt?: NodeId): DataflowInformation {
 	const written = writtenDefinitionsOf(result, definedAt);
+	if(written.length === 0) {
+		return result;
+	}
 	let newEnvState = envDef.envState;
 	/* the frame of the function itself (`e <- environment()`) is where the write binds anyway */
 	const ownFrame = envDef.envState.current.closure !== undefined && envDef.envState.current.closure === callerEnvironment.current.closure;
@@ -467,18 +481,65 @@ export function holdsValueOf(holder: Pick<IdentifierDefinition, 'nodeId'>, graph
 	return sources !== undefined && sources.length > 0 && sources.every(v => origins.some(o => DfgVertex.hasOrigin(graph.getVertex(v), o)));
 }
 
-/** Binds every other variable holding the same object as the variable `name` (copied from it by `y <- x`, see {@link InGraphIdentifierDefinition#envId}) to the change in place `change` as well (`x[, a := 9L]`), which reaches all of them. A name the function body does not bind is that of an enclosing frame, which holds the object changed. */
-export function rebindAliases(environment: REnvironmentInformation, name: Identifier, change: NodeId, definedAt: NodeId): [REnvironmentInformation, NodeId | undefined] {
+/** Follows the values of variables no deeper than this, `l <- list(l)` holds itself. */
+const MaxObjectDepth = 8;
+
+/** Finds the objects expressions and variables hold as R shares them: `y <- x` and `l$d` of `l <- list(d = x)` are the object of `x`. */
+class SharedObjects {
+	constructor(private readonly environment: REnvironmentInformation, private readonly graph: DataflowGraph) {}
+
+	/** The object `node` is. */
+	public of(node: RNode<ParentInformation> | undefined, depth = 0): NodeId[] {
+		if(node === undefined || depth > MaxObjectDepth) {
+			return [];
+		} else if(RSymbol.is(node)) {
+			return this.definitions(node.content).flatMap(d => this.boundTo(d, depth + 1));
+		} else if(!RAccess.is(node)) {
+			return [node.info.id];
+		}
+		const field = node.operator === '[' ? undefined : accessedFieldName(RArgument.valueOf(node.access[0]), true);
+		if(field === undefined || !RSymbol.is(node.accessed)) {
+			return [];
+		}
+		const elements = this.definitions(node.accessed.content).flatMap(d => this.elementsOf(d))
+			.filter((a, i) => String(i + 1) === field || (a.name !== undefined && Identifier.getName(a.name.content) === field));
+		/* `l$d <- x` identifies `l` with the object of `x` */
+		return elements.length === 0 ? this.of(node.accessed, depth + 1) : elements.flatMap(a => this.of(a.value, depth + 1));
+	}
+
+	/** The object the variable `def` defines is and those the list it holds has as elements. */
+	public heldBy(def: InGraphIdentifierDefinition): NodeId[] {
+		return [...this.boundTo(def, 0), ...this.elementsOf(def).flatMap(a => this.of(a.value))];
+	}
+
+	private boundTo(def: InGraphIdentifierDefinition, depth: number): NodeId[] {
+		return [def.envId ?? def.nodeId, ...valuesBoundBy(def.nodeId, def.value, this.graph).filter(v => RAccess.is(v)).flatMap(v => this.of(v, depth))];
+	}
+
+	private definitions(name: Identifier): readonly InGraphIdentifierDefinition[] {
+		return (Resolve.byName(name, this.environment) ?? []).filter(isInGraphDefinition).filter(d => !NodeId.isBuiltIn(d.nodeId));
+	}
+
+	private elementsOf(def: InGraphIdentifierDefinition): readonly RArgument<ParentInformation>[] {
+		return valuesBoundBy(def.nodeId, def.value, this.graph)
+			.flatMap(v => RFunctionCall.isNamed(v, 'list') && Resolve.isBuiltIn(v.functionName.content, this.environment, ReferenceType.Function) ? v.arguments : []).filter(a => a !== EmptyArgument);
+	}
+}
+
+/** Binds every other variable holding the same object as the variable `name` or, if given, its element `changed` (copied from it by `y <- x`, see {@link InGraphIdentifierDefinition#envId}) to the change in place `change` as well (`x[, a := 9L]`), which reaches all of them. A name the function body does not bind is that of an enclosing frame, which holds the object changed. */
+export function rebindAliases(environment: REnvironmentInformation, name: Identifier, change: NodeId, definedAt: NodeId, graph: DataflowGraph, element?: RNode<ParentInformation>): [REnvironmentInformation, NodeId | undefined] {
 	const changed = Resolve.byName(name, environment) as readonly Partial<InGraphIdentifierDefinition>[] | undefined;
 	const identities = new Set(changed?.map(d => d.envId ?? d.nodeId).filter(i => i !== undefined && !NodeId.isBuiltIn(i)));
 	if(identities.size === 0) {
 		return [environment.level === 0 ? environment : REnvironment.define({ name, nodeId: change, definedAt, type: ReferenceType.Variable, cds: [] }, true, environment), undefined];
 	}
 	const target = Identifier.getName(name);
+	const objects = new SharedObjects(environment, graph);
+	const reached = new Set(RAccess.is(element) ? objects.of(element) : (Resolve.byName(name, environment) ?? []).filter(isInGraphDefinition).flatMap(d => objects.heldBy(d)));
 	for(let env: Environment | undefined = environment.current; env !== undefined && !env.builtInEnv; env = env.parent) {
 		for(const defs of env.memory.values()) {
 			for(const def of defs as readonly InGraphIdentifierDefinition[]) {
-				if(def.name !== undefined && Identifier.getName(def.name) !== target && identities.has(def.envId ?? def.nodeId)) {
+				if(def.name !== undefined && Identifier.getName(def.name) !== target && objects.heldBy(def).some(o => reached.has(o))) {
 					/* the alias may still hold the object as it was, so the change joins its binding */
 					environment = REnvironment.define({ ...def, name: def.name, nodeId: change, definedAt, cds: [] }, environment.current.lookup(Identifier.getName(def.name)) === undefined, environment);
 				}

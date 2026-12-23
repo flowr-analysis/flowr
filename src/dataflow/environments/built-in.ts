@@ -560,7 +560,7 @@ export class BuiltIns {
 				const d: IdentifierDefinition[] = [{
 					type:      ReferenceType.BuiltInFunction,
 					definedAt: id,
-					processor: (name, args, rootId, data) => replacer(name, args, rootId, data, { makeMaybe: true, assignmentOperator: suffix, readIndices: config.readIndices }),
+					processor: (name, args, rootId, data) => replacer(name, args, rootId, data, { makeMaybe: true, assignmentOperator: suffix, readIndices: config.readIndices, setsFrame: config.setsFrame }),
 					/* `f(x) <- v` rebinds `x`, the plain call `` `f<-`(x, v) `` above only hands back a modified copy */
 					config:    { ...config, assignmentOperator: suffix },
 					name:      assignment,

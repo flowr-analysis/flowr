@@ -55,7 +55,7 @@ import { ReachSummaries } from '../../../../../../util/fixpoint';
 import { Monoid } from '../../../../../../util/monoid';
 import { DefaultMap, getOrSet, memoize } from '../../../../../../util/collections/defaultmap';
 import { Dataflow } from '../../../../../graph/df-helper';
-import { isBuiltInDef } from '../../../../../environments/apply-kill';
+import { isBuiltInDef, readRemovals } from '../../../../../environments/apply-kill';
 import { AnalysisPhase } from '../../../../../../project/analysis-progress';
 
 /** Process a function definition, i.e., `function(a, b) { ... }` */
@@ -248,7 +248,7 @@ export function processFunctionDefinition<OtherInfo>(name: RSymbol<OtherInfo & P
 	}
 
 	const returnEnvState = data.ctx.config.solver.trackEnvironments
-		? afterHookExitPoints.values().map(({ nodeId }) => envStateReturnedAt(nodeId, subgraph, outEnvironment, data)).find(isNotUndefined)
+		? afterHookExitPoints.values().map(({ nodeId }) => envStateReturnedAt(nodeId, subgraph, outEnvironment)).find(isNotUndefined)
 		: undefined;
 
 	const envOps = deferredEnvOps(flow.graph, subgraph, data);
@@ -280,16 +280,16 @@ export function processFunctionDefinition<OtherInfo>(name: RSymbol<OtherInfo & P
 }
 
 /** The tracked environment state returned at `nodeId`: a fresh `new.env()`, a list or class generator of methods, or a variable holding one. */
-function envStateReturnedAt<OtherInfo>(nodeId: NodeId, graph: DataflowGraph, outEnvironment: REnvironmentInformation, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): REnvironmentInformation | undefined {
+function envStateReturnedAt(nodeId: NodeId, graph: DataflowGraph, outEnvironment: REnvironmentInformation): REnvironmentInformation | undefined {
 	const vertex = graph.getVertex(nodeId);
+	const environment = { environment: outEnvironment };
 	if(DfgVertex.hasOrigin(vertex, BuiltInProcName.NewEnv)) {
-		return createFreshEnvState(data, { graph, entryPoint: nodeId });
+		return createFreshEnvState(environment, { graph, entryPoint: nodeId });
 	}
 	const node = graph.idMap?.get(nodeId);
 	if(node === undefined) {
 		return undefined;
 	}
-	const environment = { environment: outEnvironment };
 	if(isOwnFrame(node, graph, outEnvironment)) {
 		return outEnvironment;
 	}
@@ -356,6 +356,9 @@ function updateDispatches<Info>(graph: DataflowGraph, myArgs: FunctionArgument[]
 function resolveIngoingRefs(refs: readonly IdentifierReference[], environment: REnvironmentInformation, onResolved: (ingoing: IdentifierReference, resolved: readonly IdentifierReference[]) => boolean, method?: { readonly fn: NodeId, readonly graph: DataflowGraph }): IdentifierReference[] {
 	const instance = refs.length === 0 || method?.graph.idMap === undefined ? undefined : instanceBindingsOfMethod(method.fn, method.graph, method.graph.idMap);
 	return refs.filter(ingoing => {
+		if(method !== undefined) {
+			readRemovals(method.graph, ingoing.nodeId, ingoing.name, environment);
+		}
 		if(instance !== undefined && ingoing.name !== undefined && instance.includes(Identifier.getName(ingoing.name))) {
 			return true;
 		}

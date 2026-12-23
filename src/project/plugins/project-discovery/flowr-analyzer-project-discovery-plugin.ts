@@ -30,7 +30,7 @@ export abstract class FlowrAnalyzerProjectDiscoveryPlugin extends FlowrAnalyzerP
 export const discoverRSourcesRegex = new RegExp(`(\\.(r|rmd|rmarkdown|ipynb|qmd|rnw)|(^|[\\\\/])\\.?Rprofile(\\.site)?)$|${rPackageSourceRegex.source}`, 'i');
 // matched against the posix path relative to the project root
 export const ignorePathsWith = /(^|\/)(\.git|\.svn|\.hg|node_modules|__pycache__|\.Rproj\.user|\.uvr|\.rvenv|Rtmp[^/]*|(packrat|renv|rv)\/(lib|library|src|staging|sandbox|bundles)[^/]*)(\/|$)/i;
-export const excludeRequestsForPaths = /vignettes?|tests?|revdep|inst|data/i;
+export const excludeRequestsForPaths = /(^|\/)(vignettes?|tests?|revdep|inst|data(-raw)?)(\/|$)/i;
 
 /** Options for {@link collectRequests}; unset fields fall back to the module defaults. */
 export interface CollectRequestOptions {

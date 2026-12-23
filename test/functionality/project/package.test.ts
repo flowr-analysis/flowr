@@ -13,5 +13,9 @@ describe('DESCRIPTION-file', function() {
 
 			assert.isTrue(p1.derivedRange?.test('1.7.0'));
 		});
+		test('Exports by pattern and methods of dotted generics', () => {
+			const pkg = Package.fromConstants('p', 'exportPattern("^api_")\nS3method(all.equal, foo)', []);
+			assert.deepStrictEqual(['api_get', 'all.equal.foo', 'hidden'].map(n => pkg.has(n)), [true, true, false]);
+		});
 	});
 });

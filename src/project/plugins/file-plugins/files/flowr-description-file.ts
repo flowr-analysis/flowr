@@ -1,7 +1,7 @@
 import { RString } from '../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { type FlowrFileProvider, type FileRole, FlowrWrappedFile, FlowrTextFile } from '../../../context/flowr-file';
 import { type RAuthorInfo, AuthorRole, parseTextualAuthorString, parseRAuthorString } from '../../../../util/r-author';
-import { splitAtEscapeSensitive } from '../../../../util/text/args';
+import { splitAtEscapeSensitive, splitOnNestingSensitive } from '../../../../util/text/args';
 import type { DeepReadonly } from 'ts-essentials';
 import { type RLicenseElementInfo, parseRLicense } from '../../../../util/r-license';
 import { Package, type PackageType } from '../../package-version-plugins/package';
@@ -56,7 +56,7 @@ export class FlowrDescriptionFile extends FlowrWrappedFile<DeepReadonly<DCF>> {
 			return authors.flatMap(parseRAuthorString);
 		}
 		authors = this.content().get('Author');
-		const parsedAuthors: RAuthorInfo[] = authors?.flatMap(a => parseTextualAuthorString(a, [AuthorRole.Author])) ?? [];
+		const parsedAuthors: RAuthorInfo[] = authors?.flatMap(a => splitOnNestingSensitive(a, ',', { '<': '>', '[': ']', '(': ')' })).flatMap(a => parseTextualAuthorString(a, [AuthorRole.Author])) ?? [];
 		return parsedAuthors.concat(
 			this.content().get('Maintainer')?.flatMap(m => parseTextualAuthorString(m, [AuthorRole.Creator])) ?? []
 		);
@@ -130,6 +130,9 @@ export function parseRLicenseField(...licenseField: string[]): RLicenseElementIn
 	return licenseField.map(parseRLicense);
 }
 
+/** fields holding prose, in which a comma separates nothing */
+const FreeTextFields: ReadonlySet<string> = new Set(['Title', 'Description', 'Author']);
+
 function emplaceDCF(key: string, val: string, result: Map<string, string[]>) {
 	if(!key) {
 		return;
@@ -137,6 +140,8 @@ function emplaceDCF(key: string, val: string, result: Map<string, string[]>) {
 	let values: string[];
 	if(key.includes('@')) {
 		values = [val.trim()];
+	} else if(FreeTextFields.has(key)) {
+		values = val.trim() === '' ? [] : [val.trim().replace(/\s+/g, ' ')];
 	} else {
 		values = val ? cleanValues(val) : [];
 	}

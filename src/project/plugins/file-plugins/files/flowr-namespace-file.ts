@@ -15,7 +15,7 @@ import { SourceRange } from '../../../../util/range';
 import { parseRRegexPattern } from '../../../../util/r-regex';
 import { RArgument } from '../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { uniqueArray } from '../../../../util/collections/arrays';
-import { splitRCodeArgs } from '../../../../util/text/args';
+import { splitRCode, splitRCodeArgs } from '../../../../util/text/args';
 import { Record } from '../../../../util/record';
 
 export interface NamespaceInfo {
@@ -365,7 +365,9 @@ const NamespaceDirectives = new Map<BrandedIdentifier, (g: NamespaceFormat, args
 		if(args.length !== 2 && args.length !== 3) {
 			return;
 		}
-		const [generic, cls, fun] = args.map(RString.unquote);
+		const [registered, cls, fun] = args.map(RString.unquote);
+		/* `S3method(dplyr::filter, foo)` registers for the generic of a package once that is loaded */
+		const generic = registered.replace(/^[\w.]+::/, '');
 		arrayAt(g.current.exportS3Generics, generic).push(cls);
 		if(fun !== undefined) {
 			(g.current.s3MethodFunctions ??= new Map()).set(`${generic}.${cls}`, fun);
@@ -405,7 +407,8 @@ function applyDirective(g: NamespaceFormat, name: BrandedIdentifier, args: reado
 	return g;
 }
 
-const cleanLineCommentRegex = /^#.*$/gm;
+/** a comment, or a string or quoted name, in which a `#` starts none */
+const commentOrQuotedRegex = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`)|#.*/g;
 
 /** A namespace that neither exports nor imports anything yet. */
 function emptyNamespaceInfo(): NamespaceInfo {
@@ -517,11 +520,11 @@ function splitNamespaceArgs(args: string): DirectiveArgument[] {
 /** Parses the given NAMESPACE file */
 function parseNamespaceSimple(file: FlowrFileProvider): NamespaceFormat {
 	const result = getEmptyNamespaceFormat();
-	const fileContent = file.content().toString().replaceAll(cleanLineCommentRegex, '').trim()
-		.split(/\r?\n/).filter(Boolean);
+	const code = file.content().toString().replaceAll(commentOrQuotedRegex, '$1');
 
-	for(const line of fileContent) {
-		const match = line.trim().match(/^(\w+)\((.*)\)$/);
+	/* a directive may span several lines */
+	for(const directive of splitRCode(code, '\n')) {
+		const match = directive.trim().match(/^(\w+)\s*\((.*)\)$/s);
 		if(!match) {
 			continue;
 		}

@@ -1,5 +1,5 @@
+import { isNotUndefined, guard  } from '../../../../util/assert';
 import { type FlowrFileProvider, FileRole, FlowrFile } from '../../../context/flowr-file';
-import { guard } from '../../../../util/assert';
 import { CellRunner } from './cell-runner';
 
 /**
@@ -170,7 +170,7 @@ export function parseSweave(raw: string): SweaveInfo {
 	return { content: content.join('\n'), blocks: blocks };
 }
 
-const evalWithFlagPattern = /eval\s*=\s*(TRUE|FALSE)/i;
+const evalWithFlagPattern = /\beval\s*=\s*(TRUE|FALSE|T|F)\b/i;
 
 /**
  * Parses a Sweave Code Block Start if it can find one
@@ -194,6 +194,7 @@ export function parseSweaveCodeblockStart(line: string): SweaveBlockOptions | Sw
 		if(!options[0].includes('=')) {
 			name = options[0].trim();
 		}
+		const labelled = options.map(o => /^\s*label\s*=\s*(.*)$/.exec(o)?.[1].trim()).find(isNotUndefined);
 
 		if(match.groups?.reuse === undefined) {
 			// this reuses!
@@ -205,11 +206,11 @@ export function parseSweaveCodeblockStart(line: string): SweaveBlockOptions | Sw
 			const opt = options[i].trim();
 			const evalMatch = opt.match(evalWithFlagPattern);
 			if(evalMatch) {
-				evalOpt = evalMatch[1].toUpperCase() === 'TRUE';
+				evalOpt = /^T/i.test(evalMatch[1]);
 			}
 		}
 
-		return { name, eval: evalOpt };
+		return { name: name ?? labelled, eval: evalOpt };
 	}
 
 	return undefined;

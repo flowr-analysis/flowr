@@ -1,7 +1,7 @@
 import { type Range, minVersion } from 'semver';
 import { guard } from '../../../util/assert';
 import type { BrandedIdentifier, BrandedNamespace } from '../../../dataflow/environments/identifier';
-import { type NamespaceInfo, FlowrNamespaceFile, setCallable } from '../file-plugins/files/flowr-namespace-file';
+import { type NamespaceInfo, FlowrNamespaceFile, isExportedInInfo, setCallable } from '../file-plugins/files/flowr-namespace-file';
 import { FlowrInlineTextFile } from '../../context/flowr-file';
 import { RRange } from '../../../util/r-version';
 import { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
@@ -87,21 +87,7 @@ export class Package {
 			return classes ? classes.includes(className) : false;
 		}
 
-		// a directly exported symbol/function - this also covers dotted plain exports such as
-		// `solve.QP`, `as.Date` or `read.csv` that are not S3 methods
-		if(this.namespaceInfo.exportedSymbols.includes(name)
-			|| this.namespaceInfo.exportedS4Methods.includes(name) || this.namespaceInfo.exportedS4Classes.includes(name)) {
-			return true;
-		}
-
-		// otherwise it may be an S3 method `generic.class` whose exported generic reconstructs it
-		if(name.includes('.')) {
-			const dot = name.indexOf('.');
-			const classes = this.namespaceInfo.exportS3Generics.get(name.slice(0, dot));
-			return classes ? classes.includes(name.slice(dot + 1)) : false;
-		}
-
-		return false;
+		return isExportedInInfo(name, this.namespaceInfo) !== false;
 	}
 
 	s3For(generic: string): string[] {

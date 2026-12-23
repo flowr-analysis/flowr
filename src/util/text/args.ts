@@ -143,6 +143,8 @@ export function splitOnNestingSensitive(
 	splitOn: string = 'and',
 	closes: Record<string, string> = MatchingClose,
 ): string[] {
+	/* a word only separates if it stands on its own */
+	const separatesAlone = /^\W+$/.test(splitOn);
 	const result: string[] = [];
 	const openCloseSame = new Set(Object.entries(closes).filter(([open, close]) => open === close).map(([open]) => open));
 	let current = '';
@@ -171,9 +173,9 @@ export function splitOnNestingSensitive(
 				continue;
 			}
 			// check for 'and' split
-			if(str.slice(i, i + splitOn.length) === splitOn &&
+			if(str.startsWith(splitOn, i) && (separatesAlone ||
 				(i === 0 || /\s/.test(str[i - 1])) &&
-				(i + splitOn.length >= str.length || /\s/.test(str[i + splitOn.length]))) {
+				(i + splitOn.length >= str.length || /\s/.test(str[i + splitOn.length])))) {
 				// split here
 				result.push(current.trim());
 				current = '';

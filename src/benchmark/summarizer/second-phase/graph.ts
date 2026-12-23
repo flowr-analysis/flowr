@@ -272,24 +272,14 @@ export async function writeGraphOutput(ultimate: UltimateSlicerStats, outputGrap
 		['reduction (lines)', ultimate.reduction.numberOfLines],
 		['reduction (dataflow vertices)', ultimate.reduction.numberOfDataflowNodes],
 		['reduction no fluff (characters)', ultimate.reductionNoFluff.numberOfCharacters],
-		['reduction no fluff (normalized tokens)', ultimate.reductionNoFluff.numberOfNormalizedTokens]
+		['reduction no fluff (normalized tokens)', ultimate.reductionNoFluff.numberOfNormalizedTokens],
+		['reduction (characters)', ultimate.reduction.numberOfCharacters],
+		['reduction (normalized tokens)', ultimate.reduction.numberOfNormalizedTokens]
 	] as const) {
 		if(measurement) {
 			data.push({ name, unit: '#', value: plotValue(measurement), extra: plotExtra(measurement, 4) });
 		}
 	}
-	data.push({
-		name:  'reduction (characters)',
-		unit:  '#',
-		value: plotValue(ultimate.reduction.numberOfCharacters),
-		extra: plotExtra(ultimate.reduction.numberOfCharacters, 4)
-	});
-	data.push({
-		name:  'reduction (normalized tokens)',
-		unit:  '#',
-		value: plotValue(ultimate.reduction.numberOfNormalizedTokens),
-		extra: plotExtra(ultimate.reduction.numberOfNormalizedTokens, 4)
-	});
 	if(ultimate.controlFlow) {
 		data.push({
 			name:  'memory (cfg-graph)',

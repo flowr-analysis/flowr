@@ -3,7 +3,7 @@ import { exitSafe } from '../util/proc';
 import path from 'path';
 import seedrandom from 'seedrandom';
 import { guard } from '../util/assert';
-import { allRFiles, commonDirectory } from '../util/files';
+import { allRFiles, commonDirectory, removeIfExists } from '../util/files';
 import { log } from '../util/log';
 import { LimitedThreadPool } from '../util/parallel';
 import { CalibrationSamples } from '../benchmark/calibration';
@@ -47,17 +47,6 @@ const numberRegex = /^\d+$/;
 guard(options.slice === 'all' || options.slice === 'no' || numberRegex.test(options.slice), 'slice must be either all, no, or a number');
 
 guard(options.runs === undefined || options.runs > 0, 'runs must be greater than zero');
-
-function removeIfExists(summarizedRaw: string) {
-	if(fs.existsSync(summarizedRaw)) {
-		console.log(`Removing existing ${summarizedRaw}`);
-		try {
-			fs.rmSync(summarizedRaw, { recursive: true });
-		} catch{
-			log.error('failure in cleanup');
-		}
-	}
-}
 
 interface RequestFile {
 	request: RParseRequestFromFile;

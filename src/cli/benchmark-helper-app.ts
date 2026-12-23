@@ -109,8 +109,8 @@ async function benchmark() {
 			}
 		}
 
-		console.log(`${prefix} Measuring the additional phases (dependencies query, linter${options.calibrate ? ', calibration' : ''})`);
 		if(!options['no-extra-phases']) {
+			console.log(`${prefix} Measuring the additional phases (dependencies query, linter${options.calibrate ? ', calibration' : ''})`);
 			await slicer.measureAdditionalPhases(options.calibrate);
 		}
 

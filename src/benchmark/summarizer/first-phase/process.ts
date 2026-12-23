@@ -243,7 +243,8 @@ function dimension<D extends 'ColNames' | 'ColCount' | 'RowCount'>(dim: D, infer
 	} as Record<`inferred${D}` | `approxRange${D}`, SummarizedMeasurement> & Record<`numberOf${D}${'Exact' | 'Values' | 'Bottom' | 'Infinite' | 'Top'}`, number>;
 }
 
-function summarizeDfShapeStats({ perNodeStats, ...stats }: SlicerStatsDfShape): SummarizedDfShapeStats {
+/** Summarizes what the data frame shape inference found for the nodes of one request. */
+export function summarizeDfShapeStats({ perNodeStats, ...stats }: SlicerStatsDfShape): SummarizedDfShapeStats {
 	const nodeStats = perNodeStats.values().toArray();
 
 	const isTop = (value: ShapeValue) => value === 'top';
@@ -256,7 +257,7 @@ function summarizeDfShapeStats({ perNodeStats, ...stats }: SlicerStatsDfShape): 
 		numberOfTotalConstraints: nodeStats.filter(s => s.inferredColNames !== undefined && s.inferredColCount !== undefined && s.inferredRowCount !== undefined).length,
 		numberOfTotalExact:       nodeStats.filter(s => s.approxRangeColNames === 0 && s.approxRangeColCount === 0 && s.approxRangeRowCount === 0).length,
 		numberOfTotalValues:      nodeStats.filter(s => isValue(s.inferredColNames) && isValue(s.inferredColCount) && isValue(s.inferredRowCount)).length,
-		numberOfTotalBottom:      nodeStats.filter(s => isBottom(s.inferredColCount) && isBottom(s.inferredColCount) && isBottom(s.inferredRowCount)).length,
+		numberOfTotalBottom:      nodeStats.filter(s => isBottom(s.inferredColNames) && isBottom(s.inferredColCount) && isBottom(s.inferredRowCount)).length,
 		numberOfTotalTop:         nodeStats.filter(s => isTop(s.inferredColNames) && isTop(s.inferredColCount) && isTop(s.inferredRowCount)).length,
 		...dimension('ColNames', nodeStats.map(s => s.inferredColNames), nodeStats.map(s => s.approxRangeColNames)),
 		...dimension('ColCount', nodeStats.map(s => s.inferredColCount), nodeStats.map(s => s.approxRangeColCount)),

@@ -28,6 +28,8 @@ import { BaseDatasets, BaseValues, baseRExportOwner, isBaseRPackage } from '../.
  */
 interface Bindings {
 	readonly bound:    Map<string, (RNodeWithParent | undefined)[]>
+	/** the names bound out of the frame of the code binding them (`x <<- 1`, `assign("x", 1, envir = e)`), as a function may do for its caller */
+	readonly escaping: Set<string>
 	readonly methods:  Set<string>
 	readonly packages: string[]
 	dynamic:           boolean
@@ -85,16 +87,18 @@ const nameOf = (node: RNodeWithParent | undefined) => RSymbol.is(node) ? String(
 function codeBindings(idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext): Readonly<Bindings> {
 	let code = Cache.get(idMap);
 	if(code === undefined) {
-		code = { bound: new Map(), methods: new Set(), packages: [], dynamic: false, entries: idMap.entries(), size: 0, answers: { calls: new Map(), any: new Map(), draws: new Map() } };
+		code = { bound: new Map(), escaping: new Set(), methods: new Set(), packages: [], dynamic: false, entries: idMap.entries(), size: 0, answers: { calls: new Map(), any: new Map(), draws: new Map() } };
 		Cache.set(idMap, code);
 	}
 	if(code.size === idMap.size) {
 		return code;
 	}
-	const { bound, methods, packages } = code;
-	const bind = (name: string | undefined, value?: RNodeWithParent) => {
+	const { bound, escaping, methods, packages } = code;
+	const bind = (name: string | undefined, value?: RNodeWithParent, escapes = false) => {
 		if(name === undefined) {
 			return;
+		} else if(escapes) {
+			escaping.add(name);
 		}
 		const values = bound.get(name);
 		if(values === undefined) {
@@ -118,12 +122,13 @@ function codeBindings(idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext): Reado
 		if(RBinaryOp.is(node) && Object.hasOwn(Assignments, node.operator)) {
 			const [target, value] = Assignments[node.operator] ? [node.rhs, node.lhs] : [node.lhs, node.rhs];
 			const name = nameOf(target);
+			const escapes = node.operator === '<<-' || node.operator === '->>';
 			if(name !== undefined) {
-				bind(name, runsOnce(node, idMap) ? value : undefined);
+				bind(name, runsOnce(node, idMap) ? value : undefined, escapes);
 			} else {
 				/* a replacement changes its target, and an access may bind the member of an environment (`.GlobalEnv$x <- 1`) */
-				bind(nameOf(rootSymbol(target)));
-				bind(RAccess.is(target) ? nameOf(target.access[0] === EmptyArgument ? undefined : target.access[0]?.value) : undefined);
+				bind(nameOf(rootSymbol(target)), undefined, escapes);
+				bind(RAccess.is(target) ? nameOf(target.access[0] === EmptyArgument ? undefined : target.access[0]?.value) : undefined, undefined, true);
 			}
 		} else if(RFunctionDefinition.is(node) || RForLoop.is(node)) {
 			(RForLoop.is(node) ? [node.variable] : node.parameters.map(p => p.name)).forEach(v => bind(nameOf(v)));
@@ -141,7 +146,7 @@ function codeBindings(idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext): Reado
 				code.dynamic ||= name === undefined;
 				/* `assign("x", v)` with no environment named is `x <- v` */
 				const plain = called === 'assign' && args.length === 2 && args[1].name === undefined && runsOnce(node, idMap);
-				bind(name, plain ? args[1].value : undefined);
+				bind(name, plain ? args[1].value : undefined, !plain);
 			}
 			code.dynamic ||= kind === 'dynamic';
 		} else if(RSymbol.is(node) || RString.is(node)) {
@@ -156,7 +161,7 @@ function codeBindings(idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext): Reado
 /** whether the node is a single random draw, which the value solver folds to the range of values it can take */
 const drawn = (node: RNodeWithParent) => RFunctionCall.isNamed(node) && Object.hasOwn(RandomDraws, Identifier.getName(node.functionName.content));
 /** what R provides under a name the code does not bind (`pi`, `iris`, `c`) */
-const providedByR = (name: BrandedIdentifier) => baseRExportOwner(name) !== undefined || BaseDatasets.has(name) || BaseValues.has(name);
+export const providedByR = (name: BrandedIdentifier) => baseRExportOwner(name) !== undefined || BaseDatasets.has(name) || BaseValues.has(name);
 /** Whether a package the code attaches may provide the name: one flowR does not know, or one that exports it or a method of it. */
 function attachedMayProvide(name: string, { packages }: Bindings, ctx: ReadOnlyFlowrAnalyzerContext): boolean {
 	return packages.some(p => {
@@ -197,6 +202,11 @@ export const CodeBindings = {
 			return false;
 		});
 		return names;
+	},
+	/** Whether a call the code makes may bind a name `node` reads in the frame around the call, see {@link Bindings.escaping}. */
+	boundByCalls(this: void, node: RNodeWithParent | undefined, idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext): boolean {
+		const { escaping } = codeBindings(idMap, ctx);
+		return escaping.size > 0 && RNode.collectAllIds(node).values().some(id => escaping.has(nameOf(idMap.get(id)) ?? ''));
 	},
 	/** Whether a call of the function R ships under the name runs it in any order of the code: the code binds neither the name nor a method of it (`mean.character`), declares no methods, binds nothing flowR cannot see, and attaches no package that may provide it. */
 	callsBuiltIn(this: void, name: string, idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext): boolean {

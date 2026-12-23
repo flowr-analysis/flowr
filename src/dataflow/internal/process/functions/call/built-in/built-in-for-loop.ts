@@ -193,7 +193,7 @@ export function processForLoop<OtherInfo>(
 	return {
 		unknownReferences: [],
 		/* we only want those not bound by a local variable */
-		in:                [{ nodeId: rootId, name: name.content, cds: data.cds, type: ReferenceType.Function }, ...vector.unknownReferences, ...bodyReadsOfOthers, ...ambientReads],
+		in:                [{ nodeId: rootId, name: name.content, cds: data.cds, type: ReferenceType.Function }, ...vector.unknownReferences, ...bodyReadsOfOthers, ...bodyRefs.filter(r => r.outside !== undefined), ...ambientReads],
 		out:               outgoing,
 		graph:             nextGraph,
 		entryPoint:        rootId,

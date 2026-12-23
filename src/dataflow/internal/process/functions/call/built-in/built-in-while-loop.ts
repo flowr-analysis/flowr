@@ -20,6 +20,7 @@ import { EdgeType } from '../../../../../graph/edge';
 import { iterating } from '../../../../../eval/resolve/alias-tracking';
 import { ControlFlow } from '../../../../control-flow';
 import { Identifier, ReferenceType } from '../../../../../environments/identifier';
+import { CodeBindings } from '../../../../../eval/resolve/code-bindings';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
 import { applyCdsToAllInGraphButConstants, applyCdToReferences } from '../../../../../environments/reference-to-maybe';
 import { applyKills, makeKillsMaybe } from '../../../../../environments/apply-kill';
@@ -45,7 +46,9 @@ export function processWhileLoop<OtherInfo>(
 
 	const origEnv = data.environment;
 	const values = NodeValue.setOf(unpackedArgs[0]?.info.id, data);
-	const conditionIsAlways = (value: boolean) => values?.elements.every(d => d.type === 'logical' && d.value === value) ?? false;
+	/* a call before the loop may bind what the condition reads */
+	const settled = !CodeBindings.boundByCalls(unpackedArgs[0], data.completeAst.idMap, data.ctx);
+	const conditionIsAlways = (value: boolean) => settled && (values?.elements.every(d => d.type === 'logical' && d.value === value) ?? false);
 	const conditionIsAlwaysFalse = conditionIsAlways(false);
 	/* the body is left out if it never runs */
 	if(conditionIsAlwaysFalse) {

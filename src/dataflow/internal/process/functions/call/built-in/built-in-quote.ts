@@ -81,6 +81,7 @@ export function processQuote<OtherInfo>(
 		environment:       startEnv,
 		in:                inRefs,
 		out:               others.flatMap(p => p.out),
+		hooks:             others.flatMap(p => p.hooks),
 		unknownReferences: others.flatMap(p => p.unknownReferences)
 	};
 }

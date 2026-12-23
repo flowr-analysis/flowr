@@ -321,15 +321,15 @@ export type InGraphReferenceType = Exclude<ReferenceType, ReferenceType.BuiltInC
 /** An identifier reference points to a variable like `a` in `b <- a`. */
 export interface IdentifierReference {
 	/** The id of the node which represents the reference in the {@link NormalizedAst|normalized AST} and the {@link DataflowGraph|dataflow graph}. */
-	readonly nodeId:  NodeId
+	readonly nodeId:   NodeId
 	/** Name the reference is identified by (e.g., the name of the variable), undefined if the reference is "artificial" (e.g., anonymous) */
-	readonly name:    Identifier | undefined
+	readonly name:     Identifier | undefined
 	/** Type of the reference to be resolved */
-	readonly type:    ReferenceType;
+	readonly type:     ReferenceType;
 	/** If the reference is only effective, if, for example, an if-then-else condition is true, this references the root of the `if`. */
-	cds?:             readonly ControlDependency[] | undefined
-	/** Whether the read is evaluated in the global environment (`source()` within a function), so no frame below it can bind it */
-	readonly global?: boolean
+	cds?:              readonly ControlDependency[] | undefined
+	/** The level of the body whose own frame the read skips, as of the target of `x[1] <<- v` (`0` for the global environment, `source()` within a function), see {@link scopeOf} */
+	readonly outside?: number
 }
 
 /** The name of an S4, S7, reference, or R6 class. */

@@ -1,6 +1,7 @@
 import { type DataflowProcessorInformation, processDataflowFor } from '../../../../processor';
 import type { FnSig } from '../../../../environments/built-in-props';
 import { FunctionSemantics } from '../../../../fn/function-semantics';
+import { hooksUnder } from '../../../../hooks';
 import { type ExitPoint, type DataflowInformation, ExitPointType, withCds } from '../../../../info';
 import { processAllArguments } from './common';
 import { EnvironmentLookups } from './built-in/built-in-envir-utils';
@@ -237,7 +238,7 @@ export function processKnownFunctionCall<OtherInfo>(
 			entryPoint:        rootId,
 			cfgEntry:          cfgEntry === rootId ? undefined : cfgEntry,
 			exitPoints:        exitPoints ?? [{ nodeId: rootId, type: ExitPointType.Default, cds: data.cds }],
-			hooks:             functionName.hooks,
+			hooks:             functionName.hooks.concat(processedArguments.flatMap((p, i) => p === undefined || forcing?.[i] === Ternary.Always ? p?.hooks ?? [] : hooksUnder(p.hooks, [{ id: rootId, when: true }]))),
 			kill
 		},
 		callArgs,

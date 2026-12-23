@@ -235,7 +235,7 @@ function bindsUnseen(information: Pick<DataflowInformation, 'graph' | 'environme
 /** The reads of code evaluated in the global environment, which no frame of the function running it binds; the `call`'s own reads stay as they are. */
 function readGlobally(result: DataflowInformation, call: DataflowInformation): Pick<DataflowInformation, 'in' | 'unknownReferences'> {
 	const own = new Set([...call.in, ...call.unknownReferences]);
-	const global = (refs: readonly IdentifierReference[]) => refs.map(r => own.has(r) ? r : { ...r, global: true });
+	const global = (refs: readonly IdentifierReference[]) => refs.map(r => own.has(r) ? r : { ...r, outside: 0 });
 	return { in: global(result.in), unknownReferences: global(result.unknownReferences) };
 }
 

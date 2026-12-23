@@ -11,7 +11,7 @@ import {
 	leaveThrough
 } from '../../../../../info';
 import { type DataflowProcessorInformation, processDataflowFor } from '../../../../../processor';
-import { bindAccessedField, type CalledFunctions, errorEscapes, getAllLinkedFunctionDefinitions, linkFunctionCalls, linkFunctionCallWithSingleTarget, linkWritesCarriedByLoop } from '../../../../linker';
+import { bindAccessedField, callbacksOfUnseen, type CalledFunctions, errorEscapes, getAllLinkedFunctionDefinitions, linkFunctionCalls, linkFunctionCallWithSingleTarget, linkFreeReads, linkWritesCarriedByLoop } from '../../../../linker';
 import { isNotUndefined } from '../../../../../../util/assert';
 import { patchFunctionCall } from '../common';
 import { type REnvironmentInformation, REnvironment } from '../../../../../environments/environment';
@@ -448,6 +448,15 @@ function ownMethodsCalledBy(thisGraph: DataflowGraph, environment: REnvironmentI
 	return found;
 }
 
+/** A call of a function the code does not define may run the functions it is handed, each only maybe: `str_replace(s, p, function(m) { n <<- n + 1; m })`. */
+function linkCallbacksOfUnseen(thisGraph: DataflowGraph, graph: DataflowGraph, idMap: AstIdMap): CalledFunctions[] {
+	return thisGraph.verticesOfType(VertexType.FunctionCall).filter(([id]) => thisGraph.isRoot(id)).map(([functionCall, call]) => {
+		const called = [...callbacksOfUnseen(call, graph)];
+		called.forEach(fn => linkFreeReads(graph, fn.subflow, fn.id, call, idMap));
+		return { functionCall, called, propagateExitPoints: [], alternatives: true };
+	}).filter(c => c.called.length > 0).toArray();
+}
+
 function isBuiltInGeneric(name: Identifier, ctx: ReadOnlyFlowrAnalyzerContext): boolean {
 	return InternalGenerics.has(Identifier.getName(name)) || CallProps.hasAny(ctx.env.builtInFunctionOf(name)?.config, CallProp.Generic);
 }
@@ -772,7 +781,7 @@ export function processExpressionList<OtherInfo>(
 		if(accessing.length > 0 || calledEnvs.length > 0) {
 			calledEnvs.push(...bindingsCalledThroughCallees(processed, environment, nextGraph, accessing, calledEnvs));
 		}
-		calledEnvs.push(...ownMethodsCalledBy(processed.graph, environment, nextGraph, data.ctx));
+		calledEnvs.push(...ownMethodsCalledBy(processed.graph, environment, nextGraph, data.ctx), ...linkCallbacksOfUnseen(processed.graph, nextGraph, idMap));
 		if(printed) {
 			calledEnvs.push(...printMethodsOf(processed.entryPoint, environment, nextGraph, { graph: nextGraph, idMap, ctx: data.ctx, environment }));
 		}

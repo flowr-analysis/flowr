@@ -28,7 +28,7 @@ import {
 	DfgVertex
 } from '../graph/vertex';
 import { type Environment, REnvironment, type REnvironmentInformation } from '../environments/environment';
-import { type ExitPoint, ControlDependency, negateControlDependency, doesExitPointPropagateCalls, withCds } from '../info';
+import { happensInEveryBranch, type ExitPoint, ControlDependency, negateControlDependency, doesExitPointPropagateCalls, withCds } from '../info';
 import { RAccess } from '../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RNumber } from '../../r-bridge/lang-4.x/ast/model/nodes/r-number';
 import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
@@ -167,7 +167,7 @@ export function linkInstanceReads(graph: DataflowGraph, info: DataflowGraphVerte
 }
 
 /** The function definition directly within `fn` that holds `id`, `undefined` if `id` is in the body of `fn` itself. */
-function outermostClosureOf(id: NodeId, fn: NodeId, idMap: AstIdMap): NodeId | undefined {
+export function outermostClosureOf(id: NodeId, fn: NodeId, idMap: AstIdMap): NodeId | undefined {
 	let closure: NodeId | undefined;
 	for(const parent of RNode.iterateParents(idMap.get(id), idMap)) {
 		if(parent.info.id === fn) {
@@ -179,6 +179,12 @@ function outermostClosureOf(id: NodeId, fn: NodeId, idMap: AstIdMap): NodeId | u
 	return undefined;
 }
 
+/** The functions `call` is handed as arguments if neither the code nor flowR defines what it calls, as that may run them. */
+export function callbacksOfUnseen(call: DataflowGraphVertexFunctionCall, graph: DataflowGraph): LinkedFunctions[0] | readonly [] {
+	return call.onlyBuiltin || !Dataflow.targetsOf(graph, call.id, EdgeType.Calls).every(NodeId.isBuiltIn) ? []
+		: getAllLinkedFunctionDefinitions(new Set(call.args.map(FunctionArgument.getReference).filter(isNotUndefined)), graph)[0];
+}
+
 /** Which free reads of the function `fn` are in a closure it makes without calling it: such a closure reads its free variables where it is called, which links them there (or, if nothing calls it, at the end of its scope), so a call of `fn` does not read them. */
 export function readsOfUncalledClosures(fn: NodeId, subflow: DataflowFunctionFlowInformation, graph: DataflowGraph, idMap: AstIdMap): (read: NodeId) => boolean {
 	let called: Set<NodeId> | undefined;
@@ -188,10 +194,18 @@ export function readsOfUncalledClosures(fn: NodeId, subflow: DataflowFunctionFlo
 			return false;
 		}
 		if(called === undefined) {
-			called = new Set();
-			for(const node of subflow.graph) {
-				if(DfgVertex.isFunctionCall(graph.getVertex(node))) {
-					Dataflow.targetsOf(graph, node, EdgeType.Calls).forEach(t => called?.add(t));
+			called = new Set([fn]);
+			/* grows by what the closures called call themselves */
+			for(const runs of called) {
+				const vertex = graph.getVertex(runs);
+				for(const node of DfgVertex.isFunctionDefinition(vertex) ? vertex.subflow.graph : []) {
+					const call = graph.getVertex(node);
+					if(DfgVertex.isFunctionCall(call)) {
+						/* the calls within a closure are linked only once the program is, until then they read what they call */
+						const read = getAllLinkedFunctionDefinitions(new Set(Dataflow.nameReadsOf(node, graph)), graph)[0];
+						Dataflow.targetsOf(graph, node, EdgeType.Calls).forEach(t => called?.add(t));
+						[...read, ...callbacksOfUnseen(call, graph)].forEach(({ id }) => called?.add(id));
+					}
 				}
 			}
 		}
@@ -200,7 +214,7 @@ export function readsOfUncalledClosures(fn: NodeId, subflow: DataflowFunctionFlo
 }
 
 /** Links the free variables of the function `fnId` the call `info` runs to their definitions where the function was defined, as the environment of the call sees them. */
-function linkFreeReads(graph: DataflowGraph, fnSubflow: DataflowGraphVertexFunctionDefinition['subflow'], fnId: NodeId, info: DataflowGraphVertexFunctionCall, idMap: AstIdMap): void {
+export function linkFreeReads(graph: DataflowGraph, fnSubflow: DataflowGraphVertexFunctionDefinition['subflow'], fnId: NodeId, info: DataflowGraphVertexFunctionCall, idMap: AstIdMap): void {
 	const id = info.id;
 	const environment = info.environment;
 	if(environment !== undefined) {
@@ -1101,7 +1115,13 @@ export function linkCallToFunctions(graph: DataflowGraph, callId: NodeId, functi
 	}
 }
 
-/** Links a set of read variables to definitions in `environmentInformation`; each reference that cannot be linked (or links to built-ins only) is added to `givenInputs` (marked maybe if `maybeForRemaining`), and the extended list is returned. */
+/** Whether one of `definitions`, or all of them together, binds the name on every path, so a read seeing them looks no further out. */
+export function surelyBound(definitions: readonly IdentifierReference[]): boolean {
+	const own = definitions.filter(d => !isReferenceType(d.type, ReferenceType.BuiltInConstant | ReferenceType.BuiltInFunction));
+	return own.some(d => happensInEveryBranch(d.cds)) || happensInEveryBranch(own.flatMap(d => d.cds ?? []));
+}
+
+/** Links a set of read variables to definitions in `environmentInformation`; each reference that is not {@link surelyBound} is added to `givenInputs` (marked maybe if `maybeForRemaining`), and the extended list is returned. */
 export function linkInputs(referencesToLinkAgainstEnvironment: readonly IdentifierReference[], environmentInformation: REnvironmentInformation, givenInputs: IdentifierReference[], graph: DataflowGraph, maybeForRemaining: boolean, alsoFrom?: NodeId): IdentifierReference[] {
 	for(const bodyInput of referencesToLinkAgainstEnvironment) {
 		const probableTarget = bodyInput.name ? Resolve.byNameAndType(Identifier.boundAs(bodyInput.name), scopeOf(bodyInput, environmentInformation), bodyInput.type) : undefined;
@@ -1119,7 +1139,7 @@ export function linkInputs(referencesToLinkAgainstEnvironment: readonly Identifi
 			}
 		}
 		/* the state of the session (options, files, the working directory) may change before the next time the code runs, so it stays open */
-		if(probableTarget.every(t => isReferenceType(t.type, ReferenceType.BuiltInConstant | ReferenceType.BuiltInFunction)) || AmbientStateName.is(bodyInput.name)) {
+		if(!surelyBound(probableTarget) || AmbientStateName.is(bodyInput.name)) {
 			givenInputs.push(bodyInput);
 		}
 	}

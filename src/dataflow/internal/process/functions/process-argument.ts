@@ -72,7 +72,7 @@ export function processFunctionArgument<OtherInfo>(
 		cfgEntry:          argumentName ? (value ? ControlFlow.entryOf(value) : undefined) : value?.cfgEntry,
 		cfgExit:           argumentName ? argument.info.id : value?.cfgExit,
 		exitPoints:        value?.exitPoints ?? name?.exitPoints ?? [{ nodeId: argument.info.id, type: ExitPointType.Default, cds: data.cds }],
-		hooks:             [],
+		hooks:             value?.hooks ?? [],
 		kill:              value?.kill
 	};
 }

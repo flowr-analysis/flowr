@@ -207,6 +207,82 @@ const groups: Readonly<Record<string, readonly TransitivityCase[]>> = {
 		{ name: 'write.csv to stdout', code: 'f <- function(m) {\n  write.csv(m, stdout())\n  invisible(m)\n}\nm <- matrix(1:4, 2)\nf(m)', criterion: '6@f' },
 		{ name: 'show', code: 'f <- function(m) {\n  methods::show(m)\n  invisible(m)\n}\nm <- matrix(1:4, 2)\nf(m)', criterion: '6@f' },
 		{ name: 'dump', code: 'f <- function(m) {\n  dump("m", stdout())\n  invisible(m)\n}\nm <- matrix(1:4, 2)\nf(m)', criterion: '6@f' }
+	],
+	'Closures reading a name the function binds later': [
+		{ name: 'called in place', code: 'k <- 3\nf <- function() {\nx <- (function() k)()\nk <- 1\nx\n}\nprint(f())' },
+		{ name: 'run by sapply', code: 'k <- 3\nf <- function() {\nx <- sapply(1, function(z) z + k)\nk <- 1\nx\n}\nprint(f())' },
+		{ name: 'run by do.call', code: 'k <- 3\nf <- function() {\nx <- do.call(function() k, list())\nk <- 1\nx\n}\nprint(f())' },
+		{ name: 'in a default', code: 'k <- 3\nf <- function() {\nx <- (function(a = k) a)()\nk <- 1\nx\n}\nprint(f())' },
+		{ name: 'bound by the call itself', code: 'a <- 1\ng <- function() { a <- (function() a + 1)(); a }\nprint(g())' },
+		{ name: 'bound by a super assignment', code: 'a <- 3\nf <- function() {\nx <- (function() a)()\na <<- x + 1\nx\n}\nr <- f()\nprint(a)' },
+		{ name: 'bound by a named closure', code: 'k <- 3\nf <- function() {\ng <- function() k\nk <- g()\nk\n}\nprint(f())' },
+		{ name: 'bound later in a loop', code: 'k <- 3\nf <- function() {\ns <- 0\ng <- function() k\nfor(i in 1:3) { s <- s + g(); k <- i }\ns\n}\nprint(f())' },
+		{ name: 'bound later in a loop by its own call', code: 'k <- 3\nf <- function() {\ns <- 0\ng <- function() k\nfor(i in 1:3) { k <- g() + 1; s <- s + k }\ns\n}\nprint(f())' },
+		{ name: 'within a closure in a loop', code: 'k <- 3\nf <- function() {\ns <- 0\nfor(i in 1:3) { s <- s + sapply(1, function(j) k); k <- i }\ns\n}\nprint(f())' },
+		{ name: 'nested twice', code: 'k <- 3\nf <- function() {\nx <- (function() (function() k)())()\nk <- 1\nx\n}\nprint(f())' },
+		{ name: 'handed to a function', code: 'a <- 1\nh <- function(q) q()\nf <- function() {\n g <- function() a\n r <- h(g)\n a <- 7\n r\n}\nprint(f())' },
+		{ name: 'writing the name', code: 'v <- c(1,1,1)\nf <- function() {\nsapply(1:2, function(j) v[j] <<- 5)\nv <- 1\n}\nz <- f()\nprint(v)' },
+		{ name: 'through another closure', code: 'k <- 3\nf <- function() {\ng <- function() k\nh <- function() g()\nr <- h()\nk <- 1\nr\n}\nprint(f())' },
+		{ name: 'through two closures', code: 'k <- 3\nf <- function() {\ng <- function() k\nh <- function() g()\ni <- function() h()\nr <- i()\nk <- 1\nr\n}\nprint(f())' },
+		{ name: 'through a mutual recursion', code: 'k <- 3\nf <- function() {\nev <- function(n) if(n == 0) k else od(n - 1)\nod <- function(n) if(n == 0) k + 1 else ev(n - 1)\nr <- ev(3)\nk <- 1\nr\n}\nprint(f())' },
+		{ name: 'through a closure handed on', code: 'k <- 3\nf <- function(app) {\ng <- function() k\nh <- function() g()\nr <- app(h)\nk <- 1\nr\n}\nprint(f(function(q) q()))' },
+		{ name: 'bound under a condition', code: 'k <- 3\nf <- function(a) {\nif(a) k <- 1\nsapply(1, function(j) k)\n}\nprint(f(FALSE))' },
+		{ name: 'read in a loop after a binding under a condition', code: 'k <- 3\nf <- function(a) {\nif(a) k <- 1\ns <- 0\ni <- 0\nwhile(i < 2) { s <- s + k; i <- i + 1 }\ns\n}\nprint(f(FALSE))' },
+		{ name: 'bound in one switch arm', code: 'k <- 3\nf <- function(a) { switch(a, x = { k <- 1 }, y = { k <- 2 }); sapply(1, function(j) k) }\nprint(f("z"))' },
+		{ name: 'bound before the closure', code: 'k <- 3\nf <- function() {\nk <- 1\nx <- (function() k)()\nx\n}\nprint(f())', dropped: 'k <- 3' },
+		{ name: 'bound before the call', code: 'k <- 3\nf <- function() {\ng <- function() k\nk <- 1\ng()\n}\nprint(f())', dropped: 'k <- 3' },
+		{ name: 'bound before the call of another closure', code: 'k <- 3\nf <- function() {\ng <- function() k\nh <- function() g()\nk <- 1\nh()\n}\nprint(f())', dropped: 'k <- 3' },
+		{ name: 'bound before the closure is returned', code: 'k <- 3\nf <- function() {\ng <- function() k\nk <- 1\ng\n}\nprint(f()())', dropped: 'k <- 3' },
+		{ name: 'bound in both branches', code: 'k <- 3\nf <- function(a) {\nif(a) k <- 1 else k <- 2\nsapply(1, function(j) k)\n}\nprint(f(FALSE))', dropped: 'k <- 3' },
+		{ name: 'a parameter', code: 'k <- 3\nf <- function(k) sapply(1:2, function(i) i + k)\nprint(f(4))', dropped: 'k <- 3' }
+	],
+	'Super assignments of a part': [
+		{ name: 'with a local of the name', code: 'res <- numeric(3)\nf <- function() {\n  res <- numeric(3)\n  res[2] <<- 7\n  invisible(res)\n}\nf()\nprint(res)' },
+		{ name: 'with a parameter of the name', code: 'res <- numeric(3)\nf <- function(res) {\n  res[2] <<- 7\n}\nz <- f(numeric(3))\nprint(res)' },
+		{ name: 'in a loop', code: 'res <- numeric(3)\nf <- function() {\n  res <- numeric(3)\n  for(i in 1:3) res[i] <<- i * 2\n}\nf()\nprint(res)' },
+		{ name: 'with a loop variable of the name', code: 'v <- c(1,1)\nf <- function() for (v in 1) v[2] <<- 7\nf()\nprint(v)' },
+		{ name: 'of a field', code: 'v <- list(b=1)\nf <- function() { v <- list(q=2); v$a <<- 2 }\nz <- f()\nprint(v)' },
+		{ name: 'of the names', code: 'v <- c(1,2)\nf <- function() { v <- 3; names(v) <<- c(\'a\',\'b\') }\nz <- f()\nprint(v)' },
+		{ name: 'within local', code: 'v <- c(1,1)\nx <- local({v <- 5; v[2] <<- 9; v})\nprint(v)' },
+		{ name: 'of a nested field', code: 'l <- list(a = list(b = 1, c = 2))\nf <- function() { l <- 0; l$a$b <<- 5; 0 }\nz <- f()\nprint(l)' },
+		{ name: 'to the right', code: 'v <- c(1,2)\nf <- function(v) { 9 ->> v[1]; 0 }\nz <- f(1)\nprint(v)' },
+		{ name: 'two in a loop', code: 'v <- c(1,1,1)\nf <- function() { v <- 0; for(i in 1:2) { v[1] <<- v[1] + 1; v[2] <<- i } }\nf()\nprint(v)' },
+		{ name: 'in a repeat loop', code: 'v <- c(1,1,1)\nf <- function() { v <- 0; i <- 0; repeat { i <- i + 1; v[i] <<- 5; if(i > 1) break } }\nf()\nprint(v)' },
+		{ name: 'in a switch', code: 'v <- c(1, 2)\nf <- function(m) { v <- 0; switch(m, a = { v[1] <<- 5 }, b = { v[2] <<- 6 }); 1 }\nz <- f("b")\nprint(v)' },
+		{ name: 'of the enclosing function', code: 'v <- c(1,1,1)\nf <- function() { v <- c(2,2,2); g <- function() { v <- 9; v[2] <<- 7 }; g(); v }\nprint(f())', dropped: 'c(1,1,1)' },
+		{ name: 'not seen by the local', code: 'v <- 1\nf <- function() { v <- 5; v[1] <<- 2; v }\nprint(f())', dropped: 'v <- 1' }
+	],
+	'Super assignments of a name R binds as well': [
+		{ name: 'of a function', code: 'data <- 0\nf <- function() data <<- 5\nf()\nprint(data)' },
+		{ name: 'of a dataset', code: 'iris <- 0\nf <- function() iris <<- 5\nf()\nprint(iris)' },
+		{ name: 'on exit', code: 'data <- 0\nf <- function(x) { on.exit(data <<- x); if (x) return(1); 2 }\nr <- f(TRUE)\nprint(data)' },
+		{ name: 'under a condition', code: 'data <- 0\nf <- function() data <<- 5\nif(TRUE) f()\nprint(data)' },
+		{ name: 'with a local of the name', code: 'c <- 0\nf <- function() { c <- 1; c <<- 5; 2 }\nz <- f()\nprint(c)' }
+	],
+	'Exit hooks of nested frames': [
+		{ name: 'of local, assigned', code: 'k <- 0\nf <- function() {\n x <- local({ on.exit(k <<- 2) })\n 7\n}\na <- f()\nprint(k)' },
+		{ name: 'of nested local', code: 'k <- 0\nx <- local({ y <- local({ on.exit(k <<- 2); 1 }) })\nprint(k)' },
+		{ name: 'of local as an argument', code: 'k <- 0\nf <- function() { invisible(c(1, local({ on.exit(k <<- 2); 1 }))) }\nf()\nprint(k)' },
+		{ name: 'of local in a handler', code: 'k <- 0\nf <- function() { r <- tryCatch({ local({ on.exit(k <<- k + 1); stop("a") }) }, error = function(e) 1); r }\nz <- f()\nprint(k)' },
+		{ name: 'in a switch arm', code: 'v <- 1\ng <- function() { invisible(lapply(1, function(i) switch(\'x\', x = on.exit(v <<- 2)))); v }\nb <- g()\nprint(b)' },
+		{ name: 'after &&', code: 'k <- 0\nf <- function() {\n  h <- function(i) i > 0 && { on.exit(k <<- 2); TRUE }\n  invisible(h(1))\n}\nf()\nprint(k)' },
+		{ name: 'of with', code: 'k <- 0\nf <- function() invisible(with(list(), { on.exit(k <<- 2); 1 }))\nf()\nprint(k)' }
+	],
+	'Callbacks of package functions': [
+		{ name: 'str_replace', code: 'n <- 0\nr <- stringr::str_replace("x", "x", function(t) { n <<- 5; t })\nprint(n)', sigdb: true },
+		{ name: 'modify_tree', code: 'n <- 0\nr <- purrr::modify_tree(list(1,2), leaf = function(x) { n <<- n + 1; x })\nprint(n)', sigdb: true },
+		{ name: 'group_map', code: 'n <- 0\nr <- dplyr::group_map(dplyr::group_by(data.frame(a=1:2), a), function(x, y) { n <<- n + 1; x })\nprint(n)', sigdb: true },
+		{ name: 'reading a variable bound again later', code: 'n <- 7\nh <- function(x) x + n\nr <- purrr::modify_tree(list(1, 2), leaf = h)\nn <- 9\nprint(r)', sigdb: true },
+		{ name: 'str_replace_all with a named function', code: 'n <- 0\ntf <- function(t) {\n  n <<- 5\n  t\n}\ninvisible(stringr::str_replace_all("x", "x", tf))\nprint(n)', sigdb: true },
+		{ name: 'glue transformer', code: 'n <- 0\ntf <- function(text, envir) {\n  n <<- 5\n  text\n}\ninvisible(glue::glue("{1}", .transformer = tf))\nprint(n)', sigdb: true },
+		{ name: 'within a function', code: 'n <- 0\nf <- function() invisible(purrr::modify_tree(list(1, 2), leaf = function(x) { n <<- n + 2; x }))\nf()\nprint(n)', sigdb: true }
+	],
+	'Loops whose condition a call sets': [
+		{ name: 'to true', code: 'go <- FALSE\ns <- 0\nf <- function() go <<- TRUE\n{ f(); while(go) { s <- s + 1; go <- FALSE } }\nprint(s)' },
+		{ name: 'to false', code: 'go <- TRUE\ns <- 0\nf <- function() go <<- FALSE\n{ f(); while(go) { s <- 1; go <- FALSE } }\nprint(s)' },
+		{ name: 'by assign', code: 'go <- FALSE\ns <- 0\nf <- function() assign("go", TRUE, envir = globalenv())\n{ f(); while(go) { s <- s + 1; go <- FALSE } }\nprint(s)' },
+		{ name: 'in a function', code: 'h <- function() { go <- FALSE; s <- 0; f <- function() go <<- TRUE; { f(); while(go) { s <- s + 1; go <- FALSE } }; s }\nprint(h())' },
+		{ name: 'by a function handed on', code: 'f <- function(set) { go <- FALSE; s <- 0; { set(function() go <<- TRUE); while(go) { s <- s + 1; go <- FALSE } }; s }\nprint(f(function(g) g()))' }
 	]
 };
 

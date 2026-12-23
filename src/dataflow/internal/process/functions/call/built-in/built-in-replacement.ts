@@ -166,7 +166,7 @@ export function processReplacementFunction<OtherInfo>(
 			res.graph.addEdge(firstArg.info.id, definition, EdgeType.Reads);
 		}
 		/* the target may hold anything, `environment(f) <- e` changes a function */
-		res = { ...res, in: [...res.in, { name: firstArg.content, type: ReferenceType.Unknown, nodeId: firstArg.info.id, cds: data.cds }] };
+		res = { ...res, in: [...res.in, { name: firstArg.content, type: ReferenceType.Unknown, nodeId: firstArg.info.id, cds: data.cds, outside: config.assignmentOperator === '<<-' ? data.environment.level : undefined }] };
 	} else if(firstArg !== undefined && RAccess.is(firstArg)) {
 		/* a nested target (e.g. `a$b$c <- 5`) is no variable read, it is read through its own accessor */
 		res.graph.addEdge(firstArg.info.id, NodeId.toBuiltIn(firstArg.operator), EdgeType.Reads);

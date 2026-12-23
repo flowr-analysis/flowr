@@ -81,7 +81,7 @@ export const TidyverseDefinitions = [
 		{ indexOfFunction: 0, nameOfFunctionArgument: '.fn', unquoteFunction: true, hasUnknownSideEffects: true, libFn: true, props: CallProp.MayPure, sig: sig({ '.fn': ArgProp.Callee, '...': ArgProp.Value }) }),
 	fn(pkg(PkgName.Purrr, 'invoke', 'invoke_map'), BuiltInProcName.Apply,
 		{ indexOfFunction: 0, nameOfFunctionArgument: '.f', unquoteFunction: true, hasUnknownSideEffects: true, libFn: true, props: CallProp.MayPure, tags: [SemanticCallTag.Deprecated], sig: sig({ '.f': ArgProp.Callee, '...': ArgProp.Value }) }),
-	fn([...pkg(PkgName.Glue, 'glue', 'glue_safe', 'glue_collapse'), ...pkg(PkgName.Stringr, 'str_glue')], BuiltInProcName.StringTemplate, { props: CallProp.MayPure }),
+	fn([...pkg(PkgName.Glue, 'glue', 'glue_safe', 'glue_collapse'), ...pkg(PkgName.Stringr, 'str_glue')], BuiltInProcName.StringTemplate, { libFn: true, props: CallProp.MayPure }),
 	fn(pkg(PkgName.Stringr, 'str_interp'), BuiltInProcName.StringTemplate, { open: '${', props: CallProp.MayPure }),
 	fn(pkg(PkgName.Wrapr, 'sinterp', 'si'), BuiltInProcName.StringTemplate, { open: '.(', close: ')', props: CallProp.MayPure }),
 	fn(pkg(PkgName.Stringmagic, 'string_magic', '.string_magic', 'sma'), BuiltInProcName.StringTemplate, { props: CallProp.MayPure }),

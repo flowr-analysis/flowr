@@ -5,7 +5,7 @@ import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { convertFnArguments } from '../common';
 import { ControlFlow } from '../../../../control-flow';
 import { type DataflowInformation, ExitPointType, happensInEveryBranch, overwriteExitPoints } from '../../../../../info';
-import { accessedFieldName, bindAccessedField, getAllLinkedFunctionDefinitions, LinkedFunctionResolver, linkCircularRedefinitionsWithinALoop, linkInputs, linkInstanceReads, produceNameSharedIdMap, readsOfUncalledClosures } from '../../../../linker';
+import { accessedFieldName, bindAccessedField, getAllLinkedFunctionDefinitions, LinkedFunctionResolver, linkCircularRedefinitionsWithinALoop, linkInputs, linkInstanceReads, produceNameSharedIdMap, readsOfUncalledClosures, surelyBound, type NameIdMap, outermostClosureOf } from '../../../../linker';
 import { deferredEnvOps, linkCallerFrameWrites, namesOfFrames } from './built-in-deferred-env-ops';
 import { processAsDefault } from '../known-call-handling';
 import { guard, isNotUndefined } from '../../../../../../util/assert';
@@ -374,6 +374,8 @@ export function updateNestedFunctionClosures(graph: DataflowGraph, outEnvironmen
 	/* reads the scope binds before their closure exists, so they never reach past the scope */
 	const bound = new Set<NodeId>();
 	const superWrites = new DefaultMap<Identifier, NodeId[]>(() => []);
+	/* what the closures read of each other is not linked yet */
+	const readsByName = produceNameSharedIdMap(graph.verticesOfType(VertexType.FunctionDefinition).flatMap(([, { subflow }]) => subflow.in).toArray());
 	for(const [, { subflow }] of graph.verticesOfType(VertexType.FunctionDefinition)) {
 		for(const [target, name] of superAssignedTargets(graph, subflow.graph)) {
 			superWrites.get(name).push(target);
@@ -381,12 +383,17 @@ export function updateNestedFunctionClosures(graph: DataflowGraph, outEnvironmen
 	}
 	// track *all* function definitions, including those nested within, resolving their 'in' via the lowest scope (popped after this definition)
 	for(const [fn, { subflow }] of graph.verticesOfType(VertexType.FunctionDefinition)) {
-		const calls = callsWithinBody(fn, graph);
+		const uses = subflow.in.length === 0 ? undefined : usesWithinBody(fn, graph, readsByName);
+		const calls = callsWithinBody(fn, uses, graph);
 		subflow.in = resolveIngoingRefs(subflow.in, outEnvironment, (ingoing, found) => {
 			/* a binding the body makes only after every call of the closure is not one any call sees */
 			const resolved = calls === undefined ? found : found.filter(ref => !calls.every(call => ProgramOrder.boundLaterInBody(ref.nodeId, call, graph)));
+			if(!AmbientStateName.is(ingoing.name) && (boundInScopeAt(fn, ingoing.name, outEnvironment.level, graph)
+				|| (uses !== undefined && surelyBound(found.filter(ref => uses.every(use => runsAtExit(use, graph) || ProgramOrder.boundLaterInBody(use, ref.nodeId, graph))))))) {
+				bound.add(ingoing.nodeId);
+			}
 			if(resolved.length === 0) {
-				return true;
+				return !bound.has(ingoing.nodeId);
 			}
 			const writes = superWrites.get(ingoing.name as Identifier);
 			for(const ref of resolved) {
@@ -401,11 +408,9 @@ export function updateNestedFunctionClosures(graph: DataflowGraph, outEnvironmen
 			const allClosureWrites = resolved.every(ref => writes.includes(ref.nodeId));
 			if(allBuiltIn && resolved.length > 0 && !allClosureWrites) {
 				settled.add(ingoing.nodeId);
-			} else if(!AmbientStateName.is(ingoing.name) && resolved.some(ref => boundBeforeClosure(ref.nodeId, ingoing.nodeId, graph))) {
-				bound.add(ingoing.nodeId);
 			}
 			/* the state of the session (options, files, the working directory) is what it is where the function is called, so it stays open for its calls */
-			return allBuiltIn || allClosureWrites || AmbientStateName.is(ingoing.name);
+			return allBuiltIn || !bound.has(ingoing.nodeId);
 		}, { fn, graph });
 		for(const ref of subflow.in) {
 			if(ref.name !== undefined && !settled.has(ref.nodeId) && !bound.has(ref.nodeId) && !open.has(ref.nodeId)) {
@@ -428,20 +433,41 @@ export function updateNestedFunctionClosures(graph: DataflowGraph, outEnvironmen
 	}
 }
 
-/**
- * The calls of the closure defined at `fn` if the body around it can call it nowhere else: it is bound by a statement of the body (that is not the
- * value the body returns) and every read of that binding calls it, `undefined` if the closure may escape or the body may reach it in ways flowR does not see.
- */
-function callsWithinBody(fn: NodeId, graph: DataflowGraph): NodeId[] | undefined {
+/** What in the body around it runs the closure defined at `fn` first, `undefined` if no statement of that body binds it: what reads the variable bound, or what runs the closure reading it. If there is nothing, it runs only once the body is done. */
+function usesWithinBody(fn: NodeId, graph: DataflowGraph, readsByName: NameIdMap, seen = new Set<NodeId>()): NodeId[] | undefined {
 	const idMap = graph.idMap;
 	const assignment = idMap?.get(idMap.get(fn)?.info.parent ?? '');
-	const block = assignment?.info.parent === undefined ? undefined : idMap?.get(assignment.info.parent);
-	if(idMap === undefined || graph.unknownSideEffects.size > 0 || !RBinaryOp.is(assignment) || assignment.rhs.info.id !== fn || !RExpressionList.is(block)
-		|| block.children.at(-1) === assignment || !DfgVertex.hasOrigin(graph.getVertex(assignment.info.id), BuiltInProcName.Assignment)) {
+	if(idMap === undefined || !RBinaryOp.is(assignment) || assignment.rhs.info.id !== fn || !RSymbol.is(assignment.lhs) || !RExpressionList.is(idMap.get(assignment.info.parent ?? ''))
+		|| !DfgVertex.hasOrigin(graph.getVertex(assignment.info.id), BuiltInProcName.Assignment)) {
 		return undefined;
 	}
-	const readers = Dataflow.sourcesOf(graph, assignment.lhs.info.id, EdgeType.Reads);
-	return readers.length > 0 && readers.every(r => DfgVertex.isFunctionCall(graph.getVertex(r)) && Dataflow.hasEdge(graph, r, fn, EdgeType.Calls)) ? readers : undefined;
+	const body = RNode.strictlyEnclosingFunction(fn, idMap);
+	seen.add(fn);
+	const reads = readsByName.get(assignment.lhs.content).map(r => r.nodeId);
+	return uniqueArray(Dataflow.sourcesOf(graph, assignment.lhs.info.id, EdgeType.Reads).concat(reads)).flatMap(read => {
+		const reader = body === undefined ? undefined : outermostClosureOf(read, body, idMap);
+		return reader === undefined ? [read] : seen.has(reader) ? [] : usesWithinBody(reader, graph, readsByName, seen) ?? [reader];
+	});
+}
+
+/** The {@link usesWithinBody|uses} of the closure defined at `fn` if each calls it, `undefined` if it may escape or the body may reach it in ways flowR does not see. */
+function callsWithinBody(fn: NodeId, uses: NodeId[] | undefined, graph: DataflowGraph): NodeId[] | undefined {
+	return graph.unknownSideEffects.size === 0 && uses?.length && uses.every(u => DfgVertex.isFunctionCall(graph.getVertex(u)) && Dataflow.hasEdge(graph, u, fn, EdgeType.Calls)) ? uses : undefined;
+}
+
+/** Whether `id` is part of what an exit hook runs. */
+function runsAtExit(id: NodeId, graph: DataflowGraph): boolean {
+	const idMap = graph.idMap;
+	return idMap !== undefined && RNode.iterateParents(idMap.get(id), idMap).some(p => DfgVertex.hasOrigin(graph.getVertex(p.info.id), BuiltInProcName.RegisterHook));
+}
+
+/** Whether the frame of the scope at `level` surely binds `name` when the closure defined at `fn` is created. */
+function boundInScopeAt(fn: NodeId, name: Identifier | undefined, level: number, graph: DataflowGraph): boolean {
+	let environment = graph.getVertex(fn)?.environment;
+	while(environment !== undefined && environment.level > level) {
+		environment = REnvironment.popLocal(environment);
+	}
+	return name !== undefined && environment?.level === level && surelyBound(environment.current.boundForSuper(Identifier.getName(name)) ?? []);
 }
 
 /** Whether an enclosing scope binds the name of a call within a closure before the closure exists, see {@link boundBeforeClosure}: then the call reaches only what its reads do, and never looks further out, whatever the end of the script binds there. */

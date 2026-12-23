@@ -50,6 +50,7 @@ import { holdsFunction, resolveListToEnvState } from './built-in-list';
 import { resolveClassMethodsToEnvState, resolveConstructorInstanceEnvState } from './built-in-class-generator';
 import { frameNamedBy, returnsStackEnv, stackEnvStateFromSource } from './built-in-stack-env';
 import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
+import { providedByR } from '../../../../../eval/resolve/code-bindings';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { Dataflow } from '../../../../../graph/df-helper';
 
@@ -902,6 +903,8 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 		...sourceArg.unknownReferences,
 		...sourceArg.in,
 		...targetName ? targetArg.in : targetArg.in.filter(i => i.nodeId !== targetId),
+		/* without the binding it replaces, `<<-` would reach the locked one of R */
+		...superAssignment && !config.replacement ? writeNodes.filter(w => providedByR(Identifier.getName(w.name))).map(({ nodeId, name }) => ({ nodeId, name, cds: data.cds, type: ReferenceType.Variable, outside: data.environment.level })) : [],
 		...readFromSourceWritten,
 		...extraArgs.flatMap(a => [...a.in, ...a.unknownReferences])
 	];

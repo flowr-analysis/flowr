@@ -6,6 +6,7 @@ import type { Environment, REnvironmentInformation } from './environment';
 import { S7DispatchSeparator } from '../internal/process/functions/call/built-in/built-in-s-seven-dispatch';
 import { DfgVertex } from '../graph/vertex';
 import { Resolve } from './resolve-helper';
+import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 
 /** copy of the definition with the given cds attached, marking it as maybe */
 export function withAppliedCds(definition: IdentifierDefinition, defaultCd: readonly ControlDependency[] | undefined): IdentifierDefinition {
@@ -52,6 +53,25 @@ export function applyCdsToDefinitions(environments: REnvironmentInformation, nam
 
 function addCds(target: { cds?: readonly ControlDependency[] }, cds: readonly ControlDependency[] | undefined): void {
 	target.cds = withCds(target.cds, cds);
+}
+
+/** What is nested in an argument or operand and resolved at once never receives the conditions of the branch holding it, so take them from there */
+export function addEnclosingCds(graph: DataflowGraph, id: NodeId): void {
+	const vertex = graph.getVertex(id);
+	if(vertex === undefined || vertex.cds?.some(cd => cd.byPromise !== true)) {
+		return;
+	}
+	for(let node = graph.idMap?.get(id); node?.info.parent !== undefined;) {
+		node = graph.idMap?.get(node.info.parent);
+		if(node === undefined || RFunctionDefinition.is(node)) {
+			return;
+		}
+		const cds = graph.getVertex(node.info.id)?.cds?.filter(cd => cd.byPromise !== true);
+		if(cds?.length) {
+			addCds(vertex, cds);
+			return;
+		}
+	}
 }
 
 /**

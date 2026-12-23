@@ -6,11 +6,12 @@ import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { FunctionSemantics } from './function-semantics';
 import type { AstIdMap, RNodeWithParent } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { RoleInParent, RRole } from '../../r-bridge/lang-4.x/ast/model/processing/role';
+import { addEnclosingCds } from '../environments/reference-to-maybe';
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { EmptyArgument, RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { type ExitPoint, ControlDependency, type DataflowInformation, ExitPointType } from '../info';
 import { errorEscapes } from '../internal/linker';
-import type { DataflowGraph } from '../graph/graph';
+import { type DataflowGraph, FunctionArgument } from '../graph/graph';
 import { DfEdge, EdgeType } from '../graph/edge';
 import { NodeValue } from '../eval/resolve/node-value';
 import { Resolve } from '../environments/resolve-helper';
@@ -772,7 +773,7 @@ export function promiseForcing(this: void, graph: DataflowGraph, { ctx, constant
 		if(!DfgVertex.isFunctionCall(call) || isBuiltInCall(call)) {
 			return Ternary.Maybe;
 		}
-		const argument = RNode.findEnclosing(inner, idMap, n => n.info.parent === holder);
+		const argument = argumentHolding(call, inner, idMap);
 		if(argument === undefined) {
 			return Ternary.Maybe;
 		}
@@ -800,6 +801,12 @@ function neverEvaluated(param: NodeId, state: StrictnessState): boolean {
 	return Dataflow.callsIn(definition, state.graph).every(([, call]) => call.onlyBuiltin);
 }
 
+function argumentHolding(call: DataflowGraphVertexFunctionCall, inner: NodeId, idMap: AstIdMap): NodeId | undefined {
+	/* a piped argument is not written within the call */
+	return RNode.findEnclosing(inner, idMap, n => n.info.parent === call.id)
+		?? RNode.findEnclosing(inner, idMap, n => !RNode.isWithin(n.info.id, call.id, idMap) && call.args.some(a => FunctionArgument.getReference(a) === n.info.id));
+}
+
 /** The parameters the promise of `holder` holding `inner` is bound to, `undefined` if the holder is no call linked to definitions only. */
 function promisedParameters(holder: NodeId, inner: NodeId, state: StrictnessState, idMap: AstIdMap): readonly NodeId[] | undefined {
 	if(state.owner.has(holder)) {
@@ -810,7 +817,7 @@ function promisedParameters(holder: NodeId, inner: NodeId, state: StrictnessStat
 	if(!DfgVertex.isFunctionCall(call) || targets.length === 0 || targets.some(t => NodeId.isBuiltIn(t) || !DfgVertex.isFunctionDefinition(state.graph.getVertex(t)))) {
 		return undefined;
 	}
-	const argument = RNode.findEnclosing(inner, idMap, n => n.info.parent === holder);
+	const argument = argumentHolding(call, inner, idMap);
 	const bound = argument === undefined ? undefined : boundParameters(call, argument, idMap, state.graph);
 	return bound === undefined || bound.length === 0 ? undefined : bound;
 }
@@ -837,6 +844,7 @@ export function settleDefinitionsInPromises(this: void, graph: DataflowGraph, { 
 			continue;
 		}
 		forcing ??= promiseForcing(graph, { ctx, knownOnly: true });
+		addEnclosingCds(graph, id);
 		const statement = ProgramOrder.runsOnceAt(id, graph);
 		if(statement === undefined || promised.length !== vertex.cds?.length || !promised.every(cd => forcing?.(cd.id, id) === Ternary.Always)) {
 			continue;

@@ -45,6 +45,8 @@ print(x + y)
 			{ expectedOutput: '[1] 3', expectedSliceOutput: '[1] 3' }
 		);
 	});
+	assertSlicedF(label('call with side effects as an argument under a condition', ['name-normal', 'function-calls', 'if', 'side-effects-in-function-call']),
+		shell, 'x <- 1\nk <- 0\nf <- function() k <<- 5\nif(x > 0) identity(f())\nprint(k)', ['1@x'], 'x <- 1\nf <- function() k <<- 5\nif(x > 0) identity(f())\nprint(k)');
 	describe('Constant conditionals', () => {
 		assertSlicedF(label('if(TRUE)', ['name-normal', 'logical', 'numbers', ...BuiltInOperators.byName['<-'].capabilities, 'newlines', 'if']),
 			shell, 'x <- 1\nif(TRUE) { x <- 3 }\nx', ['1@x'], 'x <- 1');

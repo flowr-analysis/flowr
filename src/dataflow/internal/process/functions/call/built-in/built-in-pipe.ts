@@ -14,8 +14,10 @@ import { DataMaskingFunctionNames } from '../../../../../environments/data-maski
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
-import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { Resolve } from '../../../../../environments/resolve-helper';
 import { dataflowLogger } from '../../../../../logger';
+import { ControlFlow } from '../../../../control-flow';
 import { RawRType, RType } from '../../../../../../r-bridge/lang-4.x/ast/model/type';
 import { RExpressionList } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { SourceRange } from '../../../../../../util/range';
@@ -81,6 +83,12 @@ function callOf<OtherInfo>(called: RExpressionList<OtherInfo & ParentInformation
 	return call;
 }
 
+/** Whether `call` surely runs a function of the program, which takes its arguments lazily */
+function callsOwnFunction<OtherInfo>(call: RNode<OtherInfo & ParentInformation>, { environment }: DataflowProcessorInformation<OtherInfo & ParentInformation>): boolean {
+	const found = RFunctionCall.isNamed(call) ? Resolve.byNameAndType(call.functionName.content, environment, ReferenceType.Function) : undefined;
+	return found !== undefined && found.length > 0 && found.every(d => !NodeId.isBuiltIn(d.nodeId));
+}
+
 /** Support for R's pipe functions like `|>` or magrittr's `%>%` */
 export function processPipe<OtherInfo>(
 	name: RSymbol<OtherInfo & ParentInformation>,
@@ -121,7 +129,9 @@ export function processPipe<OtherInfo>(
 		rootId,
 		data,
 		origin:    BuiltInProcName.Pipe,
-		patchData: pipedArgument === undefined ? undefined : (d, i) => i === 1 ? { ...d, pipedArgument } : d
+		/* the call takes the lhs lazily, as any argument of it */
+		patchData: (d, i) => i === 1 && pipedArgument !== undefined ? { ...d, pipedArgument }
+			: i === 0 && pipedArgument !== undefined && !assignLhs && !returnLhs && callsOwnFunction(rhs, d) ? ControlFlow.withinPromise(d, rhs.info.id) : d
 	});
 	const processedArguments = fCallInfo.processedArguments;
 	let information = fCallInfo.information;

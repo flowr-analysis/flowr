@@ -1674,4 +1674,22 @@ describe('Primer', { concurrent: false }, withShell(shell => {
 		assertSliced(label('a function stored as an attribute keeps its body', ['name-normal', 'function-calls']), shell,
 			'x <- 5\nattr(x, "fn") <- function() 9\nprint(attr(x, "fn")())', ['3@print'], 'x <- 5\nattr(x, "fn") <- function() 9\nprint(attr(x, "fn")())');
 	});
+	describe('promises and side effects of calls', () => {
+		assertSliced(label('argument rebound by the statement forcing it', ['function-calls', 'side-effects-in-function-call']),
+			shell, 'tf <- function(v) { force(v); function() v }\ny <- 2\ny <- tf(y)\nprint(y())', ['4@print'], 'tf <- function(v) {\n        force(v)\n        function() v\n    }\ny <- 2\ny <- tf(y)\nprint(y())', { expectedOutput: '[1] 2', expectedSliceOutput: '[1] 2' });
+		assertSliced(label('function reached through a lazy argument', ['function-calls', 'side-effects-in-function-call']),
+			shell, 'mk <- function(f) function() f()\na <- function() 1\nh <- mk(a)\na <- function() 2\nprint(h())', ['5@print'], 'mk <- function(f) function() f()\na <- function() 1\nh <- mk(a)\na <- function() 2\nprint(h())', { expectedOutput: '[1] 2', expectedSliceOutput: '[1] 2' });
+		assertSliced(label('write of a call nested in an operator under if', ['function-calls', 'side-effects-in-function-call']),
+			shell, 'v <- 1\nb <- 2\nf <- function() v <<- 5\nif(b > 3) 1 + f()\nprint(v)', ['5@print'], 'v <- 1\nb <- 2\nf <- function() v <<- 5\nif(b > 3) f()\nprint(v)', { expectedOutput: '[1] 1', expectedSliceOutput: '[1] 1' });
+		assertSliced(label('write of an S3 method read by a later closure', ['function-calls', 'side-effects-in-function-call']),
+			shell, 'a <- 1\nf <- function() a\ng <- function(x) UseMethod("g")\ng.default <- function(x) a <<- 2\ng(1)\nprint(f())', ['6@print'], 'a <- 1\nf <- function() a\ng <- function(x) UseMethod("g")\ng.default <- function(x) a <<- 2\ng(1)\nprint(f())', { expectedOutput: '[1] 2', expectedSliceOutput: '[1] 2' });
+		assertSliced(label('default forced after its source changed', ['function-calls', 'side-effects-in-function-call']),
+			shell, 'f <- function(x, y = x) function() y\na <- 1\ng <- f(a)\na <- 2\nprint(g())', ['5@print'], 'f <- function(x, y=x) function() y\na <- 1\ng <- f(a)\na <- 2\nprint(g())', { expectedOutput: '[1] 2', expectedSliceOutput: '[1] 2' });
+		assertSliced(label('piped argument never forced', ['function-calls', 'side-effects-in-function-call']),
+			shell, 'f <- function(xx) 0\nb <- 2\nk <- identity(b <- 7) |> f()\nprint(b)', ['4@print'], 'b <- 2\nprint(b)', { expectedOutput: '[1] 2', expectedSliceOutput: '[1] 2', minRVersion: MIN_VERSION_PIPE });
+		assertSliced(label('assignment in an argument under if keeps the earlier one', ['function-calls', 'side-effects-in-function-call']),
+			shell, 'id <- function(x) x\nk <- 3\nu <- nchar(\'a\')\nif(u > 2) id(k <- 7)\nprint(k)', ['5@print'], 'id <- function(x) x\nk <- 3\nu <- nchar(\'a\')\nif(u > 2) id(k <- 7)\nprint(k)', { expectedOutput: '[1] 3', expectedSliceOutput: '[1] 3' });
+		assertSliced(label('second callback of the same higher-order function', ['function-calls', 'side-effects-in-function-call']),
+			shell, 'ap <- function(f) f()\nb <- ap(function() 0)\nv <- 0\na <- ap(function() v <<- 1)\nprint(v)', ['5@print'], 'ap <- function(f) f()\nb <- ap(function() 0)\na <- ap(function() v <<- 1)\nprint(v)', { expectedOutput: '[1] 1', expectedSliceOutput: '[1] 1' });
+	});
 }));

@@ -48,10 +48,11 @@ import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RRole } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/role';
 import { EmptyArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
-import { linkCallToDefinitions } from '../../../../linker';
+import { getAllLinkedFunctionDefinitions, linkCallToDefinitions } from '../../../../linker';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
 import { RValue } from '../../../../../eval/values/r-value';
 import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
+import { RParameter } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
 import { removedNameOf } from '../../../../../environments/removal-marker';
 import { baseRExportOwner, isBaseRPackage } from '../../../../../../util/r-base-packages';
 
@@ -163,6 +164,7 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 					for(const def of after) {
 						graph.addEdge(node, def, EdgeType.Reads);
 					}
+					linkCallsOfPromise(graph, at, after);
 				} else if(kept === undefined) {
 					const inCall = (writes.get(name) ?? []).filter(([, within]) => within === undefined).map(([def]) => def);
 					if(after.length > 0 || inCall.length > 0) {
@@ -185,6 +187,18 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 					(order ??= new PromiseOrder(graph, idMap)).settleDefault(fn, parameter.name.info.id, read, name);
 				}
 			}
+		}
+	}
+}
+
+/** A function promised to a parameter is looked up when forced, so calls of the parameter may run what is defined by then */
+function linkCallsOfPromise(graph: DataflowGraph, argument: NodeId, definitions: readonly NodeId[]): void {
+	const calls = Dataflow.targetsOf(graph, argument, EdgeType.DefinesOnCall)
+		.flatMap(parameter => Dataflow.sourcesOf(graph, parameter, EdgeType.Reads))
+		.filter(read => DfgVertex.isFunctionCall(graph.getVertex(read)));
+	if(calls.length > 0) {
+		for(const fn of getAllLinkedFunctionDefinitions(new Set(definitions), graph)[0]) {
+			calls.forEach(call => graph.addEdge(call, fn.id, EdgeType.Calls));
 		}
 	}
 }
@@ -297,6 +311,7 @@ export function linkCodeAfterEffectsOfCalls(this: void, graph: DataflowGraph): v
 	}
 	let functions: ReadonlyMap<NodeId, AmbientAccess> | undefined;
 	let writes: WritesOfCalls | undefined;
+	let dispatching: ReadonlyMap<NodeId, boolean> | undefined;
 	const linked = new DefaultMap<ReadonlySet<NodeId>, Set<NodeId>>(() => new Set());
 	/* every call in a block asks for the statements after it */
 	const idsOf = memoize((node: RNode<ParentInformation>): readonly NodeId[] => [...RNode.collectAllIds(node)].filter(i => graph.hasVertex(i)));
@@ -312,7 +327,10 @@ export function linkCodeAfterEffectsOfCalls(this: void, graph: DataflowGraph): v
 		if(written.length === 0 && changed.every(c => ChangingAccess.every(kind => c[kind].size === 0))) {
 			continue;
 		}
-		const { expression, later } = runsAfterCall(id, graph, idMap, idsOf, closures.length > 0);
+		/* the writes of dispatched methods are not yet known where the calls of later top-level statements were linked */
+		const dispatched = written.length > 0 && closures.some(fn => (dispatching ??= foldCallGraph(graph, Monoid.any,
+			(_, { subflow }) => [...subflow.graph].some(i => DfgVertex.hasOrigin(graph.getVertex(i), BuiltInProcName.S3Dispatch)))).get(fn));
+		const { expression, later } = runsAfterCall(id, graph, idMap, idsOf, closures.length > 0, dispatched);
 		for(const reader of linkAmbientReadsToWrites(graph, expression.union(new Set(later.flatMap(readersIn))), () => changed, new Set(), linked)) {
 			/* the reader sees the write only as the call runs it */
 			graph.addEdge(reader, id, EdgeType.Reads);
@@ -331,11 +349,11 @@ interface RunsAfterCall {
 	readonly later:      readonly RNode<ParentInformation>[]
 }
 
-function runsAfterCall(id: NodeId, graph: DataflowGraph, idMap: AstIdMap, idsOf: (node: RNode<ParentInformation>) => readonly NodeId[], withLater: boolean): RunsAfterCall {
+function runsAfterCall(id: NodeId, graph: DataflowGraph, idMap: AstIdMap, idsOf: (node: RNode<ParentInformation>) => readonly NodeId[], withLater: boolean, wholeFile: boolean): RunsAfterCall {
 	const expression = new Set<NodeId>();
 	const later: RNode<ParentInformation>[] = [];
 	let node = idMap.get(id);
-	for(let parent = node && RNode.directParent(node, idMap); parent?.info.parent !== undefined && node !== undefined && !RFunctionDefinition.is(parent); parent = RNode.directParent(parent, idMap)) {
+	for(let parent = node && RNode.directParent(node, idMap); parent !== undefined && (wholeFile || parent.info.parent !== undefined) && node !== undefined && !RFunctionDefinition.is(parent); parent = RNode.directParent(parent, idMap)) {
 		if(RExpressionList.is(parent)) {
 			later.push(...withLater ? parent.children.slice(parent.children.indexOf(node) + 1) : []);
 		} else if(RLoopConstructs.is(parent)) {
@@ -786,6 +804,22 @@ function promiseOutlivesCall(graph: DataflowGraph, idMap: AstIdMap, forcing: (ho
 			}
 		}
 	}
+	/* a default reading it forces it only where its own parameter is read */
+	for(const [, definition] of graph.verticesOfType(VertexType.FunctionDefinition)) {
+		const parameters = Dataflow.parametersOf(definition);
+		for(const defaulted of parameters) {
+			const value = idMap.get(idMap.get(defaulted)?.info.parent ?? '');
+			if(RParameter.is(value) && value.defaultValue !== undefined) {
+				for(const read of RNode.collectAllIds(value.defaultValue)) {
+					for(const parameter of Dataflow.targetsOf(graph, read, EdgeType.Reads)) {
+						if(parameter !== defaulted && parameters.includes(parameter)) {
+							handedTo.get(parameter).push(defaulted);
+						}
+					}
+				}
+			}
+		}
+	}
 	const captured = (parameter: NodeId) => Dataflow.sourcesOf(graph, parameter, EdgeType.Reads)
 		.some(read => RNode.findEnclosing(read, idMap, RFunctionDefinition.is) !== ownerOf.get(parameter));
 	const open = (p: NodeId) => forcing(p, p) !== Ternary.Always;
@@ -804,7 +838,9 @@ function definitionsAfter(graph: DataflowGraph, idMap: AstIdMap): (call: NodeId,
 		const scope = scopeOf(call);
 		const statement = ProgramOrder.runsOnceAt(call, graph);
 		return byName.get(name).filter(def => superAssigned.has(def)
-			|| (scopeOf(def) === scope && (statement === undefined || ProgramOrder.offset(def, statement, graph) > 0)));
+			|| (scopeOf(def) === scope && (statement === undefined || ProgramOrder.offset(def, statement, graph) > 0
+				/* `y <- f(y)` writes after the call returns */
+				|| Dataflow.targetsOf(graph, def, EdgeType.DefinedBy).some(source => RNode.isWithin(call, source, idMap)))));
 	};
 }
 

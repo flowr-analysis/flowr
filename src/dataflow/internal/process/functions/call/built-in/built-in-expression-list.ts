@@ -39,7 +39,7 @@ import { type PotentiallyEmptyRArgument, RFunctionCall } from '../../../../../..
 import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import type { Writable } from 'ts-essentials';
-import { makeAllMaybe } from '../../../../../environments/reference-to-maybe';
+import { addEnclosingCds, makeAllMaybe } from '../../../../../environments/reference-to-maybe';
 import { readRemovals, cancelRevivedKills, dropKilledWrites, makeKillsMaybe } from '../../../../../environments/apply-kill';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { valueFromTsValue } from '../../../../../eval/values/general';
@@ -591,6 +591,7 @@ function packageLayersOf(env: REnvironmentInformation): Set<MemoryView> {
 function updateSideEffectsForCalledFunctions(calledEnvs: ReturnType<typeof linkFunctionCalls>, inputEnvironment: REnvironmentInformation, nextGraph: DataflowGraph, localDefs: readonly IdentifierReference[], idMap: AstIdMap, listEnvironments: Set<NodeId>, ctx: ReadOnlyFlowrAnalyzerContext) {
 	for(const calledEnv of calledEnvs) {
 		const { functionCall, alternatives } = calledEnv;
+		addEnclosingCds(nextGraph, functionCall);
 		const callDependencies = nextGraph.getVertex(functionCall)?.cds;
 		for(const { fn: calledFn, direct, chain, cds } of transitivelyCalledDefinitions(calledEnv, nextGraph, inputEnvironment)) {
 			if(direct) {

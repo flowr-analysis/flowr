@@ -34,7 +34,8 @@ import { reachableFrom, reachableTo } from '../../../../../control-flow/happens-
 import type { REnvironmentInformation } from '../../../../environments/environment';
 import { callFnProps } from '../../../../environments/query-fn-props';
 import { CallProp, CallProps, SemanticCallTag } from '../../../../environments/built-in-props';
-import { DefaultMap } from '../../../../../util/collections/defaultmap';
+import { DefaultMap, getOrSet } from '../../../../../util/collections/defaultmap';
+import { closure } from '../../../../../util/fixpoint';
 import { PrintWrites } from './built-in/built-in-ambient-state';
 import { stackEnvKindOf } from './built-in/built-in-stack-env';
 import { StackEnvKind } from '../../../../environments/default-builtin-config';
@@ -368,19 +369,9 @@ function evaluationSites(graph: DataflowGraph, id: NodeId, enclosing: ReadonlyMa
 	if((enclosing.get(id) ?? []).length === 0) {
 		return [id];
 	}
-	const sites = new Set<NodeId>();
-	const todo = [id];
-	for(let at = todo.pop(); at !== undefined; at = todo.pop()) {
-		for(const definition of enclosing.get(at) ?? []) {
-			for(const caller of Dataflow.sourcesOf(graph, definition, EdgeType.Calls)) {
-				if(!sites.has(caller)) {
-					sites.add(caller);
-					todo.push(caller);
-				}
-			}
-		}
-	}
-	return sites.size > 0 ? [...sites] : undefined;
+	const callersOf = (at: NodeId) => (enclosing.get(at) ?? []).flatMap(definition => Dataflow.sourcesOf(graph, definition, EdgeType.Calls));
+	const sites = closure(callersOf(id), callersOf);
+	return sites.size > 0 ? Array.from(sites) : undefined;
 }
 
 /** the function definitions each vertex sits in, built once per pass instead of searching them for every evaluation */
@@ -388,12 +379,7 @@ function enclosingDefinitions(graph: DataflowGraph): ReadonlyMap<NodeId, readonl
 	const enclosing = new Map<NodeId, NodeId[]>();
 	for(const [definition, vertex] of graph.verticesOfType(VertexType.FunctionDefinition)) {
 		for(const id of vertex.subflow.graph) {
-			const known = enclosing.get(id);
-			if(known === undefined) {
-				enclosing.set(id, [definition]);
-			} else {
-				known.push(definition);
-			}
+			getOrSet(enclosing, id, () => []).push(definition);
 		}
 	}
 	return enclosing;

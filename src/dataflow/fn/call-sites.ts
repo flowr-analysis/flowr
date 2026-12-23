@@ -32,8 +32,8 @@ const MaxReads = 1024;
 
 type Args<Info> = readonly PotentiallyEmptyRArgument<Info & ParentInformation>[];
 
-function formalNames<Info>(definition: RFunctionDefinition<Info>): (BrandedIdentifier | undefined)[] {
-	return definition.parameters.map(p => p?.special ? DotsParameterName : p?.name?.content);
+function formalNames<Info>(definition: RFunctionDefinition<Info>): BrandedIdentifier[] {
+	return definition.parameters.map(p => p.name.content);
 }
 
 function argumentName<Info>(arg: PotentiallyEmptyRArgument<Info>): BrandedIdentifier | undefined {

@@ -20,6 +20,7 @@ import type { AstIdMap } from '../../../r-bridge/lang-4.x/ast/model/processing/d
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { SourceRange } from '../../../util/range';
 import { Record } from '../../../util/record';
+import { getOrSet } from '../../../util/collections/defaultmap';
 
 /** flowR's curated builtin-library function to package map (e.g. `ggplot` to `ggplot2`), disambiguating an orphan call several packages re-export */
 const BuiltinLibraryByFunction: ReadonlyMap<BrandedIdentifier, BrandedNamespace> = new Map(
@@ -295,7 +296,7 @@ export async function executeGuessDepVersionsQuery(
 	const coupledWith = new Map<BrandedNamespace, string[]>();
 	for(const c of couplings) {
 		for(const [pkg, partner] of [[c.a, c.b], [c.b, c.a]]) {
-			coupledWith.set(pkg, [...coupledWith.get(pkg) ?? [], c.always ? partner : `${partner} (partial)`]);
+			getOrSet(coupledWith, pkg, () => []).push(c.always ? partner : `${partner} (partial)`);
 		}
 	}
 

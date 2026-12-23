@@ -1,4 +1,4 @@
-import type { DataflowGraph, IngoingEdges } from './graph/graph';
+import type { DataflowGraph } from './graph/graph';
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { DfEdge, EdgeType } from './graph/edge';
 import { guard } from '../util/assert';
@@ -31,29 +31,13 @@ export function findAllClusters(graph: DataflowGraph): DataflowGraphClusters {
 	/* walking the ids picks the same start nodes in the same order as draining the set did, without re-opening an
 	 * iterator over the shrinking set for every cluster */
 	const notReached = new Set<NodeId>(ids);
-	/* `graph.ingoingEdges` rebuilds the reverse adjacency by scanning every edge of the graph, and clustering asks
-	 * for it once per node; building it a single time turns that quadratic sweep into one pass */
-	const incoming = new Map<NodeId, IngoingEdges>();
-	for(const [source, outgoing] of graph.edges()) {
-		for(const [target, edge] of outgoing) {
-			if(DfEdge.isOnlyControlFlow(edge)) {
-				continue;
-			}
-			const into = incoming.get(target);
-			if(into === undefined) {
-				incoming.set(target, new Map([[source, edge]]));
-			} else {
-				into.set(source, edge);
-			}
-		}
-	}
 	for(const startNode of ids) {
 		if(!notReached.delete(startNode)) {
 			continue;
 		}
 		clusters.push({
 			startNode:             startNode,
-			members:               Array.from(makeCluster(graph, startNode, notReached, incoming)),
+			members:               Array.from(makeCluster(graph, startNode, notReached)),
 			hasUnknownSideEffects: graph.unknownSideEffects.has(startNode)
 		});
 	}
@@ -62,7 +46,7 @@ export function findAllClusters(graph: DataflowGraph): DataflowGraphClusters {
 
 /* one shared accumulator, filled iteratively: merging a set per node cost a copy of the whole cluster per member
  * (quadratic in the cluster size), and the recursion ran as deep as the cluster was large */
-function makeCluster(graph: DataflowGraph, from: NodeId, notReached: Set<NodeId>, incoming: ReadonlyMap<NodeId, IngoingEdges>): Set<NodeId> {
+function makeCluster(graph: DataflowGraph, from: NodeId, notReached: Set<NodeId>): Set<NodeId> {
 	const nodes = new Set<NodeId>([from]);
 	const pending: NodeId[] = [from];
 
@@ -85,8 +69,8 @@ function makeCluster(graph: DataflowGraph, from: NodeId, notReached: Set<NodeId>
 		}
 
 		// cluster adjacent edges
-		for(const edges of [graph.outgoingEdges(current), incoming.get(current)] as const) {
-			for(const [dest, e] of edges ?? []) {
+		for(const edges of [graph.edgesFrom(current), graph.edgesTo(current)]) {
+			for(const [dest, e] of edges) {
 				/* control flow connects every statement of a program, so clustering along it would yield one cluster */
 				if(DfEdge.isOnlyControlFlow(e)) {
 					continue;

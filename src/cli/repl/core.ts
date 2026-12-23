@@ -37,6 +37,7 @@ import { NoCodeError } from '../../project/no-code-error';
 import { LibraryFunctions } from '../../queries/catalog/dependencies-query/function-info/library-functions';
 import { signatureQueryCompleter } from '../../queries/catalog/signature-query/signature-query-executor';
 import { uniqueArray, uniqueArrayMerge } from '../../util/collections/arrays';
+import { getOrSet } from '../../util/collections/defaultmap';
 
 let _replCompleterKeywords: string[] | undefined = undefined;
 function replCompleterKeywords() {
@@ -134,18 +135,18 @@ const LoadsPackage = new RegExp(`(?<![\\w.$@])(?:${LibraryFunctions.filter(l => 
 
 /** whether the end of `line` is within a string or a comment, where nothing names an R object */
 function endsInText(line: string): boolean {
-	let quote: string | undefined;
 	for(let at = 0; at < line.length; at++) {
-		const c = line[at];
-		if(quote !== undefined) {
-			quote = c === '\\' ? (at++, quote) : c === quote ? undefined : quote;
-		} else if(c === '"' || c === "'" || c === '`') {
-			quote = c;
-		} else if(c === '#') {
+		if(line[at] === '#') {
 			return true;
+		} else if('"\'`'.includes(line[at])) {
+			const end = closingQuote(line, at);
+			if(end === undefined) {
+				return true;
+			}
+			at = end;
 		}
 	}
-	return quote !== undefined;
+	return false;
 }
 
 /**
@@ -155,7 +156,7 @@ function endsInText(line: string): boolean {
 function completeRName(line: string): [string[], string, ReadonlyMap<string, string>] {
 	rNames ??= (() => {
 		const found = new Map<string, string[]>();
-		const add = (name: string, pkg: string) => found.set(name, [...found.get(name) ?? [], pkg]);
+		const add = (name: string, pkg: string) => getOrSet(found, name, () => []).push(pkg);
 		datasetsOf('datasets').forEach(name => add(String(name), 'datasets'));
 		DefaultBuiltinConfig.forEach(d => d.names.forEach(id => add(String(Identifier.getName(id)), String(Identifier.getNamespace(id) ?? ''))));
 		return found;
@@ -298,7 +299,7 @@ function watchSignature(watchPath: string): string {
 }
 
 /** Polls `watchPath`, used when the system has no file watchers to spare (e.g., the inotify limit is reached). */
-function pollWatch(watchPath: string, onChange: () => void, intervalMs = 250): ReplWatcher {
+function pollWatch(watchPath: string, onChange: () => void): ReplWatcher {
 	let last = watchSignature(watchPath);
 	const timer = setInterval(() => {
 		const now = watchSignature(watchPath);
@@ -306,7 +307,7 @@ function pollWatch(watchPath: string, onChange: () => void, intervalMs = 250): R
 			last = now;
 			onChange();
 		}
-	}, intervalMs);
+	}, 250);
 	timer.unref();
 	const watcher: ReplWatcher = {
 		close: () => clearInterval(timer),

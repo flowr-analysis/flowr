@@ -246,7 +246,7 @@ export class ColumnTracker {
 			return undefined;
 		}
 		const known = this.columnMemo.get(def);
-		if(known !== undefined && known.bindings === this.bindings.length && [...known.cutAt].every(c => seen.has(c))) {
+		if(known !== undefined && known.bindings === this.bindings.length && known.cutAt.values().every(c => seen.has(c))) {
 			known.cutAt.forEach(c => this.cutAt.add(c));
 			return known.columns;
 		}

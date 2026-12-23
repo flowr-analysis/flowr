@@ -30,6 +30,7 @@ import { isNotUndefined } from '../../util/assert';
 import type { ArgProps, FnSig } from '../environments/built-in-props';
 import { builtInLookup } from '../environments/query-fn-props';
 import type { BuiltInLookup } from '../fn/frame-reflection';
+import { getOrSet } from '../../util/collections/defaultmap';
 
 /** The parameter each argument of a call binds. */
 export type ParameterOfArgument = ReadonlyMap<NodeId, NodeId>;
@@ -57,18 +58,13 @@ export const MatchArgs = {
 				continue;
 			}
 			const target = spec[paramNames[param]];
-			const known = maps.get(target);
-			if(known) {
-				known.push(arg.nodeId);
-			} else {
-				maps.set(target, [arg.nodeId]);
-			}
+			getOrSet(maps, target, () => []).push(arg.nodeId);
 		}
 		return maps;
 	},
 	/** Binds a call's graph `args` to the `params` of the definition it calls **and mutates `graph`**, adding an {@link EdgeType.DefinesOnCall} and a {@link EdgeType.DefinedByOnCall} edge per bound pair. */
 	onCallAndLink(this: void, args: readonly FunctionArgument[], params: readonly RParameter<ParentInformation>[], graph: DataflowGraph): Map<NodeId, NodeId> {
-		const names = params.map(p => p?.special ? DotsParameterName : p?.name?.content);
+		const names = params.map(p => p.name.content);
 		const maps = new Map<NodeId, NodeId>();
 		const expanded = forwardedArguments(args, graph);
 		if(expanded !== undefined) {
@@ -193,7 +189,7 @@ function formalsOf<Info extends ParentInformation>(this: void, call: RFunctionCa
 	}
 	const definition = origins.values().map(o => o.type === OriginType.FunctionCallOrigin && !NodeId.isBuiltIn(o.id) ? graph.idMap?.get(o.id) : undefined).find(RFunctionDefinition.is);
 	if(definition !== undefined) {
-		return definition.parameters.map(p => p.special ? DotsParameterName : p.name.content);
+		return CallSites.formals(definition);
 	}
 	let db: SignatureDb | undefined;
 	let stated: BuiltInLookup | undefined;
@@ -307,7 +303,7 @@ function elementReadsOf(dots: NodeId, graph: DataflowGraph): ReadonlyMap<number,
 		if(position === undefined) {
 			return undefined;
 		}
-		byPosition.set(position, [...byPosition.get(position) ?? [], read]);
+		getOrSet(byPosition, position, () => []).push(read);
 	}
 	return byPosition.size === 0 ? undefined : byPosition;
 }

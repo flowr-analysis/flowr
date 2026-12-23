@@ -60,7 +60,7 @@ import { applyingCall, elementsOf, parametersHeldBy, replayedAt } from './intern
 import { partitionArray, uniqueArray } from '../util/collections/arrays';
 import { DefaultMap, getOrSet, memoize } from '../util/collections/defaultmap';
 import { MatchArgs } from './graph/match-args';
-import { ArgProp, FnSig, SemanticCallTag, type ArgProps, type BuiltInFnInfo } from './environments/built-in-props';
+import { ArgProp, FnSig, SemanticCallTag, type BuiltInFnInfo } from './environments/built-in-props';
 import { type BuiltInIndex, callFnProps, queryFnProps } from './environments/query-fn-props';
 import { Resolve } from './environments/resolve-helper';
 import { reachableTo } from '../control-flow/happens-before';
@@ -425,7 +425,8 @@ function writesOfParameters(graph: DataflowGraph, ownerOf: ReadonlyMap<NodeId, D
 			if(parameters.size === 0) {
 				continue;
 			}
-			for(const target of argsWithProp(vertex, callFnProps(node, { graph, environment }), ArgProp.Written)) {
+			const sig = callFnProps(node, { graph, environment })?.sig;
+			for(const target of sig === undefined ? [] : MatchArgs.findWithProps(vertex.args, sig, ArgProp.Written)) {
 				for(const reached of parameters.get(target) ?? []) {
 					written.get(reached).push(node);
 				}
@@ -581,10 +582,6 @@ function readFramesThroughEnvironment(graph: DataflowGraph): void {
 	}
 }
 
-function argsWithProp(vertex: DataflowGraphVertexFunctionCall, info: BuiltInFnInfo | undefined, prop: ArgProps): NodeId[] {
-	return info?.sig === undefined ? [] : MatchArgs.findWithProps(vertex.args, info.sig, prop);
-}
-
 /** the path with `/` separators, without `./` steps or a trailing `/` */
 function normalizedPath(p: string): string {
 	return path.posix.normalize(p.replaceAll('\\', '/')).replace(/(?<=.)\/$/, '');
@@ -657,22 +654,8 @@ function linkResourceReadersToWriters(graph: DataflowGraph, environment: REnviro
 	if(readers.length === 0 || writers.length === 0) {
 		return;
 	}
-	/* the variables a resource is made from, and what reads lead there: the walks from every resource share their vertices, so each vertex's reads are picked out of its edges once */
-	const readsOf = memoize((id: NodeId): readonly NodeId[] => DfgVertex.isVariableDefinition(graph.getVertex(id)) ? [] : Dataflow.targetsOf(graph, id, EdgeType.Reads));
-	const reachedBy = memoize((id: NodeId): ReadonlySet<NodeId> => {
-		const reached = new Set<NodeId>();
-		const pending = [id];
-		for(let current = pending.pop(); current !== undefined; current = pending.pop()) {
-			if(reached.has(current)) {
-				continue;
-			}
-			reached.add(current);
-			for(const next of readsOf(current)) {
-				pending.push(next);
-			}
-		}
-		return reached;
-	});
+	/* the variables a resource is made from, and what reads lead there */
+	const reachedBy = memoize((id: NodeId): ReadonlySet<NodeId> => Dataflow.reachable(graph, id, { follow: v => DfgVertex.isVariableDefinition(v) ? 0 : EdgeType.Reads }));
 	const where = { graph, idMap: graph.idMap, resolve: ctx.config.solver.variables, ctx, environment };
 	const pathOf = memoize((id: NodeId) => Resolve.toSingleString(id, where));
 	/*

@@ -4,8 +4,7 @@ import { processKnownFunctionCall } from '../known-call-handling';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import {
 	type PotentiallyEmptyRArgument,
-	RFunctionCall,
-	EmptyArgument
+	RFunctionCall
 } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
@@ -91,7 +90,7 @@ export function processListToEnv<OtherInfo>(
 		return result;
 	}
 
-	const first = args.length >= 1 && args[0] !== EmptyArgument ? RArgument.valueOf(args[0]) : undefined;
+	const first = RArgument.valueOf(args[0]);
 	const literal = listLiteralOf(first, data);
 	if(literal === undefined) {
 		handleUnknownSideEffect(result.graph, result.environment, rootId);

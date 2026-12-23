@@ -38,12 +38,7 @@ interface ReadSite {
 /** Whether the definition is an assignment or what one assigns, which flowR knows as a definition of its own. */
 function isAssigned(c: CellFactsCollector, id: NodeId): boolean {
 	const { graph } = c;
-	if(DfgVertex.isVariableDefinition(graph.getVertex(id))) {
-		return true;
-	}
-	return graph.ingoingEdges(id)?.entries().some(([from, e]) => {
-		return DfEdge.includesType(e, EdgeType.DefinedBy) && DfgVertex.isVariableDefinition(graph.getVertex(from));
-	}) === true;
+	return DfgVertex.isVariableDefinition(graph.getVertex(id)) || Dataflow.sourcesOf(graph, id, EdgeType.DefinedBy).some(f => DfgVertex.isVariableDefinition(graph.getVertex(f)));
 }
 
 /** Collects the reads of the variables and functions the code of the cells uses, and the effects of the definitions it makes. */

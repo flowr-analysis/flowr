@@ -92,7 +92,7 @@ export const RArgument = {
 		return id === undefined ? undefined : args.filter(RArgument.isNotEmpty).find(arg => arg.info.id === id);
 	},
 	/** Retrieve the value of the argument with the given id from the list of arguments. */
-	getValue<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], id: NodeId | undefined): RNode<OtherInfo> | undefined {
+	getValue<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], id: NodeId | undefined): RNode<OtherInfo & ParentInformation> | undefined {
 		return RArgument.getWithId(args, id)?.value;
 	}
 } as const;

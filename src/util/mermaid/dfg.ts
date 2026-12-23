@@ -264,7 +264,7 @@ function vertexToMermaid(info: DataflowGraphVertexInfo, mermaid: MermaidGraph, i
 		const edgeTypes = typeof edge.types == 'number' ? new Set(DfEdge.splitTypes(edge)) : edge.types;
 		const carriesControlFlow = edgeTypes.has(EdgeType.FlowEdge) || edgeTypes.has(EdgeType.ControlEdge);
 		/* an edge that carries dataflow as well stays a dataflow edge, it just says the control flow goes there too */
-		const onlyControlFlow = carriesControlFlow && ![...edgeTypes].some(t => typeof t === 'number' && (t & ~ControlFlowEdgeTypes) !== 0);
+		const onlyControlFlow = carriesControlFlow && !edgeTypes.values().some(t => typeof t === 'number' && (t & ~ControlFlowEdgeTypes) !== 0);
 		if(mermaid.simplified && onlyControlFlow) {
 			/* a simplified view is about the dataflow, and the control flow is a graph of its own */
 			continue;

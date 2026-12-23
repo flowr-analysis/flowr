@@ -358,8 +358,8 @@ function processAssignmentTarget<OtherInfo>(
 		});
 	};
 	/** the target is a plain name, so the assignment defines it directly */
-	const assignToSymbol = (targetName?: Identifier) => {
-		const info = toSymbol(args, target.info.id, targetName);
+	const assignToSymbol = () => {
+		const info = toSymbol(args, target.info.id);
 		if(config.inPlace && RSymbol.is(target)) {
 			/* just like a replacement function, the call works on the old value of its target */
 			info.graph.addEdge(target.info.id, rootId, EdgeType.Reads);
@@ -787,7 +787,7 @@ function handedBackBy<OtherInfo>(call: RNamedFunctionCall<OtherInfo & ParentInfo
 function valueNodeOf<OtherInfo>(source: RNode<OtherInfo & ParentInformation>, graph: DataflowGraph, entryPoint: NodeId, data: Pick<DataflowProcessorInformation<OtherInfo & ParentInformation>, 'environment' | 'completeAst'>): [NodeId, RNode<ParentInformation>] {
 	const entry = valueEntryPointOf(graph, entryPoint) ?? entryPoint;
 	const handed = data.completeAst.idMap.get(entry);
-	const called = (RArgument.is(handed) ? handed.value : handed) ?? source;
+	const called = RArgument.valueOf(handed) ?? source;
 	return [entry, DfgVertex.isFunctionCall(graph.getVertex(entry)) && RFunctionCall.isNamed(called) ? handedBackBy(called, data) ?? called : called];
 }
 

@@ -120,7 +120,7 @@ function linkEntryValue<OtherInfo>(res: DataflowInformation, rootId: NodeId, sta
 		const setter = data.completeAst.idMap.get(id);
 		return NodeId.isBuiltIn(id) || (RFunctionCall.is(setter) && setter.arguments.every(a => a === EmptyArgument || a.name !== undefined));
 	};
-	if(defs.length === 0 || [...whole].some(id => !own.has(id) && !namesEntries(id)) || !(defs.some(d => happensInEveryBranch(d.cds)) || happensInEveryBranch(defs.flatMap(d => d.cds ?? [])))) {
+	if(defs.length === 0 || whole.values().some(id => !own.has(id) && !namesEntries(id)) || !(defs.some(d => happensInEveryBranch(d.cds)) || happensInEveryBranch(defs.flatMap(d => d.cds ?? [])))) {
 		return;
 	}
 	const values: NodeId[] = [];
@@ -448,7 +448,7 @@ export function decide<OtherInfo>(condition: AmbientCondition, args: readonly Po
 	} else if(condition === 'query') {
 		return { holds: open(isQuery(given) ? Ternary.Always : Ternary.Never, Ternary.Always), ...all };
 	} else if('flag' in condition) {
-		const flag = given.find(a => a.name !== undefined && Identifier.getName(a.name.content) === condition.flag);
+		const flag = RArgument.findNamed(given, condition.flag);
 		if(flag === undefined) {
 			return { holds: open(Ternary.Never), decidedBy: [] };
 		}

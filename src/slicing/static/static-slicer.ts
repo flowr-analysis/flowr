@@ -254,7 +254,7 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 		let ruledOut: ReadonlySet<NodeId> | undefined;
 		if(perCall !== undefined) {
 			if(!dispatchVisits.has(id)) {
-				callsDecidingInSlice(perCall, strictlyEnclosing, info.graph).forEach(call => dispatchesOfCall.set(call, [...dispatchesOfCall.get(call) ?? [], id]));
+				callsDecidingInSlice(perCall, strictlyEnclosing, info.graph).forEach(call => getOrSet(dispatchesOfCall, call, () => []).push(id));
 			}
 			dispatchVisits.set(id, current);
 			ruledOut = ruledOutInSlice(perCall, strictlyEnclosing, info.graph, queue, openedBodies);
@@ -403,12 +403,7 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 		if(openedBodies.has(fn)) {
 			return false;
 		}
-		const waiting = withheld.get(fn);
-		if(waiting === undefined) {
-			withheld.set(fn, [target]);
-		} else {
-			waiting.push(target);
-		}
+		getOrSet(withheld, fn, () => []).push(target);
 		return true;
 	}
 

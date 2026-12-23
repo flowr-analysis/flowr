@@ -2,6 +2,7 @@
  * The build/write half of the sigdb format: {@link SigDbBuilder} (accumulate, pool, frequency-reorder, emit a
  * {@link SigDb}) and the NDJSON writers. Split out of `../sigdb` so the reader is not weighed down by the encoder.
  */
+import { uniqueArray } from '../../util/collections/arrays';
 import fs from 'fs';
 import path from 'path';
 import { once } from 'events';
@@ -42,11 +43,6 @@ function resolveFeatures(f: SigDbFeatures | undefined): Required<SigDbFeatures> 
 		contracts:    f?.contracts    ?? true,
 		natives:      f?.natives      ?? true
 	};
-}
-
-/** an ascending list with its duplicates dropped, so a class named twice in one version is stored once */
-function uniqueSortedNumbers(sorted: readonly number[]): number[] {
-	return sorted.filter((n, i) => i === 0 || n !== sorted[i - 1]);
 }
 
 /** first-order delta encoding of an ascending integer list (smaller, more repetitive, compresses better) */
@@ -209,7 +205,7 @@ function buildBlob(p: Readonly<RawPkg>, strings: StringPool, tier: SigDbTier, fe
 		const flags = lang | (iface << 3) | (n.closed ? NativeFlag.Closed : 0) | (n.pure ? NativeFlag.Pure : 0) | (n.undefined ? NativeFlag.Undefined : 0);
 		const params = (n.params ?? []).map(({ name, props = 0, type }): SigNativeParam =>
 			type === undefined ? [strings.str(name), props] : [strings.str(name), props, strings.str(type)]);
-		const sorted = (xs: readonly string[] | undefined) => uniqueSortedNumbers(Array.from(xs ?? [], x => strings.str(x)).sort((a, b) => a - b));
+		const sorted = (xs: readonly string[] | undefined) => uniqueArray(Array.from(xs ?? [], x => strings.str(x)).sort((a, b) => a - b));
 		const head: SigNative = [strings.str(n.name), flags, n.symbol !== undefined && n.symbol !== n.name ? strings.str(n.symbol) : -1,
 			feats.locations && n.file ? strings.str(n.file) : -1, feats.locations ? n.line ?? -1 : -1, n.arity ?? -1,
 			sorted(n.rNames), params, sorted(n.facts)];
@@ -243,10 +239,10 @@ function buildBlob(p: Readonly<RawPkg>, strings: StringPool, tier: SigDbTier, fe
 			const classIdxs = info.classes
 				.toSorted((a, b) => a.name.localeCompare(b.name) || a.system.localeCompare(b.system))
 				.map(cls).sort((a, b) => a - b);
-			classesByVersion[version] = deltaEncode(uniqueSortedNumbers(classIdxs));
+			classesByVersion[version] = deltaEncode(uniqueArray(classIdxs));
 		}
 		if(feats.natives && info.natives && info.natives.length > 0) {
-			nativesByVersion[version] = deltaEncode(uniqueSortedNumbers(info.natives
+			nativesByVersion[version] = deltaEncode(uniqueArray(info.natives
 				.toSorted((a, b) => a.name.localeCompare(b.name) || (a.iface ?? '').localeCompare(b.iface ?? ''))
 				.map(native).sort((a, b) => a - b)));
 		}

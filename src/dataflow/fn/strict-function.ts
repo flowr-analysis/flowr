@@ -55,7 +55,7 @@ export interface FunctionStrictness {
  */
 function neverEvaluates(vertex: DataflowGraphVertexFunctionCall, props: ArgProps, state: StrictnessState): boolean {
 	return (props & ArgProp.Presence) !== 0
-		|| ((props & ArgProp.Nse) !== 0 && (hasProcessor(vertex, HandsBackParts) || ((state.fnInfo(vertex.name)?.props ?? 0) & CallProp.Lang) !== 0));
+		|| ((props & ArgProp.Nse) !== 0 && (DfgVertex.hasAnyOrigin(vertex, HandsBackParts) || ((state.fnInfo(vertex.name)?.props ?? 0) & CallProp.Lang) !== 0));
 }
 /** Whether the argument is code in which a name may be that of a column (`subset(d, x > 1)`, `aes(x)`) or which is not run as it stands (a formula), so that the variable of the name may never be read. */
 function mayNameColumn(vertex: DataflowGraphVertexFunctionCall, index: number): boolean {
@@ -90,12 +90,7 @@ const DispatchProcessors: readonly BuiltInProcName[] = [BuiltInProcName.S3Dispat
 
 /** Whether the call hands the work to a method chosen at run time: flowR's own dispatch processors say so for `UseMethod` and `NextMethod`, and {@link DispatchCallees} covers the ones it has no processor for. */
 function isDispatch(vertex: DataflowGraphVertexFunctionCall): boolean {
-	return hasProcessor(vertex, DispatchProcessors) || DispatchCallees.has(Identifier.getName(vertex.name));
-}
-
-/** Whether the call belongs to one of the given processors. */
-function hasProcessor(vertex: DataflowGraphVertexFunctionCall, of: readonly BuiltInProcName[]): boolean {
-	return vertex.origin !== 'unnamed' && of.some(p => DfgVertex.hasOrigin(vertex, p));
+	return DfgVertex.hasAnyOrigin(vertex, DispatchProcessors) || DispatchCallees.has(Identifier.getName(vertex.name));
 }
 
 /** What a dispatching body does with the arguments it never mentions itself. */
@@ -309,7 +304,7 @@ function argProps(vertex: DataflowGraphVertexFunctionCall, index: number, state:
  * without any element nothing evaluates it. `mapply(f, x, y)` takes its data as the `...`, so it goes over what is handed there.
  */
 function handedOnPerElement(vertex: DataflowGraphVertexFunctionCall, index: number, state: StrictnessState): boolean {
-	const sig = index >= 0 && hasProcessor(vertex, PerElement) ? state.fnInfo(vertex.name)?.sig : undefined;
+	const sig = index >= 0 && DfgVertex.hasAnyOrigin(vertex, PerElement) ? state.fnInfo(vertex.name)?.sig : undefined;
 	if(sig === undefined && index >= 0 && DfgVertex.hasOrigin(vertex, BuiltInProcName.PurrrFormula)) {
 		/* the formals of these all start with a dot, and at most three come before what is handed on */
 		const handed = vertex.args[index];
@@ -327,7 +322,7 @@ function handedOnPerElement(vertex: DataflowGraphVertexFunctionCall, index: numb
 /** The verdict a callee's parameter carries over to what is handed to it. */
 function handedTo(param: NodeId, state: StrictnessState): Ternary {
 	const owner = state.owner.get(param);
-	return owner === undefined ? Ternary.Maybe : strictnessOf(owner, state).parameters[param] ?? Ternary.Maybe;
+	return owner === undefined ? Ternary.Maybe : state.solver.of(owner).parameters[param] ?? Ternary.Maybe;
 }
 
 /** Whether the call reads a name from the program itself (a parameter, a variable) rather than a built-in. */
@@ -482,7 +477,7 @@ function forces(read: NodeId, definition: DataflowGraphVertexFunctionDefinition,
 				} else if((props & ArgProp.Nse) !== 0 || mayNameColumn(vertex, index) || NotAlwaysReached.get(Identifier.getName(vertex.name)) === index || onlyForError(vertex, index)) {
 					lazy = true;
 				} else if((props & ArgProp.Forced) === 0
-					&& (hasProcessor(vertex, LazyThroughout) || (index !== 0 && hasProcessor(vertex, LazyAfterFirst)))) {
+					&& (DfgVertex.hasAnyOrigin(vertex, LazyThroughout) || (index !== 0 && DfgVertex.hasAnyOrigin(vertex, LazyAfterFirst)))) {
 					lazy = true;
 				} else if(isLeftToMethod(vertex, index, state)) {
 					lazy = true;
@@ -552,10 +547,6 @@ function parameterIds(definition: NodeId, idMap: AstIdMap | undefined): readonly
 /** How many rounds a cycle of definitions gets to settle before all of them answer {@link Ternary#Maybe}. */
 const MaxCycleRounds = 8;
 
-function strictnessOf(id: NodeId, state: StrictnessState): FunctionStrictness {
-	return state.solver.of(id);
-}
-
 function parametersOf(id: NodeId, graph: DataflowGraph): readonly NodeId[] {
 	const vertex = graph.getVertex(id);
 	return DfgVertex.isFunctionDefinition(vertex) ? Object.keys(vertex.params) : [];
@@ -606,7 +597,7 @@ export function strictnessOfEach(this: void, ids: Iterable<NodeId>, graph: Dataf
 	const state = strictnessStateOf(graph, ctx, { anyCall: true });
 	const result: Record<NodeId, FunctionStrictness> = {};
 	for(const id of ids) {
-		result[id] = strictnessOf(id, state);
+		result[id] = state.solver.of(id);
 	}
 	return result;
 }
@@ -677,7 +668,7 @@ function showsWhenForced(id: NodeId, holders: readonly NodeId[], info: Pick<Data
 	const acts = (t: NodeId): boolean => isDefinition(t) || (DfgVertex.isFunctionCall(graph.getVertex(t))
 		&& (DfgVertex.hasOrigin(graph.getVertex(t), BuiltInProcName.Return) || Dataflow.calleeIdsOf(graph, t).length > 0 || !CallProps.hasAll(callFnProps(t, info), CallProp.Pure)));
 	/* a call which only computes still runs what its arguments do, as `{ y <- 7; 2 }` does */
-	if([...RNode.collectAllIdsWithStop(idMap.get(id), RFunctionDefinition.is)].some(acts)) {
+	if(RNode.collectAllIdsWithStop(idMap.get(id), RFunctionDefinition.is).values().some(acts)) {
 		return true;
 	}
 	/* what is written after `id`, or in a function it is not in, may change what it reads before the promise is forced, and the holder the object a variable has */
@@ -844,12 +835,6 @@ export function settleDefinitionsInPromises(this: void, graph: DataflowGraph, { 
 	}
 }
 
-function isParameterName(id: NodeId, graph: DataflowGraph): boolean {
-	const node = graph.idMap?.get(id);
-	const parent = node === undefined ? undefined : graph.idMap?.get(node.info.parent as NodeId);
-	return RParameter.is(parent) && parent.name === node;
-}
-
 /** Drops the resume of a jump within a promise ({@link ControlFlow.promise}) once the linked holder surely forces it. */
 export function settleJumpsInPromises(this: void, graph: DataflowGraph, topLevel: readonly ExitPoint[], { ctx }: FunctionStrictnessesOptions = {}): void {
 	const forcing = promiseForcing(graph, { ctx });
@@ -857,7 +842,7 @@ export function settleJumpsInPromises(this: void, graph: DataflowGraph, topLevel
 	for(const exit of [topLevel, ...definitions].flat()) {
 		for(const cd of exit.cds ?? []) {
 			/* a default sits in front of the body in the control flow, but R forces it where the parameter is first read, so the body before that read still runs */
-			if(cd.byPromise === true && Dataflow.hasEdge(graph, exit.nodeId, cd.id, EdgeType.FlowEdge) && !isParameterName(cd.id, graph) && forcing(cd.id, exit.nodeId) === Ternary.Always && (exit.type !== ExitPointType.Error || !caughtWhereForced(cd.id, exit.nodeId, graph))) {
+			if(cd.byPromise === true && Dataflow.hasEdge(graph, exit.nodeId, cd.id, EdgeType.FlowEdge) && !RRole.isParameterName(cd.id, graph.idMap) && forcing(cd.id, exit.nodeId) === Ternary.Always && (exit.type !== ExitPointType.Error || !caughtWhereForced(cd.id, exit.nodeId, graph))) {
 				graph.removeEdgeType(exit.nodeId, cd.id, EdgeType.FlowEdge);
 			}
 		}

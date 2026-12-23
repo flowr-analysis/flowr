@@ -1,11 +1,9 @@
 import { DfgVertex, type DataflowGraphVertexFunctionCall } from '../../../dataflow/graph/vertex';
 import { FunctionArgument } from '../../../dataflow/graph/graph';
 import { DfEdge, EdgeType } from '../../../dataflow/graph/edge';
-import { type BrandedIdentifier, Identifier } from '../../../dataflow/environments/identifier';
+import type { BrandedIdentifier } from '../../../dataflow/environments/identifier';
 import { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { NormalizedAst } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
-import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
-import { RString } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RBinaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import type { DataflowInformation } from '../../../dataflow/info';
 import { Dataflow } from '../../../dataflow/graph/df-helper';
@@ -14,6 +12,7 @@ import { ArgProp, FnSig } from '../../../dataflow/environments/built-in-props';
 import { isPlot } from './plot-objects';
 import { AmbientAccessKind } from '../../../dataflow/graph/ambient-access';
 import { AmbientStateName } from '../../../dataflow/environments/ambient-state-name';
+import { symbolOrStringName } from '../../../dataflow/internal/process/functions/call/built-in/built-in-library';
 
 /** The variable an assignment stores a result in. */
 export interface AssignmentTarget {
@@ -42,11 +41,6 @@ const CarriesNoData = ArgProp.Resource | ArgProp.Flag | ArgProp.Nse | ArgProp.Ca
 
 function carriesData(roles: number): boolean {
 	return (roles & CarriesNoData) === 0;
-}
-
-function nameOf(ast: NormalizedAst, id: NodeId): string | undefined {
-	const node = ast.idMap.get(id);
-	return RSymbol.is(node) ? Identifier.getName(node.content) : RString.is(node) ? node.content.str : undefined;
 }
 
 /** the calls the value `id` is an argument of */
@@ -108,7 +102,7 @@ function variablesOf(dataflow: DataflowInformation, ast: NormalizedAst, id: Node
 	const vertex = dataflow.graph.getVertex(id);
 	/* the target of an in-place setter (`setDT(dt)`) is defined by reading what it held */
 	if(DfgVertex.isUse(vertex) || (DfgVertex.isVariableDefinition(vertex) && Dataflow.targetsOf(dataflow.graph, id, EdgeType.Reads).length > 0)) {
-		const name = nameOf(ast, id);
+		const name = symbolOrStringName(ast.idMap.get(id));
 		if(name !== undefined && !namesFunction(dataflow, id)) {
 			into.add(name);
 		}
@@ -197,7 +191,7 @@ export function assignmentOf(dataflow: DataflowInformation, ast: NormalizedAst, 
 		const consumers = consumersOf(dataflow, current);
 		for(const consumer of consumers) {
 			const target = targetOf(dataflow, consumer, current);
-			const name = target === undefined ? undefined : nameOf(ast, target);
+			const name = target === undefined ? undefined : symbolOrStringName(ast.idMap.get(target));
 			if(target !== undefined && name !== undefined) {
 				return settle({ id: target, name });
 			}

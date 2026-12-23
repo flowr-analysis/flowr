@@ -136,7 +136,7 @@ const AsksForName = [SemanticCallTag.AsksExistence, SemanticCallTag.GetsIfPresen
 
 /** calls that load or attach a package; an unresolved one means we cannot enumerate all exports in scope */
 function libraryLoadFunctions(index: BuiltInIndex): ReadonlySet<BrandedIdentifier> {
-	return new Set([...namesWith(index, SemanticCallTag.LoadsPackage), ...namesWith(index, SemanticCallTag.AttachesPackage)]);
+	return namesWith(index, SemanticCallTag.LoadsPackage).union(namesWith(index, SemanticCallTag.AttachesPackage));
 }
 
 /** test frameworks whose namespace a test file runs under implicitly (e.g. `tests/testthat/test-*.R` sees testthat's exports without a `library()`) */
@@ -210,7 +210,7 @@ export const UNDEFINED_SYMBOL = {
 		const loadedNames = new Set<BrandedNamespace>(loadedPackages.map(p => p.name));
 		/* the database records no data sets, which a loaded package makes available as lazy data */
 		const isDatasetOfLoadedPackage = (name: BrandedIdentifier): boolean => datasetShape(name, undefined, pkg => loadedNames.has(pkg)) !== undefined;
-		const isExportedByLoadedPackage = memoize((name: BrandedIdentifier): boolean => loadedPackages.some(p => p.has(name)) || isDatasetOfLoadedPackage(name) || [...importedByLoaded].some(p => exportsOf(p).has(name)));
+		const isExportedByLoadedPackage = memoize((name: BrandedIdentifier): boolean => loadedPackages.some(p => p.has(name)) || isDatasetOfLoadedPackage(name) || importedByLoaded.values().some(p => exportsOf(p).has(name)));
 
 		// hint an unloaded package that exports `name` (e.g. `ggplot` -> `ggplot2`), from the package database
 		const attached = new Set(AttachedBasePackages);

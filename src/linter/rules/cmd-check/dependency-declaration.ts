@@ -24,6 +24,7 @@ import { RString } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import type { NormalizedAst, ParentInformation } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
 import type { ReadonlyFlowrAnalysisProvider } from '../../../project/flowr-analyzer';
+import { RArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 
 export type DependencyDeclarationKind =
 	/** `library(pkg)`/`require(pkg)` of a package declared in neither Depends nor Suggests nor Enhances */
@@ -111,7 +112,7 @@ function packagesUsedIn(ast: NormalizedAst, loaders: ReadonlySet<BrandedIdentifi
 		}
 		const fn = Identifier.getName(node.functionName.content);
 		const args = node.arguments.filter(a => a !== EmptyArgument);
-		const named = (n: string) => args.find(a => a.name !== undefined && Identifier.getName(a.name.content) === n)?.value;
+		const named = (n: BrandedIdentifier) => RArgument.findNamed(args, n)?.value;
 		if(loaders.has(fn)) {
 			const value = named('package') ?? args.find(a => a.name === undefined)?.value;
 			const characterOnly = named('character.only');
@@ -188,7 +189,7 @@ export const DEPENDENCY_DECLARATION = {
 		const depends = new Set(pkg.declared.get('Depends'));
 		const imports = new Set(pkg.declared.get('Imports'));
 		const dependsSuggests = new Set<BrandedNamespace>([...depends, ...pkg.declared.get('Suggests') ?? [], ...pkg.declared.get('Enhances') ?? [], ...pkg.name ? [pkg.name] : []]);
-		const declared = new Set<BrandedNamespace>([...dependsSuggests, ...imports]);
+		const declared = dependsSuggests.union(imports);
 		const used = new Set<BrandedNamespace>();
 		const ignoreWithin = new Set(config.ignoreWithin);
 		const ignored = (id: NodeId): boolean => RNode.findEnclosing(id, idMap, n => RFunctionCall.isNamed(n, ignoreWithin)) !== undefined;

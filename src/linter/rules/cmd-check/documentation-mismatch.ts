@@ -21,7 +21,8 @@ import { RStringValue } from '../../../r-bridge/lang-4.x/convert-values';
 import { type BrandedIdentifier, Identifier } from '../../../dataflow/environments/identifier';
 import path from 'path';
 import { rootDescriptionFile } from './package-files';
-import { type CmdCheckResult, formalNames, packageInfo, printer, topLevelDefinitions } from './cmd-check-util';
+import { type CmdCheckResult, packageInfo, printer, topLevelDefinitions } from './cmd-check-util';
+import { CallSites } from '../../../dataflow/fn/call-sites';
 
 /** The sub-check of `R CMD check` a finding belongs to. */
 export type DocumentationMismatchKind =
@@ -75,10 +76,6 @@ const Identifier_ = /^[A-Za-z.][\w.]*$/;
 const CallHead = /^(`[^`]+`|"[^"]+"|'[^']+'|[A-Za-z.][\w.]*(?:,[^\s(]*-method)?)\s*\(/;
 const NamedArg = /^(`[^`]+`|"[^"]*"|[A-Za-z.][\w.]*)\s*=(?!=)\s*([\s\S]*)$/;
 
-function unquote(name: string): string {
-	return /^[`"']/.test(name) ? name.slice(1, -1) : name;
-}
-
 /**
  * What a `\usage` entry states: a call (or replacement call) with its arguments, `'ignored'` for a bare variable or
  * a `data()` call, and `undefined` for anything else (operators, indexing, ...), which is not understood.
@@ -102,7 +99,7 @@ function parseUsageEntry(entry: string): UsageCall | 'ignored' | undefined {
 	if(rest !== '' && value === undefined) {
 		return undefined;
 	}
-	const name = unquote(head[1]);
+	const name = RString.unquote(head[1]);
 	if(name === 'data' && value === undefined) {
 		return 'ignored';
 	}
@@ -114,7 +111,7 @@ function parseUsageEntry(entry: string): UsageCall | 'ignored' | undefined {
 		}
 		const named = NamedArg.exec(part);
 		if(named !== null) {
-			args.push({ name: unquote(named[1]), default: named[2].trim() });
+			args.push({ name: RString.unquote(named[1]), default: named[2].trim() });
 		} else if(Identifier_.test(part) || part === '...') {
 			args.push({ name: part });
 		} else {
@@ -347,7 +344,7 @@ function checkPage(page: RdPage, rdName: string, path: string, raw: string | und
 			if(code === undefined) {
 				continue;
 			}
-			const codeNames = formalNames(code.def);
+			const codeNames = CallSites.formals(code.def);
 			const docNames = call.args.map(a => a.name);
 			if(codeNames.length !== docNames.length || codeNames.some((n, i) => n !== docNames[i])) {
 				add('argument-mismatch', call.name, `Codoc mismatches from Rd file '${rdName}': ${signature(call.name, docNames)} in the docs, but ${signature(code.name, codeNames)} in the code`, usageLoc(call), call.name);

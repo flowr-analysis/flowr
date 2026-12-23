@@ -94,7 +94,7 @@ const iterates = <OtherInfo>(vector: RNode<OtherInfo & ParentInformation>, graph
  * as the code around the loop: it iterates over a vector with an element, and no `break` or `next` of its own cuts the first iteration short.
  */
 export function runsBodyOnce(loop: RForLoop<ParentInformation>, info: ResolveInfo & { readonly idMap: AstIdMap, readonly graph: DataflowGraph }): boolean {
-	const cuts = [...RNode.collectAllIds(loop.body)].some(id => {
+	const cuts = RNode.collectAllIds(loop.body).values().some(id => {
 		const node = info.idMap.get(id);
 		return (RBreak.is(node) || RNext.is(node)) && RNode.findEnclosing(id, info.idMap, n => RFunctionDefinition.is(n) || RLoopConstructs.is(n)) === loop.info.id;
 	});
@@ -217,7 +217,7 @@ export function processForLoop<OtherInfo>(
 	const loopKill = body.kill?.length ? (once ? body.kill : makeKillsMaybe(body.kill, cd)) : undefined;
 	const loopEnvironment = once ? body.environment : REnvironment.append(vector.environment, REnvironment.append(headEnvironments, body.environment));
 
-	const after = iterations.after(loopKill ? applyKills(loopEnvironment, loopKill) : loopEnvironment);
+	const after = iterations.after(applyKills(loopEnvironment, loopKill));
 
 	return {
 		unknownReferences: [],

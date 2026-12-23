@@ -1,3 +1,4 @@
+import { Dataflow } from '../dataflow/graph/df-helper';
 import { RType } from '../r-bridge/lang-4.x/ast/model/type';
 import { RForLoop } from '../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
 import { RIfThenElse } from '../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
@@ -11,7 +12,7 @@ import { RFunctionDefinition } from '../r-bridge/lang-4.x/ast/model/nodes/r-func
 import { RExpressionList } from '../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import type { DataflowGraph } from '../dataflow/graph/graph';
 import type { REnvironmentInformation } from '../dataflow/environments/environment';
-import { DfEdge, EdgeType } from '../dataflow/graph/edge';
+import { EdgeType } from '../dataflow/graph/edge';
 import type { AstIdMap, RNodeWithParent } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { assignment, type InlinePlan } from './clone-ast';
@@ -22,9 +23,8 @@ const CallTypes: ReadonlySet<RType> = new Set([RType.FunctionCall, RType.BinaryO
 
 /** the single read of the definition `def`, if there is exactly one and it reads nothing else */
 function singleUse(graph: DataflowGraph, def: NodeId): NodeId | undefined {
-	const reads = (edges: Iterable<[NodeId, DfEdge]>) => [...edges].filter(([, e]) => DfEdge.includesType(e, EdgeType.Reads)).map(([id]) => id);
-	const [use, ...more] = reads(graph.edgesTo(def));
-	return use !== undefined && more.length === 0 && reads(graph.edgesFrom(use)).every(t => t === def) ? use : undefined;
+	const [use, ...more] = Dataflow.sourcesOf(graph, def, EdgeType.Reads);
+	return use !== undefined && more.length === 0 && Dataflow.targetsOf(graph, use, EdgeType.Reads).every(t => t === def) ? use : undefined;
 }
 
 /** the statement of `list` containing `node` if it evaluates `node` exactly once: not within a closure, loop, or branch */
@@ -79,7 +79,7 @@ export function planInlining(root: RNodeWithParent, graph: DataflowGraph, idMap:
 		const from = list.children.indexOf(node), to = statement ? list.children.indexOf(statement) : -1;
 		const between = list.children.slice(from + 1, to);
 		const reads = between.length > 0 ? namesOf(value, false, graph, environment) : undefined;
-		if(use && to > from && (!reads || reads.pure && ![...namesOf(between, true, graph, environment).names].some(n => reads.names.has(n)))) {
+		if(use && to > from && (!reads || reads.pure && !namesOf(between, true, graph, environment).names.values().some(n => reads.names.has(n)))) {
 			replace.set(use.info.id, value);
 			drop.add(node.info.id);
 		}

@@ -1,6 +1,7 @@
 import { AbstractDomain } from '../abstract-interpretation/domains/abstract-domain';
 import type { Bottom, Top } from '../abstract-interpretation/domains/lattice';
 import { guard } from '../util/assert';
+import { closure } from '../util/fixpoint';
 
 export type LatticeElements<Top, Bottom> = (symbol | Top | Bottom)[];
 
@@ -120,22 +121,8 @@ export class FiniteDomain<Top extends symbol, Bot extends symbol, Elements exten
 
 	/** All elements strictly greater than the given element. */
 	private transitiveClosure(element: Elements[number]): Set<Elements[number]> {
-		const visited = new Set<Elements[number]>();
-		const stack = [element];
-		while(stack.length > 0) {
-			const current = stack.pop();
-			guard(current, 'Error in transitive lattice closure');
-			if(visited.has(current)) {
-				continue;
-			}
-			if(current !== element) {
-				visited.add(current);
-			}
-			for(const successor of this._config.leq.get(current) ?? []) {
-				stack.push(successor);
-			}
-		}
-		return visited;
+		const above = (e: Elements[number]) => this._config.leq.get(e) ?? [];
+		return closure(above(element), above);
 	}
 
 	protected stringify(): string {

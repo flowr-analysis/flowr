@@ -122,7 +122,7 @@ export function processWhileLoop<OtherInfo>(
 	const loopEnvironment = conditionIsAlwaysTrue ? bodyEnvironment : REnvironment.append(origEnv, bodyEnvironment);
 	/* unless the loop always runs, a body removal only happens maybe; apply it as the merge cannot represent it */
 	const loopKill = body.kill?.length ? (conditionIsAlwaysTrue ? body.kill : makeKillsMaybe(body.kill, cdTrue)) : undefined;
-	const left = loopKill ? applyKills(loopEnvironment, loopKill) : loopEnvironment;
+	const left = applyKills(loopEnvironment, loopKill);
 	return {
 		unknownReferences: [],
 		in:                [{ nodeId: rootId, name: name.content, cds: data.cds, type: ReferenceType.Function }, ...remainingInputs],

@@ -9,7 +9,7 @@ import { Identifier, PkgName, type BrandedIdentifier, type BrandedNamespace } fr
 import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { type DataflowGraph, FunctionArgument } from '../../../dataflow/graph/graph';
 import { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { DfEdge, EdgeType } from '../../../dataflow/graph/edge';
+import { EdgeType } from '../../../dataflow/graph/edge';
 import type { BasicQueryData } from '../../base-query-format';
 import { metaSince } from '../../query-meta';
 import { compactRecord } from '../../../util/objects';
@@ -179,16 +179,6 @@ export interface QueryRun {
 /** the values the entries of a call get when the functions around it are resolved for the calls the context names */
 type Revalue = (callContext: CallContext) => readonly string[] | undefined;
 
-/** whether the call may reach a function definition of the code, whose formals differ from call to call */
-function callsDefinition(dfg: DataflowGraph, id: NodeId): boolean {
-	for(const [target, edge] of dfg.edgesFrom(id)) {
-		if(DfEdge.includesType(edge, EdgeType.Calls) && !NodeId.isBuiltIn(target)) {
-			return true;
-		}
-	}
-	return false;
-}
-
 /**
  * The formals of a call (see {@link MatchArgs.formalsOf}), looked up once per function the calls reach among the
  * built-ins and the signature database, as decoding the database's entry is what makes this costly. A call that
@@ -200,7 +190,7 @@ function formalsLookup(dfg: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext): Q
 		const call = dfg.idMap?.get(vertex.id);
 		if(!RFunctionCall.is(call)) {
 			return undefined;
-		} else if(callsDefinition(dfg, vertex.id)) {
+		} else if(Dataflow.targetsOf(dfg, vertex.id, EdgeType.Calls).some(t => !NodeId.isBuiltIn(t))) {
 			return MatchArgs.formalsOf(call, dfg, ctx);
 		}
 		const key = Identifier.toString(qualified ?? Dataflow.qualify(vertex.id, dfg, false) ?? vertex.name);

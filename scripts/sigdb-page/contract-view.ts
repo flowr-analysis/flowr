@@ -1,7 +1,8 @@
 import { blank, el } from '../page-lib/dom';
 import type { Guards } from './database';
 import { spokenOf } from './contract-formals';
-import { grouped, hasEscapes, linkedGroups, sharedEscapes, splitTopLevel, withoutEscapes } from '../../src/dataflow/fn/guards/condition-grouping';
+import { grouped, hasEscapes, linkedGroups, sharedEscapes, withoutEscapes } from '../../src/dataflow/fn/guards/condition-grouping';
+import { splitRCode } from '../../src/util/text/args';
 
 /*
  * How a contract reads, shared by the signature browser and the playground: the formals in their hues, the operators set
@@ -197,7 +198,7 @@ export function contract(name: string, guards: Guards, formals: readonly string[
 		const within = inside(condition);
 		/* one condition, so the `unless` and what it groups read alike in every row */
 		said.append(...marked(within ? withoutEscapes(condition, shared) : condition));
-		const between = related(splitTopLevel(condition, ' unless ')[0], formals);
+		const between = related(splitRCode(condition, ' unless ')[0], formals);
 		return { formals: between, inside: within, row: contractRow('claim relation', between.flatMap((f, at) => [...at > 0 ? [el('span', 'and word', ' and ')] : [], chip(f)]), [said]) };
 	});
 	/* the formals that depend on each other read together, each formal before the relations between them, a line apart from the next group */
@@ -222,7 +223,7 @@ export function contract(name: string, guards: Guards, formals: readonly string[
 		rows.append(contractRow('claim result', [titled(el('code', 'arg result', 'result'), 'the value a call returns normally')], [said]));
 	}
 	box.append(rows);
-	const conditions = because.length > 0 ? because : splitTopLevel(requires, ' && ').filter(part => part !== '').map(part => [part, '', '', '', ''] as const);
+	const conditions = because.length > 0 ? because : splitRCode(requires, ' && ').filter(part => part !== '').map(part => [part, '', '', '', ''] as const);
 	if(conditions.length > 0) {
 		const why = el('details', 'why');
 		why.addEventListener('click', event => event.stopPropagation());

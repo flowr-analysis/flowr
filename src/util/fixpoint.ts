@@ -1,5 +1,21 @@
 import { Monoid } from './monoid';
 import { uniqueArray } from './collections/arrays';
+
+/** The `seeds` and everything `step` leads to from them, asking it once for each. */
+export function closure<T>(this: void, seeds: Iterable<T>, step: (at: T) => Iterable<T>): Set<T> {
+	const seen = new Set(seeds);
+	const pending = Array.from(seen);
+	while(pending.length > 0) {
+		for(const next of step(pending.pop() as T)) {
+			if(!seen.has(next)) {
+				seen.add(next);
+				pending.push(next);
+			}
+		}
+	}
+	return seen;
+}
+
 /** the number of a node whose component is complete, see {@link StronglyConnected} */
 const Complete = -1;
 

@@ -19,7 +19,9 @@ import { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
 import { RFunctionDefinition } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { EmptyArgument, RFunctionCall } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flowr-analyzer-context';
-import { at, boundName, type CmdCheckResult, formalNames, packageInfo, printer, projectNodes } from './cmd-check-util';
+import { at, boundName, type CmdCheckResult, packageInfo, printer, projectNodes } from './cmd-check-util';
+import { getOrSet } from '../../../util/collections/defaultmap';
+import { CallSites } from '../../../dataflow/fn/call-sites';
 
 export type CallArgumentsKind =
 	/** a named argument no formal of the called function takes */
@@ -82,7 +84,7 @@ function targetsOf(id: NodeId, name: Identifier, df: DataflowInformation, idMap:
 		const defs = Dataflow.calleeDefinitionsOf(df.graph, id);
 		if(defs.length > 0) {
 			const direct = defs.every(d => boundName(d, idMap) === Identifier.getName(name));
-			return !direct && rewritesFormals ? undefined : { formals: defs.map(formalNames), certain: direct };
+			return !direct && rewritesFormals ? undefined : { formals: defs.map(CallSites.formals), certain: direct };
 		}
 	}
 	/* a call reaching nothing of the code binds to what the packages offer, unless it may reach an unknown function */
@@ -220,7 +222,7 @@ export const CALL_ARGUMENTS = {
 			}
 			/* `...` is looked up like any variable, so the closure of a function taking it may use it as well */
 			const fn = idMap.get(RNode.findEnclosing(node.info.id, idMap, RFunctionDefinition.is) ?? '');
-			if(RFunctionDefinition.is(fn) && !enclosingFunctions(fn, idMap).some(f => formalNames(f).includes(Dots))) {
+			if(RFunctionDefinition.is(fn) && !enclosingFunctions(fn, idMap).some(f => CallSites.formals(f).includes(Dots))) {
 				const bound = boundName(fn, idMap);
 				add(node, { kind: 'dots-out-of-context', ...(bound !== undefined ? { function: bound } : {}), message: `${name} may be used in an incorrect context, ${bound ?? 'the function'} takes no '...'` });
 			}
@@ -237,13 +239,12 @@ export const CALL_ARGUMENTS = {
 			if(name === undefined || scope === undefined) {
 				continue;
 			}
-			const perName = scopes.get(scope) ?? new Map<BrandedIdentifier, RFunctionDefinition<ParentInformation>[]>();
-			scopes.set(scope, perName);
-			perName.set(name, [...perName.get(name) ?? [], node]);
+			const perName = getOrSet(scopes, scope, () => new Map<BrandedIdentifier, RFunctionDefinition<ParentInformation>[]>());
+			getOrSet(perName, name, () => []).push(node);
 		}
 		for(const perName of scopes.values()) {
 			for(const [name, defs] of perName) {
-				const signatures = new Set(defs.map(d => formalNames(d).join(',')));
+				const signatures = new Set(defs.map(d => CallSites.formals(d).join(',')));
 				if(signatures.size > 1) {
 					add(defs[defs.length - 1], { kind: 'conflicting-definitions', function: name, message: `multiple local function definitions for '${name}' with different formal arguments` });
 				}

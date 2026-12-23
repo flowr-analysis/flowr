@@ -35,6 +35,7 @@ import { uniqueArray } from '../../../util/collections/arrays';
 import { dottedSplits, matchByPrefixOrSubsequence } from '../../../util/text/strings';
 import { compactRecord } from '../../../util/objects';
 import { baseManualTopicUrl, cranMirrorRepoUrl, cranMirrorSourceUrl, cranPageUrl, rdrrTopicUrl, rSourceRef, rSourceUrl } from '../../../util/r-package-urls';
+import { getOrSet } from '../../../util/collections/defaultmap';
 
 export { cranMirrorSourceUrl, cranPageUrl, rSourceRef, rSourceUrl };
 
@@ -66,8 +67,7 @@ function isMultiVersion(spec: string): boolean {
 /** a version matcher for a spec: glob (`3.*`), semver range (`>=3.0.0`, `3.x`), or an exact version */
 function versionMatcher(spec: string): (v: string) => boolean {
 	if(hasGlob(spec)) {
-		const re = globToRegExp(spec);
-		return v => re.test(v);
+		return nameMatcher(spec);
 	}
 	const range = validRange(spec, { loose: true });
 	if(range !== null) {
@@ -349,12 +349,7 @@ function signatureCallGraphUrl(src: PackageSignatureSource, pkg: BrandedNamespac
 	const bases = new Set(baseRPackages());
 	const exportsCache = new Map<string, ReadonlySet<BrandedIdentifier>>();
 	function exportsOf(p: BrandedNamespace, v?: string): ReadonlySet<BrandedIdentifier> {
-		const key = `${p}\0${v ?? ''}`;
-		let s = exportsCache.get(key);
-		if(s === undefined) {
-			exportsCache.set(key, s = new Set(src.functions(p, v)?.map(f => f.name) ?? src.lookup(p, v)?.exported ?? []));
-		}
-		return s;
+		return getOrSet(exportsCache, `${p}\0${v ?? ''}`, () => new Set(src.functions(p, v)?.map(f => f.name) ?? src.lookup(p, v)?.exported ?? []));
 	}
 	const attachedDeps = (p: BrandedNamespace, v?: string): BrandedNamespace[] => (src.dependencies(p, v) ?? []).filter(d => d.type === DepType.Depends || d.type === DepType.Imports).map(d => d.name);
 	/** resolve a callee named in `p@v` to its owning `{ owner, name }`, or undefined when no loaded namespace exports it */
@@ -379,12 +374,7 @@ function signatureCallGraphUrl(src: PackageSignatureSource, pkg: BrandedNamespac
 	// each distinct node is keyed by `owner::name`, remembering its owning package (for the subgraph) and short label
 	const nodes = new Map<string, { id: string, owner: BrandedNamespace | undefined, short: BrandedIdentifier }>();
 	function node(owner: BrandedNamespace | undefined, short: BrandedIdentifier): string {
-		const key = owner ? `${owner}::${short}` : short;
-		let n = nodes.get(key);
-		if(n === undefined) {
-			nodes.set(key, n = { id: `n${nodes.size}`, owner, short });
-		}
-		return n.id;
+		return getOrSet(nodes, owner ? `${owner}::${short}` : short, () => ({ id: `n${nodes.size}`, owner, short })).id;
 	}
 	const rootId = node(pkg, root);
 	const edges: string[] = [];
@@ -476,8 +466,8 @@ export function signaturePackageInfo(src: PackageSignatureSource, pkg: BrandedNa
 }
 
 /** a few near matches for a mistyped package/symbol (see {@link matchByPrefixOrSubsequence}), for a friendly hint */
-function suggest(candidates: Iterable<BrandedIdentifier | BrandedNamespace>, query: string, limit = 6): string[] {
-	return matchByPrefixOrSubsequence([...candidates], query).slice(0, limit).map(String);
+function suggest(candidates: Iterable<BrandedIdentifier | BrandedNamespace>, query: string): string[] {
+	return matchByPrefixOrSubsequence([...candidates], query).slice(0, 6).map(String);
 }
 
 /** cap on wildcard-search hits, so a `* *` search cannot exhaust memory */
@@ -528,15 +518,7 @@ function compactMatch(pkg: BrandedNamespace, fn: DecodedFunction, version: strin
 
 /** the versions of a package across every loaded source that holds it (current + history + any mounted extra) */
 function allAvailableVersions(sources: readonly PackageSignatureSource[], pkg: BrandedNamespace): string[] {
-	const set = new Set<string>();
-	for(const s of sources) {
-		if(s.has(pkg)) {
-			for(const v of availableVersions(s, pkg)) {
-				set.add(v);
-			}
-		}
-	}
-	return [...set].sort((a, b) => RVersion.compare(a, b));
+	return uniqueArray(sources.flatMap(s => s.has(pkg) ? availableVersions(s, pkg) : [])).sort((a, b) => RVersion.compare(a, b));
 }
 
 /**
@@ -912,12 +894,7 @@ export async function executeSignatureQuery({ analyzer }: BasicQueryData, querie
 	// the plugin's loaded sources (bundled default + $FLOWR_SIGDB + anything added at runtime), so the query
 	// reflects dynamically-mounted sources
 	const sources = deps.signatureSources();
-	const packages = new Set<BrandedNamespace>();
-	for(const s of sources) {
-		for(const n of s.packageNames()) {
-			packages.add(n);
-		}
-	}
+	const packages = new Set(sources.flatMap(s => s.packageNames()));
 	const meta = (): SignatureQueryResult => ({ '.meta': { timing: Date.now() - start }, databases, packageCount: packages.size, sourceCount: sources.length });
 	/* one clean environment for every built-in lookup of this query, as building one is not free */
 	let cleanEnv: REnvironmentInformation | undefined;

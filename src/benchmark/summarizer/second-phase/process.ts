@@ -5,6 +5,7 @@ import { type SummarizedMeasurement, summarizeMeasurement } from '../../../util/
 import { guard, isNotUndefined } from '../../../util/assert';
 import {
 	type BenchmarkMemoryMeasurement,
+	type SlicerStatsControlFlow,
 	type SlicerStatsDataflow,
 	type SlicerStatsInput,
 	AdditionalSlicerMeasurements,
@@ -21,6 +22,7 @@ function allKeys<T>(): <const K extends readonly (keyof T)[]>(keys: [keyof T] ex
 const InputKeys = allKeys<SlicerStatsInput>()(['numberOfLines', 'numberOfNonEmptyLines', 'numberOfCharacters', 'numberOfCharactersNoComments', 'numberOfNonWhitespaceCharacters',
 	'numberOfNonWhitespaceCharactersNoComments', 'numberOfRTokens', 'numberOfRTokensNoComments', 'numberOfNormalizedTokens', 'numberOfNormalizedTokensNoComments']);
 const DataflowKeys = allKeys<SlicerStatsDataflow>()(['numberOfNodes', 'numberOfFunctionDefinitions', 'numberOfCalls', 'numberOfEdges', 'numberOfControlFlowEdges', 'sizeOfObject']);
+const ControlFlowKeys = allKeys<SlicerStatsControlFlow>()(['numberOfVertices', 'numberOfEdges', 'sizeOfObject']);
 
 /** The fields of a data frame shape summary in the order they are written, `perOperationNumber` aside; a few are summed or are summaries already. */
 const DfShapeKeys = allKeys<Omit<SummarizedDfShapeStats, 'perOperationNumber'>>()([
@@ -48,6 +50,12 @@ function summarizeShapes<T, S>(shapes: readonly (SummarizedDfShapeStats<T> | und
 	return { ...Object.fromEntries(DfShapeKeys.map(k => [k, field(k)])), ...rest } as SummarizedDfShapeStats<S>;
 }
 
+/** The present values summarized, `undefined` if there are none. */
+function optional<T, R>(values: readonly (T | undefined)[], summarize: (present: T[]) => R): R | undefined {
+	const present = values.filter(isNotUndefined);
+	return present.length > 0 ? summarize(present) : undefined;
+}
+
 /** This big function summarizes multiple summarized stats into one ultimate stat. */
 export function summarizeAllSummarizedStats(stats: SummarizedSlicerStats[]): UltimateSlicerStats {
 	const commonMeasurements = new DefaultMap<CommonSlicerMeasurements, number[]>(() => []);
@@ -65,10 +73,6 @@ export function summarizeAllSummarizedStats(stats: SummarizedSlicerStats[]): Ult
 		}
 	}
 	const perSlice = stats.map(s => s.perSliceMeasurements);
-	function optional<T, R>(values: readonly (T | undefined)[], summarize: (present: T[]) => R): R | undefined {
-		const present = values.filter(isNotUndefined);
-		return present.length > 0 ? summarize(present) : undefined;
-	}
 	const inputs = stats.map(s => s.input);
 	const dataflows = stats.map(s => s.dataflow);
 	const sum = (f: (s: SummarizedSlicerStats['perSliceMeasurements']) => number) => arraySum(perSlice.map(f));
@@ -109,12 +113,8 @@ export function summarizeAllSummarizedStats(stats: SummarizedSlicerStats[]): Ult
 		reductionNoFluff:             summarizeSummarizedReductions(perSlice.map(p => p.reductionNoFluff)),
 		input:                        summarizeFields(inputs, InputKeys, summarizeMeasurement),
 		dataflow:                     summarizeFields(dataflows.map(d => ({ ...d, numberOfControlFlowEdges: d.numberOfControlFlowEdges ?? 0 })), DataflowKeys, summarizeMeasurement),
-		controlFlow:                  stats.some(s => s.controlFlow !== undefined) ? {
-			numberOfVertices: summarizeMeasurement(stats.map(s => s.controlFlow?.numberOfVertices).filter(isNotUndefined)),
-			numberOfEdges:    summarizeMeasurement(stats.map(s => s.controlFlow?.numberOfEdges).filter(isNotUndefined)),
-			sizeOfObject:     summarizeMeasurement(stats.map(s => s.controlFlow?.sizeOfObject).filter(isNotUndefined))
-		} : undefined,
-		dataFrameShape: summarizeShapes(stats.map(s => s.dataFrameShape), summarizeMeasurement, {
+		controlFlow:                  optional(stats.map(s => s.controlFlow), c => summarizeFields(c, ControlFlowKeys, summarizeMeasurement)),
+		dataFrameShape:               summarizeShapes(stats.map(s => s.dataFrameShape), summarizeMeasurement, {
 			perOperationNumber: new Map(DataFrameOperationNames.map(n => [n, summarizeMeasurement(stats.map(s => s.dataFrameShape?.perOperationNumber.get(n) ?? 0))]))
 		})
 	};
@@ -139,13 +139,13 @@ export function summarizeAllUltimateStats(stats: UltimateSlicerStats[]): Ultimat
 		normalizeTimePerToken:        summarizeSummarizedTimePerToken(stats.map(s => s.normalizeTimePerToken)),
 		dataflowTimePerToken:         summarizeSummarizedTimePerToken(stats.map(s => s.dataflowTimePerToken)),
 		totalCommonTimePerToken:      summarizeSummarizedTimePerToken(stats.map(s => s.totalCommonTimePerToken)),
-		controlFlowTimePerToken:      stats.some(s => s.controlFlowTimePerToken !== undefined) ? summarizeSummarizedTimePerToken(stats.map(s => s.controlFlowTimePerToken).filter(isNotUndefined)) : undefined,
-		dataFrameShapeTimePerToken:   stats.some(s => s.dataFrameShapeTimePerToken !== undefined) ? summarizeSummarizedTimePerToken(stats.map(s => s.dataFrameShapeTimePerToken).filter(isNotUndefined)) : undefined,
+		controlFlowTimePerToken:      optional(stats.map(s => s.controlFlowTimePerToken), summarizeSummarizedTimePerToken),
+		dataFrameShapeTimePerToken:   optional(stats.map(s => s.dataFrameShapeTimePerToken), summarizeSummarizedTimePerToken),
 		retrieveTimePer100Lines:      summarizeSummarizedMeasurement(stats.map(s => s.retrieveTimePer100Lines).filter(isNotUndefined)),
 		normalizeTimePer100Lines:     summarizeSummarizedMeasurement(stats.map(s => s.normalizeTimePer100Lines).filter(isNotUndefined)),
 		dataflowTimePer100Lines:      summarizeSummarizedMeasurement(stats.map(s => s.dataflowTimePer100Lines).filter(isNotUndefined)),
 		totalCommonTimePer100Lines:   summarizeSummarizedMeasurement(stats.map(s => s.totalCommonTimePer100Lines).filter(isNotUndefined)),
-		controlFlowTimePer100Lines:   stats.some(s => s.controlFlowTimePer100Lines !== undefined) ? summarizeSummarizedMeasurement(stats.map(s => s.controlFlowTimePer100Lines).filter(isNotUndefined)) : undefined,
+		controlFlowTimePer100Lines:   optional(stats.map(s => s.controlFlowTimePer100Lines), summarizeSummarizedMeasurement),
 		sliceTimePer100Lines:         summarizeSummarizedMeasurement(stats.map(s => s.sliceTimePer100Lines).filter(isNotUndefined)),
 		reconstructTimePer100Lines:   summarizeSummarizedMeasurement(stats.map(s => s.reconstructTimePer100Lines).filter(isNotUndefined)),
 		totalPerSliceTimePer100Lines: summarizeSummarizedMeasurement(stats.map(s => s.totalPerSliceTimePer100Lines).filter(isNotUndefined)),
@@ -153,12 +153,8 @@ export function summarizeAllUltimateStats(stats: UltimateSlicerStats[]): Ultimat
 		reductionNoFluff:             summarizeSummarizedReductions(stats.map(s => s.reductionNoFluff)),
 		input:                        summarizeFields(stats.map(s => s.input), InputKeys, summarizeSummarizedMeasurement),
 		dataflow:                     summarizeFields(stats.map(s => s.dataflow), DataflowKeys, summarizeSummarizedMeasurement),
-		controlFlow:                  stats.some(s => s.controlFlow !== undefined) ? {
-			numberOfVertices: summarizeSummarizedMeasurement(stats.map(s => s.controlFlow?.numberOfVertices).filter(isNotUndefined)),
-			numberOfEdges:    summarizeSummarizedMeasurement(stats.map(s => s.controlFlow?.numberOfEdges).filter(isNotUndefined)),
-			sizeOfObject:     summarizeSummarizedMeasurement(stats.map(s => s.controlFlow?.sizeOfObject).filter(isNotUndefined))
-		} : undefined,
-		dataFrameShape: summarizeShapes(stats.map(s => s.dataFrameShape), summarizeSummarizedMeasurement, {
+		controlFlow:                  optional(stats.map(s => s.controlFlow), c => summarizeFields(c, ControlFlowKeys, summarizeSummarizedMeasurement)),
+		dataFrameShape:               summarizeShapes(stats.map(s => s.dataFrameShape), summarizeSummarizedMeasurement, {
 			perOperationNumber: new Map(DataFrameOperationNames.map(n => [n, summarizeSummarizedMeasurement(stats.map(s => s.dataFrameShape?.perOperationNumber.get(n)).filter(isNotUndefined))]))
 		})
 	};

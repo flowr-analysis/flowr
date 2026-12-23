@@ -184,7 +184,7 @@ function guardedByFileQuery(df: DataflowInformation, read: NodeId, path: string,
 	return (dfg.getVertex(read)?.cds ?? []).some(cd => {
 		const construct = dfg.idMap?.get(cd.id);
 		const condition = RIfThenElse.is(construct) || RWhileLoop.is(construct) ? construct.condition : undefined;
-		return [...RNode.collectAllIds(condition)].some(id => {
+		return RNode.collectAllIds(condition).values().some(id => {
 			const call = dfg.getVertex(id);
 			if(!DfgVertex.isFunctionCall(call) || !FunctionSemantics.call.props.hasAny(callFnProps(call.id, df), SemanticCallTag.File)) {
 				return false;

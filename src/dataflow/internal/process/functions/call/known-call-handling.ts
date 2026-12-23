@@ -234,7 +234,7 @@ export function processKnownFunctionCall<OtherInfo>(
 			/* we do not keep the argument out as it has been linked by the function */
 			out:               functionName.out,
 			graph:             finalGraph,
-			environment:       kill ? applyKills(finalEnv, kill) : finalEnv,
+			environment:       applyKills(finalEnv, kill),
 			entryPoint:        rootId,
 			cfgEntry:          cfgEntry === rootId ? undefined : cfgEntry,
 			exitPoints:        exitPoints ?? [{ nodeId: rootId, type: ExitPointType.Default, cds: data.cds }],

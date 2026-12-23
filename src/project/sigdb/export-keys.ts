@@ -108,16 +108,16 @@ function persist(file: string, stamp: Stamp, keys: Float64Array): void {
  * derived from `pairs` (computed on demand) and persisted for the next process. Without a file, kept in memory only.
  */
 export function exportKeysFor(bundleFile: string | undefined, packages: number, pairs: () => Iterable<readonly [id: number, ordinal: number]>): ExportKeys {
-	const file = bundleFile === undefined ? undefined : bundleFile + ExportKeysExt;
-	const stamp: Stamp | undefined = bundleFile === undefined ? undefined : [packages, fs.statSync(bundleFile).mtimeMs];
-	const persisted = file === undefined || stamp === undefined ? undefined : readPersisted(file, stamp);
+	if(bundleFile === undefined) {
+		return inMemory(buildKeys(pairs()));
+	}
+	const file = bundleFile + ExportKeysExt;
+	const stamp: Stamp = [packages, fs.statSync(bundleFile).mtimeMs];
+	const persisted = readPersisted(file, stamp);
 	if(persisted !== undefined) {
 		return persisted;
 	}
 	const keys = buildKeys(pairs());
-	if(file === undefined || stamp === undefined) {
-		return inMemory(keys);
-	}
 	persist(file, stamp, keys);
 	return readPersisted(file, stamp) ?? inMemory(keys);
 }

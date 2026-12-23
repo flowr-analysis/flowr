@@ -2,6 +2,7 @@ import { RDatasets } from '../data/r-datasets.generated';
 import { BaseDatasets } from './r-base-packages';
 import type { BrandedIdentifier, BrandedNamespace } from '../dataflow/environments/identifier';
 import { Record } from './record';
+import { getOrSet } from './collections/defaultmap';
 
 /** a data set with more columns than this keeps only the first ones, a completion list longer than that helps no one */
 export const MaxDatasetColumns = 200;
@@ -27,12 +28,7 @@ function packagesWith(name: BrandedIdentifier): readonly BrandedNamespace[] {
 		byName = new Map();
 		for(const [pkg, sets] of Object.entries(RDatasets())) {
 			for(const set of Object.keys(sets)) {
-				const known = byName.get(set);
-				if(known === undefined) {
-					byName.set(set, [pkg]);
-				} else {
-					known.push(pkg);
-				}
+				getOrSet(byName, set, () => []).push(pkg);
 			}
 		}
 	}

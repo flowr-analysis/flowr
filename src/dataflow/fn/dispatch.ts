@@ -21,6 +21,7 @@ import { DotsParameterName } from '../../util/arg-matching';
 import type { BrandedIdentifier, ClassName } from '../environments/identifier';
 import { s4GroupGenericsOf } from '../environments/group-generics';
 import { uniqueArray } from '../../util/collections/arrays';
+import { CallSites } from './call-sites';
 
 /** What a class vector of a value stems from, which decides the dispatch that can use it. */
 export const enum ClassSource {
@@ -438,7 +439,7 @@ export function s4MethodsOf(graph: DataflowGraph, linked: (ids: ReadonlySet<Node
 export function s4DispatchFormals(generic: NodeId | undefined, methods: readonly S4Method[], idMap: AstIdMap): readonly BrandedIdentifier[] | undefined {
 	function formalsOf(fn: NodeId) {
 		const node = idMap.get(fn);
-		return RFunctionDefinition.is(node) ? node.parameters.map(p => p.special ? DotsParameterName : p.name.content).filter(n => n !== DotsParameterName) : undefined;
+		return RFunctionDefinition.is(node) ? CallSites.formals(node).filter(n => n !== DotsParameterName) : undefined;
 	}
 	if(generic !== undefined) {
 		/* a `setGeneric(signature = )` restricts the formals dispatched on */

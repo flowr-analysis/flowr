@@ -1,5 +1,6 @@
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { Ternary } from '../util/logic';
+import { closure } from '../util/fixpoint';
 import { type ControlFlowGraph, CfgEdge } from './control-flow-graph';
 
 /** Walks back from `b`, handing each node the vertex its outermost open branch scope joins on, until `stop` says so. */
@@ -76,20 +77,6 @@ export function firstOnSomePath(cfg: ControlFlowGraph, candidates: ReadonlySet<N
 		return [...cfg.outgoingEdges(id)?.keys() ?? []].filter(next => region.has(next));
 	});
 	return first;
-}
-
-function closure(seeds: Iterable<NodeId>, step: (id: NodeId) => Iterable<NodeId>): ReadonlySet<NodeId> {
-	const seen = new Set<NodeId>(seeds);
-	const stack = [...seen];
-	for(let at = stack.pop(); at !== undefined; at = stack.pop()) {
-		for(const next of step(at)) {
-			if(!seen.has(next)) {
-				seen.add(next);
-				stack.push(next);
-			}
-		}
-	}
-	return seen;
 }
 
 /** Every node reachable from one of `from`, the seeds included: `happensBefore(cfg, from_i, to)` is not {@link Ternary#Never} for some seed exactly when `to` is in here. */

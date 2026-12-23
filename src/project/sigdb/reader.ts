@@ -12,9 +12,9 @@ import { DefaultCranBase, FnProp, SigDbExt, type LibraryExports, type PkgBlob, t
 import { dayToMillis, releasesOf, newestVersion, resolveVersion, type VersionRelease } from './sigdb-version';
 import { decodeIndex, readSigDbIndex, type ByteRange, type SigDbIndex } from './index-format';
 import { tupleToBlob, decodeFunction, decodeDependencies, decodeClasses, decodeNatives, deriveLibraryExports, versionFnIndices, transitiveCallees, type DecodedFunction, type ResolvedDependency } from './decode';
-import { isCompressed, isUnpacked, parseHeader, sigDbStream, resolveSource, resolveSources, ensurePlain, ensurePlainSync, openIntact, discardUnpacked } from './decompress';
+import { isUnpacked, parseHeader, sigDbStream, resolveSource, resolveSources, ensurePlain, ensurePlainSync, openIntact, discardUnpacked } from './decompress';
 import { SigDbIssues } from './issues';
-import { stripCompressedExt } from './codec';
+import { isCompressedExt, stripCompressedExt } from './codec';
 import { SigDict } from './dict';
 import { exportKeysFor, type ExportKeys } from './export-keys';
 import { contentHash, dictionaryHash, shardHash } from './hash';
@@ -593,7 +593,7 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 	 * skip reading the `.idx`, and `strings` to use an already-loaded shared dictionary (for a blob-only shard).
 	 */
 	public static openSync(plainFile: string, opts: OpenSyncOptions = {}): SigDatabase {
-		if(isCompressed(plainFile)) {
+		if(isCompressedExt(plainFile)) {
 			throw new Error('SigDatabase.openSync needs the plain .sigs.ndjson; use open() for .br/.zst/.gz');
 		}
 		const index = opts.index ?? readSigDbIndex(plainFile);
@@ -627,7 +627,7 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 	 */
 	public static openSyncFrom(source: string, opts: OpenSyncFromOptions): SigDatabase {
 		let plain = source;
-		if(isCompressed(source)) {
+		if(isCompressedExt(source)) {
 			if(opts.hash === undefined) {
 				throw new Error('openSyncFrom needs a hash to key the cache for a compressed source');
 			}
@@ -1212,7 +1212,7 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 	/** the on-demand load state (opened + unpacked) of every shard in this set */
 	public shardStatus(): ShardStatus[] {
 		return this.manifest.shards.map((ref, i) => {
-			const compressed = isCompressed(resolveSource(this.baseDir, ref.path));
+			const compressed = isCompressedExt(resolveSource(this.baseDir, ref.path));
 			return {
 				id:       ref.id,
 				compressed,

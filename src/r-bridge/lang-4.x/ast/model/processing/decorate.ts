@@ -38,8 +38,8 @@ export function deterministicCountingIdGenerator(id = 0): () => NodeId {
 }
 
 /** Generates ids with a fixed source path, and the location if given, as prefix and an incrementing counter. */
-export function sourcedDeterministicCountingIdGenerator(path: string, location?: SourceRange, start = 0): () => NodeId {
-	let id = start;
+export function sourcedDeterministicCountingIdGenerator(path: string, location?: SourceRange): () => NodeId {
+	let id = 0;
 	/* without a location the ids carry only `path`, as in `eval::13-0`, where the path already names the `eval` call */
 	const prefix = location === undefined ? path : `${path}:${location[0]}:${location[1]}`;
 	return () => `${prefix}-${id++}`;

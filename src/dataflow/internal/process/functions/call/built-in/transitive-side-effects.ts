@@ -28,7 +28,7 @@ import { Resolve } from '../../../../../environments/resolve-helper';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { drawingWritesDevice, hiddenSideEffects, reachesBuiltInLate, readsOfHiddenBuiltIn, writesOfHiddenBuiltIn } from './built-in-ambient-state';
 import { partitionArray } from '../../../../../../util/collections/arrays';
-import { DefaultMap, memoize } from '../../../../../../util/collections/defaultmap';
+import { DefaultMap, getOrSet, memoize } from '../../../../../../util/collections/defaultmap';
 import { Dataflow } from '../../../../../graph/df-helper';
 import { type AmbientFamily, AmbientStateName, GraphicsDevices, OutputSinks } from '../../../../../environments/ambient-state-name';
 import { AmbientAccess, AmbientAccessKind } from '../../../../../graph/ambient-access';
@@ -37,7 +37,7 @@ import { ArgProp, type BuiltInFnInfo, FnSig, SemanticCallTag } from '../../../..
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { Ternary } from '../../../../../../util/logic';
 import { type DataflowInformation, ControlDependency, ExitPointType, happensInEveryBranch } from '../../../../../info';
-import { ReachSummaries } from '../../../../../../util/fixpoint';
+import { closure, ReachSummaries } from '../../../../../../util/fixpoint';
 import { Monoid } from '../../../../../../util/monoid';
 import { Relation } from '../../../../../../util/collections/relation';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
@@ -123,7 +123,7 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 		const writes = new Map<BrandedIdentifier, [NodeId, ReadonlySet<NodeId> | undefined][]>();
 		function write(name: BrandedIdentifier | undefined, def: NodeId, within?: ReadonlySet<NodeId>) {
 			if(name !== undefined) {
-				writes.set(name, [...writes.get(name) ?? [], [def, within]]);
+				getOrSet(writes, name, () => []).push([def, within]);
 			}
 		}
 		for(const def of Dataflow.sourcesOf(graph, id, EdgeType.SideEffectOnCall)) {
@@ -329,7 +329,7 @@ export function linkCodeAfterEffectsOfCalls(this: void, graph: DataflowGraph): v
 		}
 		/* the writes of dispatched methods are not yet known where the calls of later top-level statements were linked */
 		const dispatched = written.length > 0 && closures.some(fn => (dispatching ??= foldCallGraph(graph, Monoid.any,
-			(_, { subflow }) => [...subflow.graph].some(i => DfgVertex.hasOrigin(graph.getVertex(i), BuiltInProcName.S3Dispatch)))).get(fn));
+			(_, { subflow }) => subflow.graph.values().some(i => DfgVertex.hasOrigin(graph.getVertex(i), BuiltInProcName.S3Dispatch)))).get(fn));
 		const { expression, later } = runsAfterCall(id, graph, idMap, idsOf, closures.length > 0, dispatched);
 		for(const reader of linkAmbientReadsToWrites(graph, expression.union(new Set(later.flatMap(readersIn))), () => changed, new Set(), linked)) {
 			/* the reader sees the write only as the call runs it */
@@ -1270,19 +1270,11 @@ export function ambientAccessOf(this: void, from: AmbientSource, scope: AmbientS
 	const ids = idsOfScope(graph, scope);
 	addSourcedFiles(graph, ids);
 	/* the bodies of nested definitions, exit hooks among them, are no part of the scope (`collectAllIds` misses the hooks) */
-	const bodies = new Set<NodeId>();
-	const definitions = [...ids];
-	for(let id = definitions.pop(); id !== undefined; id = definitions.pop()) {
+	const bodyOf = (id: NodeId): Iterable<NodeId> => {
 		const vertex = graph.getVertex(id);
-		if(DfgVertex.isFunctionDefinition(vertex)) {
-			for(const inner of vertex.subflow.graph) {
-				if(!bodies.has(inner)) {
-					bodies.add(inner);
-					definitions.push(inner);
-				}
-			}
-		}
-	}
+		return DfgVertex.isFunctionDefinition(vertex) ? vertex.subflow.graph : [];
+	};
+	const bodies = closure(ids.values().flatMap(bodyOf), bodyOf);
 	const accesses: AmbientAccess[] = [];
 	const callees = new Set<NodeId>();
 	for(const id of ids) {

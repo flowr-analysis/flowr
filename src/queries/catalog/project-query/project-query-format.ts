@@ -164,10 +164,6 @@ export interface ProjectQueryResult extends BaseQueryResult {
 	readonly dfaPerformed:  boolean;
 }
 
-function addSuffix(count: number, singular = '', plural = 's'): string {
-	return `${count === 1 ? singular : plural}`;
-}
-
 export const ProjectQueryDefinition = {
 	title:           'Project Query',
 	executor:        executeProjectQuery,
@@ -187,13 +183,13 @@ export const ProjectQueryDefinition = {
 			result.push(`   ╰ Encoding: ${out.encoding}`);
 		}
 		if(out.authors && out.authors.length > 0) {
-			result.push(`   ╰ Author${addSuffix(out.authors.length)}:`);
+			result.push(`   ╰ Author${out.authors.length === 1 ? '' : 's'}:`);
 			for(const author of out.authors) {
 				result.push(`      ╰ ${rAuthorInfoToReadable(author)}`);
 			}
 		}
 		if(out.licenses && out.licenses.length > 0) {
-			result.push(`   ╰ License${addSuffix(out.licenses.length)}:`);
+			result.push(`   ╰ License${out.licenses.length === 1 ? '' : 's'}:`);
 			for(const license of out.licenses) {
 				result.push(`      ╰ ${stringifyRLicense(license)}`);
 			}

@@ -21,7 +21,7 @@ import { RComment } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-comment';
 import { RRole } from '../../../r-bridge/lang-4.x/ast/model/processing/role';
 import { isNotUndefined } from '../../../util/assert';
 import { uniqueArray } from '../../../util/collections/arrays';
-import { DefaultMap } from '../../../util/collections/defaultmap';
+import { DefaultMap, getOrSet } from '../../../util/collections/defaultmap';
 import { BuiltInProcName } from '../../../dataflow/environments/built-in-proc-name';
 import { queryFnProps } from '../../../dataflow/environments/query-fn-props';
 import { FnSig } from '../../../dataflow/environments/built-in-props';
@@ -344,7 +344,7 @@ export class InputClassifier {
 				const name = this.classifyAt(this.argumentReference(call, spec.argIdx, spec.argName), this.whole)?.value;
 				if(typeof name === 'string') {
 					const key = declarationKey(obj.name, name);
-					index.set(key, [...(index.get(key) ?? []), call.id]);
+					getOrSet(index, key, () => []).push(call.id);
 				}
 			}
 		}

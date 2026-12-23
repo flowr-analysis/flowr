@@ -145,7 +145,7 @@ async function leakOf(data: ReadonlyFlowrAnalysisProvider, call: SecretSinkCall,
 		return { leak: SecretLeak.Exfiltration, certain: trust === 'controlled' };
 	}
 	const urlArgs = [argumentAt(call.call, call.sink.destination, info), argumentAt(call.call, { pos: -1, name: 'query' }, info)];
-	const inUrl = [...call.secret].some(([id, kind]) => kind !== Credential && (call.sink.inUrl || urlArgs.includes(id)));
+	const inUrl = call.secret.entries().some(([id, kind]) => kind !== Credential && (call.sink.inUrl || urlArgs.includes(id)));
 	return call.sink.class === SecretSinkClass.Network && inUrl ? { leak: SecretLeak.Url, certain: true } : undefined;
 }
 
@@ -212,7 +212,7 @@ export const SECRET_EXFILTRATION = {
 			results.push({
 				involvedId: call.call.id,
 				loc:        SourceLocation.fromNode(node) ?? SourceLocation.invalid(),
-				certainty:  leak.certain && [...call.secret.values()].some(k => k !== FileContent) ? LintingResultCertainty.Certain : LintingResultCertainty.Uncertain,
+				certainty:  leak.certain && call.secret.values().some(k => k !== FileContent) ? LintingResultCertainty.Certain : LintingResultCertainty.Uncertain,
 				function:   Identifier.toString(taintCallName(call.call, node)),
 				sink:       call.sink.class,
 				leak:       leak.leak,

@@ -54,7 +54,7 @@ export function processS7NewGeneric<OtherInfo>(
 		[config.args.fun]:  'fun',
 		'...':              '...'
 	});
-	const argNamed = (formal: 'name' | 'dispatchArg' | 'fun') => RArgument.valueOf(RArgument.getWithId(args, argMaps.get(formal)?.[0]));
+	const argNamed = (formal: 'name' | 'dispatchArg' | 'fun') => RArgument.getValue(args, argMaps.get(formal)?.[0]);
 	const genName = argNamed('name');
 	if(!genName) {
 		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;

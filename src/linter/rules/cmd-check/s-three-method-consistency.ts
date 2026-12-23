@@ -17,8 +17,9 @@ import type { AstIdMap, NormalizedAst, ParentInformation } from '../../../r-brid
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { RGroupGenerics, s3GroupGenericMembers } from '../../../dataflow/environments/group-generics';
 import { isExportedInInfo } from '../../../project/plugins/file-plugins/files/flowr-namespace-file';
-import { at, type CmdCheckResult, printer, formalNames as rawFormalNames, packageInfo, projectNodes, topLevelDefinitions } from './cmd-check-util';
+import { at, type CmdCheckResult, printer, packageInfo, projectNodes, topLevelDefinitions } from './cmd-check-util';
 import { Record } from '../../../util/record';
+import { CallSites } from '../../../dataflow/fn/call-sites';
 
 const GenericFormals: Readonly<Record<BrandedIdentifier, readonly string[]>> = RS3Generics.genericFormals;
 
@@ -59,7 +60,7 @@ export interface S3MethodConsistencyMetadata extends MergeableRecord {
 
 /** the formals of a definition, without the backticks of non-syntactic names */
 function formalNames(def: RFunctionDefinition<ParentInformation>): BrandedIdentifier[] {
-	return rawFormalNames(def).map(n => n.replace(/^`(.*)`$/, '$1'));
+	return CallSites.formals(def).map(n => n.replace(/^`(.*)`$/, '$1'));
 }
 
 /** the subsetting generics dispatch internally on an argument list that varies by method, so a method may take any */

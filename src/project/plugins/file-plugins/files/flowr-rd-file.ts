@@ -305,8 +305,8 @@ function readGroupAfter(text: string, from: number): RdGroup | undefined {
 }
 
 /** Every group opened by `marker`, in order, resuming past each so a nested occurrence is not read twice. */
-function* groupsAt(text: string, marker: RegExp, from = 0): Generator<RdGroup> {
-	marker.lastIndex = from;
+function* groupsAt(text: string, marker: RegExp): Generator<RdGroup> {
+	marker.lastIndex = 0;
 	let match: RegExpExecArray | null;
 	while((match = marker.exec(text)) !== null) {
 		const group = readGroup(text, match.index + match[0].length - 1);

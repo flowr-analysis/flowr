@@ -3,7 +3,7 @@ import { FunctionSemantics } from '../../dataflow/fn/function-semantics';
 import type { AstIdMap, ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { RLoopConstructs, RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { type DataflowGraph, FunctionArgument } from '../../dataflow/graph/graph';
-import { type EdgeTypeBits, DfEdge, EdgeType } from '../../dataflow/graph/edge';
+import { type EdgeTypeBits, EdgeType } from '../../dataflow/graph/edge';
 import { type DataflowGraphVertexFunctionCall, DfgVertex, VertexType } from '../../dataflow/graph/vertex';
 import { type DataflowInformation, ControlDependency } from '../../dataflow/info';
 import { ArgProp, SemanticCallTag, type FnSig } from '../../dataflow/environments/built-in-props';
@@ -29,6 +29,7 @@ import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { boundArgumentIndex } from '../../dataflow/eval/resolve/resolve-argument';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
+import { getOrSet } from '../../util/collections/defaultmap';
 
 export type UnclosedConnectionResult = LintingResult;
 
@@ -53,28 +54,6 @@ const ConnectionFlow: EdgeTypeBits = EdgeType.Reads | EdgeType.DefinedBy | EdgeT
 function handleArguments(vertex: DataflowGraphVertexFunctionCall, sig: FnSig | undefined): readonly FunctionArgument[] {
 	const stated = sig && FunctionSemantics.call.signature.posWith(FunctionSemantics.call.signature.layout(sig), vertex.args.length, ArgProp.Handle);
 	return stated?.length ? stated.map(i => vertex.args[i]) : vertex.args;
-}
-
-/**
- * Adds every opening call whose connection may reach `start`, an argument of a closing call, to `out`.
- * Unlike {@link Dataflow.provenance} this stops at an opening call and follows no control dependency,
- * so a close in a branch does not claim what that branch opens beside it.
- */
-function openCallsReaching(graph: DataflowGraph, start: NodeId, opens: ReadonlySet<NodeId>, out: Set<NodeId>): void {
-	const visited = new Set<NodeId>([start]);
-	const pending = [start];
-	for(let current; (current = pending.pop()) !== undefined;) {
-		if(opens.has(current)) {
-			out.add(current);
-			continue;
-		}
-		for(const [target, edge] of graph.edgesFrom(current)) {
-			if(DfEdge.includesType(edge, ConnectionFlow) && !visited.has(target)) {
-				visited.add(target);
-				pending.push(target);
-			}
-		}
-	}
 }
 
 /** The variable definition the opened connection is bound to, if it is bound to one. */
@@ -210,11 +189,12 @@ export const UNCLOSED_CONNECTION = {
 			for(const arg of handleArguments(close, sig)) {
 				const ref = FunctionArgument.getReference(arg);
 				if(ref !== undefined) {
-					openCallsReaching(graph, ref, openIds, reached);
+					/* unlike a provenance, this ends at an opening call and takes no control dependency, so a close in a branch does not claim what that branch opens beside it */
+					Dataflow.reachable(graph, ref, { follow: ConnectionFlow, stopAt: id => openIds.has(id) }).intersection(openIds).forEach(id => reached.add(id));
 				}
 			}
 			for(const open of reached) {
-				closedBy.set(open, [...(closedBy.get(open) ?? []), close.id]);
+				getOrSet(closedBy, open, () => []).push(close.id);
 			}
 		}
 		const results: UnclosedConnectionResult[] = [];

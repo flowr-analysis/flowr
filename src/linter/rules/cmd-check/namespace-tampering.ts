@@ -154,7 +154,7 @@ export const NAMESPACE_TAMPERING = {
 				}
 				case 'library.dynam': case 'library.dynam.unload': {
 					const chname = arg({ chname: 'chname', package: 'package', 'lib.loc': 'lib.loc' }, 'chname');
-					const value = RArgument.is(chname) ? chname.value : chname;
+					const value = RArgument.valueOf(chname);
 					const str = value === undefined ? undefined : NodeValue.singleStringOf(value.info.id, info);
 					if(str !== undefined && /\.(so|sl|dll)$/.test(str)) {
 						add(node, {

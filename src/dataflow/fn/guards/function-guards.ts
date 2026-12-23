@@ -64,6 +64,7 @@ import { happensBeforeEach } from '../../../control-flow/happens-before';
 import { compactRecord, nonEmpty } from '../../../util/objects';
 import { casesOf, claimsOf, conditionalClaimsOf, impliedBy, relationsOf, returnedFormalOf, returnsOf, type ClaimedName, type ClaimedRelation, type ConditionalClaim, type FormalCase, type FormalClaim, type ReturnedTerm } from './guard-claims';
 import { Record } from '../../../util/record';
+import { CallSites } from '../call-sites';
 
 /** One condition every normal return of a function has passed; if it does not hold, the call fails. */
 export interface GuardClause {
@@ -272,11 +273,6 @@ function soleCallee(this: void, id: NodeId, state: GuardState): NodeId | undefin
 	return callees.length === 1 && !readsViaParameter(origins, state.graph) && !origins.some(o => o.type === OriginType.BuiltInFunctionOrigin) ? callees[0].id : undefined;
 }
 
-/** The package providing the function flowR knows about, none for what R ships with. */
-function packageOf(this: void, facts: GuardFacts | undefined): BrandedNamespace | undefined {
-	return facts?.pkg;
-}
-
 /** Whether the call may run a function of the program, an operator linked to the `Ops` methods of the program still being the operator. */
 function mayRunOwn(this: void, id: NodeId, vertex: DataflowGraphVertexFunctionCall, state: GuardState): boolean {
 	return DfgVertex.hasOrigin(vertex, BuiltInProcName.Function) && originsOf(state, id)?.some(o => o.type !== OriginType.BuiltInFunctionOrigin) === true;
@@ -290,7 +286,7 @@ function knownNameOf(this: void, id: NodeId, vertex: DataflowGraphVertexFunction
 	const qualified = Dataflow.qualify(id, state.graph, false) ?? vertex.name;
 	const namespace = Identifier.getNamespace(qualified) ?? Identifier.getNamespace(vertex.name);
 	const name = Identifier.getName(vertex.name);
-	const pkg = packageOf(state.facts(name));
+	const pkg = state.facts(name)?.pkg;
 	return (pkg === undefined ? namespace === undefined || BaseNamespaces.has(namespace) : namespace === pkg) ? name : undefined;
 }
 
@@ -442,11 +438,6 @@ function scopeOf(this: void, id: NodeId, state: GuardState): Scope | undefined {
 	return { definition, vertex, formals: new Map(definition.parameters.filter(p => !p.special).map(p => [p.name.info.id, p.name.content])), drifting, frameIsOpen: false, skips: new Set() };
 }
 
-/** The formals of a function by name, `...` among them. */
-function formalNamesOf(this: void, { definition }: Scope): BrandedIdentifier[] {
-	return definition.parameters.map(p => p.name.content);
-}
-
 /** Whether the argument states the formal it is for, by the name of the formal in full. */
 function namesFormal(this: void, argument: DataflowGraphVertexFunctionCall['args'][number], names: readonly BrandedIdentifier[]): boolean {
 	return FunctionArgument.isNamed(argument) && names.includes(argument.name);
@@ -591,7 +582,7 @@ function inlined(this: void, id: NodeId, vertex: DataflowGraphVertexFunctionCall
 	if(term === undefined || callee === undefined) {
 		return undefined;
 	}
-	const { binding, absent } = bindingOf(vertex, formalNamesOf(callee), state.graph, statedBy(scope, state, depth + 1));
+	const { binding, absent } = bindingOf(vertex, CallSites.formals(callee.definition), state.graph, statedBy(scope, state, depth + 1));
 	return GuardTerm.substitute(term, binding, undefined, absent);
 }
 
@@ -603,7 +594,7 @@ function callTerm(this: void, id: NodeId, fn: string, args: readonly GuardArgume
 	}
 	const known = vertex === undefined ? undefined : knownNameOf(id, vertex, state);
 	/* the package is what the call resolves to, which a function of the program has none of */
-	const pkg = vertex === undefined ? undefined : (known === undefined ? undefined : packageOf(state.facts(known))) ?? Identifier.getNamespace(Dataflow.qualify(id, state.graph) ?? vertex.name);
+	const pkg = vertex === undefined ? undefined : (known === undefined ? undefined : state.facts(known)?.pkg) ?? Identifier.getNamespace(Dataflow.qualify(id, state.graph) ?? vertex.name);
 	return compactRecord({ kind: 'call' as const, fn: pkg === undefined || vertex === undefined ? fn : Identifier.getName(vertex.name), args, pkg, known: known === undefined ? undefined : true });
 }
 
@@ -1110,7 +1101,7 @@ function inherit(this: void, target: NodeId, vertex: DataflowGraphVertexFunction
 		run.effects = true;
 		return;
 	}
-	const call = callBinding(vertex, formalNamesOf(callee), state.graph, bindsWithin(nodeOf(vertex.id, state), state) ? Unstated : statedBy(scope, state));
+	const call = callBinding(vertex, CallSites.formals(callee.definition), state.graph, bindsWithin(nodeOf(vertex.id, state), state) ? Unstated : statedBy(scope, state));
 	/* a closure reads the formals of the function it is called from as well */
 	function outer(origin: NodeId) {
 		const name = scope.formals.get(origin);
@@ -1312,7 +1303,7 @@ function operatorMethods(this: void, name: BrandedIdentifier, vertex: DataflowGr
 		return;
 	}
 	const terms = operands as GuardTerm[];
-	const bound = (callee: Scope) => bindingOf(vertex, formalNamesOf(callee), state.graph, statedBy(scope, state)).binding;
+	const bound = (callee: Scope) => bindingOf(vertex, CallSites.formals(callee.definition), state.graph, statedBy(scope, state)).binding;
 	const unclassed = (others: readonly GuardTerm[]) => others.filter(o => o.kind !== 'constant').map(o => GuardTerm.known(GuardFn.IsObject, o));
 	const classes = new Set(state.methodClasses(name).concat(state.methodClasses(group)));
 	if(s4.length === 0) {

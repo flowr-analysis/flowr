@@ -23,6 +23,7 @@ import type { FlowrConfig } from '../../../config';
 import { queryCommand, queryStarCommand } from './repl-query';
 import { signatureCommand } from './repl-signature';
 import { flowrVersion } from '../../../util/version';
+import { getOrSet } from '../../../util/collections/defaultmap';
 
 const cmd = (name: string, f: OutputFormatter): string => color(name, Colors.Cyan, f, { style: FontStyles.Bold });
 
@@ -85,7 +86,7 @@ function printCommandHelp(formatter: OutputFormatter) {
 	for(const name of names) {
 		const root = shortestPrefixCommand(name);
 		if(root !== name) {
-			children.set(root, [...children.get(root) ?? [], name]);
+			getOrSet(children, root, () => []).push(name);
 		}
 	}
 

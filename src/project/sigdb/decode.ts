@@ -15,6 +15,7 @@ import type { ArgProps } from '../../dataflow/environments/built-in-props';
 import { resolveVersion } from './sigdb-version';
 import { compactRecord } from '../../util/objects';
 import { DefaultMap } from '../../util/collections/defaultmap';
+import { closure } from '../../util/fixpoint';
 import type { StatedGuards } from '../../dataflow/fn/guards/built-in-guards';
 import type { withGuards } from './guarded-source';
 import { RPrimitives } from '../../data/r-primitives.generated';
@@ -104,19 +105,8 @@ export interface DecodedFunction {
  */
 export function transitiveCallees(functions: readonly DecodedFunction[], name: BrandedIdentifier): BrandedIdentifier[] {
 	const local = new Map(functions.map(f => [f.name, f.callees]));
-	const reached = new Set<BrandedIdentifier>();
-	const queue = [...(local.get(name) ?? [])];
-	for(let callee; (callee = queue.pop()) !== undefined;) {
-		if(reached.has(callee)) {
-			continue;
-		}
-		reached.add(callee);
-		const inner = local.get(callee);
-		if(inner !== undefined) {
-			queue.push(...inner);
-		}
-	}
-	return [...reached].sort();
+	const calleesOf = (fn: BrandedIdentifier) => local.get(fn) ?? [];
+	return Array.from(closure(calleesOf(name), calleesOf)).sort();
 }
 
 /** the contract the blob stores for one of its function records, if any */

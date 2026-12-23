@@ -58,11 +58,11 @@ export function processS3Dispatch<OtherInfo>(
 		[config.args.object]:  'object',
 		'...':                 '...'
 	});
-	const generic = RArgument.valueOf(RArgument.getWithId(args, argMaps.get('generic')?.[0]));
+	const generic = RArgument.getValue(args, argMaps.get('generic')?.[0]);
 	if(!generic) {
 		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
 	}
-	const obj = RArgument.valueOf(RArgument.getWithId(args, argMaps.get('object')?.[0]));
+	const obj = RArgument.getValue(args, argMaps.get('object')?.[0]);
 	const dfObj = obj ? processDataflowFor(obj, data) : DataflowInformation.initialize(rootId, data);
 	const fnRef = { nodeId: rootId, name: name.content, cds: data.cds, type: ReferenceType.Function };
 

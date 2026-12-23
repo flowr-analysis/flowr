@@ -1,7 +1,5 @@
 import path from 'path';
 import type { SyntaxNode } from 'web-tree-sitter';
-import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
-import { RString } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RBinaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flowr-analyzer-context';
 import { FileRole } from '../../../project/context/flowr-file';
@@ -21,6 +19,7 @@ export { at } from '../../linter-util';
 import { builtInOf } from '../../linter-util';
 import { SourceLocation } from '../../../util/range';
 import { VertexType, type DataflowGraphVertexFunctionCall } from '../../../dataflow/graph/vertex';
+import { symbolOrStringName } from '../../../dataflow/internal/process/functions/call/built-in/built-in-library';
 
 /** The DESCRIPTION fields declaring a package dependency. */
 export const DependencyFields = ['Depends', 'Imports', 'Suggests', 'Enhances', 'LinkingTo'] as const;
@@ -72,12 +71,12 @@ export function packageInfo(ctx: ReadOnlyFlowrAnalyzerContext): PackageInfo {
 }
 
 /** The name a function definition is bound to by a plain assignment (`f <- function() ...`). */
-export function boundName(def: RNode<ParentInformation>, idMap: AstIdMap): string | undefined {
+export function boundName(def: RNode<ParentInformation>, idMap: AstIdMap): BrandedIdentifier | undefined {
 	const parent = RNode.directParent(def, idMap);
-	if(!RBinaryOp.is(parent) || parent.rhs !== def || !['<-', '=', '<<-'].includes(parent.operator) || !RSymbol.is(parent.lhs) && !RString.is(parent.lhs)) {
+	if(!RBinaryOp.is(parent) || parent.rhs !== def || !['<-', '=', '<<-'].includes(parent.operator)) {
 		return undefined;
 	}
-	return RSymbol.is(parent.lhs) ? Identifier.getName(parent.lhs.content) : parent.lhs.content.str;
+	return symbolOrStringName(parent.lhs);
 }
 
 /** Every node of the normalized project, each once (unlike the values of the id map). */
@@ -103,16 +102,6 @@ export function topLevelDefinitions(ast: NormalizedAst, name: (n: BrandedIdentif
 		}
 	}
 	return result;
-}
-
-/** The formal parameter names of a function definition, in order. */
-export function formalNames(def: RFunctionDefinition<ParentInformation>): BrandedIdentifier[] {
-	return def.parameters.map(p => p.name.content);
-}
-
-/** Whether the node with the given id is (nested) within the given definition. */
-export function isWithin(id: NodeId, def: NodeId, idMap: AstIdMap): boolean {
-	return RNode.findEnclosing(id, idMap, n => n.info.id === def) !== undefined;
 }
 
 /** The packages `R CMD check` takes as declared without a DESCRIPTION entry: the base packages but `methods` and `stats4`. */

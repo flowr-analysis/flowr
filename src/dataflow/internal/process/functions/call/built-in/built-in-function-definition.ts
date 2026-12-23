@@ -680,7 +680,7 @@ function narrowedDispatchOf(narrower: DispatchNarrower, vertex: DataflowGraphVer
 	if(s3 === undefined || s4 === undefined) {
 		return s3 ?? s4;
 	}
-	return { excluded: new Set([...s3.excluded, ...s4.excluded]), next: new Map([...s3.next, ...s4.next]), reads: s4.reads };
+	return { excluded: s3.excluded.union(s4.excluded), next: new Map([...s3.next, ...s4.next]), reads: s4.reads };
 }
 
 /** Links each next-method call to what it may run: the methods `next` names for the method it is in, and the methods those run in turn, or else every target of the dispatching call. */
@@ -850,7 +850,7 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 	for(const [id, vertex] of calls) {
 		const fn = DfgVertex.hasOrigin(vertex, BuiltInProcName.S3DispatchNext) && Dataflow.targetsOf(graph, id, EdgeType.Calls).includes(NextMethodId) ? enclosingOf(id) : undefined;
 		if(fn !== undefined) {
-			namedNextCalls.set(fn, [...namedNextCalls.get(fn) ?? [], id]);
+			getOrSet(namedNextCalls, fn, () => []).push(id);
 		}
 	}
 	const nextCallsIn = memoize((fn: DataflowGraphVertexFunctionDefinition) => [...Dataflow.callsIn(fn, graph)].filter(([, call]) => DfgVertex.hasOrigin(call, BuiltInProcName.S3DispatchNext)).map(([next]) => next));

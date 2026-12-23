@@ -59,6 +59,7 @@ import { uniqueArray } from '../../../../../../util/collections/arrays';
 import { datasetShape, datasetsOf } from '../../../../../../util/r-datasets';
 import { sexpTypeToReferenceType } from './built-in-load';
 import { CacheScope, GlobalCaches } from '../../../../../../util/global-caches';
+import { getOrSet } from '../../../../../../util/collections/defaultmap';
 
 /** Controls how {@link processLibrary} brings a package into scope. */
 export interface LibraryProcessorConfig extends BuiltInFnInfo {
@@ -428,7 +429,7 @@ export function dataLoadNodesForNamespace(env: REnvironmentInformation, name: Br
 			break;
 		}
 		if(e.n !== undefined && e.d !== undefined) {
-			loads.set(e.n, [...loads.get(e.n) ?? [], e.d]);
+			getOrSet(loads, e.n, () => []).push(e.d);
 		}
 	}
 	const pkg = loads.size === 0 ? undefined : datasetShape(name, undefined, p => loads.has(p))?.pkg;
@@ -448,7 +449,7 @@ export function processPrefer<OtherInfo>(
 	_config: BuiltInFnInfo = {}
 ): DataflowInformation {
 	const info = processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.Prefer }).information;
-	const values = args.map(a => RArgument.valueOf(a === EmptyArgument ? undefined : a));
+	const values = args.map(a => RArgument.valueOf(a));
 	const preferred: [fn: BrandedIdentifier, pkg: BrandedNamespace][] = values.every(v => RSymbol.is(v) && Identifier.getNamespace(v.content) !== undefined)
 		? values.map(v => [Identifier.getName((v as RSymbol).content), String(Identifier.getNamespace((v as RSymbol).content))])
 		: RString.is(values[0]) && RString.is(values[1]) ? [[values[0].content.str, values[1].content.str]] : [];

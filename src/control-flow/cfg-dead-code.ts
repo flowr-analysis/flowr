@@ -18,6 +18,7 @@ import { RFunctionDefinition } from '../r-bridge/lang-4.x/ast/model/nodes/r-func
 import { RIfThenElse } from '../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
 import { RParameter } from '../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
 import { RNode } from '../r-bridge/lang-4.x/ast/model/model';
+import { getOrSet } from '../util/collections/defaultmap';
 
 type CachedValues<Val> = Map<NodeId, Val>;
 
@@ -49,14 +50,8 @@ class CfgConditionalDeadCodeRemoval extends SemanticCfgGuidedVisitor {
 
 	/** a parameter default is forced on access if at all, so a jump within it must not cut the function body */
 	private inParameterDefault(id: NodeId): boolean {
-		for(let node = this.getNormalizedAst(id); node !== undefined; node = this.getNormalizedAst(node.info.parent)) {
-			if(RParameter.is(node)) {
-				return true;
-			} else if(RFunctionDefinition.is(node)) {
-				return false;
-			}
-		}
-		return false;
+		const at = RNode.findEnclosing(id, this.config.normalizedAst.idMap, n => RParameter.is(n) || RFunctionDefinition.is(n));
+		return RParameter.is(this.getNormalizedAst(at));
 	}
 
 	private unableToCalculateValue(id: NodeId): void {
@@ -190,9 +185,7 @@ class CfgConditionalDeadCodeRemoval extends SemanticCfgGuidedVisitor {
 	}
 
 	private selectedSwitchArm(v: DataflowGraphVertexFunctionCall): { id: NodeId | undefined } | 'unknown' {
-		const result = this.cachedSwitch.get(v.id) ?? this.computeSelectedSwitchArm(v);
-		this.cachedSwitch.set(v.id, result);
-		return result;
+		return getOrSet(this.cachedSwitch, v.id, () => this.computeSelectedSwitchArm(v));
 	}
 
 	private computeSelectedSwitchArm(v: DataflowGraphVertexFunctionCall): { id: NodeId | undefined } | 'unknown' {

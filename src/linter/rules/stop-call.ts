@@ -17,8 +17,8 @@ import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-f
 import { EmptyArgument, RFunctionCall, type RNamedFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RLogical } from '../../r-bridge/lang-4.x/ast/model/nodes/r-logical';
 import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { Identifier } from '../../dataflow/environments/identifier';
 import { callsBuiltIn } from '../linter-util';
+import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 
 const ConditionConstructors: ReadonlySet<string> = new Set(['simpleCondition', 'simpleError', 'simpleWarning', 'simpleMessage', 'errorCondition', 'warningCondition']);
 
@@ -37,7 +37,7 @@ export type StopCallResult = LintingResult;
 /** `call. = FALSE` added before the closing parenthesis, or a literal `call. = TRUE` turned into it */
 function callFalseFix(call: RFunctionCall<ParentInformation>): LintQuickFixReplacement[] | undefined {
 	const args = call.arguments.filter(a => a !== EmptyArgument);
-	const given = args.find(a => a.name !== undefined && Identifier.getName(a.name.content) === 'call.');
+	const given = RArgument.findNamed(args, 'call.');
 	if(given !== undefined) {
 		const loc = SourceLocation.fromNode(given.value);
 		return loc !== undefined && RLogical.is(given.value) ? [{ type: 'replace', loc, description: 'Set `call.` to `FALSE`', replacement: 'FALSE' }] : undefined;

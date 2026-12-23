@@ -3,6 +3,7 @@ import type { FunctionParameterLocation } from '../abstract-interpretation/data-
 import type { ArgProps, FnSig } from '../dataflow/environments/built-in-props';
 import { type BrandedIdentifier, Identifier } from '../dataflow/environments/identifier';
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { getOrSet } from '../util/collections/defaultmap';
 
 export class TaintMapper<Domain extends AnyAbstractDomain> {
 	public readonly mapper: TaintMappingInternal<Domain>[] = [];
@@ -15,13 +16,7 @@ export class TaintMapper<Domain extends AnyAbstractDomain> {
 
 	private add(mapping: TaintMappingInternal<Domain>): void {
 		this.mapper.push(mapping);
-		const name = Identifier.getName(mapping.identifier);
-		const named = this.byName.get(name);
-		if(named === undefined) {
-			this.byName.set(name, [mapping]);
-		} else {
-			named.push(mapping);
-		}
+		getOrSet(this.byName, Identifier.getName(mapping.identifier), () => []).push(mapping);
 	}
 
 	/** Add one or more taint mapping rules to the mapper */

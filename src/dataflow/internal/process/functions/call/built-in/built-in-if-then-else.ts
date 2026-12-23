@@ -44,7 +44,7 @@ function conditionalArgsOf<OtherInfo>(
 	}
 	const params = { [config.args.cond]: 'cond', [config.args.yes]: 'yes', [config.args.no]: 'no', '...': '...' };
 	const argMaps = FunctionSemantics.call.match.toSpec(convertFnArguments(args), params);
-	return (['cond', 'yes', 'no'] as const).map(k => RArgument.valueOf(RArgument.getWithId(args, argMaps.get(k)?.[0])));
+	return (['cond', 'yes', 'no'] as const).map(k => RArgument.getValue(args, argMaps.get(k)?.[0]));
 }
 
 /** Processes an if-then-else built-in function call. */

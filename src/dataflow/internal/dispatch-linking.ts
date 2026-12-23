@@ -24,7 +24,7 @@ import {
 import { getAllLinkedFunctionDefinitions } from './linker';
 import type { Environment, REnvironmentInformation } from '../environments/environment';
 import { addS3GenericsOfMethod } from '../environments/group-generics';
-import { memoize } from '../../util/collections/defaultmap';
+import { getOrSet, memoize } from '../../util/collections/defaultmap';
 import { type BrandedIdentifier, type IdentifierDefinition, type InGraphIdentifierDefinition, ReferenceType, type ClassName } from '../environments/identifier';
 import { Resolve } from '../environments/resolve-helper';
 
@@ -88,7 +88,7 @@ export class DispatchNarrower {
 			const byFunction = new Map<NodeId, S4Method[]>();
 			for(const method of methods.values().flatMap(m => m)) {
 				for(const fn of method.functions) {
-					byFunction.set(fn, [...byFunction.get(fn) ?? [], method]);
+					getOrSet(byFunction, fn, () => []).push(method);
 				}
 			}
 			this.s4State = { methods, byFunction, hierarchy: s4HierarchyOf(this.graph) };

@@ -1,7 +1,7 @@
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { ControlFlow } from '../../../../control-flow';
 import { noteOwnMethod, bindsUnknownNames } from './built-in-expression-list';
-import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
+import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { AmbientStateName } from '../../../../../environments/ambient-state-name';
 import { happensInEveryBranch, type ControlDependency, type DataflowInformation } from '../../../../../info';
@@ -40,6 +40,7 @@ import type { DataflowFunctionFlowInformation } from '../../../../../graph/graph
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { envirOf, resolveArgToEnvirOrAmbiguous, routeWrittenToEnvir, signatureParamNames, type EnvirResolution } from './built-in-envir-utils';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
+import { symbolOrStringName } from './built-in-library';
 
 /**
  * Processes a built-in 'load' function call by retrieving the names of the variables loaded by the given file.
@@ -168,13 +169,11 @@ function namesSavedBy<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherI
 			}
 			names.push(...listed);
 		} else if(named === undefined) {
-			if(RSymbol.is(arg.value)) {
-				names.push(Identifier.getName(arg.value.content));
-			} else if(RString.is(arg.value)) {
-				names.push(arg.value.content.str);
-			} else {
+			const name = symbolOrStringName(arg.value);
+			if(name === undefined) {
 				return undefined;
 			}
+			names.push(name);
 		}
 	}
 	return names;

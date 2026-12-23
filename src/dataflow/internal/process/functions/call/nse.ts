@@ -146,8 +146,8 @@ export const Nse = {
 	},
 
 	/** Whether `id` is a name the data mask supplies, i.e. a use the caller does not bind itself. */
-	suppliedByMask(this: void, graph: DataflowGraph, id: NodeId, vertex: DataflowGraphVertexInfo | undefined = graph.getVertex(id)): boolean {
-		return DfgVertex.isUse(vertex) && !graph.edgesFrom(id).values().some(e => DfEdge.includesType(e, EdgeType.Reads | EdgeType.DefinedByOnCall));
+	suppliedByMask(this: void, graph: DataflowGraph, id: NodeId): boolean {
+		return DfgVertex.isUse(graph.getVertex(id)) && !graph.edgesFrom(id).values().some(e => DfEdge.includesType(e, EdgeType.Reads | EdgeType.DefinedByOnCall));
 	},
 
 	/**

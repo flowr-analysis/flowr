@@ -13,6 +13,7 @@ import { Enrichment, enrichmentContent } from '../../search/search-executor/sear
 import type { MergeableRecord } from '../../util/objects';
 import { ArgProp, SemanticCallTag } from '../../dataflow/environments/built-in-props';
 import type { BuiltInIndex, BuiltInParam } from '../../dataflow/environments/query-fn-props';
+import { getOrSet } from '../../util/collections/defaultmap';
 
 export interface NetworkFunctionsConfig extends MergeableRecord {
 	/** The list of function names or more detailed {@link NetworkFunction} information that should be marked in the given context if their arguments match. */
@@ -74,7 +75,7 @@ export function networkFunctions(index: BuiltInIndex): NetworkFunction[] {
 		if((tags?.includes(SemanticCallTag.Writes) && !tags.includes(SemanticCallTag.Reads)) || tags?.includes(SemanticCallTag.Process)) {
 			continue;
 		}
-		resources.set(key, [...resources.get(key) ?? [], param]);
+		getOrSet(resources, key, () => []).push(param);
 	}
 	const names = new Map<BrandedIdentifier, Identifier>(index.with(SemanticCallTag.Network).map(call => [Identifier.toString(call), call]));
 	for(const [key, [param]] of resources) {

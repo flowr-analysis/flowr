@@ -149,11 +149,9 @@ function foldStringCall<Info>(this: void, node: RNamedFunctionCall<Info>, resolv
 
 /** the string a single value stands for, coercing a number or logical like `as.character` does if `coerce` is set */
 export function valueAsString(this: void, value: Value, coerce: boolean): string | undefined {
-	if(value.type === 'string' && isValue(value.value)) {
-		return value.value.str;
-	}
-	if(!coerce) {
-		return undefined;
+	const str = RValue.stringOf(value);
+	if(str !== undefined || !coerce) {
+		return str;
 	}
 	const num = RValue.numberOf(value);
 	if(num !== undefined) {

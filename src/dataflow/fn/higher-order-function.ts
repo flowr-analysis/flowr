@@ -6,8 +6,8 @@
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { isReferenceType, ReferenceType } from '../environments/identifier';
 import type { DataflowGraph } from '../graph/graph';
-import { type DataflowGraphVertexArgument, type DataflowGraphVertexFunctionDefinition, DfgVertex } from '../graph/vertex';
-import { isNotUndefined } from '../../util/assert';
+import { type DataflowGraphVertexFunctionDefinition, type DataflowGraphVertexInfo, DfgVertex } from '../graph/vertex';
+import { Dataflow } from '../graph/df-helper';
 import { DfEdge, EdgeType } from '../graph/edge';
 import { NodeValue } from '../eval/resolve/node-value';
 import { VariableResolve } from '../../config';
@@ -19,26 +19,10 @@ import { ReachSummaries } from '../../util/fixpoint';
 import { ArgProp } from '../environments/built-in-props';
 
 function isAnyReturnAFunction(def: DataflowGraphVertexFunctionDefinition, graph: DataflowGraph): boolean {
-	const workingQueue: DataflowGraphVertexArgument[] = def.exitPoints.map(d => graph.getVertex(d.nodeId)).filter(isNotUndefined);
-	const seen = new Set<NodeId>();
-	for(let current = workingQueue.pop(); current !== undefined; current = workingQueue.pop()) {
-		if(seen.has(current.id)) {
-			continue;
-		}
-		seen.add(current.id);
-		if(DfgVertex.isFunctionDefinition(current)) {
-			return true;
-		}
-		/* a call hands back what its callee returns, never the callee; a returned name is followed to what it holds */
-		const follow = DfgVertex.isFunctionCall(current) ? EdgeType.Returns : EdgeType.Returns | EdgeType.Reads | EdgeType.DefinedBy;
-		for(const [t, e] of graph.edgesFrom(current.id)) {
-			const v = DfEdge.includesType(e, follow) && !NodeId.isBuiltIn(t) ? graph.getVertex(t) : undefined;
-			if(v) {
-				workingQueue.push(v);
-			}
-		}
-	}
-	return false;
+	/* a call hands back what its callee returns, never the callee; a returned name is followed to what it holds */
+	const follow = (v: DataflowGraphVertexInfo) => DfgVertex.isFunctionCall(v) ? EdgeType.Returns : EdgeType.Returns | EdgeType.Reads | EdgeType.DefinedBy;
+	const isDefinition = (id: NodeId) => DfgVertex.isFunctionDefinition(graph.getVertex(id));
+	return Dataflow.reachable(graph, def.exitPoints.map(d => d.nodeId), { follow, stopAt: isDefinition }).values().some(isDefinition);
 }
 
 /** Whether the argument hands over a built-in function (`f(print)`) rather than calling one (`lapply(1:3, f)`, which hands over its result). */

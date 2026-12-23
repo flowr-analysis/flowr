@@ -51,7 +51,7 @@ export function processLocal<OtherInfo>(
 	});
 	const envArg = RArgument.getWithId(args, argMaps.get('env')?.[0]);
 	const env = RArgument.valueOf(envArg);
-	const expr = RArgument.valueOf(RArgument.getWithId(args, argMaps.get('expr')?.[0]));
+	const expr = RArgument.getValue(args, argMaps.get('expr')?.[0]);
 	if(!expr) {
 		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
 	}

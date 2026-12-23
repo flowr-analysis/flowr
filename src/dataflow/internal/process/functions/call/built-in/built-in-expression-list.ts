@@ -49,7 +49,7 @@ import type { ReadOnlyFlowrAnalyzerContext } from '../../../../../../project/con
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RConstant, RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
-import { DefaultMap } from '../../../../../../util/collections/defaultmap';
+import { DefaultMap, getOrSet } from '../../../../../../util/collections/defaultmap';
 import { compactRecord } from '../../../../../../util/objects';
 import { applyAmbientStateOfCalledBuiltIns, autoPrints, autoPrintsStatementsOf, mayForce, readsOfAutoPrint } from './built-in-ambient-state';
 import { AmbientStateName } from '../../../../../environments/ambient-state-name';
@@ -429,7 +429,7 @@ function ownMethodsCalledBy(thisGraph: DataflowGraph, environment: REnvironmentI
 		}
 		/* a built-in may run generics of its own as well (`nrow(x)` asks `dim(x)`) */
 		const prefixes = methodsBound ? [...isBuiltInGeneric(call.name, ctx) ? s3MethodPrefixesOf(call.name) : [], ...ctx.env.builtInFunctionOf(call.name)?.config?.dispatches ?? []] : [];
-		prefixes.forEach(prefix => generics.set(prefix, [...generics.get(prefix) ?? [], id]));
+		prefixes.forEach(prefix => getOrSet(generics, prefix, () => []).push(id));
 		if(call.initializer !== undefined) {
 			add(id, Dataflow.targetsOf(graph, id, EdgeType.Calls).filter(t => !NodeId.isBuiltIn(t)));
 		}

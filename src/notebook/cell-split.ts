@@ -1,4 +1,5 @@
 import { type Line, SourceRange } from '../util/range';
+import { closure } from '../util/fixpoint';
 import { analyzeNotebook } from './cell-order';
 import type { CellFacts, CellFactsOptions, CellIndex, NotebookCell } from './cell-facts-model';
 import { checkOrder, runsFrom, sessionsAlong } from './cell-session';
@@ -107,14 +108,7 @@ export function applySplit(rows: readonly string[], facts: readonly CellFacts[],
 export function cellsInCycle(facts: readonly CellFacts[]): CellIndex[] {
 	const next = facts.map(f => f.needs.filter(n => !n.soft).flatMap(n => n.providers));
 	return facts.flatMap((_, start) => {
-		const seen = new Set<CellIndex>();
-		for(const todo = [...next[start]]; todo.length > 0;) {
-			const at = todo.pop() as CellIndex;
-			if(!seen.has(at)) {
-				seen.add(at);
-				todo.push(...next[at]);
-			}
-		}
+		const seen = closure(next[start], at => next[at]);
 		return seen.has(start) ? [start] : [];
 	});
 }

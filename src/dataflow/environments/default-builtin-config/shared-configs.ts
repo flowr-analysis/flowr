@@ -13,6 +13,7 @@ import { KeyedState, UnknownKey } from '../ambient-state-name';
 import { RGroupGenerics } from '../group-generics';
 import { Ambient, type AmbientFamilySummary, AmbientVerb } from '../ambient-effect';
 import { Record } from '../../../util/record';
+import { getOrSet } from '../../../util/collections/defaultmap';
 
 /** Which stack environment an env-returning/-transforming builtin denotes (see {@link StackEnvBuiltins}). */
 export enum StackEnvKind {
@@ -158,7 +159,7 @@ export const PlotFunctionPackages: Readonly<Record<string, readonly BrandedIdent
 export const PlotFunctionOwners: ReadonlyMap<BrandedIdentifier, BrandedNamespace[]> = Object.entries(PlotFunctionPackages)
 	.reduce((owners, [pkg, names]) => {
 		for(const n of names) {
-			owners.set(n, [...(owners.get(n) ?? []), pkg]);
+			getOrSet(owners, n, () => []).push(pkg);
 		}
 		return owners;
 	}, new Map<BrandedIdentifier, BrandedNamespace[]>());

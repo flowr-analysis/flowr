@@ -4,8 +4,7 @@ import { processKnownFunctionCall } from '../known-call-handling';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import {
 	type PotentiallyEmptyRArgument,
-	RFunctionCall,
-	EmptyArgument
+	RFunctionCall
 } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
@@ -20,6 +19,7 @@ import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-s
 import { RNumber } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-number';
 import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RUnaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-unary-op';
+import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 
 /** The context needed to resolve a stack env: the current environment (for the global) and the built-in environment. */
 type StackEnvContext = Pick<DataflowProcessorInformation<never>, 'environment' | 'ctx'>;
@@ -69,7 +69,7 @@ function numbersGlobalFrame<Info>(node: RNode<Info> | undefined): boolean {
 		return false;
 	}
 	const which = node.arguments[0];
-	return which === undefined || constantOf(valueOf(which)) === 0;
+	return which === undefined || constantOf(RArgument.valueOf(which)) === 0;
 }
 
 /** Whether `node` calls a built-in returning an environment of the stack, whichever one it is (`environment(f)`, `sys.frame(n)`). */
@@ -86,20 +86,16 @@ function namesDirectCaller<Info>(node: RNode<Info> | undefined): boolean {
 /** How many calls up `parent.frame(n)`, `sys.frame(-n)`, `sys.frame(sys.nframe() - n)`, or `sys.frame(sys.parent(n))` as `node` looks, with a constant `n`. */
 export function callerGenerationsOf<Info>(node: RNode<Info> | undefined): number | undefined {
 	const [n, ...rest] = RFunctionCall.is(node) ? node.arguments : [];
-	const given = valueOf(n);
+	const given = RArgument.valueOf(n);
 	/* the frames are numbered from the global one, a negative number counts from the own one */
 	const value = RBinaryOp.is(given) && given.operator === '-' && RFunctionCall.isNamed(given.lhs, 'sys.nframe') ? given.rhs : given;
 	const called = RFunctionCall.calledName(node);
 	const sysFrame = called !== undefined && Identifier.getName(called) === 'sys.frame';
 	/* `sys.parent(n)` numbers the frame `parent.frame(n)` is */
 	const parent = sysFrame && RFunctionCall.isNamed(value, 'sys.parent') && value.arguments.length <= 1 ? value : undefined;
-	const count = constantOf(parent === undefined ? value : valueOf(parent.arguments[0]));
+	const count = constantOf(parent === undefined ? value : RArgument.valueOf(parent.arguments[0]));
 	const generations = parent !== undefined ? (parent.arguments.length === 0 ? 1 : count) : sysFrame ? (count === undefined || value !== given ? count : -count) : n === undefined ? 1 : count;
 	return rest.length === 0 && generations !== undefined && Number.isInteger(generations) && generations >= 1 ? generations : undefined;
-}
-
-function valueOf<Info>(arg: PotentiallyEmptyRArgument<Info> | undefined): RNode<Info> | undefined {
-	return arg === undefined || arg === EmptyArgument ? undefined : arg.value;
 }
 
 /** The number `node` is, negated or not. */
@@ -114,7 +110,7 @@ export function resolveNodeToStackEnv<Info>(node: RNode<Info> | undefined, data:
 	if(kind === undefined) {
 		return undefined;
 	}
-	const firstArg = RFunctionCall.is(node) && node.arguments.length > 0 && node.arguments[0] !== EmptyArgument ? node.arguments[0].value : undefined;
+	const firstArg = RFunctionCall.is(node) ? RArgument.valueOf(node.arguments[0]) : undefined;
 	switch(kind) {
 		case StackEnvKind.Global: case StackEnvKind.Base: case StackEnvKind.Empty:
 			return fixedStackEnv(kind, data);

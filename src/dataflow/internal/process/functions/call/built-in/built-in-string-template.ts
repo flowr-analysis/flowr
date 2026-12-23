@@ -3,9 +3,8 @@ import type { DataflowInformation } from '../../../../../info';
 import { processKnownFunctionCall } from '../known-call-handling';
 import { requestFromInput } from '../../../../../../r-bridge/retriever';
 import { sourcedDeterministicCountingIdGenerator, type ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
-import { type PotentiallyEmptyRArgument, EmptyArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import type { PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
-import { Identifier } from '../../../../../environments/identifier';
 import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { handleUnknownSideEffect } from '../../../../../graph/unknown-side-effect';
@@ -14,6 +13,7 @@ import { mergeSourced, sourceRequest } from './built-in-source';
 import { linkInputs } from '../../../../linker';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
+import { closingQuote } from '../../../../../../util/text/args';
 
 /** Arguments naming the scope the template runs against, which we cannot follow. */
 const RedirectingParameters = ['.envir', '.x', '.data'];
@@ -56,13 +56,10 @@ export function interpolationsOf(template: string, open: string, close: string, 
 			}
 			continue;
 		}
-		let depth = 1, quote: string | undefined = undefined, i = from;
+		let depth = 1, i = from;
 		for(; i < template.length && depth > 0; i++) {
-			const c = template[i];
-			if(quote !== undefined) {
-				quote = c === '\\' ? (i++, quote) : c === quote ? undefined : quote;
-			} else if(c === '"' || c === '\'' || c === '`') {
-				quote = c;
+			if('"\'`'.includes(template[i])) {
+				i = closingQuote(template, i) ?? template.length;
 			} else if(template.startsWith(open, i)) {
 				depth++;
 				i += open.length - 1;
@@ -84,15 +81,9 @@ export function interpolationsOf(template: string, open: string, close: string, 
 	return found;
 }
 
-/** The argument given under `name`, `undefined` if the call does not name it. */
-function namedArgument<Info>(args: readonly PotentiallyEmptyRArgument<Info>[], name: string): RArgument<Info> | undefined {
-	return args.find((a): a is RArgument<Info> => a !== EmptyArgument && a.name !== undefined
-		&& Identifier.getName(a.name.content) === name);
-}
-
 /** The string a named argument spells out, `undefined` unless it is a literal. */
 function literalOf<Info>(args: readonly PotentiallyEmptyRArgument<Info>[], name: string): string | undefined {
-	const value = namedArgument(args, name)?.value;
+	const value = RArgument.findNamed(args, name)?.value;
 	return RString.is(value) ? value.content.str : undefined;
 }
 
@@ -110,7 +101,7 @@ export function processStringTemplate<OtherInfo>(
 ): DataflowInformation {
 	const { information } = processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.StringTemplate });
 	/* these are only ever given by name, and matching them positionally would swallow the template itself */
-	const redirected = RedirectingParameters.some(p => namedArgument(args, p) !== undefined);
+	const redirected = RedirectingParameters.some(p => RArgument.findNamed(args, p) !== undefined);
 	if(redirected) {
 		handleUnknownSideEffect(information.graph, information.environment, rootId);
 	}

@@ -12,7 +12,6 @@ import { ArgProp, SemanticCallTag } from '../../../dataflow/environments/built-i
 import { FileRole } from '../../../project/context/flowr-file';
 import { RString } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RBinaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
-import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RExpressionList } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { EmptyArgument, RFunctionCall } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { NormalizedAst, ParentInformation } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
@@ -26,6 +25,8 @@ import { packageCode } from './package-code';
 import { parseRRegexPatternExactly } from '../../../util/r-regex';
 import type { NamespaceInfo } from '../../../project/plugins/file-plugins/files/flowr-namespace-file';
 import { unescapeRString } from '../../../dataflow/eval/values/string/string-constants';
+import { symbolOrStringName } from '../../../dataflow/internal/process/functions/call/built-in/built-in-library';
+import { RArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 
 export type PackageRuntimeKind =
 	/** `export(x)` of something the package does not define, which fails the installation ("undefined exports") */
@@ -112,7 +113,7 @@ function definitionsOf(ast: NormalizedAst, pkg: PackageInfo, data: readonly Bran
 			if(RExpressionList.is(parentNode) && parentNode.info.parent === undefined) {
 				topLevelCalls.push(fn);
 			}
-			const first = node.arguments[0] === EmptyArgument ? undefined : node.arguments[0]?.value;
+			const first = RArgument.valueOf(node.arguments[0]);
 			metadata ||= MetadataDefiners.has(fn);
 			if((fn === 'setGeneric' || fn === 'setRefClass' || fn === 'setClass') && RString.is(first)) {
 				names.add(first.content.str);
@@ -130,11 +131,9 @@ function definitionsOf(ast: NormalizedAst, pkg: PackageInfo, data: readonly Bran
 		if(parent !== undefined && !(RExpressionList.is(parent) && parent.info.parent === undefined)) {
 			continue;
 		}
-		const target = node.operator === '->' ? node.rhs : node.lhs;
-		if(RSymbol.is(target)) {
-			names.add(Identifier.getName(target.content));
-		} else if(RString.is(target)) {
-			names.add(target.content.str);
+		const name = symbolOrStringName(node.operator === '->' ? node.rhs : node.lhs);
+		if(name !== undefined) {
+			names.add(name);
 		}
 	}
 	return { names, dynamic, metadata, opaque: topLevelCalls.some(fn => !names.has(fn) && baseRExportOwner(fn) === undefined && !declaring.has(fn) && fn !== 'assign') };
@@ -298,8 +297,7 @@ function testAndVignetteChecks(files: PackageFiles, pkg: PackageInfo, data: Read
 				add({ certainty: LintingResultCertainty.Certain, loc: at(node), kind: 'test-runner', message: `test_check("${strings[0]}") runs the tests of another package than '${pkg.name}'` });
 			} else if(config.checkWrites && writers.has(fn)) {
 				const named = node.arguments.find(a => a !== EmptyArgument && a.name !== undefined && writers.get(fn)?.has(Identifier.getName(a.name.content)));
-				const second = node.arguments[1];
-				const file = named !== undefined && named !== EmptyArgument ? named.value : second !== undefined && second !== EmptyArgument ? second.value : undefined;
+				const file = RArgument.valueOf(named ?? node.arguments[1]);
 				if(RString.is(file) && writesIntoWorkingDirectory(file.content.str)) {
 					add({ certainty: LintingResultCertainty.Uncertain, loc: at(node), kind: 'check-directory-write', message: `${fn}() writes '${file.content.str}' into the working directory, which R CMD check notes as left behind; write to tempdir() instead` });
 				}
@@ -341,8 +339,8 @@ export const PACKAGE_RUNTIME = {
 			const attaching = namesWith(ctx.env.builtInIndex, SemanticCallTag.AttachesPackage);
 			for(const node of projectNodes(ast)) {
 				if(ownName !== undefined && pkg.isPackageCode(node.info.file) && RFunctionCall.isNamed(node, attaching)) {
-					const arg = node.arguments[0] === EmptyArgument ? undefined : node.arguments[0]?.value;
-					const name = RSymbol.is(arg) ? Identifier.getName(arg.content) : RString.is(arg) ? arg.content.str : undefined;
+					const arg = RArgument.valueOf(node.arguments[0]);
+					const name = symbolOrStringName(arg);
 					const loc = SourceLocation.fromNode(node);
 					if(name === ownName && loc !== undefined) {
 						add({ certainty: LintingResultCertainty.Certain, loc, kind: 'self-attach', message: `the package attaches itself with ${Identifier.getName(node.functionName.content)}(${ownName}), which fails when it is loaded without being on the library search path` });

@@ -151,7 +151,7 @@ function holds(when: WarnsWhen, call: RFunctionCall<ParentInformation>, info: Ce
 	} else if('noArguments' in when) {
 		return call.arguments.length === args.length && args.length === 0;
 	}
-	const arg = args.find(a => a.name !== undefined && Identifier.getName(a.name.content) === when.formal) ?? args.find(a => a.name === undefined);
+	const arg = RArgument.findNamed(args, when.formal) ?? args.find(a => a.name === undefined);
 	const values = CodeBindings.inAnyOrder(arg?.value, info.idMap, info.ctx) ? NodeValue.setOf(arg?.value?.info.id, info)?.elements : undefined;
 	return values !== undefined && values.length > 0 && values.every(v => scalarsOf(v)?.some(s => warnsFor(when, s)) === true);
 }

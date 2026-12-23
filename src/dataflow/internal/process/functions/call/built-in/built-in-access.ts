@@ -159,11 +159,11 @@ function processNumberBasedAccess<OtherInfo>(
 	return fnCall;
 }
 
-/** Converts symbol arguments to string arguments within the specified range. */
-export function symbolArgumentsToStrings<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], firstIndexInclusive = 1, lastIndexInclusive = args.length - 1) {
+/** Converts symbol arguments from `firstIndexInclusive` on to string arguments. */
+export function symbolArgumentsToStrings<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], firstIndexInclusive = 1) {
 	const newArgs = args.slice();
 	// if the argument is a symbol, we convert it to a string for this perspective
-	for(let i = firstIndexInclusive; i <= lastIndexInclusive; i++) {
+	for(let i = firstIndexInclusive; i < newArgs.length; i++) {
 		const arg = newArgs[i];
 		if(arg !== EmptyArgument && RSymbol.is(arg.value)) {
 			newArgs[i] = {

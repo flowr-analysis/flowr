@@ -426,7 +426,7 @@ class FunctionValueSearch {
 
 	/** Whether `call` runs a function it is handed (`do.call`, `lapply`), with any of the values it is handed as well. */
 	private applies(call: RFunctionCall<ParentInformation>): boolean {
-		return [...this.calleesOf(call).builtIns].some(b => b.processorName === BuiltInProcName.Apply);
+		return this.calleesOf(call).builtIns.values().some(b => b.processorName === BuiltInProcName.Apply);
 	}
 
 	/** The calls in the program that may call `fn`, following the closure to wherever it is handed. */
@@ -479,7 +479,7 @@ class FunctionValueSearch {
 		}
 		const { builtIns, definitions } = this.calleesOf(call);
 		return [
-			...[...builtIns].some(b => aliasedArgument(call, b) === parent) ? [call] : [],
+			...builtIns.values().some(b => aliasedArgument(call, b) === parent) ? [call] : [],
 			...[...definitions].flatMap(d => [...matched(call, d)].filter(([, a]) => a === parent).flatMap(([name]) => names.readsOf(name, d.info.id)))
 		];
 	}

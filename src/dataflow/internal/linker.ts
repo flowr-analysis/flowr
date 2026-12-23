@@ -531,7 +531,7 @@ function linkFunctionCall(graph: DataflowGraph, id: NodeId, info: DataflowGraphV
 			if(exits.length > 0 && escapesAnonymousFunction(graph, id, def.id, idMap)) {
 				/* it is the call that raises what its callee raises, so what runs after it only runs if the call returns;
 				   with several possible callees, an exit only some of them take is not certain */
-				const certain = (e: ExitPoint) => functionDefs.size <= 1 || [...functionDefs].every(d => d.exitPoints.some(o => o.type === e.type));
+				const certain = (e: ExitPoint) => functionDefs.size <= 1 || functionDefs.values().every(d => d.exitPoints.some(o => o.type === e.type));
 				propagateExitPoints.push(...exits.map(e => ({ ...e, cds: withCds(e.cds, [certain(e) ? { id } : { id, when: true }]) })));
 			}
 		}
@@ -1236,7 +1236,7 @@ export function linkWritesCarriedByLoop(graph: DataflowGraph, call: NodeId, writ
 	for(const def of written) {
 		if(def.name !== undefined) {
 			const name = Identifier.getName(def.name);
-			byName.set(name, [...byName.get(name) ?? [], def]);
+			getOrSet(byName, name, () => []).push(def);
 		}
 	}
 	const writtenAs = (name: Identifier | undefined) => name === undefined ? undefined : byName.get(Identifier.getName(name));

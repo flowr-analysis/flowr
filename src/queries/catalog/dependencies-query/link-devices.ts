@@ -17,6 +17,7 @@ import { AmbientAccessKind } from '../../../dataflow/graph/ambient-access';
 import { AmbientStateName } from '../../../dataflow/environments/ambient-state-name';
 import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { EdgeType } from '../../../dataflow/graph/edge';
+import { getOrSet } from '../../../util/collections/defaultmap';
 
 function callHas(id: NodeId, dataflow: DataflowInformation, props: PropSelector): boolean {
 	return FunctionSemantics.call.props.hasAny(callFnProps(id, dataflow), props);
@@ -162,12 +163,7 @@ export function linkPlotsToDevices(written: readonly DependencyInfo[], plots: De
 
 	const addonsOf = new Map<NodeId, NodeId[]>();
 	for(const [addon, creation] of builds) {
-		const drawn = addonsOf.get(creation);
-		if(drawn === undefined) {
-			addonsOf.set(creation, [addon]);
-		} else {
-			drawn.push(addon);
-		}
+		getOrSet(addonsOf, creation, () => []).push(addon);
 	}
 	for(const [id, index] of plotAt) {
 		const parts = [...addonsOf.get(id) ?? [], ...around.get(id) ?? []];

@@ -91,7 +91,7 @@ function aliased(node: RFunctionCall<ParentInformation>, name: Identifier, dataf
 	const at = queryFnProps(name, { environment: dataflow.environment })?.sig
 		?.findIndex(([, p]) => (p & ArgProp.Alias) !== 0) ?? -1;
 	const arg = at < 0 ? undefined : node.arguments[at];
-	const value = typeof arg === 'object' && RArgument.is(arg) ? arg.value : undefined;
+	const value = RArgument.valueOf(arg);
 	/* only a call, a block or an assignment can make a result invisible: `return(x <- 1)` prints nothing, `return(x)` does */
 	return RFunctionCall.is(value) || RExpressionList.is(value) || isAssignment(value, dataflow) ? value : undefined;
 }

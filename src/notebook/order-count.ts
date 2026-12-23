@@ -4,7 +4,7 @@ import { uniqueArray } from '../util/collections/arrays';
 import { UnionFind } from '../util/collections/union-find';
 import { log10BigInt, log10Factorial } from '../util/numbers';
 import seedrandom from 'seedrandom';
-import { AnyValue, type CellSet, EntryNumbers, KeptStates, type KeySymbol, KnitSkips, type Session, SessionKey, cellBit, cellsIn, stateKeyOf } from './cell-states';
+import { AnyValue, type CellSet, EntryNumbers, KeptStates, type KeySymbol, KnitSkips, type Session, SessionKey, cellBit, cellsIn, setOfCells, stateKeyOf } from './cell-states';
 import { type CellEffect, type CellFacts, type CellIndex, type CellNeed, CellResource, type CellSymbol, SymbolKind, variable } from './cell-facts-model';
 import { bindingOf, keysOf, missingIn, run, wantedSymbols } from './cell-session';
 import { getOrSet } from '../util/collections/defaultmap';
@@ -232,15 +232,6 @@ function exactCount(count: bigint, states: number): ExactOrderCount {
 	};
 }
 
-/** the set of the cells */
-function setOf(cells: Iterable<CellIndex>): CellSet {
-	let set = 0n;
-	for(const i of cells) {
-		set |= cellBit(i);
-	}
-	return set;
-}
-
 /** What ties the cells to a key of the session, see {@link countOrdersOverStates}. */
 interface Tie {
 	readonly key:      string
@@ -283,10 +274,10 @@ function tiesOf(facts: readonly CellFacts[], access: SessionAccess, readersOf: R
 		ties.push({
 			key,
 			readers,
-			writers:  setOf(cells),
+			writers:  setOfCells(cells),
 			plainly,
 			byNeeds:  access.byNeeds.get(key),
-			removing: setOf(cells.values().filter(i => onlyRemoves(facts[i], key)))
+			removing: setOfCells(cells.values().filter(i => onlyRemoves(facts[i], key)))
 		});
 	}
 	return ties;
@@ -317,7 +308,7 @@ class StateCounter {
 		this.limits = limits;
 		this.all = (1n << BigInt(facts.length)) - 1n;
 		this.access = sessionAccess(facts);
-		this.readersOf = new Map(this.access?.readers.entries().map(([key, cells]) => [key, setOf(cells)]));
+		this.readersOf = new Map(this.access?.readers.entries().map(([key, cells]) => [key, setOfCells(cells)]));
 		this.ties = this.access === undefined ? [] : tiesOf(facts, this.access, this.readersOf);
 		this.tieOf = new Map(this.ties.map(t => [t.key, t]));
 		this.split = limits.apart && limits.moves === CellMoves.Any && this.access !== undefined;

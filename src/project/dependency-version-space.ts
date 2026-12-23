@@ -486,7 +486,7 @@ function isCompatible(getFn: FnResolver, version: string, usage: PackageUsage, t
 			continue;
 		}
 		/* R's matching: exact, pmatch prefix, or positional; `...` absorbs the rest */
-		if([...use.calls.values()].some(args => arraySum([...FunctionSemantics.call.match.toSpec(args, decoded.signature).values()].map(ids => ids.length)) < suppliedArgs(args))) {
+		if(use.calls.values().some(args => arraySum([...FunctionSemantics.call.match.toSpec(args, decoded.signature).values()].map(ids => ids.length)) < suppliedArgs(args))) {
 			return false;
 		}
 	}

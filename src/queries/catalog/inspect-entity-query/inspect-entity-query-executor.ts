@@ -27,6 +27,7 @@ import { SourceRange } from '../../../util/range';
 import { isNotUndefined } from '../../../util/assert';
 import { uniqueArray } from '../../../util/collections/arrays';
 import { compactRecord, nonEmpty } from '../../../util/objects';
+import { closure } from '../../../util/fixpoint';
 import { DotsParameterName, matchArgumentsToParameters } from '../../../util/arg-matching';
 import { metaSince } from '../../query-meta';
 import type { DependencyInfo } from '../dependencies-query/dependencies-query-format';
@@ -214,13 +215,8 @@ function bySource({ normalize }: Run): (a: NodeId, b: NodeId) => number {
  */
 function settersRead(calls: readonly NodeId[], run: Run): NodeId[] {
 	const configures = (id: NodeId) => factsOf(id, run)?.entity !== undefined && has(id, run, CallProp.Configures);
-	const found = new Set<NodeId>();
-	for(let todo = [...calls], id = todo.pop(); id !== undefined; id = todo.pop()) {
-		const setters = Dataflow.targetsOf(run.dataflow.graph, id, EdgeType.Reads).filter(t => !found.has(t) && configures(t));
-		setters.forEach(t => found.add(t));
-		todo.push(...setters);
-	}
-	return [...found].sort(bySource(run));
+	const settersOf = (id: NodeId) => Dataflow.targetsOf(run.dataflow.graph, id, EdgeType.Reads).filter(configures);
+	return Array.from(closure(calls.flatMap(settersOf), settersOf)).sort(bySource(run));
 }
 
 /**

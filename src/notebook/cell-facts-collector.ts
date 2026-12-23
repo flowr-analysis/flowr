@@ -361,7 +361,7 @@ export class CellFactsCollector {
 			return at !== undefined;
 		}
 		const branches = at.otherwise === undefined ? [at.then] : [at.then, at.otherwise];
-		return branches.some(b => [...RNode.collectAllIds(b)].some(n => this.isCall(n, BuiltInProcName.Stop)));
+		return branches.some(b => RNode.collectAllIds(b).values().some(n => this.isCall(n, BuiltInProcName.Stop)));
 	}
 
 	/** whether the node is the (first) argument of a `try` that catches the error, or of a `tryCatch` handling errors */

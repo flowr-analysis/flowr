@@ -91,7 +91,7 @@ function bytesOf(entry: PackageEntry): Buffer | undefined {
 /** whether the DESCRIPTION declares `R (>= minimum)` in `Depends` */
 function dependsOnR(desc: FlowrDescriptionFile | undefined, minimum: string): boolean {
 	const depends = desc?.content().get('Depends')?.join(' ') ?? '';
-	return [...depends.matchAll(/\bR\s*\(\s*(?:>=|>)\s*([0-9][0-9.-]*)\s*\)/g)].some(m => RRange.satisfies(m[1], `>= ${minimum}`));
+	return depends.matchAll(/\bR\s*\(\s*(?:>=|>)\s*([0-9][0-9.-]*)\s*\)/g).some(m => RRange.satisfies(m[1], `>= ${minimum}`));
 }
 
 /** Port of the data checks of `R CMD check`: `data/`, `LazyData`, save compression and serialization version, undocumented data sets. */

@@ -287,7 +287,7 @@ function reconstructIfThenElse(ifThenElse: RIfThenElse<ParentInformation>, condi
 	} else {
 		const { idMap } = config.fullAst;
 		if((ifThenElse.then.grouping !== undefined && !isSelected(config, ifThenElse.then))
-			|| [...RNode.collectAllIds(ifThenElse.then)].some(id => RIfThenElse.is(idMap.get(id)))) {
+			|| RNode.collectAllIds(ifThenElse.then).values().some(id => RIfThenElse.is(idMap.get(id)))) {
 			then = asBlock(then);
 		}
 		const thenRemainder = indentBy(then.slice(1), 1);

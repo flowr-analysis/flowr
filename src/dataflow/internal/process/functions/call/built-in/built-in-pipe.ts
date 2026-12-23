@@ -202,7 +202,7 @@ export function processPipe<OtherInfo>(
 	const uniqueUnknownReferences = unionByNodeId(information.unknownReferences, firstArgument?.unknownReferences);
 
 	const kill = cancelRevivedKills((firstArgument?.kill ?? []).concat(secondArgument?.kill ?? []), uniqueOut);
-	const environment = kill.length > 0 ? applyKills(information.environment, kill) : information.environment;
+	const environment = applyKills(information.environment, kill);
 
 	return {
 		...information,

@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-23, 07:06:27 UTC (v2.17.23), do not edit directly._
 <h2 id="Dice Query">Dice Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Reduces the code to the parts that carry information from a given start point to a given end point.\
@@ -31,7 +31,7 @@ Besides its `type`, the query takes:
 | `noMagicComments` | boolean | no | Should the magic comments (force-including lines within the slice) be ignored? |
 | `inlineSources` | boolean \| "banner" | no | Inline resolvable source() calls into the reconstruction so the result is a single self-contained R text; "banner" marks where each spliced file begins and ends with a banner comment naming it. |
 | `inlineFull` | boolean \| "banner" | no | Inline all files into the reconstruction, in flowR's loading order and independent of whether they are sourced explicitly; "banner" precedes every file with a banner comment naming it. |
-| `includeCallees` | boolean | no | If set (and slicing backward), continue the slice past a function-definition boundary, also including the definition's binding and call sites. |
+| `includeCallees` | boolean | no | If set (and slicing backward), continue the slice past a function-definition boundary, also including the definition's binding and call sites, if the callers can influence what the slice holds or it has a side effect like printing. |
 | `perFile` | boolean | no | Reconstruct the slice as the project's files, reported in `reconstruct.files` in loading order with their paths, instead of only the entry file. |
 | `reportPackages` | boolean | no | Also report the packages the slice calls into, i.e. what this selection needs installed rather than what the whole program loads. |
 

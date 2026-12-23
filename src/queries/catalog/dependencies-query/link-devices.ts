@@ -1,10 +1,15 @@
+import { Resolve } from '../../../dataflow/environments/resolve-helper';
+import { NodeValue } from '../../../dataflow/eval/resolve/node-value';
+import { RValue } from '../../../dataflow/eval/values/r-value';
+import { FunctionArgument } from '../../../dataflow/graph/graph';
+import { isNotUndefined } from '../../../util/assert';
 import type { DependencyInfo } from './dependencies-query-format';
 import { FunctionSemantics } from '../../../dataflow/fn/function-semantics';
 import type { NormalizedAst } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { DataflowInformation } from '../../../dataflow/info';
 import { callFnProps } from '../../../dataflow/environments/query-fn-props';
 import { SemanticCallTag, type PropSelector, ArgProp  } from '../../../dataflow/environments/built-in-props';
-import { VertexType, DfgVertex  } from '../../../dataflow/graph/vertex';
+import { type DataflowGraphVertexFunctionCall, VertexType, DfgVertex } from '../../../dataflow/graph/vertex';
 import { Identifier } from '../../../dataflow/environments/identifier';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flowr-analyzer-context';
 import { SourceRange } from '../../../util/range';
@@ -59,8 +64,11 @@ export function drawsOnDevice({ site, value }: PlotShowing, dataflow: DataflowIn
 	return site === value || callHas(site, dataflow, SemanticCallTag.Prints);
 }
 
+/** the number of the first device R opens, as `1` is the null device */
+const FirstDevice = 2;
+
 /**
- * The device each of the `ids` is drawn on, in source order: the opener of the innermost device open at it, followed by the call closing that device if one does,
+ * The device each of the `ids` is drawn on, in source order: the opener of the device current at it, followed by the call closing that device if one does,
  * empty if none is open. `files` names the file each opener writes.
  * Openers are the `write` entries that draw ({@link SemanticCallTag.Graphics}), other than what a call prints, closers the calls that end a device ({@link SemanticCallTag.Closes}).
  * A copy of the active device (`dev.copy`, `dev.print`) holds the plot drawn on it so far as well.
@@ -72,7 +80,7 @@ export function inDevices(ids: Iterable<NodeId>, written: readonly DependencyInf
 		.filter(w => w.nodeId !== undefined && w.value !== undefined && !w.implicit && callHas(w.nodeId, dataflow, SemanticCallTag.Graphics))
 		.map(w => [w.nodeId as NodeId, w.value as string]));
 	const closed = new Set(dataflow.graph.verticesOfType(VertexType.FunctionCall)
-		.filter(([id, call]) => closers.has(Identifier.getName(call.name)) && callHas(id, dataflow, SemanticCallTag.Closes)).map(([id]) => id));
+		.filter(([id, call]) => closers.has(Identifier.getName(call.name)) && callHas(id, dataflow, SemanticCallTag.Closes) && callHas(id, dataflow, SemanticCallTag.Graphics)).map(([id]) => id));
 	const drawn = new Set(ids);
 	const bySource = (ids: Iterable<NodeId>) => [...ids].flatMap(id => {
 		const at = ast.idMap.get(id)?.location; return at ? [[id, at] as const] : [];
@@ -82,9 +90,22 @@ export function inDevices(ids: Iterable<NodeId>, written: readonly DependencyInf
 		const access = dataflow.graph.ambientAccessOf(id);
 		return access?.[AmbientAccessKind.Write].has(AmbientStateName.plot) && !access[AmbientAccessKind.Read].has(AmbientStateName.plot);
 	};
-	const located = bySource(new Set([...files.keys(), ...closed, ...drawn]));
-	/* each device open, as its opener and, once it is closed, its closer, shared by everything drawn on it */
-	const open: NodeId[][] = [];
+	const switched = new Set(dataflow.graph.verticesOfType(VertexType.FunctionCall).filter(([, call]) => Identifier.getName(call.name) === 'dev.set').map(([id]) => id));
+	const located = bySource(new Set([...files.keys(), ...closed, ...switched, ...drawn]));
+	/* each device open by its number, as its opener and, once it is closed, its closer, shared by everything drawn on it */
+	const open = new Map<number, NodeId[]>();
+	let current = FirstDevice;
+	/* the device R goes on with if `from` is not open, the next one, starting over after the last */
+	const nextOpen = (from: number) => {
+		const numbers = open.keys().toArray().sort((a, b) => a - b);
+		return numbers.find(n => n >= from) ?? numbers[0] ?? FirstDevice;
+	};
+	/* the device `dev.off(which)` or `dev.set(which)` names, the current one if it names none we know */
+	const named = (id: NodeId) => {
+		const which = (dataflow.graph.getVertex(id) as DataflowGraphVertexFunctionCall).args.map(a => FunctionArgument.getReference(a)).find(isNotUndefined);
+		const value = which === undefined ? undefined : NodeValue.soleOf(which, Resolve.info(dataflow.graph, ctx));
+		return (value && RValue.numberOf(value)) ?? current;
+	};
 	const order: [NodeId, readonly NodeId[]][] = [];
 	for(const id of located) {
 		if(files.has(id)) {
@@ -95,12 +116,23 @@ export function inDevices(ids: Iterable<NodeId>, written: readonly DependencyInf
 			const device = [id];
 			order.push(...(copied ?? []).map(t => [t, device] as [NodeId, NodeId[]]));
 			if(copied === undefined || access?.[AmbientAccessKind.Write].has(AmbientStateName.deviceOpener)) {
-				open.push(device);
+				/* a new device takes the first free number */
+				for(current = FirstDevice; open.has(current);) {
+					current++;
+				}
+				open.set(current, device);
 			}
 		} else if(closed.has(id)) {
-			open.pop()?.push(id);
+			const closing = Identifier.getName((dataflow.graph.getVertex(id) as DataflowGraphVertexFunctionCall).name) === 'graphics.off' ? open.keys().toArray() : [named(id)];
+			for(const device of closing) {
+				open.get(device)?.push(id);
+				open.delete(device);
+			}
+			current = nextOpen(current);
+		} else if(switched.has(id)) {
+			current = nextOpen(named(id));
 		} else {
-			order.push([id, open[open.length - 1] ?? []]);
+			order.push([id, open.get(current) ?? []]);
 		}
 	}
 	return { files, order };

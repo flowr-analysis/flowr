@@ -232,6 +232,13 @@ describe('Input Source Test', { concurrent: false }, withTreeSitter(parser => {
 				cds:   [InputType.Parameter]
 			}]
 		});
+		testQuery('match.arg finds its choices behind a named option', 'function(fmt) eval(parse(text=match.arg(several.ok=TRUE, fmt, c("a","b","c"))))', [{ type: 'input-sources', criterion: '1@eval' }], {
+			'1@eval': [{
+				id:    '1@parse',
+				types: [InputType.DerivedConstant], trace: InputTraceType.Pure,
+				cds:   [InputType.Constant, InputType.Parameter]
+			}]
+		});
 		// a count/index/logical carries no content of its subject, but its value still depends on it
 		testQuery('nchar keeps the subject taint', 'function(x) eval(parse(text=nchar(x)))', [{ type: 'input-sources', criterion: '1@eval' }], {
 			'1@eval': [{ id: '1@parse', types: [InputType.Parameter, InputType.DerivedConstant], trace: InputTraceType.Known }]

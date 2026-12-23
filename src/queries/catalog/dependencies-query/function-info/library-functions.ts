@@ -19,7 +19,7 @@ export const LibraryFunctions: LibraryFunctionInfo[] = [
 	{ package: 'base',         name: 'attach',            argIdx: 0,         argName: 'what',    resolveValue: true,      attaches: false },
 	{ package: 'base',         name: 'use',               argIdx: 0,         argName: 'package', resolveValue: 'library', attaches: true },
 	{ package: 'groundhog',    name: 'groundhog.library', argIdx: 0,         argName: 'pkg',     resolveValue: true,      attaches: true, invisible: true },
-	{ package: 'pacman',       name: 'p_load',            argIdx: 'unnamed',                     resolveValue: 'library', attaches: true, invisible: true },
+	{ package: 'pacman',       name: 'p_load',            argIdx: 'unnamed', argName: 'char',    resolveValue: 'library', attaches: true, invisible: true },
 	{ package: 'pacman',       name: 'p_load_gh',         argIdx: 'unnamed',                     resolveValue: 'library', attaches: true, invisible: true },
 	{ package: 'pacman',       name: 'p_load_current_gh', argIdx: 'unnamed',                     resolveValue: 'library', attaches: true, invisible: true },
 	{ package: 'xfun',         name: 'pkg_attach',        argIdx: 'unnamed',                     resolveValue: true,      attaches: true, invisible: true },

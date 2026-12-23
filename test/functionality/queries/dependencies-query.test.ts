@@ -684,7 +684,7 @@ describe('Dependencies Query', withTreeSitter(parser => {
 
 		/* dump names the variable it writes, so it reads it */
 		testQuery('dump', 'dump("My text", "MyTextFile.txt")', { write: [{ nodeId: '1@dump', functionName: 'dump', value: 'MyTextFile.txt', inputVariables: ['My text'] }] });
-		testQuery('dump (argument)', 'dump(file="foo.txt", "foo")', { write: [{ nodeId: '1@dump', functionName: 'dump', value: 'foo.txt' }] });
+		testQuery('dump (argument)', 'dump(file="foo.txt", "foo")', { write: [{ nodeId: '1@dump', functionName: 'dump', value: 'foo.txt', inputVariables: ['foo'] }] });
 		testQuery('cat', 'cat("Hello!")', { write: [{ nodeId: '1@cat', functionName: 'cat', value: 'stdout' }] });
 		testQuery('cat to a console stream', 'cat("Hello!", file = stderr())', { write: [{ nodeId: '1@cat', functionName: 'cat', value: 'stderr' }] });
 		testQuery('cat with sink', 'sink("foo")\ncat("Hello!")', { write: [{ nodeId: '2@cat', functionName: 'cat', value: 'foo', linkedIds: [3] }] });

@@ -23,7 +23,8 @@ import { isNotUndefined } from '../../../util/assert';
 import { uniqueArray } from '../../../util/collections/arrays';
 import { DefaultMap, getOrSet } from '../../../util/collections/defaultmap';
 import { BuiltInProcName } from '../../../dataflow/environments/built-in-proc-name';
-import { queryFnProps } from '../../../dataflow/environments/query-fn-props';
+import { MatchArgs } from '../../../dataflow/graph/match-args';
+import { callFnProps, queryFnProps } from '../../../dataflow/environments/query-fn-props';
 import { FnSig } from '../../../dataflow/environments/built-in-props';
 import type { REnvironmentInformation } from '../../../dataflow/environments/environment';
 import type { FlowrSearchLike } from '../../../search/flowr-search-builder';
@@ -305,14 +306,15 @@ export class InputClassifier {
 		}
 	}
 
-	/** the id of the argument named `argName`, or of the one at `argIdx` if it is passed positionally */
+	/** the id of the argument bound to `argName`, which without a known signature is the one of that name or the `argIdx`-th unnamed one */
 	private argumentReference(call: DataflowGraphVertexFunctionCall, argIdx: number, argName: BrandedIdentifier): NodeId | undefined {
 		const named = call.args.find(a => FunctionArgument.hasName(a, argName));
-		const arg = named ?? call.args[argIdx];
-		if(arg === undefined || (named === undefined && FunctionArgument.isNamed(arg))) {
-			return undefined;
+		const sig = named === undefined && call.args.some(FunctionArgument.isNamed) ? callFnProps(call.id, this.whole, this.environment)?.sig : undefined;
+		if(sig?.some(([formal]) => formal === argName)) {
+			return MatchArgs.toSpec(call.args, Object.fromEntries(sig.map(([formal]) => [formal, formal]))).get(argName)?.[0];
 		}
-		return FunctionArgument.getReference(arg);
+		const arg = named ?? call.args.filter(a => !FunctionArgument.isNamed(a))[argIdx];
+		return arg === undefined ? undefined : FunctionArgument.getReference(arg);
 	}
 
 	/** the linked object the id refers to, but only where reading the object as a whole already is an input */

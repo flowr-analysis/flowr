@@ -41,23 +41,25 @@ export function processQuote<OtherInfo>(
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
 	config: QuoteConfig
 ): DataflowInformation {
+	let quotedAt = config.quoteArgumentsWithIndex;
 	if(config.namesSymbol) {
 		const named = RArgument.valueOf(args[0]);
 		const symbols = named === undefined ? [] : synthesizeTargets(named, name, rootId, data);
 		if(symbols.length !== 1) {
 			return processKnownFunctionCall({ name, args, rootId, data, origin: 'default', sig: config.sig }).information;
 		}
-		args = [...wrapArgumentsUnnamed(symbols, data.completeAst.idMap), ...args];
+		quotedAt = args.length;
+		args = [...args, ...wrapArgumentsUnnamed(symbols, data.completeAst.idMap)];
 	}
 	const startEnv = data.environment;
 	let lastEnv = startEnv;
-	const quoted = (index: number) => index === config.quoteArgumentsWithIndex || config.quoteAll === true;
+	const quoted = (index: number) => index === quotedAt || config.quoteAll === true;
 	const { information, processedArguments, fnRef } = processKnownFunctionCall({
 		keepArgumentGraphs: true,
 		name, args, rootId, data, origin:             BuiltInProcName.Quote, sig:                config.sig,
 		patchData(data: DataflowProcessorInformation<OtherInfo & ParentInformation>, index: number): DataflowProcessorInformation<OtherInfo & ParentInformation> {
 			if(quoted(index)) {
-				lastEnv = index === config.quoteArgumentsWithIndex ? data.environment : lastEnv;
+				lastEnv = index === quotedAt ? data.environment : lastEnv;
 				return { ...data, environment: REnvironment.cleanOf(data.environment) };
 			} else {
 				return { ...data, environment: lastEnv };
@@ -67,14 +69,14 @@ export function processQuote<OtherInfo>(
 
 	const others = processedArguments.filter((p, i) => p !== undefined && !quoted(i)) as DataflowInformation[];
 	const inRefs: IdentifierReference[] = [fnRef, ...others.flatMap(p => p.in)];
-	const quotedArg = args[config.quoteArgumentsWithIndex];
+	const quotedArg = args[quotedAt];
 	const evaluated = FunctionSemantics.call.nse.unquoted(RArgument.valueOf(quotedArg), config.unquote ?? Unquote.None);
-	const quotedProcessed = processedArguments[config.quoteArgumentsWithIndex];
+	const quotedProcessed = processedArguments[quotedAt];
 	if(config.quoteAll === true) {
-		markArgumentsAsNonStandardEvaluation(information.graph, rootId, processedArguments, processedArguments.flatMap((p, i) => p !== undefined && i !== config.quoteArgumentsWithIndex ? [i] : []));
+		markArgumentsAsNonStandardEvaluation(information.graph, rootId, processedArguments, processedArguments.flatMap((p, i) => p !== undefined && i !== quotedAt ? [i] : []));
 	}
 	if(quotedProcessed) {
-		markArgumentsAsNonStandardEvaluation(information.graph, rootId, processedArguments, [config.quoteArgumentsWithIndex], { evaluated });
+		markArgumentsAsNonStandardEvaluation(information.graph, rootId, processedArguments, [quotedAt], { evaluated });
 		if(evaluated) {
 			/* the argument was processed in a clean env, so the escaped reads need linking by hand */
 			const escaped = [...quotedProcessed.in, ...quotedProcessed.unknownReferences].filter(r => evaluated.has(r.nodeId));

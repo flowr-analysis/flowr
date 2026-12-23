@@ -13,6 +13,7 @@ import {
 } from '../../../dataflow/graph/vertex';
 import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { OriginType } from '../../../dataflow/origin/dfg-get-origin';
+import { synthesizedTargetId } from '../../../dataflow/internal/process/functions/call/built-in/built-in-get';
 import { DfEdge, EdgeType } from '../../../dataflow/graph/edge';
 import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../../../dataflow/environments/identifier';
 import { RParameter } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
@@ -426,6 +427,10 @@ export class InputClassifier {
 		const parameters = new Set(enclosing.flatMap(fn => fn.parameters.map(p => Identifier.getName(p.name.content))));
 		for(const arg of call.args) {
 			const ref = FunctionArgument.getReference(arg);
+			if(ref === synthesizedTargetId(call.id, 0)) {
+				/* the symbol `as.name(n)` makes is only as much input as `n` */
+				continue;
+			}
 			/* an evaluated argument (`parse_expr(text)`) is code only as far as its value is */
 			if(ref !== undefined && Dataflow.hasEdge(this.whole, call.id, ref, EdgeType.Reads)) {
 				if(!this.classifyAt(ref)?.types.every(isConstantLike)) {

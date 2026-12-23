@@ -34,6 +34,11 @@ describe('flowR linter', withTreeSitter(parser => {
 		assertLinter('an object built with structure but no condition class is reported', parser, 'f <- function() stop(structure(class = "myError", list(message = "m", call = NULL)))', 'stop-call', [
 			{ certainty: LintingResultCertainty.Uncertain, loc: SourceRange.from(1, 17, 1, 84), quickFix: [{ type: 'replace', loc: [1, 84, 1, 83], description: 'Add `call. = FALSE`', replacement: ', call. = FALSE' }] }
 		]);
+		assertLinter('a caught condition is signaled again', parser, 'f <- function() tryCatch(g(), error = function(e) stop(e))', 'stop-call', []);
+		assertLinter('a condition held by a variable', parser, 'f <- function() { e <- simpleError("x"); stop(e) }', 'stop-call', []);
+		assertLinter('a message held by a variable', parser, 'f <- function() { e <- "x"; stop(e) }', 'stop-call', [
+			{ certainty: LintingResultCertainty.Uncertain, loc: SourceRange.from(1, 29, 1, 35), quickFix: [{ type: 'replace', loc: [1, 35, 1, 34], description: 'Add `call. = FALSE`', replacement: ', call. = FALSE' }] }
+		]);
 		assertLinter('a qualified base::stop', parser, 'f <- function() base::stop("x")', 'stop-call', [
 			{ certainty: LintingResultCertainty.Uncertain, loc: SourceRange.from(1, 17, 1, 31), quickFix: [{ type: 'replace', loc: [1, 31, 1, 30], description: 'Add `call. = FALSE`', replacement: ', call. = FALSE' }] }
 		]);

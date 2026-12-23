@@ -79,6 +79,11 @@ export function firstOnSomePath(cfg: ControlFlowGraph, candidates: ReadonlySet<N
 	return first;
 }
 
+/** Whether every path to `b` passes one of the `candidates`, so one of them surely ran once `b` does. */
+export function passesOneBefore(cfg: ControlFlowGraph, candidates: ReadonlySet<NodeId>, b: NodeId): boolean {
+	return candidates.size > 0 && closure([b], id => candidates.has(id) ? [] : cfg.predecessors(id)).values().every(id => candidates.has(id) || (cfg.ingoingEdges(id)?.size ?? 0) > 0);
+}
+
 /** Every node reachable from one of `from`, the seeds included: `happensBefore(cfg, from_i, to)` is not {@link Ternary#Never} for some seed exactly when `to` is in here. */
 export function reachableFrom(cfg: ControlFlowGraph, from: Iterable<NodeId>): ReadonlySet<NodeId> {
 	return closure(from, id => cfg.successors(id));

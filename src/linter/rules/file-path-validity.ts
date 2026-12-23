@@ -7,7 +7,7 @@ import { SourceLocation } from '../../util/range';
 import { Constant, Unknown } from '../../queries/catalog/dependencies-query/dependency-values';
 import { findSource } from '../../dataflow/internal/process/functions/call/built-in/built-in-source';
 import { Ternary } from '../../util/logic';
-import { happensBefore, happensBeforeEach } from '../../control-flow/happens-before';
+import { happensBefore, happensBeforeEach, passesOneBefore } from '../../control-flow/happens-before';
 import type { FunctionInfo } from '../../queries/catalog/dependencies-query/function-info/function-info';
 import { readFunctions } from '../../queries/catalog/dependencies-query/function-info/read-functions';
 import { attachesPackage } from '../../queries/catalog/dependencies-query/function-info/library-functions';
@@ -149,7 +149,7 @@ export const FILE_PATH_VALIDITY = {
 			/* a write to the same file that always happens before the read excludes it */
 			const writers = new Set(results.write.filter(r => r.nodeId !== undefined && r.value !== undefined && samePath(r.value, path, resolveSource?.ignoreCapitalization)).map(w => w.nodeId as NodeId));
 			const writesBefore = happensBeforeEach(cfg, writers, id);
-			if(writesBefore.values().some(w => w === Ternary.Always)) {
+			if(writesBefore.values().some(w => w === Ternary.Always) || passesOneBefore(cfg, writers, id)) {
 				metadata.totalWritesBeforeAlways++;
 				return [];
 			}
@@ -160,7 +160,7 @@ export const FILE_PATH_VALIDITY = {
 			/* a lax retry (drop leading dirs, ignore case) may surface a near match to offer as a quick fix */
 			const near = findSource({ ...searchingFrom(resolveSource, wdRoots.roots), ignoreCapitalization: true, dropPaths: DropPathsOption.All }, path, { referenceChain, ctx });
 			const quickFix = dfg.idMap && near?.length ? buildDidYouMeanFix(dfg.idMap, nodeId, path, near[0]) : undefined;
-			const maybeWrittenBefore = writers.size > 0 && writesBefore.size === writers.size;
+			const maybeWrittenBefore = writesBefore.size > 0;
 			const uncertain = maybeWrittenBefore || guardedByFileQuery(df, id, path, data);
 			return verdict(false, path, uncertain ? LintingResultCertainty.Uncertain : LintingResultCertainty.Certain, quickFix);
 		}));

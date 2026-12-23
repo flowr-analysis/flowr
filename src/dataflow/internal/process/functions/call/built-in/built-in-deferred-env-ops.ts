@@ -287,6 +287,13 @@ function parameterReadBy(id: NodeId, { fn, graph }: Run): NodeId | undefined {
 /** What is needed of a {@link Run} to match the arguments. */
 type ArgumentsOfRun = Pick<Run, 'fn' | 'via' | 'graph' | 'idMap'>;
 
+/** What `call` is given apart from the function `fn` it applies. */
+function otherArguments(call: NodeId, fn: NodeId, graph: DataflowGraph): NodeId[] {
+	const vertex = graph.getVertex(call);
+	const args = DfgVertex.isFunctionCall(vertex) ? vertex.args.map(FunctionArgument.getReference).filter(isNotUndefined) : [];
+	return args.filter(a => !Dataflow.valueSources(a, graph)?.includes(fn));
+}
+
 /** What the call hands to `parameter`, matched as R matches arguments, or the elements of it if the call applies the function to each. */
 export function handedTo(parameter: NodeId, run: ArgumentsOfRun): NodeId[] {
 	const handed = argumentsFor(parameter, run);
@@ -305,7 +312,11 @@ function argumentsFor(parameter: NodeId, { fn, via, graph, idMap }: ArgumentsOfR
 			formals[Identifier.getName(name.content)] = name.info.id;
 		}
 	}
-	return (FunctionSemantics.call.match.toSpec(call.args, formals).get(parameter) ?? []).map(a => RArgument.valueOf(idMap.get(a))?.info.id ?? a);
+	const apply = applyingCall(via, idMap);
+	return (FunctionSemantics.call.match.toSpec(call.args, formals).get(parameter) ?? [])
+		/* a fold (`Reduce`) hands its own value on, which starts as that of another argument of it */
+		.flatMap(a => a === apply ? otherArguments(apply, fn.id, graph) : [a])
+		.map(a => RArgument.valueOf(idMap.get(a))?.info.id ?? a);
 }
 
 /** The call handing over the function that `id` calls, if it is none of its own: the `lapply` for the `f` in `lapply(l, f)`. */

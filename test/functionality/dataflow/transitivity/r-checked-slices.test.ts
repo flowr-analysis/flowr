@@ -236,6 +236,13 @@ const groups: Readonly<Record<string, readonly TransitivityCase[]>> = {
 		{ name: 'bound in both branches', code: 'k <- 3\nf <- function(a) {\nif(a) k <- 1 else k <- 2\nsapply(1, function(j) k)\n}\nprint(f(FALSE))', dropped: 'k <- 3' },
 		{ name: 'a parameter', code: 'k <- 3\nf <- function(k) sapply(1:2, function(i) i + k)\nprint(f(4))', dropped: 'k <- 3' }
 	],
+	'Objects held by several variables': [
+		{ name: 'written in a fold', code: 'e <- new.env()\ne$a <- 0\nx <- Reduce(function(d, i) { d$a <- i; d }, 1:2, e)\nprint(e$a)' },
+		{ name: 'written in a fold without init', code: 'e <- new.env()\ne$a <- 0\nx <- Reduce(function(d, i) { d$a <- i; d }, list(e, 2))\nprint(e$a)' },
+		{ name: 'of a list holding a function, read again', code: 'l <- list(q = 2, f = function(x) x)\nh <- 0\nwhile(h < 1) { h <- h+1\n l$q <- 1 }\nb <- l\nprint(l$q)' },
+		{ name: 'stored into a field in braces', code: 'o <- new.env()\nn <- new.env()\no$p <- {n}\nq <- o$p\nq$z <- 4\nprint(n$z)' },
+		{ name: 'stored into a field by a call handing it back', code: 'o <- new.env()\nn <- new.env()\nid <- function(x) x\no$p <- id(n)\nq <- o$p\nq$z <- 4\nprint(n$z)' }
+	],
 	'Super assignments of a part': [
 		{ name: 'with a local of the name', code: 'res <- numeric(3)\nf <- function() {\n  res <- numeric(3)\n  res[2] <<- 7\n  invisible(res)\n}\nf()\nprint(res)' },
 		{ name: 'with a parameter of the name', code: 'res <- numeric(3)\nf <- function(res) {\n  res[2] <<- 7\n}\nz <- f(numeric(3))\nprint(res)' },

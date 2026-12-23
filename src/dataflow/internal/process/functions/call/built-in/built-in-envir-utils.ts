@@ -406,8 +406,15 @@ export function frameOfField<OtherInfo>(node: RAccess<OtherInfo & ParentInformat
 /** Names the object `holder` holds, so that whatever else holds it from now on sees the same writes. */
 export function identifyHeld(environment: REnvironmentInformation, holder: IdentifierDefinition | undefined): REnvironmentInformation {
 	const name = holder?.name;
-	const bound = name === undefined ? undefined : environment.current.lookup(Identifier.getName(name))?.find((d): d is InGraphIdentifierDefinition => d.nodeId === holder?.nodeId);
-	return name === undefined || bound === undefined || bound.envId !== undefined ? environment : REnvironment.define({ ...bound, name, envId: bound.nodeId }, false, environment);
+	const bound = name === undefined ? undefined : environment.current.lookup(Identifier.getName(name)) as readonly InGraphIdentifierDefinition[] | undefined;
+	const unnamed = (d: InGraphIdentifierDefinition) => d.nodeId === holder?.nodeId && d.envId === undefined;
+	if(name === undefined || !bound?.some(unnamed)) {
+		return environment;
+	}
+	/* the other definitions stay, a loop or branch may have added some */
+	const current = environment.current.clone(false);
+	current.writableMemory.set(Identifier.getName(name), bound.map(d => unnamed(d) ? { ...d, envId: d.nodeId } : d));
+	return { current, level: environment.level };
 }
 
 /** Names every object the elements of the tracked list `list` hold, see {@link identifyHeld}. */

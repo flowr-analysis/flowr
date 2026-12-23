@@ -547,8 +547,9 @@ function tryRouteFieldEnvAssign<OtherInfo>(
 
 	const normalResult = tryReplacement(rootId, replacement, data, config.superAssignment ?? false, [toUnnamedArgument(target.accessed, data.completeAst.idMap), ...target.access, source], config.beforeDefine);
 	/* a field changed in place (`l$env$n <- v`) still holds the environment it did */
+	const value = config.replacement ? undefined : valueNodeOf(source, normalResult.graph, source.info.id, data)[1];
 	const held = config.replacement ? envirResolution.envDef.envState.current.lookup(Identifier.getName(fieldName))?.find(hasEnvState)
-		: RSymbol.is(source) ? Resolve.byNameAndType(source.content, data.environment, ReferenceType.Variable)?.find(hasEnvState) : undefined;
+		: RSymbol.is(value) ? Resolve.byNameAndType(value.content, data.environment, ReferenceType.Variable)?.find(hasEnvState) : undefined;
 	const isFrame = envirResolution.stack === 'global' || envirResolution.stack === 'enclosing';
 	/* a field that may be bound actively needs a definition of its own, as writing it runs its function */
 	const definesField = (isFrame || mayForce(data.environment)) && normalResult.graph.hasVertex(fieldNode.info.id);
@@ -784,7 +785,7 @@ export function markInPlaceChange<OtherInfo>(information: DataflowInformation, t
 }
 
 /** The variable the function of the program that `call` calls hands back the value of, `e` for `init(e)` with `init <- function(x) { x$n <- 1; x }`. */
-function handedBackBy<OtherInfo>(call: RNamedFunctionCall<OtherInfo & ParentInformation>, { environment, completeAst: { idMap } }: DataflowProcessorInformation<OtherInfo>): RNode<ParentInformation> | undefined {
+function handedBackBy<OtherInfo>(call: RNamedFunctionCall<OtherInfo & ParentInformation>, { environment, completeAst: { idMap } }: Pick<DataflowProcessorInformation<OtherInfo & ParentInformation>, 'environment' | 'completeAst'>): RNode<ParentInformation> | undefined {
 	const defs = Resolve.byNameAndType(call.functionName.content, environment, ReferenceType.Function)?.filter(isInGraphDefinition);
 	const variable = defs?.length === 1 ? defs[0].handsBack : undefined;
 	const fn = variable === undefined ? undefined : idMap.get(RRole.functionOfParameter(variable, idMap) ?? '');
@@ -793,6 +794,14 @@ function handedBackBy<OtherInfo>(call: RNamedFunctionCall<OtherInfo & ParentInfo
 		return node;
 	}
 	return RArgument.valueOf(FunctionSemantics.call.match.toNames(call.arguments, fn.parameters.map(p => Identifier.getName(p.name.content))).get(Identifier.getName(node.content)));
+}
+
+/** The node whose object the value of `source` is, as `(e)`, `{ e }` and `init(e)` hand on that of `e`. */
+function valueNodeOf<OtherInfo>(source: RNode<OtherInfo & ParentInformation>, graph: DataflowGraph, entryPoint: NodeId, data: Pick<DataflowProcessorInformation<OtherInfo & ParentInformation>, 'environment' | 'completeAst'>): [NodeId, RNode<ParentInformation>] {
+	const entry = valueEntryPointOf(graph, entryPoint) ?? entryPoint;
+	const handed = data.completeAst.idMap.get(entry);
+	const called = (RArgument.is(handed) ? handed.value : handed) ?? source;
+	return [entry, DfgVertex.isFunctionCall(graph.getVertex(entry)) && RFunctionCall.isNamed(called) ? handedBackBy(called, data) ?? called : called];
 }
 
 /** Helper for when the _target_ of an assignment is known to be a (single) symbol (i.e. `x <- ...`, not `names(x) <- ...`). */
@@ -863,12 +872,8 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 			const held = copied ?? (stored === undefined && defs?.length === 1 && !NodeId.isBuiltIn(defs[0].nodeId) ? defs[0] as InGraphIdentifierDefinition : undefined);
 			envId = held === undefined ? undefined : held.envId ?? held.nodeId;
 		} else {
-			/* `(list(...))` and `{ mk() }` hand on the value of what they hold */
-			const entry = valueEntry ?? sourceArg.entryPoint;
-			const handed = data.completeAst.idMap.get(entry);
+			const [entry, value] = valueNodeOf(source, sourceArg.graph, sourceArg.entryPoint, parentData);
 			const entryVertex = sourceArg.graph.getVertex(entry);
-			const called = (RArgument.is(handed) ? handed.value : handed) ?? source;
-			const value = DfgVertex.isFunctionCall(entryVertex) && RFunctionCall.isNamed(called) ? handedBackBy(called, data) ?? called : called;
 			if(DfgVertex.hasOrigin(entryVertex, BuiltInProcName.List)) {
 				envState = resolveListToEnvState(value, data);
 				holdsList = true;

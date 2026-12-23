@@ -94,11 +94,13 @@ function evaluateWith<OtherInfo>(
 		return processWithLiteralList(name, rootId, data, dataArg.value, exprArg.value, literal);
 	}
 
-	const envirRouting = resolveArgToEnvirOrAmbiguous(dataArg, data);
+	const isWithin = Identifier.getName(name.content) === 'within';
+	const resolved = resolveArgToEnvirOrAmbiguous(dataArg, data);
+	/* `within` has no method for an environment, so a free variable holds a list or a data frame */
+	const envirRouting = isWithin && envirOf(resolved)?.envDef.envWrites ? 'ambiguous' : resolved;
 	const envirResolution = envirOf(envirRouting);
 	if(!envirResolution) {
 		const fallback = markAsMaskedFallback(name, args, rootId, data, exprArg.value);
-		const isWithin = Identifier.getName(name.content) === 'within';
 		if(isWithin) {
 			/* the copy `within` returns carries every variable `expr` defines, so the call needs all of these definitions, not just the last */
 			for(const [defId] of fallback.graph.verticesOfType(VertexType.VariableDefinition)) {

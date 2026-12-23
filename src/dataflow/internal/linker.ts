@@ -341,8 +341,8 @@ function applyForForcedArgs(graph: DataflowGraph, callId: NodeId, readParams: Re
 	}
 }
 
-/** The call `id` of `fnId` writes the fields of the environment `binding` holds through every alias of `start`. */
-function linkFieldWritesOnCall(graph: DataflowGraph, id: NodeId, fnId: NodeId, start: NodeId, binding: NodeId, envState: REnvironmentInformation | undefined, idMap: AstIdMap): void {
+/** The call `id` of `fnId` (or, without it, of a function which leads there) writes the fields of the environment `binding` holds through every alias of `start`. */
+export function linkFieldWritesOnCall(graph: DataflowGraph, id: NodeId, fnId: NodeId | undefined, start: NodeId, binding: NodeId, envState: REnvironmentInformation | undefined, idMap: AstIdMap): void {
 	const aliases = new Set<NodeId>([start]);
 	for(const alias of aliases) {
 		for(const from of Dataflow.sourcesOf(graph, alias, ValueFlowBits)) {
@@ -359,8 +359,15 @@ function linkFieldWritesOnCall(graph: DataflowGraph, id: NodeId, fnId: NodeId, s
 			graph.addEdge(binding, id, EdgeType.SideEffectOnCall);
 			/* a write in a nested function only runs when that function is called */
 			const within = RNode.findEnclosing(write, idMap, RFunctionDefinition.is);
-			for(const caller of within === undefined || within === fnId ? [] : Dataflow.sourcesOf(graph, within, EdgeType.Calls)) {
-				graph.addEdge(write, caller, EdgeType.Reads);
+			const scope = RNode.strictlyEnclosingFunction(binding, idMap);
+			const running = new Set([within === fnId ? RNode.strictlyEnclosingFunction(id, idMap) : within]);
+			for(const fn of running) {
+				for(const caller of fn === undefined || fn === fnId || fn === scope ? [] : Dataflow.sourcesOf(graph, fn, EdgeType.Calls)) {
+					if(!Dataflow.hasEdge(graph, write, caller, EdgeType.Reads)) {
+						graph.addEdge(write, caller, EdgeType.Reads);
+						running.add(RNode.strictlyEnclosingFunction(caller, idMap));
+					}
+				}
 			}
 		}
 	}

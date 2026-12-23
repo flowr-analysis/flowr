@@ -10,6 +10,7 @@ import {
 	type IdentifierDefinition,
 	type ReferenceType,
 	Identifier,
+	type EnvHolderDefinition,
 	PkgName
 } from './identifier';
 import { anyRemovalMarker, removalMarkerOf } from './removal-marker';
@@ -101,6 +102,8 @@ export class Environment implements IEnvironment {
 	globalEnv?:            true;
 	/** Holds the elements of a list, which R copies when it is changed, rather than an environment all its holders share. */
 	list?:                 true;
+	/** The variable that held {@link parent} when this was created with it (`new.env(parent = p)`), which later writes into `p` still reach. */
+	parentHolder?:         EnvHolderDefinition;
 	/** What the lexical frame this stands in for held when its closure was created; `<<-` binds lexically, so defining super needs this. */
 	superMemory?:          MemoryView;
 	/** What the configuration states about packages R does not attach on startup, by package; only the built-in env carries it (see {@link statedIn}). */
@@ -238,6 +241,7 @@ export class Environment implements IEnvironment {
 		env.globalEnv = this.globalEnv;
 		env.superMemory = this.superMemory;
 		env.list = this.list;
+		env.parentHolder = this.parentHolder;
 		return env;
 	}
 

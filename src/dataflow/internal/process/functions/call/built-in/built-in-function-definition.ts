@@ -5,8 +5,9 @@ import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { convertFnArguments } from '../common';
 import { ControlFlow } from '../../../../control-flow';
 import { type DataflowInformation, ExitPointType, happensInEveryBranch, overwriteExitPoints } from '../../../../../info';
-import { accessedFieldName, bindAccessedField, getAllLinkedFunctionDefinitions, LinkedFunctionResolver, linkCircularRedefinitionsWithinALoop, linkInputs, linkInstanceReads, produceNameSharedIdMap, readsOfUncalledClosures, surelyBound, type NameIdMap, outermostClosureOf } from '../../../../linker';
-import { deferredEnvOps, linkCallerFrameWrites, namesOfFrames } from './built-in-deferred-env-ops';
+import { accessedFieldName, linkFieldWritesOnCall, getAllLinkedFunctionDefinitions, LinkedFunctionResolver, linkCircularRedefinitionsWithinALoop, linkInputs, linkInstanceReads, produceNameSharedIdMap, readsOfUncalledClosures, surelyBound, type NameIdMap, outermostClosureOf } from '../../../../linker';
+import { valueEntryPointOf } from './built-in-assignment';
+import { deferredEnvOps, linkCallerFrameWrites, namesOfFrames, parametersHeldBy } from './built-in-deferred-env-ops';
 import { processAsDefault } from '../known-call-handling';
 import { guard, isNotUndefined } from '../../../../../../util/assert';
 import type { AstIdMap, ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
@@ -251,6 +252,7 @@ export function processFunctionDefinition<OtherInfo>(name: RSymbol<OtherInfo & P
 		? afterHookExitPoints.values().map(({ nodeId }) => envStateReturnedAt(nodeId, subgraph, outEnvironment)).find(isNotUndefined)
 		: undefined;
 
+	const handsBack = data.ctx.config.solver.trackEnvironments && afterHookExitPoints.length === 1 ? variableHandedBack(afterHookExitPoints[0].nodeId, subgraph, readParams) : undefined;
 	const envOps = deferredEnvOps(flow.graph, subgraph, data);
 	const graph = new DataflowGraph(idMap).mergeWith(subgraph, false, true);
 	graph.addVertex({
@@ -262,6 +264,7 @@ export function processFunctionDefinition<OtherInfo>(name: RSymbol<OtherInfo & P
 		subflow:     flow,
 		exitPoints:  afterHookExitPoints,
 		returnEnvState,
+		handsBack,
 		...envOps === undefined ? {} : { envOps }
 	}, data.ctx.env.cleanEnv);
 
@@ -277,6 +280,16 @@ export function processFunctionDefinition<OtherInfo>(name: RSymbol<OtherInfo & P
 		environment:       originalEnvironment,
 		hooks:             []
 	};
+}
+
+/** The parameter among `parameters`, or the read of a free variable, whose value the exit at `exit` hands back. */
+function variableHandedBack(exit: NodeId, graph: DataflowGraph, parameters: Record<NodeId, boolean>): NodeId | undefined {
+	const id = valueEntryPointOf(graph, exit);
+	if(id === undefined || !DfgVertex.isUse(graph.getVertex(id))) {
+		return undefined;
+	}
+	const held = parametersHeldBy(id, graph, { has: p => Object.hasOwn(parameters, p) });
+	return held.length === 1 ? held[0] : Dataflow.targetsOf(graph, id, EdgeType.Reads).length === 0 ? id : undefined;
 }
 
 /** The tracked environment state returned at `nodeId`: a fresh `new.env()`, a list or class generator of methods, or a variable holding one. */
@@ -1069,7 +1082,7 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 						graph.addEdge(ingoing.nodeId, nodeId, EdgeType.DefinedByOnCall);
 						graph.addEdge(id, nodeId, EdgeType.DefinesOnCall);
 						if(envState !== undefined && graph.idMap !== undefined) {
-							bindAccessedField(graph, ingoing.nodeId, envState, graph.idMap, id);
+							linkFieldWritesOnCall(graph, id, target, ingoing.nodeId, nodeId, envState, graph.idMap);
 						}
 					}
 				}
@@ -1329,10 +1342,13 @@ function linkLiftedReads(graph: DataflowGraph, lifted: [NodeId, IdentifierRefere
 			if(resolved === undefined && DfgVertex.isFunctionDefinition(target) && !target.subflow.in.some(r => r.nodeId === read.nodeId)) {
 				target.subflow.in = [...target.subflow.in, read];
 			}
-			for(const { nodeId } of resolved ?? []) {
+			for(const { nodeId, envState } of (resolved ?? []) as readonly InGraphIdentifierDefinition[]) {
 				if(!NodeId.isBuiltIn(nodeId) && !ProgramOrder.definedLater(nodeId, runsOnceAt(call), graph)) {
 					graph.addEdge(read.nodeId, nodeId, EdgeType.Reads);
 					graph.addEdge(call, nodeId, EdgeType.DefinesOnCall);
+					if(envState !== undefined && graph.idMap !== undefined) {
+						linkFieldWritesOnCall(graph, call, undefined, read.nodeId, nodeId, envState, graph.idMap);
+					}
 				}
 			}
 		}

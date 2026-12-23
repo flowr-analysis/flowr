@@ -358,6 +358,8 @@ export interface InGraphIdentifierDefinition extends IdentifierReference {
 	readonly closureFrame?:    true
 	/** If this is a function that returns a tracked environment, stores the envState that the function returns (best-effort: only set when statically detectable). */
 	readonly returnsEnvState?: REnvironmentInformation
+	/** If this is a function that hands back the value of a variable, a parameter or a read of a free one, that variable. */
+	readonly handsBack?:       NodeId
 	/** Whether {@link value} names the sequence this identifier iterates over rather than what it holds, as a `for` loop's variable does: it takes one element of that sequence at a time. */
 	readonly iterated?:        boolean
 	/** The ambient state reading this identifier may change, as forcing a promise (`delayedAssign`) whose code writes it does. */

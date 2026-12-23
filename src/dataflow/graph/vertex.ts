@@ -68,8 +68,8 @@ export interface DataflowGraphVertexFunctionCall extends DataflowGraphVertexBase
 	environment:   REnvironmentInformation | undefined
 	/** More detailed Information on this function call */
 	origin:        FunctionOriginInformation[] | 'unnamed'
-	/** For `new.env()`-family calls: the resolved parent {@link REnvironmentInformation} that the freshly-created environment should inherit from. */
-	newEnvParent?: REnvironmentInformation
+	/** For `new.env()`-family calls with a resolved `parent`: the freshly-created environment. */
+	newEnv?:       REnvironmentInformation
 	/** For a class-declaring call (`setClass`, `setClassUnion`, `setIs`, `setValidity`, `setRefClass`, `S7::new_class`, `R6::R6Class`): what the declaration states -- its name, superclasses, members, and whether it can be instantiated. */
 	classDecl?:    ClassDeclaration
 	/** For an S4 instantiation (`new("P")`): the classes it creates an instance of, whose validity functions it runs */
@@ -142,6 +142,8 @@ export interface DataflowGraphVertexFunctionDefinition extends DataflowGraphVert
 	mode?:           FunctionDispatch[];
 	/** If this function statically returns a tracked environment, stores the envState it returns. */
 	returnEnvState?: REnvironmentInformation
+	/** The variable a call of the function hands back the value of: one of its parameters, or a read of a free variable. */
+	handsBack?:      NodeId
 	/** The calls of the body whose environment operation depends on the call of the function, see {@link DeferredEnvOp}. */
 	envOps?:         readonly DeferredEnvOp[]
 	/** Whether a call of the closure reads writes into the frame it holds, see {@link InGraphIdentifierDefinition#closureFrame}. */

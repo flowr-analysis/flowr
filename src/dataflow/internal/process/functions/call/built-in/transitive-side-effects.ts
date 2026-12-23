@@ -796,10 +796,15 @@ export function linkReadsToRemovals(graph: DataflowGraph): void {
 	if(idMap === undefined) {
 		return;
 	}
+	/* code at the top sees the removal a function it calls before makes, `{ f(); exists("x") }` */
+	const removedBefore = (read: NodeId, removal: NodeId) => {
+		const remover = RNode.strictlyEnclosingFunction(removal, idMap);
+		return remover !== undefined && Dataflow.sourcesOf(graph, remover, EdgeType.Calls).some(c => !ProgramOrder.definedLater(c, ProgramOrder.runsOnceAt(read, graph), graph));
+	};
 	for(const [removal, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
 		const removed = DfgVertex.hasOrigin(vertex, BuiltInProcName.Rm) ? Dataflow.targetsOf(graph, removal, EdgeType.Reads).filter(t => DfgVertex.isVariableDefinition(graph.getVertex(t))) : [];
 		for(const read of removed.flatMap(r => Dataflow.sourcesOf(graph, r, EdgeType.Reads | EdgeType.DefinedByOnCall))) {
-			if(read === removal || RNode.strictlyEnclosingFunction(read, idMap) === undefined) {
+			if(read === removal || (RNode.strictlyEnclosingFunction(read, idMap) === undefined && !removedBefore(read, removal))) {
 				continue;
 			}
 			graph.addEdge(read, removal, EdgeType.Reads);

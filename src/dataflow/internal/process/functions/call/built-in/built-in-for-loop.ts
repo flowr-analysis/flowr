@@ -14,8 +14,8 @@ import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/proce
 import { EdgeType } from '../../../../../graph/edge';
 import { iterating, type ResolveInfo  } from '../../../../../eval/resolve/alias-tracking';
 import { ControlFlow } from '../../../../control-flow';
-import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
-import { type BrandedIdentifier, type IdentifierDefinition, Identifier, ReferenceType } from '../../../../../environments/identifier';
+import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
+import { type BrandedIdentifier, type EnvHolderDefinition, type IdentifierDefinition, type IdentifierReference, hasEnvState, Identifier, ReferenceType } from '../../../../../environments/identifier';
 import { applyCdsToAllInGraphButConstants, applyCdToReferences } from '../../../../../environments/reference-to-maybe';
 import { applyKills, makeKillsMaybe } from '../../../../../environments/apply-kill';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
@@ -31,7 +31,11 @@ import { RNext } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-nex
 import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { DfgVertex } from '../../../../../graph/vertex';
-import { REnvironment } from '../../../../../environments/environment';
+import { REnvironment, type REnvironmentInformation } from '../../../../../environments/environment';
+import { Resolve } from '../../../../../environments/resolve-helper';
+import { envirOf, holdersOf, rebindHolders, resolveDefsToEnvirResolution, resolveSymbolToEnvir } from './built-in-envir-utils';
+import { resolveListToEnvState } from './built-in-list';
+import { uniqueArray } from '../../../../../../util/collections/arrays';
 
 const ScalarTypes: ReadonlySet<Value['type']> = new Set(['interval', 'number', 'string', 'logical']);
 
@@ -97,6 +101,26 @@ export function runsBodyOnce(loop: RForLoop<ParentInformation>, info: ResolveInf
 	return !cuts && iterates(loop.vector, info.graph, info);
 }
 
+/** The variables holding the environments that `vector` is a list of. */
+function environmentsIn<OtherInfo>(vector: RNode<OtherInfo & ParentInformation>, graph: DataflowGraph, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): readonly EnvHolderDefinition[] {
+	const list = DfgVertex.hasOrigin(graph.getVertex(vector.info.id), BuiltInProcName.List) ? resolveListToEnvState(vector, data)
+		: RSymbol.is(vector) ? resolveSymbolToEnvir(vector.content, vector.info.id, data)?.envDef.envState : undefined;
+	const held = list?.current.list === true ? [...list.current.memory.values()].flat() : [];
+	return uniqueArray(held.flatMap(d => hasEnvState(d) && d.envId !== undefined && d.name !== undefined ? holdersOf(data.environment, { ...d, name: d.name }).slice(1, 2) : []));
+}
+
+/** Adds what the loop wrote into the environment `element` tracks for its `variables` (`for(x in list(a, b)) x$v <- 1`) to each environment it may have been. */
+function writeIntoEach(elements: readonly EnvHolderDefinition[], element: REnvironmentInformation, body: REnvironmentInformation, variables: readonly IdentifierReference[], environment: REnvironmentInformation, loop: NodeId): REnvironmentInformation {
+	const before = new Set([...element.current.memory.values()].flat());
+	const written = variables.flatMap(v => v.name === undefined ? [] : Resolve.byName(v.name, body) ?? []).filter(hasEnvState)
+		.flatMap(d => [...d.envState.current.memory.values()].flat()).filter(d => !before.has(d));
+	for(const holder of written.length === 0 ? [] : elements) {
+		const now = holdersOf(environment, holder).at(-1) ?? holder;
+		environment = rebindHolders(environment, now, { ...now.envState, current: now.envState.current.defineAll(written.flatMap(d => d.name === undefined ? [] : [{ ...d, name: d.name, cds: d.cds ?? [] }])) }, loop);
+	}
+	return environment;
+}
+
 /** Processes a for-loop call: `for(<variable> in <vector>) <body>` desugared as a call of `for` with the three as arguments. */
 export function processForLoop<OtherInfo>(
 	name: RSymbol<OtherInfo & ParentInformation>,
@@ -126,13 +150,16 @@ export function processForLoop<OtherInfo>(
 	const headGraph = variable.graph.mergeWith(vector.graph, true, true);
 
 	const writtenVariable = variable.unknownReferences.concat(variable.in);
+	const elements = data.ctx.config.solver.trackEnvironments ? environmentsIn(vectorArg, vector.graph, data) : [];
+	const element = envirOf(resolveDefsToEnvirResolution(elements, vectorArg.info.id, data))?.envDef.envState;
 	for(const write of writtenVariable) {
 		const definition = {
 			...write,
 			definedAt: rootId,
 			type:      ReferenceType.Unknown,
 			value:     [vectorArg.info.id],
-			iterated:  true
+			iterated:  true,
+			...element === undefined ? {} : { envState: element }
 		} as IdentifierDefinition & { name: BrandedIdentifier };
 		headEnvironments = REnvironment.define(definition, false, headEnvironments);
 	}
@@ -190,6 +217,8 @@ export function processForLoop<OtherInfo>(
 	const loopKill = body.kill?.length ? (once ? body.kill : makeKillsMaybe(body.kill, cd)) : undefined;
 	const loopEnvironment = once ? body.environment : REnvironment.append(vector.environment, REnvironment.append(headEnvironments, body.environment));
 
+	const after = iterations.after(loopKill ? applyKills(loopEnvironment, loopKill) : loopEnvironment);
+
 	return {
 		unknownReferences: [],
 		/* we only want those not bound by a local variable */
@@ -201,7 +230,7 @@ export function processForLoop<OtherInfo>(
 		cfgExit:           rootId,
 		/* unless the body certainly runs, it only jumps away when it runs */
 		exitPoints:        filterOutLoopExitPoints(once ? body.exitPoints : body.exitPoints.map(e => ({ ...e, cds: [...e.cds ?? data.cds ?? [], cd[0]] }))),
-		environment:       iterations.after(loopKill ? applyKills(loopEnvironment, loopKill) : loopEnvironment),
+		environment:       element === undefined ? after : writeIntoEach(elements, element, body.environment, writtenVariable, after, rootId),
 		hooks:             variable.hooks.concat(vector.hooks, once ? body.hooks : hooksUnder(body.hooks, cd)),
 		kill:              loopKill,
 	};

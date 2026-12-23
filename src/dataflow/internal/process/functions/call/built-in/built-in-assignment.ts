@@ -18,8 +18,10 @@ import { RType } from '../../../../../../r-bridge/lang-4.x/ast/model/type';
 import {
 	type PotentiallyEmptyRArgument,
 	type EmptyArgument,
-	RFunctionCall
+	RFunctionCall,
+	type RNamedFunctionCall
 } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
 import { type NamedInGraphIdentifierDefinition, type BrandedIdentifier, hasEnvState, Identifier, type IdentifierDefinition, type IdentifierReference, type InGraphIdentifierDefinition, type InGraphReferenceType, isInGraphDefinition, isReferenceType, ReferenceType } from '../../../../../environments/identifier';
@@ -31,7 +33,7 @@ import { uniqueArray } from '../../../../../../util/collections/arrays';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { type DataflowGraphVertexFunctionDefinition, DfgVertex, VertexType } from '../../../../../graph/vertex';
 import { EdgeType } from '../../../../../graph/edge';
-import { RoleInParent } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/role';
+import { RRole, RoleInParent } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/role';
 import { ControlFlow } from '../../../../control-flow';
 import { type REnvironmentInformation, REnvironment } from '../../../../../environments/environment';
 import type { DataflowGraph } from '../../../../../graph/graph';
@@ -496,12 +498,11 @@ function checkTargetReferenceType(sourceInfo: DataflowInformation, fnModes: Data
 	}
 }
 
-/** The node an assignment takes its value from, following the {@link EdgeType.Returns} edges of the graph. */
-function valueEntryPointOf(sourceInfo: DataflowInformation): NodeId | undefined {
+/** The node the expression at `id` takes its value from, following the {@link EdgeType.Returns} edges of the graph. */
+export function valueEntryPointOf(graph: DataflowGraph, id: NodeId): NodeId | undefined {
 	const seen = new Set<NodeId>();
-	let id = sourceInfo.entryPoint;
 	while(true) {
-		const returns = Dataflow.targetsOf(sourceInfo.graph, id, EdgeType.Returns);
+		const returns = Dataflow.targetsOf(graph, id, EdgeType.Returns);
 		if(returns.length === 0) {
 			return id;
 		} else if(returns.length > 1 || seen.has(id)) {
@@ -782,6 +783,18 @@ export function markInPlaceChange<OtherInfo>(information: DataflowInformation, t
 	return id;
 }
 
+/** The variable the function of the program that `call` calls hands back the value of, `e` for `init(e)` with `init <- function(x) { x$n <- 1; x }`. */
+function handedBackBy<OtherInfo>(call: RNamedFunctionCall<OtherInfo & ParentInformation>, { environment, completeAst: { idMap } }: DataflowProcessorInformation<OtherInfo>): RNode<ParentInformation> | undefined {
+	const defs = Resolve.byNameAndType(call.functionName.content, environment, ReferenceType.Function)?.filter(isInGraphDefinition);
+	const variable = defs?.length === 1 ? defs[0].handsBack : undefined;
+	const fn = variable === undefined ? undefined : idMap.get(RRole.functionOfParameter(variable, idMap) ?? '');
+	const node = variable === undefined ? undefined : idMap.get(variable);
+	if(!RFunctionDefinition.is(fn) || !RSymbol.is(node)) {
+		return node;
+	}
+	return RArgument.valueOf(FunctionSemantics.call.match.toNames(call.arguments, fn.parameters.map(p => Identifier.getName(p.name.content))).get(Identifier.getName(node.content)));
+}
+
 /** Helper for when the _target_ of an assignment is known to be a (single) symbol (i.e. `x <- ...`, not `names(x) <- ...`). */
 function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParameters<OtherInfo>): DataflowInformation {
 	const { nameOfAssignmentFunction, source, args: [targetArg, sourceArg], targetId, targetName, rootId, data, information, makeMaybe, quoteSource, extraArgs = [] } = config;
@@ -804,12 +817,13 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 	let envState: REnvironmentInformation | undefined;
 	let envId: NodeId | undefined;
 	let returnsEnvState: REnvironmentInformation | undefined;
+	let handsBack: NodeId | undefined;
 	let setsFrame = false;
 	let holdsList = false;
 	let superAssignment = config.superAssignment;
 	let frame: EnvirResolution<OtherInfo>['envDef'] | undefined;
 	if(data.ctx.config.solver.trackEnvironments) {
-		const valueEntry = valueEntryPointOf(sourceArg);
+		const valueEntry = valueEntryPointOf(sourceArg.graph, sourceArg.entryPoint);
 		const stackEnv = stackEnvStateFromSource(sourceArg, data, valueEntry) ?? frameNamedBy(source, data);
 		const parentData = data as DataflowProcessorInformation<OtherInfo & ParentInformation>;
 		frame = closureFrameResolution(source, parentData)?.envDef;
@@ -851,16 +865,20 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 		} else {
 			/* `(list(...))` and `{ mk() }` hand on the value of what they hold */
 			const entry = valueEntry ?? sourceArg.entryPoint;
-			const value = data.completeAst.idMap.get(entry) ?? source;
+			const handed = data.completeAst.idMap.get(entry);
 			const entryVertex = sourceArg.graph.getVertex(entry);
+			const called = (RArgument.is(handed) ? handed.value : handed) ?? source;
+			const value = DfgVertex.isFunctionCall(entryVertex) && RFunctionCall.isNamed(called) ? handedBackBy(called, data) ?? called : called;
 			if(DfgVertex.hasOrigin(entryVertex, BuiltInProcName.List)) {
 				envState = resolveListToEnvState(value, data);
 				holdsList = true;
 			} else if(RSymbol.is(value)) {
 				/* `(e)` hands on the variable, a replacement called by its name (`` `environment<-`(f, e) ``) what it makes of it */
-				copied = Resolve.byName(value.content, sourceArg.environment)?.find(hasEnvState);
+				const defs = Resolve.byName(value.content, sourceArg.environment)?.filter(isInGraphDefinition) ?? [];
+				copied = defs.find(hasEnvState);
 				envState = copied?.envState;
-				envId = copied && (copied.envId ?? copied.nodeId);
+				const held = copied ?? (defs.length === 1 && !NodeId.isBuiltIn(defs[0].nodeId) ? defs[0] : undefined);
+				envId = held && (held.envId ?? held.nodeId);
 			} else if(RFunctionCall.is(value) && (DfgVertex.hasOrigin(entryVertex, BuiltInProcName.ListToEnv) && !value.arguments.slice(1).some(a => !RArgument.isEmpty(a) && (a.name === undefined || Identifier.getName(a.name.content) === 'envir'))
 				|| RFunctionCall.isNamed(value, 'as.environment') && Resolve.isBuiltIn(value.functionName.content, data.environment, ReferenceType.Function) && value.arguments.length === 1 && RFunctionCall.isNamed(RArgument.valueOf(value.arguments[0]), 'list'))) {
 				/* `list2env(list(y = 1))` and `as.environment(list(y = 1))` make a new environment of the elements */
@@ -870,6 +888,8 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 				returnsEnvState = resolveClassMethodsToEnvState(value, data);
 			} else if(DfgVertex.isFunctionDefinition(entryVertex) && entryVertex.returnEnvState !== undefined) {
 				returnsEnvState = entryVertex.returnEnvState;
+			} else if(DfgVertex.isFunctionDefinition(entryVertex)) {
+				handsBack = entryVertex.handsBack;
 			} else if(DfgVertex.isFunctionCall(entryVertex) && entryVertex.name) {
 				envState = findReturnsEnvState(Resolve.byNameAndType(entryVertex.name, data.environment, ReferenceType.Function));
 			}
@@ -890,7 +910,7 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 		markForcing(data.environment);
 	}
 	const tracked = envState ? { envState, envId, ...frame !== undefined || setsFrame || copied?.closureFrame ? { closureFrame: true } as const : {} } : returnsEnvState ? { returnsEnvState } : envId === undefined ? {} : { envId };
-	const writeNodes = written.map(w => ({ ...w, ...tracked, ...forces.length > 0 ? { forces } : {}, ...forcedReads.length > 0 ? { forcedReads } : {}, ...forcedWrites.length > 0 ? { forcedWrites } : {}, ...forcedExits.length > 0 ? { forcedExits } : {}, ...forcedIn === undefined ? {} : { forcedIn } }));
+	const writeNodes = written.map(w => ({ ...w, ...tracked, ...handsBack === undefined ? {} : { handsBack }, ...forces.length > 0 ? { forces } : {}, ...forcedReads.length > 0 ? { forcedReads } : {}, ...forcedWrites.length > 0 ? { forcedWrites } : {}, ...forcedExits.length > 0 ? { forcedExits } : {}, ...forcedIn === undefined ? {} : { forcedIn } }));
 
 	if(writeNodes.length !== 1) {
 		lazyLog(log, 'warn', () => `Unexpected write number in assignment: ${JSON.stringify(writeNodes)}`);

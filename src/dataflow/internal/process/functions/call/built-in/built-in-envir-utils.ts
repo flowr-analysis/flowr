@@ -72,7 +72,8 @@ export interface EnvirResolution<OtherInfo> {
 	readonly stack?:      StackEnv;
 }
 
-function resolveDefsToEnvirResolution<OtherInfo>(defs: readonly IdentifierDefinition[] | undefined, nodeId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): EnvirArgRouting<OtherInfo> {
+/** The environment the definitions `defs` hold, of which a variable has one. */
+export function resolveDefsToEnvirResolution<OtherInfo>(defs: readonly IdentifierDefinition[] | undefined, nodeId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): EnvirArgRouting<OtherInfo> {
 	const inDefs = defs as readonly (InGraphIdentifierDefinition & { envState: REnvironmentInformation })[] | undefined;
 	if(!inDefs?.length || !inDefs.every(hasEnvState)) {
 		return undefined;
@@ -100,8 +101,20 @@ function resolveDefsToEnvirResolution<OtherInfo>(defs: readonly IdentifierDefini
 		}
 	}
 	/* the environment sees the frames around it as they are now, not as they were when it was created */
-	const environment = REnvironment.adoptOuter(mergedEnvState, stack === undefined ? 1 : 0, data.environment, 0);
+	const environment = stack === undefined ? seenFrom(mergedEnvState, data.environment) : REnvironment.adoptOuter(mergedEnvState, 0, data.environment, 0);
 	return { envirData: { ...data, environment }, envDef: { ...inDefs[0] as NamedInGraphIdentifierDefinition, envState: mergedEnvState }, envirNodeId: nodeId, stack };
+}
+
+/** The tracked environment `envState` with the frames around it as `environment` knows them now, those of the environments it was created in (`new.env(parent = p)`) as the variables holding them track them. */
+export function seenFrom(envState: REnvironmentInformation, environment: REnvironmentInformation): REnvironmentInformation {
+	const parent = envState.current.parentHolder && holdersOf(environment, envState.current.parentHolder).at(-1);
+	if(parent === undefined) {
+		return REnvironment.adoptOuter(envState, 1, environment, 0);
+	}
+	const around = seenFrom(parent.envState, environment);
+	const current = envState.current.clone(false);
+	current.parent = around.current;
+	return { current, level: around.level + 1 };
 }
 
 /**
@@ -251,7 +264,8 @@ export function writeIntoClosureFrame(call: NodeId, called: DataflowGraphVertexF
 
 /** A free variable of a function body names an environment bound only once the function is called: what the body writes into it escapes the function like a `<<-` would, and the call adds it to the environment the name holds there. */
 function freeEnvirResolution<OtherInfo>(name: Identifier, nodeId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): EnvirResolution<OtherInfo> {
-	const envState = REnvironment.pushLocal(data.environment);
+	/* it was made outside, so no frame of the function is around it */
+	const envState = REnvironment.pushLocal({ current: REnvironment.findGlobal(data.environment.current), level: 0 });
 	const envDef = { name, nodeId, type: ReferenceType.Variable, definedAt: nodeId, cds: data.cds, envState, envWrites: true } as const;
 	return { envirData: { ...data, environment: envState }, envDef, envirNodeId: nodeId };
 }
@@ -482,7 +496,7 @@ export function holdsValueOf(holder: Pick<IdentifierDefinition, 'nodeId'>, graph
 }
 
 /** Follows the values of variables no deeper than this, `l <- list(l)` holds itself. */
-const MaxObjectDepth = 8;
+export const MaxObjectDepth = 8;
 
 /** Finds the objects expressions and variables hold as R shares them: `y <- x` and `l$d` of `l <- list(d = x)` are the object of `x`. */
 class SharedObjects {
@@ -513,16 +527,16 @@ class SharedObjects {
 	}
 
 	private boundTo(def: InGraphIdentifierDefinition, depth: number): NodeId[] {
-		return [def.envId ?? def.nodeId, ...valuesBoundBy(def.nodeId, def.value, this.graph).filter(v => RAccess.is(v)).flatMap(v => this.of(v, depth))];
+		return [def.envId ?? def.nodeId, ...valuesBoundBy(def.nodeId, def.value, this.graph).filter(v => RAccess.is(v) || def.iterated).flatMap(v => this.of(v, depth))];
 	}
 
 	private definitions(name: Identifier): readonly InGraphIdentifierDefinition[] {
 		return (Resolve.byName(name, this.environment) ?? []).filter(isInGraphDefinition).filter(d => !NodeId.isBuiltIn(d.nodeId));
 	}
 
-	private elementsOf(def: InGraphIdentifierDefinition): readonly RArgument<ParentInformation>[] {
-		return valuesBoundBy(def.nodeId, def.value, this.graph)
-			.flatMap(v => RFunctionCall.isNamed(v, 'list') && Resolve.isBuiltIn(v.functionName.content, this.environment, ReferenceType.Function) ? v.arguments : []).filter(a => a !== EmptyArgument);
+	private elementsOf(def: InGraphIdentifierDefinition, depth = 0): readonly RArgument<ParentInformation>[] {
+		return depth > MaxObjectDepth ? [] : valuesBoundBy(def.nodeId, def.value, this.graph)
+			.flatMap(v => RSymbol.is(v) ? this.definitions(v.content).flatMap(d => this.elementsOf(d, depth + 1)) : RFunctionCall.isNamed(v, 'list') && Resolve.isBuiltIn(v.functionName.content, this.environment, ReferenceType.Function) ? v.arguments : []).filter(a => a !== EmptyArgument);
 	}
 }
 

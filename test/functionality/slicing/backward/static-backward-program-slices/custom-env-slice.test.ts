@@ -536,4 +536,51 @@ describe('Custom Environment Slicing of closures', withTreeSitter(parser => {
 		keeps(`domains:env a value hides ${name} from a call`, `f <- function(${params}) { ${body} }\nprint(f(1:3))`, '2@print', { kept: [body.includes('<<-') ? 'length <<- 7' : 'length <- 7'] });
 	}
 	keeps('domains:env a value hiding no function is not needed by a call', 'sum <- 7\nprint(sum(1:3))', '2@print', { dropped: ['sum <- 7'] });
+
+	/** the slice for the `print` ending the program */
+	const last = (title: string, code: string, expected: Parameters<typeof keeps>[3]) => keeps(`domains:env ${title}`, code, `${code.split('\n').length}@print`, expected);
+	const env = 'e <- new.env()\ne$x <- 1\n';
+	for(const alias of ['if(TRUE) e', '(e)', '{ e }', 'invisible(e)', 'local(e)', 'switch("a", a = e)', 'id(e)', 'init(3, env = e)', 'get0()']) {
+		last(`${alias} names the environment`, `${env}id <- function(z) z\ninit <- function(a, env) { env$k <- a; invisible(env) }\nget0 <- function() e\ng <- ${alias}\ng$x <- 5\nprint(e$x)`, { kept: ['g$x <- 5', `g <- ${alias}`] });
+	}
+	last('a function handed an alias writes into the environment', `${env}f <- function(z) z$x <- 5\nf(if(TRUE) e)\nprint(e$x)`, { kept: ['z$x <- 5'] });
+	last('a function handing back a list gives a copy', 'id <- function(z) z\nl <- list(a = 1)\nm <- id(l)\nm$a <- 2\nprint(l$a)', { dropped: ['m$a <- 2'] });
+
+	for(const change of ['for(x in list(e, g)) x$x <- 5', 'l <- list(g, e); for(x in l) assign("x", 5, envir = x)', 'l <- list(a = e); for(x in l) x[["x"]] <- 5']) {
+		last(`${change} writes into each environment`, `g <- new.env()\n${env}${change}\nprint(e$x)`, { kept: [change.replace(/.*; /, '')] });
+	}
+	last('a loop variable holding a list is a copy', 'l <- list(list(v = 1))\nfor(x in l) x$v <- 5\nprint(l[[1]]$v)', { dropped: ['x$v <- 5'] });
+	for(const change of ['for(x in l) x[, a := 0L]', 'm <- l; for(x in m) set(x, j = "a", value = 0L)', 'f(l$d)', 'g(l[["d"]])', 'lapply(l, f)']) {
+		for(const [elements, read] of [['data.table(a = 1)', 'l$d$a'], ['dt', 'dt$a']] as const) {
+			last(`${change} changes ${read} of the list of ${elements}`, table(`f <- function(x) x[, a := 0L]\ng <- function(y) f(y)\nl <- list(d = ${elements})\n${change}\nprint(${read})`), { kept: [change.replace('m <- l; ', '')] });
+		}
+	}
+
+	for(const write of ['e$x <- 5', 'assign("x", 5, envir = e)']) {
+		last(`${write} of a callee within a function is seen after the function`, `${env}g <- function(x) { ${write}; 2 }\nfoo <- function(x) g(x)\nb <- foo(1)\nprint(e$x)`, { kept: [write, 'foo(1)'] });
+		last(`${write} of a method a generic of R dispatches to is seen after it`, `${env}length.cnt <- function(x) { ${write}; 2L }\na <- structure(1, class = "cnt")\nb <- length(a)\nprint(e$x)`, { kept: [write, 'length(a)'] });
+		for(const read of ['e$x', 'get("x", envir = e)']) {
+			last(`${write} of a callee is seen by ${read} in the calling function`, `${env}g <- function() ${write}\nh <- function() g()\nf <- function() { h(); ${read} }\nprint(f())`, { kept: [write, 'h()'] });
+		}
+	}
+	last('a write two closures away is seen in the function around them', 'f <- function() {\ne <- new.env()\ninc <- function() e$n <- 1\ntwice <- function() inc()\ntwice()\ne$n\n}\nprint(f())', { kept: ['e$n <- 1', '\n        twice()'] });
+
+	for(const data of ['list(p = 1)', 'data.frame(p = 1)']) {
+		last(`within on a free ${data} needs all it defines`, `l <- ${data}\nf <- function() within(l, { q <- 3; r <- 2 })\nprint(f())`, { kept: ['q <- 3', 'r <- 2'] });
+	}
+
+	for(const read of ['with(e, a + 0)', 'local(a, envir = e)', 'get("a", envir = e)', 'eval(quote(a), e)']) {
+		last(`${read} sees what is written into the parent environment`, `q <- new.env()\np <- new.env(parent = q)\ne <- new.env(parent = p)\nq$a <- 4\nprint(${read})`, { kept: ['q$a <- 4'] });
+		last(`${read} for a free environment does not see the frame of the function`, `a <- 1\ne <- new.env()\nf <- function() { a <- 9; ${read} }\na <- 2\nprint(f())`, { kept: ['a <- 2'] });
+	}
+	last('a variable bound again is not the parent', 'p <- new.env()\np$a <- 3\ne <- new.env(parent = p)\np <- new.env()\np$a <- 4\nprint(with(e, a))', { kept: ['p$a <- 3'], dropped: ['p$a <- 4'] });
+
+	for(const body of ['g(list(env = k))', 'l <- list(env = k); g(l)', 'l <- list(env = k); l$env$x <- 5', 'h(list(env = k))']) {
+		last(`${body} in a function writes into the environment it is handed`, `${env}g <- function(l) l$env$x <- 5\nh <- function(m) g(m)\nf <- function(k) { ${body}; 0 }\nr <- f(e)\nprint(e$x)`, { kept: ['l$env$x <- 5', 'f(e)'] });
+	}
+	last('an environment in a list handed on is changed for the function making both', 'g <- function() { e <- new.env(); l <- list(env = e); f(l); e$n }\nf <- function(l) { l$env$n <- 4; 0 }\nprint(g())', { kept: ['l$env$n <- 4', 'f(l)'] });
+	for(const block of ['{ f(); exists("x") }', 'if(TRUE) { f(); exists("x") }']) {
+		last(`${block} sees the removal of the function`, `x <- 1\nf <- function() rm(x, envir = globalenv())\nr <- ${block}\nprint(r)`, { kept: ['rm(x, envir = globalenv())', 'f()'] });
+	}
+	last('a read before the removal does not need it', 'x <- 1\nf <- function() rm(x, envir = globalenv())\nprint(x)', { dropped: ['rm(x'] });
 }));

@@ -1,4 +1,5 @@
-import { sig } from './shared-signatures';
+import { Forced, sig } from './shared-signatures';
+import { PrintDispatched } from './shared-configs';
 import { fn, replacement, pkg, methods, Primitive } from './define-helpers';
 import { PkgName } from '../identifier';
 import { BuiltInProcName } from '../built-in-proc-name';
@@ -44,6 +45,8 @@ export const ClassesDefinitions = [
 	fn(methods('getClass', 'getClassDef', 'isVirtualClass', 'removeClass', 'resetClass'), BuiltInProcName.S4Use,
 		{ classArgs: [{ idx: 0, name: 'Class' }] }),
 	fn(methods('getSlots', 'slotNames'), BuiltInProcName.S4Use, { classArgs: [{ idx: 0, name: 'x' }] }),
+	fn(methods('show'), BuiltInProcName.DefaultReadAllArgs,
+		{ ambient: PrintDispatched, props: CallProp.Invisible | CallProp.Generic, tags: [SemanticCallTag.Prints], sig: sig({ object: Forced.Value }) }),
 	fn(methods('getValidity'), BuiltInProcName.S4Use, { classArgs: [{ idx: 0, name: 'ClassDef' }] }),
 	fn(methods('as'), BuiltInProcName.S4Use, { classArgs: [{ idx: 1, name: 'Class' }], sig: sig({ object: ArgProp.NoDefault, Class: ArgProp.NoDefault, strict: 0, ext: 0 }) }),
 	fn(methods('is'), BuiltInProcName.S4Use, { classArgs: [{ idx: 1, name: 'class2' }], sig: sig({ object: ArgProp.NoDefault, class2: ArgProp.NoDefault }) }),

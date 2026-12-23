@@ -78,6 +78,9 @@ function nameOf(node: AstNode | undefined): BrandedIdentifier | undefined {
 const SteeringProcessors: ReadonlySet<BuiltInProcName | undefined> = new Set([BuiltInProcName.IfThenElse, BuiltInProcName.ForLoop, BuiltInProcName.WhileLoop,
 	BuiltInProcName.RepeatLoop, BuiltInProcName.ExpressionList, BuiltInProcName.Assignment, BuiltInProcName.Quote]);
 
+/** Those that look up names their arguments do not read, or run code they hold. */
+const LookupProcessors: ReadonlySet<BuiltInProcName | undefined> = new Set([BuiltInProcName.Get, BuiltInProcName.Eval]);
+
 /** How a call of the built-in leaves what it is in, `undefined` if it does not. */
 function jumpOf(builtIn: AttachedBuiltIn | undefined): ExitPointType | undefined {
 	return builtIn?.processorName === BuiltInProcName.Default && builtIn.config?.cfgUnless === undefined ? builtIn.config?.cfg : undefined;
@@ -85,6 +88,11 @@ function jumpOf(builtIn: AttachedBuiltIn | undefined): ExitPointType | undefined
 
 function isSteering(builtIn: AttachedBuiltIn | undefined): boolean {
 	return jumpOf(builtIn) !== undefined || SteeringProcessors.has(builtIn?.processorName);
+}
+
+/** Whether a call that may stand for the built-in has to be processed as one of it. */
+function needsProcessor(builtIn: AttachedBuiltIn | undefined): boolean {
+	return isSteering(builtIn) || LookupProcessors.has(builtIn?.processorName);
 }
 
 /** The built-in a definition stands for, be it one itself or the export of an attached package that flowR defines. */
@@ -108,7 +116,7 @@ const NamesNoValue: ReadonlySet<RoleInParent | undefined> = new Set([RoleInParen
 function namesSteering(node: AstNode, env: BuiltIns, known: Map<string, boolean>): boolean {
 	const name = RSymbol.is(node) ? node.content : RString.is(node) ? node.content.str : undefined;
 	return name !== undefined && !NamesNoValue.has(node.info.role)
-		&& getOrSet(known, Identifier.toString(name), () => env.builtInDefinitionsOf(name).some(d => isSteering(builtInOf(d, env))));
+		&& getOrSet(known, Identifier.toString(name), () => env.builtInDefinitionsOf(name).some(d => needsProcessor(builtInOf(d, env))));
 }
 
 /** Where a program binds its names, collected on demand and kept for one analysis only. */
@@ -510,7 +518,7 @@ function functionsOf(program: AnalyzedProgram, search: (s: FunctionValueSearch) 
 		return { steering: [], certain: false };
 	}
 	const { builtIns, definitions, unknown } = search(new FunctionValueSearch(program));
-	const steering = [...builtIns].filter(isSteering);
+	const steering = [...builtIns].filter(needsProcessor);
 	return { steering, certain: !unknown && definitions.size === 0 && steering.length > 0 && steering.length === builtIns.size };
 }
 

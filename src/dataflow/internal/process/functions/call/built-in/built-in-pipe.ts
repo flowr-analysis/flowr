@@ -7,7 +7,8 @@ import { guard } from '../../../../../../util/assert';
 import {
 	type PotentiallyEmptyRArgument,
 	EmptyArgument,
-	RFunctionCall
+	RFunctionCall,
+	type RUnnamedFunctionCall
 } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { DataMaskingFunctionNames } from '../../../../../environments/data-masking-functions';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
@@ -15,7 +16,9 @@ import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-s
 import { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
-import { RType } from '../../../../../../r-bridge/lang-4.x/ast/model/type';
+import { RawRType, RType } from '../../../../../../r-bridge/lang-4.x/ast/model/type';
+import { RExpressionList } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
+import { SourceRange } from '../../../../../../util/range';
 import { VertexType, DfgVertex } from '../../../../../graph/vertex';
 import { EdgeType } from '../../../../../graph/edge';
 import { Identifier, ReferenceType, type BrandedIdentifier, type IdentifierReference } from '../../../../../environments/identifier';
@@ -63,6 +66,21 @@ function unionByNodeId(own: readonly IdentifierReference[], other: readonly Iden
 	return own.concat(uniqueArrayBy(other, e => e.nodeId).filter(e => !known.has(e.nodeId)));
 }
 
+/** The call `(f)()` of the parenthesized expression `called`. */
+function callOf<OtherInfo>(called: RExpressionList<OtherInfo & ParentInformation>, { completeAst: { idMap } }: DataflowProcessorInformation<OtherInfo & ParentInformation>): RUnnamedFunctionCall<OtherInfo & ParentInformation> {
+	const call: RUnnamedFunctionCall<OtherInfo & ParentInformation> = {
+		type:           RType.FunctionCall,
+		named:          undefined,
+		calledFunction: called,
+		arguments:      [],
+		lexeme:         called.lexeme ?? '',
+		location:       called.location ?? SourceRange.invalid(),
+		info:           { ...called.info, id: `${called.info.id}-call` }
+	};
+	idMap.set(call.info.id, call);
+	return call;
+}
+
 /** Support for R's pipe functions like `|>` or magrittr's `%>%` */
 export function processPipe<OtherInfo>(
 	name: RSymbol<OtherInfo & ParentInformation>,
@@ -76,12 +94,18 @@ export function processPipe<OtherInfo>(
 		return processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.Pipe }).information;
 	}
 
-	const [lhs, rhs] = args.map(e => RArgument.unnamedValueOf(e));
+	const [lhs, written] = args.map(e => RArgument.unnamedValueOf(e));
+	/* magrittr calls what a parenthesized rhs evaluates to, `x %>% (f)` is `(f)(x)` */
+	const callsValue = rhsMightBeSymbol && RExpressionList.is(written) && RExpressionList.groupStart(written)?.content === RawRType.ParenLeft;
+	const rhs = callsValue ? callOf(written, data) : written;
+	if(callsValue) {
+		args = [args[0], toUnnamedArgument(rhs, data.completeAst.idMap)];
+	}
 
 	guard(lhs !== undefined && rhs !== undefined, () => `lhs and rhs must be present, but ${JSON.stringify(lhs)} and ${JSON.stringify(rhs)} were found instead.`);
 
 	const occurrenceIds: NodeId[] = [];
-	RNode.visitAst<OtherInfo & ParentInformation>(rhs, (node) => {
+	RNode.visitAst<OtherInfo & ParentInformation>(callsValue ? undefined : rhs, (node) => {
 		if(RSymbol.is(node) && node.content === pipePlaceholderName) {
 			occurrenceIds.push(node.info.id);
 		}

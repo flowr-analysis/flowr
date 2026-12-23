@@ -72,8 +72,7 @@ function synthesizedTargetId(rootId: NodeId, i: number): NodeId {
 /** Whether `vertex` is a lookup (`get(n)`) whose name was not known where it is written, see {@link linkComputedLookup}. */
 export function isComputedLookup(vertex: DataflowGraphVertexFunctionCall, graph: DataflowGraph): boolean {
 	const name = vertex.args[0];
-	return DfgVertex.hasOrigin(vertex, BuiltInProcName.Get) && name !== undefined && name !== EmptyArgument
-		&& !RString.is(graph.idMap?.get(name.nodeId)) && !graph.hasVertex(synthesizedTargetId(vertex.id, 0));
+	return DfgVertex.hasOrigin(vertex, BuiltInProcName.Get) && name !== undefined && name !== EmptyArgument && !graph.hasVertex(synthesizedTargetId(vertex.id, 0));
 }
 
 /** Whether the program calls what the lookup hands back (`get(n)()`, `f <- get(n); f()`, or `sapply(x, get(n))`). Only then a lookup of an unknown name may run each function it sees; following every lookup that far makes every program one call graph. */

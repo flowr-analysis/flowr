@@ -235,7 +235,7 @@ export const BuiltInOperators = {
 	unaryInRAst: inRAst(names.filter(op => byName[op].arity !== OperatorArity.Binary)),
 	/** the facts of `op`, `undefined` if it is no operator */
 	get(this: void, op: string): OperatorFacts | undefined {
-		return byName[op];
+		return Object.hasOwn(byName, op) ? byName[op] : undefined;
 	},
 	/** the operators of the given category */
 	ofCategory(this: void, category: OperatorCategory): readonly BrandedIdentifier[] {

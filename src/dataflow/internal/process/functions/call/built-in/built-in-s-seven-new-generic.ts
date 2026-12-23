@@ -8,6 +8,7 @@ import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/node
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { convertFnArguments } from '../common';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
+import type { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import { EdgeType } from '../../../../../graph/edge';
 import { RType } from '../../../../../../r-bridge/lang-4.x/ast/model/type';
 import { RoleInParent } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/role';
@@ -98,7 +99,8 @@ export function processMakeConstructor<OtherInfo>(
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
 	config?: {
 		readonly mode?:      readonly FunctionDispatch[],
-		readonly wrapIndex?: number,
+		/** which argument holds the function wrapped, `all` if every unnamed one does */
+		readonly wrapIndex?: number | 'all',
 		readonly wrapName?:  BrandedIdentifier,
 		/** what the call declares about a class, see {@link classDeclarationOfImpl} */
 		readonly classDecl?: ClassDeclarationConfig
@@ -115,7 +117,10 @@ export function processMakeConstructor<OtherInfo>(
 		fArg.mode ??= config.mode.slice();
 	}
 	if(config?.wrapIndex !== undefined) {
-		linkWrappedFunction(info, args, rootId, config.wrapIndex, config.wrapName, data);
+		const { wrapIndex: idx, wrapName: name } = config;
+		for(const wrapped of idx === 'all' ? args.map(RArgument.unnamedValueOf) : [argForImpl(args, { name, idx })]) {
+			linkWrappedFunction(info, wrapped, rootId, data);
+		}
 	}
 	attachClassDeclaration(info, rootId, args, config?.classDecl);
 	linkS4Declaration(info, rootId, data);
@@ -137,13 +142,10 @@ export function attachClassDeclaration<OtherInfo>(
 
 function linkWrappedFunction<OtherInfo>(
 	info: DataflowInformation,
-	args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[],
+	wrapped: RNode<OtherInfo & ParentInformation> | undefined,
 	rootId: NodeId,
-	wrapIndex: number,
-	wrapName: BrandedIdentifier | undefined,
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>
 ): void {
-	const wrapped = argForImpl(args, { name: wrapName, idx: wrapIndex });
 	const resolved = wrapped === undefined ? undefined : resolveFunctionArgument(wrapped, data, {});
 	if(resolved === undefined) {
 		return;

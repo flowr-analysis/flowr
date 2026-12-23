@@ -27,9 +27,9 @@ import { type DataflowGraph, FunctionArgument, UnknownSideEffect } from '../../.
 import { type DataflowGraphVertexFunctionCall, DfgVertex, VertexType } from '../../../../graph/vertex';
 import { linkCallToDefinitions, linkExpressionIn, linkInputs } from '../../../linker';
 import { type MaskingCall, Nse } from './nse';
-import { Deferred, type ForceSites, verticesByName } from './deferred';
+import { Deferred, type ForceSites, type NameIndex, verticesByName } from './deferred';
 import { RArgument } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
-import { reachableTo } from '../../../../../control-flow/happens-before';
+import { reachableFrom, reachableTo } from '../../../../../control-flow/happens-before';
 import type { REnvironmentInformation } from '../../../../environments/environment';
 import { callFnProps } from '../../../../environments/query-fn-props';
 import { CallProp, CallProps, SemanticCallTag } from '../../../../environments/built-in-props';
@@ -37,6 +37,7 @@ import { DefaultMap } from '../../../../../util/collections/defaultmap';
 import { PrintWrites } from './built-in/built-in-ambient-state';
 import { stackEnvKindOf } from './built-in/built-in-stack-env';
 import { StackEnvKind } from '../../../../environments/default-builtin-config';
+import { BuiltInOperators } from '../../../../environments/default-builtin-config/base-operators';
 
 type Reach = NonNullable<ForceSites['reach']>;
 
@@ -133,6 +134,9 @@ export const Quoted = {
 		/* per parameter, the forces all of its arguments were linked with */
 		const settled = new Map<NodeId, { readonly forces: ForceSites, readonly edges: number }>();
 		for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
+			if(BuiltInOperators.get(String(Identifier.getName(vertex.name)))?.capabilities.includes('model-formula')) {
+				linkFormulaWhereUsed(graph, id, namesOnce, cfgOnce, idMap);
+			}
 			const masks = Nse.dropResolvedMask(graph, id, vertex.name);
 			if(masks !== undefined) {
 				masking.push(masks);
@@ -242,6 +246,44 @@ interface CapturedExpression {
 	readonly expr: NodeId
 	/** the capturing call, whose scope encloses `expr` */
 	readonly at:   NodeId
+}
+
+/** Links the names of the `formula` to what they are bound to where a call it is handed to later evaluates them, `fm <- y ~ x; x <- 2; lm(fm)`. */
+function linkFormulaWhereUsed<Info>(graph: DataflowGraph, formula: NodeId, names: () => NameIndex, controlFlow: () => ControlFlowGraph | undefined, idMap: AstIdMap<Info & ParentInformation>): void {
+	const { holders, sites } = flowIntoCalls(graph, formula);
+	const uses = sites.length === 0 ? [] : [...RNode.collectAllIds(idMap.get(formula))].filter(id => DfgVertex.isUse(graph.getVertex(id)));
+	const candidates = uses.flatMap(id => names().definitions.get(NodeId.recoverBareName(id, idMap) ?? '')?.filter(d => !Dataflow.hasEdge(graph, id, d, EdgeType.Reads)) ?? []);
+	const cfg = candidates.length === 0 ? undefined : controlFlow();
+	if(cfg !== undefined) {
+		const later = reachableFrom(cfg, holders);
+		const definitions = Map.groupBy(candidates.filter(d => later.has(d)), d => NodeId.recoverBareName(d, idMap) ?? '');
+		Deferred.link(graph, formula, { definitions, uses: new Map() }, idMap, { cfg, sites, binding: formula }, true);
+	}
+}
+
+/** Where a value goes, see {@link flowIntoCalls}. */
+interface FlowIntoCalls {
+	readonly holders: ReadonlySet<NodeId>
+	readonly sites:   readonly NodeId[]
+}
+
+/** What holds the value at `id` (a variable, a list, a call of the function handing it back), and the calls any of these but `id` itself is handed to. */
+function flowIntoCalls(graph: DataflowGraph, id: NodeId): FlowIntoCalls {
+	const holders = new Set([id]);
+	const sites = new Set<NodeId>();
+	for(const holder of holders) {
+		for(const [by, edge] of graph.edgesTo(holder)) {
+			const vertex = graph.getVertex(by);
+			const isCall = DfgVertex.isFunctionCall(vertex);
+			if(DfEdge.includesType(edge, isCall ? EdgeType.Returns : EdgeType.DefinedBy | EdgeType.Reads | EdgeType.DefinedByOnCall)
+				|| (DfEdge.includesType(edge, EdgeType.Argument) && DfgVertex.hasOrigin(vertex, BuiltInProcName.List))) {
+				holders.add(by);
+			} else if(isCall && holder !== id && DfEdge.includesType(edge, EdgeType.Argument)) {
+				sites.add(by);
+			}
+		}
+	}
+	return { holders, sites: [...sites] };
 }
 
 /** The parameters with a default writing a variable (`function(n = (k <- 3))`), each with that default. */

@@ -10,7 +10,6 @@ import { processKnownFunctionCall } from '../known-call-handling';
 import { EmptyArgument, type PotentiallyEmptyRArgument, RFunctionCall } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RType } from '../../../../../../r-bridge/lang-4.x/ast/model/type';
 import { processNamedCall } from '../named-call-handling';
-import { linkComputedLookup } from './built-in-get';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
@@ -44,6 +43,13 @@ export interface ResolvedFunctionArgument {
 	readonly asString:     boolean
 	/** the name is computed by the argument (`paste0("f_", k)`), whose own vertex therefore cannot become the call */
 	readonly computed?:    boolean
+	/** what it calls is unknown here, so the call runs whatever functions the argument holds or names once they are linked */
+	readonly unnamed?:     boolean
+}
+
+/** The call of whatever function the value at `functionId` holds or names, like the `fs[i]` of `do.call(fs[i], l)`. */
+function functionHeldBy(functionId: NodeId): ResolvedFunctionArgument {
+	return { functionId, functionName: `${UnnamedFunctionCallPrefix}${functionId}`, anonymous: false, asString: false, computed: true, unnamed: true };
 }
 
 /** Resolve the function an argument stands for: a string (literal or computed), a symbol, or an inline definition; `undefined` if none. */
@@ -155,14 +161,12 @@ function runHandedFunction<OtherInfo>(information: DataflowInformation, index: n
 		return information;
 	}
 
-	const resolvedFn = resolveFunctionArgument(arg.value, data, { unquoteFunction, resolveValue });
-	if(resolvedFn === undefined) {
-		lazyLog(dataflowLogger, 'warn', () => `Expected symbol or string as function argument at index ${index}, but got ${JSON.stringify(arg.value)} instead.`);
+	const resolvedFn = resolveFunctionArgument(arg.value, data, { unquoteFunction, resolveValue }) ?? functionHeldBy(arg.value.info.id);
+	const { functionName, anonymous, computed, unnamed } = resolvedFn;
+	if(unnamed) {
 		// the called function is dynamic and unresolvable: reached-but-unknown rather than dropped
 		handleUnknownSideEffect(information.graph, information.environment, rootId);
-		return information;
 	}
-	const { functionName, anonymous, computed } = resolvedFn;
 	let functionId: NodeId = resolvedFn.functionId;
 	if(!anonymous && !computed && !information.graph.hasVertex(functionId)) {
 		/* in `f |> Map(1:3)` the function comes from the pipe, which is processed after this call, so the call it makes is unknown */
@@ -202,7 +206,7 @@ function runHandedFunction<OtherInfo>(information: DataflowInformation, index: n
 
 	if(allOtherArguments === handedOn) {
 		for(const [i, arg] of processedArguments.entries()) {
-			if(arg && !(anonymous && i === index)) {
+			if(arg && !((anonymous || unnamed) && i === index)) {
 				information.graph.addEdge(functionId, arg.entryPoint, EdgeType.Argument);
 			}
 		}
@@ -217,6 +221,11 @@ function runHandedFunction<OtherInfo>(information: DataflowInformation, index: n
 
 	if(isTheCall || folded !== undefined) {
 		information.graph.addEdge(rootId, functionId, EdgeType.Returns);
+	}
+	/* `do.call(sapply, l)` runs a function the list `l` holds or names */
+	const list = isTheCall && allOtherArguments === handedOn ? FunctionArgument.getReference(handedOn[0] ?? EmptyArgument) : undefined;
+	if(list !== undefined && Resolve.byNameAndType(functionName, data.environment, ReferenceType.Function)?.some(t => NameBindings.builtInOf(t, data.ctx.env)?.processorName === BuiltInProcName.Apply)) {
+		[information] = callNamedFunction(information, functionHeldBy(list), [], functionId, data);
 	}
 	if(isTheCall && raisesSurely(functionName, data)) {
 		/* `do.call(stop, list("a"))` raises as `stop("a")` does */
@@ -339,6 +348,7 @@ export function callNamedFunction<OtherInfo>(
 		information.graph.markIdForUnknownSideEffects(rootId);
 		noteUnknownMethods(information.environment, rootId);
 	}
+	const isLookup = targets?.some(t => t.type === ReferenceType.BuiltInFunction && t.processorName === BuiltInProcName.Get);
 	information.graph.updateToFunctionCall({
 		tag:         VertexType.FunctionCall,
 		id:          functionId,
@@ -348,7 +358,8 @@ export function callNamedFunction<OtherInfo>(
 		/* a name only built-ins bind (`do.call(format, ...)`) is a call of one, which may dispatch to the methods of the code */
 		onlyBuiltin: resolveInEnvironment === 'global' || (targets !== undefined && targets.length > 0 && targets.every(t => t.type === ReferenceType.BuiltInFunction)),
 		cds:         data.cds,
-		origin:      [BuiltInProcName.Function]
+		/* `sapply(c("a", "b"), get)` looks up the names it hands on, as a `get(n)` in a function body does */
+		origin:      [resolved.unnamed ? BuiltInProcName.Unnamed : BuiltInProcName.Function, ...isLookup ? [BuiltInProcName.Get] : []]
 	});
 	/* once the call has its arguments, which may name the files it accesses */
 	information = applyAmbientStateOfCallee(information, functionId, functionName, data);
@@ -358,14 +369,6 @@ export function callNamedFunction<OtherInfo>(
 			if(DfgVertex.isFunctionCall(call)) {
 				call.origin = [...Array.isArray(call.origin) ? call.origin : [], BuiltInProcName.NewEnv];
 			}
-		}
-	}
-	/* `sapply(c("a", "b"), get)` looks up the names it hands on, as a `get(n)` in a function body does */
-	if(targets?.some(t => t.type === ReferenceType.BuiltInFunction && t.processorName === BuiltInProcName.Get)) {
-		const call = information.graph.getVertex(functionId);
-		const name = DfgVertex.isFunctionCall(call) ? call.args[0] : undefined;
-		if(DfgVertex.isFunctionCall(call) && name !== undefined && name !== EmptyArgument) {
-			linkComputedLookup(information.graph, call, information.environment, data.ctx, undefined);
 		}
 	}
 	return [information, functionId];

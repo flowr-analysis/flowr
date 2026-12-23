@@ -4,7 +4,7 @@ import { fn, pkg, utils, Primitive, Overrides } from './define-helpers';
 import { Identifier, PkgName } from '../identifier';
 import { BuiltInProcName } from '../built-in-proc-name';
 import { ArgProp, CallProp, SemanticCallTag } from '../built-in-props';
-import { CopiesFiles, Downloads, InstallsPackages, RemovesPackages } from './shared-configs';
+import { CopiesFiles, Downloads, InstallsPackages, PrintDispatched, PrintsUnlessGivenFile, RemovesPackages } from './shared-configs';
 import { UnknownKey } from '../ambient-state-name';
 import type { AnyBuiltInDefinition } from '../built-in-config';
 import { Ambient } from '../ambient-effect';
@@ -25,8 +25,12 @@ export const UtilsDefinitions = [
 		{ scope: { state: AmbientSingleState.Sink, params: ['...', 'file', 'append', 'type', 'split'], code: '...' }, ambient: { ...Ambient.sink.adds, when: { flag: 'split' } }, tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ '...': Forced.Value, file: Forced.Resource | ArgProp.Optional, append: Forced.Flag, type: Forced.Flag, split: Forced.Flag }) }),
 	fn(utils('file_test'), BuiltInProcName.DefaultReadAllArgs,
 		{ tags: [SemanticCallTag.File, SemanticCallTag.Reads], sig: sig({ op: Forced.Flag, x: Forced.Resource, y: Forced.Resource }) }),
-	fn(utils('write.table', 'write.csv', 'write.csv2'), BuiltInProcName.DefaultReadAllArgs,
-		{ props: CallProp.Invisible, tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ x: Forced.Value, file: Forced.Resource | ArgProp.Optional, append: Forced.Flag }) }),
+	fn(utils('write.csv', 'write.csv2'), BuiltInProcName.DefaultReadAllArgs,
+		{ props: CallProp.Invisible, ambient: PrintsUnlessGivenFile(['x', 'file']), tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ x: Forced.Value, file: Forced.Resource | ArgProp.Optional, append: Forced.Flag }) }),
+	fn(utils('str'), BuiltInProcName.DefaultReadAllArgs,
+		{ ambient: PrintDispatched, props: CallProp.Invisible | CallProp.Generic, tags: [SemanticCallTag.Prints], sig: sig({ object: Forced.Value, '...': Forced.Value }) }),
+	fn(utils('timestamp'), BuiltInProcName.DefaultReadAllArgs,
+		{ props: CallProp.Invisible, tags: [SemanticCallTag.Prints], sig: sig({ stamp: Forced.Value, prefix: Forced.Value, suffix: Forced.Value, quiet: Forced.Flag }) }),
 	fn(utils('read.table', 'read.delim', 'read.csv2', 'read.delim2'), BuiltInProcName.DefaultReadAllArgs,
 		{ tags: [SemanticCallTag.File, SemanticCallTag.Reads], sig: sig({ file: Forced.Resource }) }),
 	fn(utils('download.file'), BuiltInProcName.DefaultReadAllArgs,
@@ -66,8 +70,7 @@ export const UtilsDefinitions = [
 	fn(utils('old.packages', 'new.packages'), BuiltInProcName.Default,
 		{ libFn: true, ambient: [Ambient.installed.reads, Ambient.libPaths.reads, { ...Ambient.option.reads, member: { from: 'constant', keys: ['repos'] } }], props: CallProp.Ambient, tags: [SemanticCallTag.Network, SemanticCallTag.ChecksPackage] }),
 	fn(utils('write.table'), BuiltInProcName.DefaultReadAllArgs,
-		{ props: CallProp.Invisible, tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ x: Forced.Value, file: Forced.Resource | ArgProp.Optional, append: Forced.Flag, quote: Forced.Flag, sep: Forced.Value }) },
-		Overrides),
+		{ props: CallProp.Invisible, ambient: PrintsUnlessGivenFile(['x', 'file']), tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ x: Forced.Value, file: Forced.Resource | ArgProp.Optional, append: Forced.Flag, quote: Forced.Flag, sep: Forced.Value }) }),
 	fn(utils('download.file'), BuiltInProcName.DefaultReadAllArgs,
 		{ props: CallProp.Invisible, tags: Downloads, sig: sig({ url: Forced.Resource, destfile: Forced.Resource | ArgProp.Written, method: Forced.Value, quiet: Forced.Flag, mode: Forced.Value, cacheOK: Forced.Flag, extra: Forced.Value, headers: Forced.Value, '...': Forced.Value }) },
 		Overrides),

@@ -471,6 +471,10 @@ export const WithrDevices = ['bmp', 'cairo_pdf', 'cairo_ps', 'jpeg', 'pdf', 'png
 export const ReadPrintingOptions = { ...Ambient.option.reads, member: { from: 'constant', keys: PrintingOptions } } as const;
 /* a method for the printed value may read any option, see {@link AmbientEffect#dispatchOn} */
 export const PrintDispatched = { ...ReadPrintingOptions, dispatchOn: 0 } as const;
+/** prints if the argument `file` is missing (if `byDefault`), empty, or `stdout()` */
+export const PrintsUnlessGivenFile = (formals: readonly BrandedIdentifier[], byDefault = true) => [
+	{ ...Ambient.sink.adds, when: { arg: 'file', formals, is: byDefault ? [null, ''] : [''] } }, { ...Ambient.sink.adds, when: { arg: 'file', formals, calls: ['stdout'] } }
+] as const;
 /** what turning a number into text reads */
 export const ReadsNumberFormat = { ...Ambient.option.reads, member: { from: 'constant', keys: NumberFormatOptions } } as const;
 /** sets the entries of an environment variable, a locale or a search path state that the call names with the parameter `name` of the given signature */

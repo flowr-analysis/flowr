@@ -685,6 +685,11 @@ function walkToLinkedFunctionDefinitions(functionDefinitionReadIds: ReadonlySet<
 	return found;
 }
 
+/** Whether the call makes a list or vector of its arguments. */
+function holdsEntries(vertex: DataflowGraphVertexInfo | undefined): boolean {
+	return DfgVertex.hasOrigin(vertex, BuiltInProcName.List) || DfgVertex.hasOrigin(vertex, BuiltInProcName.Vector);
+}
+
 function subsets(node: RNode<ParentInformation> | undefined): boolean {
 	return RAccess.is(node) && node.operator === '[';
 }
@@ -730,7 +735,7 @@ function linkedStepsFrom(graph: DataflowGraph, id: NodeId, viaAccess: boolean): 
 	/* a replacement keeps its target what it was (`environment(f) <- e` leaves `f` the same function), unless the call is to what it put into a part of it, so the walk goes on to the binding it replaces only */
 	const replaces = DfgVertex.isVariableDefinition(vertex) && vertex.par && !nextViaAccess;
 	/* a list handed on as a whole (a loop, an apply) yields its entries, an access the entry it names */
-	const handedBack = !viaAccess && (DfgVertex.hasOrigin(vertex, BuiltInProcName.List) || DfgVertex.hasOrigin(vertex, BuiltInProcName.Vector)) ? EdgeType.Returns | EdgeType.Argument : EdgeType.Returns;
+	const handedBack = !viaAccess && holdsEntries(vertex) ? EdgeType.Returns | EdgeType.Argument : EdgeType.Returns;
 	let returns: NodeId[] | undefined;
 	const follows: NodeId[] = [];
 	let onCall: Map<NodeId, number> | undefined;
@@ -792,7 +797,19 @@ function boundBy(passed: ReadonlySet<NodeId>, onCall: ReadonlyMap<NodeId, number
 	return passed.values().map(a => onCall.get(a)).filter(isNotUndefined).toArray();
 }
 
-/** A string where a function is wanted names the function (`match.fun`, `do.call` and the apply family look it up), which is resolved where the string is written, by the environment of the call it is passed to. */
+/** Whether a variable or vector holds the value at `id`, or a call hands it back. */
+function isHeld(graph: DataflowGraph, id: NodeId): boolean {
+	return graph.edgesTo(id).entries().some(([by, e]) => DfEdge.includesType(e, EdgeType.DefinedBy | EdgeType.Returns)
+		|| (DfEdge.includesType(e, EdgeType.Argument) && holdsEntries(graph.getVertex(by)))
+		|| (DfEdge.includesType(e, EdgeType.Reads) && RArgument.is(graph.idMap?.get(by)) && isHeld(graph, by)));
+}
+
+const DefinitionsByName = Symbol('definitions by name');
+
+/**
+ * A string where a function is wanted names the function (`match.fun`, `do.call` and the apply family look it up), which is resolved where the string is written, by the environment of the call it is passed to.
+ * One a variable or vector holds, or a call hands back (`fs <- c("a", "b")`), may name any definition.
+ */
 function functionsNamedBy(graph: DataflowGraph, id: NodeId): NodeId[] {
 	const idMap = graph.idMap;
 	const node = idMap?.get(id);
@@ -805,7 +822,7 @@ function functionsNamedBy(graph: DataflowGraph, id: NodeId): NodeId[] {
 			return Resolve.byNameAndType(node.content.str, call.environment, ReferenceType.Function)?.map(d => d.nodeId) ?? [];
 		}
 	}
-	return [];
+	return isHeld(graph, id) ? graph.derivedUntilChanged(DefinitionsByName, () => Dataflow.definitionsByName(graph)).get(node.content.str) : [];
 }
 
 /** The function definitions each call (of the walk) runs, whose parameters it binds. */

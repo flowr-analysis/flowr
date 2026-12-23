@@ -8,7 +8,7 @@ import { NseArguments } from '../../internal/process/functions/call/nse-kind';
 import { ArgProp, CallProp, type FnSig, SemanticCallTag } from '../built-in-props';
 import { KeyedState } from '../ambient-state-name';
 import { SigXY, SigX, SigXDots, SigReplacesData, SigShape, SigXTable, SigDots, SigUnique, SigDotsDeparsed, sig, Forced } from './shared-signatures';
-import { StackEnvKind, StackEnvBuiltins, SetsAnyEnvVar, CopiesFiles, WithSig, ReadPrintingOptions, PrintDispatched, ReadsNumberFormat, SetsEntryNamedBy, SetsEntry, LibrarySearchPath, DetachSearchPath, AttachSearchPath, ReadsInstalled } from './shared-configs';
+import { StackEnvKind, StackEnvBuiltins, SetsAnyEnvVar, CopiesFiles, WithSig, ReadPrintingOptions, PrintDispatched, PrintsUnlessGivenFile, ReadsNumberFormat, SetsEntryNamedBy, SetsEntry, LibrarySearchPath, DetachSearchPath, AttachSearchPath, ReadsInstalled } from './shared-configs';
 import type { AnyBuiltInDefinition } from '../built-in-config';
 import type { DefaultBuiltInProcessorConfiguration } from '../built-in';
 
@@ -162,7 +162,7 @@ export const BaseDefinitions = [
 	fn(base('readRenviron'), BuiltInProcName.Default,
 		{ readAllArguments: true, hasUnknownSideEffects: true, props: CallProp.Invisible | CallProp.Configures, ambient: SetsAnyEnvVar, tags: [SemanticCallTag.File, SemanticCallTag.Reads], sig: sig({ path: Forced.Resource, '...': Forced.Value }) }),
 	fn(base('dump'), BuiltInProcName.Get,
-		{ returnsValue: false, props: CallProp.Invisible, tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ list: Forced.Value, file: Forced.Resource, '...': Forced.Value }) }),
+		{ returnsValue: false, ambient: PrintsUnlessGivenFile(['list', 'file'], false), props: CallProp.Invisible, tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ list: Forced.Value, file: Forced.Resource, '...': Forced.Value }) }),
 	/* the connections and the calls that move data through them, so anything reaching them inherits it */
 	fn(base('file', 'gzfile', 'bzfile', 'xzfile', 'unz', 'fifo'), BuiltInProcName.DefaultReadAllArgs,
 		{ tags: [SemanticCallTag.Opens, SemanticCallTag.File, SemanticCallTag.Reads, SemanticCallTag.Writes], sig: sig({ description: Forced.Resource }) }),
@@ -273,6 +273,8 @@ export const BaseDefinitions = [
 		{ indexOfFunction: 1, nameOfFunctionArgument: 'f', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ object: ArgProp.NoDefault, f: ArgProp.NoDefault, classes: ArgProp.Forced, deflt: ArgProp.Forced, how: ArgProp.Forced, '...': 0 }) }),
 	fn(base('print'), BuiltInProcName.Default,
 		{ keepArgumentOut: true, ambient: PrintDispatched, props: CallProp.Invisible | CallProp.Generic, tags: [SemanticCallTag.Prints, SemanticCallTag.ShowsValue], sig: sig({ x: ArgProp.Alias | ArgProp.Forced, '...': Forced.Value }), dispatches: ['show', 'format'] }),
+	fn(base('print.default', 'print.data.frame', 'print.noquote', 'print.table', 'print.simple.list', 'prmatrix'), BuiltInProcName.Default,
+		{ keepArgumentOut: true, ambient: ReadPrintingOptions, props: CallProp.Invisible, tags: [SemanticCallTag.Prints], sig: sig({ x: ArgProp.Alias | ArgProp.Forced, '...': Forced.Value }) }),
 	fn(base('message'), BuiltInProcName.Default, { ...Signals, signals: ['simpleMessage', 'message', 'condition'] }),
 	fn(base('warning'), BuiltInProcName.Default, { ...Signals, signals: ['simpleWarning', 'warning', 'condition'] }),
 	fn([...pkg(PkgName.Rlang, 'warn'), ...pkg(PkgName.Msgr, 'info')], BuiltInProcName.Default, Signals),

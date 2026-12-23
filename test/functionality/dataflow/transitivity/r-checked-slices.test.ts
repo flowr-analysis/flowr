@@ -167,6 +167,46 @@ const groups: Readonly<Record<string, readonly TransitivityCase[]>> = {
 	'Access operators the program defines': [
 		{ name: 'bracket', code: 'f <- function() { `[` <- function(x, i) 0; c(5, 6, 7)[2] }\nprint(f())' },
 		{ name: 'dollar', code: 'f <- function() { `$` <- function(x, i) 0; list(a = 1)$a }\nprint(f())' }
+	],
+	'Functions named or held by values': [
+		{ name: 'do.call of an entry of a vector', code: 'a <- 1\nb <- 2\nf1 <- function() a\nf2 <- function() b\nfs <- c("f1", "f2")\nfor(i in 1:2) r <- do.call(fs[i], list())\nprint(r)' },
+		{ name: 'do.call of each entry of a vector', code: 'a <- 1\nb <- 2\nf1 <- function() a\nf2 <- function() b\nfs <- c("f1", "f2")\nfor(n in fs) r <- do.call(n, list())\nprint(r)' },
+		{ name: 'do.call of a name picked by a branch', code: 'a <- 1\nb <- 2\nf1 <- function() a\nf2 <- function() b\nfs <- c("f1", "f2")\nr <- do.call(if(length(commandArgs()) > 0) "f1" else "f2", list())\nprint(r)', dropped: 'fs <-' },
+		{ name: 'do.call of an apply with its arguments in a variable', code: 'add <- function(x) x + k\nk <- 4\na <- list(X = 1:2, FUN = "add")\nprint(do.call(lapply, a))' },
+		{ name: 'get handed to an apply', code: 'foo <- 1\nnm <- "foo"\nr <- sapply(nm, get)\nprint(r)' },
+		{ name: 'get handed to an apply after a rebinding', code: 'foo <- 1\nnm <- "foo"\nr <- sapply(nm, get)\nfoo <- 2\nprint(r)', dropped: 'foo <- 2' },
+		{ name: 'get handed to an apply in a function', code: 'f <- function(n) sapply(n, get)\nfoo <- 1\nprint(f("foo"))' },
+		{ name: 'get handed to do.call', code: 'foo <- 1\nnm <- "foo"\nprint(do.call("get", list(nm)))' },
+		{ name: 'functions fetched by an apply', code: 'k <- 2\nf <- function(x) x * k\nn <- "f"\nl <- lapply(n, get)\nprint(l[[1]](3))' },
+		{ name: 'an alias of get', code: 'g <- get\nfoo <- 1\nr <- g("foo")\nprint(r)' },
+		{ name: 'an alias of eval', code: 'g <- eval\nfoo <- 1\nr <- g(quote(foo))\nprint(r)' },
+		{ name: 'get handed to a function', code: 'f <- function(g) g("foo")\nfoo <- 1\nprint(f(get))' },
+		{ name: 'an operator name inherited by every object', code: 'toString(1)\nk <- 2\nprint(k)', dropped: 'toString' },
+		{ name: 'a parenthesized function in a pipe', code: 'library(magrittr)\na <- 1\nf <- function(v) { a <<- v + 1; v }\ninvisible(2 %>% (f))\nprint(a)', sigdb: true },
+		{ name: 'a function literal in a pipe', code: 'library(magrittr)\nk <- 4\nr <- 2 %>% (function(.) . + k)\nprint(r)', sigdb: true },
+		{ name: 'a function wrapped by possibly', code: 'library(purrr)\nk <- 0\np <- possibly(function(x) { k <<- k + 1; x }, NA)\ninvisible(p(1))\nprint(k)', sigdb: true },
+		{ name: 'a function wrapped by negate', code: 'library(purrr)\nk <- 0\np <- negate(function(x) { k <<- k + 1; TRUE })\ninvisible(p(1))\nprint(k)', sigdb: true },
+		{ name: 'functions wrapped by compose', code: 'library(purrr)\nk <- 0\ninc <- function(x) x + 1\np <- compose(inc, function(x) { k <<- k + 1; x })\ninvisible(p(1))\nprint(k)', sigdb: true }
+	],
+	'Formulas evaluated later': [
+		{ name: 'names rebound before the use', code: 'x <- 1:3\nfm <- ~ x\nx <- x * 2\nprint(model.frame(fm))' },
+		{ name: 'names bound after the formula', code: 'fm <- ~ x\nx <- 1:3\nprint(model.frame(fm))' },
+		{ name: 'names rebound before the formula', code: 'x <- 5:7\nx <- 1:3\nfm <- ~ x\nprint(model.frame(fm))', dropped: 'x <- 5' },
+		{ name: 'names rebound after the use', code: 'x <- 1:3\nfm <- ~ x\nm <- model.frame(fm)\nx <- 4\nprint(m)', dropped: 'x <- 4' },
+		{ name: 'in a list', code: 'x <- 1:3\nl <- list(f = ~ x)\nx <- x * 2\nprint(model.frame(l$f))' },
+		{ name: 'handed back by a function', code: 'x <- 1:3\nmk <- function() ~ x\nfm <- mk()\nx <- x * 2\nprint(model.frame(fm))' },
+		{ name: 'of a local variable', code: 'h <- function() {\n  x <- 5:7\n  f <- ~ x\n  x <- x + 1\n  f\n}\nprint(model.frame(h()))' },
+		{ name: 'converted', code: 'x <- 1:3\nfm <- as.formula(~ x)\nx <- x * 2\nprint(model.frame(fm))' },
+		{ name: 'within a function reading a global', code: 'x <- 1:3\nh <- function() model.frame(~ x)\nprint(h())' }
+	],
+	'Functions printing in what they call': [
+		{ name: 'str', code: 'f <- function(m) {\n  str(m)\n  invisible(m)\n}\nm <- matrix(1:4, 2)\nf(m)', criterion: '6@f' },
+		{ name: 'printCoefmat', code: 'f <- function(m) {\n  printCoefmat(m)\n  invisible(m)\n}\nm <- matrix(1:4, 2)\nf(m)', criterion: '6@f' },
+		{ name: 'print.default', code: 'f <- function(m) {\n  print.default(m)\n  invisible(m)\n}\nm <- matrix(1:4, 2)\nf(m)', criterion: '6@f' },
+		{ name: 'write.table', code: 'f <- function(m) {\n  write.table(m)\n  invisible(m)\n}\nm <- matrix(1:4, 2)\nf(m)', criterion: '6@f' },
+		{ name: 'write.csv to stdout', code: 'f <- function(m) {\n  write.csv(m, stdout())\n  invisible(m)\n}\nm <- matrix(1:4, 2)\nf(m)', criterion: '6@f' },
+		{ name: 'show', code: 'f <- function(m) {\n  methods::show(m)\n  invisible(m)\n}\nm <- matrix(1:4, 2)\nf(m)', criterion: '6@f' },
+		{ name: 'dump', code: 'f <- function(m) {\n  dump("m", stdout())\n  invisible(m)\n}\nm <- matrix(1:4, 2)\nf(m)', criterion: '6@f' }
 	]
 };
 

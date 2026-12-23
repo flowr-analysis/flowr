@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 09:20:55 UTC (v2.17.23), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-23, 20:22:49 UTC (v2.17.23), do not edit directly._
 <h2 id="Inspect Exceptions of Functions Query">Inspect Exceptions of Functions Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Determine whether functions throw exceptions (known to flowR)\
@@ -22,7 +22,7 @@ Besides its `type`, the query takes:
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/inspect-exceptions-query/inspect-exception-query-format.ts#L37"><code>InspectExceptionQueryResult</code></a>, made up of the types below (click one to see its definition):
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/inspect-exceptions-query/inspect-exception-query-format.ts#L39"><code>InspectExceptionQueryResult</code></a>, made up of the types below (click one to see its definition):
 
 ```mermaid
 classDiagram
@@ -30,7 +30,7 @@ direction LR
 class InspectExceptionQueryResult{
     exceptions#58; ExceptionsByFunction
 }
-click InspectExceptionQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/inspect-exceptions-query/inspect-exception-query-format.ts#L37" ""
+click InspectExceptionQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/inspect-exceptions-query/inspect-exception-query-format.ts#L39" ""
 class ExceptionsByFunction{
     = Record#60;NodeId, ExceptionPoint#91;#93;#62;
 }

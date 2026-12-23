@@ -101,20 +101,15 @@ export function resolveDefsToEnvirResolution<OtherInfo>(defs: readonly Identifie
 		}
 	}
 	/* the environment sees the frames around it as they are now, not as they were when it was created */
-	const environment = stack === undefined ? seenFrom(mergedEnvState, data.environment) : REnvironment.adoptOuter(mergedEnvState, 0, data.environment, 0);
+	const environment = stack === undefined ? seenFrom(mergedEnvState, data.environment) : REnvironment.adoptOuter(mergedEnvState, data.environment);
 	return { envirData: { ...data, environment }, envDef: { ...inDefs[0] as NamedInGraphIdentifierDefinition, envState: mergedEnvState }, envirNodeId: nodeId, stack };
 }
 
 /** The tracked environment `envState` with the frames around it as `environment` knows them now, those of the environments it was created in (`new.env(parent = p)`) as the variables holding them track them. */
 export function seenFrom(envState: REnvironmentInformation, environment: REnvironmentInformation): REnvironmentInformation {
 	const parent = envState.current.parentHolder && holdersOf(environment, envState.current.parentHolder).at(-1);
-	if(parent === undefined) {
-		return REnvironment.adoptOuter(envState, 1, environment, 0);
-	}
-	const around = seenFrom(parent.envState, environment);
-	const current = envState.current.clone(false);
-	current.parent = around.current;
-	return { current, level: around.level + 1 };
+	const around = parent === undefined ? REnvironment.adoptOuter({ current: envState.current.parent, level: envState.level - 1 }, environment) : seenFrom(parent.envState, environment);
+	return { current: REnvironment.withParent(envState.current, around.current), level: around.level + 1 };
 }
 
 /**

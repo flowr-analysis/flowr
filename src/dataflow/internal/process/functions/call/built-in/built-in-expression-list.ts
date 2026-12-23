@@ -12,7 +12,7 @@ import {
 	withCds
 } from '../../../../../info';
 import { type DataflowProcessorInformation, processDataflowFor } from '../../../../../processor';
-import { bindAccessedField, callbacksOfUnseen, type CalledFunctions, errorEscapes, getAllLinkedFunctionDefinitions, linkFieldWritesThroughCall, linkFunctionCalls, linkFunctionCallWithSingleTarget, linkFreeReads, linkWritesCarriedByLoop } from '../../../../linker';
+import { bindAccessedField, callbacksOfUnseen, type CalledFunctions, errorEscapes, getAllLinkedFunctionDefinitions, linkFunctionCalls, linkFunctionCallWithSingleTarget, linkFreeReads, linkWritesCarriedByLoop } from '../../../../linker';
 import { isNotUndefined } from '../../../../../../util/assert';
 import { patchFunctionCall } from '../common';
 import { type REnvironmentInformation, REnvironment } from '../../../../../environments/environment';
@@ -596,8 +596,6 @@ function updateSideEffectsForCalledFunctions(calledEnvs: ReturnType<typeof linkF
 		for(const { fn: calledFn, direct, chain, cds } of transitivelyCalledDefinitions(calledEnv, nextGraph, inputEnvironment)) {
 			if(direct) {
 				linkClosureFrameReads(functionCall, calledFn, inputEnvironment, nextGraph);
-			} else if(chain !== undefined) {
-				linkFieldWritesThroughCall(nextGraph, functionCall, calledFn, chain, inputEnvironment, idMap);
 			}
 			inputEnvironment = instantiateEnvOps(functionCall, calledFn, chain ?? [], cds ?? [], inputEnvironment, nextGraph, ctx);
 			/* walk the smaller of the two, a script may hold many unknown side effects and a function many vertices */

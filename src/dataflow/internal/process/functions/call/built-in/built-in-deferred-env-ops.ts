@@ -516,10 +516,6 @@ export function instantiateEnvOps(call: NodeId, fn: DataflowGraphVertexFunctionD
 		}
 		if(op.kind === EnvOpKind.Define || op.kind === EnvOpKind.Replace) {
 			all.forEach(name => noteOwnMethod(name, environment, ctx));
-			if(value !== undefined) {
-				/* only the write of the body binds the value there */
-				graph.addEdge(value, op.id, EdgeType.SideEffectOnCall);
-			}
 		}
 		environment = applyOp(op, value, all, at, environment, cds, call, graph);
 	}

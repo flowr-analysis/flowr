@@ -405,7 +405,7 @@ class FunctionValueSearch {
 			found.unknown = true;
 			return values.slice(alternatives).filter(isNotUndefined);
 		}
-		return [handedBackBy(call, builtIn)?.value];
+		return [aliasedArgument(call, builtIn)?.value];
 	}
 
 	private resultsOfDefinition(fn: RFunctionDefinition<ParentInformation>): readonly AstNode[] {
@@ -479,7 +479,7 @@ class FunctionValueSearch {
 		}
 		const { builtIns, definitions } = this.calleesOf(call);
 		return [
-			...[...builtIns].some(b => handedBackBy(call, b) === parent) ? [call] : [],
+			...[...builtIns].some(b => aliasedArgument(call, b) === parent) ? [call] : [],
 			...[...definitions].flatMap(d => [...matched(call, d)].filter(([, a]) => a === parent).flatMap(([name]) => names.readsOf(name, d.info.id)))
 		];
 	}
@@ -491,7 +491,7 @@ function matched(call: RFunctionCall<ParentInformation>, fn: RFunctionDefinition
 }
 
 /** What `call` hands to the `parameter` of `fn`, which may be any of the arguments it hands on with `...`. */
-function handedTo(parameter: AstNode, call: RFunctionCall<ParentInformation>, fn: RFunctionDefinition<ParentInformation>): Expressions {
+export function handedTo(parameter: AstNode, call: RFunctionCall<ParentInformation>, fn: RFunctionDefinition<ParentInformation>): Expressions {
 	const bound = matched(call, fn);
 	const name = nameOf(parameter) ?? '';
 	if(Identifier.isDotDotDotAccess(name)) {
@@ -503,7 +503,7 @@ function handedTo(parameter: AstNode, call: RFunctionCall<ParentInformation>, fn
 }
 
 /** The argument a call of the built-in hands back, like the one of `identity`. */
-function handedBackBy(call: RFunctionCall<ParentInformation>, { config }: AttachedBuiltIn): RArgument<ParentInformation> | undefined {
+function aliasedArgument(call: RFunctionCall<ParentInformation>, { config }: AttachedBuiltIn): RArgument<ParentInformation> | undefined {
 	const sig = config?.sig ?? [];
 	const handedBack = sig.find(([, props]) => (props & ArgProp.Alias) !== 0)?.[0];
 	return handedBack === undefined ? undefined : MatchArgs.toNames(call.arguments, sig.map(([name]) => name)).get(handedBack);

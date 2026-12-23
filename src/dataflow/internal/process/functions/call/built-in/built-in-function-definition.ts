@@ -4,10 +4,10 @@ import { type DataflowProcessorInformation, processDataflowFor } from '../../../
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { convertFnArguments } from '../common';
 import { ControlFlow } from '../../../../control-flow';
-import { type DataflowInformation, ExitPointType, happensInEveryBranch, overwriteExitPoints } from '../../../../../info';
+import { type ExitPoint, type DataflowInformation, ExitPointType, happensInEveryBranch, overwriteExitPoints } from '../../../../../info';
 import { accessedFieldName, linkFieldWritesOnCall, getAllLinkedFunctionDefinitions, LinkedFunctionResolver, linkCircularRedefinitionsWithinALoop, linkInputs, linkInstanceReads, produceNameSharedIdMap, readsOfUncalledClosures, surelyBound, type NameIdMap, outermostClosureOf } from '../../../../linker';
 import { valueEntryPointOf } from './built-in-assignment';
-import { deferredEnvOps, linkCallerFrameWrites, namesOfFrames, parametersHeldBy } from './built-in-deferred-env-ops';
+import { deferredEnvOps, linkCallerFrameWrites, namesOfFrames } from './built-in-deferred-env-ops';
 import { processAsDefault } from '../known-call-handling';
 import { guard, isNotUndefined } from '../../../../../../util/assert';
 import type { AstIdMap, ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
@@ -252,7 +252,7 @@ export function processFunctionDefinition<OtherInfo>(name: RSymbol<OtherInfo & P
 		? afterHookExitPoints.values().map(({ nodeId }) => envStateReturnedAt(nodeId, subgraph, outEnvironment)).find(isNotUndefined)
 		: undefined;
 
-	const handsBack = data.ctx.config.solver.trackEnvironments && afterHookExitPoints.length === 1 ? variableHandedBack(afterHookExitPoints[0].nodeId, subgraph, readParams) : undefined;
+	const handsBack = data.ctx.config.solver.trackEnvironments ? variableHandedBack(afterHookExitPoints, subgraph, readParams) : undefined;
 	const envOps = deferredEnvOps(flow.graph, subgraph, data);
 	const graph = new DataflowGraph(idMap).mergeWith(subgraph, false, true);
 	graph.addVertex({
@@ -282,14 +282,11 @@ export function processFunctionDefinition<OtherInfo>(name: RSymbol<OtherInfo & P
 	};
 }
 
-/** The parameter among `parameters`, or the read of a free variable, whose value the exit at `exit` hands back. */
-function variableHandedBack(exit: NodeId, graph: DataflowGraph, parameters: Record<NodeId, boolean>): NodeId | undefined {
-	const id = valueEntryPointOf(graph, exit);
-	if(id === undefined || !DfgVertex.isUse(graph.getVertex(id))) {
-		return undefined;
-	}
-	const held = parametersHeldBy(id, graph, { has: p => Object.hasOwn(parameters, p) });
-	return held.length === 1 ? held[0] : Dataflow.targetsOf(graph, id, EdgeType.Reads).length === 0 ? id : undefined;
+/** Where the value the function hands back at its only exit comes from: one of its `parameters`, or a read of a free variable. */
+function variableHandedBack([exit, ...others]: readonly ExitPoint[], graph: DataflowGraph, parameters: Record<NodeId, boolean>): NodeId | undefined {
+	const value = exit === undefined || others.length > 0 ? undefined : valueEntryPointOf(graph, exit.nodeId);
+	const sources = value === undefined ? undefined : Dataflow.valueSources(value, graph, { stopAt: id => Object.hasOwn(parameters, id) });
+	return sources?.length === 1 ? sources[0] : undefined;
 }
 
 /** The tracked environment state returned at `nodeId`: a fresh `new.env()`, a list or class generator of methods, or a variable holding one. */

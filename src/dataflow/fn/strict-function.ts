@@ -680,22 +680,13 @@ function showsWhenForced(id: NodeId, holders: readonly NodeId[], info: Pick<Data
 	if([...RNode.collectAllIdsWithStop(idMap.get(id), RFunctionDefinition.is)].some(acts)) {
 		return true;
 	}
-	/* but for its operands */
-	const readBy = (reader: NodeId): NodeId[] => [...graph.edgesBeyondSideEffects(reader)].flatMap(([t, { types }]) =>
-		(types & (EdgeType.Reads | EdgeType.Argument)) === EdgeType.Reads && !NodeId.isBuiltIn(t) && !holders.includes(t) ? [t] : []);
-	/* what runs after `id`, or in a function it is not in, may run before the promise is forced */
-	const mayPrecede = (t: NodeId): boolean => {
+	/* what is written after `id`, or in a function it is not in, may change what it reads before the promise is forced, and the holder the object a variable has */
+	const readers = DfgVertex.isUse(graph.getVertex(id)) ? [id, ...holders] : [id];
+	return readers.some(reader => Dataflow.targetsOf(graph, reader, EdgeType.Reads).some(t => {
 		const within = RNode.strictlyEnclosingFunction(t, idMap);
-		return NodeId.compare(t, id) > 0 || (within !== undefined && !RNode.isWithin(id, within, idMap));
-	};
-	const reads = readBy(id);
-	/* a variable defined only once has the same value wherever it has one */
-	if(reads.some(t => (reads.length > 1 || !isDefinition(t)) && mayPrecede(t))) {
-		return true;
-	}
-	/* a variable may hold an object the holder changes; what reads the ambient state has edges to its writers instead */
-	return DfgVertex.isUse(graph.getVertex(id)) && holders.some(h => readBy(h).some(t => !isDefinition(t) && mayPrecede(t))
-		|| Dataflow.sourcesOf(graph, h, EdgeType.SideEffectOnCall).some(t => (graph.ambientAccessOf(t)?.writes.size ?? 0) === 0));
+		return !NodeId.isBuiltIn(t) && !holders.includes(t) && !RNode.isWithin(t, reader, idMap)
+			&& (NodeId.compare(t, id) > 0 || (within !== undefined && !RNode.isWithin(id, within, idMap)));
+	}));
 }
 
 /**

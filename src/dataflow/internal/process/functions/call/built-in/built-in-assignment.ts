@@ -55,6 +55,7 @@ import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r
 import { providedByR } from '../../../../../eval/resolve/code-bindings';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { Dataflow } from '../../../../../graph/df-helper';
+import { handedTo } from '../../../../name-bindings';
 
 function toReplacementSymbol<OtherInfo>(target: RNodeWithParent<OtherInfo & ParentInformation> & RAstNodeBase<OtherInfo> & Location, prefix: Identifier, superAssignment: boolean): RSymbol<OtherInfo & ParentInformation> {
 	return {
@@ -321,21 +322,8 @@ function processAssignmentTarget<OtherInfo>(
 	const source = RArgument.valueOf(effectiveArgs[1]);
 
 	/* an in-place setter of one argument, as `setDT(d)`, works on its target alone, also the one a pipe gives (`d |> setDT()`) */
-	if(source === undefined && args.length === 1 && config.inPlace && RSymbol.is(target)) {
+	if(source === undefined && args.length === 1 && config.inPlace && (RSymbol.is(target) || RAccess.is(target))) {
 		return processAssignmentTarget(name, [args[0], args[0]], rootId, isPipedArgument(args[0], rootId, data) ? { ...data, pipedArgument: undefined } : data, config);
-	}
-	/* `set(l$d, ...)` changes what the variable `l` holds */
-	if(config.inPlace && RAccess.is(target)) {
-		const { information: info, processedArguments } = processKnownFunctionCall({ name, args, rootId, data, origin: originOf(config) });
-		for(const arg of processedArguments.filter(isNotUndefined)) {
-			info.graph.addEdge(rootId, arg.entryPoint, EdgeType.Reads);
-		}
-		const changed = markInPlaceChange(info, target, [source?.info.id ?? target.info.id], rootId, data);
-		if(changed === undefined) {
-			bindsUnknownNames(info.graph, info.environment, rootId, source, data.ctx);
-		}
-		info.graph.addEdge(rootId, changed ?? target.info.id, EdgeType.Returns);
-		return info;
 	}
 	if(target === undefined || source === undefined) {
 		return processAsDefault({ name, args, rootId, data }, () => `Assignment ${Identifier.toString(name.content)} has an undefined target or source, skipping`);
@@ -787,13 +775,9 @@ export function markInPlaceChange<OtherInfo>(information: DataflowInformation, t
 /** The variable the function of the program that `call` calls hands back the value of, `e` for `init(e)` with `init <- function(x) { x$n <- 1; x }`. */
 function handedBackBy<OtherInfo>(call: RNamedFunctionCall<OtherInfo & ParentInformation>, { environment, completeAst: { idMap } }: Pick<DataflowProcessorInformation<OtherInfo & ParentInformation>, 'environment' | 'completeAst'>): RNode<ParentInformation> | undefined {
 	const defs = Resolve.byNameAndType(call.functionName.content, environment, ReferenceType.Function)?.filter(isInGraphDefinition);
-	const variable = defs?.length === 1 ? defs[0].handsBack : undefined;
-	const fn = variable === undefined ? undefined : idMap.get(RRole.functionOfParameter(variable, idMap) ?? '');
-	const node = variable === undefined ? undefined : idMap.get(variable);
-	if(!RFunctionDefinition.is(fn) || !RSymbol.is(node)) {
-		return node;
-	}
-	return RArgument.valueOf(FunctionSemantics.call.match.toNames(call.arguments, fn.parameters.map(p => Identifier.getName(p.name.content))).get(Identifier.getName(node.content)));
+	const variable = defs?.length === 1 ? idMap.get(defs[0].handsBack ?? '') : undefined;
+	const fn = variable === undefined ? undefined : idMap.get(RRole.functionOfParameter(variable.info.id, idMap) ?? '');
+	return !RSymbol.is(variable) || !RFunctionDefinition.is(fn) ? variable : handedTo(variable, call, fn)[0];
 }
 
 /** The node whose object the value of `source` is, as `(e)`, `{ e }` and `init(e)` hand on that of `e`. */

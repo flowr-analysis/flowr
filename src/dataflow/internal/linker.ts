@@ -1370,20 +1370,6 @@ export function linkFieldReads(graph: DataflowGraph, accessId: NodeId, fieldDefs
 
 const AssignFormals: readonly BrandedIdentifier[] = ['x', 'value', 'pos', 'envir', 'inherits', 'immediate'];
 
-/** What `fn` writes into an environment one of its free variables holds (`function() e$n <- 5`) is written by the call `id` as well, which runs `fn` by the `chain` of calls in the functions it runs. */
-export function linkFieldWritesThroughCall(graph: DataflowGraph, id: NodeId, fn: DataflowGraphVertexFunctionDefinition, chain: readonly NodeId[], environment: REnvironmentInformation, idMap: AstIdMap): void {
-	for(const { nodeId, name } of fn.subflow.in) {
-		const write = name === undefined ? undefined : fieldAssignmentOf(nodeId, idMap);
-		if(name === undefined || write === undefined || Dataflow.targetsOf(graph, nodeId, EdgeType.Reads).some(t => DfgVertex.isVariableDefinition(graph.getVertex(t)) && !graph.isRoot(t))) {
-			continue;
-		}
-		for(const holder of Resolve.byNameAndType(name, environment, ReferenceType.Variable)?.filter(hasEnvState) ?? []) {
-			linkFieldWritesOnCall(graph, id, fn.id, nodeId, holder.nodeId, holder.envState, idMap);
-			chain.forEach(via => graph.addEdge(write, via, EdgeType.Reads));
-		}
-	}
-}
-
 /** The call writing a field into the environment the symbol `readId` holds: `x$f <- v` (its replacement call) or `assign("f", v, envir = x)`. */
 function fieldAssignmentOf(readId: NodeId, idMap: AstIdMap): NodeId | undefined {
 	const read = idMap.get(readId);

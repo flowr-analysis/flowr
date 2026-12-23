@@ -767,23 +767,8 @@ function keptPromisesOfPackageCall(graph: DataflowGraph, call: DataflowGraphVert
 
 /** Whether the value of `call` may be called after it returned: it is a function, or it flows (through variables, returns, and reads) to where a call takes its function from, as `g` in `g <- f(); g()`. */
 function handsBackCalledValue(graph: DataflowGraph, call: NodeId): boolean {
-	if(Dataflow.targetsOf(graph, call, EdgeType.Returns).some(t => DfgVertex.isFunctionDefinition(graph.getVertex(t)))) {
-		return true;
-	}
-	const seen = new Set<NodeId>([call]);
-	const todo = [call];
-	for(let id = todo.pop(); id !== undefined; id = todo.pop()) {
-		for(const [source, edge] of graph.edgesTo(id)) {
-			if(seen.has(source) || DfEdge.includesType(edge, EdgeType.Argument) || DfEdge.doesNotIncludeType(edge, EdgeType.Reads | EdgeType.DefinedBy | EdgeType.Returns)) {
-				continue;
-			} else if(DfgVertex.isFunctionCall(graph.getVertex(source)) && DfEdge.includesType(edge, EdgeType.Reads)) {
-				return true;
-			}
-			seen.add(source);
-			todo.push(source);
-		}
-	}
-	return false;
+	return Dataflow.targetsOf(graph, call, EdgeType.Returns).some(t => DfgVertex.isFunctionDefinition(graph.getVertex(t)))
+		|| Dataflow.usesOfValue(graph, new Set([call])).some(([by, , edge]) => DfgVertex.isFunctionCall(graph.getVertex(by)) && DfEdge.includesType(edge, EdgeType.Reads) && !DfEdge.includesType(edge, EdgeType.Argument));
 }
 
 /** Whether the promise bound to a parameter may be forced after its call returned: its function does not surely force it, and a closure within the function reads it or it is handed on to a parameter whose promise may. */

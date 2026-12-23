@@ -618,31 +618,26 @@ function adoptSearchPathOf(this: void, target: Environment, source: Environment)
 	return cloned;
 }
 
-/**
- * `target` with the frames around it as `source` knows them: those from the first one both see on, be it the frame of the same function or the global one.
- * The first `own` frames of `target` and the first `skip` of `source` are never shared.
- */
-function adoptOuterFramesOf(this: void, target: REnvironmentInformation, own: number, source: REnvironmentInformation, skip: number): REnvironmentInformation {
-	const known = [...framesOf(source.current)];
-	let kept = 0;
-	for(const frame of framesOf(target.current)) {
-		const at = kept < own ? -1 : known.findIndex((k, i) => i >= skip && (frame.globalEnv ? k.globalEnv : frame.closure !== undefined && k.closure === frame.closure));
-		if(at >= 0) {
-			return known[at] === frame ? target : { current: stackFrames(target.current, kept, known[at]), level: source.level - at + kept };
-		}
-		kept++;
-	}
-	return target;
+/** `env` with the frames `known` in place of its own from the first one they share on, be it the frame of the same function or the global one. */
+function adoptFrames(this: void, env: Environment, known: readonly Environment[]): Environment {
+	const shared = known.find(k => env.globalEnv ? k.globalEnv : env.closure !== undefined && k.closure === env.closure);
+	return shared ?? (env.builtInEnv ? env : withParent(env, adoptFrames(env.parent, known)));
 }
 
-/** The first `count` frames of `top` on top of `base`. */
-function stackFrames(this: void, top: Environment, count: number, base: Environment): Environment {
-	if(count === 0) {
-		return base;
+/** The frame `env` on top of `parent`. */
+function withParent(this: void, env: Environment, parent: Environment): Environment {
+	if(env.parent === parent) {
+		return env;
 	}
-	const frame = top.clone(false);
-	frame.parent = stackFrames(top.parent, count - 1, base);
+	const frame = env.clone(false);
+	frame.parent = parent;
 	return frame;
+}
+
+/** `target` with the frames it shares with `source` as `source` knows them, but for the first `skip` frames of that, which it never shares. */
+function adoptOuterFramesOf(this: void, target: REnvironmentInformation, source: REnvironmentInformation, skip = 0): REnvironmentInformation {
+	const current = adoptFrames(target.current, framesOf(source.current).drop(skip).toArray());
+	return current === target.current ? target : { current, level: framesOf(current).toArray().findIndex(e => e.globalEnv) };
 }
 
 /** The 1-based `search()` position of the entry called `name` (`.GlobalEnv`, `package:x`, or a bare package name), or `undefined` if absent; `package:base` resolves to the built-in env at the bottom if base R is not attached as its own layer. */
@@ -697,6 +692,7 @@ export const REnvironment = {
 	adoptSearchPath:  adoptSearchPathOf,
 	/** Takes over the frames around the environment as another one knows them; see {@link adoptOuterFramesOf}. */
 	adoptOuter:       adoptOuterFramesOf,
+	withParent,
 	/** The `search()` position of a named entry; see {@link searchPositionOf}. */
 	searchPosition:   searchPositionOf,
 	/** The packages on the search path; see {@link attachedPackagesOf}. */

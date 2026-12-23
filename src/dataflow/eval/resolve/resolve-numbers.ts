@@ -52,13 +52,6 @@ function bitwiseShift(fold: (a: number, n: number) => number): (a: number, n: nu
 	return (a: number, n: number) => n >= 0 && n <= 31 ? shift(a, n) : undefined;
 }
 
-/** When a numeric built-in answers with an integer rather than a double */
-enum GivesInteger {
-	Always = 'always',
-	/** for operands which are all integers or logicals */
-	ForIntegers = 'for-integers'
-}
-
 /**
  * One entry of the {@link NumericFns} registry: the parameters R declares, in order, and how to fold them.
  *
@@ -68,11 +61,11 @@ enum GivesInteger {
  */
 export interface NumericFn {
 	/** the parameter names, in the order R declares them; an argument matching none of them stops the fold */
-	readonly params: readonly string[];
+	readonly params:   readonly string[];
 	/** the fold over the supplied operands, in declaration order */
-	readonly fold:   (...args: number[]) => number | undefined;
-	/** when the result is an integer, it is a double if left out */
-	readonly gives?: GivesInteger;
+	readonly fold:     (...args: number[]) => number | undefined;
+	/** whether R answers with an integer (`1L`), which has methods of its own, rather than a double: always, or if all operands are integers */
+	readonly integer?: true | 'of integers';
 }
 
 /**
@@ -86,16 +79,16 @@ export interface NumericFn {
  */
 export const NumericFns = {
 	/* the arithmetic operators; `+` and `-` fold their unary form as well, which is why `e2` may be missing */
-	'+':        { params: ['e1', 'e2'], fold: (a: number, b?: number) => b === undefined ? a : a + b, gives: GivesInteger.ForIntegers },
-	'-':        { params: ['e1', 'e2'], fold: (a: number, b?: number) => b === undefined ? -a : a - b, gives: GivesInteger.ForIntegers },
-	'*':        { params: ['e1', 'e2'], fold: (a: number, b: number) => a * b, gives: GivesInteger.ForIntegers },
+	'+':        { params: ['e1', 'e2'], fold: (a: number, b?: number) => b === undefined ? a : a + b, integer: 'of integers' },
+	'-':        { params: ['e1', 'e2'], fold: (a: number, b?: number) => b === undefined ? -a : a - b, integer: 'of integers' },
+	'*':        { params: ['e1', 'e2'], fold: (a: number, b: number) => a * b, integer: 'of integers' },
 	'/':        { params: ['e1', 'e2'], fold: (a: number, b: number) => a / b },
 	'^':        { params: ['e1', 'e2'], fold: (a: number, b: number) => a ** b },
 	'**':       { params: ['e1', 'e2'], fold: (a: number, b: number) => a ** b },
-	'%%':       { params: ['e1', 'e2'], fold: mod, gives: GivesInteger.ForIntegers },
-	'%/%':      { params: ['e1', 'e2'], fold: (a: number, b: number) => Math.round((a - mod(a, b)) / b), gives: GivesInteger.ForIntegers },
+	'%%':       { params: ['e1', 'e2'], fold: mod, integer: 'of integers' },
+	'%/%':      { params: ['e1', 'e2'], fold: (a: number, b: number) => Math.round((a - mod(a, b)) / b), integer: 'of integers' },
 	/* rounding, each under the parameter names R documents */
-	abs:        { params: ['x'], fold: Math.abs, gives: GivesInteger.ForIntegers },
+	abs:        { params: ['x'], fold: Math.abs, integer: 'of integers' },
 	sqrt:       { params: ['x'], fold: Math.sqrt },
 	floor:      { params: ['x'], fold: Math.floor },
 	ceiling:    { params: ['x'], fold: Math.ceil },
@@ -125,12 +118,12 @@ export const NumericFns = {
 	acosh:      { params: ['x'], fold: Math.acosh },
 	atanh:      { params: ['x'], fold: Math.atanh },
 	/* bit twiddling, which R defines on the 32-bit integers, see `bitwise` for what falls outside of them */
-	bitwAnd:    { params: ['a', 'b'], fold: bitwise((a: number, b: number) => a & b), gives: GivesInteger.Always },
-	bitwOr:     { params: ['a', 'b'], fold: bitwise((a: number, b: number) => a | b), gives: GivesInteger.Always },
-	bitwXor:    { params: ['a', 'b'], fold: bitwise((a: number, b: number) => a ^ b), gives: GivesInteger.Always },
-	bitwNot:    { params: ['a'], fold: bitwise((a: number) => ~a), gives: GivesInteger.Always },
-	bitwShiftL: { params: ['a', 'n'], fold: bitwiseShift((a: number, n: number) => a << n), gives: GivesInteger.Always },
-	bitwShiftR: { params: ['a', 'n'], fold: bitwiseShift((a: number, n: number) => a >>> n), gives: GivesInteger.Always }
+	bitwAnd:    { params: ['a', 'b'], fold: bitwise((a: number, b: number) => a & b), integer: true },
+	bitwOr:     { params: ['a', 'b'], fold: bitwise((a: number, b: number) => a | b), integer: true },
+	bitwXor:    { params: ['a', 'b'], fold: bitwise((a: number, b: number) => a ^ b), integer: true },
+	bitwNot:    { params: ['a'], fold: bitwise((a: number) => ~a), integer: true },
+	bitwShiftL: { params: ['a', 'n'], fold: bitwiseShift((a: number, n: number) => a << n), integer: true },
+	bitwShiftR: { params: ['a', 'n'], fold: bitwiseShift((a: number, n: number) => a >>> n), integer: true }
 } as const satisfies Record<string, NumericFn>;
 
 /** an operand as the folds take it: one number, or a vector of them to map over */
@@ -220,7 +213,7 @@ export function resolveAsNumeric(this: void, args: BuiltInEvalHandlerArgs): Valu
 		operands.push(value);
 	}
 	const folded = apply(fn.fold, operands.map(o => o.value));
-	const integers = fn.gives === GivesInteger.Always || (fn.gives === GivesInteger.ForIntegers && operands.every(o => o.integers));
+	const integers = fn.integer === true || (fn.integer === 'of integers' && operands.every(o => o.integers));
 	/* R answers `NA` for an integer out of range */
 	if(folded === undefined || ![folded].flat().every(n => Number.isFinite(n) && (!integers || Math.abs(n) <= IntegerMax))) {
 		return Top;

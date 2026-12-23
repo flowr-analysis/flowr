@@ -131,7 +131,7 @@ export function evaluateInEnvir<OtherInfo>(
 		const evaluatedIn = envir.envirData.environment;
 		const own = evaluatedIn.current;
 		/* whatever the expression binds or attaches around the environment stays for the caller */
-		const environment = REnvironment.adoptOuter(data.environment, 0, dfExpr.environment, envir.stack === undefined ? 1 : 0);
+		const environment = REnvironment.adoptOuter(data.environment, dfExpr.environment, envir.stack === undefined ? 1 : 0);
 		const idMap = data.completeAst.idMap;
 		/* a function the environment binds itself, as an active binding is, is looked up there: `evalq(a, e)` runs the `a` of `e` */
 		function boundInEnvir(ref: IdentifierReference) {

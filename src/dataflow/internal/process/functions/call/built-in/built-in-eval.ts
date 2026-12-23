@@ -13,7 +13,7 @@ import {
 	EmptyArgument
 } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
-import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
 import { expensiveTrace } from '../../../../../../util/log';
 import { expressionsWithin, mergeSourced, sourceRequest } from './built-in-source';
@@ -298,7 +298,8 @@ function handedOver<OtherInfo>(arg: PotentiallyEmptyRArgument<OtherInfo & Parent
 	return { nodeId: arg.info.id, valueId: arg.value?.info.id, name: arg.name.content, cds: undefined, type: ReferenceType.Argument };
 }
 
-function resolveEvalToCode<OtherInfo>(evalArgument: RNode<OtherInfo & ParentInformation>, config: { includeFunctionCall?: boolean, supportFunctionCall?: boolean }, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): string[] | undefined {
+/** The strings holding the code `evalArgument` evaluates to; within the value of the definition `boundTo`, a name means what was bound before it (`cl <- cl[1]`). */
+function resolveEvalToCode<OtherInfo>(evalArgument: RNode<OtherInfo & ParentInformation>, config: { includeFunctionCall?: boolean, supportFunctionCall?: boolean }, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, boundTo?: NodeId): string[] | undefined {
 	const val = pipedCall(evalArgument, data) ?? evalArgument;
 
 	if(config.supportFunctionCall) {
@@ -320,7 +321,7 @@ function resolveEvalToCode<OtherInfo>(evalArgument: RNode<OtherInfo & ParentInfo
 			/* both parse their string, like `parse(text = s)` */
 			return getAsString(RFunctionCall.soleArgument(val.arguments)?.value, data);
 		} else if(RAccess.isIndex(val) && val.access.length === 1) {
-			const code = resolveEvalToCode(val.accessed, config, data)?.map(c => expressionsWithin(c, data));
+			const code = resolveEvalToCode(val.accessed, config, data, boundTo)?.map(c => expressionsWithin(c, data));
 			const access = RArgument.valueOf(val.access[0]);
 			const index = access === undefined ? undefined : NodeValue.soleOf(access.info.id, data);
 			const at = index === undefined ? undefined : RValue.numberOf(index);
@@ -330,8 +331,9 @@ function resolveEvalToCode<OtherInfo>(evalArgument: RNode<OtherInfo & ParentInfo
 		} else if(RSymbol.is(val)) {
 			/* `nm <- as.name("w"); eval(nm)`: a name bound once to code we can read is that code */
 			const defs = Resolve.byName(val.content, data.environment);
-			const source = defs?.length === 1 ? boundValueOf(defs[0].nodeId, data) : undefined;
-			return source === undefined || RSymbol.is(source) ? undefined : resolveEvalToCode(source, config, data);
+			const def = defs?.length === 1 && (boundTo === undefined || NodeId.compare(defs[0].nodeId, boundTo) < 0) ? defs[0].nodeId : undefined;
+			const source = def === undefined ? undefined : boundValueOf(def, data);
+			return source === undefined || RSymbol.is(source) ? undefined : resolveEvalToCode(source, config, data, def);
 		} else {
 			return undefined;
 		}

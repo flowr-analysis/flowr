@@ -19,6 +19,9 @@ const groups: Readonly<Record<string, readonly TransitivityCase[]>> = {
 		{ name: 'RC alias', code: 'A <- setRefClass("A", fields = list(v = "numeric"))\na <- A$new(v = 1)\nb <- a\nb$v <- 8\nprint(a$v)' },
 		{ name: 'RC callSuper', code: 'A <- setRefClass("A", methods = list(f = function() 1))\nB <- setRefClass("B", contains = "A", methods = list(f = function() callSuper() + 5))\nprint(B$new()$f())' },
 		{ name: 'env alias', code: 'e <- new.env()\ne$v <- 1\np <- e\np$v <- 9\nprint(e$v)' },
+		{ name: 'env in a list written by its name', code: 'e <- new.env()\ne$x <- 1\nl <- list(a = e)\ne$x <- 2\nprint(l$a$x)' },
+		{ name: 'env put into a list written by its name', code: 'e <- new.env()\nl <- list()\nl$a <- e\ne$x <- 2\nprint(l$a$x)' },
+		{ name: 'env put into an env written by its name', code: 'e <- new.env()\ni <- new.env()\ne$inner <- i\ni$v <- 3\nprint(e$inner$v)' },
 		{ name: 'env passed to fn', code: 'e <- new.env()\ne$v <- 1\nbump <- function(x) x$v <- x$v + 1\nbump(e)\nprint(e$v)' },
 		{ name: 'unknown object alias', code: 'mk <- function() { r <- new.env(); r$v <- 1; r }\no <- mk()\np <- o\np$v <- 9\nprint(o$v)' },
 		{ name: 'environment as object', code: 'mk <- function() { e <- new.env(); e$v <- 1; e }\no <- mk()\nset <- function(x) x$v <- 5\nset(o)\nprint(o$v)' },
@@ -40,6 +43,8 @@ const groups: Readonly<Record<string, readonly TransitivityCase[]>> = {
 		{ name: 'data.table in an environment', code: 'library(data.table)\nd <- data.table(a = 1:2)\ne <- new.env()\ne$d <- d\ne$d[, z := 1L]\nprint(e$d$z)', sigdb: true },
 		{ name: 'data.table in a list changed in function', code: 'library(data.table)\nd <- data.table(a = 1:2)\nl <- list(d = d)\nupd <- function(x) x$d[, z := 1L]\ninvisible(upd(l))\nprint(l$d$z)', sigdb: true },
 		{ name: 'data.table in a list set in function', code: 'library(data.table)\nd <- data.table(a = 1:2)\nl <- list(d = d)\nupd <- function(x) set(x$d, j = "z", value = 1L)\ninvisible(upd(l))\nprint(l$d$z)', sigdb: true },
+		{ name: 'data.table made of an element of a list', code: 'library(data.table)\nl <- list(d = data.frame(a = 2:1))\nsetDT(l$d)\nprint(class(l$d))', sigdb: true },
+		{ name: 'data.table in a list made a data frame', code: 'library(data.table)\nl <- list(d = data.table(a = 2:1))\nsetDF(l$d)\nprint(class(l$d))', sigdb: true },
 		{ name: 'data.table in a list set to a variable', code: 'library(data.table)\nd <- data.table(a = 1:2)\nl <- list(d = d)\nk <- 1\nv <- 5L\nset(l[[k]], j = "a", value = v)\nprint(l$d$a)', sigdb: true },
 		{ name: 'data.table changed in a chain', code: 'library(data.table)\nd <- data.table(a = 1:2)\nd[, x := 1L][, y := 2L][, z := 3L]\nprint(d$z)', sigdb: true },
 		{ name: 'data.table subset changed in a chain', code: 'library(data.table)\nd <- data.table(a = 1:2)\ne <- d[a > 1][, z := 3L]\nprint(d$a)', sigdb: true, dropped: 'z :=' },
@@ -49,6 +54,8 @@ const groups: Readonly<Record<string, readonly TransitivityCase[]>> = {
 		{ name: 'data.table set by mapply', code: 'library(data.table)\nd <- data.table(a = 1:2)\ninvisible(mapply(set, list(d), j = "a", value = 0L))\nprint(d$a)', sigdb: true }
 	],
 	'Slices through replacements, evaluation, and files': [
+		{ name: 'eval of code cut from itself', code: 'k <- 1\ncl <- expression(k <- 2, 1)\ncl <- cl[1]\neval(cl)\nprint(k)' },
+		{ name: 'eval of code cut from a name bound again', code: 'x <- 7\na <- parse(text = "x <- 1")\nb <- a[1]\na <- parse(text = "y <- 5")\neval(b)\nprint(x)' },
 		{ name: 'mget loop names', code: 'v1 <- 1\nv2 <- 2\nprint(unlist(mget(paste0("v", 1:2))))' }
 	],
 	'Lookups of names known only at runtime': [

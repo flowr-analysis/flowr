@@ -1,3 +1,8 @@
+import { findReturnsEnvState, identifyHeld, resolveSymbolToEnvir  } from './built-in-envir-utils';
+import { Resolve } from '../../../../../environments/resolve-helper';
+import { ReferenceType, type BrandedIdentifier, type EnvHolderDefinition, Identifier  } from '../../../../../environments/identifier';
+import type { DataflowGraph } from '../../../../../graph/graph';
+import type { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import type { DataflowProcessorInformation } from '../../../../../processor';
 import type { DataflowInformation } from '../../../../../info';
 import { processKnownFunctionCall } from '../known-call-handling';
@@ -9,9 +14,7 @@ import { BuiltInProcName } from '../../../../../environments/built-in-proc-name'
 import { Environment, type REnvironmentInformation, REnvironment } from '../../../../../environments/environment';
 import { DfgVertex } from '../../../../../graph/vertex';
 import { RNull } from '../../../../../../r-bridge/lang-4.x/convert-values';
-import { identifyHeld, resolveSymbolToEnvir } from './built-in-envir-utils';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
-import { type BrandedIdentifier, type EnvHolderDefinition, Identifier } from '../../../../../environments/identifier';
 
 const EmptyParentEnvFunctions = new Set<BrandedIdentifier>(['emptyenv', 'baseenv']);
 
@@ -114,4 +117,14 @@ export function createFreshEnvState(
 		}
 	}
 	return REnvironment.pushLocal(data.environment);
+}
+
+/** The environment the call `node` makes: that of `new.env()`, or the one the function of the program it calls returns. */
+export function environmentMadeBy(node: RNode<ParentInformation> | undefined, data: Pick<DataflowProcessorInformation<never>, 'environment'>, graph?: DataflowGraph): REnvironmentInformation | undefined {
+	if(!RFunctionCall.isNamed(node)) {
+		return undefined;
+	}
+	const called = Resolve.byNameAndType(node.functionName.content, data.environment, ReferenceType.Function);
+	return called?.some(d => d.type === ReferenceType.BuiltInFunction && d.processorName === BuiltInProcName.NewEnv)
+		? createFreshEnvState(data, graph && { graph, entryPoint: node.info.id }) : findReturnsEnvState(called);
 }

@@ -358,14 +358,38 @@ function enclosingFrameHolders(name: Identifier, environment: REnvironmentInform
 	return defs?.length && defs.every(d => hasEnvState(d) && isEnclosingFrame(d.envState)) ? defs : undefined;
 }
 
-/** What the field `node` of a tracked list or environment holds, `root` being the state of the variable its accesses start at, for an environment a variable holds as well as that variable tracks it now. */
-function fieldHeldAt(node: RNode<ParentInformation>, environment: REnvironmentInformation, root: REnvironmentInformation | undefined): EnvHolderDefinition | undefined {
-	if(!RAccess.is(node) || node.access.length !== 1) {
+/** A read of `field` in what `container` holds. */
+interface FieldRead {
+	readonly container: RNode<ParentInformation> | undefined
+	readonly field:     string | undefined
+}
+
+/** Read the field they are given the name of. */
+const FieldReaders: ReadonlySet<BrandedIdentifier> = new Set(['get', 'get0']);
+
+/** The field `node` reads if it is written as such: `x$f`, `x[["f"]]`, or `get("f", envir = x)`. */
+function fieldReadBy(node: RNode<ParentInformation> | undefined, environment: REnvironmentInformation): FieldRead | undefined {
+	if(RAccess.is(node)) {
+		return node.access.length !== 1 || node.operator === '[' ? undefined
+			: { container: node.accessed, field: accessedFieldName(RArgument.valueOf(node.access[0]), RAccess.isNamed(node)) };
+	} else if(!RFunctionCall.isNamed(node, FieldReaders) || !Resolve.isBuiltIn(node.functionName.content, environment, ReferenceType.Function)) {
 		return undefined;
 	}
-	const field = accessedFieldName(RArgument.valueOf(node.access[0]), RAccess.isNamed(node));
-	const container = RSymbol.is(node.accessed) ? root : fieldHeldAt(node.accessed, environment, root)?.envState;
-	const held = field === undefined ? undefined : container?.current.lookup(field);
+	const container = RArgument.valueOf(RArgument.findNamed(node.arguments, 'envir') ?? node.arguments[1]);
+	return container === undefined ? undefined : { container, field: accessedFieldName(RArgument.valueOf(node.arguments[0]), false) };
+}
+
+/** The variable the fields `node` reads start at, `l` for `l$a$b`, `undefined` if it reads none. */
+export function rootOfField(node: RNode<ParentInformation> | undefined, environment: REnvironmentInformation): RSymbol<ParentInformation> | undefined {
+	const container = fieldReadBy(node, environment)?.container;
+	return RSymbol.is(container) ? container : container && rootOfField(container, environment);
+}
+
+/** What the field `node` of a tracked list or environment holds, `root` being the state of the variable its accesses start at, for an environment a variable holds as well as that variable tracks it now. */
+function fieldHeldAt(node: RNode<ParentInformation>, environment: REnvironmentInformation, root: REnvironmentInformation | undefined): EnvHolderDefinition | undefined {
+	const { container, field } = fieldReadBy(node, environment) ?? {};
+	const state = container === undefined || RSymbol.is(container) ? root : fieldHeldAt(container, environment, root)?.envState;
+	const held = field === undefined ? undefined : state?.current.lookup(field);
 	const definition = held?.length === 1 ? held[0] : undefined;
 	return definition?.name === undefined || !hasEnvState(definition) ? undefined
 		: definition.envId === undefined ? definition as EnvHolderDefinition : holdersOf(environment, definition as EnvHolderDefinition)[1];
@@ -380,11 +404,8 @@ export function environmentInField(node: RNode<ParentInformation>, environment: 
 
 /** The environment the field `node` of a tracked list or environment holds (`l$env`), as the variables holding it track it now. */
 export function fieldEnvirResolution<OtherInfo>(node: RNode<OtherInfo & ParentInformation> | undefined, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): EnvirResolution<OtherInfo> | undefined {
-	let root = node;
-	while(RAccess.is(root)) {
-		root = root.accessed;
-	}
-	const holder = node === undefined || node === root || !RSymbol.is(root) ? undefined : environmentInField(node, data.environment, resolveSymbolToEnvir(root.content, root.info.id, data)?.envDef.envState);
+	const root = rootOfField(node, data.environment);
+	const holder = node === undefined || root === undefined ? undefined : environmentInField(node, data.environment, resolveSymbolToEnvir(root.content, root.info.id, data)?.envDef.envState);
 	return node === undefined || holder === undefined ? undefined : envirOf(resolveDefsToEnvirResolution([holder], node.info.id, data));
 }
 
@@ -412,12 +433,37 @@ export function identifyHeld(environment: REnvironmentInformation, holder: Ident
 	return { current, level: environment.level };
 }
 
-/** Names every object the elements of the tracked list `list` hold, see {@link identifyHeld}. */
-export function identifyElements(environment: REnvironmentInformation, list: REnvironmentInformation): REnvironmentInformation {
-	for(const element of [...list.current.memory.values()].flat().filter(hasEnvState)) {
-		environment = element.envId === undefined ? identifyElements(environment, element.envState) : identifyHeld(environment, holdersOf(environment, element as EnvHolderDefinition)[1]);
+/** Names the object `element`, a field or an element of a list, holds, see {@link identifyHeld}. If no variable holds it (`e$x <- new.env()`, or what a function made), one no program can name does from the call `at` on, so its writes are tracked like those of any other. */
+export function identifyElement<Def extends IdentifierDefinition>(environment: REnvironmentInformation, element: Def, at: NodeId): [REnvironmentInformation, Def] {
+	if(!hasEnvState(element)) {
+		return [environment, element];
+	} else if(element.envState.current.list === true) {
+		const [around, envState] = identifyElements(environment, element.envState, at);
+		return [around, { ...element, envState }];
 	}
-	return environment;
+	const holder = holdersOf(environment, element as EnvHolderDefinition)[1];
+	if(holder !== undefined) {
+		return [identifyHeld(environment, holder), element];
+	}
+	const envId = `${element.envId ?? element.nodeId}@${at}`;
+	const [around, envState] = identifyElements(environment, element.envState, at);
+	const named = { ...element, envId, envState };
+	return [holdersOf(around, named as EnvHolderDefinition).length > 1 ? around : REnvironment.define({ ...named, name: Identifier.make(`\0${envId}`), definedAt: at }, false, around), named];
+}
+
+/** Names every object the elements of the tracked list or environment `state` hold, see {@link identifyElement}. */
+export function identifyElements(environment: REnvironmentInformation, state: REnvironmentInformation, at: NodeId): [REnvironmentInformation, REnvironmentInformation] {
+	const current = state.current.clone(false);
+	for(const [name, elements] of state.current.memory) {
+		if(elements.some(hasEnvState)) {
+			current.writableMemory.set(name, elements.map(e => {
+				const [around, element] = identifyElement(environment, e, at);
+				environment = around;
+				return element;
+			}));
+		}
+	}
+	return [environment, { current, level: state.level }];
 }
 
 function writtenDefinitionsOf(result: DataflowInformation, definedAt?: NodeId): readonly NamedInGraphIdentifierDefinition[] {
@@ -431,7 +477,7 @@ export function holdersOf(environment: REnvironmentInformation, envDef: EnvHolde
 		for(const defs of env.memory.values()) {
 			for(const def of defs as readonly InGraphIdentifierDefinition[]) {
 				/* a copy (`g <- e`) holds the same environment object, even once one of them saw a write, as does the variable it was copied from */
-				if((def.envState === envDef.envState || (def.envId !== undefined && def.envId === envDef.envId) || def.nodeId === envDef.envId) && def.name !== undefined && def.nodeId !== envDef.nodeId) {
+				if((def.envState === envDef.envState || (def.envId !== undefined && def.envId === envDef.envId) || def.nodeId === envDef.envId) && def.name !== undefined && (def.nodeId !== envDef.nodeId || def.name !== envDef.name)) {
 					holders.push(def as EnvHolderDefinition);
 				}
 			}

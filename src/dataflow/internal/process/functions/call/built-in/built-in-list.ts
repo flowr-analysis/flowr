@@ -6,6 +6,8 @@ import type { DataflowProcessorInformation } from '../../../../../processor';
 import { hasEnvState, Identifier, ReferenceType, type InGraphReferenceType } from '../../../../../environments/identifier';
 import { type REnvironmentInformation, REnvironment } from '../../../../../environments/environment';
 import { Resolve } from '../../../../../environments/resolve-helper';
+import type { DataflowGraph } from '../../../../../graph/graph';
+import { environmentMadeBy } from './built-in-new-env';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 
@@ -27,7 +29,8 @@ export function holdsFunction<OtherInfo>(
 export function resolveListToEnvState<OtherInfo>(
 	source: RNode<OtherInfo & ParentInformation>,
 	data:   Pick<DataflowProcessorInformation<never>, 'environment'>,
-	values  = false
+	values  = false,
+	graph?: DataflowGraph
 ): REnvironmentInformation | undefined {
 	if(!RFunctionCall.isNamed(source)) {
 		return undefined;
@@ -44,11 +47,12 @@ export function resolveListToEnvState<OtherInfo>(
 		const isFn = holdsFunction(value, data.environment);
 		const held = RSymbol.is(value) ? Resolve.byNameAndType(value.content, data.environment, ReferenceType.Variable) : undefined;
 		const holder = held?.length === 1 && hasEnvState(held[0]) ? held[0] : undefined;
-		const nested = holder === undefined && RFunctionCall.isNamed(value, 'list') && Resolve.isBuiltIn(value.functionName.content, data.environment, ReferenceType.Function) ? resolveListToEnvState(value, data, values) : undefined;
+		const nested = holder === undefined && RFunctionCall.isNamed(value, 'list') && Resolve.isBuiltIn(value.functionName.content, data.environment, ReferenceType.Function) ? resolveListToEnvState(value, data, values, graph) : undefined;
 		if(nested !== undefined) {
 			nested.current.list = true;
 		}
-		if(!isFn && !values && holder === undefined && nested === undefined) {
+		const made = holder === undefined && nested === undefined && graph !== undefined ? environmentMadeBy(value, data, graph) : undefined;
+		if(!isFn && !values && holder === undefined && nested === undefined && made === undefined) {
 			continue;
 		}
 		const definition = {
@@ -56,7 +60,7 @@ export function resolveListToEnvState<OtherInfo>(
 			nodeId:    value.info.id,
 			definedAt: value.info.id,
 			cds:       undefined,
-			...holder !== undefined ? { envState: holder.envState, envId: holder.envId ?? holder.nodeId } : nested === undefined ? {} : { envState: nested }
+			...holder !== undefined ? { envState: holder.envState, envId: holder.envId ?? holder.nodeId } : nested === undefined && made === undefined ? {} : { envState: nested ?? made }
 		};
 		for(const name of [arg.name?.content, Identifier.make(String(position))]) {
 			if(name !== undefined) {

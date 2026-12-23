@@ -31,7 +31,7 @@ import { recordFound } from '../../../../linker';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../../../../project/context/flowr-analyzer-context';
 import { StackEnvKind } from '../../../../../environments/default-builtin-config/shared-configs';
 import { callerGenerationsOf, stackEnvKindOf } from './built-in-stack-env';
-import { environmentInField, EnvironmentProducers, holdsValueOf, MaxObjectDepth, rebindAliases, rebindHolders, seenFrom } from './built-in-envir-utils';
+import { environmentInField, rootOfField, EnvironmentProducers, holdsValueOf, MaxObjectDepth, rebindAliases, rebindHolders, seenFrom } from './built-in-envir-utils';
 import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RAccess } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { noteOwnMethod } from './built-in-expression-list';
@@ -408,7 +408,7 @@ function environmentsAt(id: NodeId, run: Run | undefined, ast: Pick<Run, 'graph'
 		return source.run === undefined ? environmentsHanded(source.node, environment, ast.graph)
 			: seesAsCall(source.node, source.run, environment) ? environmentsNamed(source.node, environment) : undefined;
 	}
-	const root = RAccess.is(source.node) ? rootOf(source.node) : undefined;
+	const root = rootOfField(source.node, environment);
 	const container = root === undefined ? undefined : sourceIn(root.info.id, source.run, ast);
 	if(container === undefined) {
 		return undefined;

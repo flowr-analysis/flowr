@@ -68,9 +68,10 @@ export class FlowrRMarkdownFile extends FlowrFile {
 		this.postProcessCodeBlocks();
 		const defaults = globalChunkOptions(this.data.options);
 		const cells = this.executableCells;
-		this.mergedCode = spliceInlineCode(restoreBlocksWithoutMd(cells, countNewlines(raw)), this.data.inline);
-		const starts = startLinesOf(cells);
-		for(const [i, cell] of cells.entries()) {
+		const code = withInlineCode(cells, this.data.inline);
+		this.mergedCode = restoreBlocksWithoutMd(code, countNewlines(raw));
+		const starts = startLinesOf(code);
+		for(const [i, cell] of code.entries()) {
 			const child = this.childFiles.get(cell);
 			for(let line = 0; line <= countNewlines(cell.code); line++) {
 				if(child === undefined ? continuesAfterError(cell, defaults) : child.continuesAfterErrorAt(line + 1)) {
@@ -312,7 +313,11 @@ export function parseRMarkdownFile(raw: string): RmdInfo {
 			blocks.push({ code: node.literal, options, header: node.info, startpos: { line: node.sourcepos[0][0] + 1, col: 0 } });
 		}
 	}
-	blocks.push(...parseHiddenChunks(raw, blocks));
+	const hidden = parseHiddenChunks(raw, blocks);
+	for(const { code, startpos } of hidden) {
+		code.split('\n').forEach((_, at) => codeLines.add(startpos.line + at));
+	}
+	blocks.push(...hidden);
 	blocks.push(...parseIncludeShortcodes(raw));
 	blocks.sort((a, b) => a.startpos.line - b.startpos.line);
 	return { blocks, inline: parseInlineCode(raw, codeLines), options: typeof frontmatter === 'object' && frontmatter !== null ? frontmatter : {} };
@@ -330,19 +335,17 @@ function parseInlineCode(raw: string, codeLines: ReadonlySet<number>): InlineCod
 	})));
 }
 
-/** Puts the inline code into the lines of `code` it stands in (which hold no code but that), each at its column. */
-export function spliceInlineCode(code: string, inline: readonly InlineCode[]): string {
-	if(inline.length === 0) {
-		return code;
-	}
-	const lines = code.split('\n');
-	for(const { code: expr, line, col } of inline) {
-		const current = lines[line - 1] ?? '';
+/** The `cells` with the inline code between them, that of a line as a block of its own with each expression at its column. */
+export function withInlineCode(cells: readonly CodeBlock[], inline: readonly InlineCode[]): CodeBlock[] {
+	const lines = new Map<number, string>();
+	for(const { code, line, col } of inline) {
+		const current = lines.get(line);
 		/* several on one line are separate statements, so all but the first follow a `;` */
-		const sep = current.trim() === '' ? '' : ';';
-		lines[line - 1] = current + sep + ' '.repeat(Math.max(0, col - 1 - current.length - sep.length)) + expr;
+		const before = current === undefined ? '' : `${current};`;
+		lines.set(line, before.padEnd(col - 1) + code);
 	}
-	return lines.join('\n');
+	const blocks = [...lines].map(([line, code]) => ({ code: `${code}\n`, options: new Map<string, string>(), header: '', startpos: { line, col: 0 } }));
+	return [...cells, ...blocks].sort((a, b) => a.startpos.line - b.startpos.line);
 }
 
 /** knitr's lines opening and closing a chunk of R Markdown (`all_patterns$md`), which it finds wherever they stand */

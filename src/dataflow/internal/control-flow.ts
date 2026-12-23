@@ -127,6 +127,8 @@ export const ControlFlow = {
 				graph.addEdge(exit.nodeId, target, EdgeType.FlowEdge);
 				if(kind === ExitPointType.Break) {
 					graph.addEdge(target, exit.jump ?? exit.nodeId, EdgeType.Reads);
+					/* a `break` as the whole body is marked like the body is */
+					graph.removeEdgeType(target, exit.jump ?? exit.nodeId, EdgeType.NonStandardEvaluation);
 				}
 			}
 		}

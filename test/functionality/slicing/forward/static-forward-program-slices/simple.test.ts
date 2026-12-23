@@ -245,5 +245,11 @@ plot(b$v)`;
 		assertSlicedF(label('global changed by the affected call', [...caps, 'super-left-assignment']),
 			shell, 'x <- 1\nf <- function(a) { s <<- a; 5 }\nk <- function() s\ny <- f(x)\nprint(k())', ['1@x'], 'x <- 1\nf <- function(a) {\n        s <<- a\n        5\n    }\nk <- function() s\ny <- f(x)\nprint(k())',
 			{ expectedOutput: '[1] 1', expectedSliceOutput: '[1] 1' });
+		assertSlicedF(label('global carried into a later call', [...caps, 'super-left-assignment']),
+			shell, 'x <- 5\nn <- 0\nadd <- function(k) n <<- n + k\nadd(x)\nadd(2)\nprint(n)', ['1@x'], 'x <- 5\nadd <- function(k) n <<- n + k\nadd(x)\nadd(2)\nprint(n)');
+		assertSlicedF(label('state of a closure carried into a later call', [...caps, 'super-left-assignment', 'closures']),
+			shell, 'x <- 5\nmk <- function() { n <- 0; function(k) { n <<- n + k; n } }\nadd <- mk()\nadd(x)\nprint(add(2))', ['1@x'], 'x <- 5\nmk <- function() { function(k) {\n        n <<- n + k\n        n\n    } }\nadd <- mk()\nadd(x)\nprint(add(2))');
+		assertSlicedF(label('global only overwritten by a later call', [...caps, 'super-left-assignment']),
+			shell, 'x <- 5\nset <- function(k) n <<- k\nset(x)\nset(2)\nprint(n)', ['1@x'], 'x <- 5\nset <- function(k) n <<- k\nset(x)\nprint(n)');
 	});
 }));

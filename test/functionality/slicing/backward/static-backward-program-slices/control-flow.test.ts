@@ -540,10 +540,47 @@ describe('Control flow checked against R', withTreeSitter(parser => {
 			['break', 's <- 0\nwhile({ s <- s + 1; TRUE }) {\n  z <- 3\n  if(s > 4) break\n}\nprint(s)', 'z <- 3'],
 			['break on another variable', 's <- 0\nt <- 0\nwhile((s <- s + 1) < 9) {\n  t <- t + 2\n  if(t > 4) break\n}\nprint(s)'],
 			['return', 's <- 0\ng <- function() {\n  while({ s <<- s + 1; TRUE }) if(s > 4) return(invisible(1))\n}\ng()\nprint(s)'],
+			['break as the whole body', 's <- 0\nwhile({ s <- s + 1; TRUE }) break\nprint(s)'],
+			['break as the whole body of a for loop', 'for(i in 1:3) break\nprint(i)'],
+			['break as the whole body of an inner loop', 's <- 0\nwhile(TRUE) {\n  s <- s + 1\n  while({ s <- s + 1; TRUE }) break\n  if(s > 6) break\n}\nprint(s)'],
 			['next', 's <- 0\nwhile({ s <- s + 1; s < 9 }) if(s %% 2 == 0) next\nprint(s)', 'next']
 		];
 		for(const [name, code, dropped] of loops) {
 			assertSliceMatchesR(parser, name, code, { dropped });
+		}
+	});
+
+	describe('What is printed as written keeps what it reads', () => {
+		const written: readonly (readonly [name: string, code: string, dropped?: string])[] = [
+			['condition of a while', 'k <- 3\ni <- 0\nwhile({ k; i < 2 }) i <- i + 1\nprint(i)'],
+			['what the condition of a while changes', 'i <- 0\nn <- 0\nwhile({ n <- n + 1; i < 2 }) i <- i + 1\nprint(i)'],
+			['condition of an if', 'k <- 3\nr <- 0\nif({ i <- k; r < 4 }) r <- 1\nprint(r)'],
+			['operand of a condition', 'k <- 3\nr <- 0\nif(r < 4 && { i <- k; TRUE }) r <- 1\nprint(r)'],
+			['vector of a for', 'k <- 3\ns <- 0\nfor(i in { k; 1:2 }) s <- s + i\nprint(s)'],
+			['index', 'k <- 3\nx <- c(4, 5)\nprint(x[{ k; 2 }])'],
+			['operand', 'k <- 3\ny <- !{ k; FALSE }\nprint(y)'],
+			['call within an argument', 'a <- 1\nv <- 1\ninvisible(try({\n  b <- a\n  v[3] <- 1\n}))\nprint(v)'],
+			['if within an argument', 'v <- 3\nf <- function(x) x\nb <- f(if(TRUE) { a <- v; 1 })\nprint(b)'],
+			['function handed to an anonymous function', 'k <- 3\ny <- (function(g) g())(function() { z <- k; 2 })\nprint(y)'],
+			['never evaluated argument', 'k <- 3\nf <- function(x) 1\ny <- f(max({ k; 2 }))\nprint(y)', 'k <- 3'],
+			['if within a block', 'v <- 3\nlocal({\n  if(TRUE) { a <- v; b <<- 1 }\n})\nprint(b)', 'a <- v'],
+			['loop within a block', 'v <- 3\nk <- 0\nlocal({\n  while(k < 2) { a <- v; k <<- k + 1 }\n})\nprint(k)', 'a <- v'],
+			['if within a block with a handler', 'v <- 3\nx <- tryCatch({ if(TRUE) { a <- v; 1 } }, error = function(e) 0)\nprint(x)', 'a <- v']
+		];
+		for(const [name, code, dropped] of written) {
+			assertSliceMatchesR(parser, name, code, { dropped });
+		}
+	});
+
+	describe('An error in an argument is only raised if the argument is evaluated', () => {
+		const fails = 'g <- function(n) if(n > 5) stop("a") else stop("b")\n';
+		for(const [name, code] of [
+			['never evaluated', 'id <- function(x) invisible(5)\nid(g(3))\ny <- 2\nprint(y)'],
+			['evaluated under a condition', 'id <- function(x, d) if(d) x else invisible(1)\nid(g(3), FALSE)\ny <- 2\nprint(y)'],
+			['within a function', 'id <- function(x) 5\ny <- 1\nf <- function() {\n  z <- id(g(3))\n  y <<- 3\n  z\n}\nprint(f() + y)'],
+			['always evaluated', 'id <- function(x) x\ny <- 1\nf <- function() {\n  id(g(3))\n  y <<- 3\n}\ntry(f(), silent = TRUE)\nprint(y)']
+		] as const) {
+			assertSliceMatchesR(parser, name, fails + code);
 		}
 	});
 }));

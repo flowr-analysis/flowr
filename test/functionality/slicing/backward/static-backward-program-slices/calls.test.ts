@@ -1029,6 +1029,7 @@ describe('Calls run in R', withShell(shell => {
 	describe('Redefined primitives, environments and promises bound by name, run in R', () => {
 		const name = (s: string) => decorateLabelContext(label(s, ['redefinition-of-built-in-functions-primitives']), ['dataflow']);
 		const assertSliceRuns = (title: string, code: string, criterion: SlicingCriterion, lastLine: string) => assertSliceRunsInR(name(title), shell, code, criterion, lastLine);
+		assertSliceRuns('a namespaced call named without its namespace', 'x <- 1\nbase::print(x)', '2@print', '[1] 1');
 		describe('redefined grouping', () => {
 			assertSliceRuns('a redefined parenthesis', '`(` <- function(x) x * 2\ny <- (3)\nprint(y)', '3@print', '[1] 6');
 			assertSliceRuns('a redefined parenthesis in a function', 'f <- function() {\n  `(` <- function(x) x + 1\n  (1)\n}\nprint(f())', '5@print', '[1] 2');

@@ -1,11 +1,12 @@
 import { assert, describe, test } from 'vitest';
 import { Node } from 'commonmark';
 import {
+	type CodeBlock,
 	FlowrRMarkdownFile,
 	isRCodeBlock,
 	parseRMarkdownFile,
 	restoreBlocksWithoutMd,
-	spliceInlineCode
+	withInlineCode
 } from '../../../../src/project/plugins/file-plugins/files/flowr-rmarkdown-file';
 import { FlowrInlineTextFile, FlowrTextFile } from '../../../../src/project/context/flowr-file';
 import { FlowrAnalyzerContext } from '../../../../src/project/context/flowr-analyzer-context';
@@ -468,8 +469,16 @@ x <- 1
 				{ code: 'y + 1', line: 4, col: 18 }
 			]);
 		});
+		test('is none within a chunk of a comment', () => {
+			assert.deepStrictEqual(parseRMarkdownFile('<!--\n```{r}\n# `r x`\n```\n-->\n`r y`\n').inline, [{ code: 'y', line: 6, col: 4 }]);
+		});
 		test('is spliced into the code at its place', () => {
-			assert.strictEqual(spliceInlineCode('\n\n', [{ code: 'x', line: 2, col: 4 }, { code: 'y', line: 2, col: 10 }]), '\n   x;    y\n');
+			assert.strictEqual(restoreBlocksWithoutMd(withInlineCode([], [{ code: 'x', line: 2, col: 4 }, { code: 'y', line: 2, col: 10 }]), 2), '\n   x;    y\n');
+		});
+		test('stays between the chunks around it if one before it grew', () => {
+			const chunk = (code: string, line: number): CodeBlock => ({ code, options: new Map(), header: '{r}', startpos: { line, col: 0 } });
+			const restored = restoreBlocksWithoutMd(withInlineCode([chunk('a\nb\nc\nd\ne\nf\n', 2), chunk('g\n', 7)], [{ code: 'x', line: 4, col: 1 }, { code: 'y', line: 9, col: 1 }]), 9);
+			assert.strictEqual(restored.trim(), 'a\nb\nc\nd\ne\nf\nx\ng\ny');
 		});
 	});
 });

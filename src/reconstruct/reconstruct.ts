@@ -419,24 +419,21 @@ function tryInlineSourceCall(call: RFunctionCall<ParentInformation>, config: Rec
 	return undefined;
 }
 
-function isBlock(n: RNode<ParentInformation> | undefined): boolean {
-	return RExpressionList.is(n) && n.grouping?.[0].content === '{';
-}
-
 /**
  * A call handed a block, like `local({ x <- 1; y <- 2 })`, with only the statements of the block the slice selects;
  * every other argument is kept as written.
  */
 function reconstructCallOfBlock(call: RNamedFunctionCall<ParentInformation>, args: readonly (Code | typeof EmptyArgument)[], config: ReconstructionConfiguration): Code | undefined {
-	const blocks = call.arguments.filter(a => a !== EmptyArgument && isBlock(a.value)).map(a => (a as RArgument<ParentInformation>).value as RExpressionList<ParentInformation>);
+	const blocks = call.arguments.filter(a => a !== EmptyArgument && RExpressionList.isBlock(a.value)).map(a => (a as RArgument<ParentInformation>).value as RExpressionList<ParentInformation>);
 	/* a block the slice keeps whole stays as it is written */
-	if(blocks.every(b => b.children.every(c => isSelected(config, c)))) {
+	const { idMap } = config.fullAst;
+	if(blocks.every(b => [...RNode.collectAllIds(b)].map(id => idMap.get(id)).every(n => n?.info.role !== RoleInParent.ExpressionListChild || isSelected(config, n)))) {
 		return undefined;
 	}
 	const parts = call.arguments.map((a, i): Code => {
 		if(a === EmptyArgument) {
 			return plain('');
-		} else if(!isBlock(a.value)) {
+		} else if(!RExpressionList.isBlock(a.value)) {
 			const value = a.value === undefined ? '' : reconstructableSource(a.value);
 			return plain(a.name === undefined ? value : `${RNode.ownLexeme(a.name) ?? ''} = ${value}`);
 		}

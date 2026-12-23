@@ -8,7 +8,8 @@ import {
 	addNonDefaultExitPoints,
 	ExitPointType,
 	happensInEveryBranch,
-	leaveThrough
+	leaveThrough,
+	withCds
 } from '../../../../../info';
 import { type DataflowProcessorInformation, processDataflowFor } from '../../../../../processor';
 import { bindAccessedField, callbacksOfUnseen, type CalledFunctions, errorEscapes, getAllLinkedFunctionDefinitions, linkFieldWritesThroughCall, linkFunctionCalls, linkFunctionCallWithSingleTarget, linkFreeReads, linkWritesCarriedByLoop } from '../../../../linker';
@@ -798,7 +799,9 @@ export function processExpressionList<OtherInfo>(
 		for(const c of calledEnvs) {
 			/* an error which only may be raised stays with the expression it is written in, as with `x <- f()` */
 			(processed.exitPoints as Writable<ExitPoint[]>).push(...c.propagateExitPoints.filter(e => errorEscapes(c.functionCall, expression.info.id, idMap, nextGraph)
-				|| (happensInEveryBranch(e.cds) && errorEscapes(c.functionCall, expression.info.id, idMap, nextGraph, true))));
+				|| (happensInEveryBranch(e.cds) && errorEscapes(c.functionCall, expression.info.id, idMap, nextGraph, true)))
+				/* in a promise, it is only raised if the promise is forced */
+				.map(e => ({ ...e, cds: withCds(e.cds, nextGraph.getVertex(c.functionCall)?.cds?.filter(cd => cd.byPromise)) })));
 		}
 		for(const c of calledEnvs) {
 			if(c.calledBuiltIns !== undefined) {

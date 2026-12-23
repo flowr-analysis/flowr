@@ -9,7 +9,7 @@ import { VisitingQueue } from './visiting-queue';
 import { UnusedDefaults } from './unused-defaults';
 import { assignmentHidingValue, bodiesTakenAsValues, callsDecidingInSlice, callsRuledOutAt, printedClosures, deferringCall, handleReturns, includeCalleesOfDefinition, namesLookedUp, ruledOutInSlice, ruledOutVia, sliceForCall, sliceReachesFunctionInterface } from './slice-call';
 import { MaxContextDepth, methodOnlyEdges } from '../../dataflow/internal/dispatch-linking';
-import type { AstIdMap, NormalizedAst } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
+import type { AstIdMap, NormalizedAst, ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { REnvironmentInformation } from '../../dataflow/environments/environment';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { DfgVertex, type DataflowGraphVertexFunctionCall, type DataflowGraphVertexFunctionDefinition, VertexType } from '../../dataflow/graph/vertex';
@@ -20,14 +20,16 @@ import type { DataflowGraph, ReadonlyOutgoingEdges } from '../../dataflow/graph/
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 import { Dataflow } from '../../dataflow/graph/df-helper';
 import { SliceDirection } from '../../util/slice-direction';
-import { RRole } from '../../r-bridge/lang-4.x/ast/model/processing/role';
+import { RoleInParent, RRole } from '../../r-bridge/lang-4.x/ast/model/processing/role';
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { RWhileLoop } from '../../r-bridge/lang-4.x/ast/model/nodes/r-while-loop';
+import { RType } from '../../r-bridge/lang-4.x/ast/model/type';
 import { RSymbol } from '../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
+import { RUnaryOp } from '../../r-bridge/lang-4.x/ast/model/nodes/r-unary-op';
+import { RParameter } from '../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import type { GasOverrides } from '../../gas';
 import { RExpressionList } from '../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
-import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { getOrSet, memoize } from '../../util/collections/defaultmap';
 
@@ -74,8 +76,10 @@ export interface StaticSliceOptions {
  * The returned ids can be used with {@link reconstructToCode} to reproduce executable R code.
  */
 export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> {
-	const { ctx, info, ids, cache, sliceGraph } = options;
+	const { ctx, info, cache, sliceGraph } = options;
 	const { idMap } = options.ast;
+	/* a name of its own (the `print` of `base::print(x)`) stands for the call it names */
+	const ids = options.ids.map(id => RRole.of(id, idMap) === RoleInParent.FunctionCallName ? idMap.get(id)?.info.parent ?? id : id);
 	const enclosingOf = memoize((id: NodeId) => RNode.strictlyEnclosingFunction(id, idMap));
 	const direction = options.direction ?? SliceDirection.Backward;
 	guard(ids.length > 0, 'must have at least one seed id to calculate slice');
@@ -403,9 +407,9 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 		return true;
 	}
 
-	/** Opens the functions around `target` which `from` is not in, as every call of them meets what `from` changes. */
-	function openBodiesFor(target: NodeId, from: NodeId): void {
-		for(let fn = enclosingOf(target); fn !== undefined && !RNode.isWithin(from, fn, idMap); fn = enclosingOf(fn)) {
+	/** Opens the functions around `target` (but for those `from` is in), as every call of them meets what changed. */
+	function openBodiesFor(target: NodeId, from?: NodeId): void {
+		for(let fn = enclosingOf(target); fn !== undefined && (from === undefined || !RNode.isWithin(from, fn, idMap)); fn = enclosingOf(fn)) {
 			openedBodies.add(fn);
 			withheld.get(fn)?.forEach(waiting => queue.add(waiting, emptyEnv, basePrint, false));
 			withheld.delete(fn);
@@ -424,7 +428,11 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 				queue.add(target, baseEnvironment, envFingerprint, false);
 			}
 			if(enclosingOf(target) === enclosing) {
-				continue;
+				/* what outlives the call (`n <<- n + k`) and is read by the function reaches its later calls */
+				if(enclosing !== undefined && !openedBodies.has(enclosing) && DfEdge.includesType(edge, EdgeType.Reads) && !DfgVertex.isVariableDefinition(graph.getVertex(target))
+					&& info.graph.outgoingEdges(id)?.values().some(e => DfEdge.includesType(e, EdgeType.SideEffectOnCall))) {
+					openBodiesFor(target);
+				}
 			} else if(enclosing !== undefined && DfEdge.includesType(edge, EdgeType.Returns) && withhold(enclosing, target)) {
 				drop.set(target, edge.types);
 			} else if(handedOver ? !DfgVertex.isVariableDefinition(graph.getVertex(target)) : shouldTraverseEdge(edge) === TraverseEdge.Always) {
@@ -448,7 +456,7 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 
 	const status = queue.status();
 	const result = ctx.config.solver.slicer?.autoExtend ? extendSlices(status.result, idMap) : status.result;
-	return { ...status, slicedFor: ids, result, freeNames: freeNamesOf(result, info.graph) };
+	return { ...status, slicedFor: options.ids, result, freeNames: freeNamesOf(result, info.graph) };
 }
 
 /** What runs under each control dependency of the `graph`, but for promises, as those run with the call forcing them. */
@@ -611,34 +619,51 @@ function writesWithinCallees(seeds: Iterable<NodeId>, graph: DataflowGraph, stat
 	return [...found];
 }
 
+/** Whether the reconstruction prints `child` as it is written if it prints its `parent`: arguments (but for blocks, see `reconstructCallOfBlock`), conditions, loop vectors, operands, and defaults. */
+function isPrintedAsWritten(child: RNode<ParentInformation> | undefined, parent: RNode<ParentInformation>, queue: VisitingQueue): boolean {
+	switch(parent.type) {
+		case RType.FunctionCall:
+			return queue.hasId(parent.info.id) && (parent.named ? !RExpressionList.isBlock(RArgument.valueOf(child)) : parent.arguments.length > 0);
+		case RType.IfThenElse:
+			return parent.condition === child && queue.hasId(parent.info.id);
+		case RType.WhileLoop:
+			return parent.condition === child;
+		case RType.ForLoop:
+			return parent.vector === child;
+		case RType.Access:
+			return queue.hasId(parent.info.id);
+		default:
+			return RUnaryOp.is(parent) || RParameter.is(parent);
+	}
+}
+
 /**
- * The parts of the program the slice will print although nothing selected them: a selected named call is printed with its arguments as
- * they are written (but for a block handed to it, see `reconstructCallOfBlock`), so a function handed to it prints its whole body,
- * `lg <<- c(lg, "r")` in `h(function() { lg <<- c(lg, "r"); 1 })` included, which then needs the definition of `lg` as well.
+ * The parts of the program the slice will print although nothing selected them: what {@link isPrintedAsWritten} is printed with all statements
+ * of the blocks and functions in it the slice runs part of, `lg <<- c(lg, "r")` in `h(function() { lg <<- c(lg, "r"); 1 })` and `k` in
+ * `while({ k; i < 2 })` included, which then need the definitions of `lg` and `k` as well. What the slice holds no part of is just not evaluated.
  */
 function printedAsWritten(queue: VisitingQueue, idMap: AstIdMap, graph: DataflowGraph): NodeId[] {
-	const found: NodeId[] = [];
+	const whole = new Set<RNode<ParentInformation>>();
 	for(const id of queue.visitedIds()) {
-		const call = idMap.get(id);
-		if(!RFunctionCall.isNamed(call)) {
-			continue;
+		const node = idMap.get(id);
+		let child = node;
+		/* the outermost block or function body around the node, and the outermost of them printed as a whole */
+		let outermost: RNode<ParentInformation> | undefined;
+		let printed: RNode<ParentInformation> | undefined;
+		for(const parent of node === undefined ? [] : RNode.iterateParents(node, idMap)) {
+			if(RExpressionList.isBlock(child) || (RFunctionDefinition.is(parent) && parent.body === child)) {
+				outermost = child;
+			}
+			if(outermost !== undefined && isPrintedAsWritten(child, parent, queue)) {
+				printed = outermost;
+			}
+			child = parent;
 		}
-		for(const arg of call.arguments) {
-			const value = RArgument.valueOf(arg);
-			if(value === undefined || (RExpressionList.is(value) && value.grouping?.[0].content === '{')) {
-				continue;
-			}
-			/* a function the slice runs part of prints its whole body, an argument the slice leaves out otherwise is just not evaluated */
-			for(const part of RNode.collectAllIds(value)) {
-				const node = idMap.get(part);
-				const body = RFunctionDefinition.is(node) ? [...RNode.collectAllIds(node.body)] : [];
-				if(body.some(inner => queue.hasId(inner))) {
-					found.push(...body.filter(inner => !queue.hasId(inner) && graph.hasVertex(inner)));
-				}
-			}
+		if(printed !== undefined) {
+			whole.add(printed);
 		}
 	}
-	return found;
+	return [...whole].flatMap(part => [...RNode.collectAllIds(part)].filter(inner => !queue.hasId(inner) && graph.hasVertex(inner)));
 }
 
 /**

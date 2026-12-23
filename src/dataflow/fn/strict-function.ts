@@ -2,6 +2,7 @@
  * The `FunctionSemantics` facade wires these together, so a sibling here has to call the backing function directly; going through `FunctionSemantics` would make `src/dataflow/fn/function-semantics.ts` import its own importers.
  * @lintIgnore use-instead
  */
+import { matchArgumentsToParameters } from '../../util/arg-matching';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { FunctionSemantics } from './function-semantics';
 import type { AstIdMap, RNodeWithParent } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
@@ -63,7 +64,12 @@ function mayNameColumn(vertex: DataflowGraphVertexFunctionCall, index: number): 
 	return name === '~' || name === 'aes' || (index !== 0 && DataMaskingFunctionNames.has(name));
 }
 /** The calls with an argument they do not get to for every value of the others, checked in R: `replicate(0, x)`, `Reduce(f, NULL)`, `setdiff(NULL, y)`, `intersect(NULL, y)`, `getOption("digits", y)`. */
-const NotAlwaysReached: ReadonlyMap<BrandedIdentifier, number> = new Map([['replicate', 1], ['Reduce', 0], ['setdiff', 1], ['intersect', 1], ['getOption', 1]]);
+const NotAlwaysReached: ReadonlyMap<BrandedIdentifier, readonly BrandedIdentifier[]> = new Map([['replicate', ['n', 'expr']], ['Reduce', ['f']], ['setdiff', ['x', 'y']], ['intersect', ['x', 'y']], ['getOption', ['x', 'default']]]);
+/** Whether the argument binds the last of the formals {@link NotAlwaysReached} states. */
+function mayNotBeReached(vertex: DataflowGraphVertexFunctionCall, index: number): boolean {
+	const formals = NotAlwaysReached.get(Identifier.getName(vertex.name));
+	return formals !== undefined && matchArgumentsToParameters(vertex.args.map(FunctionArgument.getName), formals)[index] === formals.length - 1;
+}
 /** The names rlang, vctrs and what is built on them give what is only needed to word an error: `vctrs::vec_cast(x, 1, call = call)`. */
 const OnlyForErrors: ReadonlySet<BrandedIdentifier> = new Set(['call', '.call', 'error_call', '.error_call', 'arg', '.arg', 'error_arg', 'x_arg', 'y_arg', 'to_arg']);
 /** What raises a condition whenever it is called, so it always needs to know whose it is. */
@@ -296,7 +302,7 @@ function isLeftToMethod(vertex: DataflowGraphVertexFunctionCall, index: number, 
 /** What flowR states the argument at `index` of the call is used for. */
 function argProps(vertex: DataflowGraphVertexFunctionCall, index: number, state: StrictnessState): ArgProps {
 	const sig = index < 0 ? undefined : state.fnInfo(vertex.name)?.sig;
-	return sig === undefined ? 0 : Sig.propAt(Sig.layout(sig), index);
+	return sig === undefined ? 0 : Sig.propsOf(Sig.layout(sig), vertex.args.map(FunctionArgument.getName))[index];
 }
 
 /**
@@ -474,7 +480,7 @@ function forces(read: NodeId, definition: DataflowGraphVertexFunctionDefinition,
 				const props = argProps(vertex, index, state);
 				if(!spliced && neverEvaluates(vertex, props, state)) {
 					return { value: Ternary.Never };
-				} else if((props & ArgProp.Nse) !== 0 || mayNameColumn(vertex, index) || NotAlwaysReached.get(Identifier.getName(vertex.name)) === index || onlyForError(vertex, index)) {
+				} else if((props & ArgProp.Nse) !== 0 || mayNameColumn(vertex, index) || mayNotBeReached(vertex, index) || onlyForError(vertex, index)) {
 					lazy = true;
 				} else if((props & ArgProp.Forced) === 0
 					&& (DfgVertex.hasAnyOrigin(vertex, LazyThroughout) || (index !== 0 && DfgVertex.hasAnyOrigin(vertex, LazyAfterFirst)))) {

@@ -407,7 +407,7 @@ function raisesFromForced(parent: RNode<ParentInformation>, child: NodeId, graph
 		return false;
 	}
 	const at = call.args.findIndex(a => FunctionArgument.getReference(a) === child);
-	return at >= 0 && FnSig.forcing(callFnProps(call.id, graph)?.sig, call.args.length)?.[at] === Ternary.Always;
+	return at >= 0 && FnSig.forcing(callFnProps(call.id, graph)?.sig, call.args.map(FunctionArgument.getName))?.[at] === Ternary.Always;
 }
 
 /** Whether an error raised within the child `child` of `parent` is sure to be raised by `parent` as well. */

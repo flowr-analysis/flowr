@@ -53,7 +53,7 @@ const ConnectionFlow: EdgeTypeBits = EdgeType.Reads | EdgeType.DefinedBy | EdgeT
 
 /** The arguments holding the handle the call acts on, all of them if it does not state which. */
 function handleArguments(vertex: DataflowGraphVertexFunctionCall, sig: FnSig | undefined): readonly FunctionArgument[] {
-	const stated = sig && FunctionSemantics.call.signature.posWith(FunctionSemantics.call.signature.layout(sig), vertex.args.length, ArgProp.Handle);
+	const stated = sig && FunctionSemantics.call.signature.posWith(FunctionSemantics.call.signature.layout(sig), vertex.args.map(FunctionArgument.getName), ArgProp.Handle);
 	return stated?.length ? stated.map(i => vertex.args[i]) : vertex.args;
 }
 

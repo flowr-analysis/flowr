@@ -365,7 +365,7 @@ export function deferringCall(id: NodeId, info: DataflowInformation, idMap: AstI
 		if(DfgVertex.hasOrigin(info.graph.getVertex(call), BuiltInProcName.Quote)) {
 			return undefined;
 		}
-		const prop = known.sig === undefined ? undefined : FnSig.propAt(FnSig.layout(known.sig), parent.arguments.indexOf(child));
+		const prop = known.sig === undefined ? undefined : FnSig.propsOf(FnSig.layout(known.sig), parent.arguments.map(RArgument.getName))[parent.arguments.indexOf(child)];
 		const handsOn = ((known.muffles && reports(id, info)) || (known.hides && RArgument.valueOf(child)?.info.id === id)) && prop !== undefined && (prop & ArgProp.Alias) !== 0;
 		if(known.evaluates || handsOn || (prop !== undefined && runsElsewhere(prop))) {
 			return call;

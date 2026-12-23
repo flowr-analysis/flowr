@@ -174,7 +174,7 @@ export const CALL_ARGUMENTS = {
 		const add = (node: RNode<ParentInformation>, r: Omit<CallArgumentsResult, 'loc' | 'involvedId' | 'certainty'>, certain = true) => results.push({ ...at(node, certain), ...r });
 
 		const calls = [...df.graph.verticesOfType(VertexType.FunctionCall)];
-		const rewritesFormals = calls.some(([, v]) => CallContracts.FormalsRewriters.has(Identifier.getName(v.name)));
+		const rewritesFormals = calls.some(([, v]) => CallContracts.RewritesFunction.has(Identifier.getName(v.name)));
 		for(const [id, vertex] of calls) {
 			const node = idMap.get(id);
 			/* quoted code is data, as codetools sees it too */

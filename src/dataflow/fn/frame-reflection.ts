@@ -26,7 +26,7 @@ export function bindsOutside(vertex: DataflowGraphVertexFunctionCall, info: Buil
 	if(!FrameLocalBinders.has(name) && !isFrameLocalReplacement(name)) {
 		return true;
 	}
-	return info?.sig !== undefined && Sig.posWith(Sig.layout(info.sig), vertex.args.length, ArgProp.Written).length > 0;
+	return info?.sig !== undefined && Sig.posWith(Sig.layout(info.sig), vertex.args.map(FunctionArgument.getName), ArgProp.Written).length > 0;
 }
 
 /** What to ask for beyond the definition itself, see {@link reflectiveRolesOf}. */
@@ -56,7 +56,7 @@ export function reflectiveRolesOf(this: void, definition: DataflowGraphVertexFun
 
 /** Whether the call was handed the frame to look at ({@link ArgProp.Handle}, as in `environment(g)`). */
 function handedAnotherFrame(vertex: DataflowGraphVertexFunctionCall, info: BuiltInFnInfo | undefined): boolean {
-	return info?.sig !== undefined && Sig.posWith(Sig.layout(info.sig), vertex.args.length, ArgProp.Handle).length > 0;
+	return info?.sig !== undefined && Sig.posWith(Sig.layout(info.sig), vertex.args.map(FunctionArgument.getName), ArgProp.Handle).length > 0;
 }
 
 /** Whether every consumer of what the reflective call at `frame` handed out resolves to a formal, and there is at least one. */

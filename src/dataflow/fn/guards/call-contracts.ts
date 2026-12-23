@@ -1,3 +1,4 @@
+import { RewritesFunction } from '../rewritten-definitions';
 import { valueSetGuard } from '../../eval/values/general';
 import { Resolve } from '../../environments/resolve-helper';
 import { isValue, type Value } from '../../eval/values/r-value';
@@ -65,9 +66,6 @@ export interface ContractScope {
 	readonly functions:       Map<string, FunctionContract | undefined>
 }
 
-/** the replacement functions that rewrite a function, after which its formals and checks are no longer those of its definition */
-const FormalsRewriters: ReadonlySet<BrandedIdentifier> = new Set(['formals<-', 'body<-', 'args<-']);
-
 /** How many combinations of the values the arguments may hold a condition is evaluated for. */
 const MaxCombinations = 64;
 
@@ -97,7 +95,7 @@ function of(this: void, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext,
 	return {
 		graph, idMap, ctx, facts:           guardFactsOf(ctx),
 		mayAddMethods:   generic => bindings.keys().some(name => name.startsWith(`${generic}.`)) || (loads ??= loadsPackages(graph, ctx)),
-		rewritesFormals: graph.verticesOfType(VertexType.FunctionCall).some(([, v]) => FormalsRewriters.has(Identifier.getName(v.name))),
+		rewritesFormals: graph.verticesOfType(VertexType.FunctionCall).some(([, v]) => RewritesFunction.has(Identifier.getName(v.name))),
 		guardsOf:        guardsOnDemand(graph, { ctx }),
 		definitions:     new Map(),
 		functions:       new Map()
@@ -367,5 +365,5 @@ export const CallContracts = {
 	/** A breach in words. */
 	describe,
 	/** The replacement functions that rewrite a function, after which its contract no longer holds. */
-	FormalsRewriters
+	RewritesFunction
 } as const;

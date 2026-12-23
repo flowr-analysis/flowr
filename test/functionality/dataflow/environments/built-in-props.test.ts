@@ -106,9 +106,16 @@ describe('Built-in properties', () => {
 			for(const i of [1, 2, 7]) {
 				assert.strictEqual(FunctionSemantics.call.signature.propAt(layout, i), ArgProp.Value | ArgProp.Forced, `argument ${i}`);
 			}
-			assert.deepStrictEqual(FunctionSemantics.call.signature.posWith(layout, 4, ArgProp.Forced), [1, 2, 3]);
-			assert.deepStrictEqual(FunctionSemantics.call.signature.posWith(layout, 4, ArgProp.Alias), []);
+			assert.deepStrictEqual(FunctionSemantics.call.signature.posWith(layout, Array<undefined>(4).fill(undefined), ArgProp.Forced), [1, 2, 3]);
+			assert.deepStrictEqual(FunctionSemantics.call.signature.posWith(layout, Array<undefined>(4).fill(undefined), ArgProp.Alias), []);
 			assert.strictEqual(FunctionSemantics.call.signature.propAt(FunctionSemantics.call.signature.layout([['x', ArgProp.Value]]), 3), 0, 'an undeclared position states nothing');
+		});
+		test('the roles of arguments given by name', () => {
+			const { layout, propsOf } = FunctionSemantics.call.signature;
+			const replicate = layout([['n', ArgProp.Value], ['expr', ArgProp.Forced]]);
+			assert.deepStrictEqual(propsOf(replicate, ['expr', undefined]), [ArgProp.Forced, ArgProp.Value]);
+			assert.deepStrictEqual(propsOf(replicate, ['other', undefined]), [ArgProp.Forced, ArgProp.Value], 'a name nothing has fills what is left, as for a primitive');
+			assert.deepStrictEqual(propsOf(layout([['x', ArgProp.Value], ['...', 0]]), ['other', undefined]), [0, ArgProp.Value]);
 		});
 		test(label('the layout is cached per signature object', ['name-normal'], ['other']), () => {
 			const sig = TestSig as NonNullable<typeof TestSig>;

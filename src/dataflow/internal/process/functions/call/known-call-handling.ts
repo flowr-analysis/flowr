@@ -146,7 +146,8 @@ export function processKnownFunctionCall<OtherInfo>(
 	const finalGraph = new DataflowGraph(data.completeAst.idMap);
 	const functionCallName = name.content;
 	const processArgs = reverseOrder ? args.toReversed() : args;
-	const forced = FunctionSemantics.call.signature.forced(sig, processArgs.length);
+	const argNames = sig === undefined ? [] : processArgs.map(RArgument.getName);
+	const forced = FunctionSemantics.call.signature.forced(sig, argNames);
 
 	const {
 		finalEnv,
@@ -192,7 +193,7 @@ export function processKnownFunctionCall<OtherInfo>(
 	/* each argument is a promise, and how surely the call forces it decides what a jump within it does */
 	let exitPoints: ExitPoint[] | undefined = undefined;
 	/* what a function flowR does not know here forces is up to its body, see `FunctionSemantics.settleJumpsInPromises` */
-	const forcing = origin === 'default' ? undefined : FunctionSemantics.call.signature.forcing(sig, processArgs.length);
+	const forcing = origin === 'default' ? undefined : FunctionSemantics.call.signature.forcing(sig, argNames);
 	/* exactly one alternative runs when a string selects among them with a default arm, a number past the arms picks none */
 	const selector = alternativeArgsFrom === undefined ? undefined : processArgs[alternativeArgsFrom - 1];
 	const hasDefaultArm = RString.is(RArgument.valueOf(selector)) && processArgs.slice(alternativeArgsFrom).some(RArgument.isUnnamed);

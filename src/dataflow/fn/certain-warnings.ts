@@ -27,7 +27,7 @@ export type CertainWarningsInfo = ResolveInfo & { readonly graph: DataflowGraph,
 
 /** the processors of built-ins that evaluate their arguments right away (as far as their signature says), and the calls that may stop a body before a warning after them */
 const Eager: ReadonlySet<string> = new Set([BuiltInProcName.Default, BuiltInProcName.DefaultReadAllArgs]);
-const Exits: ReadonlySet<string> = new Set(['return', 'invokeRestart', 'q', 'quit', 'stop', 'on.exit', 'Recall']);
+const Exits: ReadonlySet<string> = new Set(['return', 'invokeRestart', 'q', 'quit', 'stop', 'stopifnot', 'UseMethod', 'on.exit', 'Recall']);
 
 /**
  * The calls that surely signal a warning when they run, as `as.numeric("a")` or a call of a function whose body surely calls one (see {@link RWarnings}). A call may well warn without being reported, as for arguments whose value flowR does not know.

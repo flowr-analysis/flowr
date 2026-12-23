@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's analyzer">Generated</span> from '[wiki-analyzer.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-analyzer.ts "src/documentation/wiki-analyzer.ts")' on 2026-12-23, 14:01:07 UTC (v2.17.23, R v4.6.2), do not edit directly._
+_<span title="an overview of flowR's analyzer">Generated</span> from '[wiki-analyzer.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-analyzer.ts "src/documentation/wiki-analyzer.ts")' on 2026-12-23, 17:08:00 UTC (v2.17.23, R v4.6.2), do not edit directly._
 
 - [Overview](#Overview)
   - [Overview of the Analyzer](#Overview_32_of_32_the_32_Analyzer)  
@@ -535,9 +535,9 @@ Here is the structure of the <a href="https://github.com/flowr-analysis/flowr/tr
 
 Using the available [plugins](#Plugins), the loading order context determines the order in which files are loaded and analyzed by flowR's analyzer.
 You can inspect the identified loading order using
-<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-loading-order-context.ts#L249"><code>FlowrAnalyzerLoadingOrderContext::<i>getLoadingOrder</i></code></a>.
+<a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-loading-order-context.ts#L244"><code>FlowrAnalyzerLoadingOrderContext::<i>getLoadingOrder</i></code></a>.
 If there are multiple possible loading orders (e.g., due to circular dependencies),
-you can use <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-loading-order-context.ts#L233"><code>FlowrAnalyzerLoadingOrderContext::<i>currentGuesses</i></code></a>.
+you can use <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/context/flowr-analyzer-loading-order-context.ts#L228"><code>FlowrAnalyzerLoadingOrderContext::<i>currentGuesses</i></code></a>.
 
 <h3 id="Dependencies_32_Context">Dependencies Context</h3>
 

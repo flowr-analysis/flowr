@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's abstract interpretation framework">Generated</span> from '[wiki-absint.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-absint.ts "src/documentation/wiki-absint.ts")' on 2026-12-20, 09:44:04 UTC (v2.17.23, R v4.6.2), do not edit directly._
+_<span title="an overview of flowR's abstract interpretation framework">Generated</span> from '[wiki-absint.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-absint.ts "src/documentation/wiki-absint.ts")' on 2026-12-23, 17:08:00 UTC (v2.17.23, R v4.6.2), do not edit directly._
 
 This page describes the abstract interpretation framework of _flowR_.
 Abstract interpretation abstracts the concrete semantics of a program to automatically infer properties about the behavior of a program.
@@ -29,9 +29,9 @@ The <a href="https://github.com/flowr-analysis/flowr/tree/main/src/abstract-inte
 
 _flowR_ already provides different abstract domains for abstract interpretation in [src/abstract-interpretation/domains](https://github.com/flowr-analysis/flowr/tree/main/src/abstract-interpretation/domains). Many of the abstract domains are generic and can be used for differend kinds of analyses. The existing abstract domains are presented in the following. Some of the listed abstract domains can be expanded to show the inherited abstract domains.
 
-   * [FiniteDomain](https://github.com/flowr-analysis/flowr/tree/main/src/taint-analysis/finite-domain.ts#L24)   
+   * [FiniteDomain](https://github.com/flowr-analysis/flowr/tree/main/src/taint-analysis/finite-domain.ts#L25)   
    
-     <details><summary style="color:gray">Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/taint-analysis/finite-domain.ts#L24">src/taint-analysis/finite-domain.ts#L24</a></summary>
+     <details><summary style="color:gray">Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/taint-analysis/finite-domain.ts#L25">src/taint-analysis/finite-domain.ts#L25</a></summary>
      
      ```ts
      export class FiniteDomain<Top extends symbol, Bot extends symbol, Elements extends LatticeElements<Top, Bot>>
@@ -133,22 +133,8 @@ _flowR_ already provides different abstract domains for abstract interpretation 
      
          /** All elements strictly greater than the given element. */
          private transitiveClosure(element: Elements[number]): Set<Elements[number]> {
-             const visited = new Set<Elements[number]>();
-             const stack = [element];
-             while(stack.length > 0) {
-                 const current = stack.pop();
-                 guard(current, 'Error in transitive lattice closure');
-                 if(visited.has(current)) {
-                     continue;
-                 }
-                 if(current !== element) {
-                     visited.add(current);
-                 }
-                 for(const successor of this._config.leq.get(current) ?? []) {
-                     stack.push(successor);
-                 }
-             }
-             return visited;
+             const above = (e: Elements[number]) => this._config.leq.get(e) ?? [];
+             return closure(above(element), above);
          }
      
          protected stringify(): string {
@@ -1951,7 +1937,7 @@ click AbstractDomain href "https://github.com/flowr-analysis/flowr/tree/main/src
 class FiniteDomain~Top extends symbol, Bot extends symbol, Elements extends LatticeElements<Top, Bot>~{
     <<class>>
 }
-click FiniteDomain href "https://github.com/flowr-analysis/flowr/tree/main/src/taint-analysis/finite-domain.ts#L24" ""
+click FiniteDomain href "https://github.com/flowr-analysis/flowr/tree/main/src/taint-analysis/finite-domain.ts#L25" ""
 class AnyAbstractDomain{
     <<type>>
 }

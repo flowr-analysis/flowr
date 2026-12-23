@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-23, 06:31:01 UTC (v2.17.23), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-23, 17:08:00 UTC (v2.17.23), do not edit directly._
 <h2 id="Guess Dependency Versions Query">Guess Dependency Versions Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Guesses the version range each dependency must have, from declared constraints and actual code usage.\
@@ -35,7 +35,7 @@ that produced the bound:
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **guess-dep-versions** (238 ms)\
+Query: **guess-dep-versions** (255 ms)\
 &nbsp;&nbsp;&nbsp;╰ R _4.5.3_ _(config)_\
 &nbsp;&nbsp;&nbsp;_evidence_: d declared  t transitive  s signature  D date  b base-r  # available  i indirect\
 &nbsp;&nbsp;&nbsp;▶ **sample** _(newest)_: base@4.5.3, dplyr@1.2.1.9000 (works with all newest versions)\
@@ -95,7 +95,7 @@ Besides its `type`, the query takes:
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/guess-dep-versions-query/guess-dep-versions-query-format.ts#L509"><code>GuessDepVersionsQueryResult</code></a>, made up of the types below (click one to see its definition):
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/guess-dep-versions-query/guess-dep-versions-query-format.ts#L510"><code>GuessDepVersionsQueryResult</code></a>, made up of the types below (click one to see its definition):
 
 ```mermaid
 classDiagram
@@ -113,7 +113,7 @@ class GuessDepVersionsQueryResult{
     assignments?#58; VersionAssignmentView#91;#93;
     message?#58; string
 }
-click GuessDepVersionsQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/guess-dep-versions-query/guess-dep-versions-query-format.ts#L509" ""
+click GuessDepVersionsQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/guess-dep-versions-query/guess-dep-versions-query-format.ts#L510" ""
 class GuessedDependency{
     package#58; string
     base#58; boolean
@@ -137,12 +137,12 @@ class GuessedDependency{
     orphanEvidence?#58; OrphanEvidenceView#91;#93;
     orphanAlternatives?#58; OrphanAlternativeView#91;#93;
 }
-click GuessedDependency href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/guess-dep-versions-query/guess-dep-versions-query-format.ts#L441" "the guessed version range of one dependency"
+click GuessedDependency href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/guess-dep-versions-query/guess-dep-versions-query-format.ts#L442" "the guessed version range of one dependency"
 class VersionAssignmentView{
     versions#58; Readonly#60;Record#60;string, VersionString#62;#62;
     unverified?#58; string#91;#93;
 }
-click VersionAssignmentView href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/guess-dep-versions-query/guess-dep-versions-query-format.ts#L396" "one concrete version choice per resolvable dependency (#96;package #45;#62; version#96;)"
+click VersionAssignmentView href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/guess-dep-versions-query/guess-dep-versions-query-format.ts#L397" "one concrete version choice per resolvable dependency (#96;package #45;#62; version#96;)"
 class VersionString{
     = string
 }
@@ -159,6 +159,6 @@ VersionAssignmentView --> VersionString : versions
 
 <summary style="color:gray">Implementation Details</summary>
 
-The Guess Dependency Versions Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/guess-dep-versions-query/guess-dep-versions-query-format.ts#L188"><code><span title="Executes a guess-dep-versions query.">executeGuessDepVersionsQuery</span></code></a>.
+The Guess Dependency Versions Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/guess-dep-versions-query/guess-dep-versions-query-format.ts#L189"><code><span title="Executes a guess-dep-versions query.">executeGuessDepVersionsQuery</span></code></a>.
 
 </details>

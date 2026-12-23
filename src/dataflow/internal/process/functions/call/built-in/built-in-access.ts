@@ -8,7 +8,8 @@ import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing
 import { RType } from '../../../../../../r-bridge/lang-4.x/ast/model/type';
 import { EdgeType } from '../../../../../graph/edge';
 import { markInPlaceChange } from './built-in-assignment';
-import { Identifier, ReferenceType } from '../../../../../environments/identifier';
+import { type BrandedIdentifier, Identifier, type IdentifierDefinition, PkgName, ReferenceType } from '../../../../../environments/identifier';
+import { REnvironment, type REnvironmentInformation } from '../../../../../environments/environment';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { makeAllMaybe, makeReferenceMaybe } from '../../../../../environments/reference-to-maybe';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
@@ -105,6 +106,12 @@ export function processAccess<OtherInfo>(
 	};
 }
 
+/** `dt[, .(x)]` is `dt[, list(x)]` once data.table is there, which exports no `.`; a `.` bound otherwise is left alone */
+function listAliasOfDataTable(environment: REnvironmentInformation): IdentifierDefinition[] | undefined {
+	return REnvironment.searchPath(environment.current).some(e => e.n === PkgName.DataTable) && Resolve.byNameAndType('.', environment, ReferenceType.Function) === undefined
+		? Resolve.byNameAndType('list', environment, ReferenceType.Function)?.slice() : undefined;
+}
+
 /** Processes different types of number-based access operations. e.g. `a[i] a[[i]]`. */
 function processNumberBasedAccess<OtherInfo>(
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
@@ -113,26 +120,35 @@ function processNumberBasedAccess<OtherInfo>(
 	rootId: NodeId,
 	head: RArgument<OtherInfo & ParentInformation>,
 ) {
-	const existing = data.environment.current.memory.get(':=');
 	const outInfo = { definitionRootNodes: [] };
 	const tableAssignId = NodeId.toBuiltIn(':=-table');
-	data.environment.current.writableMemory.set(':=', [{
+	const bound = new Map<BrandedIdentifier, IdentifierDefinition[]>([[':=', [{
 		type:      ReferenceType.BuiltInFunction,
 		definedAt: tableAssignId,
 		cds:       undefined,
 		processor: (name, args, rootId, data) => tableAssignmentProcessor(name, args, rootId, data, outInfo),
 		name:      ':=',
 		nodeId:    tableAssignId
-	}]);
+	}]]]);
+	const dot = listAliasOfDataTable(data.environment);
+	if(dot !== undefined) {
+		bound.set('.', dot);
+	}
+	const existing = bound.keys().map(n => [n, data.environment.current.memory.get(n)] as const).toArray();
+	for(const [n, defs] of bound) {
+		data.environment.current.writableMemory.set(n, defs);
+	}
 
 	const fnCall = processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.Access });
 
 	/* recover the environment, the arguments may have led to a new one */
 	for(const { current } of [data.environment, fnCall.information.environment]) {
-		if(existing !== undefined) {
-			current.writableMemory.set(':=', existing);
-		} else {
-			current.writableMemory.delete(':=');
+		for(const [n, defs] of existing) {
+			if(defs !== undefined) {
+				current.writableMemory.set(n, defs);
+			} else {
+				current.writableMemory.delete(n);
+			}
 		}
 	}
 	const table = head.value;

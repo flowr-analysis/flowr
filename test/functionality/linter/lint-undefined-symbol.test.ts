@@ -219,6 +219,12 @@ describe('flowR linter', withTreeSitter(parser => {
 			assertLinter('data.table subscript columns are muted', parser, 'dt <- data.frame()\ndt[revenue > 1, sum(sales), by = grp]',
 				'undefined-symbol', []);
 
+			// `.()` is `list()` within the subscript of data.table only
+			assertLinter('the list alias of data.table is known in its subscript', parser, 'library(data.table)\ndt <- data.frame(a = 1, g = 2)\ndt[a > 0, .(n = sum(a)), by = .(g)]',
+				'undefined-symbol', []);
+			assertLinter('the list alias of data.table is unknown outside of a subscript', parser, 'library(data.table)\ndt <- data.frame(a = 1)\nr <- dt[, .(a)]\ny <- .(1)',
+				'undefined-symbol', [{ certainty: LintingResultCertainty.Uncertain, name: '.', kind: 'function', loc: [4, 6, 4, 9] }]);
+
 			// ... but the accessed object itself is still checked, and `checkSubscripts` re-enables subscripts
 			assertLinter('the accessed object is still flagged', parser, 'undefinedDT[, 1]',
 				'undefined-symbol', [{ certainty: LintingResultCertainty.Uncertain, name: 'undefinedDT', kind: 'variable', loc: [1, 1, 1, 11] }]);

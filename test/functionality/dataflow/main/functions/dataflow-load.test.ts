@@ -389,3 +389,17 @@ describe('no resolvable file argument', withTreeSitter(parser => {
 	{ expectIsSubgraph: true }
 	);
 }));
+
+describe('load one of several files', withTreeSitter(parser => {
+	it('may bind the variables of either', async() => {
+		const folder = fs.mkdtempSync(path.resolve(os.tmpdir(), 'flowr-load-either-'));
+		const [a, b] = ['a.rda', 'b.rda'].map(f => rPath(path.join(folder, f)));
+		const rShell = new RShellExecutor();
+		rShell.run(`x <- 1; y <- 2; save(x, file = "${a}"); save(y, file = "${b}")`);
+		rShell.close();
+		const { graph } = await (await analyze(parser, `f <- if(u) "${a}" else "${b}"\nload(f)\nprint(y)`)).dataflow();
+		fs.rmSync(folder, { recursive: true });
+		const load = graph.verticesOfType(VertexType.FunctionCall).find(([, v]) => Identifier.getName(v.name) === 'load')?.[0];
+		expect(load !== undefined && graph.unknownSideEffects.has(load)).toBe(true);
+	});
+}));

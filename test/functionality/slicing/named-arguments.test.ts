@@ -27,7 +27,8 @@ describe('arguments of built-ins in any order and spelling', withTreeSitter(pars
 		['list2env of either list', 'e <- new.env()\nl <- list(a = 1)\nif(u) l <- list(b = 2)\nlist2env(l, e)\nr <- e$b\nprint(r)', '6@r', [1, 2, 3, 4, 5, 6]],
 		['a pasted program with a collapse', 'eval(parse(text = paste0("y <- ", "1", collapse = "+")))\nprint(y)', '2@y', [1, 2]],
 		['do.call spreads its list with an environment', 'f <- function(p, q) q\na <- 1\nb <- 2\nr <- do.call(f, list(a, b), envir = globalenv())\nprint(r)', '5@r', [1, 2, 3, 4, 5]],
-		['the public members by position', 'C <- R6::R6Class("C", list(f = function() 1))\no <- C$new()\nr <- o$f()\nprint(r)', '4@r', [1, 2, 3, 4]]
+		['the public members by position', 'C <- R6::R6Class("C", list(f = function() 1))\no <- C$new()\nr <- o$f()\nprint(r)', '4@r', [1, 2, 3, 4]],
+		['either constructor', 'A <- function() {\n e <- new.env()\n e$p <- 1\n e\n}\nB <- function() {\n e <- new.env()\n e$q <- 2\n e\n}\nif(u) mk <- A else mk <- B\no <- mk()\nr <- o$q\nprint(r)', '14@r', [1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 13, 14]]
 	])('%s', async(_name, code, criterion, expected) => {
 		const lines = (await slicedNodes(code, criterion)).map(n => SourceRange.getStartLine(n.location)).filter(isNotUndefined);
 		assert.sameMembers(uniqueArray(lines), expected);

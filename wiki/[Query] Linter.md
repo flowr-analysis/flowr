@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-09, 12:30:54 UTC (v2.17.23), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-23, 06:31:01 UTC (v2.17.23), do not edit directly._
 <h2 id="Linter Query">Linter Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Lints a given R script for common issues.\
@@ -7,7 +7,7 @@ Run in the REPL: `:query @linter [rules:<r1>,<r2>,...] [tags:<t1>,...] [format:<
 
 This query runs the rules of flowR's [linter](https://github.com/flowr-analysis/flowr/wiki/Linter) on the code, which report issues like files read that do not exist,
 unused definitions, or code that cannot run. The [Linter](https://github.com/flowr-analysis/flowr/wiki/Linter) page lists every rule with what it finds.
-Without `rules` or `tags`, the query runs the rules active by default, minus those <a href="https://github.com/flowr-analysis/flowr/wiki/Interface#configuring-flowr" title="Configuration Option (array): Linting rule names excluded from the default rule set (a rule requested explicitly via a linter query still runs). Usually set per project kind via specializeConfig."><code>linter.disabledRules</code></a> names.
+Without `rules` or `tags`, the query runs the rules active by default, minus those <a href="https://github.com/flowr-analysis/flowr/wiki/Interface#configuring-flowr" title="Configuration Option (array): Linting rule names excluded from the default rule set (a rule requested explicitly via a linter query still runs). They add to what the kind of project disables, an empty list replaces that. Usually set per project kind via specializeConfig."><code>linter.disabledRules</code></a> names.
 A rule in `rules` may also come with a configuration, as `{ "name": ..., "config": ... }`.
 
 The result's `results` holds one entry per rule run: its `results` (one per finding, each with the `certainty` of the finding,
@@ -74,7 +74,7 @@ read.csv("i_do_not_exist.csv")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **linter** (20 ms)\
+Query: **linter** (48 ms)\
 &nbsp;&nbsp;&nbsp;╰ **File Path Validity** (file-path-validity):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ certain:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ Path `i_do_not_exist.csv` at 1.1-30\
@@ -106,7 +106,7 @@ print(x)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **linter** (7 ms)\
+Query: **linter** (11 ms)\
 &nbsp;&nbsp;&nbsp;╰ **Unused Definitions** (unused-definitions):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ uncertain:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ Definition of `y` at 2.1 (1 quick fix(es) available)

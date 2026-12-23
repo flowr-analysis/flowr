@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 09:20:55 UTC (v2.17.23), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-23, 06:31:01 UTC (v2.17.23), do not edit directly._
 <h2 id="Dependencies Query">Dependencies Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns all direct dependencies (in- and outputs) of a given R script\
@@ -67,7 +67,7 @@ print("hello world!")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **dependencies** (7 ms)\
+Query: **dependencies** (11 ms)\
 &nbsp;&nbsp;&nbsp;**Libraries** _(2)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**bar** _via loadNamespace_ _(node 8)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**better** _via ::_ _(node 32)_\
@@ -194,7 +194,7 @@ Besides its `type`, the query takes:
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dependencies-query/dependencies-query-format.ts#L259"><code>DependenciesQueryResult</code></a>, made up of the types below (click one to see its definition):
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dependencies-query/dependencies-query-format.ts#L260"><code>DependenciesQueryResult</code></a>, made up of the types below (click one to see its definition):
 
 ```mermaid
 classDiagram
@@ -204,11 +204,11 @@ class DependenciesQueryResult{
     #91;C in DefaultDependencyCategoryName#93;#58; DependencyInfo#91;#93;
     #91;S in string#93;?#58; DependencyInfo#91;#93;
 }
-click DependenciesQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dependencies-query/dependencies-query-format.ts#L259" ""
+click DependenciesQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dependencies-query/dependencies-query-format.ts#L260" ""
 class DependenciesQueryMeta{
     focus?#58; NodeId#91;#93;
 }
-click DependenciesQueryMeta href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dependencies-query/dependencies-query-format.ts#L254" ""
+click DependenciesQueryMeta href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dependencies-query/dependencies-query-format.ts#L255" ""
 class DependencyInfo{
     nodeId?#58; NodeId
     alwaysAttached?#58; boolean
@@ -230,7 +230,7 @@ class DependencyInfo{
     packageName?#58; string
     revision?#58; string
 }
-click DependencyInfo href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dependencies-query/dependencies-query-format.ts#L261" ""
+click DependencyInfo href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dependencies-query/dependencies-query-format.ts#L262" ""
 class Identifier{
     = BrandedIdentifier | #91;id#58; BrandedIdentifier, namespace#58; Br...
 }
@@ -258,7 +258,7 @@ read.csv("data.csv")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **dependencies** (5 ms)\
+Query: **dependencies** (4 ms)\
 &nbsp;&nbsp;&nbsp;**Libraries** _(1)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**dplyr** _1.2.1_ _via library_ _(node 3)_\
 &nbsp;&nbsp;&nbsp;**Read Data** _(1)_\
@@ -320,7 +320,7 @@ library(ggplot2)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **dependencies** (0 ms)\
+Query: **dependencies** (1 ms)\
 &nbsp;&nbsp;&nbsp;**Libraries** _(1)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**dplyr** _1.2.1_ _via load_pkg_ _(node 6)_
 
@@ -378,7 +378,7 @@ sd(1:3)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **dependencies** (2 ms)\
+Query: **dependencies** (0 ms)\
 &nbsp;&nbsp;&nbsp;**Libraries** _(2)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**base** _always attached by R_ _(used at 3)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**stats** _attached by R at startup_ _(used at 5)_

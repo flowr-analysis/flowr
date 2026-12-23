@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-23, 06:31:01 UTC (v2.17.23), do not edit directly._
 <h2 id="Resolve Value Query">Resolve Value Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Provides access to flowR's value tracking (which is configurable)\
@@ -35,7 +35,7 @@ click ResolveValueQueryResult href "https://github.com/flowr-analysis/flowr/tree
 class ResolveResult{
     = Lift#60;ValueSet#60;Value#91;#93;#62;#62;
 }
-click ResolveResult href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/eval/resolve/alias-tracking.ts#L46" ""
+click ResolveResult href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/eval/resolve/alias-tracking.ts#L47" ""
 class Lift{
     = N | typeof Top | typeof Bottom
 }
@@ -67,14 +67,14 @@ print(x)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **resolve-value** (9 ms)\
+Query: **resolve-value** (10 ms)\
 &nbsp;&nbsp;&nbsp;╰ Values for {2@x}\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ [1L, 1L]
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ [1, 1]
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
 ```json
-{"resolve-value":{".meta":{},"results":{"{\"type\":\"resolve-value\",\"criteria\":[\"2@x\"]}":{"values":[{"type":"set","elements":[{"type":"interval","start":{"type":"number","value":{"markedAsInt":true,"num":1,"complexNumber":false}},"end":{"type":"number","value":{"markedAsInt":true,"num":1,"complexNumber":false}},"startInclusive":true,"endInclusive":true}]}]}}},".meta":{}}
+{"resolve-value":{".meta":{},"results":{"{\"type\":\"resolve-value\",\"criteria\":[\"2@x\"]}":{"values":[{"type":"set","elements":[{"type":"interval","start":{"type":"number","value":{"num":1,"complexNumber":false,"markedAsInt":false}},"end":{"type":"number","value":{"num":1,"complexNumber":false,"markedAsInt":false}},"startInclusive":true,"endInclusive":true}]}]}}},".meta":{}}
 ```
 
 </details>
@@ -96,14 +96,14 @@ print(x)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **resolve-value** (11 ms)\
+Query: **resolve-value** (10 ms)\
 &nbsp;&nbsp;&nbsp;╰ Values for {2@x}\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ { [2L, 2L],[1L, 1L] }
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ { [2, 2],[1, 1] }
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>
 
 ```json
-{"resolve-value":{".meta":{},"results":{"{\"type\":\"resolve-value\",\"criteria\":[\"2@x\"]}":{"values":[{"type":"set","elements":[{"type":"interval","start":{"type":"number","value":{"markedAsInt":true,"num":2,"complexNumber":false}},"end":{"type":"number","value":{"markedAsInt":true,"num":2,"complexNumber":false}},"startInclusive":true,"endInclusive":true},{"type":"interval","start":{"type":"number","value":{"markedAsInt":true,"num":1,"complexNumber":false}},"end":{"type":"number","value":{"markedAsInt":true,"num":1,"complexNumber":false}},"startInclusive":true,"endInclusive":true}]}]}}},".meta":{}}
+{"resolve-value":{".meta":{},"results":{"{\"type\":\"resolve-value\",\"criteria\":[\"2@x\"]}":{"values":[{"type":"set","elements":[{"type":"interval","start":{"type":"number","value":{"num":2,"complexNumber":false,"markedAsInt":false}},"end":{"type":"number","value":{"num":2,"complexNumber":false,"markedAsInt":false}},"startInclusive":true,"endInclusive":true},{"type":"interval","start":{"type":"number","value":{"num":1,"complexNumber":false,"markedAsInt":false}},"end":{"type":"number","value":{"num":1,"complexNumber":false,"markedAsInt":false}},"startInclusive":true,"endInclusive":true}]}]}}},".meta":{}}
 ```
 
 </details>

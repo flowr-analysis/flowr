@@ -91,7 +91,7 @@ function reachedCalls(cg: CallGraph, start: NodeId, expandDeps?: ReadOnlyFlowrAn
 function holds(constraint: CallsConstraint, reached: readonly ReachedCall[]): boolean {
 	switch(constraint.type) {
 		case 'calls-id':
-			return reached.some(c => c.id === constraint.id);
+			return reached.some(c => c.id === NodeId.normalize(constraint.id));
 		case 'name': {
 			const regex = constraint.nameExact ? undefined : new RegExp(constraint.name);
 			const matches = (name: BrandedIdentifier) => regex ? regex.test(String(name)) : name === constraint.name;

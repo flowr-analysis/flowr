@@ -414,8 +414,8 @@ export async function executeCallContextQueries({ analyzer }: BasicQueryData, qu
 			}
 			if(query.callTargetNamespace !== undefined) {
 				const pkg = Identifier.getNamespace(Dataflow.qualify(nodeId, dataflow.graph) ?? info.name);
-				// a bare callee (no syntactic/resolved namespace) is not yet a mismatch -- consult the sigdb for who exports it
-				const owned = pkg === undefined ? sigDbReady && bareCallOwnedBy(n, query.callTargetNamespace, deps) : pkg === query.callTargetNamespace;
+				// a bare callee (no syntactic/resolved namespace) the program does not define is not yet a mismatch -- consult the sigdb for who exports it
+				const owned = pkg === undefined ? sigDbReady && !Dataflow.calleeIdsOf(dataflow.graph, nodeId).some(c => !NodeId.isBuiltIn(c)) && bareCallOwnedBy(n, query.callTargetNamespace, deps) : pkg === query.callTargetNamespace;
 				if(!owned) {
 					continue;
 				}

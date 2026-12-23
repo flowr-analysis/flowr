@@ -179,20 +179,21 @@ export function identifyLinkToLastCallRelationSync(
 			return DfgVertex.isFunctionCall(v) ? v : undefined;
 		};
 
-	/* function bodies the walk steps into, collected while walking and drained afterwards */
+	/* function bodies the walk steps into, collected while walking and drained afterwards, each once */
 	const searchFrom: NodeId[] = [];
+	const entered = new Set<NodeId>();
 	/*
 	 * A call made while evaluating the arguments of `from` is part of that call, not something that happened
 	 * before it, so what `from` is made of is skipped.
 	 */
 	const within = RNode.collectAllIds(graph.idMap?.get(from));
-	visitCfgInReverseOrder(cfg, [from], node => {
+	const visit = (node: NodeId): boolean => {
 		if(within.has(node)) {
-			return;
+			return false;
 		}
 		const vertex = getVertex(node);
 		if(vertex === undefined) {
-			return;
+			return false;
 		}
 		/*
 		 * A call runs whatever it dispatches to, so the last call before it may sit in that function's body.
@@ -201,14 +202,15 @@ export function identifyLinkToLastCallRelationSync(
 		 */
 		for(const target of CfgVertex.getCallTargets(cfg.getVertex(node)) ?? []) {
 			const definition = graph.getVertex(target);
-			if(DfgVertex.isFunctionDefinition(definition)) {
+			if(DfgVertex.isFunctionDefinition(definition) && !entered.has(target)) {
+				entered.add(target);
 				searchFrom.push(...definition.exitPoints.map(e => e.nodeId));
 			}
 		}
 		if(cNameCheck(vertex)) {
 			const act = cascadeIf ? cascadeIf(vertex, from, graph) : CascadeAction.Stop;
 			if(act === CascadeAction.Skip) {
-				return;
+				return false;
 			} else if(act === CascadeAction.Block) {
 				return true;
 			}
@@ -218,15 +220,11 @@ export function identifyLinkToLastCallRelationSync(
 			}
 			return act === CascadeAction.Stop;
 		}
-	});
+		return false;
+	};
+	visitCfgInReverseOrder(cfg, [from], visit);
 	while(searchFrom.length > 0) {
-		visitCfgInReverseOrder(cfg, searchFrom.splice(0), node => {
-			const vertex = getVertex(node);
-			if(vertex !== undefined && cNameCheck(vertex) && satisfiesCallTargets(vertex, graph, CallTargets.MustIncludeGlobal) !== 'no') {
-				found.push(node);
-				return true;
-			}
-		});
+		visitCfgInReverseOrder(cfg, searchFrom.splice(0), visit);
 	}
 
 	return found;

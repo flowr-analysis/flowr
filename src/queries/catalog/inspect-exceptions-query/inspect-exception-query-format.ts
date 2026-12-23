@@ -18,12 +18,14 @@ import { FunctionSemantics } from '../../../dataflow/fn/function-semantics';
 export async function executeExceptionQuery({ analyzer }: BasicQueryData, queries: readonly InspectExceptionQuery[]): Promise<InspectExceptionQueryResult> {
 	const start = Date.now();
 	const { cg, fns } = await QueryFunctionFilter.inCallGraph(queries, analyzer);
-	const result: ExceptionsByFunction = FunctionSemantics.exceptionsOfAll(fns.map(([id]) => id), cg);
+	const ids = Array.from(fns, ([id]) => id);
+	const asked = new Set(ids.map(String));
+	const result: ExceptionsByFunction = FunctionSemantics.exceptionsOfAll(ids, cg);
 
 	return {
 		...metaSince(start),
-		/* collecting walks whatever the call graph holds, reporting stays with the definitions someone wrote */
-		exceptions: Object.fromEntries(Object.entries(result).filter(([id]) => QueryFunctionFilter.written(id)))
+		/* collecting walks whatever the call graph holds, reporting stays with the definitions asked for that someone wrote */
+		exceptions: Object.fromEntries(Object.entries(result).filter(([id]) => asked.has(id) && QueryFunctionFilter.written(id)))
 	};
 }
 

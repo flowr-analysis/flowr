@@ -583,4 +583,23 @@ describe('Control flow checked against R', withTreeSitter(parser => {
 			assertSliceMatchesR(parser, name, fails + code);
 		}
 	});
+
+	describe('What is printed means the same', () => {
+		const counter = 'n <- 0\nnxt <- function() { n <<- n + 1; n }\nv <- c(0, 0, 0)\n';
+		const times = '`%o%` <- function(x, y) x * 10\n';
+		for(const [name, code] of [
+			['else after an if without else', 'a <- 1\nx <- 0\nif(a > 0) if(a > 1) x <- 1 else w <- 2 else x <- 3\nprint(x)'],
+			['else after a loop holding an if', 'x <- 0\nif(x > 0) for(i in 1:2) if(i > 1) x <- i else w <- 2 else x <- 3\nprint(x)'],
+			['replacement without its target', counter + 'v[nxt()] <- nxt()\nprint(n)'],
+			['replacement without its target in a loop', counter + 'for(i in 1:2) { v[nxt()] <- nxt() }\nprint(n)'],
+			['replacement with effects in value and index', 'i <- 0\nj <- 0\nv <- c(0, 0)\nv[i <- i + 1] <- { j <- i; 2 }\nprint(c(i, j))'],
+			['unused operand of a user operator', times + 'a <- 5\nb <- a %o% 1\nprint(b)'],
+			['unused operands of a user operator', times + 'a <- 2 * (3 %o% 4)\nprint(a)'],
+			['block operand of a user operator', times + 'a <- 1 %o% { k <- 4; 2 }\nprint(a)'],
+			['named block argument', 'a <- 1\nk <- tryCatch(a, finally = { b <- 3\n k <- a\n k = a })\nprint(k)'],
+			['unnamed block argument', 'a <- 1\nx <- tryCatch({ b <- 3\n k = a }, error = function(e) 0)\nprint(x)']
+		] as const) {
+			assertSliceMatchesR(parser, name, code);
+		}
+	});
 }));

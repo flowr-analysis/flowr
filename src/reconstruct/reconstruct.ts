@@ -15,11 +15,11 @@ import { RBinaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RPipe } from '../r-bridge/lang-4.x/ast/model/nodes/r-pipe';
 import type { RForLoop } from '../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
 import type { RRepeatLoop } from '../r-bridge/lang-4.x/ast/model/nodes/r-repeat-loop';
-import type { RIfThenElse } from '../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
+import { RIfThenElse } from '../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
 import type { RWhileLoop } from '../r-bridge/lang-4.x/ast/model/nodes/r-while-loop';
 import type { RParameter } from '../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
 import { RFunctionCall, EmptyArgument, type RNamedFunctionCall } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
-import type { RAccess } from '../r-bridge/lang-4.x/ast/model/nodes/r-access';
+import { RAccess } from '../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import type { RFunctionDefinition } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { type StatefulFoldFunctions, foldAstStateful } from '../r-bridge/lang-4.x/ast/model/processing/stateful-fold';
@@ -127,6 +127,14 @@ function indentBy(lines: Code, indent: number): Code {
 	return lines.map(({ line, indent: i }) => ({ line, indent: i + indent }));
 }
 
+/** keeps `code` one unit, so that R reads it as a whole wherever it is put */
+function asBlock(code: Code): Code {
+	if(code[0].line.startsWith('{')) {
+		return code;
+	}
+	return code.length === 1 ? plain(`{ ${code[0].line} }`) : [...plain('{'), ...indentBy(code, 1), ...plain('}')];
+}
+
 function reconstructExpressionList(exprList: RExpressionList<ParentInformation>, _grouping: [Code, Code] | undefined,  expressions: readonly Code[], config: ReconstructionConfiguration): Code {
 	const subExpressions = expressions.filter(e => e.length > 0);
 	if(subExpressions.length === 0) {
@@ -136,7 +144,7 @@ function reconstructExpressionList(exprList: RExpressionList<ParentInformation>,
 			/* a dropped call keeps its arguments as several expressions, which a body only holds within a block */
 			const kept = exprList.children[expressions.findIndex(e => e.length > 0)];
 			const several = exprList.info.parent !== undefined && RFunctionCall.is(kept) && !isSelected(config, kept) && subExpressions[0].length > 1;
-			return several ? [...plain('{'), ...indentBy(subExpressions[0], 1), ...plain('}')] : subExpressions[0];
+			return several ? asBlock(subExpressions[0]) : subExpressions[0];
 		}
 		const [fst] = subExpressions;
 		const g = exprList.grouping;
@@ -186,7 +194,35 @@ function evaluatesToRhs(n: RBinaryOp<ParentInformation> | RPipe<ParentInformatio
 	return info?.usedAs === OperatorUsedAs.Assignment && info.stringUsedInRAst !== RawRType.RightAssign;
 }
 
+/** whether `code` still says all of `n`, however it is spaced */
+function isWhole(code: Code, n: RNodeWithParent): boolean {
+	return prettyPrintCodeToString(code).replace(/\s/g, '') === reconstructableSource(n).replace(/\s/g, '');
+}
+
+/** what a replacement like `names(x)[i] <- v` assigns to, here `x` */
+function replacementRoot(target: RNode<ParentInformation>): RNode<ParentInformation> {
+	const inner = RAccess.is(target) ? target.accessed
+		: RFunctionCall.is(target) && target.arguments[0] !== EmptyArgument ? target.arguments[0]?.value : undefined;
+	return inner === undefined ? target : replacementRoot(inner);
+}
+
 function reconstructBinaryOp(n: RBinaryOp<ParentInformation> | RPipe<ParentInformation>, lhs: Code, rhs: Code, config: ReconstructionConfiguration): Code {
+	const info = RPipe.is(n) ? undefined : RBinaryOp.getOperatorInfo(n);
+	if(info?.usedAs === OperatorUsedAs.Assignment) {
+		const toRight = info.stringUsedInRAst === RawRType.RightAssign;
+		const target = toRight ? n.rhs : n.lhs;
+		if(RAccess.is(target) || RFunctionCall.is(target)) {
+			/* the parts of a replacement only mean the same together */
+			if(isSelected(config, replacementRoot(target))) {
+				if(!isWhole(lhs, n.lhs) || !isWhole(rhs, n.rhs)) {
+					return foldToConst(n);
+				}
+			} else if(lhs.length > 0 && rhs.length > 0 && !isSelected(config, n)) {
+				/* without its target, only the effects remain, R evaluates the value before the index */
+				return asBlock(toRight ? [...lhs, ...rhs] : [...rhs, ...lhs]);
+			}
+		}
+	}
 	if(lhs.length === 0 || rhs.length === 0) {
 		// dropping the lhs is only sound if the operator evaluates to its rhs, otherwise we have to keep the operation
 		if(isSelected(config, n) && !(rhs.length > 0 && evaluatesToRhs(n))) {
@@ -249,8 +285,10 @@ function reconstructIfThenElse(ifThenElse: RIfThenElse<ParentInformation>, condi
 			? reconstructBodyWithHeader({ line: `if(${reconstructableSource(ifThenElse.condition)})${suffix}`, indent: 0 }, body, '{}')
 			: body;
 	} else {
-		if(ifThenElse.then.grouping !== undefined && !isSelected(config, ifThenElse.then) && then[0].line !== '{') {
-			then = then.length === 1 ? plain(`{ ${then[0].line} }`) : [...plain('{'), ...indentBy(then, 1), ...plain('}')];
+		const { idMap } = config.fullAst;
+		if((ifThenElse.then.grouping !== undefined && !isSelected(config, ifThenElse.then))
+			|| [...RNode.collectAllIds(ifThenElse.then)].some(id => RIfThenElse.is(idMap.get(id)))) {
+			then = asBlock(then);
 		}
 		const thenRemainder = indentBy(then.slice(1), 1);
 		if(thenRemainder.length > 0) {
@@ -361,27 +399,16 @@ function reconstructFunctionDefinition(
 function reconstructSpecialInfixFunctionCall(args: readonly (Code | typeof EmptyArgument)[], call: RFunctionCall<ParentInformation>): Code {
 	guard(args.length === 2, () => `infix special call must have exactly two arguments, got: ${args.length} (${JSON.stringify(args)})`);
 	guard(call.named, `infix special call must be named, got: ${call.named}`);
-	const [lhs, rhs] = args;
-
-	if((lhs === undefined || lhs.length === 0) && (rhs === undefined || rhs.length === 0)) {
-		return [];
-	}
-	// if rhs is undefined we still have to keep both now, but reconstruct manually :/
-	if(lhs !== EmptyArgument && lhs.length > 0) {
-		const lhsText = prettyPrintCodeToString(lhs);
-		if(rhs !== EmptyArgument && rhs.length > 0) {
-			return plain(`${lhsText} ${Identifier.toString(call.functionName.content)} ${prettyPrintCodeToString(rhs)}`);
-		} else {
-			return plain(lhsText);
+	const [lhs, rhs] = args.map((code, i) => {
+		const a = call.arguments[i];
+		if(code === EmptyArgument || code.length === 0) {
+			/* an operand the slice has no use for is still one the operator takes */
+			return getArgumentLexeme(a);
 		}
-	}
-	// only the operands' lexemes are left to go by; a `{` block has none, so keep the call as it was written
-	const lhsLexeme = getArgumentLexeme(call.arguments[0]);
-	const rhsLexeme = getArgumentLexeme(call.arguments[1]);
-	if(lhsLexeme.length === 0 || rhsLexeme.length === 0) {
-		return foldToConst(call);
-	}
-	return plain(`${lhsLexeme} ${Identifier.toString(call.functionName.content)} ${rhsLexeme}`);
+		return prettyPrintCodeToString(a !== EmptyArgument && RExpressionList.isBlock(a.value) ? asBlock(code) : code);
+	});
+	/* a `{` block has no lexeme, so keep the call as it was written */
+	return lhs && rhs ? plain(`${lhs} ${Identifier.toString(call.functionName.content)} ${rhs}`) : foldToConst(call);
 }
 
 /**
@@ -439,7 +466,12 @@ function reconstructCallOfBlock(call: RNamedFunctionCall<ParentInformation>, arg
 		}
 		const block = args[i];
 		const body = block === EmptyArgument || block.length === 0 ? plain('invisible()') : block;
-		return a.name === undefined ? body : [{ ...body[0], line: `${RNode.ownLexeme(a.name) ?? ''} = ${body[0].line}` }, ...body.slice(1)];
+		/* bare, an `=` within would name the argument */
+		if(a.name === undefined && !a.value.children.some(c => RBinaryOp.is(c) && RBinaryOp.getOperatorInfo(c)?.stringUsedInRAst === RawRType.EqualAssign)) {
+			return body;
+		}
+		const [head, ...tail] = asBlock(body);
+		return a.name === undefined ? [head, ...tail] : [{ ...head, line: `${RNode.ownLexeme(a.name) ?? ''} = ${head.line}` }, ...tail];
 	});
 	const lines: PrettyPrintLine[] = [{ line: `${RNode.ownLexeme(call.functionName) ?? reconstructableSource(call.functionName)}(`, indent: 0 }];
 	parts.forEach((part, i) => {

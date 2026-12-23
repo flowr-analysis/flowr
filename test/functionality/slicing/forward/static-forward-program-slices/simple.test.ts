@@ -107,7 +107,7 @@ while(TRUE)
 		assertSlicedF(label('simple argument', ['replacement-functions']), shell,
 			'rownames(y=x) <- c("w")\nx',
 			['1@x'],
-			'rownames(y=x)\nx'
+			'rownames(y=x) <- c("w")\nx'
 		);
 	});
 	describe('Access', () => {
@@ -251,5 +251,12 @@ plot(b$v)`;
 			shell, 'x <- 5\nmk <- function() { n <- 0; function(k) { n <<- n + k; n } }\nadd <- mk()\nadd(x)\nprint(add(2))', ['1@x'], 'x <- 5\nmk <- function() { function(k) {\n        n <<- n + k\n        n\n    } }\nadd <- mk()\nadd(x)\nprint(add(2))');
 		assertSlicedF(label('global only overwritten by a later call', [...caps, 'super-left-assignment']),
 			shell, 'x <- 5\nset <- function(k) n <<- k\nset(x)\nset(2)\nprint(n)', ['1@x'], 'x <- 5\nset <- function(k) n <<- k\nset(x)\nprint(n)');
+	});
+
+	describe('A replacement is printed whole', () => {
+		for(const assignment of ['v[[x]] <- 3', 'v[2] <- x', 'v$u[2] <- x', 'x -> v$n', 'v$n <- v$n + x']) {
+			assertSlicedF(label(assignment, ['name-normal', 'replacement-functions']),
+				shell, `x <- 1\nv <- list()\n${assignment}`, ['1@x'], `x <- 1\n${assignment}`);
+		}
 	});
 }));

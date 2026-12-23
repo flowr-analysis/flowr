@@ -1,5 +1,6 @@
 import { RArgument } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RNode } from '../../../../../r-bridge/lang-4.x/ast/model/model';
+import { RBinaryOp } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RUnaryOp } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-unary-op';
 import { EmptyArgument, RFunctionCall } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { NodeId } from '../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
@@ -7,6 +8,7 @@ import type { ParentInformation } from '../../../../../r-bridge/lang-4.x/ast/mod
 import { type BrandedIdentifier, Identifier } from '../../../../environments/identifier';
 import { DataMaskingFunctionNames } from '../../../../environments/data-masking-functions';
 import type { DataflowGraph } from '../../../../graph/graph';
+import { BuiltInProcName } from '../../../../environments/built-in-proc-name';
 import { type DataflowGraphVertexInfo, DfgVertex } from '../../../../graph/vertex';
 import { DfEdge, EdgeType } from '../../../../graph/edge';
 import { Unquote } from '../../../../environments/built-in-kinds';
@@ -69,6 +71,12 @@ function readsOnlyFunctions(graph: DataflowGraph, id: NodeId): boolean {
 		reads = true;
 	}
 	return reads;
+}
+
+/** Whether `id` is what an operator other than an assignment works on. */
+function isOperand(graph: DataflowGraph, id: NodeId): boolean {
+	const parent = graph.idMap?.get(graph.idMap.get(id)?.info.parent ?? '');
+	return (RBinaryOp.is(parent) || RUnaryOp.is(parent)) && !DfgVertex.hasOrigin(graph.getVertex(parent.info.id), BuiltInProcName.Assignment);
 }
 
 /**
@@ -183,8 +191,8 @@ export const Nse = {
 				continue;
 			}
 			for(const target of masked) {
-				/* a function of that name is not what the mask means, so the column takes its place */
-				if(readsOnlyFunctions(graph, target)) {
+				/* an operand takes data, so there a function of that name is not meant; anywhere else R may well find it */
+				if(readsOnlyFunctions(graph, target) && isOperand(graph, target)) {
 					for(const [definition, edge] of graph.edgesFrom(target)) {
 						if(DfEdge.includesType(edge, EdgeType.Reads)) {
 							graph.removeEdgeType(target, definition, EdgeType.Reads);

@@ -215,6 +215,11 @@ export const BaseDefinitions = [
 		{ props: CallProp.Invisible, tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ x: Forced.Value, file: Forced.Resource | ArgProp.Optional }) }),
 	fn(base('jitter'), BuiltInProcName.DefaultReadAllArgs,
 		{ ambient: Ambient.rng.adds, tags: [SemanticCallTag.Random], sig: sig({ x: ArgProp.NoDefault, factor: 0, amount: 0 }) }, Primitive),
+	/* ties broken at random draw numbers, which is the default of `max.col` */
+	fn(base('rank'), BuiltInProcName.DefaultReadAllArgs,
+		{ ambient: { ...Ambient.rng.adds, when: { arg: 'ties.method', formals: ['x', 'na.last', 'ties.method'], is: ['random'] } }, sig: sig({ x: Forced.Value, 'na.last': Forced.Value, 'ties.method': Forced.Value }) }, Primitive),
+	fn(base('max.col'), BuiltInProcName.DefaultReadAllArgs,
+		{ ambient: { ...Ambient.rng.adds, when: { arg: 'ties.method', formals: ['m', 'ties.method'], is: ['random', null] } }, sig: sig({ m: Forced.Value, 'ties.method': Forced.Value }) }),
 	fn([...base('sample', 'sample.int'), ...stats('rnorm', 'rcauchy', 'rhyper', 'rlogis', 'rmultinom', 'rt', 'arima.sim', 'simulate', 'kmeans')], BuiltInProcName.DefaultReadAllArgs,
 		{ ambient: Ambient.rng.adds, tags: [SemanticCallTag.Random] }),
 	/* a single draw of these folds to the values it can take, see `RandomDraws` of the value solver */

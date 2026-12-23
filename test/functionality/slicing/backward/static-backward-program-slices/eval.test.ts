@@ -205,6 +205,12 @@ describe('eval checked against R', withTreeSitter(parser => {
 		['promise with env in a function', 'f <- function() {\n  e <- new.env()\n  e$x <- 1\n  delayedAssign(\'p\', x, eval.env = e)\n  e$x <- 5\n  p\n}\nprint(f())'],
 		['promise sees a name its env binds later', 'x <- 3\ne <- new.env()\ndelayedAssign(\'p\', x, eval.env = e)\ne$x <- 5\nx <- 9\nprint(p)'],
 		['promise sees the write of a loop into its env', 'e <- new.env()\ne$x <- 1\ndelayedAssign(\'p\', x, eval.env = e)\nfor(i in 1:3) e$x <- i\nprint(p)'],
+		['formula evaluated in a function sees the data at its call', 'x <- 1:3\nfm <- ~ x\nh <- function() model.frame(fm)\ng <- function() h()\nx <- x * 2\nprint(g())'],
+		['with finds a function the data has no column for', 'pan <- function(x) x\nd <- data.frame(a = 1)\nprint(class(with(d, identity(pan))))'],
+		['subset finds a function handed to a call', 'k <- function(x) x\nd <- data.frame(a = 1:3)\nprint(subset(d, is.function(k)))'],
+		['example binds in the global environment', 'x <- 0\nexample("mean", echo = FALSE)\ny <- length(x)\nprint(y)'],
+		['rank breaking ties at random draws', 'set.seed(1)\nrank(c(1, 1, 1, 1), ties.method = "random")\ny <- runif(1)\nprint(y)'],
+		['max.col draws by default', 'set.seed(1)\nm <- max.col(matrix(1, 2, 3))\ny <- runif(1)\nprint(y)'],
 	];
 	for(const [name, code, sigdb] of cases) {
 		assertSliceMatchesR(parser, name, code, { sigdb });

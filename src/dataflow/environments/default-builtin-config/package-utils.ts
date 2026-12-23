@@ -37,6 +37,8 @@ export const UtilsDefinitions = [
 		{ props: CallProp.Invisible, tags: Downloads, sig: sig({ url: Forced.Resource, destfile: Forced.Resource | ArgProp.Written }) }),
 	fn(utils('data'), BuiltInProcName.DefineArgument,
 		{ props: CallProp.Invisible | CallProp.Scope, superAssignment: true, sig: sig({ '...': 0, list: ArgProp.Value, package: 0, 'lib.loc': 0, verbose: 0, envir: 0, overwrite: 0 }) }),
+	/* they run code of a help page or package, which may bind anything where they are called */
+	fn(utils('example', 'demo'), BuiltInProcName.Default, { props: CallProp.Invisible, hasUnknownSideEffects: true, sig: sig({ topic: ArgProp.Nse }) }),
 	/* attach injects an environment's contents into the search path; detach reverses it (treated as unknown side effect) */
 	fn(utils('globalVariables'), BuiltInProcName.Default,
 		{ hasUnknownSideEffects: true, props: CallProp.Invisible, tags: [SemanticCallTag.Declares], sig: sig({ names: ArgProp.NoDefault, package: 0, add: 0 }) }),

@@ -3,6 +3,7 @@
  * @lintIgnore use-instead
  */
 import { RNode } from '../../../../../r-bridge/lang-4.x/ast/model/model';
+import { RFunctionDefinition } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import type { ControlFlowGraph } from '../../../../../control-flow/control-flow-graph';
 import { RParameter } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
 import { EmptyArgument, RFunctionCall } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
@@ -27,7 +28,7 @@ import { type DataflowGraph, FunctionArgument, UnknownSideEffect } from '../../.
 import { type DataflowGraphVertexFunctionCall, DfgVertex, VertexType } from '../../../../graph/vertex';
 import { linkCallToDefinitions, linkExpressionIn, linkInputs } from '../../../linker';
 import { type MaskingCall, Nse } from './nse';
-import { Deferred, type ForceSites, type NameIndex, verticesByName } from './deferred';
+import { callsRunningClosuresAround, Deferred, type ForceSites, type NameIndex, verticesByName } from './deferred';
 import { RArgument } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { reachableFrom, reachableTo } from '../../../../../control-flow/happens-before';
 import type { REnvironmentInformation } from '../../../../environments/environment';
@@ -251,13 +252,19 @@ interface CapturedExpression {
 /** Links the names of the `formula` to what they are bound to where a call it is handed to later evaluates them, `fm <- y ~ x; x <- 2; lm(fm)`. */
 function linkFormulaWhereUsed<Info>(graph: DataflowGraph, formula: NodeId, names: () => NameIndex, controlFlow: () => ControlFlowGraph | undefined, idMap: AstIdMap<Info & ParentInformation>): void {
 	const { holders, sites } = flowIntoCalls(graph, formula);
+	/* a call inside a closure runs when the closure is called, and so on outwards to the frame of the formula */
+	const owner = RNode.findEnclosing(formula, idMap, RFunctionDefinition.is);
+	const runs = new Set(sites);
+	for(const site of runs) {
+		callsRunningClosuresAround(site, owner, graph, idMap).forEach(call => runs.add(call));
+	}
 	const uses = sites.length === 0 ? [] : [...RNode.collectAllIds(idMap.get(formula))].filter(id => DfgVertex.isUse(graph.getVertex(id)));
 	const candidates = uses.flatMap(id => names().definitions.get(NodeId.recoverBareName(id, idMap) ?? '')?.filter(d => !Dataflow.hasEdge(graph, id, d, EdgeType.Reads)) ?? []);
 	const cfg = candidates.length === 0 ? undefined : controlFlow();
 	if(cfg !== undefined) {
 		const later = reachableFrom(cfg, holders);
 		const definitions = Map.groupBy(candidates.filter(d => later.has(d)), d => NodeId.recoverBareName(d, idMap) ?? '');
-		Deferred.link(graph, formula, { definitions, uses: new Map() }, idMap, { cfg, sites, binding: formula }, true);
+		Deferred.link(graph, formula, { definitions, uses: new Map() }, idMap, { cfg, sites: [...runs], binding: formula }, true);
 	}
 }
 

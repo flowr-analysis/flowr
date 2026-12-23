@@ -12,10 +12,11 @@ import { handleUnknownSideEffect } from '../../../../../graph/unknown-side-effec
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { mergeSourced, sourceRequest } from './built-in-source';
 import { linkInputs } from '../../../../linker';
+import { NodeValue } from '../../../../../eval/resolve/node-value';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 
 /** Arguments naming the scope the template runs against, which we cannot follow. */
-const RedirectingParameters = ['.envir', '.con', '.x', '.data'];
+const RedirectingParameters = ['.envir', '.x', '.data'];
 /** cli markup: `{.cls text}` styles its content, so the class is no expression but the content may hold some. */
 const Markup = /^\.[A-Za-z][\w.-]*[\s]/;
 
@@ -64,8 +65,10 @@ export function interpolationsOf(template: string, open: string, close: string, 
 				quote = c;
 			} else if(template.startsWith(open, i)) {
 				depth++;
+				i += open.length - 1;
 			} else if(template.startsWith(close, i)) {
 				depth--;
+				i += close.length - 1;
 			}
 		}
 		if(depth === 0) {
@@ -96,7 +99,7 @@ function literalOf<Info>(args: readonly PotentiallyEmptyRArgument<Info>[], name:
 /**
  * Processes a call whose string arguments are templates carrying R code, as `glue` and `cli` use them.
  * The code runs where the call is, reading and writing like anything written there, so that is how it is
- * analyzed. A template pointed at another scope is marked unknown instead.
+ * analyzed. A template pointed at another scope is marked unknown, and only reads what is visible here.
  */
 export function processStringTemplate<OtherInfo>(
 	name: RSymbol<OtherInfo & ParentInformation>,
@@ -107,27 +110,31 @@ export function processStringTemplate<OtherInfo>(
 ): DataflowInformation {
 	const { information } = processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.StringTemplate });
 	/* these are only ever given by name, and matching them positionally would swallow the template itself */
-	if(RedirectingParameters.some(p => namedArgument(args, p) !== undefined)) {
+	const redirected = RedirectingParameters.some(p => namedArgument(args, p) !== undefined);
+	if(redirected) {
 		handleUnknownSideEffect(information.graph, information.environment, rootId);
-		return information;
 	}
 	const open = literalOf(args, '.open') ?? config.open ?? '{';
 	const close = literalOf(args, '.close') ?? config.close ?? '}';
 
 	const results: DataflowInformation[] = [];
 	for(const arg of args) {
-		if(RArgument.isEmpty(arg) || arg.name !== undefined || !RString.is(arg.value)) {
+		const template = RArgument.isEmpty(arg) || arg.name !== undefined ? undefined : arg.value;
+		if(template === undefined) {
 			continue;
 		}
-		const template = arg.value;
+		/* a template held in a variable or pasted together is read as far as its value is known */
+		const texts = RString.is(template) ? [template.content.str] : NodeValue.stringsOf(template.info.id, data) ?? [];
 		/* one generator for the whole template so its interpolations do not collide on the same ids */
 		const generator = sourcedDeterministicCountingIdGenerator(`${name.lexeme}::${template.info.id}`);
-		for(const code of interpolationsOf(template.content.str, open, close, config.markup)) {
+		for(const code of texts.flatMap(text => interpolationsOf(text, open, close, config.markup))) {
 			const result = sourceRequest(rootId, requestFromInput(code), data, information, false, generator, true);
 			/* the template stands where the call does, so what it leaves open resolves against the bindings here */
 			linkInputs([...result.in, ...result.unknownReferences], data.environment, [], result.graph, false);
 			results.push(result);
 		}
 	}
-	return mergeSourced(information, results);
+	const merged = mergeSourced(information, results);
+	/* what such a template writes, it writes elsewhere */
+	return redirected ? { ...merged, environment: information.environment, out: information.out } : merged;
 }

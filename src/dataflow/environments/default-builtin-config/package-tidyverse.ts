@@ -107,7 +107,7 @@ export const TidyverseDefinitions = [
 		{ libFn: true, props: CallProp.Lang, sig: sig({ '...': ArgProp.Nse }) }),
 	fn([...Identifier.fromAllIn(TidyEvalPackages, ['sym', 'syms', 'quo_name', 'as_label']), ...pkg(PkgName.Rlang, 'inject', 'new_formula', 'f_rhs', 'f_lhs', 'fn_body', 'fn_fmls',
 		'fn_fmls_names', 'call2', 'as_name', 'as_string')], BuiltInProcName.Default, { libFn: true, props: CallProp.Lang, sig: sig({ '...': ArgProp.Forced }) }),
-	fn(pkg(PkgName.Glue, 'glue_sql', 'glue_data_sql'), BuiltInProcName.Default,
+	fn(pkg(PkgName.Glue, 'glue_sql', 'glue_data_sql'), BuiltInProcName.StringTemplate,
 		{ libFn: true, sig: sig({ '...': Forced.Value | ArgProp.Injectable, '.con': ArgProp.Handle, '.envir': ArgProp.Value, '.na': ArgProp.Value }) }),
 	fn([...pkg(PkgName.Dplyr, 'sql'), ...pkg(PkgName.DbPlyr, 'sql')], BuiltInProcName.Default,
 		{ libFn: true, tags: [SemanticCallTag.Database], sig: sig({ '...': Forced.Value | ArgProp.Injectable }) }),

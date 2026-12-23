@@ -22,6 +22,9 @@ describe('flowR linter', withTreeSitter(parser => {
 			assertLinterPackage('dynamic definitions make the finding uncertain', parser, 'for(n in c("a", "b")) assign(paste0("get_", n), function() n)', rule, [
 				{ kind: 'undefined-export', certainty: LintingResultCertainty.Uncertain }
 			], { files: { NAMESPACE: 'export(get_a)\n' } });
+			assertLinterPackage('chained and conditional definitions are defined', parser, 'f <- g <- function() 1\nif(getRversion() < "4.0") { h <- function(x) x }', rule, [], { files: { NAMESPACE: 'export(f, g, h)\n' } });
+			assertLinterPackage('a definition within a function is none', parser, 'f <- function() { g <- 1 }', rule, [{ kind: 'undefined-export' }], { files: { NAMESPACE: 'export(f, g)\n' } });
+			assertLinterPackage('a method for the generic of another package', parser, 'filter.foo <- function(x, ...) x', rule, [], { files: { NAMESPACE: 'S3method(dplyr::filter, foo)\n' } });
 			assertLinterPackage('re-exported import is defined', parser, 'f <- function(x) x %>% sum()', rule, [], { files: { DESCRIPTION: desc('Imports: magrittr\n'), NAMESPACE: 'importFrom(magrittr, "%>%")\nexport("%>%")\n' } });
 			assertLinterPackage('whole imports may provide an export', parser, 'f <- function() 1', rule, [], { files: { DESCRIPTION: desc('Imports: rlang\n'), NAMESPACE: 'import(rlang)\nexport(abort)\n' } });
 			assertLinterPackage('definitions by other packages are unknown (R.oo)', parser, 'setMethodS3("readMat", "default", function(con, ...) NULL)', rule, [], { files: { NAMESPACE: 'export(readMat)\nS3method(readMat, default)\n' } });
@@ -81,6 +84,9 @@ describe('flowR linter', withTreeSitter(parser => {
 			assertLinterPackage('test writing into the working directory', parser, 'f <- function() 1', rule, [
 				{ kind: 'check-directory-write', certainty: LintingResultCertainty.Uncertain }
 			], { files: { 'tests/a.R': 'write.csv(iris, "out.csv")' } });
+			assertLinterPackage('test writing to the console', parser, 'f <- function() 1', rule, [], { files: { 'tests/a.R': 'cat("a", "b")\ncat("a", sep = "\\n")\nwrite.table(iris, sep = "\\t")' } });
+			assertLinterPackage('cat writing into the working directory', parser, 'f <- function() 1', rule, [{ kind: 'check-directory-write' }], { files: { 'tests/a.R': 'cat("a", file = "out.txt")' } });
+			assertLinterPackage('runner naming the package after another argument', parser, 'f <- function() 1', rule, [], { files: { 'tests/testthat/test-f.R': '1', 'tests/testthat.R': 'test_check(reporter = "summary", package = "pkg")' } });
 			assertLinterPackage('test writing into tempdir', parser, 'f <- function() 1', rule, [], { files: { 'tests/a.R': 'write.csv(iris, file.path(tempdir(), "out.csv"))\nwrite.csv(iris, tempfile())' } });
 			assertLinterPackage('writes can be accepted', parser, 'f <- function() 1', rule, [], { files: { 'tests/a.R': 'write.csv(iris, "out.csv")' }, checkWrites: false });
 		});

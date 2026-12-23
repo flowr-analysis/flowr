@@ -28,14 +28,20 @@ function isTestFile(relative: string): boolean {
 	return !rest.includes('/') || TestSubdirectories.some(d => rest.startsWith(`${d}/`) && !rest.slice(d.length + 1).includes('/'));
 }
 
+/** the option comments (`#| eval: false`) opening the chunk with its header at `header` */
+function optionLinesAfter(lines: readonly string[], header: number): readonly string[] {
+	const end = lines.findIndex((l, i) => i > header && !/^\s*#\|/.test(l));
+	return lines.slice(header + 1, end < 0 ? undefined : end);
+}
+
 /** keeps the code chunks of an R Markdown or Sweave document, blanking every other line */
 export function vignetteChunks(text: string, sweave: boolean): string {
 	const lines = text.split(/\r?\n/);
 	let inChunk = false;
-	return lines.map(line => {
+	return lines.map((line, i) => {
 		if(!inChunk && (sweave ? /^\s*<<.*>>=\s*$/.test(line) : /^\s*```+\s*\{\s*r\b[^}]*\}\s*$/i.test(line))) {
 			/* an R Markdown chunk with `eval = FALSE` is not run */
-			inChunk = sweave || !/\beval\s*=\s*(FALSE|F)\b/.test(line);
+			inChunk = sweave || !(/\beval\s*=\s*(FALSE|F)\b/.test(line) || optionLinesAfter(lines, i).some(o => /^\s*#\|\s*eval\s*[:=]\s*(false|no|F)\b/i.test(o)));
 			return '';
 		}
 		if(inChunk && (sweave ? /^\s*@\s*$/.test(line) : /^\s*```+\s*$/.test(line))) {

@@ -1,3 +1,4 @@
+import { RIfThenElse } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
 import path from 'path';
 import { escapeRegex } from '../../../util/text/strings';
 import { baseRExportOwner } from '../../../util/r-base-packages';
@@ -96,6 +97,8 @@ interface Definitions {
 	readonly metadata: boolean
 }
 
+const AssignmentOperators: ReadonlySet<string> = new Set(['<-', '=', '->', '<<-']);
+
 /** the names the top level of the package code binds, including the generics `setGeneric` creates */
 function definitionsOf(ast: NormalizedAst, pkg: PackageInfo, data: readonly BrandedIdentifier[], declaring: ReadonlySet<BrandedIdentifier>): Definitions {
 	const names = new Set<BrandedIdentifier>(data);
@@ -124,11 +127,11 @@ function definitionsOf(ast: NormalizedAst, pkg: PackageInfo, data: readonly Bran
 			}
 			continue;
 		}
-		if(!RBinaryOp.is(node) || !['<-', '=', '->', '<<-'].includes(node.operator)) {
+		if(!RBinaryOp.is(node) || !AssignmentOperators.has(node.operator)) {
 			continue;
 		}
-		const parent = RNode.directParent(node, idMap);
-		if(parent !== undefined && !(RExpressionList.is(parent) && parent.info.parent === undefined)) {
+		/* `a <- b <- 1` binds both, and a branch or block of the top level binds there as well */
+		if(!RNode.iterateParents(node, idMap).every(p => RExpressionList.is(p) || RIfThenElse.is(p) || RBinaryOp.is(p) && AssignmentOperators.has(p.operator))) {
 			continue;
 		}
 		const name = symbolOrStringName(node.operator === '->' ? node.rhs : node.lhs);
@@ -259,6 +262,9 @@ function namespaceChecks(files: PackageFiles, pkg: PackageInfo, defs: Definition
 	}
 }
 
+/** functions taking what they write as `...`, so their file is only given by name */
+const DotsBeforeFile: ReadonlySet<BrandedIdentifier> = new Set(['cat', 'save']);
+
 function testAndVignetteChecks(files: PackageFiles, pkg: PackageInfo, data: ReadonlyFlowrAnalysisProvider, config: PackageRuntimeConfig, writers: ReadonlyMap<BrandedIdentifier, ReadonlySet<BrandedIdentifier>>, add: (r: Omit<PackageRuntimeResult, 'involvedId'>) => void): void {
 	const entries = files.entries.filter(e => !e.isDirectory).map(e => e.relative);
 	const testFiles = entries.filter(f => /^tests\/[^/]+\.[rR]$/.test(f));
@@ -292,12 +298,12 @@ function testAndVignetteChecks(files: PackageFiles, pkg: PackageInfo, data: Read
 			}
 			const fn = Identifier.getName(node.functionName.content);
 			const at = (n: RNode<ParentInformation>) => files.locate(code.file, (SourceLocation.getRange(SourceLocation.fromNode(n) ?? SourceLocation.invalid())[0]) + code.lineOffset - 1);
-			const strings = node.arguments.flatMap(a => a !== EmptyArgument && RString.is(a.value) ? [a.value.content.str] : []);
-			if(fn === 'test_check' && strings.length > 0 && pkg.name !== undefined && strings[0] !== pkg.name) {
-				add({ certainty: LintingResultCertainty.Certain, loc: at(node), kind: 'test-runner', message: `test_check("${strings[0]}") runs the tests of another package than '${pkg.name}'` });
+			const tested = fn === 'test_check' ? RArgument.valueOf(RArgument.findNamed(node.arguments, 'package') ?? node.arguments.find(RArgument.isUnnamed)) : undefined;
+			if(RString.is(tested) && pkg.name !== undefined && tested.content.str !== pkg.name) {
+				add({ certainty: LintingResultCertainty.Certain, loc: at(node), kind: 'test-runner', message: `test_check("${tested.content.str}") runs the tests of another package than '${pkg.name}'` });
 			} else if(config.checkWrites && writers.has(fn)) {
 				const named = node.arguments.find(a => a !== EmptyArgument && a.name !== undefined && writers.get(fn)?.has(Identifier.getName(a.name.content)));
-				const file = RArgument.valueOf(named ?? node.arguments[1]);
+				const file = named === undefined ? DotsBeforeFile.has(fn) ? undefined : RArgument.unnamedValueOf(node.arguments[1]) : RArgument.valueOf(named);
 				if(RString.is(file) && writesIntoWorkingDirectory(file.content.str)) {
 					add({ certainty: LintingResultCertainty.Uncertain, loc: at(node), kind: 'check-directory-write', message: `${fn}() writes '${file.content.str}' into the working directory, which R CMD check notes as left behind; write to tempdir() instead` });
 				}

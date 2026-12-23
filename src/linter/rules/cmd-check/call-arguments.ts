@@ -109,7 +109,8 @@ function mismatchesOf(call: RFunctionCall<ParentInformation>, formals: readonly 
 	/* only the formals before `...` match by a prefix of their name */
 	const prefixable = dots < 0 ? formals : formals.slice(0, dots);
 	const result: Mismatch[] = [];
-	const bound = new Set<BrandedIdentifier>();
+	/* R binds every exact name before it matches any partially */
+	const bound = new Set<BrandedIdentifier>(formals.filter(f => RArgument.findNamed(call.arguments, f) !== undefined));
 	let positional = 0;
 	let spreads = false;
 	for(const arg of call.arguments) {
@@ -126,8 +127,7 @@ function mismatchesOf(call: RFunctionCall<ParentInformation>, formals: readonly 
 			}
 			continue;
 		}
-		if(formals.includes(name)) {
-			bound.add(name);
+		if(bound.has(name)) {
 			continue;
 		}
 		const candidates = prefixable.filter(f => f.startsWith(name) && !bound.has(f));

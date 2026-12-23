@@ -1,3 +1,4 @@
+import { symbolOrStringName } from '../../../dataflow/internal/process/functions/call/built-in/built-in-library';
 import { LintingResultCertainty, type LintingRule, LintingRuleCertainty } from '../../linter-format';
 import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RFunctionCall, EmptyArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
@@ -118,7 +119,7 @@ function packagesUsedIn(ast: NormalizedAst, loaders: ReadonlySet<BrandedIdentifi
 			const characterOnly = named('character.only');
 			if(RString.is(value)) {
 				result.push({ pkg: value.content.str, node, how: fn });
-			} else if(RSymbol.is(value) && (fn === 'library' || fn === 'require') && (characterOnly === undefined || (RLogical.is(characterOnly) && !characterOnly.content))) {
+			} else if(RSymbol.is(value) && (fn === 'library' || fn === 'require') && (characterOnly === undefined || RLogical.isFalse(characterOnly) || symbolOrStringName(characterOnly) === 'F')) {
 				result.push({ pkg: String(Identifier.getName(value.content)), node, how: fn });
 			}
 		} else if(fn === 'data') {

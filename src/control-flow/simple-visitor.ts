@@ -86,12 +86,5 @@ export function canReach(
 	from: NodeId[],
 	to: NodeId
 ): boolean {
-	let reached = false;
-	visitCfgInOrder(graph, from, node => {
-		if(node === to) {
-			reached = true;
-			return true;
-		}
-	});
-	return reached;
+	return visitCfgInOrder(graph, from, node => node === to).has(to);
 }

@@ -91,7 +91,7 @@ async function generateGet(input: ReadonlyFlowrAnalysisProvider, { filter: { lin
 		const nameFilter = new RegExp(name);
 		potentials = potentials.filter(({ lexeme }: RNodeWithParent) => lexeme && nameFilter.test(lexeme));
 	} else if(name) {
-		potentials = potentials.filter(({ lexeme }: RNodeWithParent) => lexeme === name);
+		potentials = potentials.filter(({ lexeme, info }: RNodeWithParent) => lexeme === name || NodeId.recoverBareName(info.id, normalize.idMap) === name);
 	}
 	return new FlowrSearchElements(potentials.map(node => ({ node })));
 }

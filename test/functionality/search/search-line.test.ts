@@ -1,4 +1,4 @@
-import { describe } from 'vitest';
+import { assert, describe, test } from 'vitest';
 import { assumeLoadedPackages, withTreeSitter } from '../_helper/shell';
 import { FlowrSearchGenerator as Q } from '../../../src/search/flowr-search-builder';
 import { assertSearch, assertSearchEnrichment } from '../_helper/search';
@@ -36,6 +36,11 @@ describe('flowR search', withTreeSitter(parser => {
 		Q.var('x').take(2).last().merge(Q.var('x').filter(FlowrFilter.DropEmptyArguments).last()),
 		Q.var('x').take(2).merge(Q.var('x').filter(FlowrFilter.DropEmptyArguments).last()).filter(VertexType.Use)
 	);
+	assertSearch('names in backticks and strings', parser, '`x` <- 1\n"y" <- `x`', ['1@`x`'], Q.var('x').first(), Q.varInLine('`x`', 1).first());
+	test('there is no line or column 0', () => {
+		assert.throws(() => Q.loc(0));
+		assert.throws(() => Q.loc(1, 0));
+	});
 	assertSearch('big code', parser, 'x <- x * x\nprint(x)\n'.repeat(50), ['100@x'],
 		Q.varInLine('x', -1).filter(VertexType.Use).last(),
 		Q.var('x').filter(VertexType.Use).last(),

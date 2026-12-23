@@ -376,12 +376,12 @@ export class CellFactsCollector {
 		return false;
 	}
 
-	/** whether `parent` is a call that catches the errors of its first argument `child` */
+	/** whether `parent` is a call that catches the errors of its expression `child`, wherever the handlers stand */
 	private catchesError(parent: RNode<ParentInformation>, child: RNode<ParentInformation>): boolean {
 		if(!RFunctionCall.is(parent) || this.locate.wrappers.has(parent.info.id)) {
 			return false;
 		}
-		return catches(this.graph.getVertex(parent.info.id), this.graph, this.known) && parent.arguments.find(a => a !== EmptyArgument) === child;
+		return catches(this.graph.getVertex(parent.info.id), this.graph, this.known) && (RArgument.findNamed(parent.arguments, 'expr') ?? parent.arguments.find(RArgument.isUnnamed)) === child;
 	}
 
 	/** whether the condition is a call of `exists` asking for the name */

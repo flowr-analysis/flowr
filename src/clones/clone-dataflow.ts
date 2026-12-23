@@ -3,7 +3,7 @@ import { RType } from '../r-bridge/lang-4.x/ast/model/type';
 import { RForLoop } from '../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
 import { RIfThenElse } from '../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
 import { RLoopConstructs, RNode } from '../r-bridge/lang-4.x/ast/model/model';
-import { type BrandedIdentifier, Identifier } from '../dataflow/environments/identifier';
+import type { BrandedIdentifier } from '../dataflow/environments/identifier';
 import { FunctionSemantics } from '../dataflow/fn/function-semantics';
 import { callFnProps } from '../dataflow/environments/query-fn-props';
 import { CallProp } from '../dataflow/environments/built-in-props';
@@ -18,6 +18,7 @@ import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { assignment, type InlinePlan } from './clone-ast';
 import { DfgVertex } from '../dataflow/graph/vertex';
 import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
+import { symbolOrStringName } from '../dataflow/internal/process/functions/call/built-in/built-in-library';
 
 const CallTypes: ReadonlySet<RType> = new Set([RType.FunctionCall, RType.BinaryOp, RType.UnaryOp, RType.Access]);
 
@@ -46,9 +47,9 @@ function namesOf(nodes: RNodeWithParent | readonly RNodeWithParent[], assigned: 
 	const names = new Set<BrandedIdentifier>();
 	let pure = true;
 	RNode.visitAst(nodes, n => {
-		const symbol = assigned ? assignment(n)?.target : n;
-		if(RSymbol.is(symbol)) {
-			names.add(Identifier.getName(symbol.content));
+		const name = !assigned || DfgVertex.isVariableDefinition(graph.getVertex(n.info.id)) ? symbolOrStringName(n) : undefined;
+		if(name !== undefined && (assigned || RSymbol.is(n))) {
+			names.add(name);
 		}
 		if(!assigned && CallTypes.has(n.type)) {
 			pure &&= FunctionSemantics.call.props.hasAny(callFnProps(n.info.id, graph, environment), CallProp.Pure);

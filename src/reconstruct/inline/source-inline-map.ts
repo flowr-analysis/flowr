@@ -16,7 +16,7 @@ import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 
 /** the string-literal path argument of a `source()`-like call node, if it has one (else `undefined`) */
 export function sourcePathOf(node: RNode | undefined): string | undefined {
-	const path = RFunctionCall.is(node) ? RArgument.valueOf(node.arguments[0]) : undefined;
+	const path = RFunctionCall.is(node) ? RArgument.valueOf(RArgument.findNamed(node.arguments, 'file') ?? node.arguments.find(RArgument.isUnnamed)) : undefined;
 	return RString.is(path) ? path.content.str : undefined;
 }
 

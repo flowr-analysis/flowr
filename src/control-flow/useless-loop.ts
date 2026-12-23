@@ -14,6 +14,7 @@ import type { ControlFlowInformation } from './control-flow-graph';
 import { SemanticCfgGuidedVisitor, type SemanticCfgGuidedVisitorConfiguration, type OnCall } from './semantic-cfg-guided-visitor';
 import type { ReadOnlyFlowrAnalyzerContext } from '../project/context/flowr-analyzer-context';
 import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
+import { RLoopConstructs, RNode } from '../r-bridge/lang-4.x/ast/model/model';
 
 export const loopyFunctions = new Set<BuiltInProcName>([BuiltInProcName.ForLoop, BuiltInProcName.WhileLoop, BuiltInProcName.RepeatLoop]);
 
@@ -110,7 +111,10 @@ class CfgSingleIterationLoopDetector extends SemanticCfgGuidedVisitor {
 	}
 
 	protected onBreakCall(data: OnCall): void {
-		this.breaks(data);
+		/* the break of a loop within leaves only that one */
+		if(RNode.findEnclosing(data.call.id, this.config.normalizedAst.idMap, RLoopConstructs.is) === this.loopToCheck) {
+			this.breaks(data);
+		}
 	}
 
 	protected onReturnCall(data: OnCall): void {

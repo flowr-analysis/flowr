@@ -158,6 +158,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('get0 asks without failing', ['x <- get0("g0")', 'g0 <- 1'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('try catches a read that fails', ['try(print(tt), silent = TRUE)', 'tt <- 1'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('tryCatch with an error handler catches a read that fails', ['tryCatch(print(tc), error = function(e) NULL)', 'tc <- 1'], [[0, 1], [1, 0]], undefined, 'script');
+		orders('as it does with the handler first', ['tryCatch(error = function(e) NULL, print(tc))', 'tc <- 1'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('tryCatch with only finally does not', ['tryCatch(print(tf), finally = 1)', 'tf <- 1'], [[1, 0]], undefined, 'script');
 		orders('quote reads nothing', ['e <- quote(y + 1)', 'y <- 1'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('quote reads nothing, even when evaluated later', ['e <- quote(y + 1)', 'y <- 1', 'eval(e)'], [[0, 1, 2], [1, 0, 2]], undefined, 'script');

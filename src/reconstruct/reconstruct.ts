@@ -648,7 +648,7 @@ export function reconstructToCode(ast: NormalizedAst, selection: Selection, auto
 		const splicedIn = new Set<number>(sourceMap.values());
 		const roots = ast.ast.files.map((_, i) => i).filter(i => !splicedIn.has(i));
 		/* the program starts in the first file no other one sources, wherever flowR happened to load it */
-		const indices = selection.inlineFull ? roots : [roots[0] ?? 0];
+		const indices = selection.inlineFull && roots.length > 0 ? roots : [roots[0] ?? 0];
 		const parts: string[] = [];
 		for(const i of indices) {
 			const code = removeOuterExpressionListIfApplicable(reconstructFileCode(ast, i, {

@@ -61,6 +61,12 @@ describe('Reconstruct inline-full', { concurrent: false }, () => {
 		}
 	});
 
+	test('files sourcing each other are not lost', async() => {
+		const code = await inlineFull(await projectContext(project({ 'a.R': 'source("b.R")\nx <- 1\n', 'b.R': 'source("a.R")\ny <- 2\n' })));
+		assert.include(code, 'x <- 1');
+		assert.include(code, 'y <- 2');
+	});
+
 	test('every file is inlined in the implicit loading order, without any source() call', async() => {
 		const code = await inlineFull(await projectContext(project(shinyApp)));
 		// global.R, ui.R, server.R, app.R is the order the shiny `specializeConfig` entry configures

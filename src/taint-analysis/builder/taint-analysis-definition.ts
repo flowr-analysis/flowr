@@ -123,18 +123,17 @@ export class TaintAnalysisDefinition<Name extends string = string, Domain extend
 		return this;
 	}
 
-	public createVisitor(config: TaintVisitorConfiguration, fnCategories: TaintFnCategory[] = []): TaintInterpreter {
-		const completeMapper = this.mapper.clone();
-
-		// Add mappings from function categories.
-		// Categories added to the individual analysis take precedence over passed categories.
-		const finalFnCategories = [...this.categories, ...fnCategories];
-		for(const category of finalFnCategories) {
-			const resolved = resolveCategoryToTaintMappings<Domain>(category);
-			completeMapper.pushMappingIfNotExists(resolved);
+	/** This analysis as a component of an interpreter, with the rules of its own function categories, which take precedence, and of the given ones. */
+	public component(fnCategories: readonly TaintFnCategory[] = []): TaintComponent {
+		const mapper = this.mapper.clone();
+		for(const category of this.categories.concat(fnCategories)) {
+			mapper.pushMappingIfNotExists(resolveCategoryToTaintMappings<Domain>(category));
 		}
+		return { name: this.name, domain: this.domain, mapper };
+	}
 
-		return new TaintInterpreter([{ name: this.name, domain: this.domain, mapper: completeMapper }], { ...this.config, ...config });
+	public createVisitor(config: TaintVisitorConfiguration, fnCategories?: TaintFnCategory[]): TaintInterpreter {
+		return new TaintInterpreter([this.component(fnCategories)], { ...this.config, ...config });
 	}
 
 	/** The end state of this single analysis, holding its own taint lattice values rather than a product of them. */
@@ -193,9 +192,8 @@ export class CompositeTaintAnalysisDefinition<Name extends string> implements Ru
 		return this;
 	}
 
-	public createVisitor({ fnCallHook: _hook, ...config }: TaintVisitorConfiguration, _fnCategories?: TaintFnCategory[]): TaintInterpreter {
-		const components: TaintComponent[] = this.definitions.map(def => ({ name: def.name, domain: def.domain, mapper: def.mapper }));
-		return new TaintInterpreter(components, config, this.reductions);
+	public createVisitor({ fnCallHook: _hook, ...config }: TaintVisitorConfiguration, fnCategories?: TaintFnCategory[]): TaintInterpreter {
+		return new TaintInterpreter(this.definitions.map(def => def.component(fnCategories)), config, this.reductions);
 	}
 
 	public resultState(interpreter: TaintInterpreter): StateAbstractDomain<AnyAbstractDomain> {

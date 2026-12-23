@@ -194,8 +194,9 @@ function dedupeCallTargets(
 		if(at === undefined) {
 			byName.set(bare, out.length);
 			out.push(target);
-		} else if(Identifier.getNamespace(id) !== undefined) {
-			out[at] = target;
+		} else if(Identifier.getNamespace(id) !== undefined && !out.includes(target)) {
+			/* two packages exporting the name are two targets (`if(u) stats::filter else dplyr::filter`) */
+			out[out[at] === bare ? at : out.length] = target;
 		}
 	}
 	return out;
@@ -221,7 +222,7 @@ export const Enrichments = {
 				if(targets.length > 0) {
 					content.targets = targets;
 				} else {
-					const name = NodeId.recoverName(callVertex.id, n.idMap);
+					const name = NodeId.recoverBareName(callVertex.id, n.idMap);
 					content.targets = [qualifyIdentifier(origins, name)] as (FlowrSearchElement<ParentInformation> | string)[];
 				}
 			}
@@ -245,7 +246,7 @@ export const Enrichments = {
 						if(NodeId.isBuiltIn(o.id)) {
 							// a built-in target (e.g. a materialized package export from `library()`) has no
 							// user-code node, so surface it as a built-in identifier (see `onlyBuiltin` above)
-							return qualifyIdentifier([o], NodeId.recoverName(o.id, n.idMap)) ?? String(o.id);
+							return qualifyIdentifier([o], NodeId.recoverBareName(o.id, n.idMap)) ?? String(o.id);
 						}
 						return elementOf(o.id, n.idMap);
 					case OriginType.BuiltInFunctionOrigin: {

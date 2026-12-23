@@ -374,7 +374,7 @@ function boundParameters(call: DataflowGraphVertexFunctionCall, argument: NodeId
 /** Whether a function the call is linked to is bound under the name it calls (`outer <- function(y) y`, even if base has an `outer`), not just a method its generic may pick. */
 function linksItsName(call: DataflowGraphVertexFunctionCall, idMap: AstIdMap, graph: DataflowGraph): boolean {
 	const name = Identifier.getName(call.name);
-	return Dataflow.calleeIdsOf(graph, call.id).some(fn => Dataflow.sourcesOf(graph, fn, EdgeType.DefinedBy).some(t => RNode.lexeme(idMap.get(t)) === name));
+	return Dataflow.calleeIdsOf(graph, call.id).some(fn => Dataflow.sourcesOf(graph, fn, EdgeType.DefinedBy).some(t => NodeId.recoverBareName(t, idMap) === name));
 }
 
 /** Whether handing `argument` to `call` forces it. */

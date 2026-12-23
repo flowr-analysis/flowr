@@ -988,7 +988,7 @@ export class InputClassifier {
 		/* a for loop binds its variable anew before each run of its body, so what the body does after the use cannot change it */
 		const loop = idMap.get(idMap.get(definitions[0])?.info.parent as NodeId);
 		const body = RForLoop.is(loop) && definitions.every(d => d === loop.variable.info.id) ? loop.body : undefined;
-		return this.rebinders().some(({ id: e, names, within }) => (names === undefined || names.some(f => f === undefined || f === RNode.lexeme(node)))
+		return this.rebinders().some(({ id: e, names, within }) => (names === undefined || names.some(f => f === undefined || f === NodeId.recoverBareName(use, idMap)))
 			&& (!local || within.has(fn)) && !overwritten(e) && !((fn === undefined || local) && runsAfter(idMap.get(e), node, idMap))
 			&& !(body !== undefined && runsAfter(idMap.get(e), node, idMap, body)));
 	}

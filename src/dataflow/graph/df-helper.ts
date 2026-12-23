@@ -216,7 +216,7 @@ export const Dataflow = {
 	/** The names of the variables the code at `id` reads, in order, each once. */
 	variablesReadIn(this: void, id: NodeId, graph: DataflowGraph, idMap: AstIdMap): BrandedIdentifier[] {
 		const reads = [...RNode.collectAllIds(idMap.get(id))].filter(u => DfgVertex.isUse(graph.getVertex(u)) && idMap.get(u)?.info.role !== RoleInParent.ArgumentName);
-		return uniqueArray(reads.map(u => RNode.lexeme(idMap.get(u))).filter(isNotUndefined));
+		return uniqueArray(reads.map(u => NodeId.recoverBareName(u, idMap)).filter(isNotUndefined));
 	},
 	/** The vertices the value at `id` originates from: an argument is followed to its value, a read to the definitions it reads, a definition to what it is defined by (other than the assignment making it) or, for a replacement (`e$f <- v`), to what the variable held before, and with `throughAccess` an access to what it accesses. */
 	valueSources(this: void, id: NodeId, graph: DataflowGraph, opts?: { readonly throughAccess?: boolean, readonly budget?: number, readonly stopAt?: (id: NodeId) => boolean }): NodeId[] | undefined {

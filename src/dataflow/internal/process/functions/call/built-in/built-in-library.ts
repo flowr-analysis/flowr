@@ -169,8 +169,8 @@ export function processLibrary<OtherInfo>(
 	const alwaysEvaluatedNames = alwaysEvaluated.map(n => NodeValue.stringsOf(n.info.id, data));
 	const packetName: BrandedNamespace[] = [...evaluatedNames, ...alwaysEvaluatedNames].flatMap(n => n ?? []);
 	if(!isCharacterOnly || isCharacterOnly === 'maybe') {
-		// treat as a function call but convert the argument(s) to a string; a quoted literal carries its name in `content.str`, not `lexeme`
-		packetName.push(...namesToLoad.map(n => RString.is(n) ? n.content.str : n.lexeme).filter(isNotUndefined));
+		// treat as a function call but convert the argument(s) to a string; its lexeme may carry quotes or backticks
+		packetName.push(...namesToLoad.map(symbolOrStringName).filter(isNotUndefined).map(String));
 		const newArgs = namesToLoad.map((n): RString<OtherInfo & ParentInformation> => RString.is(n) ? n : {
 			type:     RType.String,
 			info:     n.info,
@@ -230,7 +230,7 @@ function parseFromSpec<Info>(args: readonly PotentiallyEmptyRArgument<Info>[]): 
 		if(RArgument.isEmpty(arg) || arg.value === undefined) {
 			continue;
 		}
-		const argName = arg.name?.lexeme;
+		const argName = arg.name === undefined ? undefined : Identifier.getName(arg.name.content);
 		if(argName === '.all') {
 			all ||= RLogical.isTrue(arg.value);
 		} else if(argName === '.except') {
@@ -288,7 +288,7 @@ function parseBoxSpec<Info>(first: RNode<Info> | undefined): { pack: BrandedName
 		} else {
 			const exported = symbolOrStringName(el.value);
 			if(exported !== undefined) {
-				include.set(el.name?.lexeme ?? exported, exported);
+				include.set(el.name === undefined ? exported : Identifier.getName(el.name.content), exported);
 			}
 		}
 	}

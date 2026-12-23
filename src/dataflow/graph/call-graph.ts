@@ -172,12 +172,12 @@ function* processCall(vtx: Required<DataflowGraphVertexFunctionCall>, from: Node
 				continue;
 			}
 			result.addEdge(vid, ori, EdgeType.Calls);
-			const name = graph.idMap?.get(ori);
-			if(name?.lexeme && DfgVertex.isUse(oriVtx)) {
+			const name = NodeId.recoverBareName(ori, graph.idMap);
+			if(name && DfgVertex.isUse(oriVtx)) {
 				result.addVertex({
 					...oriVtx,
 					tag:         VertexType.FunctionCall,
-					name:        name.lexeme,
+					name,
 					onlyBuiltin: false,
 					origin:      [BuiltInProcName.Function],
 					args:        []
@@ -313,7 +313,7 @@ function mayRunAnyway(graph: CallGraph, reached: ReadonlySet<NodeId>): NodeId[] 
 			seeds.push(id);
 			continue;
 		}
-		const bound = RBinaryOp.is(parent) ? RNode.lexeme(parent.lhs) : undefined;
+		const bound = RBinaryOp.is(parent) ? NodeId.recoverBareName(parent.lhs.info.id, idMap) : undefined;
 		generics ??= reachedCallNames(graph, reached);
 		if(bound !== undefined && mayBeDispatchedTo(bound, generics)) {
 			seeds.push(id);

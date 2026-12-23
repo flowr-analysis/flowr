@@ -130,7 +130,7 @@ function literalVector<Info>(node: RNode<Info & ParentInformation> | undefined):
 			values.push(str);
 		} else if(RSymbol.is(n)) {
 			/* `inherit = Generator` / `parent = Cls`: the name is there, it is just not a string */
-			byVariable.push(n.lexeme);
+			byVariable.push(RString.unquote(n.lexeme));
 		} else if(RFunctionCall.isNamed(n)) {
 			n.arguments.forEach(a => collect(RArgument.valueOf(a)));
 		}
@@ -162,7 +162,7 @@ function membersOf<Info>(node: RNode<Info & ParentInformation> | undefined, ref:
 			continue;
 		}
 		/* S7 states a property's class as the `class_numeric` object, S4 as the `"numeric"` string; both name it */
-		const type = ref.typed ? literal(arg.value) ?? (RSymbol.is(arg.value) ? arg.value.lexeme : undefined) : undefined;
+		const type = ref.typed ? literal(arg.value) ?? (RSymbol.is(arg.value) ? RString.unquote(arg.value.lexeme) : undefined) : undefined;
 		const isMethod = ref.methods === true || RFunctionDefinition.is(arg.value);
 		members.push(compactRecord({ name, type, method: isMethod ? true : undefined, visibility: ref.visibility }));
 	}
@@ -179,7 +179,7 @@ export function classDeclarationOfImpl<Info>(config: ClassDeclarationConfig, arg
 	const nameNode = argForImpl(args, config.nameArg);
 	const name = literal(nameNode);
 	const parents = literalVector(argForImpl(args, config.containsArg));
-	const byVariable = name === undefined && RSymbol.is(nameNode) ? [nameNode.lexeme, ...parents.byVariable] : parents.byVariable;
+	const byVariable = name === undefined && RSymbol.is(nameNode) ? [RString.unquote(nameNode.lexeme), ...parents.byVariable] : parents.byVariable;
 	let virtual = parents.values.includes(VirtualClass) || isTrue(argForImpl(args, config.virtualArg));
 	const members: ClassMember[] = [];
 	for(const ref of config.memberArgs ?? []) {

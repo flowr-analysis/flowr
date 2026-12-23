@@ -173,7 +173,7 @@ export function symbolArgumentsToStrings<OtherInfo>(args: readonly PotentiallyEm
 					info:     arg.value.info,
 					lexeme:   arg.value.lexeme,
 					location: arg.value.location,
-					content:  { quotes: 'none', str: arg.value.lexeme }
+					content:  { quotes: 'none', str: String(Identifier.getName(arg.value.content)) }
 				}
 			};
 		}

@@ -2,6 +2,7 @@ import { type DataflowGraph, FunctionArgument } from '../../graph/graph';
 import { RValue, isValue, type Value } from '../values/r-value';
 import { type DataflowGraphVertexFunctionCall, type DataflowGraphVertexInfo, DfgVertex } from '../../graph/vertex';
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { RString } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { EmptyArgument, RFunctionCall } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { MatchArgs } from '../../graph/match-args';
 import { isNotUndefined } from '../../../util/assert';
@@ -168,7 +169,7 @@ function resolveBasedOnConfig(variableResolve: VariableResolve, graph: DataflowG
 	let full = !!resolveValue;
 	if(resolveValue === 'library' && hasCharacterOnly(variableResolve, graph, vertex, ctx, formals) === false) {
 		if(RSymbol.is(argument)) {
-			return [argument.lexeme];
+			return [RString.unquote(argument.lexeme)];
 		}
 		full = false;
 	}

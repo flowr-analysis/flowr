@@ -18,10 +18,10 @@ import { findReturnsEnvState } from './built-in-envir-utils';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { RAccess } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
-import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import type { ClassDeclarationConfig } from '../../../../../fn/class-declaration';
 import { attachClassDeclaration } from './built-in-s-seven-new-generic';
 import { linkS4Declaration } from './built-in-s-four';
+import { symbolOrStringName } from './built-in-library';
 
 /** R6's `public` / Reference Class's `methods` argument carrying the class generator's methods. */
 const MethodListArguments: readonly BrandedIdentifier[] = ['public', 'methods'];
@@ -70,9 +70,7 @@ export function resolveConstructorInstanceEnvState<OtherInfo>(
 	if(!RAccess.is(callee) || (callee.operator !== '$' && callee.operator !== '[[') || !RSymbol.is(callee.accessed)) {
 		return undefined;
 	}
-	const field = RArgument.valueOf(callee.access[0]);
-	const fieldName = RString.is(field) ? field.content.str : field?.lexeme;
-	if(fieldName !== ConstructorField) {
+	if(symbolOrStringName(RArgument.valueOf(callee.access[0])) !== ConstructorField) {
 		return undefined;
 	}
 	return findReturnsEnvState(Resolve.byNameAndType(callee.accessed.content, data.environment, ReferenceType.Variable));

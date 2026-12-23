@@ -3,6 +3,8 @@ import type { NodeId } from '../lang-4.x/ast/model/processing/node-id';
 import { type RoxygenTag, type RoxygenTagParam, KnownRoxygenTags } from './roxygen-ast';
 import { RType } from '../lang-4.x/ast/model/type';
 import { RNode } from '../lang-4.x/ast/model/model';
+import { RString } from '../lang-4.x/ast/model/nodes/r-string';
+import { Identifier } from '../../dataflow/environments/identifier';
 import { parseRoxygenComment, parseRoxygenCommentsOfNode } from './roxygen-parse';
 
 export interface DocumentationInfo {
@@ -17,7 +19,7 @@ const CommentRetriever: CommentRetrievers = {
 	[RType.Parameter]: (n, idMap) => {
 		// get the documentation of the parent function
 		const doc = n.info.parent ? getDocumentationOf(n.info.parent, idMap) : undefined;
-		const paramName = n.lexeme;
+		const paramName = String(Identifier.getName(n.name.content));
 		if(doc && paramName) {
 			if(Array.isArray(doc)) {
 				const res = (doc as RoxygenTag[]).filter(t => t.type === KnownRoxygenTags.Param && t.value.name === paramName);
@@ -85,7 +87,7 @@ function expandInheritsOfTags(tags: RoxygenTag | readonly RoxygenTag[], idMap: A
 function getDocumentationOfByName(name: string, idMap: AstIdMap<ParentInformation & DocumentationInfo>): Documentation | undefined {
 	for(const [, node] of idMap) {
 		const nodeName = RNode.ownLexeme(node);
-		if(nodeName !== name) {
+		if(nodeName === undefined || RString.unquote(nodeName) !== name) {
 			continue;
 		}
 		return getDocumentationOf(node.info.id, idMap);

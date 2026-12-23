@@ -56,6 +56,7 @@ import { providedByR } from '../../../../../eval/resolve/code-bindings';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { Dataflow } from '../../../../../graph/df-helper';
 import { handedTo } from '../../../../name-bindings';
+import { symbolOrStringName } from './built-in-library';
 
 function toReplacementSymbol<OtherInfo>(target: RNodeWithParent<OtherInfo & ParentInformation> & RAstNodeBase<OtherInfo> & Location, prefix: Identifier, superAssignment: boolean): RSymbol<OtherInfo & ParentInformation> {
 	return {
@@ -532,7 +533,7 @@ function tryRouteFieldEnvAssign<OtherInfo>(
 	if(!envirResolution) {
 		return undefined;
 	}
-	const fieldName = (RString.is(fieldNode) ? fieldNode.content.str : fieldNode.lexeme) as Identifier;
+	const fieldName = (symbolOrStringName(fieldNode) ?? fieldNode.lexeme) as Identifier;
 
 	const normalResult = tryReplacement(rootId, replacement, data, config.superAssignment ?? false, [toUnnamedArgument(target.accessed, data.completeAst.idMap), ...target.access, source], config.beforeDefine);
 	/* a field changed in place (`l$env$n <- v`) still holds the environment it did */

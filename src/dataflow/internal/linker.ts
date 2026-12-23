@@ -1333,7 +1333,7 @@ export function accessedFieldName(fieldNode: RNode<ParentInformation> | undefine
 	if(RString.is(fieldNode)) {
 		return fieldNode.content.str;
 	} else if(treatIndicesAsString) {
-		return fieldNode?.lexeme;
+		return fieldNode?.lexeme === undefined ? undefined : RString.unquote(fieldNode.lexeme);
 	}
 	return RNumber.is(fieldNode) && !fieldNode.content.complexNumber && Number.isInteger(fieldNode.content.num) && fieldNode.content.num > 0
 		? String(fieldNode.content.num) : undefined;

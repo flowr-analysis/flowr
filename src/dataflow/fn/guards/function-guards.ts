@@ -65,6 +65,7 @@ import { compactRecord, nonEmpty } from '../../../util/objects';
 import { casesOf, claimsOf, conditionalClaimsOf, impliedBy, relationsOf, returnedFormalOf, returnsOf, type ClaimedName, type ClaimedRelation, type ConditionalClaim, type FormalCase, type FormalClaim, type ReturnedTerm } from './guard-claims';
 import { Record } from '../../../util/record';
 import { CallSites } from '../call-sites';
+import { symbolOrStringName } from '../../internal/process/functions/call/built-in/built-in-library';
 
 /** One condition every normal return of a function has passed; if it does not hold, the call fails. */
 export interface GuardClause {
@@ -549,7 +550,7 @@ function statedBy(this: void, scope: Scope, state: GuardState, depth = 0): Argum
 				return term === undefined ? undefined : GuardTerm.False;
 			}
 			const own = scope.definition.parameters.find(p => p.name.content === term.name);
-			return own === undefined || own.defaultValue !== undefined || name.lexeme !== term.name ? undefined : GuardTerm.known(GuardFn.Missing, term);
+			return own === undefined || own.defaultValue !== undefined || symbolOrStringName(name) !== term.name ? undefined : GuardTerm.known(GuardFn.Missing, term);
 		}
 	};
 }

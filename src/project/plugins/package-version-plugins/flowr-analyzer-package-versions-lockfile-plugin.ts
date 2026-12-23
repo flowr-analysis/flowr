@@ -27,6 +27,7 @@ export function pin(ctx: FlowrAnalyzerContext, name: string, version: string): v
 
 /** The parts of an `renv.lock` we read */
 interface RenvLock {
+	R?:        { Version?: unknown };
 	Packages?: Record<string, { Version?: string }>;
 }
 
@@ -38,6 +39,7 @@ export class FlowrAnalyzerPackageVersionsRenvPlugin extends FlowrAnalyzerPackage
 
 	public process(ctx: FlowrAnalyzerContext): void {
 		pinFromLock<RenvLock>(ctx, 'renv.lock', text => JSON.parse(text), lock => ({
+			rVersion: lock.R?.Version,
 			packages: Object.entries(lock.Packages ?? {}).map(([name, meta]) => ({ name, version: meta?.Version }))
 		}));
 	}

@@ -20,6 +20,7 @@ import { TreeSitterExecutor } from '../../../r-bridge/lang-4.x/tree-sitter/tree-
 import { DescriptionFile } from '../file-plugins/flowr-analyzer-description-file-plugin';
 import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RString } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
+import { RArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RFunctionCall } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../../../dataflow/environments/identifier';
 import { isBaseRPackage } from '../../../util/r-base-packages';
@@ -35,6 +36,9 @@ function literalText(node: RNode<ParentInformation> | undefined): string | undef
 	}
 	return undefined;
 }
+
+/** the parameter of the loaders that names the package */
+const Package = Identifier.getName(Identifier.make('package'));
 
 /** What the code says about the packages it uses: their names, and the repositories it installs some of them from. */
 export function packagesNamedIn(ast: NormalizedAst, index = BuiltInIndex.default()): { names: Set<BrandedNamespace>, github: Map<BrandedNamespace, string> } {
@@ -52,11 +56,12 @@ export function packagesNamedIn(ast: NormalizedAst, index = BuiltInIndex.default
 			}
 		} else if(RFunctionCall.isNamed(node)) {
 			const fn = Identifier.getName(node.functionName.content);
-			const values = node.arguments.map(a => a === null || a === undefined ? undefined : literalText((a as { value?: RNode<ParentInformation> }).value));
+			const args = node.arguments;
+			const values = args.map(a => literalText(RArgument.valueOf(a)));
 			if(loaders.has(fn)) {
-				/* every one `pacman::p_load(a, b)` names, only the first `library(a, character.only = TRUE)` does */
+				/* every one `pacman::p_load(a, b)` names, only one `library(quietly = TRUE, a)` does */
 				const every = Ambient.list(index.get(node.functionName.content)?.ambient).some(e => typeof e.member === 'object' && e.member.from === 'unnamed');
-				(every ? values : values.slice(0, 1)).forEach(v => v !== undefined && names.add(parseGitHubRemote(v)?.repo ?? v));
+				(every ? values : [literalText(RArgument.valueOf(RArgument.findNamed(args, Package) ?? args.find(RArgument.isUnnamed)))]).forEach(v => v !== undefined && names.add(parseGitHubRemote(v)?.repo ?? v));
 			}
 			if(installers.has(fn)) {
 				for(const value of values) {

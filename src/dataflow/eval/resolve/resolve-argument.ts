@@ -160,9 +160,8 @@ function hasCharacterOnly(variableResolve: VariableResolve, graph: DataflowGraph
 	if(!treatAsChar) {
 		return false;
 	}
-	const hasTrue = treatAsChar.values().some(set => set?.has('TRUE'));
-	const hasFalse = hasTrue && treatAsChar.values().some(set => set === undefined || set.has('FALSE'));
-	return hasTrue && hasFalse ? 'maybe' : hasTrue;
+	const values = treatAsChar.values().flatMap(set => set).toArray();
+	return values.every(v => v === RFalse) ? false : values.every(v => v === RTrue) ? true : 'maybe';
 }
 
 function resolveBasedOnConfig(variableResolve: VariableResolve, graph: DataflowGraph, vertex: DataflowGraphVertexFunctionCall, argument: RNodeWithParent, resolveValue: ResolveMode | undefined, ctx: ReadOnlyFlowrAnalyzerContext, formals: readonly BrandedIdentifier[] | undefined, callContext: CallContext | undefined): string[] | undefined {
@@ -188,10 +187,11 @@ function stringsOfValue(value: Value, full: boolean): string[] | undefined {
 		}
 		case 'logical':
 			return isValue(value.value) ? [value.value.valueOf() ? RTrue : RFalse] : undefined;
-		case 'vector':
-			return isValue(value.elements)
-				? collectStrings(value.elements, !full) ?? (value.elements.every(isValue) ? [Constant] : undefined)
-				: undefined;
+		case 'vector': {
+			/* an element with several alternatives stands for each of them */
+			const elements = isValue(value.elements) ? value.elements.flatMap(e => e.type === 'set' && isValue(e.elements) ? e.elements : [e]) : undefined;
+			return elements && (collectStrings(elements, !full) ?? (elements.every(isValue) ? [Constant] : undefined));
+		}
 		case 'number':
 		case 'interval':
 		case 'null':

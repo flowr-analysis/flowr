@@ -249,7 +249,9 @@ export function resolveAsElement(args: BuiltInEvalHandlerArgs): Value {
 	if(node.operator === '[' && !known?.every(p => elementsOf.every(e => e[p - 1] !== undefined))) {
 		return Top;
 	}
-	return setOf(elementsOf.flatMap(e => known === undefined ? e : known.flatMap(p => e[p - 1] ?? [])));
+	const selected = elementsOf.flatMap(e => known === undefined ? e : known.flatMap(p => e[p - 1] ?? []));
+	/* `x[[-1]]` leaves an element out, and a position beyond the end is an error */
+	return selected.length === 0 || known?.some(p => p < 1) ? Top : setOf(selected);
 }
 
 /** Resolves the sequence operator `:` to a {@link ValueVector} of {@link ValueNumber}s; helper of {@link resolveNode}. */

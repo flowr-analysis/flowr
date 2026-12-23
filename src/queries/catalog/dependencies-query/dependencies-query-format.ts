@@ -41,7 +41,7 @@ import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { collectImplicitEchoes } from './implicit-echo';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flowr-analyzer-context';
 import type { ReadOnlyFlowrAnalyzerEnvironmentContext } from '../../../project/context/flowr-analyzer-environment-context';
-import { arraysGroupBy, uniqueArray, uniqueArrayMerge } from '../../../util/collections/arrays';
+import { uniqueArray, uniqueArrayMerge } from '../../../util/collections/arrays';
 import { memoize } from '../../../util/collections/defaultmap';
 import { SourceRange } from '../../../util/range';
 import { Constant, StdOut, Unknown } from './dependency-values';
@@ -325,7 +325,7 @@ function printResultSection(title: string, infos: DependencyInfo[], result: stri
 		return;
 	}
 	/* one line per dependency: the value (package/file) up front, how it is used as a faint suffix, and the same use at several places merged */
-	const uses = arraysGroupBy(infos, i => {
+	const uses = Map.groupBy(infos, i => {
 		/* neither names a resource: inline data is resolved but no path, `unknown` is a path we could not resolve */
 		const stands = i.value === Constant ? '<inline data>' : i.value === Unknown || i.value === undefined ? unresolvedName(i.lexemeOfArgument) : undefined;
 		const value = stands !== undefined ? faint(stands, formatter) : bold(i.value as string, formatter);

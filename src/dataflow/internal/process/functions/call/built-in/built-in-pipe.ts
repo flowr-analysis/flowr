@@ -46,20 +46,15 @@ interface PipeConfiguration {
 
 /** Piping the data in shifts the arguments, so the call's own `all-but-first` marking misses them. */
 function markPipedDataMask<OtherInfo>(rhs: RFunctionCall<OtherInfo & ParentInformation>, graph: DataflowGraph): void {
-	for(const arg of rhs.arguments) {
-		if(RArgument.isEmpty(arg)) {
-			continue;
+	RNode.visitAst<OtherInfo & ParentInformation>(rhs.arguments.filter(RArgument.isNotEmpty), node => {
+		if(FunctionSemantics.call.nse.isUnquote(node, Unquote.Rlang)) {
+			return true;
 		}
-		RNode.visitAst<OtherInfo & ParentInformation>(arg, node => {
-			if(FunctionSemantics.call.nse.isUnquote(node, Unquote.Rlang)) {
-				return true;
-			}
-			if(RSymbol.is(node) && FunctionSemantics.call.nse.suppliedByMask(graph, node.info.id)) {
-				graph.addEdge(rhs.info.id, node.info.id, EdgeType.NonStandardEvaluation);
-			}
-			return false;
-		});
-	}
+		if(RSymbol.is(node) && FunctionSemantics.call.nse.suppliedByMask(graph, node.info.id)) {
+			graph.addEdge(rhs.info.id, node.info.id, EdgeType.NonStandardEvaluation);
+		}
+		return false;
+	});
 }
 
 /** `own` followed by the references of `other` to further nodes, linear as long chains of pipes grow these lists */

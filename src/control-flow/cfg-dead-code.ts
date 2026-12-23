@@ -63,10 +63,6 @@ class CfgConditionalDeadCodeRemoval extends SemanticCfgGuidedVisitor {
 		this.cachedConditions.set(id, Ternary.Maybe);
 	}
 
-	private storeDefiniteValue(id: NodeId, value: boolean): void {
-		this.cachedConditions.set(id, value ? Ternary.Always : Ternary.Never);
-	}
-
 	protected override startVisitor(): void {
 		const cfg = this.config.controlFlow.graph;
 		for(const [from, targets] of cfg.edges()) {
@@ -106,7 +102,7 @@ class CfgConditionalDeadCodeRemoval extends SemanticCfgGuidedVisitor {
 			return;
 		}
 		/* we should translate this to truthy later */
-		this.storeDefiniteValue(id, Boolean(value.value));
+		this.cachedConditions.set(id, value.value ? Ternary.Always : Ternary.Never);
 	}
 
 	private handleWithCondition(data: OnCall & { condition?: FunctionArgument | NodeId }) {

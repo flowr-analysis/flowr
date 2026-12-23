@@ -7,7 +7,6 @@ import type Parser from 'web-tree-sitter';
 import type { SyntaxNode } from 'web-tree-sitter';
 import { type ParseStepOutputSingleFile, ParserName } from '../../../r-bridge/parser';
 import { FlowrFile } from '../../../project/context/flowr-file';
-import { arraysGroupBy } from '../../../util/collections/arrays';
 
 type DepthList =  { depth: number, node: JsonEntry, leaf: boolean }[];
 
@@ -187,7 +186,7 @@ export const parseCommand: ReplCodeCommand = {
 			output.stdout(depthListToTextTree(treeSitterToDepthList(rootNode), output.formatter));
 			if(rootNode.hasError) {
 				output.stdout(output.formatter.format('\n\nThe parsed AST contains errors, enable lax mode to normalize partially!\n', { style: FontStyles.Italic }));
-				const errorsByLine = arraysGroupBy(findErrors(rootNode), e => e.startPosition.row + 1);
+				const errorsByLine = Map.groupBy(findErrors(rootNode), e => e.startPosition.row + 1);
 				output.stdout(output.formatter.format('Errors by line:\n', { style: FontStyles.Bold }));
 				for(const [line, nodes] of [...errorsByLine].sort((a, b) => a[0] - b[0])) {
 					output.stdout(output.formatter.format(`  Line ${line}: ${nodes.map(labelOf).join(', ')}`, { style: FontStyles.Italic }));

@@ -41,10 +41,7 @@ function print<K>(measurements: Map<K, ElapsedTime>, key: K) {
 }
 
 function formatSummarizedTimeMeasure(measure: SummarizedMeasurement | undefined) {
-	if(measure === undefined) {
-		return '??';
-	}
-	return `${formatNanoseconds(measure.min)} - ${formatNanoseconds(measure.max)} (median: ${formatNanoseconds(measure.median)}, mean: ${formatNanoseconds(measure.mean)}, std: ${formatNanoseconds(measure.std)})`;
+	return formatSummarizedMeasure(measure, formatNanoseconds);
 }
 
 function roundTo(num: number, digits = 4): number {

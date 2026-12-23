@@ -24,6 +24,7 @@ import { Dataflow } from '../graph/df-helper';
 import { EdgeType } from '../graph/edge';
 import type { DataflowGraph } from '../graph/graph';
 import { AttachedBasePackageSet, baseRExportOwner } from '../../util/r-base-packages';
+import { nonEmpty } from '../../util/objects';
 import { DefaultMap } from '../../util/collections/defaultmap';
 import { BoundedMap } from '../../util/collections/bounded-map';
 import { CacheScope, GlobalCaches } from '../../util/global-caches';
@@ -271,11 +272,6 @@ export function fnEntry(name: Identifier, ctx: ReadOnlyFlowrAnalyzerContext, ver
 	/* the identifier says how far to reach, `::` to the exports and `:::` past them */
 	const entry = pkg === undefined || !available ? undefined : db.functionOf(qualified, version);
 	return { pkg, qualified, entry };
-}
-
-/** The array itself, `undefined` when it holds nothing, so an empty one does not count as an answer. */
-function nonEmpty<T extends { readonly length: number }>(of: T | undefined): T | undefined {
-	return of !== undefined && of.length > 0 ? of : undefined;
 }
 
 /** The package {@link fnEntry} looks `name` up in: the one it names, else the one exporting it, without decoding its entry. */

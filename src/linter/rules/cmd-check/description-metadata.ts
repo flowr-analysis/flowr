@@ -11,9 +11,8 @@ import { AuthorRole, parseRAuthorString } from '../../../util/r-author';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flowr-analyzer-context';
 import { AttachedBasePackageSet, isBaseRPackage } from '../../../util/r-base-packages';
 import { rootDescriptionFile } from './package-files';
-import { prettyPrintMessageAtLocation } from './file-checks';
 import { RPath } from '../../../util/files';
-import { type CmdCheckResult, DependencyFields, type DependencyField } from './cmd-check-util';
+import { type CmdCheckResult, DependencyFields, type DependencyField, printer } from './cmd-check-util';
 
 /** The sub-check of `R CMD check` a finding stems from. */
 export type DescriptionMetadataKind =
@@ -418,7 +417,7 @@ export const DESCRIPTION_METADATA = {
 		}
 		return { results, '.meta': { hasDescription: true } };
 	},
-	prettyPrint: prettyPrintMessageAtLocation(),
+	prettyPrint: printer<DescriptionMetadataResult>(r => r.message),
 	info:        {
 		name:          'Description Metadata',
 		tags:          [LintingRuleTag.CmdCheck],

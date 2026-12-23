@@ -1,4 +1,4 @@
-import { DataFile } from './cmd-check-util';
+import { DataFile, printer } from './cmd-check-util';
 import fs from 'fs';
 import path from 'path';
 import { type LintingRule, LintingRuleCertainty } from '../../linter-format';
@@ -10,7 +10,7 @@ import { FlowrInlineTextFile } from '../../../project/context/flowr-file';
 import { CompressionType, RDAParser } from '../../../project/plugins/file-plugins/files/flowr-rda-file';
 import type { FlowrDescriptionFile } from '../../../project/plugins/file-plugins/files/flowr-description-file';
 import type { PackageEntry } from './package-files';
-import { type FileResult, fileFindings, firstLine, linesOf, prettyPrintMessageAtLocation, onPackageFiles } from './file-checks';
+import { type FileResult, fileFindings, firstLine, linesOf, onPackageFiles } from './file-checks';
 
 export type PackageDataKind =
 	| 'data-directory' | 'lazydata' | 'compact-data' | 'compact-sysdata' | 'compression-depends' | 'serialization-version' | 'undocumented-data';
@@ -192,7 +192,7 @@ export const PACKAGE_DATA = {
 		}
 		return { results, '.meta': { inspectedDataFiles: dataSets.length + entries.filter(e => e.relative === SysData).length, onDisk: pf.onDisk } };
 	}),
-	prettyPrint: prettyPrintMessageAtLocation(),
+	prettyPrint: printer<PackageDataResult>(r => r.message),
 	info:        {
 		name:          'Package Data',
 		tags:          [LintingRuleTag.CmdCheck],

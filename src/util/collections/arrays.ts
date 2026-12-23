@@ -229,8 +229,3 @@ export function uniqueArrayBy<T, K>(a: readonly T[], keyFn: (elem: T) => K): T[]
 		return !seen.has(key) && seen.add(key) !== undefined;
 	});
 }
-
-/** Groups the elements of the given array by the key returned by the given key function. */
-export function arraysGroupBy<T, K>(arr: readonly T[], keyFn: (elem: T) => K): Map<K, T[]> {
-	return Map.groupBy(arr, keyFn);
-}

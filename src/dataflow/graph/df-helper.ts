@@ -418,13 +418,7 @@ export const Dataflow = {
 	},
 	/** Whether the node or one of its AST ancestors is quoted or evaluated elsewhere (`quote(...)`, a data mask), see {@link DataflowGraph#isQuoted}. */
 	isWithinQuoted(this: void, id: NodeId, graph: DataflowGraph): boolean {
-		const idMap = graph.idMap;
-		for(let cur = idMap?.get(id); cur !== undefined; cur = cur.info.parent === undefined ? undefined : idMap?.get(cur.info.parent)) {
-			if(graph.isQuoted(cur.info.id)) {
-				return true;
-			}
-		}
-		return false;
+		return graph.idMap !== undefined && RNode.findEnclosing(id, graph.idMap, n => graph.isQuoted(n.info.id)) !== undefined;
 	},
 
 	/** Given the id of a vertex (usually a variable use), this returns a reachable provenance set by calculating a non-interprocedural and non-context sensitive backward slice, but stopping at the given ids! */
@@ -464,13 +458,8 @@ const resolveQualification: CallQualifier = (graph, id, vertex) => {
 
 /** The base-R function an aliased call resolves to when it reaches nothing of the analyzed code, `utils::read.csv` for the `f()` of `f <- read.csv`, which the origins alone cannot tell from a call of the code, as both read the definition of `f`. */
 function aliasedBaseR(graph: DataflowGraph, id: NodeId, origins: readonly Origin[] | undefined): Identifier | undefined {
-	if(!origins?.some(o => !('proc' in o) && !NodeId.isBuiltIn(o.id))) {
+	if(!origins?.some(o => !('proc' in o) && !NodeId.isBuiltIn(o.id)) || Dataflow.targetsOf(graph, id, EdgeType.Calls).some(target => !NodeId.isBuiltIn(target))) {
 		return undefined;
-	}
-	for(const [target, edge] of graph.edgesFrom(id)) {
-		if(DfEdge.includesType(edge, EdgeType.Calls) && !NodeId.isBuiltIn(target)) {
-			return undefined;
-		}
 	}
 	const names = new Set(origins.flatMap(o => 'proc' in o && NodeId.isBuiltIn(o.proc) ? [NodeId.fromBuiltIn(o.proc)] : []));
 	const [name] = names;

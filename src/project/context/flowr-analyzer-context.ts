@@ -10,7 +10,6 @@ import type { FlowrAnalyzerPackageVersionsPlugin } from '../plugins/package-vers
 import type { FlowrAnalyzerProjectDiscoveryPlugin } from '../plugins/project-discovery/flowr-analyzer-project-discovery-plugin';
 import type { FlowrAnalyzerFilePlugin } from '../plugins/file-plugins/flowr-analyzer-file-plugin';
 import { FlowrAnalyzerFunctionsContext } from './flowr-analyzer-functions-context';
-import { arraysGroupBy } from '../../util/collections/arrays';
 import { type fileProtocol, type RParseRequestFromFile, type RParseRequests, requestFromInput } from '../../r-bridge/retriever';
 import { FlowrConfig, resolveAssumedRVersion, mergeOverwrite } from '../../config';
 import { setLogLevel, type LogLevelName } from '../../util/log';
@@ -218,7 +217,7 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 	 * @param plugins - The plugins to run, either already grouped by their {@link PluginType} or as a plain list.
 	 */
 	constructor(config: FlowrConfig, plugins: ReadonlyMap<PluginType, readonly FlowrAnalyzerPlugin[]> | readonly FlowrAnalyzerPlugin[] = []) {
-		const byType = Array.isArray(plugins) ? arraysGroupBy(plugins as readonly FlowrAnalyzerPlugin[], p => p.type)
+		const byType = Array.isArray(plugins) ? Map.groupBy(plugins as readonly FlowrAnalyzerPlugin[], p => p.type)
 			: plugins as ReadonlyMap<PluginType, readonly FlowrAnalyzerPlugin[]>;
 		this.plugins = byType;
 		this.baseConfig = config;

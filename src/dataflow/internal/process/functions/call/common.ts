@@ -61,12 +61,8 @@ function forceVertexArgumentValueReferences(rootId: NodeId, value: DataflowInfor
 		return;
 	}
 	/* link read if it is function definition directly and reference the exit point */
-	if(DfgVertex.isFunctionDefinition(valueVertex)) {
-		for(const exit of valueVertex.exitPoints) {
-			graph.addEdge(rootId, exit.nodeId, EdgeType.Reads);
-		}
-	} else if(!DfgVertex.isValue(valueVertex)) {
-		for(const exit of value.exitPoints) {
+	if(!DfgVertex.isValue(valueVertex)) {
+		for(const exit of DfgVertex.isFunctionDefinition(valueVertex) ? valueVertex.exitPoints : value.exitPoints) {
 			graph.addEdge(rootId, exit.nodeId, EdgeType.Reads);
 		}
 	}

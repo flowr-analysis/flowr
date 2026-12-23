@@ -47,7 +47,7 @@ import { RParameter } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { fnEntry, queryFnProps } from '../../../../../environments/query-fn-props';
 import { CallProp, CallProps } from '../../../../../environments/built-in-props';
-import { arraysGroupBy, uniqueArray } from '../../../../../../util/collections/arrays';
+import { uniqueArray } from '../../../../../../util/collections/arrays';
 import { addS3GenericsOfMethod, groupGenericOf, S3Groups, s3MethodPrefixesOf, s4GroupGenericsOf } from '../../../../../environments/group-generics';
 import { InternalGenerics, RGenerics } from '../../../../../environments/default-builtin-config';
 import { RPrimitives } from '../../../../../../data/r-primitives.generated';
@@ -1431,7 +1431,7 @@ function prepareFunctionEnvironment<OtherInfo>(data: DataflowProcessorInformatio
 
 function groupBodyWrites(out: readonly IdentifierReference[]): Map<Identifier, IdentifierReference[]> {
 	const named = out.filter((o): o is IdentifierReference & { name: Identifier } => o.name !== undefined);
-	const byName = arraysGroupBy(named, o => o.name);
+	const byName = Map.groupBy(named, o => o.name);
 	for(const writes of byName.values()) {
 		writes.sort((a, b) => NodeId.compare(a.nodeId, b.nodeId));
 	}

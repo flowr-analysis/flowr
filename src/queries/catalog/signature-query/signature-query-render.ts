@@ -6,7 +6,6 @@ import { baseRPackages } from '../../../util/r-base-packages';
 import { claimWords, returnWords } from '../../../dataflow/fn/guards/guard-claims';
 import { mergedRelations } from '../../../dataflow/fn/guards/condition-grouping';
 import type { SignatureFunctionView, SignaturePackageView, SignatureQueryResult } from './signature-query-format';
-import { arraysGroupBy } from '../../../util/collections/arrays';
 import { ArgProp } from '../../../dataflow/environments/built-in-props';
 import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../../../dataflow/environments/identifier';
 
@@ -202,7 +201,7 @@ export function pushPackage(result: string[], f: OutputFormatter, p: SignaturePa
 	}
 	if(p.dependencies.length) {
 		result.push(`      ╰ ${italic('dependencies', f)} (${p.dependencies.length})`);
-		for(const [type, list] of arraysGroupBy(p.dependencies, d => d.type)) {
+		for(const [type, list] of Map.groupBy(p.dependencies, d => d.type)) {
 			result.push(`         ╰ ${italic(type, f)}: ${list.map(d => `${linkPackage(d.name, f)}${d.constraint ? italic(` ${d.constraint}`, f) : ''}`).join(', ')}`);
 		}
 	}
@@ -278,7 +277,7 @@ export function pushSummary(result: string[], f: OutputFormatter, out: Signature
 		const accessed = out.shards.filter(s => s.accessed).length;
 		const unpacked = out.shards.filter(s => s.unpacked).length;
 		result.push(`      ╰ ${italic('shards', f)}: ${accessed}/${out.shards.length} accessed, ${unpacked}/${out.shards.length} unpacked`);
-		const byScope = [...arraysGroupBy(out.shards, s => s.id.split('-', 1)[0])].sort(([a], [b]) => a.localeCompare(b));
+		const byScope = [...Map.groupBy(out.shards, s => s.id.split('-', 1)[0])].sort(([a], [b]) => a.localeCompare(b));
 		for(const [scope, inScope] of byScope) {
 			const list = inScope.map(s => {
 				const state = s.accessed ? color('accessed', Colors.Green, f) : s.unpacked ? color('unpacked', Colors.Yellow, f) : faint('on disk', f);

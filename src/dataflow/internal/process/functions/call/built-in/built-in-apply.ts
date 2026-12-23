@@ -405,15 +405,5 @@ function positionOfFunction<OtherInfo>(args: readonly PotentiallyEmptyRArgument<
 
 /** The position in `args` of the `n`-th unnamed argument (counting empty ones), `n` itself if there are fewer. */
 function positionOfUnnamed<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo>[], n: number): number {
-	let unnamedSeen = 0;
-	for(const [i, arg] of args.entries()) {
-		if(arg !== EmptyArgument && arg.name) {
-			continue;
-		}
-		if(unnamedSeen === n) {
-			return i;
-		}
-		unnamedSeen++;
-	}
-	return n;
+	return args.flatMap((arg, i) => arg !== EmptyArgument && arg.name ? [] : [i])[n] ?? n;
 }

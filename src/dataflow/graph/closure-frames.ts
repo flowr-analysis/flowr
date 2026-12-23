@@ -148,7 +148,7 @@ export const ClosureFrames = {
 			return undefined;
 		}
 		/* a binding in the body is no frame of the closure */
-		if(graph.edgesFrom(read).keys().some(t => enclosedBy(t, closure, idMap))) {
+		if(graph.edgesFrom(read).keys().some(t => RNode.isWithin(t, closure, idMap))) {
 			return undefined;
 		}
 		const name = Identifier.getName(node.content);
@@ -274,7 +274,7 @@ function boundAround(closure: NodeId, graph: DataflowGraph, environment: REnviro
 
 /** Whether the function `maker` itself made `id`, so every call of it does. */
 function madeBy(id: NodeId, maker: NodeId | undefined, graph: DataflowGraph): boolean {
-	return maker !== undefined && graph.idMap !== undefined && enclosedBy(id, maker, graph.idMap);
+	return maker !== undefined && graph.idMap !== undefined && RNode.isWithin(id, maker, graph.idMap);
 }
 
 function isFramed(graph: DataflowGraph, id: NodeId): boolean {
@@ -282,12 +282,8 @@ function isFramed(graph: DataflowGraph, id: NodeId): boolean {
 	return DfgVertex.isFunctionDefinition(vertex) && vertex.framed === true;
 }
 
-function enclosedBy(id: NodeId, fn: NodeId, idMap: AstIdMap): boolean {
-	return RNode.findEnclosing(id, idMap, n => n.info.id === fn) !== undefined;
-}
-
 /** Whether the frame of the closure `closure` shadows the binding `target`, made in the scope it was created in or one around it. */
 function shadowedBy(target: NodeId, closure: NodeId, idMap: AstIdMap): boolean {
 	const scope = RNode.strictlyEnclosingFunction(target, idMap);
-	return scope === undefined || (scope !== closure && enclosedBy(closure, scope, idMap));
+	return scope === undefined || (scope !== closure && RNode.isWithin(closure, scope, idMap));
 }

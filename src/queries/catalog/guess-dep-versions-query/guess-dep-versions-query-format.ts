@@ -4,7 +4,7 @@ import { queryHeader } from '../../query-print';
 import type { ParsedQueryLine, QueryResults, SupportedQuery } from '../../query';
 import { bold, italic, faint, color, Colors, type OutputFormatter, type Printable } from '../../../util/text/ansi';
 import { RVersion, type VersionString } from '../../../util/r-version';
-import { arraysGroupBy, uniqueArray } from '../../../util/collections/arrays';
+import { uniqueArray } from '../../../util/collections/arrays';
 import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../../../dataflow/environments/identifier';
 import { helpPageUrl } from '../signature-query/signature-query-executor';
 import type { ReplOutput } from '../../../cli/repl/commands/repl-main';
@@ -837,7 +837,7 @@ export const GuessDepVersionsQueryDefinition = {
 			const tightestGe = versionBound(tightestBound(enforced, '>='))?.ver;
 			const tightestLe = versionBound(tightestBound(enforced.filter(e => versionBound(e.bound)), '<='))?.ver;
 			const active: string[] = [], dominated: string[] = [];
-			const nonSig = [...arraysGroupBy(dep.evidence.filter(e => e.source !== 'signature' && e.source !== 'available'), e => `${e.source}|${e.bound ?? ''}|${e.partial ? 'p' : ''}`)]
+			const nonSig = [...Map.groupBy(dep.evidence.filter(e => e.source !== 'signature' && e.source !== 'available'), e => `${e.source}|${e.bound ?? ''}|${e.partial ? 'p' : ''}`)]
 				.map(([, evs]) => ({ ev: evs[0], origins: uniqueArray(evs.map(e => e.origin)) }))
 				.sort((x, y) => compareBounds(x.ev, y.ev));
 			const bestRankByBound = new Map<string, number>();
@@ -865,7 +865,7 @@ export const GuessDepVersionsQueryDefinition = {
 			}
 			// signature evidence: bare names, grouped by bound, tightest first; non-tightest bounds are redundant (grayed)
 			const sigMarker = color(evidenceLetter.signature, evidenceColor.signature, formatter);
-			const sigRecords = [...arraysGroupBy(dep.evidence.filter(e => e.source === 'signature'), e => e.function ?? e.origin)].map(([fn, evs]) => {
+			const sigRecords = [...Map.groupBy(dep.evidence.filter(e => e.source === 'signature'), e => e.function ?? e.origin)].map(([fn, evs]) => {
 				const ge = tightestBound(evs, '>='), le = tightestBound(evs, '<=');
 				const geVer = versionBound(ge)?.ver, leVer = versionBound(le)?.ver;
 				const params = uniqueArray(evs.map(e => e.parameter).filter((pm): pm is string => pm !== undefined));
@@ -878,7 +878,7 @@ export const GuessDepVersionsQueryDefinition = {
 				const redundant = !(geVer !== undefined && geVer === tightestGe) && !(leVer !== undefined && leVer === tightestLe);
 				return { bounds: [ge, le].filter(Boolean).join(' '), label, redundant, geVer, leVer };
 			}).sort((a, b) => RVersion.compare(b.geVer, a.geVer) || RVersion.compare(b.leVer, a.leVer));
-			for(const [bounds, recs] of arraysGroupBy(sigRecords, r => r.bounds)) {
+			for(const [bounds, recs] of Map.groupBy(sigRecords, r => r.bounds)) {
 				const body = `${bounds ? bounds + ' ' : ''}${recs.map(r => r.label).join(', ')}`;
 				if(recs[0].redundant) {
 					dominated.push(`      ${faint(evidenceLetter.signature + ' ' + body, formatter)}`);

@@ -25,6 +25,11 @@ export function pin(ctx: FlowrAnalyzerContext, name: string, version: string): v
 	ctx.deps.addDeclaredDependency(new Package({ name, versionConstraints: range ? [range] : undefined }));
 }
 
+/** The parts of an `renv.lock` we read */
+interface RenvLock {
+	Packages?: Record<string, { Version?: string }>;
+}
+
 /** Reads package versions from an `renv.lock` (JSON). renv pins are exact. */
 export class FlowrAnalyzerPackageVersionsRenvPlugin extends FlowrAnalyzerPackageVersionsPlugin {
 	public readonly name        = 'flowr-analyzer-package-versions-renv-plugin';
@@ -32,20 +37,9 @@ export class FlowrAnalyzerPackageVersionsRenvPlugin extends FlowrAnalyzerPackage
 	public readonly version     = new SemVer('0.1.0');
 
 	public process(ctx: FlowrAnalyzerContext): void {
-		for(const file of virtualEnvFiles(ctx, 'renv.lock')) {
-			let lock: { Packages?: Record<string, { Version?: string }> };
-			try {
-				lock = JSON.parse(file.content().toString()) as typeof lock;
-			} catch(e) {
-				lockfileLog.warn(`Could not parse renv.lock: ${(e as Error).message}`);
-				continue;
-			}
-			for(const [pkg, meta] of Object.entries(lock.Packages ?? {})) {
-				if(typeof meta?.Version === 'string') {
-					pin(ctx, pkg, meta.Version);
-				}
-			}
-		}
+		pinFromLock<RenvLock>(ctx, 'renv.lock', text => JSON.parse(text), lock => ({
+			packages: Object.entries(lock.Packages ?? {}).map(([name, meta]) => ({ name, version: meta?.Version }))
+		}));
 	}
 }
 
@@ -73,14 +67,14 @@ export class FlowrAnalyzerPackageVersionsPackratPlugin extends FlowrAnalyzerPack
 }
 
 /**
- * Reads every TOML lockfile called `fileName`: contributes the R version it states and pins each `name`/`version`
- * pair it lists. `read` says where that lockfile's dialect keeps the two, which is all they differ in.
+ * Reads every lockfile called `fileName`, parsed by `parse`: contributes the R version it states and pins each
+ * `name`/`version` pair it lists. `read` says where that lockfile's dialect keeps the two.
  */
-function pinFromTomlLock<Lock>(ctx: FlowrAnalyzerContext, fileName: string | RegExp, read: (lock: Lock) => { rVersion: unknown, packages: unknown }): void {
+function pinFromLock<Lock>(ctx: FlowrAnalyzerContext, fileName: string | RegExp, parse: (text: string) => unknown, read: (lock: Lock) => { rVersion?: unknown, packages: unknown }): void {
 	for(const file of virtualEnvFiles(ctx, fileName)) {
 		let lock: Lock;
 		try {
-			lock = parseToml(file.content().toString()) as Lock;
+			lock = parse(file.content().toString()) as Lock;
 		} catch(e) {
 			lockfileLog.warn(`Could not parse ${fileName}: ${(e as Error).message}`);
 			continue;
@@ -111,7 +105,7 @@ export class FlowrAnalyzerPackageVersionsRvPlugin extends FlowrAnalyzerPackageVe
 	public readonly version     = new SemVer('0.1.0');
 
 	public process(ctx: FlowrAnalyzerContext): void {
-		pinFromTomlLock<RvLock>(ctx, 'rv.lock', lock => ({ rVersion: lock.r_version, packages: lock.packages }));
+		pinFromLock<RvLock>(ctx, 'rv.lock', parseToml, lock => ({ rVersion: lock.r_version, packages: lock.packages }));
 	}
 }
 
@@ -128,7 +122,7 @@ export class FlowrAnalyzerPackageVersionsUvrPlugin extends FlowrAnalyzerPackageV
 	public readonly version     = new SemVer('0.1.0');
 
 	public process(ctx: FlowrAnalyzerContext): void {
-		pinFromTomlLock<UvrLock>(ctx, 'uvr.lock', lock => ({ rVersion: lock.r?.version, packages: lock.package }));
+		pinFromLock<UvrLock>(ctx, 'uvr.lock', parseToml, lock => ({ rVersion: lock.r?.version, packages: lock.package }));
 	}
 }
 
@@ -160,7 +154,7 @@ export class FlowrAnalyzerPackageVersionsRigPlugin extends FlowrAnalyzerPackageV
 	public readonly version     = new SemVer('0.1.0');
 
 	public process(ctx: FlowrAnalyzerContext): void {
-		pinFromTomlLock<RigLock>(ctx, RigLockFilePattern, lock => {
+		pinFromLock<RigLock>(ctx, RigLockFilePattern, parseToml, lock => {
 			const targets: readonly RigTarget[] = Array.isArray(lock.targets) ? lock.targets as readonly RigTarget[] : [];
 			const versions = new Map<unknown, Set<unknown>>();
 			for(const p of targets.flatMap((t): readonly RigPackage[] => Array.isArray(t.packages) ? t.packages as readonly RigPackage[] : [])) {

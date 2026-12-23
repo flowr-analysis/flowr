@@ -21,8 +21,7 @@ import { RStringValue } from '../../../r-bridge/lang-4.x/convert-values';
 import { type BrandedIdentifier, Identifier } from '../../../dataflow/environments/identifier';
 import path from 'path';
 import { rootDescriptionFile } from './package-files';
-import { type CmdCheckResult, formalNames, packageInfo, topLevelDefinitions } from './cmd-check-util';
-import { prettyPrintMessageAtLocation } from './file-checks';
+import { type CmdCheckResult, formalNames, packageInfo, printer, topLevelDefinitions } from './cmd-check-util';
 
 /** The sub-check of `R CMD check` a finding belongs to. */
 export type DocumentationMismatchKind =
@@ -305,7 +304,7 @@ export const DOCUMENTATION_MISMATCH = {
 		}
 		return { results, '.meta': { consideredObjects, consideredPages: pages.length } };
 	},
-	prettyPrint: prettyPrintMessageAtLocation(),
+	prettyPrint: printer<DocumentationMismatchResult>(r => r.message),
 	info:        {
 		name:          'Documentation Mismatch',
 		tags:          [LintingRuleTag.CmdCheck, LintingRuleTag.Documentation, LintingRuleTag.Bug],

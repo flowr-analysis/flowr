@@ -25,8 +25,8 @@ import { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
 import { SlicingCriterion } from '../../../slicing/criterion/parse';
 import { SourceRange } from '../../../util/range';
 import { isNotUndefined } from '../../../util/assert';
-import { arraysGroupBy, uniqueArray } from '../../../util/collections/arrays';
-import { compactRecord } from '../../../util/objects';
+import { uniqueArray } from '../../../util/collections/arrays';
+import { compactRecord, nonEmpty } from '../../../util/objects';
 import { DotsParameterName, matchArgumentsToParameters } from '../../../util/arg-matching';
 import { metaSince } from '../../query-meta';
 import type { DependencyInfo } from '../dependencies-query/dependencies-query-format';
@@ -261,10 +261,6 @@ function addDefaults(facets: Partial<Record<EntityFacet, FacetValue[]>>, default
 	}
 }
 
-function nonEmpty<T>(values: readonly T[]): readonly T[] | undefined {
-	return values.length > 0 ? values : undefined;
-}
-
 /** the texts a facet value matches with: its value if it is a string or number, its code otherwise */
 function textsOf(values: readonly FacetValue[] = []): string[] {
 	return values.map(v => typeof v.value === 'string' || typeof v.value === 'number' ? String(v.value) : v.code);
@@ -335,7 +331,7 @@ export async function executeInspectEntityQuery({ analyzer }: BasicQueryData, qu
 		return { shown: s.site, name: RSymbol.is(value) ? value.content : undefined, device: device ?? [], file: device === undefined ? deps.write.find(w => w.nodeId === s.site)?.value : files.get(device[0]) };
 	};
 	/* a showing of several plots at once, or of one composed with itself, as patchwork's `p1 | p2` or `p1 | p1`, shows a composite of them */
-	const composed = [...arraysGroupBy(showings, s => s.site).values()].flatMap(([s, ...rest]) => {
+	const composed = [...Map.groupBy(showings, s => s.site).values()].flatMap(([s, ...rest]) => {
 		const [source = s.value] = Dataflow.valueSources(s.value, run.dataflow.graph) ?? [];
 		const operands = panelsOf(source);
 		return rest.length > 0 || composesPlots(run.normalize.idMap.get(source), run.dataflow)

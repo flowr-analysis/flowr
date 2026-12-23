@@ -32,14 +32,6 @@ import { callFnProps } from '../../../../../environments/query-fn-props';
 import { recordFound } from '../../../../linker';
 import { markLocking } from './built-in-ambient-state';
 
-function namesDenotedBy<OtherInfo>(
-	node: RNode<OtherInfo & ParentInformation>,
-	data: DataflowProcessorInformation<OtherInfo & ParentInformation>
-): string[] {
-	const folded = resolveConstantString(node, data);
-	return folded === undefined ? NodeValue.stringsOf(node.info.id, data) ?? [] : [folded];
-}
-
 /** One symbol per constant name the first argument of `get` denotes, so the lookup is processed like a plain read of them. */
 export function synthesizeTargets<OtherInfo>(
 	retrieve: RNode<OtherInfo & ParentInformation>,
@@ -48,7 +40,8 @@ export function synthesizeTargets<OtherInfo>(
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>
 ): RSymbol<OtherInfo & ParentInformation>[] {
 	const literal = RString.is(retrieve);
-	const names = literal ? [RString.unquote(retrieve.lexeme)] : namesDenotedBy(retrieve, data);
+	const folded = literal ? RString.unquote(retrieve.lexeme) : resolveConstantString(retrieve, data);
+	const names = folded === undefined ? NodeValue.stringsOf(retrieve.info.id, data) ?? [] : [folded];
 	const location = literal ? retrieve.location : retrieve.location ?? name.location ?? SourceRange.invalid();
 	const literalLexeme = literal ? retrieve.lexeme : undefined;
 	return names.map((resolvedName, i) => {

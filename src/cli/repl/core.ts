@@ -12,6 +12,7 @@ import { tryExecuteRShellCommand } from './commands/repl-execute';
 import os from 'os';
 import path from 'path';
 import fs from 'fs';
+import { unescapeRString } from '../../dataflow/eval/values/string/string-constants';
 import { closingQuote, splitAtEscapeSensitive } from '../../util/text/args';
 import { ColorEffect, Colors, FontStyles } from '../../util/text/ansi';
 import { getCommand, getCommandNames } from './commands/repl-commands';
@@ -250,9 +251,22 @@ export function makeDefaultReplReadline(config: FlowrConfig, historyFile: string
 	};
 }
 
+/**
+ * Undoes a wrapping of the whole code in quotes, as `:query \@dependencies "library(x)"` writes it. Double quotes
+ * undo their escapes as R does, so `\n` separates statements; an escape R rejects, e.g. in a Windows path, is kept as written.
+ */
+export function unwrapQuotedInput(code: string): string {
+	const quote = code[0];
+	if((quote !== '"' && quote !== '\'') || closingQuote(code) !== code.length - 1) {
+		return code;
+	}
+	const inner = code.slice(1, -1);
+	return quote === '"' ? unescapeRString(inner) ?? inner : inner;
+}
+
 /** Handles a string input for the REPL, returning the parsed string and any remaining input. */
 export function handleString(code: string) {
-	return { rCode: code.length === 0 ? undefined : code[0] === '"' && closingQuote(code) === code.length - 1 ? JSON.parse(code) as string : code, remaining: [] };
+	return { rCode: code.length === 0 ? undefined : unwrapQuotedInput(code), remaining: [] };
 }
 
 /** Convert a statement containing {@link watchProtocol} into one using {@link fileProtocol} so it can be executed. */

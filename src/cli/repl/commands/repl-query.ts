@@ -15,10 +15,10 @@ import {
 import type { ReadonlyFlowrAnalysisProvider } from '../../../project/flowr-analyzer';
 import { jsonReplacer } from '../../../util/json';
 import type { BaseQueryResult } from '../../../queries/base-query-format';
+import { unwrapQuotedInput } from '../core';
 import { closingQuote, splitAtEscapeSensitive, unescapeArg } from '../../../util/text/args';
 import { filePathOf } from '../path-input';
 import { Record } from '../../../util/record';
-import { unescapeRString } from '../../../dataflow/eval/values/string/string-constants';
 import { analyzeInput, readQueryFile } from '../repl-input';
 import { isPlainObject } from '../../../util/objects';
 import { resolveSliceCriteria } from '../../../queries/catalog/slice-query-options';
@@ -245,19 +245,6 @@ function parseQueryArgs(line: string) {
 		/* the rest keeps its quotes: they belong to the R code, where dropping them turns a string into a symbol */
 		remaining: [query, ...splitAtEscapeSensitive(rest, false)]
 	};
-}
-
-/**
- * Undoes a wrapping of the whole code in quotes, as `:query \@dependencies "library(x)"` writes it. Double quotes
- * undo their escapes as R does, so `\n` separates statements; an escape R rejects, e.g. in a Windows path, is kept as written.
- */
-function unwrapQuotedInput(code: string): string {
-	const quote = code[0];
-	if((quote !== '"' && quote !== '\'') || closingQuote(code) !== code.length - 1) {
-		return code;
-	}
-	const inner = code.slice(1, -1);
-	return quote === '"' ? unescapeRString(inner) ?? inner : inner;
 }
 
 /**

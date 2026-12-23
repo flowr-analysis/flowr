@@ -1,4 +1,4 @@
-import { RString } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
+import { unwrapQuotedInput } from '../core';
 import type { ReplCodeCommand } from './repl-main';
 import { type OutputFormatter, FontStyles } from '../../../util/text/ansi';
 import { type JsonEntry, convertPreparedParsedData, prepareParsedData } from '../../../r-bridge/lang-4.x/ast/parser/json/format';
@@ -164,7 +164,7 @@ export const parseCommand: ReplCodeCommand = {
 	argsParser:    (line: string) => {
 		return {
 			// Threat the whole input line as R code
-			rCode:     RString.unquote(line.trim()),
+			rCode:     unwrapQuotedInput(line.trim()),
 			remaining: []
 		};
 	},

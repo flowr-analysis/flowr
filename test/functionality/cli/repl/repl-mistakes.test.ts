@@ -2,7 +2,7 @@ import { afterAll, assert, beforeAll, describe, test } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { completionSuggestion, computeCompletions, replCompleter, replProcessAnswer } from '../../../../src/cli/repl/core';
+import { completionSuggestion, computeCompletions, handleString, replCompleter, replProcessAnswer } from '../../../../src/cli/repl/core';
 import { FlowrConfig } from '../../../../src/config';
 import { FlowrAnalyzerBuilder } from '../../../../src/project/flowr-analyzer-builder';
 import { FontStyles, markdownFormatter, voidFormatter } from '../../../../src/util/text/ansi';
@@ -55,6 +55,23 @@ describe('What users get wrong in the repl', withTreeSitter(parser => {
 		const { out, err } = await run(line);
 		assert.include(`${out}\n${err}`, expected);
 		assert.notMatch(`${out}\n${err}`, /report a bug|issues\/new|rules failed/i);
+	});
+
+	test.each<[line: string, code: string | undefined]>([
+		['"x <- \\"\\x41\\""', 'x <- "A"'],
+		['"x <- 1\\ny"', 'x <- 1\ny'],
+		['"C:\\Users"', 'C:\\Users'],
+		['"a\tb"', 'a\tb'],
+		['\'x <- 1\'', 'x <- 1'],
+		['"a" + "b"', '"a" + "b"'],
+		['', undefined]
+	])('%j is the code written', (line, code) => {
+		assert.strictEqual(handleString(line).rCode, code);
+	});
+
+	test(':parse keeps the quotes that belong to the code', async() => {
+		const { out } = await run(':parse "a" + "b"');
+		assert.notInclude(out, 'errors');
 	});
 
 	test.each([':help;;:help', ':help; ;:help', ':help;', ':help\t', ':df#\tx <- 1', ':query @linter rules:,deprecated-functions x <- 1'])('%s ignores empty items', async line => {

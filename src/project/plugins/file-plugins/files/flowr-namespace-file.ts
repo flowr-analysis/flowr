@@ -1,6 +1,6 @@
 import { RString } from '../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { unescapeRString } from '../../../../dataflow/eval/values/string/string-constants';
-import { type FileRole, type FlowrFileProvider, FlowrTextFile, FlowrFile } from '../../../context/flowr-file';
+import { type FileRole, type FlowrFileProvider, FlowrFile } from '../../../context/flowr-file';
 import { unquoteArgument } from '../../../../abstract-interpretation/data-frame/resolve-args';
 import type { RNode } from '../../../../r-bridge/lang-4.x/ast/model/model';
 import type { FlowrAnalyzerContext } from '../../../context/flowr-analyzer-context';
@@ -106,13 +106,6 @@ export class FlowrNamespaceFile extends FlowrFile<NamespaceFormat> {
 		super(file.path(), file.roles);
 		this.wrapped = file;
 		this.ctx = ctx;
-	}
-
-	/** Creates a {@link FlowrNamespaceFile} from an already-parsed {@link NamespaceFormat}. */
-	public static fromNamespaceFormat(fmt: NamespaceFormat, path: string, roles?: FileRole[]): FlowrNamespaceFile {
-		const file = new FlowrNamespaceFile(new FlowrTextFile(path, roles));
-		file.setContent(fmt);
-		return file;
 	}
 
 	/**

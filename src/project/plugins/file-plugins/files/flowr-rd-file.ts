@@ -1,6 +1,5 @@
-import fs from 'fs';
 import path from 'path';
-import { type FlowrFileProvider, FlowrTextFile, FlowrWrappedFile } from '../../../context/flowr-file';
+import { type FlowrFileProvider, FlowrWrappedFile } from '../../../context/flowr-file';
 import { type RObject, type RObjectData, attributeOf, RDAParser, SexpType, stringsOf } from './flowr-rda-file';
 import { uniqueArray } from '../../../../util/collections/arrays';
 import { isNotUndefined } from '../../../../util/assert';
@@ -168,19 +167,6 @@ export class RdIndex {
 	/** Whether any page documents `name` (see {@link topicOf} for what counts). */
 	public documents(name: string): boolean {
 		return this.topicOf(name) !== undefined;
-	}
-
-	/** The manual of the package installed at `dir` (the installation directory, holding its `DESCRIPTION`), from its `help/AnIndex`: aliases only, as an installed package ships no `man/`. */
-	public static fromInstalledPackage(dir: string): RdIndex | undefined {
-		const index = path.join(dir, 'help', 'AnIndex');
-		if(!fs.existsSync(index)) {
-			return undefined;
-		}
-		try {
-			return new RdIndex().addAliases(parseAnIndex(fs.readFileSync(index, 'utf8')));
-		} catch{
-			return undefined;
-		}
 	}
 }
 
@@ -762,11 +748,6 @@ export class FlowrRdFile extends FlowrWrappedFile<RdPage> {
 export class FlowrRdIndexFile extends FlowrWrappedFile<[alias: string, topic: string][]> {
 	protected loadContent(): [string, string][] {
 		return parseAnIndex(this.wrapped.content().toString());
-	}
-
-	/** Reads the `help/AnIndex` of the package installed at `dir` as a file, without touching the disk yet. */
-	public static forInstalledPackage(dir: string): FlowrRdIndexFile {
-		return new FlowrRdIndexFile(new FlowrTextFile(path.join(dir, 'help', 'AnIndex')));
 	}
 }
 

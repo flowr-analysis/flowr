@@ -7,6 +7,7 @@ import type Parser from 'web-tree-sitter';
 import type { SyntaxNode } from 'web-tree-sitter';
 import { type ParseStepOutputSingleFile, ParserName } from '../../../r-bridge/parser';
 import { FlowrFile } from '../../../project/context/flowr-file';
+import { arraysGroupBy } from '../../../util/collections/arrays';
 
 type DepthList =  { depth: number, node: JsonEntry, leaf: boolean }[];
 
@@ -172,38 +173,24 @@ export const parseCommand: ReplCodeCommand = {
 		const result = (await analyzer.parse()).files;
 		const parserInfo = analyzer.parserInformation();
 
-		if(parserInfo.name === ParserName.Shell) {
-			for(const { parsed, filePath } of result as ParseStepOutputSingleFile<string>[]) {
-				if(filePath && filePath !== FlowrFile.INLINE_PATH) {
-					output.stdout(output.formatter.format(`File: ${filePath}\n`, { style: FontStyles.Underline }));
-				}
-				const object = toDepthMap(convertPreparedParsedData(prepareParsedData(parsed)));
-				output.stdout(depthListToTextTree(object, output.formatter));
+		for(const { parsed, filePath } of result as ParseStepOutputSingleFile<string | Parser.Tree>[]) {
+			if(filePath && filePath !== FlowrFile.INLINE_PATH) {
+				output.stdout(output.formatter.format(`File: ${filePath}\n`, { style: FontStyles.Underline }));
 			}
-		} else {
-			// print the tree-sitter ast
-			for(const { parsed, filePath } of result as ParseStepOutputSingleFile<Parser.Tree>[]) {
-				if(filePath && filePath !== FlowrFile.INLINE_PATH) {
-					output.stdout(output.formatter.format(`File: ${filePath}\n`, { style: FontStyles.Underline }));
-				}
-				const object = treeSitterToDepthList(parsed.rootNode);
+			if(parserInfo.name === ParserName.Shell) {
+				const object = toDepthMap(convertPreparedParsedData(prepareParsedData(parsed as string)));
 				output.stdout(depthListToTextTree(object, output.formatter));
-				if(parsed.rootNode.hasError) {
-					output.stdout(output.formatter.format('\n\nThe parsed AST contains errors, enable lax mode to normalize partially!\n', { style: FontStyles.Italic }));
-					// print the error nodes grouped by line:
-					const errors = findErrors(parsed.rootNode);
-					const errorsByLine = new Map<number, SyntaxNode[]>();
-					for(const error of errors) {
-						const line = error.startPosition.row + 1;
-						if(!errorsByLine.has(line)) {
-							errorsByLine.set(line, []);
-						}
-						errorsByLine.get(line)?.push(error);
-					}
-					output.stdout(output.formatter.format('Errors by line:\n', { style: FontStyles.Bold }));
-					for(const [line, nodes] of Array.from(errorsByLine.entries()).sort((a, b) => a[0] - b[0])) {
-						output.stdout(output.formatter.format(`  Line ${line}: ${nodes.map(labelOf).join(', ')}`, { style: FontStyles.Italic }));
-					}
+				continue;
+			}
+			// print the tree-sitter ast
+			const { rootNode } = parsed as Parser.Tree;
+			output.stdout(depthListToTextTree(treeSitterToDepthList(rootNode), output.formatter));
+			if(rootNode.hasError) {
+				output.stdout(output.formatter.format('\n\nThe parsed AST contains errors, enable lax mode to normalize partially!\n', { style: FontStyles.Italic }));
+				const errorsByLine = arraysGroupBy(findErrors(rootNode), e => e.startPosition.row + 1);
+				output.stdout(output.formatter.format('Errors by line:\n', { style: FontStyles.Bold }));
+				for(const [line, nodes] of [...errorsByLine].sort((a, b) => a[0] - b[0])) {
+					output.stdout(output.formatter.format(`  Line ${line}: ${nodes.map(labelOf).join(', ')}`, { style: FontStyles.Italic }));
 				}
 			}
 		}

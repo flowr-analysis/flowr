@@ -20,16 +20,8 @@ export const SOFTWARE_HAS_LICENSE = {
 	createSearch:        () => undefined as never,
 	processSearchResult: (_elements, config, data) => {
 		const ctx = data.inspectContext();
-		const licenseFiles = ctx.files.getFilesByRole(FileRole.License);
-		let hasLicense = licenseFiles.length > 0;
-		if(!hasLicense && config.checkDescriptionFile) {
-			for(const f of ctx.files.getFilesByRole(FileRole.Description)) {
-				if(FlowrDescriptionFile.from(f).license()) {
-					hasLicense = true;
-					break;
-				}
-			}
-		}
+		const hasLicense = ctx.files.getFilesByRole(FileRole.License).length > 0 || (config.checkDescriptionFile
+			&& ctx.files.getFilesByRole(FileRole.Description).some(f => FlowrDescriptionFile.from(f).license() !== undefined));
 		const results: SoftwareHasLicenseResult[] = hasLicense ? [] : [{ ...at(undefined), message: 'No license found in the project' }];
 		return { results, '.meta': {} };
 	},

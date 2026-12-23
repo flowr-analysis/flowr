@@ -201,15 +201,9 @@ export function pushPackage(result: string[], f: OutputFormatter, p: SignaturePa
 		result.push(`      ╰ ${italic('constants', f)}: ${shown.join(', ')}${more}`);
 	}
 	if(p.dependencies.length) {
-		const byType = new Map<string, string[]>();
-		for(const d of p.dependencies) {
-			const list = byType.get(d.type) ?? [];
-			list.push(`${linkPackage(d.name, f)}${d.constraint ? italic(` ${d.constraint}`, f) : ''}`);
-			byType.set(d.type, list);
-		}
 		result.push(`      ╰ ${italic('dependencies', f)} (${p.dependencies.length})`);
-		for(const [type, list] of byType) {
-			result.push(`         ╰ ${italic(type, f)}: ${list.join(', ')}`);
+		for(const [type, list] of arraysGroupBy(p.dependencies, d => d.type)) {
+			result.push(`         ╰ ${italic(type, f)}: ${list.map(d => `${linkPackage(d.name, f)}${d.constraint ? italic(` ${d.constraint}`, f) : ''}`).join(', ')}`);
 		}
 	}
 	if(p.functions.length) {

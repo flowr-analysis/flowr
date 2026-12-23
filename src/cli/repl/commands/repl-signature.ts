@@ -37,29 +37,27 @@ function printSignatureHelp(output: ReplOutput): void {
 /** the analyzer handed to the repl command, reused by every subcommand handler */
 type ReplAnalyzer = Parameters<ReplCodeCommand['fn']>[0]['analyzer'];
 
-/** `:signature query ...` -- inspect the database (identical to the signature query run via `:query`) */
-async function runQuery(output: ReplOutput, analyzer: ReplAnalyzer, args: readonly string[]): Promise<void> {
-	const parsed = SignatureQueryDefinition.fromLine(output, args, analyzer.flowrConfig).query;
-	const queries = parsed ? (Array.isArray(parsed) ? parsed : [parsed]) : [];
+/** runs the signature or function-info query described by `args`, `false` if they describe none */
+async function runSignatureQuery(output: ReplOutput, analyzer: ReplAnalyzer, definition: typeof SignatureQueryDefinition | typeof FunctionInfoQueryDefinition, args: readonly string[]): Promise<boolean> {
+	const queries = [definition.fromLine(output, args, analyzer.flowrConfig).query ?? []].flat();
 	if(queries.length === 0) {
-		return;   // e.g. `:signature query help` already printed the usage guide
+		return false;
 	}
 	const start = Date.now();
 	const results = await executeQueries({ analyzer }, queries);
 	output.stdout(await asciiSummaryOfQueryResult(output.formatter, Date.now() - start, results, analyzer, queries));
+	return true;
+}
+
+/** `:signature query ...` -- inspect the database (identical to the signature query run via `:query`) */
+async function runQuery(output: ReplOutput, analyzer: ReplAnalyzer, args: readonly string[]): Promise<void> {
+	await runSignatureQuery(output, analyzer, SignatureQueryDefinition, args);   // nothing to run for e.g. `help`
 }
 
 async function runInfo(output: ReplOutput, analyzer: ReplAnalyzer, args: readonly string[]): Promise<void> {
-	const f = output.formatter;
-	const parsed = FunctionInfoQueryDefinition.fromLine(output, args, analyzer.flowrConfig).query;
-	const queries = parsed ? (Array.isArray(parsed) ? parsed : [parsed]) : [];
-	if(queries.length === 0) {
-		output.stderr(`Usage: ${italic(':signature info <name> [<package>...]', f)}`);
-		return;
+	if(!await runSignatureQuery(output, analyzer, FunctionInfoQueryDefinition, args)) {
+		output.stderr(`Usage: ${italic(':signature info <name> [<package>...]', output.formatter)}`);
 	}
-	const start = Date.now();
-	const results = await executeQueries({ analyzer }, queries);
-	output.stdout(await asciiSummaryOfQueryResult(f, Date.now() - start, results, analyzer, queries));
 }
 
 /** `:signature add <path>` -- mount an additional signature database/source (takes precedence over the bundle) */

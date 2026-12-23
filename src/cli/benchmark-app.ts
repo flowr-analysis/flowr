@@ -3,7 +3,7 @@ import { exitSafe } from '../util/proc';
 import path from 'path';
 import seedrandom from 'seedrandom';
 import { guard } from '../util/assert';
-import { allRFiles } from '../util/files';
+import { allRFiles, commonDirectory } from '../util/files';
 import { log } from '../util/log';
 import { LimitedThreadPool } from '../util/parallel';
 import { CalibrationSamples } from '../benchmark/calibration';
@@ -80,7 +80,7 @@ async function benchmark() {
 		console.log('Input is a single JSON file. Assuming it contains a list of files to process');
 		const content = fs.readFileSync(firstFile, 'utf8');
 		const paths = JSON.parse(content) as string[];
-		const baseDir = findCommonBaseDir(paths);
+		const baseDir = commonDirectory(paths.map(p => path.dirname(p))) ?? '';
 
 		await collectFiles(files, paths, () => baseDir);
 	} else {
@@ -147,23 +147,6 @@ async function collectFiles(files: RequestFile[], paths: string[], getBaseDir: (
 			files.push({ request: file, baseDir: getBaseDir(input) });
 		}
 	}
-}
-
-/**
- * Find the common base directory of a list of paths.
- * @returns     the common base directory
- */
-function findCommonBaseDir(paths: string[]): string {
-	const baseDirs = paths.map(f => path.dirname(f));
-	return baseDirs.reduce((acc, dir) => {
-		const split = dir.split(path.sep);
-		const accSplit = acc.split(path.sep);
-		let i = 0;
-		while(i < split.length && i < accSplit.length && split[i] === accSplit[i]) {
-			i++;
-		}
-		return split.slice(0, i).join(path.sep);
-	}, baseDirs[0]);
 }
 
 void benchmark();

@@ -73,20 +73,13 @@ async function benchmark() {
 		await slicer.init(request, config, undefined, options.threshold);
 
 		// ${escape}1F${escape}1G${escape}2K for line reset
-		if(options.slice === 'all') {
-			const count = await slicer.sliceForAll(
-				DefaultAllVariablesFilter,
-				(i, total, arr) => console.log(`${prefix} Slicing ${i + 1}/${total} [${JSON.stringify(arr[i])}]`),
-				{ maxSliceCount: maxSlices },
-			);
-			console.log(`${prefix} Completed Slicing`);
-			guard(count >= 0, `Number of slices exceeded limit of ${maxSlices} with ${-count} slices, skipping in count`);
-			guard(count > 0, `No possible slices found for ${options.input}, skipping in count`);
-		} else if(options.slice === 'no') {
+		if(options.slice === 'no') {
 			console.log(`${prefix} Skipping Slicing due to --slice=${options.slice}`);
 		} else {
-			const limit = Number.parseInt(options.slice);
-			console.log(`${prefix} Slicing up to ${limit} possible slices`);
+			const limit = options.slice === 'all' ? undefined : Number.parseInt(options.slice);
+			if(limit !== undefined) {
+				console.log(`${prefix} Slicing up to ${limit} possible slices`);
+			}
 			const count = await slicer.sliceForAll(
 				DefaultAllVariablesFilter,
 				(i, total, arr) => console.log(`${prefix} Slicing ${i + 1}/${total} [${JSON.stringify(arr[i])}]`),

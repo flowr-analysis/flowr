@@ -219,18 +219,9 @@ export function diffVertices(ctx: GraphDiffContext): void {
 					...ctx,
 					position: `${ctx.position}Vertex ${id} differs in subflow graph. `
 				});
-				diffReferenceLists(id, lInfo.subflow.in, rInfo.subflow.in, {
-					...ctx,
-					position: `${ctx.position}Vertex ${id} differs in subflow *in* refs. `
-				});
-				diffReferenceLists(id, lInfo.subflow.out, rInfo.subflow.out, {
-					...ctx,
-					position: `${ctx.position}Vertex ${id} differs in subflow *out* refs. `
-				});
-				diffReferenceLists(id, lInfo.subflow.unknownReferences, rInfo.subflow.unknownReferences, {
-					...ctx,
-					position: `${ctx.position}Vertex ${id} differs in subflow *unknown* refs. `
-				});
+				for(const [key, label] of [['in', 'in'], ['out', 'out'], ['unknownReferences', 'unknown']] as const) {
+					diffReferenceLists(id, lInfo.subflow[key], rInfo.subflow[key], { ...ctx, position: `${ctx.position}Vertex ${id} differs in subflow *${label}* refs. ` });
+				}
 				diffHooks(lInfo.subflow.hooks, rInfo.subflow.hooks, ctx, id);
 			}
 		}
@@ -299,17 +290,10 @@ function diffHooks(left: HookInformation[], right: HookInformation[], ctx: Graph
 	for(let i = 0; i < left.length; ++i) {
 		const lHook = left[i];
 		const rHook = right[i];
-		if(lHook.type !== rHook.type) {
-			ctx.report.addComment(`Hook #${i} differs in type. ${ctx.leftname}: ${JSON.stringify(lHook.type)} vs ${ctx.rightname}: ${JSON.stringify(rHook.type)}`, { tag: 'vertex', id });
-		}
-		if(lHook.id !== rHook.id) {
-			ctx.report.addComment(`Hook #${i} differs in id. ${ctx.leftname}: ${lHook.id} vs ${ctx.rightname}: ${rHook.id}`, { tag: 'vertex', id });
-		}
-		if(lHook.add !== rHook.add) {
-			ctx.report.addComment(`Hook #${i} differs in add. ${ctx.leftname}: ${lHook.add} vs ${ctx.rightname}: ${rHook.add}`, { tag: 'vertex', id });
-		}
-		if(lHook.after !== rHook.after) {
-			ctx.report.addComment(`Hook #${i} differs in after. ${ctx.leftname}: ${lHook.after} vs ${ctx.rightname}: ${rHook.after}`, { tag: 'vertex', id });
+		for(const key of ['type', 'id', 'add', 'after'] as const) {
+			if(lHook[key] !== rHook[key]) {
+				ctx.report.addComment(`Hook #${i} differs in ${key}. ${ctx.leftname}: ${lHook[key]} vs ${ctx.rightname}: ${rHook[key]}`, { tag: 'vertex', id });
+			}
 		}
 		diffControlDependencies(lHook.cds, rHook.cds, { ...ctx, position: `Hook #${i} differs in control dependencies. ` });
 	}

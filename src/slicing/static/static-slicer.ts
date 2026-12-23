@@ -499,14 +499,9 @@ function loopOfCondition(id: NodeId, idMap: AstIdMap): NodeId | undefined {
 
 /** The top-level statement `id` is part of, as its file root and its index there. */
 function topLevelStatement(id: NodeId, idMap: AstIdMap): [NodeId, number] | undefined {
-	let node = idMap.get(id);
-	for(const parent of RNode.iterateParents(node, idMap)) {
-		if(parent.info.parent === undefined && node !== undefined) {
-			return [parent.info.id, node.info.index];
-		}
-		node = parent;
-	}
-	return undefined;
+	const node = idMap.get(id);
+	const top = node && RNode.topLevelStatement(node, idMap);
+	return top?.info.parent === undefined ? undefined : [top.info.parent, top.info.index];
 }
 
 /**
@@ -545,23 +540,14 @@ const PrintedOutput: ReadonlySet<AmbientStateName> = new Set([AmbientStateName.s
 const WritesPerGraph = new WeakMap<DataflowGraph, { readonly writers: Map<string, ReadonlySet<NodeId>>, contexts?: ReadonlySet<NodeId> }>();
 
 function writesOf(graph: DataflowGraph): { readonly writers: Map<string, ReadonlySet<NodeId>>, contexts?: ReadonlySet<NodeId> } {
-	let known = WritesPerGraph.get(graph);
-	if(known === undefined) {
-		known = { writers: new Map() };
-		WritesPerGraph.set(graph, known);
-	}
-	return known;
+	return getOrSet(WritesPerGraph, graph, () => ({ writers: new Map<string, ReadonlySet<NodeId>>() }));
 }
 
 /** The calls writing one of the `states` (`cat`, `print`, ...: they print into {@link AmbientStateName.sinkOutput}) within the functions the `seeds` call (a printed value its `print` method), transitively, but for the methods the slice rules out for the seeds (`ruledOutHere`). */
 function writesWithinCallees(seeds: Iterable<NodeId>, graph: DataflowGraph, states: ReadonlySet<AmbientStateName>, ruledOutHere?: ReadonlySet<NodeId>): NodeId[] {
 	const known = writesOf(graph);
 	const key = [...states].sort().join(',');
-	let writers = known.writers.get(key);
-	if(writers === undefined) {
-		writers = new Set([...graph.ambientAccessIds()].filter(id => graph.ambientAccessOf(id)?.writes.keys().some(state => states.has(state))));
-		known.writers.set(key, writers);
-	}
+	const writers = getOrSet(known.writers, key, () => new Set([...graph.ambientAccessIds()].filter(id => graph.ambientAccessOf(id)?.writes.keys().some(state => states.has(state)))));
 	if(writers.size === 0) {
 		return [];
 	}

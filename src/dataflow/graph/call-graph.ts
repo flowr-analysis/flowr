@@ -376,25 +376,7 @@ export const CallGraph = {
 	},
 	/** Whether the function definition with the given id (transitively) calls itself; `false` for ids that are no function definition. */
 	isRecursive(this: void, id: NodeId, graph: CallGraph): boolean {
-		if(!DfgVertex.isFunctionDefinition(graph.getVertex(id))) {
-			return false;
-		}
-		const seen = new Set<NodeId>();
-		const toVisit: NodeId[] = [id];
-		let gotStart = 0;
-		for(let currentId = toVisit.pop(); currentId !== undefined; currentId = toVisit.pop()) {
-			if(currentId === id && gotStart++ > 0) {
-				return true;
-			}
-			if(seen.has(currentId)) {
-				continue;
-			}
-			seen.add(currentId);
-			for(const nextId of graph.edgesFrom(currentId).keys()) {
-				toVisit.push(nextId);
-			}
-		}
-		return false;
+		return CallGraph.recursiveAmong([id], graph).has(id);
 	},
 
 	/** The calls the program makes on its own: those outside of any function definition. */

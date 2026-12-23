@@ -1,3 +1,4 @@
+import { symbolOrStringName } from './built-in-library';
 import { isNotUndefined } from '../../../../../../util/assert';
 import type { Writable } from 'ts-essentials';
 import type { BuiltInFnInfo } from '../../../../../environments/built-in-props';
@@ -106,7 +107,7 @@ export function deferredEnvOps<OtherInfo>(roots: Iterable<NodeId>, graph: Datafl
 		const named = RArgument.valueOf(bound.get(kind === EnvOpKind.Remove ? RemovedByValue : formals[0]));
 		const envir = RArgument.valueOf(bound.get('envir'));
 		/* `rm` takes the names in its `...` as written */
-		const literals = kind === EnvOpKind.Remove ? node.arguments.flatMap(a => RArgument.isEmpty(a) || (a.name !== undefined && formals.includes(a.name.content)) ? [] : [literalName(a.value)]) : [];
+		const literals = kind === EnvOpKind.Remove ? node.arguments.flatMap(a => RArgument.isEmpty(a) || (a.name !== undefined && formals.includes(a.name.content)) ? [] : [symbolOrStringName(a.value)]) : [];
 		const computed = named !== undefined && !RString.is(named);
 		/* without an environment, the operation works on the frame of the call, which no caller sees */
 		if(envir === undefined || (named === undefined && literals.length === 0) || literals.includes(undefined)
@@ -144,7 +145,7 @@ function evaluatedDefinitions(node: RFunctionCall<ParentInformation>, config: Lo
 	}
 	const ops: DeferredEnvOp[] = [];
 	for(const id of RNode.collectAllIdsWithStop(expr, RFunctionDefinition.is)) {
-		const name = literalName(idMap.get(id));
+		const name = symbolOrStringName(idMap.get(id));
 		/* a super assignment defines outside the evaluation */
 		if(name !== undefined && DfgVertex.isVariableDefinition(graph.getVertex(id)) && !Dataflow.definedBySuperAssignment(graph, id)) {
 			ops.push({ id: node.info.id, kind: EnvOpKind.Define, names: [], literals: [name], envir: envir.info.id, value: id, returns: true });
@@ -171,7 +172,7 @@ function replacementOf(id: NodeId, node: RNode<ParentInformation> | undefined, g
 }
 
 function namesOfField(access: RAccess<ParentInformation>, field: RNode<ParentInformation>): Pick<DeferredEnvOp, 'names' | 'literals'> {
-	const literal = access.operator === '$' || RString.is(field) ? literalName(field) : undefined;
+	const literal = access.operator === '$' || RString.is(field) ? symbolOrStringName(field) : undefined;
 	return literal === undefined ? { names: [field.info.id], literals: [] } : { names: [], literals: [literal] };
 }
 
@@ -235,10 +236,6 @@ function rootOf(node: RNode<ParentInformation> | undefined): RSymbol<ParentInfor
 		node = node.accessed;
 	}
 	return RSymbol.is(node) ? node : undefined;
-}
-
-function literalName(node: RNode<ParentInformation> | undefined): string | undefined {
-	return RSymbol.is(node) ? Identifier.getName(node.content) : RString.is(node) ? node.content.str : undefined;
 }
 
 /** Where an operation of a body works once a call runs it: the variables holding the environment there, or a frame of the caller. */

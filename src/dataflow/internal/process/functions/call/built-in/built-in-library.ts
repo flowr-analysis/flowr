@@ -199,7 +199,7 @@ export function processLibrary<OtherInfo>(
 }
 
 /** The name of a symbol or string literal node, or `undefined` for anything else. */
-function symbolOrStringName<Info>(node: RNode<Info> | undefined): BrandedIdentifier | undefined {
+export function symbolOrStringName<Info>(node: RNode<Info> | undefined): BrandedIdentifier | undefined {
 	if(RSymbol.is(node)) {
 		return Identifier.getName(node.content);
 	} else if(RString.is(node)) {
@@ -209,7 +209,7 @@ function symbolOrStringName<Info>(node: RNode<Info> | undefined): BrandedIdentif
 }
 
 /** The package a symbol or string written in a load names. */
-function packageNameOf<Info>(node: RNode<Info> | undefined): BrandedNamespace | undefined {
+export function packageNameOf<Info>(node: RNode<Info> | undefined): BrandedNamespace | undefined {
 	const name = symbolOrStringName(node);
 	return name === undefined ? undefined : String(name);
 }

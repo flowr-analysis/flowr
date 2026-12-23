@@ -132,20 +132,7 @@ function evaluateWith<OtherInfo>(
 	const pipedData = isPipedArgument(dataArg, rootId, data);
 	const dfDataArg = pipedData ? DataflowInformation.initialize(rootId, data) : processDataflowFor(dataArg.value, data);
 	const dfExpr = evaluateInEnvir(exprArg.value, envirResolution, rootId, data);
-
-	patchFunctionCall({
-		nextGraph:             dfDataArg.graph,
-		rootId,
-		name,
-		data,
-		argumentProcessResult: pipedData ? [dfExpr] : [dfDataArg, dfExpr],
-		origin:                BuiltInProcName.With
-	});
-
-	const merged = dfDataArg.graph.mergeWith(dfExpr.graph);
-	const cfgEntry = ControlFlow.inSequence(merged, pipedData ? [dfExpr] : [dfDataArg, dfExpr], rootId);
-
-	const ingoing = dfDataArg.in.concat(dfExpr.in, dfDataArg.unknownReferences, dfExpr.unknownReferences, [{ nodeId: rootId, name: name.content, cds: data.cds, type: ReferenceType.Function }]);
+	const { graph: merged, cfgEntry, in: ingoing } = linkMasked({ name, rootId, data, dfData: dfDataArg, dfExpr, piped: pipedData });
 	merged.addEdge(rootId, envirResolution.envirNodeId, EdgeType.Reads);
 	/* an environment is not copied, so the writes of `with` stay in it just like those of `within` */
 	keepCallFor(dfExpr.out, merged, rootId);
@@ -216,29 +203,44 @@ function processWithLiteralList<OtherInfo>(
 ): DataflowInformation {
 	const dfDataArg = processDataflowFor(dataNode, data);
 	const frame = listFrame(elements, dfDataArg, data);
-	const dfExpr = processDataflowFor(expr, { ...data, environment: frame });
-	const remainingFromExpr: IdentifierReference[] = [];
-	linkInputs(dfExpr.unknownReferences, frame, remainingFromExpr, dfExpr.graph, false);
-	patchFunctionCall({
-		nextGraph:             dfDataArg.graph,
-		rootId,
-		name,
-		data,
-		argumentProcessResult: [dfDataArg, dfExpr],
-		origin:                BuiltInProcName.With
-	});
-	const merged = dfDataArg.graph.mergeWith(dfExpr.graph);
-	const cfgEntry = ControlFlow.inSequence(merged, [dfDataArg, dfExpr], rootId);
+	const evaluated = processDataflowFor(expr, { ...data, environment: frame });
+	/*
+	 * processSymbol puts symbol uses in unknownReferences without creating reads edges, so link them against the frame
+	 * (e.g. `x` in `with(e, x)` -> assign); references it cannot resolve are kept for the outer scope
+	 */
+	const remaining: IdentifierReference[] = [];
+	linkInputs(evaluated.unknownReferences, frame, remaining, evaluated.graph, false);
+	/* what the frame binds is read from it alone, the caller must not resolve it again: `x` in `with(list(x = 2), y <- x)` */
+	const dfExpr = { ...evaluated, unknownReferences: remaining, in: evaluated.in.filter(r => !bindsForSure(frame.current, r)) };
+	const masked = linkMasked({ name, rootId, data, dfData: dfDataArg, dfExpr, piped: false });
 	/* the expression only runs because the call evaluates it, and the frame of the data is gone afterwards */
-	keepCallFor(dfExpr.out, merged, rootId);
-	return withResult(dfDataArg, dfExpr, rootId, {
-		graph:       merged,
-		cfgEntry,
-		/* only what `<<-` writes beyond the frame stays */
-		environment: REnvironment.popLocal(dfExpr.environment),
-		/* a read of an element is resolved in the frame, the caller must not resolve it again to a variable of the same name: `x` in `with(list(x = 2), y <- x)` */
-		in:          dfDataArg.in.concat(dfExpr.in.filter(r => !bindsForSure(frame.current, r)), dfDataArg.unknownReferences, remainingFromExpr, [{ nodeId: rootId, name: name.content, cds: data.cds, type: ReferenceType.Function }])
-	});
+	keepCallFor(dfExpr.out, masked.graph, rootId);
+	/* only what `<<-` writes beyond the frame stays */
+	return withResult(dfDataArg, dfExpr, rootId, { ...masked, environment: REnvironment.popLocal(dfExpr.environment) });
+}
+
+interface MaskedEvaluation<OtherInfo> {
+	readonly name:   RSymbol<OtherInfo & ParentInformation>
+	readonly rootId: NodeId
+	readonly data:   DataflowProcessorInformation<OtherInfo & ParentInformation>
+	/** the dataflow of the data argument */
+	readonly dfData: DataflowInformation
+	/** the expression, evaluated in the data */
+	readonly dfExpr: DataflowInformation
+	/** whether the data is piped in, and so no argument of the call */
+	readonly piped:  boolean
+}
+
+/** Links the evaluated expression and the data as arguments of the call. */
+function linkMasked<OtherInfo>({ name, rootId, data, dfData, dfExpr, piped }: MaskedEvaluation<OtherInfo>): Pick<DataflowInformation, 'graph' | 'cfgEntry' | 'in'> {
+	const args = piped ? [dfExpr] : [dfData, dfExpr];
+	patchFunctionCall({ nextGraph: dfData.graph, rootId, name, data, argumentProcessResult: args, origin: BuiltInProcName.With });
+	const graph = dfData.graph.mergeWith(dfExpr.graph);
+	return {
+		graph,
+		cfgEntry: ControlFlow.inSequence(graph, args, rootId),
+		in:       dfData.in.concat(dfExpr.in, dfData.unknownReferences, dfExpr.unknownReferences, [{ nodeId: rootId, name: name.content, cds: data.cds, type: ReferenceType.Function }])
+	};
 }
 
 /** the result of a `with`-like call, the writes of the expression are not visible outside */

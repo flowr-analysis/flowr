@@ -102,14 +102,7 @@ export function processIfThenElse<OtherInfo>(
 	const thenEnvironment = (then ?? cond).environment;
 	const otherwiseEnvironment = (otherwise ?? cond).environment;
 	// if there is no "else" case, we have to recover whatever we had before as it may be not executed
-	let finalEnvironment: REnvironmentInformation;
-	if(alwaysFalse) {
-		finalEnvironment = otherwiseEnvironment;
-	} else if(alwaysTrue) {
-		finalEnvironment = thenEnvironment;
-	} else {
-		finalEnvironment = REnvironment.append(thenEnvironment, otherwiseEnvironment);
-	}
+	let finalEnvironment: REnvironmentInformation = alwaysFalse ? otherwiseEnvironment : alwaysTrue ? thenEnvironment : REnvironment.append(thenEnvironment, otherwiseEnvironment);
 
 	const whenTrue: ControlDependency = { id: rootId, when: true };
 	const whenFalse: ControlDependency = { id: rootId, when: false };

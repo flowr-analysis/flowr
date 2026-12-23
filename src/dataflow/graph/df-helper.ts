@@ -416,27 +416,7 @@ export const Dataflow = {
 	/** A simple visitor akin to {@link RNode.visitAst} to traverse the dataflow graph starting from the start id and only respecting edge direction. */
 	// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- visitors that only observe return nothing, and we never stop for them
 	visitDfg(this: void, graph: DataflowGraph, start: NodeId, onVertex: (vtx: DataflowGraphVertexInfo) => (boolean | void)) {
-		const queue = [start];
-		const visited = new Set<NodeId>();
-
-		while(queue.length > 0) {
-			const nodeId = queue.pop();
-			if(nodeId === undefined || visited.has(nodeId)) {
-				continue;
-			}
-			visited.add(nodeId);
-			const vtx = graph.get(nodeId);
-			if(vtx === undefined) {
-				continue;
-			}
-			const shouldStop = onVertex(vtx[0]);
-			if(shouldStop) {
-				continue;
-			}
-			for(const [to] of vtx[1]) {
-				queue.push(to);
-			}
-		}
+		Dataflow.reachable(graph, start, { stopAt: id => Boolean(onVertex(graph.getVertex(id) as DataflowGraphVertexInfo)) });
 	},
 	/** A convenience wrapper for {@link Dataflow.reduceGraph|reducing} the {@link Dataflow.provenance|provenance} of a graph. */
 	provenanceGraph(this: void, id: NodeId, graph: DataflowGraph, consider?: ReadonlySet<NodeId>): DataflowGraph {

@@ -107,10 +107,6 @@ function synthesizeExpressionListLexeme(n: RExpressionList<ParentInformation>): 
 	return `${Identifier.toString(start.content)}${inner}${Identifier.toString(end.content)}`;
 }
 
-function codeToText(code: Code): string {
-	return code.map(l => `${getIndentString(l.indent)}${l.line}`).join('\n');
-}
-
 /** the arguments synthesized for infix operands have no `fullLexeme`, so resolve through the value */
 function getArgumentLexeme(n: RArgument<ParentInformation> | typeof EmptyArgument | undefined): string {
 	if(n === undefined || RArgument.isEmpty(n)) {
@@ -358,19 +354,8 @@ function reconstructFunctionDefinition(
 		}
 	}
 	const parameters = definition.parameters.map(parameterSource).join(', ');
-	if(body.length <= 1) {
-		// 'inline'
-		const bodyStr = body.length === 0 ? '{ }' : `${body[0].line}`;
-		// we keep the braces in every case because I do not like no-brace functions
-		return [{ line: `${definition.lexeme}(${parameters}) ${bodyStr}`, indent: 0 }];
-	} else {
-		// 'block'
-		return [
-			{ line: `${definition.lexeme}(${parameters}) ${body[0].line}`, indent: 0 },
-			...body.slice(1),
-		];
-	}
-
+	// we keep the braces in every case because I do not like no-brace functions
+	return [{ line: `${definition.lexeme}(${parameters}) ${body.length === 0 ? '{ }' : body[0].line}`, indent: 0 }, ...body.slice(1)];
 }
 
 function reconstructSpecialInfixFunctionCall(args: readonly (Code | typeof EmptyArgument)[], call: RFunctionCall<ParentInformation>): Code {
@@ -383,9 +368,9 @@ function reconstructSpecialInfixFunctionCall(args: readonly (Code | typeof Empty
 	}
 	// if rhs is undefined we still have to keep both now, but reconstruct manually :/
 	if(lhs !== EmptyArgument && lhs.length > 0) {
-		const lhsText = codeToText(lhs);
+		const lhsText = prettyPrintCodeToString(lhs);
 		if(rhs !== EmptyArgument && rhs.length > 0) {
-			return plain(`${lhsText} ${Identifier.toString(call.functionName.content)} ${codeToText(rhs)}`);
+			return plain(`${lhsText} ${Identifier.toString(call.functionName.content)} ${prettyPrintCodeToString(rhs)}`);
 		} else {
 			return plain(lhsText);
 		}
@@ -565,12 +550,8 @@ const reconstructAstFolds: StatefulFoldFunctions<ParentInformation, Reconstructi
 	}
 };
 
-function getIndentString(indent: number): string {
-	return ' '.repeat(indent * 4);
-}
-
-function prettyPrintCodeToString(code: Code, lf = '\n'): string {
-	return code.map(({ line, indent }) => `${getIndentString(indent)}${line}`).join(lf);
+function prettyPrintCodeToString(code: Code): string {
+	return code.map(({ line, indent }) => `${' '.repeat(indent * 4)}${line}`).join('\n');
 }
 
 export interface ReconstructionResult {

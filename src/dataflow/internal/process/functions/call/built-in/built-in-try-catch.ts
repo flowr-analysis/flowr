@@ -145,16 +145,10 @@ export function processTryCatch<OtherInfo>(
 		blockErrorExitPoints.push(...arg.exitPoints.filter(ep => ep.type === ExitPointType.Error).flatMap(a => a.cds));
 		return unlessSignaled(arg.exitPoints.filter(ep => ep.type !== ExitPointType.Error));
 	});
-	if(errorExitPoints.length > 0) {
-		if(happensInEveryBranch(blockErrorExitPoints.some(isUndefined) ? undefined : blockErrorExitPoints as ControlDependency[])) {
-			(info.exitPoints as ExitPoint[]).push(...errorExitPoints);
-		} else {
-			(info.exitPoints as ExitPoint[]).push(...constrainExitPoints(errorExitPoints, blockArg));
-		}
-	}
+	const blockSurelyRaises = happensInEveryBranch(blockErrorExitPoints.some(isUndefined) ? undefined : blockErrorExitPoints as ControlDependency[]);
+	(info.exitPoints as ExitPoint[]).push(...blockSurelyRaises ? errorExitPoints : constrainExitPoints(errorExitPoints, blockArg));
 	/* a handler runs only once a condition is signaled, an error handler surely if the block raises in every case */
 	const whenSignaled: ControlDependency[] = [...data.cds ?? [], { id: rootId, when: true }];
-	const blockSurelyRaises = blockErrorExitPoints.length > 0 && happensInEveryBranch(blockErrorExitPoints.some(isUndefined) ? undefined : blockErrorExitPoints as ControlDependency[]);
 	/* the construct evaluates every handler it is handed, but calls only those that may run */
 	for(const e of errorArg) {
 		info.graph.addEdge(rootId, e, errorRuns ? EdgeType.Reads | EdgeType.Calls : EdgeType.Reads);

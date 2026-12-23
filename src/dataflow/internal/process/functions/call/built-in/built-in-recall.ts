@@ -31,31 +31,23 @@ export function processRecall<OtherInfo>(
 	const { information } = processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.Recall });
 
 	// If requested, treat Recall as an unknown side effect when a single argument is provided and it is not the numeric literal 0.
-	if(config?.unknownOnNonZeroArg) {
-		const v = RFunctionCall.soleArgument(args)?.value;
-		if(v) {
-			// only allow the normal recall handling if the single arg is the literal 0
-			if(!(RNumber.is(v) && (v as RNumber).content.num === 0)) {
-				handleUnknownSideEffect(information.graph, information.environment, rootId);
-				return information;
-			}
-		}
+	/* only allow the normal recall handling if the single arg is the literal 0 */
+	const v = config.unknownOnNonZeroArg ? RFunctionCall.soleArgument(args)?.value : undefined;
+	if(v && !(RNumber.is(v) && v.content.num === 0)) {
+		handleUnknownSideEffect(information.graph, information.environment, rootId);
+		return information;
 	}
 
-	let cur = data.environment.current;
-	let closure: NodeId | undefined;
-	while(cur) {
-		if(cur.closure) {
-			closure = cur.closure;
-			break;
-		}
-		cur = cur.parent;
+	let frame = data.environment.current;
+	while(!frame.closure && frame.parent) {
+		frame = frame.parent;
 	}
+	const closure = frame.closure;
 
 	if(closure) {
 		information.graph.addEdge(rootId, closure, EdgeType.Calls);
 		/* `sys.function()` hands back the closure it runs in, which a call on its result (`sys.function()(n - 1)`) runs */
-		if(config?.unknownOnNonZeroArg) {
+		if(config.unknownOnNonZeroArg) {
 			information.graph.addEdge(rootId, closure, EdgeType.Returns);
 		}
 		// also kill the name of the recall function

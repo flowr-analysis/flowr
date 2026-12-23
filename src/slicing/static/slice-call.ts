@@ -2,6 +2,7 @@ import type { NodeToSlice } from './slicer-types';
 import type { VisitingQueue } from './visiting-queue';
 import type { UnusedDefaults } from './unused-defaults';
 import { guard } from '../../util/assert';
+import { getOrSet } from '../../util/collections/defaultmap';
 import type { Fingerprint } from './fingerprint';
 import { getAllLinkedFunctionDefinitions, LinkedFunctionResolver } from '../../dataflow/internal/linker';
 import {
@@ -37,7 +38,7 @@ import { AmbientStateName, MessageSinks } from '../../dataflow/environments/ambi
 
 const NoCallTargets: ReadonlySet<DataflowGraphVertexInfo> = new Set();
 
-const linkedByGraph = new WeakMap<DataflowGraph, Map<BrandedIdentifier, ReadonlySet<DataflowGraphVertexInfo>>>();
+const linkedByGraph = new WeakMap<DataflowGraph, Map<string, ReadonlySet<DataflowGraphVertexInfo>>>();
 
 /** The function definitions `ids` lead to: nothing changes the graph while slicing, so all calls share the walks there. */
 function definitionsReachedFrom(ids: readonly NodeId[], graph: DataflowGraph): ReadonlySet<Required<DataflowGraphVertexFunctionDefinition>> {
@@ -46,16 +47,8 @@ function definitionsReachedFrom(ids: readonly NodeId[], graph: DataflowGraph): R
 }
 
 function linkedFunctionsOf(defs: readonly NodeId[], graph: DataflowGraph): ReadonlySet<DataflowGraphVertexInfo> {
-	let known = linkedByGraph.get(graph);
-	if(known === undefined) {
-		linkedByGraph.set(graph, known = new Map<BrandedIdentifier, ReadonlySet<DataflowGraphVertexInfo>>());
-	}
-	const key = defs.join(';');
-	let linked = known.get(key);
-	if(linked === undefined) {
-		known.set(key, linked = definitionsReachedFrom(defs, graph));
-	}
-	return linked;
+	const known = getOrSet(linkedByGraph, graph, () => new Map<string, ReadonlySet<DataflowGraphVertexInfo>>());
+	return getOrSet(known, defs.join(';'), () => definitionsReachedFrom(defs, graph));
 }
 
 /** Returns the function call targets (definitions) by the given caller */

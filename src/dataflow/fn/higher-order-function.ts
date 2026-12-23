@@ -57,23 +57,7 @@ function readsBuiltInFunction(id: NodeId, graph: DataflowGraph, ctx: ReadOnlyFlo
 
 /** The definitions the given node can hand over, to tell an argument being the definition under inspection from one holding another. */
 export function definitionsBehind(id: NodeId, graph: DataflowGraph): ReadonlySet<NodeId> {
-	const found = new Set<NodeId>();
-	const seen = new Set<NodeId>();
-	const workingQueue: NodeId[] = [id];
-	for(let current = workingQueue.pop(); current !== undefined; current = workingQueue.pop()) {
-		if(seen.has(current) || NodeId.isBuiltIn(current)) {
-			continue;
-		}
-		seen.add(current);
-		const vertex = graph.getVertex(current);
-		if(DfgVertex.isFunctionDefinition(vertex)) {
-			found.add(current);
-			continue;
-		}
-		/* what a call reads beyond its arguments (state it depends on, writes it follows) is no value it hands back */
-		workingQueue.push(...behindSuccessors(current, graph));
-	}
-	return found;
+	return new DefinitionsBehind(graph, Infinity).of(id);
 }
 
 /** The edges {@link definitionsBehind} follows out of `current`, a vertex that is no function definition. */

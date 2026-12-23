@@ -86,13 +86,11 @@ export function processPurrrFormula<OtherInfo>(
 	const { information: called, callArgs } = processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.PurrrFormula });
 	let information = called;
 
-	const params: Record<BrandedIdentifier, BrandedIdentifier> = {};
-	for(const key of Object.keys(config.args)) {
-		params[config.args[key].name] = config.args[key].name;
-	}
-	// formula parameter
-	params[config['.f'].name] = config['.f'].name;
-	params['...'] = '...';
+	const params: Record<BrandedIdentifier, BrandedIdentifier> = {
+		/* the parameters and the formula parameter */
+		...Object.fromEntries([...Object.values(config.args), config['.f']].map(a => [a.name, a.name])),
+		'...': '...'
+	};
 
 	const argMaps = FunctionSemantics.call.match.toSpec(convertFnArguments(args), params);
 
@@ -101,22 +99,17 @@ export function processPurrrFormula<OtherInfo>(
 		// nothing to do if we couldn't find the formula argument
 		return information;
 	}
-	const formulaArg = RArgument.getWithId(args, formulaArgId);
-	const formulaNode = formulaArg ? RArgument.valueOf(formulaArg) : undefined;
+	const formulaNode = RArgument.valueOf(RArgument.getWithId(args, formulaArgId));
 	if(!formulaNode) {
 		return information;
 	}
 
 	let argToParamMap: Map<NodeId, NodeId> = new Map<NodeId, NodeId>();
 	// Prepare the list of call arguments to consider for linking (exclude the formula argument and ignored args)
-	const filteredCallArgs: FunctionArgument[] = [];
-	for(const arg of callArgs) {
+	const filteredCallArgs = callArgs.filter(arg => {
 		const aid = FunctionArgument.getId(arg);
-		if(aid === formulaArgId || aid === formulaNode.info.id || config.ignore?.includes(FunctionArgument.getName(arg) ?? '')) {
-			continue;
-		}
-		filteredCallArgs.push(arg);
-	}
+		return aid !== formulaArgId && aid !== formulaNode.info.id && !config.ignore?.includes(FunctionArgument.getName(arg) ?? '');
+	});
 
 	if(RFunctionDefinition.is(formulaNode)) {
 		const fdef = formulaNode as RFunctionDefinition<ParentInformation & OtherInfo>;
@@ -190,8 +183,7 @@ export function processPurrrFormula<OtherInfo>(
 				if(!pid) {
 					return false;
 				}
-				const arg = RArgument.getWithId(args, pid);
-				const producedNode = arg ? RArgument.valueOf(arg) : undefined;
+				const producedNode = RArgument.valueOf(RArgument.getWithId(args, pid));
 				if(!producedNode) {
 					return false;
 				}
@@ -206,13 +198,9 @@ export function processPurrrFormula<OtherInfo>(
 	});
 
 	if(config.returnArg) {
-		const returnArgId = argMaps.get(config.returnArg)?.[0];
-		if(returnArgId) {
-			const returnArg = RArgument.getWithId(args, returnArgId);
-			const producedNode = returnArg ? RArgument.valueOf(returnArg) : undefined;
-			if(producedNode) {
-				information.graph.addEdge(rootId, producedNode.info.id, EdgeType.Returns);
-			}
+		const producedNode = RArgument.valueOf(RArgument.getWithId(args, argMaps.get(config.returnArg)?.[0]));
+		if(producedNode) {
+			information.graph.addEdge(rootId, producedNode.info.id, EdgeType.Returns);
 		}
 	}
 

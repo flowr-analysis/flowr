@@ -22,7 +22,7 @@ import { ArgProp } from '../environments/built-in-props';
 import { REnvironment, type REnvironmentInformation } from '../environments/environment';
 import { type BrandedIdentifier, type BrandedNamespace, Identifier, type IdentifierDefinition, ReferenceType } from '../environments/identifier';
 import { Resolve } from '../environments/resolve-helper';
-import { attachNamedIn, loadNodesForNamespace } from './process/functions/call/built-in/built-in-library';
+import { attachNamedIn, loadNodesForNamespace, symbolOrStringName } from './process/functions/call/built-in/built-in-library';
 import { MatchArgs } from '../graph/match-args';
 import { ExitPointType } from '../info';
 import type { DataflowProcessorInformation } from '../processor';
@@ -71,7 +71,7 @@ function writeOf(node: AstNode | undefined, env: BuiltIns, assignment?: Attached
 
 /** The name a symbol or string holds, or the variable an access is made on (the `l` of `l$f[[1]]`). */
 function nameOf(node: AstNode | undefined): BrandedIdentifier | undefined {
-	return RAccess.is(node) ? nameOf(node.accessed) : RSymbol.is(node) ? Identifier.getName(node.content) : RString.is(node) ? node.content.str : undefined;
+	return RAccess.is(node) ? nameOf(node.accessed) : symbolOrStringName(node);
 }
 
 /** The processors whose calls decide what of their arguments runs, or bind names in the frame of the caller. */

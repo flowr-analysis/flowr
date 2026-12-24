@@ -148,7 +148,7 @@ describe('Built-in properties', () => {
 			assert.deepStrictEqual(custom.params(ArgProp.Flag).map(p => p.name), ['na.rm']);
 			assert.deepStrictEqual(builtInNames(TestDefinitions[3]).map(Identifier.toString), ['base::dim<-']);
 		});
-		test(label('the default configuration, its folding and its registered form all answer for their own entries', ['name-normal'], ['other']), () => {
+		test(label('the default configuration and its folding answer for their own entries', ['name-normal'], ['other']), () => {
 			const index = BuiltInIndex.default();
 			const pure = new Set(index.pure.map(Identifier.toString));
 			assert.isTrue(pure.has('base::sum'), 'sum is pure');
@@ -160,10 +160,6 @@ describe('Built-in properties', () => {
 			assert.isTrue(foldable.has('+'), 'arithmetic is folded');
 			assert.isTrue(foldable.has('paste'));
 			assert.isFalse(foldable.has('read.csv'), 'reading a file is not');
-			const registered = BuiltInIndex.ofEnvironment(getDefaultBuiltInDefinitions());
-			assert.strictEqual(registered.propsOf('nchar'), CallProp.Pure | CallProp.Generic | CallProp.Primitive);
-			assert.deepStrictEqual(registered.get('nchar')?.tags, [SemanticCallTag.Narrows]);
-			assert.isTrue(registered.with(SemanticCallTag.Process).some(i => Identifier.getName(i) === 'system'));
 			/* `DBI` is not attached at startup, so it is in the package memory the index walks, not the built-in one */
 			const dbGetQuery = BuiltInIndex.default().get(Identifier.from(['dbGetQuery', PkgName.Dbi]));
 			assert.deepStrictEqual(dbGetQuery?.tags, [SemanticCallTag.Database]);

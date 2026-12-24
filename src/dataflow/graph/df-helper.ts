@@ -97,19 +97,6 @@ export const Dataflow = {
 		}
 		return packages;
 	},
-	/** Whether the call's result is passed on -- assigned, handed to another call, returned -- rather than left for R to auto-print. */
-	valueIsUsed(this: void, id: NodeId, graph: DataflowGraph): boolean {
-		return graph.edgesTo(id).values().some(edge => DfEdge.includesType(edge, EdgeType.Argument | EdgeType.Returns | EdgeType.DefinedBy));
-	},
-	/** Whether any argument of the call carries a value the program worked out, rather than only literals the author typed: `cat("starting\n")` is a log line, `cat("n =", length(m))` is a finding. */
-	hasComputedArguments(this: void, id: NodeId, graph: DataflowGraph): boolean {
-		for(const [target] of graph.edgesFrom(id)) {
-			if(!NodeId.isBuiltIn(target) && !DfgVertex.isValue(graph.getVertex(target))) {
-				return true;
-			}
-		}
-		return false;
-	},
 	/** The ids at the far end of the outgoing edges of `node` that carry any of `types` (empty if there are none). */
 	targetsOf(this: void, graph: DataflowGraph, node: NodeId, types: EdgeType): NodeId[] {
 		const found: NodeId[] = [];

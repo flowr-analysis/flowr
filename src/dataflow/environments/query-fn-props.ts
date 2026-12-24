@@ -361,26 +361,6 @@ function entryOfDefinition(definition: BuiltInDefinition): readonly IndexedEntry
 	return builtInNames(definition).map(name => ({ ...info, name, foldable, overrides: definition.overrides }));
 }
 
-function entriesOfMemory(builtIns: BuiltIns): readonly IndexedEntry[] {
-	const out: BuiltInEntry[] = [];
-	/* the index says what flowR *knows*, not what is in scope, so the packages R does not attach on startup belong in it as much as the always-on built-ins do -- being gated changes when a name resolves, not whether flowR can answer for it */
-	/* an entry of a package R does not attach keeps the package it belongs to, `config::get` is no `get` */
-	for(const [pkg, memory] of [[undefined, builtIns.builtInMemory] as const, ...builtIns.packageMemory.entries()]) {
-		for(const [registered, definitions] of memory) {
-			for(const d of definitions) {
-				if(d.type !== ReferenceType.BuiltInFunction) {
-					continue;
-				}
-				const info: BuiltInFnInfo | undefined = d.config;
-				const namespace = (d.name === undefined ? undefined : Identifier.getNamespace(d.name)) ?? pkg;
-				const name = namespace === undefined ? d.name ?? registered : Identifier.make(registered, namespace);
-				out.push({ ...definedOf(info ?? {}), name, foldable: d.evalHandler !== undefined });
-			}
-		}
-	}
-	return out;
-}
-
 let defaultIndex: BuiltInIndex | undefined;
 
 /** The one entry for a name several definitions state something about, the later definition winning wherever it states anything -- a definition that only adds a {@link FnSig} must not drop the props of the one before. */
@@ -450,11 +430,6 @@ export class BuiltInIndex {
 	/** The index of a set of built-in definitions, e.g. the ones a flowR config adds. */
 	public static of(definitions: BuiltInDefinitions): BuiltInIndex {
 		return definitions === DefaultBuiltinConfig ? BuiltInIndex.default() : new BuiltInIndex(definitions.flatMap(entryOfDefinition));
-	}
-
-	/** The index of the built-ins an analysis registered, so a configured or overwritten built-in is what shows up. */
-	public static ofEnvironment(builtIns: BuiltIns): BuiltInIndex {
-		return new BuiltInIndex(entriesOfMemory(builtIns));
 	}
 
 	/** answers are keyed by what was asked, as every caller asks the same handful of questions over and over */

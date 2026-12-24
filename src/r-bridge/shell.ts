@@ -296,16 +296,6 @@ export class RShell implements AsyncParser<string> {
 		return config.automaticallyTrimOutput ? output.map(line => line.trim()) : output;
 	}
 
-	/**
-	 * execute multiple commands in order
-	 * @see sendCommand
-	 */
-	public sendCommands(...commands: readonly string[]): void {
-		for(const element of commands) {
-			this.sendCommand(element);
-		}
-	}
-
 	/** clears the R environment using the `rm` command. */
 	public clearEnvironment(): void {
 		this.log.debug('clearing environment');

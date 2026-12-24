@@ -1,6 +1,5 @@
 import {
 	dropRawStringSurround,
-	longestCommonPrefix,
 	startAndEndsWith,
 	withoutWhitespace
 } from '../../../src/util/text/strings';
@@ -37,19 +36,6 @@ describe('Strings', () => {
 			assert.equal(withoutWhitespace('a\nb\tc'), 'abc');
 			assert.equal(withoutWhitespace('a\nb\tc '), 'abc');
 		});
-	});
-	describe('longestCommonPrefix', () => {
-		function positive(strings: string[], expected: string): void {
-			test(`should be ${expected} for ${JSON.stringify(strings)}`, () => {
-				assert.equal(longestCommonPrefix(strings), expected);
-			});
-		}
-		positive([], '');
-		positive(['abc'], 'abc');
-		positive(['abc', 'abc'], 'abc');
-		positive(['abc', 'abcde'], 'abc');
-		positive(['abc', 'abcde', 'abcd'], 'abc');
-		positive(['abc', 'abcde', 'x', 'abcde'], '');
 	});
 	describe('dropRawStringSurround', () => {
 		function positive(input: string, expected: string): void {

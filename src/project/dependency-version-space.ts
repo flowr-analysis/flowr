@@ -22,7 +22,6 @@ import { OriginType } from '../dataflow/origin/dfg-get-origin';
 import { AttachedBasePackages, baseRExportOwner, isBasePrimitive } from '../util/r-base-packages';
 import { collectScopeDefinedNames, isDefinedInEnclosingScope, isNonStandardEvaluated } from '../linter/rules/undefined-symbol-util';
 import type { ReadOnlyFlowrAnalyzerDependenciesContext } from './context/flowr-analyzer-dependencies-context';
-import type { ReadonlyFlowrAnalysisProvider } from './flowr-analyzer';
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { arraySum, uniqueArray } from '../util/collections/arrays';
@@ -134,20 +133,6 @@ export interface OrderedCandidates {
 	readonly versions: readonly VersionString[];
 }
 
-/** options for {@link explodeDependencyVersions} */
-export interface VersionExplodeOptions {
-	/** iterate each package's versions newest-first (default) or oldest-first */
-	readonly order?:    'newest' | 'oldest';
-	/** a version to prefer per package, used first when it survives the constraints (package name to version) */
-	readonly prefer?:   Readonly<Record<string, VersionString>>;
-	/** restrict to these packages (default: every declared and used dependency) */
-	readonly packages?: readonly string[];
-	/** only consider releases on or before this day, `YYYY.MM.DD` (also `YYYY` or `YYYY.MM`) */
-	readonly date?:     string;
-	/** cap the number of assignments produced (default {@link DefaultExplodeLimit}) */
-	readonly limit?:    number;
-}
-
 /** a concrete, sigdb-available version choice for every resolvable dependency */
 export interface VersionAssignment {
 	readonly versions:    ReadonlyMap<BrandedNamespace, VersionString>;
@@ -167,7 +152,7 @@ function loadRequirements(src: PackageSignatureSource | undefined, pkg: BrandedN
 	return (src?.dependencies(pkg, version) ?? []).filter(d => LoadRelevantDeps.has(d.type));
 }
 
-/** default safety cap on how many assignments {@link explodeDependencyVersions} yields */
+/** default safety cap on how many assignments {@link assignmentsOf} yields */
 export const DefaultExplodeLimit = 256;
 
 /** the date cutoff (end of the named day/month/year) for a `YYYY.MM.DD` spec, or `undefined` if malformed */
@@ -1032,9 +1017,9 @@ function constraintsContradict(declaredConstraints: readonly string[], declaredR
 }
 
 /**
- * Order a package's surviving versions by preference: an explicitly {@link VersionExplodeOptions.prefer|preferred}
+ * Order a package's surviving versions by preference: an explicitly preferred
  * version first, then still-on-CRAN (non-archived) releases before archived ones, then by release (newest or oldest
- * first per {@link VersionExplodeOptions.order}).
+ * first per the requested order).
  */
 function orderCandidates(src: PackageSignatureSource, name: BrandedNamespace, survivors: readonly TimelineEntry[], prefer: string | undefined, order: 'newest' | 'oldest'): string[] {
 	const preferred = prefer !== undefined && survivors.some(e => e.ver === prefer) ? prefer : undefined;
@@ -1045,7 +1030,7 @@ function orderCandidates(src: PackageSignatureSource, name: BrandedNamespace, su
 	return preferred !== undefined ? [preferred, ...rest.map(e => e.ver)] : rest.map(e => e.ver);
 }
 
-/** the ordered candidate list for one package, or `undefined` when nothing survives (shared by the query and the iterator) */
+/** the ordered candidate list for one package, or `undefined` when nothing survives */
 export function orderedCandidatesOf(src: PackageSignatureSource | undefined, name: BrandedNamespace, surviving: SurvivingEntries, prefer: string | undefined, order: 'newest' | 'oldest'): OrderedCandidates | undefined {
 	return src && surviving.survivors.length > 0 ? { pkg: name, versions: orderCandidates(src, name, surviving.survivors, prefer, order) } : undefined;
 }
@@ -1118,39 +1103,7 @@ export function* assignmentsOf(perPackage: readonly OrderedCandidates[], limit: 
 	}
 }
 
-/** the per-package ordered candidate lists for the constraint-space explosion (only packages with a surviving version) */
-async function orderedCandidatesFor(analyzer: ReadonlyFlowrAnalysisProvider, options: VersionExplodeOptions): Promise<{ candidates: OrderedCandidates[], declares: DependencyResolver }> {
-	const ctx = analyzer.inspectContext();
-	const deps = ctx.deps;
-	const sources = deps.signatureSources();
-	if(sources.length === 0) {
-		return { candidates: [], declares: () => undefined };
-	}
-	const cutoff = options.date ? dateCutoff(options.date) : undefined;
-	// bound base packages by R only when genuinely known (a config pin, metadata, or detection); `auto` with nothing detected imposes no R ceiling
-	const rVersion = ctx.rVersionKnown ? (ctx.meta.getRVersion() ?? ctx.resolvedRVersion) : undefined;
-	const usage = collectUsage((await analyzer.dataflow()).graph, deps);
-	const targets = (options.packages && options.packages.length > 0 ? [...options.packages] : defaultTargets(deps, usage)).sort();
-	const space = new VersionSpace({ deps, usage, cutoff, rVersion });
-	const transitive = space.refineTransitive(targets);
-	const order = options.order ?? 'newest';
-	const candidates = targets.map(name => orderedCandidatesOf(space.resolve(name).src, name, space.survivors(name, transitive.get(name) ?? []), Record.get(options.prefer, name), order)).filter(isNotUndefined);
-	return { candidates, declares: declaredDependenciesOf(space) };
-}
-
 /** the {@link DependencyResolver} backed by the signature database a version space resolves each package in */
 export function declaredDependenciesOf(space: VersionSpace): DependencyResolver {
 	return (pkg, version) => space.resolve(pkg).src?.dependencies(pkg, version);
-}
-
-/**
- * Explode the guessed constraint space into concrete, signature-database-available version assignments: a lazy
- * iterator over one chosen version per resolvable dependency. Each package's versions are ordered by preference
- * (an explicitly {@link VersionExplodeOptions.prefer|preferred} version, then non-archived releases, then newest or
- * oldest first), so the first assignments are the most preferred. The iterator is bounded by
- * {@link VersionExplodeOptions.limit} so an enormous product cannot run away.
- */
-export async function* explodeDependencyVersions(analyzer: ReadonlyFlowrAnalysisProvider, options: VersionExplodeOptions = {}): AsyncGenerator<VersionAssignment> {
-	const { candidates, declares } = await orderedCandidatesFor(analyzer, options);
-	yield* assignmentsOf(candidates, options.limit ?? DefaultExplodeLimit, declares);
 }

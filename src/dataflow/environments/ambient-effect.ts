@@ -197,11 +197,6 @@ export function withImpliedAmbient<Config extends BuiltInFnInfo | undefined>(con
 	return config === undefined ? config : withImplicitAccess(withFileAccess(config)) as Config;
 }
 
-/** Whether the configuration declares an {@link AmbientEffect} or a scoped change of the state, which makes the function one touching {@link CallProp.Ambient|ambient state} on a page. */
-export function declaresAmbient(config: BuiltInFnInfo | undefined): boolean {
-	return config !== undefined && (Ambient.list(config.ambient).length > 0 || config.scope !== undefined);
-}
-
 /** How a page, the wiki, and the code documentation speak of a part of the global state or of an access. */
 export interface AmbientWords {
 	/** a short name, `graphics device` */

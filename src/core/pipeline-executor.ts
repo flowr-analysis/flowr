@@ -118,28 +118,12 @@ export class PipelineExecutor<P extends Pipeline> {
 		this.input = input;
 	}
 
-	/** Retrieve the {@link Pipeline|pipeline} that is currently being. */
-	public getPipeline(): P {
-		return this.pipeline;
-	}
-
-	/**
-	 * Retrieve the current {@link PipelineStepStage|stage} the pipeline executor is in.
-	 * @see currentExecutionStage
-	 * @see switchToRequestStage
-	 * @see PipelineStepStage
-	 */
-	public getCurrentStage(): PipelineStepStage {
-		return this.currentExecutionStage;
-	}
-
 	/**
 	 * Switch to the next {@link PipelineStepStage|stage} of the pipeline executor.
 	 *
 	 * This will fail if either a step change is currently not valid (as not all steps have been executed),
 	 * or if there is no next stage (i.e., the pipeline is already completed or in the last stage).
 	 * @see PipelineExecutor
-	 * @see getCurrentStage
 	 */
 	public switchToRequestStage(): void {
 		guard(this.stepCounter === this.pipeline.firstStepPerRequest, 'First need to complete all steps before switching');

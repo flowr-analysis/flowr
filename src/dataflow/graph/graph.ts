@@ -435,20 +435,6 @@ export class DataflowGraph<
 		this.derived = undefined;
 	}
 
-	/** For a node of the normalized AST: `nodeId` if it is a DFG vertex itself, else the DFG vertices linked to it, else `undefined`. */
-	public getLinked(nodeId: NodeId): NodeId[] | undefined {
-		if(this.vertexInformation.has(nodeId)) {
-			return [nodeId];
-		}
-		const linked: NodeId[] = [];
-		for(const [id, vtx] of this.vertexInformation) {
-			if(vtx.link?.origin.includes(nodeId)) {
-				linked.push(id);
-			}
-		}
-		return linked.length > 0 ? linked : undefined;
-	}
-
 	/** Retrieves the id-map to the normalized AST attached to the dataflow graph */
 	public get idMap(): AstIdMap | undefined {
 		return this._idMap;

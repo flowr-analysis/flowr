@@ -21,7 +21,7 @@ import { EdgeType } from '../../../../../graph/edge';
 import { isUndefined } from '../../../../../../util/assert';
 import { handleUnknownSideEffect } from '../../../../../graph/unknown-side-effect';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
-import { cartesianProduct } from '../../../../../../util/collections/arrays';
+import { cartesianProduct, uniqueArray, uniqueArrayBy } from '../../../../../../util/collections/arrays';
 import {
 	Identifier,
 	ReferenceType,
@@ -355,6 +355,9 @@ function getAsString<OtherInfo>(val: RNode<ParentInformation> | undefined, data:
 /** what `paste` takes besides the strings to paste */
 const PasteOptions: ReadonlySet<BrandedIdentifier> = new Set(['sep', 'collapse', 'recycle0']);
 
+/** how many strings a `paste` may stand for before the code it yields counts as unknown, as each of them is analyzed on its own */
+const MaxPastedStrings = 64;
+
 function handlePaste<OtherInfo>(args: readonly PotentiallyEmptyRArgument<ParentInformation>[], data: DataflowProcessorInformation<OtherInfo & ParentInformation>, sepDefault: string[]): string[] | undefined {
 	const sepArg = RArgument.findNamed(args, 'sep');
 	if(sepArg) {
@@ -366,22 +369,16 @@ function handlePaste<OtherInfo>(args: readonly PotentiallyEmptyRArgument<ParentI
 		sepDefault = res;
 	}
 
-	const allArgs = args
+	const parts = args
 		.filter(v => v !== EmptyArgument && !(v.name !== undefined && PasteOptions.has(Identifier.getName(v.name.content))) && v.value)
-		.map(v => getAsString((v as RArgument<ParentInformation>).value, data));
-	if(allArgs.some(isUndefined)) {
+		.map(v => (v as RArgument<ParentInformation>).value);
+	/* a name holds the same value wherever the call mentions it, so each is chosen only once */
+	const chosen = uniqueArrayBy(parts, p => p?.lexeme);
+	const choices = chosen.map(p => getAsString(p, data));
+	if(choices.some(isUndefined) || (choices as string[][]).reduce((n, c) => n * c.length, sepDefault.length) > MaxPastedStrings) {
 		return undefined;
 	}
-	// return all cartesian products using the separator
-	const result: string[] = [];
-
-	const cartesianProducts = cartesianProduct(...allArgs as string[][]);
-
-	for(const sep of sepDefault) {
-		for(const c of cartesianProducts) {
-			result.push(c.join(sep));
-		}
-	}
-
-	return result;
+	const at = parts.map(p => chosen.findIndex(c => c?.lexeme === p?.lexeme));
+	const products = cartesianProduct(...choices as string[][]);
+	return uniqueArray(sepDefault.flatMap(sep => products.map(c => at.map(i => c[i]).join(sep))));
 }

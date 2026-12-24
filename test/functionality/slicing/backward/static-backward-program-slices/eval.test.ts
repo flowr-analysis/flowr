@@ -215,4 +215,8 @@ describe('eval checked against R', withTreeSitter(parser => {
 	for(const [name, code, sigdb] of cases) {
 		assertSliceMatchesR(parser, name, code, { sigdb });
 	}
+
+	assertSliceMatchesR(parser, 'a name pasted twice has one value', 'ab <- 1\nif(length(commandArgs()) > 99) k <- "a" else k <- "b"\neval(parse(text = paste0(k, k, " <- 9")))\nprint(ab)', { dropped: 'eval' });
+	const digits = ['p', 'q', 'r', 's', 't', 'u', 'v'];
+	assertSliceMatchesR(parser, 'more pasted programs than can be read may write anything', `${digits.map(d => `if(length(commandArgs()) > 99) ${d} <- "a" else ${d} <- "b"`).join('\n')}\nbbbbbbb <- 1\neval(parse(text = paste0(${digits.join(', ')}, " <- 9")))\nprint(bbbbbbb)`);
 }));

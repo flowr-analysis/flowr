@@ -28,6 +28,9 @@ describe('Transitivity through dispatch, sourcing and control flow, checked agai
 
 	describe('S3 dispatch narrowed by the class of the object', () => testing(['oop-s3-dispatch', 'oop-s3-inheritance'], () => {
 		const cases: readonly TransitivityCase[] = [
+			{ name: 'a function named like a method which the built-in never runs', code: 'round.iv <- function(x) k\nk <- 1\nx <- c(1, 2, 4)\nprint(sd(rev(x)))', dropped: 'k <- 1' },
+			{ name: 'a method run by the code of a built-in', code: 'round.iv <- function(x, ...) k\nk <- 1\nx <- structure(c(1.234, 2), class = "iv")\nprint(zapsmall(x))' },
+			{ name: 'a method run by the code of a function that a built-in calls', code: 'abs.iv <- function(x) k\nk <- 8\nx <- structure(c(1, 2, 4), class = "iv")\nprint(mad(x))' },
 			{ name: 'an S3 method of another class is not run', code: 'dsc <- function(o) UseMethod("dsc")\ndsc.a <- function(o) k\ndsc.b <- function(o) j\nk <- 6\nj <- 7\nprint(dsc(structure(1, class = "a")))', dropped: 'j <- 7' },
 			{ name: 'NextMethod skips a class the vector does not hold', code: 'f <- function(x) UseMethod("f")\nf.c <- function(x) NextMethod()\nf.b <- function(x) j\nf.a <- function(x) k\nk <- 6\nj <- 7\nprint(f(structure(1, class = c("c", "a"))))', dropped: 'j <- 7' },
 			{ name: 'an S3 class set by class<- replaces the implicit one', code: 'dsc <- function(o) UseMethod("dsc")\ndsc.a <- function(o) k\ndsc.double <- function(o) j\nk <- 6\nj <- 7\nx <- 1\nclass(x) <- "a"\nprint(dsc(x))', dropped: 'j <- 7' },

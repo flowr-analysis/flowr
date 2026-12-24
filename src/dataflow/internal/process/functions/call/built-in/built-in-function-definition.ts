@@ -45,10 +45,12 @@ import { RExpressionList } from '../../../../../../r-bridge/lang-4.x/ast/model/n
 import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RParameter } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
-import { fnEntry, queryFnProps } from '../../../../../environments/query-fn-props';
+import { fnEntry, packageOfFunction, queryFnProps } from '../../../../../environments/query-fn-props';
+import { isBaseRPackage } from '../../../../../../util/r-base-packages';
+import { RS3Generics } from '../../../../../../data/r-s3-generics.generated';
 import { CallProp, CallProps } from '../../../../../environments/built-in-props';
 import { uniqueArray } from '../../../../../../util/collections/arrays';
-import { addS3GenericsOfMethod, groupGenericOf, S3Groups, s3MethodPrefixesOf, s4GroupGenericsOf } from '../../../../../environments/group-generics';
+import { addS3GenericsOfMethod, groupGenericOf, s3GroupGenericMembers, S3Groups, s3MethodPrefixesOf, s4GroupGenericsOf } from '../../../../../environments/group-generics';
 import { InternalGenerics, RGenerics } from '../../../../../environments/default-builtin-config';
 import { RPrimitives } from '../../../../../../data/r-primitives.generated';
 import { DotsParameterName } from '../../../../../../util/arg-matching';
@@ -756,6 +758,15 @@ const RunsPlainCode: ReadonlySet<BuiltInProcName | undefined> = new Set([BuiltIn
 /** The internal generics and the S3 groups, which R code may dispatch to on whatever it is handed, without naming them as a call the signature database records (`x[i]`). */
 const DispatchedInternally: readonly BrandedIdentifier[] = [...InternalGenerics, ...S3Groups];
 
+/** The group generics and their members which R code dispatches to only by calling a member by its name, never by an operator. */
+const CalledByName: ReadonlySet<BrandedIdentifier> = new Set(['Math', 'Summary', 'Complex'].flatMap(group => [group, ...s3GroupGenericMembers(group) ?? []]));
+
+/** those of {@link CalledByName} that running a function of the base packages may call */
+const MembersRun: ReadonlyMap<BrandedIdentifier, readonly BrandedIdentifier[]> = new Map(Object.entries(RS3Generics.runsMembers).flatMap(([members, names]) => {
+	const run = members === '' ? [] : members.split(' ').flatMap(s3MethodPrefixesOf);
+	return names.map(name => [name, run] as const);
+}));
+
 /** every generic {@link genericsRunWithin} may name for a built-in the configuration states nothing for */
 const RunWithinUnstated: ReadonlySet<BrandedIdentifier> = new Set([...RGenerics, ...S3Groups]);
 
@@ -767,7 +778,8 @@ function handsObjects(call: DataflowGraphVertexFunctionCall, idMap: AstIdMap | u
 /**
  * The generics a call of the built-in `name` may run on what it is handed besides its own: those the configuration states
  * (`nrow(x)` asks `dim(x)`), else for a function of R code (`median`, `head`) every internal one as well as those its code
- * calls (as the signature database knows), also through the default method of a generic it calls.
+ * calls (as the signature database knows), also through the default method of a generic it calls. Of those {@link CalledByName},
+ * a function of the base packages only runs {@link MembersRun}.
  */
 function genericsRunWithin(name: Identifier, ctx: ReadOnlyFlowrAnalyzerContext, callees: CalleesOf): readonly string[] {
 	const builtIn = ctx.env.builtInFunctionOf(name);
@@ -777,13 +789,15 @@ function genericsRunWithin(name: Identifier, ctx: ReadOnlyFlowrAnalyzerContext, 
 		return stated ?? [];
 	}
 	const called = callees(name)?.filter(c => RGenerics.has(c));
+	const pkg = packageOfFunction(name, ctx);
+	const run = pkg !== undefined && isBaseRPackage(pkg) ? MembersRun.get(Identifier.getName(name)) : undefined;
 	/* a name flowR knows nothing of is no built-in */
-	if(called === undefined && builtIn === undefined) {
+	if(called === undefined && builtIn === undefined && run === undefined) {
 		return [];
 	}
 	const generic = RGenerics.has(Identifier.getName(name)) ? [Identifier.getName(name)] : [];
 	const viaDefaults = [...generic, ...called ?? []].flatMap(g => callees(Identifier.make(`${g}.default`))?.filter(c => RGenerics.has(c)) ?? []);
-	return uniqueArray([...DispatchedInternally, ...called ?? [], ...viaDefaults].map(String));
+	return uniqueArray([...DispatchedInternally, ...called ?? [], ...viaDefaults].map(String)).filter(g => run === undefined || !CalledByName.has(g) || run.includes(g));
 }
 
 /** What the R code of a package function calls, asked once per name for a pass: the default method of a generic is asked for with every function calling the generic. */

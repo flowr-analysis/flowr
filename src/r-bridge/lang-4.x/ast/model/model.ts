@@ -1,4 +1,4 @@
-import { SourceLocation, SourceRange } from '../../../../util/range';
+import { SourceRange } from '../../../../util/range';
 import type { Accessor } from '../../../../util/accessor';
 import { RType } from './type';
 import type { MergeableRecord } from '../../../../util/objects';
@@ -232,7 +232,7 @@ export const ROther = {
  * exclusive, some nodes can appear in multiple subtypes.
  * @see {@link recoverName} - to receive the name/lexeme from such a node
  * @see {@link recoverContent} - for a more rigorous approach to get the content of a node within a {@link DataflowGraph|dataflow graph}
- * @see {@link RNode.getLocation} - to get the location of a node and other helpful functions provided by the {@link RNode} helper object
+ * @see {@link SourceLocation.fromNode} - to get the location of a node and other helpful functions provided by the {@link RNode} helper object
  */
 export type RNode<Info = NoInfo>  = RExpressionList<Info> | RFunctions<Info>
 	| ROther<Info> | RConstructs<Info> | RNamedAccess<Info> | RIndexAccess<Info>
@@ -246,14 +246,7 @@ export type RNode<Info = NoInfo>  = RExpressionList<Info> | RFunctions<Info>
  * @helper ast
  */
 export const RNode = {
-	name: 'RNode',
-	/**
-	 * A helper function to retrieve the location of a given node, if available.
-	 * @see SourceLocation.fromNode
-	 */
-	getLocation(this: void, node: RNode | undefined): SourceLocation | undefined {
-		return SourceLocation.fromNode(node);
-	},
+	name:  'RNode',
 	/** A helper function to retrieve the id of a given node, `undefined` if there is no node. */
 	getId: ((node?: RNode<ParentInformation>) => node?.info.id) as Accessor<RNode<ParentInformation>, NodeId>,
 	/**

@@ -171,11 +171,9 @@ export class RShell implements AsyncParser<string> {
 
 	public information(): RShellInformation {
 		return {
-			name:                  ParserName.Shell,
-			rVersion:              async() => await this.rVersion(),
-			sendCommandWithOutput: (command: string, addonConfig?: Partial<OutputCollectorConfiguration>) => {
-				return this.sendCommandWithOutput(command, addonConfig);
-			},
+			name:                     ParserName.Shell,
+			rVersion:                 async() => await this.rVersion(),
+			sendCommandWithOutput:    (command: string, addonConfig?: Partial<OutputCollectorConfiguration>) => this.sendCommandWithOutput(command, addonConfig),
 			installedPackageVersions: () => this.installedPackageVersions()
 		};
 	}

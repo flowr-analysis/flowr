@@ -67,7 +67,7 @@ export function parseRoxygenComment(commentText: readonly string[]): RoxygenTag[
 	const state: RoxygenParseContext = { lines: prepareCommentContext(commentText), tags: [], idx: 0 };
 	let tag = val(state, [KnownRoxygenTags.Text]);
 	while(tag) {
-		tag = tag === undefined ? undefined : (TagMap[tag[0] as KnownRoxygenTags] ?? val)(state, tag);
+		tag = (TagMap[tag[0] as keyof typeof TagMap] ?? val)(state, tag);
 	}
 	return state.tags;
 }
@@ -147,62 +147,30 @@ const asNumber = (s: RoxygenParseContext, t: TagLine): TagLine | undefined => va
 	return Number.isNaN(num) ? undefined : num;
 });
 
+/** the tags whose value is not just their text, see {@link val} */
 const TagMap = {
 	[KnownRoxygenTags.Aliases]:           spaceVals,
-	[KnownRoxygenTags.Backref]:           val,
-	[KnownRoxygenTags.Concept]:           val,
-	[KnownRoxygenTags.Family]:            val,
 	[KnownRoxygenTags.Keywords]:          spaceVals,
-	[KnownRoxygenTags.References]:        val,
 	[KnownRoxygenTags.SeeAlso]:           spaceVals,
-	[KnownRoxygenTags.EvalNamespace]:     val,
 	[KnownRoxygenTags.Export]:            flagVal,
-	[KnownRoxygenTags.ExportClass]:       val,
-	[KnownRoxygenTags.ExportMethod]:      val,
-	[KnownRoxygenTags.ExportPattern]:     val,
-	[KnownRoxygenTags.ExportS3Method]:    val,
-	[KnownRoxygenTags.Import]:            val,
 	[KnownRoxygenTags.ImportClassesFrom]: firstAndArrayRest('package', 'classes'),
 	[KnownRoxygenTags.ImportMethodsFrom]: firstAndArrayRest('package', 'methods'),
 	[KnownRoxygenTags.ImportFrom]:        firstAndArrayRest('package', 'symbols'),
-	[KnownRoxygenTags.RawNamespace]:      val,
-	[KnownRoxygenTags.UseDynLib]:         val,
 	[KnownRoxygenTags.Md]:                flagVal,
 	[KnownRoxygenTags.NoMd]:              flagVal,
 	[KnownRoxygenTags.Section]:           section,
 	[KnownRoxygenTags.Field]:             firstAndRest('name', 'description'),
-	[KnownRoxygenTags.Format]:            val,
 	[KnownRoxygenTags.Method]:            firstAndRest('generic', 'class'),
 	[KnownRoxygenTags.Slot]:              firstAndRest('name', 'description'),
-	[KnownRoxygenTags.Source]:            val,
-	[KnownRoxygenTags.Description]:       val,
-	[KnownRoxygenTags.Details]:           val,
-	[KnownRoxygenTags.Example]:           val,
-	[KnownRoxygenTags.Examples]:          val,
 	[KnownRoxygenTags.ExamplesIf]:        firstAndRest('condition', 'content'),
 	[KnownRoxygenTags.NoRd]:              flagVal,
 	[KnownRoxygenTags.Param]:             firstAndRest('name', 'description'),
-	[KnownRoxygenTags.RawRd]:             val,
-	[KnownRoxygenTags.Return]:            val,
-	[KnownRoxygenTags.Returns]:           val,
-	[KnownRoxygenTags.Title]:             val,
-	[KnownRoxygenTags.Usage]:             val,
 	[KnownRoxygenTags.DescribeIn]:        firstAndRest('dest', 'description'),
-	[KnownRoxygenTags.Eval]:              val,
-	[KnownRoxygenTags.EvalRd]:            val,
-	[KnownRoxygenTags.IncludeRmd]:        val,
 	[KnownRoxygenTags.Inherit]:           firstAndArrayRest('source', 'components'),
 	[KnownRoxygenTags.InheritDotParams]:  firstAndArrayRest('source', 'args'),
-	[KnownRoxygenTags.InheritParams]:     val,
 	[KnownRoxygenTags.InheritSection]:    firstAndRest('source', 'section'),
 	[KnownRoxygenTags.Order]:             asNumber,
-	[KnownRoxygenTags.RdName]:            val,
-	[KnownRoxygenTags.Template]:          val,
 	[KnownRoxygenTags.TemplateVar]:       firstAndRest('name', 'value'),
-	[KnownRoxygenTags.Text]:              val,
-	[KnownRoxygenTags.Name]:              val,
-	[KnownRoxygenTags.DocType]:           val,
-	[KnownRoxygenTags.Author]:            val,
 	[KnownRoxygenTags.Unknown]:           (s, t) => val(s, t, l => ({ tag: t[0], content: l.join(' ') }))
-} as const satisfies Record<KnownRoxygenTags, (state: RoxygenParseContext, tagName: TagLine) => TagLine | undefined>;
+} as const satisfies Partial<Record<KnownRoxygenTags, (state: RoxygenParseContext, tagName: TagLine) => TagLine | undefined>>;
 

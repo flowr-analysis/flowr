@@ -104,6 +104,7 @@ const groups: Readonly<Record<string, readonly TransitivityCase[]>> = {
 		{ name: 'an element beyond the end of a vector', code: 'x <- c("p")\nif(is.na(x[2])) z <- 5 else z <- 6\nprint(z)' }
 	],
 	'Writes into the frames of callers': [
+		{ name: 'an own replacement function, assigned with <<-', code: '`names<-` <- function(x, value) {\n  x + 1\n}\nx <- 1\nf <- function() names(x) <<- "a"\nf()\nprint(x)' },
 		{ name: 'parent.frame(2)', code: 'f <- function() g()\ng <- function() assign("y", 5, envir = parent.frame(2))\nh <- function() { y <- 1; f(); y }\nprint(h())' },
 		{ name: 'parent.frame(3)', code: 'a <- function() b()\nb <- function() c2()\nc2 <- function() assign("y", 5, envir = parent.frame(3))\nh <- function() { y <- 1; a(); y }\nprint(h())' },
 		{ name: 'parent.frame(2) reverse order', code: 'h <- function() { y <- 1; f(); y }\ng <- function() assign("y", 5, envir = parent.frame(2))\nf <- function() g()\nprint(h())' },

@@ -62,5 +62,5 @@ export const ClassesDefinitions = [
 	fn(methods('setClassUnion'), BuiltInProcName.S7MakeConstructor,
 		{ props: CallProp.Invisible, tags: [SemanticCallTag.Declares], mode: [FunctionDispatch.S4], classDecl: { system: ClassSystem.S4, nameArg: { idx: 0, name: 'name' }, /* a union is a virtual class its members become subclasses of */ unionArg: { idx: 1, name: 'members' } }, sig: sig({ name: ArgProp.NoDefault, members: 0, where: 0 }) },
 		Primitive),
-	replacement(pkg(PkgName.S7, 'method'), ['<-', '<<-'], { readIndices: true, constructName: 's7' }),
+	replacement(pkg(PkgName.S7, 'method'), { readIndices: true, constructName: 's7' }),
 ] as const satisfies AnyBuiltInDefinition[];

@@ -228,6 +228,6 @@ export const PrimitiveLanguageDefinitions = [
 	fn(base('forceAndCall'), BuiltInProcName.DefaultReadAllArgs, { sig: sig({ n: Forced.Value, FUN: Forced.Value, '...': ArgProp.Value }) }, Primitive),
 	fn(base('Exec'), BuiltInProcName.DefaultReadAllArgs, { sig: sig({ expr: Forced.Value, envir: Forced.Value }) }, Primitive),
 	fn(base('declare'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ '...': 0 }) }, Primitive),
-	replacement(base('oldClass'), ['<-', '<<-'], { readIndices: true, props: CallProp.Scope }),
-	replacement(base('storage.mode'), ['<-', '<<-'], { readIndices: true, props: CallProp.Scope, sig: SigReplacesData })
+	replacement(base('oldClass'), { readIndices: true, props: CallProp.Scope }),
+	replacement(base('storage.mode'), { readIndices: true, props: CallProp.Scope, sig: SigReplacesData })
 ] as const satisfies AnyBuiltInDefinition[];

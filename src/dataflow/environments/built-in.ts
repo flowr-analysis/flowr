@@ -535,26 +535,24 @@ export class BuiltIns {
 		}
 	}
 
-	/** Registers all combinations of replacements */
-	registerReplacementFunctions({ names, suffixes, assumePrimitive, config }: BuiltInReplacementDefinition): void {
+	/** Registers `f<-` for every `f` of the names, which R runs for `f(x) <<- v` as well */
+	registerReplacementFunctions({ names, assumePrimitive, config }: BuiltInReplacementDefinition): void {
 		const replacer = BuiltInProcessorMapper[BuiltInProcName.Replacement];
 		guard(replacer !== undefined, () => `Processor for ${BuiltInProcName.Replacement} is undefined!`);
-		for(const assignment of names) {
-			for(const suffix of suffixes) {
-				const effectiveName = `${Identifier.getName(assignment)}${suffix}`;
-				const id = NodeId.toBuiltIn(effectiveName);
-				const d: IdentifierDefinition[] = [{
-					type:      ReferenceType.BuiltInFunction,
-					definedAt: id,
-					processor: (name, args, rootId, data) => replacer(name, args, rootId, data, { makeMaybe: true, assignmentOperator: suffix, readIndices: config.readIndices, setsFrame: config.setsFrame }),
-					/* `f(x) <- v` rebinds `x`, the plain call `` `f<-`(x, v) `` above only hands back a modified copy */
-					config:    { ...config, assignmentOperator: suffix },
-					name:      assignment,
-					cds:       undefined,
-					nodeId:    id
-				}];
-				this.set(effectiveName, d, assumePrimitive, Identifier.getNamespace(assignment));
-			}
+		for(const name of names) {
+			const effectiveName: BrandedIdentifier = `${Identifier.getName(name)}<-`;
+			const id = NodeId.toBuiltIn(effectiveName);
+			const d: IdentifierDefinition[] = [{
+				type:      ReferenceType.BuiltInFunction,
+				definedAt: id,
+				processor: (name, args, rootId, data) => replacer(name, args, rootId, data, { makeMaybe: true, readIndices: config.readIndices, setsFrame: config.setsFrame }),
+				/* `f(x) <- v` rebinds `x`, the plain call `` `f<-`(x, v) `` above only hands back a modified copy */
+				config,
+				name,
+				cds:       undefined,
+				nodeId:    id
+			}];
+			this.set(effectiveName, d, assumePrimitive, Identifier.getNamespace(name));
 		}
 	}
 

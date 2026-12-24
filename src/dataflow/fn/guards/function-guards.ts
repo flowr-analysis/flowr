@@ -178,7 +178,7 @@ interface GuardState {
 	readonly terms:         Map<string, GuardTerm | undefined>
 	/** the classes the program binds a function `<generic>.<class>` for */
 	readonly methodClasses: (generic: BrandedIdentifier) => readonly string[]
-	/** the S4 methods of the program, see {@link s4MethodsIn} */
+	/** the S4 methods of the program by generic, found once per run */
 	s4?:                    ReadonlyMap<BrandedIdentifier, readonly S4Method[]>
 	readonly ctx:           ReadOnlyFlowrAnalyzerContext
 	/** the ways each node of every body is reached, see {@link pathsAt} */
@@ -302,7 +302,7 @@ function onlyComputes(this: void, id: NodeId, vertex: DataflowGraphVertexFunctio
 	}
 	const info = state.info(vertex.name);
 	if(DfgVertex.hasOrigin(vertex, BuiltInProcName.Assignment)) {
-		return !bindsOutside(vertex, info);
+		return !bindsOutside(vertex, info, state.graph);
 	}
 	return onlyComputesBy(state.facts(name)) || CallProps.hasAny(info, CallProp.Pure) || state.routineOf(vertex)?.pure === true;
 }
@@ -791,12 +791,6 @@ function stepsOf(this: void, term: GuardTerm | undefined, facts: GuardFactsLooku
 	return [{ holds, fails }, { holds: fails, fails: holds }];
 }
 
-/** The formal the given expression holds, directly or through a local. */
-function formalOfNode(this: void, node: RNodeWithParent, run: Run): GuardTerm | undefined {
-	const term = RType.Symbol === node.type ? termOf(node, run.scope, run.state) : undefined;
-	return term?.kind === 'formal' ? term : undefined;
-}
-
 /** The literal message a call like `stop("...")` raises. */
 export function messageOf(this: void, node: RNodeWithParent | undefined): string | undefined {
 	if(!RFunctionCall.is(node)) {
@@ -881,9 +875,10 @@ function addFailures(this: void, failures: readonly RFailure[], of: GuardTerm, a
 
 /** What `if`, `while`, `for`, or `switch` asks of what decides it, if that is a formal, `part` being the formal of the construct it fills. */
 function conditionRequirement(this: void, construct: BrandedIdentifier, part: BrandedIdentifier, condNode: RNodeWithParent, path: Path, run: Run): void {
-	const formal = formalOfNode(condNode, run);
-	if(formal !== undefined) {
-		addFailures(run.state.facts(construct)?.asks?.[part] ?? [], formal, condNode.info.id, path, run);
+	/* the formal the condition holds, directly or through a local */
+	const term = RSymbol.is(condNode) ? termOf(condNode, run.scope, run.state) : undefined;
+	if(term?.kind === 'formal') {
+		addFailures(run.state.facts(construct)?.asks?.[part] ?? [], term, condNode.info.id, path, run);
 	}
 }
 
@@ -976,11 +971,7 @@ function maskedFormal(this: void, name: BrandedIdentifier, scope: Scope, state: 
 	if(scope.frameIsOpen || !isFormalName(name, scope) || scope.formals.entries().some(([id, formal]) => formal === name && scope.drifting.has(id))) {
 		return undefined;
 	}
-	const rebinds = scope.vertex.subflow.graph.values().some(id => {
-		const vertex = state.graph.getVertex(id);
-		return DfgVertex.isVariableDefinition(vertex) && !scope.formals.has(id) && NodeId.recoverBareName(id, state.graph.idMap) === name;
-	});
-	return rebinds ? undefined : GuardTerm.formal(name);
+	return reboundFormals(scope, state).has(name) ? undefined : GuardTerm.formal(name);
 }
 
 /** What the call asks of the sizes of the values it recycles, see {@link RRecycling}, for the values the caller can state. */
@@ -1286,11 +1277,6 @@ function dispatchRequirement(this: void, node: RFunctionCall<ParentInformation>,
 	addClause(run, path, succeeds(call), node.info.id, { kind: 'implicit' });
 }
 
-/** The S4 methods of the program by generic, found once per run. */
-function s4MethodsIn(this: void, state: GuardState): ReadonlyMap<BrandedIdentifier, readonly S4Method[]> {
-	return state.s4 ??= s4MethodsOf(state.graph, ids => linkedFunctionIds(ids, state.graph));
-}
-
 /**
  * What the methods of the program for an operator or a member of a group generic ask, each for the operands that run it for sure:
  * an S3 method of a class for an operand of exactly that class next to one without a class, the one S4 method for operands of its signature, one of them an S4 object.
@@ -1298,7 +1284,7 @@ function s4MethodsIn(this: void, state: GuardState): ReadonlyMap<BrandedIdentifi
 function operatorMethods(this: void, name: BrandedIdentifier, vertex: DataflowGraphVertexFunctionCall, path: Path, run: Run): void {
 	const { state, scope } = run;
 	const group = s3GroupGenericOf(name);
-	const s4 = group === undefined ? undefined : s4CandidatesFor(name, s4MethodsIn(state));
+	const s4 = group === undefined ? undefined : s4CandidatesFor(name, state.s4 ??= s4MethodsOf(state.graph, ids => linkedFunctionIds(ids, state.graph)));
 	const operands = vertex.args.filter(FunctionArgument.isNotEmpty).map(a => valueOfArgument(a.nodeId, vertex, state.graph)).map(n => n === undefined ? undefined : termOf(n, scope, state));
 	if(group === undefined || s4 === undefined || operands.length === 0 || operands.length > 2 || operands.includes(undefined)) {
 		return;
@@ -1407,7 +1393,7 @@ function inLoopOf(this: void, node: RNodeWithParent | undefined, { state, scope 
 	const idMap = state.graph.idMap as AstIdMap;
 	const isLoopBody = (n: RNodeWithParent) => {
 		const parent = RNode.directParent(n, idMap);
-		return (RForLoop.is(parent) || RWhileLoop.is(parent) || RRepeatLoop.is(parent)) && parent.body === n && within(parent, scope.definition.body, state);
+		return (RForLoop.is(parent) || RWhileLoop.is(parent) || RRepeatLoop.is(parent)) && parent.body === n && RNode.isWithin(parent.info.id, scope.definition.body.info.id, idMap);
 	};
 	return node !== undefined && (isLoopBody(node) || RNode.iterateParents(node, idMap).some(isLoopBody));
 }
@@ -1443,11 +1429,6 @@ function positionOf(this: void, id: NodeId, state: GuardState): number {
 	return location === undefined ? 0 : location[0] * 100_000 + location[1];
 }
 
-/** Whether `node` lies within `around`. */
-function within(this: void, node: RNodeWithParent, around: RNodeWithParent | undefined, state: GuardState): boolean {
-	return around !== undefined && (node === around || RNode.iterateParents(node, state.graph.idMap as AstIdMap).some(p => p === around));
-}
-
 /** What a step of the {@link BranchPaths} says on the way to `node`, `undefined` if it says nothing there. */
 function stepOf(this: void, { cause, when, target }: BranchStep, node: RNodeWithParent, run: Run): PathStep | undefined {
 	const { state, scope } = run;
@@ -1456,7 +1437,7 @@ function stepOf(this: void, { cause, when, target }: BranchStep, node: RNodeWith
 	if(RIfThenElse.is(construct)) {
 		/* code after an `if` whose other branch always fails asks nothing more of it: the failure asks for the condition itself */
 		const other = when ? construct.otherwise : construct.then;
-		if(other !== undefined && !within(node, construct, state) && alwaysFails(other, state)) {
+		if(other !== undefined && !RNode.isWithin(node.info.id, cause, state.graph.idMap as AstIdMap) && alwaysFails(other, state)) {
 			return undefined;
 		}
 		return pick(termOf(construct.condition, scope, state), GuardFn.If);
@@ -1465,10 +1446,10 @@ function stepOf(this: void, { cause, when, target }: BranchStep, node: RNodeWith
 		return undefined;
 	} else if(RBinaryOp.is(construct) && (construct.operator === GuardFn.And || construct.operator === GuardFn.Or)) {
 		/* the left operand decides whether the right one runs, and nothing after */
-		return within(node, construct.rhs, state) ? pick(termOf(construct.lhs, scope, state), construct.operator) : undefined;
+		return RNode.isWithin(node.info.id, construct.rhs.info.id, state.graph.idMap as AstIdMap) ? pick(termOf(construct.lhs, scope, state), construct.operator) : undefined;
 	} else if(RFunctionCall.is(construct) && knownNameOf(cause, callVertexOf(cause, state) as DataflowGraphVertexFunctionCall, state) === GuardFn.Switch) {
 		/* what comes after it was reached through whichever alternative did not leave, of which nothing is known */
-		return within(node, construct, state) ? switchStep(construct, when ? target : undefined, run) : UnknownStep;
+		return RNode.isWithin(node.info.id, cause, state.graph.idMap as AstIdMap) ? switchStep(construct, when ? target : undefined, run) : UnknownStep;
 	}
 	return UnknownStep;
 }
@@ -1500,7 +1481,7 @@ function switchStep(this: void, node: RFunctionCall<ParentInformation>, entered:
 		}
 		const reachedBy = name === undefined ? undefined : falling;
 		falling = [];
-		if(enteredNode === undefined || !within(enteredNode, alternative.value, state)) {
+		if(enteredNode === undefined || !RNode.isWithin(enteredNode.info.id, alternative.value.info.id, state.graph.idMap as AstIdMap)) {
 			continue;
 		}
 		/* a literal string selects the alternative right away, as in a method with `.Generic` spelled out */
@@ -1737,10 +1718,9 @@ function guardVisitor(this: void): new (run: Run) => { walk(): void } {
 			} else if(RExpressionList.is(node) || RRepeatLoop.is(node) || (call !== undefined && (runsBuiltIn(vertex, BuiltInProcName.Return) || name === GuardFn.UseMethod))) {
 				return;
 			}
-			const all = () => {
-				return vertex.args.filter(FunctionArgument.isNotEmpty).map(a => valueOfArgument(a.nodeId, vertex, state.graph)).filter(n => n !== undefined);
-			};
-			const lazy = (call !== undefined && !RFunctionCall.isNamed(call)) || soleCallee(id, state) !== undefined ? all() : evaluatedAndNot(vertex, state).lazy;
+			const lazy = (call !== undefined && !RFunctionCall.isNamed(call)) || soleCallee(id, state) !== undefined
+				? vertex.args.filter(FunctionArgument.isNotEmpty).map(a => valueOfArgument(a.nodeId, vertex, state.graph)).filter(n => n !== undefined)
+				: evaluatedAndNot(vertex, state).lazy;
 			/* of a named argument, what flowR hands over may be its name, the value R does not evaluate sits next to it */
 			lazy.map(value => RNode.directParent(value, state.graph.idMap as AstIdMap)).forEach((argument, at) => RNode.collectAllIds(RArgument.is(argument) ? argument : lazy[at]).forEach(n => this.skip(n)));
 		}

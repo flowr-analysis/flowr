@@ -58,12 +58,11 @@ import { Dataflow } from '../../../../../graph/df-helper';
 import { handedTo } from '../../../../name-bindings';
 import { symbolOrStringName } from './built-in-library';
 
-function toReplacementSymbol<OtherInfo>(target: RNodeWithParent<OtherInfo & ParentInformation> & RAstNodeBase<OtherInfo> & Location, prefix: Identifier, superAssignment: boolean): RSymbol<OtherInfo & ParentInformation> {
+function toReplacementSymbol<OtherInfo>(target: RNodeWithParent<OtherInfo & ParentInformation> & RAstNodeBase<OtherInfo> & Location, prefix: Identifier): RSymbol<OtherInfo & ParentInformation> {
 	return {
 		type:     RType.Symbol,
 		info:     target.info,
-		/* they are all mapped to `<-` in R, but we mark super as well */
-		content:  Identifier.mapName(prefix, n => n + (superAssignment ? '<<-' : '<-')),
+		content:  Identifier.mapName(prefix, n => `${n}<-`),
 		lexeme:   target.lexeme,
 		location: target.location
 	};
@@ -146,7 +145,7 @@ function tryReplacement<OtherInfo>(
 	rootId: NodeId,
 	functionName: RSymbol<OtherInfo & ParentInformation>,
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
-	superAssignment: boolean,
+	superAssignment: boolean | undefined,
 	args: readonly (RNode<OtherInfo & ParentInformation> | typeof EmptyArgument | undefined)[],
 	beforeDefine?: AssignmentConfiguration['beforeDefine']
 ): DataflowInformation {
@@ -154,16 +153,13 @@ function tryReplacement<OtherInfo>(
 	/* an export named like a primitive (lubridate's `$<-`) is a method for it, which carries what flowR states about the primitive along, as the primitive still runs the call */
 	const builtIn = resolved.length === 1 && (resolved[0].type === ReferenceType.BuiltInFunction || 'processor' in resolved[0]) ? resolved[0] : undefined;
 
-	/* every replacement function rebinds its target, no matter whether we ship a built-in for it or the user wrote it; a user-defined one is only ever bound under its `<-` name, the `<<-` form stays in the configuration */
-	const name = builtIn ? functionName.content : Identifier.mapName(functionName.content, n => superAssignment ? n.slice(0, -'<<-'.length) + '<-' : n);
-
-	const replacementConfig = builtIn ? builtIn.config : { readIndices: true, assignmentOperator: superAssignment ? '<<-' : '<-' };
+	/* every replacement function rebinds its target, no matter whether we ship a built-in for it or the user wrote it */
 	const info = BuiltInProcessorMapper[BuiltInProcName.Replacement](
-		{ ...functionName, content: name },
+		functionName,
 		wrapArgumentsUnnamed(args, data.completeAst.idMap),
 		functionName.info.id,
 		data,
-		{ ...replacementConfig, assignRootId: rootId, beforeDefine }
+		{ ...(builtIn?.config ?? { readIndices: true }), superAssignment, assignRootId: rootId, beforeDefine }
 	);
 
 	if(builtIn) {
@@ -171,7 +167,7 @@ function tryReplacement<OtherInfo>(
 		return info;
 	}
 	/* the replacement marks its callee as an S3 prefix, which only ever resolves to `name.<class>`; a user-defined replacement is bound under the plain name, so we read that first to link the call to its definition */
-	return { ...info, in: [{ nodeId: functionName.info.id, name, cds: data.cds, type: ReferenceType.Function }, ...info.in] };
+	return { ...info, in: [{ nodeId: functionName.info.id, name: functionName.content, cds: data.cds, type: ReferenceType.Function }, ...info.in] };
 }
 
 /** In contrast to `processAssignment`, this function allows more flexible handling of assignment-like functions. */
@@ -409,16 +405,16 @@ function processAssignmentTarget<OtherInfo>(
 	} else if(config.canBeReplacement && type === RType.FunctionCall && named) {
 		/* as replacement functions take precedence over the lhs fn-call (i.e., `names(x) <- ...` is independent from the definition of `names`), we do not have to process the call */
 		dataflowLogger.debug(`Assignment ${Identifier.toString(name.content)} has a function call as target ==> replacement function ${target.lexeme}`);
-		const replacement = toReplacementSymbol(target, target.functionName.content, config.superAssignment ?? false);
-		return tryReplacement(rootId, replacement, data, config.superAssignment ?? false, [...target.arguments, source], config.beforeDefine);
+		const replacement = toReplacementSymbol(target, target.functionName.content);
+		return tryReplacement(rootId, replacement, data, config.superAssignment, [...target.arguments, source], config.beforeDefine);
 	} else if(config.canBeReplacement && type === RType.Access) {
 		dataflowLogger.debug(`Assignment ${Identifier.toString(name.content)} has an access-type node as target ==> replacement function ${target.lexeme}`);
-		const replacement = toReplacementSymbol(target, target.operator, config.superAssignment ?? false);
+		const replacement = toReplacementSymbol(target, target.operator);
 		const envRouted = tryRouteFieldEnvAssign(rootId, data, config, target as RAccess<OtherInfo & ParentInformation>, source, replacement);
 		if(envRouted !== undefined) {
 			return envRouted;
 		}
-		const replaced = tryReplacement(rootId, replacement, data, config.superAssignment ?? false, [toUnnamedArgument(target.accessed, data.completeAst.idMap), ...target.access, source], config.beforeDefine);
+		const replaced = tryReplacement(rootId, replacement, data, config.superAssignment, [toUnnamedArgument(target.accessed, data.completeAst.idMap), ...target.access, source], config.beforeDefine);
 		if(yieldsEnvironment(target.accessed, replaced.graph, data)) {
 			bindsUnknownNames(replaced.graph, replaced.environment, rootId, source, data.ctx);
 		}
@@ -538,7 +534,7 @@ function tryRouteFieldEnvAssign<OtherInfo>(
 	}
 	const fieldName = (symbolOrStringName(fieldNode) ?? fieldNode.lexeme) as Identifier;
 
-	const normalResult = tryReplacement(rootId, replacement, data, config.superAssignment ?? false, [toUnnamedArgument(target.accessed, data.completeAst.idMap), ...target.access, source], config.beforeDefine);
+	const normalResult = tryReplacement(rootId, replacement, data, config.superAssignment, [toUnnamedArgument(target.accessed, data.completeAst.idMap), ...target.access, source], config.beforeDefine);
 	/* a field changed in place (`l$env$n <- v`) still holds the environment it did */
 	const value = config.replacement ? undefined : valueNodeOf(source, normalResult.graph, source.info.id, data)[1];
 	const held = config.replacement ? envirResolution.envDef.envState.current.lookup(Identifier.getName(fieldName))?.find(hasEnvState)

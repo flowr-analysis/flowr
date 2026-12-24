@@ -25,7 +25,7 @@ import { EdgeType } from '../graph/edge';
 import type { DataflowGraph } from '../graph/graph';
 import { AttachedBasePackageSet, baseRExportOwner } from '../../util/r-base-packages';
 import { nonEmpty } from '../../util/objects';
-import { DefaultMap } from '../../util/collections/defaultmap';
+import { DefaultMap, getOrSet } from '../../util/collections/defaultmap';
 import { BoundedMap } from '../../util/collections/bounded-map';
 import { CacheScope, GlobalCaches } from '../../util/global-caches';
 import { builtInGuards, type StatedGuards } from '../fn/guards/built-in-guards';
@@ -325,10 +325,10 @@ function exportingPackage(name: BrandedIdentifier, ctx: ReadOnlyFlowrAnalyzerCon
 		?? baseRExportOwner(name);
 }
 
-/** The identifiers a definition registers, with the suffixes of a replacement spelled out. */
+/** The identifiers a definition registers, a replacement under its `<-` name. */
 export function builtInNames(definition: BuiltInDefinition): Identifier[] {
 	return definition.type !== 'replacement' ? definition.names
-		: definition.names.flatMap(n => definition.suffixes.map(s => Identifier.make(`${Identifier.getName(n)}${s}`, Identifier.getNamespace(n))));
+		: definition.names.map(n => Identifier.mapName(n, name => `${name}<-`));
 }
 
 /** One built-in as the {@link BuiltInIndex} sees it: the name it is registered under and everything flowR states about it, the {@link AmbientEffects} its tags imply included. */
@@ -403,8 +403,7 @@ export class BuiltInIndex {
 			const namespace = Identifier.getNamespace(e.name);
 			let bucket = unqualified;
 			if(namespace !== undefined) {
-				bucket = this.byNamespace.get(namespace) ?? new Map<BrandedIdentifier, BuiltInEntry>();
-				this.byNamespace.set(namespace, bucket);
+				bucket = getOrSet(this.byNamespace, namespace, () => new Map<BrandedIdentifier, BuiltInEntry>());
 			}
 			const known = bucket.get(name);
 			bucket.set(name, known === undefined || e.overrides ? plainEntry(e) : mergedEntry(known, e));
@@ -434,11 +433,7 @@ export class BuiltInIndex {
 
 	/** answers are keyed by what was asked, as every caller asks the same handful of questions over and over */
 	private cached(key: string, filter: (e: BuiltInEntry) => boolean): readonly Identifier[] {
-		let found = this.cache.get(key);
-		if(found === undefined) {
-			this.cache.set(key, found = this.entries.filter(filter).map(e => e.name));
-		}
-		return found;
+		return getOrSet(this.cache, key, () => this.entries.filter(filter).map(e => e.name));
 	}
 
 	/** Every built-in carrying at least one property of `props`, like {@link SemanticCallTag.File} for the file calls. */

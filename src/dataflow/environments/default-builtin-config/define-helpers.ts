@@ -37,9 +37,9 @@ export function constant<T>(names: readonly Identifier[], value: T, more?: Pick<
 	return { type: 'constant', names: names as Identifier[], value, ...more };
 }
 
-/** Replacement functions like `names(x) <- v`, named by the getter and defined for each assignment suffix. */
-export function replacement(names: readonly Identifier[], suffixes: BuiltInReplacementDefinition['suffixes'], config: BuiltInReplacementDefinition['config']): BuiltInReplacementDefinition {
-	return { type: 'replacement', names: names as Identifier[], suffixes, config };
+/** Replacement functions like `names(x) <- v`, named by the getter. */
+export function replacement(names: readonly Identifier[], config: BuiltInReplacementDefinition['config']): BuiltInReplacementDefinition {
+	return { type: 'replacement', names: names as Identifier[], config };
 }
 
 /** A package function reading the file its `arg` argument names. */

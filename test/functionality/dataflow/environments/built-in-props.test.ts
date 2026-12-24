@@ -47,7 +47,7 @@ const TestDefinitions = [
 	{ type:      'function', names:     [Identifier.from(['fetch', PkgName.Base])], processor: BuiltInProcName.Default,
 		config:    { tags: [SemanticCallTag.Network, SemanticCallTag.Writes], sig: [['url', ArgProp.Resource]] } },
 	{ type: 'function', names: [Identifier.from(['plain', PkgName.Base])], processor: BuiltInProcName.Default, config: {} },
-	{ type: 'replacement', names: [Identifier.from(['dim', PkgName.Base])], suffixes: ['<-'], config: { readIndices: true, props: CallProp.Scope } }
+	{ type: 'replacement', names: [Identifier.from(['dim', PkgName.Base])], config: { readIndices: true, props: CallProp.Scope } }
 ] as const satisfies BuiltInDefinitions;
 
 const TestSig = (TestDefinitions[0] as BuiltInFunctionDefinition<BuiltInProcName.Default>).config?.sig;

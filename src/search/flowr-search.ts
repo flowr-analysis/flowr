@@ -77,11 +77,6 @@ export class FlowrSearchElements<Info = NoInfo, Elements extends FlowrSearchElem
 		}
 	}
 
-	public add(element: FlowrSearchElement<Info>): this {
-		this.elements.push(element);
-		return this;
-	}
-
 	public addAll(elements: FlowrSearchElement<Info>[]): this {
 		this.elements.push(...elements);
 		return this;

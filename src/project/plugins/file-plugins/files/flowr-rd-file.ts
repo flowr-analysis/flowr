@@ -1,7 +1,6 @@
 import path from 'path';
 import { type FlowrFileProvider, FlowrWrappedFile } from '../../../context/flowr-file';
 import { type RObject, type RObjectData, attributeOf, RDAParser, SexpType, stringsOf } from './flowr-rda-file';
-import { uniqueArray } from '../../../../util/collections/arrays';
 import { isNotUndefined } from '../../../../util/assert';
 import { dottedSplits } from '../../../../util/text/strings';
 import { scanRCode } from '../../../../util/text/args';
@@ -750,11 +749,6 @@ export class FlowrDataListFile extends FlowrWrappedFile<[dataset: string, object
 	/** The objects `data(<dataset>)` brings into scope, empty for a dataset this file does not list. */
 	public objectsOf(dataset: string): readonly string[] {
 		return this.content().find(([name]) => name === dataset)?.[1] ?? [];
-	}
-
-	/** Every object any of the package's datasets provides. */
-	public objects(): string[] {
-		return uniqueArray(this.content().flatMap(([, objects]) => objects));
 	}
 }
 

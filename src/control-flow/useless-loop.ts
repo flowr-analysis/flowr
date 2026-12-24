@@ -68,8 +68,6 @@ class CfgSingleIterationLoopDetector extends SemanticCfgGuidedVisitor {
 	private onlyLoopyOnce = false;
 	private withinLoop = new Set<NodeId>();
 
-	private what: string | undefined;
-
 	constructor(private readonly loopToCheck: NodeId, config: SemanticCfgGuidedVisitorConfiguration) {
 		super(config);
 	}

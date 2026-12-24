@@ -93,30 +93,19 @@ function diffCfgVertices(ctx: GraphDiffContext<ControlFlowGraph>): void {
 	}
 }
 
+/** The parts of an edge compared one by one, under the name the report uses for them. */
+const CfgEdgeParts = [['labels', CfgEdge.getType], ['caused', CfgEdge.getCause], ['when', CfgEdge.getWhen]] as const;
+
 function diffCfgEdge(edge: CfgEdge, otherEdge: CfgEdge, ctx: GraphDiffContext<ControlFlowGraph>, id: NodeId, target: NodeId) {
-	const el = CfgEdge.getType(edge);
-	const ol = CfgEdge.getType(otherEdge);
-	if(el !== ol) {
-		ctx.report.addComment(
-			`Edge ${id}->${target} differs in labels. ${ctx.leftname}: ${el} vs ${ctx.rightname}: ${ol}`,
-			{ tag: 'edge', from: id, to: target }
-		);
-	}
-	const ec = CfgEdge.getCause(edge);
-	const oc = CfgEdge.getCause(otherEdge);
-	if(ec !== oc) {
-		ctx.report.addComment(
-			`Edge ${id}->${target} differs in caused. ${ctx.leftname}: ${JSON.stringify(ec)} vs ${ctx.rightname}: ${JSON.stringify(oc)}`,
-			{ tag: 'edge', from: id, to: target }
-		);
-	}
-	const ew = CfgEdge.getWhen(edge);
-	const ow = CfgEdge.getWhen(otherEdge);
-	if(ew !== ow) {
-		ctx.report.addComment(
-			`Edge ${id}->${target} differs in when. ${ctx.leftname}: ${JSON.stringify(ew)} vs ${ctx.rightname}: ${JSON.stringify(ow)}`,
-			{ tag: 'edge', from: id, to: target }
-		);
+	for(const [part, get] of CfgEdgeParts) {
+		const left = get(edge);
+		const right = get(otherEdge);
+		if(left !== right) {
+			ctx.report.addComment(
+				`Edge ${id}->${target} differs in ${part}. ${ctx.leftname}: ${JSON.stringify(left)} vs ${ctx.rightname}: ${JSON.stringify(right)}`,
+				{ tag: 'edge', from: id, to: target }
+			);
+		}
 	}
 }
 

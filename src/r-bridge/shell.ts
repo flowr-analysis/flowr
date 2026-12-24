@@ -499,25 +499,21 @@ class RShellSession {
 		this.bareSession.stdin.on('error', callback);
 	}
 
+	private streams(from: OutputStreamSelector): readline.Interface[] {
+		return from === 'both' ? [this.sessionStdOut, this.sessionStdErr] : [from === 'stdout' ? this.sessionStdOut : this.sessionStdErr];
+	}
+
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the listener signature is dictated by node's EventEmitter
 	private on(from: OutputStreamSelector, event: string, listener: (...data: any[]) => void): void {
-		const both = from === 'both';
-		if(both || from === 'stdout') {
-			this.sessionStdOut.on(event, listener);
-		}
-		if(both || from === 'stderr') {
-			this.sessionStdErr.on(event, listener);
+		for(const stream of this.streams(from)) {
+			stream.on(event, listener);
 		}
 	}
 
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the listener signature is dictated by node's EventEmitter
 	private removeListener(from: OutputStreamSelector, event: string, listener: (...data: any[]) => void): void {
-		const both = from === 'both';
-		if(both || from === 'stdout') {
-			this.sessionStdOut.removeListener(event, listener);
-		}
-		if(both || from === 'stderr') {
-			this.sessionStdErr.removeListener(event, listener);
+		for(const stream of this.streams(from)) {
+			stream.removeListener(event, listener);
 		}
 	}
 }

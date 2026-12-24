@@ -425,7 +425,7 @@ export function getTypesFromFolder(options: GetTypesAsMermaidOption): TypeReport
 	return getTypesFromFileAsMermaid(files, options);
 }
 
-function implSnippet(node: TypeElementInSource | undefined, program: ts.Program, showName = true, nesting = 0, open = false, showImplSnippet = true): string {
+function implSnippet(node: TypeElementInSource | undefined, program: ts.Program, nesting: number, open: boolean | undefined, showImplSnippet: boolean): string {
 	guard(node !== undefined, 'Node must be defined => invalid change of type name?');
 	const indent = ' '.repeat(nesting * 2);
 	const bold = node.kind === 'interface' || node.kind === 'enum' ? '**' : '';
@@ -441,8 +441,7 @@ function implSnippet(node: TypeElementInSource | undefined, program: ts.Program,
 	} else {
 		text += `\n<br/><i>(Defined at <a href="${getTypePathLink(node)}">${getTypePathLink(node, true)}</a>)</i>\n`;
 	}
-	const init = showName ? `* ${bold}[${node.name}](${getTypePathLink(node)})${bold} ${sep}${indent}` : '';
-	return ` ${indent}${showName ? init : ''} ${text.replaceAll('\t', '    ').split(/\n/g).join(`\n${indent}   `)}`;
+	return ` ${indent}* ${bold}[${node.name}](${getTypePathLink(node)})${bold} ${sep}${indent} ${text.replaceAll('\t', '    ').split(/\n/g).join(`\n${indent}   `)}`;
 }
 
 export interface PrintHierarchyArguments {
@@ -476,7 +475,7 @@ export function printHierarchy({ program, info, root, ignoredTypes, collapseFrom
 
 	let thisLine = '';
 	if(initialNesting >= skipNesting) {
-		thisLine = implSnippet(node, program, true, initialNesting, initialNesting === 0 && openTop, showImplSnippet);
+		thisLine = implSnippet(node, program, initialNesting, initialNesting === 0 && openTop, showImplSnippet);
 	}
 	let baseTypes = node.extends;
 	if(reverse) {

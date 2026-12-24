@@ -200,7 +200,6 @@ export interface GeneralDocContext {
 	 * Returns the code snippet for a code element as Markdown string.
 	 * @param element - The element to create a code snippet for, the name can be qualified with `::` to specify the class.
 	 * @param fmt     - Formatting options for the code snippet (see {@link FnElementInfo})
-	 * @param filter  - An optional filter to further specify the element to get the code for, in case multiple elements with the same name exist.
 	 * @see {@link printCodeOfElement} - for the underlying impl.
 	 * @example
 	 * ```ts
@@ -226,7 +225,7 @@ export interface GeneralDocContext {
 	 * const result = a + b;
 	 * ```
 	 */
-	code(element: ElementIdOrRef, fmt?: Omit<FnElementInfo, 'info' | 'program'>, filter?: ElementFilter): string;
+	code(element: ElementIdOrRef, fmt?: Omit<FnElementInfo, 'info' | 'program'>): string;
 
 	/**
 	 * Returns the code snippet for a code file as markdown string.
@@ -247,7 +246,6 @@ export interface GeneralDocContext {
 	 * including their documentation and snippets.
 	 * @param element - The element to create a hierarchy for, the name can be qualified with `::` to specify the class.
 	 * @param fmt     - Formatting options for the hierarchy (see {@link PrintHierarchyArguments})
-	 * @param filter  - An optional filter to further specify the element to get the hierarchy for, in case multiple elements with the same name exist.
 	 * @see {@link printHierarchy} - for the underlying impl.
 	 * @example
 	 * ```ts
@@ -257,7 +255,7 @@ export interface GeneralDocContext {
 	 * Creates the hierarchy for the `MyClass` class in the code base,
 	 * including up to two levels of inheritance.
 	 */
-	hierarchy(element: ElementIdOrRef, fmt?: Omit<PrintHierarchyArguments, 'info' | 'program' | 'root'>, filter?: ElementFilter): string;
+	hierarchy(element: ElementIdOrRef, fmt?: Omit<PrintHierarchyArguments, 'info' | 'program' | 'root'>): string;
 	/**
 	 * Generates an auto-generation header for the wiki page.
 	 * @param filename - The name of the file being generated. Probably use `module.filename`.
@@ -288,10 +286,9 @@ export interface GeneralDocContext {
 
 	/**
 	 * Generates a link to a code file in the code base.
-	 * @param path       - The path to the code file.
-	 * @param lineNumber - An optional line number to link to within the file.
+	 * @param path - The path to the code file.
 	 */
-	linkCode(path: PathLike, lineNumber?: number): string;
+	linkCode(path: PathLike): string;
 
 	/**
 	 * Generates the CLI long option for a given script and option name.
@@ -386,12 +383,10 @@ export function makeDocContextForTypes(
 		linkFile(this: void, element: ElementIdOrRef): string {
 			return shortLinkFile(getNameFromElementIdOrRef(element), info);
 		},
-		hierarchy(this: void, element: ElementIdOrRef, fmt?: Omit<PrintHierarchyArguments, 'info' | 'program' | 'root'>, filter?: ElementFilter): string {
-			guard(filter === undefined, 'ElementFilter is not yet supported for hierarchy');
+		hierarchy(this: void, element: ElementIdOrRef, fmt?: Omit<PrintHierarchyArguments, 'info' | 'program' | 'root'>): string {
 			return printHierarchy({ program, info, root: getNameFromElementIdOrRef(element), ...fmt });
 		},
-		code(this: void, element: ElementIdOrRef, fmt?: Omit<FnElementInfo, 'info' | 'program'>, filter?: ElementFilter): string {
-			guard(filter === undefined, 'ElementFilter is not yet supported for code');
+		code(this: void, element: ElementIdOrRef, fmt?: Omit<FnElementInfo, 'info' | 'program'>): string {
 			return printCodeOfElement({ program, info, ...fmt }, getNameFromElementIdOrRef(element));
 		},
 		codeFile(this: void, path: string, fmt?: Omit<FnElementInfo, 'info' | 'program'>): string {
@@ -419,10 +414,9 @@ export function makeDocContextForTypes(
 			text ??= pageName.split('/').pop() ?? pageName;
 			return `[${text}](${link}${segment ? '#' + segment : ''})`;
 		},
-		linkCode(this: void, path: PathLike, lineNumber?: number): string {
+		linkCode(this: void, path: PathLike): string {
 			const p = path.toString();
-			const lnk = flowrSourceFileUrl(p) + (lineNumber ? `#L${lineNumber}` : '');
-			return `[${p}](${encodeURI(lnk)})`;
+			return `[${p}](${encodeURI(flowrSourceFileUrl(p))})`;
 		},
 		cliOption<
 			ScriptName extends keyof typeof scripts | 'flowr',

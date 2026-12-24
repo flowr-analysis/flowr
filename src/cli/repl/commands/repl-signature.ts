@@ -3,7 +3,6 @@ import { bold, italic } from '../../../util/text/ansi';
 import { splitAtEscapeSensitive } from '../../../util/text/args';
 import { executeQueries, asciiSummaryOfQueryResult } from '../../../queries/query';
 import { SignatureQueryDefinition } from '../../../queries/catalog/signature-query/signature-query-format';
-import { FunctionInfoQueryDefinition } from '../../../queries/catalog/function-info-query/function-info-query-format';
 import { downloadFullSigDb, SigDbDownloadError } from '../../../project/sigdb/sigdb-download';
 import { persistSigDbPathToGlobalConfig } from '../../../config';
 import { fileProtocol } from '../../../r-bridge/retriever';
@@ -27,7 +26,7 @@ function printSignatureHelp(output: ReplOutput): void {
 	output.stdout(`  ${bold(':signature query', f)} ${italic('[<package>[@<version>][::<function>] [<function>]] [--param <name>] [--required <n>]', f)}`);
 	output.stdout(`      ${italic('inspect the database -- identical to :query @signature; with no package it summarizes the loaded databases and per-shard load state (run :signature query help for the full syntax)', f)}`);
 	output.stdout(`  ${bold(':signature info', f)} ${italic('<name> [<package>...]', f)}`);
-	output.stdout(`      ${italic('where a function comes from -- identical to :query @function-info; which packages export <name>, their signature, and whether flowR itself has a built-in definition for it', f)}`);
+	output.stdout(`      ${italic('where a function comes from -- identical to :query @signature --origins; which packages export <name>, their signature, and whether flowR itself has a built-in definition for it', f)}`);
 	output.stdout(`  ${bold(':signature add', f)} ${italic('<path-to-.sigs.ndjson|.br|.manifest.json>', f)}`);
 	output.stdout(`      ${italic('mount an additional signature database/source (dictionaries + shards); takes precedence over the bundle', f)}`);
 	output.stdout(`  ${bold(':signature download', f)} ${italic('[<version>]', f)}`);
@@ -37,9 +36,9 @@ function printSignatureHelp(output: ReplOutput): void {
 /** the analyzer handed to the repl command, reused by every subcommand handler */
 type ReplAnalyzer = Parameters<ReplCodeCommand['fn']>[0]['analyzer'];
 
-/** runs the signature or function-info query described by `args`, `false` if they describe none */
-async function runSignatureQuery(output: ReplOutput, analyzer: ReplAnalyzer, definition: typeof SignatureQueryDefinition | typeof FunctionInfoQueryDefinition, args: readonly string[]): Promise<boolean> {
-	const queries = [definition.fromLine(output, args, analyzer.flowrConfig).query ?? []].flat();
+/** runs the signature query described by `args`, `false` if they describe none */
+async function runSignatureQuery(output: ReplOutput, analyzer: ReplAnalyzer, args: readonly string[]): Promise<boolean> {
+	const queries = [SignatureQueryDefinition.fromLine(output, args, analyzer.flowrConfig).query ?? []].flat();
 	if(queries.length === 0) {
 		return false;
 	}
@@ -51,11 +50,11 @@ async function runSignatureQuery(output: ReplOutput, analyzer: ReplAnalyzer, def
 
 /** `:signature query ...` -- inspect the database (identical to the signature query run via `:query`) */
 async function runQuery(output: ReplOutput, analyzer: ReplAnalyzer, args: readonly string[]): Promise<void> {
-	await runSignatureQuery(output, analyzer, SignatureQueryDefinition, args);   // nothing to run for e.g. `help`
+	await runSignatureQuery(output, analyzer, args);   // nothing to run for e.g. `help`
 }
 
 async function runInfo(output: ReplOutput, analyzer: ReplAnalyzer, args: readonly string[]): Promise<void> {
-	if(!await runSignatureQuery(output, analyzer, FunctionInfoQueryDefinition, args)) {
+	if(!await runSignatureQuery(output, analyzer, ['--origins', ...args])) {
 		output.stderr(`Usage: ${italic(':signature info <name> [<package>...]', output.formatter)}`);
 	}
 }
@@ -140,7 +139,7 @@ export function replSignatureCompleter(splitLine: readonly string[], startingNew
 }
 
 export const signatureCommand: ReplCodeCommand = {
-	description:   'Inspect and extend the signature database: `query` (identical to :query @signature), `info <name>` for where a function comes from (identical to :query @function-info), `add <path>` to mount another database/source, `download` to fetch the full-history database.',
+	description:   'Inspect and extend the signature database: `query` (identical to :query @signature), `info <name>` for where a function comes from (identical to :query @signature --origins), `add <path>` to mount another database/source, `download` to fetch the full-history database.',
 	isCodeCommand: true,
 	usageExample:  ':signature <query|add|download> ...',
 	aliases:       ['sig'],

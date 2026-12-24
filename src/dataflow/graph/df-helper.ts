@@ -5,6 +5,7 @@ import { AmbientAccess } from './ambient-access';
 import { DfEdge, EdgeType } from './edge';
 import { emptyGraph } from './dataflowgraph-builder';
 import { getOriginInDfg, type Origin } from '../origin/dfg-get-origin';
+import { getAliasesInDfg } from '../origin/dfg-get-aliases';
 import { GraphHelper } from './graph-helper';
 import { GraphVisualize } from './graph-visualize';
 import { ambientAccessOf, ambientAccessOfFunctions, computeCallGraphSummaries, foldCallGraph, propagateTransitiveSideEffects } from '../internal/process/functions/call/built-in/transitive-side-effects';
@@ -70,7 +71,9 @@ export const Dataflow = {
 		empty: emptyGraph
 	},
 	/** Returns the origin of a vertex in the dataflow graph */
-	origin: getOriginInDfg,
+	origin:  getOriginInDfg,
+	/** Returns everything that later holds the value of a vertex, see {@link getAliasesInDfg} */
+	aliases: getAliasesInDfg,
 	/** The qualified identifier of the call with the given id, or `undefined` if it does not resolve to a package export and is not itself already namespaced (with `purrr` loaded, a `map()` call yields `Identifier.make('map', 'purrr')`; an explicit `pkg::fn()` call yields `pkg::fn` unchanged). */
 	qualify(this: void, id: NodeId, graph: DataflowGraph, qualifyBaseR = true): Identifier | undefined {
 		return graph.qualify(id, qualifyBaseR, resolveQualification);

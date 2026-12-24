@@ -1,56 +1,50 @@
 import Joi from 'joi';
 import type { BaseQueryFormat, BaseQueryResult } from '../../base-query-format';
-import type { QueryResults, SupportedQuery } from '../../query';
-import { bold } from '../../../util/text/ansi';
-import { executeAliasesQuery } from './aliases-query-executor';
-import type { SlicingCriteria, SlicingCriterion } from '../../../slicing/criterion/parse';
+import type { SupportedQuery } from '../../query';
+import { type SlicingCriteria, SlicingCriterion } from '../../../slicing/criterion/parse';
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import type { SourceLocation } from '../../../util/range';
+import { SourceLocation } from '../../../util/range';
+import { SliceDirection } from '../../../util/slice-direction';
+import { isNotUndefined } from '../../../util/assert';
+import { queryAlias } from '../../query-alias';
+import { OriginQueryDefinition } from '../origin-query/origin-query-format';
 
+/** Alias of the {@link OriginQuery} in forward direction, which takes several elements and answers criteria with locations. */
 export interface AliasesQuery extends BaseQueryFormat {
 	readonly type:      'aliases';
 	readonly criteria?: SlicingCriteria;
 	readonly id?:       NodeId[];
 }
 export interface AliasesQueryResult extends BaseQueryResult {
-	readonly result: ([SlicingCriterion, SourceLocation[]] | [NodeId, NodeId[]])[];//Map<SlicingCriterion, SourceLocation[]>;
+	readonly result: ([SlicingCriterion, SourceLocation[]] | [NodeId, NodeId[]])[];
 }
 
 export const AliasesQueryDefinition = {
-	title:           'Aliases Query',
-	executor:        executeAliasesQuery,
-	asciiSummarizer: (formatter, _, queryResults, result) => {
-		const out = queryResults as QueryResults<'aliases'>['aliases'];
-		result.push(`Query: ${bold('aliases', formatter)} (${out['.meta'].timing.toFixed(0)}ms)`);
-		for(const criterion of out.result) {
-			const aliases = criterion[1].length === 0 ? '   ╰ has no aliases.' : `   ╰ has aliases ${criterion[1].map(elem => {
-				return `[${elem.toString()}]`;
-			}).join(', ')}`;
-			result.push(criterion[0].toString(), aliases);
-		}
-		return true;
-	},
-	schema: Joi.object({
-		type:     Joi.string().valid('aliases').required().description('The type of the query.'),
-		criteria: Joi.array().items(Joi.string()).optional().description('The slicing criteria of the nodes we want to find the alias for.'),
-		id:       Joi.array().items(Joi.number(), Joi.string()).optional().description('The NodeId of the nodes we want to find the alias for.')
-	}).description('The alias query returns all aliases of the identifiers given as slicing criteria or node ids.'),
-	examples: [
-		{
-			title:       'Names bound to the same value',
-			description: 'The aliases of `x` are the names later bound to the same value. Here `g`.',
-			code:        'x <- 1\ng <- x',
-			query:       { type: 'aliases', criteria: ['1@x'] }
+	...queryAlias<AliasesQuery, AliasesQueryResult, typeof OriginQueryDefinition>({
+		type:    'aliases',
+		title:   'Aliases Query',
+		aliasOf: { type: 'origin', direction: SliceDirection.Forward },
+		of:      OriginQueryDefinition,
+		note:    'for several elements at once, given as `criteria` (answered with locations) or as `id`',
+		options: {
+			criteria: Joi.array().items(Joi.string()).optional().description('The slicing criteria of the nodes we want to find the alias for, answered with locations.'),
+			id:       Joi.array().items(Joi.number(), Joi.string()).optional().description('The NodeId of the nodes we want to find the alias for, answered with ids.')
 		},
-		{
-			title:       'Aliases through a call',
-			description: 'Passing `x` to `f` binds the parameter `a` to the same value, so `a` and its use in the body are aliases of `x`.',
-			code:        'f <- function(a) a\nx <- 1\nf(x)',
-			query:       { type: 'aliases', criteria: ['2@x'] }
-		}
-	],
-	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] => {
-		const out = queryResults as QueryResults<'aliases'>['aliases'];
-		return out.result.flatMap(([, aliases]) => (aliases as readonly (NodeId | SourceLocation)[]).filter((alias): alias is NodeId => !Array.isArray(alias)));
-	}
+		toQueries: queries => queries.flatMap(({ criteria = [], id = [] }) => [...criteria, ...id.map(SlicingCriterion.fromId)].map(criterion => ({ criterion }))),
+		toResult:  async({ results }, queries, { analyzer }) => {
+			const { idMap } = await analyzer.normalize();
+			const aliasesOf = (criterion: SlicingCriterion) => results[criterion]?.map(({ id }) => id) ?? [];
+			return {
+				result: queries.flatMap(({ criteria = [], id = [] }): AliasesQueryResult['result'] => [
+					...criteria.map((c): [SlicingCriterion, SourceLocation[]] => [c, aliasesOf(c).map(a => SourceLocation.fromNode(idMap.get(a))).filter(isNotUndefined)]),
+					...id.map((n): [NodeId, NodeId[]] => [n, aliasesOf(SlicingCriterion.fromId(n))])
+				])
+			};
+		},
+		summarize: (_formatter, { result }) => result.flatMap(([of, aliases]) =>
+			[String(of), aliases.length === 0 ? '   ╰ has no aliases.' : `   ╰ has aliases ${aliases.map(a => `[${a.toString()}]`).join(', ')}`])
+	}),
+	completer:            undefined,
+	flattenInvolvedNodes: (queryResults: BaseQueryResult): NodeId[] =>
+		(queryResults as AliasesQueryResult).result.flatMap(([, aliases]) => (aliases as readonly (NodeId | SourceLocation)[]).filter((alias): alias is NodeId => !Array.isArray(alias)))
 } as const satisfies SupportedQuery<'aliases'>;

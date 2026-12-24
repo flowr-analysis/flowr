@@ -1,4 +1,5 @@
 // Regenerates `src/data/r-group-method-guards.generated.ts`: what the base packages' S3 methods for group generics ask of their arguments (via `inspect-fn-guards`)
+import { FunctionReport } from '../src/queries/catalog/inspect-function-query/inspect-function-query-format';
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
@@ -25,7 +26,7 @@ async function requiresOf(code: string): Promise<GuardTerm> {
 	const analyzer = await new FlowrAnalyzerBuilder().setEngine('tree-sitter').build();
 	analyzer.addRequest(requestFromInput(`method <- ${code}\n`));
 	const { idMap } = await analyzer.normalize();
-	const { guards } = (await analyzer.query([{ type: 'inspect-fn-guards' }]))['inspect-fn-guards'];
+	const { guards = {} } = await analyzer.query({ type: 'inspect-function', report: [FunctionReport.Guards] });
 	for(const [id, guard] of Object.entries(guards)) {
 		const parentId = idMap.get(NodeId.normalize(id))?.info.parent;
 		const parent = parentId === undefined ? undefined : idMap.get(parentId);

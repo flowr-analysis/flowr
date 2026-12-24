@@ -110,7 +110,7 @@ export function ambientWordsForPage(): AmbientWordsOnPage {
 	};
 }
 
-/** the `inspect-fn-guards` contract and the ambient summary per `pkg::name`, gzipped and base64-encoded as a page shows them on demand */
+/** the `inspect-function` contract and the ambient summary per `pkg::name`, gzipped and base64-encoded as a page shows them on demand */
 export function rawForPage(stated: ReadonlyMap<string, readonly StatedSignature[]>): string {
 	const contracts = Object.fromEntries(namesWithGuards().flatMap(([pkg, name]) => {
 		const guards = builtInGuards(name, pkg);

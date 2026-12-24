@@ -612,7 +612,7 @@ function ownContract(name: string, guards: Guards, formals: readonly string[], o
 			const head = el('p', 'chead');
 			head.append('of ' + key + ' ' + owner.pkg.version, ...owner.file === undefined || url === undefined ? [] : [' \u00b7 implemented in ',
 				blank(link('src', owner.file + (owner.line === undefined ? '' : ':' + owner.line), url, 'where ' + key + ' is written'))],
-			' ', asJson(box, 'contracts', key, 'the builtIns entry of the inspect-fn-guards query for ' + key, 'result'));
+			' ', asJson(box, 'contracts', key, 'the builtIns entry of the inspect-function query for ' + key, 'result'));
 			return [head, ...dispatchOf(name, guards, formalChip(formals), owner)];
 		},
 		search,

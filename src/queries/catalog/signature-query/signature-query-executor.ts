@@ -1,3 +1,4 @@
+import { functionOriginsOf } from './function-origin';
 import { RWarnings } from '../../../dataflow/environments/default-builtin-config/warnings';
 import { satisfies as semverSatisfies, validRange } from 'semver';
 import { Ambient } from '../../../dataflow/environments/ambient-effect';
@@ -885,9 +886,10 @@ function withPackage(q: SignatureQuery): SignatureQuery {
 // eslint-disable-next-line @typescript-eslint/require-await -- executor contract returns a Promise; the work is synchronous
 export async function executeSignatureQuery({ analyzer }: BasicQueryData, queries: readonly SignatureQuery[]): Promise<SignatureQueryResult> {
 	const start = Date.now();
-	const q = withPackage(queries[queries.length - 1] ?? { type: 'signature' });
 	const ctx = analyzer.inspectContext();
 	const deps = ctx.deps;
+	const origins = queries.flatMap(({ origins, function: name, packages }) => origins && name !== undefined ? [functionOriginsOf(name, packages, ctx)] : []);
+	const q = withPackage(queries.findLast(q => !q.origins) ?? { type: 'signature' });
 	const builtIns = ctx.env.builtInIndex;
 	const databases: SignatureDatabaseView[] = deps.loadedSignatureDatabases()
 		.map(d => ({ scope: d.scope, version: d.version, date: d.date }));
@@ -895,7 +897,10 @@ export async function executeSignatureQuery({ analyzer }: BasicQueryData, querie
 	// reflects dynamically-mounted sources
 	const sources = deps.signatureSources();
 	const packages = new Set(sources.flatMap(s => s.packageNames()));
-	const meta = (): SignatureQueryResult => ({ '.meta': { timing: Date.now() - start }, databases, packageCount: packages.size, sourceCount: sources.length });
+	const meta = (): SignatureQueryResult => ({ '.meta': { timing: Date.now() - start }, databases, packageCount: packages.size, sourceCount: sources.length, ...(origins.length > 0 && { origins }) });
+	if(queries.length > 0 && queries.every(q => q.origins)) {
+		return meta();
+	}
 	/* one clean environment for every built-in lookup of this query, as building one is not free */
 	let cleanEnv: REnvironmentInformation | undefined;
 	const env = () => cleanEnv ??= ctx.env.makeCleanEnv();

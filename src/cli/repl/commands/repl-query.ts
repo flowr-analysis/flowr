@@ -4,6 +4,9 @@ import {
 	executeQueries,
 	type Query,
 	queryWikiPage,
+	aliasedQueryType,
+	mainQueryTypes,
+	queryAliases,
 	type QueryResults,
 	SupportedQueries,
 	type SupportedQuery,
@@ -12,6 +15,7 @@ import {
 	asciiSummaryOfQueryResult,
 	errorMessage
 } from '../../../queries/query';
+import { describeAlias } from '../../../queries/query-alias';
 import type { ReadonlyFlowrAnalysisProvider } from '../../../project/flowr-analyzer';
 import { jsonReplacer } from '../../../util/json';
 import type { BaseQueryResult } from '../../../queries/base-query-format';
@@ -56,7 +60,11 @@ function describeQuerySchema(schema: SupportedQuery['schema']): QuerySchemaDescr
 /** Print documentation for one query type from its Joi schema (description + each parameter), or list all when no name is given. */
 function printQueryDoc(output: ReplOutput, name: string): void {
 	if(name.length === 0) {
-		output.stdout(`Queries: ${Object.keys(SupportedQueries).sort().map(q => bold('@' + q, output.formatter)).join(', ')}`);
+		output.stdout(`Queries: ${mainQueryTypes().sort().map(q => bold('@' + q, output.formatter)).join(', ')}`);
+		output.stdout('Aliases, other names for one of these queries with fixed settings:');
+		for(const [alias, aliasOf] of queryAliases()) {
+			output.stdout(`  ${bold('@' + alias, output.formatter)} is ${describeAlias(aliasOf)}`);
+		}
 		output.stdout(`Use ${bold(':query ?<type>', output.formatter)} for details on one, e.g. ${bold(':query ?guess-dep-versions', output.formatter)}.`);
 		return;
 	}
@@ -79,7 +87,7 @@ function printQueryDoc(output: ReplOutput, name: string): void {
 	const syntax = 'syntax' in def && typeof def.syntax === 'string' ? def.syntax : `@${name} <code | file://path>`;
 	output.stdout(`Run: ${bold(':query ' + syntax, output.formatter)}`);
 	output.stdout(`JSON: ${italic(queryTemplate(name, def.schema), output.formatter)}`);
-	const wiki = `https://github.com/flowr-analysis/flowr/wiki/${encodeURIComponent(queryWikiPage(def.title).replaceAll(' ', '-'))}`;
+	const wiki = `https://github.com/flowr-analysis/flowr/wiki/${encodeURIComponent(queryWikiPage(SupportedQueries[aliasedQueryType(name as SupportedQueryTypes)].title).replaceAll(' ', '-'))}`;
 	output.stdout(`Docs: ${output.formatter.hyperlink(`${name} query`, wiki)}`);
 }
 

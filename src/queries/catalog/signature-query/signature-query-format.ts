@@ -1,3 +1,4 @@
+import type { FunctionOrigins } from './function-origin';
 import type { WarnsWhen } from '../../../dataflow/environments/default-builtin-config/warnings';
 import type { BaseQueryFormat, BaseQueryResult } from '../../base-query-format';
 import type { ArgProps } from '../../../dataflow/environments/built-in-props';
@@ -12,7 +13,7 @@ import type { FlowrConfig } from '../../../config';
 import { parseSpec, problemsOf } from '../../../project/sigdb/spec-query';
 import { executeSignatureQuery, signatureQueryCompleter } from './signature-query-executor';
 import type { StatedGuards } from '../../../dataflow/fn/guards/built-in-guards';
-import { printSignatureHelp, pushFunction, pushPackage, pushMatches, pushPackages, pushSummary } from './signature-query-render';
+import { printSignatureHelp, pushFunction, pushFunctionOrigins, pushPackage, pushMatches, pushPackages, pushSummary } from './signature-query-render';
 import type { BrandedIdentifier, BrandedNamespace } from '../../../dataflow/environments/identifier';
 
 /**
@@ -62,6 +63,13 @@ export interface SignatureQuery extends BaseQueryFormat {
 	 * graph nobody can read is not an answer. `--cg-max <n>` sets it.
 	 */
 	readonly callGraphMaxNodes?:  number;
+	/**
+	 * Answer where the function comes from instead, see {@link FunctionOrigins}: every package exporting the name and the
+	 * definitions flowR has built in. Other than the rest of the query, this answers every query of a request.
+	 */
+	readonly origins?:            boolean;
+	/** with {@link origins}, only consider these packages */
+	readonly packages?:           readonly BrandedNamespace[];
 }
 
 /** one parameter of a function signature */
@@ -224,6 +232,8 @@ export interface SignatureDatabaseView {
 }
 
 export interface SignatureQueryResult extends BaseQueryResult {
+	/** where the functions come from, one entry per query with {@link SignatureQuery.origins} */
+	readonly origins?:            readonly FunctionOrigins[];
 	readonly databases:           readonly SignatureDatabaseView[];
 	readonly packageCount:        number;
 	readonly sourceCount:         number;
@@ -290,6 +300,10 @@ function signatureQueryLineParser(output: ReplOutput, line: readonly string[], _
 		printSignatureHelp(output);
 		return { query: [] };
 	}
+	if(line.includes('--origins')) {
+		const [name, ...packages] = positional;
+		return { query: name ? [{ type: 'signature', function: name, origins: true, ...(packages.length > 0 ? { packages } : {}) }] : [] };
+	}
 	const paramFilters = {
 		...(parameters.length > 0 ? { parameters } : {}),
 		...(requiredParameters !== undefined && !Number.isNaN(requiredParameters) ? { requiredParameters } : {}),
@@ -336,9 +350,15 @@ function signatureQueryLineParser(output: ReplOutput, line: readonly string[], _
 export const SignatureQueryDefinition = {
 	title:           'Signature Query',
 	executor:        executeSignatureQuery,
-	asciiSummarizer: (formatter, _analyzer, queryResults, result, _query) => {
+	asciiSummarizer: (formatter, _analyzer, queryResults, result, queries) => {
 		const out = queryResults as QueryResults<'signature'>['signature'];
 		result.push(queryHeader('signature', formatter, out['.meta'].timing));
+		if(out.origins) {
+			const asked = (queries as readonly SignatureQuery[]).flatMap(q => q.packages ?? []);
+			for(const origins of out.origins) {
+				pushFunctionOrigins(result, formatter, origins, asked);
+			}
+		}
 		if(out.function) {
 			pushFunction(result, formatter, out.function);
 		} else if(out.package) {
@@ -347,7 +367,7 @@ export const SignatureQueryDefinition = {
 			pushMatches(result, formatter, out);
 		} else if(out.packages) {
 			pushPackages(result, formatter, out);
-		} else if(!out.message) {
+		} else if(!out.message && !out.origins) {
 			pushSummary(result, formatter, out);
 		}
 		if(out.message) {
@@ -362,7 +382,7 @@ export const SignatureQueryDefinition = {
 	},
 	fromLine:  signatureQueryLineParser,
 	completer: signatureQueryCompleter,
-	syntax:    '@signature [<pkg>[@<version>]] [<pkg>::<fn> | <fn>] [--param <name>[,...]] [--required <n>] [<name>(<arg>, [<role>], *) [<prop>]] [--cg] [--cg-max <n>] [--help]',
+	syntax:    '@signature [<pkg>[@<version>]] [<pkg>::<fn> | <fn>] [--param <name>[,...]] [--required <n>] [<name>(<arg>, [<role>], *) [<prop>]] [--cg] [--cg-max <n>] [--origins <fn> [<pkg>...]] [--help]',
 	schema:    Joi.object({
 		type:               Joi.string().valid('signature').required().description('The type of the query.'),
 		package:            Joi.string().optional().description('The package to inspect (glob wildcards allowed); omit for a summary of the loaded databases, or, with a function, for the attached base package exporting it, else every package.'),
@@ -372,7 +392,9 @@ export const SignatureQueryDefinition = {
 		requiredParameters: Joi.number().integer().min(0).optional().description('Keep only functions with exactly this many required (no-default) parameters, excluding `...`.'),
 		flowr:              Joi.string().optional().description('A spec over flowR\'s own built-in view: name(arg, [role], name[role], *) [prop], e.g. p*([alias]) [invisible].'),
 		callGraph:          Joi.boolean().optional().description('For a single function, also render its transitive call graph as a mermaid.live link (`--cg`).'),
-		callGraphMaxNodes:  Joi.number().min(1).optional().description(`How many nodes the rendered call graph may hold before the expansion stops (default ${DefaultCallGraphMaxNodes}, \`--cg-max <n>\`).`)
+		callGraphMaxNodes:  Joi.number().min(1).optional().description(`How many nodes the rendered call graph may hold before the expansion stops (default ${DefaultCallGraphMaxNodes}, \`--cg-max <n>\`).`),
+		origins:            Joi.boolean().optional().description('Answer where the function comes from instead: every package exporting the name and the definitions flowR has built in (`--origins`).'),
+		packages:           Joi.array().items(Joi.string()).optional().description('With `origins`, only consider these packages, every exporting package when omitted.')
 	}).description('Inspects the loaded signature database(s): loaded databases, a package, a function, or wildcard matches (optionally filtered by parameter name or required-parameter count). Names no database records are answered from flowR\'s own built-in configuration instead and marked as such.'),
 	examples: [
 		{
@@ -386,6 +408,12 @@ export const SignatureQueryDefinition = {
 			description: 'Without a package or function the answer lists the loaded signature databases.',
 			code:        'x <- 1',
 			query:       { type: 'signature' }
+		},
+		{
+			title:       'Where a function comes from',
+			description: 'With `origins`, the answer holds the packages exporting the name and the definitions flowR has built in. Here `get` comes from `base` and `config`, among others.',
+			code:        'x <- 1',
+			query:       { type: 'signature', function: 'get', origins: true }
 		}
 	],
 	flattenInvolvedNodes: (): NodeId[] => []

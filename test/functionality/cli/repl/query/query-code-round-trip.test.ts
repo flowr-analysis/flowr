@@ -19,6 +19,7 @@ const Prefixes: Partial<Record<SupportedQueryTypes, readonly string[]>> = {
 	'static-slice':         ['(1@x)'],
 	'dice':                 ['(1@x->1@x)'],
 	'location-map':         ['(1@x)'],
+	'inspect-function':     ['(1@x)'],
 	'inspect-exception':    ['(1@x)'],
 	'inspect-higher-order': ['(1@x)'],
 	'inspect-recursion':    ['(1@x)'],
@@ -28,7 +29,7 @@ const Prefixes: Partial<Record<SupportedQueryTypes, readonly string[]>> = {
 };
 
 /** The parsers reading no criteria at all, which take the code from the very first token. */
-const WithoutPrefix: readonly SupportedQueryTypes[] = ['location-map', 'inspect-exception', 'inspect-higher-order', 'inspect-recursion', 'inspect-fn-props', 'inspect-fn-guards', 'ambient-access'];
+const WithoutPrefix: readonly SupportedQueryTypes[] = ['location-map', 'inspect-function', 'inspect-exception', 'inspect-higher-order', 'inspect-recursion', 'inspect-fn-props', 'inspect-fn-guards', 'ambient-access'];
 
 describe('The repl hands every query its complete code', () => {
 	for(const [type, query] of Object.entries(SupportedQueries)) {

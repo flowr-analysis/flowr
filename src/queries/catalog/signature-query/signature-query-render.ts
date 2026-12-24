@@ -6,6 +6,7 @@ import { baseRPackages } from '../../../util/r-base-packages';
 import { claimWords, returnWords } from '../../../dataflow/fn/guards/guard-claims';
 import { mergedRelations } from '../../../dataflow/fn/guards/condition-grouping';
 import type { SignatureFunctionView, SignaturePackageView, SignatureQueryResult } from './signature-query-format';
+import type { FunctionOrigins } from './function-origin';
 import { ArgProp } from '../../../dataflow/environments/built-in-props';
 import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../../../dataflow/environments/identifier';
 
@@ -285,5 +286,31 @@ export function pushSummary(result: string[], f: OutputFormatter, out: Signature
 			}).join(', ');
 			result.push(`         ╰ ${italic(scope, f)}: ${list}`);
 		}
+	}
+}
+
+/** where a function comes from: the packages exporting it, those `asked` for that do not, and flowR's own definitions */
+export function pushFunctionOrigins(result: string[], formatter: OutputFormatter, out: FunctionOrigins, asked: readonly BrandedNamespace[] = []): void {
+	if(out.packages.length === 0 && out.builtin.length === 0) {
+		result.push(`   ╰ ${italic(`No package or built-in definition known for ${out.name}`, formatter)}`);
+		return;
+	}
+	for(const hit of out.packages) {
+		const where = hit.file ? ` ${faint(`(${hit.file}${hit.line !== undefined ? `:${hit.line}` : ''})`, formatter)}` : '';
+		const params = hit.parameters?.length ? ` ${faint(`(${hit.parameters.join(', ')})`, formatter)}` : '';
+		result.push(`   ╰ ${bold(hit.package, formatter)}${params}${hit.exported ? '' : faint(' (internal)', formatter)}${where}`);
+	}
+	for(const pkg of asked.filter(p => !out.packages.some(h => h.package === p))) {
+		result.push(`   ╰ ${italic(`No definition known in ${pkg}`, formatter)}`);
+	}
+	for(const b of out.builtin) {
+		const ns = b.namespace ? `${b.namespace}::` : '';
+		const bits = [
+			b.processor ? `processor ${b.processor}` : undefined,
+			b.evalHandler ? `eval ${b.evalHandler}` : undefined,
+			b.assumePrimitive ? 'primitive' : undefined,
+			...b.tags
+		].filter((s): s is string => s !== undefined);
+		result.push(`   ╰ ${italic('flowR built-in', formatter)} ${bold(`${ns}${out.name}`, formatter)} [${b.kind}]${bits.length ? ` ${faint(bits.join(', '), formatter)}` : ''}`);
 	}
 }

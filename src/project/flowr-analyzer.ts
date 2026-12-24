@@ -198,7 +198,7 @@ export interface ReadonlyFlowrAnalysisProvider<Parser extends KnownParser = Know
 	 * @example
 	 * ```ts
 	 * const { reconstruct } = await analyzer.query({ type: 'static-slice', criteria: ['3@x'] });
-	 * const results = await analyzer.query([{ type: 'id-map' }, { type: 'static-slice', criteria: ['3@x'] }]);
+	 * const results = await analyzer.query([{ type: 'normalized-ast' }, { type: 'static-slice', criteria: ['3@x'] }]);
 	 * const { slice } = results['static-slice'].results['3@x']; // keyed by the criteria
 	 * ```
 	 */

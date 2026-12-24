@@ -22,8 +22,9 @@ import { type ReplOutput, standardReplOutput } from './commands/repl-main';
 import type { MergeableRecord } from '../../util/objects';
 import { log, LogLevel } from '../../util/log';
 import type { FlowrConfig } from '../../config';
-import type { CommandCompletions } from './completion';
-import { SupportedQueries, type SupportedQuery } from '../../queries/query';
+import { queryAliases, SupportedQueries, type SupportedQuery } from '../../queries/query';
+import { type CommandCompletions, describeCompletion } from './completion';
+import { describeAlias } from '../../queries/query-alias';
 import { signatureCommand, replSignatureCompleter } from './commands/repl-signature';
 import type { FlowrAnalyzer } from '../../project/flowr-analyzer';
 import { matchByPrefixOrSubsequence } from '../../util/text/strings';
@@ -226,7 +227,11 @@ function replQueryCompleter(splitLine: readonly string[], startingNewArg: boolea
 	const typingName = nonEmpty.length === 1 && !startingNewArg
 		&& (!queryShorts.includes(nonEmpty[0]) || queryShorts.some(q => q.startsWith(nonEmpty[0]) && q !== nonEmpty[0]));
 	if(asking || nonEmpty.length === 0 || typingName) {
-		return { completions: queryShorts.map(q => `${q} `) };
+		const sign = asking ? '?' : '@';
+		return {
+			completions: queryShorts.map(q => `${q} `),
+			labels:      new Map(queryAliases().map(([alias, aliasOf]) => [`${sign}${alias} `, describeCompletion(`${sign}${alias} `, `alias of ${describeAlias(aliasOf)}`)]))
+		};
 	} else {
 		const q = nonEmpty[0].slice(1);
 		const queryElement = SupportedQueries[q as keyof typeof SupportedQueries] as SupportedQuery;

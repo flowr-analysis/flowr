@@ -60,7 +60,7 @@ import { DataflowAwareCfgGuidedVisitor } from '../../../control-flow/dfg-cfg-gui
 import { RUnaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-unary-op';
 import { RAccess } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RPipe } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-pipe';
-import { happensBeforeEach } from '../../../control-flow/happens-before';
+import { happensBeforeEach, reachableFrom } from '../../../control-flow/happens-before';
 import { compactRecord, nonEmpty } from '../../../util/objects';
 import { casesOf, claimsOf, conditionalClaimsOf, impliedBy, relationsOf, returnedFormalOf, returnsOf, type ClaimedName, type ClaimedRelation, type ConditionalClaim, type FormalCase, type FormalClaim, type ReturnedTerm } from './guard-claims';
 import { Record } from '../../../util/record';
@@ -1623,7 +1623,13 @@ function orderOf(this: void, run: Run): RunOrder {
 			return vertex !== undefined && !RSymbol.is(nodeOf(id, state)) && !onlyComputes(id, vertex, state);
 		}));
 	const cfg = branchPathsOf(state).controlFlow.graph;
-	return { effects, openers, effectfulDefaults, exits: new Set(exits), unsureExits, exitStep: memoize((exit: NodeId) => exitStep(exit, run)), before: (candidates, node) => happensBeforeEach(cfg, candidates, node).keys().filter(c => c !== node).toArray() };
+	/* walking back from a node no candidate reaches would take the whole control flow, for each node of the body */
+	const after = memoize((candidates: ReadonlySet<NodeId>) => reachableFrom(cfg, candidates));
+	return {
+		effects, openers, effectfulDefaults, exits:    new Set(exits), unsureExits,
+		exitStep: memoize((exit: NodeId) => exitStep(exit, run)),
+		before:   (candidates, node) => after(candidates).has(node) ? happensBeforeEach(cfg, candidates, node).keys().filter(c => c !== node).toArray() : []
+	};
 }
 
 /** Each path to the node, with what flowR cannot tell how the node is reached left without any. */

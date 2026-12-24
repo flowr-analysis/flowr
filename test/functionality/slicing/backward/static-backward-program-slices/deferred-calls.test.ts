@@ -222,7 +222,10 @@ describe('Order of side effects checked against R', withTreeSitter(parser => {
 		['a variable that may hold an environment written to', 'a <- 1\nb <- 2\nv <- 1\ne <- new.env()\nbump <- function() e$x <- 1\nv[2] <- bump()\nif (a < b) v <- 1\nlocal(x <- x + 1, envir = e)\nprint(v)'],
 		['a restart binding outside what the block binds only after it', 'b <- 2\nk <- 3\nf1 <- function() {\nwithRestarts({\nif (k < 5) invokeRestart("r", b)\na <- 4\n}, r = function(z) a <<- z)\n}\nf1()\nprint(a)'],
 		['a handler binding outside what the block binds only after the error', 'b <- 2\nk <- 3\nf1 <- function() {\ntryCatch({\nif (k < 5) stop("x")\na <- 4\n}, error = function(z) a <<- b)\n}\nf1()\nprint(a)'],
-		['a closure binding a local made after it', 'a <- 1\nf1 <- function() {\nh <- function(z) a <<- z\na <- 4\nh(3)\n}\nf1()\nprint(a)']
+		['a closure binding a local made after it', 'a <- 1\nf1 <- function() {\nh <- function(z) a <<- z\na <- 4\nh(3)\n}\nf1()\nprint(a)'],
+		['the default of a captured parameter read when the closure runs', 'mk0 <- function(s, t = s) {\nforce(s)\nfunction(m = t) m + t\n}\nb <- 2\nf0 <- mk0(b)\nb <- 3\nv <- mapply(function(x, z) x + z, b, 1)\nprint(v + f0())'],
+		['a call of a function hidden by a binding of the block', 'mk0 <- function() function() 7\nf0 <- mk0()\nf1 <- function() f0()\na <- local({\nf0 <- function() f1()\nf0()\n})\nprint(a)'],
+		['an assignment in parentheses as an operand of an own operator', 'a <- 1\nobj <- list(n = 1)\n`%o2%` <- function(x, y) {\nx <- obj$n\nx + y\n}\nf1 <- function(z) a\nl <- 1\nl$p <- (a <- 1) %o2% f1(a)\nprint(f1())']
 	];
 	for(const [name, code, dropped] of cases) {
 		assertSliceMatchesR(parser, name, code, { dropped });

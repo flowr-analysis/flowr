@@ -150,16 +150,16 @@ function appliedTaint<Domain extends AnyAbstractDomain>(call: DataflowGraphVerte
 			.map(arg => arg === EmptyArgument || arg.value === undefined ? undefined : projectArg(arg.value.info.id)));
 	}
 	const applied = appliedBuiltIns(call, ctx.dfg);
+	const returned = Dataflow.targetsOf(ctx.dfg, call.id, EdgeType.Returns);
 	/* what a fold like `Reduce` returns besides the function are the data it combines, or hands back if there is only one */
-	const folded = Dataflow.targetsOf(ctx.dfg, call.id, EdgeType.Returns).filter(id => !applied.some(fn => fn.id === id));
+	const folded = returned.filter(id => !applied.some(fn => fn.id === id));
 	const data = folded.length > 0 ? join(folded.map(projectArg)) : undefined;
 	/* a fold hands the function what the call is worth so far */
 	const project = (id: NodeId): Domain | undefined => id === call.id ? data : projectArg(id);
-	/* `do.call` returns nothing but the function's result, it is not covered (yet) */
-	const isTheCall = folded.length === 0 && Dataflow.targetsOf(ctx.dfg, call.id, EdgeType.Returns).length > 0;
-	/* the names belong to the applying call, so the function may not see which parameter they stand for */
-	const unmatched = isTheCall || applied.some(fn => fn.args.some(arg => FunctionArgument.getName(arg) !== undefined));
-	const results = unmatched ? [] : applied.map(fn => {
+	/* `do.call(f, args)` hands `f` what `args` holds, which is unknown unless the list is written out */
+	const passed = new Set(call.args.map(FunctionArgument.getReference));
+	const unwritten = applied.some(fn => returned.includes(fn.id) && fn.args.some(arg => passed.has(FunctionArgument.getReference(arg))));
+	const results = unwritten ? [] : applied.map(fn => {
 		const mappings = mapper.getMappings(fn.name).filter(m => isCallOfMapped(m.identifier, fn, ctx.dfg));
 		return resolveFnCallToTaint(fn, mappings, domain, project, ctx.dfg, ctx.context).value;
 	});

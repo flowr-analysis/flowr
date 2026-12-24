@@ -121,7 +121,8 @@ describe('Taint Analysis Normalization', () => {
 				'3@y': undefined,
 			});
 
-			testScale('do.call does not forward the scale() mapping', 'x <- do.call(scale, list(x))', { '1@x': Top });
+			testScale('do.call forwards the scale() mapping', 'x <- do.call(scale, list(x))', { '1@x': ZScore });
+			testScale('do.call with an argument list not written out', 'x <- do.call(scale, a)', { '1@x': Top });
 
 			testScale('sapply over a scaled vector does not forward the mapping into its result', `
 					x <- scale(x)

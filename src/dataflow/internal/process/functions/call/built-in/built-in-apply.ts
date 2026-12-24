@@ -179,13 +179,15 @@ function runHandedFunction<OtherInfo>(information: DataflowInformation, index: n
 
 	/* `vapply` keeps its `FUN.VALUE`, `apply` its `MARGIN` */
 	const kept: ReadonlySet<NodeId | undefined> = new Set(sig === undefined ? [] : entryPointsIn(sig.filter(([formal, prop]) => formal !== '...' && ((prop & ArgProp.Value) === 0 || isTheCall && formal === 'envir')).map(([formal]) => formal), args, processedArguments, sig));
+	const slots = sig === undefined ? [] : slotsOf(args, sig);
 	const handedOn: FunctionArgument[] = processedArguments.map((arg, i) => {
 		const counterpart = args[i];
 		if(!arg || counterpart === EmptyArgument) {
 			return EmptyArgument;
 		}
 		return {
-			name:    counterpart.name?.content,
+			/* only the names of what `...` takes reach the function, `X` of `lapply(X = x, f)` is handed on by position */
+			name:    (sig?.[slots[i]]?.[0] ?? '...') === '...' ? counterpart.name?.content : undefined,
 			valueId: counterpart.value?.info.id,
 			cds:     data.cds,
 			type:    ReferenceType.Argument,
@@ -382,10 +384,14 @@ export function callNamedFunction<OtherInfo>(
 	return [information, functionId];
 }
 
+/** The parameter of `sig` each argument fills. */
+function slotsOf<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo>[], sig: FnSig): number[] {
+	return FnSig.slots(FnSig.layout(sig), args.map(a => RArgument.isEmpty(a) || a.name === undefined ? undefined : Identifier.getName(a.name.content)));
+}
+
 /** The entry points of the arguments that fill the `formals` of `sig`. */
 function entryPointsIn<OtherInfo>(formals: readonly BrandedIdentifier[], args: readonly PotentiallyEmptyRArgument<OtherInfo>[], processed: readonly (DataflowInformation | undefined)[], sig: FnSig): NodeId[] {
-	const slots = FnSig.slots(FnSig.layout(sig), args.map(a => RArgument.isEmpty(a) || a.name === undefined ? undefined : Identifier.getName(a.name.content)));
-	return slots.flatMap((slot, i) => formals.includes(sig[slot]?.[0]) && processed[i] !== undefined ? [processed[i].entryPoint] : []);
+	return slotsOf(args, sig).flatMap((slot, i) => formals.includes(sig[slot]?.[0]) && processed[i] !== undefined ? [processed[i].entryPoint] : []);
 }
 
 /** The ids of the arguments bound to the `formal` of `sig`. */

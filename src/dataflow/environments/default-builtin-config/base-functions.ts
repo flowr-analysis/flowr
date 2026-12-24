@@ -245,14 +245,10 @@ export const BaseDefinitions = [
 	fn(base('Sys.setLanguage'), BuiltInProcName.Default,
 		{ ambient: [SetsEntry(KeyedState.Locale, 'LANGUAGE'), SetsEntry(KeyedState.Env, 'LANGUAGE')], hasUnknownSideEffects: true, props: CallProp.Invisible | CallProp.Configures, sig: sig({ '...': ArgProp.Forced }) }),
 	fn([...base('mapply'), ...pkg(PkgName.Functools, 'Mapply')], BuiltInProcName.Apply,
-		{ indexOfFunction: 0, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ FUN: ArgProp.Callee, '...': ArgProp.Value }) }),
+		{ indexOfFunction: 0, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ FUN: ArgProp.Callee, '...': ArgProp.Value, MoreArgs: ArgProp.Value, SIMPLIFY: ArgProp.Flag, 'USE.NAMES': ArgProp.Flag }) }),
 	/* `X` is turned into a list first, by its `as.list` method */
-	fn(base('lapply', 'sapply', 'vapply'), BuiltInProcName.Apply,
-		{ indexOfFunction: 1, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ X: ArgProp.Value, FUN: ArgProp.Callee, '...': ArgProp.Value }), dispatches: ['as.list', 'as.vector', 'length', 'names'] }),
-	/* `vapply` takes the shape of the result before its `...`, so naming it keeps the positions honest */
-	fn(base('vapply'), BuiltInProcName.Apply,
-		{ indexOfFunction: 1, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ X: ArgProp.Value, FUN: ArgProp.Callee, 'FUN.VALUE': ArgProp.Shape, '...': ArgProp.Value }) },
-		Overrides),
+	...([['lapply', {}, {}], ['sapply', {}, { simplify: ArgProp.Flag, 'USE.NAMES': ArgProp.Flag }], ['vapply', { 'FUN.VALUE': ArgProp.Shape }, { 'USE.NAMES': ArgProp.Flag }]] as const).map(([name, before, after]) => fn(base(name), BuiltInProcName.Apply,
+		{ indexOfFunction: 1, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, sig: sig({ X: ArgProp.Value, FUN: ArgProp.Callee, ...before, '...': ArgProp.Value, ...after }), dispatches: ['as.list', 'as.vector', 'length', 'names'] })),
 	/* what comes before the `...` is named, as only the `...` is handed on to the function */
 	fn(base('apply'), BuiltInProcName.Apply,
 		{ indexOfFunction: 2, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure, tags: [SemanticCallTag.Transforms], sig: sig({ X: ArgProp.NoDefault | ArgProp.Value, MARGIN: 0, FUN: 0, '...': 0 }) }),

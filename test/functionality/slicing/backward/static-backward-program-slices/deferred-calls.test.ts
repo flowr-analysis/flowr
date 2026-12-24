@@ -127,6 +127,8 @@ describe('Order of side effects checked against R', withTreeSitter(parser => {
 		['a promise forced before a callee writes', 'y <- 1\ng <- function() y <<- 5\nf <- function(x) { force(x); g(); x }\nr <- f(y)\nprint(r + y)'],
 		['no forcing if nothing changes', 'mk <- function(x) { force(x); function() x }\ny <- 1\nf <- mk(y)\nprint(f() + y)', 'force'],
 		['no forcing without a closure', 'f <- function(n) { m <- n + 1; k <- m; n * 2 }\nfor(i in 1:3) x <- f(i)\nprint(x)', 'm <-'],
+		['a flag sapply takes for itself', 'k <- 3\nf <- function(e, simplify = k) simplify\nr <- sapply(1, f, simplify = FALSE)\nprint(r[[1]])'],
+		['a flag mapply takes for itself', 'k <- 3\nf <- function(e, SIMPLIFY = k) SIMPLIFY\nr <- mapply(f, 1, SIMPLIFY = FALSE)\nprint(r[[1]])'],
 		['an earlier read forcing a delayed value', 'y <- 1\nu <- !interactive()\ndelayedAssign("x", y)\nif(u) x\ny <- 2\nprint(x)'],
 		['an earlier read forcing within a call', 'y <- 1\nu <- !interactive()\ndelayedAssign("x", y)\nif(u) print(x)\ny <- 2\nprint(x)'],
 		['an earlier read skipped before the write', 'y <- 1\nu <- interactive()\ndelayedAssign("x", y)\nif(u) x\ny <- 2\nprint(x)'],

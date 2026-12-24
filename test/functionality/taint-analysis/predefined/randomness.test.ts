@@ -135,11 +135,23 @@ describe('Taint Analysis Randomness', () => {
 			['sapply(rnorm(3), unknown_fn)', Top],
 			['do.call(unknown_fn, list(rnorm(3)))', Top],
 			['sapply(rnorm(3), length)', Top],
-			['lapply(X = rnorm(3), FUN = paste0, "a")', Top],
-			['mapply("+", seq_len(3), MoreArgs = list(runif(1)))', Top],
+			['lapply(X = rnorm(3), FUN = paste0, "a")', Random],
+			['mapply("+", seq_len(3), MoreArgs = list(runif(1)))', Random],
+			['lapply(X = rnorm(3), FUN = sqrt)', Random],
+			['lapply(FUN = sqrt, X = seq_len(3))', Deterministic],
+			['sapply(rnorm(3), round, digits = 2)', Random],
+			['do.call(sqrt, list(rnorm(3)))', Random],
+			['do.call(what = "sqrt", args = list(seq_len(3)))', Deterministic],
+			['do.call(sqrt, c(list(rnorm(3))))', Top],
+			['do.call(sqrt, seq_len(3))', Top],
+			['do.call(sqrt, u)', Top],
 		] as const) {
 			testRandomness(`a function applied to data in ${call}`, `x <- ${call}`, { '1@x': taint });
 		}
+		testRandomness('the data of an applying call is handed on without its name', `
+				f <- function(a, X) a
+				x <- lapply(X = rnorm(3), FUN = f)`,
+		{ '2@x': Random });
 		testRandomness('a method a built-in may dispatch to does not replace the built-in', `
 				round.i <- function(cols) { gsub("a", "b", cols) }
 				x <- rnorm(3, u)`,

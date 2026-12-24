@@ -121,6 +121,16 @@ describe('Custom Environment Slicing', { concurrent: false }, withShell(shell =>
 		);
 	});
 
+	describe('assignments given their target by a pipe', () => {
+		for(const [name, code] of [
+			['a data.table setter with more arguments', 'd <- 1\nd |> data.table::setcolorder(c("a"))\nprint(d)'],
+			['a replacement function', 'x <- 1\nk <- "a"\ny <- x |> `names<-`(k)\nprint(y)'],
+			['assign', '"x" |> assign(3)\nprint(x)']
+		] as const) {
+			assertSliced(label(name, ['pipe-and-pipe-bind']), shell, code, [`${code.split('\n').length}@print`], code, { minRVersion: MIN_VERSION_PIPE });
+		}
+	});
+
 	describe('assign and ls, piped', () => {
 		const envWithX1 = `${newEnv}\nassign("x1", 1, envir = e)`;
 		const nestedLs = 'r <- length(ls(e))';

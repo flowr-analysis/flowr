@@ -323,8 +323,12 @@ function processAssignmentTarget<OtherInfo>(
 	const source = RArgument.valueOf(effectiveArgs[1]);
 
 	/* an in-place setter of one argument, as `setDT(d)`, works on its target alone, also the one a pipe gives (`d |> setDT()`) */
+	/* the call writes what the pipe hands it, so it needs that processed as its own target */
+	if(isPipedArgument(args[0], rootId, data)) {
+		data = { ...data, pipedArgument: undefined };
+	}
 	if(source === undefined && args.length === 1 && config.inPlace && (RSymbol.is(target) || RAccess.is(target))) {
-		return processAssignmentTarget(name, [args[0], args[0]], rootId, isPipedArgument(args[0], rootId, data) ? { ...data, pipedArgument: undefined } : data, config);
+		return processAssignmentTarget(name, [args[0], args[0]], rootId, data, config);
 	}
 	if(target === undefined || source === undefined) {
 		return processAsDefault({ name, args, rootId, data }, () => `Assignment ${Identifier.toString(name.content)} has an undefined target or source, skipping`);

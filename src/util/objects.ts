@@ -296,19 +296,17 @@ export function getOnPath(obj: unknown, path: string): unknown {
  */
 export function setOnPath(obj: object, path: string, value: unknown): void {
 	const segments = pathSegments(path);
-	/* a segment naming the prototype would write into every object */
-	if(segments.some(s => s === '__proto__' || s === 'constructor' || s === 'prototype')) {
-		throw new Error(`the path '${path}' names the prototype of an object`);
-	}
 	let at = obj as Record<string | number, unknown>;
-	for(let i = 0; i < segments.length - 1; i++) {
-		const segment = segments[i];
-		if(at[segment] === undefined) {
-			at[segment] = typeof segments[i + 1] === 'number' ? [] : {};
+	for(const [i, segment] of segments.entries()) {
+		/* it would write into every object */
+		if(segment === '__proto__' || segment === 'constructor' || segment === 'prototype') {
+			throw new Error(`the path '${path}' names the prototype of an object`);
+		} else if(i === segments.length - 1) {
+			at[segment] = value;
+		} else {
+			at = (at[segment] ??= typeof segments[i + 1] === 'number' ? [] : {}) as Record<string | number, unknown>;
 		}
-		at = at[segment] as Record<string | number, unknown>;
 	}
-	at[segments[segments.length - 1]] = value;
 }
 
 /**

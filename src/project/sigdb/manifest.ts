@@ -291,7 +291,7 @@ export function defaultSigDbPaths(searchRoots?: readonly string[]): string[] {
 	// a standalone bundle is a `.sigs.ndjson` that is not a shard of a discovered manifest (`<manifest>.<shard>...`)
 	const prefixes = [...manifests.keys()].map(k => k.replace(/\.manifest\.json$/, ''));
 	function isShard(name: string): boolean {
-		const base = name.replace(new RegExp(`${SigDbExt.replace(/\./g, '\\.')}$`), '');
+		const base = name.endsWith(SigDbExt) ? name.slice(0, -SigDbExt.length) : name;
 		return prefixes.some(p => base === p || base.startsWith(p + '.'));
 	}
 	function scopeRank(name: string): number {

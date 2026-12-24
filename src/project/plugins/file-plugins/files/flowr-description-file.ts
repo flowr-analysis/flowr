@@ -147,8 +147,8 @@ function emplaceDCF(key: string, val: string, result: Map<string, string[]>) {
 
 const dcfIndentRegex = /^\s/;
 const dcfFieldRegex = /^([^\s:][^:]*):(.*)$/;
-/** a line that separates two records: empty, or the `.`-only line the format also allows */
-const dcfRecordBreakRegex = /^\s*\.?\s*$/;
+/** the lines that separate two records: empty, or the `.`-only line the format also allows */
+const DcfRecordBreaks: ReadonlySet<string> = new Set(['', '.']);
 
 /** A field of a text in the 'Debian Control Format', with the first and last line it spans (from 1). */
 export interface DCFField {
@@ -168,7 +168,7 @@ export function* dcfFields(content: string, singleRecord: boolean): Generator<DC
 	let field: DCFField | undefined;
 	/* a leading byte order mark counts as whitespace, which would make the first field a continuation line */
 	for(const [i, line] of (content.charCodeAt(0) === 0xFEFF ? content.slice(1) : content).split(/\r?\n/).entries()) {
-		const separates = !singleRecord && dcfRecordBreakRegex.test(line);
+		const separates = !singleRecord && DcfRecordBreaks.has(line.trim());
 		const [, name, value] = dcfFieldRegex.exec(line) ?? [];
 		if(field !== undefined && (separates || name !== undefined)) {
 			yield field;

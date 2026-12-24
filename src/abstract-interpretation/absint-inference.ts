@@ -99,7 +99,7 @@ interface FunctionSummary<Domains extends AbstractProduct> {
 }
 
 /** The calls that run a function they are given. */
-const AppliesFunction: readonly BuiltInProcName[] = [BuiltInProcName.Apply, BuiltInProcName.PurrrFormula];
+export const AppliesFunction: readonly BuiltInProcName[] = [BuiltInProcName.Apply, BuiltInProcName.PurrrFormula];
 
 /** Bounds the runs of one recursion, as `n` functions calling each other have `n!` call paths. */
 const MaxRecursiveRuns = 4;
@@ -783,7 +783,7 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 	}
 
 	/** The state after a call of a function named in its arguments (`sapply(x, f)`, `do.call("f", x)`), which is worth what the calls of `f` are. */
-	private returnedByApplied(call: DataflowGraphVertexArgument | undefined, state: MultiValueStateDomain<Partial<Domains>>): MultiValueStateDomain<Partial<Domains>> | undefined {
+	protected returnedByApplied(call: DataflowGraphVertexArgument | undefined, state: MultiValueStateDomain<Partial<Domains>>): MultiValueStateDomain<Partial<Domains>> | undefined {
 		if(!DfgVertex.hasAnyOrigin(call, AppliesFunction) || !DfgVertex.isFunctionCall(call) || (this.runsPerElement(call) && !this.sharesValueWithElements())) {
 			return undefined;
 		}
@@ -797,6 +797,15 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 		const returned = state.create(state.value);
 		returned.set(call.id, AbstractDomain.joinAll(applied));
 		return returned;
+	}
+
+	/** The data a call applying a function hands back as it is if there is nothing to combine, `x` for `Reduce(f, x)`. */
+	private dataHandedBack(call: DataflowGraphVertexArgument | undefined): NodeId[] {
+		if(!DfgVertex.hasAnyOrigin(call, AppliesFunction) || !DfgVertex.isFunctionCall(call)) {
+			return [];
+		}
+		const args = call.args.map(FunctionArgument.getReference);
+		return Dataflow.targetsOf(this.config.dfg, call.id, EdgeType.Returns).filter(id => args.includes(id) && this.getCallTargets(id).length === 0);
 	}
 
 	/** Whether the call may run a built-in that itself runs none of the functions the call reaches, unlike `do.call`. */
@@ -941,6 +950,11 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 
 		if(states.length === 0) {
 			return this.returnedByApplied(call, outerState);
+		}
+		for(const data of this.sharesValueWithElements() ? this.dataHandedBack(call) : []) {
+			const value = this.getAbstractValue(data, undefined, outerState);
+			known &&= value !== undefined;
+			values.push(...value === undefined ? [] : [value]);
 		}
 		/* what one of any number of runs leaves behind does not tell what all of them do */
 		if(DfgVertex.isFunctionCall(call) && this.runsPerElement(call) && !this.sharesValueWithElements()) {

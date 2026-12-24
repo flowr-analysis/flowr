@@ -112,6 +112,34 @@ describe('Taint Analysis Randomness', () => {
 				y <- ${call}`,
 			{ '2@y': Random });
 		}
+		for(const [call, taint] of [
+			['sapply(rnorm(3), sqrt)', Random],
+			['sapply(seq_len(3), sqrt)', Deterministic],
+			['sapply(seq_len(3), runif)', Random],
+			['lapply(rnorm(3), sqrt)', Random],
+			['vapply(rnorm(3), sqrt, numeric(1))', Random],
+			['Map("+", seq_len(3), rnorm(3))', Random],
+			['mapply(sqrt, rnorm(3))', Random],
+			['Reduce("+", rnorm(3))', Random],
+			['Reduce("+", seq_len(3))', Deterministic],
+			['Reduce(function(a, b) seq_len(1), seq_len(3))', Deterministic],
+			['Reduce(function(a, b) seq_len(1), rnorm(u))', Top],
+			['purrr::map(rnorm(3), sqrt)', Random],
+			['Filter(function(x) TRUE, rnorm(3))', Random],
+			['Filter(is.numeric, rnorm(3))', Random],
+			['Filter(unknown_fn, seq_len(3))', Deterministic],
+			['Find(is.numeric, rnorm(3))', Random],
+			['Find(is.null, seq_len(3), nomatch = runif(1))', Top],
+			['Position(function(x) TRUE, rnorm(3))', Top],
+			['sapply(1:3, unknown_fn)', Top],
+			['sapply(rnorm(3), unknown_fn)', Top],
+			['do.call(unknown_fn, list(rnorm(3)))', Top],
+			['sapply(rnorm(3), length)', Top],
+			['lapply(X = rnorm(3), FUN = paste0, "a")', Top],
+			['mapply("+", seq_len(3), MoreArgs = list(runif(1)))', Top],
+		] as const) {
+			testRandomness(`a function applied to data in ${call}`, `x <- ${call}`, { '1@x': taint });
+		}
 		testRandomness('a method a built-in may dispatch to does not replace the built-in', `
 				round.i <- function(cols) { gsub("a", "b", cols) }
 				x <- rnorm(3, u)`,

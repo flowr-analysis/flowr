@@ -116,9 +116,13 @@ function namesWithin<Info>(expr: NodeId, graph: DataflowGraph, idMap: AstIdMap<I
 	return names;
 }
 
-/** The functions `id` may run if it is a call. */
+/** The functions `id` may run if it is a call, which are those it was linked to, if it was. */
 function calledBy(graph: DataflowGraph, id: NodeId): readonly Required<DataflowGraphVertexFunctionDefinition>[] {
-	return DfgVertex.isFunctionCall(graph.getVertex(id)) ? [...getAllLinkedFunctionDefinitions(new Set([...Dataflow.calleeIdsOf(graph, id), ...Dataflow.nameReadsOf(id, graph)]), graph)[0]] : [];
+	if(!DfgVertex.isFunctionCall(graph.getVertex(id))) {
+		return [];
+	}
+	const callees = Dataflow.calleeIdsOf(graph, id);
+	return [...getAllLinkedFunctionDefinitions(new Set(callees.length > 0 ? callees : Dataflow.nameReadsOf(id, graph)), graph)[0]];
 }
 
 /** The variables the functions, and whatever they call, read from outside, each with the function reading it: a deferred call reads them when it is forced. */

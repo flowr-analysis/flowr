@@ -21,7 +21,8 @@ import { DescriptionFile } from '../file-plugins/flowr-analyzer-description-file
 import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RString } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
-import { RFunctionCall } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RLogical } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-logical';
+import { type PotentiallyEmptyRArgument, RFunctionCall } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../../../dataflow/environments/identifier';
 import { isBaseRPackage } from '../../../util/r-base-packages';
 import { SecureMode } from '../../../util/secure-mode';
@@ -37,8 +38,12 @@ function literalText(node: RNode<ParentInformation> | undefined): string | undef
 	return undefined;
 }
 
-/** the parameter of the loaders that names the package */
-const Package = Identifier.getName(Identifier.make('package'));
+/** the package `library(quietly = TRUE, a)` names; `character.only` takes it from a variable, whose name is no package */
+function loadedBy(args: readonly PotentiallyEmptyRArgument<ParentInformation>[]): string | undefined {
+	const loaded = RArgument.valueOf(RArgument.findNamed(args, Identifier.getName(Identifier.make('package'))) ?? args.find(RArgument.isUnnamed));
+	const only = RArgument.findNamed(args, Identifier.getName(Identifier.make('character.only')))?.value;
+	return RString.is(loaded) || only === undefined || (RLogical.is(only) && !only.content) ? literalText(loaded) : undefined;
+}
 
 /** What the code says about the packages it uses: their names, and the repositories it installs some of them from. */
 export function packagesNamedIn(ast: NormalizedAst, index = BuiltInIndex.default()): { names: Set<BrandedNamespace>, github: Map<BrandedNamespace, string> } {
@@ -61,7 +66,7 @@ export function packagesNamedIn(ast: NormalizedAst, index = BuiltInIndex.default
 			if(loaders.has(fn)) {
 				/* every one `pacman::p_load(a, b)` names, only one `library(quietly = TRUE, a)` does */
 				const every = Ambient.list(index.get(node.functionName.content)?.ambient).some(e => typeof e.member === 'object' && e.member.from === 'unnamed');
-				(every ? values : [literalText(RArgument.valueOf(RArgument.findNamed(args, Package) ?? args.find(RArgument.isUnnamed)))]).forEach(v => v !== undefined && names.add(parseGitHubRemote(v)?.repo ?? v));
+				(every ? values : [loadedBy(args)]).forEach(v => v !== undefined && names.add(parseGitHubRemote(v)?.repo ?? v));
 			}
 			if(installers.has(fn)) {
 				for(const value of values) {

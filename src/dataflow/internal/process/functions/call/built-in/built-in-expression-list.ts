@@ -53,6 +53,7 @@ import { RConstant, RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/
 import { DefaultMap, getOrSet } from '../../../../../../util/collections/defaultmap';
 import { compactRecord } from '../../../../../../util/objects';
 import { applyAmbientStateOfCalledBuiltIns, autoPrints, autoPrintsStatementsOf, mayForce, readsOfAutoPrint } from './built-in-ambient-state';
+import { hooksUnder } from '../../../../../hooks';
 import { AmbientStateName } from '../../../../../environments/ambient-state-name';
 import { Dataflow } from '../../../../../graph/df-helper';
 import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
@@ -829,7 +830,7 @@ export function processExpressionList<OtherInfo>(
 			processed.in = makeAllMaybe(processed.in, nextGraph, processed.environment, false, invertExitCds);
 			processed.unknownReferences = makeAllMaybe(processed.unknownReferences, nextGraph, processed.environment, false);
 		}
-		hooks.push(...processed.hooks);
+		hooks.push(...exitPoints.length > 0 ? hooksUnder(processed.hooks, invertExitCds) : processed.hooks);
 
 		// all inputs that have not been written until now are read!
 		const activeReads: IdentifierReference[] = [];

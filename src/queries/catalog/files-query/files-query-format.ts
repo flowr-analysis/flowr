@@ -3,7 +3,6 @@ import { bold, ColorEffect, Colors } from '../../../util/text/ansi';
 import Joi from 'joi';
 import { queryHeader } from '../../query-print';
 import type { ParsedQueryLine, QueryResults, SupportedQuery } from '../../query';
-import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { FileRole } from '../../../project/context/flowr-file';
 import { jsonReplacer } from '../../../util/json';
 import type { ReplOutput } from '../../../cli/repl/commands/repl-main';
@@ -167,8 +166,5 @@ export const FilesQueryDefinition = {
 			query:       { type: 'files', matchesPathRegex: '\\.R$' },
 			files:       [{ name: 'analysis.R', content: 'x <- 1' }, { name: 'DESCRIPTION', content: 'Package: demo\nVersion: 0.1.0' }]
 		}
-	],
-	flattenInvolvedNodes: (_: BaseQueryResult): NodeId[] => {
-		return [];
-	}
+	]
 } as const satisfies SupportedQuery<'files'>;

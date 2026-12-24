@@ -1,6 +1,6 @@
 import Joi from 'joi';
 import type { BaseQueryFormat, BaseQueryResult, BasicQueryData } from './base-query-format';
-import type { Query, SupportedQuery } from './query';
+import type { SupportedQuery } from './query';
 import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
 import { faint, type OutputFormatter } from '../util/text/ansi';
 import { queryHeader } from './query-print';
@@ -83,6 +83,6 @@ export function queryAlias<Alias extends BaseQueryFormat, Result extends BaseQue
 		}) satisfies SupportedQuery['asciiSummarizer'],
 		completer:            of.completer,
 		schema:               check ? schema.custom(check) : schema,
-		flattenInvolvedNodes: of.flattenInvolvedNodes ?? ((_: BaseQueryResult, __: readonly Query[]) => [])
+		flattenInvolvedNodes: of.flattenInvolvedNodes
 	};
 }

@@ -182,14 +182,8 @@ function badConfigValue(path: readonly string[], value: unknown, formatter: Outp
 	if(info.valids && info.valids.length > 0 && !info.valids.includes(value)) {
 		return expected(`one of ${info.valids.map(v => JSON.stringify(v)).join(', ')}`);
 	}
-	if(info.type === 'boolean' && typeof value !== 'boolean') {
-		return expected('boolean (true/false)');
-	}
-	if(info.type === 'number' && typeof value !== 'number') {
-		return expected('number');
-	}
-	if(info.type === 'string' && typeof value !== 'string') {
-		return expected('string');
+	if((info.type === 'boolean' || info.type === 'number' || info.type === 'string') && typeof value !== info.type) {
+		return expected(info.type === 'boolean' ? 'boolean (true/false)' : info.type);
 	}
 	if(info.type === 'array' && !Array.isArray(value)) {
 		return expected('list (e.g. ["a","b"])');

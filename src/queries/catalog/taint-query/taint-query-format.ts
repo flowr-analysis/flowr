@@ -180,7 +180,6 @@ export const TaintQueryDefinition = {
 			code:        'r <- runif(3)\nwrite.csv(r, "r.csv")',
 			query:       { type: 'taint', defs: ['randomness'] }
 		}
-	],
-	flattenInvolvedNodes: () => []
+	]
 } as const satisfies SupportedQuery<'taint'>;
 

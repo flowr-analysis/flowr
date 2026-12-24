@@ -5,7 +5,6 @@ import type { ArgProps } from '../../../dataflow/environments/built-in-props';
 import { queryHeader } from '../../query-print';
 import type { ShardStatus } from '../../../project/sigdb/reader';
 import Joi from 'joi';
-import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { ParsedQueryLine, QueryResults, SupportedQuery } from '../../query';
 import { italic, color, Colors } from '../../../util/text/ansi';
 import type { ReplOutput } from '../../../cli/repl/commands/repl-main';
@@ -415,6 +414,5 @@ export const SignatureQueryDefinition = {
 			code:        'x <- 1',
 			query:       { type: 'signature', function: 'get', origins: true }
 		}
-	],
-	flattenInvolvedNodes: (): NodeId[] => []
+	]
 } as const satisfies SupportedQuery<'signature'>;

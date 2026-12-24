@@ -270,6 +270,5 @@ export const ProjectQueryDefinition = {
 			query:       { type: 'project', showFiles: true },
 			files:       [{ name: 'R/demo.R', content: 'x <- 1' }, { name: 'DESCRIPTION', content: 'Package: demo\nVersion: 0.1.0' }]
 		}
-	],
-	flattenInvolvedNodes: () => []
+	]
 } as const satisfies SupportedQuery<'project'>;

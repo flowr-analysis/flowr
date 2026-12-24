@@ -19,12 +19,4 @@ export class TwoLayerCollector<Layer1 extends string, Layer2 extends string, Val
 	public get(layer1: Layer1, layer2: Layer2): Values[] | undefined {
 		return this.store.get(layer1)?.get(layer2);
 	}
-
-	public outerKeys(): Iterable<Layer1> {
-		return this.store.keys();
-	}
-
-	public innerKeys(layer1: Layer1): Iterable<Layer2> {
-		return this.store.get(layer1)?.keys() ?? [];
-	}
 }

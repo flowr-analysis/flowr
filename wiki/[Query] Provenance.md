@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-24, 11:57:53 UTC (v2.17.23), do not edit directly._
 <h2 id="Provenance Query">Provenance Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Calculate the provenance of a given variable, optionally restricted to its enveloping fdef\
@@ -21,7 +21,7 @@ Besides its `type`, the query takes:
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/provenance-query/provenance-query-format.ts#L42"><code>ProvenanceQueryResult</code></a>:
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/provenance-query/provenance-query-format.ts#L45"><code>ProvenanceQueryResult</code></a>:
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -44,7 +44,7 @@ y <- x + 1
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **provenance** (8 ms)\
+Query: **provenance** (7 ms)\
 &nbsp;&nbsp;&nbsp;╰ Provenance for 2@y\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ [Mermaid Url](https://mermaid.live/view#base64:eyJjb2RlIjoiZmxvd2NoYXJ0IFREXG4gICAgMXt7XCJgKiM5MTtSTnVtYmVyIzkzOyogKioxKipcbiAgICAgICoxLjYqICgqKmlkOiAxKiopYFwifX1cbiAgICAwW1wiYCojOTE7UlN5bWJvbCM5MzsqICoqeCoqXG4gICAgICAqMS4xKiAoKippZDogMCoqLCB2OiAxKWBcIl1cbiAgICAyW1tcImAqIzkxO1JCaW5hcnlPcCM5MzsqIGJhc2UjNTg7IzU4OyoqIzYwOyM0NTsqKlxuICAgICAgKjEuMS02KiAoKippZDogMioqKVxuICAgIGFyZzogKDAsIDEpYFwiXV1cbiAgICBidWlsdC1pbjpfNjBfLVtcImBCdWlsdC1JbjpcbiM2MDsjNDU7YFwiXVxuICAgIHN0eWxlIGJ1aWx0LWluOl82MF8tIHN0cm9rZTpncmF5LGZpbGw6Z3JheSxzdHJva2Utd2lkdGg6MnB4LG9wYWNpdHk6Ljg7XG4gICAgNChbXCJgKiM5MTtSU3ltYm9sIzkzOyogKip4KipcbiAgICAgICoyLjYqICgqKmlkOiA0KiopYFwiXSlcbiAgICA1e3tcImAqIzkxO1JOdW1iZXIjOTM7KiAqKjEqKlxuICAgICAgKjIuMTAqICgqKmlkOiA1KiopYFwifX1cbiAgICA2W1tcImAqIzkxO1JCaW5hcnlPcCM5MzsqIGJhc2UjNTg7IzU4OyoqIzQzOyoqXG4gICAgICAqMi42LTEwKiAoKippZDogNioqKVxuICAgIGFyZzogKDQsIDUpYFwiXV1cbiAgICBidWlsdC1pbjpfNDNfW1wiYEJ1aWx0LUluOlxuIzQzO2BcIl1cbiAgICBzdHlsZSBidWlsdC1pbjpfNDNfIHN0cm9rZTpncmF5LGZpbGw6Z3JheSxzdHJva2Utd2lkdGg6MnB4LG9wYWNpdHk6Ljg7XG4gICAgM1tcImAqIzkxO1JTeW1ib2wjOTM7KiAqKnkqKlxuICAgICAgKjIuMSogKCoqaWQ6IDMqKiwgdjogNilgXCJdXG4gICAgN1tbXCJgKiM5MTtSQmluYXJ5T3AjOTM7KiBiYXNlIzU4OyM1ODsqKiM2MDsjNDU7KipcbiAgICAgICoyLjEtMTAqICgqKmlkOiA3KiopXG4gICAgYXJnOiAoMywgNilgXCJdXVxuICAgIDEgLS4tPnxcImZsb3dcInwgMFxuICAgIGxpbmtTdHlsZSAwIHN0cm9rZTpncmF5LGNvbG9yOmdyYXk7XG4gICAgMCAtLT58XCJkZWZpbmVkLWJ5LCBmbG93XCJ8IDJcbiAgICAwIC0tPnxcImRlZmluZWQtYnlcInwgMVxuICAgIDIgLS0+fFwicmVhZHMsIGFyZ1wifCAxXG4gICAgMiAtLT58XCJyZXR1cm5zLCBhcmdcInwgMFxuICAgIDIgLS4tPnxcInJlYWRzLCBjYWxsc1wifCBidWlsdC1pbjpfNjBfLVxuICAgIGxpbmtTdHlsZSA1IHN0cm9rZTpncmF5O1xuICAgIDIgLS4tPnxcImZsb3dcInwgNFxuICAgIGxpbmtTdHlsZSA2IHN0cm9rZTpncmF5LGNvbG9yOmdyYXk7XG4gICAgNCAtLT58XCJyZWFkc1wifCAwXG4gICAgNCAtLi0+fFwiZmxvd1wifCA1XG4gICAgbGlua1N0eWxlIDggc3Ryb2tlOmdyYXksY29sb3I6Z3JheTtcbiAgICA1IC0uLT58XCJmbG93XCJ8IDZcbiAgICBsaW5rU3R5bGUgOSBzdHJva2U6Z3JheSxjb2xvcjpncmF5O1xuICAgIDYgLS0+fFwicmVhZHMsIGFyZ1wifCA0XG4gICAgNiAtLT58XCJyZWFkcywgYXJnXCJ8IDVcbiAgICA2IC0uLT58XCJmbG93XCJ8IDNcbiAgICBsaW5rU3R5bGUgMTIgc3Ryb2tlOmdyYXksY29sb3I6Z3JheTtcbiAgICA2IC0uLT58XCJyZWFkcywgY2FsbHNcInwgYnVpbHQtaW46XzQzX1xuICAgIGxpbmtTdHlsZSAxMyBzdHJva2U6Z3JheTtcbiAgICAzIC0tPnxcImRlZmluZWQtYnksIGZsb3dcInwgN1xuICAgIDMgLS0+fFwiZGVmaW5lZC1ieVwifCA2XG4gICAgNyAtLT58XCJyZWFkcywgYXJnXCJ8IDZcbiAgICA3IC0tPnxcInJldHVybnMsIGFyZ1wifCAzXG4gICAgNyAtLi0+fFwicmVhZHMsIGNhbGxzXCJ8IGJ1aWx0LWluOl82MF8tXG4gICAgbGlua1N0eWxlIDE4IHN0cm9rZTpncmF5OyIsIm1lcm1haWQiOiJ7XCJhdXRvU3luY1wiOnRydWV9In0=)
 
@@ -94,6 +94,6 @@ Query: **provenance** (10 ms)\
 
 <summary style="color:gray">Implementation Details</summary>
 
-The Provenance Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/provenance-query/provenance-query-format.ts#L15"><code><span title="Execute a provenance query collection, Dataflow.provenance">executeProvenanceQuery</span></code></a>.
+The Provenance Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/provenance-query/provenance-query-format.ts#L16"><code><span title="Execute a provenance query collection, Dataflow.provenance">executeProvenanceQuery</span></code></a>.
 
 </details>

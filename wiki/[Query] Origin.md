@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 14:34:09 UTC (v2.17.23), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-24, 11:57:53 UTC (v2.17.23), do not edit directly._
 <h2 id="Origin Query">Origin Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Retrieve the origin of a variable, function call, ...\
@@ -21,7 +21,7 @@ Besides its `type`, the query takes:
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/origin-query/origin-query-format.ts#L43"><code>OriginQueryResult</code></a>, made up of the types below (click one to see its definition):
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/origin-query/origin-query-format.ts#L44"><code>OriginQueryResult</code></a>, made up of the types below (click one to see its definition):
 
 ```mermaid
 classDiagram
@@ -29,7 +29,7 @@ direction LR
 class OriginQueryResult{
     results#58; Record#60;SlicingCriterion, Origin#91;#93; | undefined#62;
 }
-click OriginQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/origin-query/origin-query-format.ts#L43" ""
+click OriginQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/origin-query/origin-query-format.ts#L44" ""
 class SlicingCriterion{
     = #96;$#123;number#125;#58;$#123;number#125;$#123;FileFilterSuffix#125;#96; | #96;$#123;number#125;~$#123;n...
 }
@@ -64,7 +64,7 @@ print(x)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **origin** (5 ms)\
+Query: **origin** (10 ms)\
 &nbsp;&nbsp;&nbsp;╰ Origins for {2@x}\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ {"type":0,"id":0}
 
@@ -93,7 +93,7 @@ f()
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **origin** (5 ms)\
+Query: **origin** (8 ms)\
 &nbsp;&nbsp;&nbsp;╰ Origins for {2@f}\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ {"type":2,"id":3}, {"type":0,"id":0}
 

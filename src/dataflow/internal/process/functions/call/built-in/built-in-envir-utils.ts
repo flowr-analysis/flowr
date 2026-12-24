@@ -611,7 +611,13 @@ export function rebindAliases(environment: REnvironmentInformation, name: Identi
 export function rebindHolders(environment: REnvironmentInformation, envDef: EnvHolderDefinition, envState: REnvironmentInformation, definedAt?: NodeId): REnvironmentInformation {
 	for(const holder of holdersOf(environment, envDef)) {
 		/* a holder bound in an enclosing frame is updated there, so the write escapes the function like a `<<-` */
-		environment = REnvironment.define({ ...holder, definedAt: definedAt ?? holder.definedAt, envState, ...envDef.closureFrame ? { closureFrame: true } as const : {} }, environment.current.lookup(Identifier.getName(holder.name)) === undefined, environment);
+		const escapes = environment.current.lookup(Identifier.getName(holder.name)) === undefined;
+		const bound = Resolve.byName(holder.name, environment) ?? [];
+		environment = REnvironment.define({ ...holder, definedAt: definedAt ?? holder.definedAt, envState, ...envDef.closureFrame ? { closureFrame: true } as const : {} }, escapes, environment);
+		/* the write changes what the variable holds, not whether it may hold something else */
+		for(const other of holder.cds === undefined && bound.some(d => d.nodeId === holder.nodeId) ? bound.filter(d => d.nodeId !== holder.nodeId) : []) {
+			environment = REnvironment.define({ ...other, name: holder.name, cds: other.cds ?? [] }, escapes, environment);
+		}
 	}
 	return environment;
 }

@@ -222,15 +222,13 @@ const MaxDotsExpansions = 16;
 
 /** The dots parameter the argument hands on (`g(...)`), if it is just that. */
 function dotsHandedOnBy(arg: FunctionArgument, graph: DataflowGraph): NodeId | undefined {
-	if(arg === EmptyArgument || FunctionArgument.isNamed(arg)) {
+	const node = arg === EmptyArgument ? undefined : graph.idMap?.get(arg.nodeId);
+	if(arg === EmptyArgument || !RSymbol.is(node) || node.content !== DotsParameterName) {
 		return undefined;
 	}
-	const node = graph.idMap?.get(arg.nodeId);
-	if(!RSymbol.is(node) || node.content !== DotsParameterName) {
-		return undefined;
-	}
-	const read = Dataflow.targetsOf(graph, arg.nodeId, EdgeType.Reads);
-	return read.length === 1 && definitionOfParameter(read[0], graph) !== undefined ? read[0] : undefined;
+	/* an S3 dispatch hands on the parameter itself */
+	const [dots = arg.nodeId, other] = Dataflow.targetsOf(graph, arg.nodeId, EdgeType.Reads);
+	return other === undefined && definitionOfParameter(dots, graph) !== undefined ? dots : undefined;
 }
 
 /** The ids of the arguments handing on dots, see {@link dotsHandedOnBy}. */

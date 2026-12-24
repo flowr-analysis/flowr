@@ -73,6 +73,7 @@ function processCallOfUnknown<OtherInfo>(functionCall: RUnnamedFunctionCall<Othe
 	const { finalEnv, callArgs, remainingReadInArgs, processedArguments } = processAllArguments({
 		functionName: calledFunction,
 		args:         functionCall.arguments,
+		promised:     { by: functionRootId, args: functionCall.arguments.map(() => true) },
 		data,
 		finalGraph,
 		functionRootId

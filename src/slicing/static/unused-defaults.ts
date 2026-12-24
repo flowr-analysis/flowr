@@ -14,6 +14,7 @@ import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-f
 import { RSymbol } from '../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 import { ArgProp, CallProp } from '../../dataflow/environments/built-in-props';
+import { BuiltInProcName } from '../../dataflow/environments/built-in-proc-name';
 import { DotsParameterName } from '../../util/arg-matching';
 import { isNotUndefined } from '../../util/assert';
 import { ReachSummaries } from '../../util/fixpoint';
@@ -144,7 +145,7 @@ export class UnusedDefaults {
 			const formals = FunctionSemantics.call.sites.formals(definition).filter(isNotUndefined);
 			const bound = FunctionSemantics.call.match.toSpec(vertex.args, Object.fromEntries(formals.map(f => [f, f])));
 			/* dots may stand for any number of arguments, only one named as the formal binds no matter what they are */
-			const dots = vertex.args.some(a => this.isDots(FunctionArgument.getReference(a)));
+			const dots = vertex.args.some(a => this.standsForMany(call, FunctionArgument.getReference(a)));
 			return new Set(defaults.values().filter(({ name }) => {
 				const given = vertex.args.find(a => FunctionArgument.getId(a) === bound.get(name)?.[0]);
 				return given !== undefined && FunctionArgument.getReference(given) !== undefined && (!dots || FunctionArgument.hasName(given, name));
@@ -152,9 +153,11 @@ export class UnusedDefaults {
 		});
 	}
 
-	private isDots(arg: NodeId | undefined): boolean {
+	/** Whether the argument is `...`, or the list `do.call(f, l)` hands on without telling what it holds. */
+	private standsForMany(call: NodeId, arg: NodeId | undefined): boolean {
 		const node = arg === undefined ? undefined : this.idMap.get(arg);
-		return RSymbol.is(node) && node.content === DotsParameterName;
+		return RSymbol.is(node) && node.content === DotsParameterName || arg !== undefined && Dataflow.sourcesOf(this.graph, call, EdgeType.Returns)
+			.some(by => DfgVertex.hasOrigin(this.graph.getVertex(by), BuiltInProcName.Apply) && Dataflow.hasEdge(this.graph, by, arg, EdgeType.Argument));
 	}
 
 	/** The defaults of `fn`, none if it may evaluate them without reading their parameter. */

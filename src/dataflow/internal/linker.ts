@@ -74,21 +74,9 @@ export function findNonLocalReads(graph: DataflowGraph, ignores: ReadonlySet<Nod
 			if(ignores.has(nodeId) || (DfgVertex.isVariableDefinition(vertex) && !vertex.par)) {
 				continue;
 			}
-			/* control flow edges say nothing about what a name resolves to, so they do not count as a link */
-			let linked = false;
-			let nonLocal = false;
-			for(const [target, e] of graph.edgesFrom(nodeId)) {
-				/* a replacement target is defined by its call, it reads only the binding it replaces */
-				if(DfEdge.isOnlyControlFlow(e) || (tag === VertexType.VariableDefinition && DfEdge.includesType(e, EdgeType.DefinedBy))) {
-					continue;
-				}
-				linked = true;
-				if(DfEdge.includesType(e, EdgeType.Reads) && !defs.has(target)) {
-					nonLocal = true;
-					break;
-				}
-			}
-			if(!linked || nonLocal) {
+			/* a replacement target is defined by its call, it reads only the binding it replaces */
+			const reads = graph.edgesFrom(nodeId).entries().filter(([, e]) => DfEdge.includesType(e, EdgeType.Reads) && !(tag === VertexType.VariableDefinition && DfEdge.includesType(e, EdgeType.DefinedBy))).toArray();
+			if(reads.length === 0 || reads.some(([target]) => !defs.has(target))) {
 				nonLocalReads.push({ nodeId, name: NodeId.recoverBareName(nodeId, graph.idMap), type });
 			}
 		}
@@ -579,7 +567,7 @@ function linkFunctionCall(graph: DataflowGraph, id: NodeId, info: DataflowGraphV
 	}
 	/* a built-in reached through a variable (`p <- par; p(...)`) was not processed as that built-in */
 	const calledBuiltIns = builtIns.size > 0 ? [...builtIns] : undefined;
-	return { functionCall: id, called: [...functionDefs], propagateExitPoints, calledBuiltIns };
+	return { functionCall: id, called: [...functionDefs], propagateExitPoints, calledBuiltIns, alternatives: functionDefs.size > 1 };
 }
 
 /** An anonymous function the call `id` runs calls the free function `fnId` it reads: whether what `fnId` raises leaves the anonymous function, which a handler around the call within it prevents. */
@@ -761,12 +749,14 @@ function walkToLinkedFunctionDefinitions(functionDefinitionReadIds: ReadonlySet<
 	return found;
 }
 
-function holdsEntries(vertex: DataflowGraphVertexInfo | undefined): boolean {
-	return DfgVertex.hasOrigin(vertex, BuiltInProcName.List) || DfgVertex.hasOrigin(vertex, BuiltInProcName.Vector);
-}
-
 function subsets(node: RNode<ParentInformation> | undefined): boolean {
 	return RAccess.is(node) && node.operator === '[';
+}
+
+/** Whether the entry a list is given at `argument` is computed, so that an access naming it does not know what it holds. */
+function isComputedEntry(graph: DataflowGraph, argument: NodeId): boolean {
+	const value = RArgument.valueOf(graph.idMap?.get(argument));
+	return RAccess.is(value) || RFunctionCall.is(value);
 }
 
 /** The steps from a vertex the walk for the function definitions that reads may evaluate to has, whatever call it is in. */
@@ -805,28 +795,44 @@ function linkedStepsFrom(graph: DataflowGraph, id: NodeId, viaAccess: boolean): 
 	}
 	const named = !viaAccess && DfgVertex.isValue(vertex) ? functionsNamedBy(graph, id) : NoSteps.named;
 	/* a subset (`fs[1]`) holds entries as the list does, an element access (`fs[[1]]`, `fs$f`) the entry it names */
-	const nextViaAccess = viaAccess || (DfgVertex.hasOrigin(vertex, BuiltInProcName.Access) && !subsets(graph.idMap?.get(id)));
+	const combines = DfgVertex.hasOrigin(vertex, BuiltInProcName.Vector);
+	const nextViaAccess = (viaAccess && !combines) || (DfgVertex.hasOrigin(vertex, BuiltInProcName.Access) && !subsets(graph.idMap?.get(id)));
 	const isSkipType = DfgVertex.isFunctionCall(vertex);
 	/* a list handed on as a whole yields its entries, an access the one it names, other replacements keep the target (`environment(f) <- e`) */
 	const replaces = DfgVertex.isVariableDefinition(vertex) && vertex.par && !nextViaAccess && graph.idMap?.get(id)?.info.role !== RoleInParent.Accessed;
-	const handedBack = !viaAccess && holdsEntries(vertex) ? EdgeType.Returns | EdgeType.Argument : EdgeType.Returns;
+	const isList = DfgVertex.hasOrigin(vertex, BuiltInProcName.List);
+	const handedBack = combines || (isList && !viaAccess) ? EdgeType.Returns | EdgeType.Argument : EdgeType.Returns;
 	let returns: NodeId[] | undefined;
 	const follows: NodeId[] = [];
 	let onCall: Map<NodeId, number> | undefined;
 	/* an edge stating only a side effect on a call is neither handed back nor followed */
 	for(const [target, e] of graph.edgesBeyondSideEffects(id)) {
-		if(DfEdge.includesType(e, handedBack)) {
+		if(DfEdge.includesType(e, handedBack) || (viaAccess && isList && DfEdge.includesType(e, EdgeType.Argument) && isComputedEntry(graph, target))) {
 			(returns ??= []).push(target);
 		} else if(!isSkipType && returns === undefined && DfEdge.includesType(e, ValueFlowBits) && DfEdge.doesNotIncludeType(e, replaces ? EdgeType.SideEffectOnCall | EdgeType.DefinedBy : EdgeType.SideEffectOnCall)) {
 			if(DfEdge.includesType(e, EdgeType.DefinedByOnCall)) {
 				(onCall ??= new Map()).set(target, follows.length);
 			}
 			follows.push(target);
+		} else if(isSkipType && DfEdge.includesType(e, EdgeType.Reads) && DfEdge.doesNotIncludeType(e, EdgeType.Calls) && DfgVertex.isFunctionDefinition(graph.getVertex(target))) {
+			/* a built-in like `setNames(fs, n)` may hand on the functions it reads but does not call */
+			follows.push(target);
 		}
 	}
 	/* only a call into a body binds parameters, a built-in hands back what it is given in the same context */
 	const others = onCall === undefined ? NoSteps.others : follows.keys().filter(at => !onCall.has(follows[at])).toArray();
 	return { named, returns, follows, onCall: onCall ?? NotOnCall, others, call: DfgVertex.isFunctionCall(vertex) && !vertex.onlyBuiltin ? id : undefined, viaAccess: nextViaAccess };
+}
+
+/** What names the function `call` runs: the call itself, or what a computed callee evaluates to (`(f)()`). */
+export function calleeNamesOf(call: DataflowGraphVertexFunctionCall, graph: DataflowGraph): readonly Pick<IdentifierReference, 'nodeId' | 'name'>[] {
+	const node = graph.idMap?.get(call.id);
+	if(!RFunctionCall.isUnnamed(node)) {
+		return [{ nodeId: call.id, name: call.name }];
+	}
+	const evaluated = new Set([node.calledFunction.info.id]);
+	evaluated.forEach(id => Dataflow.targetsOf(graph, id, EdgeType.Returns).forEach(t => evaluated.add(t)));
+	return [...evaluated].map(id => graph.idMap?.get(id)).filter(RSymbol.is).map(n => ({ nodeId: n.info.id, name: n.content }));
 }
 
 /** The arguments the call passes. */
@@ -873,7 +879,7 @@ function boundBy(passed: ReadonlySet<NodeId>, onCall: ReadonlyMap<NodeId, number
 
 function isHeld(graph: DataflowGraph, id: NodeId): boolean {
 	return graph.edgesTo(id).entries().some(([by, e]) => DfEdge.includesType(e, EdgeType.DefinedBy | EdgeType.DefinedByOnCall | EdgeType.Returns)
-		|| (DfEdge.includesType(e, EdgeType.Argument) && holdsEntries(graph.getVertex(by)))
+		|| (DfEdge.includesType(e, EdgeType.Argument) && DfgVertex.hasAnyOrigin(graph.getVertex(by), [BuiltInProcName.List, BuiltInProcName.Vector]))
 		|| (DfEdge.includesType(e, EdgeType.Reads) && RArgument.is(graph.idMap?.get(by)) && isHeld(graph, by)));
 }
 

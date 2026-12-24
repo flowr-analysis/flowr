@@ -947,6 +947,10 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 		information.environment = REnvironment.define(frame, information.environment.current.lookup(Identifier.getName(frame.name)) === undefined, information.environment);
 	}
 	information.environment = identifyHeld(information.environment, copied);
+	if(sourceArg.exitPoints.some(e => e.type !== ExitPointType.Default) && sourceArg.out.some(o => o.name !== undefined && writeNodes.some(w => w.name === o.name))) {
+		/* `x <- { x <- 1; if(u) break; 2 }` may leave before the outer write */
+		information.environment = REnvironment.append(sourceArg.environment, information.environment);
+	}
 
 	for(const extra of extraArgs) {
 		information.graph.addEdge(rootId, extra.entryPoint, EdgeType.Reads);

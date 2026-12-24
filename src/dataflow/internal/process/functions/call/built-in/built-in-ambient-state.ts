@@ -265,7 +265,7 @@ function* ambientDefinitionsBetween(after: REnvironmentInformation, before: REnv
 /** Ambient writes stay out of `out` (see {@link withAccess}), so a part that only maybe runs marks its writes as maybe in `target` here. */
 export function makeAmbientWritesMaybe(after: REnvironmentInformation, before: REnvironmentInformation, target: REnvironmentInformation, cds: readonly ControlDependency[]): void {
 	for(const [name, nodeId] of ambientDefinitionsBetween(after, before, true)) {
-		applyCdsToDefinitions(target, name, ReferenceType.Variable, Resolve.byName(name, target) ?? [], nodeId, cds);
+		applyCdsToDefinitions(target, name, nodeId, cds);
 	}
 }
 

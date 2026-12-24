@@ -175,6 +175,7 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 			}
 		}
 	}
+	const writtenBy = memoize((fn: NodeId) => Dataflow.sourcesOf(graph, fn, EdgeType.Calls).flatMap(c => Dataflow.sourcesOf(graph, c, EdgeType.SideEffectOnCall)));
 	for(const [fn] of graph.verticesOfType(VertexType.FunctionDefinition)) {
 		const definition = idMap.get(fn);
 		for(const parameter of RFunctionDefinition.is(definition) ? definition.parameters : []) {
@@ -186,6 +187,11 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 			for(const read of reads) {
 				const name = DfgVertex.isUse(graph.getVertex(read)) ? nameOf(read) : undefined;
 				if(name !== undefined) {
+					/* the body may call a function writing it before it forces the default, unless the function binds the name itself */
+					const own = Dataflow.targetsOf(graph, read, EdgeType.Reads).some(t => RNode.strictlyEnclosingFunction(t, idMap) === fn);
+					for(const write of own ? [] : writtenBy(fn).filter(w => nameOf(w) === name)) {
+						graph.addEdge(read, write, EdgeType.Reads);
+					}
 					(order ??= new PromiseOrder(graph, idMap)).settleDefault(fn, parameter.name.info.id, read, name);
 				}
 			}
@@ -213,7 +219,7 @@ function keepForcedBefore(graph: DataflowGraph, idMap: AstIdMap): (parameters: r
 		const seen = writes.length === 0 ? closuresLinked : new Set<NodeId>();
 		const todo = [...parameters];
 		for(let parameter = todo.pop(); parameter !== undefined; parameter = todo.pop()) {
-			const fn = seen.has(parameter) ? undefined : RNode.strictlyEnclosingFunction(parameter, idMap);
+			const fn = seen.has(parameter) ? undefined : RRole.functionOfParameter(parameter, idMap);
 			const definition = fn === undefined ? undefined : idMap.get(fn);
 			seen.add(parameter);
 			if(!RFunctionDefinition.is(definition)) {

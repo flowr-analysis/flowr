@@ -191,7 +191,8 @@ function runHandedFunction<OtherInfo>(information: DataflowInformation, index: n
 			valueId: counterpart.value?.info.id,
 			cds:     data.cds,
 			type:    ReferenceType.Argument,
-			nodeId:  arg.entryPoint
+			/* `args = list(1)` hands on the list */
+			nodeId:  isTheCall && counterpart.value ? counterpart.value.info.id : arg.entryPoint
 		};
 	}).filter((_, i) => !functions.includes(i) && !kept.has(processedArguments[i]?.entryPoint));
 	/* `do.call(f, list(a, b))` passes `a` and `b` to `f` as separate arguments */

@@ -288,7 +288,7 @@ export function includeCalleesOfDefinition(fnDefId: NodeId, graph: DataflowGraph
 
 /** Whether `target` is a branch the reconstruction can leave out of the construct `from`, and which does not jump away from it. A call is printed with its arguments as written, but for the blocks among them. */
 function isBranchCompleting(target: NodeId, from: NodeId, graph: DataflowGraph): boolean {
-	return (RIfThenElse.is(graph.idMap?.get(from)) || RExpressionList.is(graph.idMap?.get(target))) && Dataflow.hasEdge(graph, target, from, EdgeType.FlowEdge);
+	return (RIfThenElse.is(graph.idMap?.get(from)) || RExpressionList.isBlock(graph.idMap?.get(target))) && Dataflow.hasEdge(graph, target, from, EdgeType.FlowEdge);
 }
 
 const PotentialFollowOnReturn = EdgeType.DefinesOnCall | EdgeType.DefinedByOnCall | EdgeType.Argument;

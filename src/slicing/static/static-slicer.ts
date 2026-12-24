@@ -751,14 +751,11 @@ function extendSlices(results: ReadonlySet<NodeId>, ast: AstIdMap): Set<NodeId> 
  * This describes vertices that might be added *if* another path reaches them.
  */
 export function updatePotentialAddition(queue: VisitingQueue, id: NodeId, target: NodeId, baseEnvironment: REnvironmentInformation, envFingerprint: string): void {
-	const n = queue.potentialAdditions.get(target);
-	if(n) {
-		const [addedBy, { baseEnvironment, onlyForSideEffects }] = n;
-		if(addedBy !== id) {
-			queue.add(target, baseEnvironment, envFingerprint, onlyForSideEffects);
-			queue.potentialAdditions.delete(target);
-		}
-	} else {
+	const first = queue.potentialAdditions.get(target);
+	if(first === undefined) {
 		queue.potentialAdditions.set(target, [id, { id: target, baseEnvironment, envFingerprint, onlyForSideEffects: false }]);
+	} else if(first[0] !== id) {
+		queue.add(target, first[1].baseEnvironment, first[1].envFingerprint, false);
+		queue.potentialAdditions.delete(target);
 	}
 }

@@ -89,9 +89,12 @@ export const BaseDefinitions = [
 	fn(base('file.path'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, ambient: ReadsNumberFormat, sig: sig({ '...': Forced.Value, fsep: Forced.Value }), dispatches: ['as.character', 'as.vector'] },
 		{ assumePrimitive: true, evalHandler: BuiltInEvalName.StringFn }),
 	/* `x` carries the data, whatever follows only tunes the result */
-	fn([...Identifier.fromAll(PkgName.Base, ['mean', /* running summaries & reordering */ 'cumsum', 'cumprod', 'cummax', 'cummin', 'diff', 'sort', 'rev', 'unique', 'duplicated',
-		/* coercion */ 'as.matrix', 'as.data.frame', 'as.factor', 'as.raw', 'as.list', 'as.array', 'factor', 'as.ordered']), ...utils('head', 'tail'), ...stats('var', 'sd',
+	fn([...Identifier.fromAll(PkgName.Base, ['mean', /* running summaries & reordering */ 'cumsum', 'cumprod', 'cummax', 'cummin', 'diff', 'sort', 'duplicated',
+		/* coercion */ 'as.matrix', 'as.data.frame', 'as.factor', 'as.raw', 'as.array', 'factor', 'as.ordered']), ...stats('var', 'sd',
 		'median', 'quantile')], BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: SigXDots }, Primitive),
+	/* they hand on the entries of `x`, just as `c` does */
+	fn([...base('rev', 'unique', 'unlist', 'as.list'), ...utils('head', 'tail')], BuiltInProcName.DefaultReadAllArgs, { useAsProcessor: BuiltInProcName.Vector, props: CallProp.Pure, sig: SigXDots }, Primitive),
+	fn(base('rep', 'append'), BuiltInProcName.DefaultReadAllArgs, { useAsProcessor: BuiltInProcName.Vector, props: CallProp.Pure }, Primitive),
 	/* a number or a logical carries none of the text it was converted from */
 	fn(base('as.integer', 'as.logical', 'as.numeric', 'as.double', 'as.complex', 'as.single'), BuiltInProcName.DefaultReadAllArgs,
 		{ props: CallProp.Pure, tags: [SemanticCallTag.Narrows], sig: SigXDots }, Primitive),
@@ -114,9 +117,9 @@ export const BaseDefinitions = [
 		Primitive),
 	fn(base('vector'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ mode: Forced.Flag, length: Forced.Value }) }, Primitive),
 	fn(base('mat.or.vec'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ nr: Forced.Value, nc: Forced.Value }) }, Primitive),
-	fn(base('as.vector'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ x: Forced.Value, mode: Forced.Flag }) }, Primitive),
-	fn(base('unname'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ obj: Forced.Value, force: Forced.Flag }), dispatches: ['names<-', 'dimnames<-'] }, Primitive),
-	fn(base('rep_len'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ x: Forced.Value, 'length.out': Forced.Value }) }, Primitive),
+	fn(base('as.vector'), BuiltInProcName.DefaultReadAllArgs, { useAsProcessor: BuiltInProcName.Vector, props: CallProp.Pure, sig: sig({ x: Forced.Value, mode: Forced.Flag }) }, Primitive),
+	fn(base('unname'), BuiltInProcName.DefaultReadAllArgs, { useAsProcessor: BuiltInProcName.Vector, props: CallProp.Pure, sig: sig({ obj: Forced.Value, force: Forced.Flag }), dispatches: ['names<-', 'dimnames<-'] }, Primitive),
+	fn(base('rep_len'), BuiltInProcName.DefaultReadAllArgs, { useAsProcessor: BuiltInProcName.Vector, props: CallProp.Pure, sig: sig({ x: Forced.Value, 'length.out': Forced.Value }) }, Primitive),
 	/* two data arguments, under the names R gives them */
 	fn(base('xor', 'crossprod', 'tcrossprod', 'union'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: SigXY }, Primitive),
 	/* both return on a `NULL` as `x` without looking at `y` */
@@ -140,7 +143,7 @@ export const BaseDefinitions = [
 		Primitive),
 	fn(base('endsWith'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], sig: sig({ x: Forced.Value, suffix: Forced.Value }) }, Primitive),
 	/* the rest of the pure computations, where no single shape fits */
-	fn([...Identifier.fromAll(PkgName.Base, ['rep', 'rep.int', 'seq.int', 'append', 'complex', 'matrix', 'array', 'prop.table', 'colSums', 'rowSums', 'colMeans', 'rowMeans',
+	fn([...Identifier.fromAll(PkgName.Base, ['rep.int', 'seq.int', 'complex', 'matrix', 'array', 'prop.table', 'colSums', 'rowSums', 'colMeans', 'rowMeans',
 		'det', 'eigen', 'aperm', /* string */ 'grep', 'substr', 'substring', 'strsplit', 'strrep', 'chartr', 'strtoi', 'shQuote', 'regexpr', 'gregexpr', 'regexec', 'format',
 		/* regmatches yields a substring of its subject, so what flows in flows out */ 'regmatches']), ...stats('cor', 'cov', 'xtabs')], BuiltInProcName.DefaultReadAllArgs,
 	{ props: CallProp.Pure }, Primitive),

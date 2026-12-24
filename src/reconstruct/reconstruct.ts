@@ -194,11 +194,6 @@ function evaluatesToRhs(n: RBinaryOp<ParentInformation> | RPipe<ParentInformatio
 	return info?.usedAs === OperatorUsedAs.Assignment && info.stringUsedInRAst !== RawRType.RightAssign;
 }
 
-/** whether `code` still says all of `n`, however it is spaced */
-function isWhole(code: Code, n: RNodeWithParent): boolean {
-	return prettyPrintCodeToString(code).replace(/\s/g, '') === reconstructableSource(n).replace(/\s/g, '');
-}
-
 /** what a replacement like `names(x)[i] <- v` assigns to, here `x` */
 function replacementRoot(target: RNode<ParentInformation>): RNode<ParentInformation> {
 	const inner = RAccess.is(target) ? target.accessed
@@ -208,20 +203,22 @@ function replacementRoot(target: RNode<ParentInformation>): RNode<ParentInformat
 
 function reconstructBinaryOp(n: RBinaryOp<ParentInformation> | RPipe<ParentInformation>, lhs: Code, rhs: Code, config: ReconstructionConfiguration): Code {
 	const info = RPipe.is(n) ? undefined : RBinaryOp.getOperatorInfo(n);
-	if(info?.usedAs === OperatorUsedAs.Assignment) {
-		const toRight = info.stringUsedInRAst === RawRType.RightAssign;
-		const target = toRight ? n.rhs : n.lhs;
-		if(RAccess.is(target) || RFunctionCall.is(target)) {
-			/* the parts of a replacement only mean the same together */
-			if(isSelected(config, replacementRoot(target))) {
-				if(!isWhole(lhs, n.lhs) || !isWhole(rhs, n.rhs)) {
-					return foldToConst(n);
-				}
-			} else if(lhs.length > 0 && rhs.length > 0 && !isSelected(config, n)) {
-				/* without its target, only the effects remain, R evaluates the value before the index */
-				return asBlock(toRight ? [...lhs, ...rhs] : [...rhs, ...lhs]);
-			}
+	const assigns = info?.usedAs === OperatorUsedAs.Assignment;
+	const toRight = info?.stringUsedInRAst === RawRType.RightAssign;
+	const target = toRight ? n.rhs : n.lhs;
+	const replaces = assigns && (RAccess.is(target) || RFunctionCall.is(target));
+	if(replaces && isSelected(config, replacementRoot(target))) {
+		/* the parts of a replacement only mean the same together */
+		if(lhs.length === 0 || rhs.length === 0) {
+			return foldToConst(n);
+		} else if(toRight) {
+			rhs = foldToConst(target);
+		} else {
+			lhs = foldToConst(target);
 		}
+	} else if(lhs.length > 0 && rhs.length > 0 && (replaces || !assigns) && !RPipe.is(n) && !isSelected(config, n)) {
+		/* only the effects of the operands remain, R evaluates the value of an assignment before its target */
+		return asBlock(assigns && !toRight ? [...rhs, ...lhs] : [...lhs, ...rhs]);
 	}
 	if(lhs.length === 0 || rhs.length === 0) {
 		// dropping the lhs is only sound if the operator evaluates to its rhs, otherwise we have to keep the operation

@@ -191,10 +191,9 @@ export function processPipe<OtherInfo>(
 	const secondArgument = processedArguments[1];
 
 	// If requested, return the lhs value (tee/TPipe semantics): add a Returns edge to the lhs entry
-	if(firstArgument && returnLhs) {
-		information.graph.addEdge(rootId, firstArgument.entryPoint, EdgeType.Returns);
-	} else if(secondArgument && !returnLhs) {
-		information.graph.addEdge(rootId, secondArgument.entryPoint, EdgeType.Returns);
+	const returned = returnLhs ? firstArgument : secondArgument;
+	if(returned) {
+		information.graph.addEdge(rootId, returned.entryPoint, EdgeType.Returns);
 	}
 
 	const uniqueIn = unionByNodeId(information.in, firstArgument?.in);

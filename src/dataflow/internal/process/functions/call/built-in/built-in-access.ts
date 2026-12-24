@@ -21,21 +21,6 @@ import { Resolve } from '../../../../../environments/resolve-helper';
 import { resolveConstructorInstanceEnvState } from './built-in-class-generator';
 import { resolveListToEnvState } from './built-in-list';
 
-interface TableAssignmentProcessorMarker {
-	definitionRootNodes: NodeId[]
-}
-
-function tableAssignmentProcessor<OtherInfo>(
-	name: RSymbol<OtherInfo & ParentInformation>,
-	args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[],
-	rootId: NodeId,
-	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
-	outInfo: TableAssignmentProcessorMarker
-): DataflowInformation {
-	outInfo.definitionRootNodes.push(rootId);
-	return processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.TableAssignment }).information;
-}
-
 /** Processes different types of access operations. e.g. `a[i] a$foo a[[i]] a@foo`. */
 export function processAccess<OtherInfo>(
 	name: RSymbol<OtherInfo & ParentInformation>,
@@ -54,7 +39,7 @@ export function processAccess<OtherInfo>(
 		// in this case we may be within a pipe
 		fnCall = processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.Access });
 	} else if(config.treatIndicesAsString) {
-		fnCall = processStringBasedAccess<OtherInfo>(args, data, name, rootId);
+		fnCall = processKnownFunctionCall({ name, args: symbolArgumentsToStrings(args), rootId, data, origin: BuiltInProcName.Access });
 	} else {
 		/* within an access operation which treats its fields, we redefine the table assignment ':=' as a trigger if this is to be treated as a definition */
 		// do we have a local definition that needs to be recovered?
@@ -120,15 +105,18 @@ function processNumberBasedAccess<OtherInfo>(
 	rootId: NodeId,
 	head: RArgument<OtherInfo & ParentInformation>,
 ) {
-	const outInfo = { definitionRootNodes: [] };
+	const definitionRootNodes: NodeId[] = [];
 	const tableAssignId = NodeId.toBuiltIn(':=-table');
 	const bound = new Map<BrandedIdentifier, IdentifierDefinition[]>([[':=', [{
 		type:      ReferenceType.BuiltInFunction,
 		definedAt: tableAssignId,
 		cds:       undefined,
-		processor: (name, args, rootId, data) => tableAssignmentProcessor(name, args, rootId, data, outInfo),
-		name:      ':=',
-		nodeId:    tableAssignId
+		processor: (name, args, rootId, data) => {
+			definitionRootNodes.push(rootId);
+			return processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.TableAssignment }).information;
+		},
+		name:   ':=',
+		nodeId: tableAssignId
 	}]]]);
 	const dot = listAliasOfDataTable(data.environment);
 	if(dot !== undefined) {
@@ -152,8 +140,8 @@ function processNumberBasedAccess<OtherInfo>(
 		}
 	}
 	const table = head.value;
-	if(table && outInfo.definitionRootNodes.length > 0) {
-		markInPlaceChange(fnCall.information, table, outInfo.definitionRootNodes, rootId, data);
+	if(table && definitionRootNodes.length > 0) {
+		markInPlaceChange(fnCall.information, table, definitionRootNodes, rootId, data);
 	}
 
 	return fnCall;
@@ -179,14 +167,4 @@ export function symbolArgumentsToStrings<OtherInfo>(args: readonly PotentiallyEm
 		}
 	}
 	return newArgs;
-}
-
-/** Processes different types of string-based access operations. e.g. `a$foo a@foo`. */
-function processStringBasedAccess<OtherInfo>(
-	args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[],
-	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
-	name: RSymbol<OtherInfo & ParentInformation>,
-	rootId: NodeId
-) {
-	return processKnownFunctionCall({ name, args: symbolArgumentsToStrings(args), rootId, data, origin: BuiltInProcName.Access });
 }

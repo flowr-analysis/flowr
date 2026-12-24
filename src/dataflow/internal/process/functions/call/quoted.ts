@@ -250,8 +250,7 @@ export const Quoted = {
 	}
 } as const;
 
-export
-interface CapturedExpression {
+export interface CapturedExpression {
 	readonly expr: NodeId
 	/** the capturing call, whose scope encloses `expr` */
 	readonly at:   NodeId
@@ -425,8 +424,7 @@ export function namesSpelledIn(code: string, bound: readonly BrandedIdentifier[]
 /** The names that code flowR does not know may mention by what the calls of the function around it hand over: `v` for `f <- function(n) eval(parse(text = paste0(n, " + 1"))); f("v")`. */
 function namesHandedTo(graph: DataflowGraph, call: DataflowGraphVertexFunctionCall, idMap: AstIdMap, bindings: NodesByName): IdentifierReference[] {
 	const within = RNode.strictlyEnclosingFunction(call.id, idMap);
-	const argument = call.args.find(a => !FunctionArgument.isEmpty(a));
-	const code = argument === undefined ? undefined : FunctionArgument.getReference(argument);
+	const code = FunctionArgument.getReference(call.args.find(FunctionArgument.isNotEmpty) ?? EmptyArgument);
 	if(within === undefined || code === undefined) {
 		return [];
 	}
@@ -594,8 +592,7 @@ function forgetStateWrites(graph: DataflowGraph, id: NodeId, evaluatedElsewhere:
 
 /** The captures the first argument of an evaluating call may carry. */
 function sourcesHandedTo<Info>(graph: DataflowGraph, call: DataflowGraphVertexFunctionCall, idMap: AstIdMap<Info & ParentInformation>): readonly CapturedExpression[] {
-	const argument = call.args.find(a => !FunctionArgument.isEmpty(a));
-	const reference = argument === undefined ? undefined : FunctionArgument.getReference(argument);
+	const reference = FunctionArgument.getReference(call.args.find(FunctionArgument.isNotEmpty) ?? EmptyArgument);
 	const node = reference === undefined ? undefined : idMap.get(reference);
 	const value = RArgument.is(node) ? node.value?.info.id : reference;
 	return value === undefined ? [] : Quoted.sourcesOf(graph, value);

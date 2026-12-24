@@ -561,7 +561,12 @@ function tryRouteFieldEnvAssign<OtherInfo>(
 		/* `e$f <- v` with `e` the global frame (`e <- globalenv()`, or `environment()` at the top level) or that of a function around (`e <- parent.env(environment())`) is `f <<- v` */
 		normalResult.graph.addEdge(normalResult.entryPoint, envirResolution.envirNodeId, EdgeType.Reads);
 		if(data.environment.level > 0) {
-			markSuperAssigning(normalResult.graph, normalResult.entryPoint, fieldNode.info.id);
+			/* marked as binding the field as `<<-` does, so the closures around link it as they link a super assignment, see `Dataflow.superAssigns` */
+			const call = normalResult.graph.getVertex(normalResult.entryPoint);
+			if(DfgVertex.isFunctionCall(call) && call.origin !== 'unnamed') {
+				call.origin = [...call.origin, BuiltInProcName.SuperAssignment];
+				normalResult.graph.addEdge(normalResult.entryPoint, fieldNode.info.id, EdgeType.Returns);
+			}
 		}
 		noteOwnMethod(fieldName, normalResult.environment, data.ctx);
 		return { ...normalResult, environment: REnvironment.define(fieldDef, true, normalResult.environment) };
@@ -594,15 +599,6 @@ function tryRouteFieldEnvAssign<OtherInfo>(
 	const environment = REnvironment.define(updatedEnvDef, false, strippedEnv);
 	const alone = updatedEnvDef.envId === undefined || newEnvState.current.list === true;
 	return { ...normalResult, environment: alone ? environment : rebindHolders(environment, updatedEnvDef, newEnvState, rootId) };
-}
-
-/** Marks the replacement `call` as binding `target` as `<<-` does, so the closures around link it as they link a super assignment (see {@link Dataflow.superAssigns}). */
-function markSuperAssigning(graph: DataflowGraph, call: NodeId, target: NodeId): void {
-	const vertex = graph.getVertex(call);
-	if(DfgVertex.isFunctionCall(vertex) && vertex.origin !== 'unnamed') {
-		vertex.origin = [...vertex.origin, BuiltInProcName.SuperAssignment];
-		graph.addEdge(call, target, EdgeType.Returns);
-	}
 }
 
 /** When `config.environmentArg` (e.g. `'envir'` for `assign`) resolves to a variable with a tracked {@link InGraphIdentifierDefinition#envState}, routes the written definitions there instead of the current scope; returns `undefined` if not possible. */

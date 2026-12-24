@@ -380,7 +380,7 @@ export function attachLibrary(pack: BrandedNamespace, dependency: Readonly<Packa
 /** {@link attachLibrary}; `attaching` holds the packages already being attached, which closes a `Depends` cycle */
 function attachPackage(pack: BrandedNamespace, dependency: Readonly<Package> | undefined, envInfo: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext, spec: AttachSpec, loadedAt: NodeId | undefined, cds: readonly ControlDependency[] | undefined, attaching: ReadonlySet<BrandedNamespace>): REnvironmentInformation {
 	if(dependency?.namespaceInfo !== undefined) {
-		return attachResolved(dependency, envInfo, ctx, spec, loadedAt, attaching, cds);
+		return attachDependencyToEnvironment(dependency, envInfo, ctx, spec, loadedAt, attaching, cds);
 	}
 	if(ctx.env.statedFor(pack) !== undefined) {
 		return attachStatedDefinitions(pack, envInfo, ctx, spec, undefined, loadedAt, cds);
@@ -536,14 +536,10 @@ function exportDefinition(pack: BrandedNamespace, exp: AttachedExport, ctx: Read
 
 /**
  * Attaches `dependency`'s exports at `spec`'s {@link AttachSpec#pos|search position} (below global by default) and
- * returns the enriched environment (graph untouched). Used by `library()`, `import::from`, `box::use`, `requireNamespace`, and transitive side-effect propagation.
+ * returns the enriched environment (graph untouched). Used by `library()`, `import::from`, `box::use`, `requireNamespace`, and transitive side-effect propagation;
+ * see {@link attachPackage} for `attaching`.
  */
-export function attachDependencyToEnvironment(dependency: Readonly<Package>, envInfo: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext, spec: AttachSpec = {}, definedAt?: NodeId): REnvironmentInformation {
-	return attachResolved(dependency, envInfo, ctx, spec, definedAt, new Set(), undefined);
-}
-
-/** {@link attachDependencyToEnvironment}, see {@link attachPackage} for `attaching` */
-function attachResolved(dependency: Readonly<Package>, envInfo: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext, spec: AttachSpec, definedAt: NodeId | undefined, attaching: ReadonlySet<BrandedNamespace>, cds: readonly ControlDependency[] | undefined): REnvironmentInformation {
+function attachDependencyToEnvironment(dependency: Readonly<Package>, envInfo: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext, spec: AttachSpec, definedAt: NodeId | undefined, attaching: ReadonlySet<BrandedNamespace> = new Set(), cds?: readonly ControlDependency[]): REnvironmentInformation {
 	const pack = dependency.name;
 	if(isAttached(envInfo.current, pack, spec.namespaceOnly, cds)) {
 		return envInfo;

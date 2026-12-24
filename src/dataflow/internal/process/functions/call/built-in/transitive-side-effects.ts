@@ -387,8 +387,6 @@ function evaluatesInOrder(call: NodeId, graph: DataflowGraph): boolean {
 
 /** Links the reads running after a call to what its callees write (`<<-`, `assign`) in a frame the reads see. */
 class WritesOfCalls {
-	private readonly graph:   DataflowGraph;
-	private readonly idMap:   AstIdMap;
 	private readonly byName:  DefaultMap<BrandedIdentifier, NodeId[]>;
 	private readonly scopeOf: (id: NodeId) => NodeId | undefined;
 	private readonly frameOf: (def: NodeId) => NodeId | undefined;
@@ -397,9 +395,7 @@ class WritesOfCalls {
 	/** the reads in each function, and those it calls, of what calls write and it does not bind itself */
 	private readonly readsOf: Relation<NodeId, NodeId>;
 
-	constructor(graph: DataflowGraph, idMap: AstIdMap) {
-		this.graph = graph;
-		this.idMap = idMap;
+	constructor(private readonly graph: DataflowGraph, private readonly idMap: AstIdMap) {
 		this.byName = Dataflow.definitionsByName(graph);
 		this.scopeOf = memoize((id: NodeId) => RNode.strictlyEnclosingFunction(id, idMap));
 		this.written = memoize((def: NodeId) => this.frameWritten(def));
@@ -573,13 +569,7 @@ const MaxPromiseHandOn = 4;
 
 /** When a promise is forced relative to the writes of the call it is handed to: `f <- function(a) { x <<- 2; a }` forces `a` only once `x` is replaced, so `f(x)` never sees what `x` held before the call. */
 export class PromiseOrder {
-	private readonly graph: DataflowGraph;
-	private readonly idMap: AstIdMap;
-
-	constructor(graph: DataflowGraph, idMap: AstIdMap) {
-		this.graph = graph;
-		this.idMap = idMap;
-	}
+	constructor(private readonly graph: DataflowGraph, private readonly idMap: AstIdMap) {}
 
 	/** The one definition the call is linked to, if it is a closure defined at the top level. */
 	private topLevelTarget(call: NodeId): NodeId | undefined {
@@ -655,7 +645,7 @@ export class PromiseOrder {
 		const statements = this.statementsOf(fn);
 		let firstWrite: number | undefined;
 		return reads.length > 0 && reads.every(read => {
-			const at = RNode.findEnclosing(read, this.idMap, RFunctionDefinition.is) === fn ? this.statementIndex(read, statements) : -1;
+			const at = this.ownStatementIndex(fn, read, statements);
 			if(at < 0) {
 				return false;
 			}

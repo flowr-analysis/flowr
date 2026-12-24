@@ -1410,11 +1410,6 @@ function rejectsArguments(definition: RFunctionDefinition<ParentInformation>, ca
 	return given.length > names.length || given.some(a => a.name !== undefined && !names.some(n => n.startsWith(Identifier.getName(a.name?.content ?? ''))));
 }
 
-/** Whether `id` follows a statement that always exits, so it never runs and has no vertex. */
-function unanalyzed<OtherInfo>(id: NodeId, graph: DataflowGraph, data: DataflowProcessorInformation<OtherInfo>): boolean {
-	return data.unreachable?.has(id) === true && !graph.hasVertex(id);
-}
-
 /** what may warn when `root` runs, see {@link WarningSiteMode}, `bodies` holds what may in the bodies of the closures seen so far */
 function warningSites<OtherInfo>(root: RNode<OtherInfo & ParentInformation>, graph: DataflowGraph, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, bodies: Map<NodeId, readonly NodeId[]>, mode: WarningSiteMode): NodeId[] {
 	/* a set: a body called from many places would otherwise be listed once per call, and spreading such a list overflows the stack */
@@ -1426,7 +1421,8 @@ function warningSites<OtherInfo>(root: RNode<OtherInfo & ParentInformation>, gra
 	};
 	const { signal } = mode;
 	RNode.visitAst(root, node => {
-		if(RFunctionDefinition.is(node) || unanalyzed(node.info.id, graph, data)) {
+		/* what follows a statement that always exits never runs and has no vertex */
+		if(RFunctionDefinition.is(node) || (data.unreachable?.has(node.info.id) === true && !graph.hasVertex(node.info.id))) {
 			return true;
 		} else if(RBinaryOp.is(node) ? RBinaryOp.getOperatorInfo(node)?.usedAs !== OperatorUsedAs.Assignment : RUnaryOp.is(node) || RAccess.is(node)) {
 			sites.add(node.info.id);

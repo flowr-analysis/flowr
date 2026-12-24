@@ -21,6 +21,7 @@ export async function executeOriginQuery({ analyzer }: BasicQueryData, queries: 
 
 		if(results[key]) {
 			log.warn(`Duplicate Key for origin-query: ${key}, skipping...`);
+			continue;
 		}
 
 		const astId = SlicingCriterion.tryParse(key, (await analyzer.normalize()).idMap);

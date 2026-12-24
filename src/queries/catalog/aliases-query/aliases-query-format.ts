@@ -33,7 +33,7 @@ export const AliasesQueryDefinition = {
 	schema: Joi.object({
 		type:     Joi.string().valid('aliases').required().description('The type of the query.'),
 		criteria: Joi.array().items(Joi.string()).optional().description('The slicing criteria of the nodes we want to find the alias for.'),
-		id:       Joi.array().items(Joi.number()).optional().description('The NodeId of the nodes we want to find the alias for.')
+		id:       Joi.array().items(Joi.number(), Joi.string()).optional().description('The NodeId of the nodes we want to find the alias for.')
 	}).description('The alias query returns all aliases of the identifiers given as slicing criteria or node ids.'),
 	examples: [
 		{

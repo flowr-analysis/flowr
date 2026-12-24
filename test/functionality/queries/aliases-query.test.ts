@@ -1,8 +1,8 @@
-import { describe } from 'vitest';
+import { assert, describe, test } from 'vitest';
 import type { AliasesQuery } from '../../../src/queries/catalog/aliases-query/aliases-query-format';
 import { assertQuery } from '../_helper/query';
 import { label } from '../_helper/label';
-import type { QueryResultsWithoutMeta } from '../../../src/queries/query';
+import { type QueryResultsWithoutMeta, SupportedQueries } from '../../../src/queries/query';
 import { withTreeSitter } from '../_helper/shell';
 import type { SourceLocation } from '../../../src';
 
@@ -92,4 +92,7 @@ while(x > 0){
 c()
 a
 b`, [{ type: 'aliases', criteria: ['2@b', '5@a'] }], { aliases: { result: [['2@b', [[13, 2, 13, 2] as SourceLocation, [16, 1, 16, 3] as SourceLocation]], ['5@a', [[10, 3, 10, 3] as SourceLocation, [11, 3, 11, 5] as SourceLocation]]] } });
+	test(label('ids of sourced files are no numbers', ['name-normal'], ['other']), () => {
+		assert.isUndefined(SupportedQueries.aliases.schema.validate({ type: 'aliases', id: [3, 'a.R:1:1-3'] }).error);
+	});
 }));

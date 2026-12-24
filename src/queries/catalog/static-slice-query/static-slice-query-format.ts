@@ -43,6 +43,7 @@ export async function executeStaticSliceQuery({ analyzer }: BasicQueryData, quer
 		const key = keys[at];
 		if(results[key]) {
 			log.warn(`Duplicate Key for slicing-query: ${key}, skipping...`);
+			continue;
 		}
 		const { criteria, includeCallees } = query;
 		const sliceStart = Date.now();

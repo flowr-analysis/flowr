@@ -1,3 +1,4 @@
+import type { BaseQueryFormat } from '../base-query-format';
 /**
  * The options shared by the queries that slice the dataflow graph (`static-slice` and `dice`), so both offer the
  * same knobs without repeating their definition, schema, or reconstruction handling.
@@ -64,12 +65,15 @@ export const SliceQueryOptionsSchema = {
 	reportPackages:   Joi.boolean().optional().description('Also report the packages the slice calls into, i.e. what this selection needs installed rather than what the whole program loads.')
 } as const;
 
+/** A query whose result may be asked for by name. */
+interface NamableQuery extends BaseQueryFormat, Pick<SliceQueryOptions, 'name'> {}
+
 /**
  * How a slicing query's result is keyed: under the name it was given, else under what it slices (`2@x`), which
  * is what a caller looks the result up by. Use {@link sliceResultKeys} for a whole request, as only there can
  * two queries be seen to want the same key.
  */
-export function sliceResultKey<T extends SliceQueryOptions>(query: T, describe: (query: T) => string): string {
+export function sliceResultKey<T extends NamableQuery>(query: T, describe: (query: T) => string): string {
 	return query.name ?? describe(query);
 }
 
@@ -78,7 +82,7 @@ export function sliceResultKey<T extends SliceQueryOptions>(query: T, describe: 
  * only in their options would want the same key, and only one of them could be reported; those fall back to the
  * serialized query, so nothing is silently merged. Two *identical* queries still share one entry, as they must.
  */
-export function sliceResultKeys<T extends SliceQueryOptions>(queries: readonly T[], describe: (query: T) => string): string[] {
+export function sliceResultKeys<T extends NamableQuery>(queries: readonly T[], describe: (query: T) => string): string[] {
 	const short = queries.map(q => sliceResultKey(q, describe));
 	const claimed = new Map<string, string>();
 	const collided = new Set<string>();

@@ -2,6 +2,7 @@ import { type BasicQueryData, singleCriterionLineParser, type BaseQueryFormat, t
 import { queryHeader } from '../../query-print';
 import type { QueryResults, SupportedQuery } from '../../query';
 import Joi from 'joi';
+import { sliceResultKeys } from '../slice-query-options';
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { criteriaQueryCompleter } from '../../../cli/repl/parser/slice-query-parser';
 import { Dataflow } from '../../../dataflow/graph/df-helper';
@@ -17,12 +18,14 @@ export async function executeProvenanceQuery({ analyzer }: BasicQueryData, queri
 	const results: ProvenanceQueryResult['results'] = {};
 	const nast = await analyzer.normalize();
 	const df = await analyzer.dataflow();
-	for(const query of queries) {
-		const key = query.criterion;
+	const keys = sliceResultKeys(queries, ({ criterion }) => criterion);
+	for(const [at, query] of queries.entries()) {
+		const key = keys[at];
 		if(results[key]) {
 			log.warn(`Duplicate key for provenance query: ${key}, skipping...`);
+			continue;
 		}
-		const criterionId = SlicingCriterion.tryParse(key, nast.idMap) ?? key;
+		const criterionId = SlicingCriterion.tryParse(query.criterion, nast.idMap) ?? query.criterion;
 
 		const fdef = query.restrictFdef ? RFunctionDefinition.wrappingFunctionDefinition(nast.idMap.get(criterionId), nast.idMap) : undefined;
 		results[key] = Array.from(Dataflow.provenance(criterionId, df.graph, fdef ? RNode.collectAllIds(fdef) : undefined));

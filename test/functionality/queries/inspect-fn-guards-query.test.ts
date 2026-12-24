@@ -546,6 +546,7 @@ describe('Inspect Function Guards Query', withTreeSitter(parser => {
 	guards('f <- function(x, i) { x[[i]] <- 1; x }', '!is.function(x) && !is.symbol(x) || is.object(x)');
 	guards('f <- function(x, d) { `dim<-`(x, d) }', '(is.object(x) || is.null(d) || is.atomic(x) || is.list(x) || is.expression(x)) && (is.object(x) || is.null(d) || is.atomic(d)) && (is.object(x) || is.null(d) || length(d) >= 1) && (is.object(x) || !anyNA(d)) && (is.object(x) || is.null(d) || prod(as.integer(d)) == length(x))');
 	guards('f <- function(n, ...) { ...elt(n) }', '(is.numeric(n) || is.logical(n) || is.object(n)) && length(n) == 1 && !is.na(n) && n >= 1 && trunc(n) <= ...length()');
+	guards('f <- function(x) stopifnot(x %in% c("==" = "a", b = "c"))', 'all(x %in% c(`==` = "a", b = "c"))');
 	guards('f <- function(e) { switch(e, a = 1, 2) }', 'length(e) == 1 && !is.function(e) && !is.environment(e) && !is.symbol(e) && !is.call(e) && !is.pairlist(e)');
 	guards('f <- function(s) { for(i in s) NULL; 1 }', '!is.function(s) && !is.environment(s) && !is.symbol(s) && !is.call(s)');
 	guards('f <- function(a, b) { a:b }', 'length(a) >= 1 && (is.numeric(a) || is.logical(a) || is.complex(a) || is.character(a) || is.object(a)) && length(b) >= 1 && (is.numeric(b) || is.logical(b) || is.complex(b) || is.character(b) || is.object(b))');

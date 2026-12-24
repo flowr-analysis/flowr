@@ -450,7 +450,7 @@ function callsOf(this: void, term: GuardTerm, found: Map<string, Identifier> = n
 }
 
 function renderArgs(this: void, args: readonly GuardArgument[]): string {
-	return args.map(a => a.name === undefined ? render(a.value) : `${a.name} = ${render(a.value)}`).join(', ');
+	return args.map(a => a.name === undefined ? render(a.value) : `${quoted(a.name)} = ${render(a.value)}`).join(', ');
 }
 
 /** The formals the term reads. */

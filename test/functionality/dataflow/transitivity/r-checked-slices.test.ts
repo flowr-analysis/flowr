@@ -94,6 +94,8 @@ const groups: Readonly<Record<string, readonly TransitivityCase[]>> = {
 		{ name: 'get of a runtime name, handed to sapply', code: 'sq <- function(x) x^2\nn <- sample(c("sq"), 1)\nprint(sapply(1:2, get(n)))' },
 		{ name: 'get of a runtime name, handed to do.call', code: 'sq <- function(x) x^2\nn <- sample(c("sq"), 1)\nprint(do.call(get(n), list(3)))' },
 		{ name: 'get of a runtime name, called as a parameter', code: 'sq <- function(x) x^2\nn <- sample(c("sq"), 1)\nap <- function(h) h(4)\nprint(ap(get(n)))' },
+		{ name: 'an own get next to unrelated functions', code: 'un <- function(x) {\n  x + 1\n}\nmk <- function(v) {\n  get <- function(n) v[[n]]\n  list(get = get)\n}\ns <- mk(list(a = function(x) x * 7))\nuse <- function(o) {\n  f <- s$get(o)\n  f(3)\n}\nprint(use("a"))', dropped: 'x + 1' },
+		{ name: 'exists of a runtime name runs nothing', code: 'z <- 1\nun <- function() {\n  z <<- 5\n}\nn <- sample(c("un"), 1)\nr <- vapply(n, exists, logical(1))\nprint(z)', dropped: 'z <<- 5' },
 		{ name: 'get of a runtime name, never called', code: 'un <- function(x) {\n  x + 1\n}\nv <- 3\ny <- get(sample(c("v"), 1))\nprint(y)', dropped: 'x + 1' },
 		{ name: 'get of an element of a vector', code: 'sq <- function(x) x^2\nfs <- c("a", "sq")\nf <- get(fs[2])\nprint(f(3))' },
 		{ name: 'do.call of an element of a vector', code: 'sq <- function(x) x^2\nfs <- c("a", "sq")\ni <- 2\nprint(do.call(fs[i], list(3)))' },

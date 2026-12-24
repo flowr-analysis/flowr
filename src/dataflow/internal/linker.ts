@@ -209,27 +209,36 @@ export function functionsRunIn(graph: DataflowGraph): (fn: NodeId) => readonly N
 		const call = graph.getVertex(node) as DataflowGraphVertexFunctionCall;
 		/* the calls within a closure are linked only once the program is, until then they read what they call */
 		const read = getAllLinkedFunctionDefinitions(new Set(Dataflow.nameReadsOf(node, graph)), graph)[0];
-		return Dataflow.targetsOf(graph, node, EdgeType.Calls).concat(Array.from([...read, ...callbacksOfUnseen(call, graph)], ({ id }) => id));
+		return Dataflow.targetsOf(graph, node, EdgeType.Calls).concat(Array.from(read.size > 0 ? read : callbacksOfUnseen(call, graph), ({ id }) => id));
 	});
 	return fn => callsIn(fn).flatMap(runBy);
 }
 
 /** Which free reads of the function `fn` are in a closure it makes without calling it: such a closure reads its free variables where it is called, which links them there (or, if nothing calls it, at the end of its scope), so a call of `fn` does not read them. */
 export function readsOfUncalledClosures(fn: NodeId, subflow: DataflowFunctionFlowInformation, graph: DataflowGraph, idMap: AstIdMap, runIn = functionsRunIn(graph)): (read: NodeId) => boolean {
-	let called: Set<NodeId> | undefined;
+	/* grows by what the closures called call themselves, but only as far as a read asks for it */
+	const called = new Set([fn]);
+	const unseen = called.values();
+	const isHandedToCall = memoize((closure: NodeId) => Dataflow.usesOfValue(graph, new Set([closure]), false).some(([by]) => {
+		const vertex = graph.getVertex(by);
+		return DfgVertex.isFunctionCall(vertex) && !DfgVertex.hasOrigin(vertex, BuiltInProcName.Assignment) && !DfgVertex.hasOrigin(vertex, BuiltInProcName.ExpressionList);
+	}));
 	return read => {
 		const closure = subflow.graph.has(read) ? undefined : outermostClosureOf(read, fn, idMap);
 		if(closure === undefined) {
 			return false;
 		}
-		if(called === undefined) {
-			called = new Set([fn]);
-			/* grows by what the closures called call themselves */
-			for(const runs of called) {
-				runIn(runs).forEach(id => called?.add(id));
-			}
+		if(!isHandedToCall(closure)) {
+			return true;
 		}
-		return !called.has(closure);
+		while(!called.has(closure)) {
+			const { value, done } = unseen.next();
+			if(done) {
+				return true;
+			}
+			runIn(value).forEach(id => called.add(id));
+		}
+		return false;
 	};
 }
 
@@ -503,7 +512,8 @@ function mayBeFunctionSource(graph: DataflowGraph, info: DataflowGraphVertexFunc
 	if(DfgVertex.isFunctionCall(vertex) && info.name !== undefined && Identifier.getName(vertex.name) === Identifier.getName(info.name)) {
 		return false;
 	} else if(DfgVertex.hasOrigin(info, BuiltInProcName.Unnamed)) {
-		return true;
+		const call = graph.idMap?.get(info.id);
+		return !RFunctionCall.isUnnamed(call) || isWithinCall(graph, call.calledFunction.info.id, target);
 	} else if(DfgVertex.isFunctionCall(vertex) && handsBackFunction(graph, target)) {
 		return false;
 	} else if(info.environment === undefined) {
@@ -523,7 +533,7 @@ function mayBeFunctionSource(graph: DataflowGraph, info: DataflowGraphVertexFunc
 	return (!DfgVertex.isUse(vertex) || isWithinCall(graph, info.id, target)) && (!DfgVertex.isFunctionCall(vertex) || (!unbound && !bindsNoName(vertex)));
 }
 
-/** Whether `target` is part of `call` (true without the AST to tell). */
+/** Whether `target` is part of `call`, or `call` itself (true without the AST to tell). */
 function isWithinCall(graph: DataflowGraph, call: NodeId, target: NodeId): boolean {
 	const idMap = graph.idMap;
 	return idMap === undefined || RNode.findEnclosing(target, idMap, n => n.info.id === call) !== undefined;

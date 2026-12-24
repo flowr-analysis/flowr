@@ -3,7 +3,7 @@ import type { DataflowInformation } from '../../../../../info';
 import { processKnownFunctionCall } from '../known-call-handling';
 import { wrapArgumentsUnnamed } from '../argument/make-argument';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
-import { EmptyArgument, type PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { EmptyArgument, RFunctionCall, type PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
@@ -73,14 +73,25 @@ export function isComputedLookup(vertex: DataflowGraphVertexFunctionCall, graph:
 	return DfgVertex.hasOrigin(vertex, BuiltInProcName.Get) && lookedUpName(vertex) !== undefined && !graph.hasVertex(synthesizedTargetId(vertex.id, 0));
 }
 
-/** Whether the program calls what the lookup hands back (`get(n)()`, `f <- get(n); f()`, or `sapply(x, get(n))`). Only then a lookup of an unknown name may run each function it sees; following every lookup that far makes every program one call graph. */
+/**
+ * Whether the function around the lookup, or one it hands the result to, calls what it finds (`get(n)()`, `f <- get(n); f()`, or `sapply(x, get(n))`).
+ * Only then a lookup of an unknown name may run each function it sees. What functions return is not followed.
+ */
 function isCalled(lookup: NodeId, graph: DataflowGraph, environment: REnvironmentInformation): boolean {
-	return Dataflow.usesOfValue(graph, new Set([lookup])).some(([by, holder, edge]) => {
+	return Dataflow.usesOfValue(graph, new Set([lookup]), false).some(([by, holder, edge]) => {
 		const vertex = graph.getVertex(by);
-		return DfgVertex.isFunctionCall(vertex) && (DfEdge.includesType(edge, EdgeType.Argument) ? MatchArgs.findWithProps(vertex.args, callFnProps(by, { graph, environment })?.sig ?? [], ArgProp.Callee).includes(holder)
-			: DfgVertex.hasOrigin(vertex, BuiltInProcName.Unnamed) || Dataflow.nameReadsOf(by, graph).includes(holder));
+		const call = graph.idMap?.get(by);
+		if(!DfgVertex.isFunctionCall(vertex)) {
+			return false;
+		} else if(DfEdge.includesType(edge, EdgeType.Argument)) {
+			return MatchArgs.findWithProps(vertex.args, callFnProps(by, { graph, environment })?.sig ?? [], ArgProp.Callee).includes(holder);
+		}
+		return (RFunctionCall.isUnnamed(call) && call.calledFunction.info.id === holder) || Dataflow.nameReadsOf(by, graph).includes(holder);
 	});
 }
+
+/** How many functions a lookup of an unknown name may run. With more, it is just an unknown function, as linking all of them makes every program one call graph. */
+const MaxFunctionsOfUnknownName = 32;
 
 /** Links a lookup whose name was not known where it is written (`f <- function(n) get(n)()`) to the definitions of every name that reaches it, through the parameters of the calls linked so far, seen from where it is written (`environment` holds the global names at the calls of the enclosing function). */
 export function linkComputedLookup(graph: DataflowGraph, vertex: DataflowGraphVertexFunctionCall, environment: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext, runsOnceAt: RNode<ParentInformation> | undefined): boolean {
@@ -89,19 +100,23 @@ export function linkComputedLookup(graph: DataflowGraph, vertex: DataflowGraphVe
 		return false;
 	}
 	graph.addEdge(vertex.id, name.nodeId, EdgeType.Reads);
+	/* `exists(n)` only tells about what it finds */
+	const builtIn = ctx.env.builtInFunctionOf(vertex.name);
+	const returns = builtIn?.processorName !== BuiltInProcName.Get || builtIn.config?.returnsValue !== false;
 	const info = Resolve.info(graph, ctx);
 	const names = NodeValue.stringsOf(name.nodeId, info);
 	if(names === undefined) {
 		/* a name only known at runtime may be that of any variable the lookup sees */
 		const idMap = graph.idMap;
 		const around = idMap === undefined ? new Set<NodeId>() : new Set(RNode.iterateParents(idMap.get(vertex.id), idMap).map(p => p.info.id));
-		const called = isCalled(vertex.id, graph, environment);
-		for(const [def] of graph.verticesOfType(VertexType.VariableDefinition)) {
+		const seen = graph.verticesOfType(VertexType.VariableDefinition).map(([def]) => def).filter(def => {
 			const fn = idMap === undefined ? undefined : RNode.strictlyEnclosingFunction(def, idMap);
-			if((fn === undefined || around.has(fn)) && !ProgramOrder.definedLater(def, runsOnceAt, graph)) {
-				const runs = called && Dataflow.valueSources(def, graph)?.some(o => DfgVertex.isFunctionDefinition(graph.getVertex(o)));
-				graph.addEdge(vertex.id, def, runs ? EdgeType.Returns | EdgeType.Reads : EdgeType.Reads);
-			}
+			return (fn === undefined || around.has(fn)) && !ProgramOrder.definedLater(def, runsOnceAt, graph);
+		}).toArray();
+		seen.forEach(def => graph.addEdge(vertex.id, def, EdgeType.Reads));
+		const runs = returns && isCalled(vertex.id, graph, environment) ? seen.filter(def => Dataflow.valueSources(def, graph)?.some(o => DfgVertex.isFunctionDefinition(graph.getVertex(o)))) : [];
+		if(runs.length <= MaxFunctionsOfUnknownName) {
+			runs.forEach(def => graph.addEdge(vertex.id, def, EdgeType.Returns));
 		}
 		return false;
 	}
@@ -112,11 +127,11 @@ export function linkComputedLookup(graph: DataflowGraph, vertex: DataflowGraphVe
 		return defs.map(d => d.nodeId).filter(id => !NodeId.isBuiltIn(id) && !ProgramOrder.definedLater(id, runsOnceAt, graph));
 	});
 	for(const nodeId of found(names)) {
-		graph.addEdge(vertex.id, nodeId, EdgeType.Returns | EdgeType.Reads);
+		graph.addEdge(vertex.id, nodeId, returns ? EdgeType.Returns | EdgeType.Reads : EdgeType.Reads);
 	}
 	/* each call of the function around it may hand down other names */
 	const fn = graph.idMap === undefined ? undefined : RNode.strictlyEnclosingFunction(vertex.id, graph.idMap);
-	if(fn !== undefined && names.length > 1) {
+	if(returns && fn !== undefined && names.length > 1) {
 		for(const call of Dataflow.sourcesOf(graph, fn, EdgeType.Calls)) {
 			const inCall = NodeValue.stringsOf(name.nodeId, { ...info, callContext: new Map([[fn, call]]) });
 			recordFound(graph, vertex.id, inCall === undefined ? [] : found(inCall), call);

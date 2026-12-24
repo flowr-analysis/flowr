@@ -2,7 +2,7 @@ import { closure } from '../../util/fixpoint';
 import { isNotUndefined } from '../../util/assert';
 import { DataflowGraph, UnknownSideEffect, type CallQualifier } from './graph';
 import { AmbientAccess } from './ambient-access';
-import { DfEdge, EdgeType } from './edge';
+import { ControlFlowEdgeTypes, DfEdge, EdgeType } from './edge';
 import { emptyGraph } from './dataflowgraph-builder';
 import { getOriginInDfg, type Origin } from '../origin/dfg-get-origin';
 import { getAliasesInDfg } from '../origin/dfg-get-aliases';
@@ -237,15 +237,19 @@ export const Dataflow = {
 		}
 		return origins;
 	},
-	/** The uses of the value the `holders` hold, each with the holder used and the edge to it. A variable, a list, or a call handing the value back holds it as well, and is added to the `holders`. */
-	* usesOfValue(this: void, graph: DataflowGraph, holders: Set<NodeId>): Generator<[by: NodeId, holder: NodeId, edge: DfEdge]> {
+	/** The uses of the value the `holders` hold, each with the holder used and the edge to it. A variable, a list, or a call handing the value back holds it as well, and is added to the `holders`, a call of the program's own functions only if `throughReturns`. */
+	* usesOfValue(this: void, graph: DataflowGraph, holders: Set<NodeId>, throughReturns = true): Generator<[by: NodeId, holder: NodeId, edge: DfEdge]> {
+		const functionOf = (id: NodeId) => graph.idMap && RNode.strictlyEnclosingFunction(id, graph.idMap);
 		for(const holder of holders) {
 			for(const [by, edge] of graph.edgesTo(holder)) {
 				const vertex = graph.getVertex(by);
+				if(!throughReturns && DfEdge.includesType(edge, EdgeType.Returns) && functionOf(by) !== functionOf(holder)) {
+					continue;
+				}
 				if(DfEdge.includesType(edge, DfgVertex.isFunctionCall(vertex) ? EdgeType.Returns : EdgeType.DefinedBy | EdgeType.Reads | EdgeType.DefinedByOnCall)
 					|| (DfEdge.includesType(edge, EdgeType.Argument) && DfgVertex.hasOrigin(vertex, BuiltInProcName.List))) {
 					holders.add(by);
-				} else {
+				} else if(DfEdge.includesType(edge, ~ControlFlowEdgeTypes)) {
 					yield [by, holder, edge];
 				}
 			}

@@ -1,4 +1,4 @@
-import { assertSliced, assumeLoadedPackages, withShell, assertCallTargets, assertDataflow, assertSliceKeeps, assertSliceMatchesR, assertSliceRunsInR, withTreeSitter, type TestConfiguration } from '../../../_helper/shell';
+import { assertSliced, assumeLoadedPackages, withShell, assertCallTargets, assertDataflow, assertSliceKeeps, assertSliceMatchesR, assertSliceRunsInR, withTreeSitter, type TestConfiguration, type TestConfigurationWithOutput } from '../../../_helper/shell';
 import { label, decorateLabelContext } from '../../../_helper/label';
 import type { FlowrCapabilityId } from '../../../../../src/r-bridge/data/get';
 import { MIN_VERSION_LAMBDA, MIN_VERSION_PIPE } from '../../../../../src/r-bridge/lang-4.x/ast/model/versions';
@@ -1660,37 +1660,32 @@ describe('Primer', { concurrent: false }, withShell(shell => {
 	assertSliced(label('unname only computes its result', ['name-normal', 'function-calls', 'functions-with-global-side-effects']), shell,
 		'y <- 5\nz <- c(1, 2)\nw <- unname(z)\nprint(y)', ['4@print'], 'y <- 5\nprint(y)', { expectedOutput: '[1] 5' });
 	describe('what built-ins call and evaluate', () => {
-		assertSliced(label('a method of a built-in generic bound anew after the call', ['name-normal', 'function-calls']), shell,
-			'length.cl <- function(x) 1L\no <- structure(1, class = "cl")\nk <- length(o)\nlength.cl <- function(x) 5L\nprint(k)', ['5@print'], 'length.cl <- function(x) 1L\no <- structure(1, class = "cl")\nk <- length(o)\nprint(k)');
-		assertSliced(label('a method of a built-in generic removed after the call', ['name-normal', 'function-calls']), shell,
-			'length.cl <- function(x) 1L\no <- structure(1, class = "cl")\nk <- length(o)\nrm(length.cl)\nprint(k)', ['5@print'], 'length.cl <- function(x) 1L\no <- structure(1, class = "cl")\nk <- length(o)\nprint(k)');
-		assertSliced(label('a method of a built-in generic reads what is bound at the call', ['name-normal', 'function-calls']), shell,
-			'k <- 3\nlength.cl <- function(x) k\no <- structure(1, class = "cl")\nb <- length(o)\nk <- 9\nprint(b)', ['6@print'], 'k <- 3\nlength.cl <- function(x) k\no <- structure(1, class = "cl")\nb <- length(o)\nprint(b)');
-		assertSliced(label('a nested replacement runs the getter it names', ['name-normal', 'function-calls']), shell,
-			'`f<-` <- function(x, value) value\nf <- function(x) x\nv <- c(1, 2)\nf(v)[2] <- 5\nprint(v)', ['5@print'], '`f<-` <- function(x, value) value\nf <- function(x) x\nv <- c(1, 2)\nf(v)[2] <- 5\nprint(v)');
-		assertSliced(label('do.call evaluates a literal list eagerly', ['name-normal', 'function-calls']), shell,
-			'f <- function(x) 1\na <- 2\nk <- do.call(f, list(a))\nprint(k)', ['4@print'], 'f <- function(x) 1\na <- 2\nk <- do.call(f, list(a))\nprint(k)');
-		assertSliced(label('a condition signaled within an argument reaches the handler forcing it', ['name-normal', 'function-calls']), shell,
-			'f <- function(x) tryCatch(x, warning = function(w) "w")\nr <- f({ warning("boom"); 2 })\nprint(r)', ['3@print'], 'f <- function(x) tryCatch(x, warning = function(w) "w")\nr <- f({ warning("boom"); 2 })\nprint(r)');
-		assertSliced(label('a function stored as an attribute keeps its body', ['name-normal', 'function-calls']), shell,
-			'x <- 5\nattr(x, "fn") <- function() 9\nprint(attr(x, "fn")())', ['3@print'], 'x <- 5\nattr(x, "fn") <- function() 9\nprint(attr(x, "fn")())');
+		const cases: readonly (readonly [title: string, code: string, criterion: SlicingCriterion, sliced?: string])[] = [
+			['a method of a built-in generic bound anew after the call', 'length.cl <- function(x) 1L\no <- structure(1, class = "cl")\nk <- length(o)\nlength.cl <- function(x) 5L\nprint(k)', '5@print', 'length.cl <- function(x) 1L\no <- structure(1, class = "cl")\nk <- length(o)\nprint(k)'],
+			['a method of a built-in generic removed after the call', 'length.cl <- function(x) 1L\no <- structure(1, class = "cl")\nk <- length(o)\nrm(length.cl)\nprint(k)', '5@print', 'length.cl <- function(x) 1L\no <- structure(1, class = "cl")\nk <- length(o)\nprint(k)'],
+			['a method of a built-in generic reads what is bound at the call', 'k <- 3\nlength.cl <- function(x) k\no <- structure(1, class = "cl")\nb <- length(o)\nk <- 9\nprint(b)', '6@print', 'k <- 3\nlength.cl <- function(x) k\no <- structure(1, class = "cl")\nb <- length(o)\nprint(b)'],
+			['a nested replacement runs the getter it names', '`f<-` <- function(x, value) value\nf <- function(x) x\nv <- c(1, 2)\nf(v)[2] <- 5\nprint(v)', '5@print'],
+			['do.call evaluates a literal list eagerly', 'f <- function(x) 1\na <- 2\nk <- do.call(f, list(a))\nprint(k)', '4@print'],
+			['a condition signaled within an argument reaches the handler forcing it', 'f <- function(x) tryCatch(x, warning = function(w) "w")\nr <- f({ warning("boom"); 2 })\nprint(r)', '3@print'],
+			['a function stored as an attribute keeps its body', 'x <- 5\nattr(x, "fn") <- function() 9\nprint(attr(x, "fn")())', '3@print']
+		];
+		for(const [title, code, criterion, sliced = code] of cases) {
+			assertSliced(label(title, ['name-normal', 'function-calls']), shell, code, [criterion], sliced);
+		}
 	});
 	describe('promises and side effects of calls', () => {
-		assertSliced(label('argument rebound by the statement forcing it', ['function-calls', 'side-effects-in-function-call']),
-			shell, 'tf <- function(v) { force(v); function() v }\ny <- 2\ny <- tf(y)\nprint(y())', ['4@print'], 'tf <- function(v) {\n        force(v)\n        function() v\n    }\ny <- 2\ny <- tf(y)\nprint(y())', { expectedOutput: '[1] 2', expectedSliceOutput: '[1] 2' });
-		assertSliced(label('function reached through a lazy argument', ['function-calls', 'side-effects-in-function-call']),
-			shell, 'mk <- function(f) function() f()\na <- function() 1\nh <- mk(a)\na <- function() 2\nprint(h())', ['5@print'], 'mk <- function(f) function() f()\na <- function() 1\nh <- mk(a)\na <- function() 2\nprint(h())', { expectedOutput: '[1] 2', expectedSliceOutput: '[1] 2' });
-		assertSliced(label('write of a call nested in an operator under if', ['function-calls', 'side-effects-in-function-call']),
-			shell, 'v <- 1\nb <- 2\nf <- function() v <<- 5\nif(b > 3) 1 + f()\nprint(v)', ['5@print'], 'v <- 1\nb <- 2\nf <- function() v <<- 5\nif(b > 3) f()\nprint(v)', { expectedOutput: '[1] 1', expectedSliceOutput: '[1] 1' });
-		assertSliced(label('write of an S3 method read by a later closure', ['function-calls', 'side-effects-in-function-call']),
-			shell, 'a <- 1\nf <- function() a\ng <- function(x) UseMethod("g")\ng.default <- function(x) a <<- 2\ng(1)\nprint(f())', ['6@print'], 'a <- 1\nf <- function() a\ng <- function(x) UseMethod("g")\ng.default <- function(x) a <<- 2\ng(1)\nprint(f())', { expectedOutput: '[1] 2', expectedSliceOutput: '[1] 2' });
-		assertSliced(label('default forced after its source changed', ['function-calls', 'side-effects-in-function-call']),
-			shell, 'f <- function(x, y = x) function() y\na <- 1\ng <- f(a)\na <- 2\nprint(g())', ['5@print'], 'f <- function(x, y=x) function() y\na <- 1\ng <- f(a)\na <- 2\nprint(g())', { expectedOutput: '[1] 2', expectedSliceOutput: '[1] 2' });
-		assertSliced(label('piped argument never forced', ['function-calls', 'side-effects-in-function-call']),
-			shell, 'f <- function(xx) 0\nb <- 2\nk <- identity(b <- 7) |> f()\nprint(b)', ['4@print'], 'b <- 2\nprint(b)', { expectedOutput: '[1] 2', expectedSliceOutput: '[1] 2', minRVersion: MIN_VERSION_PIPE });
-		assertSliced(label('assignment in an argument under if keeps the earlier one', ['function-calls', 'side-effects-in-function-call']),
-			shell, 'id <- function(x) x\nk <- 3\nu <- nchar(\'a\')\nif(u > 2) id(k <- 7)\nprint(k)', ['5@print'], 'id <- function(x) x\nk <- 3\nu <- nchar(\'a\')\nif(u > 2) id(k <- 7)\nprint(k)', { expectedOutput: '[1] 3', expectedSliceOutput: '[1] 3' });
-		assertSliced(label('second callback of the same higher-order function', ['function-calls', 'side-effects-in-function-call']),
-			shell, 'ap <- function(f) f()\nb <- ap(function() 0)\nv <- 0\na <- ap(function() v <<- 1)\nprint(v)', ['5@print'], 'ap <- function(f) f()\nb <- ap(function() 0)\na <- ap(function() v <<- 1)\nprint(v)', { expectedOutput: '[1] 1', expectedSliceOutput: '[1] 1' });
+		const cases: readonly (readonly [title: string, code: string, criterion: SlicingCriterion, output: string, sliced?: string, config?: Partial<TestConfigurationWithOutput>])[] = [
+			['argument rebound by the statement forcing it', 'tf <- function(v) { force(v); function() v }\ny <- 2\ny <- tf(y)\nprint(y())', '4@print', '[1] 2', 'tf <- function(v) {\n        force(v)\n        function() v\n    }\ny <- 2\ny <- tf(y)\nprint(y())'],
+			['function reached through a lazy argument', 'mk <- function(f) function() f()\na <- function() 1\nh <- mk(a)\na <- function() 2\nprint(h())', '5@print', '[1] 2'],
+			['write of a call nested in an operator under if', 'v <- 1\nb <- 2\nf <- function() v <<- 5\nif(b > 3) 1 + f()\nprint(v)', '5@print', '[1] 1', 'v <- 1\nb <- 2\nf <- function() v <<- 5\nif(b > 3) f()\nprint(v)'],
+			['write of an S3 method read by a later closure', 'a <- 1\nf <- function() a\ng <- function(x) UseMethod("g")\ng.default <- function(x) a <<- 2\ng(1)\nprint(f())', '6@print', '[1] 2'],
+			['default forced after its source changed', 'f <- function(x, y = x) function() y\na <- 1\ng <- f(a)\na <- 2\nprint(g())', '5@print', '[1] 2', 'f <- function(x, y=x) function() y\na <- 1\ng <- f(a)\na <- 2\nprint(g())'],
+			['piped argument never forced', 'f <- function(xx) 0\nb <- 2\nk <- identity(b <- 7) |> f()\nprint(b)', '4@print', '[1] 2', 'b <- 2\nprint(b)', { minRVersion: MIN_VERSION_PIPE }],
+			['assignment in an argument under if keeps the earlier one', 'id <- function(x) x\nk <- 3\nu <- nchar(\'a\')\nif(u > 2) id(k <- 7)\nprint(k)', '5@print', '[1] 3'],
+			['second callback of the same higher-order function', 'ap <- function(f) f()\nb <- ap(function() 0)\nv <- 0\na <- ap(function() v <<- 1)\nprint(v)', '5@print', '[1] 1', 'ap <- function(f) f()\nb <- ap(function() 0)\na <- ap(function() v <<- 1)\nprint(v)']
+		];
+		for(const [title, code, criterion, output, sliced = code, config] of cases) {
+			assertSliced(label(title, ['function-calls', 'side-effects-in-function-call']), shell, code, [criterion], sliced, { expectedOutput: output, expectedSliceOutput: output, ...config });
+		}
 	});
 }));

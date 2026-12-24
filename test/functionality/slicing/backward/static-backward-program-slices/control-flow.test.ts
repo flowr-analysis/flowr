@@ -501,8 +501,8 @@ describe('Control flow checked against R', withTreeSitter(parser => {
 		}
 	});
 
-	describe('A block ending in a jump keeps only the jump', () => {
-		const jumps: readonly (readonly [name: string, code: string, dropped?: string])[] = [
+	const sliceCases: Readonly<Record<string, readonly (readonly [name: string, code: string, dropped?: string])[]>> = {
+		'A block ending in a jump keeps only the jump': [
 			['stop', 'x <- 1\nif(x > 5) {\n  z <- 3\n  stop()\n}\nprint(x)', 'z <- 3'],
 			['stop in a function', 'f <- function(a) {\n  if(a < 0) {\n    m <- 3\n    stop("neg")\n  }\n  sqrt(a)\n}\nprint(f(4))', 'm <- 3'],
 			['quit', 'x <- 1\nif(x > 0) {\n  z <- 3\n  quit(status = 0)\n}\nprint(x)', 'z <- 3'],
@@ -510,14 +510,8 @@ describe('Control flow checked against R', withTreeSitter(parser => {
 			['next', 's <- 0\nfor(i in 1:5) {\n  if(i %% 2 == 0) {\n    u <- 3\n    next\n  }\n  s <- s + i\n}\nprint(s)', 'u <- 3'],
 			['several jumps', 's <- 0\nfor(i in 1:6) {\n  if(i > 2) {\n    w <- 1\n    if(i == 4) break\n    next\n  }\n  s <- s + i\n}\nprint(s)', 'w <- 1'],
 			['what the loop leaves with', 'x <- 1\nrepeat {\n  if(x > 5) {\n    x <- 100\n    z <- 3\n    break\n  }\n  x <- x + 1\n}\nprint(x)', 'z <- 3']
-		];
-		for(const [name, code, dropped] of jumps) {
-			assertSliceMatchesR(parser, name, code, { dropped });
-		}
-	});
-
-	describe('A branch kept for what it decides leaves out what it returns', () => {
-		const branches: readonly (readonly [name: string, code: string, dropped?: string])[] = [
+		],
+		'A branch kept for what it decides leaves out what it returns': [
 			['last statement', 'b <- 0\nk <- sum(1:2)\nif(k > 0) {\n  b <- 2\n  z <- 7\n}\nprint(b)', 'z <- 7'],
 			['what the last statement reads', 'x <- 1:10\nw <- rev(x)\nn <- 0\nif(length(x) > 3) {\n  n <- length(x)\n  l <- paste(w)\n}\nprint(n)', 'w <- rev(x)'],
 			['every branch', 'b <- 0\nk <- sum(1:2)\nif(k > 5) {\n  z <- 7\n} else if(k > 1) {\n  b <- 2\n  z <- 7\n} else {\n  b <- 9\n  z <- 7\n}\nprint(b)', 'z <- 7'],
@@ -529,14 +523,8 @@ describe('Control flow checked against R', withTreeSitter(parser => {
 			['no dangling else', 'a <- sum(7)\nb <- sum(0)\ny <- 0\nif(a > 5) {\n  if(b > 1) {\n    y <- 1\n    z <- 7\n  }\n} else {\n  y <- 7\n}\nprint(y)', 'z <- 7'],
 			['function defined in a block', 'o <- function(n) {\n  k <- function(a) a * 2\n  n\n}\nprint(o(3))', 'function(a)'],
 			['function defined in a loop', 's <- 0\nfor(i in 1:3) {\n  h <- function() i\n  s <- s + i\n}\nprint(s)', 'function()']
-		];
-		for(const [name, code, dropped] of branches) {
-			assertSliceMatchesR(parser, name, code, { dropped });
-		}
-	});
-
-	describe('What the condition of a loop changes depends on the exits of the loop', () => {
-		const loops: readonly (readonly [name: string, code: string, dropped?: string])[] = [
+		],
+		'What the condition of a loop changes depends on the exits of the loop': [
 			['break', 's <- 0\nwhile({ s <- s + 1; TRUE }) {\n  z <- 3\n  if(s > 4) break\n}\nprint(s)', 'z <- 3'],
 			['break on another variable', 's <- 0\nt <- 0\nwhile((s <- s + 1) < 9) {\n  t <- t + 2\n  if(t > 4) break\n}\nprint(s)'],
 			['return', 's <- 0\ng <- function() {\n  while({ s <<- s + 1; TRUE }) if(s > 4) return(invisible(1))\n}\ng()\nprint(s)'],
@@ -544,14 +532,8 @@ describe('Control flow checked against R', withTreeSitter(parser => {
 			['break as the whole body of a for loop', 'for(i in 1:3) break\nprint(i)'],
 			['break as the whole body of an inner loop', 's <- 0\nwhile(TRUE) {\n  s <- s + 1\n  while({ s <- s + 1; TRUE }) break\n  if(s > 6) break\n}\nprint(s)'],
 			['next', 's <- 0\nwhile({ s <- s + 1; s < 9 }) if(s %% 2 == 0) next\nprint(s)', 'next']
-		];
-		for(const [name, code, dropped] of loops) {
-			assertSliceMatchesR(parser, name, code, { dropped });
-		}
-	});
-
-	describe('What is printed as written keeps what it reads', () => {
-		const written: readonly (readonly [name: string, code: string, dropped?: string])[] = [
+		],
+		'What is printed as written keeps what it reads': [
 			['condition of a while', 'k <- 3\ni <- 0\nwhile({ k; i < 2 }) i <- i + 1\nprint(i)'],
 			['what the condition of a while changes', 'i <- 0\nn <- 0\nwhile({ n <- n + 1; i < 2 }) i <- i + 1\nprint(i)'],
 			['condition of an if', 'k <- 3\nr <- 0\nif({ i <- k; r < 4 }) r <- 1\nprint(r)'],
@@ -566,11 +548,15 @@ describe('Control flow checked against R', withTreeSitter(parser => {
 			['if within a block', 'v <- 3\nlocal({\n  if(TRUE) { a <- v; b <<- 1 }\n})\nprint(b)', 'a <- v'],
 			['loop within a block', 'v <- 3\nk <- 0\nlocal({\n  while(k < 2) { a <- v; k <<- k + 1 }\n})\nprint(k)', 'a <- v'],
 			['if within a block with a handler', 'v <- 3\nx <- tryCatch({ if(TRUE) { a <- v; 1 } }, error = function(e) 0)\nprint(x)', 'a <- v']
-		];
-		for(const [name, code, dropped] of written) {
-			assertSliceMatchesR(parser, name, code, { dropped });
-		}
-	});
+		]
+	};
+	for(const [topic, cases] of Object.entries(sliceCases)) {
+		describe(topic, () => {
+			for(const [name, code, dropped] of cases) {
+				assertSliceMatchesR(parser, name, code, { dropped });
+			}
+		});
+	}
 
 	describe('An error in an argument is only raised if the argument is evaluated', () => {
 		const fails = 'g <- function(n) if(n > 5) stop("a") else stop("b")\n';

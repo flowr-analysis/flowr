@@ -83,13 +83,8 @@ The analysis${docTook(duration)} ran (including parsing and normalization and th
 
 ${codeBlock('json', str.split('\n').join(' ').replace(/([{[])\s{2,}/g, '$1 ').replace(/\s{2,}([\]}])/g, ' $1'))}
 
-${(function() {
-	if((queries.length === 1 && Object.keys(queries[0]).length === 1) || shorthand) {
-		return `(This can be shortened to \`@${queries[0].type}${shorthand ? ' ' + shorthand : ''}\` when used with the REPL command ${getReplCommand('query')}).`;
-	} else {
-		return '';
-	}
-})()}
+${(queries.length === 1 && Object.keys(queries[0]).length === 1) || shorthand
+	? `(This can be shortened to \`@${queries[0].type}${shorthand ? ' ' + shorthand : ''}\` when used with the REPL command ${getReplCommand('query')}).` : ''}
 
 ${collapseResult ? ' <details> <summary style="color:gray">Show Results</summary>' : ''}
 

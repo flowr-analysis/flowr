@@ -9,12 +9,8 @@ export interface SubExplanationParameters {
 	readonly expectedSubgraph: DataflowGraph
 }
 
-export interface ExplanationParameters {
-	readonly name:             string,
-	readonly type:             VertexType | EdgeType,
-	readonly description:      string,
-	readonly code:             string,
-	readonly expectedSubgraph: DataflowGraph
+export interface ExplanationParameters extends SubExplanationParameters {
+	readonly type: VertexType | EdgeType
 }
 
 /** Every {@link VertexType} as a name/value pair, for the wiki pages that list them. */

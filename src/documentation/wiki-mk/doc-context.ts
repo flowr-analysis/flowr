@@ -58,13 +58,7 @@ export type ElementId = string;
 export type ElementIdOrRef = ElementId | { name: string } | (new () => unknown);
 
 function getNameFromElementIdOrRef(element: ElementIdOrRef): string {
-	if(typeof element === 'function') {
-		return element.name;
-	} else if(typeof element === 'object' && 'name' in element) {
-		return element.name;
-	} else {
-		return element;
-	}
+	return typeof element === 'string' ? element : element.name;
 }
 
 type NamedPrototype = { prototype: { constructor: { name: string } } };
@@ -350,13 +344,9 @@ export interface GeneralDocContext {
  * ```
  */
 export function makeDocContextForTypes(
-	shell?: RShell,
-	...rootFolders: string[]
+	shell?: RShell
 ): GeneralDocContext {
-	if(rootFolders.length === 0) {
-		rootFolders.push(path.resolve(__dirname, '../../../src'), path.resolve(__dirname, '../../../test/functionality'));
-	}
-	const { info, program } = getTypesFromFolder({ rootFolder: rootFolders, typeNameForMermaid: undefined });
+	const { info, program } = getTypesFromFolder({ rootFolder: [path.resolve(__dirname, '../../../src'), path.resolve(__dirname, '../../../test/functionality')] });
 	return {
 		doc(this: void, element: ElementIdOrRef, filter?: Omit<ElementFilter, 'file'>): string {
 			return getDocumentationForType(getNameFromElementIdOrRef(element), info, '', filter);
@@ -418,15 +408,8 @@ export function makeDocContextForTypes(
 			const p = path.toString();
 			return `[${p}](${encodeURI(flowrSourceFileUrl(p))})`;
 		},
-		cliOption<
-			ScriptName extends keyof typeof scripts | 'flowr',
-			OptionName extends ScriptOptions<ScriptName>
-		>(this: void, scriptName: ScriptName, optionName: OptionName, withAlias = false, quote = true): string {
-			return getCliLongOptionOf(scriptName, optionName, withAlias, quote);
-		},
-		replCmd(this: void, commandName: ReplCommandNames | string, quote = true, showStar = false): string {
-			return getReplCommand(commandName, quote, showStar);
-		},
+		cliOption: getCliLongOptionOf,
+		replCmd:   getReplCommand,
 		linkConfig(this: void, path: AutocompletablePaths<FlowrConfig>, quote = false): string {
 			return getConfigOption(path, quote);
 		}

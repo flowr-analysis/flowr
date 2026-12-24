@@ -885,12 +885,9 @@ ${
 `;
 });
 
-registerQueryDocumentation('cell-order', {
-	type:             'active',
-	shortDescription: 'Checks in which orders the cells of a notebook run.',
-	buildExplanation: async(shell: RShell, ctx: GeneralDocContext) => {
-		const exampleCode = '# %%\nprint(total)\n# %%\ntotal <- 1 + 2';
-		return `
+registerActiveQuery('cell-order', 'Checks in which orders the cells of a notebook run.', async(shell, ctx) => {
+	const exampleCode = '# %%\nprint(total)\n# %%\ntotal <- 1 + 2';
+	return `
 A notebook only works if its cells run in an order in which each cell finds what it reads. This query tells you whether the cells work top to bottom,
 which other orders work, and, after you ran some cells, which cells are stale or safe to run next.
 Use it to catch a notebook that only works because its cells once ran in another order.
@@ -913,19 +910,15 @@ ${
 	await showQuery(shell, exampleCode, [{ type: 'cell-order', orders: 3, changed: [1], session: [1] }], { showCode: true, ctx })
 }
 	`;
-	}
 });
 
-registerQueryDocumentation('inspect-entity', {
-	type:             'active',
-	shortDescription: 'Lists the plots and tables the code builds and what each of them shows.',
-	buildExplanation: async(shell: RShell, ctx: GeneralDocContext) => {
-		const exampleCode = 'library(ggplot2)\npdf("cars.pdf")\n# Figure 1: weight against mileage\np <- ggplot(mtcars, aes(wt, mpg, colour = factor(cyl))) +\n  geom_point() + geom_smooth() +\n  labs(title = "Heavier cars use more fuel", x = "Weight", y = "Miles per gallon") +\n  xlim(1, 6)\nprint(p)\ndev.off()\nlibrary(knitr)\nkable(head(mtcars), caption = "The first cars")';
-		const facetRows = Object.values(EntityFacet).map(facet => {
-			const setBy = Object.entries(EntityFactsOf).flatMap(([fn, facts]) => Object.entries(facts.facets).filter(([, f]) => f === facet).map(([formal]) => `\`${fn}(${formal})\``));
-			return [`\`${facet}\``, setBy.length > 8 ? `${setBy.slice(0, 8).join(', ')}, and ${setBy.length - 8} more` : setBy.join(', ')];
-		});
-		return `
+registerActiveQuery('inspect-entity', 'Lists the plots and tables the code builds and what each of them shows.', async(shell, ctx) => {
+	const exampleCode = 'library(ggplot2)\npdf("cars.pdf")\n# Figure 1: weight against mileage\np <- ggplot(mtcars, aes(wt, mpg, colour = factor(cyl))) +\n  geom_point() + geom_smooth() +\n  labs(title = "Heavier cars use more fuel", x = "Weight", y = "Miles per gallon") +\n  xlim(1, 6)\nprint(p)\ndev.off()\nlibrary(knitr)\nkable(head(mtcars), caption = "The first cars")';
+	const facetRows = Object.values(EntityFacet).map(facet => {
+		const setBy = Object.entries(EntityFactsOf).flatMap(([fn, facts]) => Object.entries(facts.facets).filter(([, f]) => f === facet).map(([formal]) => `\`${fn}(${formal})\``));
+		return [`\`${facet}\``, setBy.length > 8 ? `${setBy.slice(0, 8).join(', ')}, and ${setBy.length - 8} more` : setBy.join(', ')];
+	});
+	return `
 An _entity_ is a plot, several plots arranged into one figure (a _composite_), or a table.
 For each entity, the query reports its _facets_: the things a reader sees, like the title, the label and the limits of an axis, the colors, the legend, or the caption of a table.
 Every value comes with the code it was written as, and with the value itself whenever flowR can tell it (it follows variables and constants, see the ${linkToQueryOfName('resolve-value')}). A value flowR cannot tell is shown as its code in angle brackets, a value set by a mapping such as \`aes(colour = cyl)\` names a column and is marked with a \`~\`.
@@ -943,7 +936,6 @@ The facets, and the functions and formals setting them by default:
 
 ${details('All facets', `| Facet | Set by |\n|---|---|\n${facetRows.map(([f, by]) => `| ${f} | ${by} |`).join('\n')}`)}
 `;
-	}
 });
 
 /** https://github.com/flowr-analysis/flowr/wiki/Query-API */

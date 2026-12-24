@@ -862,7 +862,7 @@ function foundInFrames(vertex: DataflowGraphVertexFunctionCall, frames: readonly
 	}
 	let found: Set<NodeId> | undefined;
 	const stated = new Set<NodeId>();
-	for(const { call, found: defs } of vertex.foundOnCall) {
+	for(const [call, defs] of vertex.foundOnCall) {
 		defs.forEach(d => stated.add(d));
 		if(frames.some(f => f.call === call) || callContext?.values().some(c => c === call)) {
 			found = found === undefined ? new Set(defs) : found.intersection(new Set(defs));

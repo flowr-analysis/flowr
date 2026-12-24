@@ -87,7 +87,7 @@ export interface DataflowGraphVertexFunctionCall extends DataflowGraphVertexBase
 	/** For a lookup in an environment (`e$x`, `mget`): the definitions the contents tracked where it is written bind it to */
 	found?:        readonly NodeId[]
 	/** For a lookup of a function body whose name or environment only a call knows (`get(n, envir = e)`, `e$x` with a free `e`): what it finds for each call */
-	foundOnCall?:  readonly FoundOnCall[]
+	foundOnCall?:  Map<NodeId, readonly NodeId[]>
 }
 
 /** The method definitions a dispatch rules out when the call `call` of the function holding it runs it, and `within`, per call of the function holding `call` in turn, what it further rules out when that call runs that one. */
@@ -95,12 +95,6 @@ export interface CallRuledOut {
 	readonly call:    NodeId
 	readonly methods: readonly NodeId[]
 	readonly within?: readonly CallRuledOut[]
-}
-
-/** The definitions a lookup in a function body (`get(n, envir = e)`) finds when `call` runs the body, see {@link DataflowGraphVertexFunctionCall#foundOnCall}. */
-export interface FoundOnCall {
-	readonly call:  NodeId
-	readonly found: readonly NodeId[]
 }
 
 /** One entry of an S4 method signature: the class, and the formal it is for when the signature names it. */

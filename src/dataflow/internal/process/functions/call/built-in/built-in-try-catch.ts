@@ -317,8 +317,8 @@ export function linkHandlersToSignalSites<OtherInfo>(graph: DataflowGraph, envir
 				/* a site reached along several paths is listed once per path, which for a handler of the session is thousands of times */
 				const sites = (writes.length === 0 && runs.length === 0) || at === undefined ? [] : new Set(blocks.flatMap(b => signalSites(b as RNode<OtherInfo & ParentInformation>, Identifier.getName(condition), graph, { ...data, environment: at }, false)).concat(passed));
 				for(const site of sites) {
-					for(const write of writes) {
-						edges.add(write, site, EdgeType.Reads);
+					if(writes.length > 0) {
+						edges.add(handler, site, EdgeType.Reads);
 					}
 					for(const definition of runs) {
 						edges.add(site, definition, EdgeType.Calls);

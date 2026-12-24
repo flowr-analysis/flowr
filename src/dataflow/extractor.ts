@@ -1028,12 +1028,12 @@ function finalizeDataflow<OtherInfo>(df: DataflowInformation, dfData: DataflowPr
 			const cleanEnvironment = ctx.env.makeCleanEnv();
 			separateClosureInstances(df.graph, name => queryFnProps(name, { environment: cleanEnvironment }));
 		},
-		() => linkPromisesToWritesOfCall(df.graph, ctx),
+		() => df.graph.withoutSharedTargetWalks(() => linkPromisesToWritesOfCall(df.graph, ctx)),
 		() => linkCodeAfterEffectsOfCalls(df.graph),
 		() => linkStateWritesOfForcedPromises(df.graph),
 		() => linkUsesOfScopedInstances(df.graph),
 		() => settleConditionalWritesOfCalls(df.graph, ctx),
-		() => FunctionSemantics.call.quoted.finalize(df.graph, df.environment, completeAst.idMap, () => new ControlFlowGraph(df.graph)),
+		() => df.graph.withoutSharedTargetWalks(() => FunctionSemantics.call.quoted.finalize(df.graph, df.environment, completeAst.idMap, () => new ControlFlowGraph(df.graph))),
 		() => linkLateWarningsAsErrors(df.graph, df.environment, completeAst.idMap),
 		() => raiseInCallers(df.graph, ctx),
 		() => linkHandlersToSignalSites(df.graph, df.environment, dfData),

@@ -379,11 +379,7 @@ interface FieldAccess {
 
 /** The field accesses on whatever may hold the value `start` reads, there may be thousands of holders but few accesses. */
 export function fieldAccessesThrough(start: NodeId, graph: DataflowGraph, idMap: AstIdMap): readonly FieldAccess[] {
-	const aliases = new Set([start]);
-	for(const alias of aliases) {
-		Dataflow.sourcesOf(graph, alias, ValueFlowBits).forEach(from => aliases.add(from));
-	}
-	return Array.from(aliases, read => ({ read, write: fieldAssignmentOf(read, idMap) })).filter(({ read, write }) => write !== undefined || accessOf(read, idMap) !== undefined);
+	return Array.from(Dataflow.holdersOf(graph, start), read => ({ read, write: fieldAssignmentOf(read, idMap) })).filter(({ read, write }) => write !== undefined || accessOf(read, idMap) !== undefined);
 }
 
 /** The call `id` of `fnId` (or, without it, of a function which leads there) writes the fields of the environment `binding` holds through every alias of `start`. */
@@ -1392,9 +1388,8 @@ export function recordFound(graph: DataflowGraph, lookup: NodeId, found: readonl
 		vertex.found = vertex.found === undefined ? found : uniqueArrayMerge(vertex.found, found);
 		return;
 	}
-	const known = vertex.foundOnCall?.find(f => f.call === call);
-	const entry = { call, found: known === undefined ? found : uniqueArrayMerge(known.found, found) };
-	vertex.foundOnCall = [...vertex.foundOnCall?.filter(f => f !== known) ?? [], entry];
+	const known = (vertex.foundOnCall ??= new Map()).get(call);
+	vertex.foundOnCall.set(call, known === undefined ? found : uniqueArrayMerge(known, found));
 }
 
 /** Links the access at `accessId` to the `fieldDefs` it reaches; a function held in a field is what the access returns, and so may be a field of unknown kind, like the `read.csv` of `assign("f", read.csv, envir = e)`. */

@@ -237,23 +237,47 @@ export const Dataflow = {
 		}
 		return origins;
 	},
-	/** The uses of the value the `holders` hold, each with the holder used and the edge to it. A variable, a list, or a call handing the value back holds it as well, and is added to the `holders`, a call of the program's own functions only if `throughReturns`. */
+	/**
+	 * The uses of the value the `holders` hold, each with the holder used and the edge to it. A variable, a list, or a call handing the value back holds it as well, and is added to the `holders`.
+	 * A call of the program's own functions is only if `throughReturns`, and if the function has the value from elsewhere (it makes it, or reads it from outside) or the call hands it over.
+	 */
 	* usesOfValue(this: void, graph: DataflowGraph, holders: Set<NodeId>, throughReturns = true): Generator<[by: NodeId, holder: NodeId, edge: DfEdge]> {
 		const functionOf = (id: NodeId) => graph.idMap && RNode.strictlyEnclosingFunction(id, graph.idMap);
+		/* the functions having the value whatever they are called with */
+		const having = new Set(Array.from(holders, functionOf));
+		/* the calls of the other functions that hand the value back if they are handed it, with the function */
+		const waiting = new Map<NodeId, NodeId | undefined>();
 		for(const holder of holders) {
+			const within = functionOf(holder);
 			for(const [by, edge] of graph.edgesTo(holder)) {
 				const vertex = graph.getVertex(by);
-				if(!throughReturns && DfEdge.includesType(edge, EdgeType.Returns) && functionOf(by) !== functionOf(holder)) {
+				const user = functionOf(by);
+				const returned = DfEdge.includesType(edge, EdgeType.Returns) && user !== within;
+				if(returned && !throughReturns) {
+					continue;
+				} else if(returned && !having.has(within) && !Dataflow.targetsOf(graph, by, EdgeType.Argument).some(a => holders.has(a))) {
+					waiting.set(by, within);
 					continue;
 				}
 				if(DfEdge.includesType(edge, DfgVertex.isFunctionCall(vertex) ? EdgeType.Returns : EdgeType.DefinedBy | EdgeType.Reads | EdgeType.DefinedByOnCall)
-					|| (DfEdge.includesType(edge, EdgeType.Argument) && DfgVertex.hasOrigin(vertex, BuiltInProcName.List))) {
+					|| (DfEdge.includesType(edge, EdgeType.Argument) && (waiting.has(by) || DfgVertex.hasOrigin(vertex, BuiltInProcName.List)))) {
 					holders.add(by);
+					/* a parameter holds it only in the calls handing it over */
+					if(user !== within && !having.has(user) && !(DfgVertex.isVariableDefinition(vertex) && DfEdge.includesType(edge, EdgeType.DefinedByOnCall))) {
+						having.add(user);
+						waiting.entries().filter(([, fn]) => fn === user).forEach(([call]) => holders.add(call));
+					}
 				} else if(DfEdge.includesType(edge, ~ControlFlowEdgeTypes)) {
 					yield [by, holder, edge];
 				}
 			}
 		}
+	},
+	/** Whatever may hold the value `start` holds, `start` included, see {@link Dataflow.usesOfValue}. */
+	holdersOf(this: void, graph: DataflowGraph, start: NodeId): ReadonlySet<NodeId> {
+		const holders = new Set([start]);
+		Dataflow.usesOfValue(graph, holders).forEach(() => undefined);
+		return holders;
 	},
 	/** Whether the call at `id` binds with `<<-` (or `->>`), be it the assignment itself or a replacement it runs: `x$a <<- v` rebinds `x` in an enclosing frame just like `x <<- v` does. */
 	superAssigns(this: void, graph: DataflowGraph, id: NodeId): boolean {

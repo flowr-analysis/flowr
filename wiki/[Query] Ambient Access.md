@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-24, 16:04:55 UTC (v2.17.23), do not edit directly._
 <h2 id="Ambient Access Query">Ambient Access Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 What code reads and writes of the global state\
@@ -35,7 +35,7 @@ Set `functions` to also learn what calling each function accesses:
 
 _Results (prettified and summarized):_
 
-Query: **ambient-access** (17 ms)\
+Query: **ambient-access** (15 ms)\
 &nbsp;&nbsp;&nbsp;╰ **2^**: reads: #option:*, #option:digits writes: #option:digits, #options\
 &nbsp;&nbsp;&nbsp;╰ **function 7**: reads: #option:*, #option:digits writes: #option:digits, #options
 
@@ -81,7 +81,7 @@ class AmbientAccessSummary{
     names#58; AmbientMembers#91;#93;
     orStarts?#58; #39;device#39; | #39;plot#39;
 }
-click AmbientAccessSummary href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L268" "One access of a built#45;in to a part, as #60;code#62;ambientSummaryOf#60;/code#62; lists it; #60;code#62;AmbientWording#60;/code#62; words it."
+click AmbientAccessSummary href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L263" "One access of a built#45;in to a part, as #60;code#62;ambientSummaryOf#60;/code#62; lists it; #60;code#62;AmbientWording#60;/code#62; words it."
 class AmbientFamilyName{
     = AmbientPart | KeyedState
 }
@@ -115,7 +115,7 @@ options(digits = 3)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **ambient-access** (9 ms)\
+Query: **ambient-access** (8 ms)\
 &nbsp;&nbsp;&nbsp;╰ **<file 1>**: writes: #option:digits, #options\
 &nbsp;&nbsp;&nbsp;╰ **<project>**: writes: #option:digits, #options
 
@@ -144,7 +144,7 @@ f()
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **ambient-access** (9 ms)\
+Query: **ambient-access** (12 ms)\
 &nbsp;&nbsp;&nbsp;╰ **<file 1>**: reads: #option:*, #option:digits writes: #option:digits, #options\
 &nbsp;&nbsp;&nbsp;╰ **<project>**: reads: #option:*, #option:digits writes: #option:digits, #options\
 &nbsp;&nbsp;&nbsp;╰ **function 7**: reads: #option:*, #option:digits writes: #option:digits, #options

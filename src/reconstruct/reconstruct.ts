@@ -135,6 +135,16 @@ function asBlock(code: Code): Code {
 	return code.length === 1 ? plain(`{ ${code[0].line} }`) : [...plain('{'), ...indentBy(code, 1), ...plain('}')];
 }
 
+/** puts the parentheses or braces of `group`, if it has any, around `code` */
+function inGroupOf(group: RExpressionList<ParentInformation>, code: Code): Code {
+	if(group.grouping !== undefined && code.length > 0) {
+		const [start, end] = group.grouping.map(g => Identifier.toString(g.content));
+		code[0].line = `${start}${start === '{' ? ' ' : ''}${code[0].line}`;
+		code[code.length - 1].line += `${end === '}' ? ' ' : ''}${end}`;
+	}
+	return code;
+}
+
 function reconstructExpressionList(exprList: RExpressionList<ParentInformation>, _grouping: [Code, Code] | undefined,  expressions: readonly Code[], config: ReconstructionConfiguration): Code {
 	const subExpressions = expressions.filter(e => e.length > 0);
 	if(subExpressions.length === 0) {
@@ -146,16 +156,7 @@ function reconstructExpressionList(exprList: RExpressionList<ParentInformation>,
 			const several = exprList.info.parent !== undefined && RFunctionCall.is(kept) && !isSelected(config, kept) && subExpressions[0].length > 1;
 			return several ? asBlock(subExpressions[0]) : subExpressions[0];
 		}
-		const [fst] = subExpressions;
-		const g = exprList.grouping;
-
-		if(g && fst.length > 0) {
-			const start = g[0].content;
-			const end = g[1].content;
-			fst[0].line = `${Identifier.toString(start)}${start === '{' ? ' ' : ''}${fst[0].line}`;
-			fst[fst.length - 1].line = `${fst[fst.length - 1].line}${end === '}' ? ' ' : ''}${Identifier.toString(end)}`;
-		}
-		return fst;
+		return inGroupOf(exprList, subExpressions[0]);
 	} else {
 		const g = exprList.grouping;
 		return [
@@ -176,6 +177,14 @@ function reconstructRawBinaryOperator(lhs: PrettyPrintLine[], n: string, rhs: Pr
 		{ line: `${lhs[lhs.length - 1].line} ${n} ${rhs[0].line}`, indent: 0 },
 		...indentBy(rhs.slice(1, rhs.length), 1)
 	];
+}
+
+/** `(a <- 1) + b` means something else without its parentheses, even if only the assignment within is of interest */
+function asOperand(operand: RNode<ParentInformation> | undefined, code: Code, config: ReconstructionConfiguration): Code {
+	if(RExpressionList.isBlock(operand)) {
+		return asBlock(code);
+	}
+	return RExpressionList.is(operand) && !isSelected(config, operand) ? inGroupOf(operand, code) : code;
 }
 
 function reconstructUnaryOp(leaf: RNodeWithParent, operand: Code, configuration: ReconstructionConfiguration) {
@@ -228,6 +237,10 @@ function reconstructBinaryOp(n: RBinaryOp<ParentInformation> | RPipe<ParentInfor
 		return lhs.length === 0 ? rhs : lhs;
 	}
 
+	if(!assigns) {
+		lhs = asOperand(n.lhs, lhs, config);
+		rhs = asOperand(n.rhs, rhs, config);
+	}
 	return reconstructRawBinaryOperator(lhs, RPipe.is(n) ? '|>' : n.operator, rhs);
 }
 
@@ -387,7 +400,7 @@ function reconstructFunctionDefinition(
 	return [{ line: `${definition.lexeme}(${parameters}) ${body.length === 0 ? '{ }' : body[0].line}`, indent: 0 }, ...body.slice(1)];
 }
 
-function reconstructSpecialInfixFunctionCall(args: readonly (Code | typeof EmptyArgument)[], call: RFunctionCall<ParentInformation>): Code {
+function reconstructSpecialInfixFunctionCall(args: readonly (Code | typeof EmptyArgument)[], call: RFunctionCall<ParentInformation>, config: ReconstructionConfiguration): Code {
 	guard(args.length === 2, () => `infix special call must have exactly two arguments, got: ${args.length} (${JSON.stringify(args)})`);
 	guard(call.named, `infix special call must be named, got: ${call.named}`);
 	const [lhs, rhs] = args.map((code, i) => {
@@ -396,7 +409,7 @@ function reconstructSpecialInfixFunctionCall(args: readonly (Code | typeof Empty
 			/* an operand the slice has no use for is still one the operator takes */
 			return getArgumentLexeme(a);
 		}
-		return prettyPrintCodeToString(a !== EmptyArgument && RExpressionList.isBlock(a.value) ? asBlock(code) : code);
+		return prettyPrintCodeToString(asOperand(RArgument.valueOf(a), code, config));
 	});
 	/* a `{` block has no lexeme, so keep the call as it was written */
 	return lhs && rhs ? plain(`${lhs} ${Identifier.toString(call.functionName.content)} ${rhs}`) : foldToConst(call);
@@ -495,7 +508,7 @@ function reconstructFunctionCall(
 	}
 
 	if(call.infixSpecial === true) {
-		return reconstructSpecialInfixFunctionCall(args, call);
+		return reconstructSpecialInfixFunctionCall(args, call, configuration);
 	}
 	if(call.named && selected) {
 		return reconstructCallOfBlock(call, args, configuration) ?? foldToConst(call);

@@ -193,7 +193,7 @@ a(i)`, emptyGraph().autoPrints([21], true)
 				graph:       new Set([2, 6, 7, 8, 9]),
 				environment: defaultEnv().pushEnv().defineParameter('x', 2, 3)
 			}, { readParams: [[2, true]] })
-			.constant(12, undefined)
+			.constant(12, { cds: [{ id: 14, when: true, byPromise: true }] })
 			.reads(14, 12)
 			.definesOnCall(12, 2)
 			.definedByOnCall(2, 12);

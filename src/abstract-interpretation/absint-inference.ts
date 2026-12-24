@@ -30,6 +30,7 @@ import { RoleInParent } from '../r-bridge/lang-4.x/ast/model/processing/role';
 import { type RNull, RFalse, RTrue } from '../r-bridge/lang-4.x/convert-values';
 import { Bottom } from './domains/lattice';
 import { guard, isNotUndefined } from '../util/assert';
+import { partitionArray } from '../util/collections/arrays';
 import { getOrSet } from '../util/collections/defaultmap';
 import { UniquePriorityQueue } from '../util/collections/priority-queue';
 import { Record } from '../util/record';
@@ -445,8 +446,9 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 				return;
 			}
 			entered.add(node);
-			/* taken from the end, so what comes first (the body of a loop) gets the higher place */
-			open.push({ node, successors: [...graph.successors(node)] });
+			/* taken from the end, so the body of a loop gets the higher place than what follows the loop */
+			const [bodies, others] = partitionArray([...graph.outgoingEdges(node) ?? []], ([, edge]) => CfgEdge.getWhen(edge) === RTrue);
+			open.push({ node, successors: bodies.concat(others).map(([id]) => id) });
 		};
 		for(const first of start) {
 			enter(first);

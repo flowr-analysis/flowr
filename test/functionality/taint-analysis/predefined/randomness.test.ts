@@ -122,11 +122,6 @@ describe('Taint Analysis Randomness', () => {
 				y <- f(3)
 				z <- f(3)`,
 		{ '2@x': Random, '3@y': Random, '4@z': Random });
-		testRandomness('branches in a row take no time exponential in their number', `
-				x <- rnorm(3)
-				${'if(u) { x <- x + 1 } else { x <- x - 1 }\n'.repeat(40)}
-				y <- x`,
-		{ '43@y': Random });
 	});
 
 	describe('Sinks (Writes/Graphics + Value data argument from default-builtin-config)', () => {

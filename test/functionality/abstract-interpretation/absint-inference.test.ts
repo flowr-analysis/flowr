@@ -150,6 +150,37 @@ describe('Abstract Interpretation Visitor', () => {
 	});
 });
 
+/** Counts how often it visits a vertex. */
+class CountingVisitor extends AbstractInterpreter<IntervalDomains> {
+	public visits = 0;
+
+	constructor(config: AbsintVisitorConfiguration) {
+		super(config, IntervalAnalysis);
+	}
+
+	protected override visitNode(vertexId: NodeId): boolean {
+		this.visits++;
+		return super.visitNode(vertexId);
+	}
+}
+
+describe('Abstract Interpretation Visitor (visiting order)', () => {
+	const loops = (depth: number, head: (level: number) => string): string => depth === 0 ? '' : `a${depth} <- ${depth}\n${head(depth)} {\n${loops(depth - 1, head)}\n}\nb${depth} <- ${depth}`;
+
+	test.each([
+		['for', (level: number) => `for(i${level} in 1:n)`],
+		['while', (level: number) => `while(u${level})`]
+	])('nested %s loops do not multiply the visits', async(_, head) => {
+		const [three, six] = await Promise.all([3, 6].map(depth => runInterpreter(loops(depth, head), config => new CountingVisitor(config))));
+		assert.isBelow(six.visits, 5 * three.visits, 'twice as deep');
+	});
+
+	test('branches in a row do not multiply the visits', async() => {
+		const [ten, twenty] = await Promise.all([10, 20].map(n => runInterpreter('if(u) 1 else 2\n'.repeat(n), config => new CountingVisitor(config))));
+		assert.isAtMost(twenty.visits, 2 * ten.visits + 5);
+	});
+});
+
 describe('Abstract Interpretation Visitor (interprocedural)', () => {
 	/** The value inferred for each variable at the end of the program */
 	async function valuesOf(code: string, config?: FlowrConfig): Promise<Map<string, string | undefined>> {

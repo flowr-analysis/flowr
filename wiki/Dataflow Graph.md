@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's dataflow graph">Generated</span> from '[wiki-dataflow-graph.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-dataflow-graph.ts "src/documentation/wiki-dataflow-graph.ts")' on 2026-12-24, 16:04:55 UTC (v2.17.23, R v4.6.2), do not edit directly._
+_<span title="an overview of flowR's dataflow graph">Generated</span> from '[wiki-dataflow-graph.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-dataflow-graph.ts "src/documentation/wiki-dataflow-graph.ts")' on 2026-12-24, 18:31:43 UTC (v2.17.23, R v4.6.2), do not edit directly._
 
 This page briefly summarizes flowR's dataflow graph (<a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/graph.ts#L164"><code><span title="The dataflow graph holds the dataflow information found within the given AST: directed edges ( EdgeType ) are hoisted into a flat adjacency list, while vertices ( DataflowGraphVertexArgument ) nest hierarchically (a function-definition vertex contains its subgraph's node ids).">DataflowGraph</span></code></a>).
 If you are interested in which features we support and which features are still to be worked on, please refer to our [flowR capabilities page](https://flowr-analysis.github.io/flowr/wiki/capabilities/).
@@ -188,12 +188,12 @@ class DataflowGraphVertexInfo{
     <<type>>
 }
 style DataflowGraphVertexInfo opacity:.35,fill:#FAFAFA
-click DataflowGraphVertexInfo href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/vertex.ts#L196" "This is the union type of all possible vertices that appear within a; #60;code#62;dataflow graph#60;/code#62;; , they can be constructed passing a; #60;code#62;DataflowGraphVertexArgument#60;/code#62;; to the graph."
+click DataflowGraphVertexInfo href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/vertex.ts#L190" "This is the union type of all possible vertices that appear within a; #60;code#62;dataflow graph#60;/code#62;; , they can be constructed passing a; #60;code#62;DataflowGraphVertexArgument#60;/code#62;; to the graph."
 class DataflowGraphVertexArgument{
     <<type>>
 }
 style DataflowGraphVertexArgument opacity:.35,fill:#FAFAFA
-click DataflowGraphVertexArgument href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/vertex.ts#L193" "What is to be passed to construct a vertex in the; #60;code#62;dataflow graph#60;/code#62;"
+click DataflowGraphVertexArgument href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/vertex.ts#L187" "What is to be passed to construct a vertex in the; #60;code#62;dataflow graph#60;/code#62;"
 class DataflowGraphVertexUse{
     <<interface>>
     tag#58; VertexType.Use
@@ -217,7 +217,7 @@ class DataflowGraphVertexVariableDefinition{
     par#58; true
     source#58; #123;#125;
 }
-click DataflowGraphVertexVariableDefinition href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/vertex.ts#L122" "Arguments required to construct a vertex which represents the definition of a variable in the; #60;code#62;dataflow graph#60;/code#62;; ."
+click DataflowGraphVertexVariableDefinition href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/vertex.ts#L116" "Arguments required to construct a vertex which represents the definition of a variable in the; #60;code#62;dataflow graph#60;/code#62;; ."
 class DataflowGraphVertexFunctionDefinition{
     <<interface>>
     tag#58; VertexType.FunctionDefinition
@@ -231,7 +231,7 @@ class DataflowGraphVertexFunctionDefinition{
     envOps#58; #123;#125;
     framed#58; true
 }
-click DataflowGraphVertexFunctionDefinition href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/vertex.ts#L133" "Arguments required to construct a vertex which represents the definition of a function in the; #60;code#62;dataflow graph#60;/code#62;; ."
+click DataflowGraphVertexFunctionDefinition href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/vertex.ts#L127" "Arguments required to construct a vertex which represents the definition of a function in the; #60;code#62;dataflow graph#60;/code#62;; ."
 class DataflowGraphVertexFunctionCall{
     <<interface>>
     tag#58; VertexType.FunctionCall
@@ -249,7 +249,7 @@ class DataflowGraphVertexFunctionCall{
     methodsAt#58; REnvironmentInformation
     ruledOutAt#58; #123;#125;
     found#58; #123;#125;
-    foundOnCall#58; #123;#125;
+    foundOnCall#58; Map#60;NodeId, #123;#125;#62;
 }
 click DataflowGraphVertexFunctionCall href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/vertex.ts#L59" "Arguments required to construct a vertex which represents the call to a function in the; #60;code#62;dataflow graph#60;/code#62;; ."
 class DataflowGraphVertexValue{
@@ -1194,7 +1194,7 @@ and it should not be relied on as it may under-approximate the actual calling ta
        /** For a lookup in an environment (`e$x`, `mget`): the definitions the contents tracked where it is written bind it to */
        found?:        readonly NodeId[]
        /** For a lookup of a function body whose name or environment only a call knows (`get(n, envir = e)`, `e$x` with a free `e`): what it finds for each call */
-       foundOnCall?:  readonly FoundOnCall[]
+       foundOnCall?:  Map<NodeId, readonly NodeId[]>
    }
    ```
    
@@ -1986,7 +1986,7 @@ For more information on the types of references, please consult the implementati
 > 
 > <details><summary style="color:gray"> Parent Environment</summary>
 > 
-> _Built-in Environment (963 entries)_
+> _Built-in Environment (943 entries)_
 > 
 > </details>
 > 
@@ -2391,11 +2391,11 @@ x <<- 1
 
 The implementation is relatively sparse and similar to the other marker vertices:
 
- * **[DataflowGraphVertexVariableDefinition](https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/vertex.ts#L122)**   
+ * **[DataflowGraphVertexVariableDefinition](https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/vertex.ts#L116)**   
    Arguments required to construct a vertex which represents the definition of a variable in the
    <code>dataflow graph</code>
    .
-   <details><summary style="color:gray">Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/vertex.ts#L122">src/dataflow/graph/vertex.ts#L122</a></summary>
+   <details><summary style="color:gray">Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/vertex.ts#L116">src/dataflow/graph/vertex.ts#L116</a></summary>
    
    ```ts
    /** Arguments required to construct a vertex which represents the definition of a variable in the {@link DataflowGraph|dataflow graph}. */
@@ -2696,7 +2696,7 @@ In this case, the definition of `x` is constrained by the conditional, which is 
 
 <details><summary style="color:gray"> Parent Environment</summary>
 
-_Built-in Environment (963 entries)_
+_Built-in Environment (943 entries)_
 
 </details>
 
@@ -2742,11 +2742,11 @@ function() 1
 Defining a function does do a lot of things:  1) it creates a new scope,  2) it may introduce parameters which act as promises and which are only evaluated if they are actually required in the body,  3) it may access the enclosing environments and the callstack.
 The vertex object in the dataflow graph stores multiple things, including all exit points, the enclosing environment if necessary, and the information of the subflow (the "body" of the function).
 
- * **[DataflowGraphVertexFunctionDefinition](https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/vertex.ts#L133)**   
+ * **[DataflowGraphVertexFunctionDefinition](https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/vertex.ts#L127)**   
    Arguments required to construct a vertex which represents the definition of a function in the
    <code>dataflow graph</code>
    .
-   <details><summary style="color:gray">Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/vertex.ts#L133">src/dataflow/graph/vertex.ts#L133</a></summary>
+   <details><summary style="color:gray">Defined at <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/vertex.ts#L127">src/dataflow/graph/vertex.ts#L127</a></summary>
    
    ```ts
    /** Arguments required to construct a vertex which represents the definition of a function in the {@link DataflowGraph|dataflow graph}. */
@@ -5250,7 +5250,7 @@ However, the dataflow information contains more, quite a lot of information in f
 _As the information is pretty long, we inhibit pretty printing and syntax highlighting:_
 
 ```text
-{"unknownReferences":[],"in":[{"nodeId":2,"name":"<-","type":2},{"nodeId":5,"name":"+","type":2}],"out":[{"nodeId":0,"name":"x","type":4,"definedAt":2,"value":[1]}],"environment":{"level":0,"current":{"id":3185,"parent":"<BuiltInEnvironment>","memory":[["x",[{"nodeId":0,"name":"x","type":4,"definedAt":2,"value":[1]}]],["#sink:output",[{"nodeId":5,"name":"#sink:output","type":4,"definedAt":5,"cds":[]}]]],"globalEnv":true}},"graph":{"rootVertices":[1,0,2,3,4,5],"vertexInformation":[[1,{"tag":"value","id":1}],[0,{"tag":"vdef","id":0,"source":[1]}],[2,{"tag":"fcall","id":2,"name":"<-","onlyBuiltin":true,"args":[{"nodeId":0,"type":32},{"nodeId":1,"type":32}],"origin":["builtin:assign"]}],[3,{"tag":"use","id":3}],[4,{"tag":"value","id":4}],[5,{"tag":"fcall","id":5,"name":"+","onlyBuiltin":true,"args":[{"nodeId":3,"type":32},{"nodeId":4,"type":32}],"origin":["builtin:d"]}]],"edgeInformation":[[2,[[1,{"types":65}],[0,{"types":72}],["built-in:<-",{"types":5}],[3,{"types":4096}]]],[1,[[0,{"types":4096}]]],[0,[[2,{"types":4098}],[1,{"types":2}]]],[5,[[3,{"types":65}],[4,{"types":65}],["built-in:+",{"types":5}]]],[3,[[0,{"types":1}],[4,{"types":4096}]]],[4,[[5,{"types":4096}]]]],"_unknownSideEffects":[],"_ambientAccess":[[5,{"reads":["#options","#sink"],"writes":["#sink:output"],"assumed":[],"local":[],"kills":[]}]]},"entryPoint":2,"cfgEntry":1,"exitPoints":[{"type":0,"nodeId":5}],"hooks":[],".meta":{}}
+{"unknownReferences":[],"in":[{"nodeId":2,"name":"<-","type":2},{"nodeId":5,"name":"+","type":2}],"out":[{"nodeId":0,"name":"x","type":4,"definedAt":2,"value":[1]}],"environment":{"level":0,"current":{"id":2484,"parent":"<BuiltInEnvironment>","memory":[["x",[{"nodeId":0,"name":"x","type":4,"definedAt":2,"value":[1]}]],["#sink:output",[{"nodeId":5,"name":"#sink:output","type":4,"definedAt":5,"cds":[]}]]],"globalEnv":true}},"graph":{"rootVertices":[1,0,2,3,4,5],"vertexInformation":[[1,{"tag":"value","id":1}],[0,{"tag":"vdef","id":0,"source":[1]}],[2,{"tag":"fcall","id":2,"name":"<-","onlyBuiltin":true,"args":[{"nodeId":0,"type":32},{"nodeId":1,"type":32}],"origin":["builtin:assign"]}],[3,{"tag":"use","id":3}],[4,{"tag":"value","id":4}],[5,{"tag":"fcall","id":5,"name":"+","onlyBuiltin":true,"args":[{"nodeId":3,"type":32},{"nodeId":4,"type":32}],"origin":["builtin:d"]}]],"edgeInformation":[[2,[[1,{"types":65}],[0,{"types":72}],["built-in:<-",{"types":5}],[3,{"types":4096}]]],[1,[[0,{"types":4096}]]],[0,[[2,{"types":4098}],[1,{"types":2}]]],[5,[[3,{"types":65}],[4,{"types":65}],["built-in:+",{"types":5}]]],[3,[[0,{"types":1}],[4,{"types":4096}]]],[4,[[5,{"types":4096}]]]],"_unknownSideEffects":[],"_ambientAccess":[[5,{"reads":["#options","#sink"],"writes":["#sink:output"],"assumed":[],"local":[],"kills":[]}]]},"entryPoint":2,"cfgEntry":1,"exitPoints":[{"type":0,"nodeId":5}],"hooks":[],".meta":{}}
 ```
 
 </details>
@@ -5377,7 +5377,7 @@ A summarized version of the produced environment looks like this:
 
 <details><summary style="color:gray"> Parent Environment</summary>
 
-_Built-in Environment (963 entries)_
+_Built-in Environment (943 entries)_
 
 </details>
 
@@ -5398,7 +5398,7 @@ A package attached in only one branch, or in a loop body that may not run, or by
 
 Attaching brings a package's `Depends` onto the search path below it (so the package masks them), and for a meta-package like `tidyverse` the core set of that version above it, while its `Imports` are only loaded: `pkg::fn` resolves for them, a bare `fn` does not.
 Besides `library` and `require`, the multi-package loaders `pacman::p_load`, `librarian::shelf`, `xfun::pkg_attach` and `easypackages::libraries` attach the same way.
-To ask what a `library` call does without analyzing any code, use <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/df-helper.ts#L421"><code><span title="What library(pkg) does, asked without analyzing any code.">Dataflow::<b>library</b></span></code></a>, which builds the very layers the analysis would:
+To ask what a `library` call does without analyzing any code, use <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/graph/df-helper.ts#L445"><code><span title="What library(pkg) does, asked without analyzing any code.">Dataflow::<b>library</b></span></code></a>, which builds the very layers the analysis would:
 
 ```ts
 function askWhatLibraryDoes(analyzer: FlowrAnalyzer) {
@@ -5511,9 +5511,9 @@ Set <a href="https://github.com/flowr-analysis/flowr/wiki/Interface#configuring-
 
 #### Declaring Ambient State
 
-Every built-in states what it does to the global state in the default built-in configuration (<a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/default-builtin-config/index.ts#L103"><code><span title="Contains the built-in definitions recognized by flowR">DefaultBuiltinConfig</span></code></a>) as a list of <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L87"><code><span title="What a built-in does to the global state, one entry per part and verb: 'points adds to the plot' or 'dev.off closes the active device'. Everything a part is linked to follows from that, as the plot belongs to the active device, which a drawing opens on the fly.">AmbientEffect</span></code></a>s.
+Every built-in states what it does to the global state in the default built-in configuration (<a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/default-builtin-config/index.ts#L103"><code><span title="Contains the built-in definitions recognized by flowR">DefaultBuiltinConfig</span></code></a>) as a list of <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L88"><code><span title="What a built-in does to the global state, one entry per part and verb: 'points adds to the plot' or 'dev.off closes the active device'. Everything a part is linked to follows from that, as the plot belongs to the active device, which a drawing opens on the fly.">AmbientEffect</span></code></a>s.
 An effect names a part of the state (its family), what the call does to it (its verb), and optionally the entries it is about (its member) and the arguments it depends on (`when` and `unless`).
-The shorthands in <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L120"><code><span title="The AmbientEffect s by part and verb, see AmbientEffect .">Ambient</span></code></a> keep each declaration to one line, so `points` adds to the plot and reads the graphics parameters and the palette, and `sink` opens a diversion unless it has no file and closes one otherwise:
+The shorthands in <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L121"><code><span title="The AmbientEffect s by part and verb, see AmbientEffect .">Ambient</span></code></a> keep each declaration to one line, so `points` adds to the plot and reads the graphics parameters and the palette, and `sink` opens a diversion unless it has no file and closes one otherwise:
 
 ```ts
 /* shared-configs.ts */
@@ -5526,7 +5526,7 @@ fn(pkg(PkgName.GrDevices, 'dev.off'), BuiltInProcName.Default, { ambient: Ambien
 fn(base('getOption'), BuiltInProcName.Default, { ambient: { ...Ambient.option.reads, member: { from: 'parameter', signature: ['x', 'default'], names: ['x'] } }, ... })
 ```
 
-The families and verbs, with the words the signature browser shows for them (both come from <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L219"><code><span title="The words for every part of the global state, the one source the wiki, the signature browser, and these docs share.">AmbientFamilyInfo</span></code></a> and <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L247"><code><span title="The words for every access verb, see AmbientFamilyInfo .">AmbientVerbInfo</span></code></a>):
+The families and verbs, with the words the signature browser shows for them (both come from <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L220"><code><span title="The words for every part of the global state, the one source the wiki, the signature browser, and these docs share.">AmbientFamilyInfo</span></code></a> and <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L248"><code><span title="The words for every access verb, see AmbientFamilyInfo .">AmbientVerbInfo</span></code></a>):
 
 | Family | Label | What it is |
 |---|---|---|
@@ -5571,10 +5571,10 @@ A member says which entries of a keyed family the call is about: a constant list
 For an instance family, the member `every` stands for every open instance, as `dev.cur()` reports.
 A condition is `no-arguments`, `query` (only unnamed strings, as in `par("mar")`), a logical flag (`add = TRUE`), an argument for a formal with given values (`type = "message"`), or arguments beyond the leading formals (a kind for `set.seed`).
 What the arguments do not decide, as a flag held in a variable, makes the effect a maybe one, and a forwarded `...` may give any argument, so it leaves open what it could give.
-Tags imply more effects (see <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L196"><code><span title="The configuration with the AmbientEffect s its tags imply added to the ones it states.">withImpliedAmbient</span></code></a>): a call tagged as reading or writing a file accesses the files its resource arguments name, an appending write (an `append` formal set to `TRUE`) reads them first, and a printing call adds to the output sink.
+Tags imply more effects (see <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L197"><code><span title="The configuration with the AmbientEffect s its tags imply added to the ones it states.">withImpliedAmbient</span></code></a>): a call tagged as reading or writing a file accesses the files its resource arguments name, an appending write (an `append` formal set to `TRUE`) reads them first, and a printing call adds to the output sink.
 
-To declare a new function, add its effects to its `ambient` field. To add a family, give it an <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L8"><code><span title="The parts of the global state other than the keyed ones a built-in may access, see AmbientEffect .">AmbientPart</span></code></a>, a row in <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L219"><code><span title="The words for every part of the global state, the one source the wiki, the signature browser, and these docs share.">AmbientFamilyInfo</span></code></a>, and the pseudo variable it lives in, in the table of families of <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/internal/process/functions/call/built-in/built-in-ambient-state.ts#L539">src/dataflow/internal/process/functions/call/built-in/built-in-ambient-state.ts</a>.
-<a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L323"><code><span title="The AmbientEffect s of a built-in, including those its tags imply, grouped by the part they access (a part of the active device under the device) and by verb, with the entries each access names: graphics device: opens device, reads plot, adds to plot.">ambientSummaryOf</span></code></a> groups the declaration by part and access, which, worded, is how these declarations read:
+To declare a new function, add its effects to its `ambient` field. To add a family, give it an <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L9"><code><span title="The parts of the global state other than the keyed ones a built-in may access, see AmbientEffect .">AmbientPart</span></code></a>, a row in <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L220"><code><span title="The words for every part of the global state, the one source the wiki, the signature browser, and these docs share.">AmbientFamilyInfo</span></code></a>, and the pseudo variable it lives in, in the table of families of <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/internal/process/functions/call/built-in/built-in-ambient-state.ts#L539">src/dataflow/internal/process/functions/call/built-in/built-in-ambient-state.ts</a>.
+<a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L324"><code><span title="The AmbientEffect s of a built-in, including those its tags imply, grouped by the part they access (a part of the active device under the device) and by verb, with the entries each access names: graphics device: opens device, reads plot, adds to plot.">ambientSummaryOf</span></code></a> groups the declaration by part and access, which, worded, is how these declarations read:
 
 - `png`: graphics device: opens device / files: writes files (named by filename)
 - `plot`: graphics device: starts a new plot; reads graphics parameters / palette: reads palette
@@ -5593,7 +5593,7 @@ To declare a new function, add its effects to its `ambient` field. To add a fami
 - `runif`: random numbers: draws from random number generator
 - `setwd`: working directory: reads working directory; writes working directory / directories: reads directories / files: reads files (named by dir)
 
-The summary itself holds data only: per access its part, its verb, its conditions (`when`, `unless`), and how the call names its entries (`names`), so a tool evaluates them rather than parsing words; <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L349"><code><span title="The words for what ambientSummaryOf and AmbientContract state as data, the one place a page, the wiki, or a query turns a part, an access, the entries it names, or the conditions it happens under into text.">AmbientWording</span></code></a> is the one place that words them.
+The summary itself holds data only: per access its part, its verb, its conditions (`when`, `unless`), and how the call names its entries (`names`), so a tool evaluates them rather than parsing words; <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-effect.ts#L348"><code><span title="The words for what ambientSummaryOf and AmbientContract state as data, the one place a page, the wiki, or a query turns a part, an access, the entries it names, or the conditions it happens under into text.">AmbientWording</span></code></a> is the one place that words them.
 <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-contract.ts#L95"><code><span title="The ambient contracts of functions: what a call does to the global state, with the conditions of AmbientEffect#when and AmbientEffect#unless as data to evaluate rather than words to parse, and narrowed to what the arguments of one call decide. map(add = TRUE) of maps adds to the plot and starts none, map(...) in a function forwarding its arguments may do either.">AmbientContract</span></code></a> does so for a call: <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/ambient-contract.ts#L158"><code><span title="The ambient contracts of the call call of a finished analysis, one per built-in definition the call may reach, as map(...) may call maps::map as well as purrr::map, which do different things to the global state. A definition flowR states no effects for has no contract. The contracts are interprocedural: a call of a function the program defines has the contracts of the calls its body makes, narrowe...">ofCall</span></code></a> gives one contract per definition the call may reach (`maps::map` draws, `purrr::map` does not), with the effects the arguments rule out dropped, the conditions they decide removed, the entries they name resolved with the ids of the arguments naming them (`namedBy`), and per condition whether it holds with the ids of the argument nodes deciding it (`decisions`).
 `map(add = TRUE)` adds to the plot and starts no new one, as does `map(add = a)` after `a <- TRUE`, while `map(...)` in a function forwarding its arguments may do either.
 The contracts reach across the functions the program defines, using <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/fn/call-sites.ts#L63"><code><span title="The calls and the closures of a program between each other: who calls a function, what a call binds to its formals, and the arguments a call stands for once the parameters it hands on (f <- function(...) g(...)) are replaced by what the calls of f give. Everything interprocedural asks these instead of looking at one function alone.">CallSites</span></code></a>: with `g <- function(...) map(...)`, the call `g(add = TRUE)` has the contract of the `map` call within `g`, narrowed to `add = TRUE`, and the `map(...)` call itself is narrowed to what the known calls of `g` give, staying open where a call of `g` is unknown (`lapply(x, g)`) or the calls disagree.
@@ -5969,7 +5969,7 @@ value resolution depending on if the environment is provided.
 The idea of <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/eval/resolve/alias-tracking.ts#L202"><code><span title="Evaluates the value of a node in the set domain.">resolveIdToValue</span></code></a> is to provide a compromise between precision and performance, to
 be used _during_ and _after_ the core analysis. After the dataflow analysis completes, there are much more expensive queries possible (such as the resolution of the data frame shape, see the [Query API](https://github.com/flowr-analysis/flowr/wiki/Query-API)).
 
-Additionally, to <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/eval/resolve/alias-tracking.ts#L202"><code><span title="Evaluates the value of a node in the set domain.">resolveIdToValue</span></code></a>, we offer the aforementioned <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/call-context-query/identify-link-to-last-call-relation.ts#L84"><code><span title="Gets the value node of the specified argument in the given function call, if it exists and matches the allowed types.">getValueOfArgument</span></code></a> to retrieve the value of an argument in a function call.
+Additionally, to <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/eval/resolve/alias-tracking.ts#L202"><code><span title="Evaluates the value of a node in the set domain.">resolveIdToValue</span></code></a>, we offer the aforementioned <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/call-context-query/identify-link-to-last-call-relation.ts#L85"><code><span title="Gets the value node of the specified argument in the given function call, if it exists and matches the allowed types.">getValueOfArgument</span></code></a> to retrieve the value of an argument in a function call.
 Be aware, that this function is currently not optimized for speed, so if you frequently require the values of multiple arguments of the same function call, you may want to open [an issue](https://github.com/flowr-analysis/flowr/issues/new/choose) to request support for resolving
 multiple arguments at once.
 

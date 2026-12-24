@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's core">Generated</span> from '[wiki-core.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-core.ts "src/documentation/wiki-core.ts")' on 2026-12-24, 16:04:55 UTC (v2.17.23, R v4.6.2), do not edit directly._
+_<span title="an overview of flowR's core">Generated</span> from '[wiki-core.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-core.ts "src/documentation/wiki-core.ts")' on 2026-12-24, 18:31:43 UTC (v2.17.23, R v4.6.2), do not edit directly._
 
 This wiki page provides an overview of the inner workings of _flowR_.
 It is mostly intended for developers that want to extend the capabilities of _flowR_
@@ -71,7 +71,7 @@ the [Helper Objects](https://github.com/flowr-analysis/flowr/wiki/Helper-Objects
 
 ## Creating and Using a flowR Analyzer Instance
 
-The <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer-builder.ts#L35"><code><span title="Builder for the FlowrAnalyzer , use it to configure all analysis aspects before creating the analyzer instance with .build() or .buildSync() . You can add new files and folders to analyze using the .addRequest() method on the resulting analyzer.">FlowrAnalyzerBuilder</span></code></a> class should be used as a starting point to create analyses in _flowR_.
+The <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer-builder.ts#L36"><code><span title="Builder for the FlowrAnalyzer , use it to configure all analysis aspects before creating the analyzer instance with .build() or .buildSync() . You can add new files and folders to analyze using the .addRequest() method on the resulting analyzer.">FlowrAnalyzerBuilder</span></code></a> class should be used as a starting point to create analyses in _flowR_.
 It provides a fluent interface for the configuration and creation of a <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L241"><code><span title="Central class for conducting analyses with FlowR. Use the FlowrAnalyzerBuilder to create a new instance. If you want the original pattern of creating a pipeline and running all steps, you can still do this with FlowrAnalyzer#runFull . To inspect the context of the analyzer, use FlowrAnalyzer#inspectContext (if you are a plugin and need to modify it, use FlowrAnalyzer#context instead).">FlowrAnalyzer</span></code></a> instance:
 
 ```ts
@@ -1199,7 +1199,7 @@ For that, we want to have a look at the built-in environment, which can be freel
 FlowR's heart and soul resides in the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/default-builtin-config/index.ts#L103"><code><span title="Contains the built-in definitions recognized by flowR">DefaultBuiltinConfig</span></code></a> object, which is used to configure the built-in environment
 by mapping function names to <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/built-in.ts#L419"><code>BuiltInProcessorMapper</code></a> functions.
 There you can find functions like <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/internal/process/functions/call/built-in/built-in-access.ts#L40"><code><span title="Processes different types of access operations. e.g. a[i] a$foo a[[i]] a@foo.">processAccess</span></code></a> which handles the (subset) access to a variable,
-or <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/internal/process/functions/call/built-in/built-in-for-loop.ts#L125"><code><span title="Processes a for-loop call: for(<variable> in <vector>) <body> desugared as a call of for with the three as arguments.">processForLoop</span></code></a> which handles the primitive for loop construct (whenever it is not overwritten).
+or <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/internal/process/functions/call/built-in/built-in-for-loop.ts#L120"><code><span title="Processes a for-loop call: for(<variable> in <vector>) <body> desugared as a call of for with the three as arguments.">processForLoop</span></code></a> which handles the primitive for loop construct (whenever it is not overwritten).
 
 Besides the processor, an entry states what the function does with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/built-in-props.ts#L507"><code><span title="Semantics of a built-in that hold no matter which processor handles the call.">BuiltInFnInfo</span></code></a> -- see
 [Labeling the Built-Ins](#labeling-the-built-ins) below for the labels it may carry.
@@ -1255,13 +1255,13 @@ function calls over to the function calling it).
 | `MayPure` | 202 | pure on its own, but it runs code it is handed, so whatever that code does happens too. |
 | `Throws`<sup>db</sup> | 45 | may signal an error, like `stop()` (see SigDbInferable) |
 | `Invisible` | 650 | returns invisibly, so the result is not auto-printed |
-| `Generic`<sup>db</sup> | 206 | dispatches on the class of an argument (S3, S4, or S7), a group generic like `+` on either operand |
-| `Scope` | 98 | binds, rebinds, or removes names outside of its own frame, like `assign` or `library` |
+| `Generic`<sup>db</sup> | 197 | dispatches on the class of an argument (S3, S4, or S7), a group generic like `+` on either operand |
+| `Scope` | 78 | binds, rebinds, or removes names outside of its own frame, like `assign` or `library` |
 | `NonDet`<sup>db</sup> | 36 | the result may differ between two identical calls for a reason neither `Random` nor `Ambient` covers (see SigDbInferable) |
 | `Ambient` | 36 | the result is ambient state like the clock, the locale, environment variables, or global options (stated instead of `NonDet`); a call that only reads some of it on the way says so in its `ambient` effects |
 | `Configures` | 119 | sets ambient state later calls read back: the working directory, environment variables, options, the locale, the RNG seed. |
 | `Ffi` | 10 | calls native code through the foreign function interface, like `.Call` |
-| `Lang` | 84 | produces a language object, like `quote` or `deparse` |
+| `Lang` | 82 | produces a language object, like `quote` or `deparse` |
 | `Concurrent`<sup>db</sup> | 80 | runs its work in parallel (workers, a cluster, a future/promise backend); says nothing about purity, only reproducibility and where an error surfaces. |
 | `Primitive` | 425 | the R language itself provides it: a `.Primitive` or `.Internal` of a base package, `if` and `for` and the operators included. |
 
@@ -1309,7 +1309,7 @@ function calls over to the function calling it).
 | `SetDifference` | 1 | keeps the elements of the first vector that are not in the second, like `setdiff(ls(), "keep")` |
 | `EndsDocument` | 1 | ends rendering the document, so no later chunk runs, like `knitr::knit_exit()` |
 | `RecordsPlot` | 1 | records the plot drawn on the current device as a value, like `p <- recordPlot()` |
-| `SetsParentEnv` | 2 | sets the parent of an environment, like `parent.env(e) <- emptyenv()` |
+| `SetsParentEnv` | 1 | sets the parent of an environment, like `parent.env(e) <- emptyenv()` |
 | `DrawsPoints` | 15 | draws points, like `geom_point` or `plot(x, y)` |
 | `DrawsLines` | 32 | draws lines, like `geom_line` or `lines` |
 | `DrawsBars` | 5 | draws bars, like `geom_col` or `barplot` |
@@ -1346,10 +1346,10 @@ parameter in that role.
 
 | Argument role | Built-ins | Meaning |
 | :-- | --: | :-- |
-| `Forced` | 1890 | evaluated whenever the call happens, even if the result goes unused, like `x` in `force(x)` |
+| `Forced` | 1883 | evaluated whenever the call happens, even if the result goes unused, like `x` in `force(x)` |
 | `NoDefault` | 68 | declared without a default value, like `x` in `nchar(x, type)`; says nothing about whether a call must supply it |
 | `Alias` | 63 | the result is this argument, handed back unchanged, like `x` in `identity(x)`; this is what draws the `Returns` edge. |
-| `Value` | 1143 | the result is computed from the argument's value, like `x` in `sum(x)` |
+| `Value` | 1134 | the result is computed from the argument's value, like `x` in `sum(x)` |
 | `Shape` | 32 | only the shape is used (length, dimensions, names, other attributes), like `x` in `nrow(x)` |
 | `Flag` | 132 | selects a behavior instead of carrying data, like `na.rm` in `sum(x, na.rm = TRUE)` |
 | `Resource` | 403 | names the resource the call reads or writes, like `file` in `write.csv(x, file)`. |
@@ -1358,9 +1358,9 @@ parameter in that role.
 | `Callee` | 107 | called as a function, like `FUN` in `lapply(x, FUN)` |
 | `Presence` | 2 | only whether it was supplied matters, as with `missing()` |
 | `Bounds` | 1 | the result is one of this argument's values, like `choices` in `match.arg(arg, choices)`. |
-| `Atomic` | 36 | only atomic data works here, never a closure, as with `e1` in `e1 > e2`. |
+| `Atomic` | 29 | only atomic data works here, never a closure, as with `e1` in `e1 > e2`. |
 | `Handle` | 183 | the open handle the call acts on, like `con` in `close(con)` |
-| `Injectable` | 73 | open to injection, so a call handing it unescaped data is a finding: system commands, R expressions, database queries, HTML, or JavaScript. |
+| `Injectable` | 71 | open to injection, so a call handing it unescaped data is a finding: system commands, R expressions, database queries, HTML, or JavaScript. |
 | `Deparsed` | 4 | besides its value, the expression as written names a part of the result, like `a` in `data.frame(a)`, which becomes the column `a`; passing `identity(a)` instead changes the name |
 | `Optional` | 24 | a ArgProp.Resource whose default names none, like `file` in `cat(..., file = "")`, which prints to the console, or in `capture.output(..., file = NULL)`; left out, the call accesses no file through it |
 
@@ -1458,7 +1458,7 @@ For just the repeat loop the stitching is actually not necessary, but this way t
 
 Afterward, we take the `processedArguments`, perform another round of sanity checks and then use two special functions to apply the
 semantic effects of the repeat loop. We first use one of flowR's linkers to
-<a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/internal/linker.ts#L1203"><code><span title="A loop variable read before its within-loop redefinition gets a maybe marker to that def (e.g. x_2 may read the prior iteration's x_1 in for(...) { x_1 <- x_2 + 1 }); with environment, this uses all defs live at loop exit, which the calls in the loop see as well (see linkLoopCarriedCalls ).">linkCircularRedefinitionsWithinALoop</span></code></a> and then retrieve the active exit points with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/info.ts#L303"><code><span title="Filters out exit points which end their cascade within a loop.">filterOutLoopExitPoints</span></code></a>.
+<a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/internal/linker.ts#L1199"><code><span title="A loop variable read before its within-loop redefinition gets a maybe marker to that def (e.g. x_2 may read the prior iteration's x_1 in for(...) { x_1 <- x_2 + 1 }); with environment, this uses all defs live at loop exit, which the calls in the loop see as well (see linkLoopCarriedCalls ).">linkCircularRedefinitionsWithinALoop</span></code></a> and then retrieve the active exit points with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/info.ts#L303"><code><span title="Filters out exit points which end their cascade within a loop.">filterOutLoopExitPoints</span></code></a>.
 
 Each of them uses the results of its children alongside the active backpack
 to produce a new dataflow information.

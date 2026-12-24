@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-23, 20:22:49 UTC (v2.17.23), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-24, 18:31:43 UTC (v2.17.23), do not edit directly._
 <h2 id="Input Sources Query">Input Sources Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Classify the input sources of function calls\
@@ -9,7 +9,7 @@ Given a [slicing criterion](https://github.com/flowr-analysis/flowr/wiki/Termino
 and classifies it: a parameter of the enclosing function, a file, the network, user input, randomness, a constant, and so on.
 Use it to check what a sensitive call like `system` or `eval` is fed with, or whether a result depends on anything outside the script.
 
-The result maps each criterion to a list of <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1184"><code><span title="Object attached to an input source">InputSource</span></code></a>s, one per source found, each with the `types` of the source
+The result maps each criterion to a list of <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1179"><code><span title="Object attached to an input source">InputSource</span></code></a>s, one per source found, each with the `types` of the source
 and the `trace` of how its data gets to the call (`alias`, `pure`, `known`, `unknown`, see <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/input-types.ts#L61"><code>InputTraceType</code></a>).
 
 <details><summary>Input types</summary>
@@ -36,7 +36,7 @@ and the `trace` of how its data gets to the call (`alias`, `pure`, `known`, `unk
 </details>
 
 Some objects are handed to the code by a framework rather than defined in it, like the `input` of a shiny
-server function. The <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1235"><code><span title="Objects provided by a framework rather than by the code itself, like shiny's input.">InputClassifierConfig::<b>linkedObjects</b></span></code></a> configuration lists them, so that reads
+server function. The <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1230"><code><span title="Objects provided by a framework rather than by the code itself, like shiny's input.">InputClassifierConfig::<b>linkedObjects</b></span></code></a> configuration lists them, so that reads
 of such an object (and of its fields) classify as user input instead of stopping at a <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/input-types.ts#L27"><code>InputType::<b>Parameter</b></code></a>:
 
 ```r
@@ -53,7 +53,7 @@ server <- function(input, output, session) {
 
 _Results (prettified and summarized):_
 
-Query: **input-sources** (56 ms)\
+Query: **input-sources** (54 ms)\
 &nbsp;&nbsp;&nbsp;╰ Input Sources for 2@system\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 2.16-43 (id: 18), type: ["const","param","dconst"], trace: known
 
@@ -69,14 +69,14 @@ The JSON contains the ids of the nodes in question (see the [Interface](https://
 
 </details>
 
-Every <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1047"><code><span title="An object that a framework hands to its users without any visible definition, like the input of a shiny server function. Reads of such an object (and of its fields) are classified as its given type, so traces link up to the framework instead of stopping at an opaque parameter.">LinkedInputObject</span></code></a> names the object, the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/input-types.ts#L26"><code><span title="Lattice flattening until we have a taint engine :) Please note that the classifier considers this basis with a set-lift, joining differing lattice elements.     [ Unknown ]  |  [Param] [File] [Net] [User], ...  | | | |  | [TempFile] | |  +---------+------+------+- ...  |  [ DerivedConstant ]  |  [ Constant ]  ">InputType</span></code></a> to use for it, and optionally
-the parameters the binding function has to declare as well (<a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1056"><code><span title="If given, the object only counts as linked if the function binding it declares all of these parameters as well (e.g., shiny's function(input, output, session)). Without this, every input would be treated as the framework's.">LinkedInputObject::<b>withParams</b></span></code></a>). Shiny's
+Every <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1042"><code><span title="An object that a framework hands to its users without any visible definition, like the input of a shiny server function. Reads of such an object (and of its fields) are classified as its given type, so traces link up to the framework instead of stopping at an opaque parameter.">LinkedInputObject</span></code></a> names the object, the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/input-types.ts#L26"><code><span title="Lattice flattening until we have a taint engine :) Please note that the classifier considers this basis with a set-lift, joining differing lattice elements.     [ Unknown ]  |  [Param] [File] [Net] [User], ...  | | | |  | [TempFile] | |  +---------+------+------+- ...  |  [ DerivedConstant ]  |  [ Constant ]  ">InputType</span></code></a> to use for it, and optionally
+the parameters the binding function has to declare as well (<a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1051"><code><span title="If given, the object only counts as linked if the function binding it declares all of these parameters as well (e.g., shiny's function(input, output, session)). Without this, every input would be treated as the framework's.">LinkedInputObject::<b>withParams</b></span></code></a>). Shiny's
 `input` only counts as such if the function also takes an `output`, so that an ordinary function with a
 parameter named `input` is left alone. Where the framework is handed the function instead of the code naming it,
-a <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1079"><code><span title="A call a framework is given a function through, binding its parameters *by position* - which is how R passes them, so this catches a shinyApp(ui, function(i, o, s)) that no name-based rule can.">LinkedInputEntryPoint</span></code></a> is exact: it says which object goes to which parameter *by position*, just
+a <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1074"><code><span title="A call a framework is given a function through, binding its parameters *by position* - which is how R passes them, so this catches a shinyApp(ui, function(i, o, s)) that no name-based rule can.">LinkedInputEntryPoint</span></code></a> is exact: it says which object goes to which parameter *by position*, just
 like R does, so `shinyApp(ui, function(i, o, s))` works no matter what those parameters are called.
-With <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1062"><code><span title="how the framework declares the entries of this object, so a read of input$n links to the textInput('n', ...) defining it">LinkedInputObject::<b>declaredBy</b></span></code></a> a read even links back to its definition: the `textInput("n", ...)`
-behind an `input$n` shows up as <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1198"><code><span title="where the framework entry this source reads is declared, e.g. the textInput('n', ...) behind an input$n">InputSource::<b>declaredAt</b></span></code></a>.
+With <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1057"><code><span title="how the framework declares the entries of this object, so a read of input$n links to the textInput('n', ...) defining it">LinkedInputObject::<b>declaredBy</b></span></code></a> a read even links back to its definition: the `textInput("n", ...)`
+behind an `input$n` shows up as <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1193"><code><span title="where the framework entry this source reads is declared, e.g. the textInput('n', ...) behind an input$n">InputSource::<b>declaredAt</b></span></code></a>.
 
 You do not have to pass any of this per query: the <a href="https://github.com/flowr-analysis/flowr/wiki/Interface#configuring-flowr" title="Configuration Option (object): Further frameworks the input-sources analysis should know about; entries are added to flowR's defaults."><code>inputSources</code></a> section of flowR's
 [configuration file](https://github.com/flowr-analysis/flowr/wiki/Interface) carries the same shape and is *added* to what flowR already
@@ -141,7 +141,7 @@ click InputSourcesQueryResult href "https://github.com/flowr-analysis/flowr/tree
 class InputSources{
     = InputSource#91;#93;
 }
-click InputSources href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1202" "The input sources of a criterion, each classified with an #60;code#62;InputSource#60;/code#62; object."
+click InputSources href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1197" "The input sources of a criterion, each classified with an #60;code#62;InputSource#60;/code#62; object."
 class InputSource{
     id#58; NodeId
     types#58; InputType#91;#93;
@@ -151,11 +151,11 @@ class InputSource{
     value?#58; ConstantValue
     declaredAt?#58; NodeId#91;#93;
 }
-click InputSource href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1184" "Object attached to an input source"
+click InputSource href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1179" "Object attached to an input source"
 class ConstantValue{
     = string | number | boolean | null
 }
-click ConstantValue href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1178" "Scalar R constant values representable in TypeScript. #96;null#96; corresponds to R#39;s #96;NULL#96;. NA values are not included (they have no direct TS equivalent)."
+click ConstantValue href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/input-sources-query/simple-input-classifier.ts#L1173" "Scalar R constant values representable in TypeScript. #96;null#96; corresponds to R#39;s #96;NULL#96;. NA values are not included (they have no direct TS equivalent)."
 InputSourcesQueryResult --> InputSources : results
 InputSources --> InputSource
 InputSource --> ConstantValue : value?
@@ -178,7 +178,7 @@ print(d)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **input-sources** (11 ms)\
+Query: **input-sources** (24 ms)\
 &nbsp;&nbsp;&nbsp;╰ Input Sources for 2@d\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 2.7 (id: 7), type: ["file"], trace: alias
 
@@ -207,7 +207,7 @@ print(d)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **input-sources** (10 ms)\
+Query: **input-sources** (18 ms)\
 &nbsp;&nbsp;&nbsp;╰ Input Sources for 2@d\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 2.7 (id: 7), type: ["file"], trace: alias
 

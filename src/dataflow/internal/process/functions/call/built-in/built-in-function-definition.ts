@@ -205,6 +205,12 @@ export function processFunctionDefinition<OtherInfo>(name: RSymbol<OtherInfo & P
 		while(hookEnvironment.level > outEnvironment.level) {
 			hookEnvironment = REnvironment.popLocal(hookEnvironment);
 		}
+		/* R runs the hook in the frame of the function, so its `<<-` binds outside of that and not in it */
+		for(const definition of hookEnvironment.current.memory.values().toArray().flat()) {
+			if(definition.name !== undefined && vert.subflow.graph.has(definition.nodeId) && Dataflow.definedBySuperAssignment(subgraph, definition.nodeId)) {
+				hookEnvironment = REnvironment.define({ ...definition, name: definition.name }, true, hookEnvironment);
+			}
+		}
 		/* a hook registered under a condition may not run, so its writes join what the body leaves behind */
 		outEnvironment = REnvironment.overwrite(outEnvironment, hookEnvironment, happensInEveryBranch(hook.cds) ? undefined : hook.cds);
 		/* the jumps and errors of an exit hook overrule the exit points of the body */

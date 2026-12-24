@@ -8,6 +8,7 @@ import { guard } from '../util/assert';
 import { FlowrAnalyzerContext } from './context/flowr-analyzer-context';
 import { FlowrAnalyzerCache } from './cache/flowr-analyzer-cache';
 import { type BuiltInFlowrPluginName, type PluginToRegister, getPlugin, makePlugin } from './plugins/plugin-registry';
+import { getOrSet } from '../util/collections/defaultmap';
 
 /**
  * Builder for the {@link FlowrAnalyzer}, use it to configure all analysis aspects before creating the analyzer instance
@@ -156,9 +157,7 @@ export class FlowrAnalyzerBuilder {
 	public registerPlugins<T extends BuiltInFlowrPluginName | string>(...plugin: readonly PluginToRegister<T>[]): this {
 		for(const p of plugin) {
 			const s = makePlugin(p);
-			const g = this.plugins.get(s.type) ?? [];
-			g.push(s);
-			this.plugins.set(s.type, g);
+			getOrSet(this.plugins, s.type, () => []).push(s);
 		}
 		return this;
 	}

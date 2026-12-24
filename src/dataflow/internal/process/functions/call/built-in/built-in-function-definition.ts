@@ -242,10 +242,7 @@ export function processFunctionDefinition<OtherInfo>(name: RSymbol<OtherInfo & P
 	}), idMap);
 	updateNestedFunctionClosures(subgraph, outEnvironment, remainingRead);
 
-	const readParams: Record<NodeId, boolean> = {};
-	for(const paramId of paramIds) {
-		readParams[paramId] = Dataflow.sourcesOf(subgraph, paramId, EdgeType.Reads).length > 0;
-	}
+	const readParams: Record<NodeId, boolean> = Object.fromEntries(paramIds.map(p => [p, Dataflow.sourcesOf(subgraph, p, EdgeType.Reads).length > 0]));
 
 	const returnEnvState = data.ctx.config.solver.trackEnvironments
 		? afterHookExitPoints.values().map(({ nodeId }) => envStateReturnedAt(nodeId, subgraph, outEnvironment)).find(isNotUndefined)

@@ -21,6 +21,7 @@ import { contentHash, dictionaryHash, shardHash } from './hash';
 import { readManifestFile, SigDbManifestMagic, type SigDbManifest, type SigDbShardRef } from './manifest';
 import { uniqueArray, uniqueArrayMerge } from '../../util/collections/arrays';
 import { Record } from '../../util/record';
+import { getOrSet } from '../../util/collections/defaultmap';
 
 /** the run of names one `d` line (`["d", start, payload]`, newline-blob or legacy `string[]` form) adds */
 function dictLineRun(json: string): { start: number, names: string } {
@@ -65,11 +66,7 @@ function bucketsOf(strings: SigDict): DictionaryBuckets {
 
 /** the id `strings.indexOf(name)` would give, through {@link dictionaryBuckets}; `-1` when the dictionary lacks it */
 function dictionaryIdOf(strings: SigDict, name: BrandedIdentifier): number {
-	let buckets = dictionaryBuckets.get(strings);
-	if(buckets === undefined) {
-		buckets = bucketsOf(strings);
-		dictionaryBuckets.set(strings, buckets);
-	}
+	const buckets = getOrSet(dictionaryBuckets, strings, () => bucketsOf(strings));
 	const bytes = Buffer.from(name, 'utf8');
 	const group = SigDict.groupOfBytes(bytes);
 	/* ascending, so the first match is the one a scan from the front would have found */
@@ -234,12 +231,7 @@ export function availableVersionEntries(src: PackageSignatureSource, pkg: Brande
  */
 export function classOwnerIndexFor(src: Pick<PackageSignatureSource, 'has' | 'lookup'>, candidates: Iterable<BrandedNamespace>): Map<string, BrandedNamespace> {
 	const index = new Map<string, BrandedNamespace>();
-	const libs: { pkg: BrandedNamespace, lib: LibraryExports | undefined }[] = [];
-	for(const pkg of candidates) {
-		if(src.has(pkg)) {
-			libs.push({ pkg, lib: src.lookup(pkg) });
-		}
-	}
+	const libs = [...candidates].flatMap(pkg => src.has(pkg) ? [{ pkg, lib: src.lookup(pkg) }] : []);
 	for(const pick of [(l: LibraryExports | undefined) => l?.s3Classes, (l: LibraryExports | undefined) => l?.s4Classes]) {
 		for(const { pkg, lib } of libs) {
 			for(const cls of pick(lib) ?? []) {
@@ -253,7 +245,7 @@ export function classOwnerIndexFor(src: Pick<PackageSignatureSource, 'has' | 'lo
 }
 
 /** the package owning `className` at a specific version (linear scan; S3 and S4 both count) */
-function classOwnerAtVersion(src: Pick<PackageSignatureSource, 'packageNames' | 'lookup'>, className: string, version: string): BrandedNamespace | undefined {
+export function classOwnerAtVersion(src: Pick<PackageSignatureSource, 'packageNames' | 'lookup'>, className: string, version: string): BrandedNamespace | undefined {
 	return src.packageNames().find(pkg => {
 		const lib = src.lookup(pkg, version);
 		return (lib?.s3Classes.includes(className) ?? false) || (lib?.s4Classes.includes(className) ?? false);

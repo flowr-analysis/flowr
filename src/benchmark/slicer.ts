@@ -651,34 +651,15 @@ export class BenchmarkSlicer {
 		const callGraphTime = Number(this.stats.commonMeasurements.get('extract call graph'));
 		const dataFrameShapeTime = Number(this.stats.commonMeasurements.get('infer data frame shapes'));
 
-		this.stats.retrieveTimePerToken = {
-			raw:        retrieveTime / this.stats.input.numberOfRTokens,
-			normalized: retrieveTime / this.stats.input.numberOfNormalizedTokens
-		};
-		this.stats.normalizeTimePerToken = {
-			raw:        normalizeTime / this.stats.input.numberOfRTokens,
-			normalized: normalizeTime / this.stats.input.numberOfNormalizedTokens
-		};
-		this.stats.dataflowTimePerToken = {
-			raw:        dataflowTime / this.stats.input.numberOfRTokens,
-			normalized: dataflowTime / this.stats.input.numberOfNormalizedTokens
-		};
-		this.stats.totalCommonTimePerToken = {
-			raw:        (retrieveTime + normalizeTime + dataflowTime) / this.stats.input.numberOfRTokens,
-			normalized: (retrieveTime + normalizeTime + dataflowTime) / this.stats.input.numberOfNormalizedTokens
-		};
-		this.stats.controlFlowTimePerToken = Number.isNaN(controlFlowTime) ? undefined : {
-			raw:        controlFlowTime / this.stats.input.numberOfRTokens,
-			normalized: controlFlowTime / this.stats.input.numberOfNormalizedTokens,
-		};
-		this.stats.callGraphTimePerToken = Number.isNaN(callGraphTime) ? undefined : {
-			raw:        callGraphTime / this.stats.input.numberOfRTokens,
-			normalized: callGraphTime / this.stats.input.numberOfNormalizedTokens,
-		};
-		this.stats.dataFrameShapeTimePerToken = Number.isNaN(dataFrameShapeTime) ? undefined : {
-			raw:        dataFrameShapeTime / this.stats.input.numberOfRTokens,
-			normalized: dataFrameShapeTime / this.stats.input.numberOfNormalizedTokens,
-		};
+		const { numberOfRTokens, numberOfNormalizedTokens } = this.stats.input;
+		const perToken = (time: number) => ({ raw: time / numberOfRTokens, normalized: time / numberOfNormalizedTokens });
+		this.stats.retrieveTimePerToken = perToken(retrieveTime);
+		this.stats.normalizeTimePerToken = perToken(normalizeTime);
+		this.stats.dataflowTimePerToken = perToken(dataflowTime);
+		this.stats.totalCommonTimePerToken = perToken(retrieveTime + normalizeTime + dataflowTime);
+		this.stats.controlFlowTimePerToken = Number.isNaN(controlFlowTime) ? undefined : perToken(controlFlowTime);
+		this.stats.callGraphTimePerToken = Number.isNaN(callGraphTime) ? undefined : perToken(callGraphTime);
+		this.stats.dataFrameShapeTimePerToken = Number.isNaN(dataFrameShapeTime) ? undefined : perToken(dataFrameShapeTime);
 
 		const per100Lines = 100 / this.stats.input.numberOfLines;
 		this.stats.retrieveTimePer100Lines = retrieveTime * per100Lines;

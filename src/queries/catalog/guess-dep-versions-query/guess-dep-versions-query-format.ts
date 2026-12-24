@@ -267,11 +267,9 @@ export async function executeGuessDepVersionsQuery(
 			const shared = intersectSurvivors(members.map(m => m.surviving.survivors));
 			for(const m of members) {
 				m.surviving = { ...m.surviving, survivors: shared };
-			}
-			linkedGroups.push(members.map(m => m.name));
-			for(const m of members) {
 				linkedWith.set(m.name, members.filter(o => o !== m).map(o => o.name));
 			}
+			linkedGroups.push(members.map(m => m.name));
 		}
 	}
 

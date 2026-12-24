@@ -441,47 +441,24 @@ function mergeNamespaceFormat(target: NamespaceFormat, source: NamespaceFormat):
 }
 
 function mergeNamespaceInfo(target: NamespaceInfo, source: NamespaceInfo): NamespaceInfo {
-	const mergedConditional = new Map<RNode<ParentInformation>, NamespaceInfo>();
-	if(target.conditional) {
-		for(const [key, value] of target.conditional) {
-			mergedConditional.set(key, value);
-		}
-	}
-	if(source.conditional) {
-		for(const [key, value] of source.conditional) {
-			if(mergedConditional.has(key)) {
-				const existing = mergedConditional.get(key) as NamespaceInfo;
-				mergedConditional.set(key, mergeNamespaceInfo(existing, value));
-			} else {
-				mergedConditional.set(key, value);
-			}
-		}
+	const mergedConditional = new Map(target.conditional);
+	for(const [key, value] of source.conditional ?? []) {
+		const existing = mergedConditional.get(key);
+		mergedConditional.set(key, existing ? mergeNamespaceInfo(existing, value) : value);
 	}
 
-	const mergedS3Generics = new Map<BrandedIdentifier, string[]>();
-	for(const [key, value] of target.exportS3Generics) {
-		mergedS3Generics.set(key, [...value]);
-	}
+	const mergedS3Generics = new Map(Array.from(target.exportS3Generics, ([key, value]) => [key, [...value]]));
 	for(const [key, value] of source.exportS3Generics) {
-		const existing = mergedS3Generics.get(key);
-		if(existing) {
-			existing.push(...value);
-		} else {
-			mergedS3Generics.set(key, [...value]);
-		}
+		mergedS3Generics.set(key, [...mergedS3Generics.get(key) ?? [], ...value]);
 	}
-	const mergedImportedPackages = new Map<BrandedNamespace, BrandedIdentifier[] | 'all'>();
-	for(const [key, value] of target.importedPackages) {
-		mergedImportedPackages.set(key, value);
-	}
+
+	const mergedImportedPackages = new Map(target.importedPackages);
 	for(const [key, value] of source.importedPackages) {
 		const existing = mergedImportedPackages.get(key);
 		if(existing === 'all' || value === 'all') {
 			mergedImportedPackages.set(key, 'all');
-		} else if(existing) {
-			mergedImportedPackages.set(key, [...existing, ...value]);
 		} else {
-			mergedImportedPackages.set(key, value);
+			mergedImportedPackages.set(key, existing ? [...existing, ...value] : value);
 		}
 	}
 

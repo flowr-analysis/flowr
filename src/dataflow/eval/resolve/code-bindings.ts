@@ -19,6 +19,7 @@ import { BuiltInProcName } from '../../environments/built-in-proc-name';
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { RandomDraws } from './resolve-numbers';
 import { BaseDatasets, BaseValues, baseRExportOwner, isBaseRPackage } from '../../../util/r-base-packages';
+import { getOrSet } from '../../../util/collections/defaultmap';
 
 /**
  * What the code binds, read off its syntax as a whole (a notebook runs its cells in any order): for each name the values
@@ -100,12 +101,7 @@ function codeBindings(idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext): Reado
 		} else if(escapes) {
 			escaping.add(name);
 		}
-		const values = bound.get(name);
-		if(values === undefined) {
-			bound.set(name, [value]);
-		} else {
-			values.push(value);
-		}
+		getOrSet(bound, name, () => []).push(value);
 		for(let dot = name.indexOf('.', 1); dot > 0; dot = name.indexOf('.', dot + 1)) {
 			methods.add(name.slice(0, dot));
 		}

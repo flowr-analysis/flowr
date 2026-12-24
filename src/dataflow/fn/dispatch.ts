@@ -22,6 +22,7 @@ import type { BrandedIdentifier, ClassName } from '../environments/identifier';
 import { s4GroupGenericsOf } from '../environments/group-generics';
 import { uniqueArray } from '../../util/collections/arrays';
 import { CallSites } from './call-sites';
+import { getOrSet } from '../../util/collections/defaultmap';
 
 /** What a class vector of a value stems from, which decides the dispatch that can use it. */
 export const enum ClassSource {
@@ -252,9 +253,8 @@ export function s3Dispatch<T>(classes: readonly (readonly ClassName[])[], method
 		chain.flat().forEach(m => runs.add(m));
 		for(let i = 0; i < chain.length; i++) {
 			for(const method of chain[i]) {
-				const after = next.get(method) ?? new Set<T>();
+				const after = getOrSet(next, method, () => new Set<T>());
 				chain.slice(i + 1).flat().forEach(m => after.add(m));
-				next.set(method, after);
 			}
 		}
 	}

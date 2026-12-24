@@ -17,6 +17,7 @@ import { Resolve } from '../../../dataflow/environments/resolve-helper';
 import { RArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { uniqueArray } from '../../../util/collections/arrays';
+import { getOrSet } from '../../../util/collections/defaultmap';
 
 type KnownCalls = Map<NodeId, Required<DataflowGraphVertexFunctionCall>>;
 
@@ -136,18 +137,8 @@ export async function identifyLinkToLastCallRelation(
 const candidatesPerCallSet = new WeakMap<KnownCalls, Map<RegExp | PromotedCallTest, boolean>>();
 
 function anyCallMatches(knownCalls: KnownCalls, callName: RegExp | PromotedCallTest, matches: (vertex: DataflowGraphVertexFunctionCall) => boolean): boolean {
-	let perName = candidatesPerCallSet.get(knownCalls);
-	if(perName === undefined) {
-		perName = new Map();
-		candidatesPerCallSet.set(knownCalls, perName);
-	}
-	const cached = perName.get(callName);
-	if(cached !== undefined) {
-		return cached;
-	}
-	const matched = knownCalls.values().some(matches);
-	perName.set(callName, matched);
-	return matched;
+	const perName = getOrSet(candidatesPerCallSet, knownCalls, () => new Map<RegExp | PromotedCallTest, boolean>());
+	return getOrSet(perName, callName, () => knownCalls.values().some(matches));
 }
 
 /** Synchronous version of {@link identifyLinkToLastCallRelation}. */

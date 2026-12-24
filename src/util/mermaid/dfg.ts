@@ -97,10 +97,7 @@ function printArg(arg: FunctionArgument | undefined): string {
 	}
 }
 function displayFunctionArgMapping(argMapping: readonly FunctionArgument[]): string {
-	const result = [];
-	for(const arg of argMapping) {
-		result.push(Mermaid.escape(printArg(arg)));
-	}
+	const result = argMapping.map(arg => Mermaid.escape(printArg(arg)));
 	return result.length === 0 ? '' : `\n    arg: (${result.join(', ')})`;
 }
 function encodeEdge(from: string, to: string, types: Set<EdgeType | 'function'>): string {

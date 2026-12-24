@@ -81,7 +81,7 @@ export function memoize<K, V>(fn: (key: K) => V, reentry?: { readonly answer: V 
 }
 
 /** The value of `key` in `map`, created by `create` and stored first if there is none (an `undefined` value counts as none). */
-export function getOrSet<K, V>(map: { get(key: K): V | undefined, set(key: K, value: V): unknown }, key: K, create: () => V): V {
+export function getOrSet<K, V>(map: { get(key: K): V | undefined, set(key: K, value: V): unknown }, key: K, create: () => NoInfer<V>): V {
 	let value = map.get(key);
 	if(value === undefined) {
 		value = create();

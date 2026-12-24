@@ -9,6 +9,7 @@ import type { ReplOutput } from '../../../cli/repl/commands/repl-main';
 import type { FlowrConfig } from '../../../config';
 import { type CommandCompletions, completePrefixedList } from '../../../cli/repl/completion';
 import { metaSince } from '../../query-meta';
+import { partitionArray } from '../../../util/collections/arrays';
 
 /** Executes the given files queries using the provided analyzer. */
 export function executeFileQuery({ analyzer }: BasicQueryData, queries: readonly FilesQuery[]): Promise<FilesQueryResult> {
@@ -72,33 +73,19 @@ function summarizeObjectWithLimit(obj: object | string, limitChars = 500, limitL
 	}
 }
 
-function rolesFromInput(rolesPart: readonly string[]): { valid: FileRole[], invalid: string[] } {
-	return rolesPart
-		.reduce((acc, roleName) => {
-			roleName = roleName.trim();
-			// check if it is one of the values
-			if(Object.values(FileRole).includes(roleName as FileRole)) {
-				acc.valid.push(roleName as FileRole);
-			} else {
-				acc.invalid.push(roleName);
-			}
-			return acc;
-		}, { valid: [] as FileRole[], invalid: [] as string[] });
-}
-
 const rolePrefix = 'role:';
 
 function filesQueryLineParser(output: ReplOutput, line: readonly string[], _config: FlowrConfig): ParsedQueryLine<'files'> {
 	let roles: FileRole[] | undefined = undefined;
 	let input: string | undefined = undefined;
 	if(line.length > 0 && line[0].startsWith(rolePrefix)) {
-		const rolesPart = line[0].slice(rolePrefix.length).split(',');
-		const parseResult = rolesFromInput(rolesPart);
-		if(parseResult.invalid.length > 0) {
-			output.stderr(`Invalid roles: ${parseResult.invalid.map(r => bold(r, output.formatter)).join(', ')}`
+		const names = line[0].slice(rolePrefix.length).split(',').map(r => r.trim());
+		const [valid, invalid] = partitionArray(names, r => Object.values(FileRole).includes(r as FileRole));
+		if(invalid.length > 0) {
+			output.stderr(`Invalid roles: ${invalid.map(r => bold(r, output.formatter)).join(', ')}`
 				+ `\nValid roles are: ${Object.values(FileRole).map(r => bold(r, output.formatter)).join(', ')}`);
 		}
-		roles = parseResult.valid;
+		roles = valid as FileRole[];
 		input = line[1];
 	} else if(line.length > 0) {
 		input = line[0];

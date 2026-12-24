@@ -88,10 +88,6 @@ function topoOrder(changes: readonly WorkingDirectoryChange[], cfg: ControlFlowG
 	return result;
 }
 
-function enclosingFunction(idMap: DataflowGraph['idMap'], id: NodeId): NodeId | undefined {
-	return idMap === undefined ? undefined : RNode.strictlyEnclosingFunction(id, idMap);
-}
-
 function isIterated(cds: Guards, idMap: DataflowGraph['idMap']): boolean {
 	return cds.some(cd => ControlDependency.isIterated(cd, idMap));
 }
@@ -148,7 +144,7 @@ function collect(graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext): Worki
 		const dir = values.length > 0 && known.length === values.length && new Set(known).size === 1 ? known[0] : undefined;
 		const cds = vertex.cds ?? [];
 		const iterated = isIterated(cds, graph.idMap);
-		const fn = enclosingFunction(graph.idMap, id);
+		const fn = graph.idMap && RNode.strictlyEnclosingFunction(id, graph.idMap);
 		if(fn === undefined) {
 			out.push({ id, dir, cds, iterated, enclosedInFunction: false });
 		} else {
@@ -160,7 +156,7 @@ function collect(graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext): Worki
 		const net = setwds.length === 1 && setwds[0].cds.length === 0 && !setwds[0].iterated ? setwds[0].dir : undefined;
 		for(const site of Dataflow.sourcesOf(graph, fn, EdgeType.Calls)) {
 			const cds = graph.getVertex(site)?.cds ?? [];
-			out.push({ id: site, dir: net, cds, iterated: isIterated(cds, graph.idMap), enclosedInFunction: enclosingFunction(graph.idMap, site) !== undefined });
+			out.push({ id: site, dir: net, cds, iterated: isIterated(cds, graph.idMap), enclosedInFunction: (graph.idMap && RNode.strictlyEnclosingFunction(site, graph.idMap)) !== undefined });
 		}
 	}
 	return out;

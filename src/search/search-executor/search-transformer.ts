@@ -1,5 +1,5 @@
 import type { FlowrSearchElement, FlowrSearchElements, FlowrSearchTransformerNodeBase } from '../flowr-search';
-import type { LastOfArray, Tail2TypesOrUndefined, TailOfArray } from '../../util/collections/arrays';
+import { type LastOfArray, type Tail2TypesOrUndefined, type TailOfArray, uniqueArrayBy } from '../../util/collections/arrays';
 import { type FlowrFilterExpression, prepareFilter } from '../flowr-search-filters';
 import type { FlowrSearchGeneratorNode } from './search-generators';
 import { runSearch } from '../flowr-search-executor';
@@ -160,14 +160,5 @@ async function getMerge<Elements extends FlowrSearchElement<ParentInformation>[]
 
 function getUnique<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
 	data: ReadonlyFlowrAnalysisProvider, elements: FSE): CascadeEmpty<Elements, Elements> {
-	return elements.mutate(e => {
-		const seen = new Set();
-		return e.filter(cur => {
-			if(seen.has(cur.node.info.id)) {
-				return false;
-			}
-			seen.add(cur.node.info.id);
-			return true;
-		}) as Elements;
-	}) as unknown as CascadeEmpty<Elements, Elements>;
+	return elements.mutate(e => uniqueArrayBy(e, cur => cur.node.info.id) as Elements) as unknown as CascadeEmpty<Elements, Elements>;
 }

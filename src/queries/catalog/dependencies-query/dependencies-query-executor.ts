@@ -141,9 +141,7 @@ function callSitesOf(found: readonly DependencyInfo[], graph: DataflowGraph, ast
 			if(!DfgVertex.isFunctionCall(vertex)) {
 				continue;
 			}
-			const context = () => {
-				return new Map(chain.context).set(definition, call);
-			};
+			const context = () => new Map(chain.context).set(definition, call);
 			const asked = ask?.(context());
 			const values = asked?.length ? asked : sole.length === 1 ? sole : [undefined];
 			const sites = uniqueArray(values).filter(v => !known.has(key(call, v)) && !known.has(key(call, v, chain.root))).map((value): DependencyInfo => {
@@ -324,9 +322,7 @@ function getResults(categories: Record<DependencyCategoryName, DependencyCategor
 				continue;
 			}
 			const formals = run.formals(vertex, functionName);
-			const argsIn = (callContext?: CallContext) => {
-				return getArgumentStringValue(vars, dfg, vertex, info.argIdx, info.argName, info.resolveValue, ictx, formals, callContext, run.opened);
-			};
+			const argsIn = (callContext?: CallContext) => getArgumentStringValue(vars, dfg, vertex, info.argIdx, info.argName, info.resolveValue, ictx, formals, callContext, run.opened);
 			const linkedIn = (args: ReturnType<typeof argsIn>, callContext?: CallContext) => collectValuesFromLinks(args, { dataflow, config, ctx: ictx, formals: run.formals, opened: run.opened }, linkedIds as (NodeId | { id: NodeId, info: DependencyInfoLinkAttachedInfo })[] | undefined, callContext);
 			const args = argsIn();
 			const linkedArgs = linkedIn(args);
@@ -370,9 +366,7 @@ function getResults(categories: Record<DependencyCategoryName, DependencyCategor
 			} else if(ignoreOnArgVal()) {
 				continue;
 			}
-			const replaced = (value: string | undefined) => {
-				return value !== undefined && info.stringReplacements && Object.hasOwn(info.stringReplacements, value) ? info.stringReplacements[value] : value;
-			};
+			const replaced = (value: string | undefined) => value !== undefined && info.stringReplacements && Object.hasOwn(info.stringReplacements, value) ? info.stringReplacements[value] : value;
 			run.revalue.set(id, callContext => {
 				const args = argsIn(callContext);
 				const found = linkedIn(args, callContext) ?? args;

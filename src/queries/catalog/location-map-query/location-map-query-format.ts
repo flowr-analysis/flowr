@@ -47,13 +47,11 @@ export async function executeLocationMapQuery({ analyzer }: BasicQueryData, quer
 	const all = queries.some(q => !q.ids?.length);
 	const criteriaOfInterest = new Set(requested.map(c => SlicingCriterion.tryParse(c, ast.idMap)).filter(isNotUndefined));
 	const locationMap: LocationMapQueryResult['map'] = { files: {}, ids: {} };
-	let count = 0;
 	const inverseMap = new Map<string, number>();
 	await analyzer.dataflow(); // ensure all files are considered
-	for(const file of analyzer.inspectContext().files.consideredFilesList()) {
-		locationMap.files[count] = file;
-		inverseMap.set(file, count);
-		count++;
+	for(const [at, file] of analyzer.inspectContext().files.consideredFilesList().entries()) {
+		locationMap.files[at] = file;
+		inverseMap.set(file, at);
 	}
 
 	const span = queries.find(q => q.span !== undefined)?.span ?? LocationMapSpan.Token;

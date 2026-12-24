@@ -340,13 +340,7 @@ function formalsByName(definition: DataflowGraphVertexFunctionDefinition, state:
 
 /** What the call states about each of its arguments, paired with the node the argument is (`...` bound by R's own matching). */
 function rolesOfCall(vertex: DataflowGraphVertexFunctionCall, state: RoleState): ArgumentProps {
-	const known = state.args.get(vertex.id);
-	if(known !== undefined) {
-		return known;
-	}
-	const found = matchArgumentProps(vertex, state);
-	state.args.set(vertex.id, found);
-	return found;
+	return getOrSet(state.args, vertex.id, () => matchArgumentProps(vertex, state));
 }
 
 /** @see {@link rolesOfCall}, which answers from what this worked out once per call. */

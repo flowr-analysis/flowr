@@ -386,17 +386,9 @@ function enclosingDefinitions(graph: DataflowGraph): ReadonlyMap<NodeId, readonl
 	return enclosing;
 }
 
-/** Whether some point the evaluation may run at is reached with a definition in effect; the same for every definition, so walked once. */
-function mayReachFrom(sites: readonly NodeId[] | undefined, cfg: ControlFlowGraph | undefined, reach: Reach): (definition: NodeId) => boolean {
-	if(cfg === undefined || sites === undefined) {
-		return () => true;
-	}
-	return definition => (reach.before ??= reachableTo(cfg, sites)).has(definition);
-}
-
 /** The names the frames we know do not bind: a capture forced inside a closure may see bindings the caller made after the closure was written, so every reachable definition of the name stays a candidate. */
 function linkAgainstAnyBinding(graph: DataflowGraph, open: readonly IdentifierReference[], bindings: NodesByName, sites: readonly NodeId[] | undefined, cfg: ControlFlowGraph | undefined, reach: Reach): void {
-	const mayReach = mayReachFrom(sites, cfg, reach);
+	const mayReach = (definition: NodeId) => cfg === undefined || sites === undefined || (reach.before ??= reachableTo(cfg, sites)).has(definition);
 	for(const reference of open) {
 		if(reference.name === undefined) {
 			continue;
@@ -465,12 +457,6 @@ function listNamesOf(envir: RNode<ParentInformation> | undefined): ReadonlySet<B
 	return new Set(envir.arguments.flatMap(a => a !== EmptyArgument && a.name !== undefined ? [Identifier.getName(a.name.content)] : []));
 }
 
-/** Whether the evaluating call looks names up in the frame of its caller, where the arguments of that caller are resolved already. */
-function namesCallerFrame(call: RNode<ParentInformation> | undefined, environment: REnvironmentInformation): boolean {
-	const formals = RFunctionCall.is(call) ? MatchArgs.toNames(call.arguments, EvalFormals) : undefined;
-	return [formals?.get('envir'), formals?.get('enclos')].some(arg => stackEnvKindOf(arg?.value, { environment }) === StackEnvKind.CallerFrame);
-}
-
 /** The arguments a capture of `substitute` holds in place of the parameters it names, evaluating it forces what these parameters stand for. */
 function argumentsFilledInto(graph: DataflowGraph, { expr, at }: CapturedExpression, idMap: AstIdMap<ParentInformation>): readonly NodeId[] {
 	const call = graph.getVertex(at);
@@ -526,11 +512,13 @@ function resolveEvaluation<Info>(graph: DataflowGraph, call: DataflowGraphVertex
 	}
 	const sites = sources.length > 0 ? evaluationSites(graph, id, enclosing) : undefined;
 	const reach = reachOf(sites ?? []);
+	const formals = RFunctionCall.is(node) ? MatchArgs.toNames(node.arguments, EvalFormals) : undefined;
 	/* `eval(expr, list(x = 2))` finds `x` in the list, and what `expr` binds stays in the frame made of it */
-	const frame = RFunctionCall.is(node) ? listNamesOf(MatchArgs.toNames(node.arguments, EvalFormals).get('envir')?.value) : undefined;
+	const frame = listNamesOf(formals?.get('envir')?.value);
 	const candidates = frame === undefined ? bindings : new Map([...bindings].filter(([name]) => !frame.has(name)));
 	for(const argument of new Set(sources.flatMap(source => argumentsFilledInto(graph, source, idMap)))) {
-		if(environment !== undefined && !namesCallerFrame(node, environment)) {
+		/* in the frame of the caller, the arguments of that caller are resolved already */
+		if(environment !== undefined && ![formals?.get('envir'), formals?.get('enclos')].some(arg => stackEnvKindOf(arg?.value, { environment }) === StackEnvKind.CallerFrame)) {
 			linkInFrame(graph, argument, environment, idMap);
 		}
 	}
@@ -563,7 +551,12 @@ function resolveEvaluation<Info>(graph: DataflowGraph, call: DataflowGraphVertex
 		}
 	}
 	if(sources.length > 0 && !elsewhere) {
-		forgetUnknownSideEffect(graph, id);
+		/* drops the marker the call carries while we cannot say what it evaluates */
+		for(const unknown of graph.unknownSideEffects) {
+			if(UnknownSideEffect.id(unknown) === id) {
+				graph.unknownSideEffects.delete(unknown);
+			}
+		}
 	}
 	if(sources.length > 0 && environment !== undefined && !sources.some(({ expr }) => mayConfigure(graph, expr, environment))) {
 		/* without the evaluation, a capture elsewhere or of several expressions (`expression(a, b)`) would not run */
@@ -672,15 +665,6 @@ function forgetAmbientAccessOfUnevaluated(graph: DataflowGraph): void {
 	for(const id of graph.ambientAccessIds()) {
 		if(Quoted.evaluationDependencies(graph, id).length === 1 && Dataflow.sourcesOf(graph, id, EdgeType.NonStandardEvaluation).length > 0) {
 			graph.forgetAmbientAccess(id);
-		}
-	}
-}
-
-/** Drops the marker the call carries while we cannot say what it evaluates. */
-function forgetUnknownSideEffect(graph: DataflowGraph, id: NodeId): void {
-	for(const unknown of graph.unknownSideEffects) {
-		if(UnknownSideEffect.id(unknown) === id) {
-			graph.unknownSideEffects.delete(unknown);
 		}
 	}
 }

@@ -65,19 +65,8 @@ export function getDocumentationOf(nodeId: NodeId, idMap: AstIdMap<ParentInforma
 }
 
 function expandInheritsOfTags(tags: RoxygenTag | readonly RoxygenTag[], idMap: AstIdMap<ParentInformation & DocumentationInfo>): RoxygenTag | readonly RoxygenTag[] {
-	const expandedTags: RoxygenTag[] = [];
 	const tagArray: readonly RoxygenTag[] = Array.isArray(tags) ? tags : [tags];
-	for(const tag of tagArray) {
-		const expanded: RoxygenTag | readonly RoxygenTag[] | undefined = expandInheritOfTag(tag, tagArray, idMap);
-		if(!expanded) {
-			continue;
-		}
-		if(Array.isArray(expanded)) {
-			expandedTags.push(...expanded as readonly RoxygenTag[]);
-		} else {
-			expandedTags.push(expanded as RoxygenTag);
-		}
-	}
+	const expandedTags: RoxygenTag[] = tagArray.flatMap(tag => expandInheritOfTag(tag, tagArray, idMap) ?? []);
 	if(expandedTags.length === 1) {
 		return expandedTags[0];
 	}
@@ -95,24 +84,11 @@ function getDocumentationOfByName(name: string, idMap: AstIdMap<ParentInformatio
 }
 
 function filterDocumentationForParamsInherited(doc: Documentation | undefined, filter: (r: RoxygenTag) => boolean): Documentation | undefined {
-	if(!doc) {
-		return doc;
+	const kept: RoxygenTag[] = [doc ?? []].flat().filter(filter);
+	for(const d of kept) {
+		d.inherited = true;
 	}
-	if(Array.isArray(doc)) {
-		const ds = doc.filter(filter) as RoxygenTag[];
-		for(const d of ds) {
-			d.inherited = true;
-		}
-		return ds;
-	} else {
-		const d = doc as RoxygenTag;
-		if(filter(d)) {
-			d.inherited = true;
-			return d;
-		}
-		return undefined;
-	}
-
+	return kept;
 }
 
 function expandInheritOfTag(tag: RoxygenTag, otherTags: readonly RoxygenTag[], idMap: AstIdMap<ParentInformation & DocumentationInfo>): Documentation | undefined {

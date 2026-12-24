@@ -3,7 +3,7 @@ import { Environment, REnvironment, type REnvironmentInformation, isDefaultBuilt
 import type { BrandedIdentifier, IdentifierDefinition } from '../../dataflow/environments/identifier';
 import { Frame, type MemoryView } from '../../dataflow/environments/frame-memory';
 import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { memoize } from '../../util/collections/defaultmap';
+import { getOrSet, memoize } from '../../util/collections/defaultmap';
 
 export type Fingerprint = string;
 
@@ -75,12 +75,7 @@ function bindingsOf(memory: MemoryView, names?: ReadonlySet<BrandedIdentifier>):
 }
 
 function frameHash(frame: Environment): Fingerprint {
-	let hash = frameHashes.get(frame);
-	if(hash === undefined) {
-		hash = digest([frame.n, frame.t, frame.closure, frame.globalEnv === true, memoryHash(frame.memory)]);
-		frameHashes.set(frame, hash);
-	}
-	return hash;
+	return getOrSet(frameHashes, frame, () => digest([frame.n, frame.t, frame.closure, frame.globalEnv === true, memoryHash(frame.memory)]));
 }
 
 /**

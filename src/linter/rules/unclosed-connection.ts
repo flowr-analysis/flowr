@@ -72,13 +72,9 @@ function enclosingStatement(idMap: AstIdMap, id: NodeId): RNode<ParentInformatio
 }
 
 function liftedOutOfLoops(idMap: AstIdMap, id: NodeId, definition: NodeId): NodeId {
-	let lifted = id;
-	for(let node = idMap.get(id); node !== undefined; node = RNode.directParent(node, idMap)) {
-		if(RLoopConstructs.is(node) && RNode.findEnclosing(definition, idMap, n => n.info.id === node.info.id) === undefined) {
-			lifted = node.info.id;
-		}
-	}
-	return lifted;
+	const node = idMap.get(id);
+	const outermost = [node, ...RNode.iterateParents(node, idMap)].findLast(n => RLoopConstructs.is(n) && !RNode.isWithin(definition, n.info.id, idMap));
+	return outermost?.info.id ?? id;
 }
 
 /** A fix closing the connection after the last statement using it, if it is bound to a name to close. */

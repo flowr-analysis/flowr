@@ -1,3 +1,4 @@
+import { partitionArray } from '../../../util/collections/arrays';
 import type { BaseQueryFormat, BaseQueryResult, BasicQueryData } from '../../base-query-format';
 import type { ParsedQueryLine, QueryResults, SupportedQuery } from '../../query';
 import { missingRootsWithoutRequests, queryHeader } from '../../query-print';
@@ -91,18 +92,6 @@ export interface LinterQueryResult extends BaseQueryResult {
 	readonly formatted?: string
 }
 
-function rulesFromInput(rulesPart: readonly string[]): { valid: (LintingRuleNames | ConfiguredLintingRule)[], invalid: string[] } {
-	return rulesPart
-		.reduce((acc, ruleName) => {
-			if(ruleName in LintingRules) {
-				acc.valid.push(ruleName as LintingRuleNames);
-			} else {
-				acc.invalid.push(ruleName);
-			}
-			return acc;
-		}, { valid: [] as (LintingRuleNames | ConfiguredLintingRule)[], invalid: [] as string[] });
-}
-
 /** the non-empty, trimmed items of a comma separated argument */
 function commaList(list: string): string[] {
 	return list.split(',').map(t => t.trim()).filter(Boolean);
@@ -147,13 +136,13 @@ function linterQueryLineParser(output: ReplOutput, line: readonly string[], _con
 			}
 			continue;
 		}
-		const parseResult = rulesFromInput(commaList(argument.slice(rulesPrefix.length)));
-		if(parseResult.invalid.length > 0) {
-			output.stderr(`Invalid linting rule name(s): ${parseResult.invalid.map(r => bold(r, output.formatter)).join(', ')}`
+		const [valid, invalid] = partitionArray(commaList(argument.slice(rulesPrefix.length)), r => r in LintingRules);
+		if(invalid.length > 0) {
+			output.stderr(`Invalid linting rule name(s): ${invalid.map(r => bold(r, output.formatter)).join(', ')}`
 				+ `\nValid rule names are: ${Object.keys(LintingRules).map(r => bold(r, output.formatter)).join(', ')}`);
 		}
-		rules = parseResult.valid;
-		if(rules.length === 0 && parseResult.invalid.length > 0) {
+		rules = valid as LintingRuleNames[];
+		if(rules.length === 0 && invalid.length > 0) {
 			return { query: [] };
 		}
 	}

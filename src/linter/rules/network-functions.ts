@@ -79,9 +79,7 @@ export function networkFunctions(index: BuiltInIndex): NetworkFunction[] {
 	}
 	const names = new Map<BrandedIdentifier, Identifier>(index.with(SemanticCallTag.Network).map(call => [Identifier.toString(call), call]));
 	for(const [key, [param]] of resources) {
-		if(!names.has(key)) {
-			names.set(key, param.call);
-		}
+		getOrSet(names, key, () => param.call);
 	}
 	return [...names].map(([key, name]) => {
 		const params = resources.get(key);

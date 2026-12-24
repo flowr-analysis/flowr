@@ -20,6 +20,7 @@ import { callFnProps } from '../../dataflow/environments/query-fn-props';
 import { FunctionSemantics } from '../../dataflow/fn/function-semantics';
 import { SemanticCallTag } from '../../dataflow/environments/built-in-props';
 import type { AstIdMap } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
+import { getOrSet } from '../../util/collections/defaultmap';
 
 export interface OverwrittenFileResult extends LintingResult {
 	/** the file written again */
@@ -73,11 +74,10 @@ function writesPerFile(writes: readonly DependencyInfo[], idMap: AstIdMap, opens
 		if(stream || viaCalls.has(`${String(w.nodeId)}\0${w.value}`) || appends(w.nodeId, idMap, opens, info)) {
 			continue;
 		}
-		const found = perFile.get(w.value) ?? [];
+		const found = getOrSet(perFile, w.value, () => []);
 		if(!found.some(f => f.at === w.nodeId && f.within === w.via)) {
 			found.push({ at: w.nodeId, within: w.via });
 		}
-		perFile.set(w.value, found);
 	}
 	return perFile;
 }

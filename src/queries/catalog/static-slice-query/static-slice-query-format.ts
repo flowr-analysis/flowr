@@ -76,18 +76,17 @@ export async function executeStaticSliceQuery({ analyzer }: BasicQueryData, quer
 		const ids = resolveSliceCriteria(query.criteria, n);
 		const threshold = analyzer.flowrConfig.solver.slicer?.threshold;
 		const packagesOf = (nodes: Iterable<NodeId>) => query.reportPackages ? [...Dataflow.packagesOf(nodes, df.graph)] : undefined;
+		let slice: Readonly<SliceResult>;
 		if(query.removal) {
 			/* the plots, devices and saves the dependencies state are what a removed plot takes along */
 			const dependencies = await analyzer.query({ type: 'dependencies' });
 			const removed = staticRemovalSlice(analyzer.inspectContext(), df, n, ids, Object.values(dependencies).filter(Array.isArray).flat() as DependencyInfo[], threshold).result;
-			const kept = keptAfterRemoval(n, removed);
-			results[key] = { packages: packagesOf(removed), ...timedSliceEntry(query, { timesHitThreshold: 0, result: removed, slicedFor: ids }, Date.now() - sliceStart,
-				() => reconstructSlice(n, df.graph, kept, query)) };
-			continue;
+			slice = { timesHitThreshold: 0, result: removed, slicedFor: ids };
+		} else {
+			slice = sliceOf(query, ids, analyzer.inspectContext(), df, n, threshold);
 		}
-		const slice = sliceOf(query, ids, analyzer.inspectContext(), df, n, threshold);
 		results[key] = { packages: packagesOf(slice.result), ...timedSliceEntry(query, slice, Date.now() - sliceStart,
-			() => reconstructSlice(n, df.graph, slice.result, query)) };
+			() => reconstructSlice(n, df.graph, query.removal ? keptAfterRemoval(n, slice.result) : slice.result, query)) };
 	}
 	return { ...metaSince(start), results };
 }

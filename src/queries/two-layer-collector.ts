@@ -1,19 +1,12 @@
+import { getOrSet } from '../util/collections/defaultmap';
+
 /** two layer map abstraction */
 export class TwoLayerCollector<Layer1 extends string, Layer2 extends string, Values> {
 	readonly store = new Map<Layer1, Map<Layer2, Values[]>>();
 
 	public add(layer1: Layer1, layer2: Layer2, value: Values) {
-		let layer2Map = this.store.get(layer1);
-		if(layer2Map === undefined) {
-			layer2Map = new Map<Layer2, Values[]>();
-			this.store.set(layer1, layer2Map);
-		}
-		let values = layer2Map.get(layer2);
-		if(values === undefined) {
-			values = [];
-			layer2Map.set(layer2, values);
-		}
-		values.push(value);
+		const layer2Map = getOrSet(this.store, layer1, () => new Map<Layer2, Values[]>());
+		getOrSet(layer2Map, layer2, (): Values[] => []).push(value);
 	}
 
 	public get(layer1: Layer1, layer2: Layer2): Values[] | undefined {

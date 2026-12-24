@@ -13,6 +13,7 @@ import {
 } from '../../dataflow/environments/identifier';
 import type { BuiltInIdentifierDefinition, BuiltInMemory, BuiltIns } from '../../dataflow/environments/built-in';
 import { type Fingerprint, envFingerprint } from '../../slicing/static/fingerprint';
+import { getOrSet } from '../../util/collections/defaultmap';
 
 /** Read-only interface to the {@link FlowrAnalyzerEnvironmentContext}. */
 export interface ReadOnlyFlowrAnalyzerEnvironmentContext {
@@ -127,11 +128,7 @@ export class FlowrAnalyzerEnvironmentContext implements ReadOnlyFlowrAnalyzerEnv
 
 	public derive<A, T>(compute: (from: A) => T, from: A = this as unknown as A): T {
 		const derived = this.builtInIndex.derived;
-		let known = derived.get(compute) as T | undefined;
-		if(known === undefined) {
-			derived.set(compute, known = compute(from));
-		}
-		return known;
+		return getOrSet(derived, compute, () => compute(from)) as T;
 	}
 
 	public deriveFromIndex<T>(compute: (index: BuiltInIndex) => T): T {

@@ -33,10 +33,6 @@ export function executeCompoundQueries<
 >(
 	query: CompoundQueryFormat<SubQueryType, CommonArguments>
 ): QueryArgumentsWithType<SubQueryType>[] {
-	const results: QueryArgumentsWithType<SubQueryType>[] = [];
-	for(const arg of query.arguments) {
-		results.push({ type: query.query, ...query.commonArguments, ...arg } as unknown as QueryArgumentsWithType<SubQueryType>);
-	}
-	return results;
+	return query.arguments.map(arg => ({ type: query.query, ...query.commonArguments, ...arg }) as unknown as QueryArgumentsWithType<SubQueryType>);
 }
 

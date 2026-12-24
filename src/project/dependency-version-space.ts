@@ -25,7 +25,7 @@ import type { ReadOnlyFlowrAnalyzerDependenciesContext } from './context/flowr-a
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { arraySum, uniqueArray } from '../util/collections/arrays';
-import { memoize } from '../util/collections/defaultmap';
+import { getOrSet, memoize } from '../util/collections/defaultmap';
 import { isNotUndefined } from '../util/assert';
 import { Record } from '../util/record';
 import { UnionFind } from '../util/collections/union-find';
@@ -263,7 +263,7 @@ function addClassOwnershipUsage(usage: Map<BrandedNamespace, PackageUsage>, deps
 			if(owner === undefined) {
 				continue;
 			}
-			const pkgUsage = atKey(usage, owner, () => new Map());
+			const pkgUsage = getOrSet(usage, owner, () => new Map());
 			// narrow by the same-named constructor's presence only when it actually resolves (else just mark used)
 			if(!pkgUsage.has(cls) && src.functionByName(owner, cls) !== undefined) {
 				pkgUsage.set(cls, { named: new Map(), calls: new Map([['#0', []]]) });
@@ -291,7 +291,7 @@ function writtenArguments(graph: DataflowGraph, at: NodeId, args: readonly Funct
 
 /** record one call of `fn` (made at `at`) into `pkgUsage`: union its named argument names and keep one representative per call shape */
 function recordCallUsage(pkgUsage: PackageUsage, fn: BrandedIdentifier, args: readonly FunctionArgument[], at: NodeId): void {
-	const entry = atKey(pkgUsage, fn, () => ({ named: new Map(), calls: new Map() }));
+	const entry = getOrSet(pkgUsage, fn, () => ({ named: new Map(), calls: new Map() }));
 	entry.at ??= at;
 	const named: BrandedIdentifier[] = [];
 	let positional = 0;
@@ -320,7 +320,7 @@ export function collectUsage(graph: DataflowGraph, deps?: ReadOnlyFlowrAnalyzerD
 		const qualified = Dataflow.qualify(id, graph, true);
 		const pkg = qualified === undefined ? undefined : Identifier.getNamespace(qualified);
 		if(qualified !== undefined && pkg !== undefined) {
-			recordCallUsage(atKey(usage, pkg, () => new Map()), Identifier.getName(qualified), writtenArguments(graph, id, vertex.args), id);
+			recordCallUsage(getOrSet(usage, pkg, () => new Map()), Identifier.getName(qualified), writtenArguments(graph, id, vertex.args), id);
 		}
 	}
 	if(deps) {
@@ -419,13 +419,13 @@ export function collectOrphanUsage(graph: DataflowGraph, deps: ReadOnlyFlowrAnal
 		if(pkg === undefined || Dataflow.origin(graph, id)?.some(o => o.type === OriginType.FunctionCallOrigin) === true) {
 			continue;
 		}
-		recordCallUsage(atKey(usage, pkg, () => new Map()), name, writtenArguments(graph, id, vertex.args), id);
+		recordCallUsage(getOrSet(usage, pkg, () => new Map()), name, writtenArguments(graph, id, vertex.args), id);
 		// a package the project already declares or loads is a normal target, not an orphan needing attachment
 		if(isKnown(pkg)) {
 			continue;
 		}
 		const reason: OrphanReason = builtin ? 'builtin' : providers.length === 1 ? 'sole exporter' : 'most downloaded';
-		const calls = atKey(attributed, pkg, () => new Map<BrandedIdentifier, OrphanCall>());
+		const calls = getOrSet(attributed, pkg, () => new Map<BrandedIdentifier, OrphanCall>());
 		if(!calls.has(name)) {
 			calls.set(name, { at: id, reason, exporters: providers.length });
 		}
@@ -433,19 +433,10 @@ export function collectOrphanUsage(graph: DataflowGraph, deps: ReadOnlyFlowrAnal
 		const losers = providers.filter(p => p !== pkg);
 		alternatives.set(pkg, uniqueArray([...alternatives.get(pkg) ?? [], ...losers]));
 		for(const alt of losers) {
-			recordCallUsage(atKey(alternativeUsage, alt, () => new Map()), name, writtenArguments(graph, id, vertex.args), id);
+			recordCallUsage(getOrSet(alternativeUsage, alt, () => new Map()), name, writtenArguments(graph, id, vertex.args), id);
 		}
 	}
 	return { attributed, alternatives, alternativeUsage };
-}
-
-/** the entry of `key`, inserting what `make` builds when the map has none yet */
-function atKey<K, V>(map: Map<K, V>, key: K, make: () => NoInfer<V>): V {
-	let found = map.get(key);
-	if(found === undefined) {
-		map.set(key, found = make());
-	}
-	return found;
 }
 
 /** the dated releases + base-R core releases + latest of a package, ascending by R-version order */
@@ -594,7 +585,7 @@ export function collectTransitiveConstraints(deps: ReadOnlyFlowrAnalyzerDependen
 					continue;
 				}
 				seen.add(dep.name);
-				const entry = atKey(perDep, dep.name, () => ({ ranges: new Map(), declaredBy: 0 }));
+				const entry = getOrSet(perDep, dep.name, () => ({ ranges: new Map(), declaredBy: 0 }));
 				entry.ranges.set(range.raw, range);
 				entry.declaredBy++;
 			}
@@ -602,7 +593,7 @@ export function collectTransitiveConstraints(deps: ReadOnlyFlowrAnalyzerDependen
 		const only = versions.length === 1 ? versions[0] : undefined;
 		const from = `${pkg.name}${only ? ' ' + only : ''}`;
 		for(const [name, entry] of perDep) {
-			atKey(out, name, (): TransitiveConstraint[] => []).push({ ranges: collapseAlternatives([...entry.ranges.values()]), from, universal: entry.declaredBy === versions.length });
+			getOrSet(out, name, (): TransitiveConstraint[] => []).push({ ranges: collapseAlternatives([...entry.ranges.values()]), from, universal: entry.declaredBy === versions.length });
 		}
 	}
 	return out;
@@ -752,7 +743,7 @@ export function enforceArcConsistency(space: VersionSpace, initial: ReadonlyMap<
 			if(src === undefined) {
 				continue;
 			}
-			const kept = entries.filter(v => versionMeetsPartners(src, key, v.ver, versionsByName, name, (partner, constraint) => atKey(blockers, name, () => new Map<BrandedNamespace, string>()).set(partner, constraint)));
+			const kept = entries.filter(v => versionMeetsPartners(src, key, v.ver, versionsByName, name, (partner, constraint) => getOrSet(blockers, name, () => new Map<BrandedNamespace, string>()).set(partner, constraint)));
 			if(kept.length !== entries.length) {
 				changed = true;
 				survivors.set(name, kept);

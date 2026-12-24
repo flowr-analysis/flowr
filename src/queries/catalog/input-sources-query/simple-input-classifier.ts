@@ -855,7 +855,8 @@ export class InputClassifier {
 		}
 		const acc = new ClassificationAccumulator();
 		/* the callers bind the arguments at the position of `..2` to that read itself, not to the `...` it reads */
-		const elementRead = this.isDotsElementRead(vtx.id) ? vtx.id : undefined;
+		const read = this.whole.idMap?.get(vtx.id);
+		const elementRead = RSymbol.is(read) && Identifier.isDotDotDotAccess(read.content) && read.content !== Identifier.dotdotdot() ? vtx.id : undefined;
 		for(const o of origins) {
 			if(o.type === OriginType.ConstantOrigin) {
 				acc.push(InputType.DerivedConstant, this.extractConstantValue(o.id));
@@ -946,12 +947,6 @@ export class InputClassifier {
 		const masked = Dataflow.sourcesOf(this.whole, id, EdgeType.NonStandardEvaluation).length > 0;
 		return masked ? [] : Dataflow.targetsOf(this.whole, id, EdgeType.Reads).filter(t => !NodeId.isBuiltIn(t) && !enclosing.has(t)
 			&& this.whole.hasVertex(t) && !DfgVertex.isVariableDefinition(this.whole.getVertex(t)));
-	}
-
-	/** whether the given use reads one element of the dots by its position, like `..2` */
-	private isDotsElementRead(id: NodeId): boolean {
-		const node = this.whole.idMap?.get(id);
-		return RSymbol.is(node) && Identifier.isDotDotDotAccess(node.content) && node.content !== Identifier.dotdotdot();
 	}
 
 	/**

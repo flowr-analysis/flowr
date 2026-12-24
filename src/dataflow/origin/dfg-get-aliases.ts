@@ -3,27 +3,14 @@ import { DfEdge, EdgeType } from '../graph/edge';
 import { DfgVertex } from '../graph/vertex';
 import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { type Origin, OriginType } from './dfg-get-origin';
+import { closure } from '../../util/fixpoint';
 
 /** the edges handing a value on as it is */
 const BindingEdges: ReadonlySet<EdgeType> = new Set([EdgeType.Reads, EdgeType.DefinedBy, EdgeType.DefinedByOnCall]);
 
-function holdsFunction(graph: DataflowGraph, id: NodeId): boolean {
-	const reached = new Set([id]);
-	for(const at of reached) {
-		if(DfgVertex.isFunctionDefinition(graph.getVertex(at))) {
-			return true;
-		}
-		for(const [target, { types }] of graph.edgesFrom(at)) {
-			if(BindingEdges.has(types)) {
-				reached.add(target);
-			}
-		}
-	}
-	return false;
-}
-
 function aliasIdsOf(graph: DataflowGraph, id: NodeId): Set<NodeId> {
-	const sourceHoldsFunction = holdsFunction(graph, id);
+	const handedOn = (at: NodeId) => graph.edgesFrom(at).entries().filter(([, { types }]) => BindingEdges.has(types)).map(([target]) => target);
+	const sourceHoldsFunction = closure([id], handedOn).values().some(at => DfgVertex.isFunctionDefinition(graph.getVertex(at)));
 	const visited = new Set<NodeId>();
 	const aliases = new Set<NodeId>();
 	/* another mention of the source is no alias, only what is defined by it on the way is */

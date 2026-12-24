@@ -11,6 +11,7 @@ import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import type { BrandedIdentifier } from '../../dataflow/environments/identifier';
 import { BuiltInProcName } from '../../dataflow/environments/built-in-proc-name';
 import { ClassSystem } from '../../dataflow/environments/built-in-kinds';
+import { getOrSet } from '../../util/collections/defaultmap';
 
 /**
  * Path heuristic for an R package `inst/` resource (installed verbatim, not namespace source). Fallback for
@@ -136,9 +137,7 @@ export function collectScopeDefinedNames(graph: DataflowGraph): ScopeDefinedName
 		if(!unconditional) {
 			continue;
 		}
-		const names = byScope.get(scope) ?? new Set<BrandedIdentifier>();
-		names.add(name);
-		byScope.set(scope, names);
+		getOrSet(byScope, scope, () => new Set<BrandedIdentifier>()).add(name);
 	}
 	return byScope;
 }
@@ -158,10 +157,6 @@ export function isDefinedInEnclosingScope(graph: DataflowGraph, defined: ScopeDe
 	if(own !== 'top' && defined.get('top')?.has(name)) {
 		return true;
 	}
-	for(const node of RNode.iterateParents(idMap.get(useId), idMap)) {
-		if(RFunctionDefinition.is(node) && node.info.id !== own && defined.get(node.info.id)?.has(name)) {
-			return true;
-		}
-	}
-	return false;
+	return RNode.iterateParents(idMap.get(useId), idMap)
+		.some(node => RFunctionDefinition.is(node) && node.info.id !== own && defined.get(node.info.id)?.has(name));
 }

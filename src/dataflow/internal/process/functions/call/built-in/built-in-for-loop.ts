@@ -57,13 +57,8 @@ function alwaysHolds<OtherInfo>(node: RNode<OtherInfo & ParentInformation>, agai
 
 /** `a:b` always has an element or fails, unless both sides are factors, which a plain value is not */
 function isNonEmptyRange<OtherInfo>(vector: RNode<OtherInfo & ParentInformation>, graph: DataflowGraph, against: Against<OtherInfo>): boolean {
-	if(!RBinaryOp.is(vector) || vector.operator !== ':') {
-		return false;
-	}
-	if(!DfgVertex.hasOrigin(graph.getVertex(vector.info.id), BuiltInProcName.Default)) {
-		return false;
-	}
-	return [vector.lhs, vector.rhs].some(side => alwaysHolds(side, against, v => v.type !== 'vector' && hasElement(v)));
+	return RBinaryOp.is(vector) && vector.operator === ':' && DfgVertex.hasOrigin(graph.getVertex(vector.info.id), BuiltInProcName.Default)
+		&& [vector.lhs, vector.rhs].some(side => alwaysHolds(side, against, v => v.type !== 'vector' && hasElement(v)));
 }
 
 /**

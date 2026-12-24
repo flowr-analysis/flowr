@@ -11,7 +11,7 @@ import type {
 	SubCallContextQueryFormat
 } from './call-context-query-format';
 import { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { memoize } from '../../../util/collections/defaultmap';
+import { getOrSet, memoize } from '../../../util/collections/defaultmap';
 import { type DataflowGraphVertexFunctionCall, type DataflowGraphVertexInfo, DfgVertex, VertexType } from '../../../dataflow/graph/vertex';
 import { RFunctionCall } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { DfEdge, EdgeType } from '../../../dataflow/graph/edge';
@@ -20,7 +20,7 @@ import { compactRecord } from '../../../util/objects';
 import type { BasicQueryData } from '../../base-query-format';
 import { metaSince } from '../../query-meta';
 import { satisfiesCallTargets } from './identify-link-to-last-call-relation';
-import type { NormalizedAst } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
+import { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
 import { RoleInParent } from '../../../r-bridge/lang-4.x/ast/model/processing/role';
 import { identifyLinkToRelation } from './identify-link-to-relation';
 import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../../../dataflow/environments/identifier';
@@ -180,12 +180,7 @@ function retrieveAllCallAliases(nodeId: NodeId, graph: DataflowGraph, follow: bo
 		if(id !== nodeId) {
 			found |= wanted?.bits.get(id) ?? 0n;
 			if(asked(str) && namesFunction(id)) {
-				const present = aliases.get(str);
-				if(present) {
-					present.push(id);
-				} else {
-					aliases.set(str, [id]);
-				}
+				getOrSet(aliases, str, (): NodeId[] => []).push(id);
 			}
 			if(!follow) {
 				continue;
@@ -304,18 +299,6 @@ function primeSigDbForNamespaceFilter(queries: readonly PromotedQuery[], deps: R
 	return true;
 }
 
-function isParameterDefaultValue(nodeId: NodeId, ast: NormalizedAst): boolean {
-	let node = ast.idMap.get(nodeId);
-	while(node !== undefined) {
-		if(node.info.role === RoleInParent.ParameterDefaultValue) {
-			return true;
-		}
-		const nip = node.info.parent;
-		node = nip ? ast.idMap.get(nip) : undefined;
-	}
-	return false;
-}
-
 /**
  * Multi-stage call context query resolve.
  *
@@ -350,12 +333,7 @@ export async function executeCallContextQueries({ analyzer }: BasicQueryData, qu
 	for(const query of promotedQueries) {
 		if(query.exactNames) {
 			for(const name of query.exactNames) {
-				const present = byName.get(name);
-				if(present) {
-					present.push(query);
-				} else {
-					byName.set(name, [query]);
-				}
+				getOrSet(byName, name, (): PromotedQuery[] => []).push(query);
 			}
 		} else {
 			patterns.push(query);
@@ -422,7 +400,7 @@ export async function executeCallContextQueries({ analyzer }: BasicQueryData, qu
 			}
 			if(quoted) {
 				continue;
-			} else if(query.ignoreParameterValues && isParameterDefaultValue(nodeId, ast)) {
+			} else if(query.ignoreParameterValues && RNode.findEnclosing(nodeId, ast.idMap, n => n.info.role === RoleInParent.ParameterDefaultValue) !== undefined) {
 				continue;
 			}
 			let linkedIds: Set<NodeId | { id: NodeId, info: object }> | undefined = undefined;

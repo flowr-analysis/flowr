@@ -56,12 +56,5 @@ export const CallGraphQueryDefinition = {
 			query:       { type: 'call-graph', reportUnreachable: true }
 		}
 	],
-	flattenInvolvedNodes: queryResults => {
-		const flattened: NodeId[] = [];
-		const out = queryResults as QueryResults<'call-graph'>['call-graph'];
-		for(const id of out.graph.idMap?.keys() ?? []) {
-			flattened.push(id);
-		}
-		return flattened;
-	}
+	flattenInvolvedNodes: (queryResults): NodeId[] => [...(queryResults as QueryResults<'call-graph'>['call-graph']).graph.idMap?.keys() ?? []]
 } as const satisfies SupportedQuery<'call-graph'>;

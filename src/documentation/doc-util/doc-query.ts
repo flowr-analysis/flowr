@@ -187,11 +187,7 @@ export function linkToQueryOfName(id: SupportedQueryTypes | SupportedVirtualQuer
  */
 export function tocForQueryType(type: 'active' | 'virtual') {
 	const queries = [...RegisteredQueries[type].keys()].sort((a, b) => getQueryTitle(a).localeCompare(getQueryTitle(b)));
-	const result: string[] = [];
-	for(const id of queries) {
-		result.push(`1. ${linkToQueryOfName(id as SupportedQueryTypes)} (\`${id}\`):\\\n    ${RegisteredQueries[type].get(id)?.shortDescription}`);
-	}
-	return result.join('\n');
+	return queries.map(id => `1. ${linkToQueryOfName(id as SupportedQueryTypes)} (\`${id}\`):\\\n    ${RegisteredQueries[type].get(id)?.shortDescription}`).join('\n');
 }
 
 /** The aliases, only those of the query `of` if given, with what they stand for; empty if there are none. */

@@ -28,22 +28,12 @@ export function normalizeExpression(data: NormalizerData, entry: JsonEntry): RNo
 
 	const childData: NormalizerData = { ...data, currentRange: location, currentLexeme: content };
 
-	const maybeFunctionCall = tryNormalizeFunctionCall(childData, others);
-	if(maybeFunctionCall !== undefined) {
-		maybeFunctionCall.info.adToks = [...maybeFunctionCall.info.adToks ?? [], ...comments.map(x => normalizeComment(data, x.content))];
-		return maybeFunctionCall;
-	}
-
-	const maybeAccess = tryNormalizeAccess(childData, others);
-	if(maybeAccess !== undefined) {
-		maybeAccess.info.adToks = [...maybeAccess.info.adToks ?? [], ...comments.map(x => normalizeComment(data, x.content))];
-		return maybeAccess;
-	}
-
-	const maybeFunctionDefinition = tryNormalizeFunctionDefinition(childData, others);
-	if(maybeFunctionDefinition !== undefined) {
-		maybeFunctionDefinition.info.adToks = [...maybeFunctionDefinition.info.adToks ?? [], ...comments.map(x => normalizeComment(data, x.content))];
-		return maybeFunctionDefinition;
+	const special = tryNormalizeFunctionCall(childData, others)
+		?? tryNormalizeAccess(childData, others)
+		?? tryNormalizeFunctionDefinition(childData, others);
+	if(special !== undefined) {
+		special.info.adToks = [...special.info.adToks ?? [], ...comments.map(x => normalizeComment(data, x.content))];
+		return special;
 	}
 
 	const children = normalizeExpressions(childData, childrenSource);

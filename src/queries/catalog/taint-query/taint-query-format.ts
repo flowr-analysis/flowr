@@ -16,6 +16,7 @@ import type { TaintInferenceResult } from '../../../taint-analysis/builder/taint
 import { log } from '../../../util/log';
 import { queryLineCode } from '../../../cli/repl/parser/slice-query-parser';
 import { TaintProvenanceGraph } from '../../../taint-analysis/provenance/taint-provenance-graph';
+import { partitionArray } from '../../../util/collections/arrays';
 
 /** Executes the given taint queries using the provided analyzer. */
 export async function executeTaintQuery({ analyzer }: BasicQueryData, queries: readonly TaintQuery[]): Promise<TaintQueryResult<AllPredefinedTaintAnalysisNames>> {
@@ -60,31 +61,18 @@ function taintQueryCompleter(line: readonly string[], startingNewArg: boolean, _
 	return completePrefixedList(line, startingNewArg, prefix, Object.keys(predefinedTaintAnalyses));
 }
 
-function defsInInput(defsPart: readonly string[]): { valid: AnyPredefinedTaintAnalysisName[], invalid: string[] } {
-	return defsPart
-		.reduce((acc, name) => {
-			name = name.trim();
-			if(name in predefinedTaintAnalyses) {
-				acc.valid.push(name as AnyPredefinedTaintAnalysisName);
-			} else {
-				acc.invalid.push(name);
-			}
-			return acc;
-		}, { valid: [] as (AnyPredefinedTaintAnalysisName)[], invalid: [] as string[] });
-}
-
 function taintQueryLineParser(output: ReplOutput, line: readonly string[], _config: FlowrConfig): ParsedQueryLine<'taint'> {
 	let defs: AnyPredefinedTaintAnalysisName[] = [];
 	let recordProvenance: boolean | undefined = undefined;
 	let at = 0;
 	for(; at < line.length; at++) {
 		if(line[at].startsWith(prefix)) {
-			const defsPart = line[at].slice(prefix.length).split(',');
-			const parseResult = defsInInput(defsPart);
-			if(parseResult.invalid.length > 0) {
-				output.stderr(`Unknown taint definition names: ${parseResult.invalid.map(r => bold(r, output.formatter)).join(', ')}`);
+			const names = line[at].slice(prefix.length).split(',').map(n => n.trim());
+			const [valid, invalid] = partitionArray(names, n => n in predefinedTaintAnalyses);
+			if(invalid.length > 0) {
+				output.stderr(`Unknown taint definition names: ${invalid.map(r => bold(r, output.formatter)).join(', ')}`);
 			}
-			defs = parseResult.valid;
+			defs = valid as AnyPredefinedTaintAnalysisName[];
 		} else if(line[at].startsWith(provenancePrefix)) {
 			const mode = line[at].slice(provenancePrefix.length);
 			if(mode === 'on' || mode === 'off') {

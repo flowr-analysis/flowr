@@ -404,11 +404,7 @@ function signatureCallGraphUrl(src: PackageSignatureSource, pkg: BrandedNamespac
 		if(owner === undefined) {
 			ungrouped.push(`  ${decl}`);
 		} else {
-			let decls = byOwner.get(owner);
-			if(decls === undefined) {
-				byOwner.set(owner, decls = []);
-			}
-			decls.push(`    ${decl}`);
+			getOrSet(byOwner, owner, (): string[] => []).push(`    ${decl}`);
 		}
 	}
 	const subgraphs = [...byOwner].flatMap(([owner, decls]) => [`  subgraph ${owner}`, ...decls, '  end']);

@@ -352,13 +352,7 @@ function reconstructParameter(parameter: RParameter<ParentInformation>, name: Co
 
 /** whether any ancestor of `n` is part of the reconstruction and hence may consume the value of `n` */
 function hasSelectedAncestor(n: RNodeWithParent, config: ReconstructionConfiguration): boolean {
-	const { idMap } = config.fullAst;
-	for(const parent of RNode.iterateParents(n, idMap)) {
-		if(isSelected(config, parent)) {
-			return true;
-		}
-	}
-	return false;
+	return RNode.iterateParents(n, config.fullAst.idMap).some(parent => isSelected(config, parent));
 }
 
 function isHandedToACall(definition: RFunctionDefinition<ParentInformation>): boolean {

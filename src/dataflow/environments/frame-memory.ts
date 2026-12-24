@@ -6,6 +6,7 @@
 
 import { guard } from '../../util/assert';
 import type { BrandedIdentifier, IdentifierDefinition } from './identifier';
+import { getOrSet } from '../../util/collections/defaultmap';
 
 /** the bindings of one frame, as everything that only reads them sees it */
 export type MemoryView = ReadonlyMap<BrandedIdentifier, IdentifierDefinition[]>;
@@ -279,12 +280,7 @@ export class LazyBindings implements MemoryView {
 	/** The names starting with `prefix`, kept per prefix as the names never change. */
 	public namesWithPrefix(prefix: string): BrandedIdentifier[] {
 		this.prefixed ??= new Map<string, readonly BrandedIdentifier[]>();
-		let names = this.prefixed.get(prefix);
-		if(names === undefined) {
-			names = this.names.values().filter(n => n.startsWith(prefix)).toArray();
-			this.prefixed.set(prefix, names);
-		}
-		return names.slice();
+		return getOrSet(this.prefixed, prefix, () => this.names.values().filter(n => n.startsWith(prefix)).toArray()).slice();
 	}
 
 	public get size(): number {

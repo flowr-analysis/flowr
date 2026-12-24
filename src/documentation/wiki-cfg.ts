@@ -7,13 +7,12 @@ import { type ControlFlowInformation, CfgVertexType, ControlFlowGraph, CfgVertex
 import { simplifyControlFlowInformation } from '../control-flow/cfg-simplification';
 import { printDfGraphForCode } from './doc-util/doc-dfg';
 import { convertCfgToBasicBlocks } from '../control-flow/cfg-to-basic-blocks';
-import type { NormalizedAst, ParentInformation } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
+import type { NormalizedAst } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { RNumberValue } from '../r-bridge/lang-4.x/convert-values';
 import { RNumber } from '../r-bridge/lang-4.x/ast/model/nodes/r-number';
 import { happensBefore } from '../control-flow/happens-before';
 import { assertCfgSatisfiesProperties } from '../control-flow/cfg-properties';
 import { BasicCfgGuidedVisitor } from '../control-flow/basic-cfg-guided-visitor';
-import { SyntaxAwareCfgGuidedVisitor } from '../control-flow/syntax-cfg-guided-visitor';
 import { diffOfControlFlowGraphs } from '../control-flow/diff-cfg';
 import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { RNode } from '../r-bridge/lang-4.x/ast/model/model';
@@ -72,22 +71,6 @@ class CollectNumbersVisitor extends BasicCfgGuidedVisitor {
 			this.numbers.push(astNode.content);
 		}
 		super.onVisitNode(node);
-	}
-
-	public getNumbers(): RNumberValue[] {
-		return this.numbers;
-	}
-}
-
-class CollectNumbersSyntaxVisitor extends SyntaxAwareCfgGuidedVisitor {
-	private numbers: RNumberValue[] = [];
-
-	constructor(controlFlow: ControlFlowInformation, normalizedAst: NormalizedAst) {
-		super({ controlFlow, normalizedAst, defaultVisitingOrder: 'forward' });
-	}
-
-	protected override visitRNumber(node: RNumber<ParentInformation>): void {
-		this.numbers.push(node.content);
 	}
 
 	public getNumbers(): RNumberValue[] {
@@ -388,7 +371,7 @@ There is a plethora of functions that you can use the traverse the ${ctx.linkPag
 Similarly, flowR provides you with a set of utility functions and classes that you can use to interact with the control flow graph:
 
 * ${ctx.link(visitCfgInOrder)} and ${ctx.link(visitCfgInReverseOrder)} for simple traversals
-* ${ctx.link(BasicCfgGuidedVisitor)}, ${ctx.link(SyntaxAwareCfgGuidedVisitor)}, ${ctx.link(DataflowAwareCfgGuidedVisitor)}, and ${ctx.link(SemanticCfgGuidedVisitor)} for more sophisticated traversals
+* ${ctx.link(BasicCfgGuidedVisitor)}, ${ctx.link(DataflowAwareCfgGuidedVisitor)}, and ${ctx.link(SemanticCfgGuidedVisitor)} for more sophisticated traversals
 * ${ctx.link('CfgEdge', undefined, { type: 'variable' })} and ${ctx.link('CfgVertex', undefined, { type: 'variable' })} for easy access to the properties of the CFG and its vertices and edges
 * ${ctx.link(assertCfgSatisfiesProperties)} and ${ctx.link('CfgProperties')} to check for properties of the CFG
 * ${ctx.link(diffOfControlFlowGraphs)} to diff two CFGs
@@ -430,8 +413,6 @@ visitors that incorporate various alternative perspectives:
 
 - [Basic CFG Visitor](#cfg-traversal-basic):\\
   As a class-based version of the [simple traversal](#cfg-traversal-basic) functions
-- [Syntax-Aware CFG Visitor](#cfg-traversal-syntax):\\
-  If you want directly incorporate the type of the respective vertex in the ${ctx.linkPage('wiki/Normalized AST', 'normalized AST')} into your visitor
 - [Dataflow-Aware CFG Visitor](#cfg-traversal-dfg):\\
   If you require the ${ctx.linkPage('wiki/Dataflow Graph', 'dataflow information')} as well (e.g., to track built-in function calls, ...)
 - [Semantic CFG Visitor](#cfg-traversal-semantic):\\
@@ -456,18 +437,6 @@ Executing it with the CFG and AST of the expression \`x - 1 + 2L * 3\`, causes t
 
 ${await collectedNumbers(shell, res => new CollectNumbersVisitor(res.info, res.ast))}
 
-
-${section('Syntax-Aware CFG Visitor', 4, 'cfg-traversal-syntax')}
-
-The ${ctx.link(SyntaxAwareCfgGuidedVisitor)} class incorporates knowledge of the ${ctx.linkPage('wiki/Normalized AST', 'normalized AST')} into the CFG traversal and
-directly provides specialized visitors for the various node types.
-Now, our running example of collecting all numbers simplifies to this:
-
-${ctx.code(CollectNumbersSyntaxVisitor)}
-
-And again, executing it with the CFG and AST of the expression \`x - 1 + 2L * 3\`, causes the following numbers to be collected:
-
-${await collectedNumbers(shell, res => new CollectNumbersSyntaxVisitor(res.info, res.ast))}
 
 ${section('Dataflow-Aware CFG Visitor', 4, 'cfg-traversal-dfg')}
 

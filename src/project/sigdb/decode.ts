@@ -14,6 +14,7 @@ import {
 import type { ArgProps } from '../../dataflow/environments/built-in-props';
 import { resolveVersion } from './sigdb-version';
 import { compactRecord } from '../../util/objects';
+import { isNotUndefined } from '../../util/assert';
 import { DefaultMap } from '../../util/collections/defaultmap';
 import { closure } from '../../util/fixpoint';
 import type { StatedGuards } from '../../dataflow/fn/guards/built-in-guards';
@@ -138,21 +139,16 @@ export function decodeFunction(strings: SigDict, blob: Readonly<PkgBlob>, fnIdx:
 	});
 }
 
+/** the records of `pool` that the delta-encoded `list` of one version points to */
+function pooled<T>(pool: readonly T[] | undefined, list: readonly number[] | undefined): T[] {
+	return list === undefined || pool === undefined ? [] : deltaDecode(list).map(i => pool[i]).filter(isNotUndefined);
+}
+
 /** decode the native routines of one blob version (empty when it has none / the bundle omits them) */
 export function decodeNatives(strings: SigDict, blob: Readonly<PkgBlob>, ver: string): SigNativeRoutineInfo[] {
-	const list = blob.nativesByVersion?.[ver];
-	const pool = blob.natives;
-	if(list === undefined || pool === undefined) {
-		return [];
-	}
-	const out: SigNativeRoutineInfo[] = [];
-	for(const idx of deltaDecode(list)) {
-		const rec = pool[idx];
-		if(rec === undefined) {
-			continue;
-		}
+	return pooled(blob.natives, blob.nativesByVersion?.[ver]).map(rec => {
 		const [nameIdx, flags, symbolIdx, fileIdx, line, arity, rNames, params, facts, contractIdx = -1, endLine = -1, column = -1] = rec;
-		out.push(compactRecord({
+		return compactRecord({
 			name:    strings.at(nameIdx),
 			iface:   NativeIfaceNames[(flags >> 3) & 0b111],
 			symbol:  symbolIdx >= 0 ? strings.at(symbolIdx) : undefined,
@@ -173,9 +169,8 @@ export function decodeNatives(strings: SigDict, blob: Readonly<PkgBlob>, ver: st
 			pure:      flags & NativeFlag.Pure ? true : undefined,
 			undefined: flags & NativeFlag.Undefined ? true : undefined,
 			guards:    contractIdx < 0 ? undefined : blob.contracts?.[contractIdx]
-		}));
-	}
-	return out;
+		});
+	});
 }
 
 /** a decoded package dependency of one version (`type` is the compact {@link DepType} enum; map to a label via {@link DepTypeNames}) */
@@ -197,19 +192,8 @@ export function decodeDependencies(strings: SigDict, blob: Readonly<PkgBlob>, ve
 
 /** the classes a package version declares, decoded from the blob's class pool */
 export function decodeClasses(strings: SigDict, blob: Readonly<PkgBlob>, ver: string): SigClassInfo[] {
-	const list = blob.classesByVersion?.[ver];
-	const pool = blob.classes;
-	if(list === undefined || pool === undefined) {
-		return [];
-	}
-	const out: SigClassInfo[] = [];
-	for(const idx of deltaDecode(list)) {
-		const rec = pool[idx];
-		if(rec === undefined) {
-			continue;
-		}
-		const [nameIdx, system, props, supers, slots, pkgIdx] = rec;
-		out.push(compactRecord({
+	return pooled(blob.classes, blob.classesByVersion?.[ver]).map(([nameIdx, system, props, supers, slots, pkgIdx]) => {
+		return compactRecord({
 			name:   strings.at(nameIdx),
 			system: SigClassSystemNames[system] ?? SigClassSystemNames[0],
 			supers: supers.map(i => strings.at(i)),
@@ -219,9 +203,8 @@ export function decodeClasses(strings: SigDict, blob: Readonly<PkgBlob>, ver: st
 			virtual: props & ClassProp.Virtual ? true : undefined,
 			union:   props & ClassProp.Union ? true : undefined,
 			package: pkgIdx !== undefined ? strings.at(pkgIdx) : undefined
-		}));
-	}
-	return out;
+		});
+	});
 }
 
 /** undoes the delta encoding of an index list */

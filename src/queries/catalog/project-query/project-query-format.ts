@@ -194,34 +194,21 @@ export const ProjectQueryDefinition = {
 				result.push(`      ╰ ${stringifyRLicense(license)}`);
 			}
 		}
-		if(out.roleCounts)  {
-			const entries = Object.entries(out.roleCounts).filter(([, count]) => count > 0);
+		if(out.roleCounts || out.roleFiles) {
+			/* without the counts we have the files themselves, of which we name the first two */
+			const roles = out.roleCounts
+				? Object.entries(out.roleCounts).map(([role, count]) => ({ role, count, fileList: '' }))
+				: Object.entries(out.roleFiles ?? {}).map(([role, files]) => ({ role, count: files.length, fileList: ` [${files.slice(0, 2).join(', ')}${files.length > 2 ? ', ...' : ''}]` }));
+			const entries = roles.filter(r => r.count > 0);
 			if(entries.length > 0) {
 				result.push('   ╰ File Role Counts:');
-				const longestRole = Math.max(...entries.map(([r]) => r.length));
-				const longestCount = Math.max(...entries.map(([, c]) => String(c).length));
-				for(const [role, count] of entries) {
+				const longestRole = Math.max(...entries.map(r => r.role.length));
+				const longestCount = Math.max(...entries.map(r => String(r.count).length));
+				for(const { role, count, fileList } of entries) {
 					result.push(`      ╰ ${(role + ':').padEnd(longestRole + 1, ' ')} ${formatter.format(String(count).padStart(longestCount, ' '), {
 						effect: ColorEffect.Foreground,
 						color:  Colors.Cyan
-					})}`);
-				}
-			}
-		} else if(out.roleFiles) {
-			const entries = Object.entries(out.roleFiles).filter(([, files]) => files.length > 0);
-			if(entries.length > 0) {
-				result.push('   ╰ File Role Counts:');
-				const longestRole = Math.max(...entries.map(([r]) => r.length));
-				const longestCount = Math.max(...entries.map(([, f]) => String(f.length).length));
-				for(const [role, files] of entries) {
-					const limit = 2;
-					const displayedFiles = files.slice(0, limit).join(', ');
-					const fileList = '[' + displayedFiles + (files.length > limit ? ', ...' : '') + ']';
-
-					result.push(`      ╰ ${(role + ':').padEnd(longestRole + 1, ' ')} ${formatter.format(String(files.length).padStart(longestCount, ' '), {
-						effect: ColorEffect.Foreground,
-						color:  Colors.Cyan
-					})} ${fileList}`);
+					})}${fileList}`);
 				}
 			}
 		}

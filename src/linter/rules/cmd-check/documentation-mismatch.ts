@@ -7,7 +7,7 @@ import { Q } from '../../../search/flowr-search-builder';
 import { LintingRuleTag } from '../../linter-tags';
 import { SourceLocation } from '../../../util/range';
 import { FileRole } from '../../../project/context/flowr-file';
-import { FlowrRdFile, FlowrRdMacroFile, type RdMacro, type RdPage } from '../../../project/plugins/file-plugins/files/flowr-rd-file';
+import { FlowrRdFile, rdMacrosOf, type RdPage } from '../../../project/plugins/file-plugins/files/flowr-rd-file';
 import { isExportedInInfo } from '../../../project/plugins/file-plugins/files/flowr-namespace-file';
 import { RType } from '../../../r-bridge/lang-4.x/ast/model/type';
 import type { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
@@ -248,14 +248,7 @@ export const DOCUMENTATION_MISMATCH = {
 		const manDir = description === undefined ? undefined : path.join(path.dirname(description.path()), 'man') + path.sep;
 		const docFiles = ctx.files.getFilesByRole(FileRole.Documentation)
 			.filter(f => manDir === undefined || path.normalize(f.path()).startsWith(manDir));
-		const macros = new Map<string, RdMacro>();
-		for(const f of docFiles) {
-			if(f instanceof FlowrRdMacroFile) {
-				for(const [n, m] of f.content()) {
-					macros.set(n, m);
-				}
-			}
-		}
+		const macros = rdMacrosOf(docFiles);
 		const pages = docFiles.filter(f => f instanceof FlowrRdFile).map(f => ({ file: f, path: f.path(), page: f.pageWith(macros) }));
 
 		const functions = new Map(topLevelDefinitions(normalize, () => true).filter(d => pkg.isPackageCode(d.def.info.file)).map(d => [d.name, d.def]));

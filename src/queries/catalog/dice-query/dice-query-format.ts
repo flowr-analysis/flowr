@@ -4,7 +4,7 @@ import type { ParsedQueryLine, SupportedQuery } from '../../query';
 import type { ReplOutput } from '../../../cli/repl/commands/repl-main';
 import type { CommandCompletions } from '../../../cli/repl/completion';
 import type { FlowrConfig } from '../../../config';
-import { SharedSliceFlags, diceCriteriaParser, queryLineCode, sliceFlagCompletions, sliceQueryOptionsParser, warnAboutSliceFlags } from '../../../cli/repl/parser/slice-query-parser';
+import { SharedSliceFlags, completeCriteriaArgument, diceCriteriaParser, queryLineCode, sliceQueryOptionsParser, warnAboutSliceFlags } from '../../../cli/repl/parser/slice-query-parser';
 import { type SliceQueryOptions, SliceQueryOptionsSchema, sliceResultKeys } from '../slice-query-options';
 import { queryAlias } from '../../query-alias';
 import { StaticSliceQueryDefinition, type StaticSliceQueryResult } from '../static-slice-query/static-slice-query-format';
@@ -34,27 +34,11 @@ function diceQueryLineParser(output: ReplOutput, line: readonly string[], _confi
 }
 
 function diceQueryCompleter(line: readonly string[], startingNewArg: boolean, _config: FlowrConfig): CommandCompletions {
-	if(line.length === 0) {
-		return { completions: ['('] };
-	}
-	if(startingNewArg || line.length !== 1) {
-		return { completions: [] };
-	}
-	const arg = line[0];
-	const flags = sliceFlagCompletions(arg, SharedSliceFlags);
-	if(flags) {
-		return flags;
-	}
-	const hasArrow = arg.includes('->');
-	const side = hasArrow ? arg.slice(arg.indexOf('->') + 2) : arg.slice(1);
-	const fragment = side.slice(side.lastIndexOf(';') + 1);
-	if(/^\d+$/.test(fragment)) {
-		return { completions: [`${arg}@`], argumentPart: arg };
-	}
-	if(/^\d+@\w+$/.test(fragment)) {
-		return { completions: [hasArrow ? `${arg}) ` : `${arg}->`], argumentPart: arg };
-	}
-	return { completions: [] };
+	const fragmentOf = (arg: string) => {
+		const side = arg.includes('->') ? arg.slice(arg.indexOf('->') + 2) : arg.slice(1);
+		return side.slice(side.lastIndexOf(';') + 1);
+	};
+	return completeCriteriaArgument(line, startingNewArg, SharedSliceFlags, fragmentOf, arg => arg.includes('->') ? `${arg}) ` : `${arg}->`);
 }
 
 export const DiceQueryDefinition = {

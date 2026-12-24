@@ -758,17 +758,23 @@ export class FlowrDataListFile extends FlowrWrappedFile<[dataset: string, object
 	}
 }
 
-/** Collects every loaded manual source of `files` (the project's documentation files, i.e. `ctx.files.getFilesByRole(FileRole.Documentation)`) into one {@link RdIndex}: `man/` pages, `INDEX` tables, an installed package's `help/AnIndex` and `Meta/Rd.rds`. Nothing is cached, so keep the result rather than asking again. The `man/macros/` definitions come first, as a page using one only renders once they are known. */
-export function rdIndexOf(files: Iterable<FlowrFileProvider>): RdIndex {
-	const all = [...files];
+/** the macros the `man/macros/` files among `files` define, which {@link FlowrRdFile.pageWith} needs to render the pages */
+export function rdMacrosOf(files: Iterable<FlowrFileProvider>): RdMacros {
 	const macros = new Map<string, RdMacro>();
-	for(const file of all) {
+	for(const file of files) {
 		if(file instanceof FlowrRdMacroFile) {
 			for(const [name, macro] of file.content()) {
 				macros.set(name, macro);
 			}
 		}
 	}
+	return macros;
+}
+
+/** Collects every loaded manual source of `files` (the project's documentation files, i.e. `ctx.files.getFilesByRole(FileRole.Documentation)`) into one {@link RdIndex}: `man/` pages, `INDEX` tables, an installed package's `help/AnIndex` and `Meta/Rd.rds`. Nothing is cached, so keep the result rather than asking again. The `man/macros/` definitions come first, as a page using one only renders once they are known. */
+export function rdIndexOf(files: Iterable<FlowrFileProvider>): RdIndex {
+	const all = [...files];
+	const macros = rdMacrosOf(all);
 	const index = new RdIndex();
 	for(const file of all) {
 		if(file instanceof FlowrRdFile) {

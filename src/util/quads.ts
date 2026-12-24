@@ -8,7 +8,7 @@
  */
 
 /* type-only, `n3` is optional: quad export is a side feature, so the package is resolved at call time */
-import type { NamedNode, Quad, Writer } from 'n3';
+import type { NamedNode, Literal, Quad, Writer } from 'n3';
 
 /**
  * The `n3` module, or a clear error if the optional dependency is missing.
@@ -152,26 +152,20 @@ export function graph2quads<AdditionalVertexInformation extends MergeableRecord,
 	return serialize2quads(graph, config);
 }
 
+function addQuad(quads: Quad[], subject: string, predicate: string, object: NamedNode | Literal, context: string): void {
+	quads.push(quad(namedNode(domain + subject), namedNode(domain + predicate), object, namedNode(context)));
+}
+
 function processArrayEntries(key: string, values: unknown[], obj: DataForQuad, quads: Quad[], config:  Required<QuadSerializationConfiguration>) {
 	for(const [index, element] of values.entries()) {
 		if(element !== null && element !== undefined && isObjectOrArray(element)) {
 			const context = retrieveContext(config.context, obj);
-			quads.push(quad(
-				namedNode(domain + config.getId(obj, context)),
-				namedNode(domain + key),
-				namedNode(domain + config.getId(element, context)),
-				namedNode(context)
-			));
+			addQuad(quads, config.getId(obj, context), key, namedNode(domain + config.getId(element, context)), context);
 			// we now add a next link to the next vertex
 			const next = values[index + 1];
 			if(next !== undefined) {
 				const nextId = config.getId(next, context);
-				quads.push(quad(
-					namedNode(domain + config.getId(element, context)),
-					namedNode(domain + 'next'),
-					namedNode(domain + nextId),
-					namedNode(context)
-				));
+				addQuad(quads, config.getId(element, context), 'next', namedNode(domain + nextId), context);
 			}
 			serializeObject(element as DataForQuad, quads, config);
 		} else {
@@ -183,12 +177,7 @@ function processArrayEntries(key: string, values: unknown[], obj: DataForQuad, q
 
 function processObjectEntries(key: string, value: unknown, obj: DataForQuad, quads: Quad[], config:  Required<QuadSerializationConfiguration>) {
 	const context = retrieveContext(config.context, obj);
-	quads.push(quad(
-		namedNode(domain + config.getId(obj, context)),
-		namedNode(domain + key),
-		namedNode(domain + config.getId(value, context)),
-		namedNode(context)
-	));
+	addQuad(quads, config.getId(obj, context), key, namedNode(domain + config.getId(value, context)), context);
 	serializeObject(value as DataForQuad, quads, config);
 }
 
@@ -206,12 +195,7 @@ function objToType(value: unknown): NamedNode | undefined {
 
 function processLiteralEntry(value: unknown, key: string, obj: DataForQuad, quads: Quad[], config: Required<QuadSerializationConfiguration>) {
 	const context = retrieveContext(config.context, obj);
-	quads.push(quad(
-		namedNode(domain + config.getId(obj, context)),
-		namedNode(domain + key),
-		literal(String(value), objToType(value)),
-		namedNode(context)
-	));
+	addQuad(quads, config.getId(obj, context), key, literal(String(value), objToType(value)), context);
 }
 
 /** the entries of a map, set or object, under the keys their quads use */

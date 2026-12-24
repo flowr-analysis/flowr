@@ -456,10 +456,17 @@ const BindsNames: ReadonlySet<BuiltInProcName> = new Set([
 	BuiltInProcName.S7NewGeneric, BuiltInProcName.ClassGenerator
 ]);
 
+/** Whether the vertex is a call of a function of the code or an unremarkable built-in, which another call reads for the state it leaves (`#rng`) and not to find its function. */
+function bindsNoName(vertex: DataflowGraphVertexInfo | undefined): boolean {
+	return DfgVertex.isFunctionCall(vertex) && vertex.origin !== 'unnamed' && vertex.origin.every(o => o === BuiltInProcName.Default || o === BuiltInProcName.Function);
+}
+
 /** Whether the call `info` may get its function from `target`, which it has the edge `e` to. */
 function mayBeFunctionSource(graph: DataflowGraph, info: DataflowGraphVertexFunctionCall, target: NodeId, e: DfEdge, unbound = false): boolean {
-	if(DfEdge.includesType(e, EdgeType.Calls | EdgeType.DefinedByOnCall)) {
+	if(DfEdge.includesType(e, EdgeType.Calls)) {
 		return true;
+	} else if(DfEdge.includesType(e, EdgeType.DefinedByOnCall)) {
+		return DfgVertex.hasOrigin(info, BuiltInProcName.Unnamed) || !bindsNoName(graph.getVertex(target));
 	} else if(DfEdge.includesType(e, EdgeType.Returns) || isWithinArgumentOf(graph, info.id, target)) {
 		/* what a call returns (a method a built-in runs, `message(cnd)` going on with `conditionMessage`) is its value, not its function */
 		return false;
@@ -486,7 +493,7 @@ function mayBeFunctionSource(graph: DataflowGraph, info: DataflowGraphVertexFunc
 			|| (vertex.origin !== 'unnamed' && vertex.origin.some(o => BindsNames.has(o)) && !DfgVertex.hasOrigin(vertex, BuiltInProcName.Function) && isInScopeOf(graph, info.id, target)));
 	}
 	/* a use outside the call is one it waits for (an earlier one forcing a promise that may raise), not one naming its function */
-	return (!DfgVertex.isUse(vertex) || isWithinCall(graph, info.id, target)) && (!DfgVertex.isFunctionCall(vertex) || (!unbound && (vertex.origin === 'unnamed' || vertex.origin.some(o => o !== BuiltInProcName.Default))));
+	return (!DfgVertex.isUse(vertex) || isWithinCall(graph, info.id, target)) && (!DfgVertex.isFunctionCall(vertex) || (!unbound && !bindsNoName(vertex)));
 }
 
 /** Whether `target` is part of `call` (true without the AST to tell). */

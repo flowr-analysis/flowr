@@ -496,6 +496,12 @@ testFuncCorrect(1:5, sum)
 		expect(callsInFile('a.R')).toEqual([false]);
 		expect(callsInFile('b.R')).toEqual([true]);
 	});
+	test('a call does not call what may have changed the random state it reads', async() => {
+		const analyzer = await analyze(ts, 'for(s in 1:2) for(a in 1:2) {\n  x <- pnorm(a)\n  R <- function(L) for(n in 1:h()) for(m in 1:2) L()\n  L <- function() { L <- function() { } }\n  R(L)\n}');
+		const graph = (await analyzer.dataflow()).graph;
+		const call = graph.vertices(true).find(([, v]) => DfgVertex.isFunctionCall(v) && Identifier.getName(v.name) === 'pnorm')?.[0];
+		expect(Dataflow.targetsOf(graph, call ?? '', EdgeType.Calls).filter(t => !NodeId.isBuiltIn(t))).toEqual([]);
+	});
 	/* a call reads what `options()` wrote, but no function comes from there */
 	test('an unknown call does not call what it reads the options of', async() => {
 		const analyzer = await analyze(ts, 'options(f = function() 1)\nunknownFn()');

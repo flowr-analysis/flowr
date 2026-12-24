@@ -230,7 +230,10 @@ describe('Order of side effects checked against R', withTreeSitter(parser => {
 		['a write after a nested return with an else', 'f <- function(x) {\nif (x > 5) {\nif (x == 2) return(1)\n} else {\na <- 1\n}\na <<- 3\n}\na <- 1\nf(2)\nprint(a)'],
 		['a write after a return below three conditions', 'f <- function(x) {\nif (x > 2) if (x != 1) if(x != 0) return(1)\na <<- 3\n}\nf(2)\nprint(a)'],
 		['an exit hook registered only after an early return', 'a <- 1\nf <- function(m) {\nif (m < 7) return(5)\non.exit(a <<- 3)\n}\nf(2)\nprint(a)'],
-		['an exit hook replaced only after an early return', 'a <- 1\nf <- function(m) {\non.exit(a <<- 2)\nif (m < 7) return(5)\non.exit(a <<- 3)\n}\nf(2)\nprint(a)']
+		['an exit hook replaced only after an early return', 'a <- 1\nf <- function(m) {\non.exit(a <<- 2)\nif (m < 7) return(5)\non.exit(a <<- 3)\n}\nf(2)\nprint(a)'],
+		['a default do.call may need with a list it names', 'g <- function() 5\nf <- function(x = g(), n = 1) x\nprint(do.call(what = f, args = c(list(), list())))'],
+		['an exit hook binding outside what its function binds as well', 'a <- 1\nf0 <- function(p) {\na <- a\non.exit(a <<- 1 + p)\n}\nf1 <- function() {\nf0(5)\nf0(a)\n}\nf1()\nprint(a)'],
+		['an exit hook binding in the function around', 'f <- function() {\na <- 5\ng <- function() {\na <- 2\non.exit(a <<- 7)\n}\ng()\na\n}\nprint(f())']
 	];
 	for(const [name, code, dropped] of cases) {
 		assertSliceMatchesR(parser, name, code, { dropped });

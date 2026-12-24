@@ -347,21 +347,26 @@ export class Environment implements IEnvironment {
 			newEnvironment.parent = newEnvironment.parent.defineInNamespace(definition, ns);
 			return newEnvironment;
 		}
-		const holdsName = (env: Environment) => env.boundForSuper(name) !== undefined;
-		let current = newEnvironment;
+		let maybe = false;
 		// `<<-` starts its search in the parent of the frame it runs in, a local binding of the same name is not its target, and falls back to the global env, never an attached package below it
-		while((current === newEnvironment || !holdsName(current)) && !current.globalEnv) {
-			const last = current;
-			current.parent = current.parent.clone(false);
-			current = current.parent;
-			if(current.builtInEnv) {
-				current = last;
-				break;
+		const isOutermost = (env: Environment) => env.globalEnv || env.parent.builtInEnv;
+		for(let current = newEnvironment, done = false; !done;) {
+			if(!isOutermost(current)) {
+				current.parent = current.parent.clone(false);
+				current = current.parent;
 			}
+			const bound = isOutermost(current) ? undefined : current.boundForSuper(name);
+			/* a frame which only may bind the name leaves the frames around it as targets as well */
+			done = isOutermost(current) || bound?.some(d => d.cds === undefined) === true;
+			if(bound === undefined && !done) {
+				continue;
+			}
+			maybe ||= !done;
+			const written = maybe && definition.cds === undefined ? { ...definition, cds: [] } : definition;
+			const existing = append || maybe ? current.lookup(name) ?? [] : [];
+			/* a definition the name already has under the same conditions adds nothing, while keeping it would double the list with every merge of two states */
+			current.writableMemory.set(name, existing.some(d => sameDefinition(d, written)) ? existing : [...existing, written]);
 		}
-		const existing = append ? current.lookup(name) ?? [] : [];
-		/* a definition the name already has under the same conditions adds nothing, while keeping it would double the list with every merge of two states */
-		current.writableMemory.set(name, existing.some(d => sameDefinition(d, definition)) ? existing : [...existing, definition]);
 		return newEnvironment;
 	}
 

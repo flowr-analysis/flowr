@@ -46,7 +46,7 @@ import { dataflowLogger } from './logger';
 import { type DataflowBudgetTracker, GasFeatureKey, GasLevel, GasWikiRef, withDataflowBudget } from '../gas';
 import { DefaultTransitiveSideEffectRounds } from '../config';
 import { Dataflow, ProvenanceEdges } from './graph/df-helper';
-import { ReachSummaries } from '../util/fixpoint';
+import { closure, ReachSummaries } from '../util/fixpoint';
 import { Monoid } from '../util/monoid';
 import { mayForce } from './internal/process/functions/call/built-in/built-in-ambient-state';
 import { AmbientStateName, MessageSinks, OutputSinks } from './environments/ambient-state-name';
@@ -303,27 +303,20 @@ function environmentsAt(id: NodeId, graph: DataflowGraph, boundTo: (parameter: N
 	/* sets, as many paths lead to the same producers and calls (each call of a function binds its parameter again), and every pair of them makes an edge */
 	const producers = new Set<NodeId>();
 	const via = new Set<NodeId>();
-	const seen = new Set<NodeId>();
 	/* many values lead to the same parameter, whose arguments are only worth one look */
 	const expanded = new Set<NodeId>();
-	const todo = [id];
-	for(let at = todo.pop(); at !== undefined; at = todo.pop()) {
-		if(seen.has(at)) {
-			continue;
+	closure([id], at => (produces(at) ? [at] : Dataflow.valueSources(at, graph) ?? []).flatMap(source => {
+		if(produces(source)) {
+			producers.add(source);
+		} else if(!expanded.has(source)) {
+			expanded.add(source);
+			return (boundTo(source) ?? []).map(({ argument, calls }) => {
+				calls.forEach(call => via.add(call));
+				return argument;
+			});
 		}
-		seen.add(at);
-		for(const source of produces(at) ? [at] : Dataflow.valueSources(at, graph) ?? []) {
-			if(produces(source)) {
-				producers.add(source);
-			} else if(!expanded.has(source)) {
-				expanded.add(source);
-				for(const { argument, calls } of boundTo(source) ?? []) {
-					calls.forEach(call => via.add(call));
-					todo.push(argument);
-				}
-			}
-		}
-	}
+		return [];
+	}));
 	return { producers, via };
 }
 

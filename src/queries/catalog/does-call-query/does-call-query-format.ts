@@ -1,3 +1,4 @@
+import { closure } from '../../../util/fixpoint';
 import { type BasicQueryData, type BaseQueryFormat, type BaseQueryResult, invalidQueryLine } from '../../base-query-format';
 import { bold } from '../../../util/text/ansi';
 import Joi from 'joi';
@@ -62,28 +63,18 @@ interface ReachedCall {
 /** All calls reached from `start` in the call graph, with the internal callees of library/built-in leaf calls if `expandDeps` is given. */
 function reachedCalls(cg: CallGraph, start: NodeId, expandDeps?: ReadOnlyFlowrAnalyzerDependenciesContext): readonly ReachedCall[] {
 	const reached: ReachedCall[] = [];
-	const visited = new Set<NodeId>();
-	const toVisit: NodeId[] = [start];
-	for(let cur; (cur = toVisit.pop()) !== undefined;) {
-		if(visited.has(cur)) {
-			continue;
-		}
-		visited.add(cur);
+	closure([start], cur => {
 		if(NodeId.isBuiltIn(cur)) {
-			reached.push({ id: cur, name: NodeId.fromBuiltIn(cur) });
 			const internals = expandDeps ? transitiveLibraryCallees(cur, expandDeps)?.callees ?? [] : [];
-			reached.push(...internals.map(name => ({ id: cur, name })));
-			continue;
+			reached.push({ id: cur, name: NodeId.fromBuiltIn(cur) }, ...internals.map(name => ({ id: cur, name })));
+			return [];
 		}
 		const vtx = cg.getVertex(cur);
-		if(!vtx) {
-			continue;
+		if(vtx) {
+			reached.push(vtx);
 		}
-		reached.push(vtx);
-		for(const [to] of cg.edgesFrom(cur)) {
-			toVisit.push(to);
-		}
-	}
+		return vtx ? cg.edgesFrom(cur).keys() : [];
+	});
 	return reached;
 }
 

@@ -1218,32 +1218,15 @@ export function ambientAccessOfFunctions(this: void, from: AmbientSource, transi
 	return transitive ? foldCallGraph(graph, AmbientAccess.monoid, own) : new Map(graph.verticesOfType(VertexType.FunctionDefinition).map(([id, fdef]) => [id, own(id, fdef)]));
 }
 
-/** Adds the ids of every file a `source` call among `ids` runs, transitively, found by where the call continues with another file. */
-function addSourcedFiles(graph: DataflowGraph, ids: Set<NodeId>): void {
+/** The ids of every file a `source` call runs, found by where the call continues with another file. */
+function idsSourcedBy(graph: DataflowGraph, id: NodeId): NodeId[] {
 	const idMap = graph.idMap;
-	if(idMap === undefined) {
-		return;
+	if(idMap === undefined || !DfgVertex.hasOrigin(graph.getVertex(id), BuiltInProcName.Source)) {
+		return [];
 	}
-	const todo = [...ids];
-	for(let id = todo.pop(); id !== undefined; id = todo.pop()) {
-		if(!DfgVertex.hasOrigin(graph.getVertex(id), BuiltInProcName.Source)) {
-			continue;
-		}
-		const file = idMap.get(id)?.info.file;
-		for(const next of Dataflow.targetsOf(graph, id, EdgeType.FlowEdge)) {
-			const node = idMap.get(next);
-			if(node === undefined || node.info.file === file || ids.has(next)) {
-				continue;
-			}
-			const root = RNode.iterateParents(node, idMap).reduce((_, parent) => parent, node);
-			for(const inner of RNode.collectAllIds(root)) {
-				if(!ids.has(inner)) {
-					ids.add(inner);
-					todo.push(inner);
-				}
-			}
-		}
-	}
+	const file = idMap.get(id)?.info.file;
+	return Dataflow.targetsOf(graph, id, EdgeType.FlowEdge).map(next => idMap.get(next)).filter(isNotUndefined).filter(node => node.info.file !== file)
+		.flatMap(node => [...RNode.collectAllIds(RNode.iterateParents(node, idMap).reduce((_, parent) => parent, node))]);
 }
 
 /** The code to ask {@link ambientAccessOf} for: a whole project (all files), a node with all the code it spans (a file root, a block, a statement), the id of such a node, or exactly the given ids. */
@@ -1267,8 +1250,7 @@ function idsOfScope(graph: DataflowGraph, scope: AmbientScope): Set<NodeId> {
  */
 export function ambientAccessOf(this: void, from: AmbientSource, scope: AmbientScope, opts?: AmbientAccessOptions): AmbientAccess {
 	const [graph, environment] = graphOf(from);
-	const ids = idsOfScope(graph, scope);
-	addSourcedFiles(graph, ids);
+	const ids = closure(idsOfScope(graph, scope), id => idsSourcedBy(graph, id));
 	/* the bodies of nested definitions, exit hooks among them, are no part of the scope (`collectAllIds` misses the hooks) */
 	const bodyOf = (id: NodeId): Iterable<NodeId> => {
 		const vertex = graph.getVertex(id);

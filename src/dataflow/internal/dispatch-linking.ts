@@ -1,3 +1,4 @@
+import { closure } from '../../util/fixpoint';
 import type { CallContext } from '../eval/resolve/alias-tracking';
 import type { DataflowGraph } from '../graph/graph';
 import { EmptyArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
@@ -234,23 +235,10 @@ export function callsNextMethod(fn: NodeId, graph: DataflowGraph): boolean {
 
 /** Whether the function `fn` is bound to names (through assignments, `f <- g <- function...` as well) that only `callers` read, so that they are all the ways it runs. */
 function calledByNameOnly(fn: NodeId, callers: readonly NodeId[], graph: DataflowGraph): boolean {
-	const seen = new Set<NodeId>([fn]);
-	const todo = [fn];
-	let bound = false;
-	for(let at = todo.pop(); at !== undefined; at = todo.pop()) {
-		for(const source of Dataflow.sourcesOf(graph, at, EdgeType.DefinedBy | EdgeType.Reads)) {
-			const vertex = graph.getVertex(source);
-			const holds = DfgVertex.isVariableDefinition(vertex) || DfgVertex.hasOrigin(vertex, BuiltInProcName.Assignment);
-			if(!holds && !callers.includes(source)) {
-				return false;
-			} else if(holds && !seen.has(source)) {
-				bound ||= DfgVertex.isVariableDefinition(vertex);
-				seen.add(source);
-				todo.push(source);
-			}
-		}
-	}
-	return bound;
+	const sources = (at: NodeId) => Dataflow.sourcesOf(graph, at, EdgeType.DefinedBy | EdgeType.Reads);
+	const isBinding = (id: NodeId) => DfgVertex.isVariableDefinition(graph.getVertex(id));
+	const holders = closure([fn], at => sources(at).filter(s => isBinding(s) || DfgVertex.hasOrigin(graph.getVertex(s), BuiltInProcName.Assignment)));
+	return holders.values().some(isBinding) && holders.values().every(at => sources(at).every(s => holders.has(s) || callers.includes(s)));
 }
 
 /** how many calls deep {@link runsOnlyAfter} follows the calls of the function holding a call */

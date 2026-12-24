@@ -1,3 +1,4 @@
+import { closure } from '../../util/fixpoint';
 import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { AstIdMap, RNodeWithParent } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
@@ -49,25 +50,9 @@ export function isTemplate(this: void, definition: NodeId, idMap: AstIdMap): boo
 
 /** The definitions of the program given other formals or another body after they are made: `formals(f) <- alist(x = )`, `body(f)[[2]] <- quote(y)`. */
 export function rewrittenDefinitions(this: void, graph: DataflowGraph): ReadonlySet<NodeId> {
-	const rewritten = new Set<NodeId>();
-	const seen = new Set<NodeId>();
-	const open: NodeId[] = [];
-	for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
-		if(DfgVertex.hasOrigin(vertex, BuiltInProcName.Replacement) && RewritesFunction.has(Identifier.getName(vertex.name))) {
-			open.push(id);
-		}
-	}
-	for(let id = open.pop(); id !== undefined; id = open.pop()) {
-		if(seen.has(id)) {
-			continue;
-		}
-		seen.add(id);
-		const vertex = graph.getVertex(id);
-		if(DfgVertex.isFunctionDefinition(vertex)) {
-			rewritten.add(id);
-		} else {
-			open.push(...Dataflow.targetsOf(graph, id, DfgVertex.isFunctionCall(vertex) ? EdgeType.Returns : EdgeType.Reads | EdgeType.DefinedBy));
-		}
-	}
-	return rewritten;
+	const rewriting = graph.verticesOfType(VertexType.FunctionCall)
+		.filter(([, v]) => DfgVertex.hasOrigin(v, BuiltInProcName.Replacement) && RewritesFunction.has(Identifier.getName(v.name))).map(([id]) => id);
+	const isDefinition = (id: NodeId) => DfgVertex.isFunctionDefinition(graph.getVertex(id));
+	const reached = closure(rewriting, id => isDefinition(id) ? [] : Dataflow.targetsOf(graph, id, DfgVertex.isFunctionCall(graph.getVertex(id)) ? EdgeType.Returns : EdgeType.Reads | EdgeType.DefinedBy));
+	return new Set(reached.values().filter(isDefinition));
 }

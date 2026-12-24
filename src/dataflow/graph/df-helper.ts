@@ -1,3 +1,4 @@
+import { closure } from '../../util/fixpoint';
 import { isNotUndefined } from '../../util/assert';
 import { DataflowGraph, UnknownSideEffect, type CallQualifier } from './graph';
 import { AmbientAccess } from './ambient-access';
@@ -197,21 +198,9 @@ export const Dataflow = {
 	 * bindings it changed a copy of. Other vertices a read links to (the calls a `return` or an `if` may tie it to) are none of them.
 	 */
 	bindingsReadBy(this: void, id: NodeId, graph: DataflowGraph): NodeId[] {
-		const found: NodeId[] = [];
-		const seen = new Set<NodeId>();
-		const todo = Dataflow.targetsOf(graph, id, EdgeType.Reads);
-		for(let at = todo.pop(); at !== undefined; at = todo.pop()) {
-			if(seen.has(at) || !DfgVertex.isVariableDefinition(graph.getVertex(at))) {
-				continue;
-			}
-			seen.add(at);
-			if(graph.idMap?.get(at)?.info.role === RoleInParent.Accessed) {
-				todo.push(...Dataflow.targetsOf(graph, at, EdgeType.Reads));
-			} else {
-				found.push(at);
-			}
-		}
-		return found;
+		const bindingsRead = (at: NodeId) => Dataflow.targetsOf(graph, at, EdgeType.Reads).filter(t => DfgVertex.isVariableDefinition(graph.getVertex(t)));
+		const isReplacement = (at: NodeId) => graph.idMap?.get(at)?.info.role === RoleInParent.Accessed;
+		return [...closure(bindingsRead(id), at => isReplacement(at) ? bindingsRead(at) : [])].filter(at => !isReplacement(at));
 	},
 	/** The names of the variables the code at `id` reads, in order, each once. */
 	variablesReadIn(this: void, id: NodeId, graph: DataflowGraph, idMap: AstIdMap): BrandedIdentifier[] {

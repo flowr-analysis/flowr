@@ -1,3 +1,4 @@
+import { closure } from '../util/fixpoint';
 import type { DataflowGraph } from './graph/graph';
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { DfEdge, EdgeType } from './graph/edge';
@@ -35,54 +36,29 @@ export function findAllClusters(graph: DataflowGraph): DataflowGraphClusters {
 		if(!notReached.delete(startNode)) {
 			continue;
 		}
-		clusters.push({
-			startNode:             startNode,
-			members:               Array.from(makeCluster(graph, startNode, notReached)),
-			hasUnknownSideEffects: graph.unknownSideEffects.has(startNode)
-		});
+		const members = Array.from(makeCluster(graph, startNode, notReached));
+		members.forEach(member => notReached.delete(member));
+		clusters.push({ startNode, members, hasUnknownSideEffects: graph.unknownSideEffects.has(startNode) });
 	}
 	return clusters;
 }
 
-/* one shared accumulator, filled iteratively: merging a set per node cost a copy of the whole cluster per member
- * (quadratic in the cluster size), and the recursion ran as deep as the cluster was large */
-function makeCluster(graph: DataflowGraph, from: NodeId, notReached: Set<NodeId>): Set<NodeId> {
-	const nodes = new Set<NodeId>([from]);
-	const pending: NodeId[] = [from];
-
-	for(let current = pending.pop(); current !== undefined; current = pending.pop()) {
+/** The nodes of `unclustered` belonging together with `from`: the exit points of a definition and what shares an edge with a member. */
+function makeCluster(graph: DataflowGraph, from: NodeId, unclustered: ReadonlySet<NodeId>): Set<NodeId> {
+	return closure([from], current => {
 		const info = graph.getVertex(current);
 		guard(info !== undefined, () => `Vertex ${current} not found in graph`);
-
-		function reach(dest: NodeId): void {
-			if(notReached.delete(dest)) {
-				nodes.add(dest);
-				pending.push(dest);
-			}
-		}
-
-		// cluster function def exit points
-		if(DfgVertex.isFunctionDefinition(info)) {
-			for(const { nodeId } of info.exitPoints) {
-				reach(nodeId);
-			}
-		}
-
-		// cluster adjacent edges
+		/* the content of a block is only part of the cluster if it is returned */
+		const onlyReturned = DfgVertex.isFunctionCall(info) && info.onlyBuiltin && Identifier.getName(info.name) === '{';
+		const reached = DfgVertex.isFunctionDefinition(info) ? info.exitPoints.map(e => e.nodeId) : [];
 		for(const edges of [graph.edgesFrom(current), graph.edgesTo(current)]) {
 			for(const [dest, e] of edges) {
 				/* control flow connects every statement of a program, so clustering along it would yield one cluster */
-				if(DfEdge.isOnlyControlFlow(e)) {
-					continue;
+				if(!DfEdge.isOnlyControlFlow(e) && !(onlyReturned && DfEdge.doesNotIncludeType(e, EdgeType.Returns))) {
+					reached.push(dest);
 				}
-				// don't cluster for function content if it isn't returned
-				if(DfEdge.doesNotIncludeType(e, EdgeType.Returns) && DfgVertex.isFunctionCall(info) && info.onlyBuiltin && Identifier.getName(info.name) === '{') {
-					continue;
-				}
-				reach(dest);
 			}
 		}
-	}
-
-	return nodes;
+		return reached.filter(dest => unclustered.has(dest));
+	});
 }

@@ -1,3 +1,4 @@
+import { closure } from '../../../../../../util/fixpoint';
 import type { Writable } from 'ts-essentials';
 import { namesAnErrorHandler, SessionConditionClasses } from '../../../../../fn/condition-handlers';
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
@@ -412,20 +413,8 @@ export function orderRaisingBodies(graph: DataflowGraph, idMap: AstIdMap, ctx: F
 	const warn = AmbientStateName.option('warn');
 	/* through the earlier settings a later one of `warn` (an `on.exit` restoring it) still reads */
 	function warnsAsErrors(site: NodeId) {
-		const seen = new Set<NodeId>();
-		const todo = [site];
-		for(let current = todo.pop(); current !== undefined; current = todo.pop()) {
-			for(const t of Dataflow.targetsOf(graph, current, EdgeType.Reads)) {
-				const writes = graph.ambientAccessOf(t)?.writes;
-				if(writes?.has(AmbientStateName.warnsAsErrors)) {
-					return true;
-				} else if(writes?.has(warn) && !seen.has(t)) {
-					seen.add(t);
-					todo.push(t);
-				}
-			}
-		}
-		return false;
+		const writesRead = (at: NodeId, state: AmbientStateName) => Dataflow.targetsOf(graph, at, EdgeType.Reads).filter(t => graph.ambientAccessOf(t)?.writes.has(state));
+		return closure([site], at => writesRead(at, warn)).values().some(at => writesRead(at, AmbientStateName.warnsAsErrors).length > 0);
 	}
 	function reach(node: RNode<ParentInformation>) {
 		const isDefinition = RFunctionDefinition.is(node);

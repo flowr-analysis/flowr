@@ -530,27 +530,19 @@ function resolveEvaluation<Info>(graph: DataflowGraph, call: DataflowGraphVertex
 
 /** Whether evaluating `expr` may change the options, graphics, RNG state, or search path: a call states {@link CallProp.Configures}, {@link SemanticCallTag.Random} or that it changes the search path, or is opaque. */
 function mayConfigure(graph: DataflowGraph, expr: NodeId, environment: REnvironmentInformation): boolean {
-	const seen = new Set<NodeId>();
-	const todo = [expr];
-	for(let id = todo.pop(); id !== undefined; id = todo.pop()) {
-		if(seen.has(id) || NodeId.isBuiltIn(id)) {
-			continue;
-		}
-		seen.add(id);
-		const vertex = graph.getVertex(id);
-		if(DfgVertex.isFunctionCall(vertex)) {
-			const builtIn = Array.isArray(vertex.origin) && vertex.origin.every(o => isBuiltInProcName(o) && o !== BuiltInProcName.Function && o !== BuiltInProcName.Eval);
-			if(!builtIn || CallProps.hasAny(callFnProps(id, { graph, environment }), [CallProp.Configures, SemanticCallTag.Random, SemanticCallTag.AttachesPackage, SemanticCallTag.DetachesPackage])) {
-				return true;
+	let configures = false;
+	Dataflow.reachable(graph, expr, {
+		follow: vertex => DfgVertex.isUse(vertex) ? EdgeType.Argument | EdgeType.Returns | EdgeType.Reads : EdgeType.Argument | EdgeType.Returns,
+		stopAt: id => {
+			const vertex = graph.getVertex(id);
+			if(DfgVertex.isFunctionCall(vertex)) {
+				const builtIn = Array.isArray(vertex.origin) && vertex.origin.every(o => isBuiltInProcName(o) && o !== BuiltInProcName.Function && o !== BuiltInProcName.Eval);
+				configures ||= !builtIn || CallProps.hasAny(callFnProps(id, { graph, environment }), [CallProp.Configures, SemanticCallTag.Random, SemanticCallTag.AttachesPackage, SemanticCallTag.DetachesPackage]);
 			}
+			return configures;
 		}
-		for(const [target, edge] of graph.edgesFrom(id)) {
-			if(DfEdge.includesType(edge, EdgeType.Argument | EdgeType.Returns) || (DfgVertex.isUse(vertex) && DfEdge.includesType(edge, EdgeType.Reads))) {
-				todo.push(target);
-			}
-		}
-	}
-	return false;
+	});
+	return configures;
 }
 
 /** An evaluation is assumed to write the options and graphics state until we know what it evaluates (see `evaluatesCapturedCode`); a captured call then no longer needs the evaluation either, `eval(quote(x <- 1))` slices to `x <- 1`. */

@@ -532,6 +532,29 @@ print(result)
 			{ name: 'a block with a handler yields either frame' }
 		);
 
+		/* a list of frames is no frame, and what one run writes is not what all of them do */
+		testShape(
+			`
+result <- lapply(1:3, function(i) data.frame(a = i))
+total <- data.frame(a = 1)
+sapply(1:3, function(i) total <<- cbind(total, i))
+print(total)
+			`,
+			{ '1@result': undefined, '4@total': undefined },
+			{ name: 'a function run once per element' }
+		);
+
+		testShape(
+			`
+same <- function(x) x
+same(data.frame(a = 1))
+result <- same(list(1))
+print(result)
+			`,
+			{ '4@result': undefined },
+			{ name: 'an earlier call says nothing about the arguments of the next' }
+		);
+
 		/* an explicit return leaves with the shape it names */
 		testShape(
 			`

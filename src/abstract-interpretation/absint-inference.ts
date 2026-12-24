@@ -756,6 +756,20 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 		}
 	}
 
+	/** Whether the call runs the function it is given once per element and collects the results, as `lapply` does and `do.call` does not. */
+	private runsPerElement(call: DataflowGraphVertexFunctionCall): boolean {
+		return (DfgVertex.hasOrigin(call, BuiltInProcName.Apply) || DfgVertex.hasOrigin(call, BuiltInProcName.PurrrFormula))
+			&& Dataflow.targetsOf(this.config.dfg, call.id, EdgeType.Returns).length === 0;
+	}
+
+	/**
+	 * Whether a value describes a collection exactly if it describes its elements. This holds for a taint, but
+	 * not for a shape: a list of data frames is no data frame.
+	 */
+	protected sharesValueWithElements(): boolean {
+		return false;
+	}
+
 	/**
 	 * Whether to step into what the given call dispatches to, which is what makes the analysis interprocedural.
 	 * Defaults to `abstractInterpretation.followCalls`; override it to decide per call. A call that reaches no
@@ -828,6 +842,7 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 		 * The call is worth something only if every way out of every function it reaches is: one that leaves a
 		 * frame on one path and something else on another says as little as `if(u) df else 42` does.
 		 */
+		const call = this.getDataflowGraph(callId);
 		let known = true;
 
 		for(const def of this.getCallTargets(callId)) {
@@ -867,10 +882,11 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 		}
 		this.currentState = outerState;
 
-		if(states.length === 0) {
+		/* what one of any number of runs leaves behind does not tell what all of them do */
+		if(states.length === 0 || (DfgVertex.isFunctionCall(call) && this.runsPerElement(call) && !this.sharesValueWithElements())) {
 			return undefined;
 		}
-		if(!DfgVertex.hasOrigin(this.getDataflowGraph(callId), BuiltInProcName.Try)) {
+		if(!DfgVertex.hasOrigin(call, BuiltInProcName.Try)) {
 			const returned = AbstractDomain.joinAll(states);
 			if(known && values.length > 0) {
 				/* what the call is worth is what its function leaves behind at its exits */
@@ -1074,6 +1090,10 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 		if(!DfgVertex.isFunctionCall(call) || !DfgVertex.isFunctionDefinition(definition)) {
 			return;
 		}
+		if(this.runsPerElement(call) && !this.sharesValueWithElements()) {
+			Object.keys(definition.params).forEach(key => this.currentState.remove(NodeId.normalize(key)));
+			return;
+		}
 		const args = new Set(call.args.filter(FunctionArgument.isNotEmpty).map(arg => arg.nodeId));
 		for(const key of Object.keys(definition.params)) {
 			/* object keys are strings, the graph keys its vertices by the id itself */
@@ -1094,6 +1114,9 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 					/* the parameter is a definition like any other, so the body only reads it once it counts as assigned */
 					this.trace.set(parameter, this.currentState);
 					this.unassigned.delete(parameter);
+				} else if(add === undefined) {
+					/* an earlier call may have handed over something else */
+					this.currentState.remove(parameter);
 				}
 			}
 		}

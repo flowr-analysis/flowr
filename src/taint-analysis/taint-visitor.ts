@@ -164,4 +164,8 @@ export class TaintInterpreter extends AbstractInterpreter<TaintProduct> {
 	protected override isUnsupportedFunctionCall(_nodeId: NodeId): boolean {
 		return false;
 	}
+
+	protected override sharesValueWithElements(): boolean {
+		return true;
+	}
 }

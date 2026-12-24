@@ -486,11 +486,6 @@ export type ConfigOfBuiltInMappingName<N extends keyof typeof BuiltInProcessorMa
 
 export type BuiltInMemory = Map<BrandedIdentifier, IdentifierDefinition[]>;
 
-/** Whether a definition registered under `namespace` belongs in the always-on built-in environment: only base and the attached base packages are on R's search path at startup without a `library()` call. */
-function attachedByDefault(namespace: BrandedNamespace | undefined): boolean {
-	return namespace === undefined || AttachedBasePackageSet.has(namespace);
-}
-
 export class BuiltIns {
 	/** Register a built-in constant (like `NULL` or `TRUE`) to the given {@link BuiltIns} */
 	registerBuiltInConstant<T>({ names, value, assumePrimitive }: BuiltInConstantDefinition<T>): void {
@@ -585,10 +580,11 @@ export class BuiltIns {
 
 	/** Registers `definition` under `identifier`. A `namespace` R does not attach by default lands in {@link packageMemory} instead of the always-on environment. */
 	set(identifier: BrandedIdentifier, definition: IdentifierDefinition[], includeInEmptyMemory: boolean | undefined, namespace?: BrandedNamespace): void {
-		if(!attachedByDefault(namespace)) {
-			const pkg = this.packageMemory.get(namespace as BrandedNamespace) ?? new Map<BrandedIdentifier, IdentifierDefinition[]>();
+		// only base and the attached base packages are on R's search path at startup without a library() call
+		if(namespace !== undefined && !AttachedBasePackageSet.has(namespace)) {
+			const pkg = this.packageMemory.get(namespace) ?? new Map<BrandedIdentifier, IdentifierDefinition[]>();
 			pkg.set(identifier, definition);
-			this.packageMemory.set(namespace as BrandedNamespace, pkg);
+			this.packageMemory.set(namespace, pkg);
 			return;
 		}
 		this.builtInMemory.set(identifier, definition);

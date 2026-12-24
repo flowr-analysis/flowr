@@ -52,11 +52,7 @@ function asPercentage(num: number): string {
 	return pad(`${roundToDecimals(num * 100, 3)}%`);
 }
 
-function asFloat(num: number): string {
-	return pad(roundToDecimals(num, 4));
-}
-
-function formatSummarizedMeasure(measure: SummarizedMeasurement | undefined, fmt: (num: number) => string = asFloat) {
+function formatSummarizedMeasure(measure: SummarizedMeasurement | undefined, fmt: (num: number) => string = num => pad(roundToDecimals(num, 4))) {
 	if(measure === undefined) {
 		return '??';
 	}

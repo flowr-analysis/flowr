@@ -131,11 +131,6 @@ interface StrictnessState {
 	readonly solver:     DemandSolver<NodeId, FunctionStrictness>
 }
 
-/** The definition a node sits in. */
-function enclosingDefinition(id: NodeId, idMap: AstIdMap, graph: DataflowGraph): NodeId | undefined {
-	return RNode.findEnclosing(id, idMap, node => DfgVertex.isFunctionDefinition(graph.getVertex(node.info.id)));
-}
-
 /** The `UseMethod` call of a dispatch vertex: the vertex sits on the generic argument, `"f"` in `UseMethod("f", x)`. */
 function dispatchCallOf(id: NodeId, idMap: AstIdMap): RNodeWithParent | undefined {
 	const node = idMap.get(id);
@@ -154,7 +149,7 @@ function dispatchingDefinitions(graph: DataflowGraph): Map<NodeId, DispatchInfor
 		if(!isDispatch(vertex) || typeof NodeId.normalize(id) !== 'number') {
 			continue;
 		}
-		const within = enclosingDefinition(id, idMap, graph);
+		const within = RNode.findEnclosing(id, idMap, node => DfgVertex.isFunctionDefinition(graph.getVertex(node.info.id)));
 		if(within === undefined) {
 			continue;
 		}

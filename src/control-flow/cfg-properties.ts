@@ -7,8 +7,8 @@ import { visitCfgInOrder, visitCfgInReverseOrder } from './simple-visitor';
 /** The collection of properties that can be checked on a control flow graph. */
 const CfgProperties = {
 	'single-entry-and-exit': checkSingleEntryAndExit,
-	'has-entry-and-exit':    hasEntryAndExit,
-	'entry-reaches-all':     checkEntryReachesAll,
+	'has-entry-and-exit':    cfg => cfg.entryPoints.every(e => cfg.graph.hasVertex(e)) && cfg.exitPoints.every(e => cfg.graph.hasVertex(e)),
+	'entry-reaches-all':     cfg => checkReachFrom('entry', cfg, cfg.entryPoints, visitCfgInOrder),
 	'exit-reaches-all':      checkExitIsReachedByAll,
 	/* currently not satisfied for function calls
     'at-most-one-in-fd':     c => checkFdIOCount(c, 'in', 'at-most', 1),
@@ -25,10 +25,6 @@ export type CfgProperty = keyof typeof CfgProperties;
 function checkSingleEntryAndExit(cfg: ControlFlowInformation): boolean {
 	return new Set(cfg.entryPoints).size === 1 && new Set(cfg.exitPoints).size === 1 && new Set(cfg.breaks).size === 0 &&
         new Set(cfg.returns).size === 0 && new Set(cfg.nexts).size === 0;
-}
-
-function hasEntryAndExit(cfg: ControlFlowInformation): boolean {
-	return cfg.entryPoints.every(e => cfg.graph.hasVertex(e)) && cfg.exitPoints.every(e => cfg.graph.hasVertex(e));
 }
 
 function checkReachFrom(label: string, cfg: ControlFlowInformation, starts: readonly NodeId[], collect: (graph: ControlFlowGraph, starts: NodeId[], fn: (node: NodeId) => void) => void): boolean {
@@ -70,10 +66,6 @@ function checkExitIsReachedByAll(cfg: ControlFlowInformation): boolean {
 		});
 	}
 	return checkReachFrom('exit', cfg, [...ends], visitCfgInReverseOrder);
-}
-
-function checkEntryReachesAll(cfg: ControlFlowInformation): boolean {
-	return checkReachFrom('entry', cfg, cfg.entryPoints, visitCfgInOrder);
 }
 
 function checkNoDirectCycles(cfg: ControlFlowInformation, type: CfgEdgeType): boolean {

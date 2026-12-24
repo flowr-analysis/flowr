@@ -227,11 +227,6 @@ function removeFromCustomEnv<OtherInfo>(res: DataflowInformation, envir: EnvirRe
 	return { ...res, environment };
 }
 
-/** The arguments `rm` swallows with its `...`: they name what to remove instead of being evaluated. */
-function nonStandardArguments<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[]): Set<number> {
-	return new Set(args.flatMap((arg, i) => arg !== EmptyArgument && roleOf(arg) === 'dots' ? [i] : []));
-}
-
 /** Process an `rm` call, marking the removed variables as {@link KillReference|killed} so the removal is carried to the enclosing scope even when it happens nested within a branch or block. */
 export function processRm<OtherInfo>(
 	name: RSymbol<OtherInfo & ParentInformation>,
@@ -243,7 +238,8 @@ export function processRm<OtherInfo>(
 		dataflowLogger.warn('empty rm, skipping');
 		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
 	}
-	const nse = nonStandardArguments(args);
+	// the arguments rm swallows with its `...`: they name what to remove instead of being evaluated
+	const nse = new Set(args.flatMap((arg, i) => arg !== EmptyArgument && roleOf(arg) === 'dots' ? [i] : []));
 	const { information, processedArguments, fnRef } = processKnownFunctionCall({
 		keepArgumentGraphs: true,
 		name, args, rootId, data,

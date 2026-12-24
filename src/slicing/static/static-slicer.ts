@@ -359,7 +359,7 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 			}
 		}
 		/* forward, what the condition of a branch changes decides whether the code under that branch runs */
-		for(const condition of forward ? decidedBy(id, info.graph) : []) {
+		for(const condition of forward ? info.graph.edgesFrom(id).values().filter(DfEdge.isControl).map(e => e.cd.id).toArray() : []) {
 			const { under, visitedIn } = runsUnder(condition);
 			for(const [target, onlyEffects] of visitedIn.has(baseEnvFingerprint) ? [] : under) {
 				queue.add(target, baseEnvironment, baseEnvFingerprint, onlyEffects);
@@ -473,11 +473,6 @@ function controlledBy(graph: DataflowGraph): Relation<NodeId, NodeId> {
 		}
 	}
 	return under;
-}
-
-/** The control dependencies `id` decides, as its value picks the branch taken after it. */
-function decidedBy(id: NodeId, graph: DataflowGraph): NodeId[] {
-	return graph.edgesFrom(id).values().filter(DfEdge.isControl).map(e => e.cd.id).toArray();
 }
 
 /** The `edges` without those to what `misses` names. */

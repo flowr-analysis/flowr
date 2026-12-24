@@ -60,7 +60,7 @@ export function stackEnvKindOf<Info>(node: RNode<Info> | undefined, data: Pick<S
 		return undefined;
 	}
 	/* `sys.frame(0)` numbers the global frame, `parent.frame(2)` is the caller's caller, which no kind names */
-	return kind !== StackEnvKind.CallerFrame || namesDirectCaller(node) ? kind : numbersGlobalFrame(node) ? StackEnvKind.Global : undefined;
+	return kind !== StackEnvKind.CallerFrame || callerGenerationsOf(node) === 1 ? kind : numbersGlobalFrame(node) ? StackEnvKind.Global : undefined;
 }
 
 /** Whether `sys.frame` as `node` is handed the frame number 0, the global frame, or no number at all. */
@@ -76,11 +76,6 @@ function numbersGlobalFrame<Info>(node: RNode<Info> | undefined): boolean {
 export function returnsStackEnv<Info>(node: RNode<Info> | undefined, data: Pick<StackEnvContext, 'environment'>): boolean {
 	const name = RFunctionCall.calledName(node);
 	return name !== undefined && stackEnvKindByName(Identifier.getName(name)) !== undefined && Resolve.isBuiltIn(name, data.environment, ReferenceType.Function);
-}
-
-/** Whether `parent.frame` as `node` is handed no generation count or the count 1, or `sys.frame` the count -1. */
-function namesDirectCaller<Info>(node: RNode<Info> | undefined): boolean {
-	return callerGenerationsOf(node) === 1;
 }
 
 /** How many calls up `parent.frame(n)`, `sys.frame(-n)`, `sys.frame(sys.nframe() - n)`, or `sys.frame(sys.parent(n))` as `node` looks, with a constant `n`. */

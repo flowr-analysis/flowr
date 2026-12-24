@@ -16,7 +16,7 @@ export function optimize<
 >(generator: FlowrSearchGeneratorNode, search: readonly FlowrSearchTransformerNode[]): FlowrSearch<Info, Generator, Transformers, ElementType> {
 	let searchToOptimize = search.slice();
 	let fingerprint = fingerPrintTransformer(searchToOptimize);
-	generator = optimizeGenerator(generator);
+	generator = dropAnyNameRegex(generator);
 	let lastFingerprint = '{}';
 	/* maybe we want shared optimizers in the future, but for now we let it be :sparkles: */
 	while(fingerprint !== lastFingerprint) {
@@ -27,9 +27,6 @@ export function optimize<
 	return { generator, search: searchToOptimize };
 }
 
-function optimizeGenerator(generator: FlowrSearchGeneratorNode): FlowrSearchGeneratorNode {
-	return dropAnyNameRegex(generator);
-}
 /*
  * Ideas:
  * Replace .tail().last() with .last()

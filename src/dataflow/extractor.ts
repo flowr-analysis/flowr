@@ -61,7 +61,7 @@ import { partitionArray, uniqueArray } from '../util/collections/arrays';
 import { DefaultMap, getOrSet, memoize } from '../util/collections/defaultmap';
 import { MatchArgs } from './graph/match-args';
 import { ArgProp, FnSig, SemanticCallTag, type BuiltInFnInfo } from './environments/built-in-props';
-import { type BuiltInIndex, callFnProps, queryFnProps } from './environments/query-fn-props';
+import { callFnProps, queryFnProps } from './environments/query-fn-props';
 import { Resolve } from './environments/resolve-helper';
 import { reachableTo } from '../control-flow/happens-before';
 import { guardNesting } from '../util/assert';
@@ -115,7 +115,7 @@ export const processors: DataflowProcessors<ParentInformation> = {
 };
 
 function linkEnvironmentArgumentsWrittenByCallee(graph: DataflowGraph, environment: REnvironmentInformation): void {
-	if(!tracksAnyEnvironment(environment)) {
+	if(!REnvironment.frames(environment.current).some(e => e.memory.values().some(defs => defs.some(hasEnvState)))) {
 		return;
 	}
 	const ownerOf = new Map<NodeId, DataflowGraphVertexFunctionDefinition>();
@@ -390,10 +390,6 @@ function linkEnvironmentsHandedToUnseenBodies(graph: DataflowGraph, environment:
 	reads.applyTo(graph);
 }
 
-function tracksAnyEnvironment(environment: REnvironmentInformation): boolean {
-	return REnvironment.frames(environment.current).some(e => e.memory.values().some(defs => defs.some(hasEnvState)));
-}
-
 /** Collects, per parameter, the replacements (`x$f <- v`) and the side-effecting calls in the body of its function that write into it. */
 function writesOfParameters(graph: DataflowGraph, ownerOf: ReadonlyMap<NodeId, DataflowGraphVertexFunctionDefinition>, environment: REnvironmentInformation): DefaultMap<NodeId, NodeId[]> {
 	const written = new DefaultMap<NodeId, NodeId[]>(() => []);
@@ -603,15 +599,11 @@ function resourceArgs(vertex: DataflowGraphVertexFunctionCall, info: BuiltInFnIn
 }
 
 
-function fileCallNames(index: BuiltInIndex): ReadonlySet<BrandedIdentifier> {
-	return new Set(index.with(SemanticCallTag.File).map(Identifier.getName));
-}
-
 function linkResourceReadersToWriters(graph: DataflowGraph, environment: REnvironmentInformation, ctx: FlowrAnalyzerContext): void {
 	const readers: { id: NodeId, resource: NodeId }[] = [];
 	const writers: { id: NodeId, resource: NodeId }[] = [];
 	const stated = new Map<BrandedIdentifier, (BuiltInFnInfo & { name: Identifier }) | undefined>();
-	const candidates = ctx.env.deriveFromIndex(fileCallNames);
+	const candidates = ctx.env.deriveFromIndex(index => new Set(index.with(SemanticCallTag.File).map(Identifier.getName)));
 	for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
 		if(vertex.name !== undefined && !candidates.has(Identifier.getName(vertex.name))) {
 			continue;

@@ -406,10 +406,7 @@ function positionOfFunction<OtherInfo>(args: readonly PotentiallyEmptyRArgument<
 		return bound === undefined ? args.length : args.findIndex(a => a !== EmptyArgument && a.info.id === bound);
 	}
 	const named = name === undefined ? -1 : args.findIndex(arg => arg !== EmptyArgument && arg.name?.content === name);
-	return named >= 0 ? named : positionOfUnnamed(args, index);
+	// the index-th unnamed argument (counting empty ones), index itself if there are fewer
+	return named >= 0 ? named : args.flatMap((arg, i) => arg !== EmptyArgument && arg.name ? [] : [i])[index] ?? index;
 }
 
-/** The position in `args` of the `n`-th unnamed argument (counting empty ones), `n` itself if there are fewer. */
-function positionOfUnnamed<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo>[], n: number): number {
-	return args.flatMap((arg, i) => arg !== EmptyArgument && arg.name ? [] : [i])[n] ?? n;
-}

@@ -67,7 +67,7 @@ export function parseRoxygenComment(commentText: readonly string[]): RoxygenTag[
 	const state: RoxygenParseContext = { lines: prepareCommentContext(commentText), tags: [], idx: 0 };
 	let tag = val(state, [KnownRoxygenTags.Text]);
 	while(tag) {
-		tag = parseRoxygenTag(state, tag);
+		tag = tag === undefined ? undefined : (TagMap[tag[0] as KnownRoxygenTags] ?? val)(state, tag);
 	}
 	return state.tags;
 }
@@ -206,7 +206,3 @@ const TagMap = {
 	[KnownRoxygenTags.Unknown]:           (s, t) => val(s, t, l => ({ tag: t[0], content: l.join(' ') }))
 } as const satisfies Record<KnownRoxygenTags, (state: RoxygenParseContext, tagName: TagLine) => TagLine | undefined>;
 
-/** returns the next tag */
-function parseRoxygenTag(state: RoxygenParseContext, tagName: TagLine | undefined): TagLine | undefined {
-	return tagName === undefined ? undefined : (TagMap[tagName[0] as KnownRoxygenTags] ?? val)(state, tagName);
-}

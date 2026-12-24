@@ -65,7 +65,8 @@ function resolvedThroughout(frame: NodeId, definition: DataflowGraphVertexFuncti
 	const carrying = carriersOf(frame, definition, graph);
 	let consumers = 0;
 	for(const [node, vertex] of Dataflow.callsIn(definition, graph)) {
-		const args = argumentIdsOf(vertex);
+		const args = vertex.args.filter(FunctionArgument.isNotEmpty)
+			.flatMap(a => FunctionArgument.isNamed(a) && a.valueId !== undefined ? [a.nodeId, a.valueId] : [a.nodeId]);
 		if(carrying.has(node) || !args.some(id => carrying.has(id))) {
 			continue;
 		}
@@ -107,8 +108,3 @@ function passesOn(vertex: DataflowGraphVertexFunctionCall): boolean {
 	return DfgVertex.hasOrigin(vertex, BuiltInProcName.Assignment) || DfgVertex.hasOrigin(vertex, BuiltInProcName.ExpressionList);
 }
 
-/** The nodes a call was handed, whatever way the arguments were written. */
-function argumentIdsOf(vertex: DataflowGraphVertexFunctionCall): NodeId[] {
-	return vertex.args.filter(FunctionArgument.isNotEmpty)
-		.flatMap(a => FunctionArgument.isNamed(a) && a.valueId !== undefined ? [a.nodeId, a.valueId] : [a.nodeId]);
-}

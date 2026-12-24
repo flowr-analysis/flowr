@@ -90,7 +90,8 @@ function rolesOf(id: NodeId, state: RoleState): FunctionArgumentRoles {
 	}
 	// an exit reached only on some path does not make the formal the result, so it is not followed
 	const unconditional = definition.exitPoints.filter(e => happensInEveryBranch(e.cds)).map(e => e.nodeId);
-	const returned = identityOf(unconditional, state);
+	// what every exit yields, following identity-preserving steps only: if(c) x else x is x, if(c) x else y neither
+	const returned = intersect(unconditional.map(node => identityFrom(node, state)));
 	const stated = statedRoles(definition, state);
 	/* reflection flowR could not follow reaches every formal alike */
 	const reflective = reflectiveRolesOf(definition, state.graph, { known: state.info });
@@ -107,11 +108,6 @@ function rolesOf(id: NodeId, state: RoleState): FunctionArgumentRoles {
 
 /** The bits of a call that say nothing about the value: the alias walk and the parameter list answer these. */
 const NotStatedByACall = ArgProp.Alias | ArgProp.NoDefault;
-
-/** What `nodes` always yield, following identity-preserving steps only: `if(c) x else x` is `x`, `if(c) x else y` neither. */
-function identityOf(nodes: readonly NodeId[], state: RoleState): Set<NodeId> {
-	return intersect(nodes.map(node => identityFrom(node, state)));
-}
 
 /**
  * The nodes `node` always has the value of, itself included, following at most {@link RoleState#maxDepth} steps.
@@ -157,7 +153,7 @@ function sameValueAsUncached(node: NodeId, state: RoleState): [branches: NodeId[
 	}
 	const returns = takesApart(vertex) ? [] : Dataflow.targetsOf(graph, node, EdgeType.Returns);
 	if(DfgVertex.isFunctionCall(vertex)) {
-		const alias = argumentsWith(vertex, state, ArgProp.Alias);
+		const alias = rolesOfCall(vertex, state).filter(([had]) => (had & ArgProp.Alias) !== 0).map(([, argument]) => argument);
 		if(missesItsElse(vertex, state)) {
 			/* the other path hands back an invisible `NULL`, so what the branch yields is not what the call does */
 			return [[], []];
@@ -340,11 +336,6 @@ function formalsByName(definition: DataflowGraphVertexFunctionDefinition, state:
 		}
 	}
 	return byName;
-}
-
-/** The arguments of a call carrying any of `props`, as the nodes they are. */
-function argumentsWith(vertex: DataflowGraphVertexFunctionCall, state: RoleState, props: ArgProps): NodeId[] {
-	return rolesOfCall(vertex, state).filter(([had]) => (had & props) !== 0).map(([, argument]) => argument);
 }
 
 /** What the call states about each of its arguments, paired with the node the argument is (`...` bound by R's own matching). */

@@ -86,11 +86,6 @@ function calibrationValue(measurement: SummarizedMeasurement): number {
 
 const SigDbPrefix = 'signature database';
 
-/** bytes to KiB */
-function kib(bytes: number): number {
-	return bytes / 1024;
-}
-
 /**
  * What the signature database of the benchmarked release carries. It describes the machine, not a single
  * measurement, so it is counted here, once, after every measured phase, and a machine without a mounted
@@ -108,7 +103,7 @@ function signatureDatabaseEntries(counts: SigDbCounts | undefined): BenchmarkGra
 	}
 	function bytes(name: string, value: number | undefined) {
 		if(typeof value === 'number') {
-			data.push({ name: `${SigDbPrefix} ${name}`, unit: 'KiB', value: kib(value) });
+			data.push({ name: `${SigDbPrefix} ${name}`, unit: 'KiB', value: value / 1024 });
 		}
 	}
 	count('bundles', counts.bundles);

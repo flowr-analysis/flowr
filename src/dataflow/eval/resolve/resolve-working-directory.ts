@@ -64,9 +64,6 @@ function applyChange(current: string, dir: string): string {
 function guardIn(g: ControlDependency, set: Guards): boolean {
 	return set.some(b => ControlDependency.same(b, g));
 }
-function subsumed(inner: Guards, outer: Guards): boolean {
-	return inner.every(g => guardIn(g, outer));
-}
 function consistent(inner: Guards, outer: Guards): boolean {
 	return inner.every(g => !outer.some(b => b.id === g.id && b.when !== g.when));
 }
@@ -120,7 +117,7 @@ function resolveAt(target: NodeId, targetCds: Guards, baseWd: string, changes: r
 				continue;
 			}
 			const ran = { wd: applyChange(s.wd, c.dir as string), guards: mergeGuards(s.guards, c.cds) };
-			if(!c.iterated && subsumed(c.cds, s.guards)) {
+			if(!c.iterated && c.cds.every(g => guardIn(g, s.guards))) {
 				next.push(ran);
 			} else {
 				const neg = c.cds.length === 1 ? [negateControlDependency(c.cds[0])] : [];

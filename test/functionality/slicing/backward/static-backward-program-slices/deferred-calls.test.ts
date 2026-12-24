@@ -126,7 +126,32 @@ describe('Order of side effects checked against R', withTreeSitter(parser => {
 		['a promise forced through a default', 'mk <- function(x, y = x) { force(y); function() y }\nz <- 1\nf <- mk(z)\nz <- 2\nprint(f() + z)'],
 		['a promise forced before a callee writes', 'y <- 1\ng <- function() y <<- 5\nf <- function(x) { force(x); g(); x }\nr <- f(y)\nprint(r + y)'],
 		['no forcing if nothing changes', 'mk <- function(x) { force(x); function() x }\ny <- 1\nf <- mk(y)\nprint(f() + y)', 'force'],
-		['no forcing without a closure', 'f <- function(n) { m <- n + 1; k <- m; n * 2 }\nfor(i in 1:3) x <- f(i)\nprint(x)', 'm <-']
+		['no forcing without a closure', 'f <- function(n) { m <- n + 1; k <- m; n * 2 }\nfor(i in 1:3) x <- f(i)\nprint(x)', 'm <-'],
+		['an earlier read forcing a delayed value', 'y <- 1\nu <- !interactive()\ndelayedAssign("x", y)\nif(u) x\ny <- 2\nprint(x)'],
+		['an earlier read forcing within a call', 'y <- 1\nu <- !interactive()\ndelayedAssign("x", y)\nif(u) print(x)\ny <- 2\nprint(x)'],
+		['an earlier read skipped before the write', 'y <- 1\nu <- interactive()\ndelayedAssign("x", y)\nif(u) x\ny <- 2\nprint(x)'],
+		['an earlier read forcing before a callee writes', 'y <- 1\nu <- !interactive()\ns <- function() y <<- 2\ndelayedAssign("x", y)\nif(u) x\ns()\nprint(x)'],
+		['an earlier read without a write after it', 'y <- 1\nu <- !interactive()\ndelayedAssign("x", y)\nif(u) x\nprint(x)', 'if(u)'],
+		['a write after the read always forcing', 'y <- 1\ndelayedAssign("x", y)\nx\ny <- 2\nprint(x)', 'y <- 2'],
+		['an earlier read forcing an argument', 'f <- function(a, u) {\nif(u) a\ny <<- 2\nb <- a\nb\n}\ny <- 1\nprint(f(y, !interactive()))'],
+		['an earlier read forcing a default', 'f <- function(u, a = y) {\nif(u) a\ny <<- 2\nb <- a\nb\n}\ny <- 1\nprint(f(!interactive()))'],
+		['an earlier read of an argument without a write', 'f <- function(a, u) {\nif(u) a\nb <- a\nb\n}\ny <- 1\nprint(f(y, !interactive()))', 'if(u)'],
+		['a callee writing before the force', 'y <- 1\ns <- function() y <<- 2\ndelayedAssign("x", y)\ns()\nprint(x)'],
+		['a callee writing before a lazy argument is forced', 'y <- 1\ns <- function() y <<- 2\nf <- function(a) { s(); a }\nprint(f(y))'],
+		['a read in a callee of the promise', 'y <- 1\ng <- function() y\ndelayedAssign("x", g())\ny <- 2\nprint(x)'],
+		['a read two calls below the promise', 'y <- 1\ng <- function() y\nh <- function() g()\ndelayedAssign("x", h())\ny <- 2\nprint(x)'],
+		['a read in a callee of a lazy argument', 'y <- 1\ng <- function() y\nf <- function(a) { y <<- 2; a }\nprint(f(g()))'],
+		['a callee write before a callee read', 'y <- 1\ng <- function() y\ns <- function() y <<- 2\ndelayedAssign("x", g())\ns()\nprint(x)'],
+		['a write after the force of a callee read', 'y <- 1\ng <- function() y\ndelayedAssign("x", g())\nx\ny <- 2\nprint(x)', 'y <- 2'],
+		['a callee writing after the force', 'y <- 1\ns <- function() y <<- 2\ndelayedAssign("x", y)\nx\ns()\nprint(x)', 's()'],
+		['a callee writing another variable', 'y <- 1\nz <- 1\ns <- function() z <<- 2\ndelayedAssign("x", y)\ns()\nprint(x)', 's()'],
+		['a local of the callee of the promise', 'g <- function() { y <- 3; y }\ndelayedAssign("x", g())\ny <- 2\nprint(x)', 'y <- 2'],
+		['an earlier force of a callee read', 'y <- 1\nu <- !interactive()\ng <- function() y\ndelayedAssign("x", g())\nif(u) x\ny <- 2\nprint(x)'],
+		['a callee read of the enclosing frame', 'h <- function() {\ny <- 1\ng <- function() y\ndelayedAssign("x", g())\ny <- 2\nx\n}\nprint(h())'],
+		['a parameter of the callee of the promise', 'g <- function(y) y\ndelayedAssign("x", g(3))\ny <- 2\nprint(x)', 'y <- 2'],
+		['a recursive callee of the promise', 'y <- 1\ng <- function(n) if(n > 0) g(n - 1) else y\ndelayedAssign("x", g(2))\ny <- 2\nprint(x)'],
+		['a local of an unrelated function', 'y <- 1\ng <- function() y\nk <- function() { y <- 9; y }\ndelayedAssign("x", g())\nk()\nprint(x)', 'k()'],
+		['a callee write before a lazy argument reading in a callee', 'y <- 1\ng <- function() y\ns <- function() y <<- 2\nf <- function(a) { s(); a }\nprint(f(g()))']
 	];
 	for(const [name, code, dropped] of cases) {
 		assertSliceMatchesR(parser, name, code, { dropped });

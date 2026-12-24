@@ -211,6 +211,7 @@ export const Quoted = {
 						if(forces !== undefined && !linkedWith.get(argument).has(forces)) {
 							linkedWith.get(argument).add(forces);
 							Deferred.link(graph, argument, index, idMap, forces, true);
+							Deferred.keepEarlierForces(graph, argument, forces, idMap);
 						}
 					}
 					/* only if linking bound no further argument while it ran, which the loop above would not have seen */
@@ -226,12 +227,17 @@ export const Quoted = {
 			const forces = flow === undefined ? undefined : forcesOf(graph, parameter, flow, forcing, reachOf);
 			if(forces !== undefined) {
 				Deferred.link(graph, defaultValue, namesOnce(), idMap, forces, true);
+				Deferred.keepEarlierForces(graph, defaultValue, forces, idMap);
 			}
 		}
 		/* an evaluation reads a binding only once it is resolved (`eval(quote(v), e)`), so the reads of a promise are complete only now */
 		for(const [binding, promise] of promises) {
 			const flow = cfgOnce();
-			linkForcesToPromise(graph, binding, promise, flow === undefined ? [] : Deferred.forcedAt(graph, binding, flow, true));
+			const sites = flow === undefined ? [] : Deferred.forcedAt(graph, binding, flow, true);
+			linkForcesToPromise(graph, binding, promise, sites);
+			if(flow !== undefined) {
+				Deferred.keepEarlierForces(graph, promise, { cfg: flow, sites, binding }, idMap);
+			}
 		}
 		for(const at of evaluated) {
 			Nse.unmark(graph, at);

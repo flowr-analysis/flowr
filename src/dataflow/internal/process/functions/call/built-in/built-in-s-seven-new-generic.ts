@@ -8,6 +8,7 @@ import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/node
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { convertFnArguments } from '../common';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
+import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import type { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import { EdgeType } from '../../../../../graph/edge';
 import { RType } from '../../../../../../r-bridge/lang-4.x/ast/model/type';
@@ -146,7 +147,7 @@ function linkWrappedFunction<OtherInfo>(
 	rootId: NodeId,
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>
 ): void {
-	const resolved = wrapped === undefined ? undefined : resolveFunctionArgument(wrapped, data, {});
+	const resolved = wrapped === undefined ? undefined : resolveFunctionArgument(wrapped, data, { unquoteFunction: RString.is(wrapped) });
 	if(resolved === undefined) {
 		return;
 	}
@@ -156,6 +157,10 @@ function linkWrappedFunction<OtherInfo>(
 		.flatMap(d => d.type === ReferenceType.BuiltInFunction ? [d.nodeId] : isInGraphDefinition(d) ? d.value ?? [] : []);
 	for(const target of targets) {
 		info.graph.addEdge(body, target, EdgeType.Calls);
+	}
+	if(resolved.asString) {
+		/* `Vectorize("f")` finds `f` like a call of it, in a function only once that is called */
+		info.in = info.in.concat({ type: ReferenceType.Function, name: resolved.functionName, cds: data.cds, nodeId: resolved.functionId });
 	}
 	if(resolved.anonymous || !DfgVertex.isUse(info.graph.getVertex(resolved.functionId))) {
 		return;

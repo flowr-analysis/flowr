@@ -139,7 +139,8 @@ export function processNamedCall<OtherInfo>(
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>
 ): DataflowInformation {
 	const args = data.pipedArgument?.rootId === rootId ? [data.pipedArgument.argument, ...callArguments] : callArguments;
-	const visible = Resolve.byNameAndType(name.content, data.environment, ReferenceType.Function) ?? [];
+	const isShadowed = data.environment.level > 0 && Identifier.getNamespace(name.content) === undefined && NameBindings.isShadowed(Identifier.getName(name.content), rootId, data);
+	const visible = (Resolve.byNameAndType(name.content, data.environment, ReferenceType.Function) ?? []).filter(r => !isShadowed || r.type !== ReferenceType.BuiltInFunction);
 	const later = visible.length === 0 && data.environment.level > 0 ? NameBindings.attachedLater(name.content, data) : [];
 	const isLater = later.length > 0;
 	const resolved = isLater ? later : visible;

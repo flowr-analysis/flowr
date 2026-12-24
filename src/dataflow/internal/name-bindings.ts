@@ -235,9 +235,24 @@ function mayBeShadowed(name: BrandedIdentifier, call: NodeId, { names }: Analyze
 	return bindings.some(b => isVisibleAt(b.frame, own, names.idMap));
 }
 
+/** Whether the function the call is in, or one around it, surely made `name` a function of its own by then. */
+function isShadowed(name: BrandedIdentifier, call: NodeId, { names }: AnalyzedProgram): boolean {
+	const node = names.idMap.get(call);
+	return node !== undefined && isFunctionBefore(names.bindingsOf(name), node, names.idMap);
+}
+
 /** Whether what `frame` binds is visible at `node`. */
 function isVisibleAt(frame: Frame, node: AstNode | undefined, idMap: AstIdMap): boolean {
 	return frame === undefined || RNode.iterateParents(node, idMap).some(p => p.info.id === frame);
+}
+
+/** Whether a statement of a function around `node` made one of the `bindings` a function before, which hides what the search path holds. A global one may be gone by the time a body runs. */
+function isFunctionBefore(bindings: readonly Binding[], node: AstNode, idMap: AstIdMap): boolean {
+	return bindings.some(({ value, frame, partial }) => {
+		const write = RFunctionDefinition.is(value) && frame !== undefined && !partial ? RNode.directParent(value, idMap) : undefined;
+		const block = write && RNode.directParent(write, idMap);
+		return RExpressionList.is(block) && isVisibleAt(block.info.id, node, idMap) && RNode.precedesInBlock(write, node, idMap);
+	});
 }
 
 /** What a call of `name` in a function body means by the packages the program attaches later, unless it binds the name itself. */
@@ -333,10 +348,10 @@ class FunctionValueSearch {
 	private valuesNamed(name: Identifier, at: AstNode, found: Found): Expressions {
 		const { names } = this.program;
 		const bindings = Identifier.getNamespace(name) === undefined ? names.bindingsOf(Identifier.getName(Identifier.boundAs(name))).filter(b => isVisibleAt(b.frame, at, names.idMap)) : [];
-		const isParameter = bindings.some(isParameterBinding);
-		const attached = isParameter ? [] : this.definitionsOf(name);
+		const isHidden = bindings.some(isParameterBinding) || isFunctionBefore(bindings, at, names.idMap);
+		const attached = isHidden ? [] : this.definitionsOf(name);
 		/* the package may not be attached yet where the function runs */
-		const later = isParameter || attached.length > 0 ? [] : names.attachedAnywhere(name);
+		const later = isHidden || attached.length > 0 ? [] : names.attachedAnywhere(name);
 		found.unknown ||= later.length > 0 || bindings.length + attached.length === 0;
 		for(const definition of [...attached, ...later]) {
 			const builtIn = builtInOf(definition, this.env);
@@ -570,6 +585,7 @@ function dependsOn(kept: readonly AstNode[], changed: readonly AstNode[], env: B
 export const NameBindings = {
 	name: 'NameBindings',
 	mayBeShadowed,
+	isShadowed,
 	attachedLater,
 	valuesOf,
 	heldBy,

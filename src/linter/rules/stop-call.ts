@@ -93,6 +93,7 @@ export const STOP_CALL = {
 						if(!RFunctionCall.is(element.node) || !callsBuiltIn(dataflow.graph, element.node.info.id, 'stop')) {
 							return false;
 						}
+						meta.consideredNodes++;
 						if(idMap !== undefined && RNode.findEnclosing(element.node.info.id, idMap, RFunctionDefinition.is) === undefined) {
 							return false;
 						}

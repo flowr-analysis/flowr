@@ -15,7 +15,7 @@ describe('flowR linter', withTreeSitter(parser => {
 				quickFix:  [{ type: 'replace', loc: [1, 24, 1, 23], description: 'Add `call. = FALSE`', replacement: ', call. = FALSE' }]
 			}
 		]);
-		assertLinter('single stop with arg', parser, 'f <- function(x) stop(x, call.=FALSE)', 'stop-call', []);
+		assertLinter('single stop with arg', parser, 'f <- function(x) stop(x, call.=FALSE)', 'stop-call', [], { consideredNodes: 1 });
 		assertLinter('shadow call.', parser, 'stop <- function(x, call.){return 0}\nf <- function() stop(3, call.=TRUE)', 'stop-call', []);
 		assertLinter('stop with set to true', parser, 'f <- function(y) stop(y, call.=TRUE)', 'stop-call', [
 			{

@@ -225,7 +225,10 @@ describe('Order of side effects checked against R', withTreeSitter(parser => {
 		['a closure binding a local made after it', 'a <- 1\nf1 <- function() {\nh <- function(z) a <<- z\na <- 4\nh(3)\n}\nf1()\nprint(a)'],
 		['the default of a captured parameter read when the closure runs', 'mk0 <- function(s, t = s) {\nforce(s)\nfunction(m = t) m + t\n}\nb <- 2\nf0 <- mk0(b)\nb <- 3\nv <- mapply(function(x, z) x + z, b, 1)\nprint(v + f0())'],
 		['a call of a function hidden by a binding of the block', 'mk0 <- function() function() 7\nf0 <- mk0()\nf1 <- function() f0()\na <- local({\nf0 <- function() f1()\nf0()\n})\nprint(a)'],
-		['an assignment in parentheses as an operand of an own operator', 'a <- 1\nobj <- list(n = 1)\n`%o2%` <- function(x, y) {\nx <- obj$n\nx + y\n}\nf1 <- function(z) a\nl <- 1\nl$p <- (a <- 1) %o2% f1(a)\nprint(f1())']
+		['an assignment in parentheses as an operand of an own operator', 'a <- 1\nobj <- list(n = 1)\n`%o2%` <- function(x, y) {\nx <- obj$n\nx + y\n}\nf1 <- function(z) a\nl <- 1\nl$p <- (a <- 1) %o2% f1(a)\nprint(f1())'],
+		['a write after a nested return the first condition leads to', 'f <- function(x) {\nif (x > 0) {\nif (x == 9) return(1)\n}\na <<- 3\n}\nf(2)\nprint(a)'],
+		['a write after a nested return with an else', 'f <- function(x) {\nif (x > 5) {\nif (x == 2) return(1)\n} else {\na <- 1\n}\na <<- 3\n}\na <- 1\nf(2)\nprint(a)'],
+		['a write after a return below three conditions', 'f <- function(x) {\nif (x > 2) if (x != 1) if(x != 0) return(1)\na <<- 3\n}\nf(2)\nprint(a)']
 	];
 	for(const [name, code, dropped] of cases) {
 		assertSliceMatchesR(parser, name, code, { dropped });

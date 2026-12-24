@@ -149,7 +149,7 @@ export function getPlugin(name: string, args?: unknown[]): FlowrAnalyzerPlugin |
  * Retrieve a registered Flowr Analyzer plugin by its name.
  * @see {@link PluginToRegister}
  */
-export function getPlugin(name: string, args?: unknown[]): FlowrAnalyzerPlugin | undefined {
+export function getPlugin(name: string, args: unknown[] = []): FlowrAnalyzerPlugin | undefined {
 	const plugin = PluginRegistry.get(name);
 	return plugin ? new plugin(...args as never[]) : undefined;
 }

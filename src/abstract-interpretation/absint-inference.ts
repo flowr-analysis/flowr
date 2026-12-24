@@ -16,7 +16,7 @@ import { RAccess } from '../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RBinaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RExpressionList } from '../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
-import { EmptyArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { EmptyArgument, RFunctionCall } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RIfThenElse } from '../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
 import type { RLogical } from '../r-bridge/lang-4.x/ast/model/nodes/r-logical';
 import type { RNumber } from '../r-bridge/lang-4.x/ast/model/nodes/r-number';
@@ -96,6 +96,9 @@ interface FunctionSummary<Domains extends AbstractProduct> {
 	readonly exits: readonly (ReadonlyMap<NodeId, MultiValueDomain<Partial<Domains>>> | typeof Bottom)[];
 	readonly value: MultiValueDomain<Partial<Domains>> | undefined;
 }
+
+/** The calls that run a function they are given. */
+const AppliesFunction: readonly BuiltInProcName[] = [BuiltInProcName.Apply, BuiltInProcName.PurrrFormula];
 
 /** Bounds the runs of one recursion, as `n` functions calling each other have `n!` call paths. */
 const MaxRecursiveRuns = 4;
@@ -777,9 +780,31 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 		}
 	}
 
+	/** The state after a call of a function named in its arguments (`sapply(x, f)`, `do.call("f", x)`), which is worth what the calls of `f` are. */
+	private returnedByApplied(call: DataflowGraphVertexArgument | undefined, state: MultiValueStateDomain<Partial<Domains>>): MultiValueStateDomain<Partial<Domains>> | undefined {
+		if(!DfgVertex.hasAnyOrigin(call, AppliesFunction) || !DfgVertex.isFunctionCall(call) || (this.runsPerElement(call) && !this.sharesValueWithElements())) {
+			return undefined;
+		}
+		const applied = call.args.filter(FunctionArgument.isNotEmpty)
+			.map(({ nodeId }) => RArgument.valueOf(this.getNormalizedAst(nodeId))?.info.id ?? nodeId)
+			.filter(id => !RFunctionCall.is(this.getNormalizedAst(id)) && this.getCallTargets(id).length > 0)
+			.map(id => this.getAbstractValue(id, undefined, state));
+		if(applied.length === 0 || !applied.every(isNotUndefined)) {
+			return undefined;
+		}
+		const returned = state.create(state.value);
+		returned.set(call.id, AbstractDomain.joinAll(applied));
+		return returned;
+	}
+
+	/** Whether the call may run a built-in that itself runs none of the functions the call reaches, unlike `do.call`. */
+	private mayRunBuiltIn(callId: NodeId): boolean {
+		return DfgVertex.hasOrigin(this.getDataflowGraph(callId), BuiltInProcName.Default) && Dataflow.targetsOf(this.config.dfg, callId, EdgeType.Calls).some(NodeId.isBuiltIn);
+	}
+
 	/** Whether the call runs the function it is given once per element and collects the results, as `lapply` does and `do.call` does not. */
 	private runsPerElement(call: DataflowGraphVertexFunctionCall): boolean {
-		return (DfgVertex.hasOrigin(call, BuiltInProcName.Apply) || DfgVertex.hasOrigin(call, BuiltInProcName.PurrrFormula))
+		return DfgVertex.hasAnyOrigin(call, AppliesFunction)
 			&& Dataflow.targetsOf(this.config.dfg, call.id, EdgeType.Returns).length === 0;
 	}
 
@@ -901,8 +926,22 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 		}
 		this.currentState = outerState;
 
+		if(states.length > 0 && this.mayRunBuiltIn(callId)) {
+			/* the functions reached are methods it may dispatch to, or definitions that may not hide it */
+			states.push(outerState);
+			const own = outerState.get(callId);
+			if(own === undefined) {
+				known = false;
+			} else {
+				values.push(own);
+			}
+		}
+
+		if(states.length === 0) {
+			return this.returnedByApplied(call, outerState);
+		}
 		/* what one of any number of runs leaves behind does not tell what all of them do */
-		if(states.length === 0 || (DfgVertex.isFunctionCall(call) && this.runsPerElement(call) && !this.sharesValueWithElements())) {
+		if(DfgVertex.isFunctionCall(call) && this.runsPerElement(call) && !this.sharesValueWithElements()) {
 			return undefined;
 		}
 		if(!DfgVertex.hasOrigin(call, BuiltInProcName.Try)) {

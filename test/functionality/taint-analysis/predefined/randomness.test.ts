@@ -106,6 +106,27 @@ describe('Taint Analysis Randomness', () => {
 		{ '3@y': Random });
 		testRandomness('randomness generated inside a sapply closure propagates to the result', 'y <- sapply(1:5, function(i) runif(1))', { '1@y': Random });
 		testRandomness('randomness generated inside a lapply closure propagates to the result', 'y <- lapply(1:5, function(i) rnorm(1))', { '1@y': Random });
+		for(const call of ['sapply(1:3, g)', 'lapply(X = 1:3, FUN = g)', 'vapply(1:3, g, numeric(1))', 'Map(g, 1:3)', 'do.call(g, list(1))', 'do.call("g", list(1))', 'purrr::map(1:3, g)']) {
+			testRandomness(`randomness generated in a function handed over by name in ${call}`, `
+				g <- function(i) { rnorm(1) }
+				y <- ${call}`,
+			{ '2@y': Random });
+		}
+		testRandomness('a method a built-in may dispatch to does not replace the built-in', `
+				round.i <- function(cols) { gsub("a", "b", cols) }
+				x <- rnorm(3, u)`,
+		{ '2@x': Random });
+		testRandomness('a loop in a function starts anew for every call', `
+				f <- function(n) { b <- rnorm(n); for(i in 1:3) { b <- b + 1 }; b }
+				x <- f(3)
+				y <- f(3)
+				z <- f(3)`,
+		{ '2@x': Random, '3@y': Random, '4@z': Random });
+		testRandomness('branches in a row take no time exponential in their number', `
+				x <- rnorm(3)
+				${'if(u) { x <- x + 1 } else { x <- x - 1 }\n'.repeat(40)}
+				y <- x`,
+		{ '43@y': Random });
 	});
 
 	describe('Sinks (Writes/Graphics + Value data argument from default-builtin-config)', () => {

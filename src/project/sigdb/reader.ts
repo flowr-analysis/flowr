@@ -23,16 +23,10 @@ import { uniqueArray, uniqueArrayMerge } from '../../util/collections/arrays';
 import { Record } from '../../util/record';
 import { getOrSet } from '../../util/collections/defaultmap';
 
-/** the run of names one `d` line (`["d", start, payload]`, newline-blob or legacy `string[]` form) adds */
-function dictLineRun(json: string): { start: number, names: string } {
-	const [, start, payload] = JSON.parse(json) as [string, number, string | string[]];
-	return { start, names: typeof payload === 'string' ? payload : payload.join('\n') };
-}
-
-/** apply one `d` line to a plain array, for the whole-file form {@link readSigDbFile} reads */
+/** apply one `d` line (`["d", start, payload]`, newline-blob or legacy `string[]` form) to the plain array {@link readSignatureDb} fills */
 function applyDictLine(json: string, strings: string[]): void {
-	const { start, names } = dictLineRun(json);
-	names.split('\n').forEach((name, k) => strings[start + k] = name);
+	const [, start, payload] = JSON.parse(json) as [string, number, string | string[]];
+	(typeof payload === 'string' ? payload : payload.join('\n')).split('\n').forEach((name, k) => strings[start + k] = name);
 }
 
 /**
@@ -358,14 +352,7 @@ export class MergedSignatureSource implements PackageSignatureSource {
 		return [...map.values()].sort((a, b) => RVersion.compare(a.version.str, b.version.str));
 	}
 	public latestVersion(pkg: BrandedNamespace): RVersion | undefined {
-		let best: RVersion | undefined;
-		for(const s of this.sources) {
-			const latest = s.latestVersion(pkg);
-			if(latest && (best === undefined || RVersion.compare(latest.str, best.str) > 0)) {
-				best = latest;
-			}
-		}
-		return best;
+		return this.pick(pkg, undefined)?.latestVersion(pkg);
 	}
 	// merged view owns no handles; underlying sources keep theirs
 	public close(): void {}

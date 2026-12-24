@@ -471,9 +471,13 @@ export class RDAParser {
 		return RValues.NaInteger;
 	}
 
-	/** Reads a serialized integer that must not be {@link RValues.NaInteger}. */
+	/** Reads a serialized integer, throws if it is {@link RValues.NaInteger}. */
 	readInt(): number {
-		return this.assertInteger(this.inInteger());
+		const value = this.inInteger();
+		if(value === RValues.NaInteger) {
+			throw new Error('Unexpected NA integer');
+		}
+		return value;
 	}
 
 	/** Advances past a serialized integer. Mirrors {@link inInteger}. */
@@ -483,14 +487,6 @@ export class RDAParser {
 		} else if(this.format === SerializationFormat.Binary || this.format === SerializationFormat.Xdr) {
 			this.offset += 4;
 		}
-	}
-
-	/** . Throws error if `value` is {@link RValues.NaInteger}. */
-	assertInteger(value: number | RValues.NaInteger): number {
-		if(value === RValues.NaInteger) {
-			throw new Error('Unexpected NA integer');
-		}
-		return value;
 	}
 
 	/** . Throws error if `obj` is {@link RValues.NilValue}. */
@@ -616,23 +612,14 @@ export class RDAParser {
 	}
 
 	/**
-	 * Resolves a namespace reference by name. Simpler variant of {@link R_FindNamespace1}.
-	 * R would load the namespace (`getNamespace()`), but flowR analyzes R code and data without running it: the name comes
-	 * from the (untrusted) file, and loading a namespace runs the package's code. Hence, this answers an `EnvSxp` standing
-	 * for the (unknown) namespace environment without consulting R.
-	 * @see {@link https://github.com/wch/r-source/blob/2196e6982a8f49082ee5c3d3521f6dd6596ea72c/src/main/envir.c#L3795-L3804 | R source: R_FindNamespace}
-	 */
-	R_FindNamespace(info: RObjectData): RObjectData {
-		rdaLog.trace(`Not loading namespace ${JSON.stringify((info.value as RObjectData | undefined)?.name)} of a serialized object`);
-		return { type: SexpType.EnvSxp };
-	}
-
-	/**
-	 * Resolves a serialized namespace reference, see {@link R_FindNamespace} for why this does not ask R.
+	 * Resolves a serialized namespace reference. R would load the namespace (`getNamespace()`), but flowR analyzes R code and
+	 * data without running it: the name comes from the (untrusted) file, and loading a namespace runs the package's code.
+	 * Hence, this answers an `EnvSxp` standing for the (unknown) namespace environment without consulting R.
 	 * @see {@link https://github.com/wch/r-source/blob/2196e6982a8f49082ee5c3d3521f6dd6596ea72c/src/main/serialize.c#L1785-L1796 | R source: R_FindNamespace1}
 	 */
 	R_FindNamespace1(info: RObjectData): RObjectData {
-		return this.R_FindNamespace({ ...info, value: (info.value as RObjectData[] | undefined)?.[0] });
+		rdaLog.trace(`Not loading namespace ${JSON.stringify((info.value as RObjectData[] | undefined)?.[0]?.name)} of a serialized object`);
+		return { type: SexpType.EnvSxp };
 	}
 
 	/**
@@ -796,10 +783,11 @@ export class RDAParser {
 			}
 			case SexpType.BcodesSxp:
 				if(skip) {
-					this.skipBC();
+					this.skipInteger();
+					this.skipBC1();
 					s.type = SexpType.VecSxp;
 				} else {
-					s = this.readBC() as RObjectData;
+					s = this.readBC1({ type: SexpType.VecSxp, value: new Array(this.readInt()) });
 				}
 				break;
 			case SexpType.ClassRefSxp:
@@ -1118,23 +1106,15 @@ export class RDAParser {
 	}
 
 	/**
-	 * Reads (or with `skip`, discards) `len` complex numbers, each as two consecutive doubles via {@link inComplex}. Throws Error for BINARY format.
+	 * Reads (or with `skip`, discards) `len` complex numbers, each as two consecutive doubles. Throws Error for BINARY format.
 	 * See {@link https://github.com/wch/r-source/blob/2196e6982a8f49082ee5c3d3521f6dd6596ea72c/src/main/serialize.c#L1579-L1616 | R source: InComplexVec}
 	 */
 	inComplexVec(len: number, skip: boolean = false): Complex[] {
 		if(this.format === SerializationFormat.Binary) {
 			throw new Error('No binary support yet.');
 		}
-		const result = Array.from({ length: len }, () => this.inComplex(skip));
+		const result = Array.from({ length: len }, () => ({ r: this.inReal(skip), i: this.inReal(skip) }));
 		return skip ? [] : result;
-	}
-
-	/**
-	 * Reads (or with `skip`, discards) a single complex number as two consecutive real values.
-	 * @see {@link https://github.com/wch/r-source/blob/2196e6982a8f49082ee5c3d3521f6dd6596ea72c/src/main/serialize.c#L465-L471 | R source: InComplex}
-	 */
-	inComplex(skip: boolean = false): Complex {
-		return { r: this.inReal(skip), i: this.inReal(skip) };
 	}
 
 	/**
@@ -1165,17 +1145,6 @@ export class RDAParser {
 			throw new Error(`attempt to set index ${i}/${arr.length} in SET_VECTOR_ELT`);
 		}
 		arr[i] = v;
-	}
-
-	/** Deserializes an R bytecode object. See {@link https://github.com/wch/r-source/blob/2196e6982a8f49082ee5c3d3521f6dd6596ea72c/src/main/serialize.c#L2221-L2228 | R source: ReadBC} */
-	readBC(): RObject {
-		return this.readBC1({ type: SexpType.VecSxp, value: new Array(this.readInt()) });
-	}
-
-	/** Advances past a bytecode object. Mirrors {@link readBC}. */
-	skipBC(): void {
-		this.skipInteger();
-		this.skipBC1();
 	}
 
 	/** Advances past a single bytecode. Mirrors {@link readBC1}. */

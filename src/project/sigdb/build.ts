@@ -47,24 +47,7 @@ function resolveFeatures(f: SigDbFeatures | undefined): Required<SigDbFeatures> 
 
 /** first-order delta encoding of an ascending integer list (smaller, more repetitive, compresses better) */
 function deltaEncode(sorted: readonly number[]): number[] {
-	const out = new Array<number>(sorted.length);
-	let prev = 0;
-	for(let i = 0; i < sorted.length; i++) {
-		out[i] = sorted[i] - prev;
-		prev = sorted[i];
-	}
-	return out;
-}
-
-/** index-based string internalization */
-function internalize<V>(arr: V[], map: Map<string, number>, key: string, value: V): number {
-	let i = map.get(key);
-	if(i === undefined) {
-		i = arr.length;
-		arr.push(value);
-		map.set(key, i);
-	}
-	return i;
+	return sorted.map((v, i) => v - (i === 0 ? 0 : sorted[i - 1]));
 }
 
 /** the {@link SigDbBuilder}'s in-progress accumulator for one package: its metadata plus every version fed in */
@@ -101,12 +84,17 @@ interface BuiltBlob {
 	readonly functionCount: number;
 }
 
-/** an append-once dedup pool: {@link internalize}s a value under a string key, returning its stable index */
+/** an append-once dedup pool: keeps one value per string key and answers its stable index */
 class Pool<V> {
 	readonly items: V[] = [];
 	private readonly index = new Map<string, number>();
 	public intern(key: string, value: V): number {
-		return internalize(this.items, this.index, key, value);
+		let i = this.index.get(key);
+		if(i === undefined) {
+			i = this.items.push(value) - 1;
+			this.index.set(key, i);
+		}
+		return i;
 	}
 }
 
@@ -283,13 +271,10 @@ export class SigDbBuilder {
 	}
 
 	public addVersion(name: string, version: string, info: SigVersionInfo): void {
-		let p = this.raw.get(name);
-		if(!p) {
-			p = { latest: version, archived: false, downloads: 0, core: false, versions: new Map() };
-			this.raw.set(name, p);
-			this.namesCache = undefined;   // a new package name invalidates the memoized sorted order
+		if(!this.raw.has(name)) {
+			this.addPackage(name, { latest: version });
 		}
-		p.versions.set(version, info);
+		this.raw.get(name)?.versions.set(version, info);
 	}
 
 	/** the package names once, alphabetically -- the stable build order, computed a single time (see {@link selectPackages}) */
@@ -320,8 +305,7 @@ export class SigDbBuilder {
 
 	/** the deduplicated blobs of the selected packages, interning into `strings` and recording each one's metadata in `meta` */
 	private buildBlobs(opts: Pick<SigDbBuildOptions, 'topN' | 'shard' | 'core'>, tier: SigDbTier, strings: StringPool, feats: Required<SigDbFeatures>, meta: SigDbPkgMetaIndex): Pick<SigShard, 'blobs' | 'pkgs' | 'versions' | 'functions'> {
-		const blobs: PkgBlob[] = [];
-		const blobIdx = new Map<string, number>();
+		const blobs = new Pool<PkgBlob>();
 		const pkgs: Record<string, number> = {};
 		let versions = 0;
 		let functions = 0;
@@ -333,10 +317,10 @@ export class SigDbBuilder {
 			}
 			versions += built.versionCount;
 			functions += built.functionCount;
-			pkgs[name] = internalize(blobs, blobIdx, JSON.stringify(blobTuple(built.blob)), built.blob);
+			pkgs[name] = blobs.intern(JSON.stringify(blobTuple(built.blob)), built.blob);
 			meta[name] = packMeta(p);
 		}
-		return { blobs, pkgs, versions, functions };
+		return { blobs: blobs.items, pkgs, versions, functions };
 	}
 
 	/**
@@ -476,12 +460,12 @@ export type CorePolicy = 'only' | 'exclude';
 
 /** the global, frequency-orderable string dictionary shared by every package blob */
 class StringPool {
-	readonly strings: string[] = [];
-	private readonly idx = new Map<string, number>();
+	private readonly pool = new Pool<string>();
+	readonly strings = this.pool.items;
 	str(s: string): number {
 		// the dictionary is newline-delimited on disk, so a stored newline would shift every later index
 		const safe = s.includes('\n') || s.includes('\r') ? s.replace(/[\r\n]+/g, ' ') : s;
-		return internalize(this.strings, this.idx, safe, safe);
+		return this.pool.intern(safe, safe);
 	}
 }
 

@@ -152,6 +152,18 @@ function loadRequirements(src: PackageSignatureSource | undefined, pkg: BrandedN
 	return (src?.dependencies(pkg, version) ?? []).filter(d => LoadRelevantDeps.has(d.type));
 }
 
+/** the parsed requirement `pkg@version` places on each package a load has to satisfy, the first one stated per package */
+function loadRanges(src: PackageSignatureSource | undefined, pkg: BrandedNamespace, version?: VersionString): Map<BrandedNamespace, Range> {
+	const out = new Map<BrandedNamespace, Range>();
+	for(const dep of loadRequirements(src, pkg, version)) {
+		const range = dep.constraint ? RRange.parse(dep.constraint) : undefined;
+		if(range && !out.has(dep.name)) {
+			out.set(dep.name, range);
+		}
+	}
+	return out;
+}
+
 /** default safety cap on how many assignments {@link assignmentsOf} yields */
 export const DefaultExplodeLimit = 256;
 
@@ -482,16 +494,6 @@ function argumentSupported(decoded: DecodedFunction | undefined, arg: BrandedIde
 	return names.length === 0 || names.includes('...') || names.includes(findByPrefixIfUnique(arg, names) ?? arg);
 }
 
-/** the earliest *carried* version in `timeline` (ascending) whose signature satisfies `predicate` */
-function earliestSupporting(src: PackageSignatureSource, pkg: BrandedNamespace, timeline: readonly TimelineEntry[], predicate: (version: string) => boolean): string | undefined {
-	return timeline.find(e => src.hasVersion(pkg, e.ver) && predicate(e.ver))?.ver;
-}
-
-/** the latest *carried* version in `timeline` (ascending) whose signature satisfies `predicate` */
-function latestSupporting(src: PackageSignatureSource, pkg: BrandedNamespace, timeline: readonly TimelineEntry[], predicate: (version: string) => boolean): string | undefined {
-	return timeline.findLast(e => src.hasVersion(pkg, e.ver) && predicate(e.ver))?.ver;
-}
-
 /** emit one signature bound: `>=v` only when `v` is after the floor, `<=v` only when before the ceiling */
 function emitSignatureBound(observe: ConstraintObserver, fn: Identifier, v: string | undefined, op: '>=' | '<=', ref: string, verb: string, from: Pick<DerivedConstraint, 'at' | 'parameter'>): void {
 	if(v !== undefined && (op === '>=' ? RVersion.compare(v, ref) > 0 : RVersion.compare(v, ref) < 0)) {
@@ -502,20 +504,23 @@ function emitSignatureBound(observe: ConstraintObserver, fn: Identifier, v: stri
 
 /** emit signature bounds from a package's version history: when functions/parameters appear or vanish */
 function addSignatureEvidence(observe: ConstraintObserver, src: PackageSignatureSource, getFn: FnResolver, pkg: BrandedNamespace, usage: PackageUsage, timeline: readonly TimelineEntry[]): void {
-	const floor = earliestSupporting(src, pkg, timeline, () => true);
-	const ceiling = latestSupporting(src, pkg, timeline, () => true);
-	if(floor === undefined || ceiling === undefined) {
-		return; // no carried version to compare against
+	// only a version the database carries can be asked for its signatures
+	const carried = timeline.filter(e => src.hasVersion(pkg, e.ver));
+	if(carried.length === 0) {
+		return;
 	}
+	const [floor, ceiling] = [carried[0].ver, carried[carried.length - 1].ver];
+	const earliest = (predicate: (version: string) => boolean) => carried.find(e => predicate(e.ver))?.ver;
+	const latest = (predicate: (version: string) => boolean) => carried.findLast(e => predicate(e.ver))?.ver;
 	for(const [fn, use] of usage) {
 		const qualified = Identifier.make(fn, pkg);
 		const present = (v: string) => getFn(fn, v) !== undefined;
-		emitSignatureBound(observe, qualified, earliestSupporting(src, pkg, timeline, present), '>=', floor, 'exists only from', { at: use.at });
-		emitSignatureBound(observe, qualified, latestSupporting(src, pkg, timeline, present), '<=', ceiling, 'removed after', { at: use.at });
+		emitSignatureBound(observe, qualified, earliest(present), '>=', floor, 'exists only from', { at: use.at });
+		emitSignatureBound(observe, qualified, latest(present), '<=', ceiling, 'removed after', { at: use.at });
 		for(const [arg, at] of use.named) {
 			const supported = (v: string) => argumentSupported(getFn(fn, v), arg);
-			emitSignatureBound(observe, qualified, earliestSupporting(src, pkg, timeline, supported), '>=', floor, `has parameter '${arg}' only from`, { at, parameter: arg });
-			emitSignatureBound(observe, qualified, latestSupporting(src, pkg, timeline, supported), '<=', ceiling, `dropped parameter '${arg}' after`, { at, parameter: arg });
+			emitSignatureBound(observe, qualified, earliest(supported), '>=', floor, `has parameter '${arg}' only from`, { at, parameter: arg });
+			emitSignatureBound(observe, qualified, latest(supported), '<=', ceiling, `dropped parameter '${arg}' after`, { at, parameter: arg });
 		}
 	}
 }
@@ -578,14 +583,8 @@ export function collectTransitiveConstraints(deps: ReadOnlyFlowrAnalyzerDependen
 		// per required package: the distinct requirements found, and from how many of `versions` they were read
 		const perDep = new Map<BrandedNamespace, { readonly ranges: Map<BrandedNamespace, Range>, declaredBy: number }>();
 		for(const version of versions) {
-			const seen = new Set<BrandedNamespace>();
-			for(const dep of loadRequirements(src, pkg.name, version)) {
-				const range = dep.constraint ? RRange.parse(dep.constraint) : undefined;
-				if(!range || seen.has(dep.name)) {
-					continue;
-				}
-				seen.add(dep.name);
-				const entry = getOrSet(perDep, dep.name, () => ({ ranges: new Map(), declaredBy: 0 }));
+			for(const [name, range] of loadRanges(src, pkg.name, version)) {
+				const entry = getOrSet(perDep, name, () => ({ ranges: new Map(), declaredBy: 0 }));
 				entry.ranges.set(range.raw, range);
 				entry.declaredBy++;
 			}
@@ -789,16 +788,7 @@ interface FactorCoupling {
 /** the parseable requirements each surviving version of `f` places on the other packages, resolved once */
 function factorRequirements(space: VersionSpace, f: CountFactor): Map<BrandedNamespace, Range>[] {
 	const { src, key } = space.resolve(f.name);
-	return f.survivors.map(v => {
-		const out = new Map<BrandedNamespace, Range>();
-		for(const dep of loadRequirements(src, key, v)) {
-			const range = dep.constraint ? RRange.parse(dep.constraint) : undefined;
-			if(range && !out.has(dep.name)) {
-				out.set(dep.name, range);
-			}
-		}
-		return out;
-	});
+	return f.survivors.map(v => loadRanges(src, key, v));
 }
 
 /** the coupling between two factors, or `undefined` when neither ever constrains the other */
@@ -1008,22 +998,20 @@ function constraintsContradict(declaredConstraints: readonly string[], declaredR
 }
 
 /**
- * Order a package's surviving versions by preference: an explicitly preferred
- * version first, then still-on-CRAN (non-archived) releases before archived ones, then by release (newest or oldest
- * first per the requested order).
+ * The ordered candidate list for one package, `undefined` when nothing survives: an explicitly preferred version first,
+ * then still-on-CRAN (non-archived) releases before archived ones, then by release (newest or oldest first per `order`).
  */
-function orderCandidates(src: PackageSignatureSource, name: BrandedNamespace, survivors: readonly TimelineEntry[], prefer: string | undefined, order: 'newest' | 'oldest'): string[] {
-	const preferred = prefer !== undefined && survivors.some(e => e.ver === prefer) ? prefer : undefined;
+export function orderedCandidatesOf(src: PackageSignatureSource | undefined, name: BrandedNamespace, { survivors }: SurvivingEntries, prefer: string | undefined, order: 'newest' | 'oldest'): OrderedCandidates | undefined {
+	if(!src || survivors.length === 0) {
+		return undefined;
+	}
+	const preferred = survivors.find(e => e.ver === prefer)?.ver;
 	// decide archived/non-CRAN status once per version (a cheap `noncran` check), not inside the O(n log n) comparator
 	const archived = new Set(survivors.filter(e => !src.isCranVersion(name, e.ver)).map(e => e.ver));
 	const rest = survivors.filter(e => e.ver !== preferred).sort((a, b) =>
 		(archived.has(a.ver) ? 1 : 0) - (archived.has(b.ver) ? 1 : 0) || (order === 'oldest' ? RVersion.compare(a.ver, b.ver) : RVersion.compare(b.ver, a.ver)));
-	return preferred !== undefined ? [preferred, ...rest.map(e => e.ver)] : rest.map(e => e.ver);
-}
-
-/** the ordered candidate list for one package, or `undefined` when nothing survives */
-export function orderedCandidatesOf(src: PackageSignatureSource | undefined, name: BrandedNamespace, surviving: SurvivingEntries, prefer: string | undefined, order: 'newest' | 'oldest'): OrderedCandidates | undefined {
-	return src && surviving.survivors.length > 0 ? { pkg: name, versions: orderCandidates(src, name, surviving.survivors, prefer, order) } : undefined;
+	const versions = rest.map(e => e.ver);
+	return { pkg: name, versions: preferred === undefined ? versions : [preferred, ...versions] };
 }
 
 /** the default explosion targets: every declared and used dependency (excluding `current`, the analyzed package's own namespace) */

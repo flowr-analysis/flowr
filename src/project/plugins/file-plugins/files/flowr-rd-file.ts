@@ -272,14 +272,15 @@ function stripRdComments(text: string): string {
 	return out + text.slice(kept);
 }
 
-/** A brace group: its body and the index just past its closing `}`. */
-interface RdGroup {
-	readonly body: string;
-	readonly end:  number;
-}
-
-/** The group starting at `open` (must index a `{`), `undefined` when unclosed; `\{` is content, not a boundary. */
-function readGroup(text: string, open: number): RdGroup | undefined {
+/** The brace group that follows `from`, skipping the whitespace between them: its body and the index past its `}`; `undefined` when none does or it never closes. */
+function readGroupAfter(text: string, from: number): { readonly body: string, readonly end: number } | undefined {
+	let open = from;
+	while(Whitespace.test(text[open] ?? '')) {
+		open++;
+	}
+	if(text[open] !== '{') {
+		return undefined;
+	}
 	let depth = 0;
 	for(let i = open; i < text.length; i++) {
 		const c = text[i];
@@ -292,15 +293,6 @@ function readGroup(text: string, open: number): RdGroup | undefined {
 		}
 	}
 	return undefined;
-}
-
-/** The brace group that follows `from`, skipping the whitespace between them; `undefined` when none does. */
-function readGroupAfter(text: string, from: number): RdGroup | undefined {
-	let at = from;
-	while(at < text.length && Whitespace.test(text[at])) {
-		at++;
-	}
-	return text[at] === '{' ? readGroup(text, at) : undefined;
 }
 
 /** How {@link scanRd} reads a group: `t` as text, `v` verbatim (no macros), `r` as R code (a string hides braces). */
@@ -454,72 +446,43 @@ function* usesOf(nodes: readonly RdNode[], ...named: readonly string[]): Generat
 	}
 }
 
-/** the characters an Rd backslash escapes to their literal selves, rather than starting a macro */
-const RdEscapes = new Set(['%', '{', '}', '\\', '&', '$', '#', '_', '^', '~']);
+/** a backslash that starts no macro: it escapes the character behind it, or says nothing */
+const RdEscape = /\\([%{}\\&$#_^~]?)/g;
 /** the macros that stand for an ellipsis rather than for markup around their argument */
 const RdEllipsisMacros = new Set(['dots', 'ldots']);
 /** leading brace groups that hold no text: `\Sexpr{}` holds R code, `\if{}`/`\ifelse{}` open with an output format */
 const RdNonTextGroups: ReadonlyMap<string, number> = new Map([['Sexpr', 1], ['if', 1], ['ifelse', 1]]);
 
-/** the name following a backslash, e.g. the `code` of `\code{x}`; sticky so {@link plainText} need not slice */
+/** the name following a backslash, e.g. the `code` of `\code{x}`; sticky to match in place */
 const RdMacroName = /[A-Za-z]+/y;
-/** the bracketed option a macro may carry, e.g. the `[pkg]` of `\link[pkg]{fn}`; sticky like {@link RdMacroName} */
-const RdMacroOption = /\[[^\]]*\]/y;
 
 const Whitespace = /\s/;
 
-/** Rd markup reduced to the text it renders: escapes resolved, markup macros dropped in favor of what they wrap, whitespace collapsed. Escapes resolve *while* scanning, which is what lets base R's `\alias{\{}` survive; stripping the braces first would leave a stray backslash instead of the name. */
-function plainText(body: string): string {
-	let out = '';
-	for(let i = 0; i < body.length; i++) {
-		const c = body[i];
-		if(c === '{' || c === '}') {
-			out += ' ';   // a boundary is no text, but it does separate the words around it
-			continue;
+/** the text `nodes` render, a brace being no text but separating the words around it */
+function renderRd(nodes: readonly RdNode[]): string {
+	return nodes.map(n => {
+		if(n.type === 'text') {
+			return n.text.replace(RdEscape, '$1');
+		} else if(n.type === 'group') {
+			return ` ${renderRd(n.children)} `;
 		}
-		if(c !== '\\') {
-			out += c;
-			continue;
-		}
-		const next = body[i + 1];
-		if(next !== undefined && RdEscapes.has(next)) {
-			out += next;
-			i++;
-			continue;
-		}
-		RdMacroName.lastIndex = i + 1;
-		const macro = RdMacroName.exec(body)?.[0];
-		if(macro === undefined) {
-			continue;   // a lone trailing backslash says nothing
-		}
-		i += macro.length;
-		if(RdEllipsisMacros.has(macro)) {
-			out += '...';
-			continue;
-		}
-		RdMacroOption.lastIndex = i + 1;
-		const option = RdMacroOption.exec(body)?.[0];
-		if(option !== undefined) {
-			i += option.length;
-		}
-		for(let group = RdNonTextGroups.get(macro) ?? 0; group > 0; group--) {
-			const skipped = readGroupAfter(body, i + 1);
-			if(skipped === undefined) {
-				break;
-			}
-			i = skipped.end - 1;
-		}
-	}
-	return out.replace(/\s+/g, ' ').trim();
+		const args = n.args.slice(RdNonTextGroups.get(n.name) ?? 0).map(a => ` ${renderRd(a)} `).join('');
+		return RdEllipsisMacros.has(n.name) ? '...' + args : args;
+	}).join('');
+}
+
+/** Rd markup reduced to the text it renders: escapes resolved, markup macros dropped in favor of what they wrap, whitespace collapsed */
+function plainText(nodes: readonly RdNode[]): string {
+	return renderRd(nodes).replace(/\s+/g, ' ').trim();
 }
 
 /** `\arguments{ \item{a, b}{...} }` unfolded to one entry per argument name */
-function parseArguments(scan: RdScan, block: RdMacroUse | undefined): Map<string, string> {
+function parseArguments(block: RdMacroUse | undefined): Map<string, string> {
 	const args = new Map<string, string>();
-	for(const { spans: [names, description] } of usesOf(block?.args[0] ?? [], 'item')) {
-		const text = description === undefined ? '' : plainText(scan.text.slice(...description));
+	for(const { args: [names, description] } of usesOf(block?.args[0] ?? [], 'item')) {
+		const text = plainText(description ?? []);
 		/* `\item{x, y}{...}` documents both names with the one description */
-		for(const name of scan.text.slice(...names).split(',').map(n => plainText(n)).filter(n => n.length > 0)) {
+		for(const name of renderRd(names).split(',').map(n => n.replace(/\s+/g, ' ').trim()).filter(n => n.length > 0)) {
 			args.set(name, text);
 		}
 	}
@@ -671,18 +634,21 @@ function expandMacrosOnce(text: string, macros: RdMacros): string {
 /** Parses one `.Rd` manual page: `content` is the raw page, `fallbackName` the topic to assume when the page states no `\name{}` (usually the file's basename), and `macros` the package's own `\newcommand`s, so a page using them states what it renders. */
 export function parseRdPage(content: string, fallbackName = '', macros?: RdMacros): RdPage {
 	const scan = scanRd(content, { macros, lenient: true, specOf: n => n === 'usage' || n === 'examples' ? 'R' : n === 'item' ? 'Tt' : undefined });
-	const all = (macro: string): string[] => usesOf(scan.nodes, macro).map(use => scan.text.slice(...use.spans[0])).toArray();
-	const one = (macro: string): string | undefined => all(macro)[0];
-	const many = (macro: string): string[] => all(macro).map(plainText).filter(e => e.length > 0);
-	const [name, title, docType] = [one('name'), one('title'), one('docType')];
+	const all = (macro: string) => usesOf(scan.nodes, macro).toArray();
+	const one = (macro: string): string | undefined => {
+		const use = all(macro).at(0);
+		return use && plainText(use.args[0]);
+	};
+	const many = (macro: string): string[] => all(macro).map(use => plainText(use.args[0])).filter(e => e.length > 0);
+	const usage = all('usage').at(0);
 	return compactRecord({
-		name:      name === undefined ? fallbackName : plainText(name),
+		name:      one('name') ?? fallbackName,
 		aliases:   many('alias'),
 		keywords:  many('keyword'),
-		docType:   docType === undefined ? undefined : plainText(docType),
-		title:     title === undefined ? undefined : plainText(title),
-		usage:     parseUsage(one('usage')),
-		arguments: parseArguments(scan, usesOf(scan.nodes, 'arguments').find(() => true))
+		docType:   one('docType'),
+		title:     one('title'),
+		usage:     parseUsage(usage && scan.text.slice(...usage.spans[0])),
+		arguments: parseArguments(usesOf(scan.nodes, 'arguments').find(() => true))
 	});
 }
 

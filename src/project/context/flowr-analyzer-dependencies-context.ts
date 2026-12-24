@@ -129,8 +129,6 @@ interface ResolvedBefore {
 export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerContext<undefined, void, FlowrAnalyzerPackageVersionsPlugin> implements ReadOnlyFlowrAnalyzerDependenciesContext, InvalidationEventReceiver {
 	public readonly name = 'flowr-analyzer-dependencies-context';
 
-	public readonly functionsContext: FlowrAnalyzerFunctionsContext;
-
 	private dependencies:  Map<BrandedNamespace, Package> = new Map();
 	/** the dependencies no plugin read from a file, which outlive a change of the files */
 	private registered:    Package[] = [];
@@ -293,9 +291,8 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 		}
 	}
 
-	public constructor(functionsContext: FlowrAnalyzerFunctionsContext, plugins?: readonly FlowrAnalyzerPackageVersionsPlugin[]) {
+	public constructor(public readonly functionsContext: FlowrAnalyzerFunctionsContext, plugins?: readonly FlowrAnalyzerPackageVersionsPlugin[]) {
 		super(functionsContext.getAttachedContext(), FlowrAnalyzerPackageVersionsPlugin.defaultPlugin(), plugins);
-		this.functionsContext = functionsContext;
 	}
 
 	public resolveStaticDependencies(): void {

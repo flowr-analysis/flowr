@@ -88,12 +88,8 @@ export class FlowrAnalyzerMetaContext implements ReadOnlyFlowrAnalyzerMetaContex
 	private readonly fields = new Map<keyof ProjectMetaFields, { value: unknown, priority: MetaPriority, read?: boolean }>();
 	/** whether plugins contribute what they read from files, which is forgotten once the files change */
 	public readingFiles = false;
-	/** runs the plugins that contribute the metadata, as they only do so on demand */
-	private readonly ensureContributed: () => void;
-
-	constructor(ensureContributed: () => void = () => {}) {
-		this.ensureContributed = ensureContributed;
-	}
+	/** @param ensureContributed - runs the plugins that contribute the metadata, as they only do so on demand */
+	constructor(private readonly ensureContributed: () => void = () => {}) {}
 
 	public reset(): void {
 		this.fields.clear();

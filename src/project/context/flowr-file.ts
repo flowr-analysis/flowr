@@ -239,11 +239,8 @@ export class FlowrTextFile extends FlowrFile<string> {
  * These will be handled by the {@link FlowrAnalyzerDescriptionFilePlugin} (e.g., by using the {@link FlowrDescriptionFile#from} method decorator).
  */
 export class FlowrInlineTextFile extends FlowrFile<string> {
-	private contentStr: string;
-
-	constructor(path: PathLike, content: string, roles?: readonly FileRole[]) {
+	constructor(path: PathLike, private contentStr: string, roles?: readonly FileRole[]) {
 		super(path, roles);
-		this.contentStr = content;
 	}
 
 	public copy(): FlowrInlineTextFile {

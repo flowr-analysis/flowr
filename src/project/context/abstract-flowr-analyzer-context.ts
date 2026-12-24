@@ -14,13 +14,12 @@ export abstract class AbstractFlowrAnalyzerContext<In, Out, Plugin extends Flowr
 	public abstract readonly name: string;
 	/** The plugins registered for this context. These build the foundation for {@link applyPlugins}. */
 	protected readonly plugins: readonly Plugin[];
-	/** The linked full project context, allowing plugins to modify and access it. */
-	protected readonly ctx:     FlowrAnalyzerContext;
 
 	/** Creates a new context with the given project context, a default plugin (to be used when no other is registered) */
-	protected constructor(ctx: FlowrAnalyzerContext, defaultPlugin: Plugin, plugins?: readonly Plugin[]) {
+	protected constructor(
+		/** The linked full project context, allowing plugins to modify and access it. */
+		protected readonly ctx: FlowrAnalyzerContext, defaultPlugin: Plugin, plugins?: readonly Plugin[]) {
 		this.plugins = [...plugins ?? [], defaultPlugin];
-		this.ctx = ctx;
 	}
 
 	/** Run all registered plugins on the given args, please be aware that if they are async, it is up to you to await them. */

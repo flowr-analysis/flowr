@@ -104,23 +104,17 @@ export function rdExamples(rd: string): { code: string, lineOffset: number } | u
 		return undefined;
 	}
 	let body = rd.slice(open + 1, close);
-	/* drop \dontrun{...}, keeping its line breaks */
-	for(let at = body.search(/\\dontrun\s*\{/); at >= 0; at = body.search(/\\dontrun\s*\{/)) {
-		const o = body.indexOf('{', at);
-		const c = closingBrace(body, o);
-		if(c < 0) {
-			break;
+	/* drop \dontrun{...} keeping its line breaks, then unwrap the others keeping their content */
+	for(const [wrapper, keep] of [[/\\dontrun\s*\{/, false], [/\\(donttest|dontshow|testonly|dontdiff)\s*\{/, true]] as const) {
+		for(let m = wrapper.exec(body); m !== null; m = wrapper.exec(body)) {
+			const o = body.indexOf('{', m.index);
+			const c = closingBrace(body, o);
+			if(c < 0) {
+				break;
+			}
+			const left = keep ? body.slice(o + 1, c) : body.slice(m.index, c + 1).replace(/[^\n]/g, '');
+			body = body.slice(0, m.index) + left + body.slice(c + 1);
 		}
-		body = body.slice(0, at) + body.slice(at, c + 1).replace(/[^\n]/g, '') + body.slice(c + 1);
-	}
-	/* keep the content of the other wrappers, dropping the macro and its braces */
-	for(let m = /\\(donttest|dontshow|testonly|dontdiff)\s*\{/.exec(body); m !== null; m = /\\(donttest|dontshow|testonly|dontdiff)\s*\{/.exec(body)) {
-		const o = body.indexOf('{', m.index);
-		const c = closingBrace(body, o);
-		if(c < 0) {
-			break;
-		}
-		body = body.slice(0, m.index) + body.slice(o + 1, c) + body.slice(c + 1);
 	}
 	const code = body.split('\n').map(line => {
 		const comment = line.search(/(?<!\\)%/);

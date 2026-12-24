@@ -1,7 +1,6 @@
 import { type AutocompletablePaths,
 	type ValueAtPath,
 	type MergeableRecord,
-	deepMergeObject,
 	deepClonePreserveUnclonable,
 	isPlainObject,
 	getOnPath,
@@ -585,7 +584,7 @@ export const FlowrDefaultPlugins = [
 	'file:rprofile',
 ] satisfies ConfigPlugin<string>[];
 
-/** deep-merge two config overwrites with `own` winning; objects merge, arrays/scalars replace (matching {@link specialize}'s array-as-leaf treatment) */
+/** deep-merge two config overwrites (or a user config onto the defaults) with `own` winning; objects merge, arrays/scalars replace (matching {@link specialize}'s array-as-leaf treatment) */
 export function mergeOverwrite(parent: DeepPartial<FlowrConfig>, own: DeepPartial<FlowrConfig>): DeepPartial<FlowrConfig> {
 	const result: Record<string, unknown> = { ...parent };
 	for(const [key, value] of Object.entries(own)) {
@@ -628,27 +627,6 @@ function specialize(current: unknown, base: unknown, overwrite: unknown): unknow
 		return result;
 	}
 	return JSON.stringify(current) === JSON.stringify(base) ? overwrite : current;
-}
-
-/**
- * Merge a user config onto the defaults. Unlike {@link deepMergeObject}, an array in the user config replaces the
- * default one instead of being appended to it, so options such as `defaultPlugins` can be reduced and not just extended.
- */
-function mergeConfigOntoDefaults(base: FlowrConfig, addon: DeepPartial<FlowrConfig>): FlowrConfig {
-	function merge(b: unknown, a: unknown): unknown {
-		if(a === undefined) {
-			return b;
-		}
-		if(!isPlainObject(a) || !isPlainObject(b)) {
-			return a;
-		}
-		const out: Record<string, unknown> = { ...b };
-		for(const [key, value] of Object.entries(a)) {
-			out[key] = merge(out[key], value);
-		}
-		return out;
-	}
-	return merge(base, addon) as FlowrConfig;
 }
 
 /** The shortest start of `key` that none of its `siblings` share, which is how a path stays short and readable. */
@@ -1037,7 +1015,7 @@ export const FlowrConfig = {
 				// assign default values to all config options except for the specified ones
 				const defaults = FlowrConfig.default();
 				leafPaths(parsed).forEach(p => dropSpecialized(defaults, p, getOnPath(parsed, p.join('.'))));
-				return mergeConfigOntoDefaults(defaults, parsed);
+				return mergeOverwrite(defaults, parsed) as FlowrConfig;
 			} else {
 				log.error(`Failed to validate ${from}: ${validate.error.message}`);
 				return undefined;

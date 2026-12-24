@@ -939,7 +939,8 @@ function extractDataFlowGraph<OtherInfo>(
 	ctx.files.forgetConsideredFiles();
 	ctx.files.addConsideredFile(files[0].filePath ? files[0].filePath : FlowrFile.INLINE_PATH);
 
-	const instrumented = ctx.config.solver.instrument.dataflowExtractors?.(processors, ctx) ?? processors;
+	const configured = ctx.config.solver.instrument.dataflowExtractors?.(processors, ctx) ?? processors;
+	const instrumented = ctx.instrument?.(configured, ctx) ?? configured;
 	const base: DataflowProcessorInformationBase<OtherInfo & ParentInformation> = {
 		parser,
 		completeAst,

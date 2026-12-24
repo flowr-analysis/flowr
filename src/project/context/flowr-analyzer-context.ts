@@ -105,6 +105,8 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 	public readonly gas:   FlowrAnalyzerGasContext;
 	/** told what the analysis is busy with, e.g. to show it to the user */
 	public progress:       AnalysisProgressListener | undefined;
+	/** instruments the dataflow processors of this context only, on top of what the (possibly shared) config states */
+	public instrument:     FlowrConfig['solver']['instrument']['dataflowExtractors'];
 	private _analyzer:     FlowrAnalyzer | undefined;
 
 	public readonly plugins:    ReadonlyMap<PluginType, readonly FlowrAnalyzerPlugin[]>;

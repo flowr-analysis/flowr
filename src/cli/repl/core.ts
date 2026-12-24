@@ -408,9 +408,7 @@ async function runStatement(replOutput: ReplOutput, statement: string, analyzer:
 	};
 	const time = Date.now();
 	const heatMap = new Map<RType, number>();
-	if(analyzer.inspectContext().config.repl.dfProcessorHeat) {
-		analyzer.context().config.solver.instrument.dataflowExtractors = instrumentDataflowCount(heatMap, map => map.clear());
-	}
+	analyzer.context().instrument = analyzer.inspectContext().config.repl.dfProcessorHeat ? instrumentDataflowCount(heatMap, map => map.clear()) : undefined;
 	if(statement.startsWith(':')) {
 		const command = statement.slice(1).split(/\s/)[0].toLowerCase();
 		const bold = (s: string) => output.formatter.format(s, { style: FontStyles.Bold });

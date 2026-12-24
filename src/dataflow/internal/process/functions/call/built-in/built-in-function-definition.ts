@@ -984,7 +984,15 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 			s3Objects = own.objects;
 			treatAsS3 = true;
 		}
-		for(const method of internal.length === 0 ? [] : internal.flatMap(methodsIn(methodEnvironment())).filter(m => !definedLater(m.nodeId))) {
+		const runInside = internal.length === 0 ? [] : internal.flatMap(methodsIn(methodEnvironment())).filter(m => !definedLater(m.nodeId));
+		/* a call with a method among its targets no longer counts as one of the built-in alone, which works with its arguments still */
+		for(const arg of runInside.length === 0 ? [] : args) {
+			const reference = FunctionArgument.getReference(arg);
+			if(reference !== undefined) {
+				graph.addEdge(id, reference, EdgeType.Reads);
+			}
+		}
+		for(const method of runInside) {
 			graph.addEdge(id, method.nodeId, EdgeType.Reads);
 			for(const target of linkedFunctionIds(new Set([method.nodeId]), graph)) {
 				targets.add(target);

@@ -304,7 +304,8 @@ export function ambientAccessOfSymbol<OtherInfo>(res: DataflowInformation, symbo
 	/* a read may be the one forcing the promise, so what its code binds may be bound from here on (the first read forces it, so only maybe) */
 	let environment = accessed.environment;
 	for(const write of promises.flatMap(d => d.forcedWrites ?? [])) {
-		environment = REnvironment.define(write, false, environment, true);
+		/* a definition without control dependencies would replace the binding */
+		environment = REnvironment.define({ ...write, cds: write.cds ?? [] }, false, environment);
 	}
 	/* the promise runs in its environment as it is by now */
 	for(const { promise, holder } of promises.flatMap(d => d.forcedIn ?? [])) {

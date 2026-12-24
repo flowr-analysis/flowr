@@ -249,6 +249,9 @@ describe('eval checked against R', withTreeSitter(parser => {
 		['a name starting with a known piece', 'v7 <- 3\nz <- 4\nprint(eval(parse(text = paste0("v", format(7)))))', 'z <- 4'],
 		['a name ending with a known piece', 'k_n <- 3\nz <- 4\nprint(eval(parse(text = paste0(format("k"), "_n"))))', 'z <- 4'],
 		['a name in code held by a variable', 'b <- 3\nz <- 4\ncode <- paste("b +", format(1))\nprint(eval(parse(text = code)))', 'z <- 4'],
+		['the strings a loop runs over', 'a1 <- 1\na2 <- 2\nz <- 4\nfor(cd in c("y <- a1", "y <- a2")) eval(parse(text = cd))\nprint(y)', 'z <- 4'],
+		['a name pasted to the variable of a loop', 'a1 <- 1\nz <- 4\nv <- "a1"\nfor(n in v) eval(parse(text = paste("y <-", n)))\nprint(y)', 'z <- 4'],
+		['a format a loop runs over', 'a1 <- 1\na2 <- 2\nz <- 4\nfor(cd in sprintf("y <- a%d", c(1, 2))) eval(parse(text = cd))\nprint(y)', 'z <- 4'],
 		['a function named in unknown code', 'g <- function(x) x\nz <- 4\nprint(eval(parse(text = paste0("g(", format(1), ")"))))', 'z <- 4'],
 		['a name bound after the function evaluating it', 'f <- function() eval(parse(text = paste("b +", format(1))))\nb <- 3\nz <- 4\nprint(f())', 'z <- 4']
 	] as const) {

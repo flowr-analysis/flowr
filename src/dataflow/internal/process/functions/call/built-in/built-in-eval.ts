@@ -13,6 +13,7 @@ import {
 	EmptyArgument
 } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
+import { RForLoop } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
@@ -340,6 +341,7 @@ function resolveEvalToCode<OtherInfo>(evalArgument: RNode<OtherInfo & ParentInfo
 
 /** a piece of code that may be a name or, at the end of a string or if no name starts like it, a part of one */
 const NamePiece = /[\p{L}\p{N}._]+/gu;
+const FormatConversion = /%[-+ #0-9.*]*[a-zA-Z]/;
 
 /** The names that code flowR does not know may mention, by the strings it is made of: `b` for `paste("a <- b +", x)` and each bound name starting with `v` for `paste0("v", i)`. */
 function namesSpelledBy<OtherInfo>(code: RNode<OtherInfo & ParentInformation>, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, seen = new Set<NodeId>()): BrandedIdentifier[] {
@@ -349,20 +351,23 @@ function namesSpelledBy<OtherInfo>(code: RNode<OtherInfo & ParentInformation>, d
 		if(RSymbol.is(node) && !seen.has(node.info.id)) {
 			seen.add(node.info.id);
 			for(const def of Resolve.byName(node.content, data.environment) ?? []) {
-				const value = boundValueOf(def.nodeId, data);
+				const loop = data.completeAst.idMap.get(data.completeAst.idMap.get(def.nodeId)?.info.parent ?? '');
+				const value = RForLoop.is(loop) ? loop.vector : boundValueOf(def.nodeId, data);
 				for(const name of value === undefined ? [] : namesSpelledBy(value, data, seen)) {
 					names.add(name);
 				}
 			}
 		} else if(RString.is(node)) {
-			const text = node.content.str;
-			for(const { 0: piece, index } of text.matchAll(NamePiece)) {
-				const goesOn = index + piece.length === text.length;
-				const isRest = index === 0 && /^[\p{N}_.]/u.test(piece);
-				for(const name of goesOn || isRest ? bound.filter(b => (goesOn && b.startsWith(piece)) || (isRest && b.endsWith(piece))) : []) {
-					names.add(name);
+			/* what a conversion of `sprintf` puts in continues the name, as pasting does */
+			for(const text of node.content.str.split(FormatConversion)) {
+				for(const { 0: piece, index } of text.matchAll(NamePiece)) {
+					const goesOn = index + piece.length === text.length;
+					const isRest = index === 0 && /^[\p{N}_.]/u.test(piece);
+					for(const name of goesOn || isRest ? bound.filter(b => (goesOn && b.startsWith(piece)) || (isRest && b.endsWith(piece))) : []) {
+						names.add(name);
+					}
+					names.add(piece);
 				}
-				names.add(piece);
 			}
 		}
 		return false;

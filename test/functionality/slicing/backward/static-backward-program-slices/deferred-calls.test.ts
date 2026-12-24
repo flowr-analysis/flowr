@@ -153,6 +153,11 @@ describe('Order of side effects checked against R', withTreeSitter(parser => {
 		['a parameter of the callee of the promise', 'g <- function(y) y\ndelayedAssign("x", g(3))\ny <- 2\nprint(x)', 'y <- 2'],
 		['a recursive callee of the promise', 'y <- 1\ng <- function(n) if(n > 0) g(n - 1) else y\ndelayedAssign("x", g(2))\ny <- 2\nprint(x)'],
 		['a local of an unrelated function', 'y <- 1\ng <- function() y\nk <- function() { y <- 9; y }\ndelayedAssign("x", g())\nk()\nprint(x)', 'k()'],
+		['arguments of an applying call with a method of what it may run inside', 'max.cls <- function(...) 1\nx <- c(1, 2)\nr <- outer(x, x)\nprint(r)'],
+		['a function named to an applying call with such a method', 'max.cls <- function(...) 1\nadd <- function(a, b) a + b\nx <- c(1, 2)\nr <- Map("add", x, 1)\nprint(r)'],
+		['a write between two reads of a writing promise', 'y <- 1\ndelayedAssign("x", y <- 5)\nx\ny <- y + 100\nx\nprint(y)'],
+		['a write after a writing promise is read', 'y <- 1\ndelayedAssign("x", y <- 5)\nx\ny <- 100\nz <- x\nprint(y)'],
+		['a write after a promise assigning to the outside is read', 'y <- 1\ndelayedAssign("x", y <<- 7)\nf <- function() x\nf()\ny <- y + 100\nf()\nprint(y)'],
 		['a callee write before a lazy argument reading in a callee', 'y <- 1\ng <- function() y\ns <- function() y <<- 2\nf <- function(a) { s(); a }\nprint(f(g()))']
 	];
 	for(const [name, code, dropped] of cases) {

@@ -11,6 +11,7 @@ import { type DataflowGraphVertexArgument, type DataflowGraphVertexFunctionCall,
 import type { ControlDependency } from '../dataflow/info';
 import { OriginType } from '../dataflow/origin/dfg-get-origin';
 import { type NoInfo, RNode } from '../r-bridge/lang-4.x/ast/model/model';
+import { RFunctionDefinition } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RAccess } from '../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RBinaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
@@ -869,12 +870,21 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 		if(states.length === 0) {
 			return undefined;
 		}
-		const returned = AbstractDomain.joinAll(states);
-		if(known && values.length > 0) {
-			/* what the call is worth is what its function leaves behind at its exits */
-			returned.set(callId, AbstractDomain.joinAll(values));
+		if(!DfgVertex.hasOrigin(this.getDataflowGraph(callId), BuiltInProcName.Try)) {
+			const returned = AbstractDomain.joinAll(states);
+			if(known && values.length > 0) {
+				/* what the call is worth is what its function leaves behind at its exits */
+				returned.set(callId, AbstractDomain.joinAll(values));
+			}
+			return returned;
 		}
-		return returned;
+		/* a handler may not run, and the call is worth what its block is as well */
+		const handled = AbstractDomain.joinAll([outerState, ...states]);
+		const results = Dataflow.targetsOf(this.config.dfg, callId, EdgeType.Returns).map(id => this.getAbstractValue(id, undefined, handled));
+		if(results.length > 0 && results.every(isNotUndefined)) {
+			handled.set(callId, AbstractDomain.joinAll(results));
+		}
+		return handled;
 	}
 
 	/**
@@ -1099,9 +1109,15 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 		/*
 		 * A read with a single definition takes it whatever the control flow does. One with several only sees
 		 * those that can reach it: `x` within `for(i in 1:nrow(x)) x$a[i] <- 1` is a definition of the `x` in
-		 * the head of the loop, but the head runs before the body ever does.
+		 * the head of the loop, but the head runs before the body ever does. A body has no path back to its
+		 * callers, so this only tells definitions apart that share the function of the read.
 		 */
-		return origins.length > 1 ? origins.filter(origin => this.reachableSet(origin).has(nodeId)) : origins;
+		return origins.length > 1 ? origins.filter(origin => this.reachableSet(origin).has(nodeId) || this.enclosingFunction(origin) !== this.enclosingFunction(nodeId)) : origins;
+	}
+
+	private enclosingFunction(nodeId: NodeId): RNodeWithParent | undefined {
+		const { idMap } = this.config.normalizedAst;
+		return RNode.iterateParents(idMap.get(nodeId), idMap).find(RFunctionDefinition.is);
 	}
 
 	/** Everything the control flow may reach from a vertex, walked once per source and kept. */

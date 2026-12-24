@@ -23,6 +23,19 @@ describe('Taint Analysis Randomness', () => {
 		testRandomness('is.matrix type check is Deterministic', 'x <- is.matrix(y)', { '1@x': Deterministic });
 	});
 
+	describe('Condition handlers', () => {
+		testRandomness('the block may yield the result', 'x <- tryCatch(runif(1), error = function(e) seq_len(3))', { '1@x': Top });
+		testRandomness('all results agree', 'x <- tryCatch(seq_len(2), error = function(e) seq_len(3))', { '1@x': Deterministic });
+		testRandomness('only the handler yields the result of a failing block', 'x <- tryCatch(stop("a"), error = function(e) runif(1))', { '1@x': Random });
+		testRandomness('a calling handler yields no result', 'x <- withCallingHandlers(runif(1), warning = function(e) seq_len(3))', { '1@x': Random });
+		testRandomness('a handler may not run', 'x <- runif(1)\ntryCatch(foo(), error = function(e) x <<- seq_len(3))\ny <- x', { '3@y': Top });
+	});
+
+	describe('Definitions in called functions', () => {
+		testRandomness('a function may overwrite the value', 'x <- runif(1)\nf <- function() x <<- seq_len(3)\nif(u) f()\ny <- x', { '4@y': Top });
+		testRandomness('either outer definition is read', 'if(u) x <- runif(1) else x <- seq_len(3)\nf <- function() x\ny <- f()', { '3@y': Top });
+	});
+
 	describe('Random sources', () => {
 		testRandomness('runif is Random', 'x <- runif(5)', { '1@x': Random });
 		testRandomness('rnorm is Random', 'x <- rnorm(10)', { '1@x': Random });

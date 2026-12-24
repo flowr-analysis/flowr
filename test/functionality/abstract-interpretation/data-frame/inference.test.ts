@@ -523,6 +523,15 @@ print(result)
 			{ name: 'a function that creates a frame of its own' }
 		);
 
+		testShape(
+			`
+result <- tryCatch(data.frame(a = 1:3), error = function(e) data.frame(a = 1:2, b = 4:5))
+print(result)
+			`,
+			{ '2@result': { colnames: [['a'], ['b']], cols: [1, 2], rows: [2, 3] } },
+			{ name: 'a block with a handler yields either frame' }
+		);
+
 		/* an explicit return leaves with the shape it names */
 		testShape(
 			`

@@ -221,7 +221,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('a package the cell attaches may export what another cell attaches later', ['library(switchgrassGWAS)\nx <- c(1, 2) %>% sum()', 'library(dplyr)\ny <- x %>% mutate2()'], [[0, 1]], fakeSigDb({ dplyr: [expFn('%>%'), expFn('mutate')] }));
 		/* checked in R: the code eval runs binds a_n, which flowR cannot see */
 		test('evaluating code flowR cannot see may bind any name, by default only for the cell-order query', async() => {
-			const text = rmd(['x <- "a"', 'eval(parse(text = sprintf("%s_n = 1", x)))', 'print(a_n)']);
+			const text = rmd(['x <- "a"', 'eval(parse(text = sub("N", x, "N_n = 1")))', 'print(a_n)']);
 			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
 			/* off, as for the linter rules: the read of a_n surely lacks it, as in 2.17.18 */
 			assert.deepStrictEqual((await analyzeNotebook(analyzer))[2].lacks.map(n => n.name), ['a_n']);
@@ -230,6 +230,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			const off = (await analyzer.query([{ type: 'cell-order', evalBindsAny: false }]))['cell-order'].results[0];
 			assert.deepStrictEqual(off.lacking, [2]);
 		});
+		orders('evaluating formatted code binds the name it spells', ['x <- "a"', 'eval(parse(text = sprintf("%s_n = 1", x)))', 'print(a_n)'], [[0, 1, 2]]);
 		/* checked in R: load binds in the frame calling it, the global environment only if told so */
 		for(const loading of ['lapply(files, load, .GlobalEnv)', 'lapply(files, load, envir = globalenv())', 'invisible(sapply(files, function(f) load(f, envir = .GlobalEnv)))']) {
 			orders(`a load through the apply family may bind any name: ${loading}`, [`files <- file.path("data", c("a.rda", "b.rda"))\n${loading}`, 'student$x <- 1\ny <- nrow(student)'], [[0, 1]]);

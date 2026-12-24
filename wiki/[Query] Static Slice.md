@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-24, 18:31:43 UTC (v2.17.23), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-24, 19:45:45 UTC (v2.17.23), do not edit directly._
 <h2 id="Static Slice Query">Static Slice Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Slice the dataflow graph reducing the code to just the parts relevant for the given criteria (backward and forward).\
@@ -126,7 +126,7 @@ The following query types are no queries of their own. Each runs this query with
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/static-slice-query/static-slice-query-format.ts#L127"><code>StaticSliceQueryResult</code></a>:
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/static-slice-query/static-slice-query-format.ts#L120"><code>StaticSliceQueryResult</code></a>:
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -241,7 +241,7 @@ f(2)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **static-slice** (13 ms)\
+Query: **static-slice** (11 ms)\
 &nbsp;&nbsp;&nbsp;╰ Slice "3@b" \
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ Id List: {10, 5, 8, 7, 6, 1, 9}
 
@@ -259,6 +259,6 @@ Query: **static-slice** (13 ms)\
 
 <summary style="color:gray">Implementation Details</summary>
 
-The Static Slice Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/static-slice-query/static-slice-query-format.ts#L63"><code><span title="Execute static slice queries, catching duplicates with the same fingerprint">executeStaticSliceQuery</span></code></a>.
+The Static Slice Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/static-slice-query/static-slice-query-format.ts#L62"><code><span title="Execute static slice queries, catching duplicates with the same fingerprint">executeStaticSliceQuery</span></code></a>.
 
 </details>

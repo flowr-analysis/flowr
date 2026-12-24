@@ -95,6 +95,16 @@ describe('flowR linter', withTreeSitter(parser => {
 		], undefined, { addFiles });
 		/* If we use a relative path that is not valid, but we create a file of such a name within the script, and ignore case, we expect the linter to not report an issue */
 		assertLinter('write before ignore case', parser, 'write.csv("hello", "FiLe-missing.csv")\nread.csv("file-missing.csv")', 'file-path-validity', [], { totalReads: 1, totalUnknown: 0, totalWritesBeforeAlways: 1, totalValid: 0 }, { addFiles });
+		assertLinter('a write that may be skipped', parser, 'if(u) write.csv(d, "a.csv")\nread.csv("a.csv")', 'file-path-validity', [
+			{ certainty: LintingResultCertainty.Uncertain, filePath: 'a.csv', loc: [2, 1, 2, 17] }
+		]);
+		for(const [name, code] of [
+			['a write skipped only if the file is there', 'f <- "a.csv"\nif(!file.exists(f)) write.csv(d, f)\nread.csv(f)'],
+			['a write in either branch', 'if(u) write.csv(d, "a.csv") else write.csv(e, "a.csv")\nread.csv("a.csv")'],
+			['a write in the branch of the read', 'if(u) {\n  write.csv(d, "a.csv")\n  read.csv("a.csv")\n}']
+		] as const) {
+			assertLinter(name, parser, code, 'file-path-validity', []);
+		}
 		/* If the code that is supposed to write the file is never executed, we expect the linter to report an issue for the missing file */
 		assertLinter('write before never', parser, 'if(FALSE) { write.csv("hello", "file-missing.csv") }\nread.csv("file-missing.csv")', 'file-path-validity', [
 			{ certainty: LintingResultCertainty.Certain, filePath: 'file-missing.csv', loc: [2, 1, 2, 28] }

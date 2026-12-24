@@ -27,7 +27,6 @@ import { ProgramOrder } from '../../../../program-order';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { drawingWritesDevice, hiddenSideEffects, reachesBuiltInLate, readsOfHiddenBuiltIn, writesOfHiddenBuiltIn } from './built-in-ambient-state';
-import { partitionArray } from '../../../../../../util/collections/arrays';
 import { DefaultMap, getOrSet, memoize } from '../../../../../../util/collections/defaultmap';
 import { Dataflow } from '../../../../../graph/df-helper';
 import { type AmbientFamily, AmbientStateName, GraphicsDevices, OutputSinks } from '../../../../../environments/ambient-state-name';
@@ -225,7 +224,11 @@ function keepForcedBefore(graph: DataflowGraph, idMap: AstIdMap): (parameters: r
 			if(!RFunctionDefinition.is(definition)) {
 				continue;
 			}
-			const [own, captured] = partitionArray(Dataflow.sourcesOf(graph, parameter, EdgeType.Reads), r => RNode.strictlyEnclosingFunction(r, idMap) === fn);
+			const isCaptured = (read: NodeId) => RNode.strictlyEnclosingFunction(read, idMap) !== fn;
+			const reads = Dataflow.sourcesOf(graph, parameter, EdgeType.Reads);
+			const own = reads.filter(r => !isCaptured(r));
+			/* the default of a parameter a closure keeps reads this one just as late */
+			const captured = reads.filter(r => isCaptured(r) || definition.parameters.some(p => RNode.isWithin(r, p.info.id, idMap) && Dataflow.sourcesOf(graph, p.name.info.id, EdgeType.Reads).some(isCaptured)));
 			/* handed on (`function(w) mk(w)`, `function(x, y = x)`), whatever takes it forces and keeps it */
 			todo.push(...own.flatMap(r => [r, idMap.get(r)?.info.parent ?? r]).flatMap(r => Dataflow.targetsOf(graph, r, EdgeType.DefinesOnCall)),
 				...definition.parameters.filter(p => p.defaultValue !== undefined && own.some(r => RNode.isWithin(r, p.info.id, idMap))).map(p => p.name.info.id));

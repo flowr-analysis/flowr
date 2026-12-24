@@ -1361,7 +1361,11 @@ function linkLiftedReads(graph: DataflowGraph, lifted: [NodeId, IdentifierRefere
 				linkEarlierBindings(read.nodeId, Identifier.getName(read.name), call);
 				continue;
 			}
-			const found = Resolve.byNameAndType(read.name, environmentAt(call), read.type);
+			const environment = environmentAt(call);
+			const seenAt = Resolve.byNameAndType(read.name, environment, read.type);
+			/* a function made outside the frame of the call (`local(f())`) sees none of its bindings */
+			const seenOutside = environment.level === 0 ? undefined : Resolve.byNameAndType(read.name, { current: REnvironment.findGlobal(environment.current), level: 0 }, read.type);
+			const found = seenAt === undefined ? seenOutside : seenAt.concat(seenOutside ?? []);
 			const resolved = found && withoutExcludedMethods(read, found, graph, methodsOf);
 			const target = graph.getVertex(holder);
 			if(resolved === undefined && DfgVertex.isFunctionDefinition(target) && !target.subflow.in.some(r => r.nodeId === read.nodeId)) {

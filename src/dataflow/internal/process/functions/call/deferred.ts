@@ -74,6 +74,9 @@ function touchedWithin<Info>(expr: NodeId, idMap: AstIdMap<Info & ParentInformat
 			} else if(RFunctionCall.isNamed(inner)) {
 				callees.add(inner.functionName.info.id);
 				touched.push({ call: true, id: inner.info.id, name: Identifier.getName(inner.functionName.content) });
+			} else if(RFunctionCall.is(inner)) {
+				/* `(function() y)()` names nothing, but what it runs reads and writes */
+				touched.push({ call: true, id: inner.info.id, name: Identifier.getName(Identifier.make('')) });
 			} else if(RBinaryOp.is(inner) || RUnaryOp.is(inner) || RAccess.is(inner)) {
 				touched.push({ call: true, id: inner.info.id, name: Identifier.getName(Identifier.make(inner.operator)) });
 			} else if(RSymbol.is(inner) && !callees.has(inner.info.id)) {

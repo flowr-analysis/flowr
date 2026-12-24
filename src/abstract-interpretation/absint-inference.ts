@@ -1,4 +1,4 @@
-import { CfgEdge, CfgVertex, type ControlFlowInformation, NoNeighbors, type ReadOnlyControlFlowGraph } from '../control-flow/control-flow-graph';
+import { CfgEdge, CfgVertex, type ControlFlowInformation, NoNeighbors } from '../control-flow/control-flow-graph';
 import { UnsupportedFunctions } from './unsupported-functions';
 import { type OnCall, SemanticCfgGuidedVisitor, type SemanticCfgGuidedVisitorConfiguration } from '../control-flow/semantic-cfg-guided-visitor';
 import { visitCfgInOrder } from '../control-flow/simple-visitor';
@@ -30,6 +30,8 @@ import { RoleInParent } from '../r-bridge/lang-4.x/ast/model/processing/role';
 import { type RNull, RFalse, RTrue } from '../r-bridge/lang-4.x/convert-values';
 import { Bottom } from './domains/lattice';
 import { guard, isNotUndefined } from '../util/assert';
+import { getOrSet } from '../util/collections/defaultmap';
+import { UniquePriorityQueue } from '../util/collections/priority-queue';
 import { Record } from '../util/record';
 import type { AbsintContext, AbstractSemantics } from './abstract-semantics';
 import { AbstractDomain, type AnyAbstractDomain } from './domains/abstract-domain';
@@ -79,20 +81,8 @@ export interface AbsintPredecessor {
 	readonly branch?: ControlDependency;
 }
 
-/** One step of the search for back edges: a vertex, and the successors of it that are still to be looked at. */
-interface WideningSearchStep {
-	readonly node:       NodeId;
-	readonly successors: readonly NodeId[];
-	/** the successor to continue with */
-	at:                  number;
-}
-
-function stepFrom(graph: ReadOnlyControlFlowGraph, node: NodeId): WideningSearchStep {
-	return { node, successors: [...graph.successors(node)], at: 0 };
-}
-
 /**
- * What a function run read: per input the value it had, and whether it was assigned, bottom, and how often visited.
+ * What a function run read: per input the value it had, and whether it was assigned, bottom, and how often a loop came back to it.
  * The status is part of the key as it decides which definitions a read sees and when a loop widens.
  */
 interface SummaryKey {
@@ -140,17 +130,17 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 	/** The current abstract state domain at the currently processed AST node. */
 	protected currentState: MultiValueStateDomain<Partial<Domains>>;
 
-	/** The current worklist stack of next vertex IDs to visit. */
-	private stack: NodeId[] = [];
+	/** The place of each vertex in a depth-first postorder: loops aside, a vertex has a higher one than all it leads to. */
+	private readonly postorder: Map<NodeId, number> = new Map();
 
 	/** The cached abstract interpretation contexts of the abstract domains of the analysis (see {@link getContext}). */
 	private readonly contexts: Map<keyof Domains, AbsintContext<StateDomain<Domains[keyof Domains]>>> = new Map();
 
 	/**
-	 * The nodes a back edge of the control flow graph leads to, computed on demand.
+	 * The nodes a back edge of the control flow graph leads to, found with the {@link postorder}.
 	 * @see {@link AbstractInterpreter#isWideningPoint|isWideningPoint()}
 	 */
-	private wideningPoints: ReadonlySet<NodeId> | undefined;
+	private readonly wideningPoints: Set<NodeId> = new Set();
 
 	/**
 	 * What leads to a vertex, without the call a body was entered from.
@@ -417,22 +407,53 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 		this.inputsOf.clear();
 	}
 
+	/**
+	 * Visits a vertex after all that lead to it, loops aside: going depth-first visits what follows a branch again
+	 * for each way through it, so `n` branches in a row took `2^n` visits.
+	 */
 	protected override startVisitor(start: readonly NodeId[]): void {
-		this.stack = Array.from(start);
-		const queued = new Set(this.stack);
-
-		for(let current = this.stack.pop(); current !== undefined; current = this.stack.pop()) {
-			queued.delete(current);
-
-			if(!this.visitNode(current)) {
-				continue;
+		this.number(start);
+		const { graph } = this.config.controlFlow;
+		const queue = new UniquePriorityQueue<NodeId>();
+		const push = (node: NodeId) => queue.push(this.postorder.get(node) ?? -1, node);
+		for(const first of start) {
+			push(first);
+		}
+		for(let current = queue.pop(); current !== undefined; current = queue.pop()) {
+			if(this.visitNode(current)) {
+				for(const next of graph.successors(current)) {
+					push(next);
+				}
 			}
-			const successors = [...this.config.controlFlow.graph.successors(current)].reverse();
+		}
+	}
 
-			for(const next of successors) {
-				if(!queued.has(next)) {  // prevent double entries in working list
-					queued.add(next);
-					this.stack.push(next);
+	/** Gives every vertex that can be reached from `start` its place in the {@link postorder}, and collects the {@link wideningPoints} on the way. */
+	private number(start: readonly NodeId[]): void {
+		const { graph } = this.config.controlFlow;
+		const open: { readonly node: NodeId, readonly successors: NodeId[] }[] = [];
+		const entered = new Set<NodeId>();
+		const enter = (node: NodeId) => {
+			if(this.postorder.has(node)) {
+				return;
+			} else if(entered.has(node)) {
+				/* the path leads back to a node it already runs through, so this is where the loop closes */
+				this.wideningPoints.add(node);
+				return;
+			}
+			entered.add(node);
+			/* taken from the end, so what comes first (the body of a loop) gets the higher place */
+			open.push({ node, successors: [...graph.successors(node)] });
+		};
+		for(const first of start) {
+			enter(first);
+			for(let top = open.at(-1); top !== undefined; top = open.at(-1)) {
+				const next = top.successors.pop();
+				if(next !== undefined) {
+					enter(next);
+				} else {
+					this.postorder.set(top.node, this.postorder.size);
+					open.pop();
 				}
 			}
 		}
@@ -803,9 +824,7 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 				tried.add(def);
 				progress = true;
 				this.enteredFrom.set(entry, def);
-				const outerStack = this.stack;
 				this.startVisitor([entry]);
-				this.stack = outerStack;
 				this.enteredFrom.delete(entry);
 			}
 		}
@@ -917,6 +936,8 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 		const counts = this.regionVisits(entry);
 		let settled: MultiValueDomain<Partial<Domains>> | undefined = undefined;
 		let bound: (MultiValueDomain<Partial<Domains>> | undefined)[] | undefined = undefined;
+		let key: SummaryKey | undefined = undefined;
+		let before: ReadonlyMap<NodeId, MultiValueDomain<Partial<Domains>>> = new Map();
 
 		for(let round = 0; ; round++) {
 			/* the parameters are the definition's own, so they are bound in a state of its own */
@@ -937,24 +958,26 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 			const handed = this.parameterValues(def);
 			this.trace.set(callId, inner);
 
-			const key = round === 0 ? this.summaryKey(def, inner) : undefined;
-			const known = key === undefined ? undefined : this.summaries.get(def)?.find(s => s.key.status === key.status && sameValues(s.key.values, key.values));
-			if(known !== undefined) {
-				return { states: known.exits.map(exit => applyExit(inner, exit)), value: known.value };
+			if(round === 0) {
+				key = this.summaryKey(def, inner);
+				const known = this.knownRun(def, key);
+				if(known !== undefined) {
+					return { states: known.exits.map(exit => applyExit(inner, exit)), value: known.value };
+				} else if(key !== undefined && inner.value !== Bottom) {
+					before = new Map(inner.value);
+				}
 			}
-			const before = key === undefined ? undefined : new Map(inner.value === Bottom ? [] : inner.value);
-			const recursiveCallCount = this.recursiveCalls.size;
 			this.enteredFrom.set(entry, callId);
 
 			/* what a recursive call is worth is no part of the state, so the traversal has to be made to re-read */
-			if(round > 0) {
-				for(const id of this.reachableSet(entry)) {
-					this.lastState.delete(id);
+			for(const id of this.reachableSet(entry)) {
+				this.lastState.delete(id);
+				if(round === 0 && this.trace.get(id) !== inner) {
+					/* a loop must not be entered with what it left behind for an earlier call */
+					this.trace.delete(id);
 				}
 			}
-			const outerStack = this.stack;
 			this.startVisitor([entry]);
-			this.stack = outerStack;
 			this.enteredFrom.delete(entry);
 
 			const states: MultiValueStateDomain<Partial<Domains>>[] = [];
@@ -976,17 +999,11 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 			}
 			const left = complete && exits.length > 0 ? AbstractDomain.joinAll(exits) : undefined;
 
-			if(!this.recursive.has(def)) {
+			if(!this.recursive.has(def) || left === undefined) {
+				/* one way out of a recursion saying nothing, neither does the recursion */
 				this.restoreVisits(counts);
-				if(key !== undefined && before !== undefined && this.recursiveCalls.size === recursiveCallCount) {
-					const summary = { key, exits: states.map(state => exitDelta(before, state)), value: left };
-					this.summaries.set(def, [...this.summaries.get(def) ?? [], summary]);
-				}
+				this.keepRun(def, key, before, states, left);
 				return { states, value: left };
-			} else if(left === undefined) {
-				/* one way out of the recursion says nothing, so neither does the recursion */
-				this.restoreVisits(counts);
-				return { states, value: undefined };
 			}
 			/* widening bounds the rounds, the same way it bounds the rounds of a loop */
 			const next: MultiValueDomain<Partial<Domains>> = settled !== undefined && round >= threshold ? settled.widen(left) : left;
@@ -998,23 +1015,36 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 
 			if(!moved) {
 				this.restoreVisits(counts);
+				this.keepRun(def, key, before, states, settled);
 				return { states, value: settled };
 			}
 		}
 	}
 
-	/** What a run of `def` starting in `state` reads, `undefined` if the run depends on a recursion and must not be reused. */
+	/** An earlier run of the definition that read the same. */
+	private knownRun(def: NodeId, key: SummaryKey | undefined): FunctionSummary<Domains> | undefined {
+		return key && this.summaries.get(def)?.find(s => s.key.status === key.status && sameValues(s.key.values, key.values));
+	}
+
+	/** Keeps a run that started with the values `before` for the calls that read the same, unless it has no key. */
+	private keepRun(def: NodeId, key: SummaryKey | undefined, before: ReadonlyMap<NodeId, MultiValueDomain<Partial<Domains>>>, states: readonly MultiValueStateDomain<Partial<Domains>>[], value: MultiValueDomain<Partial<Domains>> | undefined): void {
+		if(key !== undefined) {
+			getOrSet(this.summaries, def, () => []).push({ key, exits: states.map(state => exitDelta(before, state)), value });
+		}
+	}
+
+	/** What a run of `def` starting in `state` reads, `undefined` if it leads back into a definition still running and must not be reused. */
 	private summaryKey(def: NodeId, state: MultiValueStateDomain<Partial<Domains>>): SummaryKey | undefined {
 		if(state.isBottom()) {
 			return undefined;
 		}
 		const inputs = this.inputs(def);
-		if(inputs.some(id => this.recursiveCalls.has(id))) {
+		if(inputs.some(id => id !== def && this.running.has(id))) {
 			return undefined;
 		}
 		const status = inputs.map(id => {
 			const traced = this.trace.get(id);
-			return `${traced === undefined ? 0 : this.unassigned.has(id) ? 2 : traced.isBottom() ? 3 : 1}${this.visited.get(id) ?? ''}`;
+			return `${traced === undefined ? 0 : this.unassigned.has(id) ? 2 : traced.isBottom() ? 3 : 1}${this.isWideningPoint(id) ? this.visited.get(id) ?? '' : ''}`;
 		}).join(',');
 		return { values: inputs.map(id => state.get(id)), status };
 	}
@@ -1165,56 +1195,7 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 	 * the condition of a `while`, the binding of a `for`, or the first statement of a `repeat`.
 	 */
 	protected isWideningPoint(nodeId: NodeId): boolean {
-		this.wideningPoints ??= this.findWideningPoints();
 		return this.wideningPoints.has(nodeId);
-	}
-
-	/** The targets of the back edges of the control flow graph, found with one depth-first search. */
-	private findWideningPoints(): ReadonlySet<NodeId> {
-		const graph = this.config.controlFlow.graph;
-		const heads = new Set<NodeId>();
-		const onPath = new Set<NodeId>();
-		const done = new Set<NodeId>();
-
-		for(const start of this.startingPoints()) {
-			if(done.has(start)) {
-				continue;
-			}
-			const stack: WideningSearchStep[] = [stepFrom(graph, start)];
-			onPath.add(start);
-
-			while(stack.length > 0) {
-				const step = stack[stack.length - 1];
-
-				if(step.at >= step.successors.length) {
-					onPath.delete(step.node);
-					done.add(step.node);
-					stack.pop();
-					continue;
-				}
-				const next = step.successors[step.at++];
-
-				if(onPath.has(next)) {
-					/* the path leads back to a node it already runs through, so this is where the loop closes */
-					heads.add(next);
-				} else if(!done.has(next)) {
-					onPath.add(next);
-					stack.push(stepFrom(graph, next));
-				}
-			}
-		}
-		return heads;
-	}
-
-	/** Everywhere the control flow may start: the program itself, and every function body, as nothing flows into one. */
-	private startingPoints(): NodeId[] {
-		const graph = this.config.controlFlow.graph;
-		const starts = [...this.config.controlFlow.entryPoints];
-		/* asking the control flow for all of its vertices copies it out of the dataflow graph, which already has them */
-		for(const [id] of this.config.dfg.verticesOfType(VertexType.FunctionDefinition)) {
-			starts.push(...graph.childrenOf(id) ?? NoNeighbors);
-		}
-		return starts;
 	}
 
 	/**

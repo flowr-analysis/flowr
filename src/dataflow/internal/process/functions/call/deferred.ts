@@ -33,6 +33,8 @@ export interface ForceSites {
 		before?: ReadonlySet<NodeId>, after?: ReadonlySet<NodeId>, always?: Map<NodeId, boolean>, seen?: WeakMap<NodesByName, Map<BrandedIdentifier, readonly NodeId[]>>, reached?: WeakMap<NodesByName, Map<BrandedIdentifier, readonly NodeId[]>>,
 		/** the captures evaluated elsewhere that were linked with these sites already, the same for every call handing one on */
 		linked?: Set<NodeId>
+		/** the functions run by what these sites force whose free reads are linked already */
+		run?:    WeakMap<NodesByName, Set<NodeId>>
 	}
 }
 
@@ -124,11 +126,15 @@ function calledBy(graph: DataflowGraph, id: NodeId): readonly Required<DataflowG
 	return [...getAllLinkedFunctionDefinitions(new Set(callees.length > 0 ? callees : Dataflow.nameReadsOf(id, graph)), graph)[0]];
 }
 
-/** The variables the functions, and whatever they call, read from outside, each with the function reading it: a deferred call reads them when it is forced. */
-function freeReadsOf(graph: DataflowGraph, functions: Iterable<Required<DataflowGraphVertexFunctionDefinition>>, called: NameIndex['called']): (readonly [NodeId, NodeId])[] {
+/** The variables the functions, and whatever they call, read from outside, each with the function reading it: a deferred call reads them when it is forced. Leaves out the functions in `done`, and adds those it met. */
+function freeReadsOf(graph: DataflowGraph, functions: Iterable<Required<DataflowGraphVertexFunctionDefinition>>, called: NameIndex['called'], done = new Set<NodeId>()): (readonly [NodeId, NodeId])[] {
 	const reads: (readonly [NodeId, NodeId])[] = [];
 	const todo = new Set(functions);
 	for(const { id, subflow } of todo) {
+		if(done.has(id)) {
+			continue;
+		}
+		done.add(id);
 		const local = (target: NodeId) => subflow.graph.has(target);
 		for(const node of subflow.graph) {
 			const vertex = graph.getVertex(node);
@@ -301,7 +307,7 @@ export const Deferred = {
 					}
 				}
 			} else {
-				const seen = inCallerFrame ? getOrSet(visible, name, () => (index.definitions.get(name) ?? []).filter(d => seenByAForce(d) && visibleFrom(expr, d, graph, idMap))) : seenByAForceNamed(name);
+				const seen = inCallerFrame ? getOrSet(visible, name, () => seenByAForceNamed(name).filter(d => visibleFrom(expr, d, graph, idMap))) : seenByAForceNamed(name);
 				for(const definition of seen) {
 					graph.addEdge(node, definition, EdgeType.Reads);
 				}
@@ -312,7 +318,8 @@ export const Deferred = {
 			}
 		}
 		/* the callees read where they are forced too, with what is written until then */
-		for(const [read, fn] of forces === undefined ? [] : freeReadsOf(graph, within.flatMap(([node, , writes]) => writes ? [] : index.called(node)), index.called)) {
+		const run = getOrSet(reach.run ??= new WeakMap(), index.definitions, () => new Set<NodeId>());
+		for(const [read, fn] of forces === undefined ? [] : freeReadsOf(graph, within.flatMap(([node, , writes]) => writes ? [] : index.called(node)), index.called, run)) {
 			const readName = Identifier.getName(Identifier.make(NodeId.recoverBareName(read, idMap) ?? ''));
 			for(const definition of seenByAForceNamed(readName).filter(d => visibleFrom(fn, d, graph, idMap))) {
 				graph.addEdge(read, definition, EdgeType.Reads);

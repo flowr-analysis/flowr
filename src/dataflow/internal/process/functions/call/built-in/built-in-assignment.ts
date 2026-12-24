@@ -896,6 +896,7 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 	const forcedReads = quoteSource ? uniqueArray([...sourceArg.in, ...sourceArg.unknownReferences].map(r => r.name).filter(AmbientStateName.is)) : [];
 	/* what the promise binds once forced, which plain reads of the variables cannot see until the promise is linked to where it is forced */
 	const forcedWrites = quoteSource ? sourceArg.out.filter((w): w is NamedInGraphIdentifierDefinition => isInGraphDefinition(w as IdentifierDefinition) && w.name !== undefined && !AmbientStateName.is(Identifier.getName(w.name))) : [];
+	const forcedOver = forcedWrites.flatMap(w => Resolve.byName(w.name, data.environment)?.map(d => d.nodeId) ?? []);
 	/* and how it leaves the function it runs in, where it is forced */
 	const forcedExits = quoteSource ? sourceArg.exitPoints.filter(e => e.type !== ExitPointType.Default) : [];
 	const evalEnv = quoteSource ? Deferred.evalEnvOf(data.completeAst.idMap.get(rootId)) : undefined;
@@ -909,7 +910,7 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 		[information.environment, envState] = identifyElements(information.environment, envState, rootId);
 	}
 	const tracked = envState ? { envState, envId, ...frame !== undefined || setsFrame || copied?.closureFrame ? { closureFrame: true } as const : {} } : returnsEnvState ? { returnsEnvState } : envId === undefined ? {} : { envId };
-	const writeNodes = written.map(w => ({ ...w, ...tracked, ...handsBack === undefined ? {} : { handsBack }, ...forces.length > 0 ? { forces } : {}, ...forcedReads.length > 0 ? { forcedReads } : {}, ...forcedWrites.length > 0 ? { forcedWrites } : {}, ...forcedExits.length > 0 ? { forcedExits } : {}, ...forcedIn === undefined ? {} : { forcedIn } }));
+	const writeNodes = written.map(w => ({ ...w, ...tracked, ...handsBack === undefined ? {} : { handsBack }, ...forces.length > 0 ? { forces } : {}, ...forcedReads.length > 0 ? { forcedReads } : {}, ...forcedWrites.length > 0 ? { forcedWrites, forcedOver } : {}, ...forcedExits.length > 0 ? { forcedExits } : {}, ...forcedIn === undefined ? {} : { forcedIn } }));
 
 	if(writeNodes.length !== 1) {
 		lazyLog(log, 'warn', () => `Unexpected write number in assignment: ${JSON.stringify(writeNodes)}`);

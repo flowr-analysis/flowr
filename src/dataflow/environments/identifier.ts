@@ -366,6 +366,8 @@ export interface InGraphIdentifierDefinition extends IdentifierReference {
 	readonly forces?:          readonly AmbientStateName[]
 	/** The variables forcing the promise this identifier binds (`delayedAssign("y", x <- TRUE)`) may write, which a read of it may define. */
 	readonly forcedWrites?:    readonly NamedInGraphIdentifierDefinition[]
+	/** What the names in {@link forcedWrites} were bound to when the promise was. */
+	readonly forcedOver?:      readonly NodeId[]
 	/** How forcing the promise this identifier binds may leave the function, `delayedAssign("p", return(1))` returning from it, which a read of it may do. */
 	readonly forcedExits?:     readonly ExitPoint[]
 	/** The ambient state forcing the promise this identifier binds reads, which it reads where it is forced. */

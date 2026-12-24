@@ -301,11 +301,13 @@ export function ambientAccessOfSymbol<OtherInfo>(res: DataflowInformation, symbo
 	const promises = definitions.filter(isInGraphDefinition);
 	const reads = uniqueArrayMerge(ambientReadsOfSymbol(symbol, data, forcing), promises.flatMap(d => d.forcedReads ?? []));
 	const accessed = withAccess(res, symbol.info.id, data, reads, promises.flatMap(d => d.forces ?? []).map(maybe));
-	/* a read may be the one forcing the promise, so what its code binds may be bound from here on (the first read forces it, so only maybe) */
+	/* what the promise binds holds from here on, unless a read before may have forced it and something else bound the name since */
 	let environment = accessed.environment;
-	for(const write of promises.flatMap(d => d.forcedWrites ?? [])) {
-		/* a definition without control dependencies would replace the binding */
-		environment = REnvironment.define({ ...write, cds: write.cds ?? [] }, false, environment);
+	for(const { forcedWrites = [], forcedOver = [] } of promises) {
+		for(const write of forcedWrites) {
+			const isLatest = (Resolve.byName(write.name, environment) ?? []).every(d => d.nodeId === write.nodeId || forcedOver.includes(d.nodeId));
+			environment = REnvironment.define(isLatest ? write : { ...write, cds: write.cds ?? [] }, false, environment);
+		}
 	}
 	/* the promise runs in its environment as it is by now */
 	for(const { promise, holder } of promises.flatMap(d => d.forcedIn ?? [])) {

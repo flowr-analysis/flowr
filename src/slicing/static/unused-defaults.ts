@@ -156,8 +156,11 @@ export class UnusedDefaults {
 	/** Whether the argument is `...`, or the list `do.call(f, l)` hands on without telling what it holds. */
 	private standsForMany(call: NodeId, arg: NodeId | undefined): boolean {
 		const node = arg === undefined ? undefined : this.idMap.get(arg);
-		return RSymbol.is(node) && node.content === DotsParameterName || arg !== undefined && Dataflow.sourcesOf(this.graph, call, EdgeType.Returns)
-			.some(by => DfgVertex.hasOrigin(this.graph.getVertex(by), BuiltInProcName.Apply) && Dataflow.hasEdge(this.graph, by, arg, EdgeType.Argument));
+		return RSymbol.is(node) && node.content === DotsParameterName || arg !== undefined && Dataflow.sourcesOf(this.graph, call, EdgeType.Returns).some(by => {
+			const applying = this.graph.getVertex(by);
+			return DfgVertex.isFunctionCall(applying) && DfgVertex.hasOrigin(applying, BuiltInProcName.Apply)
+				&& applying.args.some(a => FunctionArgument.isNotEmpty(a) && ((FunctionArgument.getReference(a) === arg || Dataflow.hasEdge(this.graph, a.nodeId, arg, EdgeType.Reads))));
+		});
 	}
 
 	/** The defaults of `fn`, none if it may evaluate them without reading their parameter. */

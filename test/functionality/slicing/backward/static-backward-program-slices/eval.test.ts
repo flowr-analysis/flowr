@@ -219,4 +219,13 @@ describe('eval checked against R', withTreeSitter(parser => {
 	assertSliceMatchesR(parser, 'a name pasted twice has one value', 'ab <- 1\nif(length(commandArgs()) > 99) k <- "a" else k <- "b"\neval(parse(text = paste0(k, k, " <- 9")))\nprint(ab)', { dropped: 'eval' });
 	const digits = ['p', 'q', 'r', 's', 't', 'u', 'v'];
 	assertSliceMatchesR(parser, 'more pasted programs than can be read may write anything', `${digits.map(d => `if(length(commandArgs()) > 99) ${d} <- "a" else ${d} <- "b"`).join('\n')}\nbbbbbbb <- 1\neval(parse(text = paste0(${digits.join(', ')}, " <- 9")))\nprint(bbbbbbb)`);
+	for(const [name, code] of [
+		['a pasted number', 'f <- function(x) x + 1\neval(parse(text = paste0("a <- f(", 3, ")")))\nprint(a)'],
+		['a pasted logical', 'k <- 4\nu <- TRUE\neval(parse(text = paste("a <- if(", u, ") k")))\nprint(a)'],
+		['numbers of a loop pasted into names', 'x3 <- 5\nfor(i in 1:3) eval(parse(text = paste0("y", i, " <- i + x3")))\nprint(y2)'],
+		['a number held by a name', 'v2 <- 7\nk <- 2\nprint(eval(parse(text = paste0("v", k))))'],
+		['a pasted vector of numbers', 'b2 <- 7\neval(parse(text = paste0("a", 1:2, " <- b2")))\nprint(a2)']
+	] as const) {
+		assertSliceMatchesR(parser, name, code);
+	}
 }));

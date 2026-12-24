@@ -36,7 +36,8 @@ import { evaluateInEnvir, keepReturnsInEval, literalFrameOf } from './built-in-l
 import { REnvironment } from '../../../../../environments/environment';
 import { CapturingCalls } from '../quoted';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
-import { RValue } from '../../../../../eval/values/r-value';
+import { onlyLiterals } from '../../../../../eval/resolve/resolve';
+import { isValue, RValue } from '../../../../../eval/values/r-value';
 import { RAccess } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { synthesizedTargetId } from './built-in-get';
@@ -352,6 +353,13 @@ function getAsString<OtherInfo>(val: RNode<ParentInformation> | undefined, data:
 	return undefined;
 }
 
+/** The strings an argument of `paste` may stand for, those of the elements of a vector included. */
+function pastedStringsOf<OtherInfo>(val: RNode<ParentInformation> | undefined, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): string[] | undefined {
+	const values = val !== undefined && (RSymbol.is(val) || onlyLiterals(val)) ? NodeValue.setOf(val.info.id, data)?.elements : undefined;
+	const pasted = values?.flatMap(v => v.type === 'vector' && isValue(v.elements) ? v.elements : [v]).map(RValue.pastedOf);
+	return pasted === undefined || pasted.length === 0 || pasted.some(isUndefined) ? undefined : uniqueArray(pasted as string[]);
+}
+
 /** what `paste` takes besides the strings to paste */
 const PasteOptions: ReadonlySet<BrandedIdentifier> = new Set(['sep', 'collapse', 'recycle0']);
 
@@ -374,7 +382,7 @@ function handlePaste<OtherInfo>(args: readonly PotentiallyEmptyRArgument<ParentI
 		.map(v => (v as RArgument<ParentInformation>).value);
 	/* a name holds the same value wherever the call mentions it, so each is chosen only once */
 	const chosen = uniqueArrayBy(parts, p => p?.lexeme);
-	const choices = chosen.map(p => getAsString(p, data));
+	const choices = chosen.map(p => pastedStringsOf(p, data));
 	if(choices.some(isUndefined) || (choices as string[][]).reduce((n, c) => n * c.length, sepDefault.length) > MaxPastedStrings) {
 		return undefined;
 	}

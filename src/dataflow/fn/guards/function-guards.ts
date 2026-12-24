@@ -1387,6 +1387,8 @@ interface RunOrder {
 	readonly exitStep:          (exit: NodeId) => PathStep
 	/** those of the `candidates` that may run before `node`, see {@link happensBeforeEach} */
 	readonly before:            (candidates: ReadonlySet<NodeId>, node: NodeId) => NodeId[]
+	/** the variables the code of a branch defines, without those of the functions in it, see {@link untaken} */
+	readonly definedIn:         (branch: RNodeWithParent) => readonly NodeId[]
 }
 
 /** The ways each node of every body of the graph is reached, worked out once per run, see {@link BranchPaths}. */
@@ -1512,15 +1514,13 @@ function switchStep(this: void, node: RFunctionCall<ParentInformation>, entered:
 }
 
 /** The definitions in what a branch on the path did not take: the other branch of an `if`. */
-function untaken(this: void, steps: readonly BranchStep[], state: GuardState): Set<NodeId> {
+function untaken(this: void, steps: readonly BranchStep[], run: Run): Set<NodeId> {
 	const skips = new Set<NodeId>();
 	for(const { cause, when } of steps) {
-		const construct = nodeOf(cause, state);
+		const construct = nodeOf(cause, run.state);
 		const other = RIfThenElse.is(construct) ? (when ? construct.otherwise : construct.then) : undefined;
-		for(const id of other === undefined ? [] : RNode.collectAllIdsWithStop(other, n => RFunctionDefinition.is(n))) {
-			if(DfgVertex.isVariableDefinition(state.graph.getVertex(id))) {
-				skips.add(id);
-			}
+		if(other !== undefined) {
+			(run.order as RunOrder).definedIn(other).forEach(id => skips.add(id));
 		}
 	}
 	return skips;
@@ -1565,13 +1565,13 @@ function statesCondition(this: void, cause: NodeId, run: Run): boolean {
 function stepsTo(this: void, node: RNodeWithParent, run: Run): { readonly path: Path, readonly skips: ReadonlySet<NodeId> }[] | undefined {
 	const { state, scope } = run;
 	/* a branch defining something is one a read after it may see either way, see {@link untaken} */
-	const found = branchPathsOf(state).pathsTo(scope.vertex.id, node.info.id, cause => untaken([{ cause, when: true }, { cause, when: false }], state).size === 0 || !statesCondition(cause, run));
+	const found = branchPathsOf(state).pathsTo(scope.vertex.id, node.info.id, cause => untaken([{ cause, when: true }, { cause, when: false }], run).size === 0 || !statesCondition(cause, run));
 	/* what runs in the body of a loop runs any number of times, so nothing is known of how it is reached */
 	const looped = inLoopOf(node, run);
 	/* what flowR cannot tell how it is reached is reached in a way nothing is known of */
 	return (found ?? [[]]).map(steps => {
 		const sorted = steps.toSorted((a, b) => positionOf(a.cause, state) - positionOf(b.cause, state));
-		const skips = untaken(sorted, state);
+		const skips = untaken(sorted, run);
 		scope.skips = skips;
 		const path = sorted.map(step => stepOf(step, node, run)).filter(isNotUndefined).concat(looped || found === undefined ? [UnknownStep] : []);
 		scope.skips = new Set();
@@ -1626,9 +1626,10 @@ function orderOf(this: void, run: Run): RunOrder {
 	/* walking back from a node no candidate reaches would take the whole control flow, for each node of the body */
 	const after = memoize((candidates: ReadonlySet<NodeId>) => reachableFrom(cfg, candidates));
 	return {
-		effects, openers, effectfulDefaults, exits:    new Set(exits), unsureExits,
-		exitStep: memoize((exit: NodeId) => exitStep(exit, run)),
-		before:   (candidates, node) => after(candidates).has(node) ? happensBeforeEach(cfg, candidates, node).keys().filter(c => c !== node).toArray() : []
+		effects, openers, effectfulDefaults, exits:     new Set(exits), unsureExits,
+		exitStep:  memoize((exit: NodeId) => exitStep(exit, run)),
+		definedIn: memoize((branch: RNodeWithParent) => RNode.collectAllIdsWithStop(branch, n => RFunctionDefinition.is(n)).values().filter(id => DfgVertex.isVariableDefinition(state.graph.getVertex(id))).toArray()),
+		before:    (candidates, node) => after(candidates).has(node) ? happensBeforeEach(cfg, candidates, node).keys().filter(c => c !== node).toArray() : []
 	};
 }
 

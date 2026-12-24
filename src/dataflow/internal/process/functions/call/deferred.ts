@@ -15,7 +15,7 @@ import { RBinaryOp } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-bi
 import { RUnaryOp } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-unary-op';
 import { RAccess } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RString } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
-import { getAllLinkedFunctionDefinitions, linkCallToFunctions } from '../../../linker';
+import { getAllLinkedFunctionDefinitions, linkCallToFunctions, memoizeByEdges } from '../../../linker';
 import { RFunctionDefinition } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { BuiltInProcName } from '../../../../environments/built-in-proc-name';
 import { MatchArgs } from '../../../../graph/match-args';
@@ -38,9 +38,6 @@ export interface ForceSites {
 
 const DelayedAssignFormals = ['x', 'value', 'eval.env', 'assign.env'];
 
-/** The functions each call may run, with the number of its edges when that was worked out. */
-type CalledFunctions = Map<NodeId, { readonly edges: number, readonly functions: ReadonlySet<Required<DataflowGraphVertexFunctionDefinition>> }>;
-
 /** Where a name is bound and where it is read, so that a deferred expression can reach either. */
 export interface NameIndex {
 	readonly definitions: NodesByName
@@ -48,7 +45,7 @@ export interface NameIndex {
 	/** the functions each binding may hold, filled on first use by every deferred call meeting it */
 	readonly held?:       Map<NodeId, readonly Required<DataflowGraphVertexFunctionDefinition>[]>
 	/** what the calls the deferred expressions lead to may run */
-	readonly called:      CalledFunctions
+	readonly called:      (id: NodeId) => readonly Required<DataflowGraphVertexFunctionDefinition>[]
 }
 
 /** The vertices of `type` by their unquoted name. */
@@ -119,14 +116,13 @@ function namesWithin<Info>(expr: NodeId, graph: DataflowGraph, idMap: AstIdMap<I
 	return names;
 }
 
-/** The functions the calls among `ids` may run. */
-function calledBy(graph: DataflowGraph, ids: readonly NodeId[]): ReadonlySet<Required<DataflowGraphVertexFunctionDefinition>> {
-	const calls = ids.filter(id => DfgVertex.isFunctionCall(graph.getVertex(id)));
-	return getAllLinkedFunctionDefinitions(new Set(calls.flatMap(id => [...Dataflow.calleeIdsOf(graph, id), ...Dataflow.nameReadsOf(id, graph)])), graph)[0];
+/** The functions `id` may run if it is a call. */
+function calledBy(graph: DataflowGraph, id: NodeId): readonly Required<DataflowGraphVertexFunctionDefinition>[] {
+	return DfgVertex.isFunctionCall(graph.getVertex(id)) ? [...getAllLinkedFunctionDefinitions(new Set([...Dataflow.calleeIdsOf(graph, id), ...Dataflow.nameReadsOf(id, graph)]), graph)[0]] : [];
 }
 
 /** The variables the functions, and whatever they call, read from outside, each with the function reading it: a deferred call reads them when it is forced. */
-function freeReadsOf(graph: DataflowGraph, functions: Iterable<Required<DataflowGraphVertexFunctionDefinition>>, called: CalledFunctions): (readonly [NodeId, NodeId])[] {
+function freeReadsOf(graph: DataflowGraph, functions: Iterable<Required<DataflowGraphVertexFunctionDefinition>>, called: NameIndex['called']): (readonly [NodeId, NodeId])[] {
 	const reads: (readonly [NodeId, NodeId])[] = [];
 	const todo = new Set(functions);
 	for(const { id, subflow } of todo) {
@@ -134,12 +130,7 @@ function freeReadsOf(graph: DataflowGraph, functions: Iterable<Required<Dataflow
 		for(const node of subflow.graph) {
 			const vertex = graph.getVertex(node);
 			if(DfgVertex.isFunctionCall(vertex)) {
-				const edges = graph.edgesFrom(node).size;
-				let known = called.get(node);
-				if(known?.edges !== edges) {
-					called.set(node, known = { edges, functions: calledBy(graph, [node]) });
-				}
-				known.functions.forEach(f => todo.add(f));
+				called(node).forEach(f => todo.add(f));
 			} else if(DfgVertex.isUse(vertex) && !Dataflow.targetsOf(graph, node, EdgeType.Reads).some(local)) {
 				reads.push([node, id]);
 			}
@@ -171,7 +162,7 @@ export const Deferred = {
 			definitions: verticesByName(graph, VertexType.VariableDefinition, idMap),
 			uses:        verticesByName(graph, VertexType.Use, idMap),
 			held:        new Map(),
-			called:      new Map()
+			called:      memoizeByEdges(graph, call => calledBy(graph, call))
 		};
 	},
 
@@ -205,7 +196,7 @@ export const Deferred = {
 		}
 		const within = namesWithin(expr, graph, idMap);
 		const own = new Set(within.map(([id]) => id));
-		const called = calledBy(graph, within.map(([id]) => id));
+		const called = within.flatMap(([id]) => index.called(id));
 		const read = within.flatMap(([id, , writes]) => writes ? [] : [id]).concat(freeReadsOf(graph, called, index.called).map(([id]) => id))
 			.flatMap(id => Dataflow.targetsOf(graph, id, EdgeType.Reads))
 			.filter(d => !own.has(d) && DfgVertex.isVariableDefinition(graph.getVertex(d)));
@@ -318,7 +309,7 @@ export const Deferred = {
 			}
 		}
 		/* the callees read where they are forced too, with what is written until then */
-		for(const [read, fn] of forces === undefined ? [] : freeReadsOf(graph, calledBy(graph, within.flatMap(([node, , writes]) => writes ? [] : [node])), index.called)) {
+		for(const [read, fn] of forces === undefined ? [] : freeReadsOf(graph, within.flatMap(([node, , writes]) => writes ? [] : index.called(node)), index.called)) {
 			const readName = Identifier.getName(Identifier.make(NodeId.recoverBareName(read, idMap) ?? ''));
 			for(const definition of seenByAForceNamed(readName).filter(d => visibleFrom(fn, d, graph, idMap))) {
 				graph.addEdge(read, definition, EdgeType.Reads);

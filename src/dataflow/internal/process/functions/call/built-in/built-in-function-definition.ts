@@ -5,7 +5,7 @@ import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { convertFnArguments } from '../common';
 import { ControlFlow } from '../../../../control-flow';
 import { type ExitPoint, type DataflowInformation, ExitPointType, happensInEveryBranch, overwriteExitPoints } from '../../../../../info';
-import { accessedFieldName, aliasesOf, linkFieldWritesOnCall, LinkedFunctionResolver, linkCircularRedefinitionsWithinALoop, linkInputs, linkInstanceReads, produceNameSharedIdMap, readsOfUncalledClosures, surelyBound, type NameIdMap, outermostClosureOf } from '../../../../linker';
+import { accessedFieldName, fieldAccessesThrough, functionsRunIn, linkFieldWritesOnCall, LinkedFunctionResolver, linkCircularRedefinitionsWithinALoop, linkInputs, linkInstanceReads, produceNameSharedIdMap, readsOfUncalledClosures, surelyBound, type NameIdMap, outermostClosureOf } from '../../../../linker';
 import { valueEntryPointOf } from './built-in-assignment';
 import { deferredEnvOps, linkCallerFrameWrites, namesOfFrames } from './built-in-deferred-env-ops';
 import { processAsDefault } from '../known-call-handling';
@@ -819,6 +819,8 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 	let linked = false;
 	const lifted: [NodeId, IdentifierReference, NodeId][] = [];
 	const openReadsOf = new Map<NodeId, readonly IdentifierReference[]>();
+	const runIn = functionsRunIn(graph);
+	const uncalledOf = new Map<NodeId, ReturnType<typeof readsOfUncalledClosures>>();
 	/* the functions the name of a nested call stands for at the calls of the function it is in, as far as the end of the script binds it to others */
 	const boundWhereCalled = new Map<NodeId, Set<NodeId>>();
 	const handingOnDots: [readonly FunctionArgument[], readonly RParameter<ParentInformation>[]][] = [];
@@ -1057,7 +1059,8 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 			if(graph.idMap !== undefined) {
 				linkInstanceReads(graph, vertex, targetVertex, effectiveEnvironment, graph.idMap);
 			}
-			const readWhereCalled = graph.idMap === undefined ? undefined : readsOfUncalledClosures(target, targetVertex.subflow, graph, graph.idMap);
+			const { idMap } = graph;
+			const readWhereCalled = idMap === undefined ? undefined : getOrSet(uncalledOf, target, () => readsOfUncalledClosures(target, targetVertex.subflow, graph, idMap, runIn));
 			/* every call of a function binds its open reads, not just the first one settling them */
 			const openReads = getOrSet(openReadsOf, target, () => targetVertex.subflow.in);
 			targetVertex.subflow.in = resolveIngoingRefs(openReads, effectiveEnvironment, (ingoing, found) => {
@@ -1317,7 +1320,7 @@ function linkLiftedReads(graph: DataflowGraph, lifted: [NodeId, IdentifierRefere
 	const linkedAt = new DefaultMap<NodeId, DefaultMap<string, Set<NodeId | ReadonlySet<NodeId>>>>(() => new DefaultMap(() => new Set()));
 	/* every call sees bindings of the same few functions, and the edges added here leave from the read and the calls, which a walk for the functions a binding holds only passes through to what they return */
 	const methodsOf = memoize((d: NodeId) => linkedFunctionIds(new Set([d]), graph));
-	const readAliases = memoize((read: NodeId) => aliasesOf(read, graph));
+	const accessesThrough = memoize((read: NodeId) => graph.idMap === undefined ? [] : fieldAccessesThrough(read, graph, graph.idMap));
 	const superWritesOf = memoize((definition: NodeId) => {
 		const fn = graph.getVertex(definition);
 		return DfgVertex.isFunctionDefinition(fn) ? [...fn.subflow.graph].filter(w => DfgVertex.isVariableDefinition(graph.getVertex(w)) && Dataflow.definedBySuperAssignment(graph, w)) : [];
@@ -1368,7 +1371,7 @@ function linkLiftedReads(graph: DataflowGraph, lifted: [NodeId, IdentifierRefere
 					graph.addEdge(read.nodeId, nodeId, EdgeType.Reads);
 					graph.addEdge(call, nodeId, EdgeType.DefinesOnCall);
 					if(envState !== undefined && graph.idMap !== undefined) {
-						linkFieldWritesOnCall(graph, call, undefined, read.nodeId, nodeId, envState, graph.idMap, readAliases(read.nodeId));
+						linkFieldWritesOnCall(graph, call, undefined, read.nodeId, nodeId, envState, graph.idMap, accessesThrough(read.nodeId));
 					}
 				}
 			}

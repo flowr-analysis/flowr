@@ -264,13 +264,13 @@ function readAccessesOfParameters(call: NodeId, callee: DataflowGraphVertexInfo 
 }
 
 /** @returns whether `read` sees a definition */
-function linkReadNameToWriteIfPossible(read: IdentifierReference, environments: REnvironmentInformation, listEnvironments: Set<NodeId>, sureWrites: ReadonlySet<NodeId>, remainingRead: DefaultMap<BrandedIdentifier | undefined, IdentifierReference[]>, nextGraph: DataflowGraph, activeReads: IdentifierReference[]): boolean {
+function linkReadNameToWriteIfPossible(read: IdentifierReference, environments: REnvironmentInformation, listEnvironments: Set<NodeId>, sureWrites: ReadonlySet<NodeId>, remainingRead: DefaultMap<NodeId, IdentifierReference[]>, nextGraph: DataflowGraph, activeReads: IdentifierReference[]): boolean {
 	const readName = Identifier.boundAs(read.name);
 	const probableTarget = readName ? Resolve.byNameAndType(readName, scopeOf(read, environments), read.type) : undefined;
 
 	/* without a target the read stays ingoing (read-ids are unique within the same fold), a later fold may still resolve it */
 	if(probableTarget === undefined || !coveredByListDefinitions(probableTarget, listEnvironments, sureWrites)) {
-		const has = remainingRead.get(readName ? Identifier.getName(readName) : undefined);
+		const has = remainingRead.get(read.nodeId);
 		if(!has.some(h => h.nodeId === read.nodeId && h.name === read.name && h.cds === read.cds)) {
 			has.push(read);
 		}
@@ -685,7 +685,7 @@ export interface ExpressionListState {
 	readonly listEnvironments: Set<NodeId>
 	/** the writes after an exit that happen whenever the list gets there */
 	readonly sureWrites:       Set<NodeId>
-	readonly remainingRead:    DefaultMap<BrandedIdentifier | undefined, IdentifierReference[]>
+	readonly remainingRead:    DefaultMap<NodeId, IdentifierReference[]>
 	readonly graph:            DataflowGraph
 	readonly out:              IdentifierReference[]
 	readonly killed:           KillReference[] | undefined
@@ -730,7 +730,7 @@ export function processExpressionList<OtherInfo>(
 	/* the writes of this list, to detect whether a read sees one of them */
 	const listEnvironments = resumed?.listEnvironments ?? new Set<NodeId>();
 	const sureWrites = resumed?.sureWrites ?? new Set<NodeId>();
-	const remainingRead = resumed?.remainingRead ?? new DefaultMap<BrandedIdentifier | undefined, IdentifierReference[]>(() => []);
+	const remainingRead = resumed?.remainingRead ?? new DefaultMap<NodeId, IdentifierReference[]>(() => []);
 	const nextGraph = resumed?.graph ?? new DataflowGraph(idMap);
 	const out: IdentifierReference[] = resumed?.out ?? [];
 	/* lazily created - `rm` is rare, so rm-free lists never allocate this */

@@ -6,6 +6,7 @@ import crypto from 'crypto';
 import { moveIntoPlace, sigDbCacheDir, uniqueTempPath } from './decompress';
 import { CompressedExtPattern, compressedExtOf, readableExtsPreferred, stripCompressedExt } from './codec';
 import CommittedRemote from '../../data/sigdb/sigdb.remote.json';
+import { ManifestFilePattern } from './manifest';
 import { joinUntrustedSegment } from '../../util/files';
 import { SecureMode } from '../../util/secure-mode';
 import { gitHubToken } from '../../util/fetch';
@@ -196,7 +197,7 @@ export function selectDownloadVariants(names: Iterable<string>): string[] {
 
 /** pick the richest manifest among downloaded files (a `full`/scope manifest first, else any) */
 const pickManifest = (files: readonly string[]): string | undefined => files.find(f => new RegExp(`full\\.manifest\\.json${CompressedExtPattern}$`).test(f))
-	?? files.find(f => new RegExp(`\\.manifest\\.json${CompressedExtPattern}$`).test(f));
+	?? files.find(isManifestFile);
 
 export interface SigDbDownloadOptions {
 	/** GitHub `owner/repo` (default `flowr-analysis/flowr`) */
@@ -238,7 +239,7 @@ export class SigDbDownloadError extends Error {
 }
 
 /** whether the file is a manifest (in any codec); these go last as they reference the shards */
-export const isManifestFile = (name: string): boolean => new RegExp(`\\.manifest\\.json${CompressedExtPattern}$`).test(name);
+export const isManifestFile = (name: string): boolean => ManifestFilePattern.test(name);
 
 interface PlannedFile {
 	readonly name:      string

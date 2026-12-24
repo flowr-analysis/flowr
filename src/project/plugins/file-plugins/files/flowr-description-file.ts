@@ -36,7 +36,7 @@ export class FlowrDescriptionFile extends FlowrWrappedFile<DeepReadonly<DCF>> {
 		if(!licenses) {
 			return undefined;
 		}
-		return parseRLicenseField(...licenses);
+		return licenses.map(parseRLicense);
 	}
 
 	/** Returns the parsed version from the 'Version' field in the DESCRIPTION file. */
@@ -119,15 +119,6 @@ export class FlowrDescriptionFile extends FlowrWrappedFile<DeepReadonly<DCF>> {
 		const types = this.content().get('Type');
 		return types && types.length > 0 ? types[0].trim().toLowerCase() : undefined;
 	}
-}
-
-/**
- * Parses the 'License' field from an R DESCRIPTION file into SPDX license expressions.
- * @param licenseField - The 'License' field from the DESCRIPTION file as an array of strings.
- * @returns            An array of SPDX license information objects if parsing was successful.
- */
-export function parseRLicenseField(...licenseField: string[]): RLicenseElementInfo[] {
-	return licenseField.map(parseRLicense);
 }
 
 /** fields holding prose, in which a comma separates nothing */

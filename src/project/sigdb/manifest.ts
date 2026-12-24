@@ -106,7 +106,7 @@ const SigDbScopeOrder: readonly SigDbScope[] = ['full', 'current', 'base'];
 const SigDbSubDirs = ['', 'data/sigdb', 'src/data/sigdb', 'dist/src/data/sigdb'];
 
 /** a `<scope>.manifest.json`, in any of the codecs we can read */
-const ManifestFilePattern = new RegExp(`\\.manifest\\.json${CompressedExtPattern}$`);
+export const ManifestFilePattern = new RegExp(`\\.manifest\\.json${CompressedExtPattern}$`);
 /** a `<name>.sigs.ndjson` bundle, in any of the codecs we can read */
 const BundleFilePattern = new RegExp(`${SigDbExt.replace(/\./g, '\\.')}${CompressedExtPattern}$`);
 

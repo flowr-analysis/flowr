@@ -174,13 +174,8 @@ export interface RObjectData {
 	protected?:    RObject,
 	cloEnv?:       RValues;
 	prEnv?:        RValues;
-	key?:          unknown;
-	finalizer?:    unknown;
-	next?:         unknown;
-	gp?:           number;
 	hashTab?:      unknown;
 	offset?:       number;
-	altRep?:       boolean;
 }
 
 /**
@@ -463,12 +458,10 @@ export class RDAParser {
 				throw new TypeError(`${word} (or ${i}) is not a number`);
 			}
 			return i;
-		} else if(this.format === SerializationFormat.Binary || this.format === SerializationFormat.Xdr) {
-			const i = this.format === SerializationFormat.Binary ? this.buffer.readInt32LE(this.offset) : this.buffer.readInt32BE(this.offset);
-			this.offset += 4;
-			return i;
 		}
-		return RValues.NaInteger;
+		const i = this.format === SerializationFormat.Binary ? this.buffer.readInt32LE(this.offset) : this.buffer.readInt32BE(this.offset);
+		this.offset += 4;
+		return i;
 	}
 
 	/** Reads a serialized integer, throws if it is {@link RValues.NaInteger}. */
@@ -484,7 +477,7 @@ export class RDAParser {
 	skipInteger(): void {
 		if(this.format === SerializationFormat.Ascii) {
 			this.skipWord();
-		} else if(this.format === SerializationFormat.Binary || this.format === SerializationFormat.Xdr) {
+		} else {
 			this.offset += 4;
 		}
 	}
@@ -1097,12 +1090,10 @@ export class RDAParser {
 				throw new TypeError('Read error: Invalid numeric ASCII format');
 			}
 			return d;
-		} else if(this.format === SerializationFormat.Binary || this.format === SerializationFormat.Xdr) {
-			const d = skip ? RValues.NilValue : this.format === SerializationFormat.Binary ? this.buffer.readDoubleLE(this.offset) : this.buffer.readDoubleBE(this.offset);
-			this.offset += 8;
-			return d;
 		}
-		return RValues.NilValue;
+		const d = skip ? RValues.NilValue : this.format === SerializationFormat.Binary ? this.buffer.readDoubleLE(this.offset) : this.buffer.readDoubleBE(this.offset);
+		this.offset += 8;
+		return d;
 	}
 
 	/**

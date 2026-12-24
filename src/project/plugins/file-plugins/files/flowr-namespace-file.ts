@@ -121,10 +121,16 @@ export class FlowrNamespaceFile extends FlowrFile<NamespaceFormat> {
 		return this.wrapped.rawText?.() ?? this.wrapped.content().toString();
 	}
 
-	/** See {@link isExportedInNamespaceFormat}, which this answers for the file's own content. */
+	/**
+	 * Either returns whether the given symbol/function is exported from the given package
+	 * or the list of (`and`) conditions under which it is exported.
+	 * @param name - The name of the symbol/function to check
+	 * @param pkg  - The package to check in
+	 */
 	public isExported(name: BrandedIdentifier, pkg: BrandedNamespace = 'current'): boolean | RNode<ParentInformation>[] {
 		const fmt = this.content();
-		return isExportedInNamespaceFormat(fmt, name, pkg);
+		const nsInfo: NamespaceInfo | undefined = pkg === 'current' ? fmt.current : Record.get(fmt, pkg);
+		return nsInfo ? isExportedInInfo(name, nsInfo) : false;
 	}
 
 	/**
@@ -142,18 +148,6 @@ export class FlowrNamespaceFile extends FlowrFile<NamespaceFormat> {
 }
 
 /**
- * Either returns whether the given symbol/function is exported from the given package
- * or the list of (`and`) conditions under which it is exported.
- * @param fmt  - The namespace format to check in
- * @param name - The name of the symbol/function to check
- * @param pkg  - The package to check in
- */
-export function isExportedInNamespaceFormat(this: void, fmt: NamespaceFormat, name: BrandedIdentifier, pkg: BrandedNamespace = 'current'): boolean | RNode<ParentInformation>[] {
-	const nsInfo: NamespaceInfo | undefined = pkg === 'current' ? fmt.current : Record.get(fmt, pkg);
-	return nsInfo ? isExportedInInfo(name, nsInfo) : false;
-}
-
-/**
  * The package an explicit `importFrom(pkg, name)` takes `name` from. A package exporting such a name defines nothing
  * of it but re-exports that package's function (`dplyr::%>%` is `magrittr::%>%`), which stays its own export all the same.
  */
@@ -166,7 +160,7 @@ export function importOrigin(this: void, name: BrandedIdentifier, nsInfo: Namesp
 	return undefined;
 }
 
-/** As {@link isExportedInNamespaceFormat}, but for one already picked {@link NamespaceInfo}. */
+/** As {@link FlowrNamespaceFile.isExported}, but for one already picked {@link NamespaceInfo}. */
 export function isExportedInInfo(this: void, name: BrandedIdentifier, nsInfo: NamespaceInfo): boolean | RNode<ParentInformation>[] {
 	if(nsInfo.exportedSymbols.includes(name) || nsInfo.exportedS4Methods.includes(name) || nsInfo.exportedS4Classes.includes(name)) {
 		return true;

@@ -439,8 +439,10 @@ function forces(read: NodeId, definition: DataflowGraphVertexFunctionDefinition,
 			lazy ||= past === undefined;
 			ControlDependency.append(conditions, past);
 		}
-		for(const cd of conditionsBeyond(vertex?.cds, definition.cds)) {
-			const holds = cd.when === undefined ? undefined : state.branches(cd.id);
+		const around = conditionsBeyond(vertex?.cds, definition.cds);
+		const onlyOne = Dataflow.needsOnlyOneOf(around, state.graph);
+		for(const cd of around) {
+			const holds = onlyOne || cd.when === undefined ? undefined : state.branches(cd.id);
 			if(holds === undefined) {
 				ControlDependency.append(conditions, [cd]);
 			} else if(holds !== cd.when) {

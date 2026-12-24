@@ -1,3 +1,4 @@
+import type { ControlDependency } from '../info';
 import { closure } from '../../util/fixpoint';
 import { isNotUndefined } from '../../util/assert';
 import { DataflowGraph, UnknownSideEffect, type CallQualifier } from './graph';
@@ -287,6 +288,10 @@ export const Dataflow = {
 		const assignment = RNode.findEnclosing(id, graph.idMap, RBinaryOp.is);
 		const operator = assignment === undefined ? undefined : (graph.idMap.get(assignment) as RBinaryOp | undefined)?.operator;
 		return operator === '<<-' || operator === '->>';
+	},
+	/** Whether only one of the conditions has to hold: past `if(a) if(b) return()` either `a` or `b` was false, although `b` was only asked if `a` was true. */
+	needsOnlyOneOf(this: void, conditions: readonly ControlDependency[], graph: DataflowGraph): boolean {
+		return conditions.some(({ id }) => graph.getVertex(id)?.cds?.some(around => conditions.some(c => c.id === around.id && c.when !== around.when)));
 	},
 	/** Whether the definition `def` is made by a super assignment (`v <<- 5`, `v$a <<- 5`), see {@link Dataflow.superAssigns}. */
 	definedBySuperAssignment(this: void, graph: DataflowGraph, def: NodeId): boolean {

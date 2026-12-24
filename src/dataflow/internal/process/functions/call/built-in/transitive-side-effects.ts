@@ -494,6 +494,9 @@ function linkAmbientReadsToWrites(graph: DataflowGraph, ids: ReadonlySet<NodeId>
 
 /** Whether the branches of `fn` a node stands under are taken in the frame `call` makes: a parameter holds what that call hands it, so a condition on it may be constant there. */
 function branchesTakenIn(conditions: readonly ControlDependency[], fn: NodeId, call: NodeId, graph: DataflowGraph, ctx: FlowrAnalyzerContext): Ternary {
+	if(Dataflow.needsOnlyOneOf(conditions, graph)) {
+		return Ternary.Maybe;
+	}
 	let result = Ternary.Always;
 	for(const cd of conditions) {
 		const branch = graph.getVertex(cd.id);

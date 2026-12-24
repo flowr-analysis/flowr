@@ -5,6 +5,7 @@
 import { RNode } from '../../../../../r-bridge/lang-4.x/ast/model/model';
 import { RFunctionDefinition } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import type { ControlFlowGraph } from '../../../../../control-flow/control-flow-graph';
+import { RString } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RParameter } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
 import { EmptyArgument, RFunctionCall } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { MatchArgs } from '../../../../graph/match-args';
@@ -414,6 +415,42 @@ function linkAgainstAnyBinding(graph: DataflowGraph, open: readonly IdentifierRe
 	}
 }
 
+/** a piece of code that may be a name or, at the end of a string or if no name starts like it, a part of one */
+const NamePiece = /[\p{L}\p{N}._]+/gu;
+const FormatConversion = /%[-+ #0-9.*]*[a-zA-Z]/;
+
+/** The names a string that code is made of may spell: each it holds, and those of `bound` that start like its end or end like its start. */
+export function namesSpelledIn(code: string, bound: readonly BrandedIdentifier[]): ReadonlySet<BrandedIdentifier> {
+	const names = new Set<BrandedIdentifier>();
+	/* what a conversion of `sprintf` puts in continues the name, as pasting does */
+	for(const text of code.split(FormatConversion)) {
+		for(const { 0: piece, index } of text.matchAll(NamePiece)) {
+			const goesOn = index + piece.length === text.length;
+			const isRest = index === 0 && /^[\p{N}_.]/u.test(piece);
+			for(const name of goesOn || isRest ? bound.filter(b => (goesOn && b.startsWith(piece)) || (isRest && b.endsWith(piece))) : []) {
+				names.add(name);
+			}
+			names.add(piece);
+		}
+	}
+	return names;
+}
+
+/** The names that code flowR does not know may mention by what the calls of the function around it hand over: `v` for `f <- function(n) eval(parse(text = paste0(n, " + 1"))); f("v")`. */
+function namesHandedTo(graph: DataflowGraph, call: DataflowGraphVertexFunctionCall, idMap: AstIdMap, bindings: NodesByName): IdentifierReference[] {
+	const within = RNode.strictlyEnclosingFunction(call.id, idMap);
+	const argument = call.args.find(a => !FunctionArgument.isEmpty(a));
+	const code = argument === undefined ? undefined : FunctionArgument.getReference(argument);
+	if(within === undefined || code === undefined) {
+		return [];
+	}
+	const bound = [...bindings.keys()];
+	return [...Dataflow.reachable(graph, code, { follow: ValueFlow })].flatMap(id => {
+		const node = idMap.get(id);
+		return RString.is(node) && RNode.strictlyEnclosingFunction(id, idMap) !== within ? [...namesSpelledIn(node.content.str, bound)] : [];
+	}).map(name => ({ nodeId: call.id, name, type: ReferenceType.Unknown, cds: undefined }));
+}
+
 const EvalFormals = ['expr', 'envir', 'enclos'] as const;
 
 /** The `uses` of the names `expr` binds with `<<-`, the only writes that leave the frame it is evaluated in. */
@@ -487,6 +524,12 @@ function resolveEvaluation<Info>(graph: DataflowGraph, call: DataflowGraphVertex
 	const node = idMap.get(id);
 	/* a frame of its own (`eval(expr, envir)` runs in the one it is given) says nothing about the bindings here, so every one of them stays possible */
 	const elsewhere = environment === undefined || (RFunctionCall.isNamed(node) && node.arguments.length > 1);
+	const handed = sources.length === 0 && graph.unknownSideEffects.has(id) ? namesHandedTo(graph, call, idMap, bindings) : [];
+	if(handed.length > 0) {
+		/* the code also sees what the function around it binds before */
+		const seenFrom = [id, ...evaluationSites(graph, id, enclosing) ?? []];
+		linkAgainstAnyBinding(graph, handed, bindings, seenFrom, cfg, reachOf(seenFrom));
+	}
 	const sites = sources.length > 0 ? evaluationSites(graph, id, enclosing) : undefined;
 	const reach = reachOf(sites ?? []);
 	/* `eval(expr, list(x = 2))` finds `x` in the list, and what `expr` binds stays in the frame made of it */

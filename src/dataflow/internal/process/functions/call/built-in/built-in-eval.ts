@@ -37,7 +37,7 @@ import { envirOf, pipedCall, resolveArgToEnvirOrAmbiguous, routeWrittenToStackEn
 import { evaluateInEnvir, keepReturnsInEval, literalFrameOf } from './built-in-local';
 import { REnvironment } from '../../../../../environments/environment';
 import { isReservedName } from '../../../../../environments/reserved-names';
-import { CapturingCalls } from '../quoted';
+import { CapturingCalls, namesSpelledIn } from '../quoted';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { RValue } from '../../../../../eval/values/r-value';
 import { RAccess } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
@@ -339,13 +339,9 @@ function resolveEvalToCode<OtherInfo>(evalArgument: RNode<OtherInfo & ParentInfo
 	}
 }
 
-/** a piece of code that may be a name or, at the end of a string or if no name starts like it, a part of one */
-const NamePiece = /[\p{L}\p{N}._]+/gu;
-const FormatConversion = /%[-+ #0-9.*]*[a-zA-Z]/;
-
 /** The names that code flowR does not know may mention, by the strings it is made of: `b` for `paste("a <- b +", x)` and each bound name starting with `v` for `paste0("v", i)`. */
 function namesSpelledBy<OtherInfo>(code: RNode<OtherInfo & ParentInformation>, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, seen = new Set<NodeId>()): BrandedIdentifier[] {
-	const bound = [...REnvironment.frames(data.environment.current)].flatMap(frame => [...frame.memory.keys()]).filter(b => !isReservedName(b));
+	const bound: readonly BrandedIdentifier[] = [...REnvironment.frames(data.environment.current)].flatMap(frame => [...frame.memory.keys()]).filter(b => !isReservedName(b));
 	const names = new Set<BrandedIdentifier>();
 	RNode.visitAst<OtherInfo & ParentInformation>(code, node => {
 		if(RSymbol.is(node) && !seen.has(node.info.id)) {
@@ -358,17 +354,7 @@ function namesSpelledBy<OtherInfo>(code: RNode<OtherInfo & ParentInformation>, d
 				}
 			}
 		} else if(RString.is(node)) {
-			/* what a conversion of `sprintf` puts in continues the name, as pasting does */
-			for(const text of node.content.str.split(FormatConversion)) {
-				for(const { 0: piece, index } of text.matchAll(NamePiece)) {
-					const goesOn = index + piece.length === text.length;
-					const isRest = index === 0 && /^[\p{N}_.]/u.test(piece);
-					for(const name of goesOn || isRest ? bound.filter(b => (goesOn && b.startsWith(piece)) || (isRest && b.endsWith(piece))) : []) {
-						names.add(name);
-					}
-					names.add(piece);
-				}
-			}
+			namesSpelledIn(node.content.str, bound).forEach(name => names.add(name));
 		}
 		return false;
 	});

@@ -253,6 +253,11 @@ describe('eval checked against R', withTreeSitter(parser => {
 		['a name pasted to the variable of a loop', 'a1 <- 1\nz <- 4\nv <- "a1"\nfor(n in v) eval(parse(text = paste("y <-", n)))\nprint(y)', 'z <- 4'],
 		['a format a loop runs over', 'a1 <- 1\na2 <- 2\nz <- 4\nfor(cd in sprintf("y <- a%d", c(1, 2))) eval(parse(text = cd))\nprint(y)', 'z <- 4'],
 		['a function named in unknown code', 'g <- function(x) x\nz <- 4\nprint(eval(parse(text = paste0("g(", format(1), ")"))))', 'z <- 4'],
+		['code handed to a function', 'v <- 2\nz <- 4\nf <- function(n) eval(parse(text = n))\nr <- f("v + 1")\nprint(r)', 'z <- 4'],
+		['a name handed to a function', 'v <- 2\nz <- 4\nf <- function(n) eval(parse(text = paste0(n, " + 1")))\nr <- f("v")\nprint(r)', 'z <- 4'],
+		['code handed on by a function', 'v <- 2\nz <- 4\nf <- function(n) eval(parse(text = n))\ng <- function(m) f(m)\nr <- g("v + 1")\nprint(r)', 'z <- 4'],
+		['code sapply hands to a function', 'v <- 2\nz <- 4\nf <- function(n) eval(parse(text = n))\nr <- sapply("v + 1", f)\nprint(r[[1]])', 'z <- 4'],
+		['a name handed over that the function binds', 'z <- 4\nf <- function(n) {\n  v <- 3\n  eval(parse(text = paste0(n, " + 1")))\n}\nprint(f("v"))', 'z <- 4'],
 		['a name bound after the function evaluating it', 'f <- function() eval(parse(text = paste("b +", format(1))))\nb <- 3\nz <- 4\nprint(f())', 'z <- 4']
 	] as const) {
 		assertSliceMatchesR(parser, `unknown code: ${name}`, code, { dropped });

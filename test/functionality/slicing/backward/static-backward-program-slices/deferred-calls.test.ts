@@ -228,7 +228,9 @@ describe('Order of side effects checked against R', withTreeSitter(parser => {
 		['an assignment in parentheses as an operand of an own operator', 'a <- 1\nobj <- list(n = 1)\n`%o2%` <- function(x, y) {\nx <- obj$n\nx + y\n}\nf1 <- function(z) a\nl <- 1\nl$p <- (a <- 1) %o2% f1(a)\nprint(f1())'],
 		['a write after a nested return the first condition leads to', 'f <- function(x) {\nif (x > 0) {\nif (x == 9) return(1)\n}\na <<- 3\n}\nf(2)\nprint(a)'],
 		['a write after a nested return with an else', 'f <- function(x) {\nif (x > 5) {\nif (x == 2) return(1)\n} else {\na <- 1\n}\na <<- 3\n}\na <- 1\nf(2)\nprint(a)'],
-		['a write after a return below three conditions', 'f <- function(x) {\nif (x > 2) if (x != 1) if(x != 0) return(1)\na <<- 3\n}\nf(2)\nprint(a)']
+		['a write after a return below three conditions', 'f <- function(x) {\nif (x > 2) if (x != 1) if(x != 0) return(1)\na <<- 3\n}\nf(2)\nprint(a)'],
+		['an exit hook registered only after an early return', 'a <- 1\nf <- function(m) {\nif (m < 7) return(5)\non.exit(a <<- 3)\n}\nf(2)\nprint(a)'],
+		['an exit hook replaced only after an early return', 'a <- 1\nf <- function(m) {\non.exit(a <<- 2)\nif (m < 7) return(5)\non.exit(a <<- 3)\n}\nf(2)\nprint(a)']
 	];
 	for(const [name, code, dropped] of cases) {
 		assertSliceMatchesR(parser, name, code, { dropped });

@@ -134,9 +134,6 @@ export function parseRLicenseField(...licenseField: string[]): RLicenseElementIn
 const FreeTextFields: ReadonlySet<string> = new Set(['Title', 'Description', 'Author']);
 
 function emplaceDCF(key: string, val: string, result: Map<string, string[]>) {
-	if(!key) {
-		return;
-	}
 	let values: string[];
 	if(key.includes('@')) {
 		values = [val.trim()];
@@ -149,47 +146,56 @@ function emplaceDCF(key: string, val: string, result: Map<string, string[]>) {
 }
 
 const dcfIndentRegex = /^\s/;
-const dcfFirstColonRegex = /:(.*)/s;
+const dcfFieldRegex = /^([^\s:][^:]*):(.*)$/;
 /** a line that separates two records: empty, or the `.`-only line the format also allows */
 const dcfRecordBreakRegex = /^\s*\.?\s*$/;
 
+/** A field of a text in the 'Debian Control Format', with the first and last line it spans (from 1). */
+export interface DCFField {
+	readonly name:  string;
+	readonly start: number;
+	value:          string;
+	end:            number;
+}
+
 /**
- * Walks `content` in the 'Debian Control Format', emitting one {@link DCF} per record. Records are separated
- * by blank (or `.`-only) lines, which is what makes a repository `PACKAGES` index differ from a `DESCRIPTION`.
+ * The fields of a text in the 'Debian Control Format', `undefined` wherever a blank (or `.`-only) line separates two records,
+ * which is what makes a repository `PACKAGES` index differ from a `DESCRIPTION`.
  * @param content      - The raw text to parse
- * @param singleRecord - Ignore the separators and fold everything into one record (what a `DESCRIPTION` wants)
+ * @param singleRecord - Ignore the separators (what a `DESCRIPTION` wants)
  */
-function walkDCF(content: string, singleRecord: boolean): DCF[] {
-	const records: DCF[] = [];
-	// strip a leading UTF-8 BOM (U+FEFF): it matches the indent test (JS `\s` includes U+FEFF), so without this
-	// the first field (typically `Package:`) would be misread as a continuation line and silently dropped
-	const lines = (content.charCodeAt(0) === 0xFEFF ? content.slice(1) : content).split(/\r?\n/);
-	let result: DCF = new Map();
-	let currentKey = '';
-	let currentValue = '';
-
-	for(const line of lines) {
-		if(!singleRecord && dcfRecordBreakRegex.test(line)) {
-			emplaceDCF(currentKey, currentValue, result);
-			currentKey = '';
-			currentValue = '';
-			if(result.size > 0) {
-				records.push(result);
-				result = new Map();
-			}
-		} else if(dcfIndentRegex.test(line)) {
-			currentValue += '\n' + line.trim();
-		} else {
-			emplaceDCF(currentKey, currentValue, result);
-
-			const [key, rest] = line.split(dcfFirstColonRegex).map(s => s.trim());
-			currentKey = key?.trim() ?? '';
-			currentValue = rest?.trim() ?? '';
+export function* dcfFields(content: string, singleRecord: boolean): Generator<DCFField | undefined> {
+	let field: DCFField | undefined;
+	/* a leading byte order mark counts as whitespace, which would make the first field a continuation line */
+	for(const [i, line] of (content.charCodeAt(0) === 0xFEFF ? content.slice(1) : content).split(/\r?\n/).entries()) {
+		const separates = !singleRecord && dcfRecordBreakRegex.test(line);
+		const [, name, value] = dcfFieldRegex.exec(line) ?? [];
+		if(field !== undefined && (separates || name !== undefined)) {
+			yield field;
+			field = undefined;
+		}
+		if(separates) {
+			yield undefined;
+		} else if(name !== undefined) {
+			field = { name: name.trim(), value: value.trim(), start: i + 1, end: i + 1 };
+		} else if(field !== undefined && dcfIndentRegex.test(line) && line.trim() !== '') {
+			field.value = `${field.value}\n${line.trim()}`.trim();
+			field.end = i + 1;
 		}
 	}
-	emplaceDCF(currentKey, currentValue, result);
-	if(result.size > 0 || records.length === 0) {
-		records.push(result);
+	if(field !== undefined) {
+		yield field;
+	}
+}
+
+function walkDCF(content: string, singleRecord: boolean): DCF[] {
+	const records: DCF[] = [new Map<string, string[]>()];
+	for(const field of dcfFields(content, singleRecord)) {
+		if(field !== undefined) {
+			emplaceDCF(field.name, field.value, records[records.length - 1]);
+		} else if(records[records.length - 1].size > 0) {
+			records.push(new Map<string, string[]>());
+		}
 	}
 	return records;
 }

@@ -223,19 +223,22 @@ export function valueAsString(this: void, value: Value, coerce: boolean): string
 	return undefined;
 }
 
-/** whether `options(scipen = )` may have been set, so that R writes `1e+05` as `100000` */
-function mayWriteFixed(this: void, { environment }: BuiltInEvalHandlerArgs): boolean {
-	return environment !== undefined && [AmbientStateName.option('scipen'), AmbientStateName.unknownOption].some(o => Resolve.byName(o, environment) !== undefined);
-}
+/** the states a call setting `options(scipen = )` writes, or one that may do so */
+const SetsScipen: readonly AmbientStateName[] = [AmbientStateName.option('scipen'), AmbientStateName.unknownOption];
 
-function isWrittenWithExponent(this: void, value: Value): boolean {
-	return RValue.numberOf(value) !== undefined && valueAsString(value, true)?.includes('e') === true;
+/** Whether `value` is a number R writes with an exponent (`1e+05`), unless `options(scipen = )` says otherwise, as it may here. */
+export function hasOtherFormat(this: void, value: Value, { environment, graph }: BuiltInEvalHandlerArgs): boolean {
+	if(RValue.numberOf(value) === undefined || !valueAsString(value, true)?.includes('e')) {
+		return false;
+	}
+	return environment !== undefined ? SetsScipen.some(o => Resolve.byName(o, environment) !== undefined)
+		: graph !== undefined && Array.from(graph.ambientAccessIds()).some(id => SetsScipen.some(o => graph.ambientAccessOf(id)?.writes.has(o)));
 }
 
 /** each value an argument may hold (e.g. the variable of a `for` loop) as its elements, several for a vector, `undefined` if it does not resolve */
 function elementsOf(this: void, id: NodeId, against: BuiltInEvalHandlerArgs): readonly (readonly Value[])[] | undefined {
 	const values = NodeValue.setOf(id, against)?.elements.map(e => e.type === 'vector' && isValue(e.elements) ? e.elements : [e]);
-	return values === undefined || values.length === 0 || values.some(v => v.length === 0 || (mayWriteFixed(against) && v.some(isWrittenWithExponent))) ? undefined : values;
+	return values === undefined || values.length === 0 || values.some(v => v.length === 0 || v.some(e => hasOtherFormat(e, against))) ? undefined : values;
 }
 
 /** how many strings a fold may yield, as `paste0(i, j)` of two long loops is no value worth listing */

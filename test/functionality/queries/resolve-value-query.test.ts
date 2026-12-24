@@ -117,7 +117,8 @@ describe('Resolve Value Query', withTreeSitter(parser => {
 		testQuery('an integer out of range', 'x <- 2147483647L + 1L', ['1@x'], [[Top]]);
 		testQuery('logicals next to a string', 'x <- c(TRUE, "a")[1]', ['1@x'], [[setFrom(stringFrom('TRUE'))]]);
 		testQuery('numbers next to a string', 'x <- c("a", c(1, TRUE))[3]', ['1@x'], [[setFrom(stringFrom('1'))]]);
-		testQuery('a number R writes in its own way', 'x <- c("a", 100000)[2]', ['1@x'], [[Top]]);
+		testQuery('a number R writes in its own way', 'x <- c("a", 100000)[2]', ['1@x'], [[setFrom(stringFrom('1e+05'))]]);
+		testQuery('a number written as an option says', 'options(scipen = 999)\nx <- c("a", 100000)[2]', ['2@x'], [[Top]]);
 		testQuery('an element behind one of unknown length', 'x <- c(foo(), 5)[2]', ['1@x'], [[Top]]);
 		testQuery('an element behind one that may be NULL', 'k <- 1\nif(u) k <- NULL\nx <- c(k, 5)[2]', ['3@x'], [[Top]]);
 	});

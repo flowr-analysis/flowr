@@ -32,7 +32,7 @@ import { flattenVectorElements, vectorFrom } from '../values/vectors/vector-cons
 import { getScalarFromInteger, liftScalar } from '../values/scalar/scalar-constants';
 import { intervalFromValues } from '../values/intervals/interval-constants';
 import { stringFrom } from '../values/string/string-constants';
-import { valueAsString } from './resolve-strings';
+import { hasOtherFormat, valueAsString } from './resolve-strings';
 import { IntegerMax } from './resolve-numbers';
 import { Identifier, ReferenceType } from '../../environments/identifier';
 import { EdgeType } from '../../graph/edge';
@@ -144,7 +144,7 @@ function elementTypeOf(value: Value): ElementType | undefined {
 }
 
 /** The elements in the one type R gives those of a vector. One which is not known to be a single value turns `Top`, as does one flowR cannot write in that type. */
-function asCommonType(elements: readonly Value[]): Value[] {
+function asCommonType(elements: readonly Value[], args: BuiltInEvalHandlerArgs): Value[] {
 	const alternatives = elements.map(e => e.type === 'set' && isValue(e.elements) ? e.elements : [e]);
 	const types = new Set(alternatives.flat().map(elementTypeOf));
 	const convert = (e: Value): Value => {
@@ -154,7 +154,7 @@ function asCommonType(elements: readonly Value[]): Value[] {
 		} else if(type === undefined || types.has(undefined) || types.has('complex')) {
 			return Top;
 		} else if(types.has('string')) {
-			const str = valueAsString(e, true);
+			const str = hasOtherFormat(e, args) ? undefined : valueAsString(e, true);
 			return str === undefined ? Top : stringFrom(str);
 		}
 		const asType = (n: number) => getScalarFromInteger(n, !types.has('double'));
@@ -172,7 +172,7 @@ export function resolveAsVector(args: BuiltInEvalHandlerArgs): ValueVector | typ
 	}
 	const elements = flattenVectorElements(node.arguments.map(arg => arg !== EmptyArgument ? Resolve.toValue(arg.value, args) : Top));
 	/* combined with a list, `c` makes a list, and `NULL` adds nothing */
-	return !isValue(elements) || elements.some(e => e.type === 'list') ? Top : vectorFrom(asCommonType(elements.filter(e => e.type !== 'null')));
+	return !isValue(elements) || elements.some(e => e.type === 'list') ? Top : vectorFrom(asCommonType(elements.filter(e => e.type !== 'null'), args));
 }
 
 /** The one value a resolution stands for, a set if it may be several. */

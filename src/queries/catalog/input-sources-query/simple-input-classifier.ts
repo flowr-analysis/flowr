@@ -219,15 +219,20 @@ export class InputClassifier {
 		return acc.build(id);
 	}
 
+	/** the source of `id` as merged from what `refs` are classified as */
+	private classifyMerged(id: NodeId, refs: readonly (NodeId | undefined)[]): InputSource {
+		const acc = new ClassificationAccumulator();
+		refs.forEach(ref => acc.merge(this.classifyAt(ref)));
+		return acc.build(id);
+	}
+
 	/** classifies the function a call goes through: for `add2 <- adder(2); add2(5)` the value of `add2`; `undefined` if the call reads no variable */
 	private classifyHeldFunction(call: DataflowGraphVertexFunctionCall): InputSource | undefined {
 		const held = (Dataflow.origin(this.dfg, call.id) ?? []).filter(o => o.type === OriginType.ReadVariableOrigin || o.type === OriginType.WriteVariableOrigin);
 		if(held.length === 0) {
 			return undefined;
 		}
-		const acc = new ClassificationAccumulator();
-		held.forEach(o => acc.merge(this.classifyAt(o.id)));
-		return acc.build(call.id);
+		return this.classifyMerged(call.id, held.map(o => o.id));
 	}
 
 	/**
@@ -581,9 +586,7 @@ export class InputClassifier {
 		/* `do.call(f, list(x))` returns what `f(x)` returns, and the same holds for `lapply` and the other applies */
 		const applied = DfgVertex.hasOrigin(call, BuiltInProcName.Apply) ? this.appliedCalls(call) : [];
 		if(applied.length > 0) {
-			const acc = new ClassificationAccumulator();
-			applied.forEach(a => acc.merge(this.classifyAt(a)));
-			return this.classifyCdsAndReturn(call, acc.build(call.id));
+			return this.classifyCdsAndReturn(call, this.classifyMerged(call.id, applied));
 		}
 		if(this.matches(call, this.config.sanitizers)) {
 			const acc = new ClassificationAccumulator();
@@ -702,9 +705,7 @@ export class InputClassifier {
 
 	/** a formula called as a function (`purrr::map(x, ~ runif(1))`) yields what its body does */
 	private classifyFormula(formula: DataflowGraphVertexFunctionCall): InputSource {
-		const acc = new ClassificationAccumulator();
-		formula.args.forEach(a => acc.merge(this.classifyAt(FunctionArgument.getReference(a))));
-		return acc.build(formula.id);
+		return this.classifyMerged(formula.id, formula.args.map(FunctionArgument.getReference));
 	}
 
 	/** what the exit points of the given function definitions yield, see {@link classifyDefinitionResult} */
@@ -845,9 +846,7 @@ export class InputClassifier {
 			/* a placeholder bound by its caller, like `.x` in `purrr::map(xs, ~ f(.x))`, reads the value it is bound to */
 			const bound = this.boundValuesOf(vtx.id);
 			if(bound.length > 0) {
-				const acc = new ClassificationAccumulator();
-				bound.forEach(b => acc.merge(this.classifyAt(b)));
-				return this.classifyCdsAndReturn(vtx, acc.build(vtx.id));
+				return this.classifyCdsAndReturn(vtx, this.classifyMerged(vtx.id, bound));
 			}
 			// the definition is not part of the criterion's function, so it has to come from an enclosing scope
 			const outer = this.classifyInFullGraph(vtx.id);
@@ -1017,9 +1016,7 @@ export class InputClassifier {
 			// fallback to unknown if we cannot find the value
 			return this.classifyCdsAndReturn(vtx, sourceOf(vtx.id, InputType.Unknown));
 		}
-		const acc = new ClassificationAccumulator();
-		vtx.source.forEach(tid => acc.merge(this.classifyAt(tid)));
-		return this.classifyCdsAndReturn(vtx, acc.build(vtx.id));
+		return this.classifyCdsAndReturn(vtx, this.classifyMerged(vtx.id, vtx.source));
 	}
 
 	/** `src` with what the control dependencies of `vtx` depend on added, on a copy as `src` may be what is kept for another vertex */

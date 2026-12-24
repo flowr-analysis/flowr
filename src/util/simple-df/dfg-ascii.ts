@@ -43,17 +43,9 @@ function combineAscii(has: string, add: string): string {
 }
 
 class AsciiCanvas {
-	private readonly filler: string;
-	private readonly grid:   string[][];
-	private readonly shiftX: number;
-	private readonly shiftY: number;
+	private readonly grid: string[][] = [];
 
-	constructor(filler = ' ', shiftX = 0, shiftY = 0) {
-		this.grid = [];
-		this.filler = filler;
-		this.shiftX = shiftX;
-		this.shiftY = shiftY;
-	}
+	constructor(private readonly filler = ' ', private readonly shiftX = 0, private readonly shiftY = 0) {}
 
 	set(x: number, y: number, char: string, overwrite = false): void {
 		x += this.shiftX;

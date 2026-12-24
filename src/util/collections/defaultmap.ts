@@ -3,19 +3,11 @@
  * This does not implement the default map interface as return types (and some future methods may) change
  */
 export class DefaultMap<K, V = K> {
-	/** the internal map the default map wraps around */
-	private readonly internal:  Map<K, V>;
-	/** generator function to produce a default value for a given key */
-	private readonly generator: (k: K) => V;
-
 	/**
 	 * @param generator - the generator to produce a default value for a given key
-	 * @param map       - the initial map to start with
+	 * @param internal  - the initial map to start with
 	 */
-	public constructor(generator: (k: K) => V, map = new Map<K, V>()) {
-		this.generator = generator;
-		this.internal = map;
-	}
+	public constructor(private readonly generator: (k: K) => V, private readonly internal = new Map<K, V>()) {}
 
 	/** Sets a value for a given key. As you provide value, this does not invoke the generator! */
 	public set(k: K, v: V): this {

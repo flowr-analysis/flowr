@@ -133,17 +133,14 @@ export function helpPageUrl(pkg: BrandedNamespace, fn: BrandedIdentifier, opts: 
 }
 
 /**
- * The `.Rd` help source of a topic *at the queried version*, on the same mirrors the source links use -- unlike
- * {@link helpPageUrl}, which silently answers for the wrong version since rdrr.io only serves a current release.
+ * A file of the package *at the queried version*, on the CRAN mirror at its version tag or the R sources mirror for a base
+ * package -- unlike {@link helpPageUrl}, which silently answers for the wrong version since rdrr.io only serves a current release.
  */
-function manPageUrl(pkg: BrandedNamespace, topic: string, version: string | undefined, opts: DocOrigin): string | undefined {
-	if(!RdrrTopicName.test(topic)) {
-		return undefined;
-	}
+function fileUrl(pkg: BrandedNamespace, version: string | undefined, opts: DocOrigin, file: string, line?: number): string | undefined {
 	if(opts.base) {
-		return rSourceUrl(pkg, version, `man/${topic}.Rd`);
+		return rSourceUrl(pkg, version, file, line);
 	}
-	return opts.cran ? cranMirrorSourceUrl(pkg, version, `man/${topic}.Rd`) : undefined;
+	return opts.cran ? cranMirrorSourceUrl(pkg, version, file, line) : undefined;
 }
 
 /** the doc links for a function: its help topic (else its name), or none when it is proven undocumented (`no-doc`) */
@@ -152,24 +149,13 @@ function docUrlsFor(pkg: BrandedNamespace, fn: DecodedFunction, version: string 
 		return {};
 	}
 	const topic = fn.topic ?? fn.name;
-	return compactRecord({ docUrl: helpPageUrl(pkg, topic, opts), manUrl: manPageUrl(pkg, topic, version, opts) });
-}
-
-/** the source link of a definition: the CRAN mirror at its version tag, or the R sources mirror for a base package */
-function sourceUrlFor(pkg: BrandedNamespace, fn: DecodedFunction, version: string | undefined, opts: DocOrigin): string | undefined {
-	if(!fn.file) {
-		return undefined;
-	}
-	if(opts.base) {
-		return rSourceUrl(pkg, version, fn.file, fn.line);
-	}
-	return opts.cran ? cranMirrorSourceUrl(pkg, version, fn.file, fn.line) : undefined;
+	return compactRecord({ docUrl: helpPageUrl(pkg, topic, opts), manUrl: RdrrTopicName.test(topic) ? fileUrl(pkg, version, opts, `man/${topic}.Rd`) : undefined });
 }
 
 /** the trailing fields shared by every function view: definition location, source link, and documentation links */
 function locationFields(pkg: BrandedNamespace, fn: DecodedFunction, version: string | undefined, opts: DocOrigin) {
 	return {
-		...compactRecord({ file: fn.file, line: fn.line >= 0 ? fn.line : undefined, sourceUrl: sourceUrlFor(pkg, fn, version, opts) }),
+		...compactRecord({ file: fn.file, line: fn.line >= 0 ? fn.line : undefined, sourceUrl: fn.file ? fileUrl(pkg, version, opts, fn.file, fn.line) : undefined }),
 		...docUrlsFor(pkg, fn, version, opts)
 	};
 }
@@ -530,9 +516,10 @@ function sourceForVersion(owning: readonly PackageSignatureSource[], pkg: Brande
 }
 
 /** the message shown when a known package has no release matching the requested version, listing what is available */
-function versionNotFoundMessage(lead: string, avail: readonly string[], base: boolean): string {
+function versionNotFoundMessage(lead: string, owning: readonly PackageSignatureSource[], pkg: BrandedNamespace): string {
+	const avail = allAvailableVersions(owning, pkg);
 	// only nudge towards a full-history bundle when one is *not* already mounted (a single known version)
-	const hint = !base && avail.length <= 1
+	const hint = !owning[0].isBaseR(pkg) && avail.length <= 1
 		? ' Only the latest CRAN version is loaded; download the full history with `:signature download` (or mount one with `:signature add <path>`).'
 		: '';
 	return `${lead}${avail.length ? ` Available: ${avail.join(', ')}.` : ''}${hint}`;
@@ -926,8 +913,7 @@ export async function executeSignatureQuery({ analyzer }: BasicQueryData, querie
 		if((found.matchCount === 0 || found.packages?.length === 0) && !hasGlob(q.package) && q.version !== undefined) {
 			const owning = sources.filter(s => s.has(q.package as string));
 			if(owning.length > 0) {
-				const avail = allAvailableVersions(owning, q.package);
-				return { ...meta(), message: versionNotFoundMessage(`no release of '${q.package}' matches '${q.version}'.`, avail, owning[0].isBaseR(q.package)) };
+				return { ...meta(), message: versionNotFoundMessage(`no release of '${q.package}' matches '${q.version}'.`, owning, q.package) };
 			}
 		}
 		if(found.matchCount === 0 && q.function !== undefined && (literalFunction || !hasGlob(q.function))) {
@@ -950,8 +936,7 @@ export async function executeSignatureQuery({ analyzer }: BasicQueryData, querie
 	const version = q.version ?? deps.getDependency(q.package)?.resolvedVersion;
 	const src = sourceForVersion(owning, q.package, version);
 	if(q.version !== undefined && src === undefined) {
-		const avail = allAvailableVersions(owning, q.package);
-		return { ...meta(), message: versionNotFoundMessage(`'${q.package}@${q.version}' is not in the loaded database.`, avail, owning[0].isBaseR(q.package)) };
+		return { ...meta(), message: versionNotFoundMessage(`'${q.package}@${q.version}' is not in the loaded database.`, owning, q.package) };
 	}
 	const resolvedSrc = src ?? owning[0];
 	if(q.function) {

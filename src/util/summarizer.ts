@@ -18,12 +18,10 @@ export interface SummarizedMeasurement<T = number> {
 }
 
 export abstract class Summarizer<Output, Configuration extends CommonSummarizerConfiguration> {
-	protected readonly config: Configuration;
-	protected readonly log:    CommonSummarizerConfiguration['logger'];
+	protected readonly log: CommonSummarizerConfiguration['logger'];
 
-	protected constructor(config: Configuration) {
-		this.config = config;
-		this.log = this.config.logger;
+	protected constructor(protected readonly config: Configuration) {
+		this.log = config.logger;
 	}
 
 	/**

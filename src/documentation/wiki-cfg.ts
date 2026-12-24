@@ -270,38 +270,23 @@ decision comes from iterating a loop:
 ${ctx.hierarchy('ControlDependency', { openTop: true })}
 
 
-${await (async() => {
-	const exa = await printCfgCode(shell, 'if(u) 3 else 2', { showCode: true, prefix: 'flowchart LR\n', ctx });
-	return details('Example: if-else', exa);
-})()}
+${details('Example: if-else', await printCfgCode(shell, 'if(u) 3 else 2', { showCode: true, prefix: 'flowchart LR\n', ctx }))}
 
-${await (async() => {
-	const exa = await printCfgCode(shell, 'while(u) b', { showCode: true, prefix: 'flowchart LR\n', ctx });
-	return details('Example: while-loop', exa);
-})()}
+${details('Example: while-loop', await printCfgCode(shell, 'while(u) b', { showCode: true, prefix: 'flowchart LR\n', ctx }))}
 <br/>
 
 Repeat loops have no control edges, as they repeat their body unconditionally.
 Additionally, the control flow graph does not have to be connected. If you use a repeat without any exit condition,
 the loop is never left, so its vertex is not reachable from the entry:
 
-${await (async() => {
-	const exa = await printCfgCode(shell, 'repeat { b }; after', { showCode: true, prefix: 'flowchart LR\n', ctx });
-	return details('Example: repeat-loop (infinite)',  exa);
-})()}
+${details('Example: repeat-loop (infinite)', await printCfgCode(shell, 'repeat { b }; after', { showCode: true, prefix: 'flowchart LR\n', ctx }))}
 
-${await (async() => {
-	const exa = await printCfgCode(shell, 'repeat { b; if(u) break; }; after', { showCode: true, prefix: 'flowchart LR\n', ctx });
-	return details('Example: repeat-loop (with break)',  exa);
-})()}
+${details('Example: repeat-loop (with break)', await printCfgCode(shell, 'repeat { b; if(u) break; }; after', { showCode: true, prefix: 'flowchart LR\n', ctx }))}
 <br/>
 
 For a for-loop, the control edge says whether the sequence still has values to iterate over.
 
-${await (async() => {
-	const exa = await printCfgCode(shell, 'for(i in 1:10) b', { showCode: true, prefix: 'flowchart LR\n', ctx });
-	return details('Example: for-loop', exa);
-})()}
+${details('Example: for-loop', await printCfgCode(shell, 'for(i in 1:10) b', { showCode: true, prefix: 'flowchart LR\n', ctx }))}
 
 ${section('Extra: Call Links', 4, 'cfg-call-links')}
 
@@ -358,10 +343,7 @@ ${await printCfgCode(shell, CfgLongExample, { showCode: false, prefix: 'flowchar
 
 Now, without basic blocks, this is a different story...
 
-${await (async() => {
-	const exa = await printCfgCode(shell, CfgLongExample, { showCode: false, prefix: 'flowchart LR\n', ctx });
-	return details('The full CFG', exa);
-})()}
+${details('The full CFG', await printCfgCode(shell, CfgLongExample, { showCode: false, prefix: 'flowchart LR\n', ctx }))}
 
 And again it should be noted that even though the example code is more complicated, this is still far from the average real-world script.
 

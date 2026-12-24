@@ -3,11 +3,8 @@
  * and would otherwise grow with every program a long-running flowR sees.
  */
 export class BoundedMap<K, V> extends Map<K, V> {
-	public readonly cap: number;
-
-	constructor(cap: number) {
+	constructor(public readonly cap: number) {
 		super();
-		this.cap = cap;
 	}
 
 	public override set(key: K, value: V): this {

@@ -111,24 +111,22 @@ export class BenchmarkSlicer {
 	private readonly deltas               = new Map<CommonSlicerMeasurements, BenchmarkMemoryMeasurement>();
 	/** filled by {@link measureAdditionalPhases}, only holds the phases that did not fail */
 	private readonly additionalMeasurements = new Map<AdditionalSlicerMeasurements, ElapsedTime>();
-	private readonly parserName: KnownParserName;
-	private context:             FlowrAnalyzerContext | undefined;
-	private config:              FlowrConfig | undefined;
-	private request:             RParseRequestFromFile | RParseRequestFromText | undefined;
-	private stats:               SlicerStats | undefined;
-	private loadedXml:           string | KnownParserType[] | undefined;
-	private dataflow:            DataflowInformation | undefined;
-	private normalizedAst:       NormalizedAst | undefined;
-	private controlFlow:         ControlFlowInformation | undefined;
-	private totalStopwatch:      IStoppableStopwatch;
+	private context:        FlowrAnalyzerContext | undefined;
+	private config:         FlowrConfig | undefined;
+	private request:        RParseRequestFromFile | RParseRequestFromText | undefined;
+	private stats:          SlicerStats | undefined;
+	private loadedXml:      string | KnownParserType[] | undefined;
+	private dataflow:       DataflowInformation | undefined;
+	private normalizedAst:  NormalizedAst | undefined;
+	private controlFlow:    ControlFlowInformation | undefined;
+	private totalStopwatch: IStoppableStopwatch;
 	private finished = false;
 	// Yes, this is unclean, but we know that we assign the executor during the initialization and this saves us from having to check for nullability every time
-	private executor!:           PipelineExecutor<SupportedPipelines>;
-	private parser!:             KnownParser;
+	private executor!:      PipelineExecutor<SupportedPipelines>;
+	private parser!:        KnownParser;
 
-	constructor(parserName: KnownParserName) {
+	constructor(private readonly parserName: KnownParserName) {
 		this.totalStopwatch = this.commonMeasurements.start('total');
-		this.parserName = parserName;
 	}
 
 	/** Initialize the slicer on the given request. Can only be called once for each instance. */

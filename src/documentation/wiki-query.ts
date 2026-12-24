@@ -104,8 +104,7 @@ my_test_function()
 }
 		`);
 
-registerActiveQuery('dataflow', 'Returns the dataflow graph of the given code.', (_shell, ctx) => {
-	return `
+registerActiveQuery('dataflow', 'Returns the dataflow graph of the given code.', (_shell, ctx) => `
 This query returns the ${ctx.linkPage('wiki/Dataflow Graph', 'dataflow graph')} flowR builds for the code, to work on it yourself,
 for example to visualize it or to run an analysis flowR has no query for.
 \`graph\` holds the vertices (definitions, uses, calls, function definitions, values) and the edges between them, as explained on the
@@ -126,18 +125,14 @@ With \`clusters\`, the result also has the connected parts of the graph, followi
 Code in different clusters does not exchange data, so a script made of several clusters does several unrelated things, which you may want to split up
 (or which may hint at a variable used before it is defined).
 The code \`x <- 1; x\` forms one cluster, as the \`x\` read is the one defined, while \`x <- 1; y\` forms two, as \`y\` has nothing to do with \`x\`.
-		`;
-});
+		`);
 
-registerActiveQuery('call-graph', 'Returns the call graph of the given code.', (_shell, ctx) => {
-	return `
+registerActiveQuery('call-graph', 'Returns the call graph of the given code.', (_shell, ctx) => `
 This query returns the ${ctx.linkPage('wiki/Dataflow Graph', 'call graph', 'perspectives-cg')} of the code: which function
 definitions and calls may call which others. Use it to find what a function reaches, or, with \`reportUnreachable\`, the calls no top-level code ever runs.
-		`;
-});
+		`);
 
-registerActiveQuery('does-call', 'Checks whether a function calls another function matching given constraints.', () => {
-	return `
+registerActiveQuery('does-call', 'Checks whether a function calls another function matching given constraints.', () => `
 Use this query to ask whether running some code can end up in a call of interest, for example whether a function may reach \`eval\` or \`system\`.
 \`call\` names where to start (a call or a function definition), and the query follows the ${linkToQueryOfName('call-graph')} from there, through every function it may call.
 \`calls\` states what to look for: a \`name\` (a regular expression unless \`nameExact\` is set) or a node \`calls-id\`, combined with \`and\` (each of them is reached somewhere),
@@ -145,8 +140,7 @@ Use this query to ask whether running some code can end up in a call of interest
 
 The result has one entry per query, keyed by its \`queryId\` (or the query itself if it has none): \`false\` if nothing reached matches, and otherwise an object
 whose \`call\` repeats the id the search started from.
-		`;
-});
+		`);
 
 registerActiveQuery('files', 'Returns the files matching the given criteria.', (_shell, ctx) => `
 This query lists the files of the analysis, for example the files of an R package, each with its \`path\`, its \`roles\`, and its \`content\`
@@ -156,15 +150,12 @@ Use \`roles\` and \`matchesPathRegex\` to pick out files, for example only the t
 ${details('File roles', enumTable(ctx, 'FileRole', FileRole, 'Role'))}
 		`);
 
-registerActiveQuery('project', 'Returns information about the analyzed project', () => {
-	return `
+registerActiveQuery('project', 'Returns information about the analyzed project', () => `
 This query summarizes the analyzed project: its name, version, authors, and licenses (read from a \`DESCRIPTION\` file if there is one),
 what kind of project it is, and how many files of which ${linkToQueryOfName('files', 'role')} it has.
-		`;
-});
+		`);
 
-registerActiveQuery('normalized-ast', 'Returns the normalized AST of the given code.', (_shell, ctx) => {
-	return `
+registerActiveQuery('normalized-ast', 'Returns the normalized AST of the given code.', (_shell, ctx) => `
 This query returns the ${ctx.linkPage('wiki/Normalized AST', 'normalized AST')} of the code, flowR's syntax tree in which every node carries
 a unique \`id\` (the ids all other queries report) and its location. Use it to work on the syntax yourself.
 \`normalized.ast\` is the root of the tree.
@@ -172,11 +163,9 @@ a unique \`id\` (the ids all other queries report) and its location. Use it to w
 \`normalized.idMap\` holds every node by its id, for when you have ids from another query and want to know what they stand for.
 Each node carries its \`type\`, its \`lexeme\` (the text in the code), its \`location\`, and its children.
 If you only need the locations, the ${linkToQueryOfName('location-map')} is much smaller.
-		`;
-});
+		`);
 
-registerActiveQuery('resolve-value', 'Provides access to flowR\'s value tracking (which is configurable)', (_shell, ctx) => {
-	return `
+registerActiveQuery('resolve-value', 'Provides access to flowR\'s value tracking (which is configurable)', (_shell, ctx) => `
 Use this query to learn which values a variable or expression may have when the program runs, for example the file name a \`read.csv\` reads
 or the package a \`library(pkg)\` loads, without running the code. flowR follows the variable to its definitions and evaluates what it can.
 How far it follows values is set by ${ctx.linkConfig('solver.variables', true)} of the ${ctx.linkPage('wiki/Interface', 'configuration')}.
@@ -184,8 +173,7 @@ How far it follows values is set by ${ctx.linkConfig('solver.variables', true)} 
 The result has one entry per criterion, whose \`values\` is a ${ctx.link('ValueSet')} of every value possible there.
 \`set\` with several \`elements\` means each of them is possible (like after an \`if\`), and ${ctx.link('Top')} means flowR cannot tell.
 Each value has a \`type\` (\`number\`, \`string\`, \`logical\`, \`vector\`, \`interval\`, ...) and, if known, its \`value\`.
-		`;
-});
+		`);
 
 registerActiveQuery('ambient-access', 'What code reads and writes of the global state', async(shell, ctx) => {
 	const exampleCode = 'f <- function() options(digits = 3)\nf()\nSys.setenv(A = "1")';
@@ -342,8 +330,7 @@ Every condition reported is *necessary*: a call that breaks one fails in R. What
 		`;
 });
 
-registerActiveQuery('origin', 'Retrieve the origin of a variable, function call, ...', (_shell, ctx) => {
-	return `
+registerActiveQuery('origin', 'Retrieve the origin of a variable, function call, ...', (_shell, ctx) => `
 Use this query to find out where something comes from: the definitions a variable read may refer to, or the functions a call may run.
 The result maps the criterion to a list of ${ctx.link('Origin')}s, each with the \`id\` of the node it points to and a \`type\`
 (a number of ${ctx.link('OriginType')}): a read or write of a variable names its definitions, a call names the function definitions it may call
@@ -353,24 +340,19 @@ Several origins mean that each of them is possible, like the two definitions of 
 With \`direction: "forward"\`, the query asks the other way round, for the _aliases_ of the element: everything that later holds the same value because it was assigned or passed on, like \`g\` after \`g <- x\`.
 Use this to find every name a value lives on under, for example to see whether changing \`x\` affects what \`h\` holds. Other than the origins, the aliases are transitive:
 with \`x <- 1; g <- x; h <- g\`, both \`g\` and \`h\` are aliases of \`x\`.
-		`;
-});
+		`);
 
-registerActiveQuery('search', 'Provides access to flowR\'s search API', (_shell, ctx) => {
-	return `
+registerActiveQuery('search', 'Provides access to flowR\'s search API', (_shell, ctx) => `
 This query runs a search of the ${ctx.linkPage('wiki/Search API', 'Search API')}, for when you want to pick out nodes by a combination of criteria
 (like all uses of a variable within a function) that no other query offers. Build the search with \`Q\` of the Search API, which also explains every step.
-		`;
-});
+		`);
 
-registerActiveQuery('happens-before', 'Check whether one normalized AST node happens before another in the CFG.', (_shell, ctx) => {
-	return `
+registerActiveQuery('happens-before', 'Check whether one normalized AST node happens before another in the CFG.', (_shell, ctx) => `
 Use this query to ask whether one piece of code runs before another, for example whether a file is written before it is read.
 It answers on the ${ctx.linkPage('wiki/Control Flow Graph', 'control flow graph')}, with one ${ctx.link('Ternary')} per query, keyed by its two criteria:
 \`always\` if every path reaching \`b\` passes \`a\` first, \`never\` if none does, and \`maybe\` if it depends on the path taken
 (or a criterion does not resolve to a node).
-		`;
-});
+		`);
 
 registerActiveQuery('config', 'Returns the current configuration of flowR.', async(shell, ctx) => `
 This query returns the configuration the analysis runs with, to check what flowR assumes, for example after loading a configuration file.
@@ -399,8 +381,7 @@ The options under \`repl\` are probably the most useful to change on the fly. Fo
 enables quick statistics after each REPL command. Likewise, ${ctx.linkConfig('repl.dfProcessorHeat', true)} enables the dataflow processor heatmap after each REPL command.
 `);
 
-registerActiveQuery('absint', 'Returns the abstract values inferred for every expression or at specific locations.', (_shell, ctx) => {
-	return `
+registerActiveQuery('absint', 'Returns the abstract values inferred for every expression or at specific locations.', (_shell, ctx) => `
 This query runs flowR's abstract interpretation, which works out what values may arise at every point of the program without running it.
 The \`inference\` names what to infer, of which flowR currently offers ${Object.keys(AbsintQueryInferences).map(k => `\`${k}\``).join(', ')}:
 the shape of the data frames, that is, the names of their columns (\`colnames\`), the number of columns (\`cols\`), and the number of rows (\`rows\`).
@@ -410,11 +391,9 @@ or to know the columns to offer in an editor (as the ${linkToQueryOfName('data-c
 The numbers are intervals \`[min, max]\` (with \`Infinity\` for no upper bound), and the column names a pair of the names a data frame surely has
 and those it may have. A value flowR knows nothing about shows as the top of the lattice, a place no data frame can reach as its bottom.
 Without \`criteria\` the \`result\` maps every node to the state after it, with \`criteria\` it maps each criterion to the shape at that node.
-`;
-});
+`);
 
-registerActiveQuery('taint', 'Returns the taint values inferred for every expression.', (_shell, ctx) => {
-	return `
+registerActiveQuery('taint', 'Returns the taint values inferred for every expression.', (_shell, ctx) => `
 A taint analysis marks values by where they come from (user input, randomness, a normalization, a secret, ...), follows the marks through the program,
 and reports where a marked value reaches a call it should not reach. Use this query to run one or more of the analyses flowR knows, named in \`defs\`:
 
@@ -426,8 +405,7 @@ and the \`domains\` (the marks the analysis inferred for every node).
 Set \`recordProvenance\` (\`provenance:on\` in the REPL) to also get the \`provenance\` of each analysis: a view on the ${ctx.linkPage('wiki/Dataflow Graph', 'dataflow graph')}
 with the calls that shaped the marks and everything their inputs stem from. It answers why a value is marked, and the summary links a rendered graph for every finding.
 The \`msg\` of each finding then lists the calls that explain it as well.
-`;
-});
+`);
 
 registerQueryDocumentation('compound', {
 	name:             'Compound Query',
@@ -690,8 +668,7 @@ To learn which versions of the packages the script needs, use the ${linkToQueryO
 		`;
 });
 
-registerActiveQuery('linter', 'Lints a given R script for common issues.', (_shell, ctx) => {
-	return `
+registerActiveQuery('linter', 'Lints a given R script for common issues.', (_shell, ctx) => `
 This query runs the rules of flowR's ${ctx.linkPage('wiki/Linter', 'linter')} on the code, which report issues like files read that do not exist,
 unused definitions, or code that cannot run. The ${ctx.linkPage('wiki/Linter', 'Linter')} page lists every rule with what it finds.
 Without \`rules\` or \`tags\`, the query runs the rules active by default, minus those ${ctx.linkConfig('linter.disabledRules', true)} names.
@@ -702,8 +679,7 @@ its location \`loc\`, the ids involved, and, where the rule knows one, a \`quick
 With \`format\`, \`formatted\` additionally holds the findings as text, as SARIF (for example for GitHub code scanning), or as GitHub annotations.
 
 We welcome any feedback and suggestions for new rules on this (consider opening a [new issue](${NewIssueUrl})).
-		`;
-});
+		`);
 
 registerActiveQuery('control-flow', 'Provides the control-flow of the program.', async(shell, ctx) => {
 	const exampleCode = 'if(TRUE) 1 else 2';
@@ -741,8 +717,7 @@ ${await printCfgCode(shell, exampleCode, { showCode: false, prefix: 'flowchart L
 		`;
 });
 
-registerActiveQuery('location-map', 'Returns a simple mapping of ids to their location in the source file', (_shell, ctx) => {
-	return `
+registerActiveQuery('location-map', 'Returns a simple mapping of ids to their location in the source file', (_shell, ctx) => `
 Most queries answer with node ids. This query tells you where in the source each id is, for example to highlight the nodes of a slice in an editor,
 without the size of the full ${linkToQueryOfName('normalized-ast')}. \`span\` chooses whether a location covers just the node's token, its whole subtree, or its top-level statement.
 
@@ -750,11 +725,9 @@ without the size of the full ${linkToQueryOfName('normalized-ast')}. \`span\` ch
 \`map.files\` maps each file id to its path, and \`map.ids\` maps each node id to its location,
 as a ${ctx.link('SourceRange')} paired with the file id: \`[file-id, [start-line, start-column, end-line, end-column]]\`.
 
-		`;
-});
+		`);
 
-registerActiveQuery('data-columns', 'Returns the columns of a data frame that can be written at a position, as an editor offers them to complete.', (_shell, ctx) => {
-	return `
+registerActiveQuery('data-columns', 'Returns the columns of a data frame that can be written at a position, as an editor offers them to complete.', (_shell, ctx) => `
 Editors complete names, and within code that works on a data frame the names worth offering are often its columns:
 after \`df$\`, but also in every argument a call evaluates within its data, as \`filter\`, \`mutate\`, \`subset\`, \`with\`, or \`aes\` do.
 flowR knows which arguments a call evaluates that way (they are _quoted_ in the dataflow graph), so this works for every such call,
@@ -767,11 +740,9 @@ The query asks for the columns at each position given as a line and a column. Fo
 and \`frames\` names each data frame in reach with the columns it surely has (\`must\`), may have (\`may\`), and whether there are no others (\`exact\`).
 
 The position has to fall within a node. An editor completing a name not typed yet, as in \`filter(penguins, )\`, inserts a placeholder name at the cursor first.
-		`;
-});
+		`);
 
-registerActiveQuery('signature', 'Inspects the signature database: packages, function signatures, source and documentation links.', (_shell, ctx) => {
-	return `
+registerActiveQuery('signature', 'Inspects the signature database: packages, function signatures, source and documentation links.', (_shell, ctx) => `
 This query is the read-side interface to flowR's ${ctx.linkPage('wiki/Signature Database', 'signature database')}, the very same database
 that resolves \`library()\` and \`::\` calls during the dataflow analysis. It lets you ask what flowR actually _knows_ about a package
 or a function, without needing R or a network connection.
@@ -804,8 +775,7 @@ With \`origins\`, the query answers "where does this function come from?" for th
 It combines two sources: the signature database (which packages export the name, and their signature and definition site) and flowR's own built-in configuration
 (whether flowR models the name itself, and how: the processor, the evaluation handler if it folds to a constant, and the semantic tags).
 Restrict \`packages\` once a name is exported by many packages on CRAN. In the REPL, \`:signature info <name>\` is a shorthand for this.
-		`;
-});
+		`);
 
 /** Pins the R version so this page reports the same bounds, whatever R the machine regenerating it has. */
 function guessDepVersionsExampleOptions(ctx: GeneralDocContext): ShowQueryOptions {

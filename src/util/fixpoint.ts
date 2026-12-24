@@ -21,8 +21,6 @@ const Complete = -1;
 
 /** The strongly connected components of a graph whose successors are asked for only once a node is reached (Tarjan's algorithm, iterative). */
 export class StronglyConnected<K> {
-	private readonly next:       (node: K) => Iterable<K>;
-	private readonly onComplete: (members: readonly K[], successorsOf: (member: K) => readonly K[]) => void;
 	/** the number each node was entered with, {@link Complete} once its component is */
 	private readonly index =      new Map<K, number>();
 	/* by the number of a node whose component is not complete yet */
@@ -35,10 +33,7 @@ export class StronglyConnected<K> {
 	 * @param next       - the nodes a node leads to, asked for once per node
 	 * @param onComplete - called with the members of each component once all components it leads to are complete
 	 */
-	constructor(next: (node: K) => Iterable<K>, onComplete: (members: readonly K[], successorsOf: (member: K) => readonly K[]) => void) {
-		this.next = next;
-		this.onComplete = onComplete;
-	}
+	constructor(private readonly next: (node: K) => Iterable<K>, private readonly onComplete: (members: readonly K[], successorsOf: (member: K) => readonly K[]) => void) {}
 
 	/** Completes the component of `start` and every component it leads to. */
 	public visit(start: K): void {
@@ -195,24 +190,21 @@ class Postponed extends Error {}
 
 /** Solves a {@link DemandProblem} for the nodes asked for, finding the cycles as Tarjan's algorithm does while the values are computed: a node outside any cycle is computed once, the nodes of a cycle are computed round by round, in the order they were reached and each seeing the latest values, until a round changes nothing. */
 export class DemandSolver<K, V> {
-	private readonly problem: DemandProblem<K, V>;
 	private readonly values = new Map<K, V>();
 	/* the nodes whose cycle is not settled yet, with their current values */
 	private readonly index =   new Map<K, number>();
 	private readonly low =     new Map<K, number>();
 	private readonly current = new Map<K, V>();
-	private readonly open:    K[] = [];
-	private readonly asking:  K[] = [];
+	private readonly open:   K[] = [];
+	private readonly asking: K[] = [];
 	/** the open nodes asked for while they were open, a cycle of one if no other node is open above them */
 	private readonly cyclic =  new Set<K>();
 	/** the nodes to compute on their own, the last one first, see {@link of} */
-	private readonly todo:    K[] = [];
+	private readonly todo:   K[] = [];
 	private entered = 0;
 	private readonly valueOf = (node: K): V => this.solve(node);
 
-	constructor(problem: DemandProblem<K, V>) {
-		this.problem = problem;
-	}
+	constructor(private readonly problem: DemandProblem<K, V>) {}
 
 	/** The value of `node`. What is nested too deep is computed on its own before starting over, and a cycle too long for that answers `exhausted`. */
 	public of(node: K): V {

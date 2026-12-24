@@ -53,12 +53,7 @@ import { SliceDirection } from '../../../util/slice-direction';
  * There is no need to construct this class manually, {@link FlowRServer} will do it for you.
  */
 export class FlowRServerConnection {
-	private readonly socket:              Socket;
-	private readonly parser:              KnownParser;
-	private readonly name:                string;
-	private readonly logger:              Logger<ILogObj>;
-	private readonly allowRSessionAccess: boolean;
-	private readonly config:              FlowrConfig;
+	private readonly logger: Logger<ILogObj>;
 
 	// maps token to information
 	private readonly fileMap = new Map<string, {
@@ -67,11 +62,8 @@ export class FlowRServerConnection {
 	}>();
 
 	// we do not have to ensure synchronized shell-access as we are always running synchronized
-	constructor(socket: Socket, name: string, parser: KnownParser, allowRSessionAccess: boolean, config: FlowrConfig) {
-		this.config = config;
-		this.socket = socket;
-		this.parser = parser;
-		this.name = name;
+	constructor(private readonly socket: Socket, private readonly name: string, private readonly parser: KnownParser,
+		private readonly allowRSessionAccess: boolean, private readonly config: FlowrConfig) {
 		/* no logger of its own, as the server would keep it after the connection is gone */
 		this.logger = serverLog;
 		this.socket.on('data', data => this.handleData(data));
@@ -79,7 +71,6 @@ export class FlowRServerConnection {
 		this.socket.on('close', () => {
 			this.fileMap.clear();
 		});
-		this.allowRSessionAccess = allowRSessionAccess;
 	}
 
 	private currentMessageBuffer = '';

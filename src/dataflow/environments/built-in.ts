@@ -407,7 +407,6 @@ function readNamedVariables<OtherInfo>(information: DataflowInformation, args: r
 	}
 }
 
-/** A processor which only records the call as one of `origin` */
 function plainCall(origin: BuiltInProcName) {
 	return <OtherInfo>(name: RSymbol<OtherInfo & ParentInformation>, args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], rootId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): DataflowInformation =>
 		processKnownFunctionCall({ name, args, rootId, data, origin }).information;

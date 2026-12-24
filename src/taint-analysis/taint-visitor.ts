@@ -136,7 +136,6 @@ function appliedBuiltIns(call: DataflowGraphVertexFunctionCall, graph: DataflowG
 	}).filter(isNotUndefined);
 }
 
-/** The taint of a call which applies a function to data and has no mapping of its own */
 function appliedTaint<Domain extends AnyAbstractDomain>(call: DataflowGraphVertexFunctionCall, { domain, mapper }: TaintComponent<Domain>, ctx: AbsintContext<StateDomain<Domain>>): Domain {
 	const projectArg = (id: NodeId): Domain | undefined => ctx.getAbstractValue(id);
 	const join = (values: (Domain | undefined)[]): Domain =>

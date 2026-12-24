@@ -237,10 +237,7 @@ export const Dataflow = {
 		}
 		return origins;
 	},
-	/**
-	 * The uses of the value the `holders` hold, each with the holder used and the edge to it. A variable, a list, or a call handing the value back holds it as well, and is added to the `holders`.
-	 * A call of the program's own functions is only if `throughReturns`, and if the function has the value from elsewhere (it makes it, or reads it from outside) or the call hands it over.
-	 */
+	/** The uses of the value the `holders` hold, adding new holders; own functions count only if `throughReturns` and they have or are handed it. */
 	* usesOfValue(this: void, graph: DataflowGraph, holders: Set<NodeId>, throughReturns = true): Generator<[by: NodeId, holder: NodeId, edge: DfEdge]> {
 		const functionOf = (id: NodeId) => graph.idMap && RNode.strictlyEnclosingFunction(id, graph.idMap);
 		/* the functions having the value whatever they are called with */

@@ -752,7 +752,7 @@ const RunsPlainCode: ReadonlySet<BuiltInProcName | undefined> = new Set([BuiltIn
 /** The internal generics and the S3 groups, which R code may dispatch to on whatever it is handed, without naming them as a call the signature database records (`x[i]`). */
 const DispatchedInternally: readonly BrandedIdentifier[] = [...InternalGenerics, ...S3Groups];
 
-/** The group generics and their members which R code dispatches to only by calling a member by its name, never by an operator. */
+/** The group generics and members which R code dispatches to only by name, never by an operator. */
 const CalledByName: ReadonlySet<BrandedIdentifier> = new Set(['Math', 'Summary', 'Complex'].flatMap(group => [group, ...s3GroupGenericMembers(group) ?? []]));
 
 /** those of {@link CalledByName} that running a function of the base packages may call */
@@ -772,8 +772,7 @@ function handsObjects(call: DataflowGraphVertexFunctionCall, idMap: AstIdMap | u
 /**
  * The generics a call of the built-in `name` may run on what it is handed besides its own: those the configuration states
  * (`nrow(x)` asks `dim(x)`), else for a function of R code (`median`, `head`) every internal one as well as those its code
- * calls (as the signature database knows), also through the default method of a generic it calls. Of those {@link CalledByName},
- * a function of the base packages only runs {@link MembersRun}.
+ * calls, also through default methods. Of those {@link CalledByName}, base functions only run {@link MembersRun}.
  */
 function genericsRunWithin(name: Identifier, ctx: ReadOnlyFlowrAnalyzerContext, callees: CalleesOf): readonly string[] {
 	const builtIn = ctx.env.builtInFunctionOf(name);

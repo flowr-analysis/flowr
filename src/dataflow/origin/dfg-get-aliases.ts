@@ -45,8 +45,7 @@ function aliasIdsOf(graph: DataflowGraph, id: NodeId): Set<NodeId> {
 }
 
 /**
- * The aliases of a node, everything that later holds the same value because it was assigned or passed on from it:
- * the opposite direction of {@link getOriginInDfg}, but transitive.
+ * Everything that later holds the value of a node, the transitive opposite of {@link getOriginInDfg}.
  * @useInstead {@link Dataflow.aliases}
  */
 export function getAliasesInDfg(this: void, graph: DataflowGraph, id: NodeId): Origin[] {

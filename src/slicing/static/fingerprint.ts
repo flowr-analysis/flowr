@@ -63,7 +63,6 @@ function memoryHash(memory: MemoryView): Fingerprint {
 	return hash;
 }
 
-/** What the memory binds, or of that only the `names`. */
 function bindingsOf(memory: MemoryView, names?: ReadonlySet<BrandedIdentifier>): string[] {
 	const entries: string[] = [];
 	for(const [name, definitions] of memory) {
@@ -92,10 +91,7 @@ export function envFingerprint(env: REnvironmentInformation, hashOf: (frame: Env
 	return parts.join('|');
 }
 
-/**
- * {@link envFingerprint} for whoever only looks up the `names`, so environments that differ in nothing else are the same, sharing what it hashed for as long as the returned function is kept.
- * If the code binds none of them at all, the number of its frames does not matter either.
- */
+/** {@link envFingerprint} over the looked-up `names` only, caching hashes while the returned function is kept. */
 export function envFingerprintFor(names: ReadonlySet<BrandedIdentifier>): (env: REnvironmentInformation) => Fingerprint {
 	const bindings = memoize((memory: MemoryView) => bindingsOf(memory, names));
 	const hashOf = memoize((frame: Environment) => frame.memory instanceof Frame && frame.memory.lazy() !== undefined ? frameHash(frame)

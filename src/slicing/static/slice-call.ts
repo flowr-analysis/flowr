@@ -59,8 +59,8 @@ interface ActiveEnvironment {
 }
 
 /**
- * The environments the functions called in a slice run in: calls that add the same (as far as `printOf` tells) to the same environment share theirs.
- * @param printOf - the fingerprint of an environment, see {@link namesLookedUp}, `undefined` if the slice visits everything in the same one
+ * The environments called functions run in, shared by calls adding the same to the same environment.
+ * @param printOf - see {@link namesLookedUp}, `undefined` if the slice visits everything in one
  */
 export function activeEnvironments(ctx: ReadOnlyFlowrAnalyzerContext, printOf: ((env: REnvironmentInformation) => Fingerprint) | undefined): (call: DataflowGraphVertexFunctionCall, current: NodeToSlice) => ActiveEnvironment {
 	const known = new DefaultMap<REnvironmentInformation, Map<string, ActiveEnvironment>>(() => new Map<string, ActiveEnvironment>());
@@ -78,7 +78,6 @@ export function activeEnvironments(ctx: ReadOnlyFlowrAnalyzerContext, printOf: (
 	};
 }
 
-/** Returns the function call targets (definitions) by the given caller, which looks names up in `activeEnvironment` */
 function getAllFunctionCallTargetsForSlice(dataflowGraph: DataflowGraph, callerInfo: DataflowGraphVertexFunctionCall, activeEnvironment: REnvironmentInformation, ruledOut?: ReadonlySet<NodeId>): ReadonlySet<DataflowGraphVertexInfo> {
 	guard(dataflowGraph.hasVertex(callerInfo.id), () => `outgoing edges of id: ${callerInfo.id} must be in graph but can not be found, keep in slice to be sure`);
 	/* the environment knows nothing of the scopes a closure is nested in, the graph does for a name they bind first */
@@ -231,9 +230,7 @@ export function callsRuledOutAt(perCall: readonly CallRuledOut[]): NodeId[] {
 /**
  * For `includeCallees`: decides whether the current slice of a function definition's body actually depends on
  * the function's interface, i.e., whether the callers can influence the sliced result at all. This is the case iff
- * the slice reaches one of the definition's parameters, reads a free reference captured from the enclosing
- * scope, or holds a side effect such as printing, which only a call brings about. If the sliced body is self-contained (only locally-defined variables, no parameter, no captured
- * variable, and no side effect), the callers are irrelevant and the boundary must not be crossed.
+ * the sliced body reaches a parameter or captured variable or has a side effect; else the callers are irrelevant.
  */
 export function sliceReachesFunctionInterface(fnDefId: NodeId, graph: DataflowGraph, queue: VisitingQueue, idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext): boolean {
 	const vertex = graph.getVertex(fnDefId);

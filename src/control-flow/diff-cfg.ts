@@ -93,7 +93,6 @@ function diffCfgVertices(ctx: GraphDiffContext<ControlFlowGraph>): void {
 	}
 }
 
-/** The parts of an edge compared one by one, under the name the report uses for them. */
 const CfgEdgeParts = [['labels', CfgEdge.getType], ['caused', CfgEdge.getCause], ['when', CfgEdge.getWhen]] as const;
 
 function diffCfgEdge(edge: CfgEdge, otherEdge: CfgEdge, ctx: GraphDiffContext<ControlFlowGraph>, id: NodeId, target: NodeId) {

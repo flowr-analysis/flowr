@@ -85,7 +85,6 @@ export interface FileAnalysisResponseMessageJson extends IdMessageBase {
 	cfg?:    ControlFlowInformation
 }
 
-/** the schema of the response in the given `format`, which decides how results and control flow are sent */
 function analysisSchema(format: string, results: Joi.Schema, cfg: Joi.Schema): Joi.ObjectSchema {
 	return Joi.object({
 		type:    Joi.string().valid('response-file-analysis').required().description('The type of the message.'),

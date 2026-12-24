@@ -371,7 +371,6 @@ function applyForForcedArgs(graph: DataflowGraph, callId: NodeId, readParams: Re
 	}
 }
 
-/** A read of an environment that accesses one of its fields, with the call writing that field if it does. */
 interface FieldAccess {
 	readonly read:  NodeId
 	readonly write: NodeId | undefined
@@ -407,7 +406,7 @@ export function linkFieldWritesOnCall(graph: DataflowGraph, id: NodeId, fnId: No
 	}
 }
 
-/** Whether an error raised by the call `from` still leaves the expression it is written in (the whole program for `undefined`): redoes what a `stop` written at that spot would have done, since we only learn a callee always throws after linking it here. With `throughForced`, it also leaves what the built-ins around it always evaluate, as the value of an `x <- f()`. */
+/** Whether an error of the call `from` leaves `expression` as a `stop` there would; `throughForced` also leaves built-ins, as for `x <- f()`. */
 export function errorEscapes(from: NodeId, expression: NodeId | undefined, idMap: AstIdMap, graph: DataflowGraph, throughForced = false): boolean {
 	for(let node = raisedAt(from, idMap, graph); node !== undefined && node.info.id !== expression;) {
 		const parent = RNode.directParent(node, idMap);
@@ -529,7 +528,6 @@ function mayBeFunctionSource(graph: DataflowGraph, info: DataflowGraphVertexFunc
 	return (!DfgVertex.isUse(vertex) || isWithinCall(graph, info.id, target)) && (!DfgVertex.isFunctionCall(vertex) || (!unbound && !bindsNoName(vertex)));
 }
 
-/** Whether `target` is part of `call`, or `call` itself (true without the AST to tell). */
 function isWithinCall(graph: DataflowGraph, call: NodeId, target: NodeId): boolean {
 	const idMap = graph.idMap;
 	return idMap === undefined || RNode.findEnclosing(target, idMap, n => n.info.id === call) !== undefined;
@@ -763,7 +761,6 @@ function walkToLinkedFunctionDefinitions(functionDefinitionReadIds: ReadonlySet<
 	return found;
 }
 
-/** Whether the call makes a list or vector of its arguments. */
 function holdsEntries(vertex: DataflowGraphVertexInfo | undefined): boolean {
 	return DfgVertex.hasOrigin(vertex, BuiltInProcName.List) || DfgVertex.hasOrigin(vertex, BuiltInProcName.Vector);
 }
@@ -810,7 +807,7 @@ function linkedStepsFrom(graph: DataflowGraph, id: NodeId, viaAccess: boolean): 
 	/* a subset (`fs[1]`) holds entries as the list does, an element access (`fs[[1]]`, `fs$f`) the entry it names */
 	const nextViaAccess = viaAccess || (DfgVertex.hasOrigin(vertex, BuiltInProcName.Access) && !subsets(graph.idMap?.get(id)));
 	const isSkipType = DfgVertex.isFunctionCall(vertex);
-	/* a list handed on as a whole (a loop, an apply) yields its entries, also those put into it (`l$a <- f`), an access the entry it names; any other replacement keeps its target what it was (`environment(f) <- e` leaves `f` the same function) */
+	/* a list handed on as a whole yields its entries, an access the one it names, other replacements keep the target (`environment(f) <- e`) */
 	const replaces = DfgVertex.isVariableDefinition(vertex) && vertex.par && !nextViaAccess && graph.idMap?.get(id)?.info.role !== RoleInParent.Accessed;
 	const handedBack = !viaAccess && holdsEntries(vertex) ? EdgeType.Returns | EdgeType.Argument : EdgeType.Returns;
 	let returns: NodeId[] | undefined;
@@ -874,7 +871,6 @@ function boundBy(passed: ReadonlySet<NodeId>, onCall: ReadonlyMap<NodeId, number
 	return passed.values().map(a => onCall.get(a)).filter(isNotUndefined).toArray();
 }
 
-/** Whether a variable, parameter, or vector holds the value at `id`, or a call hands it back. */
 function isHeld(graph: DataflowGraph, id: NodeId): boolean {
 	return graph.edgesTo(id).entries().some(([by, e]) => DfEdge.includesType(e, EdgeType.DefinedBy | EdgeType.DefinedByOnCall | EdgeType.Returns)
 		|| (DfEdge.includesType(e, EdgeType.Argument) && holdsEntries(graph.getVertex(by)))
@@ -883,10 +879,7 @@ function isHeld(graph: DataflowGraph, id: NodeId): boolean {
 
 const DefinitionsByName = Symbol('definitions by name');
 
-/**
- * A string where a function is wanted names the function (`match.fun`, `do.call` and the apply family look it up), which is resolved where the string is written, by the environment of the call it is passed to.
- * One a variable or vector holds, or a call hands back (`fs <- c("a", "b")`), may name any definition.
- */
+/** A string as function (`match.fun`, `do.call`) is looked up where written, one a variable or call holds may name any definition. */
 function functionsNamedBy(graph: DataflowGraph, id: NodeId): NodeId[] {
 	const idMap = graph.idMap;
 	const node = idMap?.get(id);
@@ -1435,7 +1428,6 @@ function fieldAssignmentOf(readId: NodeId, idMap: AstIdMap): NodeId | undefined 
 	return RBinaryOp.is(assign) && assign.lhs.info.id === target.info.id && /^(<<?-|=)$/.test(assign.operator) ? access.info.id : undefined;
 }
 
-/** The access made on the symbol `readId`, as the `x$f` of its `x`. */
 function accessOf(readId: NodeId, idMap: AstIdMap): RAccess<ParentInformation> | undefined {
 	const read = idMap.get(readId);
 	const access = read === undefined ? undefined : RNode.directParent(read, idMap);

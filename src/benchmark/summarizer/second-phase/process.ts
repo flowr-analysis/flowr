@@ -50,7 +50,6 @@ function summarizeShapes<T, S>(shapes: readonly (SummarizedDfShapeStats<T> | und
 	return { ...Object.fromEntries(DfShapeKeys.map(k => [k, field(k)])), ...rest } as SummarizedDfShapeStats<S>;
 }
 
-/** The present values summarized, `undefined` if there are none. */
 function optional<T, R>(values: readonly (T | undefined)[], summarize: (present: T[]) => R): R | undefined {
 	const present = values.filter(isNotUndefined);
 	return present.length > 0 ? summarize(present) : undefined;

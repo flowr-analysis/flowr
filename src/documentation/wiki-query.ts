@@ -116,9 +116,7 @@ If you only want to look at the graph, \`simplified\` gives a smaller view, and 
 
 The graph quickly grows too large to read. With \`simplified\`, the result also has a \`simplifiedGraph\` of the same form, keeping only what is usually interesting when looking at it by hand:
 
-* only vertices tagged as a use, a variable definition, a function definition, or a function call (value vertices are dropped),
-* without the environment captured at each vertex (control dependencies are kept),
-* and without the vertices for plain operators and keywords (\`<-\`, \`=\`, \`+\`, \`|>\`, \`if\`, \`function\`, ...).
+* only uses, definitions, and calls (not operators or keywords), without the environments.
 
 Edges survive only if both of their endpoints do. This is a presentation aid, not a semantic one: the simplified graph is not a sound basis for slicing.
 

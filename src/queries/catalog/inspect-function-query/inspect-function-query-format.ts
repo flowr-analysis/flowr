@@ -50,10 +50,7 @@ export interface InspectFunctionQuery extends BaseQueryFormat, FunctionPropsOpti
 export interface InspectFunctionQueryResult extends BaseQueryResult, Partial<FunctionProps>, Partial<RequiredOfCalls> {
 	readonly recursive?:   Record<NodeId, boolean>;
 	readonly higherOrder?: Record<NodeId, boolean>;
-	/**
-	 * If a function throws exceptions, the ids of the throwing functions (at least the functions flowR knows about).
-	 * An empty array means the function does not throw any exceptions.
-	 */
+	/** The functions throwing exceptions per function, empty if it throws none. */
 	readonly exceptions?:  ExceptionsByFunction;
 }
 
@@ -95,7 +92,6 @@ export async function executeInspectFunctionQuery({ analyzer }: BasicQueryData, 
 	};
 }
 
-/** What the result says about one function, each fact as a line and the lines detailing it. */
 function factsOf(id: NodeId, { recursive, higherOrder, exceptions, roles, props, guards }: InspectFunctionQueryResult, formatter: OutputFormatter, idMap: Awaited<ReturnType<ReadonlyFlowrAnalysisProvider['normalize']>>['idMap']): string[][] {
 	const facts: string[][] = [];
 	if(recursive?.[id] !== undefined) {

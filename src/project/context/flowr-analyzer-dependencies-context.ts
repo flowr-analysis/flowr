@@ -199,7 +199,6 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 		this.lazyResolvers.push(resolver);
 	}
 
-	/** the version plugins to ask about signature databases, none if those are disabled */
 	private sigDbPlugins() {
 		return isSigDbEnabled(this.ctx.config) ? this.plugins : [];
 	}

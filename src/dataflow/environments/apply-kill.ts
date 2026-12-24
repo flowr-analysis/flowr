@@ -154,10 +154,7 @@ export function removalsOf(name: Identifier, env: REnvironmentInformation, asVal
 	return nodes ?? NoRemovals;
 }
 
-/**
- * Records that `definition` binds a value where a call may have found a function before (`replaced`): it hides that function from the call, which reads it for that
- * just like a removal, as R looks past a value for a function (see {@link readRemovals}). `earlier` hid it before.
- */
+/** Records that `definition` hides a function (`replaced`) a call found before, as R looks past a value for a function, see {@link readRemovals}. */
 export function noteHiddenFunction(env: REnvironmentInformation, { name, nodeId, type, cds }: NamedInGraphIdentifierDefinition, replaced: readonly IdentifierDefinition[] | undefined, earlier: readonly NodeId[]): void {
 	const plain = Identifier.getName(name);
 	if(type !== ReferenceType.Variable || (earlier.length === 0 && !replaced?.some(d => d.type !== ReferenceType.Variable))) {

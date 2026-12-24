@@ -80,7 +80,7 @@ export interface ResolveInfo {
 	walked?:      WalkedValues;
 }
 
-/** What each replacement (`l$a <- v`) or name holds in a run of a loop and frame, for the one resolution that walks it: run `k + 1` asks for what run `k` leaves several times (`x <- if(x > 0) x - 1 else x + 1`), which would otherwise walk the earlier runs over and over. */
+/** Values of replacements and names per loop run and frame, without which `x <- if(x > 0) x - 1 else x + 1` walks earlier runs again and again. */
 export type WalkedValues = Map<string, Value | undefined>;
 
 /** The `k`-th run of the body of the loop at `loop` (a `for`, `while`, or `repeat`), out of a number of runs the value walk knows. */

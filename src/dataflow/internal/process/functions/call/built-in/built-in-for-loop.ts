@@ -96,7 +96,6 @@ export function runsBodyOnce(loop: RForLoop<ParentInformation>, info: ResolveInf
 	return !cuts && iterates(loop.vector, info.graph, info);
 }
 
-/** The variables holding the environments that `vector` is a list of. */
 function environmentsIn<OtherInfo>(vector: RNode<OtherInfo & ParentInformation>, graph: DataflowGraph, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): readonly EnvHolderDefinition[] {
 	const list = DfgVertex.hasOrigin(graph.getVertex(vector.info.id), BuiltInProcName.List) ? resolveListToEnvState(vector, data)
 		: RSymbol.is(vector) ? resolveSymbolToEnvir(vector.content, vector.info.id, data)?.envDef.envState : undefined;

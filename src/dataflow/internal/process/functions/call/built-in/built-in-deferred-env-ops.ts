@@ -118,10 +118,7 @@ function changeInPlaceOf(target: NodeId, call?: NodeId): DeferredEnvOp {
 /** How `with(data, expr)` names what {@link LocalFunctionConfiguration} states for `local(expr, envir)`. */
 const WithArguments: LocalFunctionConfiguration = { args: { env: 'data', expr: 'expr' } };
 
-/**
- * What `local(expr, envir)` and `evalq(expr, envir)` define in an environment a parameter holds: the body evaluates `expr` in a frame of its own, as it cannot know the environment, its call defines into the one it hands over.
- * For a free variable `envir`, what they and `with(envir, expr)`, which has no `local` configuration, read under a name the body binds as well: the environment was made outside, so it does not see the binding of the body.
- */
+/** What `local`, `evalq`, and `with` define in or read from an environment a parameter or free variable holds, which the body itself cannot know. */
 function evaluatedOps(node: RFunctionCall<ParentInformation>, local: LocalFunctionConfiguration | undefined, graph: DataflowGraph, idMap: AstIdMap, environment: REnvironmentInformation): DeferredEnvOp[] {
 	const { args } = local ?? WithArguments;
 	const bound = FunctionSemantics.call.match.toNames(node.arguments, local === undefined ? [args.env, args.expr] : [args.expr, args.env]);
@@ -255,10 +252,8 @@ function parameterReadBy(id: NodeId, { fn, graph }: Run): NodeId | undefined {
 	return bindings.length === 1 && Object.hasOwn(fn.params, bindings[0]) ? bindings[0] : undefined;
 }
 
-/** What is needed of a {@link Run} to match the arguments. */
 type ArgumentsOfRun = Pick<Run, 'fn' | 'via' | 'graph' | 'idMap'>;
 
-/** What `call` is given apart from the function `fn` it applies. */
 function otherArguments(call: NodeId, fn: NodeId, graph: DataflowGraph): NodeId[] {
 	const vertex = graph.getVertex(call);
 	const args = DfgVertex.isFunctionCall(vertex) ? vertex.args.map(FunctionArgument.getReference).filter(isNotUndefined) : [];
@@ -484,7 +479,7 @@ function namesAt(name: NodeId, run: Run, ctx: ReadOnlyFlowrAnalyzerContext): rea
 	return NodeValue.stringsOf(name, { ...info, callContext: run.context });
 }
 
-/** Runs the {@link deferredEnvOps} of the function `fn` for the call `call`, which runs `fn` itself or through the `chain` of calls in the functions it runs, the last one calling `fn`: the names they compute from parameters resolve with the values the call of `fn` hands over, and an environment a free variable or a parameter names is the one it holds at `call`, if `call` runs `fn` itself, else only the global environment is known to be the same. The calls of the chain only run under `chainCds`. */
+/** Runs the {@link deferredEnvOps} of `fn` for `call` (through `chain`), resolving names with the arguments handed over; chained calls run under `chainCds`. */
 export function instantiateEnvOps(call: NodeId, fn: DataflowGraphVertexFunctionDefinition, chain: readonly NodeId[], chainCds: readonly ControlDependency[], environment: REnvironmentInformation, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext): REnvironmentInformation {
 	const idMap = graph.idMap;
 	if(fn.envOps === undefined || idMap === undefined) {
@@ -694,7 +689,6 @@ export function linkCallerFrameWrites(call: NodeId, fn: DataflowGraphVertexFunct
 	}
 }
 
-/** The reads of the variables `names` among the nodes of the `frame`. */
 function readsIn(frame: ReturnType<NamesOfFrame>, names: ReadonlySet<BrandedIdentifier>, graph: DataflowGraph): NodeId[] {
 	return [...names].flatMap(name => frame.get(name) ?? []).filter(id => DfgVertex.isUse(graph.getVertex(id)));
 }

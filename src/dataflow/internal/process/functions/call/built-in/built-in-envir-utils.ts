@@ -358,13 +358,11 @@ function enclosingFrameHolders(name: Identifier, environment: REnvironmentInform
 	return defs?.length && defs.every(d => hasEnvState(d) && isEnclosingFrame(d.envState)) ? defs : undefined;
 }
 
-/** A read of `field` in what `container` holds. */
 interface FieldRead {
 	readonly container: RNode<ParentInformation> | undefined
 	readonly field:     string | undefined
 }
 
-/** Read the field they are given the name of. */
 const FieldReaders: ReadonlySet<BrandedIdentifier> = new Set(['get', 'get0']);
 
 /** The field `node` reads if it is written as such: `x$f`, `x[["f"]]`, or `get("f", envir = x)`. */
@@ -433,7 +431,7 @@ export function identifyHeld(environment: REnvironmentInformation, holder: Ident
 	return { current, level: environment.level };
 }
 
-/** Names the object `element`, a field or an element of a list, holds, see {@link identifyHeld}. If no variable holds it (`e$x <- new.env()`, or what a function made), one no program can name does from the call `at` on, so its writes are tracked like those of any other. */
+/** Names the object `element` holds (see {@link identifyHeld}), inventing a name at `at` if no variable holds it (`e$x <- new.env()`). */
 export function identifyElement<Def extends IdentifierDefinition>(environment: REnvironmentInformation, element: Def, at: NodeId): [REnvironmentInformation, Def] {
 	if(!hasEnvState(element)) {
 		return [environment, element];
@@ -550,7 +548,6 @@ export const MaxObjectDepth = 8;
 class SharedObjects {
 	constructor(private readonly environment: REnvironmentInformation, private readonly graph: DataflowGraph) {}
 
-	/** The object `node` is. */
 	public of(node: RNode<ParentInformation> | undefined, depth = 0): NodeId[] {
 		if(node === undefined || depth > MaxObjectDepth) {
 			return [];
@@ -569,7 +566,6 @@ class SharedObjects {
 		return elements.length === 0 ? this.of(node.accessed, depth + 1) : elements.flatMap(a => this.of(a.value, depth + 1));
 	}
 
-	/** The object the variable `def` defines is and those the list it holds has as elements. */
 	public heldBy(def: InGraphIdentifierDefinition): NodeId[] {
 		return [...this.boundTo(def, 0), ...this.elementsOf(def).flatMap(a => this.of(a.value))];
 	}
@@ -588,7 +584,7 @@ class SharedObjects {
 	}
 }
 
-/** Binds every other variable holding the same object as the variable `name` or, if given, its element `changed` (copied from it by `y <- x`, see {@link InGraphIdentifierDefinition#envId}) to the change in place `change` as well (`x[, a := 9L]`), which reaches all of them. A name the function body does not bind is that of an enclosing frame, which holds the object changed. */
+/** Applies the change in place `change` to every variable sharing the object of `name` or its element `changed`, as `y <- x` shares it. */
 export function rebindAliases(environment: REnvironmentInformation, name: Identifier, change: NodeId, definedAt: NodeId, graph: DataflowGraph, element?: RNode<ParentInformation>): [REnvironmentInformation, NodeId | undefined] {
 	const changed = Resolve.byName(name, environment) as readonly Partial<InGraphIdentifierDefinition>[] | undefined;
 	const identities = new Set(changed?.map(d => d.envId ?? d.nodeId).filter(i => i !== undefined && !NodeId.isBuiltIn(i)));

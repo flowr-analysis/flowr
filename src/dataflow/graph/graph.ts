@@ -860,7 +860,6 @@ export class DataflowGraph<
 	}
 }
 
-/** The `edges` by the vertex they arrive at, sharing the edges themselves. */
 function reversed<Edge extends DfEdge>(edges: ReadonlyMap<NodeId, ReadonlyMap<NodeId, Edge>>): Map<NodeId, Map<NodeId, Edge>> {
 	const index = new Map<NodeId, Map<NodeId, Edge>>();
 	for(const [source, outgoing] of edges) {

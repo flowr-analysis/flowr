@@ -194,7 +194,6 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 		drain();
 	}
 
-	/** The global definitions of `name` a run up to the seeds makes. */
 	function globalsNamed(name: BrandedIdentifier): readonly NodeId[] {
 		definitions ??= Dataflow.definitionsByName(graph);
 		return definitions.get(name).filter(d => graph.isRoot(d) && missesSeeds?.(d) !== true);
@@ -416,10 +415,7 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 		}
 	}
 
-	/**
-	 * Forward, the `edges` without the calls a function returns to if the slice only entered it through its parameters: the call
-	 * handing over the argument is in the slice with that argument, and the others do not see it.
-	 */
+	/** Forward, drops returns to calls if the body was only entered via its parameters: only the call handing over the argument sees it. */
 	function withinCalls({ id, baseEnvironment, envFingerprint }: NodeToSlice, enclosing: NodeId | undefined, edges: ReadonlyOutgoingEdges): ReadonlyOutgoingEdges {
 		const drop = new Map<NodeId, EdgeType>();
 		for(const [target, edge] of edges) {
@@ -501,7 +497,6 @@ function withoutTypes(edges: ReadonlyOutgoingEdges, drop: ReadonlyMap<NodeId, Ed
 	return kept;
 }
 
-/** The `while` loop whose condition holds `id`. */
 function loopOfCondition(id: NodeId, idMap: AstIdMap): NodeId | undefined {
 	let child = idMap.get(id);
 	for(const parent of RNode.iterateParents(child, idMap)) {
@@ -635,11 +630,7 @@ function isPrintedAsWritten(child: RNode<ParentInformation> | undefined, parent:
 	}
 }
 
-/**
- * The parts of the program the slice will print although nothing selected them: what {@link isPrintedAsWritten} is printed with all statements
- * of the blocks and functions in it the slice runs part of, `lg <<- c(lg, "r")` in `h(function() { lg <<- c(lg, "r"); 1 })` and `k` in
- * `while({ k; i < 2 })` included, which then need the definitions of `lg` and `k` as well. What the slice holds no part of is just not evaluated.
- */
+/** What is printed although unselected, as `lg` in `h(function() { lg <<- c(lg, "r"); 1 })`, needs its definitions in the slice as well. */
 function printedAsWritten(queue: VisitingQueue, idMap: AstIdMap, graph: DataflowGraph): NodeId[] {
 	const whole = new Set<RNode<ParentInformation>>();
 	for(const id of queue.visitedIds()) {

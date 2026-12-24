@@ -159,8 +159,7 @@ export interface DCFField {
 }
 
 /**
- * The fields of a text in the 'Debian Control Format', `undefined` wherever a blank (or `.`-only) line separates two records,
- * which is what makes a repository `PACKAGES` index differ from a `DESCRIPTION`.
+ * The fields of a DCF text, `undefined` if a blank line separates records, as in a `PACKAGES` index.
  * @param content      - The raw text to parse
  * @param singleRecord - Ignore the separators (what a `DESCRIPTION` wants)
  */

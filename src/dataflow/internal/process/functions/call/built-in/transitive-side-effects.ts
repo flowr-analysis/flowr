@@ -205,10 +205,7 @@ function linkCallsOfPromise(graph: DataflowGraph, argument: NodeId, definitions:
 	}
 }
 
-/**
- * A promise reading what changes later has its value only if it is forced before, so what reads the parameter afterward needs the statement first forcing it:
- * a closure keeping the parameter (`function(x) { force(x); function() x }`), and what follows one of the `writes` the call makes (`function(x) { force(x); y <<- 5; x }`).
- */
+/** A promise keeps the value it was forced with, so reads of the parameter after what it reads changed need the statement forcing it: `function(x) { force(x); y <<- 5; x }`. */
 function keepForcedBefore(graph: DataflowGraph, idMap: AstIdMap): (parameters: readonly NodeId[], writes: readonly NodeId[]) => void {
 	/* what the closures keep does not depend on the call */
 	const closuresLinked = new Set<NodeId>();
@@ -305,7 +302,7 @@ export function linkUsesOfScopedInstances(this: void, graph: DataflowGraph): voi
 	}
 }
 
-/** What the statement or function holding a call runs after it sees what the call changes, which that code, processed before it learned of the callee, does not know of: `f <- function() { g(); print(pi) }` with `g` setting the `digits` option, `f() + a` and `{ f(); a }` with `f` writing `a`, or `print({ options(digits = 3); pi })`. */
+/** Links code processed before its callee's effects were known, as `g(); print(pi)` with `g` setting `options(digits = )`. */
 export function linkCodeAfterEffectsOfCalls(this: void, graph: DataflowGraph): void {
 	const idMap = graph.idMap;
 	if(idMap === undefined) {
@@ -456,7 +453,7 @@ class WritesOfCalls {
 /** How code changes the global state for what runs after it. */
 const ChangingAccess = [AmbientAccessKind.Write, AmbientAccessKind.Local, AmbientAccessKind.Assumed] as const;
 
-/** The calls among `ids` of a promise read the global state where it is forced, after what the function forcing it may have `changed` (`function(code) { set.seed(1); code }`), but for what its `own` calls change; returns the readers so linked. Functions share the sets of what they change, so `linked` keeps the readers each set is linked to already. */
+/** Promised reads see what the forcing function `changed` before (`function(code) { set.seed(1); code }`); returns the readers linked. */
 function linkAmbientReadsToWrites(graph: DataflowGraph, ids: ReadonlySet<NodeId>, changed: () => readonly AmbientAccess[], own = ids, linked?: DefaultMap<ReadonlySet<NodeId>, Set<NodeId>>): ReadonlySet<NodeId> {
 	let access: readonly AmbientAccess[] | undefined;
 	const readers = new Set<NodeId>();
@@ -1119,7 +1116,7 @@ function propagateTransitiveEscapedDefinitions(graph: DataflowGraph, environment
 	return { environment, grew, names };
 }
 
-/** The reads that may run after `call` and see a definition of `name` the call may replace (or nothing, as with the `open` reads), so they may see what the call defines instead, as with a callee only the call binds: `g <- function(f) f(); x <- 1; g(function() x <<- 2); print(x)`, or `g(runif)`. */
+/** The reads after `call` which may see what it defines instead: `g <- function(f) f(); x <- 1; g(function() x <<- 2); print(x)`. */
 function readsSeeingAfter(graph: DataflowGraph, call: NodeId, name: BrandedIdentifier, open: readonly IdentifierReference[], definitionsNamed: (name: BrandedIdentifier) => readonly NodeId[], escaped: ReadonlyMap<NodeId, readonly NamedDefinition[]>): readonly NodeId[] {
 	const before = graph.getVertex(call)?.environment;
 	const visible = before === undefined ? definitionsNamed(name) : Resolve.byName(name, before)?.map(d => d.nodeId) ?? [];

@@ -90,7 +90,6 @@ function isSteering(builtIn: AttachedBuiltIn | undefined): boolean {
 	return jumpOf(builtIn) !== undefined || SteeringProcessors.has(builtIn?.processorName);
 }
 
-/** Whether a call that may stand for the built-in has to be processed as one of it. */
 function needsProcessor(builtIn: AttachedBuiltIn | undefined): boolean {
 	return isSteering(builtIn) || LookupProcessors.has(builtIn?.processorName);
 }

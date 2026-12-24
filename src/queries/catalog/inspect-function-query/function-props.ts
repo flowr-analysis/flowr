@@ -32,7 +32,6 @@ export interface FunctionProps {
 /** every bit, for a query naming no properties to keep */
 const AllProps = ~0;
 
-/** The formals a query asks about, dropping the ones it does not name and the bits it does not want. */
 function keepRoles(all: Record<NodeId, FunctionArgumentRoles>, graph: DataflowGraph, formals: ReadonlySet<string> | undefined, mask: ArgProps): Record<NodeId, FunctionArgumentRoles> {
 	if(formals === undefined && mask === AllProps) {
 		return all;
@@ -53,7 +52,6 @@ function keepRoles(all: Record<NodeId, FunctionArgumentRoles>, graph: DataflowGr
 	return kept;
 }
 
-/** The function properties a query asks about, dropping the ones it does not want. */
 function keepProps(all: Record<NodeId, StatedProps>, mask: PropMask | undefined): Record<NodeId, StatedProps> {
 	if(mask === undefined) {
 		return all;

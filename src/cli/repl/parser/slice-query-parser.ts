@@ -200,10 +200,7 @@ export function completeCriteriaArgument(
 	return { completions: [] };
 }
 
-/**
- * Tab-completer for query arguments of the form `(line@var;line@var;...)`.
- * Guides the user step by step: `(` then digits then `@` then variable then `)`, then the flags.
- */
+/** Tab-completer for query arguments of the form `(line@var;line@var;...)`, then the flags. */
 export function criteriaQueryCompleter(line: readonly string[], startingNewArg: boolean, _config: FlowrConfig): CommandCompletions {
 	return completeCriteriaArgument(line, startingNewArg, StaticSliceFlags, lastCriterionFragment, arg => `${arg})`);
 }

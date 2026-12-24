@@ -55,7 +55,6 @@ function keep(guards: FunctionGuards, { kind, onlyPure, formals }: FunctionGuard
 	return clauses.length > 0 || kept.required.length > 0 || Object.keys(kept.formals).length > 0 || kept.returns !== undefined ? kept : undefined;
 }
 
-/** What R's functions of the given names ask for, the ones flowR knows nothing of left out. */
 function statedFor(names: readonly string[], ctx: ReadOnlyFlowrAnalyzerContext): Record<string, StatedGuards> {
 	return Object.fromEntries(names.flatMap(name => {
 		const stated = FunctionSemantics.contracts.statedOf(Identifier.parse(name), ctx);

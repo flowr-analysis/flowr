@@ -141,7 +141,6 @@ export class FlowRServerConnection {
 		}
 	}
 
-	/** Answers `base` with an error if it does not match `def`, otherwise hands it to `handle` */
 	private validated<T extends IdMessageBase>(base: IdMessageBase, def: MessageDefinition<T>, handle: (message: T) => Promise<void>): Promise<void> {
 		const result = validateMessage(base, def);
 		if(result.type === 'error') {

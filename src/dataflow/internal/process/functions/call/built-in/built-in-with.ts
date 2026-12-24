@@ -206,10 +206,7 @@ function processWithLiteralList<OtherInfo>(
 	const dfDataArg = processDataflowFor(dataNode, data);
 	const frame = listFrame(elements, dfDataArg, data);
 	const evaluated = processDataflowFor(expr, { ...data, environment: frame });
-	/*
-	 * processSymbol puts symbol uses in unknownReferences without creating reads edges, so link them against the frame
-	 * (e.g. `x` in `with(e, x)` -> assign); references it cannot resolve are kept for the outer scope
-	 */
+	/* link symbol uses against the frame (`x` in `with(e, x)`), unresolved ones are kept for the outer scope */
 	const remaining: IdentifierReference[] = [];
 	linkInputs(evaluated.unknownReferences, frame, remaining, evaluated.graph, false);
 	/* what the frame binds is read from it alone, the caller must not resolve it again: `x` in `with(list(x = 2), y <- x)` */
@@ -233,7 +230,6 @@ interface MaskedEvaluation<OtherInfo> {
 	readonly piped:  boolean
 }
 
-/** Links the evaluated expression and the data as arguments of the call. */
 function linkMasked<OtherInfo>({ name, rootId, data, dfData, dfExpr, piped }: MaskedEvaluation<OtherInfo>): Pick<DataflowInformation, 'graph' | 'cfgEntry' | 'in'> {
 	const args = piped ? [dfExpr] : [dfData, dfExpr];
 	patchFunctionCall({ nextGraph: dfData.graph, rootId, name, data, argumentProcessResult: args, origin: BuiltInProcName.With });
@@ -245,7 +241,6 @@ function linkMasked<OtherInfo>({ name, rootId, data, dfData, dfExpr, piped }: Ma
 	};
 }
 
-/** the result of a `with`-like call, the writes of the expression are not visible outside */
 function withResult(
 	dfData: DataflowInformation,
 	dfExpr: DataflowInformation,

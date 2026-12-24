@@ -25,7 +25,6 @@ export function pin(ctx: FlowrAnalyzerContext, name: string, version: string): v
 	ctx.deps.addDeclaredDependency(new Package({ name, versionConstraints: range ? [range] : undefined }));
 }
 
-/** The parts of an `renv.lock` we read */
 interface RenvLock {
 	R?:        { Version?: unknown };
 	Packages?: Record<string, { Version?: string }>;
@@ -69,8 +68,7 @@ export class FlowrAnalyzerPackageVersionsPackratPlugin extends FlowrAnalyzerPack
 }
 
 /**
- * Reads every lockfile called `fileName`, parsed by `parse`: contributes the R version it states and pins each
- * `name`/`version` pair it lists. `read` says where that lockfile's dialect keeps the two.
+ * Reads every lockfile called `fileName`, contributing its R version and pinning each package, see `read`.
  */
 function pinFromLock<Lock>(ctx: FlowrAnalyzerContext, fileName: string | RegExp, parse: (text: string) => unknown, read: (lock: Lock) => { rVersion?: unknown, packages: unknown }): void {
 	for(const file of virtualEnvFiles(ctx, fileName)) {

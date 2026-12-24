@@ -116,7 +116,6 @@ function namesWithin<Info>(expr: NodeId, graph: DataflowGraph, idMap: AstIdMap<I
 	return names;
 }
 
-/** The functions `id` may run if it is a call, which are those it was linked to, if it was. */
 function calledBy(graph: DataflowGraph, id: NodeId): readonly Required<DataflowGraphVertexFunctionDefinition>[] {
 	if(!DfgVertex.isFunctionCall(graph.getVertex(id))) {
 		return [];

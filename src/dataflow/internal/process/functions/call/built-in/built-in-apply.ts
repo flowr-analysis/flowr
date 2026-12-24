@@ -280,10 +280,7 @@ function bindsByArguments(builtIn: AttachedBuiltIn | undefined): boolean {
 	return CallProps.hasAny(builtIn?.config, CallProp.Scope) && !CallProps.hasAny(builtIn?.config, SemanticCallTag.LoadsPackage);
 }
 
-/**
- * The call `do.call(what, args)` makes, when `what` is a literal naming built-ins only that bind or remove names (`"assign"`) or run a function (`"sapply"`) and `args` a literal `list(...)`:
- * processed as that call (`assign("x", 1)`), its processor sees the arguments it needs to know which names it binds or which function it runs.
- */
+/** The call `do.call(what, args)` makes for a literal `what` naming built-ins which bind names or run functions, `args` a `list(...)`. */
 function directCallOf<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], data: DataflowProcessorInformation<OtherInfo & ParentInformation>): { name: RSymbol<OtherInfo & ParentInformation>, args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[] } | undefined {
 	const [what, list] = args.map(RArgument.valueOf);
 	if(args.length !== 2 || args.some(a => a === EmptyArgument || (a.name !== undefined && a.name.content !== (a === args[0] ? 'what' : 'args')))
@@ -384,7 +381,6 @@ export function callNamedFunction<OtherInfo>(
 	return [information, functionId];
 }
 
-/** The parameter of `sig` each argument fills. */
 function slotsOf<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo>[], sig: FnSig): number[] {
 	return FnSig.slots(FnSig.layout(sig), args.map(a => RArgument.isEmpty(a) || a.name === undefined ? undefined : Identifier.getName(a.name.content)));
 }

@@ -5,12 +5,7 @@ import { BuiltInOperators } from '../../../dataflow/environments/default-builtin
 import type { ReadonlyFlowrAnalysisProvider } from '../../../project/flowr-analyzer';
 import { reduceDfg } from '../../../util/simple-df/dfg-view';
 
-/**
- * The simplified graph hides syntax: every operator R has, the native pipe (which {@link BuiltInOperators.byName} does not list), and the
- * control-flow keywords. None of them names anything, unlike the built-in *functions* (`print`, `ifelse`) it keeps.
- * Anchored and escaped, as most of these are regex syntax themselves and an unanchored alternative would also drop
- * every lexeme merely *containing* one (`if` in `identifier`).
- */
+/** Matches operators (also the native pipe) and control-flow keywords; anchored and escaped, so `identifier` keeps its `if`. */
 const HiddenLexemes = `^(${
 	[...Object.keys(BuiltInOperators.byName), '|>', 'function', 'repeat', 'if', 'next', 'break']
 		.map(name => escapeRegExp(name)).join('|')

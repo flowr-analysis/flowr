@@ -624,7 +624,6 @@ function adoptFrames(this: void, env: Environment, known: readonly Environment[]
 	return shared ?? (env.builtInEnv ? env : withParent(env, adoptFrames(env.parent, known)));
 }
 
-/** The frame `env` on top of `parent`. */
 function withParent(this: void, env: Environment, parent: Environment): Environment {
 	if(env.parent === parent) {
 		return env;

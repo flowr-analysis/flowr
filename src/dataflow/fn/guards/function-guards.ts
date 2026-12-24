@@ -2015,7 +2015,7 @@ export function guardsOfFunctions(this: void, definitions: readonly NodeId[], gr
 	return { ...guards };
 }
 
-/** {@link guardsOfFunctions} for one definition after the other, sharing what they have in common for as long as the returned function is kept. */
+/** {@link guardsOfFunctions} one definition at a time, sharing work while the returned function is kept. */
 export function guardsOnDemand(this: void, graph: DataflowGraph, options: FunctionGuardsOptions = {}): (definition: NodeId) => FunctionGuards | undefined {
 	let shared: GuardState | undefined;
 	return id => {

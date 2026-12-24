@@ -92,7 +92,6 @@ export interface LinterQueryResult extends BaseQueryResult {
 	readonly formatted?: string
 }
 
-/** the non-empty, trimmed items of a comma separated argument */
 function commaList(list: string): string[] {
 	return list.split(',').map(t => t.trim()).filter(Boolean);
 }

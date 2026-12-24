@@ -62,10 +62,7 @@ export interface SignatureQuery extends BaseQueryFormat {
 	 * graph nobody can read is not an answer. `--cg-max <n>` sets it.
 	 */
 	readonly callGraphMaxNodes?:  number;
-	/**
-	 * Answer where the function comes from instead, see {@link FunctionOrigins}: every package exporting the name and the
-	 * definitions flowR has built in. Other than the rest of the query, this answers every query of a request.
-	 */
+	/** Answer where the function comes from instead, see {@link FunctionOrigins}; this answers every query of a request. */
 	readonly origins?:            boolean;
 	/** with {@link origins}, only consider these packages */
 	readonly packages?:           readonly BrandedNamespace[];

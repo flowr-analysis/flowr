@@ -177,7 +177,7 @@ function ofDefinition(this: void, definition: NodeId, scope: ContractScope): Fun
 	return scope.definitions.get(definition);
 }
 
-/** The contract of what the call reaches: the one definition of the program it calls, or a function of R flowR knows the guards of; none for a function handed over (`lapply(x, f)`), as its call is not written out and may get other arguments. */
+/** The contract of the one definition or R function the call reaches; none for a function handed over (`lapply(x, f)`). */
 function ofCall(this: void, call: NodeId, scope: ContractScope): FunctionContract | undefined {
 	const { graph } = scope;
 	const written = scope.idMap.get(call);

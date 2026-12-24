@@ -681,10 +681,7 @@ function showsWhenForced(id: NodeId, holders: readonly NodeId[], info: Pick<Data
 	}));
 }
 
-/**
- * What a node within promises depends on to run: the holder of each `byPromise` dependency and, if that shows, where that promise may be forced.
- * Whoever asks for many nodes hands in the parameters `seen` so far, as it knows already where the promises bound to those are forced.
- */
+/** What a node within promises needs to run: each `byPromise` holder and, if it shows, where the promise may be forced. */
 export function promiseDependencies(this: void, id: NodeId, info: Pick<DataflowInformation, 'graph' | 'environment'>, seen?: Set<NodeId>): NodeId[] {
 	const { graph } = info;
 	const { idMap } = graph;

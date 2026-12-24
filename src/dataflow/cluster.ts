@@ -43,7 +43,6 @@ export function findAllClusters(graph: DataflowGraph): DataflowGraphClusters {
 	return clusters;
 }
 
-/** The nodes of `unclustered` belonging together with `from`: the exit points of a definition and what shares an edge with a member. */
 function makeCluster(graph: DataflowGraph, from: NodeId, unclustered: ReadonlySet<NodeId>): Set<NodeId> {
 	return closure([from], current => {
 		const info = graph.getVertex(current);

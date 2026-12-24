@@ -198,7 +198,6 @@ function processLiteralEntry(value: unknown, key: string, obj: DataForQuad, quad
 	addQuad(quads, config.getId(obj, context), key, literal(String(value), objToType(value)), context);
 }
 
-/** the entries of a map, set or object, under the keys their quads use */
 function keyedEntries(value: object): [string, unknown][] {
 	if(value instanceof Map) {
 		return [...value].map(([k, v]) => ['key-' + String(k), v]);

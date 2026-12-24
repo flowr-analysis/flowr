@@ -119,7 +119,6 @@ function format(fmt: string | undefined, parts: readonly Value[]): string | unde
 	return failed || next !== parts.length ? undefined : formatted;
 }
 
-/** `sub` and `gsub`, see {@link substituteAsR} */
 function substitution(all: boolean): StringFn {
 	const isTrue = (flag: string) => flag === 'TRUE';
 	return {
@@ -257,8 +256,7 @@ function collapseOf(this: void, node: RNamedFunctionCall<ParentInformation>, arg
 }
 
 /**
- * Every value a fold may yield for the values its arguments may hold, one for each combination of them, with the vectors among them
- * recycled as R does, `undefined` if an argument does not resolve to strings or there are too many combinations.
+ * Every value a fold may yield, one per combination of the arguments' values; `undefined` if unresolved or too many.
  * The values are resolved once, as the solver does not resolve a node again while it is still resolving the call.
  */
 function foldAcrossValues(this: void, node: RNamedFunctionCall<ParentInformation>, args: BuiltInEvalHandlerArgs): (string | number)[][] | undefined {
@@ -302,8 +300,7 @@ function foldAcrossValues(this: void, node: RNamedFunctionCall<ParentInformation
 
 /**
  * Resolves any call of a {@link StringFns} entry to a {@link Value}, with its arguments in any order R accepts:
- * a join like `paste0("cfg_", k)` or a transformation like `basename(p)` when what it is handed resolves
- * to constants (coercing a number or logical the way `as.character` would). A vector folds element by element, and `collapse` joins the result. Anything that does not resolve stays `Top`.
+ * joins and transformations like `paste0("cfg_", k)` or `basename(p)` on constants; everything else stays `Top`.
  */
 export function resolveAsStringFn(this: void, args: BuiltInEvalHandlerArgs): Value {
 	const node = args.node;

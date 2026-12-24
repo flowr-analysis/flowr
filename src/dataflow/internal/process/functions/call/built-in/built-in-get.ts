@@ -73,10 +73,7 @@ export function isComputedLookup(vertex: DataflowGraphVertexFunctionCall, graph:
 	return DfgVertex.hasOrigin(vertex, BuiltInProcName.Get) && lookedUpName(vertex) !== undefined && !graph.hasVertex(synthesizedTargetId(vertex.id, 0));
 }
 
-/**
- * Whether the function around the lookup, or one it hands the result to, calls what it finds (`get(n)()`, `f <- get(n); f()`, or `sapply(x, get(n))`).
- * Only then a lookup of an unknown name may run each function it sees. What functions return is not followed.
- */
+/** Whether the function around the lookup calls what it finds (`f <- get(n); f()`), only then an unknown name may run functions. */
 function isCalled(lookup: NodeId, graph: DataflowGraph, environment: REnvironmentInformation): boolean {
 	return Dataflow.usesOfValue(graph, new Set([lookup]), false).some(([by, holder, edge]) => {
 		const vertex = graph.getVertex(by);

@@ -36,7 +36,6 @@ export function fingerPrintOfQuery(query: StaticSliceQuery): string {
 	return sliceResultKey(query, slicedBy);
 }
 
-/** The nodes the ids are computed from, see {@link StaticSliceQuery#provenance}. */
 function provenanceOf(ids: readonly NodeId[], withinFunction: boolean | undefined, graph: DataflowGraph, { idMap }: NormalizedAst): SliceResult {
 	const result = new Set(ids.flatMap(id => {
 		const fdef = withinFunction ? RFunctionDefinition.wrappingFunctionDefinition(idMap.get(id), idMap) : undefined;
@@ -104,15 +103,9 @@ export interface StaticSliceQuery extends BaseQueryFormat, SliceQueryOptions {
 	 * program without them. Ignores the {@link StaticSliceQuery#direction|direction}.
 	 */
 	readonly removal?:        boolean
-	/**
-	 * Keep only what lies on a path from these criteria to the {@link StaticSliceQuery#criteria|criteria} (a dice),
-	 * the intersection of a forward slice from the former and a backward slice from the latter. Fixes the direction.
-	 */
+	/** Keep only what lies between these criteria and the {@link StaticSliceQuery#criteria|criteria} (a dice), fixes the direction. */
 	readonly from?:           SlicingCriteria
-	/**
-	 * Only follow the dataflow back, see {@link Dataflow.provenance}: cheaper and coarser than a slice, as it neither
-	 * tells the calls of a function apart nor follows into the functions called.
-	 */
+	/** Only follow the dataflow back ({@link Dataflow.provenance}): cheaper and coarser than a slice, as it neither tells calls of a function apart nor enters the functions called. */
 	readonly provenance?:     boolean
 	/** With {@link StaticSliceQuery#provenance|provenance}, stop at the function definition the criterion is in. */
 	readonly withinFunction?: boolean

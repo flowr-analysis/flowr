@@ -77,7 +77,7 @@ function evalNameOf({ node, graph, environment, ctx, idMap }: BuiltInEvalHandler
 	if(!EvalNodeTypes.includes(node.type)) {
 		return undefined;
 	} else if(graph === undefined) {
-		/* while the analysis runs, an operator folds on literals and on what has its value in any order of the code, a name in it only if it holds a single draw (`u < 4` after `u <- runif(1, 5, 10)`) */
+		/* during the analysis, operators fold only literals, order-independent names, and single draws (`u <- runif(1, 5, 10); u < 4`) */
 		const named = RExpressionList.is(node) ? RExpressionList.groupStart(node)?.content
 			: RAccess.is(node) ? Identifier.make(node.operator)
 				: RFunctionCall.calledName(node) ?? ((RBinaryOp.is(node) || RUnaryOp.is(node)) && idMap !== undefined && (onlyLiterals(node) || CodeBindings.inAnyOrder(node, idMap, ctx, 'draws')) ? Identifier.make(node.operator) : undefined);

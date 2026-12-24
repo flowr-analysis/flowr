@@ -611,8 +611,7 @@ function resolveSpecialization(specializeConfig: FlowrConfig['specializeConfig']
 
 /**
  * Applies `overwrite` to `current`, key by key, keeping every value that differs from `base`: only a value nobody
- * configured is left to the overwrite. An array is replaced, never appended to, but for the
- * `disabledRules` of the linter.
+ * configured is left to the overwrite. An array is replaced, but for the linter's `disabledRules`.
  */
 function specialize(current: unknown, base: unknown, overwrite: unknown): unknown {
 	if(overwrite === undefined) {
@@ -1122,8 +1121,7 @@ export const FlowrConfig = {
 		}
 	},
 	/**
-	 * Every key `config` changed against the {@link FlowrConfig.default|default}, as `a.b.c=<json>` lines,
-	 * each path segment shortened to a unique prefix (`=undefined` for a removed key).
+	 * The keys `config` changed against the {@link FlowrConfig.default|default}, as `a.b.c=<json>` lines with shortest unique prefixes.
 	 * A whole configuration is a long document while an edit to it is usually one line, which is what makes
 	 * this the form to hand around: a link, a command line, a bug report.
 	 * @see {@link FlowrConfig.applyPaths} - to read them back
@@ -1319,7 +1317,6 @@ function dropPath(obj: unknown, path: readonly string[], at: string): string[] {
 	return dropped;
 }
 
-/** The paths of all values `obj` holds, a list being one value. */
 function leafPaths(obj: unknown): string[][] {
 	return isPlainObject(obj) ? Object.entries(obj).flatMap(([key, value]) => leafPaths(value).map(p => [key, ...p])) : [[]];
 }

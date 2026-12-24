@@ -73,7 +73,6 @@ function readsOnlyFunctions(graph: DataflowGraph, id: NodeId): boolean {
 	return reads;
 }
 
-/** Whether `id` is what an operator other than an assignment works on. */
 function isOperand(graph: DataflowGraph, id: NodeId): boolean {
 	const parent = graph.idMap?.get(graph.idMap.get(id)?.info.parent ?? '');
 	return (RBinaryOp.is(parent) || RUnaryOp.is(parent)) && !DfgVertex.hasOrigin(graph.getVertex(parent.info.id), BuiltInProcName.Assignment);

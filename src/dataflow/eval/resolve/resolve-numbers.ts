@@ -129,7 +129,6 @@ export const NumericFns = {
 /** an operand as the folds take it: one number, or a vector of them to map over */
 type Operand = number | readonly number[];
 
-/** an {@link Operand} and whether R holds it as integers, as it does a logical in arithmetic */
 interface TypedOperand {
 	readonly value:    Operand
 	readonly integers: boolean

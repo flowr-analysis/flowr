@@ -256,10 +256,7 @@ export function makeDefaultReplReadline(config: FlowrConfig, historyFile: string
 	};
 }
 
-/**
- * Undoes a wrapping of the whole code in quotes, as `:query \@dependencies "library(x)"` writes it. Double quotes
- * undo their escapes as R does, so `\n` separates statements; an escape R rejects, e.g. in a Windows path, is kept as written.
- */
+/** Undoes quotes around the whole code (`:query \@dependencies "library(x)"`), keeping escapes R rejects, e.g. in Windows paths. */
 export function unwrapQuotedInput(code: string): string {
 	const quote = code[0];
 	if((quote !== '"' && quote !== '\'') || closingQuote(code) !== code.length - 1) {
@@ -401,7 +398,6 @@ async function executeStatement(output: ReplOutput, statement: string, analyzer:
 	}
 }
 
-/** Whether the statement ran without anything to complain about. */
 async function runStatement(replOutput: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean, status?: StatusLine): Promise<boolean> {
 	let succeeded = true;
 	const output: ReplOutput = {

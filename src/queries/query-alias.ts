@@ -50,10 +50,7 @@ export function describeAlias({ query: { type, ...settings }, note }: AliasOf): 
 	return `@${type}${Object.keys(settings).length > 0 ? ` with ${JSON.stringify(settings)}` : ''}${note ? `, ${note}` : ''}`;
 }
 
-/**
- * Defines a query that is merely another name for a second one with fixed settings: that query answers it, the alias
- * only picks what it reports. New code should ask the aliased query itself.
- */
+/** Another name for a second query with fixed settings, which answers it; new code should ask that query itself. */
 export function queryAlias<Alias extends BaseQueryFormat, Result extends BaseQueryResult, Of extends AliasableDefinition>(
 	{ type, title, aliasOf, of, note, options, check, toQueries, toResult, summarize }: QueryAlias<Alias, Result, Of>
 ) {

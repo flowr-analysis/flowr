@@ -592,7 +592,6 @@ function forcingOnly(this: void, index: number, name: string): FnSig {
 	return [...Array.from({ length: index }, (_, i) => [`..${i + 1}`, 0] as [string, ArgProps]), [name, ArgProp.Forced]];
 }
 
-/** The {@link ArgProp} bits of each argument, found by its name if it has one, see {@link argumentSlots}. */
 function argumentProps(this: void, layout: SigLayout, argNames: readonly (BrandedIdentifier | undefined)[]): ArgProps[] {
 	if(argNames.every(n => n === undefined)) {
 		return argNames.map((_, i) => argProp(layout, i));
@@ -603,7 +602,6 @@ function argumentProps(this: void, layout: SigLayout, argNames: readonly (Brande
 	return slots.map((slot, i) => layout.props[slot < 0 && argNames[i] !== undefined ? free.next().value ?? -1 : slot] ?? 0);
 }
 
-/** Which of the arguments of the given names the call evaluates, `undefined` when the signature states it of none. */
 function forcedArgs(this: void, sig: FnSig | undefined, argNames: readonly (BrandedIdentifier | undefined)[]): readonly boolean[] | undefined {
 	const layout = sig === undefined ? undefined : sigLayout(sig);
 	if(layout === undefined || (layout.any & ArgProp.Forced) === 0) {
@@ -621,7 +619,6 @@ function argForcing(this: void, sig: FnSig | undefined, argNames: readonly (Bran
 		: (props & (ArgProp.Nse | ArgProp.Presence)) !== 0 ? Ternary.Never : Ternary.Maybe);
 }
 
-/** The positions of the arguments of the given names that carry any of `prop`. */
 function argsWith(this: void, layout: SigLayout, argNames: readonly (BrandedIdentifier | undefined)[], prop: ArgProps): number[] {
 	return argumentProps(layout, argNames).flatMap((props, i) => (props & prop) !== 0 ? [i] : []);
 }

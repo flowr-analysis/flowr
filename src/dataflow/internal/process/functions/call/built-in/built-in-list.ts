@@ -23,8 +23,7 @@ export function holdsFunction<OtherInfo>(
 /**
  * Records a `list(...)`'s entries as a resolvable pseudo-env, so `d$foo(...)`, `d[["foo"]](...)` and `d[[1]](...)`
  * link to them; `undefined` if none. An entry is reachable under its name and, since R numbers list entries as
- * they are written, under its position as well. By default only the entries holding a function or a tracked environment are recorded,
- * which is what makes a call and a write through the container resolve; `values` records the rest too.
+ * they are written, under its position as well. Only functions and tracked environments are recorded unless `values`.
  */
 export function resolveListToEnvState<OtherInfo>(
 	source: RNode<OtherInfo & ParentInformation>,

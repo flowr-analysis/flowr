@@ -36,7 +36,6 @@ function printSignatureHelp(output: ReplOutput): void {
 /** the analyzer handed to the repl command, reused by every subcommand handler */
 type ReplAnalyzer = Parameters<ReplCodeCommand['fn']>[0]['analyzer'];
 
-/** runs the signature query described by `args`, `false` if they describe none */
 async function runSignatureQuery(output: ReplOutput, analyzer: ReplAnalyzer, args: readonly string[]): Promise<boolean> {
 	const queries = [SignatureQueryDefinition.fromLine(output, args, analyzer.flowrConfig).query ?? []].flat();
 	if(queries.length === 0) {
@@ -48,7 +47,6 @@ async function runSignatureQuery(output: ReplOutput, analyzer: ReplAnalyzer, arg
 	return true;
 }
 
-/** `:signature query ...` -- inspect the database (identical to the signature query run via `:query`) */
 async function runQuery(output: ReplOutput, analyzer: ReplAnalyzer, args: readonly string[]): Promise<void> {
 	await runSignatureQuery(output, analyzer, args);   // nothing to run for e.g. `help`
 }

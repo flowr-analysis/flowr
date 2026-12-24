@@ -5,7 +5,7 @@ import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { convertFnArguments } from '../common';
 import { ControlFlow } from '../../../../control-flow';
 import { type ExitPoint, type DataflowInformation, ExitPointType, happensInEveryBranch, overwriteExitPoints } from '../../../../../info';
-import { accessedFieldName, linkFieldWritesOnCall, LinkedFunctionResolver, linkCircularRedefinitionsWithinALoop, linkInputs, linkInstanceReads, produceNameSharedIdMap, readsOfUncalledClosures, surelyBound, type NameIdMap, outermostClosureOf } from '../../../../linker';
+import { accessedFieldName, aliasesOf, linkFieldWritesOnCall, LinkedFunctionResolver, linkCircularRedefinitionsWithinALoop, linkInputs, linkInstanceReads, produceNameSharedIdMap, readsOfUncalledClosures, surelyBound, type NameIdMap, outermostClosureOf } from '../../../../linker';
 import { valueEntryPointOf } from './built-in-assignment';
 import { deferredEnvOps, linkCallerFrameWrites, namesOfFrames } from './built-in-deferred-env-ops';
 import { processAsDefault } from '../known-call-handling';
@@ -237,11 +237,8 @@ export function processFunctionDefinition<OtherInfo>(name: RSymbol<OtherInfo & P
 			return EmptyArgument;
 		} else if(!p.name && RParameter.is(p.value)) {
 			return { type: ReferenceType.Argument, cds: data.cds, nodeId: p.value.name.info.id, name: p.value.name.content, valueId: p.value.defaultValue?.info.id };
-		} else if(p.name) {
-			return { type: ReferenceType.Argument, valueId: p.value?.info.id, cds: data.cds, nodeId: p.name.info.id, name: p.name.content };
-		} else {
-			return EmptyArgument;
 		}
+		return p.name ? { type: ReferenceType.Argument, valueId: p.value?.info.id, cds: data.cds, nodeId: p.name.info.id, name: p.name.content } : EmptyArgument;
 	}), idMap);
 	updateNestedFunctionClosures(subgraph, outEnvironment, remainingRead);
 
@@ -1317,9 +1314,14 @@ function linkLiftedReads(graph: DataflowGraph, lifted: [NodeId, IdentifierRefere
 	/* a call reads several states under its own id (`#wd`, `#file:f`), so a read is told apart by its name as well */
 	const seen = new DefaultMap<NodeId, DefaultMap<NodeId, Set<string>>>(() => new DefaultMap(() => new Set()));
 	/* what a read sees at a call does not depend on the functions between the two */
-	const linkedAt = new DefaultMap<NodeId, DefaultMap<string, Set<NodeId>>>(() => new DefaultMap(() => new Set()));
+	const linkedAt = new DefaultMap<NodeId, DefaultMap<string, Set<NodeId | ReadonlySet<NodeId>>>>(() => new DefaultMap(() => new Set()));
 	/* every call sees bindings of the same few functions, and the edges added here leave from the read and the calls, which a walk for the functions a binding holds only passes through to what they return */
 	const methodsOf = memoize((d: NodeId) => linkedFunctionIds(new Set([d]), graph));
+	const readAliases = memoize((read: NodeId) => aliasesOf(read, graph));
+	const superWritesOf = memoize((definition: NodeId) => {
+		const fn = graph.getVertex(definition);
+		return DfgVertex.isFunctionDefinition(fn) ? [...fn.subflow.graph].filter(w => DfgVertex.isVariableDefinition(graph.getVertex(w)) && Dataflow.definedBySuperAssignment(graph, w)) : [];
+	});
 	let rootDefinitions: DefaultMap<BrandedIdentifier, NodeId[]> | undefined;
 	for(const [definition, read, holder] of lifted) {
 		if(read.name === undefined) {
@@ -1332,14 +1334,18 @@ function linkLiftedReads(graph: DataflowGraph, lifted: [NodeId, IdentifierRefere
 		}
 		known.add(name);
 		/* the function the read is lifted to may write the variable itself before its call runs (`k <<- 2; g()`) */
-		const fn = graph.getVertex(definition);
-		for(const write of DfgVertex.isFunctionDefinition(fn) ? fn.subflow.graph : []) {
-			if(DfgVertex.isVariableDefinition(graph.getVertex(write)) && Dataflow.definedBySuperAssignment(graph, write) && NodeId.recoverBareName(write, graph.idMap) === Identifier.getName(read.name)) {
+		for(const write of superWritesOf(definition)) {
+			if(NodeId.recoverBareName(write, graph.idMap) === Identifier.getName(read.name)) {
 				graph.addEdge(read.nodeId, write, EdgeType.Reads);
 			}
 		}
 		const calls = topLevelCallsOf(definition);
 		const linked = linkedAt.get(read.nodeId).get(name);
+		/* functions calling each other share the calls running them */
+		if(linked.has(calls)) {
+			continue;
+		}
+		linked.add(calls);
 		for(const call of calls) {
 			if(linked.has(call)) {
 				continue;
@@ -1362,7 +1368,7 @@ function linkLiftedReads(graph: DataflowGraph, lifted: [NodeId, IdentifierRefere
 					graph.addEdge(read.nodeId, nodeId, EdgeType.Reads);
 					graph.addEdge(call, nodeId, EdgeType.DefinesOnCall);
 					if(envState !== undefined && graph.idMap !== undefined) {
-						linkFieldWritesOnCall(graph, call, undefined, read.nodeId, nodeId, envState, graph.idMap);
+						linkFieldWritesOnCall(graph, call, undefined, read.nodeId, nodeId, envState, graph.idMap, readAliases(read.nodeId));
 					}
 				}
 			}

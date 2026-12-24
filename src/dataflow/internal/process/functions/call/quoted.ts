@@ -162,7 +162,7 @@ export const Quoted = {
 				const tracked = trackedEnvOf(vertex, evalEnv);
 				/* a tracked `eval.env` that binds every name the promise reads leaves no other binding in play, its writes still reach later reads */
 				const bound = tracked !== undefined && Quoted.evaluateIn(graph, promise, tracked, idMap).length === 0;
-				const candidates = bound ? { definitions: new Map(), uses: promised.uses, held: promised.held } : promised;
+				const candidates = bound ? { definitions: new Map(), uses: promised.uses, held: promised.held, called: promised.called } : promised;
 				const forces = flow !== undefined && sites?.length && binding !== undefined ? { cfg: flow, sites, binding } : undefined;
 				Deferred.link(graph, promise, candidates, idMap, forces);
 				if(binding !== undefined) {
@@ -212,7 +212,7 @@ export const Quoted = {
 						if(forces !== undefined && !linkedWith.get(argument).has(forces)) {
 							linkedWith.get(argument).add(forces);
 							Deferred.link(graph, argument, index, idMap, forces, true);
-							Deferred.keepEarlierForces(graph, argument, forces, idMap);
+							Deferred.keepEarlierForces(graph, argument, forces, namesOnce(), idMap);
 						}
 					}
 					/* only if linking bound no further argument while it ran, which the loop above would not have seen */
@@ -228,7 +228,7 @@ export const Quoted = {
 			const forces = flow === undefined ? undefined : forcesOf(graph, parameter, flow, forcing, reachOf);
 			if(forces !== undefined) {
 				Deferred.link(graph, defaultValue, namesOnce(), idMap, forces, true);
-				Deferred.keepEarlierForces(graph, defaultValue, forces, idMap);
+				Deferred.keepEarlierForces(graph, defaultValue, forces, namesOnce(), idMap);
 			}
 		}
 		/* an evaluation reads a binding only once it is resolved (`eval(quote(v), e)`), so the reads of a promise are complete only now */
@@ -237,7 +237,7 @@ export const Quoted = {
 			const sites = flow === undefined ? [] : Deferred.forcedAt(graph, binding, flow, true);
 			linkForcesToPromise(graph, binding, promise, sites);
 			if(flow !== undefined) {
-				Deferred.keepEarlierForces(graph, promise, { cfg: flow, sites, binding }, idMap);
+				Deferred.keepEarlierForces(graph, promise, { cfg: flow, sites, binding }, namesOnce(), idMap);
 			}
 		}
 		for(const at of evaluated) {
@@ -273,7 +273,7 @@ function linkFormulaWhereUsed<Info>(graph: DataflowGraph, formula: NodeId, names
 	if(cfg !== undefined) {
 		const later = reachableFrom(cfg, holders);
 		const definitions = Map.groupBy(candidates.filter(d => later.has(d)), d => NodeId.recoverBareName(d, idMap) ?? '');
-		Deferred.link(graph, formula, { definitions, uses: new Map() }, idMap, { cfg, sites: [...runs], binding: formula }, true);
+		Deferred.link(graph, formula, { definitions, uses: new Map(), called: names().called }, idMap, { cfg, sites: [...runs], binding: formula }, true);
 	}
 }
 
@@ -354,14 +354,8 @@ function* installedLanguageOf(graph: DataflowGraph, id: NodeId, installers: () =
 }
 
 function languageInstallersOf(graph: DataflowGraph, environment: REnvironmentInformation): ReadonlySet<NodeId> {
-	const installers = new Set<NodeId>();
-	for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
-		if(DfgVertex.hasOrigin(vertex, BuiltInProcName.Replacement)
-			&& CallProps.hasAny(callFnProps(id, { graph, environment }), CallProp.Lang)) {
-			installers.add(id);
-		}
-	}
-	return installers;
+	return new Set(graph.verticesOfType(VertexType.FunctionCall).filter(([id, vertex]) => DfgVertex.hasOrigin(vertex, BuiltInProcName.Replacement)
+		&& CallProps.hasAny(callFnProps(id, { graph, environment }), CallProp.Lang)).map(([id]) => id));
 }
 
 /** The arguments a call captures: the ones it marked as unevaluated, or, for a call that reads its arguments and still hands back the language object they form, all of them. */
@@ -547,7 +541,7 @@ function resolveEvaluation<Info>(graph: DataflowGraph, call: DataflowGraphVertex
 			if(!linked.has(expr)) {
 				linked.add(expr);
 				const forces = cfg === undefined || sites === undefined ? undefined : { cfg, sites, binding: id, reach };
-				Deferred.link(graph, expr, { definitions: candidates, uses: frame === undefined ? names.uses : superAssignedUses(graph, expr, idMap, names.uses), held: names.held }, idMap, forces);
+				Deferred.link(graph, expr, { definitions: candidates, uses: frame === undefined ? names.uses : superAssignedUses(graph, expr, idMap, names.uses), held: names.held, called: names.called }, idMap, forces);
 				if(frame === undefined) {
 					Deferred.publish(graph, expr, names, idMap, id, sites ?? []);
 				}

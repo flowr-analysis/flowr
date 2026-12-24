@@ -238,10 +238,9 @@ function processMaskedNamePair<OtherInfo>(
 	data:   DataflowProcessorInformation<OtherInfo & ParentInformation>
 ): DataflowInformation {
 	const { information, processedArguments } = processKnownFunctionCall({ name, args, rootId, data, origin: 'default', keepArgumentGraphs: true });
-	const target = args[0];
 	markArgumentsAsNonStandardEvaluation(information.graph, rootId, processedArguments, NseArguments.First, {
 		kind:      NseKind.DataMasked,
-		evaluated: FunctionSemantics.call.nse.unquoted(RArgument.valueOf(target), Unquote.Rlang)
+		evaluated: FunctionSemantics.call.nse.unquoted(RArgument.valueOf(args[0]), Unquote.Rlang)
 	});
 	return information;
 }
@@ -597,10 +596,8 @@ function tryRouteFieldEnvAssign<OtherInfo>(
 		level:   normalResult.environment.level
 	};
 	const environment = REnvironment.define(updatedEnvDef, false, strippedEnv);
-	if(updatedEnvDef.envId === undefined || newEnvState.current.list === true) {
-		return { ...normalResult, environment };
-	}
-	return { ...normalResult, environment: rebindHolders(environment, updatedEnvDef, newEnvState, rootId) };
+	const alone = updatedEnvDef.envId === undefined || newEnvState.current.list === true;
+	return { ...normalResult, environment: alone ? environment : rebindHolders(environment, updatedEnvDef, newEnvState, rootId) };
 }
 
 /** Marks the replacement `call` as binding `target` as `<<-` does, so the closures around link it as they link a super assignment (see {@link Dataflow.superAssigns}). */

@@ -229,13 +229,7 @@ function removeFromCustomEnv<OtherInfo>(res: DataflowInformation, envir: EnvirRe
 
 /** The arguments `rm` swallows with its `...`: they name what to remove instead of being evaluated. */
 function nonStandardArguments<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[]): Set<number> {
-	const indices = new Set<number>();
-	for(const [i, arg] of args.entries()) {
-		if(arg !== EmptyArgument && roleOf(arg) === 'dots') {
-			indices.add(i);
-		}
-	}
-	return indices;
+	return new Set(args.flatMap((arg, i) => arg !== EmptyArgument && roleOf(arg) === 'dots' ? [i] : []));
 }
 
 /** Process an `rm` call, marking the removed variables as {@link KillReference|killed} so the removal is carried to the enclosing scope even when it happens nested within a branch or block. */

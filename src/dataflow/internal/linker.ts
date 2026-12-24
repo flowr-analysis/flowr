@@ -343,14 +343,17 @@ function applyForForcedArgs(graph: DataflowGraph, callId: NodeId, readParams: Re
 	}
 }
 
-/** The call `id` of `fnId` (or, without it, of a function which leads there) writes the fields of the environment `binding` holds through every alias of `start`. */
-export function linkFieldWritesOnCall(graph: DataflowGraph, id: NodeId, fnId: NodeId | undefined, start: NodeId, binding: NodeId, envState: REnvironmentInformation | undefined, idMap: AstIdMap): void {
-	const aliases = new Set<NodeId>([start]);
+/** What may hold the value `start` reads. */
+export function aliasesOf(start: NodeId, graph: DataflowGraph): ReadonlySet<NodeId> {
+	const aliases = new Set([start]);
 	for(const alias of aliases) {
-		for(const from of Dataflow.sourcesOf(graph, alias, ValueFlowBits)) {
-			aliases.add(from);
-		}
+		Dataflow.sourcesOf(graph, alias, ValueFlowBits).forEach(from => aliases.add(from));
 	}
+	return aliases;
+}
+
+/** The call `id` of `fnId` (or, without it, of a function which leads there) writes the fields of the environment `binding` holds through every alias of `start`. */
+export function linkFieldWritesOnCall(graph: DataflowGraph, id: NodeId, fnId: NodeId | undefined, start: NodeId, binding: NodeId, envState: REnvironmentInformation | undefined, idMap: AstIdMap, aliases = aliasesOf(start, graph)): void {
 	for(const read of aliases) {
 		if(envState !== undefined) {
 			bindAccessedField(graph, read, envState, idMap, id);

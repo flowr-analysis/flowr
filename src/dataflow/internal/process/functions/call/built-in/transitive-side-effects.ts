@@ -178,10 +178,12 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 	for(const [fn] of graph.verticesOfType(VertexType.FunctionDefinition)) {
 		const definition = idMap.get(fn);
 		for(const parameter of RFunctionDefinition.is(definition) ? definition.parameters : []) {
-			if(parameter.defaultValue !== undefined) {
-				linkAmbientReadsToWrites(graph, RNode.collectAllIds(parameter.defaultValue), () => changedBy([fn]));
+			if(parameter.defaultValue === undefined) {
+				continue;
 			}
-			for(const read of parameter.defaultValue === undefined ? [] : RNode.collectAllIds(parameter.defaultValue)) {
+			const reads = RNode.collectAllIds(parameter.defaultValue);
+			linkAmbientReadsToWrites(graph, reads, () => changedBy([fn]));
+			for(const read of reads) {
 				const name = DfgVertex.isUse(graph.getVertex(read)) ? nameOf(read) : undefined;
 				if(name !== undefined) {
 					(order ??= new PromiseOrder(graph, idMap)).settleDefault(fn, parameter.name.info.id, read, name);

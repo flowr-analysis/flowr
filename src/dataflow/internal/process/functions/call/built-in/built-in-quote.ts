@@ -12,7 +12,7 @@ import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing
 import { VertexType, DfgVertex } from '../../../../../graph/vertex';
 import { dataflowLogger } from '../../../../../logger';
 import { Dataflow } from '../../../../../graph/df-helper';
-import type { NodesByName, BrandedIdentifier, IdentifierReference } from '../../../../../environments/identifier';
+import type { NodesByName, IdentifierReference } from '../../../../../environments/identifier';
 import { EdgeType } from '../../../../../graph/edge';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { FunctionArgument } from '../../../../../graph/graph';
@@ -21,7 +21,6 @@ import { linkInputs } from '../../../../linker';
 import { REnvironment } from '../../../../../environments/environment';
 import { wrapArgumentsUnnamed } from '../argument/make-argument';
 import { synthesizeTargets } from './built-in-get';
-import { getOrSet } from '../../../../../../util/collections/defaultmap';
 
 interface QuoteConfig {
 	quoteArgumentsWithIndex: number
@@ -111,17 +110,9 @@ export function processQuote<OtherInfo>(
 }
 
 /** The uses within `expr`, by name, to match a `substitute` env list against. */
-function usesByName(expr: DataflowInformation): NodesByName {
-	const useMap = new Map<BrandedIdentifier, NodeId[]>();
-	for(const vType of [VertexType.Use, VertexType.FunctionCall]) {
-		for(const [useId] of expr.graph.verticesOfType(vType)) {
-			const name = NodeId.recoverBareName(useId, expr.graph.idMap);
-			if(name) {
-				getOrSet(useMap, name, () => []).push(useId);
-			}
-		}
-	}
-	return useMap;
+function usesByName({ graph }: DataflowInformation): NodesByName {
+	const named = [VertexType.Use, VertexType.FunctionCall].flatMap(type => graph.vertexIdsOfType(type)).filter(id => NodeId.recoverBareName(id, graph.idMap));
+	return Map.groupBy(named, id => NodeId.recoverBareName(id, graph.idMap) ?? '');
 }
 
 /** `substitute(expr, list(a = 1))` replaces the listed names within `expr`. */

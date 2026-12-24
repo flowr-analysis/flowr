@@ -16,7 +16,6 @@ import { bindAccessedField, callbacksOfUnseen, type CalledFunctions, errorEscape
 import { isNotUndefined } from '../../../../../../util/assert';
 import { patchFunctionCall } from '../common';
 import { type REnvironmentInformation, REnvironment } from '../../../../../environments/environment';
-import type { MemoryView } from '../../../../../environments/frame-memory';
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataLoadNodesForNamespace, loadNodesForNamespace } from './built-in-library';
 import { BaseDatasets } from '../../../../../../util/r-base-packages';
@@ -266,6 +265,7 @@ function readAccessesOfParameters(call: NodeId, callee: DataflowGraphVertexInfo 
 /** @returns whether `read` sees a definition */
 function linkReadNameToWriteIfPossible(read: IdentifierReference, environments: REnvironmentInformation, listEnvironments: Set<NodeId>, sureWrites: ReadonlySet<NodeId>, remainingRead: DefaultMap<NodeId, IdentifierReference[]>, nextGraph: DataflowGraph, activeReads: IdentifierReference[]): boolean {
 	const readName = Identifier.boundAs(read.name);
+	const isFunc = read.type === ReferenceType.Function || read.type === ReferenceType.BuiltInFunction;
 	const probableTarget = readName ? Resolve.byNameAndType(readName, scopeOf(read, environments), read.type) : undefined;
 
 	/* without a target the read stays ingoing (read-ids are unique within the same fold), a later fold may still resolve it */
@@ -277,7 +277,7 @@ function linkReadNameToWriteIfPossible(read: IdentifierReference, environments: 
 	}
 	if(probableTarget === undefined) {
 		/* a data set of an attached package (`starwars` after `library(dplyr)`) is bound by the load */
-		if(readName !== undefined && !(read.type === ReferenceType.Function || read.type === ReferenceType.BuiltInFunction)) {
+		if(readName !== undefined && !isFunc) {
 			const loads = dataLoadNodesForNamespace(environments, Identifier.getName(readName));
 			for(const load of loads) {
 				nextGraph.addEdge(read.nodeId, load, EdgeType.Reads);
@@ -295,7 +295,6 @@ function linkReadNameToWriteIfPossible(read: IdentifierReference, environments: 
 
 	const rid = read.nodeId;
 	readRemovals(nextGraph, rid, readName, environments);
-	const isFunc = read.type === ReferenceType.Function || read.type === ReferenceType.BuiltInFunction;
 	for(const target of probableTarget) {
 		const tid = target.nodeId;
 		const owner = NodeId.isBuiltIn(tid) && target.name !== undefined ? Identifier.getNamespace(target.name) : undefined;
@@ -577,17 +576,6 @@ function printedBy(classes: readonly (readonly ClassName[])[] | undefined, found
 	return found.filter(d => runs.has(d) || methodOf(d) === undefined);
 }
 
-/** The bindings of every package layer `env` sees, which a callee's environment shares while nothing writes to them. */
-function packageLayersOf(env: REnvironmentInformation): Set<MemoryView> {
-	const layers = new Set<MemoryView>();
-	for(const current of REnvironment.frames(env.current)) {
-		if(current.t !== undefined) {
-			layers.add(current.memory);
-		}
-	}
-	return layers;
-}
-
 function updateSideEffectsForCalledFunctions(calledEnvs: ReturnType<typeof linkFunctionCalls>, inputEnvironment: REnvironmentInformation, nextGraph: DataflowGraph, localDefs: readonly IdentifierReference[], idMap: AstIdMap, listEnvironments: Set<NodeId>, ctx: ReadOnlyFlowrAnalyzerContext) {
 	for(const calledEnv of calledEnvs) {
 		const { functionCall, alternatives } = calledEnv;
@@ -622,7 +610,8 @@ function updateSideEffectsForCalledFunctions(calledEnvs: ReturnType<typeof linkF
 			let hasUpdate = false;
 			const written: IdentifierDefinition[] = [];
 			const envWrites: IdentifierDefinition[] = [];
-			const seenByCaller = packageLayersOf(inputEnvironment);
+			/* the bindings of every package layer the caller sees, which the callee shares while nothing writes to them */
+			const seenByCaller = new Set(REnvironment.frames(inputEnvironment.current).filter(f => f.t !== undefined).map(f => f.memory));
 			for(const current of REnvironment.frames(environment.current)) {
 				if(current.t !== undefined) {
 					/* the callee sees the caller's packages too, but only one attached inside the body (library()) is its doing, and propagates like R attaching globally */

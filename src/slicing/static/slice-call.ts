@@ -427,6 +427,9 @@ function isTakenUnseen(definition: DataflowGraphVertexInfo, info: DataflowInform
 			if(DfgVertex.isFunctionCall(vertex)) {
 				if(DfEdge.includesType(edge, EdgeType.Argument) && graph.ambientAccessOf(by)?.writes.has(AmbientStateName.sinkOutput)) {
 					return true;
+				} else if(DfgVertex.hasOrigin(vertex, BuiltInProcName.Eval) && DfEdge.includesType(edge, EdgeType.Reads)) {
+					/* code flowR does not know may run or print it */
+					return true;
 				} else if(DfEdge.includesType(edge, EdgeType.Returns) || (DfEdge.includesType(edge, EdgeType.Argument) && (DfgVertex.hasAnyOrigin(vertex, [BuiltInProcName.List, BuiltInProcName.Vector])
 					|| (DfgVertex.hasOrigin(vertex, BuiltInProcName.Access) && definitionsReachedFrom([by], graph).has(definition as Required<DataflowGraphVertexFunctionDefinition>))))) {
 					holders.add(by);

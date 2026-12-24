@@ -221,7 +221,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('a package the cell attaches may export what another cell attaches later', ['library(switchgrassGWAS)\nx <- c(1, 2) %>% sum()', 'library(dplyr)\ny <- x %>% mutate2()'], [[0, 1]], fakeSigDb({ dplyr: [expFn('%>%'), expFn('mutate')] }));
 		/* checked in R: the code eval runs binds a_n, which flowR cannot see */
 		test('evaluating code flowR cannot see may bind any name, by default only for the cell-order query', async() => {
-			const text = rmd(['x <- "a"', 'eval(parse(text = sub("N", x, "N_n = 1")))', 'print(a_n)']);
+			const text = rmd(['x <- "a"', 'eval(parse(text = chartr("N", x, "N_n = 1")))', 'print(a_n)']);
 			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
 			/* off, as for the linter rules: the read of a_n surely lacks it, as in 2.17.18 */
 			assert.deepStrictEqual((await analyzeNotebook(analyzer))[2].lacks.map(n => n.name), ['a_n']);

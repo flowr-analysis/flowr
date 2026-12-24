@@ -229,10 +229,29 @@ describe('eval checked against R', withTreeSitter(parser => {
 		['a raw string of code', 'eval(parse(text = r"(a <- "\\n")"))\nprint(a)'],
 		['a pasted fraction', 'b <- 3\neval(parse(text = paste0("a <- b * ", 0.5, " + ", 0.0001)))\nprint(a)'],
 		['formatted code', 'b2 <- 3\nk <- 2\neval(parse(text = sprintf("a <- b%d", k)))\nprint(a)'],
+		['code formatted with decimals', 'b <- 3\neval(parse(text = sprintf("a <- b * %.2f", 1 / 3)))\nprint(a)'],
+		['a name padded with zeros', 'v007 <- 3\nprint(eval(parse(text = sprintf("v%03d", 7L))))'],
+		['a name with a placeholder replaced', 'a1 <- 3\nprint(eval(parse(text = sub("N", "a", "N1"))))'],
+		['names with their dots replaced', 'v <- c("x.a", "x.b")\nx_a <- 1\nx_b <- 2\neval(parse(text = paste("k <-", paste(gsub(".", "_", v, fixed = TRUE), collapse = " + "))))\nprint(k)'],
+		['a name built by swapping groups', 'ba <- 3\nprint(eval(parse(text = gsub("^([[:alpha:]])(\\\\w)$", "\\\\2\\\\1", "ab"))))'],
+		['a large double pasted', 'b <- 3\neval(parse(text = paste0("a <- b + ", 100000)))\nprint(a)'],
+		['a name with a large integer', 'v100000 <- 3\nprint(eval(parse(text = paste0("v", 100000L))))'],
+		['a name with a large double under scipen', 'v100000 <- 3\noptions(scipen = 999)\nprint(eval(parse(text = paste0("v", 100000))))'],
 		['a pasted vector collapsed into one line', 'k <- 3\neval(parse(text = paste0("a", 1:2, " <- k", collapse = "; ")))\nprint(a2)'],
 		['the names of a vector pasted twice', 'v <- c("p", "q")\np1 <- 1\nq1 <- 2\neval(parse(text = paste0(v, " <- ", v, "1")))\nprint(q)'],
 		['a pasted vector of numbers', 'b2 <- 7\neval(parse(text = paste0("a", 1:2, " <- b2")))\nprint(a2)']
 	] as const) {
 		assertSliceMatchesR(parser, name, code);
+	}
+	/* `format` is nothing flowR folds, so all it knows of the code are the pieces around it */
+	for(const [name, code, dropped] of [
+		['a name next to an unknown number', 'b <- 3\nz <- 4\neval(parse(text = paste("a <- b +", format(0.5))))\nprint(a)', 'z <- 4'],
+		['a name starting with a known piece', 'v7 <- 3\nz <- 4\nprint(eval(parse(text = paste0("v", format(7)))))', 'z <- 4'],
+		['a name ending with a known piece', 'k_n <- 3\nz <- 4\nprint(eval(parse(text = paste0(format("k"), "_n"))))', 'z <- 4'],
+		['a name in code held by a variable', 'b <- 3\nz <- 4\ncode <- paste("b +", format(1))\nprint(eval(parse(text = code)))', 'z <- 4'],
+		['a function named in unknown code', 'g <- function(x) x\nz <- 4\nprint(eval(parse(text = paste0("g(", format(1), ")"))))', 'z <- 4'],
+		['a name bound after the function evaluating it', 'f <- function() eval(parse(text = paste("b +", format(1))))\nb <- 3\nz <- 4\nprint(f())', 'z <- 4']
+	] as const) {
+		assertSliceMatchesR(parser, `unknown code: ${name}`, code, { dropped });
 	}
 }));

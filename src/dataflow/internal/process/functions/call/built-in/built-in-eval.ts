@@ -12,6 +12,7 @@ import {
 	RFunctionCall,
 	EmptyArgument
 } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
@@ -34,6 +35,7 @@ import { Resolve } from '../../../../../environments/resolve-helper';
 import { envirOf, pipedCall, resolveArgToEnvirOrAmbiguous, routeWrittenToStackEnv, unknownIfAmbiguous } from './built-in-envir-utils';
 import { evaluateInEnvir, keepReturnsInEval, literalFrameOf } from './built-in-local';
 import { REnvironment } from '../../../../../environments/environment';
+import { isReservedName } from '../../../../../environments/reserved-names';
 import { CapturingCalls } from '../quoted';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { RValue } from '../../../../../eval/values/r-value';
@@ -140,6 +142,7 @@ export function processEvalCall<OtherInfo>(
 
 	expensiveTrace(dataflowLogger, () => `Non-constant argument ${JSON.stringify(args)} for eval is currently not supported, skipping`);
 	handleUnknownSideEffect(information.graph, information.environment, rootId);
+	information.in = information.in.concat(namesSpelledBy(evalArgument, data).map(spelled => ({ nodeId: rootId, name: spelled, type: ReferenceType.Unknown, cds: data.cds })));
 	/* a captured expression is linked once the graph is complete, but the state its calls access has to show now */
 	return evaluatesCapturedCode(information, rootId, data);
 }
@@ -333,6 +336,38 @@ function resolveEvalToCode<OtherInfo>(evalArgument: RNode<OtherInfo & ParentInfo
 			return undefined;
 		}
 	}
+}
+
+/** a piece of code that may be a name or, at the end of a string or if no name starts like it, a part of one */
+const NamePiece = /[\p{L}\p{N}._]+/gu;
+
+/** The names that code flowR does not know may mention, by the strings it is made of: `b` for `paste("a <- b +", x)` and each bound name starting with `v` for `paste0("v", i)`. */
+function namesSpelledBy<OtherInfo>(code: RNode<OtherInfo & ParentInformation>, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, seen = new Set<NodeId>()): BrandedIdentifier[] {
+	const bound = [...REnvironment.frames(data.environment.current)].flatMap(frame => [...frame.memory.keys()]).filter(b => !isReservedName(b));
+	const names = new Set<BrandedIdentifier>();
+	RNode.visitAst<OtherInfo & ParentInformation>(code, node => {
+		if(RSymbol.is(node) && !seen.has(node.info.id)) {
+			seen.add(node.info.id);
+			for(const def of Resolve.byName(node.content, data.environment) ?? []) {
+				const value = boundValueOf(def.nodeId, data);
+				for(const name of value === undefined ? [] : namesSpelledBy(value, data, seen)) {
+					names.add(name);
+				}
+			}
+		} else if(RString.is(node)) {
+			const text = node.content.str;
+			for(const { 0: piece, index } of text.matchAll(NamePiece)) {
+				const goesOn = index + piece.length === text.length;
+				const isRest = index === 0 && /^[\p{N}_.]/u.test(piece);
+				for(const name of goesOn || isRest ? bound.filter(b => (goesOn && b.startsWith(piece)) || (isRest && b.endsWith(piece))) : []) {
+					names.add(name);
+				}
+				names.add(piece);
+			}
+		}
+		return false;
+	});
+	return [...names];
 }
 
 /** how many strings code may stand for before it counts as unknown, as each of them is analyzed on its own */

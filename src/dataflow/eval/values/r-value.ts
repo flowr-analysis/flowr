@@ -180,11 +180,15 @@ export const RValue = {
 	ofStringLiteral: stringFromLiteral,
 	/** The number the value stands for, collapsing an interval that admits a single one. */
 	numberOf(this: void, value: Value): number | undefined {
+		return RValue.scalarOf(value)?.num;
+	},
+	/** As {@link RValue.numberOf}, with whether R holds the number as an integer. */
+	scalarOf(this: void, value: Value): RNumberValue | undefined {
 		if(value.type === 'number') {
-			return isValue(value.value) && !value.value.complexNumber ? value.value.num : undefined;
+			return isValue(value.value) && !value.value.complexNumber ? value.value : undefined;
 		} else if(value.type === 'interval' && value.startInclusive && value.endInclusive) {
-			const start = RValue.numberOf(value.start);
-			return start !== undefined && start === RValue.numberOf(value.end) ? start : undefined;
+			const start = RValue.scalarOf(value.start);
+			return start !== undefined && start.num === RValue.numberOf(value.end) ? start : undefined;
 		}
 		return undefined;
 	},

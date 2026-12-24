@@ -141,7 +141,7 @@ export const BaseDefinitions = [
 	fn(base('endsWith'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, tags: [SemanticCallTag.Narrows], sig: sig({ x: Forced.Value, suffix: Forced.Value }) }, Primitive),
 	/* the rest of the pure computations, where no single shape fits */
 	fn([...Identifier.fromAll(PkgName.Base, ['rep', 'rep.int', 'seq.int', 'append', 'complex', 'matrix', 'array', 'prop.table', 'colSums', 'rowSums', 'colMeans', 'rowMeans',
-		'det', 'eigen', 'aperm', /* string */ 'grep', 'sub', 'gsub', 'substr', 'substring', 'strsplit', 'strrep', 'chartr', 'strtoi', 'shQuote', 'regexpr', 'gregexpr', 'regexec', 'format',
+		'det', 'eigen', 'aperm', /* string */ 'grep', 'substr', 'substring', 'strsplit', 'strrep', 'chartr', 'strtoi', 'shQuote', 'regexpr', 'gregexpr', 'regexec', 'format',
 		/* regmatches yields a substring of its subject, so what flows in flows out */ 'regmatches']), ...stats('cor', 'cov', 'xtabs')], BuiltInProcName.DefaultReadAllArgs,
 	{ props: CallProp.Pure }, Primitive),
 	/* the method of `lpSolveAPI` solves the model it is given in place */
@@ -557,7 +557,7 @@ export const BaseDefinitions = [
 		{ overrides: true, assumePrimitive: true }),
 	fn(base('sub', 'gsub'), BuiltInProcName.DefaultReadAllArgs,
 		{ props: CallProp.Pure, tags: [SemanticCallTag.Edits], sig: sig({ pattern: Forced.Value, replacement: Forced.Value, x: Forced.Value, 'ignore.case': Forced.Flag, perl: Forced.Flag, fixed: Forced.Flag, useBytes: Forced.Flag }) },
-		{ overrides: true, assumePrimitive: true }),
+		{ assumePrimitive: true, evalHandler: BuiltInEvalName.StringFn }),
 	fn(base('substr'), BuiltInProcName.DefaultReadAllArgs,
 		{ props: CallProp.Pure, tags: [SemanticCallTag.Edits], sig: sig({ x: Forced.Value, start: Forced.Value, stop: Forced.Value }) }, { overrides: true, assumePrimitive: true }),
 	fn(base('substring'), BuiltInProcName.DefaultReadAllArgs,

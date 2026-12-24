@@ -192,14 +192,6 @@ export const RValue = {
 	stringOf(this: void, value: Value): string | undefined {
 		return value.type === 'string' && isValue(value.value) ? value.value.str : undefined;
 	},
-	/** The string `paste` turns the value into, `undefined` for the numbers R may round or write with an exponent (`100000` is `1e+05`). */
-	pastedOf(this: void, value: Value): string | undefined {
-		if(value.type === 'logical') {
-			return typeof value.value === 'boolean' ? value.value ? 'TRUE' : 'FALSE' : undefined;
-		}
-		const num = RValue.numberOf(value);
-		return num === undefined ? RValue.stringOf(value) : Number.isInteger(num) && Math.abs(num) < 1e5 ? String(num) : undefined;
-	},
 	/** The string, number, logical, or array of them the value stands for, as JSON shows it; `undefined` unless it stands for exactly one. */
 	plainOf(this: void, value: Value): unknown {
 		switch(value.type) {

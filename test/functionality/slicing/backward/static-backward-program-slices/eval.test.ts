@@ -224,6 +224,13 @@ describe('eval checked against R', withTreeSitter(parser => {
 		['a pasted logical', 'k <- 4\nu <- TRUE\neval(parse(text = paste("a <- if(", u, ") k")))\nprint(a)'],
 		['numbers of a loop pasted into names', 'x3 <- 5\nfor(i in 1:3) eval(parse(text = paste0("y", i, " <- i + x3")))\nprint(y2)'],
 		['a number held by a name', 'v2 <- 7\nk <- 2\nprint(eval(parse(text = paste0("v", k))))'],
+		['several lines of code', 'eval(parse(text = "a <- 1\\nb <- a + 1"))\nprint(b)'],
+		['a quoted string within the code', 'eval(parse(text = "a <- \\"z\\""))\nprint(a)'],
+		['a raw string of code', 'eval(parse(text = r"(a <- "\\n")"))\nprint(a)'],
+		['a pasted fraction', 'b <- 3\neval(parse(text = paste0("a <- b * ", 0.5, " + ", 0.0001)))\nprint(a)'],
+		['formatted code', 'b2 <- 3\nk <- 2\neval(parse(text = sprintf("a <- b%d", k)))\nprint(a)'],
+		['a pasted vector collapsed into one line', 'k <- 3\neval(parse(text = paste0("a", 1:2, " <- k", collapse = "; ")))\nprint(a2)'],
+		['the names of a vector pasted twice', 'v <- c("p", "q")\np1 <- 1\nq1 <- 2\neval(parse(text = paste0(v, " <- ", v, "1")))\nprint(q)'],
 		['a pasted vector of numbers', 'b2 <- 7\neval(parse(text = paste0("a", 1:2, " <- b2")))\nprint(a2)']
 	] as const) {
 		assertSliceMatchesR(parser, name, code);

@@ -21,7 +21,7 @@ import { EdgeType } from '../../../../../graph/edge';
 import { isUndefined } from '../../../../../../util/assert';
 import { handleUnknownSideEffect } from '../../../../../graph/unknown-side-effect';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
-import { cartesianProduct, uniqueArray, uniqueArrayBy } from '../../../../../../util/collections/arrays';
+import { uniqueArray } from '../../../../../../util/collections/arrays';
 import {
 	Identifier,
 	ReferenceType,
@@ -36,17 +36,14 @@ import { evaluateInEnvir, keepReturnsInEval, literalFrameOf } from './built-in-l
 import { REnvironment } from '../../../../../environments/environment';
 import { CapturingCalls } from '../quoted';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
-import { onlyLiterals } from '../../../../../eval/resolve/resolve';
-import { isValue, RValue } from '../../../../../eval/values/r-value';
+import { RValue } from '../../../../../eval/values/r-value';
 import { RAccess } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
-import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { synthesizedTargetId } from './built-in-get';
 import { evaluatesCapturedCode } from './built-in-ambient-state';
 import { callNamedFunction, resolveFunctionArgument, type ResolvedFunctionArgument } from './built-in-apply';
 import type { FunctionArgument } from '../../../../../graph/graph';
 
 const SymbolConstructors: ReadonlySet<BrandedIdentifier> = new Set(['as.name', 'as.symbol']);
-const PasteFunctions: ReadonlySet<BrandedIdentifier> = new Set(['paste', 'paste0']);
 const StringParsers: ReadonlySet<BrandedIdentifier> = new Set(['str2lang', 'str2expression']);
 
 /** the formals of `eval(expr, envir, enclos)` */
@@ -304,7 +301,7 @@ function resolveEvalToCode<OtherInfo>(evalArgument: RNode<OtherInfo & ParentInfo
 	const val = pipedCall(evalArgument, data) ?? evalArgument;
 
 	if(config.supportFunctionCall) {
-		return getAsString(val, data);
+		return stringsOf(val, data);
 	} else {
 		if(
 			RFunctionCall.isNamed(val, 'parse')
@@ -314,13 +311,10 @@ function resolveEvalToCode<OtherInfo>(evalArgument: RNode<OtherInfo & ParentInfo
 			if(nArg !== undefined || arg === undefined) {
 				return undefined;
 			}
-			if(RFunctionCall.isNamed(arg.value, PasteFunctions)) {
-				return handlePaste(arg.value.arguments, data, RFunctionCall.isNamed(arg.value, 'paste') ? [' '] : ['']);
-			}
-			return getAsString(arg.value, data);
+			return stringsOf(arg.value, data);
 		} else if(RFunctionCall.isNamed(val, StringParsers)) {
 			/* both parse their string, like `parse(text = s)` */
-			return getAsString(RFunctionCall.soleArgument(val.arguments)?.value, data);
+			return stringsOf(RFunctionCall.soleArgument(val.arguments)?.value, data);
 		} else if(RAccess.isIndex(val) && val.access.length === 1) {
 			const code = resolveEvalToCode(val.accessed, config, data, boundTo)?.map(c => expressionsWithin(c, data));
 			const access = RArgument.valueOf(val.access[0]);
@@ -341,52 +335,11 @@ function resolveEvalToCode<OtherInfo>(evalArgument: RNode<OtherInfo & ParentInfo
 	}
 }
 
-function getAsString<OtherInfo>(val: RNode<ParentInformation> | undefined, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): string[] | undefined {
-	if(!val) {
-		return undefined;
-	}
-	if(RString.is(val)) {
-		return [val.content.str];
-	} else if(RSymbol.is(val)) {
-		return NodeValue.stringsOf(val.info.id, data);
-	}
-	return undefined;
-}
+/** how many strings code may stand for before it counts as unknown, as each of them is analyzed on its own */
+const MaxCodeStrings = 64;
 
-/** The strings an argument of `paste` may stand for, those of the elements of a vector included. */
-function pastedStringsOf<OtherInfo>(val: RNode<ParentInformation> | undefined, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): string[] | undefined {
-	const values = val !== undefined && (RSymbol.is(val) || onlyLiterals(val)) ? NodeValue.setOf(val.info.id, data)?.elements : undefined;
-	const pasted = values?.flatMap(v => v.type === 'vector' && isValue(v.elements) ? v.elements : [v]).map(RValue.pastedOf);
-	return pasted === undefined || pasted.length === 0 || pasted.some(isUndefined) ? undefined : uniqueArray(pasted as string[]);
-}
-
-/** what `paste` takes besides the strings to paste */
-const PasteOptions: ReadonlySet<BrandedIdentifier> = new Set(['sep', 'collapse', 'recycle0']);
-
-/** how many strings a `paste` may stand for before the code it yields counts as unknown, as each of them is analyzed on its own */
-const MaxPastedStrings = 64;
-
-function handlePaste<OtherInfo>(args: readonly PotentiallyEmptyRArgument<ParentInformation>[], data: DataflowProcessorInformation<OtherInfo & ParentInformation>, sepDefault: string[]): string[] | undefined {
-	const sepArg = RArgument.findNamed(args, 'sep');
-	if(sepArg) {
-		const res = sepArg.value ? getAsString(sepArg.value, data) : undefined;
-		if(!res) {
-			// sep not resolvable clearly / unknown
-			return undefined;
-		}
-		sepDefault = res;
-	}
-
-	const parts = args
-		.filter(v => v !== EmptyArgument && !(v.name !== undefined && PasteOptions.has(Identifier.getName(v.name.content))) && v.value)
-		.map(v => (v as RArgument<ParentInformation>).value);
-	/* a name holds the same value wherever the call mentions it, so each is chosen only once */
-	const chosen = uniqueArrayBy(parts, p => p?.lexeme);
-	const choices = chosen.map(p => pastedStringsOf(p, data));
-	if(choices.some(isUndefined) || (choices as string[][]).reduce((n, c) => n * c.length, sepDefault.length) > MaxPastedStrings) {
-		return undefined;
-	}
-	const at = parts.map(p => chosen.findIndex(c => c?.lexeme === p?.lexeme));
-	const products = cartesianProduct(...choices as string[][]);
-	return uniqueArray(sepDefault.flatMap(sep => products.map(c => at.map(i => c[i]).join(sep))));
+/** The strings the node may hold, those of a vector included, `undefined` if they are not known or too many. */
+function stringsOf<OtherInfo>(val: RNode<ParentInformation> | undefined, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): string[] | undefined {
+	const strings = uniqueArray(val && NodeValue.stringsOf(val.info.id, data) || []);
+	return strings.length > 0 && strings.length <= MaxCodeStrings ? strings : undefined;
 }

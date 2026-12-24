@@ -7,8 +7,12 @@ import { type BrandedIdentifier, Identifier, PkgName } from '../../environments/
 import { isValue, RValue, Top, type Value } from '../values/r-value';
 import { setOf } from '../values/sets/set-constants';
 import { stringFrom } from '../values/string/string-constants';
+import { vectorFrom } from '../values/vectors/vector-constants';
 import { intervalFromValues } from '../values/intervals/interval-constants';
 import { getScalarFromInteger } from '../values/scalar/scalar-constants';
+import { RArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
+import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
+import { isNotUndefined } from '../../../util/assert';
 import { matchCallArguments } from './match-arguments';
 import { NodeValue } from './node-value';
 import { Record } from '../../../util/record';
@@ -47,7 +51,7 @@ export interface StringFn {
 	readonly params:    readonly string[];
 	/** what a parameter R gives a default stands for, so `paste(a, b)` folds like `paste(a, b, sep = ' ')` */
 	readonly defaults?: Readonly<Record<string, string>>;
-	/** parameters a call may supply that change nothing for the single strings we fold, like `paste`'s `collapse` */
+	/** parameters a call may supply that change nothing for a single string, like `paste`'s `collapse`, see {@link collapseOf} */
 	readonly ignored?:  readonly string[];
 	/** the fold over the supplied arguments, in declaration order */
 	/* a method, so each entry may type its own parameters */
@@ -147,6 +151,17 @@ function foldStringCall<Info>(this: void, node: RNamedFunctionCall<Info>, resolv
 	return args.length > 0 ? known.fold(...args) : undefined;
 }
 
+/** the string `as.character` turns the number into, of 15 digits and with an exponent if that is shorter; `undefined` from `1e5` on, where a double (`1e+05`) and an integer (`100000`) differ */
+function numberAsString(this: void, num: number): string | undefined {
+	if(!Number.isFinite(num) || Math.abs(num) >= 1e5) {
+		return undefined;
+	}
+	const rounded = Number(num.toPrecision(15));
+	const fixed = String(rounded);
+	const scientific = rounded.toExponential().replace(/([+-])(\d)$/, '$10$2');
+	return fixed.includes('e') || scientific.length < fixed.length ? scientific : fixed;
+}
+
 /** the string a single value stands for, coercing a number or logical like `as.character` does if `coerce` is set */
 export function valueAsString(this: void, value: Value, coerce: boolean): string | undefined {
 	const str = RValue.stringOf(value);
@@ -155,7 +170,7 @@ export function valueAsString(this: void, value: Value, coerce: boolean): string
 	}
 	const num = RValue.numberOf(value);
 	if(num !== undefined) {
-		return Number.isInteger(num) && Math.abs(num) < 1e5 ? String(num) : undefined;
+		return numberAsString(num);
 	}
 	if(value.type === 'logical' && isValue(value.value) && value.value !== 'maybe') {
 		return value.value ? 'TRUE' : 'FALSE';
@@ -163,56 +178,68 @@ export function valueAsString(this: void, value: Value, coerce: boolean): string
 	return undefined;
 }
 
-/** every string an argument may hold (e.g. the variable of a `for` loop), `undefined` if any of its values is none */
-function argAsStrings(this: void, id: NodeId, against: BuiltInEvalHandlerArgs, coerce: boolean): string[] | undefined {
-	const set = NodeValue.setOf(id, against);
-	if(set === undefined || set.elements.length === 0) {
-		return undefined;
-	}
-	const strings = set.elements.map(e => valueAsString(e, coerce));
-	return strings.includes(undefined) ? undefined : strings as string[];
+/** the strings of each value an argument may hold (e.g. the variable of a `for` loop), several for a vector, `undefined` if any of them is none */
+function argAsStrings(this: void, id: NodeId, against: BuiltInEvalHandlerArgs, coerce: boolean): string[][] | undefined {
+	const values = NodeValue.setOf(id, against)?.elements
+		.map(e => (e.type === 'vector' && isValue(e.elements) ? e.elements : [e]).map(v => valueAsString(v, coerce)));
+	return values === undefined || values.length === 0 || values.some(v => v.length === 0 || v.includes(undefined)) ? undefined : values as string[][];
 }
 
-/** how many combinations of argument values a fold is tried for, as `paste0(i, j)` of two long loops is no value worth listing */
-const MaxFoldCombinations = 256;
+/** how many strings a fold may yield, as `paste0(i, j)` of two long loops is no value worth listing */
+const MaxFoldedStrings = 256;
+
+/** what tells the values of the arguments apart: a name holds the same value wherever the call mentions it */
+function pickKey(this: void, arg: RNode<ParentInformation>): NodeId | string {
+	return RSymbol.is(arg) ? arg.lexeme : arg.info.id;
+}
+
+/** what `collapse` joins the strings of a vector with, `null` if it does not, `undefined` if that is not known */
+function collapseOf(this: void, node: RNamedFunctionCall<ParentInformation>, args: BuiltInEvalHandlerArgs): string | null | undefined {
+	const collapse = RArgument.findNamed(node.arguments, 'collapse')?.value;
+	const value = collapse === undefined ? undefined : NodeValue.soleOf(collapse.info.id, args);
+	return collapse === undefined || value?.type === 'null' ? null : value && RValue.stringOf(value);
+}
 
 /**
- * Every value a fold may yield for the values its arguments may hold, one fold for each combination of them,
- * `undefined` if an argument does not resolve to strings or there are too many combinations.
+ * Every value a fold may yield for the values its arguments may hold, one for each combination of them, with the vectors among them
+ * recycled as R does, `undefined` if an argument does not resolve to strings or there are too many combinations.
  * The values are resolved once, as the solver does not resolve a node again while it is still resolving the call.
  */
-function foldAcrossValues(this: void, node: RNamedFunctionCall<ParentInformation>, args: BuiltInEvalHandlerArgs, coerce: boolean): (string | number)[] | undefined {
-	const options = new Map<NodeId, string[]>();
+function foldAcrossValues(this: void, node: RNamedFunctionCall<ParentInformation>, args: BuiltInEvalHandlerArgs, coerce: boolean): (string | number)[][] | undefined {
+	const options = new Map<NodeId | string, string[][]>();
 	let unresolved = false;
 	const first = foldStringCall(node, arg => {
-		const strings = argAsStrings(arg.info.id, args, coerce);
+		const strings = options.get(pickKey(arg)) ?? argAsStrings(arg.info.id, args, coerce);
 		if(strings === undefined) {
 			unresolved = true;
 			return undefined;
 		}
-		options.set(arg.info.id, strings);
-		return strings[0];
+		options.set(pickKey(arg), strings);
+		return strings[0][0];
 	});
 	if(unresolved || first === undefined) {
 		return undefined;
 	}
-	const combinations = [...options.values()].reduce((n, o) => n * o.length, 1);
-	if(combinations > MaxFoldCombinations) {
+	const longest = Math.max(1, ...options.values().map(o => Math.max(...o.map(v => v.length))));
+	const collapse = longest === 1 ? null : collapseOf(node, args);
+	if(collapse === undefined || options.values().reduce((n, o) => n * o.length, longest) > MaxFoldedStrings) {
 		return undefined;
 	}
-	const ids = [...options.keys()];
-	const pick = new Map<NodeId, string>();
-	const results: (string | number)[] = [];
+	const keys = [...options.keys()];
+	const pick = new Map<NodeId | string, string[]>();
+	const results: (string | number)[][] = [];
 	function enumerate(at: number): boolean {
-		if(at === ids.length) {
-			const folded = foldStringCall(node, arg => pick.get(arg.info.id));
-			if(folded !== undefined) {
-				results.push(folded);
-			}
-			return folded !== undefined;
+		if(at === keys.length) {
+			const length = Math.max(1, ...pick.values().map(v => v.length));
+			const folded = Array.from({ length }, (_, i) => foldStringCall(node, arg => {
+				const strings = pick.get(pickKey(arg));
+				return strings?.[i % strings.length];
+			})).filter(isNotUndefined);
+			results.push(collapse === null ? folded : [folded.join(collapse)]);
+			return folded.length === length;
 		}
-		return options.get(ids[at])?.every(s => {
-			pick.set(ids[at], s);
+		return options.get(keys[at])?.every(s => {
+			pick.set(keys[at], s);
 			return enumerate(at + 1);
 		}) ?? false;
 	}
@@ -223,7 +250,7 @@ function foldAcrossValues(this: void, node: RNamedFunctionCall<ParentInformation
  * Resolves any call of a {@link StringFns} entry to a {@link Value}, with its arguments in any order R accepts:
  * a join like `paste0("cfg_", k)` when every part resolves to a single string constant (coercing a joined
  * number or logical the way `as.character` would), and a transformation like `basename(p)` when its argument
- * does. Anything that does not resolve stays `Top`.
+ * does. A vector folds element by element, and `collapse` joins the result. Anything that does not resolve stays `Top`.
  */
 export function resolveAsStringFn(this: void, args: BuiltInEvalHandlerArgs): Value {
 	const node = args.node;
@@ -236,6 +263,7 @@ export function resolveAsStringFn(this: void, args: BuiltInEvalHandlerArgs): Val
 		return Top;
 	}
 	const asValue = (f: string | number): Value => typeof f === 'number' ? intervalFromValues(getScalarFromInteger(f, true)) : stringFrom(f);
-	return folded.length === 1 ? asValue(folded[0]) : setOf(folded.map(asValue));
+	const values = folded.map(f => f.length === 1 ? asValue(f[0]) : vectorFrom(f.map(asValue)));
+	return values.length === 1 ? values[0] : setOf(values);
 }
 

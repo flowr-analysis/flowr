@@ -1,4 +1,4 @@
-import { getOrSet } from '../../../../../util/collections/defaultmap';
+import { getOrSet, memoize } from '../../../../../util/collections/defaultmap';
 import { uniqueArray } from '../../../../../util/collections/arrays';
 import { RNode } from '../../../../../r-bridge/lang-4.x/ast/model/model';
 import { RFunctionCall } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
@@ -48,6 +48,8 @@ export interface NameIndex {
 	readonly held?:       Map<NodeId, readonly Required<DataflowGraphVertexFunctionDefinition>[]>
 	/** what the calls the deferred expressions lead to may run */
 	readonly called:      (id: NodeId) => readonly Required<DataflowGraphVertexFunctionDefinition>[]
+	/** what running a function reads from outside of it, see {@link freeReadsOf} */
+	readonly readBy:      (fn: Required<DataflowGraphVertexFunctionDefinition>) => readonly NodeId[]
 }
 
 /** The vertices of `type` by their unquoted name. */
@@ -167,11 +169,13 @@ export const Deferred = {
 
 	/** Where each name is bound and read, built once and shared by every deferred expression in the graph. */
 	indexOf<Info>(this: void, graph: DataflowGraph, idMap: AstIdMap<Info & ParentInformation>): NameIndex {
+		const called = memoizeByEdges(graph, call => calledBy(graph, call));
 		return {
 			definitions: verticesByName(graph, VertexType.VariableDefinition, idMap),
 			uses:        verticesByName(graph, VertexType.Use, idMap),
 			held:        new Map(),
-			called:      memoizeByEdges(graph, call => calledBy(graph, call))
+			called,
+			readBy:      memoize(fn => freeReadsOf(graph, [fn], called).map(([id]) => id))
 		};
 	},
 
@@ -205,8 +209,8 @@ export const Deferred = {
 		}
 		const within = namesWithin(expr, graph, idMap);
 		const own = new Set(within.map(([id]) => id));
-		const called = within.flatMap(([id]) => index.called(id));
-		const read = within.flatMap(([id, , writes]) => writes ? [] : [id]).concat(freeReadsOf(graph, called, index.called).map(([id]) => id))
+		const called = new Set(within.flatMap(([id]) => index.called(id)));
+		const read = Array.from(new Set(within.flatMap(([id, , writes]) => writes ? [] : [id]).concat(called.values().flatMap(index.readBy).toArray())))
 			.flatMap(id => Dataflow.targetsOf(graph, id, EdgeType.Reads))
 			.filter(d => !own.has(d) && DfgVertex.isVariableDefinition(graph.getVertex(d)));
 		/* a write within a callee happens at its call */
@@ -329,7 +333,7 @@ export const Deferred = {
 } as const;
 
 /** The functions any of the bindings may hold, each binding walked once per index: deferred calls of one name in many places meet the same bindings. */
-function functionsHeldBy(bindings: readonly NodeId[], graph: DataflowGraph, held: NameIndex['held']): readonly Required<DataflowGraphVertexFunctionDefinition>[] {
+export function functionsHeldBy(bindings: readonly NodeId[], graph: DataflowGraph, held: NameIndex['held']): readonly Required<DataflowGraphVertexFunctionDefinition>[] {
 	if(held === undefined) {
 		return [...getAllLinkedFunctionDefinitions(new Set(bindings), graph)[0]];
 	}

@@ -162,7 +162,7 @@ export const Quoted = {
 				const tracked = trackedEnvOf(vertex, evalEnv);
 				/* a tracked `eval.env` that binds every name the promise reads leaves no other binding in play, its writes still reach later reads */
 				const bound = tracked !== undefined && Quoted.evaluateIn(graph, promise, tracked, idMap).length === 0;
-				const candidates = bound ? { definitions: new Map(), uses: promised.uses, held: promised.held, called: promised.called } : promised;
+				const candidates = bound ? { definitions: new Map(), uses: promised.uses, held: promised.held, called: promised.called, readBy: promised.readBy } : promised;
 				const forces = flow !== undefined && sites?.length && binding !== undefined ? { cfg: flow, sites, binding } : undefined;
 				Deferred.link(graph, promise, candidates, idMap, forces);
 				if(binding !== undefined) {
@@ -258,6 +258,11 @@ export interface CapturedExpression {
 
 /** Links the names of the `formula` to what they are bound to where a call it is handed to later evaluates them, `fm <- y ~ x; x <- 2; lm(fm)`. */
 function linkFormulaWhereUsed<Info>(graph: DataflowGraph, formula: NodeId, names: () => NameIndex, controlFlow: () => ControlFlowGraph | undefined, idMap: AstIdMap<Info & ParentInformation>): void {
+	const uses = [...RNode.collectAllIds(idMap.get(formula))].filter(id => DfgVertex.isUse(graph.getVertex(id)));
+	const candidates = uses.flatMap(id => names().definitions.get(NodeId.recoverBareName(id, idMap) ?? '')?.filter(d => !Dataflow.hasEdge(graph, id, d, EdgeType.Reads)) ?? []);
+	if(candidates.length === 0) {
+		return;
+	}
 	const holders = new Set([formula]);
 	const sites = [...Dataflow.usesOfValue(graph, holders)].filter(([by, holder, edge]) => holder !== formula && DfEdge.includesType(edge, EdgeType.Argument) && DfgVertex.isFunctionCall(graph.getVertex(by))).map(([by]) => by);
 	/* a call inside a closure runs when the closure is called, and so on outwards to the frame of the formula */
@@ -266,13 +271,11 @@ function linkFormulaWhereUsed<Info>(graph: DataflowGraph, formula: NodeId, names
 	for(const site of runs) {
 		callsRunningClosuresAround(site, owner, graph, idMap).forEach(call => runs.add(call));
 	}
-	const uses = sites.length === 0 ? [] : [...RNode.collectAllIds(idMap.get(formula))].filter(id => DfgVertex.isUse(graph.getVertex(id)));
-	const candidates = uses.flatMap(id => names().definitions.get(NodeId.recoverBareName(id, idMap) ?? '')?.filter(d => !Dataflow.hasEdge(graph, id, d, EdgeType.Reads)) ?? []);
-	const cfg = candidates.length === 0 ? undefined : controlFlow();
+	const cfg = sites.length === 0 ? undefined : controlFlow();
 	if(cfg !== undefined) {
 		const later = reachableFrom(cfg, holders);
 		const definitions = Map.groupBy(candidates.filter(d => later.has(d)), d => NodeId.recoverBareName(d, idMap) ?? '');
-		Deferred.link(graph, formula, { definitions, uses: new Map(), called: names().called }, idMap, { cfg, sites: [...runs], binding: formula }, true);
+		Deferred.link(graph, formula, { definitions, uses: new Map(), called: names().called, readBy: names().readBy }, idMap, { cfg, sites: [...runs], binding: formula }, true);
 	}
 }
 
@@ -527,7 +530,7 @@ function resolveEvaluation<Info>(graph: DataflowGraph, call: DataflowGraphVertex
 			if(!linked.has(expr)) {
 				linked.add(expr);
 				const forces = cfg === undefined || sites === undefined ? undefined : { cfg, sites, binding: id, reach };
-				Deferred.link(graph, expr, { definitions: candidates, uses: frame === undefined ? names.uses : superAssignedUses(graph, expr, idMap, names.uses), held: names.held, called: names.called }, idMap, forces);
+				Deferred.link(graph, expr, { definitions: candidates, uses: frame === undefined ? names.uses : superAssignedUses(graph, expr, idMap, names.uses), held: names.held, called: names.called, readBy: names.readBy }, idMap, forces);
 				if(frame === undefined) {
 					Deferred.publish(graph, expr, names, idMap, id, sites ?? []);
 				}

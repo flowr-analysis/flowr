@@ -47,7 +47,8 @@ import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RRole } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/role';
 import { EmptyArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
-import { getAllLinkedFunctionDefinitions, linkCallToDefinitions } from '../../../../linker';
+import { linkCallToDefinitions } from '../../../../linker';
+import { functionsHeldBy, type NameIndex } from '../deferred';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
 import { RValue } from '../../../../../eval/values/r-value';
 import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
@@ -102,6 +103,7 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 	let forcing: ((holder: NodeId, inner: NodeId) => Ternary) | undefined;
 	let keepForced: ReturnType<typeof keepForcedBefore> | undefined;
 	let order: PromiseOrder | undefined;
+	const held: NameIndex['held'] = new Map();
 	let functions: ReadonlyMap<NodeId, AmbientAccess> | undefined;
 	/* a script calls the same few package functions over and over, and decoding a signature costs */
 	const signatureOf = Identifier.memoize(name => packageSignatureOf(name, ctx));
@@ -163,7 +165,7 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 					for(const def of after) {
 						graph.addEdge(node, def, EdgeType.Reads);
 					}
-					linkCallsOfPromise(graph, at, after);
+					linkCallsOfPromise(graph, at, after, held);
 				} else if(kept === undefined) {
 					const inCall = (writes.get(name) ?? []).filter(([, within]) => within === undefined).map(([def]) => def);
 					if(after.length > 0 || inCall.length > 0) {
@@ -199,12 +201,16 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 }
 
 /** A function promised to a parameter is looked up when forced, so calls of the parameter may run what is defined by then */
-function linkCallsOfPromise(graph: DataflowGraph, argument: NodeId, definitions: readonly NodeId[]): void {
-	const calls = Dataflow.targetsOf(graph, argument, EdgeType.DefinesOnCall)
-		.flatMap(parameter => Dataflow.sourcesOf(graph, parameter, EdgeType.Reads))
-		.filter(read => DfgVertex.isFunctionCall(graph.getVertex(read)));
+function linkCallsOfPromise(graph: DataflowGraph, argument: NodeId, definitions: readonly NodeId[], held: NameIndex['held']): void {
+	const calls = Dataflow.targetsOf(graph, argument, EdgeType.DefinesOnCall).flatMap(parameter => {
+		const name = NodeId.recoverBareName(parameter, graph.idMap);
+		return Dataflow.sourcesOf(graph, parameter, EdgeType.Reads).filter(read => {
+			const call = graph.getVertex(read);
+			return DfgVertex.isFunctionCall(call) && Identifier.getName(call.name) === name;
+		});
+	});
 	if(calls.length > 0) {
-		for(const fn of getAllLinkedFunctionDefinitions(new Set(definitions), graph)[0]) {
+		for(const fn of functionsHeldBy(definitions, graph, held)) {
 			calls.forEach(call => graph.addEdge(call, fn.id, EdgeType.Calls));
 		}
 	}

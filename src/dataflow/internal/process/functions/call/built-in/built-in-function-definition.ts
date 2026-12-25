@@ -1382,7 +1382,8 @@ function linkLiftedReads(graph: DataflowGraph, lifted: [NodeId, IdentifierRefere
 				if(!NodeId.isBuiltIn(nodeId) && !ProgramOrder.definedLater(nodeId, runsOnceAt(call), graph)) {
 					graph.addEdge(read.nodeId, nodeId, EdgeType.Reads);
 					graph.addEdge(call, nodeId, EdgeType.DefinesOnCall);
-					if(envState !== undefined && graph.idMap !== undefined) {
+					/* a list is copied when changed, so nothing writes to it through another name */
+					if(envState !== undefined && !envState.current.list && graph.idMap !== undefined) {
 						linkFieldWritesOnCall(graph, call, undefined, read.nodeId, nodeId, envState, graph.idMap, accessesThrough(read.nodeId));
 						readEnvironmentContents(graph, call, definition);
 					}

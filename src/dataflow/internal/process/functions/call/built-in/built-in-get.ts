@@ -231,9 +231,11 @@ export function processGet<OtherInfo>(
 		information.graph.addEdge(rootId, fallback, EdgeType.Returns);
 	}
 
-	const nameExpressionProcessed = nameExpression === undefined ? undefined : processedArguments[targets.length];
-	if(nameExpressionProcessed) {
-		information.graph.addEdge(rootId, nameExpressionProcessed.entryPoint, EdgeType.Reads);
+	/* it evaluates the others as well, an environment we do not know among them */
+	for(const other of processedArguments.slice(targets.length)) {
+		if(other) {
+			information.graph.addEdge(rootId, other.entryPoint, EdgeType.Reads);
+		}
 	}
 
 	if(resolution) {

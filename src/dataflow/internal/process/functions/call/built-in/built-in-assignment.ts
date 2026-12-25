@@ -38,7 +38,7 @@ import { RRole, RoleInParent } from '../../../../../../r-bridge/lang-4.x/ast/mod
 import { ControlFlow } from '../../../../control-flow';
 import { type REnvironmentInformation, REnvironment } from '../../../../../environments/environment';
 import type { DataflowGraph } from '../../../../../graph/graph';
-import { closureFrameResolution, type EnvirResolution, globalFrameResolution, EnvironmentProducers, EnvirPositionFormals, findReturnsEnvState, suppliesArg, resolveConstantString, resolveEnvirArgOrAmbiguous, resolveFirstEnvirArg, resolveSymbolToEnvir, rebindAliases, rebindHolders, routeWrittenToEnvir, fieldEnvirResolution, listInField, frameOfField, identifyElement, identifyElements, identifyHeld } from './built-in-envir-utils';
+import { envirOf, resolveDefsToEnvirResolution, closureFrameResolution, type EnvirResolution, globalFrameResolution, EnvironmentProducers, EnvirPositionFormals, findReturnsEnvState, suppliesArg, resolveConstantString, resolveEnvirArgOrAmbiguous, resolveFirstEnvirArg, resolveSymbolToEnvir, rebindAliases, rebindHolders, routeWrittenToEnvir, fieldEnvirResolution, listInField, frameOfField, identifyElement, identifyElements, identifyHeld } from './built-in-envir-utils';
 import { markAsOnlyBuiltIn } from '../named-call-handling';
 import { BuiltInProcessorMapper } from '../../../../../environments/built-in';
 import { ArgProp, type FnSig } from '../../../../../environments/built-in-props';
@@ -859,7 +859,8 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 			/* `s$p <- e` leaves `s` holding `e` rather than being it, see `holderFromNowOn` */
 			copied = config.replacement && !config.setsFrame ? undefined : stored;
 			setsFrame = config.setsFrame === true && copied !== undefined;
-			envState = copied?.envState ?? findReturnsEnvState(defs);
+			/* the variable may have several definitions, of which each knows some writes */
+			envState = (copied && envirOf(resolveDefsToEnvirResolution(defs, source.info.id, parentData))?.envDef.envState) ?? copied?.envState ?? findReturnsEnvState(defs);
 			/* only a copy needs an identity, its holders are rebound on every field write, of a closure on writes to its frame */
 			const held = copied ?? (stored === undefined && defs?.length === 1 && !NodeId.isBuiltIn(defs[0].nodeId) ? defs[0] as InGraphIdentifierDefinition : undefined);
 			envId = held === undefined ? undefined : held.envId ?? held.nodeId;

@@ -238,8 +238,8 @@ export const Dataflow = {
 		}
 		return origins;
 	},
-	/** The uses of the value the `holders` hold, adding new holders; own functions count only if `throughReturns` and they have or are handed it. */
-	* usesOfValue(this: void, graph: DataflowGraph, holders: Set<NodeId>, throughReturns = true): Generator<[by: NodeId, holder: NodeId, edge: DfEdge]> {
+	/** The uses of the value the `holders` hold, adding new holders but those that do not `pass` it on; own functions count only if `throughReturns` and they have or are handed it. */
+	* usesOfValue(this: void, graph: DataflowGraph, holders: Set<NodeId>, throughReturns = true, passes?: (by: NodeId, holder: NodeId) => boolean): Generator<[by: NodeId, holder: NodeId, edge: DfEdge]> {
 		/* climbing to the function is the expensive part, so it is only asked for where it matters, and once per node */
 		const functionOf = memoize((id: NodeId) => graph.idMap && RNode.strictlyEnclosingFunction(id, graph.idMap));
 		/* the functions having the value whatever they are called with */
@@ -249,6 +249,9 @@ export const Dataflow = {
 		for(const holder of holders) {
 			const within = functionOf(holder);
 			for(const [by, edge] of graph.edgesTo(holder)) {
+				if(passes?.(by, holder) === false) {
+					continue;
+				}
 				const vertex = graph.getVertex(by);
 				const returned = DfEdge.includesType(edge, EdgeType.Returns) && functionOf(by) !== within;
 				if(returned && !throughReturns) {
@@ -258,7 +261,7 @@ export const Dataflow = {
 					continue;
 				}
 				if(DfEdge.includesType(edge, DfgVertex.isFunctionCall(vertex) ? EdgeType.Returns : EdgeType.DefinedBy | EdgeType.Reads | EdgeType.DefinedByOnCall)
-					|| (DfEdge.includesType(edge, EdgeType.Argument) && (waiting.has(by) || DfgVertex.hasOrigin(vertex, BuiltInProcName.List)))) {
+					|| (DfEdge.includesType(edge, EdgeType.Argument) && (waiting.has(by) || DfgVertex.hasAnyOrigin(vertex, [BuiltInProcName.List, BuiltInProcName.Vector])))) {
 					holders.add(by);
 					const user = functionOf(by);
 					/* a parameter holds it only in the calls handing it over */

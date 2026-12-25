@@ -77,6 +77,9 @@ export function processLocal<OtherInfo>(
 
 	const graph = dfEnv.graph.mergeWith(dfExpr.graph);
 	graph.addEdge(rootId, expr.info.id, EdgeType.Returns);
+	if(env) {
+		graph.addEdge(rootId, dfEnv.entryPoint, EdgeType.Reads);
+	}
 	/* `y` in `local(y <- 1)` gets its value from `1`, so a definition in the body gets no `Reads` edge to `local` */
 	for(const [id, vertex] of dfExpr.graph.vertices(false)) {
 		if(!DfgVertex.isUse(vertex) && !DfgVertex.isValue(vertex) && !DfgVertex.isVariableDefinition(vertex)) {

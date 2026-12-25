@@ -1,3 +1,4 @@
+import { ProgramOrder } from './program-order';
 import { WalkMemo } from '../graph/walk-memo';
 import type { ParameterOfArgument } from '../graph/match-args';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
@@ -11,7 +12,7 @@ import { isNotUndefined } from '../../util/assert';
 import { expensiveTrace } from '../../util/log';
 import { type BuiltIn, NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { type BrandedIdentifier, type InGraphIdentifierDefinition, hasEnvState, Identifier, type IdentifierDefinition, type IdentifierReference, isReferenceType, ReferenceType } from '../environments/identifier';
-import { type DataflowFunctionFlowInformation, type DataflowGraph, FunctionArgument } from '../graph/graph';
+import { type DataflowFunctionFlowInformation, type DataflowGraph, FunctionArgument, PendingEdges } from '../graph/graph';
 import { FnSig } from '../environments/built-in-props';
 import { callFnProps } from '../environments/query-fn-props';
 import { Ternary } from '../../util/logic';
@@ -34,7 +35,7 @@ import { RAccess } from '../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RNumber } from '../../r-bridge/lang-4.x/ast/model/nodes/r-number';
 import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { UnnamedFunctionCallPrefix } from './process/functions/call/unnamed-call-handling';
-import { readEnvironmentContents } from './process/functions/call/built-in/built-in-envir-utils';
+import { EnvironmentProducers, readEnvironmentContents } from './process/functions/call/built-in/built-in-envir-utils';
 import { BuiltInProcName } from '../environments/built-in-proc-name';
 import { Resolve } from '../environments/resolve-helper';
 import { scopeOf } from '../environments/resolve-by-name';
@@ -51,7 +52,7 @@ import { ClosureFrames } from '../graph/closure-frames';
 import { AmbientStateName } from '../environments/ambient-state-name';
 import { instanceBindingsOfMethod } from '../fn/class-declaration';
 import { KeepsEntryNames } from '../fn/rewritten-definitions';
-import { closure, ReachSummaries } from '../../util/fixpoint';
+import { closure, ReachSummaries, unionOfSets } from '../../util/fixpoint';
 import { Monoid } from '../../util/monoid';
 import { dataLoadNodesForNamespace } from './process/functions/call/built-in/built-in-library';
 
@@ -393,6 +394,163 @@ export function linkFieldWritesOnCall(graph: DataflowGraph, id: NodeId, fnId: No
 			}
 		}
 	}
+}
+
+/** What `holder`, which may hold an environment, is used for: the fields on the way of the access written through it, or none if a call is handed all of it. */
+interface EnvironmentUse {
+	readonly id:     NodeId
+	readonly holder: NodeId
+	readonly reads:  boolean
+	readonly writes: boolean
+	/** `undefined` for a field only known when the program runs */
+	readonly fields: readonly (string | undefined)[]
+}
+
+/** what looks into nothing it is handed, what its result is used for counts on its own, as do the uses in the body of a function */
+const OnlyPassesOn = [BuiltInProcName.List, BuiltInProcName.Vector, BuiltInProcName.Assignment, BuiltInProcName.SuperAssignment, BuiltInProcName.Replacement, BuiltInProcName.Access,
+	BuiltInProcName.ExpressionList, BuiltInProcName.IfThenElse, BuiltInProcName.Return];
+
+/** With more pairs of a read and a write of an environment than this, all of its reads share the first write, which reads the others. */
+const MaxPairsOfUses = 4096;
+
+/** what may bind something in the environment it is handed, or in one within the list it is handed */
+const WritesHandedEnvironment = [BuiltInProcName.Eval, BuiltInProcName.Local, BuiltInProcName.With, BuiltInProcName.ListToEnv, BuiltInProcName.Rm];
+
+function environmentUseOf(holder: NodeId, graph: DataflowGraph, idMap: AstIdMap): EnvironmentUse | undefined {
+	const fields: (string | undefined)[] = [];
+	let id = holder;
+	for(let access = accessOf(holder, idMap); access !== undefined; access = accessOf(id, idMap)) {
+		fields.push(accessedFieldName(RArgument.valueOf(access.access[0]), RAccess.isNamed(access)));
+		id = access.info.id;
+	}
+	const write = fieldAssignmentOf(holder, idMap);
+	if(write !== undefined || fields.length > 0) {
+		return { id: write ?? id, holder, reads: write === undefined, writes: write !== undefined, fields };
+	}
+	const argument = idMap.get(idMap.get(holder)?.info.parent ?? -1);
+	const call = graph.getVertex(RArgument.is(argument) ? argument.info.parent ?? -1 : -1);
+	return !DfgVertex.isFunctionCall(call) || DfgVertex.hasAnyOrigin(call, OnlyPassesOn) || !Dataflow.calleeIdsOf(graph, call.id).every(NodeId.isBuiltIn) ? undefined
+		: { id: call.id, holder, reads: true, writes: DfgVertex.hasAnyOrigin(call, WritesHandedEnvironment), fields };
+}
+
+/** what may hand on what it is handed, as flowR does not follow it (`structure(l, class = "k")`) */
+const HandsOnUnseen = [BuiltInProcName.Default, BuiltInProcName.DefaultReadAllArgs];
+
+/** The environments whatever the variables hold comes from, `undefined` among them for anything else, shared by all environments of the graph. */
+function originsOfHeld(graph: DataflowGraph): ReachSummaries<NodeId, ReadonlySet<NodeId | undefined>> {
+	const sourcesOf = memoize((id: NodeId) => Dataflow.valueSources(id, graph));
+	/* a free variable of a function holds what its calls bind it to, a call it reads itself only changed what it holds */
+	const from = memoize((id: NodeId) => (sourcesOf(id) ?? []).concat(Dataflow.targetsOf(graph, id, EdgeType.DefinedByOnCall))
+		.filter(s => s !== id && !(DfgVertex.isFunctionCall(graph.getVertex(s)) && Dataflow.targetsOf(graph, id, EdgeType.Reads).includes(s))));
+	const own = (id: NodeId): ReadonlySet<NodeId | undefined> | undefined => {
+		if(sourcesOf(id) !== undefined && (from(id).length > 0 || RSymbol.is(graph.idMap?.get(id)))) {
+			return undefined;
+		}
+		return new Set([DfgVertex.hasAnyOrigin(graph.getVertex(id), EnvironmentProducers) ? id : undefined]);
+	};
+	return new ReachSummaries(from, own, { empty: new Set(), concat: unionOfSets });
+}
+
+/** Whatever may hold the environment `producer` creates, on its own or within something else; its fields only without the `origins` telling them apart. */
+function holdersOfEnvironment(producer: NodeId, graph: DataflowGraph, origins?: ReachSummaries<NodeId, ReadonlySet<NodeId | undefined>>): ReadonlySet<NodeId> {
+	const holders = new Set([producer]);
+	const hasOrigin = (id: NodeId, ...origins: readonly BuiltInProcName[]) => DfgVertex.hasAnyOrigin(graph.getVertex(id), origins);
+	const isItself = (id: NodeId) => {
+		const held = RSymbol.is(graph.idMap?.get(id)) ? origins?.of(id) : undefined;
+		return held !== undefined && held.has(producer) && !held.has(undefined);
+	};
+	/* the value of `e$f <- v` is `v` rather than the `e` its replacement hands on */
+	const takesValue = (by: NodeId, assigned: NodeId) => hasOrigin(assigned, BuiltInProcName.Replacement) && DfgVertex.isFunctionCall(graph.getVertex(by)) && !hasOrigin(by, BuiltInProcName.Replacement);
+	const passes = (by: NodeId, holder: NodeId) => !takesValue(by, holder) && !(hasOrigin(by, BuiltInProcName.Access) && isItself(holder));
+	for(const [by, holder, edge] of Dataflow.usesOfValue(graph, holders, true, passes)) {
+		if(DfEdge.doesNotIncludeType(edge, EdgeType.Argument) || hasOrigin(holder, BuiltInProcName.Replacement)) {
+			continue;
+		} else if(hasOrigin(by, BuiltInProcName.Replacement)) {
+			Dataflow.sourcesOf(graph, by, EdgeType.Returns).filter(user => takesValue(user, by)).forEach(user => holders.add(user));
+		} else if(hasOrigin(by, ...HandsOnUnseen) && Dataflow.calleeIdsOf(graph, by).every(NodeId.isBuiltIn)) {
+			holders.add(by);
+		}
+	}
+	return holders;
+}
+
+/** The values the assignment through `holder` stores in what it holds, of which a call may be handed several (`assign("f", v, envir = e)`). */
+function storedBy(holder: NodeId, idMap: AstIdMap): readonly NodeId[] {
+	let at = fieldAssignmentOf(holder, idMap) === undefined ? undefined : RNode.directParent(idMap.get(holder) as RNode<ParentInformation>, idMap);
+	while(RAccess.is(at) || RArgument.is(at)) {
+		at = RNode.directParent(at, idMap);
+	}
+	return RBinaryOp.is(at) ? [at.rhs.info.id] : RFunctionCall.is(at) ? at.arguments.flatMap(a => RArgument.isEmpty(a) || a.value === undefined || a.value.info.id === holder ? [] : [a.value.info.id]) : [];
+}
+
+/** Whether `read` may see what `write` stores, both being uses of the same environment. */
+function maySeeWrite(read: EnvironmentUse, write: EnvironmentUse, graph: DataflowGraph, idMap: AstIdMap): boolean {
+	const [reading, writing] = [idMap.get(read.holder), idMap.get(write.holder)];
+	/* the variable itself tracks what is written through it directly */
+	const tracked = read.fields.length === 1 && write.fields.length === 1 && RSymbol.is(reading) && RSymbol.is(writing) && reading.content === writing.content
+		&& RNode.strictlyEnclosingFunction(read.holder, idMap) === RNode.strictlyEnclosingFunction(write.holder, idMap);
+	const mayMeet = read.fields.length === 0 || write.fields.length === 0 || read.fields.some(r => write.fields.some(w => r === undefined || w === undefined || r === w));
+	return read.id !== write.id && !tracked && mayMeet && !ProgramOrder.runsBefore(read.id, write.id, graph);
+}
+
+/**
+ * Whatever shares an environment sees what is written into it, but the variables track this no further than they know which environment a field holds.
+ * So where a list or another environment holds one, every read which may see a write into it reads that write, and with it the calls running it.
+ */
+export function linkUsesOfHeldEnvironments(graph: DataflowGraph): void {
+	const idMap = graph.idMap;
+	if(idMap === undefined) {
+		return;
+	}
+	const isList = (id: NodeId) => DfgVertex.hasAnyOrigin(graph.getVertex(id), [BuiltInProcName.List, BuiltInProcName.Vector]);
+	const isHandedOn = (id: NodeId) => isList(id) || DfgVertex.hasAnyOrigin(graph.getVertex(id), HandsOnUnseen);
+	const storesHeld = (holders: ReadonlySet<NodeId>) => holders.values().some(h => storedBy(h, idMap).some(v => holders.has(v)));
+	const origins = originsOfHeld(graph);
+	const held = new Map<NodeId, { readonly holders: ReadonlySet<NodeId>, readonly uses: readonly EnvironmentUse[] }>();
+	/* the environments a write may go to, which then hold whatever holds the write */
+	const writtenBy = new DefaultMap<NodeId, NodeId[]>(() => []);
+	for(const [producer] of graph.verticesOfType(VertexType.FunctionCall).filter(([, call]) => DfgVertex.hasAnyOrigin(call, EnvironmentProducers))) {
+		/* a field of the environment itself holds something else unless the program stores the environment there */
+		const ofItself = holdersOfEnvironment(producer, graph, origins);
+		const holders = storesHeld(ofItself) ? holdersOfEnvironment(producer, graph) : ofItself;
+		/* the innermost access of a path tells best what is used, but the last one may be any field */
+		const inner = (h: NodeId) => {
+			const access = accessOf(h, idMap);
+			return access !== undefined && holders.has(access.info.id) && accessOf(access.info.id, idMap) !== undefined;
+		};
+		const uses = holders.values().filter(h => !inner(h)).map(h => environmentUseOf(h, graph, idMap)).filter(isNotUndefined)
+			/* `l$n` is no field of the environment if `l` is a list holding it */
+			.filter(u => u.fields.length !== 1 || !RSymbol.is(idMap.get(u.holder)) || !Dataflow.valueSources(u.holder, graph)?.every(isList)).toArray();
+		held.set(producer, { holders, uses });
+		holders.values().map(h => fieldAssignmentOf(h, idMap)).filter(isNotUndefined).forEach(write => writtenBy.get(write).push(producer));
+	}
+	const edges = new PendingEdges();
+	for(const [producer, { holders }] of held) {
+		if(!holders.values().some(isHandedOn) && !storesHeld(holders)) {
+			continue;
+		}
+		const uses = closure([producer], at => held.get(at)?.holders.values().flatMap(h => writtenBy.get(h)) ?? []).values().flatMap(p => held.get(p)?.uses ?? []).toArray();
+		const [reads, writes] = [uses.filter(u => u.reads), uses.filter(u => u.writes)];
+		const shared = reads.length * writes.length > MaxPairsOfUses ? writes[0] : undefined;
+		if(shared !== undefined) {
+			reads.filter(u => u.id !== shared.id).forEach(u => edges.add(u.id, shared.id, EdgeType.Reads));
+			writes.filter(u => u.id !== shared.id).forEach(u => edges.add(shared.id, u.id, EdgeType.Reads));
+		}
+		for(const write of writes) {
+			const seenBy = shared !== undefined ? reads : reads.filter(u => maySeeWrite(u, write, graph, idMap));
+			if(shared === undefined) {
+				seenBy.forEach(read => edges.add(read.id, write.id, EdgeType.Reads));
+			}
+			/* a write in a function only runs with the calls of it */
+			closure(seenBy.length > 0 ? [write.id] : [], at => {
+				const within = RNode.strictlyEnclosingFunction(at, idMap);
+				const calls = within === undefined ? [] : Dataflow.sourcesOf(graph, within, EdgeType.Calls);
+				calls.forEach(call => edges.add(at, call, EdgeType.Reads));
+				return calls;
+			});
+		}
+	}
+	edges.applyTo(graph);
 }
 
 /** Whether an error of the call `from` leaves `expression` as a `stop` there would; `throughForced` also leaves built-ins, as for `x <- f()`. */

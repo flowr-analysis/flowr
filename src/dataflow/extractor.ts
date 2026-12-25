@@ -27,7 +27,7 @@ import { updateNestedFunctionCalls } from './internal/process/functions/call/bui
 import { reResolveOpenReferences, linkMaterializedExportsToLoaders, linkReadsToRemovals, linkPromisesToWritesOfCall, linkCodeAfterEffectsOfCalls, linkStateWritesOfForcedPromises, linkUsesOfScopedInstances, settleConditionalWritesOfCalls } from './internal/process/functions/call/built-in/transitive-side-effects';
 import { linkHandlersToSignalSites, linkLateWarningsAsErrors, orderRaisingBodies, raiseInCallers } from './internal/process/functions/call/built-in/built-in-try-catch';
 import { linkInstantiations, separateMethodRegistrations } from './internal/process/functions/call/built-in/built-in-s-four';
-import { getAllLinkedFunctionDefinitions, separateClosureInstances } from './internal/linker';
+import { getAllLinkedFunctionDefinitions, linkUsesOfHeldEnvironments, separateClosureInstances } from './internal/linker';
 import { type REnvironmentInformation, REnvironment } from './environments/environment';
 import type { FlowrAnalyzerContext } from '../project/context/flowr-analyzer-context';
 import { FlowrFile } from '../project/context/flowr-file';
@@ -1045,6 +1045,7 @@ function finalizeDataflow<OtherInfo>(df: DataflowInformation, dfData: DataflowPr
 		() => FunctionSemantics.settleDefinitionsInPromises(df.graph, { ctx }),
 		() => linkEnvironmentArgumentsWrittenByCallee(df.graph, df.environment),
 		() => linkEnvironmentsHandedToUnseenBodies(df.graph, df.environment),
+		() => linkUsesOfHeldEnvironments(df.graph),
 		() => resolveLinkToSideEffects(df.graph, ctx),
 		() => linkResourceReadersToWriters(df.graph, df.environment, ctx),
 		() => linkReadsOfDivertedOutput(df.graph, df.environment),

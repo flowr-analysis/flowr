@@ -201,8 +201,10 @@ function callerGenerations(node: RNode<ParentInformation> | undefined, environme
 	if(!RSymbol.is(node)) {
 		return frameGenerations(node, environment);
 	}
-	const held = readBindings(node.info.id, graph).map(d => frameGenerations(idMap.get(Dataflow.assignedValueOf(d, graph) ?? ''), environment));
-	return held.length > 0 && held.every(g => g !== undefined && g === held[0]) ? held[0] : undefined;
+	const [first, ...others] = readBindings(node.info.id, graph);
+	const held = (binding: NodeId) => frameGenerations(idMap.get(Dataflow.assignedValueOf(binding, graph) ?? ''), environment);
+	const generations = first === undefined ? undefined : held(first);
+	return generations !== undefined && others.every(o => held(o) === generations) ? generations : undefined;
 }
 
 /** {@link callerGenerations} of a `parent.frame` call itself. */

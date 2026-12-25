@@ -202,7 +202,7 @@ export const Quoted = {
 					const first = forcesOf(graph, parameter, flow, forcing, reachOf);
 					const edges = graph.edgesFrom(parameter).size;
 					const done = settled.get(parameter);
-					if(first !== undefined && done?.forces === first && done.edges === edges) {
+					if(first === undefined || (done?.forces === first && done.edges === edges)) {
 						continue;
 					}
 					const bound = [...Dataflow.argumentsBoundTo(graph, parameter)];
@@ -218,7 +218,7 @@ export const Quoted = {
 						}
 					}
 					/* only if linking bound no further argument while it ran, which the loop above would not have seen */
-					if(stable && first !== undefined && graph.edgesFrom(parameter).size === edges) {
+					if(stable && graph.edgesFrom(parameter).size === edges) {
 						settled.set(parameter, { forces: first, edges });
 					}
 				}

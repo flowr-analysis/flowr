@@ -11,6 +11,9 @@ import { Dataflow } from '../graph/df-helper';
 import { BuiltInProcName } from '../environments/built-in-proc-name';
 import { type BrandedIdentifier, Identifier } from '../environments/identifier';
 
+/** The replacements after which each entry of a list still has its name, any other may give an entry the name of another (`names(l) <- v`). */
+export const KeepsEntryNames: ReadonlySet<BrandedIdentifier> = new Set(['$<-', '[[<-', '@<-', 'class<-', 'oldClass<-', 'environment<-', 'parent.env<-']);
+
 /** What gives a function other formals or another body than the ones written. */
 export const RewritesFunction: ReadonlySet<BrandedIdentifier> = new Set(['formals<-', 'body<-', 'fn_fmls<-', 'fn_fmls_names<-', 'fn_body<-', 'formalArgs<-', 'args<-']);
 /** What hands back code with parts of it filled in, with what marks such a part (`undefined` if any name may be one). */

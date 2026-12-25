@@ -50,7 +50,8 @@ import { Dataflow } from '../graph/df-helper';
 import { ClosureFrames } from '../graph/closure-frames';
 import { AmbientStateName } from '../environments/ambient-state-name';
 import { instanceBindingsOfMethod } from '../fn/class-declaration';
-import { ReachSummaries } from '../../util/fixpoint';
+import { KeepsEntryNames } from '../fn/rewritten-definitions';
+import { closure, ReachSummaries } from '../../util/fixpoint';
 import { Monoid } from '../../util/monoid';
 import { dataLoadNodesForNamespace } from './process/functions/call/built-in/built-in-library';
 
@@ -772,11 +773,13 @@ function linkedStepsFrom(graph: DataflowGraph, id: NodeId, viaAccess: boolean): 
 	} else if(vertex.subflow !== undefined) {
 		return { ...NoSteps, end: id };
 	}
-	const named = !viaAccess && DfgVertex.isValue(vertex) ? functionsNamedBy(graph, id) : NoSteps.named;
 	/* a subset (`fs[1]`) holds entries as the list does, an element access (`fs[[1]]`, `fs$f`) the entry it names */
 	const combines = DfgVertex.hasOrigin(vertex, BuiltInProcName.Vector);
-	const nextViaAccess = (viaAccess && !combines) || (DfgVertex.hasOrigin(vertex, BuiltInProcName.Access) && !subsets(graph.idMap?.get(id)));
+	const nextViaAccess = (viaAccess && !combines && !renamesEntries(graph, vertex)) || (DfgVertex.hasOrigin(vertex, BuiltInProcName.Access) && !subsets(graph.idMap?.get(id)));
 	const isSkipType = DfgVertex.isFunctionCall(vertex);
+	/* a list an access names (`o$i`) is handed on as a whole */
+	const named = viaAccess ? NoSteps.named : DfgVertex.isValue(vertex) ? functionsNamedBy(graph, id)
+		: DfgVertex.hasOrigin(vertex, BuiltInProcName.Access) ? Dataflow.targetsOf(graph, id, EdgeType.Reads).filter(t => DfgVertex.hasOrigin(graph.getVertex(t), BuiltInProcName.List)) : NoSteps.named;
 	/* a list handed on as a whole yields its entries, an access the one it names, other replacements keep the target (`environment(f) <- e`) */
 	const replaces = DfgVertex.isVariableDefinition(vertex) && vertex.par && !nextViaAccess && graph.idMap?.get(id)?.info.role !== RoleInParent.Accessed;
 	const isList = DfgVertex.hasOrigin(vertex, BuiltInProcName.List);
@@ -801,6 +804,13 @@ function linkedStepsFrom(graph: DataflowGraph, id: NodeId, viaAccess: boolean): 
 	/* only a call into a body binds parameters, a built-in hands back what it is given in the same context */
 	const others = onCall === undefined ? NoSteps.others : follows.keys().filter(at => !onCall.has(follows[at])).toArray();
 	return { named, returns, follows, onCall: onCall ?? NotOnCall, others, call: DfgVertex.isFunctionCall(vertex) && !vertex.onlyBuiltin ? id : undefined, viaAccess: nextViaAccess };
+}
+
+/** Whether `vertex` is what a replacement makes of a list whose entries, or those of a list in it, may have other names before it. */
+function renamesEntries(graph: DataflowGraph, vertex: DataflowGraphVertexInfo): boolean {
+	return DfgVertex.isVariableDefinition(vertex) && vertex.par === true
+		&& closure([vertex.id], id => Dataflow.targetsOf(graph, id, EdgeType.DefinedBy).filter(t => DfgVertex.hasOrigin(graph.getVertex(t), BuiltInProcName.Replacement)))
+			.values().map(id => graph.getVertex(id)).some(v => DfgVertex.isFunctionCall(v) && !KeepsEntryNames.has(Identifier.getName(v.name)));
 }
 
 /** What names the function `call` runs: the call itself, or what a computed callee evaluates to (`(f)()`). */

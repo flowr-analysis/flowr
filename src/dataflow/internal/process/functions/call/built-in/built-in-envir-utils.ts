@@ -400,10 +400,20 @@ export function environmentInField(node: RNode<ParentInformation>, environment: 
 	return holder !== undefined && Resolve.byName(holder.name, environment)?.includes(holder) ? holder : undefined;
 }
 
+function stateOfRoot<OtherInfo>(node: RNode<OtherInfo & ParentInformation>, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): REnvironmentInformation | undefined {
+	const root = rootOfField(node, data.environment);
+	return root && resolveSymbolToEnvir(root.content, root.info.id, data)?.envDef.envState;
+}
+
+/** The entries of the list the field `node` of a tracked list or environment holds (`l$i` for `l <- list(i = list(...))`), to read or copy them. */
+export function listInField<OtherInfo>(node: RNode<OtherInfo & ParentInformation>, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): REnvironmentInformation | undefined {
+	const held = fieldHeldAt(node, data.environment, stateOfRoot(node, data))?.envState;
+	return held?.current.list === true ? held : undefined;
+}
+
 /** The environment the field `node` of a tracked list or environment holds (`l$env`), as the variables holding it track it now. */
 export function fieldEnvirResolution<OtherInfo>(node: RNode<OtherInfo & ParentInformation> | undefined, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): EnvirResolution<OtherInfo> | undefined {
-	const root = rootOfField(node, data.environment);
-	const holder = node === undefined || root === undefined ? undefined : environmentInField(node, data.environment, resolveSymbolToEnvir(root.content, root.info.id, data)?.envDef.envState);
+	const holder = node === undefined ? undefined : environmentInField(node, data.environment, stateOfRoot(node, data));
 	return node === undefined || holder === undefined ? undefined : envirOf(resolveDefsToEnvirResolution([holder], node.info.id, data));
 }
 

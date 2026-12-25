@@ -3,6 +3,7 @@ import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { updateNestedFunctionClosures } from './built-in-function-definition';
 import { DataflowInformation, type ExitPoint, ExitPointType, withCds } from '../../../../../info';
 import { DfgVertex } from '../../../../../graph/vertex';
+import type { DataflowGraph } from '../../../../../graph/graph';
 import { EdgeType } from '../../../../../graph/edge';
 import { processKnownFunctionCall } from '../known-call-handling';
 import { ControlFlow } from '../../../../control-flow';
@@ -80,12 +81,7 @@ export function processLocal<OtherInfo>(
 	if(env) {
 		graph.addEdge(rootId, dfEnv.entryPoint, EdgeType.Reads);
 	}
-	/* `y` in `local(y <- 1)` gets its value from `1`, so a definition in the body gets no `Reads` edge to `local` */
-	for(const [id, vertex] of dfExpr.graph.vertices(false)) {
-		if(!DfgVertex.isUse(vertex) && !DfgVertex.isValue(vertex) && !DfgVertex.isVariableDefinition(vertex)) {
-			graph.addEdge(id, rootId, EdgeType.Reads);
-		}
-	}
+	linkToEvaluation(graph, dfExpr.graph, rootId);
 	const cfgEntry = ControlFlow.inSequence(graph, env ? [dfEnv, dfExpr] : [dfExpr], rootId);
 	/* `return` only leaves the evaluation that local opens */
 	ControlFlow.jumpsTo(graph, dfExpr, ExitPointType.Return, rootId);
@@ -117,6 +113,15 @@ export function literalFrameOf<OtherInfo>(
 ): REnvironmentInformation | undefined {
 	const elements = envir === undefined || resolution !== undefined ? undefined : literalListElements(envir, data);
 	return elements === undefined ? undefined : listFrame(elements, dfEnvir, data);
+}
+
+/** What is `evaluated` only runs with the `evaluation`; `y` in `local(y <- 1)` gets its value from `1`, so definitions, and unless `withUses` what they use, need no such link. */
+export function linkToEvaluation(graph: DataflowGraph, evaluated: DataflowGraph, evaluation: NodeId, withUses = false): void {
+	for(const [id, vertex] of evaluated.vertices(false)) {
+		if(DfgVertex.isUse(vertex) ? withUses : !DfgVertex.isValue(vertex) && !DfgVertex.isVariableDefinition(vertex)) {
+			graph.addEdge(id, evaluation, EdgeType.Reads);
+		}
+	}
 }
 
 /** Evaluates `expr` in the environment `envir` pins down, or in a fresh `frame` on top of the current one (an empty one by default), as `local` and `eval(expr, envir)` do. */

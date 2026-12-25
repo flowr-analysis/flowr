@@ -47,7 +47,7 @@ import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RRole } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/role';
 import { EmptyArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
-import { linkCallToDefinitions } from '../../../../linker';
+import { linkCallToFunctions, linkCallToDefinitions } from '../../../../linker';
 import { functionsHeldBy, type NameIndex } from '../deferred';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
 import { RValue } from '../../../../../eval/values/r-value';
@@ -99,9 +99,12 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 		return RSymbol.is(node) ? Identifier.getName(node.content) : undefined;
 	};
 	let outlives: ((parameter: NodeId) => boolean) | undefined;
-	let later: ((call: NodeId, name: BrandedIdentifier) => readonly NodeId[]) | undefined;
+	const definedAfter = definitionsAfter(graph, idMap);
+	const methods = methodsByGeneric(graph);
+	/* a method defined after the call changes what the same code evaluates to from then on */
+	const methodsAfter = (call: NodeId, generic: BrandedIdentifier) => methods.get(generic)?.flatMap(method => definedAfter(call, method)) ?? [];
 	let forcing: ((holder: NodeId, inner: NodeId) => Ternary) | undefined;
-	let keepForced: ReturnType<typeof keepForcedBefore> | undefined;
+	const keepForced = keepForcedBefore(graph, idMap);
 	let order: PromiseOrder | undefined;
 	const held: NameIndex['held'] = new Map();
 	let functions: ReadonlyMap<NodeId, AmbientAccess> | undefined;
@@ -150,7 +153,18 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 				return late;
 			};
 			for(const node of ids) {
-				const name = DfgVertex.isUse(graph.getVertex(node)) ? nameOf(node) : undefined;
+				const inner = graph.getVertex(node);
+				const newMethods = DfgVertex.isFunctionCall(inner) ? methodsAfter(id, Identifier.getName(inner.name)) : [];
+				if(newMethods.length > 0) {
+					if(outlived()) {
+						newMethods.forEach(method => graph.addEdge(node, method, EdgeType.Reads));
+						linkCallToFunctions(graph, node, functionsHeldBy(newMethods, graph, held), idMap);
+					}
+					if(kept === undefined) {
+						keepForced(Dataflow.targetsOf(graph, at, EdgeType.DefinesOnCall), []);
+					}
+				}
+				const name = DfgVertex.isUse(inner) ? nameOf(node) : undefined;
 				if(name === undefined) {
 					continue;
 				}
@@ -159,17 +173,17 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 						graph.addEdge(node, def, EdgeType.Reads);
 					}
 				}
-				later ??= definitionsAfter(graph, idMap);
-				const after = later(id, name);
+				const after = definedAfter(id, name);
 				if(after.length > 0 && outlived()) {
 					for(const def of after) {
 						graph.addEdge(node, def, EdgeType.Reads);
 					}
 					linkCallsOfPromise(graph, at, after, held);
-				} else if(kept === undefined) {
+				}
+				if(kept === undefined) {
 					const inCall = (writes.get(name) ?? []).filter(([, within]) => within === undefined).map(([def]) => def);
 					if(after.length > 0 || inCall.length > 0) {
-						(keepForced ??= keepForcedBefore(graph, idMap))(Dataflow.targetsOf(graph, at, EdgeType.DefinesOnCall), inCall);
+						keepForced(Dataflow.targetsOf(graph, at, EdgeType.DefinesOnCall), inCall);
 					}
 				}
 				(order ??= new PromiseOrder(graph, idMap)).settle(id, at, node, name);
@@ -231,13 +245,19 @@ function keepForcedBefore(graph: DataflowGraph, idMap: AstIdMap): (parameters: r
 				continue;
 			}
 			const isCaptured = (read: NodeId) => RNode.strictlyEnclosingFunction(read, idMap) !== fn;
-			const reads = Dataflow.sourcesOf(graph, parameter, EdgeType.Reads);
+			/* a default reading the parameter (`function(x, y = x)`) forces it with its own, and a closure may keep either */
+			const forcedWith = closure([parameter], p => {
+				const reads = Dataflow.sourcesOf(graph, p, EdgeType.Reads);
+				return definition.parameters.filter(d => d.defaultValue !== undefined && reads.some(r => RNode.isWithin(r, d.info.id, idMap))).map(d => d.name.info.id);
+			});
+			const reads = forcedWith.values().flatMap(p => Dataflow.sourcesOf(graph, p, EdgeType.Reads)).toArray();
 			const own = reads.filter(r => !isCaptured(r));
-			/* the default of a parameter a closure keeps reads this one just as late */
-			const captured = reads.filter(r => isCaptured(r) || definition.parameters.some(p => RNode.isWithin(r, p.info.id, idMap) && Dataflow.sourcesOf(graph, p.name.info.id, EdgeType.Reads).some(isCaptured)));
-			/* handed on (`function(w) mk(w)`, `function(x, y = x)`), whatever takes it forces and keeps it */
-			todo.push(...own.flatMap(r => [r, idMap.get(r)?.info.parent ?? r]).flatMap(r => Dataflow.targetsOf(graph, r, EdgeType.DefinesOnCall)),
-				...definition.parameters.filter(p => p.defaultValue !== undefined && own.some(r => RNode.isWithin(r, p.info.id, idMap))).map(p => p.name.info.id));
+			const captured = reads.filter(isCaptured);
+			/* handed on (`function(w) mk(w)`), whatever takes it forces and keeps it */
+			for(const read of own) {
+				Dataflow.targetsOf(graph, read, EdgeType.DefinesOnCall).forEach(p => todo.push(p));
+				Dataflow.targetsOf(graph, idMap.get(read)?.info.parent ?? read, EdgeType.DefinesOnCall).forEach(p => todo.push(p));
+			}
 			const changes = writes.flatMap(w => [w, ...Dataflow.targetsOf(graph, w, EdgeType.SideEffectOnCall)]).filter(w => RNode.strictlyEnclosingFunction(w, idMap) === fn).map(w => idMap.get(w));
 			if(own.length === 0 || captured.length + changes.length === 0) {
 				continue;
@@ -245,7 +265,7 @@ function keepForcedBefore(graph: DataflowGraph, idMap: AstIdMap): (parameters: r
 			const statements = RExpressionList.is(definition.body) ? definition.body.children : [definition.body];
 			const forcing = statements.find(s => own.some(r => RNode.isWithin(r, s.info.id, idMap)));
 			const later = own.filter(r => changes.some(w => RNode.precedesInBlock(forcing, w, idMap) && RNode.precedesInBlock(w, idMap.get(r), idMap)));
-			for(const read of [...captured, ...later]) {
+			for(const read of captured.concat(later)) {
 				if(forcing !== undefined && !RNode.isWithin(read, forcing.info.id, idMap)) {
 					graph.addEdge(read, forcing.info.id, EdgeType.Reads);
 				}
@@ -697,6 +717,15 @@ export class PromiseOrder {
 		}
 	}
 
+	/** Whether `id` runs in place whenever `conditions` hold (an `on.exit` waits until the function is left); a read passed to a call (`if(u) print(x)`) does not carry all of its conditions, what encloses it does. */
+	private runsWhenever(conditions: readonly ControlDependency[], id: NodeId): boolean {
+		const unconditional = (node: NodeId) => {
+			const vertex = this.graph.getVertex(node);
+			return !DfgVertex.hasOrigin(vertex, BuiltInProcName.RegisterHook) && ControlDependency.minus(vertex?.cds ?? [], conditions).length === 0;
+		};
+		return unconditional(id) && RNode.iterateParents(this.idMap.get(id), this.idMap).every(n => unconditional(n.info.id));
+	}
+
 	/** Where among the statements the node is if `fn` runs it itself, `-1` if not. */
 	private ownStatementIndex(fn: NodeId, id: NodeId, statements: readonly RNode<ParentInformation>[]): number {
 		return RNode.findEnclosing(id, this.idMap, RFunctionDefinition.is) === fn ? this.statementIndex(id, statements) : -1;
@@ -705,7 +734,7 @@ export class PromiseOrder {
 	/** The last statement of `fn` that surely defines `name` with one of `assignments` before any may force the default of `param`, `-1` if there is none or nothing tells what forces it. */
 	lastWriteBeforeDefault(fn: NodeId, param: NodeId, name: BrandedIdentifier, ...assignments: readonly BuiltInProcName[]): number {
 		const statements = this.statementsOf(fn);
-		const mayForce = Math.min(...Dataflow.sourcesOf(this.graph, param, EdgeType.Reads).map(r => this.ownStatementIndex(fn, r, statements)));
+		const mayForce = Dataflow.sourcesOf(this.graph, param, EdgeType.Reads).reduce((first, r) => Math.min(first, this.ownStatementIndex(fn, r, statements)), Infinity);
 		return Number.isFinite(mayForce) ? statements.findLastIndex((s, i) => i < mayForce && assignments.some(a => this.assigns(s.info.id, name, a))) : -1;
 	}
 
@@ -716,12 +745,17 @@ export class PromiseOrder {
 			return;
 		}
 		const statements = this.statementsOf(fn);
-		const reads = Dataflow.sourcesOf(this.graph, param, EdgeType.Reads);
-		const at = (r: NodeId) => this.ownStatementIndex(fn, r, statements);
 		/* the first statement that may force it, and the first that surely does */
-		const mayForce = Math.min(...reads.map(at));
+		let mayForce = Infinity;
+		let surelyForces = Infinity;
 		const own = this.graph.getVertex(fn)?.cds ?? [];
-		const surelyForces = Math.min(...reads.filter(r => ControlDependency.minus(this.graph.getVertex(r)?.cds ?? [], own).length === 0).map(at));
+		for(const force of Dataflow.sourcesOf(this.graph, param, EdgeType.Reads)) {
+			const at = this.ownStatementIndex(fn, force, statements);
+			mayForce = Math.min(mayForce, at);
+			if(at < surelyForces && this.runsWhenever(own, force)) {
+				surelyForces = at;
+			}
+		}
 		if(mayForce < 0 || !Number.isFinite(mayForce)) {
 			return;
 		}
@@ -817,6 +851,17 @@ function promiseOutlivesCall(graph: DataflowGraph, idMap: AstIdMap, forcing: (ho
 	const open = (p: NodeId) => forcing(p, p) !== Ternary.Always;
 	const outlives = new ReachSummaries<NodeId, boolean>(p => open(p) ? handedTo.get(p) : [], p => open(p) && captured(p), Monoid.any);
 	return parameter => ownerOf.has(parameter) && outlives.of(parameter);
+}
+
+/** The names the program defines which may be methods, by each generic they may belong to (`format.my.class` by `format` and `format.my`). */
+function methodsByGeneric(graph: DataflowGraph): ReadonlyMap<BrandedIdentifier, readonly BrandedIdentifier[]> {
+	const methods = new Map<BrandedIdentifier, BrandedIdentifier[]>();
+	for(const name of Dataflow.definitionsByName(graph).keys()) {
+		for(let dot = name.indexOf('.', 1); dot >= 0; dot = name.indexOf('.', dot + 1)) {
+			getOrSet(methods, name.slice(0, dot) as BrandedIdentifier, () => []).push(name);
+		}
+	}
+	return methods;
 }
 
 /** The definitions of a name that may be made after a call: those in its scope it does not surely run after, and every `<<-`. */

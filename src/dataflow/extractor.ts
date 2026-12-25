@@ -27,7 +27,7 @@ import { updateNestedFunctionCalls } from './internal/process/functions/call/bui
 import { reResolveOpenReferences, linkMaterializedExportsToLoaders, linkReadsToRemovals, linkPromisesToWritesOfCall, linkCodeAfterEffectsOfCalls, linkStateWritesOfForcedPromises, linkUsesOfScopedInstances, settleConditionalWritesOfCalls } from './internal/process/functions/call/built-in/transitive-side-effects';
 import { linkHandlersToSignalSites, linkLateWarningsAsErrors, orderRaisingBodies, raiseInCallers } from './internal/process/functions/call/built-in/built-in-try-catch';
 import { linkInstantiations, separateMethodRegistrations } from './internal/process/functions/call/built-in/built-in-s-four';
-import { getAllLinkedFunctionDefinitions, linkUsesOfHeldEnvironments, separateClosureInstances } from './internal/linker';
+import { getAllLinkedFunctionDefinitions, linkCallToFunctions, linkUsesOfHeldEnvironments, separateClosureInstances } from './internal/linker';
 import { type REnvironmentInformation, REnvironment } from './environments/environment';
 import type { FlowrAnalyzerContext } from '../project/context/flowr-analyzer-context';
 import { FlowrFile } from '../project/context/flowr-file';
@@ -37,6 +37,7 @@ import type { LinkToLastCall } from '../queries/catalog/call-context-query/call-
 import { type BrandedIdentifier, hasEnvState, Identifier, type IdentifierReference } from './environments/identifier';
 import { RSymbol } from '../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RFunctionCall } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RRole } from '../r-bridge/lang-4.x/ast/model/processing/role';
 import { RAccess } from '../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RNode } from '../r-bridge/lang-4.x/ast/model/model';
@@ -481,6 +482,45 @@ function callActiveBindings(graph: DataflowGraph): void {
 		const node = graph.idMap?.get(id);
 		if(RSymbol.is(node) && Dataflow.targetsOf(graph, id, EdgeType.Reads).some(def => active.has(def))) {
 			graph.symbolToCall(id, node.content, undefined, graph.getVertex(id)?.cds);
+		}
+	}
+}
+
+/** How many nodes the value of a called variable is followed through at most, see {@link linkCallsOfHandedOnFunctions}. */
+const MaxHandedOnSteps = 512;
+
+/**
+ * A variable may hold a function of the program although nothing tells which (`gs <- lapply(1:2, function(i) fs[[i]]); for(g in gs) g(2)`),
+ * so a call of it that has no known target may run each function its value is made from, and anything if there is too much to follow.
+ */
+function linkCallsOfHandedOnFunctions(graph: DataflowGraph, environment: REnvironmentInformation, idMap: AstIdMap): void {
+	const madeFrom = memoize((definition: NodeId) => {
+		const functions: Required<DataflowGraphVertexFunctionDefinition>[] = [];
+		let steps = 0;
+		closure([definition], at => {
+			const vertex = graph.getVertex(at);
+			if(DfgVertex.isFunctionDefinition(vertex)) {
+				functions.push(vertex);
+				return [];
+			}
+			return ++steps > MaxHandedOnSteps ? [] : Dataflow.targetsOf(graph, at, EdgeType.Reads | EdgeType.DefinedBy | EdgeType.Returns | EdgeType.Argument).filter(t => !NodeId.isBuiltIn(t));
+		});
+		return { functions, complete: steps <= MaxHandedOnSteps };
+	});
+	for(const [id, call] of graph.verticesOfType(VertexType.FunctionCall)) {
+		if(call.onlyBuiltin || !RFunctionCall.isNamed(idMap.get(id)) || Dataflow.targetsOf(graph, id, EdgeType.Calls).length > 0) {
+			continue;
+		}
+		for(const held of Dataflow.targetsOf(graph, id, EdgeType.Reads)) {
+			/* what a parameter holds is up to the calls, which bind it */
+			if(!DfgVertex.isVariableDefinition(graph.getVertex(held)) || NodeId.recoverBareName(held, idMap) !== Identifier.getName(call.name) || RRole.functionOfParameter(held, idMap) !== undefined) {
+				continue;
+			}
+			const { functions, complete } = madeFrom(held);
+			linkCallToFunctions(graph, id, functions, idMap);
+			if(!complete) {
+				handleUnknownSideEffect(graph, environment, id);
+			}
 		}
 	}
 }
@@ -993,6 +1033,7 @@ function finalizeDataflow<OtherInfo>(df: DataflowInformation, dfData: DataflowPr
 	readFramesThroughEnvironment(df.graph);
 	df.graph.statementOrder = dfData.statementOrder;
 	dropEffectsOnNoEnvironment(df.graph, df.environment, ctx);
+	linkCallsOfHandedOnFunctions(df.graph, df.environment, completeAst.idMap);
 	updateNestedFunctionCalls(df.graph, df.environment, ctx);
 	const escapedNames = new Set<BrandedIdentifier>();
 	/* carried across the rounds, so a definition already folded in does not read as growth again */

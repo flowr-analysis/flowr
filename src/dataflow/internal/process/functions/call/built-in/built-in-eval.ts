@@ -34,7 +34,7 @@ import { DfgVertex } from '../../../../../graph/vertex';
 import { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { envirOf, pipedCall, resolveArgToEnvirOrAmbiguous, routeWrittenToStackEnv, unknownIfAmbiguous } from './built-in-envir-utils';
-import { evaluateInEnvir, keepReturnsInEval, literalFrameOf } from './built-in-local';
+import { evaluateInEnvir, keepReturnsInEval, linkToEvaluation, literalFrameOf } from './built-in-local';
 import { REnvironment } from '../../../../../environments/environment';
 import { isReservedName } from '../../../../../environments/reserved-names';
 import { CapturingCalls, namesSpelledIn } from '../quoted';
@@ -225,6 +225,7 @@ function evaluateQuoted<OtherInfo>(
 	};
 	for(const r of results) {
 		result.graph.addEdge(rootId, r.entryPoint, EdgeType.Returns);
+		linkToEvaluation(result.graph, r.graph, rootId, true);
 	}
 	const evaluatedIn = RArgument.valueOf(envir);
 	if(evaluatedIn !== undefined) {

@@ -2,7 +2,6 @@ import { type CfgExpressionVertex, type CfgStatementVertex, type ControlFlowInfo
 import { Resolve } from '../dataflow/environments/resolve-helper';
 import { DataflowAwareCfgGuidedVisitor, type DataflowCfgGuidedVisitorConfiguration } from './dfg-cfg-guided-visitor';
 import type { NormalizedAst, ParentInformation } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
-import type { SyntaxCfgGuidedVisitorConfiguration } from './syntax-cfg-guided-visitor';
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { Origin } from '../dataflow/origin/dfg-get-origin';
 import type {
@@ -37,8 +36,10 @@ export interface SemanticCfgGuidedVisitorConfiguration<
 	ControlFlow extends ControlFlowInformation = ControlFlowInformation,
 	Ast extends NormalizedAst<OtherInfo>       = NormalizedAst<OtherInfo>,
 	Dfg extends DataflowGraph                  = DataflowGraph
-> extends DataflowCfgGuidedVisitorConfiguration<ControlFlow, Dfg>, SyntaxCfgGuidedVisitorConfiguration<OtherInfo, ControlFlow, Ast> {
-	readonly ctx: ReadOnlyFlowrAnalyzerContext;
+> extends DataflowCfgGuidedVisitorConfiguration<ControlFlow, Dfg> {
+	/** the ast the vertices refer to; only the id map is used, so {@link cfgVisitorConfig} can take it from the dataflow graph */
+	readonly normalizedAst: Pick<Ast, 'idMap'>;
+	readonly ctx:           ReadOnlyFlowrAnalyzerContext;
 }
 
 /**

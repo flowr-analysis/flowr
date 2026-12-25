@@ -8,7 +8,7 @@
  */
 
 /* type-only, `n3` is optional: quad export is a side feature, so the package is resolved at call time */
-import type { NamedNode, Quad, Writer } from 'n3';
+import type { NamedNode, Literal, Quad, Writer } from 'n3';
 
 /**
  * The `n3` module, or a clear error if the optional dependency is missing.
@@ -152,26 +152,20 @@ export function graph2quads<AdditionalVertexInformation extends MergeableRecord,
 	return serialize2quads(graph, config);
 }
 
+function addQuad(quads: Quad[], subject: string, predicate: string, object: NamedNode | Literal, context: string): void {
+	quads.push(quad(namedNode(domain + subject), namedNode(domain + predicate), object, namedNode(context)));
+}
+
 function processArrayEntries(key: string, values: unknown[], obj: DataForQuad, quads: Quad[], config:  Required<QuadSerializationConfiguration>) {
 	for(const [index, element] of values.entries()) {
 		if(element !== null && element !== undefined && isObjectOrArray(element)) {
 			const context = retrieveContext(config.context, obj);
-			quads.push(quad(
-				namedNode(domain + config.getId(obj, context)),
-				namedNode(domain + key),
-				namedNode(domain + config.getId(element, context)),
-				namedNode(context)
-			));
+			addQuad(quads, config.getId(obj, context), key, namedNode(domain + config.getId(element, context)), context);
 			// we now add a next link to the next vertex
 			const next = values[index + 1];
 			if(next !== undefined) {
 				const nextId = config.getId(next, context);
-				quads.push(quad(
-					namedNode(domain + config.getId(element, context)),
-					namedNode(domain + 'next'),
-					namedNode(domain + nextId),
-					namedNode(context)
-				));
+				addQuad(quads, config.getId(element, context), 'next', namedNode(domain + nextId), context);
 			}
 			serializeObject(element as DataForQuad, quads, config);
 		} else {
@@ -183,12 +177,7 @@ function processArrayEntries(key: string, values: unknown[], obj: DataForQuad, q
 
 function processObjectEntries(key: string, value: unknown, obj: DataForQuad, quads: Quad[], config:  Required<QuadSerializationConfiguration>) {
 	const context = retrieveContext(config.context, obj);
-	quads.push(quad(
-		namedNode(domain + config.getId(obj, context)),
-		namedNode(domain + key),
-		namedNode(domain + config.getId(value, context)),
-		namedNode(context)
-	));
+	addQuad(quads, config.getId(obj, context), key, namedNode(domain + config.getId(value, context)), context);
 	serializeObject(value as DataForQuad, quads, config);
 }
 
@@ -206,12 +195,14 @@ function objToType(value: unknown): NamedNode | undefined {
 
 function processLiteralEntry(value: unknown, key: string, obj: DataForQuad, quads: Quad[], config: Required<QuadSerializationConfiguration>) {
 	const context = retrieveContext(config.context, obj);
-	quads.push(quad(
-		namedNode(domain + config.getId(obj, context)),
-		namedNode(domain + key),
-		literal(String(value), objToType(value)),
-		namedNode(context)
-	));
+	addQuad(quads, config.getId(obj, context), key, literal(String(value), objToType(value)), context);
+}
+
+function keyedEntries(value: object): [string, unknown][] {
+	if(value instanceof Map) {
+		return [...value].map(([k, v]) => ['key-' + String(k), v]);
+	}
+	return value instanceof Set ? [...value].map((v, i) => ['idx-' + String(i), v]) : Object.entries(value);
 }
 
 function processObjectEntry(key: string, value: unknown, obj: DataForQuad, quads: Quad[], config: Required<QuadSerializationConfiguration>) {
@@ -221,14 +212,9 @@ function processObjectEntry(key: string, value: unknown, obj: DataForQuad, quads
 	if(isObjectOrArray(value)) {
 		if(Array.isArray(value)) {
 			processArrayEntries(key, value, obj, quads, config);
-		} else if(value instanceof Map) {
-			for(const [mapKey, mapValue] of value.entries()) {
-				processObjectEntry('key-' + String(mapKey), mapValue, obj, quads, config);
-			}
-		} else if(value instanceof Set) {
-			let i = 0;
-			for(const setValue of value.values()) {
-				processObjectEntry('idx-' + String(i++), setValue, obj, quads, config);
+		} else if(value instanceof Map || value instanceof Set) {
+			for(const [entryKey, entryValue] of keyedEntries(value)) {
+				processObjectEntry(entryKey, entryValue, obj, quads, config);
 			}
 		} else {
 			processObjectEntries(key, value, obj, quads, config);
@@ -260,18 +246,7 @@ function serializeObject(obj: DataForQuad | undefined | null, quads: Quad[], con
 	if(guardCycle(obj)) {
 		return;
 	}
-	if(obj instanceof Map) {
-		for(const [key, value] of obj.entries()) {
-			processObjectEntry('key-' + String(key), value, obj, quads, config);
-		}
-	} else if(obj instanceof Set) {
-		let i = 0;
-		for(const value of obj.values()) {
-			processObjectEntry('idx-' + String(i++), value, obj, quads, config);
-		}
-	} else {
-		for(const [key, value] of Object.entries(obj)) {
-			processObjectEntry(key, value, obj, quads, config);
-		}
+	for(const [key, value] of keyedEntries(obj)) {
+		processObjectEntry(key, value, obj, quads, config);
 	}
 }

@@ -16,7 +16,7 @@ import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 
 /** the string-literal path argument of a `source()`-like call node, if it has one (else `undefined`) */
 export function sourcePathOf(node: RNode | undefined): string | undefined {
-	const path = RFunctionCall.is(node) ? RArgument.valueOf(node.arguments[0]) : undefined;
+	const path = RFunctionCall.is(node) ? RArgument.valueOf(RArgument.findNamed(node.arguments, 'file') ?? node.arguments.find(RArgument.isUnnamed)) : undefined;
 	return RString.is(path) ? path.content.str : undefined;
 }
 
@@ -106,7 +106,7 @@ export function buildSourceInlineMap(ast: NormalizedAst, graph: DataflowGraph): 
 		}
 	}
 	/* a file the project analyzes on its own as well has no block under the call, its path still names it */
-	const byPath = (arg: string) => [...pathToIndex].find(([path]) => path === arg || path.endsWith(`/${arg}`))?.[1];
+	const byPath = (arg: string) => pathToIndex.entries().find(([path]) => path === arg || path.endsWith(`/${arg}`))?.[1];
 	for(const [callId, arg] of sourceArgs) {
 		if(arg !== undefined && !map.has(callId)) {
 			const idx = argToIndex.get(arg) ?? byPath(arg);

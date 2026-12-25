@@ -60,18 +60,16 @@ export function visitCfgInOrder(
 		visited.add(current);
 		if(visitor(current)) {
 			continue;
-		} else {
-			if(hasBb) {
-				const get = graph.getVertex(current);
-				if(CfgVertex.isBlock(get)) {
-					for(const e of CfgVertex.getBasicBlockElements(get)) {
-						queue.enqueue(CfgVertex.getId(e));
-					}
+		} else if(hasBb) {
+			const get = graph.getVertex(current);
+			if(CfgVertex.isBlock(get)) {
+				for(const e of CfgVertex.getBasicBlockElements(get)) {
+					queue.enqueue(CfgVertex.getId(e));
 				}
 			}
-			for(const child of graph.childrenOf(current) ?? NoNeighbors) {
-				queue.enqueue(child);
-			}
+		}
+		for(const child of graph.childrenOf(current) ?? NoNeighbors) {
+			queue.enqueue(child);
 		}
 		for(const to of graph.successors(current)) {
 			queue.enqueue(to);
@@ -86,12 +84,5 @@ export function canReach(
 	from: NodeId[],
 	to: NodeId
 ): boolean {
-	let reached = false;
-	visitCfgInOrder(graph, from, node => {
-		if(node === to) {
-			reached = true;
-			return true;
-		}
-	});
-	return reached;
+	return visitCfgInOrder(graph, from, node => node === to).has(to);
 }

@@ -7,7 +7,7 @@ import type {
 } from '../../../../../src/r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { RNode } from '../../../../../src/r-bridge/lang-4.x/ast/model/model';
 import { reconstructToCode } from '../../../../../src/reconstruct/reconstruct';
-import { buildSourceInlineMap } from '../../../../../src/reconstruct/inline/source-inline-map';
+import { buildSourceInlineMap, sourcePathOf } from '../../../../../src/reconstruct/inline/source-inline-map';
 import type { SlicingCriteria } from '../../../../../src/slicing/criterion/parse';
 import { FlowrAnalyzerBuilder } from '../../../../../src/project/flowr-analyzer-builder';
 import { executeStaticSliceQuery } from '../../../../../src/queries/catalog/static-slice-query/static-slice-query-format';
@@ -122,6 +122,14 @@ describe('inline source()', { concurrent: false }, () => {
 		// the literal call and the marker comment are kept at the cycle edge
 		expect(code).toContain('# [flowR] cyclic source() not inlined');
 		expect(code).toContain('source(');
+	});
+
+	test('the path is found behind other named arguments', async() => {
+		const { inlined } = await run('source(encoding = "UTF-8", "a")\ncat(N)', [new FlowrInlineTextFile('a', 'N <- 9')], ['2@N']);
+		assert.strictEqual(inlined.code, 'N <- 9\nN');
+		const { res } = await run('source(encoding = "UTF-8", "a")\nsource(echo = TRUE, file = "b")\nsource(encoding = "UTF-8", f)', [], ['1@source']);
+		const calls = [...res.normalize.idMap.values()].filter(selectSourceCalls);
+		assert.deepStrictEqual(calls.slice(0, 3).map(c => sourcePathOf(c)), ['a', 'b', undefined]);
 	});
 
 	test('unresolvable source() is kept verbatim and reported', async() => {

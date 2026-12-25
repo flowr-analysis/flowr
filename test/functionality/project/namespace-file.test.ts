@@ -22,6 +22,8 @@ describe('NAMESPACE files', () => {
 	testDirective('several in one directive', 'export(a, b)', { exported: ['a', 'b'] });
 	testDirective('quoted names', 'export("a", `b`)', { exported: ['a', 'b'] });
 
+	testDirective('a directive over several lines with comments', 'export(a, # first\n  "b#c",\n  d) # done\nimport(dplyr)', { exported: ['a', 'b#c', 'd'], imported: [['dplyr', 'all']] });
+	testDirective('a method for the generic of another package', 'S3method(dplyr::filter, foo)', { s3: [['filter', ['foo']]] });
 	testDirective('one package', 'import(dplyr)', { imported: [['dplyr', 'all']] });
 	testDirective('several packages', 'import(dplyr, tidyr)', { imported: [['dplyr', 'all'], ['tidyr', 'all']] });
 	testDirective('a package minus some names', 'import(dplyr, except = c(filter, lag))', { imported: [['dplyr', 'all']] });

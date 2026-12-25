@@ -432,9 +432,11 @@ export const FnSig = {
 	slots:     argumentSlots,
 	/** The positions carrying any of the given roles; see {@link argsWith}. */
 	posWith:   argsWith,
-	/** Which of the first `count` arguments a call evaluates; see {@link forcedArgs}. */
+	/** The roles of each argument, honoring names; see {@link argumentProps}. */
+	propsOf:   argumentProps,
+	/** Which of its arguments a call evaluates; see {@link forcedArgs}. */
 	forced:    forcedArgs,
-	/** How surely a call evaluates each of the first `count` arguments; see {@link argForcing}. */
+	/** How surely a call evaluates each of its arguments; see {@link argForcing}. */
 	forcing:   argForcing,
 	/** A signature saying only that the call evaluates every argument; see {@link ForcingEvery}. */
 	every:     ForcingEvery,
@@ -526,6 +528,8 @@ export interface BuiltInFnInfo extends StatedProps {
 	readonly objectState?:           { readonly sets?: string, readonly needs?: string }
 	/** what the call tells about the plot or table it builds or adds to, see {@link EntityFacts} */
 	readonly entity?:                EntityFacts
+	/** whether a condition handler the call establishes ends the code it handles, `false` if that goes on (`withCallingHandlers`) */
+	readonly aborts?:                boolean
 }
 
 /** A {@link FnSig} in the form the call processors use it, see {@link sigLayout}. */
@@ -540,8 +544,6 @@ export interface SigLayout {
 	readonly any:   ArgProps
 	/** the position of the {@link ArgProp.Alias} argument, handed back as the result, `-1` if there is none */
 	readonly alias: number
-	forced?:        (readonly boolean[])[]
-	forcing?:       (readonly Ternary[])[]
 }
 
 const layouts = new WeakMap<FnSig, SigLayout>();
@@ -590,33 +592,35 @@ function forcingOnly(this: void, index: number, name: string): FnSig {
 	return [...Array.from({ length: index }, (_, i) => [`..${i + 1}`, 0] as [string, ArgProps]), [name, ArgProp.Forced]];
 }
 
-/** Which of the first `count` arguments the call evaluates, `undefined` when the signature states it of none. */
-function forcedArgs(this: void, sig: FnSig | undefined, count: number): readonly boolean[] | undefined {
+function argumentProps(this: void, layout: SigLayout, argNames: readonly (BrandedIdentifier | undefined)[]): ArgProps[] {
+	if(argNames.every(n => n === undefined)) {
+		return argNames.map((_, i) => argProp(layout, i));
+	}
+	const slots = argumentSlots(layout, argNames);
+	/* a primitive ignores the names (`return(x = 1)`), so one no parameter has fills what the others leave */
+	const free = layout.names.keys().filter(at => !slots.includes(at));
+	return slots.map((slot, i) => layout.props[slot < 0 && argNames[i] !== undefined ? free.next().value ?? -1 : slot] ?? 0);
+}
+
+function forcedArgs(this: void, sig: FnSig | undefined, argNames: readonly (BrandedIdentifier | undefined)[]): readonly boolean[] | undefined {
 	const layout = sig === undefined ? undefined : sigLayout(sig);
 	if(layout === undefined || (layout.any & ArgProp.Forced) === 0) {
 		return undefined;
 	}
-	const cache = layout.forced ??= [];
-	return cache[count] ??= Array.from({ length: count }, (_, i) => (argProp(layout, i) & ArgProp.Forced) !== 0);
+	return argumentProps(layout, argNames).map(props => (props & ArgProp.Forced) !== 0);
 }
 
-/** How surely a call evaluates each of the first `count` arguments: {@link ArgProp.Forced} always, {@link ArgProp.Nse} and {@link ArgProp.Presence} never, anything else maybe; `undefined` without a signature. */
-function argForcing(this: void, sig: FnSig | undefined, count: number): readonly Ternary[] | undefined {
+/** How surely a call evaluates each of the arguments of the given names: {@link ArgProp.Forced} always, {@link ArgProp.Nse} and {@link ArgProp.Presence} never, anything else maybe; `undefined` without a signature. */
+function argForcing(this: void, sig: FnSig | undefined, argNames: readonly (BrandedIdentifier | undefined)[]): readonly Ternary[] | undefined {
 	if(sig === undefined) {
 		return undefined;
 	}
-	const layout = sigLayout(sig);
-	const cache = layout.forcing ??= [];
-	return cache[count] ??= Array.from({ length: count }, (_, i) => {
-		const props = argProp(layout, i);
-		return (props & ArgProp.Forced) !== 0 ? Ternary.Always
-			: (props & (ArgProp.Nse | ArgProp.Presence)) !== 0 ? Ternary.Never : Ternary.Maybe;
-	});
+	return argumentProps(sigLayout(sig), argNames).map(props => (props & ArgProp.Forced) !== 0 ? Ternary.Always
+		: (props & (ArgProp.Nse | ArgProp.Presence)) !== 0 ? Ternary.Never : Ternary.Maybe);
 }
 
-/** The positions of the first `count` arguments that carry any of `prop`. */
-function argsWith(this: void, layout: SigLayout, count: number, prop: ArgProps): number[] {
-	return Array.from({ length: count }, (_, i) => i).filter(i => (argProp(layout, i) & prop) !== 0);
+function argsWith(this: void, layout: SigLayout, argNames: readonly (BrandedIdentifier | undefined)[], prop: ArgProps): number[] {
+	return argumentProps(layout, argNames).flatMap((props, i) => (props & prop) !== 0 ? [i] : []);
 }
 
 /** the {@link DecodedFunction#props} names that have a {@link CallProp} counterpart, together {@link SigDbInferable} */

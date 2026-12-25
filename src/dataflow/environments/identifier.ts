@@ -321,19 +321,25 @@ export type InGraphReferenceType = Exclude<ReferenceType, ReferenceType.BuiltInC
 /** An identifier reference points to a variable like `a` in `b <- a`. */
 export interface IdentifierReference {
 	/** The id of the node which represents the reference in the {@link NormalizedAst|normalized AST} and the {@link DataflowGraph|dataflow graph}. */
-	readonly nodeId:  NodeId
+	readonly nodeId:   NodeId
 	/** Name the reference is identified by (e.g., the name of the variable), undefined if the reference is "artificial" (e.g., anonymous) */
-	readonly name:    Identifier | undefined
+	readonly name:     Identifier | undefined
 	/** Type of the reference to be resolved */
-	readonly type:    ReferenceType;
+	readonly type:     ReferenceType;
 	/** If the reference is only effective, if, for example, an if-then-else condition is true, this references the root of the `if`. */
-	cds?:             readonly ControlDependency[] | undefined
-	/** Whether the read is evaluated in the global environment (`source()` within a function), so no frame below it can bind it */
-	readonly global?: boolean
+	cds?:              readonly ControlDependency[] | undefined
+	/** The level of the body whose own frame the read skips, as of the target of `x[1] <<- v` (`0` for the global environment, `source()` within a function), see {@link scopeOf} */
+	readonly outside?: number
 }
 
 /** The name of an S4, S7, reference, or R6 class. */
 export type ClassName = string & { __brand?: 'class' };
+
+/** A promise which runs in an environment a variable holds, `delayedAssign("p", x, eval.env = e)`. */
+export interface PromiseFrame {
+	readonly promise: NodeId
+	readonly holder:  Identifier
+}
 
 /** The definition of an {@link Identifier|identifier} within the {@link DataflowGraph|graph}. */
 export interface InGraphIdentifierDefinition extends IdentifierReference {
@@ -348,20 +354,26 @@ export interface InGraphIdentifierDefinition extends IdentifierReference {
 	readonly envId?:           NodeId
 	/** Whether {@link envState} holds only the writes a function makes into the environment a free variable names: the environment itself is the one the name is bound to where the function is called, which adds these writes to it. */
 	readonly envWrites?:       true
-	/** Whether {@link envState} tracks the frame of the closure this variable holds (`environment(fn)`), rather than an environment it holds. */
+	/** Whether {@link envState} tracks the frame of the closure this variable holds (`environment(fn)`), rather than an environment it holds; without an {@link envState}, that frame is the environment binding this. */
 	readonly closureFrame?:    true
 	/** If this is a function that returns a tracked environment, stores the envState that the function returns (best-effort: only set when statically detectable). */
 	readonly returnsEnvState?: REnvironmentInformation
+	/** If this is a function that hands back the value of a variable, a parameter or a read of a free one, that variable. */
+	readonly handsBack?:       NodeId
 	/** Whether {@link value} names the sequence this identifier iterates over rather than what it holds, as a `for` loop's variable does: it takes one element of that sequence at a time. */
 	readonly iterated?:        boolean
 	/** The ambient state reading this identifier may change, as forcing a promise (`delayedAssign`) whose code writes it does. */
 	readonly forces?:          readonly AmbientStateName[]
 	/** The variables forcing the promise this identifier binds (`delayedAssign("y", x <- TRUE)`) may write, which a read of it may define. */
 	readonly forcedWrites?:    readonly NamedInGraphIdentifierDefinition[]
+	/** What the names in {@link forcedWrites} were bound to when the promise was. */
+	readonly forcedOver?:      readonly NodeId[]
 	/** How forcing the promise this identifier binds may leave the function, `delayedAssign("p", return(1))` returning from it, which a read of it may do. */
 	readonly forcedExits?:     readonly ExitPoint[]
 	/** The ambient state forcing the promise this identifier binds reads, which it reads where it is forced. */
 	readonly forcedReads?:     readonly AmbientStateName[]
+	/** The environment forcing the promise this identifier binds evaluates its code in, if it is not the frame binding it. */
+	readonly forcedIn?:        PromiseFrame
 	/** Whether the ambient state is only assumed written, by a body flowR cannot see. */
 	readonly assumed?:         true
 	/** For a registered finalizer, the variable holding the object it is registered for. */

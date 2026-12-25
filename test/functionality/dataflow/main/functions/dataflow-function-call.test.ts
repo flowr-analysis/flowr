@@ -193,7 +193,7 @@ a(i)`, emptyGraph().autoPrints([21], true)
 				graph:       new Set([2, 6, 7, 8, 9]),
 				environment: defaultEnv().pushEnv().defineParameter('x', 2, 3)
 			}, { readParams: [[2, true]] })
-			.constant(12, undefined)
+			.constant(12, { cds: [{ id: 14, when: true, byPromise: true }] })
 			.reads(14, 12)
 			.definesOnCall(12, 2)
 			.definedByOnCall(2, 12);
@@ -495,6 +495,12 @@ testFuncCorrect(1:5, sum)
 			&& graph.idMap?.get(id)?.info.file?.endsWith(file)).map(([id]) => Dataflow.hasEdge(graph, id, method ?? '', EdgeType.Calls)).toArray();
 		expect(callsInFile('a.R')).toEqual([false]);
 		expect(callsInFile('b.R')).toEqual([true]);
+	});
+	test('a call does not call what may have changed the random state it reads', async() => {
+		const analyzer = await analyze(ts, 'for(s in 1:2) for(a in 1:2) {\n  x <- pnorm(a)\n  R <- function(L) for(n in 1:h()) for(m in 1:2) L()\n  L <- function() { L <- function() { } }\n  R(L)\n}');
+		const graph = (await analyzer.dataflow()).graph;
+		const call = graph.vertices(true).find(([, v]) => DfgVertex.isFunctionCall(v) && Identifier.getName(v.name) === 'pnorm')?.[0];
+		expect(Dataflow.targetsOf(graph, call ?? '', EdgeType.Calls).filter(t => !NodeId.isBuiltIn(t))).toEqual([]);
 	});
 	/* a call reads what `options()` wrote, but no function comes from there */
 	test('an unknown call does not call what it reads the options of', async() => {

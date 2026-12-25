@@ -5,7 +5,7 @@ import { BuiltInProcName } from '../built-in-proc-name';
 import { BuiltInEvalName } from '../built-in-eval-name';
 import { ArgProp, CallProp, SemanticCallTag } from '../built-in-props';
 import { Ambient } from '../ambient-effect';
-import { SetsAnyEnvVar, CopiesFiles, Downloads } from './shared-configs';
+import { SetsAnyEnvVar, CopiesFiles, Downloads, RemovesFiles } from './shared-configs';
 import type { AnyBuiltInDefinition } from '../built-in-config';
 
 /** The built-in definitions of reading and writing files and data formats. */
@@ -89,7 +89,7 @@ export const IoDefinitions = [
 	fn(pkg(PkgName.Config, 'get'), BuiltInProcName.DefaultReadAllArgs,
 		{ libFn: true, tags: [SemanticCallTag.File, SemanticCallTag.Reads], sig: sig({ value: Forced.Value, config: Forced.Value, file: Forced.Resource, use_parent: Forced.Flag }) }),
 	fn(pkg(PkgName.Fs, 'file_move'), BuiltInProcName.Default,
-		{ hasUnknownSideEffects: true, props: CallProp.Invisible, libFn: true, tags: CopiesFiles, sig: sig({ path: Forced.Resource, new_path: Forced.Resource | ArgProp.Written }) }),
+		{ ...RemovesFiles(sig({ path: Forced.Resource })), props: CallProp.Invisible, libFn: true, tags: CopiesFiles, sig: sig({ path: Forced.Resource, new_path: Forced.Resource | ArgProp.Written }) }),
 	fn(pkg(PkgName.Fs, 'file_copy', 'dir_copy', 'link_create'), BuiltInProcName.Default,
 		{ props: CallProp.Invisible, libFn: true, tags: CopiesFiles, sig: sig({ path: Forced.Resource, new_path: Forced.Resource | ArgProp.Written, '...': ArgProp.Flag }) }),
 	fn(pkg(PkgName.Zip, 'zip', 'zipr', 'zip_append', 'zipr_append'), BuiltInProcName.Default,

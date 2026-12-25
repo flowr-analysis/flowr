@@ -12,26 +12,21 @@ import { DefaultCranBase, FnProp, SigDbExt, type LibraryExports, type PkgBlob, t
 import { dayToMillis, releasesOf, newestVersion, resolveVersion, type VersionRelease } from './sigdb-version';
 import { decodeIndex, readSigDbIndex, type ByteRange, type SigDbIndex } from './index-format';
 import { tupleToBlob, decodeFunction, decodeDependencies, decodeClasses, decodeNatives, deriveLibraryExports, versionFnIndices, transitiveCallees, type DecodedFunction, type ResolvedDependency } from './decode';
-import { isCompressed, isUnpacked, parseHeader, sigDbStream, resolveSource, resolveSources, ensurePlain, ensurePlainSync, openIntact, discardUnpacked } from './decompress';
+import { isUnpacked, parseHeader, sigDbStream, resolveSource, resolveSources, ensurePlain, ensurePlainSync, openIntact, discardUnpacked } from './decompress';
 import { SigDbIssues } from './issues';
-import { stripCompressedExt } from './codec';
+import { isCompressedExt, stripCompressedExt } from './codec';
 import { SigDict } from './dict';
 import { exportKeysFor, type ExportKeys } from './export-keys';
 import { contentHash, dictionaryHash, shardHash } from './hash';
 import { readManifestFile, SigDbManifestMagic, type SigDbManifest, type SigDbShardRef } from './manifest';
 import { uniqueArray, uniqueArrayMerge } from '../../util/collections/arrays';
 import { Record } from '../../util/record';
+import { getOrSet } from '../../util/collections/defaultmap';
 
-/** the run of names one `d` line (`["d", start, payload]`, newline-blob or legacy `string[]` form) adds */
-function dictLineRun(json: string): { start: number, names: string } {
-	const [, start, payload] = JSON.parse(json) as [string, number, string | string[]];
-	return { start, names: typeof payload === 'string' ? payload : payload.join('\n') };
-}
-
-/** apply one `d` line to a plain array, for the whole-file form {@link readSigDbFile} reads */
+/** apply one `d` line (`["d", start, payload]`, newline-blob or legacy `string[]` form) to the plain array {@link readSignatureDb} fills */
 function applyDictLine(json: string, strings: string[]): void {
-	const { start, names } = dictLineRun(json);
-	names.split('\n').forEach((name, k) => strings[start + k] = name);
+	const [, start, payload] = JSON.parse(json) as [string, number, string | string[]];
+	(typeof payload === 'string' ? payload : payload.join('\n')).split('\n').forEach((name, k) => strings[start + k] = name);
 }
 
 /**
@@ -65,11 +60,7 @@ function bucketsOf(strings: SigDict): DictionaryBuckets {
 
 /** the id `strings.indexOf(name)` would give, through {@link dictionaryBuckets}; `-1` when the dictionary lacks it */
 function dictionaryIdOf(strings: SigDict, name: BrandedIdentifier): number {
-	let buckets = dictionaryBuckets.get(strings);
-	if(buckets === undefined) {
-		buckets = bucketsOf(strings);
-		dictionaryBuckets.set(strings, buckets);
-	}
+	const buckets = getOrSet(dictionaryBuckets, strings, () => bucketsOf(strings));
 	const bytes = Buffer.from(name, 'utf8');
 	const group = SigDict.groupOfBytes(bytes);
 	/* ascending, so the first match is the one a scan from the front would have found */
@@ -234,12 +225,7 @@ export function availableVersionEntries(src: PackageSignatureSource, pkg: Brande
  */
 export function classOwnerIndexFor(src: Pick<PackageSignatureSource, 'has' | 'lookup'>, candidates: Iterable<BrandedNamespace>): Map<string, BrandedNamespace> {
 	const index = new Map<string, BrandedNamespace>();
-	const libs: { pkg: BrandedNamespace, lib: LibraryExports | undefined }[] = [];
-	for(const pkg of candidates) {
-		if(src.has(pkg)) {
-			libs.push({ pkg, lib: src.lookup(pkg) });
-		}
-	}
+	const libs = [...candidates].flatMap(pkg => src.has(pkg) ? [{ pkg, lib: src.lookup(pkg) }] : []);
 	for(const pick of [(l: LibraryExports | undefined) => l?.s3Classes, (l: LibraryExports | undefined) => l?.s4Classes]) {
 		for(const { pkg, lib } of libs) {
 			for(const cls of pick(lib) ?? []) {
@@ -253,7 +239,7 @@ export function classOwnerIndexFor(src: Pick<PackageSignatureSource, 'has' | 'lo
 }
 
 /** the package owning `className` at a specific version (linear scan; S3 and S4 both count) */
-function classOwnerAtVersion(src: Pick<PackageSignatureSource, 'packageNames' | 'lookup'>, className: string, version: string): BrandedNamespace | undefined {
+export function classOwnerAtVersion(src: Pick<PackageSignatureSource, 'packageNames' | 'lookup'>, className: string, version: string): BrandedNamespace | undefined {
 	return src.packageNames().find(pkg => {
 		const lib = src.lookup(pkg, version);
 		return (lib?.s3Classes.includes(className) ?? false) || (lib?.s4Classes.includes(className) ?? false);
@@ -366,14 +352,7 @@ export class MergedSignatureSource implements PackageSignatureSource {
 		return [...map.values()].sort((a, b) => RVersion.compare(a.version.str, b.version.str));
 	}
 	public latestVersion(pkg: BrandedNamespace): RVersion | undefined {
-		let best: RVersion | undefined;
-		for(const s of this.sources) {
-			const latest = s.latestVersion(pkg);
-			if(latest && (best === undefined || RVersion.compare(latest.str, best.str) > 0)) {
-				best = latest;
-			}
-		}
-		return best;
+		return this.pick(pkg, undefined)?.latestVersion(pkg);
 	}
 	// merged view owns no handles; underlying sources keep theirs
 	public close(): void {}
@@ -593,7 +572,7 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 	 * skip reading the `.idx`, and `strings` to use an already-loaded shared dictionary (for a blob-only shard).
 	 */
 	public static openSync(plainFile: string, opts: OpenSyncOptions = {}): SigDatabase {
-		if(isCompressed(plainFile)) {
+		if(isCompressedExt(plainFile)) {
 			throw new Error('SigDatabase.openSync needs the plain .sigs.ndjson; use open() for .br/.zst/.gz');
 		}
 		const index = opts.index ?? readSigDbIndex(plainFile);
@@ -627,7 +606,7 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 	 */
 	public static openSyncFrom(source: string, opts: OpenSyncFromOptions): SigDatabase {
 		let plain = source;
-		if(isCompressed(source)) {
+		if(isCompressedExt(source)) {
 			if(opts.hash === undefined) {
 				throw new Error('openSyncFrom needs a hash to key the cache for a compressed source');
 			}
@@ -1212,7 +1191,7 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 	/** the on-demand load state (opened + unpacked) of every shard in this set */
 	public shardStatus(): ShardStatus[] {
 		return this.manifest.shards.map((ref, i) => {
-			const compressed = isCompressed(resolveSource(this.baseDir, ref.path));
+			const compressed = isCompressedExt(resolveSource(this.baseDir, ref.path));
 			return {
 				id:       ref.id,
 				compressed,

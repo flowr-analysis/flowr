@@ -163,5 +163,11 @@ for(i in 1:5) {
 result <- total`,
 			['1@total'], ['5@result'],
 			{ minSize: 1, keptNodes: ['5@result'] });
+
+		assertDiced('a definition only the start decides to run is on the path',
+			shell,
+			'x <- 1\ny <- 1\nif(x > 0) { y <- 2 }\nprint(y)',
+			['1@x'], ['4@y'],
+			'x <- 1\nif(x > 0) y <- 2\ny');
 	});
 }));

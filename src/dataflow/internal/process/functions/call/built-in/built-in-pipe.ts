@@ -7,18 +7,23 @@ import { guard } from '../../../../../../util/assert';
 import {
 	type PotentiallyEmptyRArgument,
 	EmptyArgument,
-	RFunctionCall
+	RFunctionCall,
+	type RUnnamedFunctionCall
 } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { DataMaskingFunctionNames } from '../../../../../environments/data-masking-functions';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
-import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { Resolve } from '../../../../../environments/resolve-helper';
 import { dataflowLogger } from '../../../../../logger';
-import { RType } from '../../../../../../r-bridge/lang-4.x/ast/model/type';
-import { VertexType, DfgVertex } from '../../../../../graph/vertex';
+import { ControlFlow } from '../../../../control-flow';
+import { RawRType, RType } from '../../../../../../r-bridge/lang-4.x/ast/model/type';
+import { RExpressionList } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
+import { SourceRange } from '../../../../../../util/range';
+import { DfgVertex } from '../../../../../graph/vertex';
 import { EdgeType } from '../../../../../graph/edge';
-import { Identifier, ReferenceType, type BrandedIdentifier } from '../../../../../environments/identifier';
+import { Identifier, ReferenceType, type BrandedIdentifier, type IdentifierReference } from '../../../../../environments/identifier';
 import { toUnnamedArgument } from '../argument/make-argument';
 import { processAssignment } from './built-in-assignment';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
@@ -26,6 +31,7 @@ import { expensiveTrace, log } from '../../../../../../util/log';
 import type { DataflowGraph } from '../../../../../graph/graph';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { applyKills, cancelRevivedKills } from '../../../../../environments/apply-kill';
+import { uniqueArrayBy } from '../../../../../../util/collections/arrays';
 
 /** Configuration options for the basic R pipe */
 interface PipeConfiguration {
@@ -40,20 +46,42 @@ interface PipeConfiguration {
 
 /** Piping the data in shifts the arguments, so the call's own `all-but-first` marking misses them. */
 function markPipedDataMask<OtherInfo>(rhs: RFunctionCall<OtherInfo & ParentInformation>, graph: DataflowGraph): void {
-	for(const arg of rhs.arguments) {
-		if(RArgument.isEmpty(arg)) {
-			continue;
+	RNode.visitAst<OtherInfo & ParentInformation>(rhs.arguments.filter(RArgument.isNotEmpty), node => {
+		if(FunctionSemantics.call.nse.isUnquote(node, Unquote.Rlang)) {
+			return true;
 		}
-		RNode.visitAst<OtherInfo & ParentInformation>(arg, node => {
-			if(FunctionSemantics.call.nse.isUnquote(node, Unquote.Rlang)) {
-				return true;
-			}
-			if(RSymbol.is(node) && FunctionSemantics.call.nse.suppliedByMask(graph, node.info.id)) {
-				graph.addEdge(rhs.info.id, node.info.id, EdgeType.NonStandardEvaluation);
-			}
-			return false;
-		});
-	}
+		if(RSymbol.is(node) && FunctionSemantics.call.nse.suppliedByMask(graph, node.info.id)) {
+			graph.addEdge(rhs.info.id, node.info.id, EdgeType.NonStandardEvaluation);
+		}
+		return false;
+	});
+}
+
+/** `own` followed by the references of `other` to further nodes, linear as long chains of pipes grow these lists */
+function unionByNodeId(own: readonly IdentifierReference[], other: readonly IdentifierReference[] = []): IdentifierReference[] {
+	const known = new Set(own.map(e => e.nodeId));
+	return own.concat(uniqueArrayBy(other, e => e.nodeId).filter(e => !known.has(e.nodeId)));
+}
+
+/** The call `(f)()` of the parenthesized expression `called`. */
+function callOf<OtherInfo>(called: RExpressionList<OtherInfo & ParentInformation>, { completeAst: { idMap } }: DataflowProcessorInformation<OtherInfo & ParentInformation>): RUnnamedFunctionCall<OtherInfo & ParentInformation> {
+	const call: RUnnamedFunctionCall<OtherInfo & ParentInformation> = {
+		type:           RType.FunctionCall,
+		named:          undefined,
+		calledFunction: called,
+		arguments:      [],
+		lexeme:         called.lexeme ?? '',
+		location:       called.location ?? SourceRange.invalid(),
+		info:           { ...called.info, id: `${called.info.id}-call` }
+	};
+	idMap.set(call.info.id, call);
+	return call;
+}
+
+/** Whether `call` surely runs a function of the program, which takes its arguments lazily */
+function callsOwnFunction<OtherInfo>(call: RNode<OtherInfo & ParentInformation>, { environment }: DataflowProcessorInformation<OtherInfo & ParentInformation>): boolean {
+	const found = RFunctionCall.isNamed(call) ? Resolve.byNameAndType(call.functionName.content, environment, ReferenceType.Function) : undefined;
+	return found !== undefined && found.length > 0 && found.every(d => !NodeId.isBuiltIn(d.nodeId));
 }
 
 /** Support for R's pipe functions like `|>` or magrittr's `%>%` */
@@ -69,12 +97,18 @@ export function processPipe<OtherInfo>(
 		return processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.Pipe }).information;
 	}
 
-	const [lhs, rhs] = args.map(e => RArgument.unnamedValueOf(e));
+	const [lhs, written] = args.map(e => RArgument.unnamedValueOf(e));
+	/* magrittr calls what a parenthesized rhs evaluates to, `x %>% (f)` is `(f)(x)` */
+	const callsValue = rhsMightBeSymbol && RExpressionList.is(written) && RExpressionList.groupStart(written)?.content === RawRType.ParenLeft;
+	const rhs = callsValue ? callOf(written, data) : written;
+	if(callsValue) {
+		args = [args[0], toUnnamedArgument(rhs, data.completeAst.idMap)];
+	}
 
 	guard(lhs !== undefined && rhs !== undefined, () => `lhs and rhs must be present, but ${JSON.stringify(lhs)} and ${JSON.stringify(rhs)} were found instead.`);
 
 	const occurrenceIds: NodeId[] = [];
-	RNode.visitAst<OtherInfo & ParentInformation>(rhs, (node) => {
+	RNode.visitAst<OtherInfo & ParentInformation>(callsValue ? undefined : rhs, (node) => {
 		if(RSymbol.is(node) && node.content === pipePlaceholderName) {
 			occurrenceIds.push(node.info.id);
 		}
@@ -90,7 +124,9 @@ export function processPipe<OtherInfo>(
 		rootId,
 		data,
 		origin:    BuiltInProcName.Pipe,
-		patchData: pipedArgument === undefined ? undefined : (d, i) => i === 1 ? { ...d, pipedArgument } : d
+		/* the call takes the lhs lazily, as any argument of it */
+		patchData: (d, i) => i === 1 && pipedArgument !== undefined ? { ...d, pipedArgument }
+			: i === 0 && pipedArgument !== undefined && !assignLhs && !returnLhs && callsOwnFunction(rhs, d) ? ControlFlow.withinPromise(d, rhs.info.id) : d
 	});
 	const processedArguments = fCallInfo.processedArguments;
 	let information = fCallInfo.information;
@@ -119,16 +155,7 @@ export function processPipe<OtherInfo>(
 		// convert a plain symbol on the RHS into a function-call vertex so we can treat it like `df %>% head`
 		const maybeVertex = information.graph.getVertex(rhs.info.id);
 		if(maybeVertex && DfgVertex.isUse(maybeVertex)) {
-			information.graph.updateToFunctionCall({
-				tag:         VertexType.FunctionCall,
-				id:          rhs.info.id,
-				name:        rhs.content,
-				args:        [],
-				environment: data.environment,
-				onlyBuiltin: false,
-				cds:         data.cds,
-				origin:      [BuiltInProcName.Function]
-			});
+			information.graph.symbolToCall(rhs.info.id, rhs.content, data.environment, data.cds);
 			treatedAsFunctionCall = true;
 		}
 	}
@@ -164,33 +191,17 @@ export function processPipe<OtherInfo>(
 	const secondArgument = processedArguments[1];
 
 	// If requested, return the lhs value (tee/TPipe semantics): add a Returns edge to the lhs entry
-	if(firstArgument && returnLhs) {
-		information.graph.addEdge(rootId, firstArgument.entryPoint, EdgeType.Returns);
-	} else if(secondArgument && !returnLhs) {
-		information.graph.addEdge(rootId, secondArgument.entryPoint, EdgeType.Returns);
+	const returned = returnLhs ? firstArgument : secondArgument;
+	if(returned) {
+		information.graph.addEdge(rootId, returned.entryPoint, EdgeType.Returns);
 	}
 
-	const uniqueIn = information.in.slice();
-	for(const ing of (firstArgument?.in ?? [])) {
-		if(!uniqueIn.some(e => e.nodeId === ing.nodeId)) {
-			uniqueIn.push(ing);
-		}
-	}
-	const uniqueOut = information.out.slice();
-	for(const outg of (firstArgument?.out ?? [])) {
-		if(!uniqueOut.some(e => e.nodeId === outg.nodeId)) {
-			uniqueOut.push(outg);
-		}
-	}
-	const uniqueUnknownReferences = information.unknownReferences.slice();
-	for(const unknown of (firstArgument?.unknownReferences ?? [])) {
-		if(!uniqueUnknownReferences.some(e => e.nodeId === unknown.nodeId)) {
-			uniqueUnknownReferences.push(unknown);
-		}
-	}
+	const uniqueIn = unionByNodeId(information.in, firstArgument?.in);
+	const uniqueOut = unionByNodeId(information.out, firstArgument?.out);
+	const uniqueUnknownReferences = unionByNodeId(information.unknownReferences, firstArgument?.unknownReferences);
 
 	const kill = cancelRevivedKills((firstArgument?.kill ?? []).concat(secondArgument?.kill ?? []), uniqueOut);
-	const environment = kill.length > 0 ? applyKills(information.environment, kill) : information.environment;
+	const environment = applyKills(information.environment, kill);
 
 	return {
 		...information,

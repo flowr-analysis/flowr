@@ -78,7 +78,7 @@ describe('Linter output', () => {
 			assert.strictEqual(result.level, 'warning', 'a certain finding is a warning');
 			const location = result.locations[0].physicalLocation;
 			assert.strictEqual(location.artifactLocation.uri, '/p/a.R');
-			assert.deepStrictEqual(location.region, { startLine: 3, startColumn: 7, endLine: 3, endColumn: 9 });
+			assert.deepStrictEqual(location.region, { startLine: 3, startColumn: 7, endLine: 3, endColumn: 10 });
 		});
 
 		test('an uncertain finding is only a note', () => {
@@ -106,7 +106,7 @@ describe('Linter output', () => {
 			const [change] = fix.artifactChanges;
 			assert.strictEqual(change.artifactLocation.uri, '/p/a.R');
 			assert.deepStrictEqual(change.replacements[0].deletedRegion,
-				{ startLine: 2, startColumn: 1, endLine: 2, endColumn: 10 });
+				{ startLine: 2, startColumn: 1, endLine: 2, endColumn: 11 });
 			assert.strictEqual(change.replacements[0].insertedContent.text, '');
 		});
 

@@ -73,13 +73,10 @@ export interface Socket {
 }
 
 export class WebSocketWrapper implements Socket {
-	private readonly socket: WebSocket;
-
 	public remoteAddress?: string;
 	public remotePort?:    number;
 
-	constructor(socket: WebSocket) {
-		this.socket = socket;
+	constructor(private readonly socket: WebSocket) {
 		this.remoteAddress = socket.url;
 	}
 

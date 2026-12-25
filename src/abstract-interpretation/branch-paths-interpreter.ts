@@ -8,13 +8,9 @@ import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
 import type { ControlFlowInformation } from '../control-flow/control-flow-graph';
 import { RNode } from '../r-bridge/lang-4.x/ast/model/model';
 import { RFunctionDefinition } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
-import { UniquePriorityQueue } from '../util/collections/priority-queue';
 
 /** The {@link BranchPaths} as an {@link AbstractInterpreter}. */
 class BranchPathsInterpreter extends AbstractInterpreter<Paths> implements BranchPaths {
-	/** The place of each vertex in a depth-first postorder: loops aside, a vertex has a higher one than all it leads to. */
-	private readonly postorder = new Map<NodeId, number>();
-
 	constructor(config: AbsintVisitorConfiguration) {
 		super(config, {
 			domains:   { paths: BranchPathDomain.start() },
@@ -34,51 +30,6 @@ class BranchPathsInterpreter extends AbstractInterpreter<Paths> implements Branc
 	public override start(): void {
 		super.start();
 		this.interpretUncalledFunctions();
-	}
-
-	/**
-	 * Visits a vertex after all that lead to it, loops aside: going depth-first, as the narrowing of values does, visits what
-	 * follows a branch again for each way through it, so `n` branches in a row took `2^n` visits.
-	 */
-	protected override startVisitor(start: readonly NodeId[]): void {
-		this.number(start);
-		const { graph } = this.config.controlFlow;
-		const queue = new UniquePriorityQueue<NodeId>();
-		const push = (node: NodeId) => queue.push(this.postorder.get(node) ?? -1, node);
-		for(const first of start) {
-			push(first);
-		}
-		for(let current = queue.pop(); current !== undefined; current = queue.pop()) {
-			if(this.visitNode(current)) {
-				for(const next of graph.successors(current)) {
-					push(next);
-				}
-			}
-		}
-	}
-
-	/** Gives every vertex that can be reached from `start` its place, see {@link postorder}. */
-	private number(start: readonly NodeId[]): void {
-		const { graph } = this.config.controlFlow;
-		const open: { readonly node: NodeId, readonly successors: readonly NodeId[], at: number }[] = [];
-		const entered = new Set<NodeId>();
-		const enter = (node: NodeId) => {
-			if(!entered.has(node) && !this.postorder.has(node)) {
-				entered.add(node);
-				open.push({ node, successors: [...graph.successors(node)], at: 0 });
-			}
-		};
-		for(const first of start) {
-			enter(first);
-			for(let top = open.at(-1); top !== undefined; top = open.at(-1)) {
-				if(top.at < top.successors.length) {
-					enter(top.successors[top.at++]);
-				} else {
-					this.postorder.set(top.node, this.postorder.size);
-					open.pop();
-				}
-			}
-		}
 	}
 
 	protected override shouldEnterCall(): boolean {

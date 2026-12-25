@@ -2,15 +2,15 @@ import type { DataflowProcessorInformation } from '../../../../../processor';
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { type DataflowInformation, ExitPointType, filterOutLoopExitPoints } from '../../../../../info';
 import { findNonLocalReads, linkCircularRedefinitionsWithinALoop, produceNameSharedIdMap, reapplyLoopExitPoints } from '../../../../linker';
-import { processKnownFunctionCall } from '../known-call-handling';
+import { processKnownFunctionCall, processAsDefault } from '../known-call-handling';
 import { guard } from '../../../../../../util/assert';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { dataflowLogger } from '../../../../../logger';
 import { Identifier } from '../../../../../environments/identifier';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
+import { iterating } from '../../../../../eval/resolve/alias-tracking';
 import { ControlFlow } from '../../../../control-flow';
 import { applyKills } from '../../../../../environments/apply-kill';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
@@ -30,16 +30,16 @@ export function processRepeatLoop<OtherInfo>(
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>
 ): DataflowInformation {
 	if(args.length !== 1 || RArgument.isEmpty(args[0])) {
-		dataflowLogger.warn(`Repeat-Loop ${Identifier.toString(name.content)} does not have 1 argument, skipping`);
-		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
+		return processAsDefault({ name, args, rootId, data }, () => `Repeat-Loop ${Identifier.toString(name.content)} does not have 1 argument, skipping`);
 	}
 
 	const unpacked = RArgument.unnamedValueOf(args[0]);
+	const iterations = unpacked && iterating(data.environment, unpacked);
 	const { information, processedArguments } = processKnownFunctionCall({
 		name,
 		args:      unpacked ? [unpacked] : args,
 		rootId,
-		data,
+		data:      { ...data, environment: iterations?.within ?? data.environment },
 		sig:       FunctionSemantics.call.signature.every,
 		patchData: (d, i) => {
 			if(i === 0) {
@@ -74,13 +74,14 @@ export function processRepeatLoop<OtherInfo>(
 		/* without a `break` the loop never terminates, so nothing ever reaches the repeat vertex */
 		information.exitPoints = information.exitPoints.filter(e => e.type !== ExitPointType.Default || e.nodeId !== rootId);
 	}
+	/* the body always runs at least once, so a removal within it is certain */
+	const environment = applyKills(information.environment, kill);
 	return {
 		...information,
 		cfgEntry:    bodyEntry,
 		cfgExit:     leftByBreak ? rootId : undefined,
 		out:         information.out.concat(body.out),
-		/* the body always runs at least once, so a removal within it is certain */
-		environment: applyKills(information.environment, kill),
+		environment: iterations?.after(environment) ?? environment,
 		kill
 	};
 }

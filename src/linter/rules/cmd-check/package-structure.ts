@@ -1,4 +1,4 @@
-import { DataFile } from './cmd-check-util';
+import { DataFile, printer } from './cmd-check-util';
 import fs from 'fs';
 import path from 'path';
 import { LintingResultCertainty, type LintingRule, LintingRuleCertainty } from '../../linter-format';
@@ -9,7 +9,7 @@ import { FlowrInlineTextFile } from '../../../project/context/flowr-file';
 import { RDAParser, type RObject, type RObjectData } from '../../../project/plugins/file-plugins/files/flowr-rda-file';
 import { escapeRegex } from '../../../util/text/strings';
 import { getPlatform } from '../../../util/os';
-import { type FileResult, fileFindings, prettyPrintMessageAtLocation, onPackageFiles } from './file-checks';
+import { type FileResult, fileFindings, onPackageFiles } from './file-checks';
 import type { PackageEntry, PackageFiles } from './package-files';
 
 export type PackageStructureKind =
@@ -369,7 +369,7 @@ export const PACKAGE_STRUCTURE = {
 		buildFindings(env).forEach(([kind, message]) => found.add(kind, 'build/vignette.rds', message));
 		return { results: found.results, '.meta': { inspectedEntries: entries.length, onDisk: pf.onDisk } };
 	}),
-	prettyPrint: prettyPrintMessageAtLocation(),
+	prettyPrint: printer<PackageStructureResult>(r => r.message),
 	info:        {
 		name:          'Package Structure',
 		tags:          [LintingRuleTag.CmdCheck], certainty:     LintingRuleCertainty.BestEffort,

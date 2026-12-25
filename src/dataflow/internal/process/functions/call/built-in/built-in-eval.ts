@@ -12,16 +12,18 @@ import {
 	RFunctionCall,
 	EmptyArgument
 } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
+import { RForLoop } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
-import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
 import { expensiveTrace } from '../../../../../../util/log';
-import { mergeSourced, sourceRequest } from './built-in-source';
+import { expressionsWithin, mergeSourced, sourceRequest } from './built-in-source';
 import { EdgeType } from '../../../../../graph/edge';
 import { isUndefined } from '../../../../../../util/assert';
 import { handleUnknownSideEffect } from '../../../../../graph/unknown-side-effect';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
-import { cartesianProduct } from '../../../../../../util/collections/arrays';
+import { uniqueArray } from '../../../../../../util/collections/arrays';
 import {
 	Identifier,
 	ReferenceType,
@@ -31,20 +33,21 @@ import {
 import { DfgVertex } from '../../../../../graph/vertex';
 import { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import { Resolve } from '../../../../../environments/resolve-helper';
-import { envirOf, pipedCall, resolveArgToEnvirOrAmbiguous, resolveConstantString, routeWrittenToStackEnv, unknownIfAmbiguous } from './built-in-envir-utils';
-import { evaluateInEnvir, keepReturnsInEval, literalFrameOf } from './built-in-local';
+import { envirOf, pipedCall, resolveArgToEnvirOrAmbiguous, routeWrittenToStackEnv, unknownIfAmbiguous } from './built-in-envir-utils';
+import { evaluateInEnvir, keepReturnsInEval, linkToEvaluation, literalFrameOf } from './built-in-local';
 import { REnvironment } from '../../../../../environments/environment';
-import { CapturingCalls } from '../quoted';
+import { isReservedName } from '../../../../../environments/reserved-names';
+import { CapturingCalls, namesSpelledIn } from '../quoted';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
-import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
+import { RValue } from '../../../../../eval/values/r-value';
+import { RAccess } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
+import { synthesizedTargetId } from './built-in-get';
 import { evaluatesCapturedCode } from './built-in-ambient-state';
 import { callNamedFunction, resolveFunctionArgument, type ResolvedFunctionArgument } from './built-in-apply';
 import type { FunctionArgument } from '../../../../../graph/graph';
 
 const SymbolConstructors: ReadonlySet<BrandedIdentifier> = new Set(['as.name', 'as.symbol']);
-const PasteFunctions: ReadonlySet<BrandedIdentifier> = new Set(['paste', 'paste0']);
 const StringParsers: ReadonlySet<BrandedIdentifier> = new Set(['str2lang', 'str2expression']);
-const SyntacticName = /^[.a-zA-Z][.a-zA-Z0-9_]*$/;
 
 /** the formals of `eval(expr, envir, enclos)` */
 const EvalParameterNames = ['expr', 'envir', 'enclos'] as const;
@@ -140,6 +143,7 @@ export function processEvalCall<OtherInfo>(
 
 	expensiveTrace(dataflowLogger, () => `Non-constant argument ${JSON.stringify(args)} for eval is currently not supported, skipping`);
 	handleUnknownSideEffect(information.graph, information.environment, rootId);
+	information.in = information.in.concat(namesSpelledBy(evalArgument, data).map(spelled => ({ nodeId: rootId, name: spelled, type: ReferenceType.Unknown, cds: data.cds })));
 	/* a captured expression is linked once the graph is complete, but the state its calls access has to show now */
 	return evaluatesCapturedCode(information, rootId, data);
 }
@@ -165,9 +169,11 @@ function capturedBy<OtherInfo>(node: RNode<OtherInfo & ParentInformation> | unde
 	}
 	const defs = Resolve.byNameAndType(node.functionName.content, data.environment, ReferenceType.Function);
 	const target = defs?.length === 1 && defs[0].type === ReferenceType.BuiltInFunction ? defs[0] : undefined;
-	const index = target?.processorName === BuiltInProcName.Quote ? target.config?.quoteArgumentsWithIndex
+	const quotes = target?.processorName === BuiltInProcName.Quote ? target.config : undefined;
+	const index = quotes !== undefined ? quotes.quoteArgumentsWithIndex
 		: target !== undefined && CapturingCalls.has(Identifier.getName(node.functionName.content)) ? 0 : undefined;
-	const code = index === undefined || node.arguments.length !== index + 1 ? undefined : RArgument.valueOf(node.arguments[index]);
+	const code = index === undefined || node.arguments.length !== index + 1 ? undefined
+		: quotes?.namesSymbol ? data.completeAst.idMap.get(synthesizedTargetId(node.info.id, 0)) : RArgument.valueOf(node.arguments[index]);
 	return code === undefined || data.referenceChain.includes(evaluationOf(code.info.id)) ? undefined : code;
 }
 
@@ -219,6 +225,11 @@ function evaluateQuoted<OtherInfo>(
 	};
 	for(const r of results) {
 		result.graph.addEdge(rootId, r.entryPoint, EdgeType.Returns);
+		linkToEvaluation(result.graph, r.graph, rootId, true);
+	}
+	const evaluatedIn = RArgument.valueOf(envir);
+	if(evaluatedIn !== undefined) {
+		result.graph.addEdge(rootId, evaluatedIn.info.id, EdgeType.Reads);
 	}
 	unknownIfAmbiguous(routing, result, rootId, envir === undefined ? undefined : RArgument.valueOf(envir)?.info.id);
 	return result;
@@ -290,11 +301,12 @@ function handedOver<OtherInfo>(arg: PotentiallyEmptyRArgument<OtherInfo & Parent
 	return { nodeId: arg.info.id, valueId: arg.value?.info.id, name: arg.name.content, cds: undefined, type: ReferenceType.Argument };
 }
 
-function resolveEvalToCode<OtherInfo>(evalArgument: RNode<OtherInfo & ParentInformation>, config: { includeFunctionCall?: boolean, supportFunctionCall?: boolean }, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): string[] | undefined {
+/** The strings holding the code `evalArgument` evaluates to; within the value of the definition `boundTo`, a name means what was bound before it (`cl <- cl[1]`). */
+function resolveEvalToCode<OtherInfo>(evalArgument: RNode<OtherInfo & ParentInformation>, config: { includeFunctionCall?: boolean, supportFunctionCall?: boolean }, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, boundTo?: NodeId): string[] | undefined {
 	const val = pipedCall(evalArgument, data) ?? evalArgument;
 
 	if(config.supportFunctionCall) {
-		return getAsString(val, data);
+		return stringsOf(val, data);
 	} else {
 		if(
 			RFunctionCall.isNamed(val, 'parse')
@@ -304,68 +316,57 @@ function resolveEvalToCode<OtherInfo>(evalArgument: RNode<OtherInfo & ParentInfo
 			if(nArg !== undefined || arg === undefined) {
 				return undefined;
 			}
-			if(RFunctionCall.isNamed(arg.value, PasteFunctions)) {
-				return handlePaste(arg.value.arguments, data, RFunctionCall.isNamed(arg.value, 'paste') ? [' '] : ['']);
-			}
-			return getAsString(arg.value, data);
+			return stringsOf(arg.value, data);
 		} else if(RFunctionCall.isNamed(val, StringParsers)) {
 			/* both parse their string, like `parse(text = s)` */
-			return getAsString(RFunctionCall.soleArgument(val.arguments)?.value, data);
-		} else if(RFunctionCall.isNamed(val, SymbolConstructors)
-			&& Resolve.isBuiltIn(val.functionName.content, data.environment, ReferenceType.Function)) {
-			const arg = RFunctionCall.soleArgument(val.arguments);
-			const named = arg?.value ? resolveConstantString(arg.value, data) : undefined;
-			return named !== undefined && SyntacticName.test(named) ? [named] : undefined;
+			return stringsOf(RFunctionCall.soleArgument(val.arguments)?.value, data);
+		} else if(RAccess.isIndex(val) && val.access.length === 1) {
+			const code = resolveEvalToCode(val.accessed, config, data, boundTo)?.map(c => expressionsWithin(c, data));
+			const access = RArgument.valueOf(val.access[0]);
+			const index = access === undefined ? undefined : NodeValue.soleOf(access.info.id, data);
+			const at = index === undefined ? undefined : RValue.numberOf(index);
+			/* any of them may be the one if the index is unknown, or the strings are a vector's */
+			const selected = code?.length === 1 && at !== undefined && at >= 1 ? code[0].slice(at - 1, at) : code?.flat();
+			return selected?.length ? selected : undefined;
 		} else if(RSymbol.is(val)) {
 			/* `nm <- as.name("w"); eval(nm)`: a name bound once to code we can read is that code */
 			const defs = Resolve.byName(val.content, data.environment);
-			const source = defs?.length === 1 ? boundValueOf(defs[0].nodeId, data) : undefined;
-			return source === undefined || RSymbol.is(source) ? undefined : resolveEvalToCode(source, config, data);
+			const def = defs?.length === 1 && (boundTo === undefined || NodeId.compare(defs[0].nodeId, boundTo) < 0) ? defs[0].nodeId : undefined;
+			const source = def === undefined ? undefined : boundValueOf(def, data);
+			return source === undefined || RSymbol.is(source) ? undefined : resolveEvalToCode(source, config, data, def);
 		} else {
 			return undefined;
 		}
 	}
 }
 
-function getAsString<OtherInfo>(val: RNode<ParentInformation> | undefined, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): string[] | undefined {
-	if(!val) {
-		return undefined;
-	}
-	if(RString.is(val)) {
-		return [val.content.str];
-	} else if(RSymbol.is(val)) {
-		return NodeValue.stringsOf(val.info.id, data);
-	}
-	return undefined;
+/** The names that code flowR does not know may mention, by the strings it is made of: `b` for `paste("a <- b +", x)` and each bound name starting with `v` for `paste0("v", i)`. */
+function namesSpelledBy<OtherInfo>(code: RNode<OtherInfo & ParentInformation>, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, seen = new Set<NodeId>()): BrandedIdentifier[] {
+	const bound: readonly BrandedIdentifier[] = [...REnvironment.frames(data.environment.current)].flatMap(frame => [...frame.memory.keys()]).filter(b => !isReservedName(b));
+	const names = new Set<BrandedIdentifier>();
+	RNode.visitAst<OtherInfo & ParentInformation>(code, node => {
+		if(RSymbol.is(node) && !seen.has(node.info.id)) {
+			seen.add(node.info.id);
+			for(const def of Resolve.byName(node.content, data.environment) ?? []) {
+				const loop = data.completeAst.idMap.get(data.completeAst.idMap.get(def.nodeId)?.info.parent ?? '');
+				const value = RForLoop.is(loop) ? loop.vector : boundValueOf(def.nodeId, data);
+				for(const name of value === undefined ? [] : namesSpelledBy(value, data, seen)) {
+					names.add(name);
+				}
+			}
+		} else if(RString.is(node)) {
+			namesSpelledIn(node.content.str, bound).forEach(name => names.add(name));
+		}
+		return false;
+	});
+	return [...names];
 }
 
-function handlePaste<OtherInfo>(args: readonly PotentiallyEmptyRArgument<ParentInformation>[], data: DataflowProcessorInformation<OtherInfo & ParentInformation>, sepDefault: string[]): string[] | undefined {
-	const sepArg = RArgument.findNamed(args, 'sep');
-	if(sepArg) {
-		const res = sepArg.value ? getAsString(sepArg.value, data) : undefined;
-		if(!res) {
-			// sep not resolvable clearly / unknown
-			return undefined;
-		}
-		sepDefault = res;
-	}
+/** how many strings code may stand for before it counts as unknown, as each of them is analyzed on its own */
+const MaxCodeStrings = 64;
 
-	const allArgs = args
-		.filter(v => v !== EmptyArgument && v.name?.content !== 'sep' && v.value)
-		.map(v => getAsString((v as RArgument<ParentInformation>).value, data));
-	if(allArgs.some(isUndefined)) {
-		return undefined;
-	}
-	// return all cartesian products using the separator
-	const result: string[] = [];
-
-	const cartesianProducts = cartesianProduct(...allArgs as string[][]);
-
-	for(const sep of sepDefault) {
-		for(const c of cartesianProducts) {
-			result.push(c.join(sep));
-		}
-	}
-
-	return result;
+/** The strings the node may hold, those of a vector included, `undefined` if they are not known or too many. */
+function stringsOf<OtherInfo>(val: RNode<ParentInformation> | undefined, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): string[] | undefined {
+	const strings = uniqueArray(val && NodeValue.stringsOf(val.info.id, data) || []);
+	return strings.length > 0 && strings.length <= MaxCodeStrings ? strings : undefined;
 }

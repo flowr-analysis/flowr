@@ -6,6 +6,7 @@ import { ensurePlain } from '../../../../src/project/sigdb/decompress';
 import { getReplCommands } from '../../../../src/cli/repl/commands/repl-commands';
 import { replProcessAnswer } from '../../../../src/cli/repl/core';
 import { FlowrAnalyzerBuilder } from '../../../../src/project/flowr-analyzer-builder';
+import { FlowrConfig } from '../../../../src/config';
 import { discardingReplOutput } from '../../_helper/repl';
 import { label } from '../../_helper/label';
 
@@ -39,6 +40,18 @@ describe('Remote REPL access', () => {
 
 	test(label('a local session may still use them', ['name-normal'], ['other']), async() => {
 		assert.notInclude(await run(':signature help', false), 'only available in a local session');
+	});
+
+	test(label('counting processors stays with the analyzer asking for it', ['name-normal'], ['other']), async() => {
+		const config = FlowrConfig.default();
+		const analyzer = await new FlowrAnalyzerBuilder().setConfig(config).setEngine('tree-sitter').build();
+		const out: string[] = [];
+		const output = { ...discardingReplOutput, stdout: (s: string) => out.push(s) };
+		await replProcessAnswer(analyzer, output, ':query @config +repl.dfProcessorHeat=true', false, true);
+		await replProcessAnswer(analyzer, output, ':df# x <- 1', false, true);
+		assert.include(out.join('\n'), 'Heatmap');
+		assert.isUndefined(config.solver.instrument.dataflowExtractors);
+		assert.isUndefined(analyzer.context().baseConfig.solver.instrument.dataflowExtractors);
 	});
 
 	test(label('config queries cannot set security-sensitive options', ['name-normal'], ['other']), async() => {

@@ -1,5 +1,5 @@
 import { assert, describe, test } from 'vitest';
-import { FlowrAnalyzerContext } from '../../../../src/project/context/flowr-analyzer-context';
+import { FlowrAnalyzerContext, RVersionOrigin } from '../../../../src/project/context/flowr-analyzer-context';
 import { FlowrInlineTextFile } from '../../../../src/project/context/flowr-file';
 import { FlowrConfig } from '../../../../src/config';
 import {
@@ -43,6 +43,11 @@ describe('sessionInfo() versions', () => {
 			['rlang', '1.1.1'],
 			['vctrs', '0.6.3']
 		]);
+	});
+
+	test('the listed R version is the one of the project', () => {
+		const ctx = ctxWith('script.R', sessionInfoComment);
+		assert.deepStrictEqual([ctx.meta.getRVersion(), ctx.rVersionOrigin], ['4.3.1', RVersionOrigin.Metadata]);
 	});
 
 	test('a plain script without sessionInfo() output registers nothing', () => {

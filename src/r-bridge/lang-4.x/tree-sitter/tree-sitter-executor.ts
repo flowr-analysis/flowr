@@ -1,5 +1,5 @@
 import Parser, { type Query, type QueryCapture } from 'web-tree-sitter';
-import { joinClosingBrackets } from './split-brackets';
+import { joinClosingBrackets, loneCrAsLineFeed } from './split-brackets';
 import type { RParseRequest } from '../../retriever';
 import { type SyncParser, type TreeSitterInformation, ParserName } from '../../parser';
 import type { TreeSitterEngineConfig } from '../../../config';
@@ -27,6 +27,7 @@ const wasmLog = log.getSubLogger({ name: 'tree-sitter-wasm' });
 export class TreeSitterExecutor implements SyncParser<Parser.Tree> {
 	public readonly name = ParserName.TreeSitter;
 	private readonly parser: Parser;
+	private closed = false;
 	public readonly incremental = true;
 	private static language: Parser.Language;
 
@@ -117,8 +118,12 @@ export class TreeSitterExecutor implements SyncParser<Parser.Tree> {
 
 	/** Parses the code, with what is fine for R but not for the grammar (see {@link joinClosingBrackets}) written as the grammar knows it. */
 	private parseText(code: string, previousTree?: Parser.Tree): Parser.Tree {
-		const tree = this.parser.parse(code, previousTree);
-		const joined = tree.rootNode.hasError ? joinClosingBrackets(code) : undefined;
+		if(this.closed) {
+			throw new Error('The parser is closed, and so is the analyzer using it.');
+		}
+		const lines = loneCrAsLineFeed(code);
+		const tree = this.parser.parse(lines, previousTree);
+		const joined = tree.rootNode.hasError ? joinClosingBrackets(lines) : undefined;
 		if(joined === undefined) {
 			return tree;
 		}
@@ -151,6 +156,7 @@ export class TreeSitterExecutor implements SyncParser<Parser.Tree> {
 	}
 
 	public close(): void {
+		this.closed = true;
 		this.parser.delete();
 	}
 }

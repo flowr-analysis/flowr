@@ -184,14 +184,10 @@ export function run(session: Session, facts: CellFacts, at = -1, by = new Map<st
 
 /** removes what the session holds that the test tells of */
 function removeWhere(session: Session, test: (entry: SessionEntry) => boolean): void {
-	const removed: string[] = [];
 	for(const [key, entry] of session) {
 		if(test(entry)) {
-			removed.push(key);
+			session.delete(key);
 		}
-	}
-	for(const key of removed) {
-		session.delete(key);
 	}
 }
 

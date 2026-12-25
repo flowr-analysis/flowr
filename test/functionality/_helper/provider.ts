@@ -32,8 +32,8 @@ export const RNumberPool: { val: RNumberValue, str: string }[] = [
 	{ str: '1000000L', val: { num: 1000000, complexNumber: false, markedAsInt: true } },
 	{ str: '1e6L', val: { num: 1000000, complexNumber: false, markedAsInt: true } },
 	{ str: '1.L', val: { num: 1, complexNumber: false, markedAsInt: true } },
-	{ str: '1.1L', val: { num: 1.1, complexNumber: false, markedAsInt: true } },
-	{ str: '1e-3L', val: { num: 0.001, complexNumber: false, markedAsInt: true } },
+	{ str: '1.1L', val: { num: 1.1, complexNumber: false, markedAsInt: false } },
+	{ str: '1e-3L', val: { num: 0.001, complexNumber: false, markedAsInt: false } },
 	// the imaginary block
 	{ str: '2i', val: { num: 2, complexNumber: true, markedAsInt: false } },
 	{ str: '4.1i', val: { num: 4.1, complexNumber: true, markedAsInt: false } },

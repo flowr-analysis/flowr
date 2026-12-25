@@ -22,6 +22,8 @@ describe('flowR linter', withTreeSitter(parser => {
 		describe('process settings', () => {
 			lint('options', server('options(digits = input$digits)'), [{ line: 2, change: ProcessStateChange.ProcessSetting, name: 'options' }]);
 			lint('reading options', server('o <- options()'), []);
+			lint('reading a named option', server('d <- options("digits")'), []);
+			lint('setting options from a list', server('options(input$settings)'), [{ line: 2, change: ProcessStateChange.ProcessSetting, name: 'options' }]);
 			lint('options restored on exit', server('op <- options(scipen = 100)\non.exit(options(op))'), []);
 			lint('options restored in another function', server('op <- options(scipen = 100)\nf <- function() on.exit(options(op))'), [{ line: 2, name: 'options' }]);
 			lint('environment variables, working directory, locale, seed', server('Sys.setenv(TZ = input$tz)\nsetwd(tempdir())\nSys.setlocale("LC_ALL", "C")\nset.seed(1)'),
@@ -66,6 +68,8 @@ describe('flowR linter', withTreeSitter(parser => {
 			lint('a memoized function depending only on its arguments', server('x <- get_data(input$id)', 'get_data <- memoise::memoise(function(id) fetch(id))\n'), []);
 			lint('a function memoized under its own name', server('x <- f(input$id)', 'f <- function(id) fetch(id)\nf <- memoise(f)\n'), []);
 			lint('a memoized closure over the session with a shared cache', server('f <- memoise::memoise(function(id) fetch(id, session$user), cache = cache)\nx <- f(input$id)', cache),
+				[{ line: 4, name: 'f', suggestion: 'arguments to f that include session$user, or a cache per session' }]);
+			lint('a memoized closure with the cache given first', server('f <- memoise::memoise(cache = cache, f = function(id) fetch(id, session$user))\nx <- f(input$id)', cache),
 				[{ line: 4, name: 'f', suggestion: 'arguments to f that include session$user, or a cache per session' }]);
 			lint('a memoized closure over the session with its own cache', server('f <- memoise::memoise(function(id) fetch(id, session$user))\nx <- f(input$id)'), []);
 			lint('the user passed to a memoized closure', server('f <- memoise::memoise(function(id, u) fetch(id, session$user), cache = cache)\nx <- f(input$id, session$user)', cache), []);

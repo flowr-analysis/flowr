@@ -17,6 +17,7 @@ import { Resolve } from '../../../dataflow/environments/resolve-helper';
 import { RArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { uniqueArray } from '../../../util/collections/arrays';
+import { getOrSet } from '../../../util/collections/defaultmap';
 
 type KnownCalls = Map<NodeId, Required<DataflowGraphVertexFunctionCall>>;
 
@@ -112,7 +113,7 @@ export function getValueOfArgument<Types extends readonly RType[] = readonly RTy
  * **Please refer to {@link identifyLinkToRelation}.**
  *
  * Identifies nodes that link to the last call of a specified function from a given starting node in the control flow graph.
- * If you pass on `knownCalls` (e.g., produced by {@link getCallsInCfg}), this will only respect the functions
+ * If you pass on `knownCalls` (the function calls of the dataflow graph), this will only respect the functions
  * listed there and ignore any other calls. This can be also used to speed up the process if you already have
  * the known calls available.
  * @see {@link identifyLinkToLastCallRelationSync} for the synchronous version.
@@ -136,18 +137,8 @@ export async function identifyLinkToLastCallRelation(
 const candidatesPerCallSet = new WeakMap<KnownCalls, Map<RegExp | PromotedCallTest, boolean>>();
 
 function anyCallMatches(knownCalls: KnownCalls, callName: RegExp | PromotedCallTest, matches: (vertex: DataflowGraphVertexFunctionCall) => boolean): boolean {
-	let perName = candidatesPerCallSet.get(knownCalls);
-	if(perName === undefined) {
-		perName = new Map();
-		candidatesPerCallSet.set(knownCalls, perName);
-	}
-	const cached = perName.get(callName);
-	if(cached !== undefined) {
-		return cached;
-	}
-	const matched = knownCalls.values().some(matches);
-	perName.set(callName, matched);
-	return matched;
+	const perName = getOrSet(candidatesPerCallSet, knownCalls, () => new Map<RegExp | PromotedCallTest, boolean>());
+	return getOrSet(perName, callName, () => knownCalls.values().some(matches));
 }
 
 /** Synchronous version of {@link identifyLinkToLastCallRelation}. */
@@ -179,20 +170,21 @@ export function identifyLinkToLastCallRelationSync(
 			return DfgVertex.isFunctionCall(v) ? v : undefined;
 		};
 
-	/* function bodies the walk steps into, collected while walking and drained afterwards */
+	/* function bodies the walk steps into, collected while walking and drained afterwards, each once */
 	const searchFrom: NodeId[] = [];
+	const entered = new Set<NodeId>();
 	/*
 	 * A call made while evaluating the arguments of `from` is part of that call, not something that happened
 	 * before it, so what `from` is made of is skipped.
 	 */
 	const within = RNode.collectAllIds(graph.idMap?.get(from));
-	visitCfgInReverseOrder(cfg, [from], node => {
+	const visit = (node: NodeId): boolean => {
 		if(within.has(node)) {
-			return;
+			return false;
 		}
 		const vertex = getVertex(node);
 		if(vertex === undefined) {
-			return;
+			return false;
 		}
 		/*
 		 * A call runs whatever it dispatches to, so the last call before it may sit in that function's body.
@@ -201,14 +193,15 @@ export function identifyLinkToLastCallRelationSync(
 		 */
 		for(const target of CfgVertex.getCallTargets(cfg.getVertex(node)) ?? []) {
 			const definition = graph.getVertex(target);
-			if(DfgVertex.isFunctionDefinition(definition)) {
+			if(DfgVertex.isFunctionDefinition(definition) && !entered.has(target)) {
+				entered.add(target);
 				searchFrom.push(...definition.exitPoints.map(e => e.nodeId));
 			}
 		}
 		if(cNameCheck(vertex)) {
 			const act = cascadeIf ? cascadeIf(vertex, from, graph) : CascadeAction.Stop;
 			if(act === CascadeAction.Skip) {
-				return;
+				return false;
 			} else if(act === CascadeAction.Block) {
 				return true;
 			}
@@ -218,15 +211,11 @@ export function identifyLinkToLastCallRelationSync(
 			}
 			return act === CascadeAction.Stop;
 		}
-	});
+		return false;
+	};
+	visitCfgInReverseOrder(cfg, [from], visit);
 	while(searchFrom.length > 0) {
-		visitCfgInReverseOrder(cfg, searchFrom.splice(0), node => {
-			const vertex = getVertex(node);
-			if(vertex !== undefined && cNameCheck(vertex) && satisfiesCallTargets(vertex, graph, CallTargets.MustIncludeGlobal) !== 'no') {
-				found.push(node);
-				return true;
-			}
-		});
+		visitCfgInReverseOrder(cfg, searchFrom.splice(0), visit);
 	}
 
 	return found;

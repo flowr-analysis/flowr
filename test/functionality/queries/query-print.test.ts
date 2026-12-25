@@ -1,5 +1,5 @@
 import { assert, describe, test } from 'vitest';
-import { limitBullets } from '../../../src/queries/query-print';
+import { limitBullets, summarizeIdsIfTooLong } from '../../../src/queries/query-print';
 import { asciiSummaryOfQueryResult, executeQueries, type Query } from '../../../src/queries/query';
 import { FlowrAnalyzerBuilder } from '../../../src/project/flowr-analyzer-builder';
 import { requestFromInput } from '../../../src/r-bridge/retriever';
@@ -21,6 +21,16 @@ describe('Limit bullets', () => {
 
 	test('what is below a bullet left out is neither shown nor counted', () => {
 		assert.deepStrictEqual(limitBullets(lines, { bullets: 1 }), ['Query', '  a', '    1', '      x', '    2', '    3', '  ... 2 more (repl.query.limits.bullets)', 'Done']);
+	});
+});
+
+describe('Summarize ids', () => {
+	test.each([
+		[['x'.repeat(25)], 'x'.repeat(25)],
+		[['a'.repeat(11), 'b'.repeat(11)], `${'a'.repeat(11)}, ${'b'.repeat(11)}`],
+		[['a'.repeat(21), 'b'], `${'a'.repeat(21)}, ... (see JSON)`]
+	])('%j', (ids, expected) => {
+		assert.strictEqual(summarizeIdsIfTooLong(voidFormatter, ids), expected);
 	});
 });
 

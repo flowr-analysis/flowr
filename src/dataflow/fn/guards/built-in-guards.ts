@@ -92,10 +92,7 @@ export interface GuardReason {
 
 /** {@link GuardReason.loc} of `node`, by the outermost function definition around it and the name it is assigned to. */
 function locationOf(this: void, node: RNodeWithParent | undefined, idMap: AstIdMap, qualified: (name: string) => string): GuardReason['loc'] {
-	let definition: RNodeWithParent | undefined;
-	for(let at = node; at !== undefined; at = RNode.directParent(at, idMap)) {
-		definition = RFunctionDefinition.is(at) ? at : definition;
-	}
+	const definition = node && [node, ...RNode.iterateParents(node, idMap)].findLast(n => RFunctionDefinition.is(n));
 	const assigned = definition === undefined ? undefined : RNode.directParent(definition, idMap);
 	const name = assigned !== undefined && RBinaryOp.is(assigned) ? assigned.lhs.lexeme?.replaceAll('`', '') : undefined;
 	if(node?.location === undefined || definition?.location === undefined || name === undefined) {

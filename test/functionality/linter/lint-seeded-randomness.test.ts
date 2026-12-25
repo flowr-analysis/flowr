@@ -78,6 +78,12 @@ describe('flowR linter', withTreeSitter(parser => {
 		describe('seed assignment', () => {
 			assertLinter('set .Random.seed', parser, '.Random.seed <- 17\nrunif(1)', 'seeded-randomness', [],
 				{ consumerCalls: 1, callsWithAssignmentProducers: 1, callsWithFunctionProducers: 0, callsWithNonConstantProducers: 0, callsWithOtherBranchProducers: 0 });
+			assertLinter('set .Random.seed in backticks', parser, '`.Random.seed` <- 17\nrunif(1)', 'seeded-randomness', [],
+				{ consumerCalls: 1, callsWithAssignmentProducers: 1, callsWithFunctionProducers: 0, callsWithNonConstantProducers: 0, callsWithOtherBranchProducers: 0 });
+			assertLinter('a named seed', parser, 'set.seed(kind = "default", seed = 42)\nrunif(1)', 'seeded-randomness', [],
+				{ consumerCalls: 1, callsWithFunctionProducers: 1, callsWithAssignmentProducers: 0, callsWithNonConstantProducers: 0, callsWithOtherBranchProducers: 0 });
+			assertLinter('assign .Random.seed by name', parser, 'assign(value = 17, x = ".Random.seed")\nrunif(1)', 'seeded-randomness', [],
+				{ consumerCalls: 1, callsWithAssignmentProducers: 1, callsWithFunctionProducers: 0, callsWithNonConstantProducers: 0, callsWithOtherBranchProducers: 0 });
 			assertLinter('set .Random.seed with assignment inbetween', parser, '.Random.seed <- 17\nx <- 7 \nrunif(1)', 'seeded-randomness', [],
 				{ consumerCalls: 1, callsWithAssignmentProducers: 1, callsWithFunctionProducers: 0, callsWithNonConstantProducers: 0, callsWithOtherBranchProducers: 0 });
 			assertLinter('set .Random.seed reverse', parser, '17 -> .Random.seed\nrunif(1)', 'seeded-randomness', [],

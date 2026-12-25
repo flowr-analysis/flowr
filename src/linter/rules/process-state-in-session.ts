@@ -25,9 +25,10 @@ import { at, builtInOf } from '../linter-util';
 import { FunctionSemantics } from '../../dataflow/fn/function-semantics';
 import { uniqueArray } from '../../util/collections/arrays';
 import { accessedFieldName } from '../../dataflow/internal/linker';
-import { formalNames, isWithin, projectNodes } from './cmd-check/cmd-check-util';
+import { projectNodes } from './cmd-check/cmd-check-util';
 import { globalAssignment, superAssignmentTarget, targetVariable } from './cmd-check/global-environment-modification';
 import { Record } from '../../util/record';
+import { CallSites } from '../../dataflow/fn/call-sites';
 
 /** Ways per-session code changes process-wide state: `<<-` and `assign` to globals, `assignInNamespace`, setters like `options`, top-level reactive values, cache keys missing session values, and `addResourcePath` */
 export enum ProcessStateChange {
@@ -114,7 +115,7 @@ function readPath(symbol: RSymbol<ParentInformation>, idMap: AstIdMap): string {
 
 /** session values (parameters, reactive state, globals and settings a session writes) an expression reads, as paths; definitions are followed */
 function sessionDependence(graph: DataflowGraph, idMap: AstIdMap, sessions: readonly NodeId[], stateCreators: ReadonlySet<BrandedIdentifier>, writtenGlobals: ReadonlySet<BrandedIdentifier>, changedSettings: ReadonlySet<BrandedIdentifier>) {
-	const inSession = (id: NodeId) => sessions.some(s => isWithin(id, s, idMap));
+	const inSession = (id: NodeId) => sessions.some(s => RNode.isWithin(id, s, idMap));
 	function isSessionValue(def: NodeId): boolean {
 		const node = idMap.get(def);
 		const param = RParameter.is(node) ? node : node && parentOf(node, idMap);
@@ -124,7 +125,7 @@ function sessionDependence(graph: DataflowGraph, idMap: AstIdMap, sessions: read
 	const byName = Dataflow.definitionsByName(graph);
 	const inScope = (symbol: RSymbol<ParentInformation>): NodeId[] => byName.get(Identifier.getName(symbol.content)).filter(d => {
 		const scope = RNode.strictlyEnclosingFunction(d, idMap);
-		return scope === undefined || isWithin(symbol.info.id, scope, idMap);
+		return scope === undefined || RNode.isWithin(symbol.info.id, scope, idMap);
 	});
 	const expanded = new Map<NodeId, ReadonlySet<string>>();
 	function ofDefinition(def: NodeId): ReadonlySet<string> {
@@ -194,7 +195,7 @@ function cacheWrite(node: Node, graph: DataflowGraph, idMap: AstIdMap, inSession
 		if(!RFunctionCall.is(memo) || (!direct && inSession(memo.info.id) && !sharedCache(argumentValue(memo, 'cache'), graph, idMap, inSession, false))) {
 			return undefined;
 		}
-		const wrapped = argValue(memo.arguments[0]);
+		const wrapped = argValue(RArgument.findNamed(memo.arguments, 'f') ?? memo.arguments.find(RArgument.isUnnamed) ?? EmptyArgument);
 		const fn = RSymbol.is(wrapped) ? Dataflow.targetsOf(graph, wrapped.info.id, EdgeType.Reads).map(d => assigned(d, graph, idMap)).find(RFunctionDefinition.is) : wrapped;
 		const args = direct ? memo.arguments.slice(1) : node.arguments;
 		const omitted = new Set<BrandedIdentifier>();
@@ -203,7 +204,7 @@ function cacheWrite(node: Node, graph: DataflowGraph, idMap: AstIdMap, inSession
 				omitted.add(n.content.str);
 			}
 		});
-		const left = [...FunctionSemantics.call.match.toNames(args, RFunctionDefinition.is(fn) ? formalNames(fn) : [])].filter(([p]) => omitted.has(p)).map(([, a]) => a);
+		const left = [...FunctionSemantics.call.match.toNames(args, RFunctionDefinition.is(fn) ? CallSites.formals(fn) : [])].filter(([p]) => omitted.has(p)).map(([, a]) => a);
 		return {
 			name:  Identifier.getName(node.functionName.content),
 			value: [RFunctionDefinition.is(fn) ? fn.body : undefined, ...left.map(a => a.value)],
@@ -223,8 +224,8 @@ export const PROCESS_STATE_IN_SESSION = {
 		const ast = await data.normalize();
 		const idMap = ast.idMap;
 		const nodes = projectNodes(ast);
-		const sessions = nodes.filter(n => RFunctionDefinition.is(n) && config.sessionSignatures.some(sig => sig.every(p => formalNames(n).includes(p)))).map(n => n.info.id);
-		const inSession = (node: Node): boolean => sessions.some(s => isWithin(node.info.id, s, idMap));
+		const sessions = nodes.filter(n => RFunctionDefinition.is(n) && config.sessionSignatures.some(sig => sig.every(p => CallSites.formals(n).includes(p)))).map(n => n.info.id);
+		const inSession = (node: Node): boolean => sessions.some(s => RNode.isWithin(node.info.id, s, idMap));
 		const shared = topLevelOf(nodes, idMap, config.sharedState);
 		const scopes = new Map<NodeId, ReadonlySet<string>>();
 		const results: ProcessStateInSessionResult[] = [];
@@ -240,7 +241,7 @@ export const PROCESS_STATE_IN_SESSION = {
 				continue;
 			}
 			const global = fn === 'assign' ? globalAssignment(vertex, df, idMap, data.inspectContext()) : undefined;
-			if(Record.has(config.settings, fn) && node.arguments.length > 0 && !restoredOnExit(node, fn, idMap)) {
+			if(Record.has(config.settings, fn) && node.arguments.length > 0 && !(fn === 'options' && node.arguments.every(a => RString.is(RArgument.unnamedValueOf(a)))) && !restoredOnExit(node, fn, idMap)) {
 				add(node, ProcessStateChange.ProcessSetting, fn, config.settings[fn]);
 			} else if(fn === 'assignInNamespace' || fn === 'assignInMyNamespace') {
 				add(node, ProcessStateChange.NamespacePatch, fn, 'pass the changed behavior as an argument instead of patching the namespace');

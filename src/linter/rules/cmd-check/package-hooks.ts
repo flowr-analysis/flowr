@@ -19,8 +19,9 @@ import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { isExportedInInfo } from '../../../project/plugins/file-plugins/files/flowr-namespace-file';
 import { builtInOf, callsBuiltIn } from '../../linter-util';
 import type { DataflowGraph } from '../../../dataflow/graph/graph';
-import { at, printer, type CmdCheckResult, formalNames, packageInfo, topLevelDefinitions } from './cmd-check-util';
+import { at, printer, type CmdCheckResult, packageInfo, topLevelDefinitions } from './cmd-check-util';
 import { Record } from '../../../util/record';
+import { CallSites } from '../../../dataflow/fn/call-sites';
 
 /** what is wrong with a package hook */
 export type PackageHookIssue =
@@ -173,7 +174,7 @@ export const PACKAGE_HOOKS = {
 			} else if(hook === '.Last.lib' && pkg.namespace !== undefined && isExportedInInfo(hook, pkg.namespace) === false) {
 				report('unexported', '.Last.lib will not be used unless it is exported, use .onDetach or .onUnload instead');
 			}
-			const formals = formalNames(def);
+			const formals = CallSites.formals(def);
 			if(StartupHooks.has(hook) && !formals.includes('...') && (formals.length !== 2 || !formals[0].startsWith('lib') || !formals[1].startsWith('pkg'))) {
 				report('arguments', `${hook} has the argument list (${formals.join(', ')}) but package startup functions should have two arguments with names starting with 'lib' and 'pkg', respectively`);
 			} else if(DetachHooks.has(hook) && !formals.includes('...') && (formals.length !== 1 || !formals[0].startsWith('lib'))) {

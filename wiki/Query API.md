@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-09, 12:30:54 UTC (v2.17.23, R v4.6.2), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-24, 12:37:59 UTC (v2.17.23, R v4.6.2), do not edit directly._
 
 This page briefly summarizes flowR's query API, represented by the executeQueries function in [`./src/queries/query.ts`](https://github.com/flowr-analysis/flowr/tree/main/src/queries/query.ts).
 Please see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page for more information on how to access this API.
@@ -15,7 +15,7 @@ Pass it a list of queries, and it answers with a record of the results by query 
 Queries of the same type run together, and a failing query type is reported as an error without affecting the others:
 
 ```ts
-const results = await analyzer.query([{ type: 'id-map' }, { type: 'dataflow' }]);
+const results = await analyzer.query([{ type: 'normalized-ast' }, { type: 'dataflow' }]);
 const graph = results.dataflow.graph;
 ```
 
@@ -38,8 +38,6 @@ We support the following **active** queries (which we refer to as a `query`):
 
 1. [Abstract Interpretation Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Abstract-Interpretation) (`absint`):\
     Returns the abstract values inferred for every expression or at specific locations.
-1. [Aliases Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Aliases) (`aliases`):\
-    Returns all aliases of a given identifier.
 1. [Ambient Access Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Ambient-Access) (`ambient-access`):\
     What code reads and writes of the global state
 1. [Call-Context Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Call-Context) (`call-context`):\
@@ -56,42 +54,24 @@ We support the following **active** queries (which we refer to as a `query`):
     Provides the control-flow of the program.
 1. [Data Columns Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Data-Columns) (`data-columns`):\
     Returns the columns of a data frame that can be written at a position, as an editor offers them to complete.
-1. [Dataflow Cluster Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Dataflow-Cluster) (`dataflow-cluster`):\
-    Calculates and returns all the clusters present in the dataflow graph.
-1. [Dataflow Lens Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Dataflow-Lens) (`dataflow-lens`):\
-    Returns a simplified view on the dataflow graph, reduced to definitions, uses, and calls.
 1. [Dataflow Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Dataflow) (`dataflow`):\
     Returns the dataflow graph of the given code.
 1. [Dependencies Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Dependencies) (`dependencies`):\
     Returns all direct dependencies (in- and outputs) of a given R script
-1. [Dice Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Dice) (`dice`):\
-    Reduces the code to the parts that carry information from a given start point to a given end point.
 1. [Does-Call Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Does-Call) (`does-call`):\
     Checks whether a function calls another function matching given constraints.
 1. [Files Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Files) (`files`):\
     Returns the files matching the given criteria.
-1. [Function Info Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Function-Info) (`function-info`):\
-    Reports where a function name comes from: which packages export it, their signature, and whether flowR itself has a built-in definition for it.
 1. [Guess Dependency Versions Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Guess-Dependency-Versions) (`guess-dep-versions`):\
     Guesses the version range each dependency must have, from declared constraints and actual code usage.
 1. [Happens-Before Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Happens-Before) (`happens-before`):\
     Check whether one normalized AST node happens before another in the CFG.
-1. [Id-Map Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Id-Map) (`id-map`):\
-    Returns the id-map of the normalized AST of the given code.
 1. [Input Sources Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Input-Sources) (`input-sources`):\
     Classify the input sources of function calls
-1. [Inspect Argument Roles Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Inspect-Argument-Roles) (`inspect-fn-props`):\
-    Determine what functions and their formals do
 1. [Inspect Entity Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Inspect-Entity) (`inspect-entity`):\
     Lists the plots and tables the code builds and what each of them shows.
-1. [Inspect Exceptions of Functions Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Inspect-Exceptions-of-Functions) (`inspect-exception`):\
-    Determine whether functions throw exceptions (known to flowR)
-1. [Inspect Function Guards Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Inspect-Function-Guards) (`inspect-fn-guards`):\
-    Infer what functions ask of the calls they return from
-1. [Inspect Higher-Order Functions Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Inspect-Higher-Order-Functions) (`inspect-higher-order`):\
-    Determine whether functions are higher-order functions
-1. [Inspect Recursive Functions Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Inspect-Recursive-Functions) (`inspect-recursion`):\
-    Determine whether functions are recursive
+1. [Inspect Function Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Inspect-Function) (`inspect-function`):\
+    Reports what flowR knows about the functions of a program: recursion, higher-order functions, exceptions, what they and their formals do, and what they ask of their calls.
 1. [Linter Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Linter) (`linter`):\
     Lints a given R script for common issues.
 1. [Location Map Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Location-Map) (`location-map`):\
@@ -102,8 +82,6 @@ We support the following **active** queries (which we refer to as a `query`):
     Retrieve the origin of a variable, function call, ...
 1. [Project Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Project) (`project`):\
     Returns information about the analyzed project
-1. [Provenance Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Provenance) (`provenance`):\
-    Calculate the provenance of a given variable, optionally restricted to its enveloping fdef
 1. [Resolve Value Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Resolve-Value) (`resolve-value`):\
     Provides access to flowR's value tracking (which is configurable)
 1. [Search Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Search) (`search`):\
@@ -114,6 +92,24 @@ We support the following **active** queries (which we refer to as a `query`):
     Slice the dataflow graph reducing the code to just the parts relevant for the given criteria (backward and forward).
 1. [Taint Analysis Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Taint-Analysis) (`taint`):\
     Returns the taint values inferred for every expression.
+
+The following types are **aliases**, kept so that existing requests go on working. They are no queries of their own, but run another query with fixed settings
+and report only the part these ask for, in the format they always had. Use the query on the right for new code:
+
+| Alias | Only another name for |
+|---|---|
+| `dataflow-lens` | [Dataflow Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Dataflow): `{"type":"dataflow","simplified":true}` |
+| `id-map` | [Normalized AST Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Normalized-AST): `{"type":"normalized-ast"}`, only its `idMap` |
+| `dataflow-cluster` | [Dataflow Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Dataflow): `{"type":"dataflow","clusters":true}` |
+| `provenance` | [Static Slice Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Static-Slice): `{"type":"static-slice","provenance":true,"noReconstruction":true}`, for one `criterion`, only the ids, and `withinFunction` is called `restrictFdef` |
+| `inspect-exception` | [Inspect Function Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Inspect-Function): `{"type":"inspect-function","report":["exceptions"]}` |
+| `inspect-higher-order` | [Inspect Function Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Inspect-Function): `{"type":"inspect-function","report":["higher-order"]}` |
+| `inspect-recursion` | [Inspect Function Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Inspect-Function): `{"type":"inspect-function","report":["recursive"]}` |
+| `inspect-fn-props` | [Inspect Function Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Inspect-Function): `{"type":"inspect-function","report":["props"]}` |
+| `inspect-fn-guards` | [Inspect Function Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Inspect-Function): `{"type":"inspect-function","report":["guards"]}` |
+| `dice` | [Static Slice Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Static-Slice): `{"type":"static-slice"}`, between `from` and its `criteria`, here called `to` |
+| `function-info` | [Signature Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Signature): `{"type":"signature","origins":true}`, for one `function`, here called `name` |
+| `aliases` | [Origin Query](https://github.com/flowr-analysis/flowr/wiki/%5BQuery%5D-Origin): `{"type":"origin","direction":"forward"}`, for several elements at once, given as `criteria` (answered with locations) or as `id` |
 
 Similarly, we support the following **virtual** queries: 
 
@@ -213,10 +209,12 @@ Valid item types:
                     Only allows: 'call-graph'
                 - **expandLibraryInternals** [optional] _Expand library/built-in leaf calls into their internal callees via the signature database (default false)._ (boolean)
                 - **reportUnreachable** [optional] _Also report the calls that top-level execution never reaches (default false)._ (boolean)
-            - _The dataflow query simply returns the dataflow graph, there is no need to pass it multiple times!_ (object)
+            - _Returns the dataflow graph, on request with a simplified view on it and its clusters. There is no need to pass it multiple times!_ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'dataflow'
                 - **environments** [optional] _Whether to include the environments of the vertices and function definitions (default: true). They make up most of the answer, so leave them out if only the graph itself is of interest._ (boolean)
+                - **simplified** [optional] _Also return the graph reduced to definitions, uses, and calls, which is easier to read (default: false)._ (boolean)
+                - **clusters** [optional] _Also return the connected parts of the graph (default: false)._ (boolean)
             - _Either returns all function definitions alongside whether they are recursive, or just those matching the filters._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'does-call'
@@ -224,7 +222,7 @@ Valid item types:
                 - **call** [required] _The function from which calls are being made. This is a slicing criterion that resolves to a function definition node._ (string)
                 - **calls** [required] _The constraints on which functions are being called. This can be a combination of name-based or id-based constraints, combined with logical operators (and, or, one-of)._ (object)
                 - **expandLibraryInternals** [optional] _Expand a reached library/built-in leaf call into its internal callees via the signature database and match constraints against those too (default false)._ (boolean)
-            - _The dataflow-lens query returns a simplified view on the dataflow graph_ (object)
+            - _Alias of @dataflow with {"simplified":true}._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'dataflow-lens'
             - _The abstract interpretation query retrieves inferred abstract values_ (object)
@@ -251,13 +249,13 @@ Valid item types:
                     - (string)
                         Only allows: 'description', 'namespace', 'news', 'vignette', 'test', 'install', 'data', 'documentation', 'license', 'virtual-env', 'manifest', 'startup', 'environment', 'source', 'other'
                 - **matchesPathRegex** [optional] _An optional regular expression to match the file paths against._ (string)
-            - _The id map query retrieves the id map from the normalized AST._ (object)
+            - _Alias of @normalized-ast, only its `idMap`._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'id-map'
             - _The normalized AST query simply returns the normalized AST, there is no need to pass it multiple times!_ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'normalized-ast'
-            - _The cluster query calculates and returns all clusters in the dataflow graph._ (object)
+            - _Alias of @dataflow with {"clusters":true}._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'dataflow-cluster'
             - _Slice query used to slice the dataflow graph_ (object)
@@ -268,6 +266,11 @@ Valid item types:
                     - (string)
                 - **direction** [optional] _The direction to slice in. Defaults to backward slicing if unset._ (string)
                     Only allows: 'backward', 'forward'
+                - **from** [optional] _Keep only what lies on a path from these criteria to the `criteria` (a dice), which fixes the direction._ (array)
+                Valid item types:
+                    - (string)
+                - **provenance** [optional] _Only follow the dataflow back: cheaper and coarser than a slice, as it neither tells the calls of a function apart nor follows into the functions called._ (boolean)
+                - **withinFunction** [optional] _With `provenance`, stop at the function definition the criterion is in._ (boolean)
                 - **removal** [optional] _Compute the removal slice instead: the code that only exists for the criteria, which can go while the rest keeps working. The result holds the removed statements, the reconstruction the program without them._ (boolean)
                 - **name** [optional] _What to call this slice: the results are keyed by it instead of by the serialized query._ (string)
                 - **noReconstruction** [optional] _Do not reconstruct the slice into readable code._ (boolean)
@@ -280,14 +283,14 @@ Valid item types:
                     - (boolean)
                     - (string)
                         Only allows: 'banner'
-                - **includeCallees** [optional] _If set (and slicing backward), continue the slice past a function-definition boundary, also including the definition's binding and call sites._ (boolean)
+                - **includeCallees** [optional] _If set (and slicing backward), continue the slice past a function-definition boundary, also including the definition's binding and call sites, if the callers can influence what the slice holds or it has a side effect like printing._ (boolean)
                 - **perFile** [optional] _Reconstruct the slice as the project's files, reported in `reconstruct.files` in loading order with their paths, instead of only the entry file._ (boolean)
                 - **reportPackages** [optional] _Also report the packages the slice calls into, i.e. what this selection needs installed rather than what the whole program loads._ (boolean)
-            - _Provenance query definition_ (object)
+            - _Alias of @static-slice with {"provenance":true,"noReconstruction":true}, for one `criterion`, only the ids, and `withinFunction` is called `restrictFdef`._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'provenance'
-                - **criterion** [required] _The slicing criterion to use._ (string)
-                - **restrictFdef** [optional] _Whether to stop on fdef boundaries._ (boolean)
+                - **criterion** [required] _The slicing criterion to use, the only one of the `criteria`._ (string)
+                - **restrictFdef** [optional] _With `provenance`, stop at the function definition the criterion is in._ (boolean)
             - _Input Sources query definition_ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'input-sources'
@@ -561,59 +564,88 @@ Valid item types:
                     Only allows: 'happens-before'
                 - **a** [required] _The first slicing criterion._ (string)
                 - **b** [required] _The second slicing criterion._ (string)
-            - _Query to inspect which functions throw exceptions._ (object)
+            - _Returns what flowR knows about the function definitions of the program (recursion, higher-order functions, exceptions, properties, and what they ask of their calls), for all of them or just those matching the filter._ (object)
+                - **type** [required] _The type of the query._ (string)
+                    Only allows: 'inspect-function'
+                - **report** [optional] _What to report about each function, everything if left out._ (array)
+                Valid item types:
+                    - (string)
+                        Only allows: 'recursive', 'higher-order', 'exceptions', 'props', 'guards'
+                - **filter** [optional] _If given, only function definitions that match one of the given slicing criteria are considered. Each criterion can be either `line:column`, `line@variable-name`, or `$id`, where the latter directly specifies the node id of the function definition to be considered._ (array)
+                Valid item types:
+                    - [required] (string)
+                - **formals** [optional] _For `props` and `guards`, keep only what is said about the formals written as one of these names._ (array)
+                Valid item types:
+                    - (string)
+                - **natives** [optional] _For `props` and `guards`, the native routines of the analyzed package (as the signature database records them), whose purity, concurrency, and contracts the calls to them inherit._ (array)
+                Valid item types:
+                    - (object)
+                - **maxDepth** [optional] _For `props`, how far a value is followed back through names and calls when deciding what a formal stands for (default 6)._ (number)
+                - **only** [optional] _For `props`, infer only what the formals do, or only what the function itself does; both are inferred when this is left out._ (string)
+                    Only allows: 'arguments', 'function'
+                - **props** [optional] _For `props`, keep only these properties, named as the ArgProp/CallProp/SemanticCallTag members they are._ (array)
+                Valid item types:
+                    - (string)
+                        Only allows: 'Forced', 'NoDefault', 'Alias', 'Value', 'Shape', 'Flag', 'Resource', 'Written', 'Nse', 'Callee', 'Presence', 'Bounds', 'Atomic', 'Handle', 'Lazy', 'Injectable', 'Deparsed', 'Optional', 'Required', 'Guarded', 'Pure', 'MayPure', 'Throws', 'Invisible', 'Generic', 'Method', 'Scope', 'NonDet', 'Ambient', 'Configures', 'Ffi', 'Lang', 'Strict', 'Concurrent', 'Primitive', 'Random', 'File', 'TempFile', 'Network', 'Process', 'User', 'Interactive', 'CommandLine', 'Glob', 'Graphics', 'Console', 'Database', 'Opens', 'Closes', 'Reads', 'Writes', 'Prints', 'Narrows', 'Edits', 'Statistics', 'Transforms', 'Deprecated', 'Eval', 'Html', 'JavaScript', 'LoadsPackage', 'AttachesPackage', 'ChecksPackage', 'DetachesPackage', 'Declares', 'Frames', 'AsksExistence', 'GetsIfPresent', 'ListsNames', 'ShowsValue', 'SetDifference', 'EndsDocument', 'RecordsPlot', 'SetsParentEnv', 'DrawsPoints', 'DrawsLines', 'DrawsBars', 'DrawsAreas', 'DrawsDistribution', 'DrawsTiles', 'DrawsPie', 'DrawsMap', 'DrawsText', 'MapsAesthetics', 'ArrangesPlots', 'BuildsTable', 'ContinuousScale', 'DiscreteScale'
+                - **kind** [optional] _For `guards`, keep only the conditions the function checks itself, or only those R checks for it._ (string)
+                    Only allows: 'explicit', 'implicit'
+                - **onlyPure** [optional] _For `guards`, keep only the conditions failing before any side effect._ (boolean)
+                - **builtIns** [optional] _For `guards`, also state what these functions of R ask for, written `name` or `pkg::name`._ (array)
+                Valid item types:
+                    - (string)
+            - _Alias of @inspect-function with {"report":["exceptions"]}._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'inspect-exception'
                 - **filter** [optional] _If given, only function definitions that match one of the given slicing criteria are considered. Each criterion can be either `line:column`, `line@variable-name`, or `$id`, where the latter directly specifies the node id of the function definition to be considered._ (array)
                 Valid item types:
                     - [required] (string)
-            - _Either returns all function definitions alongside whether they are higher-order functions, or just those matching the filters._ (object)
+            - _Alias of @inspect-function with {"report":["higher-order"]}._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'inspect-higher-order'
                 - **filter** [optional] _If given, only function definitions that match one of the given slicing criteria are considered. Each criterion can be either `line:column`, `line@variable-name`, or `$id`, where the latter directly specifies the node id of the function definition to be considered._ (array)
                 Valid item types:
                     - [required] (string)
-            - _Either returns all function definitions alongside whether they are recursive, or just those matching the filters._ (object)
+            - _Alias of @inspect-function with {"report":["recursive"]}._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'inspect-recursion'
                 - **filter** [optional] _If given, only function definitions that match one of the given slicing criteria are considered. Each criterion can be either `line:column`, `line@variable-name`, or `$id`, where the latter directly specifies the node id of the function definition to be considered._ (array)
                 Valid item types:
                     - [required] (string)
-            - _Either returns all function definitions alongside what they and their formals do, or just those matching the filters._ (object)
+            - _Alias of @inspect-function with {"report":["props"]}._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'inspect-fn-props'
                 - **filter** [optional] _If given, only function definitions that match one of the given slicing criteria are considered. Each criterion can be either `line:column`, `line@variable-name`, or `$id`, where the latter directly specifies the node id of the function definition to be considered._ (array)
                 Valid item types:
                     - [required] (string)
-                - **natives** [optional] _The native routines of the analyzed package (as the signature database records them), whose purity and concurrency the calls to them inherit._ (array)
+                - **natives** [optional] _For `props` and `guards`, the native routines of the analyzed package (as the signature database records them), whose purity, concurrency, and contracts the calls to them inherit._ (array)
                 Valid item types:
                     - (object)
-                - **maxDepth** [optional] _How far a value is followed back through names and calls when deciding what a formal stands for (default 6)._ (number)
-                - **only** [optional] _Infer only what the formals do, or only what the function itself does; both are inferred when this is left out._ (string)
+                - **maxDepth** [optional] _For `props`, how far a value is followed back through names and calls when deciding what a formal stands for (default 6)._ (number)
+                - **only** [optional] _For `props`, infer only what the formals do, or only what the function itself does; both are inferred when this is left out._ (string)
                     Only allows: 'arguments', 'function'
-                - **formals** [optional] _Keep only the formals written as one of these names._ (array)
+                - **formals** [optional] _For `props` and `guards`, keep only what is said about the formals written as one of these names._ (array)
                 Valid item types:
                     - (string)
-                - **props** [optional] _Keep only these properties, named as the ArgProp/CallProp/SemanticCallTag members they are._ (array)
+                - **props** [optional] _For `props`, keep only these properties, named as the ArgProp/CallProp/SemanticCallTag members they are._ (array)
                 Valid item types:
                     - (string)
                         Only allows: 'Forced', 'NoDefault', 'Alias', 'Value', 'Shape', 'Flag', 'Resource', 'Written', 'Nse', 'Callee', 'Presence', 'Bounds', 'Atomic', 'Handle', 'Lazy', 'Injectable', 'Deparsed', 'Optional', 'Required', 'Guarded', 'Pure', 'MayPure', 'Throws', 'Invisible', 'Generic', 'Method', 'Scope', 'NonDet', 'Ambient', 'Configures', 'Ffi', 'Lang', 'Strict', 'Concurrent', 'Primitive', 'Random', 'File', 'TempFile', 'Network', 'Process', 'User', 'Interactive', 'CommandLine', 'Glob', 'Graphics', 'Console', 'Database', 'Opens', 'Closes', 'Reads', 'Writes', 'Prints', 'Narrows', 'Edits', 'Statistics', 'Transforms', 'Deprecated', 'Eval', 'Html', 'JavaScript', 'LoadsPackage', 'AttachesPackage', 'ChecksPackage', 'DetachesPackage', 'Declares', 'Frames', 'AsksExistence', 'GetsIfPresent', 'ListsNames', 'ShowsValue', 'SetDifference', 'EndsDocument', 'RecordsPlot', 'SetsParentEnv', 'DrawsPoints', 'DrawsLines', 'DrawsBars', 'DrawsAreas', 'DrawsDistribution', 'DrawsTiles', 'DrawsPie', 'DrawsMap', 'DrawsText', 'MapsAesthetics', 'ArrangesPlots', 'BuildsTable', 'ContinuousScale', 'DiscreteScale'
-            - _Returns what function definitions ask of the calls they return from, for all of them or just those matching the filter._ (object)
+            - _Alias of @inspect-function with {"report":["guards"]}._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'inspect-fn-guards'
                 - **filter** [optional] _If given, only function definitions that match one of the given slicing criteria are considered. Each criterion can be either `line:column`, `line@variable-name`, or `$id`, where the latter directly specifies the node id of the function definition to be considered._ (array)
                 Valid item types:
                     - [required] (string)
-                - **kind** [optional] _Keep only the conditions the function checks itself, or only those R checks for it._ (string)
+                - **kind** [optional] _For `guards`, keep only the conditions the function checks itself, or only those R checks for it._ (string)
                     Only allows: 'explicit', 'implicit'
-                - **onlyPure** [optional] _Keep only the conditions failing before any side effect._ (boolean)
-                - **formals** [optional] _Keep only what is said about the formals written as one of these names._ (array)
+                - **onlyPure** [optional] _For `guards`, keep only the conditions failing before any side effect._ (boolean)
+                - **formals** [optional] _For `props` and `guards`, keep only what is said about the formals written as one of these names._ (array)
                 Valid item types:
                     - (string)
-                - **builtIns** [optional] _Also state what these functions of R ask for, written `name` or `pkg::name`._ (array)
+                - **builtIns** [optional] _For `guards`, also state what these functions of R ask for, written `name` or `pkg::name`._ (array)
                 Valid item types:
                     - (string)
-                - **natives** [optional] _The native routines of the analyzed package (as the signature database records them), whose contracts the calls to them inherit._ (array)
+                - **natives** [optional] _For `props` and `guards`, the native routines of the analyzed package (as the signature database records them), whose purity, concurrency, and contracts the calls to them inherit._ (array)
                 Valid item types:
                     - (object)
             - _What code reads and writes of the global state (options, environment variables, devices, ...)._ (object)
@@ -648,10 +680,16 @@ Valid item types:
                 - **flowr** [optional] _A spec over flowR's own built-in view: name(arg, [role], name[role], *) [prop], e.g. p*([alias]) [invisible]._ (string)
                 - **callGraph** [optional] _For a single function, also render its transitive call graph as a mermaid.live link (`--cg`)._ (boolean)
                 - **callGraphMaxNodes** [optional] _How many nodes the rendered call graph may hold before the expansion stops (default 300, `--cg-max <n>`)._ (number)
-            - _Returns where the value of a node comes from, as the origins it reads from._ (object)
+                - **origins** [optional] _Answer where the function comes from instead: every package exporting the name and the definitions flowR has built in (`--origins`)._ (boolean)
+                - **packages** [optional] _With `origins`, only consider these packages, every exporting package when omitted._ (array)
+                Valid item types:
+                    - (string)
+            - _Returns where the value of a node comes from, as the origins it reads from, or forward, where it lives on._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'origin'
                 - **criterion** [required] _The slicing criterion of the node whose origin to find._ (string)
+                - **direction** [optional] _`backward` (default) asks where the value comes from, `forward` for its aliases, everything that later holds the same value._ (string)
+                    Only allows: 'backward', 'forward'
             - _The linter query lints for the given set of rules and returns the result._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'linter'
@@ -669,13 +707,13 @@ Valid item types:
                 Valid item types:
                     - (string)
                         Only allows: 'bug', 'deprecated', 'documentation', 'experimental', 'performance', 'robustness', 'rver3', 'rver4', 'readability', 'reproducibility', 'security', 'shiny', 'smell', 'style', 'usability', 'cmd-check', 'quickfix'
-            - _Dice query: selects only paths from the given start nodes that reach the given end nodes._ (object)
+            - _Alias of @static-slice, between `from` and its `criteria`, here called `to`._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'dice'
-                - **from** [required] _Slicing criteria for the start of the dice (forward slice seeds)._ (array)
+                - **from** [required] _Keep only what lies on a path from these criteria to the `criteria` (a dice), which fixes the direction._ (array)
                 Valid item types:
                     - (string)
-                - **to** [required] _Slicing criteria for the end of the dice (backward slice seeds)._ (array)
+                - **to** [required] _The slicing criteria to use._ (array)
                 Valid item types:
                     - (string)
                 - **name** [optional] _What to call this slice: the results are keyed by it instead of by the serialized query._ (string)
@@ -689,7 +727,7 @@ Valid item types:
                     - (boolean)
                     - (string)
                         Only allows: 'banner'
-                - **includeCallees** [optional] _If set (and slicing backward), continue the slice past a function-definition boundary, also including the definition's binding and call sites._ (boolean)
+                - **includeCallees** [optional] _If set (and slicing backward), continue the slice past a function-definition boundary, also including the definition's binding and call sites, if the callers can influence what the slice holds or it has a side effect like printing._ (boolean)
                 - **perFile** [optional] _Reconstruct the slice as the project's files, reported in `reconstruct.files` in loading order with their paths, instead of only the entry file._ (boolean)
                 - **reportPackages** [optional] _Also report the packages the slice calls into, i.e. what this selection needs installed rather than what the whole program loads._ (boolean)
             - _Guesses the possible version range of every dependency from declared constraints and signature-database usage._ (object)
@@ -711,11 +749,11 @@ Valid item types:
                         Only allows: 'newest', 'oldest'
                     - **prefer** [optional] _A version to prefer per dependency when it survives the constraints._ (object)
                     - **limit** [optional] _Cap the number of version combinations considered. Combinations whose versions cannot be loaded together are skipped, so fewer assignments may come out._ (number)
-            - _Reports which packages export a function name, its signature/details in each, and whether flowR itself carries a built-in definition for it._ (object)
+            - _Alias of @signature with {"origins":true}, for one `function`, here called `name`._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'function-info'
                 - **name** [required] _The bare function/symbol name to look up._ (string)
-                - **packages** [optional] _Restrict the package list to these names; every exporting package is considered when omitted._ (array)
+                - **packages** [optional] _With `origins`, only consider these packages, every exporting package when omitted._ (array)
                 Valid item types:
                     - (string)
             - _Finds code clones with a configurable selection of algorithms (AST, token, and fingerprint based)._ (object)
@@ -770,15 +808,16 @@ Valid item types:
                 Valid item types:
                     - (string)
                 - **file** [optional] _The file the positions are in, if the analysis holds more than one._ (string)
-            - _The alias query returns all aliases of the identifiers given as slicing criteria or node ids._ (object)
+            - _Alias of @origin with {"direction":"forward"}, for several elements at once, given as `criteria` (answered with locations) or as `id`._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'aliases'
-                - **criteria** [optional] _The slicing criteria of the nodes we want to find the alias for._ (array)
+                - **criteria** [optional] _The slicing criteria of the nodes we want to find the alias for, answered with locations._ (array)
                 Valid item types:
                     - (string)
-                - **id** [optional] _The NodeId of the nodes we want to find the alias for._ (array)
+                - **id** [optional] _The NodeId of the nodes we want to find the alias for, answered with ids._ (array)
                 Valid item types:
                     - (number)
+                    - (string)
             - _Checks whether the cells of a notebook run in a given order, lists the orders they run in, and which cells a change affects._ (object)
                 - **type** [required] _The type of the query._ (string)
                     Only allows: 'cell-order'

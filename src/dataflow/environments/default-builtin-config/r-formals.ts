@@ -3,6 +3,7 @@ import { Identifier, PkgName, type BrandedIdentifier } from '../identifier';
 import { ArgProp, type ArgProps, type FnSig } from '../built-in-props';
 import { RFormals } from '../../../data/r-formals.generated';
 import { Record } from '../../../util/record';
+import { getOrSet } from '../../../util/collections/defaultmap';
 
 /** The formals R renamed or flowR names differently, as `package::name -> stated formal -> formal of R`, so the roles stated for it stay on it. */
 const Renamed: Readonly<Record<string, Readonly<Record<string, string>>>> = {
@@ -97,7 +98,7 @@ export function markFormals(definitions: BuiltInDefinitions): BuiltInDefinitions
 		const groups = new Map<string | undefined, Identifier[]>();
 		for(const id of def.names as readonly Identifier[]) {
 			const key = markedFormalsOf(ofR.get(id) ?? id)?.join(',');
-			groups.set(key, [...groups.get(key) ?? [], id]);
+			getOrSet(groups, key, () => []).push(id);
 		}
 		if(groups.size === 1 && groups.has(undefined)) {
 			return [def];

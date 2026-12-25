@@ -14,6 +14,7 @@ import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-f
 import { RSymbol } from '../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 import { ArgProp, CallProp } from '../../dataflow/environments/built-in-props';
+import { BuiltInProcName } from '../../dataflow/environments/built-in-proc-name';
 import { DotsParameterName } from '../../util/arg-matching';
 import { isNotUndefined } from '../../util/assert';
 import { ReachSummaries } from '../../util/fixpoint';
@@ -50,6 +51,7 @@ export class UnusedDefaults {
 		return defaults.length > 0 && this.looksUpDefaults(fn) ? defaults.map(p => p.defaultValue.info.id) : [];
 	});
 	private readonly given:    DefaultMap<NodeId, Map<NodeId, ReadonlySet<NodeId>>> = new DefaultMap(() => new Map<NodeId, ReadonlySet<NodeId>>());
+	private readonly unusedOf: DefaultMap<NodeId, ReadonlyMap<NodeId, EdgeType>> = new DefaultMap(call => this.unusedEdgesOfCall(call));
 	/** whether a function or one it calls works with the code of functions */
 	private readonly reflects: ReachSummaries<NodeId, boolean>;
 
@@ -91,10 +93,12 @@ export class UnusedDefaults {
 	/** The edges of `current` only there for defaults the slice does not need (so far): from a parameter to its default, and from a call to what the defaults it never evaluates read. */
 	public unusedEdges(current: NodeToSlice, vertex: DataflowGraphVertexInfo): ReadonlyMap<NodeId, EdgeType> {
 		if(DfgVertex.isFunctionCall(vertex)) {
-			return this.unusedEdgesOfCall(current.id);
+			return this.unusedOf.get(current.id);
+		} else if(this.omitted.has(current.id)) {
+			return NoEdges;
 		}
 		const fn = DfgVertex.isVariableDefinition(vertex) ? FunctionSemantics.call.sites.parameterAt(current.id, this.graph)?.[0].info.id : undefined;
-		const own = fn === undefined || this.omitted.has(current.id) ? undefined : this.defaults.get(fn).find(d => d.parameter === current.id);
+		const own = fn === undefined ? undefined : this.defaults.get(fn).find(d => d.parameter === current.id);
 		if(fn === undefined || own === undefined) {
 			return NoEdges;
 		}
@@ -141,7 +145,7 @@ export class UnusedDefaults {
 			const formals = FunctionSemantics.call.sites.formals(definition).filter(isNotUndefined);
 			const bound = FunctionSemantics.call.match.toSpec(vertex.args, Object.fromEntries(formals.map(f => [f, f])));
 			/* dots may stand for any number of arguments, only one named as the formal binds no matter what they are */
-			const dots = vertex.args.some(a => this.isDots(FunctionArgument.getReference(a)));
+			const dots = vertex.args.some(a => this.standsForMany(call, FunctionArgument.getReference(a)));
 			return new Set(defaults.values().filter(({ name }) => {
 				const given = vertex.args.find(a => FunctionArgument.getId(a) === bound.get(name)?.[0]);
 				return given !== undefined && FunctionArgument.getReference(given) !== undefined && (!dots || FunctionArgument.hasName(given, name));
@@ -149,9 +153,14 @@ export class UnusedDefaults {
 		});
 	}
 
-	private isDots(arg: NodeId | undefined): boolean {
+	/** Whether the argument is `...`, or the list `do.call(f, l)` hands on without telling what it holds. */
+	private standsForMany(call: NodeId, arg: NodeId | undefined): boolean {
 		const node = arg === undefined ? undefined : this.idMap.get(arg);
-		return RSymbol.is(node) && node.content === DotsParameterName;
+		return RSymbol.is(node) && node.content === DotsParameterName || arg !== undefined && Dataflow.sourcesOf(this.graph, call, EdgeType.Returns).some(by => {
+			const applying = this.graph.getVertex(by);
+			return DfgVertex.isFunctionCall(applying) && DfgVertex.hasOrigin(applying, BuiltInProcName.Apply)
+				&& applying.args.some(a => FunctionArgument.isNotEmpty(a) && ((FunctionArgument.getReference(a) === arg || Dataflow.hasEdge(this.graph, a.nodeId, arg, EdgeType.Reads))));
+		});
 	}
 
 	/** The defaults of `fn`, none if it may evaluate them without reading their parameter. */

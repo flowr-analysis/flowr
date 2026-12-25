@@ -198,7 +198,7 @@ export class InstanceMethods {
 			known.set(id, { declared: classDecl, members: membersGiven(call), parents: new Set(), children: new Set() });
 			/* reference classes inherit by the name of the class, R6 classes by the variable holding the generator */
 			if(classDecl.system === ClassSystem.R6) {
-				Dataflow.sourcesOf(this.graph, id, EdgeType.DefinedBy).map(v => NodeId.recoverName(v, this.graph.idMap)).forEach(v => v !== undefined && byName.get(v).push(id));
+				Dataflow.sourcesOf(this.graph, id, EdgeType.DefinedBy).map(v => NodeId.recoverBareName(v, this.graph.idMap)).forEach(v => v !== undefined && byName.get(v).push(id));
 			} else if(classDecl.name !== undefined) {
 				byName.get(classDecl.name).push(id);
 			}

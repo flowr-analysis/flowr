@@ -1,5 +1,5 @@
+import { isNotUndefined, guard  } from '../../../../util/assert';
 import { type FlowrFileProvider, FileRole, FlowrFile } from '../../../context/flowr-file';
-import { guard } from '../../../../util/assert';
 import { CellRunner } from './cell-runner';
 
 /**
@@ -118,7 +118,7 @@ export function parseSweave(raw: string): SweaveInfo {
 	for(const line of lines) {
 		lineNum++;
 		if(currentBlock) { // Inside Code Block
-			if(isEndOfCodeBlock(line)) {
+			if(line.startsWith('@')) {
 				// drop the last '\n' and push the block
 				if(currentBlock.content.endsWith('\n')) {
 					currentBlock.content = currentBlock.content.slice(0, -1);
@@ -170,7 +170,7 @@ export function parseSweave(raw: string): SweaveInfo {
 	return { content: content.join('\n'), blocks: blocks };
 }
 
-const evalWithFlagPattern = /eval\s*=\s*(TRUE|FALSE)/i;
+const evalWithFlagPattern = /\beval\s*=\s*(TRUE|FALSE|T|F)\b/i;
 
 /**
  * Parses a Sweave Code Block Start if it can find one
@@ -188,12 +188,12 @@ export function parseSweaveCodeblockStart(line: string): SweaveBlockOptions | Sw
 		const options = match[1].split(',');
 
 		let name = undefined;
-		let evalOpt = undefined;
 
 		// The first option can have no key and is then interpreted as the label of the block
 		if(!options[0].includes('=')) {
 			name = options[0].trim();
 		}
+		const labelled = options.map(o => /^\s*label\s*=\s*(.*)$/.exec(o)?.[1].trim()).find(isNotUndefined);
 
 		if(match.groups?.reuse === undefined) {
 			// this reuses!
@@ -201,20 +201,10 @@ export function parseSweaveCodeblockStart(line: string): SweaveBlockOptions | Sw
 		}
 
 		// Search for eval option
-		for(let i = name ? 1 : 0; i < options.length; i++) {
-			const opt = options[i].trim();
-			const evalMatch = opt.match(evalWithFlagPattern);
-			if(evalMatch) {
-				evalOpt = evalMatch[1].toUpperCase() === 'TRUE';
-			}
-		}
+		const flag = options.slice(name ? 1 : 0).map(o => evalWithFlagPattern.exec(o)?.[1]).findLast(isNotUndefined);
 
-		return { name, eval: evalOpt };
+		return { name: name ?? labelled, eval: flag === undefined ? undefined : /^T/i.test(flag) };
 	}
 
 	return undefined;
-}
-
-function isEndOfCodeBlock(line: string): boolean {
-	return line.startsWith('@');
 }

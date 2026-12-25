@@ -1,5 +1,5 @@
 import type { BrandedIdentifier, BrandedNamespace } from '../../dataflow/environments/identifier';
-import { type PackageSignatureSource, classOwnerIndexFor } from './reader';
+import { type PackageSignatureSource, classOwnerIndexFor, classOwnerAtVersion } from './reader';
 import { compareByCodeUnit } from '../../util/text/strings';
 import type { VersionRelease } from './sigdb-version';
 import type { LibraryExports } from './schema';
@@ -89,10 +89,7 @@ export class MemorySignatureSource implements PackageSignatureSource {
 
 	public classOwner(className: string, version?: string): BrandedNamespace | undefined {
 		if(version !== undefined) {
-			return this.packageNames().find(pkg => {
-				const lib = this.lookup(pkg, version);
-				return (lib?.s3Classes.includes(className) ?? false) || (lib?.s4Classes.includes(className) ?? false);
-			});
+			return classOwnerAtVersion(this, className, version);
 		}
 		this.classIndex ??= classOwnerIndexFor(this, this.packageNames());
 		return this.classIndex.get(className);

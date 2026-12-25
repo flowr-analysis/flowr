@@ -3,6 +3,7 @@ import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { updateNestedFunctionClosures } from './built-in-function-definition';
 import { DataflowInformation, type ExitPoint, ExitPointType, withCds } from '../../../../../info';
 import { DfgVertex } from '../../../../../graph/vertex';
+import type { DataflowGraph } from '../../../../../graph/graph';
 import { EdgeType } from '../../../../../graph/edge';
 import { processKnownFunctionCall } from '../known-call-handling';
 import { ControlFlow } from '../../../../control-flow';
@@ -16,12 +17,11 @@ import { RFunctionDefinition } from '../../../../../../r-bridge/lang-4.x/ast/mod
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { listFrame, literalListElements } from './built-in-with';
-import { bindsForSure, type EnvirResolution, envirOf, resolveArgToEnvirOrAmbiguous, routeWrittenToEnvir, unknownIfAmbiguous } from './built-in-envir-utils';
+import { bindsForSure, type EnvirResolution, envirOf, resolveArgToEnvirOrAmbiguous, resolveSymbolToEnvir, routeWrittenToEnvir, unknownIfAmbiguous } from './built-in-envir-utils';
 import type { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { linkInputs } from '../../../../linker';
 import { REnvironment, type REnvironmentInformation } from '../../../../../environments/environment';
-import { AmbientStateName } from '../../../../../environments/ambient-state-name';
 
 export interface LocalFunctionConfiguration {
 	args: {
@@ -52,7 +52,7 @@ export function processLocal<OtherInfo>(
 	});
 	const envArg = RArgument.getWithId(args, argMaps.get('env')?.[0]);
 	const env = RArgument.valueOf(envArg);
-	const expr = RArgument.valueOf(RArgument.getWithId(args, argMaps.get('expr')?.[0]));
+	const expr = RArgument.getValue(args, argMaps.get('expr')?.[0]);
 	if(!expr) {
 		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
 	}
@@ -78,12 +78,10 @@ export function processLocal<OtherInfo>(
 
 	const graph = dfEnv.graph.mergeWith(dfExpr.graph);
 	graph.addEdge(rootId, expr.info.id, EdgeType.Returns);
-	/* `y` in `local(y <- 1)` gets its value from `1`, so a definition in the body gets no `Reads` edge to `local` */
-	for(const [id, vertex] of dfExpr.graph.vertices(false)) {
-		if(!DfgVertex.isUse(vertex) && !DfgVertex.isValue(vertex) && !DfgVertex.isVariableDefinition(vertex)) {
-			graph.addEdge(id, rootId, EdgeType.Reads);
-		}
+	if(env) {
+		graph.addEdge(rootId, dfEnv.entryPoint, EdgeType.Reads);
 	}
+	linkToEvaluation(graph, dfExpr.graph, rootId);
 	const cfgEntry = ControlFlow.inSequence(graph, env ? [dfEnv, dfExpr] : [dfExpr], rootId);
 	/* `return` only leaves the evaluation that local opens */
 	ControlFlow.jumpsTo(graph, dfExpr, ExitPointType.Return, rootId);
@@ -117,6 +115,15 @@ export function literalFrameOf<OtherInfo>(
 	return elements === undefined ? undefined : listFrame(elements, dfEnvir, data);
 }
 
+/** What is `evaluated` only runs with the `evaluation`; `y` in `local(y <- 1)` gets its value from `1`, so definitions, and unless `withUses` what they use, need no such link. */
+export function linkToEvaluation(graph: DataflowGraph, evaluated: DataflowGraph, evaluation: NodeId, withUses = false): void {
+	for(const [id, vertex] of evaluated.vertices(false)) {
+		if(DfgVertex.isUse(vertex) ? withUses : !DfgVertex.isValue(vertex) && !DfgVertex.isVariableDefinition(vertex)) {
+			graph.addEdge(id, evaluation, EdgeType.Reads);
+		}
+	}
+}
+
 /** Evaluates `expr` in the environment `envir` pins down, or in a fresh `frame` on top of the current one (an empty one by default), as `local` and `eval(expr, envir)` do. */
 export function evaluateInEnvir<OtherInfo>(
 	expr: RNode<OtherInfo & ParentInformation>,
@@ -129,8 +136,10 @@ export function evaluateInEnvir<OtherInfo>(
 	/* in `local({ y <- 1; function() y })` the read of `y` is linked now, as the frame of `local` is dropped below */
 	updateNestedFunctionClosures(dfExpr.graph, dfExpr.environment, []);
 	if(envir !== undefined) {
-		const environment = { level: data.environment.level, current: REnvironment.adoptSearchPath(data.environment.current, dfExpr.environment.current) };
-		const own = envir.envirData.environment.current;
+		const evaluatedIn = envir.envirData.environment;
+		const own = evaluatedIn.current;
+		/* whatever the expression binds or attaches around the environment stays for the caller */
+		const environment = REnvironment.adoptOuter(data.environment, dfExpr.environment, envir.stack === undefined ? 1 : 0);
 		const idMap = data.completeAst.idMap;
 		/* a function the environment binds itself, as an active binding is, is looked up there: `evalq(a, e)` runs the `a` of `e` */
 		function boundInEnvir(ref: IdentifierReference) {
@@ -140,9 +149,22 @@ export function evaluateInEnvir<OtherInfo>(
 			}
 			return defs !== undefined && defs.length > 0 || bindsForSure(own, ref);
 		}
-		const linked = { ...dfExpr, environment, in: dfExpr.in.filter(r => !boundInEnvir(r)), unknownReferences: dfExpr.unknownReferences.filter(r => !boundInEnvir(r)) };
-		const routed = routeWrittenToEnvir(linked, envir, rootId, data.environment);
-		return { ...routed, environment: sessionStateWrittenBy(dfExpr, routed.environment) };
+		const unknownReferences: IdentifierReference[] = [];
+		linkInputs(dfExpr.unknownReferences, evaluatedIn, unknownReferences, dfExpr.graph, false);
+		let envDef = envir.envDef;
+		let out = dfExpr.out;
+		if(envir.stack === undefined) {
+			/* what a function called by the expression wrote into the environment meanwhile may come before or after what the expression binds in it */
+			envDef = resolveSymbolToEnvir(envDef.name, envir.envirNodeId, { ...data, environment })?.envDef ?? envDef;
+			const [before, after] = [envir.envDef.envState.current, envDef.envState.current];
+			out = out.flatMap(o => {
+				const name = o.name === undefined ? undefined : Identifier.getName(o.name);
+				return name === undefined || !dfExpr.environment.current.lookup(name)?.some(d => d.nodeId === o.nodeId) ? []
+					: [before.lookup(name) === after.lookup(name) ? o : { ...o, cds: o.cds ?? [] }];
+			});
+		}
+		const linked = { ...dfExpr, environment, out, in: dfExpr.in.filter(r => !boundInEnvir(r)), unknownReferences: unknownReferences.filter(r => !boundInEnvir(r)) };
+		return { ...routeWrittenToEnvir(linked, { ...envir, envDef }, rootId, environment), out: dfExpr.out };
 	}
 	const environment = REnvironment.popLocal(dfExpr.environment);
 	/* definitions of the local scope vanish with it, only what escaped it may bubble up */
@@ -154,19 +176,6 @@ export function evaluateInEnvir<OtherInfo>(
 	const unknownReferences: IdentifierReference[] = [];
 	linkInputs(dfExpr.unknownReferences, frame, unknownReferences, dfExpr.graph, false);
 	return { ...dfExpr, environment, out, in: dfExpr.in.filter(r => !bindsForSure(frame.current, r)), unknownReferences: unknownReferences.filter(r => !bindsForSure(frame.current, r)) };
-}
-
-/** The state of the session `dfExpr` writes (options, sinks, the device) is the same whatever environment it is evaluated in, so it stays written for the caller as well: `local(options(digits = 3), envir = e)`. */
-function sessionStateWrittenBy(dfExpr: DataflowInformation, environment: REnvironmentInformation): REnvironmentInformation {
-	for(const [name, definitions] of REnvironment.findGlobal(dfExpr.environment.current).memory) {
-		for(const definition of AmbientStateName.is(name) ? definitions : []) {
-			if(dfExpr.graph.hasVertex(definition.nodeId)) {
-				/* the caller keeps what it knew besides, as the evaluation need not have replaced it */
-				environment = REnvironment.define({ ...definition, name }, true, environment, true);
-			}
-		}
-	}
-	return environment;
 }
 
 /**

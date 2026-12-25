@@ -1,5 +1,5 @@
 import { assert, describe, test } from 'vitest';
-import { AmbientFamilyInfo, AmbientPart, AmbientVerb, AmbientVerbInfo, AmbientWording, ambientSummaryOf, declaresAmbient } from '../../../../src/dataflow/environments/ambient-effect';
+import { AmbientFamilyInfo, AmbientPart, AmbientVerb, AmbientVerbInfo, AmbientWording, ambientSummaryOf } from '../../../../src/dataflow/environments/ambient-effect';
 import { KeyedState } from '../../../../src/dataflow/environments/ambient-state-name';
 import { statedSignatures } from '../../../../src/dataflow/environments/default-builtin-config';
 import { CallProp, CallProps } from '../../../../src/dataflow/environments/built-in-props';
@@ -48,7 +48,6 @@ describe('Ambient effects of the built-ins', () => {
 		const [print] = stated.get('print') ?? [];
 		assert.isNotEmpty(print?.ambient);
 		assert.notInclude(print?.props ?? [], CallProps.labels({ props: CallProp.Ambient })[0]);
-		assert.isFalse(declaresAmbient({}));
 		assert.isEmpty(ambientSummaryOf(undefined));
 	});
 	/* each checked in R 4.6.1 */

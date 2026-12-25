@@ -1,3 +1,4 @@
+import { closure } from '../fixpoint';
 import type { NormalizedAst, RNodeWithParent } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import {
 	type CfgBasicBlockVertex,
@@ -58,18 +59,7 @@ function collectBodies(graph: ReadOnlyControlFlowGraph): Map<NodeId, NodeId[]> {
 		if(children === undefined || children.length === 0) {
 			continue;
 		}
-		const body = new Set<NodeId>();
-		const stack = [...children];
-		for(let current; (current = stack.pop()) !== undefined;) {
-			if(body.has(current)) {
-				continue;
-			}
-			body.add(current);
-			for(const next of graph.successors(current)) {
-				stack.push(next);
-			}
-		}
-		bodies.set(id, [...body]);
+		bodies.set(id, [...closure(children, at => graph.successors(at))]);
 	}
 	return bodies;
 }

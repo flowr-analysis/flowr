@@ -55,7 +55,7 @@ export const requestAnalysisMessage: MessageDefinition<FileAnalysisRequestMessag
 		id:              Joi.string().optional().description('You may pass an id to link requests with responses (they get the same id).'),
 		filetoken:       Joi.string().optional().description('A unique token to identify the file for subsequent requests. Only use this if you plan to send more queries!'),
 		filename:        Joi.string().optional().description('A human-readable name of the file, only for debugging purposes.'),
-		content:         Joi.string().optional().description('The content of the file or an R expression (either give this or the filepath).'),
+		content:         Joi.string().allow('').optional().description('The content of the file or an R expression (either give this or the filepath).'),
 		filepath:        Joi.alternatives(Joi.string(), Joi.array().items(Joi.string())).optional().description('The path to the file(s) on the local machine (either give this or the content).'),
 		cfg:             Joi.boolean().optional().description('If you want to extract the control flow information of the file.'),
 		format:          Joi.string().valid('json', 'n-quads', 'compact').optional().description('The format of the results, if missing we assume json.'),
@@ -85,13 +85,18 @@ export interface FileAnalysisResponseMessageJson extends IdMessageBase {
 	cfg?:    ControlFlowInformation
 }
 
-const jsonSchema = Joi.object({
-	type:    Joi.string().valid('response-file-analysis').required().description('The type of the message.'),
-	id:      Joi.string().optional().description('The id of the message, if you passed one in the request.'),
-	format:  Joi.string().valid('json').required().description('The format of the results in json format.'),
-	results: Joi.object().required().description('The results of the analysis (one field per step).'),
-	cfg:     Joi.object().optional().description('The control flow information of the file, only present if requested.')
-}).description('The response in JSON format.');
+function analysisSchema(format: string, results: Joi.Schema, cfg: Joi.Schema): Joi.ObjectSchema {
+	return Joi.object({
+		type:    Joi.string().valid('response-file-analysis').required().description('The type of the message.'),
+		id:      Joi.string().optional().description('The id of the message, if you passed one in the request.'),
+		format:  Joi.string().valid(format).required().description(`The format of the results in ${format} format.`),
+		results: results.required(),
+		cfg:     cfg.optional().description('The control flow information of the file, only present if requested.')
+	});
+}
+
+const jsonSchema = analysisSchema('json', Joi.object().description('The results of the analysis (one field per step).'), Joi.object())
+	.description('The response in JSON format.');
 
 /** Similar to {@link FileAnalysisResponseMessageJson} but using a compact serialization format. */
 export interface FileAnalysisResponseMessageCompact extends IdMessageBase {
@@ -103,13 +108,7 @@ export interface FileAnalysisResponseMessageCompact extends IdMessageBase {
 	cfg?:    string
 }
 
-const compactSchema = Joi.object({
-	type:    Joi.string().valid('response-file-analysis').required().description('The type of the message.'),
-	id:      Joi.string().optional().description('The id of the message, if you passed one in the request.'),
-	format:  Joi.string().valid('compact').required().description('The format of the results in compact format.'),
-	results: Joi.string().required().description('The results of the analysis (one field per step).'),
-	cfg:     Joi.string().optional().description('The control flow information of the file, only present if requested.')
-});
+const compactSchema = analysisSchema('compact', Joi.string().description('The results of the analysis (one field per step).'), Joi.string());
 
 /** Similar to {@link FileAnalysisResponseMessageJson} but using n-quads as serialization format. */
 export interface FileAnalysisResponseMessageNQuads extends IdMessageBase {
@@ -127,13 +126,8 @@ export interface FileAnalysisResponseMessageNQuads extends IdMessageBase {
 	cfg?: string
 }
 
-const nquadsSchema = Joi.object({
-	type:    Joi.string().valid('response-file-analysis').required().description('The type of the message.'),
-	id:      Joi.string().optional().description('The id of the message, if you passed one in the request.'),
-	format:  Joi.string().valid('n-quads').required().description('The format of the results in n-quads format.'),
-	results: Joi.object().required().description('The results of the analysis (one field per step). Quads are presented as string.'),
-	cfg:     Joi.string().optional().description('The control flow information of the file, only present if requested.')
-}).description('The response as n-quads.');
+const nquadsSchema = analysisSchema('n-quads', Joi.object().description('The results of the analysis (one field per step). Quads are presented as string.'), Joi.string())
+	.description('The response as n-quads.');
 
 export const analysisResponseMessage: MessageDefinition<FileAnalysisResponseMessageJson | FileAnalysisResponseMessageNQuads> = {
 	type:   'response-file-analysis',

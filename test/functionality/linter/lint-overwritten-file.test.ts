@@ -1,6 +1,7 @@
 import { describe } from 'vitest';
 import { withTreeSitter } from '../_helper/shell';
 import { assertLinter } from '../_helper/linter';
+import { FlowrInlineTextFile } from '../../../src/project/context/flowr-file';
 import { LintingResultCertainty } from '../../../src/linter/linter-format';
 
 describe('flowR linter', withTreeSitter(parser => {
@@ -12,6 +13,10 @@ describe('flowR linter', withTreeSitter(parser => {
 		/* the write happens in the call the graph makes up for the anonymous function, which has no node of its own */
 		assertLinter('a write in an anonymous function run by lapply', parser, 'invisible(lapply(c("a", "b"), function(n) writeLines(n, paste0(n, ".txt"))))\nx <- readLines("a.txt")', 'overwritten-file', []);
 		assertLinter('appending is no overwrite', parser, 'cat("a", file = "l.txt")\ncat("b", file = "l.txt", append = TRUE)', 'overwritten-file', []);
+		assertLinter('appending by T or a variable is none either', parser, 'cat("a", file = "l.txt")\ncat("b", file = "l.txt", append = T)\nmore <- TRUE\ncat("c", file = "l.txt", append = more)', 'overwritten-file', []);
+		assertLinter('a write in a file sourced before', parser, 'source("b.R")\nwrite.csv(d, "o.csv")', 'overwritten-file', [
+			{ certainty: LintingResultCertainty.Certain, loc: [2, 1, 2, 21], file: 'o.csv', firstLine: 5 }
+		], undefined, { addFiles: [new FlowrInlineTextFile('b.R', '\n\n\n\nwrite.csv(e, "o.csv")')] });
 		assertLinter('writes into one connection are no overwrite', parser, 'con <- file("o.txt", "w")\nwriteLines("a", con)\nwriteLines("b", con)\nclose(con)', 'overwritten-file', []);
 		assertLinter('a write only in one branch may overwrite', parser, 'write.csv(d, "a.csv")\nif(u) write.csv(e, "a.csv")', 'overwritten-file', [
 			{ certainty: LintingResultCertainty.Uncertain, loc: [2, 7, 2, 27], file: 'a.csv', firstLine: 1 }

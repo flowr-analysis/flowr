@@ -231,7 +231,6 @@ export const GLOBAL_ENVIRONMENT_MODIFICATION = {
 				return ids?.length === 1 ? idMap.get(ids[0]) : undefined;
 			}
 			const env = call.environment ?? df.environment;
-			const valueOf = (n: RNode<ParentInformation> | undefined) => RArgument.is(n) ? n.value : n;
 			switch(name) {
 				case 'attach':
 					add(node, 'attach', 'attach() puts an object on the search path, where it masks and is masked by others; access it directly or use with() instead');
@@ -245,7 +244,7 @@ export const GLOBAL_ENVIRONMENT_MODIFICATION = {
 				}
 				case 'data': {
 					const loads = (args.get('...')?.length ?? 0) > 0 || args.has('list');
-					const envir = valueOf(arg('envir'));
+					const envir = RArgument.valueOf(arg('envir'));
 					if(loads && (args.get('envir') === undefined || denotesGlobalEnv(envir, env, df, idMap, ctx))) {
 						add(node, 'data', 'data() loads into the global environment, use data(..., envir = environment()) or lazy data instead');
 					}

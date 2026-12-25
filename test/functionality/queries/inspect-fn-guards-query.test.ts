@@ -238,6 +238,14 @@ describe('Inspect Function Guards Query', withTreeSitter(parser => {
 	guards('g <- function(y) if(is.null(y)) y else g(NULL); f <- function(x) { g(x); 1 }', '');
 	guards('g <- function(y = c("u", "v")) { y <- match.arg(y); y }; f <- function(x) { g(x); 1 }', 'succeeds(match.arg(x, c("u", "v")))');
 
+	/* each call in between lengthens what is handed on, so that ends as well */
+	test(label('a long chain of functions', ['name-normal'], ['other']), async() => {
+		const chain = Array.from({ length: 40 }, (_, i) => `f${i} <- function(n) if(n <= 0) 1 else f${i + 1}(n - 1)`);
+		const found = await guardsOfF(parser, ['f40 <- function(n) { stopifnot(is.numeric(n)); n }', ...chain.reverse()].join('\n'));
+		assert.isNotEmpty(found?.clauses);
+		assert.isBelow(Math.max(...found?.clauses.map(c => c.rendered.length) ?? []), 2000);
+	});
+
 	/* redefinitions */
 	guards('is.numeric <- function(x) TRUE; f <- function(x) { if(!is.numeric(x)) stop("n"); 1 }', '');
 	guards('stop <- function(...) NULL; f <- function(x) { if(!is.character(x)) stop("n"); 1 }', '');
@@ -538,6 +546,7 @@ describe('Inspect Function Guards Query', withTreeSitter(parser => {
 	guards('f <- function(x, i) { x[[i]] <- 1; x }', '!is.function(x) && !is.symbol(x) || is.object(x)');
 	guards('f <- function(x, d) { `dim<-`(x, d) }', '(is.object(x) || is.null(d) || is.atomic(x) || is.list(x) || is.expression(x)) && (is.object(x) || is.null(d) || is.atomic(d)) && (is.object(x) || is.null(d) || length(d) >= 1) && (is.object(x) || !anyNA(d)) && (is.object(x) || is.null(d) || prod(as.integer(d)) == length(x))');
 	guards('f <- function(n, ...) { ...elt(n) }', '(is.numeric(n) || is.logical(n) || is.object(n)) && length(n) == 1 && !is.na(n) && n >= 1 && trunc(n) <= ...length()');
+	guards('f <- function(x) stopifnot(x %in% c("==" = "a", b = "c"))', 'all(x %in% c(`==` = "a", b = "c"))');
 	guards('f <- function(e) { switch(e, a = 1, 2) }', 'length(e) == 1 && !is.function(e) && !is.environment(e) && !is.symbol(e) && !is.call(e) && !is.pairlist(e)');
 	guards('f <- function(s) { for(i in s) NULL; 1 }', '!is.function(s) && !is.environment(s) && !is.symbol(s) && !is.call(s)');
 	guards('f <- function(a, b) { a:b }', 'length(a) >= 1 && (is.numeric(a) || is.logical(a) || is.complex(a) || is.character(a) || is.object(a)) && length(b) >= 1 && (is.numeric(b) || is.logical(b) || is.complex(b) || is.character(b) || is.object(b))');

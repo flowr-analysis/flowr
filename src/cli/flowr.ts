@@ -48,7 +48,7 @@ export interface FlowrCliOptions {
 	version:            boolean
 	ws:                 boolean
 	'ws-allow-origin':  string[] | undefined
-	'default-engine':   string
+	'default-engine':   EngineConfig['type'] | undefined
 
 	'engine.r-shell.disabled':  boolean
 	'engine.r-shell.r-path':    string | undefined
@@ -149,7 +149,7 @@ function createConfig(): FlowrConfig {
 		}
 
 		if(options['default-engine']) {
-			(c.defaultEngine as string) = options['default-engine'];
+			c.defaultEngine = options['default-engine'];
 		}
 
 		if(options['no-fs']) {
@@ -159,6 +159,10 @@ function createConfig(): FlowrConfig {
 		return c;
 	});
 
+	const engine = options['default-engine'];
+	if(engine && FlowrConfig.getForEngine(config, engine) === undefined) {
+		throw new Error(`the default engine '${engine}' is disabled or unknown`);
+	}
 	return config;
 }
 
@@ -202,9 +206,7 @@ async function mainRepl() {
 	const config = createConfig();
 
 	if(options.script) {
-		const script = (scripts as DeepReadonly<Record<string, ScriptInformation>>)[options.script];
-		guard(script !== undefined, `Unknown script target "${options.script}", pick one of ${getScriptsText()}.`);
-		const target = script.target as string | undefined;
+		const target = (scripts as DeepReadonly<Record<string, ScriptInformation>>)[options.script]?.target as string | undefined;
 		guard(target !== undefined, `Unknown script target "${options.script}", pick one of ${getScriptsText()}.`);
 		console.log(`Running script '${formatter.format(options.script, { style: FontStyles.Bold })}'`);
 		log.debug(`Script maps to "${target}"`);
@@ -244,7 +246,7 @@ async function mainRepl() {
 
 	const allowRSessionAccess = options['r-session-access'] ?? false;
 	if(options.execute) {
-		await replProcessAnswer(analyzer, standardReplOutput, options.execute, allowRSessionAccess);
+		return exitSafe(await replProcessAnswer(analyzer, standardReplOutput, options.execute, allowRSessionAccess) ? 0 : 1);
 	} else {
 		await printVersionRepl(defaultEngine);
 		const w = (x: string) => ansiFormatter.format(x, { color: Colors.White, effect: ColorEffect.Foreground, style: FontStyles.Italic });

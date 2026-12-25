@@ -111,24 +111,22 @@ export class BenchmarkSlicer {
 	private readonly deltas               = new Map<CommonSlicerMeasurements, BenchmarkMemoryMeasurement>();
 	/** filled by {@link measureAdditionalPhases}, only holds the phases that did not fail */
 	private readonly additionalMeasurements = new Map<AdditionalSlicerMeasurements, ElapsedTime>();
-	private readonly parserName: KnownParserName;
-	private context:             FlowrAnalyzerContext | undefined;
-	private config:              FlowrConfig | undefined;
-	private request:             RParseRequestFromFile | RParseRequestFromText | undefined;
-	private stats:               SlicerStats | undefined;
-	private loadedXml:           string | KnownParserType[] | undefined;
-	private dataflow:            DataflowInformation | undefined;
-	private normalizedAst:       NormalizedAst | undefined;
-	private controlFlow:         ControlFlowInformation | undefined;
-	private totalStopwatch:      IStoppableStopwatch;
+	private context:        FlowrAnalyzerContext | undefined;
+	private config:         FlowrConfig | undefined;
+	private request:        RParseRequestFromFile | RParseRequestFromText | undefined;
+	private stats:          SlicerStats | undefined;
+	private loadedXml:      string | KnownParserType[] | undefined;
+	private dataflow:       DataflowInformation | undefined;
+	private normalizedAst:  NormalizedAst | undefined;
+	private controlFlow:    ControlFlowInformation | undefined;
+	private totalStopwatch: IStoppableStopwatch;
 	private finished = false;
 	// Yes, this is unclean, but we know that we assign the executor during the initialization and this saves us from having to check for nullability every time
-	private executor!:           PipelineExecutor<SupportedPipelines>;
-	private parser!:             KnownParser;
+	private executor!:      PipelineExecutor<SupportedPipelines>;
+	private parser!:        KnownParser;
 
-	constructor(parserName: KnownParserName) {
+	constructor(private readonly parserName: KnownParserName) {
 		this.totalStopwatch = this.commonMeasurements.start('total');
-		this.parserName = parserName;
 	}
 
 	/** Initialize the slicer on the given request. Can only be called once for each instance. */
@@ -651,34 +649,15 @@ export class BenchmarkSlicer {
 		const callGraphTime = Number(this.stats.commonMeasurements.get('extract call graph'));
 		const dataFrameShapeTime = Number(this.stats.commonMeasurements.get('infer data frame shapes'));
 
-		this.stats.retrieveTimePerToken = {
-			raw:        retrieveTime / this.stats.input.numberOfRTokens,
-			normalized: retrieveTime / this.stats.input.numberOfNormalizedTokens
-		};
-		this.stats.normalizeTimePerToken = {
-			raw:        normalizeTime / this.stats.input.numberOfRTokens,
-			normalized: normalizeTime / this.stats.input.numberOfNormalizedTokens
-		};
-		this.stats.dataflowTimePerToken = {
-			raw:        dataflowTime / this.stats.input.numberOfRTokens,
-			normalized: dataflowTime / this.stats.input.numberOfNormalizedTokens
-		};
-		this.stats.totalCommonTimePerToken = {
-			raw:        (retrieveTime + normalizeTime + dataflowTime) / this.stats.input.numberOfRTokens,
-			normalized: (retrieveTime + normalizeTime + dataflowTime) / this.stats.input.numberOfNormalizedTokens
-		};
-		this.stats.controlFlowTimePerToken = Number.isNaN(controlFlowTime) ? undefined : {
-			raw:        controlFlowTime / this.stats.input.numberOfRTokens,
-			normalized: controlFlowTime / this.stats.input.numberOfNormalizedTokens,
-		};
-		this.stats.callGraphTimePerToken = Number.isNaN(callGraphTime) ? undefined : {
-			raw:        callGraphTime / this.stats.input.numberOfRTokens,
-			normalized: callGraphTime / this.stats.input.numberOfNormalizedTokens,
-		};
-		this.stats.dataFrameShapeTimePerToken = Number.isNaN(dataFrameShapeTime) ? undefined : {
-			raw:        dataFrameShapeTime / this.stats.input.numberOfRTokens,
-			normalized: dataFrameShapeTime / this.stats.input.numberOfNormalizedTokens,
-		};
+		const { numberOfRTokens, numberOfNormalizedTokens } = this.stats.input;
+		const perToken = (time: number) => ({ raw: time / numberOfRTokens, normalized: time / numberOfNormalizedTokens });
+		this.stats.retrieveTimePerToken = perToken(retrieveTime);
+		this.stats.normalizeTimePerToken = perToken(normalizeTime);
+		this.stats.dataflowTimePerToken = perToken(dataflowTime);
+		this.stats.totalCommonTimePerToken = perToken(retrieveTime + normalizeTime + dataflowTime);
+		this.stats.controlFlowTimePerToken = Number.isNaN(controlFlowTime) ? undefined : perToken(controlFlowTime);
+		this.stats.callGraphTimePerToken = Number.isNaN(callGraphTime) ? undefined : perToken(callGraphTime);
+		this.stats.dataFrameShapeTimePerToken = Number.isNaN(dataFrameShapeTime) ? undefined : perToken(dataFrameShapeTime);
 
 		const per100Lines = 100 / this.stats.input.numberOfLines;
 		this.stats.retrieveTimePer100Lines = retrieveTime * per100Lines;

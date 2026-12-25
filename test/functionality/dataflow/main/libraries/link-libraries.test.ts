@@ -271,11 +271,11 @@ describe('Link libraries', withTreeSitter(ts => {
 	}
 
 	/** Builds the expected subgraph for calls that resolve to a package export and back to its `library()` call. */
-	function resolvesTo(...links: { call: string, pkg: string, fn: string, lib: string, callEdge?: number }[]) {
+	function resolvesTo(...links: { call: string, pkg: string, fn: string, lib: string }[]) {
 		let g = emptyGraph();
-		for(const { call, pkg, fn, lib, callEdge } of links) {
+		for(const { call, pkg, fn, lib } of links) {
 			const builtIn = NodeId.fromPkgFn(pkg, fn);
-			g = g.addEdge(call, builtIn, callEdge ?? (EdgeType.Reads | EdgeType.Calls))
+			g = g.addEdge(call, builtIn, EdgeType.Reads | EdgeType.Calls)
 				.addEdge(builtIn, lib, EdgeType.Reads | EdgeType.Calls);
 		}
 		return g;
@@ -327,7 +327,7 @@ describe('Link libraries', withTreeSitter(ts => {
 
 	assertDataflow(label('Higher-order library loader propagates', ['library-loading', 'search-path']), ts,
 		'ap <- function(fn) fn()\nap(function() library(pkgA))\nfa()',
-		resolvesTo({ call: '3@fa', pkg: 'pkgA', fn: 'fa', lib: '2@library', callEdge: EdgeType.Calls }),
+		resolvesTo({ call: '3@fa', pkg: 'pkgA', fn: 'fa', lib: '2@library' }),
 		abc);
 
 	// transitive propagation through control flow in/around helpers, kept even when the branch/loop is only maybe-taken

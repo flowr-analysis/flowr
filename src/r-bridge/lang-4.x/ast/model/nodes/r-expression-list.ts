@@ -30,6 +30,10 @@ export const RExpressionList = {
 	isImplicit<Info = NoInfo>(this: void, node: RNode<Info> | undefined): node is RExpressionList<Info>  {
 		return RExpressionList.is(node) && node.grouping === undefined;
 	},
+	/** Whether the node is a block of statements, `{ x; y }`. */
+	isBlock<Info = NoInfo>(this: void, node: RNode<Info> | undefined): node is RExpressionList<Info> {
+		return RExpressionList.is(node) && node.grouping?.[0].content === '{';
+	},
 	/**
 	 * Returns the grouping symbol at the start of the expression list, if it exists. For example, for an expression list created by `{ ... }`, this would return the symbol for `{`.
 	 */

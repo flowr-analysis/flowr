@@ -42,3 +42,8 @@ export function joinClosingBrackets(code: string): string | undefined {
 	}
 	return copied === 0 ? undefined : joined + code.slice(copied);
 }
+
+/** A lone CR ends a line for R but not for the grammar; the length and hence every offset stays. */
+export function loneCrAsLineFeed(code: string): string {
+	return code.replace(/\r(?!\n)/g, '\n');
+}

@@ -9,6 +9,7 @@ import { type IdentifierReference, Identifier, ReferenceType } from '../../../da
 import type { KillReference } from '../../../dataflow/info';
 import type { AstIdMap } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { SourceLocation } from '../../../util/range';
+import { getOrSet } from '../../../util/collections/defaultmap';
 
 interface ReferenceRow {
 	readonly id:     string;
@@ -79,11 +80,10 @@ function printReferenceSections(output: ReplOutput, sections: readonly Reference
 		const byName = new Map<string, string[]>();
 		for(const l of lines) {
 			const name = typeof l === 'string' ? l : l.name;
-			const ids = byName.get(name) ?? [];
+			const ids = getOrSet(byName, name, () => []);
 			if(typeof l !== 'string') {
 				ids.push(l.id);
 			}
-			byName.set(name, ids);
 		}
 		return Array.from(byName, ([name, ids]) => ids.length === 0 ? name :
 			`${name} (${ids.slice(0, MaxIdsPerName).join(', ')}${ids.length > MaxIdsPerName ? ', ...' : ''})`);

@@ -1,7 +1,7 @@
-import { LintingResultCertainty, type LintingResult, type LintingRule, prettyPrint, LintingRuleCertainty } from '../linter-format';
+import { type LintingResult, type LintingRule, prettyPrint, LintingRuleCertainty } from '../linter-format';
 import type { MergeableRecord } from '../../util/objects';
 import { Q } from '../../search/flowr-search-builder';
-import { SourceLocation } from '../../util/range';
+import { at } from '../linter-util';
 import { LintingRuleTag } from '../linter-tags';
 import { FileRole } from '../../project/context/flowr-file';
 import type { FunctionInfo } from '../../queries/catalog/dependencies-query/function-info/function-info';
@@ -31,12 +31,7 @@ export const SOFTWARE_HAS_TESTS = {
 		const testFiles = ctx.files.getFilesByRole(FileRole.Test);
 		const testCalls = elements.getElements().length;
 		const hasTests = testFiles.length > 0 || testCalls > 0;
-		const results: SoftwareHasTestsResult[] = hasTests ? [] : [{
-			certainty:  LintingResultCertainty.Certain,
-			involvedId: undefined,
-			loc:        SourceLocation.invalid(),
-			message:    'No tests found in the project'
-		}];
+		const results: SoftwareHasTestsResult[] = hasTests ? [] : [{ ...at(undefined), message: 'No tests found in the project' }];
 		return { results, '.meta': { testFilesFound: testFiles.length, testCallsFound: testCalls } };
 	},
 	prettyPrint: prettyPrint(

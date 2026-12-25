@@ -28,7 +28,7 @@ export async function identifyLinkToNestedRelation(
 	const cg = await analyzer.callGraph();
 	const subCg = CallGraph.computeSubCallGraph(cg, new Set([from]));
 	for(const [, t] of subCg.verticesOfType(VertexType.FunctionCall)) {
-		if(test(Identifier.toString(t.name))) {
+		if(test(Identifier.getName(t.name)) || test(Identifier.toString(t.name))) {
 			found.push(t.id);
 		}
 	}

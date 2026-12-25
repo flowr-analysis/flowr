@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's linter">Generated</span> from '[wiki-linter.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-linter.ts "src/documentation/wiki-linter.ts")' on 2026-12-08, 11:22:21 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's linter">Generated</span> from '[wiki-linter.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-linter.ts "src/documentation/wiki-linter.ts")' on 2026-12-24, 10:15:18 UTC (v2.17.23), do not edit directly._
 <h2 id="description-metadata">Description Metadata&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Linter">overview</a>]</sup></h2>
 
 <a href='https://github.com/flowr-analysis/flowr/wiki/R-CMD-check-Conformance'>![cmd-check 1, 6, 25–27](https://img.shields.io/badge/cmd--check-1%2C%206%2C%2025%E2%80%9327-blueviolet) </a>
@@ -16,20 +16,20 @@ This rule ports the following steps of `R CMD check` (see the [conformance table
 This rule is a <code>best-effort</code> rule with version <span title="The version of the rule. A version lower than 1.0.0 is considered to denote an in-development or unstable rule. Version numbers should generally be increased according to the SemVer standard, with fixes to its behavior increasing the patch version, small behavior changes or default configuration changes increasing the minor version, and major behavior changes or non-backwards-compatible changes to its configuration object increasing the major version."><code>1.0.0</code></span>.
  
 Finds problems in the DESCRIPTION: required fields, package name, version, maintainer, dependency fields, license, Authors@R, encoding, and the Title and Description style CRAN asks for.\
-_This linting rule is implemented in <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/rules/cmd-check/description-metadata.ts#L199">src/linter/rules/cmd-check/description-metadata.ts</a>._
+_This linting rule is implemented in <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/rules/cmd-check/description-metadata.ts#L167">src/linter/rules/cmd-check/description-metadata.ts</a>._
 
 ### Configuration
 
 Linting rules can be configured by passing a configuration object to the linter query as shown in the example below.
 The `description-metadata` rule accepts the following configuration options:
 
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/rules/cmd-check/description-metadata.ts#L35"><code><span title="also run the style checks R CMD check --as-cran adds for the Title, Description, and Authors\\@R fields (default true)">cranIncoming</span></code></a>\
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/rules/cmd-check/description-metadata.ts#L36"><code><span title="also run the style checks R CMD check --as-cran adds for the Title, Description, and Authors\\@R fields (default true)">cranIncoming</span></code></a>\
 also run the style checks `R CMD check --as-cran` adds for the Title, Description, and Authors\@R fields (default `true`)\
 _R CMD check [#25](https://github.com/flowr-analysis/flowr/wiki/R-CMD-check-Conformance#cmd-check-25 "checking DESCRIPTION meta-information"), [#26](https://github.com/flowr-analysis/flowr/wiki/R-CMD-check-Conformance#cmd-check-26 "checking CRAN incoming feasibility")_
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/rules/cmd-check/description-metadata.ts#L37"><code><span title="how many non-default packages Depends may list before it is reported, as R CMD check does after five (default 5)">maxDepends</span></code></a>\
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/rules/cmd-check/description-metadata.ts#L38"><code><span title="how many non-default packages Depends may list before it is reported, as R CMD check does after five (default 5)">maxDepends</span></code></a>\
 how many non-default packages `Depends` may list before it is reported, as `R CMD check` does after five (default `5`)\
 _R CMD check [#27](https://github.com/flowr-analysis/flowr/wiki/R-CMD-check-Conformance#cmd-check-27 "checking package dependencies")_
-- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/rules/cmd-check/description-metadata.ts#L39"><code><span title="how many non-base packages Imports may list before it is reported, 0 for no limit as R CMD check does by default (default 0)">maxImports</span></code></a>\
+- <a href="https://github.com/flowr-analysis/flowr/tree/main/src/linter/rules/cmd-check/description-metadata.ts#L40"><code><span title="how many non-base packages Imports may list before it is reported, 0 for no limit as R CMD check does by default (default 0)">maxImports</span></code></a>\
 how many non-base packages `Imports` may list before it is reported, `0` for no limit as `R CMD check` does by default (default `0`)\
 _R CMD check [#27](https://github.com/flowr-analysis/flowr/wiki/R-CMD-check-Conformance#cmd-check-27 "checking package dependencies")_
 
@@ -60,7 +60,7 @@ The linting query can be used to run this rule on the above example:
 
 _Results (prettified and summarized):_
 
-Query: **linter** (4 ms)\
+Query: **linter** (3 ms)\
 &nbsp;&nbsp;&nbsp;╰ **Description Metadata** (description-metadata):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ certain:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ Required field missing or empty: 'Description' at /pkg/DESCRIPTION:1.1\

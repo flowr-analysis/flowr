@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-19, 09:20:55 UTC (v2.17.23), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-23, 14:13:28 UTC (v2.17.23), do not edit directly._
 <h2 id="Dependencies Query">Dependencies Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns all direct dependencies (in- and outputs) of a given R script\
@@ -25,7 +25,7 @@ file of a `read.csv`:
 | `write` (Outputs) | 220 | `dump`, `open`, `seek`, `open.connection` | `stdout` |
 | `visualize` (Visualizations) | 584 | `ggplot`, `ggplotly`, `ggMarginal`, `ggcorrplot` |  |
 | **What the script does with data** | | | |
-| `transform` (Data Transformations) | 148 | `subset`, `transform`, `filter`, `filter_out` |  |
+| `transform` (Data Transformations) | 149 | `subset`, `transform`, `filter`, `filter_out` |  |
 | `statistics` (Statistics) | 74 | `lm`, `glm`, `nls`, `lmer` |  |
 | `test` (Tests) | 14 | `test_that`, `describe`, `it`, `test_file` |  |
 | **What only works in an interactive session** | | | |
@@ -67,7 +67,7 @@ print("hello world!")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **dependencies** (7 ms)\
+Query: **dependencies** (9 ms)\
 &nbsp;&nbsp;&nbsp;**Libraries** _(2)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**bar** _via loadNamespace_ _(node 8)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**better** _via ::_ _(node 32)_\
@@ -133,7 +133,7 @@ The `transform` category holds every built-in labeled `SemanticCallTag.Transform
 
 _Results (prettified and summarized):_
 
-Query: **dependencies** (3 ms)\
+Query: **dependencies** (4 ms)\
 &nbsp;&nbsp;&nbsp;**Visualizations** _(3)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_<unresolved>_ _via ggplot_ _(node 38)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_<unresolved>_ _via geom_point_ _(node 40, linked 38)_\
@@ -194,7 +194,7 @@ Besides its `type`, the query takes:
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dependencies-query/dependencies-query-format.ts#L259"><code>DependenciesQueryResult</code></a>, made up of the types below (click one to see its definition):
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dependencies-query/dependencies-query-format.ts#L260"><code>DependenciesQueryResult</code></a>, made up of the types below (click one to see its definition):
 
 ```mermaid
 classDiagram
@@ -204,11 +204,11 @@ class DependenciesQueryResult{
     #91;C in DefaultDependencyCategoryName#93;#58; DependencyInfo#91;#93;
     #91;S in string#93;?#58; DependencyInfo#91;#93;
 }
-click DependenciesQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dependencies-query/dependencies-query-format.ts#L259" ""
+click DependenciesQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dependencies-query/dependencies-query-format.ts#L260" ""
 class DependenciesQueryMeta{
     focus?#58; NodeId#91;#93;
 }
-click DependenciesQueryMeta href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dependencies-query/dependencies-query-format.ts#L254" ""
+click DependenciesQueryMeta href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dependencies-query/dependencies-query-format.ts#L255" ""
 class DependencyInfo{
     nodeId?#58; NodeId
     alwaysAttached?#58; boolean
@@ -230,7 +230,7 @@ class DependencyInfo{
     packageName?#58; string
     revision?#58; string
 }
-click DependencyInfo href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dependencies-query/dependencies-query-format.ts#L261" ""
+click DependencyInfo href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dependencies-query/dependencies-query-format.ts#L262" ""
 class Identifier{
     = BrandedIdentifier | #91;id#58; BrandedIdentifier, namespace#58; Br...
 }
@@ -258,7 +258,7 @@ read.csv("data.csv")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **dependencies** (5 ms)\
+Query: **dependencies** (3 ms)\
 &nbsp;&nbsp;&nbsp;**Libraries** _(1)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**dplyr** _1.2.1_ _via library_ _(node 3)_\
 &nbsp;&nbsp;&nbsp;**Read Data** _(1)_\
@@ -350,7 +350,7 @@ Sys.time()
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **dependencies** (1 ms)\
+Query: **dependencies** (0 ms)\
 &nbsp;&nbsp;&nbsp;**Clock** _(1)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**now** _via Sys.time_ _(node 1)_
 
@@ -378,7 +378,7 @@ sd(1:3)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **dependencies** (2 ms)\
+Query: **dependencies** (1 ms)\
 &nbsp;&nbsp;&nbsp;**Libraries** _(2)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**base** _always attached by R_ _(used at 3)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**stats** _attached by R at startup_ _(used at 5)_
@@ -408,7 +408,7 @@ write.csv(d, "out.csv")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **dependencies** (4 ms)\
+Query: **dependencies** (3 ms)\
 &nbsp;&nbsp;&nbsp;**Read Data** _(1)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**in.csv** _via read.csv_ _(node 4)_\
 &nbsp;&nbsp;&nbsp;**Outputs** _(1)_\

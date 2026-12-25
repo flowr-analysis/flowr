@@ -5,7 +5,7 @@ import { RArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-argument
 import { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { DataflowGraph } from '../../graph/graph';
-import { DfgVertex, type FoundOnCall } from '../../graph/vertex';
+import { DfgVertex } from '../../graph/vertex';
 import { Dataflow } from '../../graph/df-helper';
 import { EdgeType } from '../../graph/edge';
 import { EnvironmentLookups, EnvironmentProducers, holdsValueOf } from '../../internal/process/functions/call/built-in/built-in-envir-utils';
@@ -83,13 +83,14 @@ function partialWrite(def: NodeId, idMap: AstIdMap): boolean {
 }
 
 /** What the lookup finds for the calls the walk is in, or for all calls it records, each made once at the top, so nothing a later run writes is missing; `undefined` if one of them may run more than once. */
-function foundAtCalls(records: readonly FoundOnCall[], { frames, callContext }: BuiltInEvalHandlerArgs, graph: DataflowGraph): readonly NodeId[] | undefined {
-	const inFrames = records.filter(r => frames?.some(f => f.call === r.call) || callContext?.values().some(c => c === r.call));
-	const used = inFrames.length > 0 ? inFrames : records;
-	if(used.some(r => ProgramOrder.runsOnceAt(r.call, graph) === undefined)) {
+function foundAtCalls(records: ReadonlyMap<NodeId, readonly NodeId[]>, { frames, callContext }: BuiltInEvalHandlerArgs, graph: DataflowGraph): readonly NodeId[] | undefined {
+	const all = [...records];
+	const inFrames = all.filter(([call]) => frames?.some(f => f.call === call) || callContext?.values().some(c => c === call));
+	const used = inFrames.length > 0 ? inFrames : all;
+	if(used.some(([call]) => ProgramOrder.runsOnceAt(call, graph) === undefined)) {
 		return undefined;
 	}
-	return inFrames.length > 0 ? used.map(r => r.found).reduce((a, b) => a.filter(d => b.includes(d))) : used.flatMap(r => r.found);
+	return inFrames.length > 0 ? used.map(([, found]) => found).reduce((a, b) => a.filter(d => b.includes(d))) : used.flatMap(([, found]) => found);
 }
 
 /** The value of `e$f` or `e[["f"]]` when `e` surely holds an environment whose contents flowR tracks, see {@link DataflowGraphVertexFunctionCall#found}: what the definitions of `f` there hold, those a call binds for the calls the walk is in, if `e` is bound by the calls of the function around the access. */
@@ -114,7 +115,7 @@ export function resolveAsField(args: BuiltInEvalHandlerArgs): Value | undefined 
 	/* a binding of the function around the access is the one it saw where it is written, a free one the one at each call */
 	const fn = RNode.strictlyEnclosingFunction(node.info.id, idMap);
 	const local = holders.every(h => RNode.strictlyEnclosingFunction(h, idMap) === fn);
-	const defs = local ? vertex.found : foundAtCalls(vertex.foundOnCall ?? [], args, graph);
+	const defs = local ? vertex.found : foundAtCalls(vertex.foundOnCall ?? new Map(), args, graph);
 	if(defs === undefined || defs.length === 0 || defs.some(d => partialWrite(d, idMap))) {
 		return Top;
 	}

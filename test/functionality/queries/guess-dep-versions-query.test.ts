@@ -5,7 +5,6 @@ import { boundsFrom, buildGuessAnalyzer, guessDep, guessed, runGuess, type Guess
 import { FlowrConfig } from '../../../src/config';
 import { executeQueries, SupportedQueries, Query, asciiSummaryOfQueryResult } from '../../../src/queries/query';
 import { discardingReplOutput } from '../_helper/repl';
-import { explodeDependencyVersions } from '../../../src/project/dependency-version-space';
 import { ansiFormatter } from '../../../src/util/text/ansi';
 import { Package } from '../../../src/project/plugins/package-version-plugins/package';
 import { FlowrNamespaceFile } from '../../../src/project/plugins/file-plugins/files/flowr-namespace-file';
@@ -753,16 +752,6 @@ describe('Guess dependency versions query', withTreeSitter(ts => {
 			{ type: 'guess-dep-versions', explode: {} }
 		]);
 		expect(results['guess-dep-versions'].assignments).toHaveLength(4);
-	});
-
-	test('the explodeDependencyVersions iterator lazily yields the most-preferred assignment first', async() => {
-		const analyzer = await buildGuessAnalyzer(ts, explodeScenario);
-		let first: Record<string, string> | undefined;
-		for await (const a of explodeDependencyVersions(analyzer, { packages: ['pkgA', 'pkgB'] })) {
-			first = Object.fromEntries(a.versions);
-			break;
-		}
-		expect(first).toEqual({ pkgA: '2.0.0', pkgB: '1.1.0' });
 	});
 
 	test('a combination whose versions cannot be loaded together is not proposed', async() => {

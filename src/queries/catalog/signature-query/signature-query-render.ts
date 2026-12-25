@@ -6,7 +6,7 @@ import { baseRPackages } from '../../../util/r-base-packages';
 import { claimWords, returnWords } from '../../../dataflow/fn/guards/guard-claims';
 import { mergedRelations } from '../../../dataflow/fn/guards/condition-grouping';
 import type { SignatureFunctionView, SignaturePackageView, SignatureQueryResult } from './signature-query-format';
-import { arraysGroupBy } from '../../../util/collections/arrays';
+import type { FunctionOrigins } from './function-origin';
 import { ArgProp } from '../../../dataflow/environments/built-in-props';
 import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../../../dataflow/environments/identifier';
 
@@ -201,15 +201,9 @@ export function pushPackage(result: string[], f: OutputFormatter, p: SignaturePa
 		result.push(`      ╰ ${italic('constants', f)}: ${shown.join(', ')}${more}`);
 	}
 	if(p.dependencies.length) {
-		const byType = new Map<string, string[]>();
-		for(const d of p.dependencies) {
-			const list = byType.get(d.type) ?? [];
-			list.push(`${linkPackage(d.name, f)}${d.constraint ? italic(` ${d.constraint}`, f) : ''}`);
-			byType.set(d.type, list);
-		}
 		result.push(`      ╰ ${italic('dependencies', f)} (${p.dependencies.length})`);
-		for(const [type, list] of byType) {
-			result.push(`         ╰ ${italic(type, f)}: ${list.join(', ')}`);
+		for(const [type, list] of Map.groupBy(p.dependencies, d => d.type)) {
+			result.push(`         ╰ ${italic(type, f)}: ${list.map(d => `${linkPackage(d.name, f)}${d.constraint ? italic(` ${d.constraint}`, f) : ''}`).join(', ')}`);
 		}
 	}
 	if(p.functions.length) {
@@ -284,7 +278,7 @@ export function pushSummary(result: string[], f: OutputFormatter, out: Signature
 		const accessed = out.shards.filter(s => s.accessed).length;
 		const unpacked = out.shards.filter(s => s.unpacked).length;
 		result.push(`      ╰ ${italic('shards', f)}: ${accessed}/${out.shards.length} accessed, ${unpacked}/${out.shards.length} unpacked`);
-		const byScope = [...arraysGroupBy(out.shards, s => s.id.split('-', 1)[0])].sort(([a], [b]) => a.localeCompare(b));
+		const byScope = [...Map.groupBy(out.shards, s => s.id.split('-', 1)[0])].sort(([a], [b]) => a.localeCompare(b));
 		for(const [scope, inScope] of byScope) {
 			const list = inScope.map(s => {
 				const state = s.accessed ? color('accessed', Colors.Green, f) : s.unpacked ? color('unpacked', Colors.Yellow, f) : faint('on disk', f);
@@ -292,5 +286,31 @@ export function pushSummary(result: string[], f: OutputFormatter, out: Signature
 			}).join(', ');
 			result.push(`         ╰ ${italic(scope, f)}: ${list}`);
 		}
+	}
+}
+
+/** where a function comes from: the packages exporting it, those `asked` for that do not, and flowR's own definitions */
+export function pushFunctionOrigins(result: string[], formatter: OutputFormatter, out: FunctionOrigins, asked: readonly BrandedNamespace[] = []): void {
+	if(out.packages.length === 0 && out.builtin.length === 0) {
+		result.push(`   ╰ ${italic(`No package or built-in definition known for ${out.name}`, formatter)}`);
+		return;
+	}
+	for(const hit of out.packages) {
+		const where = hit.file ? ` ${faint(`(${hit.file}${hit.line !== undefined ? `:${hit.line}` : ''})`, formatter)}` : '';
+		const params = hit.parameters?.length ? ` ${faint(`(${hit.parameters.join(', ')})`, formatter)}` : '';
+		result.push(`   ╰ ${bold(hit.package, formatter)}${params}${hit.exported ? '' : faint(' (internal)', formatter)}${where}`);
+	}
+	for(const pkg of asked.filter(p => !out.packages.some(h => h.package === p))) {
+		result.push(`   ╰ ${italic(`No definition known in ${pkg}`, formatter)}`);
+	}
+	for(const b of out.builtin) {
+		const ns = b.namespace ? `${b.namespace}::` : '';
+		const bits = [
+			b.processor ? `processor ${b.processor}` : undefined,
+			b.evalHandler ? `eval ${b.evalHandler}` : undefined,
+			b.assumePrimitive ? 'primitive' : undefined,
+			...b.tags
+		].filter((s): s is string => s !== undefined);
+		result.push(`   ╰ ${italic('flowR built-in', formatter)} ${bold(`${ns}${out.name}`, formatter)} [${b.kind}]${bits.length ? ` ${faint(bits.join(', '), formatter)}` : ''}`);
 	}
 }

@@ -11,5 +11,6 @@ purrr
 readr
 rmarkdown
 RSQLite
+stringr
 withr
 yaml

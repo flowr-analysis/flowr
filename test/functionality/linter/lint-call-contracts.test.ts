@@ -25,11 +25,19 @@ describe('flowR linter', withTreeSitter(parser => {
 			assertLinter('a required argument left out', parser, f + 'f()', 'call-contracts', [
 				{ certainty: Uncertain, loc: SourceRange.from(2, 1, 2, 3), function: 'f', broken: ['m is not given'] }
 			]);
+			for(const fn of ['seq_len', 'seq_along', 'which', 'which.max']) {
+				assertLinter(`a required argument left out that only ${fn} uses`, parser, `k <- function(n) ${fn}(n)\nk()`, 'call-contracts', [
+					{ certainty: Uncertain, loc: SourceRange.from(2, 1, 2, 3), function: 'k', broken: ['n is not given'] }
+				]);
+			}
 			assertLinter('a choice of match.arg that names none', parser, 'g <- function(how = c("a", "bb")) { how <- match.arg(how); how }\ng("c")', 'call-contracts', [
 				{ certainty: Uncertain, loc: SourceRange.from(2, 1, 2, 6), function: 'g', broken: ['how pmatches {"a", "bb"} fails for how = "c"'] }
 			]);
 			assertLinter('a relation of two formals', parser, 'f <- function(x, n) { stopifnot(length(x) >= n); x }\nf(1:3, 5)', 'call-contracts', [
 				{ certainty: Uncertain, loc: SourceRange.from(2, 1, 2, 9), function: 'f', broken: ['all(length(x) >= n) fails for x = c(1, 2, 3), n = 5'] }
+			]);
+			assertLinter('what a function asks through one that was looked at within a recursion', parser, 'b <- function(k) { stopifnot(k < 10); if(k > 5) a(k - 1) else k }\na <- function(n) b(n)\nb(3)\na(20)', 'call-contracts', [
+				{ certainty: Uncertain, loc: SourceRange.from(4, 1, 4, 5), function: 'a', broken: ['all(n < 10) fails for n = 20'] }
 			]);
 			assertLinter('a function of R written in C', parser, 'strsplit(1, "a")', 'call-contracts', [
 				{ certainty: Uncertain, loc: SourceRange.from(1, 1, 1, 16), function: 'strsplit', broken: ['is.character(x) fails for x = 1'] }
@@ -92,6 +100,10 @@ describe('flowR linter', withTreeSitter(parser => {
 				['a function of the program shadowing one of R', 'sqrt <- function(x) x\nsqrt("a")'],
 				['code that never runs', 'if(FALSE) sqrt("a")'],
 				['code after a stop', 'f <- function() { stop("x"); sqrt("a") }'],
+				['a function handed over as a handler', 'r <- tryCatch(sum(1), error = identity)'],
+				['a function handed over to a piped call', 'f <- function(x, y) x + y\n1:3 |> lapply(f, y = 2)'],
+				['a function run on every element', 'f <- function(x) { stopifnot(length(x) == 1); x }\nlapply(1:3, f)'],
+				['a function that always stops', 'die <- function(...) stop(...)\nif(length(commandArgs()) > 100) die("bad")'],
 				['quoted code', 'quote(sqrt("a"))'],
 				['a vector of numbers', 'sqrt(c(1, 2))'],
 				['a length whose first element is fine', 'seq_len(c(1, -2))'],

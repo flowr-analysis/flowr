@@ -6,11 +6,12 @@ import type {
 	ExecuteIntermediateResponseMessage,
 	ExecuteRequestMessage
 } from '../../../src/cli/repl/server/messages/message-repl';
-import type {
-	FileAnalysisRequestMessage,
-	FileAnalysisResponseMessageCompact,
-	FileAnalysisResponseMessageJson,
-	FileAnalysisResponseMessageNQuads
+import {
+	type FileAnalysisRequestMessage,
+	type FileAnalysisResponseMessageCompact,
+	type FileAnalysisResponseMessageJson,
+	type FileAnalysisResponseMessageNQuads,
+	requestAnalysisMessage
 } from '../../../src/cli/repl/server/messages/message-analysis';
 import { jsonReplacer } from '../../../src/util/json';
 import { extractCfg } from '../../../src/control-flow/control-flow-graph';
@@ -31,11 +32,18 @@ import { FlowRServer, serverLog } from '../../../src/cli/repl/server/server';
 import { FlowrAnalyzer } from '../../../src/project/flowr-analyzer';
 import { limitRegexes } from '../../../src/cli/repl/server/timed-regex';
 import { FlowrConfig } from '../../../src/config';
+import { validateMessage } from '../../../src/cli/repl/server/validate';
 import { TreeSitterExecutor } from '../../../src/r-bridge/lang-4.x/tree-sitter/tree-sitter-executor';
 
 describe('flowr', () => {
 	/* the tests of other files share the process */
 	afterAll(() => limitRegexes(0));
+
+	test('a message is used the way it was validated', () => {
+		const message = { type: 'request-file-analysis', id: '0', content: 'x', cfg: 'false' };
+		const result = validateMessage(message, requestAnalysisMessage);
+		assert.deepStrictEqual(result, { type: 'success', message: { type: 'request-file-analysis', id: '0', content: 'x', cfg: false } });
+	});
 
 	const skip = getPlatform() !== 'linux';
 	describe('Server', { concurrent: false }, withShell(shell => {
@@ -272,6 +280,19 @@ describe('flowr', () => {
 			await socket.waitForMessage('response-slice');
 			const response = socket.getMessages(['hello', 'response-file-analysis', 'response-slice'])[2] as SliceResponseMessage;
 			assert.strictEqual(response.results.reconstruct.code, 'x <- 1\nx');
+		}));
+
+		test.skipIf(skip)('A failed re-analysis keeps the token, empty content and requests are validated', withSocket(shell, async socket => {
+			fakeSend<FileAnalysisRequestMessage>(socket, { type: 'request-file-analysis', id: '0', filetoken: 'x', content: 'x <- 1\nx + 1' });
+			await socket.waitForMessage('response-file-analysis');
+			fakeSend<FileAnalysisRequestMessage>(socket, { type: 'request-file-analysis', id: '1', filetoken: 'x', filepath: '/nonexistent/zz.R' });
+			fakeSend<SliceRequestMessage>(socket, { type: 'request-slice', id: '2', filetoken: 'x', criterion: ['2@x'], noMagicComments: true });
+			fakeSend<SliceRequestMessage>(socket, { type: 'request-slice', id: '3', filetoken: 'x', criterion: [] });
+			fakeSend<FileAnalysisRequestMessage>(socket, { type: 'request-file-analysis', id: '4', content: '' });
+			await vi.waitFor(() => assert.strictEqual(socket.getMessages().at(-1)?.id, '4'), 20_000);
+			const [failed, sliced, noCriteria, empty] = socket.getMessages().slice(-4);
+			assert.deepStrictEqual([failed.type, sliced.type, noCriteria.type, empty.type], ['error', 'response-slice', 'error', 'response-file-analysis']);
+			assert.notInclude((noCriteria as FlowrErrorMessage).reason, 'Report a Bug');
 		}));
 
 		test.skipIf(skip)('Invalidate a file token', withSocket(shell, async socket => {

@@ -8,6 +8,9 @@ import {
 	type SupportedQueryTypes,
 	queryWikiPage,
 	SupportedQueries,
+	aliasedQueryType,
+	mainQueryTypes,
+	queryAliases,
 	asciiSummaryOfQueryResult
 } from '../../queries/query';
 import { SupportedVirtualQueries, type SupportedVirtualQueryTypes } from '../../queries/virtual-query/virtual-queries';
@@ -80,13 +83,8 @@ The analysis${docTook(duration)} ran (including parsing and normalization and th
 
 ${codeBlock('json', str.split('\n').join(' ').replace(/([{[])\s{2,}/g, '$1 ').replace(/\s{2,}([\]}])/g, ' $1'))}
 
-${(function() {
-	if((queries.length === 1 && Object.keys(queries[0]).length === 1) || shorthand) {
-		return `(This can be shortened to \`@${queries[0].type}${shorthand ? ' ' + shorthand : ''}\` when used with the REPL command ${getReplCommand('query')}).`;
-	} else {
-		return '';
-	}
-})()}
+${(queries.length === 1 && Object.keys(queries[0]).length === 1) || shorthand
+	? `(This can be shortened to \`@${queries[0].type}${shorthand ? ' ' + shorthand : ''}\` when used with the REPL command ${getReplCommand('query')}).` : ''}
 
 ${collapseResult ? ' <details> <summary style="color:gray">Show Results</summary>' : ''}
 
@@ -164,9 +162,9 @@ export function getQueryTitle(id: string): string {
 	return title;
 }
 
-/** Mirrors the `[Linting Rule] ...` pages, see `getPageNameForLintingRule`. */
+/** Mirrors the `[Linting Rule] ...` pages, see `getPageNameForLintingRule`. An alias is documented on the page of the query it stands for. */
 export function getPageNameForQuery(id: string): string {
-	return queryWikiPage(getQueryTitle(id));
+	return queryWikiPage(getQueryTitle(id in SupportedQueries ? aliasedQueryType(id as SupportedQueryTypes) : id));
 }
 
 function queryPageUrl(id: string): string {
@@ -184,11 +182,20 @@ export function linkToQueryOfName(id: SupportedQueryTypes | SupportedVirtualQuer
  */
 export function tocForQueryType(type: 'active' | 'virtual') {
 	const queries = [...RegisteredQueries[type].keys()].sort((a, b) => getQueryTitle(a).localeCompare(getQueryTitle(b)));
-	const result: string[] = [];
-	for(const id of queries) {
-		result.push(`1. ${linkToQueryOfName(id as SupportedQueryTypes)} (\`${id}\`):\\\n    ${RegisteredQueries[type].get(id)?.shortDescription}`);
-	}
-	return result.join('\n');
+	return queries.map(id => `1. ${linkToQueryOfName(id as SupportedQueryTypes)} (\`${id}\`):\\\n    ${RegisteredQueries[type].get(id)?.shortDescription}`).join('\n');
+}
+
+/** The aliases, only those of the query `of` if given, with what they stand for; empty if there are none. */
+export function queryAliasTable(of?: SupportedQueryTypes): string {
+	const aliases = queryAliases(of);
+	return aliases.length === 0 ? '' : `| Alias | Only another name for |\n|---|---|\n${aliases.map(([alias, aliasOf]) =>
+		`| \`${alias}\` | ${linkToQueryOfName(aliasOf.query.type as SupportedQueryTypes)}: \`${JSON.stringify(aliasOf.query)}\`${aliasOf.note ? `, ${aliasOf.note}` : ''} |`).join('\n')}\n`;
+}
+
+/** How the aliases of a query are explained on its page. */
+function aliasesOfQuery(id: SupportedQueryTypes): string {
+	const table = queryAliasTable(id);
+	return table === '' ? '' : `${section('Aliases', 3)}\n\nThe following query types are no queries of their own. Each runs this query with the settings shown and reports only the part they ask for:\n\n${table}`;
 }
 
 /** the flags of a described Joi schema the docs read */
@@ -374,6 +381,8 @@ ${await buildExplanation(shell, ctx)}
 
 ${supported ? queryOptions(supported.schema) : ''}
 
+${supported ? aliasesOfQuery(id as SupportedQueryTypes) : ''}
+
 ${supported ? queryResultFormat(ctx, info, id) : ''}
 
 ${supported?.examples ? await queryExamples(shell, ctx, supported.examples) : ''}
@@ -402,14 +411,14 @@ export async function queryPages(shell: RShell, ctx: GeneralDocContext, type: 'a
 /** Without this, a new query would silently end up without a wiki page. */
 export function assertAllQueriesDocumented(): void {
 	const undocumented = [
-		...Object.keys(SupportedQueries).filter(q => !RegisteredQueries.active.has(q)),
+		...mainQueryTypes().filter(q => !RegisteredQueries.active.has(q)),
 		...Object.keys(SupportedVirtualQueries).filter(q => !RegisteredQueries.virtual.has(q))
 	];
 	guard(undocumented.length === 0, () =>
 		`The quer${undocumented.length === 1 ? 'y' : 'ies'} ${undocumented.map(q => `'${q}'`).join(', ')} ${undocumented.length === 1 ? 'has' : 'have'} no documentation! `
 		+ `Please add a 'registerQueryDocumentation' entry in ${QueryDocFile}.`);
 	const stale = [
-		...[...RegisteredQueries.active.keys()].filter(q => !(q in SupportedQueries)),
+		...[...RegisteredQueries.active.keys()].filter(q => !mainQueryTypes().includes(q as SupportedQueryTypes)),
 		...[...RegisteredQueries.virtual.keys()].filter(q => !(q in SupportedVirtualQueries))
 	];
 	guard(stale.length === 0, () =>

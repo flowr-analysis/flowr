@@ -14,7 +14,9 @@ import {
 import type { ArgProps } from '../../dataflow/environments/built-in-props';
 import { resolveVersion } from './sigdb-version';
 import { compactRecord } from '../../util/objects';
+import { isNotUndefined } from '../../util/assert';
 import { DefaultMap } from '../../util/collections/defaultmap';
+import { closure } from '../../util/fixpoint';
 import type { StatedGuards } from '../../dataflow/fn/guards/built-in-guards';
 import type { withGuards } from './guarded-source';
 import { RPrimitives } from '../../data/r-primitives.generated';
@@ -104,19 +106,8 @@ export interface DecodedFunction {
  */
 export function transitiveCallees(functions: readonly DecodedFunction[], name: BrandedIdentifier): BrandedIdentifier[] {
 	const local = new Map(functions.map(f => [f.name, f.callees]));
-	const reached = new Set<BrandedIdentifier>();
-	const queue = [...(local.get(name) ?? [])];
-	for(let callee; (callee = queue.pop()) !== undefined;) {
-		if(reached.has(callee)) {
-			continue;
-		}
-		reached.add(callee);
-		const inner = local.get(callee);
-		if(inner !== undefined) {
-			queue.push(...inner);
-		}
-	}
-	return [...reached].sort();
+	const calleesOf = (fn: BrandedIdentifier) => local.get(fn) ?? [];
+	return Array.from(closure(calleesOf(name), calleesOf)).sort();
 }
 
 /** the contract the blob stores for one of its function records, if any */
@@ -133,11 +124,7 @@ export function decodeFunction(strings: SigDict, blob: Readonly<PkgBlob>, fnIdx:
 		const [n, props, def] = Array.isArray(p) ? [p[0], p[1], p.length === 3 ? p[2] : -1] : [p, 0, -1];
 		return compactRecord({ name: strings.at(n), props, default: def >= 0 ? strings.at(def) : undefined });
 	});
-	let callees: string[] = [];
-	if(cgIdx >= 0) {
-		let prev = 0;
-		callees = blob.cgs[cgIdx].map(d => strings.at(prev += d));
-	}
+	const callees = cgIdx >= 0 ? deltaDecode(blob.cgs[cgIdx]).map(d => strings.at(d)) : [];
 	return compactRecord({
 		name,
 		topic:      topicIdx !== undefined && topicIdx >= 0 ? strings.at(topicIdx) : undefined,
@@ -152,22 +139,16 @@ export function decodeFunction(strings: SigDict, blob: Readonly<PkgBlob>, fnIdx:
 	});
 }
 
+/** the records of `pool` that the delta-encoded `list` of one version points to */
+function pooled<T>(pool: readonly T[] | undefined, list: readonly number[] | undefined): T[] {
+	return list === undefined || pool === undefined ? [] : deltaDecode(list).map(i => pool[i]).filter(isNotUndefined);
+}
+
 /** decode the native routines of one blob version (empty when it has none / the bundle omits them) */
 export function decodeNatives(strings: SigDict, blob: Readonly<PkgBlob>, ver: string): SigNativeRoutineInfo[] {
-	const list = blob.nativesByVersion?.[ver];
-	const pool = blob.natives;
-	if(list === undefined || pool === undefined) {
-		return [];
-	}
-	const out: SigNativeRoutineInfo[] = [];
-	let prev = 0;
-	for(const delta of list) {
-		const rec = pool[prev += delta];
-		if(rec === undefined) {
-			continue;
-		}
+	return pooled(blob.natives, blob.nativesByVersion?.[ver]).map(rec => {
 		const [nameIdx, flags, symbolIdx, fileIdx, line, arity, rNames, params, facts, contractIdx = -1, endLine = -1, column = -1] = rec;
-		out.push(compactRecord({
+		return compactRecord({
 			name:    strings.at(nameIdx),
 			iface:   NativeIfaceNames[(flags >> 3) & 0b111],
 			symbol:  symbolIdx >= 0 ? strings.at(symbolIdx) : undefined,
@@ -188,9 +169,8 @@ export function decodeNatives(strings: SigDict, blob: Readonly<PkgBlob>, ver: st
 			pure:      flags & NativeFlag.Pure ? true : undefined,
 			undefined: flags & NativeFlag.Undefined ? true : undefined,
 			guards:    contractIdx < 0 ? undefined : blob.contracts?.[contractIdx]
-		}));
-	}
-	return out;
+		});
+	});
 }
 
 /** a decoded package dependency of one version (`type` is the compact {@link DepType} enum; map to a label via {@link DepTypeNames}) */
@@ -212,20 +192,8 @@ export function decodeDependencies(strings: SigDict, blob: Readonly<PkgBlob>, ve
 
 /** the classes a package version declares, decoded from the blob's class pool */
 export function decodeClasses(strings: SigDict, blob: Readonly<PkgBlob>, ver: string): SigClassInfo[] {
-	const list = blob.classesByVersion?.[ver];
-	const pool = blob.classes;
-	if(list === undefined || pool === undefined) {
-		return [];
-	}
-	const out: SigClassInfo[] = [];
-	let prev = 0;
-	for(const delta of list) {
-		const rec = pool[prev += delta];
-		if(rec === undefined) {
-			continue;
-		}
-		const [nameIdx, system, props, supers, slots, pkgIdx] = rec;
-		out.push(compactRecord({
+	return pooled(blob.classes, blob.classesByVersion?.[ver]).map(([nameIdx, system, props, supers, slots, pkgIdx]) => {
+		return compactRecord({
 			name:   strings.at(nameIdx),
 			system: SigClassSystemNames[system] ?? SigClassSystemNames[0],
 			supers: supers.map(i => strings.at(i)),
@@ -235,23 +203,20 @@ export function decodeClasses(strings: SigDict, blob: Readonly<PkgBlob>, ver: st
 			virtual: props & ClassProp.Virtual ? true : undefined,
 			union:   props & ClassProp.Union ? true : undefined,
 			package: pkgIdx !== undefined ? strings.at(pkgIdx) : undefined
-		}));
-	}
-	return out;
+		});
+	});
 }
 
-/** the function indices of a blob version (undoing the delta encoding) */
+/** undoes the delta encoding of an index list */
+export function deltaDecode(list: readonly number[]): number[] {
+	let prev = 0;
+	return list.map(d => prev += d);
+}
+
+/** the function indices of a blob version */
 export function versionFnIndices(blob: Readonly<PkgBlob>, ver: string): number[] | undefined {
 	const list = blob.versions[ver];
-	if(list === undefined) {
-		return undefined;
-	}
-	const out: number[] = [];
-	let prev = 0;
-	for(const d of list) {
-		out.push(prev += d);
-	}
-	return out;
+	return list && deltaDecode(list);
 }
 
 /**

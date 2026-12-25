@@ -10,10 +10,10 @@ import { EdgeType } from '../dataflow/graph/edge';
 import { EmptyArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RAccess } from '../r-bridge/lang-4.x/ast/model/nodes/r-access';
-import { RSymbol } from '../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RBinaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { type HeldFunction, SymbolKind } from './cell-facts-model';
+import { symbolOrStringName } from '../dataflow/internal/process/functions/call/built-in/built-in-library';
 
 /**
  * Where the code defines what `id` reads or calls, leaving out R's own functions and constants. A read of a value bound
@@ -87,10 +87,8 @@ export function boundValue(graph: DataflowGraph, id: NodeId): { kind: SymbolKind
 /** the name of the element an access takes (`run` of `ff$run` and `ff[["run"]]`), if it names one */
 export function elementName(node: RNode<ParentInformation> | undefined): string | undefined {
 	const at = RAccess.is(node) && node.access.length === 1 ? RArgument.valueOf(node.access[0]) : undefined;
-	if(RAccess.isNamed(node) && RSymbol.is(at)) {
-		return at.lexeme;
-	}
-	return RString.is(at) && RAccess.is(node) && node.operator === '[[' ? at.content.str : undefined;
+	const name = RAccess.isNamed(node) || RString.is(at) && RAccess.is(node) && node.operator === '[[' ? symbolOrStringName(at) : undefined;
+	return name === undefined ? undefined : String(name);
 }
 
 /** the element a replacement of the variable `def` binds anew (`ff$run <- v`, `ff[["run"]] <- v`) and the value it binds there */

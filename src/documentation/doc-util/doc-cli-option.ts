@@ -5,7 +5,7 @@ import { textWithTooltip } from '../../util/html-hover-over';
 import type { OptionDefinition } from 'command-line-usage';
 import { flowrMainOptionDefinitions } from '../../cli/flowr-main-options';
 import { type ReplCommandNames, getReplCommands } from '../../cli/repl/commands/repl-commands';
-import { escapeHTML } from './doc-escape';
+import { escapeHtml } from '../../util/text/r-highlight';
 import { FlowrConfig } from '../../config';
 import { schemaPathInfo } from '../../util/schema';
 import { FlowrWikiBaseRef } from './doc-files';
@@ -25,7 +25,7 @@ export function getCliLongOptionOf<
 	const option = script.find(({ name }) => name === optionName);
 	guard(option !== undefined, () => `Unknown option ${optionName}, pick one of ${JSON.stringify(script.map(o => o.name))}.`);
 	const char = quote ? '`' : '';
-	const description = escapeHTML(option.description);
+	const description = escapeHtml(option.description ?? '');
 	const alias = withAlias && option.alias ? ' (alias:' + textWithTooltip(`${char}-${option.alias}${char}`, description) + ')' : '';
 	const ligatureBreaker = quote ? '' : '<span/>';
 	// span ensures split even with ligatures
@@ -56,8 +56,8 @@ export function getConfigOption(path: AutocompletablePaths<FlowrConfig>, quote =
 	if(info.valids && info.valids.length > 0) {
 		tooltip += ` (one of ${info.valids.map(v => JSON.stringify(v)).join(', ')})`;
 	}
-	const label = quote ? `<code>${escapeHTML(path)}</code>` : escapeHTML(path);
-	return `<a href="${FlowrWikiBaseRef}/Interface#configuring-flowr" title=${JSON.stringify(escapeHTML(tooltip))}>${label}</a>`;
+	const label = quote ? `<code>${escapeHtml(path)}</code>` : escapeHtml(path);
+	return `<a href="${FlowrWikiBaseRef}/Interface#configuring-flowr" title=${JSON.stringify(escapeHtml(tooltip))}>${label}</a>`;
 }
 
 /** Produce the documentation string for a REPL command */

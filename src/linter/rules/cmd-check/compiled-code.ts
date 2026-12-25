@@ -222,7 +222,7 @@ function checkOpenMp(files: PackageFiles, have: Readonly<Record<string, boolean>
 	for(const { relative: file } of files.entries.filter(e => !e.isDirectory && FlagFile.test(e.relative))) {
 		const all = logicalLines(files.read(file) ?? '').filter(l => l.text !== '');
 		const libs = all.filter(l => /^[ \t]*PKG_LIBS/.test(l.text));
-		const find = (p: RegExp, from = all) => from.find(l => p.test(l.text));
+		const find = (p: RegExp) => all.find(l => p.test(l.text));
 		const inLibs = (macro: string) => libs.find(l => l.text.includes(`SHLIB_OPENMP_${macro}`));
 		const note = (line: number | undefined, msg: string) => add('use of SHLIB_OPENMP_*FLAGS in Makefiles', file, line ?? 1, msg);
 		const useFc = all.some(l => l.text.startsWith('USE_FC_TO_LINK'));

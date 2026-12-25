@@ -18,6 +18,7 @@ import { RLineDirective } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-lin
 import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { queryFnProps } from '../../../dataflow/environments/query-fn-props';
 import { ArgProp, CallProp } from '../../../dataflow/environments/built-in-props';
+import { isIncludedFile } from '../../../dataflow/internal/process/functions/call/built-in/built-in-source';
 import { callOnlyQueries } from '../../../dataflow/internal/process/functions/call/built-in/built-in-ambient-state';
 import { callIdentifierOf, isPlot } from './plot-objects';
 import { inputVariablesAt, makeFlowMemo } from './data-flow';
@@ -90,7 +91,7 @@ function aliased(node: RFunctionCall<ParentInformation>, name: Identifier, dataf
 	const at = queryFnProps(name, { environment: dataflow.environment })?.sig
 		?.findIndex(([, p]) => (p & ArgProp.Alias) !== 0) ?? -1;
 	const arg = at < 0 ? undefined : node.arguments[at];
-	const value = typeof arg === 'object' && RArgument.is(arg) ? arg.value : undefined;
+	const value = RArgument.valueOf(arg);
 	/* only a call, a block or an assignment can make a result invisible: `return(x <- 1)` prints nothing, `return(x)` does */
 	return RFunctionCall.is(value) || RExpressionList.is(value) || isAssignment(value, dataflow) ? value : undefined;
 }
@@ -158,6 +159,11 @@ function echoName(node: RNode<ParentInformation>, dataflow: DataflowInformation)
 	}
 }
 
+/** the statements R runs at the top level, not those of the code they include */
+function topLevelStatements(ast: NormalizedAst): RNode<ParentInformation>[] {
+	return ast.ast.files.filter(f => !isIncludedFile(f)).flatMap(f => f.root.children);
+}
+
 /**
  * Collects what the top level of the analyzed code prints on its own (as {@link DependencyInfo#implicit}
  * outputs), given that it is echoed at all
@@ -170,19 +176,17 @@ function echoName(node: RNode<ParentInformation>, dataflow: DataflowInformation)
 export function collectImplicitEchoes(ast: NormalizedAst, dataflow: DataflowInformation, accountedFor: ReadonlySet<NodeId>, invisible: readonly FunctionInfo[], result: DependencyInfo[]): void {
 	/* the values of a long pipe share what they are computed from, which without a memo is asked again for each step */
 	const memo = makeFlowMemo();
-	for(const file of ast.ast.files) {
-		for(const statement of file.root.children) {
-			const echoed = echoedValue(statement, dataflow, invisible);
-			if(echoed === undefined || accountedFor.has(echoed.info.id) || isPlot(echoed, dataflow)) {
-				continue;
-			}
-			const inputs = inputVariablesAt(dataflow, ast, echoed.info.id, memo);
-			result.push({ nodeId: echoed.info.id, functionName: echoName(echoed, dataflow), value: StdOut, implicit: true, inputVariables: inputs.length > 0 ? inputs : undefined });
+	for(const statement of topLevelStatements(ast)) {
+		const echoed = echoedValue(statement, dataflow, invisible);
+		if(echoed === undefined || accountedFor.has(echoed.info.id) || isPlot(echoed, dataflow)) {
+			continue;
 		}
+		const inputs = inputVariablesAt(dataflow, ast, echoed.info.id, memo);
+		result.push({ nodeId: echoed.info.id, functionName: echoName(echoed, dataflow), value: StdOut, implicit: true, inputVariables: inputs.length > 0 ? inputs : undefined });
 	}
 }
 
 /** The statements of the top level that print a plot, which draws it, as a lone `p` holding a ggplot does, or one of the plot `objects`, as a call returning one. */
 export function echoedPlots(ast: NormalizedAst, dataflow: DataflowInformation, objects?: ReadonlySet<NodeId>): NodeId[] {
-	return ast.ast.files.flatMap(f => f.root.children).map(s => echoedValue(s, dataflow, [])).filter(e => e !== undefined && (objects?.has(e.info.id) || isPlot(e, dataflow))).map(e => (e as RNode<ParentInformation>).info.id);
+	return topLevelStatements(ast).map(s => echoedValue(s, dataflow, [])).filter(e => e !== undefined && (objects?.has(e.info.id) || isPlot(e, dataflow))).map(e => (e as RNode<ParentInformation>).info.id);
 }

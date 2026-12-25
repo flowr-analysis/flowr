@@ -12,13 +12,7 @@ export type OnExit<OtherInfo> = (node: RNode<OtherInfo>) => void;
 
 // capsuled as a class to avoid passing onExit and onEnter on *each* visit call
 export class NodeVisitor<OtherInfo = NoInfo> {
-	private readonly onEnter?: OnEnter<OtherInfo>;
-	private readonly onExit?:  OnExit<OtherInfo>;
-
-	constructor(onEnter?: OnEnter<OtherInfo>, onExit?: OnExit<OtherInfo>) {
-		this.onEnter = onEnter;
-		this.onExit = onExit;
-	}
+	constructor(private readonly onEnter?: OnEnter<OtherInfo>, private readonly onExit?: OnExit<OtherInfo>) {}
 
 	private visitSingle(node: RNode<OtherInfo>): void {
 		if(this.onEnter?.(node)) {

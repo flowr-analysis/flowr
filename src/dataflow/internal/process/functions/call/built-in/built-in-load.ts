@@ -1,7 +1,7 @@
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { ControlFlow } from '../../../../control-flow';
 import { noteOwnMethod, bindsUnknownNames } from './built-in-expression-list';
-import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
+import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { AmbientStateName } from '../../../../../environments/ambient-state-name';
 import { happensInEveryBranch, type ControlDependency, type DataflowInformation } from '../../../../../info';
@@ -40,6 +40,7 @@ import type { DataflowFunctionFlowInformation } from '../../../../../graph/graph
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { envirOf, resolveArgToEnvirOrAmbiguous, routeWrittenToEnvir, signatureParamNames, type EnvirResolution } from './built-in-envir-utils';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
+import { symbolOrStringName } from './built-in-library';
 
 /**
  * Processes a built-in 'load' function call by retrieving the names of the variables loaded by the given file.
@@ -73,12 +74,11 @@ export function processLoadCall<OtherInfo>(
 		fn.information.graph.addEdge(rootId, envirResolution.envirNodeId, EdgeType.Reads);
 	}
 
-	const sourceFile = RString.is(fileArg) ? [RString.unquote(fileArg.lexeme)]
+	const sourceFile = RString.is(fileArg) ? [fileArg.content.str]
 		: NodeValue.setOf(fileArg.info.id, data, { environment: envirResolution?.envirData.environment ?? data.environment })?.elements
 			.map(r => r.type === 'string' && isValue(r.value) ? r.value.str : undefined).filter(isNotUndefined);
 	if(sourceFile) {
-		for(const candidate of sourceFile) {
-			const path = RString.unquote(candidate);
+		for(const path of sourceFile) {
 			let filepath = path ? findSource(data.ctx.config.solver.resolveSource, path, data) : path;
 
 			if(Array.isArray(filepath)) {
@@ -103,6 +103,10 @@ export function processLoadCall<OtherInfo>(
 			if(variables === null) {
 				dataflowLogger.warn(`Could not read ${JSON.stringify(filepath)} as an RDA file, treating the load as unknown`);
 				continue;
+			}
+			if(sourceFile.length > 1) {
+				/* any of the other files may be the one that is loaded */
+				bindsUnknownNames(fn.information.graph, fn.information.environment, rootId);
 			}
 			if(variables.length === 0) {
 				return fn.information;
@@ -135,7 +139,7 @@ function savedInto<OtherInfo>(paths: readonly string[], data: DataflowProcessorI
 	const names = new Set<BrandedIdentifier>();
 	let complete = true;
 	for(const path of paths) {
-		const name = RString.unquote(path).split(/[/\\]/).at(-1);
+		const name = path.split(/[/\\]/).at(-1);
 		const writers = name ? Resolve.byName(AmbientStateName.file(name), data.environment) : undefined;
 		if(writers === undefined || writers.length === 0) {
 			return undefined;
@@ -168,13 +172,11 @@ function namesSavedBy<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherI
 			}
 			names.push(...listed);
 		} else if(named === undefined) {
-			if(RSymbol.is(arg.value)) {
-				names.push(Identifier.getName(arg.value.content));
-			} else if(RString.is(arg.value)) {
-				names.push(arg.value.content.str);
-			} else {
+			const name = symbolOrStringName(arg.value);
+			if(name === undefined) {
 				return undefined;
 			}
+			names.push(name);
 		}
 	}
 	return names;

@@ -12,7 +12,7 @@ import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-s
 import { RLogical } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-logical';
 import { queryFnProps, statedFunctions } from '../../../../../environments/query-fn-props';
 import { exitsInvisibly } from '../../../../../fn/function-props';
-import { type NamedInGraphIdentifierDefinition, type BrandedIdentifier, Identifier, isInGraphDefinition, type IdentifierDefinition, type IdentifierReference, type InGraphIdentifierDefinition, isReferenceType, ReferenceType } from '../../../../../environments/identifier';
+import { type NamedInGraphIdentifierDefinition, type BrandedIdentifier, hasEnvState, Identifier, isInGraphDefinition, type IdentifierDefinition, type IdentifierReference, type InGraphIdentifierDefinition, isReferenceType, ReferenceType } from '../../../../../environments/identifier';
 import { type Environment, REnvironment, type REnvironmentInformation } from '../../../../../environments/environment';
 import { applyCdsToDefinitions } from '../../../../../environments/reference-to-maybe';
 import { RConstant, RLoopConstructs, RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
@@ -28,6 +28,7 @@ import { NodeValue } from '../../../../../eval/resolve/node-value';
 import { appliedArguments } from '../../../../../graph/applied-arguments';
 import { handleUnknownSideEffect } from '../../../../../graph/unknown-side-effect';
 import type { DataflowGraph } from '../../../../../graph/graph';
+import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { Dataflow } from '../../../../../graph/df-helper';
 import type { FlowrConfig } from '../../../../../../config';
 import { EdgeType } from '../../../../../graph/edge';
@@ -119,7 +120,7 @@ function linkEntryValue<OtherInfo>(res: DataflowInformation, rootId: NodeId, sta
 		const setter = data.completeAst.idMap.get(id);
 		return NodeId.isBuiltIn(id) || (RFunctionCall.is(setter) && setter.arguments.every(a => a === EmptyArgument || a.name !== undefined));
 	};
-	if(defs.length === 0 || [...whole].some(id => !own.has(id) && !namesEntries(id)) || !(defs.some(d => happensInEveryBranch(d.cds)) || happensInEveryBranch(defs.flatMap(d => d.cds ?? [])))) {
+	if(defs.length === 0 || whole.values().some(id => !own.has(id) && !namesEntries(id)) || !(defs.some(d => happensInEveryBranch(d.cds)) || happensInEveryBranch(defs.flatMap(d => d.cds ?? [])))) {
 		return;
 	}
 	const values: NodeId[] = [];
@@ -264,7 +265,7 @@ function* ambientDefinitionsBetween(after: REnvironmentInformation, before: REnv
 /** Ambient writes stay out of `out` (see {@link withAccess}), so a part that only maybe runs marks its writes as maybe in `target` here. */
 export function makeAmbientWritesMaybe(after: REnvironmentInformation, before: REnvironmentInformation, target: REnvironmentInformation, cds: readonly ControlDependency[]): void {
 	for(const [name, nodeId] of ambientDefinitionsBetween(after, before, true)) {
-		applyCdsToDefinitions(target, name, ReferenceType.Variable, Resolve.byName(name, target) ?? [], nodeId, cds);
+		applyCdsToDefinitions(target, name, nodeId, cds);
 	}
 }
 
@@ -300,10 +301,19 @@ export function ambientAccessOfSymbol<OtherInfo>(res: DataflowInformation, symbo
 	const promises = definitions.filter(isInGraphDefinition);
 	const reads = uniqueArrayMerge(ambientReadsOfSymbol(symbol, data, forcing), promises.flatMap(d => d.forcedReads ?? []));
 	const accessed = withAccess(res, symbol.info.id, data, reads, promises.flatMap(d => d.forces ?? []).map(maybe));
-	/* a read may be the one forcing the promise, so what its code binds may be bound from here on (the first read forces it, so only maybe) */
+	/* what the promise binds holds from here on, unless a read before may have forced it and something else bound the name since */
 	let environment = accessed.environment;
-	for(const write of promises.flatMap(d => d.forcedWrites ?? [])) {
-		environment = REnvironment.define(write, false, environment, true);
+	for(const { forcedWrites = [], forcedOver = [] } of promises) {
+		for(const write of forcedWrites) {
+			const isLatest = (Resolve.byName(write.name, environment) ?? []).every(d => d.nodeId === write.nodeId || forcedOver.includes(d.nodeId));
+			environment = REnvironment.define(isLatest ? write : { ...write, cds: write.cds ?? [] }, false, environment);
+		}
+	}
+	/* the promise runs in its environment as it is by now */
+	for(const { promise, holder } of promises.flatMap(d => d.forcedIn ?? [])) {
+		for(const { envState } of Resolve.byNameAndType(holder, data.environment, ReferenceType.Variable)?.filter(hasEnvState) ?? []) {
+			FunctionSemantics.call.quoted.evaluateIn(accessed.graph, promise, envState, data.completeAst.idMap);
+		}
 	}
 	/* a read reached either forces the promise or comes after a forcing that left already, so it leaves as the promise does */
 	const exits = promises.flatMap(d => d.forcedExits ?? []).map(e => ({ ...e, nodeId: symbol.info.id, cds: e.cds ?? data.cds }));
@@ -441,7 +451,7 @@ export function decide<OtherInfo>(condition: AmbientCondition, args: readonly Po
 	} else if(condition === 'query') {
 		return { holds: open(isQuery(given) ? Ternary.Always : Ternary.Never, Ternary.Always), ...all };
 	} else if('flag' in condition) {
-		const flag = given.find(a => a.name !== undefined && Identifier.getName(a.name.content) === condition.flag);
+		const flag = RArgument.findNamed(given, condition.flag);
 		if(flag === undefined) {
 			return { holds: open(Ternary.Never), decidedBy: [] };
 		}
@@ -883,7 +893,7 @@ function unknownArgumentAccess(effect: AmbientEffect, drawing: boolean): { reado
  * A close reads the calls that opened and used the closed instance, the explicit opening reads the close in turn, so keeping it keeps the close.
  * Within a function the open instances are unknown, so a call only adds.
  */
-function deviceAccess<OtherInfo>(res: DataflowInformation, rootId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, kind: DeviceAccess, family: AmbientFamily = GraphicsDevices): DataflowInformation {
+function deviceAccess<OtherInfo>(res: DataflowInformation, rootId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, kind: DeviceAccess, family: AmbientFamily): DataflowInformation {
 	const otherOf = (state: AmbientStateName) => family.states.find(([active]) => active === state)?.[1] ?? state;
 	const actives = activeStates(family);
 	/* `x <- dev.off()` is the device that is active afterward, one of the others */
@@ -1400,11 +1410,6 @@ function rejectsArguments(definition: RFunctionDefinition<ParentInformation>, ca
 	return given.length > names.length || given.some(a => a.name !== undefined && !names.some(n => n.startsWith(Identifier.getName(a.name?.content ?? ''))));
 }
 
-/** Whether `id` follows a statement that always exits, so it never runs and has no vertex. */
-function unanalyzed<OtherInfo>(id: NodeId, graph: DataflowGraph, data: DataflowProcessorInformation<OtherInfo>): boolean {
-	return data.unreachable?.has(id) === true && !graph.hasVertex(id);
-}
-
 /** what may warn when `root` runs, see {@link WarningSiteMode}, `bodies` holds what may in the bodies of the closures seen so far */
 function warningSites<OtherInfo>(root: RNode<OtherInfo & ParentInformation>, graph: DataflowGraph, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, bodies: Map<NodeId, readonly NodeId[]>, mode: WarningSiteMode): NodeId[] {
 	/* a set: a body called from many places would otherwise be listed once per call, and spreading such a list overflows the stack */
@@ -1416,7 +1421,8 @@ function warningSites<OtherInfo>(root: RNode<OtherInfo & ParentInformation>, gra
 	};
 	const { signal } = mode;
 	RNode.visitAst(root, node => {
-		if(RFunctionDefinition.is(node) || unanalyzed(node.info.id, graph, data)) {
+		/* what follows a statement that always exits never runs and has no vertex */
+		if(RFunctionDefinition.is(node) || (data.unreachable?.has(node.info.id) === true && !graph.hasVertex(node.info.id))) {
 			return true;
 		} else if(RBinaryOp.is(node) ? RBinaryOp.getOperatorInfo(node)?.usedAs !== OperatorUsedAs.Assignment : RUnaryOp.is(node) || RAccess.is(node)) {
 			sites.add(node.info.id);

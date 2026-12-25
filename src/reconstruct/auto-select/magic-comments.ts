@@ -29,11 +29,7 @@ const magicCommentIdMapper: Record<string, MagicCommentConsumer> = {
 		const to = rangeOf(n)[0];
 		const from = stack.pop();
 		guard(from !== undefined, `mismatched magic start and end at ${to}`);
-		const ret = new Array<Line>(to - from - 1);
-		for(let i = from; i < to; i++) {
-			ret[i - from] = i;
-		}
-		return ret;
+		return Array.from({ length: to - from }, (_, i) => from + i);
 	}
 };
 

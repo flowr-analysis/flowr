@@ -1,7 +1,7 @@
 import { RFunctionCall, EmptyArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RAccess } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { setOf } from '../values/sets/set-constants';
-import { valueSetGuard, valueFromRNumber } from '../values/general';
+import { valueSetGuard, valueFromRNodeConstant } from '../values/general';
 import { NodeValue } from './node-value';
 import {
 	RValue,
@@ -24,12 +24,16 @@ import type { RNumberValue } from '../../../r-bridge/lang-4.x/convert-values';
 import { isRNumberValue, unliftRValue } from '../../../util/r-value';
 import type { BuiltInEvalHandler, BuiltInEvalHandlerArgs } from '../../environments/built-in';
 import { OriginType } from '../../origin/dfg-get-origin';
-import { ValueLogicalFalse, ValueLogicalTrue } from '../values/logical/logical-constants';
 import { listElementAt, listField, listFrom } from '../values/lists/list-constants';
 import type { ResolveInfo, ResolveResult } from './alias-tracking';
+import { RFunctionDefinition } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { flattenVectorElements, vectorFrom } from '../values/vectors/vector-constants';
-import { liftScalar } from '../values/scalar/scalar-constants';
+import { getScalarFromInteger, liftScalar } from '../values/scalar/scalar-constants';
+import { intervalFromValues } from '../values/intervals/interval-constants';
+import { stringFrom } from '../values/string/string-constants';
+import { hasOtherFormat, valueAsString } from './resolve-strings';
+import { IntegerMax } from './resolve-numbers';
 import { Identifier, ReferenceType } from '../../environments/identifier';
 import { EdgeType } from '../../graph/edge';
 import { DfgVertex } from '../../graph/vertex';
@@ -73,10 +77,10 @@ function evalNameOf({ node, graph, environment, ctx, idMap }: BuiltInEvalHandler
 	if(!EvalNodeTypes.includes(node.type)) {
 		return undefined;
 	} else if(graph === undefined) {
-		/* while the analysis runs, an operator folds on what has its value in any order of the code, a name in it only if it holds a single draw (`u < 4` after `u <- runif(1, 5, 10)`) */
+		/* during the analysis, operators fold only literals, order-independent names, and single draws (`u <- runif(1, 5, 10); u < 4`) */
 		const named = RExpressionList.is(node) ? RExpressionList.groupStart(node)?.content
 			: RAccess.is(node) ? Identifier.make(node.operator)
-				: RFunctionCall.calledName(node) ?? ((RBinaryOp.is(node) || RUnaryOp.is(node)) && idMap !== undefined && CodeBindings.inAnyOrder(node, idMap, ctx, 'draws') ? Identifier.make(node.operator) : undefined);
+				: RFunctionCall.calledName(node) ?? ((RBinaryOp.is(node) || RUnaryOp.is(node)) && idMap !== undefined && (onlyLiterals(node) || CodeBindings.inAnyOrder(node, idMap, ctx, 'draws')) ? Identifier.make(node.operator) : undefined);
 		return named !== undefined && environment !== undefined && foldsThroughBuiltIn(named, ctx)
 			&& Resolve.isBuiltIn(named, environment, ReferenceType.Function) ? named : undefined;
 	}
@@ -114,19 +118,50 @@ function evalNameOf({ node, graph, environment, ctx, idMap }: BuiltInEvalHandler
 /** Converts an RNode to its Value, either directly for a constant or by handing the node to the {@link BuiltInEvalHandler} its built-in declares, which may resolve further nodes recursively. */
 export function resolveNode(args: BuiltInEvalHandlerArgs): Value {
 	const { node, environment, ctx } = args;
-	const nt = node.type;
-	if(nt === RType.String) {
-		return RValue.ofStringLiteral(node.content) ?? Top;
-	} else if(nt === RType.Number) {
-		return valueFromRNumber(node.content);
-	} else if(nt === RType.Logical) {
-		return node.content.valueOf() ? ValueLogicalTrue : ValueLogicalFalse;
-	} else if(nt === RType.FunctionDefinition) {
-		return { type: 'function-definition' };
+	if(RString.is(node) || RNumber.is(node) || RLogical.is(node) || RFunctionDefinition.is(node)) {
+		return valueFromRNodeConstant(node);
 	}
 	const name = evalNameOf(args);
 	const handler = name === undefined ? undefined : evalHandlerOf(name, environment, ctx);
 	return handler?.(args) ?? Top;
+}
+
+/** The types of single values from least to most general, the most general one among the elements of a vector is the type of all of them. */
+type ElementType = 'logical' | 'integer' | 'double' | 'complex' | 'string';
+
+/** the type of a single value, `undefined` for one of another or an unknown length */
+function elementTypeOf(value: Value): ElementType | undefined {
+	const single = value.type === 'interval' ? value.start : value;
+	switch(single.type) {
+		case 'logical':
+		case 'string':
+			return single.type;
+		case 'number':
+			return !isValue(single.value) ? undefined : single.value.complexNumber ? 'complex' : single.value.markedAsInt ? 'integer' : 'double';
+		default:
+			return undefined;
+	}
+}
+
+/** The elements in the one type R gives those of a vector. One which is not known to be a single value turns `Top`, as does one flowR cannot write in that type. */
+function asCommonType(elements: readonly Value[], args: BuiltInEvalHandlerArgs): Value[] {
+	const alternatives = elements.map(e => e.type === 'set' && isValue(e.elements) ? e.elements : [e]);
+	const types = new Set(alternatives.flat().map(elementTypeOf));
+	const convert = (e: Value): Value => {
+		const type = elementTypeOf(e);
+		if(type === 'string' || (type !== undefined && types.size === 1)) {
+			return e;
+		} else if(type === undefined || types.has(undefined) || types.has('complex')) {
+			return Top;
+		} else if(types.has('string')) {
+			const str = hasOtherFormat(e, args) ? undefined : valueAsString(e, true);
+			return str === undefined ? Top : stringFrom(str);
+		}
+		const asType = (n: number) => getScalarFromInteger(n, !types.has('double'));
+		const num = e.type === 'logical' && typeof e.value === 'boolean' ? Number(e.value) : RValue.numberOf(e);
+		return num === undefined ? Top : intervalFromValues(asType(num));
+	};
+	return alternatives.map(vals => vals.length === 1 ? convert(vals[0]) : setOf(vals.map(convert)));
 }
 
 /** Resolves a vector call `c` to a {@link ValueVector}; helper of {@link resolveNode|resolveNode}. */
@@ -136,8 +171,8 @@ export function resolveAsVector(args: BuiltInEvalHandlerArgs): ValueVector | typ
 		return Top;
 	}
 	const elements = flattenVectorElements(node.arguments.map(arg => arg !== EmptyArgument ? Resolve.toValue(arg.value, args) : Top));
-	/* combined with a list, `c` makes a list */
-	return isValue(elements) && elements.some(e => e.type === 'list' || (e.type === 'set' && isValue(e.elements) && e.elements.some(s => s.type === 'list'))) ? Top : vectorFrom(elements);
+	/* combined with a list, `c` makes a list, and `NULL` adds nothing */
+	return !isValue(elements) || elements.some(e => e.type === 'list') ? Top : vectorFrom(asCommonType(elements.filter(e => e.type !== 'null'), args));
 }
 
 /** The one value a resolution stands for, a set if it may be several. */
@@ -178,14 +213,14 @@ export function listElementOf(list: ValueList, key: string | number, operator: s
 	return typeof key === 'number' ? listElementAt(list, key) : listField(list, key, operator !== '$');
 }
 
-/** Resolves `x[[i]]` to the element of `x` at position `i`, so `c("a", "b")[[2]]` is `"b"`. */
+/** Resolves `x[[i]]` to the element of `x` at position `i`, so `c("a", "b")[[2]]` is `"b"`, as is `c("a", "b")[2]`. */
 export function resolveAsElement(args: BuiltInEvalHandlerArgs): Value {
 	const field = resolveAsField(args);
 	if(field !== undefined) {
 		return field;
 	}
 	const node = args.node;
-	const index = RAccess.is(node) && (node.operator === '[[' || node.operator === '$') && node.access.length === 1
+	const index = RAccess.is(node) && node.operator !== '@' && node.access.length === 1
 		&& node.access[0] !== EmptyArgument && node.access[0].name === undefined ? node.access[0].value : undefined;
 	if(!RAccess.is(node) || index === undefined) {
 		return Top;
@@ -194,18 +229,29 @@ export function resolveAsElement(args: BuiltInEvalHandlerArgs): Value {
 	const containers = valueSetGuard(Resolve.toValue(node.accessed, { ...args, blocked: new Set(args.blocked) }))?.elements;
 	if(containers === undefined || containers.length === 0) {
 		return Top;
-	} else if(containers.every(c => c.type === 'list' || c.type === 'null')) {
+	} else if(node.operator !== '[' && containers.every(c => c.type === 'list' || c.type === 'null')) {
 		const key = accessKeyOf(node, index, args);
 		const elements = key === undefined ? undefined : containers.map(c => c.type === 'null' ? c : listElementOf(c, key, node.operator));
 		return elements === undefined || elements.includes(undefined) ? Top : setOf(elements as Value[]);
 	}
-	const vectors = node.operator === '[[' ? containers : [];
+	const vectors = node.operator === '$' ? [] : containers;
 	if(vectors.length === 0 || !vectors.every(v => v.type === 'vector' && isValue(v.elements) && v.elements.length > 0)) {
 		return Top;
 	}
+	const elementsOf = (vectors as ValueVector<Value[]>[]).map(v => v.elements);
 	const positions = valueSetGuard(Resolve.toValue(index, args))?.elements.map(p => RValue.numberOf(p)) ?? [];
 	const known = positions.length > 0 && positions.every(p => p !== undefined && Number.isInteger(p)) ? positions as number[] : undefined;
-	return setOf((vectors as ValueVector<Value[]>[]).flatMap(v => known === undefined ? v.elements : known.flatMap(p => v.elements[p - 1] ?? [])));
+	/* what is before the element may be of any length */
+	if(known?.some(p => elementsOf.some(e => e.slice(0, p).includes(Top)))) {
+		return Top;
+	}
+	/* `x[i]` with an unknown `i` may be any number of elements, and beyond the end of `x` it is `NA` */
+	if(node.operator === '[' && !known?.every(p => elementsOf.every(e => e[p - 1] !== undefined))) {
+		return Top;
+	}
+	const selected = elementsOf.flatMap(e => known === undefined ? e : known.flatMap(p => e[p - 1] ?? []));
+	/* `x[[-1]]` leaves an element out, and a position beyond the end is an error */
+	return selected.length === 0 || known?.some(p => p < 1) ? Top : setOf(selected);
 }
 
 /** Resolves the sequence operator `:` to a {@link ValueVector} of {@link ValueNumber}s; helper of {@link resolveNode}. */
@@ -231,9 +277,10 @@ function createNumberSequence(start: RNumberValue, end: RNumberValue): RNumberVa
 		return undefined;
 	}
 	const step = start.num <= end.num ? 1 : -1;
+	const markedAsInt = Number.isInteger(start.num) && Math.max(Math.abs(start.num), Math.abs(end.num)) <= IntegerMax;
 	const sequence: RNumberValue[] = [];
 	for(let i = start.num; step > 0 ? i <= end.num : i >= end.num; i += step) {
-		sequence.push({ ...start, num: i });
+		sequence.push({ num: i, markedAsInt, complexNumber: false });
 	}
 	return sequence;
 }

@@ -106,6 +106,7 @@ export const enum PkgName {
 	Maptools     = 'maptools',
 	Mass         = 'MASS',
 	Meltr        = 'meltr',
+	Memoise      = 'memoise',
 	Mirai        = 'mirai',
 	Mockery      = 'mockery',
 	Msgr         = 'msgr',

@@ -10,6 +10,8 @@ import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-f
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import type { BrandedIdentifier } from '../../dataflow/environments/identifier';
 import { BuiltInProcName } from '../../dataflow/environments/built-in-proc-name';
+import { ClassSystem } from '../../dataflow/environments/built-in-kinds';
+import { getOrSet } from '../../util/collections/defaultmap';
 
 /**
  * Path heuristic for an R package `inst/` resource (installed verbatim, not namespace source). Fallback for
@@ -20,6 +22,12 @@ export function isInstalledResourceFile(file: string | undefined): boolean {
 }
 
 const ResolveEdges: number = EdgeType.Reads | EdgeType.DefinedByOnCall;
+
+/** Whether a call around the use `id` binds it to `value`, another of its arguments, as `map(1:3, ~ .x)` does with `.x`. */
+function isBoundToArgument(graph: DataflowGraph, id: NodeId, value: NodeId): boolean {
+	const around = graph.idMap === undefined ? [] : [...RNode.iterateParents(graph.idMap.get(id), graph.idMap)];
+	return around.every(p => p.info.id !== value) && around.some(p => Dataflow.hasEdge(graph, p.info.id, value, EdgeType.Argument));
+}
 
 /**
  * Whether the variable use `id` resolves to a local definition, a parameter, or a built-in (function or
@@ -35,7 +43,7 @@ export function useResolvesToDefinitionOrBuiltin(graph: DataflowGraph, id: NodeI
 		}
 		const targetVtx = graph.getVertex(target);
 		/* a value is what `attach(list(a = 1))` binds the name to */
-		if(DfgVertex.isVariableDefinition(targetVtx) || DfgVertex.isFunctionDefinition(targetVtx) || DfgVertex.isValue(targetVtx)) {
+		if(DfgVertex.isVariableDefinition(targetVtx) || DfgVertex.isFunctionDefinition(targetVtx) || DfgVertex.isValue(targetVtx) || isBoundToArgument(graph, id, target)) {
 			return true;
 		}
 		/* a name written without a definition vertex of its own is defined by its value (`list2env(list(a = 1), globalenv())`), or by the `attach` it names a data set for (`attach(mtcars)`) */
@@ -116,9 +124,12 @@ export function collectScopeDefinedNames(graph: DataflowGraph): ScopeDefinedName
 	if(idMap === undefined) {
 		return byScope;
 	}
+	/* the methods of a reference class see its members by name, wherever they are given */
+	byScope.set('top', new Set(graph.verticesOfType(VertexType.FunctionCall).flatMap(([, { classDecl }]) =>
+		classDecl?.system === ClassSystem.RefClass ? classDecl.members.map(m => m.name) : [])));
 	/* function bindings/params surface as variable definitions of their name symbol */
 	for(const [id] of graph.verticesOfType(VertexType.VariableDefinition)) {
-		const name = NodeId.recoverName(id, idMap);
+		const name = NodeId.recoverBareName(id, idMap);
 		if(name === undefined) {
 			continue;
 		}
@@ -126,9 +137,7 @@ export function collectScopeDefinedNames(graph: DataflowGraph): ScopeDefinedName
 		if(!unconditional) {
 			continue;
 		}
-		const names = byScope.get(scope) ?? new Set<BrandedIdentifier>();
-		names.add(name);
-		byScope.set(scope, names);
+		getOrSet(byScope, scope, () => new Set<BrandedIdentifier>()).add(name);
 	}
 	return byScope;
 }
@@ -148,10 +157,6 @@ export function isDefinedInEnclosingScope(graph: DataflowGraph, defined: ScopeDe
 	if(own !== 'top' && defined.get('top')?.has(name)) {
 		return true;
 	}
-	for(const node of RNode.iterateParents(idMap.get(useId), idMap)) {
-		if(RFunctionDefinition.is(node) && node.info.id !== own && defined.get(node.info.id)?.has(name)) {
-			return true;
-		}
-	}
-	return false;
+	return RNode.iterateParents(idMap.get(useId), idMap)
+		.some(node => RFunctionDefinition.is(node) && node.info.id !== own && defined.get(node.info.id)?.has(name));
 }

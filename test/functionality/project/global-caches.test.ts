@@ -1,3 +1,5 @@
+import { setFlagsFromString } from 'v8';
+import { runInNewContext } from 'vm';
 import { assert, describe, test, vi } from 'vitest';
 import { withTreeSitter } from '../_helper/shell';
 import { analyze } from '../_helper/analyzer';
@@ -5,6 +7,7 @@ import { CacheScope, GlobalCaches } from '../../../src/util/global-caches';
 import { BoundedMap } from '../../../src/util/collections/bounded-map';
 import { serialize2quads } from '../../../src/util/quads';
 import type { Query } from '../../../src/queries/query';
+import type { DataflowGraph } from '../../../src/dataflow/graph/graph';
 
 /** different programs, so what one leaves behind would show next to the next one */
 const Programs = [
@@ -49,6 +52,24 @@ describe.sequential('Global caches', withTreeSitter(parser => {
 		}
 		map.set(9, 0);
 		assert.strictEqual(map.get(9), 0, 'overwriting a kept key does not start over');
+	});
+
+	test('no analyzed program is kept once its analyzer is gone', async() => {
+		setFlagsFromString('--expose_gc');
+		const collect = runInNewContext('gc') as () => void;
+		const graphs: WeakRef<DataflowGraph>[] = [];
+		for(let i = 0; i < 6; i++) {
+			const analyzer = await analyze(parser, `${Programs[2]}\n${Programs[3]}\nprint(${i})`);
+			for(const query of Queries) {
+				await analyzer.query([query]);
+			}
+			graphs.push(new WeakRef((await analyzer.dataflow()).graph));
+		}
+		/* the last one may still be in use, e.g., by the calls qualified in the background */
+		await vi.waitFor(() => {
+			collect();
+			assert.isAtMost(graphs.filter(g => g.deref() !== undefined).length, 1);
+		}, { timeout: 5000 });
 	});
 
 	test('reset releases the analysis caches and every cache stays bounded', async() => {

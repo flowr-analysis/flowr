@@ -86,6 +86,10 @@ describe('flowR linter', withTreeSitter(parser => {
 			filePath:  '/home/me/data.csv',
 			loc:       [1, 1, 1, 43]
 		}]);
+		assertLinter('a built path of several possible values', parser, 'd <- if(u) "/a" else "/b"\np <- file.path(d, "f.csv")', 'absolute-file-paths', [
+			{ certainty: LintingResultCertainty.Uncertain, filePath: '/b/f.csv', loc: [2, 6, 2, 26] },
+			{ certainty: LintingResultCertainty.Uncertain, filePath: '/a/f.csv', loc: [2, 6, 2, 26] }
+		], undefined, { include: { constructed: true, allStrings: false } });
 		assertLinter('a relative built path is no absolute path', parser, 'read.csv(file.path("data", "data.csv"))', 'absolute-file-paths', []);
 		assertLinter('a report written to a resource argument', parser, 'library(stargazer)\nstargazer(m, type = "html", out = "C:/Users/a/out.html")', 'absolute-file-paths', [{
 			certainty: LintingResultCertainty.Certain,

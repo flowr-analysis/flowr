@@ -137,21 +137,8 @@ function getVariableUseOrigin(dfg: DataflowGraph, use: { id: NodeId }): Origin[]
 }
 
 function getVariableDefinitionOrigin(dfg: DataflowGraph, vtx: DataflowGraphVertexVariableDefinition): Origin[] | undefined {
-	const pool: Origin[] = [{ type: OriginType.WriteVariableOrigin, id: vtx.id }];
-
-	const outgoingReads = dfg.edgesFrom(vtx.id);
-	for(const [target, e] of outgoingReads) {
-		if(DfEdge.includesType(e, EdgeType.Reads)) {
-			const targetVtx = dfg.getVertex(target);
-			if(!targetVtx) {
-				continue;
-			}
-			if(DfgVertex.isVariableDefinition(targetVtx)) {
-				pool.push({ type: OriginType.ReadVariableOrigin, id: target });
-			}
-		}
-	}
-	return pool;
+	const reads = Dataflow.targetsOf(dfg, vtx.id, EdgeType.Reads).filter(t => DfgVertex.isVariableDefinition(dfg.getVertex(t)));
+	return [{ type: OriginType.WriteVariableOrigin, id: vtx.id }, ...reads.map((id): SimpleOrigin => ({ type: OriginType.ReadVariableOrigin, id }))];
 }
 
 function getCallTarget(dfg: DataflowGraph, call: DataflowGraphVertexFunctionCall): Origin[] | undefined {

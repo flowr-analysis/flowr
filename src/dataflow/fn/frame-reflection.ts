@@ -15,18 +15,13 @@ export type BuiltInLookup = (name: Identifier) => BuiltInFnInfo | undefined;
 /** the assignments binding in the frame they run in, which is a scope of the function's own */
 const FrameLocalBinders: ReadonlySet<BrandedIdentifier> = new Set(['<-', '=', '->', ':=', 'assign']);
 
-/** Whether the name is a replacement function binding in its own frame (`names(x) <- v`); the `<<-` twin does not. */
-function isFrameLocalReplacement(name: BrandedIdentifier): boolean {
-	return name.endsWith('<-') && !name.endsWith('<<-');
-}
-
 /** Whether the call binds a name beyond its own frame ({@link CallProp.Scope}): `y <<- 1`, `library(x)`, `assign` to an env do; `y <- 1` does not. */
-export function bindsOutside(vertex: DataflowGraphVertexFunctionCall, info: BuiltInFnInfo | undefined): boolean {
+export function bindsOutside(vertex: DataflowGraphVertexFunctionCall, info: BuiltInFnInfo | undefined, graph: DataflowGraph): boolean {
 	const name = Identifier.getName(vertex.name);
-	if(!FrameLocalBinders.has(name) && !isFrameLocalReplacement(name)) {
+	if(!FrameLocalBinders.has(name) && (!name.endsWith('<-') || Dataflow.superAssigns(graph, vertex.id))) {
 		return true;
 	}
-	return info?.sig !== undefined && Sig.posWith(Sig.layout(info.sig), vertex.args.length, ArgProp.Written).length > 0;
+	return info?.sig !== undefined && Sig.posWith(Sig.layout(info.sig), vertex.args.map(FunctionArgument.getName), ArgProp.Written).length > 0;
 }
 
 /** What to ask for beyond the definition itself, see {@link reflectiveRolesOf}. */
@@ -56,7 +51,7 @@ export function reflectiveRolesOf(this: void, definition: DataflowGraphVertexFun
 
 /** Whether the call was handed the frame to look at ({@link ArgProp.Handle}, as in `environment(g)`). */
 function handedAnotherFrame(vertex: DataflowGraphVertexFunctionCall, info: BuiltInFnInfo | undefined): boolean {
-	return info?.sig !== undefined && Sig.posWith(Sig.layout(info.sig), vertex.args.length, ArgProp.Handle).length > 0;
+	return info?.sig !== undefined && Sig.posWith(Sig.layout(info.sig), vertex.args.map(FunctionArgument.getName), ArgProp.Handle).length > 0;
 }
 
 /** Whether every consumer of what the reflective call at `frame` handed out resolves to a formal, and there is at least one. */
@@ -65,7 +60,8 @@ function resolvedThroughout(frame: NodeId, definition: DataflowGraphVertexFuncti
 	const carrying = carriersOf(frame, definition, graph);
 	let consumers = 0;
 	for(const [node, vertex] of Dataflow.callsIn(definition, graph)) {
-		const args = argumentIdsOf(vertex);
+		const args = vertex.args.filter(FunctionArgument.isNotEmpty)
+			.flatMap(a => FunctionArgument.isNamed(a) && a.valueId !== undefined ? [a.nodeId, a.valueId] : [a.nodeId]);
 		if(carrying.has(node) || !args.some(id => carrying.has(id))) {
 			continue;
 		}
@@ -107,8 +103,3 @@ function passesOn(vertex: DataflowGraphVertexFunctionCall): boolean {
 	return DfgVertex.hasOrigin(vertex, BuiltInProcName.Assignment) || DfgVertex.hasOrigin(vertex, BuiltInProcName.ExpressionList);
 }
 
-/** The nodes a call was handed, whatever way the arguments were written. */
-function argumentIdsOf(vertex: DataflowGraphVertexFunctionCall): NodeId[] {
-	return vertex.args.filter(FunctionArgument.isNotEmpty)
-		.flatMap(a => FunctionArgument.isNamed(a) && a.valueId !== undefined ? [a.nodeId, a.valueId] : [a.nodeId]);
-}

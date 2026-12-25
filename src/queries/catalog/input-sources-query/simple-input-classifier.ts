@@ -13,6 +13,7 @@ import {
 } from '../../../dataflow/graph/vertex';
 import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { OriginType } from '../../../dataflow/origin/dfg-get-origin';
+import { synthesizedTargetId } from '../../../dataflow/internal/process/functions/call/built-in/built-in-get';
 import { DfEdge, EdgeType } from '../../../dataflow/graph/edge';
 import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../../../dataflow/environments/identifier';
 import { RParameter } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
@@ -20,8 +21,10 @@ import { RComment } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-comment';
 import { RRole } from '../../../r-bridge/lang-4.x/ast/model/processing/role';
 import { isNotUndefined } from '../../../util/assert';
 import { uniqueArray } from '../../../util/collections/arrays';
+import { DefaultMap, getOrSet } from '../../../util/collections/defaultmap';
 import { BuiltInProcName } from '../../../dataflow/environments/built-in-proc-name';
-import { queryFnProps } from '../../../dataflow/environments/query-fn-props';
+import { MatchArgs } from '../../../dataflow/graph/match-args';
+import { callFnProps, queryFnProps } from '../../../dataflow/environments/query-fn-props';
 import { FnSig } from '../../../dataflow/environments/built-in-props';
 import type { REnvironmentInformation } from '../../../dataflow/environments/environment';
 import type { FlowrSearchLike } from '../../../search/flowr-search-builder';
@@ -98,37 +101,79 @@ class ClassificationAccumulator {
 	}
 }
 
-class InputClassifier {
+/** An effect that may bind a variable to something flowR does not know, see {@link InputClassifier#mayBeRebound} */
+interface Rebinder {
+	readonly id:     NodeId
+	/** the names it may bind, `undefined` for any */
+	readonly names?: readonly (ConstantValue | undefined)[]
+	/** the function definitions it is nested in */
+	readonly within: ReadonlySet<RNode<ParentInformation>>
+}
+
+/** Classifies the vertices of a graph, keeping what it found, so one for the full graph serves all criteria of a query. */
+export class InputClassifier {
 	private readonly cache = new Map<NodeId, InputSource>();
 	/** the vertices being classified with their depth, the lowest depth a cycle returned to, and what was classified within an open cycle */
 	private readonly open = new Map<NodeId, number>();
 	private readonly provisional = new Map<NodeId, readonly [InputSource, number]>();
 	private lowestOpen = Infinity;
-	private fullClassifier:   InputClassifier | undefined;
+	/** what was classified by way of a cycle, which depends on where the cycle was entered, and how often one was met */
+	private readonly cyclic = new Set<NodeId>();
+	private cyclesMet = 0;
 	private unsanitized:      InputClassifier | undefined;
 	private declarationIndex: Map<string, NodeId[]> | undefined;
+	/** the entries of the lists of the configuration by the name or id they match */
+	private readonly entriesOf = new DefaultMap((list: InputClassifierFunctionIdentifiers) => Map.groupBy(list, (id): Identifier | NodeId => Identifier.is(id) ? Identifier.getName(id) : id));
 	private entryPointIndex:  Map<NodeId, readonly (string | undefined)[]> | undefined;
-	private rebinding:        (readonly [NodeId, readonly (ConstantValue | undefined)[] | undefined])[] | undefined;
+	private rebinding:        readonly Rebinder[] | undefined;
 
 	/**
+	 * `full` classifies the graph `dfg` was reduced from, `undefined` if `dfg` is not reduced.
 	 * `packages` are the packages attached in the analyzed program, `undefined` if that is not known (then everything may match).
 	 * `environment` is the environment of the program, used to look up the signatures of built-ins.
 	 */
 	constructor(
-		private readonly dfg: DataflowGraph,
+		public readonly dfg: DataflowGraph,
 		private readonly config: InputClassifierConfig<InputClassifierFunctionIdentifiers>,
-		private readonly fullDfg?: DataflowGraph,
+		private readonly full?: InputClassifier,
 		private readonly packages?: ReadonlySet<BrandedNamespace>,
 		private readonly environment?: REnvironmentInformation
 	) {}
 
 	private get whole(): DataflowGraph {
-		return this.fullDfg ?? this.dfg;
+		return this.full?.dfg ?? this.dfg;
+	}
+
+	/** the classifier for the part `dfg` of the graph, which shares what is known of the full one */
+	public reducedTo(dfg: DataflowGraph): InputClassifier {
+		return new InputClassifier(dfg, this.config, this, this.packages, this.environment);
+	}
+
+	/** forgets what depends on the criterion it was classified for */
+	public forgetCycles(): void {
+		if(this.cyclic.size > 0) {
+			this.cyclic.forEach(id => this.cache.delete(id));
+			this.cyclic.clear();
+			this.declarationIndex = undefined;
+		}
+		this.unsanitized?.forgetCycles();
+		this.full?.forgetCycles();
+	}
+
+	/** this classifier without its sanitizers, as cutting into what one escaped undoes the escape */
+	private withoutSanitizers(): InputClassifier {
+		return this.config.sanitizers === undefined ? this
+			: this.unsanitized ??= new InputClassifier(this.dfg, { ...this.config, sanitizers: undefined }, this.full?.withoutSanitizers(), this.packages, this.environment);
 	}
 
 	private matches(call: DataflowGraphVertexFunctionCall, list: InputClassifierFunctionIdentifiers | undefined): boolean {
 		/* a call of a definition in the code does not mean the built-in of the same name */
-		return list?.some(id => call.id === id || (Identifier.is(id) && callMeans(call.name, id, this.packages) && !this.callsDefinition(call))) ?? false;
+		const means = (id: Identifier | NodeId) => call.id === id || (Identifier.is(id) && callMeans(call.name, id, this.packages) && !this.callsDefinition(call));
+		if(list === undefined || list.length < 2) {
+			return list?.some(means) ?? false;
+		}
+		const entries = (this.full ?? this).entriesOf.get(list);
+		return [call.id, Identifier.getName(call.name)].some(key => entries.get(key)?.some(means));
 	}
 
 	/** whether the callee is a definition of the code rather than one handed in as an argument (or one the signature database stands in for, like `built-in:shiny:isolate`) */
@@ -174,15 +219,20 @@ class InputClassifier {
 		return acc.build(id);
 	}
 
+	/** the source of `id` as merged from what `refs` are classified as */
+	private classifyMerged(id: NodeId, refs: readonly (NodeId | undefined)[]): InputSource {
+		const acc = new ClassificationAccumulator();
+		refs.forEach(ref => acc.merge(this.classifyAt(ref)));
+		return acc.build(id);
+	}
+
 	/** classifies the function a call goes through: for `add2 <- adder(2); add2(5)` the value of `add2`; `undefined` if the call reads no variable */
 	private classifyHeldFunction(call: DataflowGraphVertexFunctionCall): InputSource | undefined {
 		const held = (Dataflow.origin(this.dfg, call.id) ?? []).filter(o => o.type === OriginType.ReadVariableOrigin || o.type === OriginType.WriteVariableOrigin);
 		if(held.length === 0) {
 			return undefined;
 		}
-		const acc = new ClassificationAccumulator();
-		held.forEach(o => acc.merge(this.classifyAt(o.id)));
-		return acc.build(call.id);
+		return this.classifyMerged(call.id, held.map(o => o.id));
 	}
 
 	/**
@@ -222,7 +272,9 @@ class InputClassifier {
 
 	/** The function definitions handed to an {@link LinkedInputEntryPoint|entry point}, with how it binds their parameters. */
 	private entryPoints(): Map<NodeId, readonly (string | undefined)[]> {
-		if(this.entryPointIndex !== undefined) {
+		if(this.full !== undefined) {
+			return this.full.entryPoints();
+		} else if(this.entryPointIndex !== undefined) {
 			return this.entryPointIndex;
 		}
 		const index = new Map<NodeId, readonly (string | undefined)[]>();
@@ -259,14 +311,15 @@ class InputClassifier {
 		}
 	}
 
-	/** the id of the argument named `argName`, or of the one at `argIdx` if it is passed positionally */
+	/** the id of the argument bound to `argName`, which without a known signature is the one of that name or the `argIdx`-th unnamed one */
 	private argumentReference(call: DataflowGraphVertexFunctionCall, argIdx: number, argName: BrandedIdentifier): NodeId | undefined {
 		const named = call.args.find(a => FunctionArgument.hasName(a, argName));
-		const arg = named ?? call.args[argIdx];
-		if(arg === undefined || (named === undefined && FunctionArgument.isNamed(arg))) {
-			return undefined;
+		const sig = named === undefined && call.args.some(FunctionArgument.isNamed) ? callFnProps(call.id, this.whole, this.environment)?.sig : undefined;
+		if(sig?.some(([formal]) => formal === argName)) {
+			return MatchArgs.toSpec(call.args, Object.fromEntries(sig.map(([formal]) => [formal, formal]))).get(argName)?.[0];
 		}
-		return FunctionArgument.getReference(arg);
+		const arg = named ?? call.args.filter(a => !FunctionArgument.isNamed(a))[argIdx];
+		return arg === undefined ? undefined : FunctionArgument.getReference(arg);
 	}
 
 	/** the linked object the id refers to, but only where reading the object as a whole already is an input */
@@ -298,7 +351,7 @@ class InputClassifier {
 				const name = this.classifyAt(this.argumentReference(call, spec.argIdx, spec.argName), this.whole)?.value;
 				if(typeof name === 'string') {
 					const key = declarationKey(obj.name, name);
-					index.set(key, [...(index.get(key) ?? []), call.id]);
+					getOrSet(index, key, () => []).push(call.id);
 				}
 			}
 		}
@@ -310,11 +363,7 @@ class InputClassifier {
 	 * (the enclosing scopes and the callers of the function the criterion is in).
 	 */
 	private classifyInFullGraph(id: NodeId): InputSource | undefined {
-		if(this.fullDfg === undefined || this.fullDfg === this.dfg) {
-			return undefined;
-		}
-		this.fullClassifier ??= new InputClassifier(this.fullDfg, this.config, undefined, this.packages, this.environment);
-		return this.fullClassifier.classifyAt(id);
+		return this.full?.classifyAt(id);
 	}
 
 	private extractConstantValue(id: NodeId): ConstantValue | undefined {
@@ -334,16 +383,18 @@ class InputClassifier {
 	public classifyEntry(vertex: DataflowGraphVertexInfo): InputSource {
 		const cached = this.cache.get(vertex.id);
 		if(cached) {
+			this.cyclesMet += this.cyclic.has(vertex.id) ? 1 : 0;
 			return cached;
 		}
 		/* a cycle (`i <- i + 1` in a loop) brings in nothing the other definitions do not already */
 		const open = this.open.get(vertex.id);
 		const provisional = this.provisional.get(vertex.id);
 		if(open !== undefined || provisional !== undefined) {
+			this.cyclesMet++;
 			this.lowestOpen = Math.min(this.lowestOpen, open ?? provisional?.[1] as number);
 			return provisional?.[0] ?? { id: vertex.id, types: [], trace: InputTraceType.Pure };
 		}
-		const [depth, outer] = [this.open.size, this.lowestOpen];
+		const [depth, outer, met] = [this.open.size, this.lowestOpen, this.cyclesMet];
 		this.open.set(vertex.id, depth);
 		this.lowestOpen = Infinity;
 		/* inline, as long chains of definitions come close to the stack limit; a function definition is a constant, whatever it computes when called */
@@ -360,6 +411,9 @@ class InputClassifier {
 				result.types.push(InputType.Unknown);
 			}
 			this.cache.set(vertex.id, result);
+			if(this.cyclesMet > met) {
+				this.cyclic.add(vertex.id);
+			}
 			this.provisional.forEach(([, low], id) => low >= depth && this.provisional.delete(id));
 			this.lowestOpen = Infinity;
 		}
@@ -380,6 +434,10 @@ class InputClassifier {
 		const parameters = new Set(enclosing.flatMap(fn => fn.parameters.map(p => Identifier.getName(p.name.content))));
 		for(const arg of call.args) {
 			const ref = FunctionArgument.getReference(arg);
+			if(ref === synthesizedTargetId(call.id, 0)) {
+				/* the symbol `as.name(n)` makes is only as much input as `n` */
+				continue;
+			}
 			/* an evaluated argument (`parse_expr(text)`) is code only as far as its value is */
 			if(ref !== undefined && Dataflow.hasEdge(this.whole, call.id, ref, EdgeType.Reads)) {
 				if(!this.classifyAt(ref)?.types.every(isConstantLike)) {
@@ -528,9 +586,7 @@ class InputClassifier {
 		/* `do.call(f, list(x))` returns what `f(x)` returns, and the same holds for `lapply` and the other applies */
 		const applied = DfgVertex.hasOrigin(call, BuiltInProcName.Apply) ? this.appliedCalls(call) : [];
 		if(applied.length > 0) {
-			const acc = new ClassificationAccumulator();
-			applied.forEach(a => acc.merge(this.classifyAt(a)));
-			return this.classifyCdsAndReturn(call, acc.build(call.id));
+			return this.classifyCdsAndReturn(call, this.classifyMerged(call.id, applied));
 		}
 		if(this.matches(call, this.config.sanitizers)) {
 			const acc = new ClassificationAccumulator();
@@ -596,9 +652,9 @@ class InputClassifier {
 		const argTypes: InputType[] = evaluates ? [InputType.Unknown] : [];
 		const cdTypes: InputType[] = [];
 		const interpolated = this.templateReads(call);
-		/* cutting into what a sanitizer escaped undoes the escape */
 		const edits = this.matches(call, this.config.editing);
-		const of = edits && this.config.sanitizers !== undefined ? this.unsanitized ??= new InputClassifier(this.dfg, { ...this.config, sanitizers: undefined }, this.fullDfg, this.packages, this.environment) : this;
+		const of = edits ? this.withoutSanitizers() : this;
+		const met = of.cyclesMet;
 		for(const ref of uniqueArray([...call.args.filter(FunctionArgument.isNotEmpty).map(FunctionArgument.getReference), ...interpolated])) {
 			/* a function handed in (`sapply(x, function(i) runif(1))`) contributes what it returns */
 			const vtx = ref === undefined ? undefined : this.whole.getVertex(ref);
@@ -608,6 +664,7 @@ class InputClassifier {
 			argTypes.push(...classified?.types ?? [InputType.Unknown]);
 			cdTypes.push(...classified?.cds ?? []);
 		}
+		this.cyclesMet += of.cyclesMet - met;
 		// all arguments only contain constant-like types -> derived constant
 		const constLike = argTypes.length > 0 && argTypes.every(isConstantLike);
 		return this.classifyCdsAndReturn(call, compactRecord({
@@ -648,9 +705,7 @@ class InputClassifier {
 
 	/** a formula called as a function (`purrr::map(x, ~ runif(1))`) yields what its body does */
 	private classifyFormula(formula: DataflowGraphVertexFunctionCall): InputSource {
-		const acc = new ClassificationAccumulator();
-		formula.args.forEach(a => acc.merge(this.classifyAt(FunctionArgument.getReference(a))));
-		return acc.build(formula.id);
+		return this.classifyMerged(formula.id, formula.args.map(FunctionArgument.getReference));
 	}
 
 	/** what the exit points of the given function definitions yield, see {@link classifyDefinitionResult} */
@@ -791,9 +846,7 @@ class InputClassifier {
 			/* a placeholder bound by its caller, like `.x` in `purrr::map(xs, ~ f(.x))`, reads the value it is bound to */
 			const bound = this.boundValuesOf(vtx.id);
 			if(bound.length > 0) {
-				const acc = new ClassificationAccumulator();
-				bound.forEach(b => acc.merge(this.classifyAt(b)));
-				return this.classifyCdsAndReturn(vtx, acc.build(vtx.id));
+				return this.classifyCdsAndReturn(vtx, this.classifyMerged(vtx.id, bound));
 			}
 			// the definition is not part of the criterion's function, so it has to come from an enclosing scope
 			const outer = this.classifyInFullGraph(vtx.id);
@@ -801,7 +854,8 @@ class InputClassifier {
 		}
 		const acc = new ClassificationAccumulator();
 		/* the callers bind the arguments at the position of `..2` to that read itself, not to the `...` it reads */
-		const elementRead = this.isDotsElementRead(vtx.id) ? vtx.id : undefined;
+		const read = this.whole.idMap?.get(vtx.id);
+		const elementRead = RSymbol.is(read) && Identifier.isDotDotDotAccess(read.content) && read.content !== Identifier.dotdotdot() ? vtx.id : undefined;
 		for(const o of origins) {
 			if(o.type === OriginType.ConstantOrigin) {
 				acc.push(InputType.DerivedConstant, this.extractConstantValue(o.id));
@@ -894,12 +948,6 @@ class InputClassifier {
 			&& this.whole.hasVertex(t) && !DfgVertex.isVariableDefinition(this.whole.getVertex(t)));
 	}
 
-	/** whether the given use reads one element of the dots by its position, like `..2` */
-	private isDotsElementRead(id: NodeId): boolean {
-		const node = this.whole.idMap?.get(id);
-		return RSymbol.is(node) && Identifier.isDotDotDotAccess(node.content) && node.content !== Identifier.dotdotdot();
-	}
-
 	/**
 	 * whether the function binding the parameter is used as a value, so it may be called with anything the visible callers do not pass;
 	 * handed to an apply (`lapply(x, f)`), it is called there
@@ -925,8 +973,7 @@ class InputClassifier {
 		const idMap = this.whole.idMap as AstIdMap;
 		const node = idMap.get(use);
 		const fn = RNode.iterateParents(node, idMap).find(RFunctionDefinition.is);
-		const within = (id: NodeId) => fn !== undefined && RNode.iterateParents(idMap.get(id), idMap).some(p => p === fn);
-		const local = definitions.length > 0 && definitions.every(within);
+		const local = fn !== undefined && definitions.length > 0 && definitions.every(d => RNode.iterateParents(idMap.get(d), idMap).some(p => p === fn));
 		/* where a definition binds: once its value is computed, for the variable of a for loop before its body runs */
 		const binds = (d: NodeId) => {
 			const parent = idMap.get(idMap.get(d)?.info.parent as NodeId);
@@ -937,22 +984,27 @@ class InputClassifier {
 		/* a for loop binds its variable anew before each run of its body, so what the body does after the use cannot change it */
 		const loop = idMap.get(idMap.get(definitions[0])?.info.parent as NodeId);
 		const body = RForLoop.is(loop) && definitions.every(d => d === loop.variable.info.id) ? loop.body : undefined;
-		return this.rebinders().some(([e, fields]) => (fields === undefined || fields.some(f => f === undefined || f === RNode.lexeme(node)))
-			&& (!local || within(e)) && !overwritten(e) && !((fn === undefined || local) && runsAfter(idMap.get(e), node, idMap))
+		return this.rebinders().some(({ id: e, names, within }) => (names === undefined || names.some(f => f === undefined || f === NodeId.recoverBareName(use, idMap)))
+			&& (!local || within.has(fn)) && !overwritten(e) && !((fn === undefined || local) && runsAfter(idMap.get(e), node, idMap))
 			&& !(body !== undefined && runsAfter(idMap.get(e), node, idMap, body)));
 	}
 
 	/** the unknown side effects, and the replacements `e$x <- v` with the names they may bind (`undefined` for any) */
-	private rebinders(): (readonly [NodeId, readonly (ConstantValue | undefined)[] | undefined])[] {
+	private rebinders(): readonly Rebinder[] {
+		if(this.full !== undefined) {
+			return this.full.rebinders();
+		}
+		const idMap = this.whole.idMap as AstIdMap;
 		const name = (a: FunctionArgument) => {
 			const ref = FunctionArgument.getReference(a);
-			return ref === undefined ? undefined : this.extractConstantValue(ref) ?? RNode.lexeme(this.whole.idMap?.get(ref));
+			return ref === undefined ? undefined : this.extractConstantValue(ref) ?? RNode.lexeme(idMap.get(ref));
 		};
+		const rebinder = (id: NodeId, names?: Rebinder['names']): Rebinder => ({ id, names, within: new Set(enclosingFunctions(idMap.get(id), idMap)) });
 		return this.rebinding ??= [
-			...[...this.whole.unknownSideEffects].filter(e => !UnknownSideEffect.isLinked(e)).map(e => [UnknownSideEffect.id(e), undefined] as const),
+			...[...this.whole.unknownSideEffects].filter(e => !UnknownSideEffect.isLinked(e)).map(e => rebinder(UnknownSideEffect.id(e))),
 			...this.whole.verticesOfType(VertexType.FunctionCall)
 				.filter(([, c]) => DfgVertex.hasOrigin(c, BuiltInProcName.Replacement) && FieldReplacements.has(Identifier.getName(c.name)))
-				.map(([id, c]) => [id, c.args.slice(1, -1).map(name)] as const)
+				.map(([id, c]) => rebinder(id, c.args.slice(1, -1).map(name)))
 		];
 	}
 
@@ -964,23 +1016,18 @@ class InputClassifier {
 			// fallback to unknown if we cannot find the value
 			return this.classifyCdsAndReturn(vtx, sourceOf(vtx.id, InputType.Unknown));
 		}
-		const acc = new ClassificationAccumulator();
-		vtx.source.forEach(tid => acc.merge(this.classifyAt(tid)));
-		return this.classifyCdsAndReturn(vtx, acc.build(vtx.id));
+		return this.classifyCdsAndReturn(vtx, this.classifyMerged(vtx.id, vtx.source));
 	}
 
+	/** `src` with what the control dependencies of `vtx` depend on added, on a copy as `src` may be what is kept for another vertex */
 	private classifyCdsAndReturn(vtx: DataflowGraphVertexArgument, src: InputSource): InputSource {
-		if(vtx.cds) {
-			/* running only once a call forces it is no condition on the data */
-			const cds = uniqueArray(vtx.cds.filter(c => c.byPromise !== true).flatMap(c => this.dependencies(this.conditionOf(c.id), [])).concat(src.cds ?? []));
-			if(cds.length > 0) {
-				src.cds = cds;
-			}
+		/* running only once a call forces it is no condition on the data */
+		const own = vtx.cds?.filter(c => c.byPromise !== true).flatMap(c => this.dependencies(this.conditionOf(c.id), [])) ?? [];
+		if(own.length === 0 && src.cds === undefined) {
+			return src;
 		}
-		if(src.cds?.length === 0) {
-			delete src.cds;
-		}
-		return src;
+		const cds = uniqueArray(own.concat(src.cds ?? []));
+		return compactRecord({ ...src, cds: cds.length > 0 ? cds : undefined });
 	}
 }
 
@@ -1204,12 +1251,11 @@ export interface InputClassifierConfig<Functions extends InputClassifierFunction
  * - anything else - in that case the node itself is considered as an "input" - please note that in these scenarios the *return* value will only contain one mapping - that for the id you passed in.
  *
  * This method traces the dependencies in the dataflow graph using the specification of functions passed in.
- * For the scope escape analysis, pass on the full, non-reduced DFG as `fullDfg`, and the packages attached in the
- * program as `packages` so that bare calls only match the entries of packages that are actually in scope.
+ * `c` classifies the graph holding `id`, and may serve any number of them.
  */
-export function classifyInput(id: NodeId, dfg: DataflowGraph, config: InputClassifierConfig<InputClassifierFunctionIdentifiers>, fullDfg?: DataflowGraph, packages?: ReadonlySet<BrandedNamespace>, environment?: REnvironmentInformation): InputSources {
-	const vtx = dfg.getVertex(id);
-	const c = new InputClassifier(dfg, config, fullDfg, packages, environment);
+export function classifyInput(id: NodeId, c: InputClassifier): InputSources {
+	c.forgetCycles();
+	const vtx = c.dfg.getVertex(id);
 	if(!DfgVertex.isFunctionCall(vtx)) {
 		return vtx ? [c.classifyEntry(vtx)] : [];
 	}

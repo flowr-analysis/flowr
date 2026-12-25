@@ -1,7 +1,7 @@
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 import type { DataflowInformation } from '../../dataflow/info';
 import type { NormalizedAst, RNodeWithParent } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
-import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { RExpressionList } from '../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
@@ -63,7 +63,7 @@ function statementOf(ast: NormalizedAst, statements: ReadonlyMap<NodeId, RNodeWi
 	return at === undefined ? undefined : statements.get(at);
 }
 
-const within = (ast: NormalizedAst, id: NodeId, ancestor: NodeId): boolean => ancestors(ast, id).some(at => at === ancestor);
+const within = (ast: NormalizedAst, id: NodeId | undefined, outer: ReadonlySet<NodeId>): boolean => ancestors(ast, id).some(at => outer.has(at));
 
 function callOf(node: RNodeWithParent | undefined): RNodeWithParent | undefined {
 	while(RFunctionCall.isNamed(node, PassingOn) && node.arguments.length === 1) {
@@ -109,8 +109,8 @@ function deviceWindows(ast: NormalizedAst, statements: ReadonlyMap<NodeId, RNode
 /** a definition the code that is left still reads, `undefined` if there is none */
 function danglingRead(info: DataflowInformation, removed: ReadonlySet<NodeId>): NodeId | undefined {
 	for(const [id] of info.graph.vertices(true)) {
-		/* the built-ins a loaded package provides (`built-in:pkg:fn`) are no code that is left, they read its library() call */
-		if(!removed.has(id) && NodeId.toPkgFn(id) === undefined) {
+		/* only what is written is left: neither the built-ins a loaded package provides, which read its library() call, nor the call of a wrapped function */
+		if(!removed.has(id) && info.graph.idMap?.has(id)) {
 			const target = Dataflow.targetsOf(info.graph, id, EdgeType.Reads).find(t => removed.has(t));
 			if(target !== undefined) {
 				return target;
@@ -139,7 +139,7 @@ export function staticRemovalSlice(
 ): RemovalSliceResult {
 	const statements = statementsOf(ast);
 	const statementId = (id: NodeId) => statementOf(ast, statements, id)?.info.id;
-	function removable(seeds: readonly NodeId[]): NodeId[] {
+	function removable(seeds: readonly NodeId[]): Set<NodeId> {
 		const slice = staticSlice({ ctx, info, ast, ids: seeds, direction: SliceDirection.Backward, threshold }).result;
 		/* a statement is in the slice once any part of it is, as the slice of `body(f) <- x` may hold its parts alone */
 		const inSlice = new Set([...slice, ...seeds].map(statementId).filter(id => id !== undefined));
@@ -154,7 +154,7 @@ export function staticRemovalSlice(
 		}
 		const candidates = [...statements.keys()].filter(id => inSlice.has(id) && !needed.has(id));
 		const chosen = new Set(candidates);
-		return candidates.filter(id => !ancestors(ast, ast.idMap.get(id)?.info.parent).some(at => chosen.has(at)));
+		return new Set(candidates.filter(id => !within(ast, ast.idMap.get(id)?.info.parent, chosen)));
 	}
 
 	/* removing a save (`ggsave()`) or a device removes what it saves, which would otherwise keep it alive */
@@ -169,7 +169,7 @@ export function staticRemovalSlice(
 		}
 	}
 	let removed = removable([...seeds]);
-	const gone = (id: NodeId | undefined) => id !== undefined && removed.some(r => within(ast, id, r));
+	const gone = (id: NodeId | undefined) => within(ast, id, removed);
 	const parts = [
 		...dependencies.filter(d => gone(d.nodeId)).flatMap(d => d.parts ?? [])
 			.filter(p => !dependencies.some(d => !gone(d.nodeId) && d.parts?.includes(p))),
@@ -180,18 +180,19 @@ export function staticRemovalSlice(
 		removed = removable([...seeds, ...parts]);
 		/* every file access is ordered after the ones before it, so a part may seem needed by later code */
 		for(const statement of parts.map(statementId)) {
-			if(statement !== undefined && !removed.some(r => within(ast, statement, r))) {
-				removed.push(statement);
+			if(statement !== undefined && !gone(statement)) {
+				removed.add(statement);
 			}
 		}
 	}
-	const below = () => new Set([...ast.idMap.entries()].filter(([, node]) => removed.some(r => within(ast, node.info.id, r))).map(([id]) => id));
+	const below = () => new Set([...ast.idMap.entries()].filter(([, node]) => gone(node.info.id)).map(([id]) => id));
 	let result = below();
 	/* a slice keeps a value, not every name the code it keeps reads: what is left must not read what is gone */
 	for(let dangling = danglingRead(info, result); dangling !== undefined; dangling = danglingRead(info, result)) {
-		const back = dangling;
-		removed = removed.filter(r => !within(ast, back, r));
+		for(const at of ancestors(ast, dangling)) {
+			removed.delete(at);
+		}
 		result = below();
 	}
-	return { removed, result };
+	return { removed: [...removed], result };
 }

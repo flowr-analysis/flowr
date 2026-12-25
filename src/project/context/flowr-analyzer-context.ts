@@ -10,7 +10,6 @@ import type { FlowrAnalyzerPackageVersionsPlugin } from '../plugins/package-vers
 import type { FlowrAnalyzerProjectDiscoveryPlugin } from '../plugins/project-discovery/flowr-analyzer-project-discovery-plugin';
 import type { FlowrAnalyzerFilePlugin } from '../plugins/file-plugins/flowr-analyzer-file-plugin';
 import { FlowrAnalyzerFunctionsContext } from './flowr-analyzer-functions-context';
-import { arraysGroupBy } from '../../util/collections/arrays';
 import { type fileProtocol, type RParseRequestFromFile, type RParseRequests, requestFromInput } from '../../r-bridge/retriever';
 import { FlowrConfig, resolveAssumedRVersion, mergeOverwrite } from '../../config';
 import { setLogLevel, type LogLevelName } from '../../util/log';
@@ -106,6 +105,8 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 	public readonly gas:   FlowrAnalyzerGasContext;
 	/** told what the analysis is busy with, e.g. to show it to the user */
 	public progress:       AnalysisProgressListener | undefined;
+	/** instruments the dataflow processors of this context only, on top of what the (possibly shared) config states */
+	public instrument:     FlowrConfig['solver']['instrument']['dataflowExtractors'];
 	private _analyzer:     FlowrAnalyzer | undefined;
 
 	public readonly plugins:    ReadonlyMap<PluginType, readonly FlowrAnalyzerPlugin[]>;
@@ -218,12 +219,12 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 	 * @param plugins - The plugins to run, either already grouped by their {@link PluginType} or as a plain list.
 	 */
 	constructor(config: FlowrConfig, plugins: ReadonlyMap<PluginType, readonly FlowrAnalyzerPlugin[]> | readonly FlowrAnalyzerPlugin[] = []) {
-		const byType = Array.isArray(plugins) ? arraysGroupBy(plugins as readonly FlowrAnalyzerPlugin[], p => p.type)
+		const byType = Array.isArray(plugins) ? Map.groupBy(plugins as readonly FlowrAnalyzerPlugin[], p => p.type)
 			: plugins as ReadonlyMap<PluginType, readonly FlowrAnalyzerPlugin[]>;
 		this.plugins = byType;
 		this.baseConfig = config;
 		const loadingOrder = new FlowrAnalyzerLoadingOrderContext(this, byType.get(PluginType.LoadingOrder) as FlowrAnalyzerLoadingOrderPlugin[]);
-		this.files = new FlowrAnalyzerFilesContext(this, loadingOrder, (byType.get(PluginType.ProjectDiscovery) ?? []) as FlowrAnalyzerProjectDiscoveryPlugin[],
+		this.files = new FlowrAnalyzerFilesContext(loadingOrder, (byType.get(PluginType.ProjectDiscovery) ?? []) as FlowrAnalyzerProjectDiscoveryPlugin[],
 			(byType.get(PluginType.FileLoad) ?? []) as FlowrAnalyzerFilePlugin[]);
 		this.env = new FlowrAnalyzerEnvironmentContext(this);
 		this.inc = new FlowrAnalyzerIncrementalAnalysisContext(

@@ -21,6 +21,8 @@ import { DotsParameterName } from '../../util/arg-matching';
 import type { BrandedIdentifier, ClassName } from '../environments/identifier';
 import { s4GroupGenericsOf } from '../environments/group-generics';
 import { uniqueArray } from '../../util/collections/arrays';
+import { CallSites } from './call-sites';
+import { getOrSet } from '../../util/collections/defaultmap';
 
 /** What a class vector of a value stems from, which decides the dispatch that can use it. */
 export const enum ClassSource {
@@ -218,7 +220,8 @@ function implicitClassOf(id: NodeId, info: ClassFlowInfo): FlowStep {
 	} else if(value?.type === 'logical') {
 		return { source: ClassSource.Implicit, classes: ['logical'] };
 	} else if(value?.type === 'number' && isValue(value.value)) {
-		return { source: ClassSource.Implicit, classes: value.value.complexNumber ? ['complex'] : value.value.markedAsInt ? ['integer', 'numeric'] : ['double', 'numeric'] };
+		const { complexNumber, markedAsInt } = value.value;
+		return { source: ClassSource.Implicit, classes: complexNumber ? ['complex'] : [markedAsInt ? 'integer' : 'double', 'numeric'] };
 	}
 	return undefined;
 }
@@ -250,9 +253,8 @@ export function s3Dispatch<T>(classes: readonly (readonly ClassName[])[], method
 		chain.flat().forEach(m => runs.add(m));
 		for(let i = 0; i < chain.length; i++) {
 			for(const method of chain[i]) {
-				const after = next.get(method) ?? new Set<T>();
+				const after = getOrSet(next, method, () => new Set<T>());
 				chain.slice(i + 1).flat().forEach(m => after.add(m));
-				next.set(method, after);
 			}
 		}
 	}
@@ -437,7 +439,7 @@ export function s4MethodsOf(graph: DataflowGraph, linked: (ids: ReadonlySet<Node
 export function s4DispatchFormals(generic: NodeId | undefined, methods: readonly S4Method[], idMap: AstIdMap): readonly BrandedIdentifier[] | undefined {
 	function formalsOf(fn: NodeId) {
 		const node = idMap.get(fn);
-		return RFunctionDefinition.is(node) ? node.parameters.map(p => p.special ? DotsParameterName : p.name.content).filter(n => n !== DotsParameterName) : undefined;
+		return RFunctionDefinition.is(node) ? CallSites.formals(node).filter(n => n !== DotsParameterName) : undefined;
 	}
 	if(generic !== undefined) {
 		/* a `setGeneric(signature = )` restricts the formals dispatched on */

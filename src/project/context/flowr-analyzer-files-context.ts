@@ -1,7 +1,6 @@
 import { AbstractFlowrAnalyzerContext } from './abstract-flowr-analyzer-context';
 import { type RecordedRun, recordsRuns } from '../plugins/file-plugins/files/recorded-runs';
 import { type RParseRequestFromText, type RParseRequest, type RParseRequestFromFile, isParseRequest } from '../../r-bridge/retriever';
-import { guard } from '../../util/assert';
 import type { FlowrAnalyzerLoadingOrderContext, ReadOnlyFlowrAnalyzerLoadingOrderContext } from './flowr-analyzer-loading-order-context';
 import { FlowrAnalyzerProjectDiscoveryPlugin } from '../plugins/project-discovery/flowr-analyzer-project-discovery-plugin';
 import { FlowrAnalyzerFilePlugin } from '../plugins/file-plugins/flowr-analyzer-file-plugin';
@@ -20,7 +19,6 @@ import { type SysdataObject, FlowrSysdataFile } from '../plugins/file-plugins/fi
 import type { ProjectKind } from './project-kind';
 import { classifyProjectKind, resolveClassifyOptions, type ContentReader } from './classify-project-kind';
 import type { ForkOptions } from '../flowr-analyzer';
-import type { FlowrAnalyzerContext } from './flowr-analyzer-context';
 import { type InvalidationEvent, type InvalidationEventReceiver, resetOnFullInvalidation } from '../cache/flowr-cache';
 
 const fileLog = log.getSubLogger({ name: 'flowr-analyzer-files-context' });
@@ -80,7 +78,7 @@ export interface ReadOnlyFlowrAnalyzerFilesContext {
 	 * Get all requests that have been added to this context.
 	 * @example If you want to obtain all description files, use
 	 * ```ts
-	 * getFilesByRole(SpecialFileRole.Description)
+	 * getFilesByRole(FileRole.Description)
 	 * ```
 	 */
 	getFilesByRole<Role extends FileRole>(role: Role): RoleBasedFiles[Role];
@@ -203,7 +201,6 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 	private withoutImplicit = false;
 	private inlineFiles:               FlowrFileProvider[] = [];
 	private readonly fileLoaders:      readonly FlowrAnalyzerFilePlugin[];
-	private readonly context:          FlowrAnalyzerContext;
 	/** these are all the paths of files that have been considered by the dataflow graph (even if not added) */
 	private readonly consideredFiles:  string[] = [];
 	/** User-registered project discovery plugins; if non-empty, they replace the default. */
@@ -224,10 +221,9 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 	private caseIndex:        Map<string, Map<string, FilePath>> | undefined = undefined;
 	private readonly readdirCache = new Map<string, readonly string[] | undefined>();
 
-	constructor(context: FlowrAnalyzerContext, loadingOrder: FlowrAnalyzerLoadingOrderContext, plugins: readonly FlowrAnalyzerProjectDiscoveryPlugin[], fileLoaders: readonly FlowrAnalyzerFilePlugin[]) {
+	constructor(loadingOrder: FlowrAnalyzerLoadingOrderContext, plugins: readonly FlowrAnalyzerProjectDiscoveryPlugin[], fileLoaders: readonly FlowrAnalyzerFilePlugin[]) {
 		super(loadingOrder.getAttachedContext(), FlowrAnalyzerProjectDiscoveryPlugin.defaultPlugin(), []);
 		this.discoveryPlugins = plugins;
-		this.context = context;
 		this.fileLoaders = [...fileLoaders, FlowrAnalyzerFilePlugin.defaultPlugin()];
 		this.loadingOrder = loadingOrder;
 	}
@@ -261,7 +257,7 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 			const key = RPath.of(file.path());
 			if(this.implicitSources.has(key) === implicit) {
 				this.forget(file);
-				this.context.inc.handleFileReplaced(file);
+				this.ctx.inc.handleFileReplaced(file);
 				this.files.delete(key);
 				this.foundOnDisk.delete(file);
 			}
@@ -519,11 +515,11 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 				return known;
 			}
 			this.forget(known);
-			this.context.inc.handleFileReplaced(known);
+			this.ctx.inc.handleFileReplaced(known);
 			known.roles?.forEach(r => wrapped.assignRole(r));
 		}
 		const f = this.fileLoadPlugins(wrapped);
-		f.addOnInvalidate(c => this.context.analyzer?.receive(c));
+		f.addOnInvalidate(c => this.ctx.analyzer?.receive(c));
 		if(f.path() === FlowrFile.INLINE_PATH) {
 			this.inlineFiles.push(f);
 		} else {
@@ -685,7 +681,9 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		}
 
 		const file = this.resolveFile(r.content);
-		guard(file !== undefined && file !== null, `File ${r.content} not found in context.`);
+		if(file === undefined || file === null) {
+			throw new Error(`File ${r.content} not found in context.`);
+		}
 
 		const content = file.content();
 		return { r: { request: 'text', content: typeof content === 'string' ? content : '' }, path: file.path() };

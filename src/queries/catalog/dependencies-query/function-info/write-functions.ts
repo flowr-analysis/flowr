@@ -74,7 +74,7 @@ const WriteFunctionsWithMore: FunctionInfo[] = [
 	{ package: 'grDevices', name: 'bmp',        argIdx: 0, argName: 'filename', resolveValue: true },
 	{ package: 'grDevices', name: 'tiff',       argIdx: 0, argName: 'filename', resolveValue: true },
 	{ package: 'grDevices', name: 'X11',        argIdx: 0, argName: 'file', resolveValue: true },
-	{ package: 'grDevices', name: 'quartz',     argIdx: 0, argName: 'file', resolveValue: true },
+	{ package: 'grDevices', name: 'quartz',     argIdx: 7, argName: 'file', resolveValue: true },
 	{ package: 'ragg', name: 'agg_png',     argIdx: 0, argName: 'filename', resolveValue: true },
 	{ package: 'ragg', name: 'agg_jpeg',    argIdx: 0, argName: 'filename', resolveValue: true },
 	{ package: 'ragg', name: 'agg_tiff',    argIdx: 0, argName: 'filename', resolveValue: true },

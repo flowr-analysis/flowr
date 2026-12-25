@@ -85,6 +85,7 @@ describe('Inspect Recursion Query', withTreeSitter(parser => {
 			['2@function', '3@function', '4@function']);
 		testRecursion('a same-named definition of its own is another function', 'f <- function() { f <- function() 1; f() }', []);
 		testRecursion('a dead branch', 'f <- function(n) if(FALSE) f(n) else n', []);
+		testRecursion('a generic whose name a variable holds', 'g <- "f"\nf <- function(x) UseMethod(g)\nf.default <- function(x) 1\nf(1)', []);
 		testRecursion('a definition rebound before it is ever called', 'f <- function(n) f(n - 1)\nf <- function(n) n', []);
 		/* writing a closure is not calling it, no matter what its body names */
 		testRecursion('a nested definition naming the function it is written in', 'f <- function(n) { g <- function(m) f(m); 42 }', []);

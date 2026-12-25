@@ -11,6 +11,7 @@ import { FlowrGithubBaseRef, FlowrGithubGroupName, FlowrWikiBaseRef, getFilePath
 import {
 	assertAllQueriesDocumented,
 	linkToQueryOfName,
+	queryAliasTable,
 	queryPages,
 	registerActiveQuery,
 	registerQueryDocumentation,
@@ -44,13 +45,14 @@ import { CfgSimplificationPasses, DefaultCfgSimplificationOrder } from '../contr
 import { DataColumnsContext } from '../queries/catalog/data-columns-query/data-columns-query-format';
 import { AmbientAccessKind } from '../dataflow/graph/ambient-access';
 import { InputTraceType, InputType } from '../queries/catalog/input-sources-query/input-types';
+import { FunctionReport } from '../queries/catalog/inspect-function-query/inspect-function-query-format';
 import { FileRole } from '../project/context/flowr-file';
 import { uniqueArray } from '../util/collections/arrays';
 
 /** the criterion mode of a query inspecting functions, answering only for the function defined in the first line */
 async function functionFilterExample(shell: RShell, ctx: GeneralDocContext, code: string): Promise<string> {
 	return `With \`filter\`, the query answers only for the functions defined at the given criteria, here the one in the first line:
-${await showQuery(shell, code, [{ type: 'inspect-fn-props', filter: ['1@function'] }], { showCode: true, shorthand: sliceQueryShorthand(['1@function'], escapeNewline(code)), ctx })}`;
+${await showQuery(shell, code, [{ type: 'inspect-function', report: [FunctionReport.Props], filter: ['1@function'] }], { showCode: true, ctx })}`;
 }
 
 /** a table of the values of an enum with what each of them means, read off the documentation of its members */
@@ -102,25 +104,35 @@ my_test_function()
 }
 		`);
 
-registerActiveQuery('dataflow', 'Returns the dataflow graph of the given code.', (_shell, ctx) => {
-	return `
+registerActiveQuery('dataflow', 'Returns the dataflow graph of the given code.', (_shell, ctx) => `
 This query returns the ${ctx.linkPage('wiki/Dataflow Graph', 'dataflow graph')} flowR builds for the code, to work on it yourself,
 for example to visualize it or to run an analysis flowR has no query for.
 \`graph\` holds the vertices (definitions, uses, calls, function definitions, values) and the edges between them, as explained on the
 ${ctx.linkPage('wiki/Dataflow Graph', 'dataflow graph')} page. Serialized, it is the graph's JSON form, which ${ctx.link('DataflowGraph')}'s \`fromJson\` reads back.
-If you only want to look at the graph, the ${linkToQueryOfName('dataflow-lens')} gives a smaller view, and \`environments: false\` drops the environments, which make up most of the answer.
-		`;
-});
+If you only want to look at the graph, \`simplified\` gives a smaller view, and \`environments: false\` drops the environments, which make up most of the answer.
 
-registerActiveQuery('call-graph', 'Returns the call graph of the given code.', (_shell, ctx) => {
-	return `
+#### A simplified view
+
+The graph quickly grows too large to read. With \`simplified\`, the result also has a \`simplifiedGraph\` of the same form, keeping only what is usually interesting when looking at it by hand:
+
+* only uses, definitions, and calls (not operators or keywords), without the environments.
+
+Edges survive only if both of their endpoints do. This is a presentation aid, not a semantic one: the simplified graph is not a sound basis for slicing.
+
+#### Clusters
+
+With \`clusters\`, the result also has the connected parts of the graph, following edges in both directions.
+Code in different clusters does not exchange data, so a script made of several clusters does several unrelated things, which you may want to split up
+(or which may hint at a variable used before it is defined).
+The code \`x <- 1; x\` forms one cluster, as the \`x\` read is the one defined, while \`x <- 1; y\` forms two, as \`y\` has nothing to do with \`x\`.
+		`);
+
+registerActiveQuery('call-graph', 'Returns the call graph of the given code.', (_shell, ctx) => `
 This query returns the ${ctx.linkPage('wiki/Dataflow Graph', 'call graph', 'perspectives-cg')} of the code: which function
 definitions and calls may call which others. Use it to find what a function reaches, or, with \`reportUnreachable\`, the calls no top-level code ever runs.
-		`;
-});
+		`);
 
-registerActiveQuery('does-call', 'Checks whether a function calls another function matching given constraints.', () => {
-	return `
+registerActiveQuery('does-call', 'Checks whether a function calls another function matching given constraints.', () => `
 Use this query to ask whether running some code can end up in a call of interest, for example whether a function may reach \`eval\` or \`system\`.
 \`call\` names where to start (a call or a function definition), and the query follows the ${linkToQueryOfName('call-graph')} from there, through every function it may call.
 \`calls\` states what to look for: a \`name\` (a regular expression unless \`nameExact\` is set) or a node \`calls-id\`, combined with \`and\` (each of them is reached somewhere),
@@ -128,8 +140,7 @@ Use this query to ask whether running some code can end up in a call of interest
 
 The result has one entry per query, keyed by its \`queryId\` (or the query itself if it has none): \`false\` if nothing reached matches, and otherwise an object
 whose \`call\` repeats the id the search started from.
-		`;
-});
+		`);
 
 registerActiveQuery('files', 'Returns the files matching the given criteria.', (_shell, ctx) => `
 This query lists the files of the analysis, for example the files of an R package, each with its \`path\`, its \`roles\`, and its \`content\`
@@ -139,32 +150,22 @@ Use \`roles\` and \`matchesPathRegex\` to pick out files, for example only the t
 ${details('File roles', enumTable(ctx, 'FileRole', FileRole, 'Role'))}
 		`);
 
-registerActiveQuery('project', 'Returns information about the analyzed project', () => {
-	return `
+registerActiveQuery('project', 'Returns information about the analyzed project', () => `
 This query summarizes the analyzed project: its name, version, authors, and licenses (read from a \`DESCRIPTION\` file if there is one),
 what kind of project it is, and how many files of which ${linkToQueryOfName('files', 'role')} it has.
-		`;
-});
+		`);
 
-registerActiveQuery('normalized-ast', 'Returns the normalized AST of the given code.', (_shell, ctx) => {
-	return `
+registerActiveQuery('normalized-ast', 'Returns the normalized AST of the given code.', (_shell, ctx) => `
 This query returns the ${ctx.linkPage('wiki/Normalized AST', 'normalized AST')} of the code, flowR's syntax tree in which every node carries
 a unique \`id\` (the ids all other queries report) and its location. Use it to work on the syntax yourself.
-\`normalized.ast\` is the root of the tree. To look up nodes by id instead of walking the tree, use the ${linkToQueryOfName('id-map')}.
-		`;
-});
+\`normalized.ast\` is the root of the tree.
 
-registerActiveQuery('dataflow-cluster', 'Calculates and returns all the clusters present in the dataflow graph.', (_shell, ctx) => {
-	return `
-This query splits the ${ctx.linkPage('wiki/Dataflow Graph', 'dataflow graph')} into its connected parts, following edges in both directions.
-Code in different clusters does not exchange data, so a script made of several clusters does several unrelated things, which you may want to split up
-(or which may hint at a variable used before it is defined).
-The code \`x <- 1; x\` forms one cluster, as the \`x\` read is the one defined, while \`x <- 1; y\` forms two, as \`y\` has nothing to do with \`x\`.
-		`;
-});
+\`normalized.idMap\` holds every node by its id, for when you have ids from another query and want to know what they stand for.
+Each node carries its \`type\`, its \`lexeme\` (the text in the code), its \`location\`, and its children.
+If you only need the locations, the ${linkToQueryOfName('location-map')} is much smaller.
+		`);
 
-registerActiveQuery('resolve-value', 'Provides access to flowR\'s value tracking (which is configurable)', (_shell, ctx) => {
-	return `
+registerActiveQuery('resolve-value', 'Provides access to flowR\'s value tracking (which is configurable)', (_shell, ctx) => `
 Use this query to learn which values a variable or expression may have when the program runs, for example the file name a \`read.csv\` reads
 or the package a \`library(pkg)\` loads, without running the code. flowR follows the variable to its definitions and evaluates what it can.
 How far it follows values is set by ${ctx.linkConfig('solver.variables', true)} of the ${ctx.linkPage('wiki/Interface', 'configuration')}.
@@ -172,25 +173,7 @@ How far it follows values is set by ${ctx.linkConfig('solver.variables', true)} 
 The result has one entry per criterion, whose \`values\` is a ${ctx.link('ValueSet')} of every value possible there.
 \`set\` with several \`elements\` means each of them is possible (like after an \`if\`), and ${ctx.link('Top')} means flowR cannot tell.
 Each value has a \`type\` (\`number\`, \`string\`, \`logical\`, \`vector\`, \`interval\`, ...) and, if known, its \`value\`.
-		`;
-});
-
-registerActiveQuery('inspect-higher-order', 'Determine whether functions are higher-order functions', () => {
-	return `
-A function is higher-order if it takes a function as an argument or returns one, like \`lapply\` or a function factory.
-Use this query to find such functions, for example because analyzing a call of them needs to know which function is handed over.
-A parameter the body itself calls (\`function(g) g()\`, \`function(g) lapply(x, g)\`) counts, without any call site having to hand a function over,
-while an identity like \`function(x) x\` does not count, as it only returns a function if it is given one.
-		`;
-});
-
-registerActiveQuery('inspect-recursion', 'Determine whether functions are recursive', () => {
-	return `
-A function is recursive if a call of it may end up calling it again, directly like \`fact\` calling \`fact\` or through other functions.
-Use this query to find such functions, for example to see where an analysis has to approximate or where deep inputs may overflow the stack.
-A function that only *may* call itself, on some paths or through an indirect call, counts as recursive too.
-		`;
-});
+		`);
 
 registerActiveQuery('ambient-access', 'What code reads and writes of the global state', async(shell, ctx) => {
 	const exampleCode = 'f <- function() options(digits = 3)\nf()\nSys.setenv(A = "1")';
@@ -216,9 +199,52 @@ ${
 		`;
 });
 
-registerActiveQuery('inspect-fn-props', 'Determine what functions and their formals do', async(shell, ctx) => {
+registerActiveQuery('inspect-function', 'Reports what flowR knows about the functions of a program: recursion, higher-order functions, exceptions, what they and their formals do, and what they ask of their calls.', async(shell, ctx) => {
 	const exampleCode = 'f <- function(x, xs, FUN, opt) { if(missing(opt)) print(length(xs)); lapply(xs, FUN); x }';
+	const predicateConfig = `new FlowrAnalyzerBuilder().amendConfig(c => {
+	c.semantics.environment.overwriteBuiltIns.definitions = [{
+		type: 'function', names: ['is_text'], processor: BuiltInProcName.DefaultReadAllArgs,
+		config: { guards: { is_text: { predicate: { yes: RValueType.Character, exact: true } } } }
+	}];
+})`;
 	return `
+Use this query to learn about the functions a program defines. By default it reports everything, \`report\` keeps only the parts you name, which also saves the time for the others.
+Each part has its own field in the result, by the id of the function definition:
+
+| \`report\` | field | tells |
+|---|---|---|
+| \`recursive\` | \`recursive\` | whether a call of the function may end up calling it again |
+| \`higher-order\` | \`higherOrder\` | whether it takes or returns a function |
+| \`exceptions\` | \`exceptions\` | where it may raise an error |
+| \`props\` | \`roles\`, \`props\` | what each formal is used for, and what the function itself does |
+| \`guards\` | \`guards\`, \`builtIns\` | what a call has to fulfill to return normally |
+
+${await functionFilterExample(shell, ctx, exampleCode)}
+
+### Recursion
+
+A function is recursive if a call of it may end up calling it again, directly like \`fact\` calling \`fact\` or through other functions.
+Use this query to find such functions, for example to see where an analysis has to approximate or where deep inputs may overflow the stack.
+A function that only *may* call itself, on some paths or through an indirect call, counts as recursive too.
+
+### Higher-order functions
+
+A function is higher-order if it takes a function as an argument or returns one, like \`lapply\` or a function factory.
+Use this query to find such functions, for example because analyzing a call of them needs to know which function is handed over.
+A parameter the body itself calls (\`function(g) g()\`, \`function(g) lapply(x, g)\`) counts, without any call site having to hand a function over,
+while an identity like \`function(x) x\` does not count, as it only returns a function if it is given one.
+
+### Exceptions
+
+Use this query to find the functions that may raise an error, for example to see which calls need a \`tryCatch\`.
+An error counts if it comes from a call flowR knows to raise one (like \`stop\`), in the function itself or in a function it calls,
+and if no handler around it catches it (like the \`tryCatch\` with an \`error\` handler below).
+
+The result's \`exceptions\` maps the id of every function definition to the points that may raise an error, each with the \`id\` of the raising call
+and, as \`cds\`, the ${ctx.linkPage('wiki/Dataflow Graph', 'control dependencies')} under which it is reached. An empty list means the function raises no error flowR knows of.
+
+### Properties
+
 Per function definition this states what each formal is used for, as ${ctx.link('ArgProp')} bits, and what the
 function itself does, as ${ctx.link('CallProp')} bits: the very scheme flowR states its built-ins and the
 signature database stores its parameters with. Use it to learn how a function treats what it is given, for example
@@ -241,30 +267,20 @@ generic, and one whose result always comes from a call returning invisibly retur
 
 The result holds both per function definition, \`roles\` for the formals and \`props\` for the function itself. Use \`only\` to skip the half you do not need, as each takes a walk of its own.
 
-${await functionFilterExample(shell, ctx, exampleCode)}
-		`;
-});
+### Guards
 
-registerActiveQuery('inspect-fn-guards', 'Infer what functions ask of the calls they return from', (_shell, ctx) => {
-	const predicateConfig = `new FlowrAnalyzerBuilder().amendConfig(c => {
-	c.semantics.environment.overwriteBuiltIns.definitions = [{
-		type: 'function', names: ['is_text'], processor: BuiltInProcName.DefaultReadAllArgs,
-		config: { guards: { is_text: { predicate: { yes: RValueType.Character, exact: true } } } }
-	}];
-})`;
-	return `
-This query works out the *contract* of every function of a program: what a call has to fulfill to return normally, read off the checks in the body.
+This works out the *contract* of every function of a program: what a call has to fulfill to return normally, read off the checks in the body.
 For example, a function that stops unless \`x\` is a non-negative number at least \`n\` long, and whose \`match.arg\` only lets \`type\` be \`"a"\` or \`"b"\`, has exactly that stated:
 per formal what a call has to give and what holds of it, and what relates several formals, like \`length(x) >= n\`.
 
-### Where the contracts are used
+#### Where the contracts are used
 
 - the \`call-contracts\` linting rule reports a call that cannot fulfill the contract of what it calls, like \`f(-1)\` or \`f("a")\`
-- the ${linkToQueryOfName('inspect-fn-props')} reports the formals a call has to supply (${ctx.linkE<typeof ArgProp>('ArgProp', 'Required')}) and those a condition reads (${ctx.linkE<typeof ArgProp>('ArgProp', 'Guarded')})
+- the \`props\` above report the formals a call has to supply (${ctx.linkE<typeof ArgProp>('ArgProp', 'Required')}) and those a condition reads (${ctx.linkE<typeof ArgProp>('ArgProp', 'Guarded')})
 - the ${linkToQueryOfName('signature')} and the [signature browser](https://flowr-analysis.github.io/flowr/wiki/sigdb/) show the contracts of the functions of R and of packages
 - the playground shows the contract of the function under the cursor
 
-### Reading the result
+#### Reading the result
 
 The result maps each function the program defines to its ${ctx.link('FunctionGuards')} (see the result format below).
 The most telling part is its \`formals\`, what the conditions together claim of each formal as a ${ctx.link('FormalClaim')}:
@@ -282,7 +298,7 @@ The most telling part is its \`formals\`, what the conditions together claim of 
 
 With the \`builtIns\` option, the result's \`builtIns\` additionally holds the contracts of the functions of R and of the packages flowR knows, by name.
 
-### What counts as a check
+#### What counts as a check
 
 - \`stop\`, \`rlang::abort\`, and every other function that always fails, reached under \`if\`, \`&&\`, \`||\`, and \`switch\`, taking an earlier \`return\` into account: \`if(a) return(1); if(!is.numeric(x)) stop()\` asks \`a || is.numeric(x)\`
 - \`stopifnot\`, \`assertthat::assert_that\`, \`match.arg\`, \`rlang::arg_match\`, and the \`assert_*\` functions of \`checkmate\`
@@ -291,7 +307,7 @@ With the \`builtIns\` option, the result's \`builtIns\` additionally holds the c
 - the methods a dispatch may run: a generic asks what its \`default\` method (or that of an implicit class like \`matrix\`) asks, unless \`is.object(x)\`
 - the contracts of the functions a body surely calls, in terms of what it hands them, and predicates of the program like \`is_count <- function(v) is.numeric(v) && v >= 0\`
 
-### Teaching flowR about more functions
+#### Teaching flowR about more functions
 
 A contract can only be as good as what flowR knows about the functions a body calls. There are three places to add that knowledge:
 
@@ -303,9 +319,9 @@ ${codeBlock('ts', predicateConfig)}
 2. **A function of R or a package that flowR should know for everyone.** Add its guard facts to the built-in configuration: \`src/dataflow/environments/default-builtin-config/guards.ts\` for functions of base R and packages, \`guards-primitive-ops.ts\` for the operators and math primitives. For example \`'which': { asks: { x: fails(is('is.logical'), 'argument to \\'which\\' is not logical') } }\` makes every \`which(x)\` ask for a logical \`x\`.
 3. **The closures of the base packages.** Their contracts are read off R itself with \`npx ts-node --transpile-only scripts/gen-base-guards.ts\`, which writes \`src/data/r-base-guards.generated.ts\` (currently from R ${RBaseGuardsVersion}). Rerun it after changing what flowR knows, as the base contracts are built on top of that knowledge.
 
-### Limits
+#### Limits
 
-Every condition the query reports is *necessary*: a call that breaks one fails in R. What flowR cannot state exactly (a loop body, a variable with several definitions, a function it does not know) weakens a condition or drops it, it never makes one stronger than what the code asks for.
+Every condition reported is *necessary*: a call that breaks one fails in R. What flowR cannot state exactly (a loop body, a variable with several definitions, a function it does not know) weakens a condition or drops it, it never makes one stronger than what the code asks for.
 
 - A condition speaks of the value at the check, so a formal overwritten before it is read as what it was overwritten with.
 - A default value claims nothing: \`function(n = 5L)\` still takes \`n = 1.5\`. Only \`match.arg\` and \`rlang::arg_match\` read the default, as the values they allow.
@@ -314,50 +330,29 @@ Every condition the query reports is *necessary*: a call that breaks one fails i
 		`;
 });
 
-registerActiveQuery('inspect-exception', 'Determine whether functions throw exceptions (known to flowR)', (_shell, ctx) => {
-	return `
-Use this query to find the functions that may raise an error, for example to see which calls need a \`tryCatch\`.
-An error counts if it comes from a call flowR knows to raise one (like \`stop\`), in the function itself or in a function it calls,
-and if no handler around it catches it (like the \`tryCatch\` with an \`error\` handler below).
-
-The result's \`exceptions\` maps the id of every function definition to the points that may raise an error, each with the \`id\` of the raising call
-and, as \`cds\`, the ${ctx.linkPage('wiki/Dataflow Graph', 'control dependencies')} under which it is reached. An empty list means the function raises no error flowR knows of.
-		`;
-});
-
-registerActiveQuery('origin', 'Retrieve the origin of a variable, function call, ...', (_shell, ctx) => {
-	return `
+registerActiveQuery('origin', 'Retrieve the origin of a variable, function call, ...', (_shell, ctx) => `
 Use this query to find out where something comes from: the definitions a variable read may refer to, or the functions a call may run.
 The result maps the criterion to a list of ${ctx.link('Origin')}s, each with the \`id\` of the node it points to and a \`type\`
 (a number of ${ctx.link('OriginType')}): a read or write of a variable names its definitions, a call names the function definitions it may call
 (for a built-in function, its name \`fn\` and the processor \`proc\` flowR handles it with), and a constant names itself.
 Several origins mean that each of them is possible, like the two definitions of \`x\` after an \`if\` that may overwrite it.
-		`;
-});
 
-registerActiveQuery('search', 'Provides access to flowR\'s search API', (_shell, ctx) => {
-	return `
+With \`direction: "forward"\`, the query asks the other way round, for the _aliases_ of the element: everything that later holds the same value because it was assigned or passed on, like \`g\` after \`g <- x\`.
+Use this to find every name a value lives on under, for example to see whether changing \`x\` affects what \`h\` holds. Other than the origins, the aliases are transitive:
+with \`x <- 1; g <- x; h <- g\`, both \`g\` and \`h\` are aliases of \`x\`.
+		`);
+
+registerActiveQuery('search', 'Provides access to flowR\'s search API', (_shell, ctx) => `
 This query runs a search of the ${ctx.linkPage('wiki/Search API', 'Search API')}, for when you want to pick out nodes by a combination of criteria
 (like all uses of a variable within a function) that no other query offers. Build the search with \`Q\` of the Search API, which also explains every step.
-		`;
-});
+		`);
 
-registerActiveQuery('happens-before', 'Check whether one normalized AST node happens before another in the CFG.', (_shell, ctx) => {
-	return `
+registerActiveQuery('happens-before', 'Check whether one normalized AST node happens before another in the CFG.', (_shell, ctx) => `
 Use this query to ask whether one piece of code runs before another, for example whether a file is written before it is read.
 It answers on the ${ctx.linkPage('wiki/Control Flow Graph', 'control flow graph')}, with one ${ctx.link('Ternary')} per query, keyed by its two criteria:
 \`always\` if every path reaching \`b\` passes \`a\` first, \`never\` if none does, and \`maybe\` if it depends on the path taken
 (or a criterion does not resolve to a node).
-		`;
-});
-
-registerActiveQuery('id-map', 'Returns the id-map of the normalized AST of the given code.', (_shell, ctx) => {
-	return `
-This query returns every node of the ${ctx.linkPage('wiki/Normalized AST', 'normalized AST')} by its id, for when you have ids from another query
-and want to know what they stand for. Each node carries its \`type\`, its \`lexeme\` (the text in the code), its \`location\`, and its children.
-If you only need the locations, the ${linkToQueryOfName('location-map')} is much smaller.
-		`;
-});
+		`);
 
 registerActiveQuery('config', 'Returns the current configuration of flowR.', async(shell, ctx) => `
 This query returns the configuration the analysis runs with, to check what flowR assumes, for example after loading a configuration file.
@@ -386,8 +381,7 @@ The options under \`repl\` are probably the most useful to change on the fly. Fo
 enables quick statistics after each REPL command. Likewise, ${ctx.linkConfig('repl.dfProcessorHeat', true)} enables the dataflow processor heatmap after each REPL command.
 `);
 
-registerActiveQuery('absint', 'Returns the abstract values inferred for every expression or at specific locations.', (_shell, ctx) => {
-	return `
+registerActiveQuery('absint', 'Returns the abstract values inferred for every expression or at specific locations.', (_shell, ctx) => `
 This query runs flowR's abstract interpretation, which works out what values may arise at every point of the program without running it.
 The \`inference\` names what to infer, of which flowR currently offers ${Object.keys(AbsintQueryInferences).map(k => `\`${k}\``).join(', ')}:
 the shape of the data frames, that is, the names of their columns (\`colnames\`), the number of columns (\`cols\`), and the number of rows (\`rows\`).
@@ -397,11 +391,9 @@ or to know the columns to offer in an editor (as the ${linkToQueryOfName('data-c
 The numbers are intervals \`[min, max]\` (with \`Infinity\` for no upper bound), and the column names a pair of the names a data frame surely has
 and those it may have. A value flowR knows nothing about shows as the top of the lattice, a place no data frame can reach as its bottom.
 Without \`criteria\` the \`result\` maps every node to the state after it, with \`criteria\` it maps each criterion to the shape at that node.
-`;
-});
+`);
 
-registerActiveQuery('taint', 'Returns the taint values inferred for every expression.', (_shell, ctx) => {
-	return `
+registerActiveQuery('taint', 'Returns the taint values inferred for every expression.', (_shell, ctx) => `
 A taint analysis marks values by where they come from (user input, randomness, a normalization, a secret, ...), follows the marks through the program,
 and reports where a marked value reaches a call it should not reach. Use this query to run one or more of the analyses flowR knows, named in \`defs\`:
 
@@ -413,8 +405,7 @@ and the \`domains\` (the marks the analysis inferred for every node).
 Set \`recordProvenance\` (\`provenance:on\` in the REPL) to also get the \`provenance\` of each analysis: a view on the ${ctx.linkPage('wiki/Dataflow Graph', 'dataflow graph')}
 with the calls that shaped the marks and everything their inputs stem from. It answers why a value is marked, and the summary links a rendered graph for every finding.
 The \`msg\` of each finding then lists the calls that explain it as well.
-`;
-});
+`);
 
 registerQueryDocumentation('compound', {
 	name:             'Compound Query',
@@ -496,18 +487,22 @@ ${
 }
 
 \`noMagicComments\` ignores the ${ctx.linkPage('wiki/Interface', 'magic comments', 'slice-magic-comments')} that force lines into a slice.
-To slice between two points rather than from one, use the ${linkToQueryOfName('dice')}.
 This query replaces the old ${ctx.linkPage('wiki/Interface', '`request-slice`', 'message-request-slice')} message.
-		`;
-});
 
-registerActiveQuery('provenance', 'Calculate the provenance of a given variable, optionally restricted to its enveloping fdef', () => {
-	return `
-Given a [slicing criterion](${FlowrWikiBaseRef}/Terminology#slicing-criterion), this query returns the nodes the element is computed from,
-a cheaper and coarser version of a backward ${linkToQueryOfName('static-slice')}: it follows the dataflow back without telling apart the calls of a function
+#### Between two points (dice)
+
+While a slice answers "what affects this point?" (or "what does this point affect?"), a _dice_ answers the two-sided question: **which parts of the program carry information from A to B?**
+With \`from\`, the query keeps the intersection of a forward slice seeded at \`from\` and a backward slice seeded at \`criteria\`,
+so only the code that lies on some dependency path between them survives. As this fixes both directions, \`direction\` has no effect.
+In the REPL, write \`(from1;from2->to)\`.
+
+#### Provenance
+
+With \`provenance\`, the result holds the nodes the criteria are computed from,
+a cheaper and coarser version of the backward slice: it follows the dataflow back without telling apart the calls of a function
 (it is not context-sensitive) and does not follow into the functions called (it is not interprocedural).
-With \`restrictFdef\` it stops at the boundary of the function definition the element is in, so you get the provenance within that function only.
-`;
+With \`withinFunction\` it stops at the boundary of the function definition the element is in.
+		`;
 });
 
 registerActiveQuery('input-sources', 'Classify the input sources of function calls', async(shell, ctx) => {
@@ -673,8 +668,7 @@ To learn which versions of the packages the script needs, use the ${linkToQueryO
 		`;
 });
 
-registerActiveQuery('linter', 'Lints a given R script for common issues.', (_shell, ctx) => {
-	return `
+registerActiveQuery('linter', 'Lints a given R script for common issues.', (_shell, ctx) => `
 This query runs the rules of flowR's ${ctx.linkPage('wiki/Linter', 'linter')} on the code, which report issues like files read that do not exist,
 unused definitions, or code that cannot run. The ${ctx.linkPage('wiki/Linter', 'Linter')} page lists every rule with what it finds.
 Without \`rules\` or \`tags\`, the query runs the rules active by default, minus those ${ctx.linkConfig('linter.disabledRules', true)} names.
@@ -685,8 +679,7 @@ its location \`loc\`, the ids involved, and, where the rule knows one, a \`quick
 With \`format\`, \`formatted\` additionally holds the findings as text, as SARIF (for example for GitHub code scanning), or as GitHub annotations.
 
 We welcome any feedback and suggestions for new rules on this (consider opening a [new issue](${NewIssueUrl})).
-		`;
-});
+		`);
 
 registerActiveQuery('control-flow', 'Provides the control-flow of the program.', async(shell, ctx) => {
 	const exampleCode = 'if(TRUE) 1 else 2';
@@ -724,20 +717,17 @@ ${await printCfgCode(shell, exampleCode, { showCode: false, prefix: 'flowchart L
 		`;
 });
 
-registerActiveQuery('location-map', 'Returns a simple mapping of ids to their location in the source file', (_shell, ctx) => {
-	return `
+registerActiveQuery('location-map', 'Returns a simple mapping of ids to their location in the source file', (_shell, ctx) => `
 Most queries answer with node ids. This query tells you where in the source each id is, for example to highlight the nodes of a slice in an editor,
-without the size of the full ${linkToQueryOfName('id-map')}. \`span\` chooses whether a location covers just the node's token, its whole subtree, or its top-level statement.
+without the size of the full ${linkToQueryOfName('normalized-ast')}. \`span\` chooses whether a location covers just the node's token, its whole subtree, or its top-level statement.
 
 \`ids\` filters the result to the locations of specific nodes.
 \`map.files\` maps each file id to its path, and \`map.ids\` maps each node id to its location,
 as a ${ctx.link('SourceRange')} paired with the file id: \`[file-id, [start-line, start-column, end-line, end-column]]\`.
 
-		`;
-});
+		`);
 
-registerActiveQuery('data-columns', 'Returns the columns of a data frame that can be written at a position, as an editor offers them to complete.', (_shell, ctx) => {
-	return `
+registerActiveQuery('data-columns', 'Returns the columns of a data frame that can be written at a position, as an editor offers them to complete.', (_shell, ctx) => `
 Editors complete names, and within code that works on a data frame the names worth offering are often its columns:
 after \`df$\`, but also in every argument a call evaluates within its data, as \`filter\`, \`mutate\`, \`subset\`, \`with\`, or \`aes\` do.
 flowR knows which arguments a call evaluates that way (they are _quoted_ in the dataflow graph), so this works for every such call,
@@ -750,46 +740,9 @@ The query asks for the columns at each position given as a line and a column. Fo
 and \`frames\` names each data frame in reach with the columns it surely has (\`must\`), may have (\`may\`), and whether there are no others (\`exact\`).
 
 The position has to fall within a node. An editor completing a name not typed yet, as in \`filter(penguins, )\`, inserts a placeholder name at the cursor first.
-		`;
-});
+		`);
 
-registerActiveQuery('dice', 'Reduces the code to the parts that carry information from a given start point to a given end point.', () => {
-	return `
-While the ${linkToQueryOfName('static-slice')} answers "what affects this point?" (or "what does this point affect?"),
-a _dice_ answers the two-sided question: **which parts of the program carry information from A to B?**
-It is the intersection of a forward slice seeded at \`from\` and a backward slice seeded at \`to\`,
-so only the code that lies on some dependency path between the two criteria survives.
-
-Both \`from\` and \`to\` are arrays of [slicing criteria](${FlowrWikiBaseRef}/Terminology#slicing-criterion), just like for the ${linkToQueryOfName('static-slice')}.
-Unlike that query, there is no \`direction\` property: the direction is already fixed by the \`from\`&rarr;\`to\` pairing.
-
-Besides \`from\` and \`to\`, it takes the same options as the ${linkToQueryOfName('static-slice')}, as both share the
-\`SliceQueryOptions\` of ${getFilePathMd('../queries/catalog/slice-query-options.ts')}, and it answers in the same form:
-\`slice.result\` holds the ids kept and \`reconstruct.code\` the code they make up.
-Each side accepts several criteria, which are seeded together.
-		`;
-});
-
-registerActiveQuery('dataflow-lens', 'Returns a simplified view on the dataflow graph, reduced to definitions, uses, and calls.', () => {
-	return `
-The ${linkToQueryOfName('dataflow')} hands you the complete dataflow graph, which is precise but quickly grows too large to read.
-The dataflow lens returns a _reduced_ view of that same graph, keeping only what is usually interesting when looking at it by hand:
-
-* only vertices tagged as a use, a variable definition, a function definition, or a function call (value vertices are dropped),
-* without the environment captured at each vertex (control dependencies are kept),
-* and without the vertices for plain operators and keywords (\`<-\`, \`=\`, \`+\`, \`|>\`, \`if\`, \`function\`, ...).
-
-Edges survive only if both of their endpoints do. The result's \`simplifiedGraph\` has the same form as the graph of the ${linkToQueryOfName('dataflow')}.
-
-${
-	block('NOTE', `This is a presentation aid, not a semantic one: the reduced graph is not a sound basis for slicing.
-Use the ${linkToQueryOfName('dataflow')} if you need the complete graph, or the ${linkToQueryOfName('dataflow-cluster')} if you want the graph partitioned instead of shrunk.`)
-}
-		`;
-});
-
-registerActiveQuery('signature', 'Inspects the signature database: packages, function signatures, source and documentation links.', (_shell, ctx) => {
-	return `
+registerActiveQuery('signature', 'Inspects the signature database: packages, function signatures, source and documentation links.', (_shell, ctx) => `
 This query is the read-side interface to flowR's ${ctx.linkPage('wiki/Signature Database', 'signature database')}, the very same database
 that resolves \`library()\` and \`::\` calls during the dataflow analysis. It lets you ask what flowR actually _knows_ about a package
 or a function, without needing R or a network connection.
@@ -815,8 +768,14 @@ ${
 See the ${ctx.linkPage('wiki/Signature Database')} page for the storage format, the configuration under ${ctx.linkConfig('solver.sigdb', true)}, and how to obtain further shards.
 To find out what a script _uses_, reach for the ${linkToQueryOfName('dependencies')}; to find out which versions it is compatible with, see the ${linkToQueryOfName('guess-dep-versions')}.`)
 }
-		`;
-});
+
+#### Where a function comes from
+
+With \`origins\`, the query answers "where does this function come from?" for the bare name given as \`function\`, for example to find the package to load for an unknown call.
+It combines two sources: the signature database (which packages export the name, and their signature and definition site) and flowR's own built-in configuration
+(whether flowR models the name itself, and how: the processor, the evaluation handler if it folds to a constant, and the semantic tags).
+Restrict \`packages\` once a name is exported by many packages on CRAN. In the REPL, \`:signature info <name>\` is a shorthand for this.
+		`);
 
 /** Pins the R version so this page reports the same bounds, whatever R the machine regenerating it has. */
 function guessDepVersionsExampleOptions(ctx: GeneralDocContext): ShowQueryOptions {
@@ -926,32 +885,9 @@ ${
 `;
 });
 
-registerActiveQuery('function-info', 'Reports where a function name comes from: which packages export it, their signature, and whether flowR itself has a built-in definition for it.', async(shell, ctx) => `
-This query answers "where does this function come from?" for a bare name, for example to find the package to load for an unknown call.
-It combines two sources flowR otherwise consults separately: the ${ctx.linkPage('wiki/Signature Database', 'signature database')} (which packages export
-the name, and their signature/definition site) and flowR's own built-in configuration (whether flowR models the
-name itself, and how).
-
-Given a base-R name such as \`sd\`:
-
-${await showQuery(shell, '', [{ type: 'function-info', name: 'sd' }], { showCode: false, collapseResult: true, ctx })}
-
-Restrict \`packages\` once a name is exported by many packages on CRAN. A name flowR models itself, like \`get\`,
-also reports the built-in's processor, its evaluation handler (if it folds to a constant), and the semantic tags
-flowR states for it.
-
-${
-	block('NOTE', `To find out what a script _uses_, reach for the ${linkToQueryOfName('dependencies')}; to inspect a specific
-package/version in the database directly, reach for the ${linkToQueryOfName('signature')}. In the REPL, \`:signature info <name>\` is a shorthand for this query.`)
-}
-		`);
-
-registerQueryDocumentation('cell-order', {
-	type:             'active',
-	shortDescription: 'Checks in which orders the cells of a notebook run.',
-	buildExplanation: async(shell: RShell, ctx: GeneralDocContext) => {
-		const exampleCode = '# %%\nprint(total)\n# %%\ntotal <- 1 + 2';
-		return `
+registerActiveQuery('cell-order', 'Checks in which orders the cells of a notebook run.', async(shell, ctx) => {
+	const exampleCode = '# %%\nprint(total)\n# %%\ntotal <- 1 + 2';
+	return `
 A notebook only works if its cells run in an order in which each cell finds what it reads. This query tells you whether the cells work top to bottom,
 which other orders work, and, after you ran some cells, which cells are stale or safe to run next.
 Use it to catch a notebook that only works because its cells once ran in another order.
@@ -974,19 +910,15 @@ ${
 	await showQuery(shell, exampleCode, [{ type: 'cell-order', orders: 3, changed: [1], session: [1] }], { showCode: true, ctx })
 }
 	`;
-	}
 });
 
-registerQueryDocumentation('inspect-entity', {
-	type:             'active',
-	shortDescription: 'Lists the plots and tables the code builds and what each of them shows.',
-	buildExplanation: async(shell: RShell, ctx: GeneralDocContext) => {
-		const exampleCode = 'library(ggplot2)\npdf("cars.pdf")\n# Figure 1: weight against mileage\np <- ggplot(mtcars, aes(wt, mpg, colour = factor(cyl))) +\n  geom_point() + geom_smooth() +\n  labs(title = "Heavier cars use more fuel", x = "Weight", y = "Miles per gallon") +\n  xlim(1, 6)\nprint(p)\ndev.off()\nlibrary(knitr)\nkable(head(mtcars), caption = "The first cars")';
-		const facetRows = Object.values(EntityFacet).map(facet => {
-			const setBy = Object.entries(EntityFactsOf).flatMap(([fn, facts]) => Object.entries(facts.facets).filter(([, f]) => f === facet).map(([formal]) => `\`${fn}(${formal})\``));
-			return [`\`${facet}\``, setBy.length > 8 ? `${setBy.slice(0, 8).join(', ')}, and ${setBy.length - 8} more` : setBy.join(', ')];
-		});
-		return `
+registerActiveQuery('inspect-entity', 'Lists the plots and tables the code builds and what each of them shows.', async(shell, ctx) => {
+	const exampleCode = 'library(ggplot2)\npdf("cars.pdf")\n# Figure 1: weight against mileage\np <- ggplot(mtcars, aes(wt, mpg, colour = factor(cyl))) +\n  geom_point() + geom_smooth() +\n  labs(title = "Heavier cars use more fuel", x = "Weight", y = "Miles per gallon") +\n  xlim(1, 6)\nprint(p)\ndev.off()\nlibrary(knitr)\nkable(head(mtcars), caption = "The first cars")';
+	const facetRows = Object.values(EntityFacet).map(facet => {
+		const setBy = Object.entries(EntityFactsOf).flatMap(([fn, facts]) => Object.entries(facts.facets).filter(([, f]) => f === facet).map(([formal]) => `\`${fn}(${formal})\``));
+		return [`\`${facet}\``, setBy.length > 8 ? `${setBy.slice(0, 8).join(', ')}, and ${setBy.length - 8} more` : setBy.join(', ')];
+	});
+	return `
 An _entity_ is a plot, several plots arranged into one figure (a _composite_), or a table.
 For each entity, the query reports its _facets_: the things a reader sees, like the title, the label and the limits of an axis, the colors, the legend, or the caption of a table.
 Every value comes with the code it was written as, and with the value itself whenever flowR can tell it (it follows variables and constants, see the ${linkToQueryOfName('resolve-value')}). A value flowR cannot tell is shown as its code in angle brackets, a value set by a mapping such as \`aes(colour = cyl)\` names a column and is marked with a \`~\`.
@@ -1004,29 +936,6 @@ The facets, and the functions and formals setting them by default:
 
 ${details('All facets', `| Facet | Set by |\n|---|---|\n${facetRows.map(([f, by]) => `| ${f} | ${by} |`).join('\n')}`)}
 `;
-	}
-});
-
-registerQueryDocumentation('aliases', {
-	type:             'active',
-	shortDescription: 'Returns all aliases of a given identifier.',
-	buildExplanation: async(shell: RShell, ctx: GeneralDocContext) => {
-		const exampleCode = 'x <- 1\ng <- x\nh <- g';
-		const criteria = ['1@x'] as SlicingCriteria;
-		const id = [3];
-		return `
-Two variables are aliases if they hold the same value because one was assigned from the other, like \`g <- x\`.
-Use this query to find every name a value lives on under, for example to see whether changing \`x\` affects what \`h\` holds.
-Ask either by slicing \`criteria\` or by node \`id\`. The \`result\` lists one pair per element asked for: a criterion with the source locations of its aliases,
-or an id with the ids of its aliases.
-
-In the following code, \`2@g\` resolves to the node id 3, so the query below asks for the aliases of \`x\` by criterion and for those of \`g\` by id:
-${codeBlock('r', exampleCode)}
-${
-	await showQuery(shell, exampleCode, [{ type: 'aliases', criteria: criteria, id: id }], { ctx })
-}
-	`;
-	}
 });
 
 /** https://github.com/flowr-analysis/flowr/wiki/Query-API */
@@ -1058,7 +967,7 @@ ${codeBlock('ts', 'const { slice, reconstruct } = await analyzer.query({ type: \
 Pass it a list of queries, and it answers with a record of the results by query type.
 Queries of the same type run together, and a failing query type is reported as an error without affecting the others:
 
-${codeBlock('ts', 'const results = await analyzer.query([{ type: \'id-map\' }, { type: \'dataflow\' }]);\nconst graph = results.dataflow.graph;')}
+${codeBlock('ts', 'const results = await analyzer.query([{ type: \'normalized-ast\' }, { type: \'dataflow\' }]);\nconst graph = results.dataflow.graph;')}
 
 ${
 	block('NOTE', `
@@ -1081,6 +990,11 @@ In general, we separate two types of queries:
 We support the following **active** queries (which we refer to as a \`query\`):
 
 ${tocForQueryType('active')}
+
+The following types are **aliases**, kept so that existing requests go on working. They are no queries of their own, but run another query with fixed settings
+and report only the part these ask for, in the format they always had. Use the query on the right for new code:
+
+${queryAliasTable()}
 
 Similarly, we support the following **virtual** queries: 
 

@@ -47,18 +47,23 @@ export function scanRCode(text: string, visit: (c: string, i: number, depth: num
 	return undefined;
 }
 
-/** splits the R code in `text` at the commas outside of brackets (see {@link scanRCode}) and strings, trimming each part */
-export function splitRCodeArgs(text: string, open?: string, close?: string): string[] {
+/** the parts of the R code in `text` between the `separator`s outside of brackets and strings (see {@link scanRCode}) */
+export function splitRCode(text: string, separator: string, open?: string, close?: string): string[] {
 	const parts: string[] = [];
 	let from = 0;
-	scanRCode(text, (c, i, depth) => {
-		if(c === ',' && depth === 0) {
+	scanRCode(text, (_c, i, depth) => {
+		if(depth === 0 && i >= from && text.startsWith(separator, i)) {
 			parts.push(text.slice(from, i));
-			from = i + 1;
+			from = i + separator.length;
 		}
 	}, 0, open, close);
 	parts.push(text.slice(from));
-	return parts.map(p => p.trim());
+	return parts;
+}
+
+/** splits the R code in `text` at the commas outside of brackets and strings, trimming each part, see {@link splitRCode} */
+export function splitRCodeArgs(text: string, open?: string, close?: string): string[] {
+	return splitRCode(text, ',', open, close).map(p => p.trim());
 }
 
 /**
@@ -138,6 +143,8 @@ export function splitOnNestingSensitive(
 	splitOn: string = 'and',
 	closes: Record<string, string> = MatchingClose,
 ): string[] {
+	/* a word only separates if it stands on its own */
+	const separatesAlone = /^\W+$/.test(splitOn);
 	const result: string[] = [];
 	const openCloseSame = new Set(Object.entries(closes).filter(([open, close]) => open === close).map(([open]) => open));
 	let current = '';
@@ -166,9 +173,9 @@ export function splitOnNestingSensitive(
 				continue;
 			}
 			// check for 'and' split
-			if(str.slice(i, i + splitOn.length) === splitOn &&
+			if(str.startsWith(splitOn, i) && (separatesAlone ||
 				(i === 0 || /\s/.test(str[i - 1])) &&
-				(i + splitOn.length >= str.length || /\s/.test(str[i + splitOn.length]))) {
+				(i + splitOn.length >= str.length || /\s/.test(str[i + splitOn.length])))) {
 				// split here
 				result.push(current.trim());
 				current = '';

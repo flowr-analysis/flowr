@@ -30,6 +30,7 @@ import type { CalledFunctions } from './called-functions';
 import type { CellFactsCollector, CellRead } from './cell-facts-collector';
 import type { ColumnTracker } from './column-tracker';
 import type { AmbientEffects } from './ambient-effects';
+import { symbolOrStringName } from '../dataflow/internal/process/functions/call/built-in/built-in-library';
 
 /** the most functions a package may export to count as one that may ship data flowR does not know (`palmerpenguins` exports `path_to_file`) */
 const MaxDataPackageExports = 3;
@@ -234,7 +235,7 @@ export class NeedResolver {
 		if(RString.is(n)) {
 			return [n.content.str];
 		} else if(RAccess.isNamed(n)) {
-			return [n.access[0].value?.lexeme ?? ''];
+			return [String(symbolOrStringName(n.access[0].value) ?? '')];
 		}
 		return RArgument.isNamed(n) ? [String(Identifier.getName(n.name.content))] : [];
 	}

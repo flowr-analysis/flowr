@@ -196,16 +196,7 @@ export class FlowrAnalyzerLoadingOrderContext extends AbstractFlowrAnalyzerConte
 		if(requests.length === 0) {
 			return;
 		}
-		const front = (order: readonly RParseRequest[]) => [...requests, ...order.filter(r => !requests.includes(r))];
-		if(this.knownOrder) {
-			this.knownOrder = front(this.knownOrder);
-		}
-		for(let i = 0; i < this.guesses.length; i++) {
-			this.guesses[i] = front(this.guesses[i]);
-		}
-		if(!this.knownOrder && this.guesses.length === 0) {
-			this.addGuess(front(this.unordered));
-		}
+		this.refineOrders(order => [...requests, ...order.filter(r => !requests.includes(r))]);
 	}
 
 	/**
@@ -218,15 +209,19 @@ export class FlowrAnalyzerLoadingOrderContext extends AbstractFlowrAnalyzerConte
 			return;
 		}
 		const drop = new Set(requests);
-		const without = (order: readonly RParseRequest[]) => order.filter(r => !drop.has(r));
+		this.refineOrders(order => order.filter(r => !drop.has(r)));
+	}
+
+	/** Rewrites every order known so far, or guesses the rewritten unordered requests if there is none. */
+	private refineOrders(refine: (order: readonly RParseRequest[]) => readonly RParseRequest[]): void {
 		if(this.knownOrder) {
-			this.knownOrder = without(this.knownOrder);
+			this.knownOrder = refine(this.knownOrder);
 		}
 		for(let i = 0; i < this.guesses.length; i++) {
-			this.guesses[i] = without(this.guesses[i]);
+			this.guesses[i] = refine(this.guesses[i]);
 		}
 		if(!this.knownOrder && this.guesses.length === 0) {
-			this.addGuess(without(this.unordered));
+			this.addGuess(refine(this.unordered));
 		}
 	}
 

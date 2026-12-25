@@ -159,6 +159,7 @@ describe('flowR linter', withTreeSitter(parser => {
 		/* the code is the one the program spells out, a language object is no input by itself */
 		assertLinter('constant code built from a quoted expression', parser, 'code <- deparse(quote(1 + 2))\ncode <- gsub("2", "3", code)\neval(parse(text = code))', 'unescaped-arguments', []);
 		assertLinter('constant quoted expression', parser, 'eval(quote(1 + 2))', 'unescaped-arguments', []);
+		assertLinter('constant name of a variable', parser, 'n <- "v"\nv <- 6\neval(as.name(n))', 'unescaped-arguments', []);
 		assertLinter('a captured argument is code of the caller', parser, 'f <- function(x) { e <- substitute(x); eval(e) }\nf(y)', 'unescaped-arguments', [{
 			certainty: LintingResultCertainty.Certain,
 			category:  UnescapedArgumentCategory.Eval,

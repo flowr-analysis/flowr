@@ -21,17 +21,6 @@ export interface ReadOnlyFlowrAnalyzerIncrementalAnalysisContext {
 	getLastAppliedIncrementalUpdate(): IncrementalUpdateResult | undefined;
 }
 
-/**
- * Heuristic dimension used by {@link FlowrAnalyzerIncrementalAnalysisContext.handleShouldReparse} to decide
- * whether incremental parsing is worth attempting for a given `filePath`.
- *
- * It is not this function's job to respect the config in {@link FlowrConfig.incremental.parsing}:
- * {@link FlowrAnalyzerIncrementalAnalysisContext.handleShouldReparse} only ever constructs and pushes
- * a `ShouldReparseTest` for a heuristic that is actually configured/enabled, reading
- * any thresholds into the closure at construction time.
- */
-type ShouldReparseTest = (filePath: FilePath, ctx: FlowrAnalyzerContext) => boolean;
-
 /** Information to carry over for future incremental builds */
 export class FlowrAnalyzerIncrementalAnalysisContext implements ReadOnlyFlowrAnalyzerIncrementalAnalysisContext, InvalidationEventReceiver {
 	public readonly name = 'flowr-analyzer-incremental-analysis-context';
@@ -105,58 +94,39 @@ export class FlowrAnalyzerIncrementalAnalysisContext implements ReadOnlyFlowrAna
 			return true;
 		}
 
-		const checks: ShouldReparseTest[] = [];
+		/* every enabled heuristic has to agree */
+		return (!heuristics.mtime || this.mtimeChanged(filePath, ctx))
+			&& (heuristics.linesFrom === undefined || this.hasLines(filePath, ctx, heuristics.linesFrom))
+			&& (!heuristics.bytesFrom || this.hasBytes(filePath, heuristics.bytesFrom))
+			&& (heuristics.minFiles === undefined || ctx.files.getFileCount() >= heuristics.minFiles);
+	}
 
-		if(heuristics.mtime) {
-			checks.push((filePath, ctx) => {
-				let currentMtime: number | undefined;
-				try {
-					currentMtime = fs.statSync(filePath).mtimeMs;
-				} catch{
-					return true;
-				}
-				const lastMtime = ctx.inc.getLastKnownMtime(filePath);
-
-				const mtimeChanged = !(lastMtime !== undefined && lastMtime === currentMtime);
-
-				if(mtimeChanged) {
-					ctx.inc.setLastKnownMtime(filePath, currentMtime);
-				}
-
-				return mtimeChanged;
-			});
+	/** also remembers the new modification time */
+	private mtimeChanged(filePath: FilePath, ctx: FlowrAnalyzerContext): boolean {
+		let currentMtime: number;
+		try {
+			currentMtime = fs.statSync(filePath).mtimeMs;
+		} catch{
+			return true;
 		}
-
-		if(heuristics.linesFrom !== undefined) {
-			checks.push((filePath, ctx) => {
-				const content = ctx.files.getFileByPath(filePath)?.content();
-				if(typeof content !== 'string') {
-					return false;
-				}
-				const lineCount = content.split('\n').length;
-				return lineCount >= heuristics.linesFrom;
-			});
+		if(ctx.inc.getLastKnownMtime(filePath) === currentMtime) {
+			return false;
 		}
+		ctx.inc.setLastKnownMtime(filePath, currentMtime);
+		return true;
+	}
 
-		if(heuristics.bytesFrom) {
-			checks.push((filePath) => {
-				try {
-					return fs.statSync(filePath).size >= heuristics.bytesFrom;
-				} catch{
-					return true;
-				}
-			});
+	private hasLines(filePath: FilePath, ctx: FlowrAnalyzerContext, lines: number): boolean {
+		const content = ctx.files.getFileByPath(filePath)?.content();
+		return typeof content === 'string' && content.split('\n').length >= lines;
+	}
+
+	private hasBytes(filePath: FilePath, bytes: number): boolean {
+		try {
+			return fs.statSync(filePath).size >= bytes;
+		} catch{
+			return true;
 		}
-
-		if(heuristics.minFiles !== undefined) {
-			checks.push((_filePath, ctx) => {
-				return ctx.files.getFileCount() >= heuristics.minFiles;
-			});
-		}
-
-		return checks.length === 0
-			? true
-			: checks.every(check => check(filePath, ctx));
 	}
 
 	/** Classifies how the files of `current` differ from the `previous` ones, using whichever {@link FlowrAnalyzerIncrementalDataflowUpdateTypePlugin} is active. */

@@ -23,12 +23,6 @@ export function processS7Dispatch<OtherInfo>(
 		return processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.S7Dispatch }).information;
 	}
 	const info = processKnownFunctionCall({ name, sig: FunctionSemantics.call.signature.every, args, rootId, data, origin: BuiltInProcName.S7Dispatch }).information;
-	for(const id of data.currentS7name as unknown[]) {
-		if(typeof id === 'string') {
-			const newIn = info.in.slice();
-			newIn.push({ nodeId: rootId, name: id, cds: data.cds, type: ReferenceType.S7MethodPrefix });
-			info.in = newIn;
-		}
-	}
+	info.in = info.in.concat((data.currentS7name as string[]).map(id => ({ nodeId: rootId, name: id, cds: data.cds, type: ReferenceType.S7MethodPrefix })));
 	return info;
 }

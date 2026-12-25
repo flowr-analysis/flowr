@@ -1,4 +1,5 @@
 import { log } from './log';
+import { compileRegex } from './text/regex';
 
 /**
  * Represents R's `.standard_regexps` definitions.
@@ -45,6 +46,10 @@ const posixClassRegex = /\[:([a-z]+):]/g;
 const unknownPosixClass = new RegExp(String.raw`\[:(?!(?:${Object.keys(PosixClassMap).join('|')}):\])`);
 /** an escape of a letter or digit, which R and JavaScript read differently (`\<`, `\d`, a back reference) */
 const divergentEscape = /\\[^.^$*+?()[\]{}|\\/-]/;
+/** the escapes both read the same for ASCII text, unless R's default engine finds them in brackets, where `\` stands for itself */
+const asciiClassEscape = /\\[dswDSW]/g;
+/** where the default engine, which takes the longest match, may match more than JavaScript, which takes the first: an alternative, a repeated group, or a lazy repetition */
+const longestMatters = /\||\)[*+?{]|[*+?}]\?/;
 
 /** the flags R accepts inside the pattern (`(?i)foo`), which JavaScript only takes next to it */
 const inlineFlags = /^\(\?([imsx]+)\)/;
@@ -87,4 +92,33 @@ export function parseRRegexPatternExactly(pattern: string): RegExp | undefined {
 	}
 	const regex = parseRRegexPattern(pattern);
 	return regex === matchesNothing ? undefined : regex;
+}
+
+/** How `sub` and `gsub` read their pattern and what they replace. */
+export interface RSubstitution {
+	/** every match (`gsub`) instead of only the first (`sub`) */
+	readonly all:        boolean
+	readonly ignoreCase: boolean
+	readonly perl:       boolean
+	readonly fixed:      boolean
+}
+
+/** What `sub` or `gsub` makes of `text`, `undefined` where JavaScript may match anything else than R. */
+export function substituteAsR(text: string, pattern: string, replacement: string, { all, ignoreCase, perl, fixed }: RSubstitution): string | undefined {
+	if(fixed) {
+		return pattern === '' || ignoreCase || perl ? undefined : all ? text.replaceAll(pattern, () => replacement) : text.replace(pattern, () => replacement);
+	}
+	const withoutBrackets = pattern.replaceAll(/\[\^?\]?(\[:\w+:]|[^\]])*]/g, brackets => brackets.includes('\\') ? '\\e' : '[a]');
+	const onlyAscii = /^[\0-\x7F]*$/.test(text + pattern);
+	if(!onlyAscii || /^[*+]/.test(pattern) || (perl ? text.includes('\n') : longestMatters.test(withoutBrackets)) || /\\([ULE]|$)/.test(replacement)
+		|| parseRRegexPatternExactly(withoutBrackets.replaceAll(asciiClassEscape, '')) === undefined) {
+		return undefined;
+	}
+	const regex = compileRegex(parseRRegexPattern(pattern).source, `u${perl ? '' : 's'}${all ? 'g' : ''}${ignoreCase ? 'i' : ''}`);
+	let matchesEmpty = false;
+	const result = regex && text.replace(regex, (match, ...groups: readonly (string | undefined)[]) => {
+		matchesEmpty ||= match === '';
+		return replacement.replaceAll(/\\(.)/gs, (_, c: string) => /[1-9]/.test(c) ? groups.slice(0, -2)[Number(c) - 1] ?? '' : c);
+	});
+	return matchesEmpty ? undefined : result;
 }

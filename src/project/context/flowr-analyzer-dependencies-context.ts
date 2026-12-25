@@ -129,8 +129,6 @@ interface ResolvedBefore {
 export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerContext<undefined, void, FlowrAnalyzerPackageVersionsPlugin> implements ReadOnlyFlowrAnalyzerDependenciesContext, InvalidationEventReceiver {
 	public readonly name = 'flowr-analyzer-dependencies-context';
 
-	public readonly functionsContext: FlowrAnalyzerFunctionsContext;
-
 	private dependencies:  Map<BrandedNamespace, Package> = new Map();
 	/** the dependencies no plugin read from a file, which outlive a change of the files */
 	private registered:    Package[] = [];
@@ -199,11 +197,12 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 		this.lazyResolvers.push(resolver);
 	}
 
+	private sigDbPlugins() {
+		return isSigDbEnabled(this.ctx.config) ? this.plugins : [];
+	}
+
 	public loadedSignatureDatabases(): SigDbLoadedInfo[] {
-		if(!isSigDbEnabled(this.ctx.config)) {
-			return [];
-		}
-		return this.plugins.flatMap(p => p.loadedDatabases());
+		return this.sigDbPlugins().flatMap(p => p.loadedDatabases());
 	}
 
 	public availableSignatureDatabases(): readonly string[] {
@@ -211,14 +210,11 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 	}
 
 	public hasSignatureDatabase(): boolean {
-		return isSigDbEnabled(this.ctx.config) && this.plugins.some(p => p.hasLoadedDatabase());
+		return this.sigDbPlugins().some(p => p.hasLoadedDatabase());
 	}
 
 	public packagesExporting(name: BrandedIdentifier): readonly BrandedNamespace[] {
-		if(!isSigDbEnabled(this.ctx.config)) {
-			return [];
-		}
-		return uniqueArray(this.plugins.flatMap(p => [...p.packagesExporting(name)]));
+		return uniqueArray(this.sigDbPlugins().flatMap(p => [...p.packagesExporting(name)]));
 	}
 
 	public signatures(): SignatureDb {
@@ -226,10 +222,7 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 	}
 
 	public signatureSources(): readonly PackageSignatureSource[] {
-		if(!isSigDbEnabled(this.ctx.config)) {
-			return [];
-		}
-		return this.plugins.flatMap(p => p.signatureSources(this.ctx.config).map(source => withGuards(source)));
+		return this.sigDbPlugins().flatMap(p => p.signatureSources(this.ctx.config).map(source => withGuards(source)));
 	}
 
 	public signatureOf(id: Identifier, version?: string): DecodedFunction | undefined {
@@ -252,15 +245,12 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 
 	/** Whether any version plugin can resolve the base-R packages (a versioned signature source is available). */
 	public hasBaseRSource(): boolean {
-		return isSigDbEnabled(this.ctx.config) && this.plugins.some(p => p.providesBaseRPackages());
+		return this.sigDbPlugins().some(p => p.providesBaseRPackages());
 	}
 
 	/** Cheap fingerprint of only the base-R-providing databases, so base-R-derived caches survive unrelated database changes. */
 	public baseRSourceFingerprint(): string {
-		if(!isSigDbEnabled(this.ctx.config)) {
-			return '';
-		}
-		return this.plugins.filter(p => p.providesBaseRPackages())
+		return this.sigDbPlugins().filter(p => p.providesBaseRPackages())
 			.flatMap(p => p.loadedDatabases()).map(d => d.hash).join(',');
 	}
 
@@ -301,9 +291,8 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 		}
 	}
 
-	public constructor(functionsContext: FlowrAnalyzerFunctionsContext, plugins?: readonly FlowrAnalyzerPackageVersionsPlugin[]) {
+	public constructor(public readonly functionsContext: FlowrAnalyzerFunctionsContext, plugins?: readonly FlowrAnalyzerPackageVersionsPlugin[]) {
 		super(functionsContext.getAttachedContext(), FlowrAnalyzerPackageVersionsPlugin.defaultPlugin(), plugins);
-		this.functionsContext = functionsContext;
 	}
 
 	public resolveStaticDependencies(): void {

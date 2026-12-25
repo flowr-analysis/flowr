@@ -50,7 +50,7 @@ export interface FlowrSearchGetFilter extends Record<string, unknown> {
 	 * @example
 	 * ```ts
 	 * // matches all files in any 'tests' folder
-	 * filePathRegex: '.*\\tests\\.*'
+	 * filePathRegex: '.*[/]tests/.*'
 	 * // matches all files named 'myfile.R' in any folder
 	 * filePathRegex: '.*\\/myfile\\.R$'
 	 * // matches only inline code
@@ -75,11 +75,6 @@ export class FlowrSearchElements<Info = NoInfo, Elements extends FlowrSearchElem
 		if(elements) {
 			this.elements = elements;
 		}
-	}
-
-	public add(element: FlowrSearchElement<Info>): this {
-		this.elements.push(element);
-		return this;
 	}
 
 	public addAll(elements: FlowrSearchElement<Info>[]): this {

@@ -14,5 +14,5 @@ export const DataTableDefinitions = [
 		{ props: CallProp.Invisible, libFn: true, tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ x: Forced.Value, file: Forced.Resource | ArgProp.Optional, '...': Forced.Value }) }),
 	fn(pkg(PkgName.DataTable, 'setkey', 'setkeyv', 'setindex', 'setindexv', 'setattr', 'set', 'setnafill', 'setalloccol'), BuiltInProcName.Assignment, DataTableSetter),
 	/* data.table's in-place setters hand back their table invisibly */
-	fn(pkg(PkgName.DataTable, 'setnames', 'setDT', 'setorder', 'setorderv', 'setcolorder'), BuiltInProcName.Assignment, { ...DataTableSetter, tags: [SemanticCallTag.Transforms] }),
+	fn(pkg(PkgName.DataTable, 'setnames', 'setDT', 'setDF', 'setorder', 'setorderv', 'setcolorder'), BuiltInProcName.Assignment, { ...DataTableSetter, tags: [SemanticCallTag.Transforms] }),
 ] as const satisfies AnyBuiltInDefinition[];

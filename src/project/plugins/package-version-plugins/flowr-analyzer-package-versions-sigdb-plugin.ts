@@ -16,7 +16,7 @@ import { FileRole } from '../../context/flowr-file';
 import { isSigDbEnabled, resolveAssumedRVersion, VersionSelection, type FlowrConfig } from '../../../config';
 import { RRange, RVersion } from '../../../util/r-version';
 import { baseRPackages } from '../../../util/r-base-packages';
-import { DefaultMap } from '../../../util/collections/defaultmap';
+import { DefaultMap, getOrSet } from '../../../util/collections/defaultmap';
 import { BoundedMap } from '../../../util/collections/bounded-map';
 import { uniqueArray } from '../../../util/collections/arrays';
 import { isNotUndefined } from '../../../util/assert';
@@ -90,12 +90,7 @@ const MaxExportOwnersPerSource = 65_536;
 
 /** The packages of `src` exporting `name`, most downloaded first, scanning only the first time a name is asked. */
 function exportOwners(src: PackageSignatureSource, name: BrandedIdentifier): readonly BrandedNamespace[] {
-	let byName = exportOwnersBySource.get(src);
-	if(byName === undefined) {
-		byName = new DefaultMap(n => src.packagesExporting(n), new BoundedMap(MaxExportOwnersPerSource));
-		exportOwnersBySource.set(src, byName);
-	}
-	return byName.get(name);
+	return getOrSet(exportOwnersBySource, src, () => new DefaultMap((n: BrandedIdentifier) => src.packagesExporting(n), new BoundedMap(MaxExportOwnersPerSource))).get(name);
 }
 
 /**

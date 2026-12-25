@@ -18,7 +18,7 @@ function collateRank(path: string, ranks: ReadonlyMap<string, number>): number |
  * If no `Collate` field is present, it does nothing.
  */
 export class FlowrAnalyzerLoadingOrderDescriptionFilePlugin extends FlowrAnalyzerLoadingOrderPlugin {
-	public readonly name = 'flowr-analyzer-package-version-description-file-plugin';
+	public readonly name = 'flowr-analyzer-loading-order-description-file-plugin';
 	public readonly description = 'Orders the files by the Collate field of a DESCRIPTION file.';
 	public readonly version = new SemVer('0.1.0');
 

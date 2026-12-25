@@ -13,7 +13,7 @@ export interface Monoid<T> {
  * @helper values
  * @example
  * ```ts
- * Monoid.foldMap(Monoid.any, [1, 2], n => n > 1); // true
+ * Monoid.fold(Monoid.any, [false, true]); // true
  * ```
  */
 export const Monoid = {
@@ -22,10 +22,6 @@ export const Monoid = {
 	fold<T>(this: void, monoid: Monoid<T>, values: Iterable<T>): T {
 		const all: readonly T[] = Array.isArray(values) ? values : [...values];
 		return monoid.concatAll?.(all) ?? all.reduce((a, b) => monoid.concat(a, b), monoid.empty);
-	},
-	/** Combines what `f` makes of each item, `empty` if there are none. */
-	foldMap<A, T>(this: void, monoid: Monoid<T>, items: Iterable<A>, f: (item: A) => T): T {
-		return Monoid.fold(monoid, Iterator.from(items).map(f).toArray());
 	},
 	/** Whether any value holds. */
 	any: { empty: false, concat: (a: boolean, b: boolean) => a || b } as Monoid<boolean>,

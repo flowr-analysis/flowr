@@ -10,6 +10,7 @@ import {
 	type IdentifierDefinition,
 	type ReferenceType,
 	Identifier,
+	type EnvHolderDefinition,
 	PkgName
 } from './identifier';
 import { anyRemovalMarker, removalMarkerOf } from './removal-marker';
@@ -99,6 +100,10 @@ export class Environment implements IEnvironment {
 	private sharedParent?: true;
 	/** marks the global environment (`.GlobalEnv`); attached packages (see {@link EnvType}) live below it */
 	globalEnv?:            true;
+	/** Holds the elements of a list, which R copies when it is changed, rather than an environment all its holders share. */
+	list?:                 true;
+	/** The variable that held {@link parent} when this was created with it (`new.env(parent = p)`), which later writes into `p` still reach. */
+	parentHolder?:         EnvHolderDefinition;
 	/** What the lexical frame this stands in for held when its closure was created; `<<-` binds lexically, so defining super needs this. */
 	superMemory?:          MemoryView;
 	/** What the configuration states about packages R does not attach on startup, by package; only the built-in env carries it (see {@link statedIn}). */
@@ -235,6 +240,8 @@ export class Environment implements IEnvironment {
 		env.d = this.d;
 		env.globalEnv = this.globalEnv;
 		env.superMemory = this.superMemory;
+		env.list = this.list;
+		env.parentHolder = this.parentHolder;
 		return env;
 	}
 
@@ -340,21 +347,26 @@ export class Environment implements IEnvironment {
 			newEnvironment.parent = newEnvironment.parent.defineInNamespace(definition, ns);
 			return newEnvironment;
 		}
-		const holdsName = (env: Environment) => env.boundForSuper(name) !== undefined;
-		let current = newEnvironment;
+		let maybe = false;
 		// `<<-` starts its search in the parent of the frame it runs in, a local binding of the same name is not its target, and falls back to the global env, never an attached package below it
-		while((current === newEnvironment || !holdsName(current)) && !current.globalEnv) {
-			const last = current;
-			current.parent = current.parent.clone(false);
-			current = current.parent;
-			if(current.builtInEnv) {
-				current = last;
-				break;
+		const isOutermost = (env: Environment) => env.globalEnv || env.parent.builtInEnv;
+		for(let current = newEnvironment, done = false; !done;) {
+			if(!isOutermost(current)) {
+				current.parent = current.parent.clone(false);
+				current = current.parent;
 			}
+			const bound = isOutermost(current) ? undefined : current.boundForSuper(name);
+			/* a frame which only may bind the name leaves the frames around it as targets as well */
+			done = isOutermost(current) || bound?.some(d => d.cds === undefined) === true;
+			if(bound === undefined && !done) {
+				continue;
+			}
+			maybe ||= !done;
+			const written = maybe && definition.cds === undefined ? { ...definition, cds: [] } : definition;
+			const existing = append || maybe ? current.lookup(name) ?? [] : [];
+			/* a definition the name already has under the same conditions adds nothing, while keeping it would double the list with every merge of two states */
+			current.writableMemory.set(name, existing.some(d => sameDefinition(d, written)) ? existing : [...existing, written]);
 		}
-		const existing = append ? current.lookup(name) ?? [] : [];
-		/* a definition the name already has under the same conditions adds nothing, while keeping it would double the list with every merge of two states */
-		current.writableMemory.set(name, existing.some(d => sameDefinition(d, definition)) ? existing : [...existing, definition]);
 		return newEnvironment;
 	}
 
@@ -611,6 +623,27 @@ function adoptSearchPathOf(this: void, target: Environment, source: Environment)
 	return cloned;
 }
 
+/** `env` with the frames `known` in place of its own from the first one they share on, be it the frame of the same function or the global one. */
+function adoptFrames(this: void, env: Environment, known: readonly Environment[]): Environment {
+	const shared = known.find(k => env.globalEnv ? k.globalEnv : env.closure !== undefined && k.closure === env.closure);
+	return shared ?? (env.builtInEnv ? env : withParent(env, adoptFrames(env.parent, known)));
+}
+
+function withParent(this: void, env: Environment, parent: Environment): Environment {
+	if(env.parent === parent) {
+		return env;
+	}
+	const frame = env.clone(false);
+	frame.parent = parent;
+	return frame;
+}
+
+/** `target` with the frames it shares with `source` as `source` knows them, but for the first `skip` frames of that, which it never shares. */
+function adoptOuterFramesOf(this: void, target: REnvironmentInformation, source: REnvironmentInformation, skip = 0): REnvironmentInformation {
+	const current = adoptFrames(target.current, framesOf(source.current).drop(skip).toArray());
+	return current === target.current ? target : { current, level: framesOf(current).toArray().findIndex(e => e.globalEnv) };
+}
+
 /** The 1-based `search()` position of the entry called `name` (`.GlobalEnv`, `package:x`, or a bare package name), or `undefined` if absent; `package:base` resolves to the built-in env at the bottom if base R is not attached as its own layer. */
 function searchPositionOf(this: void, env: Environment, name: BrandedIdentifier): number | undefined {
 	const target = name.startsWith(SearchPathPackagePrefix) ? name.slice(SearchPathPackagePrefix.length) : name;
@@ -661,6 +694,9 @@ export const REnvironment = {
 	detachAt:         detachPackageAt,
 	/** Takes over what another evaluation attached to the (global) search path; see {@link adoptSearchPathOf}. */
 	adoptSearchPath:  adoptSearchPathOf,
+	/** Takes over the frames around the environment as another one knows them; see {@link adoptOuterFramesOf}. */
+	adoptOuter:       adoptOuterFramesOf,
+	withParent,
 	/** The `search()` position of a named entry; see {@link searchPositionOf}. */
 	searchPosition:   searchPositionOf,
 	/** The packages on the search path; see {@link attachedPackagesOf}. */

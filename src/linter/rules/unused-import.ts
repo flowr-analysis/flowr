@@ -113,7 +113,7 @@ function unusedPackages(attachments: readonly Attachment[], graph: DataflowGraph
 		if(DfgVertex.isFunctionCall(vertex) && isUnboundCall(graph, id)) {
 			unbound.add(Identifier.getName(vertex.name));
 		} else if(DfgVertex.isUse(vertex) && isUnbound(graph, id)) {
-			const name = NodeId.recoverName(id, graph.idMap);
+			const name = NodeId.recoverBareName(id, graph.idMap);
 			if(name !== undefined) {
 				unbound.add(Identifier.getName(name));
 			}

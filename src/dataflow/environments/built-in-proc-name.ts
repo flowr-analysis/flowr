@@ -36,7 +36,7 @@ export enum BuiltInProcName {
 	IfThenElse = 'builtin:ite',
 	/** for `library` and `require` calls, see {@link processLibrary} */
 	Library = 'builtin:lib',
-	/** for `list` calls, see {@link processList} */
+	/** for `list` calls, see {@link BuiltInProcessorMapper} */
 	List = 'builtin:list',
 	/** for 'load' calls see {@link processLoadCall} */
 	Load = 'builtin:load',
@@ -112,7 +112,7 @@ export enum BuiltInProcName {
 	S4Use = 'builtin:s4-use',
 	/** for unnamed directly-linked function calls */
 	Unnamed = 'unnamed',
-	/** for vector construction calls, see {@link processVector} */
+	/** for vector construction calls, see {@link BuiltInProcessorMapper} */
 	Vector = 'builtin:vector',
 	/** for `while` loops, see {@link processWhileLoop} */
 	WhileLoop = 'builtin:wl',

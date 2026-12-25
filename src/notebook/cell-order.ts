@@ -18,6 +18,7 @@ import { ReadCollector } from './read-collector';
 import { CalledFunctions } from './called-functions';
 import { AmbientEffects } from './ambient-effects';
 import { NeedResolver } from './need-resolver';
+import { getOrSet } from '../util/collections/defaultmap';
 
 /** The facts of the cells of the analyzed notebook (or of `cells` if given), derived once per analysis from its dataflow graph. */
 export function analyzeNotebook(analyzer: FlowrAnalysisProvider, cells?: readonly NotebookCell[], runner?: CellRunner, options: CellFactsOptions = {}): Promise<CellFacts[]> {
@@ -51,16 +52,7 @@ const RunnerKeys: Readonly<Record<CellRunner, object>> = { [CellRunner.Session]:
 
 const UnseenEvalKeys = new WeakMap<object, object>();
 
-const factsKey = (key: object, options: CellFactsOptions): object => {
-	if(!options.evalBindsAny) {
-		return key;
-	}
-	let other = UnseenEvalKeys.get(key);
-	if(other === undefined) {
-		UnseenEvalKeys.set(key, other = {});
-	}
-	return other;
-};
+const factsKey = (key: object, options: CellFactsOptions): object => options.evalBindsAny ? getOrSet(UnseenEvalKeys, key, () => ({})) : key;
 
 /**
  * The facts of the files of the analyzed project as {@link projectFiles}, derived once per analysis. With `everyFile`, each file

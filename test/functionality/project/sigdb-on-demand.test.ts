@@ -331,9 +331,13 @@ describe('On-demand package sources', withTreeSitter(parser => {
 			return packagesNamedIn(await analyzer.normalize());
 		}
 		test(name('loads, qualified names, and installs'), async() => {
-			const { names, github } = await named('library(a)\nrequire("b")\nrequireNamespace("c", quietly = TRUE)\npacman::p_load(d, e)\nf::g()\nh:::i\nremotes::install_github("masurp/ggmirt")\npak::pkg_install("o/r@v1")\nlibrary(j, character.only = TRUE)');
-			assert.sameMembers([...names], ['a', 'b', 'c', 'pacman', 'd', 'e', 'f', 'h', 'remotes', 'pak', 'j']);
+			const { names, github } = await named('library(a)\nrequire("b")\nrequireNamespace("c", quietly = TRUE)\npacman::p_load(d, e)\nf::g()\nh:::i\nremotes::install_github("masurp/ggmirt")\npak::pkg_install("o/r@v1")\nlibrary(j, character.only = TRUE)\nlibrary("k", character.only = TRUE)\nlibrary(l, character.only = FALSE)');
+			assert.sameMembers([...names], ['a', 'b', 'c', 'pacman', 'd', 'e', 'f', 'h', 'remotes', 'pak', 'k', 'l']);
 			assert.deepStrictEqual([...github], [['ggmirt', 'masurp/ggmirt'], ['r', 'o/r@v1']]);
+		});
+		test(name('the package is matched by name'), async() => {
+			const { names } = await named('library(quietly = TRUE, a)\nlibrary(warn.conflicts = FALSE, package = b)\nlibrary(help = c)');
+			assert.sameMembers([...names], ['a', 'b']);
 		});
 		test(name('loaders and installers follow the built-ins'), async() => {
 			const { names, github } = await named('groundhog::groundhog.library(a, "2024-01-01")\npacman::p_load_gh("o/b")\nrenv::install("o/c")\nremove.packages("o/d")\nlibrarian::shelf("o/e")');

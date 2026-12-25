@@ -7,6 +7,7 @@ import { sigDbRemoteRelease } from '../project/sigdb/sigdb-download';
 import { FlowrWikiBaseRef } from '../documentation/doc-util/doc-files';
 import { compareByCodeUnit } from './text/strings';
 import { flowrVersion, versionDate } from './flowr-version';
+import { getOrSet } from './collections/defaultmap';
 
 export { flowrVersion } from './flowr-version';
 
@@ -82,7 +83,7 @@ export async function printVersionInformation(output: ReplOutput, input: KnownPa
 		for(const p of names) {
 			const at = p.indexOf(':');
 			const [prefix, suffix] = at < 0 ? [p, ''] : [p.slice(0, at), p.slice(at + 1)];
-			byPrefix.set(prefix, [...(byPrefix.get(prefix) ?? []), suffix]);
+			getOrSet(byPrefix, prefix, () => []).push(suffix);
 		}
 		const trace = ctx.config.repl.showPlugins;
 		// loaded lazily so this presentation util does not statically pull the plugin registry (and the whole

@@ -4,6 +4,7 @@ import { Identifier, PkgName } from '../identifier';
 import { BuiltInProcName } from '../built-in-proc-name';
 import { ArgProp, CallProp, SemanticCallTag } from '../built-in-props';
 import { Ambient } from '../ambient-effect';
+import { PrintsUnlessGivenFile, ReadPrintingOptions } from './shared-configs';
 import type { AnyBuiltInDefinition } from '../built-in-config';
 
 /** The built-in definitions of the stats package and statistical modeling packages. */
@@ -55,6 +56,11 @@ export const StatsDefinitions = [
 		{ props: CallProp.Pure, sig: sig({ x: Forced.Value, filter: Forced.Value, method: Forced.Flag, sides: Forced.Value, circular: Forced.Flag, init: Forced.Value }) }),
 	fn(stats('step'), BuiltInProcName.DefaultReadAllArgs,
 		{ tags: [SemanticCallTag.Prints], sig: sig({ object: Forced.Value, scope: Forced.Value, scale: Forced.Value, direction: Forced.Flag, trace: Forced.Flag, steps: Forced.Value, k: Forced.Value }) }),
+	fn(stats('as.formula'), BuiltInProcName.Default, { keepArgumentOut: true, props: CallProp.MayPure, sig: sig({ object: ArgProp.Alias | ArgProp.Forced, env: ArgProp.Value }) }),
+	fn(stats('printCoefmat'), BuiltInProcName.DefaultReadAllArgs,
+		{ ambient: ReadPrintingOptions, props: CallProp.Invisible, tags: [SemanticCallTag.Prints], sig: sig({ x: Forced.Value, digits: Forced.Value, '...': Forced.Value }) }),
+	fn(stats('write.ftable'), BuiltInProcName.DefaultReadAllArgs,
+		{ ambient: PrintsUnlessGivenFile(['x', 'file']), props: CallProp.Invisible, tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: sig({ x: Forced.Value, file: Forced.Resource | ArgProp.Optional, '...': Forced.Value }) }),
 	fn(stats('median'), BuiltInProcName.DefaultReadAllArgs, { props: CallProp.Pure, sig: sig({ x: Forced.Value, 'na.rm': Forced.Flag, '...': Forced.Value }) },
 		{ overrides: true, assumePrimitive: true }),
 	fn([...stats('princomp'), Identifier.from(['rmvnorm', 'mvtnorm']), Identifier.from(['randomForest', 'randomForest']), Identifier.from(['rvonmises', 'circular']),

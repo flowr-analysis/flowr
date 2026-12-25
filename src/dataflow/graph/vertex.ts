@@ -68,8 +68,8 @@ export interface DataflowGraphVertexFunctionCall extends DataflowGraphVertexBase
 	environment:   REnvironmentInformation | undefined
 	/** More detailed Information on this function call */
 	origin:        FunctionOriginInformation[] | 'unnamed'
-	/** For `new.env()`-family calls: the resolved parent {@link REnvironmentInformation} that the freshly-created environment should inherit from. */
-	newEnvParent?: REnvironmentInformation
+	/** For `new.env()`-family calls with a resolved `parent`: the freshly-created environment. */
+	newEnv?:       REnvironmentInformation
 	/** For a class-declaring call (`setClass`, `setClassUnion`, `setIs`, `setValidity`, `setRefClass`, `S7::new_class`, `R6::R6Class`): what the declaration states -- its name, superclasses, members, and whether it can be instantiated. */
 	classDecl?:    ClassDeclaration
 	/** For an S4 instantiation (`new("P")`): the classes it creates an instance of, whose validity functions it runs */
@@ -80,12 +80,14 @@ export interface DataflowGraphVertexFunctionCall extends DataflowGraphVertexBase
 	s4Method?:     S4MethodRegistration
 	/** The method definitions the dispatch of the call rules out for the classes its arguments have, which a lookup by name still finds */
 	ruledOut?:     readonly NodeId[]
+	/** For a call of a built-in generic: what was bound as it ran, where its frame binds a method of it */
+	methodsAt?:    REnvironmentInformation
 	/** For a dispatch within a function on what the calls of that function hand it: per such call, the method definitions the dispatch further rules out when that call runs it. */
 	ruledOutAt?:   readonly CallRuledOut[]
 	/** For a lookup in an environment (`e$x`, `mget`): the definitions the contents tracked where it is written bind it to */
 	found?:        readonly NodeId[]
 	/** For a lookup of a function body whose name or environment only a call knows (`get(n, envir = e)`, `e$x` with a free `e`): what it finds for each call */
-	foundOnCall?:  readonly FoundOnCall[]
+	foundOnCall?:  Map<NodeId, readonly NodeId[]>
 }
 
 /** The method definitions a dispatch rules out when the call `call` of the function holding it runs it, and `within`, per call of the function holding `call` in turn, what it further rules out when that call runs that one. */
@@ -93,12 +95,6 @@ export interface CallRuledOut {
 	readonly call:    NodeId
 	readonly methods: readonly NodeId[]
 	readonly within?: readonly CallRuledOut[]
-}
-
-/** The definitions a lookup in a function body (`get(n, envir = e)`) finds when `call` runs the body, see {@link DataflowGraphVertexFunctionCall#foundOnCall}. */
-export interface FoundOnCall {
-	readonly call:  NodeId
-	readonly found: readonly NodeId[]
 }
 
 /** One entry of an S4 method signature: the class, and the formal it is for when the signature names it. */
@@ -142,6 +138,8 @@ export interface DataflowGraphVertexFunctionDefinition extends DataflowGraphVert
 	mode?:           FunctionDispatch[];
 	/** If this function statically returns a tracked environment, stores the envState it returns. */
 	returnEnvState?: REnvironmentInformation
+	/** The variable a call of the function hands back the value of: one of its parameters, or a read of a free variable. */
+	handsBack?:      NodeId
 	/** The calls of the body whose environment operation depends on the call of the function, see {@link DeferredEnvOp}. */
 	envOps?:         readonly DeferredEnvOp[]
 	/** Whether a call of the closure reads writes into the frame it holds, see {@link InGraphIdentifierDefinition#closureFrame}. */
@@ -175,6 +173,8 @@ export interface DeferredEnvOp {
 	/** the names written down as they are, as `rm` takes its `...` */
 	readonly literals:     readonly BrandedIdentifier[]
 	readonly envir:        NodeId
+	/** the element of what {@link envir} holds that is the environment, `l$env` for `l$env$n <- v` */
+	readonly within?:      NodeId
 	/** the value a definition binds */
 	readonly value?:       NodeId
 	/** whether a read hands back what it reads, as `get` does and `exists` does not */

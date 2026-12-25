@@ -76,7 +76,7 @@ import { PanelTabs } from './panel-tabs';
 import { contractCard, placeIn, programContracts, statedContract, type ProgramContract, type Place } from './contracts';
 import { FunctionSemantics } from '../../src/dataflow/fn/function-semantics';
 import { contextFromInput, type ReadOnlyFlowrAnalyzerContext } from '../../src/project/context/flowr-analyzer-context';
-import type { InspectFnGuardsQueryResult } from '../../src/queries/catalog/inspect-fn-guards-query/inspect-fn-guards-query-format';
+import type { InspectFunctionQueryResult } from '../../src/queries/catalog/inspect-function-query/inspect-function-query-format';
 import { type Entity, type InspectEntityQueryResult, entityLines, showFacetValue } from '../../src/queries/catalog/inspect-entity-query/inspect-entity-query-format';
 import { EntityFacet } from '../../src/dataflow/environments/entity-facet';
 import { allNodes, categoryInfo, dependencyTree, describeDependency, type DepNode, icon, noFindingsGroup, nodeIds, primaryCategory } from './dependency-view';
@@ -3236,17 +3236,17 @@ async function analyze(): Promise<number> {
 		{ type: 'dependencies' },
 		{ type: 'linter' }, { type: 'linter', rules: ['syntactically-valid'] },
 		/* Computed only while its tab is open. */
-		...tabs.selected === PlaygroundBox.Contracts ? [{ type: 'inspect-fn-guards' }] : [],
+		...tabs.selected === PlaygroundBox.Contracts ? [{ type: 'inspect-function', report: ['guards'] }] : [],
 		...tabs.selected === PlaygroundBox.Entities ? [{ type: 'inspect-entity' }] : [],
 		...files.some(f => /(^|\/)DESCRIPTION$/.test(f.name)) ? [{ type: 'project' }] : [],
 		...tabs.selected === PlaygroundBox.Slice ? slicesFor(lastCriteria = pinnedCriteria().length > 0 ? pinnedCriteria() : criterion === undefined ? [] : [criterion]) : []
 	] as never) as unknown as {
-		dependencies?:        Record<string, readonly Dependency[]>,
-		project?:             ProjectQueryResult,
-		linter?:              { results?: Record<string, { results?: Finding[], '.meta'?: object }>, '.meta'?: { timing?: number } },
-		'inspect-fn-guards'?: InspectFnGuardsQueryResult,
-		'inspect-entity'?:    InspectEntityQueryResult,
-		'static-slice'?:      { results?: Record<string, { reconstruct?: { code?: string | readonly string[], files?: readonly { path?: string, code: string }[] }, slice?: { result?: Iterable<string | number> } }> }
+		dependencies?:       Record<string, readonly Dependency[]>,
+		project?:            ProjectQueryResult,
+		linter?:             { results?: Record<string, { results?: Finding[], '.meta'?: object }>, '.meta'?: { timing?: number } },
+		'inspect-function'?: InspectFunctionQueryResult,
+		'inspect-entity'?:   InspectEntityQueryResult,
+		'static-slice'?:     { results?: Record<string, { reconstruct?: { code?: string | readonly string[], files?: readonly { path?: string, code: string }[] }, slice?: { result?: Iterable<string | number> } }> }
 	};
 	const took = performance.now() - started;
 	showStats({ parse: parsed, normalize: normalizing, dataflow, lint: answers.linter?.['.meta']?.timing ?? 0 }, info.graph);
@@ -3474,7 +3474,7 @@ async function analyze(): Promise<number> {
 	}
 	lintBody.append(found.length === 0 ? el('p', 'empty', 'no findings') : lints);
 	contractContext = built.inspectContext();
-	const guards = answers['inspect-fn-guards']?.guards;
+	const guards = answers['inspect-function']?.guards;
 	shownContracts = guards === undefined ? [] : programContracts(guards, info.graph, idMap, placeIn(idMap, elsewhere));
 	showContracts(guards === undefined ? undefined : shownContracts);
 	showEntities(answers['inspect-entity']?.entities, placeIn(idMap, elsewhere));

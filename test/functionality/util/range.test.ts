@@ -287,30 +287,6 @@ describe('Range', () => {
     filter(age > 30)`, ['1@<-', '1@%>%', '2@filter'], ['1@%>%', '2@filter'], false);
 	}));
 
-	describe('combineRanges', () => {
-		const r = SourceRange.from;
-		test('a range another one contains is dropped', () => {
-			assert.deepStrictEqual(SourceRange.combineRanges(r(1, 1, 1, 9), r(1, 3, 1, 5)), [r(1, 1, 1, 9)]);
-			assert.deepStrictEqual(SourceRange.combineRanges(r(1, 3, 1, 5), r(1, 1, 1, 9)), [r(1, 1, 1, 9)]);
-		});
-		test('duplicates collapse onto the first of them', () => {
-			assert.deepStrictEqual(SourceRange.combineRanges(r(1, 1, 1, 5), r(1, 1, 1, 5)), [r(1, 1, 1, 5)]);
-			assert.deepStrictEqual(SourceRange.combineRanges(r(1, 1, 1, 5), r(1, 1, 1, 5), r(1, 1, 1, 5)), [r(1, 1, 1, 5)]);
-		});
-		test('ranges that only overlap are both kept, as neither contains the other', () => {
-			assert.deepStrictEqual(SourceRange.combineRanges(r(1, 1, 1, 5), r(1, 3, 1, 9)), [r(1, 1, 1, 5), r(1, 3, 1, 9)]);
-		});
-		test('a non-empty input never yields an empty result', () => {
-			const sets = [[r(1, 1, 1, 5)], [r(1, 1, 1, 5), r(1, 1, 1, 5)], [r(1, 1, 1, 9), r(1, 3, 1, 5), r(1, 3, 1, 5)]];
-			for(const set of sets) {
-				assert.isNotEmpty(SourceRange.combineRanges(...set), JSON.stringify(set));
-			}
-		});
-		test('nothing in, nothing out', () => {
-			assert.deepStrictEqual(SourceRange.combineRanges(), []);
-		});
-	});
-
 	describe('node sets', () => {
 		/** the parts of a node these two look at: its range, its id, and who its parent is */
 		const node = (id: NodeId, range: SourceRange | undefined, parent?: NodeId): RNodeWithParent => ({ info: { id, parent, ...(range ? { fullRange: range } : {}) } }) as unknown as RNodeWithParent;

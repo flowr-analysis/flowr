@@ -13,6 +13,7 @@ import { KeyedState, UnknownKey } from '../ambient-state-name';
 import { RGroupGenerics } from '../group-generics';
 import { Ambient, type AmbientFamilySummary, AmbientVerb } from '../ambient-effect';
 import { Record } from '../../../util/record';
+import { getOrSet } from '../../../util/collections/defaultmap';
 
 /** Which stack environment an env-returning/-transforming builtin denotes (see {@link StackEnvBuiltins}). */
 export enum StackEnvKind {
@@ -158,7 +159,7 @@ export const PlotFunctionPackages: Readonly<Record<string, readonly BrandedIdent
 export const PlotFunctionOwners: ReadonlyMap<BrandedIdentifier, BrandedNamespace[]> = Object.entries(PlotFunctionPackages)
 	.reduce((owners, [pkg, names]) => {
 		for(const n of names) {
-			owners.set(n, [...(owners.get(n) ?? []), pkg]);
+			getOrSet(owners, n, () => []).push(pkg);
 		}
 		return owners;
 	}, new Map<BrandedIdentifier, BrandedNamespace[]>());
@@ -283,11 +284,13 @@ export const DbPackages = [PkgName.Dbi, PkgName.Rsqlite, 'RPostgres', 'RMariaDB'
 /** reads the files some arguments name and writes the ones its {@link ArgProp.Written} arguments name, like `file.copy` or `unzip` */
 export const SetsAnyEnvVar = { ...Ambient.env.writes, member: { from: 'constant', keys: [UnknownKey] } } as const;
 export const CopiesFiles = [SemanticCallTag.File, SemanticCallTag.Reads, SemanticCallTag.Writes];
+/** removing a file tells whether it was there, and the path may name a directory */
+export const RemovesFiles = (removed: FnSig) => ({ ambient: [Ambient.directories.adds, { ...Ambient.files.reads, sig: removed }, { ...Ambient.files.kills, sig: removed }], tags: [SemanticCallTag.File, SemanticCallTag.Writes], sig: removed });
 /** reads what its URL (or remote object) arguments name from the network and writes the file its {@link ArgProp.Written} arguments name, like `download.file` */
 export const Downloads = [SemanticCallTag.Network, SemanticCallTag.File, SemanticCallTag.Reads, SemanticCallTag.Writes];
 
 /* data.table's `set*` functions change their first argument in place */
-export const DataTableSetter = { canBeReplacement: false, targetVariable: false, makeMaybe: true, mayHaveMoreArgs: true, inPlace: true, props: CallProp.Invisible, sig: sig({ x: Forced.Value | ArgProp.Written | ArgProp.Alias, '...': Forced.Value }) } as const;
+export const DataTableSetter = { canBeReplacement: false, targetVariable: false, makeMaybe: true, mayHaveMoreArgs: true, inPlace: true, props: CallProp.Invisible | CallProp.Scope, sig: sig({ x: Forced.Value | ArgProp.Written | ArgProp.Alias, '...': Forced.Value }) } as const;
 /* the calls that reshape, filter, join or aggregate data and are not data-masking, each under the package that declares it, so `stats::filter` is none */
 export const OtherTransforms: Identifier[] = [
 	...Identifier.fromAll(PkgName.Dplyr, ['ungroup', 'left_join', 'right_join', 'inner_join', 'full_join', 'semi_join', 'anti_join', 'nest_join', 'cross_join', 'bind_rows', 'bind_cols',
@@ -471,6 +474,10 @@ export const WithrDevices = ['bmp', 'cairo_pdf', 'cairo_ps', 'jpeg', 'pdf', 'png
 export const ReadPrintingOptions = { ...Ambient.option.reads, member: { from: 'constant', keys: PrintingOptions } } as const;
 /* a method for the printed value may read any option, see {@link AmbientEffect#dispatchOn} */
 export const PrintDispatched = { ...ReadPrintingOptions, dispatchOn: 0 } as const;
+/** prints if the argument `file` is missing (if `byDefault`), empty, or `stdout()` */
+export const PrintsUnlessGivenFile = (formals: readonly BrandedIdentifier[], byDefault = true) => [
+	{ ...Ambient.sink.adds, when: { arg: 'file', formals, is: byDefault ? [null, ''] : [''] } }, { ...Ambient.sink.adds, when: { arg: 'file', formals, calls: ['stdout'] } }
+] as const;
 /** what turning a number into text reads */
 export const ReadsNumberFormat = { ...Ambient.option.reads, member: { from: 'constant', keys: NumberFormatOptions } } as const;
 /** sets the entries of an environment variable, a locale or a search path state that the call names with the parameter `name` of the given signature */

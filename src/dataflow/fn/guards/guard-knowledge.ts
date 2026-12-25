@@ -7,6 +7,7 @@ import { RBaseGuardsVersion } from '../../../data/r-base-guards.generated';
 import { GuardFn, GuardTerm, type GuardCall } from './guard-term';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flowr-analyzer-context';
 import { CacheScope, GlobalCaches } from '../../../util/global-caches';
+import { getOrSet } from '../../../util/collections/defaultmap';
 
 const { Null, Logical, Integer, Double, Complex, Character, Raw, List, Pairlist, Function: Fn, Environment, Symbol, Language, Expression, Other } = RValueType;
 
@@ -61,12 +62,7 @@ const defaultFacts = GlobalCaches.map<string, GuardFactsLookup>('default-guard-f
 
 /** What the default built-in definitions state of guards, by default in the R version the guards of the base packages were read off. */
 export function defaultGuardFacts(this: void, version: string = RBaseGuardsVersion): GuardFactsLookup {
-	let facts = defaultFacts.get(version);
-	if(facts === undefined) {
-		facts = guardFactsIn(DefaultBuiltinConfig, version);
-		defaultFacts.set(version, facts);
-	}
-	return facts;
+	return getOrSet(defaultFacts, version, () => guardFactsIn(DefaultBuiltinConfig, version));
 }
 
 /** The facts the built-in definitions of `ctx` state in the R version it analyzes for, else the default ones. */

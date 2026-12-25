@@ -266,49 +266,30 @@ function processComment(comment: string | undefined): { comment?: string[]; orci
 	}
 }
 
+/** the brackets following an author's name: `<email>`, `[roles]` and `(comment)` */
+const Closing: Readonly<Record<string, string | undefined>> = { '<': '>', '[': ']', '(': ')' };
+
 function parseOnRest(rest: string): { email?: string; roles: AuthorRole[]; comment?: string } {
 	let email: string | undefined = undefined;
 	let roles: AuthorRole[] = [];
 	let comment: string | undefined = undefined;
 	while(rest.length > 0) {
 		rest = rest.trim();
-		switch(rest[0]) {
-			case '<': {
-				const emailEnd = rest.indexOf('>');
-				if(emailEnd !== -1) {
-					email = rest.slice(1, emailEnd).trim();
-					rest = rest.slice(emailEnd + 1);
-				} else {
-					rest = '';
-				}
-				break;
-			}
-			case '[': {
-				const rolesEnd = rest.indexOf(']');
-				if(rolesEnd !== -1) {
-					const rolesStr = rest.slice(1, rolesEnd).trim();
-					roles = rolesStr.split(/\s*,\s*/).map(r => r as AuthorRole);
-					rest = rest.slice(rolesEnd + 1);
-				} else {
-					rest = '';
-				}
-				break;
-			}
-			case '(': {
-				const commentEnd = rest.indexOf(')');
-				if(commentEnd !== -1) {
-					comment = rest.slice(1, commentEnd).trim();
-					rest = rest.slice(commentEnd + 1);
-				} else {
-					rest = '';
-				}
-				break;
-			}
-			default: {
-				rest = '';
-				break;
-			}
+		const closing = Closing[rest[0]];
+		const end = closing === undefined ? -1 : rest.indexOf(closing);
+		/* anything else, or a bracket that is never closed, ends the information */
+		if(end < 0) {
+			break;
 		}
+		const content = rest.slice(1, end).trim();
+		if(closing === '>') {
+			email = content;
+		} else if(closing === ']') {
+			roles = content.split(/\s*,\s*/).map(r => r as AuthorRole);
+		} else {
+			comment = content;
+		}
+		rest = rest.slice(end + 1);
 	}
 	return { email, roles, comment };
 }

@@ -55,7 +55,7 @@ function attachedNames(graph: DataflowGraph, ast: NormalizedAst, call: NodeId): 
 		if(RArgument.isNamed(parent)) {
 			return [String(Identifier.getName(parent.name.content))];
 		} else if(DfgVertex.isVariableDefinition(graph.getVertex(from))) {
-			return [NodeId.recoverName(from, ast.idMap) ?? ''];
+			return [NodeId.recoverBareName(from, ast.idMap) ?? ''];
 		}
 		return RSymbol.is(node) ? datasetShape(Identifier.getName(node.content))?.columns ?? [] : [];
 	}).filter(n => n !== '').toArray() ?? [];
@@ -132,7 +132,7 @@ export class SessionEffects {
 		const ignored = this.c.scoped.has(id) || EnvironmentParent.inOther(vertex, ast, this.c.graph, this.c.shadowed);
 		const remove = (e: CellEffect) => ignored ? undefined : this.c.effectOf(id, e);
 		for(const arg of vertex.args.filter(FunctionArgument.isPositional)) {
-			const name = RString.unquote(NodeId.recoverName(arg.nodeId, ast.idMap) ?? '');
+			const name = NodeId.recoverBareName(arg.nodeId, ast.idMap) ?? '';
 			if(name !== '') {
 				this.c.removed.add(arg.nodeId);
 				remove({ removes: resource(CellResource.Variable, name) });

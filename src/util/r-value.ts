@@ -61,10 +61,6 @@ export function unwrapRVector(value: RStringValue[] | RNumberValue[] | RLogicalV
 		return undefined;
 	} else if(value.every(entry => typeof entry === 'string') || value.every(entry => typeof entry === 'number') || value.every(entry => typeof entry === 'boolean')) {
 		return value;
-	} else if(value.every(isRStringValue)) {
-		return value.map(entry => unwrapRValue(entry));
-	} else if(value.every(isRNumberValue)) {
-		return value.map(entry => unwrapRValue(entry));
 	} else if(value.every(isRValue)) {
 		return value.map(entry => unwrapRValue(entry));
 	} else {
@@ -76,19 +72,8 @@ export function unwrapRValueToString(value: RValue | string | number): string;
 export function unwrapRValueToString(value: unknown): string | undefined;
 /** Unwraps an R value to a string representation. */
 export function unwrapRValueToString(value: RValue | string | number | unknown): string | undefined {
-	if(typeof value === 'string') {
-		return value;
-	} else if(typeof value === 'number') {
-		return value.toString();
-	} else if(typeof value === 'boolean') {
-		return value ? RTrue : RFalse;
-	} else if(isRStringValue(value)) {
-		return value.str;
-	} else if(isRNumberValue(value)) {
-		return value.num.toString();
-	} else {
-		return undefined;
-	}
+	const unwrapped = unwrapRValue(value);
+	return typeof unwrapped === 'boolean' ? (unwrapped ? RTrue : RFalse) : unwrapped?.toString();
 }
 
 export function unliftRValue(value: ValueNull): null;

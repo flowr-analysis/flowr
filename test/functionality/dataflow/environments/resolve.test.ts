@@ -217,6 +217,15 @@ describe('Resolve', { concurrent: false }, withShell(shell => {
 		testResolve('divide',             '2@x', 'x <- 9 / 2 \n x',        set([4.5]));
 		testResolve('power',              '2@x', 'x <- 2^10 \n x',         set([1024]));
 		testResolve('modulo',             '2@x', 'x <- 7 %% 3 \n x',       set([1]));
+		describe('answers R gives', () => {
+			testResolve('modulo of a fraction',        '2@x', 'x <- 1 %% 0.2 \n x',            set([0.19999999999999996]));
+			testResolve('division of a fraction',      '2@x', 'x <- 1 %/% 0.2 \n x',           set([4]));
+			testResolve('division towards -Inf',       '2@x', 'x <- -7 %/% 2 \n x',            set([-4]));
+			testResolve('rounding below a tie',        '2@x', 'x <- round(0.15, 1) \n x',      set([0.1]));
+			testResolve('rounding a tie to even',      '2@x', 'x <- round(2.5) \n x',          set([2]));
+			testResolve('logarithm to the base 10',    '2@x', 'x <- log(1000, 10) \n x',       set([3]));
+			testResolve('an integer sum may be NA',    '2@x', 'x <- 2147483647L + 1L \n x',    Top);
+		});
 		// R rounds towards -Inf, so this is 1 and not the -2 of a JS remainder
 		testResolve('modulo negative',    '3@x', 'y <- -5 \n x <- y %% 3 \n x',   set([1]));
 		testResolve('integer divide',     '3@x', 'y <- -5 \n x <- y %/% 2 \n x',  set([-3]));
@@ -309,17 +318,17 @@ describe('Resolve', { concurrent: false }, withShell(shell => {
 		testResolve('toupper',            '2@x', 'x <- toupper("aBc") \n x',       set(['ABC']));
 		testResolve('tolower',            '2@x', 'x <- tolower("AbC") \n x',       set(['abc']));
 		testResolve('trimws',             '2@x', 'x <- trimws("  a b\t") \n x',    set(['a b']));
-		testResolve('nchar',              '2@x', 'x <- nchar("abcd") \n x',        set([4]));
-		testResolve('nchar named arg',    '2@x', 'x <- nchar(x = "") \n x',        set([0]));
+		testResolve('nchar',              '2@x', 'x <- nchar("abcd") \n x',        setFrom(intervalFromValues(getScalarFromInteger(4, true))));
+		testResolve('nchar named arg',    '2@x', 'x <- nchar(x = "") \n x',        setFrom(intervalFromValues(getScalarFromInteger(0, true))));
 		testResolve('on a variable',      '3@x', 'y <- "Data" \n x <- tolower(y) \n x', set(['data']));
 		testResolve('nested with paste',  '2@x', 'x <- toupper(paste0("a", "b")) \n x', set(['AB']));
 		testResolve('unicode',            '2@x', 'x <- toupper("héllo") \n x',      set(['HÉLLO']));
-		testResolve('unicode nchar',      '2@x', 'x <- nchar("héllo") \n x',        set([5]));
+		testResolve('unicode nchar',      '2@x', 'x <- nchar("héllo") \n x',        setFrom(intervalFromValues(getScalarFromInteger(5, true))));
 		testResolve('unresolved',         '2@x', 'x <- toupper(Sys.getenv("P")) \n x',  Top);
 		/* a literal stands for the characters R reads it as, not for the source text spelling them out */
 		testResolve('escape folded',      '2@x', 'x <- toupper("a\\tb") \n x',      set(['A\tB']));
-		testResolve('escape counted',     '2@x', 'x <- nchar("a\\tb") \n x',        set([3]));
-		testResolve('backslash counted',  '2@x', 'x <- nchar("a\\\\b") \n x',       set([3]));
+		testResolve('escape counted',     '2@x', 'x <- nchar("a\\tb") \n x',        setFrom(intervalFromValues(getScalarFromInteger(3, true))));
+		testResolve('backslash counted',  '2@x', 'x <- nchar("a\\\\b") \n x',       setFrom(intervalFromValues(getScalarFromInteger(3, true))));
 		/* a second argument changes what these do, so the plain fold would be wrong */
 		testResolve('nchar in bytes',     '2@x', 'x <- nchar("ab", type = "bytes") \n x', Top);
 		testResolve('trimws one side',    '2@x', 'x <- trimws("  a  ", which = "left") \n x', Top);
@@ -343,6 +352,8 @@ describe('Resolve', { concurrent: false }, withShell(shell => {
 		testResolve('for loop',            '3@x', 'x <- 0 \n for(i in 1:3) x <- x + 1 \n x',     Top);
 		testResolve('while loop',          '3@x', 'x <- 1 \n while(u) x <- x * 2 \n x',          Top);
 		testResolve('repeat loop',         '3@x', 'x <- 1 \n repeat { x <- x + 1 } \n x',        Top);
+		/* walking every run anew takes exponentially long */
+		testResolve('loop reading itself in several places', '5@n', 'n <- 27 \n while(n != 1) { \n n <- if(n %% 2 == 0) n / 2 else 3 * n + 1 \n } \n n', Top, Allow.ExactOnly, With.GraphOnly);
 		testResolve('loop with paste',     '4@x', 'p <- "a" \n for(i in 1:2) p <- paste0(p, "b") \n x <- p \n x', Top);
 		testResolve('unknown function',    '2@x', 'x <- foo(1) + 1 \n x',                        Top);
 		testResolve('unknown namespace',   '2@x', 'x <- pkg::f(1) + 1 \n x',                     Top);

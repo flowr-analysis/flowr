@@ -172,12 +172,12 @@ function* processCall(vtx: Required<DataflowGraphVertexFunctionCall>, from: Node
 				continue;
 			}
 			result.addEdge(vid, ori, EdgeType.Calls);
-			const name = graph.idMap?.get(ori);
-			if(name?.lexeme && DfgVertex.isUse(oriVtx)) {
+			const name = NodeId.recoverBareName(ori, graph.idMap);
+			if(name && DfgVertex.isUse(oriVtx)) {
 				result.addVertex({
 					...oriVtx,
 					tag:         VertexType.FunctionCall,
-					name:        name.lexeme,
+					name,
 					onlyBuiltin: false,
 					origin:      [BuiltInProcName.Function],
 					args:        []
@@ -313,7 +313,7 @@ function mayRunAnyway(graph: CallGraph, reached: ReadonlySet<NodeId>): NodeId[] 
 			seeds.push(id);
 			continue;
 		}
-		const bound = RBinaryOp.is(parent) ? RNode.lexeme(parent.lhs) : undefined;
+		const bound = RBinaryOp.is(parent) ? NodeId.recoverBareName(parent.lhs.info.id, idMap) : undefined;
 		generics ??= reachedCallNames(graph, reached);
 		if(bound !== undefined && mayBeDispatchedTo(bound, generics)) {
 			seeds.push(id);
@@ -376,25 +376,7 @@ export const CallGraph = {
 	},
 	/** Whether the function definition with the given id (transitively) calls itself; `false` for ids that are no function definition. */
 	isRecursive(this: void, id: NodeId, graph: CallGraph): boolean {
-		if(!DfgVertex.isFunctionDefinition(graph.getVertex(id))) {
-			return false;
-		}
-		const seen = new Set<NodeId>();
-		const toVisit: NodeId[] = [id];
-		let gotStart = 0;
-		for(let currentId = toVisit.pop(); currentId !== undefined; currentId = toVisit.pop()) {
-			if(currentId === id && gotStart++ > 0) {
-				return true;
-			}
-			if(seen.has(currentId)) {
-				continue;
-			}
-			seen.add(currentId);
-			for(const nextId of graph.edgesFrom(currentId).keys()) {
-				toVisit.push(nextId);
-			}
-		}
-		return false;
+		return CallGraph.recursiveAmong([id], graph).has(id);
 	},
 
 	/** The calls the program makes on its own: those outside of any function definition. */

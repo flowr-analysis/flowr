@@ -13,6 +13,8 @@ const sendsToCluster = (at: number, fun: string, sends: Record<string, number> =
 	props:                  CallProp.MayPure | CallProp.Concurrent,
 	sig:                    sig({ cl: ArgProp.Handle, ...sends, [fun]: ArgProp.Callee, '...': ArgProp.Value })
 });
+/** what the functions of `parallel` that fork take behind the `...` for themselves */
+const ForkArguments = { 'mc.preschedule': ArgProp.Flag, 'mc.set.seed': ArgProp.Flag, 'mc.silent': ArgProp.Flag, 'mc.cores': ArgProp.Forced, 'mc.cleanup': ArgProp.Flag, 'affinity.list': ArgProp.Forced } as const;
 /** the functions `parallel` and `snow` share, by the name in either */
 const cluster = (...names: string[]) => [...pkg(PkgName.Parallel, ...names), ...pkg(PkgName.Snow, ...names)];
 
@@ -27,7 +29,7 @@ export const ParallelDefinitions = [
 	fn([...cluster('parLapply'), ...pkg(PkgName.Parallel, 'parLapplyLB')], BuiltInProcName.Apply, sendsToCluster(2, 'fun', { X: ArgProp.Value })),
 	fn([...cluster('parSapply'), ...pkg(PkgName.Parallel, 'parSapplyLB')], BuiltInProcName.Apply, sendsToCluster(2, 'FUN', { X: ArgProp.Value })),
 	fn(cluster('parRapply', 'parCapply'), BuiltInProcName.Apply, sendsToCluster(2, 'FUN', { x: ArgProp.Value })),
-	fn(cluster('parApply'), BuiltInProcName.Apply, sendsToCluster(3, 'FUN', { X: ArgProp.Value, MARGIN: ArgProp.Value })),
+	fn(cluster('parApply'), BuiltInProcName.Apply, sendsToCluster(3, 'FUN', { X: ArgProp.Value, MARGIN: 0 })),
 	fn(cluster('clusterCall', 'clusterMap'), BuiltInProcName.Apply, sendsToCluster(1, 'fun')),
 	fn(cluster('clusterEvalQ'), BuiltInProcName.Default,
 		{ props: CallProp.Concurrent, sig: sig({ cl: ArgProp.Handle, expr: ArgProp.Nse }) }),
@@ -37,9 +39,9 @@ export const ParallelDefinitions = [
 		{ props: CallProp.Concurrent | CallProp.Invisible, sig: sig({ cl: ArgProp.Handle, list: ArgProp.Value }) }),
 	/* forked workers: the children run `FUN` */
 	...([['mclapply', 'X'], ['pvec', 'v']] as const).map(([name, data]) => fn(pkg(PkgName.Parallel, name), BuiltInProcName.Apply,
-		{ indexOfFunction: 1, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure | CallProp.Concurrent, sig: sig({ [data]: ArgProp.Value, FUN: ArgProp.Callee, '...': ArgProp.Value }) })),
-	...([['mcmapply', 'FUN'], ['mcMap', 'f']] as const).map(([name, run]) => fn(pkg(PkgName.Parallel, name), BuiltInProcName.Apply,
-		{ indexOfFunction: 0, nameOfFunctionArgument: run, unquoteFunction: true, props: CallProp.MayPure | CallProp.Concurrent, sig: sig({ [run]: ArgProp.Callee, '...': ArgProp.Value }) })),
+		{ indexOfFunction: 1, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure | CallProp.Concurrent, sig: sig({ [data]: ArgProp.Value, FUN: ArgProp.Callee, '...': ArgProp.Value, ...ForkArguments }) })),
+	...([['mcmapply', 'FUN', { MoreArgs: ArgProp.Value, SIMPLIFY: ArgProp.Flag, 'USE.NAMES': ArgProp.Flag, ...ForkArguments }], ['mcMap', 'f', {}]] as const).map(([name, run, after]) => fn(pkg(PkgName.Parallel, name), BuiltInProcName.Apply,
+		{ indexOfFunction: 0, nameOfFunctionArgument: run, unquoteFunction: true, props: CallProp.MayPure | CallProp.Concurrent, sig: sig({ [run]: ArgProp.Callee, '...': ArgProp.Value, ...after }) })),
 	fn(pkg(PkgName.Parallel, 'mcparallel'), BuiltInProcName.Default,
 		{ props: CallProp.Concurrent, sig: sig({ expr: ArgProp.Nse }) }),
 	fn(pkg(PkgName.Parallel, 'mccollect'), BuiltInProcName.Default,
@@ -56,7 +58,7 @@ export const ParallelDefinitions = [
 	fn(pkg(PkgName.FutureApply, 'future_eapply'), BuiltInProcName.Apply,
 		{ indexOfFunction: 1, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure | CallProp.Concurrent, sig: sig({ env: ArgProp.Value, FUN: ArgProp.Callee, '...': ArgProp.Value }) }),
 	...([['future_apply', 'X', 'MARGIN'], ['future_tapply', 'X', 'INDEX'], ['future_by', 'data', 'INDICES']] as const).map(([name, data, by]) => fn(pkg(PkgName.FutureApply, name), BuiltInProcName.Apply,
-		{ indexOfFunction: 2, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure | CallProp.Concurrent, sig: sig({ [data]: ArgProp.Value, [by]: ArgProp.Value, FUN: ArgProp.Callee, '...': ArgProp.Value }) })),
+		{ indexOfFunction: 2, nameOfFunctionArgument: 'FUN', unquoteFunction: true, props: CallProp.MayPure | CallProp.Concurrent, sig: sig({ [data]: ArgProp.Value, [by]: 0, FUN: ArgProp.Callee, '...': ArgProp.Value }) })),
 	fn(pkg(PkgName.FutureApply, 'future_replicate'), BuiltInProcName.Default,
 		{ props: CallProp.MayPure | CallProp.Concurrent, sig: sig({ n: ArgProp.Value, expr: ArgProp.Nse, simplify: ArgProp.Flag, 'future.seed': ArgProp.Value }) }),
 	fn(pkg(PkgName.FutureApply, 'future_Map'), BuiltInProcName.Apply,

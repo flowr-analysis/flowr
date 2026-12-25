@@ -179,13 +179,7 @@ function followTypeReference(type: ts.TypeReferenceNode, sourceFile: ts.SourceFi
 		return [node.right.getText(sourceFile) ?? ''];
 	}
 	const args = type.typeArguments?.map(arg => arg.getText(sourceFile)) ?? [];
-	const nodeLexeme = node.getText(sourceFile) ?? '';
-	const baseLexeme = type.getText(sourceFile) ?? '';
-
-	if(defaultSkip.map(s => nodeLexeme.startsWith(s))) {
-		return [baseLexeme, ...args];
-	}
-	return [nodeLexeme, baseLexeme, ...args];
+	return [type.getText(sourceFile) ?? '', ...args];
 }
 
 /** The base types a declaration extends or implements, with their generics dropped. */
@@ -202,9 +196,9 @@ function genericNames(node: { readonly typeParameters?: ts.NodeArray<ts.TypePara
 	return node.typeParameters?.map(param => param.getText(sourceFile) ?? '') ?? [];
 }
 
-function collectTypeHierarchy(sourceFiles: readonly ts.SourceFile[], options: GetTypesWithProgramOption): TypeElementInSource[] {
+function collectTypeHierarchy(sourceFiles: readonly ts.SourceFile[], program: ts.Program): TypeElementInSource[] {
 	const hierarchyList: TypeElementInSource[] = [];
-	const typeChecker = options.program.getTypeChecker();
+	const typeChecker = program.getTypeChecker();
 	const visit = (node: ts.Node | undefined, sourceFile: ts.SourceFile) => {
 		if(!node) {
 			return;
@@ -378,38 +372,20 @@ ${edgeLines.join('\n')}
 `;
 }
 
-function getTypesFromFileAsMermaid(fileNames: string[], options: GetTypesAsMermaidOption): TypeReport {
-	const { files, program } = getTypeScriptSourceFiles(fileNames);
-	guard(files.length > 0, () => `No source files found for ${JSON.stringify(fileNames)}`);
-	const withProgram = { ...options, program };
-	const hierarchyList = collectTypeHierarchy(files, withProgram);
-	return { mermaid: visualizeMermaidClassDiagram(hierarchyList, withProgram), info: hierarchyList, program };
-}
-
-export interface GetTypesAsMermaidOption {
-	readonly rootFolder?:         string | string[];
-	readonly files?:              readonly string[];
-	/** if you request a type name, we will generate a mermaid diagram for that type */
-	readonly typeNameForMermaid?: string;
-	readonly inlineTypes?:        readonly string[]
-}
-
-interface GetTypesWithProgramOption extends GetTypesAsMermaidOption {
-	readonly program: ts.Program;
+export interface GetTypesOptions {
+	readonly rootFolder?: string | string[];
+	readonly files?:      readonly string[];
 }
 
 export interface TypeReport {
-	/** if you request a type name this will include the mermaid diagram for the type */
-	mermaid: string | undefined,
 	info:    TypeElementInSource[],
 	program: ts.Program
 }
 
-export function getTypesFromFolder(options: GetTypesAsMermaidOption & { typeNameForMermaid: string }): (TypeReport & { mermaid: string });
-export function getTypesFromFolder(options: GetTypesAsMermaidOption & { typeNameForMermaid?: undefined }): (TypeReport & { mermaid: undefined });
-export function getTypesFromFolder(options: GetTypesAsMermaidOption): TypeReport;
-/** Inspect typescript source code for types and return a report. */
-export function getTypesFromFolder(options: GetTypesAsMermaidOption): TypeReport {
+/**
+ * Collects the type information of the given files and of all TypeScript files in the root folder(s).
+ */
+export function getTypesFromFolder(options: GetTypesOptions): TypeReport {
 	guard(options.rootFolder !== undefined || options.files !== undefined, 'Either rootFolder or files must be provided');
 	let files = [...options.files ?? []];
 	if(options.rootFolder) {
@@ -422,10 +398,12 @@ export function getTypesFromFolder(options: GetTypesAsMermaidOption): TypeReport
 			);
 		}
 	}
-	return getTypesFromFileAsMermaid(files, options);
+	const { files: sources, program } = getTypeScriptSourceFiles(files);
+	guard(sources.length > 0, () => `No source files found for ${JSON.stringify(files)}`);
+	return { info: collectTypeHierarchy(sources, program), program };
 }
 
-function implSnippet(node: TypeElementInSource | undefined, program: ts.Program, showName = true, nesting = 0, open = false, showImplSnippet = true): string {
+function implSnippet(node: TypeElementInSource | undefined, program: ts.Program, nesting: number, open: boolean | undefined, showImplSnippet: boolean): string {
 	guard(node !== undefined, 'Node must be defined => invalid change of type name?');
 	const indent = ' '.repeat(nesting * 2);
 	const bold = node.kind === 'interface' || node.kind === 'enum' ? '**' : '';
@@ -441,8 +419,7 @@ function implSnippet(node: TypeElementInSource | undefined, program: ts.Program,
 	} else {
 		text += `\n<br/><i>(Defined at <a href="${getTypePathLink(node)}">${getTypePathLink(node, true)}</a>)</i>\n`;
 	}
-	const init = showName ? `* ${bold}[${node.name}](${getTypePathLink(node)})${bold} ${sep}${indent}` : '';
-	return ` ${indent}${showName ? init : ''} ${text.replaceAll('\t', '    ').split(/\n/g).join(`\n${indent}   `)}`;
+	return ` ${indent}* ${bold}[${node.name}](${getTypePathLink(node)})${bold} ${sep}${indent} ${text.replaceAll('\t', '    ').split(/\n/g).join(`\n${indent}   `)}`;
 }
 
 export interface PrintHierarchyArguments {
@@ -459,7 +436,7 @@ export interface PrintHierarchyArguments {
 	readonly reverse?:             boolean
 }
 
-export const mermaidHide = ['MergeableRecord', 'Leaf', 'Location', 'Namespace', 'Base', 'WithChildren', 'Partial', 'RAccessBase'];
+const mermaidHide = ['MergeableRecord', 'Leaf', 'Location', 'Namespace', 'Base', 'WithChildren', 'Partial', 'RAccessBase'];
 
 /**
  * Print the hierarchy of types starting from the given root.
@@ -476,7 +453,7 @@ export function printHierarchy({ program, info, root, ignoredTypes, collapseFrom
 
 	let thisLine = '';
 	if(initialNesting >= skipNesting) {
-		thisLine = implSnippet(node, program, true, initialNesting, initialNesting === 0 && openTop, showImplSnippet);
+		thisLine = implSnippet(node, program, initialNesting, initialNesting === 0 && openTop, showImplSnippet);
 	}
 	let baseTypes = node.extends;
 	if(reverse) {
@@ -507,19 +484,17 @@ export function printHierarchy({ program, info, root, ignoredTypes, collapseFrom
 /** Options to print code of an element */
 export interface FnElementInfo {
 	/** The type information collected from the source code */
-	info:             TypeElementInSource[],
+	info:            TypeElementInSource[],
 	/** The TypeScript program used to extract the info */
-	program:          ts.Program,
+	program:         ts.Program,
 	/** Number of lines to drop from the start of the code block */
-	dropLinesStart?:  number,
+	dropLinesStart?: number,
 	/** Number of lines to drop from the end of the code block */
-	dropLinesEnd?:    number,
-	/** Whether to not automatically gobble leading spaces */
-	doNotAutoGobble?: boolean,
+	dropLinesEnd?:   number,
 	/** Whether to hide the "Defined at ..." line */
-	hideDefinedAt?:   boolean
+	hideDefinedAt?:  boolean
 	/** Whether lines with import statements in the code should be skipped */
-	skipImports?:     boolean;
+	skipImports?:    boolean;
 }
 
 /**
@@ -555,7 +530,7 @@ export function printCodeOfFile(info: FnElementInfo, relativePath: string): stri
 	return printCode(info, code, relativePath);
 }
 
-function printCode({ dropLinesEnd = 0, dropLinesStart = 0, doNotAutoGobble, hideDefinedAt, skipImports }: FnElementInfo, code: string, definedAt?: string): string {
+function printCode({ dropLinesEnd = 0, dropLinesStart = 0, hideDefinedAt, skipImports }: FnElementInfo, code: string, definedAt?: string): string {
 	if(dropLinesStart > 0 || dropLinesEnd > 0) {
 		const lines = code.split(/\n/g);
 		if(dropLinesStart + dropLinesEnd >= lines.length) {
@@ -566,19 +541,17 @@ function printCode({ dropLinesEnd = 0, dropLinesStart = 0, doNotAutoGobble, hide
 	if(skipImports) {
 		code = code.replaceAll(/^import\s.*\n/gm, '').trim();
 	}
-	if(!doNotAutoGobble) {
-		// gobble leading spaces
-		const lines = code.replaceAll('\t', '    ').split(/\n/g);
-		let gobble = Number.POSITIVE_INFINITY;
-		for(const line of lines) {
-			const match = line.match(/^(\s*)\S+/);
-			if(match) {
-				gobble = Math.min(gobble, match[1].length);
-			}
+	// gobble leading spaces
+	const lines = code.replaceAll('\t', '    ').split(/\n/g);
+	let gobble = Number.POSITIVE_INFINITY;
+	for(const line of lines) {
+		const match = line.match(/^(\s*)\S+/);
+		if(match) {
+			gobble = Math.min(gobble, match[1].length);
 		}
-		if(gobble !== Number.POSITIVE_INFINITY && gobble > 0) {
-			code = lines.map(line => line.startsWith(' '.repeat(gobble)) ? line.slice(gobble) : line).join('\n');
-		}
+	}
+	if(gobble !== Number.POSITIVE_INFINITY && gobble > 0) {
+		code = lines.map(line => line.startsWith(' '.repeat(gobble)) ? line.slice(gobble) : line).join('\n');
 	}
 	if(hideDefinedAt || !definedAt) {
 		return codeBlock('ts', code);

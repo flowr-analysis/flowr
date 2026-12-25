@@ -12,7 +12,6 @@ import type { BuiltInDefinitions, BuiltInFunctionDefinition } from '../../datafl
 import { NodeValue } from '../../dataflow/eval/resolve/node-value';
 import { VariableResolve } from '../../config';
 import { type DataflowGraphVertexFunctionCall, DfgVertex } from '../../dataflow/graph/vertex';
-import { EmptyArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 import { ControlDependency, happensInEveryBranch } from '../../dataflow/info';
 import { BuiltInProcName } from '../../dataflow/environments/built-in-proc-name';
@@ -25,6 +24,7 @@ import { CallProp, SemanticCallTag } from '../../dataflow/environments/built-in-
 import type { BuiltInIndex } from '../../dataflow/environments/query-fn-props';
 import { Resolve } from '../../dataflow/environments/resolve-helper';
 import { Dataflow } from '../../dataflow/graph/df-helper';
+import { boundArgumentIndex } from '../../dataflow/eval/resolve/resolve-argument';
 
 export interface SeededRandomnessResult extends LintingResult {
 	function: string
@@ -69,18 +69,18 @@ export const SEEDED_RANDOMNESS = {
 		function writerKind(vertex: DataflowGraphVertexFunctionCall): { kind: 'function' | 'assignment', constant: boolean } | 'draw' | undefined {
 			const name = Identifier.getName(vertex.name);
 			if(functionProducers.has(name)) {
-				return { kind: 'function', constant: isConstantArgument(graph, vertex, 0, ctx) };
+				return { kind: 'function', constant: isConstantArgument(graph, vertex, 0, 'seed', ctx) };
 			}
 			const argIdx = assignmentArgIndexes.get(name);
 			if(argIdx === undefined) {
 				return consumers.has(name) ? 'draw' : undefined;
 			}
-			const dest = FunctionArgument.getReference(vertex.args[argIdx]);
-			if(dest === undefined || !assignmentProducers.has(NodeId.recoverName(dest, graph.idMap) as string)) {
+			const dest = FunctionArgument.getReference(vertex.args[boundArgumentIndex(graph, vertex, argIdx, 'x', ctx)]);
+			if(dest === undefined || !assignmentProducers.has(NodeId.recoverBareName(dest, graph.idMap) as string)) {
 				return undefined;
 			}
 			/* we either have arg index 0 or 1 for the destination, so the value is at 1-argIdx */
-			return { kind: 'assignment', constant: isConstantArgument(graph, vertex, 1 - argIdx, ctx) };
+			return { kind: 'assignment', constant: isConstantArgument(graph, vertex, 1 - argIdx, 'value', ctx) };
 		}
 
 		const idMap = graph.idMap;
@@ -235,9 +235,9 @@ function randomnessConsumers(index: BuiltInIndex): BrandedIdentifier[] {
 	return index.with(SemanticCallTag.Random).map(Identifier.getName).filter(n => !setters.has(n));
 }
 
-function isConstantArgument(graph: DataflowGraph, call: DataflowGraphVertexFunctionCall, argIndex: number, ctx: ReadOnlyFlowrAnalyzerContext): boolean {
-	const args = call.args.filter(arg => arg !== EmptyArgument && !arg.name).map(FunctionArgument.getReference);
-	const values = NodeValue.setOf(args[argIndex], Resolve.info(graph, ctx), { resolve: VariableResolve.Alias });
+function isConstantArgument(graph: DataflowGraph, call: DataflowGraphVertexFunctionCall, argIndex: number, formal: BrandedIdentifier, ctx: ReadOnlyFlowrAnalyzerContext): boolean {
+	const arg = FunctionArgument.getReference(call.args[boundArgumentIndex(graph, call, argIndex, formal, ctx)]);
+	const values = NodeValue.setOf(arg, Resolve.info(graph, ctx), { resolve: VariableResolve.Alias });
 	return values?.elements.every(v =>
 		v.type === 'number' ||
 		v.type === 'logical' ||

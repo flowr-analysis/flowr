@@ -6,7 +6,6 @@ import { Dataflow } from '../dataflow/graph/df-helper';
 import { type Origin, OriginType } from '../dataflow/origin/dfg-get-origin';
 import { Identifier } from '../dataflow/environments/identifier';
 import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
-import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RSymbol } from '../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { EmptyArgument, RFunctionCall } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
@@ -19,6 +18,7 @@ import { boundByCall, boundValue, definedBy, replacedElement } from './dataflow-
 import { compactRecord } from '../util/objects';
 import type { CellFactsCollector } from './cell-facts-collector';
 import type { ColumnTracker } from './column-tracker';
+import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 
 /** A node of the graph that is read or defined, with where the code runs, and the name it reads or defines. */
 interface ReadSite {
@@ -38,12 +38,7 @@ interface ReadSite {
 /** Whether the definition is an assignment or what one assigns, which flowR knows as a definition of its own. */
 function isAssigned(c: CellFactsCollector, id: NodeId): boolean {
 	const { graph } = c;
-	if(DfgVertex.isVariableDefinition(graph.getVertex(id))) {
-		return true;
-	}
-	return graph.ingoingEdges(id)?.entries().some(([from, e]) => {
-		return DfEdge.includesType(e, EdgeType.DefinedBy) && DfgVertex.isVariableDefinition(graph.getVertex(from));
-	}) === true;
+	return DfgVertex.isVariableDefinition(graph.getVertex(id)) || Dataflow.sourcesOf(graph, id, EdgeType.DefinedBy).some(f => DfgVertex.isVariableDefinition(graph.getVertex(f)));
 }
 
 /** Collects the reads of the variables and functions the code of the cells uses, and the effects of the definitions it makes. */
@@ -67,7 +62,7 @@ export class ReadCollector {
 
 	/** the name a node reads or defines */
 	private nameOf(id: NodeId, vertex: DataflowGraphVertexInfo): string | undefined {
-		return DfgVertex.isFunctionCall(vertex) ? Identifier.getName(vertex.name) : NodeId.recoverName(id, this.c.ast.idMap);
+		return DfgVertex.isFunctionCall(vertex) ? Identifier.getName(vertex.name) : NodeId.recoverBareName(id, this.c.ast.idMap);
 	}
 
 	/** whether the node reads or defines no name of the code, or one that is not a variable or function the cells could lack */
@@ -113,7 +108,7 @@ export class ReadCollector {
 		if(!this.c.bindsGlobally(id)) {
 			const env = this.c.binderOf(id)?.env;
 			if(RSymbol.is(env)) {
-				this.columns.bindings.push({ at, frame: String(Identifier.getName(env.content)), ops: [{ add: RString.unquote(name) }], keeps: true });
+				this.columns.bindings.push({ at, frame: String(Identifier.getName(env.content)), ops: [{ add: name }], keeps: true });
 			}
 			return;
 		}
@@ -126,13 +121,13 @@ export class ReadCollector {
 		const types = partial ? undefined : this.c.valueTypes(id);
 		const aliased = RSymbol.is(alias) && Identifier.getNamespace(alias.content) === undefined;
 		this.c.effect(at, {
-			binds: { ...variable(RString.unquote(name), kind), ...types },
+			binds: { ...variable(name, kind), ...types },
 			...fns.length > 0 ? { fns } : {},
 			...partial ? { part: element?.at ?? true } : {},
-			...aliased ? { alias: alias.lexeme } : {}
+			...aliased ? { alias: RString.unquote(alias.lexeme) } : {}
 		});
 		const added = addedColumns(id, this.c, partial || piped, this.c.attachedAnywhere);
-		this.columns.bindings.push({ at, frame: RString.unquote(name), ...added });
+		this.columns.bindings.push({ at, frame: name, ...added });
 	}
 
 	/** where the origin is attached by (`attach(e)`), the attach, else the origin itself */

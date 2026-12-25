@@ -29,6 +29,8 @@ describe('flowR linter', withTreeSitter(parser => {
 				'(function() { x <- 42; print(x) })()',
 				'f <- function() {\n function() { 42 } }\nprint(f()())',
 				'x <- list()\nx$a <- 2\nprint(x)',
+				'print(x = { u <- 1; u })',
+				'print(x = u <- 1)\nprint(u)',
 				'x <- new.env()\nx$a <- 2\nprint(x)',
 				/* a parameter may be an environment (a Shiny `output`), which a write changes for the caller as well */
 				'server <- function(input, output) { output$plot <- input$x }\nshiny::shinyApp(NULL, server)',
@@ -100,7 +102,12 @@ print(x)`,
 				['f <- function(x) { x$a <- 1 }\nf(3)', '1:20', undefined],
 				['f <- function(v) { x <<- v * 2; 1 }\nf(2)', '1@x', SourceRange.from(1, 20, 1, 30)],
 				['f <- function(i) { tmp <- i * 2; 1 }\nprint(f(2))', '1@tmp', SourceRange.from(1, 20, 1, 31)],
+				['r <- switch("b", a = "alpha", b = { u <- 1; "beta" }, "other")\nprint(r)', '1@u', SourceRange.from(1, 37, 1, 42)],
+				['r <- tryCatch(1 + 1, finally = { u <- TRUE })\nprint(r)', '1@u', SourceRange.from(1, 34, 1, 42)],
+				['print(x = { u <- 1; 2 })', '1@u', SourceRange.from(1, 13, 1, 18)],
 				['res <- tryCatch(log(-1), warning = function(w) { z <- 1; NA })\nprint(res)', '1@z', SourceRange.from(1, 50, 1, 55)],
+				/* `v` may have been a function, which the write hides from calls of `v` only */
+				['v <- c(0)\nprint(v)\ntryCatch({ v <- 1; stop("x") }, error = function(e) v <<- 2)\nprint(v)', '3@v', SourceRange.from(3, 12, 3, 17)],
 				[`f <- function() {
    x <- 42
    function() {
@@ -148,6 +155,11 @@ print(f()())`, '4@x', undefined]
 			assertLinter('a closure made and called through do.call is used', parser, 'adder <- function(n) function(x) x + n\nadd2 <- do.call(adder, list(2))\nr <- do.call(add2, list(5))\nprint(r)', 'unused-definitions', []);
 			assertLinter('do.call is as pure as what it calls', parser, 'df2 <- do.call(setNames, list(1, "A"))\nprint(1)', 'unused-definitions',
 				[{ certainty: LintingResultCertainty.Uncertain, variableName: 'df2', loc: [1, 1, 1, 3], quickFix: [{ type: 'remove', loc: [1, 1, 1, 38], description: 'Remove unused definition of `df2`' }] }]);
+			for(const exit of ['h <- function(x) if(x) stop("bad") else 2\nh(u)', 'f <- 1\nif(u) stop("bad")', 'f <- 1\nstopifnot(u)']) {
+				assertLinter(`overwritten after a possible exit: ${JSON.stringify(exit)}`, parser, `${exit}\nq <- 1\nq <- 2\nprint(q)\nprint(f)`, 'unused-definitions',
+					[{ certainty: LintingResultCertainty.Uncertain, variableName: 'q', loc: [3, 1, 3, 1], quickFix: [{ type: 'remove', loc: [3, 1, 3, 6], description: 'Remove unused definition of `q`' }] }]);
+			}
+			assertLinter('what an exit leaves bound is used', parser, 'for(i in 1:3) {\n  q <- i\n  if(u) break\n  q <- 10\n}\nprint(q)', 'unused-definitions', []);
 			assertLinter('do.call of a draw keeps its effect on the seed', parser, 'u <- do.call(runif, list(1))\nprint(1)', 'unused-definitions',
 				[{ certainty: LintingResultCertainty.Uncertain, variableName: 'u', loc: [1, 1, 1, 1], quickFix: undefined }]);
 			assertLinter('assign is removed as the assignment it is', parser,

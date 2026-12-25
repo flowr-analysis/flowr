@@ -1,20 +1,20 @@
 import type { Writable } from 'ts-essentials';
 import type { DataflowProcessorInformation } from '../../../../../processor';
 import { DataflowInformation } from '../../../../../info';
-import { processKnownFunctionCall } from '../known-call-handling';
+import { processAsDefault } from '../known-call-handling';
 import { expensiveTrace } from '../../../../../../util/log';
 import { patchFunctionCall, processAllArguments, type ProcessAllArgumentResult } from '../common';
 import { ControlFlow } from '../../../../control-flow';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
-import { type PotentiallyEmptyRArgument, EmptyArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { type PotentiallyEmptyRArgument, EmptyArgument, RFunctionCall } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
 import { EdgeType } from '../../../../../graph/edge';
 import { symbolArgumentsToStrings } from './built-in-access';
 import { BuiltInProcessorMapper } from '../../../../../environments/built-in';
 import type { AssignmentConfiguration } from './built-in-assignment';
-import { Identifier, ReferenceType } from '../../../../../environments/identifier';
+import { Identifier, isInGraphDefinition, ReferenceType } from '../../../../../environments/identifier';
 import { handleReplacementOperator } from '../../../../../graph/unknown-replacement';
 import { S7DispatchSeparator } from './built-in-s-seven-dispatch';
 import { toUnnamedArgument } from '../argument/make-argument';
@@ -34,11 +34,10 @@ export function processReplacementFunction<OtherInfo>(
 	args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[],
 	rootId: NodeId,
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
-	config: { makeMaybe?: boolean, constructName?: 's7', assignmentOperator?: '<-' | '<<-', readIndices?: boolean, assignRootId?: NodeId, beforeDefine?: AssignmentConfiguration['beforeDefine'] }
+	config: { makeMaybe?: boolean, constructName?: 's7', superAssignment?: boolean, readIndices?: boolean, setsFrame?: boolean, assignRootId?: NodeId, beforeDefine?: AssignmentConfiguration['beforeDefine'] }
 ): DataflowInformation {
 	if(args.length < 2) {
-		dataflowLogger.warn(`Replacement ${Identifier.getName(name.content)} has less than 2 arguments, skipping`);
-		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
+		return processAsDefault({ name, args, rootId, data }, () => `Replacement ${Identifier.getName(name.content)} has less than 2 arguments, skipping`);
 	}
 
 	/* we only get here if <-, <<-, ... or whatever is part of the replacement is not overwritten */
@@ -63,6 +62,9 @@ export function processReplacementFunction<OtherInfo>(
 	const convertedArgs = config.readIndices ? args.slice(1, -1) : symbolArgumentsToStrings(args.slice(1, -1), 0);
 	/* R evaluates the value, then the indices, and rebinds the target last */
 	let indices: ProcessAllArgumentResult | undefined;
+	const firstArg = RArgument.unnamedValueOf(args[0]);
+	/* what the value and the indices bind the target to (`x[2] <- { x[1] <- 9; 7 }`) */
+	let rebound: readonly NodeId[] = [];
 	const processIndices: AssignmentConfiguration['beforeDefine'] = ({ environment, graph }) => {
 		const indexData = { ...data, environment };
 		indices = processAllArguments({
@@ -72,6 +74,9 @@ export function processReplacementFunction<OtherInfo>(
 			functionRootId: rootId,
 			finalGraph:     graph,
 		});
+		if(RSymbol.is(firstArg)) {
+			rebound = Resolve.byName(firstArg.content, indices.finalEnv)?.map(d => d.nodeId).filter(d => !NodeId.isBuiltIn(d) && graph.hasVertex(d)) ?? [];
+		}
 		return config.beforeDefine?.({ environment: indices.finalEnv, graph }) ?? indices.finalEnv;
 	};
 
@@ -82,10 +87,11 @@ export function processReplacementFunction<OtherInfo>(
 		rootId,
 		data,
 		{
-			superAssignment:  config.assignmentOperator === '<<-',
+			superAssignment:  config.superAssignment,
 			makeMaybe:        config.makeMaybe,
 			canBeReplacement: true,
 			replacement:      true,
+			setsFrame:        config.setsFrame,
 			beforeDefine:     processIndices
 		}
 	);
@@ -100,7 +106,7 @@ export function processReplacementFunction<OtherInfo>(
 	res.graph.markPartialDefinition(RArgument.valueOf(args[0])?.info.id);
 
 	/* an assignment that never defines a symbol target does not reach the hook, so the indices are processed here */
-	const { callArgs, processedArguments: indexArguments } = indices ?? processAllArguments({
+	const { callArgs, processedArguments: indexArguments, remainingReadInArgs } = indices ?? processAllArguments({
 		functionName:   DataflowInformation.initialize(rootId, data),
 		args:           convertedArgs,
 		data,
@@ -114,7 +120,7 @@ export function processReplacementFunction<OtherInfo>(
 		/* `x$a[i] <- v` becomes one replacement call per accessor, each taking what the previous one produced (see the arguments of the call vertices), so the target is what this call continues from. */
 		res.graph.addEdge(targetNode.info.id, rootId, EdgeType.FlowEdge);
 	}
-	res = { ...res, cfgEntry: cfgEntry ?? res.cfgEntry, cfgExit: rootId };
+	res = { ...res, in: res.in.concat(remainingReadInArgs), cfgEntry: cfgEntry ?? res.cfgEntry, cfgExit: rootId };
 
 	patchFunctionCall({
 		nextGraph: res.graph,
@@ -137,8 +143,6 @@ export function processReplacementFunction<OtherInfo>(
 	});
 	nameReplacedValue(res.graph.getVertex(rootId));
 
-	const firstArg = RArgument.unnamedValueOf(args[0]);
-
 	handleReplacementOperator({ operator: name.content, target: firstArg?.lexeme, env: res.environment, id: rootId });
 
 	if(firstArg) {
@@ -158,11 +162,24 @@ export function processReplacementFunction<OtherInfo>(
 	}
 
 	if(RSymbol.is(firstArg)) {
+		for(const definition of rebound) {
+			res.graph.addEdge(firstArg.info.id, definition, EdgeType.Reads);
+		}
 		/* the target may hold anything, `environment(f) <- e` changes a function */
-		res = { ...res, in: [...res.in, { name: firstArg.content, type: ReferenceType.Unknown, nodeId: firstArg.info.id, cds: data.cds }] };
+		res = { ...res, in: [...res.in, { name: firstArg.content, type: ReferenceType.Unknown, nodeId: firstArg.info.id, cds: data.cds, outside: config.superAssignment ? data.environment.level : undefined }] };
 	} else if(firstArg !== undefined && RAccess.is(firstArg)) {
 		/* a nested target (e.g. `a$b$c <- 5`) is no variable read, it is read through its own accessor */
 		res.graph.addEdge(firstArg.info.id, NodeId.toBuiltIn(firstArg.operator), EdgeType.Reads);
+	} else if(RFunctionCall.isNamed(firstArg)) {
+		/* R calls the getter as well: `f(x)[i] <- v` runs `f` and `f<-` */
+		for(const def of Resolve.byNameAndType(firstArg.functionName.content, data.environment, ReferenceType.Function) ?? []) {
+			if(isInGraphDefinition(def) && !NodeId.isBuiltIn(def.nodeId)) {
+				res.graph.addEdge(rootId, def.nodeId, EdgeType.Reads);
+				for(const value of def.value ?? []) {
+					res.graph.addEdge(rootId, value, EdgeType.Calls);
+				}
+			}
+		}
 	}
 
 	/* a built-in replacement dispatches to the `<name>.<class>` methods, while one the program defines runs and dispatches itself */

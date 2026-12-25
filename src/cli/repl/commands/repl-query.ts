@@ -4,6 +4,9 @@ import {
 	executeQueries,
 	type Query,
 	queryWikiPage,
+	aliasedQueryType,
+	mainQueryTypes,
+	queryAliases,
 	type QueryResults,
 	SupportedQueries,
 	type SupportedQuery,
@@ -12,13 +15,14 @@ import {
 	asciiSummaryOfQueryResult,
 	errorMessage
 } from '../../../queries/query';
+import { describeAlias } from '../../../queries/query-alias';
 import type { ReadonlyFlowrAnalysisProvider } from '../../../project/flowr-analyzer';
 import { jsonReplacer } from '../../../util/json';
 import type { BaseQueryResult } from '../../../queries/base-query-format';
+import { unwrapQuotedInput } from '../core';
 import { closingQuote, splitAtEscapeSensitive, unescapeArg } from '../../../util/text/args';
 import { filePathOf } from '../path-input';
 import { Record } from '../../../util/record';
-import { unescapeRString } from '../../../dataflow/eval/values/string/string-constants';
 import { analyzeInput, readQueryFile } from '../repl-input';
 import { isPlainObject } from '../../../util/objects';
 import { resolveSliceCriteria } from '../../../queries/catalog/slice-query-options';
@@ -31,7 +35,7 @@ function printQueryHelp(output: ReplOutput) {
 	output.stdout(`With this, ${bold(':query @config', output.formatter)} prints the result of the config query.`);
 	output.stdout(`If you want to run the linter on a project use:\n    ${bold(':query @linter file://<path>', output.formatter)} (or ${bold('watch://<path>', output.formatter)} to re-run on changes).`);
 	output.stdout(ansiInfo('Otherwise, you can also directly pass the query json. Then, the query is an array of query objects to represent multiple queries.'));
-	output.stdout(ansiInfo('The example') + italic(String.raw`:query "[{\"type\": \"call-context\", \"callName\": \"mean\" }]" mean(1:10)`, output.formatter, { color: Colors.White, effect: ColorEffect.Foreground }) + ansiInfo('would return the call context of the mean function.'));
+	output.stdout(ansiInfo('The example ') + italic(String.raw`:query "[{\"type\": \"call-context\", \"callName\": \"mean\" }]" mean(1:10)`, output.formatter, { color: Colors.White, effect: ColorEffect.Foreground }) + ansiInfo(' would return the call context of the mean function.'));
 	output.stdout(`Both also work from a json file, which may be a path or an https:// URL: ${bold(':query <queries.json> <code>', output.formatter)} runs all of its queries, ${bold(':query @<type> <queries.json> <code>', output.formatter)} only those of the type.`);
 	output.stdout('Please have a look at the wiki for more info: https://github.com/flowr-analysis/flowr/wiki/Query-API');
 }
@@ -56,7 +60,11 @@ function describeQuerySchema(schema: SupportedQuery['schema']): QuerySchemaDescr
 /** Print documentation for one query type from its Joi schema (description + each parameter), or list all when no name is given. */
 function printQueryDoc(output: ReplOutput, name: string): void {
 	if(name.length === 0) {
-		output.stdout(`Queries: ${Object.keys(SupportedQueries).sort().map(q => bold('@' + q, output.formatter)).join(', ')}`);
+		output.stdout(`Queries: ${mainQueryTypes().sort().map(q => bold('@' + q, output.formatter)).join(', ')}`);
+		output.stdout('Aliases, other names for one of these queries with fixed settings:');
+		for(const [alias, aliasOf] of queryAliases()) {
+			output.stdout(`  ${bold('@' + alias, output.formatter)} is ${describeAlias(aliasOf)}`);
+		}
 		output.stdout(`Use ${bold(':query ?<type>', output.formatter)} for details on one, e.g. ${bold(':query ?guess-dep-versions', output.formatter)}.`);
 		return;
 	}
@@ -79,7 +87,7 @@ function printQueryDoc(output: ReplOutput, name: string): void {
 	const syntax = 'syntax' in def && typeof def.syntax === 'string' ? def.syntax : `@${name} <code | file://path>`;
 	output.stdout(`Run: ${bold(':query ' + syntax, output.formatter)}`);
 	output.stdout(`JSON: ${italic(queryTemplate(name, def.schema), output.formatter)}`);
-	const wiki = `https://github.com/flowr-analysis/flowr/wiki/${encodeURIComponent(queryWikiPage(def.title).replaceAll(' ', '-'))}`;
+	const wiki = `https://github.com/flowr-analysis/flowr/wiki/${encodeURIComponent(queryWikiPage(SupportedQueries[aliasedQueryType(name as SupportedQueryTypes)].title).replaceAll(' ', '-'))}`;
 	output.stdout(`Docs: ${output.formatter.hyperlink(`${name} query`, wiki)}`);
 }
 
@@ -192,8 +200,8 @@ async function processQueryArgs({ output, analyzer, remainingArgs, remote }: Rep
 		if(!validateQueries(output, parsedQuery)) {
 			return;
 		}
-	} else if(query.startsWith('[')) {
-		parsedQuery = JSON.parse(query) as Query[];
+	} else if(/^[[{]/.test(query)) {
+		parsedQuery = [JSON.parse(query) as Query | Query[]].flat();
 		if(!validateQueries(output, parsedQuery)) {
 			return;
 		}
@@ -245,19 +253,6 @@ function parseQueryArgs(line: string) {
 		/* the rest keeps its quotes: they belong to the R code, where dropping them turns a string into a symbol */
 		remaining: [query, ...splitAtEscapeSensitive(rest, false)]
 	};
-}
-
-/**
- * Undoes a wrapping of the whole code in quotes, as `:query \@dependencies "library(x)"` writes it. Double quotes
- * undo their escapes as R does, so `\n` separates statements; an escape R rejects, e.g. in a Windows path, is kept as written.
- */
-function unwrapQuotedInput(code: string): string {
-	const quote = code[0];
-	if((quote !== '"' && quote !== '\'') || closingQuote(code) !== code.length - 1) {
-		return code;
-	}
-	const inner = code.slice(1, -1);
-	return quote === '"' ? unescapeRString(inner) ?? inner : inner;
 }
 
 /**

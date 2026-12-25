@@ -18,7 +18,7 @@ export enum BuiltInEvalName {
 	Group = 'eval:group',
 	/** the by-name lookups, from `get` to `match.fun`, see {@link resolveAsGet} */
 	Get = 'eval:get',
-	/** the element and field accesses `x[[i]]` and `x$f`, see {@link resolveAsElement} */
+	/** the element and field accesses `x[[i]]`, `x[i]`, and `x$f`, see {@link resolveAsElement} */
 	Element = 'eval:element',
 	/** `list(...)`, see {@link resolveAsList} */
 	List = 'eval:list'

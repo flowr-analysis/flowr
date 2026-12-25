@@ -1,5 +1,6 @@
 import { describe, test } from 'vitest';
-import { testCompositeTaintAnalysis } from './helper';
+import { testCompositeTaintAnalysis, testTaintAnalysis } from './helper';
+import { TaintFnCategory } from '../../../src/taint-analysis/function-categories';
 import { TaintAnalysisDefinition } from '../../../src/taint-analysis/builder/taint-analysis-definition';
 import { FiniteDomainBuilder } from '../../../src/taint-analysis/builder/domain';
 import { Identifier } from '../../../src/dataflow/environments/identifier';
@@ -40,6 +41,16 @@ describe('Composite Taint Analysis', () => {
 				'2@y': { alpha: Top, beta: TagB },
 			});
 		});
+	});
+
+	test('components keep the rules of their function categories', async() => {
+		const Tag = Symbol('Tag');
+		const domain = new FiniteDomainBuilder<Top, Bottom, [Top, Bottom, typeof Tag]>().addLeqOrder(Bottom, Tag).addLeqOrder(Tag, Top).build();
+		const define = (name: string) => TaintAnalysisDefinition.create(name, domain).on(TaintFnCategory.pureComputer)
+			.from({ identifier: Identifier.make('taint'), taint: Tag }).getPartialDefinition();
+		const code = 'x <- taint()\ny <- sqrt(x)';
+		await testTaintAnalysis(code, define('single'), { '2@y': Tag });
+		await testCompositeTaintAnalysis(code, TaintAnalysisDefinition.compose('both', [define('a'), define('b')]), { '2@y': { a: Tag, b: Tag } });
 	});
 
 	describe('direct product of predefined scale and randomness analyses', () => {

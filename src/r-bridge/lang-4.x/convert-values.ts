@@ -58,10 +58,6 @@ export function boolean2ts(value: string): boolean {
 
 export const RNumHexFloatRegex = /^\s*0x(?<intPart>[0-9a-f]+)?(\.(?<floatPart>[0-9a-f]*))?p(?<exp>[-+]?\d+)\s*$/;
 
-function getDecimalPlacesWithRadix(floatPart: string, radix: number): number {
-	return [...floatPart].reduce((acc, c, idx) => acc + parseInt(c, radix) / (radix ** (idx + 1)), 0);
-}
-
 export const RImaginaryMarker = 'i';
 export const RIntegerMarker = 'L';
 export const RInf = 'Inf';
@@ -69,7 +65,7 @@ export const RInf = 'Inf';
 /** Represents a numeric value in R. If you need to create one from a ts numeric, please use {@link getScalarFromInteger}. */
 export interface RNumberValue {
 	num:           number
-	/** see {@link RIntegerMarker}, still, R treats 1.1L as numeric and not especially integer */
+	/** see {@link RIntegerMarker}, only set for what R reads as an integer, which `1.1L` and `3000000000L` are not */
 	markedAsInt:   boolean
 	/** see {@link RImaginaryMarker}, compound imaginary numbers are expressions in R */
 	complexNumber: boolean
@@ -104,7 +100,8 @@ export const RNumberValue = {
 
 		const floatHex = lcValue.match(RNumHexFloatRegex);
 		if(floatHex == null) {
-			return { num: Number(lcValue), complexNumber, markedAsInt };
+			const num = Number(lcValue);
+			return { num, complexNumber, markedAsInt: markedAsInt && Number.isInteger(num) && num < 2 ** 31 };
 		} else {
 			const {
 				intPart,
@@ -112,7 +109,7 @@ export const RNumberValue = {
 				exp
 			} = floatHex.groups as { intPart: string | undefined, floatPart: string | undefined, exp: string };
 			const base = intPart === undefined ? 0 : parseInt(`${intPart}`, 16);
-			const floatSuffix = floatPart === undefined ? 0 : getDecimalPlacesWithRadix(floatPart, 16);
+			const floatSuffix = floatPart === undefined ? 0 : [...floatPart].reduce((acc, c, idx) => acc + parseInt(c, 16) / (16 ** (idx + 1)), 0);
 			const exponent = parseInt(exp, 10);
 			return { num: (base + floatSuffix) * Math.pow(2, exponent), complexNumber, markedAsInt };
 		}

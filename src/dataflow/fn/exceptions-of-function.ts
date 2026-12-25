@@ -31,8 +31,10 @@ export function catches(vertex: DataflowGraphVertexArgument | undefined, graph: 
 	if(!DfgVertex.isFunctionCall(vertex) || !DfgVertex.hasOrigin(vertex, BuiltInProcName.Try)) {
 		return false;
 	}
-	const sig = info(vertex.name)?.sig;
-	if(sig === undefined || !sig.some(([, props]) => (props & ArgProp.Callee) !== 0)) {
+	const { sig, aborts } = info(vertex.name) ?? {};
+	if(aborts === false) {
+		return false;
+	} else if(sig === undefined || !sig.some(([, props]) => (props & ArgProp.Callee) !== 0)) {
 		return true;
 	}
 	const node = graph.idMap?.get(vertex.id);

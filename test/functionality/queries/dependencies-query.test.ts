@@ -116,6 +116,11 @@ describe('Dependencies Query', withTreeSitter(parser => {
 		testQuery('No dependencies', 'x + 1', { write: [{ nodeId: 2, functionName: '+', value: 'stdout', implicit: true, inputVariables: ['x'] }] });
 	});
 
+	describe('library without a package attaches none', () => {
+		testQuery('help', 'x <- library(help = "stats")', {});
+		testQuery('list', 'x <- library()', {});
+	});
+
 	test(label('batched queries answer the categories and functions each asks for', ['functions-with-global-side-effects'], ['other']), async() => {
 		const analyzer = await analyze(parser, 'library(dplyr)\nd <- read.csv("a.csv")\nload_data("b")');
 		const { dependencies } = await analyzer.query([
@@ -284,6 +289,18 @@ describe('Dependencies Query', withTreeSitter(parser => {
 			write:     [printed('2@filter', 'filter', ['df'])]
 		});
 		testQuery('a function ending in a value echoes it', 'twice <- function(x) x * 2\ntwice(2)', { write: [{ nodeId: '2@twice', functionName: 'twice', value: 'stdout', implicit: true }] });
+		for(const code of ['y <- eval(parse(text = "x"))', 'y <- glue::glue("reports/{x}.pdf")']) {
+			test(`code evaluated within the program echoes nothing: ${code}`, async() => {
+				const { write } = await (await analyze(parser, `x <- 1\n${code}`)).query({ type: 'dependencies' });
+				assert.deepStrictEqual(write, []);
+			});
+		}
+		for(const [code, value] of [['pdf(foo(con))', 'unknown'], ['l <- readLines(con)\nn <- foo(l)\npdf(n)', 'unknown'], ['l <- list(a = con)\nwriteLines("x", l$a)', 'in.txt'], ['writeLines("x", gzcon(con))', 'in.txt']] as const) {
+			test(`a call handed a connection is not that connection: ${code}`, async() => {
+				const { write } = await (await analyze(parser, `con <- file("in.txt", "w")\n${code}`)).query({ type: 'dependencies' });
+				assert.deepStrictEqual(write?.filter(w => w.functionName !== 'file').map(w => w.value), [value]);
+			});
+		}
 		testQuery('a function returning what another hides echoes nothing', 'hide <- function(v) invisible(v)\nouter <- function(v) hide(v)\nouter(1)', { write: [] });
 		testQuery('mutually recursive functions are as visible as where their recursion ends', 'g <- function(n) if(n > 0) h(n - 1) else n\nh <- function(n) if(n > 0) g(n - 1) else n\ng(3)', { write: [{ nodeId: '3@g', functionName: 'g', value: 'stdout', implicit: true }] });
 		testQuery('a recursive function is as visible as where its recursion ends', 'f <- function(n) if(n > 0) f(n - 1) else n\nf(3)', { write: [{ nodeId: '2@f', functionName: 'f', value: 'stdout', implicit: true }] });
@@ -667,7 +684,7 @@ describe('Dependencies Query', withTreeSitter(parser => {
 
 		/* dump names the variable it writes, so it reads it */
 		testQuery('dump', 'dump("My text", "MyTextFile.txt")', { write: [{ nodeId: '1@dump', functionName: 'dump', value: 'MyTextFile.txt', inputVariables: ['My text'] }] });
-		testQuery('dump (argument)', 'dump(file="foo.txt", "foo")', { write: [{ nodeId: '1@dump', functionName: 'dump', value: 'foo.txt' }] });
+		testQuery('dump (argument)', 'dump(file="foo.txt", "foo")', { write: [{ nodeId: '1@dump', functionName: 'dump', value: 'foo.txt', inputVariables: ['foo'] }] });
 		testQuery('cat', 'cat("Hello!")', { write: [{ nodeId: '1@cat', functionName: 'cat', value: 'stdout' }] });
 		testQuery('cat to a console stream', 'cat("Hello!", file = stderr())', { write: [{ nodeId: '1@cat', functionName: 'cat', value: 'stderr' }] });
 		testQuery('cat with sink', 'sink("foo")\ncat("Hello!")', { write: [{ nodeId: '2@cat', functionName: 'cat', value: 'foo', linkedIds: [3] }] });

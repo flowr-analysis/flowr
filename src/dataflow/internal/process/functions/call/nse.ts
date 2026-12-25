@@ -1,25 +1,26 @@
 import { RArgument } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RNode } from '../../../../../r-bridge/lang-4.x/ast/model/model';
+import { RBinaryOp } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RUnaryOp } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-unary-op';
 import { EmptyArgument, RFunctionCall } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { NodeId } from '../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { ParentInformation } from '../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
-import { Identifier } from '../../../../environments/identifier';
+import { type BrandedIdentifier, Identifier } from '../../../../environments/identifier';
 import { DataMaskingFunctionNames } from '../../../../environments/data-masking-functions';
 import type { DataflowGraph } from '../../../../graph/graph';
+import { BuiltInProcName } from '../../../../environments/built-in-proc-name';
 import { type DataflowGraphVertexInfo, DfgVertex } from '../../../../graph/vertex';
 import { DfEdge, EdgeType } from '../../../../graph/edge';
 import { Unquote } from '../../../../environments/built-in-kinds';
 export { Unquote } from '../../../../environments/built-in-kinds';
 
+/** `..(x)` only splices with `splice = TRUE` */
+const BquoteEscapes = new Set<BrandedIdentifier>(['.', '..']);
+
 /** `!!x` parses as `!(!x)`, so peel the run of `!` to reach the operand. */
 function unquotedOperandOf<Info>(node: RNode<Info>, style: Unquote): RNode<Info> | undefined {
 	if(style === Unquote.Bquote) {
-		if(!RFunctionCall.isNamed(node, '.') || node.arguments.length !== 1) {
-			return undefined;
-		}
-		const arg = node.arguments[0];
-		return RArgument.valueOf(arg);
+		return RFunctionCall.isNamed(node, BquoteEscapes) && node.arguments.length === 1 ? RArgument.valueOf(node.arguments[0]) : undefined;
 	}
 	if(!isNegation(node) || !isNegation(node.operand)) {
 		return undefined;
@@ -70,6 +71,11 @@ function readsOnlyFunctions(graph: DataflowGraph, id: NodeId): boolean {
 		reads = true;
 	}
 	return reads;
+}
+
+function isOperand(graph: DataflowGraph, id: NodeId): boolean {
+	const parent = graph.idMap?.get(graph.idMap.get(id)?.info.parent ?? '');
+	return (RBinaryOp.is(parent) || RUnaryOp.is(parent)) && !DfgVertex.hasOrigin(graph.getVertex(parent.info.id), BuiltInProcName.Assignment);
 }
 
 /**
@@ -139,8 +145,8 @@ export const Nse = {
 	},
 
 	/** Whether `id` is a name the data mask supplies, i.e. a use the caller does not bind itself. */
-	suppliedByMask(this: void, graph: DataflowGraph, id: NodeId, vertex: DataflowGraphVertexInfo | undefined = graph.getVertex(id)): boolean {
-		return DfgVertex.isUse(vertex) && !graph.edgesFrom(id).values().some(e => DfEdge.includesType(e, EdgeType.Reads));
+	suppliedByMask(this: void, graph: DataflowGraph, id: NodeId): boolean {
+		return DfgVertex.isUse(graph.getVertex(id)) && !graph.edgesFrom(id).values().some(e => DfEdge.includesType(e, EdgeType.Reads | EdgeType.DefinedByOnCall));
 	},
 
 	/**
@@ -184,8 +190,8 @@ export const Nse = {
 				continue;
 			}
 			for(const target of masked) {
-				/* a function of that name is not what the mask means, so the column takes its place */
-				if(readsOnlyFunctions(graph, target)) {
+				/* an operand takes data, so there a function of that name is not meant; anywhere else R may well find it */
+				if(readsOnlyFunctions(graph, target) && isOperand(graph, target)) {
 					for(const [definition, edge] of graph.edgesFrom(target)) {
 						if(DfEdge.includesType(edge, EdgeType.Reads)) {
 							graph.removeEdgeType(target, definition, EdgeType.Reads);

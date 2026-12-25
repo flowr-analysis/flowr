@@ -74,15 +74,7 @@ export function resetOnFullInvalidation(target: { reset(): void }, event: Invali
 
 /** Central class for caching analysis results in FlowR. */
 export abstract class FlowrCache<Cache> implements InvalidationEventReceiver {
-	private value:      Cache | undefined = undefined;
-	private dependents: InvalidationEventReceiver[] = [];
-
-	public registerDependent(dependent: InvalidationEventReceiver) {
-		this.dependents.push(dependent);
-	}
-	public removeDependent(dependent: InvalidationEventReceiver) {
-		this.dependents = this.dependents.filter(d => d !== dependent);
-	}
+	private value: Cache | undefined = undefined;
 
 	receive(event: InvalidationEvent): void {
 		const type = event.type;
@@ -96,20 +88,10 @@ export abstract class FlowrCache<Cache> implements InvalidationEventReceiver {
 			default:
 				assertUnreachable(type);
 		}
-		/* in the future we want to defer this *after* the dataflow is re-computed, then all receivers can decide whether they need to update */
-		this.notifyDependents(event);
-	}
-
-	/** Notify all dependents of a cache invalidation event. */
-	public notifyDependents(event: InvalidationEvent) {
-		for(const dependent of this.dependents) {
-			dependent.receive(event);
-		}
 	}
 
 	/**
 	 * Get the cached value or compute it if not present.
-	 * This will, by default, not trigger any {@link notifyDependents} calls, as this is only a cache retrieval.
 	 */
 	protected computeIfAbsent(force: boolean | undefined, compute: () => Cache): Cache {
 		if(this.value === undefined || force) {
@@ -117,5 +99,4 @@ export abstract class FlowrCache<Cache> implements InvalidationEventReceiver {
 		}
 		return this.value;
 	}
-
 }

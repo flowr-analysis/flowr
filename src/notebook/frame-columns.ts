@@ -4,7 +4,6 @@ import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { DfgVertex } from '../dataflow/graph/vertex';
 import { Dataflow } from '../dataflow/graph/df-helper';
 import { type BrandedIdentifier, type BrandedNamespace, Identifier } from '../dataflow/environments/identifier';
-import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RSymbol } from '../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RAccess } from '../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { EmptyArgument, RFunctionCall } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
@@ -20,6 +19,8 @@ import { FrameColumnRole, FrameColumns, FrameMakerOptions } from '../dataflow/en
 import { NodeValue } from '../dataflow/eval/resolve/node-value';
 import type { ResolveInfo } from '../dataflow/eval/resolve/alias-tracking';
 import { EnvironmentParent } from '../dataflow/environments/environment-parent';
+import { symbolOrStringName } from '../dataflow/internal/process/functions/call/built-in/built-in-library';
+import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 
 /**
  * What a binding does to the columns of the frame it binds, in the order it does it: add one, drop one, or keep only some (`select(d, a, b)`).
@@ -90,16 +91,16 @@ export function addedColumns(def: NodeId, c: FrameResolution, keeps: boolean, at
 		value = assignment.rhs === target ? assignment.lhs : assignment.rhs;
 	}
 	const within = (node: RNode<ParentInformation> | undefined) => [...RNode.collectAllIds(node)].map(id => ast.idMap.get(id));
-	const frame = NodeId.recoverName(def, ast.idMap);
+	const frame = NodeId.recoverBareName(def, ast.idMap);
 	const columnOf = (node: RNode<ParentInformation> | undefined) => {
-		const last = RAccess.is(node) && RSymbol.is(node.accessed) && node.accessed.lexeme === frame ? node.access[node.access.length - 1] : undefined;
+		const last = RAccess.is(node) && RSymbol.is(node.accessed) && node.accessed.content === frame ? node.access[node.access.length - 1] : undefined;
 		const at = RArgument.valueOf(last);
-		return RSymbol.is(at) && RAccess.isNamed(node) ? at.lexeme : RString.is(at) ? at.content.str : undefined;
+		return RSymbol.is(at) && !RAccess.isNamed(node) ? undefined : symbolOrStringName(at);
 	};
 	/* in a data mask (`mutate(d, b = b + 1)`) a bare symbol reads the column, but not the name of a call (`c(1, 2)`) */
-	const readsColumn = (node: RNode<ParentInformation> | undefined, name: string | undefined) => within(node).some(n => columnOf(n) === name);
-	const reads = (node: RNode<ParentInformation> | undefined, name: string | undefined) => {
-		return readsColumn(node, name) || within(node).some(n => RSymbol.is(n) && n.lexeme === name && !isCalledName(n, ast));
+	const readsColumn = (node: RNode<ParentInformation> | undefined, name: BrandedIdentifier | undefined) => within(node).some(n => columnOf(n) === name);
+	const reads = (node: RNode<ParentInformation> | undefined, name: BrandedIdentifier | undefined) => {
+		return readsColumn(node, name) || within(node).some(n => RSymbol.is(n) && n.content === name && !isCalledName(n, ast));
 	};
 	if(RAccess.is(target)) {
 		const name = columnOf(target);
@@ -110,7 +111,7 @@ export function addedColumns(def: NodeId, c: FrameResolution, keeps: boolean, at
 		if(readsColumn(value, name)) {
 			return { ops: [], keeps: true };
 		}
-		return { ops: [isRNull(value) ? { drop: name } : { add: name }], keeps: true };
+		return { ops: [isRNull(value) ? { drop: String(name) } : { add: String(name) }], keeps: true };
 	}
 	const adds = (node: RNode<ParentInformation> | undefined, piped = false): ColumnOp[] => {
 		if(node !== undefined && DfgVertex.hasOrigin(graph.getVertex(node.info.id), BuiltInProcName.Pipe)) {
@@ -131,7 +132,7 @@ export function addedColumns(def: NodeId, c: FrameResolution, keeps: boolean, at
 		const plays = (role: FrameColumnRole) => FrameColumns.plays(fn, role);
 		if(plays(FrameColumnRole.Selects)) {
 			/* `select(d, id, month = m)` keeps `m` under the name `month` */
-			const renamed = args.flatMap(a => named(a) !== undefined && RSymbol.is(a.value) ? [[named(a) as string, a.value.lexeme] as const] : []);
+			const renamed = args.flatMap(a => named(a) !== undefined && RSymbol.is(a.value) ? [[named(a) as string, RString.unquote(a.value.lexeme)] as const] : []);
 			const plain = selection(args.filter(a => a.name === undefined).map(a => a.value), c);
 			const kept = plain.length === 1 && 'keep' in plain[0] ? plain[0].keep : undefined;
 			return [...before, ...kept !== undefined ? [{ keep: [...kept, ...renamed.map(([to]) => to)] }]
@@ -153,13 +154,13 @@ export function addedColumns(def: NodeId, c: FrameResolution, keeps: boolean, at
 			return names.length === 0 ? before : [...before, { keep: names }];
 		}
 		if(plays(FrameColumnRole.Renames)) {
-			return [...before, ...args.flatMap(a => RSymbol.is(a.value) && named(a) !== undefined ? [{ drop: a.value.lexeme }, { add: named(a) as string }] : [])];
+			return [...before, ...args.flatMap(a => RSymbol.is(a.value) && named(a) !== undefined ? [{ drop: String(Identifier.getName(a.value.content)) }, { add: named(a) as string }] : [])];
 		}
 		if(plays(FrameColumnRole.AssignsWithin)) {
 			const assignsNew = (n: RNode<ParentInformation> | undefined): n is RBinaryOp<ParentInformation> & { lhs: RSymbol<ParentInformation> } => {
-				return RBinaryOp.is(n) && DfgVertex.hasOrigin(graph.getVertex(n.info.id), BuiltInProcName.Assignment) && RSymbol.is(n.lhs) && !reads(n.rhs, n.lhs.lexeme);
+				return RBinaryOp.is(n) && DfgVertex.hasOrigin(graph.getVertex(n.info.id), BuiltInProcName.Assignment) && RSymbol.is(n.lhs) && !reads(n.rhs, Identifier.getName(n.lhs.content));
 			};
-			return [...before, ...args.flatMap(a => within(a.value).filter(assignsNew).map(n => ({ add: n.lhs.lexeme })))];
+			return [...before, ...args.flatMap(a => within(a.value).filter(assignsNew).map(n => ({ add: String(Identifier.getName(n.lhs.content)) })))];
 		}
 		if(FrameColumns.playsAny(fn, [FrameColumnRole.KeepsColumns, FrameColumnRole.ConvertsFrame], true)) {
 			return before;
@@ -196,7 +197,7 @@ export function addedColumns(def: NodeId, c: FrameResolution, keeps: boolean, at
 	}
 	return {
 		ops:   adds(value, piped !== undefined),
-		keeps: keeps || within(value).some(n => RSymbol.is(n) && n.lexeme === frame)
+		keeps: keeps || within(value).some(n => RSymbol.is(n) && n.content === frame)
 	};
 }
 
@@ -209,7 +210,11 @@ export function rootData(node: RNode<ParentInformation> | undefined): RSymbol<Pa
 	return first === undefined ? undefined : rootData(RArgument.valueOf(first));
 }
 
-export const rootFrame = (node: RNode<ParentInformation> | undefined) => rootData(node)?.lexeme;
+/** The name of the variable the data comes from, see {@link rootData}. */
+export function rootFrame(node: RNode<ParentInformation> | undefined): string | undefined {
+	const data = rootData(node);
+	return data === undefined ? undefined : RString.unquote(data.lexeme);
+}
 
 /** the columns all of the given have, unknown if any is */
 export function meetColumns(all: readonly (readonly string[] | undefined)[]): readonly string[] | undefined {
@@ -223,7 +228,7 @@ export function meetColumns(all: readonly (readonly string[] | undefined)[]): re
 export function selection(exprs: readonly (RNode<ParentInformation> | undefined)[], c: FrameResolution): ColumnOp[] {
 	const symbols = (node: RNode<ParentInformation> | undefined): string[] | undefined => {
 		const args = combined(node, c);
-		return args.every(RSymbol.is) ? args.map(a => a.lexeme) : undefined;
+		return args.every(RSymbol.is) ? args.map(a => RString.unquote(a.lexeme)) : undefined;
 	};
 	const kept = exprs.map(symbols);
 	const dropped = exprs.map(e => RUnaryOp.is(e) && e.operator === '-' ? symbols(e.operand) : undefined);

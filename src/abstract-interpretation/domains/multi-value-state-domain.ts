@@ -60,7 +60,8 @@ export class MultiValueStateDomain<Product extends PartialProduct, Value extends
 		} else if(this.value === Bottom) {
 			return [];
 		}
-		return super.entries().map(([id, domain]) => [id, domain.value[property]]);
+		/* a node may have lost its value of this domain, but not that of another one */
+		return super.entries().filter(([, domain]) => domain.value[property] !== undefined).map(([id, domain]) => [id, domain.value[property]]);
 	}
 
 	public getBottomNodes(): NodeId[] {

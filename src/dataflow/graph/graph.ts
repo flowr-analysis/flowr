@@ -13,6 +13,7 @@ import {
 } from './vertex';
 import { uniqueArrayMerge } from '../../util/collections/arrays';
 import { getOrSet } from '../../util/collections/defaultmap';
+import { BuiltInProcName } from '../environments/built-in-proc-name';
 import { EmptyArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { BrandedIdentifier, Identifier, IdentifierDefinition, IdentifierReference } from '../environments/identifier';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
@@ -23,7 +24,7 @@ import type { LinkTo } from '../../queries/catalog/call-context-query/call-conte
 import type { Writable } from 'ts-essentials';
 import { activeDataflowBudget } from '../../gas';
 import { AmbientAccess, type AmbientAccessNames } from './ambient-access';
-import type { LinkedFunctionResolver, LinkedFunctions } from '../internal/linker';
+import type { LinkedFunctionResolver } from '../internal/linker';
 import { WalkMemo } from './walk-memo';
 
 /** Describes the information we store per function body. */
@@ -189,7 +190,7 @@ export class DataflowGraph<
 	private vertexInformation: DataflowGraphVertices<Vertex> = new Map<NodeId, Vertex>();
 	/** All edges in the complete graph (including those nested in function definition) */
 	private edgeInformation:   Map<NodeId, OutgoingEdges<Edge>> = new Map<NodeId, OutgoingEdges<Edge>>();
-	/* the reverse of `edgeInformation`, built on demand, then kept up to date by `addEdge` and dropped only on a bulk write (`mergeEdges`, `fromJson`): rebuilding it per lookup made every caller asking for the ingoing edges of many nodes scan the whole graph once per node */
+	/* the reverse of `edgeInformation`, built on demand, then kept up to date by `addEdge` and `mergeEdges`, and dropped only by `fromJson`: rebuilding it per lookup made every caller asking for the ingoing edges of many nodes scan the whole graph once per node */
 	private incomingIndex?:    Map<NodeId, IngoingEdges<Edge>>;
 	/* per vertex with many edges leaving it, those carrying more than a side effect on a call, see `edgesBeyondSideEffects`; dropped for a vertex whenever its edges change */
 	private beyondSideEffects: Map<NodeId, readonly [NodeId, Edge][]> = new Map();
@@ -257,6 +258,18 @@ export class DataflowGraph<
 		return graph;
 	}
 
+	/** A read-only view of this graph with all edges reversed and every vertex at the root, sharing both. */
+	public inverted(): DataflowGraph<Vertex, Edge> {
+		const graph = new DataflowGraph<Vertex, Edge>(this._idMap);
+		graph.rootVertices = new Set(this.vertexInformation.keys());
+		graph.vertexInformation = this.vertexInformation;
+		graph.types = this.types;
+		graph.edgeInformation = reversed(this.edgeInformation);
+		graph.incomingIndex = this.edgeInformation;
+		graph.consumed = true;
+		return graph;
+	}
+
 	/** Gets the {@link DataflowGraphVertexInfo} attached to `id` (searching function definitions too if `includeDefinedFunctions`) and its outgoing edges. */
 	public get(id: NodeId, includeDefinedFunctions = true): [Vertex, OutgoingEdges] | undefined {
 		const vertex: Vertex | undefined = includeDefinedFunctions ? this.getVertex(id) : this.getRootVertex(id);
@@ -310,22 +323,8 @@ export class DataflowGraph<
 	 * @useInstead {@link DataflowGraph#edgesTo|edgesTo()} - which states in its type that it never answers `undefined`
 	 */
 	public ingoingEdges(id: NodeId): ReadonlyIngoingEdges | undefined {
-		if(this.incomingIndex === undefined) {
-			const index = new Map<NodeId, IngoingEdges<Edge>>();
-			for(const [source, outgoing] of this.edgeInformation) {
-				for(const [target, edge] of outgoing) {
-					const into = index.get(target);
-					if(into === undefined) {
-						index.set(target, new Map([[source, edge]]));
-					} else {
-						into.set(source, edge);
-					}
-				}
-			}
-			this.incomingIndex = index;
-		}
 		/* the historic contract is an (possibly empty) map for every id, never `undefined`; the miss is the common case in traversal loops, so it answers with the shared empty map rather than a fresh one */
-		return this.incomingIndex.get(id) ?? NoEdges;
+		return (this.incomingIndex ??= reversed(this.edgeInformation)).get(id) ?? NoEdges;
 	}
 
 	/** Whether `id` is quoted, i.e. affected by a {@link EdgeType.NonStandardEvaluation} edge that keeps it from being evaluated (a loop's own NSE-marked body still is evaluated, so that does not count). */
@@ -398,8 +397,8 @@ export class DataflowGraph<
 	 * changes (see {@link DataflowGraph#dropQualifications}): resolving the calls one by one would walk the same reads again for each.
 	 */
 	private targetWalks?: LinkedFunctionResolver;
-	/** The walks done on their own within {@link DataflowGraph#withoutSharedTargetWalks}, each kept until something it visited changes. */
-	public loneWalks?:    WalkMemo<LinkedFunctions>;
+	/** The walks done on their own within {@link DataflowGraph#withoutSharedTargetWalks} share this. */
+	public loneWalks?:    WalkMemo;
 
 	/**
 	 * Runs `fn` with each walk for call targets on its own: code that changes the graph after nearly every call it asks about
@@ -434,20 +433,6 @@ export class DataflowGraph<
 		this.qualifiedNames = undefined;
 		this.targetWalks = undefined;
 		this.derived = undefined;
-	}
-
-	/** For a node of the normalized AST: `nodeId` if it is a DFG vertex itself, else the DFG vertices linked to it, else `undefined`. */
-	public getLinked(nodeId: NodeId): NodeId[] | undefined {
-		if(this.vertexInformation.has(nodeId)) {
-			return [nodeId];
-		}
-		const linked: NodeId[] = [];
-		for(const [id, vtx] of this.vertexInformation) {
-			if(vtx.link?.origin.includes(nodeId)) {
-				linked.push(id);
-			}
-		}
-		return linked.length > 0 ? linked : undefined;
 	}
 
 	/** Retrieves the id-map to the normalized AST attached to the dataflow graph */
@@ -654,13 +639,17 @@ export class DataflowGraph<
 			fromEdges.set(toId, added);
 		}
 		/* carry the new edge into the reverse index rather than dropping it: construction interleaves `addEdge` with `ingoingEdges`, and rebuilding costs a pass over every edge in the graph each time */
+		this.indexIncoming(fromId, toId, added);
+		return this;
+	}
+
+	private indexIncoming(fromId: NodeId, toId: NodeId, edge: Edge): void {
 		const into = this.incomingIndex?.get(toId);
 		if(into !== undefined) {
-			into.set(fromId, added);
+			into.set(fromId, edge);
 		} else {
-			this.incomingIndex?.set(toId, new Map([[fromId, added]]));
+			this.incomingIndex?.set(toId, new Map([[fromId, edge]]));
 		}
-		return this;
 	}
 
 	/** Merges `otherGraph` into *this* one in-place (the return value is only for convenience); `mergeRootVertices = false` excludes its root vertices (useful when merging in a function definition). */
@@ -686,7 +675,7 @@ export class DataflowGraph<
 		this.edgeInformation = otherGraph.edgeInformation;
 		this.beyondSideEffects = otherGraph.beyondSideEffects;
 		this.types = otherGraph.types;
-		this.incomingIndex = undefined;
+		this.incomingIndex = otherGraph.incomingIndex;
 		const takeRoots = mergeRootVertices && this.rootVertices.size === 0;
 		if(takeRoots) {
 			this.rootVertices = otherGraph.rootVertices;
@@ -743,17 +732,20 @@ export class DataflowGraph<
 
 	private mergeEdges(otherGraph: DataflowGraph<Vertex, Edge>, consume = false) {
 		this.dropQualifications();
-		this.incomingIndex = undefined;
 		this.beyondSideEffects.clear();
 		for(const [id, edges] of otherGraph.edgeInformation) {
 			const existing = this.edgeInformation.get(id);
 			if(existing === undefined) {
 				this.edgeInformation.set(id, consume ? edges : new Map(edges));
+				if(this.incomingIndex) {
+					edges.forEach((edge, target) => this.indexIncoming(id, target, edge));
+				}
 			} else {
 				for(const [target, edge] of edges) {
 					const get = existing.get(target);
 					if(get === undefined) {
 						existing.set(target, edge);
+						this.indexIncoming(id, target, edge);
 					} else {
 						get.types |= edge.types;
 					}
@@ -788,6 +780,11 @@ export class DataflowGraph<
 			this.unindexType(oldTag, vid);
 			this.indexType(VertexType.VariableDefinition, vid);
 		}
+	}
+
+	/** Turns the vertex of a symbol which is run as a function into a call without arguments. */
+	public symbolToCall(id: NodeId, name: Identifier, environment: REnvironmentInformation | undefined, cds: DataflowGraphVertexFunctionCall['cds'], origin: DataflowGraphVertexFunctionCall['origin'] = [BuiltInProcName.Function]): void {
+		this.updateToFunctionCall({ tag: VertexType.FunctionCall, id, name, args: [], environment, onlyBuiltin: false, cds, origin });
 	}
 
 	/** Marks the vertex `info.id` in the graph to be a function call with the new `info`. */
@@ -863,6 +860,21 @@ export class DataflowGraph<
 	}
 }
 
+function reversed<Edge extends DfEdge>(edges: ReadonlyMap<NodeId, ReadonlyMap<NodeId, Edge>>): Map<NodeId, Map<NodeId, Edge>> {
+	const index = new Map<NodeId, Map<NodeId, Edge>>();
+	for(const [source, outgoing] of edges) {
+		for(const [target, edge] of outgoing) {
+			const into = index.get(target);
+			if(into === undefined) {
+				index.set(target, new Map([[source, edge]]));
+			} else {
+				into.set(source, edge);
+			}
+		}
+	}
+	return index;
+}
+
 function mergeNodeInfos<Vertex extends DataflowGraphVertexInfo>(current: Vertex, next: Vertex): Vertex {
 	if(current.tag === next.tag && DfgVertex.isFunctionDefinition(current)) {
 		const n = next as DataflowGraphVertexFunctionDefinition;
@@ -872,6 +884,10 @@ function mergeNodeInfos<Vertex extends DataflowGraphVertexInfo>(current: Vertex,
 		}
 	} else if(DfgVertex.isFunctionCall(current) && DfgVertex.isFunctionCall(next)) {
 		mergeOrigins(current, next);
+		/* captured code sees nothing until it is evaluated */
+		if(current.environment?.level === 0 && current.environment.current.memory.size === 0) {
+			current.environment = next.environment ?? current.environment;
+		}
 	}
 	return current;
 }

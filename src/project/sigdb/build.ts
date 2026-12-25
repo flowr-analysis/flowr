@@ -2,6 +2,7 @@
  * The build/write half of the sigdb format: {@link SigDbBuilder} (accumulate, pool, frequency-reorder, emit a
  * {@link SigDb}) and the NDJSON writers. Split out of `../sigdb` so the reader is not weighed down by the encoder.
  */
+import { uniqueArray } from '../../util/collections/arrays';
 import fs from 'fs';
 import path from 'path';
 import { once } from 'events';
@@ -11,7 +12,7 @@ import {
 	type PkgBlob, type Sig, type SigDb, type SigDbFeatures, type SigDbPkgMeta, type SigDbPkgMetaIndex, type SigDbShard, type SigDbTier,
 	type SigClass, type SigClassInfo, type SigDep, type SigDependencyInfo, type SigFn, type SigFunctionInfo, type SigParamInfo, type SigVersionInfo } from './schema';
 import { RVersion } from '../../util/r-version';
-import { blobTuple } from './decode';
+import { deltaDecode, blobTuple } from './decode';
 import type { StatedGuards } from '../../dataflow/fn/guards/built-in-guards';
 import { contentHash, dictionaryHash, shardHash } from './hash';
 import { encodeIndex, type ByteRange, type SigDbIndex, type SigShardIndexWire } from './index-format';
@@ -44,31 +45,9 @@ function resolveFeatures(f: SigDbFeatures | undefined): Required<SigDbFeatures> 
 	};
 }
 
-/** an ascending list with its duplicates dropped, so a class named twice in one version is stored once */
-function uniqueSortedNumbers(sorted: readonly number[]): number[] {
-	return sorted.filter((n, i) => i === 0 || n !== sorted[i - 1]);
-}
-
 /** first-order delta encoding of an ascending integer list (smaller, more repetitive, compresses better) */
 function deltaEncode(sorted: readonly number[]): number[] {
-	const out = new Array<number>(sorted.length);
-	let prev = 0;
-	for(let i = 0; i < sorted.length; i++) {
-		out[i] = sorted[i] - prev;
-		prev = sorted[i];
-	}
-	return out;
-}
-
-/** index-based string internalization */
-function internalize<V>(arr: V[], map: Map<string, number>, key: string, value: V): number {
-	let i = map.get(key);
-	if(i === undefined) {
-		i = arr.length;
-		arr.push(value);
-		map.set(key, i);
-	}
-	return i;
+	return sorted.map((v, i) => v - (i === 0 ? 0 : sorted[i - 1]));
 }
 
 /** the {@link SigDbBuilder}'s in-progress accumulator for one package: its metadata plus every version fed in */
@@ -105,12 +84,17 @@ interface BuiltBlob {
 	readonly functionCount: number;
 }
 
-/** an append-once dedup pool: {@link internalize}s a value under a string key, returning its stable index */
+/** an append-once dedup pool: keeps one value per string key and answers its stable index */
 class Pool<V> {
 	readonly items: V[] = [];
 	private readonly index = new Map<string, number>();
 	public intern(key: string, value: V): number {
-		return internalize(this.items, this.index, key, value);
+		let i = this.index.get(key);
+		if(i === undefined) {
+			i = this.items.push(value) - 1;
+			this.index.set(key, i);
+		}
+		return i;
 	}
 }
 
@@ -209,7 +193,7 @@ function buildBlob(p: Readonly<RawPkg>, strings: StringPool, tier: SigDbTier, fe
 		const flags = lang | (iface << 3) | (n.closed ? NativeFlag.Closed : 0) | (n.pure ? NativeFlag.Pure : 0) | (n.undefined ? NativeFlag.Undefined : 0);
 		const params = (n.params ?? []).map(({ name, props = 0, type }): SigNativeParam =>
 			type === undefined ? [strings.str(name), props] : [strings.str(name), props, strings.str(type)]);
-		const sorted = (xs: readonly string[] | undefined) => uniqueSortedNumbers(Array.from(xs ?? [], x => strings.str(x)).sort((a, b) => a - b));
+		const sorted = (xs: readonly string[] | undefined) => uniqueArray(Array.from(xs ?? [], x => strings.str(x)).sort((a, b) => a - b));
 		const head: SigNative = [strings.str(n.name), flags, n.symbol !== undefined && n.symbol !== n.name ? strings.str(n.symbol) : -1,
 			feats.locations && n.file ? strings.str(n.file) : -1, feats.locations ? n.line ?? -1 : -1, n.arity ?? -1,
 			sorted(n.rNames), params, sorted(n.facts)];
@@ -243,10 +227,10 @@ function buildBlob(p: Readonly<RawPkg>, strings: StringPool, tier: SigDbTier, fe
 			const classIdxs = info.classes
 				.toSorted((a, b) => a.name.localeCompare(b.name) || a.system.localeCompare(b.system))
 				.map(cls).sort((a, b) => a - b);
-			classesByVersion[version] = deltaEncode(uniqueSortedNumbers(classIdxs));
+			classesByVersion[version] = deltaEncode(uniqueArray(classIdxs));
 		}
 		if(feats.natives && info.natives && info.natives.length > 0) {
-			nativesByVersion[version] = deltaEncode(uniqueSortedNumbers(info.natives
+			nativesByVersion[version] = deltaEncode(uniqueArray(info.natives
 				.toSorted((a, b) => a.name.localeCompare(b.name) || (a.iface ?? '').localeCompare(b.iface ?? ''))
 				.map(native).sort((a, b) => a - b)));
 		}
@@ -287,13 +271,10 @@ export class SigDbBuilder {
 	}
 
 	public addVersion(name: string, version: string, info: SigVersionInfo): void {
-		let p = this.raw.get(name);
-		if(!p) {
-			p = { latest: version, archived: false, downloads: 0, core: false, versions: new Map() };
-			this.raw.set(name, p);
-			this.namesCache = undefined;   // a new package name invalidates the memoized sorted order
+		if(!this.raw.has(name)) {
+			this.addPackage(name, { latest: version });
 		}
-		p.versions.set(version, info);
+		this.raw.get(name)?.versions.set(version, info);
 	}
 
 	/** the package names once, alphabetically -- the stable build order, computed a single time (see {@link selectPackages}) */
@@ -324,8 +305,7 @@ export class SigDbBuilder {
 
 	/** the deduplicated blobs of the selected packages, interning into `strings` and recording each one's metadata in `meta` */
 	private buildBlobs(opts: Pick<SigDbBuildOptions, 'topN' | 'shard' | 'core'>, tier: SigDbTier, strings: StringPool, feats: Required<SigDbFeatures>, meta: SigDbPkgMetaIndex): Pick<SigShard, 'blobs' | 'pkgs' | 'versions' | 'functions'> {
-		const blobs: PkgBlob[] = [];
-		const blobIdx = new Map<string, number>();
+		const blobs = new Pool<PkgBlob>();
 		const pkgs: Record<string, number> = {};
 		let versions = 0;
 		let functions = 0;
@@ -337,10 +317,10 @@ export class SigDbBuilder {
 			}
 			versions += built.versionCount;
 			functions += built.functionCount;
-			pkgs[name] = internalize(blobs, blobIdx, JSON.stringify(blobTuple(built.blob)), built.blob);
+			pkgs[name] = blobs.intern(JSON.stringify(blobTuple(built.blob)), built.blob);
 			meta[name] = packMeta(p);
 		}
-		return { blobs, pkgs, versions, functions };
+		return { blobs: blobs.items, pkgs, versions, functions };
 	}
 
 	/**
@@ -480,12 +460,12 @@ export type CorePolicy = 'only' | 'exclude';
 
 /** the global, frequency-orderable string dictionary shared by every package blob */
 class StringPool {
-	readonly strings: string[] = [];
-	private readonly idx = new Map<string, number>();
+	private readonly pool = new Pool<string>();
+	readonly strings = this.pool.items;
 	str(s: string): number {
 		// the dictionary is newline-delimited on disk, so a stored newline would shift every later index
 		const safe = s.includes('\n') || s.includes('\r') ? s.replace(/[\r\n]+/g, ' ') : s;
-		return internalize(this.strings, this.idx, safe, safe);
+		return this.pool.intern(safe, safe);
 	}
 }
 
@@ -506,13 +486,7 @@ function mapStringRefs(blob: PkgBlob, map: (i: number) => number): void {
 		}
 	}
 	for(let c = 0; c < blob.cgs.length; c++) {
-		const idxs: number[] = [];
-		let prev = 0;
-		for(const d of blob.cgs[c]) {
-			prev += d;
-			idxs.push(at(prev));
-		}
-		blob.cgs[c] = deltaEncode(idxs.sort((x, y) => x - y));
+		blob.cgs[c] = deltaEncode(deltaDecode(blob.cgs[c]).map(d => at(d)).sort((x, y) => x - y));
 	}
 	for(const f of blob.fns) {
 		f[0] = at(f[0]);

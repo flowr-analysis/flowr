@@ -4,12 +4,14 @@ import type { FlowrAnalyzerContext } from '../../context/flowr-analyzer-context'
 import type { DataflowCfgInformation, DataflowInformation } from '../../../dataflow/info';
 import type { DataflowProcessorInformation } from '../../../dataflow/processor';
 import type { ExpressionListCheckpoints, ExpressionListState } from '../../../dataflow/internal/process/functions/call/built-in/built-in-expression-list';
+import { type CodeAnswers, CodeBindings } from '../../../dataflow/eval/resolve/code-bindings';
 import { NameBindings } from '../../../dataflow/internal/name-bindings';
 import { standaloneSourceFile } from '../../../dataflow/internal/process/functions/call/built-in/built-in-source';
 import { Environment, REnvironment } from '../../../dataflow/environments/environment';
 import { Frame, LazyBindings } from '../../../dataflow/environments/frame-memory';
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { RProjectFile } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-project';
+import { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
 import { DataflowGraph } from '../../../dataflow/graph/graph';
 import type { DFControlFlowEdge, DfEdge } from '../../../dataflow/graph/edge';
 import { type ClonedFields, deepCloneSharing } from '../../../util/objects';
@@ -54,8 +56,12 @@ interface AnalysisAdditions {
 	readonly config:     FlowrConfig;
 	/** what the files stated about the packages in use, see {@link FlowrAnalyzerDependenciesContext#fingerprint} */
 	readonly project:    string;
+	/** the statements of the analyzed files after whose errors their runner goes on, which a chunk option sets without changing the code */
+	readonly tolerant:   string;
 	/** the packages the analysis attached, which join the dependencies of the project */
 	readonly loaded:     readonly BrandedNamespace[];
+	/** what the analysis asked about the program as a whole, which a change after the analyzed part may answer otherwise */
+	readonly answers:    CodeAnswers | undefined;
 }
 
 /** What an analysis holds besides the dataflow information up to a checkpoint, and has to be restored to continue from it. */
@@ -156,6 +162,13 @@ function contentOf(ctx: FlowrAnalyzerContext, path: string): string | undefined 
 	}
 }
 
+function tolerantStatementsOf(files: readonly AnalyzedFile[], ctx: FlowrAnalyzerContext): string {
+	return files.flatMap(({ filePath, root }, at) => {
+		const file = ctx.files.getFileByPath(filePath ?? '');
+		return file?.continuesAfterErrorAt === undefined ? [] : root.children.flatMap((c, i) => file.continuesAfterErrorAt?.(RNode.span(c)?.[0] ?? 0) ? [`${at}:${i}`] : []);
+	}).join();
+}
+
 /**
  * One dataflow analysis that may reuse what the analysis before it kept, and keeps what the next one may reuse.
  * Created by {@link IncrementalDataflow.begin}.
@@ -210,7 +223,8 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
 
 	/** Whether the analysis up to the given state would run the same now: with the same configuration, and reading the same files. */
 	private holds(state: AnalysisAdditions): boolean {
-		return state.config === this.config && state.project === this.ctx.deps.fingerprint() && this.unchangedReads(state.considered);
+		return state.config === this.config && state.project === this.ctx.deps.fingerprint() && state.tolerant === tolerantStatementsOf(this.files, this.ctx) && this.unchangedReads(state.considered)
+			&& (state.answers === undefined || CodeBindings.answersAlike(state.answers, this.ast.idMap, this.ctx));
 	}
 
 	private unchangedReads(considered: AnalysisAdditions['considered']): boolean {
@@ -220,7 +234,7 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
 	private plan(previous: DataflowSnapshot, update: IncrementalUpdateResult): void {
 		const unchanged = IncrementalUpdate.unchanged(update) || IncrementalUpdate.is(update, IncrementalUpdateType.NewFileAtEnd);
 		const added = this.ast.ast.files.slice(previous.files.length, this.initialFiles).map(f => f.root);
-		if(unchanged && previous.final !== undefined && this.holds(previous.final) && !NameBindings.dependsOn(previous.files.map(f => f.root), added, this.ctx.env)) {
+		if(unchanged && previous.final !== undefined && this.holds(previous.final) && !NameBindings.dependsOn([...previous.files, ...previous.final.addedFiles].map(f => f.root), added, this.ctx.env)) {
 			this.reuseFinal = previous.final;
 			this.reuseFrom = previous.files.length;
 			return;
@@ -231,7 +245,7 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
 		}
 		const [before, now] = [previous.files[0], this.files[0]].map(f => f?.root.children ?? []);
 		const changed = [...before.slice(prefix), ...now.slice(prefix), ...added];
-		const usable = previous.checkpoints.filter(c => c.list.count <= prefix && this.holds(c) && !NameBindings.dependsOn(now.slice(0, c.list.count), changed, this.ctx.env));
+		const usable = previous.checkpoints.filter(c => c.list.count <= prefix && this.holds(c) && !NameBindings.dependsOn([...now.slice(0, c.list.count), ...c.addedFiles.map(f => f.root)], changed, this.ctx.env));
 		this.resumeFrom = usable.at(-1);
 		const total = this.ast.ast.files[0].root.children.length;
 		this.carried = usable.filter(c => c !== this.resumeFrom && this.wants(c.list.count, total));
@@ -317,7 +331,9 @@ class IncrementalDataflowSession implements ExpressionListCheckpoints {
 			considered: this.ctx.files.consideredFilesList().slice(this.initialRead).filter(p => !requested?.has(p)).map(p => [p, contentOf(this.ctx, p)] as const),
 			config:     this.config,
 			project:    this.ctx.deps.fingerprint(),
-			loaded:     this.ctx.deps.loadedByCode()
+			tolerant:   tolerantStatementsOf(this.files, this.ctx),
+			loaded:     this.ctx.deps.loadedByCode(),
+			answers:    CodeBindings.answers(ast.idMap)
 		};
 	}
 

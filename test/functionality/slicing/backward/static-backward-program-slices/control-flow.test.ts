@@ -29,9 +29,11 @@ if(y) {
 } else {
   x <- 4
 }
-print(x)`, ['11@x'], `if(y) { if(z) { x <- 3 } else 
-    { x <- 2 } } else 
-{ x <- 4 }
+print(x)`, ['11@x'], `if(y) { 
+        if(z) { x <- 3 } else
+        x <- 2
+    } else 
+x <- 4
 x`);
 
 		// we don't expect to be smart about loops other than repeat at the moment, see https://github.com/flowr-analysis/flowr/issues/804
@@ -290,6 +292,10 @@ describe('Control flow checked against R', withTreeSitter(parser => {
 		['tryCatch dropped around kept call', 'lg <- character()\nf <- function(b) { lg <<- c(lg, "o"); b }\nr <- tryCatch(f(stop("x")), error = function(e) -1)\nprint(lg)'],
 		['tryCatch dropped: realistic resource log', 'attempts <- 0\nflaky <- function(fail_until = 3) {\n  attempts <<- attempts + 1\n  if (attempts < fail_until) stop("transient failure ", attempts)\n  "ok"\n}\nretry <- function(f, times = 5, ...) {\n  last_err <- NULL\n  for (i in seq_len(times)) {\n    res <- tryCatch(f(...), error = function(e) { last_err <<- e; NULL })\n    if (!is.null(res)) return(list(value = res, tries = i))\n  }\n  stop(last_err)\n}\nr1 <- retry(flaky)\ncleanup_log <- character()\nwith_resource <- function(name, body) {\n  cleanup_log <<- c(cleanup_log, paste("open", name))\n  on.exit(cleanup_log <<- c(cleanup_log, paste("close", name)), add = TRUE)\n  body\n}\nv1 <- with_resource("db", 42)\nv2 <- tryCatch(with_resource("file", stop("boom")), error = function(e) -1)\ncat("@@", capture.output(print(cleanup_log)), sep = "\\n")'],
 		['unconditional break dropped (for)', 'for(i in 1:3) { g <- i; break }\nprint(g)'],
+		['loop variable after a break', 'for(i in 1:10) { if(i == 4) break }\nprint(i)'],
+		['loop variable after an unconditional break', 'for(i in 1:10) { break }\nprint(i)'],
+		['loop variable after a break of the inner loop', 'for(i in 1:3) for(j in 1:5) { if(j == 2) break }\nprint(j)'],
+		['loop variable after next and break', 'for(i in 1:10) { if(i < 4) next; break }\nprint(i)'],
 		['unconditional break dropped (repeat, slice never terminates)', 'repeat { g <- 5; break }\nprint(g)'],
 		['constant-true break dropped (repeat, slice never terminates)', 'repeat { g <- 5; if(TRUE) break }\nprint(g)'],
 		['return in tryCatch handler escapes the caller', 'f <- function() { tryCatch(stop("a"), error = function(e) return(1)); 2 }\nprint(f())'],
@@ -492,6 +498,94 @@ describe('Control flow checked against R', withTreeSitter(parser => {
 		];
 		for(const [name, code, dropped] of aliases) {
 			assertSliceMatchesR(parser, name, code, { dropped });
+		}
+	});
+
+	const sliceCases: Readonly<Record<string, readonly (readonly [name: string, code: string, dropped?: string])[]>> = {
+		'A block ending in a jump keeps only the jump': [
+			['stop', 'x <- 1\nif(x > 5) {\n  z <- 3\n  stop()\n}\nprint(x)', 'z <- 3'],
+			['stop in a function', 'f <- function(a) {\n  if(a < 0) {\n    m <- 3\n    stop("neg")\n  }\n  sqrt(a)\n}\nprint(f(4))', 'm <- 3'],
+			['quit', 'x <- 1\nif(x > 0) {\n  z <- 3\n  quit(status = 0)\n}\nprint(x)', 'z <- 3'],
+			['break', 'x <- 1\nfor(i in 1:5) {\n  x <- x * 2\n  if(x > 5) {\n    z <- 3\n    break\n  }\n}\nprint(x)', 'z <- 3'],
+			['next', 's <- 0\nfor(i in 1:5) {\n  if(i %% 2 == 0) {\n    u <- 3\n    next\n  }\n  s <- s + i\n}\nprint(s)', 'u <- 3'],
+			['several jumps', 's <- 0\nfor(i in 1:6) {\n  if(i > 2) {\n    w <- 1\n    if(i == 4) break\n    next\n  }\n  s <- s + i\n}\nprint(s)', 'w <- 1'],
+			['what the loop leaves with', 'x <- 1\nrepeat {\n  if(x > 5) {\n    x <- 100\n    z <- 3\n    break\n  }\n  x <- x + 1\n}\nprint(x)', 'z <- 3']
+		],
+		'A branch kept for what it decides leaves out what it returns': [
+			['last statement', 'b <- 0\nk <- sum(1:2)\nif(k > 0) {\n  b <- 2\n  z <- 7\n}\nprint(b)', 'z <- 7'],
+			['what the last statement reads', 'x <- 1:10\nw <- rev(x)\nn <- 0\nif(length(x) > 3) {\n  n <- length(x)\n  l <- paste(w)\n}\nprint(n)', 'w <- rev(x)'],
+			['every branch', 'b <- 0\nk <- sum(1:2)\nif(k > 5) {\n  z <- 7\n} else if(k > 1) {\n  b <- 2\n  z <- 7\n} else {\n  b <- 9\n  z <- 7\n}\nprint(b)', 'z <- 7'],
+			['within a loop', 's <- 0\nfor(i in 1:4) {\n  if(i > 1) {\n    s <- s + i\n    z <- i\n  }\n}\nprint(s)', 'z <- i'],
+			['blocks of a switch', 'b <- 0\nk <- sum(1:2)\nswitch(k, { z <- 7 }, { z <- 7 }, {\n  b <- 2\n  z <- 7\n})\nprint(b)', 'z <- 7'],
+			['arguments of a switch, printed as written', 'v <- 0\nfor(i in 1:5) switch(as.character(i), "3" = break, v <- v + i)\nprint(i)'],
+			['the value as well', 'b <- 0\nk <- sum(1:2)\nr <- if(k > 0) {\n  b <- 2\n  7\n} else 3\nprint(b + r)'],
+			['a jump of a function called last', 'g <- function(x) if(x < -1) stop("neg")\nf <- function(x) {\n  if(x < 0) {\n    w <- 1\n    g(x)\n  }\n  x\n}\nprint(tryCatch(f(-3), error = function(e) 5))', 'w <- 1'],
+			['no dangling else', 'a <- sum(7)\nb <- sum(0)\ny <- 0\nif(a > 5) {\n  if(b > 1) {\n    y <- 1\n    z <- 7\n  }\n} else {\n  y <- 7\n}\nprint(y)', 'z <- 7'],
+			['function defined in a block', 'o <- function(n) {\n  k <- function(a) a * 2\n  n\n}\nprint(o(3))', 'function(a)'],
+			['function defined in a loop', 's <- 0\nfor(i in 1:3) {\n  h <- function() i\n  s <- s + i\n}\nprint(s)', 'function()']
+		],
+		'What the condition of a loop changes depends on the exits of the loop': [
+			['break', 's <- 0\nwhile({ s <- s + 1; TRUE }) {\n  z <- 3\n  if(s > 4) break\n}\nprint(s)', 'z <- 3'],
+			['break on another variable', 's <- 0\nt <- 0\nwhile((s <- s + 1) < 9) {\n  t <- t + 2\n  if(t > 4) break\n}\nprint(s)'],
+			['return', 's <- 0\ng <- function() {\n  while({ s <<- s + 1; TRUE }) if(s > 4) return(invisible(1))\n}\ng()\nprint(s)'],
+			['break as the whole body', 's <- 0\nwhile({ s <- s + 1; TRUE }) break\nprint(s)'],
+			['break as the whole body of a for loop', 'for(i in 1:3) break\nprint(i)'],
+			['break as the whole body of an inner loop', 's <- 0\nwhile(TRUE) {\n  s <- s + 1\n  while({ s <- s + 1; TRUE }) break\n  if(s > 6) break\n}\nprint(s)'],
+			['next', 's <- 0\nwhile({ s <- s + 1; s < 9 }) if(s %% 2 == 0) next\nprint(s)', 'next']
+		],
+		'What is printed as written keeps what it reads': [
+			['condition of a while', 'k <- 3\ni <- 0\nwhile({ k; i < 2 }) i <- i + 1\nprint(i)'],
+			['what the condition of a while changes', 'i <- 0\nn <- 0\nwhile({ n <- n + 1; i < 2 }) i <- i + 1\nprint(i)'],
+			['condition of an if', 'k <- 3\nr <- 0\nif({ i <- k; r < 4 }) r <- 1\nprint(r)'],
+			['operand of a condition', 'k <- 3\nr <- 0\nif(r < 4 && { i <- k; TRUE }) r <- 1\nprint(r)'],
+			['vector of a for', 'k <- 3\ns <- 0\nfor(i in { k; 1:2 }) s <- s + i\nprint(s)'],
+			['index', 'k <- 3\nx <- c(4, 5)\nprint(x[{ k; 2 }])'],
+			['operand', 'k <- 3\ny <- !{ k; FALSE }\nprint(y)'],
+			['call within an argument', 'a <- 1\nv <- 1\ninvisible(try({\n  b <- a\n  v[3] <- 1\n}))\nprint(v)'],
+			['if within an argument', 'v <- 3\nf <- function(x) x\nb <- f(if(TRUE) { a <- v; 1 })\nprint(b)'],
+			['function handed to an anonymous function', 'k <- 3\ny <- (function(g) g())(function() { z <- k; 2 })\nprint(y)'],
+			['never evaluated argument', 'k <- 3\nf <- function(x) 1\ny <- f(max({ k; 2 }))\nprint(y)', 'k <- 3'],
+			['if within a block', 'v <- 3\nlocal({\n  if(TRUE) { a <- v; b <<- 1 }\n})\nprint(b)', 'a <- v'],
+			['loop within a block', 'v <- 3\nk <- 0\nlocal({\n  while(k < 2) { a <- v; k <<- k + 1 }\n})\nprint(k)', 'a <- v'],
+			['if within a block with a handler', 'v <- 3\nx <- tryCatch({ if(TRUE) { a <- v; 1 } }, error = function(e) 0)\nprint(x)', 'a <- v']
+		]
+	};
+	for(const [topic, cases] of Object.entries(sliceCases)) {
+		describe(topic, () => {
+			for(const [name, code, dropped] of cases) {
+				assertSliceMatchesR(parser, name, code, { dropped });
+			}
+		});
+	}
+
+	describe('An error in an argument is only raised if the argument is evaluated', () => {
+		const fails = 'g <- function(n) if(n > 5) stop("a") else stop("b")\n';
+		for(const [name, code] of [
+			['never evaluated', 'id <- function(x) invisible(5)\nid(g(3))\ny <- 2\nprint(y)'],
+			['evaluated under a condition', 'id <- function(x, d) if(d) x else invisible(1)\nid(g(3), FALSE)\ny <- 2\nprint(y)'],
+			['within a function', 'id <- function(x) 5\ny <- 1\nf <- function() {\n  z <- id(g(3))\n  y <<- 3\n  z\n}\nprint(f() + y)'],
+			['always evaluated', 'id <- function(x) x\ny <- 1\nf <- function() {\n  id(g(3))\n  y <<- 3\n}\ntry(f(), silent = TRUE)\nprint(y)']
+		] as const) {
+			assertSliceMatchesR(parser, name, fails + code);
+		}
+	});
+
+	describe('What is printed means the same', () => {
+		const counter = 'n <- 0\nnxt <- function() { n <<- n + 1; n }\nv <- c(0, 0, 0)\n';
+		const times = '`%o%` <- function(x, y) x * 10\n';
+		for(const [name, code] of [
+			['else after an if without else', 'a <- 1\nx <- 0\nif(a > 0) if(a > 1) x <- 1 else w <- 2 else x <- 3\nprint(x)'],
+			['else after a loop holding an if', 'x <- 0\nif(x > 0) for(i in 1:2) if(i > 1) x <- i else w <- 2 else x <- 3\nprint(x)'],
+			['replacement without its target', counter + 'v[nxt()] <- nxt()\nprint(n)'],
+			['replacement without its target in a loop', counter + 'for(i in 1:2) { v[nxt()] <- nxt() }\nprint(n)'],
+			['replacement with effects in value and index', 'i <- 0\nj <- 0\nv <- c(0, 0)\nv[i <- i + 1] <- { j <- i; 2 }\nprint(c(i, j))'],
+			['unused operand of a user operator', times + 'a <- 5\nb <- a %o% 1\nprint(b)'],
+			['unused operands of a user operator', times + 'a <- 2 * (3 %o% 4)\nprint(a)'],
+			['block operand of a user operator', times + 'a <- 1 %o% { k <- 4; 2 }\nprint(a)'],
+			['named block argument', 'a <- 1\nk <- tryCatch(a, finally = { b <- 3\n k <- a\n k = a })\nprint(k)'],
+			['unnamed block argument', 'a <- 1\nx <- tryCatch({ b <- 3\n k = a }, error = function(e) 0)\nprint(x)']
+		] as const) {
+			assertSliceMatchesR(parser, name, code);
 		}
 	});
 }));

@@ -9,11 +9,10 @@ import { processNextUltimateSummary, summarizeAllUltimateStats } from './second-
 import { writeGraphOutput } from './second-phase/graph';
 import path from 'path';
 import { type CommonSummarizerConfiguration, Summarizer } from '../../util/summarizer';
-import { getAllFiles, readLineByLine, readLineByLineSync } from '../../util/files';
+import { getAllFiles, readLineByLine, readLineByLineSync, removeIfExists } from '../../util/files';
 import { jsonReplacer } from '../../util/json';
 import { ultimateStats2String } from '../stats/print';
 import { DefaultMap } from '../../util/collections/defaultmap';
-import { log } from '../../util/log';
 
 export interface BenchmarkSummarizerConfiguration extends CommonSummarizerConfiguration {
 	/** If given, produce graph data output (e.g., for the benchmark visualization) to the given path */
@@ -32,9 +31,9 @@ export class BenchmarkSummarizer extends Summarizer<UltimateSlicerStats, Benchma
 	}
 
 	public async preparationPhase(): Promise<void> {
-		this.removeIfExists(this.summaryFile());
+		removeIfExists(this.summaryFile());
 
-		this.removeIfExists(this.config.intermediateOutputPath);
+		removeIfExists(this.config.intermediateOutputPath);
 		fs.mkdirSync(this.config.intermediateOutputPath, { recursive: true });
 
 		let fileNum = 0;
@@ -66,7 +65,7 @@ export class BenchmarkSummarizer extends Summarizer<UltimateSlicerStats, Benchma
 	public async summarizePhase(): Promise<UltimateSlicerStats> {
 		this.log(`Summarizing all summaries from ${this.summaryFile()}...`);
 
-		this.removeIfExists(this.config.outputPath);
+		removeIfExists(this.config.outputPath);
 
 		const summaries: UltimateSlicerStats[] = [];
 		readLineByLineSync(this.summaryFile(), (l) => processNextUltimateSummary(l, summaries));
@@ -82,16 +81,6 @@ export class BenchmarkSummarizer extends Summarizer<UltimateSlicerStats, Benchma
 		return ultimate;
 	}
 
-	private removeIfExists(path?: string): void {
-		if(path && fs.existsSync(path)) {
-			this.log(`Removing existing ${path}`);
-			try {
-				fs.rmSync(path, { recursive: true });
-			} catch{
-				log.error('failure in cleanup');
-			}
-		}
-	}
 
 	private summaryFile(): string {
 		return `${this.config.intermediateOutputPath}.json`;

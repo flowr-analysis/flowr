@@ -1,4 +1,4 @@
-import { parseRRegexPattern } from '../../../src/util/r-regex';
+import { parseRRegexPattern, substituteAsR, type RSubstitution } from '../../../src/util/r-regex';
 import { assert, describe, test } from 'vitest';
 
 describe('R Regex Pattern Parsing', () => {
@@ -30,6 +30,32 @@ describe('R Regex Pattern Parsing', () => {
 			const rgx = parseRRegexPattern('a(b');
 			assert.isFalse(rgx.test('a(b'));
 			assert.isFalse(rgx.test(''));
+		});
+	});
+
+	/* each result as R 4.6 gives it, `undefined` for what R does otherwise than JavaScript */
+	describe('substitution', () => {
+		test.each<[pattern: string, replacement: string, text: string, expected: string | undefined, how?: Partial<RSubstitution>]>([
+			['a', 'b', 'banana', 'bbnbnb'],
+			['a', 'b', 'banana', 'bbnana', { all: false }],
+			['A', 'x', 'banana', 'bxnxnx', { ignoreCase: true }],
+			['.', '_', 'a.b', 'a_b', { fixed: true }],
+			['a', '\\1', 'a', '\\1', { fixed: true }],
+			['a', '$&', 'banana', 'b$&n$&n$&'],
+			['(a)(b)', '\\2\\1', 'abab', 'baba'],
+			['(x)?a', '[\\1]', 'a', '[]', { perl: true }],
+			['\\s+', ' ', 'a   b', 'a b'],
+			['[[:punct:]]', 'x', 'a.b_c$d+e', 'axbxcxdxe'],
+			['a.c', '-', 'a\nc', '-'],
+			['[\\d]', 'x', 'a\\d1', undefined],
+			['a|ab', 'x', 'ab', undefined],
+			['a|ab', 'x', 'ab', 'xb', { perl: true }],
+			['b*', '-', 'abc', undefined],
+			['\\w', '-', 'a_é b', undefined],
+			['a', '\\U\\1', 'a', undefined, { perl: true }],
+			['[a', 'x', 'a', undefined]
+		])('%s by %s in %s', (pattern, replacement, text, expected, how = {}) => {
+			assert.strictEqual(substituteAsR(text, pattern, replacement, { all: true, ignoreCase: false, perl: false, fixed: false, ...how }), expected);
 		});
 	});
 });

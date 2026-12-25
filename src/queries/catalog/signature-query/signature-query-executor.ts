@@ -1,3 +1,4 @@
+import { functionOriginsOf } from './function-origin';
 import { RWarnings } from '../../../dataflow/environments/default-builtin-config/warnings';
 import { satisfies as semverSatisfies, validRange } from 'semver';
 import { Ambient } from '../../../dataflow/environments/ambient-effect';
@@ -35,6 +36,7 @@ import { uniqueArray } from '../../../util/collections/arrays';
 import { dottedSplits, matchByPrefixOrSubsequence } from '../../../util/text/strings';
 import { compactRecord } from '../../../util/objects';
 import { baseManualTopicUrl, cranMirrorRepoUrl, cranMirrorSourceUrl, cranPageUrl, rdrrTopicUrl, rSourceRef, rSourceUrl } from '../../../util/r-package-urls';
+import { getOrSet } from '../../../util/collections/defaultmap';
 
 export { cranMirrorSourceUrl, cranPageUrl, rSourceRef, rSourceUrl };
 
@@ -66,8 +68,7 @@ function isMultiVersion(spec: string): boolean {
 /** a version matcher for a spec: glob (`3.*`), semver range (`>=3.0.0`, `3.x`), or an exact version */
 function versionMatcher(spec: string): (v: string) => boolean {
 	if(hasGlob(spec)) {
-		const re = globToRegExp(spec);
-		return v => re.test(v);
+		return nameMatcher(spec);
 	}
 	const range = validRange(spec, { loose: true });
 	if(range !== null) {
@@ -132,17 +133,14 @@ export function helpPageUrl(pkg: BrandedNamespace, fn: BrandedIdentifier, opts: 
 }
 
 /**
- * The `.Rd` help source of a topic *at the queried version*, on the same mirrors the source links use -- unlike
- * {@link helpPageUrl}, which silently answers for the wrong version since rdrr.io only serves a current release.
+ * A file of the package *at the queried version*, on the CRAN mirror at its version tag or the R sources mirror for a base
+ * package -- unlike {@link helpPageUrl}, which silently answers for the wrong version since rdrr.io only serves a current release.
  */
-function manPageUrl(pkg: BrandedNamespace, topic: string, version: string | undefined, opts: DocOrigin): string | undefined {
-	if(!RdrrTopicName.test(topic)) {
-		return undefined;
-	}
+function fileUrl(pkg: BrandedNamespace, version: string | undefined, opts: DocOrigin, file: string, line?: number): string | undefined {
 	if(opts.base) {
-		return rSourceUrl(pkg, version, `man/${topic}.Rd`);
+		return rSourceUrl(pkg, version, file, line);
 	}
-	return opts.cran ? cranMirrorSourceUrl(pkg, version, `man/${topic}.Rd`) : undefined;
+	return opts.cran ? cranMirrorSourceUrl(pkg, version, file, line) : undefined;
 }
 
 /** the doc links for a function: its help topic (else its name), or none when it is proven undocumented (`no-doc`) */
@@ -151,24 +149,13 @@ function docUrlsFor(pkg: BrandedNamespace, fn: DecodedFunction, version: string 
 		return {};
 	}
 	const topic = fn.topic ?? fn.name;
-	return compactRecord({ docUrl: helpPageUrl(pkg, topic, opts), manUrl: manPageUrl(pkg, topic, version, opts) });
-}
-
-/** the source link of a definition: the CRAN mirror at its version tag, or the R sources mirror for a base package */
-function sourceUrlFor(pkg: BrandedNamespace, fn: DecodedFunction, version: string | undefined, opts: DocOrigin): string | undefined {
-	if(!fn.file) {
-		return undefined;
-	}
-	if(opts.base) {
-		return rSourceUrl(pkg, version, fn.file, fn.line);
-	}
-	return opts.cran ? cranMirrorSourceUrl(pkg, version, fn.file, fn.line) : undefined;
+	return compactRecord({ docUrl: helpPageUrl(pkg, topic, opts), manUrl: RdrrTopicName.test(topic) ? fileUrl(pkg, version, opts, `man/${topic}.Rd`) : undefined });
 }
 
 /** the trailing fields shared by every function view: definition location, source link, and documentation links */
 function locationFields(pkg: BrandedNamespace, fn: DecodedFunction, version: string | undefined, opts: DocOrigin) {
 	return {
-		...compactRecord({ file: fn.file, line: fn.line >= 0 ? fn.line : undefined, sourceUrl: sourceUrlFor(pkg, fn, version, opts) }),
+		...compactRecord({ file: fn.file, line: fn.line >= 0 ? fn.line : undefined, sourceUrl: fn.file ? fileUrl(pkg, version, opts, fn.file, fn.line) : undefined }),
 		...docUrlsFor(pkg, fn, version, opts)
 	};
 }
@@ -349,12 +336,7 @@ function signatureCallGraphUrl(src: PackageSignatureSource, pkg: BrandedNamespac
 	const bases = new Set(baseRPackages());
 	const exportsCache = new Map<string, ReadonlySet<BrandedIdentifier>>();
 	function exportsOf(p: BrandedNamespace, v?: string): ReadonlySet<BrandedIdentifier> {
-		const key = `${p}\0${v ?? ''}`;
-		let s = exportsCache.get(key);
-		if(s === undefined) {
-			exportsCache.set(key, s = new Set(src.functions(p, v)?.map(f => f.name) ?? src.lookup(p, v)?.exported ?? []));
-		}
-		return s;
+		return getOrSet(exportsCache, `${p}\0${v ?? ''}`, () => new Set(src.functions(p, v)?.map(f => f.name) ?? src.lookup(p, v)?.exported ?? []));
 	}
 	const attachedDeps = (p: BrandedNamespace, v?: string): BrandedNamespace[] => (src.dependencies(p, v) ?? []).filter(d => d.type === DepType.Depends || d.type === DepType.Imports).map(d => d.name);
 	/** resolve a callee named in `p@v` to its owning `{ owner, name }`, or undefined when no loaded namespace exports it */
@@ -379,12 +361,7 @@ function signatureCallGraphUrl(src: PackageSignatureSource, pkg: BrandedNamespac
 	// each distinct node is keyed by `owner::name`, remembering its owning package (for the subgraph) and short label
 	const nodes = new Map<string, { id: string, owner: BrandedNamespace | undefined, short: BrandedIdentifier }>();
 	function node(owner: BrandedNamespace | undefined, short: BrandedIdentifier): string {
-		const key = owner ? `${owner}::${short}` : short;
-		let n = nodes.get(key);
-		if(n === undefined) {
-			nodes.set(key, n = { id: `n${nodes.size}`, owner, short });
-		}
-		return n.id;
+		return getOrSet(nodes, owner ? `${owner}::${short}` : short, () => ({ id: `n${nodes.size}`, owner, short })).id;
 	}
 	const rootId = node(pkg, root);
 	const edges: string[] = [];
@@ -413,11 +390,7 @@ function signatureCallGraphUrl(src: PackageSignatureSource, pkg: BrandedNamespac
 		if(owner === undefined) {
 			ungrouped.push(`  ${decl}`);
 		} else {
-			let decls = byOwner.get(owner);
-			if(decls === undefined) {
-				byOwner.set(owner, decls = []);
-			}
-			decls.push(`    ${decl}`);
+			getOrSet(byOwner, owner, (): string[] => []).push(`    ${decl}`);
 		}
 	}
 	const subgraphs = [...byOwner].flatMap(([owner, decls]) => [`  subgraph ${owner}`, ...decls, '  end']);
@@ -476,8 +449,8 @@ export function signaturePackageInfo(src: PackageSignatureSource, pkg: BrandedNa
 }
 
 /** a few near matches for a mistyped package/symbol (see {@link matchByPrefixOrSubsequence}), for a friendly hint */
-function suggest(candidates: Iterable<BrandedIdentifier | BrandedNamespace>, query: string, limit = 6): string[] {
-	return matchByPrefixOrSubsequence([...candidates], query).slice(0, limit).map(String);
+function suggest(candidates: Iterable<BrandedIdentifier | BrandedNamespace>, query: string): string[] {
+	return matchByPrefixOrSubsequence([...candidates], query).slice(0, 6).map(String);
 }
 
 /** cap on wildcard-search hits, so a `* *` search cannot exhaust memory */
@@ -528,15 +501,7 @@ function compactMatch(pkg: BrandedNamespace, fn: DecodedFunction, version: strin
 
 /** the versions of a package across every loaded source that holds it (current + history + any mounted extra) */
 function allAvailableVersions(sources: readonly PackageSignatureSource[], pkg: BrandedNamespace): string[] {
-	const set = new Set<string>();
-	for(const s of sources) {
-		if(s.has(pkg)) {
-			for(const v of availableVersions(s, pkg)) {
-				set.add(v);
-			}
-		}
-	}
-	return [...set].sort((a, b) => RVersion.compare(a, b));
+	return uniqueArray(sources.flatMap(s => s.has(pkg) ? availableVersions(s, pkg) : [])).sort((a, b) => RVersion.compare(a, b));
 }
 
 /**
@@ -551,9 +516,10 @@ function sourceForVersion(owning: readonly PackageSignatureSource[], pkg: Brande
 }
 
 /** the message shown when a known package has no release matching the requested version, listing what is available */
-function versionNotFoundMessage(lead: string, avail: readonly string[], base: boolean): string {
+function versionNotFoundMessage(lead: string, owning: readonly PackageSignatureSource[], pkg: BrandedNamespace): string {
+	const avail = allAvailableVersions(owning, pkg);
 	// only nudge towards a full-history bundle when one is *not* already mounted (a single known version)
-	const hint = !base && avail.length <= 1
+	const hint = !owning[0].isBaseR(pkg) && avail.length <= 1
 		? ' Only the latest CRAN version is loaded; download the full history with `:signature download` (or mount one with `:signature add <path>`).'
 		: '';
 	return `${lead}${avail.length ? ` Available: ${avail.join(', ')}.` : ''}${hint}`;
@@ -903,22 +869,21 @@ function withPackage(q: SignatureQuery): SignatureQuery {
 // eslint-disable-next-line @typescript-eslint/require-await -- executor contract returns a Promise; the work is synchronous
 export async function executeSignatureQuery({ analyzer }: BasicQueryData, queries: readonly SignatureQuery[]): Promise<SignatureQueryResult> {
 	const start = Date.now();
-	const q = withPackage(queries[queries.length - 1] ?? { type: 'signature' });
 	const ctx = analyzer.inspectContext();
 	const deps = ctx.deps;
+	const origins = queries.flatMap(({ origins, function: name, packages }) => origins && name !== undefined ? [functionOriginsOf(name, packages, ctx)] : []);
+	const q = withPackage(queries.findLast(q => !q.origins) ?? { type: 'signature' });
 	const builtIns = ctx.env.builtInIndex;
 	const databases: SignatureDatabaseView[] = deps.loadedSignatureDatabases()
 		.map(d => ({ scope: d.scope, version: d.version, date: d.date }));
 	// the plugin's loaded sources (bundled default + $FLOWR_SIGDB + anything added at runtime), so the query
 	// reflects dynamically-mounted sources
 	const sources = deps.signatureSources();
-	const packages = new Set<BrandedNamespace>();
-	for(const s of sources) {
-		for(const n of s.packageNames()) {
-			packages.add(n);
-		}
+	const packages = new Set(sources.flatMap(s => s.packageNames()));
+	const meta = (): SignatureQueryResult => ({ '.meta': { timing: Date.now() - start }, databases, packageCount: packages.size, sourceCount: sources.length, ...(origins.length > 0 && { origins }) });
+	if(queries.length > 0 && queries.every(q => q.origins)) {
+		return meta();
 	}
-	const meta = (): SignatureQueryResult => ({ '.meta': { timing: Date.now() - start }, databases, packageCount: packages.size, sourceCount: sources.length });
 	/* one clean environment for every built-in lookup of this query, as building one is not free */
 	let cleanEnv: REnvironmentInformation | undefined;
 	const env = () => cleanEnv ??= ctx.env.makeCleanEnv();
@@ -948,8 +913,7 @@ export async function executeSignatureQuery({ analyzer }: BasicQueryData, querie
 		if((found.matchCount === 0 || found.packages?.length === 0) && !hasGlob(q.package) && q.version !== undefined) {
 			const owning = sources.filter(s => s.has(q.package as string));
 			if(owning.length > 0) {
-				const avail = allAvailableVersions(owning, q.package);
-				return { ...meta(), message: versionNotFoundMessage(`no release of '${q.package}' matches '${q.version}'.`, avail, owning[0].isBaseR(q.package)) };
+				return { ...meta(), message: versionNotFoundMessage(`no release of '${q.package}' matches '${q.version}'.`, owning, q.package) };
 			}
 		}
 		if(found.matchCount === 0 && q.function !== undefined && (literalFunction || !hasGlob(q.function))) {
@@ -972,8 +936,7 @@ export async function executeSignatureQuery({ analyzer }: BasicQueryData, querie
 	const version = q.version ?? deps.getDependency(q.package)?.resolvedVersion;
 	const src = sourceForVersion(owning, q.package, version);
 	if(q.version !== undefined && src === undefined) {
-		const avail = allAvailableVersions(owning, q.package);
-		return { ...meta(), message: versionNotFoundMessage(`'${q.package}@${q.version}' is not in the loaded database.`, avail, owning[0].isBaseR(q.package)) };
+		return { ...meta(), message: versionNotFoundMessage(`'${q.package}@${q.version}' is not in the loaded database.`, owning, q.package) };
 	}
 	const resolvedSrc = src ?? owning[0];
 	if(q.function) {

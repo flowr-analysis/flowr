@@ -110,13 +110,13 @@ export function summarizeIdsIfTooLong(formatter: OutputFormatter, ids: readonly 
 	if(naive.length <= 20) {
 		return naive;
 	}
-	let acc = '';
-	let i = 0;
-	while(acc.length <= 20) {
-		acc += ids[i++] + ', ';
+	let acc = String(ids[0]);
+	let i = 1;
+	while(i < ids.length && acc.length <= 20) {
+		acc += ', ' + ids[i++];
 	}
 	if(i < ids.length) {
-		acc += '... (see JSON)';
+		acc += ', ... (see JSON)';
 	}
 	return formatter === markdownFormatter ? textWithTooltip(acc, JSON.stringify(ids)) : acc;
 }

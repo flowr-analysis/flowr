@@ -1,7 +1,9 @@
+import { Dataflow } from '../../../dataflow/graph/df-helper';
+import { closure } from '../../../util/fixpoint';
 import type { DependencyInfo } from './dependencies-query-format';
 import { Constant, Unknown } from './dependency-values';
 import { DfgVertex, type DataflowGraphVertexFunctionCall } from '../../../dataflow/graph/vertex';
-import { DfEdge, EdgeType } from '../../../dataflow/graph/edge';
+import { EdgeType } from '../../../dataflow/graph/edge';
 import { Identifier, type BrandedIdentifier } from '../../../dataflow/environments/identifier';
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flowr-analyzer-context';
@@ -41,27 +43,13 @@ function titleOf(call: DataflowGraphVertexFunctionCall, { dataflow, config, form
 /** the plot roots (by id) the value `start` is built from, looking through variables, the calls handing a value on and `last_plot()`, which is part of the plot it returns */
 export function rootsReaching({ dataflow, normalize: ast, memo }: Pick<QueryRun, 'dataflow' | 'normalize' | 'memo'>, start: NodeId, roots: ReadonlySet<NodeId>): NodeId[] {
 	const dfg = dataflow.graph;
-	const found = new Set<NodeId>();
-	const seen = new Set<NodeId>();
-	const todo = [start];
-	for(let id = todo.pop(); id !== undefined; id = todo.pop()) {
-		if(seen.has(id)) {
-			continue;
-		}
-		seen.add(id);
+	return [...closure([start], id => {
 		const vertex = dfg.getVertex(id);
-		if(roots.has(id)) {
-			found.add(id);
+		if(DfgVertex.isFunctionCall(vertex)) {
+			return [...lastPlotRead(id, dataflow), ...roots.has(id) ? [] : handedOn(dataflow, ast, vertex, memo)];
 		}
-		if(DfgVertex.isUse(vertex)) {
-			todo.push(...dfg.edgesFrom(id).entries().filter(([, e]) => DfEdge.includesType(e, EdgeType.Reads)).map(([to]) => to));
-		} else if(DfgVertex.isVariableDefinition(vertex)) {
-			todo.push(...dfg.edgesFrom(id).entries().filter(([, e]) => DfEdge.includesType(e, EdgeType.DefinedBy)).map(([to]) => to));
-		} else if(DfgVertex.isFunctionCall(vertex)) {
-			todo.push(...lastPlotRead(id, dataflow), ...roots.has(id) ? [] : handedOn(dataflow, ast, vertex, memo));
-		}
-	}
-	return [...found];
+		return DfgVertex.isUse(vertex) ? Dataflow.targetsOf(dfg, id, EdgeType.Reads) : DfgVertex.isVariableDefinition(vertex) ? Dataflow.targetsOf(dfg, id, EdgeType.DefinedBy) : [];
+	})].filter(id => roots.has(id));
 }
 
 /**

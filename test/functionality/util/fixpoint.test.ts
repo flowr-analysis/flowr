@@ -117,6 +117,15 @@ describe('Fixpoint', () => {
 			assert.strictEqual(asked.filter(n => n === 'c').length, 4);
 		});
 
+		test.each([
+			['chain', 5000, { n4999: ['end'] }, true],
+			['cycle', 5000, { n4999: ['n0'] }, false],
+			['short cycle at the end of a chain', 5000, { n4999: ['n4900'] }, true]
+		] as const)('needs no deep stack for a long %s', (_, length, last: Graph, expected) => {
+			const { solver } = allEnd({ ...Object.fromEntries(Array.from({ length }, (_, i) => [`n${i}`, [`n${i + 1}`]])), ...last });
+			assert.strictEqual(solver.of('n0'), expected);
+		});
+
 		test('gives up once the rounds are spent', () => {
 			let n = 0;
 			const solver = new DemandSolver<string, number>({

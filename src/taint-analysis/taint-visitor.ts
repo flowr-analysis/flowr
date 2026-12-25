@@ -1,21 +1,33 @@
-import type { AnyAbstractDomain } from '../abstract-interpretation/domains/abstract-domain';
-import { AbstractInterpreter, type AbsintVisitorConfiguration, type DomainSemantics } from '../abstract-interpretation/absint-inference';
+import { AbstractDomain, type AnyAbstractDomain } from '../abstract-interpretation/domains/abstract-domain';
+import { AbstractInterpreter, AppliesFunction, type AbsintVisitorConfiguration, type DomainSemantics } from '../abstract-interpretation/absint-inference';
 import type { AbsintContext, AbstractSemantics } from '../abstract-interpretation/abstract-semantics';
 import type { AbstractProduct, ProductReduction } from '../abstract-interpretation/domains/partial-product-domain';
 import type { StateDomain } from '../abstract-interpretation/domains/state-domain';
 import { resolveFnCallToTaint } from './taint-resolve';
-import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
-import type { DataflowGraphVertexFunctionCall } from '../dataflow/graph/vertex';
+import { DfgVertex, type DataflowGraphVertexArgument, type DataflowGraphVertexFunctionCall } from '../dataflow/graph/vertex';
+import type { MultiValueStateDomain } from '../abstract-interpretation/domains/multi-value-state-domain';
+import { getFunctionArgument, getVertexArguments } from '../abstract-interpretation/data-frame/arguments';
+import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
+import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
+import { EdgeType } from '../dataflow/graph/edge';
+import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { VariableResolve } from '../config';
+import type { ResolveInfo } from '../dataflow/eval/resolve/alias-tracking';
+import { isNotUndefined } from '../util/assert';
 import type { FnCallHookInfo } from './builder/taint-analysis';
-import { RFunctionCall } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { EmptyArgument, RFunctionCall } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RBinaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RUnaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-unary-op';
 import { RAccess } from '../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RSymbol } from '../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
-import { Identifier } from '../dataflow/environments/identifier';
+import { type BrandedIdentifier, Identifier } from '../dataflow/environments/identifier';
+import { REnvironment } from '../dataflow/environments/environment';
+import { Dataflow } from '../dataflow/graph/df-helper';
+import { FunctionArgument, type DataflowGraph } from '../dataflow/graph/graph';
+import { isBaseRPackage } from '../util/r-base-packages';
 import type { RNode } from '../r-bridge/lang-4.x/ast/model/model';
 import type { ParentInformation } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
-import type { TaintMapper } from './taint-mapping';
+import type { TaintMapper, TaintParameterLocation } from './taint-mapping';
 import type { TaintProvenanceTracker } from './provenance/taint-provenance-tracker';
 
 /**
@@ -39,6 +51,19 @@ export function isTaintableCallNode(node: RNode<ParentInformation> | undefined):
 /** The name mappings of a call are looked up by: the called function, or `$method` for a method call `obj$method(...)` */
 export function taintCallName(call: DataflowGraphVertexFunctionCall, node: RNode<ParentInformation> | undefined): Identifier {
 	return methodName(node) ?? call.name;
+}
+
+/** Whether a mapping can mean the call: a call without namespace which resolves to base R is none of another package's */
+export function isCallOfMapped(mapped: Identifier, call: DataflowGraphVertexFunctionCall, graph: DataflowGraph): boolean {
+	const pkg = Identifier.getNamespace(mapped);
+	if(pkg === undefined || isBaseRPackage(pkg) || Identifier.getNamespace(call.name) !== undefined
+		/* without a package database an attached package's export looks like the base one */
+		|| (call.environment !== undefined && REnvironment.attachedPackages(call.environment.current).has(pkg))) {
+		return true;
+	}
+	const qualified = Dataflow.qualify(call.id, graph);
+	const from = qualified === undefined ? undefined : Identifier.getNamespace(qualified);
+	return from === undefined || !isBaseRPackage(from);
 }
 
 /**
@@ -86,17 +111,75 @@ export interface TaintComponent<Domain extends AnyAbstractDomain = AnyAbstractDo
 	readonly mapper: TaintMapper<Domain>;
 }
 
+/** The applying calls which hand back what they select from their data instead of what the function returns, `Position` only an index */
+const Selecting: ReadonlyMap<BrandedIdentifier, readonly TaintParameterLocation[]> = new Map([
+	['Filter', [{ pos: 1, name: 'x' }]],
+	['Find', [{ pos: 1, name: 'x' }, { pos: 3, name: 'nomatch' }]],
+	['Position', []]
+]);
+
+function selectedBy(call: DataflowGraphVertexFunctionCall): readonly TaintParameterLocation[] | undefined {
+	return DfgVertex.hasAnyOrigin(call, AppliesFunction) ? Selecting.get(Identifier.getName(call.name)) : undefined;
+}
+
+/** The built-ins (not ones of the program) a call applies to its data, e.g. `sqrt` in `sapply(x, sqrt)` */
+function appliedBuiltIns(call: DataflowGraphVertexFunctionCall, graph: DataflowGraph): DataflowGraphVertexFunctionCall[] {
+	return call.args.map(arg => {
+		const node = arg === EmptyArgument ? undefined : graph.idMap?.get(arg.nodeId);
+		const value = RArgument.isWithValue(node) ? node.value : node;
+		if(!RSymbol.is(value) && !RString.is(value)) {
+			return undefined;
+		}
+		const vertex = graph.getVertex(value.info.id);
+		const targets = Dataflow.targetsOf(graph, value.info.id, EdgeType.Reads | EdgeType.Calls);
+		return DfgVertex.isFunctionCall(vertex) && targets.length > 0 && targets.every(NodeId.isBuiltIn) ? vertex : undefined;
+	}).filter(isNotUndefined);
+}
+
+function appliedTaint<Domain extends AnyAbstractDomain>(call: DataflowGraphVertexFunctionCall, { domain, mapper }: TaintComponent<Domain>, ctx: AbsintContext<StateDomain<Domain>>): Domain {
+	const projectArg = (id: NodeId): Domain | undefined => ctx.getAbstractValue(id);
+	const join = (values: (Domain | undefined)[]): Domain =>
+		values.length > 0 && values.every(isNotUndefined) ? AbstractDomain.joinAll(values) : domain.top();
+	const selected = selectedBy(call);
+	if(selected !== undefined && ctx.dfg.idMap !== undefined) {
+		const args = getVertexArguments(call, ctx.dfg.idMap);
+		const info: ResolveInfo = { graph: ctx.dfg, idMap: ctx.dfg.idMap, full: true, resolve: VariableResolve.Alias, ctx: ctx.context };
+		return join(selected.map(location => getFunctionArgument(args, location, info))
+			.filter(isNotUndefined)
+			.map(arg => arg === EmptyArgument || arg.value === undefined ? undefined : projectArg(arg.value.info.id)));
+	}
+	const applied = appliedBuiltIns(call, ctx.dfg);
+	const returned = Dataflow.targetsOf(ctx.dfg, call.id, EdgeType.Returns);
+	/* what a fold like `Reduce` returns besides the function are the data it combines, or hands back if there is only one */
+	const folded = returned.filter(id => !applied.some(fn => fn.id === id));
+	const data = folded.length > 0 ? join(folded.map(projectArg)) : undefined;
+	/* a fold hands the function what the call is worth so far */
+	const project = (id: NodeId): Domain | undefined => id === call.id ? data : projectArg(id);
+	/* `do.call(f, args)` hands `f` what `args` holds, which is unknown unless the list is written out */
+	const passed = new Set(call.args.map(FunctionArgument.getReference));
+	const unwritten = applied.some(fn => returned.includes(fn.id) && fn.args.some(arg => passed.has(FunctionArgument.getReference(arg))));
+	const results = unwritten ? [] : applied.map(fn => {
+		const mappings = mapper.getMappings(fn.name).filter(m => isCallOfMapped(m.identifier, fn, ctx.dfg));
+		return resolveFnCallToTaint(fn, mappings, domain, project, ctx.dfg, ctx.context).value;
+	});
+	return join(results.length > 0 && data !== undefined ? [...results, data] : results);
+}
+
 /** The abstract semantics of a taint component: every taintable call gets the taint its mappings resolve to. */
-function taintSemantics<Domain extends AnyAbstractDomain>({ name: component, domain, mapper }: TaintComponent<Domain>, fnCallHook?: TaintVisitorHook, provenance?: TaintProvenanceTracker): AbstractSemantics<StateDomain<Domain>> {
+function taintSemantics<Domain extends AnyAbstractDomain>(taint: TaintComponent<Domain>, fnCallHook?: TaintVisitorHook, provenance?: TaintProvenanceTracker): AbstractSemantics<StateDomain<Domain>> {
+	const { name: component, domain, mapper } = taint;
 	function handleCall(state: StateDomain<Domain>, call: DataflowGraphVertexFunctionCall, ctx: AbsintContext<StateDomain<Domain>>, explicitOnly: boolean): void {
 		const node = ctx.getAstNode(call.id);
 		const name = taintCallName(call, node);
-		const mappings = mapper.getMappings(name);
+		const mappings = mapper.getMappings(name).filter(m => isCallOfMapped(m.identifier, call, ctx.dfg));
 		if(!isTaintableCallNode(node) || ((explicitOnly || name !== call.name || RSymbol.is(node)) && !mappings.some(m => m.category === undefined))) {
 			return;
 		}
 		const projectArg = (id: NodeId): Domain | undefined => ctx.getAbstractValue(id);
-		const resolved = resolveFnCallToTaint(call, mappings, domain, projectArg, ctx.dfg, ctx.context);
+		let resolved = resolveFnCallToTaint(call, mappings, domain, projectArg, ctx.dfg, ctx.context);
+		if(mappings.length === 0 && DfgVertex.hasAnyOrigin(call, AppliesFunction)) {
+			resolved = { ...resolved, value: appliedTaint(call, taint, ctx) };
+		}
 		const { value, role, category } = resolved;
 		state.set(call.id, value);
 		provenance?.record(call, resolved, component);
@@ -146,5 +229,14 @@ export class TaintInterpreter extends AbstractInterpreter<TaintProduct> {
 	/* taint flows through environment-changing calls as well, so they do not discard what is known */
 	protected override isUnsupportedFunctionCall(_nodeId: NodeId): boolean {
 		return false;
+	}
+
+	protected override sharesValueWithElements(): boolean {
+		return true;
+	}
+
+	protected override returnedByApplied(call: DataflowGraphVertexArgument | undefined, state: MultiValueStateDomain<Partial<TaintProduct>>): MultiValueStateDomain<Partial<TaintProduct>> | undefined {
+		/* the value of the semantics stands for the selecting ones, whatever their predicate returns */
+		return DfgVertex.isFunctionCall(call) && selectedBy(call) !== undefined ? undefined : super.returnedByApplied(call, state);
 	}
 }

@@ -2,6 +2,7 @@ import { assert, describe, test } from 'vitest';
 import { withTreeSitter } from '../_helper/shell';
 import { runQuery } from '../_helper/query';
 import { label } from '../_helper/label';
+import { FlowrAnalyzerBuilder } from '../../../src/project/flowr-analyzer-builder';
 import { SupportedQueries } from '../../../src/queries/query';
 
 describe('Provenance Query', withTreeSitter(parser => {
@@ -15,4 +16,10 @@ describe('Provenance Query', withTreeSitter(parser => {
 			assert.strictEqual(result.results['3@x'].includes(0), !restrictFdef, JSON.stringify(result.results));
 		});
 	}
+	test(label('queries of one criterion that differ in their options keep an answer each', ['function-definitions', 'name-normal'], ['other']), async() => {
+		const analyzer = await new FlowrAnalyzerBuilder().setParser(parser).build();
+		analyzer.addRequest(code);
+		const { provenance } = await analyzer.query([true, false].map(restrictFdef => ({ type: 'provenance', criterion: '3@x', restrictFdef })));
+		assert.sameMembers(Object.values(provenance.results).map(ids => ids.includes(0)), [true, false]);
+	});
 }));

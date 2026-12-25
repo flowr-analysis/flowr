@@ -170,6 +170,10 @@ describe('Lockfile versions', () => {
 		assert.sameDeepMembers(got, [['R6', '2.5.1'], ['cli', '3.6.4']]);
 	});
 
+	test(label('renv.lock contributes its R version', ['version-manager-renv'], ['other']), () => {
+		assert.strictEqual(ctxWith('renv.lock', renvLock).meta.getRVersion(), '4.4.1');
+	});
+
 	test(label('packrat.lock pins every package', ['version-manager-packrat'], ['other']), () => {
 		const ctx = ctxWith('packrat.lock', packratLock);
 		const got = ctx.deps.getDependencies().map(d => [String(d.name), d.versionConstraints[0]?.raw]);

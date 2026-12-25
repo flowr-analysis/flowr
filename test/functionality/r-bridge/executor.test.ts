@@ -27,6 +27,12 @@ describe('RShellExecutor', function() {
 });
 
 describe('TreeSitterExecutor', () => {
+	test('parsing with a closed parser names the problem', () => {
+		const ts = new TreeSitterExecutor();
+		ts.close();
+		assert.throws(() => ts.parseCode('x <- 1'), 'closed');
+	});
+
 	test('query() frees the WASM-backed query it compiles from a string', () => {
 		const ts = new TreeSitterExecutor();
 		const ctx = new FlowrAnalyzerContext(FlowrConfig.default());

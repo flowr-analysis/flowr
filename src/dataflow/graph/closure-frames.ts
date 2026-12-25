@@ -5,7 +5,11 @@ import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { RSymbol } from '../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { REnvironment, type REnvironmentInformation } from '../environments/environment';
 import { anyRemovalMarker, removalMarkerOf } from '../environments/removal-marker';
-import { type BrandedIdentifier, hasEnvState, Identifier, type IdentifierDefinition, type InGraphIdentifierDefinition } from '../environments/identifier';
+import { type BrandedIdentifier, hasEnvState, Identifier, type IdentifierDefinition, type InGraphIdentifierDefinition, isInGraphDefinition } from '../environments/identifier';
+import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RAccess } from '../../r-bridge/lang-4.x/ast/model/nodes/r-access';
+import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
+import { accessedFieldName } from '../internal/linker';
 import { Resolve } from '../environments/resolve-helper';
 import { DfEdge, EdgeType } from './edge';
 import type { DataflowGraph } from './graph';
@@ -42,20 +46,25 @@ export interface FrameReads {
 	readonly replaced: ReadonlySet<NodeId>
 }
 
+/** A definition holding a closure, or the environment binding it, with the frame of the closure if it is tracked. */
+export interface FrameHolder {
+	readonly def:   IdentifierDefinition
+	readonly frame: REnvironmentInformation | undefined
+}
+
 const NoWrites: FrameWrites = { ids: new Set(), writers: new Set(), definite: false, entries: [] };
 
 /** The frame a closure holds (`environment(g)`) is the one the call creating it ran in, so writes into it reach only the calls of that very closure: they are tracked on the variables holding it (see {@link InGraphIdentifierDefinition#closureFrame}). */
 export const ClosureFrames = {
-	/** What the frames of the closures `holder` holds in `environment` bind to `name`. */
-	writesOf(this: void, holder: Identifier, environment: REnvironmentInformation, name: BrandedIdentifier, closure: NodeId, graph: DataflowGraph): FrameWrites {
-		const holders = Resolve.byName(holder, environment) ?? [];
+	/** What was written to `name` into the frames `holders` of the closure `closure` tracked in `environment`, besides what the function making it bound itself. */
+	writesOf(this: void, holders: readonly FrameHolder[], environment: REnvironmentInformation, name: BrandedIdentifier, closure: NodeId, graph: DataflowGraph): FrameWrites {
+		const maker = graph.idMap === undefined ? undefined : RNode.strictlyEnclosingFunction(closure, graph.idMap);
 		const ids = new Set<NodeId>();
 		const writers = new Set<NodeId>();
 		const entries: FrameWrite[] = [];
 		let definite = holders.length > 0;
-		for(const def of holders as readonly InGraphIdentifierDefinition[]) {
-			const frame = def.closureFrame === true && hasEnvState(def) ? def.envState : undefined;
-			const written = frame?.current.lookup(name) ?? [];
+		for(const { frame } of holders) {
+			const written = frame?.current.lookup(name)?.filter(w => isInGraphDefinition(w) && !madeBy(w.definedAt, maker, graph)) ?? [];
 			const removals = frame === undefined || !anyRemovalMarker(name) ? [] : frame.current.memory.get(removalMarkerOf(name)) ?? [];
 			for(const w of written) {
 				ids.add(w.nodeId);
@@ -74,10 +83,28 @@ export const ClosureFrames = {
 		}
 		return writers.size === 0 ? NoWrites : { ids, writers, definite, entries };
 	},
+	/** The variables the call `call` finds the closure `closure` by, each with the frame it tracks for it: that of `environment(g)` for `g()`, and for `e$g()` the environment `e` holds if `g` was created in it. */
+	holdersAt(this: void, graph: DataflowGraph, call: NodeId, closure: NodeId, environment: REnvironmentInformation): readonly FrameHolder[] {
+		const idMap = graph.idMap;
+		const vertex = graph.getVertex(call);
+		const node = idMap?.get(call);
+		const called = RFunctionCall.isUnnamed(node) ? node.calledFunction : undefined;
+		if(idMap !== undefined && RAccess.is(called) && RSymbol.is(called.accessed)) {
+			const maker = RNode.strictlyEnclosingFunction(closure, idMap);
+			const field = accessedFieldName(RArgument.valueOf(called.access[0]), RAccess.isNamed(called));
+			return (Resolve.byName(called.accessed.content, environment) ?? []).map(def => {
+				const state = hasEnvState(def) ? def.envState : undefined;
+				const createdIn = maker !== undefined && state?.current.closure === maker
+					|| field !== undefined && state?.current.lookup(field)?.some(f => (f as InGraphIdentifierDefinition).closureFrame === true) === true;
+				return { def, frame: createdIn ? state : undefined };
+			});
+		}
+		return DfgVertex.isFunctionCall(vertex) ? (Resolve.byName(vertex.name, environment) ?? []).map(def => ({ def, frame: hasEnvState(def) && def.closureFrame === true ? def.envState : undefined })) : [];
+	},
 	/** What the frame of the closure `closure` the call `call` runs binds to `name`, where it is called. */
 	writesAt(this: void, graph: DataflowGraph, call: NodeId, name: BrandedIdentifier, closure: NodeId): FrameWrites {
 		const vertex = graph.getVertex(call);
-		return DfgVertex.isFunctionCall(vertex) && vertex.environment !== undefined ? ClosureFrames.writesOf(vertex.name, vertex.environment, name, closure, graph) : NoWrites;
+		return DfgVertex.isFunctionCall(vertex) && vertex.environment !== undefined ? ClosureFrames.writesOf(ClosureFrames.holdersAt(graph, call, closure, vertex.environment), vertex.environment, name, closure, graph) : NoWrites;
 	},
 	/** The call context `context` extended by the closures `call` runs whose frames some of their calls see written. */
 	contextOf(this: void, graph: DataflowGraph, call: NodeId, context: CallContext | undefined): ReadonlyMap<NodeId, NodeId> | undefined {
@@ -121,7 +148,7 @@ export const ClosureFrames = {
 			return undefined;
 		}
 		/* a binding in the body is no frame of the closure */
-		if(graph.edgesFrom(read).keys().some(t => enclosedBy(t, closure, idMap))) {
+		if(graph.edgesFrom(read).keys().some(t => RNode.isWithin(t, closure, idMap))) {
 			return undefined;
 		}
 		const name = Identifier.getName(node.content);
@@ -245,17 +272,18 @@ function boundAround(closure: NodeId, graph: DataflowGraph, environment: REnviro
 	return Resolve.byName(name, REnvironment.visibleTo(1, environment));
 }
 
+/** Whether the function `maker` itself made `id`, so every call of it does. */
+function madeBy(id: NodeId, maker: NodeId | undefined, graph: DataflowGraph): boolean {
+	return maker !== undefined && graph.idMap !== undefined && RNode.isWithin(id, maker, graph.idMap);
+}
+
 function isFramed(graph: DataflowGraph, id: NodeId): boolean {
 	const vertex = graph.getVertex(id);
 	return DfgVertex.isFunctionDefinition(vertex) && vertex.framed === true;
 }
 
-function enclosedBy(id: NodeId, fn: NodeId, idMap: AstIdMap): boolean {
-	return RNode.findEnclosing(id, idMap, n => n.info.id === fn) !== undefined;
-}
-
 /** Whether the frame of the closure `closure` shadows the binding `target`, made in the scope it was created in or one around it. */
 function shadowedBy(target: NodeId, closure: NodeId, idMap: AstIdMap): boolean {
 	const scope = RNode.strictlyEnclosingFunction(target, idMap);
-	return scope === undefined || (scope !== closure && enclosedBy(closure, scope, idMap));
+	return scope === undefined || (scope !== closure && RNode.isWithin(closure, scope, idMap));
 }

@@ -54,6 +54,10 @@ export const RArgument = {
 	isNamed<Info = NoInfo>(this: void, node: RNode<Info> | typeof EmptyArgument | undefined): node is RArgument<Info> & { name: RSymbol<Info, BrandedIdentifier> } {
 		return node !== EmptyArgument && RArgument.is(node) && node.name !== undefined;
 	},
+	/** The name the argument is given by, `undefined` if it is unnamed or empty. */
+	getName<Info = NoInfo>(this: void, node: RNode<Info> | typeof EmptyArgument | undefined): BrandedIdentifier | undefined {
+		return RArgument.isNamed(node) ? node.name.content : undefined;
+	},
 	/** Type guard for unnamed arguments, i.e. arguments without a name. */
 	isUnnamed<Info = NoInfo>(this: void, node: RNode<Info> | typeof EmptyArgument | undefined): node is RUnnamedArgument<Info> {
 		return node !== EmptyArgument && RArgument.is(node) && node.name === undefined && node.value !== undefined;
@@ -92,7 +96,7 @@ export const RArgument = {
 		return id === undefined ? undefined : args.filter(RArgument.isNotEmpty).find(arg => arg.info.id === id);
 	},
 	/** Retrieve the value of the argument with the given id from the list of arguments. */
-	getValue<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], id: NodeId | undefined): RNode<OtherInfo> | undefined {
+	getValue<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], id: NodeId | undefined): RNode<OtherInfo & ParentInformation> | undefined {
 		return RArgument.getWithId(args, id)?.value;
 	}
 } as const;

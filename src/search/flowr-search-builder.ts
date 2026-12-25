@@ -76,8 +76,8 @@ export const FlowrSearchGenerator = {
 	 */
 	get(filter: FlowrSearchGetFilter): FlowrSearchBuilder<'get'> {
 		guard(!filter.nameIsRegex || filter.name, 'If nameIsRegex is set, a name should be provided');
-		guard(!filter.line || filter.line !== 0, 'If line is set, it must be different from 0 as there is no 0 line');
-		guard(!filter.column || filter.column > 0, 'If column is set, it must be greater than 0, but was ' + filter.column);
+		guard(filter.line !== 0, 'If line is set, it must be different from 0 as there is no 0 line');
+		guard(filter.column === undefined || filter.column > 0, 'If column is set, it must be greater than 0, but was ' + filter.column);
 		return new FlowrSearchBuilder({ type: 'generator', name: 'get', args: { filter } });
 	},
 	/**

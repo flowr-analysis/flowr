@@ -1,11 +1,11 @@
 import { analyzeNotebook } from '../../notebook/cell-order';
 import { BuiltInProcName } from '../../dataflow/environments/built-in-proc-name';
 import { DfgVertex, VertexType } from '../../dataflow/graph/vertex';
-import { UnknownSideEffect, type DataflowGraph } from '../../dataflow/graph/graph';
+import { FunctionArgument, UnknownSideEffect, type DataflowGraph } from '../../dataflow/graph/graph';
 import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../../dataflow/environments/identifier';
 import { builtInOf, callsBuiltIn, namesWith } from '../linter-util';
 import { SemanticCallTag } from '../../dataflow/environments/built-in-props';
-import type { BuiltInIndex } from '../../dataflow/environments/query-fn-props';
+import { type BuiltInIndex, callFnProps } from '../../dataflow/environments/query-fn-props';
 import { Q } from '../../search/flowr-search-builder';
 import { F } from '../../search/flowr-search-filters';
 import { isNotUndefined } from '../../util/assert';
@@ -23,6 +23,7 @@ import { collectScopeDefinedNames, isDefinedInEnclosingScope, isInstalledResourc
 import { getArgumentStringValue } from '../../dataflow/eval/resolve/resolve-argument';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 import { Dataflow } from '../../dataflow/graph/df-helper';
+import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { RSymbol } from '../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 
 /** whether the flagged symbol is used in a function-call position or as a plain variable */
@@ -130,9 +131,12 @@ function assignedNames(graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext):
 	return names;
 }
 
+/** the lookups which do not fail for a name that is not bound */
+const AsksForName = [SemanticCallTag.AsksExistence, SemanticCallTag.GetsIfPresent] as const;
+
 /** calls that load or attach a package; an unresolved one means we cannot enumerate all exports in scope */
 function libraryLoadFunctions(index: BuiltInIndex): ReadonlySet<BrandedIdentifier> {
-	return new Set([...namesWith(index, SemanticCallTag.LoadsPackage), ...namesWith(index, SemanticCallTag.AttachesPackage)]);
+	return namesWith(index, SemanticCallTag.LoadsPackage).union(namesWith(index, SemanticCallTag.AttachesPackage));
 }
 
 /** test frameworks whose namespace a test file runs under implicitly (e.g. `tests/testthat/test-*.R` sees testthat's exports without a `library()`) */
@@ -206,7 +210,7 @@ export const UNDEFINED_SYMBOL = {
 		const loadedNames = new Set<BrandedNamespace>(loadedPackages.map(p => p.name));
 		/* the database records no data sets, which a loaded package makes available as lazy data */
 		const isDatasetOfLoadedPackage = (name: BrandedIdentifier): boolean => datasetShape(name, undefined, pkg => loadedNames.has(pkg)) !== undefined;
-		const isExportedByLoadedPackage = memoize((name: BrandedIdentifier): boolean => loadedPackages.some(p => p.has(name)) || isDatasetOfLoadedPackage(name) || [...importedByLoaded].some(p => exportsOf(p).has(name)));
+		const isExportedByLoadedPackage = memoize((name: BrandedIdentifier): boolean => loadedPackages.some(p => p.has(name)) || isDatasetOfLoadedPackage(name) || importedByLoaded.values().some(p => exportsOf(p).has(name)));
 
 		// hint an unloaded package that exports `name` (e.g. `ggplot` -> `ggplot2`), from the package database
 		const attached = new Set(AttachedBasePackages);
@@ -262,6 +266,15 @@ export const UNDEFINED_SYMBOL = {
 			return { certainty: LintingResultCertainty.Uncertain, name, kind, involvedId: id, loc, ...(availableInPackages.length > 0 ? { availableInPackages } : {}) } satisfies UndefinedSymbolResult;
 		}
 
+		/** whether a lookup asks for the name only if it is there, as `exists("x")` and `get0("x")` do */
+		function isOnlyAskedFor(id: NodeId): boolean {
+			return graph.edgesTo(id).keys().some(by => {
+				const call = graph.getVertex(by);
+				return DfgVertex.isFunctionCall(call) && DfgVertex.hasOrigin(call, BuiltInProcName.Get)
+					&& (call.args.some(a => FunctionArgument.hasName(a, 'ifnotfound')) || AsksForName.some(t => callFnProps(by, graph)?.tags?.includes(t)));
+			});
+		}
+
 		/** the symbol to check if the config asks for it: a called function, or a plain symbol read */
 		function symbolOf(node: RNodeWithParent): [UndefinedSymbolKind, Identifier] | undefined {
 			const vtx = graph.getVertex(node.info.id);
@@ -269,7 +282,7 @@ export const UNDEFINED_SYMBOL = {
 				return !DfgVertex.hasOrigin(vtx, BuiltInProcName.Unnamed) && config.checkFunctions ? ['function', vtx.name] : undefined;
 			}
 			const plainSymbol = RSymbol.is(node) && node.lexeme !== '...' && node.lexeme !== undefined;
-			return DfgVertex.isUse(vtx) && config.checkVariables && plainSymbol ? ['variable', node.content] : undefined;
+			return DfgVertex.isUse(vtx) && config.checkVariables && plainSymbol && !(vtx.constantFallback && isOnlyAskedFor(vtx.id)) ? ['variable', node.content] : undefined;
 		}
 
 		const results = elements.getElements().map(({ node }) => {

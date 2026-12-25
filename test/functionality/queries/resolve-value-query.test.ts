@@ -40,6 +40,8 @@ describe('Resolve Value Query', withTreeSitter(parser => {
 		});
 	}
 
+	const integer = (n: number) => intervalFromValues(getScalarFromInteger(n, true));
+
 	testQuery('Single dataflow', 'x <- 1', ['1@x'], [[setFrom(intervalFrom(1, 1))]]);
 	testQuery('A vector literal is not bottom', 'vec <- c(1, 2)', ['1@vec'], [[setFrom(vectorFrom([intervalFrom(1, 1), intervalFrom(2, 2)]))]]);
 	testQuery('Intermediary', 'x <- 1\ny <- x\nprint(y)', ['3@y'], [[setFrom(intervalFrom(1, 1))]]);
@@ -103,14 +105,32 @@ describe('Resolve Value Query', withTreeSitter(parser => {
 		testQuery('Call with the argument overrides the default', 'f <- function(x=42) {\nprint(x)}\nf(1)', ['2@x'], [[setFrom(intervalFrom(1, 1))]]);
 	});
 
+	/* checked in R */
+	describe('Types of numbers', () => {
+		for(const [code, value] of [['7', 7], ['7 %/% 2', 3], ['7 %% -2', -1], ['2 ** 3', 8], ['round(2.5 * 3)', 8], ['signif(123456, 2)', 120000], ['-2L^2', -4], ['4L / 2L', 2], ['1L + 1', 2], ['(1:3 / 2)[2]', 1],
+			['sign(-2L)', -1], ['2147483647 + 1', 2147483648], ['c(1, TRUE)[2]', 1], ['c(1L, 2)[1]', 1], ['c(NULL, 1, 2)[2]', 2], ['c(1, NULL, 3)[2]', 3]] as const) {
+			testQuery(`${code} is a double`, `x <- ${code}`, ['1@x'], [[setFrom(intervalFrom(value))]]);
+		}
+		for(const [code, value] of [['7L', 7], ['7L %/% 2L', 3], ['1L + TRUE', 2], ['-TRUE', -1], ['abs(-3L)', 3], ['bitwAnd(5, 3)', 1], ['nchar("ab")', 2], ['c(FALSE, 1L)[1]', 0]] as const) {
+			testQuery(`${code} is an integer`, `x <- ${code}`, ['1@x'], [[setFrom(integer(value))]]);
+		}
+		testQuery('an integer out of range', 'x <- 2147483647L + 1L', ['1@x'], [[Top]]);
+		testQuery('logicals next to a string', 'x <- c(TRUE, "a")[1]', ['1@x'], [[setFrom(stringFrom('TRUE'))]]);
+		testQuery('numbers next to a string', 'x <- c("a", c(1, TRUE))[3]', ['1@x'], [[setFrom(stringFrom('1'))]]);
+		testQuery('a number R writes in its own way', 'x <- c("a", 100000)[2]', ['1@x'], [[setFrom(stringFrom('1e+05'))]]);
+		testQuery('a number written as an option says', 'options(scipen = 999)\nx <- c("a", 100000)[2]', ['2@x'], [[Top]]);
+		testQuery('an element behind one of unknown length', 'x <- c(foo(), 5)[2]', ['1@x'], [[Top]]);
+		testQuery('an element behind one that may be NULL', 'k <- 1\nif(u) k <- NULL\nx <- c(k, 5)[2]', ['3@x'], [[Top]]);
+	});
+
 	/* `:` counts down whenever the second bound is the smaller one */
 	describe('Sequences', () => {
-		testQuery('ascending', 'x <- 1:3\nprint(x)', ['2@x'], [[setFrom(vectorFrom([1, 2, 3].map(n => getScalarFromInteger(n))))]]);
-		testQuery('descending', 'x <- 3:1\nprint(x)', ['2@x'], [[setFrom(vectorFrom([3, 2, 1].map(n => getScalarFromInteger(n))))]]);
+		testQuery('ascending', 'x <- 1:3\nprint(x)', ['2@x'], [[setFrom(vectorFrom([1, 2, 3].map(n => getScalarFromInteger(n, true))))]]);
+		testQuery('descending', 'x <- 3:1\nprint(x)', ['2@x'], [[setFrom(vectorFrom([3, 2, 1].map(n => getScalarFromInteger(n, true))))]]);
 		testQuery('descending through variables', 'a <- 5\nb <- 2\nx <- a:b\nprint(x)', ['4@x'],
-			[[setFrom(vectorFrom([5, 4, 3, 2].map(n => getScalarFromInteger(n))))]]);
+			[[setFrom(vectorFrom([5, 4, 3, 2].map(n => getScalarFromInteger(n, true))))]]);
 		/* the sequence stops before it would pass its end, so a fractional bound is not reached */
-		testQuery('a fractional bound', 'x <- 1:3.5\nprint(x)', ['2@x'], [[setFrom(vectorFrom([1, 2, 3].map(n => getScalarFromInteger(n))))]]);
+		testQuery('a fractional bound', 'x <- 1:3.5\nprint(x)', ['2@x'], [[setFrom(vectorFrom([1, 2, 3].map(n => getScalarFromInteger(n, true))))]]);
 		/* a bound that names no position to count from or to leaves the whole sequence open */
 		testQuery('an unbounded end', 'x <- 1:Inf\nprint(x)', ['2@x'], [[Top]]);
 	});
@@ -129,7 +149,7 @@ describe('Resolve Value Query', withTreeSitter(parser => {
 		testQuery('an escaped quote', 'x <- "a\\"b"\nprint(x)', ['2@x'], [[setFrom(stringFrom('a"b'))]]);
 		testQuery('an escaped backslash', 'x <- "a\\\\b"\nprint(x)', ['2@x'], [[setFrom(stringFrom('a\\b'))]]);
 		testQuery('a code point', 'x <- "\\u00e9"\nprint(x)', ['2@x'], [[setFrom(stringFrom('é'))]]);
-		testQuery('counted as characters', 'x <- nchar("a\\tb")\nprint(x)', ['2@x'], [[setFrom(intervalFrom(3, 3))]]);
+		testQuery('counted as characters', 'x <- nchar("a\\tb")\nprint(x)', ['2@x'], [[setFrom(integer(3))]]);
 		testQuery('joined as characters', 'p <- file.path("C:\\\\a", "b")\nread.csv(p)', ['2@p'], [[setFrom(stringFrom('C:\\a/b'))]]);
 		/* a raw string spells out no escapes, so its characters are the ones it is written with */
 		testQuery('a raw string', 'x <- r"(a\\b)"\nprint(x)', ['2@x'], [[setFrom(stringFrom({ str: 'a\\b', quotes: '"', flag: 'raw' }))]]);
@@ -160,10 +180,12 @@ describe('Resolve Value Query', withTreeSitter(parser => {
 		testQuery('a branch a draw may take may define', 'x <- 0\nif (runif(1) > 0.5) x <- 1\ny <- x', ['3@y'], [[setFrom(intervalFrom(0, 0), intervalFrom(1, 1))]]);
 		/* the cells of a notebook may run in any order: a condition folds only on what has the same value in every order (cases c15 and c21 of cell-order-audit.test.ts bind it twice) */
 		testQuery('a draw a name is bound to once', 'u <- runif(1, 5, 10)\nx <- 0\nif (u < 4) x <- 1\ny <- x', ['4@y'], [[setFrom(intervalFrom(0, 0))]]);
+		testQuery('a loop over what may be empty may define nothing', 'x <- 0\nfor (i in c(foo())) x <- 1\ny <- x', ['3@y'], [[setFrom(intervalFrom(1, 1), intervalFrom(0, 0))]]);
+		testQuery('an element that may be several values is one run', 'k <- 1\nif(u) k <- 2\nx <- 0\nfor (i in c(k, 5)) x <- x + 1\ny <- x', ['5@y'], [[setFrom(intervalFrom(2, 2))]]);
 		testQuery('a loop over no element defines nothing', 'x <- 0\nfor (i in seq_len(0)) x <- 1\ny <- x', ['3@y'], [[setFrom(intervalFrom(0, 0))]]);
 	});
 	describe('Bit twiddling', () => {
-		testQuery('within the integers', 'x <- bitwShiftL(1, 3)\nprint(x)', ['2@x'], [[setFrom(intervalFrom(8, 8))]]);
+		testQuery('within the integers', 'x <- bitwShiftL(1, 3)\nprint(x)', ['2@x'], [[setFrom(integer(8))]]);
 		testQuery('a result that is none', 'x <- bitwShiftL(1, 31)\nprint(x)', ['2@x'], [[Top]]);
 		testQuery('more places than there are', 'x <- bitwShiftL(1, 33)\nprint(x)', ['2@x'], [[Top]]);
 		testQuery('an operand that is none', 'x <- bitwAnd(2^33, 1)\nprint(x)', ['2@x'], [[Top]]);

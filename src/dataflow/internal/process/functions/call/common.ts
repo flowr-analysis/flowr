@@ -61,12 +61,8 @@ function forceVertexArgumentValueReferences(rootId: NodeId, value: DataflowInfor
 		return;
 	}
 	/* link read if it is function definition directly and reference the exit point */
-	if(DfgVertex.isFunctionDefinition(valueVertex)) {
-		for(const exit of valueVertex.exitPoints) {
-			graph.addEdge(rootId, exit.nodeId, EdgeType.Reads);
-		}
-	} else if(!DfgVertex.isValue(valueVertex)) {
-		for(const exit of value.exitPoints) {
+	if(!DfgVertex.isValue(valueVertex)) {
+		for(const exit of DfgVertex.isFunctionDefinition(valueVertex) ? valueVertex.exitPoints : value.exitPoints) {
 			graph.addEdge(rootId, exit.nodeId, EdgeType.Reads);
 		}
 	}
@@ -162,7 +158,7 @@ export function processAllArguments<OtherInfo>(
 				: DfgVertex.isFunctionCall(finalGraph.getVertex(inId)) ? ReferenceType.Function
 					: ingoing.type === ReferenceType.NonFunction ? ReferenceType.NonFunction : ReferenceType.Unknown;
 			const tryToResolve = ingoing.name ? resolveByName(ingoing.name, scopeOf(ingoing, data.environment), refType) : undefined;
-			if(tryToResolve !== undefined) {
+			if(tryToResolve !== undefined || (refType === ReferenceType.Function && data.environment.level > 0)) {
 				readRemovals(finalGraph, inId, ingoing.name, data.environment);
 			}
 			/* unless one target is certainly of the current scope, a higher one may still be meant */

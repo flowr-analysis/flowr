@@ -1,9 +1,13 @@
+import Joi from 'joi';
 import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
 import { SlicingCriterion } from '../slicing/criterion/parse';
 import { VertexType } from '../dataflow/graph/vertex';
 import type { DataflowGraph } from '../dataflow/graph/graph';
 import { isNotUndefined } from '../util/assert';
+
+/** The `filter` property shared by the `inspect-*` queries. */
+export const FunctionFilterSchema = Joi.array().items(Joi.string().required()).optional().description('If given, only function definitions that match one of the given slicing criteria are considered. Each criterion can be either `line:column`, `line@variable-name`, or `$id`, where the latter directly specifies the node id of the function definition to be considered.');
 
 /** A query that may restrict the functions it inspects to a set of slicing criteria. */
 interface FunctionFilteringQuery {
@@ -35,14 +39,5 @@ export const QueryFunctionFilter = {
 	 */
 	definitions(this: void, graph: DataflowGraph, filterFor: ReadonlySet<NodeId>): NodeId[] {
 		return graph.vertexIdsOfType(VertexType.FunctionDefinition).filter(id => QueryFunctionFilter.written(id) && (filterFor.size === 0 || filterFor.has(id)));
-	},
-	/** The call graph together with the functions the given queries want to inspect. */
-	async inCallGraph(this: void, queries: readonly FunctionFilteringQuery[], analyzer: ReadonlyFlowrAnalysisProvider, onlyDefinitions = true) {
-		const filterFor = await QueryFunctionFilter.criteria(queries, analyzer);
-		const cg = await analyzer.callGraph();
-
-		const fns = (onlyDefinitions || filterFor.size === 0 ? cg.verticesOfType(VertexType.FunctionDefinition) : cg.vertices(true))
-			.filter(([id]) => QueryFunctionFilter.written(id) && (filterFor.size === 0 || filterFor.has(id)));
-		return { cg, fns };
 	}
 } as const;

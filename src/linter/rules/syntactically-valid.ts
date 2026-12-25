@@ -4,6 +4,7 @@ import { Q } from '../../search/flowr-search-builder';
 import { SourceLocation, type SourceRange } from '../../util/range';
 import { LintingRuleTag } from '../linter-tags';
 import type { SyntaxNode, Tree } from 'web-tree-sitter';
+import { TreeSitterType } from '../../r-bridge/lang-4.x/tree-sitter/tree-sitter-types';
 
 /** The direction a fix takes to repair an error: add text, remove text, or comment the region out. */
 export type FixDirection = 'add' | 'remove' | 'comment';
@@ -140,6 +141,12 @@ function operatorCompletion(node: SyntaxNode, at: number): { range: SourceRange,
 const missingToken = (node: SyntaxNode): string => node.type === 'string_close' ? node.parent?.firstChild?.text ?? node.type : node.type;
 const isMissingExpression = (f: SyntaxErrorFinding): boolean => f.kind === 'missing' && !DelimiterInsert.has(missingToken(f.node)) && !KeywordInsert.has(missingToken(f.node));
 
+/** Whether a comment starting at `node` takes nothing but whole statements with it, and leaves every bracket balanced. */
+function swallowsOnlyStatements({ parent, startIndex, startPosition: { row } }: SyntaxNode): boolean {
+	const holdsStatements = parent?.type === TreeSitterType.Program || (parent?.type === TreeSitterType.BracedExpression && parent.endPosition.row > row);
+	return holdsStatements && parent.children.every(c => c.startIndex < startIndex || c.startPosition.row > row || c.endPosition.row === row);
+}
+
 /** The built-in auto-fix patterns; append a {@link SyntaxErrorFixPattern} to add repairs. */
 export const SyntaxErrorFixPatterns: SyntaxErrorFixPattern[] = [
 	// first, because it judges the whole line: `[1] 1 2 3` errors on both `[` and `]`, and repairing those as
@@ -226,7 +233,7 @@ export const SyntaxErrorFixPatterns: SyntaxErrorFixPattern[] = [
 		name:        'comment-out',
 		description: 'Comment out an un-parseable region so the rest of the file still parses.',
 		direction:   'comment',
-		appliesTo:   f => f.kind === 'error' && !f.node.text.includes('\n'),
+		appliesTo:   f => f.kind === 'error' && swallowsOnlyStatements(f.node),
 		quickFix:    (f, file) => replace(span(f.node), file, 'Comment out the offending code', '# ' + f.node.text)
 	}
 ];

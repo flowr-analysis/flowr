@@ -1,3 +1,5 @@
+import { isNotUndefined } from '../../../util/assert';
+import { dcfFields } from '../../../project/plugins/file-plugins/files/flowr-description-file';
 import { uniqueArray } from '../../../util/collections/arrays';
 import { escapeRegex } from '../../../util/text/strings';
 import fs from 'fs';
@@ -11,9 +13,8 @@ import { AuthorRole, parseRAuthorString } from '../../../util/r-author';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flowr-analyzer-context';
 import { AttachedBasePackageSet, isBaseRPackage } from '../../../util/r-base-packages';
 import { rootDescriptionFile } from './package-files';
-import { prettyPrintMessageAtLocation } from './file-checks';
 import { RPath } from '../../../util/files';
-import { type CmdCheckResult, DependencyFields, type DependencyField } from './cmd-check-util';
+import { type CmdCheckResult, DependencyFields, type DependencyField, printer } from './cmd-check-util';
 
 /** The sub-check of `R CMD check` a finding stems from. */
 export type DescriptionMetadataKind =
@@ -42,13 +43,6 @@ export interface DescriptionMetadataConfig extends MergeableRecord {
 export interface DescriptionMetadataMetadata extends MergeableRecord {
 	/** whether the project has a DESCRIPTION file that was inspected */
 	readonly hasDescription: boolean
-}
-
-interface Field {
-	readonly name:  string
-	readonly value: string
-	readonly start: number
-	readonly end:   number
 }
 
 /** the fields `R CMD check` requires to be ASCII */
@@ -82,32 +76,6 @@ const StandardizableLicenses: ReadonlySet<string> = new Set([
 	'LGPL >= 2.0', 'LGPL Version 2 or later.', 'LGPL version 2 or newer', 'LGPL (version 2 or later)', 'LGPL version 2 or later',
 	'LGPL version 2.1 or later', 'LGPL >=3', 'Unlimited use and distribution.'
 ]);
-
-/** the DCF fields of the raw DESCRIPTION text, remembering the lines they span */
-function readFields(text: string): Map<string, Field> {
-	const fields = new Map<string, Field>();
-	const lines = (text.charCodeAt(0) === 0xFEFF ? text.slice(1) : text).split(/\r?\n/);
-	let cur: { name: string, parts: string[], start: number } | undefined;
-	function flush(end: number) {
-		if(cur) {
-			fields.set(cur.name, { name: cur.name, value: cur.parts.join('\n').trim(), start: cur.start, end });
-		}
-	}
-	let last = 0;
-	lines.forEach((line, i) => {
-		const m = /^([^\s:][^:]*):(.*)$/.exec(line);
-		if(m && !/^\s/.test(line)) {
-			flush(last);
-			cur = { name: m[1].trim(), parts: [m[2].trim()], start: i + 1 };
-			last = i + 1;
-		} else if(cur && /^\s/.test(line) && line.trim() !== '') {
-			cur.parts.push(line.trim());
-			last = i + 1;
-		}
-	});
-	flush(last);
-	return fields;
-}
 
 /** whether the parentheses outside of string literals balance */
 function balancedParentheses(code: string): boolean {
@@ -206,7 +174,7 @@ export const DESCRIPTION_METADATA = {
 		}
 		const descPath = file.path();
 		const text = file.rawText?.() ?? file.content().toString();
-		const fields = readFields(text);
+		const fields = new Map(dcfFields(text, true).filter(isNotUndefined).map(f => [f.name, f]));
 		const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
 		const results: DescriptionMetadataResult[] = [];
 		function add(kind: DescriptionMetadataKind, message: string, field?: string) {
@@ -418,7 +386,7 @@ export const DESCRIPTION_METADATA = {
 		}
 		return { results, '.meta': { hasDescription: true } };
 	},
-	prettyPrint: prettyPrintMessageAtLocation(),
+	prettyPrint: printer<DescriptionMetadataResult>(r => r.message),
 	info:        {
 		name:          'Description Metadata',
 		tags:          [LintingRuleTag.CmdCheck],

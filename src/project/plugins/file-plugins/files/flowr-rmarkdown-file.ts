@@ -3,6 +3,7 @@ import { guard } from '../../../../util/assert';
 import { type Node, Parser } from 'commonmark';
 import { DEFAULT_SCHEMA, load as loadYaml, Type } from 'js-yaml';
 import { log } from '../../../../util/log';
+import type { Line } from '../../../../util/range';
 import type { FlowrAnalyzerContext } from '../../../context/flowr-analyzer-context';
 import { findSource } from '../../../../dataflow/internal/process/functions/call/built-in/built-in-source';
 import { CellRunner } from './cell-runner';
@@ -20,6 +21,8 @@ export class FlowrRMarkdownFile extends FlowrFile {
 	private readonly included: string[] = [];
 	/** the code each `child` option stood for when it was spliced in */
 	private readonly children = new Map<string, string | undefined>();
+	private readonly childFiles = new Map<CodeBlock, FlowrRMarkdownFile>();
+	private readonly tolerantLines = new Set<Line>();
 
 	/**
 	 * Prefer the static {@link FlowrRMarkdownFile.from} method
@@ -64,12 +67,25 @@ export class FlowrRMarkdownFile extends FlowrFile {
 		this.data = parseRMarkdownFile(raw);
 		this.postProcessCodeBlocks();
 		const defaults = globalChunkOptions(this.data.options);
-		this.mergedCode = spliceInlineCode(restoreBlocksWithoutMd(
-			this.executableCells.map(b => continuesAfterError(b, defaults) ? { ...b, code: wrapErrorTolerant(b.code) } : b),
-			countNewlines(raw)
-		), this.data.inline);
+		const cells = this.executableCells;
+		const code = withInlineCode(cells, this.data.inline);
+		this.mergedCode = restoreBlocksWithoutMd(code, countNewlines(raw));
+		const starts = startLinesOf(code);
+		for(const [i, cell] of code.entries()) {
+			const child = this.childFiles.get(cell);
+			for(let line = 0; line <= countNewlines(cell.code); line++) {
+				if(child === undefined ? continuesAfterError(cell, defaults) : child.continuesAfterErrorAt(line + 1)) {
+					this.tolerantLines.add(starts[i] + line);
+				}
+			}
+		}
 		guard(this.mergedCode !== undefined);
 		return this.mergedCode;
+	}
+
+	public continuesAfterErrorAt(line: Line): boolean {
+		this.content();
+		return this.tolerantLines.has(line);
 	}
 
 	/** Postprocess blocks with options like child='other.Rmd' */
@@ -77,17 +93,21 @@ export class FlowrRMarkdownFile extends FlowrFile {
 		guard(this.data !== undefined);
 		this.included.length = 0;
 		this.children.clear();
+		this.childFiles.clear();
+		this.tolerantLines.clear();
 		for(const block of this.data.blocks) {
 			const childOpt = block.options.get('child');
 			if(childOpt === undefined) {
 				continue;
 			}
 			const child = this.resolveChild(childOpt);
-			const code = child && FlowrRMarkdownFile.from(child, this.context).content().toString();
+			const childFile = child && FlowrRMarkdownFile.from(child, this.context);
+			const code = childFile?.content().toString();
 			this.children.set(childOpt, code);
-			if(child !== undefined && code !== undefined) {
-				this.included.push(child.path());
+			if(childFile !== undefined && code !== undefined) {
+				this.included.push(childFile.path());
 				block.code = code;
+				this.childFiles.set(block, childFile);
 			}
 		}
 	}
@@ -203,11 +223,6 @@ export function continuesAfterError(block: CodeBlock, defaults: CodeBlockOptions
 	return opt !== undefined && !ErrorStoppingValues.has(opt);
 }
 
-/** As `error=TRUE` keeps knitting, the chunk must not cut the document short. Adds no lines, so all following positions hold. */
-function wrapErrorTolerant(code: string): string {
-	return `tryCatch({${code}}, error = function(e) NULL)`;
-}
-
 /**
  * The chunk option defaults of the document, which quarto collects under `execute:` in the
  * frontmatter and rmarkdown under `knitr: opts_chunk:`
@@ -298,7 +313,11 @@ export function parseRMarkdownFile(raw: string): RmdInfo {
 			blocks.push({ code: node.literal, options, header: node.info, startpos: { line: node.sourcepos[0][0] + 1, col: 0 } });
 		}
 	}
-	blocks.push(...parseHiddenChunks(raw, blocks));
+	const hidden = parseHiddenChunks(raw, blocks);
+	for(const { code, startpos } of hidden) {
+		code.split('\n').forEach((_, at) => codeLines.add(startpos.line + at));
+	}
+	blocks.push(...hidden);
 	blocks.push(...parseIncludeShortcodes(raw));
 	blocks.sort((a, b) => a.startpos.line - b.startpos.line);
 	return { blocks, inline: parseInlineCode(raw, codeLines), options: typeof frontmatter === 'object' && frontmatter !== null ? frontmatter : {} };
@@ -316,19 +335,17 @@ function parseInlineCode(raw: string, codeLines: ReadonlySet<number>): InlineCod
 	})));
 }
 
-/** Puts the inline code into the lines of `code` it stands in (which hold no code but that), each at its column. */
-export function spliceInlineCode(code: string, inline: readonly InlineCode[]): string {
-	if(inline.length === 0) {
-		return code;
-	}
-	const lines = code.split('\n');
-	for(const { code: expr, line, col } of inline) {
-		const current = lines[line - 1] ?? '';
+/** The `cells` with the inline code between them, that of a line as a block of its own with each expression at its column. */
+export function withInlineCode(cells: readonly CodeBlock[], inline: readonly InlineCode[]): CodeBlock[] {
+	const lines = new Map<number, string>();
+	for(const { code, line, col } of inline) {
+		const current = lines.get(line);
 		/* several on one line are separate statements, so all but the first follow a `;` */
-		const sep = current.trim() === '' ? '' : ';';
-		lines[line - 1] = current + sep + ' '.repeat(Math.max(0, col - 1 - current.length - sep.length)) + expr;
+		const before = current === undefined ? '' : `${current};`;
+		lines.set(line, before.padEnd(col - 1) + code);
 	}
-	return lines.join('\n');
+	const blocks = [...lines].map(([line, code]) => ({ code: `${code}\n`, options: new Map<string, string>(), header: '', startpos: { line, col: 0 } }));
+	return [...cells, ...blocks].sort((a, b) => a.startpos.line - b.startpos.line);
 }
 
 /** knitr's lines opening and closing a chunk of R Markdown (`all_patterns$md`), which it finds wherever they stand */
@@ -387,6 +404,16 @@ export function isRCodeBlock(node: Node): node is Node & { literal: string, info
 const LineRegex = /\r\n|\r|\n/;
 function countNewlines(str: string): number {
 	return str.split(LineRegex).length - 1;
+}
+
+/** The line each of the blocks starts at once restored, later than in the document if a block before it (a `child`) grew. */
+function startLinesOf(blocks: readonly CodeBlock[]): readonly number[] {
+	let line = 1;
+	return blocks.map(block => {
+		const start = Math.max(line, block.startpos.line);
+		line = start + countNewlines(block.code);
+		return start;
+	});
 }
 
 /** Restores an Rmd file from code blocks, filling non-code lines with empty lines */

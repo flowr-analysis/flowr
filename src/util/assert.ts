@@ -69,7 +69,8 @@ export function isNotNull<T>(this: void, x: T | null): x is T {
 	return x !== null;
 }
 
-function prepareStack(this: void, stack: string | undefined): string {
+/** The frames of the stack without the path flowR runs from, which is of no use to anyone else. */
+export function prepareStack(this: void, stack: string | undefined): string {
 	if(!stack) {
 		return 'No stack trace available';
 	}
@@ -82,7 +83,8 @@ function prepareStack(this: void, stack: string | undefined): string {
 	if(lines.length > 8) {
 		lines = [...lines.slice(0, 3), '...', ...lines.slice(lines.length - 5)];
 	}
-	return lines.map(l => l.replaceAll(/\(\/.*(src|test)/g, '(<>/$1')).join('\n');
+	/* a frame of an anonymous function names its file without parentheses */
+	return lines.map(l => l.replace(/(?<=[\s(])(?:file:\/\/)?(?:\/|[A-Za-z]:\\).*[/\\](src|test|node_modules)(?=[/\\])/, '<>/$1')).join('\n');
 }
 
 /** Generates a GitHub issue URL for reporting guard errors */

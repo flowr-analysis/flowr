@@ -104,6 +104,9 @@ describe('File Dependencies', withTreeSitter(parser => {
 		}
 		keeps('an unrelated copy is not needed', 'file.copy("x.csv", "b.csv")\nd <- read.csv("a.csv")\nprint(d)', { dropped: ['file.copy'] });
 		keeps('an unrelated rename stays, as the file it moves is gone', 'file.rename("x.csv", "b.csv")\nd <- read.csv("a.csv")\nprint(d)', { kept: ['file.rename'] });
+		for(const [name, code] of [['file.remove', 'file.remove(p)'], ['file.rename', 'file.rename(p, "b")'], ['fs::file_delete', 'fs::file_delete(p)'], ['fs::file_move', 'fs::file_move(p, "b")']] as const) {
+			keeps(`${name} of a file nothing reads is not needed`, `p <- tempfile()\nwriteLines("x", p)\n${code}\ny <- 1\nprint(y)`, { dropped: [name, 'tempfile', 'writeLines'] });
+		}
 		keeps('appending keeps both files', 'write.csv(iris, "x.csv")\nwrite.csv(cars, "b.csv")\nfile.append("b.csv", "x.csv")\nd <- readLines("b.csv")\nprint(d)',
 			{ kept: ['write.csv(iris', 'write.csv(cars', 'file.append'] });
 		keeps('a copy of a copy', 'write.csv(iris, "x.csv")\nfile.copy("x.csv", "y.csv")\nfile.copy("y.csv", "b.csv")\nd <- read.csv("b.csv")\nprint(d)',
@@ -120,6 +123,9 @@ describe('File Dependencies', withTreeSitter(parser => {
 			['copy into a directory', 'writeLines("one", "x.txt")\ndir.create("out")\nfile.copy("x.txt", "out")\nprint(readLines("out/x.txt"))', undefined],
 			['append', 'writeLines("one", "x.txt")\nwriteLines("two", "b.txt")\nfile.append("b.txt", "x.txt")\nprint(readLines("b.txt"))', undefined],
 			['rename', 'writeLines("one", "x.txt")\nfile.rename("x.txt", "b.txt")\nprint(file.exists("x.txt"))', undefined],
+			['remove', 'writeLines("one", "x.txt")\ninvisible(file.remove("x.txt"))\nprint(file.exists("x.txt"))', undefined],
+			['rename over a file', 'writeLines("one", "x.txt")\nwriteLines("two", "b.txt")\nfile.rename("x.txt", "b.txt")\nwriteLines("three", "x.txt")\nprint(readLines("b.txt"))', '"three"'],
+			['rename a directory', 'dir.create("d")\nwriteLines("one", "d/x.txt")\nfile.rename("d", "e")\nprint(readLines("e/x.txt"))', undefined],
 			['copy in a function', 'cp <- function(to) file.copy("x.txt", to)\nwriteLines("one", "x.txt")\ncp("b.txt")\ncp("c.txt")\nprint(readLines("b.txt"))', undefined],
 			['zip and unzip', 'writeLines("one", "b.txt")\nwriteLines("two", "c.txt")\nzip("a.zip", "b.txt", flags = "-q")\nunlink("b.txt")\nunzip("a.zip", exdir = "o")\nprint(readLines("o/b.txt"))', '"two"'],
 			['unzip into the working directory', 'dir.create("src")\nwriteLines("one", "src/b.txt")\nzip("a.zip", "src/b.txt", flags = "-q")\nunlink("src", recursive = TRUE)\nunzip("a.zip")\nprint(readLines("src/b.txt"))', undefined],

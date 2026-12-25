@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-12, 14:39:07 UTC (v2.17.22), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-24, 18:31:43 UTC (v2.17.23), do not edit directly._
 <h2 id="Taint Analysis Query">Taint Analysis Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns the taint values inferred for every expression.\
@@ -27,7 +27,7 @@ Besides its `type`, the query takes:
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/taint-query/taint-query-format.ts#L52"><code>TaintQueryResult</code></a>, made up of the types below (click one to see its definition):
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/taint-query/taint-query-format.ts#L53"><code>TaintQueryResult</code></a>, made up of the types below (click one to see its definition):
 
 ```mermaid
 classDiagram
@@ -35,7 +35,7 @@ direction LR
 class TaintQueryResult{
     results#58; Map#60;Analyses#91;number#93;, TaintInferenceResult#62;
 }
-click TaintQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/taint-query/taint-query-format.ts#L52" ""
+click TaintQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/taint-query/taint-query-format.ts#L53" ""
 class TaintInferenceResult{
     domains#58; StateAbstractDomain#60;AnyAbstractDomain#62;
     msg?#58; string
@@ -75,7 +75,7 @@ mean(y)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **taint** (9 ms)\
+Query: **taint** (17 ms)\
 &nbsp;&nbsp;&nbsp;╰ **normalization-constant**:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ mean calculated on normalized data yields a known result [2.1-7] \
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 4: ⊤\
@@ -108,7 +108,7 @@ write.csv(r, "r.csv")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **taint** (7 ms)\
+Query: **taint** (15 ms)\
 &nbsp;&nbsp;&nbsp;╰ **randomness**:\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ Randomness reached write/graphics function 'write.csv' [2.1-21] \
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ 4: Random\
@@ -129,6 +129,6 @@ Query: **taint** (7 ms)\
 
 <summary style="color:gray">Implementation Details</summary>
 
-The Taint Analysis Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/taint-query/taint-query-format.ts#L21"><code><span title="Executes the given taint queries using the provided analyzer.">executeTaintQuery</span></code></a>.
+The Taint Analysis Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/taint-query/taint-query-format.ts#L22"><code><span title="Executes the given taint queries using the provided analyzer.">executeTaintQuery</span></code></a>.
 
 </details>

@@ -633,6 +633,11 @@ function forcingPointsOf(params: readonly NodeId[], graph: DataflowGraph, idMap:
 			found.push(read, ...global ? callersOf(read, graph, idMap) : []);
 			/* only a closure within the function owning the parameter captures it, a read elsewhere is no call of one */
 			found.push(...callsRunningClosuresAround(read, owner, graph, idMap));
+			/* a read in a default hands the promise on (`function(x, y = x)`) to the parameter it is the default of */
+			const defaulted = RRole.parameterDefaultedBy(read, idMap);
+			if(defaulted !== undefined) {
+				forcingPointsOf([defaulted], graph, idMap, seen).forEach(at => found.push(at));
+			}
 			/* a read that is an argument hands the promise on */
 			for(const holder of Dataflow.sourcesOf(graph, read, EdgeType.Argument)) {
 				const call = graph.getVertex(holder);

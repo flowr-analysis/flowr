@@ -232,6 +232,7 @@ describe('Order of side effects checked against R', withTreeSitter(parser => {
 		['a default seeing a write in an index', 'k <- 3\nf <- function(p = k) {\nx <- c(1, 2)\nx[{ k <- 7; 1 }] <- 3\np\n}\nprint(f())'],
 		['a value of the same environment stored through another name', 'e2 <- new.env()\nq0 <- e2\nq2 <- e2\nq0$w <- e2$v\nprint(get("w", envir = q2))'],
 		['a promise a closure forces before it changes what the promise reads', 'a <- 1\nb <- 2\nmk0 <- function(p0) {\nfunction(p1 = p0) {\nk <- p1\na <<- b\n(p0 + p1) %% 97\n}\n}\nf0 <- mk0((function(z) (z + a) %% 97)((a + a) %% 97))\nb <- f0()\nprint(b)'],
+		['a writing promise forced through the default of another parameter', 'b <- 2\nw <- function() { b <<- 9; 1 }\nmk <- function(s, t = s) {\nfunction() t\n}\nf <- mk(w())\nx <- f()\nprint(b)'],
 		['functions of a renamed list', 'fs <- list(p = function(z) { a <<- z; z + 1 }, q = function(z) 1)\ngs <- setNames(fs, c("x", "y"))\nfor(g in gs) g(2)\nprint(a)'],
 		['functions of an unlisted list', 'fs <- list(p = function(z) { a <<- z; z + 1 }, q = function(z) 1)\ngs <- unlist(fs)\nfor(g in gs) g(2)\nprint(a)'],
 		['a jump out of a block being assigned', 'u <- runif(1) < 2\nm <- 5\nfor (i in 1:2) { m <- { m <- 7; if (u) break; 3 } }\nprint(m)'],

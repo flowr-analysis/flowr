@@ -240,6 +240,14 @@ export function processGet<OtherInfo>(
 
 	if(resolution) {
 		information.graph.addEdge(rootId, resolution.envirNodeId, EdgeType.Reads);
+		/* like `e$w`, it needs the write storing the value, which may go through another name of the environment */
+		for(const target of targets) {
+			for(const { definedAt } of Resolve.byName(target.content, resolution.envirData.environment) ?? []) {
+				if(!NodeId.isBuiltIn(definedAt)) {
+					information.graph.addEdge(rootId, definedAt, EdgeType.Reads);
+				}
+			}
+		}
 	} else if(suppliesArg(args, config.sig, EnvirPositionFormals)) {
 		handleUnknownSideEffect(information.graph, information.environment, rootId);
 	}

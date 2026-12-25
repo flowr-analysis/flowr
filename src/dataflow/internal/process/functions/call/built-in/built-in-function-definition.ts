@@ -120,7 +120,7 @@ export function processFunctionDefinition<OtherInfo>(name: RSymbol<OtherInfo & P
 	}
 
 	// a default read (e.g. `function(x, y = x)`) may also see a later body reassignment, as the default is a promise
-	const writesByName = groupBodyWrites(body.out);
+	const writesByName = groupBodyWrites(body);
 	const unresolvedParamReads = new Set(readInParameters);
 	for(const read of allParameterReads) {
 		if(!unresolvedParamReads.has(read)) {
@@ -1466,9 +1466,17 @@ function prepareFunctionEnvironment<OtherInfo>(data: DataflowProcessorInformatio
 	return { ...data, environment: env };
 }
 
-function groupBodyWrites(out: readonly IdentifierReference[]): Map<Identifier, IdentifierReference[]> {
+/** What the body writes by name, also within the arguments of a call (`sum((k <- 7))`), whose writes the call does not hand on. */
+function groupBodyWrites({ out, graph }: DataflowInformation): Map<Identifier, IdentifierReference[]> {
 	const named = out.filter((o): o is IdentifierReference & { name: Identifier } => o.name !== undefined);
 	const byName = Map.groupBy(named, o => o.name);
+	const known = new Set(out.map(o => o.nodeId));
+	for(const [nodeId, vertex] of graph.vertices(false)) {
+		const name = DfgVertex.isVariableDefinition(vertex) && !known.has(nodeId) ? NodeId.recoverBareName(nodeId, graph.idMap) : undefined;
+		if(name !== undefined) {
+			getOrSet(byName, name, () => []).push({ nodeId, name, cds: vertex.cds, type: ReferenceType.Variable });
+		}
+	}
 	for(const writes of byName.values()) {
 		writes.sort((a, b) => NodeId.compare(a.nodeId, b.nodeId));
 	}

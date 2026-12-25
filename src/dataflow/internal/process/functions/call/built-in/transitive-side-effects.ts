@@ -183,7 +183,7 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 				if(kept === undefined) {
 					const inCall = (writes.get(name) ?? []).filter(([, within]) => within === undefined).map(([def]) => def);
 					if(after.length > 0 || inCall.length > 0) {
-						keepForced(Dataflow.targetsOf(graph, at, EdgeType.DefinesOnCall), inCall);
+						keepForced(Dataflow.targetsOf(graph, at, EdgeType.DefinesOnCall), inCall.concat(after));
 					}
 				}
 				(order ??= new PromiseOrder(graph, idMap)).settle(id, at, node, name);
@@ -244,30 +244,36 @@ function keepForcedBefore(graph: DataflowGraph, idMap: AstIdMap): (parameters: r
 			if(!RFunctionDefinition.is(definition)) {
 				continue;
 			}
-			const isCaptured = (read: NodeId) => RNode.strictlyEnclosingFunction(read, idMap) !== fn;
 			/* a default reading the parameter (`function(x, y = x)`) forces it with its own, and a closure may keep either */
-			const forcedWith = closure([parameter], p => {
-				const reads = Dataflow.sourcesOf(graph, p, EdgeType.Reads);
-				return definition.parameters.filter(d => d.defaultValue !== undefined && reads.some(r => RNode.isWithin(r, d.info.id, idMap))).map(d => d.name.info.id);
-			});
-			const reads = forcedWith.values().flatMap(p => Dataflow.sourcesOf(graph, p, EdgeType.Reads)).toArray();
-			const own = reads.filter(r => !isCaptured(r));
-			const captured = reads.filter(isCaptured);
-			/* handed on (`function(w) mk(w)`), whatever takes it forces and keeps it */
-			for(const read of own) {
+			const forcedWith = closure([parameter], p => Dataflow.sourcesOf(graph, p, EdgeType.Reads).map(r => RRole.parameterDefaultedBy(r, idMap)).filter(isNotUndefined));
+			const reads = forcedWith.values().flatMap(p => Dataflow.sourcesOf(graph, p, EdgeType.Reads));
+			const readsIn = Map.groupBy(reads, r => RNode.strictlyEnclosingFunction(r, idMap));
+			for(const read of readsIn.get(fn) ?? []) {
+				/* handed on (`function(w) mk(w)`), whatever takes it forces and keeps it */
 				Dataflow.targetsOf(graph, read, EdgeType.DefinesOnCall).forEach(p => todo.push(p));
 				Dataflow.targetsOf(graph, idMap.get(read)?.info.parent ?? read, EdgeType.DefinesOnCall).forEach(p => todo.push(p));
 			}
-			const changes = writes.flatMap(w => [w, ...Dataflow.targetsOf(graph, w, EdgeType.SideEffectOnCall)]).filter(w => RNode.strictlyEnclosingFunction(w, idMap) === fn).map(w => idMap.get(w));
-			if(own.length === 0 || captured.length + changes.length === 0) {
-				continue;
-			}
-			const statements = RExpressionList.is(definition.body) ? definition.body.children : [definition.body];
-			const forcing = statements.find(s => own.some(r => RNode.isWithin(r, s.info.id, idMap)));
-			const later = own.filter(r => changes.some(w => RNode.precedesInBlock(forcing, w, idMap) && RNode.precedesInBlock(w, idMap.get(r), idMap)));
-			for(const read of captured.concat(later)) {
-				if(forcing !== undefined && !RNode.isWithin(read, forcing.info.id, idMap)) {
-					graph.addEdge(read, forcing.info.id, EdgeType.Reads);
+			const changesIn = Map.groupBy(writes.flatMap(w => [w].concat(Dataflow.targetsOf(graph, w, EdgeType.SideEffectOnCall))), w => RNode.strictlyEnclosingFunction(w, idMap));
+			for(const [within, own] of readsIn) {
+				const captured = within === fn ? readsIn.entries().filter(([other]) => other !== fn).flatMap(([, others]) => others).toArray() : [];
+				const changes = changesIn.get(within)?.map(w => idMap.get(w)) ?? [];
+				const reader = within === undefined || captured.length + changes.length === 0 ? undefined : idMap.get(within);
+				if(!RFunctionDefinition.is(reader)) {
+					continue;
+				}
+				const statements = RExpressionList.is(reader.body) ? reader.body.children : [reader.body];
+				const forcing = statements.find(s => own.some(r => RNode.isWithin(r, s.info.id, idMap)));
+				const keep = (read: NodeId, force: NodeId | undefined) => {
+					if(force !== undefined && !RNode.isWithin(read, force, idMap)) {
+						graph.addEdge(read, force, EdgeType.Reads);
+					}
+				};
+				captured.forEach(read => keep(read, forcing?.info.id));
+				for(const change of changes) {
+					const later = own.filter(r => RNode.precedesInBlock(change, idMap.get(r), idMap));
+					/* the change may be in the statement forcing it (`if(u) { x; y <<- 5 }`), after what forces it there */
+					const forces = RNode.precedesInBlock(forcing, change, idMap) ? [forcing?.info.id] : later.length === 0 ? [] : own.filter(r => RNode.precedesInBlock(idMap.get(r), change, idMap));
+					later.forEach(read => forces.forEach(force => keep(read, force)));
 				}
 			}
 		}

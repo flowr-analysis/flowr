@@ -924,8 +924,6 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 		lazyLog(log, 'warn', () => `Unexpected write number in assignment: ${JSON.stringify(writeNodes)}`);
 	}
 
-	/* we drop the first arg which we use to pass along arguments */
-	const readFromSourceWritten = sourceArg.out.slice(1);
 	const readTargets: IdentifierReference[] = [
 		{ nodeId: rootId, name: nameOfAssignmentFunction, cds: data.cds, type: ReferenceType.Function },
 		...sourceArg.unknownReferences,
@@ -933,7 +931,6 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 		...targetName ? targetArg.in : targetArg.in.filter(i => i.nodeId !== targetId),
 		/* without the binding it replaces, `<<-` would reach the locked one of R */
 		...superAssignment && !config.replacement ? writeNodes.filter(w => providedByR(Identifier.getName(w.name))).map(({ nodeId, name }) => ({ nodeId, name, cds: data.cds, type: ReferenceType.Variable, outside: data.environment.level })) : [],
-		...readFromSourceWritten,
 		...extraArgs.flatMap(a => [...a.in, ...a.unknownReferences])
 	];
 
@@ -978,6 +975,6 @@ function processAssignmentToSymbol<OtherInfo>(config: AssignmentToSymbolParamete
 		entryPoint:        rootId,
 		cfgEntry:          information.cfgEntry,
 		in:                readTargets,
-		out:               [...writeNodes, ...readFromSourceWritten],
+		out:               quoteSource ? writeNodes : sourceArg.out.concat(writeNodes),
 	};
 }

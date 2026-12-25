@@ -454,7 +454,7 @@ function originsOfHeld(graph: DataflowGraph): ReachSummaries<NodeId, ReadonlySet
 /** Whatever may hold the environment `producer` creates, on its own or within something else; its fields only without the `origins` telling them apart. */
 function holdersOfEnvironment(producer: NodeId, graph: DataflowGraph, origins?: ReachSummaries<NodeId, ReadonlySet<NodeId | undefined>>): ReadonlySet<NodeId> {
 	const holders = new Set([producer]);
-	const hasOrigin = (id: NodeId, ...origins: readonly BuiltInProcName[]) => DfgVertex.hasAnyOrigin(graph.getVertex(id), origins);
+	const hasOrigin = (id: NodeId, origin: BuiltInProcName) => DfgVertex.hasOrigin(graph.getVertex(id), origin);
 	const isItself = (id: NodeId) => {
 		const held = RSymbol.is(graph.idMap?.get(id)) ? origins?.of(id) : undefined;
 		return held !== undefined && held.has(producer) && !held.has(undefined);
@@ -467,7 +467,7 @@ function holdersOfEnvironment(producer: NodeId, graph: DataflowGraph, origins?: 
 			continue;
 		} else if(hasOrigin(by, BuiltInProcName.Replacement)) {
 			Dataflow.sourcesOf(graph, by, EdgeType.Returns).filter(user => takesValue(user, by)).forEach(user => holders.add(user));
-		} else if(hasOrigin(by, ...HandsOnUnseen) && Dataflow.calleeIdsOf(graph, by).every(NodeId.isBuiltIn)) {
+		} else if(DfgVertex.hasAnyOrigin(graph.getVertex(by), HandsOnUnseen) && Dataflow.calleeIdsOf(graph, by).every(NodeId.isBuiltIn)) {
 			holders.add(by);
 		}
 	}
@@ -491,6 +491,27 @@ function maySeeWrite(read: EnvironmentUse, write: EnvironmentUse, graph: Dataflo
 		&& RNode.strictlyEnclosingFunction(read.holder, idMap) === RNode.strictlyEnclosingFunction(write.holder, idMap);
 	const mayMeet = read.fields.length === 0 || write.fields.length === 0 || read.fields.some(r => write.fields.some(w => r === undefined || w === undefined || r === w));
 	return read.id !== write.id && !tracked && mayMeet && !ProgramOrder.runsBefore(read.id, write.id, graph);
+}
+
+/** Links the reads to the writes they may see and hands back these writes; many pairs share the first write instead, see {@link MaxPairsOfUses}. */
+function linkReadsToWrites(reads: ReadonlyMap<NodeId, EnvironmentUse>, writes: ReadonlyMap<NodeId, EnvironmentUse>, edges: PendingEdges, maySee: (read: EnvironmentUse, write: EnvironmentUse) => boolean): Set<NodeId> {
+	const seen = new Set<NodeId>();
+	const link = (from: NodeId, to: NodeId) => {
+		if(from !== to) {
+			edges.add(from, to, EdgeType.Reads);
+			seen.add(to);
+		}
+	};
+	const [shared] = writes.values();
+	if(reads.size * writes.size > MaxPairsOfUses) {
+		reads.values().forEach(read => link(read.id, shared.id));
+		writes.values().forEach(write => link(shared.id, write.id));
+		return seen;
+	}
+	for(const write of writes.values()) {
+		reads.values().filter(read => maySee(read, write)).forEach(read => link(read.id, write.id));
+	}
+	return seen;
 }
 
 /**
@@ -525,31 +546,35 @@ export function linkUsesOfHeldEnvironments(graph: DataflowGraph): void {
 		holders.values().map(h => fieldAssignmentOf(h, idMap)).filter(isNotUndefined).forEach(write => writtenBy.get(write).push(producer));
 	}
 	const edges = new PendingEdges();
+	const grouped = new Set<NodeId>();
+	const seenWrites = new Set<NodeId>();
 	for(const [producer, { holders }] of held) {
-		if(!holders.values().some(isHandedOn) && !storesHeld(holders)) {
+		if(grouped.has(producer) || (!holders.values().some(isHandedOn) && !storesHeld(holders))) {
 			continue;
 		}
-		const uses = closure([producer], at => held.get(at)?.holders.values().flatMap(h => writtenBy.get(h)) ?? []).values().flatMap(p => held.get(p)?.uses ?? []).toArray();
-		const [reads, writes] = [uses.filter(u => u.reads), uses.filter(u => u.writes)];
-		const shared = reads.length * writes.length > MaxPairsOfUses ? writes[0] : undefined;
-		if(shared !== undefined) {
-			reads.filter(u => u.id !== shared.id).forEach(u => edges.add(u.id, shared.id, EdgeType.Reads));
-			writes.filter(u => u.id !== shared.id).forEach(u => edges.add(shared.id, u.id, EdgeType.Reads));
-		}
-		for(const write of writes) {
-			const seenBy = shared !== undefined ? reads : reads.filter(u => maySeeWrite(u, write, graph, idMap));
-			if(shared === undefined) {
-				seenBy.forEach(read => edges.add(read.id, write.id, EdgeType.Reads));
+		/* environments sharing a write share their uses, so each group is looked at once and each use counts once */
+		const reads = new Map<NodeId, EnvironmentUse>();
+		const writes = new Map<NodeId, EnvironmentUse>();
+		for(const member of closure([producer], at => held.get(at)?.holders.values().flatMap(h => writtenBy.get(h)) ?? [])) {
+			grouped.add(member);
+			for(const use of held.get(member)?.uses ?? []) {
+				if(use.reads) {
+					reads.set(use.holder, use);
+				}
+				if(use.writes) {
+					writes.set(use.holder, use);
+				}
 			}
-			/* a write in a function only runs with the calls of it */
-			closure(seenBy.length > 0 ? [write.id] : [], at => {
-				const within = RNode.strictlyEnclosingFunction(at, idMap);
-				const calls = within === undefined ? [] : Dataflow.sourcesOf(graph, within, EdgeType.Calls);
-				calls.forEach(call => edges.add(at, call, EdgeType.Reads));
-				return calls;
-			});
 		}
+		linkReadsToWrites(reads, writes, edges, (read, write) => maySeeWrite(read, write, graph, idMap)).forEach(w => seenWrites.add(w));
 	}
+	/* a write in a function only runs with the calls of it */
+	closure(seenWrites, at => {
+		const within = RNode.strictlyEnclosingFunction(at, idMap);
+		const calls = within === undefined ? [] : Dataflow.sourcesOf(graph, within, EdgeType.Calls);
+		calls.forEach(call => edges.add(at, call, EdgeType.Reads));
+		return calls;
+	});
 	edges.applyTo(graph);
 }
 
@@ -610,7 +635,7 @@ export type CalledFunctions = {
 	called:              readonly DataflowGraphVertexInfo[],
 	propagateExitPoints: readonly ExitPoint[],
 	calledBuiltIns?:     readonly NodeId[],
-	/** the call runs one of `called`, as a dispatch picks one method, so each only may write what it writes */
+	/** the call runs one of `called` or a built-in, as a dispatch picks one method, so each only may write what it writes */
 	alternatives?:       boolean
 };
 
@@ -726,7 +751,7 @@ function linkFunctionCall(graph: DataflowGraph, id: NodeId, info: DataflowGraphV
 	}
 	/* a built-in reached through a variable (`p <- par; p(...)`) was not processed as that built-in */
 	const calledBuiltIns = builtIns.size > 0 ? [...builtIns] : undefined;
-	return { functionCall: id, called: [...functionDefs], propagateExitPoints, calledBuiltIns, alternatives: functionDefs.size > 1 };
+	return { functionCall: id, called: [...functionDefs], propagateExitPoints, calledBuiltIns, alternatives: functionDefs.size + builtIns.size > 1 };
 }
 
 /** An anonymous function the call `id` runs calls the free function `fnId` it reads: whether what `fnId` raises leaves the anonymous function, which a handler around the call within it prevents. */

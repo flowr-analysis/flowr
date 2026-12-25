@@ -645,45 +645,17 @@ export function getAllFunctionCallTargets(call: NodeId, graph: DataflowGraph, en
  * The steps a walk for the function definitions reads evaluate to takes with the calls it is in before it forgets them: the
  * walk keeps apart what a parameter holds in each call of a function, so a program whose functions call each other a lot
  * (thousands of calls, as in a package) has it visit every vertex once per call. Without the calls, a visit covers them all,
- * which reaches the same functions and maybe more, so the walk stays sound and ends after visiting each vertex about once.
+ * which reaches the same functions and maybe more, so the walk stays sound, and all walks share what is found there (see {@link WalkMemo#endsFrom}).
  */
-const MaxContextSensitiveSteps = 20_000;
+const MaxContextSensitiveSteps = 1024;
 
 /** The function definitions and built-ins reads may evaluate to. */
 export type LinkedFunctions = readonly [definitions: ReadonlySet<Required<DataflowGraphVertexFunctionDefinition>>, builtIns: ReadonlySet<BuiltIn>];
 
 /** Finds all linked function definitions starting from the given read ids; expects the caller to already have resolved the accessed objects (first layer of reads/returns/calls/...). */
 export function getAllLinkedFunctionDefinitions(functionDefinitionReadIds: ReadonlySet<NodeId>, dataflowGraph: DataflowGraph): LinkedFunctions {
-	const walks = dataflowGraph.loneWalks;
-	if(walks === undefined) {
-		return walkToLinkedFunctionDefinitions(functionDefinitionReadIds, dataflowGraph, new WalkMemo());
-	}
-	/* the order the reads are walked in may decide what is found past the budget */
-	const walk = [...functionDefinitionReadIds].map(id => `${typeof id === 'number' ? '' : '~'}${id}`).join('\u0000');
-	return walks.get(walk) ?? walkToLinkedFunctionDefinitions(functionDefinitionReadIds, dataflowGraph, walks, walk);
-}
-
-/** From this many steps on, a walk is worth remembering. */
-const RememberedSteps = 64;
-
-/** What the walks keep of a vertex while nothing changes it. */
-interface KeptSteps {
-	/** the steps from it, by whether an access led there */
-	readonly steps: [LinkedSteps | undefined, LinkedSteps | undefined]
-	/** where a walk that forgot its calls goes on to, by whether an access led there, each as the number of the vertex doubled, plus one if an access leads there */
-	readonly free:  [readonly number[] | undefined, readonly number[] | undefined]
-	/** the arguments it passes as a call */
-	passed?:        ReadonlySet<NodeId>
-	/** whether it hands back a function the program defines as a call */
-	handsBack?:     boolean
-}
-
-const nothingKept = (): KeptSteps => ({ steps: [undefined, undefined], free: [undefined, undefined] });
-
-/** The walk of {@link getAllLinkedFunctionDefinitions}, which `walks` remembers as `walk` (if given) when it took long. */
-function walkToLinkedFunctionDefinitions(functionDefinitionReadIds: ReadonlySet<NodeId>, dataflowGraph: DataflowGraph, walks: WalkMemo<LinkedFunctions>, walk?: string): LinkedFunctions {
-	const result = new Set<Required<DataflowGraphVertexFunctionDefinition>>();
-	const builtIns = new Set<BuiltIn>();
+	const walks = dataflowGraph.loneWalks ?? new WalkMemo();
+	const ends = new Set<NodeId>();
 	/* a state is the number of its vertex doubled, plus one if an access led to it; one without a call is just that */
 	const potential: (number | [state: number, call: NodeId])[] = Array.from(functionDefinitionReadIds, id => walks.numberOf(id) * 2);
 	/* without a call nothing restricts the walk, so that visit of a state covers those under any call */
@@ -691,23 +663,26 @@ function walkToLinkedFunctionDefinitions(functionDefinitionReadIds: ReadonlySet<
 	/* the calls each state was expanded under */
 	const expanded = new Map<number, Set<NodeId>>();
 	const scopes: CallScopes = new Map();
-	let steps = 0;
 	function next(id: NodeId, viaAccess: boolean, call: NodeId | undefined) {
 		const state = walks.numberOf(id) * 2 + (viaAccess ? 1 : 0);
-		/* past the budget, the walk forgets the calls it is in, which only lets it reach more (see `MaxContextSensitiveSteps`) */
-		if(call === undefined || steps >= MaxContextSensitiveSteps) {
-			if(!covered.has(state)) {
-				potential.push(state);
-			}
-		} else if(expanded.get(state)?.has(call) !== true) {
-			potential.push([state, call]);
+		if(call === undefined ? !covered.has(state) : expanded.get(state)?.has(call) !== true) {
+			potential.push(call === undefined ? state : [state, call]);
 		}
 	}
 	const passedBy = (call: NodeId) => walks.local(walks.numberOf(call), nothingKept).passed ??= argumentsOf(dataflowGraph, call);
+	const endsFrom = (state: number) => walks.endsFrom(state, at => {
+		const { named, returns, follows, viaAccess } = stepsOf(dataflowGraph, walks, at);
+		return named.map(n => walks.numberOf(n) * 2).concat((returns ?? follows).map(t => walks.numberOf(t) * 2 + (viaAccess ? 1 : 0)));
+	}, at => stepsOf(dataflowGraph, walks, at).end);
 
-	for(let item = potential.pop(); item !== undefined; item = potential.pop(), steps++) {
+	for(let steps = 0; potential.length > 0; steps++) {
+		const item = potential.pop() as typeof potential[number];
 		const [state, call] = typeof item === 'number' ? [item, undefined] : item;
 		if(covered.has(state)) {
+			continue;
+		} else if(steps >= MaxContextSensitiveSteps) {
+			covered.add(state);
+			endsFrom(state).forEach(end => ends.add(end));
 			continue;
 		} else if(call === undefined) {
 			covered.add(state);
@@ -718,35 +693,39 @@ function walkToLinkedFunctionDefinitions(functionDefinitionReadIds: ReadonlySet<
 			}
 			calls.add(call);
 		}
-		const number = state >>> 1;
-		const via = (state & 1) as 0 | 1;
-		const kept = walks.local(number, nothingKept);
-		const from = kept.steps[via] ??= linkedStepsFrom(dataflowGraph, walks.idOf(number), via === 1);
-		if(call === undefined && steps >= MaxContextSensitiveSteps) {
-			/* past the budget, where the walk goes on to hangs on nothing but the vertex, so it is the same for every walk */
-			kept.free[via] ??= [...from.named.map(n => walks.numberOf(n) * 2), ...(from.returns ?? from.follows).map(t => walks.numberOf(t) * 2 + (from.viaAccess ? 1 : 0))];
-			for(const to of kept.free[via]) {
-				if(!covered.has(to)) {
-					potential.push(to);
-				}
-			}
-		} else {
-			walkLinkedDefinitions(dataflowGraph, from, call, scopes, passedBy, next);
+		const from = stepsOf(dataflowGraph, walks, state);
+		walkLinkedDefinitions(dataflowGraph, from, call, scopes, passedBy, next);
+		if(from.end !== undefined) {
+			ends.add(from.end);
 		}
-		const { end } = from;
-		if(end === undefined) {
-			continue;
-		} else if(NodeId.isBuiltIn(end)) {
+	}
+	const definitions = new Set<Required<DataflowGraphVertexFunctionDefinition>>();
+	const builtIns = new Set<BuiltIn>();
+	for(const end of ends) {
+		if(NodeId.isBuiltIn(end)) {
 			builtIns.add(end);
 		} else {
-			result.add(dataflowGraph.getVertex(end) as Required<DataflowGraphVertexFunctionDefinition>);
+			definitions.add(dataflowGraph.getVertex(end) as Required<DataflowGraphVertexFunctionDefinition>);
 		}
 	}
-	const found = [result, builtIns] as const;
-	if(walk !== undefined && steps >= RememberedSteps) {
-		walks.set(walk, found, [...covered, ...expanded.keys()].map(state => state >>> 1));
-	}
-	return found;
+	return [definitions, builtIns];
+}
+
+/** What the walks keep of a vertex while nothing changes it. */
+interface KeptSteps {
+	/** the steps from it, by whether an access led there */
+	readonly steps: [LinkedSteps | undefined, LinkedSteps | undefined]
+	/** the arguments it passes as a call */
+	passed?:        ReadonlySet<NodeId>
+	/** whether it hands back a function the program defines as a call */
+	handsBack?:     boolean
+}
+
+const nothingKept = (): KeptSteps => ({ steps: [undefined, undefined] });
+
+function stepsOf(graph: DataflowGraph, walks: WalkMemo, state: number): LinkedSteps {
+	const via = (state & 1) as 0 | 1;
+	return walks.local(state >>> 1, nothingKept).steps[via] ??= linkedStepsFrom(graph, walks.idOf(state >>> 1), via === 1);
 }
 
 function subsets(node: RNode<ParentInformation> | undefined): boolean {

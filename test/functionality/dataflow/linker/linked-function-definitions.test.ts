@@ -82,21 +82,22 @@ example <- ggp("example", a,
 	});
 
 	describe('while linking changes the graph', () => {
-		/** a chain of aliases of the first of two functions, long enough to be remembered */
-		async function chain() {
-			const a = await analyze(ts, `f1 <- function() 1\ng <- function() 2\nw <- 3\n${Array.from({ length: 100 }, (_, i) => `f${i + 2} <- f${i + 1}`).join('\n')}`);
+		/** a chain of aliases of the first of two functions, with more than a thousand of them, a walk gives up on telling calls apart */
+		async function chain(length = 100) {
+			const a = await analyze(ts, `f1 <- function() 1\ng <- function() 2\nw <- 3\n${Array.from({ length }, (_, i) => `f${i + 2} <- f${i + 1}`).join('\n')}`);
 			const graph = (await a.dataflow()).graph;
 			const idMap = (await a.normalize()).idMap;
 			const id = (criterion: SlicingCriterion) => SlicingCriterion.tryParse(criterion, idMap) as NodeId;
-			return { graph, id, ask: () => getAllLinkedFunctionDefinitions(new Set([id('103@f101')]), graph) };
+			return { graph, id, ask: () => getAllLinkedFunctionDefinitions(new Set([id(`${length + 3}@f${length + 1}`)]), graph) };
 		}
-		it('a walk is reused as long as nothing it visited changes', async() => {
-			const { graph, id, ask } = await chain();
+		it('a long walk sees what is linked since the last one', async() => {
+			const { graph, id, ask } = await chain(1200);
 			graph.withoutSharedTargetWalks(() => {
-				const first = ask();
-				assert.deepStrictEqual(Array.from(first[0], l => l.id), [id('1@function')]);
+				assert.deepStrictEqual(Array.from(ask()[0], l => l.id), [id('1@function')]);
 				graph.addEdge(id('3@w'), id('2@function'), EdgeType.Reads);
-				assert.strictEqual(ask(), first);
+				assert.deepStrictEqual(Array.from(ask()[0], l => l.id), [id('1@function')], 'nothing on its way changed');
+				graph.addEdge(id('1@f1'), id('3@w'), EdgeType.Reads);
+				assert.sameMembers(Array.from(ask()[0], l => l.id), [id('1@function'), id('2@function')]);
 			});
 		});
 		it('a walk is done anew once something it visited changes', async() => {

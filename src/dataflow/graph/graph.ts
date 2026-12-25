@@ -24,7 +24,7 @@ import type { LinkTo } from '../../queries/catalog/call-context-query/call-conte
 import type { Writable } from 'ts-essentials';
 import { activeDataflowBudget } from '../../gas';
 import { AmbientAccess, type AmbientAccessNames } from './ambient-access';
-import type { LinkedFunctionResolver, LinkedFunctions } from '../internal/linker';
+import type { LinkedFunctionResolver } from '../internal/linker';
 import { WalkMemo } from './walk-memo';
 
 /** Describes the information we store per function body. */
@@ -397,8 +397,8 @@ export class DataflowGraph<
 	 * changes (see {@link DataflowGraph#dropQualifications}): resolving the calls one by one would walk the same reads again for each.
 	 */
 	private targetWalks?: LinkedFunctionResolver;
-	/** The walks done on their own within {@link DataflowGraph#withoutSharedTargetWalks}, each kept until something it visited changes. */
-	public loneWalks?:    WalkMemo<LinkedFunctions>;
+	/** The walks done on their own within {@link DataflowGraph#withoutSharedTargetWalks} share this. */
+	public loneWalks?:    WalkMemo;
 
 	/**
 	 * Runs `fn` with each walk for call targets on its own: code that changes the graph after nearly every call it asks about

@@ -61,7 +61,7 @@ import { partitionArray, uniqueArray } from '../util/collections/arrays';
 import { DefaultMap, getOrSet, memoize } from '../util/collections/defaultmap';
 import { MatchArgs } from './graph/match-args';
 import { ArgProp, FnSig, SemanticCallTag, type BuiltInFnInfo } from './environments/built-in-props';
-import { callFnProps, queryFnProps } from './environments/query-fn-props';
+import { type BuiltInIndex, callFnProps, queryFnProps } from './environments/query-fn-props';
 import { Resolve } from './environments/resolve-helper';
 import { reachableTo } from '../control-flow/happens-before';
 import { guardNesting } from '../util/assert';
@@ -598,12 +598,15 @@ function resourceArgs(vertex: DataflowGraphVertexFunctionCall, info: BuiltInFnIn
 	return info?.sig === undefined ? [] : MatchArgs.findWithProps(vertex.args, FnSig.resources(info.sig, writes), ArgProp.Resource);
 }
 
+function fileCallNames(index: BuiltInIndex): ReadonlySet<BrandedIdentifier> {
+	return new Set(index.with(SemanticCallTag.File).map(Identifier.getName));
+}
 
 function linkResourceReadersToWriters(graph: DataflowGraph, environment: REnvironmentInformation, ctx: FlowrAnalyzerContext): void {
 	const readers: { id: NodeId, resource: NodeId }[] = [];
 	const writers: { id: NodeId, resource: NodeId }[] = [];
 	const stated = new Map<BrandedIdentifier, (BuiltInFnInfo & { name: Identifier }) | undefined>();
-	const candidates = ctx.env.deriveFromIndex(index => new Set(index.with(SemanticCallTag.File).map(Identifier.getName)));
+	const candidates = ctx.env.deriveFromIndex(fileCallNames);
 	for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
 		if(vertex.name !== undefined && !candidates.has(Identifier.getName(vertex.name))) {
 			continue;

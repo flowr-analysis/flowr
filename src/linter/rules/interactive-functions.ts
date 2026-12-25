@@ -4,6 +4,7 @@ import { LintingRuleTag } from '../linter-tags';
 import { Identifier, type BrandedIdentifier } from '../../dataflow/environments/identifier';
 import type { MergeableRecord } from '../../util/objects';
 import { SemanticCallTag } from '../../dataflow/environments/built-in-props';
+import type { BuiltInIndex } from '../../dataflow/environments/query-fn-props';
 import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { RIfThenElse } from '../../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
 import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
@@ -20,6 +21,10 @@ import type { AstIdMap, ParentInformation } from '../../r-bridge/lang-4.x/ast/mo
 export interface InteractiveFunctionsConfig extends MergeableRecord {
 	/** The functions that only do their job in an interactive session, by default every built-in tagged {@link SemanticCallTag.Interactive} */
 	fns: readonly Identifier[]
+}
+
+function interactiveFunctions(index: BuiltInIndex): readonly Identifier[] {
+	return index.with(SemanticCallTag.Interactive);
 }
 
 /** the calls asking whether the session is interactive */
@@ -87,7 +92,7 @@ export const INTERACTIVE_FUNCTIONS = {
 		tags:          [LintingRuleTag.Reproducibility, LintingRuleTag.Smell, LintingRuleTag.Robustness],
 		certainty:     LintingRuleCertainty.BestEffort,
 		description:   'Finds calls that only do their job in an interactive session, such as `View`, `edit`, `browser`, or `debug`, left in a script, where `Rscript` skips or stops at them. A call in the branch an `interactive()` check takes is fine, one within a function is uncertain, as the function may only be meant for interactive use.',
-		defaultConfig: ctx => ({ fns: ctx.env.deriveFromIndex(index => index.with(SemanticCallTag.Interactive)) }),
+		defaultConfig: ctx => ({ fns: ctx.env.deriveFromIndex(interactiveFunctions) }),
 		version:       '1.0.0'
 	}
 } as const satisfies LintingRule<FunctionsResult, FunctionsMetadata, InteractiveFunctionsConfig>;

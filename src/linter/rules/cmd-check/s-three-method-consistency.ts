@@ -4,7 +4,7 @@ import type { MergeableRecord } from '../../../util/objects';
 import { Q } from '../../../search/flowr-search-builder';
 import { LintingRuleTag } from '../../linter-tags';
 import { Identifier, type BrandedIdentifier } from '../../../dataflow/environments/identifier';
-import { fnEntry, fnInfo } from '../../../dataflow/environments/query-fn-props';
+import { type BuiltInIndex, fnEntry, fnInfo } from '../../../dataflow/environments/query-fn-props';
 import { CallProp } from '../../../dataflow/environments/built-in-props';
 import { callsBuiltIn } from '../../linter-util';
 import type { DataflowGraph } from '../../../dataflow/graph/graph';
@@ -22,6 +22,10 @@ import { Record } from '../../../util/record';
 import { CallSites } from '../../../dataflow/fn/call-sites';
 
 const GenericFormals: Readonly<Record<BrandedIdentifier, readonly string[]>> = RS3Generics.genericFormals;
+
+function genericNamesOf(index: BuiltInIndex): ReadonlySet<BrandedIdentifier> {
+	return new Set(index.with(CallProp.Generic).map(g => Identifier.getName(g)));
+}
 
 /** what is wrong with the function */
 export type S3MethodIssue =
@@ -169,7 +173,7 @@ export const S3_METHOD_CONSISTENCY = {
 		const local = localGenerics(defs, ast, graph);
 		const generics = new Map<BrandedIdentifier, Generic>(local);
 		/* a function of the package named like a generic of base hides it, unless it is a generic itself */
-		const genericNames = new Set(ctx.env.deriveFromIndex(index => index.with(CallProp.Generic).map(g => Identifier.getName(g))));
+		const genericNames = ctx.env.deriveFromIndex(genericNamesOf);
 		for(const name of genericNames) {
 			const formals = Record.get(GenericFormals, name) ?? fnEntry(Identifier.make(name), ctx).entry?.signature.map(p => p.name) ?? [];
 			if(!generics.has(name) && !defined.has(name) && !SubsetGenerics.has(name) && formals.length > 0) {

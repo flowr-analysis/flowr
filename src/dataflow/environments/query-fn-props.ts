@@ -392,7 +392,8 @@ export class BuiltInIndex {
 	/** namespace to name to entry, so a qualified name is two lookups and no string built to ask */
 	private readonly byNamespace = new Map<BrandedNamespace, Map<BrandedIdentifier, BuiltInEntry>>();
 	private readonly cache = new Map<string, readonly Identifier[]>();
-	public readonly derived = new Map<unknown, unknown>();
+	/** what was derived from the index, by the function deriving it: weak, as one written inline is a new key each time and would keep whatever it captures */
+	public readonly derived = new WeakMap<WeakKey, unknown>();
 
 	private constructor(definitions: readonly IndexedEntry[]) {
 		const unqualified = new Map<BrandedIdentifier, BuiltInEntry>();

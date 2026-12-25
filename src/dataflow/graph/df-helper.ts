@@ -16,7 +16,7 @@ import { type BrandedIdentifier, type BrandedNamespace, Identifier } from '../en
 import { BuiltInProcName } from '../environments/built-in-proc-name';
 import { AttachedBasePackageSet, baseRExportOwner, isBaseRPackage } from '../../util/r-base-packages';
 import { getCallables, importOrigin } from '../../project/plugins/file-plugins/files/flowr-namespace-file';
-import { DefaultMap } from '../../util/collections/defaultmap';
+import { DefaultMap, memoize } from '../../util/collections/defaultmap';
 import { getAllFunctionCallTargets, type LinkedFunctionResolver } from '../internal/linker';
 import { getAllRefsToSymbol } from '../origin/dfg-get-symbol-refs';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
@@ -240,7 +240,8 @@ export const Dataflow = {
 	},
 	/** The uses of the value the `holders` hold, adding new holders; own functions count only if `throughReturns` and they have or are handed it. */
 	* usesOfValue(this: void, graph: DataflowGraph, holders: Set<NodeId>, throughReturns = true): Generator<[by: NodeId, holder: NodeId, edge: DfEdge]> {
-		const functionOf = (id: NodeId) => graph.idMap && RNode.strictlyEnclosingFunction(id, graph.idMap);
+		/* climbing to the function is the expensive part, so it is only asked for where it matters, and once per node */
+		const functionOf = memoize((id: NodeId) => graph.idMap && RNode.strictlyEnclosingFunction(id, graph.idMap));
 		/* the functions having the value whatever they are called with */
 		const having = new Set(Array.from(holders, functionOf));
 		/* the calls of the other functions that hand the value back if they are handed it, with the function */
@@ -249,8 +250,7 @@ export const Dataflow = {
 			const within = functionOf(holder);
 			for(const [by, edge] of graph.edgesTo(holder)) {
 				const vertex = graph.getVertex(by);
-				const user = functionOf(by);
-				const returned = DfEdge.includesType(edge, EdgeType.Returns) && user !== within;
+				const returned = DfEdge.includesType(edge, EdgeType.Returns) && functionOf(by) !== within;
 				if(returned && !throughReturns) {
 					continue;
 				} else if(returned && !having.has(within) && !Dataflow.targetsOf(graph, by, EdgeType.Argument).some(a => holders.has(a))) {
@@ -260,6 +260,7 @@ export const Dataflow = {
 				if(DfEdge.includesType(edge, DfgVertex.isFunctionCall(vertex) ? EdgeType.Returns : EdgeType.DefinedBy | EdgeType.Reads | EdgeType.DefinedByOnCall)
 					|| (DfEdge.includesType(edge, EdgeType.Argument) && (waiting.has(by) || DfgVertex.hasOrigin(vertex, BuiltInProcName.List)))) {
 					holders.add(by);
+					const user = functionOf(by);
 					/* a parameter holds it only in the calls handing it over */
 					if(user !== within && !having.has(user) && !(DfgVertex.isVariableDefinition(vertex) && DfEdge.includesType(edge, EdgeType.DefinedByOnCall))) {
 						having.add(user);

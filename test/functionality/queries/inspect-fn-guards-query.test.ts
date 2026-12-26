@@ -1086,8 +1086,11 @@ describe('Inspect Function Guards Query', withTreeSitter(parser => {
 	});
 }));
 
+/** Among how many R sessions the cases are split, which spend nearly all of their time in R. */
+const Sessions = 4;
+
 /* everything above again, this time asking R whether what the query states is true */
-describe('Guards hold in R', { sequential: true }, withShell(shell => withTreeSitter(parser => {
+describe('Guards hold in R', { sequential: true }, withTreeSitter(parser => {
 	const Oracle = path.resolve('test/testfiles/guards/oracle.R').replaceAll('\\', '/');
 	function toR(value: unknown): string {
 		if(Array.isArray(value)) {
@@ -1101,7 +1104,8 @@ describe('Guards hold in R', { sequential: true }, withShell(shell => withTreeSi
 	}
 	/* a case using a package R does not have is left out, what is special about it was checked when writing its entry */
 	const Packages = ['checkmate', 'assertthat', 'rlang', 'vctrs', 'tibble'] as const;
-	test(label('no normal return breaks a claim', ['name-normal'], ['other']), async() => {
+	/* what the programs bind in the global environment must not reach the tests sharing the session, so each part has its own */
+	describe.each(Array.from({ length: Sessions }, (_, part) => part))('part %i', { concurrent: true }, part => withShell(shell => test(label('no normal return breaks a claim', ['name-normal'], ['other']), async() => {
 		await shell.sendCommandWithOutput(`source(${JSON.stringify(Oracle)})`);
 		const installed = await shell.sendCommandWithOutput(`cat(${Packages.map(p => `requireNamespace(${JSON.stringify(p)}, quietly = TRUE)`).join(', ')}, sep = "\\n")`);
 		const missing = Packages.filter((_, at) => installed[at]?.trim() !== 'TRUE');
@@ -1110,7 +1114,7 @@ describe('Guards hold in R', { sequential: true }, withShell(shell => withTreeSi
 		const version = (await shell.usedRVersion())?.format();
 		const broken: string[] = [];
 		let previous = '';
-		for(const checked of Checked) {
+		for(const checked of Checked.filter((_, at) => at % Sessions === part)) {
 			const { code } = checked;
 			const guards = version === undefined || checked.guards === undefined ? checked.guards : await guardsOfF(parser, code, inVersion(version));
 			if(NeedsPackage.test(code) || guards === undefined) {
@@ -1132,6 +1136,5 @@ describe('Guards hold in R', { sequential: true }, withShell(shell => withTreeSi
 		assert.isAbove(Checked.length, 100, 'the cases have to run first');
 		assert.deepStrictEqual(broken, []);
 	/* the oracle runs every case in R, which takes its time on a machine shared with other work */
-	}, 1_200_000);
-/* what the programs bind in the global environment must not reach the tests sharing the session */
-})(), true));
+	}, 1_200_000), true)());
+}));

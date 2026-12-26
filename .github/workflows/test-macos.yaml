@@ -2,6 +2,8 @@ name: "Test Suite (macOS)"
 # GitHub abandons a hosted job that no runner acquires within 15 minutes, and the macOS arm64 pool is often
 # congested. An abandoned job fails the whole run, so we try the intel pool first and only fall back to arm64.
 # Test failures and timeouts still fail, but finding no macOS runner at all only warns.
+# An abandoned leg would fail the run even if the other one passes, so the legs continue on error and the verdict job
+# alone decides. That hides their result from `needs`, so each leg says with its outputs whether it ran and passed.
 
 'on':
   workflow_call:
@@ -37,16 +39,25 @@ jobs:
   arm64:
     name: "🍏 macOS (arm64 fallback)"
     needs: [ intel ]
-    if: ${{ !cancelled() && needs.intel.result == 'abandoned' }}
+    if: ${{ !cancelled() && needs.intel.outputs.acquired != 'true' }}
     runs-on: macos-latest
     timeout-minutes: 65
+    continue-on-error: true
+    outputs:
+      acquired: ${{ steps.acquired.outputs.acquired }}
+      tests: ${{ steps.tests.outcome }}
     steps:
+      - name: "🍏 Note the Runner"
+        id: acquired
+        run: echo "acquired=true" >> "$GITHUB_OUTPUT"
+
       - name: "🛒 Checkout Repository"
         uses: actions/checkout@v6
         with:
           submodules: true
 
       - name: "🧪 Test"
+        id: tests
         uses: ./.github/actions/macos-test-suite
         with:
           r-version: ${{ inputs.r-version }}
@@ -59,13 +70,22 @@ jobs:
     name: "🍏 macOS (intel)"
     runs-on: macos-15-intel
     timeout-minutes: 65
+    continue-on-error: true
+    outputs:
+      acquired: ${{ steps.acquired.outputs.acquired }}
+      tests: ${{ steps.tests.outcome }}
     steps:
+      - name: "🍏 Note the Runner"
+        id: acquired
+        run: echo "acquired=true" >> "$GITHUB_OUTPUT"
+
       - name: "🛒 Checkout Repository"
         uses: actions/checkout@v6
         with:
           submodules: true
 
       - name: "🧪 Test"
+        id: tests
         uses: ./.github/actions/macos-test-suite
         with:
           r-version: ${{ inputs.r-version }}
@@ -91,8 +111,8 @@ jobs:
       - name: "⚖️ Decide"
         id: verdict
         env:
-          ARM64: ${{ needs.arm64.result }}
-          INTEL: ${{ needs.intel.result }}
+          ARM64: ${{ needs.arm64.outputs.acquired == 'true' && (needs.arm64.outputs.tests || 'failure') || 'no-runner' }}
+          INTEL: ${{ needs.intel.outputs.acquired == 'true' && (needs.intel.outputs.tests || 'failure') || 'no-runner' }}
         run: |
           verdict=$(bash .github/workflows/scripts/macos-verdict.sh "$ARM64" "$INTEL")
           echo "verdict=$verdict" >> "$GITHUB_OUTPUT"

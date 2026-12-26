@@ -683,7 +683,8 @@ function showsWhenForced(id: NodeId, holders: readonly NodeId[], info: Pick<Data
 	const readers = DfgVertex.isUse(graph.getVertex(id)) ? [id, ...holders] : [id];
 	return readers.some(reader => Dataflow.targetsOf(graph, reader, EdgeType.Reads).some(t => {
 		const within = RNode.strictlyEnclosingFunction(t, idMap);
-		return !NodeId.isBuiltIn(t) && !holders.includes(t) && !RNode.isWithin(t, reader, idMap)
+		/* a definition the holder reads binds the function it calls, not the object */
+		return !NodeId.isBuiltIn(t) && !holders.includes(t) && !RNode.isWithin(t, reader, idMap) && (reader === id || !isDefinition(t))
 			&& (NodeId.compare(t, id) > 0 || (within !== undefined && !RNode.isWithin(id, within, idMap)));
 	}));
 }

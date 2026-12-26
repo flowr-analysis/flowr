@@ -1,8 +1,9 @@
 /**
- * Fails if a benchmark run regressed against the release before it, which the benchmark action cannot see
+ * Reports if a benchmark run regressed against the release before it, which the benchmark action cannot see
  * (it only alerts at double and reads a dropping slice reduction as an improvement):
- * - no `reduction (...)` may drop by more than {@link GuardLimits.reductionDrop},
- * - no timing of {@link GuardedTimings} may grow by more than {@link GuardLimits.slowdown}, divided by the run's `Calibration`.
+ * - it fails if a `reduction (...)` drops by more than {@link GuardLimits.reductionDrop},
+ * - it only warns if a timing of {@link GuardedTimings} grows by more than {@link GuardLimits.slowdown}, divided by the
+ *   run's `Calibration`, as the timings of shared runners vary more than that for the same code.
  *
  * Usage: `npx ts-node --transpile-only scripts/benchmark-guard.ts <summarized-graph.json> <suite name> [data.js]`
  */
@@ -24,11 +25,13 @@ export const DefaultGuardLimits: GuardLimits = { reductionDrop: 0.01, slowdown: 
 
 export const GuardedTimings: readonly string[] = ['Produce dataflow information', 'Static slicing', 'Linter run', 'Dependencies query', 'Total per-file'];
 
+export type GuardVerdict = 'ok' | 'warn' | 'fail';
+
 export interface GuardCheck {
 	readonly name:     string
 	readonly value:    number
 	readonly baseline: number
-	readonly failed:   boolean
+	readonly verdict:  GuardVerdict
 }
 
 const isReduction = (name: string) => name.startsWith('reduction (');
@@ -49,8 +52,9 @@ export function guardBenchmark(run: readonly BenchmarkValue[], previous: readonl
 		const value = valueOf(run, name);
 		const baseline = valueOf(previous, name);
 		if(value !== undefined && baseline !== undefined) {
-			const failed = isReduction(name) ? value < baseline - limits.reductionDrop : value > baseline * (1 + limits.slowdown);
-			checks.push({ name, value, baseline, failed });
+			const regressed = isReduction(name) ? value < baseline - limits.reductionDrop : value > baseline * (1 + limits.slowdown);
+			const verdict = !regressed ? 'ok' : isReduction(name) ? 'fail' : 'warn';
+			checks.push({ name, value, baseline, verdict });
 		}
 	}
 	return checks;
@@ -78,11 +82,15 @@ if(require.main === module) {
 	}
 	const checks = guardBenchmark(JSON.parse(fs.readFileSync(graph, 'utf-8')) as BenchmarkValue[], previous);
 	for(const c of checks) {
-		console.log(`${c.failed ? 'FAIL' : 'ok  '} ${c.name}: ${c.value.toFixed(4)} (previous release ${c.baseline.toFixed(4)})`);
+		const line = `${c.name}: ${c.value.toFixed(4)} (previous release ${c.baseline.toFixed(4)})`;
+		console.log(`${c.verdict.toUpperCase().padEnd(4)} ${line}`);
+		if(c.verdict === 'warn') {
+			console.log(`::warning title=${suite.replaceAll('"', '')} may be slower::${line}`);
+		}
 	}
-	const failed = checks.filter(c => c.failed);
+	const failed = checks.filter(c => c.verdict === 'fail');
 	if(failed.length > 0) {
-		console.error(`${failed.length} of ${checks.length} checks regressed against the previous run of ${suite}, see above.`);
+		console.error(`${failed.length} reductions dropped against the previous run of ${suite}, see above.`);
 		process.exit(1);
 	}
 }

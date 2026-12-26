@@ -34,6 +34,9 @@ describe('Calls', { concurrent: false }, withShell(shell => {
 		/* nothing of the function-content is required */
 		assertSliced(label('Slice function definition', constCapabilities), shell, constFunction, ['2@a'], 'a <- function(x) { }');
 		/* the apply cannot resolve what is piped in, so it keeps its call as one of unknown effect */
+		const recursive = 'fib <- function(n) {\n  if(n < 2) return(n)\n  fib(n - 1)\n}\nprint(fib(3))';
+		assertSliced(label('an argument does not need its callee because that is defined again later', ['function-definitions', 'resolve-arguments', 'name-normal', 'numbers', 'call-normal']),
+			shell, `${recursive}\n${recursive}`, ['3@n'], 'fib <- function(n) n');
 		assertSliced(label('a function piped into an apply is no call to make before the pipe', ['pipe-and-pipe-bind', 'name-normal', 'numbers', 'normal-definition']),
 			shell, 'r <- function(a, b) a + b |> Map(1:3, 4:6)\nr', ['2@r'], 'r <- function(a, b) b |> Map(1:3, 4:6)\nr');
 		assertSliced(label('an environment do.call makes is changed by a callee', ['environment-sharing', 'name-normal', 'numbers', 'newlines', 'dollar-access']),

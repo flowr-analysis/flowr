@@ -20,7 +20,7 @@ inputs:
     required: false
     default: "true"
   guard:
-    description: "`fail` to fail when the run regressed against the previous one (see `scripts/benchmark-guard.ts`), `warn` to only report it"
+    description: "`fail` to fail when the slices got larger than in the previous run (see `scripts/benchmark-guard.ts`), `warn` to only report it. Slower timings never fail"
     required: false
     default: "fail"
 

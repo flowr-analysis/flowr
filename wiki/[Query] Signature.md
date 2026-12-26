@@ -138,7 +138,7 @@ Query: **signature** (110 ms)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _because_  is.vector(x) || is.factor(x) || !is.function(x) && !is.environment(x) && !is.symbol(x) && !is.call(x) && !is.expression(x) || is.object(x): R fails in as.double(x)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ exported\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _source_  R/sd.R:19  [https://github.com/wch/r-source/blob/R-4-5-branch/src/library/stats/R/sd.R#L19](https://github.com/wch/r-source/blob/R-4-5-branch/src/library/stats/R/sd.R#L19)\
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _docs_    [rdrr.io](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/sd.html)  [man v4.5.3](https://github.com/wch/r-source/blob/R-4-5-branch/src/library/stats/man/sd.Rd)\
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _docs_    [rdrr.io](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/sd.html)  [man v4.5.2](https://github.com/wch/r-source/blob/R-4-5-branch/src/library/stats/man/sd.Rd)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _flowR_   pure  _(x: forced+value, na.rm: forced+value)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _calls_ (5): sqrt, is.vector, is.factor, as.double, var
 

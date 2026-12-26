@@ -78,7 +78,7 @@ function isUnconditionalTopLevel(id: NodeId, idMap: AstIdMap): boolean {
  * `T` and `F` are ordinary variables that merely default to `TRUE` and `FALSE`, so any code (or user) may rebind them.
  */
 export const TRUE_FALSE_ABBREVIATION = {
-	createSearch:        () => Q.all().filter(RType.Symbol),
+	createSearch:        () => Q.filter(RType.Symbol),
 	processSearchResult: async(elements, config, data) => {
 		const { graph } = await data.dataflow();
 		const idMap = (await data.normalize()).idMap;

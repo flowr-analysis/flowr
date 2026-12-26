@@ -30,7 +30,7 @@ export interface FunctionsMetadata extends MergeableRecord {
 /** This helper object collects utility functions used to create linting rules that search for specific functions. */
 export const functionFinderUtil = {
 	createSearch: (functions?: readonly Identifier[], qualifyNames = true) => {
-		const search = Q.all().filter(VertexType.FunctionCall)
+		const search = Q.filter(VertexType.FunctionCall)
 			.with(Enrichment.CallTargets, { onlyBuiltin: true, qualifyNames });
 		return functions === undefined ? search : search.filter({
 			name: FlowrFilter.MatchesEnrichment,

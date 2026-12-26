@@ -118,7 +118,7 @@ function quickFixFor(c: Comparison): LintQuickFix[] | undefined {
  * R 4.2) or misses a subclass; `inherits(x, "a")` is what is meant.
  */
 export const CLASS_STRING_COMPARISON = {
-	createSearch:        () => Q.all().filter(FlowrFilterCombinator.or(RType.IfThenElse, RType.WhileLoop)),
+	createSearch:        () => Q.filter(FlowrFilterCombinator.or(RType.IfThenElse, RType.WhileLoop)),
 	processSearchResult: async(elements, config, data) => {
 		const ctx = data.inspectContext();
 		const { graph } = await data.dataflow();

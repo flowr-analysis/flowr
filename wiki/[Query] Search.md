@@ -30,7 +30,7 @@ class FlowrSearch{
     generator#58; FlowrSearchGeneratorNode
     search#58; FlowrSearchTransformerNode#91;#93;
 }
-click FlowrSearch href "https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L159" "The search query is a combination of a generator and a list of transformers and allows this view to pass such queries in a serialized form."
+click FlowrSearch href "https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L166" "The search query is a combination of a generator and a list of transformers and allows this view to pass such queries in a serialized form."
 class FlowrSearchGeneratorNode{
     = #123; #91;K in GeneratorNames#93;#58; FlowrSearchGeneratorNodeBase#60;K, ...
 }

@@ -363,7 +363,7 @@ R> :query @linter rules:dead-code "if(FALSE) x <- 2"
 <summary style='color:gray'>Output</summary>
 
 ```text
-Query: linter (5 ms)
+Query: linter (3 ms)
    ╰ Dead Code (dead-code):
        ╰ certain:
            ╰ Code at 1.11-16 (1 quick fix(es) available)
@@ -1000,7 +1000,7 @@ The message looks like this:
   "clientName": "client-0",
   "versions": {
     "flowr": "2.17.23",
-    "r": "4.6.2",
+    "r": "4.5.2",
     "engine": "r-shell"
   }
 }
@@ -1093,7 +1093,7 @@ The following lists all messages that were sent and received in case you want to
 The first message is always a hello message.
 
 ```json
-{"type":"hello","clientName":"client-0","versions":{"flowr":"2.17.23","r":"4.6.2","engine":"r-shell"}}
+{"type":"hello","clientName":"client-0","versions":{"flowr":"2.17.23","r":"4.5.2","engine":"r-shell"}}
 ```
 
 </details>
@@ -1164,7 +1164,7 @@ The following lists all messages that were sent and received in case you want to
 The first message is always a hello message.
 
 ```json
-{"type":"hello","clientName":"client-0","versions":{"flowr":"2.17.23","r":"4.6.2","engine":"r-shell"}}
+{"type":"hello","clientName":"client-0","versions":{"flowr":"2.17.23","r":"4.5.2","engine":"r-shell"}}
 ```
 
 </details>
@@ -1225,7 +1225,7 @@ The following lists all messages that were sent and received in case you want to
 The first message is always a hello message.
 
 ```json
-{"type":"hello","clientName":"client-0","versions":{"flowr":"2.17.23","r":"4.6.2","engine":"r-shell"}}
+{"type":"hello","clientName":"client-0","versions":{"flowr":"2.17.23","r":"4.5.2","engine":"r-shell"}}
 ```
 
 </details>
@@ -1292,7 +1292,7 @@ The following lists all messages that were sent and received in case you want to
 The first message is always a hello message.
 
 ```json
-{"type":"hello","clientName":"client-0","versions":{"flowr":"2.17.23","r":"4.6.2","engine":"r-shell"}}
+{"type":"hello","clientName":"client-0","versions":{"flowr":"2.17.23","r":"4.5.2","engine":"r-shell"}}
 ```
 
 </details>
@@ -1357,7 +1357,7 @@ The following lists all messages that were sent and received in case you want to
 The first message is always a hello message.
 
 ```json
-{"type":"hello","clientName":"client-0","versions":{"flowr":"2.17.23","r":"4.6.2","engine":"r-shell"}}
+{"type":"hello","clientName":"client-0","versions":{"flowr":"2.17.23","r":"4.5.2","engine":"r-shell"}}
 ```
 
 </details>
@@ -1516,7 +1516,7 @@ The following lists all messages that were sent and received in case you want to
 The first message is always a hello message.
 
 ```json
-{"type":"hello","clientName":"client-0","versions":{"flowr":"2.17.23","r":"4.6.2","engine":"r-shell"}}
+{"type":"hello","clientName":"client-0","versions":{"flowr":"2.17.23","r":"4.5.2","engine":"r-shell"}}
 ```
 
 </details>
@@ -1715,7 +1715,7 @@ The following lists all messages that were sent and received in case you want to
 The first message is always a hello message.
 
 ```json
-{"type":"hello","clientName":"client-0","versions":{"flowr":"2.17.23","r":"4.6.2","engine":"r-shell"}}
+{"type":"hello","clientName":"client-0","versions":{"flowr":"2.17.23","r":"4.5.2","engine":"r-shell"}}
 ```
 
 </details>
@@ -1755,7 +1755,8 @@ There are the following basic commands:
      variants: :controlflowbb[*] (:cfgb, :cfb)
   :dataflow[*]        Get mermaid code for the dataflow graph (star: Returns the URL to mermaid.live) (aliases: :d, :df)
      variants: :dataflowascii (:df!), :dataflowsilent (:d#, :df#), :dataflowsimple[*] (:ds, :dfs)
-  :execute            Execute the given code as R code. This requires the `--r-session-access` flag to be set and requires the r-shell engine. (aliases: :e, :r)
+  :execute            Execute the given code as R code. This requires the `--r-session-access` flag to be set and requires the r-shell engine.
+                      (aliases: :e, :r)
   :help               Show help information (aliases: :h, :?)
   :normalize[*]       Get mermaid code for the normalized AST of R code (star: Returns the URL to mermaid.live) (alias: :n)
      variants: :normalize# (:n#)
@@ -1899,7 +1900,7 @@ The following lists all messages that were sent and received in case you want to
 The first message is always a hello message.
 
 ```json
-{"type":"hello","clientName":"client-0","versions":{"flowr":"2.17.23","r":"4.6.2","engine":"r-shell"}}
+{"type":"hello","clientName":"client-0","versions":{"flowr":"2.17.23","r":"4.5.2","engine":"r-shell"}}
 ```
 
 </details>

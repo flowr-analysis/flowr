@@ -143,7 +143,7 @@ class CredentialContexts {
 }
 
 export const NO_LEAKED_CREDENTIALS = {
-	createSearch:        () => Q.all().filter(VertexType.Value),
+	createSearch:        () => Q.filter(VertexType.Value),
 	processSearchResult: async(elements, config, data): Promise<{ results: NoLeakedCredentialsResult[], '.meta': NoLeakedCredentialsMetadata }> => {
 		const namePattern  = new RegExp(config.credentialNamePattern, 'i');
 		const valuePattern = new RegExp(config.credentialValuePattern);

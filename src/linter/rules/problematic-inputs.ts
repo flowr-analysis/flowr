@@ -152,7 +152,7 @@ export interface ProblematicInputsConfig extends MergeableRecord {
 }
 
 export const PROBLEMATIC_INPUTS = {
-	createSearch:        () => Q.all().filter(VertexType.FunctionCall).with(Enrichment.CallTargets),
+	createSearch:        () => Q.filter(VertexType.FunctionCall).with(Enrichment.CallTargets),
 	processSearchResult: async(elements, config, data) => {
 		const df = await data.dataflow();
 		const results: ProblematicInputsResult[] = [];

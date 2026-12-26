@@ -159,7 +159,7 @@ const MaxHintPackages = 5;
  * as a hint. Over-approximative: NSE beyond what flowR models can still cause false positives.
  */
 export const UNDEFINED_SYMBOL = {
-	createSearch:        (_config: UndefinedSymbolConfig) => Q.all().filter(F.or(VertexType.FunctionCall, VertexType.Use)),
+	createSearch:        (_config: UndefinedSymbolConfig) => Q.filter(F.or(VertexType.FunctionCall, VertexType.Use)),
 	processSearchResult: async(elements, config, data) => {
 		const graph = (await data.dataflow()).graph;
 		const ctx = data.inspectContext();

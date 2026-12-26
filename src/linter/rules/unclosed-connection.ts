@@ -176,7 +176,7 @@ function connectionCalls(elements: readonly FlowrSearchElement<ParentInformation
 }
 
 export const UNCLOSED_CONNECTION = {
-	createSearch:        () => Q.all().filter(VertexType.FunctionCall),
+	createSearch:        () => Q.filter(VertexType.FunctionCall),
 	processSearchResult: async(elements, config, data) => {
 		const dataflow = await data.dataflow();
 		const graph = dataflow.graph;

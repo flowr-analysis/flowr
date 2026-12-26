@@ -173,7 +173,7 @@ export function createNamingConventionQuickFixes(graph: DataflowGraph, nodeId: N
 }
 
 export const NAMING_CONVENTION = {
-	createSearch:        () => Q.all().filter(VertexType.VariableDefinition),
+	createSearch:        () => Q.filter(VertexType.VariableDefinition),
 	processSearchResult: async(elements, config, data) =>  {
 		const dataflow = await data.dataflow();
 		const called = collectCalledNames(dataflow.graph);

@@ -320,7 +320,7 @@ function isKept(node: RNode<ParentInformation>, vertex: DataflowGraphVertexInfo,
 }
 
 export const UNUSED_DEFINITIONS = {
-	createSearch:        config => Q.all().filter(config.includeFunctionDefinitions ? F.or(VertexType.VariableDefinition, VertexType.FunctionDefinition) : VertexType.VariableDefinition),
+	createSearch:        config => Q.filter(config.includeFunctionDefinitions ? F.or(VertexType.VariableDefinition, VertexType.FunctionDefinition) : VertexType.VariableDefinition),
 	processSearchResult: async(elements, config, data): Promise<{ results: UnusedDefinitionsResult[], '.meta': UnusedDefinitionsMetadata }> => {
 		const normalize = await data.normalize();
 		const dataflow = await data.dataflow();

@@ -25,7 +25,7 @@ export type BogusReturnMetadata = MergeableRecord;
 
 /** Port of the `R CMD check` note "Possibly missing '()' after 'return'". */
 export const BOGUS_RETURN = {
-	createSearch:        () => Q.all().filter(RType.Symbol),
+	createSearch:        () => Q.filter(RType.Symbol),
 	processSearchResult: async(elements, _config, data) => {
 		const { graph } = await data.dataflow();
 		const idMap = (await data.normalize()).idMap;

@@ -48,7 +48,7 @@ import { type CfgSimplificationPassName, DefaultCfgSimplificationOrder } from '.
 import { normalizedAstToMermaid } from '../../src/util/mermaid/ast';
 import treeSitterWasm from '../../node_modules/web-tree-sitter/tree-sitter.wasm';
 import rWasm from '../../node_modules/@davisvaughan/tree-sitter-r/tree-sitter-r.wasm';
-import { blank, button, checkbox, counted, el, showDialog, withIcon, wrap } from '../page-lib/dom';
+import { blank, button, checkbox, counted, el, pointTo, showDialog, withIcon, wrap } from '../page-lib/dom';
 import { explain } from '../page-lib/lint-text';
 import { evalInR, type RunInput, setupRunR } from './run-r';
 import { FileRole, FlowrInlineTextFile } from '../../src/project/context/flowr-file';
@@ -535,9 +535,7 @@ function signatureOf(name: string, pkg?: string): Signature | undefined {
 }
 
 function link(text: string, href: string, cls: string): HTMLElement {
-	const at = blank(el('a', cls, text));
-	at.href = href;
-	return at;
+	return pointTo(blank(el('a', cls, text)), href);
 }
 
 interface PackageInfo {
@@ -3730,8 +3728,7 @@ function say(text: string, how?: string): void {
 			line.append(part);
 			continue;
 		}
-		const link = blank(el('a'));
-		link.href = part;
+		const link = pointTo(blank(el('a')), part);
 		link.textContent = part.length > 60 ? `${part.slice(0, part.indexOf('#') + 1) || part.slice(0, 40)}…` : part;
 		link.title = part;
 		line.append(link);

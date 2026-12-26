@@ -18,6 +18,26 @@ export function blank<T extends HTMLAnchorElement>(link: T): T {
 	return link;
 }
 
+/** where `address` leads from this page, `undefined` if it is none or, like `javascript:`, runs code instead of opening a page */
+export function pageAddress(address: string, base: string): string | undefined {
+	try {
+		const { protocol, href } = new URL(address, base);
+		/* the pages work opened from disk as well */
+		return protocol === 'https:' || protocol === 'http:' || protocol === 'file:' ? href : undefined;
+	} catch{
+		return undefined;
+	}
+}
+
+/** points `link` to `address`, if that is a page */
+export function pointTo<T extends HTMLAnchorElement>(link: T, address: string): T {
+	const page = pageAddress(address, document.baseURI);
+	if(page !== undefined) {
+		link.href = page;
+	}
+	return link;
+}
+
 /** a plain button, with what it does said on hover */
 export function button(className: string | undefined, text: string, title: string, onClick: (event: MouseEvent) => void): HTMLButtonElement {
 	const node = el('button', className, text);

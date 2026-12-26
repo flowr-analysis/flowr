@@ -2,6 +2,7 @@ import { RewritesFunction } from '../rewritten-definitions';
 import { valueSetGuard } from '../../eval/values/general';
 import { Resolve } from '../../environments/resolve-helper';
 import { isValue, type Value } from '../../eval/values/r-value';
+import type { WalkedValues } from '../../eval/resolve/alias-tracking';
 import { Identifier, type BrandedIdentifier } from '../../environments/identifier';
 import { Dataflow } from '../../graph/df-helper';
 import { OriginType } from '../../origin/dfg-get-origin';
@@ -13,7 +14,7 @@ import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flow
 import { GuardFn, GuardTerm, type GuardBinding, type GuardConstant } from './guard-term';
 import { parseGuardTerm } from './guard-term-syntax';
 import { builtInClauses, builtInGuards, type GuardOrigin, type StatedGuards } from './built-in-guards';
-import { atCall, callBinding, guardsOnDemand, readsViaParameter, type FunctionGuards } from './function-guards';
+import { atCall, callBinding, guardsOnDemand, readsViaParameter, type CallBinding, type FunctionGuards } from './function-guards';
 import { statedGuardsOf } from './stated-guards';
 import { guardFactsOf } from './guard-knowledge';
 import { readingOf } from './guard-claims';
@@ -29,6 +30,7 @@ import { MatchArgs } from '../../graph/match-args';
 import { isBaseRPackage } from '../../../util/r-base-packages';
 import { RS3Generics } from '../../../data/r-s3-generics.generated';
 import { uniqueArray } from '../../../util/collections/arrays';
+import { getOrSet, memoize } from '../../../util/collections/defaultmap';
 import { Record } from '../../../util/record';
 
 /** What a function asks of its calls: the conditions of its guards over its formals, and the formals a call has to give. */
@@ -64,6 +66,29 @@ export interface ContractScope {
 	readonly guardsOf:        (definition: NodeId) => FunctionGuards | undefined
 	readonly definitions:     Map<NodeId, FunctionContract | undefined>
 	readonly functions:       Map<string, FunctionContract | undefined>
+	readonly conditions:      Map<FunctionContract, ContractConditions>
+	/** which expressions may read a parameter, see {@link CallSites.readsParameter} */
+	readonly readsParameter:  Map<NodeId, boolean>
+	/** the values of variables changed step by step (`d$a <- 1; d$b <- 2`), which many arguments read */
+	readonly walked:          WalkedValues
+}
+
+/** A condition of a contract as all calls giving the same formals see it. */
+interface CallCondition {
+	/** the condition as the contract states it */
+	readonly clause:   GuardTerm
+	/** what is left of it at the call, over the formals the call gives */
+	readonly requires: GuardTerm
+	readonly formals:  readonly BrandedIdentifier[]
+	/** whether it fails, by the text of the literals the {@link formals} hold */
+	readonly fails:    Map<string, boolean>
+}
+
+/** The conditions of a contract on what a call hands over. */
+interface ContractConditions {
+	readonly clauses:        readonly GuardTerm[]
+	/** by the formals a call gives, see {@link conditionsAt} */
+	readonly byGivenFormals: Map<string, readonly CallCondition[]>
 }
 
 /** How many combinations of the values the arguments may hold a condition is evaluated for. */
@@ -98,7 +123,10 @@ function of(this: void, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext,
 		rewritesFormals: graph.verticesOfType(VertexType.FunctionCall).some(([, v]) => RewritesFunction.has(Identifier.getName(v.name))),
 		guardsOf:        guardsOnDemand(graph, { ctx }),
 		definitions:     new Map(),
-		functions:       new Map()
+		functions:       new Map(),
+		conditions:      new Map(),
+		readsParameter:  new Map(),
+		walked:          new Map()
 	};
 }
 
@@ -251,10 +279,10 @@ function literalsOf(this: void, value: Value): GuardTerm[] | undefined {
 
 /** The literals the argument may hold, `undefined` if not all of them are known. */
 function argumentLiterals(this: void, node: RNodeWithParent, vertex: DataflowGraphVertexFunctionCall, scope: ContractScope): GuardTerm[] | undefined {
-	if(CallSites.readsParameter(node, scope.graph, scope.idMap)) {
+	if(CallSites.readsParameter(node, scope.graph, scope.idMap, scope.readsParameter)) {
 		return undefined;
 	}
-	const values = valueSetGuard(Resolve.toValue(node, { graph: scope.graph, environment: vertex.environment, ctx: scope.ctx }));
+	const values = valueSetGuard(Resolve.toValue(node, { graph: scope.graph, environment: vertex.environment, ctx: scope.ctx, walked: scope.walked }));
 	if(values?.type !== 'set' || values.elements.length === 0) {
 		return undefined;
 	}
@@ -262,7 +290,7 @@ function argumentLiterals(this: void, node: RNodeWithParent, vertex: DataflowGra
 	return literals.includes(undefined) ? undefined : (literals as GuardTerm[][]).flat();
 }
 
-/** Every way of choosing one of the literals per placeholder, `undefined` if there are too many. */
+/** Every way of choosing one of the literals per formal, `undefined` if there are too many. */
 function combinations(this: void, choices: ReadonlyMap<BrandedIdentifier, readonly GuardTerm[]>): GuardBinding[] | undefined {
 	let result = [new Map<BrandedIdentifier, GuardTerm>()];
 	for(const [name, literals] of choices) {
@@ -272,6 +300,36 @@ function combinations(this: void, choices: ReadonlyMap<BrandedIdentifier, readon
 		}
 	}
 	return result;
+}
+
+/** What is left to ask of a call once it is known which formals it gives, shared by all calls giving the same ones, see {@link conditionsAt}. */
+function conditionsOf(this: void, clauses: readonly GuardTerm[], { binding, absent, dotsUnnamed }: CallBinding, facts: GuardFactsLookup): CallCondition[] {
+	const given = new Map(binding.keys().map(formal => [formal, GuardTerm.formal(formal)]));
+	return clauses.flatMap(clause => {
+		const { requires } = atCall(clause, { binding: given, absent, dotsUnnamed }, undefined, facts);
+		return GuardTerm.isTrue(requires) ? [] : [{ clause, requires, formals: [...GuardTerm.formalsOf(requires)], fails: new Map() }];
+	});
+}
+
+/** The conditions of the contract for a call with the given binding. */
+function conditionsAt(this: void, contract: FunctionContract, call: CallBinding, { conditions, facts }: ContractScope): readonly CallCondition[] {
+	const known = getOrSet(conditions, contract, () => ({
+		/* a condition on no formal, as the `FALSE` of a function that always stops, is not about what the call hands over */
+		clauses:        contract.clauses.filter(c => GuardTerm.formalsOf(c).size > 0),
+		byGivenFormals: new Map<string, CallCondition[]>()
+	}));
+	const givenFormals = contract.formals.map(f => {
+		const absent = call.absent?.get(f);
+		return `${call.binding.has(f) ? 'given' : ''}${absent === undefined ? '' : GuardTerm.render(absent)}`;
+	}).join();
+	return getOrSet(known.byGivenFormals, `${call.dotsUnnamed}:${givenFormals}`, () => conditionsOf(known.clauses, call, facts));
+}
+
+/** Whether the condition fails for every value the formals may hold, a formal of an unknown value staying open. */
+function failsFor(this: void, { requires, formals, fails }: CallCondition, literals: (formal: BrandedIdentifier) => readonly GuardTerm[], facts: GuardFactsLookup): boolean {
+	const key = formals.map(f => literals(f).map(l => l.kind === 'free' ? '' : GuardTerm.render(l)).join('\0')).join('\0\0');
+	return getOrSet(fails, key, () => combinations(new Map(formals.map(f => [f, literals(f)])))
+		?.every(b => GuardTerm.isFalse(GuardTerm.substituteCondition(requires, b, undefined, facts))) ?? false);
 }
 
 /** The literals as R prints them, a number once, rather than as each of the types it may have. */
@@ -289,39 +347,34 @@ function breaches(this: void, call: NodeId, contract: FunctionContract, scope: C
 	}
 	const given = MatchArgs.toSpec(vertex.args, Object.fromEntries(contract.formals.map(f => [f, f])));
 	const result: ContractBreach[] = MatchArgs.handsOnDots(vertex.args, graph) ? [] : contract.required.filter(f => f !== '...' && (given.get(f)?.length ?? 0) === 0).map(formal => ({ kind: 'missing', formal }));
-	const args = new Map<BrandedIdentifier, { readonly node: RNodeWithParent, literals?: readonly GuardTerm[] }>();
-	const binding = callBinding(vertex, contract.formals, graph, {
+	const args = new Map<BrandedIdentifier, RNodeWithParent>();
+	const bound = callBinding(vertex, contract.formals, graph, {
 		value: node => {
 			const placeholder: BrandedIdentifier = `#${String(node.info.id)}`;
-			args.set(placeholder, { node });
+			args.set(placeholder, node);
 			return GuardTerm.formal(placeholder);
 		},
 		/* a name may be that of a formal the function around the call was not given */
 		missing: name => readsViaParameter(Dataflow.origin(graph, name.info.id) ?? [], graph) ? undefined : GuardTerm.False
 	});
-	const literalsAt = (placeholder: BrandedIdentifier) => {
-		const argument = args.get(placeholder);
-		if(argument !== undefined && argument.literals === undefined) {
-			/* what no value is known for is still given, so it is no longer missing */
-			argument.literals = argumentLiterals(argument.node, vertex, scope) ?? [{ kind: 'free', name: placeholder }];
-		}
-		return argument?.literals ?? [];
+	const nodeOf = (formal: BrandedIdentifier) => {
+		const placeholder = bound.binding.get(formal);
+		return placeholder?.kind === 'formal' ? args.get(placeholder.name) : undefined;
 	};
-	/* a condition on no formal, as the `FALSE` of a function that always stops, is not about what the call hands over */
-	for(const clause of contract.clauses.filter(c => GuardTerm.formalsOf(c).size > 0)) {
-		const { requires } = atCall(clause, binding, undefined, facts);
-		const placeholders = GuardTerm.formalsOf(requires);
-		const bindings = combinations(new Map(placeholders.values().map(p => [p, literalsAt(p)])));
-		if(bindings === undefined || !bindings.every(b => GuardTerm.isFalse(GuardTerm.substituteCondition(requires, b, undefined, facts)))) {
+	const literalsAt = memoize((formal: BrandedIdentifier): readonly GuardTerm[] => {
+		const node = nodeOf(formal);
+		/* what no value is known for is still given, so it is no longer missing */
+		return node === undefined ? [] : argumentLiterals(node, vertex, scope) ?? [{ kind: 'free', name: `#${String(node.info.id)}` }];
+	});
+	for(const condition of conditionsAt(contract, bound, scope)) {
+		if(!failsFor(condition, literalsAt, facts)) {
 			continue;
 		}
-		const values = contract.formals.flatMap(formal => {
-			const bound = binding.binding.get(formal);
-			const literals = bound?.kind === 'formal' && placeholders.has(bound.name) ? literalsAt(bound.name) : [];
-			const node = bound?.kind === 'formal' ? args.get(bound.name)?.node : undefined;
-			return literals.length === 0 ? [] : [[formal, RConstant.is(node) ? node.lexeme : shown(literals).join(' or ')] as const];
+		const values = contract.formals.filter(f => condition.formals.includes(f)).map(formal => {
+			const node = nodeOf(formal);
+			return [formal, RConstant.is(node) ? node.lexeme : shown(literalsAt(formal)).join(' or ')] as const;
 		});
-		result.push({ kind: 'fails', condition: readingOf(clause, facts) ?? GuardTerm.render(clause), values });
+		result.push({ kind: 'fails', condition: readingOf(condition.clause, facts) ?? GuardTerm.render(condition.clause), values });
 	}
 	return result;
 }

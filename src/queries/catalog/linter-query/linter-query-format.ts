@@ -27,7 +27,13 @@ import { nonEmpty } from '../../../util/objects';
  * @see {@link executeLintingRule}
  * @see {@link LinterRuleInformation#activeByDefault} - opts a rule out of the default rule set
  */
-export async function executeLinterQuery({ analyzer }: BasicQueryData, queries: readonly LinterQuery[]): Promise<LinterQueryResult> {
+export function executeLinterQuery(data: BasicQueryData, queries: readonly LinterQuery[]): Promise<LinterQueryResult> {
+	/* the rules ask many of the same queries */
+	const run = () => runLinterQuery(data, queries);
+	return data.analyzer.flowrConfig.optimize.shareQueries ? data.analyzer.context().derived.holdAnswers(run) : run();
+}
+
+async function runLinterQuery({ analyzer }: BasicQueryData, queries: readonly LinterQuery[]): Promise<LinterQueryResult> {
 	// no explicit rules: run the rules that opt in via activeByDefault (default true), minus those the (project-kind
 	// specialized) config disables by name or tag -- e.g. software-has-license/-tests are off for a lone script or a
 	// notebook, and the cmd-check rules for everything but a package
@@ -170,9 +176,10 @@ function linterQueryCompleter(line: readonly string[], startingNewArg: boolean, 
 let linterQuerySchema: Joi.ObjectSchema | undefined;
 
 export const LinterQueryDefinition = {
-	title:           'Linter Query',
-	executor:        executeLinterQuery,
-	asciiSummarizer: (formatter, analyzer, queryResults, result) => {
+	title:                     'Linter Query',
+	dependsOnMoreThanAnalysis: true,
+	executor:                  executeLinterQuery,
+	asciiSummarizer:           (formatter, analyzer, queryResults, result) => {
 		const out = queryResults as QueryResults<'linter'>['linter'];
 		/* a machine-readable format is the whole output: a consumer must not have to strip a summary around it */
 		if(out.formatted !== undefined) {

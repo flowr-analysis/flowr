@@ -1,6 +1,5 @@
 import { type FlowrSearchElement, type FlowrSearchGeneratorNodeBase, type FlowrSearchGetFilter, FlowrSearchElements } from '../flowr-search';
-import type { TailTypesOrUndefined } from '../../util/collections/arrays';
-import type { ParentInformation, RNodeWithParent } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
+import type { AstIdMap, ParentInformation, RNodeWithParent } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { SlicingCriterion, type SlicingCriteria } from '../../slicing/criterion/parse';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { guard, isNotUndefined } from '../../util/assert';
@@ -9,9 +8,12 @@ import { type Query, type QueryResults, type SupportedQuery, executeQueries, Sup
 import type { BaseQueryResult } from '../../queries/base-query-format';
 import type { LintingResultCertainty } from '../../linter/linter-format';
 import type { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
-import { enrichElement, Enrichment } from './search-enrichers';
+import { enrichElements, Enrichment, type QueryDataElementContent } from './search-enrichers';
 import type { FlowrAnalysisProvider, ReadonlyFlowrAnalysisProvider } from '../../project/flowr-analyzer';
 import type { TreeSitterInfo } from '../../r-bridge/lang-4.x/tree-sitter/tree-sitter-normalize';
+import { type FlowrFilterExpression, testFor, vertexTypeOf } from '../flowr-search-filters';
+import type { VertexType } from '../../dataflow/graph/vertex';
+import type { DataflowGraph } from '../../dataflow/graph/graph';
 import { searchLogger } from '../search-logger';
 import type TreeSitter from 'web-tree-sitter';
 import { RProject } from '../../r-bridge/lang-4.x/ast/model/nodes/r-project';
@@ -21,7 +23,7 @@ import { ParserName } from '../../r-bridge/parser';
 export type FlowrSearchGeneratorNode = {
 	[K in GeneratorNames]:
 	FlowrSearchGeneratorNodeBase<K,
-		TailTypesOrUndefined<Parameters<typeof generators[K]>>
+		Parameters<typeof generators[K]>[1]
 	>
 }[GeneratorNames];
 
@@ -37,8 +39,44 @@ export const generators = {
 	syntax:       generateSyntax
 } as const;
 
-async function generateAll(data: ReadonlyFlowrAnalysisProvider): Promise<FlowrSearchElements<ParentInformation>> {
-	return new FlowrSearchElements((await getAllNodes(data)).map(node => ({ node })));
+async function generateAll(data: ReadonlyFlowrAnalysisProvider, _args?: undefined, filters: readonly FlowrFilterExpression[] = []): Promise<FlowrSearchElements<ParentInformation>> {
+	if(filters.length === 0) {
+		return new FlowrSearchElements((await getAllNodes(data)).map(node => ({ node })));
+	}
+	const accepts = await testFor(filters, data);
+	const { idMap } = await data.normalize();
+	const selection = filters.map(vertexTypeOf).find(isNotUndefined);
+	const ofType = selection && elementsOfType((await data.dataflow()).graph, idMap, selection.type);
+	if(ofType !== undefined && selection?.exact && filters.length === 1) {
+		return new FlowrSearchElements(ofType);
+	}
+	const candidates = ofType ?? (await getAllNodes(data)).map(node => ({ node }));
+	return new FlowrSearchElements(candidates.filter(accepts));
+}
+
+/**
+ * The elements of the vertices with the given `type`, in the order of {@link getAllNodes} but without iterating all nodes.
+ * This relies on two properties of the id map: the numeric ids of {@link decorateAst} are ascending, and only
+ * {@link NodeId.argumentOf} holds another node with the same id (e.g., the string `library(x)` turns the symbol `x` into).
+ * Ids the dataflow analysis made up have no such order, `undefined` if there are any.
+ */
+function elementsOfType(graph: DataflowGraph, idMap: AstIdMap, type: VertexType): FlowrSearchElement<ParentInformation>[] | undefined {
+	const ids: NodeId<number>[] = [];
+	for(const [id] of graph.verticesOfType(type)) {
+		if(typeof id === 'number') {
+			ids.push(id);
+		} else if(idMap.has(id)) {
+			return undefined;
+		}
+	}
+	const elements: FlowrSearchElement<ParentInformation>[] = [];
+	for(const id of ids.sort((a, b) => a - b)) {
+		const node = idMap.get(NodeId.argumentOf(id)) ?? idMap.get(id);
+		if(node?.info.id === id) {
+			elements.push({ node });
+		}
+	}
+	return elements;
 }
 
 async function getAllNodes(data: ReadonlyFlowrAnalysisProvider): Promise<RNodeWithParent[]> {
@@ -54,7 +92,7 @@ async function getAllNodes(data: ReadonlyFlowrAnalysisProvider): Promise<RNodeWi
 
 async function generateGet(input: ReadonlyFlowrAnalysisProvider, { filter: { line, column, id, name, nameIsRegex, filePathRegex, fuzzy, innermostOnly } }: { filter: FlowrSearchGetFilter }): Promise<FlowrSearchElements<ParentInformation>> {
 	const normalize = await input.normalize();
-	let potentials = (id ?
+	let potentials = (id !== undefined ?
 		[normalize.idMap.get(id)].filter(isNotUndefined) :
 		await getAllNodes(input)
 	);
@@ -66,7 +104,7 @@ async function generateGet(input: ReadonlyFlowrAnalysisProvider, { filter: { lin
 	if(line && line < 0) {
 		guard(normalize.ast.files.length === 1, 'Currently, negative line numbers are only supported for single-file inputs');
 		const maxLines = SourceRange.getEndLine(normalize.ast.files[0].root.info.fullRange) ??
-			(id ? (await getAllNodes(input)) : potentials).reduce(
+			(id !== undefined ? (await getAllNodes(input)) : potentials).reduce(
 				(maxLine, { location }) => location && location[2] > maxLine ? location[2] : maxLine,
 				0
 			);
@@ -93,7 +131,8 @@ async function generateGet(input: ReadonlyFlowrAnalysisProvider, { filter: { lin
 }
 
 function generateFrom(_input: ReadonlyFlowrAnalysisProvider, args: { from: FlowrSearchElement<ParentInformation> | FlowrSearchElement<ParentInformation>[] }): FlowrSearchElements<ParentInformation> {
-	return new FlowrSearchElements(Array.isArray(args.from) ? args.from : [args.from]);
+	/* a copy, as later steps sort and extend the elements in place */
+	return new FlowrSearchElements(Array.isArray(args.from) ? args.from.slice() : [args.from]);
 }
 
 async function generateFromQuery(input: FlowrAnalysisProvider, args: {
@@ -108,47 +147,45 @@ async function generateFromQuery(input: FlowrAnalysisProvider, args: {
 
 	// collect involved nodes
 	const { idMap } = await input.normalize();
-	const nodesByQuery = new Map<Query['type'], Set<FlowrSearchElement<ParentInformation>>>();
+	const found: FlowrSearchElement<ParentInformation>[] = [];
+	const dataOf = new Map<FlowrSearchElement<ParentInformation>, QueryDataElementContent>();
 	for(const [query, content] of Object.entries(result)) {
 		if(query === '.meta') {
 			continue;
 		}
-		const nodes = new Set<FlowrSearchElement<ParentInformation>>();
 		const queryDef = SupportedQueries[query as Query['type']] as SupportedQuery<Query['type']>;
+		const entries = queryDef.entriesByNode?.(content as BaseQueryResult);
 		for(const id of (queryDef.flattenInvolvedNodes?.(content as BaseQueryResult, args.from, args.certainty) ?? [])) {
 			const node = NodeId.nodeOf(id, idMap);
 			if(node !== undefined) {
-				nodes.add({ node });
+				const element = { node };
+				found.push(element);
+				dataOf.set(element, { query: query as Query['type'], entries: entries && { [query]: entries.get(node.info.id) } });
 			}
 		}
-		nodesByQuery.set(query as Query['type'], nodes);
 	}
 
 	// enrich elements with query data
-
-	const nodearr = [...nodesByQuery];
-	const elements = await new FlowrSearchElements(nodearr.flatMap(([_, nodes]) => Array.from(nodes)))
+	const elements = await new FlowrSearchElements(found)
 		.enrich(input, Enrichment.QueryData, { queries: result });
-	return elements.mutate(s => Promise.all(s.map(async e => {
-		const [query, _] = nodearr.find(([_, nodes]) => nodes.has(e)) as [Query['type'], Set<FlowrSearchElement<ParentInformation>>];
-		return await enrichElement(e, elements, input, Enrichment.QueryData, { query });
-	})));
+	return enrichElements(elements, input, Enrichment.QueryData, e => dataOf.get(e));
 }
 
 async function generateSyntax(input: ReadonlyFlowrAnalysisProvider, args: { source: TreeSitter.Query | string, captures: readonly string[] }): Promise<FlowrSearchElements<ParentInformation, FlowrSearchElement<ParentInformation>[]>> {
 	// if the user didn't specify a specific capture, we want to capture the outermost item
-	if(!args.captures?.length) {
-		guard(typeof args.source === 'string', `Cannot use default capture name for pre-compiled query ${JSON.stringify(args.source)}, specify captures explicitly`);
+	let { source, captures: names } = args;
+	if(!names?.length) {
+		guard(typeof source === 'string', `Cannot use default capture name for pre-compiled query ${JSON.stringify(source)}, specify captures explicitly`);
 		const defaultCaptureName = 'defaultCapture';
-		args.source += ` @${defaultCaptureName}`;
-		args.captures = [defaultCaptureName];
+		source += ` @${defaultCaptureName}`;
+		names = [defaultCaptureName];
 	}
 	// allow specifying capture names with or without the @ in front :)
-	const captures = new Set<string>(args.captures.map(c => c.startsWith('@') ? c.slice(1) : c));
+	const captures = new Set<string>(names.map(c => c.startsWith('@') ? c.slice(1) : c));
 
 	const info = input.parserInformation();
 	guard(info.name === ParserName.TreeSitter, 'treeSitterQuery can only be used with TreeSitterExecutor parsers!');
-	const result = await info.treeSitterQuery(args.source);
+	const result = await info.treeSitterQuery(source);
 	const relevant = result.filter(c => captures.has(c.name));
 
 	if(!relevant.length) {
@@ -156,13 +193,12 @@ async function generateSyntax(input: ReadonlyFlowrAnalysisProvider, args: { sour
 		return new FlowrSearchElements([]);
 	}
 
+	const captured = new Set<number>(relevant.map(c => c.node.id));
 	const nodesByTreeSitterId = new Map<number, RNode<ParentInformation>>();
 	RProject.visitAst((await input.normalize()).ast, node => {
 		const treeSitterInfo = node.info as unknown as TreeSitterInfo;
-		if(treeSitterInfo.tsId) {
+		if(treeSitterInfo.tsId && captured.has(treeSitterInfo.tsId)) {
 			nodesByTreeSitterId.set(treeSitterInfo.tsId, node);
-		} else {
-			searchLogger.debug(`normalized ast node ${node.lexeme} with type ${node.type} does not have a tree-sitter id`);
 		}
 	});
 
@@ -185,10 +221,10 @@ async function generateCriterion(input: ReadonlyFlowrAnalysisProvider, args: { c
 	);
 }
 
-/** Runs the search generator described by the given node */
-export function runGenerator(node: FlowrSearchGeneratorNode, input: ReadonlyFlowrAnalysisProvider): Promise<FlowrSearchElements<ParentInformation>> {
+/** Runs the search generator described by the given node, `filters` are only supported by `all` */
+export function runGenerator(node: FlowrSearchGeneratorNode, input: ReadonlyFlowrAnalysisProvider, filters?: readonly FlowrFilterExpression[]): Promise<FlowrSearchElements<ParentInformation>> {
 	if(!generators[node.name]) {
 		throw new Error(`Unknown generator: ${node.name}`);
 	}
-	return (generators[node.name] as (input: ReadonlyFlowrAnalysisProvider, args: typeof node.args) => Promise<FlowrSearchElements<ParentInformation>>)(input, node.args);
+	return (generators[node.name] as (input: ReadonlyFlowrAnalysisProvider, args: typeof node.args, filters?: readonly FlowrFilterExpression[]) => Promise<FlowrSearchElements<ParentInformation>>)(input, node.args, filters);
 }

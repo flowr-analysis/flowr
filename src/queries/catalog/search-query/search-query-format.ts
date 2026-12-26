@@ -32,9 +32,10 @@ export interface SearchQueryResult extends BaseQueryResult {
 }
 
 export const SearchQueryDefinition = {
-	title:           'Search Query',
-	executor:        executeSearch,
-	asciiSummarizer: (formatter, _analyzer, queryResults, result) => {
+	title:                     'Search Query',
+	dependsOnMoreThanAnalysis: true,
+	executor:                  executeSearch,
+	asciiSummarizer:           (formatter, _analyzer, queryResults, result) => {
 		const out = queryResults as QueryResults<'search'>['search'];
 		result.push(queryHeader('search', formatter, out['.meta'].timing));
 		for(const [, { ids, search }] of out.results.entries()) {

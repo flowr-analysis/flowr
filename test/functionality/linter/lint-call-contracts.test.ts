@@ -33,11 +33,23 @@ describe('flowR linter', withTreeSitter(parser => {
 			assertLinter('a choice of match.arg that names none', parser, 'g <- function(how = c("a", "bb")) { how <- match.arg(how); how }\ng("c")', 'call-contracts', [
 				{ certainty: Uncertain, loc: SourceRange.from(2, 1, 2, 6), function: 'g', broken: ['how pmatches {"a", "bb"} fails for how = "c"'] }
 			]);
+			assertLinter('a field changed after the list was made, handed to several calls', parser, f + 'l <- list(m = 1)\nl$m <- -1\nx <- l$m\nf(x)\nf(x)', 'call-contracts', [
+				{ certainty: Uncertain, loc: SourceRange.from(5, 1, 5, 4), function: 'f', broken: ['m >= 0 fails for m = -1'] },
+				{ certainty: Uncertain, loc: SourceRange.from(6, 1, 6, 4), function: 'f', broken: ['m >= 0 fails for m = -1'] }
+			]);
 			assertLinter('a relation of two formals', parser, 'f <- function(x, n) { stopifnot(length(x) >= n); x }\nf(1:3, 5)', 'call-contracts', [
 				{ certainty: Uncertain, loc: SourceRange.from(2, 1, 2, 9), function: 'f', broken: ['all(length(x) >= n) fails for x = c(1, 2, 3), n = 5'] }
 			]);
 			assertLinter('what a function asks through one that was looked at within a recursion', parser, 'b <- function(k) { stopifnot(k < 10); if(k > 5) a(k - 1) else k }\na <- function(n) b(n)\nb(3)\na(20)', 'call-contracts', [
 				{ certainty: Uncertain, loc: SourceRange.from(4, 1, 4, 5), function: 'a', broken: ['all(n < 10) fails for n = 20'] }
+			]);
+			assertLinter('only the calls whose own values fail', parser, 'f <- function(a, b) { stopifnot(a < b); if(missing(b)) 0 else a }\nf(1, 2)\nf(3, 2)\nf(1, runif(1))\nf(b = 1, 2)\nf(3, 2)', 'call-contracts', [
+				{ certainty: Uncertain, loc: SourceRange.from(3, 1, 3, 7), function: 'f', broken: ['all(a < b) fails for a = 3, b = 2'] },
+				{ certainty: Uncertain, loc: SourceRange.from(5, 1, 5, 11), function: 'f', broken: ['all(a < b) fails for a = 2, b = 1'] },
+				{ certainty: Uncertain, loc: SourceRange.from(6, 1, 6, 7), function: 'f', broken: ['all(a < b) fails for a = 3, b = 2'] }
+			]);
+			assertLinter('a condition on which of the formals are given', parser, 'f <- function(a, b) { if(missing(b) && a > 1) stop("no b"); a }\nf(2, 1)\nf(2)\nf(1)\nf(2, "x")', 'call-contracts', [
+				{ certainty: Uncertain, loc: SourceRange.from(3, 1, 3, 4), function: 'f', broken: ['!missing(b) || a <= 1 fails for a = 2'] }
 			]);
 			assertLinter('a function of R written in C', parser, 'strsplit(1, "a")', 'call-contracts', [
 				{ certainty: Uncertain, loc: SourceRange.from(1, 1, 1, 16), function: 'strsplit', broken: ['is.character(x) fails for x = 1'] }

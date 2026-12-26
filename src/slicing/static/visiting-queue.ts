@@ -6,6 +6,7 @@ import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { ReadOnlyFlowrAnalyzerGasContext } from '../../project/context/flowr-analyzer-gas-context';
 import { GasFeatureKey, GasLevel, GasWikiRef } from '../../gas';
 import { slicerLogger } from '../slicer-logger';
+import { getOrSet } from '../../util/collections/defaultmap';
 
 const enum SeenAs {
 	Normal     = 1,
@@ -13,12 +14,17 @@ const enum SeenAs {
 	Control    = 4
 }
 
+/** How often a node was added, and as what per environment. */
+interface SeenNode {
+	added:         number
+	readonly seen: Map<Fingerprint, number>
+}
+
 export class VisitingQueue {
 	private readonly threshold:     number;
 	private timesHitThreshold:      number                   = 0;
-	private readonly seen:          Map<NodeId, Map<Fingerprint, number>> = new Map();
+	private readonly seen:          Map<NodeId, SeenNode>    = new Map();
 	private readonly seenByCache:   Set<NodeId>              = new Set();
-	private readonly idThreshold:   Map<NodeId, number>      = new Map();
 	private readonly queue:         NodeToSlice[] = [];
 	private readonly cache?:        Map<Fingerprint, Set<NodeId>> = new Map();
 	// the set of potential additions holds nodes which may be added if a second edge deems them relevant (e.g., found with the `defined-by-on-call` edge)
@@ -60,24 +66,19 @@ export class VisitingQueue {
 			[env, envFingerprint] = this.global;
 		}
 
-		const idCounter = this.idThreshold.get(target) ?? 0;
-		if(idCounter > this.threshold) {
+		const node = getOrSet(this.seen, target, () => ({ added: 0, seen: new Map<Fingerprint, number>() }));
+		if(node.added > this.threshold) {
 			this.timesHitThreshold++;
 			return;
 		}
 
 		/* we do not include the in call part in the fingerprint as it is 'deterministic' from the source position */
 		const seenAs = onlyForSideEffects ? SeenAs.SideEffect : onlyForControl ? SeenAs.Control : SeenAs.Normal;
-		let seenIn = this.seen.get(target);
-		if(seenIn === undefined) {
-			seenIn = new Map();
-			this.seen.set(target, seenIn);
-		}
-		const seenBefore = seenIn.get(envFingerprint) ?? 0;
+		const seenBefore = node.seen.get(envFingerprint) ?? 0;
 		if((seenBefore & seenAs) !== 0) {
 			return;
 		}
-		seenIn.set(envFingerprint, seenBefore | seenAs);
+		node.seen.set(envFingerprint, seenBefore | seenAs);
 
 		if(this.cache !== undefined) {
 			const cached = this.cache.get(fingerprint(target, envFingerprint, onlyForSideEffects));
@@ -88,7 +89,7 @@ export class VisitingQueue {
 				}
 			}
 		}
-		this.idThreshold.set(target, idCounter + 1);
+		node.added++;
 		this.queue.push({ id: target, baseEnvironment: env, envFingerprint, onlyForSideEffects, onlyForControl });
 	}
 
@@ -124,12 +125,12 @@ export class VisitingQueue {
 	}
 
 	public hasId(id: NodeId): boolean {
-		return this.idThreshold.has(id);
+		return this.seen.has(id);
 	}
 
 	/** Every node added so far, see {@link hasId}. */
 	public visitedIds(): readonly NodeId[] {
-		return [...this.idThreshold.keys()];
+		return [...this.seen.keys()];
 	}
 
 	public status(): Readonly<Pick<SliceResult, 'timesHitThreshold' | 'result' | 'stoppedEarly' | 'progress'>> {

@@ -237,7 +237,7 @@ function signature(name: BrandedIdentifier, args: readonly BrandedIdentifier[]):
 
 /** Port of the code/documentation consistency checks of `R CMD check`. */
 export const DOCUMENTATION_MISMATCH = {
-	createSearch:        () => Q.fromQuery({ type: 'dependencies', enabledCategories: [] }),
+	createSearch:        () => Q.from([]),
 	processSearchResult: async(_elements, config, data) => {
 		const ctx = data.inspectContext();
 		const pkg = packageInfo(ctx);

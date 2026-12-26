@@ -159,7 +159,7 @@ function calledNames(ast: NormalizedAst): Set<BrandedIdentifier> {
  * Additionally, apparent methods that are exported but not registered are reported.
  */
 export const S3_METHOD_CONSISTENCY = {
-	createSearch:        () => Q.fromQuery({ type: 'dependencies', enabledCategories: [] }),
+	createSearch:        () => Q.from([]),
 	processSearchResult: async(_elements, config, data) => {
 		const ctx = data.inspectContext();
 		const { graph } = await data.dataflow();

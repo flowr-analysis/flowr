@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-08, 15:58:37 UTC (v2.17.21), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-26, 17:25:03 UTC (v2.17.23), do not edit directly._
 <h2 id="Code Clones Query">Code Clones Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Finds code clones in all analyzed files with a configurable selection of AST, token, and fingerprint based algorithms.\
@@ -26,7 +26,7 @@ The following query reports them:
 
 _Results (prettified and summarized):_
 
-Query: **code-clones** (10 ms)\
+Query: **code-clones** (9 ms)\
 &nbsp;&nbsp;&nbsp;╰ 2 clone pairs in 1 file\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ [gst 1.00] **normalize** _<input 0>:1.14-4.1_ ~ **scale_it** _<input 0>:5.13-8.1_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ [winnowing 1.00] **normalize** _<input 0>:1.14-4.1_ ~ **scale_it** _<input 0>:5.13-8.1_
@@ -66,7 +66,7 @@ Each entry of `pairs` is a <a href="https://github.com/flowr-analysis/flowr/tree
 and `name` if it is a named function), their `similarity` from 0 to 1, how much of each is found in the other (`containment`),
 and for the token-based algorithms the matched regions (`matches`). `stats` counts the files, units, and comparisons per algorithm.
 
-In code, passing the query on its own to <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L433"><code>FlowrAnalyzer::<b>query</b></code></a> returns its result directly:
+In code, passing the query on its own to <a href="https://github.com/flowr-analysis/flowr/tree/main/src/project/flowr-analyzer.ts#L424"><code>FlowrAnalyzer::<b>query</b></code></a> returns its result directly:
 
 ```typescript
 const { pairs } = await analyzer.query({ type: 'code-clones', algorithms: ['gst', 'winnowing'] });
@@ -181,7 +181,7 @@ g <- function(d) d |> head() |> nrow()
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **code-clones** (5 ms)\
+Query: **code-clones** (4 ms)\
 &nbsp;&nbsp;&nbsp;╰ 1 clone pair in 1 file\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ [gst 1.00] **f** _<input 0>:1.6-30_ ~ **g** _<input 0>:2.6-38_
 

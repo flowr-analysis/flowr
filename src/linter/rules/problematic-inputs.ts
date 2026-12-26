@@ -1,3 +1,4 @@
+import { sharedRegex } from '../../util/text/regex';
 import { type LintingResult, type LintingRule, prettyPrint, LintingRuleCertainty, LintingResultCertainty } from '../linter-format';
 import type { MergeableRecord } from '../../util/objects';
 import { Q } from '../../search/flowr-search-builder';
@@ -63,10 +64,10 @@ export interface ConsiderSpec {
 function normalizePatternList(cfg: string | string[] | ConsiderSpec | ConsiderSpec[] | undefined): { pattern: RegExp, allowedInputTypes?: InputType[], allowedValues?: RegExp, disallowedValues?: RegExp, resolveSourceArgs?: boolean }[] {
 	const raw = (Array.isArray(cfg) ? cfg : cfg !== undefined ? [cfg] : []).map(s => typeof s === 'string' ? { pattern: s } : s);
 	return raw.map(s => ({
-		pattern:           typeof s.pattern === 'string' ? new RegExp(s.pattern) : s.pattern,
+		pattern:           typeof s.pattern === 'string' ? sharedRegex(s.pattern) : s.pattern,
 		allowedInputTypes: s.allowedInputTypes,
-		allowedValues:     typeof s.allowedValues === 'string' ? new RegExp(s.allowedValues) : s.allowedValues,
-		disallowedValues:  typeof s.disallowedValues === 'string' ? new RegExp(s.disallowedValues) : s.disallowedValues,
+		allowedValues:     typeof s.allowedValues === 'string' ? sharedRegex(s.allowedValues) : s.allowedValues,
+		disallowedValues:  typeof s.disallowedValues === 'string' ? sharedRegex(s.disallowedValues) : s.disallowedValues,
 		resolveSourceArgs: s.resolveSourceArgs
 	}));
 }
@@ -76,11 +77,11 @@ function normalizePipeSpecs(cfg: PipeCommandFunctionSpec | PipeCommandFunctionSp
 		: Array.isArray(cfg) ? (cfg.length === 0 ? defaultPipeCommandFunctions : cfg)
 			: [cfg];
 	return raw.map(s => ({
-		pattern:          typeof s.pattern === 'string' ? new RegExp(s.pattern) : s.pattern,
+		pattern:          typeof s.pattern === 'string' ? sharedRegex(s.pattern) : s.pattern,
 		argIdx:           s.argIdx,
 		argName:          s.argName,
-		allowedValues:    typeof s.allowedValues === 'string' ? new RegExp(s.allowedValues) : s.allowedValues,
-		disallowedValues: typeof s.disallowedValues === 'string' ? new RegExp(s.disallowedValues) : s.disallowedValues
+		allowedValues:    typeof s.allowedValues === 'string' ? sharedRegex(s.allowedValues) : s.allowedValues,
+		disallowedValues: typeof s.disallowedValues === 'string' ? sharedRegex(s.disallowedValues) : s.disallowedValues
 	}));
 }
 

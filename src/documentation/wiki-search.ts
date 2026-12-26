@@ -1,7 +1,10 @@
 import { showSearch } from './doc-util/doc-search';
 import { FlowrSearchBuilder, FlowrSearchGenerator, Q } from '../search/flowr-search-builder';
+import { RType } from '../r-bridge/lang-4.x/ast/model/type';
 import { VertexType } from '../dataflow/graph/vertex';
 import type { FlowrSearchGeneratorNode } from '../search/search-executor/search-generators';
+import { FlowrFilter } from '../search/flowr-search-filters';
+import { Enrichment } from '../search/search-executor/search-enrichers';
 import { runSearch } from '../search/flowr-search-executor';
 import { type DocMakerArgs, DocMaker } from './wiki-mk/doc-maker';
 import { FlowrSearchElements } from '../search/flowr-search';
@@ -35,6 +38,20 @@ In summary, every search has two parts. It is initialized with a _generator_ (su
 and can be further refined with _transformers_ or _modifiers_.
 Such queries can be constructed starting from the ${ctx.link('Q')} object (backed by ${ctx.link('FlowrSearchGenerator')}) and
 are fully serializable so you can use them when communicating with the ${ctx.linkPage('wiki/Query API', 'Query API')}.
+The one exception are regular expressions in the arguments of a filter, which report an error instead of selecting something else.
+
+## Composing Filters and Enrichments
+
+A filter is a vertex type, a node type, or one of the named filters below. Combine them with ${ctx.link('FlowrFilterCombinator')} (\`F.and\`, \`F.or\`, \`F.xor\`, and \`F.not\`).
+
+For example, these are all calls of \`stop\` that are part of a function:
+
+${await showSearch(shell, 'if(u) stop("a")\nf <- function(x) stop(x)', Q.filter({ name: FlowrFilter.Calls, args: { names: ['stop'] } }).filter({ name: FlowrFilter.Within, args: { type: RType.FunctionDefinition } }))}
+
+An enrichment attaches further information to all elements at once. \`.with\` keeps the elements, \`.to\` continues with the nodes the enrichment found.
+This continues with the functions that are called:
+
+${await showSearch(shell, 'f <- function(x) x\nf(2)', Q.filter(VertexType.FunctionCall).to(Enrichment.CallTargets))}
 
 ## File Path Filtering
 
@@ -69,6 +86,7 @@ Every search (and consequently the search pipeline) works with an array of ${ctx
 Hence, even operations such as \`.first\` or \`.last\` return an array of elements (albeit with a single or no element).
 The search API does its best to stay typesafe wrt. to the return type and the transformers in use. 
 In addition, it offers optimizer passes to optimize the search pipeline before execution.
+A search never has to know of them, they do not change what it finds, and the config options \`optimize.simplifySearches\` and \`optimize.filterEarly\` turn them off.
 They are executed with \`.build\` which may happen automatically, whenever you want to run a search using ${ctx.link(runSearch)}.
 `;
 	}

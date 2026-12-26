@@ -5,7 +5,7 @@ import { DataflowGraph, UnknownSideEffect, type CallQualifier } from './graph';
 import { AmbientAccess } from './ambient-access';
 import { ControlFlowEdgeTypes, DfEdge, EdgeType } from './edge';
 import { emptyGraph } from './dataflowgraph-builder';
-import { getOriginInDfg, type Origin } from '../origin/dfg-get-origin';
+import { getOriginInDfg, type Origin, OriginType } from '../origin/dfg-get-origin';
 import { getAliasesInDfg } from '../origin/dfg-get-aliases';
 import { GraphHelper } from './graph-helper';
 import { GraphVisualize } from './graph-visualize';
@@ -98,6 +98,25 @@ export const Dataflow = {
 		}
 		return packages;
 	},
+	/**
+	 * The function the call `id` calls, found through its origins so shadowing and `pkg::fn` are accounted for:
+	 * the built-in it resolves to, or the name it is called by if no code of the analyzed program defines it.
+	 * `undefined` if it may reach code of the program.
+	 */
+	builtInOf(this: void, graph: DataflowGraph, id: NodeId): Identifier | undefined {
+		const origins = Dataflow.origin(graph, id) ?? [];
+		if(origins.length === 0) {
+			const vertex = graph.getVertex(id);
+			return DfgVertex.isFunctionCall(vertex) ? vertex.name : undefined;
+		}
+		const [first] = origins;
+		if(first.type !== OriginType.BuiltInFunctionOrigin || !origins.every(o => o.type === OriginType.BuiltInFunctionOrigin && o.fn.name === first.fn.name)) {
+			return undefined;
+		}
+		const name = first.fn.name;
+		const pkgFn = typeof name === 'string' ? NodeId.toPkgFn(NodeId.toBuiltIn(name)) : undefined;
+		return pkgFn === undefined ? name : Identifier.make(pkgFn[1], pkgFn[0]);
+	},
 	/** The ids at the far end of the outgoing edges of `node` that carry any of `types` (empty if there are none). */
 	targetsOf(this: void, graph: DataflowGraph, node: NodeId, types: EdgeType): NodeId[] {
 		const found: NodeId[] = [];
@@ -133,7 +152,7 @@ export const Dataflow = {
 		return Dataflow.calleeIdsOf(graph, call).map(id => graph.idMap?.get(id)).filter(RFunctionDefinition.is);
 	},
 	/** All known targets of a call, as well as the name sources which define them (empty if there are none). */
-	callTargetsOf(this: void, call: NodeId, graph: DataflowGraph, environment?: REnvironmentInformation, resolver?: LinkedFunctionResolver): NodeId[] {
+	callTargetsOf(this: void, call: NodeId, graph: DataflowGraph, environment?: REnvironmentInformation, resolver?: LinkedFunctionResolver): readonly NodeId[] {
 		return getAllFunctionCallTargets(call, graph, environment, resolver);
 	},
 	/** Whether every function the call may run is a built-in or one the program defines, so that what flowR knows about those functions is all there is to know about the call. */
@@ -181,8 +200,9 @@ export const Dataflow = {
 	/** The value a plain assignment binds to the definition `def`, `undefined` for any other kind of definition (`class(x) <- `, `assign`, a parameter, ...). */
 	assignedValueOf(this: void, def: NodeId, graph: DataflowGraph): NodeId | undefined {
 		const vertex = graph.getVertex(def);
-		const byAssignment = Dataflow.targetsOf(graph, def, EdgeType.DefinedBy).some(t => DfgVertex.hasOrigin(graph.getVertex(t), BuiltInProcName.Assignment));
-		return DfgVertex.isVariableDefinition(vertex) && byAssignment && vertex.source?.length === 1 ? vertex.source[0] : undefined;
+		/* a parameter may be bound by thousands of calls, so its edges are looked at last */
+		return DfgVertex.isVariableDefinition(vertex) && vertex.source?.length === 1
+			&& Dataflow.targetsOf(graph, def, EdgeType.DefinedBy).some(t => DfgVertex.hasOrigin(graph.getVertex(t), BuiltInProcName.Assignment)) ? vertex.source[0] : undefined;
 	},
 	/**
 	 * The bindings a read of a variable may take its value from, a replacement (`x[1] <- 2`) followed to the
@@ -198,8 +218,8 @@ export const Dataflow = {
 		const reads = [...RNode.collectAllIds(idMap.get(id))].filter(u => DfgVertex.isUse(graph.getVertex(u)) && idMap.get(u)?.info.role !== RoleInParent.ArgumentName);
 		return uniqueArray(reads.map(u => NodeId.recoverBareName(u, idMap)).filter(isNotUndefined));
 	},
-	/** The vertices the value at `id` originates from: an argument is followed to its value, a read to the definitions it reads, a definition to what it is defined by (other than the assignment making it) or, for a replacement (`e$f <- v`), to what the variable held before, and with `throughAccess` an access to what it accesses. */
-	valueSources(this: void, id: NodeId, graph: DataflowGraph, opts?: { readonly throughAccess?: boolean, readonly budget?: number, readonly stopAt?: (id: NodeId) => boolean }): NodeId[] | undefined {
+	/** The vertices the value at `id` originates from: an argument is followed to its value, a read to the definitions it reads, a definition to what it is defined by (other than the assignment making it) or, for a replacement (`e$f <- v`), to what the variable held before, and with `throughAccess` an access to what it accesses. The vertices looked at are added to `passed`. */
+	valueSources(this: void, id: NodeId, graph: DataflowGraph, opts?: { readonly throughAccess?: boolean, readonly budget?: number, readonly stopAt?: (id: NodeId) => boolean, readonly passed?: Set<NodeId> }): NodeId[] | undefined {
 		const budget = opts?.budget ?? 256;
 		const origins: NodeId[] = [];
 		const seen = new Set<NodeId>();
@@ -211,6 +231,7 @@ export const Dataflow = {
 				return undefined;
 			}
 			seen.add(at);
+			opts?.passed?.add(at);
 			const node = graph.idMap?.get(at);
 			const vertex = graph.getVertex(at);
 			let next: readonly NodeId[] = [];
@@ -239,7 +260,8 @@ export const Dataflow = {
 		return origins;
 	},
 	/** The uses of the value the `holders` hold, adding new holders but those that do not `pass` it on; own functions count only if `throughReturns` and they have or are handed it. */
-	* usesOfValue(this: void, graph: DataflowGraph, holders: Set<NodeId>, throughReturns = true, passes?: (by: NodeId, holder: NodeId) => boolean): Generator<[by: NodeId, holder: NodeId, edge: DfEdge]> {
+	* usesOfValue(this: void, graph: DataflowGraph, holders: Set<NodeId>, throughReturns = true, passes?: (by: NodeId, holder: NodeId) => boolean,
+		edgesInto: (holder: NodeId) => Iterable<[NodeId, DfEdge]> = holder => graph.edgesTo(holder)): Generator<[by: NodeId, holder: NodeId, edge: DfEdge]> {
 		/* climbing to the function is the expensive part, so it is only asked for where it matters, and once per node */
 		const functionOf = memoize((id: NodeId) => graph.idMap && RNode.strictlyEnclosingFunction(id, graph.idMap));
 		/* the functions having the value whatever they are called with */
@@ -248,7 +270,7 @@ export const Dataflow = {
 		const waiting = new Map<NodeId, NodeId | undefined>();
 		for(const holder of holders) {
 			const within = functionOf(holder);
-			for(const [by, edge] of graph.edgesTo(holder)) {
+			for(const [by, edge] of edgesInto(holder)) {
 				if(passes?.(by, holder) === false) {
 					continue;
 				}
@@ -256,7 +278,7 @@ export const Dataflow = {
 				const returned = DfEdge.includesType(edge, EdgeType.Returns) && functionOf(by) !== within;
 				if(returned && !throughReturns) {
 					continue;
-				} else if(returned && !having.has(within) && !Dataflow.targetsOf(graph, by, EdgeType.Argument).some(a => holders.has(a))) {
+				} else if(returned && !having.has(within) && !graph.argumentTargetsOf(by).some(a => holders.has(a))) {
 					waiting.set(by, within);
 					continue;
 				}
@@ -278,7 +300,8 @@ export const Dataflow = {
 	/** Whatever may hold the value `start` holds, `start` included, see {@link Dataflow.usesOfValue}. */
 	holdersOf(this: void, graph: DataflowGraph, start: NodeId): ReadonlySet<NodeId> {
 		const holders = new Set([start]);
-		Dataflow.usesOfValue(graph, holders).forEach(() => undefined);
+		/* the uses are of no interest, so the edges which only ever state one are left out */
+		Dataflow.usesOfValue(graph, holders, true, undefined, holder => graph.edgesToHolding(holder)).forEach(() => undefined);
 		return holders;
 	},
 	/** Whether the call at `id` binds with `<<-` (or `->>`), be it the assignment itself or a replacement it runs: `x$a <<- v` rebinds `x` in an enclosing frame just like `x <<- v` does. */

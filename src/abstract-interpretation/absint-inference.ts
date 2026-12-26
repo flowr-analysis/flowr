@@ -2,6 +2,7 @@ import { CfgEdge, CfgVertex, type ControlFlowInformation, NoNeighbors } from '..
 import { UnsupportedFunctions } from './unsupported-functions';
 import { type OnCall, SemanticCfgGuidedVisitor, type SemanticCfgGuidedVisitorConfiguration } from '../control-flow/semantic-cfg-guided-visitor';
 import { visitCfgInOrder } from '../control-flow/simple-visitor';
+import { reachabilityFrom, type Reaches } from '../control-flow/cfg-reachability';
 import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
 import { Identifier } from '../dataflow/environments/identifier';
 import { Dataflow } from '../dataflow/graph/df-helper';
@@ -153,8 +154,14 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 	 */
 	private readonly predecessorsOf: Map<NodeId, readonly AbsintPredecessor[]> = new Map();
 
-	/** What the control flow may reach from a vertex, asked only by a read with several definitions. */
+	/** What the control flow may reach from the entry of a function. */
 	private readonly reachableFrom: Map<NodeId, ReadonlySet<NodeId>> = new Map();
+
+	/** The {@link contestedDefinitions} in each function, `undefined` being the top level, collected for the first read with several definitions. */
+	private definitionsIn: ReadonlyMap<RNodeWithParent | undefined, readonly NodeId[]> | undefined;
+
+	/** What the control flow leads the {@link definitionsIn} a function to, asked only by a read with several definitions. */
+	private readonly reachesIn: Map<RNodeWithParent | undefined, Reaches> = new Map();
 
 	/**
 	 * The state each vertex was left in when it was last visited, so a re-visit can tell whether anything moved.
@@ -1220,12 +1227,36 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 		 * the head of the loop, but the head runs before the body ever does. A body has no path back to its
 		 * callers, so this only tells definitions apart that share the function of the read.
 		 */
-		return origins.length > 1 ? origins.filter(origin => this.reachableSet(origin).has(nodeId) || this.enclosingFunction(origin) !== this.enclosingFunction(nodeId)) : origins;
+		if(origins.length <= 1) {
+			return origins;
+		}
+		const within = this.enclosingFunction(nodeId);
+		return origins.filter(origin => this.enclosingFunction(origin) !== within || this.definitionReaches(within, origin, nodeId));
 	}
 
 	private enclosingFunction(nodeId: NodeId): RNodeWithParent | undefined {
 		const { idMap } = this.config.normalizedAst;
 		return RNode.iterateParents(idMap.get(nodeId), idMap).find(RFunctionDefinition.is);
+	}
+
+	/** Whether the control flow may lead from a definition in the given function to a vertex, answered with one walk for all definitions of the function. */
+	private definitionReaches(within: RNodeWithParent | undefined, definition: NodeId, nodeId: NodeId): boolean {
+		this.definitionsIn ??= Map.groupBy(this.contestedDefinitions(), id => this.enclosingFunction(id));
+		const definitions = this.definitionsIn.get(within) ?? [];
+		return getOrSet(this.reachesIn, within, () => reachabilityFrom(this.config.controlFlow.graph, definitions))(definition, nodeId) ?? this.reachableSet(definition).has(nodeId);
+	}
+
+	/** The definitions that share a read with another one, the only ones {@link getVariableOrigins} has to tell apart. */
+	private contestedDefinitions(): ReadonlySet<NodeId> {
+		const { dfg } = this.config;
+		const contested = new Set<NodeId>();
+		for(const [id] of dfg.vertices(true)) {
+			const read = Dataflow.targetsOf(dfg, id, EdgeType.Reads).filter(to => DfgVertex.isVariableDefinition(dfg.getVertex(to)));
+			if(read.length > 1) {
+				read.forEach(def => contested.add(def));
+			}
+		}
+		return contested;
 	}
 
 	/** Everything the control flow may reach from a vertex, walked once per source and kept. */

@@ -1,10 +1,11 @@
 import { type RType, ValidRTypes } from '../r-bridge/lang-4.x/ast/model/type';
 import { FunctionSemantics } from '../dataflow/fn/function-semantics';
-import { type VertexType, DfgVertex, ValidVertexTypes } from '../dataflow/graph/vertex';
-import type { ParentInformation } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
+import { VertexType, DfgVertex, ValidVertexTypes } from '../dataflow/graph/vertex';
+import type { AstIdMap, ParentInformation } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { FlowrSearchElement } from './flowr-search';
 import { type Enrichment, enrichmentContent, EnrichmentElementContent } from './search-executor/search-enrichers';
 import type { DataflowInformation } from '../dataflow/info';
+import type { ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
 import type { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
 import type { RoleInParent } from '../r-bridge/lang-4.x/ast/model/processing/role';
 import { looselyCompareObjects } from '../util/objects';
@@ -12,6 +13,10 @@ import { searchLogger } from './search-logger';
 import { callFnProps } from '../dataflow/environments/query-fn-props';
 import type { CallProp, PropSelector, SemanticCallTag } from '../dataflow/environments/built-in-props';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
+import { guard } from '../util/assert';
+import { RNode } from '../r-bridge/lang-4.x/ast/model/model';
+import { Dataflow } from '../dataflow/graph/df-helper';
+import { type BrandedIdentifier, Identifier } from '../dataflow/environments/identifier';
 
 export type FlowrFilterName = keyof typeof FlowrFilters;
 interface FlowrFilterWithArgs<Filter extends FlowrFilterName, Args extends FlowrFilterArgs<Filter>> {
@@ -26,8 +31,8 @@ export enum FlowrFilter {
 	 */
 	DropEmptyArguments = 'drop-empty-arguments',
 	/**
-	 * Only returns search elements whose enrichments' JSON representations match a given test regular expression.
-	 * This filter accepts {@link MatchesEnrichmentArgs}, which includes the enrichment to match for, as well as the regular expression to test the enrichment's (non-pretty-printed) JSON representation for.
+	 * Only returns search elements whose enrichment content has the structure and values of a given test.
+	 * This filter accepts {@link MatchesEnrichmentArgs}, which includes the enrichment to match for, as well as the partial content to compare with, whose values may be regular expressions.
 	 * To test for included function names in an enrichment like {@link Enrichment.CallTargets}, the helper function {@link Identifier.regex} can be used.
 	 */
 	MatchesEnrichment = 'matches-enrichment',
@@ -52,9 +57,32 @@ export enum FlowrFilter {
 	 * single function.
 	 * This filter accepts {@link CallPropsArgs}.
 	 */
-	CallProps = 'call-props'
+	CallProps = 'call-props',
+	/**
+	 * Only returns the calls of one of the given built-in or package functions: `stop()` and `base::stop()` both call `stop`,
+	 * but not if the analyzed code (re-)defines it. Calls of an alias (`s <- stop; s()`) are not included, see {@link Enrichment.CallTargets} for them.
+	 * This filter accepts {@link CallsArgs}.
+	 * @see {@link Dataflow.builtInOf}
+	 */
+	Calls = 'calls',
+	/**
+	 * Only returns elements that are, or are part of, a node of the given {@link RType}, e.g., everything within a function definition.
+	 * This filter accepts {@link WithinArgs}.
+	 */
+	Within = 'within',
+	/**
+	 * Only returns elements that are quoted, i.e., not evaluated where they are written (`quote(x)`).
+	 * This filter accepts {@link QuotedArgs}. Combine it with {@link FlowrFilterCombinator.not} to drop them.
+	 */
+	Quoted = 'quoted'
 }
-export type FlowrFilterFunction <T> = (e: FlowrSearchElement<ParentInformation>, args: T, data: { dataflow: DataflowInformation }) => boolean;
+
+/** What filters may ask besides the element itself. */
+export interface FlowrFilterData {
+	readonly idMap:    AstIdMap
+	readonly dataflow: DataflowInformation
+}
+export type FlowrFilterFunction <T> = (e: FlowrSearchElement<ParentInformation>, args: T, data: FlowrFilterData) => boolean;
 
 export const ValidFlowrFilters: Set<string> = new Set(Object.values(FlowrFilter));
 export const ValidFlowrFiltersReverse = Object.fromEntries(Object.entries(FlowrFilter).map(([k, v]) => [v, k]));
@@ -67,7 +95,7 @@ export const FlowrFilters = {
 		const content = enrichmentContent(e, args.enrichment);
 		return content && looselyCompareObjects(content, args.test, args.arrayMatch, searchLogger);
 	}) satisfies FlowrFilterFunction<MatchesEnrichmentArgs<Enrichment>>,
-	[FlowrFilter.OriginKind]: ((e: FlowrSearchElement<ParentInformation>, args: OriginKindArgs, data: { dataflow: DataflowInformation }) => {
+	[FlowrFilter.OriginKind]: ((e: FlowrSearchElement<ParentInformation>, args: OriginKindArgs, data: FlowrFilterData) => {
 		const dfgNode = data.dataflow.graph.getVertex(e.node.info.id);
 		if(!dfgNode || !DfgVertex.isFunctionCall(dfgNode)) {
 			return args.keepNonFunctionCalls ?? false;
@@ -86,11 +114,22 @@ export const FlowrFilters = {
 		const rx = args.filePathRegex instanceof RegExp ? args.filePathRegex : new RegExp(args.filePathRegex);
 		return rx.test(file ?? '');
 	}) satisfies FlowrFilterFunction<FilePathFilterArgs>,
-	[FlowrFilter.CallProps]: ((e: FlowrSearchElement<ParentInformation>, args: CallPropsArgs, data: { dataflow: DataflowInformation }) => {
+	[FlowrFilter.CallProps]: ((e: FlowrSearchElement<ParentInformation>, args: CallPropsArgs, data: FlowrFilterData) => {
 		const props = callFnProps(e.node.info.id, data.dataflow);
 		return args.matchType === 'every' ? FunctionSemantics.call.props.hasAll(props, args.props) : FunctionSemantics.call.props.hasAny(props, args.props);
-	}) satisfies FlowrFilterFunction<CallPropsArgs>
+	}) satisfies FlowrFilterFunction<CallPropsArgs>,
+	[FlowrFilter.Calls]: ((e: FlowrSearchElement<ParentInformation>, args: CallsArgs, { dataflow: { graph } }: FlowrFilterData) => {
+		const called = DfgVertex.isFunctionCall(graph.getVertex(e.node.info.id)) ? Dataflow.builtInOf(graph, e.node.info.id) : undefined;
+		return called !== undefined && args.names.includes(Identifier.getName(called));
+	}) satisfies FlowrFilterFunction<CallsArgs>,
+	[FlowrFilter.Within]: ((e: FlowrSearchElement<ParentInformation>, args: WithinArgs, { idMap }: FlowrFilterData) => {
+		return RNode.findEnclosing(e.node.info.id, idMap, n => n.type === args.type) !== undefined;
+	}) satisfies FlowrFilterFunction<WithinArgs>,
+	[FlowrFilter.Quoted]: ((e: FlowrSearchElement<ParentInformation>, args: QuotedArgs | undefined, { dataflow: { graph } }: FlowrFilterData) => {
+		return args?.within ? Dataflow.isWithinQuoted(e.node.info.id, graph) : graph.isQuoted(e.node.info.id);
+	}) satisfies FlowrFilterFunction<QuotedArgs | undefined>
 } as const;
+
 export type FlowrFilterArgs<F extends FlowrFilter> = typeof FlowrFilters[F] extends FlowrFilterFunction<infer Args> ? Args : never;
 
 export interface MatchesEnrichmentArgs<E extends Enrichment> {
@@ -117,6 +156,18 @@ export interface CallPropsArgs {
 	props:      PropSelector;
 	/** whether a call has to carry every one of {@link props} or just one of them (the default) */
 	matchType?: 'some' | 'every'
+}
+
+export interface CallsArgs {
+	/** the plain names of the functions, e.g. `['stop', 'warning']` */
+	names: readonly BrandedIdentifier[]
+}
+export interface WithinArgs {
+	type: RType
+}
+export interface QuotedArgs {
+	/** whether being part of something quoted counts as well, by default only the quoted element itself does */
+	within?: boolean
 }
 
 type ValidFilterTypes<F extends FlowrFilter = FlowrFilter> = FlowrFilterName | FlowrFilterWithArgs<F, FlowrFilterArgs<F>> | RType | VertexType;
@@ -215,7 +266,11 @@ export class FlowrFilterCombinator {
 	}
 
 	private unpack(val: BooleanNodeOrCombinator): BooleanNode {
-		return val instanceof FlowrFilterCombinator ? val.tree : val;
+		if(val instanceof FlowrFilterCombinator) {
+			return val.tree;
+		}
+		/* a combinator that was serialized is a plain object */
+		return isBinaryTree(val) ? val.tree : val;
 	}
 
 	public get(): BooleanNode {
@@ -263,9 +318,21 @@ export function isBinaryTree(tree: unknown): tree is { tree: BooleanNode } {
 }
 
 /** A filter expression resolved to the function testing one element. */
-export type PreparedFilter = (element: FlowrSearchElement<ParentInformation>, data: { dataflow: DataflowInformation }) => boolean;
+export type PreparedFilter = (element: FlowrSearchElement<ParentInformation>, data: FlowrFilterData) => boolean;
+
+/** JSON turns a regular expression into `{}`, which would silently match something else. */
+function isLostRegExp(value: unknown): boolean {
+	if(typeof value !== 'object' || value === null || value instanceof RegExp || Array.isArray(value)) {
+		return false;
+	}
+	const values = Object.values(value);
+	return values.length === 0 || values.some(isLostRegExp);
+}
 
 function bindFilter(name: FlowrFilterName, args: unknown): PreparedFilter {
+	const { filePathRegex, origin, test } = (args ?? {}) as Partial<FilePathFilterArgs & OriginKindArgs & MatchesEnrichmentArgs<Enrichment>>;
+	guard(![filePathRegex, origin, ...Object.values(test ?? {})].some(isLostRegExp),
+		() => `The regular expression given to the filter ${name} got lost, as JSON cannot represent it. Use a string or a filter without one (e.g., ${FlowrFilter.Calls})`);
 	const handler = FlowrFilters[name] as FlowrFilterFunction<unknown>;
 	return (e, d) => handler(e, args, d);
 }
@@ -300,6 +367,34 @@ const compileVisit = {
 	}
 };
 
+/** The only vertex type a filter accepts. */
+export interface VertexTypeSelection {
+	readonly type:  VertexType
+	/** Whether the filter accepts every vertex of this type, so that nothing is left to test. */
+	readonly exact: boolean
+}
+
+function vertexTypeOfTree(tree: BooleanNode): VertexTypeSelection | undefined {
+	if(tree.type === 'vertex-type') {
+		return { type: tree.value, exact: true };
+	} else if(tree.type === 'and') {
+		const type = (vertexTypeOfTree(tree.left) ?? vertexTypeOfTree(tree.right))?.type;
+		return type && { type, exact: false };
+	} else if(tree.type === 'special') {
+		const { name, args } = typeof tree.value === 'string' ? { name: tree.value, args: undefined } : tree.value;
+		const { keepNonFunctionCalls, matchType } = (args ?? {}) as Partial<OriginKindArgs & CallPropsArgs>;
+		return name === FlowrFilter.Calls
+			|| (name === FlowrFilter.OriginKind && !keepNonFunctionCalls)
+			|| (name === FlowrFilter.CallProps && matchType !== 'every') ? { type: VertexType.FunctionCall, exact: false } : undefined;
+	}
+	return undefined;
+}
+
+/** The vertex type of everything that can satisfy the filter, `undefined` if it may accept others or nodes without a vertex. */
+export function vertexTypeOf(filter: FlowrFilterExpression): VertexTypeSelection | undefined {
+	return vertexTypeOfTree(FlowrFilterCombinator.is(filter).get());
+}
+
 function compileTree(tree: BooleanNode): PreparedFilter {
 	/* we ensure that the types fit */
 	return compileVisit[tree.type](tree as never);
@@ -311,13 +406,15 @@ function compileTree(tree: BooleanNode): PreparedFilter {
  * a bare {@link VertexType}/{@link RType} filter otherwise builds a {@link FlowrFilterCombinator} per element.
  */
 export function prepareFilter<Filter extends FlowrFilter>(filter: FlowrFilterExpression<Filter>): PreparedFilter {
-	if(filter instanceof FlowrFilterCombinator) {
-		return compileTree(filter.get());
-	} else if(typeof filter === 'string' && ValidFlowrFilters.has(filter)) {
-		return bindFilter(filter as FlowrFilter, undefined);
-	} else if(typeof filter === 'object' && 'name' in filter) {
-		return bindFilter(filter.name, 'args' in filter ? filter.args : undefined);
-	} else {
-		return compileTree(FlowrFilterCombinator.is(filter).get());
-	}
+	return compileTree(FlowrFilterCombinator.is(filter).get());
+}
+
+/** Decides whether an element belongs to the result. */
+export type ElementTest = (element: FlowrSearchElement<ParentInformation>) => boolean;
+
+/** The test elements have to pass to satisfy all of the `filters`. */
+export async function testFor(filters: readonly FlowrFilterExpression[], data: ReadonlyFlowrAnalysisProvider): Promise<ElementTest> {
+	const shared = { dataflow: await data.dataflow(), idMap: (await data.normalize()).idMap };
+	const tests = filters.map(f => prepareFilter(f));
+	return element => tests.every(test => test(element, shared));
 }

@@ -80,26 +80,36 @@ export const CallSites = {
 	calledFromOutside(this: void, ctx: ReadOnlyFlowrAnalyzerContext | undefined): boolean {
 		return ctx !== undefined && (ctx.files.getFilesByRole(FileRole.Namespace).length > 0 || ctx.files.getFilesByRole(FileRole.Description).length > 0);
 	},
-	/** Whether what the expression holds may depend on a parameter of a function, which value resolution answers with what the calls flowR sees hand over, and not for every call. */
-	readsParameter(this: void, node: RNode<ParentInformation>, graph: DataflowGraph, idMap: AstIdMap): boolean {
+	/**
+	 * Whether what the expression holds may depend on a parameter of a function, which value resolution answers with what the calls flowR sees hand over, and not for every call.
+	 * Hand in the same `answers` when asking for many expressions of an unchanged graph, so that what they share is walked only once.
+	 */
+	readsParameter(this: void, node: RNode<ParentInformation>, graph: DataflowGraph, idMap: AstIdMap, answers = new Map<NodeId, boolean>()): boolean {
 		const seen = new Set<NodeId>();
 		const todo: RNode<ParentInformation>[] = [node];
+		const answer = (reads: boolean) => {
+			answers.set(node.info.id, reads);
+			return reads;
+		};
 		for(let at = todo.pop(); at !== undefined; at = todo.pop()) {
-			if(seen.has(at.info.id)) {
+			const id = at.info.id;
+			if(seen.has(id) || answers.get(id) === false) {
 				continue;
-			} else if(seen.size >= MaxReads) {
-				return true;
+			} else if(seen.size >= MaxReads || answers.get(id)) {
+				return answer(true);
 			}
-			seen.add(at.info.id);
+			seen.add(id);
 			if(RSymbol.is(at)) {
-				const sources = Dataflow.valueSources(at.info.id, graph)?.map(s => idMap.get(s)).filter(isNotUndefined);
+				const sources = Dataflow.valueSources(id, graph)?.map(s => idMap.get(s)).filter(isNotUndefined);
 				if(sources === undefined || sources.some(s => RParameter.is(RNode.directParent(s, idMap)))) {
-					return true;
+					return answer(true);
 				}
 				todo.push(...sources);
 			}
 			todo.push(...RNode.directChildren(at).filter(c => c !== EmptyArgument));
 		}
+		/* without a parameter anywhere, none of what was walked reads one */
+		seen.forEach(id => answers.set(id, false));
 		return false;
 	},
 	/**

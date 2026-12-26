@@ -47,6 +47,7 @@ import { RBinaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-o
 import { RUnaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-unary-op';
 import { RExpressionList } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { resolveAsField } from './resolve-field';
+import { mayRunDefinition } from '../../internal/linker';
 
 /** The {@link BuiltInEvalHandler} the given name resolves to in the current environment, just like the {@link BuiltInIdentifierDefinition#processor} a call resolves to; `undefined` if the name is shadowed by a user definition or its built-in declares no handler. */
 function evalHandlerOf(name: Identifier, environment: REnvironmentInformation | undefined, ctx: ReadOnlyFlowrAnalyzerContext): BuiltInEvalHandler | undefined {
@@ -94,6 +95,10 @@ function evalNameOf({ node, graph, environment, ctx, idMap }: BuiltInEvalHandler
 		/* a quoted call reached here is evaluated where the expression is (`eval`, a delayed binding), so what it calls is what it is linked to */
 		const [target, ...others] = Dataflow.targetsOf(graph, node.info.id, EdgeType.Calls);
 		return target !== undefined && others.length === 0 && NodeId.isBuiltIn(target) ? NodeId.fromBuiltIn(target) : undefined;
+	}
+	/* one definition of the program among the targets settles it, without asking for all the origins */
+	if(DfgVertex.isFunctionCall(vertex) && mayRunDefinition(node.info.id, graph)) {
+		return undefined;
 	}
 	for(const origin of Dataflow.origin(graph, node.info.id) ?? []) {
 		if(origin.type === OriginType.FunctionCallOrigin || origin.type === OriginType.WriteVariableOrigin) {

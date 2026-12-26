@@ -63,3 +63,31 @@ describe('DataflowGraph ingoing edges', () => {
 		assert.deepEqual(sources(graph, 'a'), []);
 	});
 });
+
+/** both keep a filtered list for vertices with many edges, which has to follow the graph */
+describe('DataflowGraph filtered edges of vertices with many edges', () => {
+	const many = Array.from({ length: 100 }, (_, i) => `n${i}`);
+
+	test('edgesToHolding follows added, widened and removed edges', () => {
+		const graph = new DataflowGraph(undefined);
+		many.forEach(n => graph.addEdge(n, 'target', EdgeType.DefinesOnCall));
+		const sources = () => Array.from(graph.edgesToHolding('target'), ([from]) => from);
+		assert.deepEqual(sources(), []);
+		graph.addEdge('late', 'target', EdgeType.Reads);
+		graph.addEdge('n3', 'target', EdgeType.DefinedBy);
+		assert.deepEqual(sources(), ['n3', 'late']);
+		graph.removeEdgeType('n3', 'target', EdgeType.DefinedBy | EdgeType.DefinesOnCall);
+		assert.deepEqual(sources(), ['late']);
+	});
+
+	test('argumentTargetsOf follows added, widened and removed edges', () => {
+		const graph = new DataflowGraph(undefined);
+		many.forEach(n => graph.addEdge('call', n, EdgeType.Reads));
+		assert.deepEqual(graph.argumentTargetsOf('call'), []);
+		graph.addEdge('call', 'n3', EdgeType.Argument);
+		graph.addEdge('call', 'late', EdgeType.Argument);
+		assert.deepEqual(graph.argumentTargetsOf('call'), ['n3', 'late']);
+		graph.removeEdgeType('call', 'n3', EdgeType.Argument);
+		assert.deepEqual(graph.argumentTargetsOf('call'), ['late']);
+	});
+});

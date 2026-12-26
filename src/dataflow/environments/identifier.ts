@@ -1,3 +1,4 @@
+import { sharedRegex } from '../../util/text/regex';
 import type { AmbientStateName } from './ambient-state-name';
 import type { AttachedBuiltIn, BuiltInIdentifierConstant, BuiltInIdentifierDefinition } from './built-in';
 import type { Accessor } from '../../util/accessor';
@@ -137,7 +138,7 @@ export const Identifier = {
 	/** Helper to create a regular expression that matches against an array of {@link Identifier} values. */
 	regex(this: void, ...identifiers: readonly Identifier[]): RegExp {
 		// if the passed identifier is not namespaced, we match against *any* namespace. if it is namespaced, we match against the correct namespace or no namespace
-		return new RegExp(`^(${identifiers.map(i => {
+		return sharedRegex(`^(${identifiers.map(i => {
 			const namespace = Identifier.getNamespace(i);
 			return `(${namespace === undefined ? '.+' : escapeRegex(namespace)}:::?)?${escapeRegex(Identifier.getName(i))}`;
 		}).join('|')})$`);

@@ -1,3 +1,4 @@
+import { sharedRegex } from '../../../util/text/regex';
 import type { DataflowGraph } from '../../../dataflow/graph/graph';
 import { isArray, uniqueArrayBy } from '../../../util/collections/arrays';
 import type {
@@ -27,7 +28,7 @@ import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../..
 import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { quotedForWorker } from '../../../dataflow/environments/query-fn-props';
 import { ArrayQueue } from '../../../util/collections/queue';
-import { StronglyConnected } from '../../../util/fixpoint';
+import { closure, StronglyConnected } from '../../../util/fixpoint';
 import { baseRExportOwner } from '../../../util/r-base-packages';
 import type { ReadOnlyFlowrAnalyzerDependenciesContext } from '../../../project/context/flowr-analyzer-dependencies-context';
 
@@ -55,8 +56,8 @@ export function promoteCallName(callName: CallNameTypes, exact = false): Promote
 		return (t: BrandedIdentifier) => t === callName;
 	}
 	const source = typeof callName === 'string' ? callName : exact ? '^' + callName.source + '$' : callName.source;
-	let r: RegExp | undefined;
-	return (t: BrandedIdentifier) => (r ??= new RegExp(source)).test(t);
+	let regex: RegExp | undefined;
+	return (t: BrandedIdentifier) => (regex ??= sharedRegex(source)).test(t);
 }
 
 // when promoting queries, we convert all strings to regexes, and all string arrays to string sets
@@ -221,11 +222,26 @@ interface WantedBelow {
 
 /** What the alias walk of {@link retrieveAllCallAliases} follows past `id`: what a call hands back, or what anything else reads or is defined by. */
 function aliasSteps(graph: DataflowGraph, id: NodeId, info: DataflowGraphVertexInfo): NodeId[] {
-	if(DfgVertex.isFunctionDefinition(info)) {
-		return [];
+	const steps: NodeId[] = [];
+	for(const [target, edge] of graph.edgesFrom(id)) {
+		if(isAliasStep(info, edge)) {
+			steps.push(target);
+		}
 	}
-	const types = DfgVertex.isFunctionCall(info) ? EdgeType.Returns : EdgeType.Reads | EdgeType.DefinedBy | EdgeType.DefinedByOnCall;
-	return graph.edgesFrom(id).entries().filter(([, e]) => DfEdge.includesType(e, types)).map(([t]) => t).toArray();
+	return steps;
+}
+
+function isAliasStep(source: DataflowGraphVertexInfo, edge: DfEdge): boolean {
+	return !DfgVertex.isFunctionDefinition(source)
+		&& DfEdge.includesType(edge, DfgVertex.isFunctionCall(source) ? EdgeType.Returns : EdgeType.Reads | EdgeType.DefinedBy | EdgeType.DefinedByOnCall);
+}
+
+/** Every vertex from which {@link aliasSteps} lead to one of the `targets`, these included. */
+function aliasesOf(graph: DataflowGraph, targets: Iterable<NodeId>): ReadonlySet<NodeId> {
+	return closure(targets, target => graph.edgesTo(target).entries().filter(([source, edge]) => {
+		const info = graph.getVertex(source);
+		return info !== undefined && isAliasStep(info, edge);
+	}).map(([source]) => source));
 }
 
 /** The name an alias step from `id` to `target` carries: the target's, or for a call without one, the call's. */
@@ -244,9 +260,10 @@ function wantedBelow(graph: DataflowGraph, wanted: (name: string) => boolean, na
 		}
 	}
 	const below = new Map<NodeId, bigint>();
+	const aliases = aliasesOf(graph, bits.keys());
 	const components = new StronglyConnected<NodeId>(id => {
 		const info = graph.getVertex(id);
-		return info ? aliasSteps(graph, id, info) : [];
+		return info ? aliasSteps(graph, id, info).filter(step => aliases.has(step)) : [];
 	}, (members, successorsOf) => {
 		let mask = 0n;
 		for(const m of members) {
@@ -259,7 +276,7 @@ function wantedBelow(graph: DataflowGraph, wanted: (name: string) => boolean, na
 			members.forEach(m => below.set(m, mask));
 		}
 	});
-	for(const [id] of graph.vertices(true)) {
+	for(const id of aliases) {
 		components.visit(id);
 	}
 	return { below, bits };
@@ -339,10 +356,7 @@ export async function executeCallContextQueries({ analyzer }: BasicQueryData, qu
 			patterns.push(query);
 		}
 	}
-	function queriesFor(name: BrandedIdentifier): readonly PromotedQuery[] {
-		const exact = byName.get(name) ?? [];
-		return patterns.length === 0 ? exact : [...exact, ...patterns.filter(q => q.callName(name))];
-	}
+	const queriesFor = memoize((name: BrandedIdentifier): readonly PromotedQuery[] => (byName.get(name) ?? []).concat(patterns.filter(q => q.callName(name))));
 	const aliasQueries = promotedQueries.filter(q => q.includeAliases);
 	/* an alias of a function needs the function used as a value somewhere, like `read.csv` in `f <- read.csv` */
 	const followAliases = aliasQueries.length > 0 && dataflow.graph.verticesOfType(VertexType.Use).some(([id]) => {

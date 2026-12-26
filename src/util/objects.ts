@@ -434,3 +434,21 @@ export function lateBound<T extends object>(entries: () => T): T {
 	}
 	return result;
 }
+
+/**
+ * Whether two values say the same: primitives and regular expressions by value, arrays and plain objects by what they hold,
+ * anything else (functions, class instances, maps, ...) only if it is the same object.
+ */
+export function isSameStructure(a: unknown, b: unknown): boolean {
+	if(Object.is(a, b)) {
+		return true;
+	} else if(Array.isArray(a) && Array.isArray(b)) {
+		return a.length === b.length && a.every((v, i) => isSameStructure(v, b[i]));
+	} else if(a instanceof RegExp && b instanceof RegExp) {
+		return a.source === b.source && a.flags === b.flags;
+	} else if(!isPlainObject(a) || !isPlainObject(b) || Object.getPrototypeOf(a) !== Object.prototype || Object.getPrototypeOf(b) !== Object.prototype) {
+		return false;
+	}
+	const keys = Object.keys(a);
+	return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b, k) && isSameStructure(a[k], b[k]));
+}

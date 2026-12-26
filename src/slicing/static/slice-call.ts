@@ -2,7 +2,7 @@ import type { NodeToSlice } from './slicer-types';
 import type { VisitingQueue } from './visiting-queue';
 import type { UnusedDefaults } from './unused-defaults';
 import { guard } from '../../util/assert';
-import { DefaultMap, getOrSet } from '../../util/collections/defaultmap';
+import { DefaultMap, getOrSet, memoize } from '../../util/collections/defaultmap';
 import type { Fingerprint } from './fingerprint';
 import { getAllLinkedFunctionDefinitions, LinkedFunctionResolver } from '../../dataflow/internal/linker';
 import {
@@ -56,6 +56,8 @@ function linkedFunctionsOf(defs: readonly NodeId[], graph: DataflowGraph): Reado
 interface ActiveEnvironment {
 	readonly environment: REnvironmentInformation
 	readonly print:       () => Fingerprint
+	/** {@link Resolve.byName} in the environment, answered once per name */
+	readonly lookup:      (name: Identifier) => ReturnType<typeof Resolve.byName>
 }
 
 /**
@@ -64,24 +66,26 @@ interface ActiveEnvironment {
  */
 export function activeEnvironments(ctx: ReadOnlyFlowrAnalyzerContext, printOf: ((env: REnvironmentInformation) => Fingerprint) | undefined): (call: DataflowGraphVertexFunctionCall, current: NodeToSlice) => ActiveEnvironment {
 	const known = new DefaultMap<REnvironmentInformation, Map<string, ActiveEnvironment>>(() => new Map<string, ActiveEnvironment>());
+	const lookupIn = memoize((environment: REnvironmentInformation) => memoize((name: Identifier) => Resolve.byName(name, environment)));
 	return ({ environment: added }, { baseEnvironment, envFingerprint }) => {
 		const print = () => envFingerprint;
 		if(added === undefined) {
-			return { environment: baseEnvironment, print };
+			return { environment: baseEnvironment, print, lookup: lookupIn(baseEnvironment) };
 		} else if(printOf === undefined) {
-			return { environment: retrieveActiveEnvironment(added, baseEnvironment, ctx), print };
+			const environment = retrieveActiveEnvironment(added, baseEnvironment, ctx);
+			return { environment, print, lookup: name => Resolve.byName(name, environment) };
 		}
 		return getOrSet(known.get(baseEnvironment), `${added.level}|${printOf(added)}`, () => {
 			const environment = retrieveActiveEnvironment(added, baseEnvironment, ctx);
-			return { environment, print: () => printOf(environment) };
+			return { environment, print: () => printOf(environment), lookup: lookupIn(environment) };
 		});
 	};
 }
 
-function getAllFunctionCallTargetsForSlice(dataflowGraph: DataflowGraph, callerInfo: DataflowGraphVertexFunctionCall, activeEnvironment: REnvironmentInformation, ruledOut?: ReadonlySet<NodeId>): ReadonlySet<DataflowGraphVertexInfo> {
+function getAllFunctionCallTargetsForSlice(dataflowGraph: DataflowGraph, callerInfo: DataflowGraphVertexFunctionCall, { lookup }: ActiveEnvironment, ruledOut?: ReadonlySet<NodeId>): ReadonlySet<DataflowGraphVertexInfo> {
 	guard(dataflowGraph.hasVertex(callerInfo.id), () => `outgoing edges of id: ${callerInfo.id} must be in graph but can not be found, keep in slice to be sure`);
 	/* the environment knows nothing of the scopes a closure is nested in, the graph does for a name they bind first */
-	const resolved = (Resolve.byName(callerInfo.name, activeEnvironment) ?? []).filter(d => !NodeId.isBuiltIn(d.definedAt));
+	const resolved = (lookup(callerInfo.name) ?? []).filter(d => !NodeId.isBuiltIn(d.definedAt));
 	const functionCallDefs = [...resolved.length === 0 || callBoundInScope(callerInfo.id, dataflowGraph) ? [] : resolved.map(d => d.nodeId), ...Dataflow.targetsOf(dataflowGraph, callerInfo.id, EdgeType.Calls)];
 	const linked = functionCallDefs.length === 0 ? NoCallTargets : linkedFunctionsOf(functionCallDefs, dataflowGraph);
 	/* a lookup by name still finds the methods the dispatch of the call rules out */
@@ -93,25 +97,26 @@ function linkCallTargets(
 	call: NodeId | undefined,
 	onlyForSideEffects: boolean,
 	functionCallTargets: ReadonlySet<DataflowGraphVertexInfo>,
-	{ environment, print }: ActiveEnvironment,
+	{ environment, print, lookup }: ActiveEnvironment,
 	queue: VisitingQueue,
 	defaults: UnusedDefaults | undefined
 ): void {
 	for(const functionCallTarget of functionCallTargets as ReadonlySet<DataflowGraphVertexFunctionDefinition>) {
 		const unused = defaults?.enter(functionCallTarget.id, call);
+		const envFingerprint = print();
 		/* a call kept only for what it does needs what its function reads, not what it returns */
 		for(const exitPoint of onlyForSideEffects ? [] : functionCallTarget.exitPoints) {
-			queue.add(exitPoint.nodeId, environment, print(), false);
+			queue.add(exitPoint.nodeId, environment, envFingerprint, false);
 		}
 		for(const value of defaults?.lookedUpBy(functionCallTarget.id) ?? []) {
-			queue.add(value, environment, print(), false);
+			queue.add(value, environment, envFingerprint, false);
 		}
 		for(const openIn of functionCallTarget.subflow.in) {
 			if(unused?.has(openIn.nodeId)) {
 				continue;
 			}
-			for(const res of openIn.name ? Resolve.byName(openIn.name, environment) ?? [] : []) {
-				updatePotentialAddition(queue, functionCallTarget.id, res.nodeId, environment, print());
+			for(const res of openIn.name ? lookup(openIn.name) ?? [] : []) {
+				updatePotentialAddition(queue, functionCallTarget.id, res.nodeId, environment, envFingerprint);
 			}
 		}
 	}
@@ -138,7 +143,7 @@ export function namesLookedUp(graph: DataflowGraph): ReadonlySet<BrandedIdentifi
  */
 export function sliceForCall(current: NodeToSlice, callerInfo: DataflowGraphVertexFunctionCall, { graph }: DataflowInformation, queue: VisitingQueue, activeIn: ReturnType<typeof activeEnvironments>, ruledOut?: ReadonlySet<NodeId>, defaults?: UnusedDefaults): void {
 	const active = activeIn(callerInfo, current);
-	const functionCallTargets = getAllFunctionCallTargetsForSlice(graph, callerInfo, active.environment, ruledOut);
+	const functionCallTargets = getAllFunctionCallTargetsForSlice(graph, callerInfo, active, ruledOut);
 	if(functionCallTargets.size > 0) {
 		linkCallTargets(callerInfo.id, current.onlyForSideEffects, functionCallTargets, active, queue, defaults);
 		return;

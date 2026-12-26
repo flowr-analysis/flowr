@@ -26,6 +26,9 @@ import { label } from '../../../_helper/label';
 import { testAnalyzerBuilder } from '../../../_helper/analyzer';
 import { setMinLevelOfAllLogs } from '../../../_helper/log';
 import { LogLevel } from '../../../../../src/util/log';
+import { SlicingCriterion } from '../../../../../src/slicing/criterion/parse';
+import { SourceRange } from '../../../../../src/util/range';
+import type { AstIdMap } from '../../../../../src/r-bridge/lang-4.x/ast/model/processing/decorate';
 
 assumeLoadedPackages('future');
 
@@ -430,6 +433,14 @@ describe('sigdb system: rich package information is available end-to-end', withT
 		});
 		return SigDatabase.fromMemory(b.build({ date: '2026-05-23', generated: 0 }));
 	}
+
+	test(label('an argument the signature surely forces misses what is defined after the call', ['library-loading', 'formals-promises'], ['dataflow']), async() => {
+		const { df } = await analyze(ts, 'library(richpkg)\nx <- 1\ng <- greet(x, x)\nx <- 5\ng()', richDb());
+		const idMap = df.graph.idMap as AstIdMap;
+		const linesRead = (criterion: SlicingCriterion) => Dataflow.targetsOf(df.graph, SlicingCriterion.parse(criterion, idMap), EdgeType.Reads).map(t => SourceRange.getStartLine(idMap.get(t)?.location));
+		expect(linesRead('3:12')).toEqual([2]);
+		expect(linesRead('3:15')).toEqual([2, 4]);
+	});
 
 	test(label('the analyzer resolves library() from the database, which also exposes signatures, call graphs and dependencies', ['library-loading', 'search-path'], ['dataflow']), async() => {
 		const db = richDb();

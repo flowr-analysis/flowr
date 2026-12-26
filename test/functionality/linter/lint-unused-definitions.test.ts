@@ -65,11 +65,13 @@ print(x)`,
 				/* same, with a braced dispatcher body */
 				'setGeneric("bar", function(obj) { standardGeneric("bar") })',
 				/* #2811: `assign` reads `var` for the name, it binds `myvar` */
-				'var <- list(name = "myvar", value = 42); assign(var$name, var$value, envir = environment())',
+				'var <- list(name = "myvar", value = 42); assign(var$name, var$value, envir = environment()); print(myvar)',
 				'x <- "a"\nassign(x, 3)\nprint(a)'
 			]) {
 				assertLinter(program, parser, program, 'unused-definitions', []);
 			}
+			assertLinter('a computed name that is never read', parser, 'n <- "k"\nassign(n, 1)', 'unused-definitions',
+				[{ certainty: LintingResultCertainty.Uncertain, variableName: 'k', loc: [2, 8, 2, 8], quickFix: undefined }]);
 			/* a package export (via NAMESPACE) is the public API and must not be reported even without a local caller */
 			assertLinter('exported package function is not unused', parser,
 				'arma <- function(x) { x + 1 }', 'unused-definitions', [], undefined,

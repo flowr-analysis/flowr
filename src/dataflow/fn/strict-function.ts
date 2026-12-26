@@ -676,7 +676,9 @@ function showsWhenForced(id: NodeId, holders: readonly NodeId[], info: Pick<Data
 	const acts = (t: NodeId): boolean => isDefinition(t) || (DfgVertex.isFunctionCall(graph.getVertex(t))
 		&& (DfgVertex.hasOrigin(graph.getVertex(t), BuiltInProcName.Return) || Dataflow.calleeIdsOf(graph, t).length > 0 || !CallProps.hasAll(callFnProps(t, info), CallProp.Pure)));
 	/* a call which only computes still runs what its arguments do, as `{ y <- 7; 2 }` does */
-	if(RNode.collectAllIdsWithStop(idMap.get(id), RFunctionDefinition.is).values().some(acts)) {
+	const actsWithin = (node: RNodeWithParent | typeof EmptyArgument | undefined): boolean => node !== undefined && node !== EmptyArgument
+		&& !RFunctionDefinition.is(node) && (acts(node.info.id) || RNode.directChildren(node).some(actsWithin));
+	if(actsWithin(idMap.get(id))) {
 		return true;
 	}
 	/* what is written after `id`, or in a function it is not in, may change what it reads before the promise is forced, and the holder the object a variable has */

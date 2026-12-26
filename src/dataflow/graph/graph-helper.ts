@@ -125,17 +125,17 @@ export const GraphHelper = {
 				continue;
 			}
 			visited.add(current);
-			const vertex = graph.get(current);
+			const vertex = graph.getVertex(current);
 			if(vertex === undefined || stopAt?.(current)) {
 				continue;
 			}
-			const followed = typeof follow === 'function' ? follow(vertex[0]) : follow;
-			for(const [to, types] of vertex[1]) {
+			const followed = typeof follow === 'function' ? follow(vertex) : follow;
+			for(const [to, types] of followed === undefined || (followed & EdgeType.SideEffectOnCall) !== 0 ? graph.edgesFrom(current) : graph.edgesBeyondSideEffects(current)) {
 				if(followed === undefined || DfEdge.includesType(types, followed)) {
 					pending.push(to);
 				}
 			}
-			for(const cd of cds ? vertex[0].cds ?? [] : []) {
+			for(const cd of cds ? vertex.cds ?? [] : []) {
 				pending.push(cd.id);
 			}
 		}

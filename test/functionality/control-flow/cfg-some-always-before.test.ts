@@ -1,7 +1,7 @@
 import { assert, describe, test } from 'vitest';
 import { withTreeSitter } from '../_helper/shell';
 import { extractCfg } from '../../../src/control-flow/control-flow-graph';
-import { happensBefore, someAlwaysBefore } from '../../../src/control-flow/happens-before';
+import { happensBefore, mayRunBefore, someAlwaysBefore } from '../../../src/control-flow/happens-before';
 import { Ternary } from '../../../src/util/logic';
 import type { NodeId } from '../../../src/r-bridge/lang-4.x/ast/model/processing/node-id';
 import { analyze } from '../_helper/analyzer';
@@ -38,4 +38,17 @@ describe('someAlwaysBefore', withTreeSitter(parser => {
 			}
 		});
 	}
+}));
+
+describe('mayRunBefore', withTreeSitter(parser => {
+	test.each(programs)('agrees with happensBefore on %j', async code => {
+		const cfg = extractCfg(await (await analyze(parser, code)).dataflow()).graph;
+		const runsBefore = mayRunBefore(cfg);
+		const ids = [...cfg.vertices().keys()];
+		for(const first of ids) {
+			for(const second of ids) {
+				assert.strictEqual(runsBefore(first, second), happensBefore(cfg, first, second) !== Ternary.Never, `${first} before ${second}`);
+			}
+		}
+	});
 }));

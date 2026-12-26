@@ -546,8 +546,8 @@ export function readEnvironmentContents(graph: DataflowGraph, call: NodeId, hold
 export const EnvironmentProducers: readonly BuiltInProcName[] = [BuiltInProcName.NewEnv, BuiltInProcName.StackEnv, BuiltInProcName.ListToEnv];
 
 /** Whether the variable definition `holder` surely holds a value one of `origins` created, following plain copies (`e2 <- e`) and replacements (`e$f <- v` keeps what `e` held). */
-export function holdsValueOf(holder: Pick<IdentifierDefinition, 'nodeId'>, graph: DataflowGraph, origins: readonly BuiltInProcName[]): boolean {
-	const sources = Dataflow.valueSources(holder.nodeId, graph);
+export function holdsValueOf(holder: Pick<IdentifierDefinition, 'nodeId'>, graph: DataflowGraph, origins: readonly BuiltInProcName[], passed?: Set<NodeId>): boolean {
+	const sources = Dataflow.valueSources(holder.nodeId, graph, { passed });
 	return sources !== undefined && sources.length > 0 && sources.every(v => origins.some(o => DfgVertex.hasOrigin(graph.getVertex(v), o)));
 }
 

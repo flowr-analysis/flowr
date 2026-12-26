@@ -1072,7 +1072,11 @@ function finalizeDataflow<OtherInfo>(df: DataflowInformation, dfData: DataflowPr
 			const cleanEnvironment = ctx.env.makeCleanEnv();
 			separateClosureInstances(df.graph, name => queryFnProps(name, { environment: cleanEnvironment }));
 		},
-		() => df.graph.withoutSharedTargetWalks(() => linkPromisesToWritesOfCall(df.graph, ctx)),
+		() => {
+			df.graph.trackIncomingReads(true);
+			df.graph.withoutSharedTargetWalks(() => linkPromisesToWritesOfCall(df.graph, ctx));
+			df.graph.trackIncomingReads(false);
+		},
 		() => linkCodeAfterEffectsOfCalls(df.graph),
 		() => linkStateWritesOfForcedPromises(df.graph),
 		() => linkUsesOfScopedInstances(df.graph),

@@ -1,3 +1,5 @@
+import { memoize } from '../../util/collections/defaultmap';
+import { sharedRegex } from '../../util/text/regex';
 import { prettyPrint, type LintingResult, LintingResultCertainty, type LintingRule, LintingRuleCertainty } from '../linter-format';
 import type { MergeableRecord } from '../../util/objects';
 import { Q } from '../../search/flowr-search-builder';
@@ -7,7 +9,7 @@ import { Identifier } from '../../dataflow/environments/identifier';
 import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { type DataflowGraph, FunctionArgument } from '../../dataflow/graph/graph';
-import { type DataflowGraphVertexFunctionCall, type DataflowGraphVertexInfo, DfgVertex } from '../../dataflow/graph/vertex';
+import { type DataflowGraphVertexFunctionCall, type DataflowGraphVertexInfo, DfgVertex, VertexType } from '../../dataflow/graph/vertex';
 import { EdgeType } from '../../dataflow/graph/edge';
 import { Dataflow } from '../../dataflow/graph/df-helper';
 import { FunctionSemantics } from '../../dataflow/fn/function-semantics';
@@ -153,21 +155,32 @@ async function leakOf(data: ReadonlyFlowrAnalysisProvider, call: SecretSinkCall,
 export const SECRET_EXFILTRATION = {
 	createSearch:        () => Q.from([]),
 	processSearchResult: async(_elements, config, data) => {
-		const literal = new RegExp(config.credentialValuePattern);
+		const literal = sharedRegex(config.credentialValuePattern);
 		const info: Info = { graph: (await data.dataflow()).graph, idMap: (await data.normalize()).idMap, full: true, resolve: VariableResolve.Alias, ctx: data.inspectContext() };
 		const calls = new Map<NodeId, SecretSinkCall>();
+		const sinkOf = memoize((id: NodeId): SecretSink | undefined => {
+			const call = info.graph.getVertex(id);
+			if(!DfgVertex.isFunctionCall(call)) {
+				return undefined;
+			}
+			const called = taintCallName(call, info.idMap.get(id));
+			return config.sinks.find(s => s.fns.some(fn => TaintMapper.matches(fn, called) && isCallOfMapped(fn, call, info.graph)));
+		});
+		/* without a sink there is nothing for a secret to reach */
+		if(!info.graph.verticesOfType(VertexType.FunctionCall).some(([id]) => sinkOf(id) !== undefined)) {
+			return { results: [], '.meta': { secretSinkCalls: 0 } };
+		}
 		const analysis = createSecretAnalysis({
-			credentialNamePattern: new RegExp(config.credentialNamePattern, 'i'),
+			credentialNamePattern: sharedRegex(config.credentialNamePattern, true),
 			sources:               config.sources,
 			declassifiers:         config.declassifiers,
 			sinks:                 config.sinks,
 			fileTrust:             config.fileTrust,
-			secretFiles:           config.secretFiles === '' ? undefined : new RegExp(config.secretFiles),
-			trustedFiles:          config.trustedFiles === '' ? undefined : new RegExp(config.trustedFiles)
+			secretFiles:           config.secretFiles === '' ? undefined : sharedRegex(config.secretFiles),
+			trustedFiles:          config.trustedFiles === '' ? undefined : sharedRegex(config.trustedFiles)
 		});
-		await data.taint().add(analysis).withHook(({ call, node, projectArg }) => {
-			const called = taintCallName(call, node);
-			const sink = config.sinks.find(s => s.fns.some(fn => TaintMapper.matches(fn, called) && isCallOfMapped(fn, call, info.graph)));
+		await data.taint().add(analysis).withHook(({ call, projectArg }) => {
+			const sink = sinkOf(call.id);
 			if(sink === undefined) {
 				return;
 			}

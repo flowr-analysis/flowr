@@ -2,7 +2,6 @@ import { FlowrConfig } from '../config';
 import type { DeepPartial } from 'ts-essentials';
 import { type KnownParser, type KnownParserInformation, ParserName } from '../r-bridge/parser';
 import { executeQueries, Query, type Queries, type QueryArgumentsWithType, type QueryResults, type SingleQueryResult, type SupportedQueryTypes } from '../queries/query';
-import type { BaseQueryFormat } from '../queries/base-query-format';
 import type { ControlFlowInformation } from '../control-flow/control-flow-graph';
 import { type NormalizedAst, decorateAst } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { DataflowInformation } from '../dataflow/info';
@@ -12,6 +11,7 @@ import type { AnalyzerCacheType, FlowrAnalyzerCache } from './cache/flowr-analyz
 import type { FlowrSearchLike, SearchOutput } from '../search/flowr-search-builder';
 import { type GetSearchElements, runSearch } from '../search/flowr-search-executor';
 import type { FlowrAnalyzerContext, ReadOnlyFlowrAnalyzerContext } from './context/flowr-analyzer-context';
+import type { DeriveOptions, ReadOnlyFlowrAnalyzerDerivedContext } from './context/flowr-analyzer-derived-context';
 import type { RAnalysisRequest } from './context/flowr-analyzer-files-context';
 import { type RParseRequest, type RParseRequestFromFile, isParseRequest, fileProtocol, requestFromInput } from '../r-bridge/retriever';
 import { isFilePath } from '../util/files';
@@ -169,36 +169,8 @@ export interface ReadonlyFlowrAnalysisProvider<Parser extends KnownParser = Know
 	callGraph(force?: boolean): Promise<CallGraph>;
 	/** Peek at the call graph for the request, if it was already computed. */
 	peekCallGraph(): CallGraph | undefined;
-	/**
-	 * A value computed from the current analysis once per `key` (e.g. the function computing it), shared by
-	 * every query and linter rule asking for it until the analysis is invalidated.
-	 * Keep in mind that:
-	 * - the key is compared by identity, so use a module-level function or object, not a fresh closure per call
-	 * - the value is kept in memory until the analysis changes, so derive small summaries, not copies of the graph
-	 * - `compute` runs against the configured gas bounds only, and a result computed under pressure is returned but not kept
-	 * - a failed computation is not kept, the next caller runs it again
-	 * @example
-	 * ```ts
-	 * const pdgs = await analyzer.derive(computePdgs, async() => computePdgs(await analyzer.dataflow()));
-	 * ```
-	 */
-	derive<T>(key: object, compute: () => Promise<T>): Promise<T>;
-	/**
-	 * Every query asked within `run`, however deep, is only executed once, also if it is asked concurrently: asking the same
-	 * again gets the same result (with the timing of its execution), so treat results as read-only.
-	 * The results are dropped once `run` ends or the analysis is invalidated, and failures are never shared.
-	 * The linter runs all rules of one `linter` query like this.
-	 * @example
-	 * ```ts
-	 * await analyzer.shareQueries(async() => {
-	 *   const first = await analyzer.query({ type: 'dependencies' });
-	 *   const second = await analyzer.query({ type: 'dependencies' }); // the same object
-	 * });
-	 * ```
-	 */
-	shareQueries<T>(run: () => Promise<T>): Promise<T>;
-	/** Answers the batch of queries with `compute`, once per {@link shareQueries} run; the query executor calls this, everyone else wants {@link query}. */
-	sharedQuery<T>(queries: readonly BaseQueryFormat[], compute: () => Promise<T>): Promise<T>;
+	/** Computes a value from the current analysis once per `key` and shares it, see {@link ReadOnlyFlowrAnalyzerDerivedContext#derive}. */
+	derive:      ReadOnlyFlowrAnalyzerDerivedContext['derive'];
 	/**
 	 * Access the query API for the request.
 	 * Pass a single query to get its result directly (see {@link Query.one}), a failing query then throws.
@@ -443,16 +415,10 @@ export class FlowrAnalyzer<Parser extends KnownParser = KnownParser> implements 
 		return this.cache.peekCallGraph();
 	}
 
-	public derive<T>(key: object, compute: () => Promise<T>): Promise<T> {
-		return this.cache.derive(key, compute);
-	}
-
-	public shareQueries<T>(run: () => Promise<T>): Promise<T> {
-		return this.cache.shareQueries(run);
-	}
-
-	public sharedQuery<T>(queries: readonly BaseQueryFormat[], compute: () => Promise<T>): Promise<T> {
-		return this.cache.sharedQuery(queries, compute);
+	public derive<T>(key: object, compute: () => Promise<T>): Promise<T>;
+	public derive<T extends object>(key: object, compute: () => Promise<T>, options: DeriveOptions): Promise<T>;
+	public derive<T extends object>(key: object, compute: () => Promise<T>, options?: DeriveOptions): Promise<T> {
+		return options === undefined ? this.ctx.derived.derive(key, compute) : this.ctx.derived.derive(key, compute, options);
 	}
 
 	public async query<Types extends SupportedQueryTypes = SupportedQueryTypes>(query: Queries<Types>, options?: FlowrAnalysisOptions): Promise<QueryResults<Types>>;

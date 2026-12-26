@@ -107,11 +107,15 @@ function flowStepOf(id: NodeId, info: ClassFlowInfo): FlowStep {
 function supersededByClassChange(defs: readonly NodeId[], graph: DataflowGraph): NodeId[] {
 	const replaced = new Set<NodeId>();
 	for(const def of defs) {
+		const previous = Dataflow.targetsOf(graph, def, EdgeType.Reads).filter(t => defs.includes(t));
+		if(previous.length === 0 || classChangeOf(def, graph) === undefined) {
+			continue;
+		}
 		const cds = graph.getVertex(def)?.cds ?? [];
-		for(const previous of Dataflow.targetsOf(graph, def, EdgeType.Reads)) {
-			const before = graph.getVertex(previous)?.cds ?? [];
-			if(defs.includes(previous) && classChangeOf(def, graph) !== undefined && cds.every(cd => before.some(b => b.id === cd.id && b.when === cd.when))) {
-				replaced.add(previous);
+		for(const p of previous) {
+			const before = graph.getVertex(p)?.cds ?? [];
+			if(cds.every(cd => before.some(b => b.id === cd.id && b.when === cd.when))) {
+				replaced.add(p);
 			}
 		}
 	}

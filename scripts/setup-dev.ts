@@ -86,6 +86,11 @@ if(existsSync('.githooks')) {
 	problems.push('there is no .githooks directory, so this does not look like the flowR repository');
 }
 
+step('keeping our side of generated pages in merges');
+/* `true` succeeds without touching our version, see `.gitattributes` */
+run('git', ['config', '--local', 'merge.generated.name', 'keep our generated page']);
+run('git', ['config', '--local', 'merge.generated.driver', 'true']);
+
 step('what to read next');
 for(const [page, why] of Pages) {
 	if(!existsSync(`wiki/${page}.md`)) {

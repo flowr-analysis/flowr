@@ -168,7 +168,7 @@ export interface OptimizeConfig {
 	readonly simplifySearches: boolean
 	/** Collect only what passes the filters a search starts with, instead of collecting all nodes to filter them afterward. */
 	readonly filterEarly:      boolean
-	/** Answer a query that several rules of a linter run ask only once, which keeps the results until the run ends. */
+	/** Answer the same query only once for as long as its result is in use, and all through a linter run. */
 	readonly shareQueries:     boolean
 }
 
@@ -853,7 +853,7 @@ export const FlowrConfig = {
 		optimize: Joi.object({
 			simplifySearches: Joi.boolean().optional().description('Drop steps of a search without an effect and use cheaper ones where possible, for searches that are not built explicitly.'),
 			filterEarly:      Joi.boolean().optional().description('Collect only what passes the filters a search starts with, instead of collecting all nodes to filter them afterward.'),
-			shareQueries:     Joi.boolean().optional().description('Answer a query that several rules of a linter run ask only once, which keeps the results until the run ends.')
+			shareQueries:     Joi.boolean().optional().description('Answer the same query only once for as long as its result is in use, and all through a linter run.')
 		}).optional().description('Which steps speed up searches and the linter, the results are the same either way.'),
 		inputSources: Joi.object({
 			pure:              Joi.array().items(Joi.string()).optional().description('Functions that only pass the constantness of their arguments on.'),

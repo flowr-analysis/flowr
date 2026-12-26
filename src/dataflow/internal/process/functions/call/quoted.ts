@@ -66,11 +66,17 @@ export const Quoted = {
 	/** Every expression the value at `id` may hold, with the call that captured it. Several is normal. */
 	sourcesOf(this: void, graph: DataflowGraph, id: NodeId): readonly CapturedExpression[] {
 		const found = new Map<NodeId, readonly NodeId[]>();
+		/* a walk that is done has seen all its ids lead to, so the next one has nothing to look for there */
+		const seen = new Set<NodeId>();
 		const todo = [id];
 		for(let from = todo.pop(); from !== undefined; from = todo.pop()) {
 			Dataflow.reachable(graph, from, { follow: ValueFlow, stopAt: at => {
-				const captured = found.get(at) ?? Quoted.capturedBy(graph, at);
-				if(captured.length > 0 && !found.has(at)) {
+				if(seen.has(at)) {
+					return true;
+				}
+				seen.add(at);
+				const captured = Quoted.capturedBy(graph, at);
+				if(captured.length > 0) {
 					found.set(at, captured);
 					/* what a template evaluates is spliced into the code: `bquote(.(x))`, `substitute(x, list(x = ...))` */
 					todo.push(...Dataflow.targetsOf(graph, at, EdgeType.Reads | EdgeType.Argument).filter(target => !captured.includes(target)));

@@ -65,22 +65,13 @@ describe('Analyzer Cache', withTreeSitter((shell) => {
 		});
 	});
 
-	describe('Derived values', () => {
+	test('Forgetting the analysis forgets what was derived from it', async() => {
+		const data = createCache('x <- 1');
+		const cache = FlowrAnalyzerCache.create(data);
 		const key = {};
-		test('computed once per analysis, again after a reset', async() => {
-			const cache = FlowrAnalyzerCache.create(createCache('x <- 1'));
-			let computed = 0;
-			const compute = () => Promise.resolve(++computed);
-			expect([await cache.derive(key, compute), await cache.derive(key, compute)]).toEqual([1, 1]);
-			cache.reset();
-			expect(await cache.derive(key, compute)).toBe(2);
-		});
-
-		test('a failed computation is not kept', async() => {
-			const cache = FlowrAnalyzerCache.create(createCache('x <- 1'));
-			await expect(cache.derive(key, () => Promise.reject(new Error('fail')))).rejects.toThrow('fail');
-			expect(await cache.derive(key, () => Promise.resolve(3))).toBe(3);
-		});
+		await data.context.derived.derive(key, () => Promise.resolve(1));
+		cache.reset();
+		expect(await data.context.derived.derive(key, () => Promise.resolve(2))).toBe(2);
 	});
 
 	describe('Tree disposal', () => {

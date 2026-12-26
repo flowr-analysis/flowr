@@ -165,9 +165,10 @@ export interface ProjectQueryResult extends BaseQueryResult {
 }
 
 export const ProjectQueryDefinition = {
-	title:           'Project Query',
-	executor:        executeProjectQuery,
-	asciiSummarizer: (formatter, analyzer, queryResults, result) => {
+	title:                     'Project Query',
+	dependsOnMoreThanAnalysis: true,
+	executor:                  executeProjectQuery,
+	asciiSummarizer:           (formatter, analyzer, queryResults, result) => {
 		const out = queryResults as QueryResults<'project'>['project'];
 		result.push(queryHeader('project', formatter, out['.meta'].timing));
 		if(out.name) {

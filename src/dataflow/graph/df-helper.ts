@@ -218,8 +218,8 @@ export const Dataflow = {
 		const reads = [...RNode.collectAllIds(idMap.get(id))].filter(u => DfgVertex.isUse(graph.getVertex(u)) && idMap.get(u)?.info.role !== RoleInParent.ArgumentName);
 		return uniqueArray(reads.map(u => NodeId.recoverBareName(u, idMap)).filter(isNotUndefined));
 	},
-	/** The vertices the value at `id` originates from: an argument is followed to its value, a read to the definitions it reads, a definition to what it is defined by (other than the assignment making it) or, for a replacement (`e$f <- v`), to what the variable held before, and with `throughAccess` an access to what it accesses. */
-	valueSources(this: void, id: NodeId, graph: DataflowGraph, opts?: { readonly throughAccess?: boolean, readonly budget?: number, readonly stopAt?: (id: NodeId) => boolean }): NodeId[] | undefined {
+	/** The vertices the value at `id` originates from: an argument is followed to its value, a read to the definitions it reads, a definition to what it is defined by (other than the assignment making it) or, for a replacement (`e$f <- v`), to what the variable held before, and with `throughAccess` an access to what it accesses. The vertices looked at are added to `passed`. */
+	valueSources(this: void, id: NodeId, graph: DataflowGraph, opts?: { readonly throughAccess?: boolean, readonly budget?: number, readonly stopAt?: (id: NodeId) => boolean, readonly passed?: Set<NodeId> }): NodeId[] | undefined {
 		const budget = opts?.budget ?? 256;
 		const origins: NodeId[] = [];
 		const seen = new Set<NodeId>();
@@ -231,6 +231,7 @@ export const Dataflow = {
 				return undefined;
 			}
 			seen.add(at);
+			opts?.passed?.add(at);
 			const node = graph.idMap?.get(at);
 			const vertex = graph.getVertex(at);
 			let next: readonly NodeId[] = [];
@@ -259,7 +260,8 @@ export const Dataflow = {
 		return origins;
 	},
 	/** The uses of the value the `holders` hold, adding new holders but those that do not `pass` it on; own functions count only if `throughReturns` and they have or are handed it. */
-	* usesOfValue(this: void, graph: DataflowGraph, holders: Set<NodeId>, throughReturns = true, passes?: (by: NodeId, holder: NodeId) => boolean): Generator<[by: NodeId, holder: NodeId, edge: DfEdge]> {
+	* usesOfValue(this: void, graph: DataflowGraph, holders: Set<NodeId>, throughReturns = true, passes?: (by: NodeId, holder: NodeId) => boolean,
+		edgesInto: (holder: NodeId) => Iterable<[NodeId, DfEdge]> = holder => graph.edgesTo(holder)): Generator<[by: NodeId, holder: NodeId, edge: DfEdge]> {
 		/* climbing to the function is the expensive part, so it is only asked for where it matters, and once per node */
 		const functionOf = memoize((id: NodeId) => graph.idMap && RNode.strictlyEnclosingFunction(id, graph.idMap));
 		/* the functions having the value whatever they are called with */
@@ -268,7 +270,7 @@ export const Dataflow = {
 		const waiting = new Map<NodeId, NodeId | undefined>();
 		for(const holder of holders) {
 			const within = functionOf(holder);
-			for(const [by, edge] of graph.edgesTo(holder)) {
+			for(const [by, edge] of edgesInto(holder)) {
 				if(passes?.(by, holder) === false) {
 					continue;
 				}
@@ -276,7 +278,7 @@ export const Dataflow = {
 				const returned = DfEdge.includesType(edge, EdgeType.Returns) && functionOf(by) !== within;
 				if(returned && !throughReturns) {
 					continue;
-				} else if(returned && !having.has(within) && !Dataflow.targetsOf(graph, by, EdgeType.Argument).some(a => holders.has(a))) {
+				} else if(returned && !having.has(within) && !graph.argumentTargetsOf(by).some(a => holders.has(a))) {
 					waiting.set(by, within);
 					continue;
 				}
@@ -298,7 +300,8 @@ export const Dataflow = {
 	/** Whatever may hold the value `start` holds, `start` included, see {@link Dataflow.usesOfValue}. */
 	holdersOf(this: void, graph: DataflowGraph, start: NodeId): ReadonlySet<NodeId> {
 		const holders = new Set([start]);
-		Dataflow.usesOfValue(graph, holders).forEach(() => undefined);
+		/* the uses are of no interest, so the edges which only ever state one are left out */
+		Dataflow.usesOfValue(graph, holders, true, undefined, holder => graph.edgesToHolding(holder)).forEach(() => undefined);
 		return holders;
 	},
 	/** Whether the call at `id` binds with `<<-` (or `->>`), be it the assignment itself or a replacement it runs: `x$a <<- v` rebinds `x` in an enclosing frame just like `x <<- v` does. */

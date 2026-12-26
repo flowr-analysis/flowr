@@ -1,5 +1,5 @@
 import { ProgramOrder } from './program-order';
-import { WalkMemo } from '../graph/walk-memo';
+import { type FromHolders, WalkMemo } from '../graph/walk-memo';
 import type { FunctionReach } from './function-reach';
 import type { ParameterOfArgument } from '../graph/match-args';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
@@ -151,10 +151,17 @@ export function linkInstanceReads(graph: DataflowGraph, info: DataflowGraphVerte
 		let found = fieldAccessesThrough(read.nodeId, graph, idMap);
 		do{
 			linked = found;
+			const writes = linked.some(({ write }) => write !== undefined);
+			/* thousands of instances may share what they hold and where they are bound, which is all the links of the fields depend on */
+			const linkedIn = new DefaultMap<REnvironmentInformation | undefined, Set<NodeId | undefined>>(() => new Set());
 			for(const holder of instances) {
 				graph.addEdge(read.nodeId, holder.nodeId, EdgeType.DefinedByOnCall);
 				graph.addEdge(info.id, holder.nodeId, EdgeType.DefinesOnCall);
-				linkFieldWritesOnCall(graph, info.id, fn.id, read.nodeId, holder.nodeId, holder.envState, idMap, linked);
+				if(addAnew(linkedIn.get(holder.envState), RNode.strictlyEnclosingFunction(holder.nodeId, idMap))) {
+					linkFieldWritesOnCall(graph, info.id, fn.id, read.nodeId, holder.nodeId, holder.envState, idMap, linked);
+				} else if(writes) {
+					graph.addEdge(holder.nodeId, info.id, EdgeType.SideEffectOnCall);
+				}
 				readEnvironmentContents(graph, info.id, holder);
 			}
 			/* linking the fields may show that one of them holds the instance as well */
@@ -371,23 +378,66 @@ function applyForForcedArgs(graph: DataflowGraph, callId: NodeId, readParams: Re
 	}
 }
 
-interface FieldAccess {
+export interface FieldAccess {
 	readonly read:  NodeId
 	readonly write: NodeId | undefined
 }
 
 /** The field accesses on whatever may hold the value `start` reads, there may be thousands of holders but few accesses. */
 export function fieldAccessesThrough(start: NodeId, graph: DataflowGraph, idMap: AstIdMap): readonly FieldAccess[] {
-	return Array.from(Dataflow.holdersOf(graph, start), read => ({ read, write: fieldAssignmentOf(read, idMap) })).filter(({ read, write }) => write !== undefined || accessOf(read, idMap) !== undefined);
+	const find = (): FromHolders<readonly FieldAccess[]> => {
+		const holders = Dataflow.holdersOf(graph, start);
+		return { holders, value: Array.from(holders, read => ({ read, write: fieldAssignmentOf(read, idMap) })).filter(({ read, write }) => write !== undefined || accessOf(read, idMap) !== undefined) };
+	};
+	return graph.loneWalks === undefined ? find().value : graph.loneWalks.fromHolders(start, find);
+}
+
+/**
+ * What {@link linkFieldWritesOnCall} already linked, so asking again is skipped. Linking the same once more adds nothing
+ * as long as no `Calls` edge is added to the graph, so only share this across links between which none is, all with the same `fnId`.
+ */
+export class LinkedFieldWrites {
+	private readonly bound = new DefaultMap<REnvironmentInformation, DefaultMap<NodeId, Set<NodeId>>>(() => new DefaultMap(() => new Set()));
+	private readonly written = new DefaultMap<NodeId, DefaultMap<NodeId, Set<NodeId>>>(() => new DefaultMap(() => new Set()));
+	private readonly done = new DefaultMap<NodeId, DefaultMap<REnvironmentInformation | undefined, DefaultMap<NodeId, Set<readonly FieldAccess[]>>>>(() => new DefaultMap(() => new DefaultMap(() => new Set())));
+	private readonly contents = new DefaultMap<NodeId, Set<IdentifierDefinition>>(() => new Set());
+
+	/** Whether `call` did not link `accesses` to what `binding` holds with `envState` before, it counts as linked from now on. */
+	public linksAnew(call: NodeId, binding: NodeId, envState: REnvironmentInformation | undefined, accesses: readonly FieldAccess[]): boolean {
+		return addAnew(this.done.get(call).get(envState).get(binding), accesses);
+	}
+
+	/** Whether `call` did not read the contents of `holder` before, it counts as read from now on. */
+	public readsAnew(call: NodeId, holder: IdentifierDefinition): boolean {
+		return addAnew(this.contents.get(call), holder);
+	}
+
+	/** Whether `call` did not bind the access at `read` in `envState` before, it counts as bound from now on. */
+	public bindsAnew(call: NodeId, read: NodeId, envState: REnvironmentInformation): boolean {
+		return addAnew(this.bound.get(envState).get(call), read);
+	}
+
+	/** Whether `call` did not run the `write` into what `binding` holds before, it counts as run from now on. */
+	public writesAnew(call: NodeId, binding: NodeId, write: NodeId): boolean {
+		return addAnew(this.written.get(call).get(binding), write);
+	}
+}
+
+function addAnew<T>(set: Set<T>, value: T): boolean {
+	const size = set.size;
+	return set.add(value).size > size;
 }
 
 /** The call `id` of `fnId` (or, without it, of a function which leads there) writes the fields of the environment `binding` holds through every alias of `start`. */
-export function linkFieldWritesOnCall(graph: DataflowGraph, id: NodeId, fnId: NodeId | undefined, start: NodeId, binding: NodeId, envState: REnvironmentInformation | undefined, idMap: AstIdMap, accesses = fieldAccessesThrough(start, graph, idMap)): void {
+export function linkFieldWritesOnCall(graph: DataflowGraph, id: NodeId, fnId: NodeId | undefined, start: NodeId, binding: NodeId, envState: REnvironmentInformation | undefined, idMap: AstIdMap, accesses = fieldAccessesThrough(start, graph, idMap), linked?: LinkedFieldWrites): void {
+	if(linked?.linksAnew(id, binding, envState, accesses) === false) {
+		return;
+	}
 	for(const { read, write } of accesses) {
-		if(envState !== undefined) {
+		if(envState !== undefined && (linked?.bindsAnew(id, read, envState) ?? true)) {
 			bindAccessedField(graph, read, envState, idMap, id);
 		}
-		if(write !== undefined) {
+		if(write !== undefined && (linked?.writesAnew(id, binding, write) ?? true)) {
 			graph.addEdge(id, write, EdgeType.Reads);
 			graph.addEdge(binding, id, EdgeType.SideEffectOnCall);
 			/* a write in a nested function only runs when that function is called */
@@ -537,6 +587,8 @@ export function linkUsesOfHeldEnvironments(graph: DataflowGraph): void {
 	const isHandedOn = (id: NodeId) => isList(id) || DfgVertex.hasAnyOrigin(graph.getVertex(id), HandsOnUnseen);
 	const storesHeld = (holders: ReadonlySet<NodeId>) => holders.values().some(h => storedBy(h, idMap).some(v => holders.has(v)));
 	const origins = originsOfHeld(graph);
+	/* environments kept in the same places share most of their holders */
+	const useOf = memoize((holder: NodeId) => environmentUseOf(holder, graph, idMap));
 	const held = new Map<NodeId, { readonly holders: ReadonlySet<NodeId>, readonly uses: readonly EnvironmentUse[] }>();
 	/* the environments a write may go to, which then hold whatever holds the write */
 	const writtenBy = new DefaultMap<NodeId, NodeId[]>(() => []);
@@ -549,7 +601,7 @@ export function linkUsesOfHeldEnvironments(graph: DataflowGraph): void {
 			const access = accessOf(h, idMap);
 			return access !== undefined && holders.has(access.info.id) && accessOf(access.info.id, idMap) !== undefined;
 		};
-		const uses = holders.values().filter(h => !inner(h)).map(h => environmentUseOf(h, graph, idMap)).filter(isNotUndefined)
+		const uses = holders.values().filter(h => !inner(h)).map(useOf).filter(isNotUndefined)
 			/* `l$n` is no field of the environment if `l` is a list holding it */
 			.filter(u => u.fields.length !== 1 || !RSymbol.is(idMap.get(u.holder)) || !Dataflow.valueSources(u.holder, graph)?.every(isList)).toArray();
 		held.set(producer, { holders, uses });
@@ -803,14 +855,26 @@ export function linkFunctionCalls(
  * convenience function returning all known call targets, as well as the name source which defines them Over-approximates for calls through reads and aliases (all functions the read may evaluate to are returned).
  * @useInstead {@link Dataflow.callTargetsOf}
  */
-export function getAllFunctionCallTargets(call: NodeId, graph: DataflowGraph, environment?: REnvironmentInformation, resolver?: LinkedFunctionResolver): readonly NodeId[] {
+export function getAllFunctionCallTargets(call: NodeId, graph: DataflowGraph, environment?: REnvironmentInformation, resolver?: LinkedFunctionResolver, enough?: (target: NodeId) => boolean): readonly NodeId[] {
 	const shared = graph.sharedTargetWalks(g => new LinkedFunctionResolver(g));
-	const search = () => findCallTargets(call, graph, environment, resolver ?? shared);
+	const search = () => findCallTargets(call, graph, environment, resolver ?? shared, enough);
 	/* only the walks the graph shares are dropped when it changes, and the targets with them */
 	return shared === undefined || resolver !== undefined || environment !== undefined ? search() : getOrSet(shared.callTargets, call, search);
 }
 
-function findCallTargets(call: NodeId, graph: DataflowGraph, environment: REnvironmentInformation | undefined, resolver: LinkedFunctionResolver | undefined): readonly NodeId[] {
+/**
+ * Whether one of the {@link getAllFunctionCallTargets} of `call` is a function the program defines, which an export of a package is not. A walk of its own stops at the first one,
+ * which is far cheaper than collecting them all (a shared walk collects them anyway, for later questions).
+ */
+export function mayRunDefinition(call: NodeId, graph: DataflowGraph): boolean {
+	const info = graph.getVertex(call);
+	const ruledOut = DfgVertex.isFunctionCall(info) ? info.ruledOut : undefined;
+	const isRun = (target: NodeId) => !NodeId.isBuiltIn(target) && DfgVertex.isFunctionDefinition(graph.getVertex(target)) && !ruledOut?.includes(target);
+	return getAllFunctionCallTargets(call, graph, undefined, undefined, isRun).some(isRun);
+}
+
+/** With `enough`, a walk of its own (no `resolver`) stops at the first end satisfying it, so the targets may be incomplete. */
+function findCallTargets(call: NodeId, graph: DataflowGraph, environment: REnvironmentInformation | undefined, resolver: LinkedFunctionResolver | undefined, enough?: (target: NodeId) => boolean): readonly NodeId[] {
 	const info = graph.getVertex(call);
 	if(!DfgVertex.isFunctionCall(info)) {
 		return [];
@@ -836,7 +900,7 @@ function findCallTargets(call: NodeId, graph: DataflowGraph, environment: REnvir
 		return [];
 	}
 	const reads = new Set(functionCallDefs);
-	const [targets, builtIns] = resolver?.resolve(reads) ?? getAllLinkedFunctionDefinitions(reads, graph);
+	const [targets, builtIns] = resolver?.resolve(reads) ?? getAllLinkedFunctionDefinitions(reads, graph, enough);
 	const all = new Set([...targets.values().map(t => t.id), ...builtIns, ...functionCallDefs]);
 	/* the methods its dispatch rules out are still found by the name */
 	info.ruledOut?.forEach(e => all.delete(e));
@@ -854,10 +918,20 @@ const MaxContextSensitiveSteps = 1024;
 /** The function definitions and built-ins reads may evaluate to. */
 export type LinkedFunctions = readonly [definitions: ReadonlySet<Required<DataflowGraphVertexFunctionDefinition>>, builtIns: ReadonlySet<BuiltIn>];
 
-/** Finds all linked function definitions starting from the given read ids; expects the caller to already have resolved the accessed objects (first layer of reads/returns/calls/...). */
-export function getAllLinkedFunctionDefinitions(functionDefinitionReadIds: ReadonlySet<NodeId>, dataflowGraph: DataflowGraph): LinkedFunctions {
+/**
+ * Finds all linked function definitions starting from the given read ids; expects the caller to already have resolved the accessed objects (first layer of reads/returns/calls/...).
+ * With `enough`, the walk stops at the first end satisfying it.
+ */
+export function getAllLinkedFunctionDefinitions(functionDefinitionReadIds: ReadonlySet<NodeId>, dataflowGraph: DataflowGraph, enough?: (end: NodeId) => boolean): LinkedFunctions {
 	const walks = dataflowGraph.loneWalks ?? new WalkMemo();
 	const ends = new Set<NodeId>();
+	let done = false;
+	/* once the walk forgets the calls, most states end in the very same sets */
+	const reached = new Set<ReadonlySet<NodeId>>();
+	function reach(end: NodeId) {
+		ends.add(end);
+		done ||= enough?.(end) === true;
+	}
 	/* a state is the number of its vertex doubled, plus one if an access led to it; one without a call is just that */
 	const potential: (number | [state: number, call: NodeId])[] = Array.from(functionDefinitionReadIds, id => walks.numberOf(id) * 2);
 	/* without a call nothing restricts the walk, so that visit of a state covers those under any call */
@@ -877,14 +951,17 @@ export function getAllLinkedFunctionDefinitions(functionDefinitionReadIds: Reado
 		return named.map(n => walks.numberOf(n) * 2).concat((returns ?? follows).map(t => walks.numberOf(t) * 2 + (viaAccess ? 1 : 0)));
 	}, at => stepsOf(dataflowGraph, walks, at).end);
 
-	for(let steps = 0; potential.length > 0; steps++) {
+	for(let steps = 0; !done && potential.length > 0; steps++) {
 		const item = potential.pop() as typeof potential[number];
 		const [state, call] = typeof item === 'number' ? [item, undefined] : item;
 		if(covered.has(state)) {
 			continue;
 		} else if(steps >= MaxContextSensitiveSteps) {
 			covered.add(state);
-			endsFrom(state).forEach(end => ends.add(end));
+			const further = endsFrom(state);
+			if(addAnew(reached, further)) {
+				further.forEach(reach);
+			}
 			continue;
 		} else if(call === undefined) {
 			covered.add(state);
@@ -898,7 +975,7 @@ export function getAllLinkedFunctionDefinitions(functionDefinitionReadIds: Reado
 		const from = stepsOf(dataflowGraph, walks, state);
 		walkLinkedDefinitions(dataflowGraph, from, call, scopes, passedBy, next);
 		if(from.end !== undefined) {
-			ends.add(from.end);
+			reach(from.end);
 		}
 	}
 	const definitions = new Set<Required<DataflowGraphVertexFunctionDefinition>>();

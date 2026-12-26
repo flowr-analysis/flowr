@@ -8,7 +8,7 @@ import type { AstIdMap, ParentInformation } from '../../r-bridge/lang-4.x/ast/mo
 import type { NoInfo, RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { type DataflowGraph, FunctionArgument } from './graph';
 import { type DataflowGraphVertexFunctionCall, DfgVertex, VertexType } from './vertex';
-import { EdgeType } from './edge';
+import { DfEdge, EdgeType } from './edge';
 import { dataflowLogger } from '../logger';
 import { DotsParameterName, matchArgumentsToParameters } from '../../util/arg-matching';
 import { AttachedBasePackageSet } from '../../util/r-base-packages';
@@ -296,7 +296,11 @@ function handedToDots(dots: NodeId, graph: DataflowGraph, seen: Set<NodeId>): Fu
 /** The reads of the dots parameter `dots` per position they read (`..2`, `...elt(2)`), `undefined` unless the body reads the dots by position only. */
 function elementReadsOf(dots: NodeId, graph: DataflowGraph): ReadonlyMap<number, readonly NodeId[]> | undefined {
 	const byPosition = new Map<number, NodeId[]>();
-	for(const read of Dataflow.sourcesOf(graph, dots, EdgeType.Reads)) {
+	/* thousands of calls may bind the dots, while mostly the first read of them already settles this */
+	for(const [read, edge] of graph.edgesTo(dots)) {
+		if(!DfEdge.includesType(edge, EdgeType.Reads)) {
+			continue;
+		}
 		const position = positionReadBy(graph.idMap?.get(read));
 		if(position === undefined) {
 			return undefined;

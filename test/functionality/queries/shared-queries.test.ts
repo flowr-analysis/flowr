@@ -23,38 +23,36 @@ describe.sequential('Shared queries', withTreeSitter(parser => {
 	test('the same queries run once, also concurrently and from a search', async() => {
 		const analyzer = await analyzerOf('library(ggplot2)');
 		const run = vi.spyOn(SupportedQueries.dependencies, 'executor');
-		await analyzer.shareQueries(async() => {
-			const [first, second] = await Promise.all([analyzer.query(libraries), analyzer.query({ ...libraries, enabledCategories: ['library'] })]);
-			assert.strictEqual(first, second);
-			assert.strictEqual((await analyzer.query([libraries])).dependencies, first);
-			assert.lengthOf((await analyzer.runSearch(Q.fromQuery(libraries))).getElements(), 1);
-			expect(run).toHaveBeenCalledTimes(1);
-			await analyzer.query({ type: 'dependencies', enabledCategories: ['library', 'read'] });
-			expect(run).toHaveBeenCalledTimes(2);
-		});
+		const [first, second] = await Promise.all([analyzer.query(libraries), analyzer.query({ ...libraries, enabledCategories: ['library'] })]);
+		assert.strictEqual(first, second);
+		assert.strictEqual((await analyzer.query([libraries])).dependencies, first);
+		assert.lengthOf((await analyzer.runSearch(Q.fromQuery(libraries))).getElements(), 1);
+		expect(run).toHaveBeenCalledTimes(1);
+		await analyzer.query({ type: 'dependencies', enabledCategories: ['library', 'read'] });
+		expect(run).toHaveBeenCalledTimes(2);
 	});
 
-	test('nothing is kept after the outermost run', async() => {
+	test('what depends on more than the analysis is asked anew', async() => {
 		const analyzer = await analyzerOf('library(ggplot2)');
-		const first = await analyzer.shareQueries(async() => {
-			const inner = await analyzer.shareQueries(() => analyzer.query(libraries));
-			assert.strictEqual(await analyzer.query(libraries), inner);
-			return inner;
-		});
-		assert.notStrictEqual(await analyzer.query(libraries), first);
-		assert.notStrictEqual(await analyzer.shareQueries(() => analyzer.query(libraries)), first);
+		const run = vi.spyOn(SupportedQueries.config, 'executor');
+		await analyzer.query({ type: 'config' });
+		await analyzer.query({ type: 'config' });
+		expect(run).toHaveBeenCalledTimes(2);
 	});
 
-	test('a change of the project within a run is seen', async() => {
+	test('without sharing, each query is answered on its own', async() => {
+		const analyzer = await analyzerOf('library(ggplot2)', false);
+		assert.notStrictEqual(await analyzer.query(libraries), await analyzer.query(libraries));
+	});
+
+	test('a change of the project or the configuration is seen', async() => {
 		const analyzer = await analyzerOf('library(ggplot2)');
-		await analyzer.shareQueries(async() => {
-			assert.deepStrictEqual((await analyzer.query(libraries)).library.map(l => l.value), ['ggplot2']);
-			analyzer.addRequest('library(dplyr)');
-			assert.sameMembers((await analyzer.query(libraries)).library.map(l => l.value), ['ggplot2', 'dplyr']);
-			const before = await analyzer.query(libraries);
-			analyzer.updateConfig({ ignoreSourceCalls: true });
-			assert.notStrictEqual(await analyzer.query(libraries), before);
-		});
+		assert.deepStrictEqual((await analyzer.query(libraries)).library.map(l => l.value), ['ggplot2']);
+		analyzer.addRequest('library(dplyr)');
+		assert.sameMembers((await analyzer.query(libraries)).library.map(l => l.value), ['ggplot2', 'dplyr']);
+		const before = await analyzer.query(libraries);
+		analyzer.updateConfig({ ignoreSourceCalls: true });
+		assert.notStrictEqual(await analyzer.query(libraries), before);
 	});
 
 	test('the linter shares unless configured not to, with the same findings', async() => {
@@ -73,10 +71,8 @@ describe.sequential('Shared queries', withTreeSitter(parser => {
 	test('a failure is asked again', async() => {
 		const analyzer = await analyzerOf('library(ggplot2)');
 		vi.spyOn(SupportedQueries.dependencies, 'executor').mockRejectedValueOnce(new Error('once'));
-		await analyzer.shareQueries(async() => {
-			await expect(analyzer.query(libraries)).rejects.toThrow('once');
-			assert.lengthOf((await analyzer.query(libraries)).library, 1);
-		});
+		await expect(analyzer.query(libraries)).rejects.toThrow('once');
+		assert.lengthOf((await analyzer.query(libraries)).library, 1);
 	});
 
 	test('a result under gas pressure is not kept, and the bounds of the call apply', async() => {
@@ -86,11 +82,9 @@ describe.sequential('Shared queries', withTreeSitter(parser => {
 			levels.push(analyzer.inspectContext().gas.checkGas('linter'));
 			return Promise.resolve({ '.meta': { timing: 0 } } as never);
 		});
-		await analyzer.shareQueries(async() => {
-			await analyzer.query(libraries, { gas: { linter: { critical: 0 } } });
-			await analyzer.query(libraries);
-			await analyzer.query(libraries);
-		});
+		await analyzer.query(libraries, { gas: { linter: { critical: 0 } } });
+		await analyzer.query(libraries);
+		await analyzer.query(libraries);
 		assert.lengthOf(levels, 2);
 		assert.isAbove(levels[0], levels[1]);
 	});

@@ -152,6 +152,9 @@ const groups: Readonly<Record<string, readonly TransitivityCase[]>> = {
 		{ name: 'bquote', code: 'x <- 1\ne <- bquote(.(x) + z)\nprint(e)' },
 		{ name: 'bquote with nested escapes', code: 'x <- 1\nk <- 2\ne <- bquote(f(.(x + k)) + .(k))\nprint(e)' },
 		{ name: 'bquote calling a function', code: 'g <- function(a) a + 1\nx <- 1\nprint(bquote(.(g(x)) * y))' },
+		{ name: 'bquote within bquote sharing an escape', code: 'x <- 1\na <- bquote(.(x) + 1)\nb <- bquote(.(a) * .(x))\ne <- bquote(.(a) - .(b))\nprint(eval(e))' },
+		{ name: 'captures of a loop holding each other', code: 'x <- 2\ne <- quote(x)\nfor(i in 1:3) e <- bquote(.(e) + .(i))\nprint(eval(e))' },
+		{ name: 'one of two captures holding the other', code: 'x <- 3\ny <- 4\na <- quote(x + y)\nl <- list(a, bquote(.(a) * 2))\nprint(eval(l[[2]]))' },
 		{ name: 'bquote splicing', code: 'x <- list(1, 2)\nprint(bquote(f(..(x)), splice = TRUE))' },
 		{ name: 'rlang !!', code: 'library(rlang)\nx <- 1\ne <- expr(!!x + z)\nprint(e)', sigdb: true },
 		{ name: 'rlang !!!', code: 'library(rlang)\nx <- list(1, 2)\nprint(expr(f(!!!x)))', sigdb: true }

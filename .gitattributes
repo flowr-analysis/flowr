@@ -27,6 +27,7 @@
 src/data/sigdb/*.br binary -delta
 
 # generated pages, reviewed via their generators (`npm run wiki`, `scripts/gen-*.ts`) and not by hand
-wiki/**    linguist-generated=true
-index.html linguist-generated=true
+# if both sides of a merge changed one, ours is kept instead of a conflict, as the next generation overwrites it (needs the driver `npm run setup:dev` configures)
+wiki/**    linguist-generated=true merge=generated
+index.html linguist-generated=true merge=generated
 src/data/*.generated.ts linguist-generated=true

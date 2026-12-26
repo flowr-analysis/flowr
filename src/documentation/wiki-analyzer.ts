@@ -33,6 +33,7 @@ import { FlowrAnalyzerIncrementalAnalysisContext } from '../project/context/flow
 import { AdaptiveFlowrAnalyzerIncrementalDataflowHeuristicPlugin, FlowrAnalyzerIncrementalDataflowHeuristicPlugin } from '../project/plugins/incremental/incremental-dataflow/flowr-analyzer-incremental-dataflow-heuristic-plugin';
 import { DefaultFlowrAnalyzerIncrementalDataflowUpdateTypePlugin } from '../project/plugins/incremental/incremental-dataflow/flowr-analyzer-incremental-dataflow-update-type-plugin';
 import { FlowrAnalyzerGasContext } from '../project/context/flowr-analyzer-gas-context';
+import { FlowrAnalyzerDerivedContext } from '../project/context/flowr-analyzer-derived-context';
 import { FlowrAnalyzerGasPlugin } from '../project/plugins/gas-plugins/flowr-analyzer-gas-plugin';
 import { FlowrConfig } from '../config';
 import { FlowrFile } from '../project/context/flowr-file';
@@ -461,6 +462,21 @@ ${ctx.linkM(FlowrAnalyzerGasContext, 'checkGas', { codeFont: true, realNameWrapp
 See the ${ctx.linkPage('wiki/Core', 'gas section of the Core wiki page', 'gas-resource-guard')} for the levels, the configuration, and how to write a gas plugin.
 `.trim())
 }
+
+${section('Derived Context', 3)}
+
+The ${ctx.link(FlowrAnalyzerDerivedContext)} (reachable as \`ctx.derived\`) is the one place for whatever is computed from the current analysis on demand and used more than once:
+
+${ctx.hierarchy(FlowrAnalyzerDerivedContext, { showImplSnippet: false })}
+
+With ${ctx.linkM(FlowrAnalyzerDerivedContext, 'derive', { codeFont: true, realNameWrapper: 'i' })} (or \`analyzer.derive\`) a value is computed once per key and
+shared until the analysis changes, which suits small summaries of the whole program.
+
+Queries are shared this way as well: asking the same query again gets the same result, no matter whether you, a search, or a linter rule asks, so treat results as read-only.
+As there may be any number of different queries, their results are only kept for as long as something still uses them, so they do not occupy memory on their own.
+${ctx.linkM(FlowrAnalyzerDerivedContext, 'holdAnswers', { codeFont: true, realNameWrapper: 'i' })} keeps them until a piece of work is done, as the linter does while its rules run.
+Queries whose answer may change while the analysis stays the same (such as the config query, see the ${ctx.linkPage('wiki/Query API')} page) are always answered anew.
+You can turn all of this off with ${ctx.linkConfig('optimize.shareQueries')}.
 
 ${section('Incremental Analysis Context', 3)}
 

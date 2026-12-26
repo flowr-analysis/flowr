@@ -344,9 +344,10 @@ function signatureQueryLineParser(output: ReplOutput, line: readonly string[], _
 }
 
 export const SignatureQueryDefinition = {
-	title:           'Signature Query',
-	executor:        executeSignatureQuery,
-	asciiSummarizer: (formatter, _analyzer, queryResults, result, queries) => {
+	title:                     'Signature Query',
+	dependsOnMoreThanAnalysis: true,
+	executor:                  executeSignatureQuery,
+	asciiSummarizer:           (formatter, _analyzer, queryResults, result, queries) => {
 		const out = queryResults as QueryResults<'signature'>['signature'];
 		result.push(queryHeader('signature', formatter, out['.meta'].timing));
 		if(out.origins) {

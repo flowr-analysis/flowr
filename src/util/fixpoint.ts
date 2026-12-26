@@ -97,6 +97,7 @@ export class StronglyConnected<K> {
 export class ReachSummaries<K, V> {
 	private readonly values = new Map<K, V>();
 	private readonly components: StronglyConnected<K>;
+	private readonly monoid:     Monoid<V>;
 
 	/**
 	 * @param next   - the nodes a node leads to, asked for once per node
@@ -104,6 +105,7 @@ export class ReachSummaries<K, V> {
 	 * @param monoid - joins the values, its `concat` may return either of them if it subsumes the other but must not change them; joining a value again changes nothing, so each is joined once
 	 */
 	constructor(next: (node: K) => Iterable<K>, own: (node: K) => V | undefined, monoid: Monoid<V>) {
+		this.monoid = monoid;
 		this.components = new StronglyConnected(next, (members, successorsOf) => {
 			/* each value once: a component may have millions of successors sharing the values of few components, and the members have none yet */
 			const values = new Set<V>();
@@ -129,6 +131,14 @@ export class ReachSummaries<K, V> {
 	public of(node: K): V {
 		this.components.visit(node);
 		return this.values.get(node) as V;
+	}
+
+	/** Joins `value` into the summary of `node` and returns whether that changed it. The nodes leading to it are up to the caller. */
+	public add(node: K, value: V): boolean {
+		const old = this.of(node);
+		const joined = this.monoid.concat(old, value);
+		this.values.set(node, joined);
+		return joined !== old;
 	}
 }
 

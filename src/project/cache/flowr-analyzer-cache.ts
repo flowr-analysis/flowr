@@ -14,26 +14,17 @@ import { assertUnreachable, guard } from '../../util/assert';
 import type { CfgSimplificationPassName } from '../../control-flow/cfg-simplification';
 import type { ControlFlowInformation } from '../../control-flow/control-flow-graph';
 import type { FlowrAnalyzerContext } from '../context/flowr-analyzer-context';
-import type { GasOutcome } from '../context/flowr-analyzer-gas-context';
 import { FlowrAnalyzerControlFlowCache } from './flowr-analyzer-controlflow-cache';
 import type { Tree } from 'web-tree-sitter';
 import { CallGraph } from '../../dataflow/graph/call-graph';
 import type { ForkOptions } from '../flowr-analyzer';
 import { AnalysisPhase } from '../analysis-progress';
 import { NoCodeError } from '../no-code-error';
-import type { BaseQueryFormat } from '../../queries/base-query-format';
-import { isSameStructure } from '../../util/objects';
 
 interface FlowrAnalyzerCacheOptions<Parser extends KnownParser> {
 	parser:  Parser;
 	context: FlowrAnalyzerContext;
 	getId?:  IdGenerator<NoInfo>
-}
-
-/** The queries of one batch with what they were answered, see {@link FlowrAnalyzerCache#sharedQuery}. */
-interface SharedQuery {
-	readonly queries: readonly BaseQueryFormat[]
-	readonly outcome: Promise<GasOutcome<unknown>>
 }
 
 type AnalyzerPipeline<Parser extends KnownParser> = Parser extends TreeSitterExecutor ?
@@ -58,10 +49,6 @@ export class FlowrAnalyzerCache<Parser extends KnownParser> extends FlowrCache<A
 	private running:           Promise<unknown> = Promise.resolve();
 	private controlFlowCache!: FlowrAnalyzerControlFlowCache;
 	private callGraphCache:    CallGraph | undefined = undefined;
-	private derivedCache = new Map<object, Promise<unknown>>();
-	/** how many runs sharing their queries are in progress, see {@link shareQueries} */
-	private sharingRuns = 0;
-	private sharedQueries:     SharedQuery[] = [];
 
 	protected constructor(args: FlowrAnalyzerCacheOptions<Parser>) {
 		super();
@@ -76,8 +63,7 @@ export class FlowrAnalyzerCache<Parser extends KnownParser> extends FlowrCache<A
 		}) as AnalyzerPipelineExecutor<Parser>;
 		this.controlFlowCache = new FlowrAnalyzerControlFlowCache();
 		this.callGraphCache = undefined;
-		this.derivedCache = new Map();
-		this.sharedQueries = [];
+		this.args.context.derived.reset();
 		this.computeIfAbsent(true, () => this.pipeline?.getResults(true));
 	}
 
@@ -279,82 +265,6 @@ export class FlowrAnalyzerCache<Parser extends KnownParser> extends FlowrCache<A
 			this.callGraphCache = callGraph;
 		}
 		return callGraph;
-	}
-
-	/**
-	 * A value computed from the current analysis once per `key`, dropped with the analysis.
-	 * A failed computation is not kept, so the next caller tries again.
-	 * Callers asking while it runs share the one promise, so a value of one analysis is never computed twice
-	 * concurrently. See {@link ReadonlyFlowrAnalysisProvider#derive} for what to keep in mind when choosing the `key`.
-	 * @example
-	 * ```ts
-	 * const first = cache.derive(key, compute);
-	 * const second = cache.derive(key, compute); // the same promise
-	 * ```
-	 */
-	public derive<T>(key: object, compute: () => Promise<T>): Promise<T> {
-		const known = this.derivedCache.get(key) as Promise<T> | undefined;
-		if(known !== undefined) {
-			return known;
-		}
-		const store = this.derivedCache;
-		/* shared by every later caller, so it runs against a contingent of its own rather than the asking one,
-		 * and a result computed under gas pressure (which may be incomplete) is handed out but not kept */
-		function forget() {
-			if(store.get(key) === computed) {
-				store.delete(key);
-			}
-		}
-		const computed: Promise<T> = this.args.context.gas.withFreshGas(compute).then(({ value, degraded }) => {
-			if(degraded) {
-				forget();
-			}
-			return value;
-		});
-		store.set(key, computed);
-		computed.catch(forget);
-		return computed;
-	}
-
-	/** Within `run`, {@link sharedQuery} answers the same queries only once. What it holds is dropped when the last such run ends, or with the analysis. */
-	public async shareQueries<T>(run: () => Promise<T>): Promise<T> {
-		this.sharingRuns++;
-		try {
-			return await run();
-		} finally {
-			if(--this.sharingRuns === 0) {
-				this.sharedQueries = [];
-			}
-		}
-	}
-
-	/**
-	 * What `compute` answers for the `queries`, or what it answered before in the same {@link shareQueries} run (also if it still computes).
-	 * It runs against the gas of whoever asks first, and a failure or a result computed under gas pressure is not kept.
-	 */
-	public async sharedQuery<T>(queries: readonly BaseQueryFormat[], compute: () => Promise<T>): Promise<T> {
-		if(this.sharingRuns === 0) {
-			return compute();
-		}
-		const store = this.sharedQueries;
-		const known = store.find(s => isSameStructure(s.queries, queries));
-		if(known !== undefined) {
-			const { value, degraded } = await known.outcome;
-			/* whoever asked first was short on gas, which says nothing about who asks now */
-			return degraded ? compute() : value as T;
-		}
-		const shared: SharedQuery = { queries, outcome: this.args.context.gas.observeGas(compute) };
-		store.push(shared);
-		let keep = false;
-		try {
-			const { value, degraded } = await shared.outcome;
-			keep = !degraded;
-			return value as T;
-		} finally {
-			if(!keep) {
-				store.splice(store.indexOf(shared), 1);
-			}
-		}
 	}
 
 	/** Get the call graph for the request if already available, otherwise return `undefined`. */

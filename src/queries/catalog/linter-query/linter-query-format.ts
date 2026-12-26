@@ -30,7 +30,7 @@ import { nonEmpty } from '../../../util/objects';
 export function executeLinterQuery(data: BasicQueryData, queries: readonly LinterQuery[]): Promise<LinterQueryResult> {
 	/* the rules ask many of the same queries */
 	const run = () => runLinterQuery(data, queries);
-	return data.analyzer.flowrConfig.optimize.shareQueries ? data.analyzer.shareQueries(run) : run();
+	return data.analyzer.flowrConfig.optimize.shareQueries ? data.analyzer.context().derived.holdAnswers(run) : run();
 }
 
 async function runLinterQuery({ analyzer }: BasicQueryData, queries: readonly LinterQuery[]): Promise<LinterQueryResult> {
@@ -176,9 +176,10 @@ function linterQueryCompleter(line: readonly string[], startingNewArg: boolean, 
 let linterQuerySchema: Joi.ObjectSchema | undefined;
 
 export const LinterQueryDefinition = {
-	title:           'Linter Query',
-	executor:        executeLinterQuery,
-	asciiSummarizer: (formatter, analyzer, queryResults, result) => {
+	title:                     'Linter Query',
+	dependsOnMoreThanAnalysis: true,
+	executor:                  executeLinterQuery,
+	asciiSummarizer:           (formatter, analyzer, queryResults, result) => {
 		const out = queryResults as QueryResults<'linter'>['linter'];
 		/* a machine-readable format is the whole output: a consumer must not have to strip a summary around it */
 		if(out.formatted !== undefined) {

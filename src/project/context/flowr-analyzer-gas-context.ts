@@ -102,6 +102,12 @@ export interface ReadOnlyFlowrAnalyzerGasContext {
 	scope(overrides?: GasOverrides): ReadOnlyFlowrAnalyzerGasContext;
 }
 
+/** What a computation gave, and whether a gas check during it came back above normal, so the value may be incomplete. */
+export interface GasOutcome<T> {
+	readonly value:    T
+	readonly degraded: boolean
+}
+
 /**
  * The gas context as the owner of the analyzer sees it, reachable via `analyzer.context().gas`.
  * Adds the operations that restart a contingent to {@link ReadOnlyFlowrAnalyzerGasContext}.
@@ -112,7 +118,9 @@ export interface WriteableFlowrAnalyzerGasContext extends ReadOnlyFlowrAnalyzerG
 	/** see {@link FlowrAnalyzerGasContext#withGas} */
 	withGas<T>(overrides: GasOverrides | undefined, fn: () => T): T;
 	/** see {@link FlowrAnalyzerGasContext#withFreshGas} */
-	withFreshGas<T>(fn: () => Promise<T>): Promise<{ readonly value: T, readonly degraded: boolean }>;
+	withFreshGas<T>(fn: () => Promise<T>): Promise<GasOutcome<T>>;
+	/** see {@link FlowrAnalyzerGasContext#observeGas} */
+	observeGas<T>(fn: () => Promise<T>): Promise<GasOutcome<T>>;
 }
 
 /** Checks heap and elapsed-time pressure for named analysis features. See {@link ReadOnlyFlowrAnalyzerGasContext}. */
@@ -176,8 +184,17 @@ export class FlowrAnalyzerGasContext implements WriteableFlowrAnalyzerGasContext
 	 * const kept = degraded ? undefined : value; // a degraded value may be incomplete, so do not store it
 	 * ```
 	 */
-	public async withFreshGas<T>(fn: () => Promise<T>): Promise<{ readonly value: T, readonly degraded: boolean }> {
-		const frame = this.derive(undefined, this.base, true);
+	public async withFreshGas<T>(fn: () => Promise<T>): Promise<GasOutcome<T>> {
+		return this.observe(this.derive(undefined, this.base, true), fn);
+	}
+
+	/** Like {@link FlowrAnalyzerGasContext#withFreshGas}, but `fn` runs against the contingent in effect, with its bounds and what is already spent of it. */
+	public async observeGas<T>(fn: () => Promise<T>): Promise<GasOutcome<T>> {
+		const { startTime, layers } = this.activeScope();
+		return this.observe({ startTime, layers, parent: this.activeScope() }, fn);
+	}
+
+	private async observe<T>(frame: GasScope, fn: () => Promise<T>): Promise<GasOutcome<T>> {
 		const value = await this.within(frame, fn);
 		return { value, degraded: frame.degraded === true };
 	}

@@ -3,7 +3,7 @@ import { BuiltInProcName } from '../../dataflow/environments/built-in-proc-name'
 import { DfgVertex, VertexType } from '../../dataflow/graph/vertex';
 import { FunctionArgument, UnknownSideEffect, type DataflowGraph } from '../../dataflow/graph/graph';
 import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../../dataflow/environments/identifier';
-import { builtInOf, callsBuiltIn, namesWith } from '../linter-util';
+import { callsBuiltIn, namesWith } from '../linter-util';
 import { SemanticCallTag } from '../../dataflow/environments/built-in-props';
 import { type BuiltInIndex, callFnProps } from '../../dataflow/environments/query-fn-props';
 import { Q } from '../../search/flowr-search-builder';
@@ -91,7 +91,7 @@ const DispatchVariables = ['.Generic', '.Method', '.Class'] as const;
 function declaredGlobalVariables(graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext): ReadonlySet<BrandedIdentifier> {
 	const names = new Set<BrandedIdentifier>(DispatchVariables);
 	for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
-		const callee = builtInOf(graph, id);
+		const callee = Dataflow.builtInOf(graph, id);
 		const [name, ns] = callee === undefined ? [] : Identifier.toArray(callee);
 		if(name !== 'globalVariables' || (ns !== undefined && ns !== 'utils')) {
 			continue;

@@ -10,7 +10,6 @@ import { parseRSession } from '../project/plugins/file-plugins/files/r-session';
 import { FlowrJupyterFile, jupyterCells } from '../project/plugins/file-plugins/files/flowr-jupyter-file';
 import type { FlowrFileProvider } from '../project/context/flowr-file';
 import type { FlowrAnalysisProvider, ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
-import { executeDependenciesQuery } from '../queries/catalog/dependencies-query/dependencies-query-executor';
 import type { CellDependencies, NotebookCell } from './cell-facts-model';
 import { ChunkOptions } from './cell-states';
 
@@ -132,7 +131,7 @@ export function runAs(cell: NotebookCell, runner: CellRunner): NotebookCell {
 
 /** the library, read and source dependencies of the analysis */
 export async function cellDependencies(analyzer: FlowrAnalysisProvider): Promise<CellDependencies> {
-	const deps = await executeDependenciesQuery({ analyzer }, [{ type: 'dependencies', enabledCategories: ['library', 'read', 'source', 'write'] }]);
+	const deps = await analyzer.query({ type: 'dependencies', enabledCategories: ['library', 'read', 'source', 'write'] });
 	return { libraries: deps.library ?? [], reads: deps.read ?? [], sources: deps.source ?? [], writes: deps.write ?? [] };
 }
 

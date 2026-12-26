@@ -9,7 +9,7 @@ import { type IdMapQuery, IdMapQueryDefinition } from './catalog/id-map-query/id
 import { type NormalizedAstQuery, NormalizedAstQueryDefinition } from './catalog/normalized-ast-query/normalized-ast-query-format';
 import { type StaticSliceQuery, StaticSliceQueryDefinition } from './catalog/static-slice-query/static-slice-query-format';
 import { ClusterQueryDefinition, type DataflowClusterQuery } from './catalog/cluster-query/cluster-query-format';
-import { type DependenciesQuery, DependenciesQueryDefinition } from './catalog/dependencies-query/dependencies-query-format';
+import { type DependenciesQuery, DependenciesQueryDefinition, type DependencyEntries } from './catalog/dependencies-query/dependencies-query-format';
 import { type OutputFormatter, bold, italic } from '../util/text/ansi';
 import Joi from 'joi';
 import { type LocationMapQuery, LocationMapQueryDefinition } from './catalog/location-map-query/location-map-query-format';
@@ -96,6 +96,12 @@ export interface QueryExample<Q extends BaseQueryFormat = BaseQueryFormat> {
 	readonly files?:       readonly { readonly name: string, readonly content: string }[]
 }
 
+/** What a query says about a single node, for each query that tells with {@link SupportedQuery#entriesByNode}. */
+export interface QueryEntries {
+	/** the dependencies at the node, by category */
+	readonly dependencies: DependencyEntries
+}
+
 export interface SupportedQuery<QueryType extends BaseQueryFormat['type'] = BaseQueryFormat['type']> {
 	executor:              QueryExecutor<QueryArgumentsWithType<QueryType>, Promise<BaseQueryResult>>
 	/** optional completion in, e.g., the repl */
@@ -120,6 +126,8 @@ export interface SupportedQuery<QueryType extends BaseQueryFormat['type'] = Base
 	 * If this query does not involve any nodes, this can be omitted.
 	 */
 	flattenInvolvedNodes?: (queryResults: BaseQueryResult, query: readonly Query[], certainty?: LintingResultCertainty) => NodeId[]
+	/** The entries of the result by the node they are about, which the elements of {@link fromQuery} carry, see {@link QueryEntries}. */
+	entriesByNode?:        (queryResults: BaseQueryResult) => ReadonlyMap<NodeId, QueryType extends keyof QueryEntries ? QueryEntries[QueryType] : unknown>
 	/** each query of this type reports exactly one entry in the `results` of its result, which {@link Query.one} answers with */
 	perQueryResults?:      true
 	/** worked examples, shown on the wiki page of the query and run by a test */
@@ -212,7 +220,7 @@ export async function executeQueriesOfSameType<SpecificQuery extends Query>(data
 function runExecutor(data: BasicQueryData, type: SupportedQueryTypes, queries: readonly Query[]): Promise<BaseQueryResult> {
 	const definition = SupportedQueries[type] as SupportedQuery | undefined;
 	guard(definition !== undefined, `Unsupported query type: ${type}`);
-	return definition.executor(data, queries as never);
+	return data.analyzer.sharedQuery(queries, () => definition.executor(data, queries as never));
 }
 
 /** Groups the queries by type in the order the types first occur, unfolding virtual queries into the queries they stand for. */

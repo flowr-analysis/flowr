@@ -1,9 +1,9 @@
-_<span title="an overview of flowR's search API">Generated</span> from '[wiki-search.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-search.ts "src/documentation/wiki-search.ts")' on 2026-12-19, 20:20:46 UTC (v2.17.23, R v4.5.2), do not edit directly._
+_<span title="an overview of flowR's search API">Generated</span> from '[wiki-search.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-search.ts "src/documentation/wiki-search.ts")' on 2026-12-26, 07:26:13 UTC (v2.17.23, R v4.6.2), do not edit directly._
 
 This page briefly summarizes flowR's search API which provides a set of functions to search for nodes in the [Dataflow Graph](https://github.com/flowr-analysis/flowr/wiki/Dataflow-Graph) and the
 [Normalized AST](https://github.com/flowr-analysis/flowr/wiki/Normalized-AST) of a given R code (the search will always consider both, with respect to your search query).
 Please see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page for more information on how to access this API.
-Within code, you can execute a search using the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-executor.ts#L11"><code><span title="Run a search with the given search query and data.">runSearch</span></code></a> function.
+Within code, you can execute a search using the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-executor.ts#L24"><code><span title="Run a search with the given search query and data.">runSearch</span></code></a> function.
 
 For an initial motivation, let's have a look at the following example:
 
@@ -257,6 +257,229 @@ In summary, every search has two parts. It is initialized with a _generator_ (su
 and can be further refined with _transformers_ or _modifiers_.
 Such queries can be constructed starting from the <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L157"><code><span title="This is the root object to use for creating searches. See the FlowrSearchGenerator for the available methods. After the query is generated, you can use what is provided by the FlowrSearchBuilder to further refine the search.">Q</span></code></a> object (backed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-builder.ts#L37"><code><span title="This object holds all the methods to generate search queries. For compatibility, please use the Q identifier object to access these methods.">FlowrSearchGenerator</span></code></a>) and
 are fully serializable so you can use them when communicating with the [Query API](https://github.com/flowr-analysis/flowr/wiki/Query-API).
+The one exception are regular expressions in the arguments of a filter, which report an error instead of selecting something else.
+
+## Composing Filters and Enrichments
+
+A filter is a vertex type, a node type, or one of the named filters below. Combine them with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-filters.ts#L204"><code>FlowrFilterCombinator</code></a> (`F.and`, `F.or`, `F.xor`, and `F.not`).
+
+For example, these are all calls of `stop` that are part of a function:
+
+```ts
+Q.all().filter({"name":"calls","args":{"names":["stop"]}}).filter({"name":"within","args":{"type":"RFunctionDefinition"}})
+```
+
+<details style="color:gray"> <summary>Search Visualization</summary>
+
+```mermaid
+flowchart LR
+0("<b>all</b>()<br/>_generator_") --> 1["<b>filter</b>(filter: #123;#34;name#34;#58;#34;calls#34;,#34;args#34;#58;#123;#34;names#34;#58;#91;#34;stop#34;#93;#125;#125;)<br/>_transformer_"] --> 2["<b>filter</b>(filter: #123;#34;name#34;#58;#34;within#34;,#34;args#34;#58;#123;#34;type#34;#58;#34;RFunctionDefinition#34;#125;#125;)<br/>_transformer_"]
+```
+
+In the code:
+
+```r
+if(u) stop("a")
+f <- function(x) stop(x)
+```
+
+<details style="color:gray"> <summary>JSON Representation</summary>
+
+```json
+{"generator":{"type":"generator","name":"all"},"search":[{"type":"transformer","name":"filter","args":{"filter":{"name":"calls","args":{"names":["stop"]}}}},{"type":"transformer","name":"filter","args":{"filter":{"name":"within","args":{"type":"RFunctionDefinition"}}}}]}
+```
+
+</details>
+
+</details>
+
+ <details> <summary style="color:gray">Show Results</summary>
+
+The query returns the following vetices (all references to `x` in the code):
+<b>13 ('stop')</b> at L2.18-21
+
+The search ran (including parsing and normalization and the query) within the generation environment.
+
+The returned results are highlighted thick and blue within the dataflow graph:
+
+```mermaid
+flowchart LR
+    0(["`*#91;RSymbol#93;* **u**
+      *1.4* (**id: 0**)`"])
+    2{{"`*#91;RString#93;* **#34;a#34;**
+      *1.12-14* (**id: 2**)`"}}
+    4[["`*#91;RFunctionCall#93;* base#58;#58;**stop**
+      *1.7-15* (**id: 4**, 6+)
+    arg: (2)`"]]
+    built-in:stop["`Built-In:
+stop`"]
+    style built-in:stop stroke:gray,fill:gray,stroke-width:2px,opacity:.8;
+    6[["`*#91;RIfThenElse#93;* base#58;#58;**if**
+      *1.1-15* (**id: 6**)
+    arg: (0, 4, #91;empty#93;)`"]]
+    built-in:if["`Built-In:
+if`"]
+    style built-in:if stroke:gray,fill:gray,stroke-width:2px,opacity:.8;
+    15["`*#91;RFunctionDefinition#93;* **function**
+      *2.6-24* (**id: 15**)`"]
+
+subgraph "flow-15" [function 15]
+    8["`*#91;RSymbol#93;* **x**
+      *2.15* (**id: 8**, v: )`"]
+    11(["`*#91;RSymbol#93;* **x**
+      *2.23* (**id: 11**)`"])
+    13[["`*#91;RFunctionCall#93;* base#58;#58;**stop**
+      *2.18-24* (**id: 13**)
+    arg: (11)`"]]
+    style 13 stroke:teal,stroke-width:7px,stroke-opacity:.8; 
+    built-in:stop["`Built-In:
+stop`"]
+    style built-in:stop stroke:gray,fill:gray,stroke-width:2px,opacity:.8;
+end
+    7["`*#91;RSymbol#93;* **f**
+      *2.1* (**id: 7**, 6-, v: 15)`"]
+    16[["`*#91;RBinaryOp#93;* base#58;#58;**#60;#45;**
+      *2.1-24* (**id: 16**, 6-)
+    arg: (7, 15)`"]]
+    built-in:_60_-["`Built-In:
+#60;#45;`"]
+    style built-in:_60_- stroke:gray,fill:gray,stroke-width:2px,opacity:.8;
+    0 -.->|"branch (when: true)"| 2
+    linkStyle 0 stroke:gray,color:gray;
+    0 -.->|"branch (when: false)"| 6
+    linkStyle 1 stroke:gray,color:gray;
+    2 -.->|"flow"| 4
+    linkStyle 2 stroke:gray,color:gray;
+    4 -->|"arg"| 2
+    4 -.->|"reads, calls"| built-in:stop
+    linkStyle 4 stroke:gray;
+    6 -->|"returns, arg"| 4
+    6 -->|"reads, arg"| 0
+    6 -.->|"reads, calls"| built-in:if
+    linkStyle 7 stroke:gray;
+    6 -.->|"flow"| 15
+    linkStyle 8 stroke:gray,color:gray;
+    8 -.->|"flow"| 11
+    linkStyle 0 stroke:gray,color:gray;
+    11 -->|"reads"| 8
+    11 -.->|"flow"| 13
+    linkStyle 2 stroke:gray,color:gray;
+    13 -->|"reads, arg"| 11
+    13 -.->|"reads, calls"| built-in:stop
+    linkStyle 4 stroke:gray;
+15 -.-|function| flow-15
+
+    15 -.->|"flow"| 7
+    linkStyle 15 stroke:gray,color:gray;
+    7 -->|"defined-by, flow"| 16
+    7 -->|"defined-by"| 15
+    16 -->|"reads, arg"| 15
+    16 -->|"returns, arg"| 7
+    16 -.->|"reads, calls"| built-in:_60_-
+    linkStyle 20 stroke:gray;
+```
+
+(The analysis ran (parse and normalize with the [r-shell](https://github.com/flowr-analysis/flowr/wiki/Engines) engine) in the generation environment. No [signature database](https://github.com/flowr-analysis/flowr/wiki/Signature-Database) is mounted, so `library()` attaches no exports (base-R names are still qualified, e.g., `stats::acf`).)
+
+</details>
+
+An enrichment attaches further information to all elements at once. `.with` keeps the elements, `.to` continues with the nodes the enrichment found.
+This continues with the functions that are called:
+
+```ts
+Q.all().filter(VertexType.FunctionCall).with("call-targets", undefined).map("enrichment", "call-targets")
+```
+
+<details style="color:gray"> <summary>Search Visualization</summary>
+
+```mermaid
+flowchart LR
+0("<b>all</b>()<br/>_generator_") --> 1["<b>filter</b>(filter: #34;fcall#34;)<br/>_transformer_"] --> 2["<b>with</b>(info: #34;call#45;targets#34;)<br/>_transformer_"] --> 3["<b>map</b>(mapper: #34;enrichment#34;, args: #34;call#45;targets#34;)<br/>_transformer_"]
+```
+
+In the code:
+
+```r
+f <- function(x) x
+f(2)
+```
+
+<details style="color:gray"> <summary>JSON Representation</summary>
+
+```json
+{"generator":{"type":"generator","name":"all"},"search":[{"type":"transformer","name":"filter","args":{"filter":"fcall"}},{"type":"transformer","name":"with","args":{"info":"call-targets"}},{"type":"transformer","name":"map","args":{"mapper":"enrichment","args":"call-targets"}}]}
+```
+
+</details>
+
+</details>
+
+ <details> <summary style="color:gray">Show Results</summary>
+
+The query returns the following vetices (all references to `x` in the code):
+<b>5 ('function')</b> at L1.6-13
+
+The search ran (including parsing and normalization and the query) within the generation environment.
+
+The returned results are highlighted thick and blue within the dataflow graph:
+
+```mermaid
+flowchart LR
+    5["`*#91;RFunctionDefinition#93;* **function**
+      *1.6-18* (**id: 5**)`"]
+    style 5 stroke:teal,stroke-width:7px,stroke-opacity:.8; 
+
+subgraph "flow-5" [function 5]
+    1["`*#91;RSymbol#93;* **x**
+      *1.15* (**id: 1**, v: )`"]
+    3(["`*#91;RSymbol#93;* **x**
+      *1.18* (**id: 3**)`"])
+end
+    0["`*#91;RSymbol#93;* **f**
+      *1.1* (**id: 0**, v: 5)`"]
+    6[["`*#91;RBinaryOp#93;* base#58;#58;**#60;#45;**
+      *1.1-18* (**id: 6**)
+    arg: (0, 5)`"]]
+    built-in:_60_-["`Built-In:
+#60;#45;`"]
+    style built-in:_60_- stroke:gray,fill:gray,stroke-width:2px,opacity:.8;
+    8{{"`*#91;RNumber#93;* **2**
+      *2.3* (**id: 8**, 10+)`"}}
+    %% Environment of 10 [level: 0]:
+    %% Built-in
+    %% 1----------------------------------------
+    %%   f: {**f** (id: 0, type: Function, def. @6)}
+    10[["`*#91;RFunctionCall#93;* **f**
+      *2.1-4* (**id: 10**)
+    arg: (8)`"]]
+    1 -.->|"flow"| 3
+    linkStyle 0 stroke:gray,color:gray;
+    1 -->|"def-by-on-call"| 8
+    3 -->|"reads"| 1
+5 -.-|function| flow-5
+
+    5 -.->|"flow"| 0
+    linkStyle 4 stroke:gray,color:gray;
+    0 -->|"defined-by, flow"| 6
+    0 -->|"defined-by"| 5
+    6 -->|"reads, arg"| 5
+    6 -->|"returns, arg"| 0
+    6 -.->|"reads, calls"| built-in:_60_-
+    linkStyle 9 stroke:gray;
+    6 -.->|"flow"| 8
+    linkStyle 10 stroke:gray,color:gray;
+    8 -.->|"flow"| 10
+    linkStyle 11 stroke:gray,color:gray;
+    8 -->|"def-on-call"| 1
+    10 -->|"reads, arg"| 8
+    10 -->|"reads"| 0
+    10 -->|"returns"| 3
+    10 -->|"calls"| 5
+```
+
+(The analysis ran (parse and normalize with the [r-shell](https://github.com/flowr-analysis/flowr/wiki/Engines) engine) in the generation environment. No [signature database](https://github.com/flowr-analysis/flowr/wiki/Signature-Database) is mounted, so `library()` attaches no exports (base-R names are still qualified, e.g., `stats::acf`).)
+
+</details>
 
 ## File Path Filtering
 
@@ -389,4 +612,5 @@ Every search (and consequently the search pipeline) works with an array of <a hr
 Hence, even operations such as `.first` or `.last` return an array of elements (albeit with a single or no element).
 The search API does its best to stay typesafe wrt. to the return type and the transformers in use. 
 In addition, it offers optimizer passes to optimize the search pipeline before execution.
-They are executed with `.build` which may happen automatically, whenever you want to run a search using <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-executor.ts#L11"><code><span title="Run a search with the given search query and data.">runSearch</span></code></a>.
+A search never has to know of them, they do not change what it finds, and the config options `optimize.simplifySearches` and `optimize.filterEarly` turn them off.
+They are executed with `.build` which may happen automatically, whenever you want to run a search using <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-executor.ts#L24"><code><span title="Run a search with the given search query and data.">runSearch</span></code></a>.

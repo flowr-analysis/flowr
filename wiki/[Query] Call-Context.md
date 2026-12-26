@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-24, 18:31:43 UTC (v2.17.23), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-26, 07:26:13 UTC (v2.17.23), do not edit directly._
 <h2 id="Call-Context Query">Call-Context Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Finds all calls in a set of files that matches specified criteria.\
@@ -79,7 +79,7 @@ Now let's say we want to query _all_ uses of the `my_test_function`:
 
 _Results (prettified and summarized):_
 
-Query: **call-context** (1 ms)\
+Query: **call-context** (7 ms)\
 &nbsp;&nbsp;&nbsp;╰ **.** (3 hits):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **.** (3 hits):\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _`foo()`_ (L.2) with 1 alias root (_`my_test_function`_ (L.1))\
@@ -143,7 +143,7 @@ click CallContextQuerySubKindResult href "https://github.com/flowr-analysis/flow
 class Identifier{
     = BrandedIdentifier | #91;id#58; BrandedIdentifier, namespace#58; Br...
 }
-click Identifier href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/identifier.ts#L21" "Refers to an identifier by its name."
+click Identifier href "https://github.com/flowr-analysis/flowr/tree/main/src/dataflow/environments/identifier.ts#L22" "Refers to an identifier by its name."
 CallContextQueryResult --> CallContextQueryKindResult : kinds
 CallContextQueryKindResult --> CallContextQuerySubKindResult
 CallContextQuerySubKindResult --> Identifier : name
@@ -246,6 +246,6 @@ Query: **call-context** (2 ms)\
 
 <summary style="color:gray">Implementation Details</summary>
 
-The Call-Context Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/call-context-query/call-context-query-executor.ts#L311"><code><span title="Multi-stage call context query resolve. 1. Resolve all calls in the DF graph that match the respective DefaultCallContextQueryFormat#callName regex. 2. If there is an alias attached, consider all call traces. 3. Identify their respective call targets, if DefaultCallContextQueryFormat#callTargets is set to be non-any. This happens during the main resolution! 4. Attach linkTo calls to the respective...">executeCallContextQueries</span></code></a>.
+The Call-Context Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/call-context-query/call-context-query-executor.ts#L328"><code><span title="Multi-stage call context query resolve. 1. Resolve all calls in the DF graph that match the respective DefaultCallContextQueryFormat#callName regex. 2. If there is an alias attached, consider all call traces. 3. Identify their respective call targets, if DefaultCallContextQueryFormat#callTargets is set to be non-any. This happens during the main resolution! 4. Attach linkTo calls to the respective...">executeCallContextQueries</span></code></a>.
 
 </details>

@@ -542,6 +542,8 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 	private readonly fd:       number;
 	/** the plain bundle file, `undefined` for an in-memory one */
 	private readonly file:     string | undefined;
+	/** the {@link packageNames}, once {@link packagesExporting} needed them */
+	private namesByOrdinal:    readonly BrandedNamespace[] | undefined;
 	/** what {@link packagesExporting} reads, derived (or read from where an earlier process left it) on the first call */
 	private exportKeys:        ExportKeys | undefined;
 	/** the dictionary, or how to load it: a bundle asked only for the versions it holds never needs its names */
@@ -791,7 +793,8 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 		if(id < 0) {
 			return [];
 		}
-		const names = Object.keys(this.index.pkgs);
+		/* the ordinals in the export keys count these names, and there are too many to list them again for every name asked for */
+		const names = this.namesByOrdinal ??= this.packageNames();
 		this.exportKeys ??= exportKeysFor(this.file, names.length, () => this.exportedPairs(names));
 		return this.exportKeys.ordinalsOf(id).map(ordinal => names[ordinal]).sort((a, b) => this.downloads(b) - this.downloads(a) || compareByCodeUnit(a, b));
 	}

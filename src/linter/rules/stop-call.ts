@@ -8,9 +8,11 @@ import { FunctionSemantics } from '../../dataflow/fn/function-semantics';
 import { SourceLocation } from '../../util/range';
 import type { MergeableRecord } from '../../util/objects';
 import { Q } from '../../search/flowr-search-builder';
+import { F, FlowrFilter } from '../../search/flowr-search-filters';
+import { RType } from '../../r-bridge/lang-4.x/ast/model/type';
 import { LintingRuleTag } from '../linter-tags';
 import { isNotUndefined } from '../../util/assert';
-import { type DataflowGraphVertexFunctionCall, DfgVertex, VertexType } from '../../dataflow/graph/vertex';
+import { type DataflowGraphVertexFunctionCall, DfgVertex } from '../../dataflow/graph/vertex';
 import { getArgumentStringValue } from '../../dataflow/eval/resolve/resolve-argument';
 import type { DataflowGraph } from '../../dataflow/graph/graph';
 import type { AstIdMap, ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
@@ -79,29 +81,25 @@ export interface StopCallMetadata extends MergeableRecord {
 }
 
 export const STOP_CALL = {
-	createSearch:        () => Q.filter(VertexType.FunctionCall),
+	/* a call that hands over `stop` itself, like `do.call(stop, args)`, states its arguments elsewhere and is no such node */
+	createSearch:        () => Q.filter(F.is(RType.FunctionCall).and({ name: FlowrFilter.Calls, args: { names: ['stop'] } })),
 	processSearchResult: async(elements, _config, data) => {
 		const dataflow = await data.dataflow();
-		const meta: StopCallMetadata = { consideredNodes: 0 };
+		const { idMap } = await data.normalize();
+		const meta: StopCallMetadata = { consideredNodes: elements.getElements().length };
 		return {
 			results:
 				elements.getElements()
 					.filter(element => {
-						const idMap = dataflow.graph.idMap;
 						const fCall = dataflow.graph.getVertex(element.node.info.id) as DataflowGraphVertexFunctionCall;
-						/* a call that hands over `stop` itself, like `do.call(stop, args)`, states its arguments elsewhere */
-						if(!RFunctionCall.is(element.node) || !callsBuiltIn(dataflow.graph, element.node.info.id, 'stop')) {
-							return false;
-						}
-						meta.consideredNodes++;
-						if(idMap !== undefined && RNode.findEnclosing(element.node.info.id, idMap, RFunctionDefinition.is) === undefined) {
+						if(RNode.findEnclosing(element.node.info.id, idMap, RFunctionDefinition.is) === undefined) {
 							return false;
 						}
 						// filter out function calls with argument "call." set to false
 						const stopParamMap = { '...': '...', 'call.': 'call.', 'domain': 'domain' } as const;
 						const mapping = FunctionSemantics.call.match.toSpec(fCall.args, stopParamMap);
-						const signaled = idMap?.get(mapping.get('...')?.[0] as NodeId);
-						if(idMap !== undefined && signalsCondition(signaled, dataflow.graph, idMap, data)) {
+						const signaled = idMap.get(mapping.get('...')?.[0] as NodeId);
+						if(signalsCondition(signaled, dataflow.graph, idMap, data)) {
 							return false;
 						}
 						for(const argId of mapping.get('call.') ?? []) {

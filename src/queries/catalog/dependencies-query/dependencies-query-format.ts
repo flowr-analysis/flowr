@@ -42,7 +42,7 @@ import { collectImplicitEchoes } from './implicit-echo';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flowr-analyzer-context';
 import type { ReadOnlyFlowrAnalyzerEnvironmentContext } from '../../../project/context/flowr-analyzer-environment-context';
 import { uniqueArray, uniqueArrayMerge } from '../../../util/collections/arrays';
-import { memoize } from '../../../util/collections/defaultmap';
+import { getOrSet, memoize } from '../../../util/collections/defaultmap';
 import { SourceRange } from '../../../util/range';
 import { Constant, StdOut, Unknown } from './dependency-values';
 export { Constant, Unknown } from './dependency-values';
@@ -259,6 +259,9 @@ export interface DependenciesQueryMeta extends BaseQueryMeta {
 
 export type DependenciesQueryResult = { readonly '.meta': DependenciesQueryMeta } & { [C in DefaultDependencyCategoryName]: DependencyInfo[] } & { [S in string]?: DependencyInfo[] };
 
+/** The dependencies at one node, by category. */
+export type DependencyEntries = { readonly [C in DependencyCategoryName]?: readonly DependencyInfo[] };
+
 export interface DependencyInfo extends Record<string, unknown> {
 	nodeId?:             NodeId
 	alwaysAttached?:     boolean
@@ -456,5 +459,17 @@ export const DependenciesQueryDefinition = {
 	flattenInvolvedNodes: (queryResults, query): NodeId[] => {
 		const out = queryResults as DependenciesQueryResult;
 		return getAllCategoryNames(query as DependenciesQuery[]).flatMap(c => out[c] ?? []).map(o => o.nodeId).filter((id): id is NodeId => id !== undefined);
+	},
+	entriesByNode: (queryResults): ReadonlyMap<NodeId, DependencyEntries> => {
+		const { '.meta': _, ...categories } = queryResults as DependenciesQueryResult;
+		const entries = new Map<NodeId, Record<DependencyCategoryName, DependencyInfo[]>>();
+		for(const [category, infos] of Object.entries(categories)) {
+			for(const info of infos ?? []) {
+				if(info.nodeId !== undefined) {
+					(getOrSet(entries, info.nodeId, () => ({}))[category] ??= []).push(info);
+				}
+			}
+		}
+		return entries;
 	}
 } as const satisfies SupportedQuery<'dependencies'>;

@@ -1,4 +1,5 @@
 import { describe, test, expect } from 'vitest';
+import { mayRunBefore } from '../../../../src/control-flow/happens-before';
 import { withTreeSitter } from '../../_helper/shell';
 import type { TreeSitterExecutor } from '../../../../src/r-bridge/lang-4.x/tree-sitter/tree-sitter-executor';
 import { VertexType } from '../../../../src/dataflow/graph/vertex';
@@ -22,7 +23,7 @@ describe('resolveWorkingDirectoryAt', withTreeSitter((ts: TreeSitterExecutor) =>
 		const marks: { id: number, res: WorkingDirectoryResolution }[] = [];
 		for(const [id, v] of dfg.verticesOfType(VertexType.FunctionCall)) {
 			if(Identifier.getName(v.name) === MARK) {
-				marks.push({ id: Number(id), res: WorkingDirectory.resolveAt(id, v.cds ?? [], baseWd, changes, cfg) });
+				marks.push({ id: Number(id), res: WorkingDirectory.resolveAt(id, v.cds ?? [], baseWd, changes, mayRunBefore(cfg)) });
 			}
 		}
 		return marks.sort((a, b) => a.id - b.id).map(r => norm(r.res));

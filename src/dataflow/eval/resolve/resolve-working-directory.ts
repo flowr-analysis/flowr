@@ -2,8 +2,7 @@ import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/nod
 import type { DataflowGraph } from '../../graph/graph';
 import { VertexType } from '../../graph/vertex';
 import type { ControlFlowGraph } from '../../../control-flow/control-flow-graph';
-import { happensBefore } from '../../../control-flow/happens-before';
-import { Ternary } from '../../../util/logic';
+import { type MayRunBefore, mayRunBefore } from '../../../control-flow/happens-before';
 import { Identifier } from '../../environments/identifier';
 import { getArgumentStringValue } from './resolve-argument';
 import { Unknown } from '../../../queries/catalog/dependencies-query/dependency-values';
@@ -78,11 +77,11 @@ function mergeGuards(a: Guards, b: Guards): ControlDependency[] {
 }
 
 /** the changes ordered so predecessors come first; parallel branches keep an arbitrary relative order */
-function topoOrder(changes: readonly WorkingDirectoryChange[], cfg: ControlFlowGraph): WorkingDirectoryChange[] {
+function topoOrder(changes: readonly WorkingDirectoryChange[], runsBefore: MayRunBefore): WorkingDirectoryChange[] {
 	const remaining = [...changes];
 	const result: WorkingDirectoryChange[] = [];
 	while(remaining.length > 0) {
-		const idx = Math.max(0, remaining.findIndex(a => remaining.every(b => b === a || happensBefore(cfg, b.id, a.id) === Ternary.Never)));
+		const idx = Math.max(0, remaining.findIndex(a => remaining.every(b => b === a || !runsBefore(b.id, a.id))));
 		result.push(remaining.splice(idx, 1)[0]);
 	}
 	return result;
@@ -92,8 +91,8 @@ function isIterated(cds: Guards, idMap: DataflowGraph['idMap']): boolean {
 	return cds.some(cd => ControlDependency.isIterated(cd, idMap));
 }
 
-function resolveAt(target: NodeId, targetCds: Guards, baseWd: string, changes: readonly WorkingDirectoryChange[], cfg: ControlFlowGraph): WorkingDirectoryResolution {
-	const relevant = changes.filter(c => happensBefore(cfg, c.id, target) !== Ternary.Never);
+function resolveAt(target: NodeId, targetCds: Guards, baseWd: string, changes: readonly WorkingDirectoryChange[], runsBefore: MayRunBefore): WorkingDirectoryResolution {
+	const relevant = changes.filter(c => runsBefore(c.id, target));
 	// a setwd hidden in a function may still have run before target via a call happensBefore cannot see
 	if(changes.some(c => c.enclosedInFunction && !relevant.includes(c))) {
 		return { candidates: [], certain: false };
@@ -105,7 +104,7 @@ function resolveAt(target: NodeId, targetCds: Guards, baseWd: string, changes: r
 		return { candidates: [], certain: false };
 	}
 	let states: { wd: string, guards: Guards }[] = [{ wd: baseWd, guards: [] }];
-	for(const c of topoOrder(relevant, cfg)) {
+	for(const c of topoOrder(relevant, runsBefore)) {
 		const next: { wd: string, guards: Guards }[] = [];
 		for(const s of states) {
 			if(!consistent(c.cds, s.guards)) {
@@ -170,9 +169,10 @@ export const WorkingDirectory = {
 	/** reusable `(callId, scriptFile?) => candidate roots`, collecting the changes once for the whole graph; `pinned` when a `setwd` decides them */
 	rootsResolver(graph: DataflowGraph, cfg: ControlFlowGraph, ctx: ReadOnlyFlowrAnalyzerContext): (id: NodeId, file?: string) => { roots: readonly string[], pinned: boolean } {
 		const changes = collect(graph, ctx);
+		const runsBefore = mayRunBefore(cfg);
 		return (id, file) => {
 			const base = file ? RPath.dirname(file) : '.';
-			const roots = resolveAt(id, graph.getVertex(id)?.cds ?? [], base, changes, cfg).candidates;
+			const roots = resolveAt(id, graph.getVertex(id)?.cds ?? [], base, changes, runsBefore).candidates;
 			return { roots, pinned: roots.length > 0 && (roots.length > 1 || roots[0] !== base) };
 		};
 	}

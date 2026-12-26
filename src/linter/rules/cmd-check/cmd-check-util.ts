@@ -9,6 +9,7 @@ import type { NamespaceInfo } from '../../../project/plugins/file-plugins/files/
 import type { ParentInformation, AstIdMap, NormalizedAst } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { RFunctionDefinition } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import type { DataflowGraph } from '../../../dataflow/graph/graph';
+import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { isBaseRPackage } from '../../../util/r-base-packages';
 import { RProject } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-project';
 import { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
@@ -16,7 +17,6 @@ import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../..
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { prettyPrint, type LintingResult } from '../../linter-format';
 export { at } from '../../linter-util';
-import { builtInOf } from '../../linter-util';
 import { SourceLocation } from '../../../util/range';
 import { VertexType, type DataflowGraphVertexFunctionCall } from '../../../dataflow/graph/vertex';
 import { symbolOrStringName } from '../../../dataflow/internal/process/functions/call/built-in/built-in-library';
@@ -133,7 +133,7 @@ export function printer<R extends CmdCheckResult>(query: (r: R) => string) {
 export function* packageCalls(graph: DataflowGraph, idMap: AstIdMap, pkg: PackageInfo, names?: ReadonlySet<BrandedIdentifier>): Generator<{ id: NodeId, name: BrandedIdentifier, node: RNode<ParentInformation>, vertex: DataflowGraphVertexFunctionCall }> {
 	for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
 		const node = idMap.get(id);
-		const resolved = builtInOf(graph, id);
+		const resolved = Dataflow.builtInOf(graph, id);
 		const name = resolved === undefined ? undefined : Identifier.getName(resolved);
 		if(node !== undefined && name !== undefined && (names === undefined || names.has(name)) && pkg.isPackageCode(node.info.file)) {
 			yield { id, name, node, vertex };

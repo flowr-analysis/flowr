@@ -5,7 +5,7 @@ import { DataflowGraph, UnknownSideEffect, type CallQualifier } from './graph';
 import { AmbientAccess } from './ambient-access';
 import { ControlFlowEdgeTypes, DfEdge, EdgeType } from './edge';
 import { emptyGraph } from './dataflowgraph-builder';
-import { getOriginInDfg, type Origin } from '../origin/dfg-get-origin';
+import { getOriginInDfg, type Origin, OriginType } from '../origin/dfg-get-origin';
 import { getAliasesInDfg } from '../origin/dfg-get-aliases';
 import { GraphHelper } from './graph-helper';
 import { GraphVisualize } from './graph-visualize';
@@ -98,6 +98,25 @@ export const Dataflow = {
 		}
 		return packages;
 	},
+	/**
+	 * The function the call `id` calls, found through its origins so shadowing and `pkg::fn` are accounted for:
+	 * the built-in it resolves to, or the name it is called by if no code of the analyzed program defines it.
+	 * `undefined` if it may reach code of the program.
+	 */
+	builtInOf(this: void, graph: DataflowGraph, id: NodeId): Identifier | undefined {
+		const origins = Dataflow.origin(graph, id) ?? [];
+		if(origins.length === 0) {
+			const vertex = graph.getVertex(id);
+			return DfgVertex.isFunctionCall(vertex) ? vertex.name : undefined;
+		}
+		const [first] = origins;
+		if(first.type !== OriginType.BuiltInFunctionOrigin || !origins.every(o => o.type === OriginType.BuiltInFunctionOrigin && o.fn.name === first.fn.name)) {
+			return undefined;
+		}
+		const name = first.fn.name;
+		const pkgFn = typeof name === 'string' ? NodeId.toPkgFn(NodeId.toBuiltIn(name)) : undefined;
+		return pkgFn === undefined ? name : Identifier.make(pkgFn[1], pkgFn[0]);
+	},
 	/** The ids at the far end of the outgoing edges of `node` that carry any of `types` (empty if there are none). */
 	targetsOf(this: void, graph: DataflowGraph, node: NodeId, types: EdgeType): NodeId[] {
 		const found: NodeId[] = [];
@@ -133,7 +152,7 @@ export const Dataflow = {
 		return Dataflow.calleeIdsOf(graph, call).map(id => graph.idMap?.get(id)).filter(RFunctionDefinition.is);
 	},
 	/** All known targets of a call, as well as the name sources which define them (empty if there are none). */
-	callTargetsOf(this: void, call: NodeId, graph: DataflowGraph, environment?: REnvironmentInformation, resolver?: LinkedFunctionResolver): NodeId[] {
+	callTargetsOf(this: void, call: NodeId, graph: DataflowGraph, environment?: REnvironmentInformation, resolver?: LinkedFunctionResolver): readonly NodeId[] {
 		return getAllFunctionCallTargets(call, graph, environment, resolver);
 	},
 	/** Whether every function the call may run is a built-in or one the program defines, so that what flowR knows about those functions is all there is to know about the call. */
@@ -181,8 +200,9 @@ export const Dataflow = {
 	/** The value a plain assignment binds to the definition `def`, `undefined` for any other kind of definition (`class(x) <- `, `assign`, a parameter, ...). */
 	assignedValueOf(this: void, def: NodeId, graph: DataflowGraph): NodeId | undefined {
 		const vertex = graph.getVertex(def);
-		const byAssignment = Dataflow.targetsOf(graph, def, EdgeType.DefinedBy).some(t => DfgVertex.hasOrigin(graph.getVertex(t), BuiltInProcName.Assignment));
-		return DfgVertex.isVariableDefinition(vertex) && byAssignment && vertex.source?.length === 1 ? vertex.source[0] : undefined;
+		/* a parameter may be bound by thousands of calls, so its edges are looked at last */
+		return DfgVertex.isVariableDefinition(vertex) && vertex.source?.length === 1
+			&& Dataflow.targetsOf(graph, def, EdgeType.DefinedBy).some(t => DfgVertex.hasOrigin(graph.getVertex(t), BuiltInProcName.Assignment)) ? vertex.source[0] : undefined;
 	},
 	/**
 	 * The bindings a read of a variable may take its value from, a replacement (`x[1] <- 2`) followed to the

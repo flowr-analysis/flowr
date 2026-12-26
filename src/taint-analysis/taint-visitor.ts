@@ -1,3 +1,4 @@
+import { getOrSet } from '../util/collections/defaultmap';
 import { AbstractDomain, type AnyAbstractDomain } from '../abstract-interpretation/domains/abstract-domain';
 import { AbstractInterpreter, AppliesFunction, type AbsintVisitorConfiguration, type DomainSemantics } from '../abstract-interpretation/absint-inference';
 import type { AbsintContext, AbstractSemantics } from '../abstract-interpretation/abstract-semantics';
@@ -168,10 +169,12 @@ function appliedTaint<Domain extends AnyAbstractDomain>(call: DataflowGraphVerte
 /** The abstract semantics of a taint component: every taintable call gets the taint its mappings resolve to. */
 function taintSemantics<Domain extends AnyAbstractDomain>(taint: TaintComponent<Domain>, fnCallHook?: TaintVisitorHook, provenance?: TaintProvenanceTracker): AbstractSemantics<StateDomain<Domain>> {
 	const { name: component, domain, mapper } = taint;
+	/* a call is visited again for every loop and function it is in, with the same mappings */
+	const mappingsByCall = new Map<NodeId, ReturnType<typeof mapper.getMappings>>();
 	function handleCall(state: StateDomain<Domain>, call: DataflowGraphVertexFunctionCall, ctx: AbsintContext<StateDomain<Domain>>, explicitOnly: boolean): void {
 		const node = ctx.getAstNode(call.id);
 		const name = taintCallName(call, node);
-		const mappings = mapper.getMappings(name).filter(m => isCallOfMapped(m.identifier, call, ctx.dfg));
+		const mappings = getOrSet(mappingsByCall, call.id, () => mapper.getMappings(name).filter(m => isCallOfMapped(m.identifier, call, ctx.dfg)));
 		if(!isTaintableCallNode(node) || ((explicitOnly || name !== call.name || RSymbol.is(node)) && !mappings.some(m => m.category === undefined))) {
 			return;
 		}

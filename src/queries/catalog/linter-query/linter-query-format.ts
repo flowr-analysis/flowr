@@ -27,7 +27,13 @@ import { nonEmpty } from '../../../util/objects';
  * @see {@link executeLintingRule}
  * @see {@link LinterRuleInformation#activeByDefault} - opts a rule out of the default rule set
  */
-export async function executeLinterQuery({ analyzer }: BasicQueryData, queries: readonly LinterQuery[]): Promise<LinterQueryResult> {
+export function executeLinterQuery(data: BasicQueryData, queries: readonly LinterQuery[]): Promise<LinterQueryResult> {
+	/* the rules ask many of the same queries */
+	const run = () => runLinterQuery(data, queries);
+	return data.analyzer.flowrConfig.optimize.shareQueries ? data.analyzer.shareQueries(run) : run();
+}
+
+async function runLinterQuery({ analyzer }: BasicQueryData, queries: readonly LinterQuery[]): Promise<LinterQueryResult> {
 	// no explicit rules: run the rules that opt in via activeByDefault (default true), minus those the (project-kind
 	// specialized) config disables by name or tag -- e.g. software-has-license/-tests are off for a lone script or a
 	// notebook, and the cmd-check rules for everything but a package

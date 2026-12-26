@@ -1180,7 +1180,10 @@ function linkStateReadsToUnknownMethods(graph: DataflowGraph, calls: ReadonlySet
 	}
 	/* linking quotes nothing, so where a call runs is asked once */
 	const statementOf = memoize((id: NodeId) => ProgramOrder.runsWithin(id, graph));
-	const before = (a: NodeId, b: NodeId) => statementOf(b) !== undefined && ProgramOrder.definedLater(b, statementOf(a), graph);
+	const before = (a: NodeId, b: NodeId) => {
+		const later = statementOf(b);
+		return later !== undefined && ProgramOrder.definedLater(later.info.id, statementOf(a), graph);
+	};
 	const inOrder = (a: NodeId, b: NodeId) => before(a, b) ? -1 : before(b, a) ? 1 : 0;
 	const placed = (c: NodeId) => statementOf(c) !== undefined;
 	/* the top-level calls `id` runs at in program order, `undefined` if we cannot place one of them */
@@ -1218,14 +1221,9 @@ function linkStateReadsToUnknownMethods(graph: DataflowGraph, calls: ReadonlySet
 		}
 	}
 	const ordered = [...chain].sort(inOrder);
-	/* the last call of the chain that does not run after `site` */
-	const upTo = (site: NodeId) => {
-		let last = ordered.length - 1;
-		while(last >= 0 && before(site, ordered[last])) {
-			last--;
-		}
-		return ordered[last];
-	};
+	/* the last call of the chain that does not run after a site, which is the same for all sites of a statement */
+	const lastUpTo = new Map<ReturnType<typeof statementOf>, NodeId | undefined>();
+	const upTo = (site: NodeId) => getOrSet(lastUpTo, statementOf(site), () => ordered.findLast(c => !before(site, c)));
 	const link = (from: NodeId, to: NodeId | undefined) => {
 		if(to !== undefined && from !== to) {
 			graph.addEdge(from, to, EdgeType.Reads);

@@ -15,7 +15,7 @@ import type { AstIdMap, ParentInformation } from '../../../r-bridge/lang-4.x/ast
 import { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
 import { RFunctionCall, EmptyArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { ResolveInfo } from '../../../dataflow/eval/resolve/alias-tracking';
-import { builtInOf, callsBuiltIn } from '../../linter-util';
+import { callsBuiltIn } from '../../linter-util';
 import type { DataflowGraph } from '../../../dataflow/graph/graph';
 import { at, type CmdCheckResult, packageInfo, packageCalls, printer } from './cmd-check-util';
 
@@ -57,7 +57,7 @@ function namespaceOf(node: RNode<ParentInformation> | undefined, info: ResolveIn
 	}
 	let name: string | undefined;
 	if(RFunctionCall.is(node)) {
-		const called = info.graph === undefined ? undefined : builtInOf(info.graph, node.info.id);
+		const called = info.graph === undefined ? undefined : Dataflow.builtInOf(info.graph, node.info.id);
 		const fn = called === undefined ? undefined : Identifier.getName(called);
 		if(fn === 'topenv' || fn === 'environment') {
 			return 'own';

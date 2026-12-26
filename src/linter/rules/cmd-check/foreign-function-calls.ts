@@ -66,7 +66,7 @@ function loadedDlls(ctx: ReadOnlyFlowrAnalyzerContext): ReadonlySet<string> {
  * the NAMESPACE loads as `PACKAGE`. It does not check the registration of the routines, which needs the installed package.
  */
 export const FOREIGN_FUNCTION_CALLS = {
-	createSearch:        () => Q.fromQuery({ type: 'dependencies', enabledCategories: [] }),
+	createSearch:        () => Q.from([]),
 	processSearchResult: async(_elements, config, data) => {
 		const ctx = data.inspectContext();
 		const df = await data.dataflow();

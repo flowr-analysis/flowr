@@ -630,24 +630,29 @@ function isPrintedAsWritten(child: RNode<ParentInformation> | undefined, parent:
 	}
 }
 
+/** Whether a node or one around it is printed as written, and the outermost block that prints. */
+interface PrintedFrom {
+	readonly asWritten: boolean
+	readonly whole?:    RNode<ParentInformation>
+}
+
 /** What is printed although unselected, as `lg` in `h(function() { lg <<- c(lg, "r"); 1 })`, needs its definitions in the slice as well. */
 function printedAsWritten(queue: VisitingQueue, idMap: AstIdMap, graph: DataflowGraph): NodeId[] {
 	const whole = new Set<RNode<ParentInformation>>();
+	/* the outermost block or function body from a node on up to the last node printed as written, which is printed as a whole */
+	const printedFrom = memoize((child: RNode<ParentInformation>): PrintedFrom => {
+		const parent = RNode.directParent(child, idMap);
+		if(parent === undefined) {
+			return { asWritten: false };
+		}
+		const above = printedFrom(parent);
+		const asWritten = above.asWritten || isPrintedAsWritten(child, parent, queue);
+		const outermost = above.whole ?? (asWritten && (RExpressionList.isBlock(child) || (RFunctionDefinition.is(parent) && parent.body === child)) ? child : undefined);
+		return { asWritten, whole: outermost };
+	});
 	for(const id of queue.visitedIds()) {
 		const node = idMap.get(id);
-		let child = node;
-		/* the outermost block or function body around the node, and the outermost of them printed as a whole */
-		let outermost: RNode<ParentInformation> | undefined;
-		let printed: RNode<ParentInformation> | undefined;
-		for(const parent of node === undefined ? [] : RNode.iterateParents(node, idMap)) {
-			if(RExpressionList.isBlock(child) || (RFunctionDefinition.is(parent) && parent.body === child)) {
-				outermost = child;
-			}
-			if(outermost !== undefined && isPrintedAsWritten(child, parent, queue)) {
-				printed = outermost;
-			}
-			child = parent;
-		}
+		const printed = node === undefined ? undefined : printedFrom(node).whole;
 		if(printed !== undefined) {
 			whole.add(printed);
 		}

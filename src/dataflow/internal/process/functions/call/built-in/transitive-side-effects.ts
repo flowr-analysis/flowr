@@ -1,3 +1,4 @@
+import { uniqueArray } from '../../../../../../util/collections/arrays';
 import { isNotUndefined } from '../../../../../../util/assert';
 import { type DataflowGraph, FunctionArgument } from '../../../../../graph/graph';
 import {
@@ -143,6 +144,8 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 			linkAmbientReadsToWrites(graph, ids, () => changedBy(closures));
 		}
 		for(const { ids, at } of args) {
+			/* a promise the package function surely forces sees nothing defined after the call */
+			const forcedInCall = kept?.has(at) === false;
 			/* whether the promise may be forced after the call, asked only once a read has a later definition to see */
 			let late: boolean | undefined;
 			const outlived = () => {
@@ -154,7 +157,7 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 			};
 			for(const node of ids) {
 				const inner = graph.getVertex(node);
-				const newMethods = DfgVertex.isFunctionCall(inner) ? methodsAfter(id, Identifier.getName(inner.name)) : [];
+				const newMethods = !forcedInCall && DfgVertex.isFunctionCall(inner) ? methodsAfter(id, Identifier.getName(inner.name)) : [];
 				if(newMethods.length > 0) {
 					if(outlived()) {
 						newMethods.forEach(method => graph.addEdge(node, method, EdgeType.Reads));
@@ -173,7 +176,7 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 						graph.addEdge(node, def, EdgeType.Reads);
 					}
 				}
-				const after = definedAfter(id, name);
+				const after = forcedInCall ? [] : definedAfter(id, name);
 				if(after.length > 0 && outlived()) {
 					for(const def of after) {
 						graph.addEdge(node, def, EdgeType.Reads);
@@ -870,6 +873,39 @@ function methodsByGeneric(graph: DataflowGraph): ReadonlyMap<BrandedIdentifier, 
 	return methods;
 }
 
+/** Top-level definitions of one file which are in the order of the statements making them. */
+interface OrderedDefinitions {
+	readonly definitions: readonly NodeId[]
+	/** the place of each in {@link definitions} */
+	readonly places:      ReadonlyMap<NodeId, number>
+	/** the index of the statement making each */
+	readonly statements:  readonly number[]
+	/** what holds the statements */
+	readonly within:      NodeId | undefined
+}
+
+function inStatementOrder(definitions: readonly NodeId[], graph: DataflowGraph, idMap: AstIdMap): OrderedDefinitions | undefined {
+	const statements = definitions.map(def => idMap.get(def)).filter(isNotUndefined).map(node => RNode.topLevelStatement(node, idMap).info);
+	const within = statements[0]?.parent;
+	return definitions.every(def => graph.isRoot(def)) && statements.length === definitions.length
+		&& statements.every((s, i) => s.parent === within && (i === 0 || statements[i - 1].index <= s.index))
+		? { definitions, places: new Map(definitions.map((def, i) => [def, i])), statements: statements.map(s => s.index), within } : undefined;
+}
+
+/** The place of the first of the ascending `numbers` that is greater than `than`. */
+function firstAfter(numbers: readonly number[], than: number): number {
+	let [low, high] = [0, numbers.length];
+	while(low < high) {
+		const middle = (low + high) >>> 1;
+		if(numbers[middle] > than) {
+			high = middle;
+		} else {
+			low = middle + 1;
+		}
+	}
+	return low;
+}
+
 /** The definitions of a name that may be made after a call: those in its scope it does not surely run after, and every `<<-`. */
 function definitionsAfter(graph: DataflowGraph, idMap: AstIdMap): (call: NodeId, name: BrandedIdentifier) => readonly NodeId[] {
 	const byName = Dataflow.definitionsByName(graph);
@@ -877,13 +913,22 @@ function definitionsAfter(graph: DataflowGraph, idMap: AstIdMap): (call: NodeId,
 		.filter(([id]) => Dataflow.superAssigns(graph, id))
 		.flatMap(([id]) => Dataflow.targetsOf(graph, id, EdgeType.Returns)));
 	const scopeOf = memoize((id: NodeId) => graph.isRoot(id) ? undefined : RNode.strictlyEnclosingFunction(id, idMap));
+	const inOrder = memoize((name: BrandedIdentifier) => byName.get(name).some(def => superAssigned.has(def)) ? undefined : inStatementOrder(byName.get(name), graph, idMap));
+	/* `y <- f(y)` writes after the call returns */
+	const writtenWith = memoize((call: NodeId) => [call].concat(RNode.iterateParents(idMap.get(call), idMap).map(p => p.info.id).toArray())
+		.flatMap(at => Dataflow.sourcesOf(graph, at, EdgeType.DefinedBy)));
 	return (call, name) => {
-		const scope = scopeOf(call);
 		const statement = ProgramOrder.runsOnceAt(call, graph);
+		const ordered = inOrder(name);
+		if(statement !== undefined && ordered !== undefined && ordered.within === statement.info.parent) {
+			const later = firstAfter(ordered.statements, statement.info.index);
+			const placesWritten = uniqueArray(writtenWith(call).map(def => ordered.places.get(def)).filter(isNotUndefined));
+			const writtenBefore = placesWritten.filter(place => place < later).sort((a, b) => a - b).map(place => ordered.definitions[place]);
+			return writtenBefore.concat(ordered.definitions.slice(later));
+		}
+		const scope = scopeOf(call);
 		return byName.get(name).filter(def => superAssigned.has(def)
-			|| (scopeOf(def) === scope && (statement === undefined || ProgramOrder.offset(def, statement, graph) > 0
-				/* `y <- f(y)` writes after the call returns */
-				|| Dataflow.targetsOf(graph, def, EdgeType.DefinedBy).some(source => RNode.isWithin(call, source, idMap)))));
+			|| (scopeOf(def) === scope && (statement === undefined || ProgramOrder.offset(def, statement, graph) > 0 || writtenWith(call).includes(def))));
 	};
 }
 

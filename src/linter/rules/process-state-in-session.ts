@@ -21,7 +21,7 @@ import { EdgeType } from '../../dataflow/graph/edge';
 import { Dataflow } from '../../dataflow/graph/df-helper';
 import type { DataflowGraph } from '../../dataflow/graph/graph';
 import { Identifier, type BrandedIdentifier } from '../../dataflow/environments/identifier';
-import { at, builtInOf } from '../linter-util';
+import { at } from '../linter-util';
 import { FunctionSemantics } from '../../dataflow/fn/function-semantics';
 import { uniqueArray } from '../../util/collections/arrays';
 import { accessedFieldName } from '../../dataflow/internal/linker';
@@ -233,7 +233,7 @@ export const PROCESS_STATE_IN_SESSION = {
 
 		for(const [id, vertex] of df.graph.verticesOfType(VertexType.FunctionCall)) {
 			const node = idMap.get(id);
-			const fn = Identifier.getName(builtInOf(df.graph, id) ?? '');
+			const fn = Identifier.getName(Dataflow.builtInOf(df.graph, id) ?? '');
 			if(fn === 'addResourcePath' && node !== undefined) {
 				add(node, ProcessStateChange.ResourcePath, fn, 'serve the files from the www directory of the app, or check that every client may see the directory');
 			}

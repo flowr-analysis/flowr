@@ -1,5 +1,6 @@
 import { ProgramOrder } from './program-order';
 import { WalkMemo } from '../graph/walk-memo';
+import type { FunctionReach } from './function-reach';
 import type { ParameterOfArgument } from '../graph/match-args';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { uniqueArrayMerge } from '../../util/collections/arrays';
@@ -144,16 +145,21 @@ export function linkInstanceReads(graph: DataflowGraph, info: DataflowGraphVerte
 	/* a method taken out of its instance first, `f <- o$m; f()`, still runs on that instance */
 	const accesses = RFunctionCall.isUnnamed(call) ? [call.calledFunction] : Dataflow.targetsOf(graph, info.id, EdgeType.Reads).map(d => idMap.get(Dataflow.assignedValueOf(d, graph) ?? d));
 	const holders = accesses.flatMap(a => RAccess.is(a) ? instanceHolders(a.accessed.info.id, graph, environment, idMap) : []);
-	for(const read of reads) {
-		for(const holder of holders as readonly InGraphIdentifierDefinition[]) {
-			if(fn.subflow.graph.has(holder.nodeId) || NodeId.isBuiltIn(holder.nodeId)) {
-				continue;
+	const instances = (holders as readonly InGraphIdentifierDefinition[]).filter(h => !fn.subflow.graph.has(h.nodeId) && !NodeId.isBuiltIn(h.nodeId));
+	for(const read of instances.length === 0 ? [] : reads) {
+		let linked: readonly FieldAccess[];
+		let found = fieldAccessesThrough(read.nodeId, graph, idMap);
+		do{
+			linked = found;
+			for(const holder of instances) {
+				graph.addEdge(read.nodeId, holder.nodeId, EdgeType.DefinedByOnCall);
+				graph.addEdge(info.id, holder.nodeId, EdgeType.DefinesOnCall);
+				linkFieldWritesOnCall(graph, info.id, fn.id, read.nodeId, holder.nodeId, holder.envState, idMap, linked);
+				readEnvironmentContents(graph, info.id, holder);
 			}
-			graph.addEdge(read.nodeId, holder.nodeId, EdgeType.DefinedByOnCall);
-			graph.addEdge(info.id, holder.nodeId, EdgeType.DefinesOnCall);
-			linkFieldWritesOnCall(graph, info.id, fn.id, read.nodeId, holder.nodeId, holder.envState, idMap);
-			readEnvironmentContents(graph, info.id, holder);
-		}
+			/* linking the fields may show that one of them holds the instance as well */
+			found = fieldAccessesThrough(read.nodeId, graph, idMap);
+		} while(found.length > linked.length);
 	}
 }
 
@@ -171,9 +177,13 @@ export function outermostClosureOf(id: NodeId, fn: NodeId, idMap: AstIdMap): Nod
 }
 
 /** The functions `call` is handed as arguments if neither the code nor flowR defines what it calls, as that may run them. */
-export function callbacksOfUnseen(call: DataflowGraphVertexFunctionCall, graph: DataflowGraph): LinkedFunctions[0] | readonly [] {
-	return call.onlyBuiltin || !Dataflow.targetsOf(graph, call.id, EdgeType.Calls).every(NodeId.isBuiltIn) ? []
-		: getAllLinkedFunctionDefinitions(new Set(call.args.map(FunctionArgument.getReference).filter(isNotUndefined)), graph)[0];
+export function callbacksOfUnseen(call: DataflowGraphVertexFunctionCall, graph: DataflowGraph, reach?: () => FunctionReach): LinkedFunctions[0] | readonly [] {
+	if(call.onlyBuiltin || !Dataflow.targetsOf(graph, call.id, EdgeType.Calls).every(NodeId.isBuiltIn)) {
+		return [];
+	}
+	const handed = new Set(call.args.map(FunctionArgument.getReference).filter(isNotUndefined));
+	/* the walk may be the first to ask for the incoming edges, whose order depends on that */
+	return handed.size === 0 || (graph.hasIncomingIndex() && reach?.().hasAny(handed) === false) ? [] : getAllLinkedFunctionDefinitions(handed, graph)[0];
 }
 
 /** Answers `find` for a call, again only once the call has gained or lost edges since. */
@@ -643,12 +653,14 @@ const HandsBackFunction = Symbol('hands back a function');
 
 /** Whether the call hands back a function the program defines; kept until the graph changes (while nested calls are linked, until the call does), as every later call may ask it of the same one. */
 function handsBackFunction(graph: DataflowGraph, call: NodeId): boolean {
+	/* the graph changes between most questions, so what `edgesBeyondSideEffects` keeps would not last */
+	const hands = () => graph.edgesFrom(call).entries().some(([t, e]) => DfEdge.includesType(e, EdgeType.Returns) && DfgVertex.isFunctionDefinition(graph.getVertex(t)));
 	const walks = graph.loneWalks;
 	if(walks !== undefined) {
-		return walks.local(walks.numberOf(call), nothingKept).handsBack ??= Dataflow.targetsOf(graph, call, EdgeType.Returns).some(t => DfgVertex.isFunctionDefinition(graph.getVertex(t)));
+		return walks.local(walks.numberOf(call), nothingKept).handsBack ??= hands();
 	}
 	const known = graph.derivedUntilChanged(HandsBackFunction, () => new Map<NodeId, boolean>());
-	return getOrSet(known, call, () => Dataflow.targetsOf(graph, call, EdgeType.Returns).some(t => DfgVertex.isFunctionDefinition(graph.getVertex(t))));
+	return getOrSet(known, call, () => hands());
 }
 
 /** The built-ins that bind names in their scope; a call to any other only waits for an earlier call (see `linkStateReadsToUnknownMethods`) and names no function for it. */
@@ -681,7 +693,7 @@ function mayBeFunctionSource(graph: DataflowGraph, info: DataflowGraphVertexFunc
 	} else if(DfgVertex.hasOrigin(info, BuiltInProcName.Unnamed)) {
 		const call = graph.idMap?.get(info.id);
 		return !RFunctionCall.isUnnamed(call) || isWithinCall(graph, call.calledFunction.info.id, target);
-	} else if(DfgVertex.isFunctionCall(vertex) && handsBackFunction(graph, target)) {
+	} else if(DfgVertex.isFunctionCall(vertex) && ((info.environment !== undefined && (unbound || bindsNoName(vertex))) || handsBackFunction(graph, target))) {
 		return false;
 	} else if(info.environment === undefined) {
 		/*
@@ -791,7 +803,14 @@ export function linkFunctionCalls(
  * convenience function returning all known call targets, as well as the name source which defines them Over-approximates for calls through reads and aliases (all functions the read may evaluate to are returned).
  * @useInstead {@link Dataflow.callTargetsOf}
  */
-export function getAllFunctionCallTargets(call: NodeId, graph: DataflowGraph, environment?: REnvironmentInformation, resolver?: LinkedFunctionResolver): NodeId[] {
+export function getAllFunctionCallTargets(call: NodeId, graph: DataflowGraph, environment?: REnvironmentInformation, resolver?: LinkedFunctionResolver): readonly NodeId[] {
+	const shared = graph.sharedTargetWalks(g => new LinkedFunctionResolver(g));
+	const search = () => findCallTargets(call, graph, environment, resolver ?? shared);
+	/* only the walks the graph shares are dropped when it changes, and the targets with them */
+	return shared === undefined || resolver !== undefined || environment !== undefined ? search() : getOrSet(shared.callTargets, call, search);
+}
+
+function findCallTargets(call: NodeId, graph: DataflowGraph, environment: REnvironmentInformation | undefined, resolver: LinkedFunctionResolver | undefined): readonly NodeId[] {
 	const info = graph.getVertex(call);
 	if(!DfgVertex.isFunctionCall(info)) {
 		return [];
@@ -817,8 +836,7 @@ export function getAllFunctionCallTargets(call: NodeId, graph: DataflowGraph, en
 		return [];
 	}
 	const reads = new Set(functionCallDefs);
-	const shared = resolver ?? graph.sharedTargetWalks(g => new LinkedFunctionResolver(g));
-	const [targets, builtIns] = shared?.resolve(reads) ?? getAllLinkedFunctionDefinitions(reads, graph);
+	const [targets, builtIns] = resolver?.resolve(reads) ?? getAllLinkedFunctionDefinitions(reads, graph);
 	const all = new Set([...targets.values().map(t => t.id), ...builtIns, ...functionCallDefs]);
 	/* the methods its dispatch rules out are still found by the name */
 	info.ruledOut?.forEach(e => all.delete(e));
@@ -1055,22 +1073,23 @@ function isHeld(graph: DataflowGraph, id: NodeId): boolean {
 		|| (DfEdge.includesType(e, EdgeType.Reads) && RArgument.is(graph.idMap?.get(by)) && isHeld(graph, by)));
 }
 
-const DefinitionsByName = Symbol('definitions by name');
-
-/** A string as function (`match.fun`, `do.call`) is looked up where written, one a variable or call holds may name any definition. */
-function functionsNamedBy(graph: DataflowGraph, id: NodeId): NodeId[] {
+/** What the string `node` names as a function where it is written, `undefined` if no call around it states an environment. */
+export function functionsNamedWhereWritten(graph: DataflowGraph, node: RString<ParentInformation>): readonly NodeId[] | undefined {
 	const idMap = graph.idMap;
-	const node = idMap?.get(id);
-	if(idMap === undefined || !RString.is(node)) {
-		return [];
-	}
-	for(let at = RNode.directParent(node, idMap); at !== undefined; at = RNode.directParent(at, idMap)) {
+	for(let at = idMap && RNode.directParent(node, idMap); at !== undefined; at = idMap && RNode.directParent(at, idMap)) {
 		const call = graph.getVertex(at.info.id);
 		if(DfgVertex.isFunctionCall(call) && call.environment !== undefined) {
 			return Resolve.byNameAndType(node.content.str, call.environment, ReferenceType.Function)?.map(d => d.nodeId) ?? [];
 		}
 	}
-	return isHeld(graph, id) ? graph.derivedUntilChanged(DefinitionsByName, () => Dataflow.definitionsByName(graph)).get(node.content.str) : [];
+	return undefined;
+}
+
+/** A string as function (`match.fun`, `do.call`) is looked up where written, one a variable or call holds may name any definition. */
+function functionsNamedBy(graph: DataflowGraph, id: NodeId): readonly NodeId[] {
+	const node = graph.idMap?.get(id);
+	return !RString.is(node) ? [] : functionsNamedWhereWritten(graph, node)
+		?? (isHeld(graph, id) ? graph.definitionsNamed(node.content.str) : []);
 }
 
 /** The function definitions each call (of the walk) runs, whose parameters it binds. */
@@ -1131,6 +1150,8 @@ type Reached = ReadonlySet<NodeId>;
 
 /** Finds the function definitions and built-ins that reads may evaluate to (see {@link getAllLinkedFunctionDefinitions}). */
 export class LinkedFunctionResolver {
+	/** what {@link getAllFunctionCallTargets} found for each call in its own environment */
+	public readonly callTargets = new Map<NodeId, readonly NodeId[]>();
 	private readonly graph:     DataflowGraph;
 	/** the number of each state, by whether an access led to it, its vertex, and its call */
 	private readonly numbers:   readonly [Map<NodeId, Map<NodeId | undefined, number>>, Map<NodeId, Map<NodeId | undefined, number>>] = [new Map(), new Map()];

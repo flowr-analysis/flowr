@@ -77,8 +77,10 @@ export class FlowrSearchElements<Info = NoInfo, Elements extends FlowrSearchElem
 		}
 	}
 
-	public addAll(elements: FlowrSearchElement<Info>[]): this {
-		this.elements.push(...elements);
+	public addAll(elements: readonly FlowrSearchElement<Info>[]): this {
+		for(const element of elements) {
+			this.elements.push(element);
+		}
 		return this;
 	}
 

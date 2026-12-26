@@ -214,9 +214,33 @@ export class DataflowGraph<
 	/** Every write above keeps an id listed under one tag at most once, so a lookup never hands the same one out twice. */
 	private unindexType(tag: Vertex['tag'], id: NodeId): void {
 		const ids = this.types.get(tag) ?? [];
+		if(tag === VertexType.VariableDefinition) {
+			this.forgetNamedDefinitions();
+		}
 		for(let idx = ids.lastIndexOf(id); idx >= 0; idx = ids.lastIndexOf(id)) {
 			ids.splice(idx, 1);
 		}
+	}
+
+	/* the variable definitions by their unquoted name, as many of those in `types` as were there when last asked */
+	private readonly namedDefinitions = new Map<string, NodeId[]>();
+	private namedSoFar = 0;
+
+	/** The variable definitions of the graph with the given unquoted name, in the order of {@link DataflowGraph#verticesOfType|verticesOfType}. */
+	public definitionsNamed(name: string): readonly NodeId[] {
+		const definitions = this.types.get(VertexType.VariableDefinition) ?? [];
+		for(; this.namedSoFar < definitions.length; this.namedSoFar++) {
+			const known = NodeId.recoverBareName(definitions[this.namedSoFar], this._idMap);
+			if(known !== undefined) {
+				getOrSet(this.namedDefinitions, known, () => []).push(definitions[this.namedSoFar]);
+			}
+		}
+		return this.namedDefinitions.get(name) ?? [];
+	}
+
+	private forgetNamedDefinitions(): void {
+		this.namedDefinitions.clear();
+		this.namedSoFar = 0;
 	}
 
 	/* the qualified call names, built on demand and dropped on every change, as vertices and edges both decide them */
@@ -325,6 +349,11 @@ export class DataflowGraph<
 	public ingoingEdges(id: NodeId): ReadonlyIngoingEdges | undefined {
 		/* the historic contract is an (possibly empty) map for every id, never `undefined`; the miss is the common case in traversal loops, so it answers with the shared empty map rather than a fresh one */
 		return (this.incomingIndex ??= reversed(this.edgeInformation)).get(id) ?? NoEdges;
+	}
+
+	/** Whether {@link DataflowGraph#edgesTo|edgesTo()} was asked for before. The order of the edges it states depends on when it first is. */
+	public hasIncomingIndex(): boolean {
+		return this.incomingIndex !== undefined;
 	}
 
 	/** Whether `id` is quoted, i.e. affected by a {@link EdgeType.NonStandardEvaluation} edge that keeps it from being evaluated (a loop's own NSE-marked body still is evaluated, so that does not count). */
@@ -533,6 +562,14 @@ export class DataflowGraph<
 		return this.readsInto?.get(id) ?? 0;
 	}
 
+	/** while tracked (see {@link trackChanges}), the vertices added or changed, or with edges added or removed */
+	private changes: Set<NodeId> | undefined;
+
+	/** Adds every vertex that is added or changed from now on, or gains or loses an edge leaving it, to `into` (`undefined` stops this). */
+	public trackChanges(into: Set<NodeId> | undefined): void {
+		this.changes = into;
+	}
+
 	private countRead(to: NodeId, type: EdgeType | number): void {
 		if(this.readsInto !== undefined && (type & EdgeType.Reads) !== 0) {
 			this.readsInto.set(to, (this.readsInto.get(to) ?? 0) + 1);
@@ -548,6 +585,7 @@ export class DataflowGraph<
 			return this;
 		}
 		this.dropQualifications(from, type);
+		this.changes?.add(from);
 		this.countRead(to, type);
 		this.beyondSideEffects.delete(from);
 		edge.types &= ~type;
@@ -577,11 +615,13 @@ export class DataflowGraph<
 				mergeOrigins(previous, vertex);
 				if(previous.origin.length !== known) {
 					this.loneWalks?.clear();
+					this.changes?.add(vid);
 				}
 			}
 			return this;
 		}
 		this.dropQualifications();
+		this.changes?.add(vid);
 		const vtag = vertex.tag;
 		/* keep a clone of the original environment, isolating the snapshot from later updates */
 		let environment: REnvironmentInformation | undefined;
@@ -621,6 +661,7 @@ export class DataflowGraph<
 			return this;
 		}
 		this.dropQualifications(fromId, type);
+		this.changes?.add(fromId);
 		this.countRead(toId, type);
 		this.beyondSideEffects.delete(fromId);
 		if(existing !== undefined) {
@@ -661,6 +702,7 @@ export class DataflowGraph<
 		if(consume && this.vertexInformation.size === 0 && this.edgeInformation.size === 0) {
 			this.adopt(otherGraph, mergeRootVertices);
 		} else {
+			this.changesFrom(otherGraph);
 			this.mergeVertices(otherGraph, mergeRootVertices);
 			this.mergeEdges(otherGraph, consume);
 		}
@@ -671,16 +713,25 @@ export class DataflowGraph<
 	/** An empty graph takes over the contents of a graph it consumes rather than copying them entry by entry. */
 	private adopt(otherGraph: DataflowGraph<Vertex, Edge>, mergeRootVertices: boolean): void {
 		this.dropQualifications();
+		this.changesFrom(otherGraph);
 		this.vertexInformation = otherGraph.vertexInformation;
 		this.edgeInformation = otherGraph.edgeInformation;
 		this.beyondSideEffects = otherGraph.beyondSideEffects;
 		this.types = otherGraph.types;
+		this.forgetNamedDefinitions();
 		this.incomingIndex = otherGraph.incomingIndex;
 		const takeRoots = mergeRootVertices && this.rootVertices.size === 0;
 		if(takeRoots) {
 			this.rootVertices = otherGraph.rootVertices;
 		}
 		this.mergeRootsAndUnknowns(otherGraph, mergeRootVertices && !takeRoots);
+	}
+
+	private changesFrom({ vertexInformation, edgeInformation }: DataflowGraph<Vertex, Edge>): void {
+		if(this.changes !== undefined) {
+			vertexInformation.keys().forEach(id => this.changes?.add(id));
+			edgeInformation.keys().forEach(id => this.changes?.add(id));
+		}
 	}
 
 	private mergeRootsAndUnknowns(otherGraph: DataflowGraph<Vertex, Edge>, mergeRootVertices: boolean): void {
@@ -766,6 +817,7 @@ export class DataflowGraph<
 	/** Marks the vertex referenced by `reference` as a definition, with `sourceIds` as the source vertex ids of the def if known. */
 	public setDefinitionOfVertex(reference: IdentifierReference, sourceIds: readonly NodeId[] | undefined): void {
 		this.dropQualifications();
+		this.changes?.add(reference.nodeId);
 		const vertex = this.getVertex(reference.nodeId);
 		guard(vertex !== undefined, () => `node must be defined for ${JSON.stringify(reference)} to set reference`);
 		if(DfgVertex.isFunctionDefinition(vertex) || DfgVertex.isVariableDefinition(vertex)) {
@@ -791,6 +843,7 @@ export class DataflowGraph<
 	public updateToFunctionCall(info: DataflowGraphVertexFunctionCall): void {
 		this.dropQualifications();
 		const infoId = info.id;
+		this.changes?.add(infoId);
 		const vertex = this.getVertex(infoId);
 		guard(vertex !== undefined && (DfgVertex.isUse(vertex) || DfgVertex.isValue(vertex)), () => `node must be a use or value node for ${JSON.stringify(info.id)} to update it to a function call but is ${vertex?.tag}`);
 		const previousTag = vertex.tag;

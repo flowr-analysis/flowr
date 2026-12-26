@@ -91,21 +91,27 @@ export function envFingerprint(env: REnvironmentInformation, hashOf: (frame: Env
 	return parts.join('|');
 }
 
-/** {@link envFingerprint} over the looked-up `names` only, caching hashes while the returned function is kept. */
+/**
+ * {@link envFingerprint} over the looked-up `names` only. The prints are numbers given to what they spell out, which is cheaper
+ * than hashing it, so they only compare with those of the same returned function.
+ */
 export function envFingerprintFor(names: ReadonlySet<BrandedIdentifier>): (env: REnvironmentInformation) => Fingerprint {
+	let printed = 0;
+	const numbered = memoize((_spelled: string): Fingerprint => String(printed++));
 	const bindings = memoize((memory: MemoryView) => bindingsOf(memory, names));
+	const bound = memoize((memory: MemoryView) => numbered(bindings(memory).join('\n')));
 	const hashOf = memoize((frame: Environment) => frame.memory instanceof Frame && frame.memory.lazy() !== undefined ? frameHash(frame)
-		: digest([frame.n, frame.t, frame.closure, frame.globalEnv === true, bindings(frame.memory)]));
+		: numbered(JSON.stringify([frame.n, frame.t, frame.closure, frame.globalEnv === true, bound(frame.memory)])));
 	return env => {
 		const attached: Fingerprint[] = [];
 		for(const frame of REnvironment.frames(env.current)) {
 			if(frame.t !== undefined) {
 				attached.push(hashOf(frame));
 			} else if(bindings(frame.memory).length > 0) {
-				return envFingerprint(env, hashOf);
+				return numbered(envFingerprint(env, hashOf));
 			}
 		}
-		return attached.join('|');
+		return numbered(attached.join('|'));
 	};
 }
 

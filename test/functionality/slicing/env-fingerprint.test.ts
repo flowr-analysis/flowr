@@ -23,6 +23,8 @@ describe('Environment Fingerprint', () => {
 		const env = define('f', 1, clean);
 		assert.strictEqual(print(define('x', 2, env)), print(define('x', 3, env)));
 		assert.notStrictEqual(print(env), print(define('f', 2, clean)));
+		assert.strictEqual(print(env), print(define('f', 1, clean)), 'built anew, it binds the same');
+		assert.notStrictEqual(print(env), print(REnvironment.pushLocal(define('f', 1, REnvironment.pushLocal(clean)))), 'bound in another frame');
 	});
 
 	test('deeply nested environments stay small', () => {

@@ -61,13 +61,8 @@ export type ValidWikiDocumentTargets = ReturnType<typeof AllWikiDocuments[number
 export type ValidWikiDocumentTargetsNoSuffix = ValidWikiDocumentTargets extends `${infer Name}.${string}` ? Name : never;
 
 function sortByLeastRecentChanged(wikis: DocMakerLike[]): DocMakerLike[] {
-	return wikis.slice().sort((a, b) => {
-		const aStat = fs.existsSync(a.getProducer()) ? fs.statSync(a.getProducer()) : undefined;
-		const bStat = fs.existsSync(b.getProducer()) ? fs.statSync(b.getProducer()) : undefined;
-		const aMTime = aStat ? aStat.mtime.getTime() : 0;
-		const bMTime = bStat ? bStat.mtime.getTime() : 0;
-		return bMTime - aMTime;
-	});
+	const mtime = (w: DocMakerLike) => fs.statSync(w.getProducer(), { throwIfNoEntry: false })?.mtime.getTime() ?? 0;
+	return wikis.slice().sort((a, b) => mtime(b) - mtime(a));
 }
 
 const GitHubPageCharacterLimit = 450_000;

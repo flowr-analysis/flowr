@@ -14,11 +14,8 @@ import { runSearch } from '../../../search/flowr-search-executor';
 export async function executeSearch({ analyzer }: BasicQueryData, queries: readonly SearchQuery[]): Promise<SearchQueryResult> {
 	const start = Date.now();
 	const results: { ids: NodeId[], search: FlowrSearch }[] = [];
-	for(const query of queries) {
-		const { search } = query;
-
+	for(const { search } of queries) {
 		const searchResult = await runSearch(search, analyzer);
-
 		results.push({ ids: searchResult.getElements().map(({ node }) => node.info.id), search });
 	}
 

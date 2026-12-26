@@ -1,6 +1,6 @@
 import { describe } from 'vitest';
 import { withTreeSitter } from '../_helper/shell';
-import { assertLinter, assertLinterWithIds } from '../_helper/linter';
+import { assertLinter, assertLinterPackage, assertLinterWithIds } from '../_helper/linter';
 import { LintingResultCertainty } from '../../../src/linter/linter-format';
 import { DefaultCfgSimplificationOrder } from '../../../src/control-flow/cfg-simplification';
 
@@ -237,6 +237,18 @@ print(2)
 			assertLinter('get with envir', parser, 'e <- new.env()\nassign("x", 1, envir = e)\nprint(get("x", envir = e))', 'dead-code', []);
 			assertLinter('a return on the right of || leaves only when the left is false', parser, 'f <- function(cc) {\n  local({\n    cc || return(1)\n    stop("x")\n  })\n  cat("live")\n}', 'dead-code', []);
 			assertLinter('a stop after a return on the right of && is not certain', parser, 'g <- function(cc) {\n  cc && return(1)\n  stop("x")\n}\nr <- tryCatch(g(TRUE), error = function(e) 0)\ncat("live")', 'dead-code', []);
+		});
+
+		describe('functions of a package, which its users call with other arguments', () => {
+			for(const [name, code] of [
+				['a default no call overrides', 'f <- function(x, flag = FALSE) {\n  if(flag) {\n    x <- -x\n  }\n  x\n}\ng <- function(y) f(y)'],
+				['the only value handed over', 'f <- function(x, flag) {\n  z <- !flag\n  if(!z) x <- -x\n  x\n}\ng <- function(y) f(y, FALSE)'],
+				['a switch', 'f <- function(how = "a") switch(how, a = 1, b = 2)\ng <- function() f()'],
+				['a stopifnot', 'f <- function(ok = FALSE) {\n  stopifnot(ok)\n  1\n}\ng <- function() f()']
+			] as const) {
+				assertLinterPackage(name, parser, code, 'dead-code', []);
+			}
+			assertLinterPackage('a condition no caller decides', parser, 'f <- function(x) {\n  dbg <- FALSE\n  if(dbg) print(x)\n  x\n}', 'dead-code', [{ loc: [3, 11, 3, 18, '/pkg/R/code.R'] }]);
 		});
 
 		describe('loops', () => {

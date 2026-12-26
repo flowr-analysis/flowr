@@ -1,12 +1,11 @@
 import type { DataflowProcessorInformation } from '../../../../../processor';
 import { type ControlDependency, type DataflowInformation, ExitPointType } from '../../../../../info';
-import { processKnownFunctionCall } from '../known-call-handling';
+import { processKnownFunctionCall, processAsDefault } from '../known-call-handling';
 import { ControlFlow } from '../../../../control-flow';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { dataflowLogger } from '../../../../../logger';
 import { EdgeType } from '../../../../../graph/edge';
 import { Identifier } from '../../../../../environments/identifier';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
@@ -25,8 +24,7 @@ export function processSpecialBinOp<OtherInfo>(
 	config: { readonly lazy: boolean, readonly evalRhsWhen?: boolean }
 ): DataflowInformation {
 	if(args.length != 2) {
-		dataflowLogger.warn(`Logical bin-op ${Identifier.toString(name.content)} has something else than 2 arguments, skipping`);
-		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
+		return processAsDefault({ name, args, rootId, data }, () => `Logical bin-op ${Identifier.toString(name.content)} has something else than 2 arguments, skipping`);
 	}
 
 	/* the very dependency the right-hand side runs under, carried by its vertices and by the branch alike */

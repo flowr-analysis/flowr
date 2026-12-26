@@ -4,14 +4,13 @@ import { FunctionSemantics } from '../../../../../fn/function-semantics';
 import { type ControlDependency, type DataflowInformation, type KillReference, withCds } from '../../../../../info';
 import { onlyLiterals } from '../../../../../eval/resolve/resolve';
 import { CodeBindings } from '../../../../../eval/resolve/code-bindings';
-import { processKnownFunctionCall } from '../known-call-handling';
+import { processAsDefault } from '../known-call-handling';
 import { convertFnArguments, patchFunctionCall } from '../common';
 import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
-import { lazyLog } from '../../../../../../util/log';
 import { EdgeType } from '../../../../../graph/edge';
 import { ControlFlow } from '../../../../control-flow';
 import { makeAmbientWritesMaybe } from './built-in-ambient-state';
@@ -45,7 +44,7 @@ function conditionalArgsOf<OtherInfo>(
 	}
 	const params = { [config.args.cond]: 'cond', [config.args.yes]: 'yes', [config.args.no]: 'no', '...': '...' };
 	const argMaps = FunctionSemantics.call.match.toSpec(convertFnArguments(args), params);
-	return (['cond', 'yes', 'no'] as const).map(k => RArgument.valueOf(RArgument.getWithId(args, argMaps.get(k)?.[0])));
+	return (['cond', 'yes', 'no'] as const).map(k => RArgument.getValue(args, argMaps.get(k)?.[0]));
 }
 
 /** Processes an if-then-else built-in function call. */
@@ -57,14 +56,12 @@ export function processIfThenElse<OtherInfo>(
 	config?: IfThenElseConfig
 ): DataflowInformation {
 	if(args.length !== 2 && args.length !== 3) {
-		dataflowLogger.warn(`If-then-else ${Identifier.toString(name.content)} has something different from 2 or 3 arguments, skipping`);
-		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
+		return processAsDefault({ name, args, rootId, data }, () => `If-then-else ${Identifier.toString(name.content)} has something different from 2 or 3 arguments, skipping`);
 	}
 
 	const [condArg, thenArg, otherwiseArg] = conditionalArgsOf(config, args);
 	if(condArg === undefined || thenArg === undefined) {
-		lazyLog(dataflowLogger, 'warn', () => `If-then-else ${Identifier.toString(name.content)} has empty condition or then case in ${JSON.stringify(args)}, skipping`);
-		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
+		return processAsDefault({ name, args, rootId, data }, () => `If-then-else ${Identifier.toString(name.content)} has empty condition or then case in ${JSON.stringify(args)}, skipping`);
 	}
 
 	const cond = processDataflowFor(condArg, data);
@@ -105,14 +102,7 @@ export function processIfThenElse<OtherInfo>(
 	const thenEnvironment = (then ?? cond).environment;
 	const otherwiseEnvironment = (otherwise ?? cond).environment;
 	// if there is no "else" case, we have to recover whatever we had before as it may be not executed
-	let finalEnvironment: REnvironmentInformation;
-	if(alwaysFalse) {
-		finalEnvironment = otherwiseEnvironment;
-	} else if(alwaysTrue) {
-		finalEnvironment = thenEnvironment;
-	} else {
-		finalEnvironment = REnvironment.append(thenEnvironment, otherwiseEnvironment);
-	}
+	let finalEnvironment: REnvironmentInformation = alwaysFalse ? otherwiseEnvironment : alwaysTrue ? thenEnvironment : REnvironment.append(thenEnvironment, otherwiseEnvironment);
 
 	const whenTrue: ControlDependency = { id: rootId, when: true };
 	const whenFalse: ControlDependency = { id: rootId, when: false };

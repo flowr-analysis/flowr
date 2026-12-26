@@ -150,6 +150,37 @@ describe('Abstract Interpretation Visitor', () => {
 	});
 });
 
+/** Counts how often it visits a vertex. */
+class CountingVisitor extends AbstractInterpreter<IntervalDomains> {
+	public visits = 0;
+
+	constructor(config: AbsintVisitorConfiguration) {
+		super(config, IntervalAnalysis);
+	}
+
+	protected override visitNode(vertexId: NodeId): boolean {
+		this.visits++;
+		return super.visitNode(vertexId);
+	}
+}
+
+describe('Abstract Interpretation Visitor (visiting order)', () => {
+	const loops = (depth: number, head: (level: number) => string): string => depth === 0 ? '' : `a${depth} <- ${depth}\n${head(depth)} {\n${loops(depth - 1, head)}\n}\nb${depth} <- ${depth}`;
+
+	test.each([
+		['for', (level: number) => `for(i${level} in 1:n)`],
+		['while', (level: number) => `while(u${level})`]
+	])('nested %s loops do not multiply the visits', async(_, head) => {
+		const [three, six] = await Promise.all([3, 6].map(depth => runInterpreter(loops(depth, head), config => new CountingVisitor(config))));
+		assert.isBelow(six.visits, 5 * three.visits, 'twice as deep');
+	});
+
+	test('branches in a row do not multiply the visits', async() => {
+		const [ten, twenty] = await Promise.all([10, 20].map(n => runInterpreter('if(u) 1 else 2\n'.repeat(n), config => new CountingVisitor(config))));
+		assert.isAtMost(twenty.visits, 2 * ten.visits + 5);
+	});
+});
+
 describe('Abstract Interpretation Visitor (interprocedural)', () => {
 	/** The value inferred for each variable at the end of the program */
 	async function valuesOf(code: string, config?: FlowrConfig): Promise<Map<string, string | undefined>> {
@@ -186,6 +217,18 @@ describe('Abstract Interpretation Visitor (interprocedural)', () => {
 	test('a recursive call is not followed a second time', async() => {
 		const values = await valuesOf('f <- function() f()\nx <- f()');
 		assert.strictEqual(values.get('x'), undefined);
+	});
+
+	test('functions calling each other are followed', async() => {
+		const values = await valuesOf('even <- function(n) if(n <= 0) 3 else odd(n - 1)\nodd <- function(n) if(n <= 0) 8 else even(n - 1)\nx <- even(4)');
+		assert.strictEqual(values.get('x'), '[3, 8]');
+	});
+
+	test('many functions that may all call each other do not run once per call path', async() => {
+		const fib = 'fib <- function(n) { if(n < 2) { return(n) }\nreturn(fib(n - 1) + fib(n - 2)) }\nx <- fib(10)\n';
+		const values = await valuesOf(fib.repeat(22) + 'y <- 3');
+		assert.strictEqual(values.get('x'), undefined, 'nothing is known of a recursion that is not followed to its end');
+		assert.strictEqual(values.get('y'), '[3, 3]');
 	});
 
 	test('every definition a call may reach contributes', async() => {

@@ -1,38 +1,15 @@
 /*
- * How a condition of a contract groups, with nothing of flowR but a collection helper, so the pages showing contracts can use it as well.
+ * How a condition of a contract groups, with nothing of flowR but small helpers, so the pages showing contracts can use it as well.
  */
 import { uniqueArrayMerge } from '../../../util/collections/arrays';
-
-/** The parts of `text` separated by `separator` outside of any parentheses, brackets, braces, or strings. */
-export function splitTopLevel(this: void, text: string, separator: string): string[] {
-	const parts: string[] = [];
-	let depth = 0, quote: string | undefined, start = 0;
-	for(let i = 0; i < text.length; i++) {
-		const c = text[i];
-		if(quote !== undefined) {
-			quote = c === '\\' ? (i++, quote) : c === quote ? undefined : quote;
-		} else if(c === '"' || c === "'" || c === '`') {
-			quote = c;
-		} else if('([{'.includes(c)) {
-			depth++;
-		} else if(')]}'.includes(c)) {
-			depth--;
-		} else if(depth === 0 && text.startsWith(separator, i)) {
-			parts.push(text.slice(start, i));
-			start = i + separator.length;
-			i += separator.length - 1;
-		}
-	}
-	parts.push(text.slice(start));
-	return parts;
-}
+import { scanRCode, splitRCode } from '../../../util/text/args';
 
 /** the connectives a condition is written with, from the one binding loosest */
 const Connectives = [' and ', ' unless ', ' || ', ' && '] as const;
 
 /** `text`, in parentheses if it has a connective outside of any other than the one it is joined by, so the two never mix */
 function enclosed(this: void, text: string, within: typeof Connectives[number]): string {
-	return Connectives.some(c => c !== within && splitTopLevel(text, c).length > 1) ? `(${text})` : text;
+	return Connectives.some(c => c !== within && splitRCode(text, c).length > 1) ? `(${text})` : text;
 }
 
 /**
@@ -41,12 +18,12 @@ function enclosed(this: void, text: string, within: typeof Connectives[number]):
  * and a case `if (w): c` keeps its condition `w` and groups what holds then.
  */
 export function grouped(this: void, text: string): string {
-	const [head, ...rest] = /^if \(/.test(text) ? splitTopLevel(text, ': ') : [text];
+	const [head, ...rest] = /^if \(/.test(text) ? splitRCode(text, ': ') : [text];
 	if(rest.length > 0) {
 		return `${head}: ${grouped(rest.join(': '))}`;
 	}
 	for(const connective of Connectives) {
-		const parts = splitTopLevel(text, connective);
+		const parts = splitRCode(text, connective);
 		if(parts.length > 1) {
 			return parts.map(part => enclosed(grouped(part), connective)).join(connective);
 		}
@@ -71,14 +48,14 @@ export function linkedGroups(this: void, formals: readonly string[], links: read
 
 /** The condition and the `||`-joined ways through its outermost `unless`, none if it has no `unless`. */
 function escapesOf(this: void, condition: string): [holds: string, escapes: string[]] {
-	const [holds, ...unless] = splitTopLevel(bare(condition), ' unless ');
-	return [holds, unless.flatMap(u => splitTopLevel(bare(u), ' || '))];
+	const [holds, ...unless] = splitRCode(bare(condition), ' unless ');
+	return [holds, unless.flatMap(u => splitRCode(bare(u), ' || '))];
 }
 
 /** `condition unless unless`, one `unless` with every way through for a condition that has one of its own: `(a unless b) unless c` reads `a unless b || c`. */
 export function withUnless(this: void, condition: string, unless: string): string {
 	const [holds, own] = escapesOf(condition);
-	const escapes = uniqueArrayMerge(own, splitTopLevel(bare(unless), ' || '));
+	const escapes = uniqueArrayMerge(own, splitRCode(bare(unless), ' || '));
 	return grouped(`${holds} unless ${escapes.join(' || ')}`);
 }
 
@@ -124,27 +101,14 @@ function bare(this: void, text: string): string {
 	if(!text.startsWith('(') || !text.endsWith(')')) {
 		return text;
 	}
-	let depth = 0, quote: string | undefined;
-	for(let i = 0; i < text.length - 1; i++) {
-		const c = text[i];
-		if(quote !== undefined) {
-			quote = c === '\\' ? (i++, quote) : c === quote ? undefined : quote;
-		} else if(c === '"' || c === "'" || c === '`') {
-			quote = c;
-		} else if(c === '(' || c === ')') {
-			depth += c === '(' ? 1 : -1;
-			if(depth === 0) {
-				return text;
-			}
-		}
-	}
-	return bare(text.slice(1, -1));
+	const closed = scanRCode(text, (_c, _i, depth) => depth === 0, 0, '(', ')') ?? text.length;
+	return closed < text.length - 1 ? text : bare(text.slice(1, -1));
 }
 
 /** the same comparison for `a == b` and `b == a`, and for `a <= b` and `b >= a` */
 function sameComparison(this: void, holds: string): string {
 	for(const [op, mirror] of Object.entries(Mirrored)) {
-		const sides = splitTopLevel(holds, op);
+		const sides = splitRCode(holds, op);
 		if(sides.length === 2) {
 			return sides[0] <= sides[1] ? holds : sides[1] + mirror + sides[0];
 		}
@@ -161,7 +125,7 @@ export function mergedRelations<T extends { readonly holds: string, readonly unl
 	for(const relation of relations) {
 		const key = sameComparison(relation.holds);
 		const entry = merged.get(key) ?? { first: relation, unless: [] };
-		entry.unless.push(relation.unless === undefined || relation.unless === '' ? undefined : splitTopLevel(bare(relation.unless), ' || '));
+		entry.unless.push(relation.unless === undefined || relation.unless === '' ? undefined : splitRCode(bare(relation.unless), ' || '));
 		merged.set(key, entry);
 	}
 	return Array.from(merged.values(), ({ first, unless }) => {

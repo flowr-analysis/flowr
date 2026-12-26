@@ -13,6 +13,8 @@ import { SecureMode } from '../util/secure-mode';
  */
 const RegexRuleOptions: { readonly [N in LintingRuleNames]?: readonly (keyof LintingRuleConfig<N>)[] } = {
 	'absolute-file-paths':   ['absolutePathRegex'],
+	'autoload-files':        ['allowedFilePatterns'],
+	'naming-convention':     ['ignorePrefix'],
 	'problematic-inputs':    ['consider', 'pipeCommandFunctions'],
 	'no-leaked-credentials': ['credentialNamePattern', 'credentialValuePattern', 'credentialCallPattern'],
 	'secret-exfiltration':   ['credentialNamePattern', 'credentialValuePattern', 'secretFiles', 'trustedFiles']

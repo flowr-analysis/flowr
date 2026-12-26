@@ -1,4 +1,4 @@
-import { CfgEdge, CfgVertex, type ControlFlowInformation, NoNeighbors, type ReadOnlyControlFlowGraph } from '../control-flow/control-flow-graph';
+import { CfgEdge, CfgVertex, type ControlFlowInformation, NoNeighbors } from '../control-flow/control-flow-graph';
 import { UnsupportedFunctions } from './unsupported-functions';
 import { type OnCall, SemanticCfgGuidedVisitor, type SemanticCfgGuidedVisitorConfiguration } from '../control-flow/semantic-cfg-guided-visitor';
 import { visitCfgInOrder } from '../control-flow/simple-visitor';
@@ -11,11 +11,12 @@ import { type DataflowGraphVertexArgument, type DataflowGraphVertexFunctionCall,
 import type { ControlDependency } from '../dataflow/info';
 import { OriginType } from '../dataflow/origin/dfg-get-origin';
 import { type NoInfo, RNode } from '../r-bridge/lang-4.x/ast/model/model';
+import { RFunctionDefinition } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { RAccess } from '../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RBinaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RExpressionList } from '../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
-import { EmptyArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { EmptyArgument, RFunctionCall } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RIfThenElse } from '../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
 import type { RLogical } from '../r-bridge/lang-4.x/ast/model/nodes/r-logical';
 import type { RNumber } from '../r-bridge/lang-4.x/ast/model/nodes/r-number';
@@ -29,6 +30,9 @@ import { RoleInParent } from '../r-bridge/lang-4.x/ast/model/processing/role';
 import { type RNull, RFalse, RTrue } from '../r-bridge/lang-4.x/convert-values';
 import { Bottom } from './domains/lattice';
 import { guard, isNotUndefined } from '../util/assert';
+import { partitionArray } from '../util/collections/arrays';
+import { getOrSet } from '../util/collections/defaultmap';
+import { UniquePriorityQueue } from '../util/collections/priority-queue';
 import { Record } from '../util/record';
 import type { AbsintContext, AbstractSemantics } from './abstract-semantics';
 import { AbstractDomain, type AnyAbstractDomain } from './domains/abstract-domain';
@@ -78,20 +82,8 @@ export interface AbsintPredecessor {
 	readonly branch?: ControlDependency;
 }
 
-/** One step of the search for back edges: a vertex, and the successors of it that are still to be looked at. */
-interface WideningSearchStep {
-	readonly node:       NodeId;
-	readonly successors: readonly NodeId[];
-	/** the successor to continue with */
-	at:                  number;
-}
-
-function stepFrom(graph: ReadOnlyControlFlowGraph, node: NodeId): WideningSearchStep {
-	return { node, successors: [...graph.successors(node)], at: 0 };
-}
-
 /**
- * What a function run read: per input the value it had, and whether it was assigned, bottom, and how often visited.
+ * What a function run read: per input the value it had, and whether it was assigned, bottom, and how often a loop came back to it.
  * The status is part of the key as it decides which definitions a read sees and when a loop widens.
  */
 interface SummaryKey {
@@ -105,6 +97,12 @@ interface FunctionSummary<Domains extends AbstractProduct> {
 	readonly exits: readonly (ReadonlyMap<NodeId, MultiValueDomain<Partial<Domains>>> | typeof Bottom)[];
 	readonly value: MultiValueDomain<Partial<Domains>> | undefined;
 }
+
+/** The calls that run a function they are given. */
+export const AppliesFunction: readonly BuiltInProcName[] = [BuiltInProcName.Apply, BuiltInProcName.PurrrFormula];
+
+/** Bounds the runs of one recursion, as `n` functions calling each other have `n!` call paths. */
+const MaxRecursiveRuns = 4;
 
 /** Whether two rounds of a fixpoint bound the same values, `undefined` standing for nothing known yet. */
 function sameValues(a: readonly (AnyAbstractDomain | undefined)[], b: readonly (AnyAbstractDomain | undefined)[] | undefined): boolean {
@@ -136,17 +134,17 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 	/** The current abstract state domain at the currently processed AST node. */
 	protected currentState: MultiValueStateDomain<Partial<Domains>>;
 
-	/** The current worklist stack of next vertex IDs to visit. */
-	private stack: NodeId[] = [];
+	/** The place of each vertex in a depth-first postorder: loops aside, a vertex has a higher one than all it leads to. */
+	private readonly postorder: Map<NodeId, number> = new Map();
 
 	/** The cached abstract interpretation contexts of the abstract domains of the analysis (see {@link getContext}). */
 	private readonly contexts: Map<keyof Domains, AbsintContext<StateDomain<Domains[keyof Domains]>>> = new Map();
 
 	/**
-	 * The nodes a back edge of the control flow graph leads to, computed on demand.
+	 * The nodes a back edge of the control flow graph leads to, found with the {@link postorder}.
 	 * @see {@link AbstractInterpreter#isWideningPoint|isWideningPoint()}
 	 */
-	private wideningPoints: ReadonlySet<NodeId> | undefined;
+	private readonly wideningPoints: Set<NodeId> = new Set();
 
 	/**
 	 * What leads to a vertex, without the call a body was entered from.
@@ -181,6 +179,11 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 
 	/** The calls that lead back into a definition still being interpreted, and the definition they reach. */
 	private readonly recursiveCalls: Map<NodeId, NodeId> = new Map();
+
+	private recursiveRuns = 0;
+
+	/** The calls cut off by {@link MaxRecursiveRuns}, of unknown value. */
+	private readonly unfollowed: Set<NodeId> = new Set();
 
 	/**
 	 * The runs of each definition, so a call reading the same as an earlier one reuses it instead of running the body
@@ -281,6 +284,9 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 			return state.domain.bottom();
 		} else if(node === undefined) {
 			return;
+		}
+		if(this.unfollowed.has(node.info.id)) {
+			return undefined;
 		}
 		const reached = this.recursiveCalls.get(node.info.id);
 
@@ -405,22 +411,54 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 		this.inputsOf.clear();
 	}
 
+	/**
+	 * Visits a vertex after all that lead to it, loops aside: going depth-first visits what follows a branch again
+	 * for each way through it, so `n` branches in a row took `2^n` visits.
+	 */
 	protected override startVisitor(start: readonly NodeId[]): void {
-		this.stack = Array.from(start);
-		const queued = new Set(this.stack);
-
-		for(let current = this.stack.pop(); current !== undefined; current = this.stack.pop()) {
-			queued.delete(current);
-
-			if(!this.visitNode(current)) {
-				continue;
+		this.number(start);
+		const { graph } = this.config.controlFlow;
+		const queue = new UniquePriorityQueue<NodeId>();
+		const push = (node: NodeId) => queue.push(this.postorder.get(node) ?? -1, node);
+		for(const first of start) {
+			push(first);
+		}
+		for(let current = queue.pop(); current !== undefined; current = queue.pop()) {
+			if(this.visitNode(current)) {
+				for(const next of graph.successors(current)) {
+					push(next);
+				}
 			}
-			const successors = [...this.config.controlFlow.graph.successors(current)].reverse();
+		}
+	}
 
-			for(const next of successors) {
-				if(!queued.has(next)) {  // prevent double entries in working list
-					queued.add(next);
-					this.stack.push(next);
+	/** Gives every vertex that can be reached from `start` its place in the {@link postorder}, and collects the {@link wideningPoints} on the way. */
+	private number(start: readonly NodeId[]): void {
+		const { graph } = this.config.controlFlow;
+		const open: { readonly node: NodeId, readonly successors: NodeId[] }[] = [];
+		const entered = new Set<NodeId>();
+		const enter = (node: NodeId) => {
+			if(this.postorder.has(node)) {
+				return;
+			} else if(entered.has(node)) {
+				/* the path leads back to a node it already runs through, so this is where the loop closes */
+				this.wideningPoints.add(node);
+				return;
+			}
+			entered.add(node);
+			/* taken from the end, so the body of a loop gets the higher place than what follows the loop */
+			const [bodies, others] = partitionArray([...graph.outgoingEdges(node) ?? []], ([, edge]) => CfgEdge.getWhen(edge) === RTrue);
+			open.push({ node, successors: bodies.concat(others).map(([id]) => id) });
+		};
+		for(const first of start) {
+			enter(first);
+			for(let top = open.at(-1); top !== undefined; top = open.at(-1)) {
+				const next = top.successors.pop();
+				if(next !== undefined) {
+					enter(next);
+				} else {
+					this.postorder.set(top.node, this.postorder.size);
+					open.pop();
 				}
 			}
 		}
@@ -744,6 +782,51 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 		}
 	}
 
+	/** The state after a call of a function named in its arguments (`sapply(x, f)`, `do.call("f", x)`), which is worth what the calls of `f` are. */
+	protected returnedByApplied(call: DataflowGraphVertexArgument | undefined, state: MultiValueStateDomain<Partial<Domains>>): MultiValueStateDomain<Partial<Domains>> | undefined {
+		if(!DfgVertex.hasAnyOrigin(call, AppliesFunction) || !DfgVertex.isFunctionCall(call) || (this.runsPerElement(call) && !this.sharesValueWithElements())) {
+			return undefined;
+		}
+		const applied = call.args.filter(FunctionArgument.isNotEmpty)
+			.map(({ nodeId }) => RArgument.valueOf(this.getNormalizedAst(nodeId))?.info.id ?? nodeId)
+			.filter(id => !RFunctionCall.is(this.getNormalizedAst(id)) && this.getCallTargets(id).length > 0)
+			.map(id => this.getAbstractValue(id, undefined, state));
+		if(applied.length === 0 || !applied.every(isNotUndefined)) {
+			return undefined;
+		}
+		const returned = state.create(state.value);
+		returned.set(call.id, AbstractDomain.joinAll(applied));
+		return returned;
+	}
+
+	/** The data a call applying a function hands back as it is if there is nothing to combine, `x` for `Reduce(f, x)`. */
+	private dataHandedBack(call: DataflowGraphVertexArgument | undefined): NodeId[] {
+		if(!DfgVertex.hasAnyOrigin(call, AppliesFunction) || !DfgVertex.isFunctionCall(call)) {
+			return [];
+		}
+		const args = call.args.map(FunctionArgument.getReference);
+		return Dataflow.targetsOf(this.config.dfg, call.id, EdgeType.Returns).filter(id => args.includes(id) && this.getCallTargets(id).length === 0);
+	}
+
+	/** Whether the call may run a built-in that itself runs none of the functions the call reaches, unlike `do.call`. */
+	private mayRunBuiltIn(callId: NodeId): boolean {
+		return DfgVertex.hasOrigin(this.getDataflowGraph(callId), BuiltInProcName.Default) && Dataflow.targetsOf(this.config.dfg, callId, EdgeType.Calls).some(NodeId.isBuiltIn);
+	}
+
+	/** Whether the call runs the function it is given once per element and collects the results, as `lapply` does and `do.call` does not. */
+	private runsPerElement(call: DataflowGraphVertexFunctionCall): boolean {
+		return DfgVertex.hasAnyOrigin(call, AppliesFunction)
+			&& Dataflow.targetsOf(this.config.dfg, call.id, EdgeType.Returns).length === 0;
+	}
+
+	/**
+	 * Whether a value describes a collection exactly if it describes its elements. This holds for a taint, but
+	 * not for a shape: a list of data frames is no data frame.
+	 */
+	protected sharesValueWithElements(): boolean {
+		return false;
+	}
+
 	/**
 	 * Whether to step into what the given call dispatches to, which is what makes the analysis interprocedural.
 	 * Defaults to `abstractInterpretation.followCalls`; override it to decide per call. A call that reaches no
@@ -777,9 +860,7 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 				tried.add(def);
 				progress = true;
 				this.enteredFrom.set(entry, def);
-				const outerStack = this.stack;
 				this.startVisitor([entry]);
-				this.stack = outerStack;
 				this.enteredFrom.delete(entry);
 			}
 		}
@@ -816,6 +897,7 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 		 * The call is worth something only if every way out of every function it reaches is: one that leaves a
 		 * frame on one path and something else on another says as little as `if(u) df else 42` does.
 		 */
+		const call = this.getDataflowGraph(callId);
 		let known = true;
 
 		for(const def of this.getCallTargets(callId)) {
@@ -829,9 +911,20 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 				this.recursiveCalls.set(callId, def);
 				continue;
 			}
+			const leadsBack = this.running.size > 0 && this.inputs(def).some(id => this.running.has(id));
+			if(leadsBack && this.recursiveRuns >= MaxRecursiveRuns) {
+				this.unfollowed.add(callId);
+				known = false;
+				continue;
+			}
+			const outerRuns = this.recursiveRuns;
+			this.recursiveRuns = leadsBack ? outerRuns + 1 : 0;
 			this.running.add(def);
 			const left = this.runFunction(callId, def, entry, outerState);
 			this.running.delete(def);
+			if(!leadsBack) {
+				this.recursiveRuns = outerRuns;
+			}
 			this.recursive.delete(def);
 			this.returns.delete(def);
 
@@ -844,15 +937,44 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 		}
 		this.currentState = outerState;
 
+		if(states.length > 0 && this.mayRunBuiltIn(callId)) {
+			/* the functions reached are methods it may dispatch to, or definitions that may not hide it */
+			states.push(outerState);
+			const own = outerState.get(callId);
+			if(own === undefined) {
+				known = false;
+			} else {
+				values.push(own);
+			}
+		}
+
 		if(states.length === 0) {
+			return this.returnedByApplied(call, outerState);
+		}
+		for(const data of this.sharesValueWithElements() ? this.dataHandedBack(call) : []) {
+			const value = this.getAbstractValue(data, undefined, outerState);
+			known &&= value !== undefined;
+			values.push(...value === undefined ? [] : [value]);
+		}
+		/* what one of any number of runs leaves behind does not tell what all of them do */
+		if(DfgVertex.isFunctionCall(call) && this.runsPerElement(call) && !this.sharesValueWithElements()) {
 			return undefined;
 		}
-		const returned = AbstractDomain.joinAll(states);
-		if(known && values.length > 0) {
-			/* what the call is worth is what its function leaves behind at its exits */
-			returned.set(callId, AbstractDomain.joinAll(values));
+		if(!DfgVertex.hasOrigin(call, BuiltInProcName.Try)) {
+			const returned = AbstractDomain.joinAll(states);
+			if(known && values.length > 0) {
+				/* what the call is worth is what its function leaves behind at its exits */
+				returned.set(callId, AbstractDomain.joinAll(values));
+			}
+			return returned;
 		}
-		return returned;
+		/* a handler may not run, and the call is worth what its block is as well */
+		const handled = AbstractDomain.joinAll([outerState, ...states]);
+		const results = Dataflow.targetsOf(this.config.dfg, callId, EdgeType.Returns).map(id => this.getAbstractValue(id, undefined, handled));
+		if(results.length > 0 && results.every(isNotUndefined)) {
+			handled.set(callId, AbstractDomain.joinAll(results));
+		}
+		return handled;
 	}
 
 	/**
@@ -869,6 +991,8 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 		const counts = this.regionVisits(entry);
 		let settled: MultiValueDomain<Partial<Domains>> | undefined = undefined;
 		let bound: (MultiValueDomain<Partial<Domains>> | undefined)[] | undefined = undefined;
+		let key: SummaryKey | undefined = undefined;
+		let before: ReadonlyMap<NodeId, MultiValueDomain<Partial<Domains>>> = new Map();
 
 		for(let round = 0; ; round++) {
 			/* the parameters are the definition's own, so they are bound in a state of its own */
@@ -889,24 +1013,26 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 			const handed = this.parameterValues(def);
 			this.trace.set(callId, inner);
 
-			const key = round === 0 ? this.summaryKey(def, inner) : undefined;
-			const known = key === undefined ? undefined : this.summaries.get(def)?.find(s => s.key.status === key.status && sameValues(s.key.values, key.values));
-			if(known !== undefined) {
-				return { states: known.exits.map(exit => applyExit(inner, exit)), value: known.value };
+			if(round === 0) {
+				key = this.summaryKey(def, inner);
+				const known = this.knownRun(def, key);
+				if(known !== undefined) {
+					return { states: known.exits.map(exit => applyExit(inner, exit)), value: known.value };
+				} else if(key !== undefined && inner.value !== Bottom) {
+					before = new Map(inner.value);
+				}
 			}
-			const before = key === undefined ? undefined : new Map(inner.value === Bottom ? [] : inner.value);
-			const recursiveCallCount = this.recursiveCalls.size;
 			this.enteredFrom.set(entry, callId);
 
 			/* what a recursive call is worth is no part of the state, so the traversal has to be made to re-read */
-			if(round > 0) {
-				for(const id of this.reachableSet(entry)) {
-					this.lastState.delete(id);
+			for(const id of this.reachableSet(entry)) {
+				this.lastState.delete(id);
+				if(round === 0 && this.trace.get(id) !== inner) {
+					/* a loop must not be entered with what it left behind for an earlier call */
+					this.trace.delete(id);
 				}
 			}
-			const outerStack = this.stack;
 			this.startVisitor([entry]);
-			this.stack = outerStack;
 			this.enteredFrom.delete(entry);
 
 			const states: MultiValueStateDomain<Partial<Domains>>[] = [];
@@ -928,17 +1054,11 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 			}
 			const left = complete && exits.length > 0 ? AbstractDomain.joinAll(exits) : undefined;
 
-			if(!this.recursive.has(def)) {
+			if(!this.recursive.has(def) || left === undefined) {
+				/* one way out of a recursion saying nothing, neither does the recursion */
 				this.restoreVisits(counts);
-				if(key !== undefined && before !== undefined && this.recursiveCalls.size === recursiveCallCount) {
-					const summary = { key, exits: states.map(state => exitDelta(before, state)), value: left };
-					this.summaries.set(def, [...this.summaries.get(def) ?? [], summary]);
-				}
+				this.keepRun(def, key, before, states, left);
 				return { states, value: left };
-			} else if(left === undefined) {
-				/* one way out of the recursion says nothing, so neither does the recursion */
-				this.restoreVisits(counts);
-				return { states, value: undefined };
 			}
 			/* widening bounds the rounds, the same way it bounds the rounds of a loop */
 			const next: MultiValueDomain<Partial<Domains>> = settled !== undefined && round >= threshold ? settled.widen(left) : left;
@@ -950,23 +1070,36 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 
 			if(!moved) {
 				this.restoreVisits(counts);
+				this.keepRun(def, key, before, states, settled);
 				return { states, value: settled };
 			}
 		}
 	}
 
-	/** What a run of `def` starting in `state` reads, `undefined` if the run depends on a recursion and must not be reused. */
+	/** An earlier run of the definition that read the same. */
+	private knownRun(def: NodeId, key: SummaryKey | undefined): FunctionSummary<Domains> | undefined {
+		return key && this.summaries.get(def)?.find(s => s.key.status === key.status && sameValues(s.key.values, key.values));
+	}
+
+	/** Keeps a run that started with the values `before` for the calls that read the same, unless it has no key. */
+	private keepRun(def: NodeId, key: SummaryKey | undefined, before: ReadonlyMap<NodeId, MultiValueDomain<Partial<Domains>>>, states: readonly MultiValueStateDomain<Partial<Domains>>[], value: MultiValueDomain<Partial<Domains>> | undefined): void {
+		if(key !== undefined) {
+			getOrSet(this.summaries, def, () => []).push({ key, exits: states.map(state => exitDelta(before, state)), value });
+		}
+	}
+
+	/** What a run of `def` starting in `state` reads, `undefined` if it leads back into a definition still running and must not be reused. */
 	private summaryKey(def: NodeId, state: MultiValueStateDomain<Partial<Domains>>): SummaryKey | undefined {
 		if(state.isBottom()) {
 			return undefined;
 		}
 		const inputs = this.inputs(def);
-		if(inputs.some(id => this.recursiveCalls.has(id))) {
+		if(inputs.some(id => id !== def && this.running.has(id))) {
 			return undefined;
 		}
 		const status = inputs.map(id => {
 			const traced = this.trace.get(id);
-			return `${traced === undefined ? 0 : this.unassigned.has(id) ? 2 : traced.isBottom() ? 3 : 1}${this.visited.get(id) ?? ''}`;
+			return `${traced === undefined ? 0 : this.unassigned.has(id) ? 2 : traced.isBottom() ? 3 : 1}${this.isWideningPoint(id) ? this.visited.get(id) ?? '' : ''}`;
 		}).join(',');
 		return { values: inputs.map(id => state.get(id)), status };
 	}
@@ -1042,6 +1175,10 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 		if(!DfgVertex.isFunctionCall(call) || !DfgVertex.isFunctionDefinition(definition)) {
 			return;
 		}
+		if(this.runsPerElement(call) && !this.sharesValueWithElements()) {
+			Object.keys(definition.params).forEach(key => this.currentState.remove(NodeId.normalize(key)));
+			return;
+		}
 		const args = new Set(call.args.filter(FunctionArgument.isNotEmpty).map(arg => arg.nodeId));
 		for(const key of Object.keys(definition.params)) {
 			/* object keys are strings, the graph keys its vertices by the id itself */
@@ -1062,6 +1199,9 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 					/* the parameter is a definition like any other, so the body only reads it once it counts as assigned */
 					this.trace.set(parameter, this.currentState);
 					this.unassigned.delete(parameter);
+				} else if(add === undefined) {
+					/* an earlier call may have handed over something else */
+					this.currentState.remove(parameter);
 				}
 			}
 		}
@@ -1077,9 +1217,15 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 		/*
 		 * A read with a single definition takes it whatever the control flow does. One with several only sees
 		 * those that can reach it: `x` within `for(i in 1:nrow(x)) x$a[i] <- 1` is a definition of the `x` in
-		 * the head of the loop, but the head runs before the body ever does.
+		 * the head of the loop, but the head runs before the body ever does. A body has no path back to its
+		 * callers, so this only tells definitions apart that share the function of the read.
 		 */
-		return origins.length > 1 ? origins.filter(origin => this.reachableSet(origin).has(nodeId)) : origins;
+		return origins.length > 1 ? origins.filter(origin => this.reachableSet(origin).has(nodeId) || this.enclosingFunction(origin) !== this.enclosingFunction(nodeId)) : origins;
+	}
+
+	private enclosingFunction(nodeId: NodeId): RNodeWithParent | undefined {
+		const { idMap } = this.config.normalizedAst;
+		return RNode.iterateParents(idMap.get(nodeId), idMap).find(RFunctionDefinition.is);
 	}
 
 	/** Everything the control flow may reach from a vertex, walked once per source and kept. */
@@ -1104,56 +1250,7 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 	 * the condition of a `while`, the binding of a `for`, or the first statement of a `repeat`.
 	 */
 	protected isWideningPoint(nodeId: NodeId): boolean {
-		this.wideningPoints ??= this.findWideningPoints();
 		return this.wideningPoints.has(nodeId);
-	}
-
-	/** The targets of the back edges of the control flow graph, found with one depth-first search. */
-	private findWideningPoints(): ReadonlySet<NodeId> {
-		const graph = this.config.controlFlow.graph;
-		const heads = new Set<NodeId>();
-		const onPath = new Set<NodeId>();
-		const done = new Set<NodeId>();
-
-		for(const start of this.startingPoints()) {
-			if(done.has(start)) {
-				continue;
-			}
-			const stack: WideningSearchStep[] = [stepFrom(graph, start)];
-			onPath.add(start);
-
-			while(stack.length > 0) {
-				const step = stack[stack.length - 1];
-
-				if(step.at >= step.successors.length) {
-					onPath.delete(step.node);
-					done.add(step.node);
-					stack.pop();
-					continue;
-				}
-				const next = step.successors[step.at++];
-
-				if(onPath.has(next)) {
-					/* the path leads back to a node it already runs through, so this is where the loop closes */
-					heads.add(next);
-				} else if(!done.has(next)) {
-					onPath.add(next);
-					stack.push(stepFrom(graph, next));
-				}
-			}
-		}
-		return heads;
-	}
-
-	/** Everywhere the control flow may start: the program itself, and every function body, as nothing flows into one. */
-	private startingPoints(): NodeId[] {
-		const graph = this.config.controlFlow.graph;
-		const starts = [...this.config.controlFlow.entryPoints];
-		/* asking the control flow for all of its vertices copies it out of the dataflow graph, which already has them */
-		for(const [id] of this.config.dfg.verticesOfType(VertexType.FunctionDefinition)) {
-			starts.push(...graph.childrenOf(id) ?? NoNeighbors);
-		}
-		return starts;
 	}
 
 	/**

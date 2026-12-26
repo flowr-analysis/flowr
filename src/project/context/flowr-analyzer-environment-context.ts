@@ -1,3 +1,4 @@
+import type { FlowrConfig } from '../../config';
 import type { FlowrAnalyzerContext } from './flowr-analyzer-context';
 import { type IEnvironment, type REnvironmentInformation, Environment, REnvironment } from '../../dataflow/environments/environment';
 import type { DeepReadonly } from 'ts-essentials';
@@ -12,6 +13,7 @@ import {
 } from '../../dataflow/environments/identifier';
 import type { BuiltInIdentifierDefinition, BuiltInMemory, BuiltIns } from '../../dataflow/environments/built-in';
 import { type Fingerprint, envFingerprint } from '../../slicing/static/fingerprint';
+import { getOrSet } from '../../util/collections/defaultmap';
 
 /** Read-only interface to the {@link FlowrAnalyzerEnvironmentContext}. */
 export interface ReadOnlyFlowrAnalyzerEnvironmentContext {
@@ -85,6 +87,8 @@ export class FlowrAnalyzerEnvironmentContext implements ReadOnlyFlowrAnalyzerEnv
 	public readonly name = 'flowr-analyzer-environment-context';
 	public readonly builtIns:           BuiltIns;
 	public readonly builtInDefinitions: BuiltInDefinitions;
+	/** what the built-ins were created from */
+	public readonly builtInsConfig:     FlowrConfig['semantics']['environment']['overwriteBuiltIns'];
 	private readonly builtInEnv:        Environment;
 	private readonly emptyBuiltInEnv:   Environment;
 	private index:                      BuiltInIndex | undefined;
@@ -100,6 +104,7 @@ export class FlowrAnalyzerEnvironmentContext implements ReadOnlyFlowrAnalyzerEnv
 
 	constructor(ctx: FlowrAnalyzerContext) {
 		const builtInsConfig = ctx.config.semantics.environment.overwriteBuiltIns;
+		this.builtInsConfig = builtInsConfig;
 		const { builtIns, definitions } = getBuiltInDefinitions(builtInsConfig.definitions, builtInsConfig.loadDefaults);
 		this.builtIns = builtIns;
 		this.builtInDefinitions = definitions;
@@ -123,11 +128,7 @@ export class FlowrAnalyzerEnvironmentContext implements ReadOnlyFlowrAnalyzerEnv
 
 	public derive<A, T>(compute: (from: A) => T, from: A = this as unknown as A): T {
 		const derived = this.builtInIndex.derived;
-		let known = derived.get(compute) as T | undefined;
-		if(known === undefined) {
-			derived.set(compute, known = compute(from));
-		}
-		return known;
+		return getOrSet(derived, compute, () => compute(from)) as T;
 	}
 
 	public deriveFromIndex<T>(compute: (index: BuiltInIndex) => T): T {

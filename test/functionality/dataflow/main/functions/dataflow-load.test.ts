@@ -208,6 +208,14 @@ describe('load random', withTreeSitter(parser => {
 			{ expectIsSubgraph: true }
 		);
 
+		assertDataflow(
+			label('load reads a file named by a raw string', ['name-normal', 'raw-strings']),
+			parser,
+			`load(r"(${file})")`,
+			loadedVarsGraph(varsAndTypes),
+			{ expectIsSubgraph: true }
+		);
+
 		/* the restored names are bound after the call, so control flow reaches every one of them and goes on from the last */
 		it('the restored names are part of the control flow', async() => {
 			const analyzer = await analyze(parser, `load("${file}")\nprint(1)`);
@@ -380,4 +388,18 @@ describe('no resolvable file argument', withTreeSitter(parser => {
 		.markIdForUnknownSideEffects(8),
 	{ expectIsSubgraph: true }
 	);
+}));
+
+describe('load one of several files', withTreeSitter(parser => {
+	it('may bind the variables of either', async() => {
+		const folder = fs.mkdtempSync(path.resolve(os.tmpdir(), 'flowr-load-either-'));
+		const [a, b] = ['a.rda', 'b.rda'].map(f => rPath(path.join(folder, f)));
+		const rShell = new RShellExecutor();
+		rShell.run(`x <- 1; y <- 2; save(x, file = "${a}"); save(y, file = "${b}")`);
+		rShell.close();
+		const { graph } = await (await analyze(parser, `f <- if(u) "${a}" else "${b}"\nload(f)\nprint(y)`)).dataflow();
+		fs.rmSync(folder, { recursive: true });
+		const load = graph.verticesOfType(VertexType.FunctionCall).find(([, v]) => Identifier.getName(v.name) === 'load')?.[0];
+		expect(load !== undefined && graph.unknownSideEffects.has(load)).toBe(true);
+	});
 }));

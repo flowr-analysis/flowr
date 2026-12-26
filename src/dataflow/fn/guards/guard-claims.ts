@@ -536,20 +536,16 @@ function resolventsOf(this: void, conditions: readonly GuardTerm[], formals: rea
 export function conditionalClaimsOf(this: void, conditions: readonly GuardTerm[], formals: readonly BrandedIdentifier[], facts: GuardFactsLookup): ConditionalClaim[] {
 	/* what holds outright needs no way through */
 	const outright = new Set(resolventsOf(conditions, formals).map(t => GuardTerm.render(t)));
-	return conditions.flatMap(condition => {
-		const alternatives = GuardTerm.disjuncts(condition);
-		return formals.flatMap(formal => {
-			const about = alternatives.filter(a => setEquals(GuardTerm.formalsOf(a), new Set([formal])));
-			const others = alternatives.filter(a => !GuardTerm.formalsOf(a).has(formal));
-			if(about.length === 0 || others.length === 0 || about.length + others.length !== alternatives.length || outright.has(GuardTerm.render(GuardTerm.anyOf(about)))) {
-				return [];
-			}
-			const claim = toClaim(about.map(a => abstractOf(a, formal, facts)).reduce(either));
-			/* that a formal has to have a class unless another one passes is all dispatching leaves, not a claim */
-			const onlyClassed = Object.keys(claim).length === 1 && claim.unclassedTypes?.length === 0;
-			return Object.keys(claim).length === 0 || onlyClassed ? [] : [{ formal, claim, unless: GuardTerm.render(GuardTerm.anyOf(others)) }];
-		});
-	});
+	return conditions.flatMap(condition => formals.flatMap(formal => {
+		const split = splitAbout(condition, formal);
+		if(!split || split.about.length === 0 || split.others.length === 0 || outright.has(GuardTerm.render(GuardTerm.anyOf(split.about)))) {
+			return [];
+		}
+		const claim = toClaim(split.about.map(a => abstractOf(a, formal, facts)).reduce(either));
+		/* that a formal has to have a class unless another one passes is all dispatching leaves, not a claim */
+		const onlyClassed = Object.keys(claim).length === 1 && claim.unclassedTypes?.length === 0;
+		return Object.keys(claim).length === 0 || onlyClassed ? [] : [{ formal, claim, unless: GuardTerm.render(GuardTerm.anyOf(split.others)) }];
+	}));
 }
 
 /** The conditions that hold in the case `when`: a clause offering what the case rules out loses that alternative, one offering the case itself asks nothing. */

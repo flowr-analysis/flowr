@@ -21,7 +21,7 @@ export function validateBaseMessageFormat(input: string): ValidationResult<IdMes
 export function validateMessage<T extends FlowrMessage | IdMessageBase>(input: IdMessageBase, def: MessageDefinition<T>): ValidationResult<T>  {
 	try {
 		const result = def.schema.validate(input, { abortEarly: false });
-		return result.error ? { type: 'error', reason: result.error } : { type: 'success', message: input as T };
+		return result.error ? { type: 'error', reason: result.error } : { type: 'success', message: result.value as T };
 	} catch(e) {
 		return { type: 'error', reason: e as Error };
 	}

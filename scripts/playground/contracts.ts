@@ -3,7 +3,7 @@ import { contract, link, originTag, originWords, titled, type Part } from '../si
 import { guardsTuple } from '../sigdb-page/contract-tuple';
 import { contractFormals } from '../sigdb-page/contract-formals';
 import type { Guards } from '../sigdb-page/database';
-import type { InspectFnGuardsQueryResult } from '../../src/queries/catalog/inspect-fn-guards-query/inspect-fn-guards-query-format';
+import type { RequiredOfCalls } from '../../src/queries/catalog/inspect-function-query/function-guards';
 import { statedGuardsOf } from '../../src/dataflow/fn/guards/stated-guards';
 import type { StatedGuards } from '../../src/dataflow/fn/guards/built-in-guards';
 import { StoredLocation } from '../../src/dataflow/fn/guards/stored-location';
@@ -18,7 +18,7 @@ import { SourceRange } from '../../src/util/range';
 /** a place in the project: a line of the open file, or of another one */
 export interface Place { readonly line?: number, readonly file?: string }
 
-/** What a function of the script asks of its calls, as the inspect-fn-guards query infers it. */
+/** What a function of the script asks of its calls, as the inspect-function query infers it. */
 export interface ProgramContract extends Place {
 	/** the name the function is bound to, `function` for an anonymous one */
 	readonly name:    string
@@ -31,7 +31,7 @@ export interface ProgramContract extends Place {
 }
 
 /** The contracts of the definitions in `answer`, `placeOf` telling where a node is. */
-export function programContracts(answer: InspectFnGuardsQueryResult['guards'], graph: DataflowGraph, idMap: AstIdMap, placeOf: (id: NodeId) => Place): ProgramContract[] {
+export function programContracts(answer: RequiredOfCalls['guards'], graph: DataflowGraph, idMap: AstIdMap, placeOf: (id: NodeId) => Place): ProgramContract[] {
 	return Object.entries(answer).flatMap(([raw, inferred]) => {
 		const id = NodeId.normalize(raw);
 		const definition = idMap.get(id);

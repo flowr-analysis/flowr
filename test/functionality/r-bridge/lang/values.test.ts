@@ -92,6 +92,10 @@ describe('Bidirectional Value Translation', () => {
 					assert.deepStrictEqual(RNumberValue.fromRLexeme(number.str), number.val);
 				});
 			}
+			/* as typeof has it */
+			test.each([['1L', true], ['1e5L', true], ['0x10L', true], ['2147483647L', true], ['2147483648L', false], ['2.5L', false], ['1e-3L', false]])('%s is an integer: %s', (str, isInt) => {
+				assert.strictEqual(RNumberValue.fromRLexeme(str).markedAsInt, isInt);
+			});
 		});
 		describe('strings', () => {
 			test('deny string which is too short to have both quotes', () => {

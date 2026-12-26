@@ -7,13 +7,12 @@ import { type ControlFlowInformation, CfgVertexType, ControlFlowGraph, CfgVertex
 import { simplifyControlFlowInformation } from '../control-flow/cfg-simplification';
 import { printDfGraphForCode } from './doc-util/doc-dfg';
 import { convertCfgToBasicBlocks } from '../control-flow/cfg-to-basic-blocks';
-import type { NormalizedAst, ParentInformation } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
+import type { NormalizedAst } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { RNumberValue } from '../r-bridge/lang-4.x/convert-values';
 import { RNumber } from '../r-bridge/lang-4.x/ast/model/nodes/r-number';
 import { happensBefore } from '../control-flow/happens-before';
 import { assertCfgSatisfiesProperties } from '../control-flow/cfg-properties';
 import { BasicCfgGuidedVisitor } from '../control-flow/basic-cfg-guided-visitor';
-import { SyntaxAwareCfgGuidedVisitor } from '../control-flow/syntax-cfg-guided-visitor';
 import { diffOfControlFlowGraphs } from '../control-flow/diff-cfg';
 import { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { RNode } from '../r-bridge/lang-4.x/ast/model/model';
@@ -72,22 +71,6 @@ class CollectNumbersVisitor extends BasicCfgGuidedVisitor {
 			this.numbers.push(astNode.content);
 		}
 		super.onVisitNode(node);
-	}
-
-	public getNumbers(): RNumberValue[] {
-		return this.numbers;
-	}
-}
-
-class CollectNumbersSyntaxVisitor extends SyntaxAwareCfgGuidedVisitor {
-	private numbers: RNumberValue[] = [];
-
-	constructor(controlFlow: ControlFlowInformation, normalizedAst: NormalizedAst) {
-		super({ controlFlow, normalizedAst, defaultVisitingOrder: 'forward' });
-	}
-
-	protected override visitRNumber(node: RNumber<ParentInformation>): void {
-		this.numbers.push(node.content);
 	}
 
 	public getNumbers(): RNumberValue[] {
@@ -287,38 +270,23 @@ decision comes from iterating a loop:
 ${ctx.hierarchy('ControlDependency', { openTop: true })}
 
 
-${await (async() => {
-	const exa = await printCfgCode(shell, 'if(u) 3 else 2', { showCode: true, prefix: 'flowchart LR\n', ctx });
-	return details('Example: if-else', exa);
-})()}
+${details('Example: if-else', await printCfgCode(shell, 'if(u) 3 else 2', { showCode: true, prefix: 'flowchart LR\n', ctx }))}
 
-${await (async() => {
-	const exa = await printCfgCode(shell, 'while(u) b', { showCode: true, prefix: 'flowchart LR\n', ctx });
-	return details('Example: while-loop', exa);
-})()}
+${details('Example: while-loop', await printCfgCode(shell, 'while(u) b', { showCode: true, prefix: 'flowchart LR\n', ctx }))}
 <br/>
 
 Repeat loops have no control edges, as they repeat their body unconditionally.
 Additionally, the control flow graph does not have to be connected. If you use a repeat without any exit condition,
 the loop is never left, so its vertex is not reachable from the entry:
 
-${await (async() => {
-	const exa = await printCfgCode(shell, 'repeat { b }; after', { showCode: true, prefix: 'flowchart LR\n', ctx });
-	return details('Example: repeat-loop (infinite)',  exa);
-})()}
+${details('Example: repeat-loop (infinite)', await printCfgCode(shell, 'repeat { b }; after', { showCode: true, prefix: 'flowchart LR\n', ctx }))}
 
-${await (async() => {
-	const exa = await printCfgCode(shell, 'repeat { b; if(u) break; }; after', { showCode: true, prefix: 'flowchart LR\n', ctx });
-	return details('Example: repeat-loop (with break)',  exa);
-})()}
+${details('Example: repeat-loop (with break)', await printCfgCode(shell, 'repeat { b; if(u) break; }; after', { showCode: true, prefix: 'flowchart LR\n', ctx }))}
 <br/>
 
 For a for-loop, the control edge says whether the sequence still has values to iterate over.
 
-${await (async() => {
-	const exa = await printCfgCode(shell, 'for(i in 1:10) b', { showCode: true, prefix: 'flowchart LR\n', ctx });
-	return details('Example: for-loop', exa);
-})()}
+${details('Example: for-loop', await printCfgCode(shell, 'for(i in 1:10) b', { showCode: true, prefix: 'flowchart LR\n', ctx }))}
 
 ${section('Extra: Call Links', 4, 'cfg-call-links')}
 
@@ -375,10 +343,7 @@ ${await printCfgCode(shell, CfgLongExample, { showCode: false, prefix: 'flowchar
 
 Now, without basic blocks, this is a different story...
 
-${await (async() => {
-	const exa = await printCfgCode(shell, CfgLongExample, { showCode: false, prefix: 'flowchart LR\n', ctx });
-	return details('The full CFG', exa);
-})()}
+${details('The full CFG', await printCfgCode(shell, CfgLongExample, { showCode: false, prefix: 'flowchart LR\n', ctx }))}
 
 And again it should be noted that even though the example code is more complicated, this is still far from the average real-world script.
 
@@ -388,7 +353,7 @@ There is a plethora of functions that you can use the traverse the ${ctx.linkPag
 Similarly, flowR provides you with a set of utility functions and classes that you can use to interact with the control flow graph:
 
 * ${ctx.link(visitCfgInOrder)} and ${ctx.link(visitCfgInReverseOrder)} for simple traversals
-* ${ctx.link(BasicCfgGuidedVisitor)}, ${ctx.link(SyntaxAwareCfgGuidedVisitor)}, ${ctx.link(DataflowAwareCfgGuidedVisitor)}, and ${ctx.link(SemanticCfgGuidedVisitor)} for more sophisticated traversals
+* ${ctx.link(BasicCfgGuidedVisitor)}, ${ctx.link(DataflowAwareCfgGuidedVisitor)}, and ${ctx.link(SemanticCfgGuidedVisitor)} for more sophisticated traversals
 * ${ctx.link('CfgEdge', undefined, { type: 'variable' })} and ${ctx.link('CfgVertex', undefined, { type: 'variable' })} for easy access to the properties of the CFG and its vertices and edges
 * ${ctx.link(assertCfgSatisfiesProperties)} and ${ctx.link('CfgProperties')} to check for properties of the CFG
 * ${ctx.link(diffOfControlFlowGraphs)} to diff two CFGs
@@ -430,8 +395,6 @@ visitors that incorporate various alternative perspectives:
 
 - [Basic CFG Visitor](#cfg-traversal-basic):\\
   As a class-based version of the [simple traversal](#cfg-traversal-basic) functions
-- [Syntax-Aware CFG Visitor](#cfg-traversal-syntax):\\
-  If you want directly incorporate the type of the respective vertex in the ${ctx.linkPage('wiki/Normalized AST', 'normalized AST')} into your visitor
 - [Dataflow-Aware CFG Visitor](#cfg-traversal-dfg):\\
   If you require the ${ctx.linkPage('wiki/Dataflow Graph', 'dataflow information')} as well (e.g., to track built-in function calls, ...)
 - [Semantic CFG Visitor](#cfg-traversal-semantic):\\
@@ -456,18 +419,6 @@ Executing it with the CFG and AST of the expression \`x - 1 + 2L * 3\`, causes t
 
 ${await collectedNumbers(shell, res => new CollectNumbersVisitor(res.info, res.ast))}
 
-
-${section('Syntax-Aware CFG Visitor', 4, 'cfg-traversal-syntax')}
-
-The ${ctx.link(SyntaxAwareCfgGuidedVisitor)} class incorporates knowledge of the ${ctx.linkPage('wiki/Normalized AST', 'normalized AST')} into the CFG traversal and
-directly provides specialized visitors for the various node types.
-Now, our running example of collecting all numbers simplifies to this:
-
-${ctx.code(CollectNumbersSyntaxVisitor)}
-
-And again, executing it with the CFG and AST of the expression \`x - 1 + 2L * 3\`, causes the following numbers to be collected:
-
-${await collectedNumbers(shell, res => new CollectNumbersSyntaxVisitor(res.info, res.ast))}
 
 ${section('Dataflow-Aware CFG Visitor', 4, 'cfg-traversal-dfg')}
 

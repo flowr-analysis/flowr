@@ -19,9 +19,6 @@ import { joinUntrustedSegment } from '../../util/files';
 import { nonEmpty } from '../../util/objects';
 import { log } from '../../util/log';
 
-/** whether a bundle path is a compressed (`.br`/`.zst`/`.gz`) source that must be decompressed to be seekable */
-export const isCompressed = (f: string): boolean => isCompressedExt(f);
-
 /** read and parse the header (line 1) from a buffer/string of NDJSON */
 export function parseHeader(text: string): Record<string, unknown> | undefined {
 	const nl = text.indexOf('\n');
@@ -39,7 +36,7 @@ function decompressStream(file: string): Readable {
 
 /** a readable stream of the bundle's plain NDJSON, transparently decompressing `.gz`/`.br`/`.zst` inputs */
 export function sigDbStream(file: string): Readable {
-	return isCompressed(file) ? decompressStream(file) : fs.createReadStream(file);
+	return isCompressedExt(file) ? decompressStream(file) : fs.createReadStream(file);
 }
 
 /**
@@ -113,7 +110,7 @@ export function moveIntoPlace(tmp: string, target: string): void {
 
 /** read the (small) header line of a possibly-compressed bundle without decompressing the whole thing */
 export async function readHeaderOf(source: string): Promise<Record<string, unknown> | undefined> {
-	if(!isCompressed(source)) {
+	if(!isCompressedExt(source)) {
 		const fd = fs.openSync(source, 'r');
 		try {
 			const buf = Buffer.allocUnsafe(65536);
@@ -237,7 +234,7 @@ function commitPlain(source: string, tmp: string, plain: string, idx: string, op
  * supplied by the caller (e.g. embedded in a manifest) so no separate `.idx` file needs to ship.
  */
 export async function ensurePlain(source: string, opts: EnsureOptions = {}): Promise<string> {
-	if(!isCompressed(source)) {
+	if(!isCompressedExt(source)) {
 		return source;
 	}
 	let hash = opts.hash;
@@ -265,7 +262,7 @@ export async function ensurePlain(source: string, opts: EnsureOptions = {}): Pro
 export interface EnsurePlainSyncOptions extends EnsureOptions { hash: string }
 /** synchronous {@link ensurePlain} (blocking decompression); the supplied `hash` keys the decompress cache */
 export function ensurePlainSync(source: string, opts: EnsurePlainSyncOptions): string {
-	if(!isCompressed(source)) {
+	if(!isCompressedExt(source)) {
 		return source;
 	}
 	const { plain, idx } = cachePaths(opts.hash, opts.cacheDir);

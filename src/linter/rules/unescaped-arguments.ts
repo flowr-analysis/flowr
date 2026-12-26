@@ -22,7 +22,7 @@ import {
 	InputTraceType,
 	InputType
 } from '../../queries/catalog/input-sources-query/simple-input-classifier';
-import { DfEdge, EdgeType } from '../../dataflow/graph/edge';
+import { EdgeType } from '../../dataflow/graph/edge';
 import { RConstant, RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { RSymbol } from '../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
@@ -62,9 +62,6 @@ export enum UnescapedArgumentCategory {
 	/** Functions generating/running JavaScript code, e.g. `shinyjs::runjs` */
 	JavaScript = 'javascript'
 }
-
-/** how many vertices {@link readsParameter} may visit before it gives up on finding one */
-const ParameterSearchLimit = 256;
 
 /** Maximum depth to descent to find unescaped part of argument */
 const MaxDescentDepth = 5;
@@ -290,29 +287,15 @@ function mapInputSourceToArgs(call: DataflowGraphVertexFunctionCall, sources: In
  * nothing here: the function escapes its parameter, and it is one call away from being handed anything at all.
  */
 function readsParameter(graph: DataflowGraph, start: NodeId, sanitizers: ReadonlySet<BrandedIdentifier>): boolean {
-	const seen = new Set<NodeId>([start]);
-	const queue = [start];
-	for(let id; (id = queue.pop()) !== undefined;) {
-		if(RRole.isParameterName(id, graph.idMap)) {
-			return true;
-		}
-		const vertex = graph.getVertex(id);
+	return Dataflow.reachable(graph, start, {
+		/* only what the value is built from, never the calls it is an argument of */
+		follow: EdgeType.Reads | EdgeType.DefinedBy | EdgeType.Returns,
 		/* what a sanitizer hands back is escaped, whatever it read to get there */
-		if(DfgVertex.isFunctionCall(vertex) && sanitizers.has(Identifier.getName(vertex.name))) {
-			continue;
+		stopAt: id => {
+			const vertex = graph.getVertex(id);
+			return DfgVertex.isFunctionCall(vertex) && sanitizers.has(Identifier.getName(vertex.name));
 		}
-		if(seen.size > ParameterSearchLimit) {
-			return false;
-		}
-		for(const [to, edge] of graph.edgesFrom(id)) {
-			/* only what the value is built from, never the calls it is an argument of */
-			if(!seen.has(to) && DfEdge.includesType(edge, EdgeType.Reads | EdgeType.DefinedBy | EdgeType.Returns)) {
-				seen.add(to);
-				queue.push(to);
-			}
-		}
-	}
-	return false;
+	}).values().some(id => RRole.isParameterName(id, graph.idMap));
 }
 
 function isAcceptedInput(source: InputSource, config: UnescapedArgumentsConfig): boolean {

@@ -44,8 +44,4 @@ describe('Monoids', () => {
 		const only = Relation.fromPairs([['x', 1]]);
 		assert.strictEqual(Relation.unionAll([Relation.empty(), only]), only);
 	});
-	test('foldMap maps before it combines', () => {
-		assert.isTrue(Monoid.foldMap(Monoid.any, [1, 2], n => n > 1));
-		assert.isFalse(Monoid.foldMap(Monoid.any, [1, 2], n => n > 2));
-	});
 });

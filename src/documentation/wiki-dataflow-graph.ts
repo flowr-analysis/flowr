@@ -265,10 +265,7 @@ ${
 			guard(callInfo !== undefined, () => `Could not find call vertex for ${code}`);
 			const [callId, callVert] = callInfo as [NodeId, DataflowGraphVertexFunctionCall];
 			const inverseMapReferenceTypes = Object.fromEntries(enumMembers(ReferenceType).map(([name, value]) => [value, name]));
-			const identifierType = getTypesFromFolder({
-				files:       [path.resolve('./src/dataflow/environments/identifier.ts')],
-				inlineTypes: ['ControlDependency']
-			});
+			const identifierType = getTypesFromFolder({ files: [path.resolve('./src/dataflow/environments/identifier.ts')] });
 			return `
 To get a better understanding, let's look at a simple function call without any known call target, like \`${code}\`:
 

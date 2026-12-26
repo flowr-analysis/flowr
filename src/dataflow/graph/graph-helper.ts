@@ -3,7 +3,6 @@ import type { GenericDiffConfiguration } from '../../util/diff';
 import { diffDataflowGraph } from './diff-dataflow-graph';
 import { DataflowGraph, UnknownSideEffect } from './graph';
 import { AmbientAccess } from './ambient-access';
-import type { REnvironmentInformation } from '../environments/environment';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
 import type { AstIdMap } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { guard } from '../../util/assert';
@@ -11,12 +10,12 @@ import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { SlicingCriterion } from '../../slicing/criterion/parse';
 import { DfEdge, EdgeType } from './edge';
 import { DefaultMap } from '../../util/collections/defaultmap';
-import { type DataflowGraphVertexFunctionDefinition, DfgVertex } from './vertex';
+import { type DataflowGraphVertexFunctionDefinition, type DataflowGraphVertexInfo, DfgVertex } from './vertex';
 
 /** what {@link GraphHelper.reachable} follows and where it stops */
 export interface ReachOptions {
-	/** the edge types to follow, every edge when left out */
-	readonly follow?:   number;
+	/** the edge types to follow, for each vertex if it is a function, every edge when left out */
+	readonly follow?:   number | ((vertex: DataflowGraphVertexInfo) => number);
 	/** the only ids the walk may enter, e.g. the ids of one function definition */
 	readonly consider?: ReadonlySet<NodeId>;
 	/** whether the control dependencies of a vertex count as edges of their own */
@@ -43,19 +42,6 @@ export const GraphHelper = {
 		diffDataflowGraph(ctx);
 		return ctx.report;
 	},
-	/** Inverts the given dataflow graph by reversing all edges. */
-	invertGraph<G extends DataflowGraph>(this: void, graph: G, cleanEnv: REnvironmentInformation): G {
-		const invertedGraph = new DataflowGraph(graph.idMap);
-		for(const [, v] of graph.vertices(true)) {
-			invertedGraph.addVertex(v, cleanEnv);
-		}
-		for(const [from, targets] of graph.edges()) {
-			for(const [to, { types }] of targets) {
-				invertedGraph.addEdge(to, from, types);
-			}
-		}
-		return invertedGraph as G;
-	},
 	/** Resolves the dataflow graph ids from slicing criterion form to ids. */
 	resolveGraphCriteria<G extends DataflowGraph>(graph: G, ctx: ReadOnlyFlowrAnalyzerContext, idMap?: AstIdMap): G {
 		const resolveMap = idMap ?? graph.idMap;
@@ -81,7 +67,8 @@ export const GraphHelper = {
 		for(const [id, vertex] of graph.vertices(true)) {
 			resultGraph.addVertex({
 				...vertex,
-				id: resolve(id),
+				id:  resolve(id),
+				cds: vertex.cds?.map(cd => ({ ...cd, id: resolve(cd.id) })),
 				...(vertex.link ? { link: { ...vertex.link, origin: vertex.link.origin.map(resolve) } } : {})
 			}, ctx.env.makeCleanEnv(), roots.has(id));
 		}
@@ -142,8 +129,9 @@ export const GraphHelper = {
 			if(vertex === undefined || stopAt?.(current)) {
 				continue;
 			}
+			const followed = typeof follow === 'function' ? follow(vertex[0]) : follow;
 			for(const [to, types] of vertex[1]) {
-				if(follow === undefined || DfEdge.includesType(types, follow)) {
+				if(followed === undefined || DfEdge.includesType(types, followed)) {
 					pending.push(to);
 				}
 			}

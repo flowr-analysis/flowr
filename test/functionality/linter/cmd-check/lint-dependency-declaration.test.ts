@@ -106,6 +106,7 @@ describe('flowR linter', withTreeSitter(parser => {
 			assertLinterPackage('requireNamespace in a vignette chunk', parser, 'f <- function() 1', rule, [
 				{ kind: 'undeclared-in-vignettes', package: 'ggplot2', loc: [5, 1, 5, 1, '/pkg/vignettes/intro.Rmd'] }
 			], f('', { 'vignettes/intro.Rmd': '---\ntitle: x\n---\n```{r}\nif(requireNamespace("ggplot2")) 1\n```\nText mentioning library(foo)' }));
+			assertLinterPackage('chunks not evaluated by an option comment', parser, 'f <- function() 1', rule, [], f('', { 'vignettes/intro.Rmd': '```{r}\n#| echo: true\n#| eval: false\nlibrary(notdeclared)\n```\n' }));
 			assertLinterPackage('chunks that are not evaluated', parser, 'f <- function() 1', rule, [], f('', { 'vignettes/intro.Rmd': '```{r, eval = FALSE}\nlibrary(ggplot2)\n```' }));
 			assertLinterPackage('Sweave vignette', parser, 'f <- function() 1', rule, [{ kind: 'undeclared-in-vignettes', package: 'lattice' }], f('', { 'vignettes/a.Rnw': '\\documentclass{article}\n<<setup>>=\nlibrary(lattice)\n@\n' }));
 			assertLinterPackage('vignette engine and depends', parser, 'f <- function() 1', rule, [

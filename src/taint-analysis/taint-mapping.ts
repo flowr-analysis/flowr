@@ -3,6 +3,7 @@ import type { FunctionParameterLocation } from '../abstract-interpretation/data-
 import type { ArgProps, FnSig } from '../dataflow/environments/built-in-props';
 import { type BrandedIdentifier, Identifier } from '../dataflow/environments/identifier';
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { getOrSet } from '../util/collections/defaultmap';
 
 export class TaintMapper<Domain extends AnyAbstractDomain> {
 	public readonly mapper: TaintMappingInternal<Domain>[] = [];
@@ -15,13 +16,7 @@ export class TaintMapper<Domain extends AnyAbstractDomain> {
 
 	private add(mapping: TaintMappingInternal<Domain>): void {
 		this.mapper.push(mapping);
-		const name = Identifier.getName(mapping.identifier);
-		const named = this.byName.get(name);
-		if(named === undefined) {
-			this.byName.set(name, [mapping]);
-		} else {
-			named.push(mapping);
-		}
+		getOrSet(this.byName, Identifier.getName(mapping.identifier), () => []).push(mapping);
 	}
 
 	/** Add one or more taint mapping rules to the mapper */
@@ -34,12 +29,10 @@ export class TaintMapper<Domain extends AnyAbstractDomain> {
 	 * If a mapping for the same function call and {@link TaintRole} already exists, it is skipped.
 	 */
 	public pushMappingIfNotExists(rules: TaintMapping<Domain>[]) {
-		const internalRules = this.mapRulesToInternal(rules);
-		for(const rule of internalRules) {
-			if(this.hasMappingForRole(rule)) {
-				continue;
+		for(const rule of this.mapRulesToInternal(rules)) {
+			if(!this.getMappings(rule.identifier).some(i => i.role === rule.role)) {
+				this.add(rule);
 			}
-			this.add(rule);
 		}
 	}
 
@@ -56,10 +49,6 @@ export class TaintMapper<Domain extends AnyAbstractDomain> {
 	/** Create a new, independent mapper containing the same taint mappings */
 	public clone(): TaintMapper<Domain> {
 		return new TaintMapper<Domain>(this.mapper);
-	}
-
-	private hasMappingForRole(rule: TaintMappingInternal<Domain>): boolean {
-		return this.getMappings(rule.identifier).some(i => i.role === rule.role);
 	}
 
 	private mapRulesToInternal(rules: TaintMapping<Domain>[]): TaintMappingInternal<Domain>[] {

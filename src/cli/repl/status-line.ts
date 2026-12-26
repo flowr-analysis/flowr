@@ -118,6 +118,9 @@ export const StatusLine = {
 				shown = false;
 			}
 		}
+		const clearBefore = (write: (msg: string) => void) => (msg: string) => {
+			clear(); write(msg);
+		};
 		/** What passed since the last report belongs to the phase it announced. */
 		function account(now: number) {
 			if(lastPhase !== undefined) {
@@ -149,14 +152,8 @@ export const StatusLine = {
 			},
 			wrap: output => ({
 				...output,
-				stdout: msg => {
-					clear();
-					output.stdout(msg);
-				},
-				stderr: msg => {
-					clear();
-					output.stderr(msg);
-				}
+				stdout: clearBefore(msg => output.stdout(msg)),
+				stderr: clearBefore(msg => output.stderr(msg))
 			}),
 			clear,
 			overview() {

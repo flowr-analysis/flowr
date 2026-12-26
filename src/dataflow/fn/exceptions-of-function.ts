@@ -31,8 +31,10 @@ export function catches(vertex: DataflowGraphVertexArgument | undefined, graph: 
 	if(!DfgVertex.isFunctionCall(vertex) || !DfgVertex.hasOrigin(vertex, BuiltInProcName.Try)) {
 		return false;
 	}
-	const sig = info(vertex.name)?.sig;
-	if(sig === undefined || !sig.some(([, props]) => (props & ArgProp.Callee) !== 0)) {
+	const { sig, aborts } = info(vertex.name) ?? {};
+	if(aborts === false) {
+		return false;
+	} else if(sig === undefined || !sig.some(([, props]) => (props & ArgProp.Callee) !== 0)) {
 		return true;
 	}
 	const node = graph.idMap?.get(vertex.id);
@@ -43,7 +45,7 @@ export function catches(vertex: DataflowGraphVertexArgument | undefined, graph: 
 const Block: BrandedIdentifier = 'expr';
 
 /** Whether the call is written in the block of a construct catching what it raises, which keeps an error its callee raises from reaching the function around it. */
-function guarded(id: NodeId, graph: CallGraph, info: BuiltInLookup): boolean {
+export function guarded(id: NodeId, graph: Pick<DataflowGraph, 'getVertex' | 'idMap'>, info: BuiltInLookup): boolean {
 	const idMap = graph.idMap;
 	let node = idMap?.get(id);
 	while(idMap !== undefined && node !== undefined && !RFunctionDefinition.is(node)) {

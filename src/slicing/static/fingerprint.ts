@@ -1,8 +1,9 @@
 import objectHash from 'object-hash';
-import { Environment, type REnvironmentInformation, isDefaultBuiltInEnvironment } from '../../dataflow/environments/environment';
-import type { IdentifierDefinition } from '../../dataflow/environments/identifier';
+import { Environment, REnvironment, type REnvironmentInformation, isDefaultBuiltInEnvironment } from '../../dataflow/environments/environment';
+import type { BrandedIdentifier, IdentifierDefinition } from '../../dataflow/environments/identifier';
 import { Frame, type MemoryView } from '../../dataflow/environments/frame-memory';
 import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { getOrSet, memoize } from '../../util/collections/defaultmap';
 
 export type Fingerprint = string;
 
@@ -56,38 +57,56 @@ function memoryHash(memory: MemoryView): Fingerprint {
 		/* an attached package's exports: hashing what they bind would build a definition for every one of them */
 		hash = digest([lazy.origin, ...lazy.keys()]);
 	} else {
-		const entries: string[] = [];
-		for(const [name, definitions] of memory) {
-			entries.push(`${String(name)}=${definitions.map(definitionHash).join(',')}`);
-		}
-		entries.sort();
-		hash = digest(entries);
+		hash = digest(bindingsOf(memory));
 	}
 	memoryHashes.set(memory, hash);
 	return hash;
 }
 
-function frameHash(frame: Environment): Fingerprint {
-	let hash = frameHashes.get(frame);
-	if(hash === undefined) {
-		hash = digest([frame.n, frame.t, frame.closure, frame.globalEnv === true, memoryHash(frame.memory)]);
-		frameHashes.set(frame, hash);
+function bindingsOf(memory: MemoryView, names?: ReadonlySet<BrandedIdentifier>): string[] {
+	const entries: string[] = [];
+	for(const [name, definitions] of memory) {
+		if(names === undefined || names.has(name)) {
+			entries.push(`${String(name)}=${definitions.map(definitionHash).join(',')}`);
+		}
 	}
-	return hash;
+	return entries.sort();
+}
+
+function frameHash(frame: Environment): Fingerprint {
+	return getOrSet(frameHashes, frame, () => digest([frame.n, frame.t, frame.closure, frame.globalEnv === true, memoryHash(frame.memory)]));
 }
 
 /**
  * Calculate a fingerprint for the given R environment information
  * @see {@link fingerprint}
  */
-export function envFingerprint(env: REnvironmentInformation): Fingerprint {
+export function envFingerprint(env: REnvironmentInformation, hashOf: (frame: Environment) => Fingerprint = frameHash): Fingerprint {
 	const parts: Fingerprint[] = [String(env.level)];
 	let frame: Environment | undefined = env.current;
 	while(frame !== undefined && !frame.builtInEnv) {
-		parts.push(frameHash(frame));
+		parts.push(hashOf(frame));
 		frame = frame.parent;
 	}
 	return parts.join('|');
+}
+
+/** {@link envFingerprint} over the looked-up `names` only, caching hashes while the returned function is kept. */
+export function envFingerprintFor(names: ReadonlySet<BrandedIdentifier>): (env: REnvironmentInformation) => Fingerprint {
+	const bindings = memoize((memory: MemoryView) => bindingsOf(memory, names));
+	const hashOf = memoize((frame: Environment) => frame.memory instanceof Frame && frame.memory.lazy() !== undefined ? frameHash(frame)
+		: digest([frame.n, frame.t, frame.closure, frame.globalEnv === true, bindings(frame.memory)]));
+	return env => {
+		const attached: Fingerprint[] = [];
+		for(const frame of REnvironment.frames(env.current)) {
+			if(frame.t !== undefined) {
+				attached.push(hashOf(frame));
+			} else if(bindings(frame.memory).length > 0) {
+				return envFingerprint(env, hashOf);
+			}
+		}
+		return attached.join('|');
+	};
 }
 
 /**

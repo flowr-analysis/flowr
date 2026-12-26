@@ -86,11 +86,6 @@ function calibrationValue(measurement: SummarizedMeasurement): number {
 
 const SigDbPrefix = 'signature database';
 
-/** bytes to KiB */
-function kib(bytes: number): number {
-	return bytes / 1024;
-}
-
 /**
  * What the signature database of the benchmarked release carries. It describes the machine, not a single
  * measurement, so it is counted here, once, after every measured phase, and a machine without a mounted
@@ -108,7 +103,7 @@ function signatureDatabaseEntries(counts: SigDbCounts | undefined): BenchmarkGra
 	}
 	function bytes(name: string, value: number | undefined) {
 		if(typeof value === 'number') {
-			data.push({ name: `${SigDbPrefix} ${name}`, unit: 'KiB', value: kib(value) });
+			data.push({ name: `${SigDbPrefix} ${name}`, unit: 'KiB', value: value / 1024 });
 		}
 	}
 	count('bundles', counts.bundles);
@@ -272,24 +267,14 @@ export async function writeGraphOutput(ultimate: UltimateSlicerStats, outputGrap
 		['reduction (lines)', ultimate.reduction.numberOfLines],
 		['reduction (dataflow vertices)', ultimate.reduction.numberOfDataflowNodes],
 		['reduction no fluff (characters)', ultimate.reductionNoFluff.numberOfCharacters],
-		['reduction no fluff (normalized tokens)', ultimate.reductionNoFluff.numberOfNormalizedTokens]
+		['reduction no fluff (normalized tokens)', ultimate.reductionNoFluff.numberOfNormalizedTokens],
+		['reduction (characters)', ultimate.reduction.numberOfCharacters],
+		['reduction (normalized tokens)', ultimate.reduction.numberOfNormalizedTokens]
 	] as const) {
 		if(measurement) {
 			data.push({ name, unit: '#', value: plotValue(measurement), extra: plotExtra(measurement, 4) });
 		}
 	}
-	data.push({
-		name:  'reduction (characters)',
-		unit:  '#',
-		value: plotValue(ultimate.reduction.numberOfCharacters),
-		extra: plotExtra(ultimate.reduction.numberOfCharacters, 4)
-	});
-	data.push({
-		name:  'reduction (normalized tokens)',
-		unit:  '#',
-		value: plotValue(ultimate.reduction.numberOfNormalizedTokens),
-		extra: plotExtra(ultimate.reduction.numberOfNormalizedTokens, 4)
-	});
 	if(ultimate.controlFlow) {
 		data.push({
 			name:  'memory (cfg-graph)',

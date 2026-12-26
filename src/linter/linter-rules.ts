@@ -50,6 +50,7 @@ import { INTERACTIVE_FUNCTIONS } from './rules/interactive-functions';
 import { CODE_CLONES } from './rules/code-clones';
 import { AUTOLOAD_FILES } from './rules/autoload-files';
 import { CALL_CONTRACTS } from './rules/call-contracts';
+import { PACKAGE_VERSION } from './rules/package-version';
 import { lateBound } from '../util/objects';
 
 /**
@@ -106,7 +107,8 @@ export const LintingRules = lateBound(() => ({
 	'interactive-functions':           INTERACTIVE_FUNCTIONS,
 	'autoload-files':                  AUTOLOAD_FILES,
 	'notebook-cell-order':             NOTEBOOK_CELL_ORDER,
-	'project-entry-point':             PROJECT_ENTRY_POINT
+	'project-entry-point':             PROJECT_ENTRY_POINT,
+	'package-version':                 PACKAGE_VERSION
 } as const));
 
 export type LintingRuleNames = keyof typeof LintingRules;

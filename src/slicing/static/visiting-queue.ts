@@ -9,7 +9,8 @@ import { slicerLogger } from '../slicer-logger';
 
 const enum SeenAs {
 	Normal     = 1,
-	SideEffect = 2
+	SideEffect = 2,
+	Control    = 4
 }
 
 export class VisitingQueue {
@@ -47,8 +48,9 @@ export class VisitingQueue {
 	 * @param env                - the environment the node is traversed in
 	 * @param envFingerprint     - the fingerprint of the environment
 	 * @param onlyForSideEffects - whether the node is only used for its side effects
+	 * @param onlyForControl     - whether the node is only used for what it decides
 	 */
-	public add(target: NodeId, env: REnvironmentInformation, envFingerprint: string, onlyForSideEffects: boolean): void {
+	public add(target: NodeId, env: REnvironmentInformation, envFingerprint: string, onlyForSideEffects: boolean, onlyForControl = false): void {
 		/* a built-in without a vertex is R's own definition (`x <- 1` reads `built-in:<-`), a dead end the traversal
 		 * would drop right back out of, so it only ever widened the result */
 		if(NodeId.isBuiltIn(target) && this.graph?.hasVertex(target) === false) {
@@ -65,7 +67,7 @@ export class VisitingQueue {
 		}
 
 		/* we do not include the in call part in the fingerprint as it is 'deterministic' from the source position */
-		const seenAs = onlyForSideEffects ? SeenAs.SideEffect : SeenAs.Normal;
+		const seenAs = onlyForSideEffects ? SeenAs.SideEffect : onlyForControl ? SeenAs.Control : SeenAs.Normal;
 		let seenIn = this.seen.get(target);
 		if(seenIn === undefined) {
 			seenIn = new Map();
@@ -87,7 +89,7 @@ export class VisitingQueue {
 			}
 		}
 		this.idThreshold.set(target, idCounter + 1);
-		this.queue.push({ id: target, baseEnvironment: env, envFingerprint, onlyForSideEffects });
+		this.queue.push({ id: target, baseEnvironment: env, envFingerprint, onlyForSideEffects, onlyForControl });
 	}
 
 	public next(): NodeToSlice {

@@ -1,6 +1,7 @@
 import { type DataflowProcessorInformation, processDataflowFor } from '../../../../processor';
 import type { FnSig } from '../../../../environments/built-in-props';
 import { FunctionSemantics } from '../../../../fn/function-semantics';
+import { hooksUnder } from '../../../../hooks';
 import { type ExitPoint, type DataflowInformation, ExitPointType, withCds } from '../../../../info';
 import { processAllArguments } from './common';
 import { EnvironmentLookups } from './built-in/built-in-envir-utils';
@@ -20,6 +21,7 @@ import { ControlFlow } from '../../../control-flow';
 import { Ternary } from '../../../../../util/logic';
 import { isNotUndefined } from '../../../../../util/assert';
 import { dataflowLogger } from '../../../../logger';
+import { lazyLog } from '../../../../../util/log';
 import { type FunctionOriginInformation, VertexType } from '../../../../graph/vertex';
 import { handleUnknownSideEffect } from '../../../../graph/unknown-side-effect';
 import { BuiltInProcName } from '../../../../environments/built-in-proc-name';
@@ -127,6 +129,15 @@ function markArgument(graph: DataflowGraph, rootId: NodeId, arg: DataflowInforma
 	}
 }
 
+/** Warns about a built-in call of an unexpected shape and processes it like any other function call */
+export function processAsDefault<OtherInfo>(
+	call:    Pick<ProcessKnownFunctionCallInput<OtherInfo>, 'name' | 'args' | 'rootId' | 'data'>,
+	warning: () => string
+): DataflowInformation {
+	lazyLog(dataflowLogger, 'warn', warning);
+	return processKnownFunctionCall({ ...call, origin: 'default' }).information;
+}
+
 /** The main processor for function calls for which we know the target but need not add any specific handling. */
 export function processKnownFunctionCall<OtherInfo>(
 	{ name, args, rootId, data, reverseOrder = false, markAsNSE = undefined, sig, promises, patchData, hasUnknownSideEffect, origin, nonFunction, customControlFlow, alternativeArgsFrom, keepArgumentGraphs }: ProcessKnownFunctionCallInput<OtherInfo>,
@@ -135,7 +146,8 @@ export function processKnownFunctionCall<OtherInfo>(
 	const finalGraph = new DataflowGraph(data.completeAst.idMap);
 	const functionCallName = name.content;
 	const processArgs = reverseOrder ? args.toReversed() : args;
-	const forced = FunctionSemantics.call.signature.forced(sig, processArgs.length);
+	const argNames = sig === undefined ? [] : processArgs.map(RArgument.getName);
+	const forced = FunctionSemantics.call.signature.forced(sig, argNames);
 
 	const {
 		finalEnv,
@@ -181,7 +193,7 @@ export function processKnownFunctionCall<OtherInfo>(
 	/* each argument is a promise, and how surely the call forces it decides what a jump within it does */
 	let exitPoints: ExitPoint[] | undefined = undefined;
 	/* what a function flowR does not know here forces is up to its body, see `FunctionSemantics.settleJumpsInPromises` */
-	const forcing = origin === 'default' ? undefined : FunctionSemantics.call.signature.forcing(sig, processArgs.length);
+	const forcing = origin === 'default' ? undefined : FunctionSemantics.call.signature.forcing(sig, argNames);
 	/* exactly one alternative runs when a string selects among them with a default arm, a number past the arms picks none */
 	const selector = alternativeArgsFrom === undefined ? undefined : processArgs[alternativeArgsFrom - 1];
 	const hasDefaultArm = RString.is(RArgument.valueOf(selector)) && processArgs.slice(alternativeArgsFrom).some(RArgument.isUnnamed);
@@ -223,11 +235,11 @@ export function processKnownFunctionCall<OtherInfo>(
 			/* we do not keep the argument out as it has been linked by the function */
 			out:               functionName.out,
 			graph:             finalGraph,
-			environment:       kill ? applyKills(finalEnv, kill) : finalEnv,
+			environment:       applyKills(finalEnv, kill),
 			entryPoint:        rootId,
 			cfgEntry:          cfgEntry === rootId ? undefined : cfgEntry,
 			exitPoints:        exitPoints ?? [{ nodeId: rootId, type: ExitPointType.Default, cds: data.cds }],
-			hooks:             functionName.hooks,
+			hooks:             functionName.hooks.concat(processedArguments.flatMap((p, i) => p === undefined || forcing?.[i] === Ternary.Always ? p?.hooks ?? [] : hooksUnder(p.hooks, [{ id: rootId, when: true }]))),
 			kill
 		},
 		callArgs,

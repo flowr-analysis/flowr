@@ -5,7 +5,8 @@ import type { DataflowProcessorInformation } from '../../processor';
 import type { ResolveInfo, ResolveResult } from './alias-tracking';
 import { soleValue, valueSetGuard } from '../values/general';
 import { collectStrings } from '../values/string/string-constants';
-import { isValue, type Value, type ValueSet } from '../values/r-value';
+import { isValue, RValue, type Value, type ValueSet } from '../values/r-value';
+import { isNotUndefined } from '../../../util/assert';
 
 /** The node to resolve, given either by id or directly. */
 type Target = NodeId | RNodeWithParent | undefined;
@@ -56,14 +57,7 @@ export const NodeValue = {
 	},
 	/** The strings the node may hold, dropping every value that is not one (in contrast to {@link NodeValue.stringsOf}, which gives up on them). */
 	knownStringsOf<OtherInfo>(this: void, id: Target, against: Against<OtherInfo>, overrides?: Partial<ResolveInfo>): string[] {
-		const resolved = valueSetGuard(Resolve.toValue(id, infoOf(against, overrides)));
-		const strings: string[] = [];
-		for(const element of resolved?.elements ?? []) {
-			if(element.type === 'string' && isValue(element.value)) {
-				strings.push(element.value.str);
-			}
-		}
-		return strings;
+		return valueSetGuard(Resolve.toValue(id, infoOf(against, overrides)))?.elements.map(RValue.stringOf).filter(isNotUndefined) ?? [];
 	},
 	/** The single string the node resolves to, `undefined` if it is not exactly one. */
 	singleStringOf<OtherInfo>(this: void, id: Target, against: Against<OtherInfo>, overrides?: Partial<ResolveInfo>): string | undefined {

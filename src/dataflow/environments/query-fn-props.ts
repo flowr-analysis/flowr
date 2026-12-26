@@ -24,7 +24,8 @@ import { Dataflow } from '../graph/df-helper';
 import { EdgeType } from '../graph/edge';
 import type { DataflowGraph } from '../graph/graph';
 import { AttachedBasePackageSet, baseRExportOwner } from '../../util/r-base-packages';
-import { DefaultMap } from '../../util/collections/defaultmap';
+import { nonEmpty } from '../../util/objects';
+import { DefaultMap, getOrSet } from '../../util/collections/defaultmap';
 import { BoundedMap } from '../../util/collections/bounded-map';
 import { CacheScope, GlobalCaches } from '../../util/global-caches';
 import { builtInGuards, type StatedGuards } from '../fn/guards/built-in-guards';
@@ -273,11 +274,6 @@ export function fnEntry(name: Identifier, ctx: ReadOnlyFlowrAnalyzerContext, ver
 	return { pkg, qualified, entry };
 }
 
-/** The array itself, `undefined` when it holds nothing, so an empty one does not count as an answer. */
-function nonEmpty<T extends { readonly length: number }>(of: T | undefined): T | undefined {
-	return of !== undefined && of.length > 0 ? of : undefined;
-}
-
 /** The package {@link fnEntry} looks `name` up in: the one it names, else the one exporting it, without decoding its entry. */
 export function packageOfFunction(name: Identifier, ctx: ReadOnlyFlowrAnalyzerContext): BrandedNamespace | undefined {
 	const [bare, namespace] = Identifier.toArray(name);
@@ -329,10 +325,10 @@ function exportingPackage(name: BrandedIdentifier, ctx: ReadOnlyFlowrAnalyzerCon
 		?? baseRExportOwner(name);
 }
 
-/** The identifiers a definition registers, with the suffixes of a replacement spelled out. */
+/** The identifiers a definition registers, a replacement under its `<-` name. */
 export function builtInNames(definition: BuiltInDefinition): Identifier[] {
 	return definition.type !== 'replacement' ? definition.names
-		: definition.names.flatMap(n => definition.suffixes.map(s => Identifier.make(`${Identifier.getName(n)}${s}`, Identifier.getNamespace(n))));
+		: definition.names.map(n => Identifier.mapName(n, name => `${name}<-`));
 }
 
 /** One built-in as the {@link BuiltInIndex} sees it: the name it is registered under and everything flowR states about it, the {@link AmbientEffects} its tags imply included. */
@@ -363,26 +359,6 @@ function entryOfDefinition(definition: BuiltInDefinition): readonly IndexedEntry
 	const info = definedOf<BuiltInFnInfo>(withImpliedAmbient(definition.config) ?? {});
 	const foldable = definition.type === 'function' && definition.evalHandler !== undefined;
 	return builtInNames(definition).map(name => ({ ...info, name, foldable, overrides: definition.overrides }));
-}
-
-function entriesOfMemory(builtIns: BuiltIns): readonly IndexedEntry[] {
-	const out: BuiltInEntry[] = [];
-	/* the index says what flowR *knows*, not what is in scope, so the packages R does not attach on startup belong in it as much as the always-on built-ins do -- being gated changes when a name resolves, not whether flowR can answer for it */
-	/* an entry of a package R does not attach keeps the package it belongs to, `config::get` is no `get` */
-	for(const [pkg, memory] of [[undefined, builtIns.builtInMemory] as const, ...builtIns.packageMemory.entries()]) {
-		for(const [registered, definitions] of memory) {
-			for(const d of definitions) {
-				if(d.type !== ReferenceType.BuiltInFunction) {
-					continue;
-				}
-				const info: BuiltInFnInfo | undefined = d.config;
-				const namespace = (d.name === undefined ? undefined : Identifier.getNamespace(d.name)) ?? pkg;
-				const name = namespace === undefined ? d.name ?? registered : Identifier.make(registered, namespace);
-				out.push({ ...definedOf(info ?? {}), name, foldable: d.evalHandler !== undefined });
-			}
-		}
-	}
-	return out;
 }
 
 let defaultIndex: BuiltInIndex | undefined;
@@ -416,7 +392,8 @@ export class BuiltInIndex {
 	/** namespace to name to entry, so a qualified name is two lookups and no string built to ask */
 	private readonly byNamespace = new Map<BrandedNamespace, Map<BrandedIdentifier, BuiltInEntry>>();
 	private readonly cache = new Map<string, readonly Identifier[]>();
-	public readonly derived = new Map<unknown, unknown>();
+	/** what was derived from the index, by the function deriving it: weak, as one written inline is a new key each time and would keep whatever it captures */
+	public readonly derived = new WeakMap<WeakKey, unknown>();
 
 	private constructor(definitions: readonly IndexedEntry[]) {
 		const unqualified = new Map<BrandedIdentifier, BuiltInEntry>();
@@ -427,8 +404,7 @@ export class BuiltInIndex {
 			const namespace = Identifier.getNamespace(e.name);
 			let bucket = unqualified;
 			if(namespace !== undefined) {
-				bucket = this.byNamespace.get(namespace) ?? new Map<BrandedIdentifier, BuiltInEntry>();
-				this.byNamespace.set(namespace, bucket);
+				bucket = getOrSet(this.byNamespace, namespace, () => new Map<BrandedIdentifier, BuiltInEntry>());
 			}
 			const known = bucket.get(name);
 			bucket.set(name, known === undefined || e.overrides ? plainEntry(e) : mergedEntry(known, e));
@@ -456,18 +432,9 @@ export class BuiltInIndex {
 		return definitions === DefaultBuiltinConfig ? BuiltInIndex.default() : new BuiltInIndex(definitions.flatMap(entryOfDefinition));
 	}
 
-	/** The index of the built-ins an analysis registered, so a configured or overwritten built-in is what shows up. */
-	public static ofEnvironment(builtIns: BuiltIns): BuiltInIndex {
-		return new BuiltInIndex(entriesOfMemory(builtIns));
-	}
-
 	/** answers are keyed by what was asked, as every caller asks the same handful of questions over and over */
 	private cached(key: string, filter: (e: BuiltInEntry) => boolean): readonly Identifier[] {
-		let found = this.cache.get(key);
-		if(found === undefined) {
-			this.cache.set(key, found = this.entries.filter(filter).map(e => e.name));
-		}
-		return found;
+		return getOrSet(this.cache, key, () => this.entries.filter(filter).map(e => e.name));
 	}
 
 	/** Every built-in carrying at least one property of `props`, like {@link SemanticCallTag.File} for the file calls. */

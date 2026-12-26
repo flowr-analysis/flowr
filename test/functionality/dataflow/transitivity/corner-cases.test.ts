@@ -33,6 +33,7 @@ describe('Transitivity in corner cases, checked against R', withTreeSitter(parse
 		{ name: 'Vectorize wrapping', code: 'k <- 2\nf <- function(a) a * k\nvf <- Vectorize(f)\nprint(vf(1:2)[2])' },
 		{ name: 'Negate', code: 'lim <- 2\nbig <- function(v) v > lim\nprint(Filter(Negate(big), 1:4))' },
 		{ name: 'source local in function', code: 'f <- function() { source("lib.R", local = TRUE); v + 1 }\nprint(f())', files: { 'lib.R': 'v <- 9' } },
+		{ name: 'an alias of return sourced after a function is analyzed', code: 'g <- function() {\n  stats::sd(1)\n  2\n}\nsource("lib.R")\nx <- function() {\n  f(3)\n  4\n}\nprint(x())', files: { 'lib.R': 'f <- return' } },
 		{ name: 'sourced function super assigns', code: 'n <- 0\nsource("lib.R")\nup2()\nprint(n)', files: { 'lib.R': 'up <- function() n <<- 3\nup2 <- function() up()' } },
 		{ name: 'do.call with a closure argument', code: 'k <- 3\nap <- function(fn, v) fn(v)\nprint(do.call(ap, list(function(v) v * k, 2)))' },
 		{ name: 'lapply over a list of closures', code: 'k <- 4\nfs <- list(function() k)\nprint(lapply(fs, function(f) f())[[1]])' },

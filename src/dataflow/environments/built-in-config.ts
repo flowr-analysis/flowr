@@ -43,9 +43,8 @@ export interface BuiltInFunctionDefinition<BuiltInProcessor extends keyof typeof
 
 /** Define a built-in replacement (like `[` or `$`) and the processor to use. This is a convenience for manually combined replacement function calls. */
 export interface BuiltInReplacementDefinition extends BaseBuiltInDefinition {
-	readonly type:     'replacement';
-	readonly suffixes: ('<<-' | '<-')[];
-	readonly config:   BuiltInFnInfo & { readIndices: boolean, constructName?: 's7' };
+	readonly type:   'replacement';
+	readonly config: BuiltInFnInfo & { readIndices: boolean, constructName?: 's7', setsFrame?: boolean };
 }
 
 export type BuiltInDefinition<T extends keyof typeof BuiltInProcessorMapper = keyof typeof BuiltInProcessorMapper> = BuiltInConstantDefinition<unknown> | BuiltInFunctionDefinition<T> | BuiltInReplacementDefinition;

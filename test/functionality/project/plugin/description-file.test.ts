@@ -15,7 +15,7 @@ import {
 } from '../../../../src/project/plugins/package-version-plugins/flowr-analyzer-meta-description-file-plugin';
 import { FileRole, FlowrInlineTextFile } from '../../../../src/project/context/flowr-file';
 import { AuthorRole } from '../../../../src/util/r-author';
-import type { FlowrDescriptionFile } from '../../../../src/project/plugins/file-plugins/files/flowr-description-file';
+import { FlowrDescriptionFile } from '../../../../src/project/plugins/file-plugins/files/flowr-description-file';
 import { FlowrConfig } from '../../../../src/config';
 
 const DescriptionA = `Package: mypackage
@@ -222,5 +222,13 @@ describe('DESCRIPTION-file', function() {
 			// control: the exact same content without a BOM parses identically
 			assert.strictEqual(getDescContent(contextWithFile(DescriptionB)).packageName(), 'Sample');
 		});
+	});
+});
+
+describe('DESCRIPTION fields holding prose', () => {
+	test('commas separate no titles and no roles', () => {
+		const file = FlowrDescriptionFile.from(new FlowrInlineTextFile('DESCRIPTION', 'Package: p\nTitle: Read, Write\n  and Plot\nAuthor: John Doe [aut, cre], Jane Roe\n'));
+		assert.strictEqual(file.packageTitle(), 'Read, Write and Plot');
+		assert.deepStrictEqual(file.authors()?.map(a => a.name), [['John', 'Doe'], ['Jane', 'Roe']]);
 	});
 });

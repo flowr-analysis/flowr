@@ -106,7 +106,7 @@ const SigDbScopeOrder: readonly SigDbScope[] = ['full', 'current', 'base'];
 const SigDbSubDirs = ['', 'data/sigdb', 'src/data/sigdb', 'dist/src/data/sigdb'];
 
 /** a `<scope>.manifest.json`, in any of the codecs we can read */
-const ManifestFilePattern = new RegExp(`\\.manifest\\.json${CompressedExtPattern}$`);
+export const ManifestFilePattern = new RegExp(`\\.manifest\\.json${CompressedExtPattern}$`);
 /** a `<name>.sigs.ndjson` bundle, in any of the codecs we can read */
 const BundleFilePattern = new RegExp(`${SigDbExt.replace(/\./g, '\\.')}${CompressedExtPattern}$`);
 
@@ -291,7 +291,7 @@ export function defaultSigDbPaths(searchRoots?: readonly string[]): string[] {
 	// a standalone bundle is a `.sigs.ndjson` that is not a shard of a discovered manifest (`<manifest>.<shard>...`)
 	const prefixes = [...manifests.keys()].map(k => k.replace(/\.manifest\.json$/, ''));
 	function isShard(name: string): boolean {
-		const base = name.replace(new RegExp(`${SigDbExt.replace(/\./g, '\\.')}$`), '');
+		const base = name.endsWith(SigDbExt) ? name.slice(0, -SigDbExt.length) : name;
 		return prefixes.some(p => base === p || base.startsWith(p + '.'));
 	}
 	function scopeRank(name: string): number {

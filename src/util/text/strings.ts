@@ -55,30 +55,6 @@ export function withoutWhitespace(output: string): string {
 	return output.replace(/\s/g, '');
 }
 
-/** Find the longest common prefix in an array of strings */
-export function longestCommonPrefix(strings: string[]): string {
-	if(strings.length === 0) {
-		return '';
-	}
-
-	let prefix = strings[0];
-
-	for(const str of strings) {
-		if(prefix.length === 0) {
-			break;
-		}
-		let i = 0;
-		while(i < prefix.length && prefix[i] === str[i]) {
-			i++;
-		}
-		if(i !== prefix.length) {
-			prefix = prefix.slice(0, i);
-		}
-	}
-
-	return prefix;
-}
-
 /**
  * Join a list of strings, but with special handling for the last element/scenarios in which the array contains exactly two elements.
  * The goal is to create (partial) sentences like `a, b, and c` or `a and b`.

@@ -18,7 +18,7 @@ import type { ResolveInfo } from './alias-tracking';
 import { accessKeyOf, asOneValue, listElementOf } from './resolve';
 
 /** The replacement functions whose effect on a list the value solver knows. */
-const ElementReplacements: ReadonlySet<string> = new Set(['$<-', '$<<-', '[[<-', '[[<<-']);
+const ElementReplacements: ReadonlySet<string> = new Set(['$<-', '[[<-']);
 /** what a replacement reads its old value by, which a loop links the replacement to as well */
 const ElementAccesses: ReadonlySet<string> = new Set(['$', '[[']);
 

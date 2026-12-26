@@ -6,6 +6,7 @@ import type { CommonSlicerMeasurements, ElapsedTime, PerSliceMeasurements, Slice
 import type { Reduction, SummarizedPerSliceStats, SummarizedSlicerStats, TimePerToken, UltimateSlicerStats } from '../summarizer/data';
 import { guard } from '../../util/assert';
 import type { SummarizedMeasurement } from '../../util/summarizer';
+import { roundToDecimals } from '../../util/numbers';
 
 const padSize = 15;
 
@@ -41,29 +42,17 @@ function print<K>(measurements: Map<K, ElapsedTime>, key: K) {
 }
 
 function formatSummarizedTimeMeasure(measure: SummarizedMeasurement | undefined) {
-	if(measure === undefined) {
-		return '??';
-	}
-	return `${formatNanoseconds(measure.min)} - ${formatNanoseconds(measure.max)} (median: ${formatNanoseconds(measure.median)}, mean: ${formatNanoseconds(measure.mean)}, std: ${formatNanoseconds(measure.std)})`;
-}
-
-function roundTo(num: number, digits = 4): number {
-	const factor = Math.pow(10, digits);
-	return Math.round(num * factor) / factor;
+	return formatSummarizedMeasure(measure, formatNanoseconds);
 }
 
 function asPercentage(num: number): string {
 	if(isNaN(num)) {
 		return '??%';
 	}
-	return pad(`${roundTo(num * 100, 3)}%`);
+	return pad(`${roundToDecimals(num * 100, 3)}%`);
 }
 
-function asFloat(num: number): string {
-	return pad(roundTo(num));
-}
-
-function formatSummarizedMeasure(measure: SummarizedMeasurement | undefined, fmt: (num: number) => string = asFloat) {
+function formatSummarizedMeasure(measure: SummarizedMeasurement | undefined, fmt: (num: number) => string = num => pad(roundToDecimals(num, 4))) {
 	if(measure === undefined) {
 		return '??';
 	}

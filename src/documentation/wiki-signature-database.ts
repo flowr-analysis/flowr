@@ -6,8 +6,8 @@ import { RemoteFlowrFilePathBaseRef } from './doc-util/doc-files';
 import { SigDatabase, SigDatabaseSet, type PackageSignatureSource } from '../project/sigdb/reader';
 import { type FnProp, SigDbSchema } from '../project/sigdb/schema';
 import type { ArgProp } from '../dataflow/environments/built-in-props';
-import { defaultSigDbPath, defaultSigDbPaths, readManifestFile, type SigDbShardRef } from '../project/sigdb/manifest';
-import { CompressedExtPattern, decompressSyncFor } from '../project/sigdb/codec';
+import { defaultSigDbPath, defaultSigDbPaths, ManifestFilePattern, readManifestFile, type SigDbShardRef } from '../project/sigdb/manifest';
+import { decompressSyncFor } from '../project/sigdb/codec';
 import { DefaultAssumedRVersion } from '../config';
 import { FlowrAnalyzerPackageVersionsSigDbPlugin } from '../project/plugins/package-version-plugins/flowr-analyzer-package-versions-sigdb-plugin';
 import { FlowrAnalyzerBuilder } from '../project/flowr-analyzer-builder';
@@ -167,7 +167,7 @@ function measureLoad(file: string): number | undefined {
  * without generated data).
  */
 function bundledDatabaseTable(): string | undefined {
-	const manifestPaths = defaultSigDbPaths().filter(p => new RegExp(`\\.manifest\\.json${CompressedExtPattern}$`).test(p));
+	const manifestPaths = defaultSigDbPaths().filter(p => ManifestFilePattern.test(p));
 	if(manifestPaths.length === 0) {
 		return undefined;
 	}

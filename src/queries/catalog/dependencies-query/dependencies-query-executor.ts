@@ -9,11 +9,11 @@ import { Identifier, PkgName, type BrandedIdentifier, type BrandedNamespace } fr
 import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { type DataflowGraph, FunctionArgument } from '../../../dataflow/graph/graph';
 import { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { DfEdge, EdgeType } from '../../../dataflow/graph/edge';
+import { EdgeType } from '../../../dataflow/graph/edge';
 import type { BasicQueryData } from '../../base-query-format';
 import { metaSince } from '../../query-meta';
 import { compactRecord } from '../../../util/objects';
-import { type DependencyInfoLinkAttachedInfo, DependencyInfoLinkConstraint, type FunctionInfo } from './function-info/function-info';
+import { type DependencyInfoLinkAttachedInfo, DependencyInfoLinkConstraint, type FunctionInfo, type FunctionArgInfo } from './function-info/function-info';
 import { CallTargets } from '../call-context-query/identify-link-to-last-call-relation';
 import { getArgumentStringValue, type OpenedResources } from '../../../dataflow/eval/resolve/resolve-argument';
 import type { DataflowInformation } from '../../../dataflow/info';
@@ -141,9 +141,7 @@ function callSitesOf(found: readonly DependencyInfo[], graph: DataflowGraph, ast
 			if(!DfgVertex.isFunctionCall(vertex)) {
 				continue;
 			}
-			const context = () => {
-				return new Map(chain.context).set(definition, call);
-			};
+			const context = () => new Map(chain.context).set(definition, call);
 			const asked = ask?.(context());
 			const values = asked?.length ? asked : sole.length === 1 ? sole : [undefined];
 			const sites = uniqueArray(values).filter(v => !known.has(key(call, v)) && !known.has(key(call, v, chain.root))).map((value): DependencyInfo => {
@@ -179,16 +177,6 @@ export interface QueryRun {
 /** the values the entries of a call get when the functions around it are resolved for the calls the context names */
 type Revalue = (callContext: CallContext) => readonly string[] | undefined;
 
-/** whether the call may reach a function definition of the code, whose formals differ from call to call */
-function callsDefinition(dfg: DataflowGraph, id: NodeId): boolean {
-	for(const [target, edge] of dfg.edgesFrom(id)) {
-		if(DfEdge.includesType(edge, EdgeType.Calls) && !NodeId.isBuiltIn(target)) {
-			return true;
-		}
-	}
-	return false;
-}
-
 /**
  * The formals of a call (see {@link MatchArgs.formalsOf}), looked up once per function the calls reach among the
  * built-ins and the signature database, as decoding the database's entry is what makes this costly. A call that
@@ -200,7 +188,7 @@ function formalsLookup(dfg: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext): Q
 		const call = dfg.idMap?.get(vertex.id);
 		if(!RFunctionCall.is(call)) {
 			return undefined;
-		} else if(callsDefinition(dfg, vertex.id)) {
+		} else if(Dataflow.targetsOf(dfg, vertex.id, EdgeType.Calls).some(t => !NodeId.isBuiltIn(t))) {
 			return MatchArgs.formalsOf(call, dfg, ctx);
 		}
 		const key = Identifier.toString(qualified ?? Dataflow.qualify(vertex.id, dfg, false) ?? vertex.name);
@@ -334,21 +322,20 @@ function getResults(categories: Record<DependencyCategoryName, DependencyCategor
 				continue;
 			}
 			const formals = run.formals(vertex, functionName);
-			const argsIn = (callContext?: CallContext) => {
-				return getArgumentStringValue(vars, dfg, vertex, info.argIdx, info.argName, info.resolveValue, ictx, formals, callContext, run.opened);
-			};
+			const argsIn = (callContext?: CallContext) => getArgumentStringValue(vars, dfg, vertex, info.argIdx, info.argName, info.resolveValue, ictx, formals, callContext, run.opened);
 			const linkedIn = (args: ReturnType<typeof argsIn>, callContext?: CallContext) => collectValuesFromLinks(args, { dataflow, config, ctx: ictx, formals: run.formals, opened: run.opened }, linkedIds as (NodeId | { id: NodeId, info: DependencyInfoLinkAttachedInfo })[] | undefined, callContext);
 			const args = argsIn();
 			const linkedArgs = linkedIn(args);
 			const linked = linkedIds?.map(linkedId => typeof linkedId === 'object' ? linkedId.id : linkedId);
+			const valuesOf = (spec: FunctionArgInfo) => getArgumentStringValue(vars, dfg, vertex, spec.argIdx, spec.argName, spec.resolveValue, ictx, formals)
+				?.values().flatMap(v => Array.from(v)).toArray() ?? [];
 			const ignoreOnArgVal = () => {
 				if(info.ignoreIf !== 'arg-true' && info.ignoreIf !== 'arg-false') {
 					return false;
 				}
 				const margs = info.additionalArgs?.val;
 				guard(margs, 'Need additional argument val when checking for arg-true');
-				const valArgs = getArgumentStringValue(vars, dfg, vertex, margs.argIdx, margs.argName, margs.resolveValue, ictx, formals);
-				const valValues = valArgs?.values().flatMap(v => Array.from(v)).toArray() ?? [];
+				const valValues = valuesOf(margs);
 				/* ignore only if every value is the one the check asks for */
 				const ignoredValue = info.ignoreIf === 'arg-true' ? 'TRUE' : 'FALSE';
 				return valValues.length > 0 && valValues.every(v => v === ignoredValue);
@@ -372,18 +359,14 @@ function getResults(categories: Record<DependencyCategoryName, DependencyCategor
 				const margs = info.additionalArgs?.mode;
 				guard(margs, 'Need additional argument mode when checking for mode');
 				const modes = info.ignoreIf === 'mode-only-read' ? readOnlyModes : writeOnlyModes;
-				const modeArgs = getArgumentStringValue(vars, dfg, vertex, margs.argIdx, margs.argName, margs.resolveValue, ictx, formals);
-				const modeValues = modeArgs?.values().flatMap(v => Array.from(v)) ?? [];
 				/* all modes are read-only (resp. write-only), so we can ignore this */
-				if(modeValues.every(m => m && modes.has(m))) {
+				if(valuesOf(margs).every(m => m && modes.has(m))) {
 					continue;
 				}
 			} else if(ignoreOnArgVal()) {
 				continue;
 			}
-			const replaced = (value: string | undefined) => {
-				return value !== undefined && info.stringReplacements && Object.hasOwn(info.stringReplacements, value) ? info.stringReplacements[value] : value;
-			};
+			const replaced = (value: string | undefined) => value !== undefined && info.stringReplacements && Object.hasOwn(info.stringReplacements, value) ? info.stringReplacements[value] : value;
 			run.revalue.set(id, callContext => {
 				const args = argsIn(callContext);
 				const found = linkedIn(args, callContext) ?? args;

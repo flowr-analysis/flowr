@@ -196,6 +196,10 @@ export const DfEdge = {
 	isOnlyType(this: void, { types }: DfEdgeLike, only: EdgeType): boolean {
 		return types === only;
 	},
+	/** Whether the edge is only taken under a condition, and so names the control dependency it stands for. */
+	isControl(this: void, edge: DfEdge): edge is DFControlFlowEdge {
+		return DfEdge.includesType(edge, EdgeType.ControlEdge);
+	},
 	/**
 	 * Whether the edge carries nothing but control flow, i.e. it exists only because the
 	 * {@link ControlFlowGraph} is a view on the dataflow graph.

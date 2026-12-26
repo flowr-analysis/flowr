@@ -56,10 +56,10 @@ function withoutPrefix(identifier: BrandedIdentifier, ignorePrefix: string | und
 
 /** Attempts to detect the possible casing conventions used in the given identifier and returns an array ordered by likelihood of the casing convention being correct. */
 export function detectPotentialCasings(identifier: BrandedIdentifier, ignorePrefix?: string): CasingConvention[] {
-	if(identifier.trim() === '' || !containsAlpha(identifier)) {
+	identifier = withoutPrefix(identifier, ignorePrefix);
+	if(!containsAlpha(identifier)) {
 		return [];
 	}
-	identifier = withoutPrefix(identifier, ignorePrefix);
 	const upper = identifier.toUpperCase();
 	const lower = identifier.toLowerCase();
 	const isAllUpper = identifier === upper;
@@ -142,8 +142,7 @@ export function createNamingConventionQuickFixes(graph: DataflowGraph, nodeId: N
 		return undefined;
 	}
 	/* the name as it is written, which is the only text a rename may overwrite */
-	const lexeme = NodeId.recoverName(nodeId, idMap);
-	const original = lexeme === undefined ? undefined : RString.splitQuotes(lexeme).content;
+	const original = NodeId.recoverBareName(nodeId, idMap);
 	if(original === undefined || original === replacement) {
 		/* a replacement equal to what is already there is no fix at all */
 		return undefined;
@@ -188,10 +187,7 @@ export const NAMING_CONVENTION = {
 		/* a name that reads as several conventions, like a single word, says nothing about which one is in use */
 		const unambiguous = symbols.filter(s => detectPotentialCasings(s.name, config.ignorePrefix).length === 1);
 		const casing = config.caseing === 'auto' ? getMostUsedCasing(unambiguous) : config.caseing;
-		const taken = new Set<BrandedIdentifier | undefined>(dataflow.graph.vertices(true).map(([id]) => {
-			const lexeme = NodeId.recoverName(id, dataflow.graph.idMap);
-			return lexeme === undefined ? undefined : RString.splitQuotes(lexeme).content;
-		}));
+		const taken = new Set<BrandedIdentifier | undefined>(dataflow.graph.vertices(true).map(([id]) => NodeId.recoverBareName(id, dataflow.graph.idMap)));
 		const results = casing === CasingConvention.Unknown ? [] : symbols
 			/* a name that already reads as the wanted convention is no violation, whatever else it could also be
 			   read as: `f` carries no separator and no capital, so it is snake_case and camelCase at once */

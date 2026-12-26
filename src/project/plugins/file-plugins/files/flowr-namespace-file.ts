@@ -1,6 +1,6 @@
 import { RString } from '../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { unescapeRString } from '../../../../dataflow/eval/values/string/string-constants';
-import { type FileRole, type FlowrFileProvider, FlowrTextFile, FlowrFile } from '../../../context/flowr-file';
+import { type FileRole, type FlowrFileProvider, FlowrFile } from '../../../context/flowr-file';
 import { unquoteArgument } from '../../../../abstract-interpretation/data-frame/resolve-args';
 import type { RNode } from '../../../../r-bridge/lang-4.x/ast/model/model';
 import type { FlowrAnalyzerContext } from '../../../context/flowr-analyzer-context';
@@ -15,7 +15,7 @@ import { SourceRange } from '../../../../util/range';
 import { parseRRegexPattern } from '../../../../util/r-regex';
 import { RArgument } from '../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { uniqueArray } from '../../../../util/collections/arrays';
-import { splitRCodeArgs } from '../../../../util/text/args';
+import { splitRCode, splitRCodeArgs } from '../../../../util/text/args';
 import { Record } from '../../../../util/record';
 
 export interface NamespaceInfo {
@@ -108,13 +108,6 @@ export class FlowrNamespaceFile extends FlowrFile<NamespaceFormat> {
 		this.ctx = ctx;
 	}
 
-	/** Creates a {@link FlowrNamespaceFile} from an already-parsed {@link NamespaceFormat}. */
-	public static fromNamespaceFormat(fmt: NamespaceFormat, path: string, roles?: FileRole[]): FlowrNamespaceFile {
-		const file = new FlowrNamespaceFile(new FlowrTextFile(path, roles));
-		file.setContent(fmt);
-		return file;
-	}
-
 	/**
 	 * Loads and parses the content of the wrapped file in the {@link NamespaceFormat}.
 	 * @see {@link parseNamespaceSimple} for details on the parsing logic.
@@ -128,10 +121,16 @@ export class FlowrNamespaceFile extends FlowrFile<NamespaceFormat> {
 		return this.wrapped.rawText?.() ?? this.wrapped.content().toString();
 	}
 
-	/** See {@link isExportedInNamespaceFormat}, which this answers for the file's own content. */
+	/**
+	 * Either returns whether the given symbol/function is exported from the given package
+	 * or the list of (`and`) conditions under which it is exported.
+	 * @param name - The name of the symbol/function to check
+	 * @param pkg  - The package to check in
+	 */
 	public isExported(name: BrandedIdentifier, pkg: BrandedNamespace = 'current'): boolean | RNode<ParentInformation>[] {
 		const fmt = this.content();
-		return isExportedInNamespaceFormat(fmt, name, pkg);
+		const nsInfo: NamespaceInfo | undefined = pkg === 'current' ? fmt.current : Record.get(fmt, pkg);
+		return nsInfo ? isExportedInInfo(name, nsInfo) : false;
 	}
 
 	/**
@@ -149,18 +148,6 @@ export class FlowrNamespaceFile extends FlowrFile<NamespaceFormat> {
 }
 
 /**
- * Either returns whether the given symbol/function is exported from the given package
- * or the list of (`and`) conditions under which it is exported.
- * @param fmt  - The namespace format to check in
- * @param name - The name of the symbol/function to check
- * @param pkg  - The package to check in
- */
-export function isExportedInNamespaceFormat(this: void, fmt: NamespaceFormat, name: BrandedIdentifier, pkg: BrandedNamespace = 'current'): boolean | RNode<ParentInformation>[] {
-	const nsInfo: NamespaceInfo | undefined = pkg === 'current' ? fmt.current : Record.get(fmt, pkg);
-	return nsInfo ? isExportedInInfo(name, nsInfo) : false;
-}
-
-/**
  * The package an explicit `importFrom(pkg, name)` takes `name` from. A package exporting such a name defines nothing
  * of it but re-exports that package's function (`dplyr::%>%` is `magrittr::%>%`), which stays its own export all the same.
  */
@@ -173,7 +160,7 @@ export function importOrigin(this: void, name: BrandedIdentifier, nsInfo: Namesp
 	return undefined;
 }
 
-/** As {@link isExportedInNamespaceFormat}, but for one already picked {@link NamespaceInfo}. */
+/** As {@link FlowrNamespaceFile.isExported}, but for one already picked {@link NamespaceInfo}. */
 export function isExportedInInfo(this: void, name: BrandedIdentifier, nsInfo: NamespaceInfo): boolean | RNode<ParentInformation>[] {
 	if(nsInfo.exportedSymbols.includes(name) || nsInfo.exportedS4Methods.includes(name) || nsInfo.exportedS4Classes.includes(name)) {
 		return true;
@@ -372,7 +359,9 @@ const NamespaceDirectives = new Map<BrandedIdentifier, (g: NamespaceFormat, args
 		if(args.length !== 2 && args.length !== 3) {
 			return;
 		}
-		const [generic, cls, fun] = args.map(RString.unquote);
+		const [registered, cls, fun] = args.map(RString.unquote);
+		/* `S3method(dplyr::filter, foo)` registers for the generic of a package once that is loaded */
+		const generic = registered.replace(/^[\w.]+::/, '');
 		arrayAt(g.current.exportS3Generics, generic).push(cls);
 		if(fun !== undefined) {
 			(g.current.s3MethodFunctions ??= new Map()).set(`${generic}.${cls}`, fun);
@@ -412,7 +401,8 @@ function applyDirective(g: NamespaceFormat, name: BrandedIdentifier, args: reado
 	return g;
 }
 
-const cleanLineCommentRegex = /^#.*$/gm;
+/** a comment, or a string or quoted name, in which a `#` starts none */
+const commentOrQuotedRegex = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`)|#.*/g;
 
 /** A namespace that neither exports nor imports anything yet. */
 function emptyNamespaceInfo(): NamespaceInfo {
@@ -445,47 +435,24 @@ function mergeNamespaceFormat(target: NamespaceFormat, source: NamespaceFormat):
 }
 
 function mergeNamespaceInfo(target: NamespaceInfo, source: NamespaceInfo): NamespaceInfo {
-	const mergedConditional = new Map<RNode<ParentInformation>, NamespaceInfo>();
-	if(target.conditional) {
-		for(const [key, value] of target.conditional) {
-			mergedConditional.set(key, value);
-		}
-	}
-	if(source.conditional) {
-		for(const [key, value] of source.conditional) {
-			if(mergedConditional.has(key)) {
-				const existing = mergedConditional.get(key) as NamespaceInfo;
-				mergedConditional.set(key, mergeNamespaceInfo(existing, value));
-			} else {
-				mergedConditional.set(key, value);
-			}
-		}
+	const mergedConditional = new Map(target.conditional);
+	for(const [key, value] of source.conditional ?? []) {
+		const existing = mergedConditional.get(key);
+		mergedConditional.set(key, existing ? mergeNamespaceInfo(existing, value) : value);
 	}
 
-	const mergedS3Generics = new Map<BrandedIdentifier, string[]>();
-	for(const [key, value] of target.exportS3Generics) {
-		mergedS3Generics.set(key, [...value]);
-	}
+	const mergedS3Generics = new Map(Array.from(target.exportS3Generics, ([key, value]) => [key, [...value]]));
 	for(const [key, value] of source.exportS3Generics) {
-		const existing = mergedS3Generics.get(key);
-		if(existing) {
-			existing.push(...value);
-		} else {
-			mergedS3Generics.set(key, [...value]);
-		}
+		mergedS3Generics.set(key, [...mergedS3Generics.get(key) ?? [], ...value]);
 	}
-	const mergedImportedPackages = new Map<BrandedNamespace, BrandedIdentifier[] | 'all'>();
-	for(const [key, value] of target.importedPackages) {
-		mergedImportedPackages.set(key, value);
-	}
+
+	const mergedImportedPackages = new Map(target.importedPackages);
 	for(const [key, value] of source.importedPackages) {
 		const existing = mergedImportedPackages.get(key);
 		if(existing === 'all' || value === 'all') {
 			mergedImportedPackages.set(key, 'all');
-		} else if(existing) {
-			mergedImportedPackages.set(key, [...existing, ...value]);
 		} else {
-			mergedImportedPackages.set(key, value);
+			mergedImportedPackages.set(key, existing ? [...existing, ...value] : value);
 		}
 	}
 
@@ -524,11 +491,11 @@ function splitNamespaceArgs(args: string): DirectiveArgument[] {
 /** Parses the given NAMESPACE file */
 function parseNamespaceSimple(file: FlowrFileProvider): NamespaceFormat {
 	const result = getEmptyNamespaceFormat();
-	const fileContent = file.content().toString().replaceAll(cleanLineCommentRegex, '').trim()
-		.split(/\r?\n/).filter(Boolean);
+	const code = file.content().toString().replaceAll(commentOrQuotedRegex, '$1');
 
-	for(const line of fileContent) {
-		const match = line.trim().match(/^(\w+)\((.*)\)$/);
+	/* a directive may span several lines */
+	for(const directive of splitRCode(code, '\n')) {
+		const match = directive.trim().match(/^(\w+)\s*\((.*)\)$/s);
 		if(!match) {
 			continue;
 		}

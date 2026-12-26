@@ -2,7 +2,8 @@
 #   Rscript scripts/gen-r-s3-generics.R
 # It records the S3 generics of the base packages with their exact formals (which flowR's modeled
 # signatures only partially state), the formals of the group generics, and R CMD check's list of
-# functions that look like S3 methods but are none (tools:::nonS3methods).
+# functions that look like S3 methods but are none (tools:::nonS3methods), and which members of the group
+# generics running a base function may call by name.
 pkgs <- c("base", "stats", "utils", "graphics", "grDevices", "methods", "tools", "datasets")
 generics <- character()
 for (p in pkgs) {
@@ -33,6 +34,30 @@ entries <- vapply(generics, function(n) line(n, formalsOf(n)), "")
 groups <- list(Ops = c("e1", "e2"), Math = c("x", "..."), Summary = c("...", "na.rm"), Complex = c("z"), matrixOps = c("x", "y"))
 # the stop list is the first expression of tools:::nonS3methods; evaluating it gives every package's entries
 stopList <- eval(body(tools:::nonS3methods)[[2L]][[3L]])
+# the calls each function writes down, followed through the functions called and the default methods of the generics among them
+members <- unlist(lapply(c("Math", "Summary", "Complex"), function(g) sort(unlist(lapply(methods::getGroupMembers(g), function(m) if (methods::isGroup(m)) methods::getGroupMembers(m) else m)))))
+members <- unique(c(members, "round", "signif"))
+calls <- list()
+exported <- character()
+for (p in pkgs) {
+  ns <- asNamespace(p)
+  exported <- c(exported, if (p == "base") ls(ns, all.names = TRUE) else getNamespaceExports(ns))
+  for (n in ls(ns, all.names = TRUE)) {
+    f <- get(n, envir = ns)
+    if (is.function(f)) calls[[n]] <- if (is.primitive(f)) character() else codetools::findGlobals(f, merge = FALSE)$functions
+  }
+}
+calledFrom <- function(n) {
+  seen <- character()
+  todo <- n
+  while (length(todo) > 0) {
+    seen <- c(seen, todo)
+    todo <- setdiff(intersect(unlist(c(calls[todo], paste0(unlist(calls[todo]), ".default"), paste0(todo, ".default"))), c(names(calls), members)), seen)
+  }
+  paste(intersect(members, seen), collapse = " ")
+}
+exported <- sort(unique(intersect(exported, names(calls))))
+reached <- split(exported, vapply(exported, calledFrom, ""))
 out <- c(
   "/* eslint-disable */",
   "/*",
@@ -40,11 +65,14 @@ out <- c(
   " * genericFormals: the S3 generics of the base packages with the formals R reports for them.",
   " * groupGenericFormals: the formals of the S3 group generics (see ?groupGeneric).",
   " * nonS3Methods: per package, functions that look like S3 methods but are none (tools:::nonS3methods).",
+  " * runsMembers: the functions of the base packages by the members of the group generics that running them may call by name,",
+  " *   also within the functions they call and the default methods of generics among them.",
   " */",
   "export const RS3Generics: {",
   "\treadonly genericFormals:      Readonly<Record<string, readonly string[]>>;",
   "\treadonly groupGenericFormals: Readonly<Record<string, readonly string[]>>;",
   "\treadonly nonS3Methods:        Readonly<Record<string, readonly string[]>>;",
+  "\treadonly runsMembers:         Readonly<Record<string, readonly string[]>>;",
   "} = {",
   "\tgenericFormals: {",
   pack(entries),
@@ -54,6 +82,9 @@ out <- c(
   "\t},",
   "\tnonS3Methods: {",
   pack(vapply(sort(names(stopList)), function(n) line(n, stopList[[n]]), "")),
+  "\t},",
+  "\trunsMembers: {",
+  pack(vapply(seq_along(reached), function(i) line(names(reached)[i], reached[[i]]), "")),
   "\t}",
   "};"
 )

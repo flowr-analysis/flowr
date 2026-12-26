@@ -24,10 +24,10 @@ import { DfEdge, EdgeType } from './graph/edge';
 import { identifyLinkToLastCallRelationSync } from '../queries/catalog/call-context-query/identify-link-to-last-call-relation';
 import type { KnownParserType, Parser } from '../r-bridge/parser';
 import { updateNestedFunctionCalls } from './internal/process/functions/call/built-in/built-in-function-definition';
-import { reResolveOpenReferences, linkMaterializedExportsToLoaders, linkPromisesToWritesOfCall, linkStatementsAfterCallsOfClosures, linkStateWritesOfForcedPromises, linkUsesOfScopedInstances, settleConditionalWritesOfCalls } from './internal/process/functions/call/built-in/transitive-side-effects';
-import { linkHandlersToSignalSites, linkLateWarningsAsErrors, orderRaisingBodies } from './internal/process/functions/call/built-in/built-in-try-catch';
+import { reResolveOpenReferences, linkMaterializedExportsToLoaders, linkReadsToRemovals, linkPromisesToWritesOfCall, linkCodeAfterEffectsOfCalls, linkStateWritesOfForcedPromises, linkUsesOfScopedInstances, settleConditionalWritesOfCalls } from './internal/process/functions/call/built-in/transitive-side-effects';
+import { linkHandlersToSignalSites, linkLateWarningsAsErrors, orderRaisingBodies, raiseInCallers } from './internal/process/functions/call/built-in/built-in-try-catch';
 import { linkInstantiations, separateMethodRegistrations } from './internal/process/functions/call/built-in/built-in-s-four';
-import { getAllLinkedFunctionDefinitions, separateClosureInstances } from './internal/linker';
+import { getAllLinkedFunctionDefinitions, linkCallToFunctions, linkUsesOfHeldEnvironments, separateClosureInstances } from './internal/linker';
 import { type REnvironmentInformation, REnvironment } from './environments/environment';
 import type { FlowrAnalyzerContext } from '../project/context/flowr-analyzer-context';
 import { FlowrFile } from '../project/context/flowr-file';
@@ -37,6 +37,7 @@ import type { LinkToLastCall } from '../queries/catalog/call-context-query/call-
 import { type BrandedIdentifier, hasEnvState, Identifier, type IdentifierReference } from './environments/identifier';
 import { RSymbol } from '../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RFunctionCall } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RRole } from '../r-bridge/lang-4.x/ast/model/processing/role';
 import { RAccess } from '../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RNode } from '../r-bridge/lang-4.x/ast/model/model';
@@ -46,7 +47,7 @@ import { dataflowLogger } from './logger';
 import { type DataflowBudgetTracker, GasFeatureKey, GasLevel, GasWikiRef, withDataflowBudget } from '../gas';
 import { DefaultTransitiveSideEffectRounds } from '../config';
 import { Dataflow, ProvenanceEdges } from './graph/df-helper';
-import { ReachSummaries } from '../util/fixpoint';
+import { closure, ReachSummaries } from '../util/fixpoint';
 import { Monoid } from '../util/monoid';
 import { mayForce } from './internal/process/functions/call/built-in/built-in-ambient-state';
 import { AmbientStateName, MessageSinks, OutputSinks } from './environments/ambient-state-name';
@@ -56,11 +57,11 @@ import { BuiltInProcName } from './environments/built-in-proc-name';
 import { EnvironmentProducers, holdsValueOf } from './internal/process/functions/call/built-in/built-in-envir-utils';
 import { isBaseRPackage } from '../util/r-base-packages';
 import { StackEnvBuiltins } from './environments/default-builtin-config/shared-configs';
-import { replayedAt } from './internal/process/functions/call/built-in/built-in-deferred-env-ops';
+import { applyingCall, elementsOf, parametersHeldBy, replayedAt } from './internal/process/functions/call/built-in/built-in-deferred-env-ops';
 import { partitionArray, uniqueArray } from '../util/collections/arrays';
 import { DefaultMap, getOrSet, memoize } from '../util/collections/defaultmap';
 import { MatchArgs } from './graph/match-args';
-import { ArgProp, FnSig, SemanticCallTag, type ArgProps, type BuiltInFnInfo } from './environments/built-in-props';
+import { ArgProp, FnSig, SemanticCallTag, type BuiltInFnInfo } from './environments/built-in-props';
 import { type BuiltInIndex, callFnProps, queryFnProps } from './environments/query-fn-props';
 import { Resolve } from './environments/resolve-helper';
 import { reachableTo } from '../control-flow/happens-before';
@@ -72,10 +73,12 @@ import type { RProjectFile } from '../r-bridge/lang-4.x/ast/model/nodes/r-projec
 import { IncrementalDataflow, type DataflowProcessorInformationBase, type IncrementalDataflowResult } from '../project/incremental/incremental-dataflow/incremental-dataflow';
 import type { ExpressionListCheckpoints } from './internal/process/functions/call/built-in/built-in-expression-list';
 import { ProgramOrder } from './internal/program-order';
+import { ProgramNames } from './internal/name-bindings';
 import { RValueType } from './environments/guard-facts';
 import { Record } from '../util/record';
 import { instrumentDataflowProgress } from './instrument/instrument-dataflow-progress';
 import { AnalysisPhase } from '../project/analysis-progress';
+import { setMaxOverlayDepth } from './environments/frame-memory';
 
 /** The best friend of {@link produceDataFlowGraph} and {@link processDataflowFor}. Maps every {@link RType} in the normalized AST to a processor. */
 export const processors: DataflowProcessors<ParentInformation> = {
@@ -113,7 +116,7 @@ export const processors: DataflowProcessors<ParentInformation> = {
 };
 
 function linkEnvironmentArgumentsWrittenByCallee(graph: DataflowGraph, environment: REnvironmentInformation): void {
-	if(!tracksAnyEnvironment(environment)) {
+	if(!REnvironment.frames(environment.current).some(e => e.memory.values().some(defs => defs.some(hasEnvState)))) {
 		return;
 	}
 	const ownerOf = new Map<NodeId, DataflowGraphVertexFunctionDefinition>();
@@ -190,11 +193,15 @@ function flowOf(parameter: NodeId, graph: DataflowGraph, ownerOf: ReadonlyMap<No
 	const callsAmong = (ids: readonly NodeId[]) => ids.filter(c => DfgVertex.isFunctionCall(graph.getVertex(c)));
 	const owner = ownerOf.get(parameter) as DataflowGraphVertexFunctionDefinition;
 	const passedBy = [...Dataflow.argumentsBoundTo(graph, parameter)].flatMap((argument): PassedBy[] => {
-		const holds = holdsEnvironment(graph, argument, environment);
+		const calls = callsAmong(Dataflow.sourcesOf(graph, argument, EdgeType.Argument));
+		const held = holdsEnvironment(graph, argument, environment);
+		/* `lapply(list(e), f)` hands `f` the elements themselves */
+		const applied = held ? [] : calls.filter(c => applyingCall(c, graph.idMap) !== undefined);
+		const holds = held || (applied.length > 0 && elementsOf(argument, graph).some(e => holdsEnvironment(graph, e, environment)));
 		/* a parameter handed on to the call is written by that call, so the calls of its own function write what they pass */
 		const handedOn = holds ? [] : parametersHeldBy(argument, graph, ownerOf).filter(r => ownerOf.get(r)?.subflow.graph.has(argument) === true);
 		return !holds && handedOn.length === 0 ? []
-			: callsAmong(Dataflow.sourcesOf(graph, argument, EdgeType.Argument)).map(call => ({ call, holds, handedOn, linked: 0, unknown: false, handed: false }));
+			: (holds && !held ? applied : calls).map(call => ({ call, holds, handedOn, linked: 0, unknown: false, handed: false }));
 	});
 	return { owner, calls: callsAmong(Dataflow.sourcesOf(graph, owner.id, EdgeType.Calls)), replayed: { writes: [], checked: 0 }, passedBy };
 }
@@ -297,27 +304,20 @@ function environmentsAt(id: NodeId, graph: DataflowGraph, boundTo: (parameter: N
 	/* sets, as many paths lead to the same producers and calls (each call of a function binds its parameter again), and every pair of them makes an edge */
 	const producers = new Set<NodeId>();
 	const via = new Set<NodeId>();
-	const seen = new Set<NodeId>();
 	/* many values lead to the same parameter, whose arguments are only worth one look */
 	const expanded = new Set<NodeId>();
-	const todo = [id];
-	for(let at = todo.pop(); at !== undefined; at = todo.pop()) {
-		if(seen.has(at)) {
-			continue;
+	closure([id], at => (produces(at) ? [at] : Dataflow.valueSources(at, graph) ?? []).flatMap(source => {
+		if(produces(source)) {
+			producers.add(source);
+		} else if(!expanded.has(source)) {
+			expanded.add(source);
+			return (boundTo(source) ?? []).map(({ argument, calls }) => {
+				calls.forEach(call => via.add(call));
+				return argument;
+			});
 		}
-		seen.add(at);
-		for(const source of produces(at) ? [at] : Dataflow.valueSources(at, graph) ?? []) {
-			if(produces(source)) {
-				producers.add(source);
-			} else if(!expanded.has(source)) {
-				expanded.add(source);
-				for(const { argument, calls } of boundTo(source) ?? []) {
-					calls.forEach(call => via.add(call));
-					todo.push(argument);
-				}
-			}
-		}
-	}
+		return [];
+	}));
 	return { producers, via };
 }
 
@@ -391,17 +391,13 @@ function linkEnvironmentsHandedToUnseenBodies(graph: DataflowGraph, environment:
 	reads.applyTo(graph);
 }
 
-function tracksAnyEnvironment(environment: REnvironmentInformation): boolean {
-	return REnvironment.frames(environment.current).some(e => e.memory.values().some(defs => defs.some(hasEnvState)));
-}
-
 /** Collects, per parameter, the replacements (`x$f <- v`) and the side-effecting calls in the body of its function that write into it. */
 function writesOfParameters(graph: DataflowGraph, ownerOf: ReadonlyMap<NodeId, DataflowGraphVertexFunctionDefinition>, environment: REnvironmentInformation): DefaultMap<NodeId, NodeId[]> {
 	const written = new DefaultMap<NodeId, NodeId[]>(() => []);
 	const inBodyOf = (parameter: NodeId, node: NodeId) => ownerOf.get(parameter)?.subflow.graph.has(node) === true;
 	for(const [node, vertex] of graph.vertices(true)) {
 		if(DfgVertex.isVariableDefinition(vertex) && vertex.par) {
-			const parameters = parametersHeldBy(Dataflow.targetsOf(graph, node, EdgeType.Reads), graph, ownerOf).filter(t => inBodyOf(t, node));
+			const parameters = Dataflow.targetsOf(graph, node, EdgeType.Reads).flatMap(r => parametersHeldBy(r, graph, ownerOf)).filter(t => inBodyOf(t, node));
 			if(parameters.length > 0) {
 				const replacements = Dataflow.targetsOf(graph, node, EdgeType.DefinedBy).filter(t => DfgVertex.hasOrigin(graph.getVertex(t), BuiltInProcName.Replacement));
 				for(const parameter of parameters) {
@@ -420,7 +416,8 @@ function writesOfParameters(graph: DataflowGraph, ownerOf: ReadonlyMap<NodeId, D
 			if(parameters.size === 0) {
 				continue;
 			}
-			for(const target of argsWithProp(vertex, callFnProps(node, { graph, environment }), ArgProp.Written)) {
+			const sig = callFnProps(node, { graph, environment })?.sig;
+			for(const target of sig === undefined ? [] : MatchArgs.findWithProps(vertex.args, sig, ArgProp.Written)) {
 				for(const reached of parameters.get(target) ?? []) {
 					written.get(reached).push(node);
 				}
@@ -428,28 +425,6 @@ function writesOfParameters(graph: DataflowGraph, ownerOf: ReadonlyMap<NodeId, D
 		}
 	}
 	return written;
-}
-
-/** The parameters whose value `from` may hold, through reads and plain copies (`h <- p`), as an environment is shared by reference. */
-function parametersHeldBy(from: NodeId | readonly NodeId[], graph: DataflowGraph, parameters: ReadonlyMap<NodeId, unknown>): NodeId[] {
-	const held: NodeId[] = [];
-	const todo = typeof from === 'object' ? [...from] : [from];
-	const seen = new Set<NodeId>();
-	for(let id = todo.pop(); id !== undefined; id = todo.pop()) {
-		if(seen.has(id)) {
-			continue;
-		}
-		seen.add(id);
-		const vertex = graph.getVertex(id);
-		if(parameters.has(id)) {
-			held.push(id);
-		} else if(DfgVertex.isUse(vertex) || (DfgVertex.isVariableDefinition(vertex) && vertex.par)) {
-			todo.push(...Dataflow.targetsOf(graph, id, EdgeType.Reads));
-		} else if(DfgVertex.isVariableDefinition(vertex)) {
-			todo.push(...Dataflow.targetsOf(graph, id, EdgeType.DefinedBy).filter(t => DfgVertex.isUse(graph.getVertex(t))));
-		}
-	}
-	return held;
 }
 
 /** Whether the `argument` may hold an environment, a list is copied by what writes into it */
@@ -506,7 +481,46 @@ function callActiveBindings(graph: DataflowGraph): void {
 	for(const id of graph.vertexIdsOfType(VertexType.Use)) {
 		const node = graph.idMap?.get(id);
 		if(RSymbol.is(node) && Dataflow.targetsOf(graph, id, EdgeType.Reads).some(def => active.has(def))) {
-			graph.updateToFunctionCall({ tag: VertexType.FunctionCall, id, name: node.content, args: [], environment: undefined, onlyBuiltin: false, cds: graph.getVertex(id)?.cds, origin: [BuiltInProcName.Function] });
+			graph.symbolToCall(id, node.content, undefined, graph.getVertex(id)?.cds);
+		}
+	}
+}
+
+/** How many nodes the value of a called variable is followed through at most, see {@link linkCallsOfHandedOnFunctions}. */
+const MaxHandedOnSteps = 512;
+
+/**
+ * A variable may hold a function of the program although nothing tells which (`gs <- lapply(1:2, function(i) fs[[i]]); for(g in gs) g(2)`),
+ * so a call of it that has no known target may run each function its value is made from, and anything if there is too much to follow.
+ */
+function linkCallsOfHandedOnFunctions(graph: DataflowGraph, environment: REnvironmentInformation, idMap: AstIdMap): void {
+	const madeFrom = memoize((definition: NodeId) => {
+		const functions: Required<DataflowGraphVertexFunctionDefinition>[] = [];
+		let steps = 0;
+		closure([definition], at => {
+			const vertex = graph.getVertex(at);
+			if(DfgVertex.isFunctionDefinition(vertex)) {
+				functions.push(vertex);
+				return [];
+			}
+			return ++steps > MaxHandedOnSteps ? [] : Dataflow.targetsOf(graph, at, EdgeType.Reads | EdgeType.DefinedBy | EdgeType.Returns | EdgeType.Argument).filter(t => !NodeId.isBuiltIn(t));
+		});
+		return { functions, complete: steps <= MaxHandedOnSteps };
+	});
+	for(const [id, call] of graph.verticesOfType(VertexType.FunctionCall)) {
+		if(call.onlyBuiltin || !RFunctionCall.isNamed(idMap.get(id)) || Dataflow.targetsOf(graph, id, EdgeType.Calls).length > 0) {
+			continue;
+		}
+		for(const held of Dataflow.targetsOf(graph, id, EdgeType.Reads)) {
+			/* what a parameter holds is up to the calls, which bind it */
+			if(!DfgVertex.isVariableDefinition(graph.getVertex(held)) || NodeId.recoverBareName(held, idMap) !== Identifier.getName(call.name) || RRole.functionOfParameter(held, idMap) !== undefined) {
+				continue;
+			}
+			const { functions, complete } = madeFrom(held);
+			linkCallToFunctions(graph, id, functions, idMap);
+			if(!complete) {
+				handleUnknownSideEffect(graph, environment, id);
+			}
 		}
 	}
 }
@@ -582,7 +596,7 @@ function readFramesThroughEnvironment(graph: DataflowGraph): void {
 				frameCalls.push(id);
 			} else if(DfgVertex.isVariableDefinition(vertex) && !(id in definition.params)) {
 				/* a parameter is what the call binds, which reflecting on the frame already accounts for */
-				definitions.push({ id, own, name: NodeId.recoverName(id, idMap) });
+				definitions.push({ id, own, name: NodeId.recoverBareName(id, idMap) });
 			}
 		}
 		const local = new Set(definitions.filter(d => d.own && d.name !== undefined).map(d => d.name));
@@ -596,10 +610,6 @@ function readFramesThroughEnvironment(graph: DataflowGraph): void {
 			}
 		}
 	}
-}
-
-function argsWithProp(vertex: DataflowGraphVertexFunctionCall, info: BuiltInFnInfo | undefined, prop: ArgProps): NodeId[] {
-	return info?.sig === undefined ? [] : MatchArgs.findWithProps(vertex.args, info.sig, prop);
 }
 
 /** the path with `/` separators, without `./` steps or a trailing `/` */
@@ -627,7 +637,6 @@ function splitsResources(info: BuiltInFnInfo | undefined): boolean {
 function resourceArgs(vertex: DataflowGraphVertexFunctionCall, info: BuiltInFnInfo | undefined, writes: boolean): NodeId[] {
 	return info?.sig === undefined ? [] : MatchArgs.findWithProps(vertex.args, FnSig.resources(info.sig, writes), ArgProp.Resource);
 }
-
 
 function fileCallNames(index: BuiltInIndex): ReadonlySet<BrandedIdentifier> {
 	return new Set(index.with(SemanticCallTag.File).map(Identifier.getName));
@@ -674,22 +683,8 @@ function linkResourceReadersToWriters(graph: DataflowGraph, environment: REnviro
 	if(readers.length === 0 || writers.length === 0) {
 		return;
 	}
-	/* the variables a resource is made from, and what reads lead there: the walks from every resource share their vertices, so each vertex's reads are picked out of its edges once */
-	const readsOf = memoize((id: NodeId): readonly NodeId[] => DfgVertex.isVariableDefinition(graph.getVertex(id)) ? [] : Dataflow.targetsOf(graph, id, EdgeType.Reads));
-	const reachedBy = memoize((id: NodeId): ReadonlySet<NodeId> => {
-		const reached = new Set<NodeId>();
-		const pending = [id];
-		for(let current = pending.pop(); current !== undefined; current = pending.pop()) {
-			if(reached.has(current)) {
-				continue;
-			}
-			reached.add(current);
-			for(const next of readsOf(current)) {
-				pending.push(next);
-			}
-		}
-		return reached;
-	});
+	/* the variables a resource is made from, and what reads lead there */
+	const reachedBy = memoize((id: NodeId): ReadonlySet<NodeId> => Dataflow.reachable(graph, id, { follow: v => DfgVertex.isVariableDefinition(v) ? 0 : EdgeType.Reads }));
 	const where = { graph, idMap: graph.idMap, resolve: ctx.config.solver.variables, ctx, environment };
 	const pathOf = memoize((id: NodeId) => Resolve.toSingleString(id, where));
 	/*
@@ -776,27 +771,31 @@ function pathsOf(id: NodeId, writes: boolean, graph: DataflowGraph, environment:
 	return resources.length === 0 ? undefined : paths;
 }
 
-/** One level of calls running a file write in a function body: the calls of the function holding `at`, each with what it writes. */
+/** One level of calls running a file write in a function body: the calls of the function holding `at`, each with the calls that lead to the write. */
 interface FileWriteLevel {
 	readonly at:         NodeId
 	readonly definition: NodeId
-	readonly calls:      readonly { readonly call: NodeId, readonly paths: ReadonlySet<string> | undefined }[]
+	readonly calls:      readonly { readonly call: NodeId, readonly context: CallContext }[]
 }
 
 /** how many levels of calls {@link fileWriteLevels} follows: there is one per way to a write, so their number grows exponentially with how deep the functions call each other */
 const MaxFileWriteLevels = 5_000;
 
 /** The levels of calls that run the file write `writer`: the calls of the function holding it, then the calls of the function holding such a call, and so on. */
-function fileWriteLevels(writer: NodeId, graph: DataflowGraph, idMap: AstIdMap, paths: (callContext: CallContext) => ReadonlySet<string> | undefined): FileWriteLevel[] | undefined {
-	const affected = new Set(Dataflow.targetsOf(graph, writer, EdgeType.SideEffectOnCall));
+function fileWriteLevels(writer: NodeId, graph: DataflowGraph, idMap: AstIdMap, calledBy: (call: NodeId) => readonly NodeId[], recursiveCallsOf: (fn: NodeId) => readonly NodeId[]): FileWriteLevel[] | undefined {
 	const first = RNode.findEnclosing(writer, idMap, RFunctionDefinition.is);
-	if(first === undefined || affected.size === 0) {
+	/* the ways into a recursive function never end */
+	if(first === undefined || recursiveCallsOf(first).some(call => Dataflow.hasEdge(graph, writer, call, EdgeType.SideEffectOnCall))) {
+		return undefined;
+	}
+	const affected = new Set(Dataflow.targetsOf(graph, writer, EdgeType.SideEffectOnCall));
+	if(affected.size === 0) {
 		return undefined;
 	}
 	/* per definition, the affected calls calling it, in the order of `affected`, worked out once rather than per level */
 	const callsOf = new Map<NodeId, NodeId[]>();
 	for(const call of affected) {
-		for(const target of new Set(Dataflow.targetsOf(graph, call, EdgeType.Calls))) {
+		for(const target of calledBy(call)) {
 			getOrSet(callsOf, target, () => []).push(call);
 		}
 	}
@@ -816,7 +815,7 @@ function fileWriteLevels(writer: NodeId, graph: DataflowGraph, idMap: AstIdMap, 
 			if(outer !== undefined) {
 				queue.push({ at: call, definition: outer, context: within });
 			}
-			return { call, paths: paths(within) };
+			return { call, context: within };
 		}) });
 	}
 	return covered.size === affected.size ? levels : undefined;
@@ -843,9 +842,11 @@ function separateFileWritesPerCall(graph: DataflowGraph, environment: REnvironme
 	}
 	const writers = [...graph.verticesOfType(VertexType.FunctionCall)].map(([id]) => id)
 		.filter(id => graph.edgesFrom(id).values().some(e => DfEdge.includesType(e, EdgeType.SideEffectOnCall)) && !graph.unknownSideEffects.has(id) && writesFile(id));
+	const calledBy = memoize((call: NodeId) => Dataflow.targetsOf(graph, call, EdgeType.Calls));
+	const recursiveCallsOf = memoize((fn: NodeId) => Dataflow.sourcesOf(graph, fn, EdgeType.Calls).filter(call => RNode.strictlyEnclosingFunction(call, idMap) === fn));
 	const separated = new Set<NodeId>();
 	for(const writer of writers) {
-		const levels = fileWriteLevels(writer, graph, idMap, callContext => pathsOf(writer, true, graph, environment, ctx, callContext));
+		const levels = fileWriteLevels(writer, graph, idMap, calledBy, recursiveCallsOf);
 		if(levels !== undefined) {
 			separated.add(writer);
 		}
@@ -855,7 +856,8 @@ function separateFileWritesPerCall(graph: DataflowGraph, environment: REnvironme
 			const holders = new Set([...RNode.iterateParents(idMap.get(at), idMap)].map(n => n.info.id));
 			/* a function reading the file reads it where it is called */
 			const readers = Dataflow.sourcesOf(graph, at, EdgeType.Reads | EdgeType.DefinedByOnCall).filter(r => !body.has(r) && !holders.has(r) && !calls.some(c => c.call === r));
-			for(const { call, paths } of calls) {
+			for(const { call, context } of readers.length === 0 ? [] : calls) {
+				const paths = pathsOf(writer, true, graph, environment, ctx, context);
 				for(const reader of readers) {
 					const read = readPaths(reader);
 					if(read === undefined || paths === undefined || read.values().some(r => paths.values().some(w => sharesFile(r, w)))) {
@@ -965,17 +967,20 @@ function extractDataFlowGraph<OtherInfo>(
 	completeAst: NormalizedAst<OtherInfo & ParentInformation>,
 	ctx:         FlowrAnalyzerContext
 ): DataflowInformation {
+	setMaxOverlayDepth(ctx.config.solver.maxOverlayDepth);
 	// we freeze the files here to avoid endless modifications during processing
 	const files = completeAst.ast.files.slice();
 	/* the project kind depends on the files considered, so a repeated analysis must not start from what the last one found */
 	ctx.files.forgetConsideredFiles();
 	ctx.files.addConsideredFile(files[0].filePath ? files[0].filePath : FlowrFile.INLINE_PATH);
 
-	const instrumented = ctx.config.solver.instrument.dataflowExtractors?.(processors, ctx) ?? processors;
+	const configured = ctx.config.solver.instrument.dataflowExtractors?.(processors, ctx) ?? processors;
+	const instrumented = ctx.instrument?.(configured, ctx) ?? configured;
 	const base: DataflowProcessorInformationBase<OtherInfo & ParentInformation> = {
 		parser,
 		completeAst,
 		processors: ctx.progress === undefined ? instrumented : instrumentDataflowProgress(instrumented, files, ctx.progress),
+		names:      new ProgramNames(completeAst.idMap, ctx),
 		ctx
 	};
 	const session = IncrementalDataflow.begin(completeAst, ctx);
@@ -1028,6 +1033,7 @@ function finalizeDataflow<OtherInfo>(df: DataflowInformation, dfData: DataflowPr
 	readFramesThroughEnvironment(df.graph);
 	df.graph.statementOrder = dfData.statementOrder;
 	dropEffectsOnNoEnvironment(df.graph, df.environment, ctx);
+	linkCallsOfHandedOnFunctions(df.graph, df.environment, completeAst.idMap);
 	updateNestedFunctionCalls(df.graph, df.environment, ctx);
 	const escapedNames = new Set<BrandedIdentifier>();
 	/* carried across the rounds, so a definition already folded in does not read as growth again */
@@ -1061,23 +1067,26 @@ function finalizeDataflow<OtherInfo>(df: DataflowInformation, dfData: DataflowPr
 		},
 		// link on-demand-materialized package exports back to their `library()` loaders
 		() => linkMaterializedExportsToLoaders(df.graph, df.environment, ctx),
+		() => linkReadsToRemovals(df.graph),
 		() => {
 			const cleanEnvironment = ctx.env.makeCleanEnv();
 			separateClosureInstances(df.graph, name => queryFnProps(name, { environment: cleanEnvironment }));
 		},
-		() => linkPromisesToWritesOfCall(df.graph, ctx),
-		() => linkStatementsAfterCallsOfClosures(df.graph),
+		() => df.graph.withoutSharedTargetWalks(() => linkPromisesToWritesOfCall(df.graph, ctx)),
+		() => linkCodeAfterEffectsOfCalls(df.graph),
 		() => linkStateWritesOfForcedPromises(df.graph),
 		() => linkUsesOfScopedInstances(df.graph),
 		() => settleConditionalWritesOfCalls(df.graph, ctx),
-		() => FunctionSemantics.call.quoted.finalize(df.graph, df.environment, completeAst.idMap, () => new ControlFlowGraph(df.graph)),
+		() => df.graph.withoutSharedTargetWalks(() => FunctionSemantics.call.quoted.finalize(df.graph, df.environment, completeAst.idMap, () => new ControlFlowGraph(df.graph))),
 		() => linkLateWarningsAsErrors(df.graph, df.environment, completeAst.idMap),
+		() => raiseInCallers(df.graph, ctx),
 		() => linkHandlersToSignalSites(df.graph, df.environment, dfData),
 		() => orderRaisingBodies(df.graph, completeAst.idMap, ctx, df.environment),
 		() => FunctionSemantics.settleJumpsInPromises(df.graph, df.exitPoints, { ctx }),
 		() => FunctionSemantics.settleDefinitionsInPromises(df.graph, { ctx }),
 		() => linkEnvironmentArgumentsWrittenByCallee(df.graph, df.environment),
 		() => linkEnvironmentsHandedToUnseenBodies(df.graph, df.environment),
+		() => linkUsesOfHeldEnvironments(df.graph),
 		() => resolveLinkToSideEffects(df.graph, ctx),
 		() => linkResourceReadersToWriters(df.graph, df.environment, ctx),
 		() => linkReadsOfDivertedOutput(df.graph, df.environment),

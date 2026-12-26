@@ -1,8 +1,6 @@
-import fs from 'fs';
 import path from 'path';
-import { type FlowrFileProvider, FlowrTextFile, FlowrWrappedFile } from '../../../context/flowr-file';
+import { type FlowrFileProvider, FlowrWrappedFile } from '../../../context/flowr-file';
 import { type RObject, type RObjectData, attributeOf, RDAParser, SexpType, stringsOf } from './flowr-rda-file';
-import { uniqueArray } from '../../../../util/collections/arrays';
 import { isNotUndefined } from '../../../../util/assert';
 import { dottedSplits } from '../../../../util/text/strings';
 import { scanRCode } from '../../../../util/text/args';
@@ -169,19 +167,6 @@ export class RdIndex {
 	public documents(name: string): boolean {
 		return this.topicOf(name) !== undefined;
 	}
-
-	/** The manual of the package installed at `dir` (the installation directory, holding its `DESCRIPTION`), from its `help/AnIndex`: aliases only, as an installed package ships no `man/`. */
-	public static fromInstalledPackage(dir: string): RdIndex | undefined {
-		const index = path.join(dir, 'help', 'AnIndex');
-		if(!fs.existsSync(index)) {
-			return undefined;
-		}
-		try {
-			return new RdIndex().addAliases(parseAnIndex(fs.readFileSync(index, 'utf8')));
-		} catch{
-			return undefined;
-		}
-	}
 }
 
 /** the non-empty lines of a table file, as the three parsers below all work line by line */
@@ -287,14 +272,15 @@ function stripRdComments(text: string): string {
 	return out + text.slice(kept);
 }
 
-/** A brace group: its body and the index just past its closing `}`. */
-interface RdGroup {
-	readonly body: string;
-	readonly end:  number;
-}
-
-/** The group starting at `open` (must index a `{`), `undefined` when unclosed; `\{` is content, not a boundary. */
-function readGroup(text: string, open: number): RdGroup | undefined {
+/** The brace group that follows `from`, skipping the whitespace between them: its body and the index past its `}`; `undefined` when none does or it never closes. */
+function readGroupAfter(text: string, from: number): { readonly body: string, readonly end: number } | undefined {
+	let open = from;
+	while(Whitespace.test(text[open] ?? '')) {
+		open++;
+	}
+	if(text[open] !== '{') {
+		return undefined;
+	}
 	let depth = 0;
 	for(let i = open; i < text.length; i++) {
 		const c = text[i];
@@ -307,38 +293,6 @@ function readGroup(text: string, open: number): RdGroup | undefined {
 		}
 	}
 	return undefined;
-}
-
-/** The brace group that follows `from`, skipping the whitespace between them; `undefined` when none does. */
-function readGroupAfter(text: string, from: number): RdGroup | undefined {
-	let at = from;
-	while(at < text.length && Whitespace.test(text[at])) {
-		at++;
-	}
-	return text[at] === '{' ? readGroup(text, at) : undefined;
-}
-
-/** Every group opened by `marker`, in order, resuming past each so a nested occurrence is not read twice. */
-function* groupsAt(text: string, marker: RegExp, from = 0): Generator<RdGroup> {
-	marker.lastIndex = from;
-	let match: RegExpExecArray | null;
-	while((match = marker.exec(text)) !== null) {
-		const group = readGroup(text, match.index + match[0].length - 1);
-		if(group === undefined) {
-			return;
-		}
-		yield group;
-		marker.lastIndex = Math.max(group.end, marker.lastIndex);
-	}
-}
-
-/** Every `marker`-opened group paired with the group right after it, `undefined` when none follows; resumes past whichever of the two was found so neither is read twice. Shared by {@link parseArguments}'s `\item{names}{description}` and {@link parseRdMacros}'s `\newcommand{name}{body}`, which only differ in what a missing second group means to them. */
-function* groupPairsAt(text: string, marker: RegExp): Generator<[first: RdGroup, second: RdGroup | undefined]> {
-	for(const first of groupsAt(text, marker)) {
-		const second = readGroupAfter(text, first.end);
-		yield [first, second];
-		marker.lastIndex = second?.end ?? first.end;
-	}
 }
 
 /** How {@link scanRd} reads a group: `t` as text, `v` verbatim (no macros), `r` as R code (a string hides braces). */
@@ -477,97 +431,58 @@ export function scanRd(content: string, { specOf = () => undefined, lenient = fa
 	return { text: src, nodes, problems, lineOf };
 }
 
-/** The bodies of every `\macro{...}` of a scan, keyed by macro and in order; a use inside a group of the same macro is no second use (`\alias{\alias{x}}`), and nothing in a macro left unclosed is trusted. */
-function macroGroups(scan: RdScan): Map<string, string[]> {
-	const groups = new Map<string, string[]>();
-	function visit(nodes: readonly RdNode[], inside: ReadonlySet<string>): void {
-		for(const n of nodes) {
-			if(n.type === 'group') {
-				visit(n.children, inside);
-			} else if(n.type === 'macro' && n.spans.length > 0 && n.spans.every(([, to]) => to >= 0)) {
-				if(!inside.has(n.name)) {
-					groups.set(n.name, [...groups.get(n.name) ?? [], scan.text.slice(...n.spans[0])]);
-				}
-				n.args.forEach(a => visit(a, new Set([...inside, n.name])));
+/** The outermost uses of the `named` macros; nothing in a macro left unclosed is trusted. */
+function* usesOf(nodes: readonly RdNode[], ...named: readonly string[]): Generator<RdMacroUse> {
+	for(const n of nodes) {
+		if(n.type === 'group') {
+			yield* usesOf(n.children, ...named);
+		} else if(n.type === 'macro' && n.spans.length > 0 && n.spans.every(([, to]) => to >= 0)) {
+			if(named.includes(n.name)) {
+				yield n;
+			} else {
+				yield* n.args.flatMap(a => [...usesOf(a, ...named)]);
 			}
 		}
 	}
-	visit(scan.nodes, new Set());
-	return groups;
 }
 
-/** the characters an Rd backslash escapes to their literal selves, rather than starting a macro */
-const RdEscapes = new Set(['%', '{', '}', '\\', '&', '$', '#', '_', '^', '~']);
+/** a backslash that starts no macro: it escapes the character behind it, or says nothing */
+const RdEscape = /\\([%{}\\&$#_^~]?)/g;
 /** the macros that stand for an ellipsis rather than for markup around their argument */
 const RdEllipsisMacros = new Set(['dots', 'ldots']);
 /** leading brace groups that hold no text: `\Sexpr{}` holds R code, `\if{}`/`\ifelse{}` open with an output format */
 const RdNonTextGroups: ReadonlyMap<string, number> = new Map([['Sexpr', 1], ['if', 1], ['ifelse', 1]]);
 
-/** the name following a backslash, e.g. the `code` of `\code{x}`; sticky so {@link plainText} need not slice */
+/** the name following a backslash, e.g. the `code` of `\code{x}`; sticky to match in place */
 const RdMacroName = /[A-Za-z]+/y;
-/** the bracketed option a macro may carry, e.g. the `[pkg]` of `\link[pkg]{fn}`; sticky like {@link RdMacroName} */
-const RdMacroOption = /\[[^\]]*\]/y;
 
 const Whitespace = /\s/;
 
-/** Rd markup reduced to the text it renders: escapes resolved, markup macros dropped in favor of what they wrap, whitespace collapsed. Escapes resolve *while* scanning, which is what lets base R's `\alias{\{}` survive; stripping the braces first would leave a stray backslash instead of the name. */
-function plainText(body: string): string {
-	let out = '';
-	for(let i = 0; i < body.length; i++) {
-		const c = body[i];
-		if(c === '{' || c === '}') {
-			out += ' ';   // a boundary is no text, but it does separate the words around it
-			continue;
+/** the text `nodes` render, a brace being no text but separating the words around it */
+function renderRd(nodes: readonly RdNode[]): string {
+	return nodes.map(n => {
+		if(n.type === 'text') {
+			return n.text.replace(RdEscape, '$1');
+		} else if(n.type === 'group') {
+			return ` ${renderRd(n.children)} `;
 		}
-		if(c !== '\\') {
-			out += c;
-			continue;
-		}
-		const next = body[i + 1];
-		if(next !== undefined && RdEscapes.has(next)) {
-			out += next;
-			i++;
-			continue;
-		}
-		RdMacroName.lastIndex = i + 1;
-		const macro = RdMacroName.exec(body)?.[0];
-		if(macro === undefined) {
-			continue;   // a lone trailing backslash says nothing
-		}
-		i += macro.length;
-		if(RdEllipsisMacros.has(macro)) {
-			out += '...';
-			continue;
-		}
-		RdMacroOption.lastIndex = i + 1;
-		const option = RdMacroOption.exec(body)?.[0];
-		if(option !== undefined) {
-			i += option.length;
-		}
-		for(let group = RdNonTextGroups.get(macro) ?? 0; group > 0; group--) {
-			const skipped = readGroupAfter(body, i + 1);
-			if(skipped === undefined) {
-				break;
-			}
-			i = skipped.end - 1;
-		}
-	}
-	return out.replace(/\s+/g, ' ').trim();
+		const args = n.args.slice(RdNonTextGroups.get(n.name) ?? 0).map(a => ` ${renderRd(a)} `).join('');
+		return RdEllipsisMacros.has(n.name) ? '...' + args : args;
+	}).join('');
 }
 
-/** the `\item{a, b}` of an `\arguments{}` block, whose group holds the names one description documents */
-const RdArgumentItem = /\\item\s*\{/g;
+/** Rd markup reduced to the text it renders: escapes resolved, markup macros dropped in favor of what they wrap, whitespace collapsed */
+function plainText(nodes: readonly RdNode[]): string {
+	return renderRd(nodes).replace(/\s+/g, ' ').trim();
+}
 
 /** `\arguments{ \item{a, b}{...} }` unfolded to one entry per argument name */
-function parseArguments(block: string | undefined): Map<string, string> {
+function parseArguments(block: RdMacroUse | undefined): Map<string, string> {
 	const args = new Map<string, string>();
-	if(block === undefined) {
-		return args;
-	}
-	for(const [names, description] of groupPairsAt(block, RdArgumentItem)) {
-		const text = description === undefined ? '' : plainText(description.body);
+	for(const { args: [names, description] } of usesOf(block?.args[0] ?? [], 'item')) {
+		const text = plainText(description ?? []);
 		/* `\item{x, y}{...}` documents both names with the one description */
-		for(const name of names.body.split(',').map(n => plainText(n)).filter(n => n.length > 0)) {
+		for(const name of renderRd(names).split(',').map(n => n.replace(/\s+/g, ' ').trim()).filter(n => n.length > 0)) {
 			args.set(name, text);
 		}
 	}
@@ -632,8 +547,6 @@ export interface RdMacro {
 /** Macro name (without its backslash) to what it expands to, see {@link parseRdMacros}. */
 export type RdMacros = ReadonlyMap<string, RdMacro>;
 
-/** a `\newcommand`/`\renewcommand` definition, whose two groups are the name and the body */
-const RdMacroDefinition = /\\(?:re)?newcommand\s*\{/g;
 /** the `#1`..`#9` placeholders a macro body substitutes its arguments into */
 const RdMacroParameter = /#([1-9])/g;
 /** the name group of a definition holds the macro *with* its backslash, as it is written where it is used */
@@ -644,14 +557,12 @@ const MaxMacroExpansions = 4;
 /** Parses the `\newcommand{\name}{body}` definitions of a `man/macros/` file (installed: `help/macros/`). It documents nothing itself, so pages have to be parsed {@link parseRdPage|with} it to read what they say. */
 export function parseRdMacros(content: string): Map<string, RdMacro> {
 	const macros = new Map<string, RdMacro>();
-	const text = stripRdComments(content);
-	for(const [name, body] of groupPairsAt(text, RdMacroDefinition)) {
-		if(body === undefined) {
-			break;
-		}
-		const declared = RdDeclaredMacro.exec(name.body)?.[1];
+	const { text, nodes } = scanRd(content, { lenient: true, specOf: n => n === 'newcommand' || n === 'renewcommand' ? 'Vv' : undefined });
+	for(const { spans: [name, body] } of usesOf(nodes, 'newcommand', 'renewcommand')) {
+		const declared = body === undefined ? undefined : RdDeclaredMacro.exec(text.slice(...name))?.[1];
 		if(declared !== undefined) {
-			macros.set(declared, { params: highestMacroParameter(body.body), body: body.body });
+			const stated = text.slice(...body);
+			macros.set(declared, { params: highestMacroParameter(stated), body: stated });
 		}
 	}
 	return macros;
@@ -722,18 +633,22 @@ function expandMacrosOnce(text: string, macros: RdMacros): string {
 
 /** Parses one `.Rd` manual page: `content` is the raw page, `fallbackName` the topic to assume when the page states no `\name{}` (usually the file's basename), and `macros` the package's own `\newcommand`s, so a page using them states what it renders. */
 export function parseRdPage(content: string, fallbackName = '', macros?: RdMacros): RdPage {
-	const groups = macroGroups(scanRd(content, { macros, lenient: true, specOf: n => n === 'usage' || n === 'examples' ? 'R' : undefined }));
-	const one = (macro: string): string | undefined => groups.get(macro)?.[0];
-	const many = (macro: string): string[] => (groups.get(macro) ?? []).map(plainText).filter(e => e.length > 0);
-	const [name, title, docType] = [one('name'), one('title'), one('docType')];
+	const scan = scanRd(content, { macros, lenient: true, specOf: n => n === 'usage' || n === 'examples' ? 'R' : n === 'item' ? 'Tt' : undefined });
+	const all = (macro: string) => usesOf(scan.nodes, macro).toArray();
+	const one = (macro: string): string | undefined => {
+		const use = all(macro).at(0);
+		return use && plainText(use.args[0]);
+	};
+	const many = (macro: string): string[] => all(macro).map(use => plainText(use.args[0])).filter(e => e.length > 0);
+	const usage = all('usage').at(0);
 	return compactRecord({
-		name:      name === undefined ? fallbackName : plainText(name),
+		name:      one('name') ?? fallbackName,
 		aliases:   many('alias'),
 		keywords:  many('keyword'),
-		docType:   docType === undefined ? undefined : plainText(docType),
-		title:     title === undefined ? undefined : plainText(title),
-		usage:     parseUsage(one('usage')),
-		arguments: parseArguments(one('arguments'))
+		docType:   one('docType'),
+		title:     one('title'),
+		usage:     parseUsage(usage && scan.text.slice(...usage.spans[0])),
+		arguments: parseArguments(usesOf(scan.nodes, 'arguments').find(() => true))
 	});
 }
 
@@ -762,11 +677,6 @@ export class FlowrRdFile extends FlowrWrappedFile<RdPage> {
 export class FlowrRdIndexFile extends FlowrWrappedFile<[alias: string, topic: string][]> {
 	protected loadContent(): [string, string][] {
 		return parseAnIndex(this.wrapped.content().toString());
-	}
-
-	/** Reads the `help/AnIndex` of the package installed at `dir` as a file, without touching the disk yet. */
-	public static forInstalledPackage(dir: string): FlowrRdIndexFile {
-		return new FlowrRdIndexFile(new FlowrTextFile(path.join(dir, 'help', 'AnIndex')));
 	}
 }
 
@@ -806,24 +716,25 @@ export class FlowrDataListFile extends FlowrWrappedFile<[dataset: string, object
 	public objectsOf(dataset: string): readonly string[] {
 		return this.content().find(([name]) => name === dataset)?.[1] ?? [];
 	}
-
-	/** Every object any of the package's datasets provides. */
-	public objects(): string[] {
-		return uniqueArray(this.content().flatMap(([, objects]) => objects));
-	}
 }
 
-/** Collects every loaded manual source of `files` (the project's documentation files, i.e. `ctx.files.getFilesByRole(FileRole.Documentation)`) into one {@link RdIndex}: `man/` pages, `INDEX` tables, an installed package's `help/AnIndex` and `Meta/Rd.rds`. Nothing is cached, so keep the result rather than asking again. The `man/macros/` definitions come first, as a page using one only renders once they are known. */
-export function rdIndexOf(files: Iterable<FlowrFileProvider>): RdIndex {
-	const all = [...files];
+/** the macros the `man/macros/` files among `files` define, which {@link FlowrRdFile.pageWith} needs to render the pages */
+export function rdMacrosOf(files: Iterable<FlowrFileProvider>): RdMacros {
 	const macros = new Map<string, RdMacro>();
-	for(const file of all) {
+	for(const file of files) {
 		if(file instanceof FlowrRdMacroFile) {
 			for(const [name, macro] of file.content()) {
 				macros.set(name, macro);
 			}
 		}
 	}
+	return macros;
+}
+
+/** Collects every loaded manual source of `files` (the project's documentation files, i.e. `ctx.files.getFilesByRole(FileRole.Documentation)`) into one {@link RdIndex}: `man/` pages, `INDEX` tables, an installed package's `help/AnIndex` and `Meta/Rd.rds`. Nothing is cached, so keep the result rather than asking again. The `man/macros/` definitions come first, as a page using one only renders once they are known. */
+export function rdIndexOf(files: Iterable<FlowrFileProvider>): RdIndex {
+	const all = [...files];
+	const macros = rdMacrosOf(all);
 	const index = new RdIndex();
 	for(const file of all) {
 		if(file instanceof FlowrRdFile) {

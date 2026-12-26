@@ -27,6 +27,11 @@ describe('Dataflow', withTreeSitter(ts => {
 
 		describe('the interpolations of a template', () => {
 			test.each([
+				['<<', '>>'], ['[[', ']]'], ['{{{', '}}}']
+			])('delimited by %s', (open, close) => {
+				assert.deepStrictEqual(interpolationsOf(`x ${open}nm${close} ${open}f(y)${close}`, open, close), ['nm', 'f(y)']);
+			});
+			test.each([
 				['v={x}', ['x']], ['{x}-{y}', ['x', 'y']], ['{{x}}', []], ['no braces', []],
 				['{ if (x > 1) \'}\' else \'{\' }', [' if (x > 1) \'}\' else \'{\' ']], ['{f({y})}', ['f({y})']]
 			])('%s', (template, expected) => {
@@ -41,7 +46,12 @@ describe('Dataflow', withTreeSitter(ts => {
 		assertLinked('glue interpolates R code', 'library(glue)\nx <- 5\nglue("v={x}")', '2@x', true);
 		assertLinked('a call in a template is a call', 'library(glue)\nf <- function(a) a\nx <- 5\nglue("{f(x)}")', '3@x', true);
 		assertLinked('a doubled brace is a literal one', 'library(glue)\nx <- 5\nglue("{{x}}")', '2@x', false);
-		assertLinked('a template pointed elsewhere resolves nothing', 'library(glue)\nx <- 5\ne <- new.env()\nglue("{x}", .envir = e)', '2@x', false);
+		/* R finds `x` here, as the frame is the parent of `e` */
+		assertLinked('a template pointed elsewhere still reads what is visible', 'library(glue)\nx <- 5\ne <- new.env()\nglue("{x}", .envir = e)', '2@x', true);
+		assertLinked('a template held in a variable', 'library(glue)\nx <- 5\ns <- "{x}"\nglue(s)', '2@x', true);
+		assertLinked('a template pasted together', 'library(glue)\nx <- 5\nglue(paste0("v=", "{x}"))', '2@x', true);
+		assertLinked('glue_data reads the frame for what its data lacks', 'library(glue)\nx <- 5\nglue_data(list(z = 1), "{x}")', '2@x', true);
+		assertLinked('glue_sql takes a connection', 'library(glue)\nx <- 5\nglue_sql("{x}", .con = con)', '2@x', true);
 		assertLinked('str_glue templates the same way', 'library(stringr)\nx <- 5\nstr_glue("{x}")', '2@x', true);
 		assertLinked('str_interp uses its own delimiter', 'library(stringr)\nx <- 5\nstr_interp("${x}")', '2@x', true);
 		assertLinked('cli interpolates plain braces', 'library(cli)\nx <- 5\ncli_alert_info("v={x}")', '2@x', true);

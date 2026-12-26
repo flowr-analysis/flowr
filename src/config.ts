@@ -1,7 +1,6 @@
 import { type AutocompletablePaths,
 	type ValueAtPath,
 	type MergeableRecord,
-	deepMergeObject,
 	deepClonePreserveUnclonable,
 	isPlainObject,
 	getOnPath,
@@ -585,7 +584,7 @@ export const FlowrDefaultPlugins = [
 	'file:rprofile',
 ] satisfies ConfigPlugin<string>[];
 
-/** deep-merge two config overwrites with `own` winning; objects merge, arrays/scalars replace (matching {@link specialize}'s array-as-leaf treatment) */
+/** deep-merge two config overwrites (or a user config onto the defaults) with `own` winning; objects merge, arrays/scalars replace (matching {@link specialize}'s array-as-leaf treatment) */
 export function mergeOverwrite(parent: DeepPartial<FlowrConfig>, own: DeepPartial<FlowrConfig>): DeepPartial<FlowrConfig> {
 	const result: Record<string, unknown> = { ...parent };
 	for(const [key, value] of Object.entries(own)) {
@@ -611,7 +610,7 @@ function resolveSpecialization(specializeConfig: FlowrConfig['specializeConfig']
 
 /**
  * Applies `overwrite` to `current`, key by key, keeping every value that differs from `base`: only a value nobody
- * configured is left to the overwrite. An array is replaced, never appended to.
+ * configured is left to the overwrite. An array is replaced, but for the linter's `disabledRules`.
  */
 function specialize(current: unknown, base: unknown, overwrite: unknown): unknown {
 	if(overwrite === undefined) {
@@ -619,32 +618,15 @@ function specialize(current: unknown, base: unknown, overwrite: unknown): unknow
 	} else if(isPlainObject(current) && isPlainObject(overwrite)) {
 		const result: Record<string, unknown> = { ...current };
 		for(const [key, value] of Object.entries(overwrite)) {
-			result[key] = specialize(current[key], isPlainObject(base) ? base[key] : undefined, value);
+			const own = current[key];
+			/* disabling a rule adds to what the kind disables, only an empty list takes that back */
+			result[key] = key === 'disabledRules' && Array.isArray(own) && JSON.stringify(own) !== JSON.stringify((base as Record<string, unknown> | undefined)?.[key])
+				? (own.length > 0 ? uniqueArray(own.concat(value)) : own)
+				: specialize(own, isPlainObject(base) ? base[key] : undefined, value);
 		}
 		return result;
 	}
 	return JSON.stringify(current) === JSON.stringify(base) ? overwrite : current;
-}
-
-/**
- * Merge a user config onto the defaults. Unlike {@link deepMergeObject}, an array in the user config replaces the
- * default one instead of being appended to it, so options such as `defaultPlugins` can be reduced and not just extended.
- */
-function mergeConfigOntoDefaults(base: FlowrConfig, addon: DeepPartial<FlowrConfig>): FlowrConfig {
-	function merge(b: unknown, a: unknown): unknown {
-		if(a === undefined) {
-			return b;
-		}
-		if(!isPlainObject(a) || !isPlainObject(b)) {
-			return a;
-		}
-		const out: Record<string, unknown> = { ...b };
-		for(const [key, value] of Object.entries(a)) {
-			out[key] = merge(out[key], value);
-		}
-		return out;
-	}
-	return merge(base, addon) as FlowrConfig;
 }
 
 /** The shortest start of `key` that none of its `siblings` share, which is how a path stays short and readable. */
@@ -852,7 +834,7 @@ export const FlowrConfig = {
 			evalBindsAny:       Joi.boolean().optional().description('Whether a cell evaluating code flowR cannot see may bind any name, see the cell-order query; unset, only that query assumes it.')
 		}).optional().description('How flowR splits notebooks into cells and how many orders of their cells it works through.'),
 		linter: Joi.object({
-			disabledRules: Joi.array().items(Joi.string()).description('Linting rule names excluded from the default rule set (a rule requested explicitly via a linter query still runs). Usually set per project kind via specializeConfig.'),
+			disabledRules: Joi.array().items(Joi.string()).description('Linting rule names excluded from the default rule set (a rule requested explicitly via a linter query still runs). They add to what the kind of project disables, an empty list replaces that. Usually set per project kind via specializeConfig.'),
 			disabledTags:  Joi.array().items(Joi.string()).optional().description('Linting rule tags whose rules are excluded from the default rule set (a rule requested explicitly via a linter query still runs). By default the cmd-check rules are disabled for everything but a package; a configured list replaces that default.')
 		}).description('Linter configuration options.'),
 		inputSources: Joi.object({
@@ -1031,7 +1013,9 @@ export const FlowrConfig = {
 			const validate = FlowrConfig.Schema.validate(parsed, { abortEarly: false });
 			if(!validate.error) {
 				// assign default values to all config options except for the specified ones
-				return mergeConfigOntoDefaults(FlowrConfig.default(), parsed);
+				const defaults = FlowrConfig.default();
+				leafPaths(parsed).forEach(p => dropSpecialized(defaults, p, getOnPath(parsed, p.join('.'))));
+				return mergeOverwrite(defaults, parsed) as FlowrConfig;
 			} else {
 				log.error(`Failed to validate ${from}: ${validate.error.message}`);
 				return undefined;
@@ -1093,7 +1077,7 @@ export const FlowrConfig = {
 	/**
 	 * Resolves the configuration for the given {@link ProjectKind} by applying the matching
 	 * {@link FlowrConfig.specializeConfig} entry to every key it names. What you configured wins over the entry, which in
-	 * turn wins over flowR's default; a value that differs from the default counts as configured.
+	 * turn wins over flowR's default; a value counts as configured if it differs from the default, or was parsed or set on its path.
 	 * Returns `config` itself if the kind has no entry, so callers can use this freely.
 	 */
 	forKind(this: void, config: FlowrConfig, kind: ProjectKind): FlowrConfig {
@@ -1115,13 +1099,13 @@ export const FlowrConfig = {
 		}
 	},
 	/**
-	 * Every key `config` changed against the {@link FlowrConfig.default|default}, as `a.b.c=<json>` lines.
+	 * The keys `config` changed against the {@link FlowrConfig.default|default}, as `a.b.c=<json>` lines with shortest unique prefixes.
 	 * A whole configuration is a long document while an edit to it is usually one line, which is what makes
 	 * this the form to hand around: a link, a command line, a bug report.
 	 * @see {@link FlowrConfig.applyPaths} - to read them back
 	 * @example
 	 * ```ts
-	 * FlowrConfig.changedPaths(config); // ['solver.sigdb.enabled=false']
+	 * FlowrConfig.changedPaths(config); // ['so.si.en=false']
 	 * ```
 	 */
 	changedPaths(this: void, config: FlowrConfig): string[] {
@@ -1155,8 +1139,13 @@ export const FlowrConfig = {
 			if(key === undefined) {
 				continue;
 			}
+			const value = line.slice(at + 1);
 			try {
-				setOnPath(config, key, JSON.parse(line.slice(at + 1)));
+				if(value === 'undefined') {
+					dropPath(config, key.split('.'), '');
+				} else {
+					setOnPath(config, key, JSON.parse(value));
+				}
 			} catch{ /* a value nobody can read is one to leave alone */ }
 		}
 		return config;
@@ -1188,6 +1177,7 @@ export const FlowrConfig = {
 		if(engine) {
 			setEngineOption(config, engine[1] as EngineConfig['type'], engine[2], value);
 		} else {
+			dropSpecialized(config, key.split('.'), value);
 			setOnPath(config, key, value);
 		}
 	},
@@ -1208,7 +1198,10 @@ export function globalConfigFilePath(): string {
 	return path.join(base, 'flowr.json');
 }
 
-/** Persist `dbPath` into `solver.sigdb.additionalPaths` in the global config (creating it, preserving the user's raw JSON); idempotent, returns the file written. */
+/**
+ * Persist `dbPath` as the first of `solver.sigdb.additionalPaths` in the global config (creating it, preserving the user's raw JSON);
+ * idempotent, returns the file written. The first database that knows a package answers for it, so a newer download has to lead.
+ */
 export function persistSigDbPathToGlobalConfig(dbPath: string): string {
 	const file = globalConfigFilePath();
 	let raw: object = {};
@@ -1219,7 +1212,7 @@ export function persistSigDbPathToGlobalConfig(dbPath: string): string {
 	}
 	const current: unknown = getOnPath(raw, 'solver.sigdb.additionalPaths');
 	const paths = Array.isArray(current) ? current as string[] : [];
-	setOnPath(raw, 'solver.sigdb.additionalPaths', uniqueArray([...paths, dbPath]));
+	setOnPath(raw, 'solver.sigdb.additionalPaths', uniqueArray([dbPath, ...paths]));
 	fs.mkdirSync(path.dirname(file), { recursive: true });
 	fs.writeFileSync(file, JSON.stringify(raw, null, '\t') + '\n');
 	return file;
@@ -1300,6 +1293,24 @@ function dropPath(obj: unknown, path: readonly string[], at: string): string[] {
 		}
 	}
 	return dropped;
+}
+
+function leafPaths(obj: unknown): string[][] {
+	return isPlainObject(obj) ? Object.entries(obj).flatMap(([key, value]) => leafPaths(value).map(p => [key, ...p])) : [[]];
+}
+
+/** Forgets what the kinds of projects overwrite at `path`, for a value which is configured explicitly. */
+function dropSpecialized(config: FlowrConfig, path: readonly string[], value: unknown): void {
+	if(path.join('.') !== 'linter.disabledRules' || !Array.isArray(value) || value.length === 0) {
+		dropPath(config.specializeConfig, ['*', ...path], '');
+		return;
+	}
+	/* the kinds still add to the list (see specialize), only those enabling rules again are dropped */
+	for(const entry of Object.values(config.specializeConfig ?? {})) {
+		if(entry.linter?.disabledRules?.length === 0) {
+			dropPath(entry, path, '');
+		}
+	}
 }
 
 function loadConfigFromFile(configFile: string | undefined, workingDirectory: string, trustProjectConfig: boolean): FlowrConfig {

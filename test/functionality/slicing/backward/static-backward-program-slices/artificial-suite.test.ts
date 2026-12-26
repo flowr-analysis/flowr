@@ -84,7 +84,7 @@ describe('Artificial performance suite', { concurrent: false }, withShell(shell 
 		shell,
 		'x <- 0\nif (x == 0) {\n  if (x < 1) {\n    if (x >= 0) {\n      while (x < 5) {\n        x <- x + 1\n        if (x %% 2 == 0) {\n          x <- x + 1\n        } else {\n          x <- x + 2\n        }\n      }\n    }\n  }\n}\nprint(x)',
 		['16@x'],
-		'x <- 0\nif(x == 0)\n    { if(x < 1)\n        { if(x >= 0)\n            { while(x < 5) {\n                x <- x + 1\n                if(x %% 2 == 0) { x <- x + 1 } else\n                { x <- x + 2 }\n            } } } }\nx'
+		'x <- 0\nif(x == 0)\n    if(x < 1)\n        if(x >= 0)\n            while(x < 5) {\n                x <- x + 1\n                if(x %% 2 == 0) { x <- x + 1 } else\n                x <- x + 2\n            }\nx'
 	);
 
 	// each closure writes to the `count` of its own factory call via `<<-`, so only the calls of `c1` are kept

@@ -1,40 +1,25 @@
 import type { DataflowProcessorInformation } from '../../../../../processor';
 import type { DataflowInformation } from '../../../../../info';
-import { processKnownFunctionCall, type ProcessKnownFunctionCallResult } from '../known-call-handling';
+import { processKnownFunctionCall, processAsDefault, type ProcessKnownFunctionCallResult } from '../known-call-handling';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { type PotentiallyEmptyRArgument, EmptyArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { dataflowLogger } from '../../../../../logger';
 import { RType } from '../../../../../../r-bridge/lang-4.x/ast/model/type';
 import { EdgeType } from '../../../../../graph/edge';
-import { markAsAssignment } from './built-in-assignment';
-import { Identifier, ReferenceType } from '../../../../../environments/identifier';
+import { markInPlaceChange } from './built-in-assignment';
+import { type BrandedIdentifier, Identifier, type IdentifierDefinition, PkgName, ReferenceType } from '../../../../../environments/identifier';
+import { REnvironment, type REnvironmentInformation } from '../../../../../environments/environment';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { makeAllMaybe, makeReferenceMaybe } from '../../../../../environments/reference-to-maybe';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
-import { rebindAliases, resolveSymbolToEnvir } from './built-in-envir-utils';
+import { fieldEnvirResolution, listInField, resolveSymbolToEnvir } from './built-in-envir-utils';
 import { isEnclosingFrame, resolveNodeToStackEnv, stackEnvInheritsFields, stackEnvKindOf } from './built-in-stack-env';
 import { accessedFieldName, linkFieldReads } from '../../../../linker';
 import { StackEnvKind } from '../../../../../environments/default-builtin-config';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { resolveConstructorInstanceEnvState } from './built-in-class-generator';
 import { resolveListToEnvState } from './built-in-list';
-
-interface TableAssignmentProcessorMarker {
-	definitionRootNodes: NodeId[]
-}
-
-function tableAssignmentProcessor<OtherInfo>(
-	name: RSymbol<OtherInfo & ParentInformation>,
-	args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[],
-	rootId: NodeId,
-	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
-	outInfo: TableAssignmentProcessorMarker
-): DataflowInformation {
-	outInfo.definitionRootNodes.push(rootId);
-	return processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.TableAssignment }).information;
-}
 
 /** Processes different types of access operations. e.g. `a[i] a$foo a[[i]] a@foo`. */
 export function processAccess<OtherInfo>(
@@ -45,8 +30,7 @@ export function processAccess<OtherInfo>(
 	config: { treatIndicesAsString: boolean, resolveField?: boolean }
 ): DataflowInformation {
 	if(args.length < 1) {
-		dataflowLogger.warn(`Access ${Identifier.getName(name.content)} has less than 1 argument, skipping`);
-		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
+		return processAsDefault({ name, args, rootId, data }, () => `Access ${Identifier.getName(name.content)} has less than 1 argument, skipping`);
 	}
 	const head = args[0];
 
@@ -55,7 +39,7 @@ export function processAccess<OtherInfo>(
 		// in this case we may be within a pipe
 		fnCall = processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.Access });
 	} else if(config.treatIndicesAsString) {
-		fnCall = processStringBasedAccess<OtherInfo>(args, data, name, rootId);
+		fnCall = processKnownFunctionCall({ name, args: symbolArgumentsToStrings(args), rootId, data, origin: BuiltInProcName.Access });
 	} else {
 		/* within an access operation which treats its fields, we redefine the table assignment ':=' as a trigger if this is to be treated as a definition */
 		// do we have a local definition that needs to be recovered?
@@ -81,7 +65,7 @@ export function processAccess<OtherInfo>(
 			&& args.length >= 2 && args[1] !== EmptyArgument) {
 		const stackEnvState = resolveNodeToStackEnv(head.value, data);
 		const envState = stackEnvState
-			?? (RSymbol.is(head.value) ? resolveSymbolToEnvir(head.value.content, head.value.info.id, data)?.envDef.envState : resolveConstructorInstanceEnvState(head.value, data) ?? resolveListToEnvState(head.value, data));
+			?? (RSymbol.is(head.value) ? resolveSymbolToEnvir(head.value.content, head.value.info.id, data)?.envDef.envState : resolveConstructorInstanceEnvState(head.value, data) ?? resolveListToEnvState(head.value, data) ?? fieldEnvirResolution(head.value, data)?.envDef.envState ?? listInField(head.value, data));
 		if(envState) {
 			const fieldName = accessedFieldName(RArgument.valueOf(args[1]), config.treatIndicesAsString);
 			const fieldDefs = fieldName
@@ -107,6 +91,12 @@ export function processAccess<OtherInfo>(
 	};
 }
 
+/** `dt[, .(x)]` is `dt[, list(x)]` once data.table is there, which exports no `.`; a `.` bound otherwise is left alone */
+function listAliasOfDataTable(environment: REnvironmentInformation): IdentifierDefinition[] | undefined {
+	return REnvironment.searchPath(environment.current).some(e => e.n === PkgName.DataTable) && Resolve.byNameAndType('.', environment, ReferenceType.Function) === undefined
+		? Resolve.byNameAndType('list', environment, ReferenceType.Function)?.slice() : undefined;
+}
+
 /** Processes different types of number-based access operations. e.g. `a[i] a[[i]]`. */
 function processNumberBasedAccess<OtherInfo>(
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
@@ -115,43 +105,53 @@ function processNumberBasedAccess<OtherInfo>(
 	rootId: NodeId,
 	head: RArgument<OtherInfo & ParentInformation>,
 ) {
-	const existing = data.environment.current.memory.get(':=');
-	const outInfo = { definitionRootNodes: [] };
+	const definitionRootNodes: NodeId[] = [];
 	const tableAssignId = NodeId.toBuiltIn(':=-table');
-	data.environment.current.writableMemory.set(':=', [{
+	const bound = new Map<BrandedIdentifier, IdentifierDefinition[]>([[':=', [{
 		type:      ReferenceType.BuiltInFunction,
 		definedAt: tableAssignId,
 		cds:       undefined,
-		processor: (name, args, rootId, data) => tableAssignmentProcessor(name, args, rootId, data, outInfo),
-		name:      ':=',
-		nodeId:    tableAssignId
-	}]);
+		processor: (name, args, rootId, data) => {
+			definitionRootNodes.push(rootId);
+			return processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.TableAssignment }).information;
+		},
+		name:   ':=',
+		nodeId: tableAssignId
+	}]]]);
+	const dot = listAliasOfDataTable(data.environment);
+	if(dot !== undefined) {
+		bound.set('.', dot);
+	}
+	const existing = bound.keys().map(n => [n, data.environment.current.memory.get(n)] as const).toArray();
+	for(const [n, defs] of bound) {
+		data.environment.current.writableMemory.set(n, defs);
+	}
 
 	const fnCall = processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.Access });
 
-	/* recover the environment */
-	if(existing !== undefined) {
-		data.environment.current.writableMemory.set(':=', existing);
+	/* recover the environment, the arguments may have led to a new one */
+	for(const { current } of [data.environment, fnCall.information.environment]) {
+		for(const [n, defs] of existing) {
+			if(defs !== undefined) {
+				current.writableMemory.set(n, defs);
+			} else {
+				current.writableMemory.delete(n);
+			}
+		}
 	}
 	const table = head.value;
-	if(table && outInfo.definitionRootNodes.length > 0) {
-		/* the table changes in place: the change reads the table it changes, and every variable holding it sees the change */
-		const name = table.lexeme ?? '';
-		const before = (Resolve.byName(name, fnCall.information.environment) ?? []).filter(d => !NodeId.isBuiltIn(d.nodeId));
-		const [environment, envId] = rebindAliases(fnCall.information.environment, name, table.info.id, rootId);
-		fnCall.information.environment = environment;
-		markAsAssignment(fnCall.information, { type: ReferenceType.Variable, name, nodeId: table.info.id, definedAt: rootId, cds: [], envId }, outInfo.definitionRootNodes, rootId, data);
-		before.forEach(d => fnCall.information.graph.addEdge(table.info.id, d.nodeId, EdgeType.Reads));
+	if(table && definitionRootNodes.length > 0) {
+		markInPlaceChange(fnCall.information, table, definitionRootNodes, rootId, data);
 	}
 
 	return fnCall;
 }
 
-/** Converts symbol arguments to string arguments within the specified range. */
-export function symbolArgumentsToStrings<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], firstIndexInclusive = 1, lastIndexInclusive = args.length - 1) {
+/** Converts symbol arguments from `firstIndexInclusive` on to string arguments. */
+export function symbolArgumentsToStrings<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], firstIndexInclusive = 1) {
 	const newArgs = args.slice();
 	// if the argument is a symbol, we convert it to a string for this perspective
-	for(let i = firstIndexInclusive; i <= lastIndexInclusive; i++) {
+	for(let i = firstIndexInclusive; i < newArgs.length; i++) {
 		const arg = newArgs[i];
 		if(arg !== EmptyArgument && RSymbol.is(arg.value)) {
 			newArgs[i] = {
@@ -161,20 +161,10 @@ export function symbolArgumentsToStrings<OtherInfo>(args: readonly PotentiallyEm
 					info:     arg.value.info,
 					lexeme:   arg.value.lexeme,
 					location: arg.value.location,
-					content:  { quotes: 'none', str: arg.value.lexeme }
+					content:  { quotes: 'none', str: String(Identifier.getName(arg.value.content)) }
 				}
 			};
 		}
 	}
 	return newArgs;
-}
-
-/** Processes different types of string-based access operations. e.g. `a$foo a@foo`. */
-function processStringBasedAccess<OtherInfo>(
-	args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[],
-	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
-	name: RSymbol<OtherInfo & ParentInformation>,
-	rootId: NodeId
-) {
-	return processKnownFunctionCall({ name, args: symbolArgumentsToStrings(args), rootId, data, origin: BuiltInProcName.Access });
 }

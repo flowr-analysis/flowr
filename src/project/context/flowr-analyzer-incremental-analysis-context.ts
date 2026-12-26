@@ -2,7 +2,7 @@ import type Parser from 'web-tree-sitter';
 import { type InvalidationEvent, type InvalidationEventReceiver, InvalidationEventType } from '../cache/flowr-cache';
 import { assertUnreachable, guard } from '../../util/assert';
 import type { FlowrAnalyzerContext } from './flowr-analyzer-context';
-import type { FilePath } from './flowr-file';
+import type { FilePath, FlowrFileProvider } from './flowr-file';
 import type { ParseStepOutput } from '../../r-bridge/parser';
 import fs from 'fs';
 import type { NormalizedAst } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
@@ -20,17 +20,6 @@ export interface ReadOnlyFlowrAnalyzerIncrementalAnalysisContext {
 	/** How the last incremental dataflow analysis classified the change, and whether it reused anything for it. */
 	getLastAppliedIncrementalUpdate(): IncrementalUpdateResult | undefined;
 }
-
-/**
- * Heuristic dimension used by {@link FlowrAnalyzerIncrementalAnalysisContext.handleShouldReparse} to decide
- * whether incremental parsing is worth attempting for a given `filePath`.
- *
- * It is not this function's job to respect the config in {@link FlowrConfig.incremental.parsing}:
- * {@link FlowrAnalyzerIncrementalAnalysisContext.handleShouldReparse} only ever constructs and pushes
- * a `ShouldReparseTest` for a heuristic that is actually configured/enabled, reading
- * any thresholds into the closure at construction time.
- */
-type ShouldReparseTest = (filePath: FilePath, ctx: FlowrAnalyzerContext) => boolean;
 
 /** Information to carry over for future incremental builds */
 export class FlowrAnalyzerIncrementalAnalysisContext implements ReadOnlyFlowrAnalyzerIncrementalAnalysisContext, InvalidationEventReceiver {
@@ -70,16 +59,10 @@ export class FlowrAnalyzerIncrementalAnalysisContext implements ReadOnlyFlowrAna
 	}
 
 	public fork(source: FlowrAnalyzerIncrementalAnalysisContext): void {
-		for(const [path, content] of source.changedFilesWithOldContent) {
-			this.changedFilesWithOldContent.set(path, content);
-		}
-		for(const [path, tree] of source.oldParseResults) {
-			this.oldParseResults.set(path, tree);
-		}
 		for(const [path, mtime] of source.lastKnownMtime) {
 			this.lastKnownMtime.set(path, mtime);
 		}
-		/* the dataflow snapshot is continued in place, so a fork starts its dataflow analysis from scratch */
+		/* the dataflow snapshot and the trees are continued in place, so a fork only starts with copies of the current trees */
 	}
 
 	handleFileInvalidate(filePath: FilePath, oldContent: string | undefined): void {
@@ -89,6 +72,14 @@ export class FlowrAnalyzerIncrementalAnalysisContext implements ReadOnlyFlowrAna
 		}
 
 		this.changedFilesWithOldContent.set(filePath, oldContent);
+	}
+
+	/** The tree kept for `known` belongs to its content, not to that of the file taking its place. */
+	handleFileReplaced(known: FlowrFileProvider): void {
+		const path = known.path();
+		if(this.oldParseResults.has(path) && !this.changedFilesWithOldContent.has(path)) {
+			this.handleFileInvalidate(path, known.content().toString());
+		}
 	}
 
 	handleShouldReparse(filePath: FilePath, ctx: FlowrAnalyzerContext): boolean {
@@ -103,58 +94,39 @@ export class FlowrAnalyzerIncrementalAnalysisContext implements ReadOnlyFlowrAna
 			return true;
 		}
 
-		const checks: ShouldReparseTest[] = [];
+		/* every enabled heuristic has to agree */
+		return (!heuristics.mtime || this.mtimeChanged(filePath, ctx))
+			&& (heuristics.linesFrom === undefined || this.hasLines(filePath, ctx, heuristics.linesFrom))
+			&& (!heuristics.bytesFrom || this.hasBytes(filePath, heuristics.bytesFrom))
+			&& (heuristics.minFiles === undefined || ctx.files.getFileCount() >= heuristics.minFiles);
+	}
 
-		if(heuristics.mtime) {
-			checks.push((filePath, ctx) => {
-				let currentMtime: number | undefined;
-				try {
-					currentMtime = fs.statSync(filePath).mtimeMs;
-				} catch{
-					return true;
-				}
-				const lastMtime = ctx.inc.getLastKnownMtime(filePath);
-
-				const mtimeChanged = !(lastMtime !== undefined && lastMtime === currentMtime);
-
-				if(mtimeChanged) {
-					ctx.inc.setLastKnownMtime(filePath, currentMtime);
-				}
-
-				return mtimeChanged;
-			});
+	/** also remembers the new modification time */
+	private mtimeChanged(filePath: FilePath, ctx: FlowrAnalyzerContext): boolean {
+		let currentMtime: number;
+		try {
+			currentMtime = fs.statSync(filePath).mtimeMs;
+		} catch{
+			return true;
 		}
-
-		if(heuristics.linesFrom !== undefined) {
-			checks.push((filePath, ctx) => {
-				const content = ctx.files.getFileByPath(filePath)?.content();
-				if(typeof content !== 'string') {
-					return false;
-				}
-				const lineCount = content.split('\n').length;
-				return lineCount >= heuristics.linesFrom;
-			});
+		if(ctx.inc.getLastKnownMtime(filePath) === currentMtime) {
+			return false;
 		}
+		ctx.inc.setLastKnownMtime(filePath, currentMtime);
+		return true;
+	}
 
-		if(heuristics.bytesFrom) {
-			checks.push((filePath) => {
-				try {
-					return fs.statSync(filePath).size >= heuristics.bytesFrom;
-				} catch{
-					return true;
-				}
-			});
+	private hasLines(filePath: FilePath, ctx: FlowrAnalyzerContext, lines: number): boolean {
+		const content = ctx.files.getFileByPath(filePath)?.content();
+		return typeof content === 'string' && content.split('\n').length >= lines;
+	}
+
+	private hasBytes(filePath: FilePath, bytes: number): boolean {
+		try {
+			return fs.statSync(filePath).size >= bytes;
+		} catch{
+			return true;
 		}
-
-		if(heuristics.minFiles !== undefined) {
-			checks.push((_filePath, ctx) => {
-				return ctx.files.getFileCount() >= heuristics.minFiles;
-			});
-		}
-
-		return checks.length === 0
-			? true
-			: checks.every(check => check(filePath, ctx));
 	}
 
 	/** Classifies how the files of `current` differ from the `previous` ones, using whichever {@link FlowrAnalyzerIncrementalDataflowUpdateTypePlugin} is active. */
@@ -182,6 +154,12 @@ export class FlowrAnalyzerIncrementalAnalysisContext implements ReadOnlyFlowrAna
 			case InvalidationEventType.SingleFileInvalidate:
 				this.handleFileInvalidate(event.filePath, event.oldContent?.toString());
 				break;
+			case InvalidationEventType.ProjectChange:
+				/* an unchanged AST may now source, load, or be configured by one of the new files */
+				if(!event.onlyExtend) {
+					this.forgetDataflow();
+				}
+				break;
 			default:
 				assertUnreachable(type);
 		}
@@ -195,7 +173,17 @@ export class FlowrAnalyzerIncrementalAnalysisContext implements ReadOnlyFlowrAna
 			}
 
 			this.oldParseResults.set(parsedStepSingleOutput.filePath, parsedStepSingleOutput.parsed);
+			this.deleteOldContentOf(parsedStepSingleOutput.filePath);
 		}
+	}
+
+	public forgetDataflow(): void {
+		this.dataflowSnapshot = undefined;
+	}
+
+	/** The trees are only valid until they are freed. */
+	public forgetParseResults(): void {
+		this.oldParseResults.clear();
 	}
 
 	public getOldParseResultOf(filePath: FilePath): Parser.Tree | undefined {

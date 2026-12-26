@@ -1,5 +1,6 @@
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { Ternary } from '../util/logic';
+import { closure } from '../util/fixpoint';
 import { type ControlFlowGraph, CfgEdge } from './control-flow-graph';
 
 /** Walks back from `b`, handing each node the vertex its outermost open branch scope joins on, until `stop` says so. */
@@ -78,18 +79,9 @@ export function firstOnSomePath(cfg: ControlFlowGraph, candidates: ReadonlySet<N
 	return first;
 }
 
-function closure(seeds: Iterable<NodeId>, step: (id: NodeId) => Iterable<NodeId>): ReadonlySet<NodeId> {
-	const seen = new Set<NodeId>(seeds);
-	const stack = [...seen];
-	for(let at = stack.pop(); at !== undefined; at = stack.pop()) {
-		for(const next of step(at)) {
-			if(!seen.has(next)) {
-				seen.add(next);
-				stack.push(next);
-			}
-		}
-	}
-	return seen;
+/** Whether every path to `b` passes one of the `candidates`, so one of them surely ran once `b` does. */
+export function passesOneBefore(cfg: ControlFlowGraph, candidates: ReadonlySet<NodeId>, b: NodeId): boolean {
+	return candidates.size > 0 && closure([b], id => candidates.has(id) ? [] : cfg.predecessors(id)).values().every(id => candidates.has(id) || (cfg.ingoingEdges(id)?.size ?? 0) > 0);
 }
 
 /** Every node reachable from one of `from`, the seeds included: `happensBefore(cfg, from_i, to)` is not {@link Ternary#Never} for some seed exactly when `to` is in here. */

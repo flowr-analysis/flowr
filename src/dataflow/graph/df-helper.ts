@@ -1,9 +1,12 @@
+import type { ControlDependency } from '../info';
+import { closure } from '../../util/fixpoint';
 import { isNotUndefined } from '../../util/assert';
 import { DataflowGraph, UnknownSideEffect, type CallQualifier } from './graph';
 import { AmbientAccess } from './ambient-access';
-import { DfEdge, EdgeType } from './edge';
+import { ControlFlowEdgeTypes, DfEdge, EdgeType } from './edge';
 import { emptyGraph } from './dataflowgraph-builder';
 import { getOriginInDfg, type Origin } from '../origin/dfg-get-origin';
+import { getAliasesInDfg } from '../origin/dfg-get-aliases';
 import { GraphHelper } from './graph-helper';
 import { GraphVisualize } from './graph-visualize';
 import { ambientAccessOf, ambientAccessOfFunctions, computeCallGraphSummaries, foldCallGraph, propagateTransitiveSideEffects } from '../internal/process/functions/call/built-in/transitive-side-effects';
@@ -13,7 +16,7 @@ import { type BrandedIdentifier, type BrandedNamespace, Identifier } from '../en
 import { BuiltInProcName } from '../environments/built-in-proc-name';
 import { AttachedBasePackageSet, baseRExportOwner, isBaseRPackage } from '../../util/r-base-packages';
 import { getCallables, importOrigin } from '../../project/plugins/file-plugins/files/flowr-namespace-file';
-import { DefaultMap } from '../../util/collections/defaultmap';
+import { DefaultMap, memoize } from '../../util/collections/defaultmap';
 import { getAllFunctionCallTargets, type LinkedFunctionResolver } from '../internal/linker';
 import { getAllRefsToSymbol } from '../origin/dfg-get-symbol-refs';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
@@ -69,7 +72,9 @@ export const Dataflow = {
 		empty: emptyGraph
 	},
 	/** Returns the origin of a vertex in the dataflow graph */
-	origin: getOriginInDfg,
+	origin:  getOriginInDfg,
+	/** Returns everything that later holds the value of a vertex, see {@link getAliasesInDfg} */
+	aliases: getAliasesInDfg,
 	/** The qualified identifier of the call with the given id, or `undefined` if it does not resolve to a package export and is not itself already namespaced (with `purrr` loaded, a `map()` call yields `Identifier.make('map', 'purrr')`; an explicit `pkg::fn()` call yields `pkg::fn` unchanged). */
 	qualify(this: void, id: NodeId, graph: DataflowGraph, qualifyBaseR = true): Identifier | undefined {
 		return graph.qualify(id, qualifyBaseR, resolveQualification);
@@ -93,23 +98,11 @@ export const Dataflow = {
 		}
 		return packages;
 	},
-	/** Whether the call's result is passed on -- assigned, handed to another call, returned -- rather than left for R to auto-print. */
-	valueIsUsed(this: void, id: NodeId, graph: DataflowGraph): boolean {
-		return graph.edgesTo(id).values().some(edge => DfEdge.includesType(edge, EdgeType.Argument | EdgeType.Returns | EdgeType.DefinedBy));
-	},
-	/** Whether any argument of the call carries a value the program worked out, rather than only literals the author typed: `cat("starting\n")` is a log line, `cat("n =", length(m))` is a finding. */
-	hasComputedArguments(this: void, id: NodeId, graph: DataflowGraph): boolean {
-		for(const [target] of graph.edgesFrom(id)) {
-			if(!NodeId.isBuiltIn(target) && !DfgVertex.isValue(graph.getVertex(target))) {
-				return true;
-			}
-		}
-		return false;
-	},
 	/** The ids at the far end of the outgoing edges of `node` that carry any of `types` (empty if there are none). */
 	targetsOf(this: void, graph: DataflowGraph, node: NodeId, types: EdgeType): NodeId[] {
 		const found: NodeId[] = [];
-		for(const [target, edge] of graph.edgesFrom(node)) {
+		/* a write escaping into thousands of calls has an edge to each, which only a caller asking for side effects wants to step through */
+		for(const [target, edge] of (types & EdgeType.SideEffectOnCall) === 0 ? graph.edgesBeyondSideEffects(node) : graph.edgesFrom(node)) {
 			if(DfEdge.includesType(edge, types)) {
 				found.push(target);
 			}
@@ -196,29 +189,17 @@ export const Dataflow = {
 	 * bindings it changed a copy of. Other vertices a read links to (the calls a `return` or an `if` may tie it to) are none of them.
 	 */
 	bindingsReadBy(this: void, id: NodeId, graph: DataflowGraph): NodeId[] {
-		const found: NodeId[] = [];
-		const seen = new Set<NodeId>();
-		const todo = Dataflow.targetsOf(graph, id, EdgeType.Reads);
-		for(let at = todo.pop(); at !== undefined; at = todo.pop()) {
-			if(seen.has(at) || !DfgVertex.isVariableDefinition(graph.getVertex(at))) {
-				continue;
-			}
-			seen.add(at);
-			if(graph.idMap?.get(at)?.info.role === RoleInParent.Accessed) {
-				todo.push(...Dataflow.targetsOf(graph, at, EdgeType.Reads));
-			} else {
-				found.push(at);
-			}
-		}
-		return found;
+		const bindingsRead = (at: NodeId) => Dataflow.targetsOf(graph, at, EdgeType.Reads).filter(t => DfgVertex.isVariableDefinition(graph.getVertex(t)));
+		const isReplacement = (at: NodeId) => graph.idMap?.get(at)?.info.role === RoleInParent.Accessed;
+		return [...closure(bindingsRead(id), at => isReplacement(at) ? bindingsRead(at) : [])].filter(at => !isReplacement(at));
 	},
 	/** The names of the variables the code at `id` reads, in order, each once. */
 	variablesReadIn(this: void, id: NodeId, graph: DataflowGraph, idMap: AstIdMap): BrandedIdentifier[] {
 		const reads = [...RNode.collectAllIds(idMap.get(id))].filter(u => DfgVertex.isUse(graph.getVertex(u)) && idMap.get(u)?.info.role !== RoleInParent.ArgumentName);
-		return uniqueArray(reads.map(u => RNode.lexeme(idMap.get(u))).filter(isNotUndefined));
+		return uniqueArray(reads.map(u => NodeId.recoverBareName(u, idMap)).filter(isNotUndefined));
 	},
 	/** The vertices the value at `id` originates from: an argument is followed to its value, a read to the definitions it reads, a definition to what it is defined by (other than the assignment making it) or, for a replacement (`e$f <- v`), to what the variable held before, and with `throughAccess` an access to what it accesses. */
-	valueSources(this: void, id: NodeId, graph: DataflowGraph, opts?: { readonly throughAccess?: boolean, readonly budget?: number }): NodeId[] | undefined {
+	valueSources(this: void, id: NodeId, graph: DataflowGraph, opts?: { readonly throughAccess?: boolean, readonly budget?: number, readonly stopAt?: (id: NodeId) => boolean }): NodeId[] | undefined {
 		const budget = opts?.budget ?? 256;
 		const origins: NodeId[] = [];
 		const seen = new Set<NodeId>();
@@ -233,11 +214,14 @@ export const Dataflow = {
 			const node = graph.idMap?.get(at);
 			const vertex = graph.getVertex(at);
 			let next: readonly NodeId[] = [];
-			if(RArgument.is(node)) {
+			if(opts?.stopAt?.(at)) {
+				origins.push(at);
+				continue;
+			} else if(RArgument.is(node)) {
 				next = node.value === undefined ? [] : [node.value.info.id];
 			} else if(DfgVertex.isUse(vertex)) {
 				next = Dataflow.targetsOf(graph, at, EdgeType.Reads);
-			} else if(DfgVertex.isVariableDefinition(vertex) && node?.info.role === RoleInParent.Accessed) {
+			} else if(DfgVertex.isVariableDefinition(vertex) && (vertex.par || node?.info.role === RoleInParent.Accessed)) {
 				/* a replacement (`e$f <- v`) rebinds `e` to what it held, changed in part */
 				next = Dataflow.targetsOf(graph, at, EdgeType.Reads).filter(t => DfgVertex.isVariableDefinition(graph.getVertex(t)));
 			} else if(DfgVertex.isVariableDefinition(vertex)) {
@@ -254,6 +238,49 @@ export const Dataflow = {
 		}
 		return origins;
 	},
+	/** The uses of the value the `holders` hold, adding new holders but those that do not `pass` it on; own functions count only if `throughReturns` and they have or are handed it. */
+	* usesOfValue(this: void, graph: DataflowGraph, holders: Set<NodeId>, throughReturns = true, passes?: (by: NodeId, holder: NodeId) => boolean): Generator<[by: NodeId, holder: NodeId, edge: DfEdge]> {
+		/* climbing to the function is the expensive part, so it is only asked for where it matters, and once per node */
+		const functionOf = memoize((id: NodeId) => graph.idMap && RNode.strictlyEnclosingFunction(id, graph.idMap));
+		/* the functions having the value whatever they are called with */
+		const having = new Set(Array.from(holders, functionOf));
+		/* the calls of the other functions that hand the value back if they are handed it, with the function */
+		const waiting = new Map<NodeId, NodeId | undefined>();
+		for(const holder of holders) {
+			const within = functionOf(holder);
+			for(const [by, edge] of graph.edgesTo(holder)) {
+				if(passes?.(by, holder) === false) {
+					continue;
+				}
+				const vertex = graph.getVertex(by);
+				const returned = DfEdge.includesType(edge, EdgeType.Returns) && functionOf(by) !== within;
+				if(returned && !throughReturns) {
+					continue;
+				} else if(returned && !having.has(within) && !Dataflow.targetsOf(graph, by, EdgeType.Argument).some(a => holders.has(a))) {
+					waiting.set(by, within);
+					continue;
+				}
+				if(DfEdge.includesType(edge, DfgVertex.isFunctionCall(vertex) ? EdgeType.Returns : EdgeType.DefinedBy | EdgeType.Reads | EdgeType.DefinedByOnCall)
+					|| (DfEdge.includesType(edge, EdgeType.Argument) && (waiting.has(by) || DfgVertex.hasAnyOrigin(vertex, [BuiltInProcName.List, BuiltInProcName.Vector])))) {
+					holders.add(by);
+					const user = functionOf(by);
+					/* a parameter holds it only in the calls handing it over */
+					if(user !== within && !having.has(user) && !(DfgVertex.isVariableDefinition(vertex) && DfEdge.includesType(edge, EdgeType.DefinedByOnCall))) {
+						having.add(user);
+						waiting.entries().filter(([, fn]) => fn === user).forEach(([call]) => holders.add(call));
+					}
+				} else if(DfEdge.includesType(edge, ~ControlFlowEdgeTypes)) {
+					yield [by, holder, edge];
+				}
+			}
+		}
+	},
+	/** Whatever may hold the value `start` holds, `start` included, see {@link Dataflow.usesOfValue}. */
+	holdersOf(this: void, graph: DataflowGraph, start: NodeId): ReadonlySet<NodeId> {
+		const holders = new Set([start]);
+		Dataflow.usesOfValue(graph, holders).forEach(() => undefined);
+		return holders;
+	},
 	/** Whether the call at `id` binds with `<<-` (or `->>`), be it the assignment itself or a replacement it runs: `x$a <<- v` rebinds `x` in an enclosing frame just like `x <<- v` does. */
 	superAssigns(this: void, graph: DataflowGraph, id: NodeId): boolean {
 		const vertex = graph.getVertex(id);
@@ -266,6 +293,10 @@ export const Dataflow = {
 		const operator = assignment === undefined ? undefined : (graph.idMap.get(assignment) as RBinaryOp | undefined)?.operator;
 		return operator === '<<-' || operator === '->>';
 	},
+	/** Whether only one of the conditions has to hold: past `if(a) if(b) return()` either `a` or `b` was false, although `b` was only asked if `a` was true. */
+	needsOnlyOneOf(this: void, conditions: readonly ControlDependency[], graph: DataflowGraph): boolean {
+		return conditions.some(({ id }) => graph.getVertex(id)?.cds?.some(around => conditions.some(c => c.id === around.id && c.when !== around.when)));
+	},
 	/** Whether the definition `def` is made by a super assignment (`v <<- 5`, `v$a <<- 5`), see {@link Dataflow.superAssigns}. */
 	definedBySuperAssignment(this: void, graph: DataflowGraph, def: NodeId): boolean {
 		return Dataflow.targetsOf(graph, def, EdgeType.DefinedBy).some(t => Dataflow.superAssigns(graph, t));
@@ -277,7 +308,7 @@ export const Dataflow = {
 	isPipePlaceholder(this: void, graph: DataflowGraph, id: NodeId): boolean {
 		const idMap = graph.idMap;
 		const reads = Dataflow.targetsOf(graph, id, EdgeType.Reads);
-		const name = NodeId.recoverName(id, idMap);
+		const name = NodeId.recoverBareName(id, idMap);
 		if(idMap === undefined || reads.length === 0 || !DfgVertex.isUse(graph.getVertex(id))) {
 			return false;
 		}
@@ -372,7 +403,7 @@ export const Dataflow = {
 		return copySelectedMarks(graph, df, select) as G;
 	},
 
-	/** Equivalent to {@link Dataflow.reduceGraph|`reduceGraph`} followed by {@link Dataflow.invertGraph|`invertGraph`} but in a single pass over the graph, allocating only one intermediate object instead of two. */
+	/** Equivalent to {@link Dataflow.reduceGraph|`reduceGraph`} followed by {@link DataflowGraph#inverted|inverted()} but in a single pass over the graph, allocating only one intermediate object instead of two. */
 	reduceAndInvertGraph<G extends DataflowGraph>(this: void, graph: G, select: ReadonlySet<NodeId>, cleanEnv: REnvironmentInformation): G {
 		const df = new DataflowGraph(graph.idMap);
 		for(const [id, vtx] of graph.vertices(true)) {
@@ -400,13 +431,7 @@ export const Dataflow = {
 	},
 	/** Whether the node or one of its AST ancestors is quoted or evaluated elsewhere (`quote(...)`, a data mask), see {@link DataflowGraph#isQuoted}. */
 	isWithinQuoted(this: void, id: NodeId, graph: DataflowGraph): boolean {
-		const idMap = graph.idMap;
-		for(let cur = idMap?.get(id); cur !== undefined; cur = cur.info.parent === undefined ? undefined : idMap?.get(cur.info.parent)) {
-			if(graph.isQuoted(cur.info.id)) {
-				return true;
-			}
-		}
-		return false;
+		return graph.idMap !== undefined && RNode.findEnclosing(id, graph.idMap, n => graph.isQuoted(n.info.id)) !== undefined;
 	},
 
 	/** Given the id of a vertex (usually a variable use), this returns a reachable provenance set by calculating a non-interprocedural and non-context sensitive backward slice, but stopping at the given ids! */
@@ -416,27 +441,7 @@ export const Dataflow = {
 	/** A simple visitor akin to {@link RNode.visitAst} to traverse the dataflow graph starting from the start id and only respecting edge direction. */
 	// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- visitors that only observe return nothing, and we never stop for them
 	visitDfg(this: void, graph: DataflowGraph, start: NodeId, onVertex: (vtx: DataflowGraphVertexInfo) => (boolean | void)) {
-		const queue = [start];
-		const visited = new Set<NodeId>();
-
-		while(queue.length > 0) {
-			const nodeId = queue.pop();
-			if(nodeId === undefined || visited.has(nodeId)) {
-				continue;
-			}
-			visited.add(nodeId);
-			const vtx = graph.get(nodeId);
-			if(vtx === undefined) {
-				continue;
-			}
-			const shouldStop = onVertex(vtx[0]);
-			if(shouldStop) {
-				continue;
-			}
-			for(const [to] of vtx[1]) {
-				queue.push(to);
-			}
-		}
+		Dataflow.reachable(graph, start, { stopAt: id => Boolean(onVertex(graph.getVertex(id) as DataflowGraphVertexInfo)) });
 	},
 	/** A convenience wrapper for {@link Dataflow.reduceGraph|reducing} the {@link Dataflow.provenance|provenance} of a graph. */
 	provenanceGraph(this: void, id: NodeId, graph: DataflowGraph, consider?: ReadonlySet<NodeId>): DataflowGraph {
@@ -466,13 +471,8 @@ const resolveQualification: CallQualifier = (graph, id, vertex) => {
 
 /** The base-R function an aliased call resolves to when it reaches nothing of the analyzed code, `utils::read.csv` for the `f()` of `f <- read.csv`, which the origins alone cannot tell from a call of the code, as both read the definition of `f`. */
 function aliasedBaseR(graph: DataflowGraph, id: NodeId, origins: readonly Origin[] | undefined): Identifier | undefined {
-	if(!origins?.some(o => !('proc' in o) && !NodeId.isBuiltIn(o.id))) {
+	if(!origins?.some(o => !('proc' in o) && !NodeId.isBuiltIn(o.id)) || Dataflow.targetsOf(graph, id, EdgeType.Calls).some(target => !NodeId.isBuiltIn(target))) {
 		return undefined;
-	}
-	for(const [target, edge] of graph.edgesFrom(id)) {
-		if(DfEdge.includesType(edge, EdgeType.Calls) && !NodeId.isBuiltIn(target)) {
-			return undefined;
-		}
 	}
 	const names = new Set(origins.flatMap(o => 'proc' in o && NodeId.isBuiltIn(o.proc) ? [NodeId.fromBuiltIn(o.proc)] : []));
 	const [name] = names;

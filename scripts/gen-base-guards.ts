@@ -1,4 +1,5 @@
 // Regenerates `src/data/r-base-guards.generated.ts`: what the base packages' closures ask of their arguments (via `inspect-fn-guards`); `--json <path>` also dumps the guards
+import { FunctionReport } from '../src/queries/catalog/inspect-function-query/inspect-function-query-format';
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
@@ -45,7 +46,7 @@ async function guardsIn(closures: readonly Closure[], names: ReadonlySet<string>
 	analyzer.addRequest(requestFromInput(closures.map(definition).join('\n')));
 	const owners = new Map(closures.map(c => [c.name, c.pkg]));
 	const { idMap } = await analyzer.normalize();
-	const { guards } = (await analyzer.query([{ type: 'inspect-fn-guards' }]))['inspect-fn-guards'];
+	const { guards = {} } = await analyzer.query({ type: 'inspect-function', report: [FunctionReport.Guards] });
 	for(const [id, guard] of Object.entries(guards)) {
 		const parentId = idMap.get(NodeId.normalize(id))?.info.parent;
 		const parent = parentId === undefined ? undefined : idMap.get(parentId);

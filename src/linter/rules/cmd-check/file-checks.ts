@@ -47,8 +47,3 @@ export function firstLine(pf: PackageFiles, file: string, pattern: RegExp): numb
 export function prettyPrintKindInFile(): { readonly [C in LintingPrettyPrintContext]: (r: FileResult<string>, metadata: unknown) => string } {
 	return prettyPrint(r => `${r.kind} in ${r.file} at ${SourceLocation.format(r.loc)}`, r => `${r.message} (at ${SourceLocation.format(r.loc)})`);
 }
-
-/** Pretty printing of a finding as its message and location. */
-export function prettyPrintMessageAtLocation(): { readonly [C in LintingPrettyPrintContext]: (r: { readonly message: string, readonly loc: SourceLocation | undefined }, metadata: unknown) => string } {
-	return prettyPrint(r => `${r.message} at ${SourceLocation.format(r.loc)}`);
-}

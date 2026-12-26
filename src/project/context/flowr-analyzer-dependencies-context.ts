@@ -8,7 +8,7 @@ import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../..
 import type { DecodedFunction } from '../sigdb/decode';
 import type { Range } from 'semver';
 import type { FlowrAnalyzerFunctionsContext, ReadOnlyFlowrAnalyzerFunctionsContext } from './flowr-analyzer-functions-context';
-import { type InvalidationEvent, type InvalidationEventReceiver, resetOnFullInvalidation } from '../cache/flowr-cache';
+import { type InvalidationEvent, type InvalidationEventReceiver, InvalidationEventType, resetOnFullInvalidation } from '../cache/flowr-cache';
 import { isSigDbEnabled } from '../../config';
 import { RRange } from '../../util/r-version';
 import { uniqueArray } from '../../util/collections/arrays';
@@ -117,14 +117,29 @@ export interface ReadOnlyFlowrAnalyzerDependenciesContext {
 	signatureOf(id: Identifier, version?: string): DecodedFunction | undefined;
 }
 
+/** What was resolved before a script changed, which still holds if the files state the same about the packages. */
+interface ResolvedBefore {
+	readonly stated:       string;
+	readonly dependencies: ReadonlyMap<BrandedNamespace, Package>;
+	readonly resolvedOnly: ReadonlyMap<BrandedNamespace, Package>;
+	readonly changed:      number;
+}
+
 /** Manages the project's dependencies, their versions, and their interplay with {@link FlowrAnalyzerPackageVersionsPlugin}s. */
 export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerContext<undefined, void, FlowrAnalyzerPackageVersionsPlugin> implements ReadOnlyFlowrAnalyzerDependenciesContext, InvalidationEventReceiver {
 	public readonly name = 'flowr-analyzer-dependencies-context';
 
-	public readonly functionsContext: FlowrAnalyzerFunctionsContext;
-
 	private dependencies:  Map<BrandedNamespace, Package> = new Map();
+	/** the dependencies no plugin read from a file, which outlive a change of the files */
+	private registered:    Package[] = [];
+	private readingFiles = false;
+	/** the packages the analyzed code attaches, see {@link loadDependency} */
+	private loaded = new Set<BrandedNamespace>();
+	private statedByFiles = '';
+	private before:        ResolvedBefore | undefined;
 	public dependenciesChanged = 0;
+	/** never goes back, unlike {@link dependenciesChanged} once the same dependencies are back */
+	private changes = 0;
 	/** what {@link getDependency} resolved for a package the project does not depend on, so a lookup never makes it one */
 	private resolvedOnly:  Map<BrandedNamespace, Package> = new Map();
 	private staticsLoaded = false;
@@ -135,8 +150,16 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 	private detectedR:     string | undefined;
 
 	public reset(): void {
+		this.registered = [];
+		this.before = undefined;
+		this.forgetResolved();
+	}
+
+	private forgetResolved(): void {
 		this.dependencies = new Map();
-		this.dependenciesChanged++;
+		this.loaded = new Set();
+		this.functionsContext.reset();
+		this.dependenciesChanged = ++this.changes;
 		this.resolvedOnly = new Map();
 		this.staticsLoaded = false;
 		this.lazyResolvers = [];
@@ -144,8 +167,13 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 	}
 
 	fork(source: FlowrAnalyzerDependenciesContext) {
-		this.dependencies = new Map(source.dependencies);
-		this.dependenciesChanged++;
+		this.dependencies = new Map();
+		source.dependencies.forEach(pkg => mergeIntoMap(this.dependencies, pkg));
+		this.registered = source.registered.slice();
+		this.loaded = new Set(source.loaded);
+		this.statedByFiles = source.statedByFiles;
+		this.before = undefined;
+		this.dependenciesChanged = ++this.changes;
 		this.resolvedOnly = new Map(source.resolvedOnly);
 		this.staticsLoaded = source.staticsLoaded;
 		this.lazyResolvers = source.lazyResolvers.slice();
@@ -169,11 +197,12 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 		this.lazyResolvers.push(resolver);
 	}
 
+	private sigDbPlugins() {
+		return isSigDbEnabled(this.ctx.config) ? this.plugins : [];
+	}
+
 	public loadedSignatureDatabases(): SigDbLoadedInfo[] {
-		if(!isSigDbEnabled(this.ctx.config)) {
-			return [];
-		}
-		return this.plugins.flatMap(p => p.loadedDatabases());
+		return this.sigDbPlugins().flatMap(p => p.loadedDatabases());
 	}
 
 	public availableSignatureDatabases(): readonly string[] {
@@ -181,14 +210,11 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 	}
 
 	public hasSignatureDatabase(): boolean {
-		return isSigDbEnabled(this.ctx.config) && this.plugins.some(p => p.hasLoadedDatabase());
+		return this.sigDbPlugins().some(p => p.hasLoadedDatabase());
 	}
 
 	public packagesExporting(name: BrandedIdentifier): readonly BrandedNamespace[] {
-		if(!isSigDbEnabled(this.ctx.config)) {
-			return [];
-		}
-		return uniqueArray(this.plugins.flatMap(p => [...p.packagesExporting(name)]));
+		return uniqueArray(this.sigDbPlugins().flatMap(p => [...p.packagesExporting(name)]));
 	}
 
 	public signatures(): SignatureDb {
@@ -196,10 +222,7 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 	}
 
 	public signatureSources(): readonly PackageSignatureSource[] {
-		if(!isSigDbEnabled(this.ctx.config)) {
-			return [];
-		}
-		return this.plugins.flatMap(p => p.signatureSources(this.ctx.config).map(source => withGuards(source)));
+		return this.sigDbPlugins().flatMap(p => p.signatureSources(this.ctx.config).map(source => withGuards(source)));
 	}
 
 	public signatureOf(id: Identifier, version?: string): DecodedFunction | undefined {
@@ -222,15 +245,12 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 
 	/** Whether any version plugin can resolve the base-R packages (a versioned signature source is available). */
 	public hasBaseRSource(): boolean {
-		return isSigDbEnabled(this.ctx.config) && this.plugins.some(p => p.providesBaseRPackages());
+		return this.sigDbPlugins().some(p => p.providesBaseRPackages());
 	}
 
 	/** Cheap fingerprint of only the base-R-providing databases, so base-R-derived caches survive unrelated database changes. */
 	public baseRSourceFingerprint(): string {
-		if(!isSigDbEnabled(this.ctx.config)) {
-			return '';
-		}
-		return this.plugins.filter(p => p.providesBaseRPackages())
+		return this.sigDbPlugins().filter(p => p.providesBaseRPackages())
 			.flatMap(p => p.loadedDatabases()).map(d => d.hash).join(',');
 	}
 
@@ -257,16 +277,52 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 
 	receive(event: InvalidationEvent): void {
 		resetOnFullInvalidation(this, event);
+		const onlyScript = event.type === InvalidationEventType.SingleFileInvalidate && !this.ctx.files.describesProject(event.filePath);
+		if(!onlyScript) {
+			this.before = undefined;
+		}
+		if(event.type !== InvalidationEventType.Full && this.staticsLoaded) {
+			if(onlyScript) {
+				this.before = { stated: this.statedByFiles, dependencies: this.dependencies, resolvedOnly: this.resolvedOnly, changed: this.dependenciesChanged };
+			}
+			this.forgetResolved();
+			this.ctx.meta.forgetRead();
+			this.registered.forEach(pkg => this.mergeDependency(pkg));
+		}
 	}
 
-	public constructor(functionsContext: FlowrAnalyzerFunctionsContext, plugins?: readonly FlowrAnalyzerPackageVersionsPlugin[]) {
+	public constructor(public readonly functionsContext: FlowrAnalyzerFunctionsContext, plugins?: readonly FlowrAnalyzerPackageVersionsPlugin[]) {
 		super(functionsContext.getAttachedContext(), FlowrAnalyzerPackageVersionsPlugin.defaultPlugin(), plugins);
-		this.functionsContext = functionsContext;
 	}
 
 	public resolveStaticDependencies(): void {
+		this.readingFiles = this.ctx.meta.readingFiles = true;
 		this.applyPlugins(undefined);
+		this.readingFiles = this.ctx.meta.readingFiles = false;
 		this.staticsLoaded = true;
+		this.statedByFiles = JSON.stringify([this.ctx.meta.getRVersion(), this.ctx.meta.getNamespace(),
+			...this.dependencies.values().map(p => [String(p.name), ...p.versionConstraints.map(c => c.raw)])]);
+		this.reuseResolved();
+	}
+
+	private reuseResolved(): void {
+		if(this.before?.stated !== this.statedByFiles) {
+			this.before = undefined;
+			return;
+		}
+		this.resolvedOnly = new Map(this.before.resolvedOnly);
+		for(const [name, pkg] of this.before.dependencies) {
+			(this.dependencies.has(name) ? this.dependencies : this.resolvedOnly).set(name, pkg);
+		}
+		this.recognizeDependencies();
+	}
+
+	/** What was derived from the dependencies before the change holds again once all of them are back. */
+	private recognizeDependencies(): void {
+		const known = this.before?.dependencies;
+		if(known?.size === this.dependencies.size && this.dependencies.keys().every(name => known.has(name))) {
+			this.dependenciesChanged = this.before?.changed ?? this.dependenciesChanged;
+		}
 	}
 
 	/** Runs the static plugins once. They fill this context and the project metadata, so both gate their reads on it. */
@@ -291,12 +347,16 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 
 	public addDependency(pkg: Package): this {
 		this.mergeDependency(pkg);
+		if(!this.readingFiles) {
+			this.registered.push(pkg);
+			this.ctx.projectChanged();
+		}
 		return this;
 	}
 
 	private mergeDependency(pkg: Package): void {
 		mergeIntoMap(this.dependencies, pkg);
-		this.dependenciesChanged++;
+		this.dependenciesChanged = ++this.changes;
 	}
 
 	public getDependency(name: BrandedNamespace, version?: string | Range): Package | undefined {
@@ -330,12 +390,25 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 	/** Like {@link getDependency}, but for a package the code pulls in (`library(p)`): the result joins the project's {@link getDependencies|dependencies}. */
 	public loadDependency(name: BrandedNamespace): Package | undefined {
 		const found = this.getDependency(name);
+		this.loaded.add(name);
 		const cached = this.resolvedOnly.get(name);
 		if(cached !== undefined) {
 			this.resolvedOnly.delete(name);
 			this.mergeDependency(cached);
+			this.recognizeDependencies();
 		}
 		return this.dependencies.get(name) ?? found;
+	}
+
+	/** The packages {@link loadDependency} was asked for since the last change. */
+	public loadedByCode(): readonly BrandedNamespace[] {
+		return [...this.loaded];
+	}
+
+	/** Identifies what the project's files (and registered packages) state about the packages and R in use. */
+	public fingerprint(): string {
+		this.ensureStaticsLoaded();
+		return this.statedByFiles;
 	}
 
 	/** Resolve `name` constrained to `range` via the plugins (uncached); falls back to the cached dependency. */
@@ -368,10 +441,8 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 }
 
 function mergeIntoMap(map: Map<BrandedNamespace, Package>, pkg: Package): void {
-	const existing = map.get(pkg.name);
-	if(existing) {
-		existing.mergeInPlace(pkg);
-	} else {
-		map.set(pkg.name, pkg);
-	}
+	/* never the given package itself, as whoever made it may hand it out again */
+	const merged = map.get(pkg.name) ?? new Package({ name: pkg.name });
+	merged.mergeInPlace(pkg);
+	map.set(pkg.name, merged);
 }

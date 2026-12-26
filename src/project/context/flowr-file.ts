@@ -1,6 +1,7 @@
 import fs, { type PathLike } from 'fs';
 import type { RParseRequest } from '../../r-bridge/retriever';
 import { type InvalidationEventHandler, InvalidationEventType } from '../cache/flowr-cache';
+import type { Line } from '../../util/range';
 
 /**
  * Just a readable alias for file paths, mostly for documentation purposes.
@@ -99,6 +100,8 @@ export interface FlowrFileProvider<Content extends { toString(): string } = { to
 	content(): Content;
 	/** The text the {@link content} was parsed from, for files whose content is not their text (e.g. a DESCRIPTION or an R Markdown document). */
 	rawText?(): string;
+	/** Whether what runs the file goes on with the next expression if the one starting on the given line of the {@link content} raises an error, as knitr does for a chunk with `error=TRUE`. */
+	continuesAfterErrorAt?(line: Line): boolean;
 
 	/**
 	 * Assign a role to this file, this should be done by the loader plugins (cf. {@link PluginType}).
@@ -114,6 +117,9 @@ export interface FlowrFileProvider<Content extends { toString(): string } = { to
 
 	/** Reload the file content because something has changed. */
 	invalidate(): void;
+
+	/** Whether the loaded content holds that of other files, which changed since. */
+	isOutdated?(): boolean;
 }
 
 /**
@@ -126,6 +132,8 @@ export abstract class FlowrFile<Content extends StringableContent = StringableCo
 	protected filePath:   PathLike;
 	private _roles?:      FileRole[];
 	private onInvalidate: InvalidationEventHandler<Content>[] = [];
+	/** the file this one gets its content from, see {@link readFrom} */
+	private source?:      FlowrFileProvider;
 	public static readonly INLINE_PATH = '@inline';
 
 	public constructor(filePath: PathLike, roles?: readonly FileRole[]) {
@@ -190,9 +198,28 @@ export abstract class FlowrFile<Content extends StringableContent = StringableCo
 		this.onInvalidate = this.onInvalidate.filter(cb => cb !== callback);
 	}
 
+	/** Reload this file together with `source`, whichever of the two is invalidated. */
+	protected readFrom(source: FlowrFileProvider): void {
+		this.source = source;
+		source.addOnInvalidate(() => this.reload());
+	}
+
 	public invalidate(): void {
-		const oldContent = this.contentCache;
+		if(this.source) {
+			this.source.invalidate();
+		} else {
+			this.reload();
+		}
+	}
+
+	/** Drop everything loaded from the file. */
+	protected unload(): void {
 		this.contentCache = undefined;
+	}
+
+	private reload(): void {
+		const oldContent = this.contentCache;
+		this.unload();
 		for(const invalidator of this.onInvalidate) {
 			invalidator({ type: InvalidationEventType.SingleFileInvalidate, oldContent, filePath: this.path()  });
 		}
@@ -212,11 +239,8 @@ export class FlowrTextFile extends FlowrFile<string> {
  * These will be handled by the {@link FlowrAnalyzerDescriptionFilePlugin} (e.g., by using the {@link FlowrDescriptionFile#from} method decorator).
  */
 export class FlowrInlineTextFile extends FlowrFile<string> {
-	private contentStr: string;
-
-	constructor(path: PathLike, content: string, roles?: readonly FileRole[]) {
+	constructor(path: PathLike, private contentStr: string, roles?: readonly FileRole[]) {
 		super(path, roles);
-		this.contentStr = content;
 	}
 
 	public copy(): FlowrInlineTextFile {
@@ -244,6 +268,7 @@ export class FlowrInlineTextFile extends FlowrFile<string> {
 export abstract class FlowrWrappedFile<Content extends StringableContent = StringableContent> extends FlowrFile<Content> {
 	public constructor(protected readonly wrapped: FlowrFileProvider) {
 		super(wrapped.path(), wrapped.roles);
+		this.readFrom(wrapped);
 	}
 
 	/** The text the content was parsed from, e.g. to locate what the parsed content holds in the file. */

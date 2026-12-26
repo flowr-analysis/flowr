@@ -9,6 +9,7 @@ import commandLineArgs from 'command-line-args';
 import { italic } from '../../util/text/ansi';
 import { log, setVerbose } from '../../util/log';
 import { exitSafe } from '../../util/proc';
+import fs from 'fs';
 
 /**
  * Just a helping data structure to allow the user to provide example usages of the respective script.
@@ -58,4 +59,13 @@ export function processCommandLineArgs<T extends CommonOptions>(script: keyof ty
 		log.info(`running with (debugging) options, ${JSON.stringify(options)}`);
 	}
 	return options;
+}
+
+/** Ends the script with a plain message if one of the paths given by the user does not exist. */
+export function requireExistingPaths(...paths: readonly string[]): void {
+	const missing = paths.find(p => !fs.existsSync(p));
+	if(missing !== undefined) {
+		console.error(`File ${missing} not found`);
+		exitSafe(1);
+	}
 }

@@ -5,7 +5,7 @@ import { SigDbBuilder, writeSignatureDb } from '../../../src/project/sigdb/build
 import { SigDbExt, FnProp, type SigFunctionInfo } from '../../../src/project/sigdb/schema';
 import { executeQueries } from '../../../src/queries/query';
 import type { FunctionInfoQuery, FunctionInfoQueryResult } from '../../../src/queries/catalog/function-info-query/function-info-query-format';
-import { builtinModelsOf } from '../../../src/queries/catalog/function-info-query/function-origin';
+import { builtinModelsOf } from '../../../src/queries/catalog/signature-query/function-origin';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../src/project/context/flowr-analyzer-context';
 import type { BuiltInDefinitions } from '../../../src/dataflow/environments/built-in-config';
 import { BuiltInProcName } from '../../../src/dataflow/environments/built-in-proc-name';

@@ -3,7 +3,7 @@
  * @module
  */
 /* the query module has to come first, the linter rules import back into it */
-import { SupportedQueries } from '../../queries/query';
+import { mainQueryTypes } from '../../queries/query';
 import { LintingRules } from '../../linter/linter-rules';
 import { DefaultBuiltinConfig } from '../../dataflow/environments/default-builtin-config';
 import { BuiltInProcName } from '../../dataflow/environments/built-in-proc-name';
@@ -74,7 +74,7 @@ export function countFeatures(): FlowrFeatureCounts {
 		lintingRules:                      Object.keys(LintingRules ?? {}).length,
 		plugins:                           Array.isArray(BuiltInPlugins) ? BuiltInPlugins.length : 0,
 		pluginsByType:                     plugins,
-		queries:                           Object.keys(SupportedQueries ?? {}).length,
+		queries:                           mainQueryTypes().length,
 		builtinDefinitions:                builtins.length,
 		builtinDefinitionsDefault:         def,
 		builtinDefinitionsCustom:          custom,

@@ -249,3 +249,15 @@ export function relativeTo(root: string, filePath: string): string {
 export function isFilePath(p: PathLike) {
 	return fs.existsSync(p) && fs.statSync(p).isFile();
 }
+
+/** Removes the file or folder at `path`, if there is one, to make room for a new one. */
+export function removeIfExists(path: string | undefined): void {
+	if(path && fs.existsSync(path)) {
+		console.log(`Removing existing ${path}`);
+		try {
+			fs.rmSync(path, { recursive: true });
+		} catch{
+			log.error('failure in cleanup');
+		}
+	}
+}

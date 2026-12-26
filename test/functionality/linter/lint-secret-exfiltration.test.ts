@@ -40,11 +40,14 @@ server <- function(input, output, session) {
 		describe('sources', () => {
 			lint('a credential-like environment variable', 'message(Sys.getenv("GITHUB_TOKEN"))', [{ line: 1, function: 'message', leak: SecretLeak.Leakage }]);
 			lint('an environment variable whose name is unknown', 'f <- function(name) message(Sys.getenv(name))', [{ line: 1, leak: SecretLeak.Leakage }]);
+			lint('a value read by name with base get is no config value', 'zz <- 0.5\nprint(get("zz"))', []);
+			lint('get of an attached config package', 'library(config)\npw <- get("pw")\nprint(pw)', [{ line: 3, leak: SecretLeak.Leakage }]);
 			lint('a config value, through accesses', 'cfg <- config::get()\nmessage(cfg$db$password)', [{ line: 2, leak: SecretLeak.Leakage }]);
 			lint('an element of a list holding a secret', 'l <- list(k = Sys.getenv("API_KEY"))\nprint(l[["k"]])', [{ line: 2, leak: SecretLeak.Leakage }]);
 			lint('any other file may hold secrets', 'n <- readLines("data.txt")\nprint(n)', [{ line: 2, leak: SecretLeak.Leakage, certainty: Uncertain }]);
 			lint('a hardcoded credential', 'message("using ghp_abcdefghijklmnopqrstuvwxyz0123456789")', [{ line: 1, leak: SecretLeak.Leakage }]);
 			lint('a hardcoded credential in a variable', 'tok <- "ghp_abcdefghijklmnopqrstuvwxyz0123456789"\nmessage(tok)', [{ line: 2, leak: SecretLeak.Leakage }]);
+			lint('the console named by either empty string', 'k <- Sys.getenv("API_KEY")\ncat(k, file = "")\ncat(k, file = \'\')', [{ line: 2, leak: SecretLeak.Leakage }, { line: 3, leak: SecretLeak.Leakage }]);
 			lint('a configured source', 'message(vault_read("db"))', [{ line: 1, leak: SecretLeak.Leakage }], { sources: [Identifier.make('vault_read')] });
 			lint('a configured credential name pattern', 'message(Sys.getenv("SESAME"))', [{ line: 1, leak: SecretLeak.Leakage }], { credentialNamePattern: 'sesame' });
 		});

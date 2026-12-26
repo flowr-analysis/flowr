@@ -191,10 +191,11 @@ describe('is-strict-function', withTreeSitter(ts => {
 	testStrict('and a template without a hole is complete', 'g <- eval(bquote(function(args) 1))\nf <- function(x) g(x)', '2@function', Ternary.Never, { x: Ternary.Never });
 
 	/* each called in R, where all of them evaluate `y` */
-	for(const body of ['eval(parse(text = "y"))', '{ z <- substitute(y); eval(z) }', 'glue::glue("{y}")', 'rlang::eval_tidy(rlang::enquo(y))', 'rlang::eval_bare(quote(y))', '{ z <- quote(y); eval(z) }', '{ n <- "y"; eval(as.name(n)) }',
+	for(const body of ['eval(parse(text = "y"))', '{ z <- substitute(y); eval(z) }', 'glue::glue("{y}")', 'rlang::eval_tidy(rlang::enquo(y))', 'rlang::eval_bare(quote(y))', '{ z <- quote(y); eval(z) }',
 		'do.call("sum", list(1, quote(y)))', '{ h <- match.call(); eval(h$y, parent.frame()) }', '{ s <- sys.call(); eval(s[[2]], parent.frame()) }']) {
 		testStrict(`evaluated code may read what shows no read (${body})`, `f <- function(y) ${body}`, '1@function', Ternary.Maybe, { y: Ternary.Maybe });
 	}
+	testStrict('a symbol built from a known string is read where it is evaluated', 'f <- function(y) { n <- "y"; eval(as.name(n)) }', '1@function', Ternary.Always, { y: Ternary.Always });
 	for(const body of ['glue::glue("{x}")', 'eval(quote(x))', 'do.call("sum", list(x))', 'substitute(y)', 'deparse(substitute(y))', 'exists("y")']) {
 		testStrict(`but not what it does not name, nor is code evaluated that is only handed back (${body})`, `f <- function(x, y) ${body}`, '1@function', Ternary.Never, { y: Ternary.Never });
 	}

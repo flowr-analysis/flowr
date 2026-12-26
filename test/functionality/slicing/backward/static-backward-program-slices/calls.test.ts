@@ -1,4 +1,4 @@
-import { assertSliced, assumeLoadedPackages, withShell, assertCallTargets, assertDataflow, assertSliceKeeps, assertSliceMatchesR, assertSliceRunsInR, withTreeSitter, type TestConfiguration } from '../../../_helper/shell';
+import { assertSliced, assumeLoadedPackages, withShell, assertCallTargets, assertDataflow, assertSliceKeeps, assertSliceMatchesR, assertSliceRunsInR, withTreeSitter, type TestConfiguration, type TestConfigurationWithOutput } from '../../../_helper/shell';
 import { label, decorateLabelContext } from '../../../_helper/label';
 import type { FlowrCapabilityId } from '../../../../../src/r-bridge/data/get';
 import { MIN_VERSION_LAMBDA, MIN_VERSION_PIPE } from '../../../../../src/r-bridge/lang-4.x/ast/model/versions';
@@ -202,7 +202,7 @@ describe('Calls', { concurrent: false }, withShell(shell => {
 		assertSliced(label('A write to a file we cannot name reaches a read of a named one', [...caps]), shell, 'p <- tempfile()\nwriteLines("a", p)\nwriteLines("b", "b.txt")\nr <- readLines("a.txt")\nprint(r)', ['5@r'], 'p <- tempfile()\nwriteLines("a", p)\nr <- readLines("a.txt")\nr');
 		assertSliced(label('A write to another named file within a called function is not kept', [...caps, 'normal-definition']), shell, 'f <- function() writeLines("b", "b.txt")\nwriteLines("a", "a.txt")\nf()\nr <- readLines("a.txt")\nprint(r)', ['5@r'], 'writeLines("a", "a.txt")\nr <- readLines("a.txt")\nr');
 		assertSliced(label('A file named by sprintf', [...caps, 'string-templates']), shell, 'writeLines("b", "b.txt")\nwriteLines("a", sprintf("%s_%d.txt", "a", 1))\nr <- readLines("a_1.txt")\nprint(r)', ['4@r'], 'writeLines("a", sprintf("%s_%d.txt", "a", 1))\nr <- readLines("a_1.txt")\nr');
-		assertSliced(label('A file named by sprintf with a width may be any file', [...caps, 'string-templates']), shell, 'writeLines("a", sprintf("%5s.txt", "b"))\nr <- readLines("a.txt")\nprint(r)', ['3@r'], 'writeLines("a", sprintf("%5s.txt", "b"))\nr <- readLines("a.txt")\nr');
+		assertSliced(label('A file named by a conversion of sprintf we cannot fold may be any file', [...caps, 'string-templates']), shell, 'writeLines("a", sprintf("%x.txt", 10L))\nr <- readLines("a.txt")\nprint(r)', ['3@r'], 'writeLines("a", sprintf("%x.txt", 10L))\nr <- readLines("a.txt")\nr');
 		assertSliced(label('A read through do.call names its file', [...caps]), shell, 'writeLines("b", "b.txt")\nr <- do.call(readLines, list("a.txt"))\nprint(r)', ['3@r'], 'r <- do.call(readLines, list("a.txt"))\nr');
 		assertSliced(label('A sink to a file in a variable keeps what it captures', [...caps]), shell, 'm <- "sk.txt"\nsink(m)\nprint(3)\nsink()\nr <- readLines("sk.txt")\nprint(r)', ['6@r'], 'm <- "sk.txt"\nsink(m)\nprint(3)\nsink()\nr <- readLines("sk.txt")\nr');
 		assertSliced(label('A percent sign in a read file name is no pattern', [...caps]), shell, 'writeLines("b", "b.txt")\nr <- readLines("a%b.txt")\nprint(r)', ['3@r'], 'r <- readLines("a%b.txt")\nr');
@@ -267,7 +267,7 @@ describe('Calls', { concurrent: false }, withShell(shell => {
 			shell, 'a <- function() { function(b) { if(FALSE) { x <<- b } } }\ny <- 5\nx <- 2\na()(y)\ncat(x)', ['5@x'], 'x <- 2\nx');
 
 		assertSliced(label('Must work with nested globals and maybe assignments', ['name-normal', ...BuiltInOperators.byName['<-'].capabilities, 'normal-definition', 'formals-named', 'if', 'call-normal', ...BuiltInOperators.byName['>'].capabilities, 'numbers', ...BuiltInOperators.byName['<<-'].capabilities, 'return-value-of-assignments', 'resolve-arguments', 'lexicographic-scope', 'newlines', 'unnamed-arguments', 'closures']),
-			shell, 'a <- function() { function(b) { if(runif() > .5) { x <<- b } } }\ny <- 5\nx <- 2\na()(y)\ncat(x)', ['5@x'], 'a <- function() function(b) if(runif() > .5) { x <<- b }\ny <- 5\nx <- 2\na()(y)\nx');
+			shell, 'a <- function() { function(b) { if(runif() > .5) { x <<- b } } }\ny <- 5\nx <- 2\na()(y)\ncat(x)', ['5@x'], 'a <- function() function(b) if(runif() > .5) x <<- b\ny <- 5\nx <- 2\na()(y)\nx');
 		assertSliced(label('A caller local is no binding of a global function', localCaps), shell, 'v <- 5\nf <- function() { v <- 1; g() }\ng <- function() v\nr <- f()\nprint(r)', ['5@print'], 'v <- 5\nf <- function() g()\ng <- function() v\nr <- f()\nprint(r)');
 		assertSliced(label('A global read through a nested call sees the value at the call', localCaps), shell, 'x <- 1\ng <- function() x\nf <- function() g()\nr <- f()\nx <- 2\nprint(r)', ['6@print'], 'x <- 1\ng <- function() x\nf <- function() g()\nr <- f()\nprint(r)');
 		assertSliced(label('A caller local is not needed by a global function that does not read it', localCaps), shell, 'f <- function() { v <- 1; g() }\ng <- function() 3\nr <- f()\nprint(r)', ['4@print'], 'f <- function() g()\ng <- function() 3\nr <- f()\nprint(r)', { expectedOutput: '[1] 3', expectedSliceOutput: '[1] 3' });
@@ -328,6 +328,8 @@ describe('Calls', { concurrent: false }, withShell(shell => {
 		const plainCaps: FlowrCapabilityId[] = ['name-normal', 'numbers', 'strings', 'newlines', 'normal-definition', 'implicit-return', 'call-normal'];
 		/* the generic has to evaluate its object to know the class, even though no method body reads it */
 		s3Case('dispatch forces its object', s3Caps, 'p <- function(x) UseMethod("p")\np.foo <- function(x) "FOO"\no <- structure(1, class="foo")\nv <- p(o)\nv', '5@v', 'p <- function(x) UseMethod("p")\np.foo <- function(x) "FOO"\no <- structure(1, class="foo")\nv <- p(o)\nv', '[1] "FOO"');
+		s3Case('a computed number is dispatched as the double it is', plainCaps, 'p <- function(x) UseMethod("p")\np.integer <- function(x) "INT"\np.double <- function(x) "DBL"\nv <- p(7 %/% 2)\nv', '5@v', 'p <- function(x) UseMethod("p")\np.double <- function(x) "DBL"\nv <- p(7 %/% 2)\nv', '[1] "DBL"');
+		s3Case('a computed integer is dispatched as an integer', plainCaps, 'p <- function(x) UseMethod("p")\np.integer <- function(x) "INT"\np.double <- function(x) "DBL"\nv <- p(1L + TRUE)\nv', '5@v', 'p <- function(x) UseMethod("p")\np.integer <- function(x) "INT"\nv <- p(1L + TRUE)\nv', '[1] "INT"');
 		s3Case('a generic named by a variable around the function', s3Caps, 'g <- "p"\np <- function(x) UseMethod(g)\np.foo <- function(x) "FOO"\no <- structure(1, class="foo")\nv <- p(o)\nv', '6@v', 'g <- "p"\np <- function(x) UseMethod(g)\np.foo <- function(x) "FOO"\no <- structure(1, class="foo")\nv <- p(o)\nv', '[1] "FOO"');
 		s3Case('dispatch with dots forces its object', s3Caps, 'p <- function(x, ...) UseMethod("p")\np.foo <- function(x, ...) "FOO"\no <- structure(1, class="foo")\nv <- p(o)\nv', '5@v', 'p <- function(x, ...) UseMethod("p")\np.foo <- function(x, ...) "FOO"\no <- structure(1, class="foo")\nv <- p(o)\nv', '[1] "FOO"');
 		s3Case('next-method keeps the object as well', s3Caps, 'p <- function(x) UseMethod("p")\np.foo <- function(x) NextMethod()\np.default <- function(x) "DEF"\no <- structure(1, class="foo")\nv <- p(o)\nv', '6@v', 'p <- function(x) UseMethod("p")\np.foo <- function(x) NextMethod()\np.default <- function(x) "DEF"\no <- structure(1, class="foo")\nv <- p(o)\nv', '[1] "DEF"');
@@ -385,7 +387,7 @@ if(y) {
    assign("a", function() 1)
 }
 a()`, ['5@a'], `a <- \\() 2
-if(y) { assign("a", function() 1) }
+if(y) assign("a", function() 1)
 a()`, { minRVersion: MIN_VERSION_LAMBDA });
 		});
 		describe('DelayedAssign', () => {
@@ -626,7 +628,7 @@ a()`, { minRVersion: MIN_VERSION_LAMBDA });
 			assertSliced(label('Slice for initial x should return noting else', caps), shell, code, ['1@x'], 'x <- 3', { expectedOutput: '[1] 4' });
 			assertSliced(label('Slice for first condition', caps), shell, code, ['3@x'], 'x <- 3\nx');
 			assertSliced(label('Slice for last x', caps),
-				shell, code, ['8@x'], 'x <- 3\nif(x == 3) { \n        x <- 4\n        y <- 2\n    } else \n{ x <- y <- 3 }\nx');
+				shell, code, ['8@x'], 'x <- 3\nif(x == 3) { x <- 4 } else\nx <- y <- 3\nx');
 		});
 		describe('Apply Functions', () => {
 			const applyCaps: FlowrCapabilityId[] = ['name-normal', ...BuiltInOperators.byName['<-'].capabilities, 'numbers', 'normal-definition', 'newlines', 'unnamed-arguments', 'call-normal', 'implicit-return'];
@@ -970,9 +972,10 @@ bar <- foo(l=x, c=y)`, ['8@bar'], 'foo <- function(l, c) {\n        tmp <- list(
 		calleeCase('includeCallees includes all call sites', 'f <- function(x) {\n  y <- x * 2\n  print(y)\n}\nf(21)\nf(99)', '3@print', 'f <- function(x) {\n        y <- x * 2\n        print(y)\n    }\nf(21)\nf(99)', true);
 		calleeCase('includeCallees does not pull in other callers of a function the slice calls', 'f <- function(x) x + 1\nz <- f(2)\nprint(z)\nw <- f(3)', '3@print', 'f <- function(x) x + 1\nz <- f(2)\nprint(z)', true);
 		calleeCase('includeCallees does not pull in unrelated code', 'g <- 3\nf <- function(x) {\n  y <- x * 2\n  print(y)\n}\nf(21)', '4@print', 'f <- function(x) {\n        y <- x * 2\n        print(y)\n    }\nf(21)', true);
-		// gate: a self-contained body (no parameter, no captured variable) must not pull in the callers
+		// gate: a self-contained body (no parameter, no captured variable, no side effect) must not pull in the callers
 		const codeSelfContained = 'f <- function(x) {\n  y <- 5\n  print(y)\n}\nf(21)';
-		calleeCase('includeCallees is a no-op when the body does not depend on the interface', codeSelfContained, '3@print', 'f <- function(x) {\n        y <- 5\n        print(y)\n    }', true);
+		calleeCase('includeCallees keeps the calls that make a self-contained body print', codeSelfContained, '3@print', 'f <- function(x) {\n        y <- 5\n        print(y)\n    }\nf(21)', true);
+		calleeCase('includeCallees is a no-op for a value that does not depend on the interface', 'f <- function(x) {\n  y <- 5\n  y\n}\nf(21)', '2@y', 'f <- function(x) y <- 5', true);
 		calleeCase('self-contained body slices identically without the flag', codeSelfContained, '3@print', 'f <- function(x) {\n        y <- 5\n        print(y)\n    }');
 		// gate: a captured variable from the enclosing scope does let the callers (and the capture) in
 		calleeCase('includeCallees follows a captured enclosing-scope variable', 'z <- 10\nf <- function(x) {\n  y <- z\n  print(y)\n}\nf(21)', '4@print', 'z <- 10\nf <- function(x) {\n        y <- z\n        print(y)\n    }\nf(21)', true);
@@ -1027,6 +1030,7 @@ describe('Calls run in R', withShell(shell => {
 	describe('Redefined primitives, environments and promises bound by name, run in R', () => {
 		const name = (s: string) => decorateLabelContext(label(s, ['redefinition-of-built-in-functions-primitives']), ['dataflow']);
 		const assertSliceRuns = (title: string, code: string, criterion: SlicingCriterion, lastLine: string) => assertSliceRunsInR(name(title), shell, code, criterion, lastLine);
+		assertSliceRuns('a namespaced call named without its namespace', 'x <- 1\nbase::print(x)', '2@print', '[1] 1');
 		describe('redefined grouping', () => {
 			assertSliceRuns('a redefined parenthesis', '`(` <- function(x) x * 2\ny <- (3)\nprint(y)', '3@print', '[1] 6');
 			assertSliceRuns('a redefined parenthesis in a function', 'f <- function() {\n  `(` <- function(x) x + 1\n  (1)\n}\nprint(f())', '5@print', '[1] 2');
@@ -1363,6 +1367,8 @@ describe('Calls checked against R', withTreeSitter(parser => {
 		['the time zone variable changes formatting', 'Sys.setenv(TZ = "UTC")\nprint(format(as.POSIXct(0, origin = "1970-01-01"), "%H"))'],
 		['a global binding shadows an attached list', 'attach(list(zz = 4))\nzz <- 1\nr <- zz\nprint(r)', 'attach'],
 		['an attached list binds its names', 'attach(list(zz = 4))\nr <- zz\nprint(r)'],
+		['an attached variable without functions brings no methods', 'v <- 1:3\nd <- list(a = v, b = list(1, "x"))\nattach(d)\nb <- nchar("q")\nw <- 2\nprint(w)', 'nchar'],
+		['nor does an attached data frame', 'd <- data.frame(a = 1:3)\nattach(d)\nb <- nchar("q")\nprint(sum(a))', 'nchar'],
 		['a super-assignment of a nested function stays in its caller', 'f <- function() { v <- 0; g <- function() v <<- 5; g(); v }\nv <- 1\nprint(f())', 'v <- 1'],
 		['detach removes the attached list on top', 'attach(list(zz = 4))\nattach(list(zz = 5))\ndetach()\nprint(zz)'],
 		['detach by name removes that list', 'attach(list(zz = 4), name = "a")\nattach(list(zz = 5), name = "b")\ndetach("b")\nprint(zz)'],
@@ -1569,7 +1575,7 @@ describe('Primer', { concurrent: false }, withShell(shell => {
 		const code = 'f <- function(x = {\n  x <- 2\n  1\n}) x + x\nf()\nformals(f) <- alist(x = 5)\nbody(f)    <- quote(x <<- x + x)\nf()\neval(parse(text = "`<-` <- `*`"))\nx <- 2\nprint(x)';
 		/* after `eval(parse(...))`, `x <- 2` multiplies instead of assigning, so only the call of the rewritten `f` sets `x` */
 		assertSliced(sec('primer:reflection session'), shell, code, ['11@print'],
-			'f <- function(x={x <- 2; 1}) x + x\nformals(f) <- alist(x = 5)\nbody(f) <- quote(x <<- x + x)\nf()\nprint(x)',
+			'f <- function(x={x <- 2; 1}) {\n        x\n        x\n    }\nformals(f) <- alist(x = 5)\nbody(f) <- quote(x <<- x + x)\nf()\nprint(x)',
 			{ expectedOutput: '[1] 3\n[1] 20\n[1] 10', expectedSliceOutput: '[1] 10' });
 	});
 	describe('redefining control flow', () => {
@@ -1650,5 +1656,36 @@ describe('Primer', { concurrent: false }, withShell(shell => {
 		assertDataflow(sec('cycle:avg lazy n sees na.omit definition'), shell, code,
 			emptyGraph().reads('1@[2]df', '1@[1]df').reads('1@[2]df', '3@[1]df'),
 			{ resolveIdsAsCriterion: true, expectIsSubgraph: true });
+	});
+	assertSliced(label('unname only computes its result', ['name-normal', 'function-calls', 'functions-with-global-side-effects']), shell,
+		'y <- 5\nz <- c(1, 2)\nw <- unname(z)\nprint(y)', ['4@print'], 'y <- 5\nprint(y)', { expectedOutput: '[1] 5' });
+	describe('what built-ins call and evaluate', () => {
+		const cases: readonly (readonly [title: string, code: string, criterion: SlicingCriterion, sliced?: string])[] = [
+			['a method of a built-in generic bound anew after the call', 'length.cl <- function(x) 1L\no <- structure(1, class = "cl")\nk <- length(o)\nlength.cl <- function(x) 5L\nprint(k)', '5@print', 'length.cl <- function(x) 1L\no <- structure(1, class = "cl")\nk <- length(o)\nprint(k)'],
+			['a method of a built-in generic removed after the call', 'length.cl <- function(x) 1L\no <- structure(1, class = "cl")\nk <- length(o)\nrm(length.cl)\nprint(k)', '5@print', 'length.cl <- function(x) 1L\no <- structure(1, class = "cl")\nk <- length(o)\nprint(k)'],
+			['a method of a built-in generic reads what is bound at the call', 'k <- 3\nlength.cl <- function(x) k\no <- structure(1, class = "cl")\nb <- length(o)\nk <- 9\nprint(b)', '6@print', 'k <- 3\nlength.cl <- function(x) k\no <- structure(1, class = "cl")\nb <- length(o)\nprint(b)'],
+			['a nested replacement runs the getter it names', '`f<-` <- function(x, value) value\nf <- function(x) x\nv <- c(1, 2)\nf(v)[2] <- 5\nprint(v)', '5@print'],
+			['do.call evaluates a literal list eagerly', 'f <- function(x) 1\na <- 2\nk <- do.call(f, list(a))\nprint(k)', '4@print'],
+			['a condition signaled within an argument reaches the handler forcing it', 'f <- function(x) tryCatch(x, warning = function(w) "w")\nr <- f({ warning("boom"); 2 })\nprint(r)', '3@print'],
+			['a function stored as an attribute keeps its body', 'x <- 5\nattr(x, "fn") <- function() 9\nprint(attr(x, "fn")())', '3@print']
+		];
+		for(const [title, code, criterion, sliced = code] of cases) {
+			assertSliced(label(title, ['name-normal', 'function-calls']), shell, code, [criterion], sliced);
+		}
+	});
+	describe('promises and side effects of calls', () => {
+		const cases: readonly (readonly [title: string, code: string, criterion: SlicingCriterion, output: string, sliced?: string, config?: Partial<TestConfigurationWithOutput>])[] = [
+			['argument rebound by the statement forcing it', 'tf <- function(v) { force(v); function() v }\ny <- 2\ny <- tf(y)\nprint(y())', '4@print', '[1] 2', 'tf <- function(v) {\n        force(v)\n        function() v\n    }\ny <- 2\ny <- tf(y)\nprint(y())'],
+			['function reached through a lazy argument', 'mk <- function(f) function() f()\na <- function() 1\nh <- mk(a)\na <- function() 2\nprint(h())', '5@print', '[1] 2'],
+			['write of a call nested in an operator under if', 'v <- 1\nb <- 2\nf <- function() v <<- 5\nif(b > 3) 1 + f()\nprint(v)', '5@print', '[1] 1', 'v <- 1\nb <- 2\nf <- function() v <<- 5\nif(b > 3) f()\nprint(v)'],
+			['write of an S3 method read by a later closure', 'a <- 1\nf <- function() a\ng <- function(x) UseMethod("g")\ng.default <- function(x) a <<- 2\ng(1)\nprint(f())', '6@print', '[1] 2'],
+			['default forced after its source changed', 'f <- function(x, y = x) function() y\na <- 1\ng <- f(a)\na <- 2\nprint(g())', '5@print', '[1] 2', 'f <- function(x, y=x) function() y\na <- 1\ng <- f(a)\na <- 2\nprint(g())'],
+			['piped argument never forced', 'f <- function(xx) 0\nb <- 2\nk <- identity(b <- 7) |> f()\nprint(b)', '4@print', '[1] 2', 'b <- 2\nprint(b)', { minRVersion: MIN_VERSION_PIPE }],
+			['assignment in an argument under if keeps the earlier one', 'id <- function(x) x\nk <- 3\nu <- nchar(\'a\')\nif(u > 2) id(k <- 7)\nprint(k)', '5@print', '[1] 3'],
+			['second callback of the same higher-order function', 'ap <- function(f) f()\nb <- ap(function() 0)\nv <- 0\na <- ap(function() v <<- 1)\nprint(v)', '5@print', '[1] 1', 'ap <- function(f) f()\nb <- ap(function() 0)\na <- ap(function() v <<- 1)\nprint(v)']
+		];
+		for(const [title, code, criterion, output, sliced = code, config] of cases) {
+			assertSliced(label(title, ['function-calls', 'side-effects-in-function-call']), shell, code, [criterion], sliced, { expectedOutput: output, expectedSliceOutput: output, ...config });
+		}
 	});
 }));

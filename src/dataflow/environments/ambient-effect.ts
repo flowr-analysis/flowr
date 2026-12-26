@@ -3,6 +3,7 @@ import { KeyedState } from './ambient-state-name';
 import type { BrandedIdentifier } from './identifier';
 import { uniqueArray } from '../../util/collections/arrays';
 import type { AmbientKeys } from '../internal/process/functions/call/built-in/built-in-ambient-keys';
+import { getOrSet } from '../../util/collections/defaultmap';
 
 /** The parts of the global state other than the {@link KeyedState|keyed} ones a built-in may access, see {@link AmbientEffect}. */
 export enum AmbientPart {
@@ -197,11 +198,6 @@ export function withImpliedAmbient<Config extends BuiltInFnInfo | undefined>(con
 	return config === undefined ? config : withImplicitAccess(withFileAccess(config)) as Config;
 }
 
-/** Whether the configuration declares an {@link AmbientEffect} or a scoped change of the state, which makes the function one touching {@link CallProp.Ambient|ambient state} on a page. */
-export function declaresAmbient(config: BuiltInFnInfo | undefined): boolean {
-	return config !== undefined && (Ambient.list(config.ambient).length > 0 || config.scope !== undefined);
-}
-
 /** How a page, the wiki, and the code documentation speak of a part of the global state or of an access. */
 export interface AmbientWords {
 	/** a short name, `graphics device` */
@@ -335,12 +331,10 @@ export function summaryOfEffects(effects: AmbientEffects | undefined): readonly 
 	const families = new Map<AmbientFamilyName, Map<string, Access>>();
 	for(const effect of Ambient.list(effects)) {
 		const family = AmbientFamilyInfo[effect.family].of ?? effect.family;
-		const accesses = families.get(family) ?? new Map<string, Access>();
-		families.set(family, accesses);
+		const accesses = getOrSet(families, family, () => new Map<string, Access>());
 		const { when, unless, orStarts } = effect;
 		const key = JSON.stringify([effect.family, effect.access, when, unless, orStarts]);
-		const known = accesses.get(key) ?? { part: effect.family, access: effect.access, ...when === undefined ? {} : { when }, ...unless === undefined ? {} : { unless }, ...orStarts ? { orStarts } : {}, names: [] };
-		accesses.set(key, known);
+		const known = getOrSet(accesses, key, (): Access => ({ part: effect.family, access: effect.access, ...when === undefined ? {} : { when }, ...unless === undefined ? {} : { unless }, ...orStarts ? { orStarts } : {}, names: [] }));
 		known.names = [...known.names, ...membersOf(effect)];
 	}
 	return [...families].map(([family, accesses]) => ({ family, accesses: [...accesses.values()] }));

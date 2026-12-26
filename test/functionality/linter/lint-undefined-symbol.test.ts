@@ -1,9 +1,10 @@
-import { describe } from 'vitest';
+import { assert, describe, test } from 'vitest';
 import { assumeLoadedPackages, withTreeSitter } from '../_helper/shell';
 import { assertLinter, controlledSigDb, assertLintedLines, assertLinterFields } from '../_helper/linter';
 import { LintingResultCertainty } from '../../../src/linter/linter-format';
 import { DepType } from '../../../src/project/sigdb/schema';
 import { decorateLabelContext, label } from '../_helper/label';
+import { analyze } from '../_helper/analyzer';
 
 assumeLoadedPackages('dplyr', 'ggplot2', 'magrittr');
 
@@ -60,6 +61,19 @@ describe('flowR linter', withTreeSitter(parser => {
 				'undefined-symbol', [], undefined, { sigDb: controlledSigDb({  base: ['print'], dplyr: ['mutate'] }), checkVariables: true });
 			assertLinter('a data set of a package not loaded is flagged', parser, 'print(starwars)',
 				'undefined-symbol', [{ certainty: LintingResultCertainty.Uncertain, name: 'starwars', kind: 'variable', loc: [1, 7, 1, 14] }], undefined, { sigDb: baseSigDb, checkVariables: true });
+			for(const [code, reported] of [
+				['if(!exists("cache")) cache <- list()\nprint(cache)', ''], ['print(exists("nope", envir = globalenv()))', ''], ['n <- "nope"\nprint(exists(n))', ''], ['print(get0("nope", ifnotfound = 0))', ''],
+				['print(mget(c("a", "b"), ifnotfound = 0, envir = globalenv()))', ''], ['print(get("nope"))', 'nope'], ['print(exists(nope))', 'nope']
+			] as const) {
+				test(`asking whether a name is bound is no use of it: ${code}`, async() => {
+					const analyzer = await analyze(parser, code);
+					/* it adds the names looked up to the nodes the rule searches */
+					await analyzer.dataflow();
+					const { results } = await analyzer.query({ type: 'linter', rules: [{ name: 'undefined-symbol', config: { checkVariables: true } }] });
+					const found = results['undefined-symbol'];
+					assert.strictEqual(found && 'results' in found ? found.results.map(r => r.name).join() : undefined, reported);
+				});
+			}
 			assertLinter('a data set of datasets is defined', parser, 'summary(iris)\nhead(mtcars)', 'undefined-symbol', []);
 			assertLinter('a namespaced name is still checked', parser, 'library(somePkg)\nfoo()\nbase::fooo()', 'undefined-symbol', [{ certainty: LintingResultCertainty.Uncertain, name: 'fooo', kind: 'function', loc: [3, 1, 3, 12] }]);
 		});
@@ -127,6 +141,11 @@ describe('flowR linter', withTreeSitter(parser => {
 				assertLinter(`${load} defines the data set`, parser, `${load}\nprint(rat)`, 'undefined-symbol', []);
 				assertLinter(`${load} defines no other data set`, parser, `${load}\nprint(mouse)`, 'undefined-symbol', [{ certainty: LintingResultCertainty.Uncertain, name: 'mouse', kind: 'variable', loc: [2, 7, 2, 11] }]);
 			}
+			for(const code of ['purrr::map(1:3, ~ .x)', 'purrr::map2(c(1, 2), 4:6, ~ .x + .y)', '1:3 |> purrr::map_lgl(~ .x > 1)']) {
+				assertLinter(`a formula placeholder is bound by the call: ${code}`, parser, code, 'undefined-symbol', []);
+			}
+			assertLinter('a placeholder in a function definition is flagged', parser, 'purrr::map(1:3, function(x) .x)',
+				'undefined-symbol', [{ certainty: LintingResultCertainty.Uncertain, name: '.x', kind: 'variable', loc: [1, 29, 1, 30] }]);
 			assertLinter('undefined variable read is flagged (checked by default)', parser, 'f <- function() undefinedVar',
 				'undefined-symbol', [{ certainty: LintingResultCertainty.Uncertain, name: 'undefinedVar', kind: 'variable', loc: [1, 17, 1, 28] }]);
 			assertLinter('a read before the write in the same frame is flagged', parser, 'f <- function() { print(v); v <- 1 }',
@@ -200,6 +219,12 @@ describe('flowR linter', withTreeSitter(parser => {
 			assertLinter('data.table subscript columns are muted', parser, 'dt <- data.frame()\ndt[revenue > 1, sum(sales), by = grp]',
 				'undefined-symbol', []);
 
+			// `.()` is `list()` within the subscript of data.table only
+			assertLinter('the list alias of data.table is known in its subscript', parser, 'library(data.table)\ndt <- data.frame(a = 1, g = 2)\ndt[a > 0, .(n = sum(a)), by = .(g)]',
+				'undefined-symbol', []);
+			assertLinter('the list alias of data.table is unknown outside of a subscript', parser, 'library(data.table)\ndt <- data.frame(a = 1)\nr <- dt[, .(a)]\ny <- .(1)',
+				'undefined-symbol', [{ certainty: LintingResultCertainty.Uncertain, name: '.', kind: 'function', loc: [4, 6, 4, 9] }]);
+
 			// ... but the accessed object itself is still checked, and `checkSubscripts` re-enables subscripts
 			assertLinter('the accessed object is still flagged', parser, 'undefinedDT[, 1]',
 				'undefined-symbol', [{ certainty: LintingResultCertainty.Uncertain, name: 'undefinedDT', kind: 'variable', loc: [1, 1, 1, 11] }]);
@@ -238,6 +263,16 @@ describe('flowR linter', withTreeSitter(parser => {
 		});
 	});
 	describe('counterexamples', () => {
+		for(const [name, code] of [
+			['a listed field', 'P <- setRefClass("P", fields = list(name = "character"), methods = list(hi = function() cat(name)))\nP$new(name = "a")$hi()'],
+			['a field in a vector', 'P <- setRefClass("P", fields = c("name"), methods = list(hi = function() cat(name)))\nP$new(name = "a")$hi()'],
+			['a field in a method added later', 'P <- setRefClass("P", fields = c(name = "character"))\nP$methods(hi = function() cat(name))\nP$new(name = "a")$hi()'],
+			['an inherited field', 'P <- setRefClass("P", fields = list(name = "character"))\nQ <- setRefClass("Q", contains = "P", methods = list(hi = function() cat(name)))\nQ$new(name = "a")$hi()']
+		] as const) {
+			assertLinter(`${name} of a reference class is defined`, parser, code, 'undefined-symbol', []);
+		}
+		assertLinter('a field of a reference class is not defined at the top level', parser, 'P <- setRefClass("P", fields = list(nme = "character"))\nprint(nme)', 'undefined-symbol',
+			[{ certainty: LintingResultCertainty.Uncertain, name: 'nme', kind: 'variable', loc: [2, 7, 2, 9] }]);
 		/* R: data("rat") and data(list = "rat") define rat just like data(rat) */
 		assertLinterFields(parser, 'data("rat")\nprint(rat)', 'undefined-symbol', [], ['data/rat.R'], []);
 		assertLinterFields(parser, 'data(list = "rat")\nprint(rat)', 'undefined-symbol', [], ['data/rat.R'], []);

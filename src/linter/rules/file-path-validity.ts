@@ -7,7 +7,7 @@ import { SourceLocation } from '../../util/range';
 import { Constant, Unknown } from '../../queries/catalog/dependencies-query/dependency-values';
 import { findSource } from '../../dataflow/internal/process/functions/call/built-in/built-in-source';
 import { Ternary } from '../../util/logic';
-import { happensBefore, happensBeforeEach } from '../../control-flow/happens-before';
+import { happensBefore, happensBeforeEach, passesOneBefore } from '../../control-flow/happens-before';
 import type { FunctionInfo } from '../../queries/catalog/dependencies-query/function-info/function-info';
 import { readFunctions } from '../../queries/catalog/dependencies-query/function-info/read-functions';
 import { attachesPackage } from '../../queries/catalog/dependencies-query/function-info/library-functions';
@@ -147,9 +147,9 @@ export const FILE_PATH_VALIDITY = {
 				return config.checkUrls && !SecureMode.isEnabled() ? verdict(await urlExists(path), path, LintingResultCertainty.Uncertain) : [];
 			}
 			/* a write to the same file that always happens before the read excludes it */
-			const writers = new Set(results.write.filter(r => r.nodeId !== undefined && samePath(r.value as string, path, resolveSource?.ignoreCapitalization)).map(w => w.nodeId as NodeId));
+			const writers = new Set(results.write.filter(r => r.nodeId !== undefined && r.value !== undefined && samePath(r.value, path, resolveSource?.ignoreCapitalization)).map(w => w.nodeId as NodeId));
 			const writesBefore = happensBeforeEach(cfg, writers, id);
-			if(writesBefore.values().some(w => w === Ternary.Always)) {
+			if(writesBefore.entries().some(([writer, w]) => w === Ternary.Always && !mayBeSkipped(df, writer, id, path, data)) || passesOneBefore(cfg, writers, id)) {
 				metadata.totalWritesBeforeAlways++;
 				return [];
 			}
@@ -160,7 +160,7 @@ export const FILE_PATH_VALIDITY = {
 			/* a lax retry (drop leading dirs, ignore case) may surface a near match to offer as a quick fix */
 			const near = findSource({ ...searchingFrom(resolveSource, wdRoots.roots), ignoreCapitalization: true, dropPaths: DropPathsOption.All }, path, { referenceChain, ctx });
 			const quickFix = dfg.idMap && near?.length ? buildDidYouMeanFix(dfg.idMap, nodeId, path, near[0]) : undefined;
-			const maybeWrittenBefore = writers.size > 0 && writesBefore.size === writers.size;
+			const maybeWrittenBefore = writesBefore.size > 0;
 			const uncertain = maybeWrittenBefore || guardedByFileQuery(df, id, path, data);
 			return verdict(false, path, uncertain ? LintingResultCertainty.Uncertain : LintingResultCertainty.Certain, quickFix);
 		}));
@@ -178,13 +178,20 @@ export const FILE_PATH_VALIDITY = {
 	prettyPrint: prettyPrintAt(result => `Path \`${result.filePath}\``, () => 'does not point to a valid file')
 } as const satisfies LintingRule<FilePathValidityResult, FilePathValidityMetadata, FilePathValidityConfig>;
 
-/** Whether the read only runs depending on a condition that queries the same file, as in `if(file.exists(p)) readLines(p)`. */
-function guardedByFileQuery(df: DataflowInformation, read: NodeId, path: string, data: ReadonlyFlowrAnalysisProvider): boolean {
+/** Whether the `writer` is in the branch of an `if` that the read is not in, unless it is skipped as the file is already there (`if(!file.exists(p)) writeLines(x, p)`). */
+function mayBeSkipped(df: DataflowInformation, writer: NodeId, read: NodeId, path: string, data: ReadonlyFlowrAnalysisProvider): boolean {
+	const { graph } = df;
+	const shared = graph.getVertex(read)?.cds ?? [];
+	return (graph.getVertex(writer)?.cds ?? []).some(cd => RIfThenElse.is(graph.idMap?.get(cd.id)) && !shared.some(s => s.id === cd.id)) && !guardedByFileQuery(df, writer, path, data);
+}
+
+/** Whether the read or write only runs depending on a condition that queries the same file, as in `if(file.exists(p)) readLines(p)`. */
+function guardedByFileQuery(df: DataflowInformation, access: NodeId, path: string, data: ReadonlyFlowrAnalysisProvider): boolean {
 	const dfg = df.graph;
-	return (dfg.getVertex(read)?.cds ?? []).some(cd => {
+	return (dfg.getVertex(access)?.cds ?? []).some(cd => {
 		const construct = dfg.idMap?.get(cd.id);
 		const condition = RIfThenElse.is(construct) || RWhileLoop.is(construct) ? construct.condition : undefined;
-		return [...RNode.collectAllIds(condition)].some(id => {
+		return RNode.collectAllIds(condition).values().some(id => {
 			const call = dfg.getVertex(id);
 			if(!DfgVertex.isFunctionCall(call) || !FunctionSemantics.call.props.hasAny(callFnProps(call.id, df), SemanticCallTag.File)) {
 				return false;

@@ -63,7 +63,6 @@ export class FlowrAnalyzerFunctionsContext extends AbstractFlowrAnalyzerContext<
 		}
 
 		const other = list.find(e =>
-			e.name === info.name &&
 			e.packageOrigin === info.packageOrigin &&
 			e.s3TypeDispatch === info.s3TypeDispatch
 		);
@@ -77,14 +76,6 @@ export class FlowrAnalyzerFunctionsContext extends AbstractFlowrAnalyzerContext<
 	}
 
 	private mergeFunctionInfo(functionInfo: FunctionInfo, other: FunctionInfo): void {
-		if(functionInfo.name !== other.name || functionInfo.packageOrigin !== other.packageOrigin) {
-			throw new Error(`Cannot merge FunctionInfo for ${functionInfo.name} and ${other.name}`);
-		}
-
-		if(functionInfo.s3TypeDispatch !== other.s3TypeDispatch) {
-			throw new Error(`Cannot merge FunctionInfo with different S3 dispatch for ${functionInfo.name}`);
-		}
-
 		if(!functionInfo.inferredType && other.inferredType) {
 			functionInfo.inferredType = other.inferredType;
 		}

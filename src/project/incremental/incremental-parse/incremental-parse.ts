@@ -1,6 +1,7 @@
 import type { FlowrAnalyzerContext } from '../../context/flowr-analyzer-context';
 import type Parser from 'web-tree-sitter';
 import type { FilePath } from '../../context/flowr-file';
+import { joinClosingBrackets, loneCrAsLineFeed } from '../../../r-bridge/lang-4.x/tree-sitter/split-brackets';
 import { computeEditRegion } from './edit-computation';
 
 export interface ReparseInfo {
@@ -31,6 +32,11 @@ export function computeReparseInfo(ctx: FlowrAnalyzerContext, filePath: FilePath
 		return { previousTree, editRegion: undefined };
 	}
 
-	const editRegion = computeEditRegion(oldContent, newContent);
+	if(joinClosingBrackets(oldContent) !== undefined) {
+		// the tree may be one of the joined code, which the edit does not apply to
+		return undefined;
+	}
+
+	const editRegion = computeEditRegion(loneCrAsLineFeed(oldContent), loneCrAsLineFeed(newContent));
 	return { previousTree, editRegion };
 }

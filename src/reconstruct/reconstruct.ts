@@ -15,11 +15,11 @@ import { RBinaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RPipe } from '../r-bridge/lang-4.x/ast/model/nodes/r-pipe';
 import type { RForLoop } from '../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
 import type { RRepeatLoop } from '../r-bridge/lang-4.x/ast/model/nodes/r-repeat-loop';
-import type { RIfThenElse } from '../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
+import { RIfThenElse } from '../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
 import type { RWhileLoop } from '../r-bridge/lang-4.x/ast/model/nodes/r-while-loop';
 import type { RParameter } from '../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
 import { RFunctionCall, EmptyArgument, type RNamedFunctionCall } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
-import type { RAccess } from '../r-bridge/lang-4.x/ast/model/nodes/r-access';
+import { RAccess } from '../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { RArgument } from '../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import type { RFunctionDefinition } from '../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { type StatefulFoldFunctions, foldAstStateful } from '../r-bridge/lang-4.x/ast/model/processing/stateful-fold';
@@ -107,10 +107,6 @@ function synthesizeExpressionListLexeme(n: RExpressionList<ParentInformation>): 
 	return `${Identifier.toString(start.content)}${inner}${Identifier.toString(end.content)}`;
 }
 
-function codeToText(code: Code): string {
-	return code.map(l => `${getIndentString(l.indent)}${l.line}`).join('\n');
-}
-
 /** the arguments synthesized for infix operands have no `fullLexeme`, so resolve through the value */
 function getArgumentLexeme(n: RArgument<ParentInformation> | typeof EmptyArgument | undefined): string {
 	if(n === undefined || RArgument.isEmpty(n)) {
@@ -131,6 +127,24 @@ function indentBy(lines: Code, indent: number): Code {
 	return lines.map(({ line, indent: i }) => ({ line, indent: i + indent }));
 }
 
+/** keeps `code` one unit, so that R reads it as a whole wherever it is put */
+function asBlock(code: Code): Code {
+	if(code[0].line.startsWith('{')) {
+		return code;
+	}
+	return code.length === 1 ? plain(`{ ${code[0].line} }`) : [...plain('{'), ...indentBy(code, 1), ...plain('}')];
+}
+
+/** puts the parentheses or braces of `group`, if it has any, around `code` */
+function inGroupOf(group: RExpressionList<ParentInformation>, code: Code): Code {
+	if(group.grouping !== undefined && code.length > 0) {
+		const [start, end] = group.grouping.map(g => Identifier.toString(g.content));
+		code[0].line = `${start}${start === '{' ? ' ' : ''}${code[0].line}`;
+		code[code.length - 1].line += `${end === '}' ? ' ' : ''}${end}`;
+	}
+	return code;
+}
+
 function reconstructExpressionList(exprList: RExpressionList<ParentInformation>, _grouping: [Code, Code] | undefined,  expressions: readonly Code[], config: ReconstructionConfiguration): Code {
 	const subExpressions = expressions.filter(e => e.length > 0);
 	if(subExpressions.length === 0) {
@@ -140,18 +154,9 @@ function reconstructExpressionList(exprList: RExpressionList<ParentInformation>,
 			/* a dropped call keeps its arguments as several expressions, which a body only holds within a block */
 			const kept = exprList.children[expressions.findIndex(e => e.length > 0)];
 			const several = exprList.info.parent !== undefined && RFunctionCall.is(kept) && !isSelected(config, kept) && subExpressions[0].length > 1;
-			return several ? [...plain('{'), ...indentBy(subExpressions[0], 1), ...plain('}')] : subExpressions[0];
+			return several ? asBlock(subExpressions[0]) : subExpressions[0];
 		}
-		const [fst] = subExpressions;
-		const g = exprList.grouping;
-
-		if(g && fst.length > 0) {
-			const start = g[0].content;
-			const end = g[1].content;
-			fst[0].line = `${Identifier.toString(start)}${start === '{' ? ' ' : ''}${fst[0].line}`;
-			fst[fst.length - 1].line = `${fst[fst.length - 1].line}${end === '}' ? ' ' : ''}${Identifier.toString(end)}`;
-		}
-		return fst;
+		return inGroupOf(exprList, subExpressions[0]);
 	} else {
 		const g = exprList.grouping;
 		return [
@@ -174,6 +179,14 @@ function reconstructRawBinaryOperator(lhs: PrettyPrintLine[], n: string, rhs: Pr
 	];
 }
 
+/** `(a <- 1) + b` means something else without its parentheses, even if only the assignment within is of interest */
+function asOperand(operand: RNode<ParentInformation> | undefined, code: Code, config: ReconstructionConfiguration): Code {
+	if(RExpressionList.isBlock(operand)) {
+		return asBlock(code);
+	}
+	return RExpressionList.is(operand) && !isSelected(config, operand) ? inGroupOf(operand, code) : code;
+}
+
 function reconstructUnaryOp(leaf: RNodeWithParent, operand: Code, configuration: ReconstructionConfiguration) {
 	if(!configuration.selection.has(leaf.info.id) && operand.length === 0) {
 		return [];
@@ -190,7 +203,32 @@ function evaluatesToRhs(n: RBinaryOp<ParentInformation> | RPipe<ParentInformatio
 	return info?.usedAs === OperatorUsedAs.Assignment && info.stringUsedInRAst !== RawRType.RightAssign;
 }
 
+/** what a replacement like `names(x)[i] <- v` assigns to, here `x` */
+function replacementRoot(target: RNode<ParentInformation>): RNode<ParentInformation> {
+	const inner = RAccess.is(target) ? target.accessed
+		: RFunctionCall.is(target) && target.arguments[0] !== EmptyArgument ? target.arguments[0]?.value : undefined;
+	return inner === undefined ? target : replacementRoot(inner);
+}
+
 function reconstructBinaryOp(n: RBinaryOp<ParentInformation> | RPipe<ParentInformation>, lhs: Code, rhs: Code, config: ReconstructionConfiguration): Code {
+	const info = RPipe.is(n) ? undefined : RBinaryOp.getOperatorInfo(n);
+	const assigns = info?.usedAs === OperatorUsedAs.Assignment;
+	const toRight = info?.stringUsedInRAst === RawRType.RightAssign;
+	const target = toRight ? n.rhs : n.lhs;
+	const replaces = assigns && (RAccess.is(target) || RFunctionCall.is(target));
+	if(replaces && isSelected(config, replacementRoot(target))) {
+		/* the parts of a replacement only mean the same together */
+		if(lhs.length === 0 || rhs.length === 0) {
+			return foldToConst(n);
+		} else if(toRight) {
+			rhs = foldToConst(target);
+		} else {
+			lhs = foldToConst(target);
+		}
+	} else if(lhs.length > 0 && rhs.length > 0 && (replaces || !assigns) && !RPipe.is(n) && !isSelected(config, n)) {
+		/* only the effects of the operands remain, R evaluates the value of an assignment before its target */
+		return asBlock(assigns && !toRight ? [...rhs, ...lhs] : [...lhs, ...rhs]);
+	}
 	if(lhs.length === 0 || rhs.length === 0) {
 		// dropping the lhs is only sound if the operator evaluates to its rhs, otherwise we have to keep the operation
 		if(isSelected(config, n) && !(rhs.length > 0 && evaluatesToRhs(n))) {
@@ -199,6 +237,10 @@ function reconstructBinaryOp(n: RBinaryOp<ParentInformation> | RPipe<ParentInfor
 		return lhs.length === 0 ? rhs : lhs;
 	}
 
+	if(!assigns) {
+		lhs = asOperand(n.lhs, lhs, config);
+		rhs = asOperand(n.rhs, rhs, config);
+	}
 	return reconstructRawBinaryOperator(lhs, RPipe.is(n) ? '|>' : n.operator, rhs);
 }
 
@@ -236,6 +278,7 @@ function reconstructRepeatLoop(loop: RRepeatLoop<ParentInformation>, body: Code,
 	return reconstructBodyWithHeader({ line: 'repeat', indent: 0 }, body, '{}');
 }
 
+/** Without its braces, an `if` in the first branch would take the `else`, and a branch left empty would print its `NULL`. */
 function reconstructIfThenElse(ifThenElse: RIfThenElse<ParentInformation>, condition: Code, then: Code, otherwise: Code | undefined, config: ReconstructionConfiguration): Code {
 	otherwise ??= [];
 	if(then.length === 0 && otherwise.length === 0) {
@@ -246,25 +289,17 @@ function reconstructIfThenElse(ifThenElse: RIfThenElse<ParentInformation>, condi
 		} else {
 			return [];
 		}
-	} else if(otherwise.length === 0) {
-		if(isSelected(config, ifThenElse)) {
-			return reconstructBodyWithHeader(
-				{ line: `if(${reconstructableSource(ifThenElse.condition)})`, indent: 0 },
-				then, '{}'
-			);
-		} else {
-			return then;
-		}
-	} else if(then.length === 0) {
-		if(isSelected(config, ifThenElse)) {
-			return reconstructBodyWithHeader(
-				{ line: `if(${reconstructableSource(ifThenElse.condition)}) { } else`, indent: 0 },
-				otherwise, '{}'
-			);
-		} else {
-			return otherwise;
-		}
+	} else if(otherwise.length === 0 || then.length === 0) {
+		const [body, suffix] = otherwise.length === 0 ? [then, ''] : [otherwise, ' invisible() else'];
+		return isSelected(config, ifThenElse)
+			? reconstructBodyWithHeader({ line: `if(${reconstructableSource(ifThenElse.condition)})${suffix}`, indent: 0 }, body, '{}')
+			: body;
 	} else {
+		const { idMap } = config.fullAst;
+		if((ifThenElse.then.grouping !== undefined && !isSelected(config, ifThenElse.then))
+			|| RNode.collectAllIds(ifThenElse.then).values().some(id => RIfThenElse.is(idMap.get(id)))) {
+			then = asBlock(then);
+		}
 		const thenRemainder = indentBy(then.slice(1), 1);
 		if(thenRemainder.length > 0) {
 			if(!thenRemainder[thenRemainder.length - 1].line.trim().endsWith('else')) {
@@ -293,18 +328,14 @@ function parameterSource(p: RParameter<ParentInformation>): string {
 	return p.defaultValue === undefined ? reconstructableSource(p) : `${reconstructableSource(p.name)}=${reconstructableSource(p.defaultValue)}`;
 }
 
-function reconstructParameters(parameters: readonly RParameter<ParentInformation>[]): string[] {
-	return parameters.map(parameterSource);
-}
-
 function isNotEmptyArgument(a: Code | typeof EmptyArgument): a is Code {
 	return a !== EmptyArgument;
 }
 
-function reconstructFoldAccess(node: RAccess<ParentInformation>, accessed: Code, access: readonly (Code | typeof EmptyArgument)[]): Code {
-	if(accessed.length === 0) {
+function reconstructFoldAccess(node: RAccess<ParentInformation>, accessed: Code, access: readonly (Code | typeof EmptyArgument)[], config: ReconstructionConfiguration): Code {
+	if(accessed.length === 0 && !isSelected(config, node)) {
 		return access.filter(isNotEmptyArgument).flat();
-	} else if(access.every(a => a === EmptyArgument || a.length === 0)) {
+	} else if(accessed.length > 0 && (access.some(isNotEmptyArgument) || !isSelected(config, node)) && access.every(a => a === EmptyArgument || a.length === 0)) {
 		return accessed;
 	}
 
@@ -331,27 +362,18 @@ function reconstructParameter(parameter: RParameter<ParentInformation>, name: Co
 
 /** whether any ancestor of `n` is part of the reconstruction and hence may consume the value of `n` */
 function hasSelectedAncestor(n: RNodeWithParent, config: ReconstructionConfiguration): boolean {
-	const { idMap } = config.fullAst;
-	for(const parent of RNode.iterateParents(n, idMap)) {
-		if(isSelected(config, parent)) {
-			return true;
-		}
-	}
-	return false;
+	return RNode.iterateParents(n, config.fullAst.idMap).some(parent => isSelected(config, parent));
 }
 
 function isHandedToACall(definition: RFunctionDefinition<ParentInformation>): boolean {
 	return definition.info.role === RoleInParent.FunctionCallArgument || definition.info.role === RoleInParent.ArgumentValue;
 }
 
-/** a definition handed to a call the slice drops is gone with it, even if the call sits in kept code: `tryCatch(return(1), error = function(e) 2)` */
-function handedToUnselectedCall(definition: RFunctionDefinition<ParentInformation>, config: ReconstructionConfiguration): boolean {
-	if(!isHandedToACall(definition)) {
-		return false;
-	}
+/** whether the slice keeps what takes the definition, a call or an assignment, as otherwise it is gone with it, even in kept code: `tryCatch(return(1), error = function(e) 2)` */
+function isTakenBySelected(definition: RFunctionDefinition<ParentInformation>, config: ReconstructionConfiguration): boolean {
 	for(const parent of RNode.iterateParents(definition, config.fullAst.idMap)) {
-		if(RFunctionCall.is(parent)) {
-			return !isSelected(config, parent);
+		if(!RArgument.is(parent)) {
+			return !RExpressionList.is(parent) && isSelected(config, parent);
 		}
 	}
 	return false;
@@ -368,51 +390,29 @@ function reconstructFunctionDefinition(
 		const empty = body === undefined || body.length === 0;
 		const selected = isSelected(config, definition);
 		if(empty && selected) { // give function stub
-			return plain(`${definition.lexeme}(${reconstructParameters(definition.parameters).join(', ')}) { }`);
-		} else if(!selected && (!hasSelectedAncestor(definition, config) || (empty && handedToUnselectedCall(definition, config)))) {
+			return plain(`${definition.lexeme}(${definition.parameters.map(parameterSource).join(', ')}) { }`);
+		} else if(!selected && !(empty ? isTakenBySelected : hasSelectedAncestor)(definition, config)) {
 			return isHandedToACall(definition) ? [] : body;
 		}
 	}
-	const parameters = reconstructParameters(definition.parameters).join(', ');
-	if(body.length <= 1) {
-		// 'inline'
-		const bodyStr = body.length === 0 ? '{ }' : `${body[0].line}`;
-		// we keep the braces in every case because I do not like no-brace functions
-		return [{ line: `${definition.lexeme}(${parameters}) ${bodyStr}`, indent: 0 }];
-	} else {
-		// 'block'
-		return [
-			{ line: `${definition.lexeme}(${parameters}) ${body[0].line}`, indent: 0 },
-			...body.slice(1),
-		];
-	}
-
+	const parameters = definition.parameters.map(parameterSource).join(', ');
+	// we keep the braces in every case because I do not like no-brace functions
+	return [{ line: `${definition.lexeme}(${parameters}) ${body.length === 0 ? '{ }' : body[0].line}`, indent: 0 }, ...body.slice(1)];
 }
 
-function reconstructSpecialInfixFunctionCall(args: readonly (Code | typeof EmptyArgument)[], call: RFunctionCall<ParentInformation>): Code {
+function reconstructSpecialInfixFunctionCall(args: readonly (Code | typeof EmptyArgument)[], call: RFunctionCall<ParentInformation>, config: ReconstructionConfiguration): Code {
 	guard(args.length === 2, () => `infix special call must have exactly two arguments, got: ${args.length} (${JSON.stringify(args)})`);
 	guard(call.named, `infix special call must be named, got: ${call.named}`);
-	const [lhs, rhs] = args;
-
-	if((lhs === undefined || lhs.length === 0) && (rhs === undefined || rhs.length === 0)) {
-		return [];
-	}
-	// if rhs is undefined we still have to keep both now, but reconstruct manually :/
-	if(lhs !== EmptyArgument && lhs.length > 0) {
-		const lhsText = codeToText(lhs);
-		if(rhs !== EmptyArgument && rhs.length > 0) {
-			return plain(`${lhsText} ${Identifier.toString(call.functionName.content)} ${codeToText(rhs)}`);
-		} else {
-			return plain(lhsText);
+	const [lhs, rhs] = args.map((code, i) => {
+		const a = call.arguments[i];
+		if(code === EmptyArgument || code.length === 0) {
+			/* an operand the slice has no use for is still one the operator takes */
+			return getArgumentLexeme(a);
 		}
-	}
-	// only the operands' lexemes are left to go by; a `{` block has none, so keep the call as it was written
-	const lhsLexeme = getArgumentLexeme(call.arguments[0]);
-	const rhsLexeme = getArgumentLexeme(call.arguments[1]);
-	if(lhsLexeme.length === 0 || rhsLexeme.length === 0) {
-		return foldToConst(call);
-	}
-	return plain(`${lhsLexeme} ${Identifier.toString(call.functionName.content)} ${rhsLexeme}`);
+		return prettyPrintCodeToString(asOperand(RArgument.valueOf(a), code, config));
+	});
+	/* a `{` block has no lexeme, so keep the call as it was written */
+	return lhs && rhs ? plain(`${lhs} ${Identifier.toString(call.functionName.content)} ${rhs}`) : foldToConst(call);
 }
 
 /**
@@ -450,30 +450,32 @@ function tryInlineSourceCall(call: RFunctionCall<ParentInformation>, config: Rec
 	return undefined;
 }
 
-function isBlock(n: RNode<ParentInformation> | undefined): boolean {
-	return RExpressionList.is(n) && n.grouping?.[0].content === '{';
-}
-
 /**
  * A call handed a block, like `local({ x <- 1; y <- 2 })`, with only the statements of the block the slice selects;
  * every other argument is kept as written.
  */
 function reconstructCallOfBlock(call: RNamedFunctionCall<ParentInformation>, args: readonly (Code | typeof EmptyArgument)[], config: ReconstructionConfiguration): Code | undefined {
-	const blocks = call.arguments.filter(a => a !== EmptyArgument && isBlock(a.value)).map(a => (a as RArgument<ParentInformation>).value as RExpressionList<ParentInformation>);
+	const blocks = call.arguments.filter(a => a !== EmptyArgument && RExpressionList.isBlock(a.value)).map(a => (a as RArgument<ParentInformation>).value as RExpressionList<ParentInformation>);
 	/* a block the slice keeps whole stays as it is written */
-	if(blocks.every(b => b.children.every(c => isSelected(config, c)))) {
+	const { idMap } = config.fullAst;
+	if(blocks.every(b => [...RNode.collectAllIds(b)].map(id => idMap.get(id)).every(n => n?.info.role !== RoleInParent.ExpressionListChild || isSelected(config, n)))) {
 		return undefined;
 	}
 	const parts = call.arguments.map((a, i): Code => {
 		if(a === EmptyArgument) {
 			return plain('');
-		} else if(!isBlock(a.value)) {
+		} else if(!RExpressionList.isBlock(a.value)) {
 			const value = a.value === undefined ? '' : reconstructableSource(a.value);
 			return plain(a.name === undefined ? value : `${RNode.ownLexeme(a.name) ?? ''} = ${value}`);
 		}
 		const block = args[i];
-		const body = block === EmptyArgument || block.length === 0 ? plain('{}') : block;
-		return a.name === undefined ? body : [{ ...body[0], line: `${RNode.ownLexeme(a.name) ?? ''} = ${body[0].line}` }, ...body.slice(1)];
+		const body = block === EmptyArgument || block.length === 0 ? plain('invisible()') : block;
+		/* bare, an `=` within would name the argument */
+		if(a.name === undefined && !a.value.children.some(c => RBinaryOp.is(c) && RBinaryOp.getOperatorInfo(c)?.stringUsedInRAst === RawRType.EqualAssign)) {
+			return body;
+		}
+		const [head, ...tail] = asBlock(body);
+		return a.name === undefined ? [head, ...tail] : [{ ...head, line: `${RNode.ownLexeme(a.name) ?? ''} = ${head.line}` }, ...tail];
 	});
 	const lines: PrettyPrintLine[] = [{ line: `${RNode.ownLexeme(call.functionName) ?? reconstructableSource(call.functionName)}(`, indent: 0 }];
 	parts.forEach((part, i) => {
@@ -506,7 +508,7 @@ function reconstructFunctionCall(
 	}
 
 	if(call.infixSpecial === true) {
-		return reconstructSpecialInfixFunctionCall(args, call);
+		return reconstructSpecialInfixFunctionCall(args, call, configuration);
 	}
 	if(call.named && selected) {
 		return reconstructCallOfBlock(call, args, configuration) ?? foldToConst(call);
@@ -581,12 +583,8 @@ const reconstructAstFolds: StatefulFoldFunctions<ParentInformation, Reconstructi
 	}
 };
 
-function getIndentString(indent: number): string {
-	return ' '.repeat(indent * 4);
-}
-
-function prettyPrintCodeToString(code: Code, lf = '\n'): string {
-	return code.map(({ line, indent }) => `${getIndentString(indent)}${line}`).join(lf);
+function prettyPrintCodeToString(code: Code): string {
+	return code.map(({ line, indent }) => `${' '.repeat(indent * 4)}${line}`).join('\n');
 }
 
 export interface ReconstructionResult {
@@ -654,7 +652,7 @@ export function reconstructToCode(ast: NormalizedAst, selection: Selection, auto
 		const splicedIn = new Set<number>(sourceMap.values());
 		const roots = ast.ast.files.map((_, i) => i).filter(i => !splicedIn.has(i));
 		/* the program starts in the first file no other one sources, wherever flowR happened to load it */
-		const indices = selection.inlineFull ? roots : [roots[0] ?? 0];
+		const indices = selection.inlineFull && roots.length > 0 ? roots : [roots[0] ?? 0];
 		const parts: string[] = [];
 		for(const i of indices) {
 			const code = removeOuterExpressionListIfApplicable(reconstructFileCode(ast, i, {

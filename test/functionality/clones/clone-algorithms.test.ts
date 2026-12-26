@@ -45,6 +45,8 @@ describe('Code clones', withTreeSitter(parser => {
 		const different: [string, string][] = [
 			// the inlined value would read the redefined x
 			['t <- f(x)\nx <- 2\ng(t)', 'x <- 2\ng(f(x))'],
+			['t <- sum(x)\nx[1] <- 2\ng(t)', 'x[1] <- 2\ng(sum(x))'],
+			['t <- sum(x)\nassign("x", 2)\ng(t)', 'assign("x", 2)\ng(sum(x))'],
 			// the inlined value would run three times or only conditionally
 			['t <- f(x)\nfor(i in 1:3) g(t)', 'for(i in 1:3) g(f(x))'],
 			['t <- f()\nif(a) g(t)', 'if(a) g(f())']

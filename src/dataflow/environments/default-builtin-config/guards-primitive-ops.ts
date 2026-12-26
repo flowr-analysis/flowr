@@ -11,7 +11,7 @@ import { RGroupGenerics } from '../group-generics';
 const { Null, Logical, Integer, Double, Complex, Character, Raw, List, Pairlist, Function: Fn, Environment, Symbol, Language, Expression, Other } = RValueType;
 const predicate = (yes: RValueTypes, more: Omit<TypePredicate, 'yes'> = {}): TypePredicate => ({ yes, ...more });
 /* what a method returns is up to the method, so this holds for a value without a class; with two operands or the dots to dispatch on, nothing is stated */
-const Dispatched = (on: BrandedIdentifier, types: RValueTypes, more: Omit<ReturnedValue, 'types' | 'dispatchesOn'> = {}): ReturnedValue => ({ types, dispatchesOn: on, ...more });
+const Dispatched = (on: BrandedIdentifier, types: RValueTypes): ReturnedValue => ({ types, dispatchesOn: on });
 const OneValue: readonly BrandedIdentifier[] = ['x'];
 
 /* arrays work with arrays of the same dimensions, and with vectors no longer than they are unless they hold at most one element, a call being compared as its one deparsed line */

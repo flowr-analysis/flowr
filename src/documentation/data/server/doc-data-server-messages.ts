@@ -34,6 +34,14 @@ function requestResponseDiagram(request: string, response: string): string {
 	`;
 }
 
+const seeFileAnalysisResponse = {
+	type:         'response',
+	expectedType: 'response-file-analysis',
+	description:  `
+See [above](#message-request-file-analysis) for the general structure of the response.
+			`
+} as const;
+
 /**
  * Documents every message the flowR server understands, in the order the wiki presents them.
  * @param ctx - the documentation context to write into
@@ -42,7 +50,6 @@ export function documentAllServerMessages(ctx: GeneralDocContext) {
 
 	documentServerMessage({
 		title:                  'Hello',
-		type:                   'response',
 		definitionPath:         '../cli/repl/server/messages/message-hello.ts',
 		defResponse:            helloMessageDefinition,
 		mermaidSequenceDiagram: `
@@ -74,7 +81,6 @@ Requests for the [REPL](#message-request-repl-execution) are independent of that
 	const cfgSample = 'if(unknown > 0) { x <- 2 } else { x <- 5 }\nfor(i in 1:x) { print(x); print(i) }';
 	documentServerMessage({
 		title:                  'Analysis',
-		type:                   'request',
 		definitionPath:         '../cli/repl/server/messages/message-analysis.ts',
 		defRequest:             requestAnalysisMessage,
 		defResponse:            analysisResponseMessage,
@@ -237,7 +243,6 @@ The base message format is still JSON, only the individual results are printed a
 
 	documentServerMessage({
 		title:                  'Slice',
-		type:                   'request',
 		definitionPath:         '../cli/repl/server/messages/message-slice.ts',
 		defRequest:             requestSliceMessage,
 		defResponse:            responseSliceMessage,
@@ -262,13 +267,7 @@ ${
 			type:        'request',
 			description: `Let's assume you want to slice the following script:\n${codeBlock('r', 'x <- 1\nx + 1')}\n\nFor this we first request the analysis, using a \`filetoken\` of \`x\` to slice the file in the next request.`,
 			message:     { type: 'request-file-analysis', id: '1', filetoken: 'x', content: 'x <- 1\nx + 1' }
-		}, {
-			type:         'response',
-			expectedType: 'response-file-analysis',
-			description:  `
-See [above](#message-request-file-analysis) for the general structure of the response.
-			`
-		}, {
+		}, seeFileAnalysisResponse, {
 			type:        'request',
 			description: 'The second slice criterion `2:1` is redundant for the input, as they refer to the same variable. It is only for demonstration purposes.',
 			message:     { type: 'request-slice', id: '2', filetoken: 'x', criterion: ['2@x', '2:1'] },
@@ -307,7 +306,6 @@ Within a document that is to be sliced, you can use magic comments to influence 
 
 	documentServerMessage({
 		title:                  'REPL',
-		type:                   'request',
 		definitionPath:         '../cli/repl/server/messages/message-repl.ts',
 		defRequest:             requestExecuteReplExpressionMessage,
 		defResponse:            responseExecuteReplIntermediateMessage,
@@ -381,7 +379,6 @@ ${codeBlock('text', (msg as ExecuteIntermediateResponseMessage).result)}
 
 	documentServerMessage({
 		title:                  'Query',
-		type:                   'request',
 		definitionPath:         '../cli/repl/server/messages/message-query.ts',
 		defRequest:             requestQueryMessage,
 		defResponse:            responseQueryMessage,
@@ -400,13 +397,7 @@ ${
 			type:        'request',
 			description: `Let's assume you want to query the following script:\n${codeBlock('r', exampleQueryCode)}.\n\nFor this we first request the analysis, using a dummy \`filetoken\` of \`x\` to slice the file in the next request.`,
 			message:     { type: 'request-file-analysis', id: '1', filetoken: 'x', content: exampleQueryCode }
-		}, {
-			type:         'response',
-			expectedType: 'response-file-analysis',
-			description:  `
-See [above](#message-request-file-analysis) for the general structure of the response.
-			`
-		}, {
+		}, seeFileAnalysisResponse, {
 			type:    'request',
 			message: {
 				type:      'request-query',

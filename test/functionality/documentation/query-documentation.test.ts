@@ -1,6 +1,6 @@
 import { assert, describe, test } from 'vitest';
 import { assertAllQueriesDocumented, getPageNameForQuery } from '../../../src/documentation/doc-util/doc-query';
-import { SupportedQueries } from '../../../src/queries/query';
+import { mainQueryTypes } from '../../../src/queries/query';
 import { SupportedVirtualQueries } from '../../../src/queries/virtual-query/virtual-queries';
 import { uniqueArray } from '../../../src/util/collections/arrays';
 /* importing the wiki module is what registers every query documentation */
@@ -13,7 +13,7 @@ describe('Query documentation', () => {
 	});
 
 	test('every query maps to a distinct wiki page', () => {
-		const pages = [...Object.keys(SupportedQueries), ...Object.keys(SupportedVirtualQueries)].map(getPageNameForQuery);
+		const pages = [...mainQueryTypes(), ...Object.keys(SupportedVirtualQueries)].map(getPageNameForQuery);
 		assert.sameMembers(uniqueArray(pages), pages, 'two queries claim the same wiki page');
 		for(const page of pages) {
 			assert.match(page, /^\[Query] \S/, 'query pages are prefixed to group them in the wiki');

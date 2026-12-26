@@ -2,6 +2,15 @@ import { DescriptionFile, descriptionFileLog } from '../file-plugins/flowr-analy
 import { SemVer } from 'semver';
 import { FlowrAnalyzerLoadingOrderPlugin } from './flowr-analyzer-loading-order-plugin';
 import type { FlowrAnalyzerContext } from '../../context/flowr-analyzer-context';
+import type { RParseRequest } from '../../../r-bridge/retriever';
+import { RPath } from '../../../util/files';
+import { isNotUndefined } from '../../../util/assert';
+
+/** The rank of the longest entry `path` ends with, comparing whole path segments: `R/unix/a.R` is `unix/a.R` or `a.R`, but `ba.R` is not `a.R`. */
+function collateRank(path: string, ranks: ReadonlyMap<string, number>): number | undefined {
+	const segments = RPath.normalize(path).split('/');
+	return segments.map((_, i) => ranks.get(segments.slice(i).join('/'))).find(isNotUndefined);
+}
 
 /**
  * This plugin extracts loading order information from R `DESCRIPTION` files.
@@ -9,7 +18,7 @@ import type { FlowrAnalyzerContext } from '../../context/flowr-analyzer-context'
  * If no `Collate` field is present, it does nothing.
  */
 export class FlowrAnalyzerLoadingOrderDescriptionFilePlugin extends FlowrAnalyzerLoadingOrderPlugin {
-	public readonly name = 'flowr-analyzer-package-version-description-file-plugin';
+	public readonly name = 'flowr-analyzer-loading-order-description-file-plugin';
 	public readonly description = 'Orders the files by the Collate field of a DESCRIPTION file.';
 	public readonly version = new SemVer('0.1.0');
 
@@ -22,22 +31,9 @@ export class FlowrAnalyzerLoadingOrderDescriptionFilePlugin extends FlowrAnalyze
 		if(collate) {
 			/* we probably have to do some more guesswork here */
 			const unordered = ctx.files.loadingOrder.getUnorderedRequests();
-			// sort them by their path index in the Collate field
-			const sorted = unordered.slice().sort((a, b) => {
-				const aPath = a.request === 'file' ? a.content : undefined;
-				const bPath = b.request === 'file' ? b.content : undefined;
-				const aIndex = aPath ? collate.findIndex(c => aPath.endsWith(c.trim())) : -1;
-				const bIndex = bPath ? collate.findIndex(c => bPath.endsWith(c.trim())) : -1;
-				if(aIndex === -1 && bIndex === -1) {
-					return 0; // both not found, keep original order
-				} else if(aIndex === -1) {
-					return 1; // a not found, b found -> a after b
-				} else if(bIndex === -1) {
-					return -1; // b not found, a found -> a before b
-				} else {
-					return aIndex - bIndex; // both found, sort by index
-				}
-			});
+			const ranks = new Map(collate.map((c, i) => [RPath.normalize(c), i]));
+			const rankOf = (r: RParseRequest) => (r.request === 'file' ? collateRank(r.content, ranks) : undefined) ?? collate.length;
+			const sorted = unordered.slice().sort((a, b) => rankOf(a) - rankOf(b));
 			ctx.files.loadingOrder.addGuess(sorted, true);
 		} else {
 			descriptionFileLog.info(`No Collate field in DESCRIPTION file ${deps.path().toString()}`);

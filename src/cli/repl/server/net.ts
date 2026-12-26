@@ -73,18 +73,19 @@ export interface Socket {
 }
 
 export class WebSocketWrapper implements Socket {
-	private readonly socket: WebSocket;
-
 	public remoteAddress?: string;
 	public remotePort?:    number;
 
-	constructor(socket: WebSocket) {
-		this.socket = socket;
+	constructor(private readonly socket: WebSocket) {
 		this.remoteAddress = socket.url;
 	}
 
 	write(data: string) {
-		this.socket.send(data);
+		this.socket.send(data, e => {
+			if(e) {
+				serverLog.error(`Cannot send to the WebSocket client: ${String(e)}`);
+			}
+		});
 	}
 
 	end() {

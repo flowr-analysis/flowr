@@ -72,3 +72,12 @@ describe('Ignore-file project discovery', () => {
 		assert.include(got, 'R/main.R');
 	});
 });
+
+describe('Directories whose sources are not analyzed', () => {
+	test('only whole directory names count', () => {
+		const root = project({ 'data_analysis/main.R': '1', 'latest/a.R': '1', 'tests/t.R': '1', 'data-raw/prep.R': '1', 'a/inst/i.R': '1' });
+		const requests = greedy().processor(new FlowrAnalyzerContext(FlowrConfig.default(), []), { request: 'project', content: root });
+		const parsed = requests.filter(isParseRequest).map(r => path.relative(root, r.content).replaceAll(path.sep, '/')).sort();
+		assert.deepStrictEqual(parsed, ['data_analysis/main.R', 'latest/a.R']);
+	});
+});

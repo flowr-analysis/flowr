@@ -22,13 +22,13 @@ import { OriginType } from '../dataflow/origin/dfg-get-origin';
 import { AttachedBasePackages, baseRExportOwner, isBasePrimitive } from '../util/r-base-packages';
 import { collectScopeDefinedNames, isDefinedInEnclosingScope, isNonStandardEvaluated } from '../linter/rules/undefined-symbol-util';
 import type { ReadOnlyFlowrAnalyzerDependenciesContext } from './context/flowr-analyzer-dependencies-context';
-import type { ReadonlyFlowrAnalysisProvider } from './flowr-analyzer';
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { arraySum, uniqueArray } from '../util/collections/arrays';
-import { memoize } from '../util/collections/defaultmap';
+import { getOrSet, memoize } from '../util/collections/defaultmap';
 import { isNotUndefined } from '../util/assert';
 import { Record } from '../util/record';
+import { UnionFind } from '../util/collections/union-find';
 
 
 /** the pseudo-package standing for the analyzed project itself, never one of its own dependencies */
@@ -133,20 +133,6 @@ export interface OrderedCandidates {
 	readonly versions: readonly VersionString[];
 }
 
-/** options for {@link explodeDependencyVersions} */
-export interface VersionExplodeOptions {
-	/** iterate each package's versions newest-first (default) or oldest-first */
-	readonly order?:    'newest' | 'oldest';
-	/** a version to prefer per package, used first when it survives the constraints (package name to version) */
-	readonly prefer?:   Readonly<Record<string, VersionString>>;
-	/** restrict to these packages (default: every declared and used dependency) */
-	readonly packages?: readonly string[];
-	/** only consider releases on or before this day, `YYYY.MM.DD` (also `YYYY` or `YYYY.MM`) */
-	readonly date?:     string;
-	/** cap the number of assignments produced (default {@link DefaultExplodeLimit}) */
-	readonly limit?:    number;
-}
-
 /** a concrete, sigdb-available version choice for every resolvable dependency */
 export interface VersionAssignment {
 	readonly versions:    ReadonlyMap<BrandedNamespace, VersionString>;
@@ -166,7 +152,19 @@ function loadRequirements(src: PackageSignatureSource | undefined, pkg: BrandedN
 	return (src?.dependencies(pkg, version) ?? []).filter(d => LoadRelevantDeps.has(d.type));
 }
 
-/** default safety cap on how many assignments {@link explodeDependencyVersions} yields */
+/** the parsed requirement `pkg@version` places on each package a load has to satisfy, the first one stated per package */
+function loadRanges(src: PackageSignatureSource | undefined, pkg: BrandedNamespace, version?: VersionString): Map<BrandedNamespace, Range> {
+	const out = new Map<BrandedNamespace, Range>();
+	for(const dep of loadRequirements(src, pkg, version)) {
+		const range = dep.constraint ? RRange.parse(dep.constraint) : undefined;
+		if(range && !out.has(dep.name)) {
+			out.set(dep.name, range);
+		}
+	}
+	return out;
+}
+
+/** default safety cap on how many assignments {@link assignmentsOf} yields */
 export const DefaultExplodeLimit = 256;
 
 /** the date cutoff (end of the named day/month/year) for a `YYYY.MM.DD` spec, or `undefined` if malformed */
@@ -277,7 +275,7 @@ function addClassOwnershipUsage(usage: Map<BrandedNamespace, PackageUsage>, deps
 			if(owner === undefined) {
 				continue;
 			}
-			const pkgUsage = atKey(usage, owner, () => new Map());
+			const pkgUsage = getOrSet(usage, owner, () => new Map());
 			// narrow by the same-named constructor's presence only when it actually resolves (else just mark used)
 			if(!pkgUsage.has(cls) && src.functionByName(owner, cls) !== undefined) {
 				pkgUsage.set(cls, { named: new Map(), calls: new Map([['#0', []]]) });
@@ -305,7 +303,7 @@ function writtenArguments(graph: DataflowGraph, at: NodeId, args: readonly Funct
 
 /** record one call of `fn` (made at `at`) into `pkgUsage`: union its named argument names and keep one representative per call shape */
 function recordCallUsage(pkgUsage: PackageUsage, fn: BrandedIdentifier, args: readonly FunctionArgument[], at: NodeId): void {
-	const entry = atKey(pkgUsage, fn, () => ({ named: new Map(), calls: new Map() }));
+	const entry = getOrSet(pkgUsage, fn, () => ({ named: new Map(), calls: new Map() }));
 	entry.at ??= at;
 	const named: BrandedIdentifier[] = [];
 	let positional = 0;
@@ -334,7 +332,7 @@ export function collectUsage(graph: DataflowGraph, deps?: ReadOnlyFlowrAnalyzerD
 		const qualified = Dataflow.qualify(id, graph, true);
 		const pkg = qualified === undefined ? undefined : Identifier.getNamespace(qualified);
 		if(qualified !== undefined && pkg !== undefined) {
-			recordCallUsage(atKey(usage, pkg, () => new Map()), Identifier.getName(qualified), writtenArguments(graph, id, vertex.args), id);
+			recordCallUsage(getOrSet(usage, pkg, () => new Map()), Identifier.getName(qualified), writtenArguments(graph, id, vertex.args), id);
 		}
 	}
 	if(deps) {
@@ -433,13 +431,13 @@ export function collectOrphanUsage(graph: DataflowGraph, deps: ReadOnlyFlowrAnal
 		if(pkg === undefined || Dataflow.origin(graph, id)?.some(o => o.type === OriginType.FunctionCallOrigin) === true) {
 			continue;
 		}
-		recordCallUsage(atKey(usage, pkg, () => new Map()), name, writtenArguments(graph, id, vertex.args), id);
+		recordCallUsage(getOrSet(usage, pkg, () => new Map()), name, writtenArguments(graph, id, vertex.args), id);
 		// a package the project already declares or loads is a normal target, not an orphan needing attachment
 		if(isKnown(pkg)) {
 			continue;
 		}
 		const reason: OrphanReason = builtin ? 'builtin' : providers.length === 1 ? 'sole exporter' : 'most downloaded';
-		const calls = atKey(attributed, pkg, () => new Map<BrandedIdentifier, OrphanCall>());
+		const calls = getOrSet(attributed, pkg, () => new Map<BrandedIdentifier, OrphanCall>());
 		if(!calls.has(name)) {
 			calls.set(name, { at: id, reason, exporters: providers.length });
 		}
@@ -447,19 +445,10 @@ export function collectOrphanUsage(graph: DataflowGraph, deps: ReadOnlyFlowrAnal
 		const losers = providers.filter(p => p !== pkg);
 		alternatives.set(pkg, uniqueArray([...alternatives.get(pkg) ?? [], ...losers]));
 		for(const alt of losers) {
-			recordCallUsage(atKey(alternativeUsage, alt, () => new Map()), name, writtenArguments(graph, id, vertex.args), id);
+			recordCallUsage(getOrSet(alternativeUsage, alt, () => new Map()), name, writtenArguments(graph, id, vertex.args), id);
 		}
 	}
 	return { attributed, alternatives, alternativeUsage };
-}
-
-/** the entry of `key`, inserting what `make` builds when the map has none yet */
-function atKey<K, V>(map: Map<K, V>, key: K, make: () => NoInfer<V>): V {
-	let found = map.get(key);
-	if(found === undefined) {
-		map.set(key, found = make());
-	}
-	return found;
 }
 
 /** the dated releases + base-R core releases + latest of a package, ascending by R-version order */
@@ -485,7 +474,7 @@ function isCompatible(getFn: FnResolver, version: string, usage: PackageUsage, t
 			continue;
 		}
 		/* R's matching: exact, pmatch prefix, or positional; `...` absorbs the rest */
-		if([...use.calls.values()].some(args => arraySum([...FunctionSemantics.call.match.toSpec(args, decoded.signature).values()].map(ids => ids.length)) < suppliedArgs(args))) {
+		if(use.calls.values().some(args => arraySum([...FunctionSemantics.call.match.toSpec(args, decoded.signature).values()].map(ids => ids.length)) < suppliedArgs(args))) {
 			return false;
 		}
 	}
@@ -505,16 +494,6 @@ function argumentSupported(decoded: DecodedFunction | undefined, arg: BrandedIde
 	return names.length === 0 || names.includes('...') || names.includes(findByPrefixIfUnique(arg, names) ?? arg);
 }
 
-/** the earliest *carried* version in `timeline` (ascending) whose signature satisfies `predicate` */
-function earliestSupporting(src: PackageSignatureSource, pkg: BrandedNamespace, timeline: readonly TimelineEntry[], predicate: (version: string) => boolean): string | undefined {
-	return timeline.find(e => src.hasVersion(pkg, e.ver) && predicate(e.ver))?.ver;
-}
-
-/** the latest *carried* version in `timeline` (ascending) whose signature satisfies `predicate` */
-function latestSupporting(src: PackageSignatureSource, pkg: BrandedNamespace, timeline: readonly TimelineEntry[], predicate: (version: string) => boolean): string | undefined {
-	return timeline.findLast(e => src.hasVersion(pkg, e.ver) && predicate(e.ver))?.ver;
-}
-
 /** emit one signature bound: `>=v` only when `v` is after the floor, `<=v` only when before the ceiling */
 function emitSignatureBound(observe: ConstraintObserver, fn: Identifier, v: string | undefined, op: '>=' | '<=', ref: string, verb: string, from: Pick<DerivedConstraint, 'at' | 'parameter'>): void {
 	if(v !== undefined && (op === '>=' ? RVersion.compare(v, ref) > 0 : RVersion.compare(v, ref) < 0)) {
@@ -525,20 +504,23 @@ function emitSignatureBound(observe: ConstraintObserver, fn: Identifier, v: stri
 
 /** emit signature bounds from a package's version history: when functions/parameters appear or vanish */
 function addSignatureEvidence(observe: ConstraintObserver, src: PackageSignatureSource, getFn: FnResolver, pkg: BrandedNamespace, usage: PackageUsage, timeline: readonly TimelineEntry[]): void {
-	const floor = earliestSupporting(src, pkg, timeline, () => true);
-	const ceiling = latestSupporting(src, pkg, timeline, () => true);
-	if(floor === undefined || ceiling === undefined) {
-		return; // no carried version to compare against
+	// only a version the database carries can be asked for its signatures
+	const carried = timeline.filter(e => src.hasVersion(pkg, e.ver));
+	if(carried.length === 0) {
+		return;
 	}
+	const [floor, ceiling] = [carried[0].ver, carried[carried.length - 1].ver];
+	const earliest = (predicate: (version: string) => boolean) => carried.find(e => predicate(e.ver))?.ver;
+	const latest = (predicate: (version: string) => boolean) => carried.findLast(e => predicate(e.ver))?.ver;
 	for(const [fn, use] of usage) {
 		const qualified = Identifier.make(fn, pkg);
 		const present = (v: string) => getFn(fn, v) !== undefined;
-		emitSignatureBound(observe, qualified, earliestSupporting(src, pkg, timeline, present), '>=', floor, 'exists only from', { at: use.at });
-		emitSignatureBound(observe, qualified, latestSupporting(src, pkg, timeline, present), '<=', ceiling, 'removed after', { at: use.at });
+		emitSignatureBound(observe, qualified, earliest(present), '>=', floor, 'exists only from', { at: use.at });
+		emitSignatureBound(observe, qualified, latest(present), '<=', ceiling, 'removed after', { at: use.at });
 		for(const [arg, at] of use.named) {
 			const supported = (v: string) => argumentSupported(getFn(fn, v), arg);
-			emitSignatureBound(observe, qualified, earliestSupporting(src, pkg, timeline, supported), '>=', floor, `has parameter '${arg}' only from`, { at, parameter: arg });
-			emitSignatureBound(observe, qualified, latestSupporting(src, pkg, timeline, supported), '<=', ceiling, `dropped parameter '${arg}' after`, { at, parameter: arg });
+			emitSignatureBound(observe, qualified, earliest(supported), '>=', floor, `has parameter '${arg}' only from`, { at, parameter: arg });
+			emitSignatureBound(observe, qualified, latest(supported), '<=', ceiling, `dropped parameter '${arg}' after`, { at, parameter: arg });
 		}
 	}
 }
@@ -601,14 +583,8 @@ export function collectTransitiveConstraints(deps: ReadOnlyFlowrAnalyzerDependen
 		// per required package: the distinct requirements found, and from how many of `versions` they were read
 		const perDep = new Map<BrandedNamespace, { readonly ranges: Map<BrandedNamespace, Range>, declaredBy: number }>();
 		for(const version of versions) {
-			const seen = new Set<BrandedNamespace>();
-			for(const dep of loadRequirements(src, pkg.name, version)) {
-				const range = dep.constraint ? RRange.parse(dep.constraint) : undefined;
-				if(!range || seen.has(dep.name)) {
-					continue;
-				}
-				seen.add(dep.name);
-				const entry = atKey(perDep, dep.name, () => ({ ranges: new Map(), declaredBy: 0 }));
+			for(const [name, range] of loadRanges(src, pkg.name, version)) {
+				const entry = getOrSet(perDep, name, () => ({ ranges: new Map(), declaredBy: 0 }));
 				entry.ranges.set(range.raw, range);
 				entry.declaredBy++;
 			}
@@ -616,7 +592,7 @@ export function collectTransitiveConstraints(deps: ReadOnlyFlowrAnalyzerDependen
 		const only = versions.length === 1 ? versions[0] : undefined;
 		const from = `${pkg.name}${only ? ' ' + only : ''}`;
 		for(const [name, entry] of perDep) {
-			atKey(out, name, (): TransitiveConstraint[] => []).push({ ranges: collapseAlternatives([...entry.ranges.values()]), from, universal: entry.declaredBy === versions.length });
+			getOrSet(out, name, (): TransitiveConstraint[] => []).push({ ranges: collapseAlternatives([...entry.ranges.values()]), from, universal: entry.declaredBy === versions.length });
 		}
 	}
 	return out;
@@ -766,7 +742,7 @@ export function enforceArcConsistency(space: VersionSpace, initial: ReadonlyMap<
 			if(src === undefined) {
 				continue;
 			}
-			const kept = entries.filter(v => versionMeetsPartners(src, key, v.ver, versionsByName, name, (partner, constraint) => atKey(blockers, name, () => new Map<BrandedNamespace, string>()).set(partner, constraint)));
+			const kept = entries.filter(v => versionMeetsPartners(src, key, v.ver, versionsByName, name, (partner, constraint) => getOrSet(blockers, name, () => new Map<BrandedNamespace, string>()).set(partner, constraint)));
 			if(kept.length !== entries.length) {
 				changed = true;
 				survivors.set(name, kept);
@@ -812,16 +788,7 @@ interface FactorCoupling {
 /** the parseable requirements each surviving version of `f` places on the other packages, resolved once */
 function factorRequirements(space: VersionSpace, f: CountFactor): Map<BrandedNamespace, Range>[] {
 	const { src, key } = space.resolve(f.name);
-	return f.survivors.map(v => {
-		const out = new Map<BrandedNamespace, Range>();
-		for(const dep of loadRequirements(src, key, v)) {
-			const range = dep.constraint ? RRange.parse(dep.constraint) : undefined;
-			if(range && !out.has(dep.name)) {
-				out.set(dep.name, range);
-			}
-		}
-		return out;
-	});
+	return f.survivors.map(v => loadRanges(src, key, v));
 }
 
 /** the coupling between two factors, or `undefined` when neither ever constrains the other */
@@ -859,14 +826,12 @@ function compatibilityMatrix(c: FactorCoupling, factors: readonly CountFactor[],
 export function countRunnableCombinations(space: VersionSpace, factors: readonly CountFactor[]): CountedCombinations {
 	const requirements = factors.map(f => factorRequirements(space, f));
 	const found = factors.flatMap((_, a) => factors.slice(a + 1).map((_, k) => coupleFactors(a, a + 1 + k, factors, requirements))).filter(isNotUndefined);
-	const parent = factors.map((_, i) => i);
-	const find = (i: number): number => parent[i] === i ? i : (parent[i] = find(parent[i]));
+	const sets = new UnionFind(factors.length);
 	const tree: (FactorCoupling & { ok: boolean[][] })[] = [];
 	const couplings = found.sort((x, y) => Number(y.always) - Number(x.always)).map(c => {
-		const [ra, rb] = [find(c.a), find(c.b)];
-		const counted = ra !== rb;
+		const counted = sets.find(c.a) !== sets.find(c.b);
 		if(counted) {
-			parent[ra] = rb;
+			sets.join(c.a, c.b);
 			tree.push({ ...c, ok: compatibilityMatrix(c, factors, requirements) });
 		}
 		return { a: factors[c.a].name, b: factors[c.b].name, always: c.always, counted };
@@ -1033,22 +998,20 @@ function constraintsContradict(declaredConstraints: readonly string[], declaredR
 }
 
 /**
- * Order a package's surviving versions by preference: an explicitly {@link VersionExplodeOptions.prefer|preferred}
- * version first, then still-on-CRAN (non-archived) releases before archived ones, then by release (newest or oldest
- * first per {@link VersionExplodeOptions.order}).
+ * The ordered candidate list for one package, `undefined` when nothing survives: an explicitly preferred version first,
+ * then still-on-CRAN (non-archived) releases before archived ones, then by release (newest or oldest first per `order`).
  */
-function orderCandidates(src: PackageSignatureSource, name: BrandedNamespace, survivors: readonly TimelineEntry[], prefer: string | undefined, order: 'newest' | 'oldest'): string[] {
-	const preferred = prefer !== undefined && survivors.some(e => e.ver === prefer) ? prefer : undefined;
+export function orderedCandidatesOf(src: PackageSignatureSource | undefined, name: BrandedNamespace, { survivors }: SurvivingEntries, prefer: string | undefined, order: 'newest' | 'oldest'): OrderedCandidates | undefined {
+	if(!src || survivors.length === 0) {
+		return undefined;
+	}
+	const preferred = survivors.find(e => e.ver === prefer)?.ver;
 	// decide archived/non-CRAN status once per version (a cheap `noncran` check), not inside the O(n log n) comparator
 	const archived = new Set(survivors.filter(e => !src.isCranVersion(name, e.ver)).map(e => e.ver));
 	const rest = survivors.filter(e => e.ver !== preferred).sort((a, b) =>
 		(archived.has(a.ver) ? 1 : 0) - (archived.has(b.ver) ? 1 : 0) || (order === 'oldest' ? RVersion.compare(a.ver, b.ver) : RVersion.compare(b.ver, a.ver)));
-	return preferred !== undefined ? [preferred, ...rest.map(e => e.ver)] : rest.map(e => e.ver);
-}
-
-/** the ordered candidate list for one package, or `undefined` when nothing survives (shared by the query and the iterator) */
-export function orderedCandidatesOf(src: PackageSignatureSource | undefined, name: BrandedNamespace, surviving: SurvivingEntries, prefer: string | undefined, order: 'newest' | 'oldest'): OrderedCandidates | undefined {
-	return src && surviving.survivors.length > 0 ? { pkg: name, versions: orderCandidates(src, name, surviving.survivors, prefer, order) } : undefined;
+	const versions = rest.map(e => e.ver);
+	return { pkg: name, versions: preferred === undefined ? versions : [preferred, ...versions] };
 }
 
 /** the default explosion targets: every declared and used dependency (excluding `current`, the analyzed package's own namespace) */
@@ -1119,39 +1082,7 @@ export function* assignmentsOf(perPackage: readonly OrderedCandidates[], limit: 
 	}
 }
 
-/** the per-package ordered candidate lists for the constraint-space explosion (only packages with a surviving version) */
-async function orderedCandidatesFor(analyzer: ReadonlyFlowrAnalysisProvider, options: VersionExplodeOptions): Promise<{ candidates: OrderedCandidates[], declares: DependencyResolver }> {
-	const ctx = analyzer.inspectContext();
-	const deps = ctx.deps;
-	const sources = deps.signatureSources();
-	if(sources.length === 0) {
-		return { candidates: [], declares: () => undefined };
-	}
-	const cutoff = options.date ? dateCutoff(options.date) : undefined;
-	// bound base packages by R only when genuinely known (a config pin, metadata, or detection); `auto` with nothing detected imposes no R ceiling
-	const rVersion = ctx.rVersionKnown ? (ctx.meta.getRVersion() ?? ctx.resolvedRVersion) : undefined;
-	const usage = collectUsage((await analyzer.dataflow()).graph, deps);
-	const targets = (options.packages && options.packages.length > 0 ? [...options.packages] : defaultTargets(deps, usage)).sort();
-	const space = new VersionSpace({ deps, usage, cutoff, rVersion });
-	const transitive = space.refineTransitive(targets);
-	const order = options.order ?? 'newest';
-	const candidates = targets.map(name => orderedCandidatesOf(space.resolve(name).src, name, space.survivors(name, transitive.get(name) ?? []), Record.get(options.prefer, name), order)).filter(isNotUndefined);
-	return { candidates, declares: declaredDependenciesOf(space) };
-}
-
 /** the {@link DependencyResolver} backed by the signature database a version space resolves each package in */
 export function declaredDependenciesOf(space: VersionSpace): DependencyResolver {
 	return (pkg, version) => space.resolve(pkg).src?.dependencies(pkg, version);
-}
-
-/**
- * Explode the guessed constraint space into concrete, signature-database-available version assignments: a lazy
- * iterator over one chosen version per resolvable dependency. Each package's versions are ordered by preference
- * (an explicitly {@link VersionExplodeOptions.prefer|preferred} version, then non-archived releases, then newest or
- * oldest first), so the first assignments are the most preferred. The iterator is bounded by
- * {@link VersionExplodeOptions.limit} so an enormous product cannot run away.
- */
-export async function* explodeDependencyVersions(analyzer: ReadonlyFlowrAnalysisProvider, options: VersionExplodeOptions = {}): AsyncGenerator<VersionAssignment> {
-	const { candidates, declares } = await orderedCandidatesFor(analyzer, options);
-	yield* assignmentsOf(candidates, options.limit ?? DefaultExplodeLimit, declares);
 }

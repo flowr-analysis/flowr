@@ -38,6 +38,7 @@ import { type AmbientAccessQuery, AmbientAccessQueryDefinition } from './catalog
 import { type InspectRecursionQuery, InspectRecursionQueryDefinition } from './catalog/inspect-recursion-query/inspect-recursion-query-format';
 import { type InspectFnPropsQuery, InspectFnPropsQueryDefinition } from './catalog/inspect-fn-props-query/inspect-fn-props-query-format';
 import { type InspectFnGuardsQuery, InspectFnGuardsQueryDefinition } from './catalog/inspect-fn-guards-query/inspect-fn-guards-query-format';
+import { type InspectFunctionQuery, InspectFunctionQueryDefinition } from './catalog/inspect-function-query/inspect-function-query-format';
 import { type DoesCallQuery, DoesCallQueryDefinition } from './catalog/does-call-query/does-call-query-format';
 import { type InspectExceptionQuery, InspectExceptionQueryDefinition } from './catalog/inspect-exceptions-query/inspect-exception-query-format';
 import { type InputSourcesQuery, InputSourcesDefinition } from './catalog/input-sources-query/input-sources-query-format';
@@ -54,13 +55,14 @@ import { type DataColumnsQuery, DataColumnsQueryDefinition } from './catalog/dat
 import { type CellOrderQuery, CellOrderQueryDefinition } from './catalog/cell-order-query/cell-order-query-format';
 import { type InspectEntityQuery, InspectEntityQueryDefinition } from './catalog/inspect-entity-query/inspect-entity-query-format';
 import { AnalysisPhase } from '../project/analysis-progress';
+import type { AliasOf } from './query-alias';
 import { lateBound } from '../util/objects';
 import { matchByPrefixOrSubsequence } from '../util/text/strings';
 
 /** These are all queries that can be executed from within flowR */
 export type Query = CallContextQuery | ConfigQuery | SearchQuery | DataflowQuery | DoesCallQuery | CallGraphQuery | ControlFlowQuery | DataflowLensQuery | FilesQuery
 	| AbsintQuery | NormalizedAstQuery | IdMapQuery | DataflowClusterQuery | StaticSliceQuery | DependenciesQuery | LocationMapQuery | HappensBeforeQuery
-	| InspectExceptionQuery | InspectHigherOrderQuery | InspectRecursionQuery | InspectFnPropsQuery | InspectFnGuardsQuery | AmbientAccessQuery
+	| InspectFunctionQuery | InspectExceptionQuery | InspectHigherOrderQuery | InspectRecursionQuery | InspectFnPropsQuery | InspectFnGuardsQuery | AmbientAccessQuery
 	| ResolveValueQuery | ProjectQuery | SignatureQuery | OriginQuery | LinterQuery | ProvenanceQuery | InputSourcesQuery | TaintQuery | DiceQuery
 	| GuessDepVersionsQuery | FunctionInfoQuery | CodeClonesQuery | DataColumnsQuery | AliasesQuery | CellOrderQuery | InspectEntityQuery;
 
@@ -104,6 +106,8 @@ export interface SupportedQuery<QueryType extends BaseQueryFormat['type'] = Base
 	syntax?:               string
 	/** the human-readable name, e.g. `Call-Context Query`; also names its wiki page, see {@link queryWikiPage} */
 	title:                 string
+	/** set if the query is merely another name for this one, see {@link queryAlias} */
+	aliasOf?:              AliasOf
 	/**
 	 * Generates an ASCII summary of the query result to be printed in, e.g., the REPL.
 	 * @returns whether a summary was produced (`true` if so, `false` if not, in this case a default/generic summary will be created)
@@ -146,6 +150,7 @@ export const SupportedQueries = lateBound(() => ({
 	'location-map':         LocationMapQueryDefinition,
 	'search':               SearchQueryDefinition,
 	'happens-before':       HappensBeforeQueryDefinition,
+	'inspect-function':     InspectFunctionQueryDefinition,
 	'inspect-exception':    InspectExceptionQueryDefinition,
 	'inspect-higher-order': InspectHigherOrderQueryDefinition,
 	'inspect-recursion':    InspectRecursionQueryDefinition,
@@ -173,6 +178,23 @@ export type SupportedQueryTypes = keyof typeof SupportedQueries;
 export function queryWikiPage(title: string): string {
 	return '[Query] ' + title.replace(/\s*Query$/, '');
 }
+
+/** The query that answers the given one, itself unless it is an {@link queryAlias|alias}. */
+export function aliasedQueryType(type: SupportedQueryTypes): SupportedQueryTypes {
+	return ((SupportedQueries[type] as SupportedQuery).aliasOf?.query.type ?? type) as SupportedQueryTypes;
+}
+
+/** All queries that are no alias of another one. */
+export function mainQueryTypes(): SupportedQueryTypes[] {
+	return (Object.keys(SupportedQueries) as SupportedQueryTypes[]).filter(type => aliasedQueryType(type) === type);
+}
+
+/** The aliases, only those of the query `of` if given, each with the query and the settings it stands for. */
+export function queryAliases(of?: string): [alias: SupportedQueryTypes, aliasOf: AliasOf][] {
+	return (Object.entries(SupportedQueries) as [SupportedQueryTypes, SupportedQuery][])
+		.flatMap(([type, { aliasOf }]) => aliasOf !== undefined && (of === undefined || aliasOf.query.type === of) ? [[type, aliasOf]] : []);
+}
+
 export type QueryResult<Type extends Query['type']> = Promise<ReturnType<typeof SupportedQueries[Type]['executor']>>;
 
 /**
@@ -295,7 +317,7 @@ export function queryErrors(query: unknown): string[] {
 		: typeof type === 'string' && Object.hasOwn(SupportedQueries, type) ? SupportedQueries[type as SupportedQueryTypes].schema : undefined;
 	if(schema === undefined) {
 		const near = typeof type === 'string' ? matchByPrefixOrSubsequence(Object.keys(SupportedQueries), type).slice(0, 3) : [];
-		return [`Unknown query type ${JSON.stringify(type)}${near.length > 0 ? `, did you mean ${near.join(', ')}?` : ''}`];
+		return [`Unknown query type ${JSON.stringify(type ?? query)}${near.length > 0 ? `, did you mean ${near.join(', ')}?` : ''}`];
 	}
 	return schema.validate(query, { abortEarly: false }).error?.details.map(d => d.message) ?? [];
 }

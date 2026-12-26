@@ -14,7 +14,7 @@ export type Column = number & { __brand?: 'column' };
  * Please note that some packages like `xmlparsedata` use their own start and end only to break ties
  * (e.g., `xmlparsedata` calculates them on a max col width approximation)
  * A position is a degenerate range, so the helpers live on {@link SourceRange}: {@link SourceRange.getStart},
- * {@link SourceRange.getEnd} hand one out and {@link SourceRange.formatPosition} prints it.
+ * {@link SourceRange.getEnd} hand one out.
  * @see {@link SourceRange|source ranges} for describing ranges of source positions.
  */
 export type SourcePosition = [/** starts with 1 */
@@ -80,10 +80,6 @@ export const SourceRange = {
 		}
 		return `${range[0]}.${range[1]}-${range[2]}.${range[3]}`;
 	},
-	/** Prints a {@link SourcePosition|position} as a human-readable string. */
-	formatPosition(this: void, pos: SourcePosition | undefined): string {
-		return pos === undefined ? '??.??' : `${pos[0]}.${pos[1]}`;
-	},
 	/** Returns the start position of a source range, or `undefined` if there is no range. */
 	getStart:       ((range?: SourceLocation) => range && [range[0], range[1]]) as Accessor<SourceLocation, SourcePosition>,
 	/** Returns the start line of a source range, or `undefined` if there is no range. */
@@ -124,7 +120,6 @@ export const SourceRange = {
 	},
 	/**
 	 * Merges multiple source ranges into a single source range that spans from the earliest start to the latest end.
-	 * If you are interested in reducing a set of ranges to those none of the others contains, see {@link combineRanges}.
 	 * @throws if no ranges are provided
 	 */
 	merge(this: void, rs: readonly (SourceLocation | undefined)[]): SourceRange {
@@ -190,15 +185,6 @@ export const SourceRange = {
 	/** Checks if the first range is a strict subset of the second range (i.e., it is a subset but not equal). */
 	isStrictSubsetOf(this: void, r1: SourceLocation, r2: SourceLocation): boolean {
 		return SourceRange.isSubsetOf(r1, r2) && !SourceRange.equals(r1, r2);
-	},
-	/**
-	 * Reduces the ranges to those no other one contains, keeping the first of any duplicates. Ranges that merely
-	 * overlap are both kept, as neither contains the other. A non-empty input always yields a non-empty result.
-	 * @see {@link SourceRange.merge} for merging multiple ranges into a single range.
-	 */
-	combineRanges(this: void, ...ranges: SourceRange[]): SourceRange[] {
-		return ranges.filter((range, i) => !ranges.some((other, j) => i !== j
-			&& (SourceRange.isStrictSubsetOf(range, other) || (j < i && SourceRange.equals(range, other)))));
 	},
 	/**
 	 * The range of the code a node spans, its own token's range if it has no full range.

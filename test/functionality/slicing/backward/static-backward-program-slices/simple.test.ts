@@ -112,7 +112,7 @@ if(i > 3) {
 }
 cat(x)
     `, ['6@x'], `x <- 1
-if(i > 3) { x <- x * 2 }
+if(i > 3) x <- x * 2
 x`);
 
 		assertSliced(label('independent if-then with extra requirements', ['name-normal', 'if', 'newlines', 'unnamed-arguments', 'numbers', ...BuiltInOperators.byName['<-'].capabilities, 'function-calls', ...BuiltInOperators.byName['*'].capabilities, 'precedence']),
@@ -125,7 +125,7 @@ if(i > 3) {
 print(x)
     `, ['7@x'], `x <- 1
 i <- 3
-if(i > 3) { x <- x * 2 }
+if(i > 3) x <- x * 2
 x`, {
 				expectedOutput: '[1] 1'
 			});
@@ -283,6 +283,24 @@ product`
 			'x <- 2\nprint(x + 3)',
 			{ extendSlice: true }
 		);
+	});
+	describe('Changes in place through a function', () => {
+		const table = 'd <- read.csv("foo")\n';
+		/* the expected slices are those of which R (with data.table) prints what the whole program prints */
+		for(const [name, code, expected] of [
+			['set on a parameter', 'f <- function(q) {\n  set(q, j = "a", value = 5L)\n  4\n}\nf(d)\nprint(d$a)', 'f <- function(q) set(q, j = "a", value = 5L)\nf(d)\nprint(d$a)'],
+			['setnames through an alias', 's <- setnames\nf <- function(q) {\n  s(q, "a", "b")\n  4\n}\nf(d)\nprint(d)', 's <- setnames\nf <- function(q) s(q, "a", "b")\nf(d)\nprint(d)'],
+			['setDT on a parameter', 'f <- function(q) {\n  setDT(q)\n  4\n}\nf(d)\nprint(d)', 'f <- function(q) setDT(q)\nf(d)\nprint(d)'],
+			['a table assignment two calls deep', 'g <- function(z) {\n  z[, a := 5L]\n  4\n}\nf <- function(q) {\n  g(q)\n  4\n}\nf(d)\nprint(d$a)', 'g <- function(z) z[, a := 5L]\nf <- function(q) g(q)\nf(d)\nprint(d$a)'],
+			['set on a free variable', 'f <- function() {\n  set(d, j = "a", value = 5L)\n  4\n}\nf()\nprint(d$a)', 'f <- function() set(d, j = "a", value = 5L)\nf()\nprint(d$a)'],
+			['set on another variable holding the table', 'w <- d\nset(w, j = "a", value = 5L)\nprint(d$a)', 'w <- d\nset(w, j = "a", value = 5L)\nprint(d$a)'],
+			['a replacement copies', 'f <- function(q) {\n  q$a <- 5\n  4\n}\nf(d)\nprint(d$a)', 'print(d$a)'],
+			['set on a copy', 'f <- function(q) {\n  q <- copy(q)\n  set(q, j = "a", value = 5L)\n  4\n}\nf(d)\nprint(d$a)', 'print(d$a)']
+		] as const) {
+			assertSliced(label(name, ['functions-with-global-side-effects']),
+				shell, table + code, [`${code.split('\n').length + 1}@print`], table + expected
+			);
+		}
 	});
 	describe('Removal through a call argument', () => {
 		assertSliced(label('nested rm', ['functions-with-global-side-effects']),

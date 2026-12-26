@@ -8,8 +8,6 @@ import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-f
 import { RExpressionList } from '../../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RBinaryOp } from '../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
-import { RSymbol } from '../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
-import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { Identifier, ReferenceType } from '../environments/identifier';
 import { Dataflow } from '../graph/df-helper';
 import { OriginType } from '../origin/dfg-get-origin';
@@ -21,13 +19,15 @@ import { isValue, RValue, type Value } from '../eval/values/r-value';
 import { RWarnings, warnsFor, type WarnsWhen } from '../environments/default-builtin-config/warnings';
 import { isBaseRPackage } from '../../util/r-base-packages';
 import { CodeBindings } from '../eval/resolve/code-bindings';
+import { symbolOrStringName } from '../internal/process/functions/call/built-in/built-in-library';
+import { isNotUndefined } from '../../util/assert';
 
 /** What {@link CertainWarnings} looks at: the finished graph, and how to resolve the values of arguments. */
 export type CertainWarningsInfo = ResolveInfo & { readonly graph: DataflowGraph, readonly idMap: AstIdMap };
 
 /** the processors of built-ins that evaluate their arguments right away (as far as their signature says), and the calls that may stop a body before a warning after them */
 const Eager: ReadonlySet<string> = new Set([BuiltInProcName.Default, BuiltInProcName.DefaultReadAllArgs]);
-const Exits: ReadonlySet<string> = new Set(['return', 'invokeRestart', 'q', 'quit', 'stop', 'on.exit', 'Recall']);
+const Exits: ReadonlySet<string> = new Set(['return', 'invokeRestart', 'q', 'quit', 'stop', 'stopifnot', 'UseMethod', 'on.exit', 'Recall']);
 
 /**
  * The calls that surely signal a warning when they run, as `as.numeric("a")` or a call of a function whose body surely calls one (see {@link RWarnings}). A call may well warn without being reported, as for arguments whose value flowR does not know.
@@ -59,7 +59,7 @@ export const CertainWarnings = {
 			if(!RWarnings.get(builtInOf(n.info.id, info) ?? '')?.some(w => 'removesUnbound' in w) || n.arguments.some(a => a !== EmptyArgument && a.name !== undefined)) {
 				return [];
 			}
-			const names = n.arguments.flatMap(a => a !== EmptyArgument && (RSymbol.is(a.value) || RString.is(a.value)) ? [RString.unquote(a.value.lexeme)] : []);
+			const names = n.arguments.map(a => symbolOrStringName(RArgument.valueOf(a))).filter(isNotUndefined);
 			return names.length === 0 ? [] : [{ id: n.info.id, names }];
 		});
 	}
@@ -151,7 +151,7 @@ function holds(when: WarnsWhen, call: RFunctionCall<ParentInformation>, info: Ce
 	} else if('noArguments' in when) {
 		return call.arguments.length === args.length && args.length === 0;
 	}
-	const arg = args.find(a => a.name !== undefined && Identifier.getName(a.name.content) === when.formal) ?? args.find(a => a.name === undefined);
+	const arg = RArgument.findNamed(args, when.formal) ?? args.find(a => a.name === undefined);
 	const values = CodeBindings.inAnyOrder(arg?.value, info.idMap, info.ctx) ? NodeValue.setOf(arg?.value?.info.id, info)?.elements : undefined;
 	return values !== undefined && values.length > 0 && values.every(v => scalarsOf(v)?.some(s => warnsFor(when, s)) === true);
 }

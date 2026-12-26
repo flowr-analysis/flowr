@@ -40,12 +40,15 @@ describe('Removal slices', { concurrent: false }, withShell(shell => {
 	describe('Functions', () => {
 		assertRemoval('a function only the removed call uses goes with it', [...caps, 'normal-definition'], 'f <- function(x) x * 2\ng <- function(x) x + 1\nprint(f(2))\nprint(g(2))', ['3@print'], 'g <- function(x) x + 1\nprint(g(2))', '[1] 3');
 		assertRemoval('a function used elsewhere stays', [...caps, 'normal-definition'], 'f <- function(x) x * 2\nprint(f(2))\nprint(f(3))', ['2@print'], 'f <- function(x) x * 2\nprint(f(3))', '[1] 6');
+		for(const [wrapper, call] of [['Vectorize', 'sapply(1:2, Vectorize(f))'], ['Negate', 'Filter(Negate(f), 1:5)']]) {
+			assertRemoval(`what a function wrapped by ${wrapper} reads goes with the call`, [...caps, 'normal-definition', 'closures'], `k <- 3\nf <- function(x) x < k\nr <- ${call}\nprint(r)`, ['4@r'], '', 'NULL');
+		}
 	});
 	describe('What the rest reads', () => {
 		assertRemoval('a write into a closure environment keeps the closure', [...caps, 'environment-sharing', 'closures'], 'x <- 1\nf <- function() { y <- 3; function() y }\ng <- f()\nenvironment(g)$y <- 10\nprint(g())\nprint(x)', ['6@print'],
 			'f <- function() {\n        y <- 3\n        function() y\n    }\ng <- f()\nenvironment(g)$y <- 10\nprint(g())', '[1] 10');
 		assertRemoval('a handler goes with the output it counts for', [...caps, 'exceptions-and-errors', 'super-left-assignment'], 'tally <- 0\nsafe <- function(f) tryCatch(f(), error = function(e) { tally <<- tally + 1; NA })\nignore <- safe(function() stop("x"))\nprint(tally)', ['4@print'],
-			'safe <- function(f) tryCatch(f(), error = function(e) { tally <<- tally + 1; NA })', '');
+			'', 'NULL');
 	});
 	describe('Plots', () => {
 		assertRemoval('a plot takes its device along', [...caps, 'graphics-state'], 'x <- 1\npdf(NULL)\nplot(x)\ninvisible(dev.off())\nprint(x)', ['3@plot'], 'x <- 1\nprint(x)', '[1] 1');
@@ -66,6 +69,11 @@ describe('Removal slices', { concurrent: false }, withShell(shell => {
 		test(decorateLabelContext(label('the library only the removed plot needs goes with it', ['name-normal', 'call-normal', 'newlines']), ['slice']), async() => {
 			const code = 'library(ggplot2)\nx <- 1\nprint(x)\nggplot(data.frame(a = 1:3), aes(a)) + geom_bar()';
 			assert.strictEqual(await removalOf(shell, code, ['4@ggplot']), 'x <- 1\nprint(x)');
+		});
+		test(decorateLabelContext(label('the packages of the removed code are reported', ['name-normal', 'call-normal']), ['slice']), async() => {
+			const analyzer = await analyze(shell, 'x <- 1\nggplot2::ggplot(data.frame(a = x))');
+			const { 'static-slice': slices } = await analyzer.query([{ type: 'static-slice', criteria: ['2@ggplot2::ggplot'], removal: true, reportPackages: true }]);
+			assert.deepStrictEqual(Object.values(slices.results)[0].packages?.map(String), ['ggplot2']);
 		});
 		test(decorateLabelContext(label('the save of a removed plot goes with it', ['name-normal', 'call-normal', 'newlines']), ['slice']), async() => {
 			const code = 'x <- 1\nprint(x)\nggplot(data.frame(a = 1:3), aes(a)) + geom_bar()\nggsave("a.png")';

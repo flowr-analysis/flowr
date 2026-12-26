@@ -2,7 +2,7 @@ import { afterAll, assert, beforeAll, describe, test } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { completionSuggestion, computeCompletions, replCompleter, replProcessAnswer } from '../../../../src/cli/repl/core';
+import { completionSuggestion, computeCompletions, handleString, replCompleter, replProcessAnswer } from '../../../../src/cli/repl/core';
 import { FlowrConfig } from '../../../../src/config';
 import { FlowrAnalyzerBuilder } from '../../../../src/project/flowr-analyzer-builder';
 import { FontStyles, markdownFormatter, voidFormatter } from '../../../../src/util/text/ansi';
@@ -22,11 +22,11 @@ describe('What users get wrong in the repl', withTreeSitter(parser => {
 	});
 	afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-	async function run(line: string): Promise<{ out: string, err: string }> {
+	async function run(line: string): Promise<{ out: string, err: string, succeeded: boolean }> {
 		const analyzer = await new FlowrAnalyzerBuilder().setParser(parser).build();
 		const lines = { out: [] as string[], err: [] as string[] };
-		await replProcessAnswer(analyzer, { formatter: voidFormatter, stdout: m => lines.out.push(m), stderr: m => lines.err.push(m), allowClipboard: false }, line.replaceAll('$', dir), false);
-		return { out: lines.out.join('\n'), err: lines.err.join('\n') };
+		const succeeded = await replProcessAnswer(analyzer, { formatter: voidFormatter, stdout: m => lines.out.push(m), stderr: m => lines.err.push(m), allowClipboard: false }, line.replaceAll('$', dir), false);
+		return { out: lines.out.join('\n'), err: lines.err.join('\n'), succeeded };
 	}
 
 	test.each<[line: string, expected: string]>([
@@ -40,6 +40,8 @@ describe('What users get wrong in the repl', withTreeSitter(parser => {
 		[':df# $/empty',                                'No R code found in'],
 		[':df# x <- (',                                 'syntax errors'],
 		[':query @linter rules:nope x <- 1',            'Invalid linting rule name(s): nope'],
+		[':query {linter} x <- 1',                      'JSON'],
+		[':query "[null]" x <- 1',                      'Unknown query type null'],
 		[':query @linter tags:nope x <- 1',             'Invalid linting rule tag(s): nope'],
 		[':query $/typeless.json x <- 1',               'needs a "type"'],
 		[':query @dependencies x <- (',                 'syntax errors'],
@@ -53,6 +55,35 @@ describe('What users get wrong in the repl', withTreeSitter(parser => {
 		const { out, err } = await run(line);
 		assert.include(`${out}\n${err}`, expected);
 		assert.notMatch(`${out}\n${err}`, /report a bug|issues\/new|rules failed/i);
+	});
+
+	test.each<[line: string, code: string | undefined]>([
+		['"x <- \\"\\x41\\""', 'x <- "A"'],
+		['"x <- 1\\ny"', 'x <- 1\ny'],
+		['"C:\\Users"', 'C:\\Users'],
+		['"a\tb"', 'a\tb'],
+		['\'x <- 1\'', 'x <- 1'],
+		['"a" + "b"', '"a" + "b"'],
+		['', undefined]
+	])('%j is the code written', (line, code) => {
+		assert.strictEqual(handleString(line).rCode, code);
+	});
+
+	test(':parse keeps the quotes that belong to the code', async() => {
+		const { out } = await run(':parse "a" + "b"');
+		assert.notInclude(out, 'errors');
+	});
+
+	test.each([':help;;:help', ':help; ;:help', ':help;', ':help\t', ':df#\tx <- 1', ':query @linter rules:,deprecated-functions x <- 1'])('%s ignores empty items', async line => {
+		assert.strictEqual((await run(line)).err, '');
+	});
+
+	test.each([[':help', true], [':nosuchcmd', false], [':nosuchcmd; :help', false], [':df#', false], [':query @linter rules:nope x <- 1', false]])('%s succeeds: %s', async(line, expected) => {
+		assert.strictEqual((await run(line)).succeeded, expected);
+	});
+
+	test('a missing operand is named as such', async() => {
+		assert.include((await run(':parse 1 +')).out, 'Line 1: missing identifier');
 	});
 
 	test('a failure outside of a command is reported, and the statements after it still run', async() => {

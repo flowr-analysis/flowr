@@ -50,7 +50,7 @@ jobs:
         with:
             submodules: true
             lfs:        ${{ env.PUBLISH == 'true' }}
-            token:      ${{ secrets.RELEASE_TOKEN }}
+            token:      ${{ secrets.RELEASE_TOKEN || github.token }}
             fetch-tags: true
             fetch-depth: 0
             ref:        ${{ github.event_name == 'workflow_run' && 'main' || github.sha }}

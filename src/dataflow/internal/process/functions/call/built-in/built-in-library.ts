@@ -59,6 +59,7 @@ import { uniqueArray } from '../../../../../../util/collections/arrays';
 import { datasetShape, datasetsOf } from '../../../../../../util/r-datasets';
 import { sexpTypeToReferenceType } from './built-in-load';
 import { CacheScope, GlobalCaches } from '../../../../../../util/global-caches';
+import { getOrSet } from '../../../../../../util/collections/defaultmap';
 
 /** Controls how {@link processLibrary} brings a package into scope. */
 export interface LibraryProcessorConfig extends BuiltInFnInfo {
@@ -168,8 +169,8 @@ export function processLibrary<OtherInfo>(
 	const alwaysEvaluatedNames = alwaysEvaluated.map(n => NodeValue.stringsOf(n.info.id, data));
 	const packetName: BrandedNamespace[] = [...evaluatedNames, ...alwaysEvaluatedNames].flatMap(n => n ?? []);
 	if(!isCharacterOnly || isCharacterOnly === 'maybe') {
-		// treat as a function call but convert the argument(s) to a string; a quoted literal carries its name in `content.str`, not `lexeme`
-		packetName.push(...namesToLoad.map(n => RString.is(n) ? n.content.str : n.lexeme).filter(isNotUndefined));
+		// treat as a function call but convert the argument(s) to a string; its lexeme may carry quotes or backticks
+		packetName.push(...namesToLoad.map(symbolOrStringName).filter(isNotUndefined).map(String));
 		const newArgs = namesToLoad.map((n): RString<OtherInfo & ParentInformation> => RString.is(n) ? n : {
 			type:     RType.String,
 			info:     n.info,
@@ -199,7 +200,7 @@ export function processLibrary<OtherInfo>(
 }
 
 /** The name of a symbol or string literal node, or `undefined` for anything else. */
-function symbolOrStringName<Info>(node: RNode<Info> | undefined): BrandedIdentifier | undefined {
+export function symbolOrStringName<Info>(node: RNode<Info> | undefined): BrandedIdentifier | undefined {
 	if(RSymbol.is(node)) {
 		return Identifier.getName(node.content);
 	} else if(RString.is(node)) {
@@ -209,7 +210,7 @@ function symbolOrStringName<Info>(node: RNode<Info> | undefined): BrandedIdentif
 }
 
 /** The package a symbol or string written in a load names. */
-function packageNameOf<Info>(node: RNode<Info> | undefined): BrandedNamespace | undefined {
+export function packageNameOf<Info>(node: RNode<Info> | undefined): BrandedNamespace | undefined {
 	const name = symbolOrStringName(node);
 	return name === undefined ? undefined : String(name);
 }
@@ -229,9 +230,9 @@ function parseFromSpec<Info>(args: readonly PotentiallyEmptyRArgument<Info>[]): 
 		if(RArgument.isEmpty(arg) || arg.value === undefined) {
 			continue;
 		}
-		const argName = arg.name?.lexeme;
+		const argName = arg.name === undefined ? undefined : Identifier.getName(arg.name.content);
 		if(argName === '.all') {
-			all ||= RLogical.isTrue(arg.value);
+			all ||= RLogical.isTrue(arg.value) || symbolOrStringName(arg.value) === 'T';
 		} else if(argName === '.except') {
 			stringLiterals(arg.value).forEach(s => exclude.add(s));
 			all = true;
@@ -244,6 +245,27 @@ function parseFromSpec<Info>(args: readonly PotentiallyEmptyRArgument<Info>[]): 
 		}
 	}
 	return { include: include.size > 0 ? include : undefined, exclude: exclude.size > 0 ? exclude : undefined, all };
+}
+
+/** Attaches the packages `call` names literally if it is a load that binds bare names, whether or not it ever runs. */
+export function attachNamedIn(call: RNode<ParentInformation>, envInfo: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext): REnvironmentInformation {
+	const builtIn = RFunctionCall.isNamed(call) ? ctx.env.builtInFunctionOf(call.functionName.content) : undefined;
+	if(!RFunctionCall.isNamed(call) || builtIn?.processorName !== BuiltInProcName.Library || builtIn.config?.namespaceOnly) {
+		return envInfo;
+	}
+	const config: LibraryProcessorConfig = builtIn.config ?? {};
+	const formal = config.formals?.[0] ?? 'package';
+	const given = config.packagesInDots ? call.arguments.filter(a => a !== EmptyArgument && a.name === undefined)
+		: [config.fromImports || config.boxUse ? call.arguments[0] : FunctionSemantics.call.match.toNames(call.arguments, [formal]).get(formal)];
+	const spec = config.fromImports ? parseFromSpec(call.arguments) : undefined;
+	for(const value of given.map(RArgument.valueOf)) {
+		const box = config.boxUse ? parseBoxSpec(value) : undefined;
+		const pack = config.boxUse ? box?.pack : packageNameOf(value);
+		if(pack !== undefined) {
+			envInfo = attachLibrary(pack, ctx.deps.getDependency(pack), envInfo, ctx, box?.spec ?? spec, call.info.id);
+		}
+	}
+	return envInfo;
 }
 
 /** Parse a `box::use` bracket argument (`pkg[a, b]` or `pkg[...]`) into a package and its attach spec; `undefined` if not a bracket. */
@@ -266,7 +288,7 @@ function parseBoxSpec<Info>(first: RNode<Info> | undefined): { pack: BrandedName
 		} else {
 			const exported = symbolOrStringName(el.value);
 			if(exported !== undefined) {
-				include.set(el.name?.lexeme ?? exported, exported);
+				include.set(el.name === undefined ? exported : Identifier.getName(el.name.content), exported);
 			}
 		}
 	}
@@ -358,7 +380,7 @@ export function attachLibrary(pack: BrandedNamespace, dependency: Readonly<Packa
 /** {@link attachLibrary}; `attaching` holds the packages already being attached, which closes a `Depends` cycle */
 function attachPackage(pack: BrandedNamespace, dependency: Readonly<Package> | undefined, envInfo: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext, spec: AttachSpec, loadedAt: NodeId | undefined, cds: readonly ControlDependency[] | undefined, attaching: ReadonlySet<BrandedNamespace>): REnvironmentInformation {
 	if(dependency?.namespaceInfo !== undefined) {
-		return attachResolved(dependency, envInfo, ctx, spec, loadedAt, attaching, cds);
+		return attachDependencyToEnvironment(dependency, envInfo, ctx, spec, loadedAt, attaching, cds);
 	}
 	if(ctx.env.statedFor(pack) !== undefined) {
 		return attachStatedDefinitions(pack, envInfo, ctx, spec, undefined, loadedAt, cds);
@@ -407,7 +429,7 @@ export function dataLoadNodesForNamespace(env: REnvironmentInformation, name: Br
 			break;
 		}
 		if(e.n !== undefined && e.d !== undefined) {
-			loads.set(e.n, [...loads.get(e.n) ?? [], e.d]);
+			getOrSet(loads, e.n, () => []).push(e.d);
 		}
 	}
 	const pkg = loads.size === 0 ? undefined : datasetShape(name, undefined, p => loads.has(p))?.pkg;
@@ -427,7 +449,7 @@ export function processPrefer<OtherInfo>(
 	_config: BuiltInFnInfo = {}
 ): DataflowInformation {
 	const info = processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.Prefer }).information;
-	const values = args.map(a => RArgument.valueOf(a === EmptyArgument ? undefined : a));
+	const values = args.map(a => RArgument.valueOf(a));
 	const preferred: [fn: BrandedIdentifier, pkg: BrandedNamespace][] = values.every(v => RSymbol.is(v) && Identifier.getNamespace(v.content) !== undefined)
 		? values.map(v => [Identifier.getName((v as RSymbol).content), String(Identifier.getNamespace((v as RSymbol).content))])
 		: RString.is(values[0]) && RString.is(values[1]) ? [[values[0].content.str, values[1].content.str]] : [];
@@ -514,14 +536,10 @@ function exportDefinition(pack: BrandedNamespace, exp: AttachedExport, ctx: Read
 
 /**
  * Attaches `dependency`'s exports at `spec`'s {@link AttachSpec#pos|search position} (below global by default) and
- * returns the enriched environment (graph untouched). Used by `library()`, `import::from`, `box::use`, `requireNamespace`, and transitive side-effect propagation.
+ * returns the enriched environment (graph untouched). Used by `library()`, `import::from`, `box::use`, `requireNamespace`, and transitive side-effect propagation;
+ * see {@link attachPackage} for `attaching`.
  */
-export function attachDependencyToEnvironment(dependency: Readonly<Package>, envInfo: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext, spec: AttachSpec = {}, definedAt?: NodeId): REnvironmentInformation {
-	return attachResolved(dependency, envInfo, ctx, spec, definedAt, new Set(), undefined);
-}
-
-/** {@link attachDependencyToEnvironment}, see {@link attachPackage} for `attaching` */
-function attachResolved(dependency: Readonly<Package>, envInfo: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext, spec: AttachSpec, definedAt: NodeId | undefined, attaching: ReadonlySet<BrandedNamespace>, cds: readonly ControlDependency[] | undefined): REnvironmentInformation {
+function attachDependencyToEnvironment(dependency: Readonly<Package>, envInfo: REnvironmentInformation, ctx: ReadOnlyFlowrAnalyzerContext, spec: AttachSpec, definedAt: NodeId | undefined, attaching: ReadonlySet<BrandedNamespace> = new Set(), cds?: readonly ControlDependency[]): REnvironmentInformation {
 	const pack = dependency.name;
 	if(isAttached(envInfo.current, pack, spec.namespaceOnly, cds)) {
 		return envInfo;

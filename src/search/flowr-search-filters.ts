@@ -210,11 +210,7 @@ export class FlowrFilterCombinator {
 	}
 
 	public not(): this {
-		return this.unary('not');
-	}
-
-	private unary(op: BooleanUnaryNode<BooleanNode>['type']): this {
-		this.tree = { type: op, operand: this.tree };
+		this.tree = { type: 'not', operand: this.tree };
 		return this;
 	}
 

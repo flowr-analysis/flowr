@@ -12,6 +12,7 @@ import { tryExecuteRShellCommand } from './commands/repl-execute';
 import os from 'os';
 import path from 'path';
 import fs from 'fs';
+import { unescapeRString } from '../../dataflow/eval/values/string/string-constants';
 import { closingQuote, splitAtEscapeSensitive } from '../../util/text/args';
 import { ColorEffect, Colors, FontStyles } from '../../util/text/ansi';
 import { getCommand, getCommandNames } from './commands/repl-commands';
@@ -21,8 +22,9 @@ import { type ReplOutput, standardReplOutput } from './commands/repl-main';
 import type { MergeableRecord } from '../../util/objects';
 import { log, LogLevel } from '../../util/log';
 import type { FlowrConfig } from '../../config';
-import type { CommandCompletions } from './completion';
-import { SupportedQueries, type SupportedQuery } from '../../queries/query';
+import { queryAliases, SupportedQueries, type SupportedQuery } from '../../queries/query';
+import { type CommandCompletions, describeCompletion } from './completion';
+import { describeAlias } from '../../queries/query-alias';
 import { signatureCommand, replSignatureCompleter } from './commands/repl-signature';
 import type { FlowrAnalyzer } from '../../project/flowr-analyzer';
 import { matchByPrefixOrSubsequence } from '../../util/text/strings';
@@ -37,6 +39,7 @@ import { NoCodeError } from '../../project/no-code-error';
 import { LibraryFunctions } from '../../queries/catalog/dependencies-query/function-info/library-functions';
 import { signatureQueryCompleter } from '../../queries/catalog/signature-query/signature-query-executor';
 import { uniqueArray, uniqueArrayMerge } from '../../util/collections/arrays';
+import { getOrSet } from '../../util/collections/defaultmap';
 
 let _replCompleterKeywords: string[] | undefined = undefined;
 function replCompleterKeywords() {
@@ -134,18 +137,18 @@ const LoadsPackage = new RegExp(`(?<![\\w.$@])(?:${LibraryFunctions.filter(l => 
 
 /** whether the end of `line` is within a string or a comment, where nothing names an R object */
 function endsInText(line: string): boolean {
-	let quote: string | undefined;
 	for(let at = 0; at < line.length; at++) {
-		const c = line[at];
-		if(quote !== undefined) {
-			quote = c === '\\' ? (at++, quote) : c === quote ? undefined : quote;
-		} else if(c === '"' || c === "'" || c === '`') {
-			quote = c;
-		} else if(c === '#') {
+		if(line[at] === '#') {
 			return true;
+		} else if('"\'`'.includes(line[at])) {
+			const end = closingQuote(line, at);
+			if(end === undefined) {
+				return true;
+			}
+			at = end;
 		}
 	}
-	return quote !== undefined;
+	return false;
 }
 
 /**
@@ -155,7 +158,7 @@ function endsInText(line: string): boolean {
 function completeRName(line: string): [string[], string, ReadonlyMap<string, string>] {
 	rNames ??= (() => {
 		const found = new Map<string, string[]>();
-		const add = (name: string, pkg: string) => found.set(name, [...found.get(name) ?? [], pkg]);
+		const add = (name: string, pkg: string) => getOrSet(found, name, () => []).push(pkg);
 		datasetsOf('datasets').forEach(name => add(String(name), 'datasets'));
 		DefaultBuiltinConfig.forEach(d => d.names.forEach(id => add(String(Identifier.getName(id)), String(Identifier.getNamespace(id) ?? ''))));
 		return found;
@@ -216,7 +219,7 @@ export function completionSuggestion(line: string, config: FlowrConfig): string 
 }
 
 function replQueryCompleter(splitLine: readonly string[], startingNewArg: boolean, config: FlowrConfig): CommandCompletions {
-	const nonEmpty = splitLine.slice(1).map(s => s.trim()).filter(s => s.length > 0);
+	const nonEmpty = splitLine.slice(1);
 	/* `?<type>` documents a query instead of running it, and completes to the same names */
 	const asking = !startingNewArg && nonEmpty.length === 1 && nonEmpty[0].startsWith('?');
 	const queryShorts = asking ? Object.keys(SupportedQueries).map(q => `?${q}`)
@@ -224,7 +227,11 @@ function replQueryCompleter(splitLine: readonly string[], startingNewArg: boolea
 	const typingName = nonEmpty.length === 1 && !startingNewArg
 		&& (!queryShorts.includes(nonEmpty[0]) || queryShorts.some(q => q.startsWith(nonEmpty[0]) && q !== nonEmpty[0]));
 	if(asking || nonEmpty.length === 0 || typingName) {
-		return { completions: queryShorts.map(q => `${q} `) };
+		const sign = asking ? '?' : '@';
+		return {
+			completions: queryShorts.map(q => `${q} `),
+			labels:      new Map(queryAliases().map(([alias, aliasOf]) => [`${sign}${alias} `, describeCompletion(`${sign}${alias} `, `alias of ${describeAlias(aliasOf)}`)]))
+		};
 	} else {
 		const q = nonEmpty[0].slice(1);
 		const queryElement = SupportedQueries[q as keyof typeof SupportedQueries] as SupportedQuery;
@@ -249,9 +256,19 @@ export function makeDefaultReplReadline(config: FlowrConfig, historyFile: string
 	};
 }
 
+/** Undoes quotes around the whole code (`:query \@dependencies "library(x)"`), keeping escapes R rejects, e.g. in Windows paths. */
+export function unwrapQuotedInput(code: string): string {
+	const quote = code[0];
+	if((quote !== '"' && quote !== '\'') || closingQuote(code) !== code.length - 1) {
+		return code;
+	}
+	const inner = code.slice(1, -1);
+	return quote === '"' ? unescapeRString(inner) ?? inner : inner;
+}
+
 /** Handles a string input for the REPL, returning the parsed string and any remaining input. */
 export function handleString(code: string) {
-	return { rCode: code.length === 0 ? undefined : code[0] === '"' && closingQuote(code) === code.length - 1 ? JSON.parse(code) as string : code, remaining: [] };
+	return { rCode: code.length === 0 ? undefined : unwrapQuotedInput(code), remaining: [] };
 }
 
 /** Convert a statement containing {@link watchProtocol} into one using {@link fileProtocol} so it can be executed. */
@@ -298,7 +315,7 @@ function watchSignature(watchPath: string): string {
 }
 
 /** Polls `watchPath`, used when the system has no file watchers to spare (e.g., the inotify limit is reached). */
-function pollWatch(watchPath: string, onChange: () => void, intervalMs = 250): ReplWatcher {
+function pollWatch(watchPath: string, onChange: () => void): ReplWatcher {
 	let last = watchSignature(watchPath);
 	const timer = setInterval(() => {
 		const now = watchSignature(watchPath);
@@ -306,7 +323,7 @@ function pollWatch(watchPath: string, onChange: () => void, intervalMs = 250): R
 			last = now;
 			onChange();
 		}
-	}, intervalMs);
+	}, 250);
 	timer.unref();
 	const watcher: ReplWatcher = {
 		close: () => clearInterval(timer),
@@ -366,7 +383,7 @@ export function startWatching(
 }
 
 /** Runs the statement, with a {@link StatusLine.create|status line} if its output goes to the terminal. */
-async function executeStatement(output: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean): Promise<void> {
+async function executeStatement(output: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean): Promise<boolean> {
 	const status = output === standardReplOutput ? StatusLine.create(analyzer.flowrConfig) : undefined;
 	if(status === undefined) {
 		return runStatement(output, statement, analyzer, allowRSessionAccess, remote);
@@ -374,21 +391,27 @@ async function executeStatement(output: ReplOutput, statement: string, analyzer:
 	const ctx = analyzer.context();
 	ctx.progress = status.report;
 	try {
-		await runStatement(status.wrap(output), statement, analyzer, allowRSessionAccess, remote, status);
+		return await runStatement(status.wrap(output), statement, analyzer, allowRSessionAccess, remote, status);
 	} finally {
 		ctx.progress = undefined;
 		status.clear();
 	}
 }
 
-async function runStatement(output: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean, status?: StatusLine): Promise<void> {
+async function runStatement(replOutput: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean, status?: StatusLine): Promise<boolean> {
+	let succeeded = true;
+	const output: ReplOutput = {
+		...replOutput,
+		stderr: msg => {
+			succeeded = false;
+			replOutput.stderr(msg);
+		}
+	};
 	const time = Date.now();
 	const heatMap = new Map<RType, number>();
-	if(analyzer.inspectContext().config.repl.dfProcessorHeat) {
-		analyzer.context().config.solver.instrument.dataflowExtractors = instrumentDataflowCount(heatMap, map => map.clear());
-	}
+	analyzer.context().instrument = analyzer.inspectContext().config.repl.dfProcessorHeat ? instrumentDataflowCount(heatMap, map => map.clear()) : undefined;
 	if(statement.startsWith(':')) {
-		const command = statement.slice(1).split(' ')[0].toLowerCase();
+		const command = statement.slice(1).split(/\s/)[0].toLowerCase();
 		const bold = (s: string) => output.formatter.format(s, { style: FontStyles.Bold });
 		const failure = (text: string) => output.formatter.format(text, { color: Colors.Red, effect: ColorEffect.Foreground, style: FontStyles.Bold });
 		function reportFailure(e: unknown) {
@@ -411,7 +434,7 @@ async function runStatement(output: ReplOutput, statement: string, analyzer: Flo
 					const args = processor.argsParser(remainingLine);
 					if(args.rCode) {
 						if(!await analyzeInput({ output, analyzer, remote }, args.rCode)) {
-							return;
+							return false;
 						}
 					}
 					const before = analyzer.peekNormalize()?.idMap;
@@ -435,7 +458,7 @@ async function runStatement(output: ReplOutput, statement: string, analyzer: Flo
 
 	/* the paths are no business of a client of the server */
 	for(const issue of remote ? [] : SigDbIssues.takeNew()) {
-		output.stderr(output.formatter.format(`Signature database: ${issue}`, { color: Colors.Yellow, effect: ColorEffect.Foreground }));
+		replOutput.stderr(output.formatter.format(`Signature database: ${issue}`, { color: Colors.Yellow, effect: ColorEffect.Foreground }));
 	}
 
 	/* the stats go where the answers go, a terminal or a page alike */
@@ -459,13 +482,14 @@ async function runStatement(output: ReplOutput, statement: string, analyzer: Flo
 			stat(` - ${(rType + ':').padEnd(longestKey + 1, ' ')} ${count.toString().padStart(longestValue, ' ')}`);
 		}
 	}
+	return succeeded;
 }
 
-async function replProcessStatement(output: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean): Promise<void> {
+async function replProcessStatement(output: ReplOutput, statement: string, analyzer: FlowrAnalyzer, allowRSessionAccess: boolean, remote: boolean): Promise<boolean> {
 	const watches = statement.includes(watchProtocol) && respectsProtocols(analyzer.flowrConfig);
 	if(watches && remote) {
 		output.stderr(`${watchProtocol} is only available in a local session, not to clients of the server\n`);
-		return;
+		return false;
 	}
 	stopWatching(output, !watches);
 
@@ -476,7 +500,7 @@ async function replProcessStatement(output: ReplOutput, statement: string, analy
 		if(watchPath !== undefined && !analyzer.inspectContext().config.incremental.dataflow.activated) {
 			analyzer.updateConfig({ incremental: { dataflow: { activated: true } } });
 		}
-		await executeStatement(output, effective, analyzer, allowRSessionAccess, remote);
+		const succeeded = await executeStatement(output, effective, analyzer, allowRSessionAccess, remote);
 		if(watchPath) {
 			try {
 				activeWatcher = startWatching(watchPath, output, () => {
@@ -489,12 +513,13 @@ async function replProcessStatement(output: ReplOutput, statement: string, analy
 				});
 			} catch(e) {
 				output.stderr(`Cannot watch '${watchPath}': ${(e as Error).message}`);
+				return false;
 			}
 		}
-		return;
+		return succeeded;
 	}
 
-	await executeStatement(output, statement, analyzer, allowRSessionAccess, remote);
+	return executeStatement(output, statement, analyzer, allowRSessionAccess, remote);
 }
 
 /**
@@ -503,22 +528,26 @@ async function replProcessStatement(output: ReplOutput, statement: string, analy
  * @param output              - Defines two methods that every function in the repl uses to output its data.
  * @param allowRSessionAccess - If true, allows the execution of arbitrary R code.
  * @param remote              - If true, the expression comes from a (untrusted) client of the server, which may not use {@link ReplBaseCommand#localOnly} commands.
+ * @returns whether every statement ran without an error
  */
-export async function replProcessAnswer(analyzer: FlowrAnalyzer, output: ReplOutput, expr: string, allowRSessionAccess: boolean, remote = false): Promise<void> {
-	const statements = splitAtEscapeSensitive(expr, false, /^;\s*:/);
+export async function replProcessAnswer(analyzer: FlowrAnalyzer, output: ReplOutput, expr: string, allowRSessionAccess: boolean, remote = false): Promise<boolean> {
+	const statements = splitAtEscapeSensitive(expr, false, /^;[\s;]*(?::|$)/).map(s => s.replace(/^[\s;]+/, '').trimEnd()).filter(Boolean);
 
+	let succeeded = true;
 	for(const statement of statements) {
-		await reportingFailure(output, () => replProcessStatement(output, statement.trim(), analyzer, allowRSessionAccess, remote));
+		succeeded = await reportingFailure(output, () => replProcessStatement(output, statement, analyzer, allowRSessionAccess, remote)) && succeeded;
 	}
+	return succeeded;
 }
 
 /** Whatever goes wrong in `run`, the repl and the server go on. */
-async function reportingFailure(output: ReplOutput, run: () => Promise<void>): Promise<void> {
+async function reportingFailure(output: ReplOutput, run: () => Promise<boolean>): Promise<boolean> {
 	try {
-		await run();
+		return await run();
 	} catch(e) {
 		log.error(`Failed to process the input: ${(e as Error)?.stack ?? String(e)}`);
 		output.stderr(`Failed to process the input: ${(e as Error)?.message ?? String(e)}`);
+		return false;
 	}
 }
 

@@ -19,6 +19,11 @@ describe('Config paths', () => {
 		assert.deepStrictEqual(FlowrConfig.applyPaths(FlowrConfig.changedPaths(config)), config);
 	});
 
+	test(label('a value set to its default is still set after the round trip', ['name-normal'], ['other']), () => {
+		const config = FlowrConfig.setInConfig(FlowrConfig.default(), 'project.assumeImplicitEcho', true);
+		assert.deepStrictEqual(FlowrConfig.applyPaths(FlowrConfig.changedPaths(config)), config);
+	});
+
 	test(label('an untouched configuration changed nothing', ['name-normal'], ['other']), () => {
 		assert.deepStrictEqual(FlowrConfig.changedPaths(FlowrConfig.default()), []);
 	});

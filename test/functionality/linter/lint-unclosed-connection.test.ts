@@ -26,6 +26,11 @@ close(file)`,
 			'unclosed-connection',
 			[]
 		);
+		/* checked in R: `close("con")` fails, as it closes a string */
+		assertLinter('a connection bound by a string is closed by its name', parser, '"con" <- file("a.txt")\nopen(con)',
+			'unclosed-connection',
+			[{ certainty: LintingResultCertainty.Certain, loc: [1, 10, 1, 22], quickFix: [{ type: 'replace', loc: [2, 10, 2, 9], description: 'Close the connection with `close(`con`)`', replacement: '\nclose(`con`)' }] }]
+		);
 		assertLinter('a connection opened explicitly stays open', parser, 'con <- file("a.txt")\nopen(con)',
 			'unclosed-connection',
 			[{ certainty: LintingResultCertainty.Certain, loc: [1, 8, 1, 20], quickFix: [{ type: 'replace', loc: [2, 10, 2, 9], description: 'Close the connection with `close(con)`', replacement: '\nclose(con)' }] }]

@@ -21,25 +21,16 @@ export const serverLog = new FlowrLogger({ name: 'server' });
  * thereon be handled by a {@link FlowRServerConnection}.
  */
 export class FlowRServer {
-	private readonly server:              Server;
-	private readonly engines:             KnownEngines;
-	private readonly defaultEngine:       keyof KnownEngines;
-	private versionInformation:           VersionInformation | undefined;
-	private readonly allowRSessionAccess: boolean;
-	private readonly config:              FlowrConfig;
+	private versionInformation: VersionInformation | undefined;
 
 	/** maps names to the respective connection */
 	private readonly connections = new Map<string, FlowRServerConnection>();
 	private nameCounter = 0;
 
-	constructor(engines: KnownEngines, defaultEngine: keyof KnownEngines, allowRSessionAccess: boolean, config: FlowrConfig, server: Server = new NetServer()) {
+	constructor(private readonly engines: KnownEngines, private readonly defaultEngine: keyof KnownEngines,
+		private readonly allowRSessionAccess: boolean, private readonly config: FlowrConfig, private readonly server: Server = new NetServer()) {
 		limitRegexes(config.server?.regexTimeout ?? DefaultRegexTimeout);
-		this.server = server;
 		this.server.onConnect(c => this.onConnect(c));
-		this.engines = engines;
-		this.defaultEngine = defaultEngine;
-		this.allowRSessionAccess = allowRSessionAccess;
-		this.config = config;
 	}
 
 	public async start(port: number) {

@@ -28,7 +28,7 @@ export const MiscDefinitions = [
 	/* the arguments these calls always evaluate, the others stay promises as R hands them to a function; checked in R with broom 1.0.13, jsonlite 2.0.0, glue 1.8.1, tibble 3.3.1, knitr 1.52, forcats 1.0.1, and scales 1.4.0 */
 	fn(pkg(PkgName.Broom, 'tidy', 'augment', 'glance'), BuiltInProcName.Default, { libFn: true, promises: true, sig: sig({ x: Forced.Value }) }),
 	fn(pkg(PkgName.Jsonlite, 'toJSON'), BuiltInProcName.Default, { libFn: true, promises: true, sig: sig({ x: Forced.Value }) }),
-	fn(pkg(PkgName.Glue, 'glue_data'), BuiltInProcName.Default, { libFn: true, promises: true, sig: sig({ '.x': Forced.Value }) }),
+	fn(pkg(PkgName.Glue, 'glue_data', 'glue_col', 'glue_data_col'), BuiltInProcName.StringTemplate, { libFn: true, sig: sig({ '.x': Forced.Value }) }),
 	fn(pkg(PkgName.Tibble, 'as_tibble', 'num', 'glimpse'), BuiltInProcName.Default, { libFn: true, promises: true, sig: sig({ x: Forced.Value }) }),
 	fn(pkg(PkgName.Knitr, 'kable'), BuiltInProcName.Default, { libFn: true, promises: true, sig: sig({ x: Forced.Value }) }),
 	fn(pkg(PkgName.Forecats, 'fct_relevel'), BuiltInProcName.Default, { libFn: true, promises: true, sig: sig({ '.f': Forced.Value }) }),

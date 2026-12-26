@@ -20,7 +20,9 @@ import { TreeSitterExecutor } from '../../../r-bridge/lang-4.x/tree-sitter/tree-
 import { DescriptionFile } from '../file-plugins/flowr-analyzer-description-file-plugin';
 import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RString } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
-import { RFunctionCall } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import { RArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
+import { RLogical } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-logical';
+import { type PotentiallyEmptyRArgument, RFunctionCall } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../../../dataflow/environments/identifier';
 import { isBaseRPackage } from '../../../util/r-base-packages';
 import { SecureMode } from '../../../util/secure-mode';
@@ -34,6 +36,13 @@ function literalText(node: RNode<ParentInformation> | undefined): string | undef
 		return node.content.str;
 	}
 	return undefined;
+}
+
+/** the package `library(quietly = TRUE, a)` names; `character.only` takes it from a variable, whose name is no package */
+function loadedBy(args: readonly PotentiallyEmptyRArgument<ParentInformation>[]): string | undefined {
+	const loaded = RArgument.valueOf(RArgument.findNamed(args, Identifier.getName(Identifier.make('package'))) ?? args.find(RArgument.isUnnamed));
+	const only = RArgument.findNamed(args, Identifier.getName(Identifier.make('character.only')))?.value;
+	return RString.is(loaded) || only === undefined || (RLogical.is(only) && !only.content) ? literalText(loaded) : undefined;
 }
 
 /** What the code says about the packages it uses: their names, and the repositories it installs some of them from. */
@@ -52,11 +61,12 @@ export function packagesNamedIn(ast: NormalizedAst, index = BuiltInIndex.default
 			}
 		} else if(RFunctionCall.isNamed(node)) {
 			const fn = Identifier.getName(node.functionName.content);
-			const values = node.arguments.map(a => a === null || a === undefined ? undefined : literalText((a as { value?: RNode<ParentInformation> }).value));
+			const args = node.arguments;
+			const values = args.map(a => literalText(RArgument.valueOf(a)));
 			if(loaders.has(fn)) {
-				/* every one `pacman::p_load(a, b)` names, only the first `library(a, character.only = TRUE)` does */
+				/* every one `pacman::p_load(a, b)` names, only one `library(quietly = TRUE, a)` does */
 				const every = Ambient.list(index.get(node.functionName.content)?.ambient).some(e => typeof e.member === 'object' && e.member.from === 'unnamed');
-				(every ? values : values.slice(0, 1)).forEach(v => v !== undefined && names.add(parseGitHubRemote(v)?.repo ?? v));
+				(every ? values : [loadedBy(args)]).forEach(v => v !== undefined && names.add(parseGitHubRemote(v)?.repo ?? v));
 			}
 			if(installers.has(fn)) {
 				for(const value of values) {

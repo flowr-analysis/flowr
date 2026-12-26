@@ -5,28 +5,30 @@ import { RFunctionCall } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-func
 import { isRNumberValue, unliftRValue } from '../../../util/r-value';
 import type { BuiltInEvalHandlerArgs } from '../../environments/built-in';
 import { Top, type Value } from '../values/r-value';
-import { intervalFrom } from '../values/intervals/interval-constants';
+import { intervalFromValues } from '../values/intervals/interval-constants';
+import { getScalarFromInteger } from '../values/scalar/scalar-constants';
 import { vectorFrom } from '../values/vectors/vector-constants';
 import { matchCallArguments } from './match-arguments';
 import { Resolve } from '../../environments/resolve-helper';
 import { Record } from '../../../util/record';
 
-/** R breaks a tie to the even neighbor, unlike `Math.round`, which always goes up */
+/** R takes the closer of the two neighbors with that many digits, and the even one if they are equally close */
 function roundHalfEven(x: number, digits = 0): number {
-	const scale = 10 ** digits;
-	const scaled = x * scale;
-	const below = Math.floor(scaled);
-	const rounded = scaled - below !== 0.5 ? Math.round(scaled) : below % 2 === 0 ? below : below + 1;
-	return rounded / scale;
+	const scale = 10 ** Math.abs(digits);
+	const [scaled, unscale] = digits < 0 ? [x / scale, (n: number) => n * scale] : [x * scale, (n: number) => n / scale];
+	const [below, above] = [unscale(Math.floor(scaled)), unscale(Math.ceil(scaled))];
+	const closerToAbove = (x - below) - (above - x);
+	return closerToAbove > 0 || (closerToAbove === 0 && Math.floor(scaled) % 2 !== 0) ? above : below;
 }
 
-/** R rounds `%%` and `%/%` towards `-Inf`, unlike the JS `%` */
+/** R rounds `%%` and `%/%` towards `-Inf`, unlike the JS `%`, and its extended precision is only exact up to a quotient of 2^11, past which the rest of a fraction is unknown */
 function mod(a: number, b: number): number {
-	return a - Math.floor(a / b) * b;
+	const rest = Math.abs(a / b) < 2 ** 11 || (Number.isInteger(a) && Number.isInteger(b)) ? a % b : NaN;
+	return rest !== 0 && rest < 0 !== b < 0 ? rest + b : rest;
 }
 
 /** the largest R integer there is; the smallest one is its negation, as `-.Machine$integer.max` is `NA` */
-const IntegerMax = 2147483647;
+export const IntegerMax = 2147483647;
 
 /** the value as R's `as.integer` sees it, `undefined` for the ones it answers `NA` for */
 function asInteger(x: number): number | undefined {
@@ -35,17 +37,12 @@ function asInteger(x: number): number | undefined {
 }
 
 /**
- * A `bitw*` fold, which R defines on 32-bit integers: an operand it cannot represent as one and a result that
- * is no integer either (`bitwShiftL(1, 31)`) are `NA` in R, so they fold to nothing here.
+ * A `bitw*` fold, which R defines on 32-bit integers: an operand it cannot represent as one is `NA` in R, so it folds to nothing here.
  */
 function bitwise(fold: (...args: number[]) => number): (...args: number[]) => number | undefined {
 	return (...args: number[]) => {
 		const ints = args.map(asInteger);
-		if(ints.includes(undefined)) {
-			return undefined;
-		}
-		const result = fold(...ints as number[]);
-		return Math.abs(result) <= IntegerMax ? result : undefined;
+		return ints.includes(undefined) ? undefined : fold(...ints as number[]);
 	};
 }
 
@@ -64,9 +61,11 @@ function bitwiseShift(fold: (a: number, n: number) => number): (a: number, n: nu
  */
 export interface NumericFn {
 	/** the parameter names, in the order R declares them; an argument matching none of them stops the fold */
-	readonly params: readonly string[];
+	readonly params:   readonly string[];
 	/** the fold over the supplied operands, in declaration order */
-	readonly fold:   (...args: number[]) => number | undefined;
+	readonly fold:     (...args: number[]) => number | undefined;
+	/** whether R answers with an integer (`1L`), which has methods of its own, rather than a double: always, or if all operands are integers */
+	readonly integer?: true | 'of integers';
 }
 
 /**
@@ -80,16 +79,16 @@ export interface NumericFn {
  */
 export const NumericFns = {
 	/* the arithmetic operators; `+` and `-` fold their unary form as well, which is why `e2` may be missing */
-	'+':        { params: ['e1', 'e2'], fold: (a: number, b?: number) => b === undefined ? a : a + b },
-	'-':        { params: ['e1', 'e2'], fold: (a: number, b?: number) => b === undefined ? -a : a - b },
-	'*':        { params: ['e1', 'e2'], fold: (a: number, b: number) => a * b },
+	'+':        { params: ['e1', 'e2'], fold: (a: number, b?: number) => b === undefined ? a : a + b, integer: 'of integers' },
+	'-':        { params: ['e1', 'e2'], fold: (a: number, b?: number) => b === undefined ? -a : a - b, integer: 'of integers' },
+	'*':        { params: ['e1', 'e2'], fold: (a: number, b: number) => a * b, integer: 'of integers' },
 	'/':        { params: ['e1', 'e2'], fold: (a: number, b: number) => a / b },
 	'^':        { params: ['e1', 'e2'], fold: (a: number, b: number) => a ** b },
 	'**':       { params: ['e1', 'e2'], fold: (a: number, b: number) => a ** b },
-	'%%':       { params: ['e1', 'e2'], fold: mod },
-	'%/%':      { params: ['e1', 'e2'], fold: (a: number, b: number) => Math.floor(a / b) },
+	'%%':       { params: ['e1', 'e2'], fold: mod, integer: 'of integers' },
+	'%/%':      { params: ['e1', 'e2'], fold: (a: number, b: number) => Math.round((a - mod(a, b)) / b), integer: 'of integers' },
 	/* rounding, each under the parameter names R documents */
-	abs:        { params: ['x'], fold: Math.abs },
+	abs:        { params: ['x'], fold: Math.abs, integer: 'of integers' },
 	sqrt:       { params: ['x'], fold: Math.sqrt },
 	floor:      { params: ['x'], fold: Math.floor },
 	ceiling:    { params: ['x'], fold: Math.ceil },
@@ -100,7 +99,7 @@ export const NumericFns = {
 	/* exponentials and logarithms; `log` takes its base as a second argument, the rest are fixed */
 	exp:        { params: ['x'], fold: Math.exp },
 	expm1:      { params: ['x'], fold: Math.expm1 },
-	log:        { params: ['x', 'base'], fold: (x: number, base?: number) => base === undefined ? Math.log(x) : Math.log(x) / Math.log(base) },
+	log:        { params: ['x', 'base'], fold: (x: number, base?: number) => base === undefined ? Math.log(x) : base === 10 ? Math.log10(x) : base === 2 ? Math.log2(x) : Math.log(x) / Math.log(base) },
 	log2:       { params: ['x'], fold: Math.log2 },
 	log10:      { params: ['x'], fold: Math.log10 },
 	log1p:      { params: ['x'], fold: Math.log1p },
@@ -119,31 +118,36 @@ export const NumericFns = {
 	acosh:      { params: ['x'], fold: Math.acosh },
 	atanh:      { params: ['x'], fold: Math.atanh },
 	/* bit twiddling, which R defines on the 32-bit integers, see `bitwise` for what falls outside of them */
-	bitwAnd:    { params: ['a', 'b'], fold: bitwise((a: number, b: number) => a & b) },
-	bitwOr:     { params: ['a', 'b'], fold: bitwise((a: number, b: number) => a | b) },
-	bitwXor:    { params: ['a', 'b'], fold: bitwise((a: number, b: number) => a ^ b) },
-	bitwNot:    { params: ['a'], fold: bitwise((a: number) => ~a) },
-	bitwShiftL: { params: ['a', 'n'], fold: bitwiseShift((a: number, n: number) => a << n) },
-	bitwShiftR: { params: ['a', 'n'], fold: bitwiseShift((a: number, n: number) => a >>> n) }
+	bitwAnd:    { params: ['a', 'b'], fold: bitwise((a: number, b: number) => a & b), integer: true },
+	bitwOr:     { params: ['a', 'b'], fold: bitwise((a: number, b: number) => a | b), integer: true },
+	bitwXor:    { params: ['a', 'b'], fold: bitwise((a: number, b: number) => a ^ b), integer: true },
+	bitwNot:    { params: ['a'], fold: bitwise((a: number) => ~a), integer: true },
+	bitwShiftL: { params: ['a', 'n'], fold: bitwiseShift((a: number, n: number) => a << n), integer: true },
+	bitwShiftR: { params: ['a', 'n'], fold: bitwiseShift((a: number, n: number) => a >>> n), integer: true }
 } as const satisfies Record<string, NumericFn>;
 
 /** an operand as the folds take it: one number, or a vector of them to map over */
 type Operand = number | readonly number[];
 
+interface TypedOperand {
+	readonly value:    Operand
+	readonly integers: boolean
+}
+
 /** the number an operand folds to, with a logical counting as its `0`/`1` just like R would coerce it */
-function numeric(node: RNodeWithParent, args: BuiltInEvalHandlerArgs): Operand | undefined {
+function numeric(node: RNodeWithParent, args: BuiltInEvalHandlerArgs): TypedOperand | undefined {
 	const value = unliftRValue(Resolve.toValue(node, args));
 	if(typeof value === 'boolean') {
-		return Number(value);
+		return { value: Number(value), integers: true };
 	} else if(isRNumberValue(value)) {
-		return value.complexNumber ? undefined : value.num;
+		return value.complexNumber ? undefined : { value: value.num, integers: value.markedAsInt };
 	}
 	/* a vector folds elementwise, so it only counts when every element is a plain number */
 	if(!Array.isArray(value) || value.length === 0) {
 		return undefined;
 	}
-	const nums = value.map(e => isRNumberValue(e) && !e.complexNumber ? e.num : undefined);
-	return nums.every(n => n !== undefined) ? nums : undefined;
+	const nums = value.filter(e => isRNumberValue(e)).filter(e => !e.complexNumber);
+	return nums.length === value.length ? { value: nums.map(n => n.num), integers: nums.every(n => n.markedAsInt) } : undefined;
 }
 
 /** the name a node calls, whether it is written as an operator or as a plain call of the quoted operator */
@@ -172,7 +176,7 @@ function apply(fold: NumericFn['fold'], operands: readonly Operand[]): number | 
 	const out: number[] = [];
 	for(let i = 0; i < lengths[0]; i++) {
 		const value = fold(...operands.map(o => Array.isArray(o) ? o[i] as number : o as number));
-		if(value === undefined || !Number.isFinite(value)) {
+		if(value === undefined) {
 			return undefined;
 		}
 		out.push(value);
@@ -196,7 +200,7 @@ export function resolveAsNumeric(this: void, args: BuiltInEvalHandlerArgs): Valu
 	if(nodes === undefined || nodes[0] === undefined) {
 		return Top;
 	}
-	const operands: Operand[] = [];
+	const operands: TypedOperand[] = [];
 	for(const node of nodes) {
 		if(node === undefined) {
 			break;   // the parameters R gives a default are the trailing ones, so the fold sees a shorter prefix
@@ -207,40 +211,45 @@ export function resolveAsNumeric(this: void, args: BuiltInEvalHandlerArgs): Valu
 		}
 		operands.push(value);
 	}
-	const folded = apply(fn.fold, operands);
-	if(typeof folded === 'number') {
-		return Number.isFinite(folded) ? intervalFrom(folded, folded) : Top;
+	const folded = apply(fn.fold, operands.map(o => o.value));
+	const integers = fn.integer === true || (fn.integer === 'of integers' && operands.every(o => o.integers));
+	/* R answers `NA` for an integer out of range */
+	if(folded === undefined || ![folded].flat().every(n => Number.isFinite(n) && (!integers || Math.abs(n) <= IntegerMax))) {
+		return Top;
 	}
 	/* a number is an exact interval everywhere else in the solver, so the elements are lifted the same way */
-	return folded === undefined ? Top : vectorFrom(folded.map(n => intervalFrom(n, n)));
+	const lift = (n: number) => intervalFromValues(getScalarFromInteger(n, integers));
+	return typeof folded === 'number' ? lift(folded) : vectorFrom(folded.map(lift));
 }
 
 
 /** A bound of the values a draw takes: a number, or the parameter giving it with the default R uses without it. */
 type DrawBound = number | readonly [param: string, fallback?: number];
-/** The values one draw of each distribution can take, within closed bounds, by the parameters R declares for it (see `?Distributions`), the first being the number of draws. Teaching flowR one more is a line here plus the `evalHandler` `eval:random-draw` in the built-in configuration. */
-export const RandomDraws: Readonly<Record<string, readonly [params: readonly string[], lower: DrawBound, upper: DrawBound]>> = {
+/** The values one draw of each distribution can take, within closed bounds, by the parameters R declares for it (see `?Distributions`), the first being the number of draws, and whether they count something and so are integers. Teaching flowR one more is a line here plus the `evalHandler` `eval:random-draw` in the built-in configuration. */
+export const RandomDraws: Readonly<Record<string, readonly [params: readonly string[], lower: DrawBound, upper: DrawBound, counts?: boolean]>> = {
 	runif:  [['n', 'min', 'max'], ['min', 0], ['max', 1]],
 	rbeta:  [['n', 'shape1', 'shape2', 'ncp'], 0, 1],
-	rbinom: [['n', 'size', 'prob'], 0, ['size']],
+	rbinom: [['n', 'size', 'prob'], 0, ['size'], true],
 	/* the distributions on the non-negative numbers, each with its parameters */
-	...Object.fromEntries([['rpois', 'n', 'lambda'], ['rexp', 'n', 'rate'], ['rgamma', 'n', 'shape', 'rate', 'scale'], ['rchisq', 'n', 'df', 'ncp'], ['rgeom', 'n', 'prob'],
-		['rnbinom', 'n', 'size', 'prob', 'mu'], ['rweibull', 'n', 'shape', 'scale'], ['rlnorm', 'n', 'meanlog', 'sdlog'], ['rf', 'n', 'df1', 'df2', 'ncp'],
-		['rsignrank', 'nn', 'n'], ['rwilcox', 'nn', 'm', 'n']].map(([f, ...params]) => [f, [params, 0, Infinity] as const]))
+	...Object.fromEntries([['rexp', 'n', 'rate'], ['rgamma', 'n', 'shape', 'rate', 'scale'], ['rchisq', 'n', 'df', 'ncp'], ['rweibull', 'n', 'shape', 'scale'], ['rlnorm', 'n', 'meanlog', 'sdlog'], ['rf', 'n', 'df1', 'df2', 'ncp']].map(([f, ...params]) => [f, [params, 0, Infinity] as const])),
+	...Object.fromEntries([['rpois', 'n', 'lambda'], ['rgeom', 'n', 'prob'], ['rnbinom', 'n', 'size', 'prob', 'mu'], ['rsignrank', 'nn', 'n'], ['rwilcox', 'nn', 'm', 'n']]
+		.map(([f, ...params]) => [f, [params, 0, Infinity, true] as const]))
 };
 
 /** Resolves a single random draw (`runif(1)`, `rbinom(1, 5, 0.5)`) to the interval of the values it can take, so that a comparison no draw passes (`runif(1) > 2`) folds. More than one draw, or a bound that does not resolve, stays `Top`. */
 export function resolveAsRandomDraw(this: void, args: BuiltInEvalHandlerArgs): Value {
 	const name = calledName(args.node);
-	const [params, ...bounds] = (name === undefined ? undefined : Record.get(RandomDraws, name)) ?? [[] as string[]];
+	const [params, min, max, counts] = (name === undefined ? undefined : Record.get(RandomDraws, name)) ?? [[] as string[]];
+	const bounds = min === undefined || max === undefined ? [] : [min, max];
 	const nodes = matchCallArguments(args.node, params as BrandedIdentifier[]) as (RNodeWithParent | undefined)[] | undefined;
-	if(nodes?.[0] === undefined || bounds.length === 0 || numeric(nodes[0], args) !== 1) {
+	if(nodes?.[0] === undefined || bounds.length === 0 || numeric(nodes[0], args)?.value !== 1) {
 		return Top;
 	}
-	const [lower, upper] = (bounds as DrawBound[]).map(b => {
+	const [lower, upper] = bounds.map(b => {
 		const node = typeof b === 'number' ? undefined : nodes[params.indexOf(b[0])];
-		const value = typeof b === 'number' ? b : node === undefined ? b[1] : numeric(node, args);
+		const value = typeof b === 'number' ? b : node === undefined ? b[1] : numeric(node, args)?.value;
 		return typeof value === 'number' && !Number.isNaN(value) ? value : undefined;
 	});
-	return lower === undefined || upper === undefined || lower > upper ? Top : intervalFrom(lower, upper);
+	return lower === undefined || upper === undefined || lower > upper ? Top
+		: intervalFromValues(getScalarFromInteger(lower, counts), getScalarFromInteger(upper, counts));
 }

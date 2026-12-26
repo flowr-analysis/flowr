@@ -1,14 +1,15 @@
 import type { DataflowProcessorInformation } from '../../../../../processor';
 import type { DataflowInformation } from '../../../../../info';
-import { processKnownFunctionCall } from '../known-call-handling';
+import { processKnownFunctionCall, processAsDefault } from '../known-call-handling';
 import type { AstIdMap, ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { PotentiallyEmptyRArgument, RFunctionCall } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { resolveFunctionArgument } from './built-in-apply';
 import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { dataflowLogger } from '../../../../../logger';
 import { convertFnArguments } from '../common';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
+import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
+import type { RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
 import { EdgeType } from '../../../../../graph/edge';
 import { RType } from '../../../../../../r-bridge/lang-4.x/ast/model/type';
 import { RoleInParent } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/role';
@@ -18,7 +19,7 @@ import type { RParameter } from '../../../../../../r-bridge/lang-4.x/ast/model/n
 import { type BrandedIdentifier, Identifier, isInGraphDefinition, ReferenceType } from '../../../../../environments/identifier';
 import { Resolve } from '../../../../../environments/resolve-helper';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
-import { VertexType, DfgVertex, FunctionDispatch } from '../../../../../graph/vertex';
+import { DfgVertex, FunctionDispatch } from '../../../../../graph/vertex';
 import { SourceRange } from '../../../../../../util/range';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { type ClassDeclarationConfig, argForImpl } from '../../../../../fn/class-declaration';
@@ -45,8 +46,7 @@ export function processS7NewGeneric<OtherInfo>(
 	config: S7GenericDispatchConfig
 ): DataflowInformation {
 	if(args.length < 1) {
-		dataflowLogger.warn('empty s7 new_generic, skipping');
-		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
+		return processAsDefault({ name, args, rootId, data }, () => 'empty s7 new_generic, skipping');
 	}
 	const { dispatchArg } = config.args;
 	const argMaps = FunctionSemantics.call.match.toSpec(convertFnArguments(args), {
@@ -55,15 +55,14 @@ export function processS7NewGeneric<OtherInfo>(
 		[config.args.fun]:  'fun',
 		'...':              '...'
 	});
-	const argNamed = (formal: 'name' | 'dispatchArg' | 'fun') => RArgument.valueOf(RArgument.getWithId(args, argMaps.get(formal)?.[0]));
+	const argNamed = (formal: 'name' | 'dispatchArg' | 'fun') => RArgument.getValue(args, argMaps.get(formal)?.[0]);
 	const genName = argNamed('name');
 	if(!genName) {
 		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
 	}
 	const accessedIdentifiers = NodeValue.knownStringsOf(genName.info.id, data);
 	if(accessedIdentifiers.length === 0) {
-		dataflowLogger.warn('s7 new_generic non-resolvable skipping');
-		return processKnownFunctionCall({ name, args, rootId, data, origin: 'default' }).information;
+		return processAsDefault({ name, args, rootId, data }, () => 's7 new_generic non-resolvable skipping');
 	}
 	data = { ...data, currentS7name: accessedIdentifiers } as DataflowProcessorInformation<OtherInfo & ParentInformation>;
 
@@ -101,7 +100,8 @@ export function processMakeConstructor<OtherInfo>(
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
 	config?: {
 		readonly mode?:      readonly FunctionDispatch[],
-		readonly wrapIndex?: number,
+		/** which argument holds the function wrapped, `all` if every unnamed one does */
+		readonly wrapIndex?: number | 'all',
 		readonly wrapName?:  BrandedIdentifier,
 		/** what the call declares about a class, see {@link classDeclarationOfImpl} */
 		readonly classDecl?: ClassDeclarationConfig
@@ -118,7 +118,10 @@ export function processMakeConstructor<OtherInfo>(
 		fArg.mode ??= config.mode.slice();
 	}
 	if(config?.wrapIndex !== undefined) {
-		linkWrappedFunction(info, args, rootId, config.wrapIndex, config.wrapName, data);
+		const { wrapIndex: idx, wrapName: name } = config;
+		for(const wrapped of idx === 'all' ? args.map(RArgument.unnamedValueOf) : [argForImpl(args, { name, idx })]) {
+			linkWrappedFunction(info, wrapped, rootId, data);
+		}
 	}
 	attachClassDeclaration(info, rootId, args, config?.classDecl);
 	linkS4Declaration(info, rootId, data);
@@ -140,14 +143,11 @@ export function attachClassDeclaration<OtherInfo>(
 
 function linkWrappedFunction<OtherInfo>(
 	info: DataflowInformation,
-	args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[],
+	wrapped: RNode<OtherInfo & ParentInformation> | undefined,
 	rootId: NodeId,
-	wrapIndex: number,
-	wrapName: BrandedIdentifier | undefined,
 	data: DataflowProcessorInformation<OtherInfo & ParentInformation>
 ): void {
-	const wrapped = argForImpl(args, { name: wrapName, idx: wrapIndex });
-	const resolved = wrapped === undefined ? undefined : resolveFunctionArgument(wrapped, data, {});
+	const resolved = wrapped === undefined ? undefined : resolveFunctionArgument(wrapped, data, { unquoteFunction: RString.is(wrapped) });
 	if(resolved === undefined) {
 		return;
 	}
@@ -158,19 +158,14 @@ function linkWrappedFunction<OtherInfo>(
 	for(const target of targets) {
 		info.graph.addEdge(body, target, EdgeType.Calls);
 	}
+	if(resolved.asString) {
+		/* `Vectorize("f")` finds `f` like a call of it, in a function only once that is called */
+		info.in = info.in.concat({ type: ReferenceType.Function, name: resolved.functionName, cds: data.cds, nodeId: resolved.functionId });
+	}
 	if(resolved.anonymous || !DfgVertex.isUse(info.graph.getVertex(resolved.functionId))) {
 		return;
 	}
-	info.graph.updateToFunctionCall({
-		tag:         VertexType.FunctionCall,
-		id:          resolved.functionId,
-		name:        resolved.functionName,
-		args:        [],
-		environment: data.environment,
-		onlyBuiltin: false,
-		cds:         data.cds,
-		origin:      [BuiltInProcName.Function]
-	});
+	info.graph.symbolToCall(resolved.functionId, resolved.functionName, data.environment, data.cds);
 	info.graph.addEdge(body, resolved.functionId, EdgeType.Reads | EdgeType.Calls);
 }
 

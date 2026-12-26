@@ -133,7 +133,7 @@ describe('Ambient state summaries', withTreeSitter(ts => {
 
 	describe('printing to the console writes no file', () => {
 		check('cat and writeLines without a target', 'a01 <- function() cat("x")\na22 <- function() writeLines("x")\na03 <- function() dput(1)\na04 <- function() write.csv(1)\na05 <- function() capture.output(print(1))', {
-			a01: ['#sink:output'], a22: ['#sink:output'], a03: ['#sink:output'], a04: [], a05: ['#sink:output']
+			a01: ['#sink:output'], a22: ['#sink:output'], a03: ['#sink:output'], a04: ['#sink:output'], a05: ['#sink:output']
 		});
 		check('the console named as the target', 'a01 <- function() cat("x", file = stderr())\na22 <- function() cat("x", file = "")\na03 <- function() writeLines("x", con = stdout())\na04 <- function() capture.output(print(1), file = NULL)', {
 			a01: ['#message-sink:output', '#sink:output'], a22: ['#sink:output'], a03: ['#sink:output'], a04: ['#sink:output']

@@ -198,7 +198,7 @@ export interface ReadonlyFlowrAnalysisProvider<Parser extends KnownParser = Know
 	 * @example
 	 * ```ts
 	 * const { reconstruct } = await analyzer.query({ type: 'static-slice', criteria: ['3@x'] });
-	 * const results = await analyzer.query([{ type: 'id-map' }, { type: 'static-slice', criteria: ['3@x'] }]);
+	 * const results = await analyzer.query([{ type: 'normalized-ast' }, { type: 'static-slice', criteria: ['3@x'] }]);
 	 * const { slice } = results['static-slice'].results['3@x']; // keyed by the criteria
 	 * ```
 	 */
@@ -221,7 +221,11 @@ export interface ReadonlyFlowrAnalysisProvider<Parser extends KnownParser = Know
 	flowrConfig: FlowrConfig;
 	/** Merge a runtime update into the base config and invalidate the derived config and cached analysis, so it takes effect. */
 	updateConfig(update: DeepPartial<FlowrConfig>): void;
-	/** Discard every {@link updateConfig} override made so far and invalidate the cached analysis. */
+	/**
+	 * Discard every {@link updateConfig} override made so far and invalidate the cached analysis.
+	 * This returns to the configuration the analyzer was built with (see {@link FlowrAnalyzerBuilder}), *not* to the
+	 * {@link FlowrConfig.default|default configuration} of flowR.
+	 */
 	resetConfig(): void;
 }
 
@@ -267,7 +271,7 @@ export class FlowrAnalyzer<Parser extends KnownParser = KnownParser> implements 
 
 		const fork = await  new FlowrAnalyzerBuilder(false)
 			.setEngine(this.parser.name)
-			.setConfig(FlowrConfig.clone(this.flowrConfig))
+			.setConfig(FlowrConfig.clone(this.ctx.baseConfig))
 			.registerPlugins(...forkedPlugins)
 			.build();
 
@@ -362,15 +366,11 @@ export class FlowrAnalyzer<Parser extends KnownParser = KnownParser> implements 
 				known.updateInlineContent(content);
 			}
 		} else {
-			/* the file stands in for the one known, starting out as what it held, so the change is one from that */
-			const before = known === undefined ? undefined : String(known.content());
-			const file = new FlowrInlineTextFile(known?.path() ?? path, before ?? content);
-			const added = this.ctx.files.addFile(file);
-			file.content();
-			file.updateInlineContent(content);
-			/* a notebook wraps the text, and only the wrapper tells the analyzer it changed */
-			if(added !== file) {
-				added?.invalidate();
+			const file = new FlowrInlineTextFile(known?.path() ?? path, content);
+			if(known === undefined) {
+				this.ctx.addFile(file);
+			} else {
+				this.ctx.files.addFile(file)?.invalidate();
 			}
 		}
 		return this;
@@ -456,16 +456,23 @@ export class FlowrAnalyzer<Parser extends KnownParser = KnownParser> implements 
 	}
 }
 
+/** The timer of the one qualification that is pending: a program analyzing file after file without ever idling would keep the graphs of all of them alive otherwise. */
+let pendingQualification: ReturnType<typeof setTimeout> | undefined;
+
 /**
  * Qualifies calls (see {@link Dataflow.qualify}) in idle time on unreferenced timers, so later queries find it done.
- * Stops once the graph is no longer `current`, and returns how to stop it right away: a pending timer keeps the graph alive.
+ * Stops once the graph is no longer `current` or another one is to be qualified, and returns how to stop it right away: a pending timer keeps the graph alive.
  */
 function qualifyInBackground(graph: DataflowGraph, current: () => boolean): () => void {
 	const calls = Array.from(graph.verticesOfType(VertexType.FunctionCall), ([id]) => id);
 	let next = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	function schedule() {
+		clearTimeout(pendingQualification);
+		pendingQualification = timer = later(step);
+	}
 	function step() {
-		timer = undefined;
+		pendingQualification = undefined;
 		if(!current()) {
 			return;
 		}
@@ -473,16 +480,11 @@ function qualifyInBackground(graph: DataflowGraph, current: () => boolean): () =
 			Dataflow.qualify(calls[next], graph, false);
 		}
 		if(next < calls.length) {
-			timer = later(step);
+			schedule();
 		}
 	}
-	timer = later(step);
-	return () => {
-		if(timer !== undefined) {
-			clearTimeout(timer);
-			timer = undefined;
-		}
-	};
+	schedule();
+	return () => clearTimeout(timer);
 }
 
 /** an unreferenced timer where there are such (node), a plain one elsewhere (the browser returns a number) */

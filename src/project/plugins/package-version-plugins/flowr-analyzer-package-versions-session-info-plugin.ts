@@ -2,6 +2,7 @@ import { FlowrAnalyzerPackageVersionsPlugin } from './flowr-analyzer-package-ver
 import { SemVer } from 'semver';
 import { pin } from './flowr-analyzer-package-versions-lockfile-plugin';
 import type { FlowrAnalyzerContext } from '../../context/flowr-analyzer-context';
+import { MetaPriority } from '../../context/flowr-analyzer-meta-context';
 import { FileRole } from '../../context/flowr-file';
 import { log } from '../../../util/log';
 
@@ -54,6 +55,7 @@ export class FlowrAnalyzerPackageVersionsSessionInfoPlugin extends FlowrAnalyzer
 
 		if(rVersionMatch) {
 			pin(ctx, 'R', rVersionMatch[1]);
+			ctx.meta.contribute({ rVersion: rVersionMatch[1] }, MetaPriority.Lockfile);
 		}
 		for(const [name, version] of packages) {
 			pin(ctx, name, version);

@@ -10,7 +10,7 @@ import { FunctionArgument, type DataflowGraph } from '../../dataflow/graph/graph
 import { RSymbol } from '../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { DfEdge, EdgeType } from '../../dataflow/graph/edge';
 import { F } from '../../search/flowr-search-filters';
-import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
+import { RConstant, RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { isNotUndefined } from '../../util/assert';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { BuiltInProcName } from '../../dataflow/environments/built-in-proc-name';
@@ -133,9 +133,9 @@ export function isS3MethodName(name: BrandedIdentifier, ctx: ReadOnlyFlowrAnalyz
 /**
  * A definition is treated as used (and hence not reported) if it is the dots parameter, a package lifecycle hook,
  * an S3 method for a dispatched generic, or - when {@link UnusedDefinitionsConfig#excludeExportedDefinitions} is set -
- * a package export.
+ * a package export. Only a function is a method, so `mayBeMethod` is `false` for a name bound to a constant.
  */
-function isConsideredUsed(lexeme: BrandedIdentifier | undefined, { config, pkg, called, ctx }: Usage): boolean {
+function isConsideredUsed(lexeme: BrandedIdentifier | undefined, { config, pkg, called, ctx }: Usage, mayBeMethod = true): boolean {
 	if(lexeme === undefined) {
 		return false;
 	}
@@ -145,7 +145,7 @@ function isConsideredUsed(lexeme: BrandedIdentifier | undefined, { config, pkg, 
 	if(name === DotsParameter || PackageHookFunctions.has(name)) {
 		return true;
 	}
-	return isS3MethodName(name, ctx, called, pkg.s3Generics) || (config.excludeExportedDefinitions && pkg.exported.has(name));
+	return (mayBeMethod && isS3MethodName(name, ctx, called, pkg.s3Generics)) || (config.excludeExportedDefinitions && pkg.exported.has(name));
 }
 
 export interface UnusedDefinitionsMetadata extends MergeableRecord {
@@ -314,7 +314,7 @@ function isKept(node: RNode<ParentInformation>, vertex: DataflowGraphVertexInfo,
 		|| mayWriteIntoCallerObject(node, graph, idMap, usage.ctx)
 		/* an anonymous dispatcher passed to setGeneric()/new_generic() runs on every dispatch */
 		|| (DfgVertex.isFunctionDefinition(vertex) && RFunctionDefinition.is(node) && isGenericDispatcherOnlyBody(node.body))
-		|| isConsideredUsed(node.lexeme, usage)
+		|| isConsideredUsed(node.lexeme, usage, !DfgVertex.isVariableDefinition(vertex) || !vertex.source?.length || !vertex.source.every(s => RConstant.is(idMap.get(s))))
 		/* what calls a hook or dispatches to a method decides its parameters: `print.foo` keeps the `x` the generic hands it */
 		|| hasContractedSignature(node, idMap, usage);
 }
@@ -333,8 +333,11 @@ export const UNUSED_DEFINITIONS = {
 			if(!vertex || isKept(node, vertex, graph, normalize.idMap, s3GenericParams, usage)) {
 				return false;
 			}
-			const interestedIn = DfgVertex.isVariableDefinition(vertex) ? InterestingEdgesVariable : InterestingEdgesFunction;
-			return !graph.edgesTo(vertex.id).values().some(e => DfEdge.includesType(e, interestedIn));
+			const isVariable = DfgVertex.isVariableDefinition(vertex);
+			const interestedIn = isVariable ? InterestingEdgesVariable : InterestingEdgesFunction;
+			/* a named argument reads what its value defines (`f(x = { u <- 1; 2 })`), which is no use of the variable */
+			const around = isVariable ? new Set(RNode.iterateParents(node, normalize.idMap).filter(RArgument.is).map(a => a.info.id)) : undefined;
+			return !graph.edgesTo(vertex.id).entries().some(([from, e]) => DfEdge.includesType(e, interestedIn) && !around?.has(from));
 		}
 		return {
 			results: onlyKeepSupersetOfUnused(elements.getElements().flatMap(({ node }) => {

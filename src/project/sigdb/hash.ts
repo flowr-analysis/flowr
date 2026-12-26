@@ -38,11 +38,7 @@ export function contentHash(db: Hashable): string {
 
 /** stable hash of a shared dictionary */
 export function dictionaryHash(strings: Iterable<string>): string {
-	return hashOf((function*() {
-		for(const s of strings) {
-			yield JSON.stringify(s);
-		}
-	})());
+	return hashOf(Iterator.from(strings).map(s => JSON.stringify(s)));
 }
 
 /** stable hash of one shard's data (its blobs + pkgs map; the dictionary is hashed separately) */

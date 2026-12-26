@@ -10,7 +10,7 @@ import { describeOrder } from '../../../src/notebook/order-text';
 import { CellMoves, mayMove, possibleOrders, RunsPerCell } from '../../../src/notebook/runs-per-cell';
 import { DfEdge, EdgeType } from '../../../src/dataflow/graph/edge';
 import { countOrders, affectedCells, workingOrders, completes, firstWorkingOrder, runsOf } from '../../../src/notebook/order-search';
-import { countOrdersOverStates, interactionGroups, estimateOrders, boundOrders } from '../../../src/notebook/order-count';
+import { countOrdersOverStates, estimateOrders, boundOrders } from '../../../src/notebook/order-count';
 import { runsFrom, sessionsAlong, checkOrder } from '../../../src/notebook/cell-session';
 import { analyzeNotebook } from '../../../src/notebook/cell-order';
 import { CellResource, type CellFacts } from '../../../src/notebook/cell-facts-model';
@@ -50,6 +50,25 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 	}
 	describe('general', () => {
 		orders('simple', ['x <- 1', 'y <- 2', 'print(x + y)'], [[0, 1, 2], [1, 0, 2]]);
+		/* a name keeps its meaning in backticks, so the orders are those of the plain spelling */
+		test.each<[string, readonly string[]]>([
+			['the frame of a data mask', ['@d <- data.frame(a = 1)', '@d$b <- 2', 'print(with(@d, b))']],
+			['a column', ['d <- data.frame(a = 1)', 'd$@d <- 2', 'print(with(d, @d))']],
+			['a column assigned within', ['df <- data.frame(a = 1)', 'print(with(df, @d))', 'df <- within(df, { @d <- 2 })']],
+			['a dropped column', ['df <- data.frame(d = 1, b = 2)', 'print(with(df, @d))', 'df <- subset(df, select = -@d)']],
+			['the element of a list', ['ff <- list()', 'ff$@d <- function() y', 'ff$@d()', 'y <- 1']],
+			['an alias', ['d <- function() y', 'g <- @d', 'g()', 'y <- 1']]
+		])('backticks around %s', async(_, cells) => {
+			const [plain, quoted] = await Promise.all(['d', '`d`'].map(async d => key(workingOrders(await factsOf(parser, cells.map(c => c.replaceAll('@d', d)))).toArray())));
+			assert.isNotEmpty(plain);
+			assert.deepStrictEqual(quoted, plain);
+		});
+		/* checked in R: every spelling names the same `x`, so reading it first stops with "object 'x' not found" */
+		orders('a read in backticks', ['print(`x`)', 'x <- 1'], [[1, 0]]);
+		orders('a function body reading in backticks', ['f <- function() `x`\nf()', 'x <- 1'], [[1, 0]]);
+		orders('a promise forced in backticks', ['delayedAssign("x", z)', 'z <- 1', 'print(`x`)'], [[0, 1, 2], [1, 0, 2]]);
+		orders('a definition by a string', ['"x" <- 1', 'print(x)'], [[0, 1]]);
+		orders('a definition by a raw string', ['assign(r"(x)", 1)', 'print(x)'], [[0, 1]]);
 		orders('one path', ['x <- 5', 'y <- x + 1', 'print(x + y)'], [[0, 1, 2]]);
 		orders('no dependencies', ['print(1)', 'print(2)', 'print(3)'], [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]);
 		orders('one path with control dependencies', ['if (TRUE) {\n\tx <- 5\n}', 'print(y)', 'y <- x + 1'], [[0, 2, 1]]);
@@ -139,6 +158,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('get0 asks without failing', ['x <- get0("g0")', 'g0 <- 1'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('try catches a read that fails', ['try(print(tt), silent = TRUE)', 'tt <- 1'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('tryCatch with an error handler catches a read that fails', ['tryCatch(print(tc), error = function(e) NULL)', 'tc <- 1'], [[0, 1], [1, 0]], undefined, 'script');
+		orders('as it does with the handler first', ['tryCatch(error = function(e) NULL, print(tc))', 'tc <- 1'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('tryCatch with only finally does not', ['tryCatch(print(tf), finally = 1)', 'tf <- 1'], [[1, 0]], undefined, 'script');
 		orders('quote reads nothing', ['e <- quote(y + 1)', 'y <- 1'], [[0, 1], [1, 0]], undefined, 'script');
 		orders('quote reads nothing, even when evaluated later', ['e <- quote(y + 1)', 'y <- 1', 'eval(e)'], [[0, 1, 2], [1, 0, 2]], undefined, 'script');
@@ -201,7 +221,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 		orders('a package the cell attaches may export what another cell attaches later', ['library(switchgrassGWAS)\nx <- c(1, 2) %>% sum()', 'library(dplyr)\ny <- x %>% mutate2()'], [[0, 1]], fakeSigDb({ dplyr: [expFn('%>%'), expFn('mutate')] }));
 		/* checked in R: the code eval runs binds a_n, which flowR cannot see */
 		test('evaluating code flowR cannot see may bind any name, by default only for the cell-order query', async() => {
-			const text = rmd(['x <- "a"', 'eval(parse(text = sprintf("%s_n = 1", x)))', 'print(a_n)']);
+			const text = rmd(['x <- "a"', 'eval(parse(text = chartr("N", x, "N_n = 1")))', 'print(a_n)']);
 			const analyzer = await analyze(parser, { request: 'file', content: 'nb.Rmd' }, { files: [new FlowrInlineTextFile('nb.Rmd', text)] });
 			/* off, as for the linter rules: the read of a_n surely lacks it, as in 2.17.18 */
 			assert.deepStrictEqual((await analyzeNotebook(analyzer))[2].lacks.map(n => n.name), ['a_n']);
@@ -210,6 +230,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			const off = (await analyzer.query([{ type: 'cell-order', evalBindsAny: false }]))['cell-order'].results[0];
 			assert.deepStrictEqual(off.lacking, [2]);
 		});
+		orders('evaluating formatted code binds the name it spells', ['x <- "a"', 'eval(parse(text = sprintf("%s_n = 1", x)))', 'print(a_n)'], [[0, 1, 2]]);
 		/* checked in R: load binds in the frame calling it, the global environment only if told so */
 		for(const loading of ['lapply(files, load, .GlobalEnv)', 'lapply(files, load, envir = globalenv())', 'invisible(sapply(files, function(f) load(f, envir = .GlobalEnv)))']) {
 			orders(`a load through the apply family may bind any name: ${loading}`, [`files <- file.path("data", c("a.rda", "b.rda"))\n${loading}`, 'student$x <- 1\ny <- nrow(student)'], [[0, 1]]);
@@ -510,6 +531,7 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			assert.isTrue(checkOrder(facts, [0, 1]).some(f => f.cell === 1 && f.missing.some(m => !m.soft)), JSON.stringify(facts[1].needs));
 		});
 		orders('a function of the notebook named as a draw draws nothing from a body', ['title <- function(d) "Mr"\nf <- function(data) {\n  title(data)\n}', 'f(1)'], [[0, 1]]);
+		orders('a function of the notebook named as a draw draws nothing from a body if bound by a string', ['"title" <- function(d) "Mr"\nf <- function(data) {\n  title(data)\n}', 'f(1)'], [[0, 1]]);
 		orders('a call flowR knows not to draw opens no plot', ['x <- c(1,2,3)', 'y <- nchar("a"); par(mfrow = c(1, 2))\nabline(h = 1)'], [[0]]);
 		orders('a call flowR cannot see after the draw opens no plot for it', ['library(quantro)\nx <- c(1,2,3)', 'abline(h = 1)\nmatdensity(x)'], [[0]]);
 		for(const format of ['qmd', 'knitrSweave'] as const) {
@@ -1474,7 +1496,6 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 			test('a soft read ties no cell', async() => {
 				const facts = await scriptFacts(parser, ['set.seed(1)', 'a <- runif(1)', 'b <- runif(1)', 'c <- runif(1)']);
 				assert.isTrue(facts[1].needs.some(n => n.soft), JSON.stringify(facts[1].needs));
-				assert.deepStrictEqual(interactionGroups(facts)?.groups, [[0], [1], [2], [3]]);
 				assert.strictEqual(countOrdersOverStates(facts, 100)?.count, 24n);
 			});
 			describe('needs met for good and keys nothing puts back tie no cell', () => {
@@ -1521,26 +1542,25 @@ describe('Notebook cell orders', withTreeSitter(parser => {
 				assert.strictEqual(exact?.states, 31);
 				assert.isUndefined(countOrdersOverStates(facts, 1_000, 5, RunsPerCell.Once, CellMoves.Any, false));
 			});
-			describe('groups of cells that may interact', () => {
+			describe('orders of cells that may interact', () => {
 				const permutations = (n: number): number[][] => n === 0 ? [[]] : permutations(n - 1).flatMap(p => Array.from({ length: n }, (_, k) => [...p.slice(0, k), n - 1, ...p.slice(k)]));
-				const apart = (name: string, cells: readonly string[], orders: number, groups: readonly (readonly number[])[], format: Format = 'script') => test(`${name} (${format})`, async() => {
+				const apart = (name: string, cells: readonly string[], orders: number, format: Format = 'script') => test(`${name} (${format})`, async() => {
 					const facts = await factsOf(parser, cells, undefined, format);
 					const split = countOrdersOverStates(facts, 100_000);
 					const whole = countOrdersOverStates(facts, 100_000, Infinity, RunsPerCell.Once, CellMoves.Any, false);
 					const running = permutations(facts.length).filter(o => checkOrder(facts, o).every(f => f.missing.every(n => n.soft))).length;
 					assert.deepStrictEqual([split?.count, whole?.count, running], [BigInt(orders), BigInt(orders), orders]);
-					assert.deepStrictEqual(interactionGroups(facts)?.groups, groups);
 				});
-				apart('two independent chains interleave', ['x <- 1', 'y <- x', 'z <- y', 'p <- 1', 'q <- p'], 10, [[0, 1, 2], [3, 4]]);
-				apart('a chain beside independent cells', ['x <- 1', 'a <- 2', 'y <- x', 'b <- 3'], 12, [[0, 2], [1], [3]]);
-				apart('a load ties every read of a variable', ['load("f.RData")', 'print(x)', 'y <- 1', 'print(y)'], 9, [[0, 1, 2, 3]]);
-				apart('an attach ties every read of a variable', ['attach(readRDS("f.rds"))', 'y <- 1', 'print(y)', 'print(z)'], 9, [[0, 1, 2, 3]]);
-				apart('cells on a device stay apart from the rest', ['png("a.png")', 'plot(1:3)', 'dev.off()', 'x <- 1'], 16, [[0, 1, 2], [3]]);
-				apart('knitr giving the plot afresh ties every chunk to it', ['plot(1:3)', 'x <- 1', 'lines(1:3)'], 0, [[0, 1, 2]], 'rmd');
-				apart('a shared plot keeps cells together', ['plot(1:3)', 'lines(1:3)'], 1, [[0, 1]]);
-				apart('a chunk option keeps knitted cells together', ['knitr::opts_chunk$set(eval = FALSE)', 'print(zz)', 'zz <- 1'], 4, [[0, 1, 2]], 'rmd');
-				apart('a removal keeps the cells reading the name together', ['rm(x)', 'x <- 1', 'print(x)', 'y <- 2'], 8, [[0, 1, 2], [3]]);
-				apart('a removal of all names ties every variable', ['rm(list = ls())', 'x <- 1', 'print(x)', 'y <- 2', 'print(y)'], 14, [[0, 1, 2, 3, 4]]);
+				apart('two independent chains interleave', ['x <- 1', 'y <- x', 'z <- y', 'p <- 1', 'q <- p'], 10);
+				apart('a chain beside independent cells', ['x <- 1', 'a <- 2', 'y <- x', 'b <- 3'], 12);
+				apart('a load ties every read of a variable', ['load("f.RData")', 'print(x)', 'y <- 1', 'print(y)'], 9);
+				apart('an attach ties every read of a variable', ['attach(readRDS("f.rds"))', 'y <- 1', 'print(y)', 'print(z)'], 9);
+				apart('cells on a device stay apart from the rest', ['png("a.png")', 'plot(1:3)', 'dev.off()', 'x <- 1'], 16);
+				apart('knitr giving the plot afresh ties every chunk to it', ['plot(1:3)', 'x <- 1', 'lines(1:3)'], 0, 'rmd');
+				apart('a shared plot keeps cells together', ['plot(1:3)', 'lines(1:3)'], 1);
+				apart('a chunk option keeps knitted cells together', ['knitr::opts_chunk$set(eval = FALSE)', 'print(zz)', 'zz <- 1'], 4, 'rmd');
+				apart('a removal keeps the cells reading the name together', ['rm(x)', 'x <- 1', 'print(x)', 'y <- 2'], 8);
+				apart('a removal of all names ties every variable', ['rm(list = ls())', 'x <- 1', 'print(x)', 'y <- 2', 'print(y)'], 14);
 			});
 			test('the query tells the exact count', async() => {
 				const answer = async(cells: readonly string[]) => {

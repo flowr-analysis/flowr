@@ -1,6 +1,6 @@
 import type { BrandedIdentifier } from '../../environments/identifier';
 import type { RNumberValue, RStringValue } from '../../../r-bridge/lang-4.x/convert-values';
-import { contentOf, stringFromLiteral, unescapeRString } from './string/string-constants';
+import { stringFromLiteral } from './string/string-constants';
 import type { RLogicalValue } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-logical';
 import { assertUnreachable, guard } from '../../../util/assert';
 import { Top, Bottom } from '../../environments/built-in-kinds';
@@ -172,19 +172,19 @@ export function stringifyValue(value: Lift<Value>): string {
  */
 export const RValue = {
 	name:            'RValue',
-	/** What the escapes in the content of a string literal stand for; see {@link unescapeRString}. */
-	unescapeString:  unescapeRString,
-	/** What a string literal stands for, raw or not; see {@link contentOf}. */
-	contentOf,
 	/** The string a literal stands for, `undefined` when R would not accept it; see {@link stringFromLiteral}. */
 	ofStringLiteral: stringFromLiteral,
 	/** The number the value stands for, collapsing an interval that admits a single one. */
 	numberOf(this: void, value: Value): number | undefined {
+		return RValue.scalarOf(value)?.num;
+	},
+	/** As {@link RValue.numberOf}, with whether R holds the number as an integer. */
+	scalarOf(this: void, value: Value): RNumberValue | undefined {
 		if(value.type === 'number') {
-			return isValue(value.value) && !value.value.complexNumber ? value.value.num : undefined;
+			return isValue(value.value) && !value.value.complexNumber ? value.value : undefined;
 		} else if(value.type === 'interval' && value.startInclusive && value.endInclusive) {
-			const start = RValue.numberOf(value.start);
-			return start !== undefined && start === RValue.numberOf(value.end) ? start : undefined;
+			const start = RValue.scalarOf(value.start);
+			return start !== undefined && start.num === RValue.numberOf(value.end) ? start : undefined;
 		}
 		return undefined;
 	},

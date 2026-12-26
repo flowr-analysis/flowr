@@ -3,7 +3,10 @@
  * @lintIgnore use-instead
  */
 import { RNode } from '../../../../../r-bridge/lang-4.x/ast/model/model';
+import { RFunctionDefinition } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import type { ControlFlowGraph } from '../../../../../control-flow/control-flow-graph';
+import { RString } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
+import { RParameter } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
 import { EmptyArgument, RFunctionCall } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { MatchArgs } from '../../../../graph/match-args';
 import type { AstIdMap, ParentInformation } from '../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
@@ -24,16 +27,20 @@ import { ControlFlowEdgeTypes, DfEdge, EdgeType } from '../../../../graph/edge';
 import { Dataflow } from '../../../../graph/df-helper';
 import { type DataflowGraph, FunctionArgument, UnknownSideEffect } from '../../../../graph/graph';
 import { type DataflowGraphVertexFunctionCall, DfgVertex, VertexType } from '../../../../graph/vertex';
-import { linkExpressionIn, linkInputs } from '../../../linker';
+import { linkCallToDefinitions, linkExpressionIn, linkInputs } from '../../../linker';
 import { type MaskingCall, Nse } from './nse';
-import { Deferred, type ForceSites, verticesByName } from './deferred';
+import { callsRunningClosuresAround, Deferred, type ForceSites, type NameIndex, verticesByName } from './deferred';
 import { RArgument } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
-import { reachableTo } from '../../../../../control-flow/happens-before';
+import { reachableFrom, reachableTo } from '../../../../../control-flow/happens-before';
 import type { REnvironmentInformation } from '../../../../environments/environment';
 import { callFnProps } from '../../../../environments/query-fn-props';
 import { CallProp, CallProps, SemanticCallTag } from '../../../../environments/built-in-props';
-import { DefaultMap } from '../../../../../util/collections/defaultmap';
+import { DefaultMap, getOrSet } from '../../../../../util/collections/defaultmap';
+import { closure } from '../../../../../util/fixpoint';
 import { PrintWrites } from './built-in/built-in-ambient-state';
+import { stackEnvKindOf } from './built-in/built-in-stack-env';
+import { StackEnvKind } from '../../../../environments/default-builtin-config';
+import { BuiltInOperators } from '../../../../environments/default-builtin-config/base-operators';
 
 type Reach = NonNullable<ForceSites['reach']>;
 
@@ -41,7 +48,6 @@ type Reach = NonNullable<ForceSites['reach']>;
 export const CapturingCalls: ReadonlySet<BrandedIdentifier> = new Set(['expression']);
 /** Calls capturing an expression as a promise, forced at some later read of the variable they bind. */
 const DelayingCalls: ReadonlySet<BrandedIdentifier> = new Set(['delayedAssign']);
-const DelayedAssignFormals = ['x', 'value', 'eval.env', 'assign.env'];
 /** How a value reaches its use: `DefinedByOnCall` is the hop from a parameter to its argument, and an argument counts because a call handing back one of them, a container included, must not hide the capture inside. */
 const ValueFlow: EdgeType = EdgeType.Reads | EdgeType.DefinedBy | EdgeType.DefinedByOnCall | EdgeType.Returns | EdgeType.Argument;
 
@@ -59,15 +65,20 @@ export const Quoted = {
 
 	/** Every expression the value at `id` may hold, with the call that captured it. Several is normal. */
 	sourcesOf(this: void, graph: DataflowGraph, id: NodeId): readonly CapturedExpression[] {
-		const found: CapturedExpression[] = [];
-		Dataflow.reachable(graph, id, { follow: ValueFlow, stopAt: at => {
-			const captured = Quoted.capturedBy(graph, at);
-			for(const expr of captured) {
-				found.push({ expr, at });
-			}
-			return captured.length > 0;
-		} });
-		return found;
+		const found = new Map<NodeId, readonly NodeId[]>();
+		const todo = [id];
+		for(let from = todo.pop(); from !== undefined; from = todo.pop()) {
+			Dataflow.reachable(graph, from, { follow: ValueFlow, stopAt: at => {
+				const captured = found.get(at) ?? Quoted.capturedBy(graph, at);
+				if(captured.length > 0 && !found.has(at)) {
+					found.set(at, captured);
+					/* what a template evaluates is spliced into the code: `bquote(.(x))`, `substitute(x, list(x = ...))` */
+					todo.push(...Dataflow.targetsOf(graph, at, EdgeType.Reads | EdgeType.Argument).filter(target => !captured.includes(target)));
+				}
+				return captured.length > 0;
+			} });
+		}
+		return [...found].flatMap(([at, captured]) => captured.map(expr => ({ expr, at })));
 	},
 
 	/** What `id` within captured code needs to run at all: the capturing call and every call evaluating it (`eval`, `body(f) <- quote(...)`). */
@@ -123,9 +134,14 @@ export const Quoted = {
 		let enclosing: ReadonlyMap<NodeId, readonly NodeId[]> | undefined;
 		/* every call of a function lists the arguments of all its calls, so each is linked once per forces it meets */
 		const linkedWith = new DefaultMap<NodeId, Set<ForceSites>>(() => new Set());
+		/* what is forced at the same places, looked at together once everything is linked */
+		const forcedBy = new DefaultMap<ForceSites, Set<NodeId>>(() => new Set());
 		/* per parameter, the forces all of its arguments were linked with */
 		const settled = new Map<NodeId, { readonly forces: ForceSites, readonly edges: number }>();
 		for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
+			if(BuiltInOperators.get(String(Identifier.getName(vertex.name)))?.capabilities.includes('model-formula')) {
+				linkFormulaWhereUsed(graph, id, namesOnce, cfgOnce, idMap);
+			}
 			const masks = Nse.dropResolvedMask(graph, id, vertex.name);
 			if(masks !== undefined) {
 				masking.push(masks);
@@ -144,16 +160,23 @@ export const Quoted = {
 				const flow = binding === undefined ? undefined : cfgOnce();
 				const sites = flow === undefined || binding === undefined ? undefined : Deferred.forcedAt(graph, binding, flow, true);
 				/* the promise runs in `eval.env`, so whatever that environment holds may be what it reads */
-				const call = idMap.get(id);
-				const evalEnv = RFunctionCall.is(call) ? MatchArgs.toNames(call.arguments, DelayedAssignFormals).get('eval.env')?.value : undefined;
+				const evalEnv = Deferred.evalEnvOf(idMap.get(id));
 				const tracked = trackedEnvOf(vertex, evalEnv);
 				/* a tracked `eval.env` that binds every name the promise reads leaves no other binding in play, its writes still reach later reads */
 				const bound = tracked !== undefined && Quoted.evaluateIn(graph, promise, tracked, idMap).length === 0;
-				const candidates = bound ? { definitions: new Map(), uses: promised.uses, held: promised.held } : promised;
+				const candidates = bound ? { definitions: new Map(), uses: promised.uses, held: promised.held, called: promised.called } : promised;
 				const forces = flow !== undefined && sites?.length && binding !== undefined ? { cfg: flow, sites, binding } : undefined;
 				Deferred.link(graph, promise, candidates, idMap, forces);
 				if(binding !== undefined) {
 					promises.push([binding, promise]);
+				}
+				/* a call forcing the promise deep inside sees what was written to `eval.env` until then */
+				for(const site of sites ?? []) {
+					const forcing = graph.getVertex(site);
+					const written = DfgVertex.isFunctionCall(forcing) ? trackedEnvOf(forcing, evalEnv) : undefined;
+					if(written !== undefined) {
+						Quoted.evaluateIn(graph, promise, written, idMap);
+					}
 				}
 				if(evalEnv !== undefined) {
 					graph.addEdge(promise, evalEnv.info.id, EdgeType.Reads);
@@ -179,7 +202,7 @@ export const Quoted = {
 					const first = forcesOf(graph, parameter, flow, forcing, reachOf);
 					const edges = graph.edgesFrom(parameter).size;
 					const done = settled.get(parameter);
-					if(first !== undefined && done?.forces === first && done.edges === edges) {
+					if(first === undefined || (done?.forces === first && done.edges === edges)) {
 						continue;
 					}
 					const bound = [...Dataflow.argumentsBoundTo(graph, parameter)];
@@ -191,19 +214,36 @@ export const Quoted = {
 						if(forces !== undefined && !linkedWith.get(argument).has(forces)) {
 							linkedWith.get(argument).add(forces);
 							Deferred.link(graph, argument, index, idMap, forces, true);
+							forcedBy.get(forces).add(argument);
 						}
 					}
 					/* only if linking bound no further argument while it ran, which the loop above would not have seen */
-					if(stable && first !== undefined && graph.edgesFrom(parameter).size === edges) {
+					if(stable && graph.edgesFrom(parameter).size === edges) {
 						settled.set(parameter, { forces: first, edges });
 					}
 				}
 			}
 		}
+		/* a default is the promise of its parameter, so what it writes is seen by what follows the reads forcing it */
+		for(const [parameter, defaultValue] of writingDefaults(graph, idMap)) {
+			const flow = cfgOnce();
+			const forces = flow === undefined ? undefined : forcesOf(graph, parameter, flow, forcing, reachOf);
+			if(forces !== undefined) {
+				Deferred.link(graph, defaultValue, namesOnce(), idMap, forces, true);
+				forcedBy.get(forces).add(defaultValue);
+			}
+		}
 		/* an evaluation reads a binding only once it is resolved (`eval(quote(v), e)`), so the reads of a promise are complete only now */
 		for(const [binding, promise] of promises) {
 			const flow = cfgOnce();
-			linkForcesToPromise(graph, binding, promise, flow === undefined ? [] : Deferred.forcedAt(graph, binding, flow, true));
+			const sites = flow === undefined ? [] : Deferred.forcedAt(graph, binding, flow, true);
+			linkForcesToPromise(graph, binding, promise, sites);
+			if(flow !== undefined) {
+				forcedBy.get({ cfg: flow, sites, binding }).add(promise);
+			}
+		}
+		for(const [forces, forced] of forcedBy.entries()) {
+			Deferred.keepEarlierForces(graph, forced, forces, namesOnce().called, idMap);
 		}
 		for(const at of evaluated) {
 			Nse.unmark(graph, at);
@@ -215,11 +255,58 @@ export const Quoted = {
 	}
 } as const;
 
-export
-interface CapturedExpression {
+export interface CapturedExpression {
 	readonly expr: NodeId
 	/** the capturing call, whose scope encloses `expr` */
 	readonly at:   NodeId
+}
+
+/** With more holders than this, a formula is taken to be evaluated anywhere, so its names read every binding they may see. */
+const MaxFormulaHolders = 1024;
+
+/** Links the names of the `formula` to what they are bound to where a call it is handed to later evaluates them, `fm <- y ~ x; x <- 2; lm(fm)`. */
+function linkFormulaWhereUsed<Info>(graph: DataflowGraph, formula: NodeId, names: () => NameIndex, controlFlow: () => ControlFlowGraph | undefined, idMap: AstIdMap<Info & ParentInformation>): void {
+	const uses = [...RNode.collectAllIds(idMap.get(formula))].filter(id => DfgVertex.isUse(graph.getVertex(id)));
+	const candidates = uses.flatMap(id => names().definitions.get(NodeId.recoverBareName(id, idMap) ?? '')?.filter(d => !Dataflow.hasEdge(graph, id, d, EdgeType.Reads)) ?? []);
+	if(candidates.length === 0) {
+		return;
+	}
+	const holders = new Set([formula]);
+	const runs = new Set<NodeId>();
+	for(const [by, holder, edge] of Dataflow.usesOfValue(graph, holders)) {
+		if(holders.size > MaxFormulaHolders) {
+			break;
+		} else if(holder !== formula && DfEdge.includesType(edge, EdgeType.Argument) && DfgVertex.isFunctionCall(graph.getVertex(by))) {
+			runs.add(by);
+		}
+	}
+	const anywhere = holders.size > MaxFormulaHolders;
+	const cfg = anywhere || runs.size > 0 ? controlFlow() : undefined;
+	if(cfg === undefined) {
+		return;
+	}
+	/* a call inside a closure runs when the closure is called, and so on outwards to the frame of the formula */
+	const owner = RNode.findEnclosing(formula, idMap, RFunctionDefinition.is);
+	for(const site of anywhere ? [] : runs) {
+		callsRunningClosuresAround(site, owner, graph, idMap).forEach(call => runs.add(call));
+	}
+	const later = anywhere ? new Set(candidates) : reachableFrom(cfg, holders);
+	const definitions = Map.groupBy(candidates.filter(d => later.has(d)), d => NodeId.recoverBareName(d, idMap) ?? '');
+	Deferred.link(graph, formula, { definitions, uses: new Map(), called: names().called }, idMap, { cfg, sites: [...runs], binding: formula, reach: anywhere ? { before: later } : undefined }, true);
+}
+
+/** The parameters with a default writing a variable (`function(n = (k <- 3))`), each with that default. */
+function writingDefaults<Info>(graph: DataflowGraph, idMap: AstIdMap<Info & ParentInformation>): ReadonlyMap<NodeId, NodeId> {
+	const defaults = new Map<NodeId, NodeId>();
+	for(const [, { cds }] of graph.verticesOfType(VertexType.VariableDefinition)) {
+		for(const { id, byPromise } of cds ?? []) {
+			const parameter = byPromise ? idMap.get(idMap.get(id)?.info.parent ?? '') : undefined;
+			if(RParameter.is(parameter) && parameter.defaultValue !== undefined) {
+				defaults.set(id, parameter.defaultValue.info.id);
+			}
+		}
+	}
+	return defaults;
 }
 
 /** Where `parameter` is forced, shared by all calls handing it an argument; only reused while its reads are unchanged. */
@@ -285,14 +372,8 @@ function* installedLanguageOf(graph: DataflowGraph, id: NodeId, installers: () =
 }
 
 function languageInstallersOf(graph: DataflowGraph, environment: REnvironmentInformation): ReadonlySet<NodeId> {
-	const installers = new Set<NodeId>();
-	for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
-		if(DfgVertex.hasOrigin(vertex, BuiltInProcName.Replacement)
-			&& CallProps.hasAny(callFnProps(id, { graph, environment }), CallProp.Lang)) {
-			installers.add(id);
-		}
-	}
-	return installers;
+	return new Set(graph.verticesOfType(VertexType.FunctionCall).filter(([id, vertex]) => DfgVertex.hasOrigin(vertex, BuiltInProcName.Replacement)
+		&& CallProps.hasAny(callFnProps(id, { graph, environment }), CallProp.Lang)).map(([id]) => id));
 }
 
 /** The arguments a call captures: the ones it marked as unevaluated, or, for a call that reads its arguments and still hands back the language object they form, all of them. */
@@ -307,19 +388,9 @@ function evaluationSites(graph: DataflowGraph, id: NodeId, enclosing: ReadonlyMa
 	if((enclosing.get(id) ?? []).length === 0) {
 		return [id];
 	}
-	const sites = new Set<NodeId>();
-	const todo = [id];
-	for(let at = todo.pop(); at !== undefined; at = todo.pop()) {
-		for(const definition of enclosing.get(at) ?? []) {
-			for(const caller of Dataflow.sourcesOf(graph, definition, EdgeType.Calls)) {
-				if(!sites.has(caller)) {
-					sites.add(caller);
-					todo.push(caller);
-				}
-			}
-		}
-	}
-	return sites.size > 0 ? [...sites] : undefined;
+	const callersOf = (at: NodeId) => (enclosing.get(at) ?? []).flatMap(definition => Dataflow.sourcesOf(graph, definition, EdgeType.Calls));
+	const sites = closure(callersOf(id), callersOf);
+	return sites.size > 0 ? Array.from(sites) : undefined;
 }
 
 /** the function definitions each vertex sits in, built once per pass instead of searching them for every evaluation */
@@ -327,28 +398,15 @@ function enclosingDefinitions(graph: DataflowGraph): ReadonlyMap<NodeId, readonl
 	const enclosing = new Map<NodeId, NodeId[]>();
 	for(const [definition, vertex] of graph.verticesOfType(VertexType.FunctionDefinition)) {
 		for(const id of vertex.subflow.graph) {
-			const known = enclosing.get(id);
-			if(known === undefined) {
-				enclosing.set(id, [definition]);
-			} else {
-				known.push(definition);
-			}
+			getOrSet(enclosing, id, () => []).push(definition);
 		}
 	}
 	return enclosing;
 }
 
-/** Whether some point the evaluation may run at is reached with a definition in effect; the same for every definition, so walked once. */
-function mayReachFrom(sites: readonly NodeId[] | undefined, cfg: ControlFlowGraph | undefined, reach: Reach): (definition: NodeId) => boolean {
-	if(cfg === undefined || sites === undefined) {
-		return () => true;
-	}
-	return definition => (reach.before ??= reachableTo(cfg, sites)).has(definition);
-}
-
 /** The names the frames we know do not bind: a capture forced inside a closure may see bindings the caller made after the closure was written, so every reachable definition of the name stays a candidate. */
 function linkAgainstAnyBinding(graph: DataflowGraph, open: readonly IdentifierReference[], bindings: NodesByName, sites: readonly NodeId[] | undefined, cfg: ControlFlowGraph | undefined, reach: Reach): void {
-	const mayReach = mayReachFrom(sites, cfg, reach);
+	const mayReach = (definition: NodeId) => cfg === undefined || sites === undefined || (reach.before ??= reachableTo(cfg, sites)).has(definition);
 	for(const reference of open) {
 		if(reference.name === undefined) {
 			continue;
@@ -359,6 +417,41 @@ function linkAgainstAnyBinding(graph: DataflowGraph, open: readonly IdentifierRe
 			}
 		}
 	}
+}
+
+/** a piece of code that may be a name or, at the end of a string or if no name starts like it, a part of one */
+const NamePiece = /[\p{L}\p{N}._]+/gu;
+const FormatConversion = /%[-+ #0-9.*]*[a-zA-Z]/;
+
+/** The names a string that code is made of may spell: each it holds, and those of `bound` that start like its end or end like its start. */
+export function namesSpelledIn(code: string, bound: readonly BrandedIdentifier[]): ReadonlySet<BrandedIdentifier> {
+	const names = new Set<BrandedIdentifier>();
+	/* what a conversion of `sprintf` puts in continues the name, as pasting does */
+	for(const text of code.split(FormatConversion)) {
+		for(const { 0: piece, index } of text.matchAll(NamePiece)) {
+			const goesOn = index + piece.length === text.length;
+			const isRest = index === 0 && /^[\p{N}_.]/u.test(piece);
+			for(const name of goesOn || isRest ? bound.filter(b => (goesOn && b.startsWith(piece)) || (isRest && b.endsWith(piece))) : []) {
+				names.add(name);
+			}
+			names.add(piece);
+		}
+	}
+	return names;
+}
+
+/** The names that code flowR does not know may mention by what the calls of the function around it hand over: `v` for `f <- function(n) eval(parse(text = paste0(n, " + 1"))); f("v")`. */
+function namesHandedTo(graph: DataflowGraph, call: DataflowGraphVertexFunctionCall, idMap: AstIdMap, bindings: NodesByName): IdentifierReference[] {
+	const within = RNode.strictlyEnclosingFunction(call.id, idMap);
+	const code = FunctionArgument.getReference(call.args.find(FunctionArgument.isNotEmpty) ?? EmptyArgument);
+	if(within === undefined || code === undefined) {
+		return [];
+	}
+	const bound = [...bindings.keys()];
+	return [...Dataflow.reachable(graph, code, { follow: ValueFlow })].flatMap(id => {
+		const node = idMap.get(id);
+		return RString.is(node) && RNode.strictlyEnclosingFunction(id, idMap) !== within ? [...namesSpelledIn(node.content.str, bound)] : [];
+	}).map(name => ({ nodeId: call.id, name, type: ReferenceType.Unknown, cds: undefined }));
 }
 
 const EvalFormals = ['expr', 'envir', 'enclos'] as const;
@@ -381,6 +474,45 @@ function listNamesOf(envir: RNode<ParentInformation> | undefined): ReadonlySet<B
 	return new Set(envir.arguments.flatMap(a => a !== EmptyArgument && a.name !== undefined ? [Identifier.getName(a.name.content)] : []));
 }
 
+/** The arguments a capture of `substitute` holds in place of the parameters it names, evaluating it forces what these parameters stand for. */
+function argumentsFilledInto(graph: DataflowGraph, { expr, at }: CapturedExpression, idMap: AstIdMap<ParentInformation>): readonly NodeId[] {
+	const call = graph.getVertex(at);
+	const environment = DfgVertex.isFunctionCall(call) ? call.environment : undefined;
+	if(!DfgVertex.isFunctionCall(call) || environment === undefined || !Resolve.byNameAndType(call.name, environment, ReferenceType.Function)?.some(d =>
+		d.type === ReferenceType.BuiltInFunction && d.processorName === BuiltInProcName.Quote && d.config?.envArgIndex !== undefined)) {
+		return [];
+	}
+	const filledIn: NodeId[] = [];
+	for(const id of RNode.collectAllIds(idMap.get(expr))) {
+		const symbol = idMap.get(id);
+		for(const { type, nodeId } of RSymbol.is(symbol) && graph.hasVertex(id) ? Resolve.byNameAndType(symbol.content, environment, ReferenceType.Variable) ?? [] : []) {
+			if(type === ReferenceType.Parameter) {
+				graph.addEdge(id, nodeId, EdgeType.Reads);
+				filledIn.push(...Dataflow.argumentsBoundTo(graph, nodeId));
+			}
+		}
+	}
+	return filledIn;
+}
+
+/** Links the names of `expr` to what the functions around a call with the given `environment` bind them to. */
+function linkInFrame(graph: DataflowGraph, expr: NodeId, environment: REnvironmentInformation, idMap: AstIdMap<ParentInformation>): void {
+	RNode.visitAst(idMap.get(expr), node => {
+		const called = RFunctionCall.calledName(node);
+		const name = RSymbol.is(node) ? node.content : called;
+		if(name === undefined || !graph.hasVertex(node.info.id)) {
+			return false;
+		}
+		const bound = Resolve.byNameAndType(name, environment, called === undefined ? ReferenceType.Unknown : ReferenceType.Function) ?? [];
+		const local = bound.map(d => d.nodeId).filter(d => !NodeId.isBuiltIn(d) && !graph.isRoot(d));
+		for(const definition of local) {
+			graph.addEdge(node.info.id, definition, EdgeType.Reads);
+		}
+		linkCallToDefinitions(graph, node.info.id, local, idMap);
+		return false;
+	});
+}
+
 /** Links a capture handed to an evaluating call, in that call's scope. */
 function resolveEvaluation<Info>(graph: DataflowGraph, call: DataflowGraphVertexFunctionCall, idMap: AstIdMap<Info & ParentInformation>, names: ReturnType<typeof Deferred.indexOf>, bindings: NodesByName, cfg: ControlFlowGraph | undefined, reachOf: (sites: readonly NodeId[]) => Reach, enclosing: ReadonlyMap<NodeId, readonly NodeId[]>, evaluated: NodeId[]): void {
 	const id = call.id;
@@ -389,11 +521,24 @@ function resolveEvaluation<Info>(graph: DataflowGraph, call: DataflowGraphVertex
 	const node = idMap.get(id);
 	/* a frame of its own (`eval(expr, envir)` runs in the one it is given) says nothing about the bindings here, so every one of them stays possible */
 	const elsewhere = environment === undefined || (RFunctionCall.isNamed(node) && node.arguments.length > 1);
+	const handed = sources.length === 0 && graph.unknownSideEffects.has(id) ? namesHandedTo(graph, call, idMap, bindings) : [];
+	if(handed.length > 0) {
+		/* the code also sees what the function around it binds before */
+		const seenFrom = [id, ...evaluationSites(graph, id, enclosing) ?? []];
+		linkAgainstAnyBinding(graph, handed, bindings, seenFrom, cfg, reachOf(seenFrom));
+	}
 	const sites = sources.length > 0 ? evaluationSites(graph, id, enclosing) : undefined;
 	const reach = reachOf(sites ?? []);
+	const formals = RFunctionCall.is(node) ? MatchArgs.toNames(node.arguments, EvalFormals) : undefined;
 	/* `eval(expr, list(x = 2))` finds `x` in the list, and what `expr` binds stays in the frame made of it */
-	const frame = RFunctionCall.is(node) ? listNamesOf(MatchArgs.toNames(node.arguments, EvalFormals).get('envir')?.value) : undefined;
+	const frame = listNamesOf(formals?.get('envir')?.value);
 	const candidates = frame === undefined ? bindings : new Map([...bindings].filter(([name]) => !frame.has(name)));
+	for(const argument of new Set(sources.flatMap(source => argumentsFilledInto(graph, source, idMap)))) {
+		/* in the frame of the caller, the arguments of that caller are resolved already */
+		if(environment !== undefined && ![formals?.get('envir'), formals?.get('enclos')].some(arg => stackEnvKindOf(arg?.value, { environment }) === StackEnvKind.CallerFrame)) {
+			linkInFrame(graph, argument, environment, idMap);
+		}
+	}
 	for(const { expr, at } of sources) {
 		if(elsewhere) {
 			/* every call evaluating the same capture at the same sites links it to the same bindings, so the first one does */
@@ -401,7 +546,7 @@ function resolveEvaluation<Info>(graph: DataflowGraph, call: DataflowGraphVertex
 			if(!linked.has(expr)) {
 				linked.add(expr);
 				const forces = cfg === undefined || sites === undefined ? undefined : { cfg, sites, binding: id, reach };
-				Deferred.link(graph, expr, { definitions: candidates, uses: frame === undefined ? names.uses : superAssignedUses(graph, expr, idMap, names.uses), held: names.held }, idMap, forces);
+				Deferred.link(graph, expr, { definitions: candidates, uses: frame === undefined ? names.uses : superAssignedUses(graph, expr, idMap, names.uses), held: names.held, called: names.called }, idMap, forces);
 				if(frame === undefined) {
 					Deferred.publish(graph, expr, names, idMap, id, sites ?? []);
 				}
@@ -423,7 +568,12 @@ function resolveEvaluation<Info>(graph: DataflowGraph, call: DataflowGraphVertex
 		}
 	}
 	if(sources.length > 0 && !elsewhere) {
-		forgetUnknownSideEffect(graph, id);
+		/* drops the marker the call carries while we cannot say what it evaluates */
+		for(const unknown of graph.unknownSideEffects) {
+			if(UnknownSideEffect.id(unknown) === id) {
+				graph.unknownSideEffects.delete(unknown);
+			}
+		}
 	}
 	if(sources.length > 0 && environment !== undefined && !sources.some(({ expr }) => mayConfigure(graph, expr, environment))) {
 		/* without the evaluation, a capture elsewhere or of several expressions (`expression(a, b)`) would not run */
@@ -433,27 +583,19 @@ function resolveEvaluation<Info>(graph: DataflowGraph, call: DataflowGraphVertex
 
 /** Whether evaluating `expr` may change the options, graphics, RNG state, or search path: a call states {@link CallProp.Configures}, {@link SemanticCallTag.Random} or that it changes the search path, or is opaque. */
 function mayConfigure(graph: DataflowGraph, expr: NodeId, environment: REnvironmentInformation): boolean {
-	const seen = new Set<NodeId>();
-	const todo = [expr];
-	for(let id = todo.pop(); id !== undefined; id = todo.pop()) {
-		if(seen.has(id) || NodeId.isBuiltIn(id)) {
-			continue;
-		}
-		seen.add(id);
-		const vertex = graph.getVertex(id);
-		if(DfgVertex.isFunctionCall(vertex)) {
-			const builtIn = Array.isArray(vertex.origin) && vertex.origin.every(o => isBuiltInProcName(o) && o !== BuiltInProcName.Function && o !== BuiltInProcName.Eval);
-			if(!builtIn || CallProps.hasAny(callFnProps(id, { graph, environment }), [CallProp.Configures, SemanticCallTag.Random, SemanticCallTag.AttachesPackage, SemanticCallTag.DetachesPackage])) {
-				return true;
+	let configures = false;
+	Dataflow.reachable(graph, expr, {
+		follow: vertex => DfgVertex.isUse(vertex) ? EdgeType.Argument | EdgeType.Returns | EdgeType.Reads : EdgeType.Argument | EdgeType.Returns,
+		stopAt: id => {
+			const vertex = graph.getVertex(id);
+			if(DfgVertex.isFunctionCall(vertex)) {
+				const builtIn = Array.isArray(vertex.origin) && vertex.origin.every(o => isBuiltInProcName(o) && o !== BuiltInProcName.Function && o !== BuiltInProcName.Eval);
+				configures ||= !builtIn || CallProps.hasAny(callFnProps(id, { graph, environment }), [CallProp.Configures, SemanticCallTag.Random, SemanticCallTag.AttachesPackage, SemanticCallTag.DetachesPackage]);
 			}
+			return configures;
 		}
-		for(const [target, edge] of graph.edgesFrom(id)) {
-			if(DfEdge.includesType(edge, EdgeType.Argument | EdgeType.Returns) || (DfgVertex.isUse(vertex) && DfEdge.includesType(edge, EdgeType.Reads))) {
-				todo.push(target);
-			}
-		}
-	}
-	return false;
+	});
+	return configures;
 }
 
 /** An evaluation is assumed to write the options and graphics state until we know what it evaluates (see `evaluatesCapturedCode`); a captured call then no longer needs the evaluation either, `eval(quote(x <- 1))` slices to `x <- 1`. */
@@ -469,8 +611,7 @@ function forgetStateWrites(graph: DataflowGraph, id: NodeId, evaluatedElsewhere:
 
 /** The captures the first argument of an evaluating call may carry. */
 function sourcesHandedTo<Info>(graph: DataflowGraph, call: DataflowGraphVertexFunctionCall, idMap: AstIdMap<Info & ParentInformation>): readonly CapturedExpression[] {
-	const argument = call.args.find(a => !FunctionArgument.isEmpty(a));
-	const reference = argument === undefined ? undefined : FunctionArgument.getReference(argument);
+	const reference = FunctionArgument.getReference(call.args.find(FunctionArgument.isNotEmpty) ?? EmptyArgument);
 	const node = reference === undefined ? undefined : idMap.get(reference);
 	const value = RArgument.is(node) ? node.value?.info.id : reference;
 	return value === undefined ? [] : Quoted.sourcesOf(graph, value);
@@ -540,15 +681,6 @@ function forgetAmbientAccessOfUnevaluated(graph: DataflowGraph): void {
 	for(const id of graph.ambientAccessIds()) {
 		if(Quoted.evaluationDependencies(graph, id).length === 1 && Dataflow.sourcesOf(graph, id, EdgeType.NonStandardEvaluation).length > 0) {
 			graph.forgetAmbientAccess(id);
-		}
-	}
-}
-
-/** Drops the marker the call carries while we cannot say what it evaluates. */
-function forgetUnknownSideEffect(graph: DataflowGraph, id: NodeId): void {
-	for(const unknown of graph.unknownSideEffects) {
-		if(UnknownSideEffect.id(unknown) === id) {
-			graph.unknownSideEffects.delete(unknown);
 		}
 	}
 }

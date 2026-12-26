@@ -14,28 +14,19 @@ type WorkingQueue = Arguments[];
 
 /** This is not really generic but written especially for the benchmarking script. It offers a work stealing thread pool executor. */
 export class LimitedThreadPool {
-	private readonly workingQueue:  WorkingQueue;
-	private readonly limit:         number;
-	private readonly parallel:      number;
-	private readonly module:        string;
 	private counter = 0;
-	private skipped:                Arguments[] = [];
+	private skipped:           Arguments[] = [];
+	private readonly timedOut: Arguments[] = [];
 	private currentlyRunning = new Set<Arguments>();
-	private reportingInterval:      NodeJS.Timer | undefined = undefined;
-	private readonly timeLimitInMs: number | undefined;
+	private reportingInterval: NodeJS.Timer | undefined = undefined;
 
 	/**
-	 * Create a new parallel helper that runs the given `module` once for each list of {@link Arguments} in the `queue`.
+	 * Create a new parallel helper that runs the given `module` once for each list of {@link Arguments} in the `workingQueue`.
 	 * The `limit` stops the execution if `<limit>` number of runs exited successfully.
 	 * The `parallel` parameter limits the number of parallel executions.
 	 */
-	constructor(module: string, queue: WorkingQueue, limit: number, parallel: number, timeLimitInMs?: number) {
-		this.workingQueue = queue;
-		this.limit = limit;
-		this.module = module;
-		this.parallel = parallel;
-		this.timeLimitInMs = timeLimitInMs;
-	}
+	constructor(private readonly module: string, private readonly workingQueue: WorkingQueue, private readonly limit: number,
+		private readonly parallel: number, private readonly timeLimitInMs?: number) {}
 
 	public async run(): Promise<void> {
 		this.reportingInterval = setInterval(() => {
@@ -50,8 +41,8 @@ export class LimitedThreadPool {
 		clearInterval(this.reportingInterval as NodeJS.Timeout);
 	}
 
-	public getStats(): { counter: number, skipped: Arguments[] } {
-		return { counter: this.counter, skipped: this.skipped };
+	public getStats(): { counter: number, skipped: Arguments[], timedOut: readonly Arguments[] } {
+		return { counter: this.counter, skipped: this.skipped, timedOut: this.timedOut };
 	}
 
 	private async runNext(): Promise<void> {
@@ -74,6 +65,7 @@ export class LimitedThreadPool {
 		if(this.timeLimitInMs) {
 			timeout = setTimeout(() => {
 				log.error(`Killing child process with '${JSON.stringify(args)}' after ${this.timeLimitInMs}ms`);
+				this.timedOut.push(args);
 				child.kill();
 			}, this.timeLimitInMs);
 		}

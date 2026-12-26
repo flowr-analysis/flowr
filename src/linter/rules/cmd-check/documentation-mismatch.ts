@@ -7,7 +7,7 @@ import { Q } from '../../../search/flowr-search-builder';
 import { LintingRuleTag } from '../../linter-tags';
 import { SourceLocation } from '../../../util/range';
 import { FileRole } from '../../../project/context/flowr-file';
-import { FlowrRdFile, FlowrRdMacroFile, type RdMacro, type RdPage } from '../../../project/plugins/file-plugins/files/flowr-rd-file';
+import { FlowrRdFile, rdMacrosOf, type RdPage } from '../../../project/plugins/file-plugins/files/flowr-rd-file';
 import { isExportedInInfo } from '../../../project/plugins/file-plugins/files/flowr-namespace-file';
 import { RType } from '../../../r-bridge/lang-4.x/ast/model/type';
 import type { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
@@ -21,8 +21,8 @@ import { RStringValue } from '../../../r-bridge/lang-4.x/convert-values';
 import { type BrandedIdentifier, Identifier } from '../../../dataflow/environments/identifier';
 import path from 'path';
 import { rootDescriptionFile } from './package-files';
-import { type CmdCheckResult, formalNames, packageInfo, topLevelDefinitions } from './cmd-check-util';
-import { prettyPrintMessageAtLocation } from './file-checks';
+import { type CmdCheckResult, packageInfo, printer, topLevelDefinitions } from './cmd-check-util';
+import { CallSites } from '../../../dataflow/fn/call-sites';
 
 /** The sub-check of `R CMD check` a finding belongs to. */
 export type DocumentationMismatchKind =
@@ -76,10 +76,6 @@ const Identifier_ = /^[A-Za-z.][\w.]*$/;
 const CallHead = /^(`[^`]+`|"[^"]+"|'[^']+'|[A-Za-z.][\w.]*(?:,[^\s(]*-method)?)\s*\(/;
 const NamedArg = /^(`[^`]+`|"[^"]*"|[A-Za-z.][\w.]*)\s*=(?!=)\s*([\s\S]*)$/;
 
-function unquote(name: string): string {
-	return /^[`"']/.test(name) ? name.slice(1, -1) : name;
-}
-
 /**
  * What a `\usage` entry states: a call (or replacement call) with its arguments, `'ignored'` for a bare variable or
  * a `data()` call, and `undefined` for anything else (operators, indexing, ...), which is not understood.
@@ -103,7 +99,7 @@ function parseUsageEntry(entry: string): UsageCall | 'ignored' | undefined {
 	if(rest !== '' && value === undefined) {
 		return undefined;
 	}
-	const name = unquote(head[1]);
+	const name = RString.unquote(head[1]);
 	if(name === 'data' && value === undefined) {
 		return 'ignored';
 	}
@@ -115,7 +111,7 @@ function parseUsageEntry(entry: string): UsageCall | 'ignored' | undefined {
 		}
 		const named = NamedArg.exec(part);
 		if(named !== null) {
-			args.push({ name: unquote(named[1]), default: named[2].trim() });
+			args.push({ name: RString.unquote(named[1]), default: named[2].trim() });
 		} else if(Identifier_.test(part) || part === '...') {
 			args.push({ name: part });
 		} else {
@@ -252,14 +248,7 @@ export const DOCUMENTATION_MISMATCH = {
 		const manDir = description === undefined ? undefined : path.join(path.dirname(description.path()), 'man') + path.sep;
 		const docFiles = ctx.files.getFilesByRole(FileRole.Documentation)
 			.filter(f => manDir === undefined || path.normalize(f.path()).startsWith(manDir));
-		const macros = new Map<string, RdMacro>();
-		for(const f of docFiles) {
-			if(f instanceof FlowrRdMacroFile) {
-				for(const [n, m] of f.content()) {
-					macros.set(n, m);
-				}
-			}
-		}
+		const macros = rdMacrosOf(docFiles);
 		const pages = docFiles.filter(f => f instanceof FlowrRdFile).map(f => ({ file: f, path: f.path(), page: f.pageWith(macros) }));
 
 		const functions = new Map(topLevelDefinitions(normalize, () => true).filter(d => pkg.isPackageCode(d.def.info.file)).map(d => [d.name, d.def]));
@@ -305,7 +294,7 @@ export const DOCUMENTATION_MISMATCH = {
 		}
 		return { results, '.meta': { consideredObjects, consideredPages: pages.length } };
 	},
-	prettyPrint: prettyPrintMessageAtLocation(),
+	prettyPrint: printer<DocumentationMismatchResult>(r => r.message),
 	info:        {
 		name:          'Documentation Mismatch',
 		tags:          [LintingRuleTag.CmdCheck, LintingRuleTag.Documentation, LintingRuleTag.Bug],
@@ -348,7 +337,7 @@ function checkPage(page: RdPage, rdName: string, path: string, raw: string | und
 			if(code === undefined) {
 				continue;
 			}
-			const codeNames = formalNames(code.def);
+			const codeNames = CallSites.formals(code.def);
 			const docNames = call.args.map(a => a.name);
 			if(codeNames.length !== docNames.length || codeNames.some((n, i) => n !== docNames[i])) {
 				add('argument-mismatch', call.name, `Codoc mismatches from Rd file '${rdName}': ${signature(call.name, docNames)} in the docs, but ${signature(code.name, codeNames)} in the code`, usageLoc(call), call.name);

@@ -148,7 +148,7 @@ export function lastCriterionFragment(arg: string): string {
  * The completions for the flag suffix of `arg`: every flag that fits the ones it carries already, plus a
  * trailing space to move on to the code. Returns `undefined` while the criteria are still open.
  */
-export function sliceFlagCompletions(arg: string, flags: readonly SliceFlag[]): CommandCompletions | undefined {
+function sliceFlagCompletions(arg: string, flags: readonly SliceFlag[]): CommandCompletions | undefined {
 	const split = splitCriteriaArgument(arg);
 	if(!split) {
 		return undefined;
@@ -172,10 +172,13 @@ export function sliceFlagCompletions(arg: string, flags: readonly SliceFlag[]): 
 }
 
 /**
- * Tab-completer for query arguments of the form `(line@var;line@var;...)`.
- * Guides the user step by step: `(` then digits then `@` then variable then `)`, then the flags.
+ * Completes a criteria argument: `(`, then the flags once the bracket is closed (see {@link sliceFlagCompletions}), and within the bracket
+ * `@` after the line of the `fragment` being typed, or what `close` offers once that criterion names a variable.
  */
-export function criteriaQueryCompleter(line: readonly string[], startingNewArg: boolean, _config: FlowrConfig): CommandCompletions {
+export function completeCriteriaArgument(
+	line: readonly string[], startingNewArg: boolean, flags: readonly SliceFlag[],
+	fragmentOf: (arg: string) => string, close: (arg: string) => string
+): CommandCompletions {
 	if(line.length === 0) {
 		return { completions: ['('] };
 	}
@@ -183,18 +186,23 @@ export function criteriaQueryCompleter(line: readonly string[], startingNewArg: 
 		return { completions: [] };
 	}
 	const arg = line[0];
-	const flags = sliceFlagCompletions(arg, StaticSliceFlags);
-	if(flags) {
-		return flags;
+	const flagged = sliceFlagCompletions(arg, flags);
+	if(flagged) {
+		return flagged;
 	}
-	const fragment = lastCriterionFragment(arg);
+	const fragment = fragmentOf(arg);
 	if(/^\d+$/.test(fragment)) {
 		return { completions: [`${arg}@`], argumentPart: arg };
 	}
 	if(/^\d+@\w+$/.test(fragment)) {
-		return { completions: [`${arg})`], argumentPart: arg };
+		return { completions: [close(arg)], argumentPart: arg };
 	}
 	return { completions: [] };
+}
+
+/** Tab-completer for query arguments of the form `(line@var;line@var;...)`, then the flags. */
+export function criteriaQueryCompleter(line: readonly string[], startingNewArg: boolean, _config: FlowrConfig): CommandCompletions {
+	return completeCriteriaArgument(line, startingNewArg, StaticSliceFlags, lastCriterionFragment, arg => `${arg})`);
 }
 
 /**

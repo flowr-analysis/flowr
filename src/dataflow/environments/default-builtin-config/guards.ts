@@ -1,7 +1,7 @@
 import type { AnyBuiltInDefinition, BuiltInDefinitions } from '../built-in-config';
 import { BuiltInProcName } from '../built-in-proc-name';
 import { ArgProp, CallProp } from '../built-in-props';
-import { RValueType, type CheckingCall, type GuardFacts, type RCondition, type RFailure, type RRecycling, type ReturnedValue, type RValueTypes, type TypePredicate } from '../guard-facts';
+import { AnyType, RValueType, type CheckingCall, type GuardFacts, type RCondition, type RFailure, type RRecycling, type ReturnedValue, type RValueTypes, type TypePredicate } from '../guard-facts';
 import { Identifier, PkgName, type BrandedIdentifier, type BrandedNamespace } from '../identifier';
 import { AttachedBasePackageSet } from '../../../util/r-base-packages';
 import { NseArguments } from '../../internal/process/functions/call/nse-kind';
@@ -154,7 +154,7 @@ const GuardFactsOfPackages: Readonly<Record<BrandedNamespace, Readonly<Record<Br
 		'%in%':             { ...Computes, ...Returns(Logical, { notNA: true }) },
 		'identity':         { returns: 'argument' },
 		/* neither dispatches, both build a fresh data frame (a list), never an environment */
-		'data.frame':       { recycles: [DataFrameRows], ...Returns(List) },
+		'data.frame':       { recycles: [DataFrameRows], ...Returns(List, { elements: AnyType & ~RValueType.Function }) },
 		'expand.grid':      Returns(List),
 		...each(Returns(Character), 'paste', 'paste0', 'toupper', 'tolower'),
 		...each(OpensFrame, 'rm', 'remove', 'list2env', 'makeActiveBinding', 'eval', 'evalq', 'eval.parent', 'source', 'sys.source', 'attach', 'sys.frame', 'sys.frames')

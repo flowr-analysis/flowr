@@ -2,7 +2,7 @@ import { prettyPrintAt, type LintingResult, LintingResultCertainty, type Linting
 import { RPath } from '../../util/files';
 import { compactRecord, type MergeableRecord } from '../../util/objects';
 import { Q } from '../../search/flowr-search-builder';
-import { SourceLocation, SourceRange } from '../../util/range';
+import { SourceLocation } from '../../util/range';
 import { LintingRuleTag } from '../linter-tags';
 import { RType } from '../../r-bridge/lang-4.x/ast/model/type';
 import { isAbsolutePath, isUrl, fileUrlToPath } from '../../util/text/strings';
@@ -86,6 +86,9 @@ function quickFixForPath(str: RNode | undefined, filePath: string, wd: string | 
 	}];
 }
 
+/** the most paths one `file.path` is followed to */
+const MaxConstructedPaths = 64;
+
 /** The paths `file.path(...)` builds, `undefined` if a part is unknown. */
 function filePathStrings(graph: DataflowGraph, vtx: DataflowGraphVertexFunctionCall, ctx: ReadOnlyFlowrAnalyzerContext): string[] | undefined {
 	const variables = ctx.config.solver.variables;
@@ -97,12 +100,14 @@ function filePathStrings(graph: DataflowGraph, vtx: DataflowGraphVertexFunctionC
 		return undefined;
 	}
 	const unnamed = getArgumentStringValue(variables, graph, vtx, 'unnamed', undefined, true, ctx);
-	const args = [...unnamed?.values() ?? []].flatMap(v => [...v]);
-	if(args.length === 0 || args.some(v => v === Unknown || v === undefined)) {
+	const args = [...unnamed?.values() ?? []].map(v => [...v]);
+	if(args.length === 0 || args.some(vs => vs.length === 0 || vs.some(v => v === Unknown || v === undefined))
+		|| args.reduce((n, vs) => n * vs.length, 1) > MaxConstructedPaths) {
 		// if we have no arguments, we cannot construct a path
 		return undefined;
 	}
-	return seps.map(sep => args.join(sep));
+	/* an argument with several values stands for one path each, as in `file.path(if(u) "/a" else "/b", "f.csv")` */
+	return seps.flatMap(sep => args.slice(1).reduce<string[]>((paths, vs) => paths.flatMap(p => vs.map(v => `${p}${sep}${v}`)), args[0].map(String)));
 }
 
 /**
@@ -122,7 +127,7 @@ function resolvePathForAbsoluteCheck(value: string, ignoreUrls: boolean): string
 /** A path built within a call that already reports it, as `file.path` within `read.csv`, is one finding. */
 function withoutNested(results: readonly AbsoluteFilePathsResult[]): AbsoluteFilePathsResult[] {
 	return results.filter((r, i) => !results.some((o, j) => i !== j && o.filePath === r.filePath && r.loc !== undefined && o.loc !== undefined
-		&& (SourceRange.isStrictSubsetOf(r.loc, o.loc) || (j < i && SourceRange.equals(r.loc, o.loc)))));
+		&& SourceLocation.isSubsetOf(r.loc, o.loc) && (j < i || !SourceLocation.equals(r.loc, o.loc))));
 }
 
 export const ABSOLUTE_FILE_PATHS = {

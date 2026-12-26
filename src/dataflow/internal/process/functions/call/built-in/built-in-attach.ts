@@ -39,8 +39,7 @@ export function processAttach<OtherInfo>(
 ): DataflowInformation {
 	const result = processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.Attach }).information;
 
-	const whatArg = args.length >= 1 ? args[0] : undefined;
-	const whatNode = whatArg && whatArg !== EmptyArgument ? RArgument.valueOf(whatArg) : undefined;
+	const whatNode = RArgument.valueOf(args[0]);
 
 	const envirResolution = RSymbol.is(whatNode) ? resolveSymbolToEnvir(whatNode.content, whatNode.info.id, data) : undefined;
 	/* a list written out names its bindings, `attach(list(a = 1))` binds `a` to `1` */
@@ -84,7 +83,7 @@ export function processAttach<OtherInfo>(
 	const attachedLayer = new Environment(result.environment.current).defineAll(injected);
 	attachedLayer.t = EnvType.Attached;
 	/* R names the entry by `name`, else by the variable given as `what` */
-	const named = RArgument.valueOf(args.find(a => a !== EmptyArgument && a.name !== undefined && Identifier.getName(a.name.content) === 'name'));
+	const named = RArgument.valueOf(RArgument.findNamed(args, 'name'));
 	attachedLayer.n = RString.is(named) ? named.content.str : RSymbol.is(whatNode) ? Identifier.getName(whatNode.content) : undefined;
 
 	/* R attaches below `.GlobalEnv`, so existing global bindings shadow the attached ones */

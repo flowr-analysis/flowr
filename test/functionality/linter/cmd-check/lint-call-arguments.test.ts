@@ -37,6 +37,9 @@ describe('flowR linter', withTreeSitter(parser => {
 		});
 
 		describe('partial matching', () => {
+			assertLinterPackage('exact names are bound before partial ones', parser, 'f <- function(value, val_x) value\ng <- function() f(val = 1, value = 2)', rule, [
+				{ kind: 'partial-match', argument: 'val', message: 'possible error in f(): partial argument match of \'val\' to \'val_x\'' }
+			]);
 			assertLinterPackage('partial name', parser, 'f <- function(value, verbose) value\ng <- function() f(val = 1)', rule, [
 				{ kind: 'partial-match', argument: 'val', message: 'possible error in f(): partial argument match of \'val\' to \'value\'' }
 			]);

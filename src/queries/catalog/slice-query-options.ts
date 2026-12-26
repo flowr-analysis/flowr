@@ -1,3 +1,4 @@
+import type { BaseQueryFormat } from '../base-query-format';
 /**
  * The options shared by the queries that slice the dataflow graph (`static-slice` and `dice`), so both offer the
  * same knobs without repeating their definition, schema, or reconstruction handling.
@@ -59,17 +60,20 @@ export const SliceQueryOptionsSchema = {
 	noMagicComments:  Joi.boolean().optional().description('Should the magic comments (force-including lines within the slice) be ignored?'),
 	inlineSources:    Joi.alternatives(Joi.boolean(), Joi.string().valid('banner')).optional().description('Inline resolvable source() calls into the reconstruction so the result is a single self-contained R text; "banner" marks where each spliced file begins and ends with a banner comment naming it.'),
 	inlineFull:       Joi.alternatives(Joi.boolean(), Joi.string().valid('banner')).optional().description('Inline all files into the reconstruction, in flowR\'s loading order and independent of whether they are sourced explicitly; "banner" precedes every file with a banner comment naming it.'),
-	includeCallees:   Joi.boolean().optional().description('If set (and slicing backward), continue the slice past a function-definition boundary, also including the definition\'s binding and call sites.'),
+	includeCallees:   Joi.boolean().optional().description('If set (and slicing backward), continue the slice past a function-definition boundary, also including the definition\'s binding and call sites, if the callers can influence what the slice holds or it has a side effect like printing.'),
 	perFile:          Joi.boolean().optional().description('Reconstruct the slice as the project\'s files, reported in `reconstruct.files` in loading order with their paths, instead of only the entry file.'),
 	reportPackages:   Joi.boolean().optional().description('Also report the packages the slice calls into, i.e. what this selection needs installed rather than what the whole program loads.')
 } as const;
+
+/** A query whose result may be asked for by name. */
+interface NamableQuery extends BaseQueryFormat, Pick<SliceQueryOptions, 'name'> {}
 
 /**
  * How a slicing query's result is keyed: under the name it was given, else under what it slices (`2@x`), which
  * is what a caller looks the result up by. Use {@link sliceResultKeys} for a whole request, as only there can
  * two queries be seen to want the same key.
  */
-export function sliceResultKey<T extends SliceQueryOptions>(query: T, describe: (query: T) => string): string {
+export function sliceResultKey<T extends NamableQuery>(query: T, describe: (query: T) => string): string {
 	return query.name ?? describe(query);
 }
 
@@ -78,7 +82,7 @@ export function sliceResultKey<T extends SliceQueryOptions>(query: T, describe: 
  * only in their options would want the same key, and only one of them could be reported; those fall back to the
  * serialized query, so nothing is silently merged. Two *identical* queries still share one entry, as they must.
  */
-export function sliceResultKeys<T extends SliceQueryOptions>(queries: readonly T[], describe: (query: T) => string): string[] {
+export function sliceResultKeys<T extends NamableQuery>(queries: readonly T[], describe: (query: T) => string): string[] {
 	const short = queries.map(q => sliceResultKey(q, describe));
 	const claimed = new Map<string, string>();
 	const collided = new Set<string>();

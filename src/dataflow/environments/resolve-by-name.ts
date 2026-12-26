@@ -60,9 +60,9 @@ function ownDefinitions(id: Identifier, environment: REnvironmentInformation): r
 	return own !== undefined && own.length > 0 ? own : undefined;
 }
 
-/** The environment the reference `ref` resolves in: the global one for a read evaluated there, `env` otherwise. */
-export function scopeOf(ref: Pick<IdentifierReference, 'global'>, env: REnvironmentInformation): REnvironmentInformation {
-	return ref.global ? { current: REnvironment.findGlobal(env.current), level: 0 } : env;
+/** The environment the reference `ref` resolves in: `env`, without the frames the read skips. */
+export function scopeOf({ outside }: Pick<IdentifierReference, 'outside'>, env: REnvironmentInformation): REnvironmentInformation {
+	return outside === undefined ? env : REnvironment.visibleTo(outside, env);
 }
 
 /**

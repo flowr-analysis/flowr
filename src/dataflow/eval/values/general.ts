@@ -1,6 +1,6 @@
 import type { RNodeWithParent } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
-import { RValue, type Lift, type Value, type ValueInterval, type ValueSet, Bottom, isBottom, isTop, Top } from './r-value';
-import { intervalFrom, intervalFromValues } from './intervals/interval-constants';
+import { RValue, type Lift, type Value, type ValueSet, Bottom, isBottom, isTop, Top } from './r-value';
+import { intervalFrom } from './intervals/interval-constants';
 import { ValueLogicalFalse, ValueLogicalTrue } from './logical/logical-constants';
 import { stringFrom } from './string/string-constants';
 import { vectorFrom } from './vectors/vector-constants';
@@ -10,8 +10,7 @@ import { RLogical } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-logical';
 import { RNumber } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-number';
 import { RString } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
-import { RNull, type RNumberValue } from '../../../r-bridge/lang-4.x/convert-values';
-import { getScalarFromInteger } from './scalar/scalar-constants';
+import { RNull } from '../../../r-bridge/lang-4.x/convert-values';
 
 /** Takes n potentially lifted ops and returns `Top` or `Bottom` if any is `Top` or `Bottom`. */
 export function bottomTopGuard(...a: Lift<unknown>[]): typeof Top | typeof Bottom | undefined {
@@ -65,18 +64,12 @@ export function valueFromTsValue(a: unknown): Value {
 	return Top;
 }
 
-/** The interval a number literal stands for. A complex literal keeps its flag, so that nothing folds `2i` as the real number its lexeme starts with. */
-export function valueFromRNumber(value: RNumberValue): ValueInterval {
-	const scalar = getScalarFromInteger(value.num, !value.complexNumber && Number.isInteger(value.num), value.complexNumber);
-	return intervalFromValues(scalar, scalar);
-}
-
 /** Converts a constant from an RNode into an abstract value */
 export function valueFromRNodeConstant(a: RNodeWithParent): Value {
 	if(RString.is(a)) {
 		return RValue.ofStringLiteral(a.content) ?? Top;
 	} else if(RNumber.is(a)) {
-		return valueFromRNumber(a.content);
+		return intervalFrom(a.content);
 	} else if(RLogical.is(a)) {
 		return a.content.valueOf() ? ValueLogicalTrue : ValueLogicalFalse;
 	} else if(RFunctionDefinition.is(a)) {

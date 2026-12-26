@@ -1,8 +1,9 @@
+import { Dataflow } from '../dataflow/graph/df-helper';
 import { RType } from '../r-bridge/lang-4.x/ast/model/type';
 import { RForLoop } from '../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
 import { RIfThenElse } from '../r-bridge/lang-4.x/ast/model/nodes/r-if-then-else';
 import { RLoopConstructs, RNode } from '../r-bridge/lang-4.x/ast/model/model';
-import { type BrandedIdentifier, Identifier } from '../dataflow/environments/identifier';
+import type { BrandedIdentifier } from '../dataflow/environments/identifier';
 import { FunctionSemantics } from '../dataflow/fn/function-semantics';
 import { callFnProps } from '../dataflow/environments/query-fn-props';
 import { CallProp } from '../dataflow/environments/built-in-props';
@@ -11,20 +12,20 @@ import { RFunctionDefinition } from '../r-bridge/lang-4.x/ast/model/nodes/r-func
 import { RExpressionList } from '../r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import type { DataflowGraph } from '../dataflow/graph/graph';
 import type { REnvironmentInformation } from '../dataflow/environments/environment';
-import { DfEdge, EdgeType } from '../dataflow/graph/edge';
+import { EdgeType } from '../dataflow/graph/edge';
 import type { AstIdMap, RNodeWithParent } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { assignment, type InlinePlan } from './clone-ast';
 import { DfgVertex } from '../dataflow/graph/vertex';
 import { BuiltInProcName } from '../dataflow/environments/built-in-proc-name';
+import { symbolOrStringName } from '../dataflow/internal/process/functions/call/built-in/built-in-library';
 
 const CallTypes: ReadonlySet<RType> = new Set([RType.FunctionCall, RType.BinaryOp, RType.UnaryOp, RType.Access]);
 
 /** the single read of the definition `def`, if there is exactly one and it reads nothing else */
 function singleUse(graph: DataflowGraph, def: NodeId): NodeId | undefined {
-	const reads = (edges: Iterable<[NodeId, DfEdge]>) => [...edges].filter(([, e]) => DfEdge.includesType(e, EdgeType.Reads)).map(([id]) => id);
-	const [use, ...more] = reads(graph.edgesTo(def));
-	return use !== undefined && more.length === 0 && reads(graph.edgesFrom(use)).every(t => t === def) ? use : undefined;
+	const [use, ...more] = Dataflow.sourcesOf(graph, def, EdgeType.Reads);
+	return use !== undefined && more.length === 0 && Dataflow.targetsOf(graph, use, EdgeType.Reads).every(t => t === def) ? use : undefined;
 }
 
 /** the statement of `list` containing `node` if it evaluates `node` exactly once: not within a closure, loop, or branch */
@@ -46,9 +47,9 @@ function namesOf(nodes: RNodeWithParent | readonly RNodeWithParent[], assigned: 
 	const names = new Set<BrandedIdentifier>();
 	let pure = true;
 	RNode.visitAst(nodes, n => {
-		const symbol = assigned ? assignment(n)?.target : n;
-		if(RSymbol.is(symbol)) {
-			names.add(Identifier.getName(symbol.content));
+		const name = !assigned || DfgVertex.isVariableDefinition(graph.getVertex(n.info.id)) ? symbolOrStringName(n) : undefined;
+		if(name !== undefined && (assigned || RSymbol.is(n))) {
+			names.add(name);
 		}
 		if(!assigned && CallTypes.has(n.type)) {
 			pure &&= FunctionSemantics.call.props.hasAny(callFnProps(n.info.id, graph, environment), CallProp.Pure);
@@ -79,7 +80,7 @@ export function planInlining(root: RNodeWithParent, graph: DataflowGraph, idMap:
 		const from = list.children.indexOf(node), to = statement ? list.children.indexOf(statement) : -1;
 		const between = list.children.slice(from + 1, to);
 		const reads = between.length > 0 ? namesOf(value, false, graph, environment) : undefined;
-		if(use && to > from && (!reads || reads.pure && ![...namesOf(between, true, graph, environment).names].some(n => reads.names.has(n)))) {
+		if(use && to > from && (!reads || reads.pure && !namesOf(between, true, graph, environment).names.values().some(n => reads.names.has(n)))) {
 			replace.set(use.info.id, value);
 			drop.add(node.info.id);
 		}

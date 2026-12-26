@@ -1,3 +1,4 @@
+import { closure } from '../../../../../../util/fixpoint';
 import type { Writable } from 'ts-essentials';
 import { namesAnErrorHandler, SessionConditionClasses } from '../../../../../fn/condition-handlers';
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
@@ -15,12 +16,16 @@ import {
 import { processKnownFunctionCall } from '../known-call-handling';
 import { ControlFlow } from '../../../../control-flow';
 import type { AstIdMap, ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
+import { RoleInParent } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/role';
 import { EmptyArgument, RFunctionCall, type PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RParameter } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
-import { ClosureRefs } from '../../../../linker';
+import { ClosureRefs, isWithinArgumentOf } from '../../../../linker';
+import { NameBindings } from '../../../../name-bindings';
+import { guarded } from '../../../../../fn/exceptions-of-function';
+import type { ReadOnlyFlowrAnalyzerEnvironmentContext } from '../../../../../../project/context/flowr-analyzer-environment-context';
 import { VertexType, DfgVertex, type DataflowGraphVertexFunctionCall } from '../../../../../graph/vertex';
 import { type DataflowGraph, FunctionArgument, type NamedFunctionArgument, PendingEdges } from '../../../../../graph/graph';
 import { isNotUndefined, isUndefined } from '../../../../../../util/assert';
@@ -142,16 +147,10 @@ export function processTryCatch<OtherInfo>(
 		blockErrorExitPoints.push(...arg.exitPoints.filter(ep => ep.type === ExitPointType.Error).flatMap(a => a.cds));
 		return unlessSignaled(arg.exitPoints.filter(ep => ep.type !== ExitPointType.Error));
 	});
-	if(errorExitPoints.length > 0) {
-		if(happensInEveryBranch(blockErrorExitPoints.some(isUndefined) ? undefined : blockErrorExitPoints as ControlDependency[])) {
-			(info.exitPoints as ExitPoint[]).push(...errorExitPoints);
-		} else {
-			(info.exitPoints as ExitPoint[]).push(...constrainExitPoints(errorExitPoints, blockArg));
-		}
-	}
+	const blockSurelyRaises = happensInEveryBranch(blockErrorExitPoints.some(isUndefined) ? undefined : blockErrorExitPoints as ControlDependency[]);
+	(info.exitPoints as ExitPoint[]).push(...blockSurelyRaises ? errorExitPoints : constrainExitPoints(errorExitPoints, blockArg));
 	/* a handler runs only once a condition is signaled, an error handler surely if the block raises in every case */
 	const whenSignaled: ControlDependency[] = [...data.cds ?? [], { id: rootId, when: true }];
-	const blockSurelyRaises = blockErrorExitPoints.length > 0 && happensInEveryBranch(blockErrorExitPoints.some(isUndefined) ? undefined : blockErrorExitPoints as ControlDependency[]);
 	/* the construct evaluates every handler it is handed, but calls only those that may run */
 	for(const e of errorArg) {
 		info.graph.addEdge(rootId, e, errorRuns ? EdgeType.Reads | EdgeType.Calls : EdgeType.Reads);
@@ -299,17 +298,27 @@ export function linkHandlersToSignalSites<OtherInfo>(graph: DataflowGraph, envir
 		const block = blockArg.values().next().value;
 		/* a handler registered for the session sees what the program runs after it registered */
 		const blocks = config.block === undefined ? statementsAfter(vertex.id, idMap) : block === undefined ? [] : [idMap.get(block)].filter(isNotUndefined);
+		const forced = otherHandlers.length === 0 ? [] : argumentsForcedBy(blocks, graph, idMap);
 		for(const { nodeId: arg, name: condition } of blocks.length === 0 ? [] : otherHandlers) {
+			/* a call reads what signals within an argument it passes on to the block, which the handler sees */
+			const passed = Dataflow.targetsOf(graph, arg, EdgeType.Calls).length === 0 ? [] : forced.flatMap(f => {
+				const sites = signalSites(f as RNode<OtherInfo & ParentInformation>, Identifier.getName(condition), graph,
+					{ ...data, environment: graph.getVertex(f.info.id)?.environment ?? environment }, config.aborts ?? true);
+				for(const call of Dataflow.sourcesOf(graph, f.info.id, EdgeType.Argument)) {
+					sites.forEach(site => edges.add(call, site, EdgeType.Reads));
+				}
+				return sites;
+			});
 			for(const handler of Dataflow.targetsOf(graph, arg, EdgeType.Calls)) {
 				const writes = Dataflow.sourcesOf(graph, handler, EdgeType.SideEffectOnCall);
 				/* no construct encloses what signals to a handler of the session, so each site that may runs it */
 				const runs = config.block === undefined ? Dataflow.callTargetsOf(handler, graph).filter(t => DfgVertex.isFunctionDefinition(graph.getVertex(t))) : [];
 				const at = graph.getVertex(handler)?.environment;
 				/* a site reached along several paths is listed once per path, which for a handler of the session is thousands of times */
-				const sites = (writes.length === 0 && runs.length === 0) || at === undefined ? [] : new Set(blocks.flatMap(b => signalSites(b as RNode<OtherInfo & ParentInformation>, Identifier.getName(condition), graph, { ...data, environment: at }, false)));
+				const sites = (writes.length === 0 && runs.length === 0) || at === undefined ? [] : new Set(blocks.flatMap(b => signalSites(b as RNode<OtherInfo & ParentInformation>, Identifier.getName(condition), graph, { ...data, environment: at }, false)).concat(passed));
 				for(const site of sites) {
-					for(const write of writes) {
-						edges.add(write, site, EdgeType.Reads);
+					if(writes.length > 0) {
+						edges.add(handler, site, EdgeType.Reads);
 					}
 					for(const definition of runs) {
 						edges.add(site, definition, EdgeType.Calls);
@@ -319,6 +328,28 @@ export function linkHandlersToSignalSites<OtherInfo>(graph: DataflowGraph, envir
 		}
 	}
 	edges.applyTo(graph);
+}
+
+/** The arguments the calls bind to the parameters `blocks` read, and in turn to those these arguments read. */
+function argumentsForcedBy(blocks: readonly RNode<ParentInformation>[], graph: DataflowGraph, idMap: AstIdMap): RNode<ParentInformation>[] {
+	const forced = new Set<RNode<ParentInformation>>();
+	const visit = (block: RNode<ParentInformation>) => RNode.visitAst(block, n => {
+		for(const parameter of RSymbol.is(n) ? Dataflow.targetsOf(graph, n.info.id, EdgeType.Reads) : []) {
+			if(idMap.get(parameter)?.info.role !== RoleInParent.ParameterName) {
+				continue;
+			}
+			for(const arg of Dataflow.targetsOf(graph, parameter, EdgeType.DefinedByOnCall)) {
+				const node = idMap.get(arg);
+				if(node !== undefined && !forced.has(node)) {
+					forced.add(node);
+					visit(node);
+				}
+			}
+		}
+		return false;
+	});
+	blocks.forEach(visit);
+	return [...forced];
 }
 
 /** The top-level statements after the one holding `id`, which a call within a function body may run in any of once the function is defined. */
@@ -382,20 +413,8 @@ export function orderRaisingBodies(graph: DataflowGraph, idMap: AstIdMap, ctx: F
 	const warn = AmbientStateName.option('warn');
 	/* through the earlier settings a later one of `warn` (an `on.exit` restoring it) still reads */
 	function warnsAsErrors(site: NodeId) {
-		const seen = new Set<NodeId>();
-		const todo = [site];
-		for(let current = todo.pop(); current !== undefined; current = todo.pop()) {
-			for(const t of Dataflow.targetsOf(graph, current, EdgeType.Reads)) {
-				const writes = graph.ambientAccessOf(t)?.writes;
-				if(writes?.has(AmbientStateName.warnsAsErrors)) {
-					return true;
-				} else if(writes?.has(warn) && !seen.has(t)) {
-					seen.add(t);
-					todo.push(t);
-				}
-			}
-		}
-		return false;
+		const writesRead = (at: NodeId, state: AmbientStateName) => Dataflow.targetsOf(graph, at, EdgeType.Reads).filter(t => graph.ambientAccessOf(t)?.writes.has(state));
+		return closure([site], at => writesRead(at, warn)).values().some(at => writesRead(at, AmbientStateName.warnsAsErrors).length > 0);
 	}
 	function reach(node: RNode<ParentInformation>) {
 		const isDefinition = RFunctionDefinition.is(node);
@@ -422,6 +441,51 @@ export function orderRaisingBodies(graph: DataflowGraph, idMap: AstIdMap, ctx: F
 					reach(n);
 					return RFunctionDefinition.is(n);
 				});
+			}
+		}
+	}
+}
+
+/** The built-ins that leave with an error whenever they are called. */
+function raisingBuiltIns(env: ReadOnlyFlowrAnalyzerEnvironmentContext): readonly NodeId[] {
+	return env.builtInIndex.with(CallProp.Throws).filter(n => raises(n, env)).map(n => NodeId.toBuiltIn(Identifier.getName(n)));
+}
+
+function raises(name: Identifier, env: ReadOnlyFlowrAnalyzerEnvironmentContext): boolean {
+	return NameBindings.jumpOf(env.builtInFunctionOf(name)) === ExitPointType.Error;
+}
+
+/**
+ * A body is analyzed before what its calls stand for is known, so this adds the errors of the functions it turned out to call:
+ * those that may raise, be it an export of a package attached later (`abort`) or a function of the program.
+ */
+export function raiseInCallers(graph: DataflowGraph, ctx: FlowrAnalyzerContext): void {
+	const idMap = graph.idMap;
+	if(idMap === undefined) {
+		return;
+	}
+	const raising = new Set<NodeId>(ctx.env.derive(raisingBuiltIns));
+	for(const [id, { exitPoints }] of graph.verticesOfType(VertexType.FunctionDefinition)) {
+		const [pkg, fn] = NodeId.toPkgFn(id) ?? [];
+		if(fn === undefined ? exitPoints.some(e => e.type === ExitPointType.Error) : raises(Identifier.make(fn, pkg), ctx.env)) {
+			raising.add(id);
+		}
+	}
+	const lookup = builtInLookup(ctx);
+	for(const callee of raising) {
+		for(const call of Dataflow.sourcesOf(graph, callee, EdgeType.Calls)) {
+			const vertex = graph.getVertex(call);
+			/* a handler or a function handed to an `lapply` is called where it is written */
+			const at = NodeId.nodeOf(call, idMap)?.info.id ?? call;
+			const within = RNode.strictlyEnclosingFunction(at, idMap);
+			const caller = within === undefined ? undefined : graph.getVertex(within);
+			const definition = within === undefined ? undefined : idMap.get(within);
+			if(!DfgVertex.isFunctionCall(vertex) || !RFunctionDefinition.is(definition) || !DfgVertex.isFunctionDefinition(caller) || isWithinArgumentOf(graph, call, callee) || guarded(at, graph, lookup)) {
+				continue;
+			}
+			if(!caller.exitPoints.some(e => e.nodeId === call && e.type === ExitPointType.Error)) {
+				caller.exitPoints = [...caller.exitPoints, { type: ExitPointType.Error, nodeId: call, cds: withCds(vertex.cds, [{ id: call, when: true }]) }];
+				raising.add(caller.id);
 			}
 		}
 	}
@@ -458,6 +522,17 @@ function keepEscapingWritesBeforeRaise(fn: NodeId, raising: readonly NodeId[], g
 	}
 }
 
+/** Whether the call may raise beyond what its parts do: a built-in may on its own for what it is handed (`log("a")`, a locked binding), a function of the program for what its body does. */
+function raisesItself({ onlyBuiltin, origin }: DataflowGraphVertexFunctionCall): boolean {
+	return !onlyBuiltin || origin === 'unnamed' || !origin.every(o => NeverRaises.has(o));
+}
+
+/** Whether running the code of `graph` may raise an error, which binding a name to a value or registering a hook does not. */
+export function mayRaise(graph: DataflowGraph): boolean {
+	return graph.verticesOfType(VertexType.FunctionCall).some(([id, call]) => graph.isRoot(id) && raisesItself(call)
+		&& !DfgVertex.hasOrigin(call, BuiltInProcName.Assignment) && !DfgVertex.hasOrigin(call, BuiltInProcName.RegisterHook));
+}
+
 /** Makes every later call read the earlier ones that may raise, and those read the construct `rootId`; returns the raising ones. */
 function raisingOrder(graph: DataflowGraph, lookup: BuiltInLookup, { rootId, targetsOf, reach, locked }: { rootId?: NodeId, targetsOf?: (name: Identifier) => readonly IdentifierDefinition[], reach?: (node: RNode<ParentInformation>) => void, locked: boolean }) {
 	type Node = RNode<ParentInformation>;
@@ -467,8 +542,8 @@ function raisingOrder(graph: DataflowGraph, lookup: BuiltInLookup, { rootId, tar
 		if(name === undefined || CallProps.hasAny(lookup(name), CallProp.Throws) || testsValue(node) || (rootId !== undefined && Dataflow.hasEdge(graph, node.info.id, rootId, EdgeType.Reads))) {
 			return true;
 		} else if(DfgVertex.isFunctionCall(vertex)) {
-			/* a built-in may raise on its own for what it is handed (`log("a")`, a locked binding), binding a name raises only for what its value does, unless it may be locked */
-			return !vertex.onlyBuiltin || vertex.origin === 'unnamed' || !(vertex.origin.every(o => NeverRaises.has(o)) || (!locked && bindsName(node)));
+			/* binding a name raises only for what its value does, unless it may be locked */
+			return raisesItself(vertex) && (!vertex.onlyBuiltin || locked || !bindsName(node));
 		}
 		const targets = targetsOf?.(name) ?? [];
 		return targets.length === 0 || targets.some(t => !NodeId.isBuiltIn(t.nodeId));
@@ -544,16 +619,7 @@ function promoteCallToFunction<OtherInfo>(call: NodeId, arg: NodeId, info: Dataf
 	if(val === undefined) {
 		return;
 	} else if(RSymbol.is(val)) {
-		info.graph.updateToFunctionCall({
-			tag:         VertexType.FunctionCall,
-			id:          val.info.id,
-			name:        val.content,
-			args:        [],
-			environment: data.environment,
-			onlyBuiltin: false,
-			cds:         cds?.slice(),
-			origin:      [BuiltInProcName.Function]
-		});
+		info.graph.symbolToCall(val.info.id, val.content, data.environment, cds?.slice());
 		info.graph.addEdge(arg, val.info.id, EdgeType.Calls);
 		return;
 	}

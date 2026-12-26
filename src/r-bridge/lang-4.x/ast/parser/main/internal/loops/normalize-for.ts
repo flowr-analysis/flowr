@@ -18,7 +18,7 @@ import { RDelimiter } from '../../../../model/nodes/info/r-delimiter';
  * Normalizes a `for(<variable> in <vector>) <body>`, `undefined` if the entry is not one.
  * @param data      - the normalizer's state
  * @param forToken  - the `for` keyword itself
- * @param condition - the `(<variable> in <vector>)` head
+ * @param head      - the `(<variable> in <vector>)` head
  * @param body      - what the loop repeats
  */
 export function tryNormalizeFor(
@@ -35,36 +35,29 @@ export function tryNormalizeFor(
 		throw new ParseError(`expected expr body for for-loop but found ${JSON.stringify(body)}`);
 	}
 
-	const newParseData = { ...data, data, currentRange: undefined, currentLexeme: undefined };
+	const newParseData = { ...data, currentRange: undefined, currentLexeme: undefined };
 
-	const { variable: parsedVariable, vector: parsedVector, comments } =
-		normalizeForHead(newParseData, head.content);
+	const { variable, vector, comments } = normalizeForHead(newParseData, head.content);
 	const parseBody = normalizeSingleNode(newParseData, body);
 
-	if(
-		parsedVariable === undefined ||
-    parsedVector === undefined ||
-    RDelimiter.is(parseBody)
-	) {
-		throw new ParseError(
-			`unexpected under-sided for-loop, received ${JSON.stringify([parsedVariable, parsedVariable, parseBody])}`
-		);
+	if(RDelimiter.is(parseBody)) {
+		throw new ParseError(`unexpected under-sided for-loop, received ${JSON.stringify([variable, vector, parseBody])}`);
 	}
 
 	const { location, content } = retrieveMetaStructure(forToken.content);
 
 	return {
-		type:     RType.ForLoop,
-		variable: parsedVariable,
-		vector:   parsedVector,
-		body:     ensureExpressionList(parseBody),
-		lexeme:   content,
-		info:     { fullRange: data.currentRange, adToks: comments, fullLexeme: data.currentLexeme },
+		type:   RType.ForLoop,
+		variable,
+		vector,
+		body:   ensureExpressionList(parseBody),
+		lexeme: content,
+		info:   { fullRange: data.currentRange, adToks: comments, fullLexeme: data.currentLexeme },
 		location
 	};
 }
 
-function normalizeForHead(data: NormalizerData, forCondition: JsonEntry): { variable: RSymbol | undefined, vector: RNode | undefined, comments: RComment[] } {
+function normalizeForHead(data: NormalizerData, forCondition: JsonEntry): { variable: RSymbol, vector: RNode, comments: RComment[] } {
 	// must have a child which is `in`, a variable on the left, and a vector on the right
 	const children = getWithTokenType(forCondition.children);
 	const { comments, others } = splitComments(children);

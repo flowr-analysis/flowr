@@ -1,5 +1,6 @@
 import type { AnyBuiltInDefinition, BuiltInDefinitions } from '../../../dataflow/environments/built-in-config';
 import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../../../dataflow/environments/identifier';
+import { isBaseRPackage } from '../../../util/r-base-packages';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flowr-analyzer-context';
 
 /**
@@ -64,4 +65,39 @@ function byBareName(definitions: BuiltInDefinitions): Map<BrandedIdentifier, Map
 /** every built-in the analyzer states for the bare name `name`, one entry per namespace it is declared under, empty when it states none */
 export function builtinModelsOf(name: BrandedIdentifier, ctx: ReadOnlyFlowrAnalyzerContext): readonly BuiltinModel[] {
 	return [...(ctx.env.deriveFromDefinitions(byBareName).get(name)?.values() ?? [])];
+}
+
+/** what the signature database states about a function in one exporting package */
+export interface FunctionInfoPackageHit {
+	readonly package:     string;
+	readonly exported:    boolean;
+	readonly parameters?: readonly string[];
+	readonly file?:       string;
+	readonly line?:       number;
+}
+
+/** Where a function comes from. The built-in part does not depend on the databases, so a primitive without a package (`if`, `[`) has an answer too. */
+export interface FunctionOrigins {
+	readonly name:     string;
+	/** the packages the database knows to export {@link FunctionOrigins.name}, with their details */
+	readonly packages: readonly FunctionInfoPackageHit[];
+	/** flowR's own built-in definitions for the name, empty when it has none */
+	readonly builtin:  readonly BuiltinModel[];
+}
+
+/** Looks the bare `name` up in the loaded signature databases, optionally only in `candidates`, and in flowR's own built-in configuration. */
+export function functionOriginsOf(name: string, candidates: readonly BrandedNamespace[] | undefined, ctx: ReadOnlyFlowrAnalyzerContext): FunctionOrigins {
+	/* asking for any dependency mounts the databases */
+	ctx.deps.getDependency(name);
+	const sigDb = ctx.deps.signatures();
+	const exporting = sigDb.packagesExporting(name).filter(p => candidates?.includes(p) ?? true);
+	return {
+		name,
+		packages: [...exporting.filter(p => isBaseRPackage(p)), ...exporting.filter(p => !isBaseRPackage(p))].map(pkg => {
+			const id = Identifier.make(name, pkg);
+			const fn = sigDb.functionOf(id) ?? sigDb.rawFunctionOf(id);
+			return { package: pkg, exported: fn?.exported ?? true, parameters: fn?.signature.map(p => p.name), file: fn?.file, line: fn?.line };
+		}),
+		builtin: builtinModelsOf(name, ctx)
+	};
 }

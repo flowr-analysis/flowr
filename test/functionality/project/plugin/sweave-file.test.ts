@@ -19,6 +19,8 @@ describe('sweave file', () => {
 			['Named Block',     '<<test>>=',             { name: 'test', eval: undefined }],
 			['Eval True',       '<<eval=TRUE>>=',        { name: undefined, eval: true  }],
 			['Eval False',      '<<eval=FALSE>>=',       { name: undefined, eval: false }],
+			['Eval F',          '<<eval=F>>=',           { name: undefined, eval: false }],
+			['Named by label',  '<<echo=T, label=test>>=', { name: 'test', eval: undefined }],
 			['Eval With Name',  '<<test, eval=FALSE>>=', { name: 'test', eval: false }],
 		] satisfies [string, string, SweaveBlockOptions | undefined][])('$0', (_, line, expected) => {
 			label(line, ['file:rnw'], ['other']);

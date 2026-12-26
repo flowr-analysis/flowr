@@ -23,6 +23,19 @@ describe('Taint Analysis Randomness', () => {
 		testRandomness('is.matrix type check is Deterministic', 'x <- is.matrix(y)', { '1@x': Deterministic });
 	});
 
+	describe('Condition handlers', () => {
+		testRandomness('the block may yield the result', 'x <- tryCatch(runif(1), error = function(e) seq_len(3))', { '1@x': Top });
+		testRandomness('all results agree', 'x <- tryCatch(seq_len(2), error = function(e) seq_len(3))', { '1@x': Deterministic });
+		testRandomness('only the handler yields the result of a failing block', 'x <- tryCatch(stop("a"), error = function(e) runif(1))', { '1@x': Random });
+		testRandomness('a calling handler yields no result', 'x <- withCallingHandlers(runif(1), warning = function(e) seq_len(3))', { '1@x': Random });
+		testRandomness('a handler may not run', 'x <- runif(1)\ntryCatch(foo(), error = function(e) x <<- seq_len(3))\ny <- x', { '3@y': Top });
+	});
+
+	describe('Definitions in called functions', () => {
+		testRandomness('a function may overwrite the value', 'x <- runif(1)\nf <- function() x <<- seq_len(3)\nif(u) f()\ny <- x', { '4@y': Top });
+		testRandomness('either outer definition is read', 'if(u) x <- runif(1) else x <- seq_len(3)\nf <- function() x\ny <- f()', { '3@y': Top });
+	});
+
 	describe('Random sources', () => {
 		testRandomness('runif is Random', 'x <- runif(5)', { '1@x': Random });
 		testRandomness('rnorm is Random', 'x <- rnorm(10)', { '1@x': Random });
@@ -93,6 +106,62 @@ describe('Taint Analysis Randomness', () => {
 		{ '3@y': Random });
 		testRandomness('randomness generated inside a sapply closure propagates to the result', 'y <- sapply(1:5, function(i) runif(1))', { '1@y': Random });
 		testRandomness('randomness generated inside a lapply closure propagates to the result', 'y <- lapply(1:5, function(i) rnorm(1))', { '1@y': Random });
+		for(const call of ['sapply(1:3, g)', 'lapply(X = 1:3, FUN = g)', 'vapply(1:3, g, numeric(1))', 'Map(g, 1:3)', 'do.call(g, list(1))', 'do.call("g", list(1))', 'purrr::map(1:3, g)']) {
+			testRandomness(`randomness generated in a function handed over by name in ${call}`, `
+				g <- function(i) { rnorm(1) }
+				y <- ${call}`,
+			{ '2@y': Random });
+		}
+		for(const [call, taint] of [
+			['sapply(rnorm(3), sqrt)', Random],
+			['sapply(seq_len(3), sqrt)', Deterministic],
+			['sapply(seq_len(3), runif)', Random],
+			['lapply(rnorm(3), sqrt)', Random],
+			['vapply(rnorm(3), sqrt, numeric(1))', Random],
+			['Map("+", seq_len(3), rnorm(3))', Random],
+			['mapply(sqrt, rnorm(3))', Random],
+			['Reduce("+", rnorm(3))', Random],
+			['Reduce("+", seq_len(3))', Deterministic],
+			['Reduce(function(a, b) seq_len(1), seq_len(3))', Deterministic],
+			['Reduce(function(a, b) seq_len(1), rnorm(u))', Top],
+			['purrr::map(rnorm(3), sqrt)', Random],
+			['Filter(function(x) TRUE, rnorm(3))', Random],
+			['Filter(is.numeric, rnorm(3))', Random],
+			['Filter(unknown_fn, seq_len(3))', Deterministic],
+			['Find(is.numeric, rnorm(3))', Random],
+			['Find(is.null, seq_len(3), nomatch = runif(1))', Top],
+			['Position(function(x) TRUE, rnorm(3))', Top],
+			['sapply(1:3, unknown_fn)', Top],
+			['sapply(rnorm(3), unknown_fn)', Top],
+			['do.call(unknown_fn, list(rnorm(3)))', Top],
+			['sapply(rnorm(3), length)', Top],
+			['lapply(X = rnorm(3), FUN = paste0, "a")', Random],
+			['mapply("+", seq_len(3), MoreArgs = list(runif(1)))', Random],
+			['lapply(X = rnorm(3), FUN = sqrt)', Random],
+			['lapply(FUN = sqrt, X = seq_len(3))', Deterministic],
+			['sapply(rnorm(3), round, digits = 2)', Random],
+			['do.call(sqrt, list(rnorm(3)))', Random],
+			['do.call(what = "sqrt", args = list(seq_len(3)))', Deterministic],
+			['do.call(sqrt, c(list(rnorm(3))))', Top],
+			['do.call(sqrt, seq_len(3))', Top],
+			['do.call(sqrt, u)', Top],
+		] as const) {
+			testRandomness(`a function applied to data in ${call}`, `x <- ${call}`, { '1@x': taint });
+		}
+		testRandomness('the data of an applying call is handed on without its name', `
+				f <- function(a, X) a
+				x <- lapply(X = rnorm(3), FUN = f)`,
+		{ '2@x': Random });
+		testRandomness('a method a built-in may dispatch to does not replace the built-in', `
+				round.i <- function(cols) { gsub("a", "b", cols) }
+				x <- rnorm(3, u)`,
+		{ '2@x': Random });
+		testRandomness('a loop in a function starts anew for every call', `
+				f <- function(n) { b <- rnorm(n); for(i in 1:3) { b <- b + 1 }; b }
+				x <- f(3)
+				y <- f(3)
+				z <- f(3)`,
+		{ '2@x': Random, '3@y': Random, '4@z': Random });
 	});
 
 	describe('Sinks (Writes/Graphics + Value data argument from default-builtin-config)', () => {

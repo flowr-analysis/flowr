@@ -10,7 +10,6 @@ import type { KnownParser } from '../../r-bridge/parser';
 
 export interface ServerMessageDescription {
 	readonly title:                  string
-	readonly type:                   'request' | 'response'
 	readonly mermaidSequenceDiagram: string
 	readonly shortDescription:       string
 	readonly definitionPath:         string
@@ -38,9 +37,7 @@ export async function printServerMessages(treeSitter: KnownParser): Promise<stri
 
 /** Executes the given function within a server context. */
 export async function inServerContext<T>(shell: KnownParser, fn: (socket: FakeSocket, server: FakeServer) => Promise<T> | T): Promise<T> {
-	return withSocket(shell, async(socket, server) => {
-		return fn(socket, server);
-	})();
+	return withSocket(shell, async(socket, server) => fn(socket, server))();
 }
 
 interface ResponseMessageInPingPong {
@@ -82,13 +79,7 @@ ${jsonWithLimit(msg)}
 }
 
 function getDescriptionForMessage(msg: IdMessageBase, description?: string | ((msg: IdMessageBase) => string)): string {
-	if(description === undefined) {
-		return '';
-	} else if(typeof description === 'function') {
-		return description(msg);
-	} else {
-		return description ?? '';
-	}
+	return typeof description === 'function' ? description(msg) : description ?? '';
 }
 
 function explainPingPong(

@@ -134,8 +134,8 @@ describe('Custom Environment Tracking', withTreeSitter(shell => {
 			'e <- new.env()\nflag <- sample(c(TRUE, FALSE), 1)\nif (flag) {\n  assign("x", 1, envir=e)\n} else {\n  assign("x", 2, envir=e)\n}\nx',
 			emptyGraph()
 				.defineVariable('1@e', 'e')
-				.use('4@e').reads('4@e', '1@e')
-				.use('6@e').reads('6@e', '1@e')
+				.use('4@e', 'e', { cds: [{ id: '3@if', when: true }] }).reads('4@e', '1@e')
+				.use('6@e', 'e', { cds: [{ id: '3@if', when: false }] }).reads('6@e', '1@e')
 				.use('8@x'),
 			{
 				expectIsSubgraph:      true,
@@ -150,8 +150,8 @@ describe('Custom Environment Tracking', withTreeSitter(shell => {
 			emptyGraph()
 				.defineVariable('1@e1', 'e1')
 				.defineVariable('2@e2', 'e2')
-				.use('5@e1').reads('5@e1', '1@e1')
-				.use('7@e2').reads('7@e2', '2@e2')
+				.use('5@e1', 'e1', { cds: [{ id: '4@if', when: true }] }).reads('5@e1', '1@e1')
+				.use('7@e2', 'e2', { cds: [{ id: '4@if', when: false }] }).reads('7@e2', '2@e2')
 				.use('9@e1').reads('9@e1', '1@e1'),
 			{ expectIsSubgraph: true, resolveIdsAsCriterion: true }
 		);
@@ -588,7 +588,7 @@ describe('Custom Environment Tracking', withTreeSitter(shell => {
 				.use('4@cfg').reads('4@cfg', '1@cfg')
 				.use('5@cfg').reads('5@cfg', '1@cfg')
 				.reads(getName('5@get'), '2@"threshold"')
-				.use('7@cfg').reads('7@cfg', '1@cfg')
+				.use('7@cfg', 'cfg', { cds: [{ id: '6@if', when: true }] }).reads('7@cfg', '1@cfg')
 				.use('9@cfg').reads('9@cfg', '1@cfg')
 				.use('10@cfg').reads('10@cfg', '1@cfg')
 				.reads(getName('10@get'), '3@"n_iter"')),
@@ -646,8 +646,8 @@ describe('Custom Environment Tracking', withTreeSitter(shell => {
 				.reads(getName('6@get'), '4@"n"')
 				.defineVariable('6@n_val', 'n_val')
 				.use('7@n_val').reads('7@n_val', '6@n_val')
-				.use('8@results').reads('8@results', '1@results')
-				.use('10@results').reads('10@results', '1@results')
+				.use('8@results', 'results', { cds: [{ id: '7@if', when: true }] }).reads('8@results', '1@results')
+				.use('10@results', 'results', { cds: [{ id: '7@if', when: false }] }).reads('10@results', '1@results')
 				.use('12@results').reads('12@results', '1@results')),
 			{ expectIsSubgraph: true, resolveIdsAsCriterion: true }
 		);

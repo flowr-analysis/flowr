@@ -138,7 +138,7 @@ export async function cellDependencies(analyzer: FlowrAnalysisProvider): Promise
 
 /** Whether a file another file of the project sources names `path`, so it runs as part of that file. */
 export const sourcedFile = (path: string, sources: readonly DependencyInfo[]) => sources.some(s => {
-	return typeof s.value === 'string' && s.value !== '' && path.endsWith(s.value) && !path.endsWith(`${s.value}/`);
+	return typeof s.value === 'string' && s.value !== '' && (path === s.value || path.endsWith(`/${s.value}`) || path.endsWith(`\\${s.value}`));
 });
 
 /** the text of a file as written, the raw text of a notebook rather than the R code flowR reads from it */

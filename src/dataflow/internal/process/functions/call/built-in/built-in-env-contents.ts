@@ -1,11 +1,11 @@
+import { MatchArgs } from '../../../../../graph/match-args';
 import type { DataflowProcessorInformation } from '../../../../../processor';
 import type { DataflowInformation } from '../../../../../info';
 import { processKnownFunctionCall } from '../known-call-handling';
 import type { ParentInformation } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import {
 	type PotentiallyEmptyRArgument,
-	RFunctionCall,
-	EmptyArgument
+	RFunctionCall
 } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
@@ -51,26 +51,28 @@ export function processEnvContents<OtherInfo>(
 	return result;
 }
 
-function listLiteralOf<OtherInfo>(
+/** Collects in `literals` every `list(...)` call `node` may stand for, and returns whether these are all it may be. */
+function collectListLiterals<OtherInfo>(
 	node: RNode<OtherInfo & ParentInformation> | undefined,
-	data: DataflowProcessorInformation<OtherInfo & ParentInformation>
-): RFunctionCall<OtherInfo & ParentInformation> | undefined {
+	data: DataflowProcessorInformation<OtherInfo & ParentInformation>,
+	literals: Set<RFunctionCall<OtherInfo & ParentInformation>>,
+	seen: Set<NodeId> = new Set()
+): boolean {
 	if(RFunctionCall.isNamed(node, 'list')
 		&& Resolve.isBuiltIn(node.functionName.content, data.environment, ReferenceType.Function)) {
-		return node;
+		literals.add(node);
+		return true;
 	}
-	if(!RSymbol.is(node)) {
-		return undefined;
+	if(!RSymbol.is(node) || seen.has(node.info.id)) {
+		return false;
 	}
-	for(const def of Resolve.byNameAndType(node.content, data.environment, ReferenceType.Variable) ?? []) {
-		for(const value of (def as InGraphIdentifierDefinition).value ?? []) {
-			const literal = listLiteralOf(data.completeAst.idMap.get(value), data);
-			if(literal !== undefined) {
-				return literal;
-			}
-		}
+	seen.add(node.info.id);
+	const values = (Resolve.byNameAndType(node.content, data.environment, ReferenceType.Variable) ?? []).map(def => (def as InGraphIdentifierDefinition).value ?? []);
+	let complete = values.length > 0 && values.every(v => v.length > 0);
+	for(const value of values.flat()) {
+		complete = collectListLiterals(data.completeAst.idMap.get(value), data, literals, seen) && complete;
 	}
-	return undefined;
+	return complete;
 }
 
 /**
@@ -91,26 +93,31 @@ export function processListToEnv<OtherInfo>(
 		return result;
 	}
 
-	const first = args.length >= 1 && args[0] !== EmptyArgument ? RArgument.valueOf(args[0]) : undefined;
-	const literal = listLiteralOf(first, data);
-	if(literal === undefined) {
+	const literals = new Set<RFunctionCall<OtherInfo & ParentInformation>>();
+	const given = RArgument.valueOf(MatchArgs.toNames<OtherInfo & ParentInformation>(args, config.sig?.map(([formal]) => formal) ?? ['x']).get('x'));
+	const complete = collectListLiterals(given, data, literals);
+	if(!complete) {
 		handleUnknownSideEffect(result.graph, result.environment, rootId);
 		noteUnknownMethods(result.environment, rootId);
+	}
+	if(literals.size === 0) {
 		return result;
 	}
+	/* with several lists it may be, none of the names is surely bound */
+	const cds = complete && literals.size === 1 ? data.cds : [...data.cds ?? [], { id: rootId, when: true }];
 
 	const written: NamedInGraphIdentifierDefinition[] = [];
-	for(const arg of literal.arguments) {
+	for(const arg of literals.values().flatMap(l => l.arguments)) {
 		if(RArgument.isEmpty(arg) || arg.name === undefined || arg.value === undefined) {
 			continue;
 		}
-		const definition: NamedInGraphIdentifierDefinition = { type: ReferenceType.Variable, name: arg.name.content, nodeId: arg.info.id, definedAt: rootId, cds: data.cds };
+		const definition: NamedInGraphIdentifierDefinition = { type: ReferenceType.Variable, name: arg.name.content, nodeId: arg.info.id, definedAt: rootId, cds };
 		written.push(definition);
 		/* the element is a definition of its name, as the target of `assign` is, also where it is piped in from a graph of its own, which the pipe merges */
 		if(result.graph.hasVertex(arg.info.id)) {
 			result.graph.setDefinitionOfVertex(definition, [arg.value.info.id]);
 		} else {
-			result.graph.addVertex({ tag: VertexType.VariableDefinition, id: arg.info.id, cds: data.cds, source: [arg.value.info.id] }, undefined, false);
+			result.graph.addVertex({ tag: VertexType.VariableDefinition, id: arg.info.id, cds, source: [arg.value.info.id] }, undefined, false);
 		}
 		result.graph.addEdge(arg.info.id, arg.value.info.id, EdgeType.DefinedBy);
 		result.graph.addEdge(arg.info.id, rootId, EdgeType.DefinedBy);

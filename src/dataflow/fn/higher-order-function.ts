@@ -6,8 +6,8 @@
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { isReferenceType, ReferenceType } from '../environments/identifier';
 import type { DataflowGraph } from '../graph/graph';
-import { type DataflowGraphVertexArgument, type DataflowGraphVertexFunctionDefinition, DfgVertex } from '../graph/vertex';
-import { isNotUndefined } from '../../util/assert';
+import { type DataflowGraphVertexFunctionDefinition, type DataflowGraphVertexInfo, DfgVertex } from '../graph/vertex';
+import { Dataflow } from '../graph/df-helper';
 import { DfEdge, EdgeType } from '../graph/edge';
 import { NodeValue } from '../eval/resolve/node-value';
 import { VariableResolve } from '../../config';
@@ -19,26 +19,10 @@ import { ReachSummaries } from '../../util/fixpoint';
 import { ArgProp } from '../environments/built-in-props';
 
 function isAnyReturnAFunction(def: DataflowGraphVertexFunctionDefinition, graph: DataflowGraph): boolean {
-	const workingQueue: DataflowGraphVertexArgument[] = def.exitPoints.map(d => graph.getVertex(d.nodeId)).filter(isNotUndefined);
-	const seen = new Set<NodeId>();
-	for(let current = workingQueue.pop(); current !== undefined; current = workingQueue.pop()) {
-		if(seen.has(current.id)) {
-			continue;
-		}
-		seen.add(current.id);
-		if(DfgVertex.isFunctionDefinition(current)) {
-			return true;
-		}
-		/* a call hands back what its callee returns, never the callee; a returned name is followed to what it holds */
-		const follow = DfgVertex.isFunctionCall(current) ? EdgeType.Returns : EdgeType.Returns | EdgeType.Reads | EdgeType.DefinedBy;
-		for(const [t, e] of graph.edgesFrom(current.id)) {
-			const v = DfEdge.includesType(e, follow) && !NodeId.isBuiltIn(t) ? graph.getVertex(t) : undefined;
-			if(v) {
-				workingQueue.push(v);
-			}
-		}
-	}
-	return false;
+	/* a call hands back what its callee returns, never the callee; a returned name is followed to what it holds */
+	const follow = (v: DataflowGraphVertexInfo) => DfgVertex.isFunctionCall(v) ? EdgeType.Returns : EdgeType.Returns | EdgeType.Reads | EdgeType.DefinedBy;
+	const isDefinition = (id: NodeId) => DfgVertex.isFunctionDefinition(graph.getVertex(id));
+	return Dataflow.reachable(graph, def.exitPoints.map(d => d.nodeId), { follow, stopAt: isDefinition }).values().some(isDefinition);
 }
 
 /** Whether the argument hands over a built-in function (`f(print)`) rather than calling one (`lapply(1:3, f)`, which hands over its result). */
@@ -57,23 +41,7 @@ function readsBuiltInFunction(id: NodeId, graph: DataflowGraph, ctx: ReadOnlyFlo
 
 /** The definitions the given node can hand over, to tell an argument being the definition under inspection from one holding another. */
 export function definitionsBehind(id: NodeId, graph: DataflowGraph): ReadonlySet<NodeId> {
-	const found = new Set<NodeId>();
-	const seen = new Set<NodeId>();
-	const workingQueue: NodeId[] = [id];
-	for(let current = workingQueue.pop(); current !== undefined; current = workingQueue.pop()) {
-		if(seen.has(current) || NodeId.isBuiltIn(current)) {
-			continue;
-		}
-		seen.add(current);
-		const vertex = graph.getVertex(current);
-		if(DfgVertex.isFunctionDefinition(vertex)) {
-			found.add(current);
-			continue;
-		}
-		/* what a call reads beyond its arguments (state it depends on, writes it follows) is no value it hands back */
-		workingQueue.push(...behindSuccessors(current, graph));
-	}
-	return found;
+	return new DefinitionsBehind(graph, Infinity).of(id);
 }
 
 /** The edges {@link definitionsBehind} follows out of `current`, a vertex that is no function definition. */
@@ -137,9 +105,8 @@ export interface ArgumentFacts {
 	carriesFunction?: boolean
 }
 
-function inspectCallSitesArgumentsFns(def: DataflowGraphVertexFunctionDefinition, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext, invertedGraph?: DataflowGraph, facts?: Map<NodeId, ArgumentFacts>, behind?: DefinitionsBehind): boolean {
-	const callSites = invertedGraph?.outgoingEdges(def.id) ?? graph.ingoingEdges(def.id);
-	for(const [callerId, e] of callSites ?? []) {
+function inspectCallSitesArgumentsFns(def: DataflowGraphVertexFunctionDefinition, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext, facts?: Map<NodeId, ArgumentFacts>, behind?: DefinitionsBehind): boolean {
+	for(const [callerId, e] of graph.edgesTo(def.id)) {
 		if(!DfEdge.includesType(e, EdgeType.Calls)) {
 			continue;
 		}
@@ -182,8 +149,6 @@ function callsAFormal(id: NodeId, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyz
 export interface HigherOrderFunctionsOptions {
 	/** how to ask what a built-in states, and to resolve the value an argument carries */
 	readonly ctx:                ReadOnlyFlowrAnalyzerContext
-	/** the graph with edges reversed, to speed up repeat queries over the same call sites */
-	readonly invertedGraph?:     DataflowGraph
 	/** what is known about the arguments, to share between the definitions asked about in one go; a call site reaching several of them resolves its arguments once */
 	readonly argumentFacts?:     Map<NodeId, ArgumentFacts>
 	/** the definitions behind each argument, worked out once for the whole graph (see {@link DefinitionsBehind}) */
@@ -195,11 +160,11 @@ export interface HigherOrderFunctionsOptions {
  * formals as a function. `function(x) x` alone is not higher-order.
  * @useInstead {@link FunctionSemantics.isHigherOrder}
  */
-export function isHigherOrder(this: void, id: NodeId, graph: DataflowGraph, { ctx, invertedGraph, argumentFacts, definitionsBehind: behind }: HigherOrderFunctionsOptions): boolean {
+export function isHigherOrder(this: void, id: NodeId, graph: DataflowGraph, { ctx, argumentFacts, definitionsBehind: behind }: HigherOrderFunctionsOptions): boolean {
 	const vert = graph.getVertex(id);
 	if(!DfgVertex.isFunctionDefinition(vert)) {
 		return false;
 	}
-	return isAnyReturnAFunction(vert, graph) || callsAFormal(id, graph, ctx) || inspectCallSitesArgumentsFns(vert, graph, ctx, invertedGraph, argumentFacts, behind);
+	return isAnyReturnAFunction(vert, graph) || callsAFormal(id, graph, ctx) || inspectCallSitesArgumentsFns(vert, graph, ctx, argumentFacts, behind);
 }
 

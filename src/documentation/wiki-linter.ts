@@ -6,7 +6,7 @@ import { codeBlock } from './doc-util/doc-code';
 import { showQuery } from './doc-util/doc-query';
 import { getReplCommand } from './doc-util/doc-cli-option';
 import { fileProtocol } from '../r-bridge/retriever';
-import { type TypeElementInSource, type TypeReport, getDocumentationForType, getTypesFromFolder, mermaidHide, shortLink, shortLinkFile } from './doc-util/doc-types';
+import { type TypeElementInSource, type TypeReport, getDocumentationForType, getTypesFromFolder, shortLink, shortLinkFile } from './doc-util/doc-types';
 import path from 'path';
 import { block, section } from './doc-util/doc-structure';
 import { LintingRuleTag } from '../linter/linter-tags';
@@ -286,6 +286,10 @@ server <- function(input, output, session) {
 	},
 	'project-entry-point': {
 		example: { code: 'print(total)', files: { 'R/setup.R': 'total <- 1 + 2' }, requests: ['R/setup.R'] }
+	},
+	'package-version': {
+		example: 'library(dplyr)\nall_equal(first, second)',
+		config:  { excludePackages: [{ name: 'dplyr', relation: '>=', version: '1.1.0', functions: ['all_equal'] }] }
 	}
 };
 
@@ -307,8 +311,7 @@ function rulesOverview(info: TypeElementInSource[]): string {
 		const finds = rule.description.split(/\.\s+(?=[A-Z`])/)[0].replace(/^Finds /, '').replace(/\.$/, '');
 		const badges = sortedTags(rule.tags as readonly LintingRuleTag[]).filter(t => !RuleKinds.some(([k]) => k === t)).map(t => makeTagBadge(t, info));
 		/* the steps are text, a badge naming them grows with them and squeezes the others */
-		const step = (n: number) => `[${n}](${ConformancePage}#cmd-check-${n})`;
-		const steps = cmdCheckRuns(name).map(r => r.from === r.to ? step(r.from) : `${step(r.from)}–${step(r.to)}`).join(', ');
+		const steps = cmdCheckRuns(name, n => `[${n}](${ConformancePage}#cmd-check-${n})`);
 		return `| [${rule.name}](${FlowrWikiBaseRef}/${encodeURIComponent(getPageNameForLintingRule(name))}) ` +
 			   `| ${makeRuleVersion(rule.version, info)} ` +
 			   `| ${finds.replaceAll('|', '\\|')}${steps === '' ? '' : `<br><sub>R CMD check ${steps}</sub>`} ` +
@@ -402,8 +405,8 @@ const ConformanceSymbol: Readonly<Record<ConformanceLevel, string>> = {
 	[ConformanceLevel.Partial]: '🔶'
 };
 
-/** the R CMD check steps a rule covers, consecutive steps joined into one run */
-function cmdCheckRuns(name: LintingRuleNames): { from: number, to: number }[] {
+/** the R CMD check steps a rule covers as `step` shows them, consecutive steps joined into one run */
+function cmdCheckRuns(name: LintingRuleNames, step: (n: number) => string): string {
 	const runs: { from: number, to: number }[] = [];
 	for(const e of numberedConformance().filter(e => e.rules.includes(name))) {
 		const last = runs.at(-1);
@@ -413,12 +416,12 @@ function cmdCheckRuns(name: LintingRuleNames): { from: number, to: number }[] {
 			runs.push({ from: e.number, to: e.number });
 		}
 	}
-	return runs;
+	return runs.map(r => r.from === r.to ? step(r.from) : `${step(r.from)}–${step(r.to)}`).join(', ');
 }
 
 /** the cmd-check badge, naming the R CMD check steps the rule covers */
 function cmdCheckBadge(name: LintingRuleNames, info: TypeElementInSource[]): string {
-	const steps = cmdCheckRuns(name).map(r => r.from === r.to ? `${r.from}` : `${r.from}–${r.to}`).join(', ');
+	const steps = cmdCheckRuns(name, String);
 	return steps === '' ? makeTagBadge(LintingRuleTag.CmdCheck, info) : makeTagBadge(LintingRuleTag.CmdCheck, info, steps, `${ConformancePage}`);
 }
 
@@ -563,7 +566,7 @@ ${numberedConformance().filter(e => e.area === area).map(e =>
 /** Maps file-names to their content, the 'main' file is named 'main' */
 async function getTexts(parser: KnownParser, ctx: GeneralDocContext): Promise<Record<string, string> & { main: string }> {
 	/* all of src, as the configuration of a rule may extend a type from elsewhere, like the code clones rule does */
-	const tagTypes = getTypesFromFolder({ rootFolder: path.resolve('./src/'), inlineTypes: mermaidHide });
+	const tagTypes = getTypesFromFolder({ rootFolder: path.resolve('./src/') });
 
 	return {
 		'main':                                           await getTextMainPage(parser, tagTypes, ctx),

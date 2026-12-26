@@ -8,7 +8,7 @@ import { guard } from '../../../util/assert';
 import { uniqueArray } from '../../../util/collections/arrays';
 import type { BuiltInIdentifierConstant } from '../../environments/built-in';
 import type { Environment, IEnvironment, REnvironmentInformation } from '../../environments/environment';
-import { type BrandedIdentifier, Identifier, type IdentifierDefinition, ReferenceType } from '../../environments/identifier';
+import { type BrandedIdentifier, Identifier, type IdentifierDefinition, type InGraphIdentifierDefinition, ReferenceType } from '../../environments/identifier';
 import { DfEdge, EdgeType } from '../../graph/edge';
 import { RForLoop } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-for-loop';
 import { RWhileLoop } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-while-loop';
@@ -19,6 +19,7 @@ import { RNext } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-next';
 import { ControlDependency } from '../../info';
 import type { DataflowGraph } from '../../graph/graph';
 import { RParameter } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-parameter';
+import { CodeBindings } from './code-bindings';
 import { onReplacementOperator, type ReplacementOperatorHandlerArgs } from '../../graph/unknown-replacement';
 import { onUnknownSideEffect } from '../../graph/unknown-side-effect';
 import { type DataflowGraphVertexFunctionCall, DfgVertex, VertexType } from '../../graph/vertex';
@@ -56,31 +57,31 @@ const AliasHandler = {
 
 export interface ResolveInfo {
 	/** The current environment used for name resolution */
-	environment?:  REnvironmentInformation;
+	environment?: REnvironmentInformation;
 	/** The id map to resolve the node if given as an id */
-	idMap?:        AstIdMap;
+	idMap?:       AstIdMap;
 	/** The graph to resolve in */
-	graph?:        DataflowGraph;
+	graph?:       DataflowGraph;
 	/** Whether to track variables */
-	full?:         boolean;
+	full?:        boolean;
 	/** Variable resolve mode */
-	resolve?:      VariableResolve;
+	resolve?:     VariableResolve;
 	/** Context used for resolving */
-	ctx:           ReadOnlyFlowrAnalyzerContext;
+	ctx:          ReadOnlyFlowrAnalyzerContext;
 	/** If set, the ids that should not be considered during resolution (=&gt; top) */
-	blocked?:      Set<VisitKey>;
+	blocked?:     Set<VisitKey>;
 	/** If set, resolves the parameters of the functions it names for one of their calls only, see {@link CallContext} */
-	callContext?:  CallContext;
+	callContext?: CallContext;
 	/** The frames of calls the node is resolved in, innermost last, see {@link CallFrame} */
-	frames?:       readonly CallFrame[];
+	frames?:      readonly CallFrame[];
 	/** The iterations of loops the node is resolved in, innermost last, see {@link LoopIteration} */
-	iterations?:   readonly LoopIteration[];
-	/** What the replacements one resolution walks hold, see {@link ReplacedValues} */
-	replacements?: ReplacedValues;
+	iterations?:  readonly LoopIteration[];
+	/** What one resolution has walked already, see {@link WalkedValues} */
+	walked?:      WalkedValues;
 }
 
-/** What each replacement (`l$a <- v`) holds in a run of a loop and frame, for the one resolution that walks it: its value in run `k` is asked for by run `k + 1` both for the old value and for the value it assigns (`l$a <- l$a + 1`), which would otherwise walk the earlier runs over and over. */
-export type ReplacedValues = Map<string, Value | undefined>;
+/** Values of replacements and names per loop run and frame, without which `x <- if(x > 0) x - 1 else x + 1` walks earlier runs again and again. */
+export type WalkedValues = Map<string, Value | undefined>;
 
 /** The `k`-th run of the body of the loop at `loop` (a `for`, `while`, or `repeat`), out of a number of runs the value walk knows. */
 export interface LoopIteration {
@@ -198,8 +199,9 @@ export function getAliases(sourceIds: readonly NodeId[], dataflow: DataflowGraph
  * Evaluates the value of a node in the set domain.
  * @useInstead {@link Resolve.toValue}
  */
-export function resolveIdToValue(id: NodeId | RNodeWithParent | undefined, { environment, graph, idMap, full = true, ctx, resolve = ctx.config.solver.variables, blocked, callContext, frames, iterations, replacements }: ResolveInfo): ResolveResult {
+export function resolveIdToValue(id: NodeId | RNodeWithParent | undefined, { environment, graph, idMap, full = true, ctx, resolve = ctx.config.solver.variables, blocked, callContext, frames, iterations, walked }: ResolveInfo): ResolveResult {
 	blocked ??= new Set<VisitKey>();
+	walked ??= new Map<string, Value | undefined>();
 	if(id === undefined) {
 		return Top;
 	}
@@ -215,13 +217,23 @@ export function resolveIdToValue(id: NodeId | RNodeWithParent | undefined, { env
 	switch(node.type) {
 		case RType.Argument:
 			/* a missing argument (`f(x=)`) carries no value, and it is no symbol to resolve either */
-			return node.value ? resolveIdToValue(node.value.info.id, { environment, graph, idMap, full, resolve, ctx, blocked, callContext, frames, iterations, replacements }) : Top;
+			return node.value ? resolveIdToValue(node.value.info.id, { environment, graph, idMap, full, resolve, ctx, blocked, callContext, frames, iterations, walked }) : Top;
 		case RType.Symbol:
 			if(full) {
 				if(environment) {
 					return trackAliasInEnvironments(Identifier.toString((node as RSymbol).content), environment, { idMap, resolve, ctx, graph, blocked, callContext });
 				} else if(graph && resolve === VariableResolve.Alias) {
-					return trackAliasesInGraph(node.info.id, graph, ctx, idMap, blocked, callContext, frames, iterations, replacements);
+					/* only runs of loops repeat walks often enough to remember them */
+					const run = callContext === undefined && iterations?.length ? `${key}|${frames?.map(f => `${f.fn}@${f.call}`).join('/')}` : undefined;
+					const known = run === undefined ? undefined : walked.get(run);
+					if(known !== undefined) {
+						return known.type === 'set' && isValue(known.elements) ? setOf(known.elements) : Top;
+					}
+					const value = trackAliasesInGraph(node.info.id, graph, ctx, idMap, blocked, callContext, frames, iterations, walked);
+					if(run !== undefined) {
+						walked.set(run, value);
+					}
+					return value;
 				}
 			}
 			return Top;
@@ -233,7 +245,7 @@ export function resolveIdToValue(id: NodeId | RNodeWithParent | undefined, { env
 		case RType.ExpressionList:
 		case RType.Access:
 			return setFrom(resolveNode({
-				resolve, node, ctx, environment, graph, idMap, blocked, callContext, frames, iterations, replacements
+				resolve, node, ctx, environment, graph, idMap, blocked, callContext, frames, iterations, walked
 			}));
 		case RType.String:
 		case RType.Number:
@@ -317,18 +329,77 @@ enum ParameterDefault {
 	Unknown = 'unknown'
 }
 
-/** Forgets the tracked values of the definitions of the names `namesOf` picks in every frame of `env`, writing copies so that what shares the definitions keeps their values. */
-function clearValues(env: REnvironmentInformation, namesOf: (frame: Environment) => IteratorObject<BrandedIdentifier>): void {
-	for(let current: Environment | undefined = env.current; current !== undefined && !current.builtInEnv; current = current.writableParent) {
-		const forgotten = namesOf(current).flatMap(name => {
+type NamesOfFrame = (frame: Environment) => IteratorObject<BrandedIdentifier>;
+
+/** The definitions of the names `namesOf` picks which `change` changes, per frame of `env` from the innermost one; ends with the last frame which has any. */
+function changedDefinitions(env: REnvironmentInformation, namesOf: NamesOfFrame, change: (def: IdentifierDefinition) => IdentifierDefinition): ReadonlyMap<BrandedIdentifier, IdentifierDefinition[]>[] {
+	const frames: Map<BrandedIdentifier, IdentifierDefinition[]>[] = [];
+	for(let current = env.current; current !== undefined && !current.builtInEnv; current = current.parent) {
+		const changed = new Map<BrandedIdentifier, IdentifierDefinition[]>();
+		for(const name of namesOf(current)) {
 			const defs = current.memory.get(name);
-			return defs?.some(hasValues) ? [[name, defs.map(d => hasValues(d) ? { ...d, value: [] } : d)] as const] : [];
-		}).toArray();
-		forgotten.forEach(([name, defs]) => current.writableMemory.set(name, defs));
+			const now = defs?.map(change);
+			if(now?.some((d, at) => d !== defs?.[at])) {
+				changed.set(name, now);
+			}
+		}
+		frames.push(changed);
+	}
+	return frames.slice(0, frames.findLastIndex(f => f.size > 0) + 1);
+}
+
+/** Writes the definitions into the frames of `env`, copying what it shares with others. */
+function writeDefinitions(env: REnvironmentInformation, frames: readonly ReadonlyMap<BrandedIdentifier, IdentifierDefinition[]>[]): void {
+	let current = env.current;
+	for(const [at, definitions] of frames.entries()) {
+		current = at === 0 ? current : current.writableParent;
+		definitions.forEach((defs, name) => current.writableMemory.set(name, defs));
 	}
 }
 
-const hasValues = (def: IdentifierDefinition) => def.type !== ReferenceType.BuiltInConstant && def.type !== ReferenceType.BuiltInFunction && def.value !== undefined && def.value.length > 0;
+/** Forgets the tracked values of the definitions of the names `namesOf` picks in every frame of `env`, writing copies so that what shares the definitions keeps their values. */
+function clearValues(env: REnvironmentInformation, namesOf: NamesOfFrame): void {
+	writeDefinitions(env, changedDefinitions(env, namesOf, withoutValue));
+}
+
+const isOfProgram = (def: IdentifierDefinition): def is InGraphIdentifierDefinition => def.type !== ReferenceType.BuiltInConstant && def.type !== ReferenceType.BuiltInFunction;
+
+const withoutValue = (def: IdentifierDefinition): IdentifierDefinition => isOfProgram(def) && def.value?.length ? { ...def, value: [] } : def;
+
+/** What a loop does to tracked values, see {@link iterating}. */
+export interface Iterating {
+	/** the environment the loop runs its code in */
+	readonly within: REnvironmentInformation
+	/** the environment `left` by the loop, in which the definitions before it hold their values again */
+	readonly after:  (left: REnvironmentInformation) => REnvironmentInformation
+}
+
+/** Lets a loop run `code` in `env`: the names `code` rebinds hold another value in the next iteration, so what they held before is unknown while it runs. */
+export function iterating(env: REnvironmentInformation, code: RNodeWithParent): Iterating {
+	const names = CodeBindings.namesBoundWithin(code);
+	const before = new Map<NodeId, InGraphIdentifierDefinition['value']>();
+	const change = (of: REnvironmentInformation, to: (def: IdentifierDefinition) => IdentifierDefinition) => {
+		const changed = changedDefinitions(of, frame => frame.memory.keys().filter(name => names.has(String(name))), to);
+		if(changed.length === 0) {
+			return of;
+		}
+		const copy = { ...of, current: of.current.clone(false) };
+		writeDefinitions(copy, changed);
+		return copy;
+	};
+	const within = change(env, def => {
+		const without = withoutValue(def);
+		if(without !== def && isOfProgram(def)) {
+			before.set(def.nodeId, def.value);
+		}
+		return without;
+	});
+	return {
+		within,
+		after: left => before.size === 0 ? left : change(left, def =>
+			before.has(def.nodeId) && isOfProgram(def) && !def.value?.length ? { ...def, value: before.get(def.nodeId) } : def)
+	};
+}
 
 /** given an unknown alias, we have to clear all values in the environments */
 onUnknownSideEffect((_graph: DataflowGraph, env: REnvironmentInformation, _id: NodeId, target?: LinkTo<RegExp | string>) => {
@@ -448,7 +519,7 @@ class LoopRuns {
 		if(RForLoop.is(node) && !this.cutShort(node.body)) {
 			const values = valueSetGuard(resolveIdToValue(node.vector.info.id, { ...this.info, blocked: new Set(this.info.blocked) }))?.elements;
 			const sequence = values?.length === 1 ? values[0] : undefined;
-			runs = sequence?.type === 'vector' && isValue(sequence.elements) && sequence.elements.length <= MaxUnrolledRuns ? iteratedElements(sequence) : undefined;
+			runs = sequence?.type === 'vector' && isValue(sequence.elements) && sequence.elements.length <= MaxUnrolledRuns && sequence.elements.every(isValue) ? sequence.elements : undefined;
 		} else if(RWhileLoop.is(node) && !this.cutShort(node.body)) {
 			runs = this.runsUntil(node.condition.info.id, loop, false);
 			runs = runs === undefined ? undefined : runs - 1;
@@ -697,7 +768,7 @@ function superReplacementRepeats(id: NodeId, graph: DataflowGraph, idMap: AstIdM
 	if(fn === undefined || replacement === undefined || !Dataflow.superAssigns(graph, replacement)) {
 		return false;
 	}
-	const name = NodeId.recoverName(id, idMap);
+	const name = NodeId.recoverBareName(id, idMap);
 	const calls = Dataflow.sourcesOf(graph, fn, EdgeType.Calls);
 	const enclosingOrLoop = (n: RNodeWithParent) => RFunctionDefinition.is(n) || RLoopConstructs.is(n);
 	const outer = idMap.get(fn)?.info.parent;
@@ -791,7 +862,7 @@ function foundInFrames(vertex: DataflowGraphVertexFunctionCall, frames: readonly
 	}
 	let found: Set<NodeId> | undefined;
 	const stated = new Set<NodeId>();
-	for(const { call, found: defs } of vertex.foundOnCall) {
+	for(const [call, defs] of vertex.foundOnCall) {
 		defs.forEach(d => stated.add(d));
 		if(frames.some(f => f.call === call) || callContext?.values().some(c => c === call)) {
 			found = found === undefined ? new Set(defs) : found.intersection(new Set(defs));
@@ -856,13 +927,13 @@ function chosenArguments(id: NodeId, vertex: DataflowGraphVertexFunctionCall, in
 }
 
 /** Please use {@link resolveIdToValue} Tries to resolve the value of a node by traversing the dataflow graph */
-export function trackAliasesInGraph(id: NodeId, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext, idMap?: AstIdMap, blocked?: Set<NodeId>, callContext?: CallContext, frames: readonly CallFrame[] = [], iterations: readonly LoopIteration[] = [], replacements?: ReplacedValues): ResolveResult {
+export function trackAliasesInGraph(id: NodeId, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext, idMap?: AstIdMap, blocked?: Set<NodeId>, callContext?: CallContext, frames: readonly CallFrame[] = [], iterations: readonly LoopIteration[] = [], walked: WalkedValues = new Map()): ResolveResult {
 	if(!graph.get(id)) {
 		return Bottom;
 	}
 	idMap ??= graph.idMap;
 	guard(idMap !== undefined, 'The ID map is required to get the lineage of a node');
-	const loops = new LoopRuns(graph, idMap, { graph, idMap, ctx, callContext, frames, blocked });
+	const loops = new LoopRuns(graph, idMap, { graph, idMap, ctx, callContext, frames, blocked, walked });
 	/* a loop makes the walk below give up, yet the variable of a `for` is precisely its sequence, elementwise */
 	const sequence = iteratedSequence(id, graph, idMap);
 	if(sequence !== undefined) {
@@ -909,13 +980,13 @@ export function trackAliasesInGraph(id: NodeId, graph: DataflowGraph, ctx: ReadO
 		}
 		const old: Value[] = [];
 		for(const [target, at, runs] of sources) {
-			const value = trackAliasesInGraph(target, graph, ctx, idMap, new Set(inner), callContext, at, runs, replacements);
+			const value = trackAliasesInGraph(target, graph, ctx, idMap, new Set(inner), callContext, at, runs, walked);
 			if(!isValue(value)) {
 				return undefined;
 			}
 			old.push(...value.elements);
 		}
-		return old.length === 0 ? undefined : replacedValue(id, old, { graph, idMap, ctx, blocked: inner, callContext, frames, iterations, replacements });
+		return old.length === 0 ? undefined : replacedValue(id, old, { graph, idMap, ctx, blocked: inner, callContext, frames, iterations, walked });
 	};
 	const resultIds: NodeId[] = [];
 	/* what a read in a closure frame knows is replaced stays so for the writes it leads to */
@@ -979,7 +1050,7 @@ export function trackAliasesInGraph(id: NodeId, graph: DataflowGraph, ctx: ReadO
 		/* a replacement (`l$a <- v`) rebinds its target to what it was with a part changed, so the target holds that change applied to the old value, which the target reads */
 		if(t === VertexType.VariableDefinition && (vertex.par || idMap.get(id)?.info.role === RoleInParent.Accessed)) {
 			const key = `${id}@${iterations.map(i => `${i.loop}:${i.k}`).join('/')}|${frames.map(f => `${f.fn}@${f.call}`).join('/')}`;
-			const memo = callContext === undefined ? replacements ??= new Map<string, Value | undefined>() : undefined;
+			const memo = callContext === undefined ? walked : undefined;
 			const value = memo?.has(key) ? memo.get(key) : replacementValueAt(id, key, frames, iterations);
 			memo?.set(key, value);
 			if(value === undefined) {
@@ -1007,7 +1078,7 @@ export function trackAliasesInGraph(id: NodeId, graph: DataflowGraph, ctx: ReadO
 		const isFn = t === VertexType.FunctionCall;
 		/* an access hands back a part of what it accesses, `x[[2]]` an element of `x`, so its `Returns` edge to `x` says nothing about its value, which only the evaluation of the access knows */
 		if(isFn && RAccess.is(idMap.get(id))) {
-			if(!fold(resolveIdToValue(id, { graph, idMap, ctx, resolve: VariableResolve.Alias, blocked: new Set(blocked), callContext, frames, iterations, replacements }))) {
+			if(!fold(resolveIdToValue(id, { graph, idMap, ctx, resolve: VariableResolve.Alias, blocked: new Set(blocked), callContext, frames, iterations, walked }))) {
 				return Top;
 			}
 			continue;
@@ -1030,7 +1101,7 @@ export function trackAliasesInGraph(id: NodeId, graph: DataflowGraph, ctx: ReadO
 				}
 			}
 		} else if(isFn) {
-			const chosen = chosenArguments(id, vertex, { graph, idMap, ctx, blocked, callContext, frames, iterations });
+			const chosen = chosenArguments(id, vertex, { graph, idMap, ctx, blocked, callContext, frames, iterations, walked });
 			if(chosen === null) {
 				return Top;
 			}
@@ -1057,7 +1128,7 @@ export function trackAliasesInGraph(id: NodeId, graph: DataflowGraph, ctx: ReadO
 			if(state === ParameterDefault.Overridden) {
 				continue;
 			}
-			if(state === ParameterDefault.Unknown || !fold(resolveIdToValue(node, { graph, idMap, ctx, resolve: VariableResolve.Alias, blocked, callContext, frames, iterations, replacements }))) {
+			if(state === ParameterDefault.Unknown || !fold(resolveIdToValue(node, { graph, idMap, ctx, resolve: VariableResolve.Alias, blocked, callContext, frames, iterations, walked }))) {
 				return Top;
 			}
 			continue;

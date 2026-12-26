@@ -1,7 +1,6 @@
 import { AbstractFlowrAnalyzerContext } from './abstract-flowr-analyzer-context';
 import { type RecordedRun, recordsRuns } from '../plugins/file-plugins/files/recorded-runs';
 import { type RParseRequestFromText, type RParseRequest, type RParseRequestFromFile, isParseRequest } from '../../r-bridge/retriever';
-import { guard } from '../../util/assert';
 import type { FlowrAnalyzerLoadingOrderContext, ReadOnlyFlowrAnalyzerLoadingOrderContext } from './flowr-analyzer-loading-order-context';
 import { FlowrAnalyzerProjectDiscoveryPlugin } from '../plugins/project-discovery/flowr-analyzer-project-discovery-plugin';
 import { FlowrAnalyzerFilePlugin } from '../plugins/file-plugins/flowr-analyzer-file-plugin';
@@ -20,7 +19,6 @@ import { type SysdataObject, FlowrSysdataFile } from '../plugins/file-plugins/fi
 import type { ProjectKind } from './project-kind';
 import { classifyProjectKind, resolveClassifyOptions, type ContentReader } from './classify-project-kind';
 import type { ForkOptions } from '../flowr-analyzer';
-import type { FlowrAnalyzerContext } from './flowr-analyzer-context';
 import { type InvalidationEvent, type InvalidationEventReceiver, resetOnFullInvalidation } from '../cache/flowr-cache';
 
 const fileLog = log.getSubLogger({ name: 'flowr-analyzer-files-context' });
@@ -59,6 +57,9 @@ function wrapFile(file: string | FlowrFileProvider | RParseRequestFromFile, role
 	return typeof file === 'string' ? new FlowrTextFile(file, roles) : 'request' in file ? FlowrFile.fromRequest(file) : file;
 }
 
+/** the roles of the files that configure how every script is analyzed */
+const ProjectRoles: ReadonlySet<FileRole> = new Set([FileRole.Description, FileRole.Namespace, FileRole.Manifest, FileRole.VirtualEnv, FileRole.Data]);
+
 function emptyRoles(): RoleBasedFiles {
 	return Object.fromEntries<FlowrFileProvider[]>(Object.values(FileRole).map(k => [k, []])) as RoleBasedFiles;
 }
@@ -77,7 +78,7 @@ export interface ReadOnlyFlowrAnalyzerFilesContext {
 	 * Get all requests that have been added to this context.
 	 * @example If you want to obtain all description files, use
 	 * ```ts
-	 * getFilesByRole(SpecialFileRole.Description)
+	 * getFilesByRole(FileRole.Description)
 	 * ```
 	 */
 	getFilesByRole<Role extends FileRole>(role: Role): RoleBasedFiles[Role];
@@ -192,9 +193,14 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 	public readonly loadingOrder:      FlowrAnalyzerLoadingOrderContext;
 	/* all project files etc., this contains *all* (non-inline) files, loading orders etc. are to be handled by plugins */
 	private files:                     Map<FilePath, FlowrFileProvider> = new Map<FilePath, FlowrFileProvider>();
+	/** the files nobody added, but which were found on disk when something asked for them */
+	private readonly foundOnDisk = new Set<FlowrFileProvider>();
+	/** what is only part of the project as {@link discoverImplicitSources} found it */
+	private implicitSources = new Set<FilePath>();
+	/** set to classify the project without its {@link implicitSources} */
+	private withoutImplicit = false;
 	private inlineFiles:               FlowrFileProvider[] = [];
 	private readonly fileLoaders:      readonly FlowrAnalyzerFilePlugin[];
-	private readonly context:          FlowrAnalyzerContext;
 	/** these are all the paths of files that have been considered by the dataflow graph (even if not added) */
 	private readonly consideredFiles:  string[] = [];
 	/** User-registered project discovery plugins; if non-empty, they replace the default. */
@@ -210,13 +216,14 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 	/** cached {@link root}, fixed on first use as the ids built from it have to stay stable */
 	private rootCache:        string | undefined = undefined;
 	private rootResolved      = false;
+	/** whether a file was looked for that is not there, so that adding it later changes what was analyzed */
+	public missedFile         = false;
 	private caseIndex:        Map<string, Map<string, FilePath>> | undefined = undefined;
 	private readonly readdirCache = new Map<string, readonly string[] | undefined>();
 
-	constructor(context: FlowrAnalyzerContext, loadingOrder: FlowrAnalyzerLoadingOrderContext, plugins: readonly FlowrAnalyzerProjectDiscoveryPlugin[], fileLoaders: readonly FlowrAnalyzerFilePlugin[]) {
+	constructor(loadingOrder: FlowrAnalyzerLoadingOrderContext, plugins: readonly FlowrAnalyzerProjectDiscoveryPlugin[], fileLoaders: readonly FlowrAnalyzerFilePlugin[]) {
 		super(loadingOrder.getAttachedContext(), FlowrAnalyzerProjectDiscoveryPlugin.defaultPlugin(), []);
 		this.discoveryPlugins = plugins;
-		this.context = context;
 		this.fileLoaders = [...fileLoaders, FlowrAnalyzerFilePlugin.defaultPlugin()];
 		this.loadingOrder = loadingOrder;
 	}
@@ -234,6 +241,29 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		this.caseIndex = undefined;
 		this.readdirCache.clear();
 		this.implicitSourceDirs.clear();
+		this.implicitSources.clear();
+		this.missedFile = false;
+		this.foundOnDisk.clear();
+	}
+
+	/** Forget the files that are only known as the configuration allowed to look for them on disk. */
+	public forgetFoundOnDisk(): void {
+		this.dropFound(false);
+	}
+
+	/** Drop the files nobody added, either the implicit sources or all others. */
+	private dropFound(implicit: boolean): void {
+		for(const file of this.foundOnDisk) {
+			const key = RPath.of(file.path());
+			if(this.implicitSources.has(key) === implicit) {
+				this.forget(file);
+				this.ctx.inc.handleFileReplaced(file);
+				this.files.delete(key);
+				this.foundOnDisk.delete(file);
+			}
+		}
+		this.caseIndex = undefined;
+		this.projectKindCache = undefined;
 	}
 
 	private addRoot(root: string): void {
@@ -245,10 +275,9 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		const decoupleFiles = options?.decoupleFiles ?? false;
 
 		for(const file of source.getAllFiles()) {
-			if(decoupleFiles && file instanceof FlowrInlineTextFile) {
-				this.addFile(file.copy(), file.roles);
-			} else {
-				this.addFile(file);
+			const added = decoupleFiles && file instanceof FlowrInlineTextFile ? this.addFile(file.copy(), file.roles) : this.addFile(file);
+			if(added !== undefined && source.foundOnDisk.has(file)) {
+				this.foundOnDisk.add(added);
 			}
 		}
 
@@ -259,6 +288,7 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		this.loadingOrder.fork(source.loadingOrder);
 		this.requestedRoots = source.requestedRoots.slice();
 		this.implicitSourceDirs = new Set(source.implicitSourceDirs);
+		this.implicitSources = new Set(source.implicitSources);
 		this.rootCache = source.rootCache;
 		this.rootResolved = source.rootResolved;
 	}
@@ -278,9 +308,16 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		return root === undefined ? filePath : relativeTo(root, filePath);
 	}
 
-	/* only the content of a known file changes the file set, so revisit once we add dedicated FileAdded / FileRemoved events */
 	receive(event: InvalidationEvent): void {
 		resetOnFullInvalidation(this, event);
+		this.readdirCache.clear();
+		this.forgetConsideredFiles();
+		this.loadingOrder.requireRerun();
+		for(const file of this.files.values()) {
+			if(file.isOutdated?.()) {
+				file.invalidate();
+			}
+		}
 	}
 
 	/** Record that a file has been considered during dataflow analysis. */
@@ -321,7 +358,9 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		// the readable entry files by (lower-cased) name, plus every known file name for the coarser checks
 		const entries = new Map<string, ContentReader>();
 		const names = new Set<string>();
-		for(const f of this.getAllFiles()) {
+		const isImplicit = (p: string) => this.implicitSources.has(RPath.of(p));
+		/* what an earlier analysis found on disk must not change how the next one starts out */
+		for(const f of this.getAllFiles().filter(f => !this.foundOnDisk.has(f) || (!this.withoutImplicit && isImplicit(f.path())))) {
 			const name = path.basename(f.path()).toLowerCase();
 			names.add(name);
 			if(opts.shinyEntryFiles.has(name)) {
@@ -329,7 +368,7 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 			}
 		}
 		const pending = this.loadingOrder.getUnorderedRequests().filter(r => r.request === 'file').map(r => r.content);
-		for(const p of [...pending, ...this.consideredFiles]) {
+		for(const p of [...pending, ...this.consideredFiles].filter(p => !this.withoutImplicit || !isImplicit(p))) {
 			const name = path.basename(p).toLowerCase();
 			names.add(name);
 			if(opts.shinyEntryFiles.has(name) && !entries.has(name)) {
@@ -357,9 +396,13 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 	private addRequest(request: RAnalysisRequest): void {
 		if(request.request !== 'project') {
 			if(request.request === 'file') {
+				this.implicitSources.delete(RPath.of(request.content));
 				this.discoverImplicitSources(request.content);
 				/* registers the file with its roles now, so they do not depend on whether it was parsed yet */
-				this.resolveFile(request.content);
+				const file = this.resolveFile(request.content);
+				if(file !== undefined) {
+					this.foundOnDisk.delete(file);
+				}
 			}
 			this.loadingOrder.addRequest(request);
 			this.projectKindCache = undefined;
@@ -382,6 +425,33 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		}
 	}
 
+	/** Update the implicit sources, as the project may have become one with such sources since the requests, or may no longer be one. */
+	public updateImplicitSources(): void {
+		if(this.implicitSources.size > 0 && !this.hasImplicitSourcesByItself()) {
+			this.loadingOrder.removeRequests(r => r.request === 'file' && this.implicitSources.has(RPath.of(r.content)));
+			this.dropFound(true);
+			this.implicitSources.clear();
+			this.implicitSourceDirs.clear();
+		}
+		for(const request of this.loadingOrder.getUnorderedRequests()) {
+			if(request.request === 'file') {
+				this.discoverImplicitSources(request.content);
+			}
+		}
+	}
+
+	/** Whether the project is one with implicit sources even without those found so far. */
+	private hasImplicitSourcesByItself(): boolean {
+		this.withoutImplicit = true;
+		this.projectKindCache = undefined;
+		try {
+			return (this.ctx.config.project.implicitSources?.length ?? 0) > 0;
+		} finally {
+			this.withoutImplicit = false;
+			this.projectKindCache = undefined;
+		}
+	}
+
 	/**
 	 * A single-file request otherwise skips project discovery entirely, so a sibling `project.implicitSources`
 	 * entry (e.g. a shiny app's `s.R` next to the analyzed `t.R`) would never be found. If `implicitSources` is
@@ -392,7 +462,7 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		if(!implicit || implicit.length === 0) {
 			return;
 		}
-		const dir = path.dirname(fileContent);
+		const dir = RPath.dirname(fileContent);
 		if(this.implicitSourceDirs.has(dir)) {
 			return;
 		}
@@ -403,10 +473,21 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		const matchers = implicit.map(entry => globMatcher(entry));
 		for(const req of this.activeDiscoveryPlugins().flatMap(p => p.processor(this.ctx, { request: 'project', content: dir }))) {
 			const filePath = isParseRequest(req) ? (req.request === 'file' ? req.content : undefined) : req.path();
-			if(filePath === undefined || filePath === fileContent || !matchers.some(m => m(filePath))) {
+			if(filePath === undefined || RPath.of(filePath) === RPath.of(fileContent) || !matchers.some(m => m(filePath))) {
 				continue;
 			}
+			const key = RPath.of(filePath);
+			const known = this.files.get(key);
+			const nobodyAdded = known === undefined || this.foundOnDisk.has(known);
+			const isNew = this.implicitSources.has(key) || !(isParseRequest(req) ? this.loadingOrder.hasRequest(req) : known);
 			this.addDiscovered(req);
+			if(isNew) {
+				this.implicitSources.add(key);
+			}
+			const file = this.files.get(key);
+			if(file !== undefined && nobodyAdded) {
+				this.foundOnDisk.add(file);
+			}
 		}
 	}
 
@@ -427,16 +508,18 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		const wrapped = wrapFile(file, roles);
 		const known = wrapped.path() === FlowrFile.INLINE_PATH ? undefined : this.files.get(RPath.of(wrapped.path()));
 		if(known !== undefined) {
+			this.foundOnDisk.delete(known);
 			/* the same file on disk again only adds its roles, a provider of its own replaces the known one */
 			if(known === file || wrapped instanceof FlowrTextFile) {
 				this.addRoles(known, [...wrapped.roles ?? [], ...roles ?? []]);
 				return known;
 			}
 			this.forget(known);
+			this.ctx.inc.handleFileReplaced(known);
 			known.roles?.forEach(r => wrapped.assignRole(r));
 		}
 		const f = this.fileLoadPlugins(wrapped);
-		f.addOnInvalidate(c => this.context.analyzer?.receive(c));
+		f.addOnInvalidate(c => this.ctx.analyzer?.receive(c));
 		if(f.path() === FlowrFile.INLINE_PATH) {
 			this.inlineFiles.push(f);
 		} else {
@@ -446,6 +529,11 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		f.roles?.forEach(r => this.byRole[r].push(f as never));
 		this.projectKindCache = undefined;
 		return f;
+	}
+
+	/** Whether the file at `path` states something about the project as a whole, rather than being a script of it. */
+	public describesProject(path: string): boolean {
+		return this.getFileByPath(path)?.roles?.some(r => ProjectRoles.has(r)) ?? false;
 	}
 
 	private forget(file: FlowrFileProvider): void {
@@ -473,7 +561,9 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 	}
 
 	public hasFile(path: string): boolean {
-		return this.hasCached(path) || (this.ctx.config.project.resolveUnknownPathsOnDisk && isFileOnDisk(path));
+		const has = this.hasCached(path) || (this.ctx.config.project.resolveUnknownPathsOnDisk && isFileOnDisk(path));
+		this.missedFile ||= !has;
+		return has;
 	}
 
 	private fileIndex(): ReadonlyMap<string, ReadonlyMap<string, FilePath>> {
@@ -574,9 +664,14 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		if(this.ctx.config.project.resolveUnknownPathsOnDisk) {
 			fileLog.debug(`File ${path} not found in context, trying to load from disk.`);
 			if(isFileOnDisk(path)) {
-				return this.addFile(new FlowrTextFile(path));
+				const found = this.addFile(new FlowrTextFile(path));
+				if(found !== undefined) {
+					this.foundOnDisk.add(found);
+				}
+				return found;
 			}
 		}
+		this.missedFile = true;
 		return undefined;
 	}
 
@@ -586,7 +681,9 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 		}
 
 		const file = this.resolveFile(r.content);
-		guard(file !== undefined && file !== null, `File ${r.content} not found in context.`);
+		if(file === undefined || file === null) {
+			throw new Error(`File ${r.content} not found in context.`);
+		}
 
 		const content = file.content();
 		return { r: { request: 'text', content: typeof content === 'string' ? content : '' }, path: file.path() };

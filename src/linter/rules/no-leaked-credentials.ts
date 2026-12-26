@@ -12,7 +12,7 @@ import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RFunctionCall, EmptyArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import type { AstIdMap, ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
-import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { Identifier, type BrandedIdentifier } from '../../dataflow/environments/identifier';
 import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { Dataflow } from '../../dataflow/graph/df-helper';
@@ -82,14 +82,14 @@ interface CredentialContext {
 
 /** the name of a defined variable, with the fields of an access it is written through (`cfg$password`) */
 function definedName(node: RNode<ParentInformation>, idMap: AstIdMap): string {
-	let name = node.lexeme ?? '';
+	let name = NodeId.recoverBareName(node.info.id, idMap) ?? '';
 	for(const parent of RNode.iterateParents(node, idMap)) {
 		if(!RAccess.is(parent)) {
 			break;
 		}
 		for(const arg of parent.access) {
 			if(arg !== EmptyArgument && arg.value !== undefined) {
-				name += '$' + (RString.is(arg.value) ? arg.value.content.str : arg.value.lexeme ?? '');
+				name += '$' + (NodeId.recoverBareName(arg.value.info.id, idMap) ?? '');
 			}
 		}
 	}
@@ -119,11 +119,11 @@ class CredentialContexts {
 				}
 			}
 			if(RArgument.isNamed(current) && current !== node) {
-				found.push({ name: current.name.lexeme, anchor: current.name });
+				found.push({ name: String(Identifier.getName(current.name.content)), anchor: current.name });
 				return found;
 			} else if(RFunctionCall.is(current) && child === current.arguments.findLast(a => a !== EmptyArgument && a.name === undefined) && this.callPattern.test(name)
 				/* a secret handed by name (`key_set_with_value(service, password = ...)`) leaves the unnamed ones to say what it is for */
-				&& !current.arguments.some(a => a !== EmptyArgument && a.name !== undefined && this.namePattern.test(a.name.lexeme))) {
+				&& !current.arguments.some(a => a !== EmptyArgument && a.name !== undefined && this.namePattern.test(String(Identifier.getName(a.name.content))))) {
 				found.push({ name, anchor: current, handedTo: true });
 			}
 			if(opaque) {

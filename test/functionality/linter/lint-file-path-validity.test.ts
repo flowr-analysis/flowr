@@ -95,6 +95,16 @@ describe('flowR linter', withTreeSitter(parser => {
 		], undefined, { addFiles });
 		/* If we use a relative path that is not valid, but we create a file of such a name within the script, and ignore case, we expect the linter to not report an issue */
 		assertLinter('write before ignore case', parser, 'write.csv("hello", "FiLe-missing.csv")\nread.csv("file-missing.csv")', 'file-path-validity', [], { totalReads: 1, totalUnknown: 0, totalWritesBeforeAlways: 1, totalValid: 0 }, { addFiles });
+		assertLinter('a write that may be skipped', parser, 'if(u) write.csv(d, "a.csv")\nread.csv("a.csv")', 'file-path-validity', [
+			{ certainty: LintingResultCertainty.Uncertain, filePath: 'a.csv', loc: [2, 1, 2, 17] }
+		]);
+		for(const [name, code] of [
+			['a write skipped only if the file is there', 'f <- "a.csv"\nif(!file.exists(f)) write.csv(d, f)\nread.csv(f)'],
+			['a write in either branch', 'if(u) write.csv(d, "a.csv") else write.csv(e, "a.csv")\nread.csv("a.csv")'],
+			['a write in the branch of the read', 'if(u) {\n  write.csv(d, "a.csv")\n  read.csv("a.csv")\n}']
+		] as const) {
+			assertLinter(name, parser, code, 'file-path-validity', []);
+		}
 		/* If the code that is supposed to write the file is never executed, we expect the linter to report an issue for the missing file */
 		assertLinter('write before never', parser, 'if(FALSE) { write.csv("hello", "file-missing.csv") }\nread.csv("file-missing.csv")', 'file-path-validity', [
 			{ certainty: LintingResultCertainty.Certain, filePath: 'file-missing.csv', loc: [2, 1, 2, 28] }
@@ -148,6 +158,8 @@ describe('flowR linter', withTreeSitter(parser => {
 		/* R: "data set 'rat' not found", the namespaced call and the second data set are checked just the same */
 		assertLinterFields(parser, 'utils::data("rat")', 'file-path-validity', [{ filePath: 'data/rat' }]);
 		assertLinterFields(parser, 'data("iris", "rat")', 'file-path-validity', [{ filePath: 'data/rat' }]);
+		/* a write whose target is unknown names no file */
+		assertLinterFields(parser, 'f <- function(g) g("a")\nf(message)\nf(print)\nread.csv("missing.csv")', 'file-path-validity', [{ filePath: 'missing.csv' }]);
 		/* R: these calls create the file, so the read succeeds */
 		assertLinterFields(parser, 'file.create("o.txt")\nreadLines("o.txt")', 'file-path-validity', []);
 		assertLinterFields(parser, 'download.file("https://x.org", "o.csv")\nread.csv("o.csv")', 'file-path-validity', []);

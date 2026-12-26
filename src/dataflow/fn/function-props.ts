@@ -114,7 +114,7 @@ interface OwnProps {
 /** Whether the call only computes its value, the definitions of the program it runs aside: a pure built-in or native routine, a binding in its own frame, or steering. */
 function onlyComputes(vertex: DataflowGraphVertexFunctionCall, info: BuiltInFnInfo | undefined, state: PropsState): boolean {
 	if(DfgVertex.hasOrigin(vertex, BuiltInProcName.Assignment)) {
-		return !bindsOutside(vertex, info);
+		return !bindsOutside(vertex, info, state.graph);
 	}
 	return Steering.some(proc => DfgVertex.hasOrigin(vertex, proc)) || FunctionSemantics.call.props.hasAny(info, CallProp.Pure) || state.routineOf(vertex)?.pure === true;
 }
@@ -137,7 +137,7 @@ function propsOf(id: NodeId, state: PropsState): OwnProps {
 		const routine = state.routineOf(vertex);
 		/* a pure routine has no effect, one starting threads or forking runs concurrently */
 		const carried = filter(info, routine?.pure ? PureCarriedProps : PropagatedProps);
-		stated = join(stated, { props: (carried.props ?? 0) & (bindsOutside(vertex, info) ? ~0 : ~CallProp.Scope) | (NativeRoutines.concurrent(routine) ? CallProp.Concurrent : 0), tags: carried.tags });
+		stated = join(stated, { props: (carried.props ?? 0) & (bindsOutside(vertex, info, state.graph) ? ~0 : ~CallProp.Scope) | (NativeRoutines.concurrent(routine) ? CallProp.Concurrent : 0), tags: carried.tags });
 		if(DispatchCallees.has(Identifier.getName(vertex.name))) {
 			stated = join(stated, { props: CallProp.Generic });
 		}

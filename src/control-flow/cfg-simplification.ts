@@ -20,7 +20,7 @@ export const CfgSimplificationPasses = {
 	'unique-cf-sets':    uniqueControlFlowSets,
 	'analyze-dead-code': cfgAnalyzeDeadCode,
 	'remove-dead-code':  cfgRemoveDeadCode,
-	'to-basic-blocks':   toBasicBlocks
+	'to-basic-blocks':   convertCfgToBasicBlocks
 } as const satisfies Record<string, CfgSimplificationPass>;
 
 export type CfgSimplificationPassName = keyof typeof CfgSimplificationPasses;
@@ -68,10 +68,6 @@ function uniqueControlFlowSets(cfg: ControlFlowInformation, _info?: CfgPassInfo)
 		nexts:       uniqueArray(cfg.nexts),
 		graph:       cfg.graph
 	};
-}
-
-function toBasicBlocks(cfg: ControlFlowInformation, _info?: CfgPassInfo): ControlFlowInformation {
-	return convertCfgToBasicBlocks(cfg);
 }
 
 /**

@@ -46,6 +46,8 @@ describe('One Iteration Loop Detection', withTreeSitter(shell => {
 		checkLoop('Nested in if', 'if(u) { for(i in c(1)) { print(i) } }', '1@for', true);
 		checkLoop('Nested in if with break', 'if(u) { for(i in c(1,2)) { print(i); break } }', '1@for', true);
 
+		checkLoop('inner break leaves only the inner loop', 'for(i in 1:3) {\n repeat { break }\n print(i) }', '1@for', false);
+		checkLoop('inner return leaves the outer loop too', 'f <- function() for(i in 1:3) {\n repeat { return(1) }\n print(i) }', '1@for', true);
 		checkLoop('Nested for, inner breaks 1', 'for(i in 1:10) {\n for(j in 1:10) { break; } }', '2@for', true);
 		checkLoop('Nested for, inner breaks 2', 'for(i in 1:10) {\n for(j in 1:10) { break; } }', '1@for', false);
 

@@ -3,6 +3,7 @@ import { CellRunner } from '../project/plugins/file-plugins/files/cell-runner';
 import { AnyName, AnyValue, type CellSet, EntryNumbers, type Session, SessionKey, holdsCell, setOfCells, stateKeyOf } from './cell-states';
 import { type CellFacts, type CellIndex, type CellNeed, type CellSymbol, matches, takes } from './cell-facts-model';
 import { checkOrder, missingIn, run, wantedSymbols } from './cell-session';
+import { getOrSet } from '../util/collections/defaultmap';
 
 /** the cells that ran and the session after them, the same for two paths that lead to the same state */
 function stateKey(numbers: EntryNumbers, order: readonly CellIndex[], session: Session, moves: CellMoves): string {
@@ -82,12 +83,7 @@ export function mayComplete(facts: readonly CellFacts[], each: readonly RunsPerC
 		held.set(key, [entry]);
 	}
 	const hold = (key: string, value: Pick<CellSymbol, 'kind' | 'types' | 'plain'>) => {
-		const values = held.get(key);
-		if(values === undefined) {
-			held.set(key, [value]);
-		} else {
-			values.push(value);
-		}
+		getOrSet(held, key, () => []).push(value);
 	};
 	const skipped = (f: CellFacts) => f.cell.tolerant === true || f.cell.runner === CellRunner.Knitr && SessionKey.knitSkips.some(k => held.has(k));
 	const bound = (need: CellNeed) => {

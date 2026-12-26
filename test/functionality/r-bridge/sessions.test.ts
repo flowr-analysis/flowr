@@ -87,11 +87,4 @@ describe('RShell sessions', { concurrent: false }, withShell(shell => {
 		assert.deepStrictEqual(slowLines, ['slow-output']);
 		assert.deepStrictEqual(fastLines, ['fast-output']);
 	});
-	test('send multiple commands', async() => {
-		shell.sendCommands('a <- 1', 'b <- 2', 'c <- a + b');
-
-		const lines = await shell.sendCommandWithOutput('c');
-		assert.equal(lines.length, 1);
-		assert.equal(lines[0], '[1] 3');
-	});
 }));

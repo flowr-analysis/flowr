@@ -119,17 +119,11 @@ export interface WriteableFlowrAnalyzerGasContext extends ReadOnlyFlowrAnalyzerG
 export class FlowrAnalyzerGasContext implements WriteableFlowrAnalyzerGasContext, InvalidationEventReceiver {
 	public readonly name = 'flowr-analyzer-gas-context';
 	/** what a gas check falls back to when no operation declared a contingent of its own */
-	private readonly base:    GasScope;
+	private readonly base:   GasScope;
 	/** the contingents of the operations in flight, innermost last */
-	private readonly frames:  GasScope[] = [];
-	private readonly config:  FlowrGasConfig | undefined;
-	private readonly ctx:     FlowrAnalyzerContext;
-	private readonly plugins: readonly FlowrAnalyzerGasPlugin[];
+	private readonly frames: GasScope[] = [];
 
-	constructor(ctx: FlowrAnalyzerContext, config: FlowrGasConfig | undefined, plugins: readonly FlowrAnalyzerGasPlugin[]) {
-		this.ctx     = ctx;
-		this.config  = config;
-		this.plugins = plugins;
+	constructor(private readonly ctx: FlowrAnalyzerContext, private config: FlowrGasConfig | undefined, private readonly plugins: readonly FlowrAnalyzerGasPlugin[]) {
 		this.base    = { startTime: Date.now(), layers: [] };
 	}
 
@@ -143,6 +137,11 @@ export class FlowrAnalyzerGasContext implements WriteableFlowrAnalyzerGasContext
 	 */
 	public reset(): void {
 		this.base.startTime = Date.now();
+	}
+
+	/** Continue with other bounds. */
+	public configure(config: FlowrGasConfig | undefined): void {
+		this.config = config;
 	}
 
 	fork(_source: FlowrAnalyzerGasContext): void {}

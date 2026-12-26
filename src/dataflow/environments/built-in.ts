@@ -29,11 +29,8 @@ import type { DataflowGraph } from '../graph/graph';
 import { processLibrary, processPrefer } from '../internal/process/functions/call/built-in/built-in-library';
 import { processSourceCall } from '../internal/process/functions/call/built-in/built-in-source';
 import { processApply } from '../internal/process/functions/call/built-in/built-in-apply';
-import { processList } from '../internal/process/functions/call/built-in/built-in-list';
-import { processVector } from '../internal/process/functions/call/built-in/built-in-vector';
 import { processRm } from '../internal/process/functions/call/built-in/built-in-rm';
 import { processEvalCall } from '../internal/process/functions/call/built-in/built-in-eval';
-import { VertexType } from '../graph/vertex';
 import { handleUnknownSideEffect } from '../graph/unknown-side-effect';
 import { type AmbientCondition, withImpliedAmbient } from './ambient-effect';
 import { applyAmbientEffects, holds, markLocking, processAmbientScope } from '../internal/process/functions/call/built-in/built-in-ambient-state';
@@ -119,7 +116,7 @@ export type ConfigOfProcessor<P extends BuiltInProcName> = P extends keyof typeo
 	: unknown;
 
 /** What attaching a package export carries along of the built-in configured for its name, see {@link exportDefinition}. */
-export type AttachedBuiltIn = Pick<BuiltInIdentifierDefinition, 'name' | 'processor' | 'config' | 'evalHandler' | 'processorName'>;
+export type AttachedBuiltIn = { [P in keyof typeof BuiltInProcessorMapper]: Pick<BuiltInDefinitionOf<P>, 'name' | 'processor' | 'config' | 'evalHandler' | 'processorName'> }[keyof typeof BuiltInProcessorMapper];
 
 export interface BuiltInIdentifierConstant<T = unknown> extends IdentifierReference {
 	type:      ReferenceType.BuiltInConstant
@@ -208,7 +205,7 @@ export type BuiltInEvalHandler = (args: BuiltInEvalHandlerArgs) => Value;
 /** The position of the argument filling the first parameter: by name if one names it, else the first in order. */
 function firstParameterArgument<OtherInfo>(args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], layout: SigLayout | undefined): number {
 	return layout === undefined ? 0 : FunctionSemantics.call.signature.slots(layout,
-		args.map(a => RArgument.isEmpty(a) || a.name === undefined ? undefined : Identifier.getName(a.name.content))).indexOf(0);
+		args.map(RArgument.getName)).indexOf(0);
 }
 
 /** The symbols handed to an {@link ArgProp.Atomic} argument directly: only data works there, so `id` in `id > 2` names a variable and not a function `id` that happens to be in scope, even though `>` may dispatch on the operand's class. */
@@ -220,10 +217,11 @@ function dataArgumentSymbols<OtherInfo>(
 	if(layout === undefined || (layout.any & ArgProp.Atomic) === 0) {
 		return undefined;
 	}
+	const props = FunctionSemantics.call.signature.propsOf(layout, args.map(a => RArgument.isNamed(a) ? a.name.content : undefined));
 	let symbols: Set<NodeId> | undefined;
 	for(let i = 0; i < args.length; i++) {
 		const arg = args[i];
-		const prop = FunctionSemantics.call.signature.propAt(layout, i);
+		const prop = props[i];
 		if(RArgument.isEmpty(arg) || (prop & ArgProp.Atomic) === 0 || (prop & (ArgProp.Callee | ArgProp.Nse)) !== 0) {
 			continue;
 		}
@@ -250,7 +248,7 @@ function defaultBuiltInProcessor<OtherInfo>(
 	/* a signature states per argument what the individual options state for all of them at once */
 	const layout = sig !== undefined ? FunctionSemantics.call.signature.layout(sig) : undefined;
 	if(layout !== undefined) {
-		nse ??= (layout.any & ArgProp.Nse) !== 0 ? FunctionSemantics.call.signature.posWith(layout, args.length, ArgProp.Nse) : undefined;
+		nse ??= (layout.any & ArgProp.Nse) !== 0 ? FunctionSemantics.call.signature.posWith(layout, args.map(RArgument.getName), ArgProp.Nse) : undefined;
 	}
 	const first = firstParameterArgument(args, layout);
 	const nsePositions = nse === undefined ? undefined : new Set(nseArgumentPositions(nse, args.length, first));
@@ -296,7 +294,7 @@ function defaultBuiltInProcessor<OtherInfo>(
 	if(readAllArguments) {
 		readArguments(res.graph, rootId, processedArguments);
 	} else if(layout !== undefined && (layout.any & (ArgProp.Value | ArgProp.Shape)) !== 0) {
-		const valuePositions = FunctionSemantics.call.signature.posWith(layout, processedArguments.length, ArgProp.Value | ArgProp.Shape);
+		const valuePositions = FunctionSemantics.call.signature.posWith(layout, args.map(RArgument.getName), ArgProp.Value | ArgProp.Shape);
 		readArguments(res.graph, rootId, valuePositions.map(i => processedArguments[i]));
 	}
 	/* a function's frame handed out outlives the call, the global one stays reachable through the names anyway */
@@ -328,16 +326,7 @@ function defaultBuiltInProcessor<OtherInfo>(
 	for(const arg of args) {
 		const rhs = arg !== EmptyArgument && fnCallNames.includes(arg.name?.content as string) ? arg.value : undefined;
 		if(RString.is(rhs) || RSymbol.is(rhs)) {
-			res.graph.updateToFunctionCall({
-				tag:         VertexType.FunctionCall,
-				id:          rhs.info.id,
-				name:        RString.is(rhs) ? rhs.content.str : rhs.content,
-				args:        [],
-				environment: data.environment,
-				onlyBuiltin: false,
-				cds:         data.cds,
-				origin:      [useAsProcessor]
-			});
+			res.graph.symbolToCall(rhs.info.id, RString.is(rhs) ? rhs.content.str : rhs.content, data.environment, data.cds, [useAsProcessor]);
 		}
 	}
 
@@ -418,6 +407,11 @@ function readNamedVariables<OtherInfo>(information: DataflowInformation, args: r
 	}
 }
 
+function plainCall(origin: BuiltInProcName) {
+	return <OtherInfo>(name: RSymbol<OtherInfo & ParentInformation>, args: readonly PotentiallyEmptyRArgument<OtherInfo & ParentInformation>[], rootId: NodeId, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): DataflowInformation =>
+		processKnownFunctionCall({ name, args, rootId, data, origin }).information;
+}
+
 /** The processors that apply the configured {@link BuiltInFnInfo#ambient} access themselves, where it belongs among their steps; the others have it applied after them. */
 const PlacesAmbientItself: ReadonlySet<BuiltInProcName> = new Set([BuiltInProcName.Default, BuiltInProcName.Source]);
 
@@ -437,7 +431,7 @@ export const BuiltInProcessorMapper = {
 	[BuiltInProcName.Get]:                processGet,
 	[BuiltInProcName.IfThenElse]:         processIfThenElse,
 	[BuiltInProcName.Library]:            processLibrary,
-	[BuiltInProcName.List]:               processList,
+	[BuiltInProcName.List]:               plainCall(BuiltInProcName.List),
 	[BuiltInProcName.Load]:               processLoadCall,
 	[BuiltInProcName.Local]:              processLocal,
 	[BuiltInProcName.NamespaceAccess]:    processNamespaceAccess,
@@ -468,7 +462,7 @@ export const BuiltInProcessorMapper = {
 	[BuiltInProcName.S4Use]:              processS4Use,
 	[BuiltInProcName.StackEnv]:           processStackEnv,
 	[BuiltInProcName.With]:               processWithEnv,
-	[BuiltInProcName.Vector]:             processVector,
+	[BuiltInProcName.Vector]:             plainCall(BuiltInProcName.Vector),
 	[BuiltInProcName.WhileLoop]:          processWhileLoop,
 } as const satisfies Record<`builtin:${string}`, BuiltInIdentifierProcessorWithConfig<never>>;
 
@@ -490,11 +484,6 @@ export const BuiltInEvalHandlerMapper = {
 export type ConfigOfBuiltInMappingName<N extends keyof typeof BuiltInProcessorMapper> = Parameters<typeof BuiltInProcessorMapper[N]>[4];
 
 export type BuiltInMemory = Map<BrandedIdentifier, IdentifierDefinition[]>;
-
-/** Whether a definition registered under `namespace` belongs in the always-on built-in environment: only base and the attached base packages are on R's search path at startup without a `library()` call. */
-function attachedByDefault(namespace: BrandedNamespace | undefined): boolean {
-	return namespace === undefined || AttachedBasePackageSet.has(namespace);
-}
 
 export class BuiltIns {
 	/** Register a built-in constant (like `NULL` or `TRUE`) to the given {@link BuiltIns} */
@@ -545,26 +534,24 @@ export class BuiltIns {
 		}
 	}
 
-	/** Registers all combinations of replacements */
-	registerReplacementFunctions({ names, suffixes, assumePrimitive, config }: BuiltInReplacementDefinition): void {
+	/** Registers `f<-` for every `f` of the names, which R runs for `f(x) <<- v` as well */
+	registerReplacementFunctions({ names, assumePrimitive, config }: BuiltInReplacementDefinition): void {
 		const replacer = BuiltInProcessorMapper[BuiltInProcName.Replacement];
 		guard(replacer !== undefined, () => `Processor for ${BuiltInProcName.Replacement} is undefined!`);
-		for(const assignment of names) {
-			for(const suffix of suffixes) {
-				const effectiveName = `${Identifier.getName(assignment)}${suffix}`;
-				const id = NodeId.toBuiltIn(effectiveName);
-				const d: IdentifierDefinition[] = [{
-					type:      ReferenceType.BuiltInFunction,
-					definedAt: id,
-					processor: (name, args, rootId, data) => replacer(name, args, rootId, data, { makeMaybe: true, assignmentOperator: suffix, readIndices: config.readIndices }),
-					/* `f(x) <- v` rebinds `x`, the plain call `` `f<-`(x, v) `` above only hands back a modified copy */
-					config:    { ...config, assignmentOperator: suffix },
-					name:      assignment,
-					cds:       undefined,
-					nodeId:    id
-				}];
-				this.set(effectiveName, d, assumePrimitive, Identifier.getNamespace(assignment));
-			}
+		for(const name of names) {
+			const effectiveName: BrandedIdentifier = `${Identifier.getName(name)}<-`;
+			const id = NodeId.toBuiltIn(effectiveName);
+			const d: IdentifierDefinition[] = [{
+				type:      ReferenceType.BuiltInFunction,
+				definedAt: id,
+				processor: (name, args, rootId, data) => replacer(name, args, rootId, data, { makeMaybe: true, readIndices: config.readIndices, setsFrame: config.setsFrame }),
+				/* `f(x) <- v` rebinds `x`, the plain call `` `f<-`(x, v) `` above only hands back a modified copy */
+				config,
+				name,
+				cds:       undefined,
+				nodeId:    id
+			}];
+			this.set(effectiveName, d, assumePrimitive, Identifier.getNamespace(name));
 		}
 	}
 
@@ -590,10 +577,11 @@ export class BuiltIns {
 
 	/** Registers `definition` under `identifier`. A `namespace` R does not attach by default lands in {@link packageMemory} instead of the always-on environment. */
 	set(identifier: BrandedIdentifier, definition: IdentifierDefinition[], includeInEmptyMemory: boolean | undefined, namespace?: BrandedNamespace): void {
-		if(!attachedByDefault(namespace)) {
-			const pkg = this.packageMemory.get(namespace as BrandedNamespace) ?? new Map<BrandedIdentifier, IdentifierDefinition[]>();
+		// only base and the attached base packages are on R's search path at startup without a library() call
+		if(namespace !== undefined && !AttachedBasePackageSet.has(namespace)) {
+			const pkg = this.packageMemory.get(namespace) ?? new Map<BrandedIdentifier, IdentifierDefinition[]>();
 			pkg.set(identifier, definition);
-			this.packageMemory.set(namespace as BrandedNamespace, pkg);
+			this.packageMemory.set(namespace, pkg);
 			return;
 		}
 		this.builtInMemory.set(identifier, definition);

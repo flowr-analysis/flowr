@@ -1,3 +1,5 @@
+import { Ternary } from '../../../../../../util/logic';
+import { flagValue } from './built-in-ambient-keys';
 import type { IdentifierReference } from '../../../../../environments/identifier';
 import { bindsUnknownNames } from './built-in-expression-list';
 import { handleUnknownSideEffect } from '../../../../../graph/unknown-side-effect';
@@ -7,7 +9,7 @@ import { type DataflowProcessorInformation, processDataflowFor } from '../../../
 import { DataflowInformation } from '../../../../../info';
 import { DropPathsOption, type FlowrLaxSourcingOptions, InferWorkingDirectory } from '../../../../../../config';
 import { processKnownFunctionCall } from '../known-call-handling';
-import type { RParseRequest, RParseRequestFromText } from '../../../../../../r-bridge/retriever';
+import { requestFromInput, type RParseRequest, type RParseRequestFromText } from '../../../../../../r-bridge/retriever';
 import {
 	type IdGenerator,
 	type NormalizedAst,
@@ -18,7 +20,8 @@ import type { PotentiallyEmptyRArgument } from '../../../../../../r-bridge/lang-
 import type { RSymbol } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import type { NodeId } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { dataflowLogger } from '../../../../../logger';
-import type { NoInfo } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
+import { type NoInfo, RNode } from '../../../../../../r-bridge/lang-4.x/ast/model/model';
+import { SourceRange } from '../../../../../../util/range';
 import { expensiveTrace, lazyLog } from '../../../../../../util/log';
 import { normalize, normalizeTreeSitter } from '../../../../../../r-bridge/lang-4.x/ast/parser/json/parser';
 import { RShellExecutor } from '../../../../../../r-bridge/shell-executor';
@@ -35,7 +38,6 @@ import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-s
 import { ControlFlow } from '../../../../control-flow';
 import { REnvironment } from '../../../../../environments/environment';
 import { FunctionSemantics } from '../../../../../fn/function-semantics';
-import { RLogical } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-logical';
 import type { FnSig } from '../../../../../environments/built-in-props';
 import { envirOf, resolveArgToEnvirOrAmbiguous, routeWrittenToEnvir, routeWrittenToStackEnv, unknownIfAmbiguous } from './built-in-envir-utils';
 
@@ -152,10 +154,12 @@ export function processSourceCall<OtherInfo>(
 		return unknown;
 	}
 	const localArg = bound.get(config.envIn ?? 'local');
-	const routing = localArg === undefined || RLogical.is(localArg.value) ? undefined : resolveArgToEnvirOrAmbiguous(localArg, data);
+	/* `T` and `F` are as good as `TRUE` and `FALSE`, everything that is no flag names an environment */
+	const local = flagValue(localArg?.value, data);
+	const routing = localArg === undefined || local !== Ternary.Maybe ? undefined : resolveArgToEnvirOrAmbiguous(localArg, data);
 	const resolution = envirOf(routing);
 	/* without an environment to evaluate in (or `local = FALSE`) the code runs in the global one, wherever the call is */
-	const global = (localArg === undefined || (RLogical.is(localArg.value) && !localArg.value.content)) && !data.environment.current.globalEnv
+	const global = local === Ternary.Never && !data.environment.current.globalEnv
 		? { level: 0, current: REnvironment.findGlobal(data.environment.current) } : undefined;
 	const information = config.includeFunctionCall ?
 		processKnownFunctionCall({ name, args, rootId, data, origin: BuiltInProcName.Source }).information
@@ -168,15 +172,10 @@ export function processSourceCall<OtherInfo>(
 		return withAmbient();
 	}
 
-	let sourceFile: string[] | undefined;
-	if(RString.is(sourceFileArgument.value)) {
-		sourceFile = [RString.unquote(sourceFileArgument.lexeme)];
-	} else {
-		sourceFile = NodeValue.knownStringsOf(sourceFileArgument.info.id, data);
-	}
-	const path = sourceFile?.length === 1 ? RString.unquote(sourceFile[0]) : undefined;
+	const sourceFile = RString.is(sourceFileArgument.value) ? [sourceFileArgument.value.content.str] : NodeValue.knownStringsOf(sourceFileArgument.info.id, data);
+	const path = sourceFile.length === 1 ? sourceFile[0] : undefined;
 	const filepath = path ? findSource(data.ctx.config.solver.resolveSource, path, data) : undefined;
-	if(localArg !== undefined && !RLogical.is(localArg.value) && resolution === undefined) {
+	if(localArg !== undefined && local === Ternary.Maybe && resolution === undefined) {
 		bindsUnseen(information, rootId, data);
 		return withAmbient();
 	}
@@ -234,12 +233,33 @@ function bindsUnseen(information: Pick<DataflowInformation, 'graph' | 'environme
 /** The reads of code evaluated in the global environment, which no frame of the function running it binds; the `call`'s own reads stay as they are. */
 function readGlobally(result: DataflowInformation, call: DataflowInformation): Pick<DataflowInformation, 'in' | 'unknownReferences'> {
 	const own = new Set([...call.in, ...call.unknownReferences]);
-	const global = (refs: readonly IdentifierReference[]) => refs.map(r => own.has(r) ? r : { ...r, global: true });
+	const global = (refs: readonly IdentifierReference[]) => refs.map(r => own.has(r) ? r : { ...r, outside: 0 });
 	return { in: global(result.in), unknownReferences: global(result.unknownReferences) };
 }
 
 /** the files parsed for an inclusion, a requested file is not among them and its inclusions share its nodes */
 const includedFiles = new WeakSet<RProjectFile<unknown>>();
+
+/** Whether the file only runs as part of others (`source(f)`, `eval(parse(text = s))`), so that R echoes none of its statements. */
+export function isIncludedFile(file: RProjectFile<unknown>): boolean {
+	return includedFiles.has(file);
+}
+
+function parseText<OtherInfo>(request: RParseRequestFromText, filePath: string | undefined, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, getId?: IdGenerator<NoInfo>): NormalizedAst<OtherInfo & ParentInformation> {
+	const parsed = (!data.parser.async ? data.parser : sourceParser()).parse(request, data.ctx);
+	return (typeof parsed !== 'string' ?
+		normalizeTreeSitter({ files: [{ parsed, filePath }] }, getId, data.ctx.config)
+		: normalize({ files: [{ parsed, filePath }] }, getId)) as NormalizedAst<OtherInfo & ParentInformation>;
+}
+
+/** The source text of each expression `parse(text = code)` holds. */
+export function expressionsWithin<OtherInfo>(code: string, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): readonly string[] {
+	const lines = code.split('\n');
+	return parseText(requestFromInput(code), undefined, data).ast.files[0].root.children.map(child => {
+		const [startLine, startColumn, endLine, endColumn] = RNode.span(child) ?? SourceRange.invalid();
+		return [...lines.slice(startLine - 1, endLine - 1), lines[endLine - 1]?.slice(0, endColumn)].join('\n').slice(startColumn - 1);
+	});
+}
 
 /** Processes a source request with the given dataflow processor information and existing dataflow information Otherwise, this can be an {@link RProjectFile} representing a standalone source file */
 export function sourceRequest<OtherInfo>(rootId: NodeId, request: RParseRequest | RProjectFile<OtherInfo & ParentInformation>, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, information: DataflowInformation, makeMaybe: boolean, getId?: IdGenerator<NoInfo>, evaluatedByRoot = false, rootIsCall = true): DataflowInformation {
@@ -277,16 +297,14 @@ export function sourceRequest<OtherInfo>(rootId: NodeId, request: RParseRequest 
 		if(requested) {
 			fst = requested;
 		} else {
-			const parsed = (!data.parser.async ? data.parser : sourceParser()).parse(textRequest.r, data.ctx);
-			const normalized = (typeof parsed !== 'string' ?
-				normalizeTreeSitter({ files: [{ parsed, filePath: textRequest.path }] }, getId, data.ctx.config)
-				: normalize({ files: [{ parsed, filePath: textRequest.path }] }, getId)) as NormalizedAst<OtherInfo & ParentInformation>;
+			const normalized = parseText(textRequest.r, textRequest.path, data, getId);
 			fst = normalized.ast.files[0];
 			includedFiles.add(fst);
 			// this can be improved, see issue #628
 			for(const [k, v] of normalized.idMap) {
 				data.completeAst.idMap.set(k, v);
 			}
+			data.names.include(normalized.idMap);
 			if(!data.completeAst.ast.files.some(f => f.filePath === fst.filePath)) {
 				data.completeAst.ast.files.push(fst);
 			}

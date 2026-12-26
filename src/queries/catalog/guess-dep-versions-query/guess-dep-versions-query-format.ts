@@ -4,7 +4,7 @@ import { queryHeader } from '../../query-print';
 import type { ParsedQueryLine, QueryResults, SupportedQuery } from '../../query';
 import { bold, italic, faint, color, Colors, type OutputFormatter, type Printable } from '../../../util/text/ansi';
 import { RVersion, type VersionString } from '../../../util/r-version';
-import { arraysGroupBy, uniqueArray } from '../../../util/collections/arrays';
+import { uniqueArray } from '../../../util/collections/arrays';
 import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../../../dataflow/environments/identifier';
 import { helpPageUrl } from '../signature-query/signature-query-executor';
 import type { ReplOutput } from '../../../cli/repl/commands/repl-main';
@@ -20,6 +20,7 @@ import type { AstIdMap } from '../../../r-bridge/lang-4.x/ast/model/processing/d
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { SourceRange } from '../../../util/range';
 import { Record } from '../../../util/record';
+import { getOrSet } from '../../../util/collections/defaultmap';
 
 /** flowR's curated builtin-library function to package map (e.g. `ggplot` to `ggplot2`), disambiguating an orphan call several packages re-export */
 const BuiltinLibraryByFunction: ReadonlyMap<BrandedIdentifier, BrandedNamespace> = new Map(
@@ -266,11 +267,9 @@ export async function executeGuessDepVersionsQuery(
 			const shared = intersectSurvivors(members.map(m => m.surviving.survivors));
 			for(const m of members) {
 				m.surviving = { ...m.surviving, survivors: shared };
-			}
-			linkedGroups.push(members.map(m => m.name));
-			for(const m of members) {
 				linkedWith.set(m.name, members.filter(o => o !== m).map(o => o.name));
 			}
+			linkedGroups.push(members.map(m => m.name));
 		}
 	}
 
@@ -295,7 +294,7 @@ export async function executeGuessDepVersionsQuery(
 	const coupledWith = new Map<BrandedNamespace, string[]>();
 	for(const c of couplings) {
 		for(const [pkg, partner] of [[c.a, c.b], [c.b, c.a]]) {
-			coupledWith.set(pkg, [...coupledWith.get(pkg) ?? [], c.always ? partner : `${partner} (partial)`]);
+			getOrSet(coupledWith, pkg, () => []).push(c.always ? partner : `${partner} (partial)`);
 		}
 	}
 
@@ -626,41 +625,27 @@ function guessDepVersionsLineParser(_output: ReplOutput, line: readonly string[]
 	};
 }
 
-const evidenceColor: Record<GuessEvidenceSource, Colors> = {
-	declared:   Colors.Cyan,
-	transitive: Colors.Blue,
-	signature:  Colors.Magenta,
-	date:       Colors.Yellow,
-	'base-r':   Colors.Green,
-	available:  Colors.White,
-	indirect:   Colors.Red
+/**
+ * per evidence source: a one-letter marker (so the source is legible without color), its color,
+ * and the priority when several sources state the same bound (the lowest rank stays active, the rest gray out)
+ */
+const EvidenceStyle: Record<GuessEvidenceSource, { readonly letter: string, readonly color: Colors, readonly rank: number }> = {
+	declared:   { letter: 'd', color: Colors.Cyan,    rank: 0 },
+	transitive: { letter: 't', color: Colors.Blue,    rank: 1 },
+	signature:  { letter: 's', color: Colors.Magenta, rank: 5 },
+	date:       { letter: 'D', color: Colors.Yellow,  rank: 4 },
+	'base-r':   { letter: 'b', color: Colors.Green,   rank: 3 },
+	available:  { letter: '#', color: Colors.White,   rank: 6 },
+	indirect:   { letter: 'i', color: Colors.Red,     rank: 2 }
 };
 
-/** priority when several sources state the same bound: the lowest-ranked stays active, the rest gray out */
-const sourceRank: Record<GuessEvidenceSource, number> = {
-	declared:   0,
-	transitive: 1,
-	indirect:   2,
-	'base-r':   3,
-	date:       4,
-	signature:  5,
-	available:  6
-};
+function marker(source: GuessEvidenceSource, formatter: OutputFormatter): string {
+	return color(EvidenceStyle[source].letter, EvidenceStyle[source].color, formatter);
+}
 
-/** a one-letter marker per evidence source (shown instead of a bullet, so the source is legible without color) */
-const evidenceLetter: Record<GuessEvidenceSource, string> = {
-	declared:   'd',
-	transitive: 't',
-	signature:  's',
-	date:       'D',
-	'base-r':   'b',
-	available:  '#',
-	indirect:   'i'
-};
-
-/** inverse of {@link evidenceLetter}, decoding a `--disabled` flag's letters back to sources */
+/** inverse of the markers, decoding a `--disabled` flag's letters back to sources */
 const letterToSource: Record<string, GuessEvidenceSource> = Object.fromEntries(
-	(Object.entries(evidenceLetter) as [GuessEvidenceSource, string][]).map(([source, letter]) => [letter, source])
+	Record.entries(EvidenceStyle).map(([source, { letter }]) => [letter, source])
 );
 
 /** the tightest bound among a function's signature constraints for the given operator: highest `>=` or lowest `<=` */
@@ -764,7 +749,7 @@ export const GuessDepVersionsQueryDefinition = {
 			result.push(`   ╰ R ${rVersionText(out, formatter)}`);
 		}
 		if(out.dependencies.some(d => d.evidence.length > 0)) {
-			const legend = (Object.keys(evidenceLetter) as GuessEvidenceSource[]).map(s => `${color(evidenceLetter[s], evidenceColor[s], formatter)} ${s}`).join('  ');
+			const legend = Record.keys(EvidenceStyle).map(s => `${marker(s, formatter)} ${s}`).join('  ');
 			result.push(`   ${italic('evidence', formatter)}: ${legend}`);
 		}
 		if(out.message) {
@@ -837,7 +822,7 @@ export const GuessDepVersionsQueryDefinition = {
 			const tightestGe = versionBound(tightestBound(enforced, '>='))?.ver;
 			const tightestLe = versionBound(tightestBound(enforced.filter(e => versionBound(e.bound)), '<='))?.ver;
 			const active: string[] = [], dominated: string[] = [];
-			const nonSig = [...arraysGroupBy(dep.evidence.filter(e => e.source !== 'signature' && e.source !== 'available'), e => `${e.source}|${e.bound ?? ''}|${e.partial ? 'p' : ''}`)]
+			const nonSig = [...Map.groupBy(dep.evidence.filter(e => e.source !== 'signature' && e.source !== 'available'), e => `${e.source}|${e.bound ?? ''}|${e.partial ? 'p' : ''}`)]
 				.map(([, evs]) => ({ ev: evs[0], origins: uniqueArray(evs.map(e => e.origin)) }))
 				.sort((x, y) => compareBounds(x.ev, y.ev));
 			const bestRankByBound = new Map<string, number>();
@@ -846,7 +831,7 @@ export const GuessDepVersionsQueryDefinition = {
 				if(vb === undefined || isDominated(ev.bound, tightestGe, tightestLe)) {
 					continue;
 				}
-				const key = vb.op + vb.ver, rank = sourceRank[ev.source];
+				const key = vb.op + vb.ver, rank = EvidenceStyle[ev.source].rank;
 				const prev = bestRankByBound.get(key);
 				if(prev === undefined || rank < prev) {
 					bestRankByBound.set(key, rank);
@@ -856,16 +841,15 @@ export const GuessDepVersionsQueryDefinition = {
 				const phrase = nonSignaturePhrase(ev, origins);
 				const vb = versionBound(ev.bound);
 				const best = vb === undefined ? undefined : bestRankByBound.get(vb.op + vb.ver);
-				const redundant = best !== undefined && sourceRank[ev.source] > best;
+				const redundant = best !== undefined && EvidenceStyle[ev.source].rank > best;
 				if(isDominated(ev.bound, tightestGe, tightestLe) || redundant) {
-					dominated.push(`      ${faint(evidenceLetter[ev.source] + ' ' + phrase, formatter)}`);
+					dominated.push(`      ${faint(EvidenceStyle[ev.source].letter + ' ' + phrase, formatter)}`);
 				} else {
-					active.push(`      ${color(evidenceLetter[ev.source], evidenceColor[ev.source], formatter)} ${phrase}`);
+					active.push(`      ${marker(ev.source, formatter)} ${phrase}`);
 				}
 			}
 			// signature evidence: bare names, grouped by bound, tightest first; non-tightest bounds are redundant (grayed)
-			const sigMarker = color(evidenceLetter.signature, evidenceColor.signature, formatter);
-			const sigRecords = [...arraysGroupBy(dep.evidence.filter(e => e.source === 'signature'), e => e.function ?? e.origin)].map(([fn, evs]) => {
+			const sigRecords = [...Map.groupBy(dep.evidence.filter(e => e.source === 'signature'), e => e.function ?? e.origin)].map(([fn, evs]) => {
 				const ge = tightestBound(evs, '>='), le = tightestBound(evs, '<=');
 				const geVer = versionBound(ge)?.ver, leVer = versionBound(le)?.ver;
 				const params = uniqueArray(evs.map(e => e.parameter).filter((pm): pm is string => pm !== undefined));
@@ -878,12 +862,12 @@ export const GuessDepVersionsQueryDefinition = {
 				const redundant = !(geVer !== undefined && geVer === tightestGe) && !(leVer !== undefined && leVer === tightestLe);
 				return { bounds: [ge, le].filter(Boolean).join(' '), label, redundant, geVer, leVer };
 			}).sort((a, b) => RVersion.compare(b.geVer, a.geVer) || RVersion.compare(b.leVer, a.leVer));
-			for(const [bounds, recs] of arraysGroupBy(sigRecords, r => r.bounds)) {
+			for(const [bounds, recs] of Map.groupBy(sigRecords, r => r.bounds)) {
 				const body = `${bounds ? bounds + ' ' : ''}${recs.map(r => r.label).join(', ')}`;
 				if(recs[0].redundant) {
-					dominated.push(`      ${faint(evidenceLetter.signature + ' ' + body, formatter)}`);
+					dominated.push(`      ${faint(EvidenceStyle.signature.letter + ' ' + body, formatter)}`);
 				} else {
-					active.push(`      ${sigMarker} ${body}`);
+					active.push(`      ${marker('signature', formatter)} ${body}`);
 				}
 			}
 			result.push(...active, ...dominated);

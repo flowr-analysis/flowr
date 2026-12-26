@@ -1,8 +1,12 @@
 import { type DataflowProcessorInformation, processDataflowFor } from '../../../../processor';
 import { FunctionSemantics } from '../../../../fn/function-semantics';
-import type { DataflowInformation } from '../../../../info';
+import { DataflowInformation } from '../../../../info';
 import { ControlFlow } from '../../../control-flow';
 import { processAllArguments } from './common';
+import { joinAlternatives, processCallOfBuiltIn } from './named-call-handling';
+import { NameBindings } from '../../../name-bindings';
+import type { AttachedBuiltIn } from '../../../../environments/built-in';
+import { RType } from '../../../../../r-bridge/lang-4.x/ast/model/type';
 import { EmptyArgument, RFunctionCall, type RUnnamedFunctionCall } from '../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { ParentInformation } from '../../../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { EdgeType } from '../../../../graph/edge';
@@ -34,6 +38,29 @@ const Initializer = 'initialize' as BrandedIdentifier;
 
 /** Processes an unnamed function call. For example `(function(x) { x + 1 })(5)` */
 export function processUnnamedFunctionCall<OtherInfo>(functionCall: RUnnamedFunctionCall<OtherInfo & ParentInformation>, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): DataflowInformation {
+	const { steering, certain } = NameBindings.valuesOf(functionCall.calledFunction, data);
+	const alternatives = steering.map(builtIn => processCallEvaluatingTo(functionCall, builtIn, data));
+	if(!certain) {
+		alternatives.push(processCallOfUnknown(functionCall, data));
+	}
+	return joinAlternatives(alternatives, functionCall.info.id) ?? DataflowInformation.initialize(functionCall.info.id, data);
+}
+
+/** The unnamed call if what it calls evaluates to `builtIn`, like `(return)(3)`. */
+function processCallEvaluatingTo<OtherInfo>({ calledFunction, arguments: args, info, location, lexeme }: RUnnamedFunctionCall<OtherInfo & ParentInformation>, builtIn: AttachedBuiltIn, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): DataflowInformation {
+	const called = processDataflowFor(calledFunction, data);
+	const call = processCallOfBuiltIn(builtIn, { type: RType.Symbol, info, location, lexeme, content: builtIn.name ?? lexeme }, args, info.id, { ...data, environment: called.environment });
+	call.graph.mergeWith(called.graph);
+	call.graph.addEdge(info.id, calledFunction.info.id, EdgeType.Reads);
+	return {
+		...call,
+		in:                [...called.in, ...call.in],
+		unknownReferences: [...called.unknownReferences, ...call.unknownReferences],
+		cfgEntry:          ControlFlow.inSequence(call.graph, [called, call])
+	};
+}
+
+function processCallOfUnknown<OtherInfo>(functionCall: RUnnamedFunctionCall<OtherInfo & ParentInformation>, data: DataflowProcessorInformation<OtherInfo & ParentInformation>): DataflowInformation {
 	const calledFunction = processDataflowFor(functionCall.calledFunction, data);
 	const finalGraph = new DataflowGraph(data.completeAst.idMap);
 	const functionRootId = functionCall.info.id;
@@ -46,6 +73,7 @@ export function processUnnamedFunctionCall<OtherInfo>(functionCall: RUnnamedFunc
 	const { finalEnv, callArgs, remainingReadInArgs, processedArguments } = processAllArguments({
 		functionName: calledFunction,
 		args:         functionCall.arguments,
+		promised:     { by: functionRootId, args: functionCall.arguments.map(() => true) },
 		data,
 		finalGraph,
 		functionRootId

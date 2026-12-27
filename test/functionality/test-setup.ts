@@ -34,10 +34,11 @@ await (async() => {
 	await TreeSitterExecutor.initTreeSitter();
 })();
 
-/* we persist the `TheGlobalLabelMap` for the summary in the ultimate teardown */
+/* persists the labels of this test file for the summary of the teardown; the files of a worker share the map, so it has to be emptied */
 afterAll(() => {
 	try {
 		fs.appendFileSync(GlobalSummaryFile, JSON.stringify(TheGlobalLabelMap, jsonReplacer) + '\n');
+		TheGlobalLabelMap.clear();
 	} catch{
 		/* if it does not work it is not a big deal, this is just for summary reasons */
 	}

@@ -116,7 +116,100 @@ jobs:
 
   test:
     needs: [ debug ]
-    name: "⚗️ Test Suite (coverage)"
+    name: "⚗️ Test Suite (coverage, ${{ matrix.part }}/3)"
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'main' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [ 1, 2, 3 ]
+    steps:
+      - name: "🛒 Checkout Repository"
+        uses: actions/checkout@v6
+        with:
+            submodules: true
+
+      - name: "🌍 Load Versions to Use"
+        run: bash .github/workflows/scripts/global-configuration.sh
+
+      - name: "⬇️ Use Node.js"
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.ACTION_NODE_VERSION }}
+          registry-url: "https://registry.npmjs.org/"
+          cache: npm
+
+      - name: "⬇️ Setup R"
+        uses: ./.github/actions/setup-r
+        timeout-minutes: 45
+        with:
+          r-version: ${{ env.ACTION_R_VERSION }}
+          packages: 'true'
+
+      - name: "📦 Install Node Dependencies"
+        # the sync below runs through ts-node, so the dependencies have to be there before it
+        run: npm ci
+
+      - name: "⬇️ Setup the Signature Database"
+        uses: ./.github/actions/setup-sigdb
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      # `test:full` for one part of the test files, vitest only sees a `--shard` in front of the last `--`
+      - name: "🧪 Run the Tests"
+        run: bash .github/workflows/scripts/run-flowr-command.sh "test:coverage -- --run --allowOnly=false --shard=${{ matrix.part }}/3 --reporter=default --reporter=json --outputFile.json=coverage/flowr-test-results.json -- --make-summary"
+
+      - name: "⬆️ Upload Test Label Details"
+        uses: actions/upload-artifact@v6
+        with:
+          name: part-of-test-label-details-${{ matrix.part }}
+          path: |
+            coverage/flowr-test-details.json
+            coverage/flowr-test-results.json
+          if-no-files-found: error
+          retention-days: 1
+
+      # Codecov merges the reports of the parts
+      - name: "⬆️ Upload Coverage Reports to Codecov"
+        if: github.ref == 'refs/heads/main'
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: true
+
+  test-label-details:
+    needs: [ test ]
+    name: "🏷️ Merge Test Label Details"
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - name: "🛒 Checkout Scripts"
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: scripts
+
+      - name: "⬇️ Get the Parts"
+        uses: actions/download-artifact@v6
+        with:
+          pattern: part-of-test-label-details-*
+          path: parts/
+
+      - name: "🏷️ Merge the Parts"
+        run: node scripts/merge-test-parts.mjs parts coverage
+
+      - name: "⬆️ Upload Test Label Details"
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-label-details
+          path: |
+            coverage/flowr-test-details.json
+            coverage/flowr-test-results.json
+          if-no-files-found: error
+
+  test-system:
+    needs: [ debug ]
+    name: "⚙️ System Tests and Installed Package"
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'main' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 65
@@ -152,32 +245,13 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: "🧪 Run the Tests"
-        run: bash .github/workflows/scripts/run-flowr-command.sh "test:full -- --allowOnly=false"
-
       - name: "📦 Check the Installed Package"
         run: npm run build && npm run check:install
 
       - name: "⚙️ Run System Tests"
         run: bash .github/workflows/scripts/run-flowr-command.sh "test:system -- --no-watch"
 
-      - name: "⬆️ Upload Test Label Details"
-        uses: actions/upload-artifact@v6
-        with:
-          name: test-label-details
-          path: |
-            coverage/flowr-test-details.json
-            coverage/flowr-test-results.json
-          if-no-files-found: warn
-
-      - name: "⬆️ Upload Coverage Reports to Codecov"
-        if: github.ref == 'refs/heads/main'
-        uses: codecov/codecov-action@v5
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          fail_ci_if_error: true
-
-  # apart from the coverage job, so the two run side by side instead of one after the other
+  # apart from the coverage jobs, so they run side by side instead of one after the other
   test-mutations:
     needs: [ debug ]
     name: "🧬 Mutation Tests"
@@ -234,7 +308,7 @@ jobs:
 
   test-os:
     needs: [ debug ]
-    name: "🧪 Test Suite (${{ matrix.os }})"
+    name: "🧪 Test Suite (${{ matrix.os }}, ${{ matrix.part }}/2)"
     # the release matrix tests these as well, but by then a failure blocks the release instead of the merge
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'main' }}
     timeout-minutes: 65
@@ -242,6 +316,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ windows-latest ]
+        part: [ 1, 2 ]
     runs-on: ${{ matrix.os }}
     steps:
       - name: "🛒 Checkout Repository"
@@ -279,23 +354,27 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: "🧪 Run the Tests"
-        run: bash .github/workflows/scripts/run-flowr-command.sh "test:all -- --run --allowOnly=false"
+        run: bash .github/workflows/scripts/run-flowr-command.sh "test:all -- --run --allowOnly=false --shard=${{ matrix.part }}/2"
 
   test-macos:
     needs: [ debug ]
-    name: "🧪 Test Suite (macOS)"
+    name: "🧪 Test Suite (macOS, ${{ matrix.part }}/2)"
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'main' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [ 1, 2 ]
     uses: ./.github/workflows/test-macos.yaml
     secrets: inherit
     permissions:
       contents: read
     with:
-      test-command: "test:all -- --run --allowOnly=false"
+      test-command: "test:all -- --run --allowOnly=false --shard=${{ matrix.part }}/2"
 
 
   performance-test:
-    # the upload after it needs the label details of both
-    needs: [ test, test-mutations ]
+    # the upload after it needs the label details of the tests and the mutation tests
+    needs: [ test-label-details, test-mutations, test-system ]
     # we do not run if the release workflow runs it with pushing
     if: ${{
               !cancelled()

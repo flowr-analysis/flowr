@@ -80,29 +80,19 @@ function makeSummary() {
 		return;
 	}
 	const labelMap: DefaultMap<string, TestLabel[]> = new DefaultMap(() => []);
-	try {
-		const content = fs.readFileSync(GlobalSummaryFile);
-		// parse line by line, accumulate the map
-		const lines = content.toString().split('\n');
-		for(const line of lines) {
-			if(line.trim().length === 0) {
-				continue;
-			}
-			try {
-				const obj = new Map<string, TestLabel[]>((JSON.parse(line) as { internal: [string, TestLabel[]][] }).internal);
-				for(const [key, value] of obj.entries()) {
-					/** offset all ids by currentMax to ensure unique */
-					labelMap.get(key).push(...value);
-				}
-			} catch{
-				/* skip line */
-			}
+	/* without the file no test had a label, but one that cannot be read has to fail the run instead of losing the labels */
+	const lines = fs.existsSync(GlobalSummaryFile) ? fs.readFileSync(GlobalSummaryFile, 'utf-8').split('\n') : [];
+	for(const line of lines) {
+		if(line.trim().length === 0) {
+			continue;
 		}
-		if(DetailedInfoFile === TestSuites.functionality.details) {
-			printMissingLabelSummary(labelMap);
+		const obj = new Map<string, TestLabel[]>((JSON.parse(line) as { internal: [string, TestLabel[]][] }).internal);
+		for(const [key, value] of obj.entries()) {
+			labelMap.get(key).push(...value);
 		}
-	} catch{
-		/* if we do not find the summary, then this is not a big problem */
+	}
+	if(DetailedInfoFile === TestSuites.functionality.details) {
+		printMissingLabelSummary(labelMap);
 	}
 
 	fs.mkdirSync(path.dirname(DetailedInfoFile), { recursive: true });

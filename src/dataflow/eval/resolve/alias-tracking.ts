@@ -190,7 +190,9 @@ export function getAliases(sourceIds: readonly NodeId[], dataflow: DataflowGraph
 			continue;
 		}
 
-		AliasHandler[info.tag](sourceId, dataflow, environment)?.forEach(d => definitions.add(d));
+		for(const d of AliasHandler[info.tag](sourceId, dataflow, environment) ?? []) {
+			definitions.add(d);
+		}
 	}
 	return Array.from(definitions);
 }
@@ -310,7 +312,9 @@ export function trackAliasInEnvironments(identifier: Identifier | undefined, env
 					}
 					/* the sequence is what it runs over, so what the name holds is one of its elements */
 					if(def.iterated) {
-						iteratedElements(value).forEach(e => values.add(e));
+						for(const e of iteratedElements(value)) {
+							values.add(e);
+						}
 					} else {
 						values.add(value);
 					}
@@ -353,7 +357,9 @@ function writeDefinitions(env: REnvironmentInformation, frames: readonly Readonl
 	let current = env.current;
 	for(const [at, definitions] of frames.entries()) {
 		current = at === 0 ? current : current.writableParent;
-		definitions.forEach((defs, name) => current.writableMemory.set(name, defs));
+		for(const [name, defs] of definitions) {
+			current.writableMemory.set(name, defs);
+		}
 	}
 }
 
@@ -863,7 +869,9 @@ function foundInFrames(vertex: DataflowGraphVertexFunctionCall, frames: readonly
 	let found: Set<NodeId> | undefined;
 	const stated = new Set<NodeId>();
 	for(const [call, defs] of vertex.foundOnCall) {
-		defs.forEach(d => stated.add(d));
+		for(const d of defs) {
+			stated.add(d);
+		}
 		if(frames.some(f => f.call === call) || callContext?.values().some(c => c === call)) {
 			found = found === undefined ? new Set(defs) : found.intersection(new Set(defs));
 		}
@@ -1004,7 +1012,9 @@ export function trackAliasesInGraph(id: NodeId, graph: DataflowGraph, ctx: ReadO
 		for(const frame of inFrame?.frames ?? []) {
 			visit(frame, [], []);
 		}
-		inFrame?.replaced.forEach(r => replaced.add(r));
+		for(const r of inFrame?.replaced ?? []) {
+			replaced.add(r);
+		}
 		for(const [targetId, edge] of outgoingEdges) {
 			if((inCalls !== undefined && !followsInCall(outgoingEdges, targetId, edge, inCalls, idMap))
 				|| (inFrame !== undefined && !inFrame.keeps(targetId)) || replaced.has(targetId)

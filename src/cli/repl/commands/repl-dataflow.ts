@@ -50,10 +50,10 @@ function printCounts(output: ReplOutput, rows: readonly { label: string, value: 
 	const labels = rows.map(r => `${r.indent ? ' - ' : ''}${r.label}:`);
 	const labelWidth = Math.max(...labels.map(l => l.length));
 	const valueWidth = Math.max(...rows.map(r => String(r.value).length));
-	rows.forEach((r, i) => {
+	for(const [i, r] of rows.entries()) {
 		const value = output.formatter.format(String(r.value).padStart(valueWidth), { color: Colors.Cyan, effect: ColorEffect.Foreground });
 		output.stdout(`${labels[i].padEnd(labelWidth)} ${value}`);
-	});
+	}
 }
 
 const MaxDetailedReferences = 4;

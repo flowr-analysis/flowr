@@ -470,7 +470,9 @@ function bindingOfArguments(this: void, vertex: DataflowGraphVertexFunctionCall,
 	}
 	/* what the dots hand on may fill any formal the call leaves out */
 	if(!MatchArgs.handsOnDots(vertex.args, graph)) {
-		names.filter(n => n !== '...' && !given(n)).forEach(n => absent.set(n, GuardTerm.True));
+		for(const n of names.filter(n => n !== '...' && !given(n))) {
+			absent.set(n, GuardTerm.True);
+		}
 	}
 	return { binding, absent, complete: names.every(n => n !== '...' && given(n)) };
 }
@@ -1172,7 +1174,9 @@ function decidedMethods(this: void, dispatch: DataflowGraphVertexFunctionCall, v
 		if(at === undefined) {
 			break;
 		}
-		at.methods.forEach(m => ruledOut.add(m));
+		for(const m of at.methods) {
+			ruledOut.add(m);
+		}
 		decided ||= at.within === undefined;
 		level = at.within;
 	}
@@ -1501,7 +1505,9 @@ function untaken(this: void, steps: readonly BranchStep[], run: Run): Set<NodeId
 		const construct = nodeOf(cause, run.state);
 		const other = RIfThenElse.is(construct) ? (when ? construct.otherwise : construct.then) : undefined;
 		if(other !== undefined) {
-			(run.order as RunOrder).definedIn(other).forEach(id => skips.add(id));
+			for(const id of (run.order as RunOrder).definedIn(other)) {
+				skips.add(id);
+			}
 		}
 	}
 	return skips;
@@ -1583,7 +1589,12 @@ function orderOf(this: void, run: Run): RunOrder {
 		}
 		/* what names the generic of a `UseMethod` is no call of its own, whatever the dataflow turns it into */
 		if(vertex !== undefined && knownNameOf(id, vertex, state) === GuardFn.UseMethod && RFunctionCall.is(node)) {
-			node.arguments.forEach(a => a !== EmptyArgument && a.value !== undefined && RNode.collectAllIds(a.value).forEach(i => inUseMethod.add(i)));
+			for(const a of node.arguments) {
+				const value = RArgument.valueOf(a);
+				for(const i of value === undefined ? [] : RNode.collectAllIds(value)) {
+					inUseMethod.add(i);
+				}
+			}
 		}
 		/* a name standing for a call, as the generic `UseMethod` names stands for the dispatch, does nothing of its own */
 		if(vertex === undefined || RSymbol.is(node) || RConstant.is(node) || inUseMethod.has(id)) {
@@ -1666,7 +1677,13 @@ function guardVisitor(this: void): new (run: Run) => { walk(): void } {
 			if(node === undefined || vertex === undefined || RSymbol.is(node)) {
 				return;
 			}
-			const inner = () => RNode.collectAllIds(node).forEach(n => n !== id && this.skip(n));
+			const inner = () => {
+				for(const n of RNode.collectAllIds(node)) {
+					if(n !== id) {
+						this.skip(n);
+					}
+				}
+			};
 			/* a `(` or `{` or `if` of the program's own may not evaluate what it holds, `tryCatch` and `local` run it elsewhere, a `return` that may be one of the program's own may still be the one of R */
 			if((RExpressionList.is(node) && mayRunOwn(id, vertex, state)) || (RIfThenElse.is(node) && !runsBuiltIn(vertex, BuiltInProcName.IfThenElse))
 				|| DfgVertex.hasOrigin(vertex, BuiltInProcName.Try) || (DfgVertex.hasOrigin(vertex, BuiltInProcName.Return) && !runsBuiltIn(vertex, BuiltInProcName.Return)) || runsBuiltIn(vertex, BuiltInProcName.Local)) {
@@ -1707,7 +1724,9 @@ function guardVisitor(this: void): new (run: Run) => { walk(): void } {
 				if(conditions === undefined) {
 					inner();
 				}
-				conditions?.forEach(expression => this.evaluated.set(expression.info.id, () => conditionClause(expression, asserting === undefined, run)));
+				for(const expression of conditions ?? []) {
+					this.evaluated.set(expression.info.id, () => conditionClause(expression, asserting === undefined, run));
+				}
 				return;
 			} else if(call !== undefined && name === GuardFn.Switch) {
 				const [selector] = call.arguments;
@@ -1722,7 +1741,11 @@ function guardVisitor(this: void): new (run: Run) => { walk(): void } {
 				? vertex.args.filter(FunctionArgument.isNotEmpty).map(a => valueOfArgument(a.nodeId, vertex, state.graph)).filter(n => n !== undefined)
 				: evaluatedAndNot(vertex, state).lazy;
 			/* of a named argument, what flowR hands over may be its name, the value R does not evaluate sits next to it */
-			lazy.map(value => RNode.directParent(value, state.graph.idMap as AstIdMap)).forEach((argument, at) => RNode.collectAllIds(RArgument.is(argument) ? argument : lazy[at]).forEach(n => this.skip(n)));
+			for(const [at, argument] of lazy.map(value => RNode.directParent(value, state.graph.idMap as AstIdMap)).entries()) {
+				for(const n of RNode.collectAllIds(RArgument.is(argument) ? argument : lazy[at])) {
+					this.skip(n);
+				}
+			}
 		}
 
 		/** What may not run can still return from the function, with a value flowR does not know. */
@@ -1945,7 +1968,9 @@ function contractOf(this: void, id: NodeId, state: GuardState, via: readonly Nod
 	}
 	if(depth === 0) {
 		/* what left out a recursive call only holds for the function asked for */
-		state.partial.keys().forEach(k => state.contracts.delete(k));
+		for(const k of state.partial.keys()) {
+			state.contracts.delete(k);
+		}
 		state.partial.clear();
 	}
 	return contract;

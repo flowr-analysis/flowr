@@ -62,7 +62,9 @@ export function readingAndWritingApart(entries: readonly FunctionInfo[], definit
 	for(const d of definitions) {
 		const sig = d.type !== 'constant' ? d.config?.sig : undefined;
 		if(sig !== undefined && FnSig.resources(sig, true) !== sig) {
-			builtInNames(d).forEach(id => apart.add(Identifier.toString(id)));
+			for(const id of builtInNames(d)) {
+				apart.add(Identifier.toString(id));
+			}
 		}
 	}
 	return new Set(entries.filter(f => apart.has(writtenAs(f))));

@@ -1,3 +1,4 @@
+import { timeLimit } from '../time-limit.mjs';
 import { assert, describe, test } from 'vitest';
 import { type ChildProcess, exec } from 'child_process';
 import fs from 'fs';
@@ -24,7 +25,7 @@ function captureStderr(child: ChildProcess, appendToBuffer: (s: string) => void)
  * and return the accumulated output once `terminateOn` appears in stdout
  * (or `timeout` ms elapses, which rejects).
  */
-function flowrReplUntil(command: string, terminateOn: string, timeout = 90_000): Promise<string> {
+function flowrReplUntil(command: string, terminateOn: string, timeout = timeLimit(90_000)): Promise<string> {
 	return new Promise<string>((resolve, reject) => {
 		let done = false;
 		function finish(fn: () => void) {
@@ -64,7 +65,7 @@ function flowrReplUntil(command: string, terminateOn: string, timeout = 90_000):
  * repeatedly touch `filePath` until 'Change detected' appears in the output.
  * The repeated writes make the test robust against a single `fs.watch` event being dropped under load.
  */
-function flowrReplWatchAndChange(command: string, filePath: string, contents: readonly string[], timeout = 90_000): Promise<string> {
+function flowrReplWatchAndChange(command: string, filePath: string, contents: readonly string[], timeout = timeLimit(90_000)): Promise<string> {
 	return new Promise<string>((resolve, reject) => {
 		let done = false;
 		let writer: ReturnType<typeof setInterval> | undefined;
@@ -108,7 +109,7 @@ function flowrReplWatchAndChange(command: string, filePath: string, contents: re
  * Spawn the flowr REPL, send two Ctrl+C characters (with a small delay between them),
  * and resolve with the accumulated output once the process exits.
  */
-function flowrReplDoubleCtrlC(timeout = 90_000): Promise<string> {
+function flowrReplDoubleCtrlC(timeout = timeLimit(90_000)): Promise<string> {
 	return new Promise<string>((resolve, reject) => {
 		const timer = setTimeout(() => {
 			child.kill('SIGKILL'); reject(new Error('double Ctrl+C test timed out'));

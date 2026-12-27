@@ -1,6 +1,7 @@
 import { describe, test } from 'vitest';
 import { assert } from 'chai';
-import { DemandSolver, ReachSummaries, StronglyConnected, unionOfSets } from '../../../src/util/fixpoint';
+import { GrowingReach } from '../../../src/util/growing-reach';
+import { closure, DemandSolver, ReachSummaries, StronglyConnected, unionOfSets } from '../../../src/util/fixpoint';
 
 type Graph = Readonly<Record<string, readonly string[]>>;
 
@@ -136,6 +137,44 @@ describe('Fixpoint', () => {
 				exhausted: () => -1
 			});
 			assert.strictEqual(solver.of('x'), -1);
+		});
+	});
+
+	describe('GrowingReach', () => {
+		const nodes = 40;
+		const isEnd = (node: number) => node % 5 === 4;
+
+		/** the ends a walk from `start` finds, asked for afresh */
+		function reached(successors: readonly ReadonlySet<number>[], start: number): Set<number> {
+			return new Set(closure([start], at => successors[at]).values().filter(isEnd));
+		}
+
+		test.each([[false], [true]])('grows the summaries as the graph changes (edges removed: %s)', removes => {
+			const successors = Array.from({ length: nodes }, () => new Set<number>());
+			const reach = new GrowingReach<number, number>({
+				next: at => [...successors[at]],
+				end:  at => isEnd(at) ? at : undefined
+			});
+			let seed = 7;
+			const random = () => (seed = (seed * 48271) % 2147483647) % nodes;
+			for(let step = 0; step < 300; step++) {
+				const from = random();
+				const to = successors[from];
+				if(removes && to.size > 1) {
+					to.delete([...to][0]);
+				}
+				to.add(random());
+				reach.outdate(from);
+
+				const start = random();
+				const found = reach.of(start);
+				const expected = reached(successors, start);
+				if(removes) {
+					assert.isTrue(expected.isSubsetOf(found), `step ${step}: what only removed edges led to may still count`);
+				} else {
+					assert.deepStrictEqual(new Set([...found].sort()), new Set([...expected].sort()), `step ${step}`);
+				}
+			}
 		});
 	});
 });

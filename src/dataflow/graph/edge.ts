@@ -1,4 +1,5 @@
 import type { ControlDependency } from '../info';
+import { Bits } from '../../util/bits';
 
 /**
  * An edge consist of only of the type (source and target are encoded with the Dataflow Graph).
@@ -111,7 +112,7 @@ export const DfEdge = {
 	typesToNames(this: void, { types }: DfEdgeLike): Set<EdgeTypeName> {
 		const rTypes = new Set<EdgeTypeName>();
 		for(const [bit, name] of edgeTypeToHumanReadableName.entries()) {
-			if((types & bit) !== 0) {
+			if(Bits.any(types, bit)) {
 				rTypes.add(name);
 			}
 		}
@@ -128,7 +129,7 @@ export const DfEdge = {
 	splitTypes(this: void, { types }: DfEdgeLike): EdgeType[] {
 		const split = [];
 		for(const bit of edgeTypeToHumanReadableName.keys()) {
-			if((types & bit) !== 0) {
+			if(Bits.any(types, bit)) {
 				split.push(bit);
 			}
 		}
@@ -153,7 +154,7 @@ export const DfEdge = {
 	 * Counterpart of {@link DfEdge#doesNotIncludeType}.
 	 */
 	includesType(this: void, { types }: DfEdgeLike, typesToInclude: EdgeType): boolean {
-		return (typesToInclude & types) !== 0;
+		return Bits.any(types, typesToInclude);
 	},
 	/**
 	 * Check if the given-edge type does not include the given type.
@@ -161,7 +162,7 @@ export const DfEdge = {
 	 * Counterpart of {@link DfEdge#includesType}.
 	 */
 	doesNotIncludeType(this: void, { types }: DfEdgeLike, any: EdgeType): boolean {
-		return (any & types) === 0;
+		return Bits.none(types, any);
 	},
 	/**
 	 * Whether the edge carries any type at all.
@@ -206,7 +207,7 @@ export const DfEdge = {
 	 * @see {@link ControlFlowEdgeTypes}
 	 */
 	isOnlyControlFlow(this: void, { types }: DfEdgeLike): boolean {
-		return (types & ~ControlFlowEdgeTypes) === 0;
+		return Bits.none(types, ~ControlFlowEdgeTypes);
 	},
 	/** The same edge without the given types, e.g. to look at the dataflow part of an edge on its own. */
 	without(this: void, { types }: DfEdgeLike, drop: EdgeTypeBits): DfEdge {

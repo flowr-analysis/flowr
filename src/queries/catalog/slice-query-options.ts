@@ -86,7 +86,7 @@ export function sliceResultKeys<T extends NamableQuery>(queries: readonly T[], d
 	const short = queries.map(q => sliceResultKey(q, describe));
 	const claimed = new Map<string, string>();
 	const collided = new Set<string>();
-	queries.forEach((query, i) => {
+	for(const [i, query] of queries.entries()) {
 		const serialized = JSON.stringify(query);
 		const first = claimed.get(short[i]);
 		if(first === undefined) {
@@ -94,7 +94,7 @@ export function sliceResultKeys<T extends NamableQuery>(queries: readonly T[], d
 		} else if(first !== serialized) {
 			collided.add(short[i]);
 		}
-	});
+	}
 	return queries.map((query, i) => query.name === undefined && collided.has(short[i]) ? JSON.stringify(query) : short[i]);
 }
 

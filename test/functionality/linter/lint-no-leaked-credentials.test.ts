@@ -174,5 +174,15 @@ describe('flowR linter', withTreeSitter(parser => {
 			'no-leaked-credentials',
 			[]
 		);
+
+		/* many literals sharing the uses of one variable, followed through at most three of them */
+		const chain = 'a <- c("one", "two", "three")\nb <- a\nd <- paste(b, "four")\n';
+		assertLinter('literals of one variable reach a credential name within three uses', parser, `${chain}password <- d`, 'no-leaked-credentials', [
+			{ certainty: LintingResultCertainty.Uncertain, variableName: 'password', loc: [4, 1, 4, 8] }
+		]);
+		assertLinter('only the literal close enough reaches it', parser, 'a <- "one"\nb <- a\nd <- b\ne <- d\npassword <- paste(e, "")', 'no-leaked-credentials', []);
+		assertLinter('one variable used for a credential and for more', parser, 'x <- "value"\nfor(i in 1:3) print(x)\ny <- paste(x, "other")\nconnect(user = x, password = y)', 'no-leaked-credentials', [
+			{ certainty: LintingResultCertainty.Uncertain, variableName: 'password', loc: [4, 19, 4, 26] }
+		]);
 	});
 }));

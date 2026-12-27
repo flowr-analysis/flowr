@@ -8,8 +8,4 @@ export class TwoLayerCollector<Layer1 extends string, Layer2 extends string, Val
 		const layer2Map = getOrSet(this.store, layer1, () => new Map<Layer2, Values[]>());
 		getOrSet(layer2Map, layer2, (): Values[] => []).push(value);
 	}
-
-	public get(layer1: Layer1, layer2: Layer2): Values[] | undefined {
-		return this.store.get(layer1)?.get(layer2);
-	}
 }

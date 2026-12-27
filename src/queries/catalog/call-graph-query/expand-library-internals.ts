@@ -4,6 +4,7 @@ import type { CallGraph } from '../../../dataflow/graph/call-graph';
 import { DataflowGraph } from '../../../dataflow/graph/graph';
 import { EdgeType } from '../../../dataflow/graph/edge';
 import type { ReadOnlyFlowrAnalyzerDependenciesContext } from '../../../project/context/flowr-analyzer-dependencies-context';
+import { memoize } from '../../../util/collections/defaultmap';
 
 /** the internal callees of a library/built-in leaf call, and the package they belong to */
 export interface LibraryLeafExpansion {
@@ -42,17 +43,14 @@ export function transitiveLibraryCallees(id: NodeId, deps: ReadOnlyFlowrAnalyzer
 export function expandCallGraphLibraryInternals(graph: CallGraph, deps: ReadOnlyFlowrAnalyzerDependenciesContext): CallGraph {
 	const augmented: CallGraph = new DataflowGraph(graph.idMap);
 	augmented.mergeVertices(graph);
-	const cache = new Map<NodeId, LibraryLeafExpansion | undefined>();
+	const expansionOf = memoize((leaf: NodeId) => transitiveLibraryCallees(leaf, deps));
 	for(const [from, tos] of graph.edges()) {
 		for(const [to, edge] of tos.entries()) {
 			augmented.addEdge(from, to, edge.types);
 			if(!NodeId.isBuiltIn(to)) {
 				continue;
 			}
-			if(!cache.has(to)) {
-				cache.set(to, transitiveLibraryCallees(to, deps));
-			}
-			const expansion = cache.get(to);
+			const expansion = expansionOf(to);
 			if(expansion === undefined) {
 				continue;
 			}

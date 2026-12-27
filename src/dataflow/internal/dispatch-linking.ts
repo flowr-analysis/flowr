@@ -152,7 +152,9 @@ export class DispatchNarrower {
 		/* a method handing on with `callNextMethod()` runs the next one as well */
 		for(const fn of selected) {
 			if(callsNextMethod(fn, this.graph)) {
-				next.get(fn)?.forEach(n => selected.add(n));
+				for(const n of next.get(fn) ?? []) {
+					selected.add(n);
+				}
 			}
 		}
 		return { excluded: new Set(all.flatMap(m => m.functions).filter(fn => !selected.has(fn) && targets.has(fn))), next, reads: uniqueArray(reads) };
@@ -341,7 +343,9 @@ export function methodOnlyEdges(graph: DataflowGraph, call: NodeId, excluded: Re
 	const kept = definitions(Dataflow.targetsOf(graph, call, EdgeType.Calls).filter(t => !excluded.has(t)));
 	for(const fn of removed) {
 		add(fn.id, EdgeType.Calls);
-		fn.exitPoints.forEach(exit => add(exit.nodeId, EdgeType.Returns));
+		for(const exit of fn.exitPoints) {
+			add(exit.nodeId, EdgeType.Returns);
+		}
 	}
 	const within = (bodies: readonly DataflowGraphVertexFunctionDefinition[], node: NodeId) => bodies.some(b => b.subflow.graph.has(node));
 	for(const [target, edge] of graph.edgesFrom(call)) {

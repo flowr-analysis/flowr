@@ -1,5 +1,5 @@
-import { el, wrap } from '../page-lib/dom';
-import { contract, link, originTag, originWords, titled, type Part } from '../sigdb-page/contract-view';
+import { Dom } from '../page-lib/dom';
+import { contract, originTag, originWords, type Part } from '../sigdb-page/contract-view';
 import { guardsTuple } from '../sigdb-page/contract-tuple';
 import { contractFormals } from '../sigdb-page/contract-formals';
 import type { Guards } from '../sigdb-page/database';
@@ -70,17 +70,33 @@ const OpenUpTo = 4;
 export function contractCard(name: string, formals: readonly string[], guards: Guards, from: { readonly program?: ProgramContract, readonly qualified?: string, readonly note?: string }, go: (place: Place) => void): HTMLElement {
 	const { program, note } = from;
 	function at(place: Place, text: string): Part {
-		const jump = link('at', text, '#', 'go to ' + text);
+		const jump = Dom.link('at', text, '#', 'go to ' + text);
 		jump.addEventListener('click', event => (event.preventDefault(), go(place)));
 		return jump;
 	}
 	const updated = guards[3] ?? '';
-	const origin = program === undefined
-		? [originTag(updated), ...updated === '' ? [] : [el('span', 'rver', originWords(updated))]]
-		: [titled(el('span', 'origin inferred', 'inferred'), 'inferred by reading the code of ' + name + ' in this script'),
-			...program.line === undefined ? [] : [at(program, (program.file === undefined ? '' : program.file + ':') + 'L' + program.line)]];
-	const head = wrap('div', 'chead', el('span', 'label', 'contract'), ...origin, ...note === undefined ? [] : [titled(el('span', 'via', 'of ' + name), note)]);
-	const fn = (named: string) => titled(el('code', 'fn', named.replace(/^.*::/, '')), named);
+	const lineOf = (place: Place) => (place.file === undefined ? '' : place.file + ':') + 'L' + place.line;
+	let origin: Part[];
+	if(program === undefined) {
+		origin = [originTag(updated)];
+		if(updated !== '') {
+			origin.push(Dom.element('span', 'rver', originWords(updated)));
+		}
+	} else {
+		const inferred = Dom.element('span', 'origin inferred', 'inferred');
+		origin = [Dom.titled(inferred, 'inferred by reading the code of ' + name + ' in this script')];
+		if(program.line !== undefined) {
+			origin.push(at(program, lineOf(program)));
+		}
+	}
+	const head = Dom.element(
+		'div',
+		'chead',
+		Dom.element('span', 'label', 'contract'),
+		...origin,
+		...note === undefined ? [] : [Dom.titled(Dom.element('span', 'via', 'of ' + name), note)]
+	);
+	const fn = (named: string) => Dom.titled(Dom.element('code', 'fn', named.replace(/^.*::/, '')), named);
 	const box = contract(name, guards, formals, {
 		head:    () => [head],
 		search,
@@ -89,7 +105,7 @@ export function contractCard(name: string, formals: readonly string[], guards: G
 		failing: (loc, raiser, index) => {
 			const place = program?.fails[index];
 			if(place?.line !== undefined) {
-				return { parts: [fn(raiser), ', ', at(place, (place.file === undefined ? '' : place.file + ':') + 'L' + place.line)] };
+				return { parts: [fn(raiser), ', ', at(place, lineOf(place))] };
 			}
 			const stored = StoredLocation.parse(loc, raiser);
 			return { parts: [fn(stored.fn), ...StoredLocation.lineSuffix(stored)] };

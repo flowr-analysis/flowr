@@ -1,3 +1,4 @@
+import { Bits } from '../../util/bits';
 import type { GuardFacts } from './guard-facts';
 import type { AmbientScope } from '../internal/process/functions/call/built-in/built-in-ambient-state';
 import type { AmbientEffects } from './ambient-effect';
@@ -341,15 +342,15 @@ export const CallProps = {
 	/** Whether stated properties carry at least one property of a selector, or state anything about their behavior at all. */
 	hasAny(this: void, stated: StatedProps | undefined, selector?: PropSelector): boolean {
 		if(selector === undefined) {
-			return ((stated?.props ?? 0) & ~ProvenanceProps) !== 0 || stated?.tags !== undefined;
+			return Bits.any(stated?.props ?? 0, ~ProvenanceProps) || stated?.tags !== undefined;
 		}
 		const mask = getPropMask(selector);
-		return ((stated?.props ?? 0) & mask.props) !== 0 || (stated?.tags?.some(prop => mask.tags.has(prop)) ?? false);
+		return Bits.any(stated?.props ?? 0, mask.props) || (stated?.tags?.some(prop => mask.tags.has(prop)) ?? false);
 	},
 	/** Whether stated properties carry every property of a selector. */
 	hasAll(this: void, stated: StatedProps | undefined, selector: PropSelector): boolean {
 		const mask = getPropMask(selector);
-		return ((stated?.props ?? 0) & mask.props) === mask.props && mask.tags.values().every(prop => stated?.tags?.includes(prop));
+		return Bits.all(stated?.props ?? 0, mask.props) && mask.tags.values().every(prop => stated?.tags?.includes(prop));
 	},
 	/**
 	 * Joins the {@link CallProp}s and {@link SemanticCallTag}s of two stated properties.

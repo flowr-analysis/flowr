@@ -29,7 +29,7 @@ function argsToString(args: Record<string, unknown> | undefined, escape: (s: str
 	if(args === undefined) {
 		return '';
 	}
-	return Object.entries(args).map(([key, value]) =>
+	return Object.entries(args).filter(([, value]) => value !== undefined).map(([key, value]) =>
 		`${key}: ${isBinaryTree(value) ? '_' + escape(binaryTreeToString(value.tree)) + '_' : escape(JSON.stringify(value))}`)
 		.join(', ');
 }

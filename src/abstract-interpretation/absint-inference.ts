@@ -1,4 +1,4 @@
-import { CfgEdge, CfgVertex, type ControlFlowInformation, NoNeighbors } from '../control-flow/control-flow-graph';
+import { CfgEdge, CfgVertex, type ControlFlowInformation, type MayReach, NoNeighbors } from '../control-flow/control-flow-graph';
 import { UnsupportedFunctions } from './unsupported-functions';
 import { type OnCall, SemanticCfgGuidedVisitor, type SemanticCfgGuidedVisitorConfiguration } from '../control-flow/semantic-cfg-guided-visitor';
 import { visitCfgInOrder } from '../control-flow/simple-visitor';
@@ -31,7 +31,7 @@ import { type RNull, RFalse, RTrue } from '../r-bridge/lang-4.x/convert-values';
 import { Bottom } from './domains/lattice';
 import { guard, isNotUndefined } from '../util/assert';
 import { partitionArray } from '../util/collections/arrays';
-import { getOrSet } from '../util/collections/defaultmap';
+import { getOrSet, memoize } from '../util/collections/defaultmap';
 import { UniquePriorityQueue } from '../util/collections/priority-queue';
 import { Record } from '../util/record';
 import type { AbsintContext, AbstractSemantics } from './abstract-semantics';
@@ -153,8 +153,14 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 	 */
 	private readonly predecessorsOf: Map<NodeId, readonly AbsintPredecessor[]> = new Map();
 
-	/** What the control flow may reach from a vertex, asked only by a read with several definitions. */
+	/** What the control flow may reach from the entry of a function. */
 	private readonly reachableFrom: Map<NodeId, ReadonlySet<NodeId>> = new Map();
+
+	/**
+	 * Tells for a function, `undefined` being the top level, where the control flow may lead from its definitions.
+	 * Set up by the first read with several definitions.
+	 */
+	private reachWithin: ((fn: RNodeWithParent | undefined) => MayReach) | undefined;
 
 	/**
 	 * The state each vertex was left in when it was last visited, so a re-visit can tell whether anything moved.
@@ -1220,12 +1226,39 @@ export class AbstractInterpreter<Domains extends AbstractProduct, Config extends
 		 * the head of the loop, but the head runs before the body ever does. A body has no path back to its
 		 * callers, so this only tells definitions apart that share the function of the read.
 		 */
-		return origins.length > 1 ? origins.filter(origin => this.reachableSet(origin).has(nodeId) || this.enclosingFunction(origin) !== this.enclosingFunction(nodeId)) : origins;
+		if(origins.length <= 1) {
+			return origins;
+		}
+		const within = this.enclosingFunction(nodeId);
+		this.reachWithin ??= this.reachPerFunction();
+		const mayReach = this.reachWithin(within);
+		return origins.filter(origin => this.enclosingFunction(origin) !== within || mayReach(origin, nodeId));
 	}
 
 	private enclosingFunction(nodeId: NodeId): RNodeWithParent | undefined {
 		const { idMap } = this.config.normalizedAst;
 		return RNode.iterateParents(idMap.get(nodeId), idMap).find(RFunctionDefinition.is);
+	}
+
+	/** One {@link MayReach} per function, each answering all definitions of the function in one pass over it. */
+	private reachPerFunction(): (fn: RNodeWithParent | undefined) => MayReach {
+		const definitions = Map.groupBy(this.contestedDefinitions(), id => this.enclosingFunction(id));
+		return memoize(fn => this.config.controlFlow.graph.reachability(definitions.get(fn) ?? []));
+	}
+
+	/** The definitions that share a read with another one, the only ones {@link getVariableOrigins} has to tell apart. */
+	private contestedDefinitions(): ReadonlySet<NodeId> {
+		const { dfg } = this.config;
+		const contested = new Set<NodeId>();
+		for(const use of dfg.vertexIdsOfType(VertexType.Use)) {
+			const read = Dataflow.targetsOf(dfg, use, EdgeType.Reads);
+			if(read.length > 1) {
+				for(const definition of read) {
+					contested.add(definition);
+				}
+			}
+		}
+		return contested;
 	}
 
 	/** Everything the control flow may reach from a vertex, walked once per source and kept. */

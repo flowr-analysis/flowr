@@ -4,11 +4,10 @@ import { escapeRegex } from '../../../util/text/strings';
 import { baseRExportOwner } from '../../../util/r-base-packages';
 import { LintingResultCertainty, type LintingRule, LintingRuleCertainty } from '../../linter-format';
 import type { MergeableRecord } from '../../../util/objects';
-import { Q } from '../../../search/flowr-search-builder';
 import { LintingRuleTag } from '../../linter-tags';
 import { SourceLocation } from '../../../util/range';
 import { type BrandedIdentifier, type BrandedNamespace, Identifier } from '../../../dataflow/environments/identifier';
-import { namesWith } from '../../linter-util';
+import { namesWith, NoNodeSearch } from '../../linter-util';
 import { ArgProp, SemanticCallTag } from '../../../dataflow/environments/built-in-props';
 import { FileRole } from '../../../project/context/flowr-file';
 import { RString } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
@@ -332,7 +331,7 @@ function testAndVignetteChecks(files: PackageFiles, pkg: PackageInfo, data: Read
  * or loading the namespace fail, what keeps tests and vignettes from running, and what they leave behind.
  */
 export const PACKAGE_RUNTIME = {
-	createSearch:        () => Q.from([]),
+	createSearch:        NoNodeSearch,
 	processSearchResult: onPackageFiles({}, async(files, pkg, config, data) => {
 		const ctx = data.inspectContext();
 		const results: PackageRuntimeResult[] = [];

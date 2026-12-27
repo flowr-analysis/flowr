@@ -13,13 +13,16 @@ import { RBinaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-o
 import { RUnaryOp } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-unary-op';
 import { RFunctionCall } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { RFunctionDefinition } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
-import type { AstIdMap, NormalizedAst, ParentInformation } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
+import type { AstIdMap, ParentInformation } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { RGroupGenerics, s3GroupGenericMembers } from '../../../dataflow/environments/group-generics';
 import { isExportedInInfo } from '../../../project/plugins/file-plugins/files/flowr-namespace-file';
-import { at, type CmdCheckResult, printer, packageInfo, projectNodes, topLevelDefinitions } from './cmd-check-util';
+import { at, type CmdCheckResult, printer, packageInfo, topLevelDefinitions, type NamedDefinition } from './cmd-check-util';
 import { Record } from '../../../util/record';
 import { CallSites } from '../../../dataflow/fn/call-sites';
+import type { FlowrSearchElement } from '../../../search/flowr-search';
+import { F } from '../../../search/flowr-search-filters';
+import { RType } from '../../../r-bridge/lang-4.x/ast/model/type';
 
 const GenericFormals: Readonly<Record<BrandedIdentifier, readonly string[]>> = RS3Generics.genericFormals;
 
@@ -116,16 +119,18 @@ interface Generic {
 }
 
 /** the package functions that call `UseMethod` on their own account, i.e. the generics the package defines */
-function localGenerics(defs: readonly { name: BrandedIdentifier, def: RFunctionDefinition<ParentInformation> }[], ast: NormalizedAst, graph: DataflowGraph): Map<BrandedIdentifier, Generic> {
-	const idMap = ast.idMap;
-	const byId = new Map<NodeId, { name: BrandedIdentifier, def: RFunctionDefinition<ParentInformation> }>(defs.map(d => [d.def.info.id, d]));
+function localGenerics(
+	defs: readonly NamedDefinition[],
+	elements: readonly FlowrSearchElement<ParentInformation>[],
+	idMap: AstIdMap,
+	graph: DataflowGraph
+): Map<BrandedIdentifier, Generic> {
+	const byId = new Map<NodeId, NamedDefinition>(defs.map(d => [d.def.info.id, d]));
 	const generics = new Map<BrandedIdentifier, Generic>();
-	const seen = new Set<NodeId>();
-	for(const node of projectNodes(ast)) {
-		if(seen.has(node.info.id) || !RFunctionCall.is(node) || !callsBuiltIn(graph, node.info.id, 'UseMethod')) {
+	for(const { node } of elements) {
+		if(!RFunctionCall.is(node) || !callsBuiltIn(graph, node.info.id, 'UseMethod')) {
 			continue;
 		}
-		seen.add(node.info.id);
 		const owner = RNode.strictlyEnclosingFunction(node.info.id, idMap);
 		const def = owner === undefined ? undefined : byId.get(owner);
 		if(def !== undefined) {
@@ -136,9 +141,9 @@ function localGenerics(defs: readonly { name: BrandedIdentifier, def: RFunctionD
 }
 
 /** the functions and operators the package code calls, by name */
-function calledNames(ast: NormalizedAst): Set<BrandedIdentifier> {
+function calledNames(elements: readonly FlowrSearchElement<ParentInformation>[]): Set<BrandedIdentifier> {
 	const called = new Set<BrandedIdentifier>();
-	for(const node of projectNodes(ast)) {
+	for(const { node } of elements) {
 		if(RFunctionCall.isNamed(node)) {
 			called.add(Identifier.getName(node.functionName.content));
 		} else if(RBinaryOp.is(node) || RUnaryOp.is(node)) {
@@ -159,8 +164,9 @@ function calledNames(ast: NormalizedAst): Set<BrandedIdentifier> {
  * Additionally, apparent methods that are exported but not registered are reported.
  */
 export const S3_METHOD_CONSISTENCY = {
-	createSearch:        () => Q.fromQuery({ type: 'dependencies', enabledCategories: [] }),
-	processSearchResult: async(_elements, config, data) => {
+	/* the functions which may be methods or generics, and every call and operator which may dispatch to them */
+	createSearch:        () => Q.filter(F.or(RType.FunctionDefinition, RType.FunctionCall).or(RType.BinaryOp).or(RType.UnaryOp)),
+	processSearchResult: async(elements, config, data) => {
 		const ctx = data.inspectContext();
 		const { graph } = await data.dataflow();
 		const ast = await data.normalize();
@@ -168,9 +174,9 @@ export const S3_METHOD_CONSISTENCY = {
 		const pkg = packageInfo(ctx);
 		const ns = pkg.namespace;
 		const notMethods = new Set<BrandedIdentifier>(Record.get(RS3Generics.nonS3Methods, pkg.name ?? '') ?? []);
-		const defs = topLevelDefinitions(ast, () => true).filter(d => pkg.isPackageCode(d.def.info.file));
+		const defs = topLevelDefinitions(elements.getElements(), idMap, () => true).filter(d => pkg.isPackageCode(d.def.info.file));
 		const defined = new Set(defs.map(d => d.name));
-		const local = localGenerics(defs, ast, graph);
+		const local = localGenerics(defs, elements.getElements(), idMap, graph);
 		const generics = new Map<BrandedIdentifier, Generic>(local);
 		/* a function of the package named like a generic of base hides it, unless it is a generic itself */
 		const genericNames = ctx.env.deriveFromIndex(genericNamesOf);
@@ -185,7 +191,7 @@ export const S3_METHOD_CONSISTENCY = {
 				generics.set(name, { formals, local: false });
 			}
 		}
-		const called = calledNames(ast);
+		const called = calledNames(elements.getElements());
 		/* like `R CMD check`, an unregistered method of a generic from base R only matters if the package calls the generic */
 		const dispatched = (generic: BrandedIdentifier) => called.has(generic) || (s3GroupGenericMembers(generic)?.some(m => called.has(m)) ?? false);
 		const byLength = [...generics.keys()].sort((a, b) => b.length - a.length);

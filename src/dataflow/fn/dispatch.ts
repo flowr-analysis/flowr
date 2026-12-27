@@ -107,11 +107,15 @@ function flowStepOf(id: NodeId, info: ClassFlowInfo): FlowStep {
 function supersededByClassChange(defs: readonly NodeId[], graph: DataflowGraph): NodeId[] {
 	const replaced = new Set<NodeId>();
 	for(const def of defs) {
+		const previous = Dataflow.targetsOf(graph, def, EdgeType.Reads).filter(t => defs.includes(t));
+		if(previous.length === 0 || classChangeOf(def, graph) === undefined) {
+			continue;
+		}
 		const cds = graph.getVertex(def)?.cds ?? [];
-		for(const previous of Dataflow.targetsOf(graph, def, EdgeType.Reads)) {
-			const before = graph.getVertex(previous)?.cds ?? [];
-			if(defs.includes(previous) && classChangeOf(def, graph) !== undefined && cds.every(cd => before.some(b => b.id === cd.id && b.when === cd.when))) {
-				replaced.add(previous);
+		for(const p of previous) {
+			const before = graph.getVertex(p)?.cds ?? [];
+			if(cds.every(cd => before.some(b => b.id === cd.id && b.when === cd.when))) {
+				replaced.add(p);
 			}
 		}
 	}
@@ -250,11 +254,15 @@ export function s3Dispatch<T>(classes: readonly (readonly ClassName[])[], method
 	const next = new Map<T, Set<T>>();
 	for(const vector of classes) {
 		const chain = [...vector, 'default'].map(cls => methods.filter(m => methodOf(m) === cls));
-		chain.flat().forEach(m => runs.add(m));
+		for(const m of chain.flat()) {
+			runs.add(m);
+		}
 		for(let i = 0; i < chain.length; i++) {
 			for(const method of chain[i]) {
 				const after = getOrSet(next, method, () => new Set<T>());
-				chain.slice(i + 1).flat().forEach(m => after.add(m));
+				for(const m of chain.slice(i + 1).flat()) {
+					after.add(m);
+				}
 			}
 		}
 	}
@@ -295,9 +303,11 @@ export function s4HierarchyOf(graph: DataflowGraph): S4Hierarchy {
 	const declared = new Set(classes.keys());
 	let oldClasses: Map<ClassName, NodeId[]> | undefined = new Map();
 	function add(sub: ClassName, sup: ClassName | undefined) {
-		const list = supers.get(sub) ?? [];
-		if(sup !== undefined && sup !== sub && !list.includes(sup)) {
-			supers.set(sub, [...list, sup]);
+		if(sup !== undefined && sup !== sub) {
+			const list = getOrSet(supers, sub, () => []);
+			if(!list.includes(sup)) {
+				list.push(sup);
+			}
 		}
 	}
 	for(const [id, { classDecl }] of graph.verticesOfType(VertexType.FunctionCall)) {
@@ -306,11 +316,13 @@ export function s4HierarchyOf(graph: DataflowGraph): S4Hierarchy {
 			if(registered.length === 0) {
 				oldClasses = undefined;
 			}
-			registered.forEach((cls, i) => {
+			for(const [i, cls] of registered.entries()) {
 				add(cls, registered[i + 1] ?? OldClass);
 				declared.add(cls);
-				oldClasses?.set(cls, [...oldClasses.get(cls) ?? [], id]);
-			});
+				if(oldClasses !== undefined) {
+					getOrSet(oldClasses, cls, () => []).push(id);
+				}
+			}
 			declared.add(OldClass);
 		}
 		if(classDecl?.name === undefined) {
@@ -327,7 +339,9 @@ export function s4HierarchyOf(graph: DataflowGraph): S4Hierarchy {
 	add('integer', 'numeric');
 	add('double', 'numeric');
 	/* a class declared by `setClass` as well is no plain S3 class */
-	classes.keys().forEach(c => oldClasses?.delete(c));
+	for(const c of classes.keys()) {
+		oldClasses?.delete(c);
+	}
 	return { supers, declared, oldClasses };
 }
 
@@ -353,11 +367,15 @@ function reachableThroughOpen(hierarchy: S4Hierarchy): ReadonlySet<ClassName> {
 	const reachable = new Set<ClassName>();
 	for(const [sub, sups] of hierarchy.supers) {
 		if(!hierarchy.declared.has(sub)) {
-			sups.forEach(s => reachable.add(s));
+			for(const s of sups) {
+				reachable.add(s);
+			}
 		}
 	}
 	for(const cls of reachable) {
-		hierarchy.supers.get(cls)?.forEach(s => reachable.add(s));
+		for(const s of hierarchy.supers.get(cls) ?? []) {
+			reachable.add(s);
+		}
 	}
 	return reachable;
 }
@@ -430,7 +448,8 @@ export function s4MethodsOf(graph: DataflowGraph, linked: (ids: ReadonlySet<Node
 		}
 		const definition = Dataflow.targetsOf(graph, registration, EdgeType.Returns).find(t => DfgVertex.isVariableDefinition(graph.getVertex(t)));
 		const functions = definition === undefined ? [] : linked(new Set([definition]));
-		methods.set(s4Method.generic, [...methods.get(s4Method.generic) ?? [], { registration, definition, functions, generic: s4Method.generic, signature: s4Method.signature }]);
+		const { generic, signature } = s4Method;
+		getOrSet(methods, generic, () => []).push({ registration, definition, functions, generic, signature });
 	}
 	return methods;
 }

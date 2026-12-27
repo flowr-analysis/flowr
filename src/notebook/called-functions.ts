@@ -160,7 +160,11 @@ export class CalledFunctions {
 		this.collectNamed();
 		this.collectReturned();
 		this.collectNamed();
-		this.functionsNamed.values().forEach(fns => fns.forEach(fn => this.anyNamed.add(fn)));
+		for(const fns of this.functionsNamed.values()) {
+			for(const fn of fns) {
+				this.anyNamed.add(fn);
+			}
+		}
 		for(const id of this.c.calls) {
 			this.runCall(id);
 		}
@@ -173,8 +177,12 @@ export class CalledFunctions {
 			for(const { e } of this.bound.flat()) {
 				const into = this.functionsNamed.get(e.binds.name);
 				const size = into.size;
-				e.fns?.forEach(h => this.elementsOf.get(h.fn).add(h.at));
-				[...e.fns?.map(h => h.fn) ?? [], ...e.alias === undefined ? [] : this.functionsNamed.get(e.alias)].forEach(fn => into.add(fn));
+				for(const h of e.fns ?? []) {
+					this.elementsOf.get(h.fn).add(h.at);
+				}
+				for(const fn of [...e.fns?.map(h => h.fn) ?? [], ...e.alias === undefined ? [] : this.functionsNamed.get(e.alias)]) {
+					into.add(fn);
+				}
 				grew ||= into.size > size;
 			}
 		}
@@ -267,7 +275,9 @@ export class CalledFunctions {
 			this.c.addSource(id);
 		}
 		if(!bodies.has(id)) {
-			this.c.opaqueInBodies.filter(o => this.runsWithin(called.runs, o)).forEach(inner => this.c.opaque[locate.cellOf(id)]?.push({ at: id, inner }));
+			for(const inner of this.c.opaqueInBodies.filter(o => this.runsWithin(called.runs, o))) {
+				this.c.opaque[locate.cellOf(id)]?.push({ at: id, inner });
+			}
 		}
 		if(this.runsAny(id, called.runs, this.c.loadsInBodies)) {
 			this.c.effect(id, { bindsAny: CellResource.Variable });

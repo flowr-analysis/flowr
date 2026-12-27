@@ -48,6 +48,15 @@ export class DefaultMap<K, V = K> {
 		return this.internal.delete(k);
 	}
 
+	/** Whether there is a value for the key already, without generating one */
+	public has(k: K): boolean {
+		return this.internal.has(k);
+	}
+
+	public clear(): void {
+		this.internal.clear();
+	}
+
 	public size(): number {
 		return this.internal.size;
 	}
@@ -62,13 +71,14 @@ export class DefaultMap<K, V = K> {
 export function memoize<K, V>(fn: (key: K) => V, reentry?: { readonly answer: V }): (key: K) => V {
 	const known = new Map<K, V>();
 	return key => {
-		if(!known.has(key)) {
+		let value = known.get(key);
+		if(value === undefined && !known.has(key)) {
 			if(reentry !== undefined) {
 				known.set(key, reentry.answer);
 			}
-			known.set(key, fn(key));
+			known.set(key, value = fn(key));
 		}
-		return known.get(key) as V;
+		return value as V;
 	};
 }
 

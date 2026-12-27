@@ -1,4 +1,5 @@
 import type { PackageFiles } from './package-files';
+import { commaList } from '../../../util/text/strings';
 
 /** Where code outside of the `R/` folder of a package comes from. */
 export type CodeOrigin = 'tests' | 'vignettes' | 'examples';
@@ -56,7 +57,7 @@ export function vignetteChunks(text: string, sweave: boolean): string {
 function vignetteDepends(text: string): string[] {
 	const result: string[] = [];
 	for(const match of text.matchAll(/\\VignetteDepends\{([^}]*)\}/g)) {
-		result.push(...match[1].split(',').map(s => s.trim()).filter(s => s !== ''));
+		result.push(...commaList(match[1]));
 	}
 	const engine = /\\VignetteEngine\{([A-Za-z][A-Za-z0-9.]*)::[^}]*\}/.exec(text);
 	if(engine) {

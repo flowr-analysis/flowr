@@ -234,7 +234,9 @@ function parseFromSpec<Info>(args: readonly PotentiallyEmptyRArgument<Info>[]): 
 		if(argName === '.all') {
 			all ||= RLogical.isTrue(arg.value) || symbolOrStringName(arg.value) === 'T';
 		} else if(argName === '.except') {
-			stringLiterals(arg.value).forEach(s => exclude.add(s));
+			for(const s of stringLiterals(arg.value)) {
+				exclude.add(s);
+			}
 			all = true;
 		} else if(!argName?.startsWith('.')) {
 			/* other control args (.into, .library, ...) do not affect which exports resolve */

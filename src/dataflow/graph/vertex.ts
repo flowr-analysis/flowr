@@ -4,7 +4,7 @@ import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-i
 import type { REnvironmentInformation } from '../environments/environment';
 import type { ControlDependency, ExitPoint } from '../info';
 import type { BrandedIdentifier, Identifier, ClassName } from '../environments/identifier';
-import type { BuiltInProcName } from '../environments/built-in-proc-name';
+import { BuiltInProcName } from '../environments/built-in-proc-name';
 import type { Value } from '../eval/values/r-value';
 import type { ClassDeclaration } from '../fn/class-declaration';
 
@@ -245,5 +245,16 @@ export const DfgVertex = {
 	 */
 	hasAnyOrigin(this: void, vertex: DataflowGraphVertexBase | undefined, origins: readonly BuiltInProcName[]): boolean {
 		return origins.some(o => DfgVertex.hasOrigin(vertex, o));
+	},
+	/**
+	 * Whether the vertex is a call handing back all of its arguments, on their own or combined with others.
+	 * @example
+	 * ```r
+	 * list(f, x = 2)
+	 * c(f, g)
+	 * ```
+	 */
+	holdsArguments(this: void, vertex: DataflowGraphVertexBase | undefined): boolean {
+		return DfgVertex.hasAnyOrigin(vertex, [BuiltInProcName.List, BuiltInProcName.Vector]);
 	}
 } as const;

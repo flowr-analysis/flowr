@@ -10,6 +10,7 @@ import type { RParameter } from '../../r-bridge/lang-4.x/ast/model/nodes/r-param
 import type { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
 import { Enrichment, enrichmentContent } from '../../search/search-executor/search-enrichers';
 import { Identifier } from '../../dataflow/environments/identifier';
+import { commaList } from '../../util/text/strings';
 
 export interface RoxygenArgumentsResult extends LintingResult {
 	readonly overDocumented?:  string[]
@@ -51,7 +52,7 @@ export const ROXYGEN_ARGUMENTS = {
 			const params = roxygen.tags[KnownRoxygenTags.Param] ?? [];
 			const functionParamNames = getParameters(node).map(p => Identifier.make(Identifier.getName(p.name.content)).toString());
 			/* one `@param a,b` documents several parameters */
-			const documented = (tag: { value: { name: string } }) => tag.value.name.split(',').map(n => n.trim()).filter(n => n.length > 0);
+			const documented = (tag: { value: { name: string } }) => commaList(tag.value.name);
 			const inheritedParams = params.filter(tag => tag.inherited).flatMap(documented);
 			const diff = calculateArgumentDiff(inheritedParams, functionParamNames, params.flatMap(documented));
 			const loc = SourceLocation.fromNode(node);

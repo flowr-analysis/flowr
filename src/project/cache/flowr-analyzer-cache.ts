@@ -11,10 +11,9 @@ import type { NoInfo } from '../../r-bridge/lang-4.x/ast/model/model';
 import type { TreeSitterExecutor } from '../../r-bridge/lang-4.x/tree-sitter/tree-sitter-executor';
 import type { PipelineOutput } from '../../core/steps/pipeline/pipeline';
 import { assertUnreachable, guard } from '../../util/assert';
-import type { CfgSimplificationPassName } from '../../control-flow/cfg-simplification';
-import type { ControlFlowInformation } from '../../control-flow/control-flow-graph';
+import { type CfgSimplificationPassName, simplifyControlFlowInformation } from '../../control-flow/cfg-simplification';
+import { type ControlFlowInformation, extractCfg } from '../../control-flow/control-flow-graph';
 import type { FlowrAnalyzerContext } from '../context/flowr-analyzer-context';
-import { FlowrAnalyzerControlFlowCache } from './flowr-analyzer-controlflow-cache';
 import type { Tree } from 'web-tree-sitter';
 import { CallGraph } from '../../dataflow/graph/call-graph';
 import type { ForkOptions } from '../flowr-analyzer';
@@ -43,13 +42,10 @@ function isTreeSitterParse(parse: unknown): parse is ParseStepOutput<Tree> {
 
 /** This provides the full analyzer caching layer, please avoid using this directly and prefer the {@link FlowrAnalyzer}. */
 export class FlowrAnalyzerCache<Parser extends KnownParser> extends FlowrCache<AnalyzerCacheType<Parser>> {
-	private args:              FlowrAnalyzerCacheOptions<Parser>;
-	private pipeline!:         AnalyzerPipelineExecutor<Parser>;
+	private args:      FlowrAnalyzerCacheOptions<Parser>;
+	private pipeline!: AnalyzerPipelineExecutor<Parser>;
 	/** the steps of the tape run so far, which the next caller waits for */
-	private running:           Promise<unknown> = Promise.resolve();
-	private controlFlowCache!: FlowrAnalyzerControlFlowCache;
-	private callGraphCache:    CallGraph | undefined = undefined;
-	private derivedCache = new Map<object, Promise<unknown>>();
+	private running:   Promise<unknown> = Promise.resolve();
 
 	protected constructor(args: FlowrAnalyzerCacheOptions<Parser>) {
 		super();
@@ -62,9 +58,7 @@ export class FlowrAnalyzerCache<Parser extends KnownParser> extends FlowrCache<A
 			context: this.args.context,
 			getId:   this.args.getId
 		}) as AnalyzerPipelineExecutor<Parser>;
-		this.controlFlowCache = new FlowrAnalyzerControlFlowCache();
-		this.callGraphCache = undefined;
-		this.derivedCache = new Map();
+		this.args.context.derived.reset();
 		this.computeIfAbsent(true, () => this.pipeline?.getResults(true));
 	}
 
@@ -234,12 +228,25 @@ export class FlowrAnalyzerCache<Parser extends KnownParser> extends FlowrCache<A
 
 	/**
 	 * Get the control flow graph (CFG) for the request, computing if necessary.
-	 * @param force           - Do not use the cache, instead force new analyses.
+	 * @param force           - Do not use the cache, instead force a new view on the current analysis.
 	 * @param simplifications - Simplification passes to be applied to the CFG.
 	 */
-	public async controlflow(force: boolean | undefined, simplifications?: readonly CfgSimplificationPassName[]): Promise<ControlFlowInformation> {
-		const cfgInfo = { ctx: this.args.context, ast: async() => await this.normalize(), dfg: async() => await this.dataflow() };
-		return this.controlFlowCache.get(force, cfgInfo, simplifications);
+	public controlflow(
+		force: boolean | undefined,
+		simplifications: readonly CfgSimplificationPassName[] = []
+	): Promise<ControlFlowInformation> {
+		const compute = async() => {
+			const dataflow = await this.dataflow();
+			/* passes like `analyze-dead-code` change the graph in place,
+			 * so they start from a view of their own rather than one kept for fewer passes */
+			const cfg = extractCfg(dataflow);
+			if(simplifications.length === 0) {
+				return cfg;
+			}
+			const passInfo = { dfg: dataflow.graph, ctx: this.args.context, ast: await this.normalize() };
+			return simplifyControlFlowInformation(cfg, passInfo, simplifications);
+		};
+		return this.args.context.derived.derive(extractCfg, compute, { asked: simplifications, anew: force });
 	}
 
 	/**
@@ -247,8 +254,8 @@ export class FlowrAnalyzerCache<Parser extends KnownParser> extends FlowrCache<A
 	 * @param simplifications - Simplification passes to be applied to the CFG.
 	 * @see {@link FlowrAnalyzerCache#controlflow} - to get the control flow graph, computing if necessary.
 	 */
-	public peekControlflow(simplifications: readonly CfgSimplificationPassName[] | undefined): ControlFlowInformation | undefined {
-		return this.controlFlowCache.peek(simplifications);
+	public peekControlflow(simplifications: readonly CfgSimplificationPassName[] = []): ControlFlowInformation | undefined {
+		return this.args.context.derived.peek(extractCfg, simplifications);
 	}
 
 	/**
@@ -256,55 +263,19 @@ export class FlowrAnalyzerCache<Parser extends KnownParser> extends FlowrCache<A
 	 * @param force - Do not use the cache, instead force new analyses.
 	 */
 	public async callGraph(force?: boolean): Promise<CallGraph> {
-		if(this.callGraphCache && !force) {
-			return this.callGraphCache;
+		if(force) {
+			await this.dataflow(true);
 		}
-		const { graph } = await this.dataflow(force);
-		const callGraph = CallGraph.compute(graph);
-		/* the project may have changed in the meantime */
-		if(this.peekDataflow()?.graph === graph) {
-			this.callGraphCache = callGraph;
-		}
-		return callGraph;
-	}
-
-	/**
-	 * A value computed from the current analysis once per `key`, dropped with the analysis.
-	 * A failed computation is not kept, so the next caller tries again.
-	 * Callers asking while it runs share the one promise, so a value of one analysis is never computed twice
-	 * concurrently. See {@link ReadonlyFlowrAnalysisProvider#derive} for what to keep in mind when choosing the `key`.
-	 * @example
-	 * ```ts
-	 * const first = cache.derive(key, compute);
-	 * const second = cache.derive(key, compute); // the same promise
-	 * ```
-	 */
-	public derive<T>(key: object, compute: () => Promise<T>): Promise<T> {
-		const known = this.derivedCache.get(key) as Promise<T> | undefined;
-		if(known !== undefined) {
-			return known;
-		}
-		const store = this.derivedCache;
-		/* shared by every later caller, so it runs against a contingent of its own rather than the asking one,
-		 * and a result computed under gas pressure (which may be incomplete) is handed out but not kept */
-		function forget() {
-			if(store.get(key) === computed) {
-				store.delete(key);
-			}
-		}
-		const computed: Promise<T> = this.args.context.gas.withFreshGas(compute).then(({ value, degraded }) => {
-			if(degraded) {
-				forget();
-			}
-			return value;
-		});
-		store.set(key, computed);
-		computed.catch(forget);
-		return computed;
+		/* asked for nothing in particular, so that the dataflow it may have to compute runs within the bounds of the caller */
+		const compute = async() => {
+			const { graph } = await this.dataflow();
+			return CallGraph.compute(graph);
+		};
+		return this.args.context.derived.derive(CallGraph.compute, compute, { asked: [] });
 	}
 
 	/** Get the call graph for the request if already available, otherwise return `undefined`. */
 	public peekCallGraph(): CallGraph | undefined {
-		return this.callGraphCache;
+		return this.args.context.derived.peek(CallGraph.compute, []);
 	}
 }

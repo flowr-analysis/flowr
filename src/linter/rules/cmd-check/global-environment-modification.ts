@@ -8,6 +8,7 @@ import { RExpressionList } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-ex
 import { RString } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import type { MergeableRecord } from '../../../util/objects';
 import { Q } from '../../../search/flowr-search-builder';
+import { F, FlowrFilter } from '../../../search/flowr-search-filters';
 import { LintingRuleTag } from '../../linter-tags';
 import { Identifier, type BrandedIdentifier } from '../../../dataflow/environments/identifier';
 import { DfEdge, EdgeType } from '../../../dataflow/graph/edge';
@@ -212,8 +213,9 @@ function topLevelBindings(ast: NormalizedAst, isPackageCode: (file: string | und
  * "no visible binding for `<<-` assignment".
  */
 export const GLOBAL_ENVIRONMENT_MODIFICATION = {
-	createSearch:        () => Q.from([]),
-	processSearchResult: async(_elements, config, data) => {
+	/* the calls writing into an environment they are handed, and the operators, of which `<<-` and `->>` count */
+	createSearch:        () => Q.filter(F.is({ name: FlowrFilter.Calls, args: { names: [...WriterNames] } }).or(RType.BinaryOp)),
+	processSearchResult: async(elements, config, data) => {
 		const df = await data.dataflow();
 		const ast = await data.normalize();
 		const idMap = ast.idMap;
@@ -223,7 +225,7 @@ export const GLOBAL_ENVIRONMENT_MODIFICATION = {
 		const results: GlobalEnvironmentModificationResult[] = [];
 		let consideredCalls = 0;
 		const add = (node: RNode<ParentInformation>, kind: GlobalEnvironmentModificationKind, message: string, variable?: BrandedIdentifier) => results.push({ ...at(node), kind, ...(variable !== undefined ? { variable } : {}), message });
-		for(const { name, node, vertex: call } of packageCalls(df.graph, idMap, pkg, WriterNames)) {
+		for(const { name, node, vertex: call } of packageCalls(elements.getElements(), df.graph, pkg, WriterNames)) {
 			consideredCalls++;
 			const args = FunctionSemantics.call.match.toSpec(call.args, EnvironmentWriters[name as keyof typeof EnvironmentWriters]);
 			function arg(formal: string) {
@@ -255,7 +257,7 @@ export const GLOBAL_ENVIRONMENT_MODIFICATION = {
 		if(config.checkSuperAssignments) {
 			const topLevel = topLevelBindings(ast, pkg.isPackageCode);
 			const scopes = new Map<NodeId, ReadonlySet<BrandedIdentifier>>();
-			for(const node of projectNodes(ast)) {
+			for(const { node } of elements.getElements()) {
 				if(!RBinaryOp.is(node) || (node.operator !== '<<-' && node.operator !== '->>') || !pkg.isPackageCode(node.info.file)) {
 					continue;
 				}

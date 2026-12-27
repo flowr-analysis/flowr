@@ -33,6 +33,7 @@ import { FlowrAnalyzerIncrementalAnalysisContext } from '../project/context/flow
 import { AdaptiveFlowrAnalyzerIncrementalDataflowHeuristicPlugin, FlowrAnalyzerIncrementalDataflowHeuristicPlugin } from '../project/plugins/incremental/incremental-dataflow/flowr-analyzer-incremental-dataflow-heuristic-plugin';
 import { DefaultFlowrAnalyzerIncrementalDataflowUpdateTypePlugin } from '../project/plugins/incremental/incremental-dataflow/flowr-analyzer-incremental-dataflow-update-type-plugin';
 import { FlowrAnalyzerGasContext } from '../project/context/flowr-analyzer-gas-context';
+import { FlowrAnalyzerDerivedContext } from '../project/context/flowr-analyzer-derived-context';
 import { FlowrAnalyzerGasPlugin } from '../project/plugins/gas-plugins/flowr-analyzer-gas-plugin';
 import { FlowrConfig } from '../config';
 import { FlowrFile } from '../project/context/flowr-file';
@@ -461,6 +462,32 @@ ${ctx.linkM(FlowrAnalyzerGasContext, 'checkGas', { codeFont: true, realNameWrapp
 See the ${ctx.linkPage('wiki/Core', 'gas section of the Core wiki page', 'gas-resource-guard')} for the levels, the configuration, and how to write a gas plugin.
 `.trim())
 }
+
+${section('Derived Context', 3)}
+
+The ${ctx.link(FlowrAnalyzerDerivedContext)} (reachable as \`ctx.derived\`) is the one place for whatever is computed
+from the current analysis on demand and used more than once,
+such as the control flow graphs, the call graph, the answers to queries, and summaries of the whole program:
+
+${ctx.hierarchy(FlowrAnalyzerDerivedContext, { showImplSnippet: false })}
+
+With ${ctx.linkM(FlowrAnalyzerDerivedContext, 'derive', { codeFont: true, realNameWrapper: 'i' })} (or
+\`analyzer.derive\`) a value is computed once per key, and once
+per thing asked of that key, and shared until the analysis changes (or its configuration).
+${ctx.linkM(FlowrAnalyzerDerivedContext, 'deriveEach', { codeFont: true, realNameWrapper: 'i' })} does the same for a
+question made of independent parts and
+${ctx.linkM(FlowrAnalyzerDerivedContext, 'peek', { codeFont: true, realNameWrapper: 'i' })} returns what is known already.
+
+Queries are shared this way as well: asking the same query again gets the same result, no matter whether you, a search,
+or a linter rule asks, so treat results as read-only.
+The ${ctx.linkPage('wiki/Query API', 'dependencies query')} is shared per category, so asking for all dependencies also
+answers later questions for only some of them.
+A key keeps only a limited number of answers, so asking for ever new things does not pile them up.
+Queries whose answer may change while the analysis stays the same (such as the config query, see the
+${ctx.linkPage('wiki/Query API')} page) are always answered anew.
+You can turn off the sharing of queries with ${ctx.linkConfig('optimize.shareQueries')}.
+
+There are no plugins for this context: it holds nothing an analysis starts from, whoever needs a value brings the function computing it.
 
 ${section('Incremental Analysis Context', 3)}
 

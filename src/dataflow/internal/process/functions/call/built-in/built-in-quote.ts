@@ -90,7 +90,9 @@ export function processQuote<OtherInfo>(
 			/* the argument was processed in a clean env, so the escaped reads need linking by hand */
 			const escaped = [...quotedProcessed.in, ...quotedProcessed.unknownReferences].filter(r => evaluated.has(r.nodeId));
 			linkInputs(escaped, lastEnv, inRefs, information.graph, false);
-			escaped.forEach(({ nodeId }) => information.graph.addEdge(rootId, nodeId, EdgeType.Reads));
+			for(const { nodeId } of escaped) {
+				information.graph.addEdge(rootId, nodeId, EdgeType.Reads);
+			}
 		}
 	}
 

@@ -11,7 +11,7 @@ import type { FlowrAnalyzerProjectDiscoveryPlugin } from '../plugins/project-dis
 import type { FlowrAnalyzerFilePlugin } from '../plugins/file-plugins/flowr-analyzer-file-plugin';
 import { FlowrAnalyzerFunctionsContext } from './flowr-analyzer-functions-context';
 import { type fileProtocol, type RParseRequestFromFile, type RParseRequests, requestFromInput } from '../../r-bridge/retriever';
-import { FlowrConfig, resolveAssumedRVersion, mergeOverwrite } from '../../config';
+import { FlowrConfig, type InstrumentConfig, type InstrumentTargets, resolveAssumedRVersion, mergeOverwrite } from '../../config';
 import { setLogLevel, type LogLevelName } from '../../util/log';
 import type { DeepPartial } from 'ts-essentials';
 import { type FileRole, type FlowrFileProvider, FlowrInlineTextFile } from './flowr-file';
@@ -21,6 +21,7 @@ import type { FlowrAnalyzer, ForkOptions } from '../flowr-analyzer';
 import { type ReadOnlyFlowrAnalyzerIncrementalAnalysisContext, FlowrAnalyzerIncrementalAnalysisContext } from './flowr-analyzer-incremental-analysis-context';
 import { type InvalidationEvent, type InvalidationEventReceiver, InvalidationEventType } from '../cache/flowr-cache';
 import { FlowrAnalyzerGasContext, type ReadOnlyFlowrAnalyzerGasContext } from './flowr-analyzer-gas-context';
+import { FlowrAnalyzerDerivedContext, type ReadOnlyFlowrAnalyzerDerivedContext } from './flowr-analyzer-derived-context';
 import type { FlowrAnalyzerGasPlugin } from '../plugins/gas-plugins/flowr-analyzer-gas-plugin';
 import type { FlowrAnalyzerIncrementalDataflowUpdateTypePlugin } from '../plugins/incremental/incremental-dataflow/flowr-analyzer-incremental-dataflow-update-type-plugin';
 import type { FlowrAnalyzerIncrementalDataflowHeuristicPlugin } from '../plugins/incremental/incremental-dataflow/flowr-analyzer-incremental-dataflow-heuristic-plugin';
@@ -69,6 +70,11 @@ export interface ReadOnlyFlowrAnalyzerContext {
 	 * @see {@link ReadOnlyFlowrAnalyzerGasContext}
 	 */
 	readonly gas:              ReadOnlyFlowrAnalyzerGasContext;
+	/**
+	 * Whatever is computed from the current analysis on demand and shared until it changes,
+	 * see {@link ReadOnlyFlowrAnalyzerDerivedContext#derive}.
+	 */
+	readonly derived:          ReadOnlyFlowrAnalyzerDerivedContext;
 }
 
 /** Where the R version an analysis assumes comes from, see {@link ReadOnlyFlowrAnalyzerContext.rVersionOrigin}. */
@@ -95,19 +101,20 @@ export const enum RVersionOrigin {
  * If you are just interested in inspecting the context, you can use {@link ReadOnlyFlowrAnalyzerContext} instead (e.g., via {@link inspect}).
  */
 export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, InvalidationEventReceiver {
-	public readonly meta:  FlowrAnalyzerMetaContext;
-	public readonly files: FlowrAnalyzerFilesContext;
-	public readonly deps:  FlowrAnalyzerDependenciesContext;
-	public env:            FlowrAnalyzerEnvironmentContext;
-	public readonly inc:   FlowrAnalyzerIncrementalAnalysisContext;
+	public readonly meta:    FlowrAnalyzerMetaContext;
+	public readonly files:   FlowrAnalyzerFilesContext;
+	public readonly deps:    FlowrAnalyzerDependenciesContext;
+	public env:              FlowrAnalyzerEnvironmentContext;
+	public readonly inc:     FlowrAnalyzerIncrementalAnalysisContext;
 	/** class names of plugins that activated since the last reset; only filled when `config.repl.showPlugins` is set */
 	public readonly activatedPlugins = new Set<string>();
-	public readonly gas:   FlowrAnalyzerGasContext;
+	public readonly gas:     FlowrAnalyzerGasContext;
+	public readonly derived: FlowrAnalyzerDerivedContext;
 	/** told what the analysis is busy with, e.g. to show it to the user */
-	public progress:       AnalysisProgressListener | undefined;
-	/** instruments the dataflow processors of this context only, on top of what the (possibly shared) config states */
-	public instrument:     FlowrConfig['solver']['instrument']['dataflowExtractors'];
-	private _analyzer:     FlowrAnalyzer | undefined;
+	public progress:         AnalysisProgressListener | undefined;
+	/** instruments this context only, on top of what the (possibly shared) config states, see {@link instrumented} */
+	public instrument:       InstrumentConfig = {};
+	private _analyzer:       FlowrAnalyzer | undefined;
 
 	public readonly plugins:    ReadonlyMap<PluginType, readonly FlowrAnalyzerPlugin[]>;
 	/** the configuration as given, i.e. before {@link FlowrConfig.specializeConfig} is applied */
@@ -235,6 +242,7 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 		// the plugins contributing the metadata are the ones the dependency context runs on demand
 		this.meta = new FlowrAnalyzerMetaContext(() => this.deps.ensureStaticsLoaded());
 		this.gas  = new FlowrAnalyzerGasContext(this, config.gas, (byType.get(PluginType.Gas) ?? []) as FlowrAnalyzerGasPlugin[]);
+		this.derived = new FlowrAnalyzerDerivedContext(this.gas);
 	}
 
 	/** Clone state from the source context into this context */
@@ -336,6 +344,12 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 		return this;
 	}
 
+	/** `target` as decorated by the instruments of the config and then those of {@link instrument|this context}. */
+	public instrumented<K extends keyof InstrumentTargets>(key: K, target: InstrumentTargets[K]): InstrumentTargets[K] {
+		const configured = this.config.solver.instrument[key]?.(target, this) ?? target;
+		return this.instrument[key]?.(configured, this) ?? configured;
+	}
+
 	public functionInfo(name: Identifier | string, options?: FnInfoOptions): FnInfo | undefined {
 		return fnInfo(typeof name === 'string' ? Identifier.parse(name) : name, this, options);
 	}
@@ -364,6 +378,7 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 		this.inc.receive(event);
 		/* what became stale is analyzed again, and that gets the full contingent */
 		this.gas.receive(event);
+		this.derived.receive(event);
 	}
 }
 

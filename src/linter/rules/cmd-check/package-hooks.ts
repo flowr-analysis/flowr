@@ -17,11 +17,12 @@ import { RLoopConstructs, RNode } from '../../../r-bridge/lang-4.x/ast/model/mod
 import { FunctionSemantics } from '../../../dataflow/fn/function-semantics';
 import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { isExportedInInfo } from '../../../project/plugins/file-plugins/files/flowr-namespace-file';
-import { builtInOf, callsBuiltIn } from '../../linter-util';
+import { callsBuiltIn } from '../../linter-util';
 import type { DataflowGraph } from '../../../dataflow/graph/graph';
 import { at, printer, type CmdCheckResult, packageInfo, topLevelDefinitions } from './cmd-check-util';
 import { Record } from '../../../util/record';
 import { CallSites } from '../../../dataflow/fn/call-sites';
+import { RType } from '../../../r-bridge/lang-4.x/ast/model/type';
 
 /** what is wrong with a package hook */
 export type PackageHookIssue =
@@ -101,7 +102,7 @@ function reachedCalls(def: RFunctionDefinition<ParentInformation>, df: DataflowI
 			if(!DfgVertex.isFunctionCall(vertex) || conditional > 0) {
 				return false;
 			}
-			result.push({ id: node.info.id, name: Identifier.getName(builtInOf(df.graph, node.info.id) ?? vertex.name), via });
+			result.push({ id: node.info.id, name: Identifier.getName(Dataflow.builtInOf(df.graph, node.info.id) ?? vertex.name), via });
 			for(const callee of follow ? Dataflow.calleeDefinitionsOf(df.graph, node.info.id) : []) {
 				if(!visited.has(callee.info.id)) {
 					visited.add(callee.info.id);
@@ -148,13 +149,13 @@ function asStartupMessage(call: RNode<ParentInformation> | undefined, startup: s
  * `tools:::.check_package_code_startup_functions` and `tools:::.check_package_code_unload_functions`).
  */
 export const PACKAGE_HOOKS = {
-	createSearch:        () => Q.from([]),
-	processSearchResult: async(_elements, config, data) => {
+	createSearch:        () => Q.filter(RType.FunctionDefinition),
+	processSearchResult: async(elements, config, data) => {
 		const df = await data.dataflow();
 		const ast = await data.normalize();
 		const idMap = ast.idMap;
 		const pkg = packageInfo(data.inspectContext());
-		const hooks = topLevelDefinitions(ast, n => StartupHooks.has(n) || DetachHooks.has(n))
+		const hooks = topLevelDefinitions(elements.getElements(), idMap, n => StartupHooks.has(n) || DetachHooks.has(n))
 			.filter(h => pkg.isPackageCode(h.def.info.file));
 		const results: PackageHooksResult[] = [];
 		const startupMessages = new Set<BrandedIdentifier>(config.startupMessageFunctions);

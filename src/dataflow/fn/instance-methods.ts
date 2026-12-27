@@ -163,7 +163,9 @@ export class InstanceMethods {
 			if(cls !== undefined && values !== undefined) {
 				found.push(...values.map(v => [cls, v] as const));
 			} else {
-				cls?.parents.forEach(p => pending.add(p));
+				for(const p of cls?.parents ?? []) {
+					pending.add(p);
+				}
 			}
 		}
 		return found;
@@ -177,7 +179,9 @@ export class InstanceMethods {
 			const cls = this.classes().get(id);
 			if(cls !== undefined) {
 				found.push(...(cls.members.get(name) ?? []).map(v => [cls, v] as const));
-				cls.children.forEach(c => inheriting.add(c));
+				for(const c of cls.children) {
+					inheriting.add(c);
+				}
 			}
 		}
 		return found;
@@ -198,7 +202,12 @@ export class InstanceMethods {
 			known.set(id, { declared: classDecl, members: membersGiven(call), parents: new Set(), children: new Set() });
 			/* reference classes inherit by the name of the class, R6 classes by the variable holding the generator */
 			if(classDecl.system === ClassSystem.R6) {
-				Dataflow.sourcesOf(this.graph, id, EdgeType.DefinedBy).map(v => NodeId.recoverBareName(v, this.graph.idMap)).forEach(v => v !== undefined && byName.get(v).push(id));
+				for(const definition of Dataflow.sourcesOf(this.graph, id, EdgeType.DefinedBy)) {
+					const name = NodeId.recoverBareName(definition, this.graph.idMap);
+					if(name !== undefined) {
+						byName.get(name).push(id);
+					}
+				}
 			} else if(classDecl.name !== undefined) {
 				byName.get(classDecl.name).push(id);
 			}

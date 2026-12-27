@@ -106,10 +106,7 @@ export interface ArgumentFacts {
 }
 
 function inspectCallSitesArgumentsFns(def: DataflowGraphVertexFunctionDefinition, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext, facts?: Map<NodeId, ArgumentFacts>, behind?: DefinitionsBehind): boolean {
-	for(const [callerId, e] of graph.edgesTo(def.id)) {
-		if(!DfEdge.includesType(e, EdgeType.Calls)) {
-			continue;
-		}
+	for(const callerId of Dataflow.sourcesOf(graph, def.id, EdgeType.Calls)) {
 		const caller = graph.getVertex(callerId);
 		if(!DfgVertex.isFunctionCall(caller)) {
 			continue;

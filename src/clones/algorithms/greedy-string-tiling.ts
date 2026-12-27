@@ -1,3 +1,4 @@
+import { getOrSet } from '../../util/collections/defaultmap';
 import { kgramHashes } from './winnowing';
 
 /** A tile: `length` tokens starting at `left` in the first and at `right` in the second sequence. */
@@ -26,7 +27,9 @@ export function greedyStringTiling(left: ArrayLike<number>, right: ArrayLike<num
 	const lm = new Uint8Array(left.length), rm = new Uint8Array(right.length);
 	const leftHashes = kgramHashes(left, minimumMatchLength);
 	const rightStarts = new Map<number, number[]>();
-	kgramHashes(right, minimumMatchLength).forEach((h, s) => rightStarts.get(h)?.push(s) ?? rightStarts.set(h, [s]));
+	for(const [start, hash] of kgramHashes(right, minimumMatchLength).entries()) {
+		getOrSet(rightStarts, hash, () => []).push(start);
+	}
 	const tiles: GstMatch[] = [];
 	let max: number;
 	do{

@@ -151,14 +151,14 @@ export function inDevices(ids: Iterable<NodeId>, written: readonly DependencyInf
 export function linkPlotsToDevices(written: readonly DependencyInfo[], plots: DependencyInfo[], dataflow: DataflowInformation, ast: NormalizedAst, ctx: ReadOnlyFlowrAnalyzerContext): void {
 	const plotAt = new Map<NodeId, number>();
 	const linkOf = new Map<NodeId, readonly NodeId[]>();
-	plots.forEach(({ nodeId, linkedIds }, at) => {
+	for(const [at, { nodeId, linkedIds }] of plots.entries()) {
 		if(nodeId !== undefined) {
 			plotAt.set(nodeId, at);
 			if(linkedIds?.length) {
 				linkOf.set(nodeId, linkedIds);
 			}
 		}
-	});
+	}
 	const drawnAt = new Map(plotShowings(written, plotObjects(plots, dataflow, ast), dataflow, ast, ctx).filter(s => drawsOnDevice(s, dataflow)).map(s => [s.site, s.root]));
 	const printed = new Set(drawnAt.values());
 	const { files, order } = inDevices([...plotAt.keys().filter(id => !printed.has(id)), ...drawnAt.keys()], written, dataflow, ast, ctx);

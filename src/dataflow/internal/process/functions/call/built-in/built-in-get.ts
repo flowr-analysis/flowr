@@ -110,10 +110,14 @@ export function linkComputedLookup(graph: DataflowGraph, vertex: DataflowGraphVe
 			const fn = idMap === undefined ? undefined : RNode.strictlyEnclosingFunction(def, idMap);
 			return (fn === undefined || around.has(fn)) && !ProgramOrder.definedLater(def, runsOnceAt, graph);
 		}).toArray();
-		seen.forEach(def => graph.addEdge(vertex.id, def, EdgeType.Reads));
+		for(const def of seen) {
+			graph.addEdge(vertex.id, def, EdgeType.Reads);
+		}
 		const runs = returns && isCalled(vertex.id, graph, environment) ? seen.filter(def => Dataflow.valueSources(def, graph)?.some(o => DfgVertex.isFunctionDefinition(graph.getVertex(o)))) : [];
 		if(runs.length <= MaxFunctionsOfUnknownName) {
-			runs.forEach(def => graph.addEdge(vertex.id, def, EdgeType.Returns));
+			for(const def of runs) {
+				graph.addEdge(vertex.id, def, EdgeType.Returns);
+			}
 		}
 		return false;
 	}

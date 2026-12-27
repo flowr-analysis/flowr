@@ -20,6 +20,7 @@ import { GasFeatureKey, GasLevel, GasWikiRef } from '../../../gas';
 import { flowrVersion } from '../../../util/version';
 import { AnalysisPhase } from '../../../project/analysis-progress';
 import { nonEmpty } from '../../../util/objects';
+import { commaList } from '../../../util/text/strings';
 
 /**
  * Executes the given linter queries using the provided analyzer.
@@ -90,10 +91,6 @@ export interface LinterQueryResult extends BaseQueryResult {
 	readonly results:    LintResultsByRule
 	/** The findings rendered in the requested {@link LinterQuery#format|format}, if one was requested. */
 	readonly formatted?: string
-}
-
-function commaList(list: string): string[] {
-	return list.split(',').map(t => t.trim()).filter(Boolean);
 }
 
 const rulesPrefix = 'rules:';
@@ -170,9 +167,10 @@ function linterQueryCompleter(line: readonly string[], startingNewArg: boolean, 
 let linterQuerySchema: Joi.ObjectSchema | undefined;
 
 export const LinterQueryDefinition = {
-	title:           'Linter Query',
-	executor:        executeLinterQuery,
-	asciiSummarizer: (formatter, analyzer, queryResults, result) => {
+	title:                     'Linter Query',
+	dependsOnMoreThanAnalysis: true,
+	executor:                  executeLinterQuery,
+	asciiSummarizer:           (formatter, analyzer, queryResults, result) => {
 		const out = queryResults as QueryResults<'linter'>['linter'];
 		/* a machine-readable format is the whole output: a consumer must not have to strip a summary around it */
 		if(out.formatted !== undefined) {

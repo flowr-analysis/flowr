@@ -99,22 +99,28 @@ export const GraphHelper = {
 	parametersOf(this: void, definition: DataflowGraphVertexFunctionDefinition): NodeId[] {
 		return Object.keys(definition.params ?? {}).map(NodeId.normalize);
 	},
-	/** The function definition vertices the call with the given id is linked to by a {@link EdgeType.Calls} edge (none if it is unresolved or built-in). */
-	*calleesOf(this: void, graph: DataflowGraph, id: NodeId): Generator<DataflowGraphVertexFunctionDefinition> {
-		for(const [target, edge] of graph.edgesFrom(id)) {
-			const callee = DfEdge.includesType(edge, EdgeType.Calls) ? graph.getVertex(target) : undefined;
-			if(DfgVertex.isFunctionDefinition(callee)) {
-				yield callee;
+	/** The ids at the far end of the outgoing edges of `node` that carry any of `types` (empty if there are none). */
+	targetsOf(this: void, graph: DataflowGraph, node: NodeId, types: EdgeType): NodeId[] {
+		const found: NodeId[] = [];
+		/* a write escaping into thousands of calls has an edge to each, which only a caller asking for side effects wants to step through */
+		for(const [target, edge] of (types & EdgeType.SideEffectOnCall) === 0 ? graph.edgesBeyondSideEffects(node) : graph.edgesFrom(node)) {
+			if(DfEdge.includesType(edge, types)) {
+				found.push(target);
 			}
 		}
+		return found;
+	},
+	/** The ids of the function definitions a call is linked to by a {@link EdgeType.Calls} edge (empty if none, e.g. for built-ins). */
+	calleeIdsOf(this: void, graph: DataflowGraph, call: NodeId): NodeId[] {
+		return GraphHelper.targetsOf(graph, call, EdgeType.Calls).filter(t => DfgVertex.isFunctionDefinition(graph.getVertex(t)));
+	},
+	/** The vertices of {@link GraphHelper.calleeIdsOf}. */
+	calleesOf(this: void, graph: DataflowGraph, call: NodeId): IteratorObject<DataflowGraphVertexFunctionDefinition> {
+		return GraphHelper.calleeIdsOf(graph, call).values().map(id => graph.getVertex(id) as DataflowGraphVertexFunctionDefinition);
 	},
 	/** The ids of the arguments a parameter of a function definition is bound to on calls ({@link EdgeType.DefinedByOnCall}), empty if there are none. */
-	*argumentsBoundTo(this: void, graph: DataflowGraph, parameter: NodeId): Generator<NodeId> {
-		for(const [argument, edge] of graph.edgesFrom(parameter)) {
-			if(DfEdge.includesType(edge, EdgeType.DefinedByOnCall)) {
-				yield argument;
-			}
-		}
+	argumentsBoundTo(this: void, graph: DataflowGraph, parameter: NodeId): IteratorObject<NodeId> {
+		return GraphHelper.targetsOf(graph, parameter, EdgeType.DefinedByOnCall).values();
 	},
 	/** The ids reachable from `seed` (itself included) by following outgoing edges in the graph. */
 	reachable<G extends DataflowGraph>(this: void, graph: G, seed: NodeId | Iterable<NodeId>, { follow, consider, cds, stopAt }: ReachOptions = {}): Set<NodeId> {
@@ -125,17 +131,17 @@ export const GraphHelper = {
 				continue;
 			}
 			visited.add(current);
-			const vertex = graph.get(current);
+			const vertex = graph.getVertex(current);
 			if(vertex === undefined || stopAt?.(current)) {
 				continue;
 			}
-			const followed = typeof follow === 'function' ? follow(vertex[0]) : follow;
-			for(const [to, types] of vertex[1]) {
+			const followed = typeof follow === 'function' ? follow(vertex) : follow;
+			for(const [to, types] of followed === undefined || (followed & EdgeType.SideEffectOnCall) !== 0 ? graph.edgesFrom(current) : graph.edgesBeyondSideEffects(current)) {
 				if(followed === undefined || DfEdge.includesType(types, followed)) {
 					pending.push(to);
 				}
 			}
-			for(const cd of cds ? vertex[0].cds ?? [] : []) {
+			for(const cd of cds ? vertex.cds ?? [] : []) {
 				pending.push(cd.id);
 			}
 		}

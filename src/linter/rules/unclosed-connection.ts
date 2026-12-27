@@ -189,7 +189,9 @@ export const UNCLOSED_CONNECTION = {
 				const ref = FunctionArgument.getReference(arg);
 				if(ref !== undefined) {
 					/* unlike a provenance, this ends at an opening call and takes no control dependency, so a close in a branch does not claim what that branch opens beside it */
-					Dataflow.reachable(graph, ref, { follow: ConnectionFlow, stopAt: id => openIds.has(id) }).intersection(openIds).forEach(id => reached.add(id));
+					for(const id of Dataflow.reachable(graph, ref, { follow: ConnectionFlow, stopAt: id => openIds.has(id) }).intersection(openIds)) {
+						reached.add(id);
+					}
 				}
 			}
 			for(const open of reached) {

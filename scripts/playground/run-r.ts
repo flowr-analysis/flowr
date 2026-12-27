@@ -1,7 +1,7 @@
 /** Runs the script in webR (R as WebAssembly) in a worker, fetching webR only on the first run. */
 import { WebRBase, WebRVersion } from './webr-version';
 import { arraySum } from '../../src/util/collections/arrays';
-import { button, el, wrap } from '../page-lib/dom';
+import { Dom } from '../page-lib/dom';
 import { SessionReset } from './session-reset';
 import { dataViewer, type Viewed } from './data-viewer';
 import { compressToEncodedURIComponent } from 'lz-string';
@@ -94,7 +94,7 @@ function showProgress(): void {
 }
 
 function meterRow(...lead: HTMLElement[]): HTMLElement {
-	const row = wrap('div', 'note runr-meter', ...lead, el('progress', 'runr-progress'), el('span', 'runr-bytes'));
+	const row = Dom.element('div', 'note runr-meter', ...lead, Dom.element('progress', 'runr-progress'), Dom.element('span', 'runr-bytes'));
 	return row;
 }
 
@@ -365,8 +365,8 @@ async function savedFigures(s: Session, before: readonly string[]): Promise<Figu
 }
 
 function figureTabs(figures: readonly Figure[]): HTMLElement {
-	const tabs = el('div', 'figure-tabs');
-	const view = el('div', 'figure-view');
+	const tabs = Dom.element('div', 'figure-tabs');
+	const view = Dom.element('div', 'figure-view');
 	let url: string | undefined;
 	function show(figure: Figure, tab: Element): void {
 		if(url !== undefined) {
@@ -377,7 +377,7 @@ function figureTabs(figures: readonly Figure[]): HTMLElement {
 			t.classList.toggle('on', t === tab);
 		}
 		if(figure.blob.type === 'application/pdf') {
-			const pdf = el('object');
+			const pdf = Dom.element('object');
 			pdf.type = figure.blob.type;
 			/* the page fills the width with no toolbar, so it reads like the images beside it */
 			/* chrome hides its toolbar for the first hints, firefox keeps it but fits the page for the last */
@@ -385,23 +385,29 @@ function figureTabs(figures: readonly Figure[]): HTMLElement {
 			pdf.style.height = `calc(100cqw / ${figure.aspect ?? 4 / 3} + 2.5rem)`;
 			view.replaceChildren(pdf);
 		} else {
-			const img = el('img');
+			const img = Dom.element('img');
 			img.alt = figure.name;
 			img.src = url;
 			view.replaceChildren(img);
 		}
 	}
 	for(const figure of figures) {
-		const tab = button('figure-tab', figure.name, `show ${figure.name}, which the script saved`, () => show(figure, tab));
+		const tab = Dom.button('figure-tab', figure.name, `show ${figure.name}, which the script saved`, () => show(figure, tab));
 		tabs.append(tab);
 	}
 	show(figures[0], tabs.children[0]);
-	const box = wrap('div', 'figures', el('div', 'note meta', figures.length === 1 ? 'saved figure:' : 'saved figures:'), tabs, view);
+	const box = Dom.element(
+		'div',
+		'figures',
+		Dom.element('div', 'note meta', figures.length === 1 ? 'saved figure:' : 'saved figures:'),
+		tabs,
+		view
+	);
 	return box;
 }
 
 function canvasOf(image: ImageBitmap, plot: PlotSize): HTMLCanvasElement {
-	const canvas = document.createElement('canvas');
+	const canvas = Dom.element('canvas');
 	canvas.width = image.width;
 	canvas.height = image.height;
 	canvas.style.width = `${plot.width / (window.devicePixelRatio || 1)}px`;
@@ -535,7 +541,7 @@ export function setupRunR(prepare: () => Promise<RunInput>, packagesOf: PackageF
 	}
 	let running = 0;
 
-	const lineIn = (target: HTMLElement) => (text: string, cls?: string): void => target.append(el('div', cls, text));
+	const lineIn = (target: HTMLElement) => (text: string, cls?: string): void => target.append(Dom.element('div', cls, text));
 	const line = lineIn(out);
 
 	const done = (text: string): void => {
@@ -575,7 +581,7 @@ export function setupRunR(prepare: () => Promise<RunInput>, packagesOf: PackageF
 		const run = ++running;
 		const target = into ?? out;
 		/* a cell keeps its old output until the new is complete, or the page shrinks under the pointer */
-		const sink = into === undefined ? out : el('div');
+		const sink = into === undefined ? out : Dom.element('div');
 		const line = lineIn(sink);
 		if(title !== null && into === undefined) {
 			title.textContent = named;
@@ -591,7 +597,7 @@ export function setupRunR(prepare: () => Promise<RunInput>, packagesOf: PackageF
 		if(into === undefined && matchMedia('(max-width: 52rem)').matches) {
 			card.scrollIntoView({ behavior: 'smooth', block: 'start' });
 		}
-		const cellState = el('span');
+		const cellState = Dom.element('span');
 		const meter = into?.insertBefore(meterRow(cellState), into.firstChild);
 		showProgress();
 		const begin = performance.now();
@@ -607,11 +613,8 @@ export function setupRunR(prepare: () => Promise<RunInput>, packagesOf: PackageF
 				if(opened !== null) {
 					opened.opener = null;
 				}
-				const tab = el('a', undefined, opened === null ? 'Open the app in a new tab' : 'open it again');
-				tab.href = app;
-				tab.target = '_blank';
-				tab.rel = 'noopener';
-				const note = el('div', 'note meta');
+				const tab = Dom.link(undefined, opened === null ? 'Open the app in a new tab' : 'open it again', app);
+				const note = Dom.element('div', 'note meta');
 				note.append(...opened === null ? [tab, '.'] : ['The app opened in a new tab (', tab, ').'],
 					' Shinylive first downloads R and the packages, which takes 10 to 30 seconds. The playground does not check these downloads.');
 				sink.append(note);

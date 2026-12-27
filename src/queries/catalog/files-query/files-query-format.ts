@@ -112,9 +112,10 @@ function guessProto(obj: object): string | undefined {
 }
 
 export const FilesQueryDefinition = {
-	title:           'Files Query',
-	executor:        executeFileQuery,
-	asciiSummarizer: (formatter, _analyzer, queryResults, result) => {
+	title:                     'Files Query',
+	dependsOnMoreThanAnalysis: true,
+	executor:                  executeFileQuery,
+	asciiSummarizer:           (formatter, _analyzer, queryResults, result) => {
 		const out = queryResults as QueryResults<'files'>['files'];
 		result.push(queryHeader('files', formatter, out['.meta'].timing, true));
 		result.push(`   ╰ Found ${out.files.length} file${out.files.length === 1 ? '' : 's'}`);

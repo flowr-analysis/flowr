@@ -13,7 +13,6 @@ import type { FunctionInfo } from '../../queries/catalog/dependencies-query/func
 import { Enrichment, enrichmentContent } from '../../search/search-executor/search-enrichers';
 import { SourceFunctions } from '../../queries/catalog/dependencies-query/function-info/source-functions';
 import { type DataflowGraphVertexFunctionCall, DfgVertex, VertexType } from '../../dataflow/graph/vertex';
-import type { QueryResults } from '../../queries/query';
 import { Unknown } from '../../queries/catalog/dependencies-query/dependency-values';
 import type { DataflowGraph } from '../../dataflow/graph/graph';
 import { getArgumentStringValue } from '../../dataflow/eval/resolve/resolve-argument';
@@ -148,7 +147,6 @@ export const ABSOLUTE_FILE_PATHS = {
 	},
 	processSearchResult: async(elements, config, data): Promise<{ results: AbsoluteFilePathsResult[], '.meta': AbsoluteFilePathsMetadata }> => {
 		const metadata: AbsoluteFilePathsMetadata = { totalConsidered: 0, totalUnknown: 0 };
-		const queryResults = elements.enrichmentContent(Enrichment.QueryData)?.queries;
 		const regex = config.absolutePathRegex ? new RegExp(config.absolutePathRegex) : undefined;
 		const { idMap } = await data.normalize();
 		const { graph } = await data.dataflow();
@@ -176,8 +174,7 @@ export const ABSOLUTE_FILE_PATHS = {
 					const path = absolute(node.content.str);
 					return path !== undefined && path.length >= 3 ? [finding(LintingResultCertainty.Uncertain, path, node, wd)] : [];
 				} else if(query) {
-					const result = queryResults[query.query] as QueryResults<'dependencies'>['dependencies'];
-					const reads = result.read.filter(r => r.nodeId === node.info.id);
+					const reads = query.entries?.dependencies?.read ?? [];
 					const found = reads.flatMap(r => {
 						if(r.value === undefined || r.value === Unknown || r.nodeId === undefined) {
 							return [];

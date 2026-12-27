@@ -1,13 +1,13 @@
 import type { BrandedNamespace } from '../../../dataflow/environments/identifier';
 import { prettyPrint, LintingResultCertainty, type LintingRule, LintingRuleCertainty } from '../../linter-format';
 import type { MergeableRecord } from '../../../util/objects';
-import { Q } from '../../../search/flowr-search-builder';
 import { LintingRuleTag } from '../../linter-tags';
 import { SourceLocation } from '../../../util/range';
 import { type FileResult, fileFindings, firstLine, onPackageFiles } from './file-checks';
 import { FileRole } from '../../../project/context/flowr-file';
 import type { PackageFiles } from './package-files';
 import { escapeRegex } from '../../../util/text/strings';
+import { NoNodeSearch } from '../../linter-util';
 
 /** The `R CMD check` checks (by the title it logs them under) this rule ports. */
 export type CompiledCodeKind =
@@ -165,7 +165,9 @@ function scan(files: PackageFiles, rules: readonly Rule[], add: Add): void {
 			lines.some(({ text: l, line }) => {
 				const hits = test(l, e.relative);
 				const found = (hits === true ? [[]] : hits || []).map(h => typeof r.message === 'string' ? r.message : r.message(e.relative, l, h)).filter(m => m !== undefined);
-				found.forEach(m => add(r.kind, e.relative, line, m, r.uncertain));
+				for(const m of found) {
+					add(r.kind, e.relative, line, m, r.uncertain);
+				}
 				return r.once && found.length > 0;
 			});
 		}
@@ -352,7 +354,7 @@ function rulesFor(files: PackageFiles, config: CompiledCodeConfig, sysReq: strin
 
 /** Port of the static `R CMD check` checks on compiled code and build files (Rust compilation and the binary part of the compiled code check are not ported). */
 export const COMPILED_CODE = {
-	createSearch:        () => Q.from([]),
+	createSearch:        NoNodeSearch,
 	processSearchResult: onPackageFiles({ consideredFiles: 0 }, (files, pkg, config, data) => {
 		const ctx = data.inspectContext();
 		const found = fileFindings<CompiledCodeKind>(files, config.skip);
@@ -367,11 +369,16 @@ export const COMPILED_CODE = {
 		checkOpenMp(files, have, add);
 		scan(files, rulesFor(files, config, sysReq, pkg.declared.get('LinkingTo') ?? [], anyFile, have, isBad), add);
 		const at = firstLine(files, 'DESCRIPTION', /^SystemRequirements:/) ?? 1;
-		cxxRequirements(sysReq, config).forEach(m => add('C++ specification', 'DESCRIPTION', at, m));
+		for(const m of cxxRequirements(sysReq, config)) {
+			add('C++ specification', 'DESCRIPTION', at, m);
+		}
 		const sources = files.entries.filter(e => !e.isDirectory && CSource.test(e.relative));
 		const rText = sources.map(e => stripC(files.read(e.relative) ?? '', true)).filter(t => UsesR.test(t));
-		(config.checkRegistration && rText.length > 0 ? ['R_registerRoutines', 'R_useDynamicSymbols'] : []).filter(symbol => !rText.some(t => new RegExp(`\\b${symbol}\\b`).test(t)))
-			.forEach(symbol => add('compiled code', sources[0].relative, 1, `Found no call to: '${symbol}'. It is good practice to register native routines and to disable symbol search`, true));
+		const registration = config.checkRegistration && rText.length > 0 ? ['R_registerRoutines', 'R_useDynamicSymbols'] : [];
+		for(const symbol of registration.filter(symbol => !rText.some(t => new RegExp(`\\b${symbol}\\b`).test(t)))) {
+			const message = `Found no call to: '${symbol}'. It is good practice to register native routines and to disable symbol search`;
+			add('compiled code', sources[0].relative, 1, message, true);
+		}
 		const namespace = ctx.files.getFilesByRole(FileRole.Namespace)[0]?.content();
 		const compiled = files.entries.find(e => !e.isDirectory && /^src\/.*\.(c|cc|cpp|cxx|C|f|f90|f95|m|mm)$/.test(e.relative));
 		const dynLib = Object.entries(namespace ?? {}).some(([name, info]) => name !== 'current' && info.loadsWithSideEffects);

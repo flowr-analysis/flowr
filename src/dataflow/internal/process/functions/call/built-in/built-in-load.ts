@@ -150,7 +150,9 @@ function savedInto<OtherInfo>(paths: readonly string[], data: DataflowProcessorI
 			if(stored === undefined) {
 				return undefined;
 			}
-			stored.forEach(n => names.add(n));
+			for(const n of stored) {
+				names.add(n);
+			}
 			complete &&= happensInEveryBranch(writer.cds);
 		}
 	}

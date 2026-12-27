@@ -162,6 +162,32 @@ export interface BulletLimits {
 	readonly subbullets?: number
 }
 
+/** The steps to speed up searches (see {@link FlowrSearch}) and the linter, neither a search nor a rule has to know of them. */
+export interface OptimizeConfig {
+	/** Drop steps of a search without an effect and use cheaper ones where possible, for searches that are not built explicitly. */
+	readonly simplifySearches: boolean
+	/** Collect only what passes the filters a search starts with, instead of collecting all nodes to filter them afterward. */
+	readonly filterEarly:      boolean
+	/** Answer the same query (or an independent part of it) only once until the analysis changes. */
+	readonly shareQueries:     boolean
+}
+
+/** What each instrument of {@link InstrumentConfig} decorates. */
+export interface InstrumentTargets {
+	/** the dataflow processors used during analysis; keep every processor correctness requires present */
+	readonly dataflowExtractors: DataflowProcessors<ParentInformation>
+}
+
+/**
+ * Hooks for code to decorate parts of the analysis,
+ * stated in the configuration (`solver.instrument`) or for one context (`ctx.instrument`).
+ * They may affect precision and performance arbitrarily, so prefer decorating what they are given over replacing it.
+ */
+export type InstrumentConfig = {
+	-readonly [K in keyof InstrumentTargets]?:
+	(target: InstrumentTargets[K], ctx: FlowrAnalyzerContext) => InstrumentTargets[K]
+};
+
 export interface FlowrConfig {
 	readonly logLevel?:         LogLevelName
 	readonly ignoreSourceCalls: boolean
@@ -248,6 +274,8 @@ export interface FlowrConfig {
 		 */
 		readonly disabledTags?: string[]
 	}
+	/** Which steps speed up searches and the linter, the results are the same either way. */
+	readonly optimize:          OptimizeConfig
 	/**
 	 * Teaches the {@link InputSourcesQuery|input-sources} analysis further frameworks; entries are *added* to what
 	 * flowR knows already. Usually set per {@link ProjectKind} via {@link specializeConfig}. See {@link InputClassifierConfig}.
@@ -350,14 +378,8 @@ export interface FlowrConfig {
 		 * startup (see {@link AttachedBasePackages}, which a bare name resolves against without this option).
 		 */
 		readonly assumeAttachedPackages?:     string[]
-		readonly instrument: {
-			/**
-			 * Modify the dataflow processors used during analysis; keep every processor correctness requires present.
-			 * May affect precision/performance arbitrarily -- prefer decorating existing processors over replacing them.
-			 */
-			dataflowExtractors?: (extractor: DataflowProcessors<ParentInformation>, ctx: FlowrAnalyzerContext) => DataflowProcessors<ParentInformation>
-		},
-		readonly resolveSource?: FlowrLaxSourcingOptions,
+		readonly instrument:                  InstrumentConfig,
+		readonly resolveSource?:              FlowrLaxSourcingOptions,
 		slicer?: {
 			readonly threshold?:  number
 			readonly autoExtend?: boolean
@@ -703,6 +725,7 @@ export const FlowrConfig = {
 				disabledRules: ['software-has-tests'],
 				disabledTags:  ['cmd-check']
 			},
+			optimize:         { simplifySearches: true, filterEarly: true, shareQueries: true },
 			specializeConfig: {
 				/* a package's top-level code runs at install time, its results are not echoed to anyone */
 				[ProjectKind.Package]:  { project: { assumeImplicitEcho: false }, solver: { resolveSource: { assumeFilesExist: true } }, linter: { disabledRules: [], disabledTags: [] } },
@@ -837,6 +860,16 @@ export const FlowrConfig = {
 			disabledRules: Joi.array().items(Joi.string()).description('Linting rule names excluded from the default rule set (a rule requested explicitly via a linter query still runs). They add to what the kind of project disables, an empty list replaces that. Usually set per project kind via specializeConfig.'),
 			disabledTags:  Joi.array().items(Joi.string()).optional().description('Linting rule tags whose rules are excluded from the default rule set (a rule requested explicitly via a linter query still runs). By default the cmd-check rules are disabled for everything but a package; a configured list replaces that default.')
 		}).description('Linter configuration options.'),
+		optimize: Joi.object({
+			simplifySearches: Joi.boolean().optional()
+				.description('Drop steps of a search without an effect and use cheaper ones where possible, '
+					+ 'for searches that are not built explicitly.'),
+			filterEarly: Joi.boolean().optional()
+				.description('Collect only what passes the filters a search starts with, '
+					+ 'instead of collecting all nodes to filter them afterward.'),
+			shareQueries: Joi.boolean().optional()
+				.description('Answer the same query (or an independent part of it) only once until the analysis changes.')
+		}).optional().description('Which steps speed up searches and the linter, the results are the same either way.'),
 		inputSources: Joi.object({
 			pure:              Joi.array().items(Joi.string()).optional().description('Functions that only pass the constantness of their arguments on.'),
 			...Object.fromEntries(Object.values(InputType).map(t => [t, Joi.array().items(Joi.string()).optional().description(`Functions whose result is a '${t}' input.`)])),
@@ -1014,7 +1047,9 @@ export const FlowrConfig = {
 			if(!validate.error) {
 				// assign default values to all config options except for the specified ones
 				const defaults = FlowrConfig.default();
-				leafPaths(parsed).forEach(p => dropSpecialized(defaults, p, getOnPath(parsed, p.join('.'))));
+				for(const p of leafPaths(parsed)) {
+					dropSpecialized(defaults, p, getOnPath(parsed, p.join('.')));
+				}
 				return mergeOverwrite(defaults, parsed) as FlowrConfig;
 			} else {
 				log.error(`Failed to validate ${from}: ${validate.error.message}`);

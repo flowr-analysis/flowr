@@ -1,3 +1,4 @@
+import { fnSignature } from '../dataflow/environments/query-fn-props';
 import { ControlDependency } from '../dataflow/info';
 import { RLoopConstructs, RNode } from '../r-bridge/lang-4.x/ast/model/model';
 import type { NodeId } from '../r-bridge/lang-4.x/ast/model/processing/node-id';
@@ -26,6 +27,7 @@ import { type CellEffect, type CellFacts, type CellIndex, type CellNeed, CellRes
 import { rootFrame } from './frame-columns';
 import { checkOrder, doneBefore } from './cell-session';
 import { compactRecord } from '../util/objects';
+import { DefaultMap, getOrSet } from '../util/collections/defaultmap';
 import type { CalledFunctions } from './called-functions';
 import type { CellFactsCollector, CellRead } from './cell-facts-collector';
 import type { ColumnTracker } from './column-tracker';
@@ -70,9 +72,9 @@ interface Unprovided {
 	readonly byR:       boolean
 }
 
-/** whether two reads are the same demand of the session, whatever place they read it at */
-function sameRead(a: CellRead, b: CellRead): boolean {
-	return a.resource === b.resource && a.name === b.name && a.soft === b.soft && a.of === b.of && a.column === b.column && a.data === b.data;
+/** what the read demands of the session, the same for all reads demanding it, whatever place they read it at */
+function demandOf({ resource, name, soft, of, column, data }: CellRead): string {
+	return JSON.stringify([resource, name, soft, of, column, data]);
 }
 
 /**
@@ -144,7 +146,9 @@ export class NeedResolver {
 		for(const [i, f] of this.facts.entries()) {
 			new CellResolution(this, i, f).resolve();
 		}
-		this.mayDefine.values().forEach(([j, symbol]) => this.facts[j].effects.push({ binds: symbol }));
+		for(const [j, symbol] of this.mayDefine.values()) {
+			this.facts[j].effects.push({ binds: symbol });
+		}
 		this.dropMissingColumns();
 		return this.facts;
 	}
@@ -256,7 +260,7 @@ export class NeedResolver {
 	public packageOf(name: string, pkg?: string): BrandedNamespace | undefined {
 		const key = `${pkg ?? ''}::${name}`;
 		if(!this.packages.has(key)) {
-			this.packages.set(key, this.c.ctx.functionInfo(pkg === undefined ? name : Identifier.from([name, pkg]))?.package);
+			this.packages.set(key, fnSignature(pkg === undefined ? Identifier.parse(name) : Identifier.from([name, pkg]), this.c.ctx)?.package);
 		}
 		return this.packages.get(key);
 	}
@@ -317,7 +321,9 @@ class CellResolution {
 			this.resolveUse(this.useOf(read));
 		}
 		if(this.f.cell.maybe) {
-			this.needs.forEach((n, k) => this.needs[k] = this.r.optionReads.has(n.id) ? n : { ...n, soft: true });
+			for(const [k, n] of this.needs.entries()) {
+				this.needs[k] = this.r.optionReads.has(n.id) ? n : { ...n, soft: true };
+			}
 		}
 		if(this.f.cell.duplicate !== undefined && this.f.cell.runner === CellRunner.Knitr) {
 			this.needs.push({
@@ -379,8 +385,14 @@ class CellResolution {
 
 	/** the reads without those that the same read of a more specific kind makes redundant */
 	private distinct(reads: readonly CellRead[]): CellRead[] {
-		return reads.filter((u, at, all) => all.findIndex(o => sameRead(o, u) && o.kind === u.kind) === at
-			&& (u.kind !== SymbolKind.Any || !all.some(o => sameRead(o, u) && o.kind !== SymbolKind.Any)));
+		const firstByKind = new DefaultMap<string, Map<SymbolKind | undefined, CellRead>>(() => new Map());
+		for(const read of reads) {
+			getOrSet(firstByKind.get(demandOf(read)), read.kind, () => read);
+		}
+		return reads.filter(read => {
+			const kinds = firstByKind.get(demandOf(read));
+			return kinds.get(read.kind) === read && (read.kind !== SymbolKind.Any || kinds.size === 1);
+		});
 	}
 
 	/** the read with the symbol it reads, and where it reads it */
@@ -497,7 +509,7 @@ class CellResolution {
 		const asColumn = !isVariable || read.call || read.soft || read.deferred && read.data === undefined ? [] : this.r.columns.columnRead(read);
 		const byR = isVariable && !read.column && providedByR(read.name, read.kind);
 		const exporting = isVariable
-			? [...attachedAnywhere].filter(l => this.r.packageOf(read.name, l) !== undefined || ctx.deps.getDependency(l)?.has(read.name) === true)
+			? [...attachedAnywhere].filter(l => ctx.deps.getDependency(l)?.has(read.name) === true || this.r.packageOf(read.name, l) !== undefined)
 			: [];
 		return { providers, asColumn, columnProviders: this.providing(asColumn), byR, exporting };
 	}
@@ -626,7 +638,9 @@ class CellResolution {
 			return true;
 		}
 		const sourcing = unseen ? [...this.c.unseenSources.keys()].filter(j => j !== this.cell) : [];
-		sourcing.forEach(j => this.r.mayDefine.set(`${j} ${JSON.stringify(symbol)}`, [j, symbol]));
+		for(const j of sourcing) {
+			this.r.mayDefine.set(`${j} ${JSON.stringify(symbol)}`, [j, symbol]);
+		}
 		const unreadable = lazy || unseen && read.soft !== true && read.deferred !== true && !this.r.columns.masked(read.id);
 		const libProviders = this.others((o, j) => libs.some(l => provides(o, l)) || sourcing.includes(j));
 		if(libProviders.length > 0) {

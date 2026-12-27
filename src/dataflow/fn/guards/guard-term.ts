@@ -437,7 +437,9 @@ function calledName(this: void, term: GuardCall): string {
 /** Every function the term calls, with the package it comes from where that is known, R's own for one flowR knows, leaving out the `&&` and `||` a term is built with. */
 function callsOf(this: void, term: GuardTerm, found: Map<string, Identifier> = new Map()): Map<string, Identifier> {
 	if(isCall(term) && term.known && (term.fn === GuardFn.And || term.fn === GuardFn.Or)) {
-		term.args.forEach(arg => callsOf(arg.value, found));
+		for(const arg of term.args) {
+			callsOf(arg.value, found);
+		}
 	} else if(isCall(term)) {
 		const pkg = term.pkg ?? (term.known ? baseRExportOwner(term.fn) : undefined);
 		const id = pkg === undefined ? term.fn : Identifier.make(term.fn, pkg);

@@ -40,7 +40,7 @@ const local = {
 
 export default [...flowr, {
 	/* the browser build's stand-ins for node's built-ins, the playground's service worker, and the install guard are plain JS, outside the TypeScript project, and the generated data files are not hand-formatted */
-	ignores: ['scripts/playground/empty.js', 'scripts/playground/path-shim.js', 'scripts/playground/webr-guard.js', 'scripts/prepare.js', 'scripts/test-docker.js', 'scripts/test-changed.mjs', 'scripts/test-select.mjs', 'src/data/*.generated.ts']
+	ignores: ['scripts/playground/empty.js', 'scripts/playground/path-shim.js', 'scripts/playground/webr-guard.js', 'scripts/prepare.js', 'scripts/test-docker.js', 'scripts/test-changed.mjs', 'scripts/merge-test-parts.mjs', 'scripts/test-select.mjs', 'src/data/*.generated.ts']
 }, {
 	plugins: { local },
 	rules:   {
@@ -52,4 +52,10 @@ export default [...flowr, {
 	/* a semantic type must not silently turn into a plain string or number */
 	files: ['src/**/*.ts', 'test/**/*.ts'],
 	rules: { 'flowr/no-semantic-widening': 'error', 'flowr/no-node-id-parsing': 'error' },
+}, {
+	files:   ['src/**/*.ts', 'scripts/**/*.ts'],
+	ignores: ['src/abstract-interpretation/**'],
+	rules:   {
+		'no-restricted-syntax': ['error', { selector: "CallExpression[callee.property.name='forEach']", message: 'Use `for ... of` instead of `forEach`, it reads better and can be left early.' }]
+	}
 }];

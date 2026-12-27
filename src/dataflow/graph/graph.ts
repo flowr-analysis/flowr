@@ -4,7 +4,6 @@ import type { DataflowInformation } from '../info';
 import {
 	type DataflowGraphVertexArgument,
 	type DataflowGraphVertexFunctionCall,
-	type DataflowGraphVertexFunctionDefinition,
 	type DataflowGraphVertexInfo,
 	type DataflowGraphVertexVariableDefinition,
 	type DataflowGraphVertices,
@@ -25,7 +24,7 @@ import type { Writable } from 'ts-essentials';
 import { activeDataflowBudget } from '../../gas';
 import { AmbientAccess, type AmbientAccessNames } from './ambient-access';
 import type { LinkedFunctionResolver } from '../internal/linker';
-import { WalkMemo } from './walk-memo';
+import type { GraphView, GraphViewClass } from './graph-view';
 
 /** Describes the information we store per function body. */
 export type DataflowFunctionFlowInformation = Omit<DataflowInformation, 'graph' | 'exitPoints'>  & { graph: Set<NodeId> };
@@ -103,7 +102,7 @@ export const NoEdges: ReadonlyMap<NodeId, never> = new Map<NodeId, never>();
 /** what the walks for call targets follow or ask of the edges leaving a function call, where they go on to what it hands back and nothing else */
 const CallWalkBits = EdgeType.Returns | EdgeType.Argument | EdgeType.Calls;
 
-/** from this many edges leaving a vertex on, {@link DataflowGraph#edgesBeyondSideEffects} keeps those it hands out */
+/** from this many edges at a vertex on, {@link DataflowGraph#edgesBeyondSideEffects} keeps those it hands out */
 const ManyEdges = 64;
 
 /** Resolves the `pkg::fn` name of the call `id`, without and with the base-R qualification. Passed to {@link DataflowGraph#qualify}, which caches what it returns. */
@@ -214,9 +213,33 @@ export class DataflowGraph<
 	/** Every write above keeps an id listed under one tag at most once, so a lookup never hands the same one out twice. */
 	private unindexType(tag: Vertex['tag'], id: NodeId): void {
 		const ids = this.types.get(tag) ?? [];
+		if(tag === VertexType.VariableDefinition) {
+			this.forgetNamedDefinitions();
+		}
 		for(let idx = ids.lastIndexOf(id); idx >= 0; idx = ids.lastIndexOf(id)) {
 			ids.splice(idx, 1);
 		}
+	}
+
+	/* the variable definitions by their unquoted name, as many of those in `types` as were there when last asked */
+	private readonly namedDefinitions = new Map<string, NodeId[]>();
+	private namedSoFar = 0;
+
+	/** The variable definitions of the graph with the given unquoted name, in the order of {@link DataflowGraph#verticesOfType|verticesOfType}. */
+	public definitionsNamed(name: string): readonly NodeId[] {
+		const definitions = this.types.get(VertexType.VariableDefinition) ?? [];
+		for(; this.namedSoFar < definitions.length; this.namedSoFar++) {
+			const known = NodeId.recoverBareName(definitions[this.namedSoFar], this._idMap);
+			if(known !== undefined) {
+				getOrSet(this.namedDefinitions, known, () => []).push(definitions[this.namedSoFar]);
+			}
+		}
+		return this.namedDefinitions.get(name) ?? [];
+	}
+
+	private forgetNamedDefinitions(): void {
+		this.namedDefinitions.clear();
+		this.namedSoFar = 0;
 	}
 
 	/* the qualified call names, built on demand and dropped on every change, as vertices and edges both decide them */
@@ -327,6 +350,7 @@ export class DataflowGraph<
 		return (this.incomingIndex ??= reversed(this.edgeInformation)).get(id) ?? NoEdges;
 	}
 
+
 	/** Whether `id` is quoted, i.e. affected by a {@link EdgeType.NonStandardEvaluation} edge that keeps it from being evaluated (a loop's own NSE-marked body still is evaluated, so that does not count). */
 	public isQuoted(id: NodeId, withOutgoing = false): boolean {
 		for(const [source, e] of this.edgesTo(id)) {
@@ -397,23 +421,86 @@ export class DataflowGraph<
 	 * changes (see {@link DataflowGraph#dropQualifications}): resolving the calls one by one would walk the same reads again for each.
 	 */
 	private targetWalks?: LinkedFunctionResolver;
-	/** The walks done on their own within {@link DataflowGraph#withoutSharedTargetWalks} share this. */
-	public loneWalks?:    WalkMemo;
+	/** What keeps up with the graph, by its class, while there are {@link DataflowGraph#viewKeepers}. */
+	private views?:       Map<GraphViewClass<GraphView>, GraphView>;
+	private viewKeepers = 0;
 
 	/**
 	 * Runs `fn` with each walk for call targets on its own: code that changes the graph after nearly every call it asks about
 	 * (as linking calls does) would only start the shared walks anew each time, which costs more than walking alone.
+	 * What can keep up with these changes is shared as a {@link DataflowGraph#view|view} instead.
 	 */
 	public withoutSharedTargetWalks<T>(fn: () => T): T {
 		this.walkLoners++;
-		this.loneWalks ??= new WalkMemo();
+		this.keepViews();
 		try {
 			return fn();
 		} finally {
+			this.releaseViews();
 			this.walkLoners--;
-			if(this.walkLoners === 0) {
-				this.loneWalks = undefined;
-			}
+		}
+	}
+
+	/** From now on, whoever asks for a {@link DataflowGraph#view|view} shares it, until {@link DataflowGraph#releaseViews} was called as often as this. */
+	public keepViews(): void {
+		this.viewKeepers++;
+		this.views ??= new Map();
+	}
+
+	/** Ends what {@link DataflowGraph#keepViews} began. */
+	public releaseViews(): void {
+		this.viewKeepers--;
+		if(this.viewKeepers === 0) {
+			this.views = undefined;
+		}
+	}
+
+	/** Whether the graph {@link DataflowGraph#keepViews|keeps its views}. */
+	public keepsViews(): boolean {
+		return this.views !== undefined;
+	}
+
+	/** The view of the given class, the same for everyone while the graph {@link DataflowGraph#keepViews|keeps its views}, else one of its own. */
+	public view<View extends GraphView>(kind: GraphViewClass<View>): View {
+		if(this.views === undefined) {
+			return new kind(this);
+		}
+		return getOrSet(this.views, kind, () => new kind(this)) as View;
+	}
+
+	/** Tells the views that the vertex, or an edge of the given types leaving it, changes. A call only matters for what it hands back, is handed, and calls. */
+	private viewsChanged(id: NodeId, types: EdgeType | number): void {
+		if(this.views === undefined || ((types & CallWalkBits) === 0 && DfgVertex.isFunctionCall(this.vertexInformation.get(id)))) {
+			return;
+		}
+		for(const view of this.views.values()) {
+			view.changed?.(id, types);
+		}
+	}
+
+	/** Tells the views that an edge states `types` from now on. */
+	private viewsGained(from: NodeId, to: NodeId, types: EdgeType | number): void {
+		for(const view of this.views?.values() ?? []) {
+			view.gained?.(from, to, types);
+		}
+	}
+
+	/** Tells the views of a new vertex. What was worked out along edges leading there already may rest on there being no such vertex. */
+	private viewsEntered(id: NodeId): void {
+		if(this.views === undefined) {
+			return;
+		} else if(this.edgesTo(id).size > 0) {
+			this.clearViews();
+			return;
+		}
+		for(const view of this.views.values()) {
+			view.entered?.(id);
+		}
+	}
+
+	private clearViews(): void {
+		for(const view of this.views?.values() ?? []) {
+			view.cleared();
 		}
 	}
 
@@ -424,12 +511,17 @@ export class DataflowGraph<
 
 	/** Drops the cached qualifications, as the graph may no longer imply them. Every mutator runs through here, so the guard covers them all. With `changed`, only the `types` of edges leaving this vertex do. */
 	private dropQualifications(changed?: NodeId, types: EdgeType | number = ~0): void {
-		guard(!this.consumed, 'this graph was consumed by a merge and must not be changed any more');
 		if(changed === undefined) {
-			this.loneWalks?.clear();
-		} else if(this.loneWalks !== undefined && ((types & CallWalkBits) !== 0 || !DfgVertex.isFunctionCall(this.vertexInformation.get(changed)))) {
-			this.loneWalks.changed(changed);
+			this.clearViews();
+		} else {
+			this.viewsChanged(changed, types);
 		}
+		this.dropDerived();
+	}
+
+	/** {@link DataflowGraph#dropQualifications} without telling the views, for who tells them in detail. */
+	private dropDerived(): void {
+		guard(!this.consumed, 'this graph was consumed by a merge and must not be changed any more');
 		this.qualifiedNames = undefined;
 		this.targetWalks = undefined;
 		this.derived = undefined;
@@ -520,25 +612,6 @@ export class DataflowGraph<
 		return this.rootVertices;
 	}
 
-	/** while tracked (see {@link trackIncomingReads}), how often a read arriving at a vertex was added or removed */
-	private readsInto: Map<NodeId, number> | undefined;
-
-	/** Starts (or stops) counting the reads added to or removed from each vertex, see {@link incomingReadsVersion}. */
-	public trackIncomingReads(on: boolean): void {
-		this.readsInto = on ? new Map() : undefined;
-	}
-
-	/** How often a read arriving at `id` was added or removed since tracking started; an equal number means the reads are unchanged. */
-	public incomingReadsVersion(id: NodeId): number {
-		return this.readsInto?.get(id) ?? 0;
-	}
-
-	private countRead(to: NodeId, type: EdgeType | number): void {
-		if(this.readsInto !== undefined && (type & EdgeType.Reads) !== 0) {
-			this.readsInto.set(to, (this.readsInto.get(to) ?? 0) + 1);
-		}
-	}
-
 	/** Takes `type` off the edge `fromId -> toId`, dropping the edge itself once it states nothing. */
 	public removeEdgeType(fromId: NodeId, toId: NodeId, type: EdgeType | number): this {
 		const from = NodeId.normalize(fromId), to = NodeId.normalize(toId);
@@ -548,7 +621,9 @@ export class DataflowGraph<
 			return this;
 		}
 		this.dropQualifications(from, type);
-		this.countRead(to, type);
+		for(const view of this.views?.values() ?? []) {
+			view.lost?.(from, to, type);
+		}
 		this.beyondSideEffects.delete(from);
 		edge.types &= ~type;
 		if(DfEdge.hasAnyType(edge)) {
@@ -572,16 +647,17 @@ export class DataflowGraph<
 		const vid = vertex.id;
 		const previous = this.vertexInformation.get(vid);
 		if(previous !== undefined && !overwrite) {
-			if(DfgVertex.isFunctionCall(previous) && DfgVertex.isFunctionCall(vertex)) {
-				const known = previous.origin.length;
-				mergeOrigins(previous, vertex);
-				if(previous.origin.length !== known) {
-					this.loneWalks?.clear();
-				}
+			if(DfgVertex.isFunctionCall(previous) && DfgVertex.isFunctionCall(vertex) && mergeOrigins(previous, vertex)) {
+				this.clearViews();
 			}
 			return this;
 		}
-		this.dropQualifications();
+		this.dropDerived();
+		if(previous === undefined) {
+			this.viewsEntered(vid);
+		} else {
+			this.clearViews();
+		}
 		const vtag = vertex.tag;
 		/* keep a clone of the original environment, isolating the snapshot from later updates */
 		let environment: REnvironmentInformation | undefined;
@@ -621,7 +697,7 @@ export class DataflowGraph<
 			return this;
 		}
 		this.dropQualifications(fromId, type);
-		this.countRead(toId, type);
+		this.viewsGained(fromId, toId, existing === undefined ? type : type & ~existing.types);
 		this.beyondSideEffects.delete(fromId);
 		if(existing !== undefined) {
 			/* the reverse index holds this very object, so a widened type is already visible through it */
@@ -675,6 +751,7 @@ export class DataflowGraph<
 		this.edgeInformation = otherGraph.edgeInformation;
 		this.beyondSideEffects = otherGraph.beyondSideEffects;
 		this.types = otherGraph.types;
+		this.forgetNamedDefinitions();
 		this.incomingIndex = otherGraph.incomingIndex;
 		const takeRoots = mergeRootVertices && this.rootVertices.size === 0;
 		if(takeRoots) {
@@ -702,7 +779,7 @@ export class DataflowGraph<
 	}
 
 	public mergeVertices(otherGraph: DataflowGraph<Vertex, Edge>, mergeRootVertices = true) {
-		this.dropQualifications();
+		this.dropDerived();
 		this.mergeRootsAndUnknowns(otherGraph, mergeRootVertices);
 		/* the tags of the vertices coming in repeat, so the list each goes on is looked up only when it changes */
 		let lastTag: Vertex['tag'] | undefined;
@@ -710,35 +787,39 @@ export class DataflowGraph<
 		for(const [id, info] of otherGraph.vertexInformation) {
 			const currentInfo = this.vertexInformation.get(id);
 			if(currentInfo === undefined) {
+				this.viewsEntered(id);
 				this.vertexInformation.set(id, info);
 				if(info.tag !== lastTag) {
 					lastIds = this.typeList(lastTag = info.tag);
 				}
 				lastIds.push(id);
 			} else if(DfgVertex.isUse(currentInfo) && DfgVertex.isVariableDefinition(info)) {
+				this.clearViews();
 				/* what a pipe hands to a call binding it (`list(x = 1) |> list2env(e)`) is read where it is written and defined by the call */
 				this.vertexInformation.set(id, { ...currentInfo, ...info, environment: undefined });
 				this.unindexType(currentInfo.tag, id);
 				this.indexType(info.tag, id);
-			} else {
+			} else if(mergeNodeInfos(currentInfo, info)) {
 				/* a known vertex keeps its tag, and with it its place in the index */
-				const merged = mergeNodeInfos(currentInfo, info);
-				if(merged !== currentInfo) {
-					this.vertexInformation.set(id, merged);
-				}
+				this.clearViews();
 			}
 		}
 	}
 
 	private mergeEdges(otherGraph: DataflowGraph<Vertex, Edge>, consume = false) {
-		this.dropQualifications();
+		this.dropDerived();
 		this.beyondSideEffects.clear();
+		if(this.views !== undefined) {
+			this.announceEdges(otherGraph);
+		}
 		for(const [id, edges] of otherGraph.edgeInformation) {
 			const existing = this.edgeInformation.get(id);
 			if(existing === undefined) {
 				this.edgeInformation.set(id, consume ? edges : new Map(edges));
 				if(this.incomingIndex) {
-					edges.forEach((edge, target) => this.indexIncoming(id, target, edge));
+					for(const [target, edge] of edges.entries()) {
+						this.indexIncoming(id, target, edge);
+					}
 				}
 			} else {
 				for(const [target, edge] of edges) {
@@ -749,6 +830,20 @@ export class DataflowGraph<
 					} else {
 						get.types |= edge.types;
 					}
+				}
+			}
+		}
+	}
+
+	/** Tells the views of the edges of `otherGraph` that this graph is about to take over. */
+	private announceEdges(otherGraph: DataflowGraph<Vertex, Edge>): void {
+		for(const [from, edges] of otherGraph.edgeInformation) {
+			const existing = this.edgeInformation.get(from);
+			for(const [to, { types }] of edges) {
+				const added = types & ~(existing?.get(to)?.types ?? 0);
+				if(added !== 0) {
+					this.viewsChanged(from, added);
+					this.viewsGained(from, to, added);
 				}
 			}
 		}
@@ -875,28 +970,31 @@ function reversed<Edge extends DfEdge>(edges: ReadonlyMap<NodeId, ReadonlyMap<No
 	return index;
 }
 
-function mergeNodeInfos<Vertex extends DataflowGraphVertexInfo>(current: Vertex, next: Vertex): Vertex {
-	if(current.tag === next.tag && DfgVertex.isFunctionDefinition(current)) {
-		const n = next as DataflowGraphVertexFunctionDefinition;
-		current.exitPoints = uniqueArrayMerge(current.exitPoints, n.exitPoints);
-		if(n.mode && n.mode.length > 0) {
-			current.mode = uniqueArrayMerge(current.mode ?? [], n.mode);
+/** Adds what `next` states about the vertex to `current`, returns whether the call it is has another origin since. */
+function mergeNodeInfos(current: DataflowGraphVertexInfo, next: DataflowGraphVertexInfo): boolean {
+	if(DfgVertex.isFunctionDefinition(current) && DfgVertex.isFunctionDefinition(next)) {
+		current.exitPoints = uniqueArrayMerge(current.exitPoints, next.exitPoints);
+		if(next.mode && next.mode.length > 0) {
+			current.mode = uniqueArrayMerge(current.mode ?? [], next.mode);
 		}
 	} else if(DfgVertex.isFunctionCall(current) && DfgVertex.isFunctionCall(next)) {
-		mergeOrigins(current, next);
 		/* captured code sees nothing until it is evaluated */
 		if(current.environment?.level === 0 && current.environment.current.memory.size === 0) {
 			current.environment = next.environment ?? current.environment;
 		}
+		return mergeOrigins(current, next);
 	}
-	return current;
+	return false;
 }
 
-/** a call resolving to several callees is processed once per callee, each adding its origin */
-function mergeOrigins(current: DataflowGraphVertexFunctionCall, next: { origin: DataflowGraphVertexFunctionCall['origin'] }): void {
-	if(Array.isArray(current.origin) && Array.isArray(next.origin)) {
-		current.origin = uniqueArrayMerge(current.origin, next.origin);
+/** A call resolving to several callees is processed once per callee, each adding its origin. Returns whether there is a new one. */
+function mergeOrigins(current: DataflowGraphVertexFunctionCall, next: { origin: DataflowGraphVertexFunctionCall['origin'] }): boolean {
+	if(!Array.isArray(current.origin) || !Array.isArray(next.origin)) {
+		return false;
 	}
+	const known = current.origin.length;
+	current.origin = uniqueArrayMerge(current.origin, next.origin);
+	return current.origin.length > known;
 }
 
 export interface IEnvironmentJson {

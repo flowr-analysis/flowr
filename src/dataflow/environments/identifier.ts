@@ -1,3 +1,4 @@
+import { Bits } from '../../util/bits';
 import type { AmbientStateName } from './ambient-state-name';
 import type { AttachedBuiltIn, BuiltInIdentifierConstant, BuiltInIdentifierDefinition } from './built-in';
 import type { Accessor } from '../../util/accessor';
@@ -312,7 +313,7 @@ export const ReferenceTypeReverseMapping = new Map<ReferenceType, string>(Object
 
 /** Check if the reference types have an overlapping type! */
 export function isReferenceType(t: ReferenceType, target: ReferenceType): boolean {
-	return (t & target) !== 0;
+	return Bits.any(t, target);
 }
 
 /** Describes all types of reference (definitions) that can appear within a graph (i.e., that are not built-in like the default definition for the assignment operator `<-`). */

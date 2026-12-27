@@ -1,7 +1,6 @@
 import path from 'path';
 import { type LintingRule, LintingRuleCertainty } from '../../linter-format';
 import type { MergeableRecord } from '../../../util/objects';
-import { Q } from '../../../search/flowr-search-builder';
 import { LintingRuleTag } from '../../linter-tags';
 import { SourceLocation, type Line } from '../../../util/range';
 import { RFunctionCall, EmptyArgument, type PotentiallyEmptyRArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
@@ -15,6 +14,7 @@ import { Identifier, type BrandedIdentifier } from '../../../dataflow/environmen
 import { firstErrorRow, projectNodes } from './cmd-check-util';
 import { type FileResult, fileFindings, onPackageFiles, prettyPrintKindInFile } from './file-checks';
 import type { PackageFiles } from './package-files';
+import { NoNodeSearch } from '../../linter-util';
 
 /** what is wrong with a package file, named after the `R CMD check` finding it corresponds to */
 export type PackageMetafilesKind =
@@ -282,7 +282,7 @@ function checkRelativeLinks(files: PackageFiles, report: Report): number {
 
 /** Port of the `R CMD check` notes on `INDEX`, `demo/00Index`, `inst/CITATION`, CITATION locations, and relative links of README, NEWS and vignettes. */
 export const PACKAGE_METAFILES = {
-	createSearch:        () => Q.from([]),
+	createSearch:        NoNodeSearch,
 	processSearchResult: onPackageFiles({ checkedFiles: 0 }, (files, _pkg, config, data) => {
 		const { results, add } = fileFindings<PackageMetafilesKind>(files);
 		const report: Report = (kind, file, line, message) => add(kind, file, message, line);

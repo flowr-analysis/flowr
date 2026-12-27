@@ -478,11 +478,11 @@ function reconstructCallOfBlock(call: RNamedFunctionCall<ParentInformation>, arg
 		return a.name === undefined ? [head, ...tail] : [{ ...head, line: `${RNode.ownLexeme(a.name) ?? ''} = ${head.line}` }, ...tail];
 	});
 	const lines: PrettyPrintLine[] = [{ line: `${RNode.ownLexeme(call.functionName) ?? reconstructableSource(call.functionName)}(`, indent: 0 }];
-	parts.forEach((part, i) => {
+	for(const [i, part] of parts.entries()) {
 		const last = lines[lines.length - 1];
 		last.line += (i > 0 ? ', ' : '') + part[0].line;
 		lines.push(...part.slice(1));
-	});
+	}
 	lines[lines.length - 1].line += ')';
 	return lines;
 }

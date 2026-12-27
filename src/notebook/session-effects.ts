@@ -142,7 +142,9 @@ export class SessionEffects {
 		const setdiff = RFunctionCall.is(value) && this.c.tagged(value.info.id, SemanticCallTag.SetDifference) ? value : undefined;
 		const listed = listsAll(this.c, setdiff === undefined ? value : RArgument.valueOf(setdiff.arguments[0]));
 		if(listed === undefined) {
-			stringsOf(value, this.c).forEach(name => remove({ removes: resource(CellResource.Variable, name) }));
+			for(const name of stringsOf(value, this.c)) {
+				remove({ removes: resource(CellResource.Variable, name) });
+			}
 			return;
 		}
 		remove({

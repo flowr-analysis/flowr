@@ -31,9 +31,15 @@ export function happensBefore(cfg: ControlFlowGraph, a: NodeId, b: NodeId): Tern
 	return happensBeforeEach(cfg, new Set([a]), b).get(a) ?? Ternary.Never;
 }
 
-/** {@link happensBefore} for each of the `candidates` and `b`, from one walk back from `b`, which ends once one always happens before (leaving the rest out) or all are met; one it does not reach never does. */
+/**
+ * {@link happensBefore} for each of the `candidates` and `b`, from one walk back from `b`, which ends once one always
+ * happens before (leaving the rest out) or all are met; one it does not reach never does.
+ */
 export function happensBeforeEach(cfg: ControlFlowGraph, candidates: ReadonlySet<NodeId>, b: NodeId): ReadonlyMap<NodeId, Ternary> {
 	const found = new Map<NodeId, Ternary>();
+	if(candidates.size === 0) {
+		return found;
+	}
 	walkBack(cfg, b, (current, cd) => {
 		if(!candidates.has(current) || found.has(current)) {
 			return false;
@@ -84,7 +90,11 @@ export function passesOneBefore(cfg: ControlFlowGraph, candidates: ReadonlySet<N
 	return candidates.size > 0 && closure([b], id => candidates.has(id) ? [] : cfg.predecessors(id)).values().every(id => candidates.has(id) || (cfg.ingoingEdges(id)?.size ?? 0) > 0);
 }
 
-/** Every node reachable from one of `from`, the seeds included: `happensBefore(cfg, from_i, to)` is not {@link Ternary#Never} for some seed exactly when `to` is in here. */
+/**
+ * Every node reachable from one of `from`, the seeds included:
+ * `happensBefore(cfg, from_i, to)` is not {@link Ternary#Never} for some seed exactly when `to` is in here.
+ * To tell which of many seeds leads where, use {@link ControlFlowGraph#reachability|cfg.reachability()}.
+ */
 export function reachableFrom(cfg: ControlFlowGraph, from: Iterable<NodeId>): ReadonlySet<NodeId> {
 	return closure(from, id => cfg.successors(id));
 }

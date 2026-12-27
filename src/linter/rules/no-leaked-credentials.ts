@@ -4,18 +4,12 @@ import { Q } from '../../search/flowr-search-builder';
 import { SourceLocation } from '../../util/range';
 import { LintingRuleTag } from '../linter-tags';
 import { DfgVertex, VertexType } from '../../dataflow/graph/vertex';
-import { EdgeType } from '../../dataflow/graph/edge';
-import type { DataflowGraph } from '../../dataflow/graph/graph';
-import { RNode } from '../../r-bridge/lang-4.x/ast/model/model';
-import { RAccess } from '../../r-bridge/lang-4.x/ast/model/nodes/r-access';
-import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
-import { RFunctionCall, EmptyArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
-import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
-import type { AstIdMap, ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
-import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
+import { EmptyArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
+import type { ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
+import type { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { Identifier, type BrandedIdentifier } from '../../dataflow/environments/identifier';
 import { RString } from '../../r-bridge/lang-4.x/ast/model/nodes/r-string';
-import { Dataflow } from '../../dataflow/graph/df-helper';
+import { ValueDestination, ValueDestinationKind, type ValueDestinationInfo } from '../value-destinations';
 
 const defaultCredentialNamePattern =
 	'(?:passw(?:or)?d|authorization|passphrase|(?:^|[_.])pass(?:$|[_.])|pwd|secret|api[_.]?key|access[_.]?key|(?:^|[_.])token$|api[_.]?token|access[_.]?token|auth[_.]?token|bearer[_.]?token|private[_.]?key|credential|(?:^|[_.])pat$)';
@@ -73,84 +67,53 @@ export interface NoLeakedCredentialsMetadata extends MergeableRecord {
 	readonly totalChecked: number
 }
 
-interface CredentialContext {
-	readonly name:      BrandedIdentifier
-	readonly anchor:    RNode<ParentInformation>
-	/** the literal is the last unnamed argument, where `authenticate` and the like take the secret */
-	readonly handedTo?: boolean
-}
+/** what a finding states about the destination of a leaking string */
+type LeakingDestination = Pick<ValueDestination, 'name' | 'anchor'>;
+type HandedOver = ValueDestination & { readonly kind: ValueDestinationKind.LastUnnamedArgument };
 
-/** the name of a defined variable, with the fields of an access it is written through (`cfg$password`) */
-function definedName(node: RNode<ParentInformation>, idMap: AstIdMap): string {
-	let name = NodeId.recoverBareName(node.info.id, idMap) ?? '';
-	for(const parent of RNode.iterateParents(node, idMap)) {
-		if(!RAccess.is(parent)) {
-			break;
+/** A check telling the destination a string leaks a credential in, if it does. */
+function credentialLeaks(
+	info: ValueDestinationInfo,
+	config: NoLeakedCredentialsConfig
+): (node: RString<ParentInformation>) => LeakingDestination | undefined {
+	const credentialName = new RegExp(config.credentialNamePattern, 'i');
+	const credentialValue = new RegExp(config.credentialValuePattern);
+	const credentialCall = new RegExp(config.credentialCallPattern, 'i');
+	const namesCredential = (name: BrandedIdentifier) => credentialName.test(name);
+	/* a secret handed by name (`key_set_with_value(service, password = ...)`) leaves the unnamed ones to say what it is for */
+	const takesSecret = ({ name, call }: HandedOver) => credentialCall.test(name)
+		&& !call.arguments.some(a => a !== EmptyArgument && a.name !== undefined && namesCredential(String(Identifier.getName(a.name.content))));
+	const asksFor = (handsOver: boolean) => ValueDestination.finder(info, MaxCredentialHops, d => {
+		if(d.kind === ValueDestinationKind.LastUnnamedArgument) {
+			return handsOver && takesSecret(d);
 		}
-		for(const arg of parent.access) {
-			if(arg !== EmptyArgument && arg.value !== undefined) {
-				name += '$' + (NodeId.recoverBareName(arg.value.info.id, idMap) ?? '');
-			}
+		return namesCredential(d.name) && !NoCredentialName.test(d.name);
+	});
+	const asked = asksFor(true);
+	/* what reads like a prompt is not the secret a function is handed */
+	const named = asksFor(false);
+	/* a credential-like name only leaks a real value, a credential-like value leaks under any name */
+	return node => {
+		const value = node.content.str;
+		if(credentialValue.test(value)) {
+			const around = ValueDestination.around(node, info);
+			return around.find(d => d.kind !== ValueDestinationKind.LastUnnamedArgument || takesSecret(d))
+				?? { name: '', anchor: node };
+		} else if(value === '' || NoCredentialValue.test(value)) {
+			return undefined;
 		}
-	}
-	return name;
-}
-
-class CredentialContexts {
-	constructor(private readonly dfg: DataflowGraph, private readonly idMap: AstIdMap, private readonly callPattern: RegExp, private readonly namePattern: RegExp, private readonly pure: ReadonlySet<BrandedIdentifier>) {}
-
-	/** the variables, arguments, or credential-taking functions a literal ends up in, followed through up to {@link MaxCredentialHops} uses */
-	public of(node: RNode<ParentInformation>, hops = 0, seen = new Set<NodeId>()): CredentialContext[] {
-		const found: CredentialContext[] = [];
-		let child = node;
-		for(const current of [node, ...RNode.iterateParents(node, this.idMap)]) {
-			if(RFunctionDefinition.is(current)) {
-				break;
-			}
-			const fn = RFunctionCall.calledName(current) ?? '';
-			const name = Identifier.getName(fn);
-			/* only a value built from its arguments carries a literal on to where it is assigned, `assign` assigns its own */
-			const opaque = RFunctionCall.is(current) && RArgument.is(child) && !this.pure.has(Identifier.getNamespace(fn) === undefined ? name : Identifier.toString(fn));
-			for(const def of Dataflow.sourcesOf(this.dfg, current.info.id, EdgeType.DefinedBy)) {
-				const defNode = this.idMap.get(def);
-				if(defNode !== undefined && DfgVertex.isVariableDefinition(this.dfg.getVertex(def)) && !seen.has(def) && (!opaque || RNode.iterateParents(defNode, this.idMap).some(p => p === current))) {
-					seen.add(def);
-					found.push({ name: definedName(defNode, this.idMap), anchor: defNode }, ...this.usesOf(def, hops, seen));
-				}
-			}
-			if(RArgument.isNamed(current) && current !== node) {
-				found.push({ name: String(Identifier.getName(current.name.content)), anchor: current.name });
-				return found;
-			} else if(RFunctionCall.is(current) && child === current.arguments.findLast(a => a !== EmptyArgument && a.name === undefined) && this.callPattern.test(name)
-				/* a secret handed by name (`key_set_with_value(service, password = ...)`) leaves the unnamed ones to say what it is for */
-				&& !current.arguments.some(a => a !== EmptyArgument && a.name !== undefined && this.namePattern.test(String(Identifier.getName(a.name.content))))) {
-				found.push({ name, anchor: current, handedTo: true });
-			}
-			if(opaque) {
-				return found;
-			}
-			child = current;
-		}
-		return found;
-	}
-
-	private usesOf(def: NodeId, hops: number, seen: Set<NodeId>): CredentialContext[] {
-		return hops >= MaxCredentialHops ? [] : Dataflow.sourcesOf(this.dfg, def, EdgeType.Reads).flatMap(r => {
-			const reader = this.idMap.get(r);
-			return reader === undefined ? [] : this.of(reader, hops + 1, seen);
-		});
-	}
+		return (PromptValue.test(value) ? named : asked)(node);
+	};
 }
 
 export const NO_LEAKED_CREDENTIALS = {
 	createSearch:        () => Q.filter(VertexType.Value),
 	processSearchResult: async(elements, config, data): Promise<{ results: NoLeakedCredentialsResult[], '.meta': NoLeakedCredentialsMetadata }> => {
-		const namePattern  = new RegExp(config.credentialNamePattern, 'i');
-		const valuePattern = new RegExp(config.credentialValuePattern);
-		const normalize = await data.normalize();
-		const dfg = (await data.dataflow()).graph;
-		const contexts = new CredentialContexts(dfg, normalize.idMap, new RegExp(config.credentialCallPattern, 'i'), namePattern,
-			new Set<BrandedIdentifier>(data.inspectContext().env.builtInIndex.pure.flatMap((p): BrandedIdentifier[] => [Identifier.getName(p), Identifier.toString(p)])));
+		const { idMap } = await data.normalize();
+		const { graph } = await data.dataflow();
+		const { pure: builtIns } = data.inspectContext().env.builtInIndex;
+		const pure = new Set<BrandedIdentifier>(builtIns.flatMap((p): BrandedIdentifier[] => [Identifier.getName(p), Identifier.toString(p)]));
+		const leakOf = credentialLeaks({ graph, idMap, pure }, config);
 		let totalChecked = 0;
 		const results = new Map<NodeId, NoLeakedCredentialsResult>();
 		for(const element of elements.getElements()) {
@@ -159,15 +122,10 @@ export const NO_LEAKED_CREDENTIALS = {
 				continue;
 			}
 			totalChecked++;
-			if(DfgVertex.isVariableDefinition(dfg.getVertex(node.info.id))) {
+			if(DfgVertex.isVariableDefinition(graph.getVertex(node.info.id))) {
 				continue;
 			}
-			const value = node.content.str;
-			const named = contexts.of(node);
-			/* a credential-like name only leaks a real value, a credential-like value leaks under any name */
-			const leaking = valuePattern.test(value) ? named[0] ?? { name: '', anchor: node }
-				: value === '' || NoCredentialValue.test(value) ? undefined
-					: named.find(c => c.handedTo ? !PromptValue.test(value) : namePattern.test(c.name) && !NoCredentialName.test(c.name));
+			const leaking = leakOf(node);
 			if(leaking !== undefined && !results.has(leaking.anchor.info.id)) {
 				results.set(leaking.anchor.info.id, {
 					certainty:    LintingResultCertainty.Uncertain,

@@ -1,12 +1,12 @@
 import type { BrandedIdentifier } from '../../../dataflow/environments/identifier';
 import { type LintingRule, LintingRuleCertainty } from '../../linter-format';
-import { RSymbol } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import type { MergeableRecord } from '../../../util/objects';
 import { Q } from '../../../search/flowr-search-builder';
+import { F, FlowrFilter } from '../../../search/flowr-search-filters';
 import { RType } from '../../../r-bridge/lang-4.x/ast/model/type';
 import { LintingRuleTag } from '../../linter-tags';
 import { SourceLocation } from '../../../util/range';
-import { DfgVertex } from '../../../dataflow/graph/vertex';
+import { VertexType } from '../../../dataflow/graph/vertex';
 import { EdgeType } from '../../../dataflow/graph/edge';
 import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
@@ -25,28 +25,27 @@ export type BogusReturnMetadata = MergeableRecord;
 
 /** Port of the `R CMD check` note "Possibly missing '()' after 'return'". */
 export const BOGUS_RETURN = {
-	createSearch:        () => Q.filter(RType.Symbol),
+	createSearch: () => Q.filter(F.is(RType.Symbol)
+		/* a call of `return` has a call vertex, a bare read is a use that resolves to the built-in */
+		.and(VertexType.Use)
+		.and({ name: FlowrFilter.Within, args: { type: RType.FunctionDefinition } })
+		.and(F.not({ name: FlowrFilter.Quoted, args: { within: true } }))),
 	processSearchResult: async(elements, _config, data) => {
 		const { graph } = await data.dataflow();
 		const idMap = (await data.normalize()).idMap;
 		const pkg = packageInfo(data.inspectContext());
 		const results: BogusReturnResult[] = [];
 		for(const { node } of elements.getElements()) {
-			if(!RSymbol.is(node) || !pkg.isPackageCode(node.info.file)) {
+			if(!pkg.isPackageCode(node.info.file)) {
 				continue;
 			}
-			/* a call of `return` has a call vertex, a bare read is a use that resolves to the built-in */
-			const vertex = graph.getVertex(node.info.id);
 			const loc = SourceLocation.fromNode(node);
-			const targets = DfgVertex.isUse(vertex) ? Dataflow.targetsOf(graph, node.info.id, EdgeType.Reads) : [];
-			if(loc === undefined || targets.length === 0 || !targets.every(t => NodeId.isBuiltIn(t) && NodeId.fromBuiltIn(t) === 'return') || Dataflow.isWithinQuoted(node.info.id, graph)) {
+			const targets = Dataflow.targetsOf(graph, node.info.id, EdgeType.Reads);
+			if(loc === undefined || targets.length === 0 || !targets.every(t => NodeId.isBuiltIn(t) && NodeId.fromBuiltIn(t) === 'return')) {
 				continue;
 			}
-			const fn = idMap.get(RNode.findEnclosing(node.info.id, idMap, RFunctionDefinition.is) ?? '');
-			if(fn === undefined) {
-				continue;
-			}
-			const name = boundName(fn, idMap);
+			const fn = RNode.iterateParents(node, idMap).find(RFunctionDefinition.is);
+			const name = fn && boundName(fn, idMap);
 			results.push({
 				...at(node),
 				function: name,

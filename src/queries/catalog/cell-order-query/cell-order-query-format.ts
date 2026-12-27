@@ -193,11 +193,19 @@ export const CellOrderQueryDefinition = {
 		result.push(queryHeader('cell-order', formatter, out['.meta'].timing));
 		for(const r of out.results) {
 			result.push(`   ╰ ${r.order.join(' -> ')} ${r.failures.length === 0 ? 'works' : `fails at ${r.failures.map(f => `cell ${f.cell} (needs ${f.missing.map(describeNeed).join(', ')})`).join(', ')}`}`);
-			r.hazards.forEach(h => result.push(`     ╰ cell ${h.cell} ${h.kind} on \`${h.need.name}\` (cells ${h.providers.join(', ')})`));
-			r.orders?.forEach(o => result.push(`     ╰ works: ${o.join(' -> ')}`));
-			r.states?.forEach(s => result.push(`     ╰ cell ${s.cell}: ${s.state}`));
+			for(const h of r.hazards) {
+				result.push(`     ╰ cell ${h.cell} ${h.kind} on \`${h.need.name}\` (cells ${h.providers.join(', ')})`);
+			}
+			for(const o of r.orders ?? []) {
+				result.push(`     ╰ works: ${o.join(' -> ')}`);
+			}
+			for(const s of r.states ?? []) {
+				result.push(`     ╰ cell ${s.cell}: ${s.state}`);
+			}
 			const words = r.texts?.nextSteps;
-			r.nextSteps?.forEach((s, i) => result.push(`     ╰ next: cell ${s.cell}: ${s.mark}${words?.[i]?.note ? ` (${words[i].note})` : ''}`));
+			for(const [i, s] of (r.nextSteps ?? []).entries()) {
+				result.push(`     ╰ next: cell ${s.cell}: ${s.mark}${words?.[i]?.note ? ` (${words[i].note})` : ''}`);
+			}
 			if(r.affected) {
 				result.push(`     ╰ affected: ${r.affected.join(', ')}`);
 			}

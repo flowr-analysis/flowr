@@ -123,8 +123,7 @@ export class CellLocator {
 
 	/** compares where `a` and `b` start, as a sort does */
 	public before(a: NodeId, b: NodeId): number {
-		const [pa, pb] = [this.rangeOf(a), this.rangeOf(b)];
-		return pa[0] - pb[0] || pa[1] - pb[1];
+		return SourceRange.compare(this.rangeOf(a), this.rangeOf(b));
 	}
 
 	/** the range of the node where it runs */

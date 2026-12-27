@@ -1,14 +1,15 @@
 import type { FlowrSearchElement, FlowrSearchElements, FlowrSearchTransformerNodeBase } from '../flowr-search';
 import { type LastOfArray, type Tail2TypesOrUndefined, type TailOfArray, uniqueArrayBy } from '../../util/collections/arrays';
-import { type FlowrFilterExpression, prepareFilter } from '../flowr-search-filters';
+import { type FlowrFilterExpression, testFor } from '../flowr-search-filters';
 import type { FlowrSearchGeneratorNode } from './search-generators';
 import { runSearch } from '../flowr-search-executor';
 import type { FlowrSearch } from '../flowr-search-builder';
 import type { ParentInformation } from '../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { isNotUndefined } from '../../util/assert';
-import { type Enrichment, type EnrichmentElementArguments, enrichElement } from './search-enrichers';
+import { type Enrichment, type EnrichmentElementArguments, enrichElements } from './search-enrichers';
 import { type Mapper, type MapperArguments, map } from './search-mappers';
 import type { ReadonlyFlowrAnalysisProvider } from '../../project/flowr-analyzer';
+import { SourceRange } from '../../util/range';
 
 /** This is a union of all possible transformer node types */
 export type FlowrSearchTransformerNode = {
@@ -48,7 +49,7 @@ export function runTransformer(node: FlowrSearchTransformerNode, input: Readonly
 
 function compareByLocation({ node: a }: FlowrSearchElement<ParentInformation>, { node: b }: FlowrSearchElement<ParentInformation>): number {
 	if(a.location && b.location) {
-		return a.location[0] - b.location[0] || a.location[1] - b.location[1];
+		return SourceRange.compare(a.location, b.location);
 	} else if(a.location) {
 		return -1;
 	}
@@ -121,12 +122,9 @@ async function getFilter<Elements extends FlowrSearchElement<ParentInformation>[
 	data: ReadonlyFlowrAnalysisProvider, elements: FSE, { filter }: {
 		filter: FlowrFilterExpression
 	}): Promise<CascadeEmpty<Elements, Elements | []>> {
-	const dataflow = await data.dataflow();
-	// neither depends on the element, so build them once rather than n times
-	const test = prepareFilter(filter);
-	const shared = { dataflow };
+	const test = await testFor([filter], data);
 	return elements.mutate(
-		e => e.filter(e => test(e, shared)) as Elements
+		e => e.filter(test) as Elements
 	) as unknown as CascadeEmpty<Elements, Elements | []>;
 }
 
@@ -135,17 +133,14 @@ async function getWith<Elements extends FlowrSearchElement<ParentInformation>[],
 		info:  Enrichment,
 		args?: EnrichmentElementArguments<Enrichment>
 	}): Promise<FlowrSearchElements<ParentInformation, FlowrSearchElement<ParentInformation>[]>> {
-
-	return (await elements.enrich(input, info, args)).mutate(
-		async s => await Promise.all(s.map(e => enrichElement(e, elements, input, info, args))) as Elements
-	);
+	return enrichElements(await elements.enrich(input, info, args), input, info, () => args);
 }
 
 function getMap<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
 	data: ReadonlyFlowrAnalysisProvider, elements: FSE, { mapper, args }: { mapper: Mapper, args: MapperArguments<Mapper> }): FlowrSearchElements<ParentInformation, Elements> {
 	return elements.mutate(
 		elements => elements.flatMap(e => map(e, data, mapper, args)) as Elements
-	) as unknown as FlowrSearchElements<ParentInformation, Elements>;
+	);
 }
 
 async function getMerge<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(
@@ -155,7 +150,7 @@ async function getMerge<Elements extends FlowrSearchElement<ParentInformation>[]
 		generator: FlowrSearchGeneratorNode
 	}): Promise<FlowrSearchElements<ParentInformation, FlowrSearchElement<ParentInformation>[]>> {
 	const resultOther = await runSearch(other as FlowrSearch, data);
-	return elements.addAll([...resultOther.getElements()]);
+	return elements.addAll(resultOther.getElements());
 }
 
 function getUnique<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(

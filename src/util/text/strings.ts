@@ -145,3 +145,8 @@ export function splitRQuotes<S extends string>(str: S): { readonly quote: RQuote
 	}
 	return { quote: undefined, content: str };
 }
+
+/** The entries of a comma-separated list, trimmed and without the empty ones. */
+export function commaList(this: void, list: string): string[] {
+	return list.split(',').map(entry => entry.trim()).filter(entry => entry !== '');
+}

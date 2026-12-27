@@ -3,10 +3,6 @@ import type { FlowrSearchTransformerNode, TransformerNames } from '../search-exe
 import type { FlowrSearch } from '../flowr-search-builder';
 import type { FlowrSearchElement, FlowrSearchElements } from '../flowr-search';
 
-function fingerPrintTransformer(transformer: readonly FlowrSearchTransformerNode[]): string {
-	return JSON.stringify(transformer);
-}
-
 /** Optimizations are currently not reflected in an update of the search object. */
 export function optimize<
 	Info,
@@ -14,17 +10,8 @@ export function optimize<
 	Transformers extends TransformerNames[],
 	ElementType extends FlowrSearchElements<Info, FlowrSearchElement<Info>[]>
 >(generator: FlowrSearchGeneratorNode, search: readonly FlowrSearchTransformerNode[]): FlowrSearch<Info, Generator, Transformers, ElementType> {
-	let searchToOptimize = search.slice();
-	let fingerprint = fingerPrintTransformer(searchToOptimize);
-	generator = dropAnyNameRegex(generator);
-	let lastFingerprint = '{}';
-	/* maybe we want shared optimizers in the future, but for now we let it be :sparkles: */
-	while(fingerprint !== lastFingerprint) {
-		lastFingerprint = fingerprint;
-		searchToOptimize = optimizeSearch(searchToOptimize, generator);
-		fingerprint = fingerPrintTransformer(searchToOptimize);
-	}
-	return { generator, search: searchToOptimize };
+	/* no optimization enables another one, so each has to run only once */
+	return { generator: dropAnyNameRegex(generator), search: selectWithSingleCanBeIndex(dropDuplicateNoops(search)) };
 }
 
 /*
@@ -35,18 +22,9 @@ export function optimize<
  * Provide unification step after merge (id based)
  * Install caches if sorting is required multiple times (especially for repeated use of generators)
  */
-function optimizeSearch(
-	search: FlowrSearchTransformerNode[],
-	_generator: FlowrSearchGeneratorNode
-): FlowrSearchTransformerNode[] {
-	search = dropDuplicateNoops(search);
-	search = selectWithSingleCanBeIndex(search);
-	return search;
-}
-
 const noopTransformers = new Set(['first', 'last']);
 /* yes we could optimize something like first, last, first too, but why bother :D*/
-function dropDuplicateNoops(transformers: FlowrSearchTransformerNode[]): FlowrSearchTransformerNode[]  {
+function dropDuplicateNoops(transformers: readonly FlowrSearchTransformerNode[]): FlowrSearchTransformerNode[]  {
 	const newTransformers = [];
 	let lastTransformer: FlowrSearchTransformerNode | undefined;
 	for(const transformer of transformers) {

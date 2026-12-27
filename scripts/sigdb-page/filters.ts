@@ -1,4 +1,4 @@
-import { button, el } from '../page-lib/dom';
+import { Dom } from '../page-lib/dom';
 import type { Entry } from './database';
 import { ExportFlag } from './export-flags';
 import { aboutOf, Flags, Kinds } from './about';
@@ -116,14 +116,14 @@ export class FilterBar {
 
 	constructor(parent: HTMLElement, private readonly picks: readonly HTMLButtonElement[], changed: () => void, extra: readonly Filter[] = []) {
 		this.boxes = new Map((Object.entries(Groups) as [FilterGroup, readonly [string, string]][]).map(([group, [title, about]]) => {
-			const box = el('span', 'group');
-			box.append(button('groupbtn', title, about, () => FilterBar.setOpen(box, box.dataset.open !== 'true')));
+			const box = Dom.element('span', 'group');
+			box.append(Dom.button('groupbtn', title, about, () => FilterBar.setOpen(box, box.dataset.open !== 'true')));
 			parent.append(box);
 			return [group, box] as const;
 		}));
 		for(const { kind, key, label, about } of [...Filters, ...extra]) {
 			const id = idOf(kind, key);
-			const chip = button(undefined, label, about + '. Click to filter by it, click again to drop it', () => {
+			const chip = Dom.button(undefined, label, about + '. Click to filter by it, click again to drop it', () => {
 				this.press(id, !this.active.has(id));
 				changed();
 			});
@@ -161,7 +161,9 @@ export class FilterBar {
 
 	setHow(mix: Mix): void {
 		this.how = mix;
-		this.picks.forEach(pick => pick.setAttribute('aria-pressed', String(pick.dataset.mix === mix)));
+		for(const pick of this.picks) {
+			pick.setAttribute('aria-pressed', String(pick.dataset.mix === mix));
+		}
 	}
 
 	/** presses the chips `ids` names and opens their boxes, as an address asks */

@@ -9,17 +9,18 @@ import type { NamespaceInfo } from '../../../project/plugins/file-plugins/files/
 import type { ParentInformation, AstIdMap, NormalizedAst } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { RFunctionDefinition } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import type { DataflowGraph } from '../../../dataflow/graph/graph';
+import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { isBaseRPackage } from '../../../util/r-base-packages';
 import { RProject } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-project';
 import { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
-import { Identifier, type BrandedIdentifier, type BrandedNamespace } from '../../../dataflow/environments/identifier';
+import type { BrandedIdentifier, BrandedNamespace } from '../../../dataflow/environments/identifier';
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { prettyPrint, type LintingResult } from '../../linter-format';
 export { at } from '../../linter-util';
-import { builtInOf } from '../../linter-util';
 import { SourceLocation } from '../../../util/range';
-import { VertexType, type DataflowGraphVertexFunctionCall } from '../../../dataflow/graph/vertex';
+import { DfgVertex, type DataflowGraphVertexFunctionCall } from '../../../dataflow/graph/vertex';
 import { symbolOrStringName } from '../../../dataflow/internal/process/functions/call/built-in/built-in-library';
+import type { FlowrSearchElement } from '../../../search/flowr-search';
 
 /** The DESCRIPTION fields declaring a package dependency. */
 export const DependencyFields = ['Depends', 'Imports', 'Suggests', 'Enhances', 'LinkingTo'] as const;
@@ -88,11 +89,20 @@ export function projectNodes(ast: NormalizedAst): RNode<ParentInformation>[] {
 	return nodes;
 }
 
+/** a function definition and the name it is bound to */
+export interface NamedDefinition {
+	readonly name: BrandedIdentifier
+	readonly def:  RFunctionDefinition<ParentInformation>
+}
+
 /** The function definitions bound to `name` at the top level of the analyzed code. */
-export function topLevelDefinitions(ast: NormalizedAst, name: (n: BrandedIdentifier) => boolean): { name: BrandedIdentifier, def: RFunctionDefinition<ParentInformation> }[] {
-	const result: { name: BrandedIdentifier, def: RFunctionDefinition<ParentInformation> }[] = [];
-	const idMap = ast.idMap;
-	for(const node of projectNodes(ast)) {
+export function topLevelDefinitions(
+	elements: readonly FlowrSearchElement<ParentInformation>[],
+	idMap: AstIdMap,
+	name: (n: BrandedIdentifier) => boolean
+): NamedDefinition[] {
+	const result: NamedDefinition[] = [];
+	for(const { node } of elements) {
 		if(!RFunctionDefinition.is(node)) {
 			continue;
 		}
@@ -129,13 +139,29 @@ export function printer<R extends CmdCheckResult>(query: (r: R) => string) {
 	return prettyPrint<R>(r => `${query(r)} at ${SourceLocation.format(r.loc)}`, r => `${r.message} at ${SourceLocation.format(r.loc)}`);
 }
 
-/** The calls (by name, if given) of package code, with the node and vertex of each; those resolving to a built-in, named by it. */
-export function* packageCalls(graph: DataflowGraph, idMap: AstIdMap, pkg: PackageInfo, names?: ReadonlySet<BrandedIdentifier>): Generator<{ id: NodeId, name: BrandedIdentifier, node: RNode<ParentInformation>, vertex: DataflowGraphVertexFunctionCall }> {
-	for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
-		const node = idMap.get(id);
-		const resolved = builtInOf(graph, id);
-		const name = resolved === undefined ? undefined : Identifier.getName(resolved);
-		if(node !== undefined && name !== undefined && (names === undefined || names.has(name)) && pkg.isPackageCode(node.info.file)) {
+/** a call of package code, named by the built-in it resolves to */
+export interface PackageCall {
+	readonly id:     NodeId
+	readonly name:   BrandedIdentifier
+	readonly node:   RNode<ParentInformation>
+	readonly vertex: DataflowGraphVertexFunctionCall
+}
+
+/** The calls (by name, if given) of package code among the `elements` which resolve to a built-in. */
+export function* packageCalls(
+	elements: readonly FlowrSearchElement<ParentInformation>[],
+	graph: DataflowGraph,
+	pkg: PackageInfo,
+	names?: ReadonlySet<BrandedIdentifier>
+): Generator<PackageCall> {
+	for(const { node } of elements) {
+		const id = node.info.id;
+		const vertex = graph.getVertex(id);
+		if(!DfgVertex.isFunctionCall(vertex) || !pkg.isPackageCode(node.info.file)) {
+			continue;
+		}
+		const name = Dataflow.builtInNameOf(graph, id);
+		if(name !== undefined && (names === undefined || names.has(name))) {
 			yield { id, name, node, vertex };
 		}
 	}

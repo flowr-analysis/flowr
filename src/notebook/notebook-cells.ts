@@ -10,7 +10,6 @@ import { parseRSession } from '../project/plugins/file-plugins/files/r-session';
 import { FlowrJupyterFile, jupyterCells } from '../project/plugins/file-plugins/files/flowr-jupyter-file';
 import type { FlowrFileProvider } from '../project/context/flowr-file';
 import type { FlowrAnalysisProvider, ReadonlyFlowrAnalysisProvider } from '../project/flowr-analyzer';
-import { executeDependenciesQuery } from '../queries/catalog/dependencies-query/dependencies-query-executor';
 import type { CellDependencies, NotebookCell } from './cell-facts-model';
 import { ChunkOptions } from './cell-states';
 
@@ -46,7 +45,9 @@ function mayNotEvaluate(block: CodeBlock, reads: ReadonlyMap<string, readonly st
 export function chunk(block: CodeBlock, runner: CellRunner, defaults: CodeBlockOptions, given: readonly string[]): NotebookCell {
 	const reads = optionReads(block.header);
 	const after = uniqueArray([...reads].filter(([o]) => EvalAfter.has(o)).flatMap(([, names]) => names));
-	EvalAfter.forEach(o => reads.delete(o));
+	for(const o of EvalAfter) {
+		reads.delete(o);
+	}
 	const sets = Object.keys(ChunkOptions).filter(o => block.options.has(o));
 	const reading = uniqueArray([...reads.values()].flat());
 	return {
@@ -132,7 +133,7 @@ export function runAs(cell: NotebookCell, runner: CellRunner): NotebookCell {
 
 /** the library, read and source dependencies of the analysis */
 export async function cellDependencies(analyzer: FlowrAnalysisProvider): Promise<CellDependencies> {
-	const deps = await executeDependenciesQuery({ analyzer }, [{ type: 'dependencies', enabledCategories: ['library', 'read', 'source', 'write'] }]);
+	const deps = await analyzer.query({ type: 'dependencies', enabledCategories: ['library', 'read', 'source', 'write'] });
 	return { libraries: deps.library ?? [], reads: deps.read ?? [], sources: deps.source ?? [], writes: deps.write ?? [] };
 }
 

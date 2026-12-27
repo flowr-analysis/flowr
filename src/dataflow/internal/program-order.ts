@@ -28,7 +28,11 @@ export const ProgramOrder = {
 		}
 		return RNode.topLevelStatement(node, idMap);
 	},
-	/** Whether all of `id` is done before `later` starts: both are top-level code (see {@link ProgramOrder.runsWithin}), `later` in a later statement. */
+	/**
+	 * Whether `id` surely comes before `later`: both are top-level code (see {@link ProgramOrder.runsWithin}), `later` in a later statement.
+	 * `false` does not mean "after", only that nothing is sure, so callers have to keep whatever a "maybe" would keep.
+	 * This is about where the code is written, not about when a promise made there is forced.
+	 */
 	runsBefore(this: void, id: NodeId, later: NodeId, graph: DataflowGraph): boolean {
 		const at = ProgramOrder.runsWithin(id, graph);
 		return at !== undefined && ProgramOrder.runsWithin(later, graph) !== undefined && statementsAfter(later, at, graph) > 0;

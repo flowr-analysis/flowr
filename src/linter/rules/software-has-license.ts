@@ -1,6 +1,6 @@
 import { type LintingResult, type LintingRule, prettyPrint, LintingRuleCertainty } from '../linter-format';
 import type { MergeableRecord } from '../../util/objects';
-import { at } from '../linter-util';
+import { at, NoNodeSearch } from '../linter-util';
 import { LintingRuleTag } from '../linter-tags';
 import { FileRole } from '../../project/context/flowr-file';
 import { FlowrDescriptionFile } from '../../project/plugins/file-plugins/files/flowr-description-file';
@@ -17,7 +17,7 @@ export interface SoftwareHasLicenseConfig extends MergeableRecord {
 export type SoftwareHasLicenseMetadata = MergeableRecord;
 
 export const SOFTWARE_HAS_LICENSE = {
-	createSearch:        () => undefined as never,
+	createSearch:        NoNodeSearch,
 	processSearchResult: (_elements, config, data) => {
 		const ctx = data.inspectContext();
 		const hasLicense = ctx.files.getFilesByRole(FileRole.License).length > 0 || (config.checkDescriptionFile
@@ -36,4 +36,4 @@ export const SOFTWARE_HAS_LICENSE = {
 		defaultConfig: () => ({ checkDescriptionFile: true }),
 		version:       '1.0.0'
 	}
-} as const satisfies LintingRule<SoftwareHasLicenseResult, SoftwareHasLicenseMetadata, SoftwareHasLicenseConfig, never, never>;
+} as const satisfies LintingRule<SoftwareHasLicenseResult, SoftwareHasLicenseMetadata, SoftwareHasLicenseConfig>;

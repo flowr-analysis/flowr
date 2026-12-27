@@ -106,8 +106,8 @@ export class FlowrAnalyzerFunctionsContext extends AbstractFlowrAnalyzerContext<
 
 	public fork(source: FlowrAnalyzerFunctionsContext): void {
 		this.byName = new Map<BrandedIdentifier, FunctionInfo[]>();
-		source.byName.forEach((infos, name) => {
+		for(const [name, infos] of source.byName) {
 			this.byName.set(name, infos.map(info => ({ ...info })));
-		});
+		}
 	}
 }

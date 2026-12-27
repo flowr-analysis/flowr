@@ -140,7 +140,9 @@ function freeReadsOf(graph: DataflowGraph, functions: Iterable<Required<Dataflow
 		for(const node of fn.subflow.graph) {
 			const vertex = graph.getVertex(node);
 			if(DfgVertex.isFunctionCall(vertex)) {
-				called(node).forEach(f => todo.add(f));
+				for(const f of called(node)) {
+					todo.add(f);
+				}
 			} else if(DfgVertex.isUse(vertex) && !readsLocal(node)) {
 				reads.push([node, fn.id]);
 			}
@@ -208,12 +210,18 @@ export const Deferred = {
 			const within = namesWithin(expr, graph, idMap);
 			const own = new Set(within.map(([id]) => id));
 			for(const [id, , writes] of within) {
-				called(id).forEach(fn => callees.add(fn));
-				(writes ? [] : Dataflow.targetsOf(graph, id, EdgeType.Reads)).filter(d => !own.has(d)).forEach(d => read.add(d));
+				for(const fn of called(id)) {
+					callees.add(fn);
+				}
+				for(const d of (writes ? [] : Dataflow.targetsOf(graph, id, EdgeType.Reads)).filter(d => !own.has(d))) {
+					read.add(d);
+				}
 			}
 		}
 		for(const [id] of freeReadsOf(graph, callees, called)) {
-			Dataflow.targetsOf(graph, id, EdgeType.Reads).forEach(d => read.add(d));
+			for(const d of Dataflow.targetsOf(graph, id, EdgeType.Reads)) {
+				read.add(d);
+			}
 		}
 		/* a write within a callee happens at its call, and one no force precedes or none follows cannot lie between two */
 		const writes = [...read].filter(d => DfgVertex.isVariableDefinition(graph.getVertex(d))).flatMap(d => [d, ...Dataflow.targetsOf(graph, d, EdgeType.SideEffectOnCall)])
@@ -226,7 +234,9 @@ export const Deferred = {
 			const around = [site, ...RNode.iterateParents(idMap.get(site), idMap).map(n => n.info.id)];
 			const needed = [site, ...around.flatMap(id => graph.getVertex(id)?.cds?.map(cd => cd.id) ?? [])];
 			for(const later of sites.filter((l, at) => l !== site && between.some(write => before[at].has(write)))) {
-				needed.forEach(target => graph.addEdge(later, target, EdgeType.Reads));
+				for(const target of needed) {
+					graph.addEdge(later, target, EdgeType.Reads);
+				}
 			}
 		}
 	},

@@ -65,7 +65,11 @@ export function serveWiki(page = '', port = 8000, live = false): () => void {
 		console.log(`serving wiki/ on http://localhost:${(server.address() as { port: number }).port}/${page}${live ? ', reloading on every rebuild' : ''}`);
 	});
 	listen(port);
-	return () => listening.forEach(res => res.write('data: reload\n\n'));
+	return () => {
+		for(const res of listening) {
+			res.write('data: reload\n\n');
+		}
+	};
 }
 
 if(require.main === module) {

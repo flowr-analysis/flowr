@@ -39,3 +39,17 @@ describe('someAlwaysBefore', withTreeSitter(parser => {
 		});
 	}
 }));
+
+describe('reachability', withTreeSitter(parser => {
+	test.each(programs)('agrees with happensBefore on %j', async code => {
+		const cfg = extractCfg(await (await analyze(parser, code)).dataflow()).graph;
+		const ids = [...cfg.vertices().keys()];
+		/* every other one is a source, so both the shared pass and the walk of its own are asked */
+		const mayReach = cfg.reachability(ids.filter((_, i) => i % 2 === 0));
+		for(const first of ids) {
+			for(const second of ids) {
+				assert.strictEqual(mayReach(first, second), happensBefore(cfg, first, second) !== Ternary.Never, `${first} before ${second}`);
+			}
+		}
+	});
+}));

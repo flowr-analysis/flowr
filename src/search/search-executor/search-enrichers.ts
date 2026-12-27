@@ -8,7 +8,7 @@ import { guard, isNotUndefined } from '../../util/assert';
 import { type Origin, OriginType } from '../../dataflow/origin/dfg-get-origin';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { ControlFlowInformation } from '../../control-flow/control-flow-graph';
-import type { Query, QueryResult } from '../../queries/query';
+import type { Query, QueryEntries, QueryResult } from '../../queries/query';
 import { type CfgSimplificationPassName, cfgFindAllReachable, DefaultCfgSimplificationOrder } from '../../control-flow/cfg-simplification';
 import { RoleInParent } from '../../r-bridge/lang-4.x/ast/model/processing/role';
 import type { AsyncOrSync, DeepWritable } from 'ts-essentials';
@@ -29,10 +29,21 @@ function elementOf(id: NodeId, idMap: AstIdMap<ParentInformation>): FlowrSearchE
 
 export interface EnrichmentData<ElementContent extends MergeableRecord, ElementArguments = undefined, SearchContent extends MergeableRecord = never, SearchArguments = ElementArguments> {
 	/** A function that is applied to each element of the search to enrich it with additional data. */
-	readonly enrichElement?: (element: FlowrSearchElement<ParentInformation>, search: FlowrSearchElements<ParentInformation>, analyzer: ReadonlyFlowrAnalysisProvider, args: ElementArguments | undefined, previousValue: ElementContent | undefined) => AsyncOrSync<ElementContent>
-	readonly enrichSearch?:  (search: FlowrSearchElements<ParentInformation>, data: ReadonlyFlowrAnalysisProvider, args: SearchArguments | undefined, previousValue: SearchContent | undefined) => AsyncOrSync<SearchContent>
+	readonly enrichElement?: (
+		element:       FlowrSearchElement<ParentInformation>,
+		search:        FlowrSearchElements<ParentInformation>,
+		analyzer:      ReadonlyFlowrAnalysisProvider,
+		args:          ElementArguments | undefined,
+		previousValue: ElementContent | undefined
+	) => ElementContent
+	readonly enrichSearch?: (
+		search:        FlowrSearchElements<ParentInformation>,
+		data:          ReadonlyFlowrAnalysisProvider,
+		args:          SearchArguments | undefined,
+		previousValue: SearchContent | undefined
+	) => AsyncOrSync<SearchContent>
 	/** The mapping function used by the {@link Mapper.Enrichment} mapper. */
-	readonly mapper?:        (content: ElementContent) => FlowrSearchElement<ParentInformation>[]
+	readonly mapper?: (content: ElementContent) => FlowrSearchElement<ParentInformation>[]
 }
 export type EnrichmentElementContent<E extends Enrichment> = typeof Enrichments[E] extends EnrichmentData<infer EC, infer _EA, infer _SC, infer _SA> ? EC : never;
 export type EnrichmentElementArguments<E extends Enrichment> = typeof Enrichments[E] extends EnrichmentData<infer _EC, infer EA, infer _SC, infer _SA> ? EA : never;
@@ -124,7 +135,12 @@ export interface RoxygenSearchContent extends MergeableRecord {
 
 export interface QueryDataElementContent extends MergeableRecord {
 	/** The name of the query that this element originated from. To get each query's data, see {@link QueryDataSearchContent}. */
-	query: Query['type']
+	query:    Query['type']
+	/**
+	 * What the query says about this node, e.g., `entries.dependencies.read` for the files read here
+	 * (if the query {@link SupportedQuery#entriesByNode|tells}).
+	 */
+	entries?: Partial<QueryEntries>
 }
 export interface QueryDataSearchContent extends MergeableRecord {
 	queries: { [QueryType in Query['type']]: Awaited<QueryResult<QueryType>> }
@@ -209,11 +225,9 @@ function dedupeCallTargets(
 export const Enrichments = {
 	[Enrichment.CallTargets]: {
 		enrichSearch:  async(_search, data, _args, prev) => prev ?? { dfg: await data.dataflow(), ast: await data.normalize() },
-		enrichElement: async(e, s, analyzer, args, prev) => {
+		enrichElement: (e, s, _analyzer, args, prev) => {
 			const content: CallTargetsContent = { targets: [] };
-			const shared = s.enrichmentContent(Enrichment.CallTargets) as CallTargetsSearchContent | undefined;
-			const df = shared?.dfg ?? await analyzer.dataflow();
-			const n = shared?.ast ?? await analyzer.normalize();
+			const { dfg: df, ast: n }: CallTargetsSearchContent = s.enrichmentContent(Enrichment.CallTargets);
 			const callVertex = df.graph.getVertex(e.node.info.id);
 			if(DfgVertex.isFunctionCall(callVertex)) {
 				const origins = Dataflow.origin(df.graph, callVertex.id) ?? [];
@@ -278,15 +292,12 @@ export const Enrichments = {
 			ast: await data.normalize(),
 			cfg: await data.controlflow(undefined)
 		},
-		enrichElement: async(e, s, analyzer, args, prev) => {
+		enrichElement: (e, s, _analyzer, args, prev) => {
 			guard(args && args.length, `${Enrichment.LastCall} enrichment requires at least one argument`);
 			const content = prev ?? { linkedIds: [] };
-			const shared = s.enrichmentContent(Enrichment.LastCall) as LastCallSearchContent | undefined;
-			const df = (shared?.dfg ?? await analyzer.dataflow()).graph;
+			const { dfg: { graph: df }, ast: n, cfg: { graph: cfg } }: LastCallSearchContent = s.enrichmentContent(Enrichment.LastCall);
 			const vertex = df.getVertex(e.node.info.id);
 			if(DfgVertex.isFunctionCall(vertex)) {
-				const n = shared?.ast ?? await analyzer.normalize();
-				const cfg = (shared?.cfg ?? await analyzer.controlflow(undefined)).graph;
 				for(const arg of args) {
 					const lastCalls = identifyLinkToLastCallRelationSync(vertex.id, cfg, df, {
 						...arg,
@@ -332,11 +343,10 @@ export const Enrichments = {
 	} satisfies EnrichmentData<CfgInformationElementContent, CfgInformationArguments, CfgInformationSearchContent>,
 	[Enrichment.Roxygen]: {
 		enrichSearch:  async(_search, data, _args, prev) => prev ?? { ast: await data.normalize() },
-		enrichElement: async(e, search, analyzer, _args, prev) => {
+		enrichElement: (e, search, _analyzer, _args, prev) => {
 			const content = (prev ?? { documentation: [], tags: {} }) as DeepWritable<RoxygenElementContent>;
-			const shared = search.enrichmentContent(Enrichment.Roxygen) as RoxygenSearchContent | undefined;
-			const normalize = shared?.ast ?? await analyzer.normalize();
-			const roxygen = RNode.documentation(e.node.info.id, normalize.idMap);
+			const { ast }: RoxygenSearchContent = search.enrichmentContent(Enrichment.Roxygen);
+			const roxygen = RNode.documentation(e.node.info.id, ast.idMap);
 			if(roxygen !== undefined) {
 				const comments = (Array.isArray(roxygen) ? roxygen : [roxygen]) as RoxygenTag[];
 				content.documentation.push(...comments);
@@ -365,13 +375,18 @@ export function enrichmentContent<E extends Enrichment>(e: FlowrSearchElement<Pa
 	return e?.enrichments?.[enrichment] as EnrichmentElementContent<E>;
 }
 
-/** Enriches the given search element with the given enrichment type, using the provided analysis data. */
-export async function enrichElement<Element extends FlowrSearchElement<ParentInformation>, E extends Enrichment>(
-	e: Element, s: FlowrSearchElements<ParentInformation>, analyzer: ReadonlyFlowrAnalysisProvider, enrichment: E, args?: EnrichmentElementArguments<E>): Promise<Element> {
-	const enrichmentData = getEnrichment(enrichment);
-	const prev = e?.enrichments;
-	return {
-		...e,
-		enrichments: { ...prev ?? {}, [enrichment]: await enrichmentData.enrichElement?.(e, s, analyzer, args, prev?.[enrichment]) }
-	};
+/**
+ * Enriches every element of the search, for which {@link FlowrSearchElements.enrich|the search itself} has to be enriched already.
+ * Whatever has to be awaited belongs to the latter, so that elements are never waited for one by one.
+ * @param argsOf - The arguments of the enrichment for a given element.
+ */
+export function enrichElements<E extends Enrichment>(
+	search: FlowrSearchElements<ParentInformation>, analyzer: ReadonlyFlowrAnalysisProvider, enrichment: E,
+	argsOf: (e: FlowrSearchElement<ParentInformation>) => EnrichmentElementArguments<E> | undefined
+): FlowrSearchElements<ParentInformation> {
+	const { enrichElement } = getEnrichment(enrichment);
+	return search.mutate(elements => elements.map(e => {
+		const content = enrichElement?.(e, search, analyzer, argsOf(e), e.enrichments?.[enrichment]);
+		return { ...e, enrichments: { ...e.enrichments, [enrichment]: content } };
+	}));
 }

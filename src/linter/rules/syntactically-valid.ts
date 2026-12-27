@@ -1,10 +1,10 @@
 import { prettyPrint, type LintingResult, LintingResultCertainty, type LintingRule, LintingRuleCertainty, type LintQuickFix } from '../linter-format';
 import type { MergeableRecord } from '../../util/objects';
-import { Q } from '../../search/flowr-search-builder';
 import { SourceLocation, type SourceRange } from '../../util/range';
 import { LintingRuleTag } from '../linter-tags';
 import type { SyntaxNode, Tree } from 'web-tree-sitter';
 import { TreeSitterType } from '../../r-bridge/lang-4.x/tree-sitter/tree-sitter-types';
+import { NoNodeSearch } from '../linter-util';
 
 /** The direction a fix takes to repair an error: add text, remove text, or comment the region out. */
 export type FixDirection = 'add' | 'remove' | 'comment';
@@ -274,7 +274,7 @@ function describe(finding: SyntaxErrorFinding): string {
 
 export const SYNTACTICALLY_VALID = {
 	// reads the parse tree, not the normalized AST, so `Q.all()` would enumerate every node for nothing
-	createSearch:        () => Q.from([]),
+	createSearch:        NoNodeSearch,
 	processSearchResult: async(_elements, config, data): Promise<{ results: SyntacticallyValidResult[], '.meta': SyntacticallyValidMetadata }> => {
 		const parser = data.parserInformation().name;
 		const results: SyntacticallyValidResult[] = [];

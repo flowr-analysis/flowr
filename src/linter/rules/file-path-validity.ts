@@ -7,13 +7,14 @@ import { SourceLocation } from '../../util/range';
 import { Constant, Unknown } from '../../queries/catalog/dependencies-query/dependency-values';
 import { findSource } from '../../dataflow/internal/process/functions/call/built-in/built-in-source';
 import { Ternary } from '../../util/logic';
-import { happensBefore, happensBeforeEach, passesOneBefore } from '../../control-flow/happens-before';
+import { isNotUndefined } from '../../util/assert';
+import { happensBeforeEach, passesOneBefore } from '../../control-flow/happens-before';
 import type { FunctionInfo } from '../../queries/catalog/dependencies-query/function-info/function-info';
 import { readFunctions } from '../../queries/catalog/dependencies-query/function-info/read-functions';
 import { attachesPackage } from '../../queries/catalog/dependencies-query/function-info/library-functions';
 import { Identifier, type BrandedIdentifier } from '../../dataflow/environments/identifier';
 import { LintingRuleTag } from '../linter-tags';
-import { Enrichment } from '../../search/search-executor/search-enrichers';
+import { Enrichment, enrichmentContent } from '../../search/search-executor/search-enrichers';
 import { WorkingDirectory } from '../../dataflow/eval/resolve/resolve-working-directory';
 import { DropPathsOption, type FlowrLaxSourcingOptions, InferWorkingDirectory } from '../../config';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
@@ -90,7 +91,7 @@ export const FILE_PATH_VALIDITY = {
 		enabledCategories: ['read', 'write', 'library'],
 		readFunctions:     config.additionalReadFunctions,
 		writeFunctions:    config.additionalWriteFunctions
-	}).with(Enrichment.CfgInformation),
+	}).unique().with(Enrichment.CfgInformation),
 	processSearchResult: async(elements, config, data): Promise<{ results: FilePathValidityResult[], '.meta': FilePathValidityMetadata }> => {
 		const cfg = elements.enrichmentContent(Enrichment.CfgInformation).cfg.graph;
 		const metadata: FilePathValidityMetadata = { totalReads: 0, totalUnknown: 0, totalWritesBeforeAlways: 0, totalValid: 0 };
@@ -104,9 +105,24 @@ export const FILE_PATH_VALIDITY = {
 		const namesOnly = new Set(readFunctions(ctx).concat(config.additionalReadFunctions).filter(f => f.resolveValue === 'library').map(f => f.name));
 		const attached = (results.library ?? []).filter(attachesPackage);
 		const atTopLevel = (id: NodeId) => dfg.idMap === undefined || RNode.findEnclosing(id, dfg.idMap, RFunctionDefinition.is) === undefined;
-		const librariesLoadedBefore = (read: NodeId) => attached.some(l => l.nodeId === undefined || !atTopLevel(l.nodeId) || !atTopLevel(read) || !cfg.hasVertex(l.nodeId) || happensBefore(cfg, l.nodeId, read) !== Ternary.Never);
-		const uniqueElements = [...new Map(elements.getElements().map(e => [e.node.info.id, e])).values()];
-		const reads = uniqueElements.flatMap(element => results.read.filter(r => r.nodeId === element.node.info.id).map(matchingRead => ({ element, matchingRead })));
+		/* only library loads and writes are asked whether they may run before a read, so one pass serves all of them */
+		const mayReach = cfg.reachability(
+			attached.map(l => l.nodeId)
+				.concat(results.write.map(w => w.nodeId))
+				.filter(isNotUndefined)
+		);
+		/* whether the load may have happened by the time of the read, which only the order of top-level code can deny */
+		const mayBeLoaded = (load: NodeId | undefined, read: NodeId) => {
+			if(load === undefined || !atTopLevel(load) || !atTopLevel(read)) {
+				return true;
+			}
+			return !cfg.hasVertex(load) || mayReach(load, read);
+		};
+		const librariesLoadedBefore = (read: NodeId) => attached.some(l => mayBeLoaded(l.nodeId, read));
+		const reads = elements.getElements().flatMap(element => {
+			const queried = enrichmentContent(element, Enrichment.QueryData).entries?.dependencies?.read;
+			return queried?.map(matchingRead => ({ element, matchingRead })) ?? [];
+		});
 		const findings = await Promise.all(reads.map(async({ element, matchingRead }): Promise<FilePathValidityResult[]> => {
 			const { nodeId, value } = matchingRead;
 			/* data built from constants, like `matrix(1:6, 2)`, reads no file */
@@ -148,7 +164,7 @@ export const FILE_PATH_VALIDITY = {
 			}
 			/* a write to the same file that always happens before the read excludes it */
 			const writers = new Set(results.write.filter(r => r.nodeId !== undefined && r.value !== undefined && samePath(r.value, path, resolveSource?.ignoreCapitalization)).map(w => w.nodeId as NodeId));
-			const writesBefore = happensBeforeEach(cfg, writers, id);
+			const writesBefore = happensBeforeEach(cfg, new Set(writers.keys().filter(writer => mayReach(writer, id))), id);
 			if(writesBefore.entries().some(([writer, w]) => w === Ternary.Always && !mayBeSkipped(df, writer, id, path, data)) || passesOneBefore(cfg, writers, id)) {
 				metadata.totalWritesBeforeAlways++;
 				return [];

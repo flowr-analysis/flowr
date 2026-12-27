@@ -21,14 +21,16 @@ import { EdgeType } from '../../dataflow/graph/edge';
 import { Dataflow } from '../../dataflow/graph/df-helper';
 import type { DataflowGraph } from '../../dataflow/graph/graph';
 import { Identifier, type BrandedIdentifier } from '../../dataflow/environments/identifier';
-import { at, builtInOf } from '../linter-util';
+import { at } from '../linter-util';
 import { FunctionSemantics } from '../../dataflow/fn/function-semantics';
 import { uniqueArray } from '../../util/collections/arrays';
 import { accessedFieldName } from '../../dataflow/internal/linker';
-import { projectNodes } from './cmd-check/cmd-check-util';
 import { globalAssignment, superAssignmentTarget, targetVariable } from './cmd-check/global-environment-modification';
 import { Record } from '../../util/record';
 import { CallSites } from '../../dataflow/fn/call-sites';
+import { F } from '../../search/flowr-search-filters';
+import { RType } from '../../r-bridge/lang-4.x/ast/model/type';
+import { memoize } from '../../util/collections/defaultmap';
 
 /** Ways per-session code changes process-wide state: `<<-` and `assign` to globals, `assignInNamespace`, setters like `options`, top-level reactive values, cache keys missing session values, and `addResourcePath` */
 export enum ProcessStateChange {
@@ -127,14 +129,7 @@ function sessionDependence(graph: DataflowGraph, idMap: AstIdMap, sessions: read
 		const scope = RNode.strictlyEnclosingFunction(d, idMap);
 		return scope === undefined || RNode.isWithin(symbol.info.id, scope, idMap);
 	});
-	const expanded = new Map<NodeId, ReadonlySet<string>>();
-	function ofDefinition(def: NodeId): ReadonlySet<string> {
-		if(!expanded.has(def)) {
-			expanded.set(def, new Set());
-			expanded.set(def, of(assigned(def, graph, idMap)));
-		}
-		return expanded.get(def) ?? new Set();
-	}
+	const ofDefinition: (def: NodeId) => ReadonlySet<string> = memoize((def: NodeId) => of(assigned(def, graph, idMap)), { answer: new Set<string>() });
 	function of(root: Node | undefined): Set<string> {
 		const paths = new Set<string>();
 		RNode.visitAst(root, n => {
@@ -149,7 +144,11 @@ function sessionDependence(graph: DataflowGraph, idMap: AstIdMap, sessions: read
 			if(writtenGlobals.has(name) || (reader !== n && changedSettings.has(name)) || defs.some(isSessionValue)) {
 				paths.add(readPath(n, idMap));
 			} else {
-				defs.forEach(d => ofDefinition(d).forEach(p => paths.add(p)));
+				for(const d of defs) {
+					for(const p of ofDefinition(d)) {
+						paths.add(p);
+					}
+				}
 			}
 		});
 		return paths;
@@ -218,12 +217,13 @@ function cacheWrite(node: Node, graph: DataflowGraph, idMap: AstIdMap, inSession
 }
 
 export const PROCESS_STATE_IN_SESSION = {
-	createSearch:        () => Q.from([]),
-	processSearchResult: async(_elements, config, data) => {
+	/* calls (operators included), assignments, and the functions which may run once per session */
+	createSearch:        () => Q.filter(F.or(VertexType.FunctionCall, RType.FunctionCall).or(RType.BinaryOp).or(RType.FunctionDefinition)),
+	processSearchResult: async(elements, config, data) => {
 		const df = await data.dataflow();
 		const ast = await data.normalize();
 		const idMap = ast.idMap;
-		const nodes = projectNodes(ast);
+		const nodes = elements.getElements().map(e => e.node);
 		const sessions = nodes.filter(n => RFunctionDefinition.is(n) && config.sessionSignatures.some(sig => sig.every(p => CallSites.formals(n).includes(p)))).map(n => n.info.id);
 		const inSession = (node: Node): boolean => sessions.some(s => RNode.isWithin(node.info.id, s, idMap));
 		const shared = topLevelOf(nodes, idMap, config.sharedState);
@@ -231,10 +231,14 @@ export const PROCESS_STATE_IN_SESSION = {
 		const results: ProcessStateInSessionResult[] = [];
 		const add = (node: Node, change: ProcessStateChange, name: BrandedIdentifier, suggestion: string) => results.push({ ...at(node), change, name, suggestion });
 
-		for(const [id, vertex] of df.graph.verticesOfType(VertexType.FunctionCall)) {
-			const node = idMap.get(id);
-			const fn = Identifier.getName(builtInOf(df.graph, id) ?? '');
-			if(fn === 'addResourcePath' && node !== undefined) {
+		for(const node of nodes) {
+			const id = node.info.id;
+			const vertex = df.graph.getVertex(id);
+			if(!DfgVertex.isFunctionCall(vertex)) {
+				continue;
+			}
+			const fn = Dataflow.builtInNameOf(df.graph, id) ?? '';
+			if(fn === 'addResourcePath') {
 				add(node, ProcessStateChange.ResourcePath, fn, 'serve the files from the www directory of the app, or check that every client may see the directory');
 			}
 			if(!RFunctionCall.is(node) || !inSession(node)) {

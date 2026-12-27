@@ -15,9 +15,10 @@ import type { AstIdMap, ParentInformation } from '../../../r-bridge/lang-4.x/ast
 import { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
 import { RFunctionCall, EmptyArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { ResolveInfo } from '../../../dataflow/eval/resolve/alias-tracking';
-import { builtInOf, callsBuiltIn } from '../../linter-util';
+import { callsBuiltIn } from '../../linter-util';
 import type { DataflowGraph } from '../../../dataflow/graph/graph';
 import { at, type CmdCheckResult, packageInfo, packageCalls, printer } from './cmd-check-util';
+import { FlowrFilter } from '../../../search/flowr-search-filters';
 
 export type NamespaceTamperingKind =
 	/** `unlockBinding` of a binding in another namespace */
@@ -57,8 +58,7 @@ function namespaceOf(node: RNode<ParentInformation> | undefined, info: ResolveIn
 	}
 	let name: string | undefined;
 	if(RFunctionCall.is(node)) {
-		const called = info.graph === undefined ? undefined : builtInOf(info.graph, node.info.id);
-		const fn = called === undefined ? undefined : Identifier.getName(called);
+		const fn = info.graph === undefined ? undefined : Dataflow.builtInNameOf(info.graph, node.info.id);
 		if(fn === 'topenv' || fn === 'environment') {
 			return 'own';
 		}
@@ -100,6 +100,11 @@ function isInternalArgument(node: RNode<ParentInformation>, idMap: AstIdMap, gra
 	return call !== undefined && callsBuiltIn(graph, call.info.id, '.Internal');
 }
 
+/** the calls which may change a namespace, or go around it */
+const TamperingCalls: readonly BrandedIdentifier[] = [
+	'unlockBinding', 'assignInNamespace', '.Internal', 'library.dynam', 'library.dynam.unload'
+];
+
 /**
  * Port of the `R CMD check` notes on calls that tamper with R or other packages
  * (`checking R code for possible problems`): `tools:::.check_package_code_tampers`
@@ -107,8 +112,8 @@ function isInternalArgument(node: RNode<ParentInformation>, idMap: AstIdMap, gra
  * and `.check_package_code_shlib`.
  */
 export const NAMESPACE_TAMPERING = {
-	createSearch:        () => Q.from([]),
-	processSearchResult: async(_elements, config, data) => {
+	createSearch:        () => Q.filter({ name: FlowrFilter.Calls, args: { names: TamperingCalls } }),
+	processSearchResult: async(elements, config, data) => {
 		const df = await data.dataflow();
 		const idMap = (await data.normalize()).idMap;
 		const ctx = data.inspectContext();
@@ -116,7 +121,7 @@ export const NAMESPACE_TAMPERING = {
 		const info = Resolve.info(df.graph, ctx);
 		const results: NamespaceTamperingResult[] = [];
 		const add = (node: RNode<ParentInformation>, result: Omit<NamespaceTamperingResult, 'loc' | 'involvedId' | 'certainty'>, certain = true) => results.push({ ...at(node, certain), ...result });
-		for(const { name, node, vertex: call } of packageCalls(df.graph, idMap, pkg)) {
+		for(const { name, node, vertex: call } of packageCalls(elements.getElements(), df.graph, pkg)) {
 			function arg(formals: Record<string, string>, formal: string) {
 				const ids = FunctionSemantics.call.match.toSpec(call.args, formals).get(formal);
 				return ids?.length === 1 ? idMap.get(ids[0]) : undefined;

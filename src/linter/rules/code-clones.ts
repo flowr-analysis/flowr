@@ -1,10 +1,10 @@
 import { LintingResultCertainty, type LintingResult, type LintingRule, prettyPrint, LintingRuleCertainty } from '../linter-format';
-import { Q } from '../../search/flowr-search-builder';
 import { SourceLocation } from '../../util/range';
 import { LintingRuleTag } from '../linter-tags';
 import { type CloneAlgorithm, type CloneDetectionConfig, type CloneDetectionStats, type CloneFragment, DefaultCloneDetectionConfig, detectClones } from '../../clones/clone-detector';
 import { CloneIndex } from '../../clones/clone-index';
 import { ClonePerspective } from '../../clones/clone-ast';
+import { NoNodeSearch } from '../linter-util';
 
 export interface CodeClonesResult extends LintingResult {
 	readonly algorithm:  CloneAlgorithm;
@@ -40,7 +40,7 @@ function describe(f: CloneFragment): string {
  * ```
  */
 export const CODE_CLONES = {
-	createSearch:        () => Q.from([]),
+	createSearch:        NoNodeSearch,
 	processSearchResult: async(_elements, config, analyzer) => {
 		/* configured algorithms are merged into the (empty) default list, so an empty list means the default */
 		const algorithms = config.algorithms.length > 0 ? config.algorithms : DefaultCloneDetectionConfig.algorithms;

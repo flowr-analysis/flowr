@@ -113,7 +113,9 @@ export class AmbientEffects {
 				for(const { node: fn, of } of this.ran.get(id) ?? []) {
 					this.functions ??= Dataflow.sideEffects.ambientAccessOfFunctions(this.c.df, false);
 					this.apply(cell, this.functions.get(fn) ?? AmbientAccess.empty, id, of);
-					this.c.bodyEffects.get(fn).forEach(e => this.into(cell, of === undefined ? e.effect : { ...e.effect, of }, id, e.at));
+					for(const e of this.c.bodyEffects.get(fn)) {
+						this.into(cell, of === undefined ? e.effect : { ...e.effect, of }, id, e.at);
+					}
 				}
 			}
 		}
@@ -145,8 +147,9 @@ export class AmbientEffects {
 		this.applyReads(cell, ambient, call, of);
 		this.applyKills(cell, ambient, call, of);
 		for(const [name, ids] of ambient.variables) {
-			ids.values().filter(id => !this.c.isCall(id, BuiltInProcName.Rm))
-				.forEach(id => this.into(cell, { binds: variable(String(name), SymbolKind.Any), ...ofTag(of) }, call ?? id, id));
+			for(const id of ids.values().filter(id => !this.c.isCall(id, BuiltInProcName.Rm))) {
+				this.into(cell, { binds: variable(String(name), SymbolKind.Any), ...ofTag(of) }, call ?? id, id);
+			}
 		}
 		for(const draw of ambient.draws) {
 			this.applyDraw(cell, draw, call, of);
@@ -158,10 +161,14 @@ export class AmbientEffects {
 		const tag = ofTag(of);
 		for(const [state, ids] of ambient[AmbientAccessKind.Write]) {
 			if(state === AmbientStateName.plot) {
-				ids.values().filter(id => this.replaysRecorded(id)).forEach(id => this.into(cell, { binds: PlotState, ...tag }, call ?? id, id));
+				for(const id of ids.values().filter(id => this.replaysRecorded(id))) {
+					this.into(cell, { binds: PlotState, ...tag }, call ?? id, id);
+				}
 			}
 			if(state === AmbientStateName.unknownOption) {
-				ids.forEach(id => this.into(cell, { removes: WarnsAsErrorsState, ...tag }, call ?? id, id));
+				for(const id of ids) {
+					this.into(cell, { removes: WarnsAsErrorsState, ...tag }, call ?? id, id);
+				}
 			}
 			const tracked = trackedOf(state);
 			if(tracked === undefined) {
@@ -223,9 +230,13 @@ export class AmbientEffects {
 				continue;
 			}
 			const { entry } = tracked;
-			ids.forEach(id => this.into(cell, { removes: entry === undefined ? tracked.symbol : resource(CellResource.Package, entry), ...ofTag(of) }, call ?? id, id));
+			for(const id of ids) {
+				this.into(cell, { removes: entry === undefined ? tracked.symbol : resource(CellResource.Package, entry), ...ofTag(of) }, call ?? id, id);
+			}
 			if(entry !== undefined) {
-				ids.forEach(id => this.detached.set(id, tracked));
+				for(const id of ids) {
+					this.detached.set(id, tracked);
+				}
 			}
 		}
 	}
@@ -360,11 +371,14 @@ export class AmbientEffects {
 					reads.push({ ...WarnsAsErrorsState, id, call: false, absent: true, ...unless === undefined ? {} : { unless: [variable(unless, SymbolKind.Any)] } });
 				}
 			};
-			CertainWarnings.sites(top, resolveInfo).forEach(site => forbid(site));
+			for(const site of CertainWarnings.sites(top, resolveInfo)) {
+				forbid(site);
+			}
 			for(const { id, names } of CertainWarnings.removals(top, resolveInfo)) {
-				names
-					.filter(n => !effects.some(({ at, effect: e }) => bindsSymbol(e, variable(n, SymbolKind.Any)) && locate.before(at, id) < 0))
-					.forEach(n => forbid(id, n));
+				for(const n of names
+					.filter(n => !effects.some(({ at, effect: e }) => bindsSymbol(e, variable(n, SymbolKind.Any)) && locate.before(at, id) < 0))) {
+					forbid(id, n);
+				}
 			}
 		}
 	}
@@ -400,14 +414,18 @@ export class AmbientEffects {
 	/** the reads of the variables the options of a cell name, and those the cell reads once knitr evaluates the options after the cell */
 	private readOptions(): void {
 		const { cells, raw } = this.c;
-		cells.forEach((cell, i) => cell.reads?.forEach(name => {
-			this.optionReads.add(`${i}-option-${name}`);
-			raw[i].reads.push({ ...variable(name, SymbolKind.Any), id: `${i}-option-${name}`, call: false, range: SourceRange.from(cell.head ?? cell.from, 1) });
-		}));
+		for(const [i, cell] of cells.entries()) {
+			for(const name of cell.reads ?? []) {
+				this.optionReads.add(`${i}-option-${name}`);
+				raw[i].reads.push({ ...variable(name, SymbolKind.Any), id: `${i}-option-${name}`, call: false, range: SourceRange.from(cell.head ?? cell.from, 1) });
+			}
+		}
 		/* what the cell binds itself is there once knitr evaluates these */
-		cells.forEach((cell, i) => cell.readsAfter?.filter(name => !raw[i].effects.some(e => bindsSymbol(e.effect, variable(name, SymbolKind.Any)))).forEach(name => {
-			this.optionReads.add(`${i}-option-after-${name}`);
-			raw[i].reads.push({ ...variable(name, SymbolKind.Any), id: `${i}-option-after-${name}`, call: false, range: SourceRange.from(cell.tail ?? cell.to, 1) });
-		}));
+		for(const [i, cell] of cells.entries()) {
+			for(const name of cell.readsAfter?.filter(name => !raw[i].effects.some(e => bindsSymbol(e.effect, variable(name, SymbolKind.Any)))) ?? []) {
+				this.optionReads.add(`${i}-option-after-${name}`);
+				raw[i].reads.push({ ...variable(name, SymbolKind.Any), id: `${i}-option-after-${name}`, call: false, range: SourceRange.from(cell.tail ?? cell.to, 1) });
+			}
+		}
 	}
 }

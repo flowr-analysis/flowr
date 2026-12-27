@@ -48,7 +48,8 @@ import { type CfgSimplificationPassName, DefaultCfgSimplificationOrder } from '.
 import { normalizedAstToMermaid } from '../../src/util/mermaid/ast';
 import treeSitterWasm from '../../node_modules/web-tree-sitter/tree-sitter.wasm';
 import rWasm from '../../node_modules/@davisvaughan/tree-sitter-r/tree-sitter-r.wasm';
-import { blank, button, checkbox, counted, el, showDialog, withIcon, wrap } from '../page-lib/dom';
+import { Dom } from '../page-lib/dom';
+import { counted } from '../page-lib/text';
 import { explain } from '../page-lib/lint-text';
 import { evalInR, type RunInput, setupRunR } from './run-r';
 import { FileRole, FlowrInlineTextFile } from '../../src/project/context/flowr-file';
@@ -222,7 +223,7 @@ class CategoryBar extends GutterMarker {
 		return other.kind === this.kind && other.joins === this.joins;
 	}
 	toDOM(): Node {
-		const bar = el('div', `cm-dep-bar${this.joins}`);
+		const bar = Dom.element('div', `cm-dep-bar${this.joins}`);
 		bar.style.setProperty('--cat', categoryInfo(this.kind).color);
 		return bar;
 	}
@@ -241,7 +242,7 @@ const categoryBars = StateField.define<RangeSet<GutterMarker>>({
 		return bars;
 	}
 });
-const barTip = el('div', 'cm-tooltip cm-valuetip bartip');
+const barTip = Dom.element('div', 'cm-tooltip cm-valuetip bartip');
 function showBarTip(view: EditorView, line: { from: number, to: number }, event: Event): boolean {
 	const said = depsOver(line.from, line.to);
 	const bar = (event.target as HTMLElement).closest('.cm-dep-bar');
@@ -294,12 +295,7 @@ const rLanguage = StreamLanguage.define(r);
 function paint(code: string, into: HTMLElement): void {
 	let at = 0;
 	function put(text: string, classes: string): void {
-		const span = document.createElement('span');
-		if(classes.length > 0) {
-			span.className = classes;
-		}
-		span.textContent = text;
-		into.append(span);
+		into.append(Dom.element('span', classes, text));
 	}
 	const tree = rLanguage.parser.parse(code);
 	highlightCode(code, tree, highlight, (text, classes) => {
@@ -397,8 +393,8 @@ function lintsOver(from: number, to: number): readonly { rule: string, message: 
 }
 
 function complaint(found: { rule: string, message: string }, cls: string): HTMLElement {
-	const at = el('div', cls);
-	const chip = el('span', 'rule', found.rule);
+	const at = Dom.element('div', cls);
+	const chip = Dom.element('span', 'rule', found.rule);
 	chip.dataset.category = category(found.rule);
 	at.append(chip, document.createTextNode(found.message.replace(`${found.rule}: `, '')));
 	return at;
@@ -534,12 +530,6 @@ function signatureOf(name: string, pkg?: string): Signature | undefined {
 	};
 }
 
-function link(text: string, href: string, cls: string): HTMLElement {
-	const at = blank(el('a', cls, text));
-	at.href = href;
-	return at;
-}
-
 interface PackageInfo {
 	name:        string,
 	known:       boolean,
@@ -618,9 +608,9 @@ function contractOf(name: string, about: Known, known: Signature | undefined): H
 }
 
 function tip(known: Signature | undefined, said: string | undefined, complaints: readonly { rule: string, message: string }[] = [], contracted?: HTMLElement): HTMLElement {
-	const dom = el('div', 'cm-valuetip');
+	const dom = Dom.element('div', 'cm-valuetip');
 	function line(text: string, cls: string): void {
-		dom.append(el('div', cls, text));
+		dom.append(Dom.element('div', cls, text));
 	}
 	if(known !== undefined) {
 		line(known.call, 'tcall');
@@ -640,13 +630,13 @@ function tip(known: Signature | undefined, said: string | undefined, complaints:
 		dom.append(complaint(found, 'tlint'));
 	}
 	if(known !== undefined) {
-		const row = el('div', 'tlinks');
+		const row = Dom.element('div', 'tlinks');
 		for(const [text, href] of [
 			['source', known.source], ['documentation', known.docs],
 			['in the signature database', `../sigdb/?q=${encodeURIComponent(known.name ?? known.call.split('(')[0].split('::').pop() ?? known.call)}`]
 		] as const) {
 			if(href !== undefined) {
-				row.append(link(text, href, 'tlink'));
+				row.append(Dom.link('tlink', text, href));
 			}
 		}
 		dom.append(row);
@@ -955,7 +945,12 @@ const configTips = hoverTooltip((view, pos) => {
 		end:    key.to,
 		above:  true,
 		create: () => {
-			const dom = wrap('div', 'cm-valuetip', el('div', 'tcall', `${key.path.join('.')}${info.t === undefined ? '' : `: ${info.t}`}`), ...said.length > 0 ? [el('div', 'tabout', said)] : []);
+			const dom = Dom.element(
+				'div',
+				'cm-valuetip',
+				Dom.element('div', 'tcall', `${key.path.join('.')}${info.t === undefined ? '' : `: ${info.t}`}`),
+				...said.length > 0 ? [Dom.element('div', 'tabout', said)] : []
+			);
 			return { dom };
 		}
 	};
@@ -1186,11 +1181,11 @@ function showConfigState(text: string, problems: readonly ConfigProblem[]): void
 		? `${problems.length === 1 ? 'one problem' : `${problems.length} problems`}, flowR keeps analyzing with the last valid configuration`
 		: text === Defaults ? 'flowR\'s defaults, with the lax parser' : 'edited, flowR analyzes with this';
 	configIssues.replaceChildren(...problems.map(problem => {
-		const row = button(undefined, ` ${problem.message}`, 'jump to it', () => {
+		const row = Dom.button(undefined, ` ${problem.message}`, 'jump to it', () => {
 			config.dispatch({ selection: { anchor: problem.from, head: problem.to }, scrollIntoView: true });
 			config.focus();
 		});
-		row.prepend(el('span', 'where', `line ${config.state.doc.lineAt(problem.from).number}`));
+		row.prepend(Dom.element('span', 'where', `line ${config.state.doc.lineAt(problem.from).number}`));
 		return row;
 	}));
 	configIssues.hidden = problems.length === 0;
@@ -1246,7 +1241,7 @@ configReset.addEventListener('click', () => {
 
 const configTab = document.getElementById('configtab') as HTMLElement;
 let onConfig = false;
-const configClose = el('span', 'x', 'x');
+const configClose = Dom.element('span', 'x', 'x');
 configClose.title = 'close the configuration';
 configClose.addEventListener('click', event => (event.stopPropagation(), configTab.hidden = true, showTab(false)));
 configTab.append(configClose);
@@ -1281,7 +1276,11 @@ function pinnedCriteria(): string[] {
 }
 
 function unpinAll(): void {
-	files.forEach((file, at) => at === active || (file.state = file.state.update({ effects: clearPins.of(null) }).state));
+	for(const [at, file] of files.entries()) {
+		if(at !== active) {
+			file.state = file.state.update({ effects: clearPins.of(null) }).state;
+		}
+	}
 	editor.dispatch({ effects: clearPins.of(null) });
 }
 
@@ -1383,7 +1382,7 @@ for(const { file, from, to } of shared.pins) {
 	}
 }
 const editor = new EditorView({ state: files[active].state, parent: document.getElementById('editor') as HTMLElement });
-const menuPoint = el('span', 'menupoint');
+const menuPoint = Dom.element('span', 'menupoint');
 document.body.append(menuPoint);
 editor.contentDOM.addEventListener('contextmenu', event => {
 	event.preventDefault();
@@ -1529,7 +1528,10 @@ function nameAccepted(name: string, except?: number): boolean {
 }
 
 function picker(folder: boolean): HTMLInputElement {
-	const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, webkitdirectory: folder, accept: '.R,.r,.Rmd,.Rmarkdown,.qmd,.Rnw,.ipynb,.Rout,.zip' });
+	const input = Object.assign(
+		Dom.element('input'),
+		{ type: 'file', multiple: true, webkitdirectory: folder, accept: '.R,.r,.Rmd,.Rmarkdown,.qmd,.Rnw,.ipynb,.Rout,.zip' }
+	);
 	input.addEventListener('change', () => {
 		load([...input.files ?? []].map(f => [f.webkitRelativePath || f.name, f]));
 		input.value = '';
@@ -1545,7 +1547,7 @@ const treeToggle = document.getElementById('treetoggle') as HTMLElement;
 treeToggle.addEventListener('click', () => (treeToggle.setAttribute('aria-expanded', String(tree.toggleAttribute('hidden') === false)), showFiles()));
 let openTabs: string[] = [];
 function tabAction(cls: string, text: string, title: string, act: () => void): HTMLElement {
-	const part = el('span', cls, text);
+	const part = Dom.element('span', cls, text);
 	part.title = title;
 	part.addEventListener('click', event => (event.stopPropagation(), act()));
 	return part;
@@ -1555,7 +1557,12 @@ function showFiles(): void {
 	fileBar.replaceChildren(...openTabs.map(name => {
 		const at = files.findIndex(f => f.name === name);
 		const open = !onConfig && at === active;
-		const tab = button('tab file', name.split('/').at(-1) ?? name, open ? `${name}, right-click for more` : `open ${name}`, () => open || (openFile(at), showTab(false)));
+		const tab = Dom.button(
+			'tab file',
+			name.split('/').at(-1) ?? name,
+			open ? `${name}, right-click for more` : `open ${name}`,
+			() => open || (openFile(at), showTab(false))
+		);
 		tab.setAttribute('role', 'tab');
 		tab.setAttribute('aria-selected', String(open));
 		tab.addEventListener('contextmenu', event => (event.preventDefault(), openMenu(tab, fileMenu(at))));
@@ -1622,7 +1629,7 @@ function showFiles(): void {
 		});
 		return row;
 	});
-	tree.replaceChildren(treeHead, ...rows, settingsRow, el('div', 'treehead examples', 'Examples'), ...examples);
+	tree.replaceChildren(treeHead, ...rows, settingsRow, Dom.element('div', 'treehead examples', 'Examples'), ...examples);
 }
 
 const foldedFolders = new Set<string>();
@@ -1673,15 +1680,15 @@ function pristineExample(): boolean {
 }
 
 function treeRow(kind: string, text: string, depth: number, open = false, actions: readonly (readonly [string, string, () => void])[] = []): HTMLElement {
-	const row = el('div', kind);
+	const row = Dom.element('div', kind);
 	row.setAttribute('role', 'button');
 	row.tabIndex = 0;
 	row.style.paddingLeft = `${.6 + depth * .8}rem`;
 	row.toggleAttribute('aria-current', open);
 	row.addEventListener('keydown', event => event.key === 'Enter' && row.click());
-	row.append(el('span', 'tname', text));
+	row.append(Dom.element('span', 'tname', text));
 	for(const [label, title, act] of actions) {
-		row.append(button('tact', label, title, event => (event.stopPropagation(), act())));
+		row.append(Dom.button('tact', label, title, event => (event.stopPropagation(), act())));
 	}
 	return row;
 }
@@ -1754,9 +1761,9 @@ function openMenu(anchor: HTMLElement, entries: readonly MenuEntry[]): void {
 	closeMenu();
 	menu.replaceChildren(...entries.map(entry => {
 		if(typeof entry === 'string') {
-			return entry === '' ? document.createElement('hr') : el('div', 'heading', entry);
+			return entry === '' ? Dom.element('hr') : Dom.element('div', 'heading', entry);
 		}
-		const item = button(undefined, entry.label, entry.title ?? '', () => (closeMenu(), entry.run()));
+		const item = Dom.button(undefined, entry.label, entry.title ?? '', () => (closeMenu(), entry.run()));
 		item.setAttribute('role', entry.checked === undefined ? 'menuitem' : 'menuitemradio');
 		if(entry.checked !== undefined) {
 			item.setAttribute('aria-checked', String(entry.checked));
@@ -2018,10 +2025,10 @@ const cursorName = () => cursorTarget().name;
 function section(box: string, count?: number, aside?: string, ...end: Node[]): HTMLElement {
 	const pane = tabs.pane(box, count);
 	if(aside !== undefined || end.length > 0) {
-		const bar = wrap('div', 'pbar', ...aside === undefined ? [] : [el('span', 'aside', aside)], ...end);
+		const bar = Dom.element('div', 'pbar', ...aside === undefined ? [] : [Dom.element('span', 'aside', aside)], ...end);
 		pane.append(bar);
 	}
-	const body = el('div', 'sbody');
+	const body = Dom.element('div', 'sbody');
 	pane.append(body);
 	return body;
 }
@@ -2034,12 +2041,14 @@ function issueUrl(): string {
 }
 
 function suggestRule(): HTMLElement {
-	const link = blank(el('a', 'suggest'));
-	link.href = IssueTemplate;
+	const link = Dom.link(
+		'suggest',
+		'Suggest a rule',
+		IssueTemplate,
+		'suggest a new linting rule, with this script attached to the report'
+	);
 	/* The script is read again where the link is followed, not before. */
-	link.addEventListener('mousedown', () => link.href = issueUrl());
-	link.append(document.createTextNode('Suggest a rule'));
-	link.title = 'suggest a new linting rule, with this script attached to the report';
+	link.addEventListener('mousedown', () => Dom.setAddress(link, issueUrl()));
 	return link;
 }
 
@@ -2174,17 +2183,17 @@ async function focusRelated(node: DepNode | undefined): Promise<void> {
 }
 
 function depMessage(kind: string, said: { readonly name: string, readonly why: string }): Node {
-	const at = el('span', 'cm-dep-says');
-	const square = el('span', 'cm-dep-square', '\u25A0');
+	const at = Dom.element('span', 'cm-dep-says');
+	const square = Dom.element('span', 'cm-dep-square', '\u25A0');
 	square.style.color = categoryInfo(kind).color;
-	at.append(square, ' ', el('strong', undefined, said.name), ' (flowR): ', said.why);
+	at.append(square, ' ', Dom.element('strong', undefined, said.name), ' (flowR): ', said.why);
 	return at;
 }
 
 function depEntry(node: DepNode, depth: number): HTMLElement {
-	const holder = el('div', 'dnode');
+	const holder = Dom.element('div', 'dnode');
 	holder.dataset.key = node.key;
-	const line = el('div', 'drow');
+	const line = Dom.element('div', 'drow');
 	line.setAttribute('role', 'treeitem');
 	line.setAttribute('aria-level', String(depth + 1));
 	line.tabIndex = 0;
@@ -2193,8 +2202,8 @@ function depEntry(node: DepNode, depth: number): HTMLElement {
 		line.style.setProperty('--cat', categoryInfo(node.kind).color);
 	}
 	line.classList.toggle('grayed', node.root && (node.children.length === 0 || node.key === 'no-findings'));
-	const twistie = node.children.length > 0 ? icon('chevron', 'twistie') : el('span', 'twistie');
-	const label = el('span', node.implicit ? 'dlabel echo' : 'dlabel', node.label);
+	const twistie = node.children.length > 0 ? icon('chevron', 'twistie') : Dom.element('span', 'twistie');
+	const label = Dom.element('span', node.implicit ? 'dlabel echo' : 'dlabel', node.label);
 	if(node.implicit) {
 		label.title = 'auto-printed: this result reaches stdout on its own';
 	}
@@ -2202,15 +2211,15 @@ function depEntry(node: DepNode, depth: number): HTMLElement {
 	if(node.icon !== undefined) {
 		line.append(icon(node.icon, node.colored ? 'dicon colored' : 'dicon'));
 	}
-	line.append(label, el('span', 'ddesc', node.description ?? ''));
+	line.append(label, Dom.element('span', 'ddesc', node.description ?? ''));
 	if(node.target !== undefined && node.id !== undefined) {
-		const actions = el('span', 'dactions');
+		const actions = Dom.element('span', 'dactions');
 		for(const [way, name, hint] of [
 			[SliceDirection.Backward, 'arrow-up', 'show relevant code for the dependency (backward slice)'],
 			[SliceDirection.Forward, 'arrow-down', 'show the influence of the dependency (forward slice)'],
 			['removal', 'trash', 'show the code that can go with the dependency (removal slice)']
 		] as const) {
-			const action = button('daction', '', hint, event => (event.stopPropagation(), askSlice(way), revealDependency(node)));
+			const action = Dom.button('daction', '', hint, event => (event.stopPropagation(), askSlice(way), revealDependency(node)));
 			action.setAttribute('aria-label', hint);
 			action.append(icon(name));
 			actions.append(action);
@@ -2249,7 +2258,7 @@ function depEntry(node: DepNode, depth: number): HTMLElement {
 	holder.append(line);
 	if(node.children.length > 0) {
 		setOpen(holder, isOpen(node), false);
-		const below = el('div', 'dchildren');
+		const below = Dom.element('div', 'dchildren');
 		below.setAttribute('role', 'group');
 		below.append(...node.children.map(child => depEntry(child, depth + 1)));
 		holder.append(below);
@@ -2351,7 +2360,7 @@ const ErrorCategories: ReadonlySet<string> = new Set(['bug', 'security']);
 const isError = (rule: string): boolean => ErrorCategories.has(category(rule));
 
 function ruleChip(rule: string): HTMLElement {
-	const chip = wrap('span', 'rule', el('span', 'rulename', rule));
+	const chip = Dom.element('span', 'rule', Dom.element('span', 'rulename', rule));
 	chip.dataset.category = category(rule);
 	return chip;
 }
@@ -2380,11 +2389,11 @@ function applyFixes(fixes: readonly LintQuickFix[]): void {
 }
 
 function ruleDetails(rule: string, fixes: readonly LintQuickFix[], note?: string): HTMLElement {
-	const more = el('div', 'lintmore');
+	const more = Dom.element('div', 'lintmore');
 	const about = (LintingRules as unknown as Record<string, { info?: { description?: string } }>)[rule]?.info?.description;
-	more.append(el('p', 'about', about ?? 'flowR has no description of this rule'));
+	more.append(Dom.element('p', 'about', about ?? 'flowR has no description of this rule'));
 	if(note !== undefined) {
-		more.append(el('p', 'note', note));
+		more.append(Dom.element('p', 'note', note));
 	}
 	if(fixes.length === 0) {
 		return more;
@@ -2399,16 +2408,16 @@ function ruleDetails(rule: string, fixes: readonly LintQuickFix[], note?: string
 	while(tail < before.length - head && tail < after.length - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) {
 		tail++;
 	}
-	const diff = el('pre', 'diff');
+	const diff = Dom.element('pre', 'diff');
 	/* Line numbers: pre-fix on removed lines, post-fix on added ones, as in a patch. */
 	const width = String(Math.max(before.length, after.length)).length;
 	function show(lines: readonly string[], sign: string) {
 		for(const [at, text] of lines.slice(0, 6).entries()) {
-			const row = el('span', sign === '-' ? 'del' : 'ins', `${String(head + at + 1).padStart(width)} ${sign} ${text}`);
+			const row = Dom.element('span', sign === '-' ? 'del' : 'ins', `${String(head + at + 1).padStart(width)} ${sign} ${text}`);
 			diff.append(row, '\n');
 		}
 		if(lines.length > 6) {
-			diff.append(el('span', 'more', `${' '.repeat(width)}   … ${lines.length - 6} more`), '\n');
+			diff.append(Dom.element('span', 'more', `${' '.repeat(width)}   … ${lines.length - 6} more`), '\n');
 		}
 	}
 	show(before.slice(head, before.length - tail), '-');
@@ -2418,7 +2427,7 @@ function ruleDetails(rule: string, fixes: readonly LintQuickFix[], note?: string
 }
 
 function fixButton(fixes: readonly LintQuickFix[], label: string, title: string): HTMLElement {
-	return button('fix', label, title, event => (event.stopPropagation(), applyFixes(fixes)));
+	return Dom.button('fix', label, title, event => (event.stopPropagation(), applyFixes(fixes)));
 }
 
 function shapeOf(domain: unknown): string | undefined {
@@ -2539,8 +2548,11 @@ async function jumpTarget(pos: number): Promise<{ readonly from: number, readonl
 		const { routine, pkg } = native;
 		const local = routine.file === undefined ? undefined : files.find(f => f.name === routine.file || f.name.endsWith('/' + routine.file))?.name;
 		const url = sourceUrl(pkg, bakedPackages[pkg]?.[0], routine);
-		return local !== undefined ? { from: native.from, to: native.to, go: () => reveal(local, routine.line) }
-			: url === undefined ? undefined : { from: native.from, to: native.to, go: () => void window.open(url, '_blank', 'noopener') };
+		const at = { from: native.from, to: native.to };
+		if(local !== undefined) {
+			return { ...at, go: () => reveal(local, routine.line) };
+		}
+		return url === undefined ? undefined : { ...at, go: () => Dom.open(url) };
 	}
 	const line = editor.state.doc.lineAt(pos);
 	const found = targetAt(line.text, line.number, pos - line.from);
@@ -2548,7 +2560,7 @@ async function jumpTarget(pos: number): Promise<{ readonly from: number, readonl
 		return undefined;
 	}
 	const at = { from: line.from + found.from, to: line.from + found.to };
-	const away = (url: string | undefined) => url === undefined ? undefined : { ...at, go: () => void window.open(url, '_blank', 'noopener') };
+	const away = (url: string | undefined) => url === undefined ? undefined : { ...at, go: () => Dom.open(url) };
 	/* Order: a package's CRAN page, a project name's definition, else its implementation. */
 	if(namesPackage(line.text, found)) {
 		return isBaseRPackage(found.name) ? undefined : away(cranPageUrl(found.name));
@@ -2657,14 +2669,14 @@ async function cursorIds(): Promise<Set<NodeId>> {
 
 /* A new graph replaces its card only once drawn, keeping where it was moved. */
 const graphCards = new Map<keyof typeof Views, { readonly card: HTMLElement, readonly view: HTMLElement, code?: string }>();
-const graphsBox = el('div', 'graphs');
+const graphsBox = Dom.element('div', 'graphs');
 /* Mermaid lays out off-screen, so it neither shows nor shifts the page. */
-const layoutBox = el('div', 'glayout');
-const graphPick = el('div', 'gsearch');
-const graphInput = el<'input'>('input');
+const layoutBox = Dom.element('div', 'glayout');
+const graphPick = Dom.element('div', 'gsearch');
+const graphInput = Dom.element<'input'>('input');
 graphInput.placeholder = 'add a graph';
 graphInput.setAttribute('aria-label', 'add a graph by its name');
-const graphSuggest = el('ul', 'gsuggest');
+const graphSuggest = Dom.element('ul', 'gsuggest');
 graphSuggest.setAttribute('role', 'listbox');
 graphSuggest.hidden = true;
 function setGraphs(change: () => void): void {
@@ -2709,16 +2721,18 @@ let picks: { readonly item: HTMLElement, readonly pick: () => void, readonly tab
 let activePick = 0;
 let navigated = false;
 function suggestion(name: string, what: string, pick: () => void, tab = pick): HTMLElement {
-	const item = el('li', 'gsugg');
+	const item = Dom.element('li', 'gsugg');
 	item.setAttribute('role', 'option');
-	item.append(el('b', undefined, name), el('span', undefined, what));
+	item.append(Dom.element('b', undefined, name), Dom.element('span', undefined, what));
 	/* Chosen on press, before blur closes the list. */
 	item.addEventListener('mousedown', event => (event.preventDefault(), pick()));
 	picks.push({ item, pick, tab });
 	return item;
 }
 function markActive(): void {
-	picks.forEach(({ item }, i) => item.classList.toggle('on', i === activePick));
+	for(const [i, { item }] of picks.entries()) {
+		item.classList.toggle('on', i === activePick);
+	}
 	picks[activePick]?.item.scrollIntoView({ block: 'nearest' });
 }
 function editGraph(kind: keyof typeof Views): void {
@@ -2738,7 +2752,12 @@ function showGraphSuggestions(): void {
 		? graphMatches().map(([kind, label, what]) => suggestion(label, what, () => addGraph(kind), GraphOptionsOf[kind] === undefined ? undefined : () => editGraph(kind)))
 		: optionMatches().map(([option, what]) => suggestion(option, what, () => completeOption(option)));
 	const unavailable = typedOptions() !== undefined ? [] : GraphKinds.filter(([kind]) => !shownGraphs.has(kind) && missingGraphs.has(kind)).map(([kind, label, what]) =>
-		wrap('li', 'gsugg off', el('b', undefined, label), wrap('span', undefined, what, el('small', 'gtag', missingGraphs.get(kind) ?? ''))));
+		Dom.element(
+			'li',
+			'gsugg off',
+			Dom.element('b', undefined, label),
+			Dom.element('span', undefined, what, Dom.element('small', 'gtag', missingGraphs.get(kind) ?? ''))
+		));
 	graphSuggest.replaceChildren(...items, ...unavailable);
 	activePick = Math.min(activePick, Math.max(0, picks.length - 1));
 	markActive();
@@ -2746,13 +2765,13 @@ function showGraphSuggestions(): void {
 }
 function showGraphPills(): void {
 	const pills = GraphKinds.filter(([kind]) => shownGraphs.has(kind)).map(([kind, label, what]) => {
-		const pill = el('span', 'gpill', optionsOf(kind).length === 0 ? label : `${label}: ${optionsOf(kind).join(',')}`);
+		const pill = Dom.element('span', 'gpill', optionsOf(kind).length === 0 ? label : `${label}: ${optionsOf(kind).join(',')}`);
 		pill.title = GraphOptionsOf[kind] === undefined ? what : `${what}\nclick to change its options`;
 		if(GraphOptionsOf[kind] !== undefined) {
 			pill.classList.add('gpillopt');
 			pill.addEventListener('click', event => event.target === pill && editGraph(kind));
 		}
-		pill.append(button('gpillx', '\u00d7', `hide the ${label} graph`, () => setGraphs(() => shownGraphs.delete(kind))));
+		pill.append(Dom.button('gpillx', '\u00d7', `hide the ${label} graph`, () => setGraphs(() => shownGraphs.delete(kind))));
 		return pill;
 	});
 	graphPick.replaceChildren(...pills, graphInput, graphSuggest);
@@ -2801,7 +2820,9 @@ async function showGraphs(into: HTMLElement): Promise<void> {
 	await updateMissingGraphs();
 	if(drawnTheme !== '' && drawnTheme !== mermaidTheme()) {
 		initMermaid(await loadMermaid());
-		graphCards.forEach(card => card.code = undefined);
+		for(const card of graphCards.values()) {
+			card.code = undefined;
+		}
 	}
 	for(const [kind, label] of GraphKinds) {
 		let shown = graphCards.get(kind);
@@ -2810,15 +2831,20 @@ async function showGraphs(into: HTMLElement): Promise<void> {
 			continue;
 		}
 		if(shown === undefined) {
-			const card = el('figure', 'card gcard'), view = el('div', 'gview');
-			const head = el('figcaption', undefined, label);
-			const fit = button('glive gicon', '', 'show the whole graph again (or double click it)', () => view.dispatchEvent(new Event('dblclick')));
+			const card = Dom.element('figure', 'card gcard'), view = Dom.element('div', 'gview');
+			const head = Dom.element('figcaption', undefined, label);
+			const fit = Dom.button(
+				'glive gicon',
+				'',
+				'show the whole graph again (or double click it)',
+				() => view.dispatchEvent(new Event('dblclick'))
+			);
 			fit.innerHTML = FitIcon;
 			fit.setAttribute('aria-label', 'fit the graph');
-			head.append(fit, button('glive', 'open in mermaid.live', 'the graph in mermaid.live, to edit or export it', () => {
+			head.append(fit, Dom.button('glive', 'open in mermaid.live', 'the graph in mermaid.live, to edit or export it', () => {
 				const code = graphCards.get(kind)?.code;
 				if(code !== undefined) {
-					window.open(Mermaid.codeToUrl(code, true), '_blank', 'noopener');
+					Dom.open(Mermaid.codeToUrl(code, true));
 				}
 			}));
 			card.append(head, view);
@@ -2829,7 +2855,7 @@ async function showGraphs(into: HTMLElement): Promise<void> {
 		shown.card.classList.toggle('off', missingGraphs.has(kind));
 		if(missingGraphs.has(kind)) {
 			shown.code = undefined;
-			shown.view.replaceChildren(el('p', 'empty', `nothing to show: ${missingGraphs.get(kind)}`));
+			shown.view.replaceChildren(Dom.element('p', 'empty', `nothing to show: ${missingGraphs.get(kind)}`));
 			continue;
 		}
 		try {
@@ -2852,7 +2878,7 @@ async function showGraphs(into: HTMLElement): Promise<void> {
 		} catch(error) {
 			document.getElementById(`dg-${kind}`)?.remove();
 			shown.code = undefined;
-			shown.view.replaceChildren(el('p', 'empty', `no ${label} graph here: ${String(error).slice(0, 120)}`));
+			shown.view.replaceChildren(Dom.element('p', 'empty', `no ${label} graph here: ${String(error).slice(0, 120)}`));
 		}
 	}
 	void markCursor();
@@ -2943,7 +2969,7 @@ function markGraphs(ids: ReadonlySet<NodeId>, cell: number): void {
 	}
 }
 
-const sigdbFrame = el<'iframe'>('iframe');
+const sigdbFrame = Dom.element<'iframe'>('iframe');
 sigdbFrame.className = 'sigdb';
 sigdbFrame.title = 'the signature database';
 function focusSignatures(): void {
@@ -3029,11 +3055,11 @@ type Rebuilt = string | readonly { readonly path: string, readonly code: string 
 const rebuiltText = (code: Rebuilt): string => typeof code === 'string' ? code : code.map(f => `${fileBanner(f.path)}\n${f.code}`).join('\n\n');
 
 function sliceParts(kept: readonly number[], asked: string | undefined, wide: boolean, code?: Rebuilt): HTMLElement[] {
-	let lines = code === undefined ? sliceLines(kept, wholeSlice) : el('div', 'slines rebuilt');
+	let lines = code === undefined ? sliceLines(kept, wholeSlice) : Dom.element('div', 'slines rebuilt');
 	for(const part of code === undefined ? [] : typeof code === 'string' ? [{ path: undefined, code }] : code) {
-		const text = el('pre', 'scode');
+		const text = Dom.element('pre', 'scode');
 		paint(part.code, text);
-		lines.append(...part.path === undefined ? [] : [el('div', 'scell', part.path)], text);
+		lines.append(...part.path === undefined ? [] : [Dom.element('div', 'scell', part.path)], text);
 	}
 	const view = ways('how to show the slice', code === undefined
 		? ([[false, 'slice', 'only the lines the slice keeps'], [true, 'in context', 'the whole script, with the rest stepped back']] as const).map(([inContext, label, hint]) => [label, hint, () => {
@@ -3043,25 +3069,39 @@ function sliceParts(kept: readonly number[], asked: string | undefined, wide: bo
 				const next = sliceLines(kept, wholeSlice);
 				lines.replaceWith(next);
 				lines = next;
-				view.querySelectorAll('.way').forEach(b => b.setAttribute('aria-pressed', String(b.textContent === label)));
+				for(const b of view.querySelectorAll('.way')) {
+					b.setAttribute('aria-pressed', String(b.textContent === label));
+				}
 			}
 		}, inContext === wholeSlice] as const)
 		: wide ? [] : [['inline source()', 'splice the files source() pulls in at the call, or keep each file apart', () => (inlineFiles = !inlineFiles, remember(), schedule(0)), inlineFiles] as const]);
-	const bar = el('div', 'sbar');
+	const bar = Dom.element('div', 'sbar');
 	const copy = iconButton('swiden', 'copy the lines of the slice', 'M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3', () => {
 		void navigator.clipboard?.writeText(code === undefined ? kept.map(n => editor.state.doc.line(n).text).join('\n') : rebuiltText(code)).then(() => showTook('copied the slice'));
 	});
 	const widen = wide
 		? iconButton('swiden', 'back to the panel (esc)', 'M4 4l8 8M12 4l-8 8', () => widen.closest('dialog')?.close())
 		: iconButton('swiden', 'read the slice in a wide window', 'M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9', () => showWideSlice(kept, asked, code));
-	const adopt = button('sadopt', 'use as program', 'rewrite the program to what the slice keeps of it (ctrl+z takes it back)',
+	const adopt = Dom.button('sadopt', 'use as program', 'rewrite the program to what the slice keeps of it (ctrl+z takes it back)',
 		() => (widen.closest('dialog')?.close(), void adoptSlice(typeof code === 'string' ? code : undefined)));
-	bar.append(el('span', 'kept', code === undefined ? `${kept.length} of ${codeLines.length} lines of code` : `across ${files.filter(f => Analyzed.test(f.name)).length} files`), view, adopt, copy, widen);
+	bar.append(
+		Dom.element(
+			'span',
+			'kept',
+			code === undefined
+				? `${kept.length} of ${codeLines.length} lines of code`
+				: `across ${files.filter(f => Analyzed.test(f.name)).length} files`
+		),
+		view,
+		adopt,
+		copy,
+		widen
+	);
 	const length = code === undefined ? kept.length : rebuiltText(code).split('\n').length;
 	if(!wide && length > FoldedSliceLines) {
 		lines.classList.add('folded');
 		const unfold = () => (lines.classList.remove('folded'), lines.style.removeProperty('max-height'), more.remove());
-		const more = button('sunfold', `show all ${length} lines`, '', unfold);
+		const more = Dom.button('sunfold', `show all ${length} lines`, '', unfold);
 		requestAnimationFrame(() => {
 			const line = parseFloat(getComputedStyle(lines).lineHeight) || 20;
 			const room = panel.getBoundingClientRect().bottom - lines.getBoundingClientRect().top - more.getBoundingClientRect().height - line;
@@ -3083,14 +3123,14 @@ function sliceTitle(asked: string | undefined): string {
 }
 
 const iconButton = (cls: string, title: string, path: string, onClick: () => void) =>
-	withIcon(button(cls, '', title, onClick), `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${path}"/></svg>`, title);
+	Dom.icon(Dom.button(cls, '', title, onClick), `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${path}"/></svg>`, title);
 
 function ways(label: string, options: readonly (readonly [string, string, () => void, boolean])[]): HTMLElement {
-	const group = el('span', 'ways');
+	const group = Dom.element('span', 'ways');
 	group.setAttribute('role', 'group');
 	group.setAttribute('aria-label', label);
 	for(const [text, hint, pick, pressed] of options) {
-		const way = button('way', text, hint, pick);
+		const way = Dom.button('way', text, hint, pick);
 		way.setAttribute('aria-pressed', String(pressed));
 		group.append(way);
 	}
@@ -3100,7 +3140,11 @@ function ways(label: string, options: readonly (readonly [string, string, () => 
 const FoldedSliceLines = 3;
 
 function showWideSlice(kept: readonly number[], asked: string | undefined, code?: Rebuilt): void {
-	showDialog('slicewide', el('h3', undefined, sliceTitle(asked)), wrap('div', 'card slice-view slice-wide', ...sliceParts(kept, asked, true, code)));
+	Dom.dialog(
+		'slicewide',
+		Dom.element('h3', undefined, sliceTitle(asked)),
+		Dom.element('div', 'card slice-view slice-wide', ...sliceParts(kept, asked, true, code))
+	);
 }
 
 const CellStart = /^# %%/;
@@ -3108,13 +3152,13 @@ const CellStart = /^# %%/;
 function sliceLines(kept: readonly number[], inContext: boolean): HTMLElement {
 	const doc = editor.state.doc;
 	const keep = new Set(kept);
-	const list = el('div', inContext ? 'slines context' : 'slines');
+	const list = Dom.element('div', inContext ? 'slines context' : 'slines');
 	const cellOf = cellTitles(editor.state, files[active].name);
 	let cellShown: string | undefined;
 	let skipped = 0;
 	function gap() {
 		if(skipped > 0 && list.childElementCount > 0) {
-			list.append(el('div', 'sgap', `${counted(skipped, 'line')} not in the slice`));
+			list.append(Dom.element('div', 'sgap', `${counted(skipped, 'line')} not in the slice`));
 		}
 		skipped = 0;
 	}
@@ -3131,11 +3175,11 @@ function sliceLines(kept: readonly number[], inContext: boolean): HTMLElement {
 		const cell = cellOf(n);
 		if(cell !== undefined && cell !== cellShown) {
 			cellShown = cell;
-			list.append(el('div', 'scell', cell));
+			list.append(Dom.element('div', 'scell', cell));
 		}
-		const row = el('div', keep.has(n) ? 'sline' : 'sline out');
-		const number = button('sno', String(n), `go to line ${n}`, () => (list.closest('dialog')?.close(), reveal(undefined, n)));
-		const line = el('code', 'stext');
+		const row = Dom.element('div', keep.has(n) ? 'sline' : 'sline out');
+		const number = Dom.button('sno', String(n), `go to line ${n}`, () => (list.closest('dialog')?.close(), reveal(undefined, n)));
+		const line = Dom.element('code', 'stext');
 		paint(text, line);
 		row.append(number, line);
 		list.append(row);
@@ -3153,10 +3197,10 @@ function showProject(project: ProjectQueryResult): void {
 		['R', needs?.rVersion ?? project.rVersion],
 		['needs', needs && needs.runtime + needs.suggests > 0 ? `packages: ${needs.imports} imported, ${needs.depends} attached, ${needs.suggests} suggested` : undefined]
 	] as const;
-	const list = el('div', 'facts');
+	const list = Dom.element('div', 'facts');
 	for(const [name, value] of facts) {
 		if(value) {
-			list.append(el('span', 'fname', name), el('span', 'fvalue', value));
+			list.append(Dom.element('span', 'fname', name), Dom.element('span', 'fvalue', value));
 		}
 	}
 	section(PlaygroundBox.Project, undefined, 'from the DESCRIPTION').append(list);
@@ -3276,20 +3320,26 @@ async function analyze(): Promise<number> {
 	lastKept = keptLines;
 	dim();
 
-	const dimmer = checkbox('toggle switch', dimOutside, checked => {
+	const dimmer = Dom.checkbox('toggle switch', dimOutside, checked => {
 		dimOutside = checked;
 		dim();
 		remember();
-	}, 'dim', el('span', 'wide', ' the rest'));
+	}, 'dim', Dom.element('span', 'wide', ' the rest'));
 	const sliceBody = section(PlaygroundBox.Slice, undefined, sliceTitle(asked), ways('which way to slice', ([
 		[SliceDirection.Backward, 'origin', 'what this value is built from'],
 		[SliceDirection.Forward, 'impact', 'what depends on this value'],
 		['removal', 'removal', 'what can go together with this value, the rest keeps working']
 	] as const).map(([value, label, hint]) => [label, hint, () => direction === value || (direction = value, remember(), void run()), value === direction] as const)), dimmer);
-	const slice = el('div', 'card slice-view');
+	const slice = Dom.element('div', 'card slice-view');
 	slice.dataset.mark = PlaygroundBox.Slice;
 	if(code === undefined || (direction === 'removal' && sliceLinesOf.length === 0)) {
-		slice.append(el('p', 'hint', code === undefined ? 'put the cursor on a name to slice for it' : 'nothing can go with it: the rest of the script needs all of it'));
+		slice.append(Dom.element(
+			'p',
+			'hint',
+			code === undefined
+				? 'put the cursor on a name to slice for it'
+				: 'nothing can go with it: the rest of the script needs all of it'
+		));
 	} else {
 		const rebuilt = keptLines.length === 0 || files.length > 1 ? code : undefined;
 		slice.append(...sliceParts(keptLines, asked, false, rebuilt));
@@ -3348,7 +3398,7 @@ async function analyze(): Promise<number> {
 	});
 	shownTree = [...tree.roots, ...tree.empty.length > 0 ? [noFindingsGroup(tree.empty)] : []];
 	const depBody = section(PlaygroundBox.Deps, undefined, DepsAside);
-	const rows = el('div', 'deps');
+	const rows = Dom.element('div', 'deps');
 	rows.setAttribute('role', 'tree');
 	rows.dataset.mark = PlaygroundBox.Deps;
 	rows.append(...shownTree.map(node => depEntry(node, 0)));
@@ -3393,40 +3443,53 @@ async function analyze(): Promise<number> {
 	}
 	shownLints = marked;
 	const fixable = found.flatMap(f => f.quickFix);
-	const acts = wrap('span', 'acts', ...fixable.length > 0 ? [fixButton(fixable, `fix ${fixable.length}`, uniqueArray(fixable.map(fix => fix.description)).join('\n'))] : [], suggestRule());
+	const acts = Dom.element(
+		'span',
+		'acts',
+		...fixable.length > 0
+			? [fixButton(fixable, `fix ${fixable.length}`, uniqueArray(fixable.map(fix => fix.description)).join('\n'))]
+			: [],
+		suggestRule()
+	);
 	const errors = found.filter(f => isError(f.rule)).length;
 	const lintBody = section(PlaygroundBox.Lints, found.length,
 		found.length === 0 ? undefined : [errors > 0 ? counted(errors, 'error') : '', found.length > errors ? counted(found.length - errors, 'warning') : ''].filter(Boolean).join(' · '), acts);
-	const lints = el('div', 'lints');
+	const lints = Dom.element('div', 'lints');
 	lints.dataset.mark = PlaygroundBox.Lints;
 	const lintKeyOf = (f: typeof found[number]): string => `${f.rule}@${f.file ?? ''}:${f.at ?? ''}:${f.loc?.[1] ?? ''}:${f.message}`;
 	const rowsOf = new Map<string, HTMLElement[]>();
 	for(const f of found) {
-		const said = el('span', 'says', f.message);
+		const said = Dom.element('span', 'says', f.message);
 		const chip = ruleChip(f.rule);
 		if(followUp(f) !== undefined) {
-			chip.append(el('span', 'followup', 'follow-up?'));
+			chip.append(Dom.element('span', 'followup', 'follow-up?'));
 		}
 		if(f.quickFix.length > 0) {
 			chip.classList.add('fixable');
-			chip.append(el('span', 'offer', 'fix'));
+			chip.append(Dom.element('span', 'offer', 'fix'));
 		}
 		chip.title = f.quickFix.length > 0 ? `${f.rule}: ${uniqueArray(f.quickFix.map(fix => fix.description)).join('; ')}` : f.rule;
 		if(f.quickFix.length > 0) {
 			chip.addEventListener('click', event => (event.stopPropagation(), applyFixes(f.quickFix)));
 		}
-		const line = el('div', 'lint');
+		const line = Dom.element('div', 'lint');
 		line.dataset.category = chip.dataset.category;
 		line.dataset.mark = f.line === undefined ? `lint:${f.rule}` : `lint:${f.rule}@${f.line}`;
 		line.title = 'a click goes there, alt-click highlights this finding in the link';
-		line.append(chip, said, el('span', 'at', f.file === undefined ? f.line ? `L${f.line}` : 'project' : `${f.file}${f.at ? `:${f.at}` : ''}`));
+		let place = f.line ? `L${f.line}` : 'project';
+		if(f.file !== undefined) {
+			place = `${f.file}${f.at ? `:${f.at}` : ''}`;
+		}
+		line.append(chip, said, Dom.element('span', 'at', place));
 		const lintKey = lintKeyOf(f);
 		line.addEventListener('click', event => {
 			if(event.altKey || (event.target as HTMLElement).closest('.lintmore') !== null) {
 				return;
 			}
 			openedLint = openedLint === lintKey ? undefined : lintKey;
-			lints.querySelectorAll('.lintmore').forEach(more => more.remove());
+			for(const more of lints.querySelectorAll('.lintmore')) {
+				more.remove();
+			}
 			if(openedLint === lintKey) {
 				line.append(ruleDetails(f.rule, f.quickFix, followUp(f)));
 			}
@@ -3446,12 +3509,12 @@ async function analyze(): Promise<number> {
 		const names = of.map(f => /`([^`]+)`/.exec(f.message)?.[1]);
 		const summary = names.every(n => n !== undefined) ? `${of.length} findings: ${uniqueArray(names).join(', ')}` : `${of.length} findings`;
 		const chip = ruleChip(rule);
-		const head = el('div', 'lint lintgroup');
+		const head = Dom.element('div', 'lint lintgroup');
 		head.dataset.category = chip.dataset.category;
 		head.title = 'a click shows or hides the findings of this rule';
 		const lines = of.map(f => f.line);
-		const toggle = el('span', 'toggle');
-		head.append(chip, el('span', 'says', summary), toggle);
+		const toggle = Dom.element('span', 'toggle');
+		head.append(chip, Dom.element('span', 'says', summary), toggle);
 		function fold(open: boolean): void {
 			for(const row of rows) {
 				row.hidden = !open;
@@ -3472,7 +3535,7 @@ async function analyze(): Promise<number> {
 		fold(openedLintGroups.has(rule) || of.some(f => lintKeyOf(f) === openedLint));
 		lints.append(linkRow(head, lines), ...rows);
 	}
-	lintBody.append(found.length === 0 ? el('p', 'empty', 'no findings') : lints);
+	lintBody.append(found.length === 0 ? Dom.element('p', 'empty', 'no findings') : lints);
 	contractContext = built.inspectContext();
 	const guards = answers['inspect-function']?.guards;
 	shownContracts = guards === undefined ? [] : programContracts(guards, info.graph, idMap, placeIn(idMap, elsewhere));
@@ -3491,37 +3554,37 @@ function showEntities(entities: readonly Entity[] | undefined, placeOf: (id: Nod
 		return;
 	}
 	if(entities.length === 0) {
-		body.append(el('p', 'empty', 'the script builds no plot or table flowR knows'));
+		body.append(Dom.element('p', 'empty', 'the script builds no plot or table flowR knows'));
 		return;
 	}
-	const search = el<'input'>('input');
+	const search = Dom.element<'input'>('input');
 	search.type = 'search';
 	search.placeholder = 'search titles, labels, columns, comments';
 	search.setAttribute('aria-label', 'show only the entities mentioning a text');
-	const shownCount = el('span', 'aside');
-	const list = el('div', 'contracts');
-	body.append(wrap('div', 'gsearch', search, shownCount));
+	const shownCount = Dom.element('span', 'aside');
+	const list = Dom.element('div', 'contracts');
+	body.append(Dom.element('div', 'gsearch', search, shownCount));
 	for(const e of entities) {
-		const card = el('details', 'card fncontract');
+		const card = Dom.element('details', 'card fncontract');
 		card.open = entities.length <= OpenContracts;
 		const title = (e.facets[EntityFacet.Title] ?? []).map(showFacetValue).join(' ');
-		const facts = el('dl', 'facets');
-		const stack = el('dd', 'layers');
+		const facts = Dom.element('dl', 'facets');
+		const stack = Dom.element('dd', 'layers');
 		for(const layer of e.layers) {
 			const at = placeOf(layer.id);
-			const chip = el('button', 'layer', layer.function);
+			const chip = Dom.element('button', 'layer', layer.function);
 			chip.title = at.line === undefined ? '' : `line ${at.line}`;
 			chip.addEventListener('click', ev => (ev.stopPropagation(), reveal(at.file, at.line)));
 			stack.append(chip);
 		}
-		facts.append(el('dt', '', 'layers'), stack);
+		facts.append(Dom.element('dt', '', 'layers'), stack);
 		for(const [what, text] of entityLines(e, entities, id => `line ${placeOf(id).line ?? '?'}`).filter(([what, t]) => t !== '' && what !== 'layers')) {
-			facts.append(el('dt', '', what), el('dd', what === 'defaults' ? 'default' : '', text));
+			facts.append(Dom.element('dt', '', what), Dom.element('dd', what === 'defaults' ? 'default' : '', text));
 		}
-		const summary = el('summary', 'tcall', title || `${e.function}()`);
-		summary.prepend(el('span', 'kind', e.kind));
+		const summary = Dom.element('summary', 'tcall', title || `${e.function}()`);
+		summary.prepend(Dom.element('span', 'kind', e.kind));
 		if(e.name) {
-			summary.append(el('span', 'faint', ` as ${e.name}`));
+			summary.append(Dom.element('span', 'faint', ` as ${e.name}`));
 		}
 		card.append(summary, facts);
 		list.append(linkRow(card, [placeOf(e.id).line]));
@@ -3546,15 +3609,18 @@ function showContracts(contracts: readonly ProgramContract[] | undefined): void 
 		return;
 	}
 	if(contracts.length === 0) {
-		body.append(el('p', 'empty', 'no function of the script checks its arguments'));
+		body.append(Dom.element('p', 'empty', 'no function of the script checks its arguments'));
 		return;
 	}
-	const list = el('div', 'contracts');
+	const list = Dom.element('div', 'contracts');
 	list.dataset.mark = PlaygroundBox.Contracts;
 	for(const c of contracts) {
-		const row = el('details', 'card fncontract');
+		const row = Dom.element('details', 'card fncontract');
 		row.open = contracts.length <= OpenContracts;
-		row.append(el('summary', 'tcall', `${c.name}(${c.formals.join(', ')})`), contractCard(c.name, c.formals, c.guards, { program: c }, place => reveal(place.file, place.line)));
+		row.append(
+			Dom.element('summary', 'tcall', `${c.name}(${c.formals.join(', ')})`),
+			contractCard(c.name, c.formals, c.guards, { program: c }, place => reveal(place.file, place.line))
+		);
 		list.append(linkRow(row, [c.file === undefined ? c.line : undefined]));
 	}
 	body.append(list);
@@ -3724,16 +3790,14 @@ function say(text: string, how?: string): void {
 	if(replOut === null || text.length === 0) {
 		return;
 	}
-	const line = el('div', how);
+	const line = Dom.element('div', how);
 	for(const [at, part] of text.split(Url).entries()) {
 		if(at % 2 === 0) {
 			line.append(part);
 			continue;
 		}
-		const link = blank(el('a'));
-		link.href = part;
-		link.textContent = part.length > 60 ? `${part.slice(0, part.indexOf('#') + 1) || part.slice(0, 40)}…` : part;
-		link.title = part;
+		const shown = part.length > 60 ? `${part.slice(0, part.indexOf('#') + 1) || part.slice(0, 40)}…` : part;
+		const link = Dom.link(undefined, shown, part, part);
 		line.append(link);
 	}
 	replOut.append(line);
@@ -3790,15 +3854,15 @@ function showHints(): void {
 	});
 	hinted = Math.min(hinted, hints.length - 1);
 	replHints.replaceChildren(...hints.map((hint, at) => {
-		const item = el('li');
+		const item = Dom.element('li');
 		item.setAttribute('role', 'option');
 		item.setAttribute('aria-selected', String(at === hinted));
-		item.append(el('b', undefined, hint.label));
+		item.append(Dom.element('b', undefined, hint.label));
 		if(hint.says) {
-			item.append(el('span', undefined, hint.says));
+			item.append(Dom.element('span', undefined, hint.says));
 		}
 		if(hint.docs !== undefined) {
-			const docs = link('docs', hint.docs, 'hintdocs');
+			const docs = Dom.link('hintdocs', 'docs', hint.docs);
 			docs.addEventListener('mousedown', event => event.stopPropagation());
 			item.append(docs);
 		}

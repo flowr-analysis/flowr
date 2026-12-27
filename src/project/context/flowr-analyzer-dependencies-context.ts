@@ -168,7 +168,9 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 
 	fork(source: FlowrAnalyzerDependenciesContext) {
 		this.dependencies = new Map();
-		source.dependencies.forEach(pkg => mergeIntoMap(this.dependencies, pkg));
+		for(const pkg of source.dependencies.values()) {
+			mergeIntoMap(this.dependencies, pkg);
+		}
 		this.registered = source.registered.slice();
 		this.loaded = new Set(source.loaded);
 		this.statedByFiles = source.statedByFiles;
@@ -287,7 +289,9 @@ export class FlowrAnalyzerDependenciesContext extends AbstractFlowrAnalyzerConte
 			}
 			this.forgetResolved();
 			this.ctx.meta.forgetRead();
-			this.registered.forEach(pkg => this.mergeDependency(pkg));
+			for(const pkg of this.registered) {
+				this.mergeDependency(pkg);
+			}
 		}
 	}
 

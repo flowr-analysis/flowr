@@ -11,7 +11,9 @@ export class TaintMapper<Domain extends AnyAbstractDomain> {
 	private readonly byName = new Map<BrandedIdentifier, TaintMappingInternal<Domain>[]>();
 
 	constructor(mapper?: readonly TaintMappingInternal<Domain>[]) {
-		mapper?.forEach(m => this.add(m));
+		for(const m of mapper ?? []) {
+			this.add(m);
+		}
 	}
 
 	private add(mapping: TaintMappingInternal<Domain>): void {
@@ -21,7 +23,9 @@ export class TaintMapper<Domain extends AnyAbstractDomain> {
 
 	/** Add one or more taint mapping rules to the mapper */
 	public pushMapping(mappings: TaintMapping<Domain>[]) {
-		this.mapRulesToInternal(mappings).forEach(m => this.add(m));
+		for(const m of this.mapRulesToInternal(mappings)) {
+			this.add(m);
+		}
 	}
 
 	/**

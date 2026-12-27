@@ -386,7 +386,9 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 				this.addRoot(request.request === 'file' ? path.dirname(request.content) : request.content);
 			}
 		}
-		requests.forEach(r => this.addRequest(r));
+		for(const r of requests) {
+			this.addRequest(r);
+		}
 	}
 
 	/**
@@ -408,7 +410,9 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 			this.projectKindCache = undefined;
 			return;
 		}
-		this.activeDiscoveryPlugins().flatMap(p => p.processor(this.ctx, request)).forEach(req => this.addDiscovered(req));
+		for(const req of this.activeDiscoveryPlugins().flatMap(p => p.processor(this.ctx, request))) {
+			this.addDiscovered(req);
+		}
 	}
 
 	/** The registered discovery plugins, or the built-in default when none are registered. */
@@ -493,7 +497,9 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 
 	/** Add multiple files to the context. This is just a convenience method that calls {@link addFile} for each file. */
 	public addFiles(files: (string | FlowrFileProvider | RParseRequestFromFile)[]): void {
-		files.forEach(file => this.addFile(file));
+		for(const file of files) {
+			this.addFile(file);
+		}
 	}
 
 	/**
@@ -516,7 +522,9 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 			}
 			this.forget(known);
 			this.ctx.inc.handleFileReplaced(known);
-			known.roles?.forEach(r => wrapped.assignRole(r));
+			for(const r of known.roles ?? []) {
+				wrapped.assignRole(r);
+			}
 		}
 		const f = this.fileLoadPlugins(wrapped);
 		f.addOnInvalidate(c => this.ctx.analyzer?.receive(c));
@@ -526,7 +534,9 @@ export class FlowrAnalyzerFilesContext extends AbstractFlowrAnalyzerContext<RPro
 			this.files.set(RPath.of(f.path()), f);
 			this.caseIndex = undefined;
 		}
-		f.roles?.forEach(r => this.byRole[r].push(f as never));
+		for(const r of f.roles ?? []) {
+			this.byRole[r].push(f as never);
+		}
 		this.projectKindCache = undefined;
 		return f;
 	}

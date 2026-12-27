@@ -67,7 +67,7 @@ function bindingsOf(memory: MemoryView, names?: ReadonlySet<BrandedIdentifier>):
 	const entries: string[] = [];
 	for(const [name, definitions] of memory) {
 		if(names === undefined || names.has(name)) {
-			entries.push(`${String(name)}=${definitions.map(definitionHash).join(',')}`);
+			entries.push(`${String(name)}=${definitions.map(definitionHash).sort().join(',')}`);
 		}
 	}
 	return entries.sort();

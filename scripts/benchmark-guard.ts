@@ -2,6 +2,7 @@
  * Reports if a benchmark run regressed against the release before it, which the benchmark action cannot see
  * (it only alerts at double and reads a dropping slice reduction as an improvement):
  * - it fails if a `reduction (...)` drops by more than {@link GuardLimits.reductionDrop},
+ * - it fails if more slices hit the slicing threshold ({@link ThresholdHits}), which does not depend on the runner,
  * - it only warns if a timing of {@link GuardedTimings} grows by more than {@link GuardLimits.slowdown}, divided by the
  *   run's `Calibration`, as the timings of shared runners vary more than that for the same code.
  *
@@ -25,6 +26,9 @@ export const DefaultGuardLimits: GuardLimits = { reductionDrop: 0.01, slowdown: 
 
 export const GuardedTimings: readonly string[] = ['Produce dataflow information', 'Static slicing', 'Linter run', 'Dependencies query', 'Total per-file'];
 
+/** The number of slices which left something out for visiting a node too often */
+export const ThresholdHits = 'times hit threshold';
+
 export type GuardVerdict = 'ok' | 'warn' | 'fail';
 
 export interface GuardCheck {
@@ -35,25 +39,33 @@ export interface GuardCheck {
 }
 
 const isReduction = (name: string) => name.startsWith('reduction (');
+/** Whether the metric is the same on every machine, so that a change is one of the code */
+const isDeterministic = (name: string) => isReduction(name) || name === ThresholdHits;
 
 function valueOf(run: readonly BenchmarkValue[], name: string): number | undefined {
 	const value = run.find(b => b.name === name)?.value;
-	if(value === undefined || isReduction(name)) {
+	if(value === undefined || isDeterministic(name)) {
 		return value;
 	}
 	const calibration = run.find(b => b.name === 'Calibration')?.value;
 	return calibration === undefined || calibration <= 0 ? undefined : value / calibration;
 }
 
+function hasRegressed(name: string, value: number, baseline: number, limits: GuardLimits): boolean {
+	if(name === ThresholdHits) {
+		return value > baseline;
+	}
+	return isReduction(name) ? value < baseline - limits.reductionDrop : value > baseline * (1 + limits.slowdown);
+}
+
 /** Checks the `run` against the `previous` one, see the file comment */
 export function guardBenchmark(run: readonly BenchmarkValue[], previous: readonly BenchmarkValue[], limits: GuardLimits = DefaultGuardLimits): GuardCheck[] {
 	const checks: GuardCheck[] = [];
-	for(const { name } of run.filter(b => isReduction(b.name) || GuardedTimings.includes(b.name))) {
+	for(const { name } of run.filter(b => isDeterministic(b.name) || GuardedTimings.includes(b.name))) {
 		const value = valueOf(run, name);
 		const baseline = valueOf(previous, name);
 		if(value !== undefined && baseline !== undefined) {
-			const regressed = isReduction(name) ? value < baseline - limits.reductionDrop : value > baseline * (1 + limits.slowdown);
-			const verdict = !regressed ? 'ok' : isReduction(name) ? 'fail' : 'warn';
+			const verdict = !hasRegressed(name, value, baseline, limits) ? 'ok' : isDeterministic(name) ? 'fail' : 'warn';
 			checks.push({ name, value, baseline, verdict });
 		}
 	}
@@ -90,7 +102,7 @@ if(require.main === module) {
 	}
 	const failed = checks.filter(c => c.verdict === 'fail');
 	if(failed.length > 0) {
-		console.error(`${failed.length} reductions dropped against the previous run of ${suite}, see above.`);
+		console.error(`${failed.length} metrics regressed against the previous run of ${suite}, see above.`);
 		process.exit(1);
 	}
 }

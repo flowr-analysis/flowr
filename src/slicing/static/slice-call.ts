@@ -13,7 +13,7 @@ import {
 	DfgVertex,
 	VertexType
 } from '../../dataflow/graph/vertex';
-import type { REnvironmentInformation } from '../../dataflow/environments/environment';
+import { REnvironment, type REnvironmentInformation } from '../../dataflow/environments/environment';
 import { type DataflowGraph, FunctionArgument, type ReadonlyOutgoingEdges } from '../../dataflow/graph/graph';
 import { Resolve } from '../../dataflow/environments/resolve-helper';
 import { DfEdge, EdgeType } from '../../dataflow/graph/edge';
@@ -56,6 +56,8 @@ function linkedFunctionsOf(defs: readonly NodeId[], graph: DataflowGraph): Reado
 interface ActiveEnvironment {
 	readonly environment: REnvironmentInformation
 	readonly print:       () => Fingerprint
+	/** What the body of `fn` sees of it if called here: R scopes lexically, so never the locals of the callers. */
+	readonly within:      (fn: DataflowGraphVertexFunctionDefinition) => ActiveEnvironment
 }
 
 /**
@@ -64,16 +66,25 @@ interface ActiveEnvironment {
  */
 export function activeEnvironments(ctx: ReadOnlyFlowrAnalyzerContext, printOf: ((env: REnvironmentInformation) => Fingerprint) | undefined): (call: DataflowGraphVertexFunctionCall, current: NodeToSlice) => ActiveEnvironment {
 	const known = new DefaultMap<REnvironmentInformation, Map<string, ActiveEnvironment>>(() => new Map<string, ActiveEnvironment>());
+	function active(environment: REnvironmentInformation, print: () => Fingerprint): ActiveEnvironment {
+		const self: ActiveEnvironment = { environment, print, within: ({ environment: definedIn }) => {
+			if(printOf === undefined || definedIn === undefined || definedIn.level >= environment.level) {
+				return self;
+			}
+			const visible = REnvironment.visibleTo(definedIn.level + 1, environment);
+			return active(visible, () => printOf(visible));
+		} };
+		return self;
+	}
 	return ({ environment: added }, { baseEnvironment, envFingerprint }) => {
-		const print = () => envFingerprint;
 		if(added === undefined) {
-			return { environment: baseEnvironment, print };
+			return active(baseEnvironment, () => envFingerprint);
 		} else if(printOf === undefined) {
-			return { environment: retrieveActiveEnvironment(added, baseEnvironment, ctx), print };
+			return active(retrieveActiveEnvironment(added, baseEnvironment, ctx), () => envFingerprint);
 		}
 		return getOrSet(known.get(baseEnvironment), `${added.level}|${printOf(added)}`, () => {
 			const environment = retrieveActiveEnvironment(added, baseEnvironment, ctx);
-			return { environment, print: () => printOf(environment) };
+			return active(environment, () => printOf(environment));
 		});
 	};
 }
@@ -93,25 +104,27 @@ function linkCallTargets(
 	call: NodeId | undefined,
 	onlyForSideEffects: boolean,
 	functionCallTargets: ReadonlySet<DataflowGraphVertexInfo>,
-	{ environment, print }: ActiveEnvironment,
+	active: ActiveEnvironment,
 	queue: VisitingQueue,
 	defaults: UnusedDefaults | undefined
 ): void {
 	for(const functionCallTarget of functionCallTargets as ReadonlySet<DataflowGraphVertexFunctionDefinition>) {
 		const unused = defaults?.enter(functionCallTarget.id, call);
+		const body = active.within(functionCallTarget);
 		/* a call kept only for what it does needs what its function reads, not what it returns */
 		for(const exitPoint of onlyForSideEffects ? [] : functionCallTarget.exitPoints) {
-			queue.add(exitPoint.nodeId, environment, print(), false);
+			queue.add(exitPoint.nodeId, body.environment, body.print(), false);
 		}
 		for(const value of defaults?.lookedUpBy(functionCallTarget.id) ?? []) {
-			queue.add(value, environment, print(), false);
+			queue.add(value, body.environment, body.print(), false);
 		}
+		/* the methods of a dispatch and global state are looked up where the function is called */
 		for(const openIn of functionCallTarget.subflow.in) {
 			if(unused?.has(openIn.nodeId)) {
 				continue;
 			}
-			for(const res of openIn.name ? Resolve.byName(openIn.name, environment) ?? [] : []) {
-				updatePotentialAddition(queue, functionCallTarget.id, res.nodeId, environment, print());
+			for(const res of openIn.name ? Resolve.byName(openIn.name, active.environment) ?? [] : []) {
+				updatePotentialAddition(queue, functionCallTarget.id, res.nodeId, active.environment, active.print());
 			}
 		}
 	}

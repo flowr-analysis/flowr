@@ -27,6 +27,17 @@ describe('Environment Fingerprint', () => {
 		assert.notStrictEqual(print(env), print(REnvironment.pushLocal(define('f', 1, REnvironment.pushLocal(clean)))), 'bound in another frame');
 	});
 
+	test('the order of the definitions of a name does not count', () => {
+		const either = (...ids: readonly NodeId[]) => {
+			const env = { current: new Environment(clean.current), level: 1 };
+			const name = Identifier.getName(Identifier.make('f'));
+			env.current.writableMemory.set(name, ids.map(id => ({ name, type: ReferenceType.Function, nodeId: id, definedAt: id, cds: undefined })));
+			return envFingerprint(env);
+		};
+		assert.strictEqual(either(1, 2), either(2, 1));
+		assert.notStrictEqual(either(1, 2), either(1, 3));
+	});
+
 	test('deeply nested environments stay small', () => {
 		let env = clean;
 		/* spelled out, every level doubles the one before */

@@ -15,6 +15,13 @@ describe('benchmark guard', () => {
 		assert.deepStrictEqual(having('fail', { 'reduction (characters)': 0.815 }, { 'reduction (characters)': 0.82 }), []);
 		assert.deepStrictEqual(having('fail', { 'reduction (characters)': 0.9 }, { 'reduction (characters)': 0.82 }), []);
 	});
+	test('more slices hitting the threshold fail, whatever the machine', () => {
+		const hits = 'times hit threshold';
+		assert.deepStrictEqual(having('fail', { [hits]: 864, 'Calibration': 600 }, { [hits]: 0, 'Calibration': 300 }), [hits]);
+		assert.deepStrictEqual(having('fail', { [hits]: 1 }, { [hits]: 0 }), [hits]);
+		assert.deepStrictEqual(having('fail', { [hits]: 0 }, { [hits]: 0 }), []);
+		assert.deepStrictEqual(having('fail', { [hits]: 2 }, { [hits]: 5 }), []);
+	});
 	test('timings only warn and count by the calibration of their run', () => {
 		/* the run got a machine half as fast, so twice the time is no regression */
 		assert.deepStrictEqual(having('warn', { 'Linter run': 200, 'Calibration': 600 }, { 'Linter run': 100, 'Calibration': 300 }), []);

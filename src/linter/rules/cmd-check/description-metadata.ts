@@ -6,7 +6,6 @@ import fs from 'fs';
 import path from 'path';
 import { LintingResultCertainty, type LintingRule, LintingRuleCertainty } from '../../linter-format';
 import type { MergeableRecord } from '../../../util/objects';
-import { Q } from '../../../search/flowr-search-builder';
 import { LintingRuleTag } from '../../linter-tags';
 import type { SourceLocation } from '../../../util/range';
 import { AuthorRole, parseRAuthorString } from '../../../util/r-author';
@@ -15,6 +14,7 @@ import { AttachedBasePackageSet, isBaseRPackage } from '../../../util/r-base-pac
 import { rootDescriptionFile } from './package-files';
 import { RPath } from '../../../util/files';
 import { type CmdCheckResult, DependencyFields, type DependencyField, printer } from './cmd-check-util';
+import { NoNodeSearch } from '../../linter-util';
 
 /** The sub-check of `R CMD check` a finding stems from. */
 export type DescriptionMetadataKind =
@@ -126,14 +126,14 @@ export function toTitleCase(text: string): string {
 		xx.push(word);
 	}
 	const l = xx.map((x, i) => i > 0 && lpat.test(x));
-	xx.forEach((x, i) => {
+	for(const [i, x] of xx.entries()) {
 		if(/[-:]$/.test(x) && i + 2 < xx.length && xx[i + 1] === ' ' && /^['\p{L}\p{N}]/u.test(xx[i + 2]) && !(x === '-' && lpat.test(xx[i + 2]))) {
 			l[i + 2] = false;
 		}
 		if(x === '"' && i + 1 < xx.length) {
 			l[i + 1] = false;
 		}
-	});
+	}
 	return xx.map((x, i) => {
 		if(l[i]) {
 			return x.toLowerCase();
@@ -165,7 +165,7 @@ function hasSrcFolder(ctx: ReadOnlyFlowrAnalyzerContext, dir: string): boolean |
 
 /** Port of the DESCRIPTION checks of `R CMD check` (meta-information, dependency fields, license, Authors\@R, and the `--as-cran` style checks), located at the field's lines. */
 export const DESCRIPTION_METADATA = {
-	createSearch:        () => Q.from([]),
+	createSearch:        NoNodeSearch,
 	processSearchResult: (_elements, config, data) => {
 		const ctx = data.inspectContext();
 		const file = rootDescriptionFile(ctx);

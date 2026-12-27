@@ -55,6 +55,7 @@ import { SourceRange } from '../../../../../../util/range';
 import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { OperatorUsedAs } from '../../../../../environments/default-builtin-config/base-operators';
+import { memoize } from '../../../../../../util/collections/defaultmap';
 
 /** the calls that only jump, group, or bind, which signal nothing of their own (what they evaluate is a site of its own) */
 const Silent: readonly BuiltInProcName[] = [BuiltInProcName.Return, BuiltInProcName.Break, BuiltInProcName.ExpressionList, BuiltInProcName.Assignment];
@@ -305,7 +306,9 @@ export function linkHandlersToSignalSites<OtherInfo>(graph: DataflowGraph, envir
 				const sites = signalSites(f as RNode<OtherInfo & ParentInformation>, Identifier.getName(condition), graph,
 					{ ...data, environment: graph.getVertex(f.info.id)?.environment ?? environment }, config.aborts ?? true);
 				for(const call of Dataflow.sourcesOf(graph, f.info.id, EdgeType.Argument)) {
-					sites.forEach(site => edges.add(call, site, EdgeType.Reads));
+					for(const site of sites) {
+						edges.add(call, site, EdgeType.Reads);
+					}
 				}
 				return sites;
 			});
@@ -348,7 +351,9 @@ function argumentsForcedBy(blocks: readonly RNode<ParentInformation>[], graph: D
 		}
 		return false;
 	});
-	blocks.forEach(visit);
+	for(const block of blocks) {
+		visit(block);
+	}
 	return [...forced];
 }
 
@@ -408,7 +413,6 @@ function matchHandlers(given: readonly FunctionArgument[], config: TryConfig, gr
 
 /** Orders the raising calls in every body a block catching errors may run, once per definition and after linking bound all calls. */
 export function orderRaisingBodies(graph: DataflowGraph, idMap: AstIdMap, ctx: FlowrAnalyzerContext, environment: REnvironmentInformation): void {
-	const ordered = new Map<NodeId, readonly NodeId[]>();
 	/* a warning raises where `warn` may be 2, which a body may set itself: `f <- function() { options(warn = 2); as.integer("a") }` */
 	const warn = AmbientStateName.option('warn');
 	/* through the earlier settings a later one of `warn` (an `on.exit` restoring it) still reads */
@@ -416,18 +420,22 @@ export function orderRaisingBodies(graph: DataflowGraph, idMap: AstIdMap, ctx: F
 		const writesRead = (at: NodeId, state: AmbientStateName) => Dataflow.targetsOf(graph, at, EdgeType.Reads).filter(t => graph.ambientAccessOf(t)?.writes.has(state));
 		return closure([site], at => writesRead(at, warn)).values().some(at => writesRead(at, AmbientStateName.warnsAsErrors).length > 0);
 	}
+	const raisingSites = memoize((id: NodeId): readonly NodeId[] => {
+		const definition = idMap.get(id);
+		if(!RFunctionDefinition.is(definition)) {
+			return [];
+		}
+		const raising = order(definition.body, []);
+		const sites = raising.filter(warnsAsErrors);
+		keepEscapingWritesBeforeRaise(id, raising, graph, idMap);
+		return sites;
+	}, { answer: [] });
 	function reach(node: RNode<ParentInformation>) {
 		const isDefinition = RFunctionDefinition.is(node);
 		for(const id of isDefinition ? [node.info.id] : Dataflow.calleeIdsOf(graph, node.info.id)) {
-			const definition = idMap.get(id);
-			if(!ordered.has(id) && RFunctionDefinition.is(definition)) {
-				ordered.set(id, []);
-				const raising = order(definition.body, []);
-				ordered.set(id, raising.filter(warnsAsErrors));
-				keepEscapingWritesBeforeRaise(id, raising, graph, idMap);
-			}
+			const sites = raisingSites(id);
 			/* whether such a warning raises decides what the call yields, its value or that of a handler */
-			for(const site of isDefinition ? [] : ordered.get(id) ?? []) {
+			for(const site of isDefinition ? [] : sites) {
 				graph.addEdge(node.info.id, site, EdgeType.Reads);
 			}
 		}

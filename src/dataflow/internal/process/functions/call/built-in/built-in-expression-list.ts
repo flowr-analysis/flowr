@@ -12,7 +12,6 @@ import {
 	withCds
 } from '../../../../../info';
 import { type DataflowProcessorInformation, processDataflowFor } from '../../../../../processor';
-import { FunctionReach } from '../../../../function-reach';
 import { bindAccessedField, calleeNamesOf, callbacksOfUnseen, type CalledFunctions, errorEscapes, getAllLinkedFunctionDefinitions, linkFunctionCalls, linkFunctionCallWithSingleTarget, linkFreeReads, linkWritesCarriedByLoop } from '../../../../linker';
 import { isNotUndefined } from '../../../../../../util/assert';
 import { patchFunctionCall } from '../common';
@@ -234,7 +233,9 @@ function activeBindingsReadIn(fn: DataflowGraphVertexFunctionDefinition, functio
 				bindAccessedField(graph, id, holder.envState, graph.idMap, functionCall);
 				const node = graph.idMap.get(id);
 				const access = node === undefined ? undefined : RNode.directParent(node, graph.idMap)?.info.id;
-				Dataflow.targetsOf(graph, access ?? id, EdgeType.Reads).forEach(field => read(id, field));
+				for(const field of Dataflow.targetsOf(graph, access ?? id, EdgeType.Reads)) {
+					read(id, field);
+				}
 			}
 		}
 	}
@@ -433,7 +434,9 @@ function ownMethodsCalledBy(thisGraph: DataflowGraph, environment: REnvironmentI
 		}
 		/* a built-in may run generics of its own as well (`nrow(x)` asks `dim(x)`) */
 		const prefixes = methodsBound ? [...isBuiltInGeneric(call.name, ctx) ? s3MethodPrefixesOf(call.name) : [], ...ctx.env.builtInFunctionOf(call.name)?.config?.dispatches ?? []] : [];
-		prefixes.forEach(prefix => getOrSet(generics, prefix, () => []).push(id));
+		for(const prefix of prefixes) {
+			getOrSet(generics, prefix, () => []).push(id);
+		}
 		if(call.initializer !== undefined) {
 			add(id, Dataflow.targetsOf(graph, id, EdgeType.Calls).filter(t => !NodeId.isBuiltIn(t)));
 		}
@@ -465,7 +468,9 @@ function ownMethodsCalledBy(thisGraph: DataflowGraph, environment: REnvironmentI
 			const vertex = graph.getVertex(functionCall) as DataflowGraphVertexFunctionCall;
 			if(boundHere.has(functionCall)) {
 				vertex.methodsAt ??= environment;
-				called.forEach(fn => linkFreeReads(graph, fn.subflow, fn.id, { ...vertex, environment }, graph.idMap as AstIdMap));
+				for(const fn of called) {
+					linkFreeReads(graph, fn.subflow, fn.id, { ...vertex, environment }, graph.idMap as AstIdMap);
+				}
 			}
 		}
 	}
@@ -473,10 +478,12 @@ function ownMethodsCalledBy(thisGraph: DataflowGraph, environment: REnvironmentI
 }
 
 /** A call of a function the code does not define may run the functions it is handed, each only maybe: `str_replace(s, p, function(m) { n <<- n + 1; m })`. */
-function linkCallbacksOfUnseen(thisGraph: DataflowGraph, graph: DataflowGraph, idMap: AstIdMap, reach: () => FunctionReach): CalledFunctions[] {
+function linkCallbacksOfUnseen(thisGraph: DataflowGraph, graph: DataflowGraph, idMap: AstIdMap): CalledFunctions[] {
 	return thisGraph.verticesOfType(VertexType.FunctionCall).filter(([id]) => thisGraph.isRoot(id)).map(([functionCall, call]) => {
-		const called = [...callbacksOfUnseen(call, graph, reach)];
-		called.forEach(fn => linkFreeReads(graph, fn.subflow, fn.id, call, idMap));
+		const called = [...callbacksOfUnseen(call, graph)];
+		for(const fn of called) {
+			linkFreeReads(graph, fn.subflow, fn.id, call, idMap);
+		}
 		return { functionCall, called, propagateExitPoints: [], alternatives: true };
 	}).filter(c => c.called.length > 0).toArray();
 }
@@ -573,7 +580,9 @@ function printedBy(classes: readonly (readonly ClassName[])[] | undefined, found
 		for(const fn of getAllLinkedFunctionDefinitions(new Set([method.nodeId]), graph)[0]) {
 			for(const [call, vertex] of Dataflow.callsIn(fn, graph)) {
 				if(DfgVertex.hasOrigin(vertex, BuiltInProcName.S3DispatchNext)) {
-					targets.forEach(t => graph.addEdge(call, t, EdgeType.Calls));
+					for(const t of targets) {
+						graph.addEdge(call, t, EdgeType.Calls);
+					}
 				}
 			}
 		}
@@ -603,7 +612,9 @@ function bindSuperWritesIn(frame: Environment, written: REnvironmentInformation,
 			}
 			written = REnvironment.define(own, false, written);
 			/* the binding must stay for the write to land here and not further out */
-			bound?.filter(b => !NodeId.isBuiltIn(b.nodeId)).forEach(b => graph.addEdge(definition.nodeId, b.nodeId, EdgeType.Reads));
+			for(const b of bound?.filter(b => !NodeId.isBuiltIn(b.nodeId)) ?? []) {
+				graph.addEdge(definition.nodeId, b.nodeId, EdgeType.Reads);
+			}
 		}
 	}
 	return written;
@@ -798,7 +809,8 @@ export function processExpressionList<OtherInfo>(
 		markUnreachable(args.slice(resumed?.count), data);
 	}
 
-	let reach: FunctionReach | undefined;
+	/* every statement adds to the graph, and linking it asks about what is there already */
+	nextGraph.keepViews();
 	for(let index = resumed?.count ?? 0; !exited && index < args.length; index++) {
 		const arg = args[index];
 		const expression = RArgument.unnamedValueOf(arg);
@@ -827,7 +839,11 @@ export function processExpressionList<OtherInfo>(
 		defaultReturnExpr = processed;
 		/* a prior next/break means we do not know if the rest executes */
 		if(exitPoints.length > 0) {
-			processed.out.forEach(w => w.cds === undefined && sureWrites.add(w.nodeId));
+			for(const w of processed.out) {
+				if(w.cds === undefined) {
+					sureWrites.add(w.nodeId);
+				}
+			}
 			processed.out = makeAllMaybe(processed.out, nextGraph, processed.environment, true, invertExitCds);
 			processed.in = makeAllMaybe(processed.in, nextGraph, processed.environment, false, invertExitCds);
 			processed.unknownReferences = makeAllMaybe(processed.unknownReferences, nextGraph, processed.environment, false);
@@ -850,7 +866,7 @@ export function processExpressionList<OtherInfo>(
 		if(accessing.length > 0 || calledEnvs.length > 0) {
 			calledEnvs.push(...bindingsCalledThroughCallees(processed, environment, nextGraph, accessing, calledEnvs));
 		}
-		calledEnvs.push(...ownMethodsCalledBy(processed.graph, environment, nextGraph, data.ctx), ...linkCallbacksOfUnseen(processed.graph, nextGraph, idMap, () => reach ??= new FunctionReach(nextGraph)));
+		calledEnvs.push(...ownMethodsCalledBy(processed.graph, environment, nextGraph, data.ctx), ...linkCallbacksOfUnseen(processed.graph, nextGraph, idMap));
 		if(printed) {
 			calledEnvs.push(...printMethodsOf(processed.entryPoint, environment, nextGraph, { graph: nextGraph, idMap, ctx: data.ctx, environment }));
 		}
@@ -937,8 +953,7 @@ export function processExpressionList<OtherInfo>(
 			}, data);
 		}
 	}
-
-	reach?.release();
+	nextGraph.releaseViews();
 
 	if(exitEnvironment !== undefined) {
 		environment = exited ? exitEnvironment : REnvironment.append(exitEnvironment, environment);

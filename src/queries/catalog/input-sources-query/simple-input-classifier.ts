@@ -152,7 +152,9 @@ export class InputClassifier {
 	/** forgets what depends on the criterion it was classified for */
 	public forgetCycles(): void {
 		if(this.cyclic.size > 0) {
-			this.cyclic.forEach(id => this.cache.delete(id));
+			for(const id of this.cyclic) {
+				this.cache.delete(id);
+			}
 			this.cyclic.clear();
 			this.declarationIndex = undefined;
 		}
@@ -222,7 +224,9 @@ export class InputClassifier {
 	/** the source of `id` as merged from what `refs` are classified as */
 	private classifyMerged(id: NodeId, refs: readonly (NodeId | undefined)[]): InputSource {
 		const acc = new ClassificationAccumulator();
-		refs.forEach(ref => acc.merge(this.classifyAt(ref)));
+		for(const ref of refs) {
+			acc.merge(this.classifyAt(ref));
+		}
 		return acc.build(id);
 	}
 
@@ -414,7 +418,11 @@ export class InputClassifier {
 			if(this.cyclesMet > met) {
 				this.cyclic.add(vertex.id);
 			}
-			this.provisional.forEach(([, low], id) => low >= depth && this.provisional.delete(id));
+			for(const [id, [, low]] of this.provisional) {
+				if(low >= depth) {
+					this.provisional.delete(id);
+				}
+			}
 			this.lowestOpen = Infinity;
 		}
 		this.lowestOpen = Math.min(outer, this.lowestOpen);
@@ -591,7 +599,9 @@ export class InputClassifier {
 		if(this.matches(call, this.config.sanitizers)) {
 			const acc = new ClassificationAccumulator();
 			acc.push(InputType.DerivedConstant);
-			this.templateArguments(call).forEach(t => acc.merge(this.classifyAt(t)));
+			for(const t of this.templateArguments(call)) {
+				acc.merge(this.classifyAt(t));
+			}
 			return this.classifyCdsAndReturn(call, acc.build(call.id));
 		}
 		// a narrowing function returns one of a specific argument's values (e.g. `match.arg` -> its `choices`)
@@ -818,14 +828,18 @@ export class InputClassifier {
 		if(initial.length === 0) {
 			acc.push(InputType.Constant, null);
 		}
-		initial.forEach(i => acc.merge(this.classifyAt(i)));
+		for(const i of initial) {
+			acc.merge(this.classifyAt(i));
+		}
 		for(const use of Dataflow.sourcesOf(this.whole, definition, EdgeType.Reads)) {
 			const vtx = this.whole.getVertex(use);
 			if(!DfgVertex.isFunctionCall(vtx)) {
 				acc.merge(undefined);
 				continue;
 			}
-			vtx.args.filter(FunctionArgument.isNotEmpty).forEach(a => acc.merge(this.classifyAt(FunctionArgument.getReference(a))));
+			for(const a of vtx.args.filter(FunctionArgument.isNotEmpty)) {
+				acc.merge(this.classifyAt(FunctionArgument.getReference(a)));
+			}
 		}
 		return acc.build(cell.id);
 	}
@@ -919,7 +933,9 @@ export class InputClassifier {
 		if(onCall.length > 0) {
 			const callers = onCall.map(t => this.classifyInFullGraph(t) ?? this.classifyAt(t)).filter(isNotUndefined);
 			const known = callers.filter(c => !c.types.includes(InputType.Unknown));
-			known.forEach(c => acc.merge(c));
+			for(const c of known) {
+				acc.merge(c);
+			}
 			if(known.length > 0 && known.length === callers.length && !this.escapes(boundAt)) {
 				return;
 			}

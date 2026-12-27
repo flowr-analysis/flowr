@@ -103,12 +103,12 @@ export const MatchArgs = {
 				const seen = new Map<NodeId, boolean>();
 				for(const list of lists) {
 					const inList = seenThroughDots(dots, list, graph, new Set());
-					list.forEach((arg, i) => {
+					for(const [i, arg] of list.entries()) {
 						const aid = FunctionArgument.getId(arg);
 						if(aid !== undefined) {
 							seen.set(aid, seen.get(aid) === true || inList?.[i] !== false);
 						}
-					});
+					}
 				}
 				for(const [arg, read] of seen) {
 					if(!read) {
@@ -411,7 +411,9 @@ function linkArguments(args: readonly FunctionArgument[], params: readonly RPara
 		} else if(param === dots && elements !== undefined) {
 			/* only the reads of its position see the argument, and the call forces it only if one does */
 			const reads = elements.get(++position) ?? [];
-			reads.forEach(r => link(aid, r));
+			for(const r of reads) {
+				link(aid, r);
+			}
 			if(reads.length > 0) {
 				maps.set(aid, pid);
 			}

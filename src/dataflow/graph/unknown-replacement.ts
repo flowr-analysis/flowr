@@ -25,5 +25,7 @@ export function onReplacementOperator(handler: ReplacementOperatorHandler) {
  * @see {@link onReplacementOperator}
  */
 export function handleReplacementOperator(args: ReplacementOperatorHandlerArgs) {
-	handlers.forEach(handler => handler(args));
+	for(const handler of handlers) {
+		handler(args);
+	}
 }

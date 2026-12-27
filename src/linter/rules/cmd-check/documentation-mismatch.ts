@@ -237,8 +237,9 @@ function signature(name: BrandedIdentifier, args: readonly BrandedIdentifier[]):
 
 /** Port of the code/documentation consistency checks of `R CMD check`. */
 export const DOCUMENTATION_MISMATCH = {
-	createSearch:        () => Q.from([]),
-	processSearchResult: async(_elements, config, data) => {
+	/* what the documentation is compared with */
+	createSearch:        () => Q.filter(RType.FunctionDefinition),
+	processSearchResult: async(elements, config, data) => {
 		const ctx = data.inspectContext();
 		const pkg = packageInfo(ctx);
 		const normalize = await data.normalize();
@@ -251,7 +252,8 @@ export const DOCUMENTATION_MISMATCH = {
 		const macros = rdMacrosOf(docFiles);
 		const pages = docFiles.filter(f => f instanceof FlowrRdFile).map(f => ({ file: f, path: f.path(), page: f.pageWith(macros) }));
 
-		const functions = new Map(topLevelDefinitions(normalize, () => true).filter(d => pkg.isPackageCode(d.def.info.file)).map(d => [d.name, d.def]));
+		const definitions = topLevelDefinitions(elements.getElements(), normalize.idMap, () => true);
+		const functions = new Map(definitions.filter(d => pkg.isPackageCode(d.def.info.file)).map(d => [d.name, d.def]));
 
 		let consideredObjects = 0;
 		if(config.checkUndocumented && (pages.length > 0 || (pkg.namespace !== undefined && config.requireDocumentation))) {

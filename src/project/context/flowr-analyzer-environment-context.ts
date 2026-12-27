@@ -75,6 +75,10 @@ export interface ReadOnlyFlowrAnalyzerEnvironmentContext {
 
 	get builtInIndex(): BuiltInIndex;
 
+	/**
+	 * A value computed from the built-ins once per `compute` function. Unlike {@link ReadOnlyFlowrAnalyzerDerivedContext#derive}
+	 * it does not depend on the analyzed program: it is synchronous and stays when the analysis is invalidated.
+	 */
 	derive<T>(compute: (env: ReadOnlyFlowrAnalyzerEnvironmentContext) => T): T;
 
 	deriveFromIndex<T>(compute: (index: BuiltInIndex) => T): T;

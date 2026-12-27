@@ -7,7 +7,8 @@ import { SourceLocation } from '../../util/range';
 import { Constant, Unknown } from '../../queries/catalog/dependencies-query/dependency-values';
 import { findSource } from '../../dataflow/internal/process/functions/call/built-in/built-in-source';
 import { Ternary } from '../../util/logic';
-import { happensBeforeEach, mayRunBefore, passesOneBefore } from '../../control-flow/happens-before';
+import { isNotUndefined } from '../../util/assert';
+import { happensBeforeEach, passesOneBefore } from '../../control-flow/happens-before';
 import type { FunctionInfo } from '../../queries/catalog/dependencies-query/function-info/function-info';
 import { readFunctions } from '../../queries/catalog/dependencies-query/function-info/read-functions';
 import { attachesPackage } from '../../queries/catalog/dependencies-query/function-info/library-functions';
@@ -99,14 +100,29 @@ export const FILE_PATH_VALIDITY = {
 		const df = await data.dataflow();
 		const dfg = df.graph;
 		const { resolveSource } = data.flowrConfig.solver;
-		const runsBefore = mayRunBefore(cfg);
 		const wdRootsFor = WorkingDirectory.rootsResolver(dfg, cfg, ctx);
 		/* `data("x")` names a data set, not a file */
 		const namesOnly = new Set(readFunctions(ctx).concat(config.additionalReadFunctions).filter(f => f.resolveValue === 'library').map(f => f.name));
 		const attached = (results.library ?? []).filter(attachesPackage);
 		const atTopLevel = (id: NodeId) => dfg.idMap === undefined || RNode.findEnclosing(id, dfg.idMap, RFunctionDefinition.is) === undefined;
-		const librariesLoadedBefore = (read: NodeId) => attached.some(l => l.nodeId === undefined || !atTopLevel(l.nodeId) || !atTopLevel(read) || !cfg.hasVertex(l.nodeId) || runsBefore(l.nodeId, read));
-		const reads = elements.getElements().flatMap(element => enrichmentContent(element, Enrichment.QueryData).entries?.dependencies?.read?.map(matchingRead => ({ element, matchingRead })) ?? []);
+		/* only library loads and writes are asked whether they may run before a read, so one pass serves all of them */
+		const mayReach = cfg.reachability(
+			attached.map(l => l.nodeId)
+				.concat(results.write.map(w => w.nodeId))
+				.filter(isNotUndefined)
+		);
+		/* whether the load may have happened by the time of the read, which only the order of top-level code can deny */
+		const mayBeLoaded = (load: NodeId | undefined, read: NodeId) => {
+			if(load === undefined || !atTopLevel(load) || !atTopLevel(read)) {
+				return true;
+			}
+			return !cfg.hasVertex(load) || mayReach(load, read);
+		};
+		const librariesLoadedBefore = (read: NodeId) => attached.some(l => mayBeLoaded(l.nodeId, read));
+		const reads = elements.getElements().flatMap(element => {
+			const queried = enrichmentContent(element, Enrichment.QueryData).entries?.dependencies?.read;
+			return queried?.map(matchingRead => ({ element, matchingRead })) ?? [];
+		});
 		const findings = await Promise.all(reads.map(async({ element, matchingRead }): Promise<FilePathValidityResult[]> => {
 			const { nodeId, value } = matchingRead;
 			/* data built from constants, like `matrix(1:6, 2)`, reads no file */
@@ -148,7 +164,7 @@ export const FILE_PATH_VALIDITY = {
 			}
 			/* a write to the same file that always happens before the read excludes it */
 			const writers = new Set(results.write.filter(r => r.nodeId !== undefined && r.value !== undefined && samePath(r.value, path, resolveSource?.ignoreCapitalization)).map(w => w.nodeId as NodeId));
-			const writesBefore = happensBeforeEach(cfg, new Set(writers.keys().filter(writer => runsBefore(writer, id))), id);
+			const writesBefore = happensBeforeEach(cfg, new Set(writers.keys().filter(writer => mayReach(writer, id))), id);
 			if(writesBefore.entries().some(([writer, w]) => w === Ternary.Always && !mayBeSkipped(df, writer, id, path, data)) || passesOneBefore(cfg, writers, id)) {
 				metadata.totalWritesBeforeAlways++;
 				return [];

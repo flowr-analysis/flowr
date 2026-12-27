@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-26, 07:26:13 UTC (v2.17.23), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-26, 20:12:47 UTC (v2.17.23), do not edit directly._
 <h2 id="Search Query">Search Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Provides access to flowR's search API\
@@ -38,7 +38,7 @@ click FlowrSearchGeneratorNode href "https://github.com/flowr-analysis/flowr/tre
 class FlowrSearchTransformerNode{
     = #123; #91;K in TransformerNames#93;#58; FlowrSearchTransformerNodeBase...
 }
-click FlowrSearchTransformerNode href "https://github.com/flowr-analysis/flowr/tree/main/src/search/search-executor/search-transformer.ts#L14" "This is a union of all possible transformer node types"
+click FlowrSearchTransformerNode href "https://github.com/flowr-analysis/flowr/tree/main/src/search/search-executor/search-transformer.ts#L15" "This is a union of all possible transformer node types"
 SearchQueryResult --> FlowrSearch : results
 FlowrSearch --> FlowrSearchGeneratorNode : generator
 FlowrSearch --> FlowrSearchTransformerNode : search
@@ -61,7 +61,7 @@ y <- x
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **search** (15 ms)\
+Query: **search** (11 ms)\
 &nbsp;&nbsp;&nbsp;╰ [query](https://mermaid.live/view#base64:eyJjb2RlIjoiZmxvd2NoYXJ0IExSXG4wKFwiPGI+Z2V0PC9iPihmaWx0ZXI6ICMxMjM7IzM0O25hbWUjMzQ7IzU4OyMzNDt4IzM0OyMxMjU7KTxici8+X2dlbmVyYXRvcl9cIikgLS0+IDFbXCI8Yj5maWx0ZXI8L2I+KGZpbHRlcjogIzM0O3VzZSMzNDspPGJyLz5fdHJhbnNmb3JtZXJfXCJdIiwibWVybWFpZCI6IntcImF1dG9TeW5jXCI6dHJ1ZX0ifQ==): {4}
 
 <details> <summary style="color:gray">Show Detailed Results as Json</summary>

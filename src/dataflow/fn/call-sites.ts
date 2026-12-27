@@ -109,7 +109,9 @@ export const CallSites = {
 			todo.push(...RNode.directChildren(at).filter(c => c !== EmptyArgument));
 		}
 		/* without a parameter anywhere, none of what was walked reads one */
-		seen.forEach(id => answers.set(id, false));
+		for(const id of seen) {
+			answers.set(id, false);
+		}
 		return false;
 	},
 	/**
@@ -136,11 +138,11 @@ export const CallSites = {
 	bind<Info>(this: void, { call, definition }: CallSite<Info>): PotentiallyEmptyRArgument<Info & ParentInformation>[][] {
 		const matched = matchArgumentsToParameters(call.arguments.map(argumentName), formalNames(definition));
 		const bound = definition.parameters.map((): PotentiallyEmptyRArgument<Info & ParentInformation>[] => []);
-		call.arguments.forEach((arg, i) => {
+		for(const [i, arg] of call.arguments.entries()) {
 			if(arg !== EmptyArgument && matched[i] !== undefined) {
 				bound[matched[i]].push(arg);
 			}
-		});
+		}
 		return bound;
 	},
 	/**

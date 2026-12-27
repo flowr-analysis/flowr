@@ -159,8 +159,14 @@ function completeRName(line: string): [string[], string, ReadonlyMap<string, str
 	rNames ??= (() => {
 		const found = new Map<string, string[]>();
 		const add = (name: string, pkg: string) => getOrSet(found, name, () => []).push(pkg);
-		datasetsOf('datasets').forEach(name => add(String(name), 'datasets'));
-		DefaultBuiltinConfig.forEach(d => d.names.forEach(id => add(String(Identifier.getName(id)), String(Identifier.getNamespace(id) ?? ''))));
+		for(const name of datasetsOf('datasets')) {
+			add(String(name), 'datasets');
+		}
+		for(const { names } of DefaultBuiltinConfig) {
+			for(const id of names) {
+				add(String(Identifier.getName(id)), String(Identifier.getNamespace(id) ?? ''));
+			}
+		}
 		return found;
 	})();
 	const known = rNames;
@@ -409,7 +415,7 @@ async function runStatement(replOutput: ReplOutput, statement: string, analyzer:
 	};
 	const time = Date.now();
 	const heatMap = new Map<RType, number>();
-	analyzer.context().instrument = analyzer.inspectContext().config.repl.dfProcessorHeat ? instrumentDataflowCount(heatMap, map => map.clear()) : undefined;
+	analyzer.context().instrument.dataflowExtractors = analyzer.inspectContext().config.repl.dfProcessorHeat ? instrumentDataflowCount(heatMap, map => map.clear()) : undefined;
 	if(statement.startsWith(':')) {
 		const command = statement.slice(1).split(/\s/)[0].toLowerCase();
 		const bold = (s: string) => output.formatter.format(s, { style: FontStyles.Bold });

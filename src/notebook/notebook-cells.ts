@@ -45,7 +45,9 @@ function mayNotEvaluate(block: CodeBlock, reads: ReadonlyMap<string, readonly st
 export function chunk(block: CodeBlock, runner: CellRunner, defaults: CodeBlockOptions, given: readonly string[]): NotebookCell {
 	const reads = optionReads(block.header);
 	const after = uniqueArray([...reads].filter(([o]) => EvalAfter.has(o)).flatMap(([, names]) => names));
-	EvalAfter.forEach(o => reads.delete(o));
+	for(const o of EvalAfter) {
+		reads.delete(o);
+	}
 	const sets = Object.keys(ChunkOptions).filter(o => block.options.has(o));
 	const reading = uniqueArray([...reads.values()].flat());
 	return {

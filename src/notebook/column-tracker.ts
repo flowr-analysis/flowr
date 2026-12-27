@@ -247,7 +247,9 @@ export class ColumnTracker {
 		}
 		const known = this.columnMemo.get(def);
 		if(known !== undefined && known.bindings === this.bindings.length && known.cutAt.values().every(c => seen.has(c))) {
-			known.cutAt.forEach(c => this.cutAt.add(c));
+			for(const c of known.cutAt) {
+				this.cutAt.add(c);
+			}
 			return known.columns;
 		}
 		const outer = this.cutAt;
@@ -255,7 +257,9 @@ export class ColumnTracker {
 		const columns = this.columnsAtOnce(def, seen);
 		this.cutAt.delete(def);
 		this.columnMemo.set(def, { bindings: this.bindings.length, columns, cutAt: this.cutAt });
-		this.cutAt.forEach(c => outer.add(c));
+		for(const c of this.cutAt) {
+			outer.add(c);
+		}
 		this.cutAt = outer;
 		return columns;
 	}
@@ -328,8 +332,9 @@ export class ColumnTracker {
 			}
 		}
 		for(const { at, frame } of this.bindings.filter(b => !b.keeps)) {
-			this.objectStates.values().filter(s => s.frame === frame)
-				.forEach(s => this.c.effect(at, { removes: s.symbol }));
+			for(const s of this.objectStates.values().filter(s => s.frame === frame)) {
+				this.c.effect(at, { removes: s.symbol });
+			}
 		}
 	}
 
@@ -376,7 +381,9 @@ export class ColumnTracker {
 			}
 			const state = resource(CellResource.ObjectState, `${Identifier.getName(model.content)}#fits:${columns.join(',')}`);
 			this.c.read({ ...state, id, call: false });
-			fitted.forEach(b => this.c.effect(b.at, this.fits(b.at, columns) ? { binds: state } : { removes: state }));
+			for(const b of fitted) {
+				this.c.effect(b.at, this.fits(b.at, columns) ? { binds: state } : { removes: state });
+			}
 		}
 	}
 
@@ -401,10 +408,16 @@ export class ColumnTracker {
 
 	/** the effects of what the calls do to the columns of the frames: the columns they bind, and those they remove */
 	public trackColumnEffects(): void {
-		this.bindings.forEach(({ frame, ops }) => ops.forEach(o => opColumns(o).forEach(c => getOrSet(this.known, frame, () => new Set()).add(c))));
-		this.c.raw.flatMap(r => r.reads).filter(r => !r.call).forEach(r => {
+		for(const { frame, ops } of this.bindings) {
+			for(const o of ops) {
+				for(const c of opColumns(o)) {
+					getOrSet(this.known, frame, () => new Set()).add(c);
+				}
+			}
+		}
+		for(const r of this.c.raw.flatMap(r => r.reads).filter(r => !r.call)) {
 			this.knownFor(rootFrame(this.dataRead(r)) ?? '', r.id)?.add(r.name);
-		});
+		}
 		for(const binding of this.bindings.filter(b => this.known.has(b.frame))) {
 			this.bindColumnEffects(binding);
 		}
@@ -413,14 +426,23 @@ export class ColumnTracker {
 	/** the effects of one binding on the columns of its frame */
 	private bindColumnEffects({ at, frame, ops, keeps }: ColumnBinding): void {
 		const all = [...this.known.get(frame) ?? []];
-		const removes = (names: readonly string[]) => names.forEach(c => [column(frame, c), column(frame, c, true)].forEach(s => this.c.effect(at, { removes: s })));
+		const removes = (names: readonly string[]) => {
+			for(const c of names) {
+				this.c.effect(at, { removes: column(frame, c) });
+				this.c.effect(at, { removes: column(frame, c, true) });
+			}
+		};
 		for(const o of keeps ? ops : [{ keep: [] }, { any: true } as const, ...ops]) {
 			if('any' in o) {
-				all.forEach(c => this.c.effect(at, { binds: column(frame, c, true) }));
+				for(const c of all) {
+					this.c.effect(at, { binds: column(frame, c, true) });
+				}
 				continue;
 			}
 			removes('add' in o ? [] : 'drop' in o ? [o.drop] : all.filter(c => !o.keep.includes(c)));
-			('drop' in o ? [] : opColumns(o)).forEach(c => this.c.effect(at, { binds: column(frame, c) }));
+			for(const c of ('drop' in o ? [] : opColumns(o))) {
+				this.c.effect(at, { binds: column(frame, c) });
+			}
 		}
 	}
 

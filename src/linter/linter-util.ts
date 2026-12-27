@@ -8,7 +8,14 @@ import { Dataflow } from '../dataflow/graph/df-helper';
 import { Identifier, type BrandedIdentifier } from '../dataflow/environments/identifier';
 import type { BuiltInIndex } from '../dataflow/environments/query-fn-props';
 import type { PropSelector } from '../dataflow/environments/built-in-props';
-import { FunctionSemantics } from '../dataflow/fn/function-semantics';
+import { Q } from '../search/flowr-search-builder';
+
+/**
+ * The search of a rule with no nodes to look at, as it is about files of the project (DESCRIPTION, `man/`, data sets, licenses),
+ * about what another analysis derives from the whole program (clones, notebook cells, project entry), or about parse errors,
+ * which must be reported for code that cannot be normalized. The search generators only yield nodes of the program.
+ */
+export const NoNodeSearch = () => Q.from([]);
 
 /** The certainty, involved node, and location of a finding at a node or location. */
 export function at(where: RNode<ParentInformation> | SourceLocation | undefined, certain = true): Pick<LintingResult, 'certainty' | 'involvedId' | 'loc'> {
@@ -22,15 +29,8 @@ export function at(where: RNode<ParentInformation> | SourceLocation | undefined,
 
 /** Whether the call `id` resolves to a built-in of one of the plain `names`, wherever it was imported from. */
 export function callsBuiltIn(graph: DataflowGraph, id: NodeId, names: BrandedIdentifier | ReadonlySet<BrandedIdentifier>): boolean {
-	const builtIn = Dataflow.builtInOf(graph, id);
-	return builtIn !== undefined && (typeof names === 'string' ? names === Identifier.getName(builtIn) : names.has(Identifier.getName(builtIn)));
-}
-
-/** Whether the built-in the call `id` resolves to states one of the `props` (a {@link CallProp} or {@link SemanticCallTag}). */
-export function callHas(graph: DataflowGraph, id: NodeId, index: BuiltInIndex, props: PropSelector): boolean {
-	const builtIn = Dataflow.builtInOf(graph, id);
-	const entry = builtIn === undefined ? undefined : index.get(builtIn);
-	return entry !== undefined && FunctionSemantics.call.props.hasAny(entry, props);
+	const builtIn = Dataflow.builtInNameOf(graph, id);
+	return builtIn !== undefined && (typeof names === 'string' ? names === builtIn : names.has(builtIn));
 }
 
 /** The plain names of the built-ins carrying one of the `props`, to filter AST-only code (no dataflow) by what flowR states. */

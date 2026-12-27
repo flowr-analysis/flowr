@@ -174,7 +174,9 @@ function namespaceDirectives(root: Parser.SyntaxNode): NamespaceDirectives {
 				: directive === 'exportClasses' || directive === 'exportClass' ? found.classes : undefined;
 			into?.push(...args);
 		} else {
-			node.namedChildren.forEach(visit);
+			for(const child of node.namedChildren) {
+				visit(child);
+			}
 		}
 	}
 	visit(root);

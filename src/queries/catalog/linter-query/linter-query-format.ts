@@ -20,6 +20,7 @@ import { GasFeatureKey, GasLevel, GasWikiRef } from '../../../gas';
 import { flowrVersion } from '../../../util/version';
 import { AnalysisPhase } from '../../../project/analysis-progress';
 import { nonEmpty } from '../../../util/objects';
+import { commaList } from '../../../util/text/strings';
 
 /**
  * Executes the given linter queries using the provided analyzer.
@@ -27,13 +28,7 @@ import { nonEmpty } from '../../../util/objects';
  * @see {@link executeLintingRule}
  * @see {@link LinterRuleInformation#activeByDefault} - opts a rule out of the default rule set
  */
-export function executeLinterQuery(data: BasicQueryData, queries: readonly LinterQuery[]): Promise<LinterQueryResult> {
-	/* the rules ask many of the same queries */
-	const run = () => runLinterQuery(data, queries);
-	return data.analyzer.flowrConfig.optimize.shareQueries ? data.analyzer.context().derived.holdAnswers(run) : run();
-}
-
-async function runLinterQuery({ analyzer }: BasicQueryData, queries: readonly LinterQuery[]): Promise<LinterQueryResult> {
+export async function executeLinterQuery({ analyzer }: BasicQueryData, queries: readonly LinterQuery[]): Promise<LinterQueryResult> {
 	// no explicit rules: run the rules that opt in via activeByDefault (default true), minus those the (project-kind
 	// specialized) config disables by name or tag -- e.g. software-has-license/-tests are off for a lone script or a
 	// notebook, and the cmd-check rules for everything but a package
@@ -96,10 +91,6 @@ export interface LinterQueryResult extends BaseQueryResult {
 	readonly results:    LintResultsByRule
 	/** The findings rendered in the requested {@link LinterQuery#format|format}, if one was requested. */
 	readonly formatted?: string
-}
-
-function commaList(list: string): string[] {
-	return list.split(',').map(t => t.trim()).filter(Boolean);
 }
 
 const rulesPrefix = 'rules:';

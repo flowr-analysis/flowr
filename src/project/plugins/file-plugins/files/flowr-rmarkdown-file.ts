@@ -315,7 +315,9 @@ export function parseRMarkdownFile(raw: string): RmdInfo {
 	}
 	const hidden = parseHiddenChunks(raw, blocks);
 	for(const { code, startpos } of hidden) {
-		code.split('\n').forEach((_, at) => codeLines.add(startpos.line + at));
+		for(const at of code.split('\n').keys()) {
+			codeLines.add(startpos.line + at);
+		}
 	}
 	blocks.push(...hidden);
 	blocks.push(...parseIncludeShortcodes(raw));

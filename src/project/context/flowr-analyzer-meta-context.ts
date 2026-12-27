@@ -97,7 +97,7 @@ export class FlowrAnalyzerMetaContext implements ReadOnlyFlowrAnalyzerMetaContex
 
 	fork(source: FlowrAnalyzerMetaContext): void {
 		this.fields.clear();
-		source.fields.forEach((field, key) => {
+		for(const [key, field] of source.fields) {
 			this.fields.set(key, {
 				priority: field.priority,
 				read:     field.read,
@@ -105,7 +105,7 @@ export class FlowrAnalyzerMetaContext implements ReadOnlyFlowrAnalyzerMetaContex
 					? field.value.slice()
 					: field.value
 			});
-		});
+		}
 	}
 
 	/** Forget what was read from files, but not what was contributed by hand. */

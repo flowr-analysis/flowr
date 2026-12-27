@@ -12,7 +12,7 @@ import { VersionSelection, type FlowrConfig } from '../../../config';
 import { type OrphanReason, assignmentsOf, declaredDependenciesOf, collectOrphanUsage, collectUsage, dateCutoff, DefaultExplodeLimit, defaultTargets, intersectSurvivors, isoDay, countRunnableCombinations, DefaultFixpointIterations, enforceArcConsistency, NoDisabledSources, orderedCandidatesOf, VersionSpace, type ConstraintSource, type CountFactor, type DerivedConstraint, type OrderedCandidates, type SurvivingEntries } from '../../../project/dependency-version-space';
 import type { RVersionOrigin } from '../../../project/context/flowr-analyzer-context';
 import type { Range } from 'semver';
-import { compareByCodeUnit } from '../../../util/text/strings';
+import { compareByCodeUnit, commaList } from '../../../util/text/strings';
 import { metaSince } from '../../query-meta';
 import { compactRecord } from '../../../util/objects';
 import { VisualizeFunctions } from '../dependencies-query/function-info/visualize-functions';
@@ -244,7 +244,7 @@ export async function executeGuessDepVersionsQuery(
 	const { survivors: pruned, blockers } = query.clean || disabled.has('indirect')
 		? { survivors: initial, blockers: new Map<BrandedNamespace, Map<BrandedNamespace, string>>() }
 		: enforceArcConsistency(space, initial, maxIterations);
-	guessedAll.forEach(g => {
+	for(const g of guessedAll) {
 		g.surviving = { ...g.surviving, survivors: pruned.get(g.name) ?? g.surviving.survivors };
 		const max = g.surviving.survivors.at(-1)?.ver;
 		for(const [partner, constraint] of blockers.get(g.name) ?? []) {
@@ -252,7 +252,7 @@ export async function executeGuessDepVersionsQuery(
 				g.evidence.add({ source: 'indirect', origin: `${partner} ${constraint}`, detail: `${g.name} capped by ${partner}`, bound: `<=${max}` });
 			}
 		}
-	});
+	}
 
 	// linked packages share one version: base/R group and configured groups; intersect survivor sets to keep them consistent
 	const groups: readonly (readonly BrandedNamespace[])[] = [
@@ -589,7 +589,7 @@ function guessDepVersionsLineParser(_output: ReplOutput, line: readonly string[]
 				prefer[pkg] = ver;
 			}
 		} else if(tok === '--only') {
-			packages.push(...(tokens[++i] ?? '').split(',').map(s => s.trim()).filter(s => s.length > 0));
+			packages.push(...commaList(tokens[++i] ?? ''));
 		} else if(tok === '--disabled') {
 			for(const ch of tokens[++i] ?? '') {
 				const source = letterToSource[ch];

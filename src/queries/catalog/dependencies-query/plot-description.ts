@@ -67,11 +67,11 @@ export function describePlots(written: readonly DependencyInfo[], plots: Depende
 		return from && to ? SourceRange.compare(from, to) : 0;
 	}
 	const roots = new Map<NodeId, number>();
-	plots.forEach(({ nodeId, linkedIds }, at) => {
+	for(const [at, { nodeId, linkedIds }] of plots.entries()) {
 		if(nodeId !== undefined && !linkedIds?.length) {
 			roots.set(nodeId, at);
 		}
-	});
+	}
 	if(roots.size === 0) {
 		return;
 	}

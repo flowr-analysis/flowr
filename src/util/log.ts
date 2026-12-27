@@ -61,9 +61,9 @@ export class FlowrLogger extends Logger<ILogObj> {
 
 	public updateSettings(updater: (logger: Logger<ILogObj>) => void): void {
 		updater(this);
-		this.childLoggers.forEach((child) => {
+		for(const child of this.childLoggers) {
 			updater(child);
-		});
+		}
 	}
 
 	/**

@@ -258,18 +258,6 @@ function callerOfBodyDefinition(from: NodeId | undefined, to: NodeId): NodeId | 
 	return NodeId.isWritten(to) ? undefined : from;
 }
 
-/** Follows the `Calls` edges from `seeds`, collecting everything they reach in `reached`. */
-function followCalls(graph: CallGraph, seeds: Iterable<NodeId>, reached: Set<NodeId>): void {
-	const toVisit = Array.from(seeds);
-	for(let current = toVisit.pop(); current !== undefined; current = toVisit.pop()) {
-		if(reached.has(current)) {
-			continue;
-		}
-		reached.add(current);
-		toVisit.push(...Dataflow.targetsOf(graph, current, EdgeType.Calls));
-	}
-}
-
 /** Whether `name` is a `<generic>.<class>` of a generic that is called, as `print.foo` is when `print` is. */
 function mayBeDispatchedTo(name: BrandedIdentifier, generics: ReadonlySet<BrandedIdentifier>): boolean {
 	for(let dot = name.indexOf('.'); dot > 0; dot = name.indexOf('.', dot + 1)) {
@@ -336,9 +324,7 @@ export const CallGraph = {
 	/** Extracts the sub call graph from the given call graph, starting from the given entry points. */
 	computeSubCallGraph(this: void, graph: CallGraph, entryPoints: Set<NodeId>): CallGraph {
 		const result: CallGraph = new DataflowGraph(graph.idMap);
-		const reached = new Set<NodeId>();
-		followCalls(graph, entryPoints, reached);
-		for(const id of reached) {
+		for(const id of CallGraph.reachable(graph, entryPoints, { follow: EdgeType.Calls })) {
 			const vtx = graph.getVertex(id);
 			if(!vtx) {
 				continue;
@@ -397,10 +383,11 @@ export const CallGraph = {
 
 	/** The calls no execution starting at the top level reaches: those in a function nothing (transitively) calls. */
 	unreachableCalls(this: void, graph: CallGraph): NodeId[] {
-		const reached = new Set<NodeId>();
-		followCalls(graph, CallGraph.entryPoints(graph), reached);
+		const reached = CallGraph.reachable(graph, CallGraph.entryPoints(graph), { follow: EdgeType.Calls });
 		for(let seeds = mayRunAnyway(graph, reached); seeds.length > 0; seeds = mayRunAnyway(graph, reached)) {
-			followCalls(graph, seeds, reached);
+			for(const id of CallGraph.reachable(graph, seeds, { follow: EdgeType.Calls, stopAt: id => reached.has(id) })) {
+				reached.add(id);
+			}
 		}
 		return graph.vertices(true)
 			.filter(([id, vertex]) => DfgVertex.isFunctionCall(vertex) && !reached.has(id))

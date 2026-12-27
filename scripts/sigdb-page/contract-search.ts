@@ -124,11 +124,15 @@ export function contractTokens({ inferred, formals, claims, required, calls, rel
 	}
 	for(const related of relations) {
 		tokens.add('relation:');
-		related.forEach(formal => tokens.add('relation:' + formal));
+		for(const formal of related) {
+			tokens.add('relation:' + formal);
+		}
 	}
 	if(returns !== undefined) {
 		tokens.add('returns:');
-		(returns.types ?? returns.unclassedTypes ?? []).forEach(type => tokens.add('returns:' + type));
+		for(const type of (returns.types ?? returns.unclassedTypes ?? [])) {
+			tokens.add('returns:' + type);
+		}
 	}
 	return [...tokens];
 }

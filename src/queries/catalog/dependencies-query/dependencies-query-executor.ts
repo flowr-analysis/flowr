@@ -35,38 +35,113 @@ import { RFunctionDefinition } from '../../../r-bridge/lang-4.x/ast/model/nodes/
 import { AttachedBasePackageSet, attachedBasePackages } from '../../../util/r-base-packages';
 import type { CallContext } from '../../../dataflow/eval/resolve/alias-tracking';
 
+/** the outputs and the plots are linked, so neither is worked out without the other */
+const PlotsAndOutputs: readonly DependencyCategoryName[] = ['write', 'visualize'];
+
+/**
+ * Categories worked out together and everything their entries depend on: what the queries state about them and about the
+ * libraries, as what is attached decides which package a bare call belongs to. Equal requests share one answer.
+ */
+interface CategoryRequest {
+	readonly categories: readonly DependencyCategoryName[]
+	/** per category of {@link categories} and then the libraries, what each query asking for it states */
+	readonly stated:     readonly unknown[]
+}
+
 /** Executes a dependencies query. */
 export async function executeDependenciesQuery({
 	analyzer,
 }: BasicQueryData, queries: readonly DependenciesQuery[]): Promise<DependenciesQueryResult> {
 	const data = { analyzer };
 
-	const normalize = await analyzer.normalize();
+	await analyzer.normalize();
 	const dataflow = await analyzer.dataflow();
-	const config = analyzer.flowrConfig;
 
 	const now = Date.now();
 	const ctx = analyzer.inspectContext();
-	const { functions, keepsDefaults } = functionsToCheck(queries, ctx);
+	const categories = Object.keys(getAllCategories(queries, ctx));
+	const asked = categories.filter(c => queries.some(q => asksFor(q, c)));
+	/* each is its own question, so that a later query for only some of them finds these answered */
+	const units = uniqueArray(asked.map(c => PlotsAndOutputs.includes(c) ? PlotsAndOutputs : [c]));
+	const requests = units.map(unit => categoryRequest(queries, unit));
+	async function analyze(missing: readonly CategoryRequest[]) {
+		const found = await analyzeCategories(data, queries, new Set(missing.flatMap(r => r.categories)));
+		return missing.map(r => Object.fromEntries(r.categories.map(c => [c, found[c] ?? []])));
+	}
+	const answers = analyzer.flowrConfig.optimize.shareQueries
+		? await ctx.derived.deriveEach(analyzeCategories, requests, analyze)
+		: await analyze(requests);
 
-	const queryResults = !functions.values().toArray().some(f => f.length > 0) ? { kinds: {}, '.meta': { timing: 0 } } :
+	const found: CategoryEntries = {};
+	for(const answer of answers) {
+		Object.assign(found, answer);
+	}
+	/* a category worked out only as the context of another one is not reported */
+	const results: CategoryEntries = Object.fromEntries(categories.map(c => [c, asked.includes(c) ? found[c] : []]));
+
+	if(queries.some(q => q.assumedPackages && enables(q, 'library'))) {
+		const named = (results.library ?? []).map(r => r.value)
+			.filter((v): v is string => v !== undefined && v !== Unknown && v !== Constant);
+		const explicit = new Set(named);
+		const assumed = assumedBasePackageEntries(dataflow.graph, ctx.resolvedRVersion, explicit);
+		if(assumed.length > 0) {
+			results.library = (results.library ?? []).concat(assumed);
+		}
+	}
+
+	const criteria = queries.flatMap(q => q.focus ?? []);
+	const focus = criteria.length > 0 ? await focusOf(data, criteria) : undefined;
+	const meta = { ...metaSince(now)['.meta'], ...focus === undefined ? {} : { focus } };
+	return { '.meta': meta, ...results } as DependenciesQueryResult;
+}
+
+function categoryRequest(queries: readonly DependenciesQuery[], unit: readonly DependencyCategoryName[]): CategoryRequest {
+	const stated = [...unit, 'library'].map(category => askersOf(queries, category).map(query => [
+		query.ignoreDefaultFunctions === true,
+		query[`${category as DefaultDependencyCategoryName}Functions`],
+		query.additionalCategories?.[category]
+	]));
+	return { categories: unit, stated };
+}
+
+/** The entries by their category. */
+type CategoryEntries = { [C in DependencyCategoryName]?: DependencyInfo[] };
+
+/** The entries of the `categories` (and of the libraries, which the others need), all searched for at once. */
+async function analyzeCategories(
+	data: BasicQueryData,
+	queries: readonly DependenciesQuery[],
+	categories: ReadonlySet<DependencyCategoryName>
+): Promise<CategoryEntries> {
+	const { analyzer } = data;
+	const normalize = await analyzer.normalize();
+	const dataflow = await analyzer.dataflow();
+	const config = analyzer.flowrConfig;
+	const ctx = analyzer.inspectContext();
+	const { functions, keepsDefaults } = functionsToCheck(queries, new Set(categories).add('library'), ctx);
+
+	const anyFunction = functions.values().some(f => f.length > 0);
+	const queryResults = !anyFunction ? { kinds: {}, '.meta': { timing: 0 } } :
 		await executeQueriesOfSameType<CallContextQuery>(data, functions.entries().flatMap(makeCallContextQuery).toArray());
 	const g = getAllCategories(queries, ctx);
-	const enabled = queries.some(q => q.enabledCategories === undefined) ? undefined : uniqueArray(queries.flatMap(q => q.enabledCategories ?? []));
 
 	const run: QueryRun = { dataflow, config, normalize, memo: makeFlowMemo(), formals: formalsLookup(dataflow.graph, ctx), revalue: new Map(), opened: new Map() };
 	/* the packages the code attaches decide which package a bare call further down belongs to */
 	const library = getResults(g, run, queryResults, 'library', functions.get('library') ?? [], data);
 	const attaching = library.filter(attachesPackage);
-	const results = Object.fromEntries(await Promise.all(functions.entries().map(async([c, f]) => {
+	const entryKey = (e: DependencyInfo) => `${String(e.nodeId)}\0${String(e.argumentId)}\0${e.value ?? ''}`;
+	type Searched = [DependencyCategoryName, FunctionInfo[]];
+	async function entriesOf([category, searched]: Searched): Promise<[DependencyCategoryName, DependencyInfo[]]> {
+		const found = category === 'library' ? library : getResults(g, run, queryResults, category, searched, data, attaching);
 		/* a call of an alias of several functions of the category, `if(u) r <- read.csv else r <- read.table`, is one entry */
-		const results = uniqueArrayBy(c === 'library' ? library : getResults(g, run, queryResults, c, f, data, attaching), e => `${String(e.nodeId)}\0${String(e.argumentId)}\0${e.value ?? ''}`);
+		const entries = uniqueArrayBy(found, entryKey);
 		/* only default categories allow additional analyses */
-		if(enabled === undefined || enabled.includes(c)) {
-			await g[c]?.additionalAnalysis?.(data, !keepsDefaults.has(c), f, queryResults, results);
+		if(categories.has(category)) {
+			await g[category]?.additionalAnalysis?.(data, !keepsDefaults.has(category), searched, queryResults, entries);
 		}
-		return [c, results];
-	}))) as { [C in DependencyCategoryName]?: DependencyInfo[] };
+		return [category, entries];
+	}
+	const results: CategoryEntries = Object.fromEntries(await Promise.all(functions.entries().map(entriesOf)));
 
 	/* also without a device: a plot on screen has no file, but still has the addons drawn onto it */
 	if(results.visualize?.length) {
@@ -81,17 +156,7 @@ export async function executeDependenciesQuery({
 		}
 	}
 
-	if(queries.some(q => q.assumedPackages && enables(q, 'library'))) {
-		const explicit = new Set((results.library ?? []).map(r => r.value).filter((v): v is string => v !== undefined && v !== Unknown && v !== Constant));
-		const assumed = assumedBasePackageEntries(dataflow.graph, ctx.resolvedRVersion, explicit);
-		if(assumed.length > 0) {
-			results.library = [...(results.library ?? []), ...assumed];
-		}
-	}
-
-	const criteria = queries.flatMap(q => q.focus ?? []);
-	const focus = criteria.length > 0 ? await focusOf(data, criteria) : undefined;
-	return { '.meta': { ...metaSince(now)['.meta'], ...focus === undefined ? {} : { focus } }, ...results } as DependenciesQueryResult;
+	return results;
 }
 
 /** the nodes taking part in what the `criteria` name: the nodes themselves, what they depend on, and what depends on them */
@@ -435,33 +500,53 @@ function enables(query: DependenciesQuery, category: DependencyCategoryName): bo
 	return query.enabledCategories === undefined || query.enabledCategories.includes(category);
 }
 
+/** whether the query states anything about the category, or asks for it */
+function asksFor(query: DependenciesQuery, category: DependencyCategoryName): boolean {
+	return enables(query, category) || query.additionalCategories?.[category] !== undefined;
+}
+
+/** The queries asking for the category, all of them if none does but its entries are needed for another one. */
+function askersOf(queries: readonly DependenciesQuery[], category: DependencyCategoryName): readonly DependenciesQuery[] {
+	const asking = queries.filter(q => asksFor(q, category));
+	return asking.length > 0 ? asking : queries;
+}
+
+/** What {@link functionsToCheck} found to search for. */
+interface FunctionsToCheck {
+	readonly functions:     Map<DependencyCategoryName, FunctionInfo[]>
+	/** the categories a query asks for without ignoring the default functions */
+	readonly keepsDefaults: ReadonlySet<DependencyCategoryName>
+}
+
 /**
- * The functions to check per category, the union of what each of the queries asks for, so that the one answer covers every query.
- * `keepsDefaults` names the categories a query asks for without ignoring the default functions.
+ * The functions to check per category, the union of what each of the queries asking for it states,
+ * so that the one answer covers every query.
  */
-function functionsToCheck(queries: readonly DependenciesQuery[], ctx: ReadOnlyFlowrAnalyzerContext): { functions: Map<DependencyCategoryName, FunctionInfo[]>, keepsDefaults: ReadonlySet<DependencyCategoryName> } {
-	const defaults = Object.entries(defaultDependencyCategories(ctx));
-	const functions = new Map<DependencyCategoryName, FunctionInfo[]>(defaults.map(([c]) => [c, []]));
+function functionsToCheck(
+	queries: readonly DependenciesQuery[],
+	categories: ReadonlySet<DependencyCategoryName>,
+	ctx: ReadOnlyFlowrAnalyzerContext
+): FunctionsToCheck {
+	const defaults: Readonly<Record<string, DependencyCategorySettings>> = defaultDependencyCategories(ctx);
+	const functions = new Map<DependencyCategoryName, FunctionInfo[]>();
 	const keepsDefaults = new Set<DependencyCategoryName>();
-	const add = (category: DependencyCategoryName, found: readonly FunctionInfo[]) => functions.set(category, uniqueArray([...functions.get(category) ?? [], ...found]));
-	for(const query of queries) {
-		for(const [c, v] of defaults) {
-			if(!enables(query, c)) {
-				continue;
-			}
-			if(!query.ignoreDefaultFunctions) {
-				keepsDefaults.add(c);
-				add(c, v.functions);
-			}
-			add(c, query[`${c as DefaultDependencyCategoryName}Functions`] ?? []);
+	for(const category of Object.keys(getAllCategories(queries, ctx))) {
+		if(!categories.has(category)) {
+			continue;
 		}
-		/* custom categories only use their "functions" collection and allow no additional functions in the object itself */
-		for(const [category, value] of Object.entries(query.additionalCategories ?? {})) {
+		const found: FunctionInfo[] = [];
+		for(const query of askersOf(queries, category)) {
 			if(!query.ignoreDefaultFunctions) {
 				keepsDefaults.add(category);
+				found.push(...defaults[category]?.functions ?? []);
 			}
-			add(category, value.functions);
+			/* custom categories only use their "functions" collection and allow no additional functions in the object itself */
+			found.push(
+				...query[`${category as DefaultDependencyCategoryName}Functions`] ?? [],
+				...query.additionalCategories?.[category]?.functions ?? []
+			);
 		}
+		functions.set(category, uniqueArray(found));
 	}
 	return { functions, keepsDefaults };
 }

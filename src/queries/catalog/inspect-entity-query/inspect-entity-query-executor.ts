@@ -154,7 +154,9 @@ function tell(id: NodeId, run: Run, out: Told, seen: Set<NodeId>): boolean {
 	}
 	const [orFormal, orFacet] = entity.orElse ?? [];
 	if(orFacet !== undefined && !own.some(([f]) => f === orFacet)) {
-		own.filter(([, , formal]) => formal === orFormal).forEach(o => o[0] = orFacet);
+		for(const o of own.filter(([, , formal]) => formal === orFormal)) {
+			o[0] = orFacet;
+		}
 	}
 	out.calls.splice(before, 0, id);
 	if(has(id, run, CallProp.Configures) && names.some((n, at) => n === undefined && (bound[at] ?? DotsParameterName) === DotsParameterName)) {
@@ -314,9 +316,11 @@ export async function executeInspectEntityQuery({ analyzer }: BasicQueryData, qu
 	};
 	/* a call of a function returning a plot object returns one too */
 	const objects = plotObjects(deps.visualize, run.dataflow, run.normalize);
-	plots.filter(function returns(p): boolean {
+	for(const p of plots.filter(function returns(p): boolean {
 		return objects.has(p.nodeId as NodeId) || (byNode.has(p.via) && returns(byNode.get(p.via) as DependencyInfo));
-	}).forEach(p => objects.add(p.nodeId as NodeId));
+	})) {
+		objects.add(p.nodeId as NodeId);
+	}
 	const showings = plotShowings(deps.write, objects, run.dataflow, run.normalize, run.ctx, memo);
 	const { files, order } = inDevices(showings.map(s => s.site), deps.write, run.dataflow, run.normalize, run.ctx);
 	const deviceAt = new Map(order);

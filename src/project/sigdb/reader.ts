@@ -2,6 +2,7 @@
  * The read path for the `flowr-sigdb` package database: fast partial readers for a single bundle ({@link SigDatabase})
  * and a sharded set ({@link SigDatabaseSet}), the shared-source cache, whole-bundle reading, and the verification gate.
  */
+import { CacheScope, GlobalCaches } from '../../util/global-caches';
 import type { BrandedIdentifier, BrandedNamespace } from '../../dataflow/environments/identifier';
 import fs from 'fs';
 import { compareByCodeUnit } from '../../util/text/strings';
@@ -26,7 +27,9 @@ import { getOrSet } from '../../util/collections/defaultmap';
 /** apply one `d` line (`["d", start, payload]`, newline-blob or legacy `string[]` form) to the plain array {@link readSignatureDb} fills */
 function applyDictLine(json: string, strings: string[]): void {
 	const [, start, payload] = JSON.parse(json) as [string, number, string | string[]];
-	(typeof payload === 'string' ? payload : payload.join('\n')).split('\n').forEach((name, k) => strings[start + k] = name);
+	for(const [k, name] of (typeof payload === 'string' ? payload : payload.join('\n')).split('\n').entries()) {
+		strings[start + k] = name;
+	}
 }
 
 /**
@@ -565,7 +568,9 @@ export class SigDatabase extends HistorySource implements PackageSignatureSource
 	public static fromMemory(db: Pick<SigDb, 'strings' | 'blobs' | 'pkgs' | 'meta'> & Partial<SigDb>): SigDatabase {
 		const index: SigDbIndex = { byteCount: 0, dict: [0, 0], blobs: [], pkgs: db.pkgs, meta: db.meta };
 		const source = new SigDatabase(NoFile, undefined, SigDict.of(db.strings), index, db.content, db.cranBase ?? DefaultCranBase);
-		db.blobs.forEach((blob, i) => source.blobCache.set(i, { blob }));
+		for(const [i, blob] of db.blobs.entries()) {
+			source.blobCache.set(i, { blob });
+		}
 		return source;
 	}
 
@@ -1299,7 +1304,14 @@ export class SigDatabaseSet extends HistorySource implements PackageSignatureSou
 	}
 }
 
+/** databases opened by path, kept for the whole process as every analyzer reads the same files */
 const sharedSources = new Map<string, PackageSignatureSource>();
+GlobalCaches.register('shared-sigdb-sources', CacheScope.Process, () => sharedSources.size, () => {
+	for(const source of sharedSources.values()) {
+		source.close();
+	}
+	sharedSources.clear();
+});
 
 /** whether a bundle path can be opened synchronously (a plain `.sigs.ndjson` or an index-embedding manifest) */
 function isSyncOpenable(source: string): boolean {

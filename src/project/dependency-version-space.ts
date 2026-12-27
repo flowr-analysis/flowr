@@ -283,8 +283,12 @@ function addClassOwnershipUsage(usage: Map<BrandedNamespace, PackageUsage>, deps
 			return;
 		}
 	}
-	namespaceClasses.forEach(cls => attribute(cls, true));
-	codeClasses.forEach(cls => attribute(cls, false));
+	for(const cls of namespaceClasses) {
+		attribute(cls, true);
+	}
+	for(const cls of codeClasses) {
+		attribute(cls, false);
+	}
 }
 
 /**

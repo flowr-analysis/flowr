@@ -192,6 +192,7 @@ export class Frame implements MemoryView {
 
 	public forEach(fn: (defs: IdentifierDefinition[], name: BrandedIdentifier, map: MemoryView) => void, thisArg?: unknown): void {
 		if(this.base === undefined) {
+			// eslint-disable-next-line no-restricted-syntax -- part of the interface of a map
 			this.bindings.forEach(fn, thisArg);
 			return;
 		}

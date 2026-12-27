@@ -232,7 +232,9 @@ export class DemandSolver<K, V> {
 				if(!(e instanceof Postponed)) {
 					throw e;
 				}
-				[this.index, this.low, this.current, this.cyclic].forEach(unsettled => unsettled.clear());
+				for(const unsettled of [this.index, this.low, this.current, this.cyclic]) {
+					unsettled.clear();
+				}
 				this.open.length = this.asking.length = 0;
 				const first = todo[todo.length - 1];
 				if(todo.indexOf(first) < todo.length - 1) {

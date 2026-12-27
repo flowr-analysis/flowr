@@ -113,7 +113,7 @@ example <- ggp("example", a,
 		it('nothing is kept once the linking is over', async() => {
 			const { graph, ask } = await chain();
 			graph.withoutSharedTargetWalks(ask);
-			assert.isUndefined(graph.loneWalks);
+			assert.isFalse(graph.keepsViews());
 		});
 	});
 }));

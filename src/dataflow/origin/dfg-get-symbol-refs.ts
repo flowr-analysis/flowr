@@ -38,8 +38,12 @@ export function getAllRefsToSymbol(graph: DataflowGraph, nodeId: NodeId): NodeId
 	const res = new Set<NodeId>();
 	for(const { id } of definitiveOrigins) {
 		res.add(id);
-		Dataflow.sourcesOf(graph, id, EdgeType.Reads).forEach(node => res.add(node));
-		Dataflow.targetsOf(graph, id, EdgeType.DefinedByOnCall).forEach(node => res.add(node));
+		for(const node of Dataflow.sourcesOf(graph, id, EdgeType.Reads)) {
+			res.add(node);
+		}
+		for(const node of Dataflow.targetsOf(graph, id, EdgeType.DefinedByOnCall)) {
+			res.add(node);
+		}
 	}
 
 	return [...res];

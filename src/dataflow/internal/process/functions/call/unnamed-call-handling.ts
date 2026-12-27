@@ -105,7 +105,11 @@ function processCallOfUnknown<OtherInfo>(functionCall: RUnnamedFunctionCall<Othe
 				if(RBinaryOp.is(n) && n.operator === '<<-') {
 					finalGraph.addEdge(functionRootId, n.lhs.info.id, EdgeType.Reads);
 				} else if(RFunctionCall.isNamed(n, 'initFields')) {
-					n.arguments.forEach(a => a !== EmptyArgument && a.value !== undefined && finalGraph.addEdge(functionRootId, a.value.info.id, EdgeType.Reads));
+					for(const a of n.arguments) {
+						if(a !== EmptyArgument && a.value !== undefined) {
+							finalGraph.addEdge(functionRootId, a.value.info.id, EdgeType.Reads);
+						}
+					}
 				}
 			});
 		}

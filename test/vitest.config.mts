@@ -1,5 +1,6 @@
 import { configDefaults, defineConfig } from 'vitest/config';
 import { readFileSync } from 'fs';
+import { timeLimit } from './time-limit.mjs';
 import './test-tmp.mjs';
 
 /* read rather than imported: a JSON import needs an import attribute the project's TypeScript setup does not allow */
@@ -20,9 +21,9 @@ export default defineConfig({
 				'./src/documentation/**',
 			]
 		},
-		testTimeout: 60 * 1000,
+		testTimeout: timeLimit(60 * 1000),
 		/* a `beforeAll` like that of `assertSliced` runs the analysis the tests then check, so it gets as long as a test */
-		hookTimeout: 60 * 1000,
+		hookTimeout: timeLimit(60 * 1000),
 		sequence:    {
 			/* each test file that does not support parallel execution will be executed in sequence by stating this explicitly */
 			concurrent: true,

@@ -49,7 +49,9 @@ export function liveDefinitions(session: Session, needs: readonly CellNeed[]): R
 				continue;
 			}
 			const key = bindingOf(session, need);
-			session.get(key === undefined ? '' : key)?.fns?.forEach(h => live.add(h.fn));
+			for(const h of session.get(key === undefined ? '' : key)?.fns ?? []) {
+				live.add(h.fn);
+			}
 		}
 		grew = live.size > before;
 	}

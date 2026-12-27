@@ -1,3 +1,4 @@
+import { timeLimit } from '../../../time-limit.mjs';
 import { assert, describe, test } from 'vitest';
 import { assumeLoadedPackages, sliceOf, withTreeSitter } from '../../_helper/shell';
 import { label } from '../../_helper/label';
@@ -28,7 +29,7 @@ describe('Slicing code that is evaluated indirectly', withTreeSitter(parser => {
 		const analyzer = await analyze(parser, [`g <- function() { ${evals} }`, ...callers].join('\n'));
 		const started = Date.now();
 		await analyzer.dataflow();
-		assert.isBelow(Date.now() - started, 30_000);
+		assert.isBelow(Date.now() - started, timeLimit(30_000));
 	});
 	testSlice('what a quoted expression assigns reaches the later read',
 		'eval(quote(x <- 1))\nprint(x)', '2@print', 'x <- 1\nprint(x)');

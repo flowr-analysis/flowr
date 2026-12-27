@@ -16,6 +16,9 @@ import { guard } from '../util/assert';
 import type { AstIdMap } from '../r-bridge/lang-4.x/ast/model/processing/decorate';
 import { RNode } from '../r-bridge/lang-4.x/ast/model/model';
 import { uniqueArray } from '../util/collections/arrays';
+import { closure, ReachSummaries } from '../util/fixpoint';
+import { BitSet } from '../util/bits';
+import { memoize } from '../util/collections/defaultmap';
 
 /** The type of a {@link CfgVertex} in the {@link ControlFlowGraph}. */
 export enum CfgVertexType {
@@ -408,6 +411,13 @@ export interface ReadOnlyControlFlowGraph {
 	 */
 	readonly predecessors:       (id: NodeId) => Iterable<NodeId>
 	/**
+	 * Whether the flow may lead from a node to another one, a node leading to itself.
+	 * This follows {@link ReadOnlyControlFlowGraph#successors|successors()}, so the order within one run:
+	 * unlike {@link visitCfgInOrder} it does not step into {@link ReadOnlyControlFlowGraph#childrenOf|nested regions}.
+	 * One pass serves all `sources`, any other node is walked on its own.
+	 */
+	readonly reachability:       (sources: Iterable<NodeId>) => MayReach
+	/**
 	 * The dataflow graph this control flow graph is a view of, `undefined` once it holds a copy of its own.
 	 * It knows the ast as well, so a traversal needs nothing but the control flow to reach either.
 	 */
@@ -449,6 +459,9 @@ export interface ReadOnlyControlFlowGraph {
 	 */
 	readonly entryOf:            (id: NodeId, idMap?: AstIdMap) => NodeId | undefined
 }
+
+/** Whether the control flow may lead from `source` to `target`, see {@link ReadOnlyControlFlowGraph#reachability|reachability()}. */
+export type MayReach = (source: NodeId, target: NodeId) => boolean;
 
 /** Shared empty result so navigating a vertex without neighbors allocates nothing. */
 export const NoNeighbors: readonly NodeId[] = [];
@@ -724,6 +737,28 @@ export class ControlFlowGraph<Vertex extends CfgVertex = CfgVertex> implements R
 
 	predecessors(id: NodeId): Iterable<NodeId> {
 		return this.isView ? controlFlowNeighbors((this.dfg as DataflowGraph).ingoingEdges(id)) : this.reverse().get(id)?.keys() ?? NoNeighbors;
+	}
+
+	/** @see {@link ReadOnlyControlFlowGraph#reachability|reachability()} */
+	reachability(sources: Iterable<NodeId>): MayReach {
+		const bitOf = new Map<NodeId, number>();
+		for(const source of sources) {
+			bitOf.set(source, bitOf.get(source) ?? bitOf.size);
+		}
+		/* for each node the sources which lead to it: itself, if it is one, and those of its predecessors */
+		const reachedBy = new ReachSummaries<NodeId, BitSet>(
+			node => this.predecessors(node),
+			node => {
+				const bit = bitOf.get(node);
+				return bit === undefined ? undefined : BitSet.of(bit);
+			},
+			BitSet.monoid
+		);
+		const walked = memoize((source: NodeId) => closure([source], node => this.successors(node)));
+		return (source, target) => {
+			const bit = bitOf.get(source);
+			return bit === undefined ? walked(source).has(target) : BitSet.has(reachedBy.of(target), bit);
+		};
 	}
 
 	/**

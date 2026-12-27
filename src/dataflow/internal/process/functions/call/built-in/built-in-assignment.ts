@@ -279,7 +279,9 @@ function assignOrdered<OtherInfo>(
 	if(functions.length > 0) {
 		markForcing(information.environment);
 		for(const written of information.out) {
-			functions.forEach(f => information.graph.addEdge(written.nodeId, f, EdgeType.Calls));
+			for(const f of functions) {
+				information.graph.addEdge(written.nodeId, f, EdgeType.Calls);
+			}
 			/* binding a name that holds a regular binding fails */
 			for(const before of written.name === undefined ? [] : Resolve.byName(written.name, data.environment) ?? []) {
 				if(!NodeId.isBuiltIn(before.nodeId)) {
@@ -767,7 +769,9 @@ export function markInPlaceChange<OtherInfo>(information: DataflowInformation, t
 	information.environment = environment;
 	markAsAssignment(information, { type: ReferenceType.Variable, name, nodeId: id, definedAt: rootId, cds: [], envId }, sources, rootId, data);
 	graph.markPartialDefinition(id);
-	before.forEach(d => graph.addEdge(id, d, EdgeType.Reads));
+	for(const d of before) {
+		graph.addEdge(id, d, EdgeType.Reads);
+	}
 	return id;
 }
 

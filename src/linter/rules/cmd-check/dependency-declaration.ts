@@ -26,6 +26,7 @@ import type { NormalizedAst, ParentInformation } from '../../../r-bridge/lang-4.
 import { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
 import type { ReadonlyFlowrAnalysisProvider } from '../../../project/flowr-analyzer';
 import { RArgument } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
+import { commaList } from '../../../util/text/strings';
 
 export type DependencyDeclarationKind =
 	/** `library(pkg)`/`require(pkg)` of a package declared in neither Depends nor Suggests nor Enhances */
@@ -307,7 +308,7 @@ export const DEPENDENCY_DECLARATION = {
 		if(config.checkOtherCode && files !== undefined) {
 			results.push(...otherCodeFindings(files, declared, data));
 		}
-		const builders = (pkg.description.content().get('VignetteBuilder') ?? []).flatMap(v => v.split(',')).map(v => v.trim()).filter(v => v !== '');
+		const builders = (pkg.description.content().get('VignetteBuilder') ?? []).flatMap(commaList);
 		for(const builder of builders) {
 			if(builder !== pkg.name && builder !== 'utils' && !depends.has(builder) && !imports.has(builder) && !pkg.declared.get('Suggests')?.includes(builder)) {
 				fileFinding('undeclared-vignette-builder', builder, `VignetteBuilder package not declared: '${builder}'`);
@@ -316,7 +317,7 @@ export const DEPENDENCY_DECLARATION = {
 		if(builders.length > 0 && files?.entries.every(e => !e.relative.startsWith('vignettes/')) === true && files.onDisk) {
 			fileFinding('vignette-builder-without-vignettes', builders[0], 'VignetteBuilder field given, but the package has no \'vignettes\' folder');
 		}
-		const macros = (pkg.description.content().get('RdMacros') ?? []).flatMap(v => v.split(',')).map(v => v.trim()).filter(v => v !== '');
+		const macros = (pkg.description.content().get('RdMacros') ?? []).flatMap(commaList);
 		for(const macro of macros) {
 			if(!depends.has(macro) && !imports.has(macro)) {
 				fileFinding('undeclared-rd-macros', macro, `RdMacros package not required: '${macro}', RdMacros packages must be contained in the DESCRIPTION Imports/Depends entries`);

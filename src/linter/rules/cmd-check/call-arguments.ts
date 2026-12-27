@@ -5,7 +5,7 @@ import type { MergeableRecord } from '../../../util/objects';
 import { Q } from '../../../search/flowr-search-builder';
 import { LintingRuleTag } from '../../linter-tags';
 import { type BrandedIdentifier, Identifier } from '../../../dataflow/environments/identifier';
-import { VertexType } from '../../../dataflow/graph/vertex';
+import { DfgVertex, VertexType, type DataflowGraphVertexFunctionCall } from '../../../dataflow/graph/vertex';
 import { Dataflow } from '../../../dataflow/graph/df-helper';
 import { CallContracts } from '../../../dataflow/fn/guards/call-contracts';
 import { OriginType } from '../../../dataflow/origin/dfg-get-origin';
@@ -19,9 +19,11 @@ import { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
 import { RFunctionDefinition } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
 import { EmptyArgument, RFunctionCall } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flowr-analyzer-context';
-import { at, boundName, type CmdCheckResult, packageInfo, printer, projectNodes } from './cmd-check-util';
+import { at, boundName, type CmdCheckResult, packageInfo, printer } from './cmd-check-util';
 import { getOrSet } from '../../../util/collections/defaultmap';
 import { CallSites } from '../../../dataflow/fn/call-sites';
+import { F } from '../../../search/flowr-search-filters';
+import { RType } from '../../../r-bridge/lang-4.x/ast/model/type';
 
 export type CallArgumentsKind =
 	/** a named argument no formal of the called function takes */
@@ -162,8 +164,9 @@ function enclosingFunctions(fn: RFunctionDefinition<ParentInformation>, idMap: A
  * "multiple local function definitions for 'f' with different formal arguments".
  */
 export const CALL_ARGUMENTS = {
-	createSearch:        () => Q.from([]),
-	processSearchResult: async(_elements, config, data) => {
+	/* the calls to match, the uses of `...`, and the local functions defined twice */
+	createSearch:        () => Q.filter(F.or(VertexType.FunctionCall, RType.Symbol).or(RType.FunctionDefinition)),
+	processSearchResult: async(elements, config, data) => {
 		const df = await data.dataflow();
 		const ast = await data.normalize();
 		const idMap = ast.idMap;
@@ -173,7 +176,14 @@ export const CALL_ARGUMENTS = {
 		let checkedCalls = 0;
 		const add = (node: RNode<ParentInformation>, r: Omit<CallArgumentsResult, 'loc' | 'involvedId' | 'certainty'>, certain = true) => results.push({ ...at(node, certain), ...r });
 
-		const calls = [...df.graph.verticesOfType(VertexType.FunctionCall)];
+		const nodes = elements.getElements().map(e => e.node);
+		const calls: [NodeId, DataflowGraphVertexFunctionCall][] = [];
+		for(const { info: { id } } of nodes) {
+			const vertex = df.graph.getVertex(id);
+			if(DfgVertex.isFunctionCall(vertex)) {
+				calls.push([id, vertex]);
+			}
+		}
 		const rewritesFormals = calls.some(([, v]) => CallContracts.RewritesFunction.has(Identifier.getName(v.name)));
 		for(const [id, vertex] of calls) {
 			const node = idMap.get(id);
@@ -206,7 +216,6 @@ export const CALL_ARGUMENTS = {
 			}
 		}
 
-		const nodes = projectNodes(ast);
 		for(const node of nodes) {
 			if(!pkg.isPackageCode(node.info.file)) {
 				continue;

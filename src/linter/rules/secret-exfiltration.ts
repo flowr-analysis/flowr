@@ -1,5 +1,4 @@
 import { memoize } from '../../util/collections/defaultmap';
-import { sharedRegex } from '../../util/text/regex';
 import { prettyPrint, type LintingResult, LintingResultCertainty, type LintingRule, LintingRuleCertainty } from '../linter-format';
 import type { MergeableRecord } from '../../util/objects';
 import { Q } from '../../search/flowr-search-builder';
@@ -153,9 +152,10 @@ async function leakOf(data: ReadonlyFlowrAnalysisProvider, call: SecretSinkCall,
 }
 
 export const SECRET_EXFILTRATION = {
-	createSearch:        () => Q.from([]),
-	processSearchResult: async(_elements, config, data) => {
-		const literal = sharedRegex(config.credentialValuePattern);
+	/* the calls which may be sinks */
+	createSearch:        () => Q.filter(VertexType.FunctionCall),
+	processSearchResult: async(elements, config, data) => {
+		const literal = new RegExp(config.credentialValuePattern);
 		const info: Info = { graph: (await data.dataflow()).graph, idMap: (await data.normalize()).idMap, full: true, resolve: VariableResolve.Alias, ctx: data.inspectContext() };
 		const calls = new Map<NodeId, SecretSinkCall>();
 		const sinkOf = memoize((id: NodeId): SecretSink | undefined => {
@@ -167,17 +167,17 @@ export const SECRET_EXFILTRATION = {
 			return config.sinks.find(s => s.fns.some(fn => TaintMapper.matches(fn, called) && isCallOfMapped(fn, call, info.graph)));
 		});
 		/* without a sink there is nothing for a secret to reach */
-		if(!info.graph.verticesOfType(VertexType.FunctionCall).some(([id]) => sinkOf(id) !== undefined)) {
+		if(!elements.getElements().some(e => sinkOf(e.node.info.id) !== undefined)) {
 			return { results: [], '.meta': { secretSinkCalls: 0 } };
 		}
 		const analysis = createSecretAnalysis({
-			credentialNamePattern: sharedRegex(config.credentialNamePattern, true),
+			credentialNamePattern: new RegExp(config.credentialNamePattern, 'i'),
 			sources:               config.sources,
 			declassifiers:         config.declassifiers,
 			sinks:                 config.sinks,
 			fileTrust:             config.fileTrust,
-			secretFiles:           config.secretFiles === '' ? undefined : sharedRegex(config.secretFiles),
-			trustedFiles:          config.trustedFiles === '' ? undefined : sharedRegex(config.trustedFiles)
+			secretFiles:           config.secretFiles === '' ? undefined : new RegExp(config.secretFiles),
+			trustedFiles:          config.trustedFiles === '' ? undefined : new RegExp(config.trustedFiles)
 		});
 		await data.taint().add(analysis).withHook(({ call, projectArg }) => {
 			const sink = sinkOf(call.id);

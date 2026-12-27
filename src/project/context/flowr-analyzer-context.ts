@@ -11,7 +11,7 @@ import type { FlowrAnalyzerProjectDiscoveryPlugin } from '../plugins/project-dis
 import type { FlowrAnalyzerFilePlugin } from '../plugins/file-plugins/flowr-analyzer-file-plugin';
 import { FlowrAnalyzerFunctionsContext } from './flowr-analyzer-functions-context';
 import { type fileProtocol, type RParseRequestFromFile, type RParseRequests, requestFromInput } from '../../r-bridge/retriever';
-import { FlowrConfig, resolveAssumedRVersion, mergeOverwrite } from '../../config';
+import { FlowrConfig, type InstrumentConfig, type InstrumentTargets, resolveAssumedRVersion, mergeOverwrite } from '../../config';
 import { setLogLevel, type LogLevelName } from '../../util/log';
 import type { DeepPartial } from 'ts-essentials';
 import { type FileRole, type FlowrFileProvider, FlowrInlineTextFile } from './flowr-file';
@@ -70,7 +70,10 @@ export interface ReadOnlyFlowrAnalyzerContext {
 	 * @see {@link ReadOnlyFlowrAnalyzerGasContext}
 	 */
 	readonly gas:              ReadOnlyFlowrAnalyzerGasContext;
-	/** Whatever is computed from the current analysis on demand and shared until it changes, see {@link ReadOnlyFlowrAnalyzerDerivedContext#derive}. */
+	/**
+	 * Whatever is computed from the current analysis on demand and shared until it changes,
+	 * see {@link ReadOnlyFlowrAnalyzerDerivedContext#derive}.
+	 */
 	readonly derived:          ReadOnlyFlowrAnalyzerDerivedContext;
 }
 
@@ -109,8 +112,8 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 	public readonly derived: FlowrAnalyzerDerivedContext;
 	/** told what the analysis is busy with, e.g. to show it to the user */
 	public progress:         AnalysisProgressListener | undefined;
-	/** instruments the dataflow processors of this context only, on top of what the (possibly shared) config states */
-	public instrument:       FlowrConfig['solver']['instrument']['dataflowExtractors'];
+	/** instruments this context only, on top of what the (possibly shared) config states, see {@link instrumented} */
+	public instrument:       InstrumentConfig = {};
 	private _analyzer:       FlowrAnalyzer | undefined;
 
 	public readonly plugins:    ReadonlyMap<PluginType, readonly FlowrAnalyzerPlugin[]>;
@@ -339,6 +342,12 @@ export class FlowrAnalyzerContext implements ReadOnlyFlowrAnalyzerContext, Inval
 	 */
 	public inspect(): ReadOnlyFlowrAnalyzerContext {
 		return this;
+	}
+
+	/** `target` as decorated by the instruments of the config and then those of {@link instrument|this context}. */
+	public instrumented<K extends keyof InstrumentTargets>(key: K, target: InstrumentTargets[K]): InstrumentTargets[K] {
+		const configured = this.config.solver.instrument[key]?.(target, this) ?? target;
+		return this.instrument[key]?.(configured, this) ?? configured;
 	}
 
 	public functionInfo(name: Identifier | string, options?: FnInfoOptions): FnInfo | undefined {

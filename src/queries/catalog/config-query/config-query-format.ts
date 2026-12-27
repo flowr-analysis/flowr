@@ -356,7 +356,13 @@ export const ConfigQueryDefinition = {
 	dependsOnMoreThanAnalysis: true,
 	syntax:                    '@config [<path> | <glob>] | @config +<path>=<value> | @config +reset',
 	executor:                  executeConfigQuery,
-	asciiSummarizer:           (formatter: OutputFormatter, _analyzer: unknown, queryResults: BaseQueryResult, result: string[], queries: readonly Query[]) => {
+	asciiSummarizer:           (
+		formatter:    OutputFormatter,
+		_analyzer:    unknown,
+		queryResults: BaseQueryResult,
+		result:       string[],
+		queries:      readonly Query[]
+	) => {
 		const out = queryResults as ConfigQueryResult;
 		result.push(queryHeader('config', formatter, out['.meta'].timing));
 		const configQueries = queries.filter(q => q.type === 'config');

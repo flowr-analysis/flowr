@@ -29,9 +29,9 @@ export async function executeAmbientAccessQuery({ analyzer }: BasicQueryData, qu
 	for(const { criteria, includeCallees, functions: askFunctions } of queries) {
 		const opts = { includeCallees, functions };
 		if(criteria === undefined) {
-			ast.files.forEach((f, i) => {
+			for(const [i, f] of ast.files.entries()) {
 				results[f.filePath ?? `<file ${i + 1}>`] = summary(Dataflow.sideEffects.ambientAccess(info, f.root, opts));
-			});
+			}
 			results[AmbientProjectKey] = summary(Dataflow.sideEffects.ambientAccess(info, ast, opts));
 		}
 		for(const criterion of criteria ?? []) {

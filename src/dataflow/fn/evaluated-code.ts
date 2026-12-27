@@ -52,7 +52,9 @@ export function readByEvaluatedCode(this: void, definition: DataflowGraphVertexF
 		if(RSymbol.is(node) && !RParameter.is(idMap.get(idMap.get(node.info.id)?.info.parent ?? NodeId.normalize('')))) {
 			mentioned.add(String(Identifier.getName(node.content)));
 		} else if(RString.is(node)) {
-			node.content.str.match(/[\w.]+/g)?.forEach(word => mentioned.add(word));
+			for(const word of node.content.str.match(/[\w.]+/g) ?? []) {
+				mentioned.add(word);
+			}
 		}
 		return false;
 	});

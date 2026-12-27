@@ -47,7 +47,9 @@ export const Relation = {
 				if(known === undefined) {
 					union.set(key, new Set(values));
 				} else {
-					values.forEach(value => known.add(value));
+					for(const value of values) {
+						known.add(value);
+					}
 				}
 			}
 		}

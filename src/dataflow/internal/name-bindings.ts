@@ -280,8 +280,12 @@ interface Found {
 const nothingFound = (lookedUpAt?: AstNode): Found => ({ builtIns: new Set(), definitions: new Set(), unknown: false, lookedUpAt });
 
 function include(found: Found, other: Found): void {
-	other.builtIns.forEach(b => found.builtIns.add(b));
-	other.definitions.forEach(d => found.definitions.add(d));
+	for(const b of other.builtIns) {
+		found.builtIns.add(b);
+	}
+	for(const d of other.definitions) {
+		found.definitions.add(d);
+	}
 	found.unknown ||= other.unknown;
 }
 

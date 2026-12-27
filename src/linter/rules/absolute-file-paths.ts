@@ -1,4 +1,3 @@
-import { sharedRegex } from '../../util/text/regex';
 import { prettyPrintAt, type LintingResult, LintingResultCertainty, type LintingRule, LintingRuleCertainty, type LintQuickFixReplacement } from '../linter-format';
 import { RPath } from '../../util/files';
 import { compactRecord, type MergeableRecord } from '../../util/objects';
@@ -148,7 +147,7 @@ export const ABSOLUTE_FILE_PATHS = {
 	},
 	processSearchResult: async(elements, config, data): Promise<{ results: AbsoluteFilePathsResult[], '.meta': AbsoluteFilePathsMetadata }> => {
 		const metadata: AbsoluteFilePathsMetadata = { totalConsidered: 0, totalUnknown: 0 };
-		const regex = config.absolutePathRegex ? sharedRegex(config.absolutePathRegex) : undefined;
+		const regex = config.absolutePathRegex ? new RegExp(config.absolutePathRegex) : undefined;
 		const { idMap } = await data.normalize();
 		const { graph } = await data.dataflow();
 		const ctx = data.inspectContext();

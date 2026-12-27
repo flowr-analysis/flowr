@@ -32,7 +32,8 @@ export enum FlowrFilter {
 	DropEmptyArguments = 'drop-empty-arguments',
 	/**
 	 * Only returns search elements whose enrichment content has the structure and values of a given test.
-	 * This filter accepts {@link MatchesEnrichmentArgs}, which includes the enrichment to match for, as well as the partial content to compare with, whose values may be regular expressions.
+	 * This filter accepts {@link MatchesEnrichmentArgs}, which includes the enrichment to match for,
+	 * as well as the partial content to compare with, whose values may be regular expressions.
 	 * To test for included function names in an enrichment like {@link Enrichment.CallTargets}, the helper function {@link Identifier.regex} can be used.
 	 */
 	MatchesEnrichment = 'matches-enrichment',
@@ -60,7 +61,8 @@ export enum FlowrFilter {
 	CallProps = 'call-props',
 	/**
 	 * Only returns the calls of one of the given built-in or package functions: `stop()` and `base::stop()` both call `stop`,
-	 * but not if the analyzed code (re-)defines it. Calls of an alias (`s <- stop; s()`) are not included, see {@link Enrichment.CallTargets} for them.
+	 * but not if the analyzed code (re-)defines it.
+	 * Calls of an alias (`s <- stop; s()`) are not included, see {@link Enrichment.CallTargets} for them.
 	 * This filter accepts {@link CallsArgs}.
 	 * @see {@link Dataflow.builtInOf}
 	 */
@@ -119,13 +121,14 @@ export const FlowrFilters = {
 		return args.matchType === 'every' ? FunctionSemantics.call.props.hasAll(props, args.props) : FunctionSemantics.call.props.hasAny(props, args.props);
 	}) satisfies FlowrFilterFunction<CallPropsArgs>,
 	[FlowrFilter.Calls]: ((e: FlowrSearchElement<ParentInformation>, args: CallsArgs, { dataflow: { graph } }: FlowrFilterData) => {
-		const called = DfgVertex.isFunctionCall(graph.getVertex(e.node.info.id)) ? Dataflow.builtInOf(graph, e.node.info.id) : undefined;
-		return called !== undefined && args.names.includes(Identifier.getName(called));
+		const called = DfgVertex.isFunctionCall(graph.getVertex(e.node.info.id)) ? Dataflow.builtInNameOf(graph, e.node.info.id) : undefined;
+		return called !== undefined && args.names.includes(called);
 	}) satisfies FlowrFilterFunction<CallsArgs>,
 	[FlowrFilter.Within]: ((e: FlowrSearchElement<ParentInformation>, args: WithinArgs, { idMap }: FlowrFilterData) => {
 		return RNode.findEnclosing(e.node.info.id, idMap, n => n.type === args.type) !== undefined;
 	}) satisfies FlowrFilterFunction<WithinArgs>,
-	[FlowrFilter.Quoted]: ((e: FlowrSearchElement<ParentInformation>, args: QuotedArgs | undefined, { dataflow: { graph } }: FlowrFilterData) => {
+	[FlowrFilter.Quoted]: ((e: FlowrSearchElement<ParentInformation>, args: QuotedArgs | undefined, data: FlowrFilterData) => {
+		const { graph } = data.dataflow;
 		return args?.within ? Dataflow.isWithinQuoted(e.node.info.id, graph) : graph.isQuoted(e.node.info.id);
 	}) satisfies FlowrFilterFunction<QuotedArgs | undefined>
 } as const;
@@ -332,7 +335,8 @@ function isLostRegExp(value: unknown): boolean {
 function bindFilter(name: FlowrFilterName, args: unknown): PreparedFilter {
 	const { filePathRegex, origin, test } = (args ?? {}) as Partial<FilePathFilterArgs & OriginKindArgs & MatchesEnrichmentArgs<Enrichment>>;
 	guard(![filePathRegex, origin, ...Object.values(test ?? {})].some(isLostRegExp),
-		() => `The regular expression given to the filter ${name} got lost, as JSON cannot represent it. Use a string or a filter without one (e.g., ${FlowrFilter.Calls})`);
+		() => `The regular expression given to the filter ${name} got lost, as JSON cannot represent it. `
+			+ `Use a string or a filter without one (e.g., ${FlowrFilter.Calls})`);
 	const handler = FlowrFilters[name] as FlowrFilterFunction<unknown>;
 	return (e, d) => handler(e, args, d);
 }

@@ -41,7 +41,9 @@ export function linkedGroups(this: void, formals: readonly string[], links: read
 	const groupOf = new Map(formals.map(f => [f, new Set([f])]));
 	for(const link of links) {
 		const merged = new Set(link.filter(f => groupOf.has(f)).flatMap(f => [...groupOf.get(f) ?? []]));
-		merged.forEach(f => groupOf.set(f, merged));
+		for(const f of merged) {
+			groupOf.set(f, merged);
+		}
 	}
 	return formals.filter((f, at) => formals.findIndex(g => groupOf.get(g) === groupOf.get(f)) === at).map(first => formals.filter(f => groupOf.get(first) === groupOf.get(f)));
 }

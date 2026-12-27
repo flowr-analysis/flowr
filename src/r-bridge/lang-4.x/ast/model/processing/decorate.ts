@@ -181,7 +181,9 @@ export function decorateAst<OtherInfo = NoInfo>(
 			const node = decorate(data, nest, { grouping, children });
 			adoptAll(children, node, RoleInParent.ExpressionListChild, 0);
 			/* the braces belong to their block, so walking up from one reaches the block and its statement */
-			grouping?.forEach(brace => adopt(brace, node, RoleInParent.ExpressionListGrouping));
+			for(const brace of grouping ?? []) {
+				adopt(brace, node, RoleInParent.ExpressionListGrouping);
+			}
 			return node;
 		},
 		functions: {

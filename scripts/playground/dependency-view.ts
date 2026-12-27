@@ -11,7 +11,8 @@ import { RBinaryOp } from '../../src/r-bridge/lang-4.x/ast/model/nodes/r-binary-
 import { RPipe } from '../../src/r-bridge/lang-4.x/ast/model/nodes/r-pipe';
 import { RExpressionList } from '../../src/r-bridge/lang-4.x/ast/model/nodes/r-expression-list';
 import type { SourceRange } from '../../src/util/range';
-import { counted, el } from '../page-lib/dom';
+import { Dom } from '../page-lib/dom';
+import { counted } from '../page-lib/text';
 import { RString } from '../../src/r-bridge/lang-4.x/ast/model/nodes/r-string';
 
 const PathJoins: Readonly<Record<string, string>> = { paste0: '', paste: ' ', 'file.path': '/', sprintf: '' };
@@ -97,7 +98,7 @@ const Paths: Readonly<Record<IconName, string>> = {
 
 /** An icon as inline svg in `currentColor`, which the category color is set on. */
 export function icon(name: IconName, cls = 'dicon'): HTMLElement {
-	const at = el('span', cls);
+	const at = Dom.element('span', cls);
 	at.setAttribute('aria-hidden', 'true');
 	const filled = name === 'circle-small-filled';
 	at.innerHTML = `<svg viewBox="0 0 16 16" width="16" height="16" fill="${filled ? 'currentColor' : 'none'}" stroke="${filled ? 'none' : 'currentColor'}"`

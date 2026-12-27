@@ -66,7 +66,11 @@ export function packagesNamedIn(ast: NormalizedAst, index = BuiltInIndex.default
 			if(loaders.has(fn)) {
 				/* every one `pacman::p_load(a, b)` names, only one `library(quietly = TRUE, a)` does */
 				const every = Ambient.list(index.get(node.functionName.content)?.ambient).some(e => typeof e.member === 'object' && e.member.from === 'unnamed');
-				(every ? values : [loadedBy(args)]).forEach(v => v !== undefined && names.add(parseGitHubRemote(v)?.repo ?? v));
+				for(const v of every ? values : [loadedBy(args)]) {
+					if(v !== undefined) {
+						names.add(parseGitHubRemote(v)?.repo ?? v);
+					}
+				}
 			}
 			if(installers.has(fn)) {
 				for(const value of values) {

@@ -26,6 +26,7 @@ import { isBuiltInProcName, BuiltInProcName } from '../../../../environments/bui
 import { ControlFlowEdgeTypes, DfEdge, EdgeType } from '../../../../graph/edge';
 import { Dataflow } from '../../../../graph/df-helper';
 import { type DataflowGraph, FunctionArgument, UnknownSideEffect } from '../../../../graph/graph';
+import { EdgeChanges } from '../../../../graph/graph-view';
 import { type DataflowGraphVertexFunctionCall, DfgVertex, VertexType } from '../../../../graph/vertex';
 import { linkCallToDefinitions, linkExpressionIn, linkInputs } from '../../../linker';
 import { type MaskingCall, Nse } from './nse';
@@ -119,8 +120,6 @@ export const Quoted = {
 
 	/** The finishing pass over a complete graph: it settles what a call really evaluates, which the call itself could not know. */
 	finalize<Info>(this: void, graph: DataflowGraph, environment: REnvironmentInformation, idMap: AstIdMap<Info & ParentInformation>, controlFlow: () => ControlFlowGraph | undefined): void {
-		/* lets the forces of a parameter be reused without counting its reads again while nothing touched them (see `forcesOf`) */
-		graph.trackIncomingReads(true);
 		let names: ReturnType<typeof Deferred.indexOf> | undefined;
 		const namesOnce = () => names ??= Deferred.indexOf(graph, idMap);
 		let bindings: NodesByName | undefined;
@@ -255,7 +254,6 @@ export const Quoted = {
 			Nse.unmark(graph, at);
 		}
 		forgetAmbientAccessOfUnevaluated(graph);
-		graph.trackIncomingReads(false);
 		/* only once every mark has settled: the read a column gets makes it look bound from here on */
 		Nse.linkMasksToData(graph, masking);
 	}
@@ -294,7 +292,9 @@ function linkFormulaWhereUsed<Info>(graph: DataflowGraph, formula: NodeId, names
 	/* a call inside a closure runs when the closure is called, and so on outwards to the frame of the formula */
 	const owner = RNode.findEnclosing(formula, idMap, RFunctionDefinition.is);
 	for(const site of anywhere ? [] : runs) {
-		callsRunningClosuresAround(site, owner, graph, idMap).forEach(call => runs.add(call));
+		for(const call of callsRunningClosuresAround(site, owner, graph, idMap)) {
+			runs.add(call);
+		}
 	}
 	const later = anywhere ? new Set(candidates) : reachableFrom(cfg, holders);
 	const definitions = Map.groupBy(candidates.filter(d => later.has(d)), d => NodeId.recoverBareName(d, idMap) ?? '');
@@ -317,7 +317,7 @@ function writingDefaults<Info>(graph: DataflowGraph, idMap: AstIdMap<Info & Pare
 
 /** Where `parameter` is forced, shared by all calls handing it an argument; only reused while its reads are unchanged. */
 function forcesOf(graph: DataflowGraph, parameter: NodeId, cfg: ControlFlowGraph, forcing: Map<NodeId, { readonly version: number, readonly reads: number, readonly forces: ForceSites | undefined }>, reachOf: (sites: readonly NodeId[]) => Reach): ForceSites | undefined {
-	const version = graph.incomingReadsVersion(parameter);
+	const version = graph.view(EdgeChanges).ofReadsInto(parameter);
 	const known = forcing.get(parameter);
 	if(known?.version === version) {
 		return known.forces;
@@ -460,7 +460,8 @@ function namesHandedTo(graph: DataflowGraph, call: DataflowGraphVertexFunctionCa
 	}).map(name => ({ nodeId: call.id, name, type: ReferenceType.Unknown, cds: undefined }));
 }
 
-const EvalFormals = ['expr', 'envir', 'enclos'] as const;
+/** the formals of `eval(expr, envir, enclos)` */
+export const EvalFormals = ['expr', 'envir', 'enclos'] as const;
 
 /** The `uses` of the names `expr` binds with `<<-`, the only writes that leave the frame it is evaluated in. */
 function superAssignedUses(graph: DataflowGraph, expr: NodeId, idMap: AstIdMap<ParentInformation>, uses: NodesByName): NodesByName {

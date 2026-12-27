@@ -161,7 +161,9 @@ function printEnvironmentToLines(env: IEnvironment | undefined): string[] {
 		if(packages.length === 0 || packages.includes(undefined)) {
 			return true;
 		}
-		packages.forEach(p => attached.add(p as string));
+		for(const p of packages) {
+			attached.add(p as string);
+		}
 		return false;
 	});
 	const longestName = Math.max(...own.map(([name]) => name.length));

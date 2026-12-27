@@ -1,7 +1,7 @@
-import { button, el } from '../page-lib/dom';
+import { Dom } from '../page-lib/dom';
 
 /** the count on a tab, none for nothing found, which needs no saying */
-const countOf = (count: number | undefined) => count === undefined || count === 0 ? [] : [el('b', 'pcount', String(count))];
+const countOf = (count: number | undefined) => count === undefined || count === 0 ? [] : [Dom.element('b', 'pcount', String(count))];
 
 /** A tab of the panel: its id, as links name it, and the label on it. */
 export interface PanelTab {
@@ -15,7 +15,7 @@ export interface PanelTab {
  * is selected. Tabs that do not fit scroll sideways, by wheel as well, and the selected one scrolls into view.
  */
 export class PanelTabs {
-	private readonly bar = el('div', 'ptabs');
+	private readonly bar = Dom.element('div', 'ptabs');
 	private readonly panes = new Map<string, { readonly tab: HTMLElement, readonly pane: HTMLElement }>();
 
 	/** `kept` are the tabs whose panes the page fills once and an analysis leaves alone */
@@ -53,10 +53,10 @@ export class PanelTabs {
 			return known.pane;
 		}
 		const label = this.order.find(t => t.id === id)?.label ?? id;
-		const tab = button('ptab', '', label, () => this.select(id));
+		const tab = Dom.button('ptab', '', label, () => this.select(id));
 		tab.setAttribute('role', 'tab');
 		tab.append(label, ...countOf(count));
-		const pane = el('div', 'ppane');
+		const pane = Dom.element('div', 'ppane');
 		pane.setAttribute('role', 'tabpanel');
 		pane.dataset.tab = id;
 		this.panes.set(id, { tab, pane });

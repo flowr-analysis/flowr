@@ -174,7 +174,9 @@ export function processNamedCall<OtherInfo>(
 		const own = NameBindings.builtInOf(resolvedFunction, data.ctx.env);
 		if(own === undefined) {
 			const { steering, certain } = NameBindings.heldBy(resolvedFunction.definedAt, data);
-			steering.forEach(j => toRun.add(j));
+			for(const j of steering) {
+				toRun.add(j);
+			}
 			if(certain && !mayBeUnbound) {
 				continue;
 			}

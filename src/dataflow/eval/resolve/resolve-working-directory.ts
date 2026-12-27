@@ -1,10 +1,9 @@
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import type { DataflowGraph } from '../../graph/graph';
 import { VertexType } from '../../graph/vertex';
-import type { ControlFlowGraph } from '../../../control-flow/control-flow-graph';
-import { type MayRunBefore, mayRunBefore } from '../../../control-flow/happens-before';
-import { Identifier } from '../../environments/identifier';
-import { getArgumentStringValue } from './resolve-argument';
+import type { ControlFlowGraph, MayReach } from '../../../control-flow/control-flow-graph';
+import type { BrandedIdentifier, Identifier } from '../../environments/identifier';
+import { type ArgumentPosition, getArgumentStringValue } from './resolve-argument';
 import { Unknown } from '../../../queries/catalog/dependencies-query/dependency-values';
 import { isAbsolutePath } from '../../../util/text/strings';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flowr-analyzer-context';
@@ -15,6 +14,10 @@ import { DefaultMap } from '../../../util/collections/defaultmap';
 import { RPath } from '../../../util/files';
 import { uniqueArray } from '../../../util/collections/arrays';
 import { Dataflow } from '../../graph/df-helper';
+import { Ambient, AmbientPart, AmbientVerb } from '../../environments/ambient-effect';
+import { ArgProp } from '../../environments/built-in-props';
+import type { BuiltInIndex } from '../../environments/query-fn-props';
+import { Bits } from '../../../util/bits';
 
 /** a resolved `setwd`-style call: its `dir` is `undefined` when it cannot be determined statically */
 export interface WorkingDirectoryChange {
@@ -31,24 +34,25 @@ export interface WorkingDirectoryResolution {
 	readonly certain:    boolean;
 }
 
-interface WdChangeSpec {
-	readonly name:       string;
-	readonly namespace?: string;
-	readonly argIdx:     number;
-	readonly argName:    string;
+/** the parameter of a function which names the new working directory */
+interface DirectoryParameter {
+	readonly index: ArgumentPosition;
+	readonly name:  BrandedIdentifier;
 }
-
-/** functions recognized as changing the working directory; a registry so more (e.g. `withr::with_dir`) can be added */
-const ChangeFunctions: readonly WdChangeSpec[] = [{ name: 'setwd', namespace: 'base', argIdx: 0, argName: 'dir' }];
 
 const CandidateCap = 64;
 
 type Guards = readonly ControlDependency[];
 
-function matchSpec(name: Identifier): WdChangeSpec | undefined {
-	const bare = Identifier.getName(name);
-	const ns = Identifier.getNamespace(name);
-	return ChangeFunctions.find(s => s.name === bare && (ns === undefined || ns === s.namespace));
+/** The parameter naming the new directory, if the built-in of that name is stated to change the working directory. */
+function directoryParameter(called: Identifier, builtIns: BuiltInIndex): DirectoryParameter | undefined {
+	const entry = builtIns.get(called);
+	const changes = Ambient.list(entry?.ambient).some(
+		effect => effect.family === AmbientPart.WorkingDirectory && effect.access === AmbientVerb.Writes
+	);
+	const sig = changes ? entry?.sig ?? [] : [];
+	const index = sig.findIndex(([, props]) => Bits.any(props, ArgProp.Resource));
+	return index < 0 ? undefined : { index, name: sig[index][0] };
 }
 
 function isAbsoluteDir(dir: string): boolean {
@@ -77,11 +81,11 @@ function mergeGuards(a: Guards, b: Guards): ControlDependency[] {
 }
 
 /** the changes ordered so predecessors come first; parallel branches keep an arbitrary relative order */
-function topoOrder(changes: readonly WorkingDirectoryChange[], runsBefore: MayRunBefore): WorkingDirectoryChange[] {
+function topoOrder(changes: readonly WorkingDirectoryChange[], mayReach: MayReach): WorkingDirectoryChange[] {
 	const remaining = [...changes];
 	const result: WorkingDirectoryChange[] = [];
 	while(remaining.length > 0) {
-		const idx = Math.max(0, remaining.findIndex(a => remaining.every(b => b === a || !runsBefore(b.id, a.id))));
+		const idx = Math.max(0, remaining.findIndex(a => remaining.every(b => b === a || !mayReach(b.id, a.id))));
 		result.push(remaining.splice(idx, 1)[0]);
 	}
 	return result;
@@ -91,8 +95,14 @@ function isIterated(cds: Guards, idMap: DataflowGraph['idMap']): boolean {
 	return cds.some(cd => ControlDependency.isIterated(cd, idMap));
 }
 
-function resolveAt(target: NodeId, targetCds: Guards, baseWd: string, changes: readonly WorkingDirectoryChange[], runsBefore: MayRunBefore): WorkingDirectoryResolution {
-	const relevant = changes.filter(c => runsBefore(c.id, target));
+function resolveAt(
+	target: NodeId,
+	targetCds: Guards,
+	baseWd: string,
+	changes: readonly WorkingDirectoryChange[],
+	mayReach: MayReach
+): WorkingDirectoryResolution {
+	const relevant = changes.filter(c => mayReach(c.id, target));
 	// a setwd hidden in a function may still have run before target via a call happensBefore cannot see
 	if(changes.some(c => c.enclosedInFunction && !relevant.includes(c))) {
 		return { candidates: [], certain: false };
@@ -104,7 +114,7 @@ function resolveAt(target: NodeId, targetCds: Guards, baseWd: string, changes: r
 		return { candidates: [], certain: false };
 	}
 	let states: { wd: string, guards: Guards }[] = [{ wd: baseWd, guards: [] }];
-	for(const c of topoOrder(relevant, runsBefore)) {
+	for(const c of topoOrder(relevant, mayReach)) {
 		const next: { wd: string, guards: Guards }[] = [];
 		for(const s of states) {
 			if(!consistent(c.cds, s.guards)) {
@@ -133,11 +143,11 @@ function collect(graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext): Worki
 	const out: WorkingDirectoryChange[] = [];
 	const byFn = new DefaultMap<NodeId, { dir: string | undefined, cds: Guards, iterated: boolean }[]>(() => []);
 	for(const [id, vertex] of graph.verticesOfType(VertexType.FunctionCall)) {
-		const spec = matchSpec(vertex.name);
-		if(spec === undefined) {
+		const parameter = directoryParameter(vertex.name, ctx.env.builtInIndex);
+		if(parameter === undefined) {
 			continue;
 		}
-		const resolved = getArgumentStringValue(ctx.config.solver.variables, graph, vertex, spec.argIdx, spec.argName, true, ctx);
+		const resolved = getArgumentStringValue(ctx.config.solver.variables, graph, vertex, parameter.index, parameter.name, true, ctx);
 		const values = resolved ? Array.from(resolved.values()).flatMap(s => Array.from(s)) : [];
 		const known = values.filter(v => v !== undefined && v !== Unknown) as string[];
 		const dir = values.length > 0 && known.length === values.length && new Set(known).size === 1 ? known[0] : undefined;
@@ -169,10 +179,10 @@ export const WorkingDirectory = {
 	/** reusable `(callId, scriptFile?) => candidate roots`, collecting the changes once for the whole graph; `pinned` when a `setwd` decides them */
 	rootsResolver(graph: DataflowGraph, cfg: ControlFlowGraph, ctx: ReadOnlyFlowrAnalyzerContext): (id: NodeId, file?: string) => { roots: readonly string[], pinned: boolean } {
 		const changes = collect(graph, ctx);
-		const runsBefore = mayRunBefore(cfg);
+		const mayReach = cfg.reachability(changes.map(c => c.id));
 		return (id, file) => {
 			const base = file ? RPath.dirname(file) : '.';
-			const roots = resolveAt(id, graph.getVertex(id)?.cds ?? [], base, changes, runsBefore).candidates;
+			const roots = resolveAt(id, graph.getVertex(id)?.cds ?? [], base, changes, mayReach).candidates;
 			return { roots, pinned: roots.length > 0 && (roots.length > 1 || roots[0] !== base) };
 		};
 	}

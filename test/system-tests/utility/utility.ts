@@ -1,7 +1,8 @@
 import { type ExecException, exec } from 'child_process';
+import { timeLimit } from '../../time-limit.mjs';
 
 /** How long a command may take, generous because the checkup jobs run alongside. */
-const DefaultTimeout = 5 * 60 * 1000;
+const DefaultTimeout = timeLimit(5 * 60 * 1000);
 
 /** the cli the global setup bundled, run directly so no test rebuilds it while another one runs it */
 export const FlowrBin = 'node dist/src/cli/flowr.min.js';

@@ -1,4 +1,3 @@
-import { sharedRegex } from '../../../util/text/regex';
 import type { DataflowGraph } from '../../../dataflow/graph/graph';
 import { isArray, uniqueArrayBy } from '../../../util/collections/arrays';
 import type {
@@ -57,7 +56,7 @@ export function promoteCallName(callName: CallNameTypes, exact = false): Promote
 	}
 	const source = typeof callName === 'string' ? callName : exact ? '^' + callName.source + '$' : callName.source;
 	let regex: RegExp | undefined;
-	return (t: BrandedIdentifier) => (regex ??= sharedRegex(source)).test(t);
+	return (t: BrandedIdentifier) => (regex ??= new RegExp(source)).test(t);
 }
 
 // when promoting queries, we convert all strings to regexes, and all string arrays to string sets
@@ -232,16 +231,27 @@ function aliasSteps(graph: DataflowGraph, id: NodeId, info: DataflowGraphVertexI
 }
 
 function isAliasStep(source: DataflowGraphVertexInfo, edge: DfEdge): boolean {
-	return !DfgVertex.isFunctionDefinition(source)
-		&& DfEdge.includesType(edge, DfgVertex.isFunctionCall(source) ? EdgeType.Returns : EdgeType.Reads | EdgeType.DefinedBy | EdgeType.DefinedByOnCall);
+	if(DfgVertex.isFunctionDefinition(source)) {
+		return false;
+	}
+	const types = DfgVertex.isFunctionCall(source)
+		? EdgeType.Returns
+		: EdgeType.Reads | EdgeType.DefinedBy | EdgeType.DefinedByOnCall;
+	return DfEdge.includesType(edge, types);
 }
 
 /** Every vertex from which {@link aliasSteps} lead to one of the `targets`, these included. */
 function aliasesOf(graph: DataflowGraph, targets: Iterable<NodeId>): ReadonlySet<NodeId> {
-	return closure(targets, target => graph.edgesTo(target).entries().filter(([source, edge]) => {
-		const info = graph.getVertex(source);
-		return info !== undefined && isAliasStep(info, edge);
-	}).map(([source]) => source));
+	return closure(targets, target => {
+		const sources: NodeId[] = [];
+		for(const [source, edge] of graph.edgesTo(target)) {
+			const info = graph.getVertex(source);
+			if(info !== undefined && isAliasStep(info, edge)) {
+				sources.push(source);
+			}
+		}
+		return sources;
+	});
 }
 
 /** The name an alias step from `id` to `target` carries: the target's, or for a call without one, the call's. */
@@ -273,7 +283,9 @@ function wantedBelow(graph: DataflowGraph, wanted: (name: string) => boolean, na
 			}
 		}
 		if(mask !== 0n) {
-			members.forEach(m => below.set(m, mask));
+			for(const m of members) {
+				below.set(m, mask);
+			}
 		}
 	});
 	for(const id of aliases) {
@@ -356,7 +368,10 @@ export async function executeCallContextQueries({ analyzer }: BasicQueryData, qu
 			patterns.push(query);
 		}
 	}
-	const queriesFor = memoize((name: BrandedIdentifier): readonly PromotedQuery[] => (byName.get(name) ?? []).concat(patterns.filter(q => q.callName(name))));
+	const queriesFor = memoize((name: BrandedIdentifier): readonly PromotedQuery[] => {
+		const exact = byName.get(name) ?? [];
+		return exact.concat(patterns.filter(q => q.callName(name)));
+	});
 	const aliasQueries = promotedQueries.filter(q => q.includeAliases);
 	/* an alias of a function needs the function used as a value somewhere, like `read.csv` in `f <- read.csv` */
 	const followAliases = aliasQueries.length > 0 && dataflow.graph.verticesOfType(VertexType.Use).some(([id]) => {

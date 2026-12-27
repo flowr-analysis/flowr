@@ -8,6 +8,7 @@ import { appliesFormal, typeNames } from './guard-knowledge';
 import { allOf } from './condition-grouping';
 import { compactRecord, nonEmpty } from '../../../util/objects';
 import { Record } from '../../../util/record';
+import { joinWithLast } from '../../../util/text/strings';
 
 /** The inclusive bounds of a number, the upper one `Infinity` if there is none; JSON turns that into `null`, so it is stated as such. */
 export type ClaimedRange = readonly [lower: number | null, upper: number | null];
@@ -779,15 +780,13 @@ export function readingOf(this: void, condition: GuardTerm, facts: GuardFactsLoo
 	return readings.every(r => r === undefined) ? undefined : alternatives.map((a, at) => readings[at] ?? GuardTerm.render(a)).join(' || ');
 }
 
-/** `a`, `a or b`, `a, b, or c`. */
-function listed(this: void, words: readonly string[]): string {
-	return words.length <= 2 ? words.join(' or ') : `${words.slice(0, -1).join(', ')}, or ${words[words.length - 1]}`;
-}
+/** words any one of which may be meant, as `a, b, or c` */
+const Alternatives = { last: ', or ', joinTwo: ' or ' } as const;
 
 /** The given types, by what they leave out if that is the shorter way of saying it. */
 function typesInWords(this: void, types: readonly string[]): string {
 	const left = typeNames(AnyType).filter(t => !types.includes(t));
-	return left.length < types.length ? `anything but ${listed(left)}` : listed(types);
+	return left.length < types.length ? `anything but ${joinWithLast(left, Alternatives)}` : joinWithLast(types, Alternatives);
 }
 
 /** `{a, b}`, or the one value itself. */
@@ -848,7 +847,7 @@ export function claimWords(this: void, claim: FormalClaim): string[] {
 		types === undefined ? '' : typesInWords(types),
 		unclassedTypes === undefined ? '' : `${typesInWords(unclassedTypes)}, unless classed`,
 		values === undefined ? '' : `one of ${values.join(', ')}${partial ? ' (or a prefix)' : ''}`,
-		classes === undefined ? '' : `class ${listed(classes)}`,
+		classes === undefined ? '' : `class ${joinWithLast(classes, Alternatives)}`,
 		...Object.entries(bounds ?? {}).filter(([measure]) => !onlyNull || measure !== 'length').map(([measure, bound]) => range(measure, bound)),
 		notNA ? 'not NA' : '',
 		callable ? 'callable' : '',

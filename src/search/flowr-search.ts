@@ -88,17 +88,9 @@ export class FlowrSearchElements<Info = NoInfo, Elements extends FlowrSearchElem
 		return this.elements;
 	}
 
-	public mutate<OutElements extends Elements>(mutator: (elements: Elements) => OutElements | Promise<OutElements>): this | Promise<this> {
-		const result = mutator(this.elements);
-		if(result instanceof Promise) {
-			return result.then(resolvedElements => {
-				this.elements = resolvedElements;
-				return this;
-			});
-		} else {
-			this.elements = result;
-			return this;
-		}
+	public mutate<OutElements extends Elements>(mutator: (elements: Elements) => OutElements): this {
+		this.elements = mutator(this.elements);
+		return this;
 	}
 
 	/**

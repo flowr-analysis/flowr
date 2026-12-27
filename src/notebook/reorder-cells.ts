@@ -35,7 +35,11 @@ export function reorderCells(rows: readonly string[], facts: readonly CellFacts[
 		const out: string[] = [];
 		const landed = new Map<CellIndex, number>();
 		const place = (from: Line, to: Line, keep: (line: Line) => boolean) => {
-			facts.forEach((f, i) => keep(f.cell.from) && f.cell.from >= from && f.cell.from <= to ? landed.set(i, out.length + f.cell.from - from) : undefined);
+			for(const [i, { cell }] of facts.entries()) {
+				if(cell.from >= from && cell.from <= to && keep(cell.from)) {
+					landed.set(i, out.length + cell.from - from);
+				}
+			}
 			out.push(...rows.slice(from - 1, to));
 		};
 		for(const [k, w] of wanted.entries()) {

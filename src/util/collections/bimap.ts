@@ -68,6 +68,7 @@ export class BiMap<K, V extends object> implements Map<K, V> {
 	}
 
 	public forEach(callbackFunction: (value: V, key: K, map: Map<K, V>) => void): void {
+		// eslint-disable-next-line no-restricted-syntax -- part of the interface of a map
 		this.k2v.forEach(callbackFunction);
 	}
 

@@ -1,6 +1,5 @@
 import { type LintingResult, LintingResultCertainty, type LintingRule, LintingRuleCertainty, type LintQuickFix, prettyPrintAt } from '../linter-format';
 import { LintingRuleTag } from '../linter-tags';
-import { Q } from '../../search/flowr-search-builder';
 import type { MergeableRecord } from '../../util/objects';
 import { SourceLocation, SourceRange } from '../../util/range';
 import { applySplit, splitForCycle } from '../../notebook/cell-split';
@@ -10,6 +9,7 @@ import { describeSymbol } from '../../notebook/cell-texts';
 import { checkOrder } from '../../notebook/cell-session';
 import { notebookCells } from '../../notebook/notebook-cells';
 import { reorderCells } from '../../notebook/reorder-cells';
+import { NoNodeSearch } from '../linter-util';
 
 /** the rule has nothing to configure */
 export type NotebookCellOrderConfig = MergeableRecord;
@@ -61,7 +61,7 @@ async function reorder(rows: readonly string[], facts: readonly CellFacts[], fil
  * as the cell runs either way, but does something else.
  */
 export const NOTEBOOK_CELL_ORDER = {
-	createSearch:        () => Q.from([]),
+	createSearch:        NoNodeSearch,
 	processSearchResult: async(_elements, _config, data) => {
 		const facts = await analyzeNotebook(data);
 		const files = data.inspectContext().files;

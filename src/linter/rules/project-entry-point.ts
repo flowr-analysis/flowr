@@ -1,6 +1,5 @@
 import { type LintingResult, LintingResultCertainty, type LintingRule, LintingRuleCertainty, prettyPrintAt } from '../linter-format';
 import { LintingRuleTag } from '../linter-tags';
-import { Q } from '../../search/flowr-search-builder';
 import type { MergeableRecord } from '../../util/objects';
 import { SourceLocation, SourceRange } from '../../util/range';
 import { join as joinPath } from 'path';
@@ -9,6 +8,7 @@ import { checkOrder } from '../../notebook/cell-session';
 import { describeLinks } from '../../notebook/cell-texts';
 import { firstWorkingOrder } from '../../notebook/order-search';
 import { projectEntry } from '../../notebook/notebook-cells';
+import { NoNodeSearch } from '../linter-util';
 
 /** the rule has nothing to configure */
 export type ProjectEntryPointConfig = MergeableRecord;
@@ -32,7 +32,7 @@ export interface ProjectEntryPointResult extends LintingResult {
  * and a file another file sources runs as part of it.
  */
 export const PROJECT_ENTRY_POINT = {
-	createSearch:        () => Q.from([]),
+	createSearch:        NoNodeSearch,
 	processSearchResult: async(_elements, _config, data) => {
 		const facts = await analyzeProject(data);
 		const hard = facts.flatMap(f => f.needs.filter(n => !n.soft));

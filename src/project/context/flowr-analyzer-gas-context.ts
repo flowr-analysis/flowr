@@ -188,7 +188,10 @@ export class FlowrAnalyzerGasContext implements WriteableFlowrAnalyzerGasContext
 		return this.observe(this.derive(undefined, this.base, true), fn);
 	}
 
-	/** Like {@link FlowrAnalyzerGasContext#withFreshGas}, but `fn` runs against the contingent in effect, with its bounds and what is already spent of it. */
+	/**
+	 * Like {@link FlowrAnalyzerGasContext#withFreshGas}, but `fn` runs against the contingent in effect,
+	 * with its bounds and what is already spent of it.
+	 */
 	public async observeGas<T>(fn: () => Promise<T>): Promise<GasOutcome<T>> {
 		const { startTime, layers } = this.activeScope();
 		return this.observe({ startTime, layers, parent: this.activeScope() }, fn);

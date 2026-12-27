@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-26, 17:25:03 UTC (v2.17.23), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-26, 20:12:47 UTC (v2.17.23), do not edit directly._
 <h2 id="Signature Query">Signature Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Inspects the signature database: packages, function signatures, source and documentation links.\
@@ -64,7 +64,7 @@ The following query types are no queries of their own. Each runs this query with
 
 <h3 id="Result">Result</h3>
 
-The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/signature-query/signature-query-format.ts#L230"><code>SignatureQueryResult</code></a>, made up of the types below (click one to see its definition):
+The query answers with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/signature-query/signature-query-format.ts#L231"><code>SignatureQueryResult</code></a>, made up of the types below (click one to see its definition):
 
 ```mermaid
 classDiagram
@@ -88,7 +88,7 @@ class SignatureQueryResult{
     suggestions?#58; string#91;#93;
     builtInSuggestions?#58; string#91;#93;
 }
-click SignatureQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/signature-query/signature-query-format.ts#L230" ""
+click SignatureQueryResult href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/signature-query/signature-query-format.ts#L231" ""
 class FunctionOrigins{
     name#58; string
     packages#58; FunctionInfoPackageHit#91;#93;
@@ -100,14 +100,14 @@ class SignatureDatabaseView{
     version#58; number
     date#58; string
 }
-click SignatureDatabaseView href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/signature-query/signature-query-format.ts#L224" "metadata of one loaded signature database"
+click SignatureDatabaseView href "https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/signature-query/signature-query-format.ts#L225" "metadata of one loaded signature database"
 class ShardStatus{
     id#58; string
     compressed#58; boolean
     accessed#58; boolean
     unpacked#58; boolean
 }
-click ShardStatus href "https://github.com/flowr-analysis/flowr/tree/main/src/project/sigdb/reader.ts#L185" "the on#45;demand load state of one shard of a #60;code#62;SigDatabaseSet#60;/code#62;"
+click ShardStatus href "https://github.com/flowr-analysis/flowr/tree/main/src/project/sigdb/reader.ts#L188" "the on#45;demand load state of one shard of a #60;code#62;SigDatabaseSet#60;/code#62;"
 SignatureQueryResult --> FunctionOrigins : origins?
 SignatureQueryResult --> SignatureDatabaseView : databases
 SignatureQueryResult --> ShardStatus : shards?
@@ -129,7 +129,7 @@ x <- 1
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **signature** (134 ms)\
+Query: **signature** (76 ms)\
 &nbsp;&nbsp;&nbsp;╰ **stats**::**sd** v4.5.3\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **sd**(_x_, _na.rm_ = _FALSE_)\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ _contracts of R 4.6.1, updated 2026-11-17_\
@@ -168,7 +168,7 @@ x <- 1
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **signature** (6 ms)\
+Query: **signature** (7 ms)\
 &nbsp;&nbsp;&nbsp;╰ **34369** packages across 5 sources\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ **2958** names come from flowR's built-in configuration _(the [flowR built-in] fallback, answered even when no database records them)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;╰ current v2_ (2026-07-19)_\
@@ -205,7 +205,7 @@ x <- 1
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **signature** (287 ms)\
+Query: **signature** (89 ms)\
 &nbsp;&nbsp;&nbsp;╰ **base** _(x, pos, envir, mode, inherits)_ _(R/get.R:26)_\
 &nbsp;&nbsp;&nbsp;╰ **config** _(value, config, file, use_parent)_ _(R/get.R:43)_\
 &nbsp;&nbsp;&nbsp;╰ **BiocGenerics** _(R/get.R:-1)_\

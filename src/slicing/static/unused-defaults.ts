@@ -60,7 +60,9 @@ export class UnusedDefaults {
 		this.graph = graph;
 		this.idMap = idMap;
 		this.ctx = ctx;
-		opened.forEach(fn => this.defaults.set(fn, []));
+		for(const fn of opened) {
+			this.defaults.set(fn, []);
+		}
 		this.reflects = new ReachSummaries(
 			fn => this.callsOf(fn).flatMap(([call]) => Dataflow.calleeIdsOf(graph, call)),
 			fn => this.callsOf(fn).some(([, vertex]) => this.worksWithCode(vertex)),

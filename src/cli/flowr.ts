@@ -171,7 +171,9 @@ function hookSignalHandlers(engines: { engines: KnownEngines; default: keyof Kno
 		if(options.execute === undefined) {
 			console.log(`\n${italic('Exiting...')}`);
 		}
-		Object.values(engines.engines).forEach(e => e?.close());
+		for(const e of Object.values(engines.engines)) {
+			e?.close();
+		}
 		exitSafe(0);
 	}
 

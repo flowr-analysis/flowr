@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-26, 07:26:13 UTC (v2.17.23), do not edit directly._
+_<span title="an overview of flowR's query API">Generated</span> from '[wiki-query.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-query.ts "src/documentation/wiki-query.ts")' on 2026-12-26, 20:12:47 UTC (v2.17.23), do not edit directly._
 <h2 id="Dependencies Query">Dependencies Query&emsp;<sup>[<a href="https://github.com/flowr-analysis/flowr/wiki/Query-API">overview</a>]</sup></h2>
 
 Returns all direct dependencies (in- and outputs) of a given R script\
@@ -67,7 +67,7 @@ print("hello world!")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **dependencies** (13 ms)\
+Query: **dependencies** (29 ms)\
 &nbsp;&nbsp;&nbsp;**Libraries** _(2)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**bar** _via loadNamespace_ _(node 8)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**better** _via ::_ _(node 32)_\
@@ -133,7 +133,7 @@ The `transform` category holds every built-in labeled `SemanticCallTag.Transform
 
 _Results (prettified and summarized):_
 
-Query: **dependencies** (7 ms)\
+Query: **dependencies** (28 ms)\
 &nbsp;&nbsp;&nbsp;**Visualizations** _(3)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_<unresolved>_ _via ggplot_ _(node 38)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_<unresolved>_ _via geom_point_ _(node 40, linked 38)_\
@@ -149,7 +149,7 @@ The analysis ran (including parsing and normalization and the query) within the 
 The JSON contains the ids of the nodes in question (see the [Interface](https://github.com/flowr-analysis/flowr/wiki/Interface) wiki page).
 
 ```json
-{"dependencies":{".meta":{},"library":[],"remote":[],"source":[],"read":[],"write":[],"visualize":[{"nodeId":38,"functionName":["ggplot","ggplot2",false],"inputVariables":["small"],"assignedTo":"p","parts":[40,45],"title":"Small"},{"nodeId":40,"functionName":["geom_point","ggplot2",false],"linkedIds":[38],"assignedTo":"p","inputVariables":["small"]},{"nodeId":45,"functionName":["ggtitle","ggplot2",false],"linkedIds":[38],"assignedTo":"p","inputVariables":["small"]}],"transform":[{"nodeId":16,"functionName":["filter","dplyr",false],"inputVariables":["measurements"]},{"nodeId":24,"functionName":["select","dplyr",false],"inputVariables":["measurements"],"assignedTo":"small"}],"test":[],"statistics":[],"interactive":[]},".meta":{}}
+{"dependencies":{".meta":{},"library":[],"remote":[],"source":[],"read":[],"write":[],"visualize":[{"nodeId":38,"functionName":["ggplot","ggplot2",false],"inputVariables":["small"],"assignedTo":"p","parts":[40,45],"title":"Small","savedTo":"small.png"},{"nodeId":40,"functionName":["geom_point","ggplot2",false],"linkedIds":[38],"assignedTo":"p","inputVariables":["small"]},{"nodeId":45,"functionName":["ggtitle","ggplot2",false],"linkedIds":[38],"assignedTo":"p","inputVariables":["small"]}],"transform":[{"nodeId":16,"functionName":["filter","dplyr",false],"inputVariables":["measurements"]},{"nodeId":24,"functionName":["select","dplyr",false],"inputVariables":["measurements"],"assignedTo":"small"}],"test":[],"statistics":[],"interactive":[]},".meta":{}}
 ```
 
 </details>
@@ -258,7 +258,7 @@ read.csv("data.csv")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **dependencies** (14 ms)\
+Query: **dependencies** (2 ms)\
 &nbsp;&nbsp;&nbsp;**Libraries** _(1)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**dplyr** _1.2.1_ _via library_ _(node 3)_\
 &nbsp;&nbsp;&nbsp;**Read Data** _(1)_\
@@ -320,7 +320,7 @@ library(ggplot2)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **dependencies** (1 ms)\
+Query: **dependencies** (0 ms)\
 &nbsp;&nbsp;&nbsp;**Libraries** _(1)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**dplyr** _1.2.1_ _via load_pkg_ _(node 6)_
 
@@ -350,7 +350,7 @@ Sys.time()
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **dependencies** (1 ms)\
+Query: **dependencies** (2 ms)\
 &nbsp;&nbsp;&nbsp;**Clock** _(1)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**now** _via Sys.time_ _(node 1)_
 
@@ -378,7 +378,7 @@ sd(1:3)
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **dependencies** (1 ms)\
+Query: **dependencies** (0 ms)\
 &nbsp;&nbsp;&nbsp;**Libraries** _(2)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**base** _always attached by R_ _(used at 3)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**stats** _attached by R at startup_ _(used at 5)_
@@ -408,7 +408,7 @@ write.csv(d, "out.csv")
 
  <details> <summary style="color:gray">Show Results</summary>
 
-Query: **dependencies** (20 ms)\
+Query: **dependencies** (18 ms)\
 &nbsp;&nbsp;&nbsp;**Read Data** _(1)_\
 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;**in.csv** _via read.csv_ _(node 4)_\
 &nbsp;&nbsp;&nbsp;**Outputs** _(1)_\
@@ -429,6 +429,6 @@ Query: **dependencies** (20 ms)\
 
 <summary style="color:gray">Implementation Details</summary>
 
-The Dependencies Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dependencies-query/dependencies-query-executor.ts#L39"><code><span title="Executes a dependencies query.">executeDependenciesQuery</span></code></a>.
+The Dependencies Query is executed by <a href="https://github.com/flowr-analysis/flowr/tree/main/src/queries/catalog/dependencies-query/dependencies-query-executor.ts#L52"><code><span title="Executes a dependencies query.">executeDependenciesQuery</span></code></a>.
 
 </details>

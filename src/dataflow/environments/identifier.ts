@@ -1,4 +1,4 @@
-import { sharedRegex } from '../../util/text/regex';
+import { Bits } from '../../util/bits';
 import type { AmbientStateName } from './ambient-state-name';
 import type { AttachedBuiltIn, BuiltInIdentifierConstant, BuiltInIdentifierDefinition } from './built-in';
 import type { Accessor } from '../../util/accessor';
@@ -138,7 +138,7 @@ export const Identifier = {
 	/** Helper to create a regular expression that matches against an array of {@link Identifier} values. */
 	regex(this: void, ...identifiers: readonly Identifier[]): RegExp {
 		// if the passed identifier is not namespaced, we match against *any* namespace. if it is namespaced, we match against the correct namespace or no namespace
-		return sharedRegex(`^(${identifiers.map(i => {
+		return new RegExp(`^(${identifiers.map(i => {
 			const namespace = Identifier.getNamespace(i);
 			return `(${namespace === undefined ? '.+' : escapeRegex(namespace)}:::?)?${escapeRegex(Identifier.getName(i))}`;
 		}).join('|')})$`);
@@ -313,7 +313,7 @@ export const ReferenceTypeReverseMapping = new Map<ReferenceType, string>(Object
 
 /** Check if the reference types have an overlapping type! */
 export function isReferenceType(t: ReferenceType, target: ReferenceType): boolean {
-	return (t & target) !== 0;
+	return Bits.any(t, target);
 }
 
 /** Describes all types of reference (definitions) that can appear within a graph (i.e., that are not built-in like the default definition for the assignment operator `<-`). */

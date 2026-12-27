@@ -29,10 +29,21 @@ function elementOf(id: NodeId, idMap: AstIdMap<ParentInformation>): FlowrSearchE
 
 export interface EnrichmentData<ElementContent extends MergeableRecord, ElementArguments = undefined, SearchContent extends MergeableRecord = never, SearchArguments = ElementArguments> {
 	/** A function that is applied to each element of the search to enrich it with additional data. */
-	readonly enrichElement?: (element: FlowrSearchElement<ParentInformation>, search: FlowrSearchElements<ParentInformation>, analyzer: ReadonlyFlowrAnalysisProvider, args: ElementArguments | undefined, previousValue: ElementContent | undefined) => AsyncOrSync<ElementContent>
-	readonly enrichSearch?:  (search: FlowrSearchElements<ParentInformation>, data: ReadonlyFlowrAnalysisProvider, args: SearchArguments | undefined, previousValue: SearchContent | undefined) => AsyncOrSync<SearchContent>
+	readonly enrichElement?: (
+		element:       FlowrSearchElement<ParentInformation>,
+		search:        FlowrSearchElements<ParentInformation>,
+		analyzer:      ReadonlyFlowrAnalysisProvider,
+		args:          ElementArguments | undefined,
+		previousValue: ElementContent | undefined
+	) => ElementContent
+	readonly enrichSearch?: (
+		search:        FlowrSearchElements<ParentInformation>,
+		data:          ReadonlyFlowrAnalysisProvider,
+		args:          SearchArguments | undefined,
+		previousValue: SearchContent | undefined
+	) => AsyncOrSync<SearchContent>
 	/** The mapping function used by the {@link Mapper.Enrichment} mapper. */
-	readonly mapper?:        (content: ElementContent) => FlowrSearchElement<ParentInformation>[]
+	readonly mapper?: (content: ElementContent) => FlowrSearchElement<ParentInformation>[]
 }
 export type EnrichmentElementContent<E extends Enrichment> = typeof Enrichments[E] extends EnrichmentData<infer EC, infer _EA, infer _SC, infer _SA> ? EC : never;
 export type EnrichmentElementArguments<E extends Enrichment> = typeof Enrichments[E] extends EnrichmentData<infer _EC, infer EA, infer _SC, infer _SA> ? EA : never;
@@ -125,7 +136,10 @@ export interface RoxygenSearchContent extends MergeableRecord {
 export interface QueryDataElementContent extends MergeableRecord {
 	/** The name of the query that this element originated from. To get each query's data, see {@link QueryDataSearchContent}. */
 	query:    Query['type']
-	/** What the query says about this node, e.g., `entries.dependencies.read` for the files read here (if the query {@link SupportedQuery#entriesByNode|tells}). */
+	/**
+	 * What the query says about this node, e.g., `entries.dependencies.read` for the files read here
+	 * (if the query {@link SupportedQuery#entriesByNode|tells}).
+	 */
 	entries?: Partial<QueryEntries>
 }
 export interface QueryDataSearchContent extends MergeableRecord {
@@ -363,16 +377,16 @@ export function enrichmentContent<E extends Enrichment>(e: FlowrSearchElement<Pa
 
 /**
  * Enriches every element of the search, for which {@link FlowrSearchElements.enrich|the search itself} has to be enriched already.
- * This only waits if the enrichment of an element does.
+ * Whatever has to be awaited belongs to the latter, so that elements are never waited for one by one.
  * @param argsOf - The arguments of the enrichment for a given element.
  */
 export function enrichElements<E extends Enrichment>(
 	search: FlowrSearchElements<ParentInformation>, analyzer: ReadonlyFlowrAnalysisProvider, enrichment: E,
 	argsOf: (e: FlowrSearchElement<ParentInformation>) => EnrichmentElementArguments<E> | undefined
-): AsyncOrSync<FlowrSearchElements<ParentInformation>> {
+): FlowrSearchElements<ParentInformation> {
 	const { enrichElement } = getEnrichment(enrichment);
-	const contents: AsyncOrSync<unknown>[] = search.getElements().map(e => enrichElement?.(e, search, analyzer, argsOf(e), e.enrichments?.[enrichment]));
-	const attach = (resolved: readonly unknown[]) => search.mutate(elements => elements.map((e, i) =>
-		({ ...e, enrichments: { ...e.enrichments, [enrichment]: resolved[i] } })));
-	return contents.some(c => c instanceof Promise) ? Promise.all(contents).then(attach) : attach(contents);
+	return search.mutate(elements => elements.map(e => {
+		const content = enrichElement?.(e, search, analyzer, argsOf(e), e.enrichments?.[enrichment]);
+		return { ...e, enrichments: { ...e.enrichments, [enrichment]: content } };
+	}));
 }

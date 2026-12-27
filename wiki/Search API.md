@@ -1,4 +1,4 @@
-_<span title="an overview of flowR's search API">Generated</span> from '[wiki-search.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-search.ts "src/documentation/wiki-search.ts")' on 2026-12-26, 07:26:13 UTC (v2.17.23, R v4.6.2), do not edit directly._
+_<span title="an overview of flowR's search API">Generated</span> from '[wiki-search.ts](https://github.com/flowr-analysis/flowr/tree/main/src/documentation/wiki-search.ts "src/documentation/wiki-search.ts")' on 2026-12-26, 20:12:47 UTC (v2.17.23, R v4.6.2), do not edit directly._
 
 This page briefly summarizes flowR's search API which provides a set of functions to search for nodes in the [Dataflow Graph](https://github.com/flowr-analysis/flowr/wiki/Dataflow-Graph) and the
 [Normalized AST](https://github.com/flowr-analysis/flowr/wiki/Normalized-AST) of a given R code (the search will always consider both, with respect to your search query).
@@ -261,7 +261,8 @@ The one exception are regular expressions in the arguments of a filter, which re
 
 ## Composing Filters and Enrichments
 
-A filter is a vertex type, a node type, or one of the named filters below. Combine them with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-filters.ts#L204"><code>FlowrFilterCombinator</code></a> (`F.and`, `F.or`, `F.xor`, and `F.not`).
+A filter is a vertex type, a node type, or one of the named filters below.
+Combine them with <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-filters.ts#L207"><code>FlowrFilterCombinator</code></a> (`F.and`, `F.or`, `F.xor`, and `F.not`).
 
 For example, these are all calls of `stop` that are part of a function:
 
@@ -383,7 +384,8 @@ end
 
 </details>
 
-An enrichment attaches further information to all elements at once. `.with` keeps the elements, `.to` continues with the nodes the enrichment found.
+An enrichment attaches further information to all elements at once.
+`.with` keeps the elements, `.to` continues with the nodes the enrichment found.
 This continues with the functions that are called:
 
 ```ts
@@ -612,5 +614,6 @@ Every search (and consequently the search pipeline) works with an array of <a hr
 Hence, even operations such as `.first` or `.last` return an array of elements (albeit with a single or no element).
 The search API does its best to stay typesafe wrt. to the return type and the transformers in use. 
 In addition, it offers optimizer passes to optimize the search pipeline before execution.
-A search never has to know of them, they do not change what it finds, and the config options `optimize.simplifySearches` and `optimize.filterEarly` turn them off.
+A search never has to know of them, they do not change what it finds,
+and the config options `optimize.simplifySearches` and `optimize.filterEarly` turn them off.
 They are executed with `.build` which may happen automatically, whenever you want to run a search using <a href="https://github.com/flowr-analysis/flowr/tree/main/src/search/flowr-search-executor.ts#L24"><code><span title="Run a search with the given search query and data.">runSearch</span></code></a>.

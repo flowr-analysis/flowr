@@ -71,7 +71,11 @@ class AccessCollector {
 
 	/** what a cell reads for needs alone does not count where it reads it for more */
 	public finish(): SessionAccess {
-		this.otherwise.forEach((cells, key) => cells.forEach(i => this.byNeeds.get(key)?.delete(i)));
+		for(const [key, cells] of this.otherwise) {
+			for(const i of cells) {
+				this.byNeeds.get(key)?.delete(i);
+			}
+		}
 		return this;
 	}
 }
@@ -91,16 +95,22 @@ export function sessionAccess(facts: readonly CellFacts[]): SessionAccess | unde
 	const clearing: CellIndex[] = [];
 	for(const [i, f] of facts.entries()) {
 		if(f.cell.runner === CellRunner.Knitr) {
-			KnitSkips.forEach(s => access.read(i, s));
+			for(const s of KnitSkips) {
+				access.read(i, s);
+			}
 		}
 		if(RunnerFreshState[f.cell.runner ?? CellRunner.Session].length > 0) {
-			KeptStates.forEach(s => access.read(i, s));
+			for(const s of KeptStates) {
+				access.read(i, s);
+			}
 		}
 		const needs = [...f.needs, ...f.lacks, ...f.bans ?? []];
 		const partly = needs.some(n => n.of !== undefined) || f.effects.some(e => e.of !== undefined || 'fns' in e && e.fns?.some(h => h.of !== undefined));
 		for(const need of needs.filter(n => partly || n.soft !== true)) {
 			for(const want of [...need.anyOf, ...need.unless ?? []]) {
-				wantedSymbols(want).forEach(s => access.readFor(i, s, need));
+				for(const s of wantedSymbols(want)) {
+					access.readFor(i, s, need);
+				}
 			}
 		}
 		for(const e of f.effects) {
@@ -128,13 +138,15 @@ export function sessionAccess(facts: readonly CellFacts[]): SessionAccess | unde
 	for(const key of access.readers.keys()) {
 		const symbol = access.symbols.get(key) as KeySymbol;
 		if(symbol.resource === CellResource.Variable) {
-			clearing.forEach(i => access.write(i, symbol));
+			for(const i of clearing) {
+				access.write(i, symbol);
+			}
 		} else if(symbol.resource === CellResource.State) {
-			facts.forEach((f, i) => {
+			for(const [i, f] of facts.entries()) {
 				if(freshStateOf(f.cell.runner, symbol.name) !== undefined) {
 					access.write(i, symbol);
 				}
-			});
+			}
 		}
 	}
 	return access.finish();
@@ -339,11 +351,11 @@ class StateCounter {
 				continue;
 			}
 			/* a cell reading the key only for needs met for good is no longer tied by it */
-			tie.byNeeds?.forEach((needs, i) => {
+			for(const [i, needs] of tie.byNeeds ?? []) {
 				if((read & cellBit(i)) !== 0n && needs.every(metNow)) {
 					read &= ~cellBit(i);
 				}
-			});
+			}
 			if(read !== 0n) {
 				let part = read | written;
 				let apart = 0;
@@ -659,14 +671,27 @@ export function boundOrders(facts: readonly CellFacts[], runs: RunsPerCell | Cel
 	}
 	/* the connected parts of the precedences run interleaved in any way: the multinomial of their sizes times the orders of each */
 	const connected = new UnionFind(facts.length);
-	before.forEach((ps, j) => ps.forEach(p => connected.join(p, j)));
+	for(const [j, ps] of before.entries()) {
+		for(const p of ps) {
+			connected.join(p, j);
+		}
+	}
 	const parts = connected.groups();
 	/* a cycle: some cell never has all cells it runs after run before it */
 	const indegree = before.map(ps => ps.length), queue = indegree.flatMap((d, i) => d === 0 ? [i] : []);
 	const follows: CellIndex[][] = facts.map(() => []);
-	before.forEach((ps, j) => ps.forEach(p => follows[p].push(j)));
+	for(const [j, ps] of before.entries()) {
+		for(const p of ps) {
+			follows[p].push(j);
+		}
+	}
 	for(let k = 0; k < queue.length; k++) {
-		follows[queue[k]].forEach(j => --indegree[j] === 0 ? queue.push(j) : undefined);
+		for(const j of follows[queue[k]]) {
+			indegree[j]--;
+			if(indegree[j] === 0) {
+				queue.push(j);
+			}
+		}
 	}
 	if(queue.length < facts.length) {
 		return { log10: -Infinity, exact: true };

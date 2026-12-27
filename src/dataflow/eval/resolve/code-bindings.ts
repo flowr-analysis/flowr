@@ -127,7 +127,9 @@ function codeBindings(idMap: AstIdMap, ctx: ReadOnlyFlowrAnalyzerContext): Reado
 				bind(RAccess.is(target) ? nameOf(target.access[0] === EmptyArgument ? undefined : target.access[0]?.value) : undefined, undefined, true);
 			}
 		} else if(RFunctionDefinition.is(node) || RForLoop.is(node)) {
-			(RForLoop.is(node) ? [node.variable] : node.parameters.map(p => p.name)).forEach(v => bind(nameOf(v)));
+			for(const v of (RForLoop.is(node) ? [node.variable] : node.parameters.map(p => p.name))) {
+				bind(nameOf(v));
+			}
 		} else if(RFunctionCall.isNamed(node)) {
 			const called = String(Identifier.getName(node.functionName.content));
 			const kind = binderKind(called, ctx);

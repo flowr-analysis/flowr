@@ -126,7 +126,9 @@ function assignedNames(graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext):
 		if(found.length === 0 || found.some(str => str === undefined || str === UnknownValue)) {
 			return undefined;
 		}
-		found.forEach(str => names.add(str as BrandedIdentifier));
+		for(const str of found) {
+			names.add(str as BrandedIdentifier);
+		}
 	}
 	return names;
 }

@@ -1,7 +1,8 @@
 import { RNode } from '../../../r-bridge/lang-4.x/ast/model/model';
+import type { ParentInformation } from '../../../r-bridge/lang-4.x/ast/model/processing/decorate';
+import { AmbientPart, AmbientVerb } from '../../../dataflow/environments/ambient-effect';
 import { LintingResultCertainty, type LintingRule, LintingRuleCertainty } from '../../linter-format';
 import type { MergeableRecord } from '../../../util/objects';
-import { Q } from '../../../search/flowr-search-builder';
 import { LintingRuleTag } from '../../linter-tags';
 import { SourceLocation } from '../../../util/range';
 import { RFunctionCall } from '../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
@@ -19,6 +20,8 @@ import { type packageInfo, DependencyFields, firstErrorRow, projectNodes } from 
 import type { PackageFiles } from './package-files';
 import { rdExamples } from './package-code';
 import { type FileResult, fileFindings, onPackageFiles, prettyPrintKindInFile } from './file-checks';
+import { NoNodeSearch } from '../../linter-util';
+import { commaList } from '../../../util/text/strings';
 
 /** what is wrong with an Rd page or the manual, named after the part of `R CMD check` that finds it */
 export type RdFilesKind = 'rd-syntax' | 'rd-unknown-macro' | 'rd-structure' | 'rd-empty-section' | 'rd-encoding' | 'rd-markup' | 'rd-lost-braces'
@@ -150,7 +153,11 @@ class RdChecker {
 		return this.settings.macros.has(name) || this.settings.lenient;
 	}
 
-	private readonly contentOf: Handler = (m, tag) => m.args.forEach(a => this.content(a, m.name, tag));
+	private readonly contentOf: Handler = (m, tag) => {
+		for(const a of m.args) {
+			this.content(a, m.name, tag);
+		}
+	};
 	private readonly withText = (h: Handler): Handler => (m, tag) => {
 		h(m, tag);
 		this.hasText = true;
@@ -160,10 +167,15 @@ class RdChecker {
 	/** what a macro in text does: `early` before the macros the package defines, `late` after them */
 	private readonly blocks = {
 		early: table<Handler>({
-			[PlainContent]:                   this.contentOf,
-			'code preformatted':              m => this.code(arg(m, 0), m.name),
-			[LinkMacros]:                     m => this.link(m),
-			email:                            this.withText(m => [unescape(plain(arg(m, 0))).trim()].filter(a => a !== '' && !EmailPattern.test(a)).forEach(a => this.warn(m.at, 7, 'rd-markup', `Invalid email address: ${a}`))),
+			[PlainContent]:      this.contentOf,
+			'code preformatted': m => this.code(arg(m, 0), m.name),
+			[LinkMacros]:        m => this.link(m),
+			email:               this.withText(m => {
+				const address = unescape(plain(arg(m, 0))).trim();
+				if(address !== '' && !EmailPattern.test(address)) {
+					this.warn(m.at, 7, 'rd-markup', `Invalid email address: ${address}`);
+				}
+			}),
 			url:                              this.withText(m => this.url(m)),
 			'cr newcommand renewcommand out': () => undefined
 		}),
@@ -187,11 +199,13 @@ class RdChecker {
 			tabular:     m => this.tabular(m),
 			subsection:  this.withText(m => this.section(m, false)),
 			'if ifelse': (m, tag) => {
-				const formats = plain(arg(m, 0)).split(',').map(s => s.trim()).filter(f => f !== '' && !IfFormats.has(f));
+				const formats = commaList(plain(arg(m, 0))).filter(f => !IfFormats.has(f));
 				if(formats.length > 0) {
 					this.warn(m.at, 7, 'rd-markup', `Unrecognized format: ${formats.join(' ')}`);
 				}
-				m.args.slice(1).forEach(a => this.content(a, m.name, tag));
+				for(const a of m.args.slice(1)) {
+					this.content(a, m.name, tag);
+				}
 			},
 			href: (m, tag) => {
 				this.url(m);
@@ -208,8 +222,20 @@ class RdChecker {
 		late:  table<Handler>({
 			ldots:                      this.withText(m => this.warn(m.at, -3, 'rd-markup', 'Tag \\ldots is invalid in a code block')),
 			[LinkMacros]:               m => this.link(m),
-			'method S3method S4method': (m, tag) => tag === 'usage' ? m.args.forEach(a => this.content(a, m.name, tag)) : this.warn(m.at, 7, 'rd-markup', `Tag \\${m.name} is only valid in \\usage`),
-			[ExampleWrappers]:          (m, tag) => tag === 'examples' ? this.code(arg(m, 0), tag) : this.warn(m.at, 7, 'rd-markup', `Tag \\${m.name} is only valid in \\examples`)
+			'method S3method S4method': (m, tag) => {
+				if(tag === 'usage') {
+					this.contentOf(m, tag);
+				} else {
+					this.warn(m.at, 7, 'rd-markup', `Tag \\${m.name} is only valid in \\usage`);
+				}
+			},
+			[ExampleWrappers]: (m, tag) => {
+				if(tag === 'examples') {
+					this.code(arg(m, 0), tag);
+				} else {
+					this.warn(m.at, 7, 'rd-markup', `Tag \\${m.name} is only valid in \\examples`);
+				}
+			}
 		}),
 		fallback: this.withText((m, tag) => this.warn(m.at, 7, 'rd-markup', `Tag \\${m.name} is invalid in a \\${tag} block`))
 	};
@@ -219,18 +245,26 @@ class RdChecker {
 	}
 
 	public sections(nodes: readonly RdNode[]): { readonly name?: string, readonly nameAt: number, readonly docType: string } {
-		nodes.filter(n => n.type === 'text' && /\S/.test(n.text)).forEach(n => this.warn(n.at, Always, 'rd-structure', 'All text must be in a section'));
+		for(const n of nodes.filter(n => n.type === 'text' && /\S/.test(n.text))) {
+			this.warn(n.at, Always, 'rd-structure', 'All text must be in a section');
+		}
 		const macros = nodes.filter(isMacro);
 		const named = (name: string) => macros.filter(m => m.name === name);
 		const structure = (m: RdMacroUse | undefined, text: string) => m && this.warn(m.at, Always, 'rd-structure', text);
 		structure(named('Rdversion')[1], 'Only one \\Rdversion declaration is allowed');
-		macros.filter(m => !SectionNames.has(m.name) && !ExtraSections.has(m.name) && !this.known(m.name)).forEach(m => structure(m, `unexpected macro '\\${m.name}'`));
+		for(const m of macros.filter(m => !SectionNames.has(m.name) && !ExtraSections.has(m.name) && !this.known(m.name))) {
+			structure(m, `unexpected macro '\\${m.name}'`);
+		}
 		structure(named('docType')[1], 'Multiple \\docType sections are not supported');
 		const docTypes = named('docType').map(d => [d, plain(arg(d, 0)).trim()] as const);
-		docTypes.filter(([, t]) => !DocTypes.has(t)).forEach(([d, t]) => structure(d, `docType '${t}' is unrecognized`));
+		for(const [d, t] of docTypes.filter(([, t]) => !DocTypes.has(t))) {
+			structure(d, `docType '${t}' is unrecognized`);
+		}
 		const docType = docTypes[0]?.[1] ?? '';
 		const dropped = new Set(UniqueSections.flatMap(tag => named(tag).slice(1)));
-		dropped.forEach(m => structure(m, `Only one \\${m.name} section is allowed: the first will be used`));
+		for(const m of dropped) {
+			structure(m, `Only one \\${m.name} section is allowed: the first will be used`);
+		}
 		this.defEnc ||= named('encoding').length > 0;
 		const [names, titles] = [named('name'), named('title')];
 		if(names.length !== 1 || titles.length !== 1) {
@@ -243,8 +277,12 @@ class RdChecker {
 			structure(nameMacro, '\\name must only contain simple text');
 			return { nameAt: nameMacro.at, docType };
 		}
-		NameRules.filter(r => r.test.test(name)).forEach(r => this.warn(nameMacro.at, r.level, 'rd-markup', r.text));
-		macros.filter(m => SectionNames.has(m.name) && !dropped.has(m)).forEach(m => this.section(m, true));
+		for(const r of NameRules.filter(r => r.test.test(name))) {
+			this.warn(nameMacro.at, r.level, 'rd-markup', r.text);
+		}
+		for(const m of macros.filter(m => SectionNames.has(m.name) && !dropped.has(m))) {
+			this.section(m, true);
+		}
 		return { name, nameAt: nameMacro.at, docType };
 	}
 
@@ -288,7 +326,7 @@ class RdChecker {
 
 	/** walks text; `cell` takes the macros of a table row first, and makes even blank groups lost braces */
 	private content(nodes: readonly RdNode[], blocktag: string, sectionTag: string, cell?: (m: RdMacroUse) => boolean): void {
-		nodes.forEach((n, i) => {
+		for(const [i, n] of nodes.entries()) {
 			if(n.type === 'text') {
 				this.text(n);
 			} else if(n.type === 'group') {
@@ -297,16 +335,18 @@ class RdChecker {
 				}
 				this.content(n.children, blocktag, sectionTag);
 			} else if(cell?.(n)) {
-				return;
+				continue;
 			} else if(n.name === 'item') {
 				if(ItemModes.get(blocktag) === 'tt' && arg(n, 0).every(l => l.type === 'text' && !/\S/.test(l.text))) {
 					this.warn(n.at, 5, 'rd-markup', `\\item in \\${blocktag} must have non-empty label`);
 				}
-				n.args.forEach(a => this.content(a, 'item', sectionTag));
+				for(const a of n.args) {
+					this.content(a, 'item', sectionTag);
+				}
 			} else {
 				this.dispatch(n, sectionTag, this.blocks, this.inline);
 			}
-		});
+		}
 	}
 
 	private lostBraces(group: RdGroup, pre: readonly RdNode[], blocktag: string, sectionTag: string): void {
@@ -434,7 +474,9 @@ function contents(p: Page, { config }: Env): Finding[] {
 	}
 	const args = items(section(p, 'arguments')).filter(i => i.args.length === 2);
 	for(const item of internal ? [] : args.filter(i => isBlank(i.args[1]) && !isBlank(i.args[0]))) {
-		plain(item.args[0]).split(',').map(s => s.trim()).filter(a => a !== '').forEach(a => add('rd-undocumented-argument', line(item), `Argument items with no description in Rd file '${p.base}': '${a}'`));
+		for(const a of commaList(plain(item.args[0]))) {
+			add('rd-undocumented-argument', line(item), `Argument items with no description in Rd file '${p.base}': '${a}'`);
+		}
 	}
 	const boilerplate = (l: number, what: string) => add('rd-boilerplate', l, `Auto-generated content requiring editing in Rd file '${p.base}': ${what}`);
 	for(const [name, test] of Boilerplate) {
@@ -449,7 +491,9 @@ function contents(p: Page, { config }: Env): Finding[] {
 			boilerplate(line(item), `\\arguments: ${label}`);
 		}
 	}
-	p.keywords.filter(k => BoilerplateKeywords.includes(k.keyword)).forEach(k => boilerplate(k.line, `\\keyword: ${k.keyword}`));
+	for(const k of p.keywords.filter(k => BoilerplateKeywords.includes(k.keyword))) {
+		boilerplate(k.line, `\\keyword: ${k.keyword}`);
+	}
 	const usage = section(p, 'usage');
 	if(config.requireValue && !internal && p.docType === '' && !hasKeyword(p, ['aplot', 'hplot', 'device', 'dynamic']) && usage !== undefined
 		&& !isBlank(arg(usage, 0)) && section(p, 'value') === undefined && !deparse(arg(usage, 0)).includes('\\special')) {
@@ -472,16 +516,18 @@ function lineWidths(p: Page, { config }: Env): Finding[] {
 function bibentries(p: Page): Finding[] {
 	const events: { name: string, keys: string[], line: number }[] = [];
 	function visit(nodes: readonly RdNode[]): void {
-		nodes.forEach(n => {
+		for(const n of nodes) {
 			if(n.type === 'group') {
 				visit(n.children);
 			} else if(isMacro(n)) {
 				if(n.name.startsWith('bibci') || n.name === 'bibshow') {
-					events.push({ name: n.name, keys: plain(arg(n, 0)).split(',').map(k => k.trim()).filter(k => k !== ''), line: p.scan.lineOf(n.at) });
+					events.push({ name: n.name, keys: commaList(plain(arg(n, 0))), line: p.scan.lineOf(n.at) });
 				}
-				n.args.forEach(visit);
+				for(const item of n.args) {
+					visit(item);
+				}
 			}
-		});
+		}
 	}
 	visit(p.scan.nodes);
 	let [cited, cache, shown, first] = [[] as string[], [] as string[], [] as string[], 0];
@@ -502,21 +548,27 @@ function bibentries(p: Page): Finding[] {
 function s3Names(p: Page, { methods }: Env): Finding[] {
 	const found: Finding[] = [];
 	function visit(nodes: readonly RdNode[]): void {
-		nodes.forEach(n => {
+		for(const n of nodes) {
 			const call = n.type === 'text' ? /^\s*([A-Za-z.][A-Za-z0-9._]*)\s*\(/.exec(n.text)?.[1] : undefined;
 			if(call !== undefined && methods.has(call)) {
 				found.push(['rd-s3-method-name', p.scan.lineOf(n.at), `S3 methods shown with full name in Rd file '${p.base}': '${call}'`]);
 			}
 			visit(n.type === 'group' ? n.children : isMacro(n) && ExampleWrappers.includes(n.name) ? arg(n, 0) : []);
-		});
+		}
 	}
 	visit(section(p, 'usage')?.args[0] ?? []);
 	return found;
 }
 
-/** the file argument of the functions that write one: its name and its position among the unnamed arguments */
+/** a call in an example which changes the working directory */
+interface DirectoryChange {
+	readonly name: BrandedIdentifier
+	readonly node: RNode<ParentInformation>
+}
+
 const RestoringCalls: readonly BrandedIdentifier[] = ['on.exit', 'with_dir', 'withr::with_dir'];
 
+/** the file argument of the functions that write one: its name and its position among the unnamed arguments */
 const FileWriters: ReadonlyMap<BrandedIdentifier, readonly [string, number]> = new Map(([
 	['file', 1, 'write.csv write.csv2 write.table saveRDS write dput dump'], ['file', -1, 'save cat'], ['file', 0, 'save.image sink pdf postscript'], ['filename', 0, 'png jpeg bmp tiff svg cairo_pdf'],
 	['con', 1, 'writeLines'], ['', 0, 'file.create'], ['path', 0, 'dir.create'], ['destfile', 1, 'download.file'], ['path', 1, 'write_rds']
@@ -539,13 +591,16 @@ function examples(p: Page, { data }: Env): Finding[] {
 	}
 	const ast = data.normalizeStandalone(ex.code);
 	const nodes = projectNodes(ast);
+	const writers = data.inspectContext().env.builtInIndex.touching(AmbientPart.WorkingDirectory, [AmbientVerb.Writes]);
+	const changingDirectory = new Set(writers.map(n => Identifier.getName(n)));
 	const found: Finding[] = [];
 	const lineOf = (n: { info: { id: unknown } }) => at((SourceLocation.fromNode(n as never)?.[0] ?? 1) - 1);
 	function assigned(node: typeof nodes[number]) {
 		const parent = RNode.directParent(node, ast.idMap);
 		return (RArgument.is(parent) && parent.name === node) || (RBinaryOp.is(parent) && parent.lhs === node && ['<-', '=', '<<-'].includes(parent.operator));
 	}
-	let [setwds, restores] = [0, false];
+	const changes: DirectoryChange[] = [];
+	let restores = false;
 	for(const node of nodes) {
 		const symbol = RSymbol.is(node) ? Identifier.getName(node.content) : undefined;
 		if((symbol === 'T' || symbol === 'F') && !assigned(node)) {
@@ -558,7 +613,9 @@ function examples(p: Page, { data }: Env): Finding[] {
 		if(name === 'q' || name === 'quit') {
 			found.push(['rd-example-quit', lineOf(node), `Examples call ${name}(), which ends the R session`]);
 		}
-		setwds += name === 'setwd' ? 1 : 0;
+		if(changingDirectory.has(name)) {
+			changes.push({ name, node });
+		}
 		restores ||= RestoringCalls.includes(name);
 		const [argName, position] = FileWriters.get(name) ?? ['', -1];
 		const args = node.arguments.filter(RArgument.isNotEmpty);
@@ -567,9 +624,9 @@ function examples(p: Page, { data }: Env): Finding[] {
 			found.push(['rd-example-file', lineOf(node), `Examples write to '${value.content.str}', which is not below tempdir(); the file is left behind`]);
 		}
 	}
-	if(setwds === 1 && !restores) {
-		const call = nodes.find(n => RFunctionCall.isNamed(n, 'setwd'));
-		found.push(['rd-example-setwd', call === undefined ? at(0) : lineOf(call), 'Examples change the working directory with setwd() and never restore it']);
+	if(changes.length === 1 && !restores) {
+		const [{ name, node }] = changes;
+		found.push(['rd-example-setwd', lineOf(node), `Examples change the working directory with ${name}() and never restore it`]);
 	}
 	return found;
 }
@@ -597,19 +654,30 @@ function shared<T>(items: readonly T[], key: (t: T) => string): [string, T[]][] 
 function checkMetadata(pages: readonly Page[], pkg: string | undefined, add: Add): void {
 	const named = pages.filter(p => p.name !== undefined);
 	for(const [name, ps] of shared(named, p => p.name ?? '')) {
-		ps.slice(1).forEach(p => add('rd-duplicate-name', p.file, `Rd files with duplicated name '${name}': ${ps.map(x => x.base).join(', ')}`, p.nameLine));
+		for(const p of ps.slice(1)) {
+			add('rd-duplicate-name', p.file, `Rd files with duplicated name '${name}': ${ps.map(x => x.base).join(', ')}`, p.nameLine);
+		}
 	}
 	for(const [alias, ps] of shared(pages.flatMap(p => p.aliases.map(a => [a, p] as const)), ([a]) => a)) {
-		ps.slice(1).forEach(([, p]) => add('rd-duplicate-alias', p.file, `Rd files with duplicated alias '${alias}': ${ps.map(([, x]) => x.base).join(', ')}`, 1));
+		for(const [, p] of ps.slice(1)) {
+			add('rd-duplicate-alias', p.file, `Rd files with duplicated alias '${alias}': ${ps.map(([, x]) => x.base).join(', ')}`, 1);
+		}
 	}
-	named.filter(p => p.aliases.length === 0).forEach(p => add('rd-missing-alias', p.file, `Rd files without \\alias: '${p.base}'`, 1));
+	for(const p of named.filter(p => p.aliases.length === 0)) {
+		add('rd-missing-alias', p.file, `Rd files without \\alias: '${p.base}'`, 1);
+	}
 	const own = `${pkg}-package`;
 	const all = pages.flatMap(p => p.aliases.filter(a => a.endsWith('-package')).map(a => [a, p] as const));
 	const hasOwn = all.some(([a]) => a === own);
-	all.filter(([a]) => !(hasOwn && a.toLowerCase() === own.toLowerCase())).forEach(([a, p]) => add('rd-package-alias', p.file, `Invalid package aliases in Rd file '${p.base}': '${a}'`, 1));
+	for(const [a, p] of all.filter(([a]) => !(hasOwn && a.toLowerCase() === own.toLowerCase()))) {
+		add('rd-package-alias', p.file, `Invalid package aliases in Rd file '${p.base}': '${a}'`, 1);
+	}
 	for(const [lower, ps] of shared(named, p => p.name?.toLowerCase() ?? '')) {
 		if(new Set(ps.map(p => p.name)).size > 1) {
-			ps.forEach(p => add('rd-name-case', p.file, `Rd files whose name differs only by case ('${lower}'): ${ps.map(x => `'${x.name}'`).join(', ')}`, p.nameLine));
+			for(const p of ps) {
+				const names = ps.map(x => `'${x.name}'`).join(', ');
+				add('rd-name-case', p.file, `Rd files whose name differs only by case ('${lower}'): ${names}`, p.nameLine);
+			}
 		}
 	}
 }
@@ -654,7 +722,7 @@ function packageMacros(files: PackageFiles, extra: readonly string[]): Map<strin
 
 /** Port of the Rd checks of `R CMD check`, run on the `man/*.Rd` sources. */
 export const RD_FILES = {
-	createSearch:        () => Q.from([]),
+	createSearch:        NoNodeSearch,
 	processSearchResult: onPackageFiles({ checkedFiles: 0 }, (files, info, config, data) => {
 		const { results, add } = fileFindings<RdFilesKind>(files);
 		const description = info.description?.content();
@@ -665,12 +733,19 @@ export const RD_FILES = {
 		const methods = new Set([...info.namespace?.exportS3Generics ?? []].flatMap(([generic, classes]) => classes.map(c => `${generic}.${c}`)));
 		const env: Env = { config, data, methods };
 		for(const page of pages) {
-			PageChecks.filter(([on]) => on(config)).forEach(([, run]) => run(page, env).forEach(([kind, line, message]) => add(kind, page.file, message, line)));
+			for(const [, run] of PageChecks.filter(([on]) => on(config))) {
+				for(const [kind, line, message] of run(page, env)) {
+					add(kind, page.file, message, line);
+				}
+			}
 		}
 		const news = files.read('inst/NEWS.Rd');
 		if(config.parse && news !== undefined) {
-			checkPage('inst/NEWS.Rd', news, { ...settings, defEnc: true }).diags.filter(d => (d.kind === 'rd-syntax' || d.kind === 'rd-unknown-macro') && d.level >= config.minLevel)
-				.forEach(d => add(d.kind, 'inst/NEWS.Rd', `NEWS.Rd:${d.line}: ${d.text}`, d.line));
+			const { diags } = checkPage('inst/NEWS.Rd', news, { ...settings, defEnc: true });
+			const syntax = diags.filter(d => d.kind === 'rd-syntax' || d.kind === 'rd-unknown-macro');
+			for(const d of syntax.filter(d => d.level >= config.minLevel)) {
+				add(d.kind, 'inst/NEWS.Rd', `NEWS.Rd:${d.line}: ${d.text}`, d.line);
+			}
 		}
 		if(config.metadata) {
 			checkMetadata(pages, info.name, add);

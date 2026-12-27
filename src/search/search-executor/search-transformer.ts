@@ -9,6 +9,7 @@ import { isNotUndefined } from '../../util/assert';
 import { type Enrichment, type EnrichmentElementArguments, enrichElements } from './search-enrichers';
 import { type Mapper, type MapperArguments, map } from './search-mappers';
 import type { ReadonlyFlowrAnalysisProvider } from '../../project/flowr-analyzer';
+import { SourceRange } from '../../util/range';
 
 /** This is a union of all possible transformer node types */
 export type FlowrSearchTransformerNode = {
@@ -48,7 +49,7 @@ export function runTransformer(node: FlowrSearchTransformerNode, input: Readonly
 
 function compareByLocation({ node: a }: FlowrSearchElement<ParentInformation>, { node: b }: FlowrSearchElement<ParentInformation>): number {
 	if(a.location && b.location) {
-		return a.location[0] - b.location[0] || a.location[1] - b.location[1];
+		return SourceRange.compare(a.location, b.location);
 	} else if(a.location) {
 		return -1;
 	}
@@ -139,7 +140,7 @@ function getMap<Elements extends FlowrSearchElement<ParentInformation>[], FSE ex
 	data: ReadonlyFlowrAnalysisProvider, elements: FSE, { mapper, args }: { mapper: Mapper, args: MapperArguments<Mapper> }): FlowrSearchElements<ParentInformation, Elements> {
 	return elements.mutate(
 		elements => elements.flatMap(e => map(e, data, mapper, args)) as Elements
-	) as unknown as FlowrSearchElements<ParentInformation, Elements>;
+	);
 }
 
 async function getMerge<Elements extends FlowrSearchElement<ParentInformation>[], FSE extends FlowrSearchElements<ParentInformation, Elements>>(

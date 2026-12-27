@@ -21,13 +21,17 @@ import { isBaseRPackage } from '../../util/r-base-packages';
 import { CodeBindings } from '../eval/resolve/code-bindings';
 import { symbolOrStringName } from '../internal/process/functions/call/built-in/built-in-library';
 import { isNotUndefined } from '../../util/assert';
+import { ExitPointType } from '../info';
 
 /** What {@link CertainWarnings} looks at: the finished graph, and how to resolve the values of arguments. */
 export type CertainWarningsInfo = ResolveInfo & { readonly graph: DataflowGraph, readonly idMap: AstIdMap };
 
-/** the processors of built-ins that evaluate their arguments right away (as far as their signature says), and the calls that may stop a body before a warning after them */
+/** the processors of built-ins that evaluate their arguments right away (as far as their signature says) */
 const Eager: ReadonlySet<string> = new Set([BuiltInProcName.Default, BuiltInProcName.DefaultReadAllArgs]);
-const Exits: ReadonlySet<string> = new Set(['return', 'invokeRestart', 'q', 'quit', 'stop', 'stopifnot', 'UseMethod', 'on.exit', 'Recall']);
+/** the processors of built-ins which may stop a body before what follows them, besides those stating so with their `cfg` */
+const Leaving: ReadonlySet<BuiltInProcName | undefined> = new Set([
+	BuiltInProcName.StopIfNot, BuiltInProcName.S3Dispatch, BuiltInProcName.RegisterHook, BuiltInProcName.Recall
+]);
 
 /**
  * The calls that surely signal a warning when they run, as `as.numeric("a")` or a call of a function whose body surely calls one (see {@link RWarnings}). A call may well warn without being reported, as for arguments whose value flowR does not know.
@@ -41,7 +45,7 @@ export const CertainWarnings = {
 		if(!RFunctionCall.is(node) || seen.has(id)) {
 			return false;
 		}
-		const builtin = builtInOf(id, info);
+		const builtin = surelyBaseFunctionOf(id, info);
 		if(builtin !== undefined) {
 			return (RWarnings.get(builtin) ?? []).some(w => holds(w, node, info));
 		}
@@ -56,7 +60,9 @@ export const CertainWarnings = {
 	removals(this: void, root: NodeId, info: CertainWarningsInfo): { readonly id: NodeId, readonly names: readonly string[] }[] {
 		return eagerCalls(root, info).flatMap(n => {
 			/* a named argument may point the call elsewhere (`envir = e`) or list further names */
-			if(!RWarnings.get(builtInOf(n.info.id, info) ?? '')?.some(w => 'removesUnbound' in w) || n.arguments.some(a => a !== EmptyArgument && a.name !== undefined)) {
+			const warnings = RWarnings.get(surelyBaseFunctionOf(n.info.id, info) ?? '');
+			const named = n.arguments.some(a => a !== EmptyArgument && a.name !== undefined);
+			if(!warnings?.some(w => 'removesUnbound' in w) || named) {
 				return [];
 			}
 			const names = n.arguments.map(a => symbolOrStringName(RArgument.valueOf(a))).filter(isNotUndefined);
@@ -79,11 +85,26 @@ function eagerCalls(root: NodeId, info: CertainWarningsInfo): RFunctionCall<Pare
 }
 
 /** the name of the one function of R the call goes to in any order of the code, `undefined` if it may go to a closure, a package, or several */
-function builtInOf(id: NodeId, info: CertainWarningsInfo): string | undefined {
+function surelyBaseFunctionOf(id: NodeId, info: CertainWarningsInfo): string | undefined {
 	const origins = Dataflow.origin(info.graph, id) ?? [];
 	const names = new Set(origins.map(o => o.type === OriginType.BuiltInFunctionOrigin && isBaseRPackage(String(Identifier.getNamespace(o.fn.name) ?? 'base')) ? String(Identifier.getName(o.fn.name)) : undefined));
 	const [name] = names;
 	return names.size === 1 && name !== undefined && origins.every(o => o.type === OriginType.BuiltInFunctionOrigin) && CodeBindings.callsBuiltIn(name, info.idMap, info.ctx) ? name : undefined;
+}
+
+/** Whether the call may leave the body it is in, as `return` and `stop` do. */
+function mayLeave(node: RNode<ParentInformation>, info: CertainWarningsInfo): boolean {
+	if(!RFunctionCall.isNamed(node)) {
+		return false;
+	}
+	const name = Identifier.getName(node.functionName.content);
+	return info.ctx.env.builtInDefinitionsOf(Identifier.make(name)).some(d => {
+		if(d.type !== ReferenceType.BuiltInFunction) {
+			return false;
+		}
+		const cfg = d.config && 'cfg' in d.config ? d.config.cfg : undefined;
+		return cfg === ExitPointType.Return || cfg === ExitPointType.Error || Leaving.has(d.processorName);
+	});
 }
 
 /** Whether the body of the definition surely warns before it may return, with no branch around the warning. */
@@ -92,7 +113,7 @@ function bodyWarns(fn: RFunctionDefinition<ParentInformation>, info: CertainWarn
 		/* a statement that may leave the body may do so before its warning */
 		let exits = false;
 		RNode.visitAst(statement, n => {
-			exits ||= RFunctionCall.isNamed(n, Exits);
+			exits ||= mayLeave(n, info);
 			return exits || RFunctionDefinition.is(n);
 		});
 		if(exits) {
@@ -131,7 +152,8 @@ function evaluates(parent: RNodeWithParent, child: RNodeWithParent, info: Certai
 	} else if(!RFunctionCall.is(parent) || parent.functionName === child) {
 		return false;
 	}
-	const defs = info.ctx.env.builtInDefinitionsOf(Identifier.make(builtInOf(parent.info.id, info) ?? '')).filter(d => d.type === ReferenceType.BuiltInFunction);
+	const called = Identifier.make(surelyBaseFunctionOf(parent.info.id, info) ?? '');
+	const defs = info.ctx.env.builtInDefinitionsOf(called).filter(d => d.type === ReferenceType.BuiltInFunction);
 	const def = defs.length === 1 && defs[0].type === ReferenceType.BuiltInFunction ? defs[0] : undefined;
 	const sig = def?.config?.sig;
 	if(sig === undefined || (def?.config?.muffles?.length ?? 0) > 0 || !Eager.has(def?.processorName ?? '')) {

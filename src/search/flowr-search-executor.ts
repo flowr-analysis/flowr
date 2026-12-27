@@ -29,7 +29,8 @@ export async function runSearch<S extends FlowrSearchLike>(
 	const s = getFlowrSearch(search, simplifySearches);
 
 	if(s.search.some(({ name }) => name === 'filter')) {
-		/* calculating the dataflow adds nodes to the AST (e.g., those of sourced files), so what we find must not depend on whether it is there already */
+		/* calculating the dataflow adds nodes to the AST (e.g., those of sourced files),
+		 * so what we find must not depend on whether it is there already */
 		await input.dataflow();
 	}
 	const pushed = filterEarly && s.generator.name === 'all' ? leadingFilters(s.search) : [];

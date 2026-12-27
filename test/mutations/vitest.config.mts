@@ -1,5 +1,6 @@
 import { configDefaults, defineConfig } from 'vitest/config';
 import { readFileSync } from 'fs';
+import { timeLimit } from '../time-limit.mjs';
 import '../test-tmp.mjs';
 
 /* read rather than imported: a JSON import needs an import attribute the project's TypeScript setup does not allow */
@@ -13,7 +14,7 @@ process.env.FLOWR_TEST_DETAILS_FILE = TestSuites.mutations.details;
 
 export default defineConfig({
 	test: {
-		testTimeout: 60 * 1000,
+		testTimeout: timeLimit(60 * 1000),
 		sequence:    {
 			/* explicit concurrent:true is what makes a file without parallel support run in sequence */
 			concurrent: true,

@@ -4,8 +4,9 @@ import { testAnalyzerBuilder } from '../_helper/analyzer';
 import { SupportedQueries } from '../../../src/queries/query';
 import { LintingRules } from '../../../src/linter/linter-rules';
 import { Q } from '../../../src/search/flowr-search-builder';
-import { isSameStructure } from '../../../src/util/objects';
+import { CallContextQueryDefinition } from '../../../src/queries/catalog/call-context-query/call-context-query-format';
 import type { FlowrAnalyzer } from '../../../src/project/flowr-analyzer';
+import { Identifier } from '../../../src/dataflow/environments/identifier';
 import type { DependenciesQuery } from '../../../src/queries/catalog/dependencies-query/dependencies-query-format';
 
 const libraries: DependenciesQuery = { type: 'dependencies', enabledCategories: ['library'] };
@@ -106,18 +107,53 @@ describe.sequential('Shared queries', withTreeSitter(parser => {
 		assert.strictEqual(new Set(asked).size, asked.length, 'a dependencies query ran twice');
 	});
 
-	test.each([
-		[{ a: /x/g, b: [1, 'a'] }, { b: [1, 'a'], a: /x/g }, true],
-		[{ a: /x/g }, { a: /x/ }, false],
-		[{ a: /x/ }, { a: /y/ }, false],
-		[['a', undefined], ['a'], false],
-		[{ a: undefined }, { b: undefined }, false],
-		[{ a: undefined }, {}, false],
-		[[], {}, false],
-		[NaN, NaN, true],
-		[new Map([[1, 2]]), new Map([[1, 2]]), false]
-	])('%j and %j are the same: %s', (a, b, same) => {
-		assert.strictEqual(isSameStructure(a, b), same);
-		assert.strictEqual(isSameStructure(b, a), same);
+	const code = [
+		'library(ggplot2)', 'x <- read.csv("a.csv")', 'write.csv(x, "b.csv")', 'ggplot(x) + geom_point()', 'ggsave("p.png")',
+		'source("s.R")', 'f <- function(y) read.table(y)', 'f("c.txt")', 'stats::sd(x)', 'Sys.time()'
+	].join('\n');
+	const clock = { queryDisplayName: 'Clock', functions: [{ name: 'Sys.time' }], defaultValue: 'now' };
+	const without = (result: object) => ({ ...result, '.meta': undefined });
+
+	test.each<DependenciesQuery>([
+		{ type: 'dependencies', enabledCategories: ['library'] },
+		{ type: 'dependencies', enabledCategories: ['read'] },
+		{ type: 'dependencies', enabledCategories: ['write'] },
+		{ type: 'dependencies', enabledCategories: ['visualize'] },
+		{ type: 'dependencies', enabledCategories: [] },
+		{ type: 'dependencies', enabledCategories: ['source', 'test'] },
+		{ type: 'dependencies', enabledCategories: ['library'], assumedPackages: true }
+	])('all categories answer what is asked for some: %j', async query => {
+		const analyzer = await analyzerOf(code);
+		await analyzer.query({ type: 'dependencies' });
+		const search = vi.spyOn(CallContextQueryDefinition, 'executor');
+		const shared = await analyzer.query(query);
+		expect(search).not.toHaveBeenCalled();
+		assert.deepStrictEqual(without(shared), without(await (await analyzerOf(code, false)).query(query)));
+	});
+
+	test('only the categories not answered yet are searched for, with the same result', async() => {
+		const analyzer = await analyzerOf(code);
+		await analyzer.query({ type: 'dependencies', enabledCategories: ['read', 'library'] });
+		const search = vi.spyOn(CallContextQueryDefinition, 'executor');
+		const all: DependenciesQuery = { type: 'dependencies', additionalCategories: { clock } };
+		const shared = await analyzer.query(all);
+		expect(search).toHaveBeenCalledTimes(1);
+		const searched = new Set(search.mock.calls[0][1].map(q => q.kind));
+		assert.notInclude([...searched], 'read');
+		assert.include([...searched], 'clock');
+		assert.deepStrictEqual(without(shared), without(await (await analyzerOf(code, false)).query(all)));
+		assert.lengthOf(shared.clock ?? [], 1);
+	});
+
+	test('functions of one\'s own are not mixed up with the default ones', async() => {
+		const analyzer = await analyzerOf(code);
+		await analyzer.query({ type: 'dependencies' });
+		const own = await analyzer.query({
+			type:                   'dependencies',
+			enabledCategories:      ['read'],
+			ignoreDefaultFunctions: true,
+			readFunctions:          [{ name: 'Sys.time' }]
+		});
+		assert.deepStrictEqual(own.read.map(r => Identifier.toString(r.functionName)), ['Sys.time']);
 	});
 }));

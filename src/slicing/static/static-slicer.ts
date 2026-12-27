@@ -190,7 +190,9 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 	for(let beyond = beyondSeeds(); beyond.length > 0; beyond = beyondSeeds()) {
 		reached.push(...beyond);
 		missesSeeds = outsideSeedRun([...ids, ...effects], idMap, direction, graph, reached);
-		cut.splice(0).forEach(c => processNode(c));
+		for(const c of cut.splice(0)) {
+			processNode(c);
+		}
 		drain();
 	}
 
@@ -211,7 +213,9 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 			}
 			resolveCalleeBoundaries();
 			if(!queue.nonEmpty() && argumentWrites !== undefined) {
-				argumentWrites.forEach(id => queue.add(id, emptyEnv, basePrint, false));
+				for(const id of argumentWrites) {
+					queue.add(id, emptyEnv, basePrint, false);
+				}
 				argumentWrites = undefined;
 			}
 			/* what the reconstruction prints as written is in the slice, and so is what it needs, see {@link printedAsWritten} */
@@ -227,7 +231,9 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 			}
 			/* last, as only then all calls that may evaluate a default are known */
 			if(!queue.nonEmpty()) {
-				defaults?.release().forEach(n => processNode(n));
+				for(const n of defaults?.release() ?? []) {
+					processNode(n);
+				}
 			}
 		} while(queue.nonEmpty());
 	}
@@ -253,7 +259,9 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 		let ruledOut: ReadonlySet<NodeId> | undefined;
 		if(perCall !== undefined) {
 			if(!dispatchVisits.has(id)) {
-				callsDecidingInSlice(perCall, strictlyEnclosing, info.graph).forEach(call => getOrSet(dispatchesOfCall, call, () => []).push(id));
+				for(const call of callsDecidingInSlice(perCall, strictlyEnclosing, info.graph)) {
+					getOrSet(dispatchesOfCall, call, () => []).push(id);
+				}
 			}
 			dispatchVisits.set(id, current);
 			ruledOut = ruledOutInSlice(perCall, strictlyEnclosing, info.graph, queue, openedBodies);
@@ -410,7 +418,9 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 	function openBodiesFor(target: NodeId, from?: NodeId): void {
 		for(let fn = enclosingOf(target); fn !== undefined && (from === undefined || !RNode.isWithin(from, fn, idMap)); fn = enclosingOf(fn)) {
 			openedBodies.add(fn);
-			withheld.get(fn)?.forEach(waiting => queue.add(waiting, emptyEnv, basePrint, false));
+			for(const waiting of withheld.get(fn) ?? []) {
+				queue.add(waiting, emptyEnv, basePrint, false);
+			}
 			withheld.delete(fn);
 		}
 	}
@@ -448,7 +458,9 @@ export function staticSlice(options: StaticSliceOptions): Readonly<SliceResult> 
 			resolvedCalleeBoundaries.add(fnDefId);
 			// only continue past the boundary if the callers can actually influence the sliced result
 			if(sliceReachesFunctionInterface(fnDefId, info.graph, queue, idMap, ctx)) {
-				includeCalleesOfDefinition(fnDefId, info.graph, queue, env, fingerprint).forEach(openBodiesAround);
+				for(const callee of includeCalleesOfDefinition(fnDefId, info.graph, queue, env, fingerprint)) {
+					openBodiesAround(callee);
+				}
 			}
 		}
 	}
@@ -597,7 +609,9 @@ function writesWithinCallees(seeds: Iterable<NodeId>, graph: DataflowGraph, stat
 			}
 			/* what a callee prints is printed through the calls leading there, which a slice keeps as well: `f(3)` within `g` for `g()` */
 			if(printsThrough.has(target)) {
-				chain.forEach(c => found.add(c));
+				for(const c of chain) {
+					found.add(c);
+				}
 			}
 			for(const innerCall of inner) {
 				/* a function run again by other calls decides its dispatches anew */
@@ -630,29 +644,24 @@ function isPrintedAsWritten(child: RNode<ParentInformation> | undefined, parent:
 	}
 }
 
-/** Whether a node or one around it is printed as written, and the outermost block that prints. */
-interface PrintedFrom {
-	readonly asWritten: boolean
-	readonly whole?:    RNode<ParentInformation>
-}
-
 /** What is printed although unselected, as `lg` in `h(function() { lg <<- c(lg, "r"); 1 })`, needs its definitions in the slice as well. */
 function printedAsWritten(queue: VisitingQueue, idMap: AstIdMap, graph: DataflowGraph): NodeId[] {
 	const whole = new Set<RNode<ParentInformation>>();
-	/* the outermost block or function body from a node on up to the last node printed as written, which is printed as a whole */
-	const printedFrom = memoize((child: RNode<ParentInformation>): PrintedFrom => {
-		const parent = RNode.directParent(child, idMap);
-		if(parent === undefined) {
-			return { asWritten: false };
-		}
-		const above = printedFrom(parent);
-		const asWritten = above.asWritten || isPrintedAsWritten(child, parent, queue);
-		const outermost = above.whole ?? (asWritten && (RExpressionList.isBlock(child) || (RFunctionDefinition.is(parent) && parent.body === child)) ? child : undefined);
-		return { asWritten, whole: outermost };
-	});
 	for(const id of queue.visitedIds()) {
 		const node = idMap.get(id);
-		const printed = node === undefined ? undefined : printedFrom(node).whole;
+		let child = node;
+		/* the outermost block or function body around the node, and the outermost of them printed as a whole */
+		let outermost: RNode<ParentInformation> | undefined;
+		let printed: RNode<ParentInformation> | undefined;
+		for(const parent of node === undefined ? [] : RNode.iterateParents(node, idMap)) {
+			if(RExpressionList.isBlock(child) || (RFunctionDefinition.is(parent) && parent.body === child)) {
+				outermost = child;
+			}
+			if(outermost !== undefined && isPrintedAsWritten(child, parent, queue)) {
+				printed = outermost;
+			}
+			child = parent;
+		}
 		if(printed !== undefined) {
 			whole.add(printed);
 		}

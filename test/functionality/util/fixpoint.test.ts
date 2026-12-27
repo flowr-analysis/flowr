@@ -1,8 +1,7 @@
 import { describe, test } from 'vitest';
 import { assert } from 'chai';
-import { WalkMemo } from '../../../src/dataflow/graph/walk-memo';
-import { EdgeType } from '../../../src/dataflow/graph/edge';
-import { DemandSolver, ReachSummaries, StronglyConnected, unionOfSets } from '../../../src/util/fixpoint';
+import { GrowingReach } from '../../../src/util/growing-reach';
+import { closure, DemandSolver, ReachSummaries, StronglyConnected, unionOfSets } from '../../../src/util/fixpoint';
 
 type Graph = Readonly<Record<string, readonly string[]>>;
 
@@ -141,39 +140,39 @@ describe('Fixpoint', () => {
 		});
 	});
 
-	describe('WalkMemo', () => {
-		const states = 40;
-		/* the ends a walk from `start` finds, asked for afresh */
-		function reached(successors: ReadonlyMap<number, ReadonlySet<number>>, start: number): number[] {
-			const seen = new Set([start]);
-			seen.forEach(at => successors.get(at)?.forEach(to => seen.add(to)));
-			return [...seen].filter(at => at % 10 === 8).sort((a, b) => a - b);
+	describe('GrowingReach', () => {
+		const nodes = 40;
+		const isEnd = (node: number) => node % 5 === 4;
+
+		/** the ends a walk from `start` finds, asked for afresh */
+		function reached(successors: readonly ReadonlySet<number>[], start: number): Set<number> {
+			return new Set(closure([start], at => successors[at]).values().filter(isEnd));
 		}
 
 		test.each([[false], [true]])('grows the summaries as the graph changes (edges removed: %s)', removes => {
-			const walks = new WalkMemo();
-			const successors = new Map<number, Set<number>>();
-			for(let i = 0; i < states / 2; i++) {
-				walks.numberOf(i);
-				successors.set(2 * i, new Set());
-			}
+			const successors = Array.from({ length: nodes }, () => new Set<number>());
+			const reach = new GrowingReach<number, number>({
+				next: at => [...successors[at]],
+				end:  at => isEnd(at) ? at : undefined
+			});
 			let seed = 7;
-			const random = () => 2 * ((seed = (seed * 48271) % 2147483647) % (states / 2));
+			const random = () => (seed = (seed * 48271) % 2147483647) % nodes;
 			for(let step = 0; step < 300; step++) {
 				const from = random();
-				const to = successors.get(from) as Set<number>;
+				const to = successors[from];
 				if(removes && to.size > 1) {
 					to.delete([...to][0]);
 				}
 				to.add(random());
-				walks.changed(from / 2, EdgeType.Reads);
+				reach.outdate(from);
+
 				const start = random();
-				const found = [...walks.endsFrom(start, at => [...successors.get(at) ?? []], at => at % 10 === 8 ? at : undefined)].map(Number).sort((a, b) => a - b);
+				const found = reach.of(start);
+				const expected = reached(successors, start);
 				if(removes) {
-					/* what only removed edges led to may still count */
-					assert.includeMembers(found, reached(successors, start), `step ${step}`);
+					assert.isTrue(expected.isSubsetOf(found), `step ${step}: what only removed edges led to may still count`);
 				} else {
-					assert.deepStrictEqual(found, reached(successors, start), `step ${step}`);
+					assert.deepStrictEqual(new Set([...found].sort()), new Set([...expected].sort()), `step ${step}`);
 				}
 			}
 		});

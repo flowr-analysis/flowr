@@ -14,6 +14,7 @@ import { executeSignatureQuery, signatureQueryCompleter } from './signature-quer
 import type { StatedGuards } from '../../../dataflow/fn/guards/built-in-guards';
 import { printSignatureHelp, pushFunction, pushFunctionOrigins, pushPackage, pushMatches, pushPackages, pushSummary } from './signature-query-render';
 import type { BrandedIdentifier, BrandedNamespace } from '../../../dataflow/environments/identifier';
+import { commaList } from '../../../util/text/strings';
 
 /**
  * Default of {@link SignatureQuery.callGraphMaxNodes}: how many nodes a rendered call graph may hold.
@@ -279,7 +280,7 @@ function signatureQueryLineParser(output: ReplOutput, line: readonly string[], _
 			continue;
 		}
 		if(tok === '--param' || tok === '-p') {
-			parameters.push(...(line[++i] ?? '').split(',').map(s => s.trim()).filter(s => s.length > 0));
+			parameters.push(...commaList(line[++i] ?? ''));
 		} else if(tok === '--required' || tok === '--req') {
 			requiredParameters = Number(line[++i]);
 		} else if(tok === '--cg') {
@@ -312,7 +313,9 @@ function signatureQueryLineParser(output: ReplOutput, line: readonly string[], _
 	const specLike = spec.args !== undefined || spec.props.length > 0 || /\(\s*\[|[\w*)]\s*\[[a-z]/i.test(joined);
 	const problems = specLike ? problemsOf(joined) : [];
 	if(problems.length > 0) {
-		problems.forEach(p => output.stderr(`Invalid search: ${p}`));
+		for(const p of problems) {
+			output.stderr(`Invalid search: ${p}`);
+		}
 		return { query: [] };
 	}
 	if(spec.args !== undefined || spec.props.length > 0) {

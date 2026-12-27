@@ -184,15 +184,19 @@ function tokenUnits(c: Corpus, { unit, tokens: mode }: TokenConfig) {
 	c.stats.units = us.length;
 	function candidates(keys: readonly Iterable<number>[], lengths: readonly number[], threshold: number, visit: (i: number, j: number) => void) {
 		const postings = new DefaultMap<number, Set<number>>(() => new Set());
-		keys.forEach((ks, u) => {
+		for(const [u, ks] of keys.entries()) {
 			for(const k of ks) {
 				postings.get(k).add(u);
 			}
-		});
-		keys.forEach((ks, i) => {
+		}
+		for(const [i, ks] of keys.entries()) {
 			const js = new Set<number>();
 			for(const k of ks) {
-				postings.get(k).forEach(j => j > i && js.add(j));
+				for(const j of postings.get(k)) {
+					if(j > i) {
+						js.add(j);
+					}
+				}
 			}
 			for(const j of js) {
 				if(2 * Math.min(lengths[i], lengths[j]) / (lengths[i] + lengths[j]) >= threshold && admissible(c, us[i], us[j])) {
@@ -200,7 +204,7 @@ function tokenUnits(c: Corpus, { unit, tokens: mode }: TokenConfig) {
 					visit(i, j);
 				}
 			}
-		});
+		}
 	}
 	return { us, tokens, candidates };
 }
@@ -227,13 +231,21 @@ function detectWinnowing(c: Corpus): ClonePair[] {
 	const { us, tokens, candidates } = tokenUnits(c, cfg);
 	const all = tokens.map(t => fingerprints(t, cfg.k, cfg.t));
 	const frequency = new Map<number, number>();
-	all.forEach(ps => new Set(ps.map(p => p.hash)).forEach(h => frequency.set(h, (frequency.get(h) ?? 0) + 1)));
+	for(const ps of all) {
+		for(const h of new Set(ps.map(p => p.hash))) {
+			frequency.set(h, (frequency.get(h) ?? 0) + 1);
+		}
+	}
 	const prints = all.map(ps => ps.filter(p => (frequency.get(p.hash) ?? 0) <= cfg.maxDocumentFrequency));
 	const keys = prints.map(ps => uniqueArray(ps.map(p => p.hash)));
 	const pairs: ClonePair[] = [];
 	candidates(keys, keys.map(k => k.length), cfg.threshold, (i, j) => {
 		const inJ = new Map<number, number>();
-		prints[j].forEach(p => inJ.has(p.hash) || inJ.set(p.hash, p.position));
+		for(const { hash, position } of prints[j]) {
+			if(!inJ.has(hash)) {
+				inJ.set(hash, position);
+			}
+		}
 		const shared = keys[i].filter(h => inJ.has(h)).length;
 		const similarity = 2 * shared / (keys[i].length + keys[j].length);
 		if(similarity < cfg.threshold) {

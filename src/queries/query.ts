@@ -9,7 +9,11 @@ import { type IdMapQuery, IdMapQueryDefinition } from './catalog/id-map-query/id
 import { type NormalizedAstQuery, NormalizedAstQueryDefinition } from './catalog/normalized-ast-query/normalized-ast-query-format';
 import { type StaticSliceQuery, StaticSliceQueryDefinition } from './catalog/static-slice-query/static-slice-query-format';
 import { ClusterQueryDefinition, type DataflowClusterQuery } from './catalog/cluster-query/cluster-query-format';
-import { type DependenciesQuery, DependenciesQueryDefinition, type DependencyEntries } from './catalog/dependencies-query/dependencies-query-format';
+import {
+	type DependenciesQuery,
+	DependenciesQueryDefinition,
+	type DependencyEntries
+} from './catalog/dependencies-query/dependencies-query-format';
 import { type OutputFormatter, bold, italic } from '../util/text/ansi';
 import Joi from 'joi';
 import { type LocationMapQuery, LocationMapQueryDefinition } from './catalog/location-map-query/location-map-query-format';
@@ -102,23 +106,32 @@ export interface QueryEntries {
 	readonly dependencies: DependencyEntries
 }
 
+/** What {@link SupportedQuery#entriesByNode} tells about a node, for the queries named in {@link QueryEntries}. */
+type NodeEntries<QueryType> = QueryType extends keyof QueryEntries ? QueryEntries[QueryType] : unknown;
+
 export interface SupportedQuery<QueryType extends BaseQueryFormat['type'] = BaseQueryFormat['type']> {
-	executor:                   QueryExecutor<QueryArgumentsWithType<QueryType>, Promise<BaseQueryResult>>
+	executor:        QueryExecutor<QueryArgumentsWithType<QueryType>, Promise<BaseQueryResult>>
 	/** optional completion in, e.g., the repl */
-	completer?:                 (splitLine: readonly string[], startingNewArg: boolean, config: FlowrConfig) => CommandCompletions;
+	completer?:      (splitLine: readonly string[], startingNewArg: boolean, config: FlowrConfig) => CommandCompletions;
 	/** optional query construction from an, e.g., repl line */
-	fromLine?:                  (output: ReplOutput, splitLine: readonly string[], config: FlowrConfig) => ParsedQueryLine<QueryType>
+	fromLine?:       (output: ReplOutput, splitLine: readonly string[], config: FlowrConfig) => ParsedQueryLine<QueryType>
 	/** optional one-line usage of the repl `@`-shorthand `fromLine` accepts, shown by `:query ?<type>` */
-	syntax?:                    string
+	syntax?:         string
 	/** the human-readable name, e.g. `Call-Context Query`; also names its wiki page, see {@link queryWikiPage} */
-	title:                      string
+	title:           string
 	/** set if the query is merely another name for this one, see {@link queryAlias} */
-	aliasOf?:                   AliasOf
+	aliasOf?:        AliasOf
 	/**
 	 * Generates an ASCII summary of the query result to be printed in, e.g., the REPL.
 	 * @returns whether a summary was produced (`true` if so, `false` if not, in this case a default/generic summary will be created)
 	 */
-	asciiSummarizer:            (formatter: OutputFormatter, analyzer: ReadonlyFlowrAnalysisProvider, queryResults: BaseQueryResult, resultStrings: string[], query: readonly Query[]) => AsyncOrSync<boolean>
+	asciiSummarizer:            (
+		formatter:     OutputFormatter,
+		analyzer:      ReadonlyFlowrAnalysisProvider,
+		queryResults:  BaseQueryResult,
+		resultStrings: string[],
+		query:         readonly Query[]
+	) => AsyncOrSync<boolean>
 	jsonFormatter?:             (queryResults: BaseQueryResult) => object
 	schema:                     Joi.ObjectSchema
 	/**
@@ -127,10 +140,13 @@ export interface SupportedQuery<QueryType extends BaseQueryFormat['type'] = Base
 	 */
 	flattenInvolvedNodes?:      (queryResults: BaseQueryResult, query: readonly Query[], certainty?: LintingResultCertainty) => NodeId[]
 	/** The entries of the result by the node they are about, which the elements of {@link fromQuery} carry, see {@link QueryEntries}. */
-	entriesByNode?:             (queryResults: BaseQueryResult) => ReadonlyMap<NodeId, QueryType extends keyof QueryEntries ? QueryEntries[QueryType] : unknown>
+	entriesByNode?:             (queryResults: BaseQueryResult) => ReadonlyMap<NodeId, NodeEntries<QueryType>>
 	/** each query of this type reports exactly one entry in the `results` of its result, which {@link Query.one} answers with */
 	perQueryResults?:           true
-	/** set if the answer may change while the analysis stays the same (e.g., with the files on disk), so it is worked out anew each time instead of being shared */
+	/**
+	 * set if the answer may change while the analysis stays the same (e.g., with the files on disk),
+	 * so it is worked out anew each time instead of being shared
+	 */
 	dependsOnMoreThanAnalysis?: true
 	/** worked examples, shown on the wiki page of the query and run by a test */
 	examples?:                  readonly QueryExample<QueryArgumentsWithType<QueryType>>[]
@@ -223,7 +239,8 @@ function runExecutor(data: BasicQueryData, type: SupportedQueryTypes, queries: r
 	const definition = SupportedQueries[type] as SupportedQuery | undefined;
 	guard(definition !== undefined, `Unsupported query type: ${type}`);
 	const execute = () => definition.executor(data, queries as never);
-	return definition.dependsOnMoreThanAnalysis || !data.analyzer.flowrConfig.optimize.shareQueries ? execute() : data.analyzer.derive(definition, execute, { asked: queries });
+	const shared = !definition.dependsOnMoreThanAnalysis && data.analyzer.flowrConfig.optimize.shareQueries;
+	return shared ? data.analyzer.derive(definition, execute, { asked: queries }) : execute();
 }
 
 /** Groups the queries by type in the order the types first occur, unfolding virtual queries into the queries they stand for. */

@@ -415,10 +415,8 @@ export class FlowrAnalyzer<Parser extends KnownParser = KnownParser> implements 
 		return this.cache.peekCallGraph();
 	}
 
-	public derive<T>(key: object, compute: () => Promise<T>): Promise<T>;
-	public derive<T extends object>(key: object, compute: () => Promise<T>, options: DeriveOptions): Promise<T>;
-	public derive<T extends object>(key: object, compute: () => Promise<T>, options?: DeriveOptions): Promise<T> {
-		return options === undefined ? this.ctx.derived.derive(key, compute) : this.ctx.derived.derive(key, compute, options);
+	public derive<T>(key: object, compute: () => Promise<T>, options?: DeriveOptions): Promise<T> {
+		return this.ctx.derived.derive(key, compute, options);
 	}
 
 	public async query<Types extends SupportedQueryTypes = SupportedQueryTypes>(query: Queries<Types>, options?: FlowrAnalysisOptions): Promise<QueryResults<Types>>;

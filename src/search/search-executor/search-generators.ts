@@ -39,7 +39,11 @@ export const generators = {
 	syntax:       generateSyntax
 } as const;
 
-async function generateAll(data: ReadonlyFlowrAnalysisProvider, _args?: undefined, filters: readonly FlowrFilterExpression[] = []): Promise<FlowrSearchElements<ParentInformation>> {
+async function generateAll(
+	data: ReadonlyFlowrAnalysisProvider,
+	_args?: undefined,
+	filters: readonly FlowrFilterExpression[] = []
+): Promise<FlowrSearchElements<ParentInformation>> {
 	if(filters.length === 0) {
 		return new FlowrSearchElements((await getAllNodes(data)).map(node => ({ node })));
 	}
@@ -175,7 +179,8 @@ async function generateSyntax(input: ReadonlyFlowrAnalysisProvider, args: { sour
 	// if the user didn't specify a specific capture, we want to capture the outermost item
 	let { source, captures: names } = args;
 	if(!names?.length) {
-		guard(typeof source === 'string', `Cannot use default capture name for pre-compiled query ${JSON.stringify(source)}, specify captures explicitly`);
+		guard(typeof source === 'string',
+			`Cannot use default capture name for pre-compiled query ${JSON.stringify(source)}, specify captures explicitly`);
 		const defaultCaptureName = 'defaultCapture';
 		source += ` @${defaultCaptureName}`;
 		names = [defaultCaptureName];
@@ -221,10 +226,21 @@ async function generateCriterion(input: ReadonlyFlowrAnalysisProvider, args: { c
 	);
 }
 
+/** how {@link runGenerator} calls whichever generator the node names */
+type RunnableGenerator = (
+	input: ReadonlyFlowrAnalysisProvider,
+	args: FlowrSearchGeneratorNode['args'],
+	filters?: readonly FlowrFilterExpression[]
+) => Promise<FlowrSearchElements<ParentInformation>>;
+
 /** Runs the search generator described by the given node, `filters` are only supported by `all` */
-export function runGenerator(node: FlowrSearchGeneratorNode, input: ReadonlyFlowrAnalysisProvider, filters?: readonly FlowrFilterExpression[]): Promise<FlowrSearchElements<ParentInformation>> {
+export function runGenerator(
+	node: FlowrSearchGeneratorNode,
+	input: ReadonlyFlowrAnalysisProvider,
+	filters?: readonly FlowrFilterExpression[]
+): Promise<FlowrSearchElements<ParentInformation>> {
 	if(!generators[node.name]) {
 		throw new Error(`Unknown generator: ${node.name}`);
 	}
-	return (generators[node.name] as (input: ReadonlyFlowrAnalysisProvider, args: typeof node.args, filters?: readonly FlowrFilterExpression[]) => Promise<FlowrSearchElements<ParentInformation>>)(input, node.args, filters);
+	return (generators[node.name] as RunnableGenerator)(input, node.args, filters);
 }

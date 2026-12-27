@@ -36,7 +36,7 @@ import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r
 import { RAccess } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
 import { noteOwnMethod } from './built-in-expression-list';
 import { DefaultMap, memoize } from '../../../../../../util/collections/defaultmap';
-import type { DerivedValues, WalkMemo } from '../../../../../graph/walk-memo';
+import { type AnswersByVertex, DerivedAnswers } from '../../../../../graph/graph-view';
 import { resolveListToEnvState } from './built-in-list';
 
 const OpOfProcessor: Partial<Record<BuiltInProcName, EnvOpKind>> = {
@@ -514,7 +514,9 @@ export function instantiateEnvOps(call: NodeId, fn: DataflowGraphVertexFunctionD
 			linkToCall(value ?? op.id, c, graph, idMap);
 		}
 		if(op.kind === EnvOpKind.Define || op.kind === EnvOpKind.Replace) {
-			all.forEach(name => noteOwnMethod(name, environment, ctx));
+			for(const name of all) {
+				noteOwnMethod(name, environment, ctx);
+			}
 		}
 		environment = applyOp(op, value, all, at, environment, cds, call, graph);
 	}
@@ -656,47 +658,49 @@ enum HeldByVariable {
 /**
  * What linking the calls of a program asks for a call and an operation on the frame of its caller. A function hands an operation on once for each
  * place reading the parameter it changes, and each of its calls replays them all, so the same is asked very often.
- * Every answer holds until the graph changes where it was taken from, see {@link WalkMemo#derived}.
+ * Every answer holds until the graph changes where it was taken from, see {@link DerivedAnswers}.
  */
 export class CallerFrameLinks {
 	public readonly namedIn:    NamesOfFrame;
 	private readonly graph:     DataflowGraph;
-	private readonly walks:     WalkMemo;
+	private readonly answers:   DerivedAnswers;
 	/** by the function, for an expression in it */
-	private readonly held = new DefaultMap<NodeId, DerivedValues<readonly NodeId[]>>(() => new Map());
-	private readonly generations = new DefaultMap<NodeId, DerivedValues<number | undefined>>(() => new Map());
+	private readonly held = new DefaultMap<NodeId, AnswersByVertex<readonly NodeId[]>>(() => new Map());
+	private readonly generations = new DefaultMap<NodeId, AnswersByVertex<number | undefined>>(() => new Map());
 	/** by the parameter, for a call */
-	private readonly handed = new DefaultMap<NodeId, DerivedValues<readonly NodeId[]>>(() => new Map());
-	private readonly variables: DerivedValues<HeldByVariable> = new Map();
+	private readonly handed = new DefaultMap<NodeId, AnswersByVertex<readonly NodeId[]>>(() => new Map());
+	private readonly variables: AnswersByVertex<HeldByVariable> = new Map();
 	/** by the change, for a call, whether the change of a variable it hands over was handed on */
 	private readonly replayed = new DefaultMap<string, DefaultMap<NodeId, Map<NodeId, boolean>>>(() => new DefaultMap(() => new Map<NodeId, boolean>()));
 
-	constructor(graph: DataflowGraph, walks: WalkMemo) {
+	constructor(graph: DataflowGraph) {
 		this.namedIn = namesOfFrames(graph.idMap);
 		this.graph = graph;
-		this.walks = walks;
+		this.answers = graph.view(DerivedAnswers);
 	}
 
 	/** The parameters of `fn` that `id` may hold, see {@link parametersHeldBy}. */
 	public parametersHeldBy(id: NodeId, { id: fn, params }: DataflowGraphVertexFunctionDefinition): readonly NodeId[] {
-		return this.walks.derived(this.held.get(fn), id, passed => parametersHeldBy(id, this.graph, { has: p => Object.hasOwn(params, p) }, passed));
+		return this.answers.answer(this.held.get(fn), id, passed => parametersHeldBy(id, this.graph, { has: p => Object.hasOwn(params, p) }, passed));
 	}
 
 	/** See {@link callerGenerations}. */
 	public callerGenerations(id: NodeId, { id: fn, subflow: { environment } }: DataflowGraphVertexFunctionDefinition, idMap: AstIdMap): number | undefined {
-		return this.walks.derived(this.generations.get(fn), id, passed => {
-			[id, ...readBindings(id, this.graph)].forEach(at => passed.add(at));
+		return this.answers.answer(this.generations.get(fn), id, passed => {
+			for(const at of [id, ...readBindings(id, this.graph)]) {
+				passed.add(at);
+			}
 			return callerGenerations(idMap.get(id), environment, this.graph, idMap);
 		});
 	}
 
 	/** See {@link handedTo}. */
 	public handedTo(parameter: NodeId, run: Run): readonly NodeId[] {
-		return this.walks.derived(this.handed.get(parameter), run.via, passed => handedTo(parameter, run, passed));
+		return this.answers.answer(this.handed.get(parameter), run.via, passed => handedTo(parameter, run, passed));
 	}
 
 	public heldBy(variable: NodeId, idMap: AstIdMap): HeldByVariable {
-		return this.walks.derived(this.variables, variable, passed => {
+		return this.answers.answer(this.variables, variable, passed => {
 			passed.add(variable);
 			const bindings = readBindings(variable, this.graph);
 			return bindings.some(b => RRole.isParameterName(b, idMap)) ? HeldByVariable.Parameter
@@ -797,7 +801,9 @@ function linkChangeInFrame(op: DeferredEnvOp, run: Run, frame: RFunctionDefiniti
 			const reads = readsIn(links.namedIn(frame), new Set([Identifier.getName(node.content)]), graph).filter(id => id !== node.info.id);
 			for(const change of new Set([op.id, value])) {
 				linkToCall(change, via, graph, idMap);
-				reads.forEach(id => graph.addEdge(id, change, EdgeType.Reads));
+				for(const id of reads) {
+					graph.addEdge(id, change, EdgeType.Reads);
+				}
 			}
 			if(handsOn) {
 				handOnToCallers({ ...op, envir: node.info.id }, frame.info.id, graph, ctx, links);

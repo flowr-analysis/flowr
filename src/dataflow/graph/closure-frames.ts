@@ -72,7 +72,9 @@ export const ClosureFrames = {
 				entries.push({ id: w.nodeId, by: w.definedAt, definite: w.cds === undefined && holders.length === 1 });
 			}
 			if(removals.length > 0) {
-				removals.forEach(r => writers.add(r.nodeId));
+				for(const r of removals) {
+					writers.add(r.nodeId);
+				}
 				for(const outer of boundAround(closure, graph, environment, name) ?? []) {
 					if(!NodeId.isBuiltIn(outer.nodeId)) {
 						ids.add(outer.nodeId);
@@ -157,8 +159,8 @@ export const ClosureFrames = {
 		const elsewhere = new Set<NodeId>();
 		const writers = new Set(own.writers);
 		const frames = new Set(own.ids);
-		for(const [other, edge] of graph.edgesTo(closure)) {
-			if(other === call || !DfEdge.includesType(edge, EdgeType.Calls)) {
+		for(const other of Dataflow.sourcesOf(graph, closure, EdgeType.Calls)) {
+			if(other === call) {
 				continue;
 			}
 			const theirs = ClosureFrames.writesAt(graph, other, name, closure);
@@ -170,7 +172,9 @@ export const ClosureFrames = {
 			for(const id of theirs.ids) {
 				(distinct ? elsewhere : frames).add(id);
 			}
-			theirs.writers.forEach(w => writers.add(w));
+			for(const w of theirs.writers) {
+				writers.add(w);
+			}
 		}
 		if(writers.size === 0) {
 			return undefined;
@@ -217,8 +221,8 @@ function overwrittenBefore(read: NodeId, call: NodeId, closure: NodeId, own: Fra
 		const surely = graph.getVertex(target)?.cds === undefined;
 		let calls = 0;
 		let other = true;
-		for(const [by, edge] of graph.edgesTo(sibling)) {
-			if(DfEdge.includesType(edge, EdgeType.Calls) && DfgVertex.isFunctionCall(graph.getVertex(by))) {
+		for(const by of Dataflow.sourcesOf(graph, sibling, EdgeType.Calls)) {
+			if(DfgVertex.isFunctionCall(graph.getVertex(by))) {
 				calls++;
 				const same = ClosureFrames.instancesOf(graph, by);
 				/* a closure created by another call writes another frame */

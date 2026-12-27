@@ -1,4 +1,5 @@
-import { button, checkbox, counted, el, showDialog, wrap } from '../page-lib/dom';
+import { Dom } from '../page-lib/dom';
+import { counted } from '../page-lib/text';
 import { arraySum } from '../../src/util/collections/arrays';
 
 export interface Viewed {
@@ -72,15 +73,15 @@ function counts(rows: readonly (readonly string[])[], column: number): [string, 
 }
 
 function columnPanel(view: Viewed, state: ViewState, column: number, change: () => void): HTMLElement {
-	const panel = el('div', 'dv-panel');
+	const panel = Dom.element('div', 'dv-panel');
 	const others: ViewState = { ...state, filters: new Map([...state.filters].filter(([c]) => c !== column)), query: '' };
 	const rows = visibleRows(view, others);
 	const filter = state.filters.get(column);
-	const close = button('dv-x', '×', 'close the summary', () => {
+	const close = Dom.button('dv-x', '×', 'close the summary', () => {
 		state.focus = undefined;
 		change();
 	});
-	panel.append(el('div', 'dv-panel-head', `${view.names[column] || 'row names'}`), close);
+	panel.append(Dom.element('div', 'dv-panel-head', `${view.names[column] || 'row names'}`), close);
 	const nas = rows.filter(row => (row[column] ?? NA) === NA).length;
 	if(isNumeric(view, column)) {
 		const values = rows.map(row => row[column]).filter(cell => cell !== undefined && cell !== NA).map(Number).filter(x => !Number.isNaN(x)).sort((a, b) => a - b);
@@ -89,9 +90,9 @@ function columnPanel(view: Viewed, state: ViewState, column: number, change: () 
 			['mean', fmt(arraySum(values) / values.length)], ['3rd qu.', fmt(quantile(values, .75))], ['max', fmt(values[values.length - 1])],
 			['NA', String(nas)]
 		];
-		const list = el('dl', 'dv-facts');
+		const list = Dom.element('dl', 'dv-facts');
 		for(const [name, value] of facts) {
-			list.append(el('dt', undefined, name), el('dd', undefined, value));
+			list.append(Dom.element('dt', undefined, name), Dom.element('dd', undefined, value));
 		}
 		panel.append(list);
 		if(values.length > 1) {
@@ -99,7 +100,7 @@ function columnPanel(view: Viewed, state: ViewState, column: number, change: () 
 		}
 		const range = filter?.kind === 'range' ? filter : undefined;
 		function bound(label: string, value: number | undefined, set: (x: number | undefined) => void) {
-			const input = el('input');
+			const input = Dom.element('input');
 			input.type = 'number';
 			input.placeholder = label;
 			input.value = value === undefined ? '' : String(value);
@@ -117,8 +118,16 @@ function columnPanel(view: Viewed, state: ViewState, column: number, change: () 
 			change();
 		}
 		const now = { min: range?.min, max: range?.max, na: range?.na ?? true };
-		const naLabel = checkbox('dv-check', now.na, na => apply({ ...now, na }), ` NA (${nas})`);
-		panel.append(wrap('div', 'dv-range', 'keep ', bound('min', now.min, min => apply({ ...now, min })), ' to ', bound('max', now.max, max => apply({ ...now, max })), naLabel));
+		const naLabel = Dom.checkbox('dv-check', now.na, na => apply({ ...now, na }), ` NA (${nas})`);
+		panel.append(Dom.element(
+			'div',
+			'dv-range',
+			'keep ',
+			bound('min', now.min, min => apply({ ...now, min })),
+			' to ',
+			bound('max', now.max, max => apply({ ...now, max })),
+			naLabel
+		));
 	} else {
 		const found = counts(rows, column);
 		const chosen = filter?.kind === 'values' ? filter.values : undefined;
@@ -130,18 +139,22 @@ function columnPanel(view: Viewed, state: ViewState, column: number, change: () 
 			}
 			change();
 		}
-		const actions = wrap('div', 'dv-actions',
-			button('dv-link', 'all', 'keep every value', () => set(undefined)),
-			button('dv-link', 'none', 'keep no value, then tick the ones to keep', () => set(new Set())),
-			...nas > 0 ? [button('dv-link', 'only NA', 'keep the rows missing a value', () => set(new Set([NA])))] : []
+		const actions = Dom.element('div', 'dv-actions',
+			Dom.button('dv-link', 'all', 'keep every value', () => set(undefined)),
+			Dom.button('dv-link', 'none', 'keep no value, then tick the ones to keep', () => set(new Set())),
+			...nas > 0 ? [Dom.button('dv-link', 'only NA', 'keep the rows missing a value', () => set(new Set([NA])))] : []
 		);
-		panel.append(el('div', 'dv-note', `${counted(found.length, 'distinct value')} in ${counted(rows.length, 'row')}`), actions);
-		const list = el('div', 'dv-values');
+		panel.append(
+			Dom.element('div', 'dv-note', `${counted(found.length, 'distinct value')} in ${counted(rows.length, 'row')}`),
+			actions
+		);
+		const list = Dom.element('div', 'dv-values');
 		const most = found[0]?.[1] ?? 1;
 		for(const [value, count] of found.slice(0, 200)) {
-			const bar = el('span', 'dv-bar');
+			const name = Dom.element('span', value === NA ? 'dv-name na' : 'dv-name', value === '' ? '(empty)' : value);
+			const bar = Dom.element('span', 'dv-bar');
 			bar.style.width = `${Math.max(2, 100 * count / most)}%`;
-			list.append(checkbox('dv-value', chosen === undefined || chosen.has(value), checked => {
+			const tick = (checked: boolean) => {
 				const next = new Set(chosen ?? found.map(([v]) => v));
 				if(checked) {
 					next.add(value);
@@ -149,11 +162,13 @@ function columnPanel(view: Viewed, state: ViewState, column: number, change: () 
 					next.delete(value);
 				}
 				set(next);
-			}, el('span', value === NA ? 'dv-name na' : 'dv-name', value === '' ? '(empty)' : value), el('span', 'dv-count', String(count)), bar));
+			};
+			const ticked = chosen === undefined || chosen.has(value);
+			list.append(Dom.checkbox('dv-value', ticked, tick, name, Dom.element('span', 'dv-count', String(count)), bar));
 		}
 		panel.append(list);
 		if(found.length > 200) {
-			panel.append(el('div', 'dv-note', `and ${found.length - 200} more, search to find one`));
+			panel.append(Dom.element('div', 'dv-note', `and ${found.length - 200} more, search to find one`));
 		}
 	}
 	return panel;
@@ -167,10 +182,10 @@ function histogram(values: readonly number[]): HTMLElement {
 		counts[hi === lo ? 0 : Math.min(bins - 1, Math.floor((x - lo) / (hi - lo) * bins))]++;
 	}
 	const most = Math.max(...counts);
-	const box = el('div', 'dv-hist');
+	const box = Dom.element('div', 'dv-hist');
 	box.title = `${fmt(lo)} to ${fmt(hi)}`;
 	for(const count of counts) {
-		const bar = el('span');
+		const bar = Dom.element('span');
 		bar.style.height = `${100 * count / most}%`;
 		bar.title = String(count);
 		box.append(bar);
@@ -190,48 +205,62 @@ function describe(view: Viewed, column: number, filter: Filter): string {
 }
 
 function viewer(view: Viewed, state: ViewState, popped: boolean): HTMLElement {
-	const box = el('div', popped ? 'view dv popped' : 'view dv');
-	const bar = el('div', 'dv-bar-top');
-	const search = el('input', 'dv-search');
+	const box = Dom.element('div', popped ? 'view dv popped' : 'view dv');
+	const bar = Dom.element('div', 'dv-bar-top');
+	const search = Dom.element('input', 'dv-search');
 	search.type = 'search';
 	search.placeholder = 'search all columns';
 	search.value = state.query;
-	const count = el('span', 'note meta dv-count-all');
-	const chips = el('span', 'dv-chips');
-	const pop = popped ? button('dv-pop', 'close', 'back to the output', () => box.closest<HTMLDialogElement>('dialog')?.close())
-		: button('dv-pop', '⤢ pop out', 'open the table large, to search, sort, summarize, and filter it', () => popOut(view, state));
+	const count = Dom.element('span', 'note meta dv-count-all');
+	const chips = Dom.element('span', 'dv-chips');
+	const pop = popped ? Dom.button('dv-pop', 'close', 'back to the output', () => box.closest<HTMLDialogElement>('dialog')?.close())
+		: Dom.button('dv-pop', '⤢ pop out', 'open the table large, to search, sort, summarize, and filter it', () => popOut(view, state));
 	bar.append(search, chips, count, pop);
-	const scroll = el('div', 'view-scroll');
-	const table = el('table');
-	const head = el('tr');
-	const body = el('tbody');
-	const thead = el('thead');
+	const scroll = Dom.element('div', 'view-scroll');
+	const table = Dom.element('table');
+	const head = Dom.element('tr');
+	const body = Dom.element('tbody');
+	const thead = Dom.element('thead');
 	thead.append(head);
 	table.append(thead, body);
 	scroll.append(table);
-	const side = el('div', 'dv-side');
-	const main = wrap('div', 'dv-main', scroll, side);
-	box.append(el('div', 'note meta', `View: ${view.title}, ${counted(view.rows, 'row')} and ${counted(view.names.length, 'column')}${view.cells.length < view.rows ? `, the first ${view.cells.length} shown` : ''}`), bar, main);
-	const change = () => state.shown.forEach(draw => draw());
+	const side = Dom.element('div', 'dv-side');
+	const main = Dom.element('div', 'dv-main', scroll, side);
+	const size = `${counted(view.rows, 'row')} and ${counted(view.names.length, 'column')}`;
+	const cut = view.cells.length < view.rows ? `, the first ${view.cells.length} shown` : '';
+	box.append(
+		Dom.element(
+			'div',
+			'note meta',
+			`View: ${view.title}, ${size}${cut}`
+		),
+		bar,
+		main
+	);
+	const change = () => {
+		for(const draw of state.shown) {
+			draw();
+		}
+	};
 	search.addEventListener('input', () => {
 		state.query = search.value;
 		change();
 	});
-	view.names.forEach((name, column) => {
-		const th = el('th');
-		const sum = button('dv-sum', 'Σ', `summarize ${name || 'the row names'} and filter by it`, event => {
+	for(const [column, name] of view.names.entries()) {
+		const th = Dom.element('th');
+		const sum = Dom.button('dv-sum', 'Σ', `summarize ${name || 'the row names'} and filter by it`, event => {
 			event.stopPropagation();
 			state.focus = state.focus === column ? undefined : column;
 			change();
 		});
-		th.append(el('span', undefined, name), sum, el('span', 'cls', view.classes[column] ?? ''));
+		th.append(Dom.element('span', undefined, name), sum, Dom.element('span', 'cls', view.classes[column] ?? ''));
 		th.title = 'click to sort';
 		th.addEventListener('click', () => {
 			state.order = state.order?.column === column ? (state.order.down ? undefined : { column, down: true }) : { column, down: false };
 			change();
 		});
 		head.append(th);
-	});
+	}
 	/* a viewer that was on the page and left it (a closed dialog, cleared output) stops following the state */
 	let placed = false;
 	function draw() {
@@ -243,26 +272,30 @@ function viewer(view: Viewed, state: ViewState, popped: boolean): HTMLElement {
 		if(document.activeElement !== search) {
 			search.value = state.query;
 		}
-		[...head.children].forEach((th, column) => {
+		for(const [column, th] of [...head.children].entries()) {
 			th.toggleAttribute('aria-sort', state.order?.column === column);
 			if(state.order?.column === column) {
 				th.setAttribute('aria-sort', state.order.down ? 'descending' : 'ascending');
 			}
 			th.classList.toggle('filtered', state.filters.has(column));
 			th.classList.toggle('focused', state.focus === column);
-		});
+		}
 		const rows = visibleRows(view, state);
 		count.textContent = rows.length === view.cells.length ? `${rows.length} rows` : `${rows.length} of ${view.cells.length} rows`;
 		chips.replaceChildren(...[...state.filters].map(([column, filter]) => {
-			const chip = button('dv-chip', `${describe(view, column, filter)} ×`, 'remove this filter', () => {
+			const chip = Dom.button('dv-chip', `${describe(view, column, filter)} ×`, 'remove this filter', () => {
 				state.filters.delete(column);
 				change();
 			});
 			return chip;
 		}));
 		body.replaceChildren(...rows.map(row => {
-			const tr = el('tr');
-			tr.append(...row.map((cell, at) => el('td', [cell === NA ? 'na' : '', isNumeric(view, at) ? 'num' : ''].filter(Boolean).join(' ') || undefined, cell)));
+			const tr = Dom.element('tr');
+			tr.append(...row.map((cell, at) => Dom.element(
+				'td',
+				[cell === NA ? 'na' : '', isNumeric(view, at) ? 'num' : ''].filter(Boolean).join(' ') || undefined,
+				cell
+			)));
 			return tr;
 		}));
 		side.replaceChildren(...state.focus === undefined ? [] : [columnPanel(view, state, state.focus, change)]);
@@ -274,7 +307,7 @@ function viewer(view: Viewed, state: ViewState, popped: boolean): HTMLElement {
 }
 
 function popOut(view: Viewed, state: ViewState): void {
-	showDialog('dataview', viewer(view, state, true)).querySelector<HTMLInputElement>('.dv-search')?.focus();
+	Dom.dialog('dataview', viewer(view, state, true)).querySelector<HTMLInputElement>('.dv-search')?.focus();
 }
 
 /** A table of a `View()` to scroll through, sorted, summarized and filtered. */

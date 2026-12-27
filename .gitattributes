@@ -27,7 +27,16 @@
 src/data/sigdb/*.br binary -delta
 
 # generated pages, reviewed via their generators (`npm run wiki`, `scripts/gen-*.ts`) and not by hand
-# if both sides of a merge changed one, ours is kept instead of a conflict, as the next generation overwrites it (needs the driver `npm run setup:dev` configures)
-wiki/**    linguist-generated=true merge=generated
-index.html linguist-generated=true merge=generated
+#
+# `merge=keep-ours`: every generation rewrites these pages, so a conflict in them is not worth solving by hand. If both
+# sides of a merge changed one, we keep the file as it is on our side and the next generation overwrites it. Careful, in
+# a rebase "our" side is the branch rebased onto.
+# Git has no built-in for this (`-merge` keeps our side, but still reports a conflict), so `npm run setup:dev` adds the
+# driver to your clone: it is the command `true`, which succeeds without touching the file. Without the driver (no setup)
+# git merges the pages as usual. To remove it again: `git config --remove-section merge.keep-ours`
+wiki/**     linguist-generated=true merge=keep-ours
+/index.html linguist-generated=true merge=keep-ours
+# drawn and recorded by hand, so they merge as usual
+wiki/img/** -linguist-generated !merge
+wiki/gif/** -linguist-generated !merge
 src/data/*.generated.ts linguist-generated=true

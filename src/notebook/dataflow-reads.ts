@@ -14,6 +14,7 @@ import { RString } from '../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RBinaryOp } from '../r-bridge/lang-4.x/ast/model/nodes/r-binary-op';
 import { type HeldFunction, SymbolKind } from './cell-facts-model';
 import { symbolOrStringName } from '../dataflow/internal/process/functions/call/built-in/built-in-library';
+import { uniqueArrayBy } from '../util/collections/arrays';
 
 /**
  * Where the code defines what `id` reads or calls, leaving out R's own functions and constants. A read of a value bound
@@ -71,7 +72,9 @@ export function boundValue(graph: DataflowGraph, id: NodeId): { kind: SymbolKind
 			const returned = Dataflow.targetsOf(graph, source, EdgeType.Returns).filter(t => !seen.has(t));
 			const isList = DfgVertex.isFunctionCall(vertex) && DfgVertex.hasOrigin(vertex, BuiltInProcName.List);
 			const elements = isList ? vertex.args.flatMap(a => a === EmptyArgument || seen.has(a.nodeId) ? [] : [a]) : [];
-			[...returned, ...elements.map(a => a.nodeId)].forEach(t => seen.add(t));
+			for(const t of [...returned, ...elements.map(a => a.nodeId)]) {
+				seen.add(t);
+			}
 			todo.push(
 				...returned.map((t): ValueTask => [t, element, name]),
 				...elements.map((a): ValueTask => [a.nodeId, true, name ?? a.name])
@@ -81,7 +84,7 @@ export function boundValue(graph: DataflowGraph, id: NodeId): { kind: SymbolKind
 			}
 		}
 	}
-	return { kind, fns: fns.filter((h, i) => fns.findIndex(o => o.fn === h.fn && o.at === h.at) === i) };
+	return { kind, fns: uniqueArrayBy(fns, h => JSON.stringify([h.fn, h.at])) };
 }
 
 /** the name of the element an access takes (`run` of `ff$run` and `ff[["run"]]`), if it names one */

@@ -3,7 +3,6 @@ import fs from 'fs';
 import path from 'path';
 import { LintingResultCertainty, type LintingRule, LintingRuleCertainty } from '../../linter-format';
 import type { MergeableRecord } from '../../../util/objects';
-import { Q } from '../../../search/flowr-search-builder';
 import { LintingRuleTag } from '../../linter-tags';
 import { FlowrInlineTextFile } from '../../../project/context/flowr-file';
 import { RDAParser, type RObject, type RObjectData } from '../../../project/plugins/file-plugins/files/flowr-rda-file';
@@ -11,6 +10,7 @@ import { escapeRegex } from '../../../util/text/strings';
 import { getPlatform } from '../../../util/os';
 import { type FileResult, fileFindings, onPackageFiles } from './file-checks';
 import type { PackageEntry, PackageFiles } from './package-files';
+import { NoNodeSearch } from '../../linter-util';
 
 export type PackageStructureKind =
 	| 'non-portable-file-name' | 'duplicate-lowercase-name' | 'not-fully-portable-name' | 'long-path' | 'unstorable-path'
@@ -326,7 +326,7 @@ function buildFindings(env: Env): [PackageStructureKind, string][] {
 
 /** Port of the file and directory structure checks of `R CMD check` (portable names, hidden and top-level files, subdirectories, permissions, sizes, vignettes). */
 export const PACKAGE_STRUCTURE = {
-	createSearch:        () => Q.from([]),
+	createSearch:        NoNodeSearch,
 	processSearchResult: onPackageFiles({ inspectedEntries: 0, onDisk: false }, (pf, pkg, config) => {
 		const found = fileFindings<PackageStructureKind>(pf);
 		const entries = pf.entries;
@@ -358,7 +358,9 @@ export const PACKAGE_STRUCTURE = {
 			docTimes: new Map(files.filter(f => f.relative.startsWith('inst/doc/')).map(f => [f.relative.slice('inst/doc/'.length), f.stats?.mtimeMs ?? 0]))
 		};
 		for(const rule of EntryRules) {
-			entries.filter(e => rule.applies(e, env)).forEach(e => found.add(rule.kind, e.relative, rule.message(e, env), undefined, rule.certainty));
+			for(const e of entries.filter(e => rule.applies(e, env))) {
+				found.add(rule.kind, e.relative, rule.message(e, env), undefined, rule.certainty);
+			}
 		}
 		for(const rule of PackageRules) {
 			const message = rule.check(env);
@@ -366,7 +368,9 @@ export const PACKAGE_STRUCTURE = {
 				found.add(rule.kind, rule.file, message, undefined, rule.certainty);
 			}
 		}
-		buildFindings(env).forEach(([kind, message]) => found.add(kind, 'build/vignette.rds', message));
+		for(const [kind, message] of buildFindings(env)) {
+			found.add(kind, 'build/vignette.rds', message);
+		}
 		return { results: found.results, '.meta': { inspectedEntries: entries.length, onDisk: pf.onDisk } };
 	}),
 	prettyPrint: printer<PackageStructureResult>(r => r.message),

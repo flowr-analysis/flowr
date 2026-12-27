@@ -8,7 +8,8 @@ import { yaml } from '@codemirror/legacy-modes/mode/yaml';
 import { stex } from '@codemirror/legacy-modes/mode/stex';
 import type { INotebookContent } from '@jupyterlab/nbformat';
 import { cellOptionLines, globalChunkOptions, type InlineCode, isExecutableCell, parseRMarkdownFile, RTagRegex } from '../../src/project/plugins/file-plugins/files/flowr-rmarkdown-file';
-import { button, counted, el, showDialog, withIcon, wrap } from '../page-lib/dom';
+import { Dom } from '../page-lib/dom';
+import { counted } from '../page-lib/text';
 import { codeOfInput, isRSession, parseRSession, PromptWidth } from './r-session';
 import { jupyterRecordedRuns } from '../../src/project/plugins/file-plugins/files/flowr-jupyter-file';
 import { parseSweave } from '../../src/project/plugins/file-plugins/files/flowr-sweave-file';
@@ -398,19 +399,25 @@ function reorderDialog(view: EditorView, facts: readonly CellFacts[], stuck: HTM
 		dialog.close();
 		replaceLines(view, change, 'input.reorder');
 	};
-	const dialog = showDialog('reorder', el('h3', undefined, 'Reorder the cells'),
-		el('p', undefined, 'The text above a cell often describes it. Should it move along with its cell?'),
-		wrap('div', 'reorder-ways',
-			button('nbact', 'Only the cells', 'move the cells, the text stays where it is (ctrl+z takes it back)', take(alone)),
-			button('nbact', 'Cells with their text', 'move each cell together with the text above it (ctrl+z takes it back)', take(withText))));
+	const dialog = Dom.dialog('reorder', Dom.element('h3', undefined, 'Reorder the cells'),
+		Dom.element('p', undefined, 'The text above a cell often describes it. Should it move along with its cell?'),
+		Dom.element('div', 'reorder-ways',
+			Dom.button('nbact', 'Only the cells', 'move the cells, the text stays where it is (ctrl+z takes it back)', take(alone)),
+			Dom.button(
+				'nbact',
+				'Cells with their text',
+				'move each cell together with the text above it (ctrl+z takes it back)',
+				take(withText)
+			)));
 }
 function cellGhost(state: EditorState, cell: Cell, cells: readonly Cell[]): HTMLElement {
 	const first = cell.from + (cell.options ?? 0);
 	const lines = lineRange(first, Math.min(cell.to, first + GhostLines - 1)).map(l => state.doc.line(l).text);
 	const more = cell.to - first + 1 - lines.length;
-	return wrap('div', 'cell-ghost',
-		el('div', 'cell-ghost-head', cell.kind === 'code' ? titleOf(cell, cells) || 'cell' : 'text'),
-		el('pre', undefined, lines.join('\n') + (more > 0 ? `\n\u2026 ${more} more line${more === 1 ? '' : 's'}` : '')));
+	const rest = more > 0 ? `\n\u2026 ${counted(more, 'more line')}` : '';
+	return Dom.element('div', 'cell-ghost',
+		Dom.element('div', 'cell-ghost-head', cell.kind === 'code' ? titleOf(cell, cells) || 'cell' : 'text'),
+		Dom.element('pre', undefined, lines.join('\n') + rest));
 }
 const cellDragging = (markdown: boolean) => [dropMark, draggedMark, EditorView.domEventHandlers({
 	dragover(event, view) {
@@ -481,7 +488,7 @@ function keepFocus<T extends HTMLElement>(node: T): T {
 }
 
 function cellTool(svg: string, title: string, act: () => void): HTMLElement {
-	return keepFocus(withIcon(button('cm-cell-remove', '', title, act), svg, title));
+	return keepFocus(Dom.icon(Dom.button('cm-cell-remove', '', title, act), svg, title));
 }
 
 function cellGrip(markdown: boolean, head: number | undefined): HTMLElement {
@@ -513,7 +520,7 @@ function cellGrip(markdown: boolean, head: number | undefined): HTMLElement {
 }
 
 function cellEdits(view: EditorView, markdown: boolean, head: number | undefined): HTMLElement {
-	return wrap('span', 'cm-cell-edit',
+	return Dom.element('span', 'cm-cell-edit',
 		cellGrip(markdown, head),
 		cellTool(FoldIcon, 'fold the code of this cell away, or show it again', () => toggleCell(view, markdown, head)),
 		cellTool(TrashIcon, 'remove this cell (ctrl+z brings it back)', () => removeCell(view, markdown, head))
@@ -528,8 +535,11 @@ class Inserter extends WidgetType {
 		return other.at === this.at;
 	}
 	toDOM(view: EditorView): HTMLElement {
-		return wrap('div', 'cm-cell-insert', wrap('div', 'cm-cell-insert-hit', ...(['code', 'text'] as const).map(kind =>
-			keepFocus(button('cm-cell-add', `+ ${kind}`, `add a ${kind} cell here`, () => insertCell(view, this.markdown, this.at, kind))))));
+		const buttons = (['code', 'text'] as const).map(kind => {
+			const insert = () => insertCell(view, this.markdown, this.at, kind);
+			return keepFocus(Dom.button('cm-cell-add', `+ ${kind}`, `add a ${kind} cell here`, insert));
+		});
+		return Dom.element('div', 'cm-cell-insert', Dom.element('div', 'cm-cell-insert-hit', ...buttons));
 	}
 	ignoreEvent(): boolean {
 		return true;
@@ -556,7 +566,7 @@ class EditTools extends WidgetType {
 		return other.head === this.head;
 	}
 	toDOM(view: EditorView): HTMLElement {
-		return wrap('span', 'cm-cell-tools', cellEdits(view, this.markdown, this.head));
+		return Dom.element('span', 'cm-cell-tools', cellEdits(view, this.markdown, this.head));
 	}
 	ignoreEvent(): boolean {
 		return true;
@@ -683,19 +693,35 @@ function compareWithRecorded(body: HTMLElement, recorded: Recorded): void {
 	const got = printed.map(c => c.textContent ?? '').join('\n');
 	const plots = body.querySelectorAll('canvas').length;
 	const matches = sameOutput(got, recorded.output) && (recorded.plots === undefined || recorded.plots === plots);
-	printed.forEach(c => c.remove());
+	for(const c of printed) {
+		c.remove();
+	}
 	if(matches) {
 		if(recorded.output.trim() !== '' || plots > 0) {
-			body.prepend(el('div', 'cm-output-verified', `\u2713 matches the recorded output${recorded.plots ? ` and ${counted(recorded.plots, 'plot')}` : ''}`));
+			body.prepend(Dom.element(
+				'div',
+				'cm-output-verified',
+				`\u2713 matches the recorded output${recorded.plots ? ` and ${counted(recorded.plots, 'plot')}` : ''}`
+			));
 		}
 		return;
 	}
 	function side(label: string, text: string, count: number | undefined, images: readonly string[] = []) {
 		const shown = [text.trim() === '' ? '(nothing)' : text.trimEnd(), ...count === undefined ? [] : [counted(count, 'plot')]];
-		return wrap('div', 'cm-output-side', el('div', 'cm-output-label', label), el('div', undefined, shown.join('\n')), ...images.map(src => Object.assign(el('img', 'cm-output-recorded'), { src, alt: 'recorded plot' })));
+		return Dom.element(
+			'div',
+			'cm-output-side',
+			Dom.element('div', 'cm-output-label', label),
+			Dom.element('div', undefined, shown.join('\n')),
+			...images.map(src => Object.assign(Dom.element('img', 'cm-output-recorded'), { src, alt: 'recorded plot' }))
+		);
 	}
 	body.classList.add('differs');
-	body.prepend(el('div', 'cm-output-differs', 'Differs from the recorded output'), side('recorded', recorded.output, recorded.plots, recorded.images), side('now', got, recorded.plots === undefined ? undefined : plots));
+	body.prepend(
+		Dom.element('div', 'cm-output-differs', 'Differs from the recorded output'),
+		side('recorded', recorded.output, recorded.plots, recorded.images),
+		side('now', got, recorded.plots === undefined ? undefined : plots)
+	);
 }
 
 class CellOutput extends WidgetType {
@@ -741,17 +767,19 @@ const CellMovesText: ChoiceTexts<CellMoves> = {
 };
 
 function choice<T extends string>(texts: ChoiceTexts<T>, current: T, title: string, pick: (value: T) => void): HTMLSelectElement {
-	const select = el('select', 'nbpanel-select');
+	const select = Dom.element('select', 'nbpanel-select');
 	select.title = title;
 	const options = Object.entries<readonly [string, string]>(texts).map(([value, [short]]) => {
-		const option = el('option', undefined, short);
+		const option = Dom.element('option', undefined, short);
 		option.value = value;
 		option.selected = value === current;
 		return option;
 	});
 	const say = (long: boolean) => {
 		select.style.width = long ? `${select.offsetWidth}px` : '';
-		options.forEach(o => o.textContent = texts[o.value as T][long ? 1 : 0]);
+		for(const o of options) {
+			o.textContent = texts[o.value as T][long ? 1 : 0];
+		}
 	};
 	select.append(...options);
 	select.addEventListener('mousedown', () => say(true));
@@ -769,8 +797,16 @@ const runsChoice = (kind: keyof AssumedRuns) => choice(RunsPerCellText, notebook
 const movesChoice = () => choice(CellMovesText, notebookConfig.moves, 'which cell an order may run next after the last one (notebook.moves of the configuration)', moves => assume({ moves }));
 
 function assumption(unit: string, inline: boolean): HTMLElement[] {
-	return [wrap('div', 'nbpanel-line nbpanel-muted nbpanel-choices', `assuming ${unit} run `, runsChoice('code'), ...inline ? [' \u00b7 inline ', runsChoice('inline')] : []),
-		wrap('div', 'nbpanel-line nbpanel-muted nbpanel-choices', 'running them ', movesChoice())];
+	return [
+		Dom.element(
+			'div',
+			'nbpanel-line nbpanel-muted nbpanel-choices',
+			`assuming ${unit} run `,
+			runsChoice('code'),
+			...inline ? [' \u00b7 inline ', runsChoice('inline')] : []
+		),
+		Dom.element('div', 'nbpanel-line nbpanel-muted nbpanel-choices', 'running them ', movesChoice())
+	];
 }
 
 /** Shows what the last analysis found the cells to need and provide. */
@@ -846,7 +882,7 @@ const CheckIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 11.
 const RerunIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a5.5 5.5 0 1 0 5.4 6.5h-1.6A4 4 0 1 1 8 4c1.1 0 2.1.5 2.8 1.2L9 7h4.5V2.5l-1.6 1.6A5.5 5.5 0 0 0 8 2.5z"/></svg>';
 const WarnIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 15 14H1zM7.3 6v4h1.4V6zm0 5v1.5h1.4V11z"/></svg>';
 
-const iconOf = (cls: string, svg: string, title: string) => withIcon(el('span', cls), svg, title);
+const iconOf = (cls: string, svg: string, title: string) => Dom.icon(Dom.element('span', cls), svg, title);
 const okIcon = (ok: boolean, title = '') => ok ? iconOf('cm-cell-ok', CheckIcon, title) : iconOf('cm-cell-warn', WarnIcon, title);
 
 const hoverCell = StateEffect.define<number | undefined>();
@@ -880,7 +916,11 @@ function usedNames(doc: EditorState['doc'], cell: number): Range<Decoration>[] {
 	for(const need of needs) {
 		mark('cm-name-read', need.name, need.range);
 		for(const p of need.providers) {
-			cellFacts[p]?.effects.forEach(e => 'binds' in e && e.binds.name === need.anyOf[0]?.name ? mark('cm-name-bound', need.name, e.range) : undefined);
+			for(const e of cellFacts[p]?.effects ?? []) {
+				if('binds' in e && e.binds.name === need.anyOf[0]?.name) {
+					mark('cm-name-bound', need.name, e.range);
+				}
+			}
 		}
 	}
 	const readByOthers = new Set<string>();
@@ -890,7 +930,11 @@ function usedNames(doc: EditorState['doc'], cell: number): Range<Decoration>[] {
 			readByOthers.add(n.anyOf[0]?.name ?? n.name);
 		}
 	}
-	cellFacts[cell]?.effects.forEach(e => 'binds' in e && readByOthers.has(e.binds.name) ? mark('cm-name-provided', e.binds.name, e.range) : undefined);
+	for(const e of cellFacts[cell]?.effects ?? []) {
+		if('binds' in e && readByOthers.has(e.binds.name)) {
+			mark('cm-name-provided', e.binds.name, e.range);
+		}
+	}
 	return marks;
 }
 
@@ -942,11 +986,7 @@ function downloadOrders(cells: readonly Cell[]): void {
 	}
 	const cut = found.length < downloadedOrders && performance.now() >= until ? [`# the first ${found.length} orders, the search stopped after ${orderSearchSeconds} s`] : [];
 	const lines = [...cut, ...found.map(o => o.map(i => nameOfFact(cells, i)).join(', '))];
-	const link = el('a', undefined, '');
-	link.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/plain' }));
-	link.download = 'orders.txt';
-	link.click();
-	URL.revokeObjectURL(link.href);
+	Dom.download('orders.txt', lines.join('\n') + '\n');
 }
 
 /** What the notebook in `state` calls the cells flowR sees, by index. */
@@ -1110,8 +1150,15 @@ class InlineChip extends WidgetType {
 		const { value, type, error, warnings } = this.shown;
 		const look = error ? 'error' : value === '' ? 'null' : InlineLooks[type] ?? 'other';
 		const cut = value.length > MaxInlineValue ? `${value.slice(0, MaxInlineValue - 1)}\u2026` : value;
-		const chip = el('span', `cm-inline-value cm-inline-${look}${warnings.length > 0 ? ' cm-inline-warned' : ''}`, error ? `error: ${cut}` : look === 'null' ? (type === '' ? 'nothing' : `empty ${type}`) : cut);
-		chip.title = [error ? `the inline code failed: ${value}` : `${type === '' ? 'value' : type}, as knitr writes it into the text: ${value}`, ...warnings].join('\n');
+		const emptyValue = type === '' ? 'nothing' : `empty ${type}`;
+		let text = look === 'null' ? emptyValue : cut;
+		if(error) {
+			text = `error: ${cut}`;
+		}
+		const chip = Dom.element('span', `cm-inline-value cm-inline-${look}${warnings.length > 0 ? ' cm-inline-warned' : ''}`, text);
+		const kind = type === '' ? 'value' : type;
+		const about = error ? `the inline code failed: ${value}` : `${kind}, as knitr writes it into the text: ${value}`;
+		chip.title = [about, ...warnings].join('\n');
 		return chip;
 	}
 	ignoreEvent(): boolean {
@@ -1147,7 +1194,17 @@ function cellRunning(file: string, markdown: boolean, run: CellRunner): { readon
 	function outputOf(view: EditorView, index: number): HTMLElement {
 		let box = outputs.get(index);
 		if(box === undefined) {
-			const shown = wrap('div', 'cm-cell-output', button('cm-cell-output-x', 'x', 'close the output', () => (outputs.delete(index), view.dispatch({ effects: outputsChanged.of(null) }))), el('div', 'cm-cell-output-body'));
+			const shown = Dom.element(
+				'div',
+				'cm-cell-output',
+				Dom.button(
+					'cm-cell-output-x',
+					'x',
+					'close the output',
+					() => (outputs.delete(index), view.dispatch({ effects: outputsChanged.of(null) }))
+				),
+				Dom.element('div', 'cm-cell-output-body')
+			);
 			outputs.set(index, box = shown);
 			view.dispatch({ effects: outputsChanged.of(null) });
 		}
@@ -1167,7 +1224,7 @@ function cellRunning(file: string, markdown: boolean, run: CellRunner): { readon
 		};
 		const runInline = async(inline: readonly Inline[]) => {
 			for(const i of inline) {
-				const out = el('div');
+				const out = Dom.element('div');
 				if(await exec(inlineValueCode(i.code), `inline L${i.line}`, out) !== undefined) {
 					inlineValues.set(i.key, inlineValueOf(out));
 					view.dispatch({ effects: outputsChanged.of(null) });
@@ -1228,13 +1285,19 @@ function cellRunning(file: string, markdown: boolean, run: CellRunner): { readon
 				return i < 0 ? [] : [i];
 			});
 			const states = runStates(cellFacts, ranCells);
-			states.filter(r => r.state === RunState.Repeated && r.because !== undefined).forEach(r => todo.add(r.because as number));
+			for(const r of states.filter(r => r.state === RunState.Repeated && r.because !== undefined)) {
+				todo.add(r.because as number);
+			}
 			const inSession = new Set(ranCells);
 			for(const i of todo) {
-				cellFacts[i]?.needs.flatMap(n => n.providers).filter(p => !inSession.has(p)).forEach(p => todo.add(p));
+				for(const p of cellFacts[i]?.needs.flatMap(n => n.providers).filter(p => !inSession.has(p)) ?? []) {
+					todo.add(p);
+				}
 			}
 			if(history.length === 0) {
-				cellFacts.forEach((_, i) => todo.add(i));
+				for(const [i, _] of cellFacts.entries()) {
+					todo.add(i);
+				}
 			}
 			const key = [...todo].sort().join();
 			if(todo.size === 0 || key === before) {
@@ -1278,7 +1341,7 @@ class CellLabel extends WidgetType {
 		return other.text === this.text;
 	}
 	toDOM(): HTMLElement {
-		return el('span', 'cm-cell-label', this.text);
+		return Dom.element('span', 'cm-cell-label', this.text);
 	}
 }
 
@@ -1292,7 +1355,7 @@ const NextIcons: Record<NextStep, string> = {
 
 /** the badge of a next step, an icon and a word (so not color alone) with the reason as its tooltip; the reason itself is the block below the header */
 function nextBadge([mark, note]: NextMark): HTMLElement {
-	const badge = el('span', `cm-cell-next cm-cell-next-${mark}`);
+	const badge = Dom.element('span', `cm-cell-next cm-cell-next-${mark}`);
 	const label = note === '' ? mark : `${mark}: ${note}`;
 	badge.title = label;
 	badge.setAttribute('role', 'note');
@@ -1301,7 +1364,7 @@ function nextBadge([mark, note]: NextMark): HTMLElement {
 	svg.setAttribute('viewBox', '0 0 16 16');
 	svg.setAttribute('aria-hidden', 'true');
 	svg.innerHTML = NextIcons[mark];
-	badge.append(svg, el('span', 'cm-cell-next-label', mark));
+	badge.append(svg, Dom.element('span', 'cm-cell-next-label', mark));
 	return badge;
 }
 
@@ -1314,7 +1377,7 @@ class NextNote extends WidgetType {
 		return other.mark === this.mark && other.note === this.note;
 	}
 	toDOM(): HTMLElement {
-		return el('div', `cm-cell-next-note cm-cell-next-${this.mark}`, this.note);
+		return Dom.element('div', `cm-cell-next-note cm-cell-next-${this.mark}`, this.note);
 	}
 	ignoreEvent(): boolean {
 		return true;
@@ -1329,15 +1392,15 @@ class RunButton extends WidgetType {
 		return other.cell.from === this.cell.from && other.cell.to === this.cell.to && other.note === this.note && other.cell.runs === this.cell.runs && other.took === this.took && other.status?.join() === this.status?.join() && other.check === this.check && other.pinned === this.pinned && other.rerun.join() === this.rerun.join() && other.next?.join() === this.next?.join();
 	}
 	toDOM(view: EditorView): HTMLElement {
-		const tools = el('span', 'cm-cell-tools');
+		const tools = Dom.element('span', 'cm-cell-tools');
 		if(this.editable) {
 			tools.append(cellEdits(view, this.markdown, this.cell.head));
 		}
 		if(this.note !== '') {
-			tools.append(el('span', 'cm-cell-note', this.note));
+			tools.append(Dom.element('span', 'cm-cell-note', this.note));
 		}
 		if(!this.cell.runs) {
-			const skipped = el('span', 'cm-cell-skipped', 'skipped');
+			const skipped = Dom.element('span', 'cm-cell-skipped', 'skipped');
 			skipped.title = 'the document says not to run this cell (eval: false)';
 			tools.append(skipped);
 		}
@@ -1359,12 +1422,17 @@ class RunButton extends WidgetType {
 			tools.append(nextBadge(this.next));
 		}
 		if(this.status !== undefined) {
-			const badge = el('span', `cm-cell-status${this.status[2] ? ' cm-cell-issue' : Outdated.test(this.status[0]) ? ' cm-cell-stale' : ''}`, this.status[0]);
+			const stale = Outdated.test(this.status[0]) ? ' cm-cell-stale' : '';
+			const badge = Dom.element('span', `cm-cell-status${this.status[2] ? ' cm-cell-issue' : stale}`, this.status[0]);
 			badge.title = this.status[1];
 			tools.append(badge);
 		}
 		if(this.took !== undefined) {
-			const took = el('span', 'cm-cell-took', this.took < 1000 ? `${Math.round(this.took)} ms` : `${(this.took / 1000).toFixed(1)} s`);
+			const took = Dom.element(
+				'span',
+				'cm-cell-took',
+				this.took < 1000 ? `${Math.round(this.took)} ms` : `${(this.took / 1000).toFixed(1)} s`
+			);
 			took.title = 'how long the cell took the last time it ran';
 			tools.append(took);
 		}
@@ -1372,24 +1440,28 @@ class RunButton extends WidgetType {
 			const cells = cellsOf(view.state, this.markdown);
 			return { cells, at: Math.max(0, cells.findIndex(c => (c.head ?? c.from) === (this.cell.head ?? this.cell.from))) };
 		};
-		const run = button('cm-cell-run', '', 'run in the same R session as runs and the repl (shift+enter runs this cell)', () => {
+		const run = Dom.button('cm-cell-run', '', 'run in the same R session as runs and the repl (shift+enter runs this cell)', () => {
 			const { cells, at } = current();
 			void this.runs(view, RunChoices[runChoice][2](cells, at), cells);
 		});
 		const icon = document.querySelector('#runrgo .runicon')?.cloneNode(true);
-		run.append(...icon ? [icon] : [], el('span', 'label', RunChoices[runChoice][1]));
-		const more = button('cm-cell-more', '', 'choose what the button runs', () => this.menu(more, ['Run with this button', ...RunChoices.map(([text, short], at) => ({
+		run.append(...icon ? [icon] : [], Dom.element('span', 'label', RunChoices[runChoice][1]));
+		const choices = () => RunChoices.map(([text, short], at) => ({
 			label:   text,
 			checked: at === runChoice,
 			run:     () => {
 				runChoice = at;
-				view.dom.querySelectorAll('.cm-cell-run .label').forEach(l => l.textContent = short);
+				for(const l of view.dom.querySelectorAll('.cm-cell-run .label')) {
+					l.textContent = short;
+				}
 			}
-		}))]));
+		}));
+		const openChoices = () => this.menu(more, ['Run with this button', ...choices()]);
+		const more = Dom.button('cm-cell-more', '', 'choose what the button runs', openChoices);
 		more.setAttribute('aria-haspopup', 'menu');
 		more.setAttribute('aria-expanded', 'false');
 		more.setAttribute('aria-label', more.title);
-		tools.append(wrap('span', 'cm-cell-split', keepFocus(run), keepFocus(more)));
+		tools.append(Dom.element('span', 'cm-cell-split', keepFocus(run), keepFocus(more)));
 		return tools;
 	}
 	ignoreEvent(): boolean {
@@ -1478,27 +1550,51 @@ function linksOf(facts: readonly CellFacts[], chip: (i: number) => CellChip): Ce
 
 function folded<T>(items: readonly T[], build: (shown: readonly T[], first: boolean) => HTMLElement): HTMLElement[] {
 	const rest = items.slice(ShownLinks);
-	return [build(items.slice(0, ShownLinks), true), ...rest.length === 0 ? [] : [wrap('details', 'nbpanel-more', el('summary', 'nbpanel-muted', `${rest.length} more`), build(rest, false))]];
+	return [
+		build(items.slice(0, ShownLinks), true),
+		...rest.length === 0
+			? []
+			: [Dom.element('details', 'nbpanel-more', Dom.element('summary', 'nbpanel-muted', `${rest.length} more`), build(rest, false))]
+	];
 }
 
-const muted = (text: string) => el('span', 'nbpanel-muted', text);
+const muted = (text: string) => Dom.element('span', 'nbpanel-muted', text);
 function stepsLine(chips: readonly HTMLElement[], lead?: string, continues = false): HTMLElement {
-	return wrap('div', 'nbpanel-line nbpanel-trace', ...lead === undefined ? [] : [muted(lead)], ...chips.flatMap((c, at) => at > 0 || continues ? [muted('\u2192'), c] : [c]));
+	return Dom.element(
+		'div',
+		'nbpanel-line nbpanel-trace',
+		...lead === undefined ? [] : [muted(lead)],
+		...chips.flatMap((c, at) => at > 0 || continues ? [muted('\u2192'), c] : [c])
+	);
 }
 
 const headed = (head: string, repro: boolean, ...lines: readonly (string | readonly (Node | string)[])[]) =>
-	[el('div', `nbpanel-head${repro ? ' nbpanel-repro' : ''}`, head), ...lines.map(l => typeof l === 'string' ? el('div', 'nbpanel-line', l) : wrap('div', 'nbpanel-line', ...l))];
+	[
+		Dom.element('div', `nbpanel-head${repro ? ' nbpanel-repro' : ''}`, head),
+		...lines.map(l => typeof l === 'string' ? Dom.element('div', 'nbpanel-line', l) : Dom.element('div', 'nbpanel-line', ...l))
+	];
 
 function statusChip(issue: boolean, ok: boolean, title: string, label: string, onClick: () => void): HTMLButtonElement {
-	const chip = button(`nbchip${issue ? ' nbchip-issue' : ''}`, '', title, onClick);
-	chip.append(okIcon(ok), el('span', 'label', label));
+	const chip = Dom.button(`nbchip${issue ? ' nbchip-issue' : ''}`, '', title, onClick);
+	chip.append(okIcon(ok), Dom.element('span', 'label', label));
 	return chip;
 }
 
 function detailRows(head: string, links: readonly CellLink[], chipOf: (c: CellChip) => HTMLElement): HTMLElement[] {
-	return links.length === 0 ? [] : [el('div', 'nbpanel-head', head), ...folded(links, shown => wrap('div', 'nbpanel-links', ...shown.flatMap(link => [
-		chipOf(link.cell), muted('reads'), wrap('span', 'nbpanel-names', ...link.names.map(n => el('code', '', n))), muted('from'), wrap('span', 'nbpanel-from', ...link.from.map(c => chipOf(c)))
-	])))];
+	if(links.length === 0) {
+		return [];
+	}
+	const rowsOf = (link: CellLink) => [
+		chipOf(link.cell),
+		muted('reads'),
+		Dom.element('span', 'nbpanel-names', ...link.names.map(n => Dom.element('code', '', n))),
+		muted('from'),
+		Dom.element('span', 'nbpanel-from', ...link.from.map(c => chipOf(c)))
+	];
+	return [
+		Dom.element('div', 'nbpanel-head', head),
+		...folded(links, shown => Dom.element('div', 'nbpanel-links', ...shown.flatMap(rowsOf)))
+	];
 }
 
 interface CellChip {
@@ -1586,7 +1682,7 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 				view.focus();
 			}
 		};
-		const chipOf = (c: CellChip, cls = '') => button(`nbstep${cls}`, c.name, 'go to the cell', () => jump(c.line));
+		const chipOf = (c: CellChip, cls = '') => Dom.button(`nbstep${cls}`, c.name, 'go to the cell', () => jump(c.line));
 		const wrong = failing.length > 0 || issues.length > 0;
 		const key = JSON.stringify([failing, issues]);
 		if(wrong && key !== statusSeen) {
@@ -1599,7 +1695,7 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 				draw(view, shown);
 			});
 		chip.setAttribute('aria-expanded', String(statusOpen));
-		const panel = el('div', 'nbpanel');
+		const panel = Dom.element('div', 'nbpanel');
 		panel.hidden = !statusOpen;
 		if(failing.length > 0) {
 			panel.append(...headed('Wrong order', true, ...failing));
@@ -1607,11 +1703,21 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 		if(shown.cycle.length > 0) {
 			panel.append(...headed('No order runs all cells', true, `cells ${shown.cycle.join(', ')} need each other${cellSplit === undefined ? '' : `: moving ${linesOf(cellSplit)} into a cell of their own mends it`}`));
 		} else {
-			const download = orders > shown.shown.length ? [muted(' \u00b7 '), button('nbpanel-link', 'all orders', 'save every order that runs all cells as a text file', () => downloadOrders(cellsOf(view.state, markdown)))] : [];
-			const head = el('div', 'nbpanel-head', ordersRun(orders, ordersOfFacts().endless));
+			const download = orders > shown.shown.length
+				? [
+					muted(' \u00b7 '),
+					Dom.button(
+						'nbpanel-link',
+						'all orders',
+						'save every order that runs all cells as a text file',
+						() => downloadOrders(cellsOf(view.state, markdown))
+					)
+				]
+				: [];
+			const head = Dom.element('div', 'nbpanel-head', ordersRun(orders, ordersOfFacts().endless));
 			head.title = ordersOfFacts().endless ? 'cells can run again and again, the distinct orders count a rerun only if it changes what flowR tracks' : '';
 			panel.append(head, ...assumption('cells', cellFacts.some(f => f.cell.inline)),
-				wrap('div', 'nbpanel-line', shown.shown.join(' \u00b7 '), ...download));
+				Dom.element('div', 'nbpanel-line', shown.shown.join(' \u00b7 '), ...download));
 		}
 		panel.append(...detailRows('Cell details', links, chipOf));
 		if(hazards.length > 0) {
@@ -1621,28 +1727,46 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 			panel.append(...headed('Runs that are not reproducible', true, ...issues.map(i => [chipOf(i.cell), ` ${i.why}`])));
 		}
 		if(trace.length > 0) {
-			panel.append(el('div', 'nbpanel-head', shown.recorded ? 'Recorded runs' : 'Runs'), el('div', 'nbpanel-line', shown.ranAs), stepsLine(trace.map((step, at) =>
-				button(`nbstep${step.wrong ? ' nbstep-wrong' : ''}`, step.name, `run ${at + 1}${step.ms === undefined ? '' : `, took ${Math.round(step.ms)} ms`}${step.wrong ? ', went wrong' : ''}: go to the cell`, () => jump(step.line)))));
+			panel.append(
+				Dom.element('div', 'nbpanel-head', shown.recorded ? 'Recorded runs' : 'Runs'),
+				Dom.element('div', 'nbpanel-line', shown.ranAs),
+				stepsLine(trace.map((step, at) => {
+					const took = step.ms === undefined ? '' : `, took ${Math.round(step.ms)} ms`;
+					const about = `run ${at + 1}${took}${step.wrong ? ', went wrong' : ''}: go to the cell`;
+					return Dom.button(`nbstep${step.wrong ? ' nbstep-wrong' : ''}`, step.name, about, () => jump(step.line));
+				}))
+			);
 		}
 		const cells = () => cellsOf(view.state, markdown);
-		const acts = el('div', 'nbpanel-acts');
-		const topToBottom = button('nbact', 'Run top to bottom', 'run every cell in a fresh session, in the order of the notebook', () => {
+		const acts = Dom.element('div', 'nbpanel-acts');
+		const topToBottomAbout = 'run every cell in a fresh session, in the order of the notebook';
+		const topToBottom = Dom.button('nbact', 'Run top to bottom', topToBottomAbout, () => {
 			const all = cells();
 			void runs(view, all, all, true);
 		});
 		/* a reordering that finds no order says so, rather than doing nothing */
-		const stuck = el('div', 'nbpanel-line nbpanel-repro');
+		const stuck = Dom.element('div', 'nbpanel-line nbpanel-repro');
 		stuck.hidden = true;
 		/* A cycle no order mends is listed first, with the move that does. */
 		const split = cellSplit === undefined ? undefined : applySplit(view.state.doc.toString().split('\n'), cellFacts, cellSplit);
 		if(shown.cycle.length > 0 && split !== undefined) {
-			acts.append(button('nbact', `Move ${cellSplit === undefined ? '' : linesOf(cellSplit)} into a cell`, 'move these lines out of their cell into a cell of their own, so the notebook runs (ctrl+z takes it back)', () => replaceLines(view, split, 'input.split')));
+			acts.append(Dom.button(
+				'nbact',
+				`Move ${cellSplit === undefined ? '' : linesOf(cellSplit)} into a cell`,
+				'move these lines out of their cell into a cell of their own, so the notebook runs (ctrl+z takes it back)',
+				() => replaceLines(view, split, 'input.split')
+			));
 		}
 		if(order === undefined) {
 			acts.append(topToBottom);
 		} else {
-			acts.append(button('nbact', 'Reorder the cells', 'move the cells so that the notebook runs top to bottom (ctrl+z takes it back)', () => reorderDialog(view, cellFacts, stuck)));
-			acts.append(button('nbact', 'Run in working order', `run every cell in a fresh session as ${order.join(', ')}`, () => {
+			acts.append(Dom.button(
+				'nbact',
+				'Reorder the cells',
+				'move the cells so that the notebook runs top to bottom (ctrl+z takes it back)',
+				() => reorderDialog(view, cellFacts, stuck)
+			));
+			acts.append(Dom.button('nbact', 'Run in working order', `run every cell in a fresh session as ${order.join(', ')}`, () => {
 				const working = workingOrder();
 				const all = cells();
 				if(working !== undefined) {
@@ -1651,7 +1775,12 @@ function notebookStatus(markdown: boolean, runs: CellRuns, ran: (state: EditorSt
 			}), topToBottom);
 		}
 		if(stale > 0) {
-			acts.append(button('nbact', 'Rerun until up to date', 'run what is stale, edited, or lacked something, and what it needs, until nothing is left', () => void fixpoint(view)));
+			acts.append(Dom.button(
+				'nbact',
+				'Rerun until up to date',
+				'run what is stale, edited, or lacked something, and what it needs, until nothing is left',
+				() => void fixpoint(view)
+			));
 		}
 		panel.append(acts, stuck);
 		into.replaceChildren(chip, panel);
@@ -1701,17 +1830,24 @@ export function showProjectStatus(host: HTMLElement, facts: readonly CellFacts[]
 	const order = firstWorkingOrder(facts, config.countedOrders, config.runsPerCell, config.moves);
 	const wrong = entry === undefined;
 	const toggle = statusChip(wrong, !wrong, 'how the files of the project run together', !wrong ? `runs via ${entry}` : order === undefined ? 'files in a cycle' : `${facts.length} files, no main.R`, () => panel.toggleAttribute('hidden'));
-	const goTo = (c: CellChip) => button('nbstep', c.name, `open ${c.name}`, () => open(facts[c.line ?? 0]?.cell.file ?? c.name));
-	const panel = el('div', 'nbpanel');
+	const goTo = (c: CellChip) => Dom.button('nbstep', c.name, `open ${c.name}`, () => open(facts[c.line ?? 0]?.cell.file ?? c.name));
+	const panel = Dom.element('div', 'nbpanel');
 	panel.hidden = true;
 	notebookConfig = config;
-	panel.append(el('div', `nbpanel-head${wrong ? ' nbpanel-repro' : ' nbpanel-ok'}`, wrong ? 'Unclear file order' : `Runs via ${entry}`), ...assumption('files', false));
+	panel.append(
+		Dom.element('div', `nbpanel-head${wrong ? ' nbpanel-repro' : ' nbpanel-ok'}`, wrong ? 'Unclear file order' : `Runs via ${entry}`),
+		...assumption('files', false)
+	);
 	if(wrong && order !== undefined) {
 		panel.append(...folded(order, (shown, first) => stepsLine(shown.map(i => goTo(chip(i))), first ? 'works as' : undefined, !first)));
 	}
 	panel.append(...detailRows('File details', links, goTo));
 	if(wrong && order !== undefined) {
-		panel.append(wrap('div', 'nbpanel-acts', button('nbact', 'Add a main.R', 'add a main.R that sources the files in this order (ctrl+z takes it back)', fix)));
+		panel.append(Dom.element(
+			'div',
+			'nbpanel-acts',
+			Dom.button('nbact', 'Add a main.R', 'add a main.R that sources the files in this order (ctrl+z takes it back)', fix)
+		));
 	}
 	host.replaceChildren(toggle, panel);
 	host.hidden = false;

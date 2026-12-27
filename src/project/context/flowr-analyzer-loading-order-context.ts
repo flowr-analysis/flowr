@@ -128,13 +128,15 @@ export class FlowrAnalyzerLoadingOrderContext extends AbstractFlowrAnalyzerConte
 
 	/** Forget the requests that `matches` holds for, the next run of the plugins orders what is left. */
 	public removeRequests(matches: (request: RParseRequest) => boolean): void {
-		this.given.forEach((g, i) => {
+		for(const [i, g] of this.given.entries()) {
 			this.given[i] = { ...g, known: this.unordered.slice(0, g.known).filter(r => !matches(r)).length };
-		});
+		}
 		const kept = this.unordered.filter(r => !matches(r));
 		this.unordered.length = 0;
 		this.seen.clear();
-		kept.forEach(r => this.register(r));
+		for(const r of kept) {
+			this.register(r);
+		}
 		this.rerunRequired = true;
 	}
 

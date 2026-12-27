@@ -133,7 +133,9 @@ function literalVector<Info>(node: RNode<Info & ParentInformation> | undefined):
 			/* `inherit = Generator` / `parent = Cls`: the name is there, it is just not a string */
 			byVariable.push(RString.unquote(n.lexeme));
 		} else if(RFunctionCall.isNamed(n)) {
-			n.arguments.forEach(a => collect(RArgument.valueOf(a)));
+			for(const a of n.arguments) {
+				collect(RArgument.valueOf(a));
+			}
 		}
 	};
 	collect(node);

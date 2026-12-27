@@ -37,7 +37,7 @@ import { envirOf, pipedCall, resolveArgToEnvirOrAmbiguous, routeWrittenToStackEn
 import { evaluateInEnvir, keepReturnsInEval, linkToEvaluation, literalFrameOf } from './built-in-local';
 import { REnvironment } from '../../../../../environments/environment';
 import { isReservedName } from '../../../../../environments/reserved-names';
-import { CapturingCalls, namesSpelledIn } from '../quoted';
+import { CapturingCalls, EvalFormals, namesSpelledIn } from '../quoted';
 import { BuiltInProcName } from '../../../../../environments/built-in-proc-name';
 import { RValue } from '../../../../../eval/values/r-value';
 import { RAccess } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-access';
@@ -48,9 +48,6 @@ import type { FunctionArgument } from '../../../../../graph/graph';
 
 const SymbolConstructors: ReadonlySet<BrandedIdentifier> = new Set(['as.name', 'as.symbol']);
 const StringParsers: ReadonlySet<BrandedIdentifier> = new Set(['str2lang', 'str2expression']);
-
-/** the formals of `eval(expr, envir, enclos)` */
-const EvalParameterNames = ['expr', 'envir', 'enclos'] as const;
 
 /** Process a call to `eval()`, trying to resolve the code being evaluated if possible. */
 export function processEvalCall<OtherInfo>(
@@ -67,7 +64,7 @@ export function processEvalCall<OtherInfo>(
 		parentFrame?:         boolean
 	}
 ): DataflowInformation {
-	const bound = FunctionSemantics.call.match.toNames(args, config.parameterNames ?? EvalParameterNames);
+	const bound = FunctionSemantics.call.match.toNames(args, config.parameterNames ?? EvalFormals);
 	/* `evalText` names its formal differently, so a lone argument is the expression whatever it is called */
 	const evalArgument = (bound.get('expr') ?? RFunctionCall.soleArgument(args))?.value;
 	const envirArg = bound.get('envir');
@@ -355,7 +352,9 @@ function namesSpelledBy<OtherInfo>(code: RNode<OtherInfo & ParentInformation>, d
 				}
 			}
 		} else if(RString.is(node)) {
-			namesSpelledIn(node.content.str, bound).forEach(name => names.add(name));
+			for(const name of namesSpelledIn(node.content.str, bound)) {
+				names.add(name);
+			}
 		}
 		return false;
 	});

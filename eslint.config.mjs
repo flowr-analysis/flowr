@@ -52,4 +52,10 @@ export default [...flowr, {
 	/* a semantic type must not silently turn into a plain string or number */
 	files: ['src/**/*.ts', 'test/**/*.ts'],
 	rules: { 'flowr/no-semantic-widening': 'error', 'flowr/no-node-id-parsing': 'error' },
+}, {
+	files:   ['src/**/*.ts', 'scripts/**/*.ts'],
+	ignores: ['src/abstract-interpretation/**'],
+	rules:   {
+		'no-restricted-syntax': ['error', { selector: "CallExpression[callee.property.name='forEach']", message: 'Use `for ... of` instead of `forEach`, it reads better and can be left early.' }]
+	}
 }];

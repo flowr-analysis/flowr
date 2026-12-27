@@ -1,5 +1,5 @@
 import { rankName } from '../../src/util/text/name-rank';
-import { button, el } from '../page-lib/dom';
+import { Dom } from '../page-lib/dom';
 import {
 	type Spec,
 	argsOf,
@@ -138,7 +138,9 @@ function order(matches: Match[], needle: string): Match[] {
 	for(const match of scored) {
 		match.score = score(match, needle);
 	}
-	scored.sort((a, b) => b.score - a.score).forEach((match, at) => ordered[at] = match);
+	for(const [at, match] of scored.sort((a, b) => b.score - a.score).entries()) {
+		ordered[at] = match;
+	}
 	return ordered;
 }
 
@@ -301,7 +303,7 @@ function report(total: number, what: string, where: string, inPackages: number |
 	status.textContent = `${total.toLocaleString('en-US')} ${what}${total === 1 ? '' : 's'}${where}${from}`
 		+ (shown < total ? ` · showing ${shown.toLocaleString('en-US')}` : '');
 	if(shown < total) {
-		hits.append(button('more-hits', `show ${Math.min(Step, total - shown)} more`, '', () => {
+		hits.append(Dom.button('more-hits', `show ${Math.min(Step, total - shown)} more`, '', () => {
 			limit += Step;
 			void search();
 		}));
@@ -348,10 +350,12 @@ let chosen = -1;
 function pick(at: number): void {
 	const rows = [...suggest.children];
 	chosen = rows.length === 0 ? -1 : (at + rows.length) % rows.length;
-	rows.forEach((row, i) => row.setAttribute('aria-selected', String(i === chosen)));
+	for(const [i, row] of rows.entries()) {
+		row.setAttribute('aria-selected', String(i === chosen));
+	}
 	rows[chosen]?.scrollIntoView({ block: 'nearest' });
 }
-const measure = document.createElement('canvas').getContext('2d');
+const measure = Dom.element('canvas').getContext('2d');
 /** how far into the box the text up to `at` reaches, in pixels */
 function widthTo(at: number): number {
 	if(measure === null) {
@@ -372,13 +376,13 @@ function offer(): void {
 	const typed = q.value.slice(found.from, found.to);
 	for(const word of found.options) {
 		const next = q.value.slice(0, found.from) + word + q.value.slice(found.to);
-		const row = el('li');
+		const row = Dom.element('li');
 		/* a word that would leave nothing to find is shown grayed, and can still be chosen */
 		row.classList.toggle('none', !anyMatch(next));
 		row.setAttribute('role', 'option');
-		const label = el('span', 'label');
-		label.append(el('b', undefined, word.slice(0, typed.length)), word.slice(typed.length));
-		row.append(label, el('span', 'detail', aboutWord(word) ?? ''));
+		const label = Dom.element('span', 'label');
+		label.append(Dom.element('b', undefined, word.slice(0, typed.length)), word.slice(typed.length));
+		row.append(label, Dom.element('span', 'detail', aboutWord(word) ?? ''));
 		/* mousedown, not click: the box keeps its focus and caret while a row is chosen */
 		row.addEventListener('mousedown', event => {
 			event.preventDefault();
@@ -428,7 +432,7 @@ function paint(): void {
 	const pieces = highlight(q.value);
 	const colored = pieces.some(([, kind]) => kind !== 'plain');
 	q.parentElement?.classList.toggle('colored', colored);
-	hl.replaceChildren(...(colored ? pieces.map(([text, kind]) => el('span', kind, text)) : []));
+	hl.replaceChildren(...(colored ? pieces.map(([text, kind]) => Dom.element('span', kind, text)) : []));
 	hl.scrollLeft = q.scrollLeft;
 }
 for(const type of ['input', 'scroll', 'keyup', 'click', 'focus']) {
@@ -479,10 +483,16 @@ helpDialog.addEventListener('click', event => {
 	}
 });
 for(const [id, kind] of [['helproles', WordKind.Role], ['helpprops', WordKind.Prop], ['helptraits', WordKind.Trait]] as const) {
-	byId(id).append(...Vocabulary[kind].flatMap(({ word, about }) => [el('dt', kind, word), el('dd', undefined, about)]));
+	byId(id).append(...Vocabulary[kind].flatMap(({ word, about }) => [Dom.element('dt', kind, word), Dom.element('dd', undefined, about)]));
 }
-byId('helpcontracts').append(...Object.values(ContractKeys).flatMap(([example, about]) => [el('dt', undefined, example), el('dd', undefined, about)]));
-byId('helpkinds').append(...Object.entries(ParamKinds).flatMap(([kind, [about]]) => [el('dt', undefined, kind), el('dd', undefined, about)]));
+byId('helpcontracts').append(...Object.values(ContractKeys).flatMap(([example, about]) => [
+	Dom.element('dt', undefined, example),
+	Dom.element('dd', undefined, about)
+]));
+byId('helpkinds').append(...Object.entries(ParamKinds).flatMap(([kind, [about]]) => [
+	Dom.element('dt', undefined, kind),
+	Dom.element('dd', undefined, about)
+]));
 for(const example of document.querySelectorAll<HTMLButtonElement>('.try')) {
 	example.addEventListener('click', () => {
 		q.value = example.dataset.q ?? '';

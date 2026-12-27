@@ -7,6 +7,7 @@ import { ControlFlowEdgeTypes, DfEdge, EdgeType } from './edge';
 import { emptyGraph } from './dataflowgraph-builder';
 import { getOriginInDfg, type Origin, OriginType } from '../origin/dfg-get-origin';
 import { getAliasesInDfg } from '../origin/dfg-get-aliases';
+import { ValueHolders } from './value-holders';
 import { GraphHelper } from './graph-helper';
 import { GraphVisualize } from './graph-visualize';
 import { ambientAccessOf, ambientAccessOfFunctions, computeCallGraphSummaries, foldCallGraph, propagateTransitiveSideEffects } from '../internal/process/functions/call/built-in/transitive-side-effects';
@@ -16,7 +17,7 @@ import { type BrandedIdentifier, type BrandedNamespace, Identifier } from '../en
 import { BuiltInProcName } from '../environments/built-in-proc-name';
 import { AttachedBasePackageSet, baseRExportOwner, isBaseRPackage } from '../../util/r-base-packages';
 import { getCallables, importOrigin } from '../../project/plugins/file-plugins/files/flowr-namespace-file';
-import { DefaultMap, memoize } from '../../util/collections/defaultmap';
+import { DefaultMap } from '../../util/collections/defaultmap';
 import { getAllFunctionCallTargets, type LinkedFunctionResolver } from '../internal/linker';
 import { getAllRefsToSymbol } from '../origin/dfg-get-symbol-refs';
 import type { ReadOnlyFlowrAnalyzerContext } from '../../project/context/flowr-analyzer-context';
@@ -117,16 +118,10 @@ export const Dataflow = {
 		const pkgFn = typeof name === 'string' ? NodeId.toPkgFn(NodeId.toBuiltIn(name)) : undefined;
 		return pkgFn === undefined ? name : Identifier.make(pkgFn[1], pkgFn[0]);
 	},
-	/** The ids at the far end of the outgoing edges of `node` that carry any of `types` (empty if there are none). */
-	targetsOf(this: void, graph: DataflowGraph, node: NodeId, types: EdgeType): NodeId[] {
-		const found: NodeId[] = [];
-		/* a write escaping into thousands of calls has an edge to each, which only a caller asking for side effects wants to step through */
-		for(const [target, edge] of (types & EdgeType.SideEffectOnCall) === 0 ? graph.edgesBeyondSideEffects(node) : graph.edgesFrom(node)) {
-			if(DfEdge.includesType(edge, types)) {
-				found.push(target);
-			}
-		}
-		return found;
+	/** The name of {@link Dataflow.builtInOf}, without its package. */
+	builtInNameOf(this: void, graph: DataflowGraph, id: NodeId): BrandedIdentifier | undefined {
+		const builtIn = Dataflow.builtInOf(graph, id);
+		return builtIn === undefined ? undefined : Identifier.getName(builtIn);
 	},
 	/** The ids at the near end of the incoming edges of `node` that carry any of `types` (empty if there are none). */
 	sourcesOf(this: void, graph: DataflowGraph, node: NodeId, types: EdgeType): NodeId[] {
@@ -142,10 +137,6 @@ export const Dataflow = {
 	hasEdge(this: void, graph: DataflowGraph, from: NodeId, to: NodeId, types: EdgeType): boolean {
 		const edge = graph.edgesFrom(from).get(to);
 		return edge !== undefined && DfEdge.includesType(edge, types);
-	},
-	/** The ids of the function definitions a call is linked to by a {@link EdgeType.Calls} edge (empty if none, e.g. for built-ins). */
-	calleeIdsOf(this: void, graph: DataflowGraph, call: NodeId): NodeId[] {
-		return Dataflow.targetsOf(graph, call, EdgeType.Calls).filter(t => DfgVertex.isFunctionDefinition(graph.getVertex(t)));
 	},
 	/** The function definitions (as nodes of the normalized AST) a call is linked to by a {@link EdgeType.Calls} edge, see {@link Dataflow.calleeIdsOf}. */
 	calleeDefinitionsOf(this: void, graph: DataflowGraph, call: NodeId): RFunctionDefinition<ParentInformation>[] {
@@ -260,49 +251,15 @@ export const Dataflow = {
 		return origins;
 	},
 	/** The uses of the value the `holders` hold, adding new holders but those that do not `pass` it on; own functions count only if `throughReturns` and they have or are handed it. */
-	* usesOfValue(this: void, graph: DataflowGraph, holders: Set<NodeId>, throughReturns = true, passes?: (by: NodeId, holder: NodeId) => boolean,
-		edgesInto: (holder: NodeId) => Iterable<[NodeId, DfEdge]> = holder => graph.edgesTo(holder)): Generator<[by: NodeId, holder: NodeId, edge: DfEdge]> {
-		/* climbing to the function is the expensive part, so it is only asked for where it matters, and once per node */
-		const functionOf = memoize((id: NodeId) => graph.idMap && RNode.strictlyEnclosingFunction(id, graph.idMap));
-		/* the functions having the value whatever they are called with */
-		const having = new Set(Array.from(holders, functionOf));
-		/* the calls of the other functions that hand the value back if they are handed it, with the function */
-		const waiting = new Map<NodeId, NodeId | undefined>();
+	* usesOfValue(this: void, graph: DataflowGraph, holders: Set<NodeId>, throughReturns = true, passes?: (by: NodeId, holder: NodeId) => boolean): Generator<[by: NodeId, holder: NodeId, edge: DfEdge]> {
+		const flow = new ValueHolders(graph, holders);
 		for(const holder of holders) {
-			const within = functionOf(holder);
-			for(const [by, edge] of edgesInto(holder)) {
-				if(passes?.(by, holder) === false) {
-					continue;
-				}
-				const vertex = graph.getVertex(by);
-				const returned = DfEdge.includesType(edge, EdgeType.Returns) && functionOf(by) !== within;
-				if(returned && !throughReturns) {
-					continue;
-				} else if(returned && !having.has(within) && !graph.argumentTargetsOf(by).some(a => holders.has(a))) {
-					waiting.set(by, within);
-					continue;
-				}
-				if(DfEdge.includesType(edge, DfgVertex.isFunctionCall(vertex) ? EdgeType.Returns : EdgeType.DefinedBy | EdgeType.Reads | EdgeType.DefinedByOnCall)
-					|| (DfEdge.includesType(edge, EdgeType.Argument) && (waiting.has(by) || DfgVertex.hasAnyOrigin(vertex, [BuiltInProcName.List, BuiltInProcName.Vector])))) {
-					holders.add(by);
-					const user = functionOf(by);
-					/* a parameter holds it only in the calls handing it over */
-					if(user !== within && !having.has(user) && !(DfgVertex.isVariableDefinition(vertex) && DfEdge.includesType(edge, EdgeType.DefinedByOnCall))) {
-						having.add(user);
-						waiting.entries().filter(([, fn]) => fn === user).forEach(([call]) => holders.add(call));
-					}
-				} else if(DfEdge.includesType(edge, ~ControlFlowEdgeTypes)) {
+			for(const [by, edge] of graph.edgesTo(holder)) {
+				if(passes?.(by, holder) !== false && flow.follow(by, holder, edge, throughReturns) && DfEdge.includesType(edge, ~ControlFlowEdgeTypes)) {
 					yield [by, holder, edge];
 				}
 			}
 		}
-	},
-	/** Whatever may hold the value `start` holds, `start` included, see {@link Dataflow.usesOfValue}. */
-	holdersOf(this: void, graph: DataflowGraph, start: NodeId): ReadonlySet<NodeId> {
-		const holders = new Set([start]);
-		/* the uses are of no interest, so the edges which only ever state one are left out */
-		Dataflow.usesOfValue(graph, holders, true, undefined, holder => graph.edgesToHolding(holder)).forEach(() => undefined);
-		return holders;
 	},
 	/** Whether the call at `id` binds with `<<-` (or `->>`), be it the assignment itself or a replacement it runs: `x$a <<- v` rebinds `x` in an enclosing frame just like `x <<- v` does. */
 	superAssigns(this: void, graph: DataflowGraph, id: NodeId): boolean {

@@ -37,7 +37,9 @@ export function findAllClusters(graph: DataflowGraph): DataflowGraphClusters {
 			continue;
 		}
 		const members = Array.from(makeCluster(graph, startNode, notReached));
-		members.forEach(member => notReached.delete(member));
+		for(const member of members) {
+			notReached.delete(member);
+		}
 		clusters.push({ startNode, members, hasUnknownSideEffects: graph.unknownSideEffects.has(startNode) });
 	}
 	return clusters;

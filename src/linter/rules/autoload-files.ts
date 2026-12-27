@@ -3,6 +3,7 @@ import { FileRole, FlowrInlineTextFile, FlowrTextFile } from '../../project/cont
 import { LintingRuleTag } from '../linter-tags';
 import type { MergeableRecord } from '../../util/objects';
 import { dirname, isAbsolute, join, normalize } from 'path';
+import { NoNodeSearch } from '../linter-util';
 
 export interface AutoloadFilesResult extends LintingResult {
 	readonly filePath: string;
@@ -15,7 +16,7 @@ export interface AutoloadFilesConfig extends MergeableRecord {
 }
 
 export const AUTOLOAD_FILES = {
-	createSearch:        () => undefined as never,
+	createSearch:        NoNodeSearch,
 	processSearchResult: async(_elements, config, data) => {
 		const ctx = data.inspectContext();
 		const patterns = config.allowedFilePatterns.map(p => typeof p === 'string' ? new RegExp(p) : p);
@@ -102,4 +103,4 @@ export const AUTOLOAD_FILES = {
 		}),
 		version: '1.0.0'
 	}
-} as const satisfies LintingRule<AutoloadFilesResult, MergeableRecord, AutoloadFilesConfig, never, never>;
+} as const satisfies LintingRule<AutoloadFilesResult, MergeableRecord, AutoloadFilesConfig>;

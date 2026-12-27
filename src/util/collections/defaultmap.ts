@@ -48,6 +48,15 @@ export class DefaultMap<K, V = K> {
 		return this.internal.delete(k);
 	}
 
+	/** Whether there is a value for the key already, without generating one */
+	public has(k: K): boolean {
+		return this.internal.has(k);
+	}
+
+	public clear(): void {
+		this.internal.clear();
+	}
+
 	public size(): number {
 		return this.internal.size;
 	}

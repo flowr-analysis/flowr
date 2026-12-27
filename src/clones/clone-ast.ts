@@ -186,7 +186,9 @@ export function cloneTree({ file, root, inline }: CloneAst, perspective: ClonePe
 		}
 		const a = n === EmptyArgument ? undefined : assignment(n);
 		const bound = a && RSymbol.is(a.target) && RFunctionDefinition.is(a.value) ? leafText(a.target) : undefined;
-		children.forEach(c => visit(c, bound));
+		for(const c of children) {
+			visit(c, bound);
+		}
 		size[i] = nodes.length - i;
 	}
 	visit(root, undefined);

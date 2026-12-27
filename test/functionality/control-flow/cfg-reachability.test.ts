@@ -1,15 +1,14 @@
 import { assert, describe, test } from 'vitest';
 import { withTreeSitter } from '../_helper/shell';
 import { analyze } from '../_helper/analyzer';
-import { visitCfgInOrder } from '../../../src/control-flow/simple-visitor';
-import { reachabilityFrom } from '../../../src/control-flow/cfg-reachability';
+import { reachableFrom } from '../../../src/control-flow/happens-before';
 import type { ControlFlowGraph } from '../../../src/control-flow/control-flow-graph';
 
 function assertSameAsWalks(graph: ControlFlowGraph): void {
 	const ids = [...graph.vertices(true).keys()];
-	const reaches = reachabilityFrom(graph, ids);
+	const reaches = graph.reachability(ids);
 	for(const source of ids) {
-		const walked = visitCfgInOrder(graph, [source], () => { /* only collect */ });
+		const walked = reachableFrom(graph, [source]);
 		assert.sameMembers(ids.filter(target => reaches(source, target)), ids.filter(target => walked.has(target)), `from ${source}`);
 	}
 }
@@ -32,14 +31,14 @@ describe('Control flow reachability', withTreeSitter(parser => {
 		test('in basic blocks', async() => assertSameAsWalks((await (await analyze(parser, code)).controlflow(['to-basic-blocks'])).graph));
 	});
 
-	test('more sources than bits in a word, and nodes that are no source', async() => {
+	test('many sources, and nodes that are no source', async() => {
 		const { graph } = await (await analyze(parser, Array.from({ length: 40 }, (_, i) => `if(u) x <- ${i}`).join('\n'))).controlflow();
 		assertSameAsWalks(graph);
 		const [first, second] = graph.vertices(true).keys();
-		const reaches = reachabilityFrom(graph, [first, 'unknown']);
+		const reaches = graph.reachability([first, first, 'unknown']);
 		assert.isTrue(reaches(first, first));
 		assert.isTrue(reaches('unknown', 'unknown'));
-		assert.isUndefined(reaches(second, second), 'no source');
+		assert.isTrue(reaches(second, second), 'no source, so walked on its own');
 		assert.isFalse(reaches(first, 'elsewhere'));
 	});
 }));

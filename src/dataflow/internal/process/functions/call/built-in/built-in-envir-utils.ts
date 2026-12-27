@@ -211,7 +211,9 @@ export function linkClosureFrameReads(call: NodeId, called: DataflowGraphVertexF
 	for(const id of body) {
 		const nested = graph.getVertex(id);
 		if(DfgVertex.isFunctionDefinition(nested)) {
-			nested.subflow.graph.forEach(inner => body.add(inner));
+			for(const inner of nested.subflow.graph) {
+				body.add(inner);
+			}
 		}
 	}
 	const idMap = graph.idMap;

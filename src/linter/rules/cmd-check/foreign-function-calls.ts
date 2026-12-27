@@ -4,7 +4,7 @@ import { Q } from '../../../search/flowr-search-builder';
 import { LintingRuleTag } from '../../linter-tags';
 import { SourceLocation } from '../../../util/range';
 import { Identifier, type BrandedIdentifier } from '../../../dataflow/environments/identifier';
-import { VertexType } from '../../../dataflow/graph/vertex';
+import { DfgVertex } from '../../../dataflow/graph/vertex';
 import { FunctionArgument } from '../../../dataflow/graph/graph';
 import { callFnProps } from '../../../dataflow/environments/query-fn-props';
 import { CallProp, CallProps } from '../../../dataflow/environments/built-in-props';
@@ -18,6 +18,8 @@ import type { NamespaceFormat } from '../../../project/plugins/file-plugins/file
 import type { ReadOnlyFlowrAnalyzerContext } from '../../../project/context/flowr-analyzer-context';
 import type { NodeId } from '../../../r-bridge/lang-4.x/ast/model/processing/node-id';
 import { at, type CmdCheckResult, DependencyFields, packageInfo, printer } from './cmd-check-util';
+import { FlowrFilter } from '../../../search/flowr-search-filters';
+import { namesWith } from '../../linter-util';
 
 /** what is wrong with a foreign function call */
 export type ForeignFunctionCallIssue =
@@ -66,8 +68,11 @@ function loadedDlls(ctx: ReadOnlyFlowrAnalyzerContext): ReadonlySet<string> {
  * the NAMESPACE loads as `PACKAGE`. It does not check the registration of the routines, which needs the installed package.
  */
 export const FOREIGN_FUNCTION_CALLS = {
-	createSearch:        () => Q.from([]),
-	processSearchResult: async(_elements, config, data) => {
+	createSearch: (_config, data) => {
+		const foreign = namesWith(data.inspectContext().env.builtInIndex, CallProp.Ffi);
+		return Q.filter({ name: FlowrFilter.Calls, args: { names: [...foreign] } });
+	},
+	processSearchResult: async(elements, config, data) => {
 		const ctx = data.inspectContext();
 		const df = await data.dataflow();
 		const idMap = (await data.normalize()).idMap;
@@ -81,9 +86,9 @@ export const FOREIGN_FUNCTION_CALLS = {
 		}
 		const results: ForeignFunctionCallsResult[] = [];
 		let considered = 0;
-		const ffiNames = new Set(ctx.env.builtInIndex.with(CallProp.Ffi).map(n => Identifier.getName(n)));
-		for(const [id, vertex] of df.graph.verticesOfType(VertexType.FunctionCall)) {
-			if(!ffiNames.has(Identifier.getName(vertex.name))) {
+		for(const { node: { info: { id } } } of elements.getElements()) {
+			const vertex = df.graph.getVertex(id);
+			if(!DfgVertex.isFunctionCall(vertex)) {
 				continue;
 			}
 			const props = callFnProps(id, df);

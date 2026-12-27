@@ -1,6 +1,7 @@
 import { uniqueArray } from '../../../../../../util/collections/arrays';
 import { isNotUndefined } from '../../../../../../util/assert';
 import { type DataflowGraph, FunctionArgument } from '../../../../../graph/graph';
+import { EdgeChanges } from '../../../../../graph/graph-view';
 import {
 	type DataflowGraphVertexFunctionCall,
 	type DataflowGraphVertexFunctionDefinition,
@@ -166,7 +167,9 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 				const newMethods = !forcedInCall && DfgVertex.isFunctionCall(inner) ? methodsAfter(id, Identifier.getName(inner.name)) : [];
 				if(newMethods.length > 0) {
 					if(outlived()) {
-						newMethods.forEach(method => graph.addEdge(node, method, EdgeType.Reads));
+						for(const method of newMethods) {
+							graph.addEdge(node, method, EdgeType.Reads);
+						}
 						linkCallToFunctions(graph, node, functionsHeldBy(newMethods, graph, held), idMap);
 						bound = undefined;
 					}
@@ -223,9 +226,10 @@ export function linkPromisesToWritesOfCall(this: void, graph: DataflowGraph, ctx
 
 /** The calls of a parameter by its name, looked up again only once the reads of the parameter changed. */
 function callsOfPromises(graph: DataflowGraph): (parameter: NodeId) => readonly NodeId[] {
+	const changes = graph.view(EdgeChanges);
 	const known = new Map<NodeId, { readonly version: number, readonly calls: readonly NodeId[] }>();
 	return parameter => {
-		const version = graph.incomingReadsVersion(parameter);
+		const version = changes.ofReadsInto(parameter);
 		let entry = known.get(parameter);
 		if(entry?.version !== version) {
 			const name = NodeId.recoverBareName(parameter, graph.idMap);
@@ -242,7 +246,9 @@ function callsOfPromises(graph: DataflowGraph): (parameter: NodeId) => readonly 
 function linkCallsOfPromise(graph: DataflowGraph, calls: readonly NodeId[], definitions: readonly NodeId[], held: NameIndex['held']): void {
 	if(calls.length > 0) {
 		for(const fn of functionsHeldBy(definitions, graph, held)) {
-			calls.forEach(call => graph.addEdge(call, fn.id, EdgeType.Calls));
+			for(const call of calls) {
+				graph.addEdge(call, fn.id, EdgeType.Calls);
+			}
 		}
 	}
 }
@@ -251,11 +257,11 @@ function linkCallsOfPromise(graph: DataflowGraph, calls: readonly NodeId[], defi
 interface ParameterReads {
 	readonly byFunction: ReadonlyMap<NodeId | undefined, readonly NodeId[]>
 	readonly versions:   ReadonlyMap<NodeId, number>
-	/** the parameters its reads are handed on to, as of the {@link DataflowGraph#bindingsVersion} */
+	/** the parameters its reads are handed on to, as of the {@link EdgeChanges#ofBindings} */
 	handedOn?:           { readonly to: readonly NodeId[], readonly version: number }
 }
 
-/** The writes a promise may see, by the function they or the calls running them are in, as of the {@link DataflowGraph#bindingsVersion}. */
+/** The writes a promise may see, by the function they or the calls running them are in, as of the {@link EdgeChanges#ofBindings}. */
 interface ChangesByFunction {
 	readonly writes:     readonly NodeId[]
 	readonly version:    number
@@ -264,6 +270,7 @@ interface ChangesByFunction {
 
 /** A promise keeps the value it was forced with, so reads of the parameter after what it reads changed need the statement forcing it: `function(x) { force(x); y <<- 5; x }`. */
 function keepForcedBefore(graph: DataflowGraph, idMap: AstIdMap): (parameters: readonly NodeId[], writes: readonly NodeId[]) => void {
+	const changes = graph.view(EdgeChanges);
 	/* what the closures keep does not depend on the call */
 	const closuresLinked = new Set<NodeId>();
 	/* most calls hand their arguments on to the same parameters, whose reads hardly change */
@@ -286,24 +293,26 @@ function keepForcedBefore(graph: DataflowGraph, idMap: AstIdMap): (parameters: r
 
 	function readsOf(parameter: NodeId, fn: NodeId | undefined): ParameterReads {
 		const before = known.get(parameter);
-		if(before?.versions.entries().every(([p, version]) => graph.incomingReadsVersion(p) === version)) {
+		if(before?.versions.entries().every(([p, version]) => changes.ofReadsInto(p) === version)) {
 			return before;
 		}
 		/* a default reading the parameter (`function(x, y = x)`) forces it with its own, and a closure may keep either */
 		const forcedWith = closure([parameter], p => Dataflow.sourcesOf(graph, p, EdgeType.Reads).map(r => RRole.parameterDefaultedBy(r, idMap)).filter(isNotUndefined));
 		const reads = forcedWith.values().flatMap(p => Dataflow.sourcesOf(graph, p, EdgeType.Reads));
 		const byFunction = Map.groupBy(reads, r => RNode.strictlyEnclosingFunction(r, idMap));
-		const read: ParameterReads = { byFunction, versions: new Map(forcedWith.values().map(p => [p, graph.incomingReadsVersion(p)])) };
+		const read: ParameterReads = { byFunction, versions: new Map(forcedWith.values().map(p => [p, changes.ofReadsInto(p)])) };
 		known.set(parameter, read);
 		const captured = byFunction.entries().filter(([within]) => within !== fn).flatMap(([, others]) => others).toArray();
 		const forcing = captured.length === 0 ? undefined : statementForcing(fn, byFunction.get(fn) ?? []);
-		captured.forEach(r => keep(r, forcing?.info.id));
+		for(const r of captured) {
+			keep(r, forcing?.info.id);
+		}
 		return read;
 	}
 
 	/** What the reads in `fn` hand the parameter on to (`function(w) mk(w)`), whatever takes it forces and keeps it. */
 	function handedOnTo(reads: ParameterReads, fn: NodeId): readonly NodeId[] {
-		const version = graph.bindingsVersion();
+		const version = changes.ofBindings();
 		if(reads.handedOn?.version !== version) {
 			const to = (reads.byFunction.get(fn) ?? []).flatMap(read => [read, idMap.get(read)?.info.parent ?? read]).flatMap(r => Dataflow.targetsOf(graph, r, EdgeType.DefinesOnCall));
 			reads.handedOn = { to, version };
@@ -312,7 +321,7 @@ function keepForcedBefore(graph: DataflowGraph, idMap: AstIdMap): (parameters: r
 	}
 
 	function changesByFunction(writes: readonly NodeId[]): ChangesByFunction['byFunction'] {
-		const version = graph.bindingsVersion();
+		const version = changes.ofBindings();
 		if(lastChanges?.writes !== writes || lastChanges.version !== version) {
 			lastChanges = { writes, version, byFunction: Map.groupBy(writes.flatMap(w => [w].concat(Dataflow.targetsOf(graph, w, EdgeType.SideEffectOnCall))), w => RNode.strictlyEnclosingFunction(w, idMap)) };
 		}
@@ -331,7 +340,9 @@ function keepForcedBefore(graph: DataflowGraph, idMap: AstIdMap): (parameters: r
 			}
 			const reads = readsOf(parameter, fn);
 			const readsIn = reads.byFunction;
-			handedOnTo(reads, fn).forEach(p => todo.push(p));
+			for(const p of handedOnTo(reads, fn)) {
+				todo.push(p);
+			}
 			for(const [within, changes] of changesIn) {
 				const own = within === undefined ? [] : readsIn.get(within) ?? [];
 				const forcing = own.length === 0 ? undefined : statementForcing(within, own);
@@ -339,7 +350,11 @@ function keepForcedBefore(graph: DataflowGraph, idMap: AstIdMap): (parameters: r
 					const later = own.filter(r => RNode.precedesInBlock(change, idMap.get(r), idMap));
 					/* the change may be in the statement forcing it (`if(u) { x; y <<- 5 }`), after what forces it there */
 					const forces = RNode.precedesInBlock(forcing, change, idMap) ? [forcing?.info.id] : later.length === 0 ? [] : own.filter(r => RNode.precedesInBlock(idMap.get(r), change, idMap));
-					later.forEach(read => forces.forEach(force => keep(read, force)));
+					for(const read of later) {
+						for(const force of forces) {
+							keep(read, force);
+						}
+					}
 				}
 			}
 		}
@@ -466,8 +481,12 @@ function runsAfterCall(id: NodeId, graph: DataflowGraph, idMap: AstIdMap, idsOf:
 			later.push(...withLater ? [parent] : []);
 		} else if(!RIfThenElse.is(parent) || parent.condition === node) {
 			const children = RNode.directChildren(parent);
-			(evaluatesInOrder(parent.info.id, graph) ? children.slice(children.indexOf(node) + 1) : children.filter(c => c !== node))
-				.filter(n => n !== EmptyArgument).forEach(n => idsOf(n).forEach(i => expression.add(i)));
+			const others = evaluatesInOrder(parent.info.id, graph) ? children.slice(children.indexOf(node) + 1) : children.filter(c => c !== node);
+			for(const other of others) {
+				for(const id of other === EmptyArgument ? [] : idsOf(other)) {
+					expression.add(id);
+				}
+			}
 		}
 		expression.add(parent.info.id);
 		node = parent;
@@ -536,7 +555,9 @@ class WritesOfCalls {
 				const frame = this.written(def);
 				return seen.length === 0 ? frame === undefined : seen.some(t => this.frameOf(t) === frame);
 			});
-			visible.forEach(def => graph.addEdge(read, def, types));
+			for(const def of visible) {
+				graph.addEdge(read, def, types);
+			}
 			return visible;
 		};
 		for(const id of expression.union(later)) {
@@ -546,7 +567,9 @@ class WritesOfCalls {
 			} else if(DfgVertex.isFunctionCall(vertex) && !vertex.onlyBuiltin) {
 				linkCallToDefinitions(graph, id, link(id, String(Identifier.getName(vertex.name)), EdgeType.Reads), idMap);
 				for(const read of Dataflow.calleeIdsOf(graph, id).flatMap(callee => [...this.readsOf.get(callee) ?? []])) {
-					link(read, NodeId.recoverBareName(read, idMap), EdgeType.DefinedByOnCall).forEach(def => graph.addEdge(id, def, EdgeType.DefinesOnCall));
+					for(const def of link(read, NodeId.recoverBareName(read, idMap), EdgeType.DefinedByOnCall)) {
+						graph.addEdge(id, def, EdgeType.DefinesOnCall);
+					}
 				}
 			}
 		}
@@ -1118,7 +1141,9 @@ function escapedDefinitions(this: void, graph: DataflowGraph, hidden: ReadonlyMa
 function propagateTransitiveDefinitions(graph: DataflowGraph, environment: REnvironmentInformation, ctx: FlowrAnalyzerContext, summary: Relation<NodeId, NodeId>): void {
 	/* an escaping package export is only in the environment; materialize its vertex on demand */
 	const materialized = memoize((escaping: ReadonlySet<NodeId>) => {
-		escaping.values().filter(NodeId.isBuiltIn).forEach(def => attachExportVertex(graph, def, environment, ctx));
+		for(const def of escaping.values().filter(NodeId.isBuiltIn)) {
+			attachExportVertex(graph, def, environment, ctx);
+		}
 		return escaping;
 	});
 	for(const [id] of graph.verticesOfType(VertexType.FunctionCall)) {
@@ -1277,7 +1302,9 @@ function propagateTransitiveEscapedDefinitions(graph: DataflowGraph, environment
 					continue;
 				}
 				environment = REnvironment.define(def, false, environment);
-				readsAfter(def.name).forEach(read => graph.addEdge(read, nodeId, EdgeType.Reads));
+				for(const read of readsAfter(def.name)) {
+					graph.addEdge(read, nodeId, EdgeType.Reads);
+				}
 				grew = true;
 			}
 		}
@@ -1433,13 +1460,17 @@ export function ambientAccessOf(this: void, from: AmbientSource, scope: AmbientS
 		}
 		accesses.push(accessOfCall(graph, id, environment));
 		if(opts?.includeCallees !== false) {
-			Dataflow.calleeIdsOf(graph, id).forEach(callee => callees.add(callee));
+			for(const callee of Dataflow.calleeIdsOf(graph, id)) {
+				callees.add(callee);
+			}
 		}
 		/* what the call evaluates that the code does not write (`eval(parse(text = s))`, `eval(call("f"))`, `do.call(name)`) is part of it */
 		for(const made of Dataflow.targetsOf(graph, id, EdgeType.Calls | EdgeType.Returns | EdgeType.Argument)) {
 			if(!NodeId.isWritten(made) && !NodeId.isBuiltIn(made)) {
 				const node = graph.idMap?.get(made);
-				(node === undefined ? [made] : RNode.collectAllIds(node)).forEach(inner => ids.add(inner));
+				for(const inner of node === undefined ? [made] : RNode.collectAllIds(node)) {
+					ids.add(inner);
+				}
 			}
 		}
 	}

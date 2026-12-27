@@ -436,19 +436,43 @@ export function lateBound<T extends object>(entries: () => T): T {
 }
 
 /**
- * Whether two values say the same: primitives and regular expressions by value, arrays and plain objects by what they hold,
- * anything else (functions, class instances, maps, ...) only if it is the same object.
+ * A string which is the same for two values only if they say the same: primitives and regular expressions by value, arrays and
+ * plain objects by what they hold (in any key order), functions by the identity `identityOf` gives them.
+ * `undefined` if the value holds anything else (class instances, maps, symbols, ...), whose state a string cannot capture.
+ * The value must not be cyclic.
  */
-export function isSameStructure(a: unknown, b: unknown): boolean {
-	if(Object.is(a, b)) {
-		return true;
-	} else if(Array.isArray(a) && Array.isArray(b)) {
-		return a.length === b.length && a.every((v, i) => isSameStructure(v, b[i]));
-	} else if(a instanceof RegExp && b instanceof RegExp) {
-		return a.source === b.source && a.flags === b.flags;
-	} else if(!isPlainObject(a) || !isPlainObject(b) || Object.getPrototypeOf(a) !== Object.prototype || Object.getPrototypeOf(b) !== Object.prototype) {
-		return false;
+export function structuralKey(value: unknown, identityOf: (f: object) => string): string | undefined {
+	switch(typeof value) {
+		case 'string':
+			return JSON.stringify(value);
+		case 'number':
+		case 'boolean':
+		case 'undefined':
+			return String(value);
+		case 'bigint':
+			return `${String(value)}n`;
+		case 'function':
+			return identityOf(value);
+		case 'object':
+			break;
+		default:
+			return undefined;
 	}
-	const keys = Object.keys(a);
-	return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b, k) && isSameStructure(a[k], b[k]));
+	if(value === null || value instanceof RegExp) {
+		return String(value);
+	}
+	const isArray = Array.isArray(value);
+	const proto = Object.getPrototypeOf(value) as unknown;
+	if(!isArray && proto !== Object.prototype && proto !== null) {
+		return undefined;
+	}
+	const parts: string[] = [];
+	for(const key of isArray ? value.keys() : Object.keys(value).sort()) {
+		const part = structuralKey((value as Record<string | number, unknown>)[key], identityOf);
+		if(part === undefined) {
+			return undefined;
+		}
+		parts.push(isArray ? part : `${JSON.stringify(key)}:${part}`);
+	}
+	return isArray ? `[${parts.join()}]` : `{${parts.join()}}`;
 }

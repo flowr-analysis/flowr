@@ -87,9 +87,10 @@ if(existsSync('.githooks')) {
 }
 
 step('keeping our side of generated pages in merges');
-/* `true` succeeds without touching our version, see `.gitattributes` */
-run('git', ['config', '--local', 'merge.generated.name', 'keep our generated page']);
-run('git', ['config', '--local', 'merge.generated.driver', 'true']);
+/* the merge driver `.gitattributes` names (and explains), `true` is the shell command that succeeds and changes nothing */
+run('git', ['config', '--local', 'merge.keep-ours.name', 'keep our side of a generated page']);
+run('git', ['config', '--local', 'merge.keep-ours.driver', 'true']);
+console.log('merge driver keep-ours added, undo with `git config --remove-section merge.keep-ours`');
 
 step('what to read next');
 for(const [page, why] of Pages) {

@@ -110,7 +110,7 @@ export function highlightR(code: string, knownNames?: KnownNames): string {
 	const openers = new Set(['(', '[', '[[', '{']);
 	const closer = new Map<number, number>();
 	const open: { at: number, need: number }[] = [];
-	atoms.forEach((a, at) => {
+	for(const [at, a] of atoms.entries()) {
 		if(a.kind === 'text' && openers.has(a.text)) {
 			open.push({ at, need: a.text === '[[' ? 2 : 1 });
 		} else if(a.kind === 'text' && /^[)\]}]$/.test(a.text) && open.length > 0) {
@@ -120,7 +120,7 @@ export function highlightR(code: string, knownNames?: KnownNames): string {
 				closer.set(top.at, at);
 			}
 		}
-	});
+	}
 	function significant(at: number, step: 1 | -1): number {
 		for(let i = at + step; i >= 0 && i < atoms.length; i += step) {
 			if(atoms[i].kind !== 'comment' && atoms[i].text.trim() !== '') {

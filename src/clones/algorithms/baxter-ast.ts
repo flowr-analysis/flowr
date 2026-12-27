@@ -43,7 +43,7 @@ export function baxterClones(trees: readonly CloneTree[], config: BaxterConfig):
 	const shapes: DefaultMap<string, number> = new DefaultMap(() => shapes.size());
 	const buckets = new DefaultMap<number, SubtreeRef[]>(() => []);
 	let subtrees = 0, comparisons = 0;
-	trees.forEach((tree, file) => {
+	for(const [file, tree] of trees.entries()) {
 		const key: number[] = [];
 		for(let i = tree.nodes.length - 1; i >= 0; i--) {
 			let s = tree.shape[i];
@@ -56,22 +56,24 @@ export function baxterClones(trees: readonly CloneTree[], config: BaxterConfig):
 				buckets.get(key[i]).push({ file, node: i });
 			}
 		}
-	});
+	}
 	const mass = (r: SubtreeRef) => trees[r.file].size[r.node];
 	const within = (inner: SubtreeRef, outer: SubtreeRef) => inner.file === outer.file && inner.node >= outer.node && inner.node < outer.node + mass(outer);
 	const covered = trees.map(t => new Uint8Array(t.nodes.length));
 	const pairs: { a: SubtreeRef, b: SubtreeRef, similarity: number }[] = [];
 	for(const bucket of [...buckets.values()].filter(b => b.length > 1).sort((x, y) => mass(y[0]) - mass(x[0]))) {
 		const before = pairs.length;
-		bucket.forEach((i, x) => bucket.slice(x + 1).forEach(j => {
-			if(!covered[i.file][i.node] && !covered[j.file][j.node] && !within(i, j) && !within(j, i)) {
-				comparisons++;
-				const similarity = treeSimilarity(trees[i.file], i.node, trees[j.file], j.node);
-				if(similarity > config.similarityThreshold) {
-					pairs.push({ a: i, b: j, similarity });
+		for(const [x, i] of bucket.entries()) {
+			for(const j of bucket.slice(x + 1)) {
+				if(!covered[i.file][i.node] && !covered[j.file][j.node] && !within(i, j) && !within(j, i)) {
+					comparisons++;
+					const similarity = treeSimilarity(trees[i.file], i.node, trees[j.file], j.node);
+					if(similarity > config.similarityThreshold) {
+						pairs.push({ a: i, b: j, similarity });
+					}
 				}
 			}
-		}));
+		}
 		for(const r of pairs.slice(before).flatMap(p => [p.a, p.b])) {
 			covered[r.file].fill(1, r.node + 1, r.node + mass(r));
 		}

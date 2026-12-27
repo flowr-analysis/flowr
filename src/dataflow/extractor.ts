@@ -1,3 +1,4 @@
+import { RPath } from '../util/files';
 import type { Writable } from 'ts-essentials';
 import path from 'path';
 import type { DataflowInformation } from './info';
@@ -312,7 +313,9 @@ function environmentsAt(id: NodeId, graph: DataflowGraph, boundTo: (parameter: N
 		} else if(!expanded.has(source)) {
 			expanded.add(source);
 			return (boundTo(source) ?? []).map(({ argument, calls }) => {
-				calls.forEach(call => via.add(call));
+				for(const call of calls) {
+					via.add(call);
+				}
 				return argument;
 			});
 		}
@@ -571,8 +574,12 @@ function readFramesThroughEnvironment(graph: DataflowGraph): void {
 			if(RNode.strictlyEnclosingFunction(def, idMap) !== undefined) {
 				continue;
 			}
-			ofTopLevel.forEach(call => graph.addEdge(call, def, EdgeType.Reads));
-			fields.get(NodeId.recoverBareName(def, idMap) ?? '').forEach(access => graph.addEdge(access, def, EdgeType.Returns));
+			for(const call of ofTopLevel) {
+				graph.addEdge(call, def, EdgeType.Reads);
+			}
+			for(const access of fields.get(NodeId.recoverBareName(def, idMap) ?? '')) {
+				graph.addEdge(access, def, EdgeType.Returns);
+			}
 		}
 	}
 	for(const [, definition] of graph.verticesOfType(VertexType.FunctionDefinition)) {
@@ -614,7 +621,7 @@ function readFramesThroughEnvironment(graph: DataflowGraph): void {
 
 /** the path with `/` separators, without `./` steps or a trailing `/` */
 function normalizedPath(p: string): string {
-	return path.posix.normalize(p.replaceAll('\\', '/')).replace(/(?<=.)\/$/, '');
+	return RPath.normalize(p).replace(/(?<=.)\/$/, '');
 }
 
 /** Whether the paths may name one file, as they do when one of them is a directory holding the other: `unzip(zipfile, exdir = "data")` and `file.copy(from, to = "out")` write into one, `list.files("data")` reads one. */
@@ -766,7 +773,9 @@ function pathsOf(id: NodeId, writes: boolean, graph: DataflowGraph, environment:
 		if(strings === undefined || strings.length === 0) {
 			return undefined;
 		}
-		strings.forEach(p => paths.add(p));
+		for(const p of strings) {
+			paths.add(p);
+		}
 	}
 	return resources.length === 0 ? undefined : paths;
 }
@@ -974,8 +983,7 @@ function extractDataFlowGraph<OtherInfo>(
 	ctx.files.forgetConsideredFiles();
 	ctx.files.addConsideredFile(files[0].filePath ? files[0].filePath : FlowrFile.INLINE_PATH);
 
-	const configured = ctx.config.solver.instrument.dataflowExtractors?.(processors, ctx) ?? processors;
-	const instrumented = ctx.instrument?.(configured, ctx) ?? configured;
+	const instrumented = ctx.instrumented('dataflowExtractors', processors);
 	const base: DataflowProcessorInformationBase<OtherInfo & ParentInformation> = {
 		parser,
 		completeAst,
@@ -1025,22 +1033,15 @@ function runFullDataflow<OtherInfo>(
 	return { df, dfData: dfData as unknown as DataflowProcessorInformation<ParentInformation> };
 }
 
-function finalizeDataflow<OtherInfo>(df: DataflowInformation, dfData: DataflowProcessorInformation<ParentInformation>, completeAst: NormalizedAst<OtherInfo & ParentInformation>, ctx: FlowrAnalyzerContext): DataflowInformation {
-	ctx.progress?.(AnalysisPhase.Linking);
-	// resolve linkages and propagate transitive side effects across calls to a fixpoint
-	callActiveBindings(df.graph);
-	linkInstantiations(df.graph);
-	readFramesThroughEnvironment(df.graph);
-	df.graph.statementOrder = dfData.statementOrder;
-	dropEffectsOnNoEnvironment(df.graph, df.environment, ctx);
-	linkCallsOfHandedOnFunctions(df.graph, df.environment, completeAst.idMap);
-	updateNestedFunctionCalls(df.graph, df.environment, ctx);
+/** Links all calls and folds in what they do beyond their frame, until that has no call do more. Returns the names the calls bind outside of their frame. */
+function linkCallsWithTheirEffects(df: DataflowInformation, initialState: readonly IdentifierReference[], ctx: FlowrAnalyzerContext): ReadonlySet<BrandedIdentifier> {
 	const escapedNames = new Set<BrandedIdentifier>();
 	/* carried across the rounds, so a definition already folded in does not read as growth again */
 	const foldedIn = new Set<BrandedIdentifier>();
 	const rounds = ctx.config.solver.transitiveSideEffectRounds ?? DefaultTransitiveSideEffectRounds;
-	/* a read of the options or graphics state nothing set reads the state R starts with, unless a write escaping a call replaces it */
-	const [initialState, open] = partitionArray(df.in, r => AmbientStateName.is(r.name));
+	/* a round changes little of the graph, so what the one before found out about it mostly still holds */
+	df.graph.keepViews();
+	updateNestedFunctionCalls(df.graph, df.environment, ctx);
 	for(let round = 0; round < rounds; round++) {
 		ctx.progress?.(AnalysisPhase.Effects);
 		const { environment, grew, escapedNames: roundNames } = Dataflow.sideEffects.propagateTransitive(df.graph, df.environment, ctx, foldedIn, initialState);
@@ -1053,6 +1054,22 @@ function finalizeDataflow<OtherInfo>(df: DataflowInformation, dfData: DataflowPr
 		}
 		updateNestedFunctionCalls(df.graph, df.environment, ctx);
 	}
+	df.graph.releaseViews();
+	return escapedNames;
+}
+
+function finalizeDataflow<OtherInfo>(df: DataflowInformation, dfData: DataflowProcessorInformation<ParentInformation>, completeAst: NormalizedAst<OtherInfo & ParentInformation>, ctx: FlowrAnalyzerContext): DataflowInformation {
+	ctx.progress?.(AnalysisPhase.Linking);
+	// resolve linkages and propagate transitive side effects across calls to a fixpoint
+	callActiveBindings(df.graph);
+	linkInstantiations(df.graph);
+	readFramesThroughEnvironment(df.graph);
+	df.graph.statementOrder = dfData.statementOrder;
+	dropEffectsOnNoEnvironment(df.graph, df.environment, ctx);
+	linkCallsOfHandedOnFunctions(df.graph, df.environment, completeAst.idMap);
+	/* a read of the options or graphics state nothing set reads the state R starts with, unless a write escaping a call replaces it */
+	const [initialState, open] = partitionArray(df.in, r => AmbientStateName.is(r.name));
+	const escapedNames = linkCallsWithTheirEffects(df, initialState, ctx);
 	const steps: readonly (() => void)[] = [
 		() => separateMethodRegistrations(df.graph),
 		() => markCallsOfUnknownValues(df.graph, df.environment),
@@ -1072,11 +1089,7 @@ function finalizeDataflow<OtherInfo>(df: DataflowInformation, dfData: DataflowPr
 			const cleanEnvironment = ctx.env.makeCleanEnv();
 			separateClosureInstances(df.graph, name => queryFnProps(name, { environment: cleanEnvironment }));
 		},
-		() => {
-			df.graph.trackIncomingReads(true);
-			df.graph.withoutSharedTargetWalks(() => linkPromisesToWritesOfCall(df.graph, ctx));
-			df.graph.trackIncomingReads(false);
-		},
+		() => df.graph.withoutSharedTargetWalks(() => linkPromisesToWritesOfCall(df.graph, ctx)),
 		() => linkCodeAfterEffectsOfCalls(df.graph),
 		() => linkStateWritesOfForcedPromises(df.graph),
 		() => linkUsesOfScopedInstances(df.graph),

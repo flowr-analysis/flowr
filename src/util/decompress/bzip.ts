@@ -44,7 +44,9 @@ interface HuffmanTable { readonly minimum: number, readonly limit: Int32Array, r
 
 function huffmanTable(lengths: Uint8Array): HuffmanTable {
 	const counts = new Int32Array(MaxCodeBits + 1);
-	lengths.forEach(l => counts[l]++);
+	for(const l of lengths) {
+		counts[l]++;
+	}
 	const symbols = new Uint16Array(lengths.length);
 	const limit = new Int32Array(MaxCodeBits + 1).fill(-1);
 	const offset = new Int32Array(MaxCodeBits + 1);

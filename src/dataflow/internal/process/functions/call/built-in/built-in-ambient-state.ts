@@ -11,6 +11,7 @@ import { RExpressionList } from '../../../../../../r-bridge/lang-4.x/ast/model/n
 import { RString } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-string';
 import { RLogical } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-logical';
 import { queryFnProps, statedFunctions } from '../../../../../environments/query-fn-props';
+import { ErrorConditionClasses } from '../../../../../fn/condition-handlers';
 import { exitsInvisibly } from '../../../../../fn/function-props';
 import { type NamedInGraphIdentifierDefinition, type BrandedIdentifier, hasEnvState, Identifier, isInGraphDefinition, type IdentifierDefinition, type IdentifierReference, type InGraphIdentifierDefinition, isReferenceType, ReferenceType } from '../../../../../environments/identifier';
 import { type Environment, REnvironment, type REnvironmentInformation } from '../../../../../environments/environment';
@@ -1340,9 +1341,6 @@ export function signalSites<OtherInfo>(block: RNode<OtherInfo & ParentInformatio
 	return warningSites(block, graph, data, new Map(), { muffled: name === 'warning', link });
 }
 
-/** the classes of an error R raises on its own, as for arguments a closure does not take */
-const ErrorClasses: readonly string[] = ['simpleError', 'error', 'condition'];
-
 /** Whether running `block` may signal a condition a handler for the class `condition` catches, so whether the handler may run. */
 export function maySignal<OtherInfo>(block: RNode<OtherInfo & ParentInformation>, condition: BrandedIdentifier, graph: DataflowGraph, data: DataflowProcessorInformation<OtherInfo & ParentInformation>, after: REnvironmentInformation): boolean {
 	if(condition === 'interrupt') {
@@ -1357,14 +1355,14 @@ interface WarningSiteMode {
 	readonly muffled: boolean
 	readonly link:    boolean
 	readonly signal?: {
-		readonly condition:         string
+		readonly condition:         BrandedIdentifier
 		readonly warningsAreErrors: boolean
 	}
 }
 
 /** Whether a handler for `signal` catches a condition of the `classes`. */
 function catches(signal: NonNullable<WarningSiteMode['signal']>, classes: readonly string[]): boolean {
-	return classes.includes(signal.condition) || (signal.warningsAreErrors && classes.includes('warning') && ErrorClasses.includes(signal.condition));
+	return classes.includes(String(signal.condition)) || (signal.warningsAreErrors && classes.includes('warning') && ErrorConditionClasses.has(signal.condition));
 }
 
 /** The classes the call `call` of the built-in `targets` signals, if it states them and is handed nothing but constants. */
@@ -1454,7 +1452,7 @@ function warningSites<OtherInfo>(root: RNode<OtherInfo & ParentInformation>, gra
 				sites.add(node.info.id);
 				return false;
 			}
-			if(signal !== undefined && ErrorClasses.includes(signal.condition) && callees.some(c => rejectsArguments(c, node))) {
+			if(signal !== undefined && ErrorConditionClasses.has(signal.condition) && callees.some(c => rejectsArguments(c, node))) {
 				sites.add(node.info.id);
 			}
 			/* the body runs in the function's own scope, we resolve what it calls where the construct is, which is where most functions live */

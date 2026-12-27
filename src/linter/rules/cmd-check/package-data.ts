@@ -3,7 +3,6 @@ import fs from 'fs';
 import path from 'path';
 import { type LintingRule, LintingRuleCertainty } from '../../linter-format';
 import type { MergeableRecord } from '../../../util/objects';
-import { Q } from '../../../search/flowr-search-builder';
 import { LintingRuleTag } from '../../linter-tags';
 import { RRange } from '../../../util/r-version';
 import { FlowrInlineTextFile } from '../../../project/context/flowr-file';
@@ -11,6 +10,7 @@ import { CompressionType, RDAParser } from '../../../project/plugins/file-plugin
 import type { FlowrDescriptionFile } from '../../../project/plugins/file-plugins/files/flowr-description-file';
 import type { PackageEntry } from './package-files';
 import { type FileResult, fileFindings, firstLine, linesOf, onPackageFiles } from './file-checks';
+import { NoNodeSearch } from '../../linter-util';
 
 export type PackageDataKind =
 	| 'data-directory' | 'lazydata' | 'compact-data' | 'compact-sysdata' | 'compression-depends' | 'serialization-version' | 'undocumented-data';
@@ -96,7 +96,7 @@ function dependsOnR(desc: FlowrDescriptionFile | undefined, minimum: string): bo
 
 /** Port of the data checks of `R CMD check`: `data/`, `LazyData`, save compression and serialization version, undocumented data sets. */
 export const PACKAGE_DATA = {
-	createSearch:        () => Q.from([]),
+	createSearch:        NoNodeSearch,
 	processSearchResult: onPackageFiles({ inspectedDataFiles: 0, onDisk: false }, (pf, pkg, config, data) => {
 		const ctx = data.inspectContext();
 		const { results, add } = fileFindings<PackageDataKind>(pf);
@@ -118,11 +118,11 @@ export const PACKAGE_DATA = {
 			add('data-directory', datalist.relative, '\'data/datalist\' is a directory, but must be a file');
 		} else if(datalist !== undefined) {
 			const lines = linesOf(pf, datalist.relative);
-			lines.forEach((line, i) => {
+			for(const [i, line] of lines.entries()) {
 				if(!DatalistLine.test(line) && !(line === '' && i === lines.length - 1)) {
 					add('data-directory', datalist.relative, `'data/datalist' contains a malformed line: '${line}'`, i + 1);
 				}
-			});
+			}
 		}
 		const isData = (e: PackageEntry) => !e.isDirectory && DataFile.test(path.posix.basename(e.relative));
 		const dataSets = children.filter(e => e.relative !== 'data/datalist' && isData(e));

@@ -146,7 +146,9 @@ export class NeedResolver {
 		for(const [i, f] of this.facts.entries()) {
 			new CellResolution(this, i, f).resolve();
 		}
-		this.mayDefine.values().forEach(([j, symbol]) => this.facts[j].effects.push({ binds: symbol }));
+		for(const [j, symbol] of this.mayDefine.values()) {
+			this.facts[j].effects.push({ binds: symbol });
+		}
 		this.dropMissingColumns();
 		return this.facts;
 	}
@@ -319,7 +321,9 @@ class CellResolution {
 			this.resolveUse(this.useOf(read));
 		}
 		if(this.f.cell.maybe) {
-			this.needs.forEach((n, k) => this.needs[k] = this.r.optionReads.has(n.id) ? n : { ...n, soft: true });
+			for(const [k, n] of this.needs.entries()) {
+				this.needs[k] = this.r.optionReads.has(n.id) ? n : { ...n, soft: true };
+			}
 		}
 		if(this.f.cell.duplicate !== undefined && this.f.cell.runner === CellRunner.Knitr) {
 			this.needs.push({
@@ -634,7 +638,9 @@ class CellResolution {
 			return true;
 		}
 		const sourcing = unseen ? [...this.c.unseenSources.keys()].filter(j => j !== this.cell) : [];
-		sourcing.forEach(j => this.r.mayDefine.set(`${j} ${JSON.stringify(symbol)}`, [j, symbol]));
+		for(const j of sourcing) {
+			this.r.mayDefine.set(`${j} ${JSON.stringify(symbol)}`, [j, symbol]);
+		}
 		const unreadable = lazy || unseen && read.soft !== true && read.deferred !== true && !this.r.columns.masked(read.id);
 		const libProviders = this.others((o, j) => libs.some(l => provides(o, l)) || sourcing.includes(j));
 		if(libProviders.length > 0) {

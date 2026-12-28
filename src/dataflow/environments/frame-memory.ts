@@ -50,8 +50,6 @@ export class Frame implements MemoryView {
 	private readonly base?:    MemoryView;
 	/** the names of `base` this frame has dropped, absent when nothing was dropped */
 	private removed?:          Set<BrandedIdentifier>;
-	/** {@link overlaidEntries} once walked, dropped by every write */
-	private flat?:             Map<BrandedIdentifier, IdentifierDefinition[]>;
 	/** {@link overlaidKeys} once walked, dropped by every write */
 	private flatKeys?:         Set<BrandedIdentifier>;
 
@@ -78,7 +76,7 @@ export class Frame implements MemoryView {
 	 */
 	public forWrite(): Frame {
 		if(this.stacked() >= maxOverlayDepth) {
-			return new Frame(new Map(this), false);
+			return new Frame(this.flattened(), false);
 		} else if(this.base !== undefined || this.bindings.size > OverlayThreshold) {
 			return new Frame(new Map(), false, this);
 		}
@@ -121,7 +119,6 @@ export class Frame implements MemoryView {
 
 	public set(name: BrandedIdentifier, defs: IdentifierDefinition[]): void {
 		guard(!this.frozen, 'a frozen frame takes no writes, fork it with forWrite first');
-		this.flat = undefined;
 		this.flatKeys = undefined;
 		this.bindings.set(name, defs);
 		this.removed?.delete(name);
@@ -129,7 +126,6 @@ export class Frame implements MemoryView {
 
 	public delete(name: BrandedIdentifier): void {
 		guard(!this.frozen, 'a frozen frame takes no writes, fork it with forWrite first');
-		this.flat = undefined;
 		this.flatKeys = undefined;
 		this.bindings.delete(name);
 		if(this.base?.has(name)) {
@@ -168,22 +164,17 @@ export class Frame implements MemoryView {
 	public keys(): MapIterator<BrandedIdentifier> {
 		if(this.base === undefined) {
 			return this.bindings.keys();
-		} else if(this.flat !== undefined) {
-			return this.flat.keys();
 		}
 		return (this.flatKeys ??= new Set(this.overlaidKeys())).keys();
 	}
 
 	public values(): MapIterator<IdentifierDefinition[]> {
-		return this.base === undefined ? this.bindings.values() : this.overlaidValues();
+		return (this.base === undefined ? this.bindings : this.flattened()).values();
 	}
 
-	/** An overlay is walked far more often than written, so the flattened view is kept until a write drops it; it is filled from {@link overlaidEntries}, whose contents and order it therefore has. */
+	/** An overlay is flattened anew each time: keeping the result, every frame of a graph would end up as a copy of all bindings below it. */
 	public entries(): MapIterator<[BrandedIdentifier, IdentifierDefinition[]]> {
-		if(this.base === undefined) {
-			return this.bindings.entries();
-		}
-		return (this.flat ??= new Map(this.overlaidEntries())).entries();
+		return (this.base === undefined ? this.bindings : this.flattened()).entries();
 	}
 
 	public [Symbol.iterator](): MapIterator<[BrandedIdentifier, IdentifierDefinition[]]> {
@@ -201,25 +192,19 @@ export class Frame implements MemoryView {
 		}
 	}
 
-	/**
-	 * What an overlay binds: the base first, so a name keeps the position it was defined at, then what is new.
-	 * A frame owning its bindings never reaches this, it hands out the map's own iterator.
-	 */
-	private *overlaidEntries(): MapIterator<[BrandedIdentifier, IdentifierDefinition[]]> {
-		const base = this.base as MemoryView;
-		for(const [name, defs] of base) {
-			if(!this.removed?.has(name)) {
-				yield [name, this.bindings.get(name) ?? defs];
-			}
+	/** What the overlay binds as a map of its own: the base first, so a name keeps the position it was defined at, then what is new. */
+	private flattened(): Map<BrandedIdentifier, IdentifierDefinition[]> {
+		const flat = this.base instanceof Frame ? this.base.flattened() : new Map(this.base);
+		for(const name of this.removed ?? []) {
+			flat.delete(name);
 		}
 		for(const [name, defs] of this.bindings) {
-			if(!base.has(name) || this.removed?.has(name)) {
-				yield [name, defs];
-			}
+			flat.set(name, defs);
 		}
+		return flat;
 	}
 
-	/** {@link overlaidEntries} for the names alone, which a lazily bound base answers without binding anything. */
+	/** {@link flattened} for the names alone, which a lazily bound base answers without binding anything. */
 	private *overlaidKeys(): MapIterator<BrandedIdentifier> {
 		const base = this.base as MemoryView;
 		for(const name of base.keys()) {
@@ -231,12 +216,6 @@ export class Frame implements MemoryView {
 			if(!base.has(name) || this.removed?.has(name)) {
 				yield name;
 			}
-		}
-	}
-
-	private *overlaidValues(): MapIterator<IdentifierDefinition[]> {
-		for(const [, defs] of this.entries()) {
-			yield defs;
 		}
 	}
 }
@@ -256,11 +235,13 @@ export class LazyBindings implements MemoryView {
 	/**
 	 * @param bind   - builds the definitions of one name
 	 * @param origin - what, besides the names, decides what `bind` returns, so the bindings can be told apart without building them
+	 * @param renamed - the names that bind an export of another name
 	 */
 	constructor(
 		private readonly names:   ReadonlySet<BrandedIdentifier>,
 		private readonly bind:    (name: BrandedIdentifier) => IdentifierDefinition[],
-		public readonly origin:   string
+		public readonly origin:   string,
+		public readonly renamed:  ReadonlySet<BrandedIdentifier>
 	) {}
 
 	public get(name: BrandedIdentifier): IdentifierDefinition[] | undefined {

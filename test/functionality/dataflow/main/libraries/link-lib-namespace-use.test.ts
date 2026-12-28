@@ -8,6 +8,9 @@ import { emptyGraph } from '../../../../../src/dataflow/graph/dataflowgraph-buil
 import { NodeId } from '../../../../../src/r-bridge/lang-4.x/ast/model/processing/node-id';
 import { label } from '../../../_helper/label';
 import { EnvType, REnvironment } from '../../../../../src/dataflow/environments/environment';
+import { requestFromInput } from '../../../../../src/r-bridge/retriever';
+import { SlicingCriterion } from '../../../../../src/slicing/criterion/parse';
+import { Dataflow } from '../../../../../src/dataflow/graph/df-helper';
 
 assumeLoadedPackages('import');
 
@@ -49,6 +52,15 @@ describe('Namespace loading, import::from and box::use', withTreeSitter(ts => {
 		'import::from(pkgA, keep = fa)\nkeep()',
 		emptyGraph().addEdge('2@keep', faBuiltIn, EdgeType.Reads | EdgeType.Calls),
 		withPkg);
+
+	test(label('an export read as a value under a new name links to the call loading it', ['library-loading', 'search-path'], ['dataflow']), async() => {
+		const analyzer = await new FlowrAnalyzerBuilder().setParser(ts).build();
+		twoExports(analyzer);
+		analyzer.addRequest(requestFromInput('import::from(pkgA, keep = fa)\ng <- keep\ng()'));
+		const { graph } = await analyzer.dataflow();
+		const load = SlicingCriterion.parse('1@import::from', (await analyzer.normalize()).idMap);
+		expect(Dataflow.hasEdge(graph, faBuiltIn, load, EdgeType.Reads | EdgeType.Calls)).toBe(true);
+	});
 
 	assertDataflow(label('bare use(pkg, a) attaches only the named symbol (extra-args form)', ['library-loading', 'search-path']), ts,
 		'use(pkgA, fa)\nfa()\nfb()',

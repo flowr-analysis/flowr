@@ -711,7 +711,8 @@ function predicateDecided(this: void, term: GuardCall, facts: GuardFactsLookup):
 /** {@link substitute} for a condition in negation normal form, where anything not statable can weaken into {@link True}, while the rest still holds. */
 function substituteCondition(this: void, term: GuardTerm, binding: GuardBinding, outer?: GuardOuter, facts?: GuardFactsLookup, absent?: GuardBinding): GuardTerm {
 	if(isCall(term) && term.known && (term.fn === GuardFn.And || term.fn === GuardFn.Or)) {
-		const operands = term.args.map(a => substituteCondition(a.value, binding, outer, facts, absent));
+		/* the operands of the whole chain at once, as `a || b || c` nests, and each level would be simplified anew */
+		const operands = flatten(term.fn, [term]).map(t => substituteCondition(t, binding, outer, facts, absent));
 		return term.fn === GuardFn.And ? allOf(operands) : anyOf(operands);
 	}
 	const substituted = substitute(term, binding, outer, absent) ?? True;

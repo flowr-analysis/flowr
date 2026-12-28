@@ -64,6 +64,8 @@ export interface ContractScope {
 	readonly guardsOf:        (definition: NodeId) => FunctionGuards | undefined
 	readonly definitions:     Map<NodeId, FunctionContract | undefined>
 	readonly functions:       Map<string, FunctionContract | undefined>
+	/** what {@link CallSites.readsParameter} answered so far */
+	readonly parameterReads:  Map<NodeId, boolean>
 }
 
 /** How many combinations of the values the arguments may hold a condition is evaluated for. */
@@ -98,7 +100,8 @@ function of(this: void, graph: DataflowGraph, ctx: ReadOnlyFlowrAnalyzerContext,
 		rewritesFormals: graph.verticesOfType(VertexType.FunctionCall).some(([, v]) => RewritesFunction.has(Identifier.getName(v.name))),
 		guardsOf:        guardsOnDemand(graph, { ctx }),
 		definitions:     new Map(),
-		functions:       new Map()
+		functions:       new Map(),
+		parameterReads:  new Map()
 	};
 }
 
@@ -251,7 +254,7 @@ function literalsOf(this: void, value: Value): GuardTerm[] | undefined {
 
 /** The literals the argument may hold, `undefined` if not all of them are known. */
 function argumentLiterals(this: void, node: RNodeWithParent, vertex: DataflowGraphVertexFunctionCall, scope: ContractScope): GuardTerm[] | undefined {
-	if(CallSites.readsParameter(node, scope.graph, scope.idMap)) {
+	if(CallSites.readsParameter(node, scope.graph, scope.idMap, scope.parameterReads)) {
 		return undefined;
 	}
 	const values = valueSetGuard(Resolve.toValue(node, { graph: scope.graph, environment: vertex.environment, ctx: scope.ctx }));

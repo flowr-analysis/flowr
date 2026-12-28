@@ -2,8 +2,10 @@ import type { NodeToSlice } from './slicer-types';
 import type { VisitingQueue } from './visiting-queue';
 import type { UnusedDefaults } from './unused-defaults';
 import { guard } from '../../util/assert';
-import { DefaultMap, getOrSet } from '../../util/collections/defaultmap';
-import type { Fingerprint } from './fingerprint';
+import { DefaultMap, getOrSet, memoize, memoizeWeakly } from '../../util/collections/defaultmap';
+import { envFingerprintFor, type Fingerprint } from './fingerprint';
+import { placesOf } from './node-place';
+import { BoundedMap } from '../../util/collections/bounded-map';
 import { getAllLinkedFunctionDefinitions, LinkedFunctionResolver } from '../../dataflow/internal/linker';
 import {
 	type CallRuledOut,
@@ -18,7 +20,7 @@ import { type DataflowGraph, FunctionArgument, type ReadonlyOutgoingEdges } from
 import { Resolve } from '../../dataflow/environments/resolve-helper';
 import { DfEdge, EdgeType } from '../../dataflow/graph/edge';
 import { NodeId } from '../../r-bridge/lang-4.x/ast/model/processing/node-id';
-import { type BrandedIdentifier, Identifier, ReferenceType } from '../../dataflow/environments/identifier';
+import { type BrandedIdentifier, Identifier, type IdentifierDefinition, ReferenceType } from '../../dataflow/environments/identifier';
 import { callBoundInScope, retrieveActiveEnvironment } from '../../dataflow/internal/process/functions/call/built-in/built-in-function-definition';
 import { updatePotentialAddition } from './static-slicer';
 import type { DataflowInformation } from '../../dataflow/info';
@@ -30,6 +32,8 @@ import { Dataflow } from '../../dataflow/graph/df-helper';
 import { ArgProp, CallProp, CallProps, FnSig, SemanticCallTag } from '../../dataflow/environments/built-in-props';
 import { callFnProps } from '../../dataflow/environments/query-fn-props';
 import { MatchArgs } from '../../dataflow/graph/match-args';
+import { FunctionSemantics } from '../../dataflow/fn/function-semantics';
+import { RSymbol } from '../../r-bridge/lang-4.x/ast/model/nodes/r-symbol';
 import { RArgument } from '../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RFunctionCall } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
 import { RFunctionDefinition } from '../../r-bridge/lang-4.x/ast/model/nodes/r-function-definition';
@@ -39,7 +43,7 @@ import { AmbientStateName, MessageSinks } from '../../dataflow/environments/ambi
 
 const NoCallTargets: ReadonlySet<DataflowGraphVertexInfo> = new Set();
 
-const linkedByGraph = new WeakMap<DataflowGraph, Map<string, ReadonlySet<DataflowGraphVertexInfo>>>();
+const LinkedFunctions = Symbol('functions linked by definitions');
 
 /** The function definitions `ids` lead to: nothing changes the graph while slicing, so all calls share the walks there. */
 function definitionsReachedFrom(ids: readonly NodeId[], graph: DataflowGraph): ReadonlySet<Required<DataflowGraphVertexFunctionDefinition>> {
@@ -48,7 +52,7 @@ function definitionsReachedFrom(ids: readonly NodeId[], graph: DataflowGraph): R
 }
 
 function linkedFunctionsOf(defs: readonly NodeId[], graph: DataflowGraph): ReadonlySet<DataflowGraphVertexInfo> {
-	const known = getOrSet(linkedByGraph, graph, () => new Map<string, ReadonlySet<DataflowGraphVertexInfo>>());
+	const known = graph.derivedUntilChanged(LinkedFunctions, () => new Map<string, ReadonlySet<DataflowGraphVertexInfo>>());
 	return getOrSet(known, defs.join(';'), () => definitionsReachedFrom(defs, graph));
 }
 
@@ -56,43 +60,64 @@ function linkedFunctionsOf(defs: readonly NodeId[], graph: DataflowGraph): Reado
 interface ActiveEnvironment {
 	readonly environment: REnvironmentInformation
 	readonly print:       () => Fingerprint
+	/** What `name` may be there. */
+	readonly resolve:     (name: Identifier) => readonly IdentifierDefinition[]
 	/** What the body of `fn` sees of it if called here: R scopes lexically, so never the locals of the callers. */
 	readonly within:      (fn: DataflowGraphVertexFunctionDefinition) => ActiveEnvironment
 }
 
-/**
- * The environments called functions run in, shared by calls adding the same to the same environment.
- * @param printOf - see {@link namesLookedUp}, `undefined` if the slice visits everything in one
- */
-export function activeEnvironments(ctx: ReadOnlyFlowrAnalyzerContext, printOf: ((env: REnvironmentInformation) => Fingerprint) | undefined): (call: DataflowGraphVertexFunctionCall, current: NodeToSlice) => ActiveEnvironment {
-	const known = new DefaultMap<REnvironmentInformation, Map<string, ActiveEnvironment>>(() => new Map<string, ActiveEnvironment>());
-	function active(environment: REnvironmentInformation, print: () => Fingerprint): ActiveEnvironment {
-		const self: ActiveEnvironment = { environment, print, within: ({ environment: definedIn }) => {
-			if(printOf === undefined || definedIn === undefined || definedIn.level >= environment.level) {
-				return self;
-			}
-			const visible = REnvironment.visibleTo(definedIn.level + 1, environment);
-			return active(visible, () => printOf(visible));
-		} };
-		return self;
-	}
-	return ({ environment: added }, { baseEnvironment, envFingerprint }) => {
-		if(added === undefined) {
-			return active(baseEnvironment, () => envFingerprint);
-		} else if(printOf === undefined) {
-			return active(retrieveActiveEnvironment(added, baseEnvironment, ctx), () => envFingerprint);
-		}
-		return getOrSet(known.get(baseEnvironment), `${added.level}|${printOf(added)}`, () => {
-			const environment = retrieveActiveEnvironment(added, baseEnvironment, ctx);
-			return active(environment, () => printOf(environment));
+/** The environment the function called by `call` runs in if the call is visited as `current`. */
+type ActiveIn = (call: DataflowGraphVertexFunctionCall, current: NodeToSlice) => ActiveEnvironment;
+
+const ActiveEnvironments = Symbol('environments called functions run in');
+/** how many environments are kept for the slices to come, which share the bindings of their frames with the graph wherever they can */
+const MaxActiveEnvironments = 2048;
+
+/** Backward, the environments called functions run in, shared by calls adding the same to the same environment, and by all slices until the graph changes. */
+export function activeEnvironments(ctx: ReadOnlyFlowrAnalyzerContext, graph: DataflowGraph): ActiveIn {
+	return graph.derivedUntilChanged(ActiveEnvironments, () => {
+		const prints = envFingerprintFor(namesLookedUp(graph));
+		const basePrint = ctx.env.getCleanEnvFingerprint();
+		const clean = prints(ctx.env.makeCleanEnv());
+		const printOf = memoizeWeakly((env: REnvironmentInformation): Fingerprint => {
+			const print = prints(env);
+			return print === clean ? basePrint : print;
 		});
+		function active(environment: REnvironmentInformation): ActiveEnvironment {
+			const visibleAt = new DefaultMap<number, ActiveEnvironment>(level => active(REnvironment.visibleTo(level, environment)));
+			const self: ActiveEnvironment = {
+				environment,
+				print:   () => printOf(environment),
+				resolve: Identifier.memoize(name => Resolve.byName(name, environment) ?? []),
+				within:  ({ environment: definedIn }) => definedIn === undefined || definedIn.level >= environment.level ? self : visibleAt.get(definedIn.level + 1)
+			};
+			return self;
+		}
+		const known = new BoundedMap<string, ActiveEnvironment>(MaxActiveEnvironments);
+		return ({ environment: added }, { baseEnvironment, envFingerprint }) =>
+			getOrSet(known, added === undefined ? envFingerprint : `${envFingerprint}|${added.level}|${printOf(added)}`,
+				() => active(added === undefined ? baseEnvironment : retrieveActiveEnvironment(added, baseEnvironment, ctx)));
+	});
+}
+
+/** Forward, a slice visits everything in one environment, so called functions run in there as well. */
+export function singleEnvironment(ctx: ReadOnlyFlowrAnalyzerContext): ActiveIn {
+	return ({ environment: added }, { baseEnvironment, envFingerprint }) => {
+		const environment = added === undefined ? baseEnvironment : retrieveActiveEnvironment(added, baseEnvironment, ctx);
+		const self: ActiveEnvironment = {
+			environment,
+			print:   () => envFingerprint,
+			resolve: name => Resolve.byName(name, environment) ?? [],
+			within:  () => self
+		};
+		return self;
 	};
 }
 
-function getAllFunctionCallTargetsForSlice(dataflowGraph: DataflowGraph, callerInfo: DataflowGraphVertexFunctionCall, activeEnvironment: REnvironmentInformation, ruledOut?: ReadonlySet<NodeId>): ReadonlySet<DataflowGraphVertexInfo> {
+function getAllFunctionCallTargetsForSlice(dataflowGraph: DataflowGraph, callerInfo: DataflowGraphVertexFunctionCall, { resolve }: ActiveEnvironment, ruledOut?: ReadonlySet<NodeId>): ReadonlySet<DataflowGraphVertexInfo> {
 	guard(dataflowGraph.hasVertex(callerInfo.id), () => `outgoing edges of id: ${callerInfo.id} must be in graph but can not be found, keep in slice to be sure`);
 	/* the environment knows nothing of the scopes a closure is nested in, the graph does for a name they bind first */
-	const resolved = (Resolve.byName(callerInfo.name, activeEnvironment) ?? []).filter(d => !NodeId.isBuiltIn(d.definedAt));
+	const resolved = resolve(callerInfo.name).filter(d => !NodeId.isBuiltIn(d.definedAt));
 	const functionCallDefs = [...resolved.length === 0 || callBoundInScope(callerInfo.id, dataflowGraph) ? [] : resolved.map(d => d.nodeId), ...Dataflow.targetsOf(dataflowGraph, callerInfo.id, EdgeType.Calls)];
 	const linked = functionCallDefs.length === 0 ? NoCallTargets : linkedFunctionsOf(functionCallDefs, dataflowGraph);
 	/* a lookup by name still finds the methods the dispatch of the call rules out */
@@ -123,7 +148,7 @@ function linkCallTargets(
 			if(unused?.has(openIn.nodeId)) {
 				continue;
 			}
-			for(const res of openIn.name ? Resolve.byName(openIn.name, active.environment) ?? [] : []) {
+			for(const res of openIn.name ? active.resolve(openIn.name) : []) {
 				updatePotentialAddition(queue, functionCallTarget.id, res.nodeId, active.environment, active.print());
 			}
 		}
@@ -131,7 +156,7 @@ function linkCallTargets(
 }
 
 /** The names {@link sliceForCall} looks up in the environment of a call: of whatever else it holds, the slice does not depend. */
-export function namesLookedUp(graph: DataflowGraph): ReadonlySet<BrandedIdentifier> {
+function namesLookedUp(graph: DataflowGraph): ReadonlySet<BrandedIdentifier> {
 	const names = new Set(graph.verticesOfType(VertexType.FunctionCall).map(([, { name }]) => Identifier.getName(name)));
 	for(const [, { subflow }] of graph.verticesOfType(VertexType.FunctionDefinition)) {
 		for(const { name } of subflow.in) {
@@ -149,9 +174,9 @@ export function namesLookedUp(graph: DataflowGraph): ReadonlySet<BrandedIdentifi
  * @param ruledOut - the methods the dispatch of the call does not run in this slice, beyond those it never runs
  * @param defaults - the defaults the slice does not need, told about the functions the call runs
  */
-export function sliceForCall(current: NodeToSlice, callerInfo: DataflowGraphVertexFunctionCall, { graph }: DataflowInformation, queue: VisitingQueue, activeIn: ReturnType<typeof activeEnvironments>, ruledOut?: ReadonlySet<NodeId>, defaults?: UnusedDefaults): void {
+export function sliceForCall(current: NodeToSlice, callerInfo: DataflowGraphVertexFunctionCall, { graph }: DataflowInformation, queue: VisitingQueue, activeIn: ActiveIn, ruledOut?: ReadonlySet<NodeId>, defaults?: UnusedDefaults): void {
 	const active = activeIn(callerInfo, current);
-	const functionCallTargets = getAllFunctionCallTargetsForSlice(graph, callerInfo, active.environment, ruledOut);
+	const functionCallTargets = getAllFunctionCallTargetsForSlice(graph, callerInfo, active, ruledOut);
 	if(functionCallTargets.size > 0) {
 		linkCallTargets(callerInfo.id, current.onlyForSideEffects, functionCallTargets, active, queue, defaults);
 		return;
@@ -328,6 +353,67 @@ export function handleReturns(from: NodeId, queue: VisitingQueue, currentEdges: 
 	return true;
 }
 
+/** What a node needs to run where it does, whatever environment a slice visits it in. */
+export interface RunContext {
+	readonly needs:    readonly NodeId[]
+	/** the bindings of the promises it runs within if it shows when they are forced, see {@link FunctionSemantics.promiseDependencies} */
+	readonly promised: readonly NodeId[]
+}
+
+const NoContext: RunContext = { needs: [], promised: [] };
+const RunContexts = Symbol('what nodes need to run');
+
+/**
+ * What each node of `graph` needs to run where it does, worked out once until the graph changes.
+ * @param graph - the graph the slice traverses, which may be an inversion of the one of `info`
+ */
+export function runContexts(graph: DataflowGraph, info: DataflowInformation, idMap: AstIdMap, backward: boolean): (id: NodeId) => RunContext {
+	return graph.derivedUntilChanged(RunContexts, () => {
+		const sigs: Parameters<typeof deferringCall>[3] = new Map();
+		return memoize(id => runContextOf(id, graph, info, idMap, backward, sigs));
+	});
+}
+
+function runContextOf(id: NodeId, graph: DataflowGraph, info: DataflowInformation, idMap: AstIdMap, backward: boolean, sigs: Parameters<typeof deferringCall>[3]): RunContext {
+	const needs = new Set<NodeId>();
+	const vertex = graph.getVertex(id);
+	const placeOf = placesOf(graph, idMap);
+	function addStatementOf(at: NodeId): void {
+		const { statement, enclosing } = placeOf(at);
+		if(statement !== undefined && enclosing === undefined) {
+			needs.add(statement.info.id);
+		}
+	}
+	/* code a call quotes or calls runs where and when that call says, so the call stays with it */
+	const deferring = deferringCall(id, info, idMap, sigs);
+	if(deferring !== undefined) {
+		needs.add(deferring);
+		/* what a promise changes happens where it is forced, and a forcing statement of the program must not print what it did not */
+		const binding = (graph.ambientAccessOf(id)?.writes.size ?? 0) > 0 ? FunctionSemantics.call.quoted.promisedBinding(graph, deferring) : undefined;
+		for(const site of binding === undefined ? [] : FunctionSemantics.promiseForcingPoints([binding], graph)) {
+			needs.add(site);
+			addStatementOf(site);
+		}
+	}
+	/* a read running an active binding keeps its top-level statement, which would otherwise print what the read yields */
+	if(DfgVertex.isFunctionCall(vertex) && RSymbol.is(idMap.get(id))) {
+		addStatementOf(id);
+	}
+	/* code within a promise runs only when the promise is forced, a call or a definition within captured code only when it is evaluated */
+	const { calls, bindings } = FunctionSemantics.promiseDependencies(id, info);
+	const evaluating = DfgVertex.isUse(vertex) || DfgVertex.isValue(vertex) || !graph.isQuoted(id) ? [] : FunctionSemantics.call.quoted.evaluationDependencies(graph, id);
+	for(const dependencies of [calls, evaluating, backward ? printedClosures(id, graph, idMap) : []]) {
+		for(const dependency of dependencies) {
+			needs.add(dependency);
+		}
+	}
+	const hiding = backward && DfgVertex.isFunctionCall(vertex) ? assignmentHidingValue(id, info, idMap) : undefined;
+	if(hiding !== undefined) {
+		needs.add(hiding);
+	}
+	return needs.size === 0 && bindings.length === 0 ? NoContext : { needs: [...needs], promised: bindings };
+}
+
 /** What a call states of an argument it does not evaluate where and when it stands: quoted, or called as a function. */
 const RunsElsewhere = ArgProp.Nse | ArgProp.Callee;
 
@@ -354,7 +440,7 @@ interface DeferringInfo {
  * where the captured code is run in place.
  * @param sigs - the signatures of the calls met on the way, filled as they are asked for
  */
-export function deferringCall(id: NodeId, info: DataflowInformation, idMap: AstIdMap, sigs: Map<NodeId, DeferringInfo>): NodeId | undefined {
+function deferringCall(id: NodeId, info: DataflowInformation, idMap: AstIdMap, sigs: Map<NodeId, DeferringInfo>): NodeId | undefined {
 	let below = idMap.get(id);
 	for(const parent of RNode.iterateParents(below, idMap)) {
 		const child = below;
@@ -400,7 +486,7 @@ function runsDiverted(id: NodeId, info: DataflowInformation): boolean {
  * The top-level assignment `x <- call` the call `id` is the value of, if the call may hand back a visible value while the output is diverted, which R would print
  * into the diversion once a slice dropped the assignment: it runs a closure (a method of the program `print` dispatches to among them), or a built-in not known to return invisibly.
  */
-export function assignmentHidingValue(id: NodeId, info: DataflowInformation, idMap: AstIdMap): NodeId | undefined {
+function assignmentHidingValue(id: NodeId, info: DataflowInformation, idMap: AstIdMap): NodeId | undefined {
 	const node = idMap.get(id);
 	const parent = node === undefined ? undefined : RNode.directParent(node, idMap);
 	if(parent === undefined || RNode.topLevelStatement(parent, idMap) !== parent || !DfgVertex.hasOrigin(info.graph.getVertex(parent.info.id), BuiltInProcName.Assignment)
@@ -412,7 +498,7 @@ export function assignmentHidingValue(id: NodeId, info: DataflowInformation, idM
 }
 
 /** Every node of the closures what the output `id` reads (`sink()` ending a diversion) prints, as printing a closure deparses its whole definition (`f` at the top level, `print(f)`), but for the methods printing calls. */
-export function printedClosures(id: NodeId, graph: DataflowGraph, idMap: AstIdMap): NodeId[] {
+function printedClosures(id: NodeId, graph: DataflowGraph, idMap: AstIdMap): NodeId[] {
 	const prints = (at: NodeId, kind: 'reads' | 'writes') => graph.ambientAccessOf(at)?.[kind].has(AmbientStateName.sinkOutput) === true;
 	if(!prints(id, 'reads')) {
 		return [];
@@ -455,10 +541,10 @@ function isTakenUnseen(definition: DataflowGraphVertexInfo, info: DataflowInform
 	return false;
 }
 
-/** What the bodies of the functions need which the slice holds without running them, once something takes them as a value (`print(f)`, `unclass(l)$f(1)`): the bodies, and the definitions `named` like what they read. */
-export function bodiesTakenAsValues(info: DataflowInformation, queue: VisitingQueue, idMap: AstIdMap, named: (name: BrandedIdentifier) => readonly NodeId[]): NodeId[] {
+/** What the bodies of those `definitions` need which the slice holds without running them, once something takes them as a value (`print(f)`, `unclass(l)$f(1)`): the bodies, and the definitions `named` like what they read. */
+export function bodiesTakenAsValues(definitions: Iterable<NodeId>, info: DataflowInformation, queue: VisitingQueue, idMap: AstIdMap, named: (name: BrandedIdentifier) => readonly NodeId[]): NodeId[] {
 	const { graph } = info;
-	return queue.visitedIds().flatMap(id => {
+	return [...definitions].flatMap(id => {
 		const node = idMap.get(id);
 		const definition = RFunctionDefinition.is(node) ? graph.getVertex(id) : undefined;
 		if(!RFunctionDefinition.is(node) || !DfgVertex.isFunctionDefinition(definition) || Dataflow.sourcesOf(graph, id, EdgeType.Calls).some(c => queue.hasId(c))) {

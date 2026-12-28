@@ -375,7 +375,7 @@ export function linkStateWritesOfForcedPromises(this: void, graph: DataflowGraph
 			continue;
 		}
 		readers ??= new Map([...graph.ambientAccessIds()].map(r => [r, new Set(graph.ambientAccessOf(r)?.[AmbientAccessKind.Read].keys())]));
-		for(const site of FunctionSemantics.promiseForcingPoints(binding, graph)) {
+		for(const site of FunctionSemantics.promiseForcingPoints([binding], graph)) {
 			for(const writer of writers) {
 				graph.addEdge(site, writer, EdgeType.Reads);
 			}
@@ -1060,14 +1060,17 @@ export function linkMaterializedExportsToLoaders(graph: DataflowGraph, environme
 	if(called.size === 0) {
 		return;
 	}
+	const names: ReadonlySet<BrandedIdentifier | undefined> = new Set(called.values().map(id => NodeId.toPkgFn(id)?.[1]));
 	/* export node id -> its loading `library()`/`use()` call, from the final environment */
 	const loaders = new Map<NodeId, NodeId>();
 	for(const e of REnvironment.frames(environment.current)) {
 		if(e.t !== EnvType.Namespace) {
 			continue;
 		}
-		for(const defs of e.memory.values()) {
-			for(const d of defs) {
+		/* asking an attached package for every export would build and keep the bindings of all of them */
+		const attached = e.memory instanceof Frame ? e.memory.lazy() : undefined;
+		for(const name of e.memory.keys()) {
+			for(const d of attached === undefined || names.has(name) || attached.renamed.has(name) ? e.memory.get(name) ?? [] : []) {
 				if(called.has(d.nodeId) && !NodeId.isBuiltIn(d.definedAt)) {
 					loaders.set(d.nodeId, d.definedAt);
 				}

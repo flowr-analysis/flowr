@@ -15,15 +15,18 @@ const enum SeenAs {
 
 export class VisitingQueue {
 	private readonly threshold:     number;
-	private timesHitThreshold:      number                   = 0;
+	private timesHitThreshold:      number;
 	private readonly seen:          Map<NodeId, Map<Fingerprint, number>> = new Map();
+	/** the queue this one went on from, which is not changed anymore */
+	private readonly before?:       VisitingQueue;
 	private readonly seenByCache:   Set<NodeId>              = new Set();
-	private readonly idThreshold:   Map<NodeId, number>      = new Map();
+	/** how often each node was added */
+	private readonly idThreshold:   Map<NodeId, number>;
 	private readonly queue:         NodeToSlice[] = [];
 	private readonly cache?:        Map<Fingerprint, Set<NodeId>> = new Map();
 	// the set of potential additions holds nodes which may be added if a second edge deems them relevant (e.g., found with the `defined-by-on-call` edge)
 	// additionally it holds which node id added the addition so we can separate their inclusion on the structure
-	public potentialAdditions:      Map<NodeId, [NodeId, NodeToSlice]> = new Map();
+	public potentialAdditions:      Map<NodeId, [NodeId, NodeToSlice]>;
 	private readonly graph?:        Pick<DataflowGraph, 'hasVertex' | 'isRoot'>;
 	private readonly global?:       readonly [REnvironmentInformation, Fingerprint];
 	private readonly gas?:          ReadOnlyFlowrAnalyzerGasContext;
@@ -34,13 +37,37 @@ export class VisitingQueue {
 	/** entries dequeued, see {@link SliceProgress} */
 	private visited                 = 0;
 
-	constructor(threshold: number, cache?: Map<Fingerprint, Set<NodeId>>, graph?: Pick<DataflowGraph, 'hasVertex' | 'isRoot'>, gas?: ReadOnlyFlowrAnalyzerGasContext, global?: readonly [REnvironmentInformation, Fingerprint]) {
+	constructor(threshold: number, cache?: Map<Fingerprint, Set<NodeId>>, graph?: Pick<DataflowGraph, 'hasVertex' | 'isRoot'>, gas?: ReadOnlyFlowrAnalyzerGasContext, global?: readonly [REnvironmentInformation, Fingerprint], before?: VisitingQueue) {
 		this.threshold = threshold;
 		this.cache     = cache;
 		this.graph = graph;
 		this.global = global;
 		this.gas = gas;
 		this.gasCheckEvery = gas?.checkEvery() ?? 0;
+		this.before = before;
+		this.idThreshold = new Map(before?.idThreshold);
+		this.potentialAdditions = new Map(before?.potentialAdditions);
+		this.timesHitThreshold = before?.timesHitThreshold ?? 0;
+	}
+
+	/** A queue which has seen what this one has, within its own `gas`. This one must not change anymore. */
+	public fork(gas: ReadOnlyFlowrAnalyzerGasContext): VisitingQueue {
+		/* a node added as often as allowed is never looked up again, and these hold most of what was seen */
+		for(const [id, times] of this.idThreshold) {
+			if(times > this.threshold) {
+				this.seen.delete(id);
+			}
+		}
+		return new VisitingQueue(this.threshold, this.cache, this.graph, gas, this.global, this);
+	}
+
+	/** Adds a seed, which is visited no matter how often the slice met it already. */
+	public addSeed(target: NodeId, env: REnvironmentInformation, envFingerprint: Fingerprint): void {
+		if((this.idThreshold.get(target) ?? 0) > this.threshold) {
+			this.queue.push({ id: target, baseEnvironment: env, envFingerprint, onlyForSideEffects: false });
+		} else {
+			this.add(target, env, envFingerprint, false);
+		}
 	}
 
 	/**
@@ -73,7 +100,7 @@ export class VisitingQueue {
 			seenIn = new Map();
 			this.seen.set(target, seenIn);
 		}
-		const seenBefore = seenIn.get(envFingerprint) ?? 0;
+		const seenBefore = seenIn.get(envFingerprint) ?? this.before?.seen.get(target)?.get(envFingerprint) ?? 0;
 		if((seenBefore & seenAs) !== 0) {
 			return;
 		}
@@ -127,15 +154,10 @@ export class VisitingQueue {
 		return this.idThreshold.has(id);
 	}
 
-	/** Every node added so far, see {@link hasId}. */
-	public visitedIds(): readonly NodeId[] {
-		return [...this.idThreshold.keys()];
-	}
-
 	public status(): Readonly<Pick<SliceResult, 'timesHitThreshold' | 'result' | 'stoppedEarly' | 'progress'>> {
 		return {
 			timesHitThreshold: this.timesHitThreshold,
-			result:            new Set([...this.seen.keys(), ...this.seenByCache]),
+			result:            new Set([...this.idThreshold.keys(), ...this.seenByCache]),
 			...(this.stoppedEarly ? { stoppedEarly: true, progress: { visited: this.visited, frontier: this.queue.length } } : {})
 		};
 	}

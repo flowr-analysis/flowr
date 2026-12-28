@@ -666,9 +666,12 @@ function callersOf(id: NodeId, graph: DataflowGraph, idMap: AstIdMap, seen = new
 	return Dataflow.sourcesOf(graph, closure, EdgeType.Calls).flatMap(call => [call, ...callersOf(call, graph, idMap, seen)]);
 }
 
-/** Where the promise bound to `binding` may be forced, see {@link promiseDependencies}. */
-export function promiseForcingPoints(this: void, binding: NodeId, graph: DataflowGraph): NodeId[] {
-	return graph.idMap === undefined ? [] : forcingPointsOf([binding], graph, graph.idMap);
+/**
+ * Where the promises bound to `bindings` may be forced, see {@link promiseDependencies}.
+ * @param seen - the bindings followed already, which are left out and added to
+ */
+export function promiseForcingPoints(this: void, bindings: readonly NodeId[], graph: DataflowGraph, seen?: Set<NodeId>): NodeId[] {
+	return graph.idMap === undefined ? [] : forcingPointsOf(bindings, graph, graph.idMap, seen);
 }
 
 /** Whether it shows when the promise `holders` keep `id` in is forced: `id` does more than compute a value, or reads what may change until then. */
@@ -693,26 +696,32 @@ function showsWhenForced(id: NodeId, holders: readonly NodeId[], info: Pick<Data
 	}));
 }
 
-/** What a node within promises needs to run: each `byPromise` holder and, if it shows, where the promise may be forced. */
-export function promiseDependencies(this: void, id: NodeId, info: Pick<DataflowInformation, 'graph' | 'environment'>, seen?: Set<NodeId>): NodeId[] {
+/** What a node within promises needs to run, see {@link promiseDependencies}. */
+export interface PromiseDependencies {
+	/** the calls handed the promises */
+	readonly calls:    readonly NodeId[]
+	/** what the promises are bound to if it shows when they are forced, see {@link promiseForcingPoints} */
+	readonly bindings: readonly NodeId[]
+}
+
+/** What a node within promises needs to run: the calls handed each `byPromise` holder and, if it shows, what the promise is bound to. */
+export function promiseDependencies(this: void, id: NodeId, info: Pick<DataflowInformation, 'graph' | 'environment'>): PromiseDependencies {
 	const { graph } = info;
 	const { idMap } = graph;
-	const found: NodeId[] = [];
 	const vertex = graph.getVertex(id);
 	const holders = vertex?.cds?.filter(cd => cd.byPromise).map(cd => cd.id) ?? [];
 	if(idMap === undefined || holders.length === 0) {
-		return found;
+		return { calls: [], bindings: [] };
 	}
 	const shows = showsWhenForced(id, holders, info, idMap);
-	for(const holder of shows || DfgVertex.isFunctionCall(vertex) ? holders : []) {
-		const forcing = shows ? forcingPointsOfPromise(holder, id, graph, idMap, seen) : [];
-		found.push(...DfgVertex.isFunctionCall(graph.getVertex(holder)) ? [holder] : [], ...forcing, ...forcing.flatMap(at => catchersOf(at, idMap, graph)));
-	}
-	return found;
+	return {
+		calls:    shows || DfgVertex.isFunctionCall(vertex) ? holders.filter(holder => DfgVertex.isFunctionCall(graph.getVertex(holder))) : [],
+		bindings: shows ? holders.flatMap(holder => bindingsOfPromise(holder, id, graph, idMap)) : []
+	};
 }
 
 /** The calls catching what is raised at `at` before it leaves its function, as `try(a)` does for what forcing the promise `a` raises. */
-function catchersOf(this: void, at: NodeId, idMap: AstIdMap, graph: DataflowGraph): NodeId[] {
+export function catchersOf(this: void, at: NodeId, idMap: AstIdMap, graph: DataflowGraph): NodeId[] {
 	const found: NodeId[] = [];
 	for(const node of RNode.iterateParents(idMap.get(at), idMap)) {
 		if(RFunctionDefinition.is(node)) {
@@ -724,20 +733,20 @@ function catchersOf(this: void, at: NodeId, idMap: AstIdMap, graph: DataflowGrap
 	return found;
 }
 
-/** Where the promise that `holder` (a call handed it, or the binding of a `delayedAssign`) holds and `inner` lies in may be forced. */
-function forcingPointsOfPromise(holder: NodeId, inner: NodeId, graph: DataflowGraph, idMap: AstIdMap, seen?: Set<NodeId>): NodeId[] {
+/** What the promise that `holder` (a call handed it, or the binding of a `delayedAssign`) holds and `inner` lies in is bound to. */
+function bindingsOfPromise(holder: NodeId, inner: NodeId, graph: DataflowGraph, idMap: AstIdMap): readonly NodeId[] {
 	const call = graph.getVertex(holder);
 	if(!DfgVertex.isFunctionCall(call)) {
-		return forcingPointsOf([holder], graph, idMap, seen);
+		return [holder];
 	}
 	const argument = RNode.findEnclosing(inner, idMap, n => n.info.parent === holder);
-	return forcingPointsOf(argument === undefined ? [] : boundParameters(call, argument, idMap, graph) ?? [], graph, idMap, seen);
+	return argument === undefined ? [] : boundParameters(call, argument, idMap, graph) ?? [];
 }
 
 /** Whether an error raised within the promise may be caught where it is forced, as `tryCatch(x, error = ...)` does within the callee. */
 function caughtWhereForced(holder: NodeId, inner: NodeId, graph: DataflowGraph): boolean {
 	const idMap = graph.idMap;
-	return idMap === undefined || forcingPointsOfPromise(holder, inner, graph, idMap).some(at => {
+	return idMap === undefined || forcingPointsOf(bindingsOfPromise(holder, inner, graph, idMap), graph, idMap).some(at => {
 		const fn = idMap.get(RNode.findEnclosing(at, idMap, RFunctionDefinition.is) ?? '');
 		return !errorEscapes(at, RFunctionDefinition.is(fn) ? fn.body.info.id : undefined, idMap, graph);
 	});

@@ -899,7 +899,7 @@ function linkFunctionCall(graph: DataflowGraph, id: NodeId, info: DataflowGraphV
 			readIds.add(t);
 		}
 	}
-	const [functionDefs, builtIns] = getAllLinkedFunctionDefinitions(readIds, graph);
+	const [functionDefs, builtIns] = getAllLinkedFunctionDefinitions(functionSourcesOf(graph, info, readIds), graph);
 	const propagateExitPoints: ExitPoint[] = [];
 	for(const def of functionDefs) {
 		/* we can skip this if we already linked it */
@@ -1002,7 +1002,7 @@ function findCallTargets(call: NodeId, graph: DataflowGraph, environment: REnvir
 	if(functionCallDefs.length === 0) {
 		return [];
 	}
-	const reads = new Set(functionCallDefs);
+	const reads = functionSourcesOf(graph, info, new Set(functionCallDefs));
 	const [targets, builtIns] = resolver?.resolve(reads) ?? getAllLinkedFunctionDefinitions(reads, graph, enough);
 	const all = new Set([...targets.values().map(t => t.id), ...builtIns, ...functionCallDefs]);
 	/* the methods its dispatch rules out are still found by the name */
@@ -1107,8 +1107,6 @@ interface VisitedVertex {
 class FunctionWalks implements GraphView {
 	private readonly graph: DataflowGraph;
 	private readonly visited = new Map<NodeId, VisitedVertex>();
-	/** the strings visited, by what they may name */
-	private readonly strings = new DefaultMap<string, NodeId[]>(() => []);
 	private readonly ends:  GrowingReach<WalkState, NodeId>;
 
 	constructor(graph: DataflowGraph) {
@@ -1142,16 +1140,6 @@ class FunctionWalks implements GraphView {
 		return this.visit(call).handsBackFunction ??= returnsDefinition(this.graph, call);
 	}
 
-	public entered(id: NodeId): void {
-		if(this.strings.size() === 0) {
-			return;
-		}
-		const name = NodeId.recoverBareName(id, this.graph.idMap);
-		for(const naming of name !== undefined && this.strings.has(name) ? this.strings.get(name) : []) {
-			this.changed(naming);
-		}
-	}
-
 	public changed(id: NodeId): void {
 		const vertex = this.visited.get(id);
 		if(vertex === undefined) {
@@ -1167,24 +1155,8 @@ class FunctionWalks implements GraphView {
 		}
 	}
 
-	/** What a string names depends on what holds it, see {@link functionsNamedBy}. */
-	public gained(_from: NodeId, to: NodeId): void {
-		if(this.strings.size() === 0) {
-			return;
-		}
-		const node = RArgument.valueOf(this.graph.idMap?.get(to));
-		if(RString.is(node)) {
-			this.changed(node.info.id);
-		}
-	}
-
-	public lost(from: NodeId, to: NodeId): void {
-		this.gained(from, to);
-	}
-
 	public cleared(): void {
 		this.visited.clear();
-		this.strings.clear();
 		this.ends.reset();
 	}
 
@@ -1193,15 +1165,11 @@ class FunctionWalks implements GraphView {
 		if(vertex === undefined) {
 			vertex = { direct: { id, viaAccess: false }, viaAccess: { id, viaAccess: true } };
 			this.visited.set(id, vertex);
-			const node = this.graph.idMap?.get(id);
-			if(RString.is(node)) {
-				this.strings.get(node.content.str).push(id);
-			}
 		}
 		return vertex;
 	}
 
-	private nextOf(state: WalkState): readonly WalkState[] {
+	public nextOf(state: WalkState): readonly WalkState[] {
 		const { named, returns, follows, viaAccess } = this.stepsFrom(state);
 		const next: WalkState[] = [];
 		for(const id of named) {
@@ -1228,7 +1196,7 @@ function isComputedEntry(graph: DataflowGraph, argument: NodeId): boolean {
 interface LinkedSteps {
 	/** the vertex itself if the walk ends at it, being a built-in or a function definition */
 	readonly end?:      NodeId
-	/** the functions it names as a string */
+	/** the lists an access names */
 	readonly named:     readonly NodeId[]
 	/** what it hands back, which is where the walk goes on to if there is any */
 	readonly returns?:  readonly NodeId[]
@@ -1263,8 +1231,7 @@ function linkedStepsFrom(graph: DataflowGraph, id: NodeId, viaAccess: boolean): 
 	const nextViaAccess = (viaAccess && !combines && !renamesEntries(graph, vertex)) || (DfgVertex.hasOrigin(vertex, BuiltInProcName.Access) && !subsets(graph.idMap?.get(id)));
 	const isSkipType = DfgVertex.isFunctionCall(vertex);
 	/* a list an access names (`o$i`) is handed on as a whole */
-	const named = viaAccess ? NoSteps.named : DfgVertex.isValue(vertex) ? functionsNamedBy(graph, id)
-		: DfgVertex.hasOrigin(vertex, BuiltInProcName.Access) ? Dataflow.targetsOf(graph, id, EdgeType.Reads).filter(t => DfgVertex.hasOrigin(graph.getVertex(t), BuiltInProcName.List)) : NoSteps.named;
+	const named = !viaAccess && DfgVertex.hasOrigin(vertex, BuiltInProcName.Access) ? Dataflow.targetsOf(graph, id, EdgeType.Reads).filter(t => DfgVertex.hasOrigin(graph.getVertex(t), BuiltInProcName.List)) : NoSteps.named;
 	/* a list handed on as a whole yields its entries, an access the one it names, other replacements keep the target (`environment(f) <- e`) */
 	const replaces = DfgVertex.isVariableDefinition(vertex) && vertex.par && !nextViaAccess && graph.idMap?.get(id)?.info.role !== RoleInParent.Accessed;
 	const isList = DfgVertex.hasOrigin(vertex, BuiltInProcName.List);
@@ -1368,7 +1335,23 @@ function functionsNamedWhereWritten(graph: DataflowGraph, node: RString<ParentIn
 	return undefined;
 }
 
-/** A string as function (`match.fun`, `do.call`) is looked up where written, one a variable or call holds may name any definition. */
+/** What the call gets its function from: calling a string is an error, but a function handed over (`do.call(n, l)`) may be named by one its value holds. */
+function functionSourcesOf(graph: DataflowGraph, call: DataflowGraphVertexFunctionCall, reads: Set<NodeId>): ReadonlySet<NodeId> {
+	/* the call of a function handed over stands where the function is named, or is made up */
+	const at = graph.idMap?.get(call.id);
+	if(at === undefined ? NodeId.isAnonymousCall(call.id) : !RSymbol.is(at)) {
+		return reads;
+	}
+	const walks = graph.view(FunctionWalks);
+	for(const { id, viaAccess } of closure(reads.values().map(id => walks.stateOf(id, false)), state => walks.nextOf(state))) {
+		for(const named of viaAccess ? [] : functionsNamedBy(graph, id)) {
+			reads.add(named);
+		}
+	}
+	return reads;
+}
+
+/** A string as function (`Map`, `do.call`) is looked up where written, one a variable or call holds may name any definition. */
 function functionsNamedBy(graph: DataflowGraph, id: NodeId): readonly NodeId[] {
 	const node = graph.idMap?.get(id);
 	/* `...` names no function, but every function taking any arguments has a parameter of that name */

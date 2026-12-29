@@ -170,7 +170,7 @@ export const Quoted = {
 				const tracked = trackedEnvOf(vertex, evalEnv);
 				/* a tracked `eval.env` that binds every name the promise reads leaves no other binding in play, its writes still reach later reads */
 				const bound = tracked !== undefined && Quoted.evaluateIn(graph, promise, tracked, idMap).length === 0;
-				const candidates = bound ? { definitions: new Map(), uses: promised.uses, held: promised.held, called: promised.called } : promised;
+				const candidates = bound ? { definitions: new Map(), uses: promised.uses, held: promised.held, called: promised.called, bodyOf: promised.bodyOf } : promised;
 				const forces = flow !== undefined && sites?.length && binding !== undefined ? { cfg: flow, sites, binding } : undefined;
 				Deferred.link(graph, promise, candidates, idMap, forces);
 				if(binding !== undefined) {
@@ -250,7 +250,7 @@ export const Quoted = {
 		}
 		let readBy: ReturnType<typeof Deferred.definitionsReadBy> | undefined;
 		for(const [forces, forced] of forcedBy.entries()) {
-			readBy ??= Deferred.definitionsReadBy(graph, namesOnce().called, idMap);
+			readBy ??= Deferred.definitionsReadBy(graph, namesOnce(), idMap);
 			Deferred.keepEarlierForces(graph, forced, forces, readBy, idMap);
 		}
 		for(const at of evaluated) {
@@ -298,7 +298,7 @@ function linkFormulaWhereUsed<Info>(graph: DataflowGraph, formula: NodeId, names
 	}
 	const later = anywhere ? new Set(candidates) : reachableFrom(cfg, holders);
 	const definitions = Map.groupBy(candidates.filter(d => later.has(d)), d => NodeId.recoverBareName(d, idMap) ?? '');
-	Deferred.link(graph, formula, { definitions, uses: new Map(), called: names().called }, idMap, { cfg, sites: [...runs], binding: formula, reach: anywhere ? { before: later } : undefined }, true);
+	Deferred.link(graph, formula, { definitions, uses: new Map(), called: names().called, bodyOf: names().bodyOf }, idMap, { cfg, sites: [...runs], binding: formula, reach: anywhere ? { before: later } : undefined }, true);
 }
 
 /** The parameters with a default writing a variable (`function(n = (k <- 3))`), each with that default. */
@@ -553,7 +553,7 @@ function resolveEvaluation<Info>(graph: DataflowGraph, call: DataflowGraphVertex
 			if(!linked.has(expr)) {
 				linked.add(expr);
 				const forces = cfg === undefined || sites === undefined ? undefined : { cfg, sites, binding: id, reach };
-				Deferred.link(graph, expr, { definitions: candidates, uses: frame === undefined ? names.uses : superAssignedUses(graph, expr, idMap, names.uses), held: names.held, called: names.called }, idMap, forces);
+				Deferred.link(graph, expr, { definitions: candidates, uses: frame === undefined ? names.uses : superAssignedUses(graph, expr, idMap, names.uses), held: names.held, called: names.called, bodyOf: names.bodyOf }, idMap, forces);
 				if(frame === undefined) {
 					Deferred.publish(graph, expr, names, idMap, id, sites ?? []);
 				}

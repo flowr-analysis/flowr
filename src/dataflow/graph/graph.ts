@@ -23,7 +23,6 @@ import type { LinkTo } from '../../queries/catalog/call-context-query/call-conte
 import type { Writable } from 'ts-essentials';
 import { activeDataflowBudget } from '../../gas';
 import { AmbientAccess, type AmbientAccessNames } from './ambient-access';
-import type { LinkedFunctionResolver } from '../internal/linker';
 import type { GraphView, GraphViewClass } from './graph-view';
 import { limits } from '../limits';
 
@@ -424,56 +423,32 @@ export class DataflowGraph<
 
 	/** how many {@link DataflowGraph#withoutSharedTargetWalks} are running */
 	private walkLoners = 0;
-	/**
-	 * The walks for call targets ({@link Dataflow.callTargetsOf}) done so far, which every later one builds on until the graph
-	 * changes (see {@link DataflowGraph#dropQualifications}): resolving the calls one by one would walk the same reads again for each.
-	 */
-	private targetWalks?: LinkedFunctionResolver;
-	/** What keeps up with the graph, by its class, while there are {@link DataflowGraph#viewKeepers}. */
-	private views?:       Map<GraphViewClass<GraphView>, GraphView>;
-	private viewKeepers = 0;
+	/** The targets of calls ({@link Dataflow.callTargetsOf}) found since the graph last changed. */
+	private targets?: Map<NodeId, readonly NodeId[]>;
+	/** What keeps up with the graph, by its class. */
+	private views?:   Map<GraphViewClass<GraphView>, GraphView>;
 
 	/**
 	 * Runs `fn` with each walk for call targets on its own: code that changes the graph after nearly every call it asks about
 	 * (as linking calls does) would only start the shared walks anew each time, which costs more than walking alone.
-	 * What can keep up with these changes is shared as a {@link DataflowGraph#view|view} instead.
 	 */
 	public withoutSharedTargetWalks<T>(fn: () => T): T {
 		this.walkLoners++;
-		this.keepViews();
 		try {
 			return fn();
 		} finally {
-			this.releaseViews();
 			this.walkLoners--;
 		}
 	}
 
-	/** From now on, whoever asks for a {@link DataflowGraph#view|view} shares it, until {@link DataflowGraph#releaseViews} was called as often as this. */
-	public keepViews(): void {
-		this.viewKeepers++;
-		this.views ??= new Map();
-	}
-
-	/** Ends what {@link DataflowGraph#keepViews} began. */
-	public releaseViews(): void {
-		this.viewKeepers--;
-		if(this.viewKeepers === 0) {
-			this.views = undefined;
-		}
-	}
-
-	/** Whether the graph {@link DataflowGraph#keepViews|keeps its views}. */
-	public keepsViews(): boolean {
-		return this.views !== undefined;
-	}
-
-	/** The view of the given class, the same for everyone while the graph {@link DataflowGraph#keepViews|keeps its views}, else one of its own. */
+	/** The view of the given class, the same for everyone until {@link DataflowGraph#dropViews}. */
 	public view<View extends GraphView>(kind: GraphViewClass<View>): View {
-		if(this.views === undefined) {
-			return new kind(this);
-		}
-		return getOrSet(this.views, kind, () => new kind(this)) as View;
+		return getOrSet(this.views ??= new Map(), kind, () => new kind(this)) as View;
+	}
+
+	/** Frees what the views hold, the next one asking for a view gets a new one. */
+	public dropViews(): void {
+		this.views = undefined;
 	}
 
 	/** Tells the views that the vertex, or an edge of the given types leaving it, changes. A call only matters for what it hands back, is handed, and calls. */
@@ -512,9 +487,9 @@ export class DataflowGraph<
 		}
 	}
 
-	/** The walks shared until the graph changes, made by `create` on demand, `undefined` within {@link DataflowGraph#withoutSharedTargetWalks}. */
-	public sharedTargetWalks(create: (graph: this) => LinkedFunctionResolver): LinkedFunctionResolver | undefined {
-		return this.walkLoners > 0 ? undefined : this.targetWalks ??= create(this);
+	/** The targets of calls known until the graph changes, `undefined` within {@link DataflowGraph#withoutSharedTargetWalks}. */
+	public knownCallTargets(): Map<NodeId, readonly NodeId[]> | undefined {
+		return this.walkLoners > 0 ? undefined : this.targets ??= new Map();
 	}
 
 	/** Drops the cached qualifications, as the graph may no longer imply them. Every mutator runs through here, so the guard covers them all. With `changed`, only the `types` of edges leaving this vertex do. */
@@ -531,7 +506,7 @@ export class DataflowGraph<
 	private dropDerived(): void {
 		guard(!this.consumed, 'this graph was consumed by a merge and must not be changed any more');
 		this.qualifiedNames = undefined;
-		this.targetWalks = undefined;
+		this.targets = undefined;
 		this.derived = undefined;
 	}
 

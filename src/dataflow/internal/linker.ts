@@ -798,8 +798,6 @@ export type CalledFunctions = {
 	alternatives?:       boolean
 };
 
-const HandsBackFunction = Symbol('hands back a function');
-
 function returnsDefinition(graph: DataflowGraph, call: NodeId): boolean {
 	for(const [target, edge] of graph.edgesFrom(call)) {
 		if(DfEdge.includesType(edge, EdgeType.Returns) && DfgVertex.isFunctionDefinition(graph.getVertex(target))) {
@@ -807,15 +805,6 @@ function returnsDefinition(graph: DataflowGraph, call: NodeId): boolean {
 		}
 	}
 	return false;
-}
-
-/** Whether the call hands back a function the program defines; kept until the graph changes (while nested calls are linked, until the call does), as every later call may ask it of the same one. */
-function handsBackFunction(graph: DataflowGraph, call: NodeId): boolean {
-	if(graph.keepsViews()) {
-		return graph.view(FunctionWalks).handsBackFunction(call);
-	}
-	const known = graph.derivedUntilChanged(HandsBackFunction, () => new Map<NodeId, boolean>());
-	return getOrSet(known, call, () => returnsDefinition(graph, call));
 }
 
 /** The built-ins that bind names in their scope; a call to any other only waits for an earlier call (see `linkStateReadsToUnknownMethods`) and names no function for it. */
@@ -851,7 +840,7 @@ function mayBeFunctionSource(graph: DataflowGraph, info: DataflowGraphVertexFunc
 	} else if(DfgVertex.hasOrigin(info, BuiltInProcName.Unnamed)) {
 		const call = graph.idMap?.get(info.id);
 		return !RFunctionCall.isUnnamed(call) || isWithinCall(graph, call.calledFunction.info.id, target);
-	} else if(DfgVertex.isFunctionCall(vertex) && ((info.environment !== undefined && (unbound || bindsNoName(vertex))) || handsBackFunction(graph, target))) {
+	} else if(DfgVertex.isFunctionCall(vertex) && ((info.environment !== undefined && (unbound || bindsNoName(vertex))) || graph.view(FunctionWalks).handsBackFunction(target))) {
 		return false;
 	} else if(info.environment === undefined) {
 		/*
@@ -962,10 +951,9 @@ export function linkFunctionCalls(
  * @useInstead {@link Dataflow.callTargetsOf}
  */
 export function getAllFunctionCallTargets(call: NodeId, graph: DataflowGraph, environment?: REnvironmentInformation, resolver?: LinkedFunctionResolver, enough?: (target: NodeId) => boolean): readonly NodeId[] {
-	const shared = graph.sharedTargetWalks(g => new LinkedFunctionResolver(g));
-	const search = () => findCallTargets(call, graph, environment, resolver ?? shared, enough);
-	/* only the walks the graph shares are dropped when it changes, and the targets with them */
-	return shared === undefined || resolver !== undefined || environment !== undefined ? search() : getOrSet(shared.callTargets, call, search);
+	const known = graph.knownCallTargets();
+	const search = () => findCallTargets(call, graph, environment, resolver ?? (known && sharedFunctionWalks(graph)), enough);
+	return known === undefined || resolver !== undefined || environment !== undefined ? search() : getOrSet(known, call, search);
 }
 
 /**
@@ -977,6 +965,11 @@ export function mayRunDefinition(call: NodeId, graph: DataflowGraph): boolean {
 	const ruledOut = DfgVertex.isFunctionCall(info) ? info.ruledOut : undefined;
 	const isRun = (target: NodeId) => !NodeId.isBuiltIn(target) && DfgVertex.isFunctionDefinition(graph.getVertex(target)) && !ruledOut?.includes(target);
 	return getAllFunctionCallTargets(call, graph, undefined, undefined, isRun).some(isRun);
+}
+
+/** The walks telling calls apart which everyone shares until a vertex they came to changes. */
+export function sharedFunctionWalks(graph: DataflowGraph): LinkedFunctionResolver {
+	return graph.view(FunctionWalks).resolver();
 }
 
 /** With `enough`, a walk of its own (no `resolver`) stops at the first end satisfying it, so the targets may be incomplete. */
@@ -1115,6 +1108,8 @@ class FunctionWalks implements GraphView {
 	private readonly ends:  GrowingReach<WalkState, NodeId>;
 	/** the functions named by strings, only for functions handed over and as long as there are no more definitions */
 	private names:          GrowingReach<WalkState, readonly NodeId[]> | undefined;
+	/** the walks telling calls apart, only as long as no vertex they came to changes */
+	private perCall:        LinkedFunctionResolver | undefined;
 
 	constructor(graph: DataflowGraph) {
 		this.graph = graph;
@@ -1151,6 +1146,10 @@ class FunctionWalks implements GraphView {
 		return this.names.of(state);
 	}
 
+	public resolver(): LinkedFunctionResolver {
+		return this.perCall ??= new LinkedFunctionResolver(this.graph, this);
+	}
+
 	public entered(): void {
 		this.names = undefined;
 	}
@@ -1159,7 +1158,7 @@ class FunctionWalks implements GraphView {
 		return this.visit(call).passes ??= argumentsOf(this.graph, call);
 	}
 
-	/** See {@link handsBackFunction}. */
+	/** Whether the call hands back a function the program defines, as every later call may ask it of the same one. */
 	public handsBackFunction(call: NodeId): boolean {
 		return this.visit(call).handsBackFunction ??= returnsDefinition(this.graph, call);
 	}
@@ -1169,11 +1168,13 @@ class FunctionWalks implements GraphView {
 		if(vertex === undefined) {
 			return;
 		}
-		vertex.passes = undefined;
+		if(vertex.passes !== undefined) {
+			vertex.passes = this.perCall = undefined;
+		}
 		vertex.handsBackFunction = undefined;
 		for(const state of [vertex.direct, vertex.viaAccess]) {
 			if(state.steps !== undefined) {
-				state.steps = undefined;
+				state.steps = this.perCall = undefined;
 				this.ends.outdate(state);
 				this.names?.outdate(state);
 			}
@@ -1183,7 +1184,7 @@ class FunctionWalks implements GraphView {
 	public cleared(): void {
 		this.visited.clear();
 		this.ends.reset();
-		this.names = undefined;
+		this.names = this.perCall = undefined;
 	}
 
 	private visit(id: NodeId): VisitedVertex {
@@ -1432,8 +1433,6 @@ type Reached = ReadonlySet<NodeId>;
 
 /** Finds the function definitions and built-ins that reads may evaluate to (see {@link getAllLinkedFunctionDefinitions}). */
 export class LinkedFunctionResolver {
-	/** what {@link getAllFunctionCallTargets} found for each call in its own environment */
-	public readonly callTargets = new Map<NodeId, readonly NodeId[]>();
 	private readonly graph:     DataflowGraph;
 	/** the number of each state, by whether an access led to it, its vertex, and its call */
 	private readonly numbers:   readonly [Map<NodeId, Map<NodeId | undefined, number>>, Map<NodeId, Map<NodeId | undefined, number>>] = [new Map(), new Map()];
@@ -1442,10 +1441,8 @@ export class LinkedFunctionResolver {
 	/** the built-ins and function definitions the walk ends at, by their state */
 	private readonly ends =     new Map<number, Reached>();
 	private readonly scopes:    CallScopes = new Map();
-	private readonly passedBy = new Map<NodeId, ReadonlySet<NodeId>>();
-	/** by whether an access led to the vertex */
-	private readonly steps:     readonly [Map<NodeId, LinkedSteps>, Map<NodeId, LinkedSteps>] = [new Map(), new Map()];
-	private readonly passed =   (call: NodeId) => getOrSet(this.passedBy, call, () => argumentsOf(this.graph, call));
+	private readonly walks:     FunctionWalks;
+	private readonly passed =   (call: NodeId) => this.walks.argumentsOf(call);
 	private readonly summaries: ReachSummaries<number, Reached>;
 	/**
 	 * Within the bodies a call runs, the walk goes the same way under every call running them, but for the parameters it binds:
@@ -1469,8 +1466,9 @@ export class LinkedFunctionResolver {
 	/** the region states whose parameters a walk from a region state reaches */
 	private readonly hits: ReachSummaries<number, ReadonlySet<number>>;
 
-	constructor(graph: DataflowGraph) {
+	constructor(graph: DataflowGraph, walks: FunctionWalks = graph.view(FunctionWalks)) {
 		this.graph = graph;
+		this.walks = walks;
 		this.summaries = new ReachSummaries(state => this.expand(state), state => this.ends.get(state), Monoid.set());
 		this.hits = new ReachSummaries<number, ReadonlySet<number>>(region => this.expandRegion(region).within, region => this.regions.hit.has(region) ? new Set([region]) : undefined, Monoid.set());
 	}
@@ -1489,11 +1487,6 @@ export class LinkedFunctionResolver {
 			}
 		}
 		return [definitions, builtIns];
-	}
-
-	/** The steps from a vertex, which are the same for every call the walk is in there. */
-	private stepsFrom(id: NodeId, viaAccess: boolean): LinkedSteps {
-		return getOrSet(this.steps[viaAccess ? 1 : 0], id, () => linkedStepsFrom(this.graph, id, viaAccess));
 	}
 
 	private state(id: NodeId, viaAccess: boolean, call: NodeId | undefined): number {
@@ -1537,7 +1530,7 @@ export class LinkedFunctionResolver {
 		const [id, viaAccess, scope] = this.regions.states[region];
 		const within: number[] = [];
 		const leaving: number[] = [];
-		const from = this.stepsFrom(id, viaAccess);
+		const from = this.walks.stepsFrom(this.walks.stateOf(id, viaAccess));
 		walkLinkedDefinitions(this.graph, from, scope, this.scopes, this.passed, (target, nextViaAccess, nextCall) => {
 			if(nextCall === scope) {
 				within.push(this.regionState(target, nextViaAccess, scope));
@@ -1574,7 +1567,7 @@ export class LinkedFunctionResolver {
 			return successors;
 		}
 		const successors: number[] = [];
-		const from = this.stepsFrom(id, viaAccess);
+		const from = this.walks.stepsFrom(this.walks.stateOf(id, viaAccess));
 		walkLinkedDefinitions(this.graph, from, call, this.scopes, this.passed, (target, nextViaAccess, nextCall) => {
 			successors.push(this.state(target, nextViaAccess, nextCall));
 		});

@@ -4,7 +4,7 @@ import type { UnusedDefaults } from './unused-defaults';
 import { guard } from '../../util/assert';
 import { DefaultMap, getOrSet } from '../../util/collections/defaultmap';
 import type { Fingerprint } from './fingerprint';
-import { getAllLinkedFunctionDefinitions, LinkedFunctionResolver } from '../../dataflow/internal/linker';
+import { sharedFunctionWalks } from '../../dataflow/internal/linker';
 import {
 	type CallRuledOut,
 	type DataflowGraphVertexFunctionCall,
@@ -43,8 +43,7 @@ const linkedByGraph = new WeakMap<DataflowGraph, Map<string, ReadonlySet<Dataflo
 
 /** The function definitions `ids` lead to: nothing changes the graph while slicing, so all calls share the walks there. */
 function definitionsReachedFrom(ids: readonly NodeId[], graph: DataflowGraph): ReadonlySet<Required<DataflowGraphVertexFunctionDefinition>> {
-	const reads = new Set(ids);
-	return (graph.sharedTargetWalks(g => new LinkedFunctionResolver(g))?.resolve(reads) ?? getAllLinkedFunctionDefinitions(reads, graph))[0];
+	return sharedFunctionWalks(graph).resolve(new Set(ids))[0];
 }
 
 function linkedFunctionsOf(defs: readonly NodeId[], graph: DataflowGraph): ReadonlySet<DataflowGraphVertexInfo> {

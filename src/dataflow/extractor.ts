@@ -1057,8 +1057,6 @@ function linkCallsWithTheirEffects(df: DataflowInformation, initialState: readon
 	/* carried across the rounds, so a definition already folded in does not read as growth again */
 	const foldedIn = new Set<BrandedIdentifier>();
 	const rounds = ctx.config.solver.transitiveSideEffectRounds ?? DefaultTransitiveSideEffectRounds;
-	/* a round changes little of the graph, so what the one before found out about it mostly still holds */
-	df.graph.keepViews();
 	updateNestedFunctionCalls(df.graph, df.environment, ctx);
 	for(let round = 0; round < rounds; round++) {
 		ctx.progress?.(AnalysisPhase.Effects);
@@ -1072,7 +1070,6 @@ function linkCallsWithTheirEffects(df: DataflowInformation, initialState: readon
 		}
 		updateNestedFunctionCalls(df.graph, df.environment, ctx);
 	}
-	df.graph.releaseViews();
 	return escapedNames;
 }
 
@@ -1131,5 +1128,6 @@ function finalizeDataflow<OtherInfo>(df: DataflowInformation, dfData: DataflowPr
 		ctx.progress?.(AnalysisPhase.Effects, { done, total: steps.length });
 		steps[done]();
 	}
+	df.graph.dropViews();
 	return df;
 }

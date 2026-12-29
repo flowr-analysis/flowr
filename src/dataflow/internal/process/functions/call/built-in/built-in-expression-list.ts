@@ -807,8 +807,6 @@ export function processExpressionList<OtherInfo>(
 		markUnreachable(args.slice(resumed?.count), data);
 	}
 
-	/* every statement adds to the graph, and linking it asks about what is there already */
-	nextGraph.keepViews();
 	for(let index = resumed?.count ?? 0; !exited && index < args.length; index++) {
 		const arg = args[index];
 		const expression = RArgument.unnamedValueOf(arg);
@@ -951,7 +949,6 @@ export function processExpressionList<OtherInfo>(
 			}, data);
 		}
 	}
-	nextGraph.releaseViews();
 
 	if(exitEnvironment !== undefined) {
 		environment = exited ? exitEnvironment : REnvironment.append(exitEnvironment, environment);

@@ -12,15 +12,12 @@ class AllHolders extends HolderPicks<NodeId> {
 }
 
 describe('Graph views', () => {
-	test('a view is shared for as long as the graph keeps its views', () => {
+	test('a view is shared until the graph drops its views', () => {
 		const graph = emptyGraph();
-		assert.notStrictEqual(graph.view(EdgeChanges), graph.view(EdgeChanges));
-		graph.withoutSharedTargetWalks(() => {
-			const shared = graph.view(EdgeChanges);
-			graph.withoutSharedTargetWalks(() => assert.strictEqual(graph.view(EdgeChanges), shared));
-			assert.strictEqual(graph.view(EdgeChanges), shared);
-		});
-		assert.isFalse(graph.keepsViews());
+		const shared = graph.view(EdgeChanges);
+		assert.strictEqual(graph.view(EdgeChanges), shared);
+		graph.dropViews();
+		assert.notStrictEqual(graph.view(EdgeChanges), shared);
 	});
 
 	test('an answer holds until a vertex it was derived from takes its value from elsewhere', () => {

@@ -110,10 +110,5 @@ example <- ggp("example", a,
 				assert.deepStrictEqual(Array.from(ask()[0], l => l.id), [id('1@function')]);
 			});
 		});
-		it('nothing is kept once the linking is over', async() => {
-			const { graph, ask } = await chain();
-			graph.withoutSharedTargetWalks(ask);
-			assert.isFalse(graph.keepsViews());
-		});
 	});
 }));

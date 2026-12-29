@@ -299,30 +299,18 @@ interface BoundArgument {
 }
 
 /**
- * The environments the value at `id` may be: the vertices creating them, followed through the parameters of the functions
- * of the program to the arguments of their calls, and these calls, which hand the environment on.
+ * The environments a value may be: the vertices creating them (`producers`), followed through the parameters of the functions
+ * of the program to the arguments of their calls, and these calls (`via`), which hand the environment on.
+ * Values leading to each other share both sets.
  */
-function environmentsAt(id: NodeId, graph: DataflowGraph, boundTo: (parameter: NodeId) => readonly BoundArgument[] | undefined, produces: (id: NodeId) => boolean): { producers: ReadonlySet<NodeId>, via: ReadonlySet<NodeId> } {
-	/* sets, as many paths lead to the same producers and calls (each call of a function binds its parameter again), and every pair of them makes an edge */
-	const producers = new Set<NodeId>();
-	const via = new Set<NodeId>();
-	/* many values lead to the same parameter, whose arguments are only worth one look */
-	const expanded = new Set<NodeId>();
-	closure([id], at => (produces(at) ? [at] : Dataflow.valueSources(at, graph) ?? []).flatMap(source => {
-		if(produces(source)) {
-			producers.add(source);
-		} else if(!expanded.has(source)) {
-			expanded.add(source);
-			return (boundTo(source) ?? []).map(({ argument, calls }) => {
-				for(const call of calls) {
-					via.add(call);
-				}
-				return argument;
-			});
-		}
-		return [];
-	}));
-	return { producers, via };
+function environmentsIn(graph: DataflowGraph, boundTo: (parameter: NodeId) => readonly BoundArgument[] | undefined, produces: (id: NodeId) => boolean): Record<'producers' | 'via', ReachSummaries<NodeId, ReadonlySet<NodeId>>> {
+	const sourcesOf = memoize((id: NodeId) => produces(id) ? [] : Dataflow.valueSources(id, graph) ?? []);
+	const boundIn = (id: NodeId) => sourcesOf(id).flatMap(source => produces(source) ? [] : boundTo(source) ?? []);
+	const next = (id: NodeId) => sourcesOf(id).filter(produces).concat(boundIn(id).map(b => b.argument));
+	return {
+		producers: new ReachSummaries(next, id => produces(id) ? new Set([id]) : undefined, Monoid.set()),
+		via:       new ReachSummaries(next, id => new Set(boundIn(id).flatMap(b => b.calls)), Monoid.set())
+	};
 }
 
 /**
@@ -363,29 +351,34 @@ function linkEnvironmentsHandedToUnseenBodies(graph: DataflowGraph, environment:
 	const written = new Set<NodeId>();
 	/* by the environment, the calls that may write into it with the argument handing it over, if that is the same whenever they are met */
 	const writersOf = new DefaultMap<NodeId, Map<NodeId, NodeId | undefined>>(() => new Map());
-	for(const [id, call] of graph.verticesOfType(VertexType.FunctionCall)) {
-		if(!callsUnseen(id)) {
-			continue;
-		}
-		for(const arg of call.args) {
-			const ref = FunctionArgument.getReference(arg);
-			if(ref === undefined) {
-				continue;
-			}
-			const { producers, via } = environmentsAt(ref, graph, boundTo, produces);
-			const writers = [id, ...via];
-			for(const producer of producers) {
-				if(namesStackEnvironment(producer, graph)) {
-					for(const writer of writers) {
-						written.add(writer);
-					}
-					continue;
-				}
-				const known = writersOf.get(producer);
-				for(const writer of writers) {
+	const mayWrite = (writers: Iterable<NodeId>, producers: ReadonlySet<NodeId>, ref: NodeId | undefined) => {
+		for(const producer of producers) {
+			const known = namesStackEnvironment(producer, graph) ? undefined : writersOf.get(producer);
+			for(const writer of writers) {
+				if(known === undefined) {
+					written.add(writer);
+				} else {
 					known.set(writer, !known.has(writer) || known.get(writer) === ref ? ref : undefined);
 				}
 			}
+		}
+	};
+	const environments = environmentsIn(graph, boundTo, produces);
+	/* the arguments that may hold the very same environments, handed on by the very same calls */
+	const alike = new DefaultMap<ReadonlySet<NodeId>, DefaultMap<ReadonlySet<NodeId>, Set<NodeId>>>(() => new DefaultMap(() => new Set()));
+	for(const [id, call] of graph.verticesOfType(VertexType.FunctionCall)) {
+		for(const arg of callsUnseen(id) ? call.args : []) {
+			const ref = FunctionArgument.getReference(arg);
+			if(ref !== undefined) {
+				const producers = environments.producers.of(ref);
+				mayWrite([id], producers, ref);
+				alike.get(producers).get(environments.via.of(ref)).add(ref);
+			}
+		}
+	}
+	for(const [producers, handedOn] of alike.entries()) {
+		for(const [via, [ref, another]] of handedOn.entries()) {
+			mayWrite(via, producers, another === undefined ? ref : undefined);
 		}
 	}
 	const reads = new PendingEdges();

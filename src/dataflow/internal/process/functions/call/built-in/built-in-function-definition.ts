@@ -828,6 +828,11 @@ export function updateNestedFunctionCalls(graph: DataflowGraph, outEnvironment: 
 function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironmentInformation, ctx: FlowrAnalyzerContext): void {
 	const { shadowing, generics } = namesShadowingBuiltIns(outEnvironment, graph);
 	let rootDefinitions: DefaultMap<BrandedIdentifier, NodeId[]> | undefined;
+	/* what is named like a method of the generic, by its name */
+	const definitionsOfMethods = Identifier.memoize(generic => {
+		const prefixes = s3MethodPrefixesOf(generic).map(p => `${p}.`);
+		return (rootDefinitions ??= Dataflow.definitionsByName(graph)).entries().filter(([defined]) => prefixes.some(p => defined.startsWith(p))).map(([, ids]) => new Set(ids)).toArray();
+	});
 	const calls = graph.verticesOfType(VertexType.FunctionCall).toArray();
 	const nested = calls.filter(([id]) => !graph.isRoot(id));
 	/* the calls that wait for the parameters they call through to be bound, and whether a call was linked since they began to */
@@ -1003,16 +1008,12 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 		}
 		if(treatAsS3 && !graph.isRoot(id)) {
 			/* a body dispatches where it is called, which may see a method the end of the script has replaced, or one a function calling it defines in its own frame, which only the lookup by name reaches */
-			rootDefinitions ??= Dataflow.definitionsByName(graph);
-			const prefixes = s3MethodPrefixesOf(name).map(p => `${p}.`);
-			for(const [defined, ids] of rootDefinitions.entries()) {
-				if(prefixes.some(p => defined.startsWith(p))) {
-					for(const t of linkedFunctionIds(new Set(ids), graph)) {
-						targets.add(t);
-					}
-					for(const d of ids) {
-						graph.addEdge(id, d, EdgeType.Reads);
-					}
+			for(const definitions of definitionsOfMethods(name)) {
+				for(const t of linkedFunctionIds(definitions, graph)) {
+					targets.add(t);
+				}
+				for(const d of definitions) {
+					graph.addEdge(id, d, EdgeType.Reads);
 				}
 			}
 		}

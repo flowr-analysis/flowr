@@ -570,7 +570,7 @@ function originsOfHeld(graph: DataflowGraph): ReachSummaries<NodeId, ReadonlySet
 	const sourcesOf = memoize((id: NodeId) => Dataflow.valueSources(id, graph));
 	/* a free variable of a function holds what its calls bind it to, a call it reads itself only changed what it holds */
 	const from = memoize((id: NodeId) => (sourcesOf(id) ?? []).concat(Dataflow.targetsOf(graph, id, EdgeType.DefinedByOnCall))
-		.filter(s => s !== id && !(DfgVertex.isFunctionCall(graph.getVertex(s)) && Dataflow.targetsOf(graph, id, EdgeType.Reads).includes(s))));
+		.filter(s => s !== id && !(DfgVertex.isFunctionCall(graph.getVertex(s)) && Dataflow.hasEdge(graph, id, s, EdgeType.Reads))));
 	const own = (id: NodeId): ReadonlySet<NodeId | undefined> | undefined => {
 		if(sourcesOf(id) !== undefined && (from(id).length > 0 || RSymbol.is(graph.idMap?.get(id)))) {
 			return undefined;
@@ -1267,7 +1267,7 @@ function linkedStepsFrom(graph: DataflowGraph, id: NodeId, viaAccess: boolean): 
 	const follows: NodeId[] = [];
 	let onCall: Map<NodeId, number> | undefined;
 	/* an edge stating only a side effect on a call is neither handed back nor followed */
-	for(const [target, e] of graph.edgesBeyondSideEffects(id)) {
+	for(const [target, e] of graph.edgesWith(id, ~EdgeType.SideEffectOnCall)) {
 		if(DfEdge.includesType(e, handedBack) || (viaAccess && isList && DfEdge.includesType(e, EdgeType.Argument) && isComputedEntry(graph, target))) {
 			(returns ??= []).push(target);
 		} else if(!isSkipType && returns === undefined && DfEdge.includesType(e, ValueFlowBits) && DfEdge.doesNotIncludeType(e, replaces ? EdgeType.SideEffectOnCall | EdgeType.DefinedBy : EdgeType.SideEffectOnCall)) {

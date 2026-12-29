@@ -732,11 +732,11 @@ export class ControlFlowGraph<Vertex extends CfgVertex = CfgVertex> implements R
 	}
 
 	successors(id: NodeId): Iterable<NodeId> {
-		return this.isView ? controlFlowNeighbors((this.dfg as DataflowGraph).outgoingEdges(id)) : this.edgeInfos.get(id)?.keys() ?? NoNeighbors;
+		return this.isView ? controlFlowNeighbors((this.dfg as DataflowGraph).edgesWith(id, ControlFlowEdgeTypes)) : this.edgeInfos.get(id)?.keys() ?? NoNeighbors;
 	}
 
 	predecessors(id: NodeId): Iterable<NodeId> {
-		return this.isView ? controlFlowNeighbors((this.dfg as DataflowGraph).ingoingEdges(id)) : this.reverse().get(id)?.keys() ?? NoNeighbors;
+		return this.isView ? controlFlowNeighbors((this.dfg as DataflowGraph).edgesTo(id)) : this.reverse().get(id)?.keys() ?? NoNeighbors;
 	}
 
 	/** @see {@link ReadOnlyControlFlowGraph#reachability|reachability()} */
@@ -916,10 +916,7 @@ function controlFlowEdges(edges: ReadonlyMap<NodeId, DfEdge> | undefined): Reado
 }
 
 /** The ids among the given edges that the control flow actually connects. */
-function controlFlowNeighbors(edges: ReadonlyMap<NodeId, DfEdge> | undefined): readonly NodeId[] {
-	if(edges === undefined) {
-		return NoNeighbors;
-	}
+function controlFlowNeighbors(edges: Iterable<[NodeId, DfEdge]>): readonly NodeId[] {
 	/* a plain loop, as every step of a walk over the control flow comes through here */
 	const neighbors: NodeId[] = [];
 	for(const [id, edge] of edges) {

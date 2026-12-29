@@ -102,8 +102,7 @@ export const GraphHelper = {
 	/** The ids at the far end of the outgoing edges of `node` that carry any of `types` (empty if there are none). */
 	targetsOf(this: void, graph: DataflowGraph, node: NodeId, types: EdgeType): NodeId[] {
 		const found: NodeId[] = [];
-		/* a write escaping into thousands of calls has an edge to each, which only a caller asking for side effects wants to step through */
-		for(const [target, edge] of (types & EdgeType.SideEffectOnCall) === 0 ? graph.edgesBeyondSideEffects(node) : graph.edgesFrom(node)) {
+		for(const [target, edge] of graph.edgesWith(node, types)) {
 			if(DfEdge.includesType(edge, types)) {
 				found.push(target);
 			}
@@ -136,7 +135,7 @@ export const GraphHelper = {
 				continue;
 			}
 			const followed = typeof follow === 'function' ? follow(vertex) : follow;
-			for(const [to, types] of followed === undefined || (followed & EdgeType.SideEffectOnCall) !== 0 ? graph.edgesFrom(current) : graph.edgesBeyondSideEffects(current)) {
+			for(const [to, types] of followed === undefined ? graph.edgesFrom(current) : graph.edgesWith(current, followed)) {
 				if(followed === undefined || DfEdge.includesType(types, followed)) {
 					pending.push(to);
 				}

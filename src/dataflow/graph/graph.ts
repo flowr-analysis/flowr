@@ -102,7 +102,7 @@ export const NoEdges: ReadonlyMap<NodeId, never> = new Map<NodeId, never>();
 /** what the walks for call targets follow or ask of the edges leaving a function call, where they go on to what it hands back and nothing else */
 const CallWalkBits = EdgeType.Returns | EdgeType.Argument | EdgeType.Calls;
 
-/** from this many edges at a vertex on, {@link DataflowGraph#edgesBeyondSideEffects} keeps those it hands out */
+/** from this many edges at a vertex on, {@link DataflowGraph#edgesWith} keeps those it hands out */
 const ManyEdges = 64;
 
 /** Resolves the `pkg::fn` name of the call `id`, without and with the base-R qualification. Passed to {@link DataflowGraph#qualify}, which caches what it returns. */
@@ -191,8 +191,8 @@ export class DataflowGraph<
 	private edgeInformation:   Map<NodeId, OutgoingEdges<Edge>> = new Map<NodeId, OutgoingEdges<Edge>>();
 	/* the reverse of `edgeInformation`, built on demand, then kept up to date by `addEdge` and `mergeEdges`, and dropped only by `fromJson`: rebuilding it per lookup made every caller asking for the ingoing edges of many nodes scan the whole graph once per node */
 	private incomingIndex?:    Map<NodeId, IngoingEdges<Edge>>;
-	/* per vertex with many edges leaving it, those carrying more than a side effect on a call, see `edgesBeyondSideEffects`; dropped for a vertex whenever its edges change */
-	private beyondSideEffects: Map<NodeId, readonly [NodeId, Edge][]> = new Map();
+	/* per vertex with many edges leaving it, those carrying the types asked for, see `edgesWith`; extended by new edges, dropped if one there changes its types */
+	private wideEdges:         Map<NodeId, Map<EdgeType | number, [NodeId, Edge][]>> = new Map();
 
 	/* tag to the ids carrying it; a lookup re-checks the vertex, as another graph may retag an object they share */
 	private types: Map<Vertex['tag'], NodeId[]> = new Map<Vertex['tag'], NodeId[]>();
@@ -272,7 +272,7 @@ export class DataflowGraph<
 		const graph = new DataflowGraph<Vertex, Edge>(this._idMap);
 		graph.rootVertices = this.rootVertices;
 		graph.edgeInformation = this.edgeInformation;
-		graph.beyondSideEffects = this.beyondSideEffects;
+		graph.wideEdges = this.wideEdges;
 		graph.types = this.types;
 		graph.vertexInformation = new Map(Array.from(this.vertexInformation, ([id, vertex]) => [id, (DfgVertex.isFunctionDefinition(vertex)
 			? { ...vertex, environment: undefined, subflow: { ...vertex.subflow, environment: undefined } }
@@ -315,7 +315,7 @@ export class DataflowGraph<
 	 */
 	public outgoingEdges(id: NodeId): OutgoingEdges | undefined {
 		/* the caller may write into it */
-		this.beyondSideEffects.delete(id);
+		this.wideEdges.delete(id);
 		return this.edgeInformation.get(id);
 	}
 
@@ -325,15 +325,25 @@ export class DataflowGraph<
 	}
 
 	/**
-	 * The edges leaving `id` but those that only state a {@link EdgeType.SideEffectOnCall}: a write escaping into thousands of calls
-	 * has an edge to each, which a walk along the flow of values steps over every time it passes the write.
+	 * The edges leaving `id` that carry any of `types`, with others among them only if there are few: a write escaping into thousands
+	 * of calls and a parameter these bind have an edge to each, which whoever asks for another type would step over every time.
 	 */
-	public edgesBeyondSideEffects(id: NodeId): Iterable<[NodeId, Edge]> {
+	public edgesWith(id: NodeId, types: EdgeType | number): Iterable<[NodeId, Edge]> {
 		const edges = this.edgeInformation.get(id);
 		if(edges === undefined || edges.size < ManyEdges) {
 			return edges ?? NoEdges;
 		}
-		return getOrSet(this.beyondSideEffects, id, () => edges.entries().filter(([, e]) => !DfEdge.isOnlyType(e, EdgeType.SideEffectOnCall)).toArray());
+		return getOrSet(getOrSet(this.wideEdges, id, () => new Map()), types, () => edges.entries().filter(([, e]) => DfEdge.includesType(e, types)).toArray());
+	}
+
+	/** Drops what {@link DataflowGraph#edgesWith} keeps for `id` and any of the changed `types`. */
+	private forgetWideEdges(id: NodeId, types: EdgeType | number): void {
+		const kept = this.wideEdges.get(id);
+		for(const asked of kept?.keys() ?? []) {
+			if((asked & types) !== 0) {
+				kept?.delete(asked);
+			}
+		}
 	}
 
 	/** The edges arriving at `id`, i.e. what depends on it, as a map from source to edge. */
@@ -624,7 +634,7 @@ export class DataflowGraph<
 		for(const view of this.views?.values() ?? []) {
 			view.lost?.(from, to, type);
 		}
-		this.beyondSideEffects.delete(from);
+		this.forgetWideEdges(from, type);
 		edge.types &= ~type;
 		if(DfEdge.hasAnyType(edge)) {
 			/* the reverse index holds this very object, so a narrowed type is already visible through it */
@@ -698,8 +708,8 @@ export class DataflowGraph<
 		}
 		this.dropQualifications(fromId, type);
 		this.viewsGained(fromId, toId, existing === undefined ? type : type & ~existing.types);
-		this.beyondSideEffects.delete(fromId);
 		if(existing !== undefined) {
+			this.forgetWideEdges(fromId, type);
 			/* the reverse index holds this very object, so a widened type is already visible through it */
 			existing.types |= type;
 			if(data !== undefined) {
@@ -713,6 +723,11 @@ export class DataflowGraph<
 			this.edgeInformation.set(fromId, new Map([[toId, added]]));
 		} else {
 			fromEdges.set(toId, added);
+			for(const [asked, kept] of this.wideEdges.get(fromId) ?? []) {
+				if((asked & type) !== 0) {
+					kept.push([toId, added]);
+				}
+			}
 		}
 		/* carry the new edge into the reverse index rather than dropping it: construction interleaves `addEdge` with `ingoingEdges`, and rebuilding costs a pass over every edge in the graph each time */
 		this.indexIncoming(fromId, toId, added);
@@ -749,7 +764,7 @@ export class DataflowGraph<
 		this.dropQualifications();
 		this.vertexInformation = otherGraph.vertexInformation;
 		this.edgeInformation = otherGraph.edgeInformation;
-		this.beyondSideEffects = otherGraph.beyondSideEffects;
+		this.wideEdges = otherGraph.wideEdges;
 		this.types = otherGraph.types;
 		this.forgetNamedDefinitions();
 		this.incomingIndex = otherGraph.incomingIndex;
@@ -808,7 +823,7 @@ export class DataflowGraph<
 
 	private mergeEdges(otherGraph: DataflowGraph<Vertex, Edge>, consume = false) {
 		this.dropDerived();
-		this.beyondSideEffects.clear();
+		this.wideEdges.clear();
 		if(this.views !== undefined) {
 			this.announceEdges(otherGraph);
 		}

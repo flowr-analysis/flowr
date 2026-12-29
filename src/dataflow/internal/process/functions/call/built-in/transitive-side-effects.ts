@@ -49,7 +49,7 @@ import { RBinaryOp } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r
 import { RArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-argument';
 import { RRole } from '../../../../../../r-bridge/lang-4.x/ast/model/processing/role';
 import { EmptyArgument } from '../../../../../../r-bridge/lang-4.x/ast/model/nodes/r-function-call';
-import { linkCallToFunctions, linkCallToDefinitions } from '../../../../linker';
+import { linkCallToFunctions, linkCallToDefinitions, memoizeByEdges } from '../../../../linker';
 import { functionsHeldBy, type NameIndex } from '../deferred';
 import { NodeValue } from '../../../../../eval/resolve/node-value';
 import { RValue } from '../../../../../eval/values/r-value';
@@ -275,6 +275,8 @@ function keepForcedBefore(graph: DataflowGraph, idMap: AstIdMap): (parameters: r
 	const closuresLinked = new Set<NodeId>();
 	/* most calls hand their arguments on to the same parameters, whose reads hardly change */
 	const known = new Map<NodeId, ParameterReads>();
+	/* the changes the reads of a parameter in one function are linked for already, as many calls share both */
+	const settled = new WeakMap<readonly NodeId[], Set<NodeId>>();
 	/* every read of a promise asks for the same writes in a row */
 	let lastChanges: ChangesByFunction | undefined;
 
@@ -344,9 +346,16 @@ function keepForcedBefore(graph: DataflowGraph, idMap: AstIdMap): (parameters: r
 				todo.push(p);
 			}
 			for(const [within, changes] of changesIn) {
-				const own = within === undefined ? [] : readsIn.get(within) ?? [];
-				const forcing = own.length === 0 ? undefined : statementForcing(within, own);
-				for(const change of own.length === 0 ? [] : changes.map(w => idMap.get(w))) {
+				const own = within === undefined ? undefined : readsIn.get(within);
+				if(own === undefined) {
+					continue;
+				}
+				const done = getOrSet(settled, own, () => new Set<NodeId>());
+				const open = changes.filter(w => !done.has(w));
+				const forcing = open.length === 0 ? undefined : statementForcing(within, own);
+				for(const id of open) {
+					done.add(id);
+					const change = idMap.get(id);
 					const later = own.filter(r => RNode.precedesInBlock(change, idMap.get(r), idMap));
 					/* the change may be in the statement forcing it (`if(u) { x; y <<- 5 }`), after what forces it there */
 					const forces = RNode.precedesInBlock(forcing, change, idMap) ? [forcing?.info.id] : later.length === 0 ? [] : own.filter(r => RNode.precedesInBlock(idMap.get(r), change, idMap));
@@ -511,9 +520,11 @@ class WritesOfCalls {
 	private readonly written: (def: NodeId) => NodeId | undefined;
 	/** the reads in each function, and those it calls, of what calls write and it does not bind itself */
 	private readonly readsOf: Relation<NodeId, NodeId>;
+	private readonly seenBy:  (read: NodeId) => readonly NodeId[];
 
 	constructor(private readonly graph: DataflowGraph, private readonly idMap: AstIdMap) {
 		this.byName = Dataflow.definitionsByName(graph);
+		this.seenBy = memoizeByEdges(graph, read => this.definitionsSeenBy(read));
 		this.scopeOf = memoize((id: NodeId) => RNode.strictlyEnclosingFunction(id, idMap));
 		this.written = memoize((def: NodeId) => this.frameWritten(def));
 		this.frameOf = memoize((def: NodeId) => this.scopeOf(def) === undefined || Dataflow.definedBySuperAssignment(graph, def) ? this.written(def) : this.scopeOf(def));
@@ -521,6 +532,10 @@ class WritesOfCalls {
 		this.readsOf = computeCallGraphSummaries(graph, (_, { subflow }) => [...subflow.graph].filter(id => DfgVertex.isUse(graph.getVertex(id))
 			&& escapes.has(NodeId.recoverBareName(id, idMap) ?? '')
 			&& !Dataflow.targetsOf(graph, id, EdgeType.Reads).some(t => subflow.graph.has(t) && !Dataflow.definedBySuperAssignment(graph, t))));
+	}
+
+	private definitionsSeenBy(read: NodeId): readonly NodeId[] {
+		return Dataflow.targetsOf(this.graph, read, EdgeType.Reads | EdgeType.DefinedByOnCall).filter(t => DfgVertex.isVariableDefinition(this.graph.getVertex(t)));
 	}
 
 	private frameWritten(def: NodeId): NodeId | undefined {
@@ -545,7 +560,8 @@ class WritesOfCalls {
 			if(named === undefined) {
 				return [];
 			}
-			const seen = Dataflow.targetsOf(graph, read, EdgeType.Reads | EdgeType.DefinedByOnCall).filter(t => DfgVertex.isVariableDefinition(graph.getVertex(t)));
+			/* a call may gain a read along an edge it has already, which its number of edges does not tell */
+			const seen = DfgVertex.isUse(graph.getVertex(read)) ? this.seenBy(read) : this.definitionsSeenBy(read);
 			/* the read sees only what surely replaced the write */
 			if(seen.length > 0 && seen.every(t => this.scopeOf(t) === scope && (expression.has(t) || RNode.precedesInBlock(at, idMap.get(t), idMap))
 				&& ControlDependency.minus(graph.getVertex(t)?.cds ?? [], graph.getVertex(read)?.cds ?? []).length === 0)) {
@@ -563,7 +579,10 @@ class WritesOfCalls {
 		for(const id of expression.union(later)) {
 			const vertex = graph.getVertex(id);
 			if(DfgVertex.isUse(vertex)) {
-				link(id, NodeId.recoverBareName(id, idMap), EdgeType.Reads);
+				const name = NodeId.recoverBareName(id, idMap);
+				if(defs.get(name)?.some(def => !Dataflow.hasEdge(graph, id, def, EdgeType.Reads))) {
+					link(id, name, EdgeType.Reads);
+				}
 			} else if(DfgVertex.isFunctionCall(vertex) && !vertex.onlyBuiltin) {
 				linkCallToDefinitions(graph, id, link(id, String(Identifier.getName(vertex.name)), EdgeType.Reads), idMap);
 				for(const read of Dataflow.calleeIdsOf(graph, id).flatMap(callee => [...this.readsOf.get(callee) ?? []])) {

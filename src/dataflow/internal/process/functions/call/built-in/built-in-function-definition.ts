@@ -673,7 +673,7 @@ const NextMethodId = NodeId.toBuiltIn('NextMethod');
 function dispatchedObjectOf(vertex: DataflowGraphVertexFunctionCall, graph: DataflowGraph): NodeId | undefined {
 	const call = graph.idMap === undefined ? undefined : graph.idMap.get(RNode.findEnclosing(vertex.id, graph.idMap, RFunctionCall.is) ?? '');
 	/* `UseMethod("f", y)` dispatches on `y`, while `NextMethod` dispatches on the class vector of the method it is in */
-	if(RFunctionCall.is(call) && call.arguments.length > 1 && Dataflow.targetsOf(graph, call.info.id, EdgeType.Calls).includes(NodeId.toBuiltIn('UseMethod'))) {
+	if(RFunctionCall.is(call) && call.arguments.length > 1 && Dataflow.hasEdge(graph, call.info.id, NodeId.toBuiltIn('UseMethod'), EdgeType.Calls)) {
 		const object = FunctionSemantics.call.match.toSpec(convertFnArguments(call.arguments), { generic: 'generic', object: 'object' }).get('object');
 		return object?.length === 1 ? object[0] : undefined;
 	}
@@ -877,7 +877,7 @@ function linkNestedFunctionCalls(graph: DataflowGraph, outEnvironment: REnvironm
 	/* per function, the `NextMethod` calls of its body */
 	const namedNextCalls = new Map<NodeId, NodeId[]>();
 	for(const [id, vertex] of calls) {
-		const fn = DfgVertex.hasOrigin(vertex, BuiltInProcName.S3DispatchNext) && Dataflow.targetsOf(graph, id, EdgeType.Calls).includes(NextMethodId) ? enclosingOf(id) : undefined;
+		const fn = DfgVertex.hasOrigin(vertex, BuiltInProcName.S3DispatchNext) && Dataflow.hasEdge(graph, id, NextMethodId, EdgeType.Calls) ? enclosingOf(id) : undefined;
 		if(fn !== undefined) {
 			getOrSet(namedNextCalls, fn, () => []).push(id);
 		}

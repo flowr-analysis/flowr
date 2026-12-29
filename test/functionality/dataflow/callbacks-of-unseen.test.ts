@@ -14,7 +14,7 @@ describe('Callbacks of calls to unknown functions', withTreeSitter(ts => {
 	test('a long pipeline is walked once', async() => {
 		const pipeline = (n: number) => `clean <- function(x) x + 1\nd <- read.csv("a.csv")\n${Array.from({ length: n }, (_, i) => `d <- unseen(d, "k${i}")`).join('\n')}`;
 		const stepsFor = async(n: number) => {
-			const steps = vi.spyOn(DataflowGraph.prototype, 'edgesBeyondSideEffects');
+			const steps = vi.spyOn(DataflowGraph.prototype, 'edgesWith');
 			await graphOf(pipeline(n));
 			const taken = steps.mock.calls.length;
 			steps.mockRestore();

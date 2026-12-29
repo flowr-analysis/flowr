@@ -83,7 +83,7 @@ function isCalled(lookup: NodeId, graph: DataflowGraph, environment: REnvironmen
 		} else if(DfEdge.includesType(edge, EdgeType.Argument)) {
 			return MatchArgs.findWithProps(vertex.args, callFnProps(by, { graph, environment })?.sig ?? [], ArgProp.Callee).includes(holder);
 		}
-		return (RFunctionCall.isUnnamed(call) && call.calledFunction.info.id === holder) || Dataflow.nameReadsOf(by, graph).includes(holder);
+		return (RFunctionCall.isUnnamed(call) && call.calledFunction.info.id === holder) || (DfEdge.includesType(edge, EdgeType.Reads) && NodeId.recoverBareName(holder, graph.idMap) === Identifier.getName(vertex.name));
 	});
 }
 

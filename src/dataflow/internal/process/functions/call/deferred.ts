@@ -204,6 +204,9 @@ export const Deferred = {
 
 	/** A force caches the value, so a later read of it needs an earlier one if a write of what any of the `forced` expressions reads may lie between. */
 	keepEarlierForces<Info>(this: void, graph: DataflowGraph, forced: ReadonlySet<NodeId>, { cfg, sites, reach = {} }: ForceSites, called: NameIndex['called'], idMap: AstIdMap<Info & ParentInformation>): void {
+		if(sites.length < 2) {
+			return;
+		}
 		const read = new Set<NodeId>();
 		const callees = new Set<Required<DataflowGraphVertexFunctionDefinition>>();
 		for(const expr of forced) {
